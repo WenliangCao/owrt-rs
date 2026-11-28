@@ -6,6 +6,8 @@ use std::io;
 use std::mem::{offset_of, size_of};
 use std::net::{Ipv6Addr, SocketAddrV6};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 // These layouts match both glibc and musl on our Linux LP64 little-endian
 // targets. In particular musl's 32-bit msg_iovlen/msg_controllen have padding
@@ -107,8 +109,12 @@ pub struct Socket {
     fd: OwnedFd,
     kind: Kind,
     interface: u32,
-    trunc_log: std::cell::Cell<(Option<std::time::Instant>, u64)>,
 }
+
+/// Rate limit for the truncated-packet warning: one line per minute for the
+/// whole daemon, carrying the number of drops suppressed since the last line.
+/// Kept out of `Socket` so the warning adds no per-socket state.
+static TRUNCATION_LOG: Mutex<(Option<Instant>, u64)> = Mutex::new((None, 0));
 
 impl Socket {
     pub fn open(kind: Kind, link: &Link) -> io::Result<Self> {
@@ -142,7 +148,6 @@ impl Socket {
             fd,
             kind,
             interface: link.index,
-            trunc_log: std::cell::Cell::new((None, 0)),
         };
         result.set_bytes(1, 25, name.as_bytes_with_nul())?; // SO_BINDTODEVICE
         result.set_int(IPPROTO_IPV6, 49, 1)?; // IPV6_RECVPKTINFO
@@ -225,18 +230,19 @@ impl Socket {
             };
         }
         if message.flags & (MSG_TRUNC | MSG_CTRUNC) != 0 {
-            let now = std::time::Instant::now();
-            let (last, suppressed) = self.trunc_log.get();
-            if last.is_none_or(|t| {
-                now.saturating_duration_since(t) >= std::time::Duration::from_secs(60)
-            }) {
+            let now = Instant::now();
+            let mut log = TRUNCATION_LOG
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let (last, suppressed) = *log;
+            if last.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(60)) {
                 eprintln!(
                     "odhcpd-rs: warning: dropping truncated packet on interface {} (flags={:#x}, len={length}, control_len={}, suppressed={suppressed})",
                     self.interface, message.flags, message.control_len
                 );
-                self.trunc_log.set((Some(now), 0));
+                *log = (Some(now), 0);
             } else {
-                self.trunc_log.set((last, suppressed.saturating_add(1)));
+                log.1 = suppressed.saturating_add(1);
             }
             return Ok(None);
         }
