@@ -41,6 +41,11 @@ pub struct Dhcpv6 {
     leases: Vec<Lease>,
     // Successful kernel writes remain here until a successful deletion ACK.
     installed_routes: Vec<Route>,
+    // Rollback copy of the two fields above for the transaction in progress.
+    // Refilled with clone_from, so a steady-state request reuses its buffers
+    // instead of allocating and freeing a full copy of the lease table.
+    saved_leases: Vec<Lease>,
+    saved_routes: Vec<Route>,
 }
 
 #[derive(Clone, Copy)]
@@ -392,6 +397,18 @@ impl Dhcpv6 {
         Ok(())
     }
 
+    /// Undo the transaction in progress: delete the routes it installed and
+    /// restore the leases and routes saved before its first IA.
+    fn roll_back(&mut self, apply: &mut impl FnMut(&Route, bool) -> io::Result<()>) {
+        for route in &self.installed_routes {
+            if !self.saved_routes.contains(route) {
+                let _ = apply(route, false);
+            }
+        }
+        std::mem::swap(&mut self.leases, &mut self.saved_leases);
+        std::mem::swap(&mut self.installed_routes, &mut self.saved_routes);
+    }
+
     fn remove_unused_routes(
         &mut self,
         apply: &mut impl FnMut(&Route, bool) -> io::Result<()>,
@@ -687,11 +704,12 @@ impl Dhcpv6 {
         }
         let mut ias = Vec::new();
         let mut write_state = false;
-        let mut rollback = None;
+        let mut rollback = false;
         if message == 11 {
             push_option(&mut ias, 32, &600u32.to_be_bytes());
         } else if let Some(duid) = client.filter(|client| (10..=130).contains(&client.len())) {
-            let saved = (self.leases.clone(), self.installed_routes.clone());
+            self.saved_leases.clone_from(&self.leases);
+            self.saved_routes.clone_from(&self.installed_routes);
             let hostname = request_hostname(&parsed);
             let mut confirm_on_link = true;
             let loop_res = (|| -> Option<()> {
@@ -966,16 +984,10 @@ impl Dhcpv6 {
                 Some(())
             })();
             if loop_res.is_none() {
-                for route in &self.installed_routes {
-                    if !saved.1.contains(route) {
-                        let _ = apply(route, false);
-                    }
-                }
-                self.leases = saved.0;
-                self.installed_routes = saved.1;
+                self.roll_back(apply);
                 return None;
             }
-            rollback = Some(saved);
+            rollback = true;
             if message == 4 {
                 status_option(&mut ias, if confirm_on_link { 0 } else { 4 });
             } else if matches!(message, 8 | 9) {
@@ -1021,14 +1033,8 @@ impl Dhcpv6 {
             }
         }
         if reply.len() > MAX_UDP_PAYLOAD {
-            if let Some((saved_leases, saved_routes)) = rollback {
-                for route in &self.installed_routes {
-                    if !saved_routes.contains(route) {
-                        let _ = apply(route, false);
-                    }
-                }
-                self.leases = saved_leases;
-                self.installed_routes = saved_routes;
+            if rollback {
+                self.roll_back(apply);
             }
             return Some(DhcpOutcome {
                 reply: None,

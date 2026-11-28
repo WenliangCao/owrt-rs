@@ -26,7 +26,7 @@ pub struct LeaseAddress {
     pub valid_until: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Lease {
     pub pool: String,
     pub device: String,
@@ -46,6 +46,74 @@ pub struct Lease {
     pub preferred_until: u64,
     pub peer: SocketAddrV6,
     pub addresses: Vec<LeaseAddress>,
+}
+
+impl Clone for Lease {
+    fn clone(&self) -> Self {
+        Self {
+            pool: self.pool.clone(),
+            device: self.device.clone(),
+            interface_index: self.interface_index,
+            duid: self.duid.clone(),
+            iaid: self.iaid,
+            kind: self.kind,
+            assigned: self.assigned,
+            prefix_length: self.prefix_length,
+            hostname: self.hostname.clone(),
+            hostname_valid: self.hostname_valid,
+            bound: self.bound,
+            is_static: self.is_static,
+            configured_host: self.configured_host.clone(),
+            lease_time: self.lease_time,
+            valid_until: self.valid_until,
+            preferred_until: self.preferred_until,
+            peer: self.peer,
+            addresses: self.addresses.clone(),
+        }
+    }
+
+    /// Reuses this lease's heap buffers. The DHCPv6 rollback snapshot copies
+    /// the whole lease table for every request and relies on this.
+    fn clone_from(&mut self, source: &Self) {
+        let Self {
+            pool,
+            device,
+            interface_index,
+            duid,
+            iaid,
+            kind,
+            assigned,
+            prefix_length,
+            hostname,
+            hostname_valid,
+            bound,
+            is_static,
+            configured_host,
+            lease_time,
+            valid_until,
+            preferred_until,
+            peer,
+            addresses,
+        } = source;
+        self.pool.clone_from(pool);
+        self.device.clone_from(device);
+        self.interface_index = *interface_index;
+        self.duid.clone_from(duid);
+        self.iaid = *iaid;
+        self.kind = *kind;
+        self.assigned = *assigned;
+        self.prefix_length = *prefix_length;
+        self.hostname.clone_from(hostname);
+        self.hostname_valid = *hostname_valid;
+        self.bound = *bound;
+        self.is_static = *is_static;
+        self.configured_host.clone_from(configured_host);
+        self.lease_time = *lease_time;
+        self.valid_until = *valid_until;
+        self.preferred_until = *preferred_until;
+        self.peer = *peer;
+        self.addresses.clone_from(addresses);
+    }
 }
 
 impl Lease {
@@ -503,6 +571,65 @@ mod tests {
         assert!(hostname_valid(b"my_host-2"));
         assert!(!hostname_valid(b"-host"));
         assert!(!hostname_valid(&[b'x'; 64]));
+    }
+
+    #[test]
+    fn clone_from_equals_clone_and_reuses_buffers() {
+        let source = Lease {
+            pool: "lan".into(),
+            device: "br-lan".into(),
+            interface_index: 7,
+            duid: vec![0, 3, 0, 1, 2, 0, 0, 0, 0, 2],
+            iaid: 0x123,
+            kind: LeaseKind::Pd,
+            assigned: 0x9ed,
+            prefix_length: 62,
+            hostname: Some(b"client".to_vec()),
+            hostname_valid: true,
+            bound: true,
+            is_static: true,
+            configured_host: Some(HostConfig {
+                host_id: 9,
+                hostname: Some("client".into()),
+                ..HostConfig::default()
+            }),
+            lease_time: 43200,
+            valid_until: 5500,
+            preferred_until: 2800,
+            peer: "[fe80::2]:546".parse().unwrap(),
+            addresses: vec![LeaseAddress {
+                address: "2001:db8::".parse().unwrap(),
+                length: 62,
+                preferred_until: 2800,
+                valid_until: 5500,
+            }],
+        };
+        let mut target = Lease {
+            pool: "guest-network".into(),
+            device: "br-guest".into(),
+            interface_index: 9,
+            duid: vec![1; 20],
+            iaid: 1,
+            kind: LeaseKind::Na,
+            assigned: 1,
+            prefix_length: 128,
+            hostname: None,
+            hostname_valid: false,
+            bound: false,
+            is_static: false,
+            configured_host: None,
+            lease_time: 1,
+            valid_until: 1,
+            preferred_until: 1,
+            peer: "[fe80::9]:546".parse().unwrap(),
+            addresses: Vec::new(),
+        };
+        let pool_buffer = target.pool.as_ptr();
+        let duid_buffer = target.duid.as_ptr();
+        target.clone_from(&source);
+        assert_eq!(target, source.clone());
+        assert_eq!(target.pool.as_ptr(), pool_buffer);
+        assert_eq!(target.duid.as_ptr(), duid_buffer);
     }
 
     #[test]
