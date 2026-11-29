@@ -90,6 +90,14 @@ jobs:
           channel=$(sh tools/owrt-tools.sh dnsmasq-toolchain --native --spec "$OWRT_NATIVE_SPEC")
           rustup toolchain install "$channel" --profile minimal
           rustup target add --toolchain "$channel" aarch64-unknown-linux-musl
+          # The frozen product's build slot is an absolute path from its original
+          # host; Cargo hashes it into -Cmetadata, so it cannot move. Runner images
+          # may ship that home as another user's 0750 directory: let the runner
+          # traverse the existing ancestors (ephemeral runner only).
+          if slot=$(sh tools/owrt-tools.sh json-field "$OWRT_NATIVE_SPEC" dnsmasq_build pgo build_slot 2>/dev/null); then
+            id; ls -ld /home /home/* 2>&1 || true
+            sudo sh -c 'd=$(dirname "$1"); while [ "$d" != / ]; do if [ -d "$d" ]; then chmod o+x "$d"; fi; d=$(dirname "$d"); done' sh "$slot"
+          fi
           sh tools/owrt-tools.sh ci-build-dnsmasq "$GITHUB_WORKSPACE/work"
 
       - name: integrate eleven native components and verify the final image

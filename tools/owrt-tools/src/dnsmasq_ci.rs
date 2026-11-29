@@ -203,12 +203,14 @@ pub fn pgo_build_slot(path: &Path) -> Result<PathBuf> {
         )?;
     }
     use std::os::unix::fs::MetadataExt;
+    let owner = fs::metadata(parent).map(|m| m.is_dir().then_some(m.uid()));
     ensure!(
-        parent.is_dir()
-            && fs::metadata(parent)?.uid() == util::uid()
+        matches!(owner, Ok(Some(uid)) if uid == util::uid())
             && !path.exists()
             && !has_symlink_ancestor(path),
-        "PGO build parent is not the runner-owned task directory"
+        "PGO build parent is not the runner-owned task directory: {} (uid {}): {owner:?}",
+        parent.display(),
+        util::uid()
     );
     Ok(path.to_path_buf())
 }
