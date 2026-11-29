@@ -67,7 +67,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PGO_STAGE: ${{ inputs.stage }}
           PGO_SPEC: ${{ inputs.spec }}
-        run: sh tools/owrt-tools.sh ci-check-dnsmasq-pgo-pipeline "$GITHUB_WORKSPACE/work" --stage "$PGO_STAGE" --spec "$PGO_SPEC"
+        run: |
+          # Specs that declare "cargo": "stock" (decision 0020) need a stock Cargo.
+          OWRT_FROZEN_CARGO=$(rustup which --toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" cargo)
+          export OWRT_FROZEN_CARGO
+          sh tools/owrt-tools.sh ci-check-dnsmasq-pgo-pipeline "$GITHUB_WORKSPACE/work" --stage "$PGO_STAGE" --spec "$PGO_SPEC"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: freeze-candidate
         if: success() && inputs.stage == 'candidate-use'

@@ -35,5 +35,6 @@ run 46278726405：原版 Cargo 1.100.0 + rustc 1.98.1 重建出 `b2192268615d7be
 ## 后果
 
 - 以后升级 `rust-toolchain.toml` 时，如果新版原版 Cargo 改了 metadata 算法，v0.3.3 的重建会在 ELF 哈希门禁处失败，而不是悄悄产出不一样的产物。到那时改用冻结通道自带的 Cargo（`rustup which --toolchain <冻结通道> cargo`）即可。
-- `dnsmasq-pgo-candidate` 工作流仍用 fork，它产出的新 spec 不声明 stock。训练和使用 profile 必须用同一种 Cargo。
+- v033 这一组都声明了 stock：`frozen-v033`、`use-v033`（用的是同一个原版训练的 profile `72f89eb4`）和 `generate-v033`。`dnsmasq-pgo-candidate` 工作流也提供 `OWRT_FROZEN_CARGO`。没声明 stock 的 spec 会忽略它，继续用 fork，新训练出来的候选 profile 也是 fork 的。训练和使用 profile 必须用同一种 Cargo。
+- v032 这一组（profile `d4779d76`）早于 fork 的引入，多半也是原版 Cargo 构建的，但还没有实测，暂不标 stock。以后要重建它时，先验证再标。
 - 构建目录是原主机上的绝对路径。workflow 会先为 runner 建好它的父目录，并让各级祖先目录可进入。
