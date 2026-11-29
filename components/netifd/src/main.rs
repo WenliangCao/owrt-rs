@@ -33,6 +33,7 @@ mod wireless;
 
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
+use std::path::Path;
 use std::time::Duration;
 
 use owrt_ubus::blob::{self, BlobBuf, MsgType};
@@ -429,6 +430,13 @@ struct Netifd {
     /// Shell protocol state; also holds a static interface's old config
     /// transiently while a reload switches it to another protocol.
     protos: Vec<(String, proto::ProtoState)>,
+}
+
+/// The bridge the kernel has `port` enslaved to, from `brport/bridge`
+/// under `sysfs` (`/sys/class/net`), as C `system_get_bridge` reads it.
+fn kernel_bridge_of(sysfs: &Path, port: &str) -> Option<String> {
+    let target = std::fs::read_link(sysfs.join(port).join("brport/bridge")).ok()?;
+    Some(target.file_name()?.to_string_lossy().into_owned())
 }
 
 impl Netifd {
@@ -3534,20 +3542,30 @@ impl Netifd {
             Ok(i) if i != 0 => i,
             _ => return,
         };
-        if let Some(d) = self.devices.get(br) {
-            if let Some(b) = &d.bridge {
-                if b.members.iter().any(|m| m == port) {
-                    return;
-                }
-            }
-        }
+        let recorded = self
+            .devices
+            .get(br)
+            .and_then(|d| d.bridge.as_ref())
+            .is_some_and(|b| b.members.iter().any(|m| m == port));
+        // The record alone is not proof: hostapd deletes and recreates its
+        // AP netdev on a reload, and coalesced netlink events may never show
+        // the removal. Like C `system_bridge_addif`, ask the kernel which
+        // bridge the port is in and enslave it when it is not this one.
+        // hostapd may have enslaved the new netdev itself, so the IPv6 and
+        // claim steps below run either way; both are idempotent.
+        let enslaved = kernel_bridge_of(Path::new("/sys/class/net"), port).as_deref() == Some(br);
         // a member with its own `config device` settings (its macaddr, say)
         // gets them before enslaving, so the bridge inherits the configured
-        // MAC rather than the kernel's
-        self.apply_device_settings(port, pi);
-        if let Err(e) = self.sys.bridge_setmaster(pi, bi) {
-            logging::log!(Warning, "cannot add {port} to {br}: {e}");
-            return;
+        // MAC rather than the kernel's; a new member hostapd already
+        // enslaved still gets them
+        if !(recorded && enslaved) {
+            self.apply_device_settings(port, pi);
+        }
+        if !enslaved {
+            if let Err(e) = self.sys.bridge_setmaster(pi, bi) {
+                logging::log!(Warning, "cannot add {port} to {br}: {e}");
+                return;
+            }
         }
         let explicit = self
             .cfg
@@ -3560,14 +3578,22 @@ impl Netifd {
                 logging::log!(Warning, "cannot disable IPv6 on {port}: {e}");
             }
         }
-        self.device_claim(port);
+        // device_claim counts; a recorded member normally holds its claim,
+        // but an observed removal (device_removed) drops claims and keeps
+        // the record, so check the claim itself for a recorded member
+        if !recorded || !self.claims.iter().any(|(n, _)| n == port) {
+            self.device_claim(port);
+        }
+        if recorded && enslaved {
+            return;
+        }
         if let Some(dc) = self.cfg.devices.iter().find(|d| d.name == br) {
             if let Some(mtu) = dc.mtu {
                 let _ = self.sys.set_mtu(bi, mtu);
             }
         }
-        if let Some(d) = self.devices.get_mut(br) {
-            if let Some(b) = &mut d.bridge {
+        if !recorded {
+            if let Some(b) = self.devices.get_mut(br).and_then(|d| d.bridge.as_mut()) {
                 b.members.push(port.to_string());
             }
         }
@@ -6796,5 +6822,28 @@ mod prefix_status_tests {
             assert_eq!(row.get("mask"), Some(&Json::Int(mask as i64)));
         }
         assert_eq!(prefixes, assignment_order);
+    }
+}
+
+#[cfg(test)]
+mod bridge_port_tests {
+    use super::*;
+
+    #[test]
+    fn kernel_bridge_comes_from_the_brport_link() {
+        let sysfs = std::env::temp_dir().join(format!("netifd-brport-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sysfs);
+        // enslaved: brport/bridge -> ../../br-lan, as the kernel exposes it
+        std::fs::create_dir_all(sysfs.join("phy0-ap0/brport")).unwrap();
+        std::os::unix::fs::symlink("../../br-lan", sysfs.join("phy0-ap0/brport/bridge")).unwrap();
+        // recreated by hostapd and not yet enslaved: no brport directory
+        std::fs::create_dir_all(sysfs.join("phy1-ap0")).unwrap();
+        assert_eq!(
+            kernel_bridge_of(&sysfs, "phy0-ap0").as_deref(),
+            Some("br-lan")
+        );
+        assert_eq!(kernel_bridge_of(&sysfs, "phy1-ap0"), None);
+        assert_eq!(kernel_bridge_of(&sysfs, "absent0"), None);
+        let _ = std::fs::remove_dir_all(&sysfs);
     }
 }
