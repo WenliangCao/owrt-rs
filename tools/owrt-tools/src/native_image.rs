@@ -1,4 +1,4 @@
-//! `owrt-tools native-image fetch|prepare|verify WORK SPEC APK`: assemble
+//! `owrt-tools native-image fetch|prepare|substitute|verify WORK SPEC APK`: assemble
 //! and audit an explicitly selected native image. Never contacts a router.
 //!
 //! The existing SDK builds remain the binary provenance source. One APK owns
@@ -457,14 +457,18 @@ pub fn fetch(work: &Path, spec: &Value) -> Result<()> {
     let native = work.join("native");
     fs::create_dir(&native)?;
     let luci = format!("luci-{}.tar.gz", spec["luci_source"].str_field("revision")?);
-    for (key, filename) in [
+    let mut inputs = vec![
         (
             "stock_image",
             spec["stock_image"].str_field("file")?.to_owned(),
+            spec.field("stock_image")?,
         ),
-        ("luci_source", luci.clone()),
-    ] {
-        let source = spec.field(key)?;
+        ("luci_source", luci.clone(), spec.field("luci_source")?),
+    ];
+    for (name, source, filename) in added_packages(spec)? {
+        inputs.push((name, filename, source));
+    }
+    for (key, filename, source) in inputs {
         let target = work.join("dl").join(&filename);
         if !target.exists() {
             let partial = target.with_extension("part");
@@ -502,6 +506,212 @@ pub fn fetch(work: &Path, spec: &Value) -> Result<()> {
         None,
         None,
     )
+}
+
+/// Official packages of the same release that replace stock ones
+/// (`stock_package_substitution`), with their pinned download names.
+fn added_packages(spec: &Value) -> Result<Vec<(&str, &Value, String)>> {
+    let Some(substitution) = spec.get("stock_package_substitution") else {
+        return Ok(Vec::new());
+    };
+    let removed = removed_packages(spec)?;
+    ensure!(!removed.is_empty(), "substitution removes no stock package");
+    let mut added = Vec::new();
+    for (name, item) in substitution.obj_field("add")? {
+        let file = format!("{name}-{}.apk", item.str_field("version")?);
+        ensure!(
+            !removed.contains(name)
+                && is_hex(item.str_field("sha256")?, 64)
+                && item.str_field("url")?.ends_with(&format!("/{file}")),
+            "invalid stock package substitution: {name}"
+        );
+        added.push((name.as_str(), item, file));
+    }
+    ensure!(!added.is_empty(), "substitution adds no package");
+    Ok(added)
+}
+
+fn removed_packages(spec: &Value) -> Result<BTreeSet<String>> {
+    let Some(substitution) = spec.get("stock_package_substitution") else {
+        return Ok(BTreeSet::new());
+    };
+    substitution
+        .field("remove")?
+        .as_array()
+        .ok_or_else(|| util::Error::new("substitution remove must be a list"))?
+        .iter()
+        .map(|name| {
+            name.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| util::Error::new("substitution remove must list names"))
+        })
+        .collect()
+}
+
+/// Replaces stock packages with the spec's pinned official packages, after
+/// the native APK install. OpenWrt signs only the rolling repository index,
+/// not each APK, so the spec's SHA-256 is the trust anchor, as for the stock
+/// image itself. Package scripts stay off, like the native install.
+pub fn substitute(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
+    let added = added_packages(spec)?;
+    if added.is_empty() {
+        return Ok(());
+    }
+    ensure!(
+        util::euid() == 0,
+        "native image substitute requires root to keep stock ownership"
+    );
+    let root = work.join("native/assembled-rootfs");
+    let command = |action: &str| {
+        strings([
+            arg(apk),
+            "--root".into(),
+            arg(&root),
+            "--no-network".into(),
+            "--no-scripts".into(),
+            "--no-logfile".into(),
+            action.into(),
+        ])
+    };
+    let mut remove = command("del");
+    remove.extend(removed_packages(spec)?);
+    let mut add = command("add");
+    add.push("--allow-untrusted".into());
+    for (name, item, file) in &added {
+        let path = work.join("dl").join(file);
+        ensure!(
+            item["sha256"] == sha(&path)?.as_str(),
+            "immutable input mismatch: {name}"
+        );
+        add.push(arg(&path));
+    }
+    util::run_logged(&remove, &work.join("native/substitute-del.log"), None, None)?;
+    util::run_logged(&add, &work.join("native/substitute-add.log"), None, None)?;
+    Ok(())
+}
+
+/// Proves every file the substituted packages own is the pinned APKs' exact
+/// content and that stock files they no longer own are gone. Returns the
+/// paths either side owns, which the unchanged-file audit skips.
+fn verify_substitution(
+    work: &Path,
+    spec: &Value,
+    apk: &Path,
+    previous: &Map<String, Value>,
+) -> Result<BTreeSet<String>> {
+    let added = added_packages(spec)?;
+    if added.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let (root, before) = (work.join("native/rootfs"), work.join("native/base-rootfs"));
+    let names: Vec<String> = added.iter().map(|(name, ..)| (*name).to_owned()).collect();
+    let mut old: Vec<String> = removed_packages(spec)?.into_iter().collect();
+    old.extend(names.iter().filter(|n| previous.contains_key(*n)).cloned());
+    let contents = |root: &Path, names: &[String]| -> Result<BTreeSet<String>> {
+        let rows = packages(apk, root, "name,contents", names)?;
+        ensure!(rows.len() == names.len(), "substituted package missing");
+        let mut paths = BTreeSet::new();
+        for row in rows.values() {
+            for path in row["contents"].as_array().into_iter().flatten() {
+                paths.insert(
+                    path.as_str()
+                        .ok_or_else(|| util::Error::new("apk contents must be paths"))?
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(paths)
+    };
+    let (stock, owned) = (contents(&before, &old)?, contents(&root, &names)?);
+    let extracted = work.join("native/substitution");
+    fs::create_dir(&extracted)?;
+    let mut command = strings([
+        arg(apk),
+        "--no-network".into(),
+        "extract".into(),
+        "--allow-untrusted".into(),
+        "--destination".into(),
+        arg(&extracted),
+    ]);
+    for (name, item, file) in &added {
+        let path = work.join("dl").join(file);
+        ensure!(
+            item["sha256"] == sha(&path)?.as_str(),
+            "immutable input mismatch: {name}"
+        );
+        command.push(arg(&path));
+    }
+    util::run_logged(
+        &command,
+        &work.join("native/substitute-extract.log"),
+        None,
+        None,
+    )?;
+    let mut shipped = BTreeSet::new();
+    for source in util::walk_sorted(&extracted)? {
+        let src = fs::symlink_metadata(&source)?;
+        if src.is_dir() {
+            continue;
+        }
+        let relative = util::display(source.strip_prefix(&extracted).unwrap());
+        let target = root.join(&relative);
+        let dst = fs::symlink_metadata(&target)
+            .map_err(|error| util::Error::new(format!("{relative}: {error}")))?;
+        ensure!(
+            dst.mode() == src.mode() && (dst.uid(), dst.gid()) == (src.uid(), src.gid()),
+            "substituted file metadata differs: {relative}"
+        );
+        if src.file_type().is_symlink() {
+            ensure!(
+                dst.file_type().is_symlink() && fs::read_link(&source)? == fs::read_link(&target)?,
+                "substituted link differs: {relative}"
+            );
+        } else {
+            ensure!(
+                dst.is_file() && sha(&source)? == sha(&target)?,
+                "substituted file differs: {relative}"
+            );
+        }
+        shipped.insert(relative);
+    }
+    ensure!(
+        shipped == owned,
+        "substituted package contents differ from the pinned APKs"
+    );
+    for path in stock.difference(&owned) {
+        ensure!(
+            !exists_or_link(&root.join(path)),
+            "replaced stock file left: {path}"
+        );
+    }
+    Ok(stock.union(&owned).cloned().collect())
+}
+
+/// Release record of a stock package substitution; `Null` when none.
+fn substitution_record(spec: &Value, installed: &Map<String, Value>) -> Result<Value> {
+    let added = added_packages(spec)?;
+    if added.is_empty() {
+        return Ok(Value::Null);
+    }
+    let mut replaced = Map::new();
+    let mut names = removed_packages(spec)?;
+    names.extend(added.iter().map(|(name, ..)| (*name).to_owned()));
+    for name in names {
+        if let Some(record) = installed.get(&name) {
+            replaced.insert(name, json!(record.str_field("version")?));
+        }
+    }
+    let mut packages = Map::new();
+    for (name, item, _) in &added {
+        packages.insert(
+            (*name).to_owned(),
+            json!({"version": item["version"], "sha256": item["sha256"], "url": item["url"]}),
+        );
+    }
+    Ok(json!({
+        "reason": spec["stock_package_substitution"]["reason"],
+        "replaced_stock_versions": replaced, "installed": packages,
+    }))
 }
 
 fn release_version(version: &str) -> Vec<u64> {
@@ -780,7 +990,7 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         .map(|name| (name.clone(), installed[name].clone()))
         .collect();
     let count = components.len();
-    let manifest = json!({
+    let mut manifest = json!({
         "schema": 2, "layout": layout, "source_commit": image["source_commit"],
         "openwrt": spec["openwrt"], "profile": spec["profile"],
         "package": spec["package"], "version": spec["version"],
@@ -790,6 +1000,10 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         "stock_packages": stock_packages,
         "recovery": format!("owrt-recover-c stages all {count} stock programs and exact dnsmasq init/ACL; reboot separately"),
     });
+    let substitution = substitution_record(spec, &installed)?;
+    if !substitution.is_null() {
+        manifest["stock_package_substitution"] = substitution;
+    }
     util::write_json(&payload.join(METADATA).join("release.json"), &manifest)?;
     fs::write(payload.join(METADATA).join("rust.sha256"), &rust_sums)?;
     fs::write(payload.join(METADATA).join("stock.sha256"), &stock_sums)?;
@@ -1047,14 +1261,34 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         .map(|name| format!("luci-i18n-{name}-zh-cn"))
         .collect();
     let package = spec.str_field("package")?;
-    let mut expected: BTreeSet<String> = previous.keys().cloned().collect();
+    let (removed, added) = (removed_packages(spec)?, added_packages(spec)?);
+    let substituted: BTreeSet<&str> = removed
+        .iter()
+        .map(String::as_str)
+        .chain(added.iter().map(|(name, ..)| *name))
+        .collect();
+    let mut expected: BTreeSet<String> = previous
+        .keys()
+        .filter(|name| !removed.contains(*name))
+        .cloned()
+        .collect();
     expected.insert(package.to_owned());
     expected.extend(translations.iter().cloned());
+    expected.extend(added.iter().map(|(name, ..)| (*name).to_owned()));
     ensure!(
         installed.keys().cloned().collect::<BTreeSet<_>>() == expected,
         "installed package set differs"
     );
-    for (name, record) in &previous {
+    for (name, item, _) in &added {
+        ensure!(
+            installed[*name]["version"] == item["version"],
+            "substituted package version differs: {name}"
+        );
+    }
+    for (name, record) in previous
+        .iter()
+        .filter(|(name, _)| !substituted.contains(name.as_str()))
+    {
         ensure!(
             installed.get(name) == Some(record),
             "execution-plane package drift: {name}"
@@ -1155,6 +1389,9 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         ensure!(has_start_link(&rc, "odhcpd")?, "odhcpd");
     }
     ensure!(has_start_link(&rc, "dnsmasq")?, "dnsmasq");
+    if !added.is_empty() {
+        ensure!(has_start_link(&rc, "wpad")?, "wpad");
+    }
     for name in ["shadow", "passwd"] {
         ensure!(
             fs::read(root.join("etc").join(name))? == fs::read(before.join("etc").join(name))?,
@@ -1180,6 +1417,7 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         })
         .collect();
     replaced.extend(json_object(&manifest["integration_files"])?.keys().cloned());
+    replaced.extend(verify_substitution(work, spec, apk, &previous)?);
     let mut checked = 0;
     for source in util::walk_sorted(&before)? {
         let relative = util::display(source.strip_prefix(&before).unwrap());
@@ -1268,7 +1506,13 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         ("unchanged_execution_files".into(), json!(checked)),
         (
             "stock_package_versions_unchanged".into(),
-            json!(previous.len()),
+            json!(
+                previous.len()
+                    - substituted
+                        .iter()
+                        .filter(|n| previous.contains_key(**n))
+                        .count()
+            ),
         ),
         (
             "production_Chinese_catalogs_identical".into(),
@@ -1310,6 +1554,10 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         ("flashed", json!(false)),
     ] {
         result.insert(key.into(), value);
+    }
+    if let Some(record) = manifest.get("stock_package_substitution") {
+        result.insert("stock_package_substitution".into(), record.clone());
+        result["validation"]["substituted_packages_match_pinned_apks"] = json!(added.len());
     }
     let result = Value::Object(result);
     util::write_json(&output.join("manifest.json"), &result)?;
@@ -1369,8 +1617,9 @@ pub fn main(raw: &[String]) -> Result<i32> {
     match action.as_str() {
         "fetch" => fetch(&work, &spec)?,
         "prepare" => prepare(&work, &spec, &apk)?,
+        "substitute" => substitute(&work, &spec, &apk)?,
         "verify" => verify(&work, &spec, &apk)?,
-        other => util::bail!("action must be fetch, prepare or verify, not {other:?}"),
+        other => util::bail!("action must be fetch, prepare, substitute or verify, not {other:?}"),
     }
     Ok(0)
 }
@@ -2176,5 +2425,73 @@ mod tests {
         assert!(names.contains("manifests/release-25.12.6.json"));
         assert!(!names.contains("manifests/release-25.12.5.json"));
         let _ = package::SELF_INPUT;
+    }
+
+    #[test]
+    fn substitution_pins_official_packages_of_the_release() {
+        let spec = spec_file("packaging/image/native-25.12.6.json");
+        let added = added_packages(&spec).unwrap();
+        let names: Vec<&str> = added.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(names, ["hostapd-common", "wpad-mbedtls"]);
+        assert_eq!(
+            removed_packages(&spec).unwrap(),
+            BTreeSet::from(["wpad-basic-mbedtls".to_owned()])
+        );
+        let installed = Map::from_iter([
+            ("hostapd-common".to_owned(), json!({"version": "r6"})),
+            ("wpad-basic-mbedtls".to_owned(), json!({"version": "r6"})),
+            ("procd".to_owned(), json!({"version": "p"})),
+        ]);
+        let record = substitution_record(&spec, &installed).unwrap();
+        assert_eq!(
+            record["replaced_stock_versions"],
+            json!({"hostapd-common": "r6", "wpad-basic-mbedtls": "r6"})
+        );
+        assert_eq!(
+            record["installed"]["wpad-mbedtls"]["sha256"],
+            added[1].1["sha256"]
+        );
+        assert!(substitution_record(&next_spec(), &installed)
+            .unwrap()
+            .is_null());
+
+        for (field, value) in [
+            ("url", json!("https://example.invalid/other.apk")),
+            ("sha256", json!("00")),
+        ] {
+            let mut bad = spec.clone();
+            bad["stock_package_substitution"]["add"]["wpad-mbedtls"][field] = value;
+            assert!(added_packages(&bad).is_err(), "{field}");
+        }
+        let mut bad = spec.clone();
+        bad["stock_package_substitution"]["remove"] = json!(["wpad-mbedtls"]);
+        assert!(added_packages(&bad).is_err());
+        bad["stock_package_substitution"]["remove"] = json!([]);
+        assert!(added_packages(&bad).is_err());
+    }
+
+    /// Needs root, an OpenWrt APK and a WORK with `native/base-rootfs`,
+    /// a copy of it as `native/assembled-rootfs` and the pinned APKs in `dl/`.
+    #[test]
+    #[ignore = "needs root and an extracted stock rootfs"]
+    fn substitution_on_a_stock_rootfs() {
+        let work = PathBuf::from(std::env::var("OWRT_SUBSTITUTION_WORK").unwrap());
+        let apk = PathBuf::from(std::env::var("OWRT_SUBSTITUTION_APK").unwrap());
+        let spec = spec_file("packaging/image/native-25.12.6.json");
+        let previous = installed_packages(&apk, &work.join("native/base-rootfs")).unwrap();
+        substitute(&work, &spec, &apk).unwrap();
+        std::os::unix::fs::symlink("assembled-rootfs", work.join("native/rootfs")).unwrap();
+        let paths = verify_substitution(&work, &spec, &apk, &previous).unwrap();
+        assert!(paths.contains("usr/sbin/wpad") && paths.contains("etc/init.d/wpad"));
+        fs::write(
+            work.join("native/assembled-rootfs/usr/sbin/wpad"),
+            "tampered",
+        )
+        .unwrap();
+        fs::remove_dir_all(work.join("native/substitution")).unwrap();
+        assert!(verify_substitution(&work, &spec, &apk, &previous)
+            .unwrap_err()
+            .to_string()
+            .contains("usr/sbin/wpad"));
     }
 }

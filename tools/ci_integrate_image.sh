@@ -38,6 +38,9 @@ sudo -n cp -a "$work/native/base-rootfs" "$work/native/assembled-rootfs"
 sudo -n "$apk" --root "$work/native/assembled-rootfs" --no-network --no-scripts --no-logfile \
     --allow-untrusted add "$work"/native/*.apk > "$work/native/install.log" 2>&1 \
     || { tail -50 "$work/native/install.log"; exit 1; }
+# Spec-pinned official packages of this release that replace stock ones
+# (full wpad for 802.11v); verify audits them against the pinned APKs.
+sudo -n "$tools" native-image substitute "$work" "$spec" "$apk"
 epoch=$(git -C "$repo" show -s --format=%ct HEAD)
 # These are the exact ImageBuilder squashfs settings for this target. Device
 # nodes and ownership already come from the original rootfs, including console.

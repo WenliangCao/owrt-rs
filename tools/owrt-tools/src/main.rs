@@ -35,7 +35,7 @@ commands:
   core-manifest OUT COMMIT VERSION STAGING BINARY...  core binary identity record
   gen-ethtool-modes MODES_H ETHTOOL_H  netifd ethtool_modes.rs
   gen-netdev-types IF_ARP_H        netifd netdev_types.rs
-  native-image ACTION WORK SPEC APK fetch|prepare|verify the native image
+  native-image ACTION WORK SPEC APK fetch|prepare|substitute|verify the native image
   native-image-check ROOTFS OUT    offline migration/recovery/reinstall checks
   native-package-reinstall-selftest ROOTFS APKS OUT
   native-apk-fixtures ROOTFS NATIVE_APK APK OUT
