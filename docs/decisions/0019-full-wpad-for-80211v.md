@@ -37,5 +37,7 @@ OpenWrt 25.12 不给单个 APK 签名，只签名滚动更新的 `packages.adb` 
 
 - 新增 `/etc/config/radius`、`/etc/init.d/radius`、`/usr/sbin/hostapd-radius`。因为装包时 `--no-scripts`，radius 服务不会被启用。
 - `owrt-recover-c` 不回退 wpad：它是上游 C 程序，不在 Rust 组件范围内。
-- 风险：feed 出 r8 后，downloads.openwrt.org 上的 r7 会消失，`fetch` 会因此失败。需要把这两个 APK 做成持久的 release 资产，再把 spec 的 `url` 指过去。
+- 风险：feed 出 r8 后，downloads.openwrt.org 上的 r7 会消失，`fetch` 会因此失败。为此，`verify` 把这两个 APK 一起放进输出目录和 `apk_sha256`：打标签发布时，它们会作为 `*.apk` 资产上传，也会进入 `build-inputs-and-packages.tar.gz`。r7 下架后，把 spec 的 `url` 改指向这些资产即可重建。
+- world 里两个包是按哈希钉住的文件安装（和 native 包本身相同）。设备上执行 `apk upgrade` 不会自动把它们换成 feed 的新版本。
+- 已知审计边界（之前就存在，不是本次引入）：base 里没有的新路径，只有声明的组件、集成文件和替换包拥有的文件会被检查；不属于任何包的残留文件不会被发现。
 - 802.11k/v 的实际启用（`ieee80211k`、`bss_transition` 等 wireless 选项）属于设备配置，不在镜像里。

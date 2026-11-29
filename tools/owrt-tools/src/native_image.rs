@@ -1457,7 +1457,10 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         .into_iter()
         .next()
         .ok_or_else(|| util::Error::new("no sysupgrade image"))?;
-    let apks = entries(&work.join("native"), |n| n.ends_with(".apk"))?;
+    let mut apks = entries(&work.join("native"), |n| n.ends_with(".apk"))?;
+    // Ship the pinned substitution APKs too: the feed drops them on the next
+    // revision, and the release must stay rebuildable and auditable offline.
+    apks.extend(added.iter().map(|(.., file)| work.join("dl").join(file)));
     for source in std::iter::once(&image).chain(&apks) {
         util::copy2(source, &output.join(source.file_name().unwrap()))?;
     }
