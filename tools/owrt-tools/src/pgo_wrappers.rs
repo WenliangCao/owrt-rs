@@ -245,10 +245,7 @@ pub fn compile_artifact(plan: &Value, argv: &[String], env: &Env) -> Result<i32>
     let version = util::output(&[cargo.to_owned(), "-V".into()], None, Some(env))?
         .trim()
         .to_owned();
-    ensure!(
-        version.contains("huacnlee/cargo"),
-        "build requires huacnlee/cargo"
-    );
+    crate::cargo_build::check_kind(&version, plan["stock_cargo"] == true)?;
     let dest = PathBuf::from(field(plan, "install_elf")?);
     let receipt = PathBuf::from(field(plan, "artifact_receipt")?);
     std::fs::create_dir_all(dest.parent().unwrap())?;

@@ -41,13 +41,31 @@ pub fn compiler(channel: &str, env: &mut Env, out: &Path) -> Result<Value> {
 
 /// Requires the shared Cargo fork and returns its `-V` line.
 pub fn require_fork(cargo: &Path, env: &Env, log: &Path) -> Result<String> {
+    identify(cargo, false, env, log)
+}
+
+/// Runs `cargo -V` and requires the expected kind: the shared-cache fork,
+/// or, for a frozen product only, a stock Cargo. The fork computes different
+/// `-C metadata`, so it changes v0 symbol names and cannot reproduce an ELF
+/// or reuse a PGO profile made with stock Cargo.
+pub fn identify(cargo: &Path, stock: bool, env: &Env, log: &Path) -> Result<String> {
     let version = util::run_logged(&[util::display(cargo), "-V".into()], log, None, Some(env))?;
     let version = version.trim().to_owned();
-    ensure!(
-        version.contains("huacnlee/cargo"),
-        "build requires huacnlee/cargo"
-    );
+    check_kind(&version, stock)?;
     Ok(version)
+}
+
+pub fn check_kind(version: &str, stock: bool) -> Result<()> {
+    let fork = version.contains("huacnlee/cargo");
+    if stock {
+        ensure!(
+            version.starts_with("cargo ") && !fork,
+            "frozen product requires a stock Cargo"
+        );
+    } else {
+        ensure!(fork, "build requires huacnlee/cargo");
+    }
+    Ok(())
 }
 
 /// Copies the frozen recipe, removing only the obsolete explicit target
@@ -175,6 +193,15 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("obsolete SDK build adapter"));
+    }
+
+    #[test]
+    fn frozen_products_take_only_stock_cargo_and_others_only_the_fork() {
+        let fork = "cargo 1.102.0 (d69fa5ba0 2026-11-16) (huacnlee/cargo 0.103.0-1)";
+        let stock = "cargo 1.100.0 (3acc79c0c 2026-11-05)";
+        assert!(check_kind(fork, false).is_ok() && check_kind(stock, true).is_ok());
+        assert!(check_kind(stock, false).is_err() && check_kind(fork, true).is_err());
+        assert!(check_kind("", true).is_err());
     }
 
     #[test]
