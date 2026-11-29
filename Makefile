@@ -88,5 +88,5 @@ image:
 ci-image:
 	OPENWRT_VERSION=$(VERSION) sh tools/ci_build_image.sh work
 	OPENWRT_VERSION=$(VERSION) OWRT_CORE_INCLUDE_ODHCPD=1 sh tools/ci_build_core.sh work
-	OPENWRT_VERSION=$(VERSION) $(OWRT_TOOLS) ci-build-dnsmasq work
+	OPENWRT_VERSION=$(VERSION) OWRT_FROZEN_CARGO=$$(rustup which --toolchain "$$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" cargo) $(OWRT_TOOLS) ci-build-dnsmasq work
 	OPENWRT_VERSION=$(VERSION) sh tools/ci_integrate_image.sh work

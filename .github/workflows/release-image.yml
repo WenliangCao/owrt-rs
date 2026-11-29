@@ -97,13 +97,15 @@ jobs:
           # (ephemeral runner only).
           if slot=$(sh tools/owrt-tools.sh json-field "$OWRT_NATIVE_SPEC" dnsmasq_build pgo build_slot 2>/dev/null); then
             id; ls -ld /home /home/* 2>&1 || true
+            case "$slot" in /*) ;; *) echo "build slot must be absolute: $slot" >&2; exit 1 ;; esac
             sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$(dirname "$slot")"
             sudo sh -c 'd=$(dirname "$1"); while [ "$d" != / ]; do chmod o+rx "$d"; d=$(dirname "$d"); done' sh "$slot"
             ls -ld "$(dirname "$slot")"
           fi
-          # Only this frozen build uses stock Cargo (decision 0020): the shared-cache
-          # fork changes -C metadata, so its symbols match neither the accepted ELF
-          # nor its PGO profile. Use the repository's pinned stock Cargo.
+          # A spec whose dnsmasq_build says "cargo": "stock" rebuilds with stock
+          # Cargo (decision 0020): the shared-cache fork changes -C metadata, so its
+          # symbols match neither that accepted ELF nor its PGO profile. Offer the
+          # repository's pinned stock Cargo; fork-accepted specs ignore it.
           OWRT_FROZEN_CARGO=$(rustup which --toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" cargo)
           export OWRT_FROZEN_CARGO
           sh tools/owrt-tools.sh ci-build-dnsmasq "$GITHUB_WORKSPACE/work"

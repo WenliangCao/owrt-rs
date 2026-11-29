@@ -699,18 +699,24 @@ pub fn build(
     );
     env.insert("SOURCE_DATE_EPOCH".into(), epoch.clone());
     env.insert("CARGO_BUILD_JOBS".into(), "1".into());
-    // A frozen product reproduces its accepted ELF and PGO profile, which were
-    // made with stock Cargo; the release workflow names one. Everything else
+    // A product the spec marks `"cargo": "stock"` was accepted with stock
+    // Cargo; its ELF and PGO profile depend on stock -C metadata, so the
+    // caller must name a stock Cargo (OWRT_FROZEN_CARGO). Every other product
     // builds with the shared-cache fork.
-    let stock = std::env::var_os("OWRT_FROZEN_CARGO").map(PathBuf::from);
-    let cargo = match &stock {
-        Some(path) => path.clone(),
-        None => {
-            package::which("cargo").ok_or_else(|| util::Error::new("cargo executable missing"))?
-        }
+    let stock = match spec.get("cargo").and_then(Value::as_str) {
+        None => false,
+        Some("stock") => true,
+        Some(other) => util::bail!("unknown dnsmasq_build cargo kind: {other}"),
     };
+    let cargo =
+        if stock {
+            PathBuf::from(std::env::var_os("OWRT_FROZEN_CARGO").ok_or_else(|| {
+                util::Error::new("spec requires stock Cargo; set OWRT_FROZEN_CARGO")
+            })?)
+        } else {
+            package::which("cargo").ok_or_else(|| util::Error::new("cargo executable missing"))?
+        };
     let cargo = package::safe_path(&std::path::absolute(cargo)?)?;
-    let stock = stock.is_some();
     let gcc = toolchain.join("bin/aarch64-openwrt-linux-musl-gcc");
     let version_of = |program: &Path, flag: &str, log: &str, env: Option<&Env>| -> Result<Value> {
         Ok(json!(util::run_logged(

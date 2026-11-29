@@ -770,6 +770,8 @@ pub fn clean_build_env() -> Env {
         "RUSTFLAGS",
         "CARGO_BUILD_TARGET",
         "CARGO_TARGET_DIR",
+        "CARGO_BUILD_TARGET_DIR",
+        "CARGO_BUILD_BUILD_DIR",
     ] {
         env.remove(name);
     }

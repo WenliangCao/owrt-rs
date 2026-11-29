@@ -454,7 +454,8 @@
       },
       "physical_router_touched": false,
       "performance_verdict": false
-    }
+    },
+    "cargo": "stock"
   },
   "stock_package_substitution": {
     "reason": "802.11v BSS transition and WNM sleep: wpad-basic-mbedtls has 802.11k but not 802.11v; wpad-mbedtls has both",
