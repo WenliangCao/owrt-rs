@@ -5,6 +5,7 @@
 //! SDK recipe invokes a copy installed as `pgo-cargo` or `map-cc`.
 
 mod bench;
+mod cargo_build;
 mod core_manifest;
 mod device;
 mod dnsmasq_ci;
@@ -30,10 +31,11 @@ commands:
   ci-build-dnsmasq WORK            release dnsmasq build (frozen PGO)
   ci-check-dnsmasq-target WORK     diagnostic dnsmasq target build
   ci-check-dnsmasq-pgo-pipeline    canonical PGO stage build
+  dnsmasq-toolchain --spec S [--native]  Rust channel of a frozen dnsmasq product
   core-manifest OUT COMMIT VERSION STAGING BINARY...  core binary identity record
   gen-ethtool-modes MODES_H ETHTOOL_H  netifd ethtool_modes.rs
   gen-netdev-types IF_ARP_H        netifd netdev_types.rs
-  native-image ACTION WORK SPEC APK fetch|prepare|verify the native image
+  native-image ACTION WORK SPEC APK fetch|prepare|substitute|verify the native image
   native-image-check ROOTFS OUT    offline migration/recovery/reinstall checks
   native-package-reinstall-selftest ROOTFS APKS OUT
   native-apk-fixtures ROOTFS NATIVE_APK APK OUT
@@ -80,6 +82,7 @@ fn dispatch(program: &str, args: &[String]) -> util::Result<i32> {
         "ci-build-dnsmasq" => dnsmasq_ci::build_main(rest),
         "ci-check-dnsmasq-target" => dnsmasq_ci::target_main(rest),
         "ci-check-dnsmasq-pgo-pipeline" => dnsmasq_ci::pgo_pipeline_main(rest),
+        "dnsmasq-toolchain" => dnsmasq_ci::toolchain_main(rest),
         "core-manifest" => core_manifest::main(rest),
         "gen-ethtool-modes" => generate::ethtool_main(rest),
         "gen-netdev-types" => generate::netdev_main(rest),

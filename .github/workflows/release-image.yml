@@ -11,6 +11,9 @@ on:
         description: OpenWrt release (needs packaging/image/packages-<version>.txt)
         default: "25.12.6"
         required: true
+      native_spec:
+        description: Committed candidate native spec (empty preserves the historical version spec)
+        type: string
   push:
     tags: ["v*"]
 
@@ -23,18 +26,17 @@ concurrency:
 
 jobs:
   image:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       OPENWRT_VERSION: ${{ github.event.inputs.openwrt_version || '25.12.6' }}
       OWRT_CORE_INCLUDE_ODHCPD: "1"
+      OWRT_NATIVE_SPEC: ${{ inputs.native_spec || format('packaging/image/native-{0}.json', inputs.openwrt_version || '25.12.6') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
-      - name: install verified mr-boxington
-        run: sh tools/install_mbx.sh
       - name: rust toolchain (pinned by rust-toolchain.toml)
         id: rust
         run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
@@ -43,6 +45,8 @@ jobs:
         with:
           toolchain: ${{ steps.rust.outputs.channel }}
           targets: aarch64-unknown-linux-musl
+      - name: install verified huacnlee/cargo
+        run: sh tools/install_cargo.sh
 
       - name: host packages for the SDK / ImageBuilder
         run: |
@@ -69,8 +73,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.cache/mbx
-          key: mbx-1.26.0-release-${{ hashFiles('components/*/Cargo.lock') }}
+          key: cargo-0.103.0-1-release-${{ hashFiles('components/*/Cargo.lock') }}
 
       - name: build apks and image
         run: sh tools/ci_build_image.sh "$GITHUB_WORKSPACE/work"
@@ -82,7 +85,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cargo test --locked --manifest-path tools/owrt-tools/Cargo.toml -- dnsmasq_ci native_image
+          cargo test --locked --manifest-path tools/owrt-tools/Cargo.toml -- dnsmasq_ci native_image cargo_build pgo_wrappers
+          # The frozen dnsmasq product keeps the compiler its profile was trained with.
+          channel=$(sh tools/owrt-tools.sh dnsmasq-toolchain --native --spec "$OWRT_NATIVE_SPEC")
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add --toolchain "$channel" aarch64-unknown-linux-musl
           sh tools/owrt-tools.sh ci-build-dnsmasq "$GITHUB_WORKSPACE/work"
 
       - name: integrate eleven native components and verify the final image
@@ -111,6 +118,7 @@ jobs:
             work/out/dnsmasq/manifest.json
             work/out/dnsmasq/pgo-*.json
             work/out/dnsmasq/pgo-compilation/*
+            work/out/dnsmasq/cargo-*.json*
             work/native/*.log
             work/native/build-inputs.json
           retention-days: 90

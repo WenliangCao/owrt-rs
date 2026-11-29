@@ -198,7 +198,7 @@ pub fn prepare(
     let canonical_run = &validation["canonical_run"];
     let run_url = format!("{REPO_URL}/actions/runs/{canonical_run}");
     let firmware_sha = sha(&firmware)?;
-    let result = json!({
+    let mut result = json!({
         "schema": 1, "release_tag": tag, "release_kind": "qualified native AX3000T firmware milestone",
         "build_source_commit": source, "tag_target_commit": source, "evidence_commit": evidence,
         "canonical_run_url": run_url,
@@ -214,6 +214,9 @@ pub fn prepare(
                           "physical_power_trials_observed": validation["physical_retest"]["successful_trials_observed"],
                           "temporary_trial_tools_removed": true, "private_configuration_included": false},
     });
+    if let Some(record) = manifest.get("stock_package_substitution") {
+        result["stock_package_substitution"] = record.clone();
+    }
     fs::write(
         out.join("release-manifest.json"),
         util::pretty_json_unicode(&result) + "\n",

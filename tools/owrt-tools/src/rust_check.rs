@@ -181,7 +181,7 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
         vec![]
     };
     let cargo = |verb: &str, rest: &[Vec<String>]| -> Vec<String> {
-        let mut command = strings(["mbx", verb]);
+        let mut command = strings(["cargo", verb]);
         for part in rest {
             command.extend(part.iter().cloned());
         }
@@ -191,7 +191,7 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
     match mode {
         "fmt-check" => rows.push((
             "fmt".into(),
-            strings(["mbx", "fmt", "--manifest-path", &manifest_text, "--check"]),
+            strings(["cargo", "fmt", "--manifest-path", &manifest_text, "--check"]),
         )),
         "build" => rows.push((
             "build".into(),
@@ -271,6 +271,14 @@ fn has_examples(manifest: &Path) -> Result<bool> {
 pub type Executor<'a> = dyn FnMut(&[String], &Path, &Env) -> Result<()> + 'a;
 
 fn execute(command: &[String], log: &Path, env: &Env) -> Result<()> {
+    if command[0] == "cargo" {
+        let version = util::output(&strings(["cargo", "-V"]), None, Some(env))?;
+        ensure!(
+            version.contains("huacnlee/cargo"),
+            "Rust gates require huacnlee/cargo: {}",
+            version.trim()
+        );
+    }
     println!("+ {}", command.join(" "));
     std::fs::create_dir_all(log.parent().unwrap())?;
     let code = util::run_to_log(command, log, Some(&util::repo()), Some(env))?;
@@ -297,7 +305,7 @@ fn namespace_tests(
         (strings(["--bin", "dnsmasq-rs"]), "bin"),
     ] {
         let mut base = strings([
-            "mbx",
+            "cargo",
             "test",
             "--locked",
             "--manifest-path",
@@ -356,6 +364,11 @@ fn gates(
         let flags = format!("{} -Dwarnings", env.get(key).map_or("", String::as_str));
         env.insert(key.into(), flags.trim().to_owned());
     }
+    let flags = format!(
+        "{} -Dnever-type-fallback-flowing-into-unsafe",
+        env["RUSTFLAGS"]
+    );
+    env.insert("RUSTFLAGS".into(), flags);
     let mut manifests: Vec<PathBuf> = if benchmark {
         vec![root.join("tools/benchmark/Cargo.toml")]
     } else {
@@ -391,7 +404,7 @@ fn gates(
         let fuzz = util::display(&root.join("components/dnsmasq/fuzz/Cargo.toml"));
         let command = if mode == "check" {
             strings([
-                "mbx",
+                "cargo",
                 "check",
                 "--locked",
                 "--manifest-path",
@@ -401,7 +414,7 @@ fn gates(
                 "--bins",
             ])
         } else {
-            strings(["mbx", "fmt", "--manifest-path", &fuzz, "--check"])
+            strings(["cargo", "fmt", "--manifest-path", &fuzz, "--check"])
         };
         exec(
             &command,
@@ -435,9 +448,15 @@ pub fn main(raw: &[String]) -> Result<i32> {
         "run Rust gates as an ordinary user; only the test runner uses sudo"
     );
     ensure!(
-        util::output(&strings(["sh", "-c", "command -v mbx"]), None, None).is_ok(),
-        "mbx is required; CI installs the pinned verified release"
+        util::output(&strings(["sh", "-c", "command -v cargo"]), None, None).is_ok(),
+        "cargo is required; CI installs the verified huacnlee/cargo release"
     );
+    // Name the real compiler: the shared Cargo cache keys on RUSTC, and a
+    // rustup proxy has one path for every toolchain.
+    if std::env::var_os("RUSTC").is_none() {
+        let rustc = util::output(&strings(["rustup", "which", "rustc"]), None, None)?;
+        std::env::set_var("RUSTC", rustc.trim());
+    }
     let version = util::output(&strings(["rustc", "-vV"]), None, None)?;
     let host = version
         .split("host: ")
@@ -513,7 +532,7 @@ mod tests {
         assert_eq!(
             fuzz_rows,
             [&strings([
-                "mbx",
+                "cargo",
                 "check",
                 "--locked",
                 "--manifest-path",
@@ -532,7 +551,7 @@ mod tests {
         let fuzz = util::display(&util::repo().join("components/dnsmasq/fuzz/Cargo.toml"));
         let (commands, summary) = recorded("fmt-check", false);
         assert!(commands.contains(&strings([
-            "mbx",
+            "cargo",
             "fmt",
             "--manifest-path",
             &fuzz,
@@ -584,7 +603,7 @@ mod tests {
             ["test-default", "test-all-features"]
         );
         for (_, command) in &tests {
-            assert_eq!(command[0], "mbx");
+            assert_eq!(command[0], "cargo");
             for flag in ["--locked", "--all-targets", "--test-threads=1"] {
                 assert!(command.contains(&flag.to_owned()), "{flag}");
             }

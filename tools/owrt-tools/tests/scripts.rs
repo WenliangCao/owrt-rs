@@ -1,4 +1,4 @@
-//! Shell recipes owrt-tools drives: the mbx SDK adapter and the core release
+//! Shell recipes owrt-tools drives: the Cargo SDK adapter and the core release
 //! recipe, run with recording stubs. Nothing is compiled.
 
 use std::collections::BTreeSet;
@@ -54,10 +54,12 @@ const RECORDER: &str = r#"#!/bin/sh
 name=${0##*/}
 { printf '%s\t%s\t%s' "$name" "${RUSTFLAGS-}" "${TMPDIR-}"; for arg; do printf '\t%s' "$arg"; done; printf '\n'; } >> "$CALL_LOG"
 case $name in
-cargo) printf 'cargo %s (fixture)\n' "$CARGO_VERSION" ;;
+cargo) printf 'cargo %s\n' "$CARGO_VERSION" ;;
 rustc) printf 'rustc %s (fixture)\n' "$RUSTC_VERSION" ;;
 esac
 "#;
+
+const FORK_VERSION: &str = "1.102.0 (huacnlee/cargo 0.103.0-1)";
 
 struct Adapter {
     dir: TempDir,
@@ -68,17 +70,16 @@ struct Adapter {
 struct Call {
     tool: String,
     flags: String,
-    tmpdir: String,
     argv: Vec<String>,
 }
 
 impl Adapter {
     fn new() -> Self {
-        let dir = TempDir::new("owrt-mbx-cargo");
+        let dir = TempDir::new("owrt-cargo-adapter");
         let root = &dir.0;
         fs::create_dir_all(root.join("tools")).unwrap();
         fs::create_dir_all(root.join("bin")).unwrap();
-        for name in ["mbx_cargo.sh", "toolchain_identity.sh"] {
+        for name in ["cargo.sh", "toolchain_identity.sh"] {
             fs::copy(
                 repo().join("tools").join(name),
                 root.join("tools").join(name),
@@ -90,7 +91,7 @@ impl Adapter {
             root.join("rust-toolchain.toml"),
         )
         .unwrap();
-        for name in ["cargo", "rustc", "mbx"] {
+        for name in ["cargo", "rustc"] {
             write_exec(&root.join("bin").join(name), RECORDER);
         }
         let pin = pin();
@@ -116,9 +117,10 @@ impl Adapter {
             ),
             ("CALL_LOG", root.join("calls.log").display().to_string()),
             ("CARGO_HOME", root.join(".cargo").display().to_string()),
-            ("CARGO_VERSION", pin.clone()),
+            ("CARGO_VERSION", FORK_VERSION.to_owned()),
             ("RUSTC_VERSION", pin.clone()),
             ("RUSTUP_TOOLCHAIN", pin.clone()),
+            ("RUSTC", root.join("bin/rustc").display().to_string()),
         ] {
             env.push((key.to_owned(), value));
         }
@@ -141,7 +143,7 @@ impl Adapter {
     }
 
     fn adapter(&self, args: &[&str]) -> Output {
-        let script = self.dir.0.join("tools/mbx_cargo.sh");
+        let script = self.dir.0.join("tools/cargo.sh");
         let mut full = vec![script.to_str().unwrap()];
         full.extend(args);
         self.run("sh", &full, &[])
@@ -157,8 +159,8 @@ impl Adapter {
                 Call {
                     tool: fields.next().unwrap(),
                     flags: fields.next().unwrap(),
-                    tmpdir: fields.next().unwrap(),
-                    argv: fields.collect(),
+                    // TMPDIR, recorded for diagnosis only.
+                    argv: fields.skip(1).collect(),
                 }
             })
             .collect()
@@ -166,13 +168,10 @@ impl Adapter {
 }
 
 #[test]
-fn version_queries_use_cargo_but_compilation_uses_mbx_without_flag_changes() {
+fn build_preserves_arguments_and_flags() {
     let mut fixture = Adapter::new();
     let version = fixture.adapter(&["-V"]);
-    assert_eq!(
-        String::from_utf8_lossy(&version.stdout).trim(),
-        format!("cargo {} (fixture)", fixture.pin)
-    );
+    assert!(String::from_utf8_lossy(&version.stdout).contains("huacnlee/cargo"));
     assert!(fixture.adapter(&["--version"]).status.success());
     let flags = "-Dwarnings -Cprofile-use=/tmp/fixed.profdata";
     fixture.set("RUSTFLAGS", flags);
@@ -182,46 +181,39 @@ fn version_queries_use_cargo_but_compilation_uses_mbx_without_flag_changes() {
         "--manifest-path",
         "/tmp/source with space/Cargo.toml",
     ];
-    assert!(fixture.adapter(&args).status.success());
+    let result = fixture.adapter(&args);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
     let calls = fixture.calls();
     assert_eq!(
         calls
             .iter()
             .map(|call| call.tool.as_str())
             .collect::<Vec<_>>(),
-        ["cargo", "cargo", "mbx"]
+        ["cargo"; 4]
     );
-    assert_eq!(calls[2].argv, args);
-    assert_eq!(calls[2].flags, flags);
+    assert_eq!(calls[2].argv, ["-V"]);
+    assert_eq!(calls[3].argv, args);
+    assert_eq!(calls[3].flags, flags);
 }
 
 #[test]
-fn missing_mbx_never_falls_back_to_plain_cargo() {
-    let fixture = Adapter::new();
-    fs::remove_file(fixture.dir.0.join("bin/mbx")).unwrap();
-    assert!(!fixture.adapter(&["build", "--locked"]).status.success());
-    assert!(fixture.calls().is_empty());
-}
-
-#[test]
-fn sdk_long_tmpdir_cannot_overflow_the_mbx_session_socket_path() {
+fn stock_cargo_is_rejected_before_build() {
     let mut fixture = Adapter::new();
-    let sdk_tmp = fixture
-        .dir
-        .0
-        .join(format!("sdk-{}", "long".repeat(40)))
-        .join("tmp");
-    fs::create_dir_all(&sdk_tmp).unwrap();
-    // Control: mbx's session socket below the SDK TMPDIR cannot be bound.
-    let socket = sdk_tmp.join("mbx-session-XXXXXXXX/cache-agent.sock");
-    let error = std::os::unix::net::UnixListener::bind(&socket).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
-    fixture.set("TMPDIR", sdk_tmp.to_str().unwrap());
-    assert!(fixture.adapter(&["build", "--locked"]).status.success());
+    let pin = fixture.pin.clone();
+    fixture.set("CARGO_VERSION", &pin);
+    assert!(!fixture.adapter(&["build", "--locked"]).status.success());
     let calls = fixture.calls();
-    let last = calls.last().unwrap();
-    assert_eq!(last.tmpdir, "/tmp");
-    assert_eq!(last.argv, ["build", "--locked"]);
+    assert_eq!(
+        calls
+            .iter()
+            .map(|call| call.argv.clone())
+            .collect::<Vec<_>>(),
+        [vec!["-V".to_owned()]]
+    );
 }
 
 #[test]
@@ -229,7 +221,7 @@ fn adapter_does_not_bypass_cargo_rustc_or_wrapper_pin_rejections() {
     let mut fixture = Adapter::new();
     let identity = fixture.dir.0.join("tools/toolchain_identity.sh");
     let identity = identity.to_str().unwrap();
-    let adapter = fixture.dir.0.join("tools/mbx_cargo.sh");
+    let adapter = fixture.dir.0.join("tools/cargo.sh");
     fixture.set("CARGO", adapter.to_str().unwrap());
     let accepted = fixture.run("sh", &[identity], &[]);
     assert!(
@@ -248,19 +240,21 @@ fn adapter_does_not_bypass_cargo_rustc_or_wrapper_pin_rejections() {
     }
 }
 
-/// `ci_build_core.sh` with recording git/rsync/mbx and the real owrt-tools
+/// `ci_build_core.sh` with recording git/rsync/cargo and the real owrt-tools
 /// for the warning gate and the manifest. Needs GNU tar (`--sort=name`).
 #[cfg(target_os = "linux")]
 #[test]
 fn core_recipe_default_stays_three_and_opt_in_copies_netifd_dependency() {
     const GIT: &str = "#!/bin/sh\ncase \" $* \" in *--format=%ct*) echo 1 ;; *) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;; esac\n";
     const RSYNC: &str = "#!/bin/sh\nfor arg; do src=${dst-}; dst=$arg; done\nmkdir -p \"$dst\"\ncp -R \"$src.\" \"$dst\"\n";
-    const MBX: &str = r#"#!/bin/sh
+    const CARGO: &str = r#"#!/bin/sh
+if [ "$1" = -V ]; then echo 'cargo 1.102.0 (huacnlee/cargo 0.103.0-1)'; exit 0; fi
 while [ $# -gt 0 ]; do
-    case $1 in --manifest-path) manifest=$2; shift ;; --target-dir) target=$2; shift ;; esac
+    case $1 in --manifest-path) manifest=$2; shift ;; esac
     shift
 done
 dir=$(dirname "$manifest")
+target=$dir/target
 component=${dir##*/}
 [ "$component" != odhcpd ] || [ -f "$dir/../netifd/Cargo.toml" ] || exit 1
 mkdir -p "$target/aarch64-unknown-linux-musl/release"
@@ -281,17 +275,13 @@ echo "$component" >> "$TEST_CARGO_LOG"
             script.replace("/tmp/owrt-core-release/", &slot),
         )
         .unwrap();
-        fs::write(root.join("rust-toolchain.toml"), "channel = \"1.98.1\"\n").unwrap();
+        fs::write(root.join("rust-toolchain.toml"), "channel = \"1.100.0\"\n").unwrap();
         fs::write(
             tools.join("toolchain_identity.sh"),
             "printf '%s\\n' 'official=yes'\n",
         )
         .unwrap();
-        fs::copy(
-            repo().join("tools/mbx_cargo.sh"),
-            tools.join("mbx_cargo.sh"),
-        )
-        .unwrap();
+        fs::copy(repo().join("tools/cargo.sh"), tools.join("cargo.sh")).unwrap();
         fs::write(tools.join("check_abi.sh"), "exit 0\n").unwrap();
         fs::write(
             tools.join("owrt-tools.sh"),
@@ -327,7 +317,7 @@ echo "$component" >> "$TEST_CARGO_LOG"
         write_exec(&linker, "#!/bin/sh\nexit 0\n");
         let commands = root.join("commands");
         fs::create_dir_all(&commands).unwrap();
-        for (name, body) in [("git", GIT), ("rsync", RSYNC), ("mbx", MBX)] {
+        for (name, body) in [("git", GIT), ("rsync", RSYNC), ("cargo", CARGO)] {
             write_exec(&commands.join(name), body);
         }
         let mut command = Command::new("sh");
@@ -340,6 +330,7 @@ echo "$component" >> "$TEST_CARGO_LOG"
                 format!("{}:{}", commands.display(), std::env::var("PATH").unwrap()),
             )
             .env("TEST_CARGO_LOG", root.join("cargo.log"))
+            .env("RUSTC", "/usr/bin/true")
             .env_remove("OWRT_CORE_INCLUDE_ODHCPD");
         if let Some(value) = include {
             command.env("OWRT_CORE_INCLUDE_ODHCPD", value);

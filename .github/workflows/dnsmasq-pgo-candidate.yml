@@ -28,12 +28,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: install verified mr-boxington
-        run: sh tools/install_mbx.sh
+      - name: rust toolchain (pinned by rust-toolchain.toml)
+        id: rust
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (pinned SHA)
         with:
-          toolchain: "1.98.1"
+          toolchain: ${{ steps.rust.outputs.channel }}
           targets: aarch64-unknown-linux-musl
+      - name: install verified huacnlee/cargo
+        run: sh tools/install_cargo.sh
+      - name: compiler of the frozen dnsmasq product
+        env:
+          SPEC: ${{ inputs.spec }}
+        run: |
+          channel=$(sh tools/owrt-tools.sh dnsmasq-toolchain --spec "$SPEC")
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add --toolchain "$channel" aarch64-unknown-linux-musl
       - name: host packages for the unmodified x86 SDK
         run: |
           stamp() { printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -58,6 +68,25 @@ jobs:
           PGO_STAGE: ${{ inputs.stage }}
           PGO_SPEC: ${{ inputs.spec }}
         run: sh tools/owrt-tools.sh ci-check-dnsmasq-pgo-pipeline "$GITHUB_WORKSPACE/work" --stage "$PGO_STAGE" --spec "$PGO_SPEC"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: freeze-candidate
+        if: success() && inputs.stage == 'candidate-use'
+        with:
+          name: dnsmasq-pgo-freeze-candidate-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            work/out/dnsmasq/build-spec.json
+            work/out/dnsmasq/manifest.json
+            work/out/dnsmasq/dnsmasq-rs
+          if-no-files-found: error
+          retention-days: 90
+      - name: record candidate freeze artifact identity
+        if: success() && inputs.stage == 'candidate-use'
+        env:
+          ARTIFACT_ID: ${{ steps.freeze-candidate.outputs.artifact-id }}
+          ARCHIVE_DIGEST: ${{ steps.freeze-candidate.outputs.artifact-digest }}
+        run: |
+          printf '```json\n{"kind": "github-actions-artifact", "repository": "%s", "artifact_id": %s, "run_id": %s, "head_sha": "%s", "archive_sha256": "%s"}\n```\n' \
+            "$GITHUB_REPOSITORY" "$ARTIFACT_ID" "$GITHUB_RUN_ID" "$GITHUB_SHA" "${ARCHIVE_DIGEST#sha256:}" >> "$GITHUB_STEP_SUMMARY"
       - name: preserve actual artifacts and original diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -72,5 +101,7 @@ jobs:
             work/out/dnsmasq/pgo/*
             work/out/dnsmasq/pgo-compilation/*
             work/out/dnsmasq/pgo-cargo
+            work/out/dnsmasq/cargo-*.json*
+            work/out/dnsmasq/runner-recipe/*
           if-no-files-found: error
           retention-days: 90

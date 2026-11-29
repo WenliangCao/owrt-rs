@@ -270,7 +270,7 @@ fn resource_pair(
         py_eq(key(before, "start_ticks")?, key(after, "start_ticks")?),
         "resource process replaced"
     );
-    const FIELDS: [&str; 10] = [
+    const FIELDS: [&str; 12] = [
         "VmRSS",
         "RssAnon",
         "RssFile",
@@ -281,6 +281,8 @@ fn resource_pair(
         "process_cpu_resolution_ns",
         "voluntary_ctxt_switches",
         "nonvoluntary_ctxt_switches",
+        "minflt",
+        "majflt",
     ];
     let present = |snapshot: &Value| -> Map<String, Value> {
         FIELDS
