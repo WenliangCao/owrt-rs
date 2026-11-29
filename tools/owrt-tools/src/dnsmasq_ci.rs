@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
+use crate::cargo_build;
 use crate::dnsmasq_package as package;
 use crate::history::resolve_commit;
 use crate::pgo_wrappers::{MAP_CC, PGO_CARGO};
@@ -245,7 +246,25 @@ pub fn retain_pgo_compilation(
 ) -> Result<()> {
     let evidence = out.join("pgo-compilation");
     fs::create_dir(&evidence)?;
-    let prestrip = build_dir.join("dnsmasq/target/aarch64-unknown-linux-musl/release/dnsmasq-rs");
+    let receipt = out.join("cargo-artifact.json");
+    let (prestrip, executable, target) = if receipt.is_file() {
+        let artifact = util::read_json(&receipt)?;
+        let executable = PathBuf::from(artifact["compiler_artifact"].str_field("executable")?);
+        let target = executable
+            .ancestors()
+            .nth(3)
+            .ok_or_else(|| util::Error::new("unexpected Cargo executable path"))?
+            .to_path_buf();
+        (
+            PathBuf::from(artifact.str_field("installed_elf")?),
+            executable,
+            target,
+        )
+    } else {
+        let prestrip =
+            build_dir.join("dnsmasq/target/aarch64-unknown-linux-musl/release/dnsmasq-rs");
+        (prestrip.clone(), prestrip, build_dir.join("dnsmasq/target"))
+    };
     if prestrip.is_file() {
         util::copy2(&prestrip, &evidence.join("dnsmasq-prestrip"))?;
     }
@@ -267,7 +286,6 @@ pub fn retain_pgo_compilation(
         }
     }
     let (mut rows, mut scripts, mut identities) = (Map::new(), Map::new(), Map::new());
-    let target = build_dir.join("dnsmasq/target");
     let selected = [
         "owrt-ubus-",
         "owrt-platform-",
@@ -285,7 +303,7 @@ pub fn retain_pgo_compilation(
     };
     for release in [
         target.join("release"),
-        prestrip.parent().unwrap().to_path_buf(),
+        executable.parent().unwrap().to_path_buf(),
     ] {
         for path in two_level(&release.join(".fingerprint"))? {
             if is_selected(&path) {
@@ -367,8 +385,15 @@ pub fn verify_pgo_build(out: &Path, report: &mut Value) -> Result<()> {
     );
     ensure!(
         receipt.get("build_adapter") == report.get("build_adapter"),
-        "PGO build did not use the verified mbx adapter"
+        "PGO build did not use the verified Cargo adapter"
     );
+    if let Some(rustc) = report.get("resolved_rustc") {
+        ensure!(
+            receipt["rustc_sha256"] == rustc["sha256"]
+                && receipt["recipe_environment"]["RUSTC"] == rustc["path"],
+            "PGO invocation compiler differs from resolved compiler"
+        );
+    }
     let effective = receipt["effective_rustflags"].as_str().unwrap_or_default();
     if mode == "generate" {
         ensure!(
@@ -466,9 +491,14 @@ pub fn validate_pgo_stage(spec: &Value, stage: &str, frozen_source: Option<&Path
         );
         if stage == "generate" {
             ensure!(
-                !["profile_url", "profile_sha256", "profile_bytes"]
-                    .iter()
-                    .any(|key| spec["pgo"].get(*key).is_some()),
+                ![
+                    "profile_url",
+                    "profile_artifact",
+                    "profile_sha256",
+                    "profile_bytes"
+                ]
+                .iter()
+                .any(|key| spec["pgo"].get(*key).is_some()),
                 "instrumentation must not consume a profile"
             );
         }
@@ -642,6 +672,7 @@ pub fn build(
     };
     report["source_files"] = package::input_value(&files);
     report["source_digest"] = json!(digest);
+    report["source_file_count"] = json!(files.len());
     report["source_commit"] = json!(commit);
     report["accepted_product_git_commit"] = json!(resolve_commit(&repo, product_commit)?);
     report["accepted_product_commit"] = json!(product_commit);
@@ -665,6 +696,7 @@ pub fn build(
         package::rust_channel(&source.join("rust-toolchain.toml"))?,
     );
     env.insert("SOURCE_DATE_EPOCH".into(), epoch.clone());
+    env.insert("CARGO_BUILD_JOBS".into(), "1".into());
     let cargo =
         package::which("cargo").ok_or_else(|| util::Error::new("cargo executable missing"))?;
     let cargo = package::safe_path(&std::path::absolute(cargo)?)?;
@@ -678,9 +710,12 @@ pub fn build(
         )?
         .trim()))
     };
+    let channel = env["RUSTUP_TOOLCHAIN"].clone();
+    let rustc = cargo_build::compiler(&channel, &mut env, &out)?;
+    report["resolved_rustc"] = rustc.clone();
     report["toolchain"] = json!({
-        "cargo": version_of(&cargo, "--version", "cargo-version.log", Some(&env))?,
-        "rustc": version_of(&cargo.with_file_name("rustc"), "-Vv", "rustc-version.log", Some(&env))?,
+        "cargo": cargo_build::require_fork(&cargo, &env, &out.join("cargo-version.log"))?,
+        "rustc": rustc["version"],
         "target_cc": version_of(&gcc, "--version", "target-cc-version.log", None)?,
     });
     let pgo = spec.get("pgo").filter(|value| value.is_object());
@@ -695,6 +730,7 @@ pub fn build(
     let rustup_home = package::safe_path(&package::home_dir(&env, "RUSTUP_HOME", ".rustup"))?;
     // Populate the locked registry inputs before the SDK's offline Cargo
     // build. Cargo verifies each registry checksum; the lockfile is unchanged.
+    cargo_build::require_fork(&cargo, &env, &out.join("cargo-fetch-version.log"))?;
     util::run_logged(
         &strings([
             "cargo",
@@ -713,19 +749,19 @@ pub fn build(
         None,
         Some(&env),
     )?;
-    let adapter_root = if source.join("tools/mbx_cargo.sh").is_file() {
+    let adapter_root = if source.join(package::CARGO_ADAPTER).is_file() {
         source.clone()
     } else {
         repo.clone()
     };
-    let mut build_cargo = package::safe_path(&adapter_root.join("tools/mbx_cargo.sh"))?;
+    let mut build_cargo = package::safe_path(&adapter_root.join(package::CARGO_ADAPTER))?;
     ensure!(
         package::is_executable(&build_cargo),
-        "mbx Cargo adapter missing"
+        "Cargo adapter missing"
     );
     report["build_adapter"] =
         json!({"path": util::display(&build_cargo), "sha256": util::sha256_file(&build_cargo)?});
-    match package::input_map(&files).get("tools/mbx_cargo.sh") {
+    match package::input_map(&files).get(package::CARGO_ADAPTER) {
         Some(frozen) => {
             ensure!(
                 report["build_adapter"]["sha256"] == frozen.as_str(),
@@ -734,16 +770,25 @@ pub fn build(
             report["build_adapter_compatibility"] = json!("source-snapshot-bound");
         }
         None => {
-            report["build_adapter_compatibility"] =
-                json!("legacy freeze has no adapter; current adapter identified separately")
+            report["build_adapter_compatibility"] = json!(
+                "historical source map retained; current huacnlee adapter identified separately"
+            )
         }
     }
     let mut cc_override = Vec::new();
+    let install_elf = out.join("cargo-output/dnsmasq-rs");
+    let adapted_recipe =
+        cargo_build::recipe(&source.join("packaging/openwrt/owrt-dnsmasq"), &out, report)?;
+    report["runner_files"] = json!({
+        "owrt-tools": util::sha256_file(&std::env::current_exe()?)?,
+        "cargo.sh": util::sha256_file(&repo.join(package::CARGO_ADAPTER))?,
+    });
+    let flags = format!("-Cforce-unwind-tables=no --remap-path-prefix={}=/build --remap-path-prefix={}=/cargo \
+                         -Clink-arg=-fuse-ld=bfd -Clink-arg=-Wl,-z,max-page-size=4096 -Clink-arg=-Wl,-z,now \
+                         -Clink-arg=-Wl,-z,relro -Crelocation-model=pie -Ctarget-feature=+crt-static -Dwarnings",
+                        build_dir.display(), cargo_home.display());
+    let static_pie_sha256 = util::sha256_file(&static_pie_linker(&source)?)?;
     if let Some(pgo) = pgo {
-        ensure!(
-            env["RUSTUP_TOOLCHAIN"] == "1.98.1",
-            "PGO requires pinned Rust 1.98.1"
-        );
         let mode = if pgo_stage == "generate" {
             "generate"
         } else {
@@ -782,21 +827,19 @@ pub fn build(
             cc = util::display(&map_cc);
             cc_override.push(format!("TARGET_CC_NOCACHE={}", map_cc.display()));
         }
-        let flags = format!("-Cforce-unwind-tables=no --remap-path-prefix={}=/build --remap-path-prefix={}=/cargo \
-                             -Clink-arg=-fuse-ld=bfd -Clink-arg=-Wl,-z,max-page-size=4096 -Clink-arg=-Wl,-z,now \
-                             -Clink-arg=-Wl,-z,relro -Crelocation-model=pie -Ctarget-feature=+crt-static -Dwarnings",
-                            build_dir.display(), cargo_home.display());
         let mut recipe = string_env(&[
-            ("RUSTUP_TOOLCHAIN", "1.98.1".into()),
+            ("RUSTC", env["RUSTC"].clone()),
+            ("RUSTUP_TOOLCHAIN", channel.clone()),
             ("CARGO_HOME", util::display(&cargo_home)),
             ("RUSTUP_HOME", util::display(&rustup_home)),
             ("CARGO_BUILD_TARGET", "aarch64-unknown-linux-musl".into()),
             ("CARGO_PROFILE_RELEASE_PANIC", "abort".into()),
-            ("RUSTFLAGS", flags),
+            ("RUSTFLAGS", flags.clone()),
             ("DNSMASQ_STATIC_PIE_CC", cc),
         ]);
         let mut recipe_environment = Map::new();
         for key in [
+            "RUSTC",
             "RUSTUP_TOOLCHAIN",
             "CARGO_HOME",
             "RUSTUP_HOME",
@@ -819,8 +862,11 @@ pub fn build(
         plan.as_object_mut()
             .unwrap()
             .extend(profile_input.as_object().unwrap().clone());
+        plan["rustc_sha256"] = rustc["sha256"].clone();
+        plan["install_elf"] = json!(util::display(&install_elf));
+        plan["artifact_receipt"] = json!(util::display(&out.join("cargo-artifact.json")));
         plan["receipt"] = json!(util::display(&out.join("pgo-invocation.json")));
-        plan["static_pie_linker_sha256"] = json!(util::sha256_file(&static_pie_linker(&source)?)?);
+        plan["static_pie_linker_sha256"] = json!(static_pie_sha256);
         plan["recipe_environment"] = Value::Object(recipe_environment);
         if !map_environment.is_empty() {
             plan["map_compiler"] = report["link_map"].clone();
@@ -835,8 +881,25 @@ pub fn build(
         record["mode"] = json!(mode);
         record["training_repeated"] = json!(false);
         report["pgo"] = record;
+    } else {
+        // The plain SDK gate also installs Cargo's actual shared-cache output.
+        build_cargo = out.join(PGO_CARGO);
+        install_wrapper(&build_cargo)?;
+        let plan_path = out.join("pgo-plan.json");
+        util::write_json(
+            &plan_path,
+            &json!({"mode": "plain", "cargo": util::display(&cargo),
+                "build_adapter": report["build_adapter"], "build_dir": util::display(&build_dir),
+                "rustc_sha256": rustc["sha256"], "install_elf": util::display(&install_elf),
+                "artifact_receipt": util::display(&out.join("cargo-artifact.json")),
+                "receipt": util::display(&out.join("cargo-invocation.json")),
+                "static_pie_linker_sha256": static_pie_sha256,
+                "recipe_environment": {"RUSTC": env["RUSTC"], "RUSTUP_TOOLCHAIN": channel, "RUSTFLAGS": flags}}),
+        )?;
+        env.insert("DNSMASQ_PGO_BUILD_PLAN".into(), util::display(&plan_path));
     }
     let mut variables = strings(["V=s", "-j1"]);
+    variables.push(format!("DNSMASQ_INSTALL_ELF={}", install_elf.display()));
     variables.extend(cc_override);
     if pgo.is_some() {
         variables.push("CONFIG_AUTOREMOVE=".into());
@@ -857,53 +920,42 @@ pub fn build(
     report["commands"] = json!([]);
     let mut commands: Vec<Vec<String>> = Vec::new();
     let _lock = util::FileLock::acquire(&sdk.join(".owrt-dnsmasq-build.lock"))?;
-    let recipe = package::with_recipe(
-        &sdk,
-        &source.join("packaging/openwrt/owrt-dnsmasq"),
-        &out,
-        report,
-        |report| {
-            let recipe_path = PathBuf::from(report.str_field("sdk_recipe_path")?);
-            let target = util::display(recipe_path.strip_prefix(&sdk).unwrap_or(&recipe_path));
-            for stage in ["prepare", "compile"] {
-                let mut command = vec!["make".to_owned(), format!("{target}/{stage}")];
-                command.extend(variables.iter().cloned());
-                commands.push(command.clone());
-                let result = util::run_logged(
-                    &command,
-                    &out.join(format!("{stage}.log")),
-                    Some(&sdk),
-                    Some(&env),
-                )
-                .and_then(|_| util::check_interrupted("dnsmasq release build"));
-                if stage == "compile" && pgo.is_some() {
-                    retain_pgo_compilation(&out, &build_dir, &output, report)?;
-                }
-                result?;
-                if stage == "prepare" {
-                    for (name, expected) in &files {
-                        if let Some(relative) = name.strip_prefix("components/") {
-                            ensure!(
-                                util::sha256_file(&build_dir.join(relative))? == *expected,
-                                "SDK prepare copied stale source: {name}"
-                            );
-                        }
+    let recipe = package::with_recipe(&sdk, &adapted_recipe, &out, report, |report| {
+        let recipe_path = PathBuf::from(report.str_field("sdk_recipe_path")?);
+        let target = util::display(recipe_path.strip_prefix(&sdk).unwrap_or(&recipe_path));
+        for stage in ["prepare", "compile"] {
+            let mut command = vec!["make".to_owned(), format!("{target}/{stage}")];
+            command.extend(variables.iter().cloned());
+            commands.push(command.clone());
+            let result = util::run_logged(
+                &command,
+                &out.join(format!("{stage}.log")),
+                Some(&sdk),
+                Some(&env),
+            )
+            .and_then(|_| util::check_interrupted("dnsmasq release build"));
+            if stage == "compile" && pgo.is_some() {
+                retain_pgo_compilation(&out, &build_dir, &output, report)?;
+            }
+            result?;
+            if stage == "prepare" {
+                for (name, expected) in &files {
+                    if let Some(relative) = name.strip_prefix("components/") {
+                        ensure!(
+                            util::sha256_file(&build_dir.join(relative))? == *expected,
+                            "SDK prepare copied stale source: {name}"
+                        );
                     }
                 }
             }
-            Ok(())
-        },
-    );
+        }
+        Ok(())
+    });
     report["commands"] = json!(commands);
     recipe?;
-    if let Some(pgo) = pgo {
+    cargo_build::verify_output(&out, report)?;
+    if pgo.is_some() {
         verify_pgo_build(&out, report)?;
-        if pgo.get("retain_link_map") == Some(&json!(true)) {
-            ensure!(
-                report["link_map"]["bytes"].as_u64().unwrap_or(0) > 0,
-                "same-build linker map was not produced"
-            );
-        }
     }
     let packages = package::find_apks(&output)?;
     let package_id = package::package_id(release)?;
@@ -973,6 +1025,46 @@ pub fn build(
     );
     report["status"] = json!("built-and-audited");
     Ok(())
+}
+
+/// The Rust channel a frozen dnsmasq spec was built with, read from its
+/// product commit and checked against the frozen input map.
+pub fn frozen_toolchain(spec: &Value) -> Result<String> {
+    let repo = util::repo();
+    let commit = resolve_commit(&repo, spec.str_field("source_commit")?)?;
+    let data = util::output_bytes(&strings([
+        "git",
+        "-C",
+        &util::display(&repo),
+        "show",
+        &format!("{commit}:rust-toolchain.toml"),
+    ]))?;
+    ensure!(
+        spec["source_files"]["rust-toolchain.toml"] == util::sha256_bytes(&data).as_str(),
+        "selected toolchain input differs"
+    );
+    let value: toml::Value = toml::from_str(&String::from_utf8_lossy(&data))?;
+    value
+        .get("toolchain")
+        .and_then(|t| t.get("channel"))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| util::Error::new("rust-toolchain.toml has no channel"))
+}
+
+/// `owrt-tools dnsmasq-toolchain --spec S [--native]`: prints that channel.
+pub fn toolchain_main(raw: &[String]) -> Result<i32> {
+    let args = Args::parse(raw, &["--spec"], &["--native"])?;
+    args.exact(&[])?;
+    let path = args
+        .value("--spec")
+        .ok_or_else(|| util::Error::new("--spec is required"))?;
+    let mut spec = util::read_json(Path::new(path))?;
+    if args.flag("--native") {
+        spec = spec.field("dnsmasq_build")?.clone();
+    }
+    println!("{}", frozen_toolchain(&spec)?);
+    Ok(0)
 }
 
 fn work_dir(argument: &str) -> Result<PathBuf> {
@@ -1271,11 +1363,6 @@ fn target_run(
         ensure!(
             found["strict_compiler_warnings_zero"] == true,
             "Rust/Cargo or unclassified compiler warning; see warnings.json and original logs"
-        );
-        let compile = util::read_lossy(&out.join("compile.log"))?;
-        ensure!(
-            compile.contains("dnsmasq-platform") && compile.contains("dnsmasq-rs"),
-            "target product/platform compilation evidence missing"
         );
         report["status"] = json!(match stage {
             "generate" => "built-instrumented-training-only",

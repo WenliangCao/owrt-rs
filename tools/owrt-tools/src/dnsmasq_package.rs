@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
+use crate::cargo_build;
 use crate::util::{self, bail, ensure, is_hex, strings, Args, Env, JsonExt, Result};
 
 pub const PACKAGE: &str = "dnsmasq";
@@ -42,6 +43,10 @@ pub const PACKAGE_METADATA_FILES: [&str; 5] = [
     "lib/apk/packages/dnsmasq.rusers",
     "lib/upgrade/keep.d/dnsmasq",
 ];
+/// The SDK Cargo entry point; snapshots bind it into their input map.
+pub const CARGO_ADAPTER: &str = "tools/cargo.sh";
+/// The adapter of trees frozen before the shared Cargo fork.
+const LEGACY_CARGO_ADAPTER: &str = "tools/mbx_cargo.sh";
 /// This module, as it is bound into new frozen source identities.
 pub const SELF_INPUT: &str = "tools/owrt-tools/src/dnsmasq_package.rs";
 /// Trees frozen before the Rust tooling bind the Python builder instead.
@@ -160,8 +165,10 @@ pub fn inputs(root: &Path, version: &str) -> Result<Inputs> {
         "components/dnsmasq/platform/Cargo.toml",
         "components/dnsmasq/platform/src",
     ]));
-    if root.join("tools/mbx_cargo.sh").exists() {
-        paths.push("tools/mbx_cargo.sh".into());
+    if root.join(CARGO_ADAPTER).exists() {
+        paths.push(CARGO_ADAPTER.into());
+    } else if root.join(LEGACY_CARGO_ADAPTER).exists() {
+        paths.push(LEGACY_CARGO_ADAPTER.into());
     }
     let manifest: toml::Value = toml::from_str(&util::read_text(
         &root.join("components/dnsmasq/Cargo.toml"),
@@ -864,6 +871,7 @@ fn audit_build(options: &Options, out: &Path, report: &mut Value) -> Result<()> 
     let mut env = clean_build_env();
     env.insert("RUSTUP_TOOLCHAIN".into(), channel.clone());
     env.insert("SOURCE_DATE_EPOCH".into(), epoch.clone());
+    env.insert("CARGO_BUILD_JOBS".into(), "1".into());
     report["rust_channel"] = json!(channel);
     report["source_date_epoch"] = json!(epoch);
     let (build, output) = (out.join("package-build"), out.join("sdk-output"));
@@ -877,6 +885,7 @@ fn audit_build(options: &Options, out: &Path, report: &mut Value) -> Result<()> 
     ));
     make_vars.push(format!("OWRT_DNSMASQ_BUILD_DIR={}", build.display()));
     make_vars.push(format!("OWRT_DNSMASQ_OUTPUT_DIR={}", output.display()));
+    let mut recipe_source = source.join(format!("packaging/openwrt/{RECIPE}"));
     if let (Some(frozen_elf), Some(manifest)) = (&options.frozen_elf, &options.freeze_manifest) {
         let frozen_elf = safe_path(&fs::canonicalize(frozen_elf)?)?;
         let manifest = fs::canonicalize(manifest)?;
@@ -925,20 +934,14 @@ fn audit_build(options: &Options, out: &Path, report: &mut Value) -> Result<()> 
         let cargo = safe_path(&std::path::absolute(cargo)?)?;
         ensure!(is_executable(&cargo), "cargo executable missing");
         report["build_mode"] = json!("compile-and-package");
-        report["cargo_version"] = json!(util::run_logged(
-            &[util::display(&cargo), "--version".into()],
-            &out.join("cargo-version.log"),
-            None,
-            Some(&env)
-        )?
-        .trim());
-        report["rustc_version"] = json!(util::run_logged(
-            &[util::display(&cargo.with_file_name("rustc")), "-Vv".into()],
-            &out.join("rustc-version.log"),
-            None,
-            Some(&env)
-        )?
-        .trim());
+        report["cargo_version"] = json!(cargo_build::require_fork(
+            &cargo,
+            &env,
+            &out.join("cargo-version.log")
+        )?);
+        let rustc = cargo_build::compiler(&channel, &mut env, out)?;
+        report["rustc_version"] = rustc["version"].clone();
+        report["resolved_rustc"] = rustc;
         report["target_cc_version"] = json!(util::run_logged(
             &[
                 util::display(&toolchain.join("bin/aarch64-openwrt-linux-musl-gcc")),
@@ -949,16 +952,16 @@ fn audit_build(options: &Options, out: &Path, report: &mut Value) -> Result<()> 
             None
         )?
         .trim());
-        let adapter_root = if source.join("tools/mbx_cargo.sh").is_file() {
+        let adapter_root = if source.join(CARGO_ADAPTER).is_file() {
             source.clone()
         } else {
             root.clone()
         };
-        let adapter = safe_path(&adapter_root.join("tools/mbx_cargo.sh"))?;
-        ensure!(is_executable(&adapter), "mbx Cargo adapter missing");
+        let adapter = safe_path(&adapter_root.join(CARGO_ADAPTER))?;
+        ensure!(is_executable(&adapter), "Cargo adapter missing");
         let adapter_sha = util::sha256_file(&adapter)?;
         report["build_adapter"] = json!({"path": util::display(&adapter), "sha256": adapter_sha});
-        match input_map(&source_hashes).get("tools/mbx_cargo.sh") {
+        match input_map(&source_hashes).get(CARGO_ADAPTER) {
             Some(frozen) => {
                 ensure!(
                     adapter_sha == *frozen,
@@ -967,11 +970,11 @@ fn audit_build(options: &Options, out: &Path, report: &mut Value) -> Result<()> 
                 report["build_adapter_compatibility"] = json!("source-snapshot-bound");
             }
             None => {
-                report["build_adapter_compatibility"] =
-                    json!("legacy freeze has no adapter; current adapter identified separately")
+                report["build_adapter_compatibility"] = json!(
+                    "historical source map retained; current huacnlee adapter identified separately"
+                )
             }
         }
-        make_vars.push(format!("V1_CARGO={}", adapter.display()));
         make_vars.push(format!(
             "V1_CARGO_HOME={}",
             safe_path(&home_dir(&env, "CARGO_HOME", ".cargo"))?.display()
@@ -980,56 +983,73 @@ fn audit_build(options: &Options, out: &Path, report: &mut Value) -> Result<()> 
             "V1_RUSTUP_HOME={}",
             safe_path(&home_dir(&env, "RUSTUP_HOME", ".rustup"))?.display()
         ));
+        // The shared Cargo fork owns output placement: the wrapper installs
+        // the executable Cargo reports, and the recipe copy drops the old
+        // explicit target directory. The source snapshot is unchanged.
+        recipe_source = cargo_build::recipe(&recipe_source, out, report)?;
+        let install_elf = out.join("cargo-output/dnsmasq-rs");
+        let wrapper = out.join(crate::pgo_wrappers::PGO_CARGO);
+        util::copy2(&std::env::current_exe()?, &wrapper)?;
+        util::set_mode(&wrapper, 0o755)?;
+        let linker = STATIC_PIE_LINKERS
+            .iter()
+            .map(|name| source.join(name))
+            .find(|path| path.is_file())
+            .ok_or_else(|| util::Error::new("dnsmasq recipe has no static PIE linker"))?;
+        let plan = json!({"mode": "plain", "cargo": util::display(&cargo), "build_dir": util::display(&build),
+            "build_adapter": report["build_adapter"], "rustc_sha256": report["resolved_rustc"]["sha256"],
+            "install_elf": util::display(&install_elf),
+            "artifact_receipt": util::display(&out.join("cargo-artifact.json")),
+            "receipt": util::display(&out.join("cargo-invocation.json")),
+            "static_pie_linker_sha256": util::sha256_file(&linker)?,
+            "recipe_environment": {"RUSTC": env["RUSTC"], "RUSTUP_TOOLCHAIN": channel}});
+        let plan_path = out.join("cargo-plan.json");
+        util::write_json(&plan_path, &plan)?;
+        env.insert("DNSMASQ_PGO_BUILD_PLAN".into(), util::display(&plan_path));
+        make_vars.push(format!("V1_CARGO={}", wrapper.display()));
+        make_vars.push(format!("DNSMASQ_INSTALL_ELF={}", install_elf.display()));
     }
     let _lock = util::FileLock::acquire(&sdk.join(".owrt-dnsmasq-build.lock"))?;
     let frozen = options.frozen_elf.is_some();
     let mut commands: Vec<Vec<String>> = Vec::new();
     report["commands"] = json!([]);
-    let recipe = with_recipe(
-        &sdk,
-        &source.join(format!("packaging/openwrt/{RECIPE}")),
-        out,
-        report,
-        |report| {
-            let recipe_path = PathBuf::from(report["sdk_recipe_path"].as_str().unwrap_or_default());
-            let recipe_target =
-                util::display(recipe_path.strip_prefix(&sdk).unwrap_or(&recipe_path));
-            report["make_recipe_target"] = json!(recipe_target);
-            for stage in ["prepare", "compile"] {
-                let mut command = vec!["make".to_owned(), format!("{recipe_target}/{stage}")];
-                command.extend(make_vars.iter().cloned());
-                commands.push(command.clone());
-                util::run_logged(
-                    &command,
-                    &out.join(format!("{stage}.log")),
-                    Some(&sdk),
-                    Some(&env),
-                )?;
-                util::check_interrupted("package build")?;
-                if stage == "prepare" {
-                    let mut copied = Vec::new();
-                    for (name, expected) in &source_hashes {
-                        if let Some(relative) = name.strip_prefix("components/") {
-                            ensure!(
-                                util::sha256_file(&build.join(relative))? == *expected,
-                                "SDK prepare copied stale source: {name}"
-                            );
-                            copied.push((relative.to_owned(), expected.clone()));
-                        }
-                    }
-                    report["prepared_source_files"] = util::string_map(&copied);
-                    if frozen {
+    let recipe = with_recipe(&sdk, &recipe_source, out, report, |report| {
+        let recipe_path = PathBuf::from(report["sdk_recipe_path"].as_str().unwrap_or_default());
+        let recipe_target = util::display(recipe_path.strip_prefix(&sdk).unwrap_or(&recipe_path));
+        report["make_recipe_target"] = json!(recipe_target);
+        for stage in ["prepare", "compile"] {
+            let mut command = vec!["make".to_owned(), format!("{recipe_target}/{stage}")];
+            command.extend(make_vars.iter().cloned());
+            commands.push(command.clone());
+            util::run_logged(
+                &command,
+                &out.join(format!("{stage}.log")),
+                Some(&sdk),
+                Some(&env),
+            )?;
+            util::check_interrupted("package build")?;
+            if stage == "prepare" {
+                let mut copied = Vec::new();
+                for (name, expected) in &source_hashes {
+                    if let Some(relative) = name.strip_prefix("components/") {
                         ensure!(
-                            util::sha256_file(&build.join("frozen-dnsmasq"))?
-                                == options.expected_elf,
-                            "SDK prepare changed frozen ELF"
+                            util::sha256_file(&build.join(relative))? == *expected,
+                            "SDK prepare copied stale source: {name}"
                         );
+                        copied.push((relative.to_owned(), expected.clone()));
                     }
                 }
+                report["prepared_source_files"] = util::string_map(&copied);
+                if frozen {
+                    ensure!(
+                        util::sha256_file(&build.join("frozen-dnsmasq"))? == options.expected_elf,
+                        "SDK prepare changed frozen ELF"
+                    );
+                }
             }
-            Ok(())
-        },
-    );
+        }
+        Ok(())
+    });
     report["commands"] = json!(commands);
     recipe?;
     let artifact = output.join(format!(

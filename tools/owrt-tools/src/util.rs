@@ -362,6 +362,21 @@ pub fn output(argv: &[String], cwd: Option<&Path>, env: Option<&Env>) -> Result<
     Ok(String::from_utf8_lossy(&result.stdout).into_owned())
 }
 
+/// A command's raw stdout bytes (for exact file contents such as `git show`).
+pub fn output_bytes(argv: &[String]) -> Result<Vec<u8>> {
+    let result = command(argv, None, None)
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|error| Error::new(format!("{}: {error}", argv[0])))?;
+    ensure!(
+        result.status.success(),
+        "command {:?} exited {}",
+        argv,
+        exit_code(result.status)
+    );
+    Ok(result.stdout)
+}
+
 pub fn strings<I, S>(items: I) -> Vec<String>
 where
     I: IntoIterator<Item = S>,

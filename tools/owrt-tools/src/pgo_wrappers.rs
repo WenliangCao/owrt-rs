@@ -6,9 +6,15 @@
 //!   flag set after the recipe's own RUSTFLAGS and records a receipt.
 //! * `map-cc` (the recipe's target compiler): adds `-Wl,-Map=` to the final
 //!   static PIE link only; code generation flags are unchanged.
+//!
+//! With the shared Cargo fork the output directory belongs to Cargo, so a
+//! plan with `install_elf` runs the build itself and copies the executable
+//! Cargo reports (never a guessed cache path) to where the recipe installs it.
 
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use serde_json::{json, Map, Value};
 
@@ -18,9 +24,8 @@ pub const PGO_CARGO: &str = "pgo-cargo";
 pub const MAP_CC: &str = "map-cc";
 
 /// Variables that would change code generation behind the recipe's back.
-const OVERRIDES: [&str; 6] = [
+const OVERRIDES: [&str; 5] = [
     "CARGO_ENCODED_RUSTFLAGS",
-    "RUSTC",
     "RUSTC_WRAPPER",
     "RUSTC_WORKSPACE_WRAPPER",
     "LLVM_PROFILE_FILE",
@@ -45,7 +50,7 @@ pub fn prepare(
     env: &Env,
     wrapper_sha256: &str,
 ) -> Result<Option<Value>> {
-    if argv == ["--version"] {
+    if argv == ["--version"] || argv == ["-V"] {
         return Ok(None);
     }
     let build = Path::new(field(plan, "build_dir")?);
@@ -57,8 +62,6 @@ pub fn prepare(
         util::display(&build.join("dnsmasq/Cargo.toml")),
         "--bin".into(),
         "dnsmasq-rs".into(),
-        "--target-dir".into(),
-        util::display(&build.join("dnsmasq/target")),
     ];
     ensure!(argv == expected_argv, "unexpected SDK Cargo invocation");
     let adapter = &plan["build_adapter"];
@@ -66,7 +69,7 @@ pub fn prepare(
         adapter.is_object()
             && !adapter.as_object().unwrap().is_empty()
             && sha(field(adapter, "path")?).ok().as_deref() == adapter["sha256"].as_str(),
-        "mbx build adapter identity missing or changed"
+        "Cargo build adapter identity missing or changed"
     );
     let expected = plan["recipe_environment"]
         .as_object()
@@ -83,6 +86,17 @@ pub fn prepare(
         ensure!(
             value.is_empty() || !(OVERRIDES.contains(&name.as_str()) || profile),
             "unexpected compiler/profile override: {name}"
+        );
+    }
+    // The runner binds the real compiler binary: a rustup proxy path is the
+    // same for every toolchain, and the shared cache keys on RUSTC.
+    let rustc = env.get("RUSTC").filter(|value| !value.is_empty());
+    if let Some(rustc) = rustc {
+        ensure!(
+            expected.get("RUSTC").and_then(Value::as_str) == Some(rustc.as_str())
+                && rustc.starts_with('/')
+                && plan["rustc_sha256"] == sha(rustc)?.as_str(),
+            "resolved RUSTC identity differs from build plan"
         );
     }
     let linker = env
@@ -150,6 +164,7 @@ pub fn prepare(
                 json!({"profile_sha256": plan["profile_sha256"], "profile_bytes": plan["profile_bytes"]}),
             )
         }
+        "plain" => (String::new(), json!({})),
         _ => bail!("unknown PGO mode"),
     };
     let mut receipt = Map::new();
@@ -160,10 +175,15 @@ pub fn prepare(
     receipt.insert("build_adapter".into(), adapter.clone());
     receipt.insert("recipe_rustflags".into(), json!(recipe_flags));
     receipt.insert("added_rustflags".into(), json!(added));
-    receipt.insert(
-        "effective_rustflags".into(),
-        json!(format!("{recipe_flags} {added}")),
-    );
+    let effective = if added.is_empty() {
+        recipe_flags.clone()
+    } else {
+        format!("{recipe_flags} {added}")
+    };
+    receipt.insert("effective_rustflags".into(), json!(effective));
+    if rustc.is_some() {
+        receipt.insert("rustc_sha256".into(), plan["rustc_sha256"].clone());
+    }
     receipt.extend(identity.as_object().unwrap().clone());
     if let Some(mapping) = mapping {
         receipt.insert("map_compiler".into(), mapping.clone());
@@ -203,10 +223,120 @@ pub fn pgo_cargo(argv: &[String]) -> Result<i32> {
             "RUSTFLAGS".into(),
             field(&receipt, "effective_rustflags")?.to_owned(),
         );
+        // Preserve normal recipe verbosity. Diagnostic -vv also changes
+        // dependency --cap-lints from allow to warn.
+        if plan.get("install_elf").is_some() {
+            return compile_artifact(&plan, argv, &env);
+        }
     }
-    // Preserve normal recipe verbosity. Diagnostic -vv also changes dependency
-    // --cap-lints from allow to warn and emits Cargo's ignored-hint advisories.
     exec(&executable, argv, &env)
+}
+
+fn is_artifact(row: &Value, name: &str, kind: &str, manifest: &Path) -> bool {
+    row["target"]["name"] == name
+        && row["target"]["kind"] == json!([kind])
+        && row["manifest_path"].as_str() == manifest.to_str()
+}
+
+/// Runs the adapter and installs the executable Cargo actually produced,
+/// with a receipt of the product and platform-library artifacts.
+pub fn compile_artifact(plan: &Value, argv: &[String], env: &Env) -> Result<i32> {
+    let cargo = field(plan, "cargo")?;
+    let version = util::output(&[cargo.to_owned(), "-V".into()], None, Some(env))?
+        .trim()
+        .to_owned();
+    ensure!(
+        version.contains("huacnlee/cargo"),
+        "build requires huacnlee/cargo"
+    );
+    let dest = PathBuf::from(field(plan, "install_elf")?);
+    let receipt = PathBuf::from(field(plan, "artifact_receipt")?);
+    std::fs::create_dir_all(dest.parent().unwrap())?;
+    let build = Path::new(field(plan, "build_dir")?).join("dnsmasq");
+    let mut command = vec![field(&plan["build_adapter"], "path")?.to_owned()];
+    command.extend(argv.iter().cloned());
+    command.push("--message-format=json-render-diagnostics".into());
+    let mut raw = std::fs::File::create_new(receipt.with_extension("jsonl"))?;
+    let mut child = util::command(&command, None, Some(env))
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| util::Error::new(format!("{}: {error}", command[0])))?;
+    let (mut product, mut platform) = (Vec::new(), Vec::new());
+    let mut stdout = std::io::stdout();
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        let line = line? + "\n";
+        raw.write_all(line.as_bytes())?;
+        let Ok(row) = serde_json::from_str::<Value>(&line) else {
+            stdout.write_all(line.as_bytes())?;
+            continue;
+        };
+        match row["reason"].as_str() {
+            Some("compiler-message") => {
+                let rendered = row["message"]["rendered"].as_str().unwrap_or(&line);
+                stdout.write_all(rendered.as_bytes())?;
+            }
+            Some("compiler-artifact") => {
+                if is_artifact(&row, "dnsmasq-rs", "bin", &build.join("Cargo.toml")) {
+                    product.push(row);
+                } else if is_artifact(
+                    &row,
+                    "dnsmasq_platform",
+                    "lib",
+                    &build.join("platform/Cargo.toml"),
+                ) {
+                    platform.push(row);
+                }
+            }
+            _ => {}
+        }
+    }
+    let status = util::exit_code(child.wait()?);
+    if status != 0 {
+        return Ok(status);
+    }
+    ensure!(
+        product.len() == 1
+            && platform.len() == 1
+            && product[0]["executable"].is_string()
+            && product[0]["fresh"].is_boolean()
+            && platform[0]["fresh"].is_boolean(),
+        "expected one Cargo executable and platform library for the prepared source"
+    );
+    let elf = PathBuf::from(field(&product[0], "executable")?);
+    ensure!(
+        elf.is_absolute() && elf.is_file(),
+        "Cargo executable is missing or has a relative path"
+    );
+    let libraries: Vec<PathBuf> = platform[0]["filenames"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| name.ends_with(".rlib"))
+        .map(PathBuf::from)
+        .collect();
+    ensure!(
+        !libraries.is_empty()
+            && libraries
+                .iter()
+                .all(|path| path.is_absolute() && path.is_file()),
+        "Cargo platform library output is missing or has a relative path"
+    );
+    util::copy2(&elf, &dest)?;
+    let mut rlibs = Vec::new();
+    for path in &libraries {
+        rlibs.push(
+            json!({"path": util::display(path), "bytes": std::fs::metadata(path)?.len(),
+                          "sha256": util::sha256_file(path)?}),
+        );
+    }
+    util::write_json_new(
+        &receipt,
+        &json!({"cargo_version": version, "argv": command, "compiler_artifact": product[0],
+                "platform_artifact": platform[0], "platform_rlibs": rlibs,
+                "installed_elf": util::display(&dest), "sha256": util::sha256_file(&dest)?}),
+    )?;
+    Ok(0)
 }
 
 /// The SDK compiler invocation, with a link map for the static PIE link.
@@ -261,11 +391,11 @@ mod tests {
         fs::write(&profile, "frozen synthetic profile").unwrap();
         let linker = root.join("linker.sh");
         fs::write(&linker, "unchanged static PIE linker").unwrap();
-        let adapter = root.join("mbx-cargo");
+        let adapter = root.join("cargo-adapter");
         fs::write(&adapter, "verified adapter").unwrap();
         let (profile, linker) = (util::display(&profile), util::display(&linker));
         let env: Env = [
-            ("RUSTUP_TOOLCHAIN", "1.98.1"),
+            ("RUSTUP_TOOLCHAIN", "1.100.0"),
             ("CARGO_BUILD_TARGET", "aarch64-unknown-linux-musl"),
             ("CARGO_PROFILE_RELEASE_PANIC", "abort"),
             ("RUSTFLAGS", "-Cforce-unwind-tables=no"),
@@ -289,8 +419,6 @@ mod tests {
             &util::display(&root.join("dnsmasq/Cargo.toml")),
             "--bin",
             "dnsmasq-rs",
-            "--target-dir",
-            &util::display(&root.join("dnsmasq/target")),
         ]);
         Fixture {
             _temp: temp,
@@ -339,9 +467,11 @@ mod tests {
                 "wrapper_sha256"
             ]
         );
-        assert!(prepare(&f.plan, &strings(["--version"]), &f.env, "w")
-            .unwrap()
-            .is_none());
+        for probe in ["--version", "-V"] {
+            assert!(prepare(&f.plan, &strings([probe]), &f.env, "w")
+                .unwrap()
+                .is_none());
+        }
     }
 
     #[test]
@@ -354,7 +484,7 @@ mod tests {
             let mut plan = f.plan.clone();
             plan["build_adapter"] = identity;
             let error = prepare(&plan, &f.argv, &f.env, "w").unwrap_err();
-            assert!(error.to_string().contains("mbx build adapter"), "{error}");
+            assert!(error.to_string().contains("Cargo build adapter"), "{error}");
         }
     }
 
@@ -385,6 +515,33 @@ mod tests {
         fs::write(&f.profile, "frozen synthetic profile").unwrap();
         fs::write(&f.linker, "changed").unwrap();
         assert!(prepare(&f.plan, &f.argv, &f.env, "w").is_err());
+    }
+
+    #[test]
+    fn plain_mode_adds_nothing_and_binds_resolved_rustc() {
+        let f = fixture();
+        let rustc = f.root.join("rustc");
+        fs::write(&rustc, "resolved compiler").unwrap();
+        let rustc = util::display(&rustc);
+        let mut plan = f.plan.clone();
+        plan["mode"] = json!("plain");
+        plan["rustc_sha256"] = json!(sha(&rustc).unwrap());
+        let mut env = f.env.clone();
+        env.insert("RUSTC".into(), rustc.clone());
+        plan["recipe_environment"] = json!(env);
+        let result = prepare(&plan, &f.argv, &env, "w").unwrap().unwrap();
+        assert_eq!(result["effective_rustflags"], "-Cforce-unwind-tables=no");
+        assert_eq!(result["added_rustflags"], "");
+        assert_eq!(result["rustc_sha256"], plan["rustc_sha256"]);
+        assert!(result.get("profile_sha256").is_none());
+        fs::write(&rustc, "other compiler").unwrap();
+        assert!(prepare(&plan, &f.argv, &env, "w")
+            .unwrap_err()
+            .to_string()
+            .contains("resolved RUSTC"));
+        let mut legacy = f.argv.clone();
+        legacy.extend(strings(["--target-dir", "/tmp/target"]));
+        assert!(prepare(&f.plan, &legacy, &f.env, "w").is_err());
     }
 
     #[test]
