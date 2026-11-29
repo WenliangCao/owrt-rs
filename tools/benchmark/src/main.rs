@@ -122,6 +122,10 @@ fn proc_sample(pid: u32) -> Result<ProcSample> {
             }
         }
     }
+    // Page faults (stat fields 10 and 12): allocator page churn shows here
+    // before it moves a CPU median.
+    values.insert("minflt".into(), n(7)?);
+    values.insert("majflt".into(), n(9)?);
     values.insert(
         "fds".into(),
         fs::read_dir(format!("/proc/{pid}/fd"))?.count() as u64,
