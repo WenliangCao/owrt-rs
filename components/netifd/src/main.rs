@@ -5768,6 +5768,18 @@ impl Netifd {
             if iface.state != State::Up {
                 continue;
             }
+            // Resolve the device only when something expired: the fallback
+            // lookup is a netlink round trip, and this pass runs every second.
+            let expired = |until: Option<u32>| until.is_some_and(|d| u64::from(d) < t);
+            if !iface.proto_ip.routes.iter().any(|r| expired(r.valid_until))
+                && !iface
+                    .proto_ip
+                    .addresses
+                    .iter()
+                    .any(|a| expired(a.valid_until))
+            {
+                continue;
+            }
             let devidx = iface
                 .proto_ip
                 .device_index
