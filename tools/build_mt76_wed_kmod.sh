@@ -29,9 +29,9 @@ done
 cp "$PATCH_FILE" "$SDK_DIR/package/kernel/mt76/patches/900-wifi-mt76-mt7915-tunable-wed-red-watermark.patch"
 cd "$SDK_DIR"
 printf '%s\n' \
-  'CONFIG_ALL=n' \
-  'CONFIG_ALL_KMODS=n' \
-  'CONFIG_ALL_NONSHARED=n' \
+  '# CONFIG_ALL is not set' \
+  '# CONFIG_ALL_KMODS is not set' \
+  '# CONFIG_ALL_NONSHARED is not set' \
   'CONFIG_PACKAGE_libnl-tiny=m' \
   'CONFIG_PACKAGE_kmod-mac80211=m' \
   'CONFIG_PACKAGE_kmod-mt7915e=m' > .config
