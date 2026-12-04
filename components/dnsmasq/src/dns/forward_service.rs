@@ -143,6 +143,10 @@ impl ForwardDispatcher {
         self.groups.get(&id)
     }
 
+    pub fn groups(&self) -> impl Iterator<Item = &ServerGroup> {
+        self.groups.values()
+    }
+
     pub fn group_mut(&mut self, id: GroupId) -> Option<&mut ServerGroup> {
         self.groups.get_mut(&id)
     }

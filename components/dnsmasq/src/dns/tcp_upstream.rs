@@ -105,6 +105,7 @@ pub struct TcpUpstream {
     pending: Option<Exchange>,
     connection_failures: Vec<SocketAddr>,
     reply_server: Option<SocketAddr>,
+    completed_reply_server: Option<(SocketAddr, u32)>,
 }
 
 impl TcpUpstream {
@@ -151,6 +152,7 @@ impl TcpUpstream {
             pending: None,
             connection_failures: Vec::new(),
             reply_server: None,
+            completed_reply_server: None,
         })
     }
 
@@ -178,6 +180,30 @@ impl TcpUpstream {
                     group.last_connected = index;
                 }
             }
+        }
+    }
+
+    /// Reorder a non-strict group's first connection attempt without changing
+    /// membership. Unlisted servers retain their original relative order as
+    /// fallback candidates.
+    pub fn set_server_order(&mut self, orders: impl IntoIterator<Item = (GroupId, Vec<ServerId>)>) {
+        for (group_id, order) in orders {
+            let Some(group) = self.groups.get_mut(&group_id) else {
+                continue;
+            };
+            if group.strict_order {
+                continue;
+            }
+            let mut remaining = std::mem::take(&mut group.servers);
+            let mut reordered = Vec::with_capacity(remaining.len());
+            for id in order {
+                if let Some(position) = remaining.iter().position(|server| server.id == id) {
+                    reordered.push(remaining.remove(position));
+                }
+            }
+            reordered.extend(remaining);
+            group.servers = reordered;
+            group.last_connected = 0;
         }
     }
 
@@ -243,6 +269,16 @@ impl TcpUpstream {
         );
         if matches!(result, Ok(TcpProgress::Complete(_))) {
             self.reply_server = pending.reply_server(&self.groups);
+            self.completed_reply_server = pending.reply_server(&self.groups).map(|server| {
+                (
+                    server,
+                    pending
+                        .started_at()
+                        .elapsed()
+                        .as_millis()
+                        .min(u128::from(u32::MAX)) as u32,
+                )
+            });
         }
         if matches!(result, Ok(TcpProgress::Pending(_))) {
             self.pending = Some(pending);
@@ -259,6 +295,10 @@ impl TcpUpstream {
     /// tcp_request logs the server only after tcp_talk returns a valid reply.
     pub fn take_reply_server(&mut self) -> Option<SocketAddr> {
         self.reply_server.take()
+    }
+
+    pub fn take_completed_reply_server(&mut self) -> Option<(SocketAddr, u32)> {
+        self.completed_reply_server.take()
     }
 
     /// Compatibility wrapper for synchronous callers. The production single

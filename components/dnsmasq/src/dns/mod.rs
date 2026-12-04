@@ -18,6 +18,7 @@ pub mod loop_detect;
 pub mod process;
 mod query_policy;
 pub mod reply;
+pub mod resilience;
 pub mod routing;
 pub mod service;
 pub mod tcp_service;
@@ -28,3 +29,7 @@ pub mod wire;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub mod interface_collect;
+
+#[cfg(test)]
+#[path = "resilience_integration_tests.rs"]
+mod resilience_integration_tests;

@@ -155,6 +155,7 @@ pub struct Entry {
     /// these bytes while owning its own expiry, links and generation state.
     pub record: Arc<Record>,
     pub expires: i64,
+    pub original_ttl: u32,
     target: Option<CnameTarget>,
     authority_name: Option<Name>,
     referenced: bool,
@@ -165,6 +166,16 @@ impl Entry {
     /// C marks a record stale strictly after expiry, unlike its expiry test.
     pub fn is_stale(&self, now: i64) -> bool {
         now > self.expires
+    }
+
+    pub fn needs_prefetch(&self, now: i64, threshold_pct: u8, max_lead_secs: u32) -> bool {
+        if threshold_pct == 0 || self.original_ttl < 2 || self.is_stale(now) {
+            return false;
+        }
+        let remaining = self.expires - now;
+        let lead = ((u64::from(self.original_ttl) * u64::from(threshold_pct)) / 100)
+            .clamp(1, u64::from(max_lead_secs.max(1)));
+        remaining > 0 && (remaining as u64) <= lead
     }
 
     pub fn reply_ttl(&self, now: i64, policy: Policy) -> u32 {
@@ -217,6 +228,7 @@ pub struct CacheTransaction {
 struct TransferredRecord {
     record: Record,
     expires: i64,
+    original_ttl: u32,
     authority_name: Option<Name>,
 }
 
@@ -847,6 +859,22 @@ impl Cache {
         }
     }
 
+    pub fn name_needs_prefetch(
+        &self,
+        name: &Name,
+        now: i64,
+        threshold_pct: u8,
+        max_lead_secs: u32,
+    ) -> bool {
+        let key = name.canonical_wire();
+        self.names_for(&key).is_some_and(|slots| {
+            slots.iter().any(|&slot| {
+                self.entry(slot)
+                    .is_some_and(|entry| entry.needs_prefetch(now, threshold_pct, max_lead_secs))
+            })
+        })
+    }
+
     pub fn insert(&mut self, record: Record, now: i64, ttl: u32) -> Result<EntryId, InsertError> {
         self.insert_counted(record, now, ttl, &mut CacheCounters::default())
     }
@@ -884,7 +912,13 @@ impl Cache {
         let Some(expires) = now.checked_add(ttl as i64) else {
             return self.fail(InsertError::TimeOverflow);
         };
-        self.insert_at_counted(record, now, expires, counters)
+        self.insert_at_counted(
+            record,
+            now,
+            expires,
+            ttl.min(u64::from(u32::MAX)) as u32,
+            counters,
+        )
     }
 
     /// Already selected absolute expiry; never run the ordinary TTL clamps.
@@ -893,6 +927,7 @@ impl Cache {
         record: Record,
         now: i64,
         expires: i64,
+        original_ttl: u32,
         counters: &mut CacheCounters,
     ) -> Result<EntryId, InsertError> {
         if self.failed {
@@ -1002,6 +1037,7 @@ impl Cache {
         *self.entry_mut(slot) = Some(Entry {
             record: Arc::new(record),
             expires,
+            original_ttl,
             target: None,
             authority_name: None,
             referenced: preserved.is_some(),
@@ -1205,6 +1241,7 @@ impl Cache {
                         },
                     },
                     expires: entry.expires,
+                    original_ttl: entry.original_ttl,
                     authority_name: entry.authority_name.clone(),
                 });
             }
@@ -1263,7 +1300,7 @@ impl Cache {
                     .ok()
                     .map(|()| CnameTarget::Local(self.local_target(record.name, local.from_lease)))
             } else {
-                self.insert_at_counted(record, now, expires, counters)
+                self.insert_at_counted(record, now, expires, transferred.original_ttl, counters)
                     .ok()
                     .map(CnameTarget::Dynamic)
             };
@@ -1676,3 +1713,33 @@ mod tests;
 #[cfg(test)]
 #[path = "cache_transfer_tests.rs"]
 mod transfer_tests;
+
+#[cfg(test)]
+mod prefetch_math_tests {
+    use super::{Entry, Kind, Record};
+    use crate::dns::wire::Name;
+    use std::sync::Arc;
+
+    #[test]
+    fn needs_prefetch_threshold_is_clamped_percentage_of_original_ttl() {
+        assert_eq!(std::mem::size_of::<Entry>(), 72);
+        let entry = Entry {
+            record: Arc::new(Record {
+                name: Name::from_ascii("prefetch.test").unwrap(),
+                kind: Kind::Ipv4,
+                negative: false,
+                data: vec![127, 0, 0, 1],
+            }),
+            expires: 110,
+            original_ttl: 10,
+            target: None,
+            authority_name: None,
+            referenced: false,
+            committed: true,
+        };
+        assert!(!entry.needs_prefetch(98, 10, 30));
+        assert!(entry.needs_prefetch(109, 10, 30));
+        assert!(!entry.needs_prefetch(109, 0, 30));
+        assert!(!entry.needs_prefetch(112, 10, 30));
+    }
+}

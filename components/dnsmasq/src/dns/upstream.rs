@@ -14,9 +14,10 @@
 pub mod source_sockets;
 use super::forward::{
     Client, Flags, GroupId, QueryId, Random, Recipient, ReleaseReason, ReplyAction, Scope,
-    SendPlan, ServerGroup, ServerId, SocketToken, Submission, ABSOLUTE_TIMEOUT,
+    SendPlan, ServerGroup, ServerId, SocketToken, Submission, SubmissionKind, ABSOLUTE_TIMEOUT,
 };
 use super::forward_service::{DispatchError, ForwardDispatcher};
+use super::resilience::{ResilienceConfig, UpstreamHealthTracker};
 use super::wire::{Header, Name, WireError};
 use dnsmasq_platform::poll::{PollFd, POLLERR, POLLHUP, POLLIN};
 use source_sockets::{SocketSettings, SourceSocketDiagnostic, SourceSpec};
@@ -252,6 +253,10 @@ struct Transaction {
     deadline: Instant,
     sockets: HashMap<ServerId, SocketToken>,
     tokens: Vec<SocketToken>,
+    attempts: Vec<(ServerId, SocketAddr, Instant)>,
+    answered_servers: HashSet<ServerId>,
+    hedges_sent: u8,
+    next_hedge_at: Option<Instant>,
 }
 
 #[derive(Clone, Copy)]
@@ -316,6 +321,8 @@ pub struct UpstreamResolver<R = OsRandom> {
     // metadata is not a socket owner, and a token never aliases a reused fd.
     saved_udp: Option<SavedUdpQuery>,
     saved_udp_packet: Vec<u8>,
+    resilience: ResilienceConfig,
+    health: UpstreamHealthTracker,
 }
 
 struct LoopSend {
@@ -393,11 +400,34 @@ impl<R: Random> UpstreamResolver<R> {
             loop_sends: VecDeque::new(),
             saved_udp: None,
             saved_udp_packet: Vec::new(),
+            resilience: ResilienceConfig::disabled(),
+            health: UpstreamHealthTracker::new(ResilienceConfig::disabled()),
         })
     }
 
     pub fn dispatcher(&self) -> &ForwardDispatcher {
         &self.dispatcher
+    }
+
+    pub fn set_resilience(&mut self, config: ResilienceConfig) {
+        self.resilience = config;
+        self.health.set_config(config);
+    }
+
+    pub fn resilience(&self) -> ResilienceConfig {
+        self.resilience
+    }
+
+    pub fn health(&self) -> &UpstreamHealthTracker {
+        &self.health
+    }
+
+    pub fn health_mut(&mut self) -> &mut UpstreamHealthTracker {
+        &mut self.health
+    }
+
+    pub fn monotonic_ms(&self) -> u64 {
+        self.clock_origin.elapsed().as_millis() as u64
     }
 
     pub(crate) fn random_mut(&mut self) -> &mut R {
@@ -727,12 +757,24 @@ impl<R: Random> UpstreamResolver<R> {
             deadline: Instant::now() + self.lifetime.wait_budget(),
             sockets: HashMap::new(),
             tokens: Vec::new(),
+            attempts: Vec::new(),
+            answered_servers: HashSet::new(),
+            hedges_sent: 0,
+            next_hedge_at: None,
         });
         if let (Some(packet), Some(plan)) = (submitted.packet, submitted.send_plan) {
             self.note_retry(id, false);
+            let plan = if self.resilience.enabled && submitted.kind == SubmissionKind::New {
+                self.ranked_initial_plan(id, plan)
+            } else {
+                plan
+            };
             if let Err(error) = self.send_plan(id, &packet, &plan) {
                 self.cancel(id);
                 return Err(error);
+            }
+            if self.resilience.enabled {
+                self.schedule_initial_hedge(id);
             }
         }
         Ok(Submission {
@@ -900,6 +942,12 @@ impl<R: Random> UpstreamResolver<R> {
         for id in removed {
             self.server_counters.remove(id);
         }
+        let live_addrs = self
+            .dispatcher_groups_live()
+            .into_iter()
+            .map(|(_, addr)| addr)
+            .collect::<HashSet<_>>();
+        self.health.retain_addresses(&live_addrs);
         for owned in self.sockets.values_mut() {
             if owned.origin.is_some_and(|origin| removed.contains(&origin)) {
                 owned.origin = None;
@@ -969,6 +1017,11 @@ impl<R: Random> UpstreamResolver<R> {
                 deadline = deadline.min(transaction.deadline);
             }
         }
+        for transaction in self.transactions.values() {
+            if let Some(hedge) = transaction.next_hedge_at {
+                deadline = deadline.min(hedge);
+            }
+        }
         let retry = self
             .dispatcher
             .table()
@@ -990,6 +1043,7 @@ impl<R: Random> UpstreamResolver<R> {
     }
 
     fn run_timers_at(&mut self, now: Instant, wall_time: i64, now_ms: u32) {
+        let health_now_ms = self.monotonic_ms();
         if self.lifetime.fixed() {
             let expired: Vec<_> = self
                 .transactions
@@ -998,9 +1052,23 @@ impl<R: Random> UpstreamResolver<R> {
                 .map(|(&id, _)| id)
                 .collect();
             for id in expired {
+                if self.resilience.enabled {
+                    if let Some(transaction) = self.transactions.get(&id) {
+                        let attempts = transaction
+                            .attempts
+                            .iter()
+                            .filter(|(server, _, _)| !transaction.answered_servers.contains(server))
+                            .map(|(_, addr, _)| *addr)
+                            .collect::<Vec<_>>();
+                        for addr in attempts {
+                            self.health.record_udp_failure(addr, health_now_ms);
+                        }
+                    }
+                }
                 self.fail(id, ResolveError::Timeout);
             }
         }
+        self.process_due_hedges(now, health_now_ms);
         // Plan the due set once. One bad packet cannot prevent another pending
         // query's retry; each send either advances its delay or fails its own
         // transaction and releases its own sockets.
@@ -1346,6 +1414,209 @@ impl<R: Random> UpstreamResolver<R> {
         }
     }
 
+    fn dispatcher_groups_live(&self) -> Vec<(ServerId, SocketAddr)> {
+        self.dispatcher
+            .groups()
+            .flat_map(|group| {
+                group
+                    .servers
+                    .iter()
+                    .map(|server| (server.id, server.address))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    fn ranked_initial_plan(&mut self, id: QueryId, mut plan: SendPlan) -> SendPlan {
+        let Some(group_id) = self.dispatcher.table().get(id).map(|pending| pending.group) else {
+            return plan;
+        };
+        let Some(group) = self.dispatcher.group(group_id) else {
+            return plan;
+        };
+        if group.strict_order || group.all_servers {
+            return plan;
+        }
+        let candidates = group
+            .servers
+            .iter()
+            .map(|server| (server.id, server.address))
+            .collect::<Vec<_>>();
+        let ranked = self
+            .health
+            .rank_udp(&candidates, &[], self.monotonic_ms(), true);
+        if ranked.is_empty() {
+            return plan;
+        }
+        self.dispatcher.table_mut().set_forward_all(id, 0);
+        plan.candidates = ranked;
+        plan.send_all = false;
+        plan.exhausted = false;
+        plan
+    }
+
+    fn schedule_initial_hedge(&mut self, id: QueryId) {
+        if self.resilience.hedge_delay_ms == 0 || self.resilience.max_hedges == 0 {
+            return;
+        }
+        let Some(group_id) = self.dispatcher.table().get(id).map(|pending| pending.group) else {
+            return;
+        };
+        let Some(group) = self.dispatcher.group(group_id) else {
+            return;
+        };
+        if group.strict_order || group.all_servers || group.servers.len() <= 1 {
+            return;
+        }
+        if let Some(transaction) = self.transactions.get_mut(&id) {
+            if transaction.attempts.len() < group.servers.len() {
+                transaction.next_hedge_at = Some(
+                    Instant::now()
+                        + Duration::from_millis(u64::from(self.resilience.hedge_delay_ms)),
+                );
+            }
+        }
+    }
+
+    fn ranked_retry_plan(&mut self, id: QueryId, mut plan: SendPlan) -> SendPlan {
+        let Some(group_id) = self.dispatcher.table().get(id).map(|pending| pending.group) else {
+            return plan;
+        };
+        let Some(group) = self.dispatcher.group(group_id) else {
+            return plan;
+        };
+        if group.strict_order {
+            return plan;
+        }
+        let group_servers = group
+            .servers
+            .iter()
+            .map(|server| (server.id, server.address))
+            .collect::<Vec<_>>();
+        let exclude = self
+            .transactions
+            .get(&id)
+            .map(|transaction| {
+                transaction
+                    .attempts
+                    .iter()
+                    .map(|(server, _, _)| *server)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let ranked = self
+            .health
+            .rank_udp(&group_servers, &exclude, self.monotonic_ms(), true);
+        if !ranked.is_empty() {
+            plan.candidates = ranked;
+            plan.send_all = false;
+        }
+        plan
+    }
+
+    fn process_due_hedges(&mut self, now: Instant, now_ms: u64) {
+        if !self.resilience.enabled {
+            return;
+        }
+        let due = self
+            .transactions
+            .iter()
+            .filter(|(_, transaction)| transaction.next_hedge_at.is_some_and(|at| now >= at))
+            .map(|(&id, _)| id)
+            .collect::<Vec<_>>();
+        for id in due {
+            let Some(group_id) = self.dispatcher.table().get(id).map(|pending| pending.group)
+            else {
+                continue;
+            };
+            let Some(group) = self.dispatcher.group(group_id) else {
+                continue;
+            };
+            if group.strict_order || group.all_servers {
+                continue;
+            }
+            let group_servers = group
+                .servers
+                .iter()
+                .map(|server| (server.id, server.address))
+                .collect::<Vec<_>>();
+            let (exclude, hedges_sent) = match self.transactions.get(&id) {
+                Some(transaction) => (
+                    transaction
+                        .attempts
+                        .iter()
+                        .map(|(server, _, _)| *server)
+                        .collect::<Vec<_>>(),
+                    transaction.hedges_sent,
+                ),
+                None => continue,
+            };
+            let ranked = self
+                .health
+                .rank_udp(&group_servers, &exclude, now_ms, false);
+            if ranked.is_empty() {
+                if let Some(transaction) = self.transactions.get_mut(&id) {
+                    transaction.next_hedge_at = None;
+                }
+                continue;
+            }
+            let packet = match self.dispatcher.upstream_packet(id) {
+                Ok(Some(packet)) => packet,
+                Ok(None) => continue,
+                Err(_) => continue,
+            };
+            let before = self
+                .transactions
+                .get(&id)
+                .map(|transaction| transaction.attempts.len())
+                .unwrap_or(0);
+            let attempted = ranked.clone();
+            let plan = SendPlan {
+                candidates: ranked,
+                send_all: false,
+                exhausted: false,
+            };
+            let send_result = self.send_plan_without_client(id, &packet, &plan);
+            let now_instant = Instant::now();
+            if let Some(transaction) = self.transactions.get_mut(&id) {
+                if transaction.attempts.len() > before && send_result.is_ok() {
+                    transaction.hedges_sent = transaction.hedges_sent.saturating_add(1);
+                    let more = group_servers.iter().any(|(server, _)| {
+                        !transaction
+                            .attempts
+                            .iter()
+                            .any(|(tried, _, _)| tried == server)
+                    });
+                    transaction.next_hedge_at = if hedges_sent.saturating_add(1)
+                        < self.resilience.max_hedges
+                        && more
+                        && self.resilience.hedge_delay_ms > 0
+                    {
+                        Some(
+                            now_instant
+                                + Duration::from_millis(
+                                    u64::from(self.resilience.hedge_delay_ms) * 2,
+                                ),
+                        )
+                    } else {
+                        None
+                    };
+                } else {
+                    transaction.next_hedge_at = None;
+                }
+            }
+            if send_result.is_err() {
+                for failed in attempted {
+                    if let Some((_, addr)) =
+                        group_servers.iter().find(|(server, _)| *server == failed)
+                    {
+                        self.health.record_udp_failure(*addr, now_ms);
+                    }
+                }
+            }
+        }
+    }
+
     fn send_plan(
         &mut self,
         id: QueryId,
@@ -1472,6 +1743,17 @@ impl<R: Random> UpstreamResolver<R> {
                     }
                     self.dispatcher
                         .note_sent(id, server, token, self.milliseconds());
+                    if let Some(transaction) = self.transactions.get_mut(&id) {
+                        if !transaction
+                            .attempts
+                            .iter()
+                            .any(|(old_server, old_addr, _)| {
+                                *old_server == server && *old_addr == address
+                            })
+                        {
+                            transaction.attempts.push((server, address, Instant::now()));
+                        }
+                    }
                     sent = true;
                     if !plan.send_all {
                         break;
@@ -1680,9 +1962,20 @@ impl<R: Random> UpstreamResolver<R> {
             match self.dispatcher.complete_reply(matched) {
                 Some(ReplyAction::Wait) => {}
                 Some(ReplyAction::Retry) => {
+                    if self.resilience.enabled {
+                        self.health.record_udp_failure(source, self.monotonic_ms());
+                    }
+                    if let Some(transaction) = self.transactions.get_mut(&id) {
+                        transaction.answered_servers.insert(matched.server);
+                    }
                     self.note_retry(id, true);
                     let Some(plan) = self.dispatcher.plan_after_error(id, unix_seconds()) else {
                         break;
+                    };
+                    let plan = if self.resilience.enabled {
+                        self.ranked_retry_plan(id, plan)
+                    } else {
+                        plan
                     };
                     // C strict-order exhaustion leaves the query pending until
                     // normal collection; it does not re-send the last error.
@@ -1699,6 +1992,38 @@ impl<R: Random> UpstreamResolver<R> {
                     }
                 }
                 Some(ReplyAction::Deliver) => {
+                    if let Some(transaction) = self.transactions.get_mut(&id) {
+                        transaction.answered_servers.insert(matched.server);
+                    }
+                    if self.resilience.enabled {
+                        let now_ms = self.monotonic_ms();
+                        let attempts = self
+                            .transactions
+                            .get(&id)
+                            .map(|transaction| transaction.attempts.clone())
+                            .unwrap_or_default();
+                        let winning_started = attempts
+                            .iter()
+                            .find(|(server, addr, _)| *server == matched.server && *addr == source)
+                            .map(|(_, _, started)| *started);
+                        let rtt_ms = winning_started
+                            .map(|started| {
+                                started.elapsed().as_millis().clamp(1, u128::from(u32::MAX)) as u32
+                            })
+                            .unwrap_or(1);
+                        self.health.record_udp_success(source, rtt_ms);
+                        if attempts.len() > 1 {
+                            if let Some(winning_started) = winning_started {
+                                for (earlier_id, earlier_addr, earlier_sent) in attempts {
+                                    if earlier_id != matched.server
+                                        && earlier_sent < winning_started
+                                    {
+                                        self.health.record_udp_failure(earlier_addr, now_ms);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let elapsed = self
                         .milliseconds()
                         .wrapping_sub(self.dispatcher.table().get(id).unwrap().last_sent_ms);
@@ -1767,6 +2092,16 @@ impl<R: Random> UpstreamResolver<R> {
                 }
             }
             self.release_owner(released.id);
+            if self.resilience.enabled && released.reason == ReleaseReason::Expired {
+                if let Some(transaction) = self.transactions.get(&released.id) {
+                    let now_ms = self.monotonic_ms();
+                    for (server, addr, _) in transaction.attempts.clone() {
+                        if !transaction.answered_servers.contains(&server) {
+                            self.health.record_udp_failure(addr, now_ms);
+                        }
+                    }
+                }
+            }
             if self.dispatcher.table().get(released.id).is_none()
                 && self.transactions.remove(&released.id).is_some()
             {

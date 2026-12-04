@@ -966,6 +966,17 @@ fn run_inner(
         #[cfg(target_os = "linux")]
         daemon.set_dump(dump.clone());
         daemon.set_query_logging(runtime.logging.queries);
+        match std::env::var("OWRT_DNSMASQ_RESILIENCE") {
+            Ok(spec) => match dnsmasq_rs::dns::resilience::ResilienceConfig::from_env_str(&spec) {
+                Ok(config) if config.enabled => daemon.set_resilience(config),
+                Ok(_) => {}
+                Err(error) => eprintln!("dnsmasq: invalid OWRT_DNSMASQ_RESILIENCE: {error}"),
+            },
+            Err(std::env::VarError::NotUnicode(_)) => {
+                eprintln!("dnsmasq: invalid OWRT_DNSMASQ_RESILIENCE: not UTF-8")
+            }
+            Err(std::env::VarError::NotPresent) => {}
+        }
         daemon.enable_negative_cache(
             runtime.scalar.negative_ttl,
             !daemon_config.no_negative_cache,
@@ -5485,7 +5496,7 @@ impl SinglePoll {
         // The receive scratch is not used again until this synchronous owner
         // turn returns. Only a deferred interface/MAC lookup retains a copy.
         let mut buffer = std::mem::take(&mut self.udp_buffer);
-        let result = if self.try_plain_udp_hit(&udp, incoming, &mut buffer) {
+        let result = if self.try_plain_udp_hit(token, &udp, incoming, &mut buffer) {
             true
         } else {
             self.process_admitted_udp(token, udp, incoming, Cow::Borrowed(&buffer[..incoming.len]))
@@ -5498,6 +5509,7 @@ impl SinglePoll {
     // receive path owns mutable packet storage; deferred packets stay general.
     fn try_plain_udp_hit(
         &mut self,
+        token: SocketToken,
         udp: &DnsSocket,
         incoming: listeners::Incoming,
         packet: &mut [u8],
@@ -5536,7 +5548,9 @@ impl SinglePoll {
         let Some(daemon) = daemon.as_mut() else {
             return false;
         };
-        let Some(length) = daemon.try_plain_cached_udp_in_place(packet, incoming.len, local) else {
+        let Some((length, needs_prefetch)) =
+            daemon.try_plain_cached_udp_in_place_with_prefetch(packet, incoming.len, local)
+        else {
             return false;
         };
         let context = query_ids.next(false, Some(incoming.peer));
@@ -5558,6 +5572,23 @@ impl SinglePoll {
             (!self.config.bind_interfaces && !self.config.bind_dynamic)
                 .then_some((incoming.destination, incoming.interface)),
         );
+        if needs_prefetch {
+            packet[2..4].copy_from_slice(&0x0100u16.to_be_bytes());
+            packet[6..8].copy_from_slice(&0u16.to_be_bytes());
+            if let Ok(mut parent) = self.service.try_borrow_mut() {
+                if let Some(daemon) = parent.daemon.as_mut() {
+                    let _ = daemon.refresh_udp_on_listener(
+                        &packet[..incoming.len],
+                        ClientRequest {
+                            source: incoming.peer,
+                            destination: incoming.destination,
+                            interface: incoming.interface,
+                        },
+                        Some(token),
+                    );
+                }
+            }
+        }
         event.local_answered = event.local_answered.wrapping_add(1);
         drop(event);
         if !responses.is_empty() {
@@ -5881,6 +5912,7 @@ impl SinglePoll {
         };
         let local_query_events = local.take_query_events();
         let daemon_query_events = daemon.take_query_events();
+        let needs_prefetch = daemon.resilience().enabled && daemon.take_prefetch_needed();
         drop(parent);
         #[cfg(target_os = "linux")]
         if let Some(logger) = &mut self.logger {
@@ -5958,6 +5990,38 @@ impl SinglePoll {
                     }
                 }
             } else {
+                let mut refresh_query_events = Vec::new();
+                if needs_prefetch {
+                    if let Ok(mut parent) = self.service.try_borrow_mut() {
+                        if let (Some(daemon), Some(metadata)) = (parent.daemon.as_mut(), metadata) {
+                            let refresh = daemon.refresh_udp_prepared_on_listener(
+                                &query[..],
+                                decorated.as_deref().unwrap_or(packet),
+                                metadata,
+                                ClientRequest {
+                                    source: client.source,
+                                    destination: client.destination,
+                                    interface: client.interface,
+                                },
+                                Some(token),
+                            );
+                            if matches!(refresh, Ok(QueryResult::Local(_))) {
+                                event.local_answered = event.local_answered.wrapping_add(1);
+                            }
+                            refresh_query_events = daemon.take_query_events();
+                        }
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(logger) = &mut self.logger {
+                    for (context, notice) in refresh_query_events {
+                        if let Some(notice) =
+                            dnsmasq_rs::logging::query::format(self.query_logging, context, &notice)
+                        {
+                            logger.emit(notice);
+                        }
+                    }
+                }
                 event.local_answered = event.local_answered.wrapping_add(1);
             }
         }
@@ -6409,40 +6473,54 @@ impl SinglePoll {
             #[cfg(target_os = "linux")]
             {
                 let client = &mut self.clients[index];
-                if let (Some(logger), Some(work)) = (&mut self.logger, &mut client.dns_work) {
-                    use dnsmasq_rs::logging::{address_text, LogEvent, Priority, Service};
-                    // An error/cancellation can leave producer events behind
-                    // before run_forward reaches its normal collection point.
-                    // Transfer them too before releasing the producer owners.
-                    work.collect_local_query_events();
-                    work.query_events.extend(
-                        work.forward
-                            .take_query_events()
-                            .into_iter()
-                            .map(|event| (work.query_context, event)),
-                    );
-                    for (query_context, event) in std::mem::take(&mut work.query_events) {
-                        if let Some(event) = dnsmasq_rs::logging::query::format(
-                            self.query_logging,
-                            query_context,
-                            &event,
-                        ) {
+                if let Some(work) = &mut client.dns_work {
+                    let failures = work.forward.take_connection_failures();
+                    let completed = work.forward.take_completed_reply_server();
+                    if let Ok(mut parent) = self.service.try_borrow_mut() {
+                        if let Some(daemon) = parent.daemon.as_mut() {
+                            for address in &failures {
+                                daemon.record_tcp_failure(*address);
+                            }
+                            if let Some((address, rtt_ms)) = completed {
+                                daemon.record_tcp_success(address, rtt_ms);
+                            }
+                        }
+                    }
+                    if let Some(logger) = &mut self.logger {
+                        use dnsmasq_rs::logging::{address_text, LogEvent, Priority, Service};
+                        // An error/cancellation can leave producer events behind
+                        // before run_forward reaches its normal collection point.
+                        // Transfer them too before releasing the producer owners.
+                        work.collect_local_query_events();
+                        work.query_events.extend(
+                            work.forward
+                                .take_query_events()
+                                .into_iter()
+                                .map(|event| (work.query_context, event)),
+                        );
+                        for (query_context, event) in std::mem::take(&mut work.query_events) {
+                            if let Some(event) = dnsmasq_rs::logging::query::format(
+                                self.query_logging,
+                                query_context,
+                                &event,
+                            ) {
+                                if let Some(context) = &mut client.log_context {
+                                    logger.emit_tcp(context, event);
+                                } else {
+                                    logger.emit(event);
+                                }
+                            }
+                        }
+                        for address in failures {
+                            let mut message = b"TCP connection failed to ".to_vec();
+                            message.extend_from_slice(&address_text(address));
+                            message.extend_from_slice(format!("#{}", address.port()).as_bytes());
+                            let event = LogEvent::new(Service::Debug, Priority::Debug, message);
                             if let Some(context) = &mut client.log_context {
                                 logger.emit_tcp(context, event);
                             } else {
                                 logger.emit(event);
                             }
-                        }
-                    }
-                    for address in work.forward.take_connection_failures() {
-                        let mut message = b"TCP connection failed to ".to_vec();
-                        message.extend_from_slice(&address_text(address));
-                        message.extend_from_slice(format!("#{}", address.port()).as_bytes());
-                        let event = LogEvent::new(Service::Debug, Priority::Debug, message);
-                        if let Some(context) = &mut client.log_context {
-                            logger.emit_tcp(context, event);
-                        } else {
-                            logger.emit(event);
                         }
                     }
                 }

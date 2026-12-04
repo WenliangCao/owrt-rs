@@ -167,6 +167,17 @@ impl TcpDnsService {
         self.upstream.set_preferred_servers(servers);
     }
 
+    pub fn set_server_order(
+        &mut self,
+        orders: impl IntoIterator<Item = (super::forward::GroupId, Vec<super::forward::ServerId>)>,
+    ) {
+        self.upstream.set_server_order(orders);
+    }
+
+    pub fn take_completed_reply_server(&mut self) -> Option<(SocketAddr, u32)> {
+        self.upstream.take_completed_reply_server()
+    }
+
     /// Set once when the accepted connection and its local/routing snapshots
     /// are created. MAC lookup remains in the owner's nonblocking path.
     pub fn take_connection_failures(&mut self) -> Vec<SocketAddr> {
@@ -206,7 +217,16 @@ impl TcpDnsService {
         routing: RoutingTable,
         edns_packet_max: u16,
     ) -> Result<Self, TcpServiceError> {
-        let mut upstream = TcpUpstream::new(routing.dispatcher_groups(), TcpOptions::default())
+        Self::with_routing_and_options(config, routing, edns_packet_max, TcpOptions::default())
+    }
+
+    pub fn with_routing_and_options(
+        config: &DnsConfig,
+        routing: RoutingTable,
+        edns_packet_max: u16,
+        options: TcpOptions,
+    ) -> Result<Self, TcpServiceError> {
+        let mut upstream = TcpUpstream::new(routing.dispatcher_groups(), options)
             .map_err(TcpServiceError::Transport)?;
         upstream.set_source_bindings(&routing.source_bindings(0));
         let mut policy = address_policy(config).map_err(TcpServiceError::Config)?;
