@@ -139,6 +139,20 @@ impl CacheContext<'_> {
         now: i64,
         scratch: &mut Vec<u8>,
     ) -> Option<usize> {
+        Self::try_plain_udp_in_place_checked(cache, packet, query_len, local, now, scratch, None)
+            .map(|(length, _)| length)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_plain_udp_in_place_checked(
+        cache: &mut Cache,
+        packet: &mut [u8],
+        query_len: usize,
+        local: &mut LocalDnsService,
+        now: i64,
+        scratch: &mut Vec<u8>,
+        prefetch: Option<(u8, u32)>,
+    ) -> Option<(usize, bool)> {
         if local.query_logging
             || local.config.edns.active()
             || scratch.capacity() == 0
@@ -197,6 +211,9 @@ impl CacheContext<'_> {
                 .expect("read-only checks preserve the selected address");
             let entry = cache.get(id).expect("selected address remains live");
             let ttl = entry.reply_ttl(now, cache.policy());
+            let needs_prefetch = prefetch.is_some_and(|(threshold_pct, max_lead_secs)| {
+                entry.needs_prefetch(now, threshold_pct, max_lead_secs)
+            });
             // Same question bytes and c00c owner as PacketWriter::record_at.
             // Capacity and the complete address length were checked above.
             packet[2..4].copy_from_slice(&0x8180u16.to_be_bytes());
@@ -208,7 +225,7 @@ impl CacheContext<'_> {
             rr[6..10].copy_from_slice(&ttl.to_be_bytes());
             rr[10..12].copy_from_slice(&(data_len as u16).to_be_bytes());
             rr[12..].copy_from_slice(&entry.record.data);
-            Some(answer_len)
+            Some((answer_len, needs_prefetch))
         })();
         *scratch = question.name.into_wire_buffer();
         result

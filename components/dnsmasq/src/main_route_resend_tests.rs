@@ -398,7 +398,12 @@ fn plain_udp_owner_feature_rejection_keeps_packet_and_counters() {
             destination: fixture.dns.ip(),
             interface: 0,
         };
-        assert!(!fixture.owner.try_plain_udp_hit(&udp, incoming, &mut packet));
+        assert!(!fixture.owner.try_plain_udp_hit(
+            fixture.owner.listeners[0].token,
+            &udp,
+            incoming,
+            &mut packet
+        ));
         assert_eq!(packet, before);
         assert_eq!(
             fixture.owner.parent_events.borrow().local_answered,

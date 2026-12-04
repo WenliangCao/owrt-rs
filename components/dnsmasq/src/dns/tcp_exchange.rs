@@ -38,6 +38,7 @@ pub(super) struct Exchange {
     reply: Vec<u8>,
     deadline: Instant,
     idle: Instant,
+    started_at: Instant,
 }
 
 impl Exchange {
@@ -69,7 +70,12 @@ impl Exchange {
             reply: Vec::new(),
             deadline,
             idle: deadline,
+            started_at: Instant::now(),
         }
+    }
+
+    pub(super) fn started_at(&self) -> Instant {
+        self.started_at
     }
 
     pub(super) fn step(
@@ -104,6 +110,7 @@ impl Exchange {
                 continue;
             }
             if self.phase == Phase::Pick {
+                self.started_at = now;
                 self.position = 0;
                 self.reply.clear();
                 if server.connection.is_some() {

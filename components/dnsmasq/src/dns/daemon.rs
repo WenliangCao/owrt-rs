@@ -264,6 +264,7 @@ pub struct DnsDaemon<R = OsRandom> {
     edns_packet_max: u16,
     filter_rr: Vec<u16>,
     poll_failures: PollFailures,
+    prefetch_needed: bool,
     loop_state: super::loop_detect::LoopState,
     startup_loop_probes: Vec<super::loop_detect::LoopProbe>,
 }
@@ -378,6 +379,7 @@ impl<R: Random> DnsDaemon<R> {
             edns_packet_max: options.edns_packet_max,
             filter_rr,
             poll_failures: PollFailures::default(),
+            prefetch_needed: false,
             loop_state,
             startup_loop_probes,
         })
@@ -387,6 +389,69 @@ impl<R: Random> DnsDaemon<R> {
         self.query_logging = config;
         self.local.query_logging = config.enabled;
         self.upstream.set_query_logging(config);
+    }
+
+    pub fn set_resilience(&mut self, config: super::resilience::ResilienceConfig) {
+        self.upstream.set_resilience(config);
+    }
+
+    pub fn resilience(&self) -> super::resilience::ResilienceConfig {
+        self.upstream.resilience()
+    }
+
+    pub fn record_tcp_success(&mut self, addr: SocketAddr, rtt_ms: u32) {
+        if !self.resilience().enabled {
+            return;
+        }
+        self.upstream.health_mut().record_tcp_success(addr, rtt_ms);
+    }
+
+    pub fn record_tcp_failure(&mut self, addr: SocketAddr) {
+        if !self.resilience().enabled {
+            return;
+        }
+        let now_ms = self.upstream.monotonic_ms();
+        self.upstream.health_mut().record_tcp_failure(addr, now_ms);
+    }
+
+    pub fn take_prefetch_needed(&mut self) -> bool {
+        std::mem::take(&mut self.prefetch_needed)
+    }
+
+    pub fn udp_health_snapshot(
+        &self,
+        addr: SocketAddr,
+    ) -> Option<super::resilience::ServerHealthSnapshot> {
+        self.upstream
+            .health()
+            .udp_snapshot(addr, self.upstream.monotonic_ms())
+    }
+
+    pub fn tcp_health_snapshot(
+        &self,
+        addr: SocketAddr,
+    ) -> Option<super::resilience::ServerHealthSnapshot> {
+        self.upstream
+            .health()
+            .tcp_snapshot(addr, self.upstream.monotonic_ms())
+    }
+
+    fn mark_prefetch_needed(&mut self, question: &super::forward::Question, now: i64) {
+        let config = self.resilience();
+        if !config.enabled || config.prefetch_threshold_pct == 0 {
+            return;
+        }
+        if self.cache.as_ref().is_some_and(|cache| {
+            cache.entry_needs_prefetch(
+                &question.name,
+                question.rrtype,
+                now,
+                config.prefetch_threshold_pct,
+                config.prefetch_max_lead_secs,
+            )
+        }) {
+            self.prefetch_needed = true;
+        }
     }
 
     pub fn set_query_context(&mut self, context: QueryContext) {
@@ -514,18 +579,56 @@ impl<R: Random> DnsDaemon<R> {
     pub fn tcp_snapshot(
         &self,
     ) -> Result<super::tcp_service::TcpDnsService, super::tcp_service::TcpServiceError> {
-        let mut service = super::tcp_service::TcpDnsService::with_routing(
-            &self.local.config,
-            self.routing.snapshot(),
-            self.edns_packet_max,
-        )?;
-        service.set_preferred_servers(self.routing.groups().filter_map(|group| {
-            self.upstream
-                .dispatcher()
-                .group(group.id)
-                .and_then(|state| state.preferred_server())
-                .map(|server| (group.id, server))
-        }));
+        let resilience = self.resilience();
+        let mut service = if resilience.enabled {
+            let options = super::tcp_upstream::TcpOptions {
+                connect_timeout: Duration::from_millis(u64::from(
+                    resilience.tcp_connect_timeout_ms,
+                )),
+                ..Default::default()
+            };
+            super::tcp_service::TcpDnsService::with_routing_and_options(
+                &self.local.config,
+                self.routing.snapshot(),
+                self.edns_packet_max,
+                options,
+            )?
+        } else {
+            super::tcp_service::TcpDnsService::with_routing(
+                &self.local.config,
+                self.routing.snapshot(),
+                self.edns_packet_max,
+            )?
+        };
+        if resilience.enabled {
+            let now_ms = self.upstream.monotonic_ms();
+            let orders = self
+                .routing
+                .groups()
+                .map(|group| {
+                    let candidates = group
+                        .servers
+                        .iter()
+                        .map(|server| (server.id, server.address))
+                        .collect::<Vec<_>>();
+                    (
+                        group.id,
+                        self.upstream
+                            .health()
+                            .rank_tcp_readonly(&candidates, now_ms),
+                    )
+                })
+                .collect::<Vec<_>>();
+            service.set_server_order(orders);
+        } else {
+            service.set_preferred_servers(self.routing.groups().filter_map(|group| {
+                self.upstream
+                    .dispatcher()
+                    .group(group.id)
+                    .and_then(|state| state.preferred_server())
+                    .map(|server| (group.id, server))
+            }));
+        }
         Ok(service)
     }
 
@@ -979,14 +1082,42 @@ impl<R: Random> DnsDaemon<R> {
         query_len: usize,
         local: &mut LocalDnsService,
     ) -> Option<usize> {
-        let answer = CacheContext::try_plain_udp_in_place(
-            self.cache.as_mut()?,
-            packet,
-            query_len,
-            local,
-            unix_seconds(),
-            &mut self.udp_name_buffer,
-        );
+        self.try_plain_cached_udp_in_place_with_prefetch(packet, query_len, local)
+            .map(|(length, _)| length)
+    }
+
+    pub fn try_plain_cached_udp_in_place_with_prefetch(
+        &mut self,
+        packet: &mut [u8],
+        query_len: usize,
+        local: &mut LocalDnsService,
+    ) -> Option<(usize, bool)> {
+        let resilience = self.resilience();
+        let prefetch = (resilience.enabled && resilience.prefetch_threshold_pct > 0).then_some((
+            resilience.prefetch_threshold_pct,
+            resilience.prefetch_max_lead_secs,
+        ));
+        let answer = if prefetch.is_some() {
+            CacheContext::try_plain_udp_in_place_checked(
+                self.cache.as_mut()?,
+                packet,
+                query_len,
+                local,
+                unix_seconds(),
+                &mut self.udp_name_buffer,
+                prefetch,
+            )
+        } else {
+            CacheContext::try_plain_udp_in_place(
+                self.cache.as_mut()?,
+                packet,
+                query_len,
+                local,
+                unix_seconds(),
+                &mut self.udp_name_buffer,
+            )
+            .map(|length| (length, false))
+        };
         if answer.is_some() {
             // Deferred admission can follow a newer upstream resend save.
             self.invalidate_udp_resend();
@@ -1035,6 +1166,9 @@ impl<R: Random> DnsDaemon<R> {
             )?
             .answer
             {
+                if matches!(answer, QueryResult::Cached(_)) {
+                    self.mark_prefetch_needed(&question, unix_seconds());
+                }
                 return Ok(answer);
             }
             if let Some(packet) = self.policy_reply(original, Some(local))? {
@@ -1093,11 +1227,11 @@ impl<R: Random> DnsDaemon<R> {
             local.as_deref_mut(),
         )?;
         if let Some(packet) = answer.packet {
-            return Ok(if answer.stale {
-                QueryResult::Stale(packet)
-            } else {
-                QueryResult::Cached(packet)
-            });
+            if answer.stale {
+                return Ok(QueryResult::Stale(packet));
+            }
+            self.mark_prefetch_needed(&question, unix_seconds());
+            return Ok(QueryResult::Cached(packet));
         }
         if let Some(packet) = self.policy_reply(query, local.as_deref())? {
             return Ok(QueryResult::Local(packet));
