@@ -316,5 +316,6 @@
     },
     "physical_router_touched": false,
     "performance_verdict": false
-  }
+  },
+  "cargo": "stock"
 }

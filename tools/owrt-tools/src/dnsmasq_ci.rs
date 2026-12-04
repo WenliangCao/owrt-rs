@@ -203,12 +203,14 @@ pub fn pgo_build_slot(path: &Path) -> Result<PathBuf> {
         )?;
     }
     use std::os::unix::fs::MetadataExt;
+    let owner = fs::metadata(parent).map(|m| m.is_dir().then_some(m.uid()));
     ensure!(
-        parent.is_dir()
-            && fs::metadata(parent)?.uid() == util::uid()
+        matches!(owner, Ok(Some(uid)) if uid == util::uid())
             && !path.exists()
             && !has_symlink_ancestor(path),
-        "PGO build parent is not the runner-owned task directory"
+        "PGO build parent is not the runner-owned task directory: {} (uid {}): {owner:?}",
+        parent.display(),
+        util::uid()
     );
     Ok(path.to_path_buf())
 }
@@ -697,8 +699,23 @@ pub fn build(
     );
     env.insert("SOURCE_DATE_EPOCH".into(), epoch.clone());
     env.insert("CARGO_BUILD_JOBS".into(), "1".into());
+    // A product the spec marks `"cargo": "stock"` was accepted with stock
+    // Cargo; its ELF and PGO profile depend on stock -C metadata, so the
+    // caller must name a stock Cargo (OWRT_FROZEN_CARGO). Every other product
+    // builds with the shared-cache fork.
+    let stock = match spec.get("cargo").and_then(Value::as_str) {
+        None => false,
+        Some("stock") => true,
+        Some(other) => util::bail!("unknown dnsmasq_build cargo kind: {other}"),
+    };
     let cargo =
-        package::which("cargo").ok_or_else(|| util::Error::new("cargo executable missing"))?;
+        if stock {
+            PathBuf::from(std::env::var_os("OWRT_FROZEN_CARGO").ok_or_else(|| {
+                util::Error::new("spec requires stock Cargo; set OWRT_FROZEN_CARGO")
+            })?)
+        } else {
+            package::which("cargo").ok_or_else(|| util::Error::new("cargo executable missing"))?
+        };
     let cargo = package::safe_path(&std::path::absolute(cargo)?)?;
     let gcc = toolchain.join("bin/aarch64-openwrt-linux-musl-gcc");
     let version_of = |program: &Path, flag: &str, log: &str, env: Option<&Env>| -> Result<Value> {
@@ -714,7 +731,8 @@ pub fn build(
     let rustc = cargo_build::compiler(&channel, &mut env, &out)?;
     report["resolved_rustc"] = rustc.clone();
     report["toolchain"] = json!({
-        "cargo": cargo_build::require_fork(&cargo, &env, &out.join("cargo-version.log"))?,
+        "cargo": cargo_build::identify(&cargo, stock, &env, &out.join("cargo-version.log"))?,
+        "cargo_kind": if stock { "stock (frozen product)" } else { "huacnlee/cargo" },
         "rustc": rustc["version"],
         "target_cc": version_of(&gcc, "--version", "target-cc-version.log", None)?,
     });
@@ -730,7 +748,7 @@ pub fn build(
     let rustup_home = package::safe_path(&package::home_dir(&env, "RUSTUP_HOME", ".rustup"))?;
     // Populate the locked registry inputs before the SDK's offline Cargo
     // build. Cargo verifies each registry checksum; the lockfile is unchanged.
-    cargo_build::require_fork(&cargo, &env, &out.join("cargo-fetch-version.log"))?;
+    cargo_build::identify(&cargo, stock, &env, &out.join("cargo-fetch-version.log"))?;
     util::run_logged(
         &strings([
             "cargo",
@@ -754,7 +772,13 @@ pub fn build(
     } else {
         repo.clone()
     };
-    let mut build_cargo = package::safe_path(&adapter_root.join(package::CARGO_ADAPTER))?;
+    // The adapter only selects the fork and binds RUSTC (already bound here),
+    // so a frozen product calls its stock Cargo directly.
+    let mut build_cargo = if stock {
+        cargo.clone()
+    } else {
+        package::safe_path(&adapter_root.join(package::CARGO_ADAPTER))?
+    };
     ensure!(
         package::is_executable(&build_cargo),
         "Cargo adapter missing"
@@ -762,6 +786,9 @@ pub fn build(
     report["build_adapter"] =
         json!({"path": util::display(&build_cargo), "sha256": util::sha256_file(&build_cargo)?});
     match package::input_map(&files).get(package::CARGO_ADAPTER) {
+        _ if stock => {
+            report["build_adapter_compatibility"] = json!("stock Cargo for a frozen product");
+        }
         Some(frozen) => {
             ensure!(
                 report["build_adapter"]["sha256"] == frozen.as_str(),
@@ -863,6 +890,7 @@ pub fn build(
             .unwrap()
             .extend(profile_input.as_object().unwrap().clone());
         plan["rustc_sha256"] = rustc["sha256"].clone();
+        plan["stock_cargo"] = json!(stock);
         plan["install_elf"] = json!(util::display(&install_elf));
         plan["artifact_receipt"] = json!(util::display(&out.join("cargo-artifact.json")));
         plan["receipt"] = json!(util::display(&out.join("pgo-invocation.json")));
@@ -890,7 +918,7 @@ pub fn build(
             &plan_path,
             &json!({"mode": "plain", "cargo": util::display(&cargo),
                 "build_adapter": report["build_adapter"], "build_dir": util::display(&build_dir),
-                "rustc_sha256": rustc["sha256"], "install_elf": util::display(&install_elf),
+                "rustc_sha256": rustc["sha256"], "stock_cargo": stock, "install_elf": util::display(&install_elf),
                 "artifact_receipt": util::display(&out.join("cargo-artifact.json")),
                 "receipt": util::display(&out.join("cargo-invocation.json")),
                 "static_pie_linker_sha256": static_pie_sha256,

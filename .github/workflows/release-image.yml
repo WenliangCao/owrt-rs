@@ -90,6 +90,24 @@ jobs:
           channel=$(sh tools/owrt-tools.sh dnsmasq-toolchain --native --spec "$OWRT_NATIVE_SPEC")
           rustup toolchain install "$channel" --profile minimal
           rustup target add --toolchain "$channel" aarch64-unknown-linux-musl
+          # The frozen product's build slot is an absolute path from its original
+          # host; Cargo hashes it into -Cmetadata, so it cannot move. Create its
+          # parent for the runner up front and make every ancestor traversable,
+          # whatever ownership, mode or default ACL the image gives /home
+          # (ephemeral runner only).
+          if slot=$(sh tools/owrt-tools.sh json-field "$OWRT_NATIVE_SPEC" dnsmasq_build pgo build_slot 2>/dev/null); then
+            id; ls -ld /home /home/* 2>&1 || true
+            case "$slot" in /*) ;; *) echo "build slot must be absolute: $slot" >&2; exit 1 ;; esac
+            sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$(dirname "$slot")"
+            sudo sh -c 'd=$(dirname "$1"); while [ "$d" != / ]; do chmod o+rx "$d"; d=$(dirname "$d"); done' sh "$slot"
+            ls -ld "$(dirname "$slot")"
+          fi
+          # A spec whose dnsmasq_build says "cargo": "stock" rebuilds with stock
+          # Cargo (decision 0020): the shared-cache fork changes -C metadata, so its
+          # symbols match neither that accepted ELF nor its PGO profile. Offer the
+          # repository's pinned stock Cargo; fork-accepted specs ignore it.
+          OWRT_FROZEN_CARGO=$(rustup which --toolchain "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" cargo)
+          export OWRT_FROZEN_CARGO
           sh tools/owrt-tools.sh ci-build-dnsmasq "$GITHUB_WORKSPACE/work"
 
       - name: integrate eleven native components and verify the final image

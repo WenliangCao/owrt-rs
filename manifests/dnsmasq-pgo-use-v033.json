@@ -254,5 +254,6 @@
       "generator_elf_sha256": "bf3fc3e8f53631ef4f13a216063430c71056af525e4448c7802c895e28e6ca5a",
       "training_receipt_sha256": "4a412d255feae22a756c6902af7d338c53a4da83e55dbde4f8c794ddd06391e2"
     }
-  }
+  },
+  "cargo": "stock"
 }

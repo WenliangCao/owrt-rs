@@ -251,5 +251,6 @@
     "build_slot": "/home/ubuntu/owrt-unified-v022-20261017/private/dnsmasq-sdk-build-slot",
     "profile_output_dir": "/tmp/dnsmasq-unified-v022-ci-pgo",
     "retain_link_map": true
-  }
+  },
+  "cargo": "stock"
 }
