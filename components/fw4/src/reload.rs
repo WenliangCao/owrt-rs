@@ -105,6 +105,12 @@ pub struct Eligible {
 }
 
 fn track(inputs: &mut Vec<InputStamp>, path: &Path, comments: bool) -> Option<()> {
+    if inputs
+        .iter()
+        .any(|existing| existing.path == path && (!comments || existing.comments))
+    {
+        return Some(());
+    }
     let input = InputStamp {
         path: path.into(),
         link: metadata(path, false).ok()?,
@@ -164,6 +170,14 @@ pub fn effective_rules(fw: &Fw4, ruleset: &str) -> Option<Eligible> {
         track(&mut inputs, Path::new(&inc.path), true)?;
     }
     empty_user_includes(&mut inputs)?;
+    if std::env::var_os("OWRT_FW4_OFFLOAD_POLICY").is_some() {
+        return None;
+    }
+    track(
+        &mut inputs,
+        &crate::offload_policy::OffloadPolicy::policy_path(),
+        false,
+    )?;
     if !inputs.iter().all(InputStamp::current) {
         return None;
     }
@@ -307,6 +321,38 @@ mod tests {
             without_unused_defines(&referenced_by_define, &names),
             referenced_by_define
         );
+    }
+
+    #[test]
+    fn input_stamp_detects_policy_create_and_modify() {
+        let dir = std::env::temp_dir().join(format!("owrt-fw4-reload-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("owrt-fw4-offload.conf");
+        let _ = fs::remove_file(&path);
+
+        let absent = InputStamp {
+            path: path.clone(),
+            link: metadata(&path, false).unwrap(),
+            target: metadata(&path, true).unwrap(),
+            comments: false,
+        };
+        assert!(absent.current());
+
+        fs::write(&path, "enabled=1\n").unwrap();
+        assert!(!absent.current());
+
+        let created = InputStamp {
+            path: path.clone(),
+            link: metadata(&path, false).unwrap(),
+            target: metadata(&path, true).unwrap(),
+            comments: false,
+        };
+        assert!(created.current());
+        fs::write(&path, "enabled=1\nmin_bytes=65536\n").unwrap();
+        assert!(!created.current());
+
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir(&dir);
     }
 
     #[test]

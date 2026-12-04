@@ -1,0 +1,34 @@
+name: mt76 WED kmod
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'packaging/kernel/mt76/**'
+      - 'tools/build_mt76_wed_kmod.sh'
+      - 'tools/check_mt76_wed_patch.sh'
+      - '.github/workflows/mt76-wed-kmod.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install OpenWrt SDK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential flex bison g++ gawk gettext git libncurses-dev libssl-dev python3-setuptools rsync unzip zlib1g-dev file wget zstd swig cmake
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: work/dl
+          key: openwrt-25.12.6-sdk-${{ hashFiles('tools/build_mt76_wed_kmod.sh') }}
+      - name: Build patched kmod-mt7915e
+        run: sh tools/build_mt76_wed_kmod.sh "$GITHUB_WORKSPACE/work"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mt7915e-wed-kmod-${{ github.sha }}
+          path: work/out/*
+          retention-days: 30

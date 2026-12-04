@@ -19,6 +19,7 @@ mod pgo_wrappers;
 mod rust_check;
 mod util;
 mod warnings;
+mod wed_profile;
 
 use std::path::Path;
 
@@ -46,6 +47,7 @@ commands:
   run-candidate CANDIDATE OUTPUT --interface IF [options]  (Mac-side; authorized windows only)
   analyze PRIVATE --manifest M --output OUT [--partial]
   analyze-candidate PRIVATE --output DIR --label LABEL
+  wed-profile analyze|evaluate RUNS_JSON [--output JSON]
   json-field FILE KEY...           print one string field of a JSON file";
 
 fn json_field(raw: &[String]) -> util::Result<i32> {
@@ -97,6 +99,7 @@ fn dispatch(program: &str, args: &[String]) -> util::Result<i32> {
         "run-candidate" => bench::run_candidate::main(rest),
         "analyze" => bench::analyze::main(rest),
         "analyze-candidate" => bench::candidate::main(rest),
+        "wed-profile" => wed_profile::main(rest),
         "json-field" => json_field(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");

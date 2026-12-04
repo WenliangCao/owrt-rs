@@ -31,6 +31,7 @@ pub struct Fw4 {
     /// same abort -- nothing rendered, exit 254 (R88 fw4 F1/F2).
     pub aborted: bool,
     pub tty: bool,
+    pub offload_policy: crate::offload_policy::OffloadPolicy,
 }
 
 /// Result of `parse_invert`.
@@ -1277,6 +1278,7 @@ mod tests {
             quiet: true,
             aborted: false,
             tty: false,
+            offload_policy: crate::offload_policy::OffloadPolicy::disabled(),
         }
     }
 

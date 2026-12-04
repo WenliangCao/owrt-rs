@@ -1,0 +1,293 @@
+diff --git a/mt7915/debugfs.c b/mt7915/debugfs.c
+index e80d154..dba248a 100644
+--- a/mt7915/debugfs.c
++++ b/mt7915/debugfs.c
+@@ -1,7 +1,10 @@
+ // SPDX-License-Identifier: BSD-3-Clause-Clear
+ /* Copyright (C) 2020 MediaTek Inc. */
+ 
++#include <linux/limits.h>
+ #include <linux/relay.h>
++#include <linux/sysfs.h>
++#include <linux/uaccess.h>
+ #include "mt7915.h"
+ #include "eeprom.h"
+ #include "mcu.h"
+@@ -1289,6 +1292,92 @@ mt7915_rf_regval_set(void *data, u64 val)
+ DEFINE_DEBUGFS_ATTRIBUTE(fops_rf_regval, mt7915_rf_regval_get,
+ 			 mt7915_rf_regval_set, "0x%08llx\n");
+ 
++static int mt7915_wed_red_watermark_show(struct seq_file *s, void *data)
++{
++	struct mt7915_dev *dev = s->private;
++	u16 default_high, default_low;
++	u16 high, low;
++
++	mutex_lock(&dev->mt76.mutex);
++	high = dev->wed_red.high_mark;
++	low = dev->wed_red.low_mark;
++	mutex_unlock(&dev->mt76.mutex);
++
++	mt7915_wed_red_get_defaults(&default_high, &default_low);
++	if (!high) {
++		high = default_high;
++		low = default_low;
++	}
++
++	seq_printf(s, "wed_active=%u\n",
++		   mtk_wed_device_active(&dev->mt76.mmio.wed) ? 1 : 0);
++	seq_printf(s, "hw_token_size=%u\n", MT7915_HW_TOKEN_SIZE);
++	seq_printf(s, "high_mark=%u\n", high);
++	seq_printf(s, "low_mark=%u\n", low);
++	seq_printf(s, "default_high_mark=%u\n", default_high);
++	seq_printf(s, "default_low_mark=%u\n", default_low);
++
++	return 0;
++}
++
++static int mt7915_wed_red_watermark_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, mt7915_wed_red_watermark_show,
++			   inode->i_private);
++}
++
++static ssize_t mt7915_wed_red_watermark_write(struct file *file,
++					      const char __user *user_buf,
++					      size_t count, loff_t *ppos)
++{
++	struct seq_file *seq = file->private_data;
++	struct mt7915_dev *dev = seq->private;
++	char buf[64];
++	char trailing;
++	u32 high, low;
++	int ret;
++
++	if (!count || count >= sizeof(buf))
++		return -EINVAL;
++	if (copy_from_user(buf, user_buf, count))
++		return -EFAULT;
++	buf[count] = '\0';
++	strim(buf);
++
++	if (sysfs_streq(buf, "default")) {
++		u16 default_high, default_low;
++
++		mt7915_wed_red_get_defaults(&default_high, &default_low);
++		high = default_high;
++		low = default_low;
++	} else if (sysfs_streq(buf, "stock")) {
++		high = MT7915_WED_RED_DEFAULT_HIGH;
++		low = MT7915_WED_RED_DEFAULT_LOW;
++	} else if (sscanf(buf, "%u %u %c", &high, &low, &trailing) != 2) {
++		return -EINVAL;
++	}
++
++	if (high > U16_MAX || low > U16_MAX)
++		return -EINVAL;
++	if (!mtk_wed_device_active(&dev->mt76.mmio.wed))
++		return -ENODEV;
++
++	mutex_lock(&dev->mt76.mutex);
++	ret = mt7915_mcu_update_red_watermark(dev, (u16)high, (u16)low);
++	mutex_unlock(&dev->mt76.mutex);
++
++	return ret ? ret : count;
++}
++
++static const struct file_operations mt7915_wed_red_watermark_fops = {
++	.owner = THIS_MODULE,
++	.open = mt7915_wed_red_watermark_open,
++	.read = seq_read,
++	.write = mt7915_wed_red_watermark_write,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
+ int mt7915_init_debugfs(struct mt7915_phy *phy)
+ {
+ 	struct mt7915_dev *dev = phy->dev;
+@@ -1324,6 +1413,9 @@ int mt7915_init_debugfs(struct mt7915_phy *phy)
+ 	debugfs_create_devm_seqfile(dev->mt76.dev, "twt_stats", dir,
+ 				    mt7915_twt_stats);
+ 	debugfs_create_file("rf_regval", 0600, dir, dev, &fops_rf_regval);
++	if (!ext_phy)
++		debugfs_create_file("wed_red_watermark", 0600, dir, dev,
++				    &mt7915_wed_red_watermark_fops);
+ 
+ 	if (!dev->dbdc_support || phy->mt76->band_idx) {
+ 		debugfs_create_u32("dfs_hw_pattern", 0400, dir,
+diff --git a/mt7915/mcu.c b/mt7915/mcu.c
+index e63911f..dcc290b 100644
+--- a/mt7915/mcu.c
++++ b/mt7915/mcu.c
+@@ -2347,7 +2347,8 @@ mt7915_mcu_init_rx_airtime(struct mt7915_dev *dev)
+ 				 sizeof(req), true);
+ }
+ 
+-static int mt7915_red_set_watermark(struct mt7915_dev *dev)
++int mt7915_mcu_set_red_watermark(struct mt7915_dev *dev, u16 high_mark,
++				 u16 low_mark)
+ {
+ #define RED_GLOBAL_TOKEN_WATERMARK 2
+ 	struct {
+@@ -2363,12 +2364,24 @@ static int mt7915_red_set_watermark(struct mt7915_dev *dev)
+ 		.args[0] = cpu_to_le32(MCU_WA_PARAM_RED_SETTING),
+ 		.cmd = RED_GLOBAL_TOKEN_WATERMARK,
+ 		.len = cpu_to_le16(sizeof(req) - sizeof(req.args)),
+-		.high_mark = cpu_to_le16(MT7915_HW_TOKEN_SIZE - 256),
+-		.low_mark = cpu_to_le16(MT7915_HW_TOKEN_SIZE - 256 - 1536),
++		.high_mark = cpu_to_le16(high_mark),
++		.low_mark = cpu_to_le16(low_mark),
+ 	};
++	int ret;
+ 
+-	return mt76_mcu_send_msg(&dev->mt76, MCU_WA_PARAM_CMD(SET), &req,
+-				 sizeof(req), false);
++	if (high_mark < MT7915_WED_RED_MIN_HIGH ||
++	    high_mark > MT7915_WED_RED_DEFAULT_HIGH ||
++	    low_mark < MT7915_WED_RED_MIN_LOW || low_mark >= high_mark)
++		return -EINVAL;
++
++	ret = mt76_mcu_send_msg(&dev->mt76, MCU_WA_PARAM_CMD(SET), &req,
++			       sizeof(req), false);
++	if (!ret) {
++		dev->wed_red.high_mark = high_mark;
++		dev->wed_red.low_mark = low_mark;
++	}
++
++	return ret;
+ }
+ 
+ static int mt7915_mcu_set_red(struct mt7915_dev *dev, bool enabled)
+@@ -2380,7 +2393,12 @@ static int mt7915_mcu_set_red(struct mt7915_dev *dev, bool enabled)
+ 	__le32 req = cpu_to_le32(red_type);
+ 
+ 	if (enabled) {
+-		ret = mt7915_red_set_watermark(dev);
++		u16 high_mark = dev->wed_red.high_mark;
++		u16 low_mark = dev->wed_red.low_mark;
++
++		if (!high_mark)
++			mt7915_wed_red_get_defaults(&high_mark, &low_mark);
++		ret = mt7915_mcu_set_red_watermark(dev, high_mark, low_mark);
+ 		if (ret < 0)
+ 			return ret;
+ 	}
+@@ -2397,2 +2415,30 @@ static int mt7915_mcu_set_red(struct mt7915_dev *dev, bool enabled)
++int mt7915_mcu_update_red_watermark(struct mt7915_dev *dev, u16 high_mark,
++				    u16 low_mark)
++{
++	u16 old_high = dev->wed_red.high_mark;
++	u16 old_low = dev->wed_red.low_mark;
++	int ret;
++
++	if (high_mark < MT7915_WED_RED_MIN_HIGH ||
++	    high_mark > MT7915_WED_RED_DEFAULT_HIGH ||
++	    low_mark < MT7915_WED_RED_MIN_LOW || low_mark >= high_mark)
++		return -EINVAL;
++
++	ret = mt7915_mcu_set_red(dev, false);
++	if (ret)
++		return ret;
++
++	dev->wed_red.high_mark = high_mark;
++	dev->wed_red.low_mark = low_mark;
++	ret = mt7915_mcu_set_red(dev, true);
++	if (ret) {
++		dev->wed_red.high_mark = old_high;
++		dev->wed_red.low_mark = old_low;
++		mt7915_mcu_set_red(dev, true);
++	}
++
++	return ret;
++}
++
+ int mt7915_mcu_init_firmware(struct mt7915_dev *dev)
+ {
+diff --git a/mt7915/mmio.c b/mt7915/mmio.c
+index 2708b15..6c2c0b6 100644
+--- a/mt7915/mmio.c
++++ b/mt7915/mmio.c
+@@ -17,6 +17,42 @@ static bool wed_enable;
+ module_param(wed_enable, bool, 0644);
+ MODULE_PARM_DESC(wed_enable, "Enable Wireless Ethernet Dispatch support");
+ 
++static uint wed_red_high_mark;
++module_param(wed_red_high_mark, uint, 0444);
++MODULE_PARM_DESC(wed_red_high_mark,
++		 "WED RED high token watermark (0 = driver default)");
++
++static uint wed_red_low_mark;
++module_param(wed_red_low_mark, uint, 0444);
++MODULE_PARM_DESC(wed_red_low_mark,
++		 "WED RED low token watermark (0 = driver default)");
++
++void mt7915_wed_red_get_defaults(u16 *high_mark, u16 *low_mark)
++{
++	u32 high = wed_red_high_mark;
++	u32 low = wed_red_low_mark;
++
++	if (!high && !low) {
++		*high_mark = MT7915_WED_RED_DEFAULT_HIGH;
++		*low_mark = MT7915_WED_RED_DEFAULT_LOW;
++		return;
++	}
++
++	if (high >= MT7915_WED_RED_MIN_HIGH &&
++	    high <= MT7915_WED_RED_DEFAULT_HIGH &&
++	    low >= MT7915_WED_RED_MIN_LOW && low < high) {
++		*high_mark = high;
++		*low_mark = low;
++		return;
++	}
++
++	pr_warn("invalid WED RED watermark %u/%u, using defaults %u/%u\n",
++		wed_red_high_mark, wed_red_low_mark,
++		MT7915_WED_RED_DEFAULT_HIGH, MT7915_WED_RED_DEFAULT_LOW);
++	*high_mark = MT7915_WED_RED_DEFAULT_HIGH;
++	*low_mark = MT7915_WED_RED_DEFAULT_LOW;
++}
++
+ static const u32 mt7915_reg[] = {
+ 	[INT_SOURCE_CSR]		= 0xd7010,
+ 	[INT_MASK_CSR]			= 0xd7014,
+diff --git a/mt7915/mt7915.h b/mt7915/mt7915.h
+index 169d14c..0433b92 100644
+--- a/mt7915/mt7915.h
++++ b/mt7915/mt7915.h
+@@ -61,6 +61,11 @@
+ 
+ #define MT7915_EEPROM_BLOCK_SIZE	16
+ #define MT7915_HW_TOKEN_SIZE		4096
++
++#define MT7915_WED_RED_DEFAULT_HIGH	(MT7915_HW_TOKEN_SIZE - 256)
++#define MT7915_WED_RED_DEFAULT_LOW	(MT7915_WED_RED_DEFAULT_HIGH - 1536)
++#define MT7915_WED_RED_MIN_HIGH		128
++#define MT7915_WED_RED_MIN_LOW		64
+ #define MT7915_TOKEN_SIZE		8192
+ 
+ #define MT7915_CFEND_RATE_DEFAULT	0x49	/* OFDM 24M */
+@@ -299,6 +304,11 @@ struct mt7915_dev {
+ 	bool dbdc_support;
+ 	bool flash_mode;
+ 	bool muru_debug;
++
++	struct {
++		u16 high_mark;
++		u16 low_mark;
++	} wed_red;
+ 	bool ibf;
+ 
+ 	u8 monitor_mask;
+@@ -640,6 +650,11 @@ void mt7915_update_channel(struct mt76_phy *mphy);
+ int mt7915_mcu_muru_debug_set(struct mt7915_dev *dev, bool enable);
+ int mt7915_mcu_muru_debug_get(struct mt7915_phy *phy);
+ int mt7915_mcu_wed_enable_rx_stats(struct mt7915_dev *dev);
++int mt7915_mcu_update_red_watermark(struct mt7915_dev *dev, u16 high_mark,
++				     u16 low_mark);
++int mt7915_mcu_set_red_watermark(struct mt7915_dev *dev, u16 high_mark,
++				 u16 low_mark);
++void mt7915_wed_red_get_defaults(u16 *high_mark, u16 *low_mark);
+ int mt7915_init_debugfs(struct mt7915_phy *phy);
+ void mt7915_debugfs_rx_fw_monitor(struct mt7915_dev *dev, const void *data, int len);
+ bool mt7915_debugfs_rx_log(struct mt7915_dev *dev, const void *data, int len);
