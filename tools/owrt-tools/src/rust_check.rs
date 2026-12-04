@@ -10,7 +10,7 @@ use regex::Regex;
 
 use crate::util::{self, bail, ensure, strings, Args, Env, Result};
 
-const COMPONENTS: [&str; 14] = [
+const COMPONENTS: [&str; 15] = [
     "platform",
     "ubus",
     "uci",
@@ -25,10 +25,11 @@ const COMPONENTS: [&str; 14] = [
     "dnsmasq/platform",
     "dnsmasq",
     "odhcpd",
+    "warp-failover",
 ];
 /// Business roots, even when a platform binary adapter invokes them. Forbid
 /// is deliberately stronger than deny: no descendant may opt out.
-const BUSINESS_ROOTS: [&str; 13] = [
+const BUSINESS_ROOTS: [&str; 15] = [
     "dnsmasq/src/lib.rs",
     "dnsmasq/src/main.rs",
     "fw4/src/lib.rs",
@@ -42,6 +43,8 @@ const BUSINESS_ROOTS: [&str; 13] = [
     "logd/src/main.rs",
     "netifd/src/lib.rs",
     "netifd/src/main.rs",
+    "warp-failover/src/lib.rs",
+    "warp-failover/src/main.rs",
 ];
 /// Ignored tests that need only the namespace our runner supplies; the rest
 /// need an independently built exact-C oracle or corpus.
@@ -542,7 +545,7 @@ mod tests {
                 "--bins"
             ])]
         );
-        assert!(summary.contains(&"Rust check: passed (15 crates)".to_owned()));
+        assert!(summary.contains(&"Rust check: passed (16 crates)".to_owned()));
         assert!(summary.contains(&"Rust fuzz check: passed".to_owned()));
     }
 
