@@ -70,13 +70,52 @@ Writing `default` restores the module-parameter defaults (stock 3840/2304 when n
 After each live watermark change, verify token occupancy/drop behavior in WED
 `txinfo` and station queueing in `hw-queues`; a latency claim is valid only if
 the WA token-pool backlog actually falls. Build the reproducible SDK artifact
-with `tools/build_mt76_wed_kmod.sh`, then compare `.ko` SHA256 and `vermagic`
-with the pinned stock OpenWrt 25.12.6 `kmod-mt7915e` before installation.
-Rollback is the stock package:
+with `tools/build_mt76_wed_kmod.sh`, then compare `.ko` SHA256, `vermagic`, and
+`depends` with the pinned stock OpenWrt 25.12.6 `kmod-mt7915e` before staging.
+
+Before any device trial, compare the candidate against the router's actual
+installed module as well:
 
 ```sh
-apk add --force-reinstall kmod-mt7915e
+modinfo /lib/modules/$(uname -r)/mt7915e.ko
 ```
+
+Both `vermagic` and `depends` must match exactly. Stage the candidate only in
+tmpfs as `/tmp/owrt-mt7915-trial-$TOKEN/mt7915e.ko`, with a standard
+`sha256sum` manifest beside it:
+
+```sh
+mkdir -p "/tmp/owrt-mt7915-trial-$TOKEN"
+cp mt7915e.ko "/tmp/owrt-mt7915-trial-$TOKEN/mt7915e.ko"
+(cd "/tmp/owrt-mt7915-trial-$TOKEN" && sha256sum mt7915e.ko > mt7915e.sha256)
+```
+
+Then use:
+
+```sh
+tools/mt7915_kmod_trial_guard.sh check "$TOKEN" "$(cat /proc/sys/kernel/random/boot_id)"
+tools/mt7915_kmod_trial_guard.sh arm "$TOKEN" "$(cat /proc/sys/kernel/random/boot_id)" 180
+```
+
+The guard is zero-overlay: it never writes the root overlay, loads the candidate
+with `insmod` from `/tmp`, and runs a detached rollback timer independent of the
+Wi-Fi/SSH session. Timeout or explicit rollback is `wifi down` → `rmmod` →
+stock `modprobe mt7915e` from the untouched ROM/overlay → `wifi up`; failure of
+that restore path forces `/sbin/reboot -f`, which also returns to stock because
+the overlay was never modified. Confirmation is explicit:
+
+```sh
+tools/mt7915_kmod_trial_guard.sh confirm "$TOKEN" "$(cat /proc/sys/kernel/random/boot_id)"
+```
+
+The first trial must establish whether `rmmod mt7915e` can detach while WED is
+active after `wifi down`. If it cannot, the guard aborts without touching the
+overlay; use a separately authorized one-shot reboot-fused trial design rather
+than treating live reload as available.
+
+`apk add --force-reinstall kmod-mt7915e` is only the post-adoption package
+rollback after a winning configuration has deliberately been persisted. It is
+not the Stage 2 RAM-only trial rollback mechanism.
 
 ## Verification
 

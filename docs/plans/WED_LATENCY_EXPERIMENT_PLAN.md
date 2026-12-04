@@ -39,7 +39,9 @@ unmarked BE interactive latency, and PPE bind counter growth.
 ## Pre-experiment instrument requirements
 
 1. Minimum effects of interest: 2 ms p95 latency change, 5% throughput change,
-   and 70% CPU/GiB change relative to the SFO baseline.
+   and 15% CPU/GiB change relative to the SFO baseline. The stricter 70%
+   CPU/GiB reduction remains the Stage 3 adoption threshold, not the measurement
+   MEI.
 2. Repeat baseline twice before candidate measurements. If baseline spread is
    more than one third of those thresholds, fix the measurement window before
    evaluating candidates.
@@ -118,13 +120,25 @@ flat until the watermark becomes too small to sustain aggregation. The first
 setting violating throughput or causing WED instability terminates the sweep;
 do not average over a reset window.
 
-Build artifacts use `tools/build_mt76_wed_kmod.sh`; compare `.ko` SHA256 and
-`vermagic` against the pinned stock OpenWrt 25.12.6 `kmod-mt7915e` before any
-installation. Package-level rollback is:
+Build artifacts use `tools/build_mt76_wed_kmod.sh`; compare `.ko` SHA256,
+`vermagic`, and `depends` against the pinned stock OpenWrt 25.12.6
+`kmod-mt7915e`, then compare `modinfo /lib/modules/$(uname -r)/mt7915e.ko` on
+the router against the candidate before loading it. Both `vermagic` and
+`depends` must match exactly; `tools/mt7915_kmod_trial_guard.sh` enforces this
+again immediately before arming.
 
-```sh
-apk add --force-reinstall kmod-mt7915e
-```
+Stage 2 uses the zero-overlay guard workflow: the candidate exists only as
+`/tmp/owrt-mt7915-trial-$TOKEN/mt7915e.ko` with `mt7915e.sha256`; the guard
+loads it with tmpfs-only `insmod`, keeps a detached rollback timer independent
+of Wi-Fi/SSH, rolls back through stock `modprobe mt7915e` from the untouched
+ROM/overlay, and forces `/sbin/reboot -f` if that restore path fails. The first
+trial must verify whether WED permits live `rmmod` detach after `wifi down`; if
+not, live reload is unsupported and any further experiment requires a separate
+explicitly authorized one-shot reboot-fused trial. Persistence after a winning
+configuration is a separate post-gate decision.
+
+`apk add --force-reinstall kmod-mt7915e` remains only the post-adoption package
+rollback after a winning configuration has deliberately been persisted.
 
 ## Stage 3 — combined Pareto selection
 

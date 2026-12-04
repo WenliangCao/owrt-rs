@@ -44,16 +44,18 @@ APK=$(find bin/packages bin/targets -name 'kmod-mt7915e*.apk' 2>/dev/null | head
 KO=$(find build_dir -name mt7915e.ko | head -1)
 [ -n "$APK" ] && [ -n "$KO" ] || { echo "error: built APK or mt7915e.ko not found" >&2; exit 1; }
 BUILT_VERMAGIC=$(modinfo -F vermagic "$KO" 2>/dev/null || strings "$KO" | sed -n 's/^vermagic=//p' | head -1)
-# Resolve the stock kmod directory from the target package index and compare vermagic when practical.
+BUILT_DEPENDS=$(modinfo -F depends "$KO" 2>/dev/null || strings "$KO" | sed -n 's/^depends=//p' | head -1)
+# Resolve the stock kmod directory from the target package index and compare vermagic plus depends.
 STOCK_BASE="https://downloads.openwrt.org/releases/$OPENWRT_VERSION/targets/mediatek/filogic/kmods"
 KVER=${BUILT_VERMAGIC%% *}
 STOCK_DIR=$(curl -LfsS "$STOCK_BASE/" | sed -n 's/.*href="\([^"]*\)\/".*/\1/p' | grep "^$KVER-" | head -1 || true)
 STOCK_VERMAGIC=unavailable
+STOCK_DEPENDS=unavailable
 STOCK_APK=
 APK_BIN=$SDK_DIR/staging_dir/host/bin/apk
 if [ ! -x "$APK_BIN" ]; then
-  APK_STATIC_URL=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64/apk-tools-static-3.0.11-r0.apk
-  APK_STATIC_SHA256=4ff4777bbf81fae583c3d1834241b4b959eb3d5afc2913e25a9758c0ecf75520
+  APK_STATIC_URL=https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/apk-tools-static-3.0.11-r0.apk
+  APK_STATIC_SHA256=2f09bd13af3e6c215ec26c4520b38c33013a5700a0e99a6d6625f9a1a3722a8e
   APK_STATIC_PKG=$WORK/dl/apk-tools-static.apk
   APK_BIN=$WORK/apk-tools/sbin/apk.static
   if [ ! -x "$APK_BIN" ]; then
@@ -73,35 +75,35 @@ if [ -n "$STOCK_DIR" ]; then
     "$APK_BIN" extract --allow-untrusted --destination "$WORK/stock-apk" "$STOCK_APK"
     STOCK_KO=$(find "$WORK/stock-apk" -name mt7915e.ko 2>/dev/null | head -1 || true)
     [ -n "$STOCK_KO" ] && STOCK_VERMAGIC=$(modinfo -F vermagic "$STOCK_KO" 2>/dev/null || strings "$STOCK_KO" | sed -n 's/^vermagic=//p' | head -1)
+    [ -n "$STOCK_KO" ] && STOCK_DEPENDS=$(modinfo -F depends "$STOCK_KO" 2>/dev/null || strings "$STOCK_KO" | sed -n 's/^depends=//p' | head -1)
   fi
 fi
 MATCH=false; [ -n "$BUILT_VERMAGIC" ] && [ "$BUILT_VERMAGIC" = "$STOCK_VERMAGIC" ] && MATCH=true
+DEPENDS_MATCH=false; [ -n "$BUILT_DEPENDS" ] && [ "$BUILT_DEPENDS" = "$STOCK_DEPENDS" ] && DEPENDS_MATCH=true
 PATCH_SHA=$(sha256sum "$PATCH_FILE" | awk '{print $1}')
 KO_SHA=$(sha256sum "$KO" | awk '{print $1}')
 APK_SHA=$(sha256sum "$APK" | awk '{print $1}')
 APK_BASE=$(basename "$APK")
 cp "$KO" "$WORK/out/mt7915e.ko"; cp "$APK" "$WORK/out/$APK_BASE"
-python3 - "$WORK/out/mt7915e-manifest.json" \
-  "$OPENWRT_VERSION" "$OPENWRT_COMMIT" "$MT76_COMMIT" \
-  "$PATCH_SHA" "$KO_SHA" "$APK_SHA" \
-  "$BUILT_VERMAGIC" "$STOCK_VERMAGIC" "$MATCH" <<'PY'
-import json, sys
-out, ver, owrt, mt76, patch_sha, ko_sha, apk_sha, built_vm, stock_vm, matched = sys.argv[1:]
-with open(out, "w", encoding="utf-8") as fh:
-    json.dump({
-        "openwrt_version": ver,
-        "openwrt_commit": owrt,
-        "mt76_commit": mt76,
-        "patch_sha256": patch_sha,
-        "built_ko_sha256": ko_sha,
-        "built_apk_sha256": apk_sha,
-        "built_vermagic": built_vm,
-        "stock_vermagic": stock_vm,
-        "vermagic_match": matched == "true",
-        "rollback_command": "apk add --force-reinstall kmod-mt7915e",
-    }, fh, indent=2)
-    fh.write("\n")
-PY
+{
+  printf '{\n'
+  printf '  "openwrt_version": "%s",\n' "$OPENWRT_VERSION"
+  printf '  "openwrt_commit": "%s",\n' "$OPENWRT_COMMIT"
+  printf '  "mt76_commit": "%s",\n' "$MT76_COMMIT"
+  printf '  "patch_sha256": "%s",\n' "$PATCH_SHA"
+  printf '  "built_ko_sha256": "%s",\n' "$KO_SHA"
+  printf '  "built_apk_sha256": "%s",\n' "$APK_SHA"
+  printf '  "built_vermagic": "%s",\n' "$BUILT_VERMAGIC"
+  printf '  "stock_vermagic": "%s",\n' "$STOCK_VERMAGIC"
+  printf '  "vermagic_match": %s,\n' "$MATCH"
+  printf '  "built_depends": "%s",\n' "$BUILT_DEPENDS"
+  printf '  "stock_depends": "%s",\n' "$STOCK_DEPENDS"
+  printf '  "depends_match": %s,\n' "$DEPENDS_MATCH"
+  printf '  "rollback_trial": "%s",\n' 'RAM-only /tmp trial via tools/mt7915_kmod_trial_guard.sh; reboot restores untouched ROM/overlay'
+  printf '  "rollback_persisted_package": "%s"\n' 'apk add --force-reinstall kmod-mt7915e'
+  printf '}\n'
+} > "$WORK/out/mt7915e-manifest.json"
+if command -v jq >/dev/null 2>&1; then jq empty "$WORK/out/mt7915e-manifest.json"; fi
 (cd "$WORK/out" && sha256sum mt7915e.ko "$APK_BASE" mt7915e-manifest.json > SHA256SUMS)
-echo "built: $KO"; echo "vermagic built=$BUILT_VERMAGIC stock=$STOCK_VERMAGIC match=$MATCH"; echo "out: $WORK/out"
-[ "$MATCH" = true ] || { echo "error: built/stock vermagic mismatch or stock vermagic unavailable" >&2; exit 1; }
+echo "built: $KO"; echo "vermagic built=$BUILT_VERMAGIC stock=$STOCK_VERMAGIC match=$MATCH"; echo "depends built=$BUILT_DEPENDS stock=$STOCK_DEPENDS match=$DEPENDS_MATCH"; echo "out: $WORK/out"
+[ "$MATCH" = true ] && [ "$DEPENDS_MATCH" = true ] || { echo "error: built/stock vermagic or depends mismatch/unavailable" >&2; exit 1; }

@@ -351,9 +351,7 @@ pub fn evaluate_candidate(
             gates.max_throughput_drop_percent
         ));
     }
-    let mut interactive_gated = false;
     if let (Some(base), Some(candidate_rpm)) = (baseline.rpm, candidate.rpm) {
-        interactive_gated = true;
         let drop = if base > 0.0 {
             (base - candidate_rpm) * 100.0 / base
         } else {
@@ -365,12 +363,13 @@ pub fn evaluate_candidate(
                 gates.max_rpm_drop_percent
             ));
         }
+    } else {
+        failures.push("missing primary metric rpm (baseline and candidate required)".to_owned());
     }
     if let (Some(base), Some(candidate_p95)) = (
         baseline.be_interactive_p95_ms,
         candidate.be_interactive_p95_ms,
     ) {
-        interactive_gated = true;
         let allowed = base
             + gates
                 .max_interactive_p95_slack_ms
@@ -380,22 +379,11 @@ pub fn evaluate_candidate(
                 "unmarked BE interactive p95 {candidate_p95:.3}ms exceeds allowance {allowed:.3}ms"
             ));
         }
-    }
-    if candidate.local_syn_wmm_enabled {
-        if !interactive_gated {
-            failures.push("local_syn_wmm cannot be gated on LAN TCP handshake p95 alone; provide rpm or be_interactive_p95_ms".to_owned());
-        }
-    } else if !interactive_gated {
-        let allowed = baseline.lan_tcp_p95_ms
-            + gates.max_interactive_p95_slack_ms.max(
-                baseline.lan_tcp_p95_ms * gates.max_interactive_p95_relative_slack_percent / 100.0,
-            );
-        if candidate.lan_tcp_p95_ms > allowed {
-            failures.push(format!(
-                "LAN TCP p95 {:.3}ms exceeds baseline allowance {allowed:.3}ms",
-                candidate.lan_tcp_p95_ms
-            ));
-        }
+    } else {
+        failures.push(
+            "missing primary metric be_interactive_p95_ms (baseline and candidate required)"
+                .to_owned(),
+        );
     }
     if candidate.wed_resets != 0 {
         failures.push(format!("{} WED resets observed", candidate.wed_resets));
@@ -822,14 +810,31 @@ mod tests {
             ..passing
         };
         assert!(!evaluate_candidate(baseline, no_acct, Gates::default()).pass);
-        let local_boost = Measurement {
-            local_syn_wmm_enabled: true,
+        let missing_rpm = Measurement {
             rpm: None,
-            be_interactive_p95_ms: None,
+            lan_tcp_p95_ms: baseline.lan_tcp_p95_ms,
             ..passing
         };
-        let verdict = evaluate_candidate(baseline, local_boost, Gates::default());
-        assert!(verdict.failures.iter().any(|f| f.contains("local_syn_wmm")));
+        let verdict = evaluate_candidate(baseline, missing_rpm, Gates::default());
+        assert!(verdict
+            .failures
+            .iter()
+            .any(|f| f.contains("missing primary metric rpm")));
+        let missing_be = Measurement {
+            be_interactive_p95_ms: None,
+            lan_tcp_p95_ms: baseline.lan_tcp_p95_ms,
+            ..passing
+        };
+        let verdict = evaluate_candidate(baseline, missing_be, Gates::default());
+        assert!(verdict
+            .failures
+            .iter()
+            .any(|f| f.contains("missing primary metric be_interactive_p95_ms")));
+        let local_boost = Measurement {
+            local_syn_wmm_enabled: true,
+            ..passing
+        };
+        assert!(evaluate_candidate(baseline, local_boost, Gates::default()).pass);
         assert_eq!(pareto_frontier(&[passing, high_cpu]), vec![passing]);
         assert_eq!(
             expected_tokens_for_delay(500.0, 50.0, 1500.0),
