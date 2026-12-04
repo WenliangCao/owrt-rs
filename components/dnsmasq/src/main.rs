@@ -966,16 +966,28 @@ fn run_inner(
         #[cfg(target_os = "linux")]
         daemon.set_dump(dump.clone());
         daemon.set_query_logging(runtime.logging.queries);
-        match std::env::var("OWRT_DNSMASQ_RESILIENCE") {
-            Ok(spec) => match dnsmasq_rs::dns::resilience::ResilienceConfig::from_env_str(&spec) {
-                Ok(config) if config.enabled => daemon.set_resilience(config),
-                Ok(_) => {}
-                Err(error) => eprintln!("dnsmasq: invalid OWRT_DNSMASQ_RESILIENCE: {error}"),
-            },
+        let resilience_file = std::env::var_os("OWRT_DNSMASQ_RESILIENCE_FILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(
+                    dnsmasq_rs::dns::resilience::DEFAULT_RESILIENCE_CONFIG_PATH,
+                )
+            });
+        let resilience_env = match std::env::var("OWRT_DNSMASQ_RESILIENCE") {
+            Ok(spec) => Some(spec),
             Err(std::env::VarError::NotUnicode(_)) => {
-                eprintln!("dnsmasq: invalid OWRT_DNSMASQ_RESILIENCE: not UTF-8")
+                eprintln!("dnsmasq: invalid OWRT_DNSMASQ_RESILIENCE: not UTF-8");
+                None
             }
-            Err(std::env::VarError::NotPresent) => {}
+            Err(std::env::VarError::NotPresent) => None,
+        };
+        match dnsmasq_rs::dns::resilience::ResilienceConfig::load_from_env_or_file(
+            resilience_env.as_deref(),
+            &resilience_file,
+        ) {
+            Ok(config) if config.enabled => daemon.set_resilience(config),
+            Ok(_) => {}
+            Err(error) => eprintln!("dnsmasq: invalid resilience configuration: {error}"),
         }
         daemon.enable_negative_cache(
             runtime.scalar.negative_ttl,
@@ -6474,15 +6486,36 @@ impl SinglePoll {
             {
                 let client = &mut self.clients[index];
                 if let Some(work) = &mut client.dns_work {
-                    let failures = work.forward.take_connection_failures();
-                    let completed = work.forward.take_completed_reply_server();
-                    if let Ok(mut parent) = self.service.try_borrow_mut() {
-                        if let Some(daemon) = parent.daemon.as_mut() {
-                            for address in &failures {
-                                daemon.record_tcp_failure(*address);
-                            }
-                            if let Some((address, rtt_ms)) = completed {
-                                daemon.record_tcp_success(address, rtt_ms);
+                    let resilience_active = self
+                        .service
+                        .try_borrow()
+                        .ok()
+                        .and_then(|parent| {
+                            parent
+                                .daemon
+                                .as_ref()
+                                .map(|daemon| daemon.resilience().enabled)
+                        })
+                        .unwrap_or(false);
+                    let failures = if resilience_active || self.logger.is_some() {
+                        work.forward.take_connection_failures()
+                    } else {
+                        Vec::new()
+                    };
+                    let completed = if resilience_active {
+                        work.forward.take_completed_reply_server()
+                    } else {
+                        None
+                    };
+                    if resilience_active {
+                        if let Ok(mut parent) = self.service.try_borrow_mut() {
+                            if let Some(daemon) = parent.daemon.as_mut() {
+                                for address in &failures {
+                                    daemon.record_tcp_failure(*address);
+                                }
+                                if let Some((address, rtt_ms)) = completed {
+                                    daemon.record_tcp_success(address, rtt_ms);
+                                }
                             }
                         }
                     }

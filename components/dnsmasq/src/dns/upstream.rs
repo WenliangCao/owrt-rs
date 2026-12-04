@@ -249,14 +249,19 @@ pub(crate) struct ServerCounters {
     moving_latency: u32,
 }
 
-struct Transaction {
-    deadline: Instant,
-    sockets: HashMap<ServerId, SocketToken>,
-    tokens: Vec<SocketToken>,
+struct ResilienceTx {
     attempts: Vec<(ServerId, SocketAddr, Instant)>,
     answered_servers: HashSet<ServerId>,
     hedges_sent: u8,
     next_hedge_at: Option<Instant>,
+    is_probe_broadcast: bool,
+}
+
+struct Transaction {
+    deadline: Instant,
+    sockets: HashMap<ServerId, SocketToken>,
+    tokens: Vec<SocketToken>,
+    resilience: Option<Box<ResilienceTx>>,
 }
 
 #[derive(Clone, Copy)]
@@ -753,14 +758,20 @@ impl<R: Random> UpstreamResolver<R> {
         self.consume_releases();
         let submitted = submitted?;
         let id = submitted.id;
+        let resilience_enabled = self.resilience.enabled;
         self.transactions.entry(id).or_insert_with(|| Transaction {
             deadline: Instant::now() + self.lifetime.wait_budget(),
             sockets: HashMap::new(),
             tokens: Vec::new(),
-            attempts: Vec::new(),
-            answered_servers: HashSet::new(),
-            hedges_sent: 0,
-            next_hedge_at: None,
+            resilience: resilience_enabled.then(|| {
+                Box::new(ResilienceTx {
+                    attempts: Vec::new(),
+                    answered_servers: HashSet::new(),
+                    hedges_sent: 0,
+                    next_hedge_at: None,
+                    is_probe_broadcast: false,
+                })
+            }),
         });
         if let (Some(packet), Some(plan)) = (submitted.packet, submitted.send_plan) {
             self.note_retry(id, false);
@@ -942,12 +953,14 @@ impl<R: Random> UpstreamResolver<R> {
         for id in removed {
             self.server_counters.remove(id);
         }
-        let live_addrs = self
-            .dispatcher_groups_live()
-            .into_iter()
-            .map(|(_, addr)| addr)
-            .collect::<HashSet<_>>();
-        self.health.retain_addresses(&live_addrs);
+        if self.resilience.enabled {
+            let live_addrs = self
+                .dispatcher_groups_live()
+                .into_iter()
+                .map(|(_, addr)| addr)
+                .collect::<HashSet<_>>();
+            self.health.retain_addresses(&live_addrs);
+        }
         for owned in self.sockets.values_mut() {
             if owned.origin.is_some_and(|origin| removed.contains(&origin)) {
                 owned.origin = None;
@@ -1017,9 +1030,15 @@ impl<R: Random> UpstreamResolver<R> {
                 deadline = deadline.min(transaction.deadline);
             }
         }
-        for transaction in self.transactions.values() {
-            if let Some(hedge) = transaction.next_hedge_at {
-                deadline = deadline.min(hedge);
+        if self.resilience.enabled {
+            for transaction in self.transactions.values() {
+                if let Some(hedge) = transaction
+                    .resilience
+                    .as_ref()
+                    .and_then(|r| r.next_hedge_at)
+                {
+                    deadline = deadline.min(hedge);
+                }
             }
         }
         let retry = self
@@ -1043,7 +1062,7 @@ impl<R: Random> UpstreamResolver<R> {
     }
 
     fn run_timers_at(&mut self, now: Instant, wall_time: i64, now_ms: u32) {
-        let health_now_ms = self.monotonic_ms();
+        let health_now_ms = self.resilience.enabled.then(|| self.monotonic_ms());
         if self.lifetime.fixed() {
             let expired: Vec<_> = self
                 .transactions
@@ -1052,12 +1071,16 @@ impl<R: Random> UpstreamResolver<R> {
                 .map(|(&id, _)| id)
                 .collect();
             for id in expired {
-                if self.resilience.enabled {
-                    if let Some(transaction) = self.transactions.get(&id) {
-                        let attempts = transaction
+                if let Some(health_now_ms) = health_now_ms {
+                    if let Some(tx) = self
+                        .transactions
+                        .get(&id)
+                        .and_then(|transaction| transaction.resilience.as_deref())
+                    {
+                        let attempts = tx
                             .attempts
                             .iter()
-                            .filter(|(server, _, _)| !transaction.answered_servers.contains(server))
+                            .filter(|(server, _, _)| !tx.answered_servers.contains(server))
                             .map(|(_, addr, _)| *addr)
                             .collect::<Vec<_>>();
                         for addr in attempts {
@@ -1068,7 +1091,9 @@ impl<R: Random> UpstreamResolver<R> {
                 self.fail(id, ResolveError::Timeout);
             }
         }
-        self.process_due_hedges(now, health_now_ms);
+        if let Some(health_now_ms) = health_now_ms {
+            self.process_due_hedges(now, health_now_ms);
+        }
         // Plan the due set once. One bad packet cannot prevent another pending
         // query's retry; each send either advances its delay or fails its own
         // transaction and releases its own sockets.
@@ -1442,9 +1467,30 @@ impl<R: Random> UpstreamResolver<R> {
             .iter()
             .map(|server| (server.id, server.address))
             .collect::<Vec<_>>();
-        let ranked = self
-            .health
-            .rank_udp(&candidates, &[], self.monotonic_ms(), true);
+        let now_ms = self.monotonic_ms();
+        if plan.send_all {
+            let healthy = self.health.rank_udp(&candidates, &[], now_ms, false);
+            if healthy.len() >= 2 {
+                if let Some(tx) = self
+                    .transactions
+                    .get_mut(&id)
+                    .and_then(|transaction| transaction.resilience.as_deref_mut())
+                {
+                    tx.is_probe_broadcast = true;
+                }
+                plan.candidates = healthy;
+                plan.exhausted = false;
+                return plan;
+            }
+            if healthy.len() == 1 {
+                self.dispatcher.table_mut().set_forward_all(id, 0);
+                plan.candidates = healthy;
+                plan.send_all = false;
+                plan.exhausted = false;
+                return plan;
+            }
+        }
+        let ranked = self.health.rank_udp(&candidates, &[], now_ms, true);
         if ranked.is_empty() {
             return plan;
         }
@@ -1468,9 +1514,13 @@ impl<R: Random> UpstreamResolver<R> {
         if group.strict_order || group.all_servers || group.servers.len() <= 1 {
             return;
         }
-        if let Some(transaction) = self.transactions.get_mut(&id) {
-            if transaction.attempts.len() < group.servers.len() {
-                transaction.next_hedge_at = Some(
+        if let Some(tx) = self
+            .transactions
+            .get_mut(&id)
+            .and_then(|transaction| transaction.resilience.as_deref_mut())
+        {
+            if !tx.is_probe_broadcast && tx.attempts.len() < group.servers.len() {
+                tx.next_hedge_at = Some(
                     Instant::now()
                         + Duration::from_millis(u64::from(self.resilience.hedge_delay_ms)),
                 );
@@ -1496,9 +1546,9 @@ impl<R: Random> UpstreamResolver<R> {
         let exclude = self
             .transactions
             .get(&id)
-            .map(|transaction| {
-                transaction
-                    .attempts
+            .and_then(|transaction| transaction.resilience.as_deref())
+            .map(|tx| {
+                tx.attempts
                     .iter()
                     .map(|(server, _, _)| *server)
                     .collect::<Vec<_>>()
@@ -1521,7 +1571,13 @@ impl<R: Random> UpstreamResolver<R> {
         let due = self
             .transactions
             .iter()
-            .filter(|(_, transaction)| transaction.next_hedge_at.is_some_and(|at| now >= at))
+            .filter(|(_, transaction)| {
+                transaction
+                    .resilience
+                    .as_ref()
+                    .and_then(|tx| tx.next_hedge_at)
+                    .is_some_and(|at| now >= at)
+            })
             .map(|(&id, _)| id)
             .collect::<Vec<_>>();
         for id in due {
@@ -1541,22 +1597,32 @@ impl<R: Random> UpstreamResolver<R> {
                 .map(|server| (server.id, server.address))
                 .collect::<Vec<_>>();
             let (exclude, hedges_sent) = match self.transactions.get(&id) {
-                Some(transaction) => (
+                Some(transaction) => {
                     transaction
-                        .attempts
-                        .iter()
-                        .map(|(server, _, _)| *server)
-                        .collect::<Vec<_>>(),
-                    transaction.hedges_sent,
-                ),
+                        .resilience
+                        .as_deref()
+                        .map_or((Vec::new(), 0), |tx| {
+                            (
+                                tx.attempts
+                                    .iter()
+                                    .map(|(server, _, _)| *server)
+                                    .collect::<Vec<_>>(),
+                                tx.hedges_sent,
+                            )
+                        })
+                }
                 None => continue,
             };
             let ranked = self
                 .health
                 .rank_udp(&group_servers, &exclude, now_ms, false);
             if ranked.is_empty() {
-                if let Some(transaction) = self.transactions.get_mut(&id) {
-                    transaction.next_hedge_at = None;
+                if let Some(tx) = self
+                    .transactions
+                    .get_mut(&id)
+                    .and_then(|transaction| transaction.resilience.as_deref_mut())
+                {
+                    tx.next_hedge_at = None;
                 }
                 continue;
             }
@@ -1568,7 +1634,8 @@ impl<R: Random> UpstreamResolver<R> {
             let before = self
                 .transactions
                 .get(&id)
-                .map(|transaction| transaction.attempts.len())
+                .and_then(|transaction| transaction.resilience.as_deref())
+                .map(|tx| tx.attempts.len())
                 .unwrap_or(0);
             let attempted = ranked.clone();
             let plan = SendPlan {
@@ -1578,17 +1645,17 @@ impl<R: Random> UpstreamResolver<R> {
             };
             let send_result = self.send_plan_without_client(id, &packet, &plan);
             let now_instant = Instant::now();
-            if let Some(transaction) = self.transactions.get_mut(&id) {
-                if transaction.attempts.len() > before && send_result.is_ok() {
-                    transaction.hedges_sent = transaction.hedges_sent.saturating_add(1);
+            if let Some(tx) = self
+                .transactions
+                .get_mut(&id)
+                .and_then(|transaction| transaction.resilience.as_deref_mut())
+            {
+                if tx.attempts.len() > before && send_result.is_ok() {
+                    tx.hedges_sent = tx.hedges_sent.saturating_add(1);
                     let more = group_servers.iter().any(|(server, _)| {
-                        !transaction
-                            .attempts
-                            .iter()
-                            .any(|(tried, _, _)| tried == server)
+                        !tx.attempts.iter().any(|(tried, _, _)| tried == server)
                     });
-                    transaction.next_hedge_at = if hedges_sent.saturating_add(1)
-                        < self.resilience.max_hedges
+                    tx.next_hedge_at = if hedges_sent.saturating_add(1) < self.resilience.max_hedges
                         && more
                         && self.resilience.hedge_delay_ms > 0
                     {
@@ -1602,7 +1669,7 @@ impl<R: Random> UpstreamResolver<R> {
                         None
                     };
                 } else {
-                    transaction.next_hedge_at = None;
+                    tx.next_hedge_at = None;
                 }
             }
             if send_result.is_err() {
@@ -1743,15 +1810,15 @@ impl<R: Random> UpstreamResolver<R> {
                     }
                     self.dispatcher
                         .note_sent(id, server, token, self.milliseconds());
-                    if let Some(transaction) = self.transactions.get_mut(&id) {
-                        if !transaction
-                            .attempts
-                            .iter()
-                            .any(|(old_server, old_addr, _)| {
-                                *old_server == server && *old_addr == address
-                            })
-                        {
-                            transaction.attempts.push((server, address, Instant::now()));
+                    if let Some(tx) = self
+                        .transactions
+                        .get_mut(&id)
+                        .and_then(|transaction| transaction.resilience.as_deref_mut())
+                    {
+                        if !tx.attempts.iter().any(|(old_server, old_addr, _)| {
+                            *old_server == server && *old_addr == address
+                        }) {
+                            tx.attempts.push((server, address, Instant::now()));
                         }
                     }
                     sent = true;
@@ -1965,8 +2032,12 @@ impl<R: Random> UpstreamResolver<R> {
                     if self.resilience.enabled {
                         self.health.record_udp_failure(source, self.monotonic_ms());
                     }
-                    if let Some(transaction) = self.transactions.get_mut(&id) {
-                        transaction.answered_servers.insert(matched.server);
+                    if let Some(tx) = self
+                        .transactions
+                        .get_mut(&id)
+                        .and_then(|transaction| transaction.resilience.as_deref_mut())
+                    {
+                        tx.answered_servers.insert(matched.server);
                     }
                     self.note_retry(id, true);
                     let Some(plan) = self.dispatcher.plan_after_error(id, unix_seconds()) else {
@@ -1992,15 +2063,19 @@ impl<R: Random> UpstreamResolver<R> {
                     }
                 }
                 Some(ReplyAction::Deliver) => {
-                    if let Some(transaction) = self.transactions.get_mut(&id) {
-                        transaction.answered_servers.insert(matched.server);
+                    if let Some(tx) = self
+                        .transactions
+                        .get_mut(&id)
+                        .and_then(|transaction| transaction.resilience.as_deref_mut())
+                    {
+                        tx.answered_servers.insert(matched.server);
                     }
                     if self.resilience.enabled {
-                        let now_ms = self.monotonic_ms();
                         let attempts = self
                             .transactions
                             .get(&id)
-                            .map(|transaction| transaction.attempts.clone())
+                            .and_then(|transaction| transaction.resilience.as_deref())
+                            .map(|tx| tx.attempts.clone())
                             .unwrap_or_default();
                         let winning_started = attempts
                             .iter()
@@ -2012,13 +2087,24 @@ impl<R: Random> UpstreamResolver<R> {
                             })
                             .unwrap_or(1);
                         self.health.record_udp_success(source, rtt_ms);
-                        if attempts.len() > 1 {
+                        let is_probe_broadcast = self
+                            .transactions
+                            .get(&id)
+                            .and_then(|transaction| transaction.resilience.as_deref())
+                            .is_some_and(|tx| tx.is_probe_broadcast);
+                        if !is_probe_broadcast && attempts.len() > 1 {
                             if let Some(winning_started) = winning_started {
                                 for (earlier_id, earlier_addr, earlier_sent) in attempts {
                                     if earlier_id != matched.server
                                         && earlier_sent < winning_started
                                     {
-                                        self.health.record_udp_failure(earlier_addr, now_ms);
+                                        let waited_ms = earlier_sent
+                                            .elapsed()
+                                            .as_millis()
+                                            .clamp(1, u128::from(u32::MAX))
+                                            as u32;
+                                        self.health
+                                            .record_udp_hedged_outpaced(earlier_addr, waited_ms);
                                     }
                                 }
                             }
@@ -2093,10 +2179,14 @@ impl<R: Random> UpstreamResolver<R> {
             }
             self.release_owner(released.id);
             if self.resilience.enabled && released.reason == ReleaseReason::Expired {
-                if let Some(transaction) = self.transactions.get(&released.id) {
+                if let Some(tx) = self
+                    .transactions
+                    .get(&released.id)
+                    .and_then(|transaction| transaction.resilience.as_deref())
+                {
                     let now_ms = self.monotonic_ms();
-                    for (server, addr, _) in transaction.attempts.clone() {
-                        if !transaction.answered_servers.contains(&server) {
+                    for (server, addr, _) in tx.attempts.clone() {
+                        if !tx.answered_servers.contains(&server) {
                             self.health.record_udp_failure(addr, now_ms);
                         }
                     }

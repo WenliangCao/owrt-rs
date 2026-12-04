@@ -400,10 +400,16 @@ impl<R: Random> DnsDaemon<R> {
     }
 
     pub fn record_tcp_success(&mut self, addr: SocketAddr, rtt_ms: u32) {
+        if !self.resilience().enabled {
+            return;
+        }
         self.upstream.health_mut().record_tcp_success(addr, rtt_ms);
     }
 
     pub fn record_tcp_failure(&mut self, addr: SocketAddr) {
+        if !self.resilience().enabled {
+            return;
+        }
         let now_ms = self.upstream.monotonic_ms();
         self.upstream.health_mut().record_tcp_failure(addr, now_ms);
     }
@@ -436,8 +442,9 @@ impl<R: Random> DnsDaemon<R> {
             return;
         }
         if self.cache.as_ref().is_some_and(|cache| {
-            cache.name_needs_prefetch(
+            cache.entry_needs_prefetch(
                 &question.name,
+                question.rrtype,
                 now,
                 config.prefetch_threshold_pct,
                 config.prefetch_max_lead_secs,

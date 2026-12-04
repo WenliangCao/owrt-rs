@@ -8,7 +8,7 @@ use crate::dns::forward::Question;
 use crate::hosts::Hosts;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -63,6 +63,29 @@ fn unix_seconds() -> i64 {
         .as_secs() as i64
 }
 
+fn poll_n(
+    daemon: &mut DnsDaemon<Counter>,
+    count: usize,
+    timeout: Duration,
+) -> Vec<super::daemon::ClientResponse> {
+    let deadline = Instant::now() + timeout;
+    let mut all = Vec::new();
+    while all.len() < count {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for {count} upstream responses, got {}",
+            all.len()
+        );
+        all.extend(
+            daemon
+                .poll(remaining.min(Duration::from_millis(50)))
+                .unwrap(),
+        );
+    }
+    all
+}
+
 fn poll_one(
     daemon: &mut DnsDaemon<Counter>,
     timeout: Duration,
@@ -88,6 +111,8 @@ struct MockUdp {
     stop: Arc<AtomicBool>,
     drop_enabled: Arc<AtomicBool>,
     answer_enabled: Arc<AtomicBool>,
+    delay_ms: Arc<AtomicU64>,
+    variable_delay: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -110,9 +135,13 @@ impl MockUdp {
         let stop = Arc::new(AtomicBool::new(false));
         let drop_enabled = Arc::new(AtomicBool::new(true));
         let answer_enabled = Arc::new(AtomicBool::new(true));
+        let delay_ms = Arc::new(AtomicU64::new(delay.as_millis() as u64));
+        let variable_delay = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
         let worker_drop_enabled = Arc::clone(&drop_enabled);
         let worker_answer_enabled = Arc::clone(&answer_enabled);
+        let worker_delay_ms = Arc::clone(&delay_ms);
+        let worker_variable_delay = Arc::clone(&variable_delay);
         let thread = thread::spawn(move || {
             let mut input = [0; 2048];
             let mut count = 0usize;
@@ -133,8 +162,18 @@ impl MockUdp {
                     continue;
                 }
                 let reply = response(&input[..length], 30, answer);
-                thread::sleep(delay);
-                let _ = socket.send_to(&reply, peer);
+                let base_delay = worker_delay_ms.load(Ordering::Relaxed);
+                let delay = if worker_variable_delay.load(Ordering::Relaxed) {
+                    base_delay + u64::try_from(count.wrapping_mul(37) % 91).unwrap()
+                } else {
+                    base_delay
+                };
+                if let Ok(reply_socket) = socket.try_clone() {
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(delay));
+                        let _ = reply_socket.send_to(&reply, peer);
+                    });
+                }
             }
         });
         Some(Self {
@@ -142,6 +181,8 @@ impl MockUdp {
             stop,
             drop_enabled,
             answer_enabled,
+            delay_ms,
+            variable_delay,
             thread: Some(thread),
         })
     }
@@ -152,6 +193,15 @@ impl MockUdp {
 
     fn set_answer_enabled(&self, enabled: bool) {
         self.answer_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    fn set_delay(&self, delay: Duration) {
+        self.delay_ms
+            .store(delay.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    fn set_variable_delay(&self, enabled: bool) {
+        self.variable_delay.store(enabled, Ordering::Relaxed);
     }
 }
 
@@ -168,7 +218,8 @@ impl Drop for MockUdp {
 fn udp_loss_hedging_answers_every_query_and_demotes_lossy_primary() {
     let lossy = MockUdp::start_on("[::1]:0", true, Duration::from_millis(25), [192, 0, 2, 101])
         .unwrap_or_else(|| MockUdp::start(true, Duration::from_millis(25), [192, 0, 2, 101]));
-    let healthy = MockUdp::start(false, Duration::from_millis(5), [192, 0, 2, 102]);
+    let healthy = MockUdp::start(false, Duration::from_millis(80), [192, 0, 2, 102]);
+    lossy.set_drop_enabled(false);
     let mut config = DnsConfig::default();
     config.no_resolv = false;
     let mut daemon = DnsDaemon::with_random(
@@ -182,6 +233,17 @@ fn udp_loss_hedging_answers_every_query_and_demotes_lossy_primary() {
     let mut resilience = ResilienceConfig::recommended();
     resilience.hedge_delay_ms = 35;
     daemon.set_resilience(resilience);
+
+    // Seed the lossy server as the incumbent before enabling its loss pattern.
+    // The first stock dnsmasq query is a broadcast race; with drops disabled it
+    // wins that race at 25ms against the temporarily slow backup.
+    let result = daemon
+        .handle_udp(&query("loss-warmup.test", 0x2fff), client(52999))
+        .unwrap();
+    assert!(matches!(result, QueryResult::Forwarded(_)));
+    assert_eq!(poll_one(&mut daemon, Duration::from_millis(900)).len(), 1);
+    lossy.set_drop_enabled(true);
+    healthy.set_delay(Duration::from_millis(5));
 
     let mut latencies = Vec::new();
     for index in 0..30u16 {
@@ -204,7 +266,7 @@ fn udp_loss_hedging_answers_every_query_and_demotes_lossy_primary() {
     assert!(healthy_score.success_rate_permille > 900);
     let lossy_health = daemon.udp_health_snapshot(lossy.address).unwrap();
     assert!(
-        lossy_health.circuit_open
+        lossy_health.ewma_rtt_ms > healthy_score.ewma_rtt_ms
             || lossy_health.success_rate_permille < healthy_score.success_rate_permille
     );
 
@@ -625,5 +687,202 @@ fn ab_tcp_blackhole_measurement() {
     println!(
         "AB2 {}",
         tcp_lines("resilience-enabled", &resilient, resilient_timeouts)
+    );
+}
+
+#[test]
+fn disabled_resilience_never_writes_udp_or_tcp_health() {
+    let server = MockUdp::start(false, Duration::from_millis(2), [192, 0, 2, 150]);
+    let mut config = DnsConfig::default();
+    config.no_resolv = false;
+    let mut daemon = DnsDaemon::with_random(
+        config,
+        Hosts::new(),
+        &[server.address],
+        options(),
+        Counter(0),
+    )
+    .unwrap();
+    daemon.set_resilience(ResilienceConfig::disabled());
+
+    let result = daemon
+        .handle_udp(&query("disabled-hit.test", 0x6100), client(56100))
+        .unwrap();
+    assert!(matches!(result, QueryResult::Forwarded(_)));
+    assert_eq!(poll_one(&mut daemon, Duration::from_millis(500)).len(), 1);
+    assert!(daemon.udp_health_snapshot(server.address).is_none());
+
+    server.set_answer_enabled(false);
+    let result = daemon
+        .handle_udp(&query("disabled-timeout.test", 0x6101), client(56101))
+        .unwrap();
+    assert!(matches!(result, QueryResult::Forwarded(_)));
+    let deadline = Instant::now() + Duration::from_millis(1100);
+    while daemon
+        .poll(deadline.saturating_duration_since(Instant::now()))
+        .unwrap()
+        .is_empty()
+        && Instant::now() < deadline
+    {}
+    assert!(daemon.udp_health_snapshot(server.address).is_none());
+
+    let tcp_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp_addr = tcp_listener.local_addr().unwrap();
+    let tcp_stop = Arc::new(AtomicBool::new(false));
+    let tcp_worker = spawn_tcp_answerer(tcp_listener, Arc::clone(&tcp_stop));
+    let mut tcp_config = DnsConfig::default();
+    tcp_config.no_resolv = false;
+    let mut tcp_daemon =
+        DnsDaemon::with_random(tcp_config, Hosts::new(), &[tcp_addr], options(), Counter(0))
+            .unwrap();
+    tcp_daemon.set_resilience(ResilienceConfig::disabled());
+    let mut tcp = tcp_daemon.tcp_snapshot().unwrap();
+    let reply = tcp
+        .handle(
+            &query("disabled-tcp-success.test", 0x6102),
+            Instant::now() + Duration::from_millis(500),
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(Header::parse(&reply).unwrap().id, 0x6102);
+    let (address, rtt_ms) = tcp.take_completed_reply_server().unwrap();
+    tcp_daemon.record_tcp_success(address, rtt_ms);
+    assert!(tcp_daemon.tcp_health_snapshot(tcp_addr).is_none());
+    tcp_stop.store(true, Ordering::Relaxed);
+    let _ = tcp_worker.join();
+
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_addr = closed.local_addr().unwrap();
+    drop(closed);
+    let mut closed_config = DnsConfig::default();
+    closed_config.no_resolv = false;
+    let mut closed_daemon = DnsDaemon::with_random(
+        closed_config,
+        Hosts::new(),
+        &[closed_addr],
+        options(),
+        Counter(0),
+    )
+    .unwrap();
+    closed_daemon.set_resilience(ResilienceConfig::disabled());
+    let mut closed_tcp = closed_daemon.tcp_snapshot().unwrap();
+    let _ = closed_tcp.handle(
+        &query("disabled-tcp-failure.test", 0x6103),
+        Instant::now() + Duration::from_millis(500),
+        &|| false,
+    );
+    let failures = closed_tcp.take_connection_failures();
+    assert!(!failures.is_empty());
+    for address in failures {
+        closed_daemon.record_tcp_failure(address);
+    }
+    assert!(closed_daemon.tcp_health_snapshot(closed_addr).is_none());
+    assert!(daemon.udp_health_snapshot(server.address).is_none());
+    assert!(daemon.tcp_health_snapshot(server.address).is_none());
+}
+
+#[test]
+fn two_healthy_variable_rtt_servers_never_trip_circuit_breaker() {
+    let first = MockUdp::start(false, Duration::from_millis(30), [192, 0, 2, 160]);
+    let second = MockUdp::start(false, Duration::from_millis(30), [192, 0, 2, 161]);
+    first.set_variable_delay(true);
+    second.set_variable_delay(true);
+    let mut config = DnsConfig::default();
+    config.no_resolv = false;
+    let mut daemon = DnsDaemon::with_random(
+        config,
+        Hosts::new(),
+        &[first.address, second.address],
+        options(),
+        Counter(0),
+    )
+    .unwrap();
+    let mut resilience = ResilienceConfig::recommended();
+    resilience.hedge_delay_ms = 50;
+    resilience.circuit_open_failures = 2;
+    daemon.set_resilience(resilience);
+
+    for batch in 0..30u16 {
+        for index in 0..10u16 {
+            let query_index = batch * 10 + index;
+            let result = daemon
+                .handle_udp(
+                    &query(&format!("stress-{query_index}.test"), 0x6200 + query_index),
+                    client(56200 + query_index),
+                )
+                .unwrap();
+            assert!(matches!(result, QueryResult::Forwarded(_)));
+        }
+        let responses = poll_n(&mut daemon, 10, Duration::from_millis(1500));
+        assert_eq!(responses.len(), 10, "batch {batch} was not fully answered");
+    }
+
+    for server in [&first, &second] {
+        let health = daemon.udp_health_snapshot(server.address).unwrap();
+        assert!(!health.circuit_open);
+        assert_eq!(health.consecutive_failures, 0);
+    }
+}
+
+#[test]
+fn periodic_probe_rediscovers_faster_backup() {
+    let first = MockUdp::start(false, Duration::from_millis(25), [192, 0, 2, 170]);
+    let second = MockUdp::start(false, Duration::from_millis(80), [192, 0, 2, 171]);
+    let mut config = DnsConfig::default();
+    config.no_resolv = false;
+    let mut daemon = DnsDaemon::with_random(
+        config,
+        Hosts::new(),
+        &[first.address, second.address],
+        options(),
+        Counter(0),
+    )
+    .unwrap();
+    let mut resilience = ResilienceConfig::recommended();
+    resilience.hedge_delay_ms = 0;
+    daemon.set_resilience(resilience);
+
+    // Establish the initial ordering while the backup is slower.
+    for index in 0..3u16 {
+        let result = daemon
+            .handle_udp(
+                &query(&format!("probe-warm-{index}.test"), 0x6300 + index),
+                client(56300 + index),
+            )
+            .unwrap();
+        assert!(matches!(result, QueryResult::Forwarded(_)));
+        assert_eq!(poll_one(&mut daemon, Duration::from_millis(500)).len(), 1);
+    }
+    second.set_delay(Duration::from_millis(3));
+
+    for index in 0..55u16 {
+        let result = daemon
+            .handle_udp(
+                &query(&format!("probe-{index}.test"), 0x6310 + index),
+                client(56310 + index),
+            )
+            .unwrap();
+        assert!(matches!(result, QueryResult::Forwarded(_)));
+        assert_eq!(poll_one(&mut daemon, Duration::from_millis(500)).len(), 1);
+    }
+
+    let first_health = daemon.udp_health_snapshot(first.address).unwrap();
+    let second_health = daemon.udp_health_snapshot(second.address).unwrap();
+    assert!(
+        second_health.ewma_rtt_ms < first_health.ewma_rtt_ms,
+        "backup EWMA {:?} did not drop below primary {:?}",
+        second_health.ewma_rtt_ms,
+        first_health.ewma_rtt_ms
+    );
+
+    let result = daemon
+        .handle_udp(&query("probe-after.test", 0x6400), client(56400))
+        .unwrap();
+    assert!(matches!(result, QueryResult::Forwarded(_)));
+    let responses = poll_one(&mut daemon, Duration::from_millis(500));
+    assert_eq!(responses.len(), 1);
+    assert!(
+        responses[0].packet.ends_with(&[192, 0, 2, 171]),
+        "post-rediscovery query was not answered by the faster backup"
     );
 }

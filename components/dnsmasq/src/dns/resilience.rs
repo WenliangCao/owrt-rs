@@ -6,6 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::Path;
+
+pub const DEFAULT_RESILIENCE_CONFIG_PATH: &str = "/etc/owrt-dnsmasq-resilience.conf";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResilienceConfig {
@@ -26,7 +29,7 @@ impl ResilienceConfig {
     pub fn disabled() -> Self {
         Self {
             enabled: false,
-            hedge_delay_ms: 50,
+            hedge_delay_ms: 100,
             max_hedges: 1,
             prefer_ipv6: true,
             ipv6_bonus_ms: 10,
@@ -109,7 +112,74 @@ impl ResilienceConfig {
             return Ok(Self::recommended());
         }
         let mut config = Self::recommended();
-        for pair in spec.split(',') {
+        Self::apply_pairs(&mut config, spec.split(','), false)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn from_config_text(text: &str) -> Result<Self, ResilienceConfigError> {
+        let mut pairs = Vec::new();
+        let mut explicit_enable = None;
+        let mut saw_tuning = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            for pair in line.split(',') {
+                let pair = pair.trim();
+                if pair.is_empty() {
+                    continue;
+                }
+                if let Some((key, value)) = pair.split_once('=') {
+                    if key.trim() == "enabled" {
+                        let enabled = match value.trim() {
+                            "1" | "true" | "on" | "yes" => true,
+                            "0" | "false" | "off" | "no" => false,
+                            _ => {
+                                return Err(ResilienceConfigError::new("enabled must be boolean"));
+                            }
+                        };
+                        explicit_enable = Some(enabled && explicit_enable != Some(false));
+                        continue;
+                    }
+                }
+                saw_tuning = true;
+                pairs.push(pair);
+            }
+        }
+        if explicit_enable == Some(false) || (!saw_tuning && explicit_enable != Some(true)) {
+            return Ok(Self::disabled());
+        }
+        let mut config = Self::recommended();
+        Self::apply_pairs(&mut config, pairs.into_iter(), true)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn load_from_env_or_file(
+        env_value: Option<&str>,
+        file_path: &Path,
+    ) -> Result<Self, ResilienceConfigError> {
+        if let Some(spec) = env_value {
+            return Self::from_env_str(spec);
+        }
+        match std::fs::read_to_string(file_path) {
+            Ok(text) => Self::from_config_text(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::disabled()),
+            Err(error) => Err(ResilienceConfigError::new(format!(
+                "cannot read {}: {error}",
+                file_path.display()
+            ))),
+        }
+    }
+
+    fn apply_pairs<'a>(
+        config: &mut Self,
+        pairs: impl Iterator<Item = &'a str>,
+        allow_enabled: bool,
+    ) -> Result<(), ResilienceConfigError> {
+        for pair in pairs {
             let (key, value) = pair
                 .split_once('=')
                 .ok_or_else(|| ResilienceConfigError::new(format!("invalid setting {pair:?}")))?;
@@ -121,7 +191,8 @@ impl ResilienceConfig {
                 })
             };
             match key {
-                "hedge_ms" => config.hedge_delay_ms = number()?,
+                "enabled" if allow_enabled => {}
+                "hedge_ms" | "hedge_delay_ms" => config.hedge_delay_ms = number()?,
                 "max_hedges" => {
                     config.max_hedges = number()?
                         .try_into()
@@ -135,20 +206,24 @@ impl ResilienceConfig {
                     };
                 }
                 "ipv6_bonus_ms" => config.ipv6_bonus_ms = number()?,
-                "tcp_connect_ms" => config.tcp_connect_timeout_ms = number()?,
-                "circuit_failures" => {
+                "tcp_connect_ms" | "tcp_connect_timeout_ms" => {
+                    config.tcp_connect_timeout_ms = number()?
+                }
+                "circuit_failures" | "circuit_open_failures" => {
                     config.circuit_open_failures = number()?
                         .try_into()
                         .map_err(|_| ResilienceConfigError::new("circuit_failures out of range"))?;
                 }
                 "circuit_cooldown_ms" => config.circuit_base_cooldown_ms = number()?,
                 "circuit_max_cooldown_ms" => config.circuit_max_cooldown_ms = number()?,
-                "prefetch_pct" => {
+                "prefetch_pct" | "prefetch_threshold_pct" => {
                     config.prefetch_threshold_pct = number()?
                         .try_into()
                         .map_err(|_| ResilienceConfigError::new("prefetch_pct out of range"))?;
                 }
-                "prefetch_max_secs" => config.prefetch_max_lead_secs = number()?,
+                "prefetch_max_secs" | "prefetch_max_lead_secs" => {
+                    config.prefetch_max_lead_secs = number()?
+                }
                 _ => {
                     return Err(ResilienceConfigError::new(format!(
                         "unknown resilience key {key:?}"
@@ -156,8 +231,7 @@ impl ResilienceConfig {
                 }
             }
         }
-        config.validate()?;
-        Ok(config)
+        Ok(())
     }
 }
 
@@ -231,6 +305,16 @@ impl ServerHealth {
         self.open_count = 0;
         self.circuit_open_until_ms = None;
         self.half_open_probe_until_ms = None;
+    }
+
+    fn hedged_outpaced(&mut self, waited_ms: u32) {
+        let sample = waited_ms
+            .saturating_add(waited_ms.max(100))
+            .clamp(1, 10_000);
+        self.ewma_rtt_ms = Some(match self.ewma_rtt_ms {
+            Some(old) => (old.saturating_mul(3).saturating_add(sample)) / 4,
+            None => sample,
+        });
     }
 
     fn failure(&mut self, config: ResilienceConfig, now_ms: u64) {
@@ -315,6 +399,10 @@ impl UpstreamHealthTracker {
     pub fn record_udp_failure(&mut self, addr: SocketAddr, now_ms: u64) {
         let config = self.config;
         self.udp.entry(addr).or_default().failure(config, now_ms);
+    }
+
+    pub fn record_udp_hedged_outpaced(&mut self, addr: SocketAddr, waited_ms: u32) {
+        self.udp.entry(addr).or_default().hedged_outpaced(waited_ms);
     }
 
     pub fn record_tcp_success(&mut self, addr: SocketAddr, rtt_ms: u32) {
@@ -574,5 +662,90 @@ mod tests {
         assert_eq!(ranked.len(), 2);
         assert_eq!(ranked[0], ServerId(1));
         assert!(tracker.rank_udp(&candidates, &[], 5, false).is_empty());
+    }
+    #[test]
+    fn config_file_multiline_comments_and_commas_parse() {
+        let config = ResilienceConfig::from_config_text(
+            "# comment\n\nhedge_delay_ms=35\nmax_hedges=2, prefer_ipv6=0\n# another\n",
+        )
+        .unwrap();
+        assert!(config.enabled);
+        assert_eq!(config.hedge_delay_ms, 35);
+        assert_eq!(config.max_hedges, 2);
+        assert!(!config.prefer_ipv6);
+    }
+
+    #[test]
+    fn config_file_enabled_zero_disables() {
+        let config = ResilienceConfig::from_config_text("hedge_delay_ms=35\nenabled=0\n").unwrap();
+        assert!(!config.enabled);
+        assert!(
+            !ResilienceConfig::from_config_text("enabled=false")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !ResilienceConfig::from_config_text("enabled=off")
+                .unwrap()
+                .enabled
+        );
+    }
+
+    #[test]
+    fn missing_config_file_is_disabled() {
+        let path = std::env::temp_dir().join("owrt-resilience-test-definitely-missing.conf");
+        let _ = std::fs::remove_file(&path);
+        let config = ResilienceConfig::load_from_env_or_file(None, &path).unwrap();
+        assert!(!config.enabled);
+    }
+
+    #[test]
+    fn environment_overrides_config_file() {
+        let mut path = std::env::temp_dir();
+        path.push(format!(
+            "owrt-resilience-test-{}-{}.conf",
+            std::process::id(),
+            1
+        ));
+        std::fs::write(&path, "hedge_delay_ms=20\n").unwrap();
+        let config =
+            ResilienceConfig::load_from_env_or_file(Some("hedge_delay_ms=70"), &path).unwrap();
+        assert_eq!(config.hedge_delay_ms, 70);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn invalid_config_file_syntax_is_error() {
+        assert!(ResilienceConfig::from_config_text("hedge_delay_ms=nope").is_err());
+        assert!(ResilienceConfig::from_config_text("unknown_key=1").is_err());
+        assert!(ResilienceConfig::from_config_text("enabled=maybe").is_err());
+        assert!(!ResilienceConfig::from_config_text("").unwrap().enabled);
+        assert!(
+            !ResilienceConfig::from_config_text("# comment only")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            ResilienceConfig::from_config_text("enabled=1")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !ResilienceConfig::from_config_text("enabled=1\nenabled=0")
+                .unwrap()
+                .enabled
+        );
+    }
+
+    #[test]
+    fn hedged_outpaced_only_updates_rtt_not_failure_state() {
+        let mut tracker = UpstreamHealthTracker::new(ResilienceConfig::recommended());
+        tracker.record_udp_hedged_outpaced(v4(1), 80);
+        tracker.record_udp_hedged_outpaced(v4(1), 120);
+        let health = tracker.udp_snapshot(v4(1), 200).unwrap();
+        assert_eq!(health.consecutive_failures, 0);
+        assert!(!health.circuit_open);
+        assert_eq!(health.success_rate_permille, 1000);
+        assert!(health.ewma_rtt_ms.unwrap() >= 100);
     }
 }

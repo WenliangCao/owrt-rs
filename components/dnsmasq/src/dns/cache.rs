@@ -859,9 +859,10 @@ impl Cache {
         }
     }
 
-    pub fn name_needs_prefetch(
+    pub fn entry_needs_prefetch(
         &self,
         name: &Name,
+        rrtype: u16,
         now: i64,
         threshold_pct: u8,
         max_lead_secs: u32,
@@ -869,8 +870,16 @@ impl Cache {
         let key = name.canonical_wire();
         self.names_for(&key).is_some_and(|slots| {
             slots.iter().any(|&slot| {
-                self.entry(slot)
-                    .is_some_and(|entry| entry.needs_prefetch(now, threshold_pct, max_lead_secs))
+                self.entry(slot).is_some_and(|entry| {
+                    let kind = entry.record.kind;
+                    let matches = match rrtype {
+                        1 => matches!(kind, Kind::Ipv4 | Kind::Cname),
+                        28 => matches!(kind, Kind::Ipv6 | Kind::Cname),
+                        255 => !kind.is_reverse(),
+                        other => kind == Kind::Generic(other) || kind == Kind::Cname,
+                    };
+                    matches && entry.needs_prefetch(now, threshold_pct, max_lead_secs)
+                })
             })
         })
     }
@@ -1716,7 +1725,7 @@ mod transfer_tests;
 
 #[cfg(test)]
 mod prefetch_math_tests {
-    use super::{Entry, Kind, Record};
+    use super::{Cache, Entry, Kind, Policy, Record};
     use crate::dns::wire::Name;
     use std::sync::Arc;
 
@@ -1741,5 +1750,39 @@ mod prefetch_math_tests {
         assert!(entry.needs_prefetch(109, 10, 30));
         assert!(!entry.needs_prefetch(109, 0, 30));
         assert!(!entry.needs_prefetch(112, 10, 30));
+    }
+
+    #[test]
+    fn prefetch_matches_queried_rrtype_only() {
+        let mut cache = Cache::new(8, Policy::default());
+        let name = Name::from_ascii("mixed.test").unwrap();
+        cache.start_insert();
+        cache
+            .insert(
+                Record {
+                    name: name.clone(),
+                    kind: Kind::Ipv4,
+                    negative: false,
+                    data: vec![192, 0, 2, 1],
+                },
+                100,
+                60,
+            )
+            .unwrap();
+        cache
+            .insert(
+                Record {
+                    name: name.clone(),
+                    kind: Kind::Ipv6,
+                    negative: false,
+                    data: vec![0x20; 16],
+                },
+                100,
+                3,
+            )
+            .unwrap();
+        assert!(cache.commit());
+        assert!(!cache.entry_needs_prefetch(&name, 1, 102, 50, 30));
+        assert!(cache.entry_needs_prefetch(&name, 28, 102, 50, 30));
     }
 }
