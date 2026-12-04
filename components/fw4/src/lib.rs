@@ -11,6 +11,7 @@ mod emit;
 mod flowtable;
 mod input;
 mod ip;
+pub mod offload_policy;
 mod parse;
 mod reload;
 mod render;
@@ -63,7 +64,7 @@ fn new_fw4(quiet: bool) -> Fw4 {
         ),
         Err(_) => Inputs::real(),
     };
-    Fw4 {
+    let mut fw = Fw4 {
         inputs,
         firewall: std::rc::Rc::new(uci::Config::empty()),
         helpers_cfg: std::rc::Rc::new(uci::Config::empty()),
@@ -75,7 +76,25 @@ fn new_fw4(quiet: bool) -> Fw4 {
                 .unwrap_or(false),
         aborted: false,
         tty: std::env::var("TTY").map(|t| !t.is_empty()).unwrap_or(false),
+        offload_policy: crate::offload_policy::OffloadPolicy::disabled(),
+    };
+    if fw.inputs.is_mock() {
+        return fw;
     }
+    let env = match std::env::var("OWRT_FW4_OFFLOAD_POLICY") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            fw.raw_warn("Invalid OWRT_FW4_OFFLOAD_POLICY: not UTF-8");
+            None
+        }
+    };
+    let path = crate::offload_policy::OffloadPolicy::policy_path();
+    match crate::offload_policy::OffloadPolicy::load_from_env_or_file(env.as_deref(), &path) {
+        Ok(policy) => fw.offload_policy = policy,
+        Err(error) => fw.raw_warn(&format!("Invalid fw4 offload policy: {error}")),
+    }
+    fw
 }
 
 fn die(quiet: bool, msg: &str) -> ! {

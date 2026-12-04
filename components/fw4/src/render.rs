@@ -3,10 +3,80 @@
 //! honouring ucode's template whitespace rules.
 
 use crate::emit::*;
+use crate::offload_policy::OffloadPolicy;
 use crate::parse::Fw4;
 use crate::state::*;
 use owrt_ubus::json::Json;
 use std::fmt::Write;
+
+fn port_expr(ports: &[u16]) -> String {
+    if ports.len() == 1 {
+        ports[0].to_string()
+    } else {
+        format!(
+            "{{ {} }}",
+            ports
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+}
+
+fn render_offload_forward(policy: &OffloadPolicy, out: &mut String) {
+    if !policy.enabled {
+        out.push_str("\t\tmeta l4proto { tcp, udp } flow offload @ft;\n");
+        return;
+    }
+    if let Some(priority) = policy.mice_wmm.nft_priority() {
+        if !policy.exclude_ports.is_empty() {
+            let ports = port_expr(&policy.exclude_ports);
+            writeln!(out, "\t\tmeta l4proto {{ tcp, udp }} th dport {ports} meta priority set {priority} comment \"!owrt: WMM priority for excluded mice ports\"").expect("writing to String cannot fail");
+            writeln!(out, "\t\tmeta l4proto {{ tcp, udp }} th sport {ports} meta priority set {priority} comment \"!owrt: WMM priority for excluded mice ports\"").expect("writing to String cannot fail");
+        }
+        if policy.min_bytes > 0 {
+            writeln!(out, "\t\tmeta l4proto {{ tcp, udp }} ct bytes <= {} meta priority set {priority} comment \"!owrt: WMM priority for unoffloaded mice flows\"", policy.min_bytes).expect("writing to String cannot fail");
+        }
+        if policy.min_bytes == 0 && policy.exclude_ports.is_empty() {
+            writeln!(out, "\t\ttcp flags & (syn | rst) != 0 meta priority set {priority} comment \"!owrt: WMM priority for TCP control packets\"").expect("writing to String cannot fail");
+        }
+    }
+    out.push_str("\t\tmeta l4proto { tcp, udp }");
+    if !policy.exclude_ports.is_empty() {
+        let ports = port_expr(&policy.exclude_ports);
+        write!(out, " th dport != {ports} th sport != {ports}")
+            .expect("writing to String cannot fail");
+    }
+    if policy.min_bytes > 0 {
+        write!(out, " ct bytes > {}", policy.min_bytes).expect("writing to String cannot fail");
+    }
+    out.push_str(" flow offload @ft;\n");
+}
+
+fn render_offload_output(policy: &OffloadPolicy, out: &mut String) {
+    if !policy.enabled {
+        return;
+    }
+    if let Some(priority) = policy.local_syn_wmm.nft_priority() {
+        writeln!(out, "\t\ttcp flags & (syn | ack) == (syn | ack) meta priority set {priority} comment \"!owrt: WMM priority for local TCP SYN-ACK\"").expect("writing to String cannot fail");
+        writeln!(out, "\t\tmeta l4proto {{ tcp, udp }} th sport 53 meta priority set {priority} comment \"!owrt: WMM priority for local DNS replies\"").expect("writing to String cannot fail");
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn render_offload_forward_for_test(policy: &OffloadPolicy) -> String {
+    let mut out = String::new();
+    render_offload_forward(policy, &mut out);
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn render_offload_output_for_test(policy: &OffloadPolicy) -> String {
+    let mut out = String::new();
+    render_offload_output(policy, &mut out);
+    out
+}
 
 fn opt_set(v: Option<&Vec<String>>) -> String {
     set(v.map(|x| x.as_slice()).unwrap_or(&[]), false)
@@ -1049,7 +1119,7 @@ impl Fw4 {
         )
         .expect("writing to String cannot fail");
         if !flowtable_devices.is_empty() {
-            out.push_str("\t\tmeta l4proto { tcp, udp } flow offload @ft;\n");
+            render_offload_forward(&self.offload_policy, &mut out);
         }
         inc(self, "chain-prepend", Some("forward"), &mut out);
         out.push_str(&vmap("Handle forwarded flows"));
@@ -1078,6 +1148,7 @@ impl Fw4 {
             "\tchain output {{\n\t\ttype filter hook output priority filter; policy {};\n\n\t\toif \"lo\" accept comment \"!fw4: Accept traffic towards loopback\"\n",
             self.output_policy(true)
         ).expect("writing to String cannot fail");
+        render_offload_output(&self.offload_policy, &mut out);
         inc(self, "chain-prepend", Some("output"), &mut out);
         out.push_str(&vmap("Handle outbound flows"));
         self.chain_rules("output", None, &mut out);
@@ -1407,5 +1478,127 @@ impl Fw4 {
         out.push_str("}\n");
         inc(self, "ruleset-append", None, &mut out);
         out
+    }
+}
+
+#[cfg(test)]
+mod offload_render_tests {
+    use super::*;
+    use crate::offload_policy::OffloadPolicy;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    fn nft_check_rules(rules: &str) {
+        let run = |sudo: bool| {
+            let mut command = if sudo {
+                let mut command = Command::new("sudo");
+                command.args(["-n", "/usr/sbin/nft"]);
+                command
+            } else {
+                Command::new("/usr/sbin/nft")
+            };
+            let mut child = command
+                .args(["-c", "-f", "-"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("nft must be available for fw4 render tests");
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(rules.as_bytes())
+                .unwrap();
+            child.wait_with_output().unwrap()
+        };
+        let output = run(false);
+        if output.status.success() {
+            return;
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("Operation not permitted") {
+            let output = run(true);
+            assert!(
+                output.status.success(),
+                "nft rejected rules: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        } else {
+            panic!("nft rejected rules: {stderr}");
+        }
+    }
+
+    fn nft_document(forward: &str, output: &str) -> String {
+        format!(
+            "table inet owrt_offload_test {{\n flowtable ft {{\n  hook ingress priority 0;\n  devices = {{ \"lo\" }};\n  counter;\n }}\n chain forward {{\n  type filter hook forward priority filter; policy accept;\n{forward} }}\n chain output {{\n  type filter hook output priority filter; policy accept;\n{output} }}\n}}\n"
+        )
+    }
+
+    fn check(policy: &OffloadPolicy) -> String {
+        let forward = render_offload_forward_for_test(policy);
+        let output = render_offload_output_for_test(policy);
+        nft_check_rules(&nft_document(&forward, &output));
+        forward + &output
+    }
+
+    #[test]
+    fn disabled_forward_rule_is_byte_for_byte_stock() {
+        assert_eq!(
+            render_offload_forward_for_test(&OffloadPolicy::disabled()),
+            "\t\tmeta l4proto { tcp, udp } flow offload @ft;\n"
+        );
+        assert_eq!(
+            render_offload_output_for_test(&OffloadPolicy::disabled()),
+            ""
+        );
+    }
+
+    #[test]
+    fn nft_accepts_min_bytes_only() {
+        let policy = OffloadPolicy::from_config_text("enabled=1\nmin_bytes=65536").unwrap();
+        let rendered = check(&policy);
+        assert!(rendered.contains("ct bytes > 65536 flow offload @ft;"));
+    }
+
+    #[test]
+    fn nft_accepts_single_and_multiple_excluded_ports() {
+        let single = OffloadPolicy::from_config_text("enabled=1\nexclude_port=53").unwrap();
+        let rendered = check(&single);
+        assert!(rendered.contains("th dport != 53 th sport != 53 flow offload @ft;"));
+        let multi = OffloadPolicy::from_config_text("enabled=1\nexclude_ports=53,123").unwrap();
+        let rendered = check(&multi);
+        assert!(
+            rendered.contains("th dport != { 53, 123 } th sport != { 53, 123 } flow offload @ft;")
+        );
+    }
+
+    #[test]
+    fn nft_accepts_wmm_vi_and_vo_rules() {
+        for class in ["vi", "vo"] {
+            let policy = OffloadPolicy::from_config_text(&format!(
+                "enabled=1\nmin_bytes=65536\nexclude_ports=53\nmice_wmm={class}\nlocal_syn_wmm={class}"
+            ))
+            .unwrap();
+            let rendered = check(&policy);
+            let priority = if class == "vi" { "0:105" } else { "0:106" };
+            assert!(rendered.contains(&format!("meta priority set {priority} comment")));
+        }
+    }
+
+    #[test]
+    fn nft_accepts_combined_policy_and_control_fallback() {
+        let combined = OffloadPolicy::from_config_text(
+            "enabled=1\nmin_bytes=1048576\nexclude_ports=53,123\nmice_wmm=vo\nlocal_syn_wmm=vo",
+        )
+        .unwrap();
+        let rendered = check(&combined);
+        assert!(rendered.contains("ct bytes <= 1048576"));
+        assert!(rendered.contains("ct bytes > 1048576"));
+        assert!(rendered.contains("tcp flags & (syn | ack) == (syn | ack)"));
+
+        let control = OffloadPolicy::from_config_text("enabled=1\nmice_wmm=vi").unwrap();
+        let rendered = check(&control);
+        assert!(rendered.contains("tcp flags & (syn | rst) != 0 meta priority set 0:105"));
     }
 }

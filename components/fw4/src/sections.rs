@@ -2986,6 +2986,7 @@ mod tests {
             quiet: true,
             aborted: false,
             tty: false,
+            offload_policy: crate::offload_policy::OffloadPolicy::disabled(),
         }
     }
 
@@ -3114,6 +3115,7 @@ mod tests {
                 quiet: true,
                 aborted: false,
                 tty: false,
+                offload_policy: crate::offload_policy::OffloadPolicy::disabled(),
             };
             (self, fw)
         }
