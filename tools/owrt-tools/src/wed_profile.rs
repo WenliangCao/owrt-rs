@@ -280,6 +280,11 @@ pub struct Measurement {
     pub cpu_seconds_per_gib: f64,
     pub throughput_mbps: f64,
     pub lan_tcp_p95_ms: f64,
+    pub rpm: Option<f64>,
+    pub be_interactive_p95_ms: Option<f64>,
+    pub local_syn_wmm_enabled: bool,
+    pub uses_ct_bytes: bool,
+    pub nf_conntrack_acct: Option<bool>,
     pub wed_resets: u32,
     pub oom_errors: u32,
     pub bidirectional_ppe_growth: bool,
@@ -289,18 +294,20 @@ pub struct Measurement {
 pub struct Gates {
     pub min_cpu_reduction_percent: f64,
     pub max_throughput_drop_percent: f64,
-    pub max_p95_absolute_slack_ms: f64,
-    pub max_p95_relative_slack_percent: f64,
+    pub max_rpm_drop_percent: f64,
+    pub max_interactive_p95_slack_ms: f64,
+    pub max_interactive_p95_relative_slack_percent: f64,
     pub require_bidirectional_ppe: bool,
 }
 
 impl Default for Gates {
     fn default() -> Self {
         Self {
-            min_cpu_reduction_percent: 15.0,
+            min_cpu_reduction_percent: 70.0,
             max_throughput_drop_percent: 5.0,
-            max_p95_absolute_slack_ms: 2.0,
-            max_p95_relative_slack_percent: 10.0,
+            max_rpm_drop_percent: 5.0,
+            max_interactive_p95_slack_ms: 2.0,
+            max_interactive_p95_relative_slack_percent: 10.0,
             require_bidirectional_ppe: true,
         }
     }
@@ -318,6 +325,9 @@ pub fn evaluate_candidate(
     gates: Gates,
 ) -> GateVerdict {
     let mut failures = Vec::new();
+    if candidate.uses_ct_bytes && candidate.nf_conntrack_acct != Some(true) {
+        failures.push("ct bytes policy requires net.netfilter.nf_conntrack_acct=1".to_owned());
+    }
     let cpu_reduction = if baseline.cpu_seconds_per_gib > 0.0 {
         (baseline.cpu_seconds_per_gib - candidate.cpu_seconds_per_gib) * 100.0
             / baseline.cpu_seconds_per_gib
@@ -326,7 +336,7 @@ pub fn evaluate_candidate(
     };
     if cpu_reduction < gates.min_cpu_reduction_percent {
         failures.push(format!(
-            "same-throughput CPU/GiB reduction {cpu_reduction:.2}% is below {:.2}%",
+            "same-throughput CPU/GiB reduction {cpu_reduction:.2}% is below SFO gate {:.2}%",
             gates.min_cpu_reduction_percent
         ));
     }
@@ -341,15 +351,51 @@ pub fn evaluate_candidate(
             gates.max_throughput_drop_percent
         ));
     }
-    let allowed_p95 = baseline.lan_tcp_p95_ms
-        + gates
-            .max_p95_absolute_slack_ms
-            .max(baseline.lan_tcp_p95_ms * gates.max_p95_relative_slack_percent / 100.0);
-    if candidate.lan_tcp_p95_ms > allowed_p95 {
-        failures.push(format!(
-            "LAN TCP p95 {:.3}ms exceeds baseline allowance {allowed_p95:.3}ms",
-            candidate.lan_tcp_p95_ms
-        ));
+    let mut interactive_gated = false;
+    if let (Some(base), Some(candidate_rpm)) = (baseline.rpm, candidate.rpm) {
+        interactive_gated = true;
+        let drop = if base > 0.0 {
+            (base - candidate_rpm) * 100.0 / base
+        } else {
+            0.0
+        };
+        if drop > gates.max_rpm_drop_percent {
+            failures.push(format!(
+                "RPM drop {drop:.2}% exceeds {:.2}%",
+                gates.max_rpm_drop_percent
+            ));
+        }
+    }
+    if let (Some(base), Some(candidate_p95)) = (
+        baseline.be_interactive_p95_ms,
+        candidate.be_interactive_p95_ms,
+    ) {
+        interactive_gated = true;
+        let allowed = base
+            + gates
+                .max_interactive_p95_slack_ms
+                .max(base * gates.max_interactive_p95_relative_slack_percent / 100.0);
+        if candidate_p95 > allowed {
+            failures.push(format!(
+                "unmarked BE interactive p95 {candidate_p95:.3}ms exceeds allowance {allowed:.3}ms"
+            ));
+        }
+    }
+    if candidate.local_syn_wmm_enabled {
+        if !interactive_gated {
+            failures.push("local_syn_wmm cannot be gated on LAN TCP handshake p95 alone; provide rpm or be_interactive_p95_ms".to_owned());
+        }
+    } else if !interactive_gated {
+        let allowed = baseline.lan_tcp_p95_ms
+            + gates.max_interactive_p95_slack_ms.max(
+                baseline.lan_tcp_p95_ms * gates.max_interactive_p95_relative_slack_percent / 100.0,
+            );
+        if candidate.lan_tcp_p95_ms > allowed {
+            failures.push(format!(
+                "LAN TCP p95 {:.3}ms exceeds baseline allowance {allowed:.3}ms",
+                candidate.lan_tcp_p95_ms
+            ));
+        }
     }
     if candidate.wed_resets != 0 {
         failures.push(format!("{} WED resets observed", candidate.wed_resets));
@@ -395,6 +441,17 @@ fn measurement(value: &Value) -> Option<Measurement> {
         cpu_seconds_per_gib: number(value, "cpu_seconds_per_gib")?,
         throughput_mbps: number(value, "throughput_mbps")?,
         lan_tcp_p95_ms: number(value, "lan_tcp_p95_ms")?,
+        rpm: number(value, "rpm"),
+        be_interactive_p95_ms: number(value, "be_interactive_p95_ms"),
+        local_syn_wmm_enabled: value
+            .get("local_syn_wmm_enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        uses_ct_bytes: value
+            .get("uses_ct_bytes")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        nf_conntrack_acct: value.get("nf_conntrack_acct").and_then(Value::as_bool),
         wed_resets: number(value, "wed_resets")? as u32,
         oom_errors: number(value, "oom_errors")? as u32,
         bidirectional_ppe_growth: value
@@ -409,6 +466,11 @@ fn measurement_json(measurement: Measurement) -> Value {
         "cpu_seconds_per_gib": measurement.cpu_seconds_per_gib,
         "throughput_mbps": measurement.throughput_mbps,
         "lan_tcp_p95_ms": measurement.lan_tcp_p95_ms,
+        "rpm": measurement.rpm,
+        "be_interactive_p95_ms": measurement.be_interactive_p95_ms,
+        "local_syn_wmm_enabled": measurement.local_syn_wmm_enabled,
+        "uses_ct_bytes": measurement.uses_ct_bytes,
+        "nf_conntrack_acct": measurement.nf_conntrack_acct,
         "wed_resets": measurement.wed_resets,
         "oom_errors": measurement.oom_errors,
         "bidirectional_ppe_growth": measurement.bidirectional_ppe_growth,
@@ -417,6 +479,16 @@ fn measurement_json(measurement: Measurement) -> Value {
 
 fn optional_string<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
+}
+
+pub fn expected_tokens_for_delay(
+    throughput_mbps: f64,
+    added_latency_ms: f64,
+    avg_frame_bytes: f64,
+) -> f64 {
+    throughput_mbps.max(0.0) * 1_000_000.0 * added_latency_ms.max(0.0)
+        / 1000.0
+        / (avg_frame_bytes.max(1.0) * 8.0)
 }
 
 fn telemetry_summary(input: &Value) -> Option<Value> {
@@ -462,6 +534,28 @@ fn telemetry_summary(input: &Value) -> Option<Value> {
                 "tx_bm_used": info.tx_bm_used,
                 "wdma_tx_packets": info.wdma_tx_packets,
                 "wdma_rx_packets": info.wdma_rx_packets,
+            }),
+        );
+    }
+    if let Some(acct) = telemetry.get("nf_conntrack_acct").and_then(Value::as_bool) {
+        output.insert("nf_conntrack_acct".to_owned(), json!(acct));
+    }
+    if let (Some(wed_text), Some(throughput), Some(delay)) = (
+        optional_string(telemetry, "wed_txinfo"),
+        telemetry.get("throughput_mbps").and_then(Value::as_f64),
+        telemetry.get("added_latency_ms").and_then(Value::as_f64),
+    ) {
+        let frame_bytes = telemetry
+            .get("avg_frame_bytes")
+            .and_then(Value::as_f64)
+            .unwrap_or(1500.0);
+        let txinfo = parse_wed_txinfo(wed_text);
+        output.insert(
+            "token_model_check".to_owned(),
+            json!({
+                "expected_tokens": expected_tokens_for_delay(throughput, delay, frame_bytes),
+                "observed_tx_bm_used": txinfo.tx_bm_used,
+                "avg_frame_bytes": frame_bytes,
             }),
         );
     }
@@ -690,27 +784,56 @@ mod tests {
             cpu_seconds_per_gib: 20.0,
             throughput_mbps: 500.0,
             lan_tcp_p95_ms: 20.0,
+            rpm: Some(1000.0),
+            be_interactive_p95_ms: Some(25.0),
+            local_syn_wmm_enabled: false,
+            uses_ct_bytes: true,
+            nf_conntrack_acct: Some(true),
             wed_resets: 0,
             oom_errors: 0,
             bidirectional_ppe_growth: true,
         };
         let passing = Measurement {
-            cpu_seconds_per_gib: 16.0,
+            cpu_seconds_per_gib: 5.9,
             throughput_mbps: 490.0,
             lan_tcp_p95_ms: 21.9,
+            rpm: Some(960.0),
+            be_interactive_p95_ms: Some(26.0),
             ..baseline
         };
         assert!(evaluate_candidate(baseline, passing, Gates::default()).pass);
-        let failing = Measurement {
-            cpu_seconds_per_gib: 18.0,
-            lan_tcp_p95_ms: 23.0,
-            wed_resets: 1,
+        let high_cpu = Measurement {
+            cpu_seconds_per_gib: 7.0,
             ..passing
         };
-        let verdict = evaluate_candidate(baseline, failing, Gates::default());
-        assert!(!verdict.pass);
-        assert!(verdict.failures.iter().any(|f| f.contains("CPU/GiB")));
-        assert!(verdict.failures.iter().any(|f| f.contains("WED resets")));
-        assert_eq!(pareto_frontier(&[passing, failing]), vec![passing]);
+        assert!(!evaluate_candidate(baseline, high_cpu, Gates::default()).pass);
+        let low_rpm = Measurement {
+            rpm: Some(940.0),
+            ..passing
+        };
+        assert!(!evaluate_candidate(baseline, low_rpm, Gates::default()).pass);
+        let high_be = Measurement {
+            be_interactive_p95_ms: Some(28.0),
+            ..passing
+        };
+        assert!(!evaluate_candidate(baseline, high_be, Gates::default()).pass);
+        let no_acct = Measurement {
+            nf_conntrack_acct: Some(false),
+            ..passing
+        };
+        assert!(!evaluate_candidate(baseline, no_acct, Gates::default()).pass);
+        let local_boost = Measurement {
+            local_syn_wmm_enabled: true,
+            rpm: None,
+            be_interactive_p95_ms: None,
+            ..passing
+        };
+        let verdict = evaluate_candidate(baseline, local_boost, Gates::default());
+        assert!(verdict.failures.iter().any(|f| f.contains("local_syn_wmm")));
+        assert_eq!(pareto_frontier(&[passing, high_cpu]), vec![passing]);
+        assert_eq!(
+            expected_tokens_for_delay(500.0, 50.0, 1500.0),
+            2083.3333333333335
+        );
     }
 }

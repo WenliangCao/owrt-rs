@@ -58,10 +58,25 @@ Rollback immediately:
 
 ```sh
 echo default > /sys/kernel/debug/ieee80211/phy0/mt76/wed_red_watermark
+# or exact stock regardless of module parameters:
+echo stock > /sys/kernel/debug/ieee80211/phy0/mt76/wed_red_watermark
 ```
 
 The value programmed successfully through debugfs is retained across SER resets.
-Writing `default` restores the exact stock 3840/2304 behavior.
+Writing `default` restores the module-parameter defaults (stock 3840/2304 when no module override is supplied). Writing `stock` always restores literal stock 3840/2304. Runtime writes perform a RED disable → watermark update → enable reload so WA firmware applies the value immediately.
+
+## Stage 2 observational verification
+
+After each live watermark change, verify token occupancy/drop behavior in WED
+`txinfo` and station queueing in `hw-queues`; a latency claim is valid only if
+the WA token-pool backlog actually falls. Build the reproducible SDK artifact
+with `tools/build_mt76_wed_kmod.sh`, then compare `.ko` SHA256 and `vermagic`
+with the pinned stock OpenWrt 25.12.6 `kmod-mt7915e` before installation.
+Rollback is the stock package:
+
+```sh
+apk add --force-reinstall kmod-mt7915e
+```
 
 ## Verification
 

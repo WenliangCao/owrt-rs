@@ -91,7 +91,14 @@ fn new_fw4(quiet: bool) -> Fw4 {
     };
     let path = crate::offload_policy::OffloadPolicy::policy_path();
     match crate::offload_policy::OffloadPolicy::load_from_env_or_file(env.as_deref(), &path) {
-        Ok(policy) => fw.offload_policy = policy,
+        Ok(mut policy) => {
+            if let Err(error) = policy.enforce_conntrack_acct(std::path::Path::new(
+                crate::offload_policy::CONNTRACK_ACCT_SYSCTL_PATH,
+            )) {
+                fw.raw_warn(&format!("Invalid fw4 offload policy: {error}"));
+            }
+            fw.offload_policy = policy;
+        }
         Err(error) => fw.raw_warn(&format!("Invalid fw4 offload policy: {error}")),
     }
     fw

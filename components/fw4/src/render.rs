@@ -35,10 +35,10 @@ fn render_offload_forward(policy: &OffloadPolicy, out: &mut String) {
             writeln!(out, "\t\tmeta l4proto {{ tcp, udp }} th dport {ports} meta priority set {priority} comment \"!owrt: WMM priority for excluded mice ports\"").expect("writing to String cannot fail");
             writeln!(out, "\t\tmeta l4proto {{ tcp, udp }} th sport {ports} meta priority set {priority} comment \"!owrt: WMM priority for excluded mice ports\"").expect("writing to String cannot fail");
         }
-        if policy.min_bytes > 0 {
-            writeln!(out, "\t\tmeta l4proto {{ tcp, udp }} ct bytes <= {} meta priority set {priority} comment \"!owrt: WMM priority for unoffloaded mice flows\"", policy.min_bytes).expect("writing to String cannot fail");
+        if policy.wmm_max_bytes > 0 {
+            writeln!(out, "\t\tmeta l4proto {{ tcp, udp }} ct bytes <= {} meta priority set {priority} comment \"!owrt: WMM priority for unoffloaded mice flows\"", policy.wmm_max_bytes).expect("writing to String cannot fail");
         }
-        if policy.min_bytes == 0 && policy.exclude_ports.is_empty() {
+        if policy.wmm_max_bytes == 0 && policy.exclude_ports.is_empty() {
             writeln!(out, "\t\ttcp flags & (syn | rst) != 0 meta priority set {priority} comment \"!owrt: WMM priority for TCP control packets\"").expect("writing to String cannot fail");
         }
     }
@@ -1593,11 +1593,12 @@ mod offload_render_tests {
         )
         .unwrap();
         let rendered = check(&combined);
-        assert!(rendered.contains("ct bytes <= 1048576"));
+        assert!(rendered.contains("ct bytes <= 16384"));
         assert!(rendered.contains("ct bytes > 1048576"));
         assert!(rendered.contains("tcp flags & (syn | ack) == (syn | ack)"));
 
-        let control = OffloadPolicy::from_config_text("enabled=1\nmice_wmm=vi").unwrap();
+        let control =
+            OffloadPolicy::from_config_text("enabled=1\nmice_wmm=vi\nwmm_max_bytes=0").unwrap();
         let rendered = check(&control);
         assert!(rendered.contains("tcp flags & (syn | rst) != 0 meta priority set 0:105"));
     }

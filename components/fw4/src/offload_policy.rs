@@ -3,6 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_OFFLOAD_POLICY_PATH: &str = "/etc/owrt-fw4-offload.conf";
+pub const CONNTRACK_ACCT_SYSCTL_PATH: &str = "/proc/sys/net/netfilter/nf_conntrack_acct";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WmmClass {
@@ -26,6 +27,7 @@ impl WmmClass {
 pub struct OffloadPolicy {
     pub enabled: bool,
     pub min_bytes: u64,
+    pub wmm_max_bytes: u64,
     pub exclude_ports: Vec<u16>,
     pub mice_wmm: WmmClass,
     pub local_syn_wmm: WmmClass,
@@ -42,6 +44,11 @@ impl OffloadPolicy {
                 "min_bytes must be 0 or in 1024..=104857600",
             ));
         }
+        if self.wmm_max_bytes != 0 && !(256..=65_536).contains(&self.wmm_max_bytes) {
+            return Err(OffloadPolicyError::new(
+                "wmm_max_bytes must be 0 or in 256..=65536",
+            ));
+        }
         if self.exclude_ports.len() > 16 {
             return Err(OffloadPolicyError::new("at most 16 exclude ports"));
         }
@@ -53,8 +60,8 @@ impl OffloadPolicy {
 
     pub fn from_config_text(text: &str) -> Result<Self, OffloadPolicyError> {
         let mut policy = Self::disabled();
-        let mut saw_setting = false;
         let mut explicit_enabled = None;
+        let mut saw_wmm_max_bytes = false;
         for entry in entries(text) {
             let Some((key, value)) = entry.split_once('=') else {
                 return Err(OffloadPolicyError::new(format!(
@@ -63,7 +70,6 @@ impl OffloadPolicy {
             };
             let key = key.trim();
             let value = value.trim();
-            saw_setting = true;
             match key {
                 "enabled" => {
                     let enabled = parse_bool(value)
@@ -72,6 +78,10 @@ impl OffloadPolicy {
                 }
                 "min_bytes" => {
                     policy.min_bytes = parse_number(key, value)?;
+                }
+                "wmm_max_bytes" => {
+                    policy.wmm_max_bytes = parse_number(key, value)?;
+                    saw_wmm_max_bytes = true;
                 }
                 "exclude_port" => {
                     policy.exclude_ports.push(parse_port(value)?);
@@ -96,12 +106,27 @@ impl OffloadPolicy {
         }
         policy.exclude_ports.sort_unstable();
         policy.exclude_ports.dedup();
+        if !saw_wmm_max_bytes && policy.mice_wmm != WmmClass::None {
+            policy.wmm_max_bytes = 16_384;
+        }
         policy.validate()?;
-        policy.enabled = match explicit_enabled {
-            Some(enabled) => enabled,
-            None => saw_setting,
-        };
+        policy.enabled = explicit_enabled.unwrap_or(false);
         Ok(policy)
+    }
+
+    pub fn uses_ct_bytes(&self) -> bool {
+        self.enabled
+            && (self.min_bytes > 0 || (self.mice_wmm != WmmClass::None && self.wmm_max_bytes > 0))
+    }
+
+    pub fn enforce_conntrack_acct(&mut self, sysctl_path: &Path) -> Result<(), OffloadPolicyError> {
+        if self.uses_ct_bytes() && !conntrack_acct_enabled(sysctl_path) {
+            *self = Self::disabled();
+            return Err(OffloadPolicyError::new(
+                "net.netfilter.nf_conntrack_acct is not 1; refusing ct bytes rules so traffic cannot silently bypass flow offload",
+            ));
+        }
+        Ok(())
     }
 
     pub fn load_from_env_or_file(
@@ -126,6 +151,12 @@ impl OffloadPolicy {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_OFFLOAD_POLICY_PATH))
     }
+}
+
+pub fn conntrack_acct_enabled(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .map(|text| text.trim() == "1")
+        .unwrap_or(false)
 }
 
 fn entries(text: &str) -> Vec<String> {
@@ -249,7 +280,13 @@ mod tests {
                 .unwrap()
                 .enabled
         );
+        assert!(
+            !OffloadPolicy::from_config_text("min_bytes=262144")
+                .unwrap()
+                .enabled
+        );
         assert!(OffloadPolicy::from_config_text("min_bytes=1023").is_err());
+        assert!(OffloadPolicy::from_config_text("enabled=1\nwmm_max_bytes=65537").is_err());
         assert!(OffloadPolicy::from_config_text("exclude_port=0").is_err());
         assert!(OffloadPolicy::from_config_text("unknown=1").is_err());
     }
@@ -271,6 +308,24 @@ mod tests {
         let policy = OffloadPolicy::load_from_env_or_file(None, &file).unwrap();
         assert!(policy.enabled);
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn conntrack_acct_guard_rejects_zero_and_missing() {
+        let base = std::env::temp_dir().join(format!("owrt-fw4-acct-{}", std::process::id()));
+        std::fs::write(&base, "0\n").unwrap();
+        let mut policy = OffloadPolicy::from_config_text("enabled=1\nmin_bytes=65536").unwrap();
+        assert!(policy.enforce_conntrack_acct(&base).is_err());
+        assert!(!policy.enabled);
+        std::fs::write(&base, "1\n").unwrap();
+        let mut policy = OffloadPolicy::from_config_text("enabled=1\nmin_bytes=65536").unwrap();
+        assert!(policy.enforce_conntrack_acct(&base).is_ok());
+        assert!(policy.enabled);
+        let mut policy = OffloadPolicy::from_config_text("enabled=1\nmin_bytes=65536").unwrap();
+        assert!(policy
+            .enforce_conntrack_acct(&base.with_file_name("missing-owrt-acct"))
+            .is_err());
+        let _ = std::fs::remove_file(base);
     }
 
     #[test]

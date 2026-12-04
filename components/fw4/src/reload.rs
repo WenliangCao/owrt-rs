@@ -173,6 +173,13 @@ pub fn effective_rules(fw: &Fw4, ruleset: &str) -> Option<Eligible> {
     if std::env::var_os("OWRT_FW4_OFFLOAD_POLICY").is_some() {
         return None;
     }
+    if fw.offload_policy.uses_ct_bytes()
+        && !crate::offload_policy::conntrack_acct_enabled(std::path::Path::new(
+            crate::offload_policy::CONNTRACK_ACCT_SYSCTL_PATH,
+        ))
+    {
+        return None;
+    }
     track(
         &mut inputs,
         &crate::offload_policy::OffloadPolicy::policy_path(),

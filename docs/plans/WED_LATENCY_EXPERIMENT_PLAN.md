@@ -25,19 +25,21 @@ low  = 3840 - 1536       = 2304 MPDUs
 
 At approximately 500 Mbps Wi-Fi throughput, 2304–3840 queued MPDUs corresponds
 to roughly **55–92 ms** of hardware queue backlog using the measured packet-size
-mix. This directly matches the observed +36–49 ms p95 jump. The model predicts:
-lower effective RED watermarks reduce latency but can reduce throughput if set
-too low; mice/elephant admission and WMM priority reduce control/mice queueing
+mix. This is compatible with the observed +36–49 ms p95 jump, but remains a
+hypothesis until loaded token-occupancy telemetry proves queuing in the WA token
+pool rather than PLE per-STA queues or client uplink. The model predicts lower
+effective RED watermarks reduce latency but can reduce throughput if set too
+low; mice/elephant admission and WMM priority reduce control/mice queueing
 behind elephants without dropping aggregate throughput.
 
 Every stage records enough telemetry to reject this model: WED token state,
-per-AC hardware queue depth, CPU per GiB, throughput, LAN TCP latency, and PPE
-bind counter growth.
+per-AC hardware queue depth, CPU per GiB, throughput, LAN TCP latency, RPM,
+unmarked BE interactive latency, and PPE bind counter growth.
 
 ## Pre-experiment instrument requirements
 
 1. Minimum effects of interest: 2 ms p95 latency change, 5% throughput change,
-   and 15% CPU/GiB change.
+   and 70% CPU/GiB change relative to the SFO baseline.
 2. Repeat baseline twice before candidate measurements. If baseline spread is
    more than one third of those thresholds, fix the measurement window before
    evaluating candidates.
@@ -46,6 +48,10 @@ bind counter growth.
    not evidence of hardware forwarding.
 4. Record `/proc/stat` before/after, `wed_red_watermark`, WED `txinfo`,
    `mt7915/hw-queues`, PPE bind entries, WED resets, and kernel OOM evidence.
+5. Primary user-experience metrics are macOS `networkQuality -v` RPM and
+   concurrent unmarked BE interactive latency (fixed page load or unmarked
+   UDP/ICMP RTT), measured in both single-client and multi-client ("1 bulk
+   download + 1 interactive client") scenarios.
 
 ## Stage 0 — zero-code 25.12.6 re-baseline
 
@@ -57,8 +63,10 @@ Candidates:
 - `packet_steering=2`.
 
 Purpose: re-establish the exact baseline on the target image, measure instrument
-noise, and decide whether packet steering is a zero-code CPU mitigation or a
-confounder. Prediction: packet steering changes CPU distribution but does not
+noise, measure loaded `txinfo` `TX_BM` used-token occupancy against
+`rate × added_delay`, and decide whether packet steering is a zero-code CPU
+mitigation or a confounder. Stage 2 is entered only if token-pool backlog is
+confirmed. Prediction: packet steering changes CPU distribution but does not
 remove the 55–92 ms WED token queue.
 
 Stop/move-on rule: if stock HFO+WED no longer reproduces at least +20 ms LAN TCP
@@ -68,7 +76,8 @@ mitigation.
 ## Stage 1 — zero-kernel fw4 admission and WMM priority
 
 Use `/etc/owrt-fw4-offload.conf`; stock firewall output remains unchanged when
-the file is absent.
+the file is absent. First check and record `net.netfilter.nf_conntrack_acct=1`;
+without it `ct bytes` rules are forbidden.
 
 Candidates:
 
@@ -76,13 +85,17 @@ Candidates:
    slower but lower-queue path (`N` sweep: 64 KiB, 256 KiB, 1 MiB);
 2. excluded control/mice ports only, initially DNS port 53;
 3. WMM/EDCA priority only: `mice_wmm=vi` (`meta priority 0:105`, UP 5) or
-   `mice_wmm=vo` (`0:106`, UP 6);
+   `mice_wmm=vo` (`0:106`, UP 6), with `wmm_max_bytes` defaulting to 16 KiB so
+   elephant slow-start bursts are never promoted;
 4. combined mice admission + WMM;
-5. local control-plane priority: `local_syn_wmm=vo`.
+5. local control-plane priority: `local_syn_wmm=vo` (cannot use LAN TCP
+   handshake p95 as its pass gate because it boosts that handshake itself).
 
 Purpose: measure whether preventing elephant admission and/or preempting at
-EDCA reduces p95 without throughput collapse. Prediction: DNS/control and short
-TCP improve first; bulk throughput should remain within 5%.
+EDCA reduces user-visible latency without throughput collapse. Measure macOS
+`networkQuality -v` RPM and concurrent unmarked BE interactive latency in both
+single-client and multi-client scenarios. Prediction: DNS/control and short TCP
+improve first; bulk throughput should remain within 5%.
 
 ## Stage 2 — mt7915 WED RED live watermark sweep
 
@@ -96,6 +109,8 @@ Always rollback with:
 
 ```sh
 echo default > /sys/kernel/debug/ieee80211/phy0/mt76/wed_red_watermark
+# or exact compile-time stock regardless of module parameters:
+echo stock > /sys/kernel/debug/ieee80211/phy0/mt76/wed_red_watermark
 ```
 
 Prediction: queue latency falls approximately monotonically, while throughput is
@@ -103,16 +118,25 @@ flat until the watermark becomes too small to sustain aggregation. The first
 setting violating throughput or causing WED instability terminates the sweep;
 do not average over a reset window.
 
+Build artifacts use `tools/build_mt76_wed_kmod.sh`; compare `.ko` SHA256 and
+`vermagic` against the pinned stock OpenWrt 25.12.6 `kmod-mt7915e` before any
+installation. Package-level rollback is:
+
+```sh
+apk add --force-reinstall kmod-mt7915e
+```
+
 ## Stage 3 — combined Pareto selection
 
 Combine only winners that passed their independent gates. Evaluate the Pareto
-frontier over throughput, CPU/GiB, and LAN TCP p95. A candidate is adopted only
-if all gates pass:
+frontier over throughput, CPU/GiB, RPM, and unmarked BE interactive latency.
+A candidate is adopted only if all SFO-baseline gates pass:
 
-- same-throughput CPU/GiB reduction >= 15%;
+- same-throughput CPU/GiB reduction >= 70%;
 - throughput drop <= 5%;
-- LAN TCP p95 <= baseline + max(2 ms, 10%);
-- zero WED resets and zero OOMs;
+- RPM drop <= 5%;
+- unmarked BE interactive p95 <= baseline + max(2 ms, 10%);
+- zero WED resets/SER and zero OOMs;
 - bidirectional PPE BIND packet/byte growth when hardware offload is expected.
 
 Stop criteria:
@@ -122,6 +146,10 @@ Stop criteria:
 - all watermark reductions cost >5% throughput and Stage 1 gains are below the
   pre-registered adopt threshold; in that case report the negative result and do
   not continue tuning by intuition.
+
+`wed->wlan.nbuf` is a future follow-up candidate only if Stage 0 confirms WA
+token queuing and Stage 2 fails to move the needle. It affects `token_start` and
+DMA ring allocation, requires reboot, and is not part of this PR.
 
 ## Rollback and evidence hygiene
 
