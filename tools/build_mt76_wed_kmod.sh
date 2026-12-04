@@ -19,19 +19,25 @@ OWRT=$WORK/openwrt
 if [ ! -d "$OWRT/.git" ]; then
   git clone -q --filter=blob:none --no-checkout https://github.com/openwrt/openwrt.git "$OWRT"
   git -C "$OWRT" sparse-checkout init --cone
-  git -C "$OWRT" sparse-checkout set package/kernel/mac80211 package/kernel/mt76 package/firmware/wireless-regdb
+  git -C "$OWRT" sparse-checkout set package/kernel/mac80211 package/kernel/mt76 package/firmware/wireless-regdb package/libs/libnl-tiny
 fi
 git -C "$OWRT" fetch -q --depth 1 origin "$OPENWRT_COMMIT"
 git -C "$OWRT" checkout -q "$OPENWRT_COMMIT"
-for d in kernel/mac80211 kernel/mt76 firmware/wireless-regdb; do
+for d in kernel/mac80211 kernel/mt76 firmware/wireless-regdb libs/libnl-tiny; do
   rm -rf "$SDK_DIR/package/$d"; mkdir -p "$SDK_DIR/package/$(dirname "$d")"; cp -a "$OWRT/package/$d" "$SDK_DIR/package/$d"
 done
 cp "$PATCH_FILE" "$SDK_DIR/package/kernel/mt76/patches/900-wifi-mt76-mt7915-tunable-wed-red-watermark.patch"
 cd "$SDK_DIR"
+printf '%s\n' \
+  'CONFIG_ALL=n' \
+  'CONFIG_ALL_KMODS=n' \
+  'CONFIG_ALL_NONSHARED=n' \
+  'CONFIG_PACKAGE_libnl-tiny=m' \
+  'CONFIG_PACKAGE_kmod-mac80211=m' \
+  'CONFIG_PACKAGE_kmod-mt7915e=m' > .config
 make defconfig >/dev/null
-printf '%s\n' 'CONFIG_PACKAGE_kmod-mac80211=m' 'CONFIG_PACKAGE_kmod-mt7915e=m' >> .config
-make olddefconfig >/dev/null
 J=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
+make package/libs/libnl-tiny/compile -j"$J" V=s
 make package/kernel/mac80211/compile -j"$J" V=s
 make package/kernel/mt76/compile -j"$J" V=s
 APK=$(find bin/packages bin/targets -name 'kmod-mt7915e*.apk' 2>/dev/null | head -1)
