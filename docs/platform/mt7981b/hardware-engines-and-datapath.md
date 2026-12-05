@@ -100,6 +100,35 @@ nf_conntrack: nf_conntrack: table full, dropping packet
 
 > **逐跳结论**：上传“比下载贵”的真实账单不是 `eth0 TX` 慢，而是 **(1) `mt76` 5G RX（`napi/phy0-10` = `5.51 µs/pkt`，含 `mt76/dma.c:558` 无条件 1,728 B 非一致性缓存失效，见 S3d）比 `eth0` RX 贵 1.93×；(2) `IRQ 84` + `TASKLET`（3.4×）+ 双向 `IPI1`（2.5×）多吃 `+2.38 s/GiB`（由 S3c + S2-irq1 + S1 组合精准收敛）；(3) 真实公网上传包长更短、服务器反向 ACK 更密时进一步放大每 GiB 账单**。
 
+#### 3.1.2 上传反向 ACK / Wi-Fi TX（~10.9–11.5 µs/pkt）源码与实测深度拆解 `[事实 + 推断]`
+
+§3.1.1 揭示了一项直觉之外的事实：**Wi-Fi TX 路径对 66 B 上传反向 TCP ACK 的单包 CPU 代价（~11.0–11.5 µs/ACK）竟与 1,508 B 下载数据帧（`10.93 µs/pkt`）相当，且驱动侧（`mt76-tx + napi/phy0-12`）反比 1,508 B 数据帧贵 1.72×！** 我们在现网只读基线下对稳态上传（`244.5 Mbps`、`phy1 RX = 23,858 p/s`、`phy1 TX 反向 ACK = 7,474 p/s`、`IRQ 84 = 3,663/s`）精确采集了每个线程的 CPU 与自愿上下文切换速率（`voluntary_ctxt_switches/s`）：
+
+| 反向 ACK 穿行线程（`UL 244.5 Mbps`，`7,474 ACK/s`） | 实测单核 CPU | 折算单 ACK 耗时 | `vc/s`（`nvc/s`） | 每次唤醒平均批处理量 | 对比 DL `1,508 B` 数据帧（`19,570 p/s`） |
+|---|---:|---:|---:|---:|---|
+| **`mt76-tx phy0`**（CPU1，软件发包） | **3.00%** | **`4.02 µs/ACK`** | **`2,715.6/s`** (`0.0`) | **仅 `2.75 ACK/vc`！** | DL 仅 `2.71 µs/pkt`（37.6k p/s 时 `10.05 pkt/vc`） |
+| **`napi/phy0-12`**（CPU1，WA TX-Free 回收） | **3.75%** | **`5.02 µs/ACK`** | **`967.1/s`** (`1.8`) | `7.73 ACK/vc` | DL 仅 `2.55 µs/pkt`（**回收竟比发包本身还贵！**） |
+| *驱动发包+回收小计（`mt76-tx + phy0-12`）* | *6.75%* | ***`9.04 µs/ACK`*** | *`3,682.7/s`* | — | **DL 仅 `5.26 µs/pkt`（66 B ACK 反贵 1.72×！）** |
+| **`CPU1 NET_RX` 入队软中断**（SFO + `mac80211` `fq_codel`） | *~1.5–1.9%* | *`~2.0–2.5 µs/ACK` `[推断]`* | — | — | DL 因 `fraglist` 切分占 `5.67 µs/pkt`（含 GSO 切分） |
+| *Wi-Fi TX 全链路小计（`mac80211` 入队 → WFDMA → WA 回收）* | *~8.3–8.7%* | ***`~11.0–11.5 µs/ACK`*** | — | — | 与 DL `10.93 µs/pkt` 持平，但构成彻底反转 |
+| *（附）上游收 ACK：`napi/mtk_eth-6`*（CPU0） | 2.70% | `3.62 µs/ACK` | `2,149.4/s` (`1.4`) | `3.48 ACK/vc` | 含入向以太网 RX，整条反向 ACK 端到端约 `~14.7–15.2 µs/ACK` |
+
+逐项核对 `mt76-2026.03.19~39c960c3`、`backports-6.18.55/net/mac80211/tx.c` 与 Linux 6.12.112 `arch/arm64/mm/dma-mapping.c`，上述 **`9.04 µs/ACK` 驱动成本 + `~2.0–2.5 µs/ACK` 入队成本** 精确来自以下四项**与载荷字节数几乎无关**的固定每包机制 `[事实]`：
+
+1. **`mt76-tx` kthread 双重唤醒与极差批处理（`mt76/tx.c:768-773`、`mt76/util.c:116`、`mt7915/mac.c:858`）**：
+   - `eth0` 收到的 7,474 ACK/s 以 `2,149.4/s` 批次经 `eth0 rps_cpus=2` 落到 CPU1 软中断，`mt76_wake_tx_queue()`（`tx.c:773`）将每批（仅 ~3.5 个 ACK）无条件跨上下文弹给 `mt76-tx phy0` 内核线程；
+   - **关键新发现（`mt7915/mac.c:848-858`）**：`mt7915_mac_tx_free_done()` 在**每一次** WA TX-Free 回执结束时，即使 `wake == false`（队列未阻塞）且无新帧入队，仍**无条件调用 `mt76_worker_schedule(&dev->mt76.tx_worker)`**（`967.1/s`）！两条路径叠加（`2,149 + 967 = 3,116/s`，扣除极少量已在运行态的合并）恰好吻合实测 **`2,715.6 vc/s`（每 `2.75` 个 66 B ACK 就付出 1 次完整内核线程调度与 `SW_TTBR0_PAN` 上下文切换）**。
+2. **`txwi` 池 + `idr_alloc`/`idr_remove` Token 表 + 4 环清理锁级联（`mt76/dma.c:83,423-450,692-745`、`mt76/tx.c:818-828,857-915`、`mt7915/mac.c:710,833-864`）**：
+   - **提交路径（`mt76-tx`）**：每个 66 B ACK 均完整执行 `mt76_get_txwi()`（`dev->lock`，`dma.c:692`）→ `mt76_token_consume()`（`token_lock` + **`idr_alloc()`** XArray/基数树插入，`tx.c:857-863`）→ `mt7915_mac_write_txwi()`（填充 `txwi_size = MT_TXD_SIZE(32) + sizeof(struct mt76_connac_fw_txp)(44) = 76 B`，`mmio.c:922`、`mt76_connac.h:34,138-148`）→ `mt76_dma_add_buf()`（`q->lock` + 写内存屏障 + MMIO 写 `cpu_idx`）；
+   - **回收路径（`napi/phy0-12` = `5.02 µs/ACK`，全链最贵单线程）**：每个 WA TX-Free 包先调 `mt7915_mac_tx_free_prepare()`（`mac.c:833-845`）**轮询清扫双频共 4 条 TX 环（Band0/1 `PSD`+`BE`）**——每环拿 `q->cleanup_lock` + MMIO 读 `dma_idx`，且 `mt76_queue_tx_complete()`（`tx.c:818-828`）**对每单个已发描述符都再拿放一次 `spin_lock_bh(&q->lock)`**；随后逐个 token 执行 `mt76_token_release()`（`token_lock` + **`idr_remove()`**，`tx.c:909-915`）→ `mt76_put_txwi()`（`dev->lock`）→ `mt7915_mac_sta_poll()` → `napi_consume_skb(skb, 1)`（将来自 CPU0 `eth0` `page_pool` 的页跨核归还）。
+3. **非一致性 ARM64 `dma_map`/`dma_sync` 缓存维护（`arch/arm64/mm/dma-mapping.c:15-30`、`mt76/dma.c:558,705,733,736`）**：
+   - **发包侧**：`dma_map_single(skb->data, ~66 B, DMA_TO_DEVICE)`（`dcache_clean_poc` 2 缓存行）+ `dma_sync_single_for_device(txwi, 76 B, DMA_TO_DEVICE)`（`dcache_clean_poc` 2 缓存行）；注：`dma.c:733` 的 `dma_sync_single_for_cpu(..., DMA_TO_DEVICE)` 与 `dma_unmap_single(..., DMA_TO_DEVICE)` 在 ARM64 上均为零指令空操作（`arch/arm64/mm/dma-mapping.c:28-29` `if (dir == DMA_TO_DEVICE) return;`）；
+   - **WA TX-Free 回收侧（`napi/phy0-12`, `q_rx[5]`）**：每个 ~40–64 B（仅 1 缓存行！）的 WA TX-Free 回执包均命中 `mt76/dma.c:558` 的无条件 `dma_sync_single_for_cpu(1,728 B, DMA_FROM_DEVICE)`，执行 **27 次 `dc ivac`（27× 过度失效！）**——该项恰好由 **S3d（`mt76-s3d.ko`）** 直接消除。
+4. **AQL 与 `mac80211 fq_codel` 固定每包记账（`backports-6.18.55/net/mac80211/tx.c:1461,1553,3872-4046`）**：
+   - 每个 66 B ACK 须完整走过 `fq_tin_enqueue()`（`fq->lock`）+ `active_txq_lock` + `ieee80211_txq_airtime_check()`（`tx.c:3872`）+ `queue_stop_reason_lock`（`tx.c:3876`）+ `fq_tin_dequeue()`（`fq->lock`，`tx.c:3900`）+ `ieee80211_calc_expected_tx_airtime()`（`tx.c:4039`）+ `ieee80211_sta_update_pending_airtime()`（`tx.c:4046`，提交 `atomic_add`、WA 回收 `atomic_sub`）。在 Cortex-A53（ARMv8.0 无 LSE，原子操作与自旋锁全靠 LL/SC）上，这一套每包固定开销对 66 B ACK 与 1,508 B 数据帧完全相同。
+
+> **工程启示**：① 单纯为 ACK 调大包缓冲或改 GSO 无法消减上述每包固定成本；② **S3d** 精准消除 `napi/phy0-12` 的 27× WA 缓存过度失效；③ **`mt7915/mac.c:858` 无条件唤醒 `tx_worker`（仅在 `wake || !list_empty(&mphy->tx_list)` 时唤醒）** 与 `mt76_queue_tx_complete` 批量更新 `q->tail`/`q->queued` 属于后续完成 B/C 轮后的干净微补丁候选（本轮仅记事实、不构建）。
+
 ---
 
 ### 3.2 双向 GRO/TSO 不对称规律实测验证（2026-12-04 实验批 1） `[事实]`
