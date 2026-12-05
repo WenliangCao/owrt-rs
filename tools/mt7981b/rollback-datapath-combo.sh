@@ -115,7 +115,7 @@ done
 
 IRQ=\$(awk -v name="${WIFI_IRQ_NAME}" '\$NF == name { sub(/:$/, "", \$1); print \$1; exit }' /proc/interrupts)
 if [ -n "\$IRQ" ] && [ -w "/proc/irq/\$IRQ/smp_affinity" ]; then
-    printf '%s\n' "${ORIG_MASK}" > "/proc/irq/\$IRQ/smp_affinity"
+    echo "${ORIG_MASK}" > "/proc/irq/\$IRQ/smp_affinity"
 fi
 
 rm -f /etc/init.d/mt7981b-datapath-tune \

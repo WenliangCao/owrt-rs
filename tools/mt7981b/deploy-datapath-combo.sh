@@ -185,16 +185,25 @@ set_irq_affinity() {
 	irq=\$(find_wifi_irq)
 	[ -n "\$irq" ] || return 0
 	[ -w "/proc/irq/\$irq/smp_affinity" ] || return 1
-	printf '%s\n' "\$mask" > "/proc/irq/\$irq/smp_affinity"
+	echo "\$mask" > "/proc/irq/\$irq/smp_affinity"
 }
 
 start() {
-	local dev
+	local dev rc=0 irq
+	if set_irq_affinity "\$CPU_MASK"; then
+		irq=\$(find_wifi_irq)
+		[ -n "\$irq" ] && logger -t mt7981b-datapath-tune "applied IRQ \$irq (\$WIFI_IRQ_NAME) smp_affinity=\$CPU_MASK"
+	else
+		rc=1
+	fi
 	for dev in \$(find_5g_ap_ifaces); do
-		set_gro_list_dev "\$dev" off || return 1
-		logger -t mt7981b-datapath-tune "applied rx-gro-list=off on 5G AP \$dev"
+		if set_gro_list_dev "\$dev" off; then
+			logger -t mt7981b-datapath-tune "applied rx-gro-list=off on 5G AP \$dev"
+		else
+			rc=1
+		fi
 	done
-	set_irq_affinity "\$CPU_MASK"
+	return "\$rc"
 }
 
 stop() {
@@ -254,7 +263,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     render_hotplug_script
     if [ "$KEEP_ON_SYSUPGRADE" -eq 1 ]; then
         echo "--- /lib/upgrade/keep.d/mt7981b-datapath-tune (mode 0644) ---"
-        printf '/etc/init.d/mt7981b-datapath-tune\n/etc/hotplug.d/net/50-mt7981b-datapath-tune\n'
+        printf '/etc/init.d/mt7981b-datapath-tune\n/etc/hotplug.d/net/50-mt7981b-datapath-tune\n/etc/rc.d/S99mt7981b-datapath-tune\n/etc/rc.d/K10mt7981b-datapath-tune\n/lib/upgrade/keep.d/mt7981b-datapath-tune\n'
         [ "$MODE" = "ethfeat" ] && printf '/usr/local/sbin/ethfeat\n'
     fi
     echo "=== [DRY-RUN] Verification steps: pre-state snapshot -> install -> apply -> immediate verify -> HTTP/DNS/IPv6/dmesg check -> ${WAIT_DHCP}s DHCP-renew survival verify -> auto-rollback on any failure ==="
@@ -331,6 +340,9 @@ if [ "${KEEP_ON_SYSUPGRADE}" -eq 1 ]; then
     {
         echo "/etc/init.d/mt7981b-datapath-tune"
         echo "/etc/hotplug.d/net/50-mt7981b-datapath-tune"
+        echo "/etc/rc.d/S99mt7981b-datapath-tune"
+        echo "/etc/rc.d/K10mt7981b-datapath-tune"
+        echo "/lib/upgrade/keep.d/mt7981b-datapath-tune"
         [ "${MODE}" = "ethfeat" ] && echo "/usr/local/sbin/ethfeat" || true
     } > /lib/upgrade/keep.d/mt7981b-datapath-tune
     chmod 0644 /lib/upgrade/keep.d/mt7981b-datapath-tune
