@@ -95,7 +95,7 @@
 
 - **Phase A 正式固化与回退验收记录（2026-12-05 `[已完成 · 事实]`）**：
   - **部署前备份**：刷新现网配置备份至 `private/router-config-latest/config-backup-v0.3.3-20261205T093256Z.tar.gz`（`10,117 B`, `48` 成员, SHA256 `16b5062b...`，未入 Git）。
-  - **脚本实机修正**：首次 pre-flight 定位两处脚本适配点并已修正提交：① `/proc/interrupts` 中 IRQ 84 名称为 `mt7915e`（非 DT 节点名 `18000000.wifi`）；② OpenWrt `dropbear` 无 `sftp-server`，将 `scp` 改为 POSIX `ssh ... 'cat > ...'`。
+  - **脚本实机修正**：首次 pre-flight 与 B 轮复核共修正三处脚本适配点并已提交：① `/proc/interrupts` 中 IRQ 84 名称为 `mt7915e`（非 DT 节点名 `18000000.wifi`）；② OpenWrt `dropbear` 无 `sftp-server`，将 `scp` 改为 POSIX `ssh ... 'cat > ...'`；③ `/etc/init.d/mt7981b-datapath-tune` 与 hotplug 脚本由硬编码 `phy1-ap0` 改为**按 5 GHz wiphy 频段能力动态识别 5 GHz AP（严格不动 2.4 GHz）**，并在现网 `phy19-ap0` 下实测 `wifi down && sleep 3 && wifi up` 后 1 s 内由 hotplug 自动恢复 `phy19-ap0 rx-gro-list=off`、`IRQ 84 smp_affinity=2`，同时 `phy18-ap0`（2.4G）保持 `rx-gro-list=on` 未动。
   - **部署、回退与齐速复测（全部 `dmesg +0`, `/tmp` 余 114 MiB）**：
     1. `deploy-datapath-combo.sh --host openwrt --keep-on-sysupgrade --yes` 安装官方 `ethtool 6.15-r1` 并写入 `/etc/init.d/mt7981b-datapath-tune`、`/etc/hotplug.d/net/50-mt7981b-datapath-tune` 与 `/lib/upgrade/keep.d/mt7981b-datapath-tune`（`sysupgrade -l` 已确认收录），通过 65 s 跨 2 次 DHCP 续租复核及客户端 HTTPS（200, 39 ms）/ IPv6（200, 81 ms）/ UDP DNS 健康检查。
     2. `rollback-datapath-combo.sh --host openwrt --yes` 实测 `ROLLBACK_COMBO_OK`（`rx-gro-list=on`, `smp_affinity=3`, `dmesg_delta=0`），随后重部署生效并跨 35 s DHCP 复核通过。

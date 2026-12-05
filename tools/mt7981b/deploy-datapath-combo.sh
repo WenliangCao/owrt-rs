@@ -1,7 +1,8 @@
 #!/bin/sh
-# Deploy verified MT7981B datapath combo tuning (phy1-ap0 rx-gro-list=off +
-# 18000000.wifi IRQ pinned to CPU1) with dynamic IRQ lookup, pre-state backup,
-# post-deploy health/DHCP-renew verification, and automatic rollback on failure.
+# Deploy verified MT7981B datapath combo tuning (5 GHz AP rx-gro-list=off +
+# mt7915e WFDMA IRQ pinned to CPU1) with dynamic 5 GHz wiphy AP discovery
+# (name-independent; never touches 2.4 GHz), dynamic IRQ lookup, pre-state
+# inspection, post-deploy health/DHCP-renew verification, and auto-rollback.
 #
 # Safety contract:
 #   - Does NOT touch physical router unless --yes is passed.
@@ -11,14 +12,13 @@
 #
 # Usage:
 #   sh tools/mt7981b/deploy-datapath-combo.sh --dry-run
-#   sh tools/mt7981b/deploy-datapath-combo.sh --host openwrt --mode ethtool --yes
-#   sh tools/mt7981b/deploy-datapath-combo.sh --host openwrt --mode ethfeat --ethfeat-bin /path/to/ethfeat --yes
+#   sh tools/mt7981b/deploy-datapath-combo.sh --host openwrt --mode ethtool --keep-on-sysupgrade --yes
 set -eu
 
 HOST=openwrt
 MODE=ethtool
 ETHFEAT_BIN=
-IFACE=phy1-ap0
+IFACE=auto
 WIFI_IRQ_NAME=mt7915e
 CPU_MASK=2
 ORIG_MASK=3
@@ -35,7 +35,7 @@ Options:
   --host <ssh-host>          SSH target host (default: openwrt)
   --mode <ethtool|ethfeat>   Tool used to toggle rx-gro-list (default: ethtool)
   --ethfeat-bin <path>       Local static ethfeat binary (required for --mode ethfeat)
-  --iface <name>             5 GHz AP netdev (default: phy1-ap0)
+  --iface <auto|name>        5 GHz AP netdev or 'auto' for 5 GHz wiphy discovery (default: auto)
   --wifi-irq-name <name>     Interrupt name in /proc/interrupts (default: mt7915e)
   --cpu-mask <hex>           Target smp_affinity hex mask (default: 2 = CPU1)
   --orig-mask <hex>          Fallback original smp_affinity mask (default: 3 = CPU0+CPU1)
@@ -91,15 +91,15 @@ render_init_script() {
     cat <<EOF
 #!/bin/sh /etc/rc.common
 # MT7981B verified datapath tuning:
-#   1) Disable rx-gro-list on ${IFACE} (avoids fraglist GRO/GSO split overhead)
+#   1) Disable rx-gro-list on 5 GHz AP interface(s) discovered via 5 GHz wiphy (never touches 2.4 GHz)
 #   2) Pin ${WIFI_IRQ_NAME} WFDMA IRQ to smp_affinity=${CPU_MASK} (isolates Wi-Fi IRQ/NAPI from GMAC CPU0)
 
 START=99
 STOP=10
 EXTRA_COMMANDS="status"
-EXTRA_HELP="	status	Show current rx-gro-list and Wi-Fi IRQ smp_affinity"
+EXTRA_HELP="	status	Show current 5 GHz AP rx-gro-list and Wi-Fi IRQ smp_affinity"
 
-IFACE='${IFACE}'
+IFACE_OVERRIDE='${IFACE}'
 WIFI_IRQ_NAME='${WIFI_IRQ_NAME}'
 CPU_MASK='${CPU_MASK}'
 ORIG_MASK='${ORIG_MASK}'
@@ -109,33 +109,71 @@ find_wifi_irq() {
 	awk -v name="\$WIFI_IRQ_NAME" '\$NF == name { sub(/:$/, "", \$1); print \$1; exit }' /proc/interrupts
 }
 
-set_gro_list() {
-	local state="\$1"
-	[ -d "/sys/class/net/\$IFACE" ] || return 0
+# True iff netdev belongs to a 5 GHz wiphy (and NOT 2.4 GHz) and is an AP interface.
+is_5g_ap_iface() {
+	local dev="\$1"
+	local phy info has5g has2g iftype ch_mhz
+	[ -r "/sys/class/net/\$dev/phy80211/name" ] || return 1
+	phy=\$(cat "/sys/class/net/\$dev/phy80211/name" 2>/dev/null) || return 1
+	[ -n "\$phy" ] || return 1
+	info=\$(iw phy "\$phy" info 2>/dev/null) || return 1
+	has5g=\$(printf '%s\n' "\$info" | grep -cE '^[[:space:]]*\* 5[0-9]{3}(\.[0-9]+)? MHz' || true)
+	has2g=\$(printf '%s\n' "\$info" | grep -cE '^[[:space:]]*\* 24[0-9]{2}(\.[0-9]+)? MHz' || true)
+	[ "\$has5g" -gt 0 ] || return 1
+	iftype=\$(iw dev "\$dev" info 2>/dev/null | awk '/^[[:space:]]*type / { print \$2; exit }')
+	[ "\$iftype" = "AP" ] || return 1
+	if [ "\$has2g" -gt 0 ]; then
+		# Dual-band wiphy fallback: require active 5 GHz channel (>=5000 MHz)
+		ch_mhz=\$(iw dev "\$dev" info 2>/dev/null | awk '/^[[:space:]]*channel / { gsub(/[()]/, "", \$3); print \$3; exit }')
+		[ -n "\$ch_mhz" ] && [ "\$ch_mhz" -ge 5000 ] 2>/dev/null || return 1
+	fi
+	return 0
+}
+
+find_5g_ap_ifaces() {
+	local path dev
+	if [ "\$IFACE_OVERRIDE" != "auto" ]; then
+		[ -d "/sys/class/net/\$IFACE_OVERRIDE" ] && printf '%s\n' "\$IFACE_OVERRIDE"
+		return 0
+	fi
+	for path in /sys/class/net/*; do
+		[ -r "\$path/phy80211/name" ] || continue
+		dev=\${path##*/}
+		if is_5g_ap_iface "\$dev"; then
+			printf '%s\n' "\$dev"
+		fi
+	done
+}
+
+set_gro_list_dev() {
+	local dev="\$1"
+	local state="\$2"
+	[ -d "/sys/class/net/\$dev" ] || return 0
 	if [ "\$TOOL_MODE" = "ethfeat" ] && [ -x /usr/local/sbin/ethfeat ]; then
 		if [ "\$state" = "off" ]; then
-			/usr/local/sbin/ethfeat "\$IFACE" rx-gro-list 0 >/dev/null
+			/usr/local/sbin/ethfeat "\$dev" rx-gro-list 0 >/dev/null
 		else
-			/usr/local/sbin/ethfeat "\$IFACE" rx-gro-list 1 >/dev/null
+			/usr/local/sbin/ethfeat "\$dev" rx-gro-list 1 >/dev/null
 		fi
 	elif command -v ethtool >/dev/null 2>&1; then
-		ethtool -K "\$IFACE" rx-gro-list "\$state" >/dev/null
+		ethtool -K "\$dev" rx-gro-list "\$state" >/dev/null
 	else
-		logger -t mt7981b-datapath-tune "missing tool (\$TOOL_MODE) for rx-gro-list on \$IFACE"
+		logger -t mt7981b-datapath-tune "missing tool (\$TOOL_MODE) for rx-gro-list on \$dev"
 		return 1
 	fi
 }
 
-get_gro_list() {
-	[ -d "/sys/class/net/\$IFACE" ] || { echo "missing"; return 0; }
+get_gro_list_dev() {
+	local dev="\$1"
+	[ -d "/sys/class/net/\$dev" ] || { echo "missing"; return 0; }
 	if [ "\$TOOL_MODE" = "ethfeat" ] && [ -x /usr/local/sbin/ethfeat ]; then
-		case "\$(/usr/local/sbin/ethfeat "\$IFACE" rx-gro-list 2>/dev/null || true)" in
+		case "\$(/usr/local/sbin/ethfeat "\$dev" rx-gro-list 2>/dev/null || true)" in
 			*": 0"*|0) echo "off" ;;
 			*": 1"*|1) echo "on" ;;
 			*) echo "unknown" ;;
 		esac
 	elif command -v ethtool >/dev/null 2>&1; then
-		ethtool -k "\$IFACE" 2>/dev/null | awk '/^rx-gro-list:/ { print \$2; exit }'
+		ethtool -k "\$dev" 2>/dev/null | awk '/^rx-gro-list:/ { print \$2; exit }'
 	else
 		echo "missing-tool"
 	fi
@@ -151,23 +189,38 @@ set_irq_affinity() {
 }
 
 start() {
-	set_gro_list off
+	local dev
+	for dev in \$(find_5g_ap_ifaces); do
+		set_gro_list_dev "\$dev" off || return 1
+		logger -t mt7981b-datapath-tune "applied rx-gro-list=off on 5G AP \$dev"
+	done
 	set_irq_affinity "\$CPU_MASK"
 }
 
 stop() {
-	set_gro_list on || true
+	local dev
+	for dev in \$(find_5g_ap_ifaces); do
+		set_gro_list_dev "\$dev" on || true
+	done
 	set_irq_affinity "\$ORIG_MASK" || true
 }
 
 status() {
-	local irq aff gro
+	local irq aff devs dev gro out
 	irq=\$(find_wifi_irq)
 	aff="missing"
 	[ -n "\$irq" ] && [ -r "/proc/irq/\$irq/smp_affinity" ] && aff=\$(cat "/proc/irq/\$irq/smp_affinity")
-	gro=\$(get_gro_list)
-	printf 'iface=%s rx-gro-list=%s wifi_irq_name=%s irq=%s smp_affinity=%s\n' \
-		"\$IFACE" "\$gro" "\$WIFI_IRQ_NAME" "\${irq:-none}" "\$aff"
+	devs=\$(find_5g_ap_ifaces)
+	if [ -z "\$devs" ]; then
+		printf 'iface=none rx-gro-list=missing wifi_irq_name=%s irq=%s smp_affinity=%s\n' \
+			"\$WIFI_IRQ_NAME" "\${irq:-none}" "\$aff"
+		return 0
+	fi
+	for dev in \$devs; do
+		gro=\$(get_gro_list_dev "\$dev")
+		printf 'iface=%s rx-gro-list=%s wifi_irq_name=%s irq=%s smp_affinity=%s\n' \
+			"\$dev" "\$gro" "\$WIFI_IRQ_NAME" "\${irq:-none}" "\$aff"
+	done
 }
 EOF
 }
@@ -175,10 +228,18 @@ EOF
 render_hotplug_script() {
     cat <<EOF
 #!/bin/sh
-# Re-apply MT7981B datapath tuning when ${IFACE} is created or renamed by hostapd/netifd.
-[ "\$INTERFACE" = "${IFACE}" ] || exit 0
+# Re-apply MT7981B datapath tuning when any 5 GHz AP netdev is added, moved, or registered.
+# Identifies 5 GHz radio by wiphy band capability (never depends on phyN-ap0 numbering, never touches 2.4 GHz).
+[ -n "\$INTERFACE" ] || exit 0
 case "\$ACTION" in
 	add|move|register)
+		[ -r "/sys/class/net/\$INTERFACE/phy80211/name" ] || exit 0
+		PHY=\$(cat "/sys/class/net/\$INTERFACE/phy80211/name" 2>/dev/null) || exit 0
+		INFO=\$(iw phy "\$PHY" info 2>/dev/null) || exit 0
+		HAS5G=\$(printf '%s\n' "\$INFO" | grep -cE '^[[:space:]]*\* 5[0-9]{3}(\.[0-9]+)? MHz' || true)
+		HAS2G=\$(printf '%s\n' "\$INFO" | grep -cE '^[[:space:]]*\* 24[0-9]{2}(\.[0-9]+)? MHz' || true)
+		[ "\$HAS5G" -gt 0 ] || exit 0
+		[ "\$HAS2G" -eq 0 ] || exit 0
 		[ -x /etc/init.d/mt7981b-datapath-tune ] && /etc/init.d/mt7981b-datapath-tune start
 		;;
 esac
@@ -209,15 +270,27 @@ sh -n "$TMPDIR/hotplug"
 
 echo "==> [1/5] Pre-flight check on $HOST"
 ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "sh -eu" <<EOF
-test -d /sys/class/net/${IFACE} || { echo "ERROR: interface ${IFACE} not found" >&2; exit 1; }
 IRQ=\$(awk -v name="${WIFI_IRQ_NAME}" '\$NF == name { sub(/:$/, "", \$1); print \$1; exit }' /proc/interrupts)
 test -n "\$IRQ" || { echo "ERROR: IRQ ${WIFI_IRQ_NAME} not found in /proc/interrupts" >&2; exit 1; }
 AFF=\$(cat "/proc/irq/\$IRQ/smp_affinity")
 DMESG_PRE=\$(dmesg | wc -l)
-echo "PRE_IRQ=\$IRQ PRE_AFF=\$AFF PRE_DMESG_LINES=\$DMESG_PRE"
-if command -v ethtool >/dev/null 2>&1; then
-    ethtool -k "${IFACE}" | grep -E '^rx-gro-list:' || true
-fi
+FOUND_5G=0
+for path in /sys/class/net/*; do
+    [ -r "\$path/phy80211/name" ] || continue
+    dev=\${path##*/}
+    phy=\$(cat "\$path/phy80211/name")
+    has5g=\$(iw phy "\$phy" info 2>/dev/null | grep -cE '^[[:space:]]*\* 5[0-9]{3}(\.[0-9]+)? MHz' || true)
+    has2g=\$(iw phy "\$phy" info 2>/dev/null | grep -cE '^[[:space:]]*\* 24[0-9]{2}(\.[0-9]+)? MHz' || true)
+    iftype=\$(iw dev "\$dev" info 2>/dev/null | awk '/^[[:space:]]*type / { print \$2; exit }')
+    gro="n/a"
+    command -v ethtool >/dev/null 2>&1 && gro=\$(ethtool -k "\$dev" 2>/dev/null | awk '/^rx-gro-list:/{print \$2;exit}')
+    echo "PRE_WIFI dev=\$dev phy=\$phy type=\$iftype has2g=\$has2g has5g=\$has5g rx-gro-list=\$gro"
+    if [ "\$has5g" -gt 0 ] && [ "\$has2g" -eq 0 ] && [ "\$iftype" = "AP" ]; then
+        FOUND_5G=\$((FOUND_5G + 1))
+    fi
+done
+test "\$FOUND_5G" -ge 1 || { echo "ERROR: no 5 GHz AP interface found" >&2; exit 1; }
+echo "PRE_IRQ=\$IRQ PRE_AFF=\$AFF PRE_DMESG_LINES=\$DMESG_PRE FOUND_5G=\$FOUND_5G"
 EOF
 
 echo "==> [2/5] Staging tool ($MODE) on $HOST"
@@ -269,10 +342,29 @@ fi
 check_state() {
     STATUS=\$(/etc/init.d/mt7981b-datapath-tune status)
     echo "STATE: \$STATUS"
-    case "\$STATUS" in
-        *"rx-gro-list=off"*"smp_affinity=${CPU_MASK}"*|*"rx-gro-list=0"*"smp_affinity=${CPU_MASK}"*) ;;
-        *) echo "ERROR: unexpected state: \$STATUS" >&2; return 1 ;;
-    esac
+    [ -n "\$STATUS" ] || { echo "ERROR: empty status" >&2; return 1; }
+    printf '%s\n' "\$STATUS" | while IFS= read -r line; do
+        case "\$line" in
+            *"iface=none"*) echo "ERROR: no 5G AP found: \$line" >&2; exit 1 ;;
+            *"rx-gro-list=off"*"smp_affinity=${CPU_MASK}"*|*"rx-gro-list=0"*"smp_affinity=${CPU_MASK}"*) ;;
+            *) echo "ERROR: unexpected state: \$line" >&2; exit 1 ;;
+        esac
+    done || return 1
+    # Verify 2.4 GHz AP interface(s) remain untouched (rx-gro-list=on)
+    if command -v ethtool >/dev/null 2>&1; then
+        for path in /sys/class/net/*; do
+            [ -r "\$path/phy80211/name" ] || continue
+            dev=\${path##*/}
+            phy=\$(cat "\$path/phy80211/name")
+            has2g=\$(iw phy "\$phy" info 2>/dev/null | grep -cE '^[[:space:]]*\* 24[0-9]{2}(\.[0-9]+)? MHz' || true)
+            has5g=\$(iw phy "\$phy" info 2>/dev/null | grep -cE '^[[:space:]]*\* 5[0-9]{3}(\.[0-9]+)? MHz' || true)
+            if [ "\$has2g" -gt 0 ] && [ "\$has5g" -eq 0 ]; then
+                gro2g=\$(ethtool -k "\$dev" 2>/dev/null | awk '/^rx-gro-list:/{print \$2;exit}')
+                echo "STATE_2G: iface=\$dev rx-gro-list=\$gro2g (untouched)"
+                [ "\$gro2g" = "on" ] || { echo "ERROR: 2.4G iface \$dev unexpectedly changed: \$gro2g" >&2; return 1; }
+            fi
+        done
+    fi
     DMESG_NOW=\$(dmesg | wc -l)
     if [ "\$DMESG_NOW" -gt "\$DMESG_BEFORE" ]; then
         echo "WARNING: dmesg grew from \$DMESG_BEFORE to \$DMESG_NOW:" >&2
@@ -283,7 +375,6 @@ check_state() {
 
 echo "==> [4/5] Immediate state and service health verification"
 check_state || rollback_on_err
-# Verify router local HTTP/HTTPS, DNS, and IPv6 default route health
 uclient-fetch --no-check-certificate -q -T 5 -O /dev/null https://127.0.0.1/ || \
     uclient-fetch -q -T 5 -O /dev/null http://127.0.0.1/ || rollback_on_err
 nslookup localhost 127.0.0.1 >/dev/null 2>&1 || rollback_on_err
