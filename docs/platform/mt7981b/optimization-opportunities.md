@@ -8,6 +8,18 @@
 
 ---
 
+## 0. 一屏决策页：待拍板的 3 项路由器操作（A / B / C） `[当前全部未执行]`
+
+| 选项 | 执行命令（按需选一项） | 耗时 / Wi-Fi 中断 | 事前成功判据 | 硬停止条件（触发即中止/回滚） | 回滚 / 恢复路径 |
+|---|---|---:|---|---|---|
+| **A. 固化组合调优**<br/>`phy1 rx-gro-list=0` + `IRQ 84→CPU1`<br/>*(低风险 · 仅 `/overlay` 2 脚本)* | `sh tools/mt7981b/deploy-datapath-combo.sh --host openwrt --yes`<br/>*(可先 `--dry-run` 预演；不改内核/UCI)* | **~2 min**<br/>Wi-Fi 中断 **0 s** | ① `phy1 rx-gro-list=off` + `IRQ 84→CPU1(2)` 生效；② HTTP/DNS/IPv6 通过、`dmesg +0`；③ 跨 65 s（≥2 次 DHCP 续租）保持不漂移 | 任一健康探针失败、65 s 复核漂移、`dmesg` 报错（脚本**自动回滚**） | `sh tools/mt7981b/rollback-datapath-combo.sh --host openwrt --yes`（<10 s 免重启还原） |
+| **B. S3c v2 运行时 ABBA**<br/>`mt7915e-s3c.ko`（`8d7b355e...`）<br/>*(中低风险 · 纯 `/tmp` 0 闪存写入)* | `scp oracle:.../artifacts/mt7915e-s3c.ko openwrt:/tmp/` 后由 `setsid` 守护脚本执行 `wifi down → rmmod mt7915e → insmod /tmp/mt7915e-s3c.ko direct_irq=1 → wifi up`（详见 §2.3.1） | **~20 min**<br/>Wi-Fi 中断 **~8–12 s × 2 次**（加载/切回） | ① 齐速上传 CPU1 `TASKLET/s` 降 **≥50%**、下载降 **≥40%**；② 上传 `dp s/GiB` 改善 1%–5% 且 LAN/WAN p95 变化 `≤ +1.5 ms`；③ 10 min 浸泡零异常 | 25 s 死手未回连；`dmesg` 出现 `BUG/Oops/WARN/SER/tx timeout`；吞吐跌 >10% 或 ping 丢包 >0%；p95 恶化 >3 ms；`IRQ 84/s` 飙升 >2× | 25 s 死手自动切回 `/rom/lib/modules/6.12.112/mt7915e.ko`；最坏 30 s 硬件看门狗硬重启直回原厂 `/rom`（**不可能变砖**） |
+| **C. 单变量 PMUv3 刷机采集**<br/>`native-eleven v0.3.3` + PMUv3（`9cf2835e...`）<br/>*(高门禁 · 刷写 `ubi_kernel+ubi`)* | ① 先 `sysupgrade -b` 离线备份并核对 v0.3.3 回滚包（`5b4e7511...`）与 Level 4 TFTP 包（`77bf35b2...`）；② `sysupgrade` 刷入 `9cf2835e...`；③ 离线安装 `pmuv3-overlay-kmods/`（7 个 `wg0` APK）；④ 跑 `a53-pmu-stat`（配方见本地分支 `research/pmuv3-kernel-candidate`） | **~30–45 min**（含采样与刷回）<br/>Wi-Fi 中断 **~2–3 min × 2 次** | ① `dmesg` 见 `armv8-pmu` 探测成功、`/sys/bus/event_source/devices/armv8_cortex_a53` 存在；② `a53-pmu-stat` 0% 复用同时读 6 路硬件事件；③ 11 Rust 服务 + `wg0` 全绿 | 刷机后无法接入/起网、11 Rust 服务或 Wi-Fi 异常、内核 `Oops`/重启循环 | 正常：`sysupgrade` 刷回 v0.3.3（`5b4e7511...`）+ 恢复备份；异常：**Level 2 `lan4` failsafe**；最坏（原厂 U-Boot 无 A/B 回退）：**Level 4 小米 TFTP 救援**（1–2 h） |
+
+> **拍板前两条硬事实**：① S3c v2 的 `regs->dma_idx` 已在现网 MT7981B 6 条 WFDMA0 RX 环实机读数 + 源码 1 槽哨兵不变量双重证妥（见 §2.3.1）；② **严禁跨 ABI 手动 `insmod`**：B 的 `mt7915e-s3c.ko`（`f0a7348f...`）仅可用于现网 stock 内核，切勿直接 `insmod` 到 C 的 PMUv3 内核（`c0eaaea5...`，`task_struct` 后移 +64 B）。建议顺序：**先 A 或 B（免刷机）→ 最后按需 C**。
+
+---
+
 ## 1. 真实负载速率版整机五大工作负载成本模型 `[事实]`
 
 基于 42.21 天 99.05% 闭合 CPU 账本 + 实时只读测量（Idle 0.7 Mbps / 5G 下载 415.0 Mbps / 5G 上传 252.1 Mbps）：
@@ -94,13 +106,14 @@
 
 ---
 
-### S3. `mt7915e` 与 `libnl-tiny` 靶向协同补丁（3 个独立可测小改） `[机理事实 / 收益待验证]`
+### S3. `mt7915e` 与 `libnl-tiny` 靶向协同补丁（4 个独立可测小改） `[机理事实 / 离线候选已构建 / 真机收益待验证]`
 
 | 子方案 | 精确源码位点与机理 | 量化预测 | 实现层与证伪标准 |
 |---|---|---|---|
-| **S3a. 2.4G 硬件 RFCR OBSS 过滤** | `mt7915/main.c:545-555` 无条件清除 `MT_WF_RFCR_DROP_OTHER_BEACON` 与 `DROP_OTHER_BSS`；将其绑定至 `!(flags & (FIF_BCN_PRBRESP_PROMISC \| FIF_OTHER_BSS))`（保留扫描与显式请求时放行；若无需 2.4G 动态 BSS color 碰撞检测则由 WMAC 硬件直接丢弃邻区信标） | 2.4G 静默时 `napi/phy0-7`（17,606 s）与 `hostapd`（21,100 s）唤醒从 ~98 Hz 降至 **<15 Hz**，空闲 `IRQ 84` 降 ~40–60%，42 天累计省 ~30,000+ CPU-s 并消除 256 KiB L2 背景污染 | `mt76` 小补丁（~10 行）；**前提**：先用只读抓包确认 ~98 Hz 中邻区 Beacon vs Probe Request 占比，确保不影响 2.4G 客户端扫描接入与共存合规 |
-| **S3b. 消除 `hostapd` 4,730 万次 `minflt`** | `libnl-tiny/nl.c:410-413` 每次 `nl_recv()` 都 `calloc(1, 16384)` + `free()` 触发 `musl mallocng` `MADV_FREE`/`munmap`；改为按 `nl_sock` 复用持久接收缓冲（或先小栈缓冲/动态复用） | `hostapd` `minflt/s` 从 ~10.5/s 降至 **`~0/s`**，压低其 50% 内核态 CPU（与 S3a 叠加几乎清零） | `libnl-tiny` ~15 行补丁（纯用户态库，不改内核）；证伪标准：`hostapd` `minflt/s` 降幅 >90% |
-| **S3c. 消除电平中断冗余 `irq_tasklet` `[v2 对抗自查加固完成 · 比特级 ABI 验证通过]`** | `mt7915/mt7915.h:576-588` 每次 NAPI 结束均传 `addr=0`（不写硬件寄存器）并无条件 `tasklet_schedule(&dev->mt76.irq_tasklet)`；上传组合测中实测 CPU1 `10,616 TASKLET/s` vs `3,572 IRQ 84/s` `[事实]`（其中 ~66.4% 归因于 `mt7915_irq_enable()` 冗余调度标为 **`[推断]`**）。v2 经对抗自查修复了 v1 两个真实并发/复位隐患（详见下方 §2.3.1）：(1) 在 `init_hardware`、`dma_start`/`mac_reset_work` (`mask==0`) 与 `mac_restart` 全部复位路径原子清零 `dev->irq_masked=false`；(2) `mt7915_rx_poll_complete` W1C 清源后改为读取同总线 WFDMA 硬件寄存器 `readl(&rxq->regs->dma_idx)` 替代 DDR3 单一 `DMA_DONE` 判空，消除非一致性 AXI 写缓冲竞态；(3) `irq_tasklet` 跳过冗余 `MT_INT_MASK_CSR=0` 与 `intr==0` 写回，缩短 `irq_lock` 持锁窗口 | 上传同速 CPU1 `TASKLET/s` 预期下降 **≥50%**（`10,616 → ~3,600–5,000/s`）、下载下降 **≥40%**；上传 `dp s/GiB` 预期改善 **1%–5%**（须权衡 `irq_tasklet` 内持锁延长至 3 MMIO 的微秒级代价） `[待验证]` | 免刷机热替换模块 `mt7915e-s3c.ko`（v2，SHA256 `8d7b355e...`，带 `direct_irq=1/0` 只读参数，`nm -u` 与现网 0 差异）；按 §2.3.1 完整 ABBA + 10 分钟压力浸泡 + 硬停止条件验真 |
+| **S3a. 2.4G 硬件 RFCR 占空比 OBSS 信标过滤 `[功能兼容重设计 · 离线补丁已 0 警告编译]`** | 实机直读 `MT_WF_RFCR(0/1)=0x000ce302` 证实 `DROP_OTHER_BEACON=0`；但源码核查证实**不可无条件永久屏蔽**（会破坏 `mac80211/rx.c:3444` 的 HE BSS Color 碰撞检测与 `hostapd` OLBC ERP/HT 保护，见 §2.3.2）。故改设计为 **`mt7915_mac_work` 占空比门控**（默认 `obss_bcn_duty_ms=0` 关闭，运行时可调 `15000` = 每 15 s 放行 1.0 s 收 ~9–10 帧邻区信标，其余 14 s 硬件 `DROP_OTHER_BEACON=1`；遇 `FIF_BCN_PRBRESP_PROMISC` 扫描/ACS/20-40 共存扫描、`MONITOR` 或非 AP VIF 自动立即常开） | 2.4G 静默时 `napi/phy0-7`（17,606 s）与 `hostapd`（21,100 s）唤醒降 **~70%–90%**（`~114 → ~10–30 Hz`，仅剩 1/15 周期信标与 Probe Request），空闲 `IRQ 84` 降 ~35%–55%，且 **0 破坏 HE BSS Color / OLBC / HT 20-40 / ACS / RRM** `[待验证]` | 补丁 `s3a-mt7915-obss-bcn-duty.patch`（SHA256 `9369517d...`，0 警告）；证伪标准：`obss_bcn_duty_ms=15000` vs `0` 下 60 s 空闲 `q_rx[0]` 帧率降 ≥65%、`iw scan` 与 BSS Color 正常 |
+| **S3b. 消除 `hostapd` 4,750 万次 `minflt` `[离线 .so 已构建 · musl 1.2.5 实测 −85.4% minflt]`** | `libnl-tiny/nl.c:410-413` 每次 `nl_recv()` 都 `calloc(1, 16384)` + `free()` 触发 `musl mallocng` `MADV_FREE`/`munmap`；改为 `recvmsgs()` 内**可重入、线程安全单槽 TLS 借还缓冲池**（`pthread_key_create` 析构，`malloc` 替代 `calloc`，`struct nl_sock` 与导出符号 ABI **100% 不变**，见 §2.3.2） | `oracle` 上 musl 1.2.5 真实压测已证 `minflt` **`1,608 → 234`（−85.4%）**、耗时 −7.4% `[事实]`；真机纯接收型 `hostapd` 预期 `minflt/s` 从 `10–13/s` 降至 **`~0/s`（−95%+）** 并压低其 50% `sys` CPU `[待验证]` | 补丁 `s3b-libnl-tiny-reuse-rxbuf.patch`（`18678387...`）+ `libnl-tiny-s3b.so.1`（`dc1f3225...`，0 警告、导出符号 0 差异，**0 802.11 功能影响**）；证伪标准：`hostapd` `minflt/s` 降 >90% |
+| **S3c. 消除电平中断冗余 `irq_tasklet` `[v2 对抗自查加固完成 · 比特级 ABI 与实机 dma_idx 核验通过]`** | `mt7915/mt7915.h:576-588` 每次 NAPI 结束均传 `addr=0`（不写硬件寄存器）并无条件 `tasklet_schedule(&dev->mt76.irq_tasklet)`；上传组合测中实测 CPU1 `10,616 TASKLET/s` vs `3,572 IRQ 84/s` `[事实]`（其中 ~66.4% 归因于 `mt7915_irq_enable()` 冗余调度标为 **`[推断]`**）。v2 经对抗自查修复 v1 复位失明与 AXI 竞态两项缺陷（详见 §2.3.1），并已在现网 MT7981B 硅片实证 `regs->dma_idx` 语义与满环不漏判 | 上传同速 CPU1 `TASKLET/s` 预期下降 **≥50%**（`10,616 → ~3,600–5,000/s`）、下载下降 **≥40%**；上传 `dp s/GiB` 预期改善 **1%–5%**（须权衡 `irq_tasklet` 内持锁延长至 3 MMIO 的微秒级代价） `[待验证]` | 免刷机热替换模块 `mt7915e-s3c.ko`（v2，SHA256 `8d7b355e...`，带 `direct_irq=1/0` 只读参数，`nm -u` 与现网 0 差异）；按 §2.3.1 完整 ABBA + 10 分钟压力浸泡 + 硬停止条件验真 |
+| **S3d. 修复 `mt76/dma.c:558` RX 过度 `dma_sync`（新发现） `[源码实证 · 待建原型]`** | 同吞吐逐跳归因发现 `napi/phy0-10` 单包开销为 `eth0` RX 的 **1.93×**（`5.51` vs `2.86 µs/pkt`）；核查 `mt76/dma.c:523,558-560` 发现无论实收长度 `*len` 多小（66 B TCP ACK、WA TX-free 事件或 200 B 管理帧），均无条件对 `SKB_WITH_OVERHEAD(2048) = 1,728 B`（**27 缓存行**）执行非一致性 `dma_sync_single_for_cpu` (`dc ivac`)，而 `mtk_eth_soc.c:2477` 仅同步 `pktlen`！ | 改为同步 `len ? min_t(int, *len, SKB_WITH_OVERHEAD(q->buf_size) - q->buf_offset) : SKB_WITH_OVERHEAD(q->buf_size)`：对 66 B 反向 ACK 与 WA TX-free 事件缓存行失效量降 **>85%（27 → 2–4 行）**，对上传 1.35 KiB 数据帧降 **~20%**；预期降低 `napi/phy0-10`、`napi/phy0-12` 与 `napi/phy0-7` CPU 2%–6% `[待验证]` | `mt76/dma.c` 2 行修改（需随 `mt76.ko` 替换测试，后续与 PMUv3 硬件 `L1D/L2D` 计数联合验真） |
 
 #### 2.3.1 S3c 补丁对抗自查报告（v1 → v2 修复）与真机 ABBA 验证协议 `[事实 + 待验证]`
 
@@ -112,6 +125,7 @@
 | **漏洞 #2（高危）：非一致性 AXI 下 W1C 清中断与 DDR3 `DMA_DONE` 写可见性竞态** | v1 在 `mt7915_rx_poll_complete` 中先写 `MT_INT_SOURCE_CSR = bit`（W1C），再读回 `MT_INT_SOURCE_CSR` + `dma_rmb()` 仅检查 DDR3 描述符 `rxq->desc[rxq->tail].ctrl & MT_DMA_CTL_DMA_DONE`。MT7981B 为非一致性 AXI：WFDMA 寄存器回读仅保 CPU→WFDMA 有序，不保证 WFDMA→EMI→DDR3 的在途 `DMA_DONE` 写已落盘；若出现时序窗口，W1C 清中断后 CPU 读到旧 `DMA_DONE=0`，将引发单包卡死或 TX-Free token 延迟归还 | 核验 `mt76/dma.c:194-199,217-218,1014-1027` 证实非 WED RX 环空 `⇔ Q_READ(q, dma_idx) == q->tail`。v2 改为 W1C 后直接读同总线硬件寄存器 `dma_idx = readl(&rxq->regs->dma_idx)`（替代 `mt76_rr(MT_INT_SOURCE_CSR)` 兼顾 MMIO 写保序且**少 1 次 MMIO 读**），只要 `dma_idx != rxq->tail` **或** `DMA_DONE` 置位即重调 NAPI；即使 `DMA_DONE` 晚数周期落 DDR3，下一轮 NAPI 也会自愈，彻底消除跨总线丢中断 |
 | **代价审计 #3（热路径锁开销诚实评估）** | 原厂单轮 NAPI 取 `irq_lock` **3 次**（持锁 1 MMIO 写）、总计 **8 MMIO**（6 写 2 读）、**2 次 tasklet**；v1 在 `irq_handler` 持锁期间调用 `tasklet_schedule` 并在 `irq_tasklet` 持锁跨 **4 MMIO**（含一次多余的 `MT_INT_MASK_CSR=0`） | v2 将 `tasklet_schedule` 移至 `irq_handler` 释锁之后；`irq_tasklet` 仅在 `!dev->irq_masked` 时才写 `MT_INT_MASK_CSR=0` 且 `intr==0` 跳过写 `SOURCE`。v2 单轮同样取锁 **3 次**、总计 **7 MMIO**（比原厂少 1 写）、**1 次 tasklet**；但须诚实记录：**`irq_tasklet` 关中断持锁窗口仍从原厂 1 MMIO 写延长至 3 MMIO（约 0.4–0.8 µs，在 `IRQ 84→CPU1` 下为单核无竞争本地锁）**，须由真机 ABBA 验证尾延迟无回退 |
 | **核查 #4（通过）：WED 生命周期不变量** | 核查 `include/linux/soc/mediatek/mtk_wed.h:274`：`mtk_wed_device_active` 检查 `!!wed->ops` | attach 后直至模块卸载 detach 期间 `wed->ops` 恒非空，不会在 `mtk_wed_device_stop/dma_reset` 期间翻转 `mt7915_use_direct_irq()` |
+| **核查 #5（通过 · 现网硅片实证）：MT7981B RX 环 `regs->dma_idx` 写指针语义与满环/刚 refill 不漏判证明** | 须证实：① 非 WED RX 环 `+0x0c` (`regs->dma_idx`) 确为硬件写指针（空环 `dma_idx == tail`，而非滞后 1 槽导致活锁）；② 满环或刚 `rx_fill()` 后 `dma_idx == tail` 永不漏判 | ① **源码核实**：`mt7915/mmio.c:95` + `regs.h:695` + `dma.c:838` 确认 `q->regs = 0x24500 + hw_idx*0x10`、`+0x0c = dma_idx`；`mt76/dma.c:785` `while (q->queued < q->ndesc - 1)` 严格保留 **1 槽哨兵**，使 `cpu_idx = head = (tail + queued) % ndesc` 在 `queued > 0` 时**恒不等于 `tail`**；满环（`ndesc - 1` 帧）时硬件停在 `dma_idx == cpu_idx == (tail - 1) mod ndesc != tail`，永不回绕撞上 `tail`；`rx_fill()` 仅推进 `head/cpu_idx` 不改 `tail`，且保留 `READ_ONCE(desc[tail].ctrl) & DMA_DONE` 双重兜底。② **现网 MT7981B 硅片实测**（只读 `0x24500..0x24550` 对比 `rx-queues`）：5 条空闲环均严格满足 `cpu_idx == head == (tail-1) mod ndesc` 且 **`dma_idx == tail`**（含 0 包未用环 `ring3`: `cpu_idx=511, dma_idx=0 == tail`）；且在 `ring4`（`q_rx[0]`）实机捕获到在途帧 `cpu_idx=1476, tail=1477, dma_idx=1478 != tail`，随后 NAPI 排空后 `tail` 追齐至 `1478 == dma_idx`！ |
 
 - **S3c 真机免刷机 ABBA 验证协议（须用户单独批准后执行 `[待验证]`）**：
   1. **前置基线**：在已验证的组合态（`phy1-ap0 rx-gro-list=0` + `IRQ 84 → CPU1`）下进行，确保 S3c 与组合收益的叠加性得到直接测量；记录原厂模块 `/rom/lib/modules/6.12.112/mt7915e.ko` 的 `dmesg` 行数与 `sta` 协商速率。
@@ -130,6 +144,26 @@
      - `IRQ 84/s` 异常飙升 >2×（疑似电平中断未清风暴）。
 
 *(注：若 S1 `rx-gro-list` 已消除转发下载的 `skb_copy_and_csum_bits`，则无需优先在 `mt7915` 启用 `MT_TXD7_UDP_TCP_SUM` + `nr_frags` SG，仅在未来存在高带宽路由器本地发 Wi-Fi 负载时再考虑。)*
+
+#### 2.3.2 S3a / S3b 802.11 功能影响核查矩阵、离线候选与测试协议 `[事实 + 待验证]`
+
+在为 S3a 编写补丁前，逐项核查了 `mt7915/init.c`、`backports-6.18.55/net/mac80211/{main.c,rx.c}` 与 `hostapd-2025.08.26/src/{drivers/driver_nl80211.c,ap/{ap_list.c,neighbor_db.c}}` 及现网 `/var/run/hostapd-phy{0,1}.conf`：
+
+| 802.11 功能 | 是否依赖接收邻区 Beacon？（源码与现网证据） | 现网状态 | S3a 占空比方案（1 s 开 / 15 s 周期）处理策略 |
+|---|---|---|---|
+| **HE BSS Color 碰撞检测** | **是（强依赖）**：`mt7915/init.c:388` 声明 `NL80211_EXT_FEATURE_BSS_COLOR` 但**无** `IEEE80211_HW_DETECTS_COLOR_COLLISION`，完全依赖 `mac80211/rx.c:3444` 软件检查邻区 Beacon！ | **已启用**（`he_bss_color=128`，实测 `bss_color=8`） | **否决无条件永久丢弃**；1 s/15 s 周期每 15 s 收 ~9–10 帧邻区信标，碰撞检测最大延迟 ≤15 s（远小于 50 s 变色倒计时），100% 保留功能 |
+| **2.4G OLBC（802.11b/g ERP 与 HT 保护）** | **是**：`hostapd` 经 `NL80211_CMD_REGISTER_BEACONS`（`driver_nl80211.c:895`）接收 `cfg80211_report_obss_beacon_khz`（`rx.c:3450`）并在 `ap_list.c:169-244` 更新 `last_beacon`（过期 `60 s`） | **已启用**（默认 `ap_table_expiration_time=60`） | 15 s 周期 = `60 s` 过期时间的 **4× 刷新余量**，零误过期、100% 保留 OLBC 保护 |
+| **HT 20/40 共存** | 初始与周期 OBSS 扫描经 `FIF_BCN_PRBRESP_PROMISC` 触发；运行期 STA 上报的 20/40 Coex Action 为发往本 BSS 的单播/管理帧 | `phy0-ap0` 固定 `HE20`（不走 40M 回退）；`phy1` 5G `HE80` | `mt7915_configure_filter` 新增 `FIF_BCN_PRBRESP_PROMISC` 门控，扫描期间强制立即全开；Action 帧不受 `DROP_OTHER_BEACON` 影响 |
+| **ACS（自动选道）与 `iw scan`** | 依赖主动/被动扫描，期间 `mac80211/main.c:46-48` 置位 `FIF_BCN_PRBRESP_PROMISC` | 现网固定信道 Ch6 / Ch44 | `FIF_BCN_PRBRESP_PROMISC` 置位时立即强制 `DROP_OTHER_BEACON=0`，ACS 与 `iw scan` 零影响 |
+| **802.11k 邻居报告（RRM）** | **否**：`neighbor_db.c` 仅由 `hostapd_neighbor_set_own_report()` 与外部 ubus `SET_NEIGHBOR` 填充，不消费被动邻区 Beacon | 未启用（`neighbor_report_tx=0`） | 零影响 |
+| **客户端扫描接入（Probe Request）** | 客户端主动发现 SSID 发 Probe Request | 必需 | **绝不置位 `MT_WF_RFCR_DROP_PROBEREQ`**，仅占空比门控 `DROP_OTHER_BEACON` |
+
+- **S3b 离线候选实测与零风险测试协议**：
+  - `libnl-tiny-s3b.so.1`（SHA256 `dc1f3225...`）在 `oracle` 上用精确 OpenWrt musl 1.2.5 工具链实测 2,000 轮 `RTM_GETLINK` 并发收包（3 次复现完全一致）：`ru_minflt` 从 **`1,608 → 234`（−85.4%）**、总耗时 `155.0 → 143.5 ms`（−7.4%）；因 `hostapd` 主循环为纯接收（不调用 `nl_send_simple` 的 4 KiB 分配），真机预计消减 **>95%** `minflt`。
+  - **测试协议（免刷机、纯 `/tmp`，须用户单独批准）**：将 `libnl-tiny-s3b.so.1` 置入 `/tmp/`，通过 `LD_PRELOAD=/tmp/libnl-tiny-s3b.so.1` 起独立只读探针验证无崩溃，或在批准维护窗内对 `hostapd` 临时生效采集 60 s `minflt/s` 与 `stime` 对比后恢复原进程；若出现任何段错误/netlink 解析异常立即恢复原 `hostapd`。
+- **S3a 离线候选与免重载测试协议**：
+  - `s3a-mt7915-obss-bcn-duty.patch`（SHA256 `9369517d...`，0 警告）默认 `obss_bcn_duty_ms=0`（与原厂完全一致），支持运行期 `echo 15000 > /sys/module/mt7915e/parameters/obss_bcn_duty_ms` 免重载瞬时 ABBA 切换。
+  - **测试协议（须用户单独批准，可待 S3c B 轮之后按 stock ABI 编成独立测试模块）**：分别在 `0` / `15000` / `15000` / `0` 各采 60 s 空闲 `q_rx[0]` 帧率、`IRQ 84/s`、`napi/phy0-7` CPU、`hostapd` 唤醒/CPU，并并发执行 `iw dev phy0-ap0 scan` 与 2.4G STA 漫游重连验证功能零回退。
 
 ---
 
@@ -209,6 +243,8 @@
 | **产物 2b：PMUv3 AN8855 FIT 内核 & DTB & `wg0` 离线侧车仓库** | `artifacts/pmuv3-native-candidate/xiaomi_mi-router-ax3000t-pmuv3-an8855-kernel.bin`（4.70 MB）<br/>`artifacts/pmuv3-native-candidate/mt7981b-xiaomi-mi-router-ax3000t-pmuv3-an8855.dtb`（28 KiB）<br/>`artifacts/pmuv3-native-candidate/pmuv3-overlay-kmods/`（7 个 `wg0` APK + `packages.adb`，96 KiB） | `f7b30d9eb6d644abc56a0339358d8965dadac80399f90e7b8e17cd8e15491183`<br/>`2e1c71276828204b4b5d6f0001a6010185ca93395afc8f432895ddb4363c3d41`<br/>*(清单见分支 `research/pmuv3-kernel-candidate`)* | `nm vmlinux` 核实 `__arm64_sys_perf_event_open`、`arm_pmu_device_probe`、`armv8_cortex_a53_pmu_init` 全编入；保留本仓库 AN8855 FIT 规则（`switch@1f disabled` + `bootargs-append=" loglevel=4"` + 原始 `SOURCE_DATE_EPOCH=1792273538`），`dtc` + `difflib` 证明与生产 v0.3.3 AN8855 DTB 的**唯一差异仅为 3 行 `/pmu` 节点**；`mkimage -l` 核实 `Load/Entry = 0x48000000`；侧车仓库提供同 ABI（`c0eaaea5...`）的 `kmod-wireguard` 等 7 个 `wg0` 模块 |
 | **产物 2c：零依赖 PMUv3 计数器工具** | `artifacts/a53-pmu-stat`（66 KiB static musl ELF64） | `479754bd0287785733d650ec0f34aecb6b5687806e6016f3135c524b989616b1` | 0 警告编译；纯 `SYS_perf_event_open`，适配 `PERF_PMU_CAP_NO_INTERRUPT`，0% 复用同时读 `cycles` + 6 个 A53 硬件计数器并自动算 IPC / MPKI |
 | **产物 3：S4 v2 `PPE→QDMA(SCH2)→WDMA0` 原型补丁（含 `QTX_MIB_IF` 硬件计数）** | `artifacts/s4-wdma-hqos-prototype.patch`（6.5 KiB） | `b2ff9cddfbebee8455dc3a17ce66f8ee6b30ab509563637a2e0deee191ea8917` | 对精确 Linux 6.12.112 编译 `mtk_eth_soc.o`、`mtk_ppe.o`、`mtk_ppe_offload.o`、`mtk_ppe_debugfs.o` **0 警告 / 0 错误通过**；默认 `en=0` 旁路，`/sys/kernel/debug/ppe0/wdma_hqos` 现直读 `QTX_MIB_IF` 逐队列 `qtx_pkt`/`qtx_drop` 与 `MTK_INT_STATUS2` (`FQ_EMPTY`) 并以 `eth->page_lock` 保护 |
+| **产物 4a：S3a 占空比硬件 OBSS 信标过滤补丁** | `artifacts/s3a-mt7915-obss-bcn-duty.patch`（3.7 KiB） | `9369517d1f067b2d4f3129ba3fafe60480f65d6bff8744c4bef15ce6167d066e` | 对精确 Linux 6.12.112 + backports 6.18.55 编译 `mt7915/{main,mac}.o` **0 警告**，`patch --dry-run` 干净通过；默认 `obss_bcn_duty_ms=0`（运行期可调），遇扫描/ACS/`MONITOR`/非 AP 自动常开 |
+| **产物 4b：S3b `libnl-tiny` TLS 借还缓冲池补丁与 `.so`** | `artifacts/s3b-libnl-tiny-reuse-rxbuf.patch`（5.3 KiB）<br/>`artifacts/libnl-tiny-s3b.so.1`（stripped ELF64） | `186783870e55fc24b9ab3ee791221605474c2dd53697904236bc824293911a12`<br/>`dc1f3225a2d12de00f14877d61323da0b7c645aebdd75b55c1fb02f467d31fcf` | `-Wall -Werror -Wextra` 0 警告；导出符号与现网 `libnl-tiny.so.1` **100% 一致**；`oracle` 上 musl 1.2.5 实测 2,000 轮 netlink 收发 `minflt` **`1,608 → 234`（−85.4%）**、墙钟 −7.4% |
 
 #### 2.8.3 S3c 免刷机运行时模块热替换可行性评估 `[事实]`
 - **结论：完全可行，无需刷写闪存即可安全实测！**

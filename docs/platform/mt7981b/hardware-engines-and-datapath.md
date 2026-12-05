@@ -83,7 +83,22 @@ nf_conntrack: nf_conntrack: table full, dropping packet
 | **3. SFO (`nf_flow_table_ip.c`) + `br-lan`** | `br-lan` TX **`19,371 p/s` (`2,597 B/p`)** — `wan` `gro_cells` 在 CPU1 将包聚合 **1.94×**，SFO 仅查表 `19.4k/s`（`Ip ForwDatagrams` 仅 `1.1/s`！） | `br-lan` RX **`13,092 p/s` (`2,393 B/p`)** — `phy1` GRO 聚合 **2.15×**，在 CPU0 经 SFO 转发（`ForwDatagrams = 0.2/s`） | SFO 旁路 >99.9% 常规 IP 转发路径 |
 | **4. `phy1-ap0`（`mt7915e` / `mac80211`, 5G HE80）** | TX **`37,623 p/s` (`1,380 B/p`)** — **刚聚合的 `19,371` 超包在 CPU1 被 `skb_segment` 全部软切回 + 整包软件拷贝与校验和！** 导致 **`CPU1 sirq = 23.6%`**！ | RX **`28,118 p/s` (`1,167 B/p`)** → `napi/phy0-10 = 14.1%` CPU1 → **`phy1-ap0 rps_cpus=1` 触发 `2,378/s` `IPI1` 弹回 CPU0！** | **核心不对称错配**：下载软切+拷贝+软校验；上传硬件 TSO 但双跳跨核乒乓 |
 | **5. `mt76-tx` / WFDMA / TX-Free（全绑 CPU1）** | `mt76-tx phy0 = 9.9%` (`3,743 vc/s`) + `napi/phy0-12 = 9.2%` (`1,432 vc/s`) + `napi/phy0-10` (ACKs) `= 8.2%` | `mt76-tx` (ACKs) `= 3.7%` + `napi/phy0-12 = 3.2%` + **`TASKLET CPU1 = 5,950/s`** | `IRQ 84` 仍孤立在 CPU0（`2,033/s` DL, `3,113/s` UL），与 CPU1 的 `mt7915_irq_enable()` 互相竞争 `irq_tasklet` |
-| **双核总账（实测总 / 扣背景纯数据面）** | **CPU0 `32.4%` vs CPU1 `65.1%`**（纯数据面 **`23% vs 63%`**，**2.7 : 1 严重失衡**；`19.36` / `~17.3 s/GiB`） | **CPU0 `29.4%` vs CPU1 `41.4%`**（纯数据面 **`24% vs 34%`**；**`23.71` / `~19.5 s/GiB`，比下载更贵！**） | 下载受限于 CPU1 过载（理论单核上限 ~640 Mbps）；上传受限于双 IPI 乒乓与 `napi/phy0-10` 802.11 解析代价 |
+| **双核总账（实测总 / 扣背景纯数据面）** | **CPU0 `32.4%` vs CPU1 `65.1%`**（纯数据面 **`23% vs 63%`**，**2.7 : 1 严重失衡**；`19.36` / `~17.3 s/GiB`） | **CPU0 `29.4%` vs CPU1 `41.4%`**（纯数据面 **`24% vs 34%`**；**`23.71` / `~19.5 s/GiB`，比下载更贵！**） | 下载受限于 CPU1 过载（理论单核上限 ~640 Mbps）；上传成因详见下方 §3.1.1 同吞吐逐跳实测拆解 |
+
+#### 3.1.1 同吞吐对齐（~240 Mbps）上传 vs 下载逐跳单包归因（2026-12-05 纯只读实测） `[事实]`
+
+为回答“同吞吐下上传每 GiB 究竟贵在哪一跳”，在**路由器零改动（`rps=2/1`, `IRQ 84=3`, `dmesg +0`）**前提下，以客户端 2 ms 平滑令牌桶控速 + 无节流对照采集了多组 **~220–253 Mbps 对齐窗口**及一组 **348.3 Mbps 高速上传窗口**，按**每千数据包（`µs / data-pkt`）**彻底剥离包长与速率混杂因素：
+
+| 链路跳点（以 `DL 236.1 Mbps` vs `UL 242.2 Mbps` 对齐为主，附 `UL 348.3 Mbps` 交叉核验） | **下载 DL (`236.1M`)**<br/>`19,570 p/s` (`1,508 B/p`)<br/>反向 ACK `684 p/s` | **上传 UL (`242.2M`)**<br/>`23,603 p/s` (`1,346 B/p`)<br/>反向 ACK `6,518 p/s` | **单包差值（UL vs DL）与源码根因** |
+|---|---:|---:|---|
+| **总纯数据面代价（`dp s/GiB` / `ms/1kpkt`）** | **`17.84 s/GiB`**<br/>`25.05 ms/1kpkt` | **`19.85 s/GiB`（+11.3%）**<br/>`23.72 ms/1kpkt` *(UL 348M 少 ACK 时降为 **`14.48 s/GiB` / `17.95 ms/1kpkt`**)* | **【关键纠正】** 按每 GiB 看上传更贵，源于 **外部协议因子（+17.6% 包数/GiB + 9.5× 反向 ACK）** 与 **硬件/驱动逐跳不对称** 的叠加，而非 `eth0` TX 本身慢！ |
+| **跳 1：入向 RX NAPI**（`napi/mtk_eth-6` vs `napi/phy0-10`） | `5.6%` = **`2.86 µs/pkt`**<br/>(`2.04 s/GiB`) | **`13.0%` = `5.51 µs/pkt`**<br/>(`4.61 s/GiB`) *(348M: `5.35 µs/pkt`)* | **【UL 头号贵跳：1.93×，`+2.65 µs/pkt`】** ① 新发现 `mt76/dma.c:558` 对每包无条件 `dma_sync_single_for_cpu(1,728 B)`（27 缓存行，而 `mtk_eth_soc.c:2477` 仅同步 `pktlen`）+ `mt76_create_page_pool` `max_len=4096 B`（`mac80211.c:648`）；② `mt7915_mac_fill_rx` + `mt76_rx_aggr_reorder`（A-MPDU 重排）+ `ieee80211_rx_napi` + `napi_gro_receive` 全在单核 CPU1 |
+| **跳 2：转发 + 出向发送 SoftIRQ**（DL `C1 sirq` vs UL `C0 sirq`） | `11.1%` = **`5.67 µs/pkt`**<br/>(`4.04 s/GiB`) | `8.1%` = **`3.43 µs/pkt`**<br/>(`2.87 s/GiB`) *(348M: `3.12 µs/pkt`)* | **DL 贵 1.65×**：`phy1-ap0` 缺 GSO/TSO 走软件切包与校验；UL 端 `eth0` 走 `732-05` fraglist GSO（关 `phy1 rx-gro-list` 改走硬件 TSO 后还可再降 −12%！） |
+| **跳 3：出向驱动发包 + 回收线程**（DL `mt76-tx + phy0-12` vs UL `mtk_eth-5`） | `5.3%+5.0%` = **`5.26 µs/pkt`**<br/>(`3.75 s/GiB`) | `3.0%` = **`1.27 µs/pkt`**<br/>(`1.06 s/GiB`) *(348M: `1.71 µs/pkt`)* | **DL 贵 4.14×**：`eth0 TX`（跳 2+3 合计 **`4.70 µs/pkt`**）实为 Wi-Fi TX（`10.93 µs/pkt`）的 **1/2.3**！上传绝非贵在 `eth0 TX` 慢 |
+| **跳 4：硬中断 + 双向 `IPI1` + 冗余 `TASKLET`** | `irq 2.3%` + `C0 sirq 2.0%`<br/>`IRQ 84=1,473/s`, `IPI1=3,603/s`<br/>`TASKLET=3,192/s` | **`irq 4.1%` + `C1 sirq 8.2%`**<br/>`IRQ 84=3,759/s` (**2.55×**), `IPI1=8,999/s` (**2.50×**)<br/>**`TASKLET=10,929/s`（3.42×）** | **【UL 第二贵跳：`+3.01 µs/pkt` / `+2.38 s/GiB`】** `phy0-10` 与 `phy0-12` 双向高频调 `mt7915_irq_enable()` 放大 `TASKLET` 3.4×，叠加 `phy1 rps=1` + `eth0 rps=2` + `IRQ 84(CPU0→CPU1)` 双向跨核 `IPI1` 乒乓（直指 **S3c + S2-irq1**） |
+| **跳 5：反向 ACK 占用对向线程**（UL `mtk_eth-6+mt76-tx+phy0-12` vs DL `mtk_eth-5+phy0-10`） | `1.8%` (`0.66 s/GiB`) | **`8.7%` (`3.09 s/GiB`)**<br/>*(348M 仅 3.5k ACK 时回落至 `1.43 s/GiB`)* | **外部放大因子**：服务器每 3.6 包发 1 次 ACK（客户端仅每 28.6 包 1 次），且 UL 反向 ACK 穿行昂贵的 Wi-Fi TX 路径（每 1k ACK/s 吃 ~1.3% CPU） |
+
+> **逐跳结论**：上传“比下载贵”的真实账单不是 `eth0 TX` 慢，而是 **(1) `mt76` 5G RX（`napi/phy0-10` = `5.51 µs/pkt`，含 `mt76/dma.c:558` 无条件 1,728 B 非一致性缓存失效，见 S3d）比 `eth0` RX 贵 1.93×；(2) `IRQ 84` + `TASKLET`（3.4×）+ 双向 `IPI1`（2.5×）多吃 `+2.38 s/GiB`（由 S3c + S2-irq1 + S1 组合精准收敛）；(3) 真实公网上传包长更短、服务器反向 ACK 更密时进一步放大每 GiB 账单**。
 
 ---
 
@@ -153,18 +168,19 @@ sequenceDiagram
 
 在 `phy0-ap0`（2.4 GHz）**0 数据包/秒**的完全静默状态下，系统仍持续消耗 **`napi/phy0-7` 17,606 CPU-s + `hostapd` 21,100 CPU-s = 38,706 CPU-s（占全机 9.3%）**，且 `hostapd` 伴随 **4,730 万次 `minflt`（恒定 ~10.5/s）**。全链路源码实证如下：
 
-1. **硬件过滤被驱动无条件关闭（`mt7915/main.c:545-555`）**：
+1. **硬件过滤被驱动无条件关闭（`mt7915/main.c:555-583`）与现网寄存器/帧率实证 `[事实]`**：
    ```c
    phy->rxfilter &= ~(MT_WF_RFCR_DROP_OTHER_BSS |
                       MT_WF_RFCR_DROP_OTHER_BEACON |
                       MT_WF_RFCR_DROP_FRAME_REPORT |
                       MT_WF_RFCR_DROP_PROBEREQ | ...);
    ```
-   `mt7915_configure_filter()` 未将 `DROP_OTHER_BEACON` / `DROP_OTHER_BSS` 绑定到 `FIF_BCN_PRBRESP_PROMISC` / `FIF_OTHER_BSS`，导致 2.4 GHz Ch6 上 17.49% 忙时的全部邻区 AP 信标与周边设备 Probe Request 全部穿透硬件过滤，经 WFDMA `q0` → `IRQ 84 (CPU0)` → `IPI1` → `napi/phy0-7 (CPU1, 97.5/s)` → `mac80211` → `nl80211` 唤醒 `hostapd`（`97.7/s`，与 `napi/phy0-7` 吻合度 99.8%！）。
-2. **`hostapd` 4,730 万次 `minflt` 精确根因（`libnl-tiny/nl.c:410-413` + `musl mallocng/free.c:121-150`）**：
-   - 每次 `nl_recv()` 都执行 `calloc(1, getpagesize() * 4)`（**16 KiB**）并在收完一条 ~200 B 管理帧后立即 `free(*buf)`；
-   - `musl 1.2.5` `mallocng` 释放 ≥16 KiB 槽组时执行 `madvise(MADV_FREE)` / `munmap()`，导致 `hostapd` 在 `VmSize=4,132 KiB / VmRSS=3,480 KiB` 恒定不变的情况下，持续付出 `mmap`/`munmap`/TLB 失效与次缺页税（详述见 [cpu-microarchitecture-isa.md §4.1.1](cpu-microarchitecture-isa.md)）。
-   - *(注：97.7 Hz 唤醒中邻区 Beacon 与 Probe Request 的各自精确占比仍标为 `[待验证]`，可通过只读抓管理帧类型分布确认。)*
+   - 2026-12-05 只读直读现网寄存器证实 `MT_WF_RFCR(band0) = MT_WF_RFCR(band1) = 0x000ce302`（`DROP_OTHER_BEACON=0`、`DROP_OTHER_BSS=0`、`DROP_PROBEREQ=0`）；凌晨空闲 3 s 采样实测 **`q_rx[0]`（2.4G）= `114.0 帧/s`**，与 **`hostapd` 自愿上下文切换 `117.7 次/s` 呈 1:1 对应**（`minflt = 13.0/s`）。
+   - **完整内核→用户态路径源码闭合**：`mt7915` → `mac80211/rx.c:3438-3455` 对每一帧邻区 AP Beacon 先做软件 HE BSS Color 碰撞检测（`ieee80211_rx_check_bss_color_collision`，因 `mt7915` 未置 `IEEE80211_HW_DETECTS_COLOR_COLLISION`），再经 `cfg80211_report_obss_beacon_khz()` 推送给已注册 `NL80211_CMD_REGISTER_BEACONS`（`driver_nl80211.c:895`）的 `hostapd`，最终只为刷新 `ap_list_process_beacon()`（`ap_list.c:169-244`，60 s 过期）的 OLBC ERP/HT 保护时间戳！
+   - **功能安全约束**：正因 `he_bss_color=128` 与 OLBC 依赖邻区 Beacon，**S3a 不可无条件永久屏蔽 `DROP_OTHER_BEACON`**，而应采用 **1 s 开 / 15 s 周期硬件占空比过滤 + `FIF_BCN_PRBRESP_PROMISC` 扫描门控**（详见 [optimization-opportunities.md §2.3.2](optimization-opportunities.md)）。
+2. **`hostapd` 4,750 万次 `minflt` 精确根因（`libnl-tiny/nl.c:410-413` + `musl mallocng/free.c:121-150`）**：
+   - 每次 `nl_recv()` 都执行 `calloc(1, getpagesize() * 4)`（**16 KiB**）并在 `nlmsg_convert()` 拷贝后立即 `free(*buf)`；
+   - `musl 1.2.5` `mallocng` 释放 ≥16 KiB 槽组时执行 `madvise(MADV_FREE)` / `munmap()`，导致 `hostapd` 在 `VmSize=4,132 KiB / VmRSS=3,480 KiB` 恒定不变的情况下，持续付出 `mmap`/`munmap`/TLB 失效与次缺页税（详述见 [cpu-microarchitecture-isa.md §4.1.1](cpu-microarchitecture-isa.md)）；**S3b 离线 `libnl-tiny` TLS 借还缓冲池候选已在 `oracle` musl 1.2.5 实测削减 −85.4% `minflt` 且零 802.11 功能影响**。
 
 ---
 
