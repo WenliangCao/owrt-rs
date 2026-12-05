@@ -1,0 +1,78 @@
+From: <Author Name> <author@example.com>
+Subject: [PATCH] wifi: mt76: flush orphaned RX A-MSDU subframes on WED/NPU poll complete
+
+When WED or NPU hardware flow offload (PPE) is active, a wireless station
+can aggregate a non-offloaded frame (for example, a router-bound packet or
+new TCP SYN with first_amsdu=1, last_amsdu=0) together with one or more
+PPE-offloaded frames (such as bulk downlink TCP ACKs with last_amsdu=1)
+into the same 802.11 A-MSDU on the same TID.
+
+The WMAC hardware de-aggregates the A-MSDU into individual 802.3 subframes
+while preserving the first_amsdu/last_amsdu flags. WED RTQM then diverts
+the PPE-bound last_amsdu subframe directly to the PPE path (Q2N), while
+delivering the non-offloaded subframe (last_amsdu=0) to the host RX ring
+(Q2H).
+
+In mt76_rx_release_burst(), a subframe with amsdu=1 and last_amsdu=0 is
+parked in phy->rx_amsdu[q].head to reassemble a frag_list for software
+aggregation reorder. However, when WED or NPU is active,
+mt76_rx_poll_complete() already bypasses mt76_rx_aggr_reorder(), and
+never flushes phy->rx_amsdu[q].head at the end of the NAPI poll. As a
+result, the orphaned subframe remains stranded inside phy->rx_amsdu[q].head
+indefinitely until any unrelated subsequent host-bound (Q2H) frame arrives
+and trips the sequence/amsdu boundary flush in mt76_rx_release_burst().
+
+On MediaTek MT7981B (OpenWrt 25.12.6, Linux 6.12.112, WED=Y + HFO) under
+~600-650 Mbps PPE-offloaded downlink where Q2H traffic is sparse, this
+strands host-bound TCP SYNs inside mt76 for 85-100 ms (with 90 ms probes)
+up to 608-1,012 ms (with 250 ms probes, hitting the 1 s TCP SYN RTO),
+even though WED_RING_RX_DATA is drained within <10 ms.
+
+Flush any pending phy->rx_amsdu[q].head entries for active phys at the
+start of mt76_rx_poll_complete() when WED or NPU is active. Same-poll
+multi-subframe A-MSDUs still traverse mt76_rx_release_amsdu() with the
+existing rfc1042_header validation intact, while orphaned subframes are
+delivered immediately in the same NAPI poll with negligible overhead.
+
+Observed on MT7981B (100% PPE-offloaded ~610-650 Mbps DL, symmetric ABBA):
+- Sparse 250 ms BE probes: TCP_BE p95/max 608-874/1,012 ms -> 8.9/10.3 ms
+- Saturated 610 Mbps DL:   TCP_BE p95 38.9-55.2 ms -> 10.9-16.3 ms
+- Matched 410 Mbps DL:     TCP_BE p95 24.5-30.3 ms -> 7.3-9.9 ms
+
+Fixes: 4f831d18d12d ("wifi: mt76: mt7915: enable WED RX support")
+Signed-off-by: <Author Name> <author@example.com>
+---
+Notes for upstream submission (do not include in OpenWrt package patch if undesired):
+1. Verified unfixed in openwrt/mt76 master (HEAD f79265b490, 2026-11-26) and
+   torvalds/linux master as of 2026-12-05.
+2. This patch applies cleanly to OpenWrt 25.12.6 mt76-2026.03.19~39c960c3.
+   When rebasing onto openwrt/mt76 master (which introduced phy->rx_amsdu[q].lock),
+   guard the check/release with spin_lock(&phy->rx_amsdu[q].lock) and
+   spin_unlock(&phy->rx_amsdu[q].lock).
+3. For MT76_HWRRO_V3 (e.g. mt7996), mt76_rx_release_amsdu() redirects data
+   queues into dev->rx_skb[MT_RXQ_RRO_IND]; upstream review should confirm
+   whether flushing RRO data queues when q == MT_RXQ_RRO_IND is also needed,
+   and whether mt76_rx_release_amsdu()'s CVE-2020-24588 rfc1042_header check
+   should also cover status->amsdu && status->first_amsdu across NAPI budget splits.
+
+--- a/mac80211.c
++++ b/mac80211.c
+@@ -1566,6 +1566,18 @@ void mt76_rx_poll_complete(struct mt76_dev *dev, enum mt76_rxq_id q,
+ 	struct sk_buff *skb;
+ 
+ 	__skb_queue_head_init(&frames);
++
++	if (mtk_wed_device_active(&dev->mmio.wed) ||
++	    mt76_npu_device_active(dev)) {
++		int i;
++
++		for (i = 0; i < ARRAY_SIZE(dev->phys); i++) {
++			struct mt76_phy *phy = dev->phys[i];
++
++			if (phy && phy->rx_amsdu[q].head)
++				mt76_rx_release_amsdu(phy, q);
++		}
++	}
+ 
+ 	while ((skb = __skb_dequeue(&dev->rx_skb[q])) != NULL) {
+ 		mt76_check_sta(dev, skb);
