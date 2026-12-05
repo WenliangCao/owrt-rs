@@ -1,5 +1,24 @@
 # Native eleven-component image
 
+## 0.4.0 additions
+
+`native-25.12.6.json` now also carries the MT7981B platform work:
+
+- `kernel_module_overrides`: `mt76.ko` is rebuilt by `tools/ci_build_mt76.sh`
+  in a fresh copy of the pinned SDK from the exact OpenWrt release sources plus
+  `packaging/kernel/mt76/patches/910-…` (WED/NPU A-MSDU orphan flush). Prepare
+  checks the stock and replacement hashes, the patch hash, and that vermagic and
+  depends equal the stock module's. The control-plane package replaces
+  kmod-mt76-core's file. The patch is inert unless WED or NPU is active, so
+  `owrt-s4 off` is the rollback; owrt-recover-c keeps its control-plane scope.
+- Platform files from `packaging/image/mt7981b/`: the datapath tuning
+  (5 GHz AP rx-gro-list off, Wi-Fi IRQ on CPU1) and `owrt-s4`
+  (HFO + WED + P1l EDCA, `on [p1l|stock]` / `off`, default on), with their
+  boot links and a keep list for `/etc/owrt-s4.conf` and `/etc/modules.d/mt7915e`.
+- `ethtool` joins the pinned official package substitution.
+
+See [the research log](../../docs/platform/mt7981b/RESEARCH_LOG_20261204-05.md).
+
 The current stable Latest is **v0.3.3 / OpenWrt 25.12.6**. Its
 `native-25.12.6.json` fixes the standard executable paths, original file owners
 and exact stock hashes for the AX3000T image. The original packages continue to
