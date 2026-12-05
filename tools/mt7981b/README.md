@@ -3,7 +3,7 @@
 These scripts persist and roll back the matched-throughput ABBA-verified MT7981B datapath combination on Xiaomi Mi Router AX3000T (OpenWrt 25.12.6):
 
 1. `phy1-ap0` `rx-gro-list=off` (eliminates unnecessary fraglist GRO/GSO split overhead on Wi-Fi RX).
-2. Dynamic `18000000.wifi` WFDMA IRQ lookup pinned to CPU1 (`smp_affinity=2`, isolating Wi-Fi IRQ/NAPI from GMAC CPU0).
+2. Dynamic `mt7915e` (`18000000.wifi`, GICv3 SPI 245) WFDMA IRQ lookup pinned to CPU1 (`smp_affinity=2`, isolating Wi-Fi IRQ/NAPI from GMAC CPU0).
 
 See [optimization-opportunities.md](../../docs/platform/mt7981b/optimization-opportunities.md) for the full ABBA measurements and evidence.
 

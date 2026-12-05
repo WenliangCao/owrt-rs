@@ -14,7 +14,7 @@ set -eu
 
 HOST=openwrt
 IFACE=phy1-ap0
-WIFI_IRQ_NAME=18000000.wifi
+WIFI_IRQ_NAME=mt7915e
 ORIG_MASK=3
 REMOVE_ETHTOOL=0
 DRY_RUN=0
@@ -27,7 +27,7 @@ Usage: rollback-datapath-combo.sh [options]
 Options:
   --host <ssh-host>          SSH target host (default: openwrt)
   --iface <name>             5 GHz AP netdev (default: phy1-ap0)
-  --wifi-irq-name <name>     Interrupt name in /proc/interrupts (default: 18000000.wifi)
+  --wifi-irq-name <name>     Interrupt name in /proc/interrupts (default: mt7915e)
   --orig-mask <hex>          Restored smp_affinity hex mask (default: 3 = CPU0+CPU1)
   --remove-ethtool           Also run 'apk del ethtool' after restoring rx-gro-list
   --dry-run                  Print rollback actions without contacting router

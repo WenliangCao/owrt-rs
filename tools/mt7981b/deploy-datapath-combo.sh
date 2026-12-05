@@ -19,7 +19,7 @@ HOST=openwrt
 MODE=ethtool
 ETHFEAT_BIN=
 IFACE=phy1-ap0
-WIFI_IRQ_NAME=18000000.wifi
+WIFI_IRQ_NAME=mt7915e
 CPU_MASK=2
 ORIG_MASK=3
 WAIT_DHCP=65
@@ -36,7 +36,7 @@ Options:
   --mode <ethtool|ethfeat>   Tool used to toggle rx-gro-list (default: ethtool)
   --ethfeat-bin <path>       Local static ethfeat binary (required for --mode ethfeat)
   --iface <name>             5 GHz AP netdev (default: phy1-ap0)
-  --wifi-irq-name <name>     Interrupt name in /proc/interrupts (default: 18000000.wifi)
+  --wifi-irq-name <name>     Interrupt name in /proc/interrupts (default: mt7915e)
   --cpu-mask <hex>           Target smp_affinity hex mask (default: 2 = CPU1)
   --orig-mask <hex>          Fallback original smp_affinity mask (default: 3 = CPU0+CPU1)
   --wait-dhcp <seconds>      Wait window to verify DHCP renew survival (default: 65; 0 skips)
@@ -230,14 +230,12 @@ fi
 command -v ethtool
 EOF
 else
-    ssh -o BatchMode=yes "$HOST" "mkdir -p /usr/local/sbin"
-    scp -q "$ETHFEAT_BIN" "$HOST:/usr/local/sbin/ethfeat.tmp"
-    ssh -o BatchMode=yes "$HOST" "chmod 0755 /usr/local/sbin/ethfeat.tmp && mv -f /usr/local/sbin/ethfeat.tmp /usr/local/sbin/ethfeat"
+    ssh -o BatchMode=yes "$HOST" "mkdir -p /usr/local/sbin && cat > /usr/local/sbin/ethfeat.tmp && chmod 0755 /usr/local/sbin/ethfeat.tmp && mv -f /usr/local/sbin/ethfeat.tmp /usr/local/sbin/ethfeat" < "$ETHFEAT_BIN"
 fi
 
 echo "==> [3/5] Installing init and hotplug scripts on $HOST"
-scp -q "$TMPDIR/init" "$HOST:/tmp/mt7981b-datapath-tune.init.tmp"
-scp -q "$TMPDIR/hotplug" "$HOST:/tmp/50-mt7981b-datapath-tune.hotplug.tmp"
+ssh -o BatchMode=yes "$HOST" "cat > /tmp/mt7981b-datapath-tune.init.tmp" < "$TMPDIR/init"
+ssh -o BatchMode=yes "$HOST" "cat > /tmp/50-mt7981b-datapath-tune.hotplug.tmp" < "$TMPDIR/hotplug"
 
 ssh -o BatchMode=yes "$HOST" "sh -eu" <<EOF
 DMESG_BEFORE=\$(dmesg | wc -l)
