@@ -1,0 +1,198 @@
+# MediaTek MT7981B（Filogic 820）平台架构与系统性能优化知识库
+
+本目录沉淀对当前目标路由器硬件平台 **Xiaomi Mi Router AX3000T（AN8855 硬件版本、原厂 bootloader）** 所搭载的 **MediaTek MT7981B（Filogic 820）SoC** 的底层研究与系统级软硬件协同分析，作为长期积累、持续演进并指导后续性能优化与实验的技术基线。
+
+> **证据与认识论约定**（全系列文档统一使用）：
+> - **`[事实]`**：直接来自本机只读硬件寄存器 / sysfs / procfs / debugfs 采集、受控只读实载测量、已核验的精确上游源码（OpenWrt 25.12.6 `981c978eff` / Linux 6.12.112 / `mt76` `39c960c3` / `musl` 1.2.5 / `libnl-tiny` / `mtk_hnat`）、实时 ELF 反汇编，或本仓库已归档的受控实测数据。
+> - **`[推断]`**：由已核实事实按硬件微架构或驱动机制逻辑推导得出的机理判断，尚未通过单独真机对照实验直接隔离验证。
+> - **`[待验证]`**：尚未测得或存在不确定性的假设、量化预测及候选优化方向，必须经受控实验证伪或证实后才能转为事实或工程决策。
+
+## 文档索引
+
+| 文档 | 核心主题 | 适用场景 |
+|---|---|---|
+| [cpu-microarchitecture-isa.md](cpu-microarchitecture-isa.md) | Cortex-A53 `r0p4` 微架构、ISA 扩展、硅片勘误（`REVIDR_EL1`）、冷缓存体制、内核架构开销、PMUv3 无需 IRQ 计数机制、`musl mallocng` 行为及二进制机器码审计 | Rust / C 编译器标志、SIMD/Crypto 利用、冷缓存与 TLB/缺页优化、硬件计数器解锁 |
+| [hardware-engines-and-datapath.md](hardware-engines-and-datapath.md) | 非一致性总线与 256 MiB 内存、NETSYS v2 帧引擎/FE SRAM/PPE/QDMA HQoS、**双向端到端数据链路实测拆解（415 Mbps 下行 / 252 Mbps 上行）**、GRO→`skb_copy_and_csum_bits` 错配、中断/Tasklet/IPI1 精确归因、2.4G OBSS→`hostapd` 缺页链、30 s DHCP 与 `netmon.sh` 后台账本、WED v2 与 EIP-97B | 网络转发软硬件协同、低尾延迟卸载、双核负载均衡、后台 CPU 治理、256 MiB 内存与存储优化 |
+| [optimization-opportunities.md](optimization-opportunities.md) | 实载速率版五大工作负载成本模型、**可执行软硬件协同方案 S1–S7（机制、量化预测、可证伪实验协议）**、已降级/否决方向清单及待用户授权的路由器实验清单 | 决定下一轮立项实验、执行 ABBA 证伪测试、避免陷入低价值微优化 |
+
+---
+
+## 1. 目标平台基线身份 `[事实]`
+
+本知识库 v1 建立于 2026-12-04，v2 于同日完成全量源码 premise 复核、42.2 天整机 CPU 账本闭合（99.05%）与只读双向实载剖析，v2.1 补入实验批 1（S1 与 S2 独立纯运行时 ABBA），v2.2 补入同吞吐受控组合 ABBA 复测与首批驱动/内核层产物，**v2.3 于 2026-12-05 完成深度对抗自查与工程化收口：修复 S3c v1 两项复位/非一致性 AXI 竞态并产出比特级 ABI 对齐的 S3c v2 模块；在现网 `v0.3.3 native-eleven` 管线上构建真正的单变量 PMUv3 候选镜像（0 项意外用户态改动、0 项内核 `=y` 删除、完整 `struct task_struct` ABI 偏移实证与 `wg0` 侧车仓库）；引入原厂 `mtk_hnat` `QTX_MIB_IF` 硬件计数升级 S4 v2 原型并形成 5 项单次可证伪实验；并在 [tools/mt7981b/](../../../tools/mt7981b/README.md) 落地待确认的组合持久化部署与回滚脚本**。
+
+| 维度 | 实机核验状态 | 证据来源 |
+|---|---|---|
+| 设备型号与硬件版本 | Xiaomi Mi Router AX3000T（Airoha AN8855 交换机，原厂 bootloader / NMBM 分区布局） | `dmesg`、`/sys/firmware/devicetree/base`、`manifests/ax3000t-stock-openwrt-25.12.6/intake.json` |
+| SoC 与 CPU 核心 | MediaTek MT7981B（Filogic 820）；双核 ARM Cortex-A53 `r0p4` @ **1.300 GHz**（固定频，无 cpufreq/cpuidle） | `MIDR_EL1=0x410fd034`、`REVIDR_EL1=0x380`、`clk_summary` (`armpll=1300000000`) |
+| CPU 缓存层级 | 每核 32 KiB L1I（VIPT）+ 32 KiB L1D（PIPT），共享 **256 KiB** 统一 L2，64 B 缓存行 | `dmesg`（VIPT I-cache / `SLUB HWalign=64`）、`/sys/devices/system/cpu/cpu0/cache` |
+| 指令集特性 | `fp asimd evtstrm aes pmull sha1 sha2 crc32 cpuid`（ARMv8.0-A；**无** LSE、**无**硬件 PAN） | `/proc/cpuinfo`、`dmesg`（CRC32、emulated `SW_TTBR0_PAN`） |
+| 系统内存 | **256 MiB DDR3**（16-bit 总线，物理地址 `0x40000000–0x4fffffff`；MT7981 ATF 存在 DDR3-2133 与 DDR3-1866 两档，本机使用原厂 BL2）；内核可见 `MemTotal = 239,024 KiB` | `memblock`、`arm-trusted-firmware-mediatek/Makefile`、`/proc/meminfo` |
+| 闪存与根文件系统 | FORESEE 128 MiB SPI-NAND（`spi0` @ 52 MHz Quad-SPI，128 KiB PEB / 2 KiB page，NMBM + UBI）；`/rom` 为 9.5 MiB SquashFS（**256 KiB XZ 块**），`/overlay` 为 56.4 MiB UBIFS（剩余 46.6 MiB） | `dmesg`、`/dev/ubiblock0_0` 超级块、`df -h`、DT `spi@1100a000` |
+| 操作系统与内核 | OpenWrt **25.12.6**（`r33311-981c978eff`）、Linux **6.12.112**（GCC 14.3.0 / binutils 2.44 / musl 1.2.5，`HZ=100`，`PREEMPT_NONE`，`VA_BITS=39`，4K 页）；含 `690`（TCP fraglist GRO 修复）、`702`（`dummy_dev` 线程化 NAPI）、`732-05`（`mtk_eth_soc` fraglist GSO TX）、`738-01`（RX 环缩至 512） | `uname -a`、`/etc/openwrt_release`、OpenWrt `981c978eff` `pending-6.12/*` |
+| 无线驱动与固件 | `mt76` `39c960c3`（backports `v6.18.55`），`mt7915e` + 集成 Connsys WMAC（MT7976C 2.4G 2×2 + 5G 2T3R HE160），WM/WA 固件 `20240823`、`mt7981-wo-firmware 20260221-r1` | `dmesg`、`apk list`、`iw list` |
+| 现网数据面与控制面 | 11 个 Rust 控制面组件（v0.3.3）；`SFO=1`、`HFO=0`、`WED=N`、`packet_steering=1`；`eth0` 2500M full / `wan` 1000M full；`phy1-ap0` 5G Ch44 HE80（DE，实测 1201 Mbps PHY）；`phy0-ap0` 2.4G Ch6 HE20；`wg0` 已启用；`crypto_safexcel` 已加载；用户诊断脚本 `/usr/sbin/netmon.sh` 持续运行 | live `uci`、`nft`、`iw`、`/sys/class/net/*`、`/proc/*` |
+
+---
+
+## 2. MT7981B 整机硬件与互连全景 `[事实]`
+
+```mermaid
+flowchart TB
+    subgraph CPUCluster["CPU 集群 (armpll = 1.300 GHz, ARMv8.0-A)"]
+        C0["Cortex-A53 Core 0 (r0p4)<br/>32K VIPT L1I / 32K PIPT L1D<br/>AES/PMULL/SHA1/SHA2/CRC32/NEON"]
+        C1["Cortex-A53 Core 1 (r0p4)<br/>32K VIPT L1I / 32K PIPT L1D<br/>AES/PMULL/SHA1/SHA2/CRC32/NEON"]
+        L2["共享 L2 Cache (256 KiB, 64B line)"]
+        GIC["GICv3 (0x0c000000)<br/>640 SPI / 16 PPI"]
+        TIMER["Arch Timer 13 MHz<br/>(76.9 ns cntvct_el0)"]
+        C0 <--> L2
+        C1 <--> L2
+        GIC --> C0
+        GIC --> C1
+    end
+
+    BUS["非一致性片上互连 (sysaxi 156.25 MHz / sysapb 208 MHz)<br/>外设 DMA 均无 dma-coherent, 需显式 L1/L2 Cache 维护"]
+    DRAM["256 MiB DDR3 (16-bit 总线)<br/>0x40000000 - 0x4fffffff<br/>理论峰值 ~3.73-4.27 GB/s (共享)"]
+
+    L2 <--> BUS
+    BUS <--> DRAM
+
+    subgraph NETSYS["NETSYS v2 帧引擎 (0x15100000, FE = 800 MHz)"]
+        FE["PDMA (4 RX环硬件, 主线用1环 512 desc) + QDMA (16/64 TX队列 + 硬件漏桶)"]
+        SRAM["片上 FE SRAM (0x15140000)<br/>TX 64K + Scratch 64K + RX0 8K = 136 KiB"]
+        PPE0["PPE0 (16K FOE, 绑定 GMAC0, 现网被动学习)"]
+        PPE1["PPE1 (16K FOE 驱动分配 ~2.08 MiB, AX3000T 0条目)"]
+        PSE["PSE 内部包交换矩阵<br/>支持 PPE -> QDMA(HQoS) -> WDMA0"]
+        GMAC0["GMAC0 (2.5G HSGMII, pause rx/tx, HW TSO/CSUM)"]
+        FE <--> SRAM
+        FE <--> PSE
+        PSE <--> PPE0
+        PSE <--> PPE1
+        PSE <--> GMAC0
+    end
+
+    subgraph WEDSUB["WED v2 / 无线卸载子系统 (当前 wed_enable=N)"]
+        WDMA["WDMA0 (0x15104800)"]
+        WED["WED0 (0x15010000, SPI 205)"]
+        WO["WO MCU (720 MHz, ILM 32K / DLM 8K)<br/>DDR 保留 wo-emi 256K + wo-data 2304K"]
+        PSE <--> WDMA
+        WDMA <--> WED
+        WED <--> WO
+    end
+
+    subgraph WIFISUB["集成 Connsys WMAC (0x18000000, SPI 245 Level)"]
+        WFDMA["WFDMA0 (rxq 0..5; DLY_INT=0; 实载自然聚合)"]
+        WMWA["WM + WA MCU (720 MHz)<br/>DDR 保留 wmcpu 1024K; HW AMSDU/AMPDU"]
+        PHY["MT7976C 双频 DBDC<br/>2.4G 2x2 HE20 / 5G 2T3R HE160"]
+        WFDMA <--> WMWA
+        WMWA <--> PHY
+    end
+
+    subgraph CRYPTO["安全与外设引擎"]
+        EIP["SafeXcel EIP-97B (0x10320000)<br/>500 MHz, 1 PE, 4 DMA环<br/>AES/SHA/GHASH/CRC32 (无 ChaCha20)"]
+        TRNG["硬件 TRNG (TF-A SMC)"]
+        SPI0["SPIM spi0 (0x1100a000)<br/>52 MHz Quad-SPI -> 128M NAND"]
+    end
+
+    AN8855["Airoha AN8855 外部交换机 (DSA)<br/>wan(p0, 1G), lan2(p1), lan3(p2), lan4(p3)<br/>4B MTK Special Tag (eth0 MTU 1504)"]
+
+    BUS <--> FE
+    BUS <--> WFDMA
+    BUS <--> EIP
+    BUS <--> SPI0
+    WED -. "WED=Y 时直连" .-> WFDMA
+    GMAC0 <== "2.5 Gbps 2500base-x" ==> AN8855
+```
+
+### 2.1 实机核验的关键时钟树 `[事实]`
+
+摘自本机 `/sys/kernel/debug/clk/clk_summary`（2026-12-04）：
+
+| 时钟域 / 节点 | 实测频率 | 当前硬件门控 | 驱动 / 消费者 | 说明 |
+|---|---:|:---:|---|---|
+| `armpll` | **1,300 MHz** | ON | Cortex-A53 × 2 | 固定频率，无 OPP / cpufreq 调频节点 |
+| `net1pll` | **2,500 MHz** | ON | SerDes / NETSYS 基准 | 经分频驱动 EIP-97B、NETSYS1、SYSAXI |
+| `net2pll` → `eth_fe_en` | **800 MHz** | ON | `15100000.ethernet` (`fe`) | Frame Engine 与 PPE 主频 |
+| `mmpll` → `netsys_mcu_sel` | **720 MHz** | ON | `18000000.wifi` (`mcu`) | Wi-Fi WM / WA 嵌入式 MCU 主频 |
+| `mmpll` → `eth_wocpu0_en` | **720 MHz** | **ON** | `15100000.ethernet` (`wocpu0`) | **即使 `wed_enable=N` 仍保持硬件门控开启** |
+| `cb_net1_d5` → `eip97b` | **500 MHz** | **ON** | `10320000.crypto` | **42 天 0 次中断，仍保持 500 MHz 门控开启** |
+| `cb_net1_d5` → `netsys_500m_sel` | **500 MHz** | ON | `15100000.ethernet` (`netsys1`) | NETSYS 次级域 |
+| `cb_mm_d2` → `netsys_sel` | **360 MHz** | ON | `15100000.ethernet` (`netsys0`) | NETSYS 主域 |
+| `sgmpll` → `eth_gp1_en` / `gp2_en` | **325 MHz** | ON | `15100000.ethernet` (`gp1`, `gp2`) | GMAC1 / GMAC2（注：AX3000T 仅用 GMAC0） |
+| `mpll` → `cb_m_d2` → `spi_sel` | **208 MHz** | ON | `1100a000.spi`（总线实跑 **52 MHz**） | `flash@0` DT 设定 `spi-max-frequency=52 MHz`，Quad-SPI |
+| `m_d3_d2` → `sysapb_sel` / `dramc_md32` | **208 MHz** | ON | APB 外设 / DRAMC MCU | 系统低速外设与 DRAM 校准核 |
+| `net1_d8_d2` → `sysaxi_sel` | **156.25 MHz** | ON | 系统 AXI 互连 | 低速外设/基础设施 AXI |
+| `arch_timer` (`CNTFRQ_EL0`) | **13 MHz** | ON | `arch_sys_counter` | 56-bit 计数器，分辨率 **76.92 ns**，用户态可读 |
+
+---
+
+## 3. 整机 CPU 与时间完整账本（42.2 天全闭合 + 实时负载速率对照） `[事实]`
+
+### 3.1 42.21 天整机 CPU 完整账本（闭合度 99.05%）
+
+采集于 uptime **`3,647,264 s`（42.21 天）**，双核总容量 **`7,294,528 CPU-s`**，累计总 busy **`417,568 CPU-s`**（占双核总容量的 **5.72%**；`user 175,819 s + sys 198,541 s + irq 13,861 s + softirq 29,348 s`），SoC 热区稳定在 **56.4–56.9 °C**。
+
+从 `/proc/[0-9]*/stat` 的**最后一个 `)`** 安全解析含空格的线程名，并合并已回收子进程时间（`cutime + cstime`），活进程自身 + 子进程合计 **`370,789 s` / `374,359 s` (`user+sys`) = 99.05% 全账本闭合**：
+
+| 归属类别 / 进程 | 自身 CPU-s | 子进程 CPU-s | 合计 CPU-s | 占全部 busy | 真实根因与机制 |
+|---|---:|---:|---:|---:|---|
+| **`netmon.sh`（PID 20845，运行 33.1 天）** | 3,536 | 152,277 | **155,813** | **37.3%** | 用户连通性探针脚本每 5 s fork ~35–40 进程（`ping`/`sed`/`awk`/`nslookup`/`grep`/`uclient-fetch`） |
+| **`procd`（PID 1）回收孤儿进程 + 触发器** | 888 | 88,011 | **88,899** | **21.3%** | `netmon.sh` 中 `(sleep 3; kill $p)&` 产生的孤儿进程 + 30 s DHCP 触发的 `packet_steering reload` 均由 PID 1 回收 |
+| **`netifd` + `udhcpc` + `odhcp6c` 及子进程** | 1,712 | 57,822 | **59,534** | **14.3%** | **校园网 WAN DHCP 租约仅 60 秒**，每 30 s 续租一次，持续派生 `/lib/netifd/dhcp.script` 与 `hotplug` 脚本 |
+| **Hard IRQ + SoftIRQ（全系统）** | — | — | **43,209** | **10.3%** | `irq 13,861 s + softirq 29,348 s`（含 RPS `NET_RX`、双向 `TASKLET`、SFO、`skb_segment` 等） |
+| **Wi-Fi 内核线程（全绑 CPU1）** | 32,230 | 0 | **32,230** | **7.7%** | `napi/phy0-7` **17,606 s**（2.4G OBSS!）+ `phy0-10` 5,293 s + `phy0-12` 4,882 s + **`mt76-tx phy0` 3,287 s** + `phy0-9` 1,162 s |
+| **`hostapd`（PID 1930）** | 21,100 | 0 | **21,100** | **5.1%** | 4.35 亿次自愿切换（~97 Hz）+ **4,730 万次 `minflt`**（2.4G OBSS 管理帧 + `libnl-tiny calloc(16K)` + `musl munmap`） |
+| **以太网 NAPI 线程（全绑 CPU0）** | 5,989 | 0 | **5,989** | **1.4%** | `napi/mtk_eth-6`（RX）4,821 s + `napi/mtk_eth-5`（TX-clean）1,168 s（Wi-Fi : Eth 线程比 **5.38 : 1**） |
+| **其余守护进程与内核线程（含全部 Rust 核心）** | ~8,200 | ~2,100 | **~10,300** | **2.5%** | `dropbear`+子 1,989 s、`ksoftirqd/0+1` 1,357 s、`odhcpd` 1,048 s、`ubusd` 629 s、`rcu_sched` 585 s、`wpa_s` 527 s、`crond` 384 s、`dnsmasq` 333 s、`ubihealthd` 85 s、`v4-failover` 46 s、`logd` 31 s、`uhttpd` 12 s、`rpcd` 11 s（**11 个 Rust 常驻进程自身合计仅 ~0.063% 双核容量**） |
+| **已归因合计 / 未闭合残差** | — | — | **417,074 / 417,568** | **99.9%** | 剩余 <0.5% 为启动早期已退出的一次性初始化进程与短生命周期子进程 |
+
+> **关键发现**：在 42.2 天真实运行中，**`netmon.sh` 及其孤儿进程（58.4%）+ 校园网 60 s DHCP 续租级联（14.3%）合计吃掉了全机 72.7% 的累计 CPU**；而数据面线程 + 中断 + `hostapd` 占 24.5%，全部 11 个 Rust 控制面守护进程常驻 CPU 占比不足 1.1%（占双核总容量 0.063%）。
+
+### 3.2 真实负载速率对照：Idle vs 415 Mbps 下行 vs 252 Mbps 上行 `[事实]`
+
+在**完全只读**前提下（不改动路由器任何状态），从 5 GHz Wi-Fi 客户端（`1200.9 Mbps` HE80 2×2，`-47 dBm`）经 AX3000T `wan` 发起稳态 6 流 TCP 传输（2.5 s 预热入 SFO 后采样 8.5–8.8 s 稳态窗口），并与 8.52 s 空闲基线及 42.2 天均值逐项对照：
+
+| 指标（均折算为每秒速率或单核 %） | 42.2 天日均值 | 实时 Idle（0.7 Mbps） | **实时 5G 下载（415.0 Mbps）** | **实时 5G 上传（252.1 Mbps）** | 关键洞察 |
+|---|---:|---:|---:|---:|---|
+| 总 CPU 占用（双核满分 200%） | 11.4% | 11.6% | **97.1%**（纯数据面 ~87%） | **70.6%**（纯数据面 ~58%） | Idle 时 70%+ 为后台脚本；重载时数据面主导 |
+| **CPU0 / CPU1 占用（各自满分 100%）** | — | 3.6% / 8.1% | **32.4% / 65.1%**（数据面 **23% / 63%**） | **29.4% / 41.4%** | **下载时 CPU1 负载是 CPU0 的 2.7 倍！** |
+| CPU1 `softirq` / `sys` / `irq` | — | 0.6% / 2.7% / 0.1% | **23.6% / 39.3% / 1.2%** | 10.0% / 28.5% / 1.1% | 下载最大单项：`CPU1 sirq = 23.6%`（含 `skb_copy_and_csum_bits`！） |
+| CPU0 `softirq` / `sys` / `irq` | — | 0.4% / 1.8% / 0.2% | 8.3% / 15.6% / **2.6%** | 10.8% / 11.4% / **2.7%** | 全部硬中断加在一起仅占 **2.6–2.7%**！ |
+| 整机效率（总 / 纯数据面 `CPU-s/GiB`） | — | — | **19.36** / **~17.3** | **23.71** / **~19.5** | **上传每 GiB 比下载更耗 CPU**（尽管上传有硬件 TSO） |
+| `wan` RX / `br-lan` TX / `phy1` TX（p/s, B/p） | — | 146 / 103 / 104 | **37,632** (1379) → **19,371** (2597) → **37,623** (1380) | 11,477 → 11,438 → 11,440 | **证明下载 GRO 聚合 1.94× 后又被 `phy1-ap0` 全部软切回！** |
+| `phy1` RX / `br-lan` RX / `wan` TX / `eth0` TX | — | 84 / 80 / 79 / 82 | 13,025 → 13,021 → 13,021 → 13,016 | **28,118** (1167) → **13,092** (2393) → **13,094** (2407) → **28,118** (1175) | **证明上传 `phy1` GRO 2.15× 经 `eth0` 硬件 TSO 直接切分！** |
+| `IRQ 77` (`eth0` RX, CPU0, `net_dim`) | 101.7/s | 110.1/s | **4,423.4/s**（8.5 p/IRQ，226 µs） | 2,299.8/s（5.0 p/IRQ） | 已达 `net_dim` 260 µs 上限，属正常聚合 |
+| `IRQ 76` (`eth0` TX, CPU0, `net_dim`) | — | 47.7/s | 529.7/s（24.6 p/IRQ） | **2,272.7/s**（12.4 p/IRQ） | — |
+| **`IRQ 84` (`mt7915e`, CPU0, `DLY_INT=0`)** | **240.5/s** | **248.7/s** | **2,033.1/s**（**24.9 p/IRQ!**） | **3,113.2/s**（**12.7 p/IRQ!**） | **推翻 v1 误判：高载下已靠 A-MPDU/WA 自然聚合，`<0.8%` CPU！** |
+| **`IPI1`（CPU0 / CPU1 / 合计）** | 130 / 319 / 449 | 165 / 322 / 487 | 596 / **5,009** / **5,605/s** | **2,486** / **4,681** / **7,166/s** | **上传 252 Mbps 的跨核 `IPI1` 反超 415 Mbps 下载！** |
+| **`TASKLET`（CPU0 / CPU1）** | 261 / 232 | 268 / 238 | 2,047 / **2,656/s** | 3,137 / **5,950/s** | **CPU1 巨量 `TASKLET` 来自 `mt7915_irq_enable()` 重复调度！** |
+| `wan` RX `drop` 速率 | 6.4/s | **6.1/s** | **6.2/s** | **6.3/s** | 与流量无关的校园网恒定背景噪声（含 91 万条恶意 RA） |
+| 2.4G `napi/phy0-7` + `hostapd` 唤醒 / `minflt` | ~113/s / 13.0/s | 97.5 / 96.0 / 9.7/s | 97.3 / 97.7 / 10.6/s | 98.0 / 97.9 / 10.5/s | `phy0-ap0` 0 数据包时仍恒定 ~98 Hz 唤醒 + ~10.5 `minflt/s` |
+| 上下文切换 / 进程 fork 速率 | — / 20.3/s | 1,442/s / 12.8/s | 18,984/s / 20.2/s | 18,558/s / 12.8/s | 空闲期 13–41 forks/s 持续冲刷 256 KiB 共享 L2 |
+
+---
+
+## 4. 知识库自查勘误与被推翻结论日志（Audit & Overturned Claims Log）
+
+为保持知识库的可追溯性与纠错纪律，本节永久保留第二阶段复核中**被推翻或大幅修正的第一阶段结论**及确切证据：
+
+| 编号 | v1 原结论（已推翻 / 修正） | v2 核实后的事实与结论 | 推翻理由与精确证据 |
+|---|---|---|---|
+| **C1** | `eth0` `rx_ring[0]` 为 2,048 描述符（占 32 KiB FE SRAM，总计 160 KiB），`page_pool` 占 2,048 页（~8 MiB） | **`rx_ring[0]` 实为 512 描述符（8 KiB FE SRAM，总计 136 KiB）**，`page_pool` 为 **512 页（~2 MiB）** | v1 只查了原生 Linux 6.12 `mtk_eth_soc.c`，漏看了 OpenWrt 25.12.6 `target/linux/generic/pending-6.12/738-01-net-ethernet-mtk_eth_soc-reduce-rx-ring-size-for-older.patch` 将 `mt7981_data.rx.dma_size` 从 `2K` 改为 `MTK_DMA_SIZE(512)` |
+| **C2** | `mt76-tx phy0` 累计 `0` ticks；Wi-Fi : 以太网 NAPI 核间 CPU 比为 `4.83 : 1` | **`mt76-tx phy0`（PID 1187）实耗 `3,287–3,293 CPU-s`**；Wi-Fi 内核线程总计 `32,230 s` vs 以太网 `5,989 s`（真实比例 **`5.38 : 1`**） | v1 按空格切分 `/proc/1187/stat`，被线程名 `(mt76-tx phy0)` 内部空格错位解析；改从最后一个 `)` 解析后立即显现，并在 415 Mbps 实测中占 9.9% CPU1 |
+| **C3** | `mt7915e` 关闭 `DLY_INT` 制造了严重的活动负载中断风暴（8.77 亿次 IRQ + 17.98 亿次 `TASKLET`），归类为 Tier 1（预测降 5–15% CPU/GiB） | **【重大推翻】** 415 Mbps 下载时 `IRQ 84` 仅 **2,033/s（24.9 pkt/IRQ）**，是 `eth0` `IRQ 77`（4,423/s）的一半，CPU 占比 **`<0.8%`**；`845M` CPU1 `TASKLET` 并非来自 `IRQ 84`，而是 **`mt7915_irq_enable()` (`mt7915.h:565`) 在每次 NAPI 结束时无条件重复调度 `irq_tasklet`** | 42 天累计 8.77 亿次 `IRQ 84`（日均 240.5/s）约 **95% 来自空闲期 2.4G OBSS 的 248.7/s 基线**，并非高负载风暴！高载下 A-MPDU 与 WA TX-free 已自然聚合。故 `DLY_INT` 降级出 Tier 1，转为治理 **2.4G OBSS 硬件过滤（S3a）** 与 **`mt7915_irq_enable` 冗余 tasklet（S3c）** |
+| **C4** | 将 16.37 亿次 `IPI1` 笼统归因于软件 RPS（4.57 亿次）加“其余未知跨核唤醒” | **精确闭合至 98.8%**：CPU1 `IPI1`（1,163.3M）= `eth0` RPS（343.6M）+ `napi/phy0-{7,9,10,12}` 跨核唤醒（805.9M）= **1,149.5M** | 核验 Linux 6.12 `kernel/sched/core.c:3842-3850`：`wake_up_process()` 跨核唤醒经 `__ttwu_queue_wakelist()` → `__smp_call_single_queue()` 直接发射 `IPI1` |
+| **C5** | 称「上游 Linux `net-next` 已推进 `MTK_RSS` 支持 `[事实]`」，并将移植 `MTK_RSS` 列为 Tier 2 高潜力方向 | **【修正并降级】** 核查 `torvalds/linux/master` 与 `openwrt/openwrt/main`（6.18）均**未合入 `MTK_RSS`**；且在双核 MT7981B 1G WAN 下，`napi/mtk_eth-6` 在 415 Mbps 仅占 10.4%（1 Gbps 约 25%，并非 CPU0 瓶颈），而主瓶颈在 CPU1 上 `mac80211`/`mt76-tx` 与软件发包路径，强行拆核（S2-M1）已被实验批 1 证伪 | v1 过度依赖高核数 10G 平台（MT7988）对 RSS 的直觉，未核对双核 1G WAN 实际占比与上游合入状态 |
+| **C6** | 认为 PMUv3 解锁必须先查明 MT7981B 未公开的 GIC 中断号（Q1 阻塞）；且未说明 `mt7981` `ppe1` 硅片不确定性 | 核查 `drivers/perf/arm_pmu_platform.c:110-115`：**不填 `interrupts` 属性（`num_irqs==0`）即可直接启用全部 6 个硬件 PMUv3 计数模式（`perf stat`）**；另核查 `target/linux/mediatek/filogic/config-6.12` 与 `config/Config-kernel.in`：前者虽有 `CONFIG_ARM_PMUV3=y`，但因顶层未置 `CONFIG_KERNEL_PERF_EVENTS=y` 被构建系统覆盖关闭，且 `mt7981b` DTS 缺少 `pmu` 节点；另确认 MediaTek `mtk_hnat` 在单 GMAC 模式直接设 `ppe_num=1`，`ppe1` 在 AX3000T 永久 0 条目 | 直接源码核验消除了 Q1 对研究内核 `perf stat` 的阻塞，并定位了现网内核缺少 `perf_event_open` 的双层原因（顶层 Kconfig 覆盖 + DTS 缺节点） |
+| **C7** | v2 推断现网默认关闭 `rx-gro-list`（`NETIF_F_GRO_FRAGLIST`），预测开启后下载 `CPU-s/GiB` 降 10–15% | **【实验批 1 实机修正】** 实机 `SIOCETHTOOL` 查明 OpenWrt 25.12.6 **已默认将全部网卡 `rx-gro-list` 置为 `active=1`**！ABBA 关闭它（`B_nolist`）反向证实现网已借此在下载省下 **+43% `CPU1 sirq`**（同速下 `raw s/GiB` +12.2%）；同时实测新发现**上传端** `phy1-ap0 rx-gro-list=0`（常规 paged GRO → `eth0` 硬件 TSO）在同速 ~290–300 Mbps 对照及后续同速 251–262 Mbps 组合 ABBA 中稳定节省 **−9%～−14% 上传数据面 `CPU-s/GiB`**（注：严禁跨不同吞吐档位直接比较 `s/GiB`），而下载端 `wan rx-gro=0` 仅微弱收益（`−0.5%～−4.5%`） | v2 仅看了主线 `netdev_features.h` 未直接查路由器运行态 feature 位；实测 ABBA 既验证了下载 `skb_copy_and_csum_bits` 机理，又揭示了上传硬件 TSO 优于 `732-05` 软循环的双向不对称规律 |
+| **C8** | v2 预测 S2-M1（`IRQ 84→CPU1` + `eth0 rps=0`）可把下载 `IPI1` 砍掉 85–95% 且降 CPU/GiB 8–15%；S2-irq1 可降上传 CPU/GiB 5–10% | **【实验批 1 证伪 CPU 收益，发现拆核负收益与尾延迟规律】** 严格 DHCP 守卫 ABBA 实测：(1) **S2-M1 下载 `dp s/GiB` 反升 +10.9%（`20.35→22.55`，同速齐测）、`mt76-tx` 暴涨 +53%（`13.3%→20.4%`）、`IPI1` 仍留 `3,504/s`，上传吞吐同步跌落** `[事实]`；将 `mt76-tx` 暴涨归因于 ARMv8.0 LL/SC 下 `mac80211 local->fq.lock` 跨核自旋锁争抢与唤醒乒乓为 **`[推断]`**（尚无真机 PMU/lockstat 直接测量）；(2) **S2-irq1（仅 `IRQ 84→CPU1`）对 CPU/GiB 基本中性**，但 `IPI1` 降 13%–20%，且在饱和满载下将 LAN p95 压低 29%（DL: `14.3→10.2 ms`）与 44%（UL: `20.9→11.7 ms`，WAN p95 `32.6→19.7 ms`） `[事实]`；(3) 后续**同吞吐受控组合 ABBA**（`phy1 rx-gro-list=0` + `IRQ 84→CPU1`）证实两项正收益可无损叠加（UL `251–262 Mbps` 齐速下 `dp s/GiB` **−12.0%**、DL `350–389 Mbps` 齐速中性 + `IPI1 −18%`） `[事实]` | 直接推翻拆核收益预测并反证 `packet-steering.uc` 同核放置的合理性；同时严守“跨吞吐不直比 `s/GiB`、未直测微架构锁机理标 `[推断]`”的认识论纪律 |
+| **C9** | v2.2 初版 S3c 补丁未在全部复位路径清零 `irq_masked` 且仅靠 DDR3 `DMA_DONE` 判空；初版 PMUv3 镜像采用 stock C 用户态且关闭 `CONFIG_ALL_KMODS` | **【v2.3 对抗自查修正】** (1) **S3c v2** 修复了 `dma_start`/`mac_reset_work`/`mac_restart`/`init_hardware` 复位后 `irq_masked=true` 永久中断失明与非一致性 AXI W1C vs DDR3 写缓冲竞态（改为同总线读 `rxq->regs->dma_idx`），并在精确 stock ABI 下实现 `nm -u` 零新增符号；(2) **PMUv3 候选**改为基于官方 `config.buildinfo`（保留 `CONFIG_ALL_KMODS=y`，查明关闭它会静默删掉 `DEV_COREDUMP` 等 ~150 个内置 `=y` 选项）并装配在生产 v0.3.3 `native-eleven` 管线上，实现 **0 意外用户态差异、0 `=y` 删除、仅 3 行 AN8855 DTB `/pmu` 差异**，并实证 `PERF_EVENTS=y` 导致 `struct task_struct` 增大 +320 B（`thread` 偏移 `2288→2352`） | 代码与构建级对抗审计在触碰真机前提前拦截了两类高危内核隐患（复位失明/竞态与多变量混杂），确保后续所有真机实验均为干净的单变量对照 |
+
+---
+
+## 5. 知识库维护与更新规约
+
+1. **实验闭环回写**：每当 [optimization-opportunities.md](optimization-opportunities.md) 中的 `[待验证]` 方案在 AX3000T 上完成受控实验，应将结果（附原始数据或 commit 哈希）回写为 `[事实]`，无论正结果还是空结果/负结果均完整保留。
+2. **勘误可追溯**：未来发现任何结论错误时，直接在正文更正，并在本文第 4 节追加条目，记录原结论、新事实及推翻依据。
+3. **版本升级复核**：升级 OpenWrt 基线、Linux 内核、`mt76`、Rust 工具链或切换部署配置时，须复核本文第 1 节与对应子文档中的源码行号及实机快照。
+4. **严格遵守研究与安全红线**：所有性能实验须遵循 [RESEARCH_GUIDANCE_FROM_FABLE.md](../../RESEARCH_GUIDANCE_FROM_FABLE.md) 的成本模型与实验前清单；路由器默认只读，任何改动设备状态的实验均需提前说明并获用户单独确认；任何涉及内核、设备树或闪存刷写的改动须严格通过 [RUNBOOK_AX3000T_RECOVERY.md](../../RUNBOOK_AX3000T_RECOVERY.md) 恢复门禁。
