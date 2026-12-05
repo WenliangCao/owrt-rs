@@ -127,7 +127,7 @@ nf_conntrack: nf_conntrack: table full, dropping packet
 4. **AQL 与 `mac80211 fq_codel` 固定每包记账（`backports-6.18.55/net/mac80211/tx.c:1461,1553,3872-4046`）**：
    - 每个 66 B ACK 须完整走过 `fq_tin_enqueue()`（`fq->lock`）+ `active_txq_lock` + `ieee80211_txq_airtime_check()`（`tx.c:3872`）+ `queue_stop_reason_lock`（`tx.c:3876`）+ `fq_tin_dequeue()`（`fq->lock`，`tx.c:3900`）+ `ieee80211_calc_expected_tx_airtime()`（`tx.c:4039`）+ `ieee80211_sta_update_pending_airtime()`（`tx.c:4046`，提交 `atomic_add`、WA 回收 `atomic_sub`）。在 Cortex-A53（ARMv8.0 无 LSE，原子操作与自旋锁全靠 LL/SC）上，这一套每包固定开销对 66 B ACK 与 1,508 B 数据帧完全相同。
 
-> **工程启示**：① 单纯为 ACK 调大包缓冲或改 GSO 无法消减上述每包固定成本；② **S3d** 精准消除 `napi/phy0-12` 的 27× WA 缓存过度失效；③ **`mt7915/mac.c:858` 无条件唤醒 `tx_worker`（仅在 `wake || !list_empty(&mphy->tx_list)` 时唤醒）** 与 `mt76_queue_tx_complete` 批量更新 `q->tail`/`q->queued` 属于后续完成 B/C 轮后的干净微补丁候选（本轮仅记事实、不构建）。
+> **工程启示**：① 单纯为 ACK 调大包缓冲或改 GSO 无法消减上述每包固定成本；② **S3d（`mt76-s3d.ko`）** 精准消除 `napi/phy0-12` 的 27× WA 缓存过度失效；③ **`mt7915/mac.c:858` 无条件唤醒 `tx_worker`** 已进一步完成上游核查、零停滞六重证明（覆盖 AQL / `non_aql_packets` / DMA 环满 / 全 VIF / 双频段 / ARM64 Dekker 屏障），并构建为独立免刷机候选 **S3e（`mt7915e-s3e.ko`，详见 [optimization-opportunities.md §2.3.4](optimization-opportunities.md)）**。
 
 ---
 
