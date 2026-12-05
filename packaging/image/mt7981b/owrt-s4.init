@@ -1,14 +1,16 @@
 #!/bin/sh /etc/rc.common
 # One-command toggle for MT7981B HFO + WED + 5G AP P1l EDCA (Option 5 / Option 4).
-# Boot default is OFF (ENABLED=0 in /etc/owrt-s4.conf).
+# Image default is ON with P1l EDCA (Option 5); /etc/owrt-s4.conf is kept across sysupgrade.
+# "on"/"off" avoid rc.common's own enable/disable, which manage /etc/rc.d links.
 
 START=98
 STOP=10
-EXTRA_COMMANDS="enable disable status apply"
-EXTRA_HELP="	enable [p1l|stock] [--no-apply]  Enable HFO+WED (default EDCA mode: p1l)
-	disable [--no-apply]             Disable HFO+WED and restore stock SFO+EDCA
-	apply                            Reconcile live state with /etc/owrt-s4.conf
-	status                           Show configured and live HFO+WED+EDCA state"
+EXTRA_COMMANDS="on off status apply configure"
+EXTRA_HELP="	on [p1l|stock] [--no-apply]  Enable HFO+WED (default EDCA mode: p1l)
+	off [--no-apply]             Disable HFO+WED and restore stock SFO+EDCA
+	apply                        Reconcile live state with /etc/owrt-s4.conf
+	configure                    Write module/UCI config from /etc/owrt-s4.conf, no live change
+	status                       Show configured and live HFO+WED+EDCA state"
 
 CONF_FILE="/etc/owrt-s4.conf"
 MOD_FILE="/etc/modules.d/mt7915e"
@@ -25,9 +27,9 @@ load_conf() {
 
 write_conf() {
 	cat > "$CONF_FILE" <<EOF
-# MT7981B Option 5 (HFO + WED + 5G AP P1l EDCA) toggle configuration.
-# Controlled via: /etc/init.d/owrt-s4 {enable|disable|status|start|stop|reload}
-# Default at boot is OFF (ENABLED=0 -> stock SFO + WED=N + stock EDCA).
+# MT7981B HFO + WED + 5G AP EDCA mode, written by /etc/init.d/owrt-s4.
+# Controlled via: /etc/init.d/owrt-s4 {on [p1l|stock]|off|status|apply}
+# ENABLED=0 -> stock SFO + WED=N + stock EDCA.
 ENABLED=$ENABLED
 EDCA_MODE=$EDCA_MODE
 P1L_AIFS=$P1L_AIFS
@@ -183,7 +185,7 @@ apply_live() {
 start() {
 	load_conf
 	if [ "$ENABLED" != "1" ]; then
-		# Fast no-op when disabled at boot (default OFF).
+		# Fast no-op when disabled.
 		# Only clean up if /etc/modules.d/mt7915e or live state drifted.
 		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ] ||
 		   [ "$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null)" = "Y" ] ||
@@ -212,14 +214,19 @@ apply() {
 	reload
 }
 
-enable() {
+configure() {
+	load_conf
+	sync_config_files
+}
+
+on() {
 	local no_apply=0 arg
 	load_conf
 	for arg in "$@"; do
 		case "$arg" in
 			p1l|stock) EDCA_MODE="$arg" ;;
 			--no-apply) no_apply=1 ;;
-			*) echo "Usage: $0 enable [p1l|stock] [--no-apply]" >&2; return 2 ;;
+			*) echo "Usage: $0 on [p1l|stock] [--no-apply]" >&2; return 2 ;;
 		esac
 	done
 	ENABLED=1
@@ -230,13 +237,13 @@ enable() {
 	fi
 }
 
-disable() {
+off() {
 	local no_apply=0 arg
 	load_conf
 	for arg in "$@"; do
 		case "$arg" in
 			--no-apply) no_apply=1 ;;
-			*) echo "Usage: $0 disable [--no-apply]" >&2; return 2 ;;
+			*) echo "Usage: $0 off [--no-apply]" >&2; return 2 ;;
 		esac
 	done
 	ENABLED=0

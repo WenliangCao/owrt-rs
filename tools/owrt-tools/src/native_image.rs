@@ -63,6 +63,42 @@ const DNSMASQ_STOCK_DEFAULTS: [&str; 8] = [
     "usr/share/dnsmasq/rfc6761.conf",
 ];
 
+/// MT7981B platform tuning shipped in the control-plane package: source under
+/// `packaging/image/mt7981b`, target path, mode.
+const PLATFORM_FILES: [(&str, &str, u32); 6] = [
+    ("owrt-s4.init", "etc/init.d/owrt-s4", 0o755),
+    ("owrt-s4.conf", "etc/owrt-s4.conf", 0o644),
+    ("07-owrt-s4", "etc/uci-defaults/07-owrt-s4", 0o755),
+    (
+        "mt7981b-datapath-tune.init",
+        "etc/init.d/mt7981b-datapath-tune",
+        0o755,
+    ),
+    (
+        "50-mt7981b-datapath-tune.hotplug",
+        "etc/hotplug.d/net/50-mt7981b-datapath-tune",
+        0o644,
+    ),
+    (
+        "owrt-mt7981b.keep",
+        "lib/upgrade/keep.d/owrt-mt7981b",
+        0o644,
+    ),
+];
+/// The boot links `/etc/init.d/<name> enable` creates for START=98/99, STOP=10.
+const PLATFORM_LINKS: [(&str, &str); 4] = [
+    ("etc/rc.d/S98owrt-s4", "../init.d/owrt-s4"),
+    ("etc/rc.d/K10owrt-s4", "../init.d/owrt-s4"),
+    (
+        "etc/rc.d/S99mt7981b-datapath-tune",
+        "../init.d/mt7981b-datapath-tune",
+    ),
+    (
+        "etc/rc.d/K10mt7981b-datapath-tune",
+        "../init.d/mt7981b-datapath-tune",
+    ),
+];
+
 pub fn rpcd_compat_acl() -> Value {
     json!({"path": RPCD_COMPAT_PATH, "sha256": RPCD_COMPAT_SHA256, "mode": RPCD_COMPAT_MODE})
 }
@@ -377,6 +413,101 @@ pub fn integration_files(
             fs::read(base.join(path))? == fs::read(dnsmasq.join(path))?,
             "{path}"
         );
+    }
+    Ok(result)
+}
+
+/// An optional object field; releases before 0.4.0 have none.
+fn optional<'a>(value: &'a Value, name: &str) -> &'a Value {
+    static EMPTY: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    value
+        .get(name)
+        .unwrap_or_else(|| EMPTY.get_or_init(|| json!({})))
+}
+
+/// `name=value` from a kernel module's `.modinfo` section.
+fn modinfo(path: &Path, name: &str) -> Result<String> {
+    let bytes = fs::read(path)?;
+    let key = format!("{name}=");
+    bytes
+        .split(|b| *b == 0)
+        .find_map(|field| field.strip_prefix(key.as_bytes()))
+        .map(|value| String::from_utf8_lossy(value).into_owned())
+        .ok_or_else(|| util::Error::new(format!("{}: no {name}", path.display())))
+}
+
+/// Kernel modules replaced by a CI build of the same pinned source plus one
+/// reviewed patch (`kernel_module_overrides`). The build must keep the stock
+/// module's vermagic and dependencies; the spec pins both hashes and the patch.
+fn kernel_module_overrides(
+    payload: &Path,
+    base: &Path,
+    built: &Path,
+    spec: &Value,
+    owner: &Owner,
+    installed: &Map<String, Value>,
+) -> Result<Map<String, Value>> {
+    let Some(items) = spec.get("kernel_module_overrides") else {
+        return Ok(Map::new());
+    };
+    let repo = util::repo();
+    let mut result = Map::new();
+    for (path, item) in json_object(items)? {
+        ensure!(
+            item["path"] == format!("/{path}").as_str() && path.ends_with(".ko"),
+            "kernel module identity differs: {path}"
+        );
+        let original = base.join(path);
+        let candidate = built.join(Path::new(path).file_name().unwrap());
+        ensure!(
+            item["stock_sha256"] == sha(&original)?.as_str(),
+            "stock kernel module drift: {path}"
+        );
+        let built = sha(&candidate)?;
+        ensure!(
+            item["replacement_sha256"] == built.as_str(),
+            "accepted kernel module drift: {path} (built {built})"
+        );
+        ensure!(
+            item["patch_sha256"] == sha(&repo.join(item.str_field("patch")?))?.as_str(),
+            "kernel module patch drift: {path}"
+        );
+        for field in ["vermagic", "depends"] {
+            ensure!(
+                modinfo(&original, field)? == modinfo(&candidate, field)?,
+                "kernel module {field} differs: {path}"
+            );
+        }
+        let package = item.str_field("stock_package")?;
+        let found = owner(base, item.str_field("path")?)?;
+        ensure!(
+            found.ends_with(&format!(
+                " is owned by {package}-{}",
+                version_of(installed, package)?
+            )),
+            "{found}"
+        );
+        install(&candidate, &payload.join(path), 0o644)?;
+        result.insert(path.clone(), item.clone());
+    }
+    Ok(result)
+}
+
+/// Installs the MT7981B tuning scripts and their boot links; returns their hashes.
+fn install_platform_files(repo: &Path, payload: &Path) -> Result<Map<String, Value>> {
+    let source = repo.join("packaging/image/mt7981b");
+    let mut result = Map::new();
+    for (name, target, mode) in PLATFORM_FILES {
+        install(&source.join(name), &payload.join(target), mode)?;
+        result.insert(
+            target.to_owned(),
+            json!({"sha256": sha(&payload.join(target))?, "mode": mode}),
+        );
+    }
+    for (link, target) in PLATFORM_LINKS {
+        fs::create_dir_all(payload.join(link).parent().unwrap())?;
+        std::os::unix::fs::symlink(target, payload.join(link))?;
+        result.insert(link.to_owned(), json!({"link": target}));
     }
     Ok(result)
 }
@@ -745,9 +876,11 @@ pub fn verify_component_references(hashes: &Map<String, Value>, spec: &Value) ->
             expected.is_some_and(|value| is_hex(value, 64)),
             "missing accepted ELF identity: {name}"
         );
+        let built = hashes.get(item.str_field("binary")?);
         ensure!(
-            hashes.get(item.str_field("binary")?) == Some(&json!(expected)),
-            "accepted ELF identity drift: {name}"
+            built == Some(&json!(expected)),
+            "accepted ELF identity drift: {name} (built {})",
+            built.and_then(Value::as_str).unwrap_or("none")
         );
     }
     Ok(())
@@ -831,8 +964,14 @@ fn set_times(path: &Path, epoch: i64) -> Result<()> {
         tv_nsec: 0,
     };
     // SAFETY: `name` is a valid NUL-terminated path and `times` two timespecs.
-    let result =
-        unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), [time, time].as_ptr(), 0) };
+    let result = unsafe {
+        libc::utimensat(
+            libc::AT_FDCWD,
+            name.as_ptr(),
+            [time, time].as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
     ensure!(
         result == 0,
         "utime {}: {}",
@@ -919,10 +1058,15 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
     );
     verify_component_references(&hashes, spec)?;
     let installed = installed_packages(apk, &root)?;
-    let owners: BTreeSet<String> = components_spec
+    let mut owners: BTreeSet<String> = components_spec
         .values()
         .filter_map(|c| c["stock_package"].as_str().map(str::to_owned))
         .collect();
+    if let Some(items) = spec.get("kernel_module_overrides") {
+        for item in json_object(items)?.values() {
+            owners.insert(item.str_field("stock_package")?.to_owned());
+        }
+    }
     let owner = apk_owner(apk);
     let payload = work.join("native/payload");
     fs::create_dir_all(payload.parent().unwrap())?;
@@ -983,6 +1127,15 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
             item.str_field("recovery_path")?
         );
     }
+    let kernel_modules = kernel_module_overrides(
+        &payload,
+        &root,
+        &work.join("kmod"),
+        spec,
+        &owner,
+        &installed,
+    )?;
+    let platform_files = install_platform_files(&repo, &payload)?;
     let rpcd_compat = install_rpcd_compat_acl(&repo, &payload, &root)?;
     rust_sums += &format!("{RPCD_COMPAT_SHA256}  {RPCD_COMPAT_PATH}\n");
     let stock_packages: Map<String, Value> = owners
@@ -995,6 +1148,7 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         "openwrt": spec["openwrt"], "profile": spec["profile"],
         "package": spec["package"], "version": spec["version"],
         "components": components, "integration_files": integration, "rpcd_compat_acl": rpcd_compat,
+        "kernel_module_overrides": kernel_modules, "platform_files": platform_files,
         "stock_manifest_sha256": util::sha256_bytes(stock_sums.as_bytes()),
         "stock_image": spec["stock_image"], "luci_source": spec["luci_source"], "translations": spec["translations"],
         "stock_packages": stock_packages,
@@ -1347,6 +1501,32 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         let found = owner(&root, item.str_field("path")?)?;
         ensure!(found.ends_with(&owned_by), "{found}");
     }
+    for (path, item) in json_object(optional(&manifest, "kernel_module_overrides"))? {
+        ensure!(
+            item["replacement_sha256"] == sha(&root.join(path))?.as_str(),
+            "kernel module differs: {path}"
+        );
+        let found = owner(&root, item.str_field("path")?)?;
+        ensure!(found.ends_with(&owned_by), "{found}");
+    }
+    for (path, item) in json_object(optional(&manifest, "platform_files"))? {
+        let target = root.join(path);
+        if let Some(link) = item.get("link") {
+            ensure!(
+                util::is_symlink(&target)
+                    && fs::read_link(&target)? == Path::new(link.as_str().unwrap_or_default()),
+                "platform link differs: {path}"
+            );
+            continue;
+        }
+        ensure!(
+            item["sha256"] == sha(&target)?.as_str()
+                && u64::from(file_mode(&target)?) == item.u64_field("mode")?,
+            "platform file differs: {path}"
+        );
+        let found = owner(&root, &format!("/{path}"))?;
+        ensure!(found.ends_with(&owned_by), "{found}");
+    }
     verify_rpcd_compat_acl(&root, &before, &manifest, spec, &owner)?;
     ensure!(
         entries(&root.join("etc"), |n| n.starts_with("owrt-")
@@ -1417,6 +1597,11 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         })
         .collect();
     replaced.extend(json_object(&manifest["integration_files"])?.keys().cloned());
+    replaced.extend(
+        json_object(optional(&manifest, "kernel_module_overrides"))?
+            .keys()
+            .cloned(),
+    );
     replaced.extend(verify_substitution(work, spec, apk, &previous)?);
     let mut checked = 0;
     for source in util::walk_sorted(&before)? {
@@ -1534,6 +1719,11 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         ("packages", Value::Object(packages_out)),
         ("components", manifest["components"].clone()),
         ("integration_files", manifest["integration_files"].clone()),
+        (
+            "kernel_module_overrides",
+            manifest["kernel_module_overrides"].clone(),
+        ),
+        ("platform_files", manifest["platform_files"].clone()),
         (
             "stock_manifest_sha256",
             manifest["stock_manifest_sha256"].clone(),
@@ -2431,11 +2621,35 @@ mod tests {
     }
 
     #[test]
+    fn kernel_module_override_pins_its_patch_and_stock_module() {
+        let spec = spec_file("packaging/image/native-25.12.6.json");
+        let items = spec.obj_field("kernel_module_overrides").unwrap();
+        assert_eq!(
+            items.keys().collect::<Vec<_>>(),
+            ["lib/modules/6.12.112/mt76.ko"]
+        );
+        for item in items.values() {
+            assert_eq!(item["stock_package"], "kmod-mt76-core");
+            let patch = util::repo().join(item.str_field("patch").unwrap());
+            assert_eq!(item["patch_sha256"], sha(&patch).unwrap().as_str());
+        }
+        let temp = TempDir::new("modinfo");
+        let module = temp.path().join("m.ko");
+        fs::write(&module, b"\x7fELF\0license=GPL\0depends=mac80211,cfg80211\0vermagic=6.12.112 SMP mod_unload aarch64\0").unwrap();
+        assert_eq!(modinfo(&module, "depends").unwrap(), "mac80211,cfg80211");
+        assert_eq!(
+            modinfo(&module, "vermagic").unwrap(),
+            "6.12.112 SMP mod_unload aarch64"
+        );
+        assert!(modinfo(&module, "srcversion").is_err());
+    }
+
+    #[test]
     fn substitution_pins_official_packages_of_the_release() {
         let spec = spec_file("packaging/image/native-25.12.6.json");
         let added = added_packages(&spec).unwrap();
         let names: Vec<&str> = added.iter().map(|(name, ..)| *name).collect();
-        assert_eq!(names, ["hostapd-common", "wpad-mbedtls"]);
+        assert_eq!(names, ["hostapd-common", "wpad-mbedtls", "ethtool"]);
         assert_eq!(
             removed_packages(&spec).unwrap(),
             BTreeSet::from(["wpad-basic-mbedtls".to_owned()])

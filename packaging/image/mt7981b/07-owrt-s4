@@ -1,0 +1,6 @@
+#!/bin/sh
+# Write the module option and UCI settings for the kept or default
+# /etc/owrt-s4.conf before network and Wi-Fi start. The kernel module is
+# already loaded on this boot; S98owrt-s4 reconciles the live state.
+/etc/init.d/owrt-s4 configure
+exit 0

@@ -1,0 +1,140 @@
+#!/bin/sh /etc/rc.common
+# MT7981B verified datapath tuning:
+#   1) Disable rx-gro-list on 5 GHz AP interface(s) discovered via 5 GHz wiphy (never touches 2.4 GHz)
+#   2) Pin mt7915e WFDMA IRQ to smp_affinity=2 (isolates Wi-Fi IRQ/NAPI from GMAC CPU0)
+
+START=99
+STOP=10
+EXTRA_COMMANDS="status"
+EXTRA_HELP="	status	Show current 5 GHz AP rx-gro-list and Wi-Fi IRQ smp_affinity"
+
+IFACE_OVERRIDE='auto'
+WIFI_IRQ_NAME='mt7915e'
+CPU_MASK='2'
+ORIG_MASK='3'
+TOOL_MODE='ethtool'
+
+find_wifi_irq() {
+	awk -v name="$WIFI_IRQ_NAME" '$NF == name { sub(/:$/, "", $1); print $1; exit }' /proc/interrupts
+}
+
+# True iff netdev belongs to a 5 GHz wiphy (and NOT 2.4 GHz) and is an AP interface.
+is_5g_ap_iface() {
+	local dev="$1"
+	local phy info has5g has2g iftype ch_mhz
+	[ -r "/sys/class/net/$dev/phy80211/name" ] || return 1
+	phy=$(cat "/sys/class/net/$dev/phy80211/name" 2>/dev/null) || return 1
+	[ -n "$phy" ] || return 1
+	info=$(iw phy "$phy" info 2>/dev/null) || return 1
+	has5g=$(printf '%s\n' "$info" | grep -cE '^[[:space:]]*\* 5[0-9]{3}(\.[0-9]+)? MHz' || true)
+	has2g=$(printf '%s\n' "$info" | grep -cE '^[[:space:]]*\* 24[0-9]{2}(\.[0-9]+)? MHz' || true)
+	[ "$has5g" -gt 0 ] || return 1
+	iftype=$(iw dev "$dev" info 2>/dev/null | awk '/^[[:space:]]*type / { print $2; exit }')
+	[ "$iftype" = "AP" ] || return 1
+	if [ "$has2g" -gt 0 ]; then
+		# Dual-band wiphy fallback: require active 5 GHz channel (>=5000 MHz)
+		ch_mhz=$(iw dev "$dev" info 2>/dev/null | awk '/^[[:space:]]*channel / { gsub(/[()]/, "", $3); print $3; exit }')
+		[ -n "$ch_mhz" ] && [ "$ch_mhz" -ge 5000 ] 2>/dev/null || return 1
+	fi
+	return 0
+}
+
+find_5g_ap_ifaces() {
+	local path dev
+	if [ "$IFACE_OVERRIDE" != "auto" ]; then
+		[ -d "/sys/class/net/$IFACE_OVERRIDE" ] && printf '%s\n' "$IFACE_OVERRIDE"
+		return 0
+	fi
+	for path in /sys/class/net/*; do
+		[ -r "$path/phy80211/name" ] || continue
+		dev=${path##*/}
+		if is_5g_ap_iface "$dev"; then
+			printf '%s\n' "$dev"
+		fi
+	done
+}
+
+set_gro_list_dev() {
+	local dev="$1"
+	local state="$2"
+	[ -d "/sys/class/net/$dev" ] || return 0
+	if [ "$TOOL_MODE" = "ethfeat" ] && [ -x /usr/local/sbin/ethfeat ]; then
+		if [ "$state" = "off" ]; then
+			/usr/local/sbin/ethfeat "$dev" rx-gro-list 0 >/dev/null
+		else
+			/usr/local/sbin/ethfeat "$dev" rx-gro-list 1 >/dev/null
+		fi
+	elif command -v ethtool >/dev/null 2>&1; then
+		ethtool -K "$dev" rx-gro-list "$state" >/dev/null
+	else
+		logger -t mt7981b-datapath-tune "missing tool ($TOOL_MODE) for rx-gro-list on $dev"
+		return 1
+	fi
+}
+
+get_gro_list_dev() {
+	local dev="$1"
+	[ -d "/sys/class/net/$dev" ] || { echo "missing"; return 0; }
+	if [ "$TOOL_MODE" = "ethfeat" ] && [ -x /usr/local/sbin/ethfeat ]; then
+		case "$(/usr/local/sbin/ethfeat "$dev" rx-gro-list 2>/dev/null || true)" in
+			*": 0"*|0) echo "off" ;;
+			*": 1"*|1) echo "on" ;;
+			*) echo "unknown" ;;
+		esac
+	elif command -v ethtool >/dev/null 2>&1; then
+		ethtool -k "$dev" 2>/dev/null | awk '/^rx-gro-list:/ { print $2; exit }'
+	else
+		echo "missing-tool"
+	fi
+}
+
+set_irq_affinity() {
+	local mask="$1"
+	local irq
+	irq=$(find_wifi_irq)
+	[ -n "$irq" ] || return 0
+	[ -w "/proc/irq/$irq/smp_affinity" ] || return 1
+	echo "$mask" > "/proc/irq/$irq/smp_affinity"
+}
+
+start() {
+	local dev rc=0 irq
+	if set_irq_affinity "$CPU_MASK"; then
+		irq=$(find_wifi_irq)
+		[ -n "$irq" ] && logger -t mt7981b-datapath-tune "applied IRQ $irq ($WIFI_IRQ_NAME) smp_affinity=$CPU_MASK"
+	else
+		rc=1
+	fi
+	for dev in $(find_5g_ap_ifaces); do
+		if set_gro_list_dev "$dev" off; then
+			logger -t mt7981b-datapath-tune "applied rx-gro-list=off on 5G AP $dev"
+		else
+			rc=1
+		fi
+	done
+	return "$rc"
+}
+
+stop() {
+	local dev
+	for dev in $(find_5g_ap_ifaces); do
+		set_gro_list_dev "$dev" on || true
+	done
+	set_irq_affinity "$ORIG_MASK" || true
+}
+
+status() {
+	local irq aff devs dev gro out
+	irq=$(find_wifi_irq)
+	aff="missing"
+	[ -n "$irq" ] && [ -r "/proc/irq/$irq/smp_affinity" ] && aff=$(cat "/proc/irq/$irq/smp_affinity")
+	devs=$(find_5g_ap_ifaces)
+	if [ -z "$devs" ]; then
+		printf 'iface=none rx-gro-list=missing wifi_irq_name=%s irq=%s smp_affinity=%s\n' 			"$WIFI_IRQ_NAME" "${irq:-none}" "$aff"
+		return 0
+	fi
+	for dev in $devs; do
+		gro=$(get_gro_list_dev "$dev")
+		printf 'iface=%s rx-gro-list=%s wifi_irq_name=%s irq=%s smp_affinity=%s\n' 			"$dev" "$gro" "$WIFI_IRQ_NAME" "${irq:-none}" "$aff"
+	done
+}

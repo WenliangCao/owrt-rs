@@ -4,7 +4,7 @@
   "architecture": "aarch64_cortex-a53",
   "package": "owrt-control-plane",
   "openwrt": "25.12.6",
-  "version": "0.3.3-r1",
+  "version": "0.4.0-r1",
   "components": {
     "fw4": {
       "path": "/sbin/fw4",
@@ -458,7 +458,7 @@
     "cargo": "stock"
   },
   "stock_package_substitution": {
-    "reason": "802.11v BSS transition and WNM sleep: wpad-basic-mbedtls has 802.11k but not 802.11v; wpad-mbedtls has both",
+    "reason": "802.11v BSS transition and WNM sleep: wpad-basic-mbedtls has 802.11k but not 802.11v; wpad-mbedtls has both; ethtool for the MT7981B datapath tuning (rx-gro-list)",
     "remove": [
       "wpad-basic-mbedtls"
     ],
@@ -472,7 +472,28 @@
         "version": "2025.08.26~ca266cc2-r7",
         "url": "https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base/wpad-mbedtls-2025.08.26~ca266cc2-r7.apk",
         "sha256": "ebac68fece4caa91f5ec7ad2198286a7d2e603b243c30cccda0a281d049c0040"
+      },
+      "ethtool": {
+        "version": "6.15-r1",
+        "url": "https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base/ethtool-6.15-r1.apk",
+        "sha256": "905350b2c901ba1d7465829b62e53102112fc3a7f52592e580f7f0b4aa48a6c2"
       }
+    }
+  },
+  "kernel_module_build": {
+    "openwrt_commit": "64900e756efa667774214f9c6b17c113222e01f7",
+    "mt76_source_date": "2026-03-19",
+    "mt76_source_version": "39c960c3ada558b4c2e7915772483d3731573d09"
+  },
+  "kernel_module_overrides": {
+    "lib/modules/6.12.112/mt76.ko": {
+      "path": "/lib/modules/6.12.112/mt76.ko",
+      "stock_package": "kmod-mt76-core",
+      "stock_sha256": "bff0a321bd3beaacc754fa5fd85a0a6822e30c9555ff0caab258610d1822bbe1",
+      "replacement_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "patch": "packaging/kernel/mt76/patches/910-wifi-mt76-flush-orphaned-rx-amsdu-on-wed-poll-complete.patch",
+      "patch_sha256": "6ae329272cdfef623f402386a0e31da429df886430b90020e04c397c167d4d9c",
+      "reason": "flush RX A-MSDU subframes stranded by WED RTQM when PPE takes the last subframe; inert unless WED or NPU is active"
     }
   }
 }
