@@ -870,6 +870,8 @@ pub fn verify_component_references(hashes: &Map<String, Value>, spec: &Value) ->
     if release_version(spec.str_field("version")?) < vec![0, 2, 2] && !has_references {
         return Ok(());
     }
+    // Report every drifted component at once, with its built hash.
+    let mut drift = Vec::new();
     for (name, item) in components {
         let expected = item.get("reference_elf_sha256").and_then(Value::as_str);
         ensure!(
@@ -877,12 +879,16 @@ pub fn verify_component_references(hashes: &Map<String, Value>, spec: &Value) ->
             "missing accepted ELF identity: {name}"
         );
         let built = hashes.get(item.str_field("binary")?);
-        ensure!(
-            built == Some(&json!(expected)),
-            "accepted ELF identity drift: {name} (built {})",
-            built.and_then(Value::as_str).unwrap_or("none")
-        );
+        if built != Some(&json!(expected)) {
+            let built = built.and_then(Value::as_str).unwrap_or("none");
+            drift.push(format!("{name} (built {built})"));
+        }
     }
+    ensure!(
+        drift.is_empty(),
+        "accepted ELF identity drift: {}",
+        drift.join(", ")
+    );
     Ok(())
 }
 
@@ -2586,7 +2592,7 @@ mod tests {
         let intake = spec_file("manifests/ax3000t-stock-openwrt-25.12.6/intake.json");
         assert_eq!(
             (spec["openwrt"].as_str(), spec["version"].as_str()),
-            (Some("25.12.6"), Some("0.3.3-r1"))
+            (Some("25.12.6"), Some("0.4.0-r1"))
         );
         assert_eq!(spec["dnsmasq_build"], frozen);
         assert_eq!(
