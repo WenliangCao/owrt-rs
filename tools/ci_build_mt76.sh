@@ -7,6 +7,9 @@ ver=${OPENWRT_VERSION:?set OPENWRT_VERSION}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(cd "${1:?usage: ci_build_mt76.sh WORKDIR}" && pwd)
 spec=${OWRT_NATIVE_SPEC:-$repo/packaging/image/native-$ver.json}
+# The build changes directory into the SDK; keep the spec reachable.
+case "$spec" in /*) ;; *) spec=$repo/$spec ;; esac
+test -f "$spec"
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 if [ "$(jq 'has("kernel_module_overrides")' "$spec")" != true ]; then
     echo "spec has no kernel_module_overrides; nothing to build"
@@ -44,9 +47,11 @@ grep -qx "PKG_SOURCE_DATE:=$mt76_date" "$sdk/package/kernel/mt76/Makefile" ||
 grep -qx "PKG_SOURCE_VERSION:=$mt76_commit" "$sdk/package/kernel/mt76/Makefile" ||
     { echo "mt76 package source version differs from $mt76_commit" >&2; exit 1; }
 mkdir -p "$sdk/package/kernel/mt76/patches"
-jq -r '.kernel_module_overrides[].patch' "$spec" | sort -u | while read -r patch; do
+# Loops read from files, not pipes, so a failure inside them stops the script.
+jq -r '.kernel_module_overrides[].patch' "$spec" | sort -u > "$work/out/mt76-patches.txt"
+while read -r patch; do
     cp "$repo/$patch" "$sdk/package/kernel/mt76/patches/$(basename "$patch")"
-done
+done < "$work/out/mt76-patches.txt"
 
 cd "$sdk"
 printf '%s\n' \
@@ -68,8 +73,9 @@ packaged=$work/mt76-packaged
 rm -rf "$packaged"; mkdir "$packaged"
 find bin -name 'kmod-mt7*.apk' -exec "$sdk/staging_dir/host/bin/apk" extract --allow-untrusted \
     --no-chown --destination "$packaged" {} + > "$work/out/mt76-extract.log" 2>&1
-jq -r '.kernel_module_overrides | keys[]' "$spec" | while read -r path; do
+jq -r '.kernel_module_overrides | keys[]' "$spec" > "$work/out/mt76-modules.txt"
+while read -r path; do
     test -f "$packaged/$path" || { echo "built packages lack $path" >&2; exit 1; }
     cp "$packaged/$path" "$work/kmod/$(basename "$path")"
-done
+done < "$work/out/mt76-modules.txt"
 (cd "$work/kmod" && sha256sum ./*.ko)
