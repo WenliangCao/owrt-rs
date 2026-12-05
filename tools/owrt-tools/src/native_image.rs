@@ -1540,12 +1540,19 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         .is_empty(),
         "legacy boot-enable marker"
     );
+    // The release's own platform files (owrt-s4) are not legacy leftovers.
+    let platform = json_object(optional(&manifest, "platform_files"))?;
+    let unrecorded = |dir: &str, name: &str| !platform.contains_key(&format!("{dir}/{name}"));
     ensure!(
-        entries(&root.join("etc/init.d"), |n| n.starts_with("owrt-"))?.is_empty(),
+        entries(&root.join("etc/init.d"), |n| n.starts_with("owrt-")
+            && unrecorded("etc/init.d", n))?
+        .is_empty(),
         "legacy owrt init script"
     );
     ensure!(
-        entries(&root.join("etc/rc.d"), |n| n.contains("owrt-"))?.is_empty(),
+        entries(&root.join("etc/rc.d"), |n| n.contains("owrt-")
+            && unrecorded("etc/rc.d", n))?
+        .is_empty(),
         "legacy owrt rc link"
     );
     ensure!(
