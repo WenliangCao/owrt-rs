@@ -3,7 +3,9 @@
 #   - BIT-FOR-BIT original v0.3.3 production kernel FIT (NO PMU, NO 999, stock vermagic f0a7348f...)
 #   - BIT-FOR-BIT original v0.3.3 11 Rust components, 13 stock recovery copies, owrt-recover-c,
 #     wpad-mbedtls, LuCI zh-cn catalogs, and all 54 other .ko modules (including stock mt7915e.ko)
-#   - ONLY the 12-line mt76 WED/NPU A-MSDU orphan flush patch in /lib/modules/6.12.112/mt76.ko
+#   - ONLY the 12-line mt76 WED/NPU A-MSDU orphan flush patch
+#     (packaging/kernel/mt76/patches/910-wifi-mt76-flush-orphaned-rx-amsdu-on-wed-poll-complete.patch)
+#     in /lib/modules/6.12.112/mt76.ko
 #   - Adds official OpenWrt 25.12.6 ethtool package
 #   - Pre-stages /etc/owrt-s4.conf (ENABLED=0 default OFF), /etc/init.d/owrt-s4,
 #     /etc/rc.d/S98owrt-s4, and /lib/upgrade/keep.d/owrt-s4
