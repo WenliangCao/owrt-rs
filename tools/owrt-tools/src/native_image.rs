@@ -65,10 +65,20 @@ const DNSMASQ_STOCK_DEFAULTS: [&str; 8] = [
 
 /// MT7981B platform tuning shipped in the control-plane package: source under
 /// `packaging/image/mt7981b`, target path, mode.
-const PLATFORM_FILES: [(&str, &str, u32); 6] = [
+const PLATFORM_FILES: [(&str, &str, u32); 8] = [
     ("owrt-s4.init", "etc/init.d/owrt-s4", 0o755),
     ("owrt-s4.conf", "etc/owrt-s4.conf", 0o644),
     ("07-owrt-s4", "etc/uci-defaults/07-owrt-s4", 0o755),
+    (
+        "owrt-dnsmasq-resilience.conf",
+        "etc/owrt-dnsmasq-resilience.conf",
+        0o644,
+    ),
+    (
+        "08-owrt-dnsmasq-resilience",
+        "etc/uci-defaults/08-owrt-dnsmasq-resilience",
+        0o755,
+    ),
     (
         "mt7981b-datapath-tune.init",
         "etc/init.d/mt7981b-datapath-tune",

@@ -1,2 +1,3 @@
 /etc/owrt-s4.conf
 /etc/modules.d/mt7915e
+/etc/owrt-dnsmasq-resilience.conf
