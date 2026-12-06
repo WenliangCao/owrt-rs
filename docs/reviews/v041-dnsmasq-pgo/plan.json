@@ -1,0 +1,152 @@
+{
+  "scenes": [
+    [
+      "udp-hit",
+      "udp",
+      "hit",
+      200,
+      5,
+      20,
+      150
+    ],
+    [
+      "udp-miss",
+      "udp",
+      "miss",
+      200,
+      5,
+      20,
+      150
+    ],
+    [
+      "udp-mixed",
+      "udp",
+      "mixed",
+      200,
+      5,
+      20,
+      150
+    ],
+    [
+      "tcp-hit",
+      "tcp",
+      "hit",
+      200,
+      5,
+      20,
+      150
+    ],
+    [
+      "tcp-miss",
+      "tcp",
+      "miss",
+      200,
+      5,
+      20,
+      150
+    ],
+    [
+      "dhcp-home6",
+      "dhcp",
+      "hit",
+      100,
+      5,
+      20,
+      6
+    ],
+    [
+      "dhcp",
+      "dhcp",
+      "hit",
+      100,
+      5,
+      20,
+      150
+    ],
+    [
+      "startup-small",
+      "life-startup",
+      7,
+      6,
+      20,
+      1000,
+      150
+    ],
+    [
+      "config-small",
+      "life-config",
+      7,
+      6,
+      20,
+      1000,
+      150
+    ],
+    [
+      "hup-small",
+      "life-hup",
+      7,
+      6,
+      20,
+      1000,
+      150
+    ],
+    [
+      "hup-large",
+      "life-hup",
+      999,
+      150,
+      20,
+      1000,
+      150
+    ]
+  ],
+  "attempt": "/tmp/pgo-v041-run/attempt",
+  "training_directory": "/tmp/pgo-v041-run/training",
+  "runtime_directory": "/tmp/pgo-v041-run/runtime",
+  "workload_tools": {
+    "m6a_loadgen": {
+      "path": "/tmp/pgo-v041-run/attempt/bin/m6a_loadgen",
+      "sha256": "33311f30ba75b2f829ddd3d136be0a6ece9240fe06fe907f1cd9c4850ea61892"
+    },
+    "m6a_upstream": {
+      "path": "/tmp/pgo-v041-run/attempt/bin/m6a_upstream",
+      "sha256": "2fb428b9f458e26848606c8e4299a7084af1ef1e76c1d6c57bd0f80c6898b8e1"
+    },
+    "device_perf_resource_probe": {
+      "path": "/tmp/pgo-v041-run/attempt/bin/device_perf_resource_probe",
+      "sha256": "a68b6f9cfd9102904a81e616ea964ce57c319096aceb66a8febf351c4b3fbba2"
+    },
+    "device_perf_netns": {
+      "path": "/tmp/pgo-v041-run/attempt/bin/device_perf_netns",
+      "sha256": "0ab3b663084a81bae3c70e6e753948463bce2cec78e56ec3bf4b55a7d94b86b6"
+    },
+    "nice10": {
+      "path": "/tmp/pgo-v041-run/attempt/bin/nice10",
+      "sha256": "20d612ca477856d02cda2555f4ebc620fb7a62ff94ca41e84760a6eca674fde4"
+    }
+  },
+  "cpu": 0,
+  "training_seed": 539365398,
+  "generate_elf": {
+    "path": "/tmp/dnsmasq-gen-v041",
+    "sha256": "3eacfe81e99e5cd6a075472faa62a00a22e1f640116ae7ebf6bad84325706c76"
+  },
+  "training_case_sha256": "da50d0f0c2ed6073f52921957419bd3b2ef35c4bcb31c430843c83a2acc61dd7",
+  "generate_default_profile_directory": "/tmp/dnsmasq-unified-v022-ci-pgo",
+  "tool_sources": {
+    "device_perf_lifecycle.c": "91d55183b1be257c2c87bd2618b6da9a4e72a7ce996f509dd7645f0c41378be4",
+    "device_perf_netns.c": "9d61cf294038710f8492a2fc9266997c8d66ade5f4def17e6163f2d6795654d4",
+    "device_perf_resource_probe.c": "3ff3c4aa5e7a0fbea7c2c51c69c504c3c42066d4839eee716a1e76dd84b803ea",
+    "m6a_loadgen.c": "f932f729166f9e9f8dfc75c062d123b4d80de41f38b7261276c764c7ac0ee4c4",
+    "m6a_upstream.c": "09fd1d28603053bb3255f288d3ffeee84da4da6aca348711f9d0e2e9a94968ee",
+    "perf_opt_device_case.sh": "79f4d3e9333e6e0023be4ad55aa37e973eddbc2d46495444fc08c62c1a6d28c2",
+    "perf_opt_device_run.py": "7c93cfb1ec060a11cebfa14d1a5cf1a31d6bdf40853ed6c4287b4630108e21df",
+    "perf_opt_nice10.c": "a641b57d814b9261824d30873e253976e06c3c9823e0f5ae047a9fb625cdc047",
+    "perf_opt_oracle_run.py": "1e80a915686c14ed7a07dc163f38019fe842f60dde2ce43c0fce63f13670ecb3",
+    "pgo_lifecycle_exit.c": "2e3ad050bb5d33a97796068618f2fd6b0b87861a83a06e67cf1b8b444127cc2d",
+    "pgo_sdk_smoke.py": "4157e50ae1d53a422c6365d426c3ae3f23c957d086e17d1913c4980d0e49ae66",
+    "pgo_train.py": "10d5fc63b9fc55d639b5182c9f9b0afb53a4b77da6824ddb9888bfaadc72ee0a",
+    "pgo_train_cargo.py": "fd5c7494c8f390f312bf4ae8904507f7a4bde2c69e3c22216b9f094c7e2c6b35",
+    "r3.json": "266a61c343681934410456538de033054c29341baa7d604439d647ea593ca06f"
+  }
+}
