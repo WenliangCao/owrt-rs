@@ -1095,6 +1095,25 @@ pub fn toolchain_main(raw: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+/// `owrt-tools dnsmasq-freeze-map [--openwrt-version V]`: prints the complete
+/// dnsmasq input map of the current checkout, as a frozen spec records it.
+pub fn freeze_map_main(raw: &[String]) -> Result<i32> {
+    let args = Args::parse(raw, &["--openwrt-version"], &[])?;
+    args.exact(&[])?;
+    let version = args.value("--openwrt-version").unwrap_or("25.12.6");
+    let files = package::inputs(&util::repo(), version)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "source_commit": util::git_head(&util::repo())?,
+            "source_file_count": files.len(),
+            "source_digest": package::input_digest(&files),
+            "source_files": package::input_value(&files),
+        }))?
+    );
+    Ok(0)
+}
+
 fn work_dir(argument: &str) -> Result<PathBuf> {
     package::safe_path(&fs::canonicalize(argument).or_else(|_| std::path::absolute(argument))?)
 }

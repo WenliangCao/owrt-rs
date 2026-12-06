@@ -33,6 +33,7 @@ commands:
   ci-check-dnsmasq-target WORK     diagnostic dnsmasq target build
   ci-check-dnsmasq-pgo-pipeline    canonical PGO stage build
   dnsmasq-toolchain --spec S [--native]  Rust channel of a frozen dnsmasq product
+  dnsmasq-freeze-map [--openwrt-version V]  complete dnsmasq input map of this checkout
   core-manifest OUT COMMIT VERSION STAGING BINARY...  core binary identity record
   gen-ethtool-modes MODES_H ETHTOOL_H  netifd ethtool_modes.rs
   gen-netdev-types IF_ARP_H        netifd netdev_types.rs
@@ -85,6 +86,7 @@ fn dispatch(program: &str, args: &[String]) -> util::Result<i32> {
         "ci-check-dnsmasq-target" => dnsmasq_ci::target_main(rest),
         "ci-check-dnsmasq-pgo-pipeline" => dnsmasq_ci::pgo_pipeline_main(rest),
         "dnsmasq-toolchain" => dnsmasq_ci::toolchain_main(rest),
+        "dnsmasq-freeze-map" => dnsmasq_ci::freeze_map_main(rest),
         "core-manifest" => core_manifest::main(rest),
         "gen-ethtool-modes" => generate::ethtool_main(rest),
         "gen-netdev-types" => generate::netdev_main(rest),
