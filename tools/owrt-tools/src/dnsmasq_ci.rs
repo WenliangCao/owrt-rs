@@ -2020,6 +2020,9 @@ mod tests {
             ("dnsmasq-pgo-frozen-v033.json", "frozen-use"),
             ("dnsmasq-pgo-use-v033.json", "candidate-use"),
             ("dnsmasq-pgo-generate-v033.json", "generate"),
+            ("dnsmasq-pgo-frozen-v041.json", "frozen-use"),
+            ("dnsmasq-pgo-use-v041.json", "candidate-use"),
+            ("dnsmasq-pgo-generate-v041.json", "generate"),
         ] {
             load_spec(&manifests.join(file), stage)
                 .unwrap_or_else(|error| panic!("{file}: {error}"));
