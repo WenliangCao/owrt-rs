@@ -1,0 +1,10 @@
+#!/bin/sh
+# Mount the resilience settings into the dnsmasq jail, once, if they exist.
+f=/etc/owrt-dnsmasq-resilience.conf
+[ -f "$f" ] || exit 0
+uci -q get dhcp.@dnsmasq[0] >/dev/null || exit 0
+case " $(uci -q get dhcp.@dnsmasq[0].addnmount) " in
+*" $f "*) ;;
+*) uci add_list dhcp.@dnsmasq[0].addnmount="$f" && uci commit dhcp ;;
+esac
+exit 0

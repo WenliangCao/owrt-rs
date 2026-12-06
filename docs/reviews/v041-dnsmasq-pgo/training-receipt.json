@@ -1,0 +1,272 @@
+{
+  "status": "training-complete",
+  "plan_sha256": "23b1ded7b04026c8f1466de6c772307a138ce33e719455c4704bfee70d2cb3cd",
+  "generate_elf_sha256": "3eacfe81e99e5cd6a075472faa62a00a22e1f640116ae7ebf6bad84325706c76",
+  "collection_sha256": "50b71ba1c01d862177c8d175bb9cdff073bfa6fd2121445a0902a9aaa0790d89",
+  "profile_count": 50,
+  "profiles": [
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/udp-hit/1951898.profraw",
+      "sha256": "8efa884f822c6bd9aa4544edb2dc04bfff0d355c694b690bc70c034fc7f62e80",
+      "bytes": 792328
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/udp-miss/1952157.profraw",
+      "sha256": "ecce4c1198e86f6075209712530af99a7b796c7d3d186eb4374e9dfa61374dbe",
+      "bytes": 792424
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/udp-mixed/1952368.profraw",
+      "sha256": "b34b16646e1be48ea0e8d2f7d08c40e535cfc35d7698ef0efde95ebc2c86c4e2",
+      "bytes": 792648
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/tcp-hit/1952644.profraw",
+      "sha256": "7238142ae37d4cea964bb4f5a28924961eaa8f489461fad471458a7c88910e7d",
+      "bytes": 792456
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/tcp-miss/1952940.profraw",
+      "sha256": "07323be59318077d30909851ee9df130b17c8d4a2e443fea344aead5fd6b3a34",
+      "bytes": 792184
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/dhcp-home6/1953154.profraw",
+      "sha256": "3327f2b3ff88ca44f154b979949bb38f466cc4e39116d1820abc9e873f4dadd2",
+      "bytes": 793384
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/dhcp/1953600.profraw",
+      "sha256": "06df94f2ec6fab938d0ee3fbce51b58aa53e04ab3827d35cc0e3010935b663f8",
+      "bytes": 794408
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953891.profraw",
+      "sha256": "27bb179a5f93f270d674ff679a090f2841b8c63deedd3d231677e8b967eb8712",
+      "bytes": 792552
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953894.profraw",
+      "sha256": "7d74cfd44d9c83c597b55fbeaed7ff77a9645e232420913033b7fb6c1f6982c7",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953918.profraw",
+      "sha256": "af42d309b468ba3df572de3a8b5557db65debe419c2dc8c6d27359166d7f5fcf",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953920.profraw",
+      "sha256": "b00ef4f9fcd66eaa1731626c079e2712c81a1ee6fd70d551a6ba2da8488337c2",
+      "bytes": 792552
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953923.profraw",
+      "sha256": "62e715f69f46fb40f642980e8564b963585fc336395ad5ec64756a21d02329fa",
+      "bytes": 792552
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953943.profraw",
+      "sha256": "f0fa1516d117ef9c77195a193ee9c6f725a435f988f59993d0f85300da2751b3",
+      "bytes": 792584
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953947.profraw",
+      "sha256": "b10299e26713affe344439b62a7025c7d880f83bb9effd3620037fa5dffd20de",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953949.profraw",
+      "sha256": "eee0b047319bdbb32e5ce44b25f2938713c303be96a132d6ed359d457226e503",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953952.profraw",
+      "sha256": "c8f6a0527c9dc42f4d0b616d999b38f60cf6e9c43f94f23816a6a7d0f786754f",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953954.profraw",
+      "sha256": "38c5753a399d29fe3fe449bcda26a7a94220b10da165b170a32beee962859630",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953957.profraw",
+      "sha256": "091bb9b5b24cbb3c2e6a8dcfd041a5e2f1f171bdde1594ad406186146adc6162",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953960.profraw",
+      "sha256": "a3adbbc6e2ab5a7a1cdd760d0609a92f4bad8ff171000ca69ccafb1b85effb6f",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953963.profraw",
+      "sha256": "f2ffcfaad4bcf388e6ad0e30966ea3ee438ba340a8491d80a2b2447a6cea93ea",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953965.profraw",
+      "sha256": "898955679fe94f513b5031109bfa7d8525d141246a50dc35681de69ddb2e8250",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1953970.profraw",
+      "sha256": "0f6173f29807b5e49f00cad32eb3f543c0832b4e97eada963bddf3a16a924358",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1954062.profraw",
+      "sha256": "10e87b1fc35c7c762c4aff5fcdcab0ad5b249160ed5ca90e5db58d45b0863a6b",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1954066.profraw",
+      "sha256": "6d2b37098c95a5c69cf1c8d0f98223d5de9ac9b56afdbc06e882009240e6c662",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1954074.profraw",
+      "sha256": "168d841cefac6fb01de3ad45d6590fb96e442623220cac501d5f83f1797056e3",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1954077.profraw",
+      "sha256": "5ca0f06c214ba90bebc67eeb59046c269525a745ba6c6a92851514d738942dd1",
+      "bytes": 792552
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/startup-small/1954079.profraw",
+      "sha256": "bb3c6a3705e913ddba2d19b81e7d7f60ba93e14f2587667a3445131df9f2b190",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954097.profraw",
+      "sha256": "6e8a91f1ea3006ee91b4ecc5540c6633c14561af0a11585ca1e019c7ac5895bc",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954100.profraw",
+      "sha256": "2b7a069f090c4a0dfa26937758473f68a42de61aa7b501f73243193ba64bd612",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954102.profraw",
+      "sha256": "415b95bd84ec1e9412a09502df9177953f980af4a70cdd33f1262cf33cf593d0",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954105.profraw",
+      "sha256": "7465d379792d07b962d47b3eaacd013299d371f35bf51213b2bdc9443a167609",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954125.profraw",
+      "sha256": "d25b00c4579dd70aade115f82ec3025f1aa3d28f58b7617785c008c34ed8d7ed",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954129.profraw",
+      "sha256": "c02025713f5ef6f5bed81b28cde605daff9a1500cf61c594916cbf3483b3390d",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954155.profraw",
+      "sha256": "10c18cf011a5d4628d07101e21af4d9c92b1b5c5e8339d6d13c488c4e4c592fe",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954158.profraw",
+      "sha256": "a5bdeed4455f2be329b3fac14888a33d1018a913292e995f3c29e0aa502e5dba",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954160.profraw",
+      "sha256": "d5f0c52aa10a43045053592cd81ee7e30baa21d691ed0cc30e9d68e99111d4ff",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954206.profraw",
+      "sha256": "a5b79a6849a7494059d8879234ef35d2a48b676a595b5b515da0d2c9b1e30b97",
+      "bytes": 792568
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954209.profraw",
+      "sha256": "b017ad4773b7b3c3064af40cecd1b2acd5495cb454575973e14aaeea2f93e41f",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954261.profraw",
+      "sha256": "5e1a56532bc3cc39021548de3674fac07fff222eeaa09e6d15de674138fe8448",
+      "bytes": 792552
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954263.profraw",
+      "sha256": "0bf2e7590114097d16132a184277ac1947f161890468bba7971251d0725bdd86",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954267.profraw",
+      "sha256": "4bff54b9a8e006b02c82c824aa43891f6c9b508f21d669fe9cb0d969528f73e1",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954288.profraw",
+      "sha256": "2f670719dcc746245f8dd231d6200b16ef10193844af532f0c787d18767eedab",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954292.profraw",
+      "sha256": "bd835a47e3377af25b82f9409b43d66b8ea0d1dab502cf191fe0313d0096c49a",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954296.profraw",
+      "sha256": "31276d6148a38a8a933eb3d523857c160864d809ae7f6c3fadb510e6ec2fea8c",
+      "bytes": 792536
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954299.profraw",
+      "sha256": "3f87359d209cd8c77048da8e7ca541dd218ef3e5284c20ec28d0bff5867ba042",
+      "bytes": 792520
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954301.profraw",
+      "sha256": "06f34ad5c0997967492d2b4bda44530e6b9eb3669af76a7d928386156ea3c48d",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954304.profraw",
+      "sha256": "b81f80324e320ef381e76b02e323a948107ac5e25046cee705ffa0b45a72892a",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/config-small/1954307.profraw",
+      "sha256": "b1545a68ced41d96ac775eef170068908fdec99b8f62018ce90ac86f7d403a69",
+      "bytes": 792504
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/hup-small/1954324.profraw",
+      "sha256": "c0c082cf67beec25b55abc115f92f72a54b2c54fe868877b1ab5a7ee81286086",
+      "bytes": 792664
+    },
+    {
+      "path": "/tmp/pgo-v041-run/training/profiles/hup-large/1954571.profraw",
+      "sha256": "5e2c547efaf2631fabc179b2a79c28ce88f8b3a285a5289e10bf7d5b70c2018e",
+      "bytes": 793336
+    }
+  ],
+  "profdata": {
+    "path": "/home/ubuntu/.rustup/toolchains/1.100.1-aarch64-unknown-linux-gnu/lib/rustlib/aarch64-unknown-linux-gnu/bin/llvm-profdata",
+    "sha256": "8935a14701c6e8d5fe35bc647fd0541d569367acf9e701af88fe12ef20f3912e"
+  },
+  "summary": {
+    "Total functions": 4200,
+    "Maximum function count": 15747172
+  },
+  "merged_profile": {
+    "path": "/tmp/pgo-v041-run/merged.profdata",
+    "sha256": "f6bacd471ad03339d1933b8bd72d7aa56e7df54298cfb7dd3832bc8622800dfd",
+    "bytes": 1318080
+  }
+}

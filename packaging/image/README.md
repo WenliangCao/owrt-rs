@@ -1,5 +1,13 @@
 # Native eleven-component image
 
+## 0.4.1 additions
+
+- `dnsmasq_build` is the mainline dnsmasq (`manifests/dnsmasq-pgo-frozen-v041.json`),
+  trained with the v0.3.3 scenes and seed; receipts in `docs/reviews/v041-dnsmasq-pgo/`.
+- Platform files add `/etc/owrt-dnsmasq-resilience.conf` (`enabled=1`) and
+  `uci-defaults/08-owrt-dnsmasq-resilience`, which adds it to the dnsmasq jail
+  mounts once. The keep list carries the file across upgrades.
+
 ## 0.4.0 additions
 
 `native-25.12.6.json` now also carries the MT7981B platform work:

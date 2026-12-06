@@ -65,10 +65,20 @@ const DNSMASQ_STOCK_DEFAULTS: [&str; 8] = [
 
 /// MT7981B platform tuning shipped in the control-plane package: source under
 /// `packaging/image/mt7981b`, target path, mode.
-const PLATFORM_FILES: [(&str, &str, u32); 6] = [
+const PLATFORM_FILES: [(&str, &str, u32); 8] = [
     ("owrt-s4.init", "etc/init.d/owrt-s4", 0o755),
     ("owrt-s4.conf", "etc/owrt-s4.conf", 0o644),
     ("07-owrt-s4", "etc/uci-defaults/07-owrt-s4", 0o755),
+    (
+        "owrt-dnsmasq-resilience.conf",
+        "etc/owrt-dnsmasq-resilience.conf",
+        0o644,
+    ),
+    (
+        "08-owrt-dnsmasq-resilience",
+        "etc/uci-defaults/08-owrt-dnsmasq-resilience",
+        0o755,
+    ),
     (
         "mt7981b-datapath-tune.init",
         "etc/init.d/mt7981b-datapath-tune",
@@ -650,10 +660,13 @@ fn added_packages(spec: &Value) -> Result<Vec<(&str, &Value, String)>> {
     let mut added = Vec::new();
     for (name, item) in substitution.obj_field("add")? {
         let file = format!("{name}-{}.apk", item.str_field("version")?);
+        // GitHub release assets spell `~` as `.`; the SHA-256 is the identity.
+        let url = item.str_field("url")?;
         ensure!(
             !removed.contains(name)
                 && is_hex(item.str_field("sha256")?, 64)
-                && item.str_field("url")?.ends_with(&format!("/{file}")),
+                && (url.ends_with(&format!("/{file}"))
+                    || url.ends_with(&format!("/{}", file.replace('~', ".")))),
             "invalid stock package substitution: {name}"
         );
         added.push((name.as_str(), item, file));
@@ -2595,16 +2608,16 @@ mod tests {
     #[test]
     fn new_recipe_preserves_qualified_pgo_and_exact_stock_recovery() {
         let spec = spec_file("packaging/image/native-25.12.6.json");
-        let frozen = spec_file("manifests/dnsmasq-pgo-frozen-v033.json");
+        let frozen = spec_file("manifests/dnsmasq-pgo-frozen-v041.json");
         let intake = spec_file("manifests/ax3000t-stock-openwrt-25.12.6/intake.json");
         assert_eq!(
             (spec["openwrt"].as_str(), spec["version"].as_str()),
-            (Some("25.12.6"), Some("0.4.0-r1"))
+            (Some("25.12.6"), Some("0.4.1-r1"))
         );
         assert_eq!(spec["dnsmasq_build"], frozen);
         assert_eq!(
             frozen["reference_elf_sha256"],
-            "b2192268615d7be8ec30397de2a4b67cc5efa292017237d03b47a55324e5aa41"
+            "5065a6420d1b16eb75aa83ab18c359fd9bde575996ba9f2c64be598f4177ade7"
         );
         assert_eq!(
             spec["stock_image"]["sha256"],
@@ -2623,10 +2636,10 @@ mod tests {
     fn new_recipe_archives_the_actual_qualified_25126_source() {
         let spec = spec_file("packaging/image/native-25.12.6.json");
         let (count, digest, names) = release_identity(&spec["dnsmasq_build"]);
-        assert_eq!(count, 231);
+        assert_eq!(count, 233);
         assert_eq!(
             digest,
-            "9d3c45da3a3f7a12073610f34de0868187eaca6472c148f1f3626ff22c207657"
+            "c22e8ce3bb702b5659502d9da3acfc8410d6334899ce2e9646e14fcb955f3a61"
         );
         assert!(names.contains("manifests/release-25.12.6.json"));
         assert!(!names.contains("manifests/release-25.12.5.json"));
