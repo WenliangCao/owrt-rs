@@ -2,7 +2,7 @@
 name = "owrt-procd"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.100.0"
+rust-version = "1.100.1"
 license = "MIT OR Apache-2.0"
 description = "procd replacement: service supervision, triggers and PID 1 (see docs/contracts/procd.md)"
 publish = false

@@ -110,6 +110,9 @@ jobs:
           export OWRT_FROZEN_CARGO
           sh tools/owrt-tools.sh ci-build-dnsmasq "$GITHUB_WORKSPACE/work"
 
+      - name: build the spec's patched mt76 kernel modules in a fresh SDK
+        run: sh tools/ci_build_mt76.sh "$GITHUB_WORKSPACE/work"
+
       - name: integrate eleven native components and verify the final image
         run: sh tools/ci_integrate_image.sh "$GITHUB_WORKSPACE/work"
 

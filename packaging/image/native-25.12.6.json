@@ -4,70 +4,70 @@
   "architecture": "aarch64_cortex-a53",
   "package": "owrt-control-plane",
   "openwrt": "25.12.6",
-  "version": "0.3.3-r1",
+  "version": "0.4.0-r1",
   "components": {
     "fw4": {
       "path": "/sbin/fw4",
       "stock_sha256": "c240b413a4cf80617ac1a71f601d2e0edae46b0493e3c00fbe883b2446e4a1a6",
       "stock_package": "firewall4",
       "binary": "fw4-rs",
-      "reference_elf_sha256": "76637e0b3ace492a5f0d170250e86f2ef79b063010c165cdedbabe35fa7e7771"
+      "reference_elf_sha256": "1eee80a5c32ef1401a98509e942cee3080cbdab40b638368a01563bf94f47bc6"
     },
     "httpd": {
       "path": "/usr/sbin/uhttpd",
       "stock_sha256": "89cbd5610d0a306e8185fb007a6efbad4aacad88c8ed837cd2dcb088c6d52e28",
       "stock_package": "uhttpd",
       "binary": "httpd-rs",
-      "reference_elf_sha256": "50f502f2c52ff2ddfa0bbd8d98e47727c18a6ca546964f6c7866e0a81dcc2870"
+      "reference_elf_sha256": "d0c90230788678b30374dcfff75257fb79f85e92a2c6dc6422b4963a40e9f822"
     },
     "logd": {
       "path": "/sbin/logd",
       "stock_sha256": "894c81b683662b57756e0462f66d12c1a3a5c0255863e645d9210e122e9b7a89",
       "stock_package": "logd",
       "binary": "logd-rs",
-      "reference_elf_sha256": "3a0311a3d965ea6473a2b4e9970a105aca69da4983bc4bf9d12a3b70c3c2fd35"
+      "reference_elf_sha256": "4ae52b25706077db79f1cd13db4969c4ed081fb67d8e016c7801f8322d8fc63f"
     },
     "netifd": {
       "path": "/sbin/netifd",
       "stock_sha256": "8ed0c6bc794fb3c56b8421347173165637d60efdd46782e7a575e67f89b3ba90",
       "stock_package": "netifd",
       "binary": "netifd-rs",
-      "reference_elf_sha256": "58bd1ea035c87afe0179ddcf97bdce2b0ebc63ccad9fede7d627cc792943071d"
+      "reference_elf_sha256": "e3c577159b807d94ad82ffd3cf7f4ce0eff85163273d61c21d3ae95243177576"
     },
     "procd": {
       "path": "/sbin/procd",
       "stock_sha256": "36269ae10ae267b9753233bfecdea48bd6fed4b2f7980f722f96413bd2ca681a",
       "stock_package": "procd",
       "binary": "procd-rs",
-      "reference_elf_sha256": "f55a4287fffb36f617c16727c672593b93676ae6c87dfd41d9b10ba3f4ad08a7"
+      "reference_elf_sha256": "d1a7baec89232ed31a3227f8013f90fde7e4dcf0cf92fe78d05ab835d33e33c4"
     },
     "reload-config": {
       "path": "/sbin/reload_config",
       "stock_sha256": "f1527a793209e14b6325e8afd57e0e11600a285016e5b854f299a59bb6fa4e15",
       "stock_package": "procd",
       "binary": "reload_config_rs",
-      "reference_elf_sha256": "a39bfc75dda3bc6245227e1a558416f5312681599bfe9905eed591eea2d2a33e"
+      "reference_elf_sha256": "f441317de09799ee84a9f61a6f95ced71d8c38a6d5d7f42c68765c933b5a9b60"
     },
     "rpcd": {
       "path": "/sbin/rpcd",
       "stock_sha256": "860925534eab87157eeb447c8c962bfcef5f552d5379e4a3c83ab3c0376a11a5",
       "stock_package": "rpcd",
       "binary": "rpcd-rs",
-      "reference_elf_sha256": "6f99dd171fd2ef5aec8cfe676726c843820cc22443443fc6e82f9285e3f6e152"
+      "reference_elf_sha256": "96e30eb7bae3b333865b7d2cfbb74cf4f4845b202552d32fb5105c61fba8262a"
     },
     "ubusd": {
       "path": "/sbin/ubusd",
       "stock_sha256": "cfb83044bbe82052fe063adaf4580e721dc85a03fb174217b5ea8fb801193a88",
       "stock_package": "ubusd",
       "binary": "ubusd-rs",
-      "reference_elf_sha256": "de5e9e3ff9f97deeb23073c0a8a6beee6e1edf68221dba7dca1e43ee5151ab76"
+      "reference_elf_sha256": "942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a"
     },
     "uci": {
       "path": "/sbin/uci",
       "stock_sha256": "050e9ab320b794f636174536ca4dbca2f615a1c6c37bc19e9ca06bfd6d6e7278",
       "stock_package": "uci",
       "binary": "uci-rs",
-      "reference_elf_sha256": "04efbab9c439bcf6957a6170be4687fc95a112f45baf633c464732c6550846d1"
+      "reference_elf_sha256": "abbdeeab1b7811aa48667860a91843a7d0be14b831b0378f8d115ced16998a5a"
     },
     "dnsmasq": {
       "path": "/usr/sbin/dnsmasq",
@@ -80,7 +80,7 @@
       "stock_sha256": "53e534a12d412b1f138ab95d15431bc109bbb356dbfadfb8625397d585d2be82",
       "stock_package": "odhcpd-ipv6only",
       "binary": "odhcpd-rs",
-      "reference_elf_sha256": "3eb5dee79aacd920f772f7fd13af4ba48278f51ec3deb92ee2a27cb01f8255e1"
+      "reference_elf_sha256": "b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29"
     }
   },
   "integration_files": {
@@ -458,7 +458,7 @@
     "cargo": "stock"
   },
   "stock_package_substitution": {
-    "reason": "802.11v BSS transition and WNM sleep: wpad-basic-mbedtls has 802.11k but not 802.11v; wpad-mbedtls has both",
+    "reason": "802.11v BSS transition and WNM sleep: wpad-basic-mbedtls has 802.11k but not 802.11v; wpad-mbedtls has both; ethtool for the MT7981B datapath tuning (rx-gro-list)",
     "remove": [
       "wpad-basic-mbedtls"
     ],
@@ -472,7 +472,28 @@
         "version": "2025.08.26~ca266cc2-r7",
         "url": "https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base/wpad-mbedtls-2025.08.26~ca266cc2-r7.apk",
         "sha256": "ebac68fece4caa91f5ec7ad2198286a7d2e603b243c30cccda0a281d049c0040"
+      },
+      "ethtool": {
+        "version": "6.15-r1",
+        "url": "https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base/ethtool-6.15-r1.apk",
+        "sha256": "905350b2c901ba1d7465829b62e53102112fc3a7f52592e580f7f0b4aa48a6c2"
       }
+    }
+  },
+  "kernel_module_build": {
+    "openwrt_commit": "64900e756efa667774214f9c6b17c113222e01f7",
+    "mt76_source_date": "2026-03-19",
+    "mt76_source_version": "39c960c3ada558b4c2e7915772483d3731573d09"
+  },
+  "kernel_module_overrides": {
+    "lib/modules/6.12.112/mt76.ko": {
+      "path": "/lib/modules/6.12.112/mt76.ko",
+      "stock_package": "kmod-mt76-core",
+      "stock_sha256": "bff0a321bd3beaacc754fa5fd85a0a6822e30c9555ff0caab258610d1822bbe1",
+      "replacement_sha256": "2a8f4774c139ba2a27981b06fd75bc6666c998f357ceae9ffa28df8e96873c59",
+      "patch": "packaging/kernel/mt76/patches/910-wifi-mt76-flush-orphaned-rx-amsdu-on-wed-poll-complete.patch",
+      "patch_sha256": "6ae329272cdfef623f402386a0e31da429df886430b90020e04c397c167d4d9c",
+      "reason": "flush RX A-MSDU subframes stranded by WED RTQM when PPE takes the last subframe; inert unless WED or NPU is active"
     }
   }
 }

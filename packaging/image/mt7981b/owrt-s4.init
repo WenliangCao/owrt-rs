@@ -1,0 +1,272 @@
+#!/bin/sh /etc/rc.common
+# One-command toggle for MT7981B HFO + WED + 5G AP P1l EDCA (Option 5 / Option 4).
+# Image default is ON with P1l EDCA (Option 5); /etc/owrt-s4.conf is kept across sysupgrade.
+# "on"/"off" avoid rc.common's own enable/disable, which manage /etc/rc.d links.
+
+START=98
+STOP=10
+EXTRA_COMMANDS="on off status apply configure"
+EXTRA_HELP="	on [p1l|stock] [--no-apply]  Enable HFO+WED (default EDCA mode: p1l)
+	off [--no-apply]             Disable HFO+WED and restore stock SFO+EDCA
+	apply                        Reconcile live state with /etc/owrt-s4.conf
+	configure                    Write module/UCI config from /etc/owrt-s4.conf, no live change
+	status                       Show configured and live HFO+WED+EDCA state"
+
+CONF_FILE="/etc/owrt-s4.conf"
+MOD_FILE="/etc/modules.d/mt7915e"
+
+load_conf() {
+	ENABLED=0
+	EDCA_MODE=p1l
+	P1L_AIFS=4
+	P1L_CWMIN=31
+	P1L_CWMAX=255
+	P1L_BURST=0
+	[ -f "$CONF_FILE" ] && . "$CONF_FILE"
+}
+
+write_conf() {
+	cat > "$CONF_FILE" <<EOF
+# MT7981B HFO + WED + 5G AP EDCA mode, written by /etc/init.d/owrt-s4.
+# Controlled via: /etc/init.d/owrt-s4 {on [p1l|stock]|off|status|apply}
+# ENABLED=0 -> stock SFO + WED=N + stock EDCA.
+ENABLED=$ENABLED
+EDCA_MODE=$EDCA_MODE
+P1L_AIFS=$P1L_AIFS
+P1L_CWMIN=$P1L_CWMIN
+P1L_CWMAX=$P1L_CWMAX
+P1L_BURST=$P1L_BURST
+EOF
+}
+
+find_5g_radio() {
+	local sec
+	for sec in $(uci -q show wireless | awk -F'[.=]' '$3=="wifi-device"{print $2}'); do
+		if [ "$(uci -q get "wireless.$sec.band" 2>/dev/null)" = "5g" ]; then
+			echo "$sec"
+			return 0
+		fi
+	done
+	return 1
+}
+
+strip_txq_hostapd_opts() {
+	local rad="$1"
+	local opt
+	for opt in $(uci -q get "wireless.$rad.hostapd_options" 2>/dev/null); do
+		case "$opt" in
+			tx_queue_data2_*)
+				uci -q del_list "wireless.$rad.hostapd_options=$opt" || true
+				;;
+		esac
+	done
+}
+
+sync_config_files() {
+	local rad5
+	rad5=$(find_5g_radio 2>/dev/null || true)
+
+	if [ "$ENABLED" = "1" ]; then
+		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e wed_enable=1" ]; then
+			printf 'mt7915e wed_enable=1\n' > "$MOD_FILE"
+		fi
+		if [ "$(uci -q get firewall.@defaults[0].flow_offloading)" != "1" ]; then
+			uci set firewall.@defaults[0].flow_offloading='1'
+		fi
+		if [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" != "1" ]; then
+			uci set firewall.@defaults[0].flow_offloading_hw='1'
+		fi
+		uci commit firewall
+
+		if [ -n "$rad5" ]; then
+			strip_txq_hostapd_opts "$rad5"
+			if [ "$EDCA_MODE" = "p1l" ]; then
+				uci set "wireless.$rad5.tx_queue_data2_burst=$P1L_BURST"
+				uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_aifs=$P1L_AIFS"
+				uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_cwmin=$P1L_CWMIN"
+				uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_cwmax=$P1L_CWMAX"
+			else
+				uci -q delete "wireless.$rad5.tx_queue_data2_burst" || true
+			fi
+			uci commit wireless
+		fi
+	else
+		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ]; then
+			printf 'mt7915e\n' > "$MOD_FILE"
+		fi
+		if [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "1" ]; then
+			uci set firewall.@defaults[0].flow_offloading_hw='0'
+			uci commit firewall
+		fi
+		if [ -n "$rad5" ]; then
+			strip_txq_hostapd_opts "$rad5"
+			uci -q delete "wireless.$rad5.tx_queue_data2_burst" || true
+			uci commit wireless
+		fi
+	fi
+}
+
+find_active_5g_conf() {
+	local p dev phy
+	for p in /sys/class/net/phy*-ap0; do
+		[ -e "$p" ] || continue
+		dev=$(basename "$p")
+		if iw dev "$dev" info 2>/dev/null | grep -q 'channel .*5[0-9][0-9][0-9] MHz'; then
+			phy=${dev%-ap0}
+			if [ -f "/var/run/hostapd-${phy}.conf" ]; then
+				echo "/var/run/hostapd-${phy}.conf"
+				return 0
+			fi
+		fi
+	done
+	return 1
+}
+
+live_needs_edca_reload() {
+	local conf_5g
+	conf_5g=$(find_active_5g_conf 2>/dev/null || true)
+	[ -n "$conf_5g" ] || return 0
+	if [ "$ENABLED" = "1" ] && [ "$EDCA_MODE" = "p1l" ]; then
+		grep -q "^tx_queue_data2_aifs=${P1L_AIFS}$" "$conf_5g" &&
+		grep -q "^tx_queue_data2_cwmin=${P1L_CWMIN}$" "$conf_5g" &&
+		grep -q "^tx_queue_data2_cwmax=${P1L_CWMAX}$" "$conf_5g" &&
+		grep -q "^tx_queue_data2_burst=${P1L_BURST}$" "$conf_5g" && return 1
+		return 0
+	else
+		grep -q "^tx_queue_data2_aifs=" "$conf_5g" && return 0
+		grep -q "^tx_queue_data2_burst=2\.0$" "$conf_5g" && return 1
+		return 0
+	fi
+}
+
+apply_live() {
+	local want_wed cur_wed want_hfo has_hfo kver
+	trap '' HUP
+
+	kver=$(uname -r)
+	cur_wed=$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null || echo "N")
+	if [ "$ENABLED" = "1" ]; then
+		want_wed="Y"
+		want_hfo="1"
+	else
+		want_wed="N"
+		want_hfo="0"
+	fi
+
+	if [ "$cur_wed" != "$want_wed" ]; then
+		wifi down >/dev/null 2>&1 || true
+		sleep 2
+		rmmod mt7915e >/dev/null 2>&1 || true
+		sleep 1
+		if [ "$want_wed" = "Y" ]; then
+			insmod "/lib/modules/$kver/mt7915e.ko" wed_enable=1
+		else
+			insmod "/lib/modules/$kver/mt7915e.ko" wed_enable=0
+		fi
+		sleep 1
+		wifi up >/dev/null 2>&1 || true
+		sleep 3
+	elif live_needs_edca_reload; then
+		wifi reload >/dev/null 2>&1 || true
+		sleep 3
+	fi
+
+	has_hfo=0
+	nft list flowtable inet fw4 ft 2>/dev/null | grep -q "flags offload" && has_hfo=1
+	if [ "$has_hfo" != "$want_hfo" ]; then
+		/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	fi
+
+	if [ -x /etc/init.d/mt7981b-datapath-tune ]; then
+		/etc/init.d/mt7981b-datapath-tune start >/dev/null 2>&1 || true
+	fi
+}
+
+start() {
+	load_conf
+	if [ "$ENABLED" != "1" ]; then
+		# Fast no-op when disabled.
+		# Only clean up if /etc/modules.d/mt7915e or live state drifted.
+		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ] ||
+		   [ "$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null)" = "Y" ] ||
+		   [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "1" ]; then
+			sync_config_files
+			apply_live
+		fi
+		return 0
+	fi
+	sync_config_files
+	apply_live
+}
+
+stop() {
+	# Do not tear down Wi-Fi on shutdown; use 'disable' for explicit turn-off.
+	return 0
+}
+
+reload() {
+	load_conf
+	sync_config_files
+	apply_live
+}
+
+apply() {
+	reload
+}
+
+configure() {
+	load_conf
+	sync_config_files
+}
+
+on() {
+	local no_apply=0 arg
+	load_conf
+	for arg in "$@"; do
+		case "$arg" in
+			p1l|stock) EDCA_MODE="$arg" ;;
+			--no-apply) no_apply=1 ;;
+			*) echo "Usage: $0 on [p1l|stock] [--no-apply]" >&2; return 2 ;;
+		esac
+	done
+	ENABLED=1
+	write_conf
+	sync_config_files
+	if [ "$no_apply" = "0" ]; then
+		apply_live
+	fi
+}
+
+off() {
+	local no_apply=0 arg
+	load_conf
+	for arg in "$@"; do
+		case "$arg" in
+			--no-apply) no_apply=1 ;;
+			*) echo "Usage: $0 off [--no-apply]" >&2; return 2 ;;
+		esac
+	done
+	ENABLED=0
+	write_conf
+	sync_config_files
+	if [ "$no_apply" = "0" ]; then
+		apply_live
+	fi
+}
+
+status() {
+	local rad5 cur_wed hfo_live conf_5g
+	load_conf
+	rad5=$(find_5g_radio 2>/dev/null || echo "none")
+	cur_wed=$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null || echo "unknown")
+	hfo_live="off"
+	nft list flowtable inet fw4 ft 2>/dev/null | grep -q "flags offload" && hfo_live="on"
+	conf_5g=$(find_active_5g_conf 2>/dev/null || true)
+	echo "conf: ENABLED=$ENABLED EDCA_MODE=$EDCA_MODE (P1l: aifs=$P1L_AIFS cw=$P1L_CWMIN/$P1L_CWMAX burst=$P1L_BURST)"
+	echo "modules.d: $(cat "$MOD_FILE" 2>/dev/null || echo missing)"
+	echo "live: wed_enable=$cur_wed nft_hfo=$hfo_live uci_hfo=$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null || echo unset) radio5g=$rad5"
+	if [ -n "$conf_5g" ]; then
+		echo "hostapd($conf_5g):"
+		grep '^tx_queue_data2_' "$conf_5g" 2>/dev/null || echo "  (stock defaults)"
+	fi
+}

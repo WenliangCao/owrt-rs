@@ -2,7 +2,7 @@
 name = "dnsmasq-rs"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.100.0"
+rust-version = "1.100.1"
 license = "GPL-2.0-only OR GPL-3.0-only"
 description = "Rust implementation of the OpenWrt dnsmasq 2.93 nodhcpv6 contract"
 publish = false

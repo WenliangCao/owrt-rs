@@ -1,0 +1,16 @@
+#!/bin/sh
+# Re-apply MT7981B datapath tuning when any 5 GHz AP netdev is added, moved, or registered.
+# Identifies 5 GHz radio by wiphy band capability (never depends on phyN-ap0 numbering, never touches 2.4 GHz).
+[ -n "$INTERFACE" ] || exit 0
+case "$ACTION" in
+	add|move|register)
+		[ -r "/sys/class/net/$INTERFACE/phy80211/name" ] || exit 0
+		PHY=$(cat "/sys/class/net/$INTERFACE/phy80211/name" 2>/dev/null) || exit 0
+		INFO=$(iw phy "$PHY" info 2>/dev/null) || exit 0
+		HAS5G=$(printf '%s\n' "$INFO" | grep -cE '^[[:space:]]*\* 5[0-9]{3}(\.[0-9]+)? MHz' || true)
+		HAS2G=$(printf '%s\n' "$INFO" | grep -cE '^[[:space:]]*\* 24[0-9]{2}(\.[0-9]+)? MHz' || true)
+		[ "$HAS5G" -gt 0 ] || exit 0
+		[ "$HAS2G" -eq 0 ] || exit 0
+		[ -x /etc/init.d/mt7981b-datapath-tune ] && /etc/init.d/mt7981b-datapath-tune start
+		;;
+esac
