@@ -406,17 +406,17 @@
     "add": {
       "hostapd-common": {
         "version": "2025.08.26~ca266cc2-r7",
-        "url": "https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base/hostapd-common-2025.08.26~ca266cc2-r7.apk",
+        "url": "https://github.com/WenliangCao/owrt-rs/releases/download/openwrt-25.12.6-apk-inputs-20261206/hostapd-common-2025.08.26.ca266cc2-r7.apk",
         "sha256": "f03a3722ef740c00730d2f5ea2104e0b9dae34a940210cce6c8f1f04c34ae2ee"
       },
       "wpad-mbedtls": {
         "version": "2025.08.26~ca266cc2-r7",
-        "url": "https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base/wpad-mbedtls-2025.08.26~ca266cc2-r7.apk",
+        "url": "https://github.com/WenliangCao/owrt-rs/releases/download/openwrt-25.12.6-apk-inputs-20261206/wpad-mbedtls-2025.08.26.ca266cc2-r7.apk",
         "sha256": "ebac68fece4caa91f5ec7ad2198286a7d2e603b243c30cccda0a281d049c0040"
       },
       "ethtool": {
         "version": "6.15-r1",
-        "url": "https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base/ethtool-6.15-r1.apk",
+        "url": "https://github.com/WenliangCao/owrt-rs/releases/download/openwrt-25.12.6-apk-inputs-20261206/ethtool-6.15-r1.apk",
         "sha256": "905350b2c901ba1d7465829b62e53102112fc3a7f52592e580f7f0b4aa48a6c2"
       }
     }

@@ -660,10 +660,13 @@ fn added_packages(spec: &Value) -> Result<Vec<(&str, &Value, String)>> {
     let mut added = Vec::new();
     for (name, item) in substitution.obj_field("add")? {
         let file = format!("{name}-{}.apk", item.str_field("version")?);
+        // GitHub release assets spell `~` as `.`; the SHA-256 is the identity.
+        let url = item.str_field("url")?;
         ensure!(
             !removed.contains(name)
                 && is_hex(item.str_field("sha256")?, 64)
-                && item.str_field("url")?.ends_with(&format!("/{file}")),
+                && (url.ends_with(&format!("/{file}"))
+                    || url.ends_with(&format!("/{}", file.replace('~', ".")))),
             "invalid stock package substitution: {name}"
         );
         added.push((name.as_str(), item, file));
