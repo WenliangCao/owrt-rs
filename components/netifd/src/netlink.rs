@@ -281,7 +281,8 @@ impl Netlink {
     pub fn request(&mut self, ty: u16, flags: u16, hdr: &[u8], attrs: &[u8]) -> io::Result<()> {
         let seq = self.send_msg(ty, flags | NLM_F_REQUEST | NLM_F_ACK, hdr, attrs)?;
         let deadline = std::time::Instant::now() + self.request_timeout;
-        let mut buf = vec![0u8; 32768];
+        self.reply.clear();
+        self.reply.reserve(32768);
         loop {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
@@ -302,12 +303,17 @@ impl Netlink {
                     "netlink request timed out waiting for ACK",
                 ));
             }
-            let n = match rustix::net::recv(&self.fd, &mut buf, RecvFlags::empty()) {
+            self.reply.clear();
+            let n = match rustix::net::recv(
+                &self.fd,
+                rustix::buffer::spare_capacity(&mut self.reply),
+                RecvFlags::empty(),
+            ) {
                 Ok((_, n)) => n,
                 Err(rustix::io::Errno::INTR | rustix::io::Errno::AGAIN) => continue,
                 Err(err) => return Err(err.into()),
             };
-            for m in split(&buf[..n]) {
+            for m in split(&self.reply[..n]) {
                 if m.seq != seq {
                     continue;
                 }
@@ -326,10 +332,16 @@ impl Netlink {
         let seq = self.send_msg(ty, NLM_F_REQUEST | NLM_F_DUMP, hdr, &[])?;
         let mut out = Vec::new();
         let mut interrupted = false;
-        let mut buf = vec![0u8; 1 << 17];
+        self.reply.clear();
+        self.reply.reserve(1 << 17);
         'dump: loop {
-            let (_, n) = rustix::net::recv(&self.fd, &mut buf, RecvFlags::empty())?;
-            for m in split(&buf[..n]) {
+            self.reply.clear();
+            let (_, n) = rustix::net::recv(
+                &self.fd,
+                rustix::buffer::spare_capacity(&mut self.reply),
+                RecvFlags::empty(),
+            )?;
+            for m in split(&self.reply[..n]) {
                 if m.seq != seq {
                     continue;
                 }
@@ -399,19 +411,25 @@ impl Netlink {
     }
 
     /// Drain whatever the event socket has; `Ok(vec![])` when it would block.
-    pub fn recv_events(&self) -> io::Result<Vec<Msg>> {
-        let mut buf = vec![0u8; 1 << 17];
-        let (_, n) = match rustix::net::recv(&self.fd, &mut buf, RecvFlags::TRUNC) {
+    pub fn recv_events(&mut self) -> io::Result<Vec<Msg>> {
+        self.reply.clear();
+        self.reply.reserve(1 << 17);
+        let cap = self.reply.capacity();
+        let (_, n) = match rustix::net::recv(
+            &self.fd,
+            rustix::buffer::spare_capacity(&mut self.reply),
+            RecvFlags::TRUNC,
+        ) {
             Ok(result) => result,
             Err(rustix::io::Errno::AGAIN) => return Ok(Vec::new()),
             Err(error) => return Err(error.into()),
         };
-        if n > buf.len() {
+        if n > cap {
             // recv(MSG_TRUNC) reports the full datagram size. A discarded
             // tail loses events just like a receive-queue overflow.
             return Err(io::Error::from_raw_os_error(ENOBUFS));
         }
-        Ok(split(&buf[..n]))
+        Ok(split(&self.reply[..n]))
     }
 }
 
