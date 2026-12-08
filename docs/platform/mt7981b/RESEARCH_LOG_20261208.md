@@ -76,3 +76,22 @@
 3. **纯 AP 停用 `wpa_supplicant`（修正前期估计）**：实测 `wpa_supplicant` `VmRSS = 3,372 kB`，但其中 `RssFile = 2,748 kB` 与 `hostapd` 共享同一个 `wpad` multicall 映像，独占内存（`RssAnon` + `ujail`）仅约 **~850 kB**，非此前估算的 3.15 MiB，收益有限。
 4. **S5a（30 s DHCP 续租级联）**：确认 `/lib/netifd/dhcp.script:109` 在 `renew` 时无条件执行 `setup_interface` → `proto_send_update`，触发 `/etc/init.d/packet_steering` 的 `interface.*` 触发器；叠加 `crontab` 残留不存在的 `/usr/sbin/netmon.sh`，空闲态仍有 `~2.1 forks/s`。
 5. **Wi-Fi AQL 现状**：`phy0`/`phy1` 均已开启 `aql_enable=1`，`aql_threshold=24000` µs，各 AC `low=5000 / high=12000` µs。
+
+## 7. 实验 E2：S3b（`libnl-tiny` TLS 复用 RX 缓冲）真机 ABBA（通过）
+
+- **测试方式**：在路由器 A53 + musl 1.2.5 上以动态链接 `-lnl-tiny` 的 `nl_bench` 连续执行 1,000 次 `RTM_GETLINK` dump（9,000 条消息），`LD_PRELOAD=/tmp/libnl-tiny-s3b.so.1` vs 原厂 `/usr/lib/libnl-tiny.so.1` 对称 ABBA：
+  - `A1_stock`：`wall = 165.37 ms`, `cpu = 160.18 ms`, **`minflt = 1,187`**
+  - `B1_s3b`：`wall = 145.78 ms`, `cpu = 144.21 ms`, **`minflt = 243`**
+  - `B2_s3b`：`wall = 161.21 ms`, `cpu = 157.32 ms`, **`minflt = 243`**
+  - `A2_stock`：`wall = 158.85 ms`, `cpu = 157.23 ms`, **`minflt = 1,187`**
+- **结论**：`minflt` 确定性下降 **−79.5%**（`1,187 → 243`，零方差）；墙钟均值 `162.1 → 153.5 ms`（**−5.3%**），CPU 均值 `158.7 → 150.8 ms`（**−5.0%**）。与 S3a 叠加生效。
+
+## 8. 实验 E6：S5a（30 s DHCP 续租级联）真机 ABBA（通过）
+
+- **方案**：在 `/lib/netifd/dhcp.script` 的 `renew` 分支对比 `(ip, subnet, mask, router, dns, domain, staticroutes, msstaticroutes, ntpsrv, timesrv, ip6rd)`，参数未变时跳过冗余 `setup_interface` / `proto_send_update`（避免每 30 s 触发 `interface.update` → `packet_steering reload`）。
+- **测试方式**：真机 65 秒窗口（覆盖 2 次 30 s 续租周期）对称 ABBA，测后自动恢复原厂 `/lib/netifd/dhcp.script`：
+  - `A1_stock`：`forks = 160`, `netifd cminflt +0`
+  - `B1_s5a`：**`forks = 69`**, `netifd cminflt +0`
+  - `B2_s5a`：**`forks = 130`**, `netifd cminflt +0`
+  - `A2_stock`：`forks = 323`, `netifd cminflt +543, child_ticks +2`
+- **结论**：65 s 窗口 `forks` 均值从 **241.5** 降至 **99.5（−58.8%）**，`B1`/`B2` 期间 `netifd` 子进程开销归零。
