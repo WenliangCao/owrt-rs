@@ -57,3 +57,22 @@
 4. **S5a（30s DHCP 续租触发 `packet_steering reload`）与 `crontab` 残留 `netmon.sh`**：35 s 内仍有 75 次 fork（~2.1 forks/s）。
 5. **纯 AP 模式停用 `wpa_supplicant`**：可释放 **~3.15 MiB RSS**。
 6. **`nf_conntrack_max` 提升（`15360 → 32768`）**：消除高并发短连接满表丢包隐患。
+
+## 5. 实验 E4：`netifd-rs` / `odhcpd-rs` 共用 Netlink 复用缓冲（真机 ABBA，通过）
+
+- **根因定位**：`odhcpd-rs`（`components/odhcpd/src/kernel.rs:4`）直接复用 `owrt_netifd::netlink::Netlink`。其中 `request()`（32 KiB）、`dump()`（128 KiB）、`recv_events()`（128 KiB）每次调用均执行 `vec![0u8; 1 << 17]`，在 musl mallocng 中触发 `mmap()` + 清零 32 页 + `munmap()`，导致 `odhcpd`（44.5 小时 403,026 次 `minflt`）与 `netifd`（177,678 次 `minflt`）持续产生缺页。
+- **修复**（提交 `8a45c1e9`）：改为复用 `self.reply` + `rustix::buffer::spare_capacity(&mut self.reply)`（仅对内核实际写入的页缺页一次，之后零分配、零 `mmap/munmap`）。`oracle` 单元测试 `owrt-netifd` 130/130、`owrt-odhcpd` 66/66 全部通过。
+- **真机 ABBA 实测**（`/tmp/odhcpd-v05` vs 现网 `/usr/sbin/odhcpd`，每窗 35 s）：
+  - `A1 (v0.4.1)`：`415,522 → 415,661`（**+139 次 `minflt`**）
+  - `B1 (v0.5)`：`126 → 127`（**+1 次 `minflt`**，−99.3%）
+  - `B2 (v0.5)`：`127 → 127`（**0 次 `minflt`**，−100.0%）
+  - `A2 (v0.4.1)`：`164 → 318`（**+154 次 `minflt`**）
+- **结论**：平均 35 s `minflt` 从 **146.5 次降至 0.5 次（−99.7%）**，零内存泄漏，已合入 `research/v0.5-explore`。
+
+## 6. 其余方向真机核验结论
+
+1. **UDP / QUIC 硬件卸载（实测证实已生效）**：从 Mac 向公网发送持久 UDP 流，路由器 `ppe0/entries` 立即出现 `BND IPv4 5T` 表项并硬件转发（实测 `packets=563, bytes=699246`），无需额外补丁。
+2. **`nf_conntrack_max` 提升（`15360 → 32768`）**：真机实测空闲态 `Slab` 为 `28,084 → 28,084 kB`（**+0 kB** 内存开销），可零代价消除高并发满表丢包。
+3. **纯 AP 停用 `wpa_supplicant`（修正前期估计）**：实测 `wpa_supplicant` `VmRSS = 3,372 kB`，但其中 `RssFile = 2,748 kB` 与 `hostapd` 共享同一个 `wpad` multicall 映像，独占内存（`RssAnon` + `ujail`）仅约 **~850 kB**，非此前估算的 3.15 MiB，收益有限。
+4. **S5a（30 s DHCP 续租级联）**：确认 `/lib/netifd/dhcp.script:109` 在 `renew` 时无条件执行 `setup_interface` → `proto_send_update`，触发 `/etc/init.d/packet_steering` 的 `interface.*` 触发器；叠加 `crontab` 残留不存在的 `/usr/sbin/netmon.sh`，空闲态仍有 `~2.1 forks/s`。
+5. **Wi-Fi AQL 现状**：`phy0`/`phy1` 均已开启 `aql_enable=1`，`aql_threshold=24000` µs，各 AC `low=5000 / high=12000` µs。
