@@ -1,0 +1,139 @@
+--- mt7915/mt7915.h.orig	2026-12-05 03:38:01.569470373 +0000
++++ mt7915/mt7915.h	2026-12-05 03:38:01.594294861 +0000
+@@ -211,6 +211,9 @@
+ 	u32 throttle_temp[2]; /* 0: critical high, 1: maximum */
+ 
+ 	u32 rxfilter;
++	u32 fif_flags;
++	u16 obss_bcn_tick;
++	bool obss_bcn_dropped;
+ 	u64 omac_mask;
+ 
+ 	u16 noise;
+@@ -614,6 +617,7 @@
+ void mt7915_mac_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
+ 			   struct ieee80211_sta *sta);
+ void mt7915_mac_work(struct work_struct *work);
++void mt7915_update_obss_bcn_filter(struct mt7915_phy *phy, bool advance);
+ void mt7915_mac_reset_work(struct work_struct *work);
+ void mt7915_mac_dump_work(struct work_struct *work);
+ void mt7915_mac_sta_rc_work(struct work_struct *work);
+--- mt7915/main.c.orig	2026-12-05 03:38:01.570888785 +0000
++++ mt7915/main.c	2026-12-05 03:38:01.594439342 +0000
+@@ -8,6 +8,81 @@
+ #include "mt7915.h"
+ #include "mcu.h"
+ 
++static unsigned int obss_bcn_duty_ms;
++module_param(obss_bcn_duty_ms, uint, 0644);
++MODULE_PARM_DESC(obss_bcn_duty_ms,
++		 "Duty-cycle period in ms (0=off, 2000-30000) for hardware DROP_OTHER_BEACON on AP-only phys (opens 1000 ms each period)");
++
++struct mt7915_vif_type_ctx {
++	bool has_ap;
++	bool has_non_ap;
++};
++
++static void mt7915_check_vif_type_iter(void *data, u8 *mac,
++				       struct ieee80211_vif *vif)
++{
++	struct mt7915_vif_type_ctx *ctx = data;
++
++	if (vif->type == NL80211_IFTYPE_AP)
++		ctx->has_ap = true;
++	else
++		ctx->has_non_ap = true;
++}
++
++void mt7915_update_obss_bcn_filter(struct mt7915_phy *phy, bool advance)
++{
++	struct mt7915_dev *dev = phy->dev;
++	struct ieee80211_hw *hw = phy->mt76->hw;
++	bool band = phy->mt76->band_idx;
++	unsigned int period = READ_ONCE(obss_bcn_duty_ms);
++	struct mt7915_vif_type_ctx vctx = {};
++	bool want_drop = false;
++	u32 rxfilter;
++
++	lockdep_assert_held(&dev->mt76.mutex);
++
++	if (period > 0 && !(hw->conf.flags & IEEE80211_CONF_MONITOR) &&
++	    !(phy->fif_flags & (FIF_BCN_PRBRESP_PROMISC | FIF_OTHER_BSS))) {
++		ieee80211_iterate_active_interfaces_atomic(hw,
++			IEEE80211_IFACE_ITER_NORMAL,
++			mt7915_check_vif_type_iter, &vctx);
++		if (vctx.has_ap && !vctx.has_non_ap) {
++			u16 ticks;
++
++			period = clamp(period, 2000U, 30000U);
++			ticks = period / 100;
++			if (advance)
++				phy->obss_bcn_tick = (phy->obss_bcn_tick + 1) % ticks;
++			else if (phy->obss_bcn_tick >= ticks)
++				phy->obss_bcn_tick = 0;
++			/* Keep open for first 1000 ms (10 ticks) each period so
++			 * mac80211 HE BSS color collision and hostapd OLBC
++			 * (60 s expiry) receive ~9-10 beacons per neighbor AP.
++			 */
++			want_drop = phy->obss_bcn_tick >= 10;
++		} else {
++			phy->obss_bcn_tick = 0;
++		}
++	} else {
++		phy->obss_bcn_tick = 0;
++	}
++
++	if (advance && want_drop == phy->obss_bcn_dropped)
++		return;
++
++	phy->obss_bcn_dropped = want_drop;
++	rxfilter = phy->rxfilter;
++	if (hw->conf.flags & IEEE80211_CONF_MONITOR)
++		rxfilter &= ~MT_WF_RFCR_DROP_OTHER_UC;
++	else
++		rxfilter |= MT_WF_RFCR_DROP_OTHER_UC;
++	if (want_drop)
++		rxfilter |= MT_WF_RFCR_DROP_OTHER_BEACON;
++	else
++		rxfilter &= ~MT_WF_RFCR_DROP_OTHER_BEACON;
++	mt76_wr(dev, MT_WF_RFCR(band), rxfilter);
++}
++
+ static bool mt7915_dev_running(struct mt7915_dev *dev)
+ {
+ 	struct mt7915_phy *phy;
+@@ -541,7 +616,6 @@
+ 			MT_WF_RFCR1_DROP_BA |
+ 			MT_WF_RFCR1_DROP_CFEND |
+ 			MT_WF_RFCR1_DROP_CFACK;
+-	u32 rxfilter;
+ 	u32 flags = 0;
+ 
+ #define MT76_FILTER(_flag, _hw) do {					\
+@@ -574,13 +648,10 @@
+ 			     MT_WF_RFCR_DROP_RTS |
+ 			     MT_WF_RFCR_DROP_CTL_RSV);
+ 
++	flags |= *total_flags & FIF_BCN_PRBRESP_PROMISC;
++	phy->fif_flags = flags;
+ 	*total_flags = flags;
+-	rxfilter = phy->rxfilter;
+-	if (hw->conf.flags & IEEE80211_CONF_MONITOR)
+-		rxfilter &= ~MT_WF_RFCR_DROP_OTHER_UC;
+-	else
+-		rxfilter |= MT_WF_RFCR_DROP_OTHER_UC;
+-	mt76_wr(dev, MT_WF_RFCR(band), rxfilter);
++	mt7915_update_obss_bcn_filter(phy, false);
+ 
+ 	if (*total_flags & FIF_CONTROL)
+ 		mt76_clear(dev, MT_WF_RFCR1(band), ctl_flags);
+--- mt7915/mac.c.orig	2026-12-05 03:38:01.572504438 +0000
++++ mt7915/mac.c	2026-12-05 03:38:01.594586623 +0000
+@@ -1995,6 +1995,7 @@
+ 	mutex_lock(&mphy->dev->mutex);
+ 
+ 	mt76_update_survey(mphy);
++	mt7915_update_obss_bcn_filter(phy, true);
+ 	if (++mphy->mac_work_count == 5) {
+ 		mphy->mac_work_count = 0;
+ 

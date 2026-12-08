@@ -1,0 +1,59 @@
+# MT7981B v0.5 探索研究日志（2026-12-08）
+
+基于 `v0.4.1`（OpenWrt 25.12.6，Linux 6.12.112，默认开启 `owrt-s4` HFO+WED+P1l 与 DNS 上游容错），在小米 AX3000T 真机上做全栈体检，寻找尚未顾及的性能、延迟、稳定性与资源占用问题。
+
+## 1. v0.4.1 现网成本模型（实测基线）
+
+路由器运行 1 天 20 小时 34 分（160,440 s），`MemTotal = 239,024 kB`，`MemAvailable = 91,100 kB`，`Slab = 29,012 kB`，`nf_conntrack = 151 / 15,360`，温度 `57.7 °C`。
+
+### 1.1 累计 CPU 与缺页账本（44.5 小时，总 busy = 4,755.6 CPU-s）
+
+| 进程 | 累计 CPU (s) | `minflt` | RSS (kB) | 备注 |
+|---|---:|---:|---:|---|
+| `hostapd` | **800.0** | **1,936,419** | 3,868 | 2.4G 邻区信标唤醒 + `libnl-tiny` 缺页 |
+| `napi/phy0-7` | **677.2** | 0 | 0 | 2.4G RX NAPI |
+| `napi/phy0-12` | 143.2 | 0 | 0 | TX free / MCU |
+| `napi/phy0-10` | 92.1 | 0 | 0 | |
+| `napi/mtk_eth-6` | 79.3 | 0 | 0 | |
+| `mt76-tx phy0` | 56.3 | 0 | 0 | |
+| `netifd` | 50.6 | **177,564** | 1,240 | 含 30s DHCP 续租级联 + `netlink.rs` 128 KiB 分配 |
+| `dnsmasq` | 34.9 | 968 | 2,788 | 极低缺页 |
+| `wpa_supplicant` | 23.0 | 381 | **3,156** | 纯 AP 路由仍常驻 |
+| `odhcpd` | 20.6 | **402,777** | 848 | 空闲每 35s +197 次 `minflt` |
+
+### 1.2 数据面基线（Mac 5G HE80 ↔ AX3000T v0.4.1 ↔ 公网）
+
+- `networkQuality -v`：下行 `371.6 Mbps`，上行 `565.6 Mbps`，Responsiveness `798 RPM (75.2 ms)`，Idle `2765 RPM (21.7 ms)`。
+- `wed0/rxinfo` 证实 WED RX 上行硬件卸载已激活工作（`WED_RTQM_Q2B_MIB = 0x7962ec`，约 795 万帧走 PPE 卸载）；`ppe0/entries` 证实 IPv6 5-tuple 正常进入 PPE。
+
+## 2. 实验 E1：S3a 硬件占空比 OBSS 信标过滤（真机 ABBA，通过）
+
+- **假设与预测**：2.4G 周围有 31 个邻区 BSS，导致 `hostapd` + `napi/phy0-7` 吃掉整机 31.1% CPU（含 IRQ/TASKLET 估计 40%–50%）。开启 `obss_bcn_duty_ms=10000`（每 10 s 放行 1 s）预计砍掉 60%–85% `hostapd` CPU 与 `minflt/s`。
+- **构建与验证**：在 `oracle` 上以精确 stock ABI（`.vermagic = f0a7348f9cb959e1bf4d0447669b031e`）编译 `mt7915e-s3a.ko`（`nm -u` 仅新增内核内置 `param_ops_uint`），通过 `/tmp` 免刷机热替换（带 45 s 死手回退）加载，原地切换 sysfs 做 30 s 对称 ABBA：
+  - `A1 (duty=0)`：`hostapd` `5.33 ms/s`, `minflt 13.3/s`, `IPI1 342.4/s`, `ctxt 994.0/s`
+  - `B1 (duty=10000)`：`hostapd` `1.67 ms/s`, `minflt 2.3/s`, `IPI1 194.2/s`, `ctxt 921.6/s`
+  - `B2 (duty=10000)`：`hostapd` `1.00 ms/s`, `minflt 1.5/s`, `IPI1 98.9/s`, `ctxt 671.6/s`
+  - `A2 (duty=0)`：`hostapd` `5.67 ms/s`, `minflt 12.0/s`, `IPI1 174.5/s`, `ctxt 1129.7/s`
+  - `C1 (duty=5000)`：`hostapd` `1.33 ms/s`, `minflt 2.6/s`, `IPI1 98.2/s`, `ctxt 619.9/s`
+  - `D1 (duty=20000)`：`hostapd` `0.67 ms/s`, `minflt 1.1/s`, `IPI1 104.3/s`, `ctxt 738.2/s`
+  - `dmesg` 全程 **+0 行**。
+  - 功能复核：`duty=10000` 下 2.4G 客户端 `192.168.1.216` ping 4/4 0% loss；`iw dev phy2-ap0 scan ap-force` 自动放行并扫出 31 个 BSS。
+- **结论**：实测收益显著且无副作用，补丁 `911-wifi-mt76-mt7915-obss-bcn-duty-cycle-filter.patch` 与决策 `0021` 入库作为 v0.5 候选。
+
+## 3. 实验 E5：`crypto_safexcel` 卸载实测（可逆验证，通过）
+
+- 现网 `crypto_safexcel` refcnt=0，44.5 小时 0 次中断（IRQ 80–83），但以 priority `300` 遮蔽了核内硬件指令 `sha256-ce`（priority `200`）。
+- 实测 `rmmod crypto_safexcel`：
+  - `MemAvailable`：`95,420 → 95,800 kB`（**+380 kB**，`VmallocUsed` −172 kB，`Slab` −68 kB）；
+  - 释放 4 个闲置硬件中断（IRQ 80–83）；
+  - `/proc/crypto` 中 `sha256` 最高优先级立即恢复为 `sha256-ce`（200）。
+- 已重新加载恢复基线，建议在无 IPsec 需求的 v0.5 镜像中移除或默认禁用 `kmod-crypto-hw-safexcel`。
+
+## 4. 新发现的待深入方向（未完成）
+
+1. **`netifd-rs` `netlink.rs` 128 KiB `mmap/munmap` 缺页热点**：`components/netifd/src/netlink.rs:329,403` 每次调用 `vec![0u8; 1 << 17]`（128 KiB），在 musl mallocng 中直接走 `mmap/munmap`，每次清零产生 32 次 `minflt`（44.5 小时累计 177,564 次）。改为复用缓冲区或缩减至 `< 64 KiB` 可大幅降低缺页。
+2. **`odhcpd-rs` 402,777 次 `minflt`**：空闲态每 35 s 产生 ~197 次 `minflt`，尚未定位具体分配点。
+3. **S3b（`libnl-tiny` TLS 复用 RX 缓冲）**：已编译 `libnl-tiny-s3b.so.1`，待对长驻 `hostapd` 做独立 ABBA。
+4. **S5a（30s DHCP 续租触发 `packet_steering reload`）与 `crontab` 残留 `netmon.sh`**：35 s 内仍有 75 次 fork（~2.1 forks/s）。
+5. **纯 AP 模式停用 `wpa_supplicant`**：可释放 **~3.15 MiB RSS**。
+6. **`nf_conntrack_max` 提升（`15360 → 32768`）**：消除高并发短连接满表丢包隐患。
