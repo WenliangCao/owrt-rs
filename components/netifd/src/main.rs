@@ -118,16 +118,16 @@ struct Change {
     autostart_changed: bool,
 }
 
-/// `proto_static`'s config_params (proto.c).
-const STATIC_PARAMS: &[&str] = &[
-    "ipaddr",
-    "ip6addr",
-    "netmask",
-    "broadcast",
-    "gateway",
-    "ip6gw",
-    "ip6prefix",
-    "ip6deprecated",
+/// `proto_static`'s config_params (proto.c), with the type each carries.
+const STATIC_PARAMS: &[(&str, MsgType)] = &[
+    ("ipaddr", MsgType::Array),
+    ("ip6addr", MsgType::Array),
+    ("netmask", MsgType::String),
+    ("broadcast", MsgType::String),
+    ("gateway", MsgType::String),
+    ("ip6gw", MsgType::String),
+    ("ip6prefix", MsgType::Array),
+    ("ip6deprecated", MsgType::Int8),
 ];
 
 /// `device_attr_list` names an interface section may carry
@@ -191,7 +191,9 @@ fn classify_change(
     // `uci_blob_check_equal(old, new, proto_handler->config_params)`
     let proto_changed = match handler {
         Some(h) => h.config_changed(&o.raw, &n.raw),
-        None if n.proto == "static" => raw_differs(o, n, STATIC_PARAMS),
+        None if n.proto == "static" => STATIC_PARAMS
+            .iter()
+            .any(|(name, _)| raw_get(o, name) != raw_get(n, name)),
         None => false,
     };
     if proto_changed || raw_differs(o, n, IFACE_DEVICE_OPTS) {
@@ -280,7 +282,19 @@ fn proto_l3_device(
 
 /// The options of an `add_dynamic` request, in the form a section would give
 /// them. `name` is the section itself, and `disabled` only counts in UCI.
+/// blobmsg_parse ignores a field of another type than declared: `ipaddr` has to
+/// be an array here, where UCI would split a string.
 fn dynamic_options(fields: &[blob::Field]) -> Vec<(String, OptionValue)> {
+    let is_static = fields
+        .iter()
+        .any(|f| f.name == "proto" && f.as_str() == Some("static"));
+    let declared = |name: &str| {
+        proto::IFACE_ATTRS
+            .iter()
+            .chain(STATIC_PARAMS.iter().filter(|_| is_static))
+            .find(|(declared, _)| *declared == name)
+            .map(|(_, ty)| *ty as u32)
+    };
     // a blobmsg boolean is an int8, which reads as 0 or 1
     fn scalar(f: &blob::Field) -> Option<Bytes> {
         match f.as_str() {
@@ -291,6 +305,7 @@ fn dynamic_options(fields: &[blob::Field]) -> Vec<(String, OptionValue)> {
     fields
         .iter()
         .filter(|f| !matches!(f.name, "name" | "disabled"))
+        .filter(|f| declared(f.name).is_none_or(|ty| ty == f.ty))
         .filter_map(|f| {
             let value = if f.ty == MsgType::Array as u32 {
                 OptionValue::List(f.children().filter_map(|c| scalar(&c)).collect())
@@ -6847,6 +6862,36 @@ mod proto_keep_tests {
         let mut renewed = old.clone();
         renewed.valid_until = Some(60);
         assert!(keep_proto_route(&old, &renewed, 10));
+    }
+}
+
+#[cfg(test)]
+mod dynamic_tests {
+    use super::*;
+
+    #[test]
+    fn a_request_field_of_the_wrong_type_is_ignored() {
+        let mut b = BlobBuf::new();
+        b.msg_string("name", "dyn0");
+        b.msg_string("proto", "static");
+        b.msg_string("ipaddr", "10.3.3.1");
+        b.msg_string("metric", "5");
+        b.msg_bool("delegate", false);
+        b.msg_u32("ip6assign", 60);
+        let dns = b.msg_open_array("dns");
+        b.msg_string("", "9.9.9.9");
+        b.msg_close(dns);
+        let fields: Vec<_> = blob::fields(b.payload()).collect();
+        let text = |v: &str| OptionValue::Str(v.into());
+        assert_eq!(
+            dynamic_options(&fields),
+            [
+                ("proto".to_string(), text("static")),
+                ("delegate".to_string(), text("0")),
+                ("ip6assign".to_string(), text("60")),
+                ("dns".to_string(), OptionValue::List(vec!["9.9.9.9".into()])),
+            ]
+        );
     }
 }
 
