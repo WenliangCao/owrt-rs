@@ -267,6 +267,46 @@ pub fn parse_prefix_bytes(input: &[u8]) -> Result<Json, String> {
     p.value()
 }
 
+// Keep json-c insertion order: replace a duplicate in its original
+// slot. Wide objects get a temporary sorted index, not a second set of
+// owned keys or a permanent per-object map. Only indices move on insert.
+#[derive(Default)]
+struct Members {
+    entries: Vec<(String, Json)>,
+    by_key: Vec<usize>,
+}
+
+impl Members {
+    fn insert(&mut self, key: String, value: Json) {
+        let n = self.entries.len();
+        // The host width sweep crossed over between 64 and 96 keys.
+        // Small objects need no separate index allocation.
+        let existing = if n < 64 {
+            self.entries.iter().position(|(k, _)| *k == key)
+        } else {
+            if self.by_key.is_empty() {
+                self.by_key.reserve(2 * n);
+                self.by_key.extend(0..n);
+                self.by_key.sort_unstable_by_key(|&i| &self.entries[i].0);
+            }
+            match self
+                .by_key
+                .binary_search_by(|&i| self.entries[i].0.cmp(&key))
+            {
+                Ok(slot) => Some(self.by_key[slot]),
+                Err(slot) => {
+                    self.by_key.insert(slot, n);
+                    None
+                }
+            }
+        };
+        match existing {
+            Some(i) => self.entries[i].1 = value,
+            None => self.entries.push((key, value)),
+        }
+    }
+}
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -324,12 +364,6 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 self.depth += 1;
                 let mut items = Vec::new();
-                self.skip_ws();
-                if self.peek() == Some(b']') {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return Ok(Json::Array(items));
-                }
                 loop {
                     self.skip_ws();
                     if self.peek() == Some(b']') {
@@ -353,13 +387,7 @@ impl<'a> Parser<'a> {
             Some(b'{') => {
                 self.pos += 1;
                 self.depth += 1;
-                let mut items = Vec::new();
-                self.skip_ws();
-                if self.peek() == Some(b'}') {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return Ok(Json::Object(items));
-                }
+                let mut members = Members::default();
                 loop {
                     self.skip_ws();
                     if self.peek() == Some(b'}') {
@@ -377,13 +405,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     self.skip_ws();
                     let value = self.value()?;
-                    // json-c keeps a single entry per key (last value wins),
-                    // preserving the first occurrence's position.
-                    if let Some(slot) = items.iter_mut().find(|(k, _)| *k == key) {
-                        slot.1 = value;
-                    } else {
-                        items.push((key, value));
-                    }
+                    members.insert(key, value);
                     self.skip_ws();
                     match self.peek() {
                         Some(b',') => self.pos += 1,
@@ -395,7 +417,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.depth -= 1;
-                Ok(Json::Object(items))
+                Ok(Json::Object(members.entries))
             }
             Some(_) => self.number(),
         }
@@ -403,7 +425,21 @@ impl<'a> Parser<'a> {
 
     fn string(&mut self) -> Result<Vec<u8>, String> {
         self.pos += 1; // opening quote
-        let mut out = Vec::new();
+                       // A string without escapes needs one allocation and one copy.
+                       // Control bytes also stop the word scan; json-c still accepts
+                       // them here, so only quote and backslash stop the scalar tail.
+        let start = self.pos;
+        while let Some(block) = self.bytes[self.pos..].first_chunk::<8>() {
+            if string_needs_escape(u64::from_ne_bytes(*block)) {
+                break;
+            }
+            self.pos += 8;
+        }
+        self.pos += self.bytes[self.pos..]
+            .iter()
+            .position(|&b| matches!(b, b'"' | b'\\'))
+            .ok_or("unterminated string")?;
+        let mut out = self.bytes[start..self.pos].to_vec();
         loop {
             let c = self.peek().ok_or("unterminated string")?;
             self.pos += 1;
@@ -596,6 +632,47 @@ mod tests {
             let mut expected = Vec::new();
             scalar_string(&mut expected, &input);
             assert_eq!(Json::Bytes(input).to_bytes(), expected);
+        }
+    }
+
+    #[test]
+    fn parse_keeps_plain_bytes_and_decodes_escapes_across_word_boundaries() {
+        for len in (0..=24).chain([63, 64, 65, 1024]) {
+            let prefix = vec![b'x'; len];
+            let mut input = vec![b'"'];
+            input.extend_from_slice(&prefix);
+            input.extend_from_slice(br#"\/\b\f\n\r\t\"\\\uD83D\uDE00"#);
+            input.extend_from_slice(b"\xff\x01end\"");
+            let mut expected = prefix;
+            expected.extend_from_slice(b"/\x08\x0c\n\r\t\"\\\xf0\x9f\x98\x80\xff\x01end");
+            assert_eq!(parse_bytes(&input), Ok(Json::Bytes(expected)));
+            input.pop();
+            assert_eq!(parse_bytes(&input).unwrap_err(), "unterminated string");
+        }
+        assert_eq!(parse_bytes(b"{\"\xff\":0}").unwrap_err(), "bad UTF-8 key");
+        assert_eq!(parse(r#""abc\q""#).unwrap_err(), "bad escape");
+        assert_eq!(parse(r#""\u123"#).unwrap_err(), "bad \\u escape");
+        assert_eq!(parse(r#""\uD800""#), Ok(Json::Str("�".into())));
+        assert_eq!(
+            parse("[/* empty */ {},[]]").unwrap().to_compact(),
+            "[{},[]]"
+        );
+    }
+
+    #[test]
+    fn wide_objects_keep_first_key_order_and_last_values() {
+        for n in [2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 256] {
+            let mut input = String::from("{");
+            let mut expected = Vec::new();
+            for i in (0..n).rev() {
+                input.push_str(&format!(r#""k{i}":{i},"#));
+                expected.push((format!("k{i}"), Json::Int(i)));
+            }
+            // Replacements may spell the same key with a Unicode escape.
+            input.push_str(r#""\u006b0":false,"k1":null,"k0":true,}"#);
+            expected[n as usize - 1].1 = Json::Bool(true);
+            expected[n as usize - 2].1 = Json::Null;
+            assert_eq!(parse(&input), Ok(Json::Object(expected)), "{n} keys");
         }
     }
 
