@@ -916,14 +916,36 @@ impl Netifd {
             .and_then(|d| self.sys.if_index(d).ok())
             .unwrap_or(0);
         let mut old = std::mem::take(&mut self.interfaces[idx].config_ip.routes);
+        let holds = |routes: &[interface::Route], r: &interface::Route| {
+            routes.iter().any(|o| interface::route_order(o, r).is_eq())
+        };
+        if up && !(old.iter().all(|r| holds(&new, r)) && new.iter().all(|r| holds(&old, r))) {
+            self.interfaces[idx].updated |= interface::updated::ROUTE;
+        }
         carry_config_routes(&mut old, &mut new);
+        // The C replaces a route under the same key on the spot. One whose key
+        // is gone is only flushed after the new ones are in.
+        let (replaced, mut gone): (Vec<_>, Vec<_>) = old.into_iter().partition(|r| holds(&new, r));
         self.interfaces[idx].config_ip.routes = new;
         // also while a protocol is still tearing down: nothing else remembers
         // a route that has left the list
-        self.del_routes(devidx, &old);
+        self.del_routes(devidx, &replaced);
         if up && devidx != 0 {
             self.apply_config_routes(name, devidx);
         }
+        // Adding or dropping an option such as `mtu` changes the key but not
+        // the kernel's entry, which the install above has replaced. Deleting
+        // the old one would take the new one with it, as it does in the C
+        // (decision 0027).
+        if let Some(idx) = self.iface_index(name) {
+            let installed = &self.interfaces[idx].config_ip.routes;
+            gone.retain(|r| {
+                !installed
+                    .iter()
+                    .any(|n| n.enabled && !n.failed && same_kernel_route(n, r))
+            });
+        }
+        self.del_routes(devidx, &gone);
     }
 
     /// `interface_change_config` with `reload_ip`: metric, ip4table/ip6table
@@ -1082,9 +1104,12 @@ impl Netifd {
         let Some(i) = self.iface_index(name) else {
             return;
         };
-        let autostart = self.interfaces[i].autostart;
+        let old = &self.interfaces[i];
+        let (autostart, dynamic, updated) = (old.autostart, old.dynamic, old.updated);
         let mut fresh = self.new_interface(&nc);
         fresh.autostart = autostart;
+        fresh.dynamic = dynamic;
+        fresh.updated = updated;
         self.interfaces[i] = fresh;
         self.link_state.retain(|(n, _)| n != name);
         // `interface_set_proto_state(iface, NULL)` then `proto_init_interface`
@@ -1942,11 +1967,9 @@ impl Netifd {
             i.device = ic.device;
             ipset.routes.sort_by(interface::route_order);
             i.proto_ip = ipset;
-            i.updated = if i.config_ip.routes.iter().any(|r| r.enabled) {
-                interface::updated::ROUTE
-            } else {
-                0
-            };
+            if i.config_ip.routes.iter().any(|r| r.enabled) {
+                i.updated |= interface::updated::ROUTE;
+            }
             i.errors.clear();
             i.started_at = Some(now());
 
@@ -2079,7 +2102,6 @@ impl Netifd {
         i.proto_ip.routes.sort_by(interface::route_order);
         // only what was actually applied: an interface that came up with no
         // addresses has `updated` empty, and the status omits the key
-        i.updated = 0;
         if !i.proto_ip.addresses.is_empty() {
             i.updated |= interface::updated::ADDRESS;
         }
@@ -4604,8 +4626,8 @@ impl Netifd {
             r.enabled = false;
         }
         let released = i.l3_device.take();
-        // `device` is main_dev and survives the interface going down
-        i.updated = 0;
+        // `device` is main_dev and survives the interface going down, and so
+        // does `updated`: only a protocol's next update starts it afresh
         i.proto_ip = interface::IpSettings::default();
         i.prefix_assignments.clear();
         // `interface_flush_state` calls `interface_data_flush`, so the data a
@@ -5483,6 +5505,25 @@ fn same_route(a: &interface::Route, b: &interface::Route) -> bool {
         && a.metric == b.metric
         && a.source == b.source
         && a.sourcemask == b.sourcemask
+}
+
+/// Whether installing one of these replaces the other: the same destination,
+/// table and metric once the kernel has filled in its defaults.
+fn same_kernel_route(a: &interface::Route, b: &interface::Route) -> bool {
+    let table = |r: &interface::Route| match r.table {
+        0 => sys::RT_TABLE_MAIN,
+        table => table,
+    };
+    let metric = |r: &interface::Route| match r.metric {
+        0 if r.target.is_ipv6() => 1024,
+        metric => metric,
+    };
+    a.target == b.target
+        && a.mask == b.mask
+        && a.source == b.source
+        && a.sourcemask == b.sourcemask
+        && table(a) == table(b)
+        && metric(a) == metric(b)
 }
 
 /// The vlist key of an address: its prefix. A renewal that only moves a
