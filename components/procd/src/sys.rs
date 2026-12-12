@@ -378,21 +378,37 @@ pub use owrt_platform::procd::compatibility::interface_index as if_nametoindex;
 /// This is a digest for change detection, never for authentication; MD5 is
 /// what the C stores and matching it is the whole point.
 pub fn file_md5(path: &str) -> [u8; 16] {
-    let Ok(data) = std::fs::read(path) else {
-        return [0u8; 16];
-    };
-    md5(&data)
+    std::fs::File::open(path)
+        .and_then(|mut file| owrt_ubus::digest::md5_reader(&mut file))
+        .unwrap_or_default()
 }
-
-use owrt_ubus::digest::md5;
 
 #[cfg(test)]
 mod digest_tests {
-    use super::*;
+    use super::file_md5;
 
     #[test]
-    fn an_unreadable_file_digests_to_zero() {
-        assert_eq!(file_md5("/no/such/file/at/all"), [0u8; 16]);
+    fn file_change_detection_distinguishes_empty_multiblock_and_unreadable() {
+        let path = std::env::temp_dir().join(format!("procd-md5-{}", std::process::id()));
+        let name = path.to_str().unwrap();
+        use std::io::Write;
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        assert_eq!(
+            file_md5(name),
+            0xd41d8cd98f00b204e9800998ecf8427e_u128.to_be_bytes()
+        );
+        // hashlib.md5(bytes(i % 251 for i in range(8193))).digest()
+        let input: Vec<_> = (0..8193).map(|i| (i % 251) as u8).collect();
+        file.write_all(&input).unwrap();
+        drop(file);
+        assert_eq!(
+            file_md5(name),
+            0xd70940b0f2d0a8ac92655d222ce0ecd5_u128.to_be_bytes()
+        );
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(file_md5(name), [0; 16]);
+        // A directory can be opened on Linux, but reading it fails.
+        assert_eq!(file_md5(path.parent().unwrap().to_str().unwrap()), [0; 16]);
     }
 }
 
