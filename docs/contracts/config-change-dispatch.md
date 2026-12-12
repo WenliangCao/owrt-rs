@@ -3,7 +3,7 @@
 > 状态：冻结
 > 日期：2026-08-31
 > 现有实现：`/sbin/reload_config`（`procd` package，17 行 shell）
-> 分类依据：[REPLACEMENT_BOUNDARY.md](../../reports/ax3000t-stock-openwrt-25.12.5/REPLACEMENT_BOUNDARY.md) §3
+> 分类依据：[REPLACEMENT_BOUNDARY.md](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/reports/ax3000t-stock-openwrt-25.12.5/REPLACEMENT_BOUNDARY.md) §3
 > C1 原始实现授权：**无**。R1.1 门通过后仅授权仓库内实现；不授权部署或设备切换。
 
 > R1 勘误：C-03 已按 [决策 0002](../decisions/0002-correct-dotted-name-contract-boundary.md)
@@ -222,11 +222,11 @@ RK-01 要求：**替换实现必须先让"变更已送达"可观测，再改变�
 每个用例标注证据等级，SRC-only 的用例不得被当作已验证行为。
 
 R1.1 的精确 rootfs oracle、golden traces 与故障观察见
-[R1_REFERENCE_ORACLE.md](../../reports/ax3000t-stock-openwrt-25.12.5/R1_REFERENCE_ORACLE.md)。
+[R1_REFERENCE_ORACLE.md](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/reports/ax3000t-stock-openwrt-25.12.5/R1_REFERENCE_ORACLE.md)。
 
 R1.2 候选用同一精确 rootfs 的真实 `uci` 与 BusyBox `md5sum` 对跑：11/11 用例的事件
 顺序、事件集合和完整基线字节均与原实现一致；6/6 故障注入通过。见
-[R1_IMPLEMENTATION.md](../../reports/ax3000t-stock-openwrt-25.12.5/R1_IMPLEMENTATION.md)。
+[R1_IMPLEMENTATION.md](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/reports/ax3000t-stock-openwrt-25.12.5/R1_IMPLEMENTATION.md)。
 
 ## 11. 资源边界与转义（R92）
 
@@ -256,7 +256,7 @@ trace 接口是 UTF-8，文件名展示仍使用既有有损转换，
 
 规范化期间取消时退出 75、不投递事件、不推进基线；投递期间取消仍按既有规则停止后续投递并保留基线，
 已经发送的事件不会被撤销。实机覆盖配置/delta/覆盖配置三种锁的超时、SIGTERM、重试恢复及基线/事件断言，
-见 [R95 修复记录](../reviews/R95_DEFECT_FIXES.md)。
+见 [R95 修复记录](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/R95_DEFECT_FIXES.md)。
 
 
 ## 13. 2026-09-29：进程内顺序事件投递

@@ -9,7 +9,7 @@ v0.4.1 起镜像默认开启上游容错（对冲重试、熔断、预取）。�
 ## 有意与 C 不同
 
 2026-10-06 由用户逐类确认或按 C 缺陷处理。完整的证据和 C 行号见归档的
-[原表](../dnsmasq/M5_BEHAVIOR_DIFFERENCES.md)。
+[原表](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/dnsmasq/M5_BEHAVIOR_DIFFERENCES.md)。
 
 **不让一个慢读写方拖住全部服务**
 
