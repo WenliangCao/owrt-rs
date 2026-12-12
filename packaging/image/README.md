@@ -27,64 +27,30 @@
 
 See [the research log](../../docs/platform/mt7981b/RESEARCH_LOG_20261204-05.md).
 
-The current stable Latest is **v0.3.3 / OpenWrt 25.12.6**. Its
-`native-25.12.6.json` fixes the standard executable paths, original file owners
-and exact stock hashes for the AX3000T image. The original packages continue to
-supply configuration, libraries and execution-plane helpers. The accepted
-dnsmasq init script and ubus ACL are the only two integration-file replacements;
-their original and replacement hashes are pinned in the image specification.
-`owrt-control-plane 0.3.3-r1` owns eleven executable paths and these two files through APK v3 `replaces`
-and `replaces-priority`; its stock package dependencies are pinned to the
-versions whose recovery copies were verified. The older `owrt-*` switch packages
-conflict with this package and are excluded from the final image. The historical
-`native-25.12.5.json` and its source/profile/ELF identities remain unchanged.
-The same published image passed canonical rebuild, offline qualification and
-configuration-preserving deployment. The first 20-minute observation passed
-60 of 61 health samples, with one DNS query timeout whose cause remains unknown.
-Continued observation then completed 61 consecutive passing samples spanning
-20 minutes; the temporary rollback guard was removed. No additional physical
-power-cycle or long-term stability test was performed. See the
-[build record](../../docs/reviews/V033_RELEASE_20261023.md) and
-[deployment record](../../docs/reviews/V033_DEPLOY_20261023.md).
+The current release is **v0.4.1 / OpenWrt 25.12.6**. `native-25.12.6.json` fixes
+the standard executable paths, original file owners and exact stock hashes for
+the AX3000T image. The original packages continue to supply configuration,
+libraries and execution-plane helpers. The dnsmasq init script and ubus ACL are
+the only two control-plane integration files replaced. `owrt-control-plane`
+owns eleven executable paths and these two files through APK v3 `replaces` and
+`replaces-priority`; its stock package dependencies are pinned to the versions
+whose recovery copies were verified. The older `owrt-*` switch packages conflict
+with this package and are excluded from the final image.
 
-The eleventh program is scoped `odhcpd-rs` at `/usr/sbin/odhcpd`. Its original
-`odhcpd-ipv6only` package still supplies init, defaults and `odhcpd-update`.
-The exact accepted SDK ELF is pinned like the other programs. Historical
-native-ten manifests and complete twelve-file recovery sets remain supported.
-
-## Historical v0.3.0 qualification
-
-The release target in the following historical record was v0.3.0 because it added a new component. The user
-authorized one idle/Renew fix and one limited device comparison; both metrics
-passed. The recipe now pins SDK ELF
-`589226a178668c0e53fa8db5ff726e2b4e69464f9521355fad229b1862c3043e`
-from source `162d9ba8`, SDK CI `39122603394` (802936 bytes, static).
-The final full device gate has passed all ten metrics: 39 of 40 formal pairs
-improved, one Renew pair was within calibrated noise, and none regressed.
-The image build, finite client trial, flash and publication are authorized and
-pending. No further performance rounds or product optimization are planned.
-See the [full comparison result](../../docs/reviews/ODHCPD_FINAL_FULL_AB_RESULT_20261018.md).
-The earlier image CI `39123811190` (source `346470cd`) was cancelled before this
-gate; a new v0.3.0 image build will use the same version and SDK reference.
-PR #1 remains draft; production is unchanged at v0.2.3 with C odhcpd.
-See the [limited comparison](../../docs/reviews/ODHCPD_IDLE_RENEW_RESULT_20261018.md).
-The [first batch's stop result](../../docs/reviews/ODHCPD_DEVICE_AB_RESULT_20261018.md)
-and the earlier two-metric PASS retain their original scope and evidence.
-Existing v0.2.4 candidate images, measurements
-and qualification reports keep their original versions and hashes; they are not
-renamed or treated as v0.3.0 build evidence.
+`native-25.12.5.json` and the `audit110-r3-*` files are historical recipes.
+Native-ten manifests with twelve recovery files remain readable.
 
 ## Current build and recovery contract
 
 The canonical workflow builds the existing SDK artifacts and runs
-`tools/ci_build_dnsmasq.py` with the unchanged, accepted dnsmasq SDK recipe, then
+`owrt-tools ci-build-dnsmasq` with the unchanged, accepted dnsmasq SDK recipe, then
 `tools/ci_integrate_image.sh`. It creates one native APK and rebuilds the image
 from the pinned original stock image with the official services enabled and without boot-enable flags,
 trial collectors or per-component activation scripts. Final deliverables are
 under `work/native/out/`; `work/out/` contains intermediate build evidence. Final assembly uses an offline APK install and the exact ImageBuilder squashfs, sysupgrade-tar and fwtool tools. It never resolves rolling feeds for the final rootfs. Four Chinese catalogs are rebuilt from the pinned matching LuCI source, checked against production hashes, and delivered as four ordinary translation APKs.
 
 The dnsmasq build locks each version's frozen source, shared-platform, toolchain
-and recipe inputs by their digest (231 inputs for v0.3.3).
+and recipe inputs by their digest (233 inputs for v0.4.1).
 `dnsmasq-build-manifest.json` records the fresh CI ELF, static PIE
 checks and its comparison with the previously accepted SDK ELF. A different
 canonical-host ELF does not inherit runtime qualification merely from matching

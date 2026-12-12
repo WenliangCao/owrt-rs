@@ -1,5 +1,10 @@
 # owrt-fw4
 
+> **Build intermediate.** The released image does not install this package or its
+> switch: `owrt-control-plane` places the program at its standard path (see
+> [docs/RELEASE.md](../../../docs/RELEASE.md)). The switch, `boot-enable` and bind
+> mounts below belong to the retired layered deployment (decision 0022).
+
 Rust replacement (`fw4-rs`) for the firewall4 ucode generator behind `/sbin/fw4`
 (contract C4, decision 0010). Same command surface as `/sbin/fw4`:
 `start|stop|flush|restart|reload|check|print|reload-sets|network|device|zone`.

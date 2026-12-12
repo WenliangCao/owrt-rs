@@ -1,13 +1,35 @@
 # owrt-rs
 
-逐步用 Rust 替换 OpenWrt 中能够替换的部分。当前正式 Latest 为
-[v0.3.3](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.3.3)，基于 **OpenWrt 25.12.6**，
-已完成正式构建、复现、离线验收和保配置真机刷写。首次 20 分钟观察出现一次 DNS
-查询超时，随后连续 20 分钟的 61/61 次健康采样通过，详见[部署记录](docs/reviews/V033_DEPLOY_20261023.md)。
-适用设备为原厂 bootloader、AN8855 硬件版本的 Xiaomi Mi Router AX3000T，
-包含 procd、ubusd、netifd、rpcd、logd、httpd、fw4、uci、reload_config、dnsmasq、odhcpd 共 11 个 Rust 组件。
+用 Rust 替换 OpenWrt 的控制面程序，并针对 MT7981B 优化驱动和数据通路。当前正式版为
+[v0.4.1](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.4.1)，基于 **OpenWrt 25.12.6**。
+
+适用设备：原厂 bootloader、AN8855 硬件版本的 Xiaomi Mi Router AX3000T。
+包含 procd、ubusd、netifd、rpcd、logd、httpd、fw4、uci、reload_config、dnsmasq、odhcpd 共 11 个 Rust 组件，
+对外行为以原版 C 为准。
+
+| 想知道 | 看这里 |
+|---|---|
+| 各组件现状、历史缺陷、验证手段 | [组件现状](docs/COMPONENTS.md) |
+| 构建、发布、升级 | [发布与维护](docs/RELEASE.md) |
+| 断网或无法启动 | [救援手册](docs/RUNBOOK_AX3000T_RECOVERY.md) |
+| 硬件卸载、驱动、平台测量 | [MT7981B 知识库](docs/platform/mt7981b/README.md) |
+| 工作规则、决策、行为合同 | [AGENTS.md](AGENTS.md)、[决策](docs/decisions/README.md)、[合同](docs/contracts/README.md) |
+| 上游网络的已知问题 | [清单](docs/UPSTREAM_KNOWN_ISSUES.md) |
+| 旧报告和审计 | [归档索引](docs/ARCHIVE.md) |
 
 以下按时间倒序记录，日期统一使用 Europe/Berlin。链接指向当时的报告与发布记录。
+
+## 2026-12-12
+
+- 清理旧规定和过期文档：取消已失去依据的限制，重写救援手册，归档过程材料。
+  [决策 0022](docs/decisions/0022-current-engineering-rules.md)
+
+## 2026-12-06
+
+- 发布并刷入 [v0.4.1](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.4.1)：dnsmasq 换成主线源码，
+  默认开启上游容错。实际网络下，超过 1 秒的查询从 900 次里的 51 次降到 4 次。[版本说明](docs/releases/v0.4.1.md)
+- 发布并刷入 [v0.4.0](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.4.0)：修复 mt76 在硬件卸载下的上行
+  建连延迟，默认开启 HFO + WED，5 GHz 饱和下载的 CPU 成本降低 86%；换用完整 wpad。[版本说明](docs/releases/v0.4.0.md)
 
 ## 2026-10-23
 
@@ -189,7 +211,5 @@
 - rpcd 先接管 file/luci 插件，再接管 session/uci/rc 与其余插件对象，停止原 rpcd。
   [插件接管](reports/ax3000t-stock-openwrt-25.12.5/R13_RPCD.md)、[核心接管](reports/ax3000t-stock-openwrt-25.12.5/R17_RPCD_CORE.md)、[完整接管](reports/ax3000t-stock-openwrt-25.12.5/R18_RPCD_PLUGINS.md)
 
-[发布记录](https://github.com/WenliangCao/owrt-rs/releases) ·
-[组件源码](components/) · [发布与恢复说明](docs/RELEASE.md) ·
-[审计及测量报告](docs/reviews/) · [早期报告](reports/ax3000t-stock-openwrt-25.12.5/) ·
+[发布记录](https://github.com/WenliangCao/owrt-rs/releases) · [组件源码](components/) ·
 [公开仓库与历史源码映射](docs/history/PRIVACY_MIGRATION_20261020.md)

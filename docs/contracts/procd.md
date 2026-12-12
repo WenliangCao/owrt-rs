@@ -5,7 +5,10 @@
 这里只记**读源码不会一眼看到、但调用方能观察到**的行为，不重复源码结构。
 差分是 [r65_procd_diff.sh](../../tools/r65_procd_diff.sh)。
 
-本阶段（P3.1）只覆盖 `getpid() != 1` 那一半。`procd.c:main()` 是
+> 状态（2026-12-12）：PID 1 部分（inittab、rcS、hotplug、watchdog）也已实现，Rust procd 自 R74 起是设备的
+> PID 1。本文主要整理监管器一侧的行为。
+
+监管器一侧对应 `getpid() != 1` 的分支。`procd.c:main()` 是
 
 ```c
 if (getpid() != 1)
@@ -15,7 +18,7 @@ else
 ```
 
 所以发货的 `/sbin/procd` 在 PID 1 之外跑就**正好是**一个总线上的服务监管器，
-可以和候选逐字节比对。inittab、rcS、hotplug、watchdog 属于 P3.2，不在这里。
+可以和候选逐字节比对。
 
 ## 1. 一个实例什么时候"有效"
 
