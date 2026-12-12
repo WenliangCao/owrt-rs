@@ -542,7 +542,7 @@ impl Dhcpv6 {
         occupied
     }
 
-    /// `handle_addrlist_change`: a shorter delegation from upstream shrinks the
+    /// `handle_addrlist_change`: a smaller delegation from upstream shrinks the
     /// pool. A lease whose subnet ID fell outside it would now name someone
     /// else's prefix, so it moves to a free ID, or is dropped if none is left
     /// and the client's next Renew gets NoBinding.

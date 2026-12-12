@@ -88,7 +88,7 @@ hostid/name/leasetime 影响分配。依据：`src/dhcpv6-ia.c:402`、`:421`、`
 PD 默认请求 `/62`，先尝试合法 hint，再查找对齐空洞；空间不够可逐步缩至 `/64`。
 分配长度须严格大于来源前缀长度；没有空间回复 `NoPrefixAvail`。绑定后添加经客户端
 地址、服务接口的路由，metric 1024；释放、过期和前缀撤销时移除相应路由。
-上游改为更短的委派后，可用池按最长的来源前缀重算（`set_border_assignment_size`）。子网号落在
+上游改为更小的委派后，可用池按最长的来源前缀重算（`set_border_assignment_size`）。子网号落在
 池外的租约按原长度改分到空位；没有空位就释放，客户端下次 Renew 得到 `NoBinding`。
 NA 不添加此类路由。依据：`src/dhcpv6-ia.c:289`、`:319`、`:342`、`:1043`、`:1226`，
 `src/dhcpv6-ia.h:28`。
