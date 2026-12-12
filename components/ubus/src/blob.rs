@@ -527,7 +527,8 @@ mod tests {
             .msg_field(MsgType::String as u32, "no-nul", b"raw")
             .msg_field(42, "unknown", &[0x80, 0, 0xff])
             .put_u32(3, 7);
-        let attrs: Vec<_> = iter(b.payload()).collect();
+        let payload = b.into_payload();
+        let attrs: Vec<_> = iter(&payload).collect();
         assert_eq!(attrs.len(), 6);
         assert_eq!(attrs[0].payload, b"caf\xff\0tail\0");
         assert_eq!(attrs[0].as_str(), None);
@@ -538,6 +539,7 @@ mod tests {
         let copy = attrs[2].field().unwrap();
         assert_eq!(copy.data, bytes);
         assert_eq!(copy.as_bytes(), name.as_bytes());
+        assert_eq!(copy.as_str(), None);
         assert_eq!(attrs[3].field().unwrap().as_bytes(), None);
         let unknown = attrs[4].field().unwrap();
         assert_eq!((unknown.ty, unknown.data), (42, &[0x80, 0, 0xff][..]));
@@ -582,16 +584,6 @@ mod tests {
         v.extend_from_slice(&[0, 0]);
         assert_eq!(iter(&v).count(), 1);
         assert_eq!(fields(&v).next().unwrap().as_u32(), Some(7));
-    }
-
-    #[test]
-    fn string_field_bytes_are_not_validated() {
-        let mut b = BlobBuf::new();
-        b.msg_field(MsgType::String as u32, "ssid", b"caf\xe9\0");
-        let payload = b.into_payload();
-        let f = fields(&payload).next().unwrap();
-        assert_eq!(f.as_bytes(), Some(&b"caf\xe9"[..]));
-        assert_eq!(f.as_str(), None);
     }
 
     #[test]
