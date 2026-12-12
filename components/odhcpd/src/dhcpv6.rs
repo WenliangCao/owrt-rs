@@ -281,12 +281,67 @@ fn allocated_address(source: &Address, lease: &Lease) -> Option<Ipv6Addr> {
         ))
     } else {
         // C projects an allocated subnet ID onto every shorter source address.
-        // Allocation already checked the available PD pool; a /0 or /32 source
-        // must not be revalidated by a shift or have its upper address bits lost.
+        // Allocation and `rehome_prefixes` keep the ID inside the PD pool; a /0
+        // or /32 source must not be revalidated by a shift or have its upper
+        // address bits lost.
         Some(Ipv6Addr::from(
             (u128::from(source.address) | ((lease.assigned as u128) << 64)) & (u128::MAX << 64),
         ))
     }
+}
+
+/// C's border assignment: how many /64 subnet IDs the PD pool holds. The
+/// longest usable source prefix decides, because one ID is projected onto
+/// every source. `None` when no source can be delegated from.
+fn pd_border(link: &Link, pool: &PoolConfig, now: u64) -> Option<u64> {
+    valid_sources(link, pool, now, LeaseKind::Pd)
+        .into_iter()
+        .map(|address| address.length)
+        .filter(|length| (33..64).contains(length))
+        .max()
+        .map(|length| 1u64 << (64 - length))
+}
+
+/// First fit for one prefix of `length` below `border`, trying `hint` first.
+/// `occupied` holds the other leases' (subnet ID, span), in ID order.
+fn place_pd(occupied: &[(u64, u64)], border: u64, length: u8, hint: u64) -> Option<u64> {
+    let size = 1u64 << (64 - length);
+    let free = hint > 0
+        && hint.is_multiple_of(size)
+        && hint.checked_add(size).is_some_and(|end| {
+            end <= border
+                && occupied
+                    .iter()
+                    .all(|(other, span)| end <= *other || hint >= other + span)
+        });
+    if free {
+        return Some(hint);
+    }
+    let mut current = size;
+    for (id, span) in occupied.iter().copied().chain(std::iter::once((border, 0))) {
+        if current + size <= id.min(border) {
+            return Some(current);
+        }
+        if id >= border {
+            break;
+        }
+        current = current.max(id + span).div_ceil(size) * size;
+    }
+    None
+}
+
+fn pool_and_link<'a>(
+    lease: &Lease,
+    config: &'a Config,
+    kernel: &'a KernelState,
+) -> Option<(&'a PoolConfig, &'a Link)> {
+    let pool = config
+        .pools
+        .iter()
+        .find(|pool| pool.name == lease.pool && pool.dhcpv6)?;
+    let device = pool.ifname.as_deref().unwrap_or(&lease.device);
+    let link = kernel.links.iter().find(|link| link.name == device)?;
+    Some((pool, link))
 }
 
 fn addresses_for(
@@ -435,18 +490,7 @@ impl Dhcpv6 {
         self.installed_routes
             .retain(|route| kernel.routes.contains(route));
         self.leases.retain_mut(|lease| {
-            let Some(pool) = config
-                .pools
-                .iter()
-                .find(|pool| pool.name == lease.pool && pool.dhcpv6)
-            else {
-                return false;
-            };
-            let Some(link) = kernel
-                .links
-                .iter()
-                .find(|link| pool.ifname.as_deref().unwrap_or(&lease.device) == link.name)
-            else {
+            let Some((pool, link)) = pool_and_link(lease, config, kernel) else {
                 return false;
             };
             if !link.running() || !lease.valid(now) || !refresh_host(lease, config, pool) {
@@ -459,6 +503,7 @@ impl Dhcpv6 {
             lease.addresses = addresses_for(lease, link, pool, now, false);
             true
         });
+        self.rehome_prefixes(config, kernel, now);
         for index in 0..self.leases.len() {
             let lease = self.leases[index].clone();
             if let Err(error) = self.install_routes(&lease, apply) {
@@ -483,6 +528,51 @@ impl Dhcpv6 {
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    /// The subnet IDs the pool's prefix leases hold, in ID order.
+    fn occupied_prefixes(&self, pool: &str, now: u64) -> Vec<(u64, u64)> {
+        let mut occupied: Vec<_> = self
+            .leases
+            .iter()
+            .filter(|lease| lease.pool == pool && lease.kind == LeaseKind::Pd && lease.valid(now))
+            .map(|lease| (lease.assigned, 1u64 << (64 - lease.prefix_length)))
+            .collect();
+        occupied.sort_unstable();
+        occupied
+    }
+
+    /// `handle_addrlist_change`: a shorter delegation from upstream shrinks the
+    /// pool. A lease whose subnet ID fell outside it would now name someone
+    /// else's prefix, so it moves to a free ID, or is dropped if none is left
+    /// and the client's next Renew gets NoBinding.
+    fn rehome_prefixes(&mut self, config: &Config, kernel: &KernelState, now: u64) {
+        let mut outside = Vec::new();
+        self.leases.retain(|lease| {
+            let fits = lease.kind != LeaseKind::Pd
+                || pool_and_link(lease, config, kernel)
+                    .and_then(|(pool, link)| pd_border(link, pool, now))
+                    .is_some_and(|border| lease.assigned < border);
+            if !fits {
+                outside.push(lease.clone());
+            }
+            fits
+        });
+        outside.sort_by_key(|lease| lease.assigned);
+        for mut lease in outside {
+            let Some((pool, link)) = pool_and_link(&lease, config, kernel) else {
+                continue;
+            };
+            let occupied = self.occupied_prefixes(&lease.pool, now);
+            let Some(assigned) = pd_border(link, pool, now)
+                .and_then(|border| place_pd(&occupied, border, lease.prefix_length, 0))
+            else {
+                continue;
+            };
+            lease.assigned = assigned;
+            lease.addresses = addresses_for(&lease, link, pool, now, false);
+            self.leases.push(lease);
+        }
     }
 
     fn allocate_na(&self, context: &RequestContext<'_>, duid: &[u8], fixed: u64) -> Option<u64> {
@@ -532,55 +622,12 @@ impl Dhcpv6 {
         requested: u8,
         hint: u32,
     ) -> Option<(u64, u8)> {
-        let largest_source = valid_sources(
-            context.link,
-            context.pool,
-            context.clock.seconds(),
-            LeaseKind::Pd,
-        )
-        .into_iter()
-        .filter(|address| address.length > 32 && address.length < 64)
-        .map(|address| address.length)
-        .max()?;
-        let border = 1u64 << (64 - largest_source);
-        for length in requested.max(context.pool.pd_min_len).clamp(33, 64)..=64 {
-            let size = 1u64 << (64 - length);
-            let mut occupied: Vec<_> = self
-                .leases
-                .iter()
-                .filter(|lease| {
-                    lease.pool == context.pool.name
-                        && lease.kind == LeaseKind::Pd
-                        && lease.valid(context.clock.seconds())
-                })
-                .map(|lease| (lease.assigned, 1u64 << (64 - lease.prefix_length)))
-                .collect();
-            occupied.sort_unstable();
-            let available = |id: u64| {
-                id > 0
-                    && id.is_multiple_of(size)
-                    && id.checked_add(size).is_some_and(|end| {
-                        end <= border
-                            && occupied
-                                .iter()
-                                .all(|(other, span)| end <= *other || id >= other + span)
-                    })
-            };
-            if available(u64::from(hint)) {
-                return Some((u64::from(hint), length));
-            }
-            let mut current = size;
-            for (id, span) in occupied.iter().copied().chain(std::iter::once((border, 0))) {
-                if current + size <= id.min(border) {
-                    return Some((current, length));
-                }
-                if id >= border {
-                    break;
-                }
-                current = current.max(id + span).div_ceil(size) * size;
-            }
-        }
-        None
+        let now = context.clock.seconds();
+        let border = pd_border(context.link, context.pool, now)?;
+        let occupied = self.occupied_prefixes(&context.pool.name, now);
+        (requested.max(context.pool.pd_min_len).clamp(33, 64)..=64).find_map(|length| {
+            place_pd(&occupied, border, length, u64::from(hint)).map(|id| (id, length))
+        })
     }
 
     /// The route callback must return only after the kernel ACK. A failed PD
@@ -1710,6 +1757,92 @@ mod tests {
             engine.pending_routes()[0].destination,
             Prefix::new("fd00:2:0:4::".parse().unwrap(), 62).unwrap()
         );
+    }
+
+    #[test]
+    fn a_shrunken_pool_moves_or_drops_prefixes_outside_it() {
+        let (mut config, mut link) = fixture();
+        config.pools[0].ra_flags = 0xc0;
+        link.addresses[1].length = 56;
+        let mut engine = Dhcpv6::default();
+        let request = |engine: &mut Dhcpv6, iaid: u32, hint: &str| {
+            let hint = LeaseAddress {
+                address: hint.parse().unwrap(),
+                length: 62,
+                preferred_until: 0,
+                valid_until: 0,
+            };
+            engine
+                .handle(
+                    &packet(3, IA_PD, iaid, Some(hint)),
+                    context(&config, &link),
+                    &mut |_, _| Ok(()),
+                )
+                .reply
+                .unwrap();
+        };
+        // a /62 each at subnet IDs 4, 0x20, 0x24, 0x28 and 0x2c
+        for (iaid, hint) in [
+            (1, "fd00:1:0:4::"),
+            (2, "fd00:1:0:20::"),
+            (3, "fd00:1:0:24::"),
+            (4, "fd00:1:0:28::"),
+            (5, "fd00:1:0:2c::"),
+        ] {
+            request(&mut engine, iaid, hint);
+        }
+        let held = |engine: &Dhcpv6| {
+            let mut held: Vec<_> = engine
+                .leases()
+                .iter()
+                .map(|lease| (lease.iaid, lease.assigned))
+                .collect();
+            held.sort_unstable();
+            held
+        };
+        assert_eq!(
+            held(&engine),
+            [(1, 4), (2, 0x20), (3, 0x24), (4, 0x28), (5, 0x2c)]
+        );
+        // The upstream now delegates a /60: IDs 1 to 15, so three /62s.
+        link.addresses[1].length = 60;
+        let kernel = KernelState {
+            routes: engine.pending_routes().to_vec(),
+            links: vec![link.clone()],
+        };
+        engine
+            .reconcile(
+                &config,
+                &kernel,
+                Clock {
+                    monotonic_ms: 101_000,
+                    unix_seconds: 2_000_000_001,
+                },
+                &mut |_, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(held(&engine), [(1, 4), (2, 8), (3, 12)]);
+        let mut destinations: Vec<_> = engine
+            .pending_routes()
+            .iter()
+            .map(|route| route.destination.address)
+            .collect();
+        destinations.sort_unstable();
+        assert_eq!(
+            destinations,
+            ["fd00:1:0:4::", "fd00:1:0:8::", "fd00:1:0:c::"]
+                .map(|address| address.parse::<Ipv6Addr>().unwrap())
+        );
+        // The dropped binding is unknown on Renew.
+        let reply = engine
+            .handle(
+                &packet(5, IA_PD, 4, None),
+                context(&config, &link),
+                &mut |_, _| Ok(()),
+            )
+            .reply
+            .unwrap();
+        assert_eq!(ia_status(&reply, IA_PD), 3);
     }
 
     #[test]
