@@ -220,14 +220,14 @@ fn l_opt(s: &Section, name: &str) -> Vec<String> {
     }
 }
 
-/// UCI's boolean spelling: `1/on/true/enabled/yes` are true, everything else
-/// false. netifd goes through blobmsg_parse, which uses the same set.
+/// `uci_attr_to_blob`: `1`/`true` and `0`/`false`. Any other spelling, `on`
+/// and `off` included, adds no attribute, so the option keeps its default.
 fn b_opt(s: &Section, name: &str) -> Option<bool> {
-    let v = s_opt(s, name)?;
-    Some(matches!(
-        v.as_str(),
-        "1" | "on" | "true" | "enabled" | "yes"
-    ))
+    match s_opt(s, name)?.as_str() {
+        "1" | "true" => Some(true),
+        "0" | "false" => Some(false),
+        _ => None,
+    }
 }
 
 fn n_opt<T: std::str::FromStr>(s: &Section, name: &str) -> Option<T> {
@@ -644,10 +644,11 @@ fn parse_interface(s: &Section, c: &mut Config, where_: &str) {
     }
     i.device = s_opt(s, "device").or_else(|| s_opt(s, "ifname"));
     i.auto = b_opt(s, "auto");
-    // `config_parse_interface`: `disabled` "1" or "true" (exactly those) skips
-    // the section entirely -- no interface object, no ubus object, nothing
-    // in the dump. Creating it with autostart off was R81 F13.
-    if matches!(s_opt(s, "disabled").as_deref(), Some("1") | Some("true")) {
+    // `config_parse_interface`: `disabled` exactly "1" skips the section
+    // entirely -- no interface object, no ubus object, nothing in the dump.
+    // Creating it with autostart off was R81 F13. "true" does not count here,
+    // unlike in a route section.
+    if s_opt(s, "disabled").as_deref() == Some("1") {
         return;
     }
 
@@ -708,7 +709,11 @@ fn parse_interface(s: &Section, c: &mut Config, where_: &str) {
             i.ip6assign = Some(v);
         }
     }
-    i.ip6hint = s_opt(s, "ip6hint").and_then(|v| u32::from_str_radix(v.trim(), 16).ok());
+    // the hint is rounded down to a multiple of the assignment's own size
+    let subnets = 1u32 << (64 - i.ip6assign.unwrap_or(64).max(33));
+    i.ip6hint = s_opt(s, "ip6hint")
+        .and_then(|v| u32::from_str_radix(v.trim(), 16).ok())
+        .map(|hint| hint & !(subnets - 1));
     // uci_to_blob uses strtol(base 0), then stores the low 32 bits. Lists
     // cannot supply an INT32 policy value, even when they have one entry.
     i.ip6weight = match opt(s, "ip6weight") {
@@ -956,19 +961,45 @@ mod tests {
     }
 
     #[test]
-    fn uci_boolean_spellings_all_work() {
+    fn only_the_blob_boolean_spellings_count() {
         for (text, want) in [
-            ("1", true),
-            ("on", true),
-            ("true", true),
-            ("yes", true),
-            ("0", false),
-            ("off", false),
+            ("1", Some(true)),
+            ("true", Some(true)),
+            ("0", Some(false)),
+            ("false", Some(false)),
+            ("on", None),
+            ("yes", None),
+            ("off", None),
         ] {
             let c = parse(&pkg(&format!(
                 "config interface lan\n\toption proto 'static'\n\toption auto '{text}'\n"
             )));
-            assert_eq!(c.interfaces[0].auto, Some(want), "for {text}");
+            assert_eq!(c.interfaces[0].auto, want, "for {text}");
+        }
+    }
+
+    #[test]
+    fn only_disabled_1_drops_an_interface() {
+        for (text, kept) in [("1", 0), ("true", 1), ("0", 1)] {
+            let c = parse(&pkg(&format!(
+                "config interface lan\n\toption proto 'static'\n\toption disabled '{text}'\n"
+            )));
+            assert_eq!(c.interfaces.len(), kept, "for {text}");
+        }
+    }
+
+    #[test]
+    fn a_hint_is_aligned_to_the_assignment() {
+        for (length, hint, want) in [
+            ("60", "11", 0x10),
+            ("60", "1", 0),
+            ("64", "11", 0x11),
+            ("56", "1ff", 0x100),
+        ] {
+            let c = parse(&pkg(&format!(
+                "config interface lan\n\toption proto 'static'\n\toption ip6assign '{length}'\n\toption ip6hint '{hint}'\n"
+            )));
+            assert_eq!(c.interfaces[0].ip6hint, Some(want), "{hint} in a /{length}");
         }
     }
 

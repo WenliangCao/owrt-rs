@@ -162,7 +162,7 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   新建且非 external 的设备才清状态。非成员 NOT_FOUND；配置里的口 `remove` 回 0 不动；主设备就是它 → 0；
   非网桥主设备 add → NOT_SUPPORTED，remove → INVALID_ARGUMENT；接口无 device 时 C 会把该设备
   hotplug 成主设备——本构建不做，回 NOT_SUPPORTED（**有意偏离**）。
-- **disabled**（F13）：`option disabled '1'|'true'`（严格这两个拼写）→ 整段跳过，无接口对象、无 ubus 对象。
+- **disabled**（F13）：`option disabled '1'`（只认这一个拼写，`true` 不算）→ 整段跳过，无接口对象、无 ubus 对象。
 - **不再拒绝 reload**（F14）：不认识的段、不支持的 device type、坏 macaddr 记 warning 并跳过
   该项；无效静态地址使所属接口 SETUP 失败，均不阻断其他接口的 reload。
   `config route`/`route6` 现在实现（target/netmask/gateway/metric/mtu/table/type/
