@@ -19,7 +19,7 @@ git show archive/docs-20261212:docs/reviews/V033_RELEASE_20261023.md
 |---|---:|---|
 | `docs/dnsmasq/` | 1047 | dnsmasq 各阶段记录、审计和原始证据 |
 | `docs/reviews/` | 801 | 部署、发布和性能评审记录 |
-| `reports/` | 547 | 25.12.5 时期的 轮次报告（R01–R92） |
+| `reports/` | 547 | 25.12.5 时期的轮次报告（R01–R92） |
 | `archive/` | 29 | 2026-09 的阶段计划和拆机恢复设计 |
 | `docs/` | 11 | R90–R95 续作笔记、ubusd 研究、组件计划 |
 | `docs/prompts/` | 10 | 交给其他会话的提示词 |
