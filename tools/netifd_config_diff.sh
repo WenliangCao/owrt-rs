@@ -5,15 +5,16 @@
 #
 #   routes    static routes after ifdown/ifup, after an edit of one route's
 #             protocol, after a metric change and after a removal, with every
-#             kernel event on the way
+#             kernel event on the way; a type that moves one to the local table
 #   proto     a kept link update, also with `ifname` (ppp's ipv6-up), and
 #             protocol routes on an interface with a metric
 #   options   ip6hint alignment, `auto off`, `disabled true`, `zone`
 #   dynamic   add_dynamic across a reload, ifdown, a section taking over and
 #             a second request; what its scripts make of the request's types
-#   alias     `option device '@wired'`, and the one ppp6-up creates itself
+#   alias     `option device '@wired'`, two that arrive in one reload with the
+#             interface below them, and the one ppp6-up creates itself
 #   wireless  when a reload, ifdown or ifup runs a radio's handler, and with
-#             which interfaces
+#             which interfaces; a network that leaves its bridge
 #
 # Two deliberate differences are asserted on the Rust side alone: a radio put
 # back while it is being torn down starts again (decision 0026), and a route
@@ -230,7 +231,14 @@ uci delete network.r1; reload; say 'routes: first route removed'; kernel veth0
 say 'routes: the first of an interface'; uci set network.r3=route; uci set network.r3.interface=aa
 uci set network.r3.target=172.29.0.0/16; reload; status aa
 uci set network.r3.mtu=1430; reload; ip route show 172.29.0.0/16 > /tmp/out/mtu
-uci set network.r3.mtu=1420; reload; kernel veth2; uci delete network.r3; reload; kernel veth2
+uci set network.r3.mtu=1420; reload; kernel veth2
+say 'routes: a type with a table of its own'
+uci delete network.r3.mtu
+for type in local '' local blackhole ''; do
+	if [ -n "$type" ]; then uci set network.r3.type=$type; else uci delete network.r3.type; fi
+	reload; echo "-- type '$type'"; ip -4 route show table local | grep '^local 172\|^172'; ip -4 route show | grep 172.29
+done
+uci delete network.r3; reload; kernel veth2
 
 say 'alias: the interface below goes down and comes back'; status over; kernel veth0
 ubus call network.interface.wired down; sleep 2; status over; kernel veth0
@@ -238,6 +246,23 @@ ubus call network.interface.wired up; sleep 2; status over; kernel veth0
 say 'alias: reload, and onto another interface'; reload; status over
 uci set network.over.device=@aa; reload; status over; kernel veth0; kernel veth2
 uci set network.over.device=@wired; reload; status over
+say 'alias: new together with the interface below it'
+uci batch <<B
+set network.np=interface
+set network.np.device=veth14
+set network.np.proto=static
+set network.np.ipaddr=10.11.1.1/24
+set network.na=interface
+set network.na.device=@np
+set network.na.proto=static
+set network.na.ipaddr=10.11.2.1/24
+set network.nz=interface
+set network.nz.device=@np
+set network.nz.proto=static
+set network.nz.ipaddr=10.11.3.1/24
+B
+for again in '' ' again'; do reload; echo "reload$again"; status na; status nz; kernel veth14; done
+uci delete network.np; uci delete network.na; uci delete network.nz; reload; kernel veth14
 
 say options; ubus list 'network.interface.*'; kernel veth2; kernel veth4; kernel veth6
 uci set network.aa.zone=guest; reload; status aa
@@ -308,6 +333,12 @@ for net in wired brnet aa; do
 	# new one's index; netifd-rs keeps the bridge.
 	reload; [ $net = brnet ] && handler > /dev/null || handler
 done
+# On the way back the C makes the bridge anew and runs the handler a second
+# time for its index, with the same config.
+for device in veth14 br-x; do
+	say "wireless: brnet moves to $device"
+	uci set network.brnet.device=$device; reload; handler 3 | uniq; reload; handler
+done
 say 'wireless: a radio that has given up'
 uci set wireless.radio1=wifi-device; uci set wireless.radio1.type=bad; reload wireless; handler 3
 reload wireless; handler 3
@@ -351,6 +382,9 @@ run_side c
 # an empty or broken reference would make two failures look like agreement
 grep -q '172.31.0.0/16 via 10.0.0.254 proto \(99\|openr\)' "$out/c.txt" &&
 	grep -q '10.9.0.0/24 via 10.6.6.2 dev veth8 *metric 77' "$out/c.txt" ||
+	# ppp6-up made wan_6 on ppp0 and its DHCPv6 client runs there
+	sed -n "/^##### alias: ppp6-up/,/^##### dynamic/p" "$out/c.txt" | tr '\n' ' ' |
+		grep -q -- '-- status wan_6 false true true ppp0 true .*-- status wan_6 false true true ppp0 true .*odhcp6c .* ppp0 ' ||
 	{ echo "netifd_config_diff: the C side did not run as expected"; tail -20 "$out/c.txt"; exit 2; }
 [ -z "$mtu" ] || { echo "the C kept a route given an mtu; decision 0027 no longer applies"; fail=1; }
 run_side rs

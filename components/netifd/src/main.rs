@@ -751,6 +751,9 @@ impl Netifd {
                     if let Err(e) = self.register_interface(&name) {
                         logging::log!(Warning, "cannot register {name}: {e}");
                     }
+                    // The interface below may have come up earlier in this walk,
+                    // before there was an alias to tell.
+                    self.alias_sync(&name);
                     if nc.auto.unwrap_or(true) {
                         self.iface_up(&name);
                     }
@@ -2514,7 +2517,7 @@ impl Netifd {
             }
         }
         for r in &old.routes {
-            if !r.enabled || new.routes.iter().any(|n| same_route(n, r)) {
+            if !r.enabled || new.routes.iter().any(|n| same_kernel_route(n, r)) {
                 continue;
             }
             let _ = self.sys.del_route(devidx, &sys_route(r));
@@ -5634,13 +5637,27 @@ fn same_route(a: &interface::Route, b: &interface::Route) -> bool {
         && a.sourcemask == b.sourcemask
 }
 
+/// The table a route ends up in. Without `option table` or `ip4table` the types
+/// that belong to the host go to the local table (`system_rt`).
+fn kernel_table(r: &interface::Route) -> u32 {
+    use interface::devroute::{SRCTABLE, TABLE, TYPE};
+    let host = r.flags & TYPE != 0
+        && matches!(
+            r.ty as u8,
+            sys::RTN_LOCAL | sys::RTN_BROADCAST | sys::RTN_NAT | sys::RTN_ANYCAST
+        );
+    if host && r.flags & (TABLE | SRCTABLE) == 0 {
+        u32::from(sys::RT_TABLE_LOCAL)
+    } else if r.table == 0 {
+        sys::RT_TABLE_MAIN
+    } else {
+        r.table
+    }
+}
+
 /// Whether installing one of these replaces the other: the same destination,
 /// table and metric once the kernel has filled in its defaults.
 fn same_kernel_route(a: &interface::Route, b: &interface::Route) -> bool {
-    let table = |r: &interface::Route| match r.table {
-        0 => sys::RT_TABLE_MAIN,
-        table => table,
-    };
     let metric = |r: &interface::Route| match r.metric {
         0 if r.target.is_ipv6() => 1024,
         metric => metric,
@@ -5649,7 +5666,7 @@ fn same_kernel_route(a: &interface::Route, b: &interface::Route) -> bool {
         && a.mask == b.mask
         && a.source == b.source
         && a.sourcemask == b.sourcemask
-        && table(a) == table(b)
+        && kernel_table(a) == kernel_table(b)
         && metric(a) == metric(b)
 }
 
@@ -5913,6 +5930,11 @@ impl Netifd {
         let (mut disabled, mut bridges) = (Vec::new(), Vec::new());
         let mut changed = false;
         for (section, networks) in sections {
+            let known = self.wradios[at]
+                .bridges
+                .iter()
+                .find(|(s, _)| *s == section)
+                .map(|(_, index)| *index);
             let (mut enabled, mut ifindex) = (None, None);
             for network in networks {
                 let Some(i) = self.iface_index(&network) else {
@@ -5924,17 +5946,15 @@ impl Netifd {
                     let mut devices = self.cfg.devices.iter();
                     devices.any(|d| d.name == *dev && d.kind.as_deref() == Some("bridge"))
                 });
-                if let Some(index) = bridge.and_then(|dev| self.sys.if_index(dev).ok()) {
-                    ifindex = Some(index).filter(|index| *index != 0).or(ifindex);
+                if let Some(bridge) = bridge {
+                    // a bridge that is gone keeps its last index in the C; a
+                    // network that moved off its bridge has none
+                    ifindex = match self.sys.if_index(bridge) {
+                        Ok(index) if index != 0 => Some(index),
+                        _ => ifindex.or(known),
+                    };
                 }
             }
-            let known = self.wradios[at]
-                .bridges
-                .iter()
-                .find(|(s, _)| *s == section)
-                .map(|(_, index)| *index);
-            // a bridge that is gone keeps its last index in the C
-            let ifindex = ifindex.or(known);
             if enabled == Some(false) {
                 disabled.push(section.clone());
             } else if ifindex != known {
@@ -6694,10 +6714,12 @@ impl Netifd {
     /// The radios a `network.wireless` read method addresses.
     fn wireless_selected(&self, data: &[u8]) -> Result<Vec<&wireless::Radio>, i32> {
         let device = ubus::wireless_read_device(data)?.unwrap_or_default();
-        let device = device.split(|byte| *byte == 0).next().unwrap_or_default();
+        // the whole string decides whether there is a selector, the C string
+        // which radio it names
         if device.is_empty() {
             return Ok(self.wireless_devices().collect());
         }
+        let device = device.split(|byte| *byte == 0).next().unwrap_or_default();
         self.wireless_devices()
             .find(|radio| radio.name.as_bytes() == device)
             .map(|radio| vec![radio])
@@ -6956,11 +6978,7 @@ fn sys_route(r: &interface::Route) -> sys::Route {
     };
     k.nexthop = r.nexthop;
     k.metric = r.metric;
-    k.table = if r.table != 0 {
-        r.table
-    } else {
-        sys::RT_TABLE_MAIN
-    };
+    k.table = kernel_table(r);
     k.mtu = (r.flags & interface::devroute::MTU != 0).then_some(r.mtu);
     if r.flags & interface::devroute::ONLINK != 0 {
         k.onlink = true;
@@ -7122,6 +7140,32 @@ mod proto_keep_tests {
             new.iter().map(|r| r.enabled).collect::<Vec<_>>(),
             [true, false, false, false]
         );
+    }
+
+    #[test]
+    fn a_route_type_decides_the_table_until_one_is_configured() {
+        use interface::devroute::{SRCTABLE, TABLE, TYPE};
+        let plain =
+            interface::Route::new("10.9.0.0".parse().unwrap(), 16, "0.0.0.0".parse().unwrap());
+        for (ty, flags, table, kernel) in [
+            (0, 0, 0, sys::RT_TABLE_MAIN),
+            (sys::RTN_LOCAL, TYPE, 0, 255),
+            (sys::RTN_BROADCAST, TYPE, 0, 255),
+            (sys::RTN_NAT, TYPE, 0, 255),
+            (sys::RTN_ANYCAST, TYPE, 0, 255),
+            (sys::RTN_BLACKHOLE, TYPE, 0, sys::RT_TABLE_MAIN),
+            (sys::RTN_LOCAL, TYPE | TABLE, 254, 254),
+            (sys::RTN_LOCAL, TYPE | SRCTABLE, 100, 100),
+        ] {
+            let mut typed = plain.clone();
+            typed.ty = ty.into();
+            typed.flags = flags;
+            typed.table = table;
+            assert_eq!(sys_route(&typed).table, kernel, "type {ty} table {table}");
+            let same = kernel == sys::RT_TABLE_MAIN;
+            assert_eq!(same_kernel_route(&typed, &plain), same);
+            assert_eq!(same_kernel_route(&plain, &typed), same);
+        }
     }
 
     #[test]
@@ -7444,6 +7488,19 @@ mod wireless_retry_tests {
         assert!(!n.wradios[0].retry_setup_failed);
         assert_eq!(calls(&mut n), four);
         assert!(n.wradios[0].retry_setup_failed);
+
+        // Only a really empty selector means every radio.
+        let select = |device: &[u8]| {
+            let mut b = BlobBuf::new();
+            let value = [device, b"\0"].concat();
+            b.msg_field(owrt_ubus::blob::MsgType::String as u32, "device", &value);
+            n.wireless_selected(b.payload()).map(|radios| radios.len())
+        };
+        assert_eq!(n.wireless_selected(&[]).unwrap().len(), 1);
+        assert_eq!(select(b""), Ok(1));
+        assert_eq!(select(b"radio0\0tail"), Ok(1));
+        assert_eq!(select(b"\0tail"), Err(status::NOT_FOUND));
+        assert_eq!(select(b"radio1"), Err(status::NOT_FOUND));
 
         drop(n);
         peer.join().unwrap();

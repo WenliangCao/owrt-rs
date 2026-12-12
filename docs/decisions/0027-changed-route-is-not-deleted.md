@@ -11,6 +11,9 @@
 
 与 C 一样先装新的。新路由和旧路由的目的地址、来源、路由表、metric 都相同，即内核已经替换时，不再删除旧的。新路由没装成功时照常删除。
 
+路由表指内核里实际所在的表：没有写 `table` 时，`type` 为 `local`、`broadcast`、`nat`、`anycast` 的路由在 local 表，其余在 main 表。
+因此 `type` 在这两类之间切换时旧路由仍在另一张表里，照常删除，与 C 一致。
+
 ## 调用方与可见变化
 
 - 调用方：修改静态路由后的 `network reload`（LuCI 保存、`reload_config`）。
@@ -18,4 +21,4 @@
 
 ## 测试
 
-`tools/netifd_config_diff.sh`：veth0 上的路由事件逐条与 C 比较；`r3` 加 `mtu` 后，C 一侧必须没有这条路由，本实现必须有。
+`tools/netifd_config_diff.sh`：veth0 上的路由事件逐条与 C 比较；`r3` 加 `mtu` 后，C 一侧必须没有这条路由，本实现必须有；`r3` 的 `type` 来回切换后两张表与 C 一致。
