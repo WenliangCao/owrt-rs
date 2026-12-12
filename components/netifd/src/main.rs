@@ -6847,3 +6847,120 @@ mod bridge_port_tests {
         let _ = std::fs::remove_dir_all(&sysfs);
     }
 }
+
+#[cfg(test)]
+mod wireless_retry_tests {
+    use super::*;
+    use owrt_ubus::msg::{attr, ty, Header};
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    /// Enough of ubusd for `Objects::register`: every request succeeds and
+    /// every object gets an id.
+    fn serve(listener: UnixListener) {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .write_all(&[0, ty::HELLO, 0, 0, 0, 0, 4, 0, 0, 0, 0, 4])
+            .unwrap();
+        let mut objid = 1000;
+        loop {
+            let mut head = [0; 12];
+            if stream.read_exact(&mut head).is_err() {
+                return;
+            }
+            let request = Header::decode(head[..8].try_into().unwrap()).unwrap();
+            let len = (u32::from_be_bytes(head[8..].try_into().unwrap()) & 0xff_ffff) as usize;
+            stream.read_exact(&mut vec![0; len - 4]).unwrap();
+            let mut answer = |ty, mut body: BlobBuf| {
+                let header = Header {
+                    ty,
+                    seq: request.seq,
+                    peer: request.peer,
+                };
+                stream.write_all(&header.encode()).unwrap();
+                stream.write_all(body.as_bytes()).unwrap();
+            };
+            if request.ty == ty::ADD_OBJECT {
+                objid += 1;
+                let mut ids = BlobBuf::new();
+                ids.put_u32(attr::OBJID, objid);
+                ids.put_u32(attr::OBJTYPE, objid);
+                answer(ty::DATA, ids);
+            }
+            let mut status = BlobBuf::new();
+            status.put_u32(attr::STATUS, 0);
+            answer(ty::STATUS, status);
+        }
+    }
+
+    /// Runs handlers until none is left, as the main loop does.
+    fn settle(n: &mut Netifd) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while n.wcur.is_some() {
+            assert!(std::time::Instant::now() < deadline, "handler still runs");
+            n.wireless_reap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_failing_radio_gets_four_setups_until_it_is_started_again() {
+        let dir = std::env::temp_dir().join(format!("netifd-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("wireless")).unwrap();
+        std::fs::create_dir(dir.join("config")).unwrap();
+        std::fs::write(dir.join("config/network"), "").unwrap();
+        std::fs::write(
+            dir.join("config/wireless"),
+            "config wifi-device 'radio0'\n\toption type 'stub'\n",
+        )
+        .unwrap();
+        // The handler exits without ever reporting its interfaces up.
+        let handler = dir.join("wireless/stub.sh");
+        std::fs::write(
+            &handler,
+            "#!/bin/sh\nif [ \"$2\" = dump ]; then\n\techo '{\"name\":\"stub\",\"device\":[],\"iface\":[],\"vlan\":[],\"station\":[]}'\n\texit\nfi\necho \"$2\" >> calls\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&handler, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let socket = dir.join("ubus.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let peer = std::thread::spawn(move || serve(listener));
+        let mut n = Netifd::new(
+            dir.join("config").to_str().unwrap(),
+            socket.to_str(),
+            "/bin/true",
+            "/nonexistent",
+        )
+        .unwrap();
+        n.wirelessdir = dir.join("wireless").to_str().unwrap().to_owned();
+
+        let calls = |n: &mut Netifd| {
+            settle(n);
+            let log = std::fs::read_to_string(dir.join("wireless/calls")).unwrap();
+            std::fs::write(dir.join("wireless/calls"), "").unwrap();
+            log
+        };
+        let four = "setup\nteardown\n".repeat(4);
+
+        n.wireless_load();
+        assert_eq!(calls(&mut n), four);
+        assert!(n.wradios[0].retry_setup_failed);
+        assert_eq!(n.wradios[0].state, wireless::WState::Down);
+
+        // Given up: asking for a setup starts nothing.
+        n.wireless_setup("radio0");
+        assert!(n.wcur.is_none());
+
+        // An explicit start restores the whole budget.
+        n.wireless_start("radio0");
+        assert!(!n.wradios[0].retry_setup_failed);
+        assert_eq!(calls(&mut n), four);
+        assert!(n.wradios[0].retry_setup_failed);
+
+        drop(n);
+        peer.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
