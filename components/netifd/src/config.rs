@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use owrt_uci::model::{OptionValue, Package, Section};
+use owrt_uci::model::{Opt, OptionValue, Package, Section};
 
 /// A configuration problem, named by the section it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -398,6 +398,23 @@ fn parse_globals(s: &Section, c: &mut Config, where_: &str) {
     c.globals.dhcp_default_duid = s_opt(s, "dhcp_default_duid");
 }
 
+/// Names `device_get` gives a meaning beyond an existing netdev. They used to
+/// be accepted without a word and then waited for a device nobody creates.
+/// tools/check_network_config.sh reports the same before an upgrade.
+fn warn_unsupported_device(name: &str, c: &mut Config, where_: &str) {
+    let what = if name.starts_with('@') {
+        "alias"
+    } else if name.contains('.') {
+        "VLAN"
+    } else {
+        return;
+    };
+    c.warnings.push(ConfigError {
+        section: where_.to_string(),
+        message: format!("{what} device '{name}' is not created by this build"),
+    });
+}
+
 fn parse_device(s: &Section, c: &mut Config, where_: &str) {
     let Some(name) = s_opt(s, "name") else {
         c.warnings.push(ConfigError {
@@ -425,6 +442,9 @@ fn parse_device(s: &Section, c: &mut Config, where_: &str) {
     if d.ports.is_empty() {
         // `ifname` is the pre-21.02 spelling and still accepted
         d.ports = l_opt(s, "ifname");
+    }
+    for device in std::iter::once(&d.name).chain(&d.ports) {
+        warn_unsupported_device(device, c, where_);
     }
     if let Some(m) = s_opt(s, "macaddr") {
         match parse_macaddr(&m) {
@@ -629,6 +649,32 @@ fn parse_route(s: &Section, v6: bool, c: &mut Config, where_: &str) {
     });
 }
 
+/// `netifd_add_dynamic`: a request whose fields are the config of an interface
+/// no section describes. Without a `proto` it gets the "none" handler.
+pub fn dynamic_interface(name: &str, options: Vec<(String, OptionValue)>) -> InterfaceConfig {
+    let mut section = Section {
+        name: name.to_string(),
+        ty: "interface".to_string(),
+        anonymous: false,
+        options: options
+            .into_iter()
+            .map(|(name, value)| Opt { name, value })
+            .collect(),
+    };
+    if s_opt(&section, "proto").is_none_or(|proto| proto.is_empty()) {
+        section.options.retain(|o| o.name != "proto");
+        section.options.push(Opt {
+            name: "proto".to_string(),
+            value: OptionValue::Str("none".into()),
+        });
+    }
+    let mut c = Config::default();
+    parse_interface(&section, &mut c, name);
+    c.interfaces
+        .pop()
+        .expect("a section with a proto and no `disabled` is an interface")
+}
+
 fn parse_interface(s: &Section, c: &mut Config, where_: &str) {
     let mut i = InterfaceConfig {
         name: s.name.clone(),
@@ -643,6 +689,15 @@ fn parse_interface(s: &Section, c: &mut Config, where_: &str) {
         return;
     }
     i.device = s_opt(s, "device").or_else(|| s_opt(s, "ifname"));
+    if let Some(device) = &i.device {
+        warn_unsupported_device(device, c, where_);
+    }
+    if s_opt(s, "type").as_deref() == Some("bridge") {
+        c.warnings.push(ConfigError {
+            section: where_.to_string(),
+            message: "a bridge declared in an interface is not supported by this build".into(),
+        });
+    }
     i.auto = b_opt(s, "auto");
     // `config_parse_interface`: `disabled` exactly "1" skips the section
     // entirely -- no interface object, no ubus object, nothing in the dump.
@@ -961,6 +1016,30 @@ mod tests {
     }
 
     #[test]
+    fn a_dynamic_interface_takes_every_option_a_section_would() {
+        let text = |v: &str| OptionValue::Str(v.into());
+        let ic = dynamic_interface(
+            "dyn0",
+            vec![
+                ("device".into(), text("eth7")),
+                ("proto".into(), text("static")),
+                (
+                    "ipaddr".into(),
+                    OptionValue::List(vec!["10.7.7.1/24".into()]),
+                ),
+                ("metric".into(), text("5")),
+                ("zone".into(), text("wan")),
+            ],
+        );
+        assert_eq!(ic.name, "dyn0");
+        assert_eq!(ic.device.as_deref(), Some("eth7"));
+        assert_eq!(ic.ipv4.len(), 1);
+        assert_eq!(ic.metric, 5);
+        assert!(ic.raw.iter().any(|o| o.name == "zone"));
+        assert_eq!(dynamic_interface("dyn1", Vec::new()).proto, "none");
+    }
+
+    #[test]
     fn only_the_blob_boolean_spellings_count() {
         for (text, want) in [
             ("1", Some(true)),
@@ -976,6 +1055,25 @@ mod tests {
             )));
             assert_eq!(c.interfaces[0].auto, want, "for {text}");
         }
+    }
+
+    #[test]
+    fn devices_this_build_does_not_create_are_named() {
+        let c = parse(&pkg(
+            "config device\n\toption name 'br-lan'\n\toption type 'bridge'\n\
+             \tlist ports 'lan2'\n\tlist ports 'lan4.20'\n\
+             config interface iptv\n\toption proto 'dhcp'\n\toption device 'wan.10'\n\
+             config interface wan6\n\toption proto 'dhcpv6'\n\toption device '@wan'\n",
+        ));
+        let messages: Vec<_> = c.warnings.iter().map(|w| w.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "VLAN device 'lan4.20' is not created by this build",
+                "VLAN device 'wan.10' is not created by this build",
+                "alias device '@wan' is not created by this build",
+            ]
+        );
     }
 
     #[test]

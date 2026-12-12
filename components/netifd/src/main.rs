@@ -40,6 +40,7 @@ use owrt_ubus::blob::{self, BlobBuf, MsgType};
 use owrt_ubus::conn::{Connection, Incoming, Request};
 use owrt_ubus::msg::status;
 use owrt_ubus::sys::{PollFd, POLLHUP, POLLIN};
+use owrt_uci::model::{Bytes, OptionValue};
 
 use config::Config;
 use device::{Device, Devices};
@@ -275,6 +276,30 @@ fn proto_l3_device(
         Some(current) if keep => Some((current, true)),
         _ => named.or(main).map(|device| (device, false)),
     }
+}
+
+/// The options of an `add_dynamic` request, in the form a section would give
+/// them. `name` is the section itself, and `disabled` only counts in UCI.
+fn dynamic_options(fields: &[blob::Field]) -> Vec<(String, OptionValue)> {
+    // a blobmsg boolean is an int8, which reads as 0 or 1
+    fn scalar(f: &blob::Field) -> Option<Bytes> {
+        match f.as_str() {
+            Some(text) => Some(text.into()),
+            None => Some(f.as_u32()?.to_string().as_str().into()),
+        }
+    }
+    fields
+        .iter()
+        .filter(|f| !matches!(f.name, "name" | "disabled"))
+        .filter_map(|f| {
+            let value = if f.ty == MsgType::Array as u32 {
+                OptionValue::List(f.children().filter_map(|c| scalar(&c)).collect())
+            } else {
+                OptionValue::Str(scalar(f)?)
+            };
+            Some((f.name.to_string(), value))
+        })
+        .collect()
 }
 
 /// One entry of a protocol's `state->deps`.
@@ -4004,27 +4029,7 @@ impl Netifd {
         if self.interfaces.iter().any(|i| i.name == name) {
             return status::OK;
         }
-        // `get_proto_handler`: no `proto` in the config means the "none"
-        // handler, and the status prints that name
-        let mut ic = config::InterfaceConfig {
-            name: name.clone(),
-            proto: "none".to_string(),
-            ..Default::default()
-        };
-        for f in &fields {
-            match f.name {
-                "proto" => ic.proto = f.as_str().unwrap_or_default().to_string(),
-                "device" | "ifname" => ic.device = f.as_str().map(|s| s.to_string()),
-                "auto" => ic.auto = f.as_bool(),
-                "metric" => ic.metric = f.as_u32().unwrap_or(0),
-                "zone" => ic.raw.extend(f.as_str().map(|zone| config::RawOpt {
-                    name: "zone".to_string(),
-                    values: vec![zone.to_string()],
-                    is_list: false,
-                })),
-                _ => {}
-            }
-        }
+        let ic = config::dynamic_interface(&name, dynamic_options(&fields));
         self.cfg.interfaces.push(ic.clone());
         // `interface_claim_device`: `device_get(iface->device, true)` creates
         // the device object -- and with it its parent's -- so both show up in
