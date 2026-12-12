@@ -22,7 +22,9 @@ put() {
     mv -f "$BASE/$1.new" "$BASE/$1" &&
     sync
 }
-# The contents of `accepted`: what a rollback decision was based on.
+# The contents of `accepted`: what a rollback decision was based on. The last
+# word is different for every confirm, so that a second one in the same boot
+# counts as well.
 accepted_now() { cat "$BASE/accepted" 2>/dev/null || true; }
 # restore ACCEPTED: roll back, unless a confirm is being decided or has
 # succeeded since the caller read ACCEPTED. 75 means: look again.
@@ -130,7 +132,7 @@ case "${1:-}" in
         [ ! -f "$BASE/rollback-requested" ]
         sha256sum -c /usr/share/owrt-control-plane/rust.sha256 >/dev/null
         "$HELPER" bounded 25 /bin/sh "$BASE/native_trial_guard.sh" health 9>&-
-        put accepted "$token $boot"
+        put accepted "$token $boot $(cat /proc/sys/kernel/random/uuid)"
         record 'client confirmed this boot; every future boot still needs fresh confirmation'
         ;;
     run)
@@ -161,6 +163,7 @@ case "${1:-}" in
         fi
         token=$(cat "$BASE/armed")
         boot=$(cat /proc/sys/kernel/random/boot_id)
+        this_boot() { case "$accepted" in "$token $boot "*) ;; *) return 1 ;; esac; }
         count=0
         give_up=
         accepted=$(accepted_now)
@@ -177,7 +180,7 @@ case "${1:-}" in
         if [ -n "$give_up" ]; then
             record "$give_up"
             # Only a confirmation of this very boot overrules it.
-            while [ "$accepted" != "$token $boot" ]; do
+            while ! this_boot; do
                 rc=0
                 restore "$accepted" || rc=$?
                 [ "$rc" -eq 75 ] || exit "$rc"
@@ -188,7 +191,7 @@ case "${1:-}" in
         bad_since=$(uptime_seconds)
         good=0
         healthy=0
-        confirmed=0
+        confirmed=
         while [ -f "$BASE/armed" ] && [ "$(cat "$BASE/armed")" = "$token" ]; do
             if "$HELPER" bounded 25 /bin/sh "$BASE/native_trial_guard.sh" health >/dev/null 2>&1; then
                 health=good
@@ -198,15 +201,16 @@ case "${1:-}" in
             # Read after the probe: a confirmation that arrived during its 25
             # seconds must count before this iteration judges the deadline.
             accepted=$(accepted_now)
-            if [ "$confirmed" -eq 0 ] && [ "$accepted" = "$token $boot" ]; then
+            if this_boot && [ "$accepted" != "$confirmed" ]; then
                 # The shorter limit below is a recovery window from here on,
                 # not a retroactive deadline on the time before confirmation.
-                confirmed=1
+                # Confirming again, which needs a good probe, starts it anew.
+                confirmed=$accepted
                 bad_since=$(uptime_seconds)
             fi
             if [ "$health" = good ]; then
                 good=$((good + 1))
-                if [ "$good" -ge 3 ] && [ "$accepted" = "$token $boot" ]; then
+                if [ "$good" -ge 3 ] && this_boot; then
                     bad_since=$(uptime_seconds)
                     if [ "$healthy" -eq 0 ]; then
                         put unhealthy-boots 0
@@ -225,7 +229,7 @@ case "${1:-}" in
                 fi
             fi
             limit=600
-            [ "$confirmed" -eq 0 ] || limit=300
+            [ -z "$confirmed" ] || limit=300
             now=$(uptime_seconds)
             if [ "$healthy" -eq 0 ] && [ $((now - bad_since)) -ge "$limit" ]; then
                 record "deadline expired after $limit seconds"
