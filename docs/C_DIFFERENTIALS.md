@@ -31,7 +31,7 @@ sudo python3 tools/c_differential.py --inputs <输入目录> --out <新目录>
 | `reload-config` | 11 个正常场景和 17 个故障场景 |
 | `procd` | 服务管理的全部 ubus 操作；已接受的差异见[决策 0024](decisions/0024-procd-service-list-respawn-fields.md) |
 | `odhcpd` | 79 个 DHCPv6/RA 回复；已接受的差异见[决策 0023](decisions/0023-odhcpd-observable-differences.md) |
-| `netifd` | `tools/netifd_suite.sh` 的 33 项，包括真实内核状态 |
+| `netifd` | `tools/netifd_suite.sh` 的 34 项，包括真实内核状态 |
 
 `--prove-red` 给每项换上一个故意改错的 Rust 程序，要求它报错。改动对照脚本后要跑一次，否则“全部通过”可能只是什么都没比。
 
