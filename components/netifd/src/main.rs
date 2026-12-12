@@ -681,7 +681,6 @@ impl Netifd {
                     // everything `interface_change_config` copies over in
                     // place, reload or not
                     let new_routes: Vec<interface::Route> = self.config_routes_for(&nc.name);
-                    let mut routes_changed = false;
                     if let Some(i) = self.iface_index(&name) {
                         let iface = &mut self.interfaces[i];
                         iface.metric = nc.metric;
@@ -698,10 +697,6 @@ impl Netifd {
                         if ch.autostart_changed {
                             iface.autostart = nc.auto.unwrap_or(true);
                         }
-                        let old_keys: Vec<_> =
-                            iface.config_ip.routes.iter().map(route_key).collect();
-                        let new_keys: Vec<_> = new_routes.iter().map(route_key).collect();
-                        routes_changed = old_keys != new_keys;
                     }
                     if ch.reload {
                         logging::log!(Debug, "Reload interface '{name}' because of config changes");
@@ -714,14 +709,12 @@ impl Netifd {
                         self.set_config_state(&name, interface::ConfigState::Reload);
                         continue;
                     }
-                    if routes_changed {
-                        // the config_ip route vlist: departed routes leave the
-                        // kernel, new ones enter it, while the interface is up
-                        self.replace_config_routes(&name, new_routes);
-                    }
                     if ch.reload_ip {
                         self.reload_ip(&name);
                     }
+                    // `config_init_ip` re-parses the routes after the
+                    // interfaces, so their keys already carry a new metric
+                    self.replace_config_routes(&name, new_routes);
                     if ch.delegation {
                         self.update_prefix_delegation();
                     }
@@ -780,6 +773,14 @@ impl Netifd {
             })
             .collect();
         out.sort_by(interface::route_order);
+        // one vlist node per key, and the last section wins
+        out.dedup_by(|later, kept| {
+            let same = interface::route_order(later, kept).is_eq();
+            if same {
+                std::mem::swap(later, kept);
+            }
+            same
+        });
         out
     }
 
@@ -802,7 +803,8 @@ impl Netifd {
             } else {
                 continue;
             };
-            if let Err(e) = self.sys.add_route(di, &sys_route(r)) {
+            let added = self.sys.add_route(di, &sys_route(r));
+            if let Err(e) = &added {
                 logging::log!(
                     Warning,
                     "{name}: cannot add the route to {}/{}: {e}",
@@ -810,7 +812,9 @@ impl Netifd {
                     r.mask
                 );
             }
-            // `route->enabled = _enabled` whatever the kernel said
+            // `route->enabled = _enabled` whatever the kernel said; `failed`
+            // is what makes the next reload try again
+            r.failed = added.is_err();
             r.enabled = true;
         }
         if let Some(idx) = self.iface_index(name) {
@@ -835,9 +839,9 @@ impl Netifd {
     }
 
     /// The config_ip route vlist after a reload that did not need a teardown:
-    /// what left the config leaves the kernel, what entered it is installed
-    /// if the interface is up.
-    fn replace_config_routes(&mut self, name: &str, new: Vec<interface::Route>) {
+    /// what left the config or changed leaves the kernel, what entered it is
+    /// installed if the interface is up, and an unchanged route is not touched.
+    fn replace_config_routes(&mut self, name: &str, mut new: Vec<interface::Route>) {
         let Some(idx) = self.iface_index(name) else {
             return;
         };
@@ -847,9 +851,13 @@ impl Netifd {
             .as_deref()
             .and_then(|d| self.sys.if_index(d).ok())
             .unwrap_or(0);
-        let old = std::mem::replace(&mut self.interfaces[idx].config_ip.routes, new);
+        let mut old = std::mem::take(&mut self.interfaces[idx].config_ip.routes);
+        carry_config_routes(&mut old, &mut new);
+        self.interfaces[idx].config_ip.routes = new;
+        // also while a protocol is still tearing down: nothing else remembers
+        // a route that has left the list
+        self.del_routes(devidx, &old);
         if up && devidx != 0 {
-            self.del_routes(devidx, &old);
             self.apply_config_routes(name, devidx);
         }
     }
@@ -5398,24 +5406,20 @@ fn write_resolv_entries(out: &mut String, ip: &interface::IpSettings, dev: &str)
     }
 }
 
-/// The vlist key of a route: its destination and where it sits, not how it
-/// gets there. See the note on `flush_stale_ip`.
-/// The config_ip route vlist key plus the fields a re-parse can change.
-fn route_key(r: &interface::Route) -> (IpAddr, u8, IpAddr, u32, u32, u32, u32, u32, IpAddr, u8) {
-    (
-        r.target,
-        r.mask,
-        r.nexthop,
-        r.flags,
-        r.metric,
-        r.table,
-        r.mtu,
-        r.ty,
-        r.source,
-        r.sourcemask,
-    )
+/// `__interface_update_route`'s `keep`, for a whole list: a route in `new` that
+/// is already installed as it stands inherits that, and its entry leaves `old`.
+/// What remains in `old` is what has to leave the kernel.
+fn carry_config_routes(old: &mut Vec<interface::Route>, new: &mut [interface::Route]) {
+    for route in new {
+        if let Some(pos) = old.iter().position(|o| keep_proto_route(o, route, 0)) {
+            old.remove(pos);
+            route.enabled = true;
+        }
+    }
 }
 
+/// The vlist key of a route: its destination and where it sits, not how it
+/// gets there. See the note on `flush_stale_ip`.
 fn same_route(a: &interface::Route, b: &interface::Route) -> bool {
     a.target == b.target
         && a.mask == b.mask
@@ -6735,6 +6739,45 @@ mod proto_keep_tests {
         renewed = old.clone();
         renewed.class = Some("metadata-only".into());
         assert!(keep_proto_address(&old, &renewed, 10));
+    }
+
+    #[test]
+    fn a_config_reload_touches_only_the_routes_that_changed() {
+        let route = |target: &str, proto: u32| {
+            let mut r =
+                interface::Route::new(target.parse().unwrap(), 24, "192.0.2.1".parse().unwrap());
+            r.proto = proto;
+            r.flags = interface::devroute::PROTO;
+            r
+        };
+        let fresh = |target: &str, proto: u32| {
+            let mut r = route(target, proto);
+            r.enabled = false;
+            r
+        };
+        let kept = route("198.51.100.0", 4);
+        let reprotocoled = route("203.0.113.0", 4);
+        let removed = route("192.0.2.0", 4);
+        let mut failed = route("10.0.0.0", 4);
+        failed.failed = true;
+        let mut old = vec![
+            kept.clone(),
+            reprotocoled.clone(),
+            removed.clone(),
+            failed.clone(),
+        ];
+        let mut new = vec![
+            fresh("198.51.100.0", 4),
+            fresh("203.0.113.0", 100),
+            fresh("10.0.0.0", 4),
+            fresh("10.1.0.0", 4),
+        ];
+        carry_config_routes(&mut old, &mut new);
+        assert_eq!(old, [reprotocoled, removed, failed]);
+        assert_eq!(
+            new.iter().map(|r| r.enabled).collect::<Vec<_>>(),
+            [true, false, false, false]
+        );
     }
 
     #[test]
