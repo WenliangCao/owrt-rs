@@ -216,5 +216,5 @@ R88 netifd F6 撤销：镜像匹配的 `iface_object_methods` 与原版运行时
 接口记录日志后永久遗漏。已有接口、地址、协议子进程不为这次总线恢复重新配置。
 下一次尝试前关闭旧连接的传输，避免失败连接或子进程持有的描述符占用原有对象路径。
 
-定向验证：[r93_netifd_reconnect.py](../../tools/r93_netifd_reconnect.py) 在私有命名空间中对重连的
+定向验证：[r93_netifd_reconnect.py](https://github.com/WenliangCao/owrt-rs/blob/62e2af1bbceccd384afb47f96c6c623d8346f73c/tools/r93_netifd_reconnect.py) 在私有命名空间中对重连的
 一个固定对象或接口对象注入一次注册失败，检查完整对象恢复、同 PID 存活和接口地址保持。

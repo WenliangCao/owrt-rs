@@ -1,5 +1,10 @@
 # owrt-uci
 
+> **Build intermediate.** The released image does not install this package or its
+> switch: `owrt-control-plane` places the program at its standard path (see
+> [docs/RELEASE.md](../../../docs/RELEASE.md)). The switch, `boot-enable` and bind
+> mounts below belong to the retired layered deployment (decision 0022).
+
 Rust replacement for `/sbin/uci` (contract [C6](../../../docs/contracts/uci.md), decision
 [0012](../../../docs/decisions/0012-uci-library-and-cli-in-rust.md)). Installs `/usr/sbin/uci-rs`,
 `/usr/sbin/owrt-uci-switch` and `/etc/init.d/owrt-uci`; installation changes nothing until
@@ -12,5 +17,5 @@ Rust replacement for `/sbin/uci` (contract [C6](../../../docs/contracts/uci.md),
 - `boot-enable on|off|status` — flag file `/etc/owrt-uci.boot-enable`; the S00 init script
   re-applies the mount before the first init script that calls `uci`.
 
-`libuci.so` and its library users (netifd, rpcd, odhcpd, ucode, iwinfo) are untouched; both
+`libuci.so` stays for its remaining C users (ucode, iwinfo, ujail); both
 implementations share `/etc/config`, `/tmp/.uci` and `/var/state`.

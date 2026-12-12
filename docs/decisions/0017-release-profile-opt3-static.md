@@ -1,5 +1,7 @@
 # 0017：发布构建改为 opt-level 3 + 静态链接（2026-09-03）
 
+> **部分有效（2026-12-12，决策 0022）。** `opt-level = 3` + 静态链接仍是默认。已取代：reload-config 的 512 KiB 体积例外；`target-cpu=cortex-a53` 的否定结论只来自 uci 的短命令测量，其他组件可重新测。
+
 ## 背景
 
 计划 A5 的 uci 性能差距（`export` 全量 8.0 vs 5.9 ms、`show firewall` 4.6 vs 3.2 ms）在构建机（Ampere aarch64，

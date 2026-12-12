@@ -1,6 +1,9 @@
 # odhcpd-rs：本机控制接口契约
 
-2026-10-18。只读契约，尚非实现或验收结果。范围是 RA/SLAAC、DHCPv6
+> 状态（2026-12-12）：已由 `components/odhcpd` 实现，v0.3.0 起随镜像发布。下文的本机配置和租约是
+> 2026-10-18 在 25.12.5 上的观察。
+
+范围是 RA/SLAAC、DHCPv6
 IA_NA/IA_PD、租约/触发器、UCI、ubus 与 netifd 生命周期。NDP 代理、中继、
 odhcpd DHCPv4 服务必须拒绝启动。保留现有 init、odhcpd-update、dnsmasq 和
 netifd 协议脚本；不借此扩展产品范围。

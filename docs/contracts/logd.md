@@ -40,7 +40,7 @@ udebug 环形缓冲区（设备上没有 `udebug` 对象）；远程 syslog 与�
 
 ## 4. 参考用例
 
-见 [tests/reference/logd/](../../tests/reference/logd/)。每个用例给出一组输入（`logger` 写入、
+见 `tests/reference/logd/`（从未提交到本仓库）。每个用例给出一组输入（`logger` 写入、
 `ubus call log write`、kmsg 行）与期望的 `logread`/`ubus call log read` 输出形态；在精确 rootfs
 中对原 logd 与候选分别执行并比较。
 
