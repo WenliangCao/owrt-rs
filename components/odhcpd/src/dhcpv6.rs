@@ -558,7 +558,9 @@ impl Dhcpv6 {
             }
             fits
         });
-        outside.sort_by_key(|lease| lease.assigned);
+        // The C walks its ID-ordered list and pushes each of these onto the head
+        // of another, so the highest ID gets the first free one.
+        outside.sort_by_key(|lease| std::cmp::Reverse(lease.assigned));
         for mut lease in outside {
             let Some((pool, link)) = pool_and_link(&lease, config, kernel) else {
                 continue;
@@ -1821,7 +1823,7 @@ mod tests {
                 &mut |_, _| Ok(()),
             )
             .unwrap();
-        assert_eq!(held(&engine), [(1, 4), (2, 8), (3, 12)]);
+        assert_eq!(held(&engine), [(1, 4), (4, 12), (5, 8)]);
         let mut destinations: Vec<_> = engine
             .pending_routes()
             .iter()
@@ -1836,7 +1838,7 @@ mod tests {
         // The dropped binding is unknown on Renew.
         let reply = engine
             .handle(
-                &packet(5, IA_PD, 4, None),
+                &packet(5, IA_PD, 2, None),
                 context(&config, &link),
                 &mut |_, _| Ok(()),
             )
