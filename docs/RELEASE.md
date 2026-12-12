@@ -246,12 +246,6 @@ gh release edit v0.2.0 --prerelease=false --latest
 
 sysupgrade 默认保留选定配置，安装新系统后由原 preinit 恢复；它不保留整个 overlay。网络、Wi-Fi、密码、证书、DHCP 静态分配与定时任务通过配置备份迁移，不进入公共镜像。额外保留项由 `/etc/sysupgrade.conf` 和 `/lib/upgrade/keep.d/*` 决定，刷前实际清单必须核验。
 
-刷机前先检查网络配置。netifd-rs 没有实现 VLAN、策略路由、设备别名和隧道，保留的配置用到它们时，对应网络在新系统上不通。以下命令只读，报 `unsupported` 就不要保留配置刷机；完整范围见 [netifd 合同](contracts/netifd.md#不支持的配置)。
-
-```sh
-ssh root@192.168.1.1 uci show network | sh tools/check_network_config.sh
-```
-
 旧分层部署曾禁用原 `log`、`rpcd`、`uhttpd`。首次采用集成布局时，`05-owrt-native` 在 sysupgrade 生成的 `10_disable_services` 之前移除这三个禁用命令并启用服务；其他服务状态保留。
 
 `/etc/owrt-control-plane-layout` 的历史值 **`native-nine-v1` 有意保留**，由包内 keep.d 规则迁移。它表示“已经完成首次布局迁移”，不是当前组件数量；当前布局由 release manifest 的 `native-eleven` 描述。改 marker 会误触发首次迁移，覆盖从 v0.1.1 升级用户的服务启停选择，故不随组件数量改名。正式固件没有后台试验守卫；部署时的临时恢复包与普通配置备份分别保存，验收结束再生成不含守卫的配置备份。恢复出厂丢弃 overlay 与个人配置，回到镜像内置 Rust 栈。

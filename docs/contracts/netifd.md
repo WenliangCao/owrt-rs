@@ -184,7 +184,12 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
 带点的 VLAN 设备名（`eth0.10`、`br-lan.5`，含网桥成员）；`@wan` 这类别名设备；
 接口段里的 `type 'bridge'`；由协议上报 `tunnel` 创建的隧道（6in4、gre、vxlan 等）。
 
-保留配置升级会把它们原样带进新系统，所以刷机前先用 `tools/check_network_config.sh` 检查。
+保留配置升级会把它们原样带进新系统，对应网络会不通，所以刷机前先检查。以下命令只读，
+输出 `nothing unsupported` 表示没有用到；报 `unsupported` 就不要保留配置刷机：
+
+```sh
+ssh root@192.168.1.1 uci show network | sh tools/check_network_config.sh
+```
 
 ## 8. 日志通道与方法表（R91）
 
