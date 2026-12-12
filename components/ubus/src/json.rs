@@ -273,15 +273,16 @@ pub fn parse_prefix_bytes(input: &[u8]) -> Result<Json, String> {
 #[derive(Default)]
 struct Members {
     entries: Vec<(String, Json)>,
-    by_key: Vec<usize>,
+    // Sorted by (tag, full key). Index offsets keep keys in one place.
+    by_key: Vec<(u64, usize)>,
 }
 
 impl Members {
     fn insert(&mut self, key: String, value: Json) {
         let n = self.entries.len();
-        // Small objects do better without an index through 64 keys
-        // in the host width sweep. Index the unique prefix only once.
-        if n < 64 {
+        // The host_paths sweep puts the mixed-key crossover near 24–32.
+        // Start indexing at the preceding Vec growth boundary, not on small objects.
+        if n < 16 {
             if let Some((_, old)) = self.entries.iter_mut().find(|(k, _)| *k == key) {
                 *old = value;
                 return;
@@ -294,28 +295,54 @@ impl Members {
             // key. From then on only the incoming key needs a lookup.
             for i in self.by_key.len()..=n {
                 let name = self.entries.get(i).map_or(&key, |(k, _)| k);
-                match self.slot(name) {
+                let tag = Self::tag(name);
+                match self.slot(name, tag) {
                     Ok(slot) => {
-                        self.entries[self.by_key[slot]].1 = value;
+                        let (_, index) = self.by_key[slot];
+                        self.entries[index].1 = value;
                         return;
                     }
-                    Err(slot) => self.by_key.insert(slot, i),
+                    Err(slot) => self.by_key.insert(slot, (tag, i)),
                 }
             }
         }
         self.entries.push((key, value));
     }
 
-    fn slot(&self, key: &str) -> Result<usize, usize> {
-        // Ordered producers need no binary search for a new extremum.
-        let name = |&i: &usize| self.entries[i].0.as_str();
-        if self.by_key.last().is_some_and(|i| name(i) < key) {
+    // Compare a cached word before following an offset to a heap string.
+    // Mix both ends of long names because either one may be a common prefix
+    // or suffix. Equal tags always fall back to the full decoded key.
+    fn tag(key: &str) -> u64 {
+        let bytes = key.as_bytes();
+        let mut word = [0; 8];
+        let n = bytes.len().min(word.len());
+        word[..n].copy_from_slice(&bytes[..n]);
+        let head = u64::from_be_bytes(word);
+        if bytes.len() > word.len() {
+            head ^ u64::from_be_bytes(*bytes.last_chunk::<8>().unwrap())
+        } else {
+            head
+        }
+    }
+
+    fn slot(&self, key: &str, tag: u64) -> Result<usize, usize> {
+        let compare = |&(other, index): &(u64, usize)| {
+            other
+                .cmp(&tag)
+                .then_with(|| self.entries[index].0.as_str().cmp(key))
+        };
+        // A new extremum needs no binary search.
+        if self.by_key.last().is_some_and(|tail| compare(tail).is_lt()) {
             return Err(self.by_key.len());
         }
-        if self.by_key.first().is_some_and(|i| name(i) > key) {
+        if self
+            .by_key
+            .first()
+            .is_some_and(|head| compare(head).is_gt())
+        {
             return Err(0);
         }
-        self.by_key.binary_search_by(|i| name(i).cmp(key))
+        self.by_key.binary_search_by(compare)
     }
 }
 
@@ -673,7 +700,9 @@ mod tests {
 
     #[test]
     fn wide_objects_keep_first_key_order_and_last_values() {
-        for n in [2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 256] {
+        for n in [
+            2, 15, 16, 17, 24, 31, 32, 33, 63, 64, 65, 127, 128, 129, 256,
+        ] {
             for order in [
                 (0..n).collect::<Vec<_>>(),
                 (0..n).rev().collect(),
@@ -696,6 +725,21 @@ mod tests {
                 assert_eq!(parse(&input), Ok(Json::Object(expected)), "{n} keys");
             }
         }
+    }
+
+    #[test]
+    fn matching_key_ends_do_not_merge_distinct_names() {
+        let mut input = String::from("{");
+        let mut expected = Vec::new();
+        for i in 0..96 {
+            let key = format!("network.interface.{i:03}.dhcp.label-end");
+            input.push_str(&format!(r#""{key}":{i},"#));
+            expected.push((key, Json::Int(i)));
+        }
+        // Replace a middle entry, including an escaped spelling of its key.
+        input.push_str(r#""\u006eetwork.interface.042.dhcp.label-end":true}"#);
+        expected[42].1 = Json::Bool(true);
+        assert_eq!(parse(&input), Ok(Json::Object(expected)));
     }
 
     #[test]
