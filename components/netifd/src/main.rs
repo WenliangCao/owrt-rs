@@ -4536,6 +4536,12 @@ impl Netifd {
             }
         }
         let i = &mut self.interfaces[idx];
+        // `interface_ip_set_enabled(&iface->config_ip, false)`: the static
+        // routes are out of the kernel, so the next bring-up has to install
+        // them again. Nothing rebuilds this list between an ifdown and ifup.
+        for r in &mut i.config_ip.routes {
+            r.enabled = false;
+        }
         let released = i.l3_device.take();
         // `device` is main_dev and survives the interface going down
         i.updated = 0;
