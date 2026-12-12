@@ -254,6 +254,21 @@ fn set_route_info(r: &mut interface::Route, metric: u32, ip4table: u32, ip6table
     }
 }
 
+/// The L3 device a protocol's link update applies to, and whether the update
+/// adds to what is there. `keep` needs an interface that is up on `current`;
+/// otherwise the device the script named wins over the main device.
+fn proto_l3_device(
+    keep: bool,
+    current: Option<String>,
+    named: Option<String>,
+    main: Option<String>,
+) -> Option<(String, bool)> {
+    match current {
+        Some(current) if keep => Some((current, true)),
+        _ => named.or(main).map(|device| (device, false)),
+    }
+}
+
 /// One entry of a protocol's `state->deps`.
 struct HostDep {
     /// The interface whose protocol declared the dependency.
@@ -2342,8 +2357,11 @@ impl Netifd {
 
         // `keep` asks netifd to add to what is already applied rather than
         // replace it. It is forced off unless the interface is already up with
-        // an L3 device, and forced off again if the script named a device.
-        let mut keep = find("keep").and_then(|f| f.as_bool()).unwrap_or(false);
+        // an L3 device. When it survives, `ifname` and `tunnel` are ignored and
+        // the current L3 device stays: ppp's ipv6-up reports the address it
+        // learned with both `keep` and `ifname`, and must not replace the IPv4
+        // address ip-up applied a moment earlier.
+        let keep = find("keep").and_then(|f| f.as_bool()).unwrap_or(false);
         // `address-external` only changes how the L3 device is looked up
         // (`dev_create` 2 rather than 1, i.e. create it as an external
         // device). This build does not create devices on demand here, so it
@@ -2351,28 +2369,18 @@ impl Netifd {
         let _addr_ext = find("address-external")
             .and_then(|f| f.as_bool())
             .unwrap_or(false);
-        if find("tunnel").is_some() {
-            logging::log!(Warning, "{name}: proto-created tunnels are out of scope");
-            return status::NOT_SUPPORTED;
-        }
-        let already_up = self
+        let current_l3 = self
             .iface_index(name)
-            .map(|i| {
-                self.interfaces[i].state == State::Up && self.interfaces[i].l3_device.is_some()
-            })
-            .unwrap_or(false);
-        if !already_up {
-            keep = false;
-        }
-
-        // the script may name its own L3 device (ppp0); otherwise main_dev
+            .filter(|&i| self.interfaces[i].state == State::Up)
+            .and_then(|i| self.interfaces[i].l3_device.clone());
         let named = find("ifname").and_then(|f| f.as_str().map(|s| s.to_string()));
-        if named.is_some() {
-            keep = false;
-        }
-        let l3 = named.or_else(|| ic.device.clone());
-        let Some(l3) = l3 else {
-            return status::INVALID_ARGUMENT;
+        let (l3, keep) = match proto_l3_device(keep, current_l3, named, ic.device.clone()) {
+            Some((_, false)) if find("tunnel").is_some() => {
+                logging::log!(Warning, "{name}: proto-created tunnels are out of scope");
+                return status::NOT_SUPPORTED;
+            }
+            Some(choice) => choice,
+            None => return status::INVALID_ARGUMENT,
         };
         let devidx = self.sys.if_index(&l3).unwrap_or(0);
         if devidx == 0 {
@@ -2389,7 +2397,6 @@ impl Netifd {
                 && self.interfaces[i].proto_ip.device_index == Some(devidx)
         });
         if !keep {
-            let _ = devidx;
             self.iface_claim(name, &l3, true);
         }
 
@@ -2519,7 +2526,7 @@ impl Netifd {
         // held the ULA, so a LAN whose GUA comes from WAN6 delegation -- which
         // is how this device is actually addressed -- got nothing.
         //
-        // They are replaced wholesale for this interface on every update, the
+        // Without `keep` they are replaced wholesale for this interface, the
         // same shape as the address and route flush above: whatever the
         // protocol no longer reports has been withdrawn.
         let mut delegated: Vec<ip::DevicePrefix> = Vec::new();
@@ -2559,7 +2566,7 @@ impl Netifd {
                 delegated.push(dp);
             }
         }
-        let changed_prefixes = self.set_delegated_prefixes(name, delegated);
+        let changed_prefixes = self.set_delegated_prefixes(name, delegated, keep);
 
         // A notification may submit the same route key more than once, also
         // across gateway/routes. After the first attempt the previous lease
@@ -2659,6 +2666,8 @@ impl Netifd {
                 } else {
                     n.enabled = false;
                 }
+                // `neighbor_cmp` keys on the address alone
+                ipset.neighbors.retain(|old| old.addr != n.addr);
                 ipset.neighbors.push(n);
             }
         }
@@ -4540,7 +4549,7 @@ impl Netifd {
         // A prefix is only delegated while the uplink that carries it is up.
         // Leaving it behind would keep handing the LAN addresses that no
         // longer route.
-        self.set_delegated_prefixes(name, Vec::new());
+        self.set_delegated_prefixes(name, Vec::new(), false);
 
         let _ = released;
         // `IFPEV_DOWN`: main_dev is kept only while the interface would come
@@ -5688,8 +5697,14 @@ impl Netifd {
 
     /// Replace the prefixes delegated to one interface. `class` and `iface`
     /// are the uplink's name, which is what the C reports and what the
-    /// assignments are keyed by; the ULA keeps `local`.
-    fn set_delegated_prefixes(&mut self, iface: &str, fresh: Vec<ip::DevicePrefix>) -> bool {
+    /// assignments are keyed by; the ULA keeps `local`. With `keep` the
+    /// prefixes `fresh` does not mention stay delegated.
+    fn set_delegated_prefixes(
+        &mut self,
+        iface: &str,
+        fresh: Vec<ip::DevicePrefix>,
+        keep: bool,
+    ) -> bool {
         // interface_update_prefix sets IUF_PREFIX for added/removed entries,
         // or when a renewal changes either deadline on an existing entry.
         let old: Vec<_> = self
@@ -5697,7 +5712,7 @@ impl Netifd {
             .iter()
             .filter(|p| p.iface.as_deref() == Some(iface))
             .collect();
-        let changed = old.len() != fresh.len()
+        let changed = (!keep && old.len() != fresh.len())
             || fresh.iter().any(|n| {
                 !old.iter().any(|p| {
                     p.addr == n.addr
@@ -5715,7 +5730,7 @@ impl Netifd {
         let departing: Vec<(Ipv6Addr, u8)> = self
             .prefixes
             .iter()
-            .filter(|p| p.iface.as_deref() == Some(iface))
+            .filter(|p| !keep && p.iface.as_deref() == Some(iface))
             .filter(|p| {
                 !fresh
                     .iter()
@@ -5730,7 +5745,12 @@ impl Netifd {
             let _ = self.sys.del_route(0, &null);
         }
         let added = fresh.len();
-        let removed = ip::replace_prefixes(&mut self.prefixes, Some(iface), fresh);
+        let removed = if keep {
+            ip::update_prefixes(&mut self.prefixes, iface, fresh);
+            0
+        } else {
+            ip::replace_prefixes(&mut self.prefixes, Some(iface), fresh)
+        };
         if removed != 0 || added != 0 {
             self.refresh_prefix_assignments();
         }
@@ -6740,6 +6760,51 @@ mod proto_keep_tests {
         let mut renewed = old.clone();
         renewed.valid_until = Some(60);
         assert!(keep_proto_route(&old, &renewed, 10));
+    }
+}
+
+#[cfg(test)]
+mod proto_l3_tests {
+    use super::proto_l3_device;
+
+    fn choose(keep: bool, current: Option<&str>, named: Option<&str>) -> Option<(String, bool)> {
+        proto_l3_device(
+            keep,
+            current.map(Into::into),
+            named.map(Into::into),
+            Some("eth0".into()),
+        )
+    }
+
+    #[test]
+    fn keep_survives_a_named_device() {
+        // ppp's ipv6-up: link-up, keep and ifname in one notification
+        assert_eq!(
+            choose(true, Some("pppoe-wan"), Some("pppoe-wan")),
+            Some(("pppoe-wan".into(), true))
+        );
+        assert_eq!(
+            choose(true, Some("pppoe-wan"), None),
+            Some(("pppoe-wan".into(), true))
+        );
+    }
+
+    #[test]
+    fn keep_needs_an_interface_that_is_up() {
+        assert_eq!(
+            choose(true, None, Some("ppp0")),
+            Some(("ppp0".into(), false))
+        );
+        assert_eq!(choose(true, None, None), Some(("eth0".into(), false)));
+        assert_eq!(proto_l3_device(true, None, None, None), None);
+    }
+
+    #[test]
+    fn without_keep_the_named_device_replaces_the_current_one() {
+        assert_eq!(
+            choose(false, Some("eth0"), Some("ppp0")),
+            Some(("ppp0".into(), false))
+        );
     }
 }
 

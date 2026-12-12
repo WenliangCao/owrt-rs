@@ -129,10 +129,14 @@ setup 期间收到 teardown 则进 `S_SETUP_ABORT`：
   `IFS_SETUP`（不是 `IFS_DOWN`），因为 helper 还在跑，还可能拿到地址。
 - `keep=true` 表示保留现有 L3 设备与地址；但如果接口不是 `IFS_UP` 或没有
   `l3_dev`，`keep` 被强制为 false。
-- `ifname` 存在时 `keep` 也被强制为 false，并按 `ifname` 取/建设备
-  （`addr_ext` 时 `dev_create` 从 1 变 2）；`tunnel` 存在时改为建隧道。
-- 随后 `interface_set_l3_dev` + `device_claim` + `device_set_present(true)`，
-  再 `interface_update_start(iface, keep)` 走地址/路由/DNS 的增量更新。
+- `keep` 仍为 true 时**不读** `ifname` 和 `tunnel`，L3 设备原样保留。PPPoE 的
+  `ipv6-up` 就同时带 `keep` 和 `ifname`；让 `ifname` 取消 `keep` 会把 `ip-up`
+  刚装好的 IPv4 地址和默认路由清掉。
+- `keep` 为 false 时才按 `ifname` 取/建设备（`addr_ext` 时 `dev_create` 从 1 变
+  2），`tunnel` 存在时改为建隧道，然后 `interface_set_l3_dev` + `device_claim` +
+  `device_set_present(true)`。
+- 最后 `interface_update_start(iface, keep)` 走地址/路由/DNS/前缀的增量更新；
+  `keep` 时没提到的条目（包括委派前缀）不撤销，邻居只按地址判同一条。
 
 19 个属性（`notify_attr`，proto-ext.c；名字照抄，注意混用连字符和下划线）：
 
