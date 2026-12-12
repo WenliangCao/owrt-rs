@@ -572,6 +572,15 @@ impl Netifd {
             return Err(format!("configuration refused: {}", what.join("; ")));
         }
         self.cfg = new;
+        // "Don't delete dynamic interface on reload": no section describes it,
+        // so its entry moves over -- unless a section now takes the name
+        for i in self.interfaces.iter_mut().filter(|i| i.dynamic) {
+            if self.cfg.interfaces.iter().any(|c| c.name == i.name) {
+                i.dynamic = false;
+            } else if let Some(ic) = old.interfaces.iter().find(|c| c.name == i.name) {
+                self.cfg.interfaces.push(ic.clone());
+            }
+        }
 
         // bridge_config_init flushes configured members that left the UCI
         // list. Dynamic wireless members are not in the old list and survive.
@@ -3482,6 +3491,10 @@ impl Netifd {
             return;
         };
         self.interfaces[idx].state = State::Teardown;
+        // a dynamic interface has no section to come back from
+        if self.interfaces[idx].dynamic {
+            self.interfaces[idx].config_state = interface::ConfigState::Remove;
+        }
         if emit_down {
             self.emit_event(name, Event::Down);
         }
@@ -4004,6 +4017,11 @@ impl Netifd {
                 "device" | "ifname" => ic.device = f.as_str().map(|s| s.to_string()),
                 "auto" => ic.auto = f.as_bool(),
                 "metric" => ic.metric = f.as_u32().unwrap_or(0),
+                "zone" => ic.raw.extend(f.as_str().map(|zone| config::RawOpt {
+                    name: "zone".to_string(),
+                    values: vec![zone.to_string()],
+                    is_list: false,
+                })),
                 _ => {}
             }
         }
