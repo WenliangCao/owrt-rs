@@ -16,7 +16,7 @@
 | fw4 | `/sbin/fw4` | [fw4](contracts/fw4.md) | [0010](decisions/0010-port-firewall4-to-rust.md) |
 | uci | `/sbin/uci` | [uci](contracts/uci.md) | [0012](decisions/0012-uci-library-and-cli-in-rust.md) |
 | reload-config | `/sbin/reload_config` | [config-change-dispatch](contracts/config-change-dispatch.md) | [0002](decisions/0002-correct-dotted-name-contract-boundary.md)、[0005](decisions/0005-commit-the-runtime-baseline-atomically.md) |
-| dnsmasq | `/usr/sbin/dnsmasq` | 以精确 C 版 2.93 为准，见 [DNS 源码对照](dnsmasq/DNS_SOURCE_MAP.md) | [0020](decisions/0020-frozen-dnsmasq-stock-cargo.md) |
+| dnsmasq | `/usr/sbin/dnsmasq` | [dnsmasq](contracts/dnsmasq.md) | [0020](decisions/0020-frozen-dnsmasq-stock-cargo.md) |
 | odhcpd | `/usr/sbin/odhcpd` | [控制面](contracts/odhcpd-control.md)、[RA](contracts/odhcpd-ra.md)、[DHCPv6](contracts/odhcpd-dhcpv6.md) | — |
 
 共享库：`components/platform`（唯一允许 `unsafe` 的系统接口层）、`components/ubus`
@@ -89,4 +89,5 @@ v0.3.3 时 11 个程序合计占双核 CPU 容量的 0.063%。控制面已不是
 - fw4：R88 F3、F5–F11，退出码和用法文本的边界差异。
 - uci：同一批次里非 UTF-8 改名出现 U+FFFD。
 - ubusd：少数注册、事件类负载的尾延迟高于 C。
+- dnsmasq：五处未确认意图的差异，见[合同](contracts/dnsmasq.md#已知但未确认意图的差异)。
 - 整机：更换 ubusd 后客户端能否不重启恢复，未用 Rust 客户端重测。
