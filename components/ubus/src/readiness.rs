@@ -131,10 +131,13 @@ mod linux {
     }
 }
 
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "aarch64", target_arch = "x86_64")
-)))]
+#[cfg(any(
+    test,
+    not(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))
+))]
 mod fallback {
     use super::Ready;
     use crate::sys::{self, PollFd, POLLIN, POLLOUT};
@@ -173,17 +176,23 @@ mod fallback {
         pub fn set_interest(
             &mut self,
             fd: RawFd,
-            _token: u64,
+            token: u64,
             read: bool,
             write: bool,
         ) -> io::Result<()> {
-            let Some(entry) = self.fds.iter_mut().find(|p| p.fd == fd) else {
+            let Some((entry, current_token)) = self
+                .fds
+                .iter_mut()
+                .zip(&mut self.tokens)
+                .find(|(p, _)| p.fd == fd)
+            else {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
                     "descriptor not registered",
                 ));
             };
             entry.events = (if read { POLLIN } else { 0 }) | if write { POLLOUT } else { 0 };
+            *current_token = token;
             Ok(())
         }
 
@@ -265,9 +274,10 @@ mod tests {
         let mut poller = Poller::new().unwrap();
         poller.add(a.as_raw_fd(), 3, false).unwrap();
         assert!(wait(&mut poller, 0).is_empty());
-        poller.set_write(a.as_raw_fd(), 3, true).unwrap();
+        poller.set_write(a.as_raw_fd(), 5, true).unwrap();
         let ready = wait(&mut poller, 0);
         assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].token, 5);
         assert_ne!(ready[0].revents & POLLOUT, 0);
         poller.set_write(a.as_raw_fd(), 3, false).unwrap();
         assert!(wait(&mut poller, 0).is_empty());
@@ -275,6 +285,22 @@ mod tests {
         poller.remove(a.as_raw_fd()).unwrap();
         assert!(wait(&mut poller, 0).is_empty());
         assert!(poller.remove(a.as_raw_fd()).is_err());
+    }
+
+    // Exercise the non-epoll implementation even on the production architectures.
+    #[test]
+    fn fallback_keeps_updated_tokens_paired_when_removing_another_fd() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let mut poller = super::fallback::Poller::new().unwrap();
+        poller.add(a.as_raw_fd(), 1, false).unwrap();
+        poller.add(b.as_raw_fd(), 2, false).unwrap();
+        poller.set_write(b.as_raw_fd(), 3, true).unwrap();
+        poller.remove(a.as_raw_fd()).unwrap();
+        let mut ready = Vec::new();
+        poller.wait(0, &mut ready).unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].token, 3);
+        assert_ne!(ready[0].revents & POLLOUT, 0);
     }
 
     #[test]
