@@ -118,13 +118,18 @@ fn main() {
         black_box(json::parse(black_box(&escaped)).unwrap());
     });
     // Include the crossover cost, not just a favorable wide-object case.
-    for (name, n, rounds) in [
-        ("small", 64, 2500),
-        ("promotion", 65, 2500),
-        ("reverse", 96, 1800),
-        ("wide", 256, 600),
+    for (name, n, step, rounds) in [
+        ("small", 64, 1, 2500),
+        ("promotion", 65, 1, 2500),
+        ("mixed-promotion", 65, 37, 2500),
+        ("reverse", 96, 1, 1800),
+        ("wide", 256, 1, 1000),
+        ("mixed-wide", 256, 73, 600),
     ] {
-        let mut keys: Vec<_> = (0..n).map(|i| format!(r#""host{i:03}":{i}"#)).collect();
+        let mut keys: Vec<_> = (0..n)
+            .map(|i| i * step % n)
+            .map(|i| format!(r#""host{i:03}":{i}"#))
+            .collect();
         if name == "reverse" {
             keys.reverse();
         }

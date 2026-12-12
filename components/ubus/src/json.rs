@@ -279,35 +279,43 @@ struct Members {
 impl Members {
     fn insert(&mut self, key: String, value: Json) {
         let n = self.entries.len();
-        // The host width sweep favored linear lookup through 64 keys.
-        // Avoid a separate index for small objects; promotion has a one-off cost.
-        let existing = if n < 64 {
-            self.entries.iter().position(|(k, _)| *k == key)
+        // Small objects do better without an index through 64 keys
+        // in the host width sweep. Index the unique prefix only once.
+        if n < 64 {
+            if let Some((_, old)) = self.entries.iter_mut().find(|(k, _)| *k == key) {
+                *old = value;
+                return;
+            }
         } else {
             if self.by_key.is_empty() {
                 self.by_key.reserve(2 * n);
-                // Reuse index insertion for this bounded, unique prefix:
-                // pulling in a general key sort costs several KiB per daemon.
-                for (i, (name, _)) in self.entries.iter().enumerate() {
-                    let slot = self.by_key.partition_point(|&j| self.entries[j].0 < *name);
-                    self.by_key.insert(slot, i);
+            }
+            // On promotion this covers the existing prefix and the incoming
+            // key. From then on only the incoming key needs a lookup.
+            for i in self.by_key.len()..=n {
+                let name = self.entries.get(i).map_or(&key, |(k, _)| k);
+                match self.slot(name) {
+                    Ok(slot) => {
+                        self.entries[self.by_key[slot]].1 = value;
+                        return;
+                    }
+                    Err(slot) => self.by_key.insert(slot, i),
                 }
             }
-            match self
-                .by_key
-                .binary_search_by(|&i| self.entries[i].0.cmp(&key))
-            {
-                Ok(slot) => Some(self.by_key[slot]),
-                Err(slot) => {
-                    self.by_key.insert(slot, n);
-                    None
-                }
-            }
-        };
-        match existing {
-            Some(i) => self.entries[i].1 = value,
-            None => self.entries.push((key, value)),
         }
+        self.entries.push((key, value));
+    }
+
+    fn slot(&self, key: &str) -> Result<usize, usize> {
+        // Ordered producers need no binary search for a new extremum.
+        let name = |&i: &usize| self.entries[i].0.as_str();
+        if self.by_key.last().is_some_and(|i| name(i) < key) {
+            return Err(self.by_key.len());
+        }
+        if self.by_key.first().is_some_and(|i| name(i) > key) {
+            return Err(0);
+        }
+        self.by_key.binary_search_by(|i| name(i).cmp(key))
     }
 }
 
@@ -666,17 +674,27 @@ mod tests {
     #[test]
     fn wide_objects_keep_first_key_order_and_last_values() {
         for n in [2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 256] {
-            let mut input = String::from("{");
-            let mut expected = Vec::new();
-            for i in (0..n).rev() {
-                input.push_str(&format!(r#""k{i}":{i},"#));
-                expected.push((format!("k{i}"), Json::Int(i)));
+            for order in [
+                (0..n).collect::<Vec<_>>(),
+                (0..n).rev().collect(),
+                // 251 is coprime to every width here.
+                (0..n).map(|i| (251 * i) % n).collect(),
+            ] {
+                let mut input = String::from("{");
+                let mut expected = Vec::new();
+                for i in order {
+                    input.push_str(&format!(r#""k{i:03}":{i},"#));
+                    let value = match i {
+                        0 => Json::Bool(true),
+                        1 => Json::Null,
+                        _ => Json::Int(i),
+                    };
+                    expected.push((format!("k{i:03}"), value));
+                }
+                // A duplicate may spell the same key with a Unicode escape.
+                input.push_str(r#""\u006b000":false,"k001":null,"k000":true,}"#);
+                assert_eq!(parse(&input), Ok(Json::Object(expected)), "{n} keys");
             }
-            // Replacements may spell the same key with a Unicode escape.
-            input.push_str(r#""\u006b0":false,"k1":null,"k0":true,}"#);
-            expected[n as usize - 1].1 = Json::Bool(true);
-            expected[n as usize - 2].1 = Json::Null;
-            assert_eq!(parse(&input), Ok(Json::Object(expected)), "{n} keys");
         }
     }
 
