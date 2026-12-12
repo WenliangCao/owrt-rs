@@ -838,7 +838,9 @@ bus.publish('fixture', {
         alive("f2_rejected_reload", identity)
         self.expect("f2_dns_not_partly_applied", dns("f2_dns_after_rejected") == original_dns)
         renewed = self.dhcp("f2_original_binding", 5, [(3, na)], server=self.server)
-        self.expect("f2_original_binding", len(self.ia_items(renewed, 3)) == 2)
+        # C fails this one (decision 0023). Record it and go on, so the C run
+        # still yields the later replies to compare with.
+        self.check("f2_original_binding", len(self.ia_items(renewed, 3)) == 2)
         self.snapshot("f2_rejected_state")
         config_path.write_text(original)
         network["interface"] = [entry for entry in network["interface"] if entry["interface"] != "alias"]
