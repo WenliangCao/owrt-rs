@@ -188,16 +188,15 @@ def inside(args):
     if any(a.get('local') == '2001:db8::2' for a in
            json.loads(run('ip', '-j', 'addr', 'show', 'dev', 'wan'))[0]['addr_info']):
         raise AssertionError('short-lived IPv6 address did not expire in the kernel')
-    if args.side == 'c':
-        # C's one-second cleanup uses deadline < now, so the kernel can have
-        # expired the address before C removes its vlist node. Wait for that
-        # observable edge before asserting the new-node null-route write.
-        deadline = time.monotonic() + 3
-        while any(a.get('address') == '2001:db8::2' for a in bus('status')['ipv6-address']):
-            if time.monotonic() >= deadline:
-                raise AssertionError('C did not retire the expired address from its vlist')
-            time.sleep(0.05)
-    step('v6-expired-reinstall', infinite, 1, 1 if args.side == 'c' else 0)
+    # Both daemons' one-second cleanup uses deadline < now, so the kernel can
+    # have expired the address before the daemon removes its vlist node. Wait
+    # for that observable edge before asserting the new-node null-route write.
+    deadline = time.monotonic() + 3
+    while any(a.get('address') == '2001:db8::2' for a in bus('status')['ipv6-address']):
+        if time.monotonic() >= deadline:
+            raise AssertionError('the expired address was not retired from the vlist')
+        time.sleep(0.05)
+    step('v6-expired-reinstall', infinite, 1, 1)
     step('v6-expired-reinstall-repeat', infinite, 0, 0)
 
     # A failed first install must not be remembered as successfully applied.
