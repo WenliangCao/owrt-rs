@@ -113,6 +113,19 @@ fn main() {
         black_box(&out);
     });
 
+    let escaped = format!(r#"{{"data":"{}"}}"#, r#"line\npath\/dir\\"#.repeat(64));
+    let wide = format!(
+        "{{{}}}",
+        (0..256)
+            .map(|i| format!(r#""host{i:03}":{i}"#))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    for (name, data, rounds) in [("escaped", &escaped, 25_000), ("wide", &wide, 600)] {
+        measure(&format!("json-{name}"), rounds, || {
+            black_box(json::parse(black_box(data)).unwrap());
+        });
+    }
     let status = r#"{"interface":"wan","up":true,"uptime":1234,"dns-server":["192.0.2.1","2001:db8::1"],"data":{"leasetime":3600}}"#;
     let file = format!(r#"{{"data":"{}"}}"#, "x".repeat(1024));
     for (name, data) in [("status", status), ("file", &file)] {
