@@ -1,7 +1,7 @@
 # dnsmasq 行为合同
 
 基准是 OpenWrt 打过补丁的 dnsmasq **2.93**（`nodhcpv6` 变体）。除下表外，对外行为与它一致；
-源码对应关系见 [DNS_SOURCE_MAP](../dnsmasq/DNS_SOURCE_MAP.md)。表中的 C 位置指 `dnsmasq-2.93/src/`。
+源码对应关系见 [DNS_SOURCE_MAP](../dnsmasq/DNS_SOURCE_MAP.md)。
 
 v0.4.1 起镜像默认开启上游容错（对冲重试、熔断、预取）。它改变选择上游的方式和何时查询上游，不改变应答内容；
 关闭后（`/etc/owrt-dnsmasq-resilience.conf` 的 `enabled=0`）回到本合同的行为。
@@ -54,11 +54,15 @@ v0.4.1 起镜像默认开启上游容错（对冲重试、熔断、预取）。�
 
 ## 已知但未确认意图的差异
 
-2026-10-14 审计时记录，之后没有逐条重测，修改相关代码前先重现：
+2026-10-14 审计时记录，之后没有逐条重测。修改相关代码前先重现：
 
-- TCP 上查询已缓存的 CNAME，且终点命中 `local=` 或 `address=` 规则时，C 在本地回答，Rust 会转发给上游。
-  UDP 没有这个差异。
 - 查询名使用向后的压缩指针时，C 会解析并回答；Rust 在 UDP 丢弃、TCP 返回 REFUSED。
 - `auth-zone`、`dnssec`、`conntrack`、`enable-dbus` 的部分 `--test` 返回值不同。
 - TCP 访问被 ACL 拒绝时，表现为 EOF 还是 RST 可能不同。
-- 过期缓存应答缺少 EDE 3 提示。
+
+同一次审计的另外两条，当前源码已有对应处理和单元测试，但没有重新与 C 对照：
+
+- TCP 查询已缓存的 CNAME，终点命中 `local=` 或 `address=` 时应在本地回答
+  （`shared_lookup_preserves_cname_cursor_for_tcp_forward_rules_only`，只覆盖 AAAA）。
+- 过期缓存应答附带 EDE 3
+  （`configured_cname_to_stale_and_filtered_cache_terminals_return_expected_ede`）。

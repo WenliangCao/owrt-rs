@@ -1,5 +1,8 @@
 # dnsmasq-rs 真机试运行
 
+> 2026-12-12：本文描述 C 版还是固件自带 dnsmasq 时的试运行，“重启回到 C”等说法已不成立，**不要照此操作**。
+> 保留只是因为冻结的 `packaging/openwrt/owrt-dnsmasq/README.md` 链接到它。现行回退方法见[恢复手册](../RUNBOOK_AX3000T_RECOVERY.md)。
+
 本流程取代 [DEPLOY_RUNBOOK](DEPLOY_RUNBOOK.md) 中的受监护控制器，用于在 AX3000T 上**临时**试运行 dnsmasq-rs。执行前需要用户单独授权。
 
 ## 为什么换掉原控制器
