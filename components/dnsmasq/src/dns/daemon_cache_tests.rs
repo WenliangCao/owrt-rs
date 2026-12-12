@@ -1448,7 +1448,7 @@ fn name_wide_negative_supports_unknown_qtypes_and_cname_without_rd() {
 // name. It is ignored in the ordinary suite because an exact-C build is an
 // external prerequisite; its dedicated execution is recorded separately.
 #[test]
-#[ignore = "requires DNSMASQ_CACHE_ORACLE_INPUT from cache_answer_diff.py"]
+#[ignore = "requires DNSMASQ_CACHE_ORACLE_INPUT from tools/dnsmasq/c_cache_diff.py"]
 fn exact_c_oracle_driver() {
     let corpus =
         std::fs::read_to_string(std::env::var("DNSMASQ_CACHE_ORACLE_INPUT").unwrap()).unwrap();

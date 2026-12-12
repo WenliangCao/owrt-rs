@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::path::Path;
 
 #[test]
-#[ignore = "requires DNSMASQ_STALE_CONFIG/INPUT and the exact C baseline"]
+#[ignore = "requires DNSMASQ_STALE_CONFIG and DNSMASQ_STALE_INPUT from tools/dnsmasq/c_cache_diff.py"]
 fn exact_c_stale_driver() {
     let config_file = std::env::var_os("DNSMASQ_STALE_CONFIG").unwrap();
     let input_file = std::env::var_os("DNSMASQ_STALE_INPUT").unwrap();

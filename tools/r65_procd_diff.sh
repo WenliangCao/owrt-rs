@@ -1008,7 +1008,18 @@ scrub() {
 		"$1"
 }
 scrub "$out/c-calls.txt" > "$out/c-calls.scrubbed"
-scrub "$out/rs-calls.txt" > "$out/rs-calls.scrubbed"
+scrub "$out/rs-calls.txt" > "$out/rs-calls.all"
+
+# Decision 0024: procd-rs adds two fields to an instance that has restarted.
+# Remove exactly those lines, at instance depth and with the values they may
+# have, and count them; the C must never print them. Anything else differs.
+awk -v counts="$out/rs-added.txt" '
+	/^\t\t\t\t"respawn_count": [1-9][0-9]*,?$/ { r++; if (!/,$/) sub(/,$/, "", held); next }
+	/^\t\t\t\t"crash_looped": true,?$/ { l++; if (!/,$/) sub(/,$/, "", held); next }
+	NR > 1 && have { print held }
+	{ held = $0; have = 1 }
+	END { if (have) print held; printf "respawn_count=%d crash_looped=%d\n", r, l > counts }
+' "$out/rs-calls.all" > "$out/rs-calls.scrubbed"
 
 # ... but whether pid1 and pid2 are equal IS the assertion for case 10.
 # "differs" used to cover both "the pid really changed" and "there was no
@@ -1151,6 +1162,11 @@ for t in c rs; do
 		rc=1
 	fi
 done
+# An accepted difference that no longer occurs must leave the list.
+if ! grep -Eq '^respawn_count=[1-9][0-9]* crash_looped=[1-9][0-9]*$' "$out/rs-added.txt"; then
+	echo "r65: the fields accepted by decision 0024 were not seen: $(cat "$out/rs-added.txt")" >&2
+	rc=1
+fi
 if ! diff -u "$out/c-calls.scrubbed" "$out/rs-calls.scrubbed" > "$out/calls.diff"; then
 	echo "r65: ubus replies differ" >&2
 	rc=1

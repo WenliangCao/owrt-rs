@@ -305,7 +305,7 @@ fn aborted_capture_preserves_the_same_ordered_removals_as_ordinary_commit() {
 /// from the same commands; this driver deliberately chooses no snapshot
 /// representation and constructs no UDP resolver or entropy source.
 #[test]
-#[ignore]
+#[ignore = "requires DNSMASQ_CACHE_TRANSFER_CASE and _NOW from tools/dnsmasq/c_cache_diff.py"]
 fn exact_c_transfer_probe() {
     use crate::config::{ScalarConfig, StaleCache};
     use std::ffi::OsString;
