@@ -5,7 +5,7 @@
 # Usage: image_substitution_test.sh <stock rootfs> <directory with the pinned APKs>
 set -eu
 rootfs=$(cd "$1" && pwd); dl=$(cd "$2" && pwd)
-here=$(cd "$(dirname "$0")" && pwd)
+cd "$(dirname "$0")/.."
 # Not /tmp: apk refuses to add a local package to a root on tmpfs.
 work=$(mktemp -d /var/tmp/owrt-substitution-XXXXXX)
 trap 'sudo -n rm -rf "$work"' EXIT
@@ -24,7 +24,7 @@ chmod 755 "$work/apk"
 host=$(rustc -vV | sed -n 's/^host: //p')
 # Only the built test runs as root.
 runner='["sudo","-n","env","OWRT_SUBSTITUTION_WORK='$work'","OWRT_SUBSTITUTION_APK='$work'/apk"]'
-cargo test --locked --manifest-path "$here/owrt-tools/Cargo.toml" --target "$host" \
+cargo test --locked --manifest-path tools/owrt-tools/Cargo.toml --target "$host" \
 	--config "target.$host.runner=$runner" --bins \
 	-- --ignored --exact native_image::tests::substitution_on_a_stock_rootfs | tee "$work/log"
 grep -q '^test result: ok. 1 passed' "$work/log"
