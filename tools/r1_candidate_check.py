@@ -897,6 +897,9 @@ def main() -> None:
         try:
             with fixture:
                 cases, case_problems = run_reference_cases(root, args.cases.resolve())
+                if case_problems:
+                    # The fault cases assume a candidate that delivers.
+                    raise SystemExit("\n".join("FAIL " + problem for problem in case_problems))
                 faults, fault_problems = run_fault_cases(root)
                 f26, f26_problems = run_f26_cases(root)
                 faults.extend(f26)

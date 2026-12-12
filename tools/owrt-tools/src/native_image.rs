@@ -2715,6 +2715,7 @@ mod tests {
 
     /// Needs root, an OpenWrt APK and a WORK with `native/base-rootfs`,
     /// a copy of it as `native/assembled-rootfs` and the pinned APKs in `dl/`.
+    /// `tools/image_substitution_test.sh` provides all of that.
     #[test]
     #[ignore = "needs root and an extracted stock rootfs"]
     fn substitution_on_a_stock_rootfs() {
