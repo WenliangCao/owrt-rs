@@ -188,7 +188,34 @@ impl<'a> Field<'a> {
     }
 }
 
+/// One unfinished raw attribute. Pass it to [`BlobBuf::nest_end`] once.
+///
+/// ```compile_fail,E0308
+/// let mut blob = owrt_ubus::BlobBuf::new();
+/// let attr = blob.nest_start(1);
+/// blob.msg_close(attr); // a raw attribute is not a blobmsg container
+/// ```
+#[derive(Debug)]
+#[must_use = "finish the raw attribute with BlobBuf::nest_end"]
+pub struct AttrCookie(usize);
+
+/// One unfinished blobmsg table or array. Pass it to [`BlobBuf::msg_close`] once.
+///
+/// ```compile_fail,E0382
+/// let mut blob = owrt_ubus::BlobBuf::new();
+/// let table = blob.msg_open_table("info");
+/// blob.msg_close(table);
+/// blob.msg_close(table); // closing the same table twice is a move error
+/// ```
+#[derive(Debug)]
+#[must_use = "finish the table or array with BlobBuf::msg_close"]
+pub struct MsgCookie(usize);
+
 /// Builder for a blob head attr containing raw ubus attrs and/or blobmsg fields.
+///
+/// Close nested attributes in reverse opening order on this same buffer, before
+/// resetting or reading it. Cookies distinguish the two wire shapes and cannot
+/// be reused, but do not identify their buffer or enforce nesting order.
 pub struct BlobBuf {
     data: Vec<u8>,
 }
@@ -289,12 +316,13 @@ impl BlobBuf {
     }
 
     /// Start a nested raw attr; finish with `nest_end`.
-    pub fn nest_start(&mut self, id: u32) -> usize {
-        self.open(id)
+    pub fn nest_start(&mut self, id: u32) -> AttrCookie {
+        AttrCookie(self.open(id))
     }
 
-    pub fn nest_end(&mut self, cookie: usize) {
-        self.close(cookie);
+    /// Finalize the innermost raw attribute opened on this buffer.
+    pub fn nest_end(&mut self, cookie: AttrCookie) {
+        self.close(cookie.0);
     }
 
     #[inline]
@@ -366,21 +394,24 @@ impl BlobBuf {
         self
     }
 
-    pub fn msg_open_table(&mut self, name: &str) -> usize {
-        self.append_field(MsgType::Table as u32, name.as_bytes(), &[], false)
+    /// Start a blobmsg table. Finish with [`Self::msg_close`].
+    pub fn msg_open_table(&mut self, name: &str) -> MsgCookie {
+        MsgCookie(self.append_field(MsgType::Table as u32, name.as_bytes(), &[], false))
     }
 
-    pub fn msg_open_array(&mut self, name: &str) -> usize {
-        self.append_field(MsgType::Array as u32, name.as_bytes(), &[], false)
+    /// Start a blobmsg array. Finish with [`Self::msg_close`].
+    pub fn msg_open_array(&mut self, name: &str) -> MsgCookie {
+        MsgCookie(self.append_field(MsgType::Array as u32, name.as_bytes(), &[], false))
     }
 
     /// Session ACLs use filesystem paths as object keys, including byte paths.
-    pub fn msg_open_array_bytes(&mut self, name: &[u8]) -> usize {
-        self.append_field(MsgType::Array as u32, name, &[], false)
+    pub fn msg_open_array_bytes(&mut self, name: &[u8]) -> MsgCookie {
+        MsgCookie(self.append_field(MsgType::Array as u32, name, &[], false))
     }
 
-    pub fn msg_close(&mut self, cookie: usize) {
-        self.close(cookie);
+    /// Finalize the innermost blobmsg table or array opened on this buffer.
+    pub fn msg_close(&mut self, cookie: MsgCookie) {
+        self.close(cookie.0);
     }
 
     /// Append already-encoded attrs/fields verbatim.
