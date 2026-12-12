@@ -119,21 +119,50 @@ fn main() {
     });
     // Include the crossover cost, not just a favorable wide-object case.
     for (name, n, step, rounds) in [
+        ("mixed-16", 16, 7, 10000),
+        ("mixed-17", 17, 7, 10000),
+        ("mixed-24", 24, 7, 7000),
+        ("mixed-32", 32, 7, 6000),
+        ("mixed-48", 48, 37, 4000),
         ("small", 64, 1, 2500),
         ("promotion", 65, 1, 2500),
         ("mixed-promotion", 65, 37, 2500),
+        ("mixed-80", 80, 37, 2000),
+        ("mixed-96", 96, 37, 1800),
+        ("mixed-128", 128, 37, 1200),
         ("reverse", 96, 1, 1800),
+        ("shared-start", 65, 37, 2000),
+        ("shared-end", 65, 37, 2000),
+        ("shared-both", 65, 37, 2000),
+        ("updates", 65, 37, 1200),
         ("wide", 256, 1, 1000),
         ("mixed-wide", 256, 73, 600),
     ] {
         let mut keys: Vec<_> = (0..n)
             .map(|i| i * step % n)
-            .map(|i| format!(r#""host{i:03}":{i}"#))
+            .map(|i| match name {
+                "shared-start" => format!(r#""network.interface.bridge.{i:03}":{i}"#),
+                "shared-end" => format!(r#""lan{i:03}.dhcp.label-end":{i}"#),
+                "shared-both" => format!(r#""network.interface.{i:03}.dhcp.label-end":{i}"#),
+                _ => format!(r#""host{i:03}":{i}"#),
+            })
             .collect();
         if name == "reverse" {
             keys.reverse();
         }
+        if name == "updates" {
+            keys.extend((0..n).map(|i| format!(r#""host{i:03}":true"#)));
+        }
         let data = format!("{{{}}}", keys.join(","));
+        let json::Json::Object(entries) = json::parse(&data).unwrap() else {
+            unreachable!();
+        };
+        // A non-coprime step would quietly reduce the measured cardinality.
+        assert_eq!(entries.len(), n);
+        if name == "updates" {
+            assert!(entries.iter().all(|(_, v)| *v == json::Json::Bool(true)));
+        }
+        drop(entries);
         measure(&format!("json-{name}"), rounds, || {
             black_box(json::parse(black_box(&data)).unwrap());
         });
@@ -146,6 +175,9 @@ fn main() {
         assert_eq!(convert::fields_to_json(&blob).unwrap(), value);
         measure(&format!("json-{name}"), 50_000, || {
             black_box(json::parse(black_box(data)).unwrap());
+        });
+        measure(&format!("compact-{name}"), 50_000, || {
+            black_box(black_box(&value).to_compact());
         });
         measure(&format!("blob-{name}"), 50_000, || {
             black_box(convert::object_to_payload(black_box(&value)));
