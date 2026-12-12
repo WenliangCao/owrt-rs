@@ -306,6 +306,38 @@ fn register_log(conn: &mut Connection) -> io::Result<u32> {
     )
 }
 
+// A present zero suppresses backlog. An absent lines field asks
+// log_list for all records (count zero); negative counts remain signed.
+fn history(ring: &Ring, lines: Option<i64>) -> impl Iterator<Item = ring::Record<'_>> + Clone {
+    match lines {
+        Some(0) => None,
+        count => Some(ring.list(count.unwrap_or(0))),
+    }
+    .into_iter()
+    .flatten()
+}
+
+// Refuse oversized replies before allocating or serializing their body.
+// C lets ubusd drop the connection; we must keep the log object registered
+// and fail only this request. The enclosing ubus message needs 16 bytes.
+fn encode_reply<'a>(
+    out: &mut Vec<u8>,
+    records: impl Iterator<Item = ring::Record<'a>> + Clone,
+) -> Result<(), usize> {
+    let total = REPLY_HEADER_LEN + records.clone().map(|r| table_len(r.size())).sum::<usize>();
+    if total > owrt_ubus::msg::MAX_MSGLEN - 16 {
+        return Err(total);
+    }
+    out.clear();
+    out.reserve_exact(total);
+    push_reply_header(out, total);
+    for record in records {
+        push_table(out, &record);
+    }
+    debug_assert_eq!(out.len(), total);
+    Ok(())
+}
+
 struct Daemon {
     ubus_socket: Option<String>,
     conn: Connection,
@@ -393,13 +425,7 @@ impl Daemon {
                 _ => {}
             }
         }
-        // log_list(count): a present lines==0 yields no backlog, absent
-        // yields all, otherwise the C min window applies.
-        let window = match lines {
-            Some(0) => None,
-            Some(count) => Some(count),
-            None => Some(0),
-        };
+        let history = history(&self.ring, lines);
         if stream {
             if self.clients.len() >= MAX_STREAM_CLIENTS {
                 return self
@@ -407,9 +433,7 @@ impl Daemon {
                     .reply_status(req, owrt_ubus::status::NOT_SUPPORTED, None);
             }
             let total: usize = self.clients.iter().map(Client::queued).sum();
-            let backlog: usize = window.map_or(0, |count| {
-                self.ring.list(count).map(|r| frame_len(r.size())).sum()
-            });
+            let backlog: usize = history.clone().map(|r| frame_len(r.size())).sum();
             if backlog > self.max_stream_pending
                 || total + backlog > MAX_TOTAL_PENDING.max(self.max_stream_pending)
             {
@@ -436,10 +460,8 @@ impl Daemon {
                 }
             };
             let mut pending = Vec::with_capacity(backlog);
-            if let Some(count) = window {
-                for record in self.ring.list(count) {
-                    push_frame(&mut pending, &record);
-                }
+            for record in history {
+                push_frame(&mut pending, &record);
             }
             debug_assert_eq!(pending.len(), backlog);
             let mut client = Client {
@@ -456,34 +478,15 @@ impl Daemon {
             }
             return Ok(());
         }
-        let total = REPLY_HEADER_LEN
-            + window.map_or(0, |count| {
-                self.ring
-                    .list(count)
-                    .map(|r| table_len(r.size()))
-                    .sum::<usize>()
-            });
-        self.reply.clear();
-        self.reply.reserve_exact(total);
-        push_reply_header(&mut self.reply, total);
-        if let Some(count) = window {
-            for record in self.ring.list(count) {
-                push_table(&mut self.reply, &record);
-            }
-        }
-        debug_assert_eq!(self.reply.len(), total);
-        // A reply past UBUS_MAX_MSGLEN is refused locally (C hands it to
-        // ubusd, which drops the client instead). Either way the request
-        // fails, but it must fail as this request's status: dropping the
-        // connection would cost us the `log` object until `service log restart`.
-        let result = if total > owrt_ubus::msg::MAX_MSGLEN - 16 {
+        if let Err(total) = encode_reply(&mut self.reply, history) {
             eprintln!("logd-rs: log read reply of {total} bytes exceeds the ubus message limit");
-            self.conn
-                .reply_status(req, owrt_ubus::status::INVALID_ARGUMENT, None)
-        } else {
-            self.conn
-                .reply_data_status(req, &self.reply, owrt_ubus::status::OK)
-        };
+            return self
+                .conn
+                .reply_status(req, owrt_ubus::status::INVALID_ARGUMENT, None);
+        }
+        let result = self
+            .conn
+            .reply_data_status(req, &self.reply, owrt_ubus::status::OK);
         if self.reply.capacity() > RETAINED_REPLY {
             self.reply = Vec::new();
         }
@@ -800,6 +803,28 @@ fn main() {
 #[cfg(test)]
 mod stream_tests {
     use super::*;
+
+    #[test]
+    fn read_distinguishes_absent_and_zero_lines_and_preflights_the_wire_limit() {
+        let limit = owrt_ubus::msg::MAX_MSGLEN - 16;
+        let size = limit - REPLY_HEADER_LEN - table_len(0);
+        let mut ring = Ring::new(limit + 1024);
+        ring.add(&vec![b'x'; size - 1], 0, 1, 0);
+        let mut out = Vec::new();
+        encode_reply(&mut out, history(&ring, Some(0))).unwrap();
+        assert_eq!(out.len(), REPLY_HEADER_LEN);
+        encode_reply(&mut out, history(&ring, None)).unwrap();
+        assert_eq!(out.len(), limit);
+        ring.add(b"y", 0, 1, 0);
+        assert_eq!(history(&ring, Some(1)).next().unwrap().msg(), b"y");
+        assert_eq!(history(&ring, Some(-1)).count(), 0);
+        let mut tiny = Vec::new();
+        assert_eq!(
+            encode_reply(&mut tiny, history(&ring, None)),
+            Err(limit + table_len(2))
+        );
+        assert_eq!(tiny.capacity(), 0);
+    }
 
     #[test]
     fn log_size_preserves_default_and_rejects_unrepresentable_offsets() {

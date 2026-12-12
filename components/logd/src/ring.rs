@@ -173,20 +173,29 @@ impl Ring {
     /// `min = count ? (count < current_id ? current_id - count : 0) : 0`.
     /// `count` is signed. Compare each stored id, as C does: after the id
     /// wraps, matching records can be on both sides of a nonmatching record.
-    /// Deriving a suffix from current_id and the retained count loses history.
-    pub fn list(&self, count: i64) -> impl Iterator<Item = Record<'_>> + '_ {
-        let cur = self.next_id as i64;
-        let min = if count != 0 {
-            if count < cur {
-                cur - count
-            } else {
-                0
-            }
+    pub fn list(&self, count: i64) -> impl Iterator<Item = Record<'_>> + Clone + '_ {
+        let cur = i64::from(self.next_id);
+        let min = if count == 0 {
+            0
+        } else {
+            cur.saturating_sub(count).max(0)
+        };
+        // On one monotone run at most the last `count` ids can match,
+        // even if evictions left gaps. A retained pre-wrap id sorts
+        // above next_id: in that case we must filter the full history.
+        let skip = if count > 0
+            && min > 0
+            && self
+                .offsets
+                .front()
+                .is_some_and(|&offset| self.read_u32(offset as usize + H_ID) < self.next_id)
+        {
+            self.offsets.len().saturating_sub(count as usize)
         } else {
             0
         };
         self.offsets
-            .iter()
+            .range(skip..)
             .map(move |&offset| self.record_at(offset as usize))
             .filter(move |record| i64::from(record.id) >= min)
     }
@@ -444,52 +453,30 @@ mod tests {
             assert_eq!(rec.msg(), msg.as_bytes());
             expected.push((i, msg.into_bytes()));
         }
-        let cur = 300i64;
-        let retained: Vec<u32> = ids(&r, 0);
+        let retained = ids(&r, 0);
         let oldest = retained[0];
         assert_eq!(
             retained,
             (oldest..300).collect::<Vec<_>>(),
             "ids must stay contiguous"
         );
-        for count in [
-            -5i64,
-            -1,
-            0,
-            1,
-            2,
-            7,
-            50,
-            100,
-            (cur - oldest as i64) - 1,
-            cur - oldest as i64,
-            cur - 1,
-            cur,
-            cur + 1,
-            10_000,
-        ] {
-            let min = if count != 0 {
-                if count < cur {
-                    cur - count
-                } else {
-                    0
-                }
-            } else {
-                0
-            };
-            let reference: Vec<u32> = retained
-                .iter()
-                .copied()
-                .filter(|&id| (id as i64) >= min)
-                .collect();
-            assert_eq!(ids(&r, count), reference, "count {count}");
+        // Compare every ordinary count against an independent suffix of
+        // the input sequence; never recompute the production id predicate.
+        for count in 1..=301 {
+            let begin = retained.len().saturating_sub(count);
+            assert_eq!(ids(&r, count as i64), &retained[begin..], "count {count}");
         }
+        for count in [i64::MIN, i32::MIN as i64, -5, -1] {
+            assert_eq!(ids(&r, count), [], "count {count}");
+        }
+        assert_eq!(ids(&r, i32::MAX as i64), retained);
         for rec in r.list(0) {
             let (id, msg) = &expected[rec.id as usize];
             assert_eq!(rec.id, *id);
             assert_eq!(rec.msg(), msg.as_slice());
             assert_eq!(rec.text.last(), Some(&0));
             assert_eq!(rec.time_ms, 1_000 + rec.id as u64);
+            assert_eq!((rec.priority, rec.source), (rec.id % 8, rec.id % 2));
         }
     }
 
