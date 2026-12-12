@@ -147,10 +147,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "assertion `left == right` failed")]
     fn owned_blob_index_rejects_a_second_data_reply() {
         let reply = Reply::blob(0, BlobBuf::new());
-        let _ = &reply.data[1];
+        // The first one is there, so the panic can only come from the second.
+        let first = std::panic::catch_unwind(|| reply.data[0].len());
+        if first.is_ok() {
+            let _ = &reply.data[1];
+        }
     }
 
     #[test]
