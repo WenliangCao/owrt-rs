@@ -66,6 +66,7 @@ check-tools:
 	@echo "tools: syntax ok"
 	@sh tools/native_trial_guard_selftest.sh
 	@sh tools/check_network_config_selftest.sh
+	@bash tools/netifd_config_diff.sh --selftest
 
 # The load generator must reject failed requests and count every operation
 # (the fw4 CLI and isolated.sh gate tests are integration tests of the crate).

@@ -21,7 +21,56 @@
 # given an mtu stays in the kernel (decision 0027).
 #
 # Usage: sudo bash netifd_config_diff.sh <rootfs-files> <netifd-rs musl binary> [outdir]
+#        bash netifd_config_diff.sh --selftest  (no root or image needed)
 set -eu
+
+# An empty or broken reference could make two failures look like agreement.
+# Check each observation independently, before comparing the two runs.
+check_reference() {
+	awk '
+		/(^| )172\.31\.0\.0\/16 via 10\.0\.0\.254 proto (99|openr)( |$)/ { proto = 1 }
+		/(^| )10\.9\.0\.0\/24 via 10\.6\.6\.2 dev veth8 +metric 77( |$)/ { metric = 1 }
+		/^##### / { ppp = /^##### alias: ppp6-up/ }
+		ppp && !client { block = block $0 " " }
+		ppp && $1 == "odhcp6c" && $NF == "ppp0" { client = 1 }
+
+		function missing(what) { print "netifd_config_diff: C reference missing " what; failed = 1 }
+		END {
+			if (!proto) missing("172.31.0.0/16 with proto 99")
+			if (!metric) missing("10.9.0.0/24 with metric 77")
+			# status prints one field per line, once on either side of reload.
+			if (gsub(/-- status wan_6 false true true ppp0 true /, "", block) != 2)
+				missing("wan_6 on ppp0 before or after reload")
+			if (!client) missing("odhcp6c on ppp0")
+			if (failed) exit 2
+		}
+	'
+}
+
+if [ "${1:-}" = --selftest ]; then
+	state=$'-- status wan_6\nfalse\ntrue\ntrue\nppp0\ntrue\n{}'
+	sample="172.31.0.0/16 via 10.0.0.254 proto 99
+10.9.0.0/24 via 10.6.6.2 dev veth8  metric 77
+##### alias: ppp6-up with automatic IPv6
+$state
+$state
+odhcp6c -P56 ppp0
+##### dynamic: a second request
+odhcp6c -P56 ppp0"
+	check_reference <<<"$sample"
+	# Remove one observation, leaving the other snapshot and later helpers intact.
+	for missing in 172.31.0.0 10.9.0.0 wan_6 odhcp6c; do
+		rc=0
+		message=$(check_reference <<<"${sample/$missing/absent}") || rc=$?
+		if [[ $rc != 2 || $message != *"$missing"* ]]; then
+			echo "netifd_config_diff: expected rejection without $missing, got $rc: $message"
+			exit 1
+		fi
+	done
+	echo "netifd_config_diff: reference checks ok"
+	exit 0
+fi
+
 [ "$(id -u)" -eq 0 ] || { echo "netifd_config_diff: NOT RUN -- needs root"; exit 2; }
 rootfs=$1; cand=$2; out=${3:-/tmp/netifd-config-out}
 mkdir -p "$out"; out=$(cd "$out" && pwd)
@@ -379,13 +428,7 @@ R
 
 fail=0
 run_side c
-# an empty or broken reference would make two failures look like agreement
-grep -q '172.31.0.0/16 via 10.0.0.254 proto \(99\|openr\)' "$out/c.txt" &&
-	grep -q '10.9.0.0/24 via 10.6.6.2 dev veth8 *metric 77' "$out/c.txt" ||
-	# ppp6-up made wan_6 on ppp0 and its DHCPv6 client runs there
-	sed -n "/^##### alias: ppp6-up/,/^##### dynamic/p" "$out/c.txt" | tr '\n' ' ' |
-		grep -q -- '-- status wan_6 false true true ppp0 true .*-- status wan_6 false true true ppp0 true .*odhcp6c .* ppp0 ' ||
-	{ echo "netifd_config_diff: the C side did not run as expected"; tail -20 "$out/c.txt"; exit 2; }
+check_reference < "$out/c.txt" || { tail -20 "$out/c.txt"; exit 2; }
 [ -z "$mtu" ] || { echo "the C kept a route given an mtu; decision 0027 no longer applies"; fail=1; }
 run_side rs
 [ -n "$mtu" ] || { echo "a route given an mtu left the kernel"; fail=1; }
