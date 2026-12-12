@@ -56,7 +56,7 @@ impl Json {
 
     pub fn to_compact(&self) -> String {
         // For text-only consumers. Wire/file consumers must use to_bytes().
-        String::from_utf8_lossy(&self.to_bytes()).into_owned()
+        String::from_utf8_lossy_owned(self.to_bytes())
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
