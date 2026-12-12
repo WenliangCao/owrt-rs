@@ -2573,6 +2573,7 @@ impl Netifd {
         // is no longer proof of kernel state. Re-apply subsequent occurrences
         // so the last value wins, including when an earlier attempt failed.
         let mut seen_routes: Vec<interface::Route> = Vec::new();
+        let (ip4table, ip6table) = (ic.ip4table.unwrap_or(0), ic.ip6table.unwrap_or(0));
         // `gateway`/`ip6gw` are applied only when that family got an address
         if !bad {
             for (key, v6) in [("gateway", false), ("ip6gw", true)] {
@@ -2598,12 +2599,7 @@ impl Netifd {
                 // parse_gateway_option sets neither DEVROUTE_METRIC nor
                 // DEVROUTE_TABLE, so neither field is printed
                 let mut r = interface::Route::new(target, 0, nexthop);
-                r.metric = ic.metric;
-                let t = if v6 { ic.ip6table } else { ic.ip4table };
-                if let Some(t) = t.filter(|t| *t != 0) {
-                    r.table = t;
-                    r.flags |= interface::devroute::SRCTABLE;
-                }
+                set_route_info(&mut r, ic.metric, ip4table, ip6table);
                 let unique = !seen_routes
                     .iter()
                     .any(|seen| interface::route_order(seen, &r).is_eq());
@@ -2624,9 +2620,10 @@ impl Netifd {
         for (key, v6) in [("routes", false), ("routes6", true)] {
             let Some(list) = find(key) else { continue };
             for item in list.children() {
-                let Some(r) = proto::parse_route_item(&item, v6) else {
+                let Some(mut r) = proto::parse_route_item(&item, v6) else {
                     continue;
                 };
+                set_route_info(&mut r, ic.metric, ip4table, ip6table);
                 let unique = !seen_routes
                     .iter()
                     .any(|seen| interface::route_order(seen, &r).is_eq());
