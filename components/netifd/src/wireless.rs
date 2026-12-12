@@ -1239,7 +1239,10 @@ mod status_blob_tests {
 }
 
 /// `get_validate`, as compact JSON: the whole schema, keyed by radio.
-pub fn get_validate_json(radios: &[Radio], handlers: &[Handler]) -> String {
+pub fn get_validate_json<'a>(
+    radios: impl IntoIterator<Item = &'a Radio>,
+    handlers: &[Handler],
+) -> String {
     let mut out: Vec<(String, String)> = Vec::new();
     for r in radios {
         let Some(h) = r.kind().and_then(|k| handlers.iter().find(|h| h.name == k)) else {

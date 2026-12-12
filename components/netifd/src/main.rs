@@ -4789,33 +4789,23 @@ impl Netifd {
             // anything down. Only `netifd_restart` does, and it uses
             // `interface_set_down(NULL)`, which does NOT clear autostart --
             // so everything comes back up afterwards.
-            (ubus::Target::Wireless, "status") => {
-                let selected = match self.wireless_selector(&req.data) {
-                    Ok(selected) => selected,
-                    Err(code) => {
-                        let _ = self.conn.reply_status(req, code, None);
-                        return;
-                    }
-                };
+            (ubus::Target::Wireless, "status" | "get_validate") => {
                 let mut b = self.take_reply();
-                self.wireless_status_into_blob(&mut b, selected);
-                self.send_reply(req, b)
-            }
-            (ubus::Target::Wireless, "get_validate") => {
-                let selected = match self.wireless_selector(&req.data) {
-                    Ok(selected) => selected,
-                    Err(code) => {
-                        let _ = self.conn.reply_status(req, code, None);
-                        return;
+                let found = self.wireless_selected(&req.data).map(|radios| {
+                    if method == "status" {
+                        self.wireless_status_into_blob(&mut b, &radios);
+                    } else {
+                        let text = wireless::get_validate_json(radios, &self.whandlers);
+                        wireless::json_text_into_blob(&mut b, &text);
                     }
-                };
-                let mut b = self.take_reply();
-                let radios = selected.map_or(self.wconfig.as_slice(), |index| {
-                    std::slice::from_ref(&self.wconfig[index])
                 });
-                let text = wireless::get_validate_json(radios, &self.whandlers);
-                wireless::json_text_into_blob(&mut b, &text);
-                self.send_reply(req, b)
+                match found {
+                    Ok(()) => self.send_reply(req, b),
+                    Err(code) => {
+                        self.reply = Some(b);
+                        self.conn.reply_status(req, code, None)
+                    }
+                }
             }
             (ubus::Target::Wireless, "notify") => {
                 let st = self.wireless_notify(&blob::fields(&req.data).collect::<Vec<_>>());
@@ -6319,43 +6309,34 @@ impl Netifd {
 }
 
 impl Netifd {
-    fn wireless_selector(&self, data: &[u8]) -> Result<Option<usize>, i32> {
-        let device = ubus::wireless_read_device(data)?;
-        let Some(device) = device else {
-            return Ok(None);
-        };
+    /// Every radio ucode still keeps in `wireless.devices`: the configured
+    /// ones, then those deleted from the configuration whose teardown has not
+    /// finished. `wdev_call` resolves and enumerates exactly this set.
+    fn wireless_devices(&self) -> impl Iterator<Item = &wireless::Radio> {
+        self.wconfig.iter().chain(
+            self.wradios
+                .iter()
+                .filter_map(|r| r.removed_config.as_ref()),
+        )
+    }
+
+    /// The radios a `network.wireless` read method addresses.
+    fn wireless_selected(&self, data: &[u8]) -> Result<Vec<&wireless::Radio>, i32> {
+        let device = ubus::wireless_read_device(data)?.unwrap_or_default();
+        let device = device.split(|byte| *byte == 0).next().unwrap_or_default();
         if device.is_empty() {
-            return Ok(None);
+            return Ok(self.wireless_devices().collect());
         }
-        let device = device.split(|byte| *byte == 0).next().unwrap();
-        self.wconfig
-            .iter()
-            .chain(
-                self.wradios
-                    .iter()
-                    .filter_map(|r| r.removed_config.as_ref()),
-            )
-            .position(|radio| radio.name.as_bytes() == device)
+        self.wireless_devices()
+            .find(|radio| radio.name.as_bytes() == device)
+            .map(|radio| vec![radio])
             .ok_or(status::NOT_FOUND)
-            .map(Some)
     }
 
     /// `status` follows the live state machine; only the configuration is
     /// shared with the no-hardware projection. ifnames come from notify.
-    fn wireless_status_into_blob(&self, b: &mut BlobBuf, selected: Option<usize>) {
-        for (index, cfg) in self
-            .wconfig
-            .iter()
-            .chain(
-                self.wradios
-                    .iter()
-                    .filter_map(|r| r.removed_config.as_ref()),
-            )
-            .enumerate()
-        {
-            if selected.is_some_and(|wanted| wanted != index) {
-                continue;
-            }
+    fn wireless_status_into_blob(&self, b: &mut BlobBuf, selected: &[&wireless::Radio]) {
+        for cfg in selected {
             let Some(r) = self.wradios.iter().find(|r| r.name == cfg.name) else {
                 continue;
             };
