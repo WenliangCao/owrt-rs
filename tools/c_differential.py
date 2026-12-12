@@ -40,7 +40,7 @@ WRONG = {
     "ubusd": (b"ubus.object.add", b"ubus.object.adz", "+adds_seen: 0"),
     "ubusd-user": (b"ubus.object.add", b"ubus.object.adz", "+adds_seen: 0"),
     "reload-config": (b"config.change", b"config.chanqe", "FAIL "),
-    "procd": (b"threshold", b"thresholz", "thresholz"),
+    "procd": (b"threshold", b"thresholz", "ubus replies differ"),
     "odhcpd": (b"zonename", b"zonenamz", "Rust <absent>"),
     "netifd": (b"l3_device", b"l3_devicz", "l3_devicz"),
 }
