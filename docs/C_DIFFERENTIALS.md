@@ -5,7 +5,7 @@
 
 | 入口 | 覆盖 | 用时 |
 |---|---|---|
-| `tools/c_differential.py` | 除 dnsmasq 外的十个组件，共 13 项 | 约 35 分钟（netifd 约 17 分钟，procd 约 7 分钟） |
+| `tools/c_differential.py` | 除 dnsmasq 外的十个组件，共 13 项 | 约 30 分钟（netifd 约 17 分钟，procd 约 7 分钟） |
 | `tools/dnsmasq/c_cache_diff.py` | dnsmasq 的缓存：应答、过期应答、与本地租约共存、父子进程间传输 | 约 1 分钟 |
 
 dnsmasq 的其他路径（选项解析、DHCP、TFTP、真实监听）目前没有能直接运行的 C 对照，由 Rust 测试和 [合同](contracts) 约束。
