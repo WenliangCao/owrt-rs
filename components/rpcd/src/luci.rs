@@ -1068,7 +1068,7 @@ fn get_swconfig_port_state(args: &Json) -> Json {
 
 /// Change a password only when the request names both the user and the new
 /// password. ucode interpolates an omitted one as `null`, so `{"username":
-/// "root"}` sets root's password to the word "null" there (decision 0021).
+/// "root"}` sets root's password to the word "null" there (decision 0025).
 fn set_password(args: &Json) -> Json {
     let changed = match (arg_str(args, "username"), arg_str(args, "password")) {
         (Some(username), Some(password)) => run_passwd(BUSYBOX, username, password),

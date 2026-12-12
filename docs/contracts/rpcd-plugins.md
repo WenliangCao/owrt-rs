@@ -40,7 +40,7 @@ ucode.so：未知参数或类型不符 → INVALID_ARGUMENT，`ubus_rpc_session`
 
 脚本 `args` 表里的值只声明类型，**不是默认值**：缺少的参数是 `null`，拼进命令后是字面量 `null`。
 `setPassword` 例外，缺用户名或密码时直接返回 `{ result: false }`，见
-[决策 0021](../decisions/0021-set-password-needs-both-arguments.md)。
+[决策 0025](../decisions/0025-set-password-needs-both-arguments.md)。
 
 ## 3. 验证
 
