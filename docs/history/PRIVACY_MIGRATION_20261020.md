@@ -60,7 +60,7 @@ On the remote Linux host, 54 Python provenance/image checks and all 175 netifd
 Rust tests passed, with no failures or skipped tests. No Rust build ran on the
 Mac, and no physical router was accessed during this cleanup.
 
-The earlier [full privacy audit](../reviews/PRE_PUBLIC_PRIVACY_20261020.md) covered
+The earlier [full privacy audit](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/PRE_PUBLIC_PRIVACY_20261020.md) covered
 release attachments, Actions logs and artifacts, and PR content. It found no
 confirmed actual private key, access token, password or personal server address.
 Scanning is bounded to the documented indicators and formats, not proof against

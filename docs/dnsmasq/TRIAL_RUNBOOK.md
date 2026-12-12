@@ -1,10 +1,13 @@
 # dnsmasq-rs 真机试运行
 
-本流程取代 [DEPLOY_RUNBOOK](DEPLOY_RUNBOOK.md) 中的受监护控制器，用于在 AX3000T 上**临时**试运行 dnsmasq-rs。执行前需要用户单独授权。
+> 2026-12-12：本文描述 C 版还是固件自带 dnsmasq 时的试运行，“重启回到 C”等说法已不成立，**不要照此操作**。
+> 保留只是因为冻结的 `packaging/openwrt/owrt-dnsmasq/README.md` 链接到它。现行回退方法见[恢复手册](../RUNBOOK_AX3000T_RECOVERY.md)。
+
+本流程取代 [DEPLOY_RUNBOOK](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/dnsmasq/DEPLOY_RUNBOOK.md) 中的受监护控制器，用于在 AX3000T 上**临时**试运行 dnsmasq-rs。执行前需要用户单独授权。
 
 ## 为什么换掉原控制器
 
-[上线前复核](PREDEPLOY_RECHECK.md)发现原控制器在回退途中被杀会卡在「没有任何 dnsmasq」的状态（R1），把 C 的正常 TCP 子进程误判为冲突实例（R3），监护本身停止调度时无人接手（R5）。这些问题都来自同一个根源：控制器要接管 procd 实例、自己维护状态机。逐个修补会继续引出新的边界。
+[上线前复核](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/dnsmasq/PREDEPLOY_RECHECK.md)发现原控制器在回退途中被杀会卡在「没有任何 dnsmasq」的状态（R1），把 C 的正常 TCP 子进程误判为冲突实例（R3），监护本身停止调度时无人接手（R5）。这些问题都来自同一个根源：控制器要接管 procd 实例、自己维护状态机。逐个修补会继续引出新的边界。
 
 新方案只用 [`tools/dnsmasq/deploy/dnsmasq-trial`](../../tools/dnsmasq/deploy/dnsmasq-trial)（POSIX sh）：
 
@@ -18,7 +21,7 @@
 
 ## 验证
 
-在 Oracle 上的精确镜像 rootfs 中验证，使用镜像自带的 ubusd、logd、procd、netifd、init 和 ujail，并用独立 veth 上的真实客户端检查 DHCP 租约和 DNS。每个用例都按 `/proc/<pid>/exe` 的哈希确认实际运行的程序，而不是看命令返回值。工具为 [`test_trial_oracle.py`](../../tools/dnsmasq/test_trial_oracle.py)。
+在 Oracle 上的精确镜像 rootfs 中验证，使用镜像自带的 ubusd、logd、procd、netifd、init 和 ujail，并用独立 veth 上的真实客户端检查 DHCP 租约和 DNS。每个用例都按 `/proc/<pid>/exe` 的哈希确认实际运行的程序，而不是看命令返回值。工具为 [`test_trial_oracle.py`](https://github.com/WenliangCao/owrt-rs/blob/62e2af1bbceccd384afb47f96c6c623d8346f73c/tools/dnsmasq/test_trial_oracle.py)。
 
 | 用例 | 过程 | 结果 |
 | --- | --- | --- |
@@ -30,7 +33,7 @@
 | partial-rollback | 杀掉监护和计时器，手动卸载 mount 后 Rust 仍在运行，再执行 rollback | 通过；回到 C |
 | reload | 候选运行中执行 `/etc/init.d/dnsmasq reload` | 通过；同一进程继续服务，客户端正常 |
 
-FULL-TRIAL-1 的当前修复另外覆盖真实脚本中的单次 SIGKILL：回退请求写入后、确认后的卸载与重启之间、以及两个 helper 文件清除后。精确镜像、命令和新结果见 [trial 修复证据](audits/full-20261014/TRIAL_FIXES.md)。原始七用例记录如下，不能替代上述中断验证。
+FULL-TRIAL-1 的当前修复另外覆盖真实脚本中的单次 SIGKILL：回退请求写入后、确认后的卸载与重启之间、以及两个 helper 文件清除后。精确镜像、命令和新结果见 [trial 修复证据](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/dnsmasq/audits/full-20261014/TRIAL_FIXES.md)。原始七用例记录如下，不能替代上述中断验证。
 
 七个用例共进入试运行阶段 16 次，全部通过。另有 3 次在试运行开始之前失败：测试框架启动阶段，原装 C 没能给测试客户端发出 DHCP OFFER（`DHCP message 2 unavailable`）。这发生在 `dnsmasq-trial` 运行之前，与本脚本无关，属于既有测试框架的启动时序问题；失败记录保留在 `final/`、`rerunB/`。
 
@@ -38,8 +41,8 @@ FULL-TRIAL-1 的当前修复另外覆盖真实脚本中的单次 SIGKILL：回�
 
 ## 版本和试运行边界
 
-- **候选身份：** 上方七用例属于注明的历史 ELF。当前源码已有 hosts 内存、重载原子发布及回退中断修复；使用与[合并验收](MERGE_READINESS_20261014.md)绑定的候选和脚本，不能将历史结果转签到任意新二进制。ENOMEM 与 OOM kill 是不同失败机制，均有独立资源测试；不再把未修复的重载中止列为默认接受项。
-- **仅替换 ELF 的边界：** 本流程保留原装 init 与 ACL，不会启用 r4 包新增的 ubus 目录挂载和双对象权限。完整包的自动总线恢复见[F5验证](audits/full-20261014/f5-fix-review.md)；临时 trial 遇总线重启时仍须检查 `dnsmasq`、`dnsmasq.dns` 两个对象，必要时执行 `/etc/init.d/dnsmasq restart` 并重新核对客户端。DNS 应答正常不能代替管理对象检查。
+- **候选身份：** 上方七用例属于注明的历史 ELF。当前源码已有 hosts 内存、重载原子发布及回退中断修复；使用与[合并验收](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/dnsmasq/MERGE_READINESS_20261014.md)绑定的候选和脚本，不能将历史结果转签到任意新二进制。ENOMEM 与 OOM kill 是不同失败机制，均有独立资源测试；不再把未修复的重载中止列为默认接受项。
+- **仅替换 ELF 的边界：** 本流程保留原装 init 与 ACL，不会启用 r4 包新增的 ubus 目录挂载和双对象权限。完整包的自动总线恢复见[F5验证](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/dnsmasq/audits/full-20261014/f5-fix-review.md)；临时 trial 遇总线重启时仍须检查 `dnsmasq`、`dnsmasq.dns` 两个对象，必要时执行 `/etc/init.d/dnsmasq restart` 并重新核对客户端。DNS 应答正常不能代替管理对象检查。
 - **监护的检查范围：** 健康检查只看 DNS 应答和进程身份，DHCP 由操作者在观察窗口内确认。合并通过不代表已完成物理设备试运行。
 
 ## 步骤

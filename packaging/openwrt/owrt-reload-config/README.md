@@ -1,5 +1,10 @@
 # OpenWrt package
 
+> **Build intermediate.** The released image does not install this package or its
+> switch: `owrt-control-plane` places the program at its standard path (see
+> [docs/RELEASE.md](../../../docs/RELEASE.md)). The switch, `boot-enable` and bind
+> mounts below belong to the retired layered deployment (decision 0022).
+
 This recipe packages `components/reload-config` for the pinned
 OpenWrt 25.12.5 `mediatek/filogic` SDK.
 

@@ -841,7 +841,7 @@ mod tests {
         d.link_active = true;
         let mut s = Settings {
             mtu: 1500,
-            mtu6: 1500,
+            mtu6: 1480,
             macaddr: [0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
             txqueuelen: 1000,
             ipv6: true,
@@ -866,33 +866,37 @@ mod tests {
         let json = owrt_ubus::convert::fields_to_json(b.payload())
             .unwrap()
             .to_compact();
-        let order: Vec<&str> = [
-            "external",
-            "present",
-            "type",
-            "up",
-            "carrier",
-            "auth_status",
-            "mtu",
-            "mtu6",
-            "macaddr",
-            "txqueuelen",
-            "ipv6",
-            "rpfilter",
-            "neigh4reachabletime",
-            "neigh6reachabletime",
-            "gro",
-            "statistics",
-        ]
-        .into_iter()
-        .collect();
-        let mut pos = 0;
-        for key in order {
-            let at = json[pos..]
-                .find(&format!("\"{key}\""))
-                .unwrap_or_else(|| panic!("{key} missing or out of order in {json}"));
-            pos += at;
-        }
+        // Exactly these top-level fields, in the C order, each with its own
+        // value: a substring search would accept "mtu6" for "mtu".
+        let owrt_ubus::json::Json::Object(fields) = owrt_ubus::json::parse(&json).unwrap() else {
+            panic!("{json}");
+        };
+        let fields: Vec<(&str, String)> = fields
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.to_compact()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                ("external", "false"),
+                ("present", "true"),
+                ("type", "\"Network device\""),
+                ("up", "true"),
+                ("carrier", "true"),
+                ("auth_status", "false"),
+                ("mtu", "1500"),
+                ("mtu6", "1480"),
+                ("macaddr", "\"02:00:00:00:00:01\""),
+                ("txqueuelen", "1000"),
+                ("ipv6", "true"),
+                ("rpfilter", "2"),
+                ("neigh4reachabletime", "30000"),
+                ("neigh6reachabletime", "30000"),
+                ("gro", "true"),
+                ("statistics", "{}"),
+            ]
+            .map(|(key, value)| (key, value.to_owned()))
+        );
     }
 
     #[test]

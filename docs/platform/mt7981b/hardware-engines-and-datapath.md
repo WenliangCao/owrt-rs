@@ -235,7 +235,7 @@ MT7981B 集成 **WED v2**（不含 MT7988 WED v3 的硬件 RRO），由三部分
 3. **开启 `wed_enable=1` 时的动态内存分配**（`mt7915/mmio.c:685-715` 与 `mtk_wed.c:27-49`）：
    - TX Buffer Manager：`MT7915_HW_TOKEN_SIZE = 4,096` × `2 KiB` = **8.0 MiB**；
    - RX Token 缓冲：`MT7915_WED_RX_TOKEN_SIZE = 12,288` × `~2 KiB` = **~24.0 MiB**；
-   - 合计约 **32 MiB** — 与 2026-10-18 真机实测 `MemAvailable` 下降 **29.7 MiB**（[NETWORK_OFFLOAD_20261018_RESULT.md](../../reviews/NETWORK_OFFLOAD_20261018_RESULT.md)）精确吻合。
+   - 合计约 **32 MiB** — 与 2026-10-18 真机实测 `MemAvailable` 下降 **29.7 MiB**（[NETWORK_OFFLOAD_20261018_RESULT.md](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/NETWORK_OFFLOAD_20261018_RESULT.md)）精确吻合。
 
 ### 4.2 源码级定位：为何 HFO+WED 砍掉 72% CPU，却让 Wi-Fi 尾延迟翻倍？
 

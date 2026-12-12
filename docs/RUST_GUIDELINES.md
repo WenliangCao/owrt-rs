@@ -140,7 +140,7 @@ Read the complete official guideline text in untruncated segments and retain
 its identity and reading ranges. Keep reading coverage distinct from test,
 differential, performance and deployment qualification.
 
-The [2026-10-22 inventory](reviews/RUST_REVIEW_INVENTORY_20261022.json) indexes
+The [2026-10-22 inventory](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/RUST_REVIEW_INVENTORY_20261022.json) indexes
 the detailed ledgers and their source identities at that review snapshot. The
 2026-10-23 platform-boundary follow-up corrects its business-unsafe exception;
 the earlier full-read ledger is not evidence that weakening `forbid` was valid.

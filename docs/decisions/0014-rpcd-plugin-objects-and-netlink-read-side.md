@@ -1,5 +1,7 @@
 # 0014：rpcd 余下插件对象迁入 rpcd-rs（rpc-sys、network.rrdns、luci-rpc、iwinfo），原 rpcd 进程退出
 
+> **部分有效（2026-12-12，决策 0022）。** 对象范围与读侧语义仍有效。已取代：“纯 Rust 复刻 libiwinfo”只约束可观察结果，不约束结构；“不引入 netlink crate”改为按需评估；`owrt-rpcd-switch` 退路已不存在。
+
 > 日期：2026-09-02。阶段 8（计划 §11.3）。状态：采纳，分两步落地。
 
 ## 决定

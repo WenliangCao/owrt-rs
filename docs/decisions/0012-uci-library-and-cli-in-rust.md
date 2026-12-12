@@ -1,5 +1,7 @@
 # 0012：用 Rust 重写 libuci 的读写/delta 语义，并以 bind mount 接管 `/sbin/uci`
 
+> **部分有效（2026-12-12，决策 0022）。** “边界”一节的文件格式、delta 与 commit 原子性仍是硬兼容面。已取代：“零第三方 crate”、600 KB 预期体积、bind mount 退路。其他进程仍直接使用 `libuci.so` 的说明也已过时：netifd、rpcd、odhcpd 都改用 `owrt_uci`。
+
 > 日期：2026-09-02。阶段 6（计划 §11.1）。状态：采纳。
 
 ## 为什么做

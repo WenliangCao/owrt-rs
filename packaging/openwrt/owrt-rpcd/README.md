@@ -1,9 +1,13 @@
 # owrt-rpcd
 
-Rust `rpcd-rs`: the rpcd plugin-layer objects `file` and `luci` (contract C5,
-decision 0011) as a standalone ubus object server. The original rpcd keeps
-`session`, `uci`, `rc` and the `iwinfo`, `luci-rpc`, `rpc-sys`, `network.rrdns`
-plugins.
+> **Build intermediate.** The released image does not install this package or its
+> switch: `owrt-control-plane` places the program at its standard path (see
+> [docs/RELEASE.md](../../../docs/RELEASE.md)). The switch, `boot-enable` and bind
+> mounts below belong to the retired layered deployment (decision 0022).
+
+Rust `rpcd-rs` serves every rpcd object: `session`, `uci`, `rc`, `file`, `luci`,
+`iwinfo`, `luci-rpc`, `rpc-sys` and `network.rrdns` (contracts C5, C7, C8;
+decisions 0013 and 0014). The C rpcd no longer runs.
 
 Installation is inert. `owrt-rpcd-switch`:
 

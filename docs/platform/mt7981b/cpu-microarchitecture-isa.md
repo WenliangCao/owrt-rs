@@ -91,7 +91,7 @@ ARM 未公开发布 Cortex-A53 的官方 Software Optimization Guide，下表综
 3. **内核硬件加密与 CRC32 的实际接线状态 `[事实]`**：
    - **已启用且内置**：`aes-ce`（CBC/CTR/XTS/CCM/GCM/CMAC）、`ghash-ce`（集成于 `gcm-aes-ce`）、`sha256-ce`、`sha1-ce`、`chacha_neon`、`poly1305_neon`（后两者服务于 WireGuard）。
    - **隐蔽事实——内核 `crc32c` 其实已走硬件指令**：虽然 `/proc/crypto` 显示 `crc32c-generic`（priority 100），但核查 Linux 6.12.112 `arch/arm64/lib/Makefile` 与 `crypto/crc32c_generic.c` 证实：`__crc32c_le()` 通过启动期 `alternatives` 补丁（`dmesg: detected: CRC32 instructions`）直接执行 `arch/arm64/lib/crc32.S` 中的硬件 `crc32cx` 指令！
-   - **隐蔽缺陷——`safexcel-crc32` 优先级倒挂**：`crypto_safexcel` 注册的 `safexcel-crc32` 优先级为 **300**，高于内核内置 `crc32-generic`（100）和 `sha256-ce`（200）；详见 [hardware-engines-and-datapath.md §6](hardware-engines-and-datapath.md#6-inside-secure-safexcel-eip-97b-密码引擎与-armv8-ce-对比)。
+   - **隐蔽缺陷——`safexcel-crc32` 优先级倒挂**：`crypto_safexcel` 注册的 `safexcel-crc32` 优先级为 **300**，高于内核内置 `crc32-generic`（100）和 `sha256-ce`（200）；详见 [hardware-engines-and-datapath.md §6](hardware-engines-and-datapath.md#6-inside-secure-safexcel-eip-97b-密码引擎与-armv8-ce-对比-事实)。
    - **冗余内置代码**：`CONFIG_CRYPTO_SM4_ARM64_CE_{BLK,CCM,GCM}=y` 被静态编入 `vmlinux`（9.5 MiB 内核代码的一部分），本设备无 SM4 消费者。
 
 ---
@@ -135,7 +135,7 @@ int memcmp(const void *vl, const void *vr, size_t n)
 
 仓库历史记录了两个看似矛盾的实测现象：
 - [决策 0017](../../decisions/0017-release-profile-opt3-static.md)：`uci-rs` 加上 `-C target-cpu=cortex-a53` 后，全量 export 从 `5.3 ms` 变慢到 `5.6 ms`（+5.7%，整体略慢 ~3%）。
-- [dnsmasq 旁观专家诊断](../../dnsmasq/PERF_EXPERT_REVIEW_20261016.md)：`dnsmasq-rs` 加上 `-C target-cpu=cortex-a53` 后，`.text` 体积膨胀 **+8.7%**。
+- [dnsmasq 旁观专家诊断](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/dnsmasq/PERF_EXPERT_REVIEW_20261016.md)：`dnsmasq-rs` 加上 `-C target-cpu=cortex-a53` 后，`.text` 体积膨胀 **+8.7%**。
 
 通过 `rustc --print cfg` 与 Cortex-A53 微架构综合分析，**机理清晰浮现 `[事实 + 推断]`**：
 1. **默认目标 vs `cortex-a53`**：默认 `aarch64-unknown-linux-musl` 仅开启 `neon`；`-C target-cpu=cortex-a53` 同时做两件事：

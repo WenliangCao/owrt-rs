@@ -102,7 +102,7 @@ IANA、OpenSSL 与镜像 mbedTLS 的套件拼写。rustls 0.23.43 默认缓冲�
 
 ## 8. 参考用例
 
-见 [r14_httpd_check.py](../../tools/r14_httpd_check.py)：一组 HTTP 请求（静态、条件、目录、404、CGI
+见 [r14_httpd_check.py](https://github.com/WenliangCao/owrt-rs/blob/62e2af1bbceccd384afb47f96c6c623d8346f73c/tools/r14_httpd_check.py)：一组 HTTP 请求（静态、条件、目录、404、CGI
 登录页、`/ubus` list/call/batch/legacy/OPTIONS/错误）对原 uhttpd 与候选并排执行，比较状态码、
 关键头与正文哈希；`Date`、`Keep-Alive` 值等时变项屏蔽。
 R83 增补 r14 的 CGI 错误、环境、query 和 UA 用例，r27 比较正文长度及哈希；
@@ -122,7 +122,7 @@ R83 增补 r14 的 CGI 错误、环境、query 和 UA 用例，r27 比较正文�
 - 控制字节请求头（允许 HTAB）立即返回 400，避免 NUL 截断或无法传入 CGI 环境；LF-only 请求
   继续接受。完整的 22 项处置逐项记录在
   [r92-deviations.json](../../tests/reference/httpd/r92-deviations.json)，不是笼统豁免。
-  [r92_httpd_fuzz_gate.py](../../tools/r92_httpd_fuzz_gate.py) 比较 133 项完整规范化响应；
+  [r92_httpd_fuzz_gate.py](https://github.com/WenliangCao/owrt-rs/blob/62e2af1bbceccd384afb47f96c6c623d8346f73c/tools/r92_httpd_fuzz_gate.py) 比较 133 项完整规范化响应；
   仅控制字节头、超大 chunk 两项允许相对正式 R89 改变，其余保持既有结果。
 - batch 回复逐项序列化、写出并 flush；下游写失败立即终止后续 RPC。仍保留 ≤65536 字节的输入
   JSON 树和一个 RPC 的回复，不承诺把任意单次 RPC 回复限制到固定字节数。原版也会在慢读下积压。
@@ -131,8 +131,8 @@ R83 增补 r14 的 CGI 错误、环境、query 和 UA 用例，r27 比较正文�
 - `-n` 等候槽由线程调度唤醒，不保证原版 LIFO 顺序；队列用例验证槽位上限、每请求只执行一次及
   全部请求完成。无客户端接口依赖 LIFO，避免为内部排队次序引入额外全局队列。
 
-运行对照：[r92_compat_probe.py](../../tools/r92_compat_probe.py) 的 HTTP 场景；慢读 batch
-与失败停止：[r92_recovery_probe.py](../../tools/r92_recovery_probe.py)。
+运行对照：[r92_compat_probe.py](https://github.com/WenliangCao/owrt-rs/blob/62e2af1bbceccd384afb47f96c6c623d8346f73c/tools/r92_compat_probe.py) 的 HTTP 场景；慢读 batch
+与失败停止：[r92_recovery_probe.py](https://github.com/WenliangCao/owrt-rs/blob/62e2af1bbceccd384afb47f96c6c623d8346f73c/tools/r92_recovery_probe.py)。
 
 ## 10. R93 共享连接槽恢复
 
@@ -141,7 +141,7 @@ TLS 初始化失败或工作线程创建失败，都通过同一释放入口归�
 唤醒全部 listener。新请求不需要等另一 listener 的 50 ms 防御重查。唤醒写使用非阻塞管道，
 重试 EINTR；管道已满表示已有唤醒待处理。注册失败保留有界重试，不进入无限等待。
 
-[双监听器回归](../../tools/r93_httpd_cap_probe.py) 检查主动连接关闭、停放连接关闭、停放到期后的
+[双监听器回归](https://github.com/WenliangCao/owrt-rs/blob/62e2af1bbceccd384afb47f96c6c623d8346f73c/tools/r93_httpd_cap_probe.py) 检查主动连接关闭、停放连接关闭、停放到期后的
 接入和完整响应。接入测试同时确认满额时请求留在 backlog，不通过提前接入降低恢复延迟。
 50 ms 连接停放和恢复时新建工作线程的策略不由本修复改变。
 
@@ -166,6 +166,6 @@ v0.3.0 只有单行 4096 字节上限，短头行可在网络 deadline 内持续
 - 现有有界排空在完整验证请求体 framing 后才复用连接；不能安全排空时关闭。
   非法分块在 C/Rust 上可能有不同错误状态，但不得执行隐藏的管线请求。
 
-[逐项上游处置与验证](../reviews/OPENWRT_25126_HTTPD_20261022.md)覆盖全部 uhttpd commits。
-[新版本实际镜像回归](../../tools/test_httpd_25126.py)单独固定 .6 预期；旧 .5 快照继续作为历史证据，
+[逐项上游处置与验证](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/OPENWRT_25126_HTTPD_20261022.md)覆盖全部 uhttpd commits。
+[新版本实际镜像回归](https://github.com/WenliangCao/owrt-rs/blob/62e2af1bbceccd384afb47f96c6c623d8346f73c/tools/test_httpd_25126.py)单独固定 .6 预期；旧 .5 快照继续作为历史证据，
 不能直接作为所有新安全边界的通过门。可选 SNI `-Q`、FREEBIND 与 Lua/ucode 插件范围见该报告。

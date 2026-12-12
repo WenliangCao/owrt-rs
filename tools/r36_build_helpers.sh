@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the two test-only helpers r36 copies into the sandbox rootfs, using the
-# OpenWrt SDK's target toolchain. OWRT_TEST_CC may explicitly select another
+# OpenWrt SDK's target toolchain, or the native gcc on an aarch64 host. OWRT_TEST_CC may explicitly select another
 # Linux target compiler for these test-only helpers. The manifest records it.
 # Output: $OUT/asuser, $OUT/busprobe and $OUT/manifest.json.
 set -eu
@@ -12,8 +12,14 @@ if [ -n "${OWRT_TEST_CC:-}" ]; then
     test_cc=$(command -v "$OWRT_TEST_CC")
 else
     SDK=$(ls -d /tmp/rustcp-sdk/extracted/openwrt-sdk-*/staging_dir ~/sdk/openwrt-sdk-*/staging_dir 2>/dev/null | head -1)
-    [ -n "$SDK" ] || { echo "no OpenWrt SDK staging_dir found" >&2; exit 1; }
-    test_cc=$(ls "$SDK"/toolchain-*/bin/aarch64-openwrt-linux-musl-gcc | head -1)
+    if [ -n "$SDK" ]; then
+        test_cc=$(ls "$SDK"/toolchain-*/bin/aarch64-openwrt-linux-musl-gcc | head -1)
+    elif [ "$(uname -sm)" = "Linux aarch64" ]; then
+        # The helpers are static and test-only, so the host compiler will do.
+        test_cc=$(command -v gcc)
+    else
+        echo "no OpenWrt SDK staging_dir found and the host is not aarch64 Linux" >&2; exit 1
+    fi
 fi
 for t in asuser busprobe; do
 	env -u LD_PRELOAD STAGING_DIR="$SDK" "$test_cc" -static -O2 -o "$OUT/$t" "$here/testsrc/$t.c"
