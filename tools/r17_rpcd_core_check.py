@@ -4,9 +4,8 @@ rpcd-rs against the original rpcd, each inside a disposable copy of the exact
 rootfs with the exact ubusd + rpcd.
 
 original : ubusd + rpcd (all plugins)
-candidate: ubusd + rpcd-rs (session/uci/rc/file/luci) + rpcd whose core
-           registrations fail silently and whose file.so/ucode.so are removed,
-           i.e. the shape owrt-rpcd-switch enable (r3) produces.
+candidate: ubusd + rpcd-rs installed as /sbin/rpcd, the shape of the image.
+           No C rpcd runs on this side.
 
 Session ids are random: every id obtained by `login`/`create` is recorded and
 replaced by <SIDn> (order of capture) before comparison; `expires` values are
@@ -64,12 +63,6 @@ exec 2>/tmp/out/trace.txt
 /sbin/ubusd >/tmp/out/ubusd.log 2>&1 &
 ubusd_pid=$!
 sleep 1
-rs_pid=
-if [ "$impl" = candidate ]; then
-  /tmp/rpcd-rs -s /var/run/ubus/ubus.sock -t 30 >/tmp/out/rpcd-rs.log 2>&1 &
-  rs_pid=$!
-  for i in 1 2 3 4 5 6 7 8 9 10; do ubus list session >/dev/null 2>&1 && break; sleep 1; done
-fi
 /sbin/rpcd -s /var/run/ubus/ubus.sock -t 30 >/tmp/out/rpcd.log 2>&1 &
 rpcd_pid=$!
 for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -77,7 +70,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   ubus list file >/dev/null 2>&1 && ubus list luci-rpc >/dev/null 2>&1 && break
   sleep 1
 done
-if [ "$impl" = candidate ]; then core_pid=$rs_pid; else core_pid=$rpcd_pid; fi
+core_pid=$rpcd_pid
 SID=; SID2=; SID3=; SIDS=; SIDE=; SIDX=; SIDT=; SIDZ=; SIDB=
 subst() { printf '%s' "$1" | sed "s/@SID@/$SID/g; s/@SID2@/$SID2/g; s/@SID3@/$SID3/g; s/@SIDS@/$SIDS/g; s/@SIDE@/$SIDE/g; s/@SIDX@/$SIDX/g; s/@SIDT@/$SIDT/g; s/@SIDZ@/$SIDZ/g; s/@SIDB@/$SIDB/g"; }
 req() {
@@ -98,7 +91,7 @@ shx() {
 """
 
 EPILOGUE = r"""
-kill $rs_pid $rpcd_pid $ubusd_pid 2>/dev/null || true
+kill $rpcd_pid $ubusd_pid 2>/dev/null || true
 sleep 1
 """
 
@@ -454,9 +447,9 @@ def run_side(rootfs, impl, binary, prepare_root=None):
     if prepare_root is not None:
         prepare_root(root)
     if impl == "candidate":
-        sudo("rm", "-f", os.path.join(root, "usr/lib/rpcd/file.so"), os.path.join(root, "usr/lib/rpcd/ucode.so"))
-        sudo("cp", binary, os.path.join(root, "tmp/rpcd-rs"))
-        sudo("chmod", "755", os.path.join(root, "tmp/rpcd-rs"))
+        # The shipped image shape: one Rust daemon in place of the C one.
+        # The stock plugin files stay on disk, as they do in the image.
+        sudo("install", "-m", "755", binary, os.path.join(root, "sbin/rpcd"))
     with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
         f.write(build_steps())
         steps = f.name
@@ -470,7 +463,7 @@ def run_side(rootfs, impl, binary, prepare_root=None):
         out[name] = sudo("cat", os.path.join(resdir, name), capture_output=True, check=False).stdout
     sids = sudo("cat", os.path.join(root, "tmp/out/sids.txt"), capture_output=True, text=True, check=False).stdout.split()
     logs = {}
-    for name in ("rpcd.log", "rpcd-rs.log", "ubusd.log", "trace.txt"):
+    for name in ("rpcd.log", "ubusd.log", "trace.txt"):
         logs[name] = sudo("cat", os.path.join(root, "tmp/out", name), capture_output=True, check=False).stdout.decode(errors="replace")[-3000:]
     sudo("rm", "-rf", "--", tmp, check=False)
     return out, sids, logs

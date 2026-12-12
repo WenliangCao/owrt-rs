@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Differential check of the rpcd plugin objects moved into rpcd-rs in stage 8
-(`rpc-sys`, `network.rrdns`, later `luci-rpc`) against the original rpcd
-plugins, in two disposable copies of the exact rootfs (same sandbox shape as
-r17: candidate = rpcd-rs first, then rpcd with file.so/ucode.so removed, whose
-core and plugin registrations that rpcd-rs already owns fail silently).
+"""Differential check of the rpcd plugin objects (`rpc-sys`, `network.rrdns`,
+`iwinfo`, `luci-rpc`) against the original rpcd plugins, in two disposable
+copies of the exact rootfs (same shape as r17: the candidate side runs only
+rpcd-rs, installed as /sbin/rpcd).
 
 A small PTR-only DNS responder runs on the host at 127.0.0.1:53 for the
-duration of each run (the chroot shares the host network namespace), so
+duration of each run (the chroot shares the caller's network namespace; run
+this in a private one so it cannot collide with a resolver on the host), so
 `network.rrdns lookup` gets deterministic answers, NXDOMAIN and a silent
 address for the timeout path.
 
@@ -84,12 +84,6 @@ exec 2>/tmp/out/trace.txt
 /sbin/ubusd >/tmp/out/ubusd.log 2>&1 &
 ubusd_pid=$!
 sleep 1
-rs_pid=
-if [ "$impl" = candidate ]; then
-  /tmp/rpcd-rs -s /var/run/ubus/ubus.sock -t 30 >/tmp/out/rpcd-rs.log 2>&1 &
-  rs_pid=$!
-  for i in 1 2 3 4 5 6 7 8 9 10; do ubus list session >/dev/null 2>&1 && break; sleep 1; done
-fi
 /sbin/rpcd -s /var/run/ubus/ubus.sock -t 30 >/tmp/out/rpcd.log 2>&1 &
 rpcd_pid=$!
 for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -107,7 +101,7 @@ shx() {
 """
 
 EPILOGUE = r"""
-kill $rs_pid $rpcd_pid $ubusd_pid 2>/dev/null || true
+kill $rpcd_pid $ubusd_pid 2>/dev/null || true
 sleep 1
 """
 
@@ -231,9 +225,9 @@ def run_side(rootfs, impl, binary):
     sudo("cp", "-a", rootfs, root)
     sudo("chown", "-R", "root:root", os.path.join(root, "etc/init.d"), os.path.join(root, "etc/rc.d"), os.path.join(root, "etc/config"), os.path.join(root, "usr/share/acl.d"))
     if impl == "candidate":
-        sudo("rm", "-f", os.path.join(root, "usr/lib/rpcd/file.so"), os.path.join(root, "usr/lib/rpcd/ucode.so"))
-        sudo("cp", binary, os.path.join(root, "tmp/rpcd-rs"))
-        sudo("chmod", "755", os.path.join(root, "tmp/rpcd-rs"))
+        # The shipped image shape: one Rust daemon in place of the C one.
+        # The stock plugin files stay on disk, as they do in the image.
+        sudo("install", "-m", "755", binary, os.path.join(root, "sbin/rpcd"))
     with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
         f.write(build_steps())
         steps = f.name
@@ -245,7 +239,7 @@ def run_side(rootfs, impl, binary):
     for name in sudo("ls", resdir, capture_output=True, text=True, check=False).stdout.split():
         out[name] = sudo("cat", os.path.join(resdir, name), capture_output=True, check=False).stdout
     logs = {}
-    for name in ("rpcd.log", "rpcd-rs.log", "ubusd.log", "trace.txt"):
+    for name in ("rpcd.log", "ubusd.log", "trace.txt"):
         logs[name] = sudo("cat", os.path.join(root, "tmp/out", name), capture_output=True, check=False).stdout.decode(errors="replace")[-3000:]
     sudo("rm", "-rf", "--", tmp, check=False)
     return out, logs
