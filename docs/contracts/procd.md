@@ -1,11 +1,14 @@
 # procd 行为合同（本机范围）
 
 对象：`procd 58eb263d`（OpenWrt 25.12.5）。范围见
-[R63_PROCD_SCOPE.md](../../reports/ax3000t-stock-openwrt-25.12.5/R63_PROCD_SCOPE.md)。
+[R63_PROCD_SCOPE.md](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/reports/ax3000t-stock-openwrt-25.12.5/R63_PROCD_SCOPE.md)。
 这里只记**读源码不会一眼看到、但调用方能观察到**的行为，不重复源码结构。
 差分是 [r65_procd_diff.sh](../../tools/r65_procd_diff.sh)。
 
-本阶段（P3.1）只覆盖 `getpid() != 1` 那一半。`procd.c:main()` 是
+> 状态（2026-12-12）：PID 1 部分（inittab、rcS、hotplug、watchdog）也已实现，Rust procd 自 R74 起是设备的
+> PID 1。本文主要整理监管器一侧的行为。
+
+监管器一侧对应 `getpid() != 1` 的分支。`procd.c:main()` 是
 
 ```c
 if (getpid() != 1)
@@ -15,7 +18,7 @@ else
 ```
 
 所以发货的 `/sbin/procd` 在 PID 1 之外跑就**正好是**一个总线上的服务监管器，
-可以和候选逐字节比对。inittab、rcS、hotplug、watchdog 属于 P3.2，不在这里。
+可以和候选逐字节比对。
 
 ## 1. 一个实例什么时候"有效"
 
@@ -51,7 +54,7 @@ if (in->respawn_count > in->respawn_retry && in->respawn_retry > 0)
 
 `term_timeout` 的默认值 5 在 `instance_init` 里，不在解析里。
 
-> **2026-09-08 修订。** [R68](../reviews/R68_ASTRA_P31_REVIEW.md) 推翻了原第 3
+> **2026-09-08 修订。** [R68](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/R68_ASTRA_P31_REVIEW.md) 推翻了原第 3
 > 和第 10 条，其余多条条件写宽了。第 3、10 条已按反例改写，并补了第 12 节
 > 记录 R68 复现出来、原文完全没写的行为。仍未逐条收窄的是第 1、4、5、6、
 > 8、9 条的边界条件——它们的主体结论有源码依据，但**不要把它们当成完整定义**。
@@ -279,7 +282,7 @@ r65 用两次 `service list` 取 pid 比过这条。
 `register`，**不重放** `ubus_register_event_handler()` 那次对 `ubus.event` 的
 `register`；而 procd 的 `watch_ubus()` 只在首次连接的 `ubus_connect_cb()` 里
 调用。对照实验里直接 `service event` 仍能触发，所以失效的只是订阅链。
-证据：[R70 §一](../reviews/R70_FABLE_P31_REVIEW.md)，探针
+证据：[R70 §一](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/R70_FABLE_P31_REVIEW.md)，探针
 `tools/r70/reconnect_probe.sh`（重启后新建 watch 指向新对象，C 30 s 不触发，
 `ubus monitor` 可见 `ubus.object.add` 已投递而没有 `lookup`/`subscribe` 跟进）。
 

@@ -1,3 +1,0 @@
-#!/bin/sh
-
-# H1 recovery never registers the read-triggered FIP scrubbing hook.

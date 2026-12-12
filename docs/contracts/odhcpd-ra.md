@@ -3,8 +3,9 @@
 依据：OpenWrt 25.12.5 的 odhcpd 源码
 `5d7be43f8b9dec0eb47e245cfab81108bb131273`；在用 C ELF SHA-256
 `53e534a12d412b1f138ab95d15431bc109bbb356dbfadfb8625397d585d2be82`。
-下述 `src/` 行号均属于该修订。本合同是源码与脱敏配置的交集，尚不是 Rust
-实现或包级差分通过的证明；不包含新性能实验。
+下述 `src/` 行号均属于该修订。本合同是源码与脱敏配置的交集。
+
+> 状态（2026-12-12）：已由 `components/odhcpd` 实现，v0.3.0 起随镜像发布。本机配置是 2026-10-18 的观察。
 
 ## 本机配置和输入权威
 
@@ -48,7 +49,7 @@ PIO 状态文件和 `dhcp.ipv6ra` 的 ULA `length` 仍为原来的 **60**，不�
 二者的 `prefix` 也保留接口地址的 host bits（例如 `2001:db8:1::1`），仅线上
 PIO 清零 host bits；同前缀匹配比较原地址的 `max(64,旧长度,新长度)` 位，匹配后
 地址 host bits 变化仍更新保存值。精确 C 隔离实证见
-[C 基线](../reviews/ODHCPD_C_BASELINE_20261018.md)。
+[C 基线](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/ODHCPD_C_BASELINE_20261018.md)。
 正常排序为有效 GUA 在前、ULA 在后，来自 C 地址排序；不能按文本地址另排序。
 没有配置 DNSSL、PREF64、DNR、Captive Portal，故这些选项缺席。
 RIO 不能只因 UCI 没有显式配置就省略，其输入是 reject route；不硬编码其数量。

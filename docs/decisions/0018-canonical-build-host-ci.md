@@ -4,7 +4,7 @@
 
 七个包里只有 `owrt-httpd` 在 CI（x86_64 GitHub runner）与构建主机 `oracle`（aarch64，
 经 qemu 跑 x86_64 SDK）之间字节不一致。其余六个逐字节相同。R34/R35 的 E0–E8 八组实验
-定位了根因（完整调查见 [R35_RING_INVESTIGATION](../reviews/R35_RING_INVESTIGATION.md)）：
+定位了根因（完整调查见 [R35_RING_INVESTIGATION](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/reviews/R35_RING_INVESTIGATION.md)）：
 
 Cargo 为「依赖图经过 build script（Host-kind unit）的 crate」计算的 `-C metadata`
 把宿主三元组算进哈希，两台宿主必然不同。该值进入 `StableCrateId` → v0 符号里的 crate

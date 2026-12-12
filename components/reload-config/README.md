@@ -1,6 +1,6 @@
 # reload-config-rs
 
-R05 配置变更检测与分发的最小 Rust 候选实现。行为边界由
+配置变更检测与分发，即镜像中的 `/sbin/reload_config`。行为边界由
 [C1-01](../../docs/contracts/config-change-dispatch.md) 定义。
 
 规范化复用共享 UCI 实现；运行时行为是：
@@ -19,11 +19,7 @@ R05 配置变更检测与分发的最小 Rust 候选实现。行为边界由
 默认路径均位于 `/`。`--timeout-ms` 为每个规范化条目、每条事件分别设置一次预算；同一条目的 base/override/delta 锁共享截止时间，
 同一事件的连接、对象查询、调用共享截止时间。调用失败不重试该事件，后续条目使用新连接；取消退出 75，保留旧基线，已发送事件不撤销。
 `--root` 只改配置和运行文件路径，不能隔离默认 delta、ubus socket 或 `/dev/log`；测试必须建立完整的文件系统、PID 和网络 namespace。
-V1 package recipe 位于
-[packaging/openwrt/owrt-reload-config](../../packaging/openwrt/owrt-reload-config/)；安装默认禁用，
-显式开关使用重启即失的 bind mount，原 `/sbin/reload_config` 文件保持不变。
-
-本机验证：
+在 `ssh oracle` 或 CI 上验证，不在 Mac 上构建：
 
 ```sh
 cargo fmt --check
@@ -31,6 +27,6 @@ cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 ```
 
-当前正式构建固定 Rust 1.98.1、OpenWrt 25.12.5 filogic SDK 和 `release-image` canonical workflow，
-产出静态 AArch64 musl ELF，体积预算为 512 KiB。配方同时包含共享 UCI 和 ubus 源码；运行时不启动子进程。
-构建产物与精确镜像原版、正式 R89、历史 R94 的成绩分别记录，不把 SDK 筛选当作正式实机结果。
+产物是静态 AArch64 musl ELF，同时编入共享 UCI 和 ubus 源码，运行时不启动子进程。
+当前用 `opt-level = "s"`；体积上限已取消，改用 `3` 的依据和待办见
+[决策 0022](../../docs/decisions/0022-current-engineering-rules.md)。
