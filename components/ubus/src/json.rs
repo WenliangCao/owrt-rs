@@ -279,15 +279,19 @@ struct Members {
 impl Members {
     fn insert(&mut self, key: String, value: Json) {
         let n = self.entries.len();
-        // The host width sweep crossed over between 64 and 96 keys.
-        // Small objects need no separate index allocation.
+        // The host width sweep favored linear lookup through 64 keys.
+        // Avoid a separate index for small objects; promotion has a one-off cost.
         let existing = if n < 64 {
             self.entries.iter().position(|(k, _)| *k == key)
         } else {
             if self.by_key.is_empty() {
                 self.by_key.reserve(2 * n);
-                self.by_key.extend(0..n);
-                self.by_key.sort_unstable_by_key(|&i| &self.entries[i].0);
+                // Reuse index insertion for this bounded, unique prefix:
+                // pulling in a general key sort costs several KiB per daemon.
+                for (i, (name, _)) in self.entries.iter().enumerate() {
+                    let slot = self.by_key.partition_point(|&j| self.entries[j].0 < *name);
+                    self.by_key.insert(slot, i);
+                }
             }
             match self
                 .by_key

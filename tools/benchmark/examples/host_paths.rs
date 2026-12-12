@@ -114,16 +114,23 @@ fn main() {
     });
 
     let escaped = format!(r#"{{"data":"{}"}}"#, r#"line\npath\/dir\\"#.repeat(64));
-    let wide = format!(
-        "{{{}}}",
-        (0..256)
-            .map(|i| format!(r#""host{i:03}":{i}"#))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
-    for (name, data, rounds) in [("escaped", &escaped, 25_000), ("wide", &wide, 600)] {
+    measure("json-escaped", 25_000, || {
+        black_box(json::parse(black_box(&escaped)).unwrap());
+    });
+    // Include the crossover cost, not just a favorable wide-object case.
+    for (name, n, rounds) in [
+        ("small", 64, 2500),
+        ("promotion", 65, 2500),
+        ("reverse", 96, 1800),
+        ("wide", 256, 600),
+    ] {
+        let mut keys: Vec<_> = (0..n).map(|i| format!(r#""host{i:03}":{i}"#)).collect();
+        if name == "reverse" {
+            keys.reverse();
+        }
+        let data = format!("{{{}}}", keys.join(","));
         measure(&format!("json-{name}"), rounds, || {
-            black_box(json::parse(black_box(data)).unwrap());
+            black_box(json::parse(black_box(&data)).unwrap());
         });
     }
     let status = r#"{"interface":"wan","up":true,"uptime":1234,"dns-server":["192.0.2.1","2001:db8::1"],"data":{"leasetime":3600}}"#;
