@@ -5646,6 +5646,14 @@ impl Netifd {
             self.wconfig.iter().any(|c| c.name == r.name) || r.state != wireless::WState::Down
         });
         for name in &added {
+            // Back before its teardown finished: the same radio starts again
+            // once that is done (decision 0026). A second record would leave
+            // this one, which may not start, in front of it for good.
+            if let Some(r) = self.wradio(name) {
+                r.removed_config = None;
+                r.autostart = true;
+                continue;
+            }
             self.wradios.push(WRadio {
                 name: name.clone(),
                 state: wireless::WState::Down,
