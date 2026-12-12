@@ -468,6 +468,8 @@ struct Netifd {
     wirelessdir: String,
     whandlers: Vec<wireless::Handler>,
     wconfig: Vec<wireless::Radio>,
+    /// A reload is changing interfaces before it has the new wireless config.
+    wireless_hold: bool,
     wradios: Vec<WRadio>,
     wslot: process::Slot,
     wcur: Option<(String, &'static str)>,
@@ -534,6 +536,7 @@ impl Netifd {
             wirelessdir: DEFAULT_WIRELESS_DIR.to_string(),
             whandlers: Vec::new(),
             wconfig: Vec::new(),
+            wireless_hold: false,
             wradios: Vec::new(),
             wslot: process::Slot::default(),
             wcur: None,
@@ -673,7 +676,10 @@ impl Netifd {
         if first {
             self.setup_interfaces();
         } else {
+            // the C has the new wireless config before it starts an interface
+            self.wireless_hold = true;
             self.apply_config_change(&old);
+            self.wireless_hold = false;
             // `network.reload` re-reads the wireless config too; it used to be
             // read once at startup and never again
             self.wireless_reload();
@@ -1824,6 +1830,7 @@ impl Netifd {
         };
         // autostart is set by every caller, before the state check
         self.interfaces[idx].autostart = true;
+        self.wireless_check_networks();
         if self.interfaces[idx].state != State::Down {
             return;
         }
@@ -3500,6 +3507,7 @@ impl Netifd {
         // `interface_set_down(NULL)` -- what a restart uses -- does not, so
         // that path goes through `set_down` instead.
         self.interfaces[idx].autostart = false;
+        self.wireless_check_networks();
         self.set_down(name);
     }
 
@@ -5543,6 +5551,11 @@ struct WRadio {
     /// `wdev.config_change`: a setup was asked for while the handler was
     /// running; `wdev_setup_cb` runs it again once the handler is done.
     config_change: bool,
+    /// `disabled_vifs`: sections all of whose networks are `ifdown`ed. The
+    /// handler is not given them.
+    disabled_vifs: Vec<String>,
+    /// `ifindex_cache`: the bridge each section's network was on.
+    bridges: Vec<(String, u32)>,
     /// `handler_data[wdev.name]`: the device-level record, handed back to the
     /// handler on its next setup and on teardown. Cleared when a teardown
     /// completes, the way `wdev_teardown_cb` empties the whole map.
@@ -5574,6 +5587,8 @@ impl Netifd {
                 device_data: Vec::new(),
                 procs: Vec::new(),
                 config_change: false,
+                disabled_vifs: Vec::new(),
+                bridges: Vec::new(),
             })
             .collect();
         for name in self
@@ -5582,7 +5597,8 @@ impl Netifd {
             .map(|r| r.name.clone())
             .collect::<Vec<_>>()
         {
-            self.wireless_setup(&name);
+            // not again if the bridge made for an earlier radio started it
+            self.wireless_start(&name);
         }
     }
 
@@ -5682,6 +5698,8 @@ impl Netifd {
                 device_data: Vec::new(),
                 procs: Vec::new(),
                 config_change: false,
+                disabled_vifs: Vec::new(),
+                bridges: Vec::new(),
             });
         }
         for name in added.iter().chain(changed.iter()) {
@@ -5690,7 +5708,96 @@ impl Netifd {
                 r.retry = wireless::DEFAULT_RETRY;
                 r.retry_setup_failed = false;
             }
+            self.wireless_network_state(name);
             self.wireless_setup(name);
+        }
+        self.wireless_check_networks();
+        // `config_start`: a radio that is down, also one that had given up,
+        // gets another round of attempts
+        let waiting: Vec<String> = self
+            .wradios
+            .iter()
+            .filter(|r| r.autostart)
+            .map(|r| r.name.clone())
+            .collect();
+        for name in waiting {
+            self.wireless_start(&name);
+        }
+    }
+
+    /// `wdev_update_disabled_vifs`: which of a radio's sections have only
+    /// networks that are down for good, and which bridge the others are on.
+    /// True if the handler has to run again for it.
+    fn wireless_network_state(&mut self, radio: &str) -> bool {
+        let (Some(at), Some(config)) = (
+            self.wradios.iter().position(|r| r.name == radio),
+            self.wconfig.iter().find(|r| r.name == radio),
+        ) else {
+            return false;
+        };
+        let mut sections = Vec::new();
+        for vif in &config.vifs {
+            sections.push((vif.section.clone(), wireless::networks(&vif.opts)));
+            for vlan in &vif.vlans {
+                sections.push((vlan.section.clone(), wireless::networks(&vlan.opts)));
+            }
+        }
+        let (mut disabled, mut bridges) = (Vec::new(), Vec::new());
+        let mut changed = false;
+        for (section, networks) in sections {
+            let (mut enabled, mut ifindex) = (None, None);
+            for network in networks {
+                let Some(i) = self.iface_index(&network) else {
+                    continue;
+                };
+                let iface = &self.interfaces[i];
+                enabled = Some(enabled == Some(true) || iface.autostart);
+                let bridge = iface.device.as_deref().filter(|dev| {
+                    let mut devices = self.cfg.devices.iter();
+                    devices.any(|d| d.name == *dev && d.kind.as_deref() == Some("bridge"))
+                });
+                if let Some(index) = bridge.and_then(|dev| self.sys.if_index(dev).ok()) {
+                    ifindex = Some(index).filter(|index| *index != 0).or(ifindex);
+                }
+            }
+            let known = self.wradios[at]
+                .bridges
+                .iter()
+                .find(|(s, _)| *s == section)
+                .map(|(_, index)| *index);
+            // a bridge that is gone keeps its last index in the C
+            let ifindex = ifindex.or(known);
+            if enabled == Some(false) {
+                disabled.push(section.clone());
+            } else if ifindex != known {
+                changed = true;
+            }
+            if let Some(index) = ifindex {
+                bridges.push((section, index));
+            }
+        }
+        let r = &mut self.wradios[at];
+        changed |= r.disabled_vifs != disabled;
+        r.disabled_vifs = disabled;
+        r.bridges = bridges;
+        changed
+    }
+
+    /// `check_interfaces`: an interface was started or stopped.
+    fn wireless_check_networks(&mut self) {
+        if self.wireless_hold {
+            return;
+        }
+        let names: Vec<String> = self
+            .wradios
+            .iter()
+            .filter(|r| r.autostart)
+            .map(|r| r.name.clone())
+            .collect();
+        for name in names {
+            if self.wireless_network_state(&name) {
+                self.wireless_setup(&name);
+            }
         }
     }
 
@@ -5996,6 +6103,7 @@ impl Netifd {
             None => return,
         };
         if down {
+            self.wireless_network_state(name);
             self.wireless_setup(name);
         }
     }
@@ -6272,11 +6380,21 @@ impl Netifd {
             .filter(|r| !r.device_data.is_empty())
             .map(|r| wireless::device_data_record(&r.name, &r.device_data))
             .unwrap_or_else(|| owrt_ubus::json::Json::Object(Vec::new()));
+        // Taken before the bridges are prepared: that can start an interface,
+        // and `check_interfaces` then queues the next radio from inside here.
+        self.wcur = Some((name.clone(), op));
         let mut config = if op == "setup" {
-            let Some(cfg) = cfg else { return };
+            let Some(mut cfg) = cfg else {
+                self.wcur = None;
+                return;
+            };
+            if let Some(r) = self.wradios.iter().find(|r| r.name == name) {
+                cfg.vifs.retain(|v| !r.disabled_vifs.contains(&v.section));
+            }
             let mut config =
                 owrt_ubus::json::parse(&wireless::handler_json(&cfg, &self.whandlers, "{}"))
                     .expect("wireless projection is valid JSON");
+            let asked_again = self.wradio(&name).is_some_and(|r| r.config_change);
             if let owrt_ubus::json::Json::Object(obj) = &mut config {
                 if let Some((_, owrt_ubus::json::Json::Object(vifs))) =
                     obj.iter_mut().find(|(k, _)| k == "interfaces")
@@ -6286,7 +6404,10 @@ impl Netifd {
                     }
                 }
             }
+            // a bridge created just now is already in this config
+            self.wireless_network_state(&name);
             if let Some(r) = self.wradio(&name) {
+                r.config_change = asked_again;
                 r.handler_config = config.clone();
                 r.ifnames.clear();
             }
@@ -6308,7 +6429,6 @@ impl Netifd {
             name.clone(),
             wireless::handler_value_json(&config),
         ];
-        self.wcur = Some((name.clone(), op));
         if let Err(e) = self.wslot.start_in(&argv, &[], &dir) {
             logging::log!(Warning, "{name}: cannot run the wireless handler: {e}");
             self.wireless_complete();
