@@ -166,6 +166,14 @@ fn raw_get<'a>(c: &'a config::InterfaceConfig, name: &str) -> Option<Vec<&'a str
     })
 }
 
+/// `IFACE_ATTR_ZONE`, a string: fw4 reads it back from the status `data`.
+fn config_zone(c: &config::InterfaceConfig) -> Option<String> {
+    c.raw
+        .iter()
+        .find(|option| option.name == "zone" && !option.is_list)
+        .and_then(|option| option.values.first().cloned())
+}
+
 fn raw_differs(a: &config::InterfaceConfig, b: &config::InterfaceConfig, names: &[&str]) -> bool {
     names.iter().any(|n| raw_get(a, n) != raw_get(b, n))
 }
@@ -195,7 +203,7 @@ fn classify_change(
             c.reload = true;
         }
     }
-    if raw_get(o, "zone") != raw_get(n, "zone") {
+    if config_zone(o) != config_zone(n) {
         c.reload = true;
     }
     if o.metric != n.metric
@@ -691,6 +699,7 @@ impl Netifd {
                         iface.proto_ip.no_dns = nc.peerdns == Some(false);
                         iface.proto_ip.no_defaultroute = nc.defaultroute == Some(false);
                         iface.proto_ip.no_delegation = nc.delegate == Some(false);
+                        iface.zone = config_zone(&nc);
                         // `interface_replace_dns(&if_old->config_ip, ...)`
                         iface.config_ip.dns_servers = nc.dns.clone();
                         iface.config_ip.dns_search = nc.dns_search.clone();
@@ -1678,6 +1687,7 @@ impl Netifd {
         i.ip4table = ic.ip4table.unwrap_or(0);
         i.ip6table = ic.ip6table.unwrap_or(0);
         i.proto_ip.no_delegation = ic.delegate == Some(false);
+        i.zone = config_zone(ic);
         // `interface_add_dns_server_list(&iface->config_ip, ...)`, and the
         // proto_ip flags from `peerdns`/`defaultroute` (R81 F06)
         i.config_ip.dns_servers = ic.dns.clone();
@@ -6857,6 +6867,26 @@ mod proto_l3_tests {
 #[cfg(test)]
 mod reload_tests {
     use super::*;
+
+    #[test]
+    fn a_zone_is_the_string_option_and_a_change_reloads() {
+        let with = |values: &[&str], is_list| {
+            let mut c = config::InterfaceConfig::default();
+            c.raw.push(config::RawOpt {
+                name: "zone".into(),
+                is_list,
+                values: values.iter().map(|v| v.to_string()).collect(),
+            });
+            c
+        };
+        let guest = with(&["guest"], false);
+        assert_eq!(config_zone(&guest).as_deref(), Some("guest"));
+        assert_eq!(config_zone(&with(&["guest"], true)), None);
+        assert_eq!(config_zone(&config::InterfaceConfig::default()), None);
+        assert!(classify_change(&guest, &with(&["lan"], false), None).reload);
+        assert!(!classify_change(&guest, &guest, None).reload);
+    }
+
     #[test]
     fn loading_the_same_config_twice_reports_no_change() {
         let dir = std::env::temp_dir().join(format!("r54test{}", std::process::id()));
