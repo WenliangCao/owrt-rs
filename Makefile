@@ -64,6 +64,7 @@ check-tools:
 		if head -1 "$$f" | grep -q bash; then bash -n "$$f" || exit 1; else sh -n "$$f" || exit 1; fi; \
 	done
 	@echo "tools: syntax ok"
+	@python3 -B -m unittest discover -s tools -p 'test_*.py'
 
 # The load generator must reject failed requests and count every operation
 # (the fw4 CLI and isolated.sh gate tests are integration tests of the crate).

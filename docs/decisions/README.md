@@ -25,5 +25,7 @@
 | [0019](0019-full-wpad-for-80211v.md) | 完整 wpad | 有效 |
 | [0020](0020-frozen-dnsmasq-stock-cargo.md) | 冻结产品由 spec 声明 Cargo 种类 | 有效 |
 | [0022](0022-current-engineering-rules.md) | 清理旧规定 | 有效 |
+| [0023](0023-odhcpd-observable-differences.md) | odhcpd 已接受的行为差异 | 有效 |
+| [0024](0024-procd-service-list-respawn-fields.md) | procd 的重启状态字段 | 有效 |
 
 0021（2.4 GHz 邻区信标过滤）在 `research/v0.5-explore` 分支上，尚未合入。

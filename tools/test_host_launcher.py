@@ -13,13 +13,13 @@ TOOLS = Path(__file__).resolve().parent
 FORK = "cargo 1.100.0 (huacnlee/cargo 0.103.0-1)"
 STUB = r'''#!/bin/sh
 set -eu
-printf '%s\n' "$1" >> calls
+printf '%s\n' "$1" >> "$HOME/calls"
 case "$1" in
     -V|--version) echo "$VERSION"; exit "$VERSION_RC" ;;
     build)
-        printf '%s\n' "$@" > args
-        env > build-env
-        cat messages
+        printf '%s\n' "$@" > "$HOME/args"
+        env > "$HOME/build-env"
+        cat "$HOME/messages"
         exit "$BUILD_RC" ;;
     *) exit 88 ;;
 esac
@@ -52,10 +52,14 @@ class Launcher(unittest.TestCase):
         cargo = cls.root / "cargo"
         cargo.write_text(STUB)
         cargo.chmod(0o755)
+        rustup = cls.root / "rustup"
+        rustup.write_text('#!/bin/sh\n[ "$*" = "which rustc" ] || exit 87\necho /usr/bin/true\n')
+        rustup.chmod(0o755)
         cls.launcher = cls.root / "tools/owrt-tools.sh"
         cls.launcher.parent.mkdir()
         shutil.copy2(TOOLS / "owrt-tools.sh", cls.launcher)
         shutil.copy2(TOOLS / "cargo.sh", cls.launcher.parent)
+        shutil.copy2(TOOLS.parent / "rust-toolchain.toml", cls.root)
         cls.manifest = cls.root / "tools/owrt-tools/Cargo.toml"
         cls.manifest.parent.mkdir()
         shutil.copy2(TOOLS / "owrt-tools/Cargo.toml", cls.manifest)
