@@ -560,6 +560,7 @@ impl Dhcpv6 {
         });
         // The C walks its ID-ordered list and pushes each of these onto the head
         // of another, so the highest ID gets the first free one.
+        let moved = !outside.is_empty();
         outside.sort_by_key(|lease| std::cmp::Reverse(lease.assigned));
         for mut lease in outside {
             let Some((pool, link)) = pool_and_link(&lease, config, kernel) else {
@@ -575,6 +576,21 @@ impl Dhcpv6 {
             lease.addresses = addresses_for(&lease, link, pool, now, false);
             self.leases.push(lease);
         }
+        if moved {
+            self.sort_leases();
+        }
+    }
+
+    /// The C keeps each interface's list in ID order, addresses first; ubus and
+    /// the lease files show that order.
+    fn sort_leases(&mut self) {
+        self.leases.sort_by_key(|lease| {
+            (
+                lease.pool.clone(),
+                lease.kind == LeaseKind::Pd,
+                lease.assigned,
+            )
+        });
     }
 
     fn allocate_na(&self, context: &RequestContext<'_>, duid: &[u8], fixed: u64) -> Option<u64> {
@@ -1035,13 +1051,7 @@ impl Dhcpv6 {
             write_state = true;
         }
         if matches!(message, 4 | 6) && ias.is_empty() {
-            self.leases.sort_by_key(|lease| {
-                (
-                    lease.pool.clone(),
-                    lease.kind == LeaseKind::Pd,
-                    lease.assigned,
-                )
-            });
+            self.sort_leases();
             let _ = self.remove_unused_routes(apply);
             return Some(DhcpOutcome {
                 reply: None,
@@ -1080,13 +1090,7 @@ impl Dhcpv6 {
                 write_state: false,
             });
         }
-        self.leases.sort_by_key(|lease| {
-            (
-                lease.pool.clone(),
-                lease.kind == LeaseKind::Pd,
-                lease.assigned,
-            )
-        });
+        self.sort_leases();
         let _ = self.remove_unused_routes(apply);
         Some(DhcpOutcome {
             reply: Some(reply),
@@ -1794,13 +1798,12 @@ mod tests {
             request(&mut engine, iaid, hint);
         }
         let held = |engine: &Dhcpv6| {
-            let mut held: Vec<_> = engine
+            // in list order, which ubus and the lease files show as it is
+            engine
                 .leases()
                 .iter()
                 .map(|lease| (lease.iaid, lease.assigned))
-                .collect();
-            held.sort_unstable();
-            held
+                .collect::<Vec<_>>()
         };
         assert_eq!(
             held(&engine),
@@ -1823,7 +1826,7 @@ mod tests {
                 &mut |_, _| Ok(()),
             )
             .unwrap();
-        assert_eq!(held(&engine), [(1, 4), (4, 12), (5, 8)]);
+        assert_eq!(held(&engine), [(1, 4), (5, 8), (4, 12)]);
         let mut destinations: Vec<_> = engine
             .pending_routes()
             .iter()
