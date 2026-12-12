@@ -38,6 +38,10 @@ getOdhcp6cStats。返回对象逐字段与 ucode 脚本一致（含 `{ result: �
 `null`、整数在 int32 范围内为 u32 否则 u64、布尔为 u8）；返回非对象时状态 NO_DATA。参数校验同
 ucode.so：未知参数或类型不符 → INVALID_ARGUMENT，`ubus_rpc_session` 例外。
 
+脚本 `args` 表里的值只声明类型，**不是默认值**：缺少的参数是 `null`，拼进命令后是字面量 `null`。
+`setPassword` 例外，缺用户名或密码时直接返回 `{ result: false }`，见
+[决策 0021](../decisions/0021-set-password-needs-both-arguments.md)。
+
 ## 3. 验证
 
 1. 离线：在精确 rootfs 副本中，同一组请求（每方法至少一例，含错误路径）对原 rpcd（file.so、ucode.so）
