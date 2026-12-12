@@ -406,7 +406,7 @@ mod tests {
         let t = std::time::Instant::now();
         s.terminate();
         assert!(
-            t.elapsed() < std::time::Duration::from_secs(2),
+            t.elapsed() < std::time::Duration::from_millis(500),
             "took {:?}",
             t.elapsed()
         );

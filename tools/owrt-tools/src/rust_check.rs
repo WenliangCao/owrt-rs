@@ -142,15 +142,18 @@ pub fn lib_section(text: &str) -> Option<&str> {
 }
 
 fn runner_config(host: &str) -> Vec<String> {
+    let this = util::display(&std::env::current_exe().unwrap_or_default());
+    runner_argument(host, &[&this, "rust-check", "run-test"])
+}
+
+fn runner_argument(host: &str, runner: &[&str]) -> Vec<String> {
     // A TOML array preserves spaces in the checkout path; no shell evaluation.
-    let runner = serde_json::json!([
-        util::display(&std::env::current_exe().unwrap_or_default()),
-        "rust-check",
-        "run-test"
-    ]);
     vec![
         "--config".into(),
-        format!("target.{host}.runner={}", util::line_json(&runner)),
+        format!(
+            "target.{host}.runner={}",
+            util::line_json(&serde_json::json!(runner))
+        ),
     ]
 }
 
@@ -229,19 +232,31 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
             }
         }
         "test" => {
+            // --tests takes the targets whose tests are enabled, so netifd's
+            // library does not repeat its binary. Examples that include a
+            // component's sources by path would repeat its tests; only
+            // ubusd's fuzz example has one of its own. The check mode
+            // compiles every example.
+            let mut selections = vec![(strings(["--tests"]), "test")];
+            if manifest.ends_with("ubusd/Cargo.toml") {
+                selections.push((strings(["--example", "fuzz"]), "example"));
+            }
             for (flags, label) in &feature_sets {
-                rows.push((
-                    format!("test-{label}"),
-                    cargo(
-                        "test",
-                        &[
-                            base.clone(),
-                            flags.clone(),
-                            runner.clone(),
-                            strings(["--all-targets", "--", "--test-threads=1"]),
-                        ],
-                    ),
-                ));
+                for (selection, step) in &selections {
+                    rows.push((
+                        format!("{step}-{label}"),
+                        cargo(
+                            "test",
+                            &[
+                                base.clone(),
+                                flags.clone(),
+                                runner.clone(),
+                                selection.clone(),
+                                strings(["--", "--test-threads=1"]),
+                            ],
+                        ),
+                    ));
+                }
             }
             if docs {
                 let flags = if features {
@@ -349,6 +364,60 @@ fn namespace_tests(
     Ok(())
 }
 
+/// Runs odhcpd's ignored tests: they need a private network namespace and an
+/// ubusd they can stop and start again. ubusd-rs serves as that bus; the C
+/// differentials hold it to the stock one.
+fn odhcpd_private_tests(
+    manifest: &Path,
+    host: &str,
+    output: &Path,
+    env: &Env,
+    exec: &mut Executor,
+) -> Result<()> {
+    let root = util::repo();
+    let build = output.join("odhcpd-private-ubusd.log");
+    let ubusd = util::display(&root.join("components/ubusd/Cargo.toml"));
+    exec(
+        &strings([
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            &ubusd,
+            "--target",
+            host,
+            "--bin",
+            "ubusd-rs",
+            "--message-format=json",
+        ]),
+        &build,
+        env,
+    )?;
+    let log = util::read_lossy(&build)?;
+    let executable = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|message| Some(message.get("executable")?.as_str()?.to_owned()))
+        .ok_or_else(|| util::Error::new("cargo named no ubusd-rs executable"))?;
+    let script = util::display(&root.join("tools/odhcpd_private_tests.sh"));
+    let mut command = strings([
+        "cargo",
+        "test",
+        "--locked",
+        "--manifest-path",
+        &util::display(manifest),
+        "--target",
+        host,
+        "--lib",
+    ]);
+    command.extend(runner_argument(
+        host,
+        &["sudo", "-n", "sh", &script, &executable],
+    ));
+    command.extend(strings(["--", "--ignored", "--test-threads=1"]));
+    exec(&command, &output.join("odhcpd-private.log"), env)
+}
+
 /// Runs every step for `mode`, returning the summary lines it printed.
 fn gates(
     mode: &str,
@@ -395,6 +464,9 @@ fn gates(
         }
         if mode == "test" && parent == root.join("components/dnsmasq") {
             namespace_tests(manifest, host, output, &env, exec)?;
+        }
+        if mode == "test" && parent == root.join("components/odhcpd") {
+            odhcpd_private_tests(manifest, host, output, &env, exec)?;
         }
     }
     let mut summary = Vec::new();
@@ -604,7 +676,7 @@ mod tests {
         );
         for (_, command) in &tests {
             assert_eq!(command[0], "cargo");
-            for flag in ["--locked", "--all-targets", "--test-threads=1"] {
+            for flag in ["--locked", "--tests", "--test-threads=1"] {
                 assert!(command.contains(&flag.to_owned()), "{flag}");
             }
             let config = &command[command.iter().position(|arg| arg == "--config").unwrap() + 1];
@@ -613,6 +685,67 @@ mod tests {
             assert_eq!(runner.as_array().unwrap().last().unwrap(), "run-test");
         }
         assert!(tests[1].1.contains(&"--all-features".to_owned()));
+    }
+
+    #[test]
+    fn only_the_ubusd_example_with_its_own_test_is_run() {
+        let root = util::repo();
+        for component in COMPONENTS {
+            let manifest = root.join("components").join(component).join("Cargo.toml");
+            let rows = commands("test", &manifest, HOST).unwrap();
+            let examples: Vec<_> = rows
+                .iter()
+                .filter(|(_, command)| {
+                    command.contains(&"--example".to_owned())
+                        || command.contains(&"--all-targets".to_owned())
+                })
+                .map(|(label, _)| label.as_str())
+                .collect();
+            if component == "ubusd" {
+                assert_eq!(examples, ["example-default"]);
+            } else {
+                assert!(examples.is_empty(), "{component}: {examples:?}");
+            }
+        }
+        // An example that gains a test of its own has to be listed above.
+        for manifest in COMPONENTS.map(|c| root.join("components").join(c)) {
+            for file in util::walk_sorted(&manifest.join("examples")).unwrap_or_default() {
+                let source = util::read_lossy(&file).unwrap_or_default();
+                assert_eq!(
+                    source.contains("#[test]"),
+                    file.ends_with("ubusd/examples/fuzz.rs"),
+                    "{}",
+                    file.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn odhcpd_private_tests_get_the_ubusd_cargo_built() {
+        let output = TempDir::new("odhcpd-private");
+        let mut executed = Vec::new();
+        let manifest = util::repo().join("components/odhcpd/Cargo.toml");
+        odhcpd_private_tests(
+            &manifest,
+            HOST,
+            output.path(),
+            &Env::new(),
+            &mut |command: &[String], log: &Path, _: &Env| {
+                std::fs::write(
+                    log,
+                    "   Compiling\n{\"reason\":\"x\"}\n{\"executable\":\"/t/ubusd-rs\"}\n",
+                )
+                .unwrap();
+                executed.push(command.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(executed.len(), 2);
+        let config = executed[1].iter().find(|arg| arg.starts_with("target."));
+        assert!(config.unwrap().ends_with("\"/t/ubusd-rs\"]"));
+        assert!(executed[1].contains(&"--ignored".to_owned()));
     }
 
     #[test]

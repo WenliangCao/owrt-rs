@@ -1724,6 +1724,10 @@ mod tests;
 mod transfer_tests;
 
 #[cfg(test)]
+#[path = "cache_reverse_transfer_tests.rs"]
+mod reverse_transfer_tests;
+
+#[cfg(test)]
 mod prefetch_math_tests {
     use super::{Cache, Entry, Kind, Policy, Record};
     use crate::dns::wire::Name;

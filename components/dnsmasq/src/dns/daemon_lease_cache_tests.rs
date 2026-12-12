@@ -24,7 +24,7 @@ fn publish(daemon: &mut DnsDaemon, inputs: &[LeaseInput], policy: LeasePolicy) {
 }
 
 #[test]
-#[ignore = "requires DNSMASQ_LEASE_CACHE_CONFIG and DNSMASQ_LEASE_CACHE_INPUT from lease_insert_diff.py"]
+#[ignore = "requires DNSMASQ_LEASE_CACHE_CONFIG and DNSMASQ_LEASE_CACHE_INPUT from tools/dnsmasq/c_cache_diff.py"]
 fn exact_c_lease_cache_driver() {
     let path = std::env::var_os("DNSMASQ_LEASE_CACHE_CONFIG").unwrap();
     let mut scalar = ScalarConfig::default();

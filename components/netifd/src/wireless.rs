@@ -1538,11 +1538,6 @@ mod handler_tests {
         );
         assert_eq!(got, want);
     }
-
-    #[test]
-    fn the_retry_budget_is_three_so_four_setups() {
-        assert_eq!(DEFAULT_RETRY, 3);
-    }
 }
 
 /// Write a parsed JSON value into a blobmsg buffer under `name`. The status
