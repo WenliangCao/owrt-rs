@@ -1069,9 +1069,9 @@ fn get_swconfig_port_state(args: &Json) -> Json {
 /// Change a password only when the request names both the user and the new
 /// password. ucode interpolates an omitted one as `null`, so `{"username":
 /// "root"}` sets root's password to the word "null" there (decision 0025).
-fn set_password(args: &Json) -> Json {
+fn set_password(busybox: &str, args: &Json) -> Json {
     let changed = match (arg_str(args, "username"), arg_str(args, "password")) {
-        (Some(username), Some(password)) => run_passwd(BUSYBOX, username, password),
+        (Some(username), Some(password)) => run_passwd(busybox, username, password),
         _ => false,
     };
     result(Json::Bool(changed))
@@ -1302,7 +1302,7 @@ pub fn call(ctx: &Ctx, method: &str, raw: &[u8]) -> Result<Option<Json>, i32> {
         "getFeatures" => get_features(),
         "getSwconfigFeatures" => get_swconfig_features(&args),
         "getSwconfigPortState" => get_swconfig_port_state(&args),
-        "setPassword" => set_password(&args),
+        "setPassword" => set_password(BUSYBOX, &args),
         "getBlockDevices" => get_block_devices(),
         "setBlockDetect" => set_block_detect(),
         "getMountPoints" => get_mount_points(),
@@ -1324,10 +1324,6 @@ mod tests {
     #[test]
     fn omitted_arguments_are_not_filled_from_the_type_table() {
         let none = obj(vec![]);
-        let refused = result(Json::Bool(false));
-        assert_eq!(set_password(&none), refused);
-        assert_eq!(set_password(&obj(vec![("username", s("root"))])), refused);
-        assert_eq!(set_password(&obj(vec![("password", s("x"))])), refused);
         assert_eq!(get_realtime_stats(&none), error("Invalid mode"));
         assert_eq!(arg_text(&none, "device"), "null");
     }
@@ -1349,6 +1345,19 @@ mod tests {
         assert!(run_passwd(stub, "root", r"it's $x \n"));
         let seen = std::fs::read_to_string(&log).unwrap();
         assert_eq!(seen, "passwd root\nit's $x \\n\nit's $x \\n\n");
+
+        // The method goes through the same program, and only with both arguments.
+        let call = |args| set_password(stub, &obj(args));
+        std::fs::remove_file(&log).unwrap();
+        let refused = result(Json::Bool(false));
+        assert_eq!(call(vec![]), refused);
+        assert_eq!(call(vec![("username", s("root"))]), refused);
+        assert_eq!(call(vec![("password", s("x"))]), refused);
+        assert!(!log.exists(), "passwd ran without both arguments");
+        let both = vec![("username", s("root")), ("password", s("x"))];
+        assert_eq!(call(both), result(Json::Bool(true)));
+        assert!(log.exists());
+
         assert!(!run_passwd(stub, "nobody", "x"));
         assert!(!run_passwd("/nonexistent/busybox", "root", "x"));
         std::fs::remove_dir_all(&dir).unwrap();
