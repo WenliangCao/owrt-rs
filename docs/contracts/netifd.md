@@ -91,7 +91,8 @@ netifd-rs 用 Rust 复刻同一套语义，handler 脚本仍是设备自带的 `
   字段名本身必须声明6字节的 `device`，名称终止 NUL 与 STRING 最后一个 NUL 都须有效。
   不完整的尾部属性按 libubox 遍历规则忽略；可遍历但校验失败的属性仍返回2。
 - **reload**：`network.reload` 重读 wireless；未变的 radio 完全不动（same_config 判等，
-  等价 C 的 `is_equal(this.data,data)` 提前返回），变了的重置预算重跑，消失的销毁——
+  等价 C 的 `is_equal(this.data,data)` 提前返回；比的是按 handler 声明解析后的值，选项换序或
+  多出 handler 不认识的选项不算变化，段的顺序算），变了的重置预算重跑，消失的销毁——
   不重启没人问的 radio。
 - **无 phy 的失败路径**：sandbox 里没有 radio，两侧 setup 都失败并落到
   `up=false pending=false retry_setup_failed=true`，这个一致是失败路径的验证，**不是**
