@@ -45,15 +45,16 @@ END {
             ports = option[s, "ports"] != "" ? option[s, "ports"] : option[s, "ifname"]
             count = split(ports, port, " ")
             for (p = 1; p <= count; p++)
-                if (vlan(unquote(port[p]))) report(s, "VLAN bridge port " unquote(port[p]))
+                if (substr(unquote(port[p]), 1, 1) == "@") report(s, "alias bridge port " unquote(port[p]))
+                else if (vlan(unquote(port[p]))) report(s, "VLAN bridge port " unquote(port[p]))
         } else if (k == "interface") {
             if (unquote(option[s, "disabled"]) == "1") continue
             device = unquote(option[s, "device"])
             if (device == "") device = unquote(option[s, "ifname"])
             proto = unquote(option[s, "proto"])
             if (type == "bridge") report(s, "bridge declared in the interface; use a config device section")
-            if (substr(device, 1, 1) == "@") report(s, "alias device " device)
-            else if (vlan(device)) report(s, "VLAN device " device)
+            # "@wan", an interface on top of another one, is supported
+            if (substr(device, 1, 1) != "@" && vlan(device)) report(s, "VLAN device " device)
             if (index(tunnels, " " proto " ")) report(s, "tunnel protocol " proto)
         }
     }

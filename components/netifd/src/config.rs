@@ -94,7 +94,11 @@ pub enum IfaceId {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct InterfaceConfig {
     pub name: String,
+    /// The main device. For an alias it is the L3 device of `alias_of`, set
+    /// by the daemon while that interface is up.
     pub device: Option<String>,
+    /// `option device '@wan'`: follow interface `wan`.
+    pub alias_of: Option<String>,
     pub proto: String,
     pub auto: Option<bool>,
     pub ipv4: Vec<(Ipv4Addr, u8)>,
@@ -131,6 +135,9 @@ pub struct InterfaceConfig {
     /// as a `list`. proto-shell needs this to rebuild the config document the
     /// C hands its scripts.
     pub raw: Vec<RawOpt>,
+    /// The `add_dynamic` request as JSON. The C hands its scripts the request
+    /// itself, with the types the caller gave it.
+    pub request: Option<String>,
 }
 
 /// One option as it appeared in the file.
@@ -689,8 +696,13 @@ fn parse_interface(s: &Section, c: &mut Config, where_: &str) {
         return;
     }
     i.device = s_opt(s, "device").or_else(|| s_opt(s, "ifname"));
-    if let Some(device) = &i.device {
-        warn_unsupported_device(device, c, where_);
+    match i.device.as_deref().map(|device| device.strip_prefix('@')) {
+        Some(Some(parent)) => {
+            i.alias_of = Some(parent.to_string());
+            i.device = None;
+        }
+        Some(None) => warn_unsupported_device(i.device.as_deref().unwrap_or_default(), c, where_),
+        None => {}
     }
     if s_opt(s, "type").as_deref() == Some("bridge") {
         c.warnings.push(ConfigError {
@@ -1061,7 +1073,7 @@ mod tests {
     fn devices_this_build_does_not_create_are_named() {
         let c = parse(&pkg(
             "config device\n\toption name 'br-lan'\n\toption type 'bridge'\n\
-             \tlist ports 'lan2'\n\tlist ports 'lan4.20'\n\
+             \tlist ports 'lan2'\n\tlist ports 'lan4.20'\n\tlist ports '@wan'\n\
              config interface iptv\n\toption proto 'dhcp'\n\toption device 'wan.10'\n\
              config interface wan6\n\toption proto 'dhcpv6'\n\toption device '@wan'\n",
         ));
@@ -1070,10 +1082,14 @@ mod tests {
             messages,
             [
                 "VLAN device 'lan4.20' is not created by this build",
-                "VLAN device 'wan.10' is not created by this build",
                 "alias device '@wan' is not created by this build",
+                "VLAN device 'wan.10' is not created by this build",
             ]
         );
+        // an interface on top of another one is followed at run time
+        let wan6 = &c.interfaces[1];
+        assert_eq!(wan6.alias_of.as_deref(), Some("wan"));
+        assert_eq!(wan6.device, None);
     }
 
     #[test]

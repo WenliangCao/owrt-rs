@@ -170,19 +170,28 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   onlink/source/proto/disabled；无 `interface` → loopback + NODEV），进 `config_ip`，接口 UP 时装入内核、
   DOWN 时撤下；`valid` 不承载（**有意偏离**，本机无此用法）；`rule`/`rule6` 仍跳过（warning）。
   没有 `proto` 的接口段仍跳过（C 会用 no_proto 建对象——**有意偏离**，本机无此用法）。
-- **静态路由的 reload** 逐条比较：键与下一跳、mtu、type、proto 都没变、上次也装成功的不动；其余先撤后装。
+- **静态路由的 reload** 逐条比较：键与下一跳、mtu、type、proto 都没变、上次也装成功的不动；键没变的先撤后装，
+  键变了的先装新的再撤旧的。新路由已经在内核里顶掉旧的时不再撤（**有意偏离**，见[决策 0027](../decisions/0027-changed-route-is-not-deleted.md)）。
   ifdown 后全部标为未装入，下次 ifup 重新安装。协议经 `routes`/`routes6` 上报的路由和网关一样，
   没写 metric/table 时取接口的值。
 - **zone**：`option zone` 出现在 status 的 `data` 里，fw4 据此把接口归入防火墙区域。
 - **布尔**：只认 `1`/`true` 与 `0`/`false`；`on`/`off`/`yes`/`no` 等于没写，取默认值。
 - **动态接口**（`add_dynamic`）：请求字段按接口段解析；reload 不删除它；接口离开 UP/SETUP 后即被移除。
-  字段类型与声明不符就忽略，例如 `ipaddr` 必须是数组。同名接口已存在时本构建直接返回 0、不更新配置（C 会按配置变更处理）。
+  字段类型与声明不符就忽略，例如 `ipaddr` 必须是数组。协议脚本收到的是请求原文，类型不变。
+  同名接口已存在时按配置变更处理：只改 metric 之类就地生效，改了协议参数则先拆除，动态接口拆除后即被移除。
+- **网桥的寿命**（已知差异，未裁决）：`ifdown` 网桥接口时 C 删除网桥设备、`ifup` 时重建；本构建只把它置为 down，
+  ifindex 不变，因此 `ifup` 后也少一次因 ifindex 变化而重跑的无线 handler。启动时为无线新建网桥，C 会用同样的配置
+  把第一个 radio 的 handler 再跑一次；本构建每个 radio 只跑一次。
+- **接口别名**：`option device '@wan'` 跟随接口 `wan`，它 UP 时用它的 L3 设备启动，它 DOWN 时拆除。
+  PPPoE 默认的自动 IPv6（`ppp6-up` 建的 `wan_6`）靠它工作。
+- **无线与网络的联动**：一个 vif 的网络全部被 `ifdown` 后，handler 重跑一次且不再收到这个 vif；`ifup` 后恢复。
+  每次 reload 都会让停着的 radio 重新尝试，包括已经放弃的（`retry_setup_failed`）。
 
 ### 不支持的配置
 
 以下内容会被跳过，或者等一个没人创建的设备，日志里有 warning：
 `rule`/`rule6`、`switch*`、`bridge-vlan`、`alias` 段；`bridge` 以外的 device type；
-带点的 VLAN 设备名（`eth0.10`、`br-lan.5`，含网桥成员）；`@wan` 这类别名设备；
+带点的 VLAN 设备名（`eth0.10`、`br-lan.5`，含网桥成员）；作网桥成员的 `@wan` 别名；
 接口段里的 `type 'bridge'`；由协议上报 `tunnel` 创建的隧道（6in4、gre、vxlan 等）。
 
 保留配置升级会把它们原样带进新系统，对应网络会不通，所以刷机前先检查。以下命令只读，

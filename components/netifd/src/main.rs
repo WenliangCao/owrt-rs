@@ -185,7 +185,7 @@ fn classify_change(
     handler: Option<&proto::Handler>,
 ) -> Change {
     let mut c = Change::default();
-    if o.device != n.device || o.proto != n.proto {
+    if o.device != n.device || o.alias_of != n.alias_of || o.proto != n.proto {
         c.reload = true;
     }
     // `uci_blob_check_equal(old, new, proto_handler->config_params)`
@@ -284,7 +284,10 @@ fn proto_l3_device(
 /// them. `name` is the section itself, and `disabled` only counts in UCI.
 /// blobmsg_parse ignores a field of another type than declared: `ipaddr` has to
 /// be an array here, where UCI would split a string.
-fn dynamic_options(fields: &[blob::Field]) -> Vec<(String, OptionValue)> {
+fn dynamic_options(
+    fields: &[blob::Field],
+    handler: Option<&proto::Handler>,
+) -> Vec<(String, OptionValue)> {
     let is_static = fields
         .iter()
         .any(|f| f.name == "proto" && f.as_str() == Some("static"));
@@ -294,6 +297,7 @@ fn dynamic_options(fields: &[blob::Field]) -> Vec<(String, OptionValue)> {
             .chain(STATIC_PARAMS.iter().filter(|_| is_static))
             .find(|(declared, _)| *declared == name)
             .map(|(_, ty)| *ty as u32)
+            .or_else(|| handler?.param_type(name))
     };
     // a blobmsg boolean is an int8, which reads as 0 or 1
     fn scalar(f: &blob::Field) -> Option<Bytes> {
@@ -625,6 +629,20 @@ impl Netifd {
             }
         }
 
+        // An alias keeps the device it has; the interface below it decides
+        // when that changes.
+        for i in 0..self.cfg.interfaces.len() {
+            let ic = &self.cfg.interfaces[i];
+            if ic.alias_of.is_none() {
+                continue;
+            }
+            let device = match old.interfaces.iter().find(|o| o.name == ic.name) {
+                Some(o) if o.alias_of == ic.alias_of => o.device.clone(),
+                _ => self.alias_target(ic),
+            };
+            self.cfg.interfaces[i].device = device;
+        }
+
         // bridge_config_init flushes configured members that left the UCI
         // list. Dynamic wireless members are not in the old list and survive.
         let mut removed_port = false;
@@ -737,53 +755,7 @@ impl Netifd {
                         self.iface_up(&name);
                     }
                 }
-                Some(oc) => {
-                    let handler = self.handler_for(&nc.proto).cloned();
-                    let ch = classify_change(oc, &nc, handler.as_ref());
-                    refresh_assignments |= ch.assignment;
-                    // everything `interface_change_config` copies over in
-                    // place, reload or not
-                    let new_routes: Vec<interface::Route> = self.config_routes_for(&nc.name);
-                    if let Some(i) = self.iface_index(&name) {
-                        let iface = &mut self.interfaces[i];
-                        iface.metric = nc.metric;
-                        iface.dns_metric = nc.dns_metric;
-                        iface.assignment_weight = nc.ip6weight;
-                        iface.ip4table = nc.ip4table.unwrap_or(0);
-                        iface.ip6table = nc.ip6table.unwrap_or(0);
-                        iface.proto_ip.no_dns = nc.peerdns == Some(false);
-                        iface.proto_ip.no_defaultroute = nc.defaultroute == Some(false);
-                        iface.proto_ip.no_delegation = nc.delegate == Some(false);
-                        iface.zone = config_zone(&nc);
-                        // `interface_replace_dns(&if_old->config_ip, ...)`
-                        iface.config_ip.dns_servers = nc.dns.clone();
-                        iface.config_ip.dns_search = nc.dns_search.clone();
-                        if ch.autostart_changed {
-                            iface.autostart = nc.auto.unwrap_or(true);
-                        }
-                    }
-                    if ch.reload {
-                        logging::log!(Debug, "Reload interface '{name}' because of config changes");
-                        // proto_shell keeps its own config until the old
-                        // protocol is freed. A second reload during teardown
-                        // must still use the first running configuration.
-                        self.proto_state(&name)
-                            .teardown_config
-                            .get_or_insert_with(|| Box::new(oc.clone()));
-                        self.set_config_state(&name, interface::ConfigState::Reload);
-                        continue;
-                    }
-                    if ch.reload_ip {
-                        self.reload_ip(&name);
-                    }
-                    // `config_init_ip` re-parses the routes after the
-                    // interfaces, so their keys already carry a new metric
-                    self.replace_config_routes(&name, new_routes);
-                    if ch.delegation {
-                        self.update_prefix_delegation();
-                    }
-                    self.check_state(&name);
-                }
+                Some(oc) => refresh_assignments |= self.change_interface(oc, &nc),
             }
         }
         if refresh_assignments {
@@ -811,6 +783,62 @@ impl Netifd {
         }
         // `interface_change_config` ends with interface_write_resolv_conf
         self.write_resolv_conf();
+    }
+
+    /// `interface_change_config`. The new config is already in `self.cfg`.
+    /// True if every prefix assignment has to be redone, which the caller does
+    /// once for all the interfaces it changed.
+    fn change_interface(
+        &mut self,
+        oc: &config::InterfaceConfig,
+        nc: &config::InterfaceConfig,
+    ) -> bool {
+        let name = nc.name.as_str();
+        let handler = self.handler_for(&nc.proto).cloned();
+        let ch = classify_change(oc, nc, handler.as_ref());
+        // everything `interface_change_config` copies over in
+        // place, reload or not
+        let new_routes: Vec<interface::Route> = self.config_routes_for(&nc.name);
+        if let Some(i) = self.iface_index(name) {
+            let iface = &mut self.interfaces[i];
+            iface.metric = nc.metric;
+            iface.dns_metric = nc.dns_metric;
+            iface.assignment_weight = nc.ip6weight;
+            iface.ip4table = nc.ip4table.unwrap_or(0);
+            iface.ip6table = nc.ip6table.unwrap_or(0);
+            iface.proto_ip.no_dns = nc.peerdns == Some(false);
+            iface.proto_ip.no_defaultroute = nc.defaultroute == Some(false);
+            iface.proto_ip.no_delegation = nc.delegate == Some(false);
+            iface.zone = config_zone(nc);
+            // `interface_replace_dns(&if_old->config_ip, ...)`
+            iface.config_ip.dns_servers = nc.dns.clone();
+            iface.config_ip.dns_search = nc.dns_search.clone();
+            if ch.autostart_changed {
+                iface.autostart = nc.auto.unwrap_or(true);
+            }
+        }
+        if ch.reload {
+            logging::log!(Debug, "Reload interface '{name}' because of config changes");
+            // proto_shell keeps its own config until the old
+            // protocol is freed. A second reload during teardown
+            // must still use the first running configuration.
+            self.proto_state(name)
+                .teardown_config
+                .get_or_insert_with(|| Box::new(oc.clone()));
+            self.set_config_state(name, interface::ConfigState::Reload);
+            return ch.assignment;
+        }
+        if ch.reload_ip {
+            self.reload_ip(name);
+        }
+        // `config_init_ip` re-parses the routes after the
+        // interfaces, so their keys already carry a new metric
+        self.replace_config_routes(name, new_routes);
+        if ch.delegation {
+            self.update_prefix_delegation();
+        }
+        self.check_state(name);
+        ch.assignment
     }
 
     /// The `config route`/`route6` sections attached to `name`, with the
@@ -1357,6 +1385,80 @@ impl Netifd {
         // not after a successful `set_alias`, which is why a device named
         // there stays visible until some user goes away.
         self.free_unused_devices();
+        if !l3 {
+            self.alias_sync(iface);
+        }
+    }
+
+    /// The device an alias should be on: the L3 device of the interface it
+    /// names, while that is up (`alias_check_state`).
+    fn alias_target(&self, ic: &config::InterfaceConfig) -> Option<String> {
+        let parent = self.iface_index(ic.alias_of.as_deref()?)?;
+        let parent = &self.interfaces[parent];
+        (parent.state == State::Up)
+            .then(|| parent.l3_device.clone())
+            .flatten()
+    }
+
+    /// `alias_set_device` for the interface `name`, if it is an alias. One
+    /// that is in use stays on its old device until it has been torn down and
+    /// lets go of it; `iface_unclaim` then comes back here.
+    fn alias_sync(&mut self, name: &str) {
+        let Some(at) = self.cfg.interfaces.iter().position(|c| c.name == name) else {
+            return;
+        };
+        let ic = &self.cfg.interfaces[at];
+        if ic.alias_of.is_none() {
+            return;
+        }
+        let Some(idx) = self.iface_index(name) else {
+            return;
+        };
+        let target = self.alias_target(ic);
+        let removed = self.interfaces[idx].config_state == interface::ConfigState::Remove;
+        if ic.device == target {
+            if target.is_some() && !removed {
+                self.set_available(name, true);
+            }
+            return;
+        }
+        self.set_available(name, false);
+        if self.claimed_main.iter().any(|(i, _)| i == name) {
+            if self
+                .iface_index(name)
+                .is_some_and(|i| self.interfaces[i].state == State::Down)
+            {
+                self.iface_unclaim(name, false);
+            }
+            return;
+        }
+        self.cfg.interfaces[at].device.clone_from(&target);
+        if let Some(i) = self.iface_index(name) {
+            self.interfaces[i].device.clone_from(&target);
+        }
+        let Some(dev) = target else { return };
+        // the interface below created the device and keeps its state
+        if !self.device_objects.contains(&dev) {
+            self.device_objects.push(dev);
+        }
+        self.rescan_devices();
+        if !removed {
+            self.set_available(name, true);
+        }
+    }
+
+    /// `alias_notify_device`, for every alias of the interface `parent`.
+    fn alias_notify(&mut self, parent: &str) {
+        let aliases: Vec<String> = self
+            .cfg
+            .interfaces
+            .iter()
+            .filter(|c| c.alias_of.as_deref() == Some(parent))
+            .map(|c| c.name.clone())
+            .collect();
+        for name in aliases {
+            self.alias_sync(&name);
+        }
     }
 
     fn handler_for(&self, proto: &str) -> Option<&proto::Handler> {
@@ -2159,7 +2261,10 @@ impl Netifd {
                 if action == "setup" {
                     self.host_deps.retain(|d| d.owner != name);
                 }
-                let config = proto::config_json(&handler, &ic.raw);
+                let config = ic
+                    .request
+                    .clone()
+                    .unwrap_or_else(|| proto::config_json(&handler, &ic.raw));
                 let argv = proto::argv(&handler, action, name, &config, ic.device.as_deref());
                 let dir = self.protodir.clone();
                 let st = self.proto_state(name);
@@ -4071,10 +4176,29 @@ impl Netifd {
         else {
             return status::INVALID_ARGUMENT;
         };
-        if self.interfaces.iter().any(|i| i.name == name) {
+        let Ok(request) = owrt_ubus::convert::fields_to_json(data) else {
+            return status::INVALID_ARGUMENT;
+        };
+        let handler = fields
+            .iter()
+            .find(|f| f.name == "proto")
+            .and_then(|f| f.as_str())
+            .and_then(|proto| self.handler_for(proto));
+        let mut ic = config::dynamic_interface(&name, dynamic_options(&fields, handler));
+        ic.request = Some(request.to_compact());
+        ic.device = ic.device.take().or_else(|| self.alias_target(&ic));
+        if let Some(idx) = self.iface_index(&name) {
+            let Some(at) = self.cfg.interfaces.iter().position(|c| c.name == name) else {
+                return status::UNKNOWN_ERROR;
+            };
+            self.interfaces[idx].dynamic = true;
+            let old = std::mem::replace(&mut self.cfg.interfaces[at], ic.clone());
+            if self.change_interface(&old, &ic) {
+                self.rebuild_prefix_assignments();
+            }
+            self.write_resolv_conf();
             return status::OK;
         }
-        let ic = config::dynamic_interface(&name, dynamic_options(&fields));
         self.cfg.interfaces.push(ic.clone());
         // `interface_claim_device`: `device_get(iface->device, true)` creates
         // the device object -- and with it its parent's -- so both show up in
@@ -4700,6 +4824,9 @@ impl Netifd {
 
         self.call_hotplug(name, ev);
         self.host_dependency_event(name, ev);
+        if ev != Event::Update {
+            self.alias_notify(name);
+        }
     }
 
     /// `run_cmd`: fork `/sbin/hotplug-call iface` with the event in the
@@ -7045,7 +7172,7 @@ mod dynamic_tests {
         let fields: Vec<_> = blob::fields(b.payload()).collect();
         let text = |v: &str| OptionValue::Str(v.into());
         assert_eq!(
-            dynamic_options(&fields),
+            dynamic_options(&fields, None),
             [
                 ("proto".to_string(), text("static")),
                 ("delegate".to_string(), text("0")),
