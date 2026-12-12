@@ -1072,6 +1072,90 @@ mod status_blob_tests {
     use owrt_ubus::blob::BlobBuf;
 
     #[test]
+    fn only_what_the_handler_reads_counts_as_a_change() {
+        let dir = std::env::temp_dir().join(format!("netifd-same-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let handlers = vec![Handler {
+            name: "test".into(),
+            attrs: vec![
+                (
+                    "device".into(),
+                    vec![
+                        ("type".into(), TYPE_STRING),
+                        ("channel".into(), TYPE_INT),
+                        ("noscan".into(), TYPE_BOOL),
+                    ],
+                ),
+                (
+                    "iface".into(),
+                    vec![("ssid".into(), TYPE_STRING), ("network".into(), TYPE_ARRAY)],
+                ),
+                ("vlan".into(), vec![("vid".into(), TYPE_STRING)]),
+            ],
+            ..Default::default()
+        }];
+        let radio = |device: &str, rest: &str| {
+            std::fs::write(
+                dir.join("wireless"),
+                format!(
+                    "config wifi-device 'radio0'\n option type 'test'\n{device}\n\
+                     config wifi-iface 'ap'\n option device 'radio0'\n{rest}\n"
+                ),
+            )
+            .unwrap();
+            load_config(&dir.to_string_lossy(), &handlers).remove(0)
+        };
+        let device = " option channel '1'\n option noscan '1'";
+        let iface = " option ssid 'x'\n option network 'lan guest'\n\
+                     config wifi-vlan 'v'\n option vid '5'";
+        let base = radio(device, iface);
+        for (device, iface) in [
+            (" option noscan '1'\n option channel '1'", iface),
+            (" option channel '1'\n option noscan 'true'", iface),
+            (
+                " option channel '1'\n option noscan '1'\n option note 'hello'",
+                iface,
+            ),
+            (
+                device,
+                " list network 'lan'\n list network 'guest'\n option ssid 'x'\n\
+                 config wifi-vlan 'v'\n option note 'hello'\n option vid '5'",
+            ),
+        ] {
+            assert!(
+                same_config(&base, &radio(device, iface), &handlers),
+                "{device}\n{iface}"
+            );
+        }
+        for (device, iface) in [
+            (" option channel '6'\n option noscan '1'", iface),
+            (" option channel '1'", iface),
+            (
+                device,
+                " option ssid 'y'\n option network 'lan guest'\n\
+                 config wifi-vlan 'v'\n option vid '5'",
+            ),
+            (
+                device,
+                " option ssid 'x'\n option network 'guest lan'\n\
+                 config wifi-vlan 'v'\n option vid '5'",
+            ),
+            (
+                device,
+                " option ssid 'x'\n option network 'lan guest'\n\
+                 config wifi-vlan 'v'\n option vid '6'",
+            ),
+            (device, " option ssid 'x'\n option network 'lan guest'"),
+        ] {
+            assert!(
+                !same_config(&base, &radio(device, iface), &handlers),
+                "{device}\n{iface}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn reloading_rebuilds_config_and_radio_associations() {
         let dir = std::env::temp_dir().join(format!("netifd-status-cache-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1099,7 +1183,7 @@ mod status_blob_tests {
             assert!(radios
                 .iter()
                 .zip(&unencoded)
-                .all(|(old, fresh)| same_config(old, fresh)));
+                .all(|(old, fresh)| same_config(old, fresh, &handlers)));
             let mut uncached_reply = BlobBuf::new();
             for radio in &unencoded {
                 status_into_blob(
@@ -1303,22 +1387,45 @@ pub enum WState {
 /// `is_equal(this.data, data)`: whether a radio's configuration is unchanged,
 /// including the interfaces, vlans and stations hanging off it. Anything this
 /// says is equal must be left completely alone by a reload.
-pub fn same_config(a: &Radio, b: &Radio) -> bool {
-    let subs = |x: &[Sub]| -> Vec<(String, Vec<(String, Val)>)> {
-        x.iter()
-            .map(|s| (s.section.clone(), s.opts.clone()))
-            .collect()
+///
+/// ucode compares what `parse_attribute_list` made of the options. The order
+/// they are written in, options the handler does not declare, and spellings
+/// that parse to the same value are therefore no change. The order of the
+/// sections is.
+pub fn same_config(a: &Radio, b: &Radio, handlers: &[Handler]) -> bool {
+    let handler = a
+        .kind()
+        .and_then(|kind| handlers.iter().find(|h| h.name == kind));
+    let spec = |kind| handler.map(|h| h.attrs_of(kind)).unwrap_or(&[]);
+    let same_subs = |x: &[Sub], y: &[Sub], kind| {
+        x.len() == y.len()
+            && x.iter()
+                .zip(y)
+                .all(|(x, y)| x.section == y.section && same_attrs(&x.opts, &y.opts, spec(kind)))
     };
     a.name == b.name
-        && a.opts == b.opts
+        && a.kind() == b.kind()
+        && same_attrs(&a.opts, &b.opts, spec("device"))
         && a.vifs.len() == b.vifs.len()
-        && a.vifs.iter().zip(b.vifs.iter()).all(|(x, y)| {
+        && a.vifs.iter().zip(&b.vifs).all(|(x, y)| {
             x.section == y.section
-                && x.opts == y.opts
+                && same_attrs(&x.opts, &y.opts, spec("iface"))
                 && x.radios == y.radios
-                && subs(&x.vlans) == subs(&y.vlans)
-                && subs(&x.stas) == subs(&y.stas)
+                && same_subs(&x.vlans, &y.vlans, "vlan")
+                && same_subs(&x.stas, &y.stas, "station")
         })
+}
+
+fn same_attrs(a: &[(String, Val)], b: &[(String, Val)], spec: &[(String, u32)]) -> bool {
+    // a value that parses to nothing compares as null, like a missing one
+    let value = |opts: &[(String, Val)], name: &str, ty| {
+        opts.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| project(value, ty))
+            .filter(|value| *value != Projected::Undefined)
+    };
+    spec.iter()
+        .all(|(name, ty)| value(a, name, *ty) == value(b, name, *ty))
 }
 
 /// The JSON handed to the handler as its fourth argument. Same projections as

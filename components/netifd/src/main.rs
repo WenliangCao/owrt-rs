@@ -5625,7 +5625,7 @@ impl Netifd {
                 self.wconfig
                     .iter()
                     .find(|c| c.name == f.name)
-                    .map(|c| !wireless::same_config(c, f))
+                    .map(|c| !wireless::same_config(c, f, &self.whandlers))
                     .unwrap_or(false)
             })
             .map(|f| f.name.clone())
@@ -5636,8 +5636,8 @@ impl Netifd {
             .map(|f| f.name.clone())
             .collect();
 
-        // The schema is unchanged during reload. same_config already proved
-        // the exact radio/VIF option and association order for these survivors.
+        // The schema is unchanged during reload, and same_config already proved
+        // that these survivors parse to the same values and associations.
         // Move their immutable bytes instead of re-encoding or shifting that
         // work to the next status request.
         for radio in &mut fresh {

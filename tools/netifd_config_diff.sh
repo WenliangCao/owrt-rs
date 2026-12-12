@@ -9,6 +9,7 @@
 #             protocol routes on an interface with a metric
 #   options   ip6hint alignment, `auto off`, `disabled true`, `zone`
 #   dynamic   add_dynamic across a reload, ifdown, and a section taking over
+#   wireless  a reload restarts a radio only for options its handler reads
 #
 # One deliberate difference is asserted on the Rust side alone: a radio put
 # back while it is being torn down starts again (decision 0026).
@@ -118,8 +119,8 @@ W
 init_wireless_driver "$@"
 drv_fake_init_device_config() { config_add_string channel; }
 drv_fake_init_iface_config() { config_add_string ssid; }
-drv_fake_setup() { wireless_set_up; }
-drv_fake_teardown() { sleep 4; }
+drv_fake_setup() { echo setup >> /tmp/out/handler; wireless_set_up; }
+drv_fake_teardown() { echo teardown >> /tmp/out/handler; sleep 4; }
 drv_fake_cleanup() { :; }
 add_driver fake
 F
@@ -181,6 +182,10 @@ set network.dyn1.ipaddr=10.8.8.1/24
 B
 reload; status dyn1; ubus call network.interface.dyn1 down; sleep 2; ubus list network.interface.dyn1
 
+say 'wireless: reordered and undeclared options'; : > /tmp/out/handler
+uci delete wireless.radio0.type; uci set wireless.radio0.note=hello; uci set wireless.radio0.type=fake
+uci set wireless.w0.note=hello; reload wireless; cat /tmp/out/handler
+say 'wireless: another channel'; uci set wireless.radio0.channel=1; reload wireless; cat /tmp/out/handler
 cp /etc/config/wireless /tmp/wireless
 uci delete wireless.w0; uci delete wireless.radio0; uci commit wireless; ubus call network reload; sleep 1
 cp /tmp/wireless /etc/config/wireless; ubus call network reload; sleep 10
