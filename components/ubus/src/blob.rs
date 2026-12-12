@@ -5,6 +5,8 @@
 //! padded to 4 bytes. blobmsg fields are extended attrs whose id is the field
 //! type and whose payload starts with `namelen(be16) name NUL pad4`.
 
+use std::ffi::CStr;
+
 pub const EXTENDED: u32 = 0x8000_0000;
 const ID_MASK: u32 = 0x7f00_0000;
 const LEN_MASK: u32 = 0x00ff_ffff;
@@ -31,8 +33,7 @@ impl<'a> Attr<'a> {
     }
 
     pub fn as_str(&self) -> Option<&'a str> {
-        let end = self.payload.iter().position(|&b| b == 0)?;
-        std::str::from_utf8(&self.payload[..end]).ok()
+        CStr::from_bytes_until_nul(self.payload).ok()?.to_str().ok()
     }
 
     /// Interpret this attr as a blobmsg field.
@@ -141,8 +142,7 @@ impl<'a> Field<'a> {
         if self.ty != MsgType::String as u32 {
             return None;
         }
-        let end = self.data.iter().position(|&b| b == 0)?;
-        Some(&self.data[..end])
+        Some(CStr::from_bytes_until_nul(self.data).ok()?.to_bytes())
     }
 
     pub fn as_str(&self) -> Option<&'a str> {
@@ -244,12 +244,9 @@ impl BlobBuf {
     }
 
     #[inline]
-    fn open(&mut self, id: u32, extended: bool) -> usize {
+    fn open(&mut self, id: u32) -> usize {
         let offset = self.data.len();
-        let mut id_len = (id << 24) & ID_MASK;
-        if extended {
-            id_len |= EXTENDED;
-        }
+        let id_len = (id << 24) & ID_MASK;
         self.data.extend_from_slice(&(id_len | 4).to_be_bytes());
         offset
     }
@@ -263,7 +260,7 @@ impl BlobBuf {
     }
 
     pub fn put(&mut self, id: u32, payload: &[u8]) -> &mut Self {
-        let offset = self.open(id, false);
+        let offset = self.open(id);
         self.data.extend_from_slice(payload);
         self.close(offset);
         self
@@ -284,7 +281,7 @@ impl BlobBuf {
     /// Append the supplied bytes and a terminating NUL, without a temporary
     /// allocation or UTF-8 conversion. Callers choose their C-string length.
     pub fn put_string_bytes(&mut self, id: u32, value: &[u8]) -> &mut Self {
-        let offset = self.open(id, false);
+        let offset = self.open(id);
         self.data.extend_from_slice(value);
         self.data.push(0);
         self.close(offset);
@@ -293,28 +290,30 @@ impl BlobBuf {
 
     /// Start a nested raw attr; finish with `nest_end`.
     pub fn nest_start(&mut self, id: u32) -> usize {
-        self.open(id, false)
+        self.open(id)
     }
 
     pub fn nest_end(&mut self, cookie: usize) {
         self.close(cookie);
     }
 
-    fn msg_open(&mut self, ty: MsgType, name: &str) -> usize {
-        self.msg_open_bytes(ty, name.as_bytes())
-    }
-
     #[inline]
-    fn msg_open_bytes(&mut self, ty: MsgType, name: &[u8]) -> usize {
-        // One reservation for the whole header; the resize supplies the NUL
-        // terminator and the padding together.
+    fn append_field(&mut self, ty: u32, name: &[u8], data: &[u8], nul: bool) -> usize {
+        // Only nested containers need a later length patch. For leaves,
+        // reserve once; the two resizes supply terminators and padding.
         let header = 4 + pad4(2 + name.len() + 1);
-        self.data.reserve(header);
-        let offset = self.open(ty as u32, true);
+        let raw_len = header + data.len() + usize::from(nul);
+        let padded = pad4(raw_len);
+        let tag = EXTENDED | ((ty << 24) & ID_MASK) | (raw_len as u32 & LEN_MASK);
+        let offset = self.data.len();
+        self.data.reserve(padded);
+        self.data.extend_from_slice(&tag.to_be_bytes());
         self.data
             .extend_from_slice(&(name.len() as u16).to_be_bytes());
         self.data.extend_from_slice(name);
         self.data.resize(offset + header, 0);
+        self.data.extend_from_slice(data);
+        self.data.resize(offset + padded, 0);
         offset
     }
 
@@ -323,91 +322,61 @@ impl BlobBuf {
     }
 
     pub fn msg_string_bytes(&mut self, name: &str, value: &[u8]) -> &mut Self {
-        let offset = self.msg_open(MsgType::String, name);
-        let end = value.iter().position(|&b| b == 0).unwrap_or(value.len());
-        self.data.extend_from_slice(&value[..end]);
-        self.data.push(0);
-        self.close(offset);
+        let value = CStr::from_bytes_until_nul(value).map_or(value, CStr::to_bytes);
+        self.append_field(MsgType::String as u32, name.as_bytes(), value, true);
         self
     }
 
     pub fn msg_u32(&mut self, name: &str, value: u32) -> &mut Self {
-        let offset = self.msg_open(MsgType::Int32, name);
-        self.data.extend_from_slice(&value.to_be_bytes());
-        self.close(offset);
-        self
+        self.msg_field(MsgType::Int32 as u32, name, &value.to_be_bytes())
     }
 
     pub fn msg_u16(&mut self, name: &str, value: u16) -> &mut Self {
-        let offset = self.msg_open(MsgType::Int16, name);
-        self.data.extend_from_slice(&value.to_be_bytes());
-        self.close(offset);
-        self
+        self.msg_field(MsgType::Int16 as u32, name, &value.to_be_bytes())
     }
 
     pub fn msg_u64(&mut self, name: &str, value: u64) -> &mut Self {
-        let offset = self.msg_open(MsgType::Int64, name);
-        self.data.extend_from_slice(&value.to_be_bytes());
-        self.close(offset);
-        self
+        self.msg_field(MsgType::Int64 as u32, name, &value.to_be_bytes())
     }
 
     pub fn msg_i64(&mut self, name: &str, value: i64) -> &mut Self {
-        let offset = self.msg_open(MsgType::Int64, name);
-        self.data.extend_from_slice(&value.to_be_bytes());
-        self.close(offset);
-        self
+        self.msg_field(MsgType::Int64 as u32, name, &value.to_be_bytes())
     }
 
     pub fn msg_double(&mut self, name: &str, value: f64) -> &mut Self {
-        let offset = self.msg_open(MsgType::Double, name);
-        self.data.extend_from_slice(&value.to_bits().to_be_bytes());
-        self.close(offset);
-        self
+        self.msg_field(MsgType::Double as u32, name, &value.to_be_bytes())
     }
 
     /// Null field (BLOBMSG_TYPE_UNSPEC, empty payload), as libubox emits for
     /// JSON null.
     pub fn msg_null(&mut self, name: &str) -> &mut Self {
-        let offset = self.msg_open(MsgType::Unspec, name);
-        self.close(offset);
-        self
+        self.msg_field(MsgType::Unspec as u32, name, &[])
     }
 
     pub fn msg_bool(&mut self, name: &str, value: bool) -> &mut Self {
-        let offset = self.msg_open(MsgType::Int8, name);
-        self.data.push(value as u8);
-        self.close(offset);
-        self
+        self.msg_field(MsgType::Int8 as u32, name, &[u8::from(value)])
     }
 
     /// blobmsg_add_field(ty, name, data): append a field with an arbitrary
     /// blobmsg type and already-encoded payload (used to re-emit stored
     /// session data with its original type).
+    #[inline]
     pub fn msg_field(&mut self, ty: u32, name: &str, data: &[u8]) -> &mut Self {
-        let header = 4 + pad4(2 + name.len() + 1);
-        self.data.reserve(header + data.len() + 3);
-        let offset = self.open(ty, true);
-        self.data
-            .extend_from_slice(&(name.len() as u16).to_be_bytes());
-        self.data.extend_from_slice(name.as_bytes());
-        self.data.resize(offset + header, 0);
-        self.data.extend_from_slice(data);
-        self.close(offset);
+        self.append_field(ty, name.as_bytes(), data, false);
         self
     }
 
     pub fn msg_open_table(&mut self, name: &str) -> usize {
-        self.msg_open(MsgType::Table, name)
+        self.append_field(MsgType::Table as u32, name.as_bytes(), &[], false)
     }
 
     pub fn msg_open_array(&mut self, name: &str) -> usize {
-        self.msg_open(MsgType::Array, name)
+        self.append_field(MsgType::Array as u32, name.as_bytes(), &[], false)
     }
 
     /// Session ACLs use filesystem paths as object keys, including byte paths.
     pub fn msg_open_array_bytes(&mut self, name: &[u8]) -> usize {
-        self.msg_open_bytes(MsgType::Array, name)
+        self.append_field(MsgType::Array as u32, name, &[], false)
     }
 
     pub fn msg_close(&mut self, cookie: usize) {
@@ -549,14 +518,30 @@ mod tests {
     }
 
     #[test]
-    fn raw_string_bytes_preserve_non_utf8_and_caller_supplied_nuls() {
+    fn raw_fields_and_strings_have_distinct_termination_contracts() {
+        let bytes = b"caf\xff\0tail";
         let mut b = BlobBuf::new();
-        b.put_string_bytes(4, b"caf\xff\0tail").put_u32(3, 7);
+        b.put_string_bytes(4, bytes)
+            .msg_string_bytes("name", bytes)
+            .msg_field(MsgType::String as u32, "copy", bytes)
+            .msg_field(MsgType::String as u32, "no-nul", b"raw")
+            .msg_field(42, "unknown", &[0x80, 0, 0xff])
+            .put_u32(3, 7);
         let attrs: Vec<_> = iter(b.payload()).collect();
-        assert_eq!(attrs.len(), 2);
+        assert_eq!(attrs.len(), 6);
         assert_eq!(attrs[0].payload, b"caf\xff\0tail\0");
         assert_eq!(attrs[0].as_str(), None);
-        assert_eq!(attrs[1].as_u32(), Some(7));
+        let name = attrs[1].field().unwrap();
+        assert_eq!(name.data, b"caf\xff\0");
+        assert_eq!(name.as_bytes(), Some(&b"caf\xff"[..]));
+        assert_eq!(name.as_str(), None);
+        let copy = attrs[2].field().unwrap();
+        assert_eq!(copy.data, bytes);
+        assert_eq!(copy.as_bytes(), name.as_bytes());
+        assert_eq!(attrs[3].field().unwrap().as_bytes(), None);
+        let unknown = attrs[4].field().unwrap();
+        assert_eq!((unknown.ty, unknown.data), (42, &[0x80, 0, 0xff][..]));
+        assert_eq!(attrs[5].as_u32(), Some(7));
     }
 
     #[test]

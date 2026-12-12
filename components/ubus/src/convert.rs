@@ -154,11 +154,13 @@ pub fn json_to_fields(b: &mut BlobBuf, name: &str, value: &Json) {
 /// Convert a JSON object into a blobmsg payload (top-level fields only;
 /// non-objects produce an empty payload).
 pub fn object_to_payload(value: &Json) -> Vec<u8> {
-    let mut b = BlobBuf::new();
-    if let Json::Object(items) = value {
-        for (k, v) in items {
-            json_to_fields(&mut b, k, v);
-        }
+    let Json::Object(items) = value else {
+        return Vec::new();
+    };
+    // A four-byte head plus at least one attr and one name word per field.
+    let mut b = BlobBuf::with_capacity(4 + 8 * items.len());
+    for (k, v) in items {
+        json_to_fields(&mut b, k, v);
     }
     b.into_payload()
 }
