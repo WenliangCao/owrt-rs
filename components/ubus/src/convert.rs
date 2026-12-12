@@ -215,11 +215,11 @@ mod tests {
         for (v, ty) in [
             (0i64, MsgType::Int32),
             (-1, MsgType::Int32),
+            (i32::MIN as i64 - 1, MsgType::Int64),
             (i32::MIN as i64, MsgType::Int32),
             (i32::MAX as i64, MsgType::Int32),
             (i32::MAX as i64 + 1, MsgType::Int64),
             (3_000_000_000, MsgType::Int64),
-            (-(i32::MIN as i64), MsgType::Int64),
         ] {
             let payload = object_to_payload(&Json::Object(vec![("n".into(), Json::Int(v))]));
             let f = blob::fields(&payload).next().unwrap();
@@ -242,6 +242,8 @@ mod tests {
         let json = field_to_json(&ssid).unwrap();
         assert_eq!(json.as_bytes(), Some(&b"caf\xe9"[..]));
         assert_eq!(json.to_bytes(), b"\"caf\xe9\"");
+        assert_eq!(json.as_str(), None);
+        assert_eq!(json.to_compact(), "\"caf\u{fffd}\"");
         assert_eq!(crate::json::parse_bytes(&json.to_bytes()).unwrap(), json);
         let payload = object_to_payload(&Json::Object(vec![("ssid".into(), json)]));
         assert_eq!(
@@ -263,10 +265,14 @@ mod tests {
     #[test]
     fn signed_int_fields_decode_negative() {
         let mut b = BlobBuf::new();
-        b.msg_u32("signal", (-55i32) as u32); // INT32 0xffffffc9
-        let payload = b.into_payload();
-        let f = blob::fields(&payload).next().unwrap();
-        assert_eq!(field_to_json(&f).unwrap(), Json::Int(-55));
+        b.msg_u16("signal", 0xffc9).msg_u32("noise", 0xffff_ffa1);
+        assert_eq!(
+            fields_to_json(b.payload()).unwrap(),
+            Json::Object(vec![
+                ("signal".into(), Json::Int(-55)),
+                ("noise".into(), Json::Int(-95)),
+            ])
+        );
     }
 
     #[test]

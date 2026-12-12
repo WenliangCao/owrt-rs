@@ -713,6 +713,8 @@ mod tests {
             Json::Array(vec![Json::Int(1), Json::Int(2)])
         );
         assert!(parse("[1,,]").is_err());
+        assert_eq!(parse_prefix("true false"), Ok(Json::Bool(true)));
+        assert_eq!(parse("true false").unwrap_err(), "trailing characters");
         assert_eq!(parse(r#""é😀""#).unwrap(), Json::Str("é😀".into()));
         // libubox emits \u000c for form feed, not \f
         assert_eq!(Json::Str("a\u{0c}b".into()).to_compact(), r#""a\u000cb""#);
