@@ -169,6 +169,22 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   onlink/source/proto/disabled；无 `interface` → loopback + NODEV），进 `config_ip`，接口 UP 时装入内核、
   DOWN 时撤下；`valid` 不承载（**有意偏离**，本机无此用法）；`rule`/`rule6` 仍跳过（warning）。
   没有 `proto` 的接口段仍跳过（C 会用 no_proto 建对象——**有意偏离**，本机无此用法）。
+- **静态路由的 reload** 逐条比较：键与下一跳、mtu、type、proto 都没变、上次也装成功的不动；其余先撤后装。
+  ifdown 后全部标为未装入，下次 ifup 重新安装。协议经 `routes`/`routes6` 上报的路由和网关一样，
+  没写 metric/table 时取接口的值。
+- **zone**：`option zone` 出现在 status 的 `data` 里，fw4 据此把接口归入防火墙区域。
+- **布尔**：只认 `1`/`true` 与 `0`/`false`；`on`/`off`/`yes`/`no` 等于没写，取默认值。
+- **动态接口**（`add_dynamic`）：请求字段按接口段解析；reload 不删除它；接口离开 UP/SETUP 后即被移除。
+  同名接口已存在时本构建直接返回 0、不更新配置（C 会按配置变更处理）。
+
+### 不支持的配置
+
+以下内容会被跳过，或者等一个没人创建的设备，日志里有 warning：
+`rule`/`rule6`、`switch*`、`bridge-vlan`、`alias` 段；`bridge` 以外的 device type；
+带点的 VLAN 设备名（`eth0.10`、`br-lan.5`，含网桥成员）；`@wan` 这类别名设备；
+接口段里的 `type 'bridge'`；由协议上报 `tunnel` 创建的隧道（6in4、gre、vxlan 等）。
+
+保留配置升级会把它们原样带进新系统，所以刷机前先用 `tools/check_network_config.sh` 检查。
 
 ## 8. 日志通道与方法表（R91）
 

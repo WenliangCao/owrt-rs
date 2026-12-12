@@ -7,6 +7,9 @@
 适用设备为原厂 bootloader、AN8855 硬件版本的 Xiaomi Mi Router AX3000T，
 包含 procd、ubusd、netifd、rpcd、logd、httpd、fw4、uci、reload_config、dnsmasq、odhcpd 共 11 个 Rust 组件。
 
+netifd 不支持 VLAN、策略路由、设备别名和隧道。保留配置刷机前请先
+[检查网络配置](docs/RELEASE.md#保留配置与首次迁移)。
+
 以下按时间倒序记录，日期统一使用 Europe/Berlin。链接指向当时的报告与发布记录。
 
 ## 2026-10-23
