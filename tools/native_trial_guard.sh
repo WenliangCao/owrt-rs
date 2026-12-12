@@ -154,9 +154,23 @@ case "${1:-}" in
         bad_since=$(uptime_seconds)
         good=0
         healthy=0
+        confirmed=0
         while [ -f "$BASE/armed" ] && [ "$(cat "$BASE/armed")" = "$token" ]; do
-            accepted=$(cat "$BASE/accepted" 2>/dev/null || true)
             if "$HELPER" bounded 25 /bin/sh "$BASE/native_trial_guard.sh" health >/dev/null 2>&1; then
+                health=good
+            else
+                health=bad
+            fi
+            # Read after the probe: a confirmation that arrived during its 25
+            # seconds must count before this iteration judges the deadline.
+            accepted=$(cat "$BASE/accepted" 2>/dev/null || true)
+            if [ "$confirmed" -eq 0 ] && [ "$accepted" = "$token $boot" ]; then
+                # The shorter limit below is a recovery window from here on,
+                # not a retroactive deadline on the time before confirmation.
+                confirmed=1
+                bad_since=$(uptime_seconds)
+            fi
+            if [ "$health" = good ]; then
                 good=$((good + 1))
                 if [ "$good" -ge 3 ] && [ "$accepted" = "$token $boot" ]; then
                     bad_since=$(uptime_seconds)
@@ -177,7 +191,7 @@ case "${1:-}" in
                 fi
             fi
             limit=600
-            [ "$accepted" != "$token $boot" ] || limit=300
+            [ "$confirmed" -eq 0 ] || limit=300
             now=$(uptime_seconds)
             if [ "$healthy" -eq 0 ] && [ $((now - bad_since)) -ge "$limit" ]; then
                 record "deadline expired after $limit seconds"
