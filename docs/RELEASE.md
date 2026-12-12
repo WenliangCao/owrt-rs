@@ -71,7 +71,7 @@ git log --oneline <source_commit>..HEAD -- components/dnsmasq components/ubus co
 
 1. 在 `release/vX.Y.Z` 分支更新配方、版本说明，开 PR，CI 通过。
 2. 同一提交跑两次 `release-image`，镜像、APK 和清单应逐字节一致。
-3. 隔离验收：改动组件的 C 对照测试（现有哪些见[组件现状](COMPONENTS.md#现有的验证手段)），以及在 aarch64 Linux 上跑 `owrt-tools native-image-check`（配置恢复、首次迁移、C 恢复、
+3. 隔离验收：改动组件的 [C 对照测试](C_DIFFERENTIALS.md)，以及在 aarch64 Linux 上跑 `owrt-tools native-image-check`（配置恢复、首次迁移、C 恢复、
    APK 重装）。它们不能代替真机。
 4. **征得用户明确同意后**刷机。刷前核对：离线配置备份可读、回退镜像和哈希在手、待刷镜像哈希、
    `sysupgrade -T` 通过。使用保留配置的 `sysupgrade`。管理通道是 Wi-Fi，改动可能断网时要有自动回滚，

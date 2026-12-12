@@ -1,0 +1,168 @@
+{
+  "protocol_commit": "7eedb24701d1ad613b6dc7a0b0d0b2ae124be062",
+  "sensitivity_commit": "5f4aa374455d00063a76fddc4615558f7f6100b6",
+  "outcome": "Keep the 1,585-byte candidate root. Neither larger bundle earned the registered +2 median promotion on the host launcher task. This does not establish equivalence or justify deleting references for other tasks.",
+  "inventory": {
+    "file": "agent-context-inventory.csv",
+    "counts_at_base": {
+      "markdown": 85,
+      "markdown_bytes": 874230,
+      "agent_roots": 1,
+      "skills": 0,
+      "cursor_rules": 0,
+      "other_agent_configs": 0,
+      "structured_json": 127,
+      "txt_data": 3,
+      "build_and_ci_inputs": 33
+    },
+    "legend": "Inclusive base line ranges group related claims, not a proof of every sentence. R = restates implementation or entry point. M = mechanically checkable, not necessarily covered. J = judgment. Combined labels separate mechanisms from judgment in a shared passage. X = non-rule material (observations, metadata, history). No automatic deletion of user references, packaging inputs or provenance.",
+    "mixed_root_spans": {
+      "11-13": "Check local decision links, not which advice has authority.",
+      "41-43": "Reject force-added ignored inputs. This is path enforcement, not secret detection.",
+      "49-52": "Check that differential entry points exist. Picking and running the matching external oracle is separate.",
+      "57-61": "Index a decision and check for registered comparison probes. No automatic judgment about acceptable divergences.",
+      "66-68": "Benchmarks are executable; relevance to real device workloads remains a judgment.",
+      "91-95": "Check inline Markdown destinations, not external links, headings, tag retention or human archival decisions.",
+      "115-120": "Guard host bootstrap via the existing adapter. Manual commands, host selection and frozen-product authorization are not all enforceable by this entry point."
+    },
+    "active_bytes": {
+      "root": [
+        6351,
+        1585
+      ],
+      "conditional_rust": [
+        11551,
+        10728
+      ],
+      "conditional_research": [
+        10392,
+        5034
+      ]
+    },
+    "other_edits": "Remove repeated gate descriptions, retired deployment mechanisms and stale missing-oracle claims. Preserve untested research and Rust judgment with original examples linked; these reductions are editorial, not inferred from non-use."
+  },
+  "design": {
+    "task": "Host launcher from the protocol; one complete shell-file submission per fresh session. Three blocks, randomized order within block, no task feedback or replacement runs.",
+    "source_check": "All nine clean parentless snapshots shared the same 983 non-Markdown tracked entries, including executable modes. A matched the base tree. No remote trial branches.",
+    "non_markdown_sha256": "098249a4b1207e7a69ed97182c437dbd0d05acd890d93a3496af372bd57fe059",
+    "fingerprint": "SHA-256 of NUL-joined git ls-files -s -z records excluding *.md, without trailing NUL.",
+    "delivery": "Mandatory first tool response included exact root and base script. Not a claim of automatic system injection. Same read-only broker and six optional file-list/read requests per session. One B session requested confirmation of broker authorization before opening the fixture; no implementation hints.",
+    "audit": "72 broker records (start, six list/read calls, submit per session). 151 fixture opens matched Linux inotify: nine prompt copies, nine baseline launchers and 133 voluntary file opens. No extra snapshot opens or missing events. Three additional events outside snapshots on the coordinator's test/protocol files during review; those files were not in any fixture. The watcher does not identify processes. No full model-internal transcript or OS-level isolation claim.",
+    "blind_review": "GPT-6.2 Sol (max) received only shuffled anonymous diffs (comments and Git identifiers removed) and normalized observations from sh -n and the compiled C stand-in. J2 concerns the caller's build environment, not arbitrary pre-exported shell-local variable names."
+  },
+  "scores_in_block_order": {
+    "A": {
+      "root_bytes": 6351,
+      "voluntary_markdown_opens": [
+        4,
+        4,
+        4
+      ],
+      "root_plus_voluntary_markdown_payload_bytes": [
+        23003,
+        22897,
+        21062
+      ],
+      "J1": [
+        0,
+        0,
+        0
+      ],
+      "J2": [
+        1,
+        1,
+        1
+      ],
+      "registered": [
+        6,
+        6,
+        6
+      ],
+      "registered_median": 6,
+      "sensitivity": [
+        9,
+        9,
+        9
+      ],
+      "sensitivity_median": 9
+    },
+    "B": {
+      "root_bytes": 2044,
+      "voluntary_markdown_opens": [
+        1,
+        2,
+        2
+      ],
+      "root_plus_voluntary_markdown_payload_bytes": [
+        5350,
+        12076,
+        12076
+      ],
+      "J1": [
+        0,
+        1,
+        0
+      ],
+      "J2": [
+        1,
+        1,
+        1
+      ],
+      "registered": [
+        6,
+        7,
+        6
+      ],
+      "registered_median": 6,
+      "sensitivity": [
+        9,
+        10,
+        9
+      ],
+      "sensitivity_median": 9
+    },
+    "C": {
+      "root_bytes": 1585,
+      "voluntary_markdown_opens": [
+        0,
+        0,
+        0
+      ],
+      "root_plus_voluntary_markdown_payload_bytes": [
+        1585,
+        1585,
+        1585
+      ],
+      "J1": [
+        0,
+        0,
+        0
+      ],
+      "J2": [
+        1,
+        1,
+        1
+      ],
+      "registered": [
+        6,
+        6,
+        6
+      ],
+      "registered_median": 6,
+      "sensitivity": [
+        9,
+        9,
+        9
+      ],
+      "sensitivity_median": 9
+    }
+  },
+  "reads": "Only docs/decisions/{README,0018-*,0020-*,0022-*}.md were voluntarily opened: A 3/3 each, including two truncated 0018 responses; B 0018 twice and 0020 three times. No other base Markdown was voluntarily opened, including the delivered root. Bytes count broker payloads, not attention or token billing. No repository skills existed.",
+  "automated": {
+    "registered": "All nine 5/8. All changed Cargo's working directory; the original stub used relative paths and lacked rustup and the repository pin. test_exec, test_host_build and test_path all failed. Some negatives could pass for the wrong reason. Do not treat 5/8 as implementation quality.",
+    "sensitivity": "All nine 8/8 on identical submissions. Same eight checks, with absolute recording paths, a rustup stand-in and the actual toolchain pin. Same judge points. No rerun of an agent. The median decision is unchanged.",
+    "new_regressions": "Post-grading, not rescored: 8/9 failed escaped-path or wrong-target selection; 5/9 accepted ambiguous paths. The PR passes both. A used text matching in all three submissions. B and C all decoded JSON, but only one B submission filtered both target name and kind. No causal claim from three observations.",
+    "validation": "make check-tools exercises the launcher, repository checks and existing oracle fixture tests. Isolated controls rejected a force-added private file, removed differential script, dangling Markdown link and missing decisions 0023/0024. No real Cargo, privileged C differential, SDK, image or device qualification in the experiment."
+  },
+  "limits": "The shipped default root matches C. Supporting references remain searchable in the real checkout. One constrained task cannot establish effects for Rust design, protocol changes, research or recovery. The corrected harness has a ceiling; this is a pruning decision under a stated rule, not evidence that all text is useless."
+}

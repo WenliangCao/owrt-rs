@@ -4,10 +4,7 @@
 > 日期：2026-08-31
 > 现有实现：`/sbin/reload_config`（`procd` package，17 行 shell）
 > 分类依据：[REPLACEMENT_BOUNDARY.md](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/reports/ax3000t-stock-openwrt-25.12.5/REPLACEMENT_BOUNDARY.md) §3
-> C1 原始实现授权：**无**。R1.1 门通过后仅授权仓库内实现；不授权部署或设备切换。
-
-> R1 勘误：C-03 已按 [决策 0002](../decisions/0002-correct-dotted-name-contract-boundary.md)
-> 收窄；R1.1 可观测 oracle 通过后，后续提交可创建唯一的 R05 crate。
+> C-03 已按[决策 0002](../decisions/0002-correct-dotted-name-contract-boundary.md)收窄。
 
 ## 0. 合同来源声明
 
@@ -169,17 +166,10 @@
 | 恢复 | 删除 `/var/run/config.md5` 后下次调用重建基线；无不可逆状态 |
 | 权限 | 以 root 运行；只写 `/var/run/` 下两个路径 |
 
-## 6. 回退机制（gate 要求）
+## 6. 回退兼容性
 
-替换实现必须满足：
-
-1. 原 `/sbin/reload_config` **保持在镜像中不被删除**；
-2. 新实现以不同路径安装，通过一个显式开关切换调用方；
-3. 回退动作是"把调用方改回 `/sbin/reload_config`"，不需要重启、不需要重刷；
-4. 两个实现共享同一基线文件格式（`md5sum` 输出格式），使得**任意时刻切换都不会
-   产生虚假事件风暴**——这是 C-06 逐字节等价要求的实际理由。
-
-第 4 条是可测试的：切换后第一次运行必须产生**零**事件。
+C 与 Rust 必须共享同一基线文件格式（`md5sum` 输出格式）。在配置未变时切换实现，
+第一次运行必须产生**零**事件。原件位置与恢复路径见[发布与维护](../RELEASE.md)。
 
 ## 7. 资源与版本范围
 

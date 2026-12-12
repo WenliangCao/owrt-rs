@@ -7,7 +7,7 @@
 
 | 组件 | 镜像内路径 | 合同 | 决策 |
 |---|---|---|---|
-| procd | `/sbin/procd`（PID 1） | [procd](contracts/procd.md) | — |
+| procd | `/sbin/procd`（PID 1） | [procd](contracts/procd.md) | [0024](decisions/0024-procd-service-list-respawn-fields.md) |
 | ubusd | `/sbin/ubusd` | [ubusd](contracts/ubusd.md) | — |
 | netifd | `/sbin/netifd` | [netifd](contracts/netifd.md)、[proto-shell](contracts/netifd-proto-shell.md) | — |
 | rpcd | `/sbin/rpcd` | [核心](contracts/rpcd-core.md)、[file/luci](contracts/rpcd-plugins.md)、[其余插件](contracts/rpcd-plugins-stage8.md) | [0013](decisions/0013-rpcd-core-objects-in-rust.md)、[0014](decisions/0014-rpcd-plugin-objects-and-netlink-read-side.md) |
@@ -17,9 +17,9 @@
 | uci | `/sbin/uci` | [uci](contracts/uci.md) | [0012](decisions/0012-uci-library-and-cli-in-rust.md) |
 | reload-config | `/sbin/reload_config` | [config-change-dispatch](contracts/config-change-dispatch.md) | [0002](decisions/0002-correct-dotted-name-contract-boundary.md)、[0005](decisions/0005-commit-the-runtime-baseline-atomically.md) |
 | dnsmasq | `/usr/sbin/dnsmasq` | [dnsmasq](contracts/dnsmasq.md) | [0020](decisions/0020-frozen-dnsmasq-stock-cargo.md) |
-| odhcpd | `/usr/sbin/odhcpd` | [控制面](contracts/odhcpd-control.md)、[RA](contracts/odhcpd-ra.md)、[DHCPv6](contracts/odhcpd-dhcpv6.md) | — |
+| odhcpd | `/usr/sbin/odhcpd` | [控制面](contracts/odhcpd-control.md)、[RA](contracts/odhcpd-ra.md)、[DHCPv6](contracts/odhcpd-dhcpv6.md) | [0023](decisions/0023-odhcpd-observable-differences.md) |
 
-共享库：`components/platform`（唯一允许 `unsafe` 的系统接口层）、`components/ubus`
+共享库：`components/platform`（系统接口层）、`components/ubus`
 （[客户端合同](contracts/ubus-client.md)）、`components/uci`。
 内核与驱动侧的工作在 [MT7981B 知识库](platform/mt7981b/README.md)。
 
@@ -44,18 +44,8 @@ v0.3.3 时 11 个程序合计占双核 CPU 容量的 0.063%。控制面已不是
 
 ## 现有的验证手段
 
-每个组件都有单元测试，由 CI 运行。与 C 原版的对照测试情况不同：
-
-| 组件 | 当前树里的 C 对照脚本 |
-|---|---|
-| netifd | `tools/r46`–`r51`、`r56`–`r64` 系列 `*_diff.sh` |
-| procd | `tools/r65_procd_diff.sh`、`tools/r83_lifecycle_diff.sh` |
-| reload 流程 | `tools/r54_reload_diff.sh`、`tools/r83_config_diff.sh` |
-| httpd、fw4、uci、rpcd、logd、ubusd 线协议、dnsmasq、odhcpd | **没有** |
-
-最后一行的脚本在 2026-11-25 的清理（`6ffcaefc`）中删除，因为 CI 不调用它们；可用
-`git show 6ffcaefc^:tools/<文件>` 取回。**要改这些组件的内部结构，先恢复对应的对照测试**，
-否则没有东西能证明对外行为没变。上表只核对了脚本在不在，没有逐个重跑。
+CI 运行组件测试，并在 `make check-tools` 核对 C 对照入口与镜像组件的对应关系。
+[与 C 原版的对照测试](C_DIFFERENTIALS.md)单独运行；入口存在不代表对照通过。
 
 ## 历史缺陷：改动时不要重现
 

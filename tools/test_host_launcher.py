@@ -98,15 +98,18 @@ class Launcher(unittest.TestCase):
     def test_stock(self):
         self.assert_rejected(self.launch("--path", VERSION="cargo 1.100.0 (stock)"))
         self.assertFalse((self.cwd / "args").exists())
+        self.assertEqual((self.cwd / "calls").read_text().splitlines(), ["-V"])
 
     def test_failed_version(self):
         self.assert_rejected(self.launch("check", VERSION_RC="15"))
+        self.assertEqual((self.cwd / "calls").read_text().splitlines(), ["-V"])
         self.assertFalse((self.cwd / "args").exists())
 
     def test_failed_build_after_artifact(self):
         for arg in ("--path", "check"):
             with self.subTest(arg=arg):
                 self.assert_rejected(self.launch(arg, BUILD_RC="17"))
+        self.assertEqual((self.cwd / "calls").read_text().splitlines(), ["-V", "build"] * 2)
 
     def test_unusable_artifact(self):
         for path in (None, self.cwd / "missing", self.cwd / "messages", self.cwd):
@@ -114,13 +117,44 @@ class Launcher(unittest.TestCase):
                 self.artifact(path)
                 self.assert_rejected(self.launch("--path"))
 
+    def test_artifact_identity_and_escaped_paths(self):
+        # The last executable in a Cargo stream need not be the host command.
+        quoted = self.cwd / 'bin "one"\\test'
+        shutil.copy2(self.program, quoted)
+        self.artifact(quoted)
+        messages = self.cwd / "messages"
+        good, done = messages.read_text().splitlines()
+        wrong = json.loads(good)
+        wrong["executable"] = str(self.program)
+        for key, value in (("name", "other"), ("kind", ["example"])):
+            with self.subTest(key=key):
+                other = {**wrong, "target": {**wrong["target"], key: value}}
+                stream = json.dumps(other) + "\n" + done + "\n"
+                messages.write_text(good + "\n" + stream)
+                p = self.launch("--path")
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(p.stdout, f"{quoted}\n")
+                messages.write_text(stream)
+                self.assert_rejected(self.launch("--path"))
+
+    def test_ambiguous_artifact(self):
+        other = self.cwd / "another"
+        shutil.copy2(self.program, other)
+        messages = self.cwd / "messages"
+        good = messages.read_text().splitlines()[0]
+        self.artifact(other)
+        messages.write_text(good + "\n" + messages.read_text())
+        self.assert_rejected(self.launch("check"))
+
     def test_host_build(self):
         overrides = dict.fromkeys(("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
                                    "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_TARGET",
                                    "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
-                                   "CARGO_BUILD_RUSTC_WRAPPER"), "foreign")
+                                   "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+                                   "CARGO_BUILD_BUILD_DIR"), "foreign")
         p = self.launch("--path", **overrides)
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((self.cwd / "calls").read_text().splitlines(), ["-V", "build"])
         args = (self.cwd / "args").read_text().splitlines()
         for arg in ("build", "--release", "--locked", "--message-format=json-render-diagnostics"):
             self.assertIn(arg, args)
