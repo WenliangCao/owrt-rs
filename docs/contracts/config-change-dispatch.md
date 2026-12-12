@@ -187,7 +187,7 @@
 |---|---|
 | 目标 | `aarch64_cortex-a53`，musl |
 | 兼容版本 | OpenWrt 25.12.5 `r33051-f5dae5ece4`，busybox 1.37.0，uci `66127cd7` |
-| 体积预算 | R1 冻结为 **512 KiB** 的 stripped AArch64 静态 ELF；当前产物 432,248 bytes |
+| 体积 | 无固定上限；原 512 KiB 预算已由[决策 0022](../decisions/0022-current-engineering-rules.md) 取消 |
 | 运行频率 | 每次启动一次，加每次配置提交一次 |
 
 ## 8. 明确保持未定义的行为

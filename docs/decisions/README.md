@@ -1,0 +1,29 @@
+# 决策索引
+
+规则的优先级见 [AGENTS.md](../../AGENTS.md)。“部分有效”的决策，以文首说明为准。
+
+| 编号 | 主题 | 状态 |
+|---|---|---|
+| [0001](0001-first-contract-is-config-change-dispatch.md) | 首个合同选 reload-config | 已被 0022 取代 |
+| [0002](0002-correct-dotted-name-contract-boundary.md) | 含点配置文件名以 `uci show` 的实际结果为准 | 有效 |
+| [0003](0003-delegate-uci-normalization-in-r1.md) | reload-config 调用外部 `uci`/`md5sum` | 已被 0022 取代 |
+| [0004](0004-use-a-reboot-volatile-bind-mount-switch.md) | bind mount 开关 | 已被 0022 取代 |
+| [0005](0005-commit-the-runtime-baseline-atomically.md) | `config.md5` 原子提交 | 有效 |
+| [0006](0006-use-a-no-disassembly-device-validation-profile.md) | 无拆机验证边界 | 已被 0022 取代，硬件边界并入第 6 条 |
+| [0007](0007-r05-boot-enable-and-syslog-trace.md) | reload-config 开机接管 | 已被 0022 取代 |
+| [0008](0008-replace-logd-with-rust-and-own-ubus-library.md) | logd 与自有 ubus 库 | 部分有效 |
+| [0009](0009-replace-uhttpd-with-rust-httpd.md) | httpd 与 rustls | 部分有效 |
+| [0010](0010-port-firewall4-to-rust.md) | fw4 | 部分有效 |
+| [0011](0011-rpcd-plugin-layer-in-rust.md) | rpcd 插件层 | 已被 0013、0014 取代 |
+| [0012](0012-uci-library-and-cli-in-rust.md) | uci 库与命令行 | 部分有效 |
+| [0013](0013-rpcd-core-objects-in-rust.md) | rpcd 核心对象 | 部分有效 |
+| [0014](0014-rpcd-plugin-objects-and-netlink-read-side.md) | rpcd 插件对象与 nl80211 | 部分有效 |
+| [0015](0015-ubusd-replacement-not-executed.md) | 不替换 ubusd | 已被 0022 取代 |
+| [0016](0016-reboot-verification-and-rescue-boundary.md) | 重启验证与救援边界 | 部分有效 |
+| [0017](0017-release-profile-opt3-static.md) | `opt-level 3` + 静态链接 | 部分有效 |
+| [0018](0018-canonical-build-host-ci.md) | 正式产物由 CI 构建 | 有效 |
+| [0019](0019-full-wpad-for-80211v.md) | 完整 wpad | 有效 |
+| [0020](0020-frozen-dnsmasq-stock-cargo.md) | 冻结产品由 spec 声明 Cargo 种类 | 有效 |
+| [0022](0022-current-engineering-rules.md) | 清理旧规定 | 有效 |
+
+0021（2.4 GHz 邻区信标过滤）在 `research/v0.5-explore` 分支上，尚未合入。
