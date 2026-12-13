@@ -33,6 +33,17 @@ def squash(tool, src, dest):
     return {"bytes": dest.stat().st_size, "sha256": sha(dest)}
 
 
+def sections(elf):
+    """Explain the marginal ELF size. NOBITS is memory, not file data."""
+    rows = sp.check_output(["readelf", "-W", "-S", elf], text=True)
+    fields = re.findall(r"^\s*\[\s*\d+\] (\.\S+)\s+\S+\s+\S+\s+\S+\s+([0-9a-fA-F]+)\s",
+                        rows, re.MULTILINE)
+    sizes = {k: int(v, 16) for k, v in fields
+             if k in (".text", ".rodata", ".data.rel.ro", ".data", ".bss")}
+    require(".text" in sizes and ".bss" in sizes, "unexpected ELF section table")
+    return sizes
+
+
 def applets(root, qemu):
     answers = {}
     for entry in ENTRIES:
@@ -172,14 +183,17 @@ def check(host, image, base, native, small, qemu, work):
         require(script.count(match) == 1, "selector path seam changed")
         script = script.replace(match, f"\n{key}={shlex.quote(str(root))}/")
 
-    def select(choice, success=True, *, copy_only=False):
+    def select(choice, *, reject=None, copy_only=False):
         trial = ("ln() { return 1; }\n" if copy_only else "") + script
         run = sp.run(["/bin/sh", "-c", trial, "selector", choice],
                      cwd=work, capture_output=True, timeout=10)
-        require((run.returncode == 0) == success, (choice, run.stderr[:100]))
+        expected = (0, b"") if reject is None else (1, reject.encode() + b"\n")
+        require((run.returncode, run.stderr) == expected, (choice, expected, run.stderr[:100]))
         require(not list(helper.parent.glob("cgi-io.????????")), "selector left temporary entries")
 
-    select("native", False)  # mismatched pre-rewrite HTTP server
+    require(os.access(server, os.X_OK) and sha(server) == sha(base) != sha(native),
+            "baseline must be a different executable")
+    select("native", reject="Not the matching build")
     require(sha(helper) == STOCK_SHA, "unexpected baseline change")
     shutil.copyfile(native, server)
     select("native")
@@ -188,27 +202,36 @@ def check(host, image, base, native, small, qemu, work):
     require(applets(root, qemu) == oracle, "selected applet mismatch")
     sizes["rust_fallback"] = squash(mk, root, work / "fallback.sq")
     # Simulate the canonical recovery tool's rename of the HTTP server.
-    shutil.copyfile(base, work / "new")
+    shutil.copy(base, work / "new")  # preserve the replacement's executable mode
     (work / "new").replace(server)
-    require(sha(helper) == sha(native), "CGI followed server replacement")
+    require(os.access(server, os.X_OK) and sha(server) == sha(base)
+            and not helper.samefile(server) and sha(helper) == sha(native),
+            "incomplete HTTP replacement or CGI followed it")
     select("stock")
     select("stock")
     require(sha(helper) == STOCK_SHA and applets(root, qemu) == oracle, "C restore failed")
-    shutil.copyfile(native, server)
+    shutil.copy(native, server)
+    require(os.access(server, os.X_OK) and sha(server) == sha(native), "expected native server")
+    saved_mode = server.stat().st_mode & 0o777
+    server.chmod(saved_mode & ~0o111)
+    select("native", reject="Not the matching build")
+    require(sha(helper) == STOCK_SHA, "activated non-executable server")
+    server.chmod(saved_mode)
+    require(os.access(server, os.X_OK), "failed to restore executable mode")
     link = root / "www/cgi-bin/cgi-backup"
     link.unlink()
-    select("native", False)
+    select("native", reject="Unexpected CGI entry cgi-backup")
     link.symlink_to("../../usr/libexec/cgi-io")
     require(sha(helper) == STOCK_SHA, "activated without all links")
     select("native", copy_only=True)
     require(not helper.samefile(server) and sha(helper) == sha(native), "copy selection failed")
     select("stock")
     backup.write_bytes(b"fixture")
-    select("native", False)
+    select("native", reject="Invalid CGI recovery copy")
     require(sha(helper) == STOCK_SHA, "activated with invalid recovery copy")
     shutil.copyfile(helper, backup)
     helper.write_bytes(b"unexpected helper fixture")
-    select("native", False)
+    select("native", reject="Unexpected CGI helper; refusing to overwrite")
     require(helper.read_bytes() == b"unexpected helper fixture", "overwrote unknown helper")
     shutil.copyfile(backup, helper)
     transact("del", NAME)
@@ -220,12 +243,14 @@ def check(host, image, base, native, small, qemu, work):
             "elf_bytes": {k: v.stat().st_size for k, v in
                           (("httpd_before", base), ("httpd_after", native),
                            ("cgi_stock", helper), ("standalone", small)) if v},
+            # Only compare the matched HTTP pair; upstream C has no section table.
+            "section_bytes": {"httpd_before": sections(base), "httpd_after": sections(native)},
             "native_sha256": sha(native), "httpd_before_sha256": sha(base),
             "selector_apk_bytes": package.stat().st_size, "selector_apk_sha256": sha(package),
             "squashfs": sizes, "qemu_distinct_entries": len(oracle),
             "apk_offline": "empty repositories; query/add/del: 0 wget; masked add/del: rejected",
             "activation": "inactive/mismatch/enable/idempotent/server replacement/restore/"
-                          "bad backup/unknown helper/uninstall passed"}
+                          "non-executable server/missing link/copy/bad backup/unknown helper/uninstall passed"}
 
 
 if __name__ == "__main__":
