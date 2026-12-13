@@ -46,13 +46,88 @@ struct Pending {
     mask: i32,
     display_id: Option<i32>,
 }
+
+const RECORDS: usize = 256;
+// Keep the existing depth for 4 KiB payloads plus the largest per-record
+// overhead (PCAP + IPv6 + UDP). Larger packets share the same byte budget.
+const RECORD_BYTES: usize = RECORDS * (4096 + 16 + 40 + 8);
+
+fn record_size(payload: usize, ipv6: bool) -> Option<usize> {
+    // IPv4 total length includes its header; IPv6 payload length excludes it.
+    let udp = payload.checked_add(8)?;
+    let total = udp.checked_add(if ipv6 { 40 } else { 20 })?;
+    if (if ipv6 { udp } else { total }) > u16::MAX as usize {
+        return None;
+    }
+    Some(16 + total)
+}
+
+#[derive(Default)]
+struct Backlog {
+    records: VecDeque<Pending>,
+    bytes: usize,
+}
+
+impl Backlog {
+    fn fits(&self, len: usize) -> bool {
+        self.records.len() < RECORDS && len <= RECORD_BYTES - self.bytes
+    }
+
+    fn push(&mut self, pending: Pending) {
+        debug_assert!(self.fits(pending.bytes.len()));
+        self.bytes += pending.bytes.len();
+        self.records.push_back(pending);
+    }
+
+    fn pop(&mut self) -> Pending {
+        let pending = self.records.pop_front().expect("front was present");
+        self.bytes -= pending.bytes.len();
+        pending
+    }
+}
+
+// One notice per queued record is enough for an entire drain. A blocked
+// or absent logger must not build a second, unbounded queue of its own.
+#[derive(Default)]
+struct Notices<const LIMIT: usize> {
+    rows: Vec<(bool, Vec<u8>)>,
+    omitted: usize,
+    had_error: bool,
+}
+
+impl<const LIMIT: usize> Notices<LIMIT> {
+    fn push(&mut self, error: bool, message: impl FnOnce() -> Vec<u8>) {
+        if self.rows.len() < LIMIT {
+            self.rows.push((error, message()));
+        } else {
+            self.omitted = self.omitted.saturating_add(1);
+            self.had_error |= error;
+        }
+    }
+
+    fn failed(&mut self) {
+        self.push(true, || b"failed to write packet dump".to_vec());
+    }
+
+    fn take(&mut self) -> Vec<(bool, Vec<u8>)> {
+        let mut batch = std::mem::take(self);
+        if batch.omitted != 0 {
+            batch.rows.push((
+                batch.had_error,
+                format!("{} packet dump notices suppressed", batch.omitted).into_bytes(),
+            ));
+        }
+        batch.rows
+    }
+}
+
 pub struct DumpWriter {
     file: File,
     mask: i32,
     count: u32,
     extra: bool,
-    queue: VecDeque<Pending>,
-    notices: VecDeque<(bool, Vec<u8>)>,
+    queue: Backlog,
+    notices: Notices<RECORDS>,
 }
 
 #[derive(Clone, Default)]
@@ -100,8 +175,8 @@ impl DumpHandle {
             mask: config.mask,
             count: 0,
             extra: false,
-            queue: VecDeque::new(),
-            notices: VecDeque::new(),
+            queue: Backlog::default(),
+            notices: Notices::default(),
         };
         if existing
             .as_ref()
@@ -114,14 +189,14 @@ impl DumpHandle {
             for value in [0, 0, u32::from(edns_max) + 200, 101] {
                 header.extend_from_slice(&value.to_ne_bytes());
             }
-            writer.queue.push_back(Pending {
+            writer.queue.push(Pending {
                 bytes: header,
                 position: 0,
                 mask: 0,
                 display_id: None,
             });
             writer.step();
-            if writer.notices.iter().any(|(error, _)| *error) {
+            if writer.notices.rows.iter().any(|(error, _)| *error) {
                 return Err(failure(
                     b"cannot create ",
                     path,
@@ -190,20 +265,21 @@ impl DumpHandle {
         if writer.mask & mask == 0 {
             return;
         }
-        if writer.queue.len() >= 256 {
-            writer
-                .notices
-                .push_back((true, b"failed to write packet dump".to_vec()));
+        let Some(size) = record_size(bytes.len(), source.is_ipv6()) else {
+            writer.notices.failed();
+            return;
+        };
+        if !writer.queue.fits(size) {
+            writer.notices.failed();
             return;
         }
         let Ok(time) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-            writer
-                .notices
-                .push_back((true, b"failed to write packet dump".to_vec()));
+            writer.notices.failed();
             return;
         };
         let packet = udp_packet(bytes, source, destination);
-        let mut record = Vec::with_capacity(packet.len() + 16);
+        debug_assert_eq!(size, packet.len() + 16);
+        let mut record = Vec::with_capacity(size);
         for value in [
             time.as_secs() as u32,
             time.subsec_micros(),
@@ -214,7 +290,7 @@ impl DumpHandle {
         }
         record.extend_from_slice(&packet);
         let display_id = (writer.extra && mask & 0xff != 0).then_some(context.display_id);
-        writer.queue.push_back(Pending {
+        writer.queue.push(Pending {
             bytes: record,
             position: 0,
             mask,
@@ -228,14 +304,14 @@ impl DumpHandle {
         }
     }
     pub fn take_notices(&self) -> Vec<(bool, Vec<u8>)> {
-        self.0.as_ref().map_or_else(Vec::new, |writer| {
-            writer.borrow_mut().notices.drain(..).collect()
-        })
+        self.0
+            .as_ref()
+            .map_or_else(Vec::new, |writer| writer.borrow_mut().notices.take())
     }
     pub fn poll_fd(&self) -> Option<RawFd> {
         self.0.as_ref().and_then(|writer| {
             let writer = writer.borrow_mut();
-            (!writer.queue.is_empty()).then(|| writer.file.as_raw_fd())
+            (!writer.queue.records.is_empty()).then(|| writer.file.as_raw_fd())
         })
     }
 }
@@ -243,7 +319,7 @@ impl DumpWriter {
     fn step(&mut self) {
         let mut budget = 16384;
         while budget != 0 {
-            let Some(front) = self.queue.front_mut() else {
+            let Some(front) = self.queue.records.front_mut() else {
                 break;
             };
             let end = front.bytes.len().min(front.position + budget);
@@ -256,25 +332,26 @@ impl DumpWriter {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => break,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                 Err(_) => {
-                    self.queue.pop_front();
-                    self.notices
-                        .push_back((true, b"failed to write packet dump".to_vec()));
+                    self.queue.pop();
+                    self.notices.failed();
                     continue;
                 }
             }
             if front.position == front.bytes.len() {
-                let pending = self.queue.pop_front().unwrap();
+                let pending = self.queue.pop();
                 let mask = pending.mask;
                 if mask != 0 {
                     self.count = self.count.wrapping_add(1);
-                    let mut message = pending
-                        .display_id
-                        .map_or_else(String::new, |id| format!("{} ", id as u32));
-                    message.push_str(&format!(
-                        "dumping packet {} mask 0x{:04x}",
-                        self.count, mask as u32
-                    ));
-                    self.notices.push_back((false, message.into_bytes()));
+                    self.notices.push(false, || {
+                        let mut message = pending
+                            .display_id
+                            .map_or_else(String::new, |id| format!("{} ", id as u32));
+                        message.push_str(&format!(
+                            "dumping packet {} mask 0x{:04x}",
+                            self.count, mask as u32
+                        ));
+                        message.into_bytes()
+                    });
                 }
             }
         }
@@ -346,6 +423,58 @@ fn udp_packet(payload: &[u8], source: SocketAddr, destination: SocketAddr) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_size_checks_wire_lengths_before_construction() {
+        for (ipv6, last, size) in [(false, 65507, 65551), (true, 65527, 65591)] {
+            assert_eq!(record_size(last, ipv6), Some(size));
+            assert_eq!(record_size(last + 1, ipv6), None);
+            assert_eq!(record_size(usize::MAX, ipv6), None);
+        }
+    }
+
+    #[test]
+    fn backlog_holds_the_full_credit_until_a_record_leaves() {
+        let mut backlog = Backlog::default();
+        for n in 0..RECORDS {
+            assert!(backlog.fits(4));
+            backlog.push(Pending {
+                bytes: vec![0; 4],
+                position: 3,
+                mask: n as i32,
+                display_id: None,
+            });
+        }
+        assert!(!backlog.fits(1));
+        assert_eq!(backlog.pop().mask, 0);
+        let room = RECORD_BYTES - (RECORDS - 1) * 4;
+        assert!(backlog.fits(room));
+        assert!(!backlog.fits(room + 1));
+        assert!(!backlog.fits(usize::MAX));
+        for n in 1..RECORDS {
+            assert_eq!(backlog.pop().mask, n as i32);
+        }
+        assert_eq!(backlog.bytes, 0);
+        assert!(backlog.fits(RECORD_BYTES));
+    }
+
+    #[test]
+    fn notices_coalesce_without_formatting_and_recover_on_drain() {
+        let mut notices = Notices::<1>::default();
+        for _ in 0..3 {
+            notices.push(false, || b"first".to_vec());
+            notices.push(false, || panic!("full: skip formatting"));
+            notices.failed();
+            assert_eq!(
+                notices.take(),
+                vec![
+                    (false, b"first".to_vec()),
+                    (true, b"2 packet dump notices suppressed".to_vec())
+                ]
+            );
+            assert!(notices.take().is_empty());
+        }
+    }
 
     #[test]
     fn selected_query_and_reply_masks_preserve_pcap_records() {
