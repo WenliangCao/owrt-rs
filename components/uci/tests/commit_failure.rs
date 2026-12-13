@@ -131,3 +131,33 @@ fn failed_draft_replay_retains_the_overlay_package_and_prior_view() {
         b"\nconfig x 's'\n\tlist values 'old'\n\tlist values 'new'\n\tlist values 'again'\n\n"
     );
 }
+
+#[test]
+fn revert_does_not_consume_or_hide_an_unopenable_draft() {
+    let f = Fixture(
+        std::env::temp_dir().join(format!("uci-revert-unavailable-{}", std::process::id())),
+    );
+    fs::create_dir_all(f.0.join("config")).unwrap();
+    fs::create_dir(f.0.join("delta")).unwrap();
+    let draft = f.0.join("delta/sample");
+    fs::write(f.0.join("config/sample"), b"config x 's'\n").unwrap();
+    fs::write(&draft, b"|sample.s.values='new'\n").unwrap();
+    let mut ctx = Context::new();
+    ctx.set_confdir(f.0.join("config").to_str().unwrap());
+    ctx.set_conf2dir("");
+    ctx.delta_path.clear();
+    delta::set_savedir(&mut ctx, f.0.join("delta").to_str().unwrap());
+    let mut ptr = owrt_uci::Ptr::default();
+    owrt_uci::ops::lookup_ptr(&mut ctx, &mut ptr, Some(b"sample"), true).unwrap();
+    let before = ctx.root.clone();
+    let parked = f.0.join("parked");
+    fs::rename(&draft, &parked).unwrap();
+    fs::create_dir(&draft).unwrap();
+    assert_eq!(delta::revert(&mut ctx, &mut ptr), Err(Error::Io));
+    assert_eq!(ctx.root, before);
+    fs::remove_dir(&draft).unwrap();
+    fs::rename(&parked, &draft).unwrap();
+    delta::revert(&mut ctx, &mut ptr).unwrap();
+    assert!(fs::read(&draft).unwrap().is_empty());
+    assert!(ctx.root[ptr.p.unwrap()].sections[0].options.is_empty());
+}

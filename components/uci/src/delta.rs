@@ -276,24 +276,60 @@ pub(crate) fn prepare_commit(ctx: &mut Context, pidx: usize) -> Result<(usize, O
     Ok((changes, Some(stream)))
 }
 
-/// uci_filter_delta: rewrite `<savedir>/<name>` without the entries matching
-/// section/option. Any error (missing file, malformed line) leaves the file
-/// untouched, as the C TRAP_SAVE/`done:` path does.
-fn filter_delta(ctx: &mut Context, name: &str, section: Option<&str>, option: Option<&str>) {
+/// Keep flock on the same inode while editing or undoing an edit. Append
+/// needs only the old extent; a filtered rewrite already has the old bytes.
+/// Disarm the buffer before rollback: Drop would retry a failed flush.
+fn edit_locked(
+    file: &mut File,
+    previous: Option<&[u8]>,
+    write: impl FnOnce(&mut BufWriter<&mut File>) -> io::Result<()>,
+) -> Result<()> {
+    let len = match previous {
+        Some(bytes) => {
+            file.rewind().map_err(|_| Error::Io)?;
+            bytes.len() as u64
+        }
+        None => file.seek(SeekFrom::End(0)).map_err(|_| Error::Io)?,
+    };
+    let mut output = BufWriter::new(&mut *file);
+    let result = write(&mut output).and_then(|()| output.flush());
+    let _ = output.into_parts();
+    let result = result.and_then(|()| {
+        if previous.is_some() {
+            let end = file.stream_position()?;
+            file.set_len(end)?;
+        }
+        Ok(())
+    });
+    if result.is_err() {
+        if let Some(bytes) = previous {
+            file.rewind()
+                .and_then(|()| file.write_all(bytes))
+                .map_err(|_| Error::Unknown)?;
+        }
+        file.set_len(len).map_err(|_| Error::Unknown)?;
+        return Err(Error::Io);
+    }
+    Ok(())
+}
+
+/// uci_filter_delta: a missing draft or malformed line is still a no-op.
+/// Propagate real I/O failures instead of hiding them behind a reload.
+fn filter_delta(
+    ctx: &mut Context,
+    name: &str,
+    section: Option<&str>,
+    option: Option<&str>,
+) -> Result<()> {
     let filename = format!("{}/{}", ctx.savedir, name);
     let mut f = match file::open_stream(ctx, &filename, false, true, false) {
         Ok(f) => f,
-        Err(e) => {
-            ctx.err = Some(e);
-            return;
-        }
+        Err(Error::Io) if matches!(std::fs::exists(&filename), Ok(false)) => return Ok(()),
+        Err(error) => return Err(error),
     };
+    let data = file::read_whole(ctx, &f)?;
     let mut list: Vec<Delta> = Vec::new();
     let ok = {
-        let Ok(data) = file::read_whole(ctx, &f) else {
-            crate::sys::unlock(&f);
-            return;
-        };
         let mut reader: &[u8] = &data;
         let mut pctx = Pctx::new(&mut reader);
         let mut ok = true;
@@ -337,27 +373,21 @@ fn filter_delta(ctx: &mut Context, name: &str, section: Option<&str>, option: Op
         }
         ok
     };
-    if ok {
-        let rebuilt = (|| -> io::Result<()> {
-            f.seek(SeekFrom::Start(0))?;
-            f.set_len(0)?;
-            // libuci writes through stdio; a bare File would turn every token
-            // and every escaped byte into its own write(2)
-            let mut w = BufWriter::new(&f);
-            for h in &list {
-                delta_save(&mut w, name, h)?;
-            }
-            w.flush()
-        })();
-        if rebuilt.is_err() {
-            ctx.err = Some(Error::Io);
-        }
-    }
-    crate::sys::unlock(&f);
     ctx.cleanup();
+    if ok {
+        edit_locked(&mut f, Some(&data), |w| {
+            for h in &list {
+                delta_save(w, name, h)?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
-/// uci_revert
+/// uci_revert. A failed rewrite attempts to restore the previous bytes.
+/// `Error::Unknown` means that restoration also failed. Refresh errors can
+/// follow an already completed filter; reload to observe the current disk state.
 pub fn revert(ctx: &mut Context, ptr: &mut Ptr) -> Result<()> {
     ops::expand_ptr(ctx, ptr, false)?;
     let pidx = ptr.p.ok_or(Error::Inval)?;
@@ -368,7 +398,7 @@ pub fn revert(ctx: &mut Context, ptr: &mut Ptr) -> Result<()> {
     let package = ctx.root[pidx].name.clone();
     let section = ptr.section.clone();
     let option = ptr.option.clone();
-    filter_delta(ctx, &package, section.as_deref(), option.as_deref());
+    filter_delta(ctx, &package, section.as_deref(), option.as_deref())?;
     file::refresh(ctx, pidx, |ctx| Ok((file::load(ctx, &package)?, ())))?;
     ptr.p = Some(pidx);
     ctx.err = None;
@@ -376,6 +406,8 @@ pub fn revert(ctx: &mut Context, ptr: &mut Ptr) -> Result<()> {
 }
 
 /// uci_save: append the in-memory delta to `<savedir>/<name>`.
+/// A failed append retains the in-memory batch. Do not retry on
+/// `Error::Unknown`: restoring the prior extent also failed.
 pub fn save(ctx: &mut Context, pidx: usize) -> Result<()> {
     if !ctx.root[pidx].has_delta {
         return file::commit(ctx, pidx, false);
@@ -396,23 +428,50 @@ pub fn save(ctx: &mut Context, pidx: usize) -> Result<()> {
     let name = ctx.root[pidx].name.clone();
     let filename = format!("{}/{}", ctx.savedir, name);
     ctx.err = None;
-    let f = file::open_stream(ctx, &filename, true, true, true)?;
-    let deltas: Vec<Delta> = std::mem::take(&mut ctx.root[pidx].delta);
-    // libuci appends through a stdio FILE*; without a BufWriter one `uci set`
-    // costs a write(2) per token and per escaped byte
-    let mut w = BufWriter::new(&f);
-    for h in &deltas {
-        if delta_save(&mut w, &name, h).is_err() {
-            let _ = w.flush();
-            crate::sys::unlock(&f);
-            return Err(Error::Io);
+    let mut f = file::open_stream(ctx, &filename, false, true, true)?;
+    let deltas = &mut ctx.root[pidx].delta;
+    edit_locked(&mut f, None, |w| {
+        for h in &*deltas {
+            delta_save(w, &name, h)?;
         }
-    }
-    let flushed = w.flush();
-    drop(w);
-    crate::sys::unlock(&f);
-    if flushed.is_err() {
-        return Err(Error::Io);
-    }
+        Ok(())
+    })?;
+    *deltas = Vec::new();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn interrupted_edits_restore_exact_bytes_and_discard_buffered_writes() {
+        let template = std::env::temp_dir().join("uci-draft-XXXXXX");
+        let (mut f, path) = crate::sys::mkstemp(template.to_str().unwrap()).unwrap();
+        let original = b"|sample.s.list='keep'\nsample.s.extra='\xff'\n";
+        let line = b"|sample.s.list='next'\n";
+        for rewrite in [false, true] {
+            for cut in 0..=line.len() {
+                fs::write(&path, original).unwrap();
+                let previous = rewrite.then_some(&original[..]);
+                let result = edit_locked(&mut f, previous, |w| {
+                    w.write_all(&line[..cut])?;
+                    w.flush()?;
+                    w.write_all(&line[cut..])?;
+                    Err(io::Error::other("injected partial update"))
+                });
+                assert_eq!(result, Err(Error::Io));
+                assert_eq!(fs::read(&path).unwrap(), original);
+                edit_locked(&mut f, previous, |w| w.write_all(line)).unwrap();
+                let bytes = fs::read(&path).unwrap();
+                if rewrite {
+                    assert_eq!(bytes, line);
+                } else {
+                    assert_eq!(bytes, [&original[..], line].concat());
+                }
+            }
+        }
+        fs::remove_file(path).unwrap();
+    }
 }
