@@ -940,6 +940,7 @@ pub fn run_timeout(
     input: Option<&str>,
     timeout: std::time::Duration,
 ) -> Result<Output> {
+    let started = std::time::Instant::now();
     let mut child = Command::new(&argv[0])
         .args(&argv[1..])
         .stdin(if input.is_some() {
@@ -951,46 +952,120 @@ pub fn run_timeout(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| Error::new(format!("{}: {error}", argv[0])))?;
-    if let Some(text) = input {
-        child
-            .stdin
-            .take()
-            .expect("piped stdin")
-            .write_all(text.as_bytes())?;
+    let result = communicate(
+        &mut child,
+        &argv[0],
+        input.unwrap_or("").as_bytes(),
+        started,
+        timeout,
+    );
+    // No reader thread outlives this call. On error (including broken
+    // stdin), close our pipe ends, then cancel and collect only our child.
+    // Child caches a completed status; never signal a reaped PID.
+    if result.is_err() && matches!(child.try_wait(), Ok(None)) {
+        let _ = child.kill();
+        child.wait()?;
     }
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let mut stderr = child.stderr.take().expect("piped stderr");
-    let out = std::thread::spawn(move || {
-        let mut data = Vec::new();
-        stdout.read_to_end(&mut data).map(|_| data)
-    });
-    let err = std::thread::spawn(move || {
-        let mut data = Vec::new();
-        stderr.read_to_end(&mut data).map(|_| data)
-    });
-    let start = std::time::Instant::now();
-    let status = loop {
+    result
+}
+
+fn nonblocking(pipe: &impl std::os::fd::AsFd) -> io::Result<()> {
+    use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+    Ok(fcntl_setfl(pipe, fcntl_getfl(pipe)? | OFlags::NONBLOCK)?)
+}
+
+fn read_turn(pipe: &mut Option<impl Read>, output: &mut Vec<u8>) -> io::Result<bool> {
+    let Some(reader) = pipe else { return Ok(false) };
+    let mut buf = [0; 8192];
+    match reader.read(&mut buf) {
+        Ok(0) => *pipe = None,
+        Ok(n) => output.extend_from_slice(&buf[..n]),
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+            ) =>
+        {
+            return Ok(false)
+        }
+        Err(err) => return Err(err),
+    }
+    Ok(true)
+}
+
+// No blocking write before the drains start, no unbounded join after exit.
+// One operation per stream per turn, even when a stream stays ready. A
+// descendant retaining a writer does not extend the original deadline.
+fn communicate(
+    child: &mut std::process::Child,
+    name: &str,
+    mut input: &[u8],
+    started: std::time::Instant,
+    timeout: std::time::Duration,
+) -> Result<Output> {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    let mut writer = child.stdin.take();
+    if let Some(pipe) = &writer {
+        nonblocking(pipe)?;
+    }
+    let mut out = child.stdout.take();
+    let mut err = child.stderr.take();
+    nonblocking(out.as_ref().expect("piped stdout"))?;
+    nonblocking(err.as_ref().expect("piped stderr"))?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    loop {
+        if let Some(pipe) = &mut writer {
+            if !input.is_empty() {
+                match pipe.write(&input[..input.len().min(8192)]) {
+                    Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
+                    Ok(n) => input = &input[n..],
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                        ) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            if input.is_empty() {
+                writer = None;
+            }
+        }
+        let progress = read_turn(&mut out, &mut stdout)? | read_turn(&mut err, &mut stderr)?;
         if let Some(status) = child.try_wait()? {
-            break status;
+            if writer.is_none() && out.is_none() && err.is_none() {
+                return Ok(Output {
+                    code: exit_code(status),
+                    stdout,
+                    stderr,
+                });
+            }
         }
-        if start.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("{} timed out after {:.0}s", argv[0], timeout.as_secs_f64());
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            bail!("{name} timed out after {:.0}s", timeout.as_secs_f64());
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    let stdout = out
-        .join()
-        .map_err(|_| Error::new("stdout reader panicked"))??;
-    let stderr = err
-        .join()
-        .map_err(|_| Error::new("stderr reader panicked"))??;
-    Ok(Output {
-        code: exit_code(status),
-        stdout,
-        stderr,
-    })
+        if progress {
+            continue;
+        }
+        let mut fds = Vec::with_capacity(3);
+        if let Some(pipe) = &writer {
+            fds.push(PollFd::new(pipe, PollFlags::OUT));
+        }
+        if let Some(pipe) = &out {
+            fds.push(PollFd::new(pipe, PollFlags::IN));
+        }
+        if let Some(pipe) = &err {
+            fds.push(PollFd::new(pipe, PollFlags::IN));
+        }
+        // Keep the existing 20 ms child-status check even with no pipes.
+        let tick = remaining.min(std::time::Duration::from_millis(20));
+        let limit = Timespec::try_from(tick).expect("at most 20 ms");
+        match poll(&mut fds, Some(&limit)) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(io::Error::from(error).into()),
+        }
+    }
 }
 
 pub fn seconds(value: f64) -> std::time::Duration {
@@ -1088,6 +1163,62 @@ mod process_tests {
             .unwrap_err()
             .to_string()
             .contains("timed out"));
+    }
+
+    #[test]
+    fn timed_run_moves_input_and_both_outputs_without_waiting_for_eof() {
+        // A single, finite ordinary filter. Both streams have output before
+        // this process starts echoing input; a parent cannot rely on pipe size.
+        let input = "i".repeat(256 * 1024);
+        let output = run_timeout(
+            &strings([
+                "sh",
+                "-c",
+                "printf '%262144s' a; printf '%262144s' b >&2; exec cat",
+            ]),
+            Some(&input),
+            seconds(5.0),
+        )
+        .unwrap();
+        assert_eq!(output.code, 0);
+        assert_eq!(
+            output.stdout,
+            format!("{}a{input}", " ".repeat(262143)).as_bytes()
+        );
+        assert_eq!(output.stderr, format!("{}b", " ".repeat(262143)).as_bytes());
+    }
+
+    #[test]
+    fn timed_run_deadline_includes_an_unread_stdin() {
+        // This finite child neither reads stdin nor spawns a descendant.
+        let error = run_timeout(
+            &strings(["sleep", "1"]),
+            Some(&"i".repeat(256 * 1024)),
+            std::time::Duration::ZERO,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn timed_run_cannot_join_past_exit_if_a_writer_is_retained() {
+        use std::os::fd::OwnedFd;
+        // Hold one write endpoint locally in place of a descendant. No
+        // live process, scheduler race or signal is needed during this turn.
+        let mut child = Command::new("true").stderr(Stdio::piped()).spawn().unwrap();
+        let status = child.wait().unwrap();
+        let (reader, _retained) = std::io::pipe().unwrap();
+        child.stdout = Some(OwnedFd::from(reader).into());
+        let error = communicate(
+            &mut child,
+            "fixture",
+            b"",
+            std::time::Instant::now(),
+            std::time::Duration::ZERO,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("timed out"));
+        assert_eq!(child.try_wait().unwrap(), Some(status));
     }
 
     #[test]
