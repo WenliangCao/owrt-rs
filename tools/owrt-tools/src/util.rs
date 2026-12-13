@@ -835,6 +835,28 @@ mod tests {
     }
 
     #[test]
+    fn hex_covers_every_byte_without_dropping_leading_zeroes() {
+        assert_eq!(hex(&[]), "");
+        let bytes: Vec<_> = (0..=255).collect();
+        let expected: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(hex(&bytes), expected);
+    }
+    #[test]
+    fn kept_directory_outlives_its_owner_and_regular_drop_removes_it() {
+        let parent = TempDir::new("keep");
+        let dropped = TempDir::new("drop");
+        let removed = dropped.path().to_owned();
+        drop(dropped);
+        assert!(!removed.exists());
+        let file = parent.path().join("input");
+        fs::write(&file, b"fixture").unwrap();
+        let kept = parent.keep();
+        assert_eq!(kept.join("input"), file);
+        assert_eq!(fs::read(&file).unwrap(), b"fixture");
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(kept).unwrap();
+    }
+    #[test]
     fn walk_order_compares_path_components() {
         let directory = TempDir::new("walk");
         for name in ["a/b", "a-c", "a/a"] {

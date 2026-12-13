@@ -260,7 +260,19 @@ mod tests {
             median(&[Num::Int(1), Num::Int(3)]).unwrap(),
             Num::Float(2.0)
         );
+        assert!(mean(&[]).is_err());
         assert_eq!(mean(&[Num::Int(1), Num::Int(2)]).unwrap(), Num::Float(1.5));
+        for bound in [i64::MIN, i64::MAX] {
+            assert_eq!(mean(&[Num::Int(bound); 3]).unwrap(), Num::Int(bound));
+        }
+        assert_eq!(
+            mean(&[Num::Int(i64::MAX), Num::Int(i64::MIN)]).unwrap(),
+            Num::Float(-0.5)
+        );
+        assert_eq!(
+            mean(&[Num::Int(1), Num::Int(2), Num::Float(3.)]).unwrap(),
+            Num::Float(2.)
+        );
         assert_eq!(stats(&[Num::Float(0.5)]).unwrap()["stdev"], json!(0));
         assert!(
             (stdev(&[
