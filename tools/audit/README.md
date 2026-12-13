@@ -148,8 +148,11 @@ python3 -B tools/dnsmasq/c_cache_diff.py --reference "$D/ref" --out "$D/sdk" --s
 To isolate a baseline, archive `components`, `tools/dnsmasq` and
 `rust-toolchain.toml` at 9ff2a206 and copy the current `tools/dnsmasq/c_cache_diff.py`
 and `components/dnsmasq/src/dns/cache_reverse_transfer_tests.rs` over the
-archived test adapters. Do not overwrite production sources. Reuse the verified reference; choose fresh output
-paths. Do not run a listener or use a system configuration.
+archived test adapters. Do not overwrite production sources. In both trees,
+set `RUSTFLAGS="--remap-path-prefix=$PWD=/src"` before the DNS comparison.
+Reuse the verified reference, choose fresh output paths and compare the printed
+C driver hashes before attributing a difference to the Rust revision. Do not
+run a listener or use a system configuration.
 
 The three-name PTR diagnostic verifies each side's actual bucket and LRU order.
 The C mixer reads pointer-bearing table bytes; its bucket order need not match

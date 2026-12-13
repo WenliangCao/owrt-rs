@@ -131,6 +131,13 @@ def dns_semantics(row: str) -> object:
     return {"id": ident, "flags": flags, "questions": questions, "sections": sections}
 
 
+def c_flags(reference):
+    # Assertion paths otherwise shift the pointer-bearing typestr table and
+    # change bucket and alias outcomes just by moving the checkout.
+    return [*COPTS, '-DVERSION="2.93"', "-O2",
+            f"-ffile-prefix-map={REPO}=/src", f"-ffile-prefix-map={reference}=/ref"]
+
+
 def build_c(reference, driver, out):
     objects = reference / "dnsmasq"
     renamed = out / "dnsmasq-renamed.o"
@@ -141,7 +148,7 @@ def build_c(reference, driver, out):
         # These two include cache.c themselves to reach its static functions.
         parts = [p for p in parts if p.name != "cache.o"]
     deps, binary = reference / "deps", out / Path(driver).stem
-    subprocess.run(["cc", *COPTS, '-DVERSION="2.93"', "-O2", "-Wall", "-Wextra", "-Werror", f"-I{objects}",
+    subprocess.run(["cc", *c_flags(reference), "-Wall", "-Wextra", "-Werror", f"-I{objects}",
                     f"-I{deps / 'include'}", HERE / driver, *parts, renamed, f"-L{deps / 'lib'}",
                     f"-Wl,-rpath,{deps / 'lib'}", "-lubus", "-lubox", "-o", binary], check=True)
 
@@ -150,7 +157,7 @@ def build_sdk(reference, drivers, out):
     """Recompile the reference source set. Never link host objects into an SDK test."""
     cc = os.environ["CC_aarch64_unknown_linux_musl"]
     objects = reference / "dnsmasq"
-    flags = [cc, *COPTS, '-DVERSION="2.93"', "-O2", "-ffunction-sections", "-fdata-sections",
+    flags = [cc, *c_flags(reference), "-ffunction-sections", "-fdata-sections",
              f"-I{objects}", f"-I{reference / 'deps/include'}"]
     parts = []
     for native in sorted(objects.glob("*.o")):
@@ -379,6 +386,9 @@ def main():
         runner = []
         for driver in drivers:
             build_c(reference, driver, out)
+    for driver in drivers:
+        binary = out / Path(driver).stem
+        print(f"{binary.name} sha256={hashlib.sha256(binary.read_bytes()).hexdigest()}")
     rust = [*runner, build_rust()]
     failed = False
     for name in a.suites:
