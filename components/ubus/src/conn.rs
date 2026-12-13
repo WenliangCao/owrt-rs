@@ -2741,40 +2741,33 @@ mod tests {
         }
     }
 
+    fn queue_then_send(sender: &mut Connection, receiver: &mut Connection) {
+        let mut send = |seq, method, data: &[u8]| {
+            let mut b = BlobBuf::new();
+            b.put_string(attr::METHOD, method).put(attr::DATA, data);
+            sender
+                .send(
+                    Header {
+                        ty: ty::INVOKE,
+                        seq,
+                        peer: 9,
+                    },
+                    &mut b,
+                    None,
+                )
+                .unwrap();
+        };
+        send(1, "queued", b"first");
+        let queued = receiver.recv().unwrap();
+        receiver.pending.push_back(queued);
+        send(2, "socket", b"second");
+    }
+
     #[test]
     fn started_receive_preserves_empty_socket_pending_order_and_eof() {
         let (mut sender, mut receiver) = pair();
         assert!(receiver.incoming_if_started().unwrap().is_none());
-        let mut b = BlobBuf::new();
-        b.put_string(attr::METHOD, "queued")
-            .put(attr::DATA, b"first");
-        sender
-            .send(
-                Header {
-                    ty: ty::INVOKE,
-                    seq: 1,
-                    peer: 9,
-                },
-                &mut b,
-                None,
-            )
-            .unwrap();
-        let queued = receiver.recv().unwrap();
-        receiver.pending.push_back(queued);
-        b = BlobBuf::new();
-        b.put_string(attr::METHOD, "socket")
-            .put(attr::DATA, b"second");
-        sender
-            .send(
-                Header {
-                    ty: ty::INVOKE,
-                    seq: 2,
-                    peer: 9,
-                },
-                &mut b,
-                None,
-            )
-            .unwrap();
+        queue_then_send(&mut sender, &mut receiver);
         let Some(Incoming::Invoke(first)) = receiver.incoming_if_started().unwrap() else {
             panic!("queued")
         };
@@ -2874,36 +2867,7 @@ mod tests {
 
     #[test]
     fn started_receive_error_releases_descriptor() {
-        for (version, len, truncated) in [
-            (1, 4, false),
-            (0, 3, false),
-            (0, MAX_MSGLEN + 1, false),
-            (0, 16, true),
-        ] {
-            let (sender, mut receiver) = pair();
-            let (passed, mut observer) = UnixStream::pair().unwrap();
-            observer.set_nonblocking(true).unwrap();
-            let mut header = Header {
-                ty: ty::INVOKE,
-                seq: 1,
-                peer: 2,
-            }
-            .encode();
-            header[0] = version;
-            sys::send_with_fd(
-                sender.as_raw_fd(),
-                &header,
-                &(len as u32).to_be_bytes(),
-                Some(passed.as_raw_fd()),
-            )
-            .unwrap();
-            drop(passed);
-            if truncated {
-                sender.stream.shutdown(std::net::Shutdown::Write).unwrap();
-            }
-            assert!(receiver.incoming_if_started().is_err());
-            assert_eq!(observer.read(&mut [0]).unwrap(), 0);
-        }
+        check_descriptor_cleanup(|receiver| receiver.incoming_if_started().map(drop));
     }
 
     #[test]
@@ -3150,13 +3114,14 @@ mod tests {
         ));
         assert_eq!(receiver.rx.capacity(), INCOMING_BUFFER_SIZE);
 
+        let sizes = [
+            INCOMING_BUFFER_SIZE + 4,
+            INCOMING_BUFFER_SIZE,
+            MAX_MSGLEN,
+            8,
+        ];
         let writer = std::thread::spawn(move || {
-            for len in [
-                INCOMING_BUFFER_SIZE + 4,
-                INCOMING_BUFFER_SIZE,
-                MAX_MSGLEN,
-                8,
-            ] {
+            for len in sizes {
                 let mut b = BlobBuf::new();
                 b.put(attr::DATA, &vec![0xa5; len - 8]);
                 assert_eq!(b.as_bytes().len(), len);
@@ -3174,12 +3139,7 @@ mod tests {
             }
         });
         let mut retained = None;
-        for len in [
-            INCOMING_BUFFER_SIZE + 4,
-            INCOMING_BUFFER_SIZE,
-            MAX_MSGLEN,
-            8,
-        ] {
+        for len in sizes {
             let Incoming::Invoke(req) = receiver.read_incoming().unwrap() else {
                 panic!("expected INVOKE");
             };
@@ -3226,36 +3186,7 @@ mod tests {
     #[test]
     fn queued_invokes_keep_order_ahead_of_socket_frames() {
         let (mut sender, mut receiver) = pair();
-        let mut b = BlobBuf::new();
-        b.put_string(attr::METHOD, "queued")
-            .put(attr::DATA, b"first");
-        sender
-            .send(
-                Header {
-                    ty: ty::INVOKE,
-                    seq: 1,
-                    peer: 9,
-                },
-                &mut b,
-                None,
-            )
-            .unwrap();
-        let queued = receiver.recv().unwrap();
-        receiver.pending.push_back(queued);
-        b = BlobBuf::new();
-        b.put_string(attr::METHOD, "socket")
-            .put(attr::DATA, b"second");
-        sender
-            .send(
-                Header {
-                    ty: ty::INVOKE,
-                    seq: 2,
-                    peer: 9,
-                },
-                &mut b,
-                None,
-            )
-            .unwrap();
+        queue_then_send(&mut sender, &mut receiver);
         let Some(Incoming::Invoke(first)) = receiver.next_incoming(0).unwrap() else {
             panic!("expected queued INVOKE");
         };
@@ -3276,6 +3207,10 @@ mod tests {
 
     #[test]
     fn malformed_or_truncated_frames_release_received_descriptors() {
+        check_descriptor_cleanup(|receiver| receiver.read_incoming().map(drop));
+    }
+
+    fn check_descriptor_cleanup(receive: impl Fn(&mut Connection) -> io::Result<()>) {
         for (version, len, truncated) in [
             (1, 4, false),
             (0, 3, false),
@@ -3303,7 +3238,10 @@ mod tests {
             if truncated {
                 sender.stream.shutdown(std::net::Shutdown::Write).unwrap();
             }
-            assert!(receiver.read_incoming().is_err());
+            let error = receive(&mut receiver).unwrap_err();
+            if truncated {
+                assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+            }
             // EOF proves the received descriptor was closed on the error path.
             // A leak returns WouldBlock instead of hanging this test.
             assert_eq!(observer.read(&mut [0]).unwrap(), 0);
