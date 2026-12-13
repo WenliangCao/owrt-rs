@@ -5,7 +5,7 @@ import subprocess as sp
 import tempfile
 
 
-BASE = "f6c19c19ece0b4eebc8ec449cd8577e4cd4be943"
+BASE = "6a4092098c07a0252f464de7de922ab4e85b384b"
 NET = "components/netifd"
 TOOLS = "tools/owrt-tools"
 IP = NET + "/src/ip.rs"
