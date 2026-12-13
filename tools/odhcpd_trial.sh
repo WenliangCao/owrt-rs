@@ -113,7 +113,7 @@ preflight() {
     [ ! -L "$TARGET" ] || return 1
     [ "$(digest "$TARGET")" = "$C_SHA" ] || return 1
     for pending in /root/owrt-native-trial/armed /tmp/owrt-native-guard-lock \
-        /tmp/owrt-native-decision-lock /etc/r84-pending /etc/r84-reverting \
+        /etc/r84-pending /etc/r84-reverting \
         /etc/p6-pending /etc/p6-reverting /root/r84/trial.pending /root/r84/trial.reverting; do
         [ ! -e "$pending" ] || { fail "another trial is active: $pending"; return 1; }
     done

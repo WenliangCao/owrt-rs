@@ -74,7 +74,8 @@ git log --oneline <source_commit>..HEAD -- components/dnsmasq components/ubus co
 3. 隔离验收：改动组件的 C 对照测试（现有哪些见[组件现状](COMPONENTS.md#现有的验证手段)），以及在 aarch64 Linux 上跑 `owrt-tools native-image-check`（配置恢复、首次迁移、C 恢复、
    APK 重装）。它们不能代替真机。
 4. **征得用户明确同意后**刷机。刷前核对：离线配置备份可读、回退镜像和哈希在手、待刷镜像哈希、
-   `sysupgrade -T` 通过。使用保留配置的 `sysupgrade`。管理通道是 Wi-Fi，改动可能断网时要有自动回滚，
+   `sysupgrade -T` 通过；按[不支持的配置](contracts/netifd.md#不支持的配置)里的命令检查，
+   输出是 `nothing unsupported`（没有结论也不刷）。使用保留配置的 `sysupgrade`。管理通道是 Wi-Fi，改动可能断网时要有自动回滚，
    并以客户端连通为准。
 5. 刷后确认：11 个程序身份、双频 Wi-Fi、DHCP、DNS、IPv4/IPv6、LuCI、`owrt-s4 status`、内核无告警，
    并观察一段时间。失败按救援手册回退。

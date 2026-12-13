@@ -17,6 +17,9 @@
 | 上游网络的已知问题 | [清单](docs/UPSTREAM_KNOWN_ISSUES.md) |
 | 旧报告和审计 | [归档索引](docs/ARCHIVE.md) |
 
+netifd 不支持 VLAN、策略路由和隧道。保留配置刷机前请先
+[检查网络配置](docs/contracts/netifd.md#不支持的配置)。
+
 以下按时间倒序记录，日期统一使用 Europe/Berlin。链接指向当时的报告与发布记录。
 
 ## 2026-12-12
