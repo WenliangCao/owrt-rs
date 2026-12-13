@@ -10,6 +10,7 @@ use super::wire::{
     decode_name, find_pseudoheader, skip_name, skip_questions, validate_name, Header, Question,
     RecordRef, WireError, HEADER_LEN,
 };
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// A family-valid address prefix for reply filtering.
@@ -332,7 +333,7 @@ fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy)
     if question.class != 1 {
         return 0;
     }
-    let mut current = question.name.clone();
+    let mut current = Cow::Borrowed(&question.name);
     let mut cnames_left = 10;
     'cname: loop {
         let mut position = question.end;
@@ -344,10 +345,10 @@ fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy)
             };
             position = rr.end;
             // C decodes every owner even when its class/type/name is unrelated.
-            let Ok((owner, _)) = decode_name(packet, rr.start, 10) else {
+            let Ok(matches) = rr.owner_matches(&current) else {
                 return 2;
             };
-            if rr.class != 1 || !owner.eq_ignore_ascii_case(&current) {
+            if rr.class != 1 || !matches {
                 continue;
             }
             if rr.rrtype == 5 {
@@ -358,7 +359,7 @@ fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy)
                 let Ok((target, _)) = decode_name(packet, rr.fixed + 10, 0) else {
                     return 2;
                 };
-                current = target;
+                current = Cow::Owned(target);
                 if question.qtype != 5 {
                     continue 'cname;
                 }

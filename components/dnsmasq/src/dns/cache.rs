@@ -1557,7 +1557,7 @@ pub fn clip_live_reply_ttls(
         for _ in 0..header.answers {
             let rr = RecordRef::parse(packet, at)?;
             at = rr.end;
-            if rr.class == 1 && rr.rrtype == 12 && rr.name()?.eq_ignore_ascii_case(&question.name) {
+            if rr.class == 1 && rr.rrtype == 12 && rr.owner_matches(&question.name)? {
                 let (fixed, ttl) = (rr.fixed, rr.ttl);
                 clip(packet, fixed, ttl);
                 found = true;
@@ -1574,7 +1574,7 @@ pub fn clip_live_reply_ttls(
         for _ in 0..header.answers {
             let rr = RecordRef::parse(packet, at)?;
             at = rr.end;
-            if rr.class != 1 || !rr.name()?.eq_ignore_ascii_case(&current) {
+            if rr.class != 1 || !rr.owner_matches(&current)? {
                 continue;
             }
             // rfc1035.c::extract_addresses rewrites TTLs in-place for every IN-class
