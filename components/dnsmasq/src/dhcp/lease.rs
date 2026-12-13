@@ -912,10 +912,13 @@ impl LeaseStore {
     }
 
     /// The basic five-field IPv4 format consumed by rpcd-rs/LuCI. The caller
-    /// handles durable I/O. Agent-info/vendorclass extension rows remain a
-    /// separate, explicitly pending integration contract.
-    pub fn write_basic_leases(&self, mut writer: impl Write) -> io::Result<()> {
-        for lease in self.active_newest_first() {
+    /// handles durable I/O. For the optional extension section use write_leases.
+    pub fn write_basic_leases(&self, writer: impl Write) -> io::Result<()> {
+        Self::write_basic_rows(&self.active_newest_first(), writer)
+    }
+
+    fn write_basic_rows(leases: &[&Lease], mut writer: impl Write) -> io::Result<()> {
+        for lease in leases {
             write!(writer, "{} ", lease.expires.unwrap_or(0) as u64)?;
             let identity = &lease.identity;
             if identity.hardware_type != 1 || identity.hardware_address.is_empty() {
@@ -940,8 +943,9 @@ impl LeaseStore {
     /// supplied writer accepted bytes; callers still must flush/fsync and only
     /// then call file_written().
     pub fn write_leases(&self, mut writer: impl Write) -> io::Result<()> {
-        self.write_basic_leases(&mut writer)?;
-        for lease in self.active_newest_first() {
+        let leases = self.active_newest_first();
+        Self::write_basic_rows(&leases, &mut writer)?;
+        for lease in leases {
             for (name, value) in [
                 ("agent-info", &lease.agent_id),
                 ("vendorclass", &lease.vendor_class),
