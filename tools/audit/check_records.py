@@ -22,7 +22,7 @@ def fragment(text, start, end):
 def install(tree):
     """Use unmodified function bodies except for the old country backend input.
 
-    Put the three independent pure projections in one disposable example so
+    Put the independent pure projections in one disposable example so
     both sides use the odhcpd release profile and rustix clock dependency.
     Fail if the extraction boundaries drift. The actual on-disk adapters
     are retained for inspection.
@@ -92,24 +92,35 @@ pub fn render<'a>(rows: &'a [Lease], cfg: &'a Config, clock: Clock) -> impl Size
     adapter.append(fragment(http, "pub fn html_escape(", "#[cfg(test)]"))
     (examples / "records_cases.rs").write_text(
         "".join(adapter) + (HERE / "records_cases.rs").read_text())
+    targets(examples, "records")
+
+
+def install_routes(tree):
+    examples = tree / "components/netifd/examples"
+    examples.mkdir(exist_ok=True)
+    (examples / "routes_cases.rs").write_bytes((HERE / "routes_cases.rs").read_bytes())
+    targets(examples, "routes")
+
+
+def targets(examples, group):
     for suffix in ("time", "heap"):
         template = (HERE / f"dhcp_{suffix}.rs").read_text()
-        (examples / f"records_{suffix}.rs").write_text(
-            template.replace("dhcp_cases", "records_cases"))
+        (examples / f"{group}_{suffix}.rs").write_text(
+            template.replace("dhcp_cases", f"{group}_cases"))
 
 
-def compare(roots):
+def compare(roots, crate="odhcpd", group="records"):
     before = None
     for name, tree in roots.items():
-        state = tree / "private-state"
+        state = tree / f"private-{group}"
         state.mkdir(mode=0o700)
-        result = cargo(tree / "components/odhcpd", "run", "--quiet", "--release",
-                       "--example", "records_time", "--", "--verify", state, stdout=sp.PIPE)
+        result = cargo(tree / "components" / crate, "run", "--quiet", "--release",
+                       "--example", f"{group}_time", "--", "--verify", state, stdout=sp.PIPE)
         transcript = result.stdout
         if not transcript or (before is not None and before != transcript):
-            raise ValueError("empty or different record transcript")
-        print(name, len(transcript), hashlib.sha256(transcript).hexdigest(), flush=True)
-        (tree.parent / f"records-{name}.bin").write_bytes(transcript)
+            raise ValueError(f"empty or different {group} transcript")
+        print(group, name, len(transcript), hashlib.sha256(transcript).hexdigest(), flush=True)
+        (tree.parent / f"{group}-{name}.bin").write_bytes(transcript)
         before = transcript
 
 
@@ -124,7 +135,9 @@ def main():
     for name, rev in (("old", "v0.4.1"), ("new", args.candidate)):
         print(name, snapshot(roots[name], rev, "components"), flush=True)
         install(roots[name])
+        install_routes(roots[name])
     compare(roots)
+    compare(roots, "netifd", "routes")
 
 
 if __name__ == "__main__":

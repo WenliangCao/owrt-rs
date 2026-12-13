@@ -26,6 +26,7 @@ BROKER = "components/ubusd"
 # Empty argument list: process CPU clock, otherwise elapsed-time CSV.
 RUNS = {
     "records": ("components/odhcpd", "records_time", []),
+    "routes": ("components/netifd", "routes_time", []),
     "dhcp": (CACHE, "dhcp_time", []),
     "dns": (CACHE, "dns_event_time", []),
     "history": (HISTORY, "history_time", []),
@@ -169,6 +170,12 @@ def main():
         for tree in roots.values():
             check_records.install(tree)
         check_records.compare(roots)
+    if "routes" in args.groups:
+        import check_records
+        memory.append(("components/netifd", "routes_heap"))
+        for tree in roots.values():
+            check_records.install_routes(tree)
+        check_records.compare(roots, "netifd", "routes")
     if "dhcp" in args.groups:
         memory.append((CACHE, "dhcp_heap"))
         for tree in roots.values():
