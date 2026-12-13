@@ -301,15 +301,23 @@ pub fn stats(values: &[Num]) -> Result<Value> {
         !values.is_empty() && values.iter().all(|v| v.f().is_finite()),
         "statistics require finite values"
     );
-    let stdev = if values.len() > 1 {
-        json!(stdev(values)?)
+    // serde_json maps non-finite floats to null. A finite input alone
+    // does not rule out an overflow in the sum or squared deviations.
+    let mean = mean(values)?;
+    let median = median(values)?;
+    let deviation = if values.len() > 1 {
+        Num::Float(stdev(values)?)
     } else {
-        json!(0)
+        Num::Int(0)
     };
+    ensure!(
+        mean.f().is_finite() && median.f().is_finite() && deviation.f().is_finite(),
+        "non-finite summary statistic"
+    );
     Ok(
-        json!({"n": values.len(), "median": median(values)?.value(), "mean": mean(values)?.value(),
+        json!({"n": values.len(), "median": median.value(), "mean": mean.value(),
               "min": extreme(values, Ordering::Less).value(), "max": extreme(values, Ordering::Greater).value(),
-              "stdev": stdev}),
+              "stdev": deviation.value()}),
     )
 }
 
@@ -322,6 +330,14 @@ pub fn value_stats<'a>(values: impl IntoIterator<Item = &'a Value>) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nonfinite_intermediates_do_not_turn_into_null_metrics() {
+        for pair in [[f64::MAX, f64::MAX], [f64::MAX, -f64::MAX]] {
+            let result = stats(&pair.map(Num::Float));
+            assert!(result.is_err(), "{result:?}");
+        }
+    }
 
     #[test]
     fn only_equal_infinities_are_close() {
