@@ -384,21 +384,24 @@ impl Server {
     /// subscriber first), drop its event patterns and announce its removal.
     fn free_object(&mut self, id: u32) {
         let Some(o) = self.reg.get(id) else { return };
-        let targets = o.targets.clone();
-        let subscribers = o.subscribers.clone();
         let owner = o.client;
-
-        for t in targets {
-            if self.reg.unsubscribe(id, t) {
+        // The newest adjacent edge is at the end of our vector. Each
+        // removal pops that edge without cloning or shifting the full list.
+        while let Some(t) = self.reg.get(id).and_then(obj::Object::newest_target) {
+            let Some(last) = self.reg.unsubscribe(id, t) else {
+                break;
+            };
+            if last {
                 self.notify_subscription(t);
             }
         }
-        for s in subscribers {
-            // ubus_notify_unsubscribe: UNSUBSCRIBE to the subscriber, then
-            // ubus_unsubscribe(), which tells the owner NOTIFY(ACTIVE=0) once
-            // the last subscriber is gone -- the object still exists here
+        while let Some(s) = self.reg.get(id).and_then(|o| o.subscribers().next()) {
+            // UNSUBSCRIBE first, then NOTIFY(ACTIVE=0) once on the final edge.
             self.notify_unsubscribe(s, id);
-            if self.reg.unsubscribe(s, id) {
+            let Some(last) = self.reg.unsubscribe(s, id) else {
+                break;
+            };
+            if last {
                 self.notify_subscription(id);
             }
         }
@@ -834,10 +837,10 @@ impl Server {
         if o.client != Some(client) {
             return Outcome::Status(status::INVALID_ARGUMENT);
         }
-        if !o.targets.contains(&target) {
+        let Some(last) = self.reg.unsubscribe(id, target) else {
             return Outcome::Status(status::NOT_FOUND);
-        }
-        if self.reg.unsubscribe(id, target) {
+        };
+        if last {
             self.notify_subscription(target);
         }
         Outcome::Status(status::OK)
@@ -861,13 +864,13 @@ impl Server {
         if o.client != Some(client) {
             return Outcome::Status(status::PERMISSION_DENIED);
         }
-        let subscribers = &o.subscribers;
+        let has_subscribers = o.subscribers().next().is_some();
         if !no_reply {
             let b = &mut self.scratch;
             b.reset();
             b.put_u32(attr::OBJID, id);
             let list = b.nest_start(attr::SUBSCRIBERS);
-            for &subscriber in subscribers {
+            for subscriber in o.subscribers() {
                 b.put_u32(0, subscriber);
             }
             b.nest_end(list);
@@ -891,14 +894,14 @@ impl Server {
             seq: msg.header.seq,
             peer: client,
         };
-        if !subscribers.is_empty() {
+        if has_subscribers {
             let who = self
                 .clients
                 .get(&client)
                 .map(|c| (c.user.as_str(), c.group.as_str()));
             let id_slot = build_forward_blob(&mut self.scratch, 0, method, who, data, no_reply);
             let frame = self.scratch.as_mut_bytes();
-            for &subscriber in subscribers {
+            for subscriber in o.subscribers() {
                 let Some(owner) = self.reg.get(subscriber).and_then(|o| o.client) else {
                     continue;
                 };
@@ -916,7 +919,7 @@ impl Server {
         }
         // A single large notification must not permanently grow the
         // assembly buffer. Use the existing event batching budget.
-        if !subscribers.is_empty() || !no_reply {
+        if has_subscribers || !no_reply {
             self.scratch.reset_bounded(MAX_EVENT_BATCH);
         }
         Outcome::NoStatus
@@ -926,7 +929,7 @@ impl Server {
         let Some(o) = self.reg.get_mut(target) else {
             return;
         };
-        let active = !o.subscribers.is_empty();
+        let active = o.subscribers().next().is_some();
         o.invoke_seq = o.invoke_seq.wrapping_add(1);
         let seq = o.invoke_seq;
         let Some(owner) = o.client else { return };

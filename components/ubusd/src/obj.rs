@@ -90,10 +90,10 @@ pub struct Object {
     pub path: Option<Rc<[u8]>>,
     /// Owning client id; `None` for the three built-in system objects.
     pub client: Option<u32>,
-    /// Objects subscribed to this one, newest first.
-    pub subscribers: Vec<u32>,
-    /// Objects this one subscribes to, newest first.
-    pub targets: Vec<u32>,
+    // Store both sides in insertion order. Mutate them only as a pair;
+    // observers and teardown still see newest first (libubox list_add).
+    subscribers: Vec<u32>,
+    targets: Vec<u32>,
     pub invoke_seq: u16,
     pub event_seen: u32,
 }
@@ -109,6 +109,14 @@ impl Object {
             invoke_seq: 0,
             event_seen: 0,
         }
+    }
+
+    pub fn subscribers(&self) -> impl Iterator<Item = u32> + '_ {
+        self.subscribers.iter().rev().copied()
+    }
+
+    pub fn newest_target(&self) -> Option<u32> {
+        self.targets.last().copied()
     }
 }
 
@@ -225,44 +233,48 @@ impl Registry {
         true
     }
 
-    /// Record a subscription. Returns true when this is the first subscriber,
-    /// which is when the target's owner has to be told the object went active.
+    fn endpoints(&mut self, subscriber: u32, target: u32) -> Option<(&mut Object, &mut Object)> {
+        if subscriber == target {
+            return None;
+        }
+        let [source, destination] = self.objects.get_disjoint_mut([&subscriber, &target]);
+        Some((source?, destination?))
+    }
+
+    /// Duplicate subscriptions are distinct. Only the first activates the target.
     pub fn subscribe(&mut self, subscriber: u32, target: u32) -> bool {
-        let first = self
-            .objects
-            .get(&target)
-            .is_some_and(|o| o.subscribers.is_empty());
-        if let Some(t) = self.objects.get_mut(&target) {
-            t.subscribers.insert(0, subscriber);
-        }
-        if let Some(s) = self.objects.get_mut(&subscriber) {
-            s.targets.insert(0, target);
-        }
+        let Some((source, destination)) = self.endpoints(subscriber, target) else {
+            return false;
+        };
+        let first = destination.subscribers.is_empty();
+        source.targets.push(target);
+        destination.subscribers.push(subscriber);
         first
     }
 
-    /// Drop one subscription. Returns true when the target lost its last
-    /// subscriber and its owner has to be told it went inactive.
-    pub fn unsubscribe(&mut self, subscriber: u32, target: u32) -> bool {
-        if let Some(s) = self.objects.get_mut(&subscriber) {
-            if let Some(i) = s.targets.iter().position(|&t| t == target) {
-                s.targets.remove(i);
-            }
-        }
-        let mut emptied = false;
-        if let Some(t) = self.objects.get_mut(&target) {
-            if let Some(i) = t.subscribers.iter().position(|&s| s == subscriber) {
-                t.subscribers.remove(i);
-            }
-            emptied = t.subscribers.is_empty();
-        }
-        emptied
+    /// Remove one newest matching pair. Distinguish an absent subscription
+    /// from a successful removal that leaves the target active.
+    pub fn unsubscribe(&mut self, subscriber: u32, target: u32) -> Option<bool> {
+        let (source, destination) = self.endpoints(subscriber, target)?;
+        let outgoing = source.targets.iter().rposition(|&id| id == target)?;
+        let incoming = destination
+            .subscribers
+            .iter()
+            .rposition(|&id| id == subscriber)?;
+        source.targets.remove(outgoing);
+        destination.subscribers.remove(incoming);
+        Some(destination.subscribers.is_empty())
     }
 
-    /// Remove the object from every index. Callers must already have sent the
-    /// unsubscribe notifications and the object-remove event.
+    /// Refuse to detach an object while either side still needs notification.
     pub fn destroy(&mut self, id: u32) -> Option<Object> {
-        let obj = self.objects.remove(&id)?;
+        let Entry::Occupied(slot) = self.objects.entry(id) else {
+            return None;
+        };
+        if !slot.get().targets.is_empty() || !slot.get().subscribers.is_empty() {
+            return None;
+        }
+        let obj = slot.remove();
         if let Some(p) = &obj.path {
             self.paths.remove(p);
         }
@@ -350,18 +362,40 @@ mod tests {
     }
 
     #[test]
-    fn subscriptions_are_head_inserted_and_reversible() {
+    fn subscriptions_are_paired_newest_first_and_reversible() {
         let mut r = Registry::default();
         for id in [10u32, 11, 12] {
             r.objects.insert(id, Object::new(None));
         }
-        assert!(r.subscribe(11, 10));
-        assert!(!r.subscribe(12, 10));
-        assert_eq!(r.get(10).unwrap().subscribers, vec![12, 11]);
-        assert!(!r.unsubscribe(12, 10));
-        assert!(r.unsubscribe(11, 10));
+        for (a, b) in [(11, 11), (11, 99), (99, 10)] {
+            assert!(!r.subscribe(a, b));
+            assert_eq!(r.unsubscribe(a, b), None);
+        }
         assert!(r.get(10).unwrap().subscribers.is_empty());
         assert!(r.get(11).unwrap().targets.is_empty());
+        assert!(r.subscribe(11, 10));
+        assert!(!r.subscribe(12, 10));
+        assert!(!r.subscribe(11, 10));
+        assert_eq!(
+            r.get(10).unwrap().subscribers().collect::<Vec<_>>(),
+            [11, 12, 11]
+        );
+        assert_eq!(r.get(11).unwrap().targets, [10, 10]);
+        assert!(r.destroy(11).is_none());
+        assert!(r.destroy(10).is_none());
+        assert_eq!(r.unsubscribe(11, 10), Some(false));
+        assert_eq!(
+            r.get(10).unwrap().subscribers().collect::<Vec<_>>(),
+            [12, 11]
+        );
+        assert_eq!(r.get(11).unwrap().targets, [10]);
+        assert_eq!(r.unsubscribe(12, 10), Some(false));
+        assert_eq!(r.unsubscribe(11, 10), Some(true));
+        assert_eq!(r.unsubscribe(11, 10), None);
+        assert!(r.get(10).unwrap().subscribers.is_empty());
+        assert!(r.get(11).unwrap().targets.is_empty());
+        assert!(r.destroy(11).is_some());
+        assert!(r.destroy(10).is_some());
     }
 
     #[test]
