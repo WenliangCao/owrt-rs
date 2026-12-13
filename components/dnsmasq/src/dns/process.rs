@@ -746,6 +746,28 @@ mod tests {
     }
 
     #[test]
+    fn rebind_exceptions_match_complete_binary_labels() {
+        let private = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let mut policy = AddressPolicy {
+            stop_rebind: true,
+            rebind_domains: vec![b"\x01a\0".to_vec()],
+            ..AddressPolicy::default()
+        };
+        // The last three wire bytes look like a one-byte label but the
+        // length byte is part of the preceding binary label.
+        let name = Name::from_dotted_bytes(b"outer.\x01A").unwrap();
+        assert!(policy.rejects_rebind(&name, private));
+        for suffix in [b"\x02\x01a\0".as_slice(), b"\x02\x01A\0unused"] {
+            policy.rebind_domains[0] = suffix.to_vec();
+            assert!(!policy.rejects_rebind(&name, private));
+        }
+        for suffix in [b"".as_slice(), b"\x02\x01A", b"\x03\x01A\0", b"\xc0\x00"] {
+            policy.rebind_domains[0] = suffix.to_vec();
+            assert!(policy.rejects_rebind(&name, private));
+        }
+    }
+
+    #[test]
     fn rebind_matches_only_the_queried_type_and_cname_chain() {
         let mut unrelated = named_packet(
             "rebind.test",
