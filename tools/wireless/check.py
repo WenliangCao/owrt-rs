@@ -615,6 +615,34 @@ def verify(args, folder):
         print("18 SDK applet / invalid-dispatch checks",flush=True)
 
 
+def controls(root, qemu, work, folder):
+    """Separate override checks, not part of the frozen workload cohort."""
+    def options():
+        for mode in ("VHT80", "HE80", "HE160", "EHT160"):
+            for tx in (True, False):
+                for rx in (True, False):
+                    yield f"{mode}-su-{int(tx)}{int(rx)}", dict(
+                        htmode=mode, su_beamformer=tx, su_beamformee=rx)
+        for key in ("ldpc greenfield short_gi_20 short_gi_40 tx_stbc max_amsdu dsss_cck_40 "
+                    "rxldpc short_gi_80 short_gi_160 tx_stbc_2by1 mu_beamformer mu_beamformee "
+                    "vht_txop_ps htc_vht rx_antenna_pattern tx_antenna_pattern he_su_beamformer "
+                    "he_su_beamformee he_mu_beamformer he_twt_required he_bss_color_enabled "
+                    "he_spr_psr_enabled").split():
+            for value in (True, False):
+                yield f"cap-{key}-{int(value)}", {"htmode": "HE160", key: value}
+        for width in (1, 2):
+            yield f"limit-{width}", dict(beamformer_antennas=width, beamformee_antennas=width)
+    records = []
+    for name, cfg in options():
+        row = next(variants())
+        row["config"]["config"].update(cfg)
+        result = execute(root, qemu, work, row)
+        records.append(dict(name=name, country=row["country"], mesh=row["mesh"],
+                            input=row["config"], expected=result))
+    assert len(records) == len({row["name"] for row in records}) == 64
+    (folder/"controls.json").write_text(compact(records))
+    print(len(records), "independent radio capability controls", flush=True)
+
 def generate(root,qemu,folder,limit,instrument=None):
     check_pins(root)
     if instrument:
@@ -633,6 +661,7 @@ def generate(root,qemu,folder,limit,instrument=None):
         identities(root,qemu,work,folder)
         cli(root,qemu,folder)
         boundaries(root,qemu,work)
+        controls(root, qemu, work, folder)
         validation(root,qemu,work,folder)
         (folder/"dump.json").write_text(compact(execute(root,qemu,work,next(variants()),"dump")))
         records=[]

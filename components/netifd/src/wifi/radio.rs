@@ -114,12 +114,17 @@ fn rates(d: &Device, out: &mut Lines) {
     }
 }
 
-fn flags(bits: u32, c: &Fields, options: &[(u32, &str, &str)], out: &mut String) {
+/// Return the capability bits actually advertised. Dependent properties
+/// must follow those bits, not the radio's unfiltered hardware bitmap.
+fn flags(bits: u32, c: &Fields, options: &[(u32, &str, &str)], out: &mut String) -> u32 {
+    let mut advertised = 0;
     for &(bit, key, label) in options {
         if bits & bit != 0 && c.enabled(key) {
             out.push_str(label);
+            advertised |= bit;
         }
     }
+    advertised
 }
 
 fn ht(d: &Device, c: &Fields, caps: &Caps, out: &mut Lines) {
@@ -171,7 +176,7 @@ fn ht(d: &Device, c: &Fields, caps: &Caps, out: &mut Lines) {
 fn vht(c: &Fields, bits: u32, wide: bool) -> String {
     use std::fmt::Write as _;
     let mut text = String::new();
-    flags(
+    let advertised = flags(
         if wide { bits } else { bits & !0x40 },
         c,
         &[
@@ -206,7 +211,7 @@ fn vht(c: &Fields, bits: u32, wide: bool) -> String {
         (0x800, 16, "beamformer_antennas", "SOUNDING-DIMENSION"),
         (0x1000, 13, "beamformee_antennas", "BF-ANTENNA"),
     ] {
-        if bits & bit != 0 {
+        if advertised & bit != 0 {
             let count = c.number(key).min(i64::from(((bits >> shift) & 3) + 1));
             let _ = write!(text, "[{name}-{count}]");
         }
@@ -367,6 +372,50 @@ fn capabilities(d: &Device, out: &mut Lines, c: &mut Fields, caps: &Caps) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vht_beamforming_dimensions_require_the_advertised_role() {
+        // Test the independent policy bits, hardware support, two fields
+        // encoded as N-1 and narrower user limits in all combinations.
+        for hardware in 0..4 {
+            for policy in 0..4 {
+                for dimensions in 0..16 {
+                    for limit in 1..=4 {
+                        let mut opts = Fields::default();
+                        opts.flag("su_beamformer", policy & 1 != 0);
+                        opts.flag("su_beamformee", policy & 2 != 0);
+                        opts.int("beamformer_antennas", limit);
+                        opts.int("beamformee_antennas", 5 - limit);
+                        let tx = dimensions & 3;
+                        let rx = dimensions >> 2;
+                        let bits = (hardware << 11) | (tx << 16) | (rx << 13);
+                        let text = vht(&opts, bits, true);
+                        for (bit, role, count, value) in [
+                            (
+                                1,
+                                "SU-BEAMFORMER",
+                                "SOUNDING-DIMENSION",
+                                (tx + 1).min(limit as u32),
+                            ),
+                            (
+                                2,
+                                "SU-BEAMFORMEE",
+                                "BF-ANTENNA",
+                                (rx + 1).min((5 - limit) as u32),
+                            ),
+                        ] {
+                            let expected = hardware & policy & bit != 0;
+                            assert_eq!(text.contains(&format!("[{role}]")), expected);
+                            assert_eq!(text.contains(&format!("[{count}-")), expected);
+                            if expected {
+                                assert!(text.contains(&format!("[{count}-{value}]")));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn primary_channel_selects_the_correct_he_half_of_eht320() {
         for n in 0..=u16::MAX {

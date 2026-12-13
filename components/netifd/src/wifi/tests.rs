@@ -530,33 +530,37 @@ fn oracle() {
     for row in load("teardown.json").as_array().unwrap() {
         teardown(row);
     }
-    let records = load("fixtures.json");
-    let cases = records.as_array().unwrap();
-    assert_eq!(cases.len(), 128);
-    let mut injected = 0;
-    let mut rejected = 0;
-    for row in cases {
-        match check(
-            row,
-            generation(row.get("input").unwrap()),
-            &s,
-            &phy,
-            &mut injected,
-            &mut rejected,
-        ) {
-            Ok(true) => {}
-            Ok(false) => failures += 1,
-            Err(e) => {
-                eprintln!("{}: {e}", get(row, "name"));
-                failures += 1;
+    for (file, label, expected, departures) in [
+        ("fixtures.json", "setups", 128, 4),
+        ("controls.json", "capability overrides", 64, 0),
+    ] {
+        let records = load(file);
+        let cases = records.as_array().unwrap();
+        assert_eq!(cases.len(), expected);
+        let (mut injected, mut rejected) = (0, 0);
+        for row in cases {
+            match check(
+                row,
+                generation(row.get("input").unwrap()),
+                &s,
+                &phy,
+                &mut injected,
+                &mut rejected,
+            ) {
+                Ok(true) => {}
+                Ok(false) => failures += 1,
+                Err(e) => {
+                    eprintln!("{}: {e}", get(row, "name"));
+                    failures += 1;
+                }
             }
         }
+        eprintln!(
+            "{} {label} (including {rejected} fail-closed), {injected} interruptions, {failures} failures",
+            cases.len()
+        );
+        assert_eq!(rejected, departures);
     }
-    eprintln!(
-        "{} setups (including {rejected} fail-closed), 4 schema projections, {injected} interruptions, {failures} failures",
-        cases.len()
-    );
-    assert_eq!(rejected, 4);
     assert_eq!(failures, 0);
 
     if std::env::var_os("OWRT_WIFI_PROJECTED").is_some() {
