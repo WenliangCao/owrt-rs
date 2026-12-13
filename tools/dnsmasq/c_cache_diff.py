@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the cache of dnsmasq-rs with the C cache, step by step.
 
-Five C drivers link the unmodified cache.c and rfc1035.c of dnsmasq 2.93 with
+Four C drivers link the unmodified cache.c and rfc1035.c of dnsmasq 2.93 with
 OpenWrt's patches; five ignored Rust tests run the same commands through the
 production cache. Both sides get the same frozen clock, so every answer, TTL,
 counter and record order has to agree. No socket is opened.
@@ -188,27 +188,40 @@ class Comparison:
         self.suite, self.steps, self.different, self.unstable = suite, 0, 0, 0
 
     def add(self, label, commands, run_again, rust):
-        """Compare one run. Where C disagrees with itself from one process to
-        the next (reverse records in hash order; an alias whose target object
-        was reused), Rust has to give an answer that C gives too."""
-        c = run_again()
-        if len(c) != len(rust) or (commands and len(commands) != len(c)) or not c:
-            raise SystemExit(f"{self.suite} {label}: {len(commands)} commands, {len(c)} C and {len(rust)} Rust lines")
-        repeats = []
-        for step, (left, right) in enumerate(zip(c, rust)):
-            command = commands[step] if commands else ""
-            self.steps += 1
-            if meaning(command, left) == meaning(command, right):
-                continue
-            repeats = repeats or [run_again() for _ in range(32)]
-            variants = {left, *(run[step] for run in repeats)}
-            words = [sorted(line.split()) for line in variants]
-            if len(variants) > 1 and sorted(right.split()) in words:
-                self.unstable += 1
-                continue
-            self.different += 1
-            print(f"DIFF {self.suite} {label} step {step} {command[:60]}")
-            print("".join(f"     C    {line}\n" for line in sorted(variants)) + f"     Rust {right}")
+        """Require one complete C execution to witness the Rust transcript.
+
+        The two known process-dependent families can vary with hash buckets.
+        Individual steps from different runs, sorted words and shuffled counters
+        are not a witness for the state transitions in one execution.
+        """
+        first = run_again()
+        n = len(first)
+        if n != len(rust) or (commands and len(commands) != n) or not n:
+            raise SystemExit(f"{self.suite} {label}: {len(commands)} commands, {n} C and {len(rust)} Rust lines")
+        self.steps += n
+
+        def differences(rows):
+            if len(rows) != n:
+                raise SystemExit(f"{self.suite} {label}: retry length changed from {n} to {len(rows)}")
+            return [i for i, (actual, expected) in enumerate(zip(rows, rust))
+                    if meaning(commands[i] if commands else "", actual) !=
+                    meaning(commands[i] if commands else "", expected)]
+
+        changed = differences(first)
+        if not changed:
+            return
+        if ((self.suite == "reverse-transfer" and label == "multiple-ptr-export-order") or
+                (self.suite == "lease-insert" and label.startswith("fqdn-short-republication-"))):
+            for _ in range(32):
+                if not differences(run_again()):
+                    self.unstable += len(changed)
+                    return
+
+        self.different += len(changed)
+        for i in changed:
+            command = commands[i] if commands else ""
+            print(f"DIFF {self.suite} {label} step {i} {command[:60]}")
+            print(f"     C    {first[i]}\n     Rust {rust[i]}")
 
 
 def stream_suite(compare, label, config, commands, oracle, rust, test, marker, variables, folder):
