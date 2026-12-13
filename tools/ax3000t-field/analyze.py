@@ -5,7 +5,9 @@ import csv
 import json
 import math
 import random
+import re
 import statistics
+from fractions import Fraction
 from pathlib import Path
 
 
@@ -15,9 +17,11 @@ def require(condition, reason):
 
 
 def number(value):
-    value = float(value)
-    require(math.isfinite(value) and value >= 0, "expected a finite nonnegative number")
-    return value
+    # Resolve thresholds, clock differences and areas exactly. Do not silently
+    # round sub-nanosecond inputs or accept unbounded exponents in lab files.
+    require(re.fullmatch(r"[0-9]{1,15}(?:[.][0-9]{1,9})?", value),
+            "expected nonnegative decimal, up to 15 integer and 9 fractional digits")
+    return Fraction(value)
 
 
 CLASSES = set("""
@@ -213,6 +217,6 @@ if __name__ == "__main__":
             parser.add_argument(label, type=func)
     args = cli.parse_args()
     try:
-        print(json.dumps(args.run(args), sort_keys=True, indent=2, allow_nan=False))
+        print(json.dumps(args.run(args), sort_keys=True, indent=2, allow_nan=False, default=float))
     except (OSError, ValueError, csv.Error, OverflowError) as error:
         cli.error(str(error))

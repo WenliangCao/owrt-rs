@@ -22,7 +22,7 @@ python3 -IB tools/test_ax3000t_field.py -v
 
 [采样](../../../tools/ax3000t-field/capture.sh)仅取一个本地端点，默认拒绝执行，无连接、部署、写配置或循环。离线用 `sh tools/ax3000t-field/capture.sh --fixture DIR`，DIR 包含 `fixture-only` 标记和伪 proc/sys，结构见[测试](../../../tools/test_ax3000t_field.py)。**仅另获 O 授权**后，由现场操作者在目标本地以 `AX3000T_OBSERVE=approved sh capture.sh --approved-local` 取首尾端点，标准输出直接交台外私有接收器，不落 overlay。授权标记是防误触，不提供授权。另开非计时配对窗加 `DETAIL=1` 读 PSS；缺项留空。原始文件含 boot、PID 和 start，不能入 Git。
 
-[分析器](../../../tools/ax3000t-field/analyze.py)只在台外读文件。以下示例的路径与数值为格式说明，替换为**预注册**的值。保留完整 stderr 和退出码；失败不当作 0。
+[分析器](../../../tools/ax3000t-field/analyze.py)只在台外读文件。以下示例的路径与数值为格式说明，替换为**预注册**的值。保留完整 stderr 和退出码；失败不当作 0。时间、读数、门槛和分辨率用非负十进制（整数部分 1–15 位、小数可选 1–9 位，不用指数）。内部按有理数精确判界，JSON 展示值才转浮点；不要用显示值反推过线。
 
 ```sh
 a=tools/ax3000t-field/analyze.py

@@ -102,6 +102,48 @@ class FieldTest(unittest.TestCase):
             csv.write_text(malformed)
             self.cli("blocks", csv, 1, 0.1, fail=True)
 
+    def test_exact_decimal_thresholds(self):
+        csv = self.root / "decimal"
+
+        def classify(a, b, noise="0.10", reference="0.10", effect="0.30", resolution="0.10"):
+            data = "phase,block,order,v1,v2,v3,v4\n"
+            for i in range(6):
+                order = "ABBA" if i % 2 == 0 else "BAAB"
+                for phase, left, right in [("AA", noise, reference), ("AB", a, b)]:
+                    costs = ",".join(left if side == "A" else right for side in order)
+                    data += f"{phase},{i},{order},{costs}\n"
+            csv.write_text(data)
+            return self.cli("blocks", csv, effect, resolution)["direction"]
+
+        for a in ("0.399999999", "0.40"):
+            self.assertEqual(classify(a, "0.1"), "unresolved")
+            self.assertEqual(classify("0.1", a), "unresolved")
+        self.assertEqual(classify("0.400000001", "0.1"), "lower cost")
+        self.assertEqual(classify("0.1", "0.400000001"), "higher cost")
+        self.assertEqual(classify("0.50", "0.1", "0.50"), "unresolved")
+        self.assertEqual(classify("0.50", "0.1", "0.499999999"), "lower cost")
+        self.cli("blocks", csv, "0.30", "0.100000001", fail=True)
+        for a, b in [("0.40", "0.10"), ("0.10", "0.40")]:
+            self.assertEqual(classify(a, b, "0.50", "0.20", "0.09", "0.03"), "unresolved")
+
+    def test_decimal_power_boundaries(self):
+        csv = self.root / "decimal"
+        data = "elapsed_s,watts\n0,2\n0.1,2\n0.2,2\n0.3,2\n0.4,2\n"
+        csv.write_text(data)
+        result = self.cli("energy", csv, "0.4", "0.1")
+        self.assertEqual((result["joules"], result["mean_w"]), (0.8, 2))
+        self.cli("energy", csv, "0.4", "0.099999999", fail=True)
+        for old, new in [("0.3", "0.300000001"), ("0.3", "0.2"), ("0.3", "0.19"),
+                         ("0,2\n", ""), ("0.4,2\n", ""), ("0.3", "3e-1")]:
+            csv.write_text(data.replace(old, new))
+            self.cli("energy", csv, "0.4", "0.1", fail=True)
+
+        samples = "elapsed_s,watts\n" + "".join(f"{i//10}.{i%10},2\n" for i in range(0, 221, 11))
+        csv.write_text(samples)
+        self.assertEqual(self.cli("energy", csv, "22", "1.1")["joules"], 44)
+        csv.write_text(samples.replace("20.9,", "20.900000001,"))
+        self.cli("energy", csv, "22", "1.1", fail=True)
+
     def test_deadlines_and_power(self):
         csv = self.root / "lab"
         csv.write_text("slot,rtt_ms\n0,1\n1,timeout\n2,10\n3,13\n")
