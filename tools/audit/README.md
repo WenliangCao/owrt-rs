@@ -46,7 +46,12 @@ python3 -B tools/audit/mutate.py "$T/mutations"
 python3 -B tools/test_r1_reference_oracle.py
 python3 -BOO tools/test_r1_reference_oracle.py
 cargo test --offline --locked --manifest-path tools/owrt-tools/Cargo.toml \
-  --bin owrt-tools -- history::tests::
+  --bin owrt-tools -- history::tests:: util::tests:: bench::stats::tests:: \
+  invalid_counts_errors_and_latency_are_rejected replaced_process_is_rejected \
+  derived_percentiles_and_rate_must_match_raw_samples invalid_raw_samples_and_nonfinite_wall_are_rejected \
+  even_sample_median_uses_native_half_up_index timing_fields_do_not_export_unrelated_payloads \
+  run_summary_retains_dispersion shared_cpu_is_counted_once_and_warmup_has_a_denominator \
+  replaced_server_invalidates_the_group missing_operations_in_one_client_invalidate_the_group
 cargo test --offline --locked --manifest-path components/ubus/Cargo.toml --lib -- json::tests::
 cargo test --offline --locked --manifest-path components/httpd/Cargo.toml \
   --bin httpd-rs -- http::head_cache_tests:: peeked_heads_reset masking_preserves
@@ -65,7 +70,26 @@ cargo test --offline --locked --manifest-path components/dnsmasq/Cargo.toml --li
   dhcp::lease::tests:: dhcp::lease_file::tests:: dhcp::persistence::tests:: \
   dhcp::files_runtime::tests:: config::dhcp::host::tests:: \
   config::dhcp::host_files::tests:: config::ethers::tests::
+service_projections() {
+  python3 -B tools/audit/check_records.py "$T/$1-records"
+  cargo test --offline --locked --manifest-path components/procd/Cargo.toml --lib -- \
+    an_invalid_instance_always_counts_as_changed data_alone_does_not_count_as_a_config_change \
+    jail_fields_alone_require_restart
+  cargo test --offline --locked --manifest-path components/httpd/Cargo.toml --bin httpd-rs -- \
+    http::head_cache_tests:: peeked_heads_reset masking_preserves response_header_boundary \
+    parses_request_and_rejects_conflicting_framing html_escape_matches_uh_htmlescape
+  cargo test --offline --locked --manifest-path components/fw4/Cargo.toml --lib -- \
+    disabled_forward_rule_is_byte_for_byte_stock offload_device_set_is_sorted
+  cargo test --offline --locked --manifest-path components/rpcd/Cargo.toml --bin rpcd-rs -- \
+    iwinfo::tables::tests:: iwinfoobj::tests::country reply::tests::
+  cargo test --offline --locked --manifest-path components/odhcpd/Cargo.toml --lib -- \
+    leases::tests:: declined_iid_keeps_current_ubus_addresses_without_a_bound_lease
+  cargo test --offline --locked --manifest-path components/dnsmasq/Cargo.toml --bin dnsmasq-rs -- \
+    no_hosts_keeps_explicit_addn_hosts addn_hosts_directory_uses_sorted_files_and_ignores_backups \
+    ordinary_hosts_diagnostics_include_the_source
+}
 compare() {
+  service_projections "$1"
   for check in wire uci http ubusd_acl; do
     python3 -B "tools/audit/check_$check.py" "$T/ref" "$T/$1-$check"
   done
@@ -76,7 +100,7 @@ compare native
 * `measure.py`: defaults to the first permitted CPU; use `--cpu N` to pin
   another one. Nine alternating pairs, same examples on archived v0.4.1 and
   HEAD with call-site adaptations only. `summary.csv` contains median ns/op,
-  median absolute deviations and paired wins. Host, history, cache, DHCP and UDP DNS
+  median absolute deviations and paired wins. Host, history, records, cache, DHCP and UDP DNS
   use process CPU time; HTTP and broker use elapsed time. Heap CSVs and raw stage
   files report allocator requests, **not** RSS. Do not interpret these as
   end-to-end, device or C vs Rust speed measurements.
@@ -107,6 +131,29 @@ compare native
   mapping outside the timed interval. It then times a middle-row lookup,
   including reading and validating the complete file on each call. Its
   heap CSV reports name, retained bytes, peak bytes, allocs, reallocs.
+  Further cases exercise lowercase hex, integer and mixed means, and the
+  original native sample-to-number conversion versus borrowed samples.
+  Report bytes must match Python's four JSON layouts on 256 nested records,
+  including non-BMP and control characters. The live-byte delta after
+  `TempDir::keep`, explicit removal and dropping the returned path depends
+  on the CI account's temp path; compare within the same environment.
+* `--groups records` and `check_records.py`: one disposable odhcpd example
+  per revision. Use that release profile for all projections. No device
+  backend, command, hook or listener. Extract exact private fw4 sorting,
+  HTTP escaping, raw SSID and rpcd reply handoff expressions. For the old
+  country code, inject only the active code; the old list comes from its
+  own compiled table. Compare framed bytes for 253 country results, 35
+  SSID prefixes and 131 escapes; check 903 sets against a sorted distinct
+  reference. Offload timing includes cloning the input on both sides.
+  In particular compare 128 names with 4, 8, 16, 32 and 128 distinct devices,
+  not just all-unique names. The common small list bypasses the prefilter.
+  For odhcpd, compare actual output bytes, ordered mapping, ubus views,
+  failed publication/retry and stale files inside fresh private directories.
+  Only correctness verification writes files; timing disables publication
+  I/O and hooks. `renew-N-true` changes the **last** name, `false` just
+  its deadline. `render-N` separately times enabled host text construction
+  without opening the output path. The standalone odhcpd unit test above
+  runs its own temporary marker script; never point the test at a device.
 * `mutate.py`: individual edits against passing controls on 9ff2a206 and HEAD.
   Separately, 24 JSON, commit-map, RR-filter, wire-name, address and TCP
   mutations keep production code fixed at HEAD and vary only the six
@@ -114,6 +161,14 @@ compare native
   accepts an equivalent earlier commit when reproducing from a local mirror.
   The 13 DHCP edits instead freeze v0.4.1 production and compare its tests
   with the current host parser, reload, staged bank and lease test modules.
+  Fourteen rpcd reply edits freeze the 9ff2a206 implementation across
+  old and current test modules. Seven host-source edits use the current
+  implementation and substitute only the former and current file fixtures;
+  both use a nonempty synthetic system source inside the archive, not
+  the host's file. The four original reply tests include two common
+  multi-frame assertions and a panic-wording check. The two retained cases
+  cover the pointer witness and a shared accessor matrix including constant
+  and owned bytes, single and multiple frames and the index boundary.
   A build error, missing control or timeout invalidates the run. This is a
   targeted sensitivity check, not a repository-wide mutation score.
 * `check_wire.py`: digest, blob, JSON, history and log policy. The Rust
