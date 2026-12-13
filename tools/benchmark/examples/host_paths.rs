@@ -31,6 +31,60 @@ fn measure(label: &str, rounds: u32, mut run: impl FnMut()) {
     );
 }
 
+fn log_reads(profile: &str, capacity: usize, rows: u64, kernel: Option<u64>, iterations: [u32; 3]) {
+    let mut log = ring::Ring::new(capacity.try_into().unwrap());
+    let mut line = [b'x'; ring::LINE_SIZE];
+    line[..4].copy_from_slice(b"<14>");
+    for i in 0..rows {
+        let source = if kernel.map_or(i % 2 == 0, |count| i < count) {
+            ring::SOURCE_KLOG
+        } else {
+            ring::SOURCE_SYSLOG
+        };
+        let (priority, msg) = ring::normalize(&line[..96], source).unwrap();
+        log.add(msg, priority, source, i);
+    }
+    let retained = log.list(0).count() as u64;
+    assert_eq!(retained, rows.min(capacity as u64 / 128 - 2));
+    for count in [0, 1, 100] {
+        let take = if count == 0 { retained } else { count };
+        assert!(log
+            .list(count as i64)
+            .map(|record| u64::from(record.id))
+            .eq(rows - take..rows));
+    }
+    // Include both passes as in handle_read, not just iterator construction.
+    for (count, rounds) in [1, 100, 0].into_iter().zip(iterations) {
+        measure(&format!("log{profile}-stream-{count}"), rounds, || {
+            let count = black_box(count);
+            let bytes = log.list(count).map(|r| frame::frame_len(r.size())).sum();
+            let mut pending = Vec::with_capacity(bytes);
+            for row in log.list(count) {
+                frame::push_frame(&mut pending, &row);
+            }
+            assert_eq!(pending.len(), bytes);
+            black_box(&pending);
+        });
+    }
+    let mut out = Vec::new();
+    measure(&format!("log{profile}-table-100"), iterations[1], || {
+        let count = black_box(100);
+        let bytes = frame::REPLY_HEADER_LEN
+            + log
+                .list(count)
+                .map(|r| frame::table_len(r.size()))
+                .sum::<usize>();
+        out.clear();
+        out.reserve_exact(bytes);
+        frame::push_reply_header(&mut out, bytes);
+        for row in log.list(count) {
+            frame::push_table(&mut out, &row);
+        }
+        assert_eq!(out.len(), bytes);
+        black_box(&out);
+    });
+}
+
 fn main() {
     measure("loop", 10_000_000, || {
         black_box(());
@@ -72,48 +126,18 @@ fn main() {
         black_box(&out);
     });
 
-    let mut log = ring::Ring::new(16 * 1024);
-    let mut line = [b'x'; ring::LINE_SIZE];
-    line[..4].copy_from_slice(b"<14>");
-    for i in 0..512 {
-        let source = if i % 2 == 0 {
-            ring::SOURCE_KLOG
-        } else {
-            ring::SOURCE_SYSLOG
-        };
-        let (priority, msg) = ring::normalize(&line[..96], source).unwrap();
-        log.add(msg, priority, source, i);
-    }
-    assert!(log.list(0).count() >= 100);
-    // Include both passes as in handle_read, not just iterator construction.
-    for (count, rounds) in [(1, 100_000), (100, 15_000), (0, 12_000)] {
-        measure(&format!("log-stream-{count}"), rounds, || {
-            let count = black_box(count);
-            let bytes = log.list(count).map(|r| frame::frame_len(r.size())).sum();
-            let mut pending = Vec::with_capacity(bytes);
-            for row in log.list(count) {
-                frame::push_frame(&mut pending, &row);
-            }
-            assert_eq!(pending.len(), bytes);
-            black_box(&pending);
-        });
-    }
-    measure("log-table-100", 15_000, || {
-        let count = black_box(100);
-        let bytes = frame::REPLY_HEADER_LEN
-            + log
-                .list(count)
-                .map(|r| frame::table_len(r.size()))
-                .sum::<usize>();
-        out.clear();
-        out.reserve_exact(bytes);
-        frame::push_reply_header(&mut out, bytes);
-        for row in log.list(count) {
-            frame::push_table(&mut out, &row);
-        }
-        assert_eq!(out.len(), bytes);
-        black_box(&out);
-    });
+    log_reads("", 16 * 1024, 512, None, [100_000, 15_000, 12_000]);
+    // v0.3.2: 2 MiB ring, 653 boot messages including 267 kernel records.
+    // Model the counts, not actual content or order. Also fill twice with the
+    // same synthetic 128-byte slots to separate tail and full-history costs.
+    log_reads(
+        "-boot",
+        2048 * 1024,
+        653,
+        Some(267),
+        [100_000, 15_000, 1_800],
+    );
+    log_reads("-wrapped", 2048 * 1024, 32_768, None, [10_000, 1_000, 72]);
 
     let escaped = format!(r#"{{"data":"{}"}}"#, r#"line\npath\/dir\\"#.repeat(64));
     measure("json-escaped", 25_000, || {
