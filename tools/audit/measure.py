@@ -24,6 +24,7 @@ BROKER = "components/ubusd"
 
 # Empty argument list: process CPU clock, otherwise elapsed-time CSV.
 RUNS = {
+    "dns": (CACHE, "dns_event_time", []),
     "history": (HISTORY, "history_time", []),
     "host": (HOST, "host_paths", []),
     "cache": (CACHE, "cache_paths", []),
@@ -136,6 +137,11 @@ def main():
     memory = [(HOST, "host_heap"), (BUS, "lookup_memory")] if "host" in args.groups else []
     if "history" in args.groups:
         memory.append((HISTORY, "history_heap"))
+    if "dns" in args.groups:
+        from check_dns import install_events
+        memory.append((CACHE, "dns_event_heap"))
+        for tree in roots.values():
+            install_events(tree / CACHE)
     for name, tree in roots.items():
         if "history" in args.groups:
             examples = tree / HISTORY / "examples"
