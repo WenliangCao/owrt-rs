@@ -38,8 +38,7 @@ input_/output_/forward_/helper_、verdict 链）、NAT 链（dstnat/srcnat 与�
 
 ## 4. 不在合同内
 
-`fw4` 之外的 firewall 相关组件（`/etc/init.d/firewall`、hotplug `20-firewall`）保留原样，只是它们调用的
-`/sbin/fw4` 被 bind mount 到候选。
+`/etc/init.d/firewall`、hotplug `20-firewall` 等调用方不变，仍调用 `/sbin/fw4`。
 
 ## 5. R92 CLI 与特殊输入
 

@@ -44,6 +44,6 @@ git show archive/docs-20261212:docs/reviews/V033_RELEASE_20261023.md
 
 ## 更早删除的内容
 
-- C 对照测试脚本：2026-11-25 在 `6ffcaefc` 删除，用 `git show 6ffcaefc^:<路径>` 取回。
+- C 对照测试脚本：2026-11-25 在 `6ffcaefc` 删除；[现行入口](C_DIFFERENTIALS.md)已恢复。
 - dnsmasq 各阶段的开发分支：见 `archive/dnsmasq*`、`archive/cleanup-v030-20261018/*` 标签。
 - 2026-10-20 隐私清理前的提交号：见 [history/README.md](history/README.md)。

@@ -8,5 +8,4 @@
 - 合同里的设备配置和租约是当时的观察，不是固定输入。
 - 引用的 `private/stage*/`、`private/upstream-ref/` 和构建机 `owrt-evidence/` 源码副本已不存在。
   请按文中的提交号从上游仓库取回。
-- 合同引用的 `tools/*.py` 对照脚本已在 `6ffcaefc`（2026-11-25）删除，用 `git show 6ffcaefc^:<路径>` 取回。
-  哪些组件目前缺少 C 对照测试，见[组件现状](../COMPONENTS.md#现有的验证手段)。
+- 现行对照入口和未覆盖范围见[与 C 原版的对照测试](../C_DIFFERENTIALS.md)。

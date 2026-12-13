@@ -241,4 +241,4 @@ flowchart TB
 1. **实验闭环回写**：每当 [optimization-opportunities.md](optimization-opportunities.md) 中的 `[待验证]` 方案在 AX3000T 上完成受控实验，应将结果（附原始数据或 commit 哈希）回写为 `[事实]`，无论正结果还是空结果/负结果均完整保留。
 2. **勘误可追溯**：未来发现任何结论错误时，直接在正文更正，并在本文第 4 节追加条目，记录原结论、新事实及推翻依据。
 3. **版本升级复核**：升级 OpenWrt 基线、Linux 内核、`mt76`、Rust 工具链或切换部署配置时，须复核本文第 1 节与对应子文档中的源码行号及实机快照。
-4. **严格遵守研究与安全红线**：所有性能实验须遵循 [RESEARCH_GUIDANCE_FROM_FABLE.md](../../RESEARCH_GUIDANCE_FROM_FABLE.md) 的成本模型与实验前清单；路由器默认只读，任何改动设备状态的实验均需提前说明并获用户单独确认；任何涉及内核、设备树或闪存刷写的改动须严格通过 [RUNBOOK_AX3000T_RECOVERY.md](../../RUNBOOK_AX3000T_RECOVERY.md) 恢复门禁。
+4. **严格遵守研究与安全红线**：所有性能实验须遵循 [RESEARCH_GUIDANCE_FROM_FABLE.md](../../RESEARCH_GUIDANCE_FROM_FABLE.md) 的成本模型；路由器默认只读，任何改动设备状态的实验均需提前说明并获用户单独确认；任何涉及内核、设备树或闪存刷写的改动须严格通过 [RUNBOOK_AX3000T_RECOVERY.md](../../RUNBOOK_AX3000T_RECOVERY.md) 恢复门禁。

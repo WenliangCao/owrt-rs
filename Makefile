@@ -67,6 +67,7 @@ check-tools:
 	@sh tools/native_trial_guard_selftest.sh
 	@sh tools/check_network_config_selftest.sh
 	@bash tools/netifd_config_diff.sh --selftest
+	@python3 -B -m unittest discover -s tools -p 'test_*.py'
 
 # The load generator must reject failed requests and count every operation
 # (the fw4 CLI and isolated.sh gate tests are integration tests of the crate).
