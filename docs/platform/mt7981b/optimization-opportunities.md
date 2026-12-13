@@ -474,6 +474,8 @@
 
 > **阶段状态**：按用户指令，S5a（30 s DHCP 续租级联）与 S6 本阶段均不纳入实施，以下保留完整事实归因备查。
 
+> **2026-12-13 更正**：S5a 的主因是 IPv6 RA，不是 IPv4 续租，已用 `network.wan6.ra_holdoff=60` 解决，不再需要改 `dhcp.script` 或收窄触发器，见 [README 的 C16](README.md)。`netmon.sh`（S5b）已不存在。
+
 - **S5a. 治理 60 s 校园网 WAN DHCP 续租级联（`59,534 CPU-s` = 14.3% 全机 CPU）**：
   - **机制**：`/lib/netifd/dhcp.script` 在每 30 s `renew` 时无条件执行 `ipcalc` 与 `proto_send_update`，导致 `netifd` 发出 `interface.update` 并触发 `/etc/init.d/packet_steering` 的 `procd_add_raw_trigger "interface.*" 1000 ... reload` 与热插拔脚本。
   - **方案**：(1) 在 `dhcp.script` 的 `renew` 分支对比 `(ip, subnet, router, dns, staticroutes, leasetime外参数)`，未变化时跳过冗余 `proto_send_update`（仅刷新租约状态或静默返回）；(2) 将 `/etc/init.d/packet_steering` 触发器收窄为仅响应设备新增/`ifup`，避免每 30 s 重刷并冲掉自定义 SMP/RPS 亲和性。

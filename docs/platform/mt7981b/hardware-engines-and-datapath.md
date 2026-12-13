@@ -217,6 +217,8 @@ sequenceDiagram
 
 1. **`netmon.sh` 诊断脚本 + PID 1 回收孤儿（58.4% 全机 42 天 CPU / 71% 空闲 CPU）**：
    - `/usr/sbin/netmon.sh` 每 5 秒派生 8 路并行探针子壳（`ping`/`sed`/`awk`/`nslookup`/`grep`/`uclient-fetch`/`cat`），其中 `dns_probe` 的 `(sleep 3; kill $p)&` 在 `nslookup` 正常返回后产生大量由 PID 1 `procd` 回收的孤儿进程，驱动 **13–41 forks/s**，持续冲刷共享 256 KiB L2 与 TLB。
+> **2026-12-13 更正**：v0.4.1 逐事件追踪表明，IPv4 续租不触发 `packet_steering`，触发者是 IPv6 RA。下面第 2 条的机制和“每 30 秒覆盖”按 [README 的 C16](README.md) 理解。
+
 2. **校园网 60 s WAN DHCP 续租级联（14.3% 全机 42 天 CPU = 59,534 CPU-s）**：
    - 上游校园网 DHCP 租约仅 **60 秒**，`udhcpc` 每 **30 秒**续租一次（42 天约 12.16 万次），每次派生 `/lib/netifd/dhcp.script`（`udhcpc` 子进程 3,301 s），触发 `netifd`（子进程 **50,968 s**）与 `procd` 注册的 **`/etc/init.d/packet_steering` 原始触发器（`procd_add_raw_trigger "interface.*" 1000 /etc/init.d/packet_steering reload`）**！
    - **隐藏副作用**：每 30 秒的 `packet_steering reload` 不仅持续消耗 CPU，还会**每 30 秒静默覆盖任何运行时手动修改的 `rps_cpus` 与 NAPI `taskset` 配置**！
