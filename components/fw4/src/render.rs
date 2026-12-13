@@ -876,7 +876,7 @@ impl Fw4 {
         const LIMIT: usize = 32;
         if v.len() > LIMIT {
             let mut rest = v.into_iter();
-            let mut names = Vec::new();
+            let mut names = Vec::with_capacity(LIMIT);
             for name in &mut rest {
                 if !names.contains(&name) {
                     names.push(name);
