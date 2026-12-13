@@ -85,8 +85,18 @@ pub fn repo() -> PathBuf {
         .to_path_buf()
 }
 
+fn push_hex_byte(out: &mut String, byte: u8) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+    out.push(char::from(DIGITS[usize::from(byte & 15)]));
+}
+
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        push_hex_byte(&mut out, byte);
+    }
+    out
 }
 
 pub fn sha256_bytes(data: &[u8]) -> String {
@@ -701,7 +711,10 @@ fn write_string(out: &mut String, text: &str, ascii: bool) {
             other => {
                 let mut units = [0u16; 2];
                 for unit in other.encode_utf16(&mut units) {
-                    out.push_str(&format!("\\u{unit:04x}"));
+                    out.push_str("\\u");
+                    for byte in unit.to_be_bytes() {
+                        push_hex_byte(out, byte);
+                    }
                 }
             }
         }
@@ -924,16 +937,17 @@ impl TempDir {
     }
 
     /// Keeps the directory on disk and returns its path.
-    pub fn keep(self) -> PathBuf {
-        let path = self.path.clone();
-        std::mem::forget(self);
-        path
+    pub fn keep(mut self) -> PathBuf {
+        std::mem::take(&mut self.path)
     }
 }
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        // Only keep() can leave the private path empty.
+        if !self.path.as_os_str().is_empty() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 
