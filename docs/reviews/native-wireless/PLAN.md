@@ -1,0 +1,37 @@
+# Wireless: pre-measurement contract
+
+Common baseline: 6254af6a83417186080ee5703ff1077645548ad6 (main after
+#31), stock and v0.4.1 AX3000T 25.12.6 files. Keep the same data, linker,
+profile, toolchain and flags for comparisons; neither WAN callbacks nor
+unrelated new components are enabled. All device effects are replaced
+**only in tests**; no hardware commands on the build host.
+
+Cost per activation = netifd projection + ucode/CLI startup + handler CPU
++ kernel/wpad service and association time. For one automatic-address AP
+on an existing radio, expect one handler exec, one MAC helper, at least
+three iw commands (antenna, distance, power), four to five self calls
+(set data, set vif, status, process registrations and up) beyond necessary
+wpad calls. Initial antenna changes add two wpad resets and wdev cleanup;
+these are not free to remove. A no-change reload already runs **zero**
+handlers. Getting a stable radio should dominate any CPU savings on real
+hardware: do not infer time-to-beacon or system-wide power from code size,
+syscall counts, host time, or qemu. Expect higher static ELF size, a
+short-lived worker, no extra resident daemon and no unqualified package
+removals.
+
+1. Verify complete ordered output, helper/IPC inputs and side files with
+   the published interpreter and scripts, replacing only I/O, board and
+   kernel boundaries with deterministic fixtures. Measure the floor of a
+   process + fixture. Include negative controls. Priority: correctness and
+   identifying hidden contracts. Estimate: tens of minutes.
+2. Measure release-mode host CPU and allocations for identical projection
+   inputs, timing unchanged controls and changed implementation in
+   interleaved rounds. Keep independent AArch64 qemu checks for semantics,
+   not native CPU or RSS. Report raw samples, medians, resolution, traffic
+   counts and test-only instrumentation overhead. Aim to detect differences
+   above 10% and 3x same-implementation noise. Estimate: minutes.
+3. Build baseline / opt-in plus fallback / eligible Rust-only candidate.
+   Report ELF and same-compressor SquashFS deltas separately; inventory
+   consumers before considering removal. No extrapolation from standalone
+   compressed files to firmware. Estimate: minutes. A missing build is a
+   blocker, never a zero. Hardware protocol and recovery gates separate.
