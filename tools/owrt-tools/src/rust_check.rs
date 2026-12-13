@@ -346,8 +346,15 @@ fn verify_suite(name: &str, step: &str, log: &Path) -> Result<()> {
     if !matches!(name, "components-dnsmasq" | "components-odhcpd") {
         for case in ignored {
             ensure!(
+                // The second test needs both a pinned offline root and a
+                // feature-on SDK interpreter. tools/wan-events/run.py runs
+                // that exact test and checks that libtest actually ran it.
                 name == "tools-owrt-tools"
-                    && case == "native_image::tests::substitution_on_a_stock_rootfs",
+                    && matches!(
+                        case.as_str(),
+                        "native_image::tests::substitution_on_a_stock_rootfs"
+                            | "native_image::wan::tests::pinned_release_pair"
+                    ),
                 "unclassified ignored test: {name}: {case}"
             );
         }
@@ -976,6 +983,24 @@ mod tests {
         )
         .unwrap();
         assert!(verify_suite("components-netifd", "test-default", &log).is_err());
+    }
+
+    #[test]
+    fn offline_wan_pair_is_classified_by_exact_crate_and_test() {
+        let dir = TempDir::new("wan-classification");
+        let log = dir.path().join("test.log");
+        let rows = "test native_image::tests::substitution_on_a_stock_rootfs ... ignored\n\
+                    test native_image::wan::tests::pinned_release_pair ... ignored, needs release\n\
+                    test result: ok. 1 passed; 0 failed; 2 ignored;";
+        std::fs::write(&log, rows).unwrap();
+        verify_suite("tools-owrt-tools", "test-default", &log).unwrap();
+        let wan = "test native_image::wan::tests::pinned_release_pair ... ignored, needs release\n\
+                   test result: ok. 1 passed; 0 failed; 1 ignored;";
+        std::fs::write(&log, wan).unwrap();
+        assert!(verify_suite("components-netifd", "test-default", &log).is_err());
+        let typo = wan.replace("release_pair", "release_pair_other");
+        std::fs::write(&log, typo).unwrap();
+        assert!(verify_suite("tools-owrt-tools", "test-default", &log).is_err());
     }
 
     #[test]
