@@ -509,7 +509,7 @@ impl Procd {
             }
         }
         for j in self.rc.jobs.iter().chain(self.serial.jobs.iter()) {
-            if let Some(p) = &j.out {
+            if let Some(p) = j.output() {
                 fds.push(pfd(p.fd.as_raw_fd()));
             }
         }
@@ -605,14 +605,7 @@ impl Procd {
                 // consumes the status for the whole process, so the trigger
                 // table has to be told here rather than polling waitpid
                 // itself, or the exit would be lost.
-                if let Some(c) = self
-                    .triggers
-                    .pending
-                    .iter_mut()
-                    .find(|c| c.pid == Some(pid))
-                {
-                    c.pid = None;
-                    c.finished = true;
+                if self.triggers.reaped(pid) {
                     continue;
                 }
                 if self.rc.reaped(pid) {
@@ -2192,60 +2185,19 @@ impl Procd {
     fn pump_triggers(&mut self) {
         let now = self.now_ms();
 
-        // `reap()` has already cleared `pid` and set `finished` for anything
-        // that exited. A finished command either requeues once or goes away.
-        let mut i = 0;
-        while i < self.triggers.pending.len() {
-            if !self.triggers.pending[i].finished {
-                i += 1;
-                continue;
-            }
-            if self.triggers.pending[i].requeue {
-                let c = &mut self.triggers.pending[i];
-                c.requeue = false;
-                c.finished = false;
-                c.due = now;
-                i += 1;
-            } else {
-                self.triggers.pending.remove(i);
-            }
-        }
-
-        // A set's data updates may have queued commands that notify its
-        // watched objects. Keep their old ordering behind initial watch
-        // attempts; already running children and their reap bookkeeping
-        // above continue while the reply is deferred.
-        if self.pending_set.is_some() || self.triggers.pending.iter().any(|c| c.pid.is_some()) {
-            return;
-        }
-        let Some(slot) = self
-            .triggers
-            .pending
-            .iter()
-            .position(|c| c.pid.is_none() && now >= c.due)
-        else {
-            return;
-        };
-        let argv = self.triggers.pending[slot].argv.clone();
-        if argv.is_empty() {
-            self.triggers.pending.remove(slot);
-            return;
-        }
-        // stdio to /dev/null, as trigger_command_run does below debug level 3.
-        let mut cmd = std::process::Command::new(&argv[0]);
-        cmd.args(&argv[1..])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        proc::inherit_ignored_sigpipe(&mut cmd);
-        match cmd.spawn() {
-            Ok(child) => self.triggers.pending[slot].pid = Some(child.id() as i32),
-            // The C forks and the child exits 1 when exec fails; either way
-            // the queue entry goes away.
-            Err(_) => {
-                self.triggers.pending.remove(slot);
-            }
-        }
+        self.triggers.pump(now, self.pending_set.is_some(), |argv| {
+            let (program, args) = argv.split_first()?;
+            let mut cmd = std::process::Command::new(program);
+            cmd.args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            proc::inherit_ignored_sigpipe(&mut cmd);
+            cmd.spawn()
+                .ok()
+                .as_ref()
+                .map(rustix::process::Pid::from_child)
+        });
     }
 
     /// `service_handle_state()`. `spawn` is a target state for every
@@ -3380,17 +3332,14 @@ mod watch_tests {
             new_service: false,
         });
         let marker = format!("/tmp/procd-set-trigger-{}", std::process::id());
-        p.triggers.pending.push(trigger::Pending {
-            argv: vec![
+        p.triggers.pending.push(trigger::Pending::waiting(
+            vec![
                 "/bin/sh".into(),
                 "-c".into(),
                 format!("echo done > {marker}"),
             ],
-            due: 0,
-            requeue: false,
-            pid: None,
-            finished: false,
-        });
+            0,
+        ));
         let start = Instant::now();
         let mut stopped_at = None;
         let mut turns = 0;
@@ -3402,7 +3351,7 @@ mod watch_tests {
             p.wdt.pump(p.now_ms());
             p.pump_triggers();
             assert!(
-                p.triggers.pending[0].pid.is_none(),
+                p.triggers.pending[0].pid().is_none(),
                 "trigger started before watch attempts finished"
             );
             assert!(!std::path::Path::new(&marker).exists());
@@ -3425,7 +3374,7 @@ mod watch_tests {
         assert_eq!(turns, 6);
         p.pump_triggers();
         assert!(
-            p.triggers.pending[0].pid.is_some(),
+            p.triggers.pending[0].pid().is_some(),
             "trigger starts after completion"
         );
         let until = Instant::now() + Duration::from_secs(1);
@@ -3435,7 +3384,7 @@ mod watch_tests {
         assert!(std::path::Path::new(&marker).exists());
         std::fs::remove_file(marker).unwrap();
         // Reap this test-owned trigger directly (no global signal handler).
-        let pid = rustix::process::Pid::from_raw(p.triggers.pending[0].pid.unwrap()).unwrap();
+        let pid = rustix::process::Pid::from_raw(p.triggers.pending[0].pid().unwrap()).unwrap();
         let reaped = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty())
             .unwrap()
             .unwrap()
@@ -3562,7 +3511,7 @@ mod watch_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(std::path::Path::new(&completed).exists());
-        let pid = rustix::process::Pid::from_raw(p.rc.jobs[0].pid.unwrap()).unwrap();
+        let pid = rustix::process::Pid::from_raw(p.rc.jobs[0].pid().unwrap()).unwrap();
         let reaped = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty())
             .unwrap()
             .unwrap()
