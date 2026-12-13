@@ -72,6 +72,7 @@ check-tools:
 	@sh tools/check_network_config_selftest.sh
 	@bash tools/netifd_config_diff.sh --selftest
 	@python3 -B tools/check_python.py
+	@python3 -BOO tools/audit/check_receipts.py
 
 # The load generator must reject failed requests and count every operation
 # (the fw4 CLI and isolated.sh gate tests are integration tests of the crate).
