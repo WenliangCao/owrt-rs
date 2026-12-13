@@ -132,6 +132,38 @@ enum Body {
     Owned(Vec<u8>),
 }
 
+/// Total matching DATA per synchronous call, including each blob root.
+/// Adapters combining multiple lookups into one response use the same ceiling.
+pub const MAX_DATA_FRAMES: usize = 4096;
+pub const MAX_DATA_BYTES: usize = 4 * MAX_MSGLEN;
+
+// Two independent bounds: tiny frames cost metadata (and possibly a
+// descriptor); large frames must not consume the whole device.
+struct FrameBudget {
+    frames: usize,
+    bytes: usize,
+}
+
+impl FrameBudget {
+    const PENDING: Self = Self {
+        frames: 128,
+        bytes: MAX_MSGLEN,
+    };
+    const DATA: Self = Self {
+        frames: MAX_DATA_FRAMES,
+        bytes: MAX_DATA_BYTES,
+    };
+
+    fn charge(&mut self, bytes: usize) -> bool {
+        if self.frames == 0 || bytes > self.bytes {
+            return false;
+        }
+        self.frames -= 1;
+        self.bytes -= bytes;
+        true
+    }
+}
+
 /// Remove the root header without a new allocation. SDK musl memmove falls
 /// back to byte copies for this four-byte misalignment; fixed-size loads keep
 /// the overlapping move efficient and read each word before overwriting it.
@@ -504,6 +536,49 @@ impl Connection {
         }
     }
 
+    fn abandon(&mut self) {
+        let _ = self.shutdown();
+        self.rx_reset();
+        self.pending.clear();
+    }
+
+    fn pending_budget(&self) -> FrameBudget {
+        // A previous synchronous call may already have queued messages.
+        // No other reader can drain them while we hold &mut self.
+        FrameBudget {
+            frames: FrameBudget::PENDING.frames - self.pending.len(),
+            bytes: FrameBudget::PENDING.bytes
+                - self.pending.iter().map(|m| m.blob.len()).sum::<usize>(),
+        }
+    }
+
+    fn admit(&mut self, budget: &mut FrameBudget, body: &Body) -> io::Result<()> {
+        let len = match body {
+            Body::Buffered(range) => range.len(),
+            Body::Owned(bytes) => bytes.len(),
+        };
+        if !budget.charge(len) {
+            // Neither dropping an invocation nor reporting a prefix as a
+            // complete reply is safe. Abandon this generation and its FDs.
+            self.abandon();
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        Ok(())
+    }
+
+    fn queue_pending(
+        &mut self,
+        budget: &mut FrameBudget,
+        header: Header,
+        fd: Option<OwnedFd>,
+        body: Body,
+    ) -> io::Result<()> {
+        self.admit(budget, &body)?;
+        let blob = self.blob_of(body);
+        self.pending.push_back(Message { header, blob, fd });
+        Ok(())
+    }
+
     #[cfg(test)]
     fn recv(&mut self) -> io::Result<Message> {
         self.recv_until(None)
@@ -588,6 +663,8 @@ impl Connection {
         if blob.as_bytes().len() > MAX_MSGLEN {
             return Err(ubus_error(status::INVALID_ARGUMENT));
         }
+        let mut pending = self.pending_budget();
+        let mut data = FrameBudget::DATA;
         let seq = self.next_seq();
         sys::send_parts_until_cancelled(
             self.as_raw_fd(),
@@ -612,17 +689,19 @@ impl Connection {
                 if matches!(header.ty, ty::DATA | ty::STATUS) {
                     continue;
                 }
-                let blob = self.blob_of(body);
-                self.pending.push_back(Message { header, blob, fd });
+                self.queue_pending(&mut pending, header, fd, body)?;
                 continue;
             }
             // Matching replies need no intermediate owned Message. DATA
             // is consumed by the caller; STATUS is consumed in place.
             match header.ty {
-                ty::DATA => on_data(match body {
-                    Body::Buffered(range) => Cow::Borrowed(&self.rx[range]),
-                    Body::Owned(bytes) => Cow::Owned(bytes),
-                }),
+                ty::DATA => {
+                    self.admit(&mut data, &body)?;
+                    on_data(match body {
+                        Body::Buffered(range) => Cow::Borrowed(&self.rx[range]),
+                        Body::Owned(bytes) => Cow::Owned(bytes),
+                    });
+                }
                 ty::STATUS => {
                     let bytes = match &body {
                         Body::Buffered(range) => &self.rx[range.clone()],
@@ -668,9 +747,7 @@ impl Connection {
                 io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
             )
         }) {
-            let _ = self.shutdown();
-            self.rx_reset();
-            self.pending.clear();
+            self.abandon();
         }
         result
     }
@@ -984,9 +1061,7 @@ impl Connection {
                 Ok(false)
             }
             Err(error) => {
-                let _ = self.shutdown();
-                self.rx_reset();
-                self.pending.clear();
+                self.abandon();
                 Err(error)
             }
             result => result,
@@ -1025,7 +1100,7 @@ impl Connection {
         let mut peers = [0u32; 17];
         peers[0] = objid;
         let mut pending = 1u32;
-        let mut pending_bytes: usize = self.pending.iter().map(|message| message.blob.len()).sum();
+        let mut budget = self.pending_budget();
         while pending != 0 {
             sys::check_cancelled(self.cancelled)?;
             sys::check_deadline(Some(deadline))?;
@@ -1079,23 +1154,15 @@ impl Connection {
                 // to the callback. Any attached fd closes here or on continue.
                 drop(fd);
             } else {
-                let blob = self.blob_of(body);
-                // An idle owner cannot drain this queue until notification
-                // completion. Bound that temporary backlog and its retained FDs.
-                if self.pending.len() >= 128 || pending_bytes + blob.len() > MAX_MSGLEN {
-                    return Err(io::Error::new(
-                        io::ErrorKind::OutOfMemory,
-                        "ubus notification pending queue limit",
-                    ));
-                }
-                pending_bytes += blob.len();
-                self.pending.push_back(Message { header, blob, fd });
+                self.queue_pending(&mut budget, header, fd, body)?;
                 #[cfg(test)]
                 {
                     self.notification_pending_peak.0 =
                         self.notification_pending_peak.0.max(self.pending.len());
-                    self.notification_pending_peak.1 =
-                        self.notification_pending_peak.1.max(pending_bytes);
+                    self.notification_pending_peak.1 = self
+                        .notification_pending_peak
+                        .1
+                        .max(FrameBudget::PENDING.bytes - budget.bytes);
                     self.notification_pending_peak.2 = self.notification_pending_peak.2.max(
                         self.pending
                             .iter()
@@ -1674,6 +1741,92 @@ mod tests {
             ty::STATUS
         };
         server.send(Header { ty, seq, peer }, &mut b, None).unwrap();
+    }
+
+    #[test]
+    fn frame_budget_matches_prefix_costs() {
+        // All 4-step sequences of small frame sizes, including zero and
+        // exact boundaries. A rejected frame must not spend either credit.
+        for frames in 0..=4 {
+            for bytes in 0..=8 {
+                for mut choices in 0..5usize.pow(4) {
+                    let mut budget = FrameBudget { frames, bytes };
+                    let mut accepted = Vec::new();
+                    for _ in 0..4 {
+                        let size = choices % 5;
+                        choices /= 5;
+                        let fits = accepted.len() < frames
+                            && accepted.iter().sum::<usize>() + size <= bytes;
+                        assert_eq!(budget.charge(size), fits);
+                        if fits {
+                            accepted.push(size);
+                        }
+                        assert_eq!(budget.frames + accepted.len(), frames);
+                        assert_eq!(budget.bytes + accepted.iter().sum::<usize>(), bytes);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pending_credit_follows_fifo_and_admission_failure_releases_fds() {
+        let (mut client, mut peer) = pair();
+        let (descriptor, mut watch) = UnixStream::pair().unwrap();
+        watch.set_nonblocking(true).unwrap();
+        peer.stream.set_nonblocking(true).unwrap();
+        let header = Header {
+            ty: ty::INVOKE,
+            seq: 1,
+            peer: 9,
+        };
+        let mut pending = client.pending_budget();
+        client
+            .queue_pending(
+                &mut pending,
+                header,
+                Some(descriptor.into()),
+                Body::Owned(vec![0; 4]),
+            )
+            .unwrap();
+        let next = client.pending_budget();
+        assert_eq!(next.frames, FrameBudget::PENDING.frames - 1);
+        assert_eq!(next.bytes, FrameBudget::PENDING.bytes - 4);
+        assert_eq!(client.pending.pop_front().unwrap().header.seq, 1);
+        assert_eq!(client.pending_budget().bytes, FrameBudget::PENDING.bytes);
+        assert_eq!(watch.read(&mut [0]).unwrap(), 0);
+
+        let (first, mut first_watch) = UnixStream::pair().unwrap();
+        let (excess, mut excess_watch) = UnixStream::pair().unwrap();
+        let mut small = FrameBudget {
+            frames: 2,
+            bytes: 4,
+        };
+        client
+            .queue_pending(
+                &mut small,
+                header,
+                Some(first.into()),
+                Body::Owned(vec![0; 4]),
+            )
+            .unwrap();
+        client.rx = vec![0; 4];
+        client.rx_end = 4;
+        let err = client
+            .queue_pending(
+                &mut small,
+                header,
+                Some(excess.into()),
+                Body::Buffered(0..4),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+        assert!(client.pending.is_empty() && client.rx_fds.is_empty());
+        assert_eq!(client.rx_end, 0);
+        for stream in [&mut peer.stream, &mut first_watch, &mut excess_watch] {
+            stream.set_nonblocking(true).unwrap();
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+        }
     }
 
     #[cfg(target_os = "linux")]

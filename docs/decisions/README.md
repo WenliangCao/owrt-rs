@@ -30,6 +30,7 @@
 | [0025](0025-set-password-needs-both-arguments.md) | `luci.setPassword` 缺参数时拒绝执行 | 有效 |
 | [0026](0026-readded-radio-starts-again.md) | 拆除期间重新加回的 radio 自动启动 | 有效 |
 | [0027](0027-changed-route-is-not-deleted.md) | 增减选项后不再误删静态路由 | 有效 |
+| [0031](0031-resource-admission.md) | 后台工作与同步回复的资源准入及过载错误 | 有效 |
 | [0033](0033-recovery-after-partial-publication.md) | 局部写入失败后的恢复与通知 | 有效 |
 
 0021（2.4 GHz 邻区信标过滤）在 `research/v0.5-explore` 分支上，尚未合入。

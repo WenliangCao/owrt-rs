@@ -1518,8 +1518,7 @@ fn rollback(rctx: &Ctx, conn: &mut Connection, raw: &[u8]) -> Reply {
 
 /// rpc_uci_reload: `/sbin/reload_config` two seconds after the reply.
 fn reload_config(ctx: &Ctx) -> Reply {
-    ctx.delayed.borrow_mut().exec(&["/sbin/reload_config"]);
-    code(0)
+    ctx.delayed.borrow_mut().exec(&["/sbin/reload_config"])
 }
 
 pub fn call(rctx: &Ctx, conn: &mut Connection, method: &str, raw: &[u8]) -> Reply {
