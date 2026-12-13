@@ -782,8 +782,13 @@ impl HeadBuffer {
     /// At most four idle workers retain at most 8 KiB each; idle sockets keep
     /// neither this storage nor the reader's separate 8 KiB allocation.
     pub fn trim(&mut self) {
-        if self.retained_bytes() > 8192 {
-            self.spare = None;
+        let bytes = self.retained_bytes();
+        if bytes > 8192 {
+            // Drop the scratch line first. A large line is already copied
+            // into the request; keeping just the latter may fit the budget.
+            if bytes - self.line.capacity() > 8192 {
+                self.spare = None;
+            }
             self.line = Vec::new();
         } else {
             self.line.clear();
@@ -897,8 +902,21 @@ fn read_request_into(
         if name.is_empty() || !name.bytes().all(is_header_token) {
             return Ok(bad_header(400, "Bad Request", version));
         }
-        let name = lower_header_name(name);
         let value = value.trim_matches([' ', '\t']);
+        // Only the validated, lowercase key can survive a request. Always
+        // replace the value and derive every flag from this head alone.
+        if let Some((old_name, old_value)) = request.headers.get_mut(used_headers) {
+            if !name.eq_ignore_ascii_case(old_name) {
+                *old_name = lower_header_name(name);
+            }
+            old_value.clear();
+            old_value.push_str(value);
+        } else {
+            request
+                .headers
+                .push((lower_header_name(name), value.to_owned()));
+        }
+        let name = &request.headers[used_headers].0;
         match name.as_ref() {
             "expect" => {
                 if value.eq_ignore_ascii_case("100-continue") {
@@ -937,13 +955,6 @@ fn read_request_into(
                 }
             }
             _ => {}
-        }
-        if let Some((old_name, old_value)) = request.headers.get_mut(used_headers) {
-            *old_name = name;
-            old_value.clear();
-            old_value.push_str(value);
-        } else {
-            request.headers.push((name, value.to_owned()));
         }
         used_headers += 1;
     }
