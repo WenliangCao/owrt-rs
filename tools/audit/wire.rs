@@ -50,7 +50,12 @@ fn history(out: &mut impl Write, capacity: usize, lines: usize) {
     for i in 0..lines {
         let msg = format!("l{i}_{}", "x".repeat(if i % 7 == 6 { 200 } else { 60 }));
         ring.add(msg.as_bytes(), 0, 1, 0);
-        if i > 10 && i % 5 != 4 {
+        let skip = if capacity == 2 * 1024 * 1024 {
+            i + 1 != lines
+        } else {
+            i > 10 && i % 5 != 4
+        };
+        if skip {
             continue;
         }
         for count in [0, 1, 2, 7, 10, 99, 100, 101, 5000, -1, -5] {

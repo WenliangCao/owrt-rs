@@ -184,6 +184,13 @@ def main():
         result = []
         for capacity, lines in [("2048", "35"), ("16384", "512"), ("16384", "1000")]:
             result.extend(run(exe, "history", capacity, lines).splitlines())
+        # The 2 MiB migration and a historical retained boot count are
+        # documented in v0.3.2. Also cover wrap with the mixed-width inputs.
+        for lines in (653, 32768):
+            final = run(exe, "history", "2097152", str(lines)).splitlines()
+            if len(final) != 11 or not all(r.startswith(f"{lines - 1} ".encode()) for r in final):
+                raise ValueError("incomplete large-ring comparison")
+            result.extend(final)
         return result
 
     history = {}
@@ -215,14 +222,14 @@ def main():
         if label == "new":
             policy(tree, cases, expected, 0)
 
-    if len(history["old"]) != 3696 or history["new"] != history["old"]:
+    if len(history["old"]) != 3718 or history["new"] != history["old"]:
         raise ValueError("Rust window regression")
     c_rows = windows(c)
     diffs = [a for a, b in zip(c_rows, history["new"], strict=True) if a != b]
     if len(diffs) != 11 or any(not (r.startswith(b"814 ") and r.endswith(b" SENTINEL"))
                               for r in diffs):
         raise ValueError("unexpected ubox ring outcome")
-    print("3696 Rust windows; 3685 also match ubox, 11 known C zero-size sentinels")
+    print("3718 Rust windows; 3707 also match ubox, 11 known C zero-size sentinels")
 
 
 if __name__ == "__main__":

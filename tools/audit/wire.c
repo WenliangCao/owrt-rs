@@ -75,7 +75,8 @@ static int history(int capacity, int lines)
 		memset(msg + n, 'x', len);
 		msg[n + len] = 0;
 		log_add(msg, n + len + 1, 1);
-		if (i > 10 && i % 5 != 4) continue;
+		/* Large rings: one final state, not quadratic transcript output. */
+		if (capacity == 2097152 ? i + 1 != lines : (i > 10 && i % 5 != 4)) continue;
 		for (int j = 0; j < ARRAY_SIZE(counts); j++) {
 			int count = counts[j], seen = 0;
 			struct log_head *record = NULL;
