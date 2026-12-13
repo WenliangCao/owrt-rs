@@ -436,7 +436,9 @@ impl Connection {
             blob[..have].copy_from_slice(&self.rx[s + Header::LEN..s + Header::LEN + have]);
             self.rx_start = s + Header::LEN + have;
             if have < len {
-                let rest = deadline.or_else(|| self.server_deadline());
+                let rest = deadline
+                    .or(self.rx_deadline)
+                    .or_else(|| self.server_deadline());
                 sys::recv_exact_until_cancelled(
                     self.stream.as_raw_fd(),
                     &mut blob[have..],
@@ -444,7 +446,10 @@ impl Connection {
                     rest,
                     self.cancelled,
                 )
-                .map_err(sys::partial_timeout)?;
+                .map_err(|error| {
+                    self.rx_reset();
+                    sys::partial_timeout(error)
+                })?;
             }
             (s, Body::Owned(blob))
         };
@@ -2440,6 +2445,35 @@ mod tests {
             io::ErrorKind::WouldBlock
         );
         drop(server);
+        assert_eq!(observer.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn large_body_keeps_header_deadline_and_drops_its_descriptor_on_timeout() {
+        let (mut sender, mut receiver) = pair();
+        receiver.set_server_io_timeout(Duration::from_secs(1));
+        let (passed, mut observer) = UnixStream::pair().unwrap();
+        observer.set_nonblocking(true).unwrap();
+        let mut b = BlobBuf::new();
+        b.put_string(attr::METHOD, &"x".repeat(INCOMING_BUFFER_SIZE));
+        sender
+            .send(
+                Header {
+                    ty: ty::INVOKE,
+                    seq: 1,
+                    peer: 9,
+                },
+                &mut b,
+                Some(passed.as_raw_fd()),
+            )
+            .unwrap();
+        drop(passed);
+        // Model the instant after a header wait consumed the frame budget.
+        // The entire valid body is available; no timing race or sleep needed.
+        assert!(receiver.rx_fill(Header::LEN + 4, true, None).unwrap());
+        receiver.rx_deadline = Some(Instant::now());
+        let result = receiver.incoming_if_started();
+        assert!(matches!(result, Err(error) if sys::is_partial_timeout(&error)));
         assert_eq!(observer.read(&mut [0]).unwrap(), 0);
     }
 
