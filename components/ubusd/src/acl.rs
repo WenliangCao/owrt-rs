@@ -23,20 +23,20 @@ pub enum Permission<T> {
 pub type AclType<'a> = Permission<&'a [u8]>;
 
 struct Access {
-    methods: Vec<String>,
+    methods: Box<[Box<str>]>,
     private: Option<Json>,
 }
 
 /// A file selects exactly one identity. The numeric ID used to match the
 /// peer and the original name returned by ACL query must stay together.
 enum Principal {
-    User { uid: u32, name: String },
-    Group { gid: u32, name: String },
+    User { uid: u32, name: Box<str> },
+    Group { gid: u32, name: Box<str> },
 }
 
 pub struct AclEntry {
     /// Object pattern with any trailing `*` stripped.
-    key: Vec<u8>,
+    key: Box<[u8]>,
     partial: bool,
     principal: Rc<Principal>,
     grant: Permission<Access>,
@@ -232,12 +232,12 @@ pub(crate) fn parse_document(
     let principal = Rc::new(if let Some(name) = doc.get("user").and_then(Json::as_str) {
         Principal::User {
             uid: user_id(name).unwrap_or(0),
-            name: name.to_owned(),
+            name: name.into(),
         }
     } else if let Some(name) = doc.get("group").and_then(Json::as_str) {
         Principal::Group {
             gid: group_id(name).unwrap_or(0),
-            name: name.to_owned(),
+            name: name.into(),
         }
     } else {
         return Ok(Vec::new());
@@ -250,7 +250,7 @@ pub(crate) fn parse_document(
         }
         let prefix = obj.strip_suffix('*');
         out.push(AclEntry {
-            key: prefix.unwrap_or(obj).as_bytes().to_vec(),
+            key: prefix.unwrap_or(obj).as_bytes().into(),
             partial: prefix.is_some(),
             principal: Rc::clone(&principal),
             grant,
@@ -265,16 +265,20 @@ pub(crate) fn parse_document(
             if methods.is_none() && tags.is_none() && private.is_none() {
                 continue;
             }
-            let methods = methods
-                .unwrap_or_default()
-                .iter()
-                .filter_map(Json::as_str)
-                .map(str::to_owned)
-                .collect();
+            // Pre-size the slice of method handles to avoid a shrink on
+            // common one- and two-method grants.
+            let methods = methods.unwrap_or_default();
+            let mut names = Vec::with_capacity(methods.len());
+            names.extend(
+                methods
+                    .iter()
+                    .filter_map(Json::as_str)
+                    .map(Box::<str>::from),
+            );
             push(
                 name,
                 Permission::Access(Access {
-                    methods,
+                    methods: names.into_boxed_slice(),
                     private: private.cloned(),
                 }),
             );
