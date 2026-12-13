@@ -70,7 +70,8 @@ Writing `default` restores the module-parameter defaults (stock 3840/2304 when n
 After each live watermark change, verify token occupancy/drop behavior in WED
 `txinfo` and station queueing in `hw-queues`; a latency claim is valid only if
 the WA token-pool backlog actually falls. Build the reproducible SDK artifact
-with `tools/build_mt76_wed_kmod.sh`, then compare `.ko` SHA256, `vermagic`, and
+with `tools/build_mt76_wed_kmod.sh` (it applies every patch in `patches/`, not
+only this one, and lists them in its manifest), then compare `.ko` SHA256, `vermagic`, and
 `depends` with the pinned stock OpenWrt 25.12.6 `kmod-mt7915e` before staging.
 
 Before any device trial, compare the candidate against the router's actual

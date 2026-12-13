@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the pinned OpenWrt 25.12.6 mediatek/filogic kmod-mt7915e with the WED RED patch.
+# Build the pinned OpenWrt 25.12.6 mediatek/filogic kmod-mt7915e with every patch in packaging/kernel/mt76/patches.
 set -eu
 WORK=$(cd "$(mkdir -p "${1:-$(pwd)/work}" && echo "${1:-$(pwd)/work}")" && pwd)
 OPENWRT_VERSION=25.12.6
@@ -7,7 +7,7 @@ OPENWRT_COMMIT=64900e756efa667774214f9c6b17c113222e01f7
 MT76_COMMIT=39c960c3ada558b4c2e7915772483d3731573d09
 SDK_URL="https://downloads.openwrt.org/releases/$OPENWRT_VERSION/targets/mediatek/filogic/openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
 SDK_SHA256=1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e
-PATCH_FILE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/packaging/kernel/mt76/patches/900-wifi-mt76-mt7915-tunable-wed-red-watermark.patch
+PATCH_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/packaging/kernel/mt76/patches
 [ "$(uname -m)" = x86_64 ] || { echo "error: OpenWrt SDK build requires x86_64 host" >&2; exit 2; }
 mkdir -p "$WORK/dl" "$WORK/out"
 SDK_TAR=$WORK/dl/openwrt-sdk.tar.zst
@@ -26,7 +26,7 @@ git -C "$OWRT" checkout -q "$OPENWRT_COMMIT"
 for d in kernel/mac80211 kernel/mt76 firmware/wireless-regdb libs/libnl-tiny; do
   rm -rf "$SDK_DIR/package/$d"; mkdir -p "$SDK_DIR/package/$(dirname "$d")"; cp -a "$OWRT/package/$d" "$SDK_DIR/package/$d"
 done
-cp "$PATCH_FILE" "$SDK_DIR/package/kernel/mt76/patches/900-wifi-mt76-mt7915-tunable-wed-red-watermark.patch"
+cp "$PATCH_DIR"/*.patch "$SDK_DIR/package/kernel/mt76/patches/"
 cd "$SDK_DIR"
 printf '%s\n' \
   '# CONFIG_ALL is not set' \
@@ -80,7 +80,7 @@ if [ -n "$STOCK_DIR" ]; then
 fi
 MATCH=false; [ -n "$BUILT_VERMAGIC" ] && [ "$BUILT_VERMAGIC" = "$STOCK_VERMAGIC" ] && MATCH=true
 DEPENDS_MATCH=false; [ -n "$BUILT_DEPENDS" ] && [ "$BUILT_DEPENDS" = "$STOCK_DEPENDS" ] && DEPENDS_MATCH=true
-PATCH_SHA=$(sha256sum "$PATCH_FILE" | awk '{print $1}')
+PATCHES=$(cd "$PATCH_DIR" && sha256sum *.patch | awk '{printf "%s\"%s\": \"%s\"", s, $2, $1; s = ", "}')
 KO_SHA=$(sha256sum "$KO" | awk '{print $1}')
 APK_SHA=$(sha256sum "$APK" | awk '{print $1}')
 APK_BASE=$(basename "$APK")
@@ -90,7 +90,7 @@ cp "$KO" "$WORK/out/mt7915e.ko"; cp "$APK" "$WORK/out/$APK_BASE"
   printf '  "openwrt_version": "%s",\n' "$OPENWRT_VERSION"
   printf '  "openwrt_commit": "%s",\n' "$OPENWRT_COMMIT"
   printf '  "mt76_commit": "%s",\n' "$MT76_COMMIT"
-  printf '  "patch_sha256": "%s",\n' "$PATCH_SHA"
+  printf '  "patches_sha256": {%s},\n' "$PATCHES"
   printf '  "built_ko_sha256": "%s",\n' "$KO_SHA"
   printf '  "built_apk_sha256": "%s",\n' "$APK_SHA"
   printf '  "built_vermagic": "%s",\n' "$BUILT_VERMAGIC"
@@ -105,5 +105,5 @@ cp "$KO" "$WORK/out/mt7915e.ko"; cp "$APK" "$WORK/out/$APK_BASE"
 } > "$WORK/out/mt7915e-manifest.json"
 if command -v jq >/dev/null 2>&1; then jq empty "$WORK/out/mt7915e-manifest.json"; fi
 (cd "$WORK/out" && sha256sum mt7915e.ko "$APK_BASE" mt7915e-manifest.json > SHA256SUMS)
-echo "built: $KO"; echo "vermagic built=$BUILT_VERMAGIC stock=$STOCK_VERMAGIC match=$MATCH"; echo "depends built=$BUILT_DEPENDS stock=$STOCK_DEPENDS match=$DEPENDS_MATCH"; echo "out: $WORK/out"
+echo "built: $KO"; echo "patches: {$PATCHES}"; echo "parameters:"; strings "$KO" | sed -n 's/^parmtype=/  /p'; echo "vermagic built=$BUILT_VERMAGIC stock=$STOCK_VERMAGIC match=$MATCH"; echo "depends built=$BUILT_DEPENDS stock=$STOCK_DEPENDS match=$DEPENDS_MATCH"; echo "out: $WORK/out"
 [ "$MATCH" = true ] && [ "$DEPENDS_MATCH" = true ] || { echo "error: built/stock vermagic or depends mismatch/unavailable" >&2; exit 1; }

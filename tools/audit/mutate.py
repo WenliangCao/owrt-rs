@@ -365,6 +365,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
     p.add_argument("--candidate", default="HEAD")
+    p.add_argument("--current-only", action="store_true",
+                   help="run the five-component mutation set against the candidate only")
     p.add_argument("--prior-tests", default="5a4a8d36ea70be4ecc71320e06523448379289e9")
     args = p.parse_args()
     if os.environ.get("CARGO_BUILD_TARGET"):
@@ -372,6 +374,11 @@ def main():
     root = args.output.resolve()
     root.mkdir()
     os.environ["TMPDIR"] = str(root)
+    if args.current_only:
+        expected = len(cases(False))
+        if not expected or check(root / "new", args.candidate, False) != expected:
+            raise SystemExit("some candidate mutations survived")
+        return
     before = check(root / "old", "9ff2a206", True)
     after = check(root / "new", args.candidate, False)
     if (before, after) != (8, 20):

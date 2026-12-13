@@ -41,6 +41,13 @@ class Repository(unittest.TestCase):
     def setUpClass(cls):
         cls.tracked = git_paths("ls-files", "-z")
 
+    def test_target_inventory_matches_component_manifests(self):
+        makefile = (ROOT / "Makefile").read_text()
+        names = re.search(r"^COMPONENTS := (.+)$", makefile, re.M)[1].split()
+        components = [p for p in self.tracked if p.startswith("components/")
+                      and p.endswith("/Cargo.toml") and p != "components/dnsmasq/fuzz/Cargo.toml"]
+        self.assertCountEqual(components, [f"components/{name}/Cargo.toml" for name in names])
+
     def test_artifacts_stay_local(self):
         # .gitignore alone does not catch already tracked or force-added files.
         ignored = git_paths("ls-files", "-z", "--cached", "--ignored", "--exclude-from=.gitignore")
@@ -61,6 +68,16 @@ class Repository(unittest.TestCase):
             for link in re.findall(r"\]\(([^:#?\s)]+\.md)(?=[#?)])", text):
                 target = (ROOT / path).parent.joinpath(link).resolve()
                 self.assertTrue(str(target.relative_to(ROOT)) in self.tracked, f"{path}: {link}")
+
+    def test_driver_patches_apply_with_p1(self):
+        # OpenWrt applies package patches with -p1 and skips other layouts.
+        patches = [p for p in self.tracked if re.fullmatch(r"packaging/kernel/[^/]+/patches/[^/]+\.patch", p)]
+        self.assertTrue(patches)
+        for path in sorted(patches):
+            files = re.findall(r"^--- (\S+).*\n\+\+\+ (\S+)", (ROOT / path).read_text(), re.M)
+            self.assertTrue(files, path)
+            for old, new in files:
+                self.assertEqual((old[:2], new[:2]), ("a/", "b/"), f"{path}: {old}")
 
     def test_decisions_are_discoverable(self):
         names = {Path(p).name for p in self.tracked

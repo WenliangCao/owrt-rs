@@ -2539,27 +2539,7 @@ mod tests {
     #[test]
     fn release_source_is_the_frozen_product() {
         let spec = spec();
-        let commit = crate::history::resolve_commit(
-            &util::repo(),
-            spec["dnsmasq_build"]["source_commit"].as_str().unwrap(),
-        )
-        .unwrap();
-        let present = std::process::Command::new("git")
-            .args([
-                "-C",
-                &util::display(&util::repo()),
-                "cat-file",
-                "-e",
-                &format!("{commit}^{{commit}}"),
-            ])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success();
-        if !present {
-            eprintln!("shallow checkout lacks the accepted dnsmasq commit");
-            return;
-        }
+        // Missing history must fail the same archive operation as a release.
         let (count, digest, _) = release_identity(&spec["dnsmasq_build"]);
         assert_eq!(count, 212);
         assert_eq!(

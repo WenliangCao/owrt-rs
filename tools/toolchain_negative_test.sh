@@ -59,13 +59,20 @@ fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-sed 's/^channel = .*/channel = "0.0.0-nonexistent"/' rust-toolchain.toml > "$tmp/bad.toml"
-cp rust-toolchain.toml "$tmp/good.toml"
-cp "$tmp/bad.toml" rust-toolchain.toml
-expect 1 "bogus pin refused" sh tools/toolchain_identity.sh
-mv rust-toolchain.toml "$tmp/parked.toml"
-expect 1 "missing pin refused" sh tools/toolchain_identity.sh
-cp "$tmp/good.toml" rust-toolchain.toml
+# Never move or overwrite the live pin, even on interruption. Run from the
+# fixture so rustup cannot silently pick the caller's directory override.
+mkdir "$tmp/tools"
+cp tools/toolchain_identity.sh "$tmp/tools/"
+sed 's/^channel = .*/channel = "0.0.0-nonexistent"/' rust-toolchain.toml > "$tmp/rust-toolchain.toml"
+(
+    cd "$tmp"
+    # Keep rustup offline and test the identity comparison itself.
+    export RUSTUP_TOOLCHAIN="$pin"
+    expect 1 "bogus pin refused" sh tools/toolchain_identity.sh
+    mv rust-toolchain.toml parked.toml
+    expect 1 "missing pin refused" sh tools/toolchain_identity.sh
+    exit "$fail"
+)
 
 [ "$fail" = 0 ] || exit 1
 echo "toolchain negative checks: all as expected"
