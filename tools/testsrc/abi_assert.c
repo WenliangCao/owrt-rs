@@ -192,3 +192,8 @@ A(sizeof(struct icmp6_filter) == 32 && ICMP6_FILTER == 1 && IPPROTO_ICMPV6 == 58
 A(SO_BINDTODEVICE == 25 && SO_PRIORITY == 12 && IPPROTO_RAW == 255);
 A(IPV6_CHECKSUM == 7 && IPV6_RECVPKTINFO == 49 && IPV6_PKTINFO == 50);
 A(IPV6_RECVHOPLIMIT == 51 && IPV6_HOPLIMIT == 52);
+
+/* components/platform/src/httpd.rs: block-device CGI downloads. */
+#include <sys/ioctl.h>
+#include <linux/fs.h>
+_Static_assert(BLKGETSIZE64 == 0x80081272UL, "Linux LP64 BLKGETSIZE64");
