@@ -21,6 +21,13 @@ python3 -B packaging/cgi-io/build.py --host "$SDK/host" --root "$PUBLIC_V041_ROO
 C 已被替换或上游包缺失均拒绝。`build.py` 不安装它。将来如要发版，仍须通过
 正常 CI、签名、隔离镜像与设备验收；原 C 文件随包再分发须保留原包许可与对应源码。
 
+SDK 的 `--no-network --no-cache` 不能单独作为离线证明；即使下载器失败，本地安装
+和移除也可能成功。在两次已安装版本查询及试装/卸载时，一律额外指定
+`--repositories-file /dev/null`，私有 PATH 只提供 SDK 包装器需要的 bash、dirname
+和一个记录后退出的假 wget。任何尝试都拒绝整轮结果。`check.py` 还分别用返回成功
+但调用过该记录器的本地 add/del 夹具，确认能在两条路径上检测到尝试。无外部地址、
+无真实下载器，不把退出码 0 当作离线证明。该约束针对上述固定版 SDK 和夹具。
+
 包只增加 `/usr/libexec/owrt-cgi-io/stock`、`/usr/sbin/owrt-select-cgi-io` 和包清单，
 无 postinst、开机脚本、自动切换或新服务。依赖确切版本的 `cgi-io` 和 `uhttpd`。
 两个包在标准布局由原有清单提供；只有内容哈希还能证明实际安装的是对应的 Rust 构建。

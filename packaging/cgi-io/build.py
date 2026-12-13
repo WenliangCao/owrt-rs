@@ -31,6 +31,30 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def offline(apk, root, *args):
+    """Only the local database and explicit APK. No index or external downloader.
+
+    The SDK apk can ignore wget's failure and still report a successful
+    transaction. Catch the *attempt*, even on zero exit. Its bash launcher
+    only needs dirname. Put no actual downloader on PATH.
+    """
+    with tempfile.TemporaryDirectory(prefix="cgi-apk-", dir="/tmp") as tmp:
+        directory = Path(tmp)
+        for name in ("bash", "dirname"):
+            (directory / name).symlink_to(shutil.which(name))
+        trap = directory / "wget"
+        marker = directory / "attempt"
+        trap.write_text('#!/bin/sh\n: > "$OWRT_CGI_APK_ATTEMPT"\nexit 4\n')
+        trap.chmod(0o700)
+        proc = sp.run([apk, "--root", root, "--no-network", "--no-cache",
+                       "--repositories-file", "/dev/null", *args],
+                      env=dict(os.environ, PATH=tmp, OWRT_CGI_APK_ATTEMPT=str(marker)),
+                      stdout=sp.PIPE)
+        require(not marker.exists(), "apk attempted a repository download")
+        proc.check_returncode()
+        return proc.stdout
+
+
 def verify_elf(elf, qemu):
     header = sp.check_output(["readelf", "-hl", elf], text=True)
     require("AArch64" in header and "INTERP" not in header, "expected static Filogic ELF")
@@ -48,9 +72,8 @@ def build(host, root, elf, out, qemu):
     require(not stock.is_symlink() and stock.resolve().is_relative_to(root)
             and sha(stock) == STOCK_SHA, "wrong upstream CGI helper")
     for package, version in (("cgi-io", C_VERSION), ("uhttpd", HTTP_VERSION)):
-        info = sp.check_output([apk, "--no-network", "--no-cache", "--root", root,
-                                "query", "--installed", "--fields", "name,version",
-                                "--format", "json", package])
+        info = offline(apk, root, "query", "--installed", "--fields", "name,version",
+                       "--format", "json", package)
         require(json.loads(info) == [{"name": package, "version": version}],
                 f"wrong source package: {package}")
     verify_elf(elf, qemu)

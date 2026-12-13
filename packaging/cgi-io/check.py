@@ -16,7 +16,7 @@ import subprocess as sp
 import tempfile
 
 from build import (COPY, ENTRIES, NAME, SELECTOR, SERVER, STOCK_SHA, TARGET, build,
-                   require, sha, verify_elf)
+                   offline, require, sha, verify_elf)
 
 ROOT_SHA = "c45689d41e3de807aeefd69b91e5b479a5f6e0938053b91901e905670d8d7ec6"
 SDK_MK = "f90939cea60780c8ec188d2dac22b2b4ac2b84cee16fb120480a5d6c5f55c5c2"
@@ -139,12 +139,26 @@ def check(host, image, base, native, small, qemu, work):
             "old CGI helper still present or Rust mismatch")
     sizes["rust_only"] = squash(mk, experiment, work / "rust.sq")
 
-    def transact(action, what):
-        cmd = [apk, "--root", root, "--arch", "aarch64_cortex-a53", "--no-network",
-               "--no-cache", "--sync=no", "--no-logfile", "--no-scripts", "--allow-untrusted"]
+    def transact(action, what, program=apk):
+        cmd = ["--arch", "aarch64_cortex-a53", "--sync=no", "--no-logfile",
+               "--no-scripts", "--allow-untrusted"]
         if action == "add":
             cmd += ["--usermode", "--initdb"]
-        sp.check_output([*cmd, action, what])
+        offline(program, root, *cmd, action, what)
+
+    # Real SDK transactions must never try wget. Separately, prove both
+    # paths detect an invocation hidden by a successful package tool.
+    # This fixture has no address, access to wget, or external inputs.
+    control = work / "apk-negative"
+    control.write_text('#!/bin/sh\nwget || :\nexit 0\n')
+    control.chmod(0o700)
+    for action, arg in [("add", package), ("del", NAME)]:
+        try:
+            transact(action, arg, control)
+        except ValueError as err:
+            require(str(err) == "apk attempted a repository download", "wrong rejection")
+        else:
+            raise ValueError(f"{action} accepted a hidden downloader invocation")
 
     transact("add", package)
     backup = root / COPY
@@ -209,6 +223,7 @@ def check(host, image, base, native, small, qemu, work):
             "native_sha256": sha(native), "httpd_before_sha256": sha(base),
             "selector_apk_bytes": package.stat().st_size, "selector_apk_sha256": sha(package),
             "squashfs": sizes, "qemu_distinct_entries": len(oracle),
+            "apk_offline": "empty repositories; query/add/del: 0 wget; masked add/del: rejected",
             "activation": "inactive/mismatch/enable/idempotent/server replacement/restore/"
                           "bad backup/unknown helper/uninstall passed"}
 
