@@ -7,6 +7,7 @@
 use crate::obj::strmatch_len;
 use owrt_ubus::json::{self, Json};
 use std::io;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AclType {
@@ -17,14 +18,18 @@ pub enum AclType {
     Send,
 }
 
+/// A file selects exactly one identity. The numeric ID used to match the
+/// peer and the original name returned by ACL query must stay together.
+enum Principal {
+    User { uid: u32, name: String },
+    Group { gid: u32, name: String },
+}
+
 pub struct AclEntry {
     /// Object pattern with any trailing `*` stripped.
     key: Vec<u8>,
     partial: bool,
-    user: Option<String>,
-    group: Option<String>,
-    uid: i64,
-    gid: i64,
+    principal: Rc<Principal>,
     methods: Vec<String>,
     /// The `acl` table of an access entry, kept as JSON for `acl query`.
     priv_acl: Option<Json>,
@@ -172,26 +177,17 @@ fn acl_files(dir: &str) -> Vec<String> {
 
 impl AclEntry {
     fn matches_cred(&self, cred: &Cred) -> bool {
-        if self.uid != -1 && cred.uid as i64 == self.uid {
-            return true;
+        match self.principal.as_ref() {
+            Principal::User { uid, .. } => cred.uid == *uid,
+            Principal::Group { gid, .. } => cred.gid == *gid || cred.extra_gid.contains(gid),
         }
-        if self.gid != -1 {
-            if cred.gid as i64 == self.gid {
-                return true;
-            }
-            if cred.extra_gid.iter().any(|g| *g as i64 == self.gid) {
-                return true;
-            }
-        }
-        false
     }
 
-    pub fn user(&self) -> Option<&str> {
-        self.user.as_deref()
-    }
-
-    pub fn group(&self) -> Option<&str> {
-        self.group.as_deref()
+    pub fn principal_field(&self) -> (&'static str, &str) {
+        match self.principal.as_ref() {
+            Principal::User { name, .. } => ("user", name),
+            Principal::Group { name, .. } => ("group", name),
+        }
     }
 }
 
@@ -231,20 +227,19 @@ pub(crate) fn parse_document(
     let doc = json::parse(text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
     // `user` wins over `group`; a file with neither is ignored entirely.
-    let (user, group, uid, gid) = match (
-        doc.get("user").and_then(Json::as_str),
-        doc.get("group").and_then(Json::as_str),
-    ) {
-        (Some(u), _) => {
-            let uid = user_id(u).unwrap_or(0) as i64;
-            (Some(u.to_owned()), None, uid, -1)
+    let principal = Rc::new(if let Some(name) = doc.get("user").and_then(Json::as_str) {
+        Principal::User {
+            uid: user_id(name).unwrap_or(0),
+            name: name.to_owned(),
         }
-        (None, Some(g)) => {
-            let gid = group_id(g).unwrap_or(0) as i64;
-            (None, Some(g.to_owned()), -1, gid)
+    } else if let Some(name) = doc.get("group").and_then(Json::as_str) {
+        Principal::Group {
+            gid: group_id(name).unwrap_or(0),
+            name: name.to_owned(),
         }
-        _ => return Ok(Vec::new()),
-    };
+    } else {
+        return Ok(Vec::new());
+    });
 
     let mut out = Vec::new();
     let mut push = |obj: &str, f: &dyn Fn(&mut AclEntry)| {
@@ -256,10 +251,7 @@ pub(crate) fn parse_document(
         let mut e = AclEntry {
             key: key.as_bytes().to_vec(),
             partial,
-            user: user.clone(),
-            group: group.clone(),
-            uid,
-            gid,
+            principal: Rc::clone(&principal),
             methods: Vec::new(),
             priv_acl: None,
             subscribe: false,
