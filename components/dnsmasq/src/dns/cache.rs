@@ -272,6 +272,14 @@ struct ContentBlock {
     entries: Box<[Option<Entry>]>,
 }
 
+impl ContentBlock {
+    fn empty(len: usize) -> Arc<Self> {
+        Arc::new(Self {
+            entries: vec![None; len].into_boxed_slice(),
+        })
+    }
+}
+
 type NameIndex = HashMap<Arc<[u8]>, SlotIndices>;
 
 #[derive(Clone, Copy)]
@@ -382,9 +390,7 @@ impl Cache {
             .map(|block| {
                 let start = block * CONTENT_BLOCK_SLOTS;
                 let len = (capacity - start).min(CONTENT_BLOCK_SLOTS);
-                Arc::new(ContentBlock {
-                    entries: vec![None; len].into_boxed_slice(),
-                })
+                ContentBlock::empty(len)
             })
             .collect();
         Self {
@@ -434,12 +440,15 @@ impl Cache {
         self.name_revision = self.name_revision.saturating_add(1);
         self.expiry_lower_bound = i64::MAX;
         let capacity = self.slots.len();
-        // Each root's uniqueness is a block-level property. Detach once before
-        // clearing that block, in the same record order, instead of repeating
-        // Arc's atomic ownership check for every slot in the block.
-        for block in 0..self.content.len() {
-            for entry in &mut Arc::make_mut(&mut self.content[block]).entries {
-                *entry = None;
+        for block in &mut self.content {
+            if let Some(unique) = Arc::get_mut(block) {
+                for entry in &mut unique.entries {
+                    *entry = None;
+                }
+            } else {
+                // A snapshot still owns the old entries. Do not copy records
+                // or negative authorities only to discard them in this view.
+                *block = ContentBlock::empty(block.entries.len());
             }
         }
         for (index, slot) in self.slots.iter_mut().enumerate() {

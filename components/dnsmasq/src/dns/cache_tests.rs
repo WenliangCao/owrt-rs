@@ -522,6 +522,11 @@ fn tcp_snapshot_clear_is_private_at_zero_small_and_large_capacity() {
             if capacity == 0 { Vec::new() } else { vec![7] }
         );
         assert!(lookup(&mut child, "capacity.snapshot.test", Kind::Ipv4, 100).is_empty());
+        assert_eq!(child.content.len(), parent.content.len());
+        for (inherited, cleared) in parent.content.iter().zip(&child.content) {
+            assert_eq!(cleared.entries.len(), inherited.entries.len());
+            assert!(!Arc::ptr_eq(inherited, cleared));
+        }
         check_ownership(&parent);
         check_ownership(&child);
     }
@@ -531,7 +536,9 @@ fn tcp_snapshot_clear_is_private_at_zero_small_and_large_capacity() {
 fn clear_reuses_only_unique_roots_without_allocated_buckets() {
     let mut cache = Cache::new(128, Policy::default());
     let empty_root = Arc::as_ptr(&cache.names[0]);
+    let first_block = Arc::as_ptr(&cache.content[0]);
     cache.clear();
+    assert_eq!(Arc::as_ptr(&cache.content[0]), first_block);
     assert_eq!(Arc::as_ptr(&cache.names[0]), empty_root);
     assert_eq!(cache.names[0].capacity(), 0);
 
