@@ -139,6 +139,7 @@ fn lower_header_name(name: &str) -> Cow<'static, str> {
 }
 
 /// OpenWrt 25.12.6 shares these limits between header fields and trailers.
+const MAX_HEAD_LINE: usize = 4096;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADER_FIELDS: usize = 100;
 
@@ -479,7 +480,7 @@ impl HeadDeadline {
 
     /// A read timed out before any byte of the head: idle if budget remains,
     /// the usual timeout error otherwise.
-    fn idle(&self) -> io::Result<HeadLine> {
+    fn idle(&self) -> io::Result<HeadLine<'static>> {
         if self.linger.is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -492,9 +493,9 @@ impl HeadDeadline {
 }
 
 /// Outcome of a bounded head-line read.
-enum HeadLine {
+enum HeadLine<'a> {
     /// A complete line (its trailing CRLF/LF included), within the cap.
-    Line,
+    Line(&'a [u8]),
     /// Peer closed before any bytes of this line.
     Eof,
     /// The line exceeded the cap before a newline arrived.
@@ -503,72 +504,98 @@ enum HeadLine {
     Idle,
 }
 
-/// Read one line (up to and including LF) into `raw`, buffering at most
-/// `max` bytes. uhttpd caps the request/header buffer at 4 KiB and answers
-/// 413 rather than reading an unbounded line into memory.
-fn read_head_line<R: Read>(
-    reader: &mut BufReader<R>,
-    raw: &mut Vec<u8>,
-    max: usize,
-    deadline: Option<&HeadDeadline>,
-    first_line: bool,
-) -> io::Result<HeadLine> {
-    raw.clear();
-    loop {
-        // No byte of this head has arrived yet: the linger, if any, applies.
-        let first_byte = first_line && raw.is_empty();
-        if let Some(deadline) = deadline {
-            if reader.buffer().is_empty() {
-                // Only fill_buf on an empty buffer can read the transport.
-                deadline.arm(first_byte)?;
-            } else {
-                // Buffered or pipelined input must still obey the same
-                // whole-head deadline; it just needs no socket option.
-                deadline.remaining()?;
+/// Both sources include LF, cap each line separately and return even a
+/// final partial line. Only the worker can read a transport or go idle.
+trait HeadLines {
+    fn next_line(&mut self, first_line: bool) -> io::Result<HeadLine<'_>>;
+}
+
+/// Only scan the bytes we already have. Calling skip_until on a socket
+/// reader would bypass line limits and the whole-head deadline.
+fn take_line<'a>(input: &mut &'a [u8]) -> io::Result<&'a [u8]> {
+    let bytes = *input;
+    let len = input.skip_until(b'\n')?;
+    Ok(&bytes[..len])
+}
+
+impl HeadLines for &[u8] {
+    fn next_line(&mut self, _: bool) -> io::Result<HeadLine<'_>> {
+        let line = take_line(self)?;
+        Ok(match line.len() {
+            0 => HeadLine::Eof,
+            1..=MAX_HEAD_LINE => HeadLine::Line(line),
+            _ => HeadLine::TooLong,
+        })
+    }
+}
+
+struct WorkerHead<'a, R> {
+    reader: &'a mut BufReader<R>,
+    raw: &'a mut Vec<u8>,
+    deadline: Option<&'a HeadDeadline>,
+}
+
+impl<R: Read> HeadLines for WorkerHead<'_, R> {
+    fn next_line(&mut self, first_line: bool) -> io::Result<HeadLine<'_>> {
+        let reader = &mut *self.reader;
+        let raw = &mut *self.raw;
+        let deadline = self.deadline;
+        raw.clear();
+        loop {
+            // No byte of this head has arrived yet: the linger, if any, applies.
+            let first_byte = first_line && raw.is_empty();
+            if let Some(deadline) = deadline {
+                if reader.buffer().is_empty() {
+                    // Only fill_buf on an empty buffer can read the transport.
+                    deadline.arm(first_byte)?;
+                } else {
+                    // Buffered or pipelined input must still obey the same
+                    // whole-head deadline; it just needs no socket option.
+                    deadline.remaining()?;
+                }
             }
-        }
-        let chunk = match reader.fill_buf() {
-            Ok(chunk) => chunk,
-            // Concurrent CGI activity can interrupt a socket read. Keep the
-            // partial line and recheck the original deadline before retrying.
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error)
-                if first_byte
-                    && matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-            {
-                return match deadline {
-                    Some(deadline) => deadline.idle(),
-                    None => Err(error),
-                };
+            let mut chunk = match reader.fill_buf() {
+                Ok(chunk) => chunk,
+                // Concurrent CGI activity can interrupt a socket read. Keep the
+                // partial line and recheck the original deadline before retrying.
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error)
+                    if first_byte
+                        && matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                        ) =>
+                {
+                    return match deadline {
+                        Some(deadline) => deadline.idle(),
+                        None => Err(error),
+                    };
+                }
+                Err(error) => return Err(error),
+            };
+            let line = take_line(&mut chunk)?;
+            if line.is_empty() {
+                if raw.is_empty() {
+                    return Ok(HeadLine::Eof);
+                }
+                break;
             }
-            Err(error) => return Err(error),
-        };
-        if chunk.is_empty() {
-            if raw.is_empty() {
-                return Ok(HeadLine::Eof);
-            }
-            break;
-        }
-        if let Some(pos) = chunk.iter().position(|&b| b == b'\n') {
-            if raw.len() + pos + 1 > max {
+            let n = line.len();
+            let complete = line.ends_with(b"\n");
+            if raw.len() + n > MAX_HEAD_LINE {
+                if !complete {
+                    reader.consume(n);
+                }
                 return Ok(HeadLine::TooLong);
             }
-            raw.extend_from_slice(&chunk[..=pos]);
-            reader.consume(pos + 1);
-            break;
-        }
-        let n = chunk.len();
-        if raw.len() + n > max {
+            raw.extend_from_slice(line);
             reader.consume(n);
-            return Ok(HeadLine::TooLong);
+            if complete {
+                break;
+            }
         }
-        raw.extend_from_slice(chunk);
-        reader.consume(n);
+        Ok(HeadLine::Line(raw))
     }
-    Ok(HeadLine::Line)
 }
 
 /// Rejectable header bytes: control characters other than HTAB, and DEL.
@@ -712,13 +739,17 @@ impl HeadBuffer {
         keepalive: bool,
         deadline: Option<&HeadDeadline>,
     ) -> io::Result<ParseOutcome> {
-        read_request_into(reader, keepalive, deadline, &mut self.line, &mut self.spare)
+        let mut lines = WorkerHead {
+            reader,
+            raw: &mut self.line,
+            deadline,
+        };
+        read_request_into(&mut lines, keepalive, &mut self.spare)
     }
 
     /// Parse an already-peeked head. No reader or socket access escapes this call.
-    pub fn read_peeked(&mut self, head: &[u8], keepalive: bool) -> io::Result<ParseOutcome> {
-        let mut reader = BufReader::new(io::Cursor::new(head));
-        self.read_request(&mut reader, keepalive, None)
+    pub fn read_peeked(&mut self, mut head: &[u8], keepalive: bool) -> io::Result<ParseOutcome> {
+        read_request_into(&mut head, keepalive, &mut self.spare)
     }
 
     /// Large headers must not pin their peak capacity while a connection is
@@ -760,35 +791,33 @@ impl HeadBuffer {
     }
 }
 
-fn read_request_into<R: Read>(
-    reader: &mut BufReader<R>,
+fn read_request_into(
+    reader: &mut dyn HeadLines,
     keepalive: bool,
-    deadline: Option<&HeadDeadline>,
-    raw: &mut Vec<u8>,
     spare: &mut Option<Request>,
 ) -> io::Result<ParseOutcome> {
     // Bound leading blank lines separately; uhttpd's field budget excludes
     // the request line and the terminating empty line.
     let mut head_bytes = 0;
     let mut first_line = true;
-    loop {
-        match read_head_line(reader, raw, 4096, deadline, first_line)? {
+    let raw = loop {
+        let raw = match reader.next_line(first_line)? {
             HeadLine::Eof => return Ok(ParseOutcome::Eof),
             HeadLine::Idle => return Ok(ParseOutcome::Idle),
             HeadLine::TooLong => return Ok(bad_line(413, "Request Entity Too Large")),
-            HeadLine::Line => {}
-        }
+            HeadLine::Line(raw) => raw,
+        };
         head_bytes += raw.len();
         if head_bytes > MAX_HEADER_BYTES {
             return Ok(bad_line(413, "Request Entity Too Large"));
         }
         // A stray blank line is input: from here on the whole budget applies.
         first_line = false;
-        if raw.as_slice() == b"\r\n" || raw.as_slice() == b"\n" {
+        if raw == b"\r\n" || raw == b"\n" {
             continue;
         }
-        break;
-    }
+        break raw;
+    };
     let line = String::from_utf8_lossy(raw);
     // strtok(data, " "): runs of spaces separate the three tokens, extra tokens are ignored
     let mut parts = line
@@ -841,11 +870,12 @@ fn read_request_into<R: Read>(
     let mut transfer_encodings = 0;
     let mut ua = None;
     loop {
-        match read_head_line(reader, raw, 4096, deadline, false)? {
+        let raw = match reader.next_line(false)? {
             HeadLine::Eof => return Ok(bad_header(400, "Bad Request", version)),
             HeadLine::TooLong => return Ok(bad_header(413, "Request Entity Too Large", version)),
-            HeadLine::Line | HeadLine::Idle => {}
-        }
+            HeadLine::Line(raw) => raw,
+            HeadLine::Idle => return Ok(ParseOutcome::Idle),
+        };
         let line = String::from_utf8_lossy(raw);
         let trimmed = line.strip_suffix('\n').unwrap_or(&line);
         let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
