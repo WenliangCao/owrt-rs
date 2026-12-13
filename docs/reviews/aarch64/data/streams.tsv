@@ -1,0 +1,6 @@
+encode	decode	adler_entries	adler_guest	crc_entries	crc_guest	crc32x_guest
+-15	-15	0	0	0	0	0
+31	31	0	0	4	3148	512
+15	15	2	13355	0	0	0
+31	47	0	0	4	3148	512
+15	47	2	13355	0	0	0
