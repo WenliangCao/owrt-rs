@@ -69,7 +69,7 @@ impl AddressPolicy {
                 if domain == &[0] {
                     name.len() <= usize::from(name[0]) + 2
                 } else {
-                    suffix_match(&question.canonical_wire(), domain)
+                    suffix_match(question, domain)
                 }
             })
             && !is_allowed_address(address, self.rebind_localhost_ok)
@@ -391,30 +391,18 @@ fn packet_address(packet: &[u8], start: usize, rrtype: u16) -> Option<IpAddr> {
     }
 }
 
-fn suffix_match(name: &[u8], suffix: &[u8]) -> bool {
-    fn labels(mut wire: &[u8]) -> Option<Vec<&[u8]>> {
-        let mut result = Vec::new();
-        while wire.first().copied()? != 0 {
-            let length = usize::from(wire[0]);
-            if length > 63 || wire.len() < length + 1 {
-                return None;
-            }
-            result.push(&wire[1..length + 1]);
-            wire = &wire[length + 1..];
-        }
-        Some(result)
+fn suffix_match(name: &super::wire::Name, domain: &[u8]) -> bool {
+    // Match whole labels, never an arbitrary byte suffix. Only bytes through
+    // the configured root count. A pointer or extended label cannot equal
+    // any length byte in a validated, uncompressed Name.
+    let Ok(end) = skip_name(domain, 0, 0) else {
+        return false;
+    };
+    let mut labels = name.as_wire();
+    while labels.len() > end {
+        labels = &labels[1 + usize::from(labels[0])..];
     }
-    let Some(name) = labels(name) else {
-        return false;
-    };
-    let Some(suffix) = labels(suffix) else {
-        return false;
-    };
-    suffix.len() <= name.len()
-        && name[name.len() - suffix.len()..]
-            .iter()
-            .zip(suffix)
-            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+    labels.eq_ignore_ascii_case(&domain[..end])
 }
 
 pub(super) fn is_allowed_address(address: IpAddr, allow_localhost: bool) -> bool {
