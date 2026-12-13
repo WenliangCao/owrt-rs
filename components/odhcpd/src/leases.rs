@@ -273,22 +273,35 @@ fn state_text(leases: &[Lease], clock: Clock) -> String {
     text
 }
 
+// Trigger identity is ordered, byte-preserving and independent of the
+// search domain. In particular, a name can count here but fail UTF-8
+// conversion when writing host text.
+fn host_mapping(leases: &[Lease], now: u64) -> impl Iterator<Item = (Ipv6Addr, &[u8])> {
+    named_leases(leases, now).flat_map(move |(lease, name)| {
+        lease
+            .addresses
+            .iter()
+            .filter(move |a| remaining(a.valid_until, now) != 0)
+            .map(move |a| (a.address, name))
+    })
+}
+
+fn named_leases(leases: &[Lease], now: u64) -> impl Iterator<Item = (&Lease, &[u8])> {
+    leases
+        .iter()
+        .filter(move |lease| {
+            lease.kind == LeaseKind::Na && lease.bound && lease.valid(now) && lease.hostname_valid
+        })
+        .filter_map(|lease| Some((lease, lease.hostname.as_deref()?)))
+}
+
 fn host_text(leases: &[Lease], config: &Config, clock: Clock) -> BTreeMap<String, String> {
     let mut files = BTreeMap::new();
     for pool in config.pools.iter().filter(|pool| pool.dhcpv6) {
         files.insert(pool.name.clone(), String::new());
     }
-    for lease in leases.iter().filter(|lease| {
-        lease.kind == LeaseKind::Na
-            && lease.bound
-            && lease.valid(clock.seconds())
-            && lease.hostname_valid
-    }) {
-        let Some(name) = lease
-            .hostname
-            .as_deref()
-            .and_then(|name| std::str::from_utf8(name).ok())
-        else {
+    for (lease, name) in named_leases(leases, clock.seconds()) {
+        let Ok(name) = std::str::from_utf8(name) else {
             continue;
         };
         let Some(pool) = config
@@ -298,7 +311,9 @@ fn host_text(leases: &[Lease], config: &Config, clock: Clock) -> BTreeMap<String
         else {
             continue;
         };
-        let text = files.entry(pool.name.clone()).or_default();
+        let text = files
+            .get_mut(&pool.name)
+            .expect("enabled pools initialized above");
         for address in &lease.addresses {
             if remaining(address.valid_until, clock.seconds()) == 0 {
                 continue;
@@ -490,32 +505,20 @@ impl StateFiles {
         if let Some(path) = &config.lease_file {
             atomic_write(path, state_text(leases, clock).as_bytes())?;
         }
-        let hosts = host_text(leases, config, clock);
-        let mapping: Vec<_> = leases
-            .iter()
-            .filter(|lease| {
-                lease.kind == LeaseKind::Na
-                    && lease.bound
-                    && lease.valid(clock.seconds())
-                    && lease.hostname_valid
-            })
-            .flat_map(|lease| {
-                lease
-                    .addresses
-                    .iter()
-                    .filter(|address| remaining(address.valid_until, clock.seconds()) != 0)
-                    .filter_map(|address| {
-                        lease
-                            .hostname
-                            .as_ref()
-                            .map(|name| (address.address, name.clone()))
-                    })
-            })
-            .collect();
-        if self.published_mapping.as_ref() == Some(&mapping) {
+        let current = || host_mapping(leases, clock.seconds());
+        if self.published_mapping.as_ref().is_some_and(|previous| {
+            previous
+                .iter()
+                .map(|(addr, name)| (*addr, name.as_slice()))
+                .eq(current())
+        }) {
             self.poll_trigger(config, clock)?;
             return Ok(false);
         }
+        let mapping = current()
+            .map(|(addr, name)| (addr, name.to_vec()))
+            .collect();
+        let hosts = host_text(leases, config, clock);
         if let Some(directory) = &config.hosts_dir {
             for (name, text) in &hosts {
                 if name.is_empty()
