@@ -167,12 +167,39 @@ def dhcp_cases():
             + [('dnsmasq', 'dhcp/lease.rs', *row, ['dhcp::lease::tests::']) for row in lease])
 
 
+def reply_cases():
+    # Same reply implementation. Compare projections a caller can actually see,
+    # including empty DATA, absent DATA and a single frame carried in Many.
+    rows = [
+        ("absent-status", "code,\n            data: Payloads::Many(Vec::new()),",
+         "code: 0,\n            data: Payloads::Many(Vec::new()),"),
+        ("one-bytes", "Payloads::One(Cow::Owned(data))", 'Payloads::One(Cow::Borrowed(b""))'),
+        ("constant-bytes", "Payloads::One(Cow::Borrowed(data))", 'Payloads::One(Cow::Borrowed(b""))'),
+        ("blob-copy", "data: Payloads::Blob(data),", "data: Payloads::One(Cow::Owned(data.payload().to_vec())),"),
+        ("many-length", "Self::Many(data) => data.len(),", "Self::Many(data) => data.len() + 1,"),
+        ("one-no-single", "Self::One(data) => Some(data),", "Self::One(_) => None,"),
+        ("no-empty-blob", "Some(data.payload()),\n            Self::Many",
+         "(!data.payload().is_empty()).then_some(data.payload()),\n            Self::Many"),
+        ("first-only", "if data.len() == 1 => Some(&data[0]),", "if !data.is_empty() => Some(&data[0]),"),
+        ("missing-one-iter", "Self::One(data) => (Some(data), &[]),", "Self::One(_) => (None, &[]),"),
+        ("missing-blob-iter", "Self::Blob(data) => (Some(data.payload()), &[]),", "Self::Blob(_) => (None, &[]),"),
+        ("reversed-many", "many.iter().map(Vec::as_slice)", "many.iter().rev().map(Vec::as_slice)"),
+        ("unchecked-one", "assert_eq!(index, 0);\n                data\n", "data\n"),
+        ("unchecked-blob", "assert_eq!(index, 0);\n                data.payload()", "data.payload()"),
+        ("many-index", "Self::Many(data) => &data[index],", "Self::Many(data) => &data[0],"),
+    ]
+    return [('rpcd', 'reply.rs', *row, ['reply::tests::']) for row in rows]
+
+
 def location(tree, crate):
     return tree / ("tools" if crate == "owrt-tools" else "components") / crate
 
 
 def boundary_trial(tree, rev, rows, tests=None):
-    sha = snapshot(tree, rev, "components", "tools/owrt-tools")
+    paths = ["components", "tools/owrt-tools"]
+    if any(row[0] == "rpcd" for row in rows):
+        paths.append("packaging/openwrt/owrt-rpcd/files/owrt-rpcd-compat.json")
+    sha = snapshot(tree, rev, *paths)
     if tests:
         source = tree / "prior"
         modules = {location(Path(), crate) / "src" / module for crate, module, *_ in rows}
@@ -210,7 +237,8 @@ def test(tree, crate, filters, log):
     failed = [line[5:].split(" ...")[0] for line in output.splitlines()
               if line.startswith("test ") and line.endswith(" ... FAILED")]
     if run.returncode:
-        if not failed or "test result: FAILED." not in output or "panicked at" not in output:
+        assertion = "panicked at" in output or "note: test did not panic as expected" in output
+        if not failed or "test result: FAILED." not in output or not assertion:
             raise RuntimeError(f"invalid trial; inspect {log.name}")
     elif " ... ok" not in output:
         raise RuntimeError(f"no positive control; inspect {log.name}")
@@ -269,6 +297,10 @@ def main():
     prior = boundary_trial(root / "released-files", "v0.4.1", dhcp_cases())
     current = boundary_trial(root / "current-files", "v0.4.1", dhcp_cases(), args.candidate)
     if current != len(dhcp_cases()):
+        raise ValueError((prior, current))
+    prior = boundary_trial(root / "released-replies", "9ff2a206", reply_cases())
+    current = boundary_trial(root / "current-replies", "9ff2a206", reply_cases(), args.candidate)
+    if current != len(reply_cases()):
         raise ValueError((prior, current))
 
 
