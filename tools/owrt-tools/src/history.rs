@@ -3,7 +3,7 @@
 //! Only Git lookups are translated; source hashes and evidence IDs keep
 //! naming the original commit.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::util::{self, ensure, is_hex, Result};
@@ -17,30 +17,42 @@ pub fn resolve_commit(repo: &Path, commit: &str) -> Result<String> {
     );
     let text = util::read_text(&repo.join(COMMIT_MAP))?;
     let mut lines = text.lines();
-    let header: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
     ensure!(
-        header == ["old", "new"],
+        lines
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .eq(["old", "new"]),
         "invalid privacy commit-map header"
     );
-    let mut mapping = BTreeMap::new();
+    let valid = |id: &str| is_hex(id, 40) && id.bytes().any(|byte| byte != b'0');
+    let mut result = commit;
+    // With the checked-in order, equal fixed-width IDs must be adjacent.
+    // A cheap pass avoids storing every ID. Still accept unsorted maps.
+    let ordered = lines.clone().map(str::trim_start).is_sorted();
+    let mut previous = None;
+    let mut seen = BTreeSet::new();
     for line in lines {
-        let fields: Vec<&str> = line.split_whitespace().collect();
+        // Split at the fixed-width ID only if it ends on a character boundary.
+        let (old, rest) = line.trim().split_at_checked(40).unwrap_or_default();
+        let new = rest.trim_start();
         ensure!(
-            fields.len() == 2
-                && fields
-                    .iter()
-                    .all(|field| is_hex(field, 40) && *field != "0".repeat(40)),
+            new.len() < rest.len() && valid(old) && valid(new),
             "invalid privacy commit-map entry"
         );
         ensure!(
-            mapping.insert(fields[0], fields[1]).is_none(),
+            if ordered {
+                previous.replace(old) != Some(old)
+            } else {
+                seen.insert(old)
+            },
             "duplicate privacy commit-map entry"
         );
+        if old == commit {
+            result = new;
+        }
     }
-    Ok(mapping
-        .get(commit)
-        .map_or(commit, |sanitized| sanitized)
-        .to_owned())
+    Ok(result.to_owned())
 }
 
 #[cfg(test)]
