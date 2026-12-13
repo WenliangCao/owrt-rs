@@ -14,6 +14,8 @@ struct Fake {
     rs: usize,
     resets: usize,
     seq: u8,
+    iid_draws: u64,
+    no_iid: bool,
     fail_random: bool,
     fail_send: bool,
     carrier: bool,
@@ -38,11 +40,15 @@ impl Transport for Fake {
     fn carrier_changed(&mut self) -> io::Result<bool> {
         Ok(self.carrier)
     }
-    fn interface(&mut self) -> Option<Interface> {
-        Some(Interface {
-            id: 1u64.to_be_bytes(),
-            point_to_point: false,
-        })
+    fn iid(&mut self) -> Option<[u8; 8]> {
+        if self.no_iid {
+            return None;
+        }
+        self.iid_draws += 1;
+        Some(self.iid_draws.to_be_bytes())
+    }
+    fn point_to_point(&self) -> bool {
+        false
     }
     fn mac(&self) -> Option<[u8; 6]> {
         Some([2, 0, 0, 0, 0, 1])
@@ -526,4 +532,92 @@ fn withdraw_final_delegation_before_rediscovery() {
     let new = Options::parse(&io.sent.last().unwrap()[4..]).unwrap();
     assert!(new.first(2).is_none());
     assert_eq!(&new.first(25).unwrap()[25..], &[0; 16]);
+}
+
+#[test]
+fn carrier_cycles_retain_the_slaac_identity() {
+    // Same PIO and deterministic -i random source as carrier.c. A failed
+    // first lookup must not poison later attempts. After success, neither
+    // DHCP resets nor twenty down/up cycles may draw a second identity.
+    let cfg = config("-irandom");
+    let mut io = Fake::default();
+    let mut driver = new(&cfg, &mut io);
+    let ra = [
+        134, 0, 0, 0, 64, 128, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0, 3, 4, 64, 192, 0, 0, 14, 16, 0, 0, 7,
+        8, 0, 0, 0, 0, 0x20, 1, 0x0d, 0xb8, 0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    io.no_iid = true;
+    io.ra.push_back(ra.to_vec());
+    run(&mut driver, &mut io, 0);
+    assert!(driver.ra.addresses.is_empty());
+    io.no_iid = false;
+    for cycle in 0..=20 {
+        let t = 3 * cycle;
+        // Ten down/up pairs arrive as separate turns. The other ten
+        // are drained together (carrier_order), ready alongside this RA.
+        if cycle > 0 && cycle <= 10 {
+            io.carrier = true;
+            run(&mut driver, &mut io, t - 1);
+            run(&mut driver, &mut io, t);
+        }
+        io.carrier = cycle > 10;
+        io.ra.push_back(ra.to_vec());
+        run(&mut driver, &mut io, t + 1);
+        io.carrier = false;
+        assert_eq!(io.iid_draws, 1, "cycle {cycle}");
+        assert_eq!(driver.ra.addresses.len(), 1);
+        assert_eq!(
+            driver.ra.addresses[0].value,
+            "2001:db8:1234:5678::1".parse::<Ipv6Addr>().unwrap()
+        );
+    }
+    assert_eq!(io.resets, 31); // first managed prefix + 20 edges + 10 pairs
+    let mut refresh = ra;
+    refresh[20..24].copy_from_slice(&90u32.to_be_bytes());
+    refresh[24..28].copy_from_slice(&45u32.to_be_bytes());
+    io.ra.push_back(refresh.to_vec());
+    run(&mut driver, &mut io, 62);
+    assert_eq!(
+        env(&driver, 62)["RA_ADDRESSES"],
+        "2001:db8:1234:5678::1/64,45,90,0,0"
+    );
+
+    refresh[23] = 150;
+    refresh[27] = 75;
+    io.ra.push_back(refresh.to_vec());
+    run(&mut driver, &mut io, 63);
+    assert_eq!(
+        env(&driver, 63)["RA_ADDRESSES"],
+        "2001:db8:1234:5678::1/64,75,150,0,0"
+    );
+
+    refresh[20..28].fill(0);
+    io.ra.push_back(refresh.to_vec());
+    run(&mut driver, &mut io, 64);
+    assert!(driver.ra.addresses.is_empty());
+    assert_eq!(env(&driver, 64)["RA_ADDRESSES"], "");
+    refresh[23] = 10;
+    refresh[27] = 5;
+    io.ra.push_back(refresh.to_vec());
+    run(&mut driver, &mut io, 65);
+    run(&mut driver, &mut io, 74);
+    assert_eq!(
+        env(&driver, 74)["RA_ADDRESSES"],
+        "2001:db8:1234:5678::1/64,0,1,0,0"
+    );
+    run(&mut driver, &mut io, 75);
+    assert!(driver.ra.addresses.is_empty());
+    assert_eq!(io.iid_draws, 1);
+
+    // RTM_DELLINK ends this owner (link::tests::carrier_order). A
+    // supervisor's replacement must not inherit the previous identity.
+    drop(driver);
+    let mut replacement = Driver::new(&cfg, Time(76000), io.identity(&cfg.dhcp));
+    io.ra.push_back(ra.to_vec());
+    run(&mut replacement, &mut io, 76);
+    assert_eq!(io.iid_draws, 2);
+    assert_eq!(
+        env(&replacement, 76)["RA_ADDRESSES"],
+        "2001:db8:1234:5678::2/64,1800,3600,0,0"
+    );
 }

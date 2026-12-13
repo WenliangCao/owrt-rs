@@ -62,7 +62,8 @@ trait Transport {
     fn identity(&self, d: &Dhcp) -> Identity;
     fn reconfigure(&mut self, d: &Dhcp) -> io::Result<()>;
     fn carrier_changed(&mut self) -> io::Result<bool>;
-    fn interface(&mut self) -> Option<Interface>;
+    fn iid(&mut self) -> Option<[u8; 8]>;
+    fn point_to_point(&self) -> bool;
     fn mac(&self) -> Option<[u8; 6]>;
     fn index(&self) -> u32;
     fn receive(&mut self, channel: Channel, buf: &mut [u8]) -> io::Result<Option<Datagram>>;
@@ -115,9 +116,12 @@ impl Transport for Linux<'_> {
     fn carrier_changed(&mut self) -> io::Result<bool> {
         self.link.changed(&mut [0; 8192])
     }
-    fn interface(&mut self) -> Option<Interface> {
+    fn iid(&mut self) -> Option<[u8; 8]> {
         self.link
-            .interface(self.cfg.ra.iid, &mut || random(&mut self.random))
+            .iid(self.cfg.ra.iid, &mut || random(&mut self.random))
+    }
+    fn point_to_point(&self) -> bool {
+        self.link.point_to_point()
     }
     fn mac(&self) -> Option<[u8; 6]> {
         self.link.mac()
@@ -145,6 +149,9 @@ struct Driver<'a> {
     base: Dhcp,
     client: Client,
     ra: RouterState,
+    // Same lifetime as this interface's RA table. A DHCP restart or
+    // carrier cycle does not retire SLAAC addresses derived with this IID.
+    iid: Option<[u8; 8]>,
     seen_ra: bool,
     rs: Solicitations,
     bus: Bus,
@@ -159,6 +166,7 @@ impl<'a> Driver<'a> {
             base: cfg.dhcp.clone(),
             client: Client::new(now, cfg.dhcp.clone(), id),
             ra: RouterState::default(),
+            iid: None,
             seen_ra: false,
             rs: Solicitations::start(now),
             bus: Bus::default(),
@@ -280,7 +288,13 @@ impl<'a> Driver<'a> {
         let old_prefixes = self.ra.addresses.len();
         let mut changed = self.ra.expire(now);
         if ready {
-            let interface = io.interface();
+            if self.iid.is_none() {
+                self.iid = io.iid();
+            }
+            let interface = self.iid.map(|id| Interface {
+                id,
+                point_to_point: io.point_to_point(),
+            });
             let mut buf = [0; 1500];
             for _ in 0..BURST {
                 let Some(meta) = datagram(io, Channel::Router, &mut buf)? else {

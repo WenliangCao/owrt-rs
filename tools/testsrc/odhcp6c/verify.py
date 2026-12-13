@@ -149,6 +149,14 @@ def differential(directory, c, r):
     print(f'common: traces={len(equivalent)} rows={len(rows)} lines={len(original.splitlines())} '
           f'bytes={len(original)} sha256={digest(original)} negative_controls=3')
 
+    traces = cases.transitions()
+    previous, actual = execute(row for group in traces for row in group)
+    check(len(traces) == 244 and digest(previous) ==
+          '8a8d76df06a488c32fadef458d1819b54160f22c5c195654bcd430f4f5e1c7ea',
+          'renewal/RA projection changed')
+    matching(previous, actual)
+    print(f'transitions: traces={len(traces)} bytes={len(actual)} sha256={digest(actual)}')
+
     withdrawn, projection = execute(cases.final_withdrawal())
     check(digest(withdrawn) == '6bcb612a22c4d04db8c2ba301736bd23638aa4fc019cf0a6357448d9ba3e1cd3',
           'last-withdrawal C projection changed')
@@ -227,6 +235,19 @@ def help_abi(prefix, root):
     print(f'CLI: {len(output)} stderr bytes exit=1 sha256={digest(output)}')
 
 
+def carrier_fixture(directory, cc, prefix, rust_test):
+    exe = directory / 'carrier'
+    source = directory / 'odhcp6c/src'
+    run([cc, '-std=gnu11', '-D_GNU_SOURCE', '-Os', '-ffunction-sections',
+         '-fdata-sections', '-I', source, '-I', directory, '-I', directory / 'ubus',
+         HERE / 'carrier.c', source / 'config.c', '-Wl,--gc-sections', '-lresolv', '-o', exe])
+    report = run([*prefix, exe])
+    check(report == b'cycles=20 coalesced=10 draws=1 address_counts=1,1,1,0,1,0\n', 'carrier oracle changed')
+    case = 'runtime::tests::carrier_cycles_retain_the_slaac_identity'
+    check(b'1 passed' in run([*rust_test, '--exact', case]), 'missing Rust carrier test')
+    print('carrier: ' + report.decode().strip())
+
+
 def argument_fixture(directory, cc, prefix):
     exe = directory / 'cli'
     source = directory / 'odhcp6c/src'
@@ -273,6 +294,7 @@ def main():
         r = [*prefix, build(True)]
         cli = run([*r, '--exact', 'client::oracle::netifd_argument_to_first_packet'])
         check(b'1 passed' in cli, 'missing Rust CLI-to-wire test')
+        carrier_fixture(directory, cc, prefix, r)
         projection = differential(directory, c, r)
         if args.bench:
             fast = [*prefix, oracle(directory, cc, '3')]

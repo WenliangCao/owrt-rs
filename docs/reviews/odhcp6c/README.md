@@ -84,13 +84,49 @@ not services, network tools or general input decoders.
 
 | Check | Result and scope |
 | --- | --- |
-| Native test suite | 41 passed on Linux x86-64 and 41 passed with SDK/QEMU. The one externally supplied oracle test ignored by normal Cargo runs was explicitly executed by `verify.py` on both architectures. Two platform tests also passed on each. All-target Clippy with warnings denied for both crates. |
+| Native test suite | 42 passed on Linux x86-64 and 42 passed with SDK/QEMU. The one externally supplied oracle test ignored by normal Cargo runs was explicitly executed by `verify.py` on both architectures. Two platform tests also passed on each. All-target Clippy with warnings denied for both crates. |
 | Entry | Published C ELF and built candidate `-h`, stderr 1,691 bytes identical, empty stdout, exit 1. Pinned upstream getopt + initial writer produce [18 CLI records](../../../components/odhcp6c/fixtures/cli.tsv), SHA-256 `42ca0a8bdfaa0b7c5a85df4af547cc63e807c3037ee039be56e11f19220d5984`. Includes real netifd argument order with a synthetic device. |
 | Core | 77 generated traces, 505 command rows (including resets), 6,045 output lines including 259 hook projections and 259 ubus blobs. Host C `-Os`, host C `-O3` and SDK C `-Os` vs the corresponding release-profile Rust test. Three comparator controls independently mutate route variable name, message type and prefix export; all rejected. |
 | Shared output | 390,265 original text bytes, SHA-256 `e39b2bd85720c06afbb61cd58df8ce943f47425953494576c20731b6c4d924e5`. 256 identical ubus blobs. Three differ only by a deliberately corrected DMR (and containing lengths and padding): the comparator checks for the exact old encodings before replacing them. Result: 390,313 bytes, SHA-256 `a6c3db533739005fc499fbb9fcce6411736acdeb13c38b65f52727416b2c7d9c`. All remaining bytes must match including script MAP-T. |
+| Renew and refresh | A separate 244 generated sequences: 196 combinations of prior and current service sets with NA-only configuration or NA+PD (both, only NA, only PD refreshed); 48 repeated RA sequences with RIO, DNS and/or SLAAC. The Renew is explicitly triggered at the same clock, not a T1 timing test. Output must agree without transformations: 1,742,482 bytes, SHA-256 `8a8d76df06a488c32fadef458d1819b54160f22c5c195654bcd430f4f5e1c7ea`. Initial bindings overlap the core cohort: do not sum these as unique paths. |
 | Last withdrawal | One additional Renew trace ends with **both NA and PD withdrawn**. The first implementation incorrectly published `unbound`; pinned C publishes `updated`, empty ADDRESSES and zero-valid PREFIXES with timers and exclusion. The full separate comparison SHA-256 is `6bcb612a22c4d04db8c2ba301736bd23638aa4fc019cf0a6357448d9ba3e1cd3`. The corrected client retains these records for publication, not for a future Renew/Release. This trace is not included in the 77 or 259 above. |
 | Hook overlap | The pinned parent branch attempts two forks and one cancellation for delayed `bound` followed by `ra-updated`. Rust holds a single pending snapshot, launches one real temporary hook at the deadline, preserves `bound` and ages the exported timers. This avoids one attempted launch **for this overlap**, not one per renewal. |
 | Finite model | 13,122 default-route histories, 39,366 checked steps. Additional deterministic TLV generation, strict byte cuts, timers, event interleavings, transient failures, authenticated directives and process checks are itemized in the [ledger](coverage.md). No claim of full dynamic path coverage. |
+
+### Carrier recovery
+
+A release blocker escaped the first 41 tests. With `-i random`, the
+[old link adapter](https://github.com/WenliangCao/owrt-rs/blob/16daf31878167dd9bddcc4c7d03f10e83358a64f/components/odhcp6c/src/link.rs)
+cleared the IID on a carrier change but the same interface retained its
+SLAAC addresses. A synthetic repeat of the same /64 therefore installed
+a second address. With distinct deterministic IDs, 16 cycles filled all
+17 slots; withdrawal under a new ID did not name the stale addresses.
+The fix puts the first successful IID beside the interface's RA state.
+Neither DHCP restarts nor link notifications own or recreate it.
+
+`verify.py` runs the [C probe](../../../tools/testsrc/odhcp6c/carrier.c)
+and the exact Rust `runtime::tests::carrier_cycles_retain_the_slaac_identity`
+regression. Both start with IID 1 on `2001:db8:1234:5678::/64`, then
+repeat the advertisement through 20 down/up cycles. Ten pairs are read
+separately and ten coalesce. The C probe supplies RTM_NEWLINK records to
+`ra_link_up` and frames to `ra_process` with the original random-mode
+generator and synthetic entropy. Rust drives the scheduler with the
+corresponding link-change indications, including RA readiness in the same
+turn, and independently tests combined netlink parsing in `carrier_order`.
+Both use **one** draw; shortening to 90 s, extending to 150 s, zero-valid
+withdrawal, reappearance and natural expiry produce address counts
+1 → 1 → 0 → 1 → 0. Rust also checks that a failed initial lookup retries
+and a replacement owner draws a new IID. RTM_DELLINK ends the old owner;
+real process supervision and kernel behavior are still D1.
+
+Negative control: in a disposable copy only, insert `self.iid = None;`
+as the first statement of `if carrier {` in `runtime.rs` and rerun the
+client test command below with the filter
+`runtime::tests::carrier_cycles_retain_the_slaac_identity -- --exact`.
+The host and SDK/QEMU tests both reject that reset on cycle 1 (two draws,
+expected one). It is a fault injection, not a live link test.
+
+### Holdoff and control traces
 
 Four more two-event traces have **distinct fixed oracles for both sides**.
 At 10 s elapsed, 60 s holdoff, one gateway, output `remaining,metric`:
@@ -119,7 +155,8 @@ a batch, not each invocation. The host was shared and not frequency-locked.
 No wall-time, boot or network-throughput claim.
 
 [Run 1](host-cpu-1.csv), [run 2](host-cpu-2.csv) and [run 3](host-cpu-3.csv)
-are retained, including reversals. The first two preceded the final-IA
+are retained, including reversals. These CPU samples predate the carrier
+fix, which is not on the timed paths. The first two also preceded the final-IA
 withdrawal correction; the third used the corrected producer
 `f8febb79`. That reply/transition is not exercised by these timing loops.
 In each run, five rotated blocks use the three builds
@@ -192,14 +229,14 @@ lifetimes are not measured by this method.
 | Filogic artifact | ELF B | XZ preset 6 B | SHA-256 of ELF |
 | --- | ---: | ---: | --- |
 | v0.4.1 dynamic C | 71,619 | 28,928 | `efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2` |
-| Static Rust, size-optimized with LTO | 524,384 | 223,252 | `e7cd76feff131bcf389fb197533d9e3cfb36301e28c4ffeb1c2940278b85851e` |
+| Static Rust, size-optimized with LTO | 524,384 | 223,460 | `64afcdacb583878785f1f33e665c6e224c9b2308d63a2ce86d3518ae3d1b9c9f` |
 
-That is **+452,765 B raw, +194,324 B XZ**, not zero-cost. The dynamic
+That is **+452,765 B raw, +194,532 B XZ**, not zero-cost. The dynamic
 baseline also uses shared libraries. Standalone XZ is not a SquashFS
 delta. Staging the sidecar costs extra: both executables and the selector
 stay available, plus entry-point and transient staging space on selection.
-Observed unsigned APK: 321,704 B, SHA-256
-`26f9ed7a2ed0489a82e938091bae468e184f4dd93ed73155280494a35eaea5f2`.
+Observed unsigned APK: 321,892 B, SHA-256
+`bfccf73ff68f18e3dad2fb32ccb6b452d840dd6fbed0744cb7d969791e88ed0e`.
 This is a research build identity, not a signed release. The activation
 and recovery checks are performed **only in a disposable root**. APK
 ownership and both installed scripts survive a restore followed by removal.

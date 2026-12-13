@@ -104,16 +104,16 @@ odhcp6c.h	628	odhcp6c_is_valid_ether_addr	link::eui; link::LinkState::observe	LI
 ra.c	77	ra_init	platform::odhcp6c::Endpoint::router; link::Link::new	ABI/D1	target	raw socket, membership, filter, RTM_GETLINK
 ra.c	221	ra_send_rs	ra::Solicitations::take; link::Link::solicit	RA/SIM/D1	model	timing and length only, no live send
 ra.c	239	pref_to_priority	ra::Preference::parse; ra::Route::metric	RA/ENV	diff	high, medium, low, header vs RIO
-ra.c	247	ra_link_up	link::LinkState::observe; runtime::Driver::turn	LINK/SIM/D1	model	synthetic link notifications
+ra.c	247	ra_link_up	link::LinkState::observe; runtime::Driver::turn	LINK/SIM/D1	model	separate and batched edges, identity retained; real netlink pending
 ra.c	292	ra_icmpv6_valid	ra::Nd::parse; ra::RouterState::receive; runtime::Driver::routers	RA/ENV/BLOB	diff	valid examples and separate intentional differences
 ra.c	318	ra_set_hoplimit	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
 ra.c	328	ra_set_mtu	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
 ra.c	338	ra_set_reachable	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
 ra.c	348	ra_set_retransmit	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
-ra.c	358	ra_generate_addr_eui64	link::eui; link::local_id; link::Link::interface	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
-ra.c	405	ra_generate_addr_ll	link::eui; link::local_id; link::Link::interface	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
-ra.c	442	ra_generate_addr_rand	link::eui; link::local_id; link::Link::interface	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
-ra.c	459	ra_generate_addr	link::eui; link::local_id; link::Link::interface	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
+ra.c	358	ra_generate_addr_eui64	link::eui; link::local_id; link::Link::iid; runtime::Driver::routers	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
+ra.c	405	ra_generate_addr_ll	link::eui; link::local_id; link::Link::iid; runtime::Driver::routers	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
+ra.c	442	ra_generate_addr_rand	link::Link::iid; runtime::Driver::routers	LINK/RA/D1	target	pinned C and scheduler with synthetic repeated carrier; device entropy and startup pending
+ra.c	459	ra_generate_addr	link::eui; link::local_id; link::Link::iid; runtime::Driver::routers	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
 ra.c	482	ra_get_hoplimit	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
 ra.c	487	ra_get_mtu	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
 ra.c	492	ra_get_reachable	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit

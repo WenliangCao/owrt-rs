@@ -2,7 +2,6 @@
 //! notifications for this interface can invalidate a transaction.
 use crate::config::{Dhcp, InterfaceId};
 use crate::encode::Identity;
-use crate::ra::Interface;
 use crate::wire::at;
 use owrt_platform::netifd::interface_query;
 use owrt_platform::odhcp6c::Endpoint;
@@ -24,7 +23,6 @@ pub(crate) struct Link {
     pub index: u32,
     pub monitor: OwnedFd,
     state: LinkState,
-    iid: Option<[u8; 8]>,
 }
 
 #[derive(Default)]
@@ -68,7 +66,6 @@ impl Link {
             index,
             monitor,
             state,
-            iid: None,
         };
         link.query()?;
         Ok(link)
@@ -92,24 +89,21 @@ impl Link {
         let hostname = rustix::system::uname();
         Identity::new(device, d, mac, hostname.nodename().to_str().unwrap_or(""))
     }
-    pub fn interface(
-        &mut self,
+    pub fn iid(
+        &self,
         mode: InterfaceId,
         entropy: &mut impl FnMut() -> io::Result<[u8; 8]>,
-    ) -> Option<Interface> {
-        if self.iid.is_none() {
-            self.iid = match mode {
-                InterfaceId::Fixed(id) => Some(id),
-                InterfaceId::Random => entropy().ok(),
-                InterfaceId::LinkLocal => None,
-                InterfaceId::Eui64 => self.state.mac.and_then(eui),
-            }
-            .or_else(|| local_id(self.index));
+    ) -> Option<[u8; 8]> {
+        match mode {
+            InterfaceId::Fixed(id) => Some(id),
+            InterfaceId::Random => entropy().ok(),
+            InterfaceId::LinkLocal => None,
+            InterfaceId::Eui64 => self.state.mac.and_then(eui),
         }
-        Some(Interface {
-            id: self.iid?,
-            point_to_point: self.state.ptp,
-        })
+        .or_else(|| local_id(self.index))
+    }
+    pub fn point_to_point(&self) -> bool {
+        self.state.ptp
     }
     pub fn mac(&self) -> Option<[u8; 6]> {
         self.state.mac
@@ -172,9 +166,6 @@ impl Link {
                 }
                 Err(e) => return Err(e.into()),
             }
-        }
-        if changed {
-            self.iid = None
         }
         Ok(changed)
     }

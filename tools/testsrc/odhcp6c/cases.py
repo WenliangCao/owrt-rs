@@ -137,3 +137,28 @@ def final_withdrawal():
     lease = cases()['lease-1-0'][:5]
     removed = assign(True, True, 0, 0)
     return lease + ['M 5 0', 'D 5 ' + (bytes([7, 1, 2, 3]) + IDENTITY + removed).hex()]
+
+
+def transitions():
+    """Renewal and RA sequences, separate from the initial-binding cohort."""
+    initial = cases()
+    services = service_options()
+    traces = []
+    # Vary the previous and current service set independently. With PD
+    # configured, refresh both associations, only NA or only PD.
+    subsets = (0, 1, 3, 7, 8, 10, 12)
+    for pd in (0, 1):
+        for old in subsets:
+            na = assign(False)
+            both = assign(pd, pd and old % 2 == 0)
+            for new in subsets:
+                for subset in ([both, na, both[len(na):]] if pd else [na]):
+                    packet = bytes([7, 1, 2, 3]) + IDENTITY + subset + services[new]
+                    bound = initial[f'lease-{pd}-{old}'][:5]
+                    traces.append([*bound, 'M 5 0', f'D 5 {packet.hex()}'])
+    for cap in (0, 1):
+        for flags in (0, 8, 24, 64, 128, 192):
+            for fields in (route(0), dns(), prefix(), prefix() + dns() + route(8)):
+                packet = advert(flags, 1800, fields)
+                traces.append([f'Z 3 {cap}', *[f'R {at} {packet}' for at in (0, 1, 3, 12, 16, 61, 72)]])
+    return traces
