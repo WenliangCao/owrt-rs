@@ -43,11 +43,10 @@ impl<'a> Nd<'a> {
         // aren't writes. Absent hop_limit on the device is not a zero.
         let read = |key| match env.get(key) {
             "" => Some(None),
-            n => Some(
-                u32::try_from(n.parse::<i64>().ok()?)
-                    .ok()
-                    .filter(|v| *v > 0),
-            ),
+            n => match n.parse::<i64>().ok()? {
+                ..=0 => Some(None),
+                n => Some(Some(u32::try_from(n).ok()?)),
+            },
         };
         Some(Self {
             device,
@@ -87,6 +86,9 @@ impl<'a> Cidr<'a> {
     fn parse(text: &'a str) -> Option<Self> {
         let (addr, bits) = text.split_once('/')?;
         addr.parse::<Ipv6Addr>().ok()?;
+        if bits.starts_with('+') || (bits.len() > 1 && bits.starts_with('0')) {
+            return None;
+        }
         (bits.parse::<u8>().ok()? <= 128).then_some(Self { text, addr, bits })
     }
 }
@@ -204,63 +206,104 @@ impl<'a> Route<'a> {
         })
     }
 
-    fn removed_by_extension(&self, extended: &BTreeSet<&str>) -> bool {
-        if !self.via.is_empty() || self.dst.bits != "64" || extended.is_empty() {
-            return false;
+    fn extension_key(&self) -> Option<&'a str> {
+        if self.via.is_empty() && self.dst.bits == "64" {
+            // RFC 7278: shell pattern strips the shortest suffix *:: then
+            // compares the literal text, NOT binary CIDR containment.
+            Some(self.dst.addr.strip_suffix("::").unwrap_or(self.dst.addr))
+        } else {
+            None
         }
-        // RFC 7278: shell pattern strips the shortest suffix *:: then
-        // compares the literal text as a prefix, NOT binary CIDR containment.
-        let prefix = self.dst.addr.strip_suffix("::").unwrap_or(self.dst.addr);
-        extended
-            .range(prefix..)
-            .next()
-            .is_some_and(|s| s.starts_with(prefix))
     }
 }
 
-fn publish_routes(
-    env: &Env,
-    mut output: Routes<'_>,
-    sources: &[&str],
-    extended: &BTreeSet<&str>,
-    first_valid: Option<u32>,
-) -> Option<()> {
-    let mut routes = Vec::new();
-    if let Some(valid) = first_valid.filter(|_| {
-        env.get("FAKE_ROUTES") == "1"
-            && ["RA_ADDRESSES", "RA_ROUTES", "RA_DNS"]
-                .into_iter()
-                .all(|k| env.get(k).is_empty())
-    }) {
-        routes.push(Route::fake(env.get("SERVER"), valid)?);
-    }
-    for text in env.words("RA_ROUTES")? {
-        let route = Route::parse(text)?;
-        if !route.removed_by_extension(extended) {
-            routes.push(route);
+/// A fake default is seeded by the first lease observed *while no routes
+/// remain*. Extending address i can remove the last direct route, arming
+/// address i+1. Keep ordered rows plus an index of the still-live keys.
+struct Advertisements<'a> {
+    rows: Vec<Route<'a>>,
+    direct64: BTreeSet<&'a str>,
+    pending_server: Option<&'a str>,
+}
+
+impl<'a> Advertisements<'a> {
+    fn parse(env: &'a Env) -> Option<Self> {
+        let mut rows = Vec::new();
+        let mut direct64 = BTreeSet::new();
+        let mut allow_fake = env.get("FAKE_ROUTES") == "1"
+            && env.get("RA_ADDRESSES").is_empty()
+            && env.get("RA_DNS").is_empty();
+        for text in env.words("RA_ROUTES")? {
+            let route = Route::parse(text)?;
+            if let Some(key) = route.extension_key() {
+                direct64.insert(key);
+            } else {
+                // A gateway or non-/64 survives every extension.
+                allow_fake = false;
+            }
+            rows.push(route);
         }
+        if rows.is_empty() && !env.get("RA_ROUTES").is_empty() {
+            return None;
+        }
+        Some(Self {
+            rows,
+            direct64,
+            pending_server: allow_fake.then(|| env.get("SERVER")),
+        })
     }
-    let unfiltered = env.get("NOSOURCEFILTER") == "1";
-    let direct: BTreeSet<_> = routes
-        .iter()
-        .filter(|r| r.via.is_empty())
-        .map(|r| r.dst.text)
-        .collect();
-    for route in routes {
-        let dst = (route.dst.addr, route.dst.bits);
-        let attrs = Some((route.metric, route.valid));
-        if unfiltered || route.via.is_empty() || direct.contains(route.dst.text) {
-            output.add(dst, route.via, "", attrs)?;
-        } else {
-            // No sources means no such route. USERPREFIX and the generated
-            // RFC 7278 prefixes are not in the source list.
-            for source in sources {
-                output.add(dst, route.via, source, attrs)?;
+
+    fn observe(&mut self, valid: u32) -> Option<()> {
+        if self.direct64.is_empty() {
+            if let Some(server) = self.pending_server.take() {
+                self.rows.push(Route::fake(server, valid)?);
             }
         }
+        Some(())
     }
-    output.finish();
-    Some(())
+
+    fn extend(&mut self, addr: &str) {
+        // Each validated IPv6 address has a bounded number of ASCII prefixes.
+        // Consume matching keys once; no repeated scans of the route list.
+        for n in 0..=addr.len() {
+            if self.direct64.is_empty() {
+                break;
+            }
+            self.direct64.remove(&addr[..n]);
+        }
+    }
+
+    fn publish(self, env: &Env, mut output: Routes<'_>, sources: &[&str]) -> Option<()> {
+        let Self {
+            mut rows, direct64, ..
+        } = self;
+        rows.retain(|route| {
+            route
+                .extension_key()
+                .is_none_or(|key| direct64.contains(key))
+        });
+        let unfiltered = env.get("NOSOURCEFILTER") == "1";
+        let direct: BTreeSet<_> = rows
+            .iter()
+            .filter(|r| r.via.is_empty())
+            .map(|r| r.dst.text)
+            .collect();
+        for route in rows {
+            let dst = (route.dst.addr, route.dst.bits);
+            let attrs = Some((route.metric, route.valid));
+            if unfiltered || route.via.is_empty() || direct.contains(route.dst.text) {
+                output.add(dst, route.via, "", attrs)?;
+            } else {
+                // No sources means no such route. USERPREFIX and the generated
+                // RFC 7278 prefixes are not in the source list.
+                for source in sources {
+                    output.add(dst, route.via, source, attrs)?;
+                }
+            }
+        }
+        output.finish();
+        Some(())
+    }
 }
 
 fn add_address(b: &mut BlobBuf, lease: &Lease<'_>) {
@@ -284,32 +327,31 @@ pub(super) fn setup<'a>(
         put_string(b, "zone", env.get("ZONE"));
         Some(())
     })?;
-    let mut first_valid = None;
+    let mut routes = Advertisements::parse(env)?;
     let mut sources = Vec::new();
     let mut prefixes = Vec::new();
     let mut iaid = None;
     for row in env.words("PREFIXES")? {
         let lease = Lease::parse(row, true)?;
-        first_valid.get_or_insert(lease.valid_s);
+        routes.observe(lease.valid_s)?;
         sources.push(lease.cidr.text);
         prefixes.push(publish_prefix(row, device, &mut iaid));
     }
     let pd_count = sources.len();
     prefixes.extend(env.words("USERPREFIX")?.map(Cow::Borrowed));
-    let mut extended = BTreeSet::new();
     let addresses = merge(env, "ADDRESSES", "RA_ADDRESSES", true)?;
     if !addresses.is_empty() {
         let array = link.msg_open_array("ip6addr");
         for row in addresses {
             let lease = Lease::parse(row, false)?;
-            first_valid.get_or_insert(lease.valid_s);
+            routes.observe(lease.valid_s)?;
             sources.push(lease.cidr.text);
             add_address(&mut link, &lease);
             if lease.cidr.bits == "64"
                 && env.get("PREFIXES").is_empty()
                 && !env.get("EXTENDPREFIX").is_empty()
             {
-                extended.insert(lease.cidr.addr);
+                routes.extend(lease.cidr.addr);
                 prefixes.push(Cow::Owned(format!(
                     "{},{},{}",
                     lease.cidr.text, lease.preferred, lease.valid
@@ -318,13 +360,7 @@ pub(super) fn setup<'a>(
         }
         link.msg_close(array);
     }
-    publish_routes(
-        env,
-        Routes::new(&mut link, "routes6"),
-        &sources,
-        &extended,
-        first_valid,
-    )?;
+    routes.publish(env, Routes::new(&mut link, "routes6"), &sources)?;
     strings(&mut link, "ip6prefix", prefixes.iter().map(|p| p.as_ref()));
     strings(&mut link, "dns", merge(env, "RDNSS", "RA_DNS", false)?);
     strings(

@@ -352,6 +352,68 @@ fn zero_pd_can_seed_a_fake_route_and_extension_is_textual() {
 }
 
 #[test]
+fn extension_arms_the_next_not_the_current_address() {
+    // Reference machine: a destructive shell list, checked for emptiness
+    // before each address removes matching direct routes. Include repeats,
+    // a permanent row, and an RA DNS veto. Never infer a zero lifetime
+    // from the address which happened to remove the final row.
+    for mask in 0..8 {
+        for sequence in 0..16 {
+            for veto in [false, true] {
+                let mut live: Vec<_> = (0..3).filter(|i| mask & (1 << i) != 0).collect();
+                let mut original = live
+                    .iter()
+                    .map(|n| {
+                        let bits = if *n == 2 { 56 } else { 64 };
+                        format!("2001:db8:{n}::/{bits},,10,7")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut want = None;
+                let mut addresses = Vec::new();
+                for i in 0..4 {
+                    let n = (sequence >> i) & 1;
+                    let valid = 100 + i;
+                    addresses.push(format!("2001:db8:{n}::1/64,10,{valid}"));
+                    if live.is_empty() && !veto {
+                        want.get_or_insert(valid);
+                    }
+                    live.retain(|row| *row != n);
+                }
+                // A delivered direct duplicate is removed along with the first.
+                if mask & 1 != 0 {
+                    original.push_str(" 2001:db8:0::/64,,11,8");
+                    if live.contains(&0) {
+                        live.push(0);
+                    }
+                }
+                let trace = run(
+                    Some(DEVICE),
+                    "updated",
+                    &[
+                        ("ADDRESSES", &addresses.join(" ")),
+                        ("RA_ROUTES", &original),
+                        ("RA_DNS", if veto { "2001:db8::1" } else { "" }),
+                        ("EXTENDPREFIX", "1"),
+                        ("FAKE_ROUTES", "1"),
+                        ("NOSOURCEFILTER", "1"),
+                        ("SERVER", "fe80::1"),
+                    ],
+                );
+                let rows: Vec<_> = array(&trace.messages[0], "routes6").collect();
+                assert_eq!(rows.len(), live.len() + usize::from(want.is_some()));
+                let actual = rows
+                    .iter()
+                    .find(|r| text(r.data, "gateway") == Some("fe80::1"))
+                    .and_then(|r| find(r.data, "valid"))
+                    .and_then(|f| f.as_u32());
+                assert_eq!(actual, want);
+            }
+        }
+    }
+}
+
+#[test]
 fn nd_guard_order_and_no_retrospective_fallback() {
     for old in [None, Some(63), Some(64), Some(65)] {
         for mtu in [0, 1279, 1280, 1500] {
