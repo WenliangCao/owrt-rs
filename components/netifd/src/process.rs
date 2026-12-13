@@ -52,6 +52,8 @@ pub struct Process {
     argv0: String,
     /// Output read but not yet ending in a newline.
     partial: String,
+    // The automatic teardown signal belongs to this child, not its slot.
+    stop_requested: bool,
 }
 
 impl Process {
@@ -94,6 +96,7 @@ impl Process {
             child,
             argv0: cmd.clone(),
             partial: String::new(),
+            stop_requested: false,
         })
     }
 
@@ -185,7 +188,7 @@ impl Process {
     /// Send a signal. `signal > 31` becomes SIGTERM, as
     /// `proto_shell_kill_command` does.
     pub fn signal(&self, sig: u32) -> io::Result<()> {
-        let sig = if sig > 31 { SIGTERM } else { sig as i32 };
+        let sig = effective_signal(sig);
         owrt_platform::netifd::signal_child(self.child.id(), sig)
     }
 
@@ -210,19 +213,77 @@ impl Process {
 pub const SIGTERM: i32 = 15;
 pub const SIGKILL: i32 = 9;
 
-/// A process slot: at most one child, replaced rather than accumulated.
+fn effective_signal(sig: u32) -> i32 {
+    if sig > 31 {
+        SIGTERM
+    } else {
+        sig as i32
+    }
+}
+
+#[derive(Default)]
+enum Occupant {
+    #[default]
+    Empty,
+    Live(Process),
+    // Rust observes exec failure synchronously. A shell protocol script, unlike
+    // a helper, needs an exit-127 equivalent on the next loop turn.
+    FailedScript,
+}
+
+/// A replacement or timeout invalidates the previous completion, even when
+/// there was no child PID.
 #[derive(Default)]
 pub struct Slot {
-    proc: Option<Process>,
+    occupant: Occupant,
 }
 
 impl Slot {
     pub fn is_running(&self) -> bool {
-        self.proc.is_some()
+        matches!(self.occupant, Occupant::Live(_))
     }
 
     pub fn pid(&self) -> Option<u32> {
-        self.proc.as_ref().map(|p| p.pid())
+        match &self.occupant {
+            Occupant::Live(p) => Some(p.pid()),
+            _ => None,
+        }
+    }
+
+    pub fn start_script(
+        &mut self,
+        argv: &[String],
+        env: &[(String, String)],
+        dir: &str,
+    ) -> io::Result<()> {
+        self.start_in(argv, env, dir).inspect_err(|_| {
+            self.occupant = Occupant::FailedScript;
+        })
+    }
+
+    pub fn take_script_failure(&mut self) -> bool {
+        if matches!(self.occupant, Occupant::FailedScript) {
+            self.occupant = Occupant::Empty;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Notify action 2 always forwards explicit signals. TERM/KILL also
+    /// consume the once-only automatic stop; non-terminal signals do not.
+    pub fn signal_helper(&mut self, sig: u32) -> io::Result<()> {
+        if matches!(effective_signal(sig), SIGTERM | SIGKILL) {
+            self.claim_stop();
+        }
+        self.signal(sig)
+    }
+
+    pub fn claim_stop(&mut self) -> bool {
+        match &mut self.occupant {
+            Occupant::Live(p) => !std::mem::replace(&mut p.stop_requested, true),
+            _ => false,
+        }
     }
 
     /// Start a process here, terminating whatever was in the slot first.
@@ -237,49 +298,49 @@ impl Slot {
         env: &[(String, String)],
         dir: &str,
     ) -> io::Result<()> {
-        if let Some(old) = self.proc.take() {
-            old.terminate();
-        }
+        self.terminate();
         let d = if dir.is_empty() { None } else { Some(dir) };
-        self.proc = Some(Process::start_in(argv, env, d)?);
+        self.occupant = Occupant::Live(Process::start_in(argv, env, d)?);
         Ok(())
     }
 
     pub fn signal(&self, sig: u32) -> io::Result<()> {
-        match &self.proc {
-            Some(p) => p.signal(sig),
-            None => Ok(()),
+        match &self.occupant {
+            Occupant::Live(p) => p.signal(sig),
+            _ => Ok(()),
         }
     }
 
     pub fn terminate(&mut self) {
-        if let Some(p) = self.proc.take() {
+        if let Occupant::Live(p) = std::mem::take(&mut self.occupant) {
             p.terminate();
         }
     }
 
     /// Lines a running child has printed, for the log.
     pub fn poll_lines(&mut self) -> Vec<String> {
-        match &mut self.proc {
-            Some(p) => p.poll_lines(),
-            None => Vec::new(),
+        match &mut self.occupant {
+            Occupant::Live(p) => p.poll_lines(),
+            _ => Vec::new(),
         }
     }
 
     /// Poll for exit. Returns `(argv0, status, output)` once, then nothing.
     pub fn reap(&mut self) -> Option<(String, i32, String)> {
-        let p = self.proc.as_mut()?;
+        let Occupant::Live(p) = &mut self.occupant else {
+            return None;
+        };
         match p.try_wait() {
             Ok(Some(status)) => {
                 let out = p.drain_output();
                 let name = p.argv0().to_string();
-                self.proc = None;
+                self.occupant = Occupant::Empty;
                 Some((name, status, out))
             }
             Ok(None) => None,
             Err(e) => {
                 let name = p.argv0().to_string();
-                self.proc = None;
+                self.occupant = Occupant::Empty;
                 Some((name, -1, format!("wait failed: {e}")))
             }
         }
@@ -305,6 +366,43 @@ mod tests {
         )
         .unwrap()
         .expect("child reached the synchronization point");
+    }
+
+    #[test]
+    fn only_a_failed_script_owes_a_callback_and_replacement_cancels_it() {
+        let mut slot = Slot::default();
+        slot.start(&[], &[]).unwrap_err();
+        assert!(!slot.take_script_failure());
+        for case in 0..4 {
+            slot.start_script(&[], &[], "").unwrap_err();
+            assert!(!slot.is_running());
+            assert_eq!(slot.pid(), None);
+            assert!(slot.reap().is_none());
+            match case {
+                0 => assert!(slot.take_script_failure()),
+                1 => slot.terminate(),
+                2 => {
+                    slot.start(&[], &[]).unwrap_err();
+                }
+                _ => slot.start_script(&sh("exit 0"), &[], "").unwrap(),
+            }
+            assert!(!slot.take_script_failure());
+        }
+        slot.terminate();
+    }
+
+    #[test]
+    fn helper_stop_is_reset_only_by_replacement() {
+        let mut slot = Slot::default();
+        assert!(!slot.claim_stop());
+        for signal in [0, SIGTERM as u32, SIGKILL as u32, 32, u32::MAX] {
+            slot.start(&sh("exit 0"), &[]).unwrap();
+            let _ = slot.signal_helper(signal);
+            assert_eq!(slot.claim_stop(), signal == 0);
+            assert!(!slot.claim_stop());
+        }
+        slot.terminate();
+        assert!(!slot.claim_stop());
     }
 
     #[test]
