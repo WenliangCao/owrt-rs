@@ -2,7 +2,7 @@
 
 适用：Xiaomi AX3000T（RD03，MT7981B，AN8855，原厂小米 bootloader），已刷入本项目的集成镜像
 （`/usr/share/owrt-control-plane/release.json` 的 `layout` 为 `native-eleven`）。
-当前发布版 **v0.4.1 / OpenWrt 25.12.6**，更新于 2026-12-12。
+当前发布版 **v0.4.1 / OpenWrt 25.12.6**，更新于 2026-12-13。
 
 写给断网时独自操作的人。每一级都比上一级更重，**先试轻的**。
 标有“未演练”的步骤由脚本源码和设备事实推出，没有在这台路由器上实际走过。
@@ -34,6 +34,8 @@ dmesg | tail -50
 |---|---|---|
 | 无线卡顿、断流，转发异常，内核报 mt76/WED 错误 | `/etc/init.d/owrt-s4 off` | 关闭硬件卸载和 AP 发包参数，回到软件转发。会重载无线模块，**Wi-Fi 短暂中断**；撤回用 `on` |
 | DNS 异常 | 把 `/etc/owrt-dnsmasq-resilience.conf` 的 `enabled` 改为 `0`，再 `/etc/init.d/dnsmasq restart` | 关闭上游容错 |
+| 只有 IPv6 异常，IPv4 正常 | `uci delete network.wan6.ra_holdoff`，`uci commit network`，`ubus call network reload` | 撤回 2026-12-13 加的 RA 限频，IPv6 断开几秒。多半是上游问题，先看[清单](UPSTREAM_KNOWN_ISSUES.md) |
+| 运行多日后可用内存低于 70 MB | 先别重启，按[排查步骤](reviews/ax3000t-field/RESULTS.md)记录后再处理 | 原因未查明；重启能恢复，但会清掉现场 |
 | 某个服务没起 | `/etc/init.d/<服务> restart`，服务名为 `log` `rpcd` `network` `uhttpd` `dnsmasq` `odhcpd` `firewall` | `network` 会断网；**不要在线重启 ubusd**，需要时重启整机 |
 
 `owrt-s4 off` 以后，替换过的 `mt76.ko` 仍在，但补丁代码只在 WED 或 NPU 启用时才起作用。
@@ -145,14 +147,14 @@ sudo dnsmasq --no-daemon --interface=<有线口名> --bind-dynamic \
 - 不写 BL2、FIP、Nvram、Factory 分区。
 - 没有用户明确要求，不刷写镜像；停电风险大时不刷。
 
-## 8. 离线材料（2026-12-12 核对）
+## 8. 离线材料（2026-12-13 核对）
 
 | 内容 | 位置 | 状态 |
 |---|---|---|
-| 路由器配置 | `private/router-config-latest/`，v0.4.1，2026-12-06 | 有 |
+| 路由器配置 | `private/router-config-latest/`，v0.4.1，2026-12-13，含 `ra_holdoff=60` | 有，哈希已核对 |
 | v0.4.1、v0.4.0、v0.3.3 镜像 | `private/images/` | 有，哈希已核对 |
 | 小米原厂固件 | `private/images/stock-rd03/` | 有，哈希已核对 |
-| **Factory 分区（无线校准）及其他启动分区转储** | 原在 `private/backup/2026-09-03/` | **缺失**：目录已不存在，没有找到其他副本 |
+| **Factory 分区（无线校准）**及 BL2、Nvram、Bdata、FIP | `private/router-mtd-backup-20261213/` | 有，2026-12-13 只读转储，与设备上的哈希一致 |
 
-Factory 分区的校准数据无法从任何镜像补回。上面各级操作都不写这个分区；只要设备还能登录，
-就应重新做一份只读转储。每次刷机后更新本表和第 4 节。
+Factory 分区的校准数据无法从任何镜像补回。上面各级操作都不写这个分区。
+这份转储只在本机一处，丢失后只要设备还能登录，就应重新做一份。每次刷机后更新本表和第 4 节。
