@@ -71,7 +71,9 @@ fn fixture(count: usize, methods: usize) -> (server::Server, UnixStream, UnixStr
     );
     for i in 0..count {
         let id = OBJECT + i as u32;
-        s.reg.create(Some(TYPE), Some(id)).unwrap();
+        s.reg
+            .create(Some(obj::Signature::Existing(TYPE)), Some(id))
+            .unwrap();
         assert!(s
             .reg
             .set_path(id, &format!("bench.object{i:04}").into_bytes()));

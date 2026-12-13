@@ -35,7 +35,8 @@ fn main() {
                 },
             );
             for i in 0..count {
-                r.create(Some(2048), Some(4096 + i)).unwrap();
+                r.create(Some(obj::Signature::Existing(2048)), Some(4096 + i))
+                    .unwrap();
                 assert!(r.set_path(4096 + i, &path(i, len)));
             }
             let retained = heap_support::live() - baseline;

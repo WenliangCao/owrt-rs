@@ -125,7 +125,7 @@ impl Server {
         let group = owrt_platform::identity::group_name(cred.gid)
             .ok_or_else(|| std::io::Error::other("no group entry for peer gid"))?;
 
-        let id = Registry::alloc_id(|id| self.clients.contains_key(&id))?;
+        let id = Registry::alloc_id(|id| self.clients.contains_key(&id));
         self.clients
             .insert(id, Box::new(Client::new(sock, cred, user, group)));
         // A monitor sees the same empty HELLO as the newly connected peer.
@@ -325,57 +325,16 @@ impl Server {
 
     fn add_object(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let type_id = if let Some(a) = attrs[attr::OBJTYPE as usize] {
-            a.as_u32().and_then(|t| self.reg.ref_type(t))
-        } else if let Some(sig) = attrs[attr::SIGNATURE as usize] {
-            let mut methods = Vec::new();
-            let mut ok = true;
-            let mut offset = 0;
-            loop {
-                // blob_for_each_attr visits a 1..3-byte raw attribute; the
-                // method validator then rejects it. It must not become an
-                // apparently empty (valid) signature when our iterator stops.
-                if short_attr(sig.payload, offset) {
-                    ok = false;
-                    break;
-                }
-                let Some((item, next)) = blob::attr_at(sig.payload, offset) else {
-                    break;
-                };
-                offset = next;
-                match check_method(&item) {
-                    Some(name) => {
-                        let blob = method_blob(&item, name);
-                        methods.push(obj::Method::new(blob));
-                    }
-                    None => {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
-            if ok {
-                self.reg.new_type(methods).ok()
-            } else {
-                // ubus_create_obj_type returns NULL on a bad signature and the
-                // C daemon carries on, creating an object with no type: it gets
-                // an id and can be removed, but never appears in a lookup.
-                None
-            }
-        } else {
-            None
+        let signature = attrs[attr::SIGNATURE as usize];
+        let requested = match attrs[attr::OBJTYPE as usize] {
+            Some(a) => a.as_u32().map(obj::Signature::Existing),
+            None => signature
+                .and_then(|a| signature_methods(a.payload))
+                .map(obj::Signature::Defined),
         };
-
-        let Ok(id) = self.reg.create(type_id, None) else {
-            if let Some(t) = type_id {
-                self.reg.unref_type(t);
-            }
+        let Ok(id) = self.reg.create(requested, None) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
-        // create() took its own reference; drop the one this call held.
-        if let Some(t) = type_id {
-            self.reg.unref_type(t);
-        }
 
         if let Some(p) = attrs[attr::OBJPATH as usize] {
             let path = obj::cstr_bytes(p.payload);
@@ -390,18 +349,14 @@ impl Server {
             self.send_obj_event(id, true);
         }
 
-        if let Some(o) = self.reg.get_mut(id) {
-            o.client = Some(client);
-        }
+        let type_id = self.reg.get_mut(id).and_then(|object| {
+            object.client = Some(client);
+            object.type_id
+        });
         if let Some(c) = self.clients.get_mut(&client) {
             c.objects.push(id);
         }
-
-        let reply_type = if attrs[attr::SIGNATURE as usize].is_some() {
-            type_id
-        } else {
-            None
-        };
+        let reply_type = type_id.filter(|_| signature.is_some());
         self.send_object_reply(client, msg, id, reply_type)
     }
 
@@ -1497,6 +1452,26 @@ fn patch_first_u32(blob: &mut [u8], value: u32) {
     }
 }
 
+/// As in ubus_create_obj_type, a rejected signature yields a typeless
+/// object. A present, empty signature instead defines a valid empty type.
+fn signature_methods(payload: &[u8]) -> Option<Vec<obj::Method>> {
+    let mut methods = Vec::new();
+    let mut offset = 0;
+    loop {
+        // C visits short raw attributes and rejects them as methods. Do
+        // not let an early iterator stop turn one into an empty signature.
+        if short_attr(payload, offset) {
+            return None;
+        }
+        let Some((item, next)) = blob::attr_at(payload, offset) else {
+            return Some(methods);
+        };
+        let name = check_method(&item)?;
+        methods.push(obj::Method::new(method_blob(&item, name)));
+        offset = next;
+    }
+}
+
 /// The wire bytes of an attribute: its 4-byte header plus payload, unpadded --
 /// what `blobmsg_add_blob` copies.
 // C blobmsg_add_blob() rebuilds the method's outer header using strlen,
@@ -1827,9 +1802,11 @@ mod tests {
                     request.put(attr::SIGNATURE, &[]);
                 }
                 2 | 4 => {
-                    let type_id = s.reg.new_type(Vec::new()).unwrap();
-                    let other = s.reg.create(Some(type_id), Some(4001)).unwrap();
-                    s.reg.unref_type(type_id);
+                    let other = s
+                        .reg
+                        .create(Some(obj::Signature::Defined(Vec::new())), Some(4001))
+                        .unwrap();
+                    let type_id = s.reg.get(other).unwrap().type_id.unwrap();
                     shared = Some((other, type_id));
                     request.put_u32(attr::OBJTYPE, type_id);
                     if kind == 4 {
@@ -2611,7 +2588,10 @@ mod tests {
             let mut expected = Vec::new();
             for i in 0..count {
                 let id = 4000 + i;
-                server.reg.create(Some(TYPE), Some(id)).unwrap();
+                server
+                    .reg
+                    .create(Some(obj::Signature::Existing(TYPE)), Some(id))
+                    .unwrap();
                 assert!(server
                     .reg
                     .set_path(id, &format!("lookup.{i:04}").into_bytes()));
@@ -2693,7 +2673,10 @@ mod tests {
             let mut expected = Vec::new();
             for i in 0..12 {
                 let id = FIRST + i;
-                server.reg.create(Some(TYPE), Some(id)).unwrap();
+                server
+                    .reg
+                    .create(Some(obj::Signature::Existing(TYPE)), Some(id))
+                    .unwrap();
                 assert!(server
                     .reg
                     .set_path(id, &format!("lookup.{i:02}").into_bytes()));
@@ -2723,7 +2706,10 @@ mod tests {
             let removed = server.reg.by_path(&next).unwrap();
             server.reg.destroy(removed).unwrap();
             if change == "recreate" {
-                server.reg.create(Some(TYPE), Some(9000)).unwrap();
+                server
+                    .reg
+                    .create(Some(obj::Signature::Existing(TYPE)), Some(9000))
+                    .unwrap();
                 assert!(server.reg.set_path(9000, &next));
                 assert!(server.build_obj(CALLER, 9000));
                 expected[1] = server.scratch.as_bytes().to_vec();
@@ -2737,10 +2723,16 @@ mod tests {
             }
             // A newly inserted path before the saved lower bound must not
             // restart the completed prefix or appear in this continuation.
-            server.reg.create(Some(TYPE), Some(9001)).unwrap();
+            server
+                .reg
+                .create(Some(obj::Signature::Existing(TYPE)), Some(9001))
+                .unwrap();
             assert!(server.reg.set_path(9001, b"lookup.00a"));
             if pattern != "*" {
-                server.reg.create(Some(TYPE), Some(9002)).unwrap();
+                server
+                    .reg
+                    .create(Some(obj::Signature::Existing(TYPE)), Some(9002))
+                    .unwrap();
                 assert!(server.reg.set_path(9002, b"outside"));
             }
             // The first DATA is partially sent and queued. Deleting its
@@ -2892,7 +2884,6 @@ mod tests {
         let mut s = Server::new(String::new()).unwrap();
         let (caller, mut peer) = lookup_client();
         s.clients.insert(2000, Box::new(caller));
-        let kind = s.reg.new_type(Vec::new()).unwrap();
         // Both neighbors and an extension that does not start with a dot.
         for (i, path) in [
             "system",
@@ -2905,7 +2896,13 @@ mod tests {
         .iter()
         .enumerate()
         {
-            let id = s.reg.create(Some(kind), Some(4000 + i as u32)).unwrap();
+            let id = s
+                .reg
+                .create(
+                    Some(obj::Signature::Defined(Vec::new())),
+                    Some(4000 + i as u32),
+                )
+                .unwrap();
             assert!(s.reg.set_path(id, path.as_bytes()));
         }
         for (pattern, expected) in [
@@ -2986,7 +2983,10 @@ mod tests {
                 (4002, &b"b"[..], None),
                 (4003, &b"a"[..], Some(3000)),
             ] {
-                server.reg.create(kind, Some(id)).unwrap();
+                server
+                    .reg
+                    .create(kind.map(obj::Signature::Existing), Some(id))
+                    .unwrap();
                 assert!(server.reg.set_path(id, path));
             }
             let mut blob = BlobBuf::new();
@@ -3070,7 +3070,10 @@ mod tests {
         let mut expected = Vec::new();
         for i in 0..40 {
             let id = 4000 + i;
-            server.reg.create(Some(3000), Some(id)).unwrap();
+            server
+                .reg
+                .create(Some(obj::Signature::Existing(3000)), Some(id))
+                .unwrap();
             assert!(server
                 .reg
                 .set_path(id, &format!("lookup.{i:02}").into_bytes()));
@@ -3268,7 +3271,10 @@ mod tests {
             },
         );
         for (id, byte) in [(4000, b'a'), (4001, b'z')] {
-            server.reg.create(Some(3000), Some(id)).unwrap();
+            server
+                .reg
+                .create(Some(obj::Signature::Existing(3000)), Some(id))
+                .unwrap();
             assert!(server.reg.set_path(id, &vec![byte; 300 * 1024]));
         }
         let mut echo = BlobBuf::new();

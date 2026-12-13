@@ -72,6 +72,13 @@ impl Method {
     }
 }
 
+/// A registration either names an existing type or contributes all the
+/// methods for a new one. Absence of either is represented by None.
+pub enum Signature {
+    Existing(u32),
+    Defined(Vec<Method>),
+}
+
 pub struct ObjType {
     pub refcount: u32,
     pub methods: Vec<Method>,
@@ -115,39 +122,32 @@ pub struct Registry {
 
 impl Registry {
     /// Allocate an id that is free in `taken`, at least SYSTEM_OBJECT_MAX.
-    pub fn alloc_id<F>(exists: F) -> std::io::Result<u32>
+    pub fn alloc_id<F>(exists: F) -> u32
     where
         F: Fn(u32) -> bool,
     {
         loop {
-            let id = crate::sys::random_id(SYSTEM_OBJECT_MAX)?;
+            let id = crate::sys::random_id(SYSTEM_OBJECT_MAX);
             if !exists(id) {
-                return Ok(id);
+                return id;
             }
         }
     }
 
-    pub fn new_type(&mut self, methods: Vec<Method>) -> std::io::Result<u32> {
+    fn new_type(types: &mut HashMap<u32, ObjType>, methods: Vec<Method>) -> u32 {
         loop {
-            let id = crate::sys::random_id(SYSTEM_OBJECT_MAX)?;
-            if let Entry::Vacant(slot) = self.types.entry(id) {
+            let id = crate::sys::random_id(SYSTEM_OBJECT_MAX);
+            if let Entry::Vacant(slot) = types.entry(id) {
                 slot.insert(ObjType {
                     refcount: 1,
                     methods,
                 });
-                return Ok(id);
+                return id;
             }
         }
     }
 
-    /// Take a reference to an existing type, as `ubus_get_obj_type` does.
-    pub fn ref_type(&mut self, id: u32) -> Option<u32> {
-        let t = self.types.get_mut(&id)?;
-        t.refcount += 1;
-        Some(id)
-    }
-
-    pub fn unref_type(&mut self, id: u32) {
+    fn unref_type(&mut self, id: u32) {
         if let Entry::Occupied(mut slot) = self.types.entry(id) {
             let t = slot.get_mut();
             t.refcount -= 1;
@@ -158,12 +158,17 @@ impl Registry {
     }
 
     /// Create an object with a fresh random id (or the given fixed id, for the
-    /// three system objects). Takes a reference on `type_id` when present.
-    pub fn create(&mut self, type_id: Option<u32>, fixed_id: Option<u32>) -> std::io::Result<u32> {
+    /// three system objects). Claim the type only once a slot is available.
+    /// An unknown type results in a typeless object, as in ubusd_create_object.
+    pub fn create(
+        &mut self,
+        signature: Option<Signature>,
+        fixed_id: Option<u32>,
+    ) -> std::io::Result<u32> {
         loop {
             let id = match fixed_id {
                 Some(id) => id,
-                None => crate::sys::random_id(SYSTEM_OBJECT_MAX)?,
+                None => crate::sys::random_id(SYSTEM_OBJECT_MAX),
             };
             match self.objects.entry(id) {
                 Entry::Occupied(_) if fixed_id.is_some() => {
@@ -174,9 +179,16 @@ impl Registry {
                 }
                 Entry::Occupied(_) => continue,
                 Entry::Vacant(slot) => {
-                    if let Some(t) = type_id.and_then(|t| self.types.get_mut(&t)) {
-                        t.refcount += 1;
-                    }
+                    let type_id = match signature {
+                        Some(Signature::Existing(id)) => self.types.get_mut(&id).map(|t| {
+                            t.refcount += 1;
+                            id
+                        }),
+                        Some(Signature::Defined(methods)) => {
+                            Some(Self::new_type(&mut self.types, methods))
+                        }
+                        None => None,
+                    };
                     slot.insert(Object::new(type_id));
                     return Ok(id);
                 }
@@ -353,14 +365,26 @@ mod tests {
     }
 
     #[test]
-    fn type_refcount_frees_on_last_use() {
+    fn types_are_claimed_only_for_live_objects() {
         let mut r = Registry::default();
-        let t = r.new_type(vec![]).unwrap();
+        let a = r
+            .create(Some(Signature::Defined(Vec::new())), Some(4000))
+            .unwrap();
+        let t = r.get(a).unwrap().type_id.unwrap();
+        for signature in [Signature::Existing(t), Signature::Defined(Vec::new())] {
+            let err = r.create(Some(signature), Some(a)).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(r.types.len(), 1);
         assert_eq!(r.types[&t].refcount, 1);
-        let a = r.create(Some(t), None).unwrap();
-        r.unref_type(t); // create() took its own reference
-        assert_eq!(r.types[&t].refcount, 1);
+        let b = r.create(Some(Signature::Existing(t)), None).unwrap();
+        assert_eq!(r.get(b).unwrap().type_id, Some(t));
+        assert_eq!(r.types[&t].refcount, 2);
         r.destroy(a);
-        assert!(!r.types.contains_key(&t));
+        assert_eq!(r.types[&t].refcount, 1);
+        r.destroy(b);
+        assert!(r.types.is_empty());
+        let c = r.create(Some(Signature::Existing(t)), None).unwrap();
+        assert!(r.get(c).unwrap().type_id.is_none());
     }
 }
