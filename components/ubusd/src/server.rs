@@ -2860,6 +2860,123 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn notification_preserves_subscriber_order_optional_status_and_monitor_sequences() {
+        for no_reply in [false, true] {
+            let mut s = Server::new(String::new()).unwrap();
+            let mut peers = [2000, 2001, 2002, 2003].map(|id| {
+                let (client, peer) = lookup_client();
+                s.clients.insert(id, Box::new(client));
+                peer
+            });
+            let source = s.clients.get_mut(&2000).unwrap();
+            source.user = "client".into();
+            source.group = "group".into();
+            s.monitors = vec![(2002, 41), (2003, u16::MAX - 1)];
+            for id in 4000..=4002 {
+                s.reg.create(None, Some(id)).unwrap();
+                s.reg.get_mut(id).unwrap().client = Some(if id == 4000 { 2000 } else { 2001 });
+            }
+            // Duplicate subscriptions are distinct, newest first.
+            for id in [4001, 4001, 4002] {
+                s.reg.subscribe(id, 4000);
+            }
+            let mut body = BlobBuf::new();
+            body.msg_string("value", &"x".repeat(16_384));
+            let mut raw = BlobBuf::new();
+            raw.put_u32(attr::OBJID, 4000);
+            raw.put_string_bytes(attr::METHOD, b"event\xff");
+            raw.put(attr::DATA, body.payload());
+            if no_reply {
+                raw.put_u8(attr::NO_REPLY, 1);
+            }
+            let header = Header {
+                ty: ty::NOTIFY,
+                seq: 77,
+                peer: 4000,
+            };
+            let mut input = raw.as_bytes().to_vec();
+            assert!(s.receive(
+                2000,
+                InMsg {
+                    header,
+                    blob: Cow::Borrowed(&input),
+                    fd: None
+                }
+            ));
+            assert!(!s.clients[&2001].tx_empty());
+            input.fill(0xa5);
+            s.scratch.reset();
+            s.scratch.put_u32(attr::OBJID, 0xdeadbeef);
+
+            let mut expected = vec![(2000, header, raw.as_bytes().to_vec())];
+            let subscribers = [4002, 4001, 4001];
+            let responses = lookup_frames(&drain_lookup(&mut s, 2000, &mut peers[0]));
+            assert_eq!(responses.len(), usize::from(!no_reply));
+            if !no_reply {
+                let mut status = BlobBuf::new();
+                status.put_u32(attr::OBJID, 4000);
+                let list = status.nest_start(attr::SUBSCRIBERS);
+                for id in subscribers {
+                    status.put_u32(0, id);
+                }
+                status.nest_end(list);
+                status.put_u32(attr::STATUS, 0);
+                let h = Header {
+                    ty: ty::STATUS,
+                    ..header
+                };
+                assert_eq!(responses[0].0.encode(), h.encode());
+                assert_eq!(responses[0].1, status.as_bytes());
+                expected.push((2000, h, status.as_bytes().to_vec()));
+            }
+            let forwarded = lookup_frames(&drain_lookup(&mut s, 2001, &mut peers[1]));
+            assert_eq!(forwarded.len(), subscribers.len());
+            for ((actual, payload), id) in forwarded.into_iter().zip(subscribers) {
+                let h = Header {
+                    ty: ty::INVOKE,
+                    seq: 77,
+                    peer: 2000,
+                };
+                let mut b = BlobBuf::new();
+                if no_reply {
+                    b.put_u8(attr::NO_REPLY, 1);
+                }
+                b.put_u32(attr::OBJID, id);
+                b.put_string_bytes(attr::METHOD, b"event\xff");
+                b.put_string(attr::USER, "client");
+                b.put_string(attr::GROUP, "group");
+                b.put(attr::DATA, body.payload());
+                assert_eq!(actual.encode(), h.encode());
+                assert_eq!(payload, b.as_bytes());
+                expected.push((2001, h, payload));
+            }
+            for (index, initial) in [(2, 41u16), (3, u16::MAX - 1)] {
+                let frames = lookup_frames(&drain_lookup(
+                    &mut s,
+                    2000 + index as u32,
+                    &mut peers[index],
+                ));
+                assert_eq!(frames.len(), expected.len());
+                for (i, ((h, mirror), (client, frame, blob))) in
+                    frames.iter().zip(&expected).enumerate()
+                {
+                    let seq = initial.wrapping_add(i as u16 + 1);
+                    assert_eq!((h.ty, h.peer, h.seq), (ty::MONITOR, 0, seq));
+                    let mut b = BlobBuf::new();
+                    b.put_u32(0, *client);
+                    b.put_u32(1, frame.peer);
+                    b.put_u32(3, frame.seq as u32);
+                    b.put_u32(4, frame.ty as u32);
+                    b.put_u8(2, u8::from(i != 0));
+                    b.put(5, &blob[4..]);
+                    assert_eq!(mirror, b.as_bytes());
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn prefix_lookup_includes_the_literal_root_and_preserves_a_trailing_dot() {
         let mut s = Server::new(String::new()).unwrap();
         let (caller, mut peer) = lookup_client();
