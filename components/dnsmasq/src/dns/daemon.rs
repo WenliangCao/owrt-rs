@@ -16,8 +16,8 @@ use super::files::{ServerSources, Source, SourceRule};
 use super::forward::{Client, Options as ForwardOptions, QueryId, Random};
 use super::forward_service::ForwardDispatcher;
 use super::process::{
-    apply_doctor, apply_static_aliases, ignore_reply, process_admitted_reply, AddressPolicy,
-    AddressPrefix, ProcessAction, ProcessError,
+    apply_admitted_policy, apply_doctor, apply_static_aliases, ignore_reply, AddressPolicy,
+    AddressPrefix, ProcessError,
 };
 use super::reply::{
     apply_known_local_nxdomain, filter_rrs, limit_udp_reply, prepare_udp_reply_from, resize_reply,
@@ -1500,7 +1500,7 @@ impl<R: Random> DnsDaemon<R> {
                     recipient,
                     rcode,
                 ) {
-                    Ok(Some((packet, clipped))) => {
+                    Ok((packet, clipped)) => {
                         // C counts the post-policy RCODE once before copying
                         // recipients, including a replyless stale refresh.
                         if !counted_reply {
@@ -1538,7 +1538,6 @@ impl<R: Random> DnsDaemon<R> {
                             query_context: recipient.client.query_context(),
                         });
                     }
-                    Ok(None) => {}
                     Err(_) => {
                         self.poll_failures.recipient_errors =
                             self.poll_failures.recipient_errors.saturating_add(1)
@@ -1732,22 +1731,12 @@ impl<R: Random> DnsDaemon<R> {
         flags: super::forward::Flags,
         recipient: &super::forward::Recipient,
         rcode: u16,
-    ) -> Result<Option<(Vec<u8>, bool)>, DaemonError> {
+    ) -> Result<(Vec<u8>, bool), DaemonError> {
         recipient.restore_question(&mut packet, upstream_name)?;
         let mut packet = prepare_udp_reply_from(packet.into(), self.reply_policy(flags))?.packet;
         if Header::parse(&packet)?.opcode() == 0 && matches!(rcode, 0 | 3) {
-            let report = process_admitted_reply(&mut packet, &self.policy, rcode)?;
-            if report.action == ProcessAction::Ignore {
-                return Ok(None);
-            }
-            let ede = if report.blocked_rebind || report.bogus_nxdomain {
-                Some(15)
-            } else if report.malformed_address {
-                Some(0)
-            } else {
-                None
-            };
-            if let Some(ede) = ede {
+            let decision = apply_admitted_policy(&mut packet, &self.policy, rcode)?;
+            if let Some(ede) = decision.ede() {
                 if find_pseudoheader(&packet, false)?.opt.is_some() {
                     super::tcp_service::add_ede(
                         &mut packet,
@@ -1782,7 +1771,7 @@ impl<R: Random> DnsDaemon<R> {
         if clipped || packet.capacity() != packet.len() {
             packet = limit_udp_reply(&packet, recipient.client.udp_limit)?;
         }
-        Ok(Some((packet, clipped)))
+        Ok((packet, clipped))
     }
 
     #[cfg(test)]

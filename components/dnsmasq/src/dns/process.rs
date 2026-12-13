@@ -205,40 +205,54 @@ pub fn process_admitted_reply(
     policy: &AddressPolicy,
     rcode: u16,
 ) -> Result<ProcessReport, ProcessError> {
-    let mut header = Header::parse(packet)?;
-    skip_questions(packet)?;
-    find_pseudoheader(packet, false)?;
-    let mut report = ProcessReport {
+    let decision = apply_admitted_policy(packet, policy, rcode)?;
+    Ok(ProcessReport {
         action: ProcessAction::Deliver,
-        blocked_rebind: false,
-        malformed_address: false,
-        bogus_nxdomain: false,
+        blocked_rebind: decision == Admitted::Rebind,
+        malformed_address: decision == Admitted::Malformed,
+        bogus_nxdomain: decision == Admitted::Bogus,
         ignored_address: false,
-    };
-    if header.opcode() != 0 || !matches!(rcode, 0 | 3) || header.flags & 0x0200 != 0 {
-        return Ok(report);
-    }
+    })
+}
 
-    // C's bogus wildcard branch runs before extract_addresses, so its first
-    // match suppresses both rebind and malformed-address processing.
-    report.bogus_nxdomain = rcode != 3
-        && scan_bad_addresses(packet, header.answers, &policy.bogus_addresses, true).is_some();
-    if !report.bogus_nxdomain {
-        match extract_address_policy(packet, header, policy) {
-            1 => report.blocked_rebind = true,
-            2 => report.malformed_address = true,
-            _ => {}
+/// Ignore is only possible before admission. Afterwards exactly one result
+/// determines the records to keep, the low RCODE and the EDE for both paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Admitted {
+    Deliver,
+    Rebind,
+    Malformed,
+    Bogus,
+}
+
+impl Admitted {
+    pub(super) fn ede(self) -> Option<u16> {
+        match self {
+            Self::Deliver => None,
+            Self::Rebind | Self::Bogus => Some(15),
+            Self::Malformed => Some(0),
         }
     }
-    if report.blocked_rebind || report.malformed_address || report.bogus_nxdomain {
-        if report.bogus_nxdomain {
-            header.flags = (header.flags & !0x040f) | 3;
-        } else if report.malformed_address {
-            header.flags = (header.flags & !0x000f) | 2;
-        }
-        discard_reply_records(packet, header)?;
+}
+
+pub(super) fn apply_admitted_policy(
+    packet: &mut Vec<u8>,
+    policy: &AddressPolicy,
+    rcode: u16,
+) -> Result<Admitted, ProcessError> {
+    let mut header = Header::parse(packet)?;
+    // Validate the question even for bypassed replies. An unsigned OPT
+    // scan adds no error past this point and is needed only for discards.
+    let question_end = skip_questions(packet)?;
+    let decision = address_decision(packet, header, policy, rcode);
+    match decision {
+        Admitted::Deliver => return Ok(decision),
+        Admitted::Rebind => {}
+        Admitted::Malformed => header.flags = (header.flags & !0x000f) | 2,
+        Admitted::Bogus => header.flags = (header.flags & !0x040f) | 3,
     }
-    Ok(report)
+    discard_reply_records(packet, header, question_end)?;
+    Ok(decision)
 }
 
 /// Propagate an ordered cache-extraction failure to the client. The caller
@@ -246,24 +260,28 @@ pub fn process_admitted_reply(
 pub(super) fn reject_malformed_reply(packet: &mut Vec<u8>) -> Result<(), WireError> {
     let mut header = Header::parse(packet)?;
     header.flags = (header.flags & !0x000f) | 2;
-    discard_reply_records(packet, header)
+    discard_reply_records(packet, header, skip_questions(packet)?)
 }
 
-fn discard_reply_records(packet: &mut Vec<u8>, mut header: Header) -> Result<(), WireError> {
-    let question_end = skip_questions(packet)?;
-    let scan = find_pseudoheader(packet, false)?;
+fn discard_reply_records(
+    packet: &mut Vec<u8>,
+    mut header: Header,
+    question_end: usize,
+) -> Result<(), WireError> {
     // resize_packet restores the last OPT after clearing the sections.
-    // Preserve it byte-for-byte; EDE insertion belongs to the caller.
-    let opt = scan
+    // Preserve it byte-for-byte, including overlapping moves. EDE is separate.
+    let opt = find_pseudoheader(packet, false)?
         .opt
-        .map(|opt| packet[opt.record.start..opt.record.end].to_vec());
+        .map(|opt| opt.record.start..opt.record.end);
     header.answers = 0;
     header.authorities = 0;
-    header.additionals = 0;
-    packet.truncate(question_end);
-    if let Some(opt) = opt {
-        packet.extend_from_slice(&opt);
-        header.additionals = 1;
+    header.additionals = u16::from(opt.is_some());
+    if let Some(range) = opt {
+        let end = question_end + range.len();
+        packet.copy_within(range, question_end);
+        packet.truncate(end);
+    } else {
+        packet.truncate(question_end);
     }
     header.write(packet)
 }
@@ -322,16 +340,25 @@ pub(super) fn bogus_cache_entry(
     Some((decode_name(packet, position, 10).ok()?.0, ttl))
 }
 
-/// Return C extract_addresses' 0/1/2 decision for the address/CNAME subset.
-fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy) -> u8 {
+fn address_decision(packet: &[u8], header: Header, policy: &AddressPolicy, rcode: u16) -> Admitted {
+    if header.opcode() != 0 || !matches!(rcode, 0 | 3) || header.flags & 0x0200 != 0 {
+        return Admitted::Deliver;
+    }
+    // C's bogus wildcard branch runs before extract_addresses, so its first
+    // match suppresses both rebind and malformed-address processing.
+    if rcode != 3
+        && scan_bad_addresses(packet, header.answers, &policy.bogus_addresses, true).is_some()
+    {
+        return Admitted::Bogus;
+    }
     if header.questions != 1 {
-        return 2;
+        return Admitted::Malformed;
     }
     let Ok(question) = Question::parse(packet, HEADER_LEN) else {
-        return 2;
+        return Admitted::Malformed;
     };
     if question.class != 1 {
-        return 0;
+        return Admitted::Deliver;
     }
     let mut current = Cow::Borrowed(&question.name);
     let mut cnames_left = 10;
@@ -341,23 +368,23 @@ fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy)
             // The ordinary extract_addresses path checks endrr before any
             // CNAME/address policy, but only after earlier RRs have run.
             let Ok(rr) = RecordRef::parse(packet, position) else {
-                return 2;
+                return Admitted::Malformed;
             };
             position = rr.end;
             // C decodes every owner even when its class/type/name is unrelated.
             let Ok(matches) = rr.owner_matches(&current) else {
-                return 2;
+                return Admitted::Malformed;
             };
             if rr.class != 1 || !matches {
                 continue;
             }
             if rr.rrtype == 5 {
                 if cnames_left == 0 {
-                    return 0;
+                    return Admitted::Deliver;
                 }
                 cnames_left -= 1;
                 let Ok((target, _)) = decode_name(packet, rr.fixed + 10, 0) else {
-                    return 2;
+                    return Admitted::Malformed;
                 };
                 current = Cow::Owned(target);
                 if question.qtype != 5 {
@@ -368,14 +395,14 @@ fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy)
                 && header.rcode() != 3
             {
                 let Some(address) = packet_address(packet, rr.fixed + 10, question.qtype) else {
-                    return 2;
+                    return Admitted::Malformed;
                 };
                 if policy.rejects_rebind(&question.name, address) {
-                    return 1;
+                    return Admitted::Rebind;
                 }
             }
         }
-        return 0;
+        return Admitted::Deliver;
     }
 }
 

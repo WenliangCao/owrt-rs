@@ -7,7 +7,9 @@
 //! Static aliases run once on each eligible upstream reply.
 
 use super::daemon::{address_policy, validate_runtime_config, DaemonError};
-use super::process::{apply_static_aliases, process_admitted_reply, AddressPolicy, ProcessError};
+use super::process::{
+    apply_admitted_policy, apply_static_aliases, AddressPolicy, Admitted, ProcessError,
+};
 use super::reply::{
     apply_known_local_nxdomain, filter_rrs, prepare_udp_reply, resize_reply, ReplyPolicy,
 };
@@ -727,23 +729,19 @@ fn finish_reply_with_edns(
         if cache_failed {
             super::process::reject_malformed_reply(&mut packet)?;
         }
-        // Read the match before process_admitted_reply removes all answer
-        // records. Only its bogus decision is allowed to publish this event.
-        let bogus_candidate =
-            super::process::bogus_cache_entry(&packet, Header::parse(&packet)?.answers, policy);
-        let report = process_admitted_reply(&mut packet, policy, envelope.rcode)
+        // A sink owns cache publication. Otherwise capture the first match
+        // before the policy removes it, and publish only a confirmed Bogus.
+        let bogus_candidate = if has_cache_sink {
+            None
+        } else {
+            super::process::bogus_cache_entry(&packet, Header::parse(&packet)?.answers, policy)
+        };
+        let decision = apply_admitted_policy(&mut packet, policy, envelope.rcode)
             .map_err(TcpServiceError::Process)?;
-        if report.bogus_nxdomain {
+        if decision == Admitted::Bogus {
             bogus = bogus_candidate;
         }
-        let ede = if report.blocked_rebind || report.bogus_nxdomain {
-            Some(15)
-        } else if report.malformed_address || cache_failed {
-            Some(0)
-        } else {
-            None
-        };
-        if let Some(ede) = ede {
+        if let Some(ede) = decision.ede().or(cache_failed.then_some(0)) {
             if find_pseudoheader(&packet, false)?.opt.is_some() {
                 add_ede(&mut packet, edns_packet_max, do_bit, ede, TCP_LIMIT)?;
             }
@@ -759,9 +757,6 @@ fn finish_reply_with_edns(
         }
     }
     resize_reply(&mut packet);
-    if has_cache_sink {
-        bogus = None;
-    }
     Ok(FinishedReply {
         packet,
         bogus,
