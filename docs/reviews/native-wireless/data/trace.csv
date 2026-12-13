@@ -1,0 +1,147 @@
+path,line,function,trace_entries,rust_area
+lib/netifd/wireless/mac80211.sh,28,phy_suffix,514,"runtime,model,phy"
+lib/netifd/wireless/mac80211.sh,34,reset_config,129,"runtime,model,phy"
+lib/netifd/wireless/mac80211.sh,45,get_channel_frequency,128,"runtime,model,phy"
+lib/netifd/wireless/mac80211.sh,67,setup_phy,128,"runtime,model,phy"
+lib/netifd/wireless/mac80211.sh,112,iw_htmode,12,"runtime,model,phy"
+lib/netifd/wireless/mac80211.sh,150,config_add,183,"runtime,model,phy"
+lib/netifd/wireless/mac80211.sh,155,config_add_mesh_params,5,"runtime,model,phy"
+lib/netifd/wireless/mac80211.sh,160,setup,128,"runtime,model,phy"
+lib/netifd/wireless/mac80211.sh,315,teardown,4,"runtime,model,phy"
+lib/wifi/mac80211.uc,17,radio_exists,14,detect
+sbin/wifi,7,usage,6,cli
+sbin/wifi,15,ubus_wifi_cmd,18,cli
+sbin/wifi,24,wifi_isup,4,cli
+sbin/wifi,40,wifi_updown,8,cli
+sbin/wifi,54,wifi_reload,2,cli
+sbin/wifi,58,wifi_detect_notice,2,cli
+sbin/wifi,64,wifi_config,2,cli
+usr/share/hostap/common.uc,43,wdev_remove,21,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,48,__phy_is_fullmac,20,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,55,phy_is_fullmac,2,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,62,find_reusable_wdev,18,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,77,wdev_set_radio_mask,2,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,85,wdev_create,18,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,137,wdev_set_mesh_params,4,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,157,wdev_set_up,18,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,162,phy_sysfs_file,4490,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,167,macaddr_split,3684,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,172,macaddr_join,1842,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,177,wdev_macaddr,5,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,183,macaddr_init,24,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,202,macaddr_generate,2058,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,281,macaddr_next,9,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,300,wdev_add,18,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,308,for_each_wdev,48,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,334,phy_open,162,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,353,update,24,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,388,is_equal,46,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/common.uc,416,vlist_new,24,"phy,wdev (shared with wpad; retain file)"
+usr/share/hostap/wdev.uc,12,iface_stop,3,"wdev,phy"
+usr/share/hostap/wdev.uc,20,iface_start,18,"wdev,phy"
+usr/share/hostap/wdev.uc,62,iface_cb,21,"wdev,phy"
+usr/share/hostap/wdev.uc,73,drop_inactive,48,"wdev,phy"
+usr/share/hostap/wdev.uc,81,add_ifname,48,"wdev,phy"
+usr/share/hostap/wdev.uc,87,delete_ifname,24,"wdev,phy"
+usr/share/hostap/wdev.uc,93,add_existing,24,"wdev,phy"
+usr/share/hostap/wdev.uc,104,usage,1,"wdev,phy"
+usr/share/hostap/wdev.uc,116,set_config,24,"wdev,phy"
+usr/share/hostap/wdev.uc,159,get_macaddr,1,"wdev,phy"
+usr/share/hostap/wifi-detect.uc,11,phy_idx,16,"detect,phy"
+usr/share/hostap/wifi-detect.uc,15,phy_path,8,"detect,phy"
+usr/share/hostap/wifi-detect.uc,31,cleanup,8,"detect,phy"
+usr/share/hostap/wifi-detect.uc,41,wiphy_get_entry,8,"detect,phy"
+usr/share/hostap/wifi-detect.uc,56,freq_to_channel,35,"detect,phy"
+usr/share/hostap/wifi-detect.uc,76,freq_range_match,81,"detect,phy"
+usr/share/hostap/wifi-detect.uc,85,wiphy_detect,8,"detect,phy"
+usr/share/ucode/wifi/ap.uc,11,iface_setup,102,ap
+usr/share/ucode/wifi/ap.uc,66,iface_authentication_server,18,ap
+usr/share/ucode/wifi/ap.uc,75,iface_accounting_server,113,ap
+usr/share/ucode/wifi/ap.uc,84,iface_auth_type,102,ap
+usr/share/ucode/wifi/ap.uc,212,iface_ppsk,102,ap
+usr/share/ucode/wifi/ap.uc,220,iface_wps,102,ap
+usr/share/ucode/wifi/ap.uc,251,iface_rrm,102,ap
+usr/share/ucode/wifi/ap.uc,260,iface_ftm,102,ap
+usr/share/ucode/wifi/ap.uc,269,iface_macfilter,102,ap
+usr/share/ucode/wifi/ap.uc,303,iface_vlan,102,ap
+usr/share/ucode/wifi/ap.uc,329,iface_wpa_stations,72,ap
+usr/share/ucode/wifi/ap.uc,347,iface_sae_stations,15,ap
+usr/share/ucode/wifi/ap.uc,369,iface_eap_server,102,ap
+usr/share/ucode/wifi/ap.uc,382,iface_roaming,102,ap
+usr/share/ucode/wifi/ap.uc,416,default_group_mgmt_cipher,36,ap
+usr/share/ucode/wifi/ap.uc,430,iface_mfp,102,ap
+usr/share/ucode/wifi/ap.uc,448,iface_transition_disable,102,ap
+usr/share/ucode/wifi/ap.uc,484,iface_key_caching,102,ap
+usr/share/ucode/wifi/ap.uc,507,iface_hs20,102,ap
+usr/share/ucode/wifi/ap.uc,518,iface_interworking,102,ap
+usr/share/ucode/wifi/ap.uc,537,generate,102,ap
+usr/share/ucode/wifi/common.uc,14,wiphy_info,151,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,23,wiphy_band,151,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,31,log,521,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,35,append_raw,10906,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,39,append,18645,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,55,escape_string,163,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,63,append_string,112,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,70,append_vars,2840,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,75,append_string_vars,112,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,80,network_append_raw,287,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,84,network_append,904,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,100,network_append_string,500,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,107,network_append_vars,25,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,112,network_append_string_vars,25,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,117,set_default,1413,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,122,push_config,204,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,130,touch_file,87,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,138,append_value,188,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,145,comment,102,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,149,dump_config,128,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,156,dump_network,25,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,167,flush_config,128,"model,radio,ap,sta"
+usr/share/ucode/wifi/common.uc,171,flush_network,25,"model,radio,ap,sta"
+usr/share/ucode/wifi/hostapd.uc,23,set_device_defaults,128,radio
+usr/share/ucode/wifi/hostapd.uc,56,device_log_append,128,radio
+usr/share/ucode/wifi/hostapd.uc,71,device_country_code,128,radio
+usr/share/ucode/wifi/hostapd.uc,91,device_cell_density_append,128,radio
+usr/share/ucode/wifi/hostapd.uc,144,device_rates,128,radio
+usr/share/ucode/wifi/hostapd.uc,151,device_htmode_append,128,radio
+usr/share/ucode/wifi/hostapd.uc,462,device_extended_features,256,radio
+usr/share/ucode/wifi/hostapd.uc,466,device_capabilities,128,radio
+usr/share/ucode/wifi/hostapd.uc,488,generate,128,radio
+usr/share/ucode/wifi/hostapd.uc,553,setup_interface,102,radio
+usr/share/ucode/wifi/hostapd.uc,560,setup,128,radio
+usr/share/ucode/wifi/iface.uc,6,parse_encryption,127,"auth,model"
+usr/share/ucode/wifi/iface.uc,125,wpa_key_mgmt,120,"auth,model"
+usr/share/ucode/wifi/iface.uc,251,macaddr_random,2,"auth,model"
+usr/share/ucode/wifi/iface.uc,263,prepare,135,"auth,model"
+usr/share/ucode/wifi/netifd.uc,12,notify,660,"mod,runtime"
+usr/share/ucode/wifi/netifd.uc,19,set_up,128,"mod,runtime"
+usr/share/ucode/wifi/netifd.uc,23,set_data,128,"mod,runtime"
+usr/share/ucode/wifi/netifd.uc,27,add_process,256,"mod,runtime"
+usr/share/ucode/wifi/netifd.uc,33,set_retry,2,"mod,runtime"
+usr/share/ucode/wifi/netifd.uc,37,set_vif,132,"mod,runtime"
+usr/share/ucode/wifi/netifd.uc,41,set_vlan,14,"mod,runtime"
+usr/share/ucode/wifi/netifd.uc,45,setup_failed,2,"mod,runtime"
+usr/share/ucode/wifi/supplicant.uc,12,set_fixed_freq,4,sta
+usr/share/ucode/wifi/supplicant.uc,41,ratestr,51,sta
+usr/share/ucode/wifi/supplicant.uc,53,ratelist,15,sta
+usr/share/ucode/wifi/supplicant.uc,60,setup_sta,25,sta
+usr/share/ucode/wifi/supplicant.uc,241,freq_in_range,46,sta
+usr/share/ucode/wifi/supplicant.uc,252,wiphy_frequencies,23,sta
+usr/share/ucode/wifi/supplicant.uc,273,generate,25,sta
+usr/share/ucode/wifi/supplicant.uc,322,setup,128,sta
+usr/share/ucode/wifi/supplicant.uc,341,start,24,sta
+usr/share/ucode/wifi/utils.uc,6,phy_filename,352,phy
+usr/share/ucode/wifi/utils.uc,10,phy_file,270,phy
+usr/share/ucode/wifi/utils.uc,14,phy_index,46,phy
+usr/share/ucode/wifi/utils.uc,18,phy_path_match,82,phy
+usr/share/ucode/wifi/utils.uc,23,__find_phy_by_path,180,phy
+usr/share/ucode/wifi/utils.uc,34,find_phy_by_macaddr,160,phy
+usr/share/ucode/wifi/utils.uc,39,rename_phy_by_name,16,phy
+usr/share/ucode/wifi/utils.uc,68,find_phy_by_path,176,phy
+usr/share/ucode/wifi/utils.uc,93,find_phy_by_name,156,phy
+usr/share/ucode/wifi/utils.uc,106,find_phy,176,phy
+usr/share/ucode/wifi/validate.uc,20,dump_option,452,schema
+usr/share/ucode/wifi/validate.uc,29,dump_options,1,schema
+usr/share/ucode/wifi/validate.uc,45,abort,103,schema
+usr/share/ucode/wifi/validate.uc,50,validate_value,134125,schema
+usr/share/ucode/wifi/validate.uc,83,validate,2456,schema

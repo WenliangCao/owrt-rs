@@ -8,7 +8,7 @@ export function readfile(path) {
     if (path == '/etc/board.json') return sprintf('%J', global.case_data.board ?? {});
     if (!path) return null;
     switch (split(path, '/')[-1]) {
-    case 'index': return "0\n";
+    case 'index': return index(path, "/phy9/") >= 0 ? "9\n" : "0\n";
     case 'address_mask': return "ff:ff:ff:ff:ff:ff\n";
     case 'macaddress':
     case 'addresses':
@@ -21,6 +21,8 @@ export function writefile(path, data) {
     return length(data);
 };
 export function open(path,mode) {
+    if (mode == 'r' && path == '/dev/urandom' && global.case_data.boundaries)
+        return { read:function(n){if (n != 6) die('unexpected length'); return 'ABCDEF';} };
     if (mode == 'r') die('unexpected file read');
     if (mode != 'a' || global.files[path] == null) global.files[path] = '';
     return { write: function(s) {global.files[path] += s;}, close:function(){} };
@@ -34,7 +36,10 @@ export function realpath(path) {
 export function lsdir(path){return ['phy0'];};
 export function rename(from,to){global.files[to]=global.files[from];delete global.files[from];};
 export function unlink(path){delete global.files[path];};
-export function glob(path){return ["phy0"];};
+export function glob(path){
+    // Exercise kernel index sorting. The selected phy stays at offset zero.
+    return index(path, '/device/ieee80211/') >= 0 ? ['phy9','phy0'] : ['phy0'];
+};
 export function readlink(path){return null;};
 export function basename(path){return path;};
 export function popen(cmd){

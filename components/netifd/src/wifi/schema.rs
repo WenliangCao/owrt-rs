@@ -382,6 +382,49 @@ impl Fields {
 
 #[cfg(test)]
 impl Schemas {
+    /// The reference image ships the old shebang. Match the installer,
+    /// then verify each runtime trust input can veto dispatch independently.
+    pub(super) fn profile_drift(release: &Path) {
+        use std::fs;
+        let temp = std::env::temp_dir().join(format!("wifi-profile-{}", std::process::id()));
+        fs::create_dir(&temp).unwrap();
+        let mut files = vec![];
+        for name in PROFILE.iter().map(|(path, _)| *path).chain([
+            "/usr/share/schema/wireless.wifi-device.json",
+            "/usr/share/schema/wireless.wifi-iface.json",
+            "/usr/share/schema/wireless.wifi-station.json",
+            "/usr/share/schema/wireless.wifi-vlan.json",
+        ]) {
+            let path = name.trim_start_matches('/');
+            let target = temp.join(path);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(release.join(path), &target).unwrap();
+            files.push(target);
+        }
+        assert!(Schemas::qualified(&temp).is_none());
+        let script = temp.join("sbin/wifi");
+        let body = fs::read_to_string(&script).unwrap();
+        let body = body.strip_prefix("#!/bin/sh\n").unwrap();
+        fs::write(&script, format!("#!/sbin/netifd --wifi\n{body}")).unwrap();
+        assert!(Schemas::qualified(&temp).is_some());
+        assert_eq!(files.len(), 16);
+        for p in &files {
+            let bytes = fs::read(p).unwrap();
+            fs::write(p, b"modified\n").unwrap();
+            assert!(
+                Schemas::qualified(&temp).is_none(),
+                "accepted {}",
+                p.display()
+            );
+            fs::write(p, bytes).unwrap();
+        }
+        assert!(Schemas::qualified(&temp).is_some());
+        fs::remove_dir_all(&temp).unwrap();
+    }
+}
+
+#[cfg(test)]
+impl Schemas {
     pub fn replay(&self, rows: &Json) -> usize {
         let mut errors = 0;
         for row in rows.as_array().unwrap() {

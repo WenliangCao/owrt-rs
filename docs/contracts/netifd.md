@@ -71,7 +71,13 @@ netifd-rs 的 `autoneg_pause` 保留这个交换并在注释里说明。
 ## 5. network.wireless（P6）
 
 C 的 wireless 是 `netifd` 载入 `/lib/netifd/wireless/*.uc`（ucode）跑的状态机；
-netifd-rs 用 Rust 复刻同一套语义，handler 脚本仍是设备自带的 `mac80211.sh`（shell）。
+netifd-rs 保留这套生命周期。25.12.6 的 `mac80211.sh` 虽然后缀是
+`.sh`，内容是 ucode。默认仍调用它；启用
+[0039 原生无线控制面](../decisions/0039-native-wireless.md) 后，匹配
+profile 的 SoftMAC 使用当代的 Rust 配置和私有工作线程，不在事件循环
+等待 wpad 或向自己发 ubus RPC。主循环独占进程监管、桥成员和 UP 提交；
+失败和晚到完成不能越过正在进行的 teardown。第三方与兼容回退仍使用
+原有脚本参数、两位起的索引、设备记录和 notify 协议。
 
 - **对象注册**：`network.wireless` 恒注册（up/down/retry/reconf/status/get_validate/notify），
   监管与 daemon 两种模式都在。此前"不注册"的取舍（R59 头注）已作废——radio 生命周期已实现。

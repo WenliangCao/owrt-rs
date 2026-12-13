@@ -92,6 +92,16 @@ def replay(root, qemu, folder, records):
             export function glob(path){die();};
             export function open(path){die();};
         """)
+        # Check the real argument decoder separately from the macaddr_generate
+        # projections and the direct-link replay below.
+        for args in (["get_macaddr", "id=0", "num_global=1"], ["help"]):
+            probe = [qemu, "-L", root, root/"usr/bin/ucode", "-L", work, "-D",
+                     'fixture={"links":{}}', work/"direct.uc", "phy0", *args]
+            r = subprocess.run(probe, cwd=work, capture_output=True, timeout=30, text=True)
+            if args[0]=="get_macaddr":
+                assert r.returncode==0 and r.stdout.splitlines()[0]=="02:1a:2b:3c:4d:50", r
+            else:
+                assert r.returncode==1 and "Commands:" in r.stderr, r
         rows = []
 
         def run(name, config, links=None, previous=None, radio=-1, used=None):

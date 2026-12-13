@@ -15,6 +15,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import driver
@@ -181,8 +182,11 @@ def prepare(root, work):
     (work/"wifi").mkdir()
     shutil.copyfile(HERE/"io.uc",work/"fixturefs.uc")
     (work/"fixturenl.uc").write_text("""
-        export const consts={NL80211_CMD_GET_WIPHY:1,NLM_F_DUMP:768};
-        export function request(cmd,flags,data){return global.case_data.caps;};
+        export const consts={NL80211_CMD_GET_WIPHY:1,NL80211_CMD_SET_INTERFACE:6,NLM_F_DUMP:768};
+        export function request(cmd,flags,data){
+            if (cmd==6) { global.mask=data; return true; }
+            return global.case_data.caps;
+        };
     """)
     # Keep the actual MAC generation implementation. Its sysfs reads use
     # the deterministic local file adapter. No command execution is allowed.
@@ -432,6 +436,36 @@ def validation(root, qemu, work, folder):
     (folder/"validation.json").write_text(compact(cases))
 
 
+def boundaries(root, qemu, work):
+    """Probe retained helper ABI and separate error/entropy branches.
+    These are oracle assertions, not additional successful radio setups.
+    """
+    (work/"boundaries.uc").write_text("""
+        import { phy_is_fullmac, wdev_set_radio_mask } from 'hostcommon';
+        import { prepare } from 'wifi.iface';
+        import { setup_failed } from 'wifi.netifd';
+        global.radio='radio0';
+        let iface={macaddr:'random',ifname:'probe0'};
+        prepare(iface, 'phy0', 1, null);
+        setup_failed('TEST_ONLY');
+        let full=phy_is_fullmac('phy0');
+        wdev_set_radio_mask('probe0', 2);
+        printf('RESULT=%J',{iface,full,mask:global.mask,calls:global.calls});
+    """)
+    for soft in (True,False):
+        payload=dict(boundaries=True,caps=dict(software_iftypes=dict(monitor=soft)))
+        r=subprocess.run([qemu,"-L",root,root/"usr/bin/ucode","-L",work,
+                          "-D","case_data="+compact(payload),work/"boundaries.uc"],
+                         cwd=work,capture_output=True,timeout=30,text=True)
+        if r.returncode:
+            raise RuntimeError(r.stderr[:1500])
+        value=json.loads(r.stdout.split("RESULT=")[-1])
+        assert value==dict(iface=dict(macaddr="42:42:43:44:45:46",ifname="probe0",random_macaddr=True),
+                           full=not soft,mask=dict(dev="probe0",vif_radio_mask=2),
+                           calls=[["network.wireless","notify",
+                                   dict(command=4,device="radio0",data=dict(retry=False))]]), value
+
+
 def cli(root, qemu, folder):
     """Run the actual ash dispatcher with stub JSON and IPC boundaries."""
     busybox=root/"bin/busybox"
@@ -440,6 +474,9 @@ def cli(root, qemu, folder):
     script=script.replace(". /lib/functions.sh", "include() { :; }")
     script=script.replace(". /usr/share/libubox/jshn.sh", r"""
 cat() { while IFS= read -r line; do printf '%s\n' "$line"; done; }
+touch() { :; }
+ucode() { printf '%s\n' "$1"; }
+uci() { IFS= read -r line && printf '%s\n' "$line"; }
 json_init() { key=""; }
 json_add_string() { key="$2"; }
 json_dump() { printf '%s' "$key"; }
@@ -450,12 +487,14 @@ json_get_var() { if [ "$current" = radio0 ]; then up=1; else up="$LAST_UP"; fi; 
 ubus() { printf '%s %s [%s]\n' "$2" "$3" "$4" >&2; }
 """)
     rows=[]
-    for cmd in ["","up","down","reconf","reload","status","isup","help","--help","detect","unknown"]:
+    for cmd in ["","up","down","reconf","reload","status","isup","help","--help","detect","unknown","config"]:
         for selector in ("","radio0"):
             for last in ([1,0] if cmd=="isup" else [1]):
                 result=subprocess.run([qemu,"-L",root,busybox,"ash","-c",script,"/sbin/wifi",cmd,selector],
                                        capture_output=True,text=True,timeout=30,
                                        env=dict(os.environ,LAST_UP=str(last)))
+                if cmd=="config":
+                    assert result.returncode==0 and result.stdout=="/usr/share/hostap/wifi-detect.uc\n/lib/wifi/mac80211.uc\n"
                 rows.append(dict(command=cmd,device=selector,up=bool(last),code=result.returncode,
                                  out=result.stdout,err=result.stderr))
     (folder/"cli.json").write_text(compact(rows))
@@ -486,6 +525,7 @@ def verify(args, folder):
     env=dict(os.environ,OWRT_WIFI_CASES=str(folder),OWRT_WIFI_ROOT=str(root))
     # Do not let a sourced SDK set the host job's default target.
     env.pop("CARGO_BUILD_TARGET",None)
+    env.pop("OWRT_WIFI_PROJECTED",None)
     def run(**kwargs):
         receipt(env,"components/netifd","wifi::tests::oracle",**kwargs)
     run()
@@ -541,6 +581,22 @@ def verify(args, folder):
             print("rejected control:",key,flush=True)
         finally:
             f.write_bytes(original)
+    if getattr(args, "projected", False):
+        env["OWRT_WIFI_PROJECTED"]="1"
+        run()
+        if args.sdk:
+            run(sdk=True)
+        f=folder/"uci.cases"
+        original=f.read_bytes()
+        rows=json.loads(original)
+        assert "option channel '36'" in rows[0]["text"]
+        rows[0]["text"]=rows[0]["text"].replace("option channel '36'","option channel '44'")
+        try:
+            f.write_text(compact(rows))
+            run(fail=True)
+            print("rejected control: UCI channel",flush=True)
+        finally:
+            f.write_bytes(original)
     if args.matrix:
         assert args.apk
         env.update(OWRT_WIFI_MATRIX=str(args.matrix.resolve()),OWRT_WIFI_APK=str(args.apk.resolve()))
@@ -576,6 +632,7 @@ def generate(root,qemu,folder,limit,instrument=None):
         detection(root,qemu,work,folder)
         identities(root,qemu,work,folder)
         cli(root,qemu,folder)
+        boundaries(root,qemu,work)
         validation(root,qemu,work,folder)
         (folder/"dump.json").write_text(compact(execute(root,qemu,work,next(variants()),"dump")))
         records=[]
@@ -596,6 +653,7 @@ if __name__=="__main__":
     p.add_argument("--sdk",action="store_true",help="also replay on the cross-built test binary")
     p.add_argument("--matrix",type=Path,help="ELF directory from build.py")
     p.add_argument("--apk",type=Path,help="SDK host apk")
+    p.add_argument("--projected",action="store_true",help="also compile and replay the baseline UCI projector")
     p.add_argument("--generate-only",action="store_true")
     args=p.parse_args()
     if args.limit and not args.generate_only:
@@ -606,5 +664,8 @@ if __name__=="__main__":
         folder=args.out or Path(tmp)
         folder.mkdir(exist_ok=True,parents=True)
         generate(args.root.resolve(),args.qemu,folder,args.limit)
+        if args.projected:
+            subprocess.run([sys.executable,"-B",HERE/"uci.py",args.root.resolve(),folder.resolve(),
+                            "--qemu",args.qemu],check=True)
         if not args.generate_only:
             verify(args,folder)

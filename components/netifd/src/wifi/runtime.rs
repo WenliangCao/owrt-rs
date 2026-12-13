@@ -458,3 +458,43 @@ pub(super) fn apply(io: &mut impl Effects, d: &Device, plan: Plan) -> Result<Vec
     }
     Ok(procs)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wireless::{Binding, HandlerSection, HandlerVif, Parameters, Projected};
+
+    #[test]
+    fn only_a_whole_compatible_generation_can_reach_the_native_writer() {
+        let interface = |mode: &str, file: Option<&str>| {
+            let mut fields = vec![("mode".to_owned(), Projected::Str(mode.to_owned()))];
+            if let Some(key) = file {
+                fields.push((key.to_owned(), Projected::Str("external".into())));
+            }
+            HandlerVif {
+                section: HandlerSection {
+                    name: "synthetic".into(),
+                    opts: Parameters(fields),
+                    binding: Binding::Standalone,
+                },
+                radios: vec![],
+                vlans: vec![],
+                stations: vec![],
+            }
+        };
+        let mut generation = Generation::default();
+        for mode in ["sta", "ap", "mesh", "adhoc", "monitor"] {
+            generation.interfaces.push(interface(mode, None));
+            assert!(!compatibility_path(&generation));
+        }
+        for last in [
+            interface("ap", Some("sae_password_file")),
+            interface("ap", Some("wpa_psk_file")),
+            interface("vendor", None),
+        ] {
+            generation.interfaces.push(last);
+            assert!(compatibility_path(&generation));
+            generation.interfaces.pop();
+        }
+    }
+}

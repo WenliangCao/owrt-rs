@@ -275,6 +275,7 @@ fn teardown(row: &Json) {
 
 fn check(
     row: &Json,
+    config: wireless::Generation,
     s: &Schemas,
     phy: &Wiphy,
     injected: &mut usize,
@@ -282,7 +283,6 @@ fn check(
 ) -> Result<bool> {
     let name = get(row, "name");
     let input = row.get("input").unwrap();
-    let config = generation(input);
     let setup = Setup::prepare(
         &config,
         schema::Fields::from_parameters(&config.device),
@@ -536,7 +536,14 @@ fn oracle() {
     let mut injected = 0;
     let mut rejected = 0;
     for row in cases {
-        match check(row, &s, &phy, &mut injected, &mut rejected) {
+        match check(
+            row,
+            generation(row.get("input").unwrap()),
+            &s,
+            &phy,
+            &mut injected,
+            &mut rejected,
+        ) {
             Ok(true) => {}
             Ok(false) => failures += 1,
             Err(e) => {
@@ -551,6 +558,63 @@ fn oracle() {
     );
     assert_eq!(rejected, 4);
     assert_eq!(failures, 0);
+
+    if std::env::var_os("OWRT_WIFI_PROJECTED").is_some() {
+        Schemas::profile_drift(&root);
+        projected(&load("uci.cases"), &s, &phy);
+    }
+}
+
+/// Second path: the committed cases originate in the pinned pre-rewrite
+/// UCI reader, not the test-only JSON decoder. Only the bridge resolution
+/// (which depends on live devices) comes from an explicit topology fixture.
+fn projected(records: &Json, schemas: &Schemas, phy: &Wiphy) {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("wifi-config-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let handlers = [schemas.handler()];
+    let rows = records.as_array().unwrap();
+    assert_eq!(rows.len(), 128);
+    let (mut injected, mut rejected, mut failed) = (0, 0, 0);
+    for row in rows {
+        fs::write(dir.join("wireless"), get(row, "text")).unwrap();
+        let radio = wireless::load_config(dir.to_str().unwrap(), &handlers);
+        assert_eq!(radio.len(), 1);
+        let mut generation = wireless::Generation::project(&radio[0], &handlers, &[]);
+        let input = row.get("input").unwrap();
+        let name = get(row, "name");
+        assert_eq!(
+            generation.external_json("{}"),
+            get(row, "document"),
+            "{name}"
+        );
+        let interfaces = members(input.get("interfaces"));
+        assert_eq!(generation.interfaces.len(), interfaces.len());
+        for (vif, (_, data)) in generation.interfaces.iter_mut().zip(interfaces) {
+            assert_eq!(vif.section.name, get(data, "name"));
+            if let Some(Json::Str(device)) = data.get("bridge") {
+                vif.section.binding = wireless::Binding::Bridge {
+                    device: device.clone(),
+                    multicast: None,
+                };
+            }
+        }
+        let document =
+            generation.external_json(&wireless::handler_value_json(input.get("data").unwrap()));
+        assert_eq!(json::parse(&document).unwrap(), *input, "{name}");
+        match check(row, generation, schemas, phy, &mut injected, &mut rejected) {
+            Ok(true) => {}
+            Ok(false) => failed += 1,
+            Err(error) => {
+                eprintln!("UCI {name}: {error}");
+                failed += 1;
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+    eprintln!("{} UCI replays (including {rejected} fail-closed), {injected} interruptions, {failed} failures", rows.len());
+    assert_eq!(rejected, 4);
+    assert_eq!(failed, 0);
 }
 
 #[test]
