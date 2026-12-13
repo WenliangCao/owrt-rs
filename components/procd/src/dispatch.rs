@@ -32,9 +32,15 @@ const IN_MOVED_FROM: u32 = 0x40;
 const IN_MOVED_TO: u32 = 0x80;
 const IN_ISDIR: u32 = 0x4000_0000;
 
+// A hotplug call runs at most one child at a time. Bound both the
+// number of outstanding jobs and the heap owned by their scripts/env.
+const MAX_JOBS: usize = 64;
+const JOB_BYTES: usize = owrt_ubus::msg::MAX_MSGLEN;
+
 /// One `call` in flight: the remaining scripts and the child running now.
 struct Job {
     scripts: Vec<String>,
+    retained: usize,
     next: usize,
     envp: Vec<(OsString, OsString)>,
     child: Option<i32>,
@@ -243,20 +249,54 @@ impl Dispatch {
         // subdirectory to `sh -c ". <dir>"` too (which fails harmlessly into
         // /dev/null). Filtering them out changed the script count and the
         // 50 ms cadence, so they stay in.
-        let mut scripts: Vec<String> = std::fs::read_dir(&dir)
-            .map(|d| {
-                d.flatten()
-                    .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-                    .map(|e| e.path().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        scripts.sort();
-        if scripts.is_empty() {
-            // glob() failing is still UBUS_STATUS_OK in the C.
+        let scripts = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path().to_string_lossy().into_owned());
+        self.queue_scripts(envp, scripts, now, MAX_JOBS, JOB_BYTES)
+    }
+
+    fn queue_scripts(
+        &mut self,
+        envp: Vec<(OsString, OsString)>,
+        paths: impl Iterator<Item = String>,
+        now: i64,
+        max_jobs: usize,
+        max_bytes: usize,
+    ) -> i32 {
+        use owrt_ubus::msg::status;
+        let mut paths = paths.peekable();
+        if paths.peek().is_none() {
+            // No scripts remains a successful no-op even at capacity.
             return status::OK;
         }
+        if self.jobs.len() >= max_jobs {
+            return status::UNKNOWN_ERROR;
+        }
+        let held: usize = self.jobs.iter().map(|job| job.retained).sum();
+        let room = max_bytes.saturating_sub(held);
+        let mut bytes = envp.capacity() * size_of::<(OsString, OsString)>()
+            + envp
+                .iter()
+                .map(|(k, v)| k.capacity() + v.capacity())
+                .sum::<usize>();
+        let mut scripts = Vec::new();
+        for path in paths {
+            bytes = bytes.saturating_add(path.capacity());
+            if bytes > room {
+                return status::UNKNOWN_ERROR;
+            }
+            scripts.push(path);
+            if scripts.capacity() * size_of::<String>() > room - bytes {
+                return status::UNKNOWN_ERROR;
+            }
+        }
+        scripts.sort();
+        // Neither the script paths nor environment change after admission.
         self.jobs.push(Job {
+            retained: bytes + scripts.capacity() * size_of::<String>(),
             scripts,
             next: 0,
             envp,
@@ -264,6 +304,11 @@ impl Dispatch {
             at: now + STEP_MS,
         });
         status::OK
+    }
+
+    fn retire_finished(&mut self) {
+        self.jobs
+            .retain(|j| j.child.is_some() || j.next < j.scripts.len());
     }
 
     /// Route a reaped pid. The next script waits STEP_MS.
@@ -315,8 +360,7 @@ impl Dispatch {
                 Err(e) => log!(crate::sys::LOG_ERR, "Failed to execute script: {e}"),
             }
         }
-        self.jobs
-            .retain(|j| j.child.is_some() || j.next < j.scripts.len());
+        self.retire_finished();
 
         if read_inotify {
             self.read_changes();
@@ -372,6 +416,39 @@ impl Dispatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotplug_job_limits_preserve_order_and_release_after_reap() {
+        use owrt_ubus::msg::status;
+        let mut dispatch = Dispatch::default();
+        let queue = |d: &mut Dispatch, jobs, bytes| {
+            d.queue_scripts(
+                vec![("HOME".into(), "/".into())],
+                ["z".to_owned(), "a".to_owned()].into_iter(),
+                100,
+                jobs,
+                bytes,
+            )
+        };
+        assert_eq!(queue(&mut dispatch, 1, 1024), status::OK);
+        let cost = dispatch.jobs[0].retained;
+        assert_eq!(dispatch.jobs[0].scripts, ["a", "z"]);
+        assert_eq!(dispatch.jobs[0].at, 150);
+        assert_eq!(queue(&mut dispatch, 1, 1024), status::UNKNOWN_ERROR);
+        assert_eq!(queue(&mut dispatch, 2, cost * 2 - 1), status::UNKNOWN_ERROR);
+        assert_eq!(
+            dispatch.queue_scripts(vec![], std::iter::empty(), 200, 1, 0),
+            status::OK
+        );
+        assert_eq!(dispatch.jobs.len(), 1);
+        dispatch.jobs[0].next = 2;
+        dispatch.jobs[0].child = Some(42);
+        dispatch.retire_finished();
+        assert_eq!(queue(&mut dispatch, 1, cost), status::UNKNOWN_ERROR);
+        assert!(dispatch.reaped(42, 300));
+        dispatch.retire_finished();
+        assert_eq!(queue(&mut dispatch, 1, cost), status::OK);
+    }
 
     #[test]
     fn env_names_follow_the_c_validator() {
