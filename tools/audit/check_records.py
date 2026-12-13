@@ -36,14 +36,17 @@ def install(tree):
     field = "pub(crate) configured_host:"
     if src.count(field) != 1:
         raise ValueError(field)
+    mapping = ("&state.published.as_ref().unwrap().mapping"
+               if "struct HostPublication {" in src
+               else "state.published_mapping.as_deref().unwrap()")
     leases.write_text(src.replace(field, "pub configured_host:") + """
 pub fn audit(state: &StateFiles) -> &[(Ipv6Addr, Vec<u8>)] {
-    state.published_mapping.as_deref().unwrap()
+    MAPPING
 }
 pub fn render<'a>(rows: &'a [Lease], cfg: &'a Config, clock: Clock) -> impl Sized + 'a {
     host_text(rows, cfg, clock)
 }
-""")
+""".replace("MAPPING", mapping))
     render = (root / "fw4/src/render.rs").read_text()
     sort = fragment(render, "fn sort_uniq(", "fn resolve_hw_offload_devices(")
     rpc = root / "rpcd/src"
