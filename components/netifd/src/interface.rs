@@ -310,39 +310,27 @@ pub fn find_by_name<'a>(interfaces: &'a [Interface], name: &str) -> Option<&'a I
     interfaces.get(at).filter(|i| i.name == name)
 }
 
-/// An address's text on the stack: the same `Display` output as
-/// `to_string()` (longest IPv6 form is 45 bytes) without a heap allocation
-/// per field, which a 32-interface dump pays hundreds of times.
-struct IpText {
-    buf: [u8; 48],
-    len: usize,
-}
-
-impl IpText {
-    fn of(addr: &IpAddr) -> IpText {
-        use std::io::Write;
-        let mut text = IpText {
-            buf: [0u8; 48],
-            len: 0,
-        };
-        let mut cursor = std::io::Cursor::new(&mut text.buf[..]);
-        // Display of an IpAddr never exceeds 45 bytes.
-        let _ = write!(cursor, "{addr}");
-        text.len = cursor.position() as usize;
-        text
+/// Copy the standard IP display, with a suffix only for route sources.
+/// IPs occupy at most 45 ASCII bytes; a slash and decimal u8 add at most four.
+fn put_ip(b: &mut BlobBuf, name: &str, addr: IpAddr, mask: Option<u8>) {
+    use std::io::Write;
+    let mut buf = [0u8; 45 + 1 + 3];
+    let mut cursor = std::io::Cursor::new(&mut buf[..]);
+    match mask {
+        Some(bits) => write!(cursor, "{addr}/{bits}"),
+        None => write!(cursor, "{addr}"),
     }
-
-    fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
-    }
+    .expect("IP text and mask fit 49 bytes");
+    let len = cursor.position() as usize;
+    b.msg_string_bytes(name, &buf[..len]);
 }
 
 fn put_addr(b: &mut BlobBuf, a: &Address) {
     let t = b.msg_open_table("");
-    b.msg_string("address", IpText::of(&a.addr).as_str());
+    put_ip(b, "address", a.addr, None);
     b.msg_u32("mask", a.mask as u32);
     if let Some(p) = a.point_to_point {
-        b.msg_string("ptpaddress", IpText::of(&p).as_str());
+        put_ip(b, "ptpaddress", p, None);
     }
     // Only a lifetime-bearing address needs the clock; static addresses are
     // the common case and a dump touches every one of them.
@@ -363,9 +351,9 @@ fn put_addr(b: &mut BlobBuf, a: &Address) {
 
 fn put_route(b: &mut BlobBuf, r: &Route) {
     let t = b.msg_open_table("");
-    b.msg_string("target", IpText::of(&r.target).as_str());
+    put_ip(b, "target", r.target, None);
     b.msg_u32("mask", r.mask as u32);
-    b.msg_string("nexthop", IpText::of(&r.nexthop).as_str());
+    put_ip(b, "nexthop", r.nexthop, None);
     if r.flags & devroute::TYPE != 0 {
         b.msg_u32("type", r.ty);
     }
@@ -386,7 +374,7 @@ fn put_route(b: &mut BlobBuf, r: &Route) {
     }
     // `source` is always printed, as "<address>/<sourcemask>", even when the
     // source is unspecified and the mask is zero.
-    b.msg_string("source", &format!("{}/{}", r.source, r.sourcemask));
+    put_ip(b, "source", r.source, Some(r.sourcemask));
     b.msg_close(t);
 }
 
@@ -395,7 +383,7 @@ fn put_neighbor(b: &mut BlobBuf, n: &Neighbor) {
     if let Some(m) = n.mac {
         b.msg_string("mac", &crate::device::format_macaddr(&m));
     }
-    b.msg_string("address", &n.addr.to_string());
+    put_ip(b, "address", n.addr, None);
     if n.proxy != 0 {
         b.msg_u32("proxy", n.proxy);
     }
@@ -430,7 +418,7 @@ impl IpSettings {
             return;
         }
         for d in &self.dns_servers {
-            b.msg_string("", &d.to_string());
+            put_ip(b, "", *d, None);
         }
     }
 
@@ -452,7 +440,7 @@ impl IpSettings {
     fn dump_prefixes(b: &mut BlobBuf, prefixes: &[Prefix]) {
         for p in prefixes {
             let t = b.msg_open_table("");
-            b.msg_string("address", &p.addr.to_string());
+            put_ip(b, "address", p.addr.into(), None);
             b.msg_u32("mask", p.length as u32);
             let now = rtime();
             if let Some(v) = p.preferred_until {
@@ -465,7 +453,7 @@ impl IpSettings {
             let c = b.msg_open_table("assigned");
             for (name, addr, len) in &p.assigned {
                 let d = b.msg_open_table(name);
-                b.msg_string("address", &addr.to_string());
+                put_ip(b, "address", (*addr).into(), None);
                 b.msg_u32("mask", *len as u32);
                 b.msg_close(d);
             }
@@ -595,7 +583,7 @@ impl Interface {
         let a = b.msg_open_array("ipv6-prefix-assignment");
         for p in &self.prefix_assignments {
             let t = b.msg_open_table("");
-            b.msg_string("address", &p.addr.to_string());
+            put_ip(b, "address", p.addr.into(), None);
             b.msg_u32("mask", p.length as u32);
             let now = rtime();
             if let Some(v) = p.preferred_until {
@@ -606,7 +594,7 @@ impl Interface {
             }
             let c = b.msg_open_table("local-address");
             if let Some((addr, len)) = &p.local {
-                b.msg_string("address", &addr.to_string());
+                put_ip(b, "address", (*addr).into(), None);
                 b.msg_u32("mask", *len as u32);
             }
             b.msg_close(c);
