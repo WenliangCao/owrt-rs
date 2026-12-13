@@ -1386,8 +1386,7 @@ impl Cache {
         if round_robin && found.len() > 1 {
             // Move subsequent matching entries before the first match, leaving
             // unrelated kinds in their positions relative to that first match.
-            let slots: Vec<_> = found.iter().map(|id| id.slot).collect();
-            self.names_for_mut(key).unwrap().rotate_matches(&slots);
+            self.names_for_mut(key).unwrap().rotate_matches(&found);
         }
         found.reverse();
         found

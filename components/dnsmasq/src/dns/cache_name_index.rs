@@ -1,6 +1,7 @@
 //! Private ordered slot lists for one canonical name. Shard copies share
 //! multi-record lists; a singleton has no separate allocation.
 
+use super::EntryId;
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -78,7 +79,7 @@ impl SlotIndices {
     /// cache_find_by_name moves the later matching records before its first
     /// match. They arrive in this list's order; unrelated kinds keep theirs.
     /// Unique lists rotate in place, while a shared list detaches once.
-    pub(super) fn rotate_matches(&mut self, matches: &[usize]) {
+    pub(super) fn rotate_matches(&mut self, matches: &[EntryId]) {
         if matches.len() < 2 {
             return;
         }
@@ -86,11 +87,35 @@ impl SlotIndices {
             unreachable!("several matches require several indices")
         };
         let slots = Arc::make_mut(slots);
-        for slot in &matches[1..] {
-            let first = slots.iter().position(|old| *old == matches[0]).unwrap();
-            let next = slots.iter().position(|old| old == slot).unwrap();
-            debug_assert!(next > first, "matches retain the existing list order");
-            slots[first..=next].rotate_right(1);
+        if matches.len() == slots.len() {
+            slots.rotate_left(1);
+            return;
+        }
+        // Keep the prefix untouched. Pack the first match and all nonmatches
+        // backwards into the tail, then fill the hole with the other matches.
+        // Walking backwards keeps every unread slot intact.
+        let first = slots
+            .iter()
+            .position(|&slot| slot == matches[0].slot)
+            .unwrap();
+        let mut write = slots.len();
+        let mut remaining = &matches[1..];
+        for read in (first..slots.len()).rev() {
+            if let Some((id, rest)) = remaining.split_last() {
+                if slots[read] == id.slot {
+                    remaining = rest;
+                    continue;
+                }
+            }
+            write -= 1;
+            slots[write] = slots[read];
+        }
+        debug_assert!(
+            remaining.is_empty(),
+            "matches retain the existing list order"
+        );
+        for (slot, id) in slots[first..write].iter_mut().zip(&matches[1..]) {
+            *slot = id.slot;
         }
     }
 }
@@ -150,6 +175,13 @@ mod tests {
         assert!(matches!(child, SlotIndices::Empty));
     }
 
+    fn id(slot: usize) -> EntryId {
+        EntryId {
+            slot,
+            generation: 1,
+        }
+    }
+
     #[test]
     fn rotation_matches_repeated_moves_for_every_subset() {
         let original = [6, 2, 0, 3, 5, 1, 8, 7, 4];
@@ -166,7 +198,7 @@ mod tests {
                 expected[first..=next].rotate_right(1);
             }
             let mut indices: SlotIndices = original.into_iter().collect();
-            indices.rotate_matches(&matches);
+            indices.rotate_matches(&matches.into_iter().map(id).collect::<Vec<_>>());
             assert_eq!(indices.as_ref(), expected, "mask {mask}");
         }
     }
@@ -175,14 +207,14 @@ mod tests {
     fn mixed_kind_rotation_detaches_once_and_then_preserves_the_unique_buffer() {
         let parent: SlotIndices = [0, 1, 2, 3, 4, 5].into_iter().collect();
         let mut child = parent.clone();
-        child.rotate_matches(&[1, 3, 5]);
+        child.rotate_matches(&[1, 3, 5].map(id));
         assert_eq!(&*parent, &[0, 1, 2, 3, 4, 5]);
         assert_eq!(&*child, &[0, 3, 5, 1, 2, 4]);
         let SlotIndices::Many(values) = &child else {
             panic!()
         };
         let unique = values.as_ptr();
-        child.rotate_matches(&[3, 5, 1]);
+        child.rotate_matches(&[3, 5, 1].map(id));
         let SlotIndices::Many(values) = &child else {
             panic!()
         };
