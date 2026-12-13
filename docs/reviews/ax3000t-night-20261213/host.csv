@@ -1,0 +1,17 @@
+component,exit,passed,failed,ignored,filtered
+odhcp6c,0,42,0,1,0
+udhcpc,0,27,0,0,0
+netifd,0,229,0,0,0
+ubus,0,86,0,0,0
+ubusd,0,55,0,0,0
+procd,0,97,0,0,0
+odhcpd,0,89,0,2,0
+logd,0,29,0,0,0
+fw4,0,40,0,0,0
+uci,0,62,0,0,0
+reload-config,0,19,0,0,0
+rpcd,0,102,0,0,100
+httpd,0,86,0,0,0
+platform,0,21,0,0,55
+dnsmasq,101,995,2,30,0
+dnsmasq-isolated,0,1020,0,30,0

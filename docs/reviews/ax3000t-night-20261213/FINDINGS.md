@@ -11,3 +11,5 @@
 ## F03 主机对照
 
 oracle 非交互 shell 初始无 cargo，加载现有环境后验证 huacnlee/cargo。全量 DNS 辅助 bin 并发构建有 fingerprint 文件不存在错误，改为单独构建服务。主线 [缓存差分](cache.csv) 在固定参考上无额外差异，6 步 C 自身有多解。不能据此接受新 PGO 或推断网络延迟。
+
+单独构建成功。研究程序源为固定 M 的 git archive，oracle Linux aarch64，rustc 1.100.1，huacnlee/cargo 0.103.0-2，gcc 15.2.0，musl 静态 release，用 [构建脚本](../../../tools/ax3000t-field/night_build.sh)，无 SDK 发布背书。netifd 开关版相差 65536 B。首次未隔离的 DNS 测试在两处显式隔离断言处失败，使用仓库 run_isolated.sh 创建新网络后两例通过。见 [逐组件结果](host.csv) 及[复跑入口](../../../tools/ax3000t-field/night_tests.sh)，二者在 oracle 的独立 M 源码目录用 sh 执行。计数含子测试运行器，勿累加当作唯一用例。
