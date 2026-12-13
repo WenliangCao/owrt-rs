@@ -179,18 +179,48 @@ def build_rust():
     return tests[0]
 
 
-def run_rust(binary, test, prefix, env):
+def verify_ptr_order(rows, diagnostics):
+    """Independently check the three-PTR fixture, not an equivalence waiver.
+
+    cache_find_by_addr scans buckets upward and promotes to the LRU head.
+    In a collision, distinct names are prepended. Child commit processes the
+    pending chain backwards; importing its output reverses the order again.
+    The mixer includes pointer bytes, so use each process's reported buckets.
+    """
+    pairs = [line.split()[2:] for line in diagnostics.splitlines() if line.startswith("CH HASH ")]
+    if len(pairs) != 3 or len({name for name, _ in pairs}) != 3:
+        raise SystemExit("expected three distinct PTR bucket observations")
+    for stage, pending in [("CH", reversed(pairs)), ("P2", pairs)]:
+        expected = [name for name, _ in sorted(pending, key=lambda p: -int(p[1]))]
+        # The command immediately after lookup dumps the promoted LRU.
+        hits = [i for i, line in enumerate(rows) if line.startswith(stage + " A ")]
+        if len(hits) != 1 or hits[0] + 1 >= len(rows):
+            raise SystemExit(f"{stage}: missing address lookup or LRU")
+        for i, op, field in [(hits[0], "A", 0), (hits[0] + 1, "T", 1)]:
+            words = rows[i].split(" | ")[0].split()
+            if words[:2] != [stage, op] or [w.split(":")[field] for w in words[2:]] != expected:
+                raise SystemExit(f"{stage} {op}: expected {expected} from {pairs}, got {rows[i]}")
+
+
+def run_rust(binary, test, prefix, env, *, ordering=False):
     result = subprocess.run([*binary, test, "--ignored", "--exact", "--nocapture", "--test-threads=1"],
                             env={**os.environ, **{k: str(v) for k, v in env.items()}}, capture_output=True, text=True)
     if result.returncode or "test result: ok. 1 passed" not in result.stdout:
         raise SystemExit(f"{test} did not run and pass:\n{result.stdout[-2000:]}{result.stderr[-2000:]}")
     # libtest puts its own words in front of the first line of the test.
     lines = [line.removeprefix(f"test {test} ... ") for line in result.stdout.splitlines()]
-    return [line for line in lines if line.startswith(prefix)]
+    rows = [line for line in lines if line.startswith(prefix)]
+    if ordering:
+        verify_ptr_order(rows, result.stderr)
+    return rows
 
 
-def run_c(binary, arguments, text=""):
-    return subprocess.run([*binary, *arguments], input=text, capture_output=True, text=True, check=True).stdout.splitlines()
+def run_c(binary, arguments, text="", *, ordering=False):
+    result = subprocess.run([*binary, *arguments], input=text, capture_output=True, text=True, check=True)
+    rows = result.stdout.splitlines()
+    if ordering:
+        verify_ptr_order(rows, result.stderr)
+    return rows
 
 
 def meaning(command, line):
@@ -301,9 +331,13 @@ def transfers(cases, test, variable):
             for stage in stages:
                 (folder / stage).write_text("".join(line + "\n" for line in case[stage]))
             arguments = [*(folder / name for name in ["config", *stages]), str(case["now"])]
+            ordering = case.get("ordering", False)
             got = run_rust(rust, test, ("P0 ", "P1 ", "R ", "CH ", "P2 "),
-                           {variable + "_CASE": folder, variable + "_NOW": case["now"]})
-            compare.add(case["label"], [], lambda: run_c(oracle, arguments), got)
+                           {variable + "_CASE": folder, variable + "_NOW": case["now"]},
+                           ordering=ordering)
+            compare.add(case["label"], [], lambda: run_c(oracle, arguments, ordering=ordering), got)
+            if ordering:
+                print("ORDER: both bucket and LRU checks passed; cross-process comparison is separate")
     return suite
 
 
