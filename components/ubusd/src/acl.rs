@@ -6,32 +6,41 @@
 
 use crate::obj::strmatch_len;
 use owrt_ubus::json::{self, Json};
+use owrt_ubus::BlobBuf;
 use std::io;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum AclType {
+pub enum Permission<T> {
     Publish,
     Subscribe,
-    Access,
+    Access(T),
     Listen,
     Send,
 }
 
+/// Requests carry exactly one method only for ACCESS. The stored side
+/// carries that category's grants instead, never a second action flag.
+pub type AclType<'a> = Permission<&'a [u8]>;
+
+struct Access {
+    methods: Box<[Box<str>]>,
+    private: Option<Json>,
+}
+
+/// A file selects exactly one identity. The numeric ID used to match the
+/// peer and the original name returned by ACL query must stay together.
+enum Principal {
+    User { uid: u32, name: Box<str> },
+    Group { gid: u32, name: Box<str> },
+}
+
 pub struct AclEntry {
     /// Object pattern with any trailing `*` stripped.
-    key: Vec<u8>,
+    key: Box<[u8]>,
     partial: bool,
-    user: Option<String>,
-    group: Option<String>,
-    uid: i64,
-    gid: i64,
-    methods: Vec<String>,
-    /// The `acl` table of an access entry, kept as JSON for `acl query`.
-    priv_acl: Option<Json>,
-    subscribe: bool,
-    publish: bool,
-    listen: bool,
-    send: bool,
+    principal: Rc<Principal>,
+    grant: Permission<Access>,
 }
 
 #[derive(Default)]
@@ -56,13 +65,7 @@ impl Acl {
     /// objects -- and is allowed for every caller: ubusd_acl.c:108
     /// `if (!cl || !cl->uid || !obj) return 0;`. The system objects then apply
     /// their own checks (SEND/LISTEN on the event id, root-only for monitor).
-    pub fn check(
-        &self,
-        cred: Option<&Cred>,
-        obj: Option<&[u8]>,
-        method: Option<&[u8]>,
-        ty: AclType,
-    ) -> bool {
+    pub fn check(&self, cred: Option<&Cred>, obj: Option<&[u8]>, requested: AclType<'_>) -> bool {
         let Some(cred) = cred else { return true };
         if cred.uid == 0 {
             return true;
@@ -70,30 +73,25 @@ impl Acl {
         let Some(obj) = obj else { return true };
         let mut match_len = 0usize;
         for e in &self.entries {
-            let (full, cur) = strmatch_len(obj, &e.key);
-            if cur < match_len {
+            let Some(matches) = e.matches_path(obj, &mut match_len) else {
                 break;
-            }
-            match_len = cur;
-            if !full && (!e.partial || match_len != e.key.len()) {
+            };
+            if !matches || !e.matches_cred(cred) {
                 continue;
             }
-            if !e.matches_cred(cred) {
-                continue;
-            }
-            let ok = match ty {
-                AclType::Publish => e.publish,
-                AclType::Subscribe => e.subscribe,
-                AclType::Listen => e.listen,
-                AclType::Send => e.send,
-                AclType::Access => method.is_some_and(|m| {
-                    e.methods.iter().any(|c| {
-                        // JSON strings can contain NUL too; C strcmp stops
-                        // there for both named grants and the wildcard.
-                        let c = crate::obj::cstr_bytes(c.as_bytes());
-                        c == b"*" || c == m
+            let ok = match (&e.grant, requested) {
+                (Permission::Subscribe, AclType::Subscribe)
+                | (Permission::Publish, AclType::Publish)
+                | (Permission::Listen, AclType::Listen)
+                | (Permission::Send, AclType::Send) => true,
+                (Permission::Access(grant), AclType::Access(method)) => {
+                    grant.methods.iter().any(|name| {
+                        // C strcmp stops at NUL, including in a JSON wildcard.
+                        let name = crate::obj::cstr_bytes(name.as_bytes());
+                        name == b"*" || name == method
                     })
-                }),
+                }
+                _ => false,
             };
             if ok {
                 return true;
@@ -104,22 +102,37 @@ impl Acl {
 
     /// Entries carrying a private `acl` table that match `path` -- the payload
     /// of the `acl` object's `query` method.
-    pub fn private_for(&self, path: &[u8]) -> Vec<(&AclEntry, &Json)> {
-        let mut out = Vec::new();
-        let mut match_len = 0usize;
-        for e in &self.entries {
-            let Some(p) = &e.priv_acl else { continue };
-            let (full, cur) = strmatch_len(path, &e.key);
-            if cur < match_len {
-                break;
-            }
-            match_len = cur;
-            if !full && (!e.partial || match_len != e.key.len()) {
-                continue;
-            }
-            out.push((e, p));
+    fn private_for<'a>(&'a self, path: &'a [u8]) -> impl Iterator<Item = (&'a AclEntry, &'a Json)> {
+        let mut match_len = 0;
+        self.entries
+            .iter()
+            .filter_map(|e| {
+                let Permission::Access(grant) = &e.grant else {
+                    return None;
+                };
+                Some((e, grant.private.as_ref()?))
+            })
+            // As in ubusd_reply_add, only private entries advance the scan.
+            .map_while(move |(e, private)| {
+                let matches = e.matches_path(path, &mut match_len)?;
+                Some(matches.then_some((e, private)))
+            })
+            .flatten()
+    }
+
+    /// Append only the query rows for one path. Caller selects the
+    /// querying client's own objects and supplies the enclosing array.
+    pub fn append_query_entries(&self, b: &mut BlobBuf, path: &[u8]) {
+        for (entry, priv_acl) in self.private_for(path) {
+            let t = b.msg_open_table("");
+            b.msg_string_bytes("obj", path);
+            let (field, name) = entry.principal_field();
+            b.msg_string(field, name);
+            // the C daemon stores the file's blobmsg form and echoes it,
+            // so the `acl` table has blobmsg_add_json_element's types
+            owrt_ubus::convert::json_to_fields(b, "acl", priv_acl);
+            b.msg_close(t);
         }
-        out
     }
 
     /// Reload every `*.json` under `dir`. Files that are not regular, not owned
@@ -171,27 +184,29 @@ fn acl_files(dir: &str) -> Vec<String> {
 }
 
 impl AclEntry {
+    /// In a sorted scan, a decreasing common prefix means no subsequent
+    /// entry can match. Return None to stop, not just to skip this entry.
+    fn matches_path(&self, path: &[u8], matched: &mut usize) -> Option<bool> {
+        let (full, cur) = strmatch_len(path, &self.key);
+        if cur < *matched {
+            return None;
+        }
+        *matched = cur;
+        Some(full || (self.partial && cur == self.key.len()))
+    }
+
     fn matches_cred(&self, cred: &Cred) -> bool {
-        if self.uid != -1 && cred.uid as i64 == self.uid {
-            return true;
+        match self.principal.as_ref() {
+            Principal::User { uid, .. } => cred.uid == *uid,
+            Principal::Group { gid, .. } => cred.gid == *gid || cred.extra_gid.contains(gid),
         }
-        if self.gid != -1 {
-            if cred.gid as i64 == self.gid {
-                return true;
-            }
-            if cred.extra_gid.iter().any(|g| *g as i64 == self.gid) {
-                return true;
-            }
-        }
-        false
     }
 
-    pub fn user(&self) -> Option<&str> {
-        self.user.as_deref()
-    }
-
-    pub fn group(&self) -> Option<&str> {
-        self.group.as_deref()
+    fn principal_field(&self) -> (&'static str, &str) {
+        match self.principal.as_ref() {
+            Principal::User { name, .. } => ("user", name),
+            Principal::Group { name, .. } => ("group", name),
+        }
     }
 }
 
@@ -218,90 +233,86 @@ fn load_file(path: &str) -> io::Result<Vec<AclEntry>> {
     }
 
     let text = std::fs::read_to_string(path)?;
-    let doc = json::parse(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    parse_document(&text, crate::sys::user_id, crate::sys::group_id)
+}
+
+/// Only load_file may install content from disk, after verifying metadata.
+/// Keep the document projection independent of NSS and the filesystem.
+pub(crate) fn parse_document(
+    text: &str,
+    user_id: fn(&str) -> Option<u32>,
+    group_id: fn(&str) -> Option<u32>,
+) -> io::Result<Vec<AclEntry>> {
+    let doc = json::parse(text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
     // `user` wins over `group`; a file with neither is ignored entirely.
-    let (user, group, uid, gid) = match (
-        doc.get("user").and_then(Json::as_str),
-        doc.get("group").and_then(Json::as_str),
-    ) {
-        (Some(u), _) => {
-            let uid = crate::sys::user_id(u).unwrap_or(0) as i64;
-            (Some(u.to_owned()), None, uid, -1)
+    let principal = Rc::new(if let Some(name) = doc.get("user").and_then(Json::as_str) {
+        Principal::User {
+            uid: user_id(name).unwrap_or(0),
+            name: name.into(),
         }
-        (None, Some(g)) => {
-            let gid = crate::sys::group_id(g).unwrap_or(0) as i64;
-            (None, Some(g.to_owned()), -1, gid)
+    } else if let Some(name) = doc.get("group").and_then(Json::as_str) {
+        Principal::Group {
+            gid: group_id(name).unwrap_or(0),
+            name: name.into(),
         }
-        _ => return Ok(Vec::new()),
-    };
+    } else {
+        return Ok(Vec::new());
+    });
 
     let mut out = Vec::new();
-    let mut push = |obj: &str, f: &dyn Fn(&mut AclEntry)| {
+    let mut push = |obj: &str, grant| {
         if obj.is_empty() {
             return;
         }
-        let partial = obj.ends_with('*');
-        let key = if partial { &obj[..obj.len() - 1] } else { obj };
-        let mut e = AclEntry {
-            key: key.as_bytes().to_vec(),
-            partial,
-            user: user.clone(),
-            group: group.clone(),
-            uid,
-            gid,
-            methods: Vec::new(),
-            priv_acl: None,
-            subscribe: false,
-            publish: false,
-            listen: false,
-            send: false,
-        };
-        f(&mut e);
-        out.push(e);
+        let prefix = obj.strip_suffix('*');
+        out.push(AclEntry {
+            key: prefix.unwrap_or(obj).as_bytes().into(),
+            partial: prefix.is_some(),
+            principal: Rc::clone(&principal),
+            grant,
+        });
     };
 
     if let Some(Json::Object(access)) = doc.get("access") {
         for (name, spec) in access {
-            let methods = spec.get("methods").filter(|v| matches!(v, Json::Array(_)));
-            let tags = spec.get("tags").filter(|v| matches!(v, Json::Array(_)));
-            let priv_acl = spec.get("acl").filter(|v| matches!(v, Json::Object(_)));
-            if methods.is_none() && tags.is_none() && priv_acl.is_none() {
+            let methods = spec.get("methods").and_then(Json::as_array);
+            let tags = spec.get("tags").and_then(Json::as_array);
+            let private = spec.get("acl").filter(|v| matches!(v, Json::Object(_)));
+            if methods.is_none() && tags.is_none() && private.is_none() {
                 continue;
             }
-            let list: Vec<String> = methods
-                .and_then(Json::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Json::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let p = priv_acl.cloned();
-            push(name, &|e: &mut AclEntry| {
-                e.methods = list.clone();
-                e.priv_acl = p.clone();
-            });
+            // Pre-size the slice of method handles to avoid a shrink on
+            // common one- and two-method grants.
+            let methods = methods.unwrap_or_default();
+            let mut names = Vec::with_capacity(methods.len());
+            names.extend(
+                methods
+                    .iter()
+                    .filter_map(Json::as_str)
+                    .map(Box::<str>::from),
+            );
+            push(
+                name,
+                Permission::Access(Access {
+                    methods: names.into_boxed_slice(),
+                    private: private.cloned(),
+                }),
+            );
         }
     }
-    for (field, set) in [
-        ("subscribe", 0usize),
-        ("publish", 1),
-        ("listen", 2),
-        ("send", 3),
-    ] {
-        if let Some(arr) = doc.get(field).and_then(Json::as_array) {
-            for item in arr.iter().filter_map(Json::as_str) {
-                push(item, &|e: &mut AclEntry| match set {
-                    0 => e.subscribe = true,
-                    1 => e.publish = true,
-                    2 => e.listen = true,
-                    _ => e.send = true,
-                });
+
+    let mut list = |field: &str, grant: fn() -> Permission<Access>| {
+        if let Some(items) = doc.get(field).and_then(Json::as_array) {
+            for name in items.iter().filter_map(Json::as_str) {
+                push(name, grant());
             }
         }
-    }
+    };
+    list("subscribe", || Permission::Subscribe);
+    list("publish", || Permission::Publish);
+    list("listen", || Permission::Listen);
+    list("send", || Permission::Send);
     Ok(out)
 }
 
@@ -309,85 +320,170 @@ fn load_file(path: &str) -> io::Result<Vec<AclEntry>> {
 mod tests {
     use super::*;
 
-    fn entry(key: &str, partial: bool, uid: i64) -> AclEntry {
-        AclEntry {
-            key: key.as_bytes().to_vec(),
-            partial,
-            user: None,
-            group: None,
-            uid,
-            gid: -1,
-            methods: vec!["call".to_owned()],
-            priv_acl: None,
-            subscribe: false,
-            publish: true,
-            listen: false,
-            send: false,
+    fn table(documents: &[&str]) -> Acl {
+        let mut entries = Vec::new();
+        for doc in documents {
+            entries.extend(
+                parse_document(
+                    doc,
+                    |u| match u {
+                        "alice" => Some(123),
+                        "dnsmasq" => Some(453),
+                        "network" => Some(101),
+                        _ => None,
+                    },
+                    |g| (g == "staff").then_some(42),
+                )
+                .unwrap(),
+            );
         }
-    }
-
-    fn acl(entries: Vec<AclEntry>) -> Acl {
-        let mut a = Acl::default();
-        let mut e = entries;
-        e.sort_by(|x, y| x.key.cmp(&y.key));
-        a.entries = e;
-        a
+        entries.sort_by(|a, b| a.key.cmp(&b.key));
+        Acl { entries, seq: 13 }
     }
 
     impl Acl {
-        pub(crate) fn send_group_fixture(key: &str, gid: u32) -> Self {
-            let mut e = entry(key, false, -1);
-            e.gid = i64::from(gid);
-            e.methods.clear();
-            e.publish = false;
-            e.send = true;
-            acl(vec![e])
+        #[cfg(target_os = "linux")]
+        pub(crate) fn query_fixture() -> Self {
+            table(&[
+                r#"{"group":"staff","access":{"service.b":{"acl":{"read":false}}}}"#,
+                r#"{"user":"alice","publish":["service.a"],"access":{"service.*":{"acl":{"read":true}}}}"#,
+            ])
+        }
+
+        pub(crate) fn send_group_fixture() -> Self {
+            table(&[r#"{"group":"staff","send":["group.event"]}"#])
         }
     }
 
     #[test]
     fn method_grants_use_c_string_names() {
+        let a = table(&[r#"{"user":"alice","access":{
+            "named":{"methods":["ping\u0000suffix"]},
+            "wild":{"methods":["*\u0000suffix"]},
+            "other":{"methods":["safe\u0000ping"]},
+            "empty":{"methods":["\u0000suffix"]}
+        }}"#]);
         let cred = Cred {
-            uid: 1234,
-            gid: 1234,
+            uid: 123,
+            gid: 7,
             extra_gid: &[],
         };
-        for (grant, method, allowed) in [
-            ("ping\0suffix", &b"ping"[..], true),
-            ("*\0suffix", b"other", true),
-            ("safe\0ping", b"ping", false),
-            ("\0suffix", b"", true),
+        for (path, method, allowed) in [
+            ("named", &b"ping"[..], true),
+            ("wild", b"other", true),
+            ("other", b"ping", false),
+            ("empty", b"", true),
         ] {
-            let mut e = entry("example", false, 1234);
-            e.methods = vec![grant.to_owned()];
-            let a = acl(vec![e]);
             assert_eq!(
-                a.check(Some(&cred), Some(b"example"), Some(method), AclType::Access),
-                allowed
+                a.check(Some(&cred), Some(path.as_bytes()), AclType::Access(method)),
+                allowed,
+                "{path}"
             );
         }
     }
 
     #[test]
-    fn root_bypasses_every_check() {
-        let a = acl(vec![]);
-        let cred = Cred {
-            uid: 0,
-            gid: 0,
+    fn each_document_grant_is_specific_to_its_principal_operation_and_path() {
+        let a = table(&[r#"{"user":"alice","group":"staff",
+            "access":{"hotplug.dhcp":{"methods":["call"]}},
+            "publish":["dnsmasq","hostapd.*"],"subscribe":["radio"],
+            "listen":["state.*"],"send":["update"]}"#]);
+        let alice = Cred {
+            uid: 123,
+            gid: 7,
             extra_gid: &[],
         };
-        assert!(a.check(
-            Some(&cred),
-            Some(b"anything"),
-            Some(b"call"),
-            AclType::Publish
+        // user takes precedence over group, so another staff member does not match.
+        let staff = Cred {
+            uid: 101,
+            gid: 42,
+            extra_gid: &[],
+        };
+        let root = Cred {
+            uid: 0,
+            gid: 7,
+            extra_gid: &[],
+        };
+        let empty = Acl::default();
+        assert!(empty.check(Some(&root), Some(b"anything"), AclType::Publish));
+        assert!(empty.check(None, Some(b"ubus.object.add"), AclType::Send));
+        for (path, allowed) in [
+            ("hotplug.dhcp", Some(AclType::Access(b"call"))),
+            ("dnsmasq", Some(AclType::Publish)),
+            ("dnsmasq.dns", None),
+            ("hostapd.wlan0", Some(AclType::Publish)),
+            ("hostapd", None),
+            ("radio", Some(AclType::Subscribe)),
+            ("state.changed", Some(AclType::Listen)),
+            ("update", Some(AclType::Send)),
+            ("none", None),
+        ] {
+            let path = Some(path.as_bytes());
+            for op in [
+                AclType::Publish,
+                AclType::Subscribe,
+                AclType::Listen,
+                AclType::Send,
+                AclType::Access(b"call"),
+            ] {
+                assert_eq!(a.check(Some(&alice), path, op), Some(op) == allowed);
+                assert!(!a.check(Some(&staff), path, op));
+                assert!(a.check(Some(&root), path, op));
+                assert!(a.check(None, path, op));
+            }
+        }
+        assert!(!a.check(
+            Some(&alice),
+            Some(b"hotplug.dhcp"),
+            AclType::Access(b"other")
         ));
     }
 
     #[test]
-    fn internal_caller_is_always_allowed() {
-        let a = acl(vec![]);
-        assert!(a.check(None, Some(b"ubus.object.add"), None, AclType::Send));
+    fn group_membership_includes_primary_and_supplementary_and_preserves_zero_fallback() {
+        let a = table(&[
+            r#"{"group":"staff","publish":["log"]}"#,
+            r#"{"group":"missing","publish":["other"]}"#,
+            r#"{"publish":["ignored"]}"#,
+        ]);
+        assert_eq!(a.entries.len(), 2);
+        for (gid, extra_gid, staff, fallback) in [
+            (42, &[][..], true, false),
+            (7, &[42], true, false),
+            (7, &[0, 42], true, true),
+            (0, &[], false, true),
+            (7, &[], false, false),
+        ] {
+            let c = Cred {
+                uid: 101,
+                gid,
+                extra_gid,
+            };
+            assert_eq!(a.check(Some(&c), Some(b"log"), AclType::Publish), staff);
+            assert_eq!(
+                a.check(Some(&c), Some(b"other"), AclType::Publish),
+                fallback
+            );
+        }
+    }
+
+    #[test]
+    fn private_tables_keep_document_order_and_do_not_grant_a_method() {
+        let a = table(&[
+            r#"{"user":"alice","access":{"service":{"tags":[],"acl":{"read":true}}}}"#,
+            r#"{"group":"staff","access":{"service":{"acl":{"read":false}}}}"#,
+        ]);
+        let c = Cred {
+            uid: 123,
+            gid: 42,
+            extra_gid: &[],
+        };
+        assert!(!a.check(Some(&c), Some(b"service"), AclType::Access(b"read")));
+        let private: Vec<_> = a
+            .private_for(b"service")
+            .map(|(_, acl)| acl.to_compact())
+            .collect();
+        assert_eq!(private, [r#"{"read":true}"#, r#"{"read":false}"#]);
     }
 
     // ubusd_acl.c:108 `!obj -> return 0`: an object without a path (the
@@ -396,129 +492,71 @@ mod tests {
     // `network` and reaches the event object's own SEND check only this way.
     #[test]
     fn pathless_object_bypasses_the_table_like_c() {
-        let mut e = entry("bss.", true, 101);
-        e.send = true;
-        let a = acl(vec![e]);
+        let a = table(&[r#"{"user":"network","send":["bss.*"]}"#]);
         let network = Cred {
             uid: 101,
             gid: 101,
             extra_gid: &[],
         };
         for method in [&b"send"[..], b"register", b"query", b"add"] {
-            assert!(a.check(Some(&network), None, Some(method), AclType::Access));
+            assert!(a.check(Some(&network), None, AclType::Access(method)));
         }
-        let empty = acl(vec![]);
-        assert!(empty.check(Some(&network), None, Some(b"send"), AclType::Access));
+        let empty = Acl::default();
+        assert!(empty.check(Some(&network), None, AclType::Access(b"send")));
         // an empty path is a real path, not the absence of one
-        assert!(!empty.check(Some(&network), Some(b""), Some(b"send"), AclType::Access));
+        assert!(!empty.check(Some(&network), Some(b""), AclType::Access(b"send")));
         // the SEND check that follows in ubusd_send_event still applies to the id
-        assert!(!empty.check(Some(&network), Some(b"bss.add"), None, AclType::Send));
-        assert!(a.check(Some(&network), Some(b"bss.add"), None, AclType::Send));
+        assert!(!empty.check(Some(&network), Some(b"bss.add"), AclType::Send));
+        assert!(a.check(Some(&network), Some(b"bss.add"), AclType::Send));
     }
 
-    // ubusd_acl_load() returns when glob() finds no *.json (missing or empty
-    // dir): the previous table stays, seq is not bumped.
+    // No filename match keeps the old generation; matching a name but
+    // rejecting every file still replaces the table (ubusd_acl_load).
     #[test]
-    fn load_with_no_files_keeps_the_previous_table() {
-        let mut a = acl(vec![entry("dnsmasq", false, 453)]);
-        let seq_before = a.seq;
+    fn reload_distinguishes_an_empty_glob_from_an_empty_replacement() {
+        let mut a = table(&[r#"{"user":"dnsmasq","publish":["dnsmasq"]}"#]);
+        a.seq = u32::MAX;
         let dir = std::env::temp_dir().join(format!("owrt-empty-acl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "not an acl file").unwrap();
         assert!(!a.load(dir.to_str().unwrap()));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
         let dnsmasq = Cred {
             uid: 453,
             gid: 453,
             extra_gid: &[],
         };
-        assert!(a.check(Some(&dnsmasq), Some(b"dnsmasq"), None, AclType::Publish));
-        assert_eq!(a.seq, seq_before);
-        assert!(!a.load("/nonexistent/owrt/acl.d"));
-        assert!(a.check(Some(&dnsmasq), Some(b"dnsmasq"), None, AclType::Publish));
-        assert_eq!(a.seq, seq_before);
+        assert!(a.check(Some(&dnsmasq), Some(b"dnsmasq"), AclType::Publish));
+        assert_eq!(a.seq, u32::MAX);
+        assert!(!a.load(dir.to_str().unwrap()));
+        assert!(a.check(Some(&dnsmasq), Some(b"dnsmasq"), AclType::Publish));
+        assert_eq!(a.seq, u32::MAX);
+
+        std::fs::create_dir(&dir).unwrap();
+        // Not a regular file. This exercises the metadata gate without
+        // requiring a privileged owner or looking up any host accounts.
+        std::fs::create_dir(dir.join("ignored.json")).unwrap();
+        assert!(a.load(dir.to_str().unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(a.seq, 0);
+        assert!(!a.check(Some(&dnsmasq), Some(b"dnsmasq"), AclType::Publish));
     }
 
     // glob("*.json") never matches dotfiles; the loader must not either.
     #[test]
     fn dotfiles_are_not_acl_files() {
         let dir = std::env::temp_dir().join(format!("owrt-dot-acl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join(".hidden.json"), "{}").unwrap();
         std::fs::write(dir.join("b.json"), "{}").unwrap();
         std::fs::write(dir.join("a.json"), "{}").unwrap();
         std::fs::write(dir.join("c.json.bak"), "{}").unwrap();
         let files = acl_files(dir.to_str().unwrap());
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
         let names: Vec<&str> = files
             .iter()
             .map(|p| p.rsplit('/').next().unwrap())
             .collect();
         assert_eq!(names, ["a.json", "b.json"]);
-    }
-
-    #[test]
-    fn non_root_needs_a_matching_entry() {
-        let a = acl(vec![entry("dnsmasq", false, 100)]);
-        let ok = Cred {
-            uid: 100,
-            gid: 100,
-            extra_gid: &[],
-        };
-        let other = Cred {
-            uid: 101,
-            gid: 101,
-            extra_gid: &[],
-        };
-        assert!(a.check(Some(&ok), Some(b"dnsmasq"), None, AclType::Publish));
-        assert!(!a.check(Some(&other), Some(b"dnsmasq"), None, AclType::Publish));
-        assert!(!a.check(Some(&ok), Some(b"dnsmasq.dns"), None, AclType::Publish));
-    }
-
-    #[test]
-    fn partial_entry_matches_prefix_only() {
-        let a = acl(vec![entry("hostapd.", true, 100)]);
-        let c = Cred {
-            uid: 100,
-            gid: 100,
-            extra_gid: &[],
-        };
-        assert!(a.check(Some(&c), Some(b"hostapd.wlan0"), None, AclType::Publish));
-        assert!(!a.check(Some(&c), Some(b"hostapd"), None, AclType::Publish));
-    }
-
-    #[test]
-    fn access_needs_the_method_or_a_wildcard() {
-        let a = acl(vec![entry("hotplug.dhcp", false, 100)]);
-        let c = Cred {
-            uid: 100,
-            gid: 100,
-            extra_gid: &[],
-        };
-        assert!(a.check(
-            Some(&c),
-            Some(b"hotplug.dhcp"),
-            Some(b"call"),
-            AclType::Access
-        ));
-        assert!(!a.check(
-            Some(&c),
-            Some(b"hotplug.dhcp"),
-            Some(b"other"),
-            AclType::Access
-        ));
-    }
-
-    #[test]
-    fn supplementary_group_matches() {
-        let mut e = entry("log", false, -1);
-        e.gid = 42;
-        let a = acl(vec![e]);
-        let c = Cred {
-            uid: 100,
-            gid: 7,
-            extra_gid: &[42],
-        };
-        assert!(a.check(Some(&c), Some(b"log"), None, AclType::Publish));
     }
 }

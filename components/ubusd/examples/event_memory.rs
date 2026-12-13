@@ -16,7 +16,6 @@ mod sys;
 use owrt_ubus::blob::{self, BlobBuf};
 use owrt_ubus::msg::{attr, ty, Header};
 use std::io::Read;
-use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
 fn connection(queued: bool) -> (client::Client, UnixStream) {
@@ -24,12 +23,7 @@ fn connection(queued: bool) -> (client::Client, UnixStream) {
     sock.set_nonblocking(true).unwrap();
     peer.set_nonblocking(true).unwrap();
     if queued {
-        unsafe extern "C" {
-            fn setsockopt(fd: i32, level: i32, name: i32, value: *const i32, len: u32) -> i32;
-        }
-        let size = 4096i32;
-        // SAFETY: Linux SOL_SOCKET/SO_SNDBUF with a live i32 and valid fd.
-        assert_eq!(unsafe { setsockopt(sock.as_raw_fd(), 1, 7, &size, 4) }, 0);
+        rustix::net::sockopt::set_socket_send_buffer_size(&sock, 4096).unwrap();
     }
     (
         client::Client::new(

@@ -56,7 +56,7 @@ impl Json {
 
     pub fn to_compact(&self) -> String {
         // For text-only consumers. Wire/file consumers must use to_bytes().
-        String::from_utf8_lossy(&self.to_bytes()).into_owned()
+        String::from_utf8_lossy_owned(self.to_bytes())
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -267,6 +267,115 @@ pub fn parse_prefix_bytes(input: &[u8]) -> Result<Json, String> {
     p.value()
 }
 
+// Keep json-c insertion order: replace a duplicate in its original
+// slot. Wide objects get a temporary sorted index, not a second set of
+// owned keys or a permanent per-object map. Only indices move on insert.
+#[derive(Default)]
+struct Members {
+    entries: Vec<(String, Json)>,
+    // None proves the keys so far are strictly increasing. On the first
+    // reversal or repetition, use Some(empty) for scans and promote to
+    // sorted (tag, offset) entries only if lookup work justifies it.
+    by_key: Option<Vec<(u64, usize)>>,
+}
+
+impl Members {
+    // host_paths sweeps the crossover at 16–32 keys. Skip promotion if
+    // <128 bytes remain: even a shortest possible member takes five bytes
+    // including its separator, so at most 25 more lookups could use it.
+    const SMALL: usize = 16;
+    const SHORT_TAIL: usize = 128;
+
+    fn insert(&mut self, key: String, value: Json, remaining: usize) {
+        let n = self.entries.len();
+        if self.by_key.is_none() && self.entries.last().is_none_or(|(name, _)| name < &key) {
+            self.entries.push((key, value));
+            return;
+        }
+
+        let index = self.by_key.get_or_insert_with(Vec::new);
+        if n < Self::SMALL || (index.is_empty() && remaining < Self::SHORT_TAIL) {
+            // Numbered names often differ near the end. Reject unequal
+            // lengths or final bytes before comparing the whole key.
+            let suffix = key.as_bytes().last();
+            if let Some((_, old)) = self
+                .entries
+                .iter_mut()
+                .find(|(k, _)| k.len() == key.len() && k.as_bytes().last() == suffix && *k == key)
+            {
+                *old = value;
+                return;
+            }
+        } else {
+            if index.is_empty() {
+                index.reserve(2 * n);
+            }
+            // On promotion this covers the existing prefix and the incoming
+            // key. From then on only the incoming key needs a lookup.
+            for i in index.len()..=n {
+                let name = self.entries.get(i).map_or(&key, |(k, _)| k);
+                let tag = Self::tag(name);
+                match Self::slot(&self.entries, index, name, tag) {
+                    Ok(slot) => {
+                        let (_, offset) = index[slot];
+                        self.entries[offset].1 = value;
+                        return;
+                    }
+                    Err(slot) => index.insert(slot, (tag, i)),
+                }
+            }
+        }
+        self.entries.push((key, value));
+    }
+
+    // Compare a cached word before following an offset to a heap string.
+    // Mix the middle (swapping its halves) for names with common ends.
+    // This is a sort key, not a hash table: ties compare full decoded keys.
+    fn tag(key: &str) -> u64 {
+        let bytes = key.as_bytes();
+        let mut word = [0; 8];
+        let n = bytes.len().min(word.len());
+        word[..n].copy_from_slice(&bytes[..n]);
+        let head = u64::from_be_bytes(word);
+        if bytes.len() > word.len() {
+            let middle = (bytes.len() - 8) / 2;
+            let word = u64::from_be_bytes(*bytes[middle..].first_chunk::<8>().unwrap());
+            head ^ word.rotate_left(u64::BITS / 2)
+                ^ u64::from_be_bytes(*bytes.last_chunk::<8>().unwrap())
+        } else {
+            head
+        }
+    }
+
+    fn slot(
+        entries: &[(String, Json)],
+        index: &[(u64, usize)],
+        key: &str,
+        tag: u64,
+    ) -> Result<usize, usize> {
+        if index.first().is_some_and(|&(first, _)| first > tag) {
+            return Err(0);
+        }
+        if index.last().is_some_and(|&(last, _)| last < tag) {
+            return Err(index.len());
+        }
+        // A missing tag needs no string dereference. On a tie, the
+        // full sort order still gives logarithmic lookup.
+        let at = index.partition_point(|&(cached, _)| cached < tag);
+        if index.get(at).is_none_or(|item| item.0 != tag) {
+            return Err(at);
+        }
+        if entries[index[at].1].0 == key {
+            return Ok(at);
+        }
+        index.binary_search_by(|&(other, offset)| {
+            other
+                .cmp(&tag)
+                .then_with(|| entries[offset].0.as_str().cmp(key))
+        })
+    }
+}
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -324,12 +433,6 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 self.depth += 1;
                 let mut items = Vec::new();
-                self.skip_ws();
-                if self.peek() == Some(b']') {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return Ok(Json::Array(items));
-                }
                 loop {
                     self.skip_ws();
                     if self.peek() == Some(b']') {
@@ -353,13 +456,7 @@ impl<'a> Parser<'a> {
             Some(b'{') => {
                 self.pos += 1;
                 self.depth += 1;
-                let mut items = Vec::new();
-                self.skip_ws();
-                if self.peek() == Some(b'}') {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return Ok(Json::Object(items));
-                }
+                let mut members = Members::default();
                 loop {
                     self.skip_ws();
                     if self.peek() == Some(b'}') {
@@ -377,13 +474,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     self.skip_ws();
                     let value = self.value()?;
-                    // json-c keeps a single entry per key (last value wins),
-                    // preserving the first occurrence's position.
-                    if let Some(slot) = items.iter_mut().find(|(k, _)| *k == key) {
-                        slot.1 = value;
-                    } else {
-                        items.push((key, value));
-                    }
+                    members.insert(key, value, self.bytes.len() - self.pos);
                     self.skip_ws();
                     match self.peek() {
                         Some(b',') => self.pos += 1,
@@ -395,7 +486,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.depth -= 1;
-                Ok(Json::Object(items))
+                Ok(Json::Object(members.entries))
             }
             Some(_) => self.number(),
         }
@@ -403,7 +494,21 @@ impl<'a> Parser<'a> {
 
     fn string(&mut self) -> Result<Vec<u8>, String> {
         self.pos += 1; // opening quote
-        let mut out = Vec::new();
+                       // A string without escapes needs one allocation and one copy.
+                       // Control bytes also stop the word scan; json-c still accepts
+                       // them here, so only quote and backslash stop the scalar tail.
+        let start = self.pos;
+        while let Some(block) = self.bytes[self.pos..].first_chunk::<8>() {
+            if string_needs_escape(u64::from_ne_bytes(*block)) {
+                break;
+            }
+            self.pos += 8;
+        }
+        self.pos += self.bytes[self.pos..]
+            .iter()
+            .position(|&b| matches!(b, b'"' | b'\\'))
+            .ok_or("unterminated string")?;
+        let mut out = self.bytes[start..self.pos].to_vec();
         loop {
             let c = self.peek().ok_or("unterminated string")?;
             self.pos += 1;
@@ -600,6 +705,89 @@ mod tests {
     }
 
     #[test]
+    fn parse_keeps_plain_bytes_and_decodes_escapes_across_word_boundaries() {
+        for len in (0..=24).chain([63, 64, 65, 1024]) {
+            let prefix = vec![b'x'; len];
+            let mut input = vec![b'"'];
+            input.extend_from_slice(&prefix);
+            input.extend_from_slice(br#"\/\b\f\n\r\t\"\\\uD83D\uDE00"#);
+            input.extend_from_slice(b"\xff\x01end\"");
+            let mut expected = prefix;
+            expected.extend_from_slice(b"/\x08\x0c\n\r\t\"\\\xf0\x9f\x98\x80\xff\x01end");
+            assert_eq!(parse_bytes(&input), Ok(Json::Bytes(expected)));
+            input.pop();
+            assert_eq!(parse_bytes(&input).unwrap_err(), "unterminated string");
+        }
+        assert_eq!(parse_bytes(b"{\"\xff\":0}").unwrap_err(), "bad UTF-8 key");
+        assert_eq!(parse(r#""abc\q""#).unwrap_err(), "bad escape");
+        assert_eq!(parse(r#""\u123"#).unwrap_err(), "bad \\u escape");
+        assert_eq!(parse(r#""\uD800""#), Ok(Json::Str("�".into())));
+        assert_eq!(
+            parse("[/* empty */ {},[]]").unwrap().to_compact(),
+            "[{},[]]"
+        );
+    }
+
+    #[test]
+    fn wide_objects_keep_first_key_order_and_last_values() {
+        for n in [
+            2, 15, 16, 17, 23, 24, 25, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 96, 97, 127, 128,
+            129, 256,
+        ] {
+            for order in [
+                (0..n).collect::<Vec<_>>(),
+                (0..n).rev().collect(),
+                // 251 is coprime to every width here.
+                (0..n).map(|i| (251 * i) % n).collect(),
+            ] {
+                let mut input = String::from("{");
+                let mut expected = Vec::new();
+                let greatest = n - 1;
+                for i in order {
+                    input.push_str(&format!(r#""k{i:03}":{i},"#));
+                    let value = match i {
+                        0 => Json::Bool(true),
+                        1 => Json::Null,
+                        _ if i == greatest => Json::Bool(false),
+                        _ => Json::Int(i),
+                    };
+                    expected.push((format!("k{i:03}"), value));
+                }
+                // The largest decoded key can be the last entry in a sorted
+                // prefix, or greater than the last entry in an unsorted one.
+                input.push_str(&format!(r#""\u006b{greatest:03}":false,"#));
+                input.push_str(r#""\u006b000":false,"k001":null,"k000":true,}"#);
+                assert_eq!(parse(&input), Ok(Json::Object(expected)), "{n} keys");
+            }
+        }
+    }
+
+    #[test]
+    fn matching_key_fragments_do_not_merge_distinct_names() {
+        // The long form shares its beginning, middle and end. Mix the keys
+        // so lookup and replacement cannot rely on monotonic insertion.
+        for tail in [
+            ".dhcp.label-end",
+            ".dhcp.profile.address.options.client.config.label-end",
+        ] {
+            let mut input = String::from("{");
+            let mut expected = Vec::new();
+            for i in (0..96).map(|i| (37 * i) % 96) {
+                let key = format!("network.interface.{i:03}{tail}");
+                input.push_str(&format!(r#""{key}":{i},"#));
+                let value = if i == 42 {
+                    Json::Bool(true)
+                } else {
+                    Json::Int(i)
+                };
+                expected.push((key, value));
+            }
+            input.push_str(&format!(r#""\u006eetwork.interface.042{tail}":true}}"#));
+            assert_eq!(parse(&input), Ok(Json::Object(expected)));
+        }
+    }
+
+    #[test]
     fn roundtrip() {
         let v = parse(r#"{"jsonrpc":"2.0","id":1,"method":"call","params":["0000",{"a":[true,null,-2,1.5,"x\"y"]}]}"#).unwrap();
         assert_eq!(v.get("method").and_then(Json::as_str), Some("call"));
@@ -614,6 +802,8 @@ mod tests {
             Json::Array(vec![Json::Int(1), Json::Int(2)])
         );
         assert!(parse("[1,,]").is_err());
+        assert_eq!(parse_prefix("true false"), Ok(Json::Bool(true)));
+        assert_eq!(parse("true false").unwrap_err(), "trailing characters");
         assert_eq!(parse(r#""é😀""#).unwrap(), Json::Str("é😀".into()));
         // libubox emits \u000c for form feed, not \f
         assert_eq!(Json::Str("a\u{0c}b".into()).to_compact(), r#""a\u000cb""#);

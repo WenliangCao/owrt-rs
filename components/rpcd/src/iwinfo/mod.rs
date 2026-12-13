@@ -10,8 +10,6 @@ pub mod sys;
 pub mod tables;
 pub mod utils;
 
-pub use tables::*;
-
 pub const IWINFO_BUFSIZE: usize = 24 * 1024;
 pub const IWINFO_ESSID_MAX_SIZE: usize = 32;
 
@@ -252,13 +250,6 @@ impl Default for ScanlistEntry {
             eht_chan_info: ScanlistVhtChanEntry::default(),
         }
     }
-}
-
-/// struct iwinfo_country_entry
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CountryEntry {
-    pub iso3166: u16,
-    pub ccode: [u8; 4],
 }
 
 /// struct iwinfo_iso3166_label

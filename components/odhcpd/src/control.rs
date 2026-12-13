@@ -392,7 +392,7 @@ impl Session {
             return Ok(None);
         };
         let reply = self.connection.invoke(id, "dump", &[], DUMP_MS)?;
-        let data = owrt_ubus::convert::fields_to_json(&reply.fields())
+        let data = owrt_ubus::convert::fields_to_json(&reply.fields_view())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         parse_network_dump(&data).map(Some)
     }

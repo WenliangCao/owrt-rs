@@ -7,22 +7,16 @@ use std::io::{self, Write};
 
 /// uci_escape: `'` becomes `'\''`.
 pub fn escape(s: &[u8]) -> Vec<u8> {
-    if !s.contains(&b'\'') {
-        return s.to_vec();
-    }
-    let mut out = Vec::with_capacity(s.len() + 8);
-    for &c in s {
-        if c == b'\'' {
-            out.extend_from_slice(b"'\\''");
-        } else {
-            out.push(c);
-        }
-    }
+    let mut out = Vec::with_capacity(s.len());
+    write_escaped(&mut out, s).expect("writing to a Vec cannot fail");
     out
 }
 
 /// uci_escape written straight to the stream, no intermediate copy.
 pub(crate) fn write_escaped<W: Write>(w: &mut W, s: &[u8]) -> io::Result<()> {
+    if !s.contains(&b'\'') {
+        return w.write_all(s);
+    }
     let mut rest = s;
     while let Some(i) = rest.iter().position(|&c| c == b'\'') {
         w.write_all(&rest[..i])?;

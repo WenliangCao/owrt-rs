@@ -85,8 +85,18 @@ pub fn repo() -> PathBuf {
         .to_path_buf()
 }
 
+fn push_hex_byte(out: &mut String, byte: u8) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+    out.push(char::from(DIGITS[usize::from(byte & 15)]));
+}
+
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        push_hex_byte(&mut out, byte);
+    }
+    out
 }
 
 pub fn sha256_bytes(data: &[u8]) -> String {
@@ -641,7 +651,10 @@ fn write_value(out: &mut String, value: &Value, style: &Style, depth: usize) {
             Some(float) if !number.is_i64() && !number.is_u64() => {
                 out.push_str(&python_float(float))
             }
-            _ => out.push_str(&number.to_string()),
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{number}");
+            }
         },
         Value::String(text) => write_string(out, text, style.ascii),
         Value::Array(items) => {
@@ -665,12 +678,8 @@ fn write_value(out: &mut String, value: &Value, style: &Style, depth: usize) {
                 out.push_str("{}");
                 return;
             }
-            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            if style.sort_keys {
-                entries.sort_by(|left, right| left.0.cmp(right.0));
-            }
             out.push('{');
-            for (index, (key, item)) in entries.into_iter().enumerate() {
+            let mut entry = |index, key: &str, item: &Value| {
                 if index > 0 {
                     out.push_str(style.item);
                 }
@@ -678,6 +687,17 @@ fn write_value(out: &mut String, value: &Value, style: &Style, depth: usize) {
                 write_string(out, key, style.ascii);
                 out.push_str(style.key);
                 write_value(out, item, style, depth + 1);
+            };
+            if style.sort_keys {
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_unstable_by_key(|&(key, _)| key);
+                for (i, (key, item)) in entries.into_iter().enumerate() {
+                    entry(i, key, item);
+                }
+            } else {
+                for (i, (key, item)) in map.iter().enumerate() {
+                    entry(i, key, item);
+                }
             }
             newline(out, style, depth);
             out.push('}');
@@ -701,7 +721,10 @@ fn write_string(out: &mut String, text: &str, ascii: bool) {
             other => {
                 let mut units = [0u16; 2];
                 for unit in other.encode_utf16(&mut units) {
-                    out.push_str(&format!("\\u{unit:04x}"));
+                    out.push_str("\\u");
+                    for byte in unit.to_be_bytes() {
+                        push_hex_byte(out, byte);
+                    }
                 }
             }
         }
@@ -835,6 +858,28 @@ mod tests {
     }
 
     #[test]
+    fn hex_covers_every_byte_without_dropping_leading_zeroes() {
+        assert_eq!(hex(&[]), "");
+        let bytes: Vec<_> = (0..=255).collect();
+        let expected: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(hex(&bytes), expected);
+    }
+    #[test]
+    fn kept_directory_outlives_its_owner_and_regular_drop_removes_it() {
+        let parent = TempDir::new("keep");
+        let dropped = TempDir::new("drop");
+        let removed = dropped.path().to_owned();
+        drop(dropped);
+        assert!(!removed.exists());
+        let file = parent.path().join("input");
+        fs::write(&file, b"fixture").unwrap();
+        let kept = parent.keep();
+        assert_eq!(kept.join("input"), file);
+        assert_eq!(fs::read(&file).unwrap(), b"fixture");
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(kept).unwrap();
+    }
+    #[test]
     fn walk_order_compares_path_components() {
         let directory = TempDir::new("walk");
         for name in ["a/b", "a-c", "a/a"] {
@@ -902,16 +947,17 @@ impl TempDir {
     }
 
     /// Keeps the directory on disk and returns its path.
-    pub fn keep(self) -> PathBuf {
-        let path = self.path.clone();
-        std::mem::forget(self);
-        path
+    pub fn keep(mut self) -> PathBuf {
+        std::mem::take(&mut self.path)
     }
 }
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        // Only keep() can leave the private path empty.
+        if !self.path.as_os_str().is_empty() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 

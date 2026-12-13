@@ -17,6 +17,9 @@ static size_t decode(const char *hex, unsigned char *packet) {
 int main(int argc, char **argv) {
   rand_init();
   read_opts(argc, argv, "tcp-caller-oracle");
+  /* Keep diagnostics off the host syslog during offline comparison. */
+  daemon->log_file = "-";
+  log_start(NULL, -1);
   daemon->pipe_to_parent = -1;
   daemon->packet_buff_sz = 65536 + MAXDNAME + RRFIXEDSZ;
   daemon->packet = safe_malloc(daemon->packet_buff_sz);

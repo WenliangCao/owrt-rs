@@ -870,16 +870,21 @@ impl Fw4 {
     }
 
     fn sort_uniq(mut v: Vec<String>) -> Vec<String> {
-        let mut seen: Vec<String> = Vec::new();
-        v.retain(|d| {
-            if seen.contains(d) {
-                false
-            } else {
-                seen.push(d.clone());
-                true
+        // Avoid sorting many repeated lower devices across zones. Move
+        // distinct names until the small prefix is full, then let sorting
+        // handle the remaining fan-out without quadratic work or clones.
+        const LIMIT: usize = 32;
+        if v.len() > LIMIT {
+            let mut names = Vec::with_capacity(8);
+            for name in v {
+                if names.len() >= LIMIT || !names.contains(&name) {
+                    names.push(name);
+                }
             }
-        });
-        v.sort();
+            v = names;
+        }
+        v.sort_unstable();
+        v.dedup();
         v
     }
 
@@ -892,16 +897,15 @@ impl Fw4 {
             .ubus_call("network.device", "status", None)
             .unwrap_or(Json::Object(vec![]));
         let mut devices: Option<Vec<String>> = None;
-        let physdevs: Vec<String> = self
+        for device in self
             .state
             .zones
             .iter()
-            .flat_map(|z| z.related_physdevs.clone())
-            .collect();
-        for device in physdevs {
+            .flat_map(|zone| &zone.related_physdevs)
+        {
             devices
                 .get_or_insert_with(Vec::new)
-                .extend(self.resolve_lower_devices(&devstatus, &device));
+                .extend(self.resolve_lower_devices(&devstatus, device));
         }
         let devices = Self::sort_uniq(devices?);
         if !self.nft_try_hw_offload(&devices) {

@@ -16,7 +16,7 @@ use crate::files::{self, Lookup};
 use crate::http::{self, Method, ParseOutcome, Response};
 use crate::{is_rfc1918, path_matches, Parked, Server, Transport};
 use rustix::net::{self, RecvFlags, SendFlags};
-use std::io::{self, BufReader, Cursor, Write};
+use std::io::{self, Write};
 use std::os::fd::{AsFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 
@@ -209,10 +209,9 @@ pub fn on_readable(server: &Server, p: &mut Parked, s: &mut Scratch, writing: us
         return Event::Handoff;
     }
     let config = &server.config;
-    let mut reader = BufReader::new(Cursor::new(&s.peek[..head_len]));
     let request = match s
         .heads
-        .read_request(&mut reader, config.http_keepalive > 0, None)
+        .read_peeked(&s.peek[..head_len], config.http_keepalive > 0)
     {
         Ok(ParseOutcome::Request(request)) => request,
         // Bad heads keep their existing thread-generated responses; Eof and

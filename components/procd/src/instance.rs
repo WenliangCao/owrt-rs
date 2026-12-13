@@ -284,8 +284,6 @@ impl Instance {
             || self.trace != new.trace
             || self.no_new_privs != new.no_new_privs
             || self.jail != new.jail
-            || self.jail.mount != new.jail.mount
-            || self.jail.setns != new.jail.setns
             // A self-managed watchdog is excluded from the comparison, so a
             // service that set its own mode/timeout is not restarted by the
             // next `set` carrying the original values.
@@ -1010,6 +1008,23 @@ mod tests {
         let old = Instance::new("a");
         let new = Instance::new("a");
         assert!(!old.valid);
+        assert!(old.config_changed(&new));
+    }
+
+    #[test]
+    fn jail_fields_alone_require_restart() {
+        let mut old = Instance::new("a");
+        old.valid = true;
+        let mut new = Instance::new("a");
+        new.valid = true;
+        assert!(!old.config_changed(&new));
+        new.jail.mount.insert("/tmp".into(), "1".into());
+        assert!(old.config_changed(&new));
+        new.jail.mount.clear();
+        new.jail.setns.push("3:c".into());
+        assert!(old.config_changed(&new));
+        new.jail.setns.clear();
+        new.jail.setns_raw.push((2, vec![0; 4]));
         assert!(old.config_changed(&new));
     }
 

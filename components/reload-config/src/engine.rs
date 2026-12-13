@@ -1,9 +1,9 @@
 //! Compare normalized UCI configuration and dispatch changes before replacing the baseline.
 
-use crate::{md5, trace::Trace, unix};
+use crate::{md5::Checksum, trace::Trace, unix};
 use owrt_uci::show::{self, Show};
 use owrt_uci::Context;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
@@ -60,7 +60,7 @@ pub struct RunOutcome {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct BaselineEntry {
-    digest: String,
+    digest: Checksum,
     name: OsString,
 }
 
@@ -104,7 +104,9 @@ pub fn run<W: Write>(
     // there is no scratch directory here.  Only /var/run/config.md5 is a
     // contract output (C1-01 section 5).
     let names = scan_config_names(settings)?;
-    let mut current = HashMap::with_capacity(names.len());
+    // Current entries are unique and written in raw filename order on Unix.
+    // The old baseline, in contrast, must retain line order and duplicates.
+    let mut current = BTreeMap::new();
     // One uci context for the round, the way `uci show` with no argument walks
     // every package in one process.  Packages stay loaded until exit instead
     // of being freed after each one: the same bytes come out, and mallocng
@@ -114,12 +116,12 @@ pub fn run<W: Write>(
     ctx.set_confdir(&settings.path("/etc/config").to_string_lossy());
     ctx.set_conf2dir(&settings.path("/var/run/uci").to_string_lossy());
     let mut output = Vec::new();
-    for name in &names {
+    for name in names {
         if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
         ctx.set_io_budget(settings.timeout, cancelled);
-        let status = normalize(&mut ctx, name, &mut output)?;
+        let status = normalize(&mut ctx, &name, &mut output)?;
         if let Some(status) = status {
             trace
                 .normalization(&name.to_string_lossy(), status)
@@ -135,7 +137,7 @@ pub fn run<W: Write>(
                 .map_err(|error| Error::Io("write normalization trace", error))?;
             continue;
         }
-        current.insert(name.clone(), md5::hex(&output));
+        current.insert(name, Checksum::of(&output));
         // Reuse ordinary package output without retaining a large temporary
         // rendering for the rest of the round. This does not limit its size.
         if output.capacity() > 64 * 1024 {
@@ -146,17 +148,13 @@ pub fn run<W: Write>(
     let baseline_path = settings.path("/var/run/config.md5");
     let previous = read_baseline(&baseline_path)?;
     let changed = changed_entries(&previous, &current);
-    let changed_text: Vec<String> = changed
-        .iter()
-        .map(|name| name.to_string_lossy().into_owned())
-        .collect();
     trace
-        .comparison(previous.len(), &changed_text, current.len())
+        .comparison(previous.len(), &changed, current.len())
         .map_err(|error| Error::Io("write comparison trace", error))?;
 
     let mut failures = 0;
     let mut bus = None;
-    for package in &changed {
+    for package in changed {
         let name = package.to_string_lossy();
         match dispatch(settings, package, cancelled, &mut bus)? {
             Delivery::Success(code) => trace
@@ -177,7 +175,7 @@ pub fn run<W: Write>(
         }
     }
 
-    write_baseline(&baseline_path, &names, &current, cancelled)?;
+    write_baseline(&baseline_path, &current, cancelled)?;
     trace
         .complete(true, failures)
         .map_err(|error| Error::Io("write completion trace", error))?;
@@ -186,9 +184,8 @@ pub fn run<W: Write>(
     })
 }
 
-fn scan_config_names(settings: &Settings) -> Result<Vec<OsString>, Error> {
-    let mut seen = HashSet::<OsString>::new();
-    let mut names = Vec::<OsString>::new();
+fn scan_config_names(settings: &Settings) -> Result<BTreeSet<OsString>, Error> {
+    let mut seen = BTreeSet::<OsString>::new();
     for directory in [settings.path("/var/run/uci"), settings.path("/etc/config")] {
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
@@ -212,12 +209,11 @@ fn scan_config_names(settings: &Settings) -> Result<Vec<OsString>, Error> {
                 _ => entry.path().is_file(),
             };
             if is_file {
-                seen.insert(name.clone());
+                seen.insert(name);
                 // No size check: the shell hands any regular file to `uci show`
                 // whatever its size, and a 1.4 MiB /etc/config file is dispatched
                 // like any other. Refusing one used to abort the whole round.
-                names.push(name);
-                if names.len() > MAX_CONFIG_ENTRIES {
+                if seen.len() > MAX_CONFIG_ENTRIES {
                     return Err(Error::InvalidInput(format!(
                         "more than {MAX_CONFIG_ENTRIES} config entries"
                     )));
@@ -225,8 +221,7 @@ fn scan_config_names(settings: &Settings) -> Result<Vec<OsString>, Error> {
             }
         }
     }
-    names.sort_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
-    Ok(names)
+    Ok(seen)
 }
 
 /// The shell's `uci show "$file" > /var/run/config.check/$file 2>/dev/null`,
@@ -405,38 +400,34 @@ fn read_baseline(path: &Path) -> Result<Vec<BaselineEntry>, Error> {
         if line.len() < 35 || &line[32..34] != b"  " {
             continue;
         }
-        let Ok(digest) = std::str::from_utf8(&line[..32]) else {
+        let Some(digest) = Checksum::parse(&line[..32]) else {
             continue;
         };
-        if !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            continue;
-        }
         let Some(name) = Path::new(OsStr::from_bytes(&line[34..])).file_name() else {
             continue;
         };
         entries.push(BaselineEntry {
-            digest: digest.to_ascii_lowercase(),
+            digest,
             name: name.to_os_string(),
         });
     }
     Ok(entries)
 }
 
-fn changed_entries(
-    previous: &[BaselineEntry],
-    current: &HashMap<OsString, String>,
-) -> Vec<OsString> {
+fn changed_entries<'a>(
+    previous: &'a [BaselineEntry],
+    current: &BTreeMap<OsString, Checksum>,
+) -> Vec<&'a OsStr> {
     previous
         .iter()
         .filter(|entry| current.get(&entry.name) != Some(&entry.digest))
-        .map(|entry| entry.name.clone())
+        .map(|entry| entry.name.as_os_str())
         .collect()
 }
 
 fn write_baseline(
     path: &Path,
-    names: &[OsString],
-    current: &HashMap<OsString, String>,
+    current: &BTreeMap<OsString, Checksum>,
     cancelled: &AtomicBool,
 ) -> Result<(), Error> {
     if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
@@ -452,12 +443,7 @@ fn write_baseline(
         let file = File::create(&temporary)
             .map_err(|error| Error::Io("create temporary baseline", error))?;
         let mut output = BufWriter::new(file);
-        for name in names {
-            // Names whose digest md5sum could not report are absent here, the
-            // same entries the shell's own broken md5sum line loses.
-            let Some(digest) = current.get(name) else {
-                continue;
-            };
+        for (name, digest) in current {
             // The path bytes are md5sum's, so they are written as bytes.
             for bytes in [
                 digest.as_bytes(),
@@ -493,9 +479,9 @@ fn write_baseline(
 mod tests {
     use super::{
         changed_entries, read_baseline, run, scan_config_names, write_baseline, BaselineEntry,
-        Error, Settings, MAX_BASELINE_BYTES, MAX_CONFIG_ENTRIES,
+        Checksum, Error, Settings, MAX_BASELINE_BYTES, MAX_CONFIG_ENTRIES,
     };
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
     use std::ffi::{OsStr, OsString};
     use std::fs::{self, File};
     use std::os::unix::ffi::OsStrExt;
@@ -516,55 +502,37 @@ mod tests {
     }
 
     #[test]
-    fn changed_entries_preserve_baseline_order_and_ignore_creation() {
-        let previous = vec![
-            BaselineEntry {
-                name: "beta".into(),
-                digest: "B".into(),
-            },
-            BaselineEntry {
-                name: "alpha".into(),
-                digest: "A".into(),
-            },
-        ];
-        let current: HashMap<OsString, String> =
-            HashMap::from([("alpha".into(), "A2".into()), ("new".into(), "N".into())]);
-        assert_eq!(changed_entries(&previous, &current), ["beta", "alpha"]);
-    }
-
-    #[test]
-    fn small_state_space_matches_contract_rule() {
-        let states = [None, Some("A"), Some("B")];
-        for before_a in states {
-            for before_b in states {
-                for after_a in states {
-                    for after_b in states {
-                        let previous: Vec<_> = [("a", before_a), ("b", before_b)]
-                            .into_iter()
-                            .filter_map(|(name, digest)| {
-                                digest.map(|digest| BaselineEntry {
-                                    name: name.into(),
-                                    digest: digest.into(),
-                                })
-                            })
-                            .collect();
-                        let current: HashMap<OsString, String> = [("a", after_a), ("b", after_b)]
-                            .into_iter()
-                            .filter_map(|(name, digest)| {
-                                digest.map(|digest| (name.into(), digest.into()))
-                            })
-                            .collect();
-                        let expected: Vec<OsString> =
-                            [("a", before_a, after_a), ("b", before_b, after_b)]
-                                .into_iter()
-                                .filter(|(_, before, after)| before.is_some() && before != after)
-                                .map(|(name, _, _)| name.into())
-                                .collect();
-                        assert_eq!(changed_entries(&previous, &current), expected);
-                    }
-                }
-            }
-        }
+    fn changed_entries_follow_previous_lines_not_sorted_current_keys() {
+        let a = Checksum::of(b"A");
+        let b = Checksum::of(b"B");
+        // Both directions of a change, both unchanged, creations and
+        // deletions. A repeated old line is a separate dispatch.
+        let previous = [
+            ("z", a),
+            ("same", b),
+            ("gone", a),
+            ("a", b),
+            ("kept", a),
+            ("z", a),
+            ("lost", b),
+        ]
+        .map(|(name, digest)| BaselineEntry {
+            name: name.into(),
+            digest,
+        });
+        let current = BTreeMap::from([
+            ("a".into(), a),
+            ("z".into(), b),
+            ("same".into(), b),
+            ("kept".into(), a),
+            ("new".into(), a),
+            ("added".into(), b),
+        ]);
+        assert_eq!(
+            changed_entries(&previous, &current),
+            ["z", "gone", "a", "z", "lost"]
+        );
+        assert!(changed_entries(&[], &current).is_empty());
     }
 
     #[test]
@@ -578,32 +546,29 @@ mod tests {
         // the shell's 2>/dev/null) and checks the remaining lines.
         fs::write(
             &path,
-            format!(
-                "not-a-baseline\n{}  /var/run/config.check/alpha\n",
-                "a".repeat(32)
+            concat!(
+                "not-a-baseline\n",
+                "x41d8cd98f00b204e9800998ecf8427e  /invalid\n",
+                "d41d8cd98f00b204e9800998ecf8427e /one-space\n",
+                "D41D8Cd98F00B204E9800998EcF8427E  /old/alpha\n",
+                // A newline in the filename leaves the truncated name and
+                // an unparseable fragment, not a joined filename.
+                "900150983cd24fb0d6963f7d28e17f72  /var/run/config.check/we\nird\n",
             ),
         )
         .unwrap();
         assert_eq!(
             read_baseline(&path).unwrap(),
-            [BaselineEntry {
-                digest: "a".repeat(32),
-                name: "alpha".into(),
-            }]
-        );
-        // a config filename with a newline splits md5sum's own line; the
-        // fragment is skipped and the truncated name stays an entry
-        fs::write(
-            &path,
-            format!("{}  /var/run/config.check/we\nird\n", "b".repeat(32)),
-        )
-        .unwrap();
-        assert_eq!(
-            read_baseline(&path).unwrap(),
-            [BaselineEntry {
-                digest: "b".repeat(32),
-                name: "we".into(),
-            }]
+            [
+                BaselineEntry {
+                    digest: Checksum::of(b""),
+                    name: "alpha".into()
+                },
+                BaselineEntry {
+                    digest: Checksum::of(b"abc"),
+                    name: "we".into()
+                },
+            ]
         );
         File::create(&path)
             .unwrap()
@@ -650,7 +615,10 @@ mod tests {
             timeout: Duration::from_secs(1),
         };
         assert_eq!(
-            scan_config_names(&settings).unwrap(),
+            scan_config_names(&settings)
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
             ["dhcp.bak", "network"]
         );
         fs::remove_dir_all(root).unwrap();
@@ -671,7 +639,13 @@ mod tests {
             root: root.clone(),
             timeout: Duration::from_secs(1),
         };
-        assert_eq!(scan_config_names(&settings).unwrap(), ["file-link"]);
+        assert_eq!(
+            scan_config_names(&settings)
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["file-link"]
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -745,7 +719,10 @@ mod tests {
             timeout: Duration::from_secs(1),
         };
         assert_eq!(
-            scan_config_names(&settings).unwrap(),
+            scan_config_names(&settings)
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
             [
                 OsStr::from_bytes(b"oversized"),
                 OsStr::from_bytes(b"with space"),
@@ -766,16 +743,11 @@ mod tests {
         let path = directory.join("baseline");
         fs::write(&path, "previous baseline\n").unwrap();
         fs::create_dir(directory.join("baseline.reload-config-rs.tmp")).unwrap();
-        let names = vec![OsString::from("alpha")];
-        let current = HashMap::from([(OsString::from("alpha"), "a".repeat(32))]);
+        let current = BTreeMap::from([(OsString::from("alpha"), Checksum::of(b"a"))]);
 
-        assert!(write_baseline(
-            &path,
-            &names,
-            &current,
-            &std::sync::atomic::AtomicBool::new(false)
-        )
-        .is_err());
+        assert!(
+            write_baseline(&path, &current, &std::sync::atomic::AtomicBool::new(false)).is_err()
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), "previous baseline\n");
         fs::remove_dir_all(directory).unwrap();
     }
@@ -836,29 +808,39 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let names: Vec<OsString> = (0..256).map(|i| format!("package{i:04}").into()).collect();
-        let current: HashMap<_, _> = names
-            .iter()
-            .map(|name| (name.clone(), crate::md5::hex(name.as_bytes())))
+        let mut current: BTreeMap<OsString, _> = (0..256)
+            .rev()
+            .map(|i| {
+                (
+                    format!("package{i:04}").into(),
+                    Checksum::of(if i % 2 == 0 { b"abc" } else { b"" }),
+                )
+            })
             .collect();
+        let raw = OsStr::from_bytes(b"raw\xff");
+        current.insert(raw.to_owned(), Checksum::of(b"a"));
         let mut expected = Vec::new();
-        for name in &names {
-            expected.extend_from_slice(current[name].as_bytes());
-            expected.extend_from_slice(b"  /var/run/config.check/");
-            expected.extend_from_slice(name.as_bytes());
-            expected.push(b'\n');
+        for i in 0..256 {
+            let hash = if i % 2 == 0 {
+                "900150983cd24fb0d6963f7d28e17f72"
+            } else {
+                "d41d8cd98f00b204e9800998ecf8427e"
+            };
+            expected.extend_from_slice(
+                format!("{hash}  /var/run/config.check/package{i:04}\n").as_bytes(),
+            );
         }
+        expected.extend_from_slice(
+            b"0cc175b9c0f1b6a831c399e269772661  /var/run/config.check/raw\xff\n",
+        );
         assert!(expected.len() > 2 * 8192);
         let path = root.join("baseline");
-        write_baseline(
-            &path,
-            &names,
-            &current,
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-        .unwrap();
+        write_baseline(&path, &current, &std::sync::atomic::AtomicBool::new(false)).unwrap();
         assert_eq!(fs::read(&path).unwrap(), expected);
-        assert_eq!(read_baseline(&path).unwrap().len(), names.len());
+        let parsed = read_baseline(&path).unwrap();
+        assert_eq!(parsed.len(), current.len());
+        assert_eq!(parsed.last().unwrap().name, raw);
+        assert!(changed_entries(&parsed, &current).is_empty());
         assert!(!root.join("baseline.reload-config-rs.tmp").exists());
         fs::remove_dir_all(root).unwrap();
     }

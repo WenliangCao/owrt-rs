@@ -1,12 +1,8 @@
 //! Fixed socket options for HTTP's numeric connection snapshots. No File or
 //! TcpStream owner is fabricated for these borrowed event-loop slots.
+use crate::clock::Timeval;
 use std::io;
 use std::time::Duration;
-#[repr(C)]
-struct Timeval {
-    seconds: i64,
-    micros: i64,
-}
 unsafe extern "C" {
     fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
     fn setsockopt(
@@ -45,7 +41,15 @@ pub fn set_read_timeout(fd: i32, duration: Duration) -> io::Result<()> {
         value.micros = 1;
     }
     // SAFETY: SO_RCVTIMEO reads the exact Linux64 timeval size from live storage.
-    let rc = unsafe { setsockopt(fd, 1, 20, (&value as *const Timeval).cast(), 16) };
+    let rc = unsafe {
+        setsockopt(
+            fd,
+            1,
+            20,
+            (&value as *const Timeval).cast(),
+            std::mem::size_of::<Timeval>() as u32,
+        )
+    };
     if rc < 0 {
         Err(io::Error::last_os_error())
     } else {

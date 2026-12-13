@@ -13,7 +13,7 @@ use super::json::{
     at, bytes, find_pid, first_word, first_words, is, json_lines, key, kf, ki, kn, lines, list,
     merge, need_pid, pid_set, read, strings, text, truthy, Procs,
 };
-use super::stats::{isclose, mean, num, py_eq, sum_nums, value_stats, Num};
+use super::stats::{isclose, mean_samples, num, py_eq, sum_nums, value_stats, Num};
 use crate::util::{self, bail, ensure, Error, Result};
 
 const STATIC: [&str; 6] = [
@@ -1274,7 +1274,6 @@ fn parallel_with(
                 .add(kn(process, "child_cpu_ticks")?.sub(kn(old.need(pid)?, "child_cpu_ticks")?));
         }
     }
-    let ints: Vec<Num> = samples.iter().map(|&value| Num::Int(value)).collect();
     let subject_cpu = cpu
         .iter()
         .find(|entry| py_eq(entry.0, subject))
@@ -1322,7 +1321,10 @@ fn parallel_with(
         json!(dependency_child.f() / hz * 1e6 / warm_ops),
     );
     result.insert("ops_per_s".into(), json!(count as f64 / elapsed.f()));
-    result.insert("mean_us".into(), json!(mean(&ints)?.f() / 1000.0));
+    result.insert(
+        "mean_us".into(),
+        json!(mean_samples(&samples)?.f() / 1000.0),
+    );
     for (name, quantile) in [("p50_us", 0.50), ("p95_us", 0.95), ("p99_us", 0.99)] {
         result.insert(name.into(), json!(rounded_quantile(&samples, quantile)));
     }

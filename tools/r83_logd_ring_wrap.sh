@@ -130,5 +130,20 @@ fi
 for impl in c rs; do
   [ -s "$tmp/out-$impl/errors.txt" ] && { echo "FAIL $impl reported write errors:"; head -5 "$tmp/out-$impl/errors.txt"; status=1; }
 done
-[ "$(wc -l <"$tmp/read-all.c")" -ge 5 ] || { echo "FAIL nothing retained -- the comparison proved nothing"; status=1; }
+# No new fixture events between reads and kmsg is masked. A matching
+# failure or stale five-row window on both sides proves nothing.
+for impl in c rs; do
+  if [ "$(wc -l <"$tmp/read-5.$impl")" -ne 5 ] ||
+    ! tail -n 5 "$tmp/read-all.$impl" | cmp -s - "$tmp/read-5.$impl"; then
+    echo "FAIL $impl: limited read is not the five-row suffix"; status=1
+  fi
+  # The producer above sends r0_ through r319_. Require the last event
+  # both in the retained set and in the timestamp-masked reader output.
+  last=$(sed -n '$s/^[^|]*|1|//p' "$tmp/read-all.$impl")
+  case "$last" in
+    r319_*) grep -Fq "$last" "$tmp/logread.$impl" ||
+      { echo "FAIL $impl: logread missed the last event"; status=1; } ;;
+    *) echo "FAIL $impl: last fixture event not retained"; status=1 ;;
+  esac
+done
 exit $status

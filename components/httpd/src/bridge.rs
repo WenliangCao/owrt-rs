@@ -5,7 +5,6 @@ use crate::http::{Method, Request, Response, Sink};
 use owrt_ubus::convert::{append_fields_json, fields_to_json, json_to_fields};
 use owrt_ubus::json::{self, Json};
 use owrt_ubus::{blob, BlobBuf, Connection};
-use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
@@ -256,24 +255,6 @@ fn rpc_result(id: Json, result: Json) -> RpcResponse {
     }
 }
 
-/// Most replies carry a single DATA attr. Borrow that payload; multiple DATA
-/// attrs still use the exact concatenation semantics of Reply::fields().
-fn reply_fields(reply: &owrt_ubus::Reply) -> Cow<'_, [u8]> {
-    let mut fields = reply
-        .data
-        .iter()
-        .flat_map(|payload| blob::iter(payload))
-        .filter(|attr| attr.id == owrt_ubus::attr::DATA);
-    let Some(first) = fields.next() else {
-        return Cow::Borrowed(&[]);
-    };
-    if fields.next().is_none() {
-        Cow::Borrowed(first.payload)
-    } else {
-        Cow::Owned(reply.fields())
-    }
-}
-
 fn allowed(
     conn: &mut Connection,
     bridge: &Bridge,
@@ -289,7 +270,7 @@ fn allowed(
         .msg_string("object", object)
         .msg_string("function", function);
     match conn.invoke(session_id, "access", b.payload(), bridge.timeout_ms / 2) {
-        Ok(reply) => blob::fields(&reply_fields(&reply))
+        Ok(reply) => blob::fields(&reply.fields_view())
             .any(|f| f.name == "access" && f.as_bool() == Some(true)),
         Err(_) => false,
     }
@@ -353,7 +334,7 @@ fn rpc_call_result(id: Json, legacy: bool, reply: &owrt_ubus::Reply) -> RpcRespo
             ]),
         };
     }
-    let data = reply_fields(reply);
+    let data = reply.fields_view();
     let has_data = !data.is_empty();
     // Encode into the final envelope while the reply and connection lease
     // still have their original lifetimes. Single calls can move this buffer
@@ -1057,7 +1038,7 @@ mod tests {
                         data: payloads.clone(),
                         fd: None,
                     };
-                    let fields = reply_fields(&reply);
+                    let fields = reply.fields();
                     let has_data = !fields.is_empty();
                     let expected = if !legacy && status != 0 {
                         RpcResponse::Json {
@@ -1147,41 +1128,5 @@ mod tests {
         });
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
         assert_eq!(handled, 1);
-    }
-
-    #[test]
-    fn reply_data_keeps_order_and_concatenation_across_messages() {
-        use owrt_ubus::{attr, Reply};
-        let mut fields = BlobBuf::new();
-        fields.msg_bool("access", true).msg_string("value", "data");
-        let data = fields.payload();
-        let reply = |chunks: Vec<Vec<u8>>| Reply {
-            status: 0,
-            data: chunks,
-            fd: None,
-        };
-        let mut one = BlobBuf::new();
-        one.put_u32(attr::OBJID, 17).put(attr::DATA, data);
-        let single = reply(vec![one.into_payload()]);
-        assert_eq!(&*reply_fields(&single), data);
-        assert!(matches!(reply_fields(&single), Cow::Borrowed(_)));
-        assert!(reply_fields(&reply(Vec::new())).is_empty());
-
-        // A field split between DATA attrs must still be reassembled exactly,
-        // even across messages or alongside unrelated protocol attrs.
-        for split in 0..=data.len() {
-            let mut first = BlobBuf::new();
-            first
-                .put(attr::DATA, &data[..split])
-                .put_u32(attr::OBJID, 17);
-            let mut second = BlobBuf::new();
-            second.put(attr::DATA, &data[split..]);
-            let multiple = reply(vec![first.into_payload(), second.into_payload()]);
-            assert_eq!(&*reply_fields(&multiple), data, "split at {split}");
-            assert_eq!(
-                fields_to_json(&reply_fields(&multiple)).unwrap(),
-                fields_to_json(data).unwrap()
-            );
-        }
     }
 }
