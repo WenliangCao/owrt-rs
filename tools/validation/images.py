@@ -51,15 +51,39 @@ def reference(published):
     return before
 
 
+# Only for our fresh, throwaway DB and local, unsigned test packages.
+ADD = ("--usermode", "--initdb", "--allow-untrusted", "--no-scripts", "--no-logfile", "--sync=no", "add")
+
+
+def guarded_apk(host, root, *args):
+    """The pinned SDK fetches via wget; a failed fetch need not fail apk."""
+    with tempfile.TemporaryDirectory(prefix="apk-path-", dir=root.parent) as tmp:
+        path = Path(tmp)
+        # Only the SDK launcher needs bash and dirname. No real downloader.
+        for tool in ("bash", "dirname"):
+            (path / tool).symlink_to(shutil.which(tool))
+        attempts = path / "attempts"
+        wget = path / "wget"
+        wget.write_text(f'#!/bin/sh\necho x >> {shlex.quote(str(attempts))}\nexit 4\n')
+        wget.chmod(0o700)
+        proc = sp.run([host / "bin/apk", "--root", root, "--arch", "aarch64_cortex-a53",
+                       "--no-network", "--no-cache", *args], text=True, stdout=sp.PIPE,
+                      env={"PATH": str(path), "LC_ALL": "C", "SOURCE_DATE_EPOCH": str(EPOCH)})
+        if attempts.exists():
+            raise ValueError(f"apk attempted {len(attempts.read_bytes().splitlines())} download(s), "
+                             f"exit status {proc.returncode}")
+        proc.check_returncode()
+        return proc.stdout
+
+
 def install(host, published, root, archives, mode, before):
     # Use a non-tmpfs scratch parent so apk accepts local offline packages.
     sp.run(["cp", "-a", published, root], check=True)
-    opt = [host / "bin/apk", "--root", root, "--arch", "aarch64_cortex-a53",
-           "--no-network", "--no-cache"]
-    # Only for our fresh, throwaway DB and local, unsigned test packages.
-    sp.run([*opt, "--usermode", "--initdb", "--allow-untrusted", "--no-scripts",
-            "--no-logfile", "--sync=no", "add", *archives], check=True,
-           env=dict(os.environ, SOURCE_DATE_EPOCH=str(EPOCH)))
+
+    def local_apk(*args):
+        return guarded_apk(host, root, "--repositories-file", "/dev/null", *args)
+
+    print(local_apk(*ADD, *archives), end="")
     result = inventory(root)
     allowed = {
         Path("etc/apk/world"), Path("lib/apk/db/installed"), Path("lib/apk/db/scripts.tar.gz"),
@@ -77,7 +101,7 @@ def install(host, published, root, archives, mode, before):
     require((root / "lib/apk/db/installed").read_text().count("\nP:") == 165, "package count")
     for p, owner in [(CLI, "ubox" if mode == "baseline" else CONTROL),
                      (UCI, CONTROL), ("sbin/kmodloader", "ubox")]:
-        info = sp.check_output(opt + ["info", "--who-owns", "/" + str(p)], text=True)
+        info = local_apk("info", "--who-owns", "/" + str(p))
         version = VERSIONS[mode] if owner == CONTROL else (
             SPLIT_VERSION if mode == "native-only" else STOCK_VERSION)
         require(f"owned by {owner}-{version}" in info, f"wrong owner: {info}")

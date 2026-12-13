@@ -106,6 +106,26 @@ APK；不保留无回退包。测试 APK 使用全新非 tmpfs 临时根，因�
 没有清除 Cargo 共享缓存。主机上 `mksquashfs` 和 `unsquashfs` 不在 PATH
 时可令 `MKSQUASHFS` 指向前者，二者须在同一目录。
 
+**仓库隔离**：SDK 的 apk-tools 3.0.5 在 `--no-network --no-cache` 下仍可能
+尝试获取仓库索引，失败后本地安装也可能返回 0。三种方案的 `add` 与
+`info --who-owns` 均显式指定 `--repositories-file /dev/null`。还给每次
+调用单独建立 PATH，只含 SDK 启动器所需的 bash、dirname 和记录调用后失败的
+wget 替身；即使 apk 成功，只要触发替身就拒绝该结果。它检查的是固定 SDK
+的外部下载器，不是任意工具的网络沙箱。
+
+用上述命令留下的 r902 包运行[独立负控](../../../tools/validation/feed_control.py)。
+如 SDK 的 host 单独存放，将下方 `"$SDK/host"` 换为对应路径。
+
+```sh
+python3 -B tools/validation/feed_control.py "$INPUT/v041" "$SDK/host" \
+  "$OUT/owrt-control-plane-0.4.1-r902.apk"
+```
+
+负控校验 SDK 的 apk 启动器和二进制摘要，在发行根**副本**内将发行源换为
+一条合成的 `.invalid` 地址。旧参数应出现一次替身错误和
+`detected: apk attempted 1 download(s), exit status 0`，并确认包确实装上；
+新参数必须安装成功且所有归属查询均无下载器调用。原发行根前后复校。
+
 补充宿主/目标测试（含 ABI、fmt、Clippy、UCI 默认与开启的 feature）：
 
 ```sh
