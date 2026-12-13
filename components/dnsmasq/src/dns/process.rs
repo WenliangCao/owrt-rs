@@ -865,7 +865,7 @@ mod tests {
             assert_eq!(Message::parse(&packet).unwrap().header.answers, 1);
         }
 
-        let mut packet = named_packet(
+        let plain = named_packet(
             "rebind.test",
             1,
             "other.test",
@@ -873,30 +873,38 @@ mod tests {
             0x8180,
             true,
         );
-        let before_opt = Message::parse(&packet)
-            .unwrap()
-            .records(Section::Additional)
-            .next()
+        // A second, padded OPT is the one to restore. Its destination
+        // overlaps the original record, which must survive byte-for-byte.
+        let mut padded = plain.clone();
+        padded[11] = 2;
+        padded.extend_from_slice(&[0, 0, 41, 4, 208, 0, 0, 128, 0, 0, 52, 0, 12, 0, 48]);
+        padded.extend(0..48);
+        for mut packet in [plain, padded] {
+            let before_opt = Message::parse(&packet)
+                .unwrap()
+                .records(Section::Additional)
+                .last()
+                .unwrap();
+            let before_opt_bytes = packet[before_opt.start..before_opt.end].to_vec();
+            let report = process_reply(
+                &mut packet,
+                &AddressPolicy {
+                    bogus_addresses: vec![AddressPrefix::new(
+                        IpAddr::V4(Ipv4Addr::new(10, 0, 0, 0)),
+                        8,
+                    )
+                    .unwrap()],
+                    ..AddressPolicy::default()
+                },
+            )
             .unwrap();
-        let before_opt_bytes = packet[before_opt.start..before_opt.end].to_vec();
-        let report = process_reply(
-            &mut packet,
-            &AddressPolicy {
-                bogus_addresses: vec![AddressPrefix::new(
-                    IpAddr::V4(Ipv4Addr::new(10, 0, 0, 0)),
-                    8,
-                )
-                .unwrap()],
-                ..AddressPolicy::default()
-            },
-        )
-        .unwrap();
-        assert!(report.bogus_nxdomain);
-        let message = Message::parse(&packet).unwrap();
-        assert_eq!(message.header.answers, 0);
-        assert_eq!(message.header.additionals, 1);
-        let after_opt = message.records(Section::Additional).next().unwrap();
-        assert_eq!(&packet[after_opt.start..after_opt.end], before_opt_bytes);
+            assert!(report.bogus_nxdomain);
+            let message = Message::parse(&packet).unwrap();
+            assert_eq!(message.header.answers, 0);
+            assert_eq!(message.header.additionals, 1);
+            let after_opt = message.records(Section::Additional).next().unwrap();
+            assert_eq!(&packet[after_opt.start..after_opt.end], before_opt_bytes);
+        }
     }
 
     #[test]

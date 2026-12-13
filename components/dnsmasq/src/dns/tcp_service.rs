@@ -1025,6 +1025,33 @@ mod tests {
             assert_eq!((header.rcode(), header.answers), (3, 0));
             assert_eq!(header.flags & 0x10 != 0, checking_disabled);
 
+            // With a sink, it owns publication. The final client packet is
+            // identical, but the caller must not get a second cache event.
+            let mut calls = 0;
+            let cached = finish_reply_with_edns(
+                &request,
+                &reply,
+                &policy,
+                false,
+                1232,
+                &[],
+                None,
+                None,
+                None,
+                Some(&mut |packet, _, _, _| {
+                    calls += 1;
+                    assert_eq!(Header::parse(packet)?.answers, 2);
+                    Ok(())
+                }),
+                false,
+                Some(100),
+                false,
+            )
+            .unwrap();
+            assert_eq!(calls, 1);
+            assert_eq!(cached.packet, finished.packet);
+            assert_eq!(cached.bogus, None);
+
             // TC and an original NXDOMAIN bypass check_for_bogus_wildcard.
             for flags in [0x8380u16, 0x8183] {
                 reply[2..4].copy_from_slice(&flags.to_be_bytes());

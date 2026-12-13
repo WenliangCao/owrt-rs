@@ -108,10 +108,27 @@ def boundary_cases():
         ("cursor-tail", "end(packet, next, extra)", "end(packet, next, extra.saturating_sub(1))"),
         ("hop-limit", "hops > 255", "hops >= 255"),
     ]
+    policy = [
+        ("match-inside-label", "1 + usize::from(labels[0])", "1"),
+        ("literal-suffix", "labels.eq_ignore_ascii_case(&domain[..end])", "labels == &domain[..end]"),
+        ("empty-opt-only", "packet.copy_within(range, question_end);",
+         "packet.copy_within(range.start..range.start + 11, question_end);"),
+    ]
+    tcp = [
+        ("second-bogus-event", "let bogus_candidate = if has_cache_sink {",
+         "let bogus_candidate = if false {"),
+        ("omit-cache-failure-ede", ".or(cache_failed.then_some(0))", ""),
+    ]
+    # Do not select TCP listener tests. The earlier module lacks the new
+    # failure case; the other pure fixtures are controls on both revisions.
+    sink = ['completion_sink_precedes_filter', 'bogus_cache_event_keeps_matching_owner',
+            'clipped_tcp_rr_runs_bogus', 'failed_sink_preserves_servfail']
     return ([('ubus', 'json.rs', *row, ['json::tests::']) for row in keys]
             + [('owrt-tools', 'history.rs', *row, ['history::tests::']) for row in ids]
             + [('dnsmasq', 'dns/reply.rs', *row, ['dns::reply::tests::']) for row in dns]
-            + [('dnsmasq', 'dns/wire.rs', *row, ['dns::wire::tests::']) for row in wire])
+            + [('dnsmasq', 'dns/wire.rs', *row, ['dns::wire::tests::']) for row in wire]
+            + [('dnsmasq', 'dns/process.rs', *row, ['dns::process::tests::']) for row in policy]
+            + [('dnsmasq', 'dns/tcp_service.rs', *row, sink) for row in tcp])
 
 
 def location(tree, crate):
