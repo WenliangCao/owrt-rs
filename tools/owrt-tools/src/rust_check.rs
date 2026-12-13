@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 
 use crate::util::{self, bail, ensure, strings, Args, Env, Result};
 
-const COMPONENTS: [&str; 14] = [
+const COMPONENTS: &[&str] = &[
     "platform",
     "ubus",
     "uci",
     "reload-config",
+    "udhcpc",
     "logd",
     "httpd",
     "fw4",
@@ -26,10 +27,11 @@ const COMPONENTS: [&str; 14] = [
 ];
 /// Business roots, even when a platform binary adapter invokes them. Forbid
 /// is deliberately stronger than deny: no descendant may opt out.
-const BUSINESS_ROOTS: [&str; 14] = [
+const BUSINESS_ROOTS: &[&str] = &[
     "dnsmasq/src/lib.rs",
     "dnsmasq/src/main.rs",
     "fw4/src/lib.rs",
+    "udhcpc/src/main.rs",
     "procd/src/main.rs",
     "reload-config/src/main.rs",
     "rpcd/src/main.rs",
@@ -571,7 +573,7 @@ fn gates(
     let mut summary = Vec::new();
     if !benchmark && matches!(mode, "check" | "fmt-check") {
         // Fuzz targets are standalone binaries, not libtest targets. Keep
-        // their API/format checks separate from the 14 component test gates.
+        // their API/format checks separate from the component test gates.
         let fuzz = util::display(&root.join("components/dnsmasq/fuzz/Cargo.toml"));
         let command = if mode == "check" {
             strings([
@@ -613,7 +615,7 @@ pub fn main(raw: &[String]) -> Result<i32> {
     );
     linux_only()?;
     let root = util::repo();
-    verify_business_boundaries(&root, &BUSINESS_ROOTS)?;
+    verify_business_boundaries(&root, BUSINESS_ROOTS)?;
     ensure!(
         util::euid() != 0,
         "run Rust gates as an ordinary user; only the test runner uses sudo"
@@ -717,7 +719,10 @@ mod tests {
                 "--bins"
             ])]
         );
-        assert!(summary.contains(&"Rust check: passed (15 crates)".to_owned()));
+        assert!(summary.contains(&format!(
+            "Rust check: passed ({} crates)",
+            COMPONENTS.len() + 1
+        )));
         assert!(summary.contains(&"Rust fuzz check: passed".to_owned()));
     }
 
@@ -802,8 +807,8 @@ mod tests {
     fn examples_with_their_own_tests_are_selected() {
         let root = util::repo();
         for dir in COMPONENTS
+            .iter()
             .map(|c| root.join("components").join(c))
-            .into_iter()
             .chain([root.join("tools/benchmark"), root.join("tools/owrt-tools")])
         {
             let rows = commands("test", &dir.join("Cargo.toml"), HOST).unwrap();
