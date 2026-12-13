@@ -35,22 +35,62 @@ pub const STOP_RUN_TIMEOUT_MS: i64 = 15_000;
 /// `s->proc.task.cancel_timeout` for stop/shutdown, in ms.
 pub const STOP_CANCEL_TIMEOUT_MS: i64 = 10_000;
 
-/// `ULOG_NOTE`.
+/// A live script starts with either no timer or a run deadline. Timeout
+/// effects are consumed once; a signalled child still occupies its slot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Timeout {
+    None,
+    TermAt(i64),
+    KillAt(i64),
+    Killed,
+}
+
+impl Timeout {
+    fn new(param: &str, now: i64) -> Self {
+        match param {
+            "stop" | "shutdown" => Self::TermAt(now.saturating_add(STOP_RUN_TIMEOUT_MS)),
+            _ => Self::None,
+        }
+    }
+
+    fn expire(&mut self, now: i64) -> Option<i32> {
+        match *self {
+            Self::TermAt(t) if now >= t => {
+                *self = Self::KillAt(now.saturating_add(STOP_CANCEL_TIMEOUT_MS));
+                Some(SIGTERM)
+            }
+            Self::KillAt(t) if now >= t => {
+                *self = Self::Killed;
+                Some(SIGKILL)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Active {
+    pid: rustix::process::Pid,
+    timeout: Timeout,
+    out: Option<LogPipe>,
+}
 
 #[derive(Debug)]
 pub struct Job {
     pub file: PathBuf,
     pub param: String,
-    pub pid: Option<i32>,
-    /// `run_timeout`: only stop/shutdown carry one.
-    pub run_timeout_ms: Option<i64>,
-    /// Monotonic ms when the child was started.
-    pub started: Option<i64>,
-    /// Set when the run timeout has sent SIGTERM; the SIGKILL is due at this
-    /// time (`cancel_timeout` later).
-    pub kill_at: Option<i64>,
-    /// The child's stdout+stderr, read back and logged like `pipe_cb`.
-    pub out: Option<LogPipe>,
+    /// None means queued. Failed starts are removed, not encoded in argv.
+    active: Option<Active>,
+}
+
+impl Job {
+    pub fn pid(&self) -> Option<i32> {
+        self.active.as_ref().map(|a| a.pid.as_raw_pid())
+    }
+
+    pub fn output(&self) -> Option<&LogPipe> {
+        self.active.as_ref()?.out.as_ref()
+    }
 }
 
 /// One runqueue: `r` (width 8) by default, `q` (width 1) for `rcS`.
@@ -86,19 +126,10 @@ impl RunQueue {
         if param == "running" && self.jobs.iter().any(|j| j.file == file && j.param == param) {
             return;
         }
-        let run_timeout_ms = if param == "stop" || param == "shutdown" {
-            Some(STOP_RUN_TIMEOUT_MS)
-        } else {
-            None
-        };
         self.jobs.push(Job {
             file,
             param: param.to_string(),
-            pid: None,
-            run_timeout_ms,
-            started: None,
-            kill_at: None,
-            out: None,
+            active: None,
         });
     }
 
@@ -151,7 +182,12 @@ impl RunQueue {
     /// `pipe_cb`: `ULOG_NOTE("%s: %s", initd->file, line)`.
     fn pump_output(&mut self) {
         for j in self.jobs.iter_mut() {
-            let Some(p) = j.out.as_mut() else { continue };
+            let Some(active) = &mut j.active else {
+                continue;
+            };
+            let Some(p) = active.out.as_mut() else {
+                continue;
+            };
             let file = j.file.display().to_string();
             let alive = p.poll_lines(|prio, line| {
                 let mut msg = format!("{file}: ").into_bytes();
@@ -159,7 +195,7 @@ impl RunQueue {
                 sys::log_instance_line("procd", sys::LOG_DAEMON, prio, &msg);
             });
             if !alive {
-                j.out = None;
+                active.out = None;
             }
         }
     }
@@ -168,49 +204,42 @@ impl RunQueue {
     /// for a process task is SIGTERM; `cancel_timeout` later it is killed.
     fn enforce_timeouts(&mut self, now: i64) {
         for j in self.jobs.iter_mut() {
-            let (Some(pid), Some(started), Some(rt)) = (j.pid, j.started, j.run_timeout_ms) else {
+            let Some(active) = &mut j.active else {
                 continue;
             };
-            match j.kill_at {
-                None if now >= started + rt => {
-                    log!(
-                        sys::LOG_ERR,
-                        "{} {} ran past {rt} ms, cancelling",
-                        j.file.display(),
-                        j.param
-                    );
-                    proc::signal(pid, SIGTERM);
-                    j.kill_at = Some(now + STOP_CANCEL_TIMEOUT_MS);
-                }
-                Some(at) if now >= at => {
-                    log!(
-                        sys::LOG_ERR,
-                        "{} {} ignored SIGTERM, killing",
-                        j.file.display(),
-                        j.param
-                    );
-                    proc::signal(pid, SIGKILL);
-                    j.kill_at = Some(i64::MAX);
-                }
-                _ => {}
+            let Some(signal) = active.timeout.expire(now) else {
+                continue;
+            };
+            if signal == SIGTERM {
+                log!(
+                    sys::LOG_ERR,
+                    "{} {} ran past {STOP_RUN_TIMEOUT_MS} ms, cancelling",
+                    j.file.display(),
+                    j.param
+                );
+            } else {
+                log!(
+                    sys::LOG_ERR,
+                    "{} {} ignored SIGTERM, killing",
+                    j.file.display(),
+                    j.param
+                );
             }
+            proc::signal(active.pid.as_raw_pid(), signal);
         }
     }
 
     /// `q_initd_run` for as many queued tasks as the width allows, in queue
     /// order.
     fn start_jobs(&mut self, now: i64) {
-        let running = self.jobs.iter().filter(|j| j.pid.is_some()).count();
+        let running = self.jobs.iter().filter(|j| j.active.is_some()).count();
         if running >= self.width {
             return;
         }
         let mut slots = self.width - running;
-        for j in self.jobs.iter_mut() {
-            if slots == 0 {
-                break;
-            }
-            if j.pid.is_some() {
-                continue;
+        self.jobs.retain_mut(|j| {
+            if slots == 0 || j.active.is_some() {
+                return true;
             }
             let spawned = owrt_ubus::sys::pipe().and_then(|(r, w)| {
                 let w2 = w.try_clone()?;
@@ -224,37 +253,37 @@ impl RunQueue {
                 // leave a running script without a queue entry.
                 let out = LogPipe::new(r, LOG_NOTICE)?;
                 let child = cmd.spawn()?;
-                Ok((child.id() as i32, out))
+                Ok((rustix::process::Pid::from_child(&child), out))
             });
             match spawned {
                 Ok((pid, out)) => {
-                    j.pid = Some(pid);
-                    j.started = Some(now);
-                    j.out = Some(out);
+                    j.active = Some(Active {
+                        pid,
+                        timeout: Timeout::new(&j.param, now),
+                        out: Some(out),
+                    });
                     slots -= 1;
+                    true
                 }
                 Err(e) => {
                     log!(sys::LOG_ERR, "{} {}: {e}", j.file.display(), j.param);
-                    // Mark it done so the entry is collected below.
-                    j.param = String::new();
+                    false
                 }
             }
-        }
-        self.jobs
-            .retain(|j| !(j.pid.is_none() && j.param.is_empty()));
+        });
     }
 
     /// Called by the main loop's waitpid when one of these children exits.
     /// Returns true when the pid belonged to this queue.
     pub fn reaped(&mut self, pid: i32) -> bool {
-        let Some(i) = self.jobs.iter().position(|j| j.pid == Some(pid)) else {
+        let Some(i) = self.jobs.iter().position(|j| j.pid() == Some(pid)) else {
             return false;
         };
         // Whatever the script wrote last, without a trailing newline, is
         // still in the pipe; flush it the way ustream does on close.
         {
             let j = &mut self.jobs[i];
-            if let Some(p) = j.out.as_mut() {
+            if let Some(p) = j.active.as_mut().and_then(|a| a.out.as_mut()) {
                 let file = j.file.display().to_string();
                 p.poll_lines(|prio, line| {
                     let mut msg = format!("{file}: ").into_bytes();
@@ -292,7 +321,7 @@ mod tests {
         let end = now + max_ms;
         while !q.is_idle() && now < end {
             q.pump(now);
-            let pids: Vec<i32> = q.jobs.iter().filter_map(|j| j.pid).collect();
+            let pids: Vec<i32> = q.jobs.iter().filter_map(Job::pid).collect();
             for pid in pids {
                 if proc::try_reap(pid).is_some() {
                     q.reaped(pid);
@@ -330,19 +359,24 @@ mod tests {
 
     #[test]
     fn stop_and_shutdown_carry_a_run_timeout() {
-        let dir = tmpdir("timeouts");
-        script(&dir, "svc", "");
-        let d = dir.to_str().unwrap();
-
-        let mut q = RunQueue::default();
-        q.queue(d, "svc", "stop", 1000);
-        q.queue(d, "svc", "shutdown", 1000);
-        q.queue(d, "svc", "running", 1000);
-        assert_eq!(q.jobs[0].run_timeout_ms, Some(STOP_RUN_TIMEOUT_MS));
-        assert_eq!(q.jobs[1].run_timeout_ms, Some(STOP_RUN_TIMEOUT_MS));
-        assert_eq!(q.jobs[2].run_timeout_ms, None);
-
-        std::fs::remove_dir_all(&dir).ok();
+        for param in ["stop", "shutdown"] {
+            let mut t = Timeout::new(param, 7);
+            // A late first turn still gives the full grace interval.
+            for (now, signal) in [
+                (15006, None),
+                (20000, Some(SIGTERM)),
+                (20000, None),
+                (29999, None),
+                (30000, Some(SIGKILL)),
+                (30001, None),
+                (i64::MAX, None),
+            ] {
+                assert_eq!(t.expire(now), signal, "{param} at {now}");
+            }
+        }
+        for param in ["running", "boot", "reload", ""] {
+            assert_eq!(Timeout::new(param, 7).expire(i64::MAX), None);
+        }
     }
 
     #[test]
@@ -425,13 +459,13 @@ mod tests {
             q.queue(dir.to_str().unwrap(), "svc", "reload", 0);
         }
         q.pump(0);
-        let mut children = Children(q.jobs.iter().filter_map(|job| job.pid).collect());
+        let mut children = Children(q.jobs.iter().filter_map(Job::pid).collect());
         assert_eq!(
             children.0.len(),
             8,
             "the queue must fill exactly eight slots"
         );
-        assert_eq!(q.jobs.iter().filter(|job| job.pid.is_none()).count(), 1);
+        assert_eq!(q.jobs.iter().filter(|job| job.pid().is_none()).count(), 1);
         for &pid in &children.0 {
             assert!(event(pid, WaitIdOptions::STOPPED | WaitIdOptions::EXITED).stopped());
         }
@@ -450,7 +484,7 @@ mod tests {
         }
         q.pump(1);
         let pid = q.jobs[0]
-            .pid
+            .pid()
             .expect("the ninth job starts after a slot is freed");
         children.0.push(pid);
         assert!(event(pid, WaitIdOptions::STOPPED | WaitIdOptions::EXITED).stopped());
@@ -481,7 +515,7 @@ mod tests {
         // Fake clock: start at 0, jump past the run timeout, then past the
         // cancel timeout. Real time barely moves.
         q.pump(0);
-        let pid = q.jobs[0].pid.expect("started");
+        let pid = q.jobs[0].pid().expect("started");
         // The shell stops itself only after installing the trap. Observe that
         // state without consuming its eventual exit status or guessing when
         // it has run; even a heavily loaded test host now has a fixed order.
@@ -496,8 +530,8 @@ mod tests {
         assert!(proc::signal(pid, 18)); // SIGCONT: the trap is now installed.
         q.pump(STOP_RUN_TIMEOUT_MS);
         assert_eq!(
-            q.jobs[0].kill_at,
-            Some(STOP_RUN_TIMEOUT_MS + STOP_CANCEL_TIMEOUT_MS)
+            q.jobs[0].active.as_ref().unwrap().timeout,
+            Timeout::KillAt(STOP_RUN_TIMEOUT_MS + STOP_CANCEL_TIMEOUT_MS)
         );
         assert!(
             proc::try_reap(pid).is_none(),
@@ -518,5 +552,22 @@ mod tests {
         assert!(q.reaped(pid));
         assert!(q.is_idle());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_failed_start_is_not_an_empty_queue_parameter() {
+        let dir = tmpdir("empty");
+        script(&dir, "good", "exit 0");
+        let mut q = RunQueue::serial();
+        q.add_initd(dir.join("missing"), "boot");
+        q.add_initd(dir.join("good"), "boot");
+        q.add_initd(dir.join("good"), "");
+        q.pump(0);
+        // No reaper has run yet: only the failed spawn can have left the queue.
+        let remaining: Vec<_> = q.jobs.iter().map(|j| j.param.clone()).collect();
+        drive(&mut q, 1, 1, 200);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(remaining, ["boot", ""]);
+        assert!(q.is_idle());
     }
 }

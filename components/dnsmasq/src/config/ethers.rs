@@ -6,7 +6,7 @@
     allow(dead_code)
 )]
 
-use super::dhcp::{HardwareAddress, HostConfig, HostFiles, HostReload};
+use super::dhcp::{HardwareAddress, HostConfig};
 use std::io::{self, BufRead};
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -61,13 +61,15 @@ impl Ethers {
     /// A full DHCP data reload drops every CONFIG_BANK row, including rows
     /// appended by a directory notification. Old ethers/inferred addresses
     /// remain visible to the parser's duplicate-address check at this stage.
-    pub(crate) fn file_bank_base(&self, current: &[HostConfig]) -> Vec<HostConfig> {
+    pub(crate) fn file_bank_base<'a>(
+        &'a self,
+        current: &'a [HostConfig],
+    ) -> impl Iterator<Item = &'a HostConfig> {
         self.origins
             .iter()
             .enumerate()
             .filter(|(_, origin)| origin.source != Source::HostFile)
-            .map(|(index, _)| current[index].clone())
-            .collect()
+            .map(|(index, _)| &current[index])
     }
 
     /// Install already parsed bank rows in their newest-first order. The live
@@ -87,14 +89,24 @@ impl Ethers {
         current: &[HostConfig],
         replace: bool,
     ) {
-        let mut origins = vec![
+        let kept = if replace {
+            self.origins
+                .iter()
+                .filter(|origin| origin.source != Source::HostFile)
+                .count()
+        } else {
+            self.origins.len()
+        };
+        bank.reserve_exact(kept);
+        let mut origins = Vec::with_capacity(bank.len() + kept);
+        origins.resize(
+            bank.len(),
             Origin {
                 source: Source::HostFile,
                 previous: None,
                 inferred_address: false,
-            };
-            bank.len()
-        ];
+            },
+        );
         for (index, origin) in self.origins.iter().enumerate() {
             if replace && origin.source == Source::HostFile {
                 continue;
@@ -109,20 +121,6 @@ impl Ethers {
         }
         self.hosts = bank;
         self.origins = origins;
-    }
-
-    pub(crate) fn reload_host_files(
-        &mut self,
-        files: &mut HostFiles,
-        current: &[HostConfig],
-    ) -> HostReload {
-        let base = self.file_bank_base(current);
-        let report = files.reload(&base);
-        if report.ready() {
-            let file_count = report.hosts.len() - base.len();
-            self.replace_file_bank(report.hosts[..file_count].to_vec(), current);
-        }
-        report
     }
 
     /// Clear CONFIG_ADDR_HOSTS only after ethers has matched the old addresses.
@@ -456,7 +454,7 @@ mod tests {
             [None, Some(0), Some(1), Some(2)]
         );
         let current = ethers.hosts().to_vec();
-        assert_eq!(ethers.file_bank_base(&current), current[2..]);
+        assert!(ethers.file_bank_base(&current).eq(&current[2..]));
         ethers.replace_file_bank(vec![host(14)], &current);
         assert_eq!(
             ethers

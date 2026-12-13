@@ -10,10 +10,14 @@
 // unverified struct sizes (notably time_t, timeval, ifreq and msghdr).
 #[cfg(not(all(
     target_os = "linux",
+    target_pointer_width = "64",
+    target_endian = "little",
     any(target_arch = "aarch64", target_arch = "x86_64")
 )))]
-compile_error!("owrt-platform supports only Linux aarch64 and x86_64 ABIs");
+compile_error!("owrt-platform supports only little-endian LP64 Linux aarch64 and x86_64 ABIs");
 
+#[cfg(target_os = "linux")]
+mod clock;
 #[cfg(target_os = "linux")]
 pub mod netifd;
 #[cfg(target_os = "linux")]
@@ -50,5 +54,7 @@ pub mod process_owner;
 pub mod reload_signals;
 #[cfg(target_os = "linux")]
 pub mod rpcd_signals;
+#[cfg(target_os = "linux")]
+mod signal_pipe;
 #[cfg(target_os = "linux")]
 pub mod ubusd_signals;

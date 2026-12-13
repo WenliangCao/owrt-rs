@@ -45,7 +45,8 @@ def source():
 
 CHECKS = r'''
 // Fixed object IDs only; do not generate IDs or random interface addresses.
-mod sys { pub fn random_id(_: u32) -> std::io::Result<u32> { unreachable!() } }
+extern crate self as owrt_ubus;
+mod sys { pub fn random_id(_: u32) -> u32 { unreachable!() } }
 mod clock { pub fn now_ms() -> u64 { unreachable!() } }
 const AF_INET: u8 = 2;
 
@@ -107,28 +108,43 @@ fn placement() {
     }
 }
 
+fn observe(r: &reg::Registry, model: &[u32]) {
+    assert!(r.get(3).unwrap().subscribers().eq(model.iter().rev().copied()));
+    for src in 1..=2 {
+        assert_eq!(r.get(src).unwrap().newest_target(), model.contains(&src).then_some(3));
+    }
+}
+
 fn indexes() {
-    // All four-action words of length seven, with no-ops for unregistered
-    // removals, as guarded by the caller. Check BOTH directions each step.
-    for mut word in 0..4usize.pow(7) {
-        let mut r = reg::Registry::default();
-        for id in 1..=3 { r.create(None,Some(id)).unwrap(); }
-        let mut model = Vec::new();
-        for _ in 0..7 {
-            let id = (word % 2 + 1) as u32;
-            if word & 2 == 0 {
-                assert_eq!(r.subscribe(id,3),model.is_empty());
-                model.push(id);
-            } else if let Some(i) = model.iter().rposition(|&x| x == id) {
-                model.remove(i);
-                assert_eq!(r.unsubscribe(id,3),model.is_empty());
+    // All four-action words of length 0..=7. Replaying shorter prefixes
+    // lets us *consume* each state via the public API and check exact
+    // outgoing multiplicity, not just inspect a private Vec or its head.
+    for depth in 0..=7 {
+        for mut word in 0..4usize.pow(depth) {
+            let mut r = reg::Registry::default();
+            for id in 1..=3 { r.create(None,Some(id)).unwrap(); }
+            let mut model = Vec::new();
+            for _ in 0..depth {
+                let id = (word % 2 + 1) as u32;
+                if word & 2 == 0 {
+                    assert_eq!(r.subscribe(id,3),model.is_empty());
+                    model.push(id);
+                } else if let Some(i) = model.iter().rposition(|&x| x == id) {
+                    model.remove(i);
+                    assert_eq!(r.unsubscribe(id,3),Some(model.is_empty()));
+                } else {
+                    assert_eq!(r.unsubscribe(id,3),None);
+                }
+                observe(&r, &model);
+                word /= 4;
             }
-            assert!(r.get(3).unwrap().subscribers.iter().rev().eq(model.iter()));
-            for src in 1..=2 {
-                let count = model.iter().filter(|&&v| v==src).count();
-                assert_eq!(r.get(src).unwrap().targets,vec![3;count]);
+            while let Some(id) = model.pop() {
+                assert_eq!(r.unsubscribe(id,3),Some(model.is_empty()));
+                observe(&r, &model);
             }
-            word /= 4;
+            for id in 1..=3 {
+                assert!(r.destroy(id).is_some());
+            }
         }
     }
     for cap in [36,72,100,132,180,256,1024] {
@@ -200,8 +216,14 @@ fn main() {
     for n in (0..=256).chain([8191,8192,8193]) {
         let digest = digest::md5(&data[..n]);
         assert_eq!(digest,digest::md5_reader(&mut &data[..n]).unwrap());
-        assert_eq!(digest,reload::digest(&data[..n]));
-        println!("{}",reload::hex(&data[..n]));
+        let token = reload::Checksum::of(&data[..n]);
+        assert_eq!(reload::Checksum::parse(token.as_bytes()), Some(token));
+        let hex = std::str::from_utf8(token.as_bytes()).unwrap();
+        // Compare both raw bytes and the external text to Python's independent oracle.
+        for (byte, pair) in digest.iter().zip(hex.as_bytes().chunks_exact(2)) {
+            assert_eq!(u8::from_str_radix(std::str::from_utf8(pair).unwrap(),16).unwrap(),*byte);
+        }
+        println!("{hex}");
     }
     for line in std::io::stdin().lock().lines() {
         let line = line.unwrap();

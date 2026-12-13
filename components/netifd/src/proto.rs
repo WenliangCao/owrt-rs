@@ -21,14 +21,20 @@ use crate::config::{config_integer, RawOpt};
 use crate::process::Slot;
 use crate::{interface, logging, sys};
 
-/// `state->sm`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Sm {
-    #[default]
-    Idle,
-    Setup,
-    Teardown,
-    SetupAbort,
+/// A queued renew can survive link-up but cannot cross teardown. Only
+/// closing phases own a millisecond deadline (taken on timeout).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sm {
+    Idle { renew: bool },
+    Setup { renew: bool },
+    Teardown { deadline: Option<u64> },
+    SetupAbort { deadline: Option<u64> },
+}
+
+impl Default for Sm {
+    fn default() -> Self {
+        Self::Idle { renew: false }
+    }
 }
 
 /// One discovered handler, as `dump` describes it.
@@ -278,30 +284,21 @@ fn run_dump(dir: &Path, script: &Path, name: &str) -> io::Result<String> {
 /// The per-interface state of a shell protocol.
 #[derive(Default)]
 pub struct ProtoState {
-    pub sm: Sm,
+    sm: Sm,
     /// A reload replaces the desired config before the running protocol
     /// finishes. Keep its old contract until do_reload drops this state.
     /// Allocated only during a reload, never on the steady query path.
     pub teardown_config: Option<Box<crate::config::InterfaceConfig>>,
     /// The setup/teardown/renew script.
     pub script: Slot,
-    /// Rust observes exec failures synchronously; deliver the missing child
-    /// completion on the next loop turn, like the C's exit-127 callback.
-    pub script_start_failed: bool,
     /// The helper netifd runs on the script's behalf (action 1).
     pub task: Slot,
     /// `-1` for "none"; passed to teardown as `ERROR=<n>`.
     pub last_error: i32,
-    pub renew_pending: bool,
-    pub task_killed: bool,
     pub available: bool,
     pub block_restart: bool,
     /// Seconds-since-boot at which the checkup fires, while it is armed.
     pub checkup_at: Option<u64>,
-    /// `teardown_timeout`, in milliseconds since boot: 1 s after a setup is
-    /// aborted, 5 s after a teardown starts. Past it both children are
-    /// SIGKILLed and the state machine completes as if they had exited.
-    pub teardown_deadline: Option<u64>,
 }
 
 impl ProtoState {
@@ -310,6 +307,41 @@ impl ProtoState {
             last_error: -1,
             ..Default::default()
         }
+    }
+
+    pub fn is_idle(&self) -> bool {
+        matches!(self.sm, Sm::Idle { .. })
+    }
+
+    pub fn closing(&self) -> bool {
+        matches!(self.sm, Sm::Teardown { .. } | Sm::SetupAbort { .. })
+    }
+
+    pub fn link_up(&mut self) {
+        if let Sm::Setup { renew } = self.sm {
+            self.sm = Sm::Idle { renew };
+        }
+    }
+
+    pub fn teardown_deadline(&self) -> Option<u64> {
+        match self.sm {
+            Sm::Teardown { deadline } | Sm::SetupAbort { deadline } => deadline,
+            _ => None,
+        }
+    }
+
+    /// Recheck when processing a snapshot of due names. Earlier completions
+    /// may have restarted or removed a protocol since the snapshot.
+    pub fn expire(&mut self, now_ms: u64) -> bool {
+        let (Sm::Teardown { deadline } | Sm::SetupAbort { deadline }) = &mut self.sm else {
+            return false;
+        };
+        if deadline.take_if(|at| *at <= now_ms).is_none() {
+            return false;
+        }
+        self.script.terminate();
+        self.task.terminate();
+        true
     }
 }
 
@@ -332,12 +364,17 @@ pub enum Action {
 
 /// `proto_shell_handler`, as a decision over the state machine. The comments
 /// mark each branch's counterpart in the C.
-pub fn plan(state: &mut ProtoState, cmd: Cmd, handler: &Handler) -> Action {
+pub fn plan(
+    state: &mut ProtoState,
+    cmd: Cmd,
+    handler: &Handler,
+    now_ms: impl FnOnce() -> u64,
+) -> Action {
     match cmd {
         Cmd::Setup => match state.sm {
-            Sm::Idle => {
+            Sm::Idle { renew } => {
                 state.last_error = -1;
-                state.sm = Sm::Setup;
+                state.sm = Sm::Setup { renew };
                 Action::Run {
                     action: "setup",
                     env: Vec::new(),
@@ -347,29 +384,32 @@ pub fn plan(state: &mut ProtoState, cmd: Cmd, handler: &Handler) -> Action {
             _ => Action::Refuse,
         },
         Cmd::Renew => {
-            if !handler.renew_available || matches!(state.sm, Sm::Teardown | Sm::SetupAbort) {
+            let (Sm::Idle { renew } | Sm::Setup { renew }) = &mut state.sm else {
+                return Action::Nothing;
+            };
+            if !handler.renew_available {
                 return Action::Nothing;
             }
-            if state.script.is_running() {
-                // a renew while the script runs is remembered, not queued
-                state.renew_pending = true;
+            *renew = state.script.is_running();
+            if *renew {
                 return Action::Nothing;
             }
-            state.renew_pending = false;
             Action::Run {
                 action: "renew",
                 env: Vec::new(),
             }
         }
         Cmd::Teardown => match state.sm {
-            Sm::Setup if state.script.is_running() => {
-                state.renew_pending = false;
-                state.sm = Sm::SetupAbort;
+            Sm::Setup { .. } if state.script.is_running() => {
+                state.sm = Sm::SetupAbort {
+                    deadline: Some(now_ms() + 1000),
+                };
                 Action::Abort
             }
-            Sm::Setup | Sm::Idle => {
-                state.renew_pending = false;
-                state.sm = Sm::Teardown;
+            Sm::Setup { .. } | Sm::Idle { .. } => {
+                state.sm = Sm::Teardown {
+                    deadline: Some(now_ms() + 5000),
+                };
                 let mut env = Vec::new();
                 if state.last_error >= 0 {
                     env.push(("ERROR".to_string(), state.last_error.to_string()));
@@ -380,8 +420,8 @@ pub fn plan(state: &mut ProtoState, cmd: Cmd, handler: &Handler) -> Action {
                 }
             }
             // "case S_TEARDOWN: return 0"
-            Sm::Teardown => Action::Nothing,
-            Sm::SetupAbort => Action::Refuse,
+            Sm::Teardown { .. } => Action::Nothing,
+            Sm::SetupAbort { .. } => Action::Refuse,
         },
     }
 }
@@ -430,44 +470,48 @@ pub fn task_finish(
 ) -> Vec<Finish> {
     let mut out = Vec::new();
     match state.sm {
-        Sm::Idle | Sm::Setup => {
+        Sm::Idle { renew } | Sm::Setup { renew } => {
+            let setup = !state.is_idle();
             if which == Which::Task {
-                if state.sm == Sm::Idle {
+                if state.is_idle() {
                     out.push(Finish::LinkLost);
                 }
                 out.push(Finish::Teardown);
                 return out;
             }
             // the script exited
-            if state.renew_pending {
+            if renew {
                 out.push(Finish::Renew);
-            } else if !handler.no_task && !state.task.is_running() && state.sm == Sm::Setup {
+            } else if !handler.no_task && !state.task.is_running() && setup {
                 out.push(Finish::Teardown);
+                // C runs teardown synchronously before testing S_SETUP.
+                // A deferred command must not re-arm the old setup checkup.
+                return out;
             }
-            if state.sm == Sm::Setup && checkup_interval > 0 {
+            if setup && checkup_interval > 0 {
                 out.push(Finish::ArmCheckup);
             }
         }
-        Sm::SetupAbort => {
+        Sm::SetupAbort { .. } => {
             if state.script.is_running() || state.task.is_running() {
                 return out;
             }
-            state.sm = Sm::Idle;
-            state.teardown_deadline = None;
+            state.sm = Sm::default();
+            state.checkup_at = None;
             out.push(Finish::Teardown);
         }
-        Sm::Teardown => {
+        Sm::Teardown { .. } => {
             if state.script.is_running() {
                 return out;
             }
             if state.task.is_running() {
-                if !state.task_killed {
+                if state.task.claim_stop() {
                     out.push(Finish::SignalTask(crate::process::SIGTERM as u32));
                 }
                 return out;
             }
-            state.sm = Sm::Idle;
-            state.teardown_deadline = None;
+            state.sm = Sm::default();
+            state.checkup_at = None;
             out.push(Finish::Down);
         }
     }
@@ -749,33 +793,228 @@ mod tests {
         }
     }
 
+    /// Also consumed by tools/audit/state_machines/proto_finish.py. Exercise
+    /// the *production* command planner after each finish, not a second model.
+    #[test]
+    fn finish_transition_matrix() {
+        let mut h = dhcp();
+        let mut cases = 0;
+        // An exited but not yet polled child is still pending. Never send a
+        // signal to a fixture PID from the transition under test.
+        let mut live = Slot::default();
+        let mut stopping = Slot::default();
+        for slot in [&mut live, &mut stopping] {
+            slot.start(&["/bin/true".into()], &[]).unwrap();
+        }
+        assert!(stopping.claim_stop());
+        for (phase, sm) in [
+            Sm::Idle { renew: false },
+            Sm::Idle { renew: true },
+            Sm::Setup { renew: false },
+            Sm::Setup { renew: true },
+            Sm::SetupAbort {
+                deadline: Some(999),
+            },
+            Sm::Teardown {
+                deadline: Some(999),
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for other in 0..5 {
+                for no_task in [false, true] {
+                    h.no_task = no_task;
+                    for checkup in [0, 7] {
+                        let mut s = ProtoState::new();
+                        s.sm = sm;
+                        let which = if other < 3 {
+                            Which::Script
+                        } else {
+                            Which::Task
+                        };
+                        let survivor = match other {
+                            1 => Some(&mut live),
+                            2 => Some(&mut stopping),
+                            4 => Some(&mut live),
+                            _ => None,
+                        };
+                        if let Some(slot) = survivor {
+                            // Fresh helper for the one combination which can
+                            // consume its automatic stop. Do not reset a latch
+                            // by writing private fields in the test.
+                            if phase == 5 && other == 1 {
+                                slot.start(&["/bin/true".into()], &[]).unwrap();
+                            }
+                            std::mem::swap(
+                                if other == 4 {
+                                    &mut s.script
+                                } else {
+                                    &mut s.task
+                                },
+                                slot,
+                            );
+                        }
+                        let mut trace = String::new();
+                        for effect in task_finish(&mut s, which, &h, checkup) {
+                            trace.push(match effect {
+                                Finish::LinkLost => 'L',
+                                Finish::Down => 'D',
+                                Finish::ArmCheckup => {
+                                    assert!(matches!(s.sm, Sm::Setup { .. }));
+                                    'C'
+                                }
+                                Finish::SignalTask(15) => 'S',
+                                Finish::Teardown | Finish::Renew => {
+                                    let cmd = if effect == Finish::Renew {
+                                        Cmd::Renew
+                                    } else {
+                                        Cmd::Teardown
+                                    };
+                                    match plan(&mut s, cmd, &h, || 0) {
+                                        Action::Run {
+                                            action: "renew", ..
+                                        } => 'R',
+                                        Action::Run {
+                                            action: "teardown", ..
+                                        } => 'T',
+                                        Action::Abort => 'A',
+                                        unexpected => panic!("{unexpected:?}"),
+                                    }
+                                }
+                                unexpected => panic!("{unexpected:?}"),
+                            });
+                        }
+                        if other == 2 {
+                            stopping = s.task;
+                        } else if other == 1 {
+                            live = s.task;
+                        } else if other == 4 {
+                            live = s.script;
+                        }
+                        let (after, deadline) = match s.sm {
+                            Sm::Idle { renew } => (usize::from(renew), 0),
+                            Sm::Setup { renew } => (2 + usize::from(renew), 0),
+                            Sm::SetupAbort { deadline } => (4, deadline.unwrap()),
+                            Sm::Teardown { deadline } => (5, deadline.unwrap()),
+                        };
+                        if phase >= 4 && matches!(other, 2 | 4) {
+                            assert!(trace.is_empty());
+                        }
+                        println!(
+                            "FSM {phase}{other}{}{checkup} {trace}:{after}:{deadline}",
+                            u8::from(no_task)
+                        );
+                        cases += 1;
+                    }
+                }
+            }
+        }
+        live.terminate();
+        stopping.terminate();
+        assert_eq!(cases, 120);
+    }
+
+    #[test]
+    fn an_immediate_teardown_must_not_rearm_the_setup_checkup() {
+        let mut s = ProtoState::new();
+        s.sm = Sm::Setup { renew: false };
+        assert_eq!(
+            task_finish(&mut s, Which::Script, &dhcp(), 10),
+            [Finish::Teardown]
+        );
+    }
+
+    #[test]
+    fn link_up_preserves_one_renew_but_teardown_discards_it() {
+        let mut s = ProtoState::new();
+        let h = dhcp();
+        plan(&mut s, Cmd::Setup, &h, || 0);
+        s.script
+            .start(&["/bin/sleep".into(), "30".into()], &[])
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(plan(&mut s, Cmd::Renew, &h, || 0), Action::Nothing);
+        }
+        s.link_up();
+        s.script.terminate();
+        assert_eq!(task_finish(&mut s, Which::Script, &h, 10), [Finish::Renew]);
+        assert!(matches!(
+            plan(&mut s, Cmd::Renew, &h, || 0),
+            Action::Run {
+                action: "renew",
+                ..
+            }
+        ));
+        assert!(task_finish(&mut s, Which::Script, &h, 10).is_empty());
+        s.sm = Sm::Idle { renew: true };
+        plan(&mut s, Cmd::Teardown, &h, || 25);
+        s.link_up();
+        assert_eq!(s.teardown_deadline(), Some(5025));
+        assert_eq!(task_finish(&mut s, Which::Script, &h, 10), [Finish::Down]);
+        assert_eq!(s.sm, Sm::default());
+        assert_eq!(s.teardown_deadline(), None);
+    }
+
+    #[test]
+    fn deadlines_belong_to_one_transition_only() {
+        let h = dhcp();
+        let mut s = ProtoState::new();
+        plan(&mut s, Cmd::Setup, &h, || 0);
+        s.script
+            .start(&["/bin/sleep".into(), "30".into()], &[])
+            .unwrap();
+        assert_eq!(plan(&mut s, Cmd::Teardown, &h, || 7), Action::Abort);
+        assert_eq!(plan(&mut s, Cmd::Teardown, &h, || 77), Action::Refuse);
+        assert!(!s.expire(1006));
+        assert!(s.expire(1007));
+        assert!(!s.expire(1007));
+        assert_eq!(
+            task_finish(&mut s, Which::Script, &h, 0),
+            [Finish::Teardown]
+        );
+        plan(&mut s, Cmd::Teardown, &h, || 1007);
+        s.script.start_script(&[], &[], "").unwrap_err();
+        assert_eq!(plan(&mut s, Cmd::Teardown, &h, || 1100), Action::Nothing);
+        assert!(!s.expire(6006));
+        assert!(s.expire(6007));
+        assert!(!s.script.take_script_failure());
+        assert_eq!(task_finish(&mut s, Which::Script, &h, 0), [Finish::Down]);
+        assert!(!s.expire(6008));
+    }
+
     #[test]
     fn setup_is_only_accepted_when_idle() {
         let h = dhcp();
         let mut s = ProtoState::new();
         assert!(matches!(
-            plan(&mut s, Cmd::Setup, &h),
+            plan(&mut s, Cmd::Setup, &h, || 23),
             Action::Run {
                 action: "setup",
                 ..
             }
         ));
-        assert_eq!(s.sm, Sm::Setup);
+        assert_eq!(s.sm, Sm::Setup { renew: false });
         // a second setup while setting up is refused
-        assert_eq!(plan(&mut s, Cmd::Setup, &h), Action::Refuse);
+        assert_eq!(plan(&mut s, Cmd::Setup, &h, || 23), Action::Refuse);
     }
 
     #[test]
     fn teardown_during_setup_aborts_instead_of_running_the_script() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        plan(&mut s, Cmd::Setup, &h);
+        plan(&mut s, Cmd::Setup, &h, || 23);
         // the script has to be running for the abort path
         s.script
             .start(&["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[])
             .unwrap();
-        assert_eq!(plan(&mut s, Cmd::Teardown, &h), Action::Abort);
-        assert_eq!(s.sm, Sm::SetupAbort);
+        assert_eq!(plan(&mut s, Cmd::Teardown, &h, || 23), Action::Abort);
+        assert_eq!(
+            s.sm,
+            Sm::SetupAbort {
+                deadline: Some(1023)
+            }
+        );
         s.script.terminate();
     }
 
@@ -783,9 +1022,9 @@ mod tests {
     fn teardown_carries_the_last_error_in_the_environment() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        s.sm = Sm::Idle;
+        s.sm = Sm::Idle { renew: false };
         s.last_error = 7;
-        match plan(&mut s, Cmd::Teardown, &h) {
+        match plan(&mut s, Cmd::Teardown, &h, || 23) {
             Action::Run {
                 action: "teardown",
                 env,
@@ -794,14 +1033,19 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert_eq!(s.sm, Sm::Teardown);
+        assert_eq!(
+            s.sm,
+            Sm::Teardown {
+                deadline: Some(5023)
+            }
+        );
     }
 
     #[test]
     fn no_error_means_no_error_variable() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        match plan(&mut s, Cmd::Teardown, &h) {
+        match plan(&mut s, Cmd::Teardown, &h, || 23) {
             Action::Run { env, .. } => assert!(env.is_empty()),
             other => panic!("{other:?}"),
         }
@@ -811,8 +1055,8 @@ mod tests {
     fn a_second_teardown_is_idempotent() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        plan(&mut s, Cmd::Teardown, &h);
-        assert_eq!(plan(&mut s, Cmd::Teardown, &h), Action::Nothing);
+        plan(&mut s, Cmd::Teardown, &h, || 23);
+        assert_eq!(plan(&mut s, Cmd::Teardown, &h, || 23), Action::Nothing);
     }
 
     #[test]
@@ -822,8 +1066,8 @@ mod tests {
         s.script
             .start(&["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[])
             .unwrap();
-        assert_eq!(plan(&mut s, Cmd::Renew, &h), Action::Nothing);
-        assert!(s.renew_pending);
+        assert_eq!(plan(&mut s, Cmd::Renew, &h, || 23), Action::Nothing);
+        assert_eq!(s.sm, Sm::Idle { renew: true });
         s.script.terminate();
     }
 
@@ -832,14 +1076,21 @@ mod tests {
         let mut h = dhcp();
         h.renew_available = false;
         let mut s = ProtoState::new();
-        assert_eq!(plan(&mut s, Cmd::Renew, &h), Action::Nothing);
-        assert!(!s.renew_pending);
+        assert_eq!(plan(&mut s, Cmd::Renew, &h, || 23), Action::Nothing);
+        assert_eq!(s.sm, Sm::Idle { renew: false });
     }
 
     #[test]
     fn renew_during_teardown_or_abort_is_dropped_with_or_without_a_script() {
         let h = dhcp();
-        for sm in [Sm::Teardown, Sm::SetupAbort] {
+        for sm in [
+            Sm::Teardown {
+                deadline: Some(5023),
+            },
+            Sm::SetupAbort {
+                deadline: Some(1023),
+            },
+        ] {
             for running in [false, true] {
                 let mut s = ProtoState::new();
                 s.sm = sm;
@@ -848,8 +1099,7 @@ mod tests {
                         .start(&["/bin/sleep".into(), "30".into()], &[])
                         .unwrap();
                 }
-                assert_eq!(plan(&mut s, Cmd::Renew, &h), Action::Nothing);
-                assert!(!s.renew_pending);
+                assert_eq!(plan(&mut s, Cmd::Renew, &h, || 23), Action::Nothing);
                 assert_eq!(s.sm, sm);
                 s.script.terminate();
             }
@@ -890,7 +1140,7 @@ mod tests {
     fn a_helper_dying_during_setup_tears_down_without_a_link_lost() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        s.sm = Sm::Setup;
+        s.sm = Sm::Setup { renew: false };
         assert_eq!(
             task_finish(&mut s, Which::Task, &h, 0),
             vec![Finish::Teardown]
@@ -901,7 +1151,7 @@ mod tests {
     fn a_setup_script_that_started_no_helper_tears_the_interface_back_down() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        s.sm = Sm::Setup;
+        s.sm = Sm::Setup { renew: false };
         // no helper running and the handler is not NO_TASK: nothing is going
         // to bring the interface up, so netifd gives up
         assert_eq!(
@@ -914,7 +1164,7 @@ mod tests {
     fn a_setup_script_that_started_a_helper_waits_for_it() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        s.sm = Sm::Setup;
+        s.sm = Sm::Setup { renew: false };
         s.task
             .start(&["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[])
             .unwrap();
@@ -926,8 +1176,7 @@ mod tests {
     fn a_pending_renew_wins_over_the_teardown() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        s.sm = Sm::Setup;
-        s.renew_pending = true;
+        s.sm = Sm::Setup { renew: true };
         assert_eq!(
             task_finish(&mut s, Which::Script, &h, 0),
             vec![Finish::Renew]
@@ -938,7 +1187,7 @@ mod tests {
     fn the_checkup_timer_is_armed_only_while_still_setting_up() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        s.sm = Sm::Setup;
+        s.sm = Sm::Setup { renew: false };
         s.task
             .start(&["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[])
             .unwrap();
@@ -956,25 +1205,34 @@ mod tests {
     fn an_abort_becomes_idle_and_then_tears_down_once_both_children_are_gone() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        s.sm = Sm::SetupAbort;
+        s.sm = Sm::SetupAbort {
+            deadline: Some(1023),
+        };
         s.script
             .start(&["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[])
             .unwrap();
         assert!(task_finish(&mut s, Which::Script, &h, 0).is_empty());
-        assert_eq!(s.sm, Sm::SetupAbort);
+        assert_eq!(
+            s.sm,
+            Sm::SetupAbort {
+                deadline: Some(1023)
+            }
+        );
         s.script.terminate();
         assert_eq!(
             task_finish(&mut s, Which::Script, &h, 0),
             vec![Finish::Teardown]
         );
-        assert_eq!(s.sm, Sm::Idle);
+        assert_eq!(s.sm, Sm::Idle { renew: false });
     }
 
     #[test]
     fn teardown_signals_a_surviving_helper_once_and_only_once() {
         let h = dhcp();
         let mut s = ProtoState::new();
-        s.sm = Sm::Teardown;
+        s.sm = Sm::Teardown {
+            deadline: Some(5023),
+        };
         s.task
             .start(&["/bin/sh".into(), "-c".into(), "sleep 30".into()], &[])
             .unwrap();
@@ -982,14 +1240,13 @@ mod tests {
             task_finish(&mut s, Which::Script, &h, 0),
             vec![Finish::SignalTask(crate::process::SIGTERM as u32)]
         );
-        s.task_killed = true;
         assert!(task_finish(&mut s, Which::Script, &h, 0).is_empty());
         s.task.terminate();
         assert_eq!(
             task_finish(&mut s, Which::Script, &h, 0),
             vec![Finish::Down]
         );
-        assert_eq!(s.sm, Sm::Idle);
+        assert_eq!(s.sm, Sm::Idle { renew: false });
     }
 
     fn protocol_options(config_body: &str) -> Vec<RawOpt> {

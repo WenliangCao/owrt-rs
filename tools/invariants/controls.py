@@ -5,7 +5,7 @@ import subprocess as sp
 import tempfile
 
 
-BASE = "fc31d52b7e1cd81375a53bed5bc1b31dc8765db6"
+BASE = "f6c19c19ece0b4eebc8ec449cd8577e4cd4be943"
 NET = "components/netifd"
 TOOLS = "tools/owrt-tools"
 IP = NET + "/src/ip.rs"
@@ -66,6 +66,7 @@ if __name__ == "__main__":
             "prefix_status_tests::uplink_prefix_status_keeps_vlist_order_without_reordering_lan_assignments",
         ])
         require_failures(root, TOOLS, "owrt-tools", [
+            "bench::stats::tests::native_and_generic_integer_means_round_the_ratio_once",
             "bench::stats::tests::integer_statistics_round_after_adding",
             "bench::stats::tests::integer_equality_is_not_binary64_rounding",
             "bench::stats::tests::adjacent_large_integer_samples_still_have_dispersion",

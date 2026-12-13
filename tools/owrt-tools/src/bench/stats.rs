@@ -226,29 +226,33 @@ fn fractional_mean(total: i128, count: i128) -> f64 {
     }
 }
 
+// Even the longest addressable slice of i64s has an exact i128 sum.
+// Preserve the integer quotient before converting to f64 for latency output.
+fn integer_mean(total: i128, len: usize) -> Result<Num> {
+    ensure!(len != 0, "mean requires at least one data point");
+    let count = len as i128;
+    Ok(if total % count == 0 {
+        Num::Int((total / count) as i64)
+    } else {
+        Num::Float(fractional_mean(total, count))
+    })
+}
+
+/// Native latency samples are already validated integers; no Num vector needed.
+pub fn mean_samples(samples: &[i64]) -> Result<Num> {
+    integer_mean(samples.iter().copied().map(i128::from).sum(), samples.len())
+}
+
 /// Python `statistics.mean`.
 pub fn mean(values: &[Num]) -> Result<Num> {
-    ensure!(!values.is_empty(), "mean requires at least one data point");
-    if let Some(ints) = values
-        .iter()
-        .map(|v| {
-            if let Num::Int(i) = v {
-                Some(i128::from(*i))
-            } else {
-                None
-            }
-        })
-        .collect::<Option<Vec<_>>>()
-    {
-        let total: i128 = ints.iter().sum();
-        let count = ints.len() as i128;
-        return Ok(if total % count == 0 {
-            Num::Int((total / count) as i64)
-        } else {
-            Num::Float(fractional_mean(total, count))
-        });
+    let total = values.iter().try_fold(0i128, |sum, value| match value {
+        Num::Int(i) => Some(sum + i128::from(*i)),
+        Num::Float(_) => None,
+    });
+    match total {
+        Some(sum) => integer_mean(sum, values.len()),
+        None => Ok(Num::Float(exact_mean(values).0)),
     }
-    Ok(Num::Float(exact_mean(values).0))
 }
 
 fn sorted(values: &[Num]) -> Vec<Num> {
@@ -415,6 +419,18 @@ mod tests {
     }
 
     #[test]
+    fn native_and_generic_integer_means_round_the_ratio_once() {
+        for (samples, expected) in [
+            ([9007199254740995, 0, 0], Num::Float(3002399751580331.5)),
+            ([-9007199254740995, 0, 0], Num::Float(-3002399751580331.5)),
+            ([i64::MAX, i64::MIN, 1], Num::Int(0)),
+        ] {
+            assert_eq!(mean_samples(&samples).unwrap(), expected);
+            assert_eq!(mean(&samples.map(Num::Int)).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn integer_statistics_round_after_adding() {
         use Num::{Float, Int};
         assert_eq!(Int(i64::MAX).add(Int(1025)), Float(9223372036854775808.0));
@@ -452,7 +468,26 @@ mod tests {
             median(&[Num::Int(1), Num::Int(3)]).unwrap(),
             Num::Float(2.0)
         );
+        assert!(mean(&[]).is_err());
+        assert!(mean_samples(&[]).is_err());
+        for samples in [[i64::MIN, i64::MAX], [i64::MAX; 2], [i64::MIN; 2], [1, 3]] {
+            assert_eq!(
+                mean_samples(&samples).unwrap(),
+                mean(&samples.map(Num::Int)).unwrap()
+            );
+        }
         assert_eq!(mean(&[Num::Int(1), Num::Int(2)]).unwrap(), Num::Float(1.5));
+        for bound in [i64::MIN, i64::MAX] {
+            assert_eq!(mean(&[Num::Int(bound); 3]).unwrap(), Num::Int(bound));
+        }
+        assert_eq!(
+            mean(&[Num::Int(i64::MAX), Num::Int(i64::MIN)]).unwrap(),
+            Num::Float(-0.5)
+        );
+        assert_eq!(
+            mean(&[Num::Int(1), Num::Int(2), Num::Float(3.)]).unwrap(),
+            Num::Float(2.)
+        );
         assert_eq!(stats(&[Num::Float(0.5)]).unwrap()["stdev"], json!(0));
         assert!(
             (stdev(&[

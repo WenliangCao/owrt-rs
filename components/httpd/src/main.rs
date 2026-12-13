@@ -297,13 +297,23 @@ impl ScriptSlots {
                 .wait_timeout(count, Duration::from_millis(250))
                 .expect("shared daemon state poisoned by a panic");
             count = next;
-            const POLLRDHUP: i16 = 0x2000;
-            let mut fds = [owrt_ubus::sys::PollFd {
-                fd,
-                events: POLLRDHUP,
-                revents: 0,
-            }];
-            owrt_ubus::sys::poll_fds(&mut fds, 0)?;
+            self.check_waiter(fd, *count)?;
+        }
+        *count += 1;
+        Ok(ScriptPermit(self))
+    }
+
+    /// Called after re-acquiring the count lock. A departing waiter may have
+    /// taken the sole notification for a free slot. Pass it on instead of
+    /// making another queued request wait for its periodic disconnect check.
+    fn check_waiter(&self, fd: RawFd, used: usize) -> io::Result<()> {
+        const POLLRDHUP: i16 = 0x2000;
+        let mut fds = [owrt_ubus::sys::PollFd {
+            fd,
+            events: POLLRDHUP,
+            revents: 0,
+        }];
+        let probe = owrt_ubus::sys::poll_fds(&mut fds, 0).and_then(|_| {
             if fds[0].revents & (POLLRDHUP | owrt_ubus::sys::POLLHUP | owrt_ubus::sys::POLLERR) != 0
             {
                 return Err(io::Error::new(
@@ -311,9 +321,12 @@ impl ScriptSlots {
                     "queued client disconnected",
                 ));
             }
+            Ok(())
+        });
+        if probe.is_err() && used < self.limit {
+            self.ready.notify_one();
         }
-        *count += 1;
-        Ok(ScriptPermit(self))
+        probe
     }
 }
 
@@ -1373,7 +1386,7 @@ fn main() {
             events_retry: config.events_retry,
             record_calls: config.call_log.is_some(),
             idle: Mutex::new(Vec::new()),
-            calls: Mutex::new(Vec::new()),
+            calls: Mutex::default(),
         },
         connections: AtomicUsize::new(0),
         accept_lock: Mutex::new(()),
@@ -1431,7 +1444,7 @@ mod connection_tests {
                 events_retry: 0,
                 record_calls: false,
                 idle: Mutex::new(Vec::new()),
-                calls: Mutex::new(Vec::new()),
+                calls: Mutex::default(),
             },
             connections: AtomicUsize::new(0),
             accept_lock: Mutex::new(()),
@@ -1479,6 +1492,39 @@ mod connection_tests {
         let mut received = [0; 11];
         peer.read_exact(&mut received).unwrap();
         assert_eq!(&received, b"header:body");
+    }
+
+    #[test]
+    fn cancelled_script_waiter_hands_the_free_slot_to_another_sleeper() {
+        let slots = server(1).scripts;
+        let (socket, peer) = UnixStream::pair().unwrap();
+        drop(peer);
+        let (parked, locked) = std::sync::mpsc::sync_channel(0);
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| {
+                let count = slots.count.lock().unwrap();
+                // Holding count until wait_timeout atomically unlocks it
+                // prevents the cancellation from outrunning this waiter.
+                parked.send(()).unwrap();
+                let (count, wake) = slots
+                    .ready
+                    .wait_timeout(count, Duration::from_secs(3))
+                    .unwrap();
+                assert!(!wake.timed_out(), "free slot lost its notification");
+                assert_eq!(*count, 0);
+            });
+            locked.recv().unwrap();
+            let count = slots.count.lock().unwrap();
+            let err = slots.check_waiter(socket.as_raw_fd(), *count).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::ConnectionAborted);
+            drop(count);
+            other.join().unwrap();
+        });
+        let (live, _peer) = UnixStream::pair().unwrap();
+        let permit = slots.acquire(live.as_raw_fd()).unwrap();
+        assert_eq!(*slots.count.lock().unwrap(), 1);
+        drop(permit);
+        assert_eq!(*slots.count.lock().unwrap(), 0);
     }
 
     #[test]
@@ -1726,7 +1772,7 @@ mod connection_tests {
                 events_retry: 0,
                 record_calls: false,
                 idle: Mutex::new(Vec::new()),
-                calls: Mutex::new(Vec::new()),
+                calls: Mutex::default(),
             },
             connections: AtomicUsize::new(1),
             accept_lock: Mutex::new(()),

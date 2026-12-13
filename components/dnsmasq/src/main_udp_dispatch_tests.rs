@@ -63,12 +63,8 @@ impl Fixture {
         let mut owner = tests::test_owner(config, Some(daemon));
         #[cfg(target_os = "linux")]
         {
-            let (read, write) = rustix::pipe::pipe_with(
-                rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
-            )
-            .unwrap();
-            owner.signal_wake_read = Some(read);
-            owner.signal_wake_write = Some(write);
+            static TEST_SLOT: AtomicI32 = AtomicI32::new(-1);
+            owner.signal_wake = Some(SignalWake::publish(&TEST_SLOT).unwrap());
         }
         let udp = Arc::new(DnsSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap());
         let address = udp.local_addr().unwrap();

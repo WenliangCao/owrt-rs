@@ -62,38 +62,41 @@ pub fn entries(path: &str, mut visit: impl FnMut(&[u8], u8)) -> io::Result<()> {
     }
 }
 
-#[test]
-fn dirent_layout_matches_linux_sdk() {
-    assert_eq!(std::mem::size_of::<Dirent>(), 280);
-    assert_eq!(std::mem::offset_of!(Dirent, ty), 18);
-    assert_eq!(std::mem::offset_of!(Dirent, name), 19);
-}
+// Keep tools/testsrc/abi_assert.c's Linux64 dirent prefix at build time.
+const _: () = {
+    assert!(std::mem::size_of::<Dirent>() == 280);
+    assert!(std::mem::offset_of!(Dirent, ty) == 18);
+    assert!(std::mem::offset_of!(Dirent, name) == 19);
+};
 
 #[test]
 fn entries_clears_errno_before_readdir_and_propagates_open_errors() {
-    let missing = entries("/nonexistent-owrt-platform-dir-check", |_, _| {});
-    assert_eq!(
-        missing.unwrap_err().kind(),
-        io::ErrorKind::NotFound,
-        "missing directory error must propagate"
-    );
-
-    let nul = entries("bad\0dir", |_, _| {});
-    assert_eq!(nul.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
 
     let temp_dir =
         std::env::temp_dir().join(format!("owrt-platform-dir-test-{}", std::process::id()));
-    std::fs::create_dir_all(&temp_dir).unwrap();
-    std::fs::write(temp_dir.join("alpha"), b"").unwrap();
-    let path_str = temp_dir.to_str().unwrap();
+    std::fs::create_dir(&temp_dir).unwrap();
+    let missing = temp_dir.join("absent");
+    let err = entries(missing.to_str().unwrap(), |_, _| {}).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    let nul = entries("bad\0dir", |_, _| {});
+    assert_eq!(nul.unwrap_err().kind(), io::ErrorKind::InvalidInput);
 
+    let opaque = OsStr::from_bytes(b"alpha-\xff");
+    std::fs::write(temp_dir.join(opaque), b"").unwrap();
     let mut seen = Vec::new();
-    let (res, _) = crate::unix::with_errno(5, || {
-        entries(path_str, |name, _| {
-            seen.push(String::from_utf8_lossy(name).into_owned());
-        })
+    let res = entries(temp_dir.to_str().unwrap(), |name, ty| {
+        if name != b"." && name != b".." {
+            seen.push((name.to_vec(), ty));
+        }
+        // A visitor can leave errno set on the same thread, even on the
+        // final entry just before an otherwise successful EOF.
+        let _ = std::fs::metadata(&missing);
     });
-    let _ = std::fs::remove_dir_all(&temp_dir);
-    res.expect("stale errno before readdir must not be reported as an error");
-    assert!(seen.iter().any(|n| n == "alpha"));
+    std::fs::remove_dir_all(&temp_dir).unwrap();
+    res.expect("a visitor's stale errno is not a readdir error");
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, opaque.as_bytes());
+    assert!(matches!(seen[0].1, 0 | 8)); // DT_UNKNOWN or DT_REG
 }

@@ -72,6 +72,13 @@ impl Method {
     }
 }
 
+/// A registration either names an existing type or contributes all the
+/// methods for a new one. Absence of either is represented by None.
+pub enum Signature {
+    Existing(u32),
+    Defined(Vec<Method>),
+}
+
 pub struct ObjType {
     pub refcount: u32,
     pub methods: Vec<Method>,
@@ -83,10 +90,10 @@ pub struct Object {
     pub path: Option<Rc<[u8]>>,
     /// Owning client id; `None` for the three built-in system objects.
     pub client: Option<u32>,
-    /// Objects subscribed to this one, newest first.
-    pub subscribers: Vec<u32>,
-    /// Objects this one subscribes to, newest first.
-    pub targets: Vec<u32>,
+    // Store both sides in insertion order. Mutate them only as a pair;
+    // observers and teardown still see newest first (libubox list_add).
+    subscribers: Vec<u32>,
+    targets: Vec<u32>,
     pub invoke_seq: u16,
     pub event_seen: u32,
 }
@@ -103,6 +110,14 @@ impl Object {
             event_seen: 0,
         }
     }
+
+    pub fn subscribers(&self) -> impl Iterator<Item = u32> + '_ {
+        self.subscribers.iter().rev().copied()
+    }
+
+    pub fn newest_target(&self) -> Option<u32> {
+        self.targets.last().copied()
+    }
 }
 
 #[derive(Default)]
@@ -115,39 +130,32 @@ pub struct Registry {
 
 impl Registry {
     /// Allocate an id that is free in `taken`, at least SYSTEM_OBJECT_MAX.
-    pub fn alloc_id<F>(exists: F) -> std::io::Result<u32>
+    pub fn alloc_id<F>(exists: F) -> u32
     where
         F: Fn(u32) -> bool,
     {
         loop {
-            let id = crate::sys::random_id(SYSTEM_OBJECT_MAX)?;
+            let id = crate::sys::random_id(SYSTEM_OBJECT_MAX);
             if !exists(id) {
-                return Ok(id);
+                return id;
             }
         }
     }
 
-    pub fn new_type(&mut self, methods: Vec<Method>) -> std::io::Result<u32> {
+    fn new_type(types: &mut HashMap<u32, ObjType>, methods: Vec<Method>) -> u32 {
         loop {
-            let id = crate::sys::random_id(SYSTEM_OBJECT_MAX)?;
-            if let Entry::Vacant(slot) = self.types.entry(id) {
+            let id = crate::sys::random_id(SYSTEM_OBJECT_MAX);
+            if let Entry::Vacant(slot) = types.entry(id) {
                 slot.insert(ObjType {
                     refcount: 1,
                     methods,
                 });
-                return Ok(id);
+                return id;
             }
         }
     }
 
-    /// Take a reference to an existing type, as `ubus_get_obj_type` does.
-    pub fn ref_type(&mut self, id: u32) -> Option<u32> {
-        let t = self.types.get_mut(&id)?;
-        t.refcount += 1;
-        Some(id)
-    }
-
-    pub fn unref_type(&mut self, id: u32) {
+    fn unref_type(&mut self, id: u32) {
         if let Entry::Occupied(mut slot) = self.types.entry(id) {
             let t = slot.get_mut();
             t.refcount -= 1;
@@ -158,12 +166,17 @@ impl Registry {
     }
 
     /// Create an object with a fresh random id (or the given fixed id, for the
-    /// three system objects). Takes a reference on `type_id` when present.
-    pub fn create(&mut self, type_id: Option<u32>, fixed_id: Option<u32>) -> std::io::Result<u32> {
+    /// three system objects). Claim the type only once a slot is available.
+    /// An unknown type results in a typeless object, as in ubusd_create_object.
+    pub fn create(
+        &mut self,
+        signature: Option<Signature>,
+        fixed_id: Option<u32>,
+    ) -> std::io::Result<u32> {
         loop {
             let id = match fixed_id {
                 Some(id) => id,
-                None => crate::sys::random_id(SYSTEM_OBJECT_MAX)?,
+                None => crate::sys::random_id(SYSTEM_OBJECT_MAX),
             };
             match self.objects.entry(id) {
                 Entry::Occupied(_) if fixed_id.is_some() => {
@@ -174,9 +187,16 @@ impl Registry {
                 }
                 Entry::Occupied(_) => continue,
                 Entry::Vacant(slot) => {
-                    if let Some(t) = type_id.and_then(|t| self.types.get_mut(&t)) {
-                        t.refcount += 1;
-                    }
+                    let type_id = match signature {
+                        Some(Signature::Existing(id)) => self.types.get_mut(&id).map(|t| {
+                            t.refcount += 1;
+                            id
+                        }),
+                        Some(Signature::Defined(methods)) => {
+                            Some(Self::new_type(&mut self.types, methods))
+                        }
+                        None => None,
+                    };
                     slot.insert(Object::new(type_id));
                     return Ok(id);
                 }
@@ -213,63 +233,48 @@ impl Registry {
         true
     }
 
-    /// Object ids in path order -- the order `lookup` without a pattern walks.
-    #[cfg(test)]
-    pub fn path_order(&self) -> Vec<u32> {
-        self.paths.values().copied().collect()
+    fn endpoints(&mut self, subscriber: u32, target: u32) -> Option<(&mut Object, &mut Object)> {
+        if subscriber == target {
+            return None;
+        }
+        let [source, destination] = self.objects.get_disjoint_mut([&subscriber, &target]);
+        Some((source?, destination?))
     }
 
-    /// Path-ordered ids whose path starts with `prefix`.
-    #[cfg(test)]
-    pub fn path_prefix(&self, prefix: &[u8]) -> Vec<u32> {
-        self.paths
-            .range::<[u8], _>((
-                std::ops::Bound::Included(prefix),
-                std::ops::Bound::Unbounded,
-            ))
-            .take_while(|(k, _)| k.starts_with(prefix))
-            .map(|(_, v)| *v)
-            .collect()
-    }
-
-    /// Record a subscription. Returns true when this is the first subscriber,
-    /// which is when the target's owner has to be told the object went active.
+    /// Duplicate subscriptions are distinct. Only the first activates the target.
     pub fn subscribe(&mut self, subscriber: u32, target: u32) -> bool {
-        let first = self
-            .objects
-            .get(&target)
-            .is_some_and(|o| o.subscribers.is_empty());
-        if let Some(t) = self.objects.get_mut(&target) {
-            t.subscribers.insert(0, subscriber);
-        }
-        if let Some(s) = self.objects.get_mut(&subscriber) {
-            s.targets.insert(0, target);
-        }
+        let Some((source, destination)) = self.endpoints(subscriber, target) else {
+            return false;
+        };
+        let first = destination.subscribers.is_empty();
+        source.targets.push(target);
+        destination.subscribers.push(subscriber);
         first
     }
 
-    /// Drop one subscription. Returns true when the target lost its last
-    /// subscriber and its owner has to be told it went inactive.
-    pub fn unsubscribe(&mut self, subscriber: u32, target: u32) -> bool {
-        if let Some(s) = self.objects.get_mut(&subscriber) {
-            if let Some(i) = s.targets.iter().position(|&t| t == target) {
-                s.targets.remove(i);
-            }
-        }
-        let mut emptied = false;
-        if let Some(t) = self.objects.get_mut(&target) {
-            if let Some(i) = t.subscribers.iter().position(|&s| s == subscriber) {
-                t.subscribers.remove(i);
-            }
-            emptied = t.subscribers.is_empty();
-        }
-        emptied
+    /// Remove one newest matching pair. Distinguish an absent subscription
+    /// from a successful removal that leaves the target active.
+    pub fn unsubscribe(&mut self, subscriber: u32, target: u32) -> Option<bool> {
+        let (source, destination) = self.endpoints(subscriber, target)?;
+        let outgoing = source.targets.iter().rposition(|&id| id == target)?;
+        let incoming = destination
+            .subscribers
+            .iter()
+            .rposition(|&id| id == subscriber)?;
+        source.targets.remove(outgoing);
+        destination.subscribers.remove(incoming);
+        Some(destination.subscribers.is_empty())
     }
 
-    /// Remove the object from every index. Callers must already have sent the
-    /// unsubscribe notifications and the object-remove event.
+    /// Refuse to detach an object while either side still needs notification.
     pub fn destroy(&mut self, id: u32) -> Option<Object> {
-        let obj = self.objects.remove(&id)?;
+        let Entry::Occupied(slot) = self.objects.entry(id) else {
+            return None;
+        };
+        if !slot.get().targets.is_empty() || !slot.get().subscribers.is_empty() {
+            return None;
+        }
+        let obj = slot.remove();
         if let Some(p) = &obj.path {
             self.paths.remove(p);
         }
@@ -340,31 +345,6 @@ mod tests {
     }
 
     #[test]
-    fn path_prefix_walks_in_strcmp_order() {
-        let mut r = Registry::default();
-        for (i, p) in [
-            &b"network"[..],
-            b"network.device",
-            b"network.interface",
-            b"system",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let id = 2000 + i as u32;
-            r.objects.insert(id, Object::new(None));
-            assert!(r.set_path(id, p));
-        }
-        assert_eq!(r.path_prefix(b"network").len(), 3);
-        assert_eq!(r.path_prefix(b"network.").len(), 2);
-        assert_eq!(r.path_prefix(b"sys").len(), 1);
-        assert_eq!(r.path_order().len(), 4);
-        // duplicate path is refused, which makes add_object fail in the C daemon
-        r.objects.insert(3000, Object::new(None));
-        assert!(!r.set_path(3000, b"network"));
-    }
-
-    #[test]
     fn failed_path_binding_preserves_both_registry_indexes() {
         let mut registry = Registry::default();
         assert!(!registry.set_path(2000, b"missing"));
@@ -372,6 +352,9 @@ mod tests {
         registry.objects.insert(2000, Object::new(None));
         assert!(registry.set_path(2000, b"original"));
         assert!(!registry.set_path(2000, b"replacement"));
+        registry.objects.insert(3000, Object::new(None));
+        assert!(!registry.set_path(3000, b"original"));
+        assert!(registry.get(3000).unwrap().path.is_none());
         assert_eq!(registry.by_path(b"original"), Some(2000));
         assert!(registry.by_path(b"replacement").is_none());
         registry.destroy(2000).unwrap();
@@ -379,29 +362,63 @@ mod tests {
     }
 
     #[test]
-    fn subscriptions_are_head_inserted_and_reversible() {
+    fn subscriptions_are_paired_newest_first_and_reversible() {
         let mut r = Registry::default();
         for id in [10u32, 11, 12] {
             r.objects.insert(id, Object::new(None));
         }
-        assert!(r.subscribe(11, 10));
-        assert!(!r.subscribe(12, 10));
-        assert_eq!(r.get(10).unwrap().subscribers, vec![12, 11]);
-        assert!(!r.unsubscribe(12, 10));
-        assert!(r.unsubscribe(11, 10));
+        for (a, b) in [(11, 11), (11, 99), (99, 10)] {
+            assert!(!r.subscribe(a, b));
+            assert_eq!(r.unsubscribe(a, b), None);
+        }
         assert!(r.get(10).unwrap().subscribers.is_empty());
         assert!(r.get(11).unwrap().targets.is_empty());
+        assert!(r.subscribe(11, 10));
+        assert!(!r.subscribe(12, 10));
+        assert!(!r.subscribe(11, 10));
+        assert_eq!(
+            r.get(10).unwrap().subscribers().collect::<Vec<_>>(),
+            [11, 12, 11]
+        );
+        assert_eq!(r.get(11).unwrap().targets, [10, 10]);
+        assert!(r.destroy(11).is_none());
+        assert!(r.destroy(10).is_none());
+        assert_eq!(r.unsubscribe(11, 10), Some(false));
+        assert_eq!(
+            r.get(10).unwrap().subscribers().collect::<Vec<_>>(),
+            [12, 11]
+        );
+        assert_eq!(r.get(11).unwrap().targets, [10]);
+        assert_eq!(r.unsubscribe(12, 10), Some(false));
+        assert_eq!(r.unsubscribe(11, 10), Some(true));
+        assert_eq!(r.unsubscribe(11, 10), None);
+        assert!(r.get(10).unwrap().subscribers.is_empty());
+        assert!(r.get(11).unwrap().targets.is_empty());
+        assert!(r.destroy(11).is_some());
+        assert!(r.destroy(10).is_some());
     }
 
     #[test]
-    fn type_refcount_frees_on_last_use() {
+    fn types_are_claimed_only_for_live_objects() {
         let mut r = Registry::default();
-        let t = r.new_type(vec![]).unwrap();
+        let a = r
+            .create(Some(Signature::Defined(Vec::new())), Some(4000))
+            .unwrap();
+        let t = r.get(a).unwrap().type_id.unwrap();
+        for signature in [Signature::Existing(t), Signature::Defined(Vec::new())] {
+            let err = r.create(Some(signature), Some(a)).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(r.types.len(), 1);
         assert_eq!(r.types[&t].refcount, 1);
-        let a = r.create(Some(t), None).unwrap();
-        r.unref_type(t); // create() took its own reference
-        assert_eq!(r.types[&t].refcount, 1);
+        let b = r.create(Some(Signature::Existing(t)), None).unwrap();
+        assert_eq!(r.get(b).unwrap().type_id, Some(t));
+        assert_eq!(r.types[&t].refcount, 2);
         r.destroy(a);
-        assert!(!r.types.contains_key(&t));
+        assert_eq!(r.types[&t].refcount, 1);
+        r.destroy(b);
+        assert!(r.types.is_empty());
+        let c = r.create(Some(Signature::Existing(t)), None).unwrap();
+        assert!(r.get(c).unwrap().type_id.is_none());
     }
 }

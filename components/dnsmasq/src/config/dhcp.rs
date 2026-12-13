@@ -9,6 +9,7 @@ use std::net::Ipv4Addr;
 
 #[path = "dhcp_host.rs"]
 mod host;
+pub(crate) use host::HostBank;
 pub use host::{HardwareAddress, HostConfig};
 #[path = "dhcp_host_files.rs"]
 mod host_files;

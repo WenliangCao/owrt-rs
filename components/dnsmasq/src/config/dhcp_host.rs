@@ -2,11 +2,8 @@
 
 use super::{ip, tags::TagPredicate, Error};
 use crate::config::EncodedArg;
+use std::collections::HashSet;
 use std::net::Ipv4Addr;
-
-pub(super) fn unsupported(_error: &Error) -> bool {
-    false
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HardwareAddress {
@@ -127,8 +124,76 @@ fn duration(input: &[u8]) -> Result<Option<u32>, Error> {
     Ok(Some(value.max(120)))
 }
 
+/// Duplicate checks need only committed addresses. Keep the bank in read
+/// order while parsing; publish the newest rules first, once per generation.
+#[derive(Default)]
+pub(crate) struct HostBank {
+    // None means every visible address can still be checked in rows.
+    addresses: Option<HashSet<Ipv4Addr>>,
+    rows: Vec<HostConfig>,
+}
+
+enum TakenAddresses<'a> {
+    Inline(&'a [HostConfig]),
+    Bank(&'a HashSet<Ipv4Addr>),
+}
+
+impl TakenAddresses<'_> {
+    fn contains(&self, address: Ipv4Addr) -> bool {
+        match self {
+            Self::Inline(rows) => rows.iter().any(|h| h.address == Some(address)),
+            Self::Bank(addresses) => addresses.contains(&address),
+        }
+    }
+}
+
+impl HostBank {
+    pub(crate) fn new<'a>(base: impl IntoIterator<Item = &'a HostConfig>) -> Self {
+        let addresses = base
+            .into_iter()
+            .filter_map(|h| h.address)
+            .collect::<HashSet<_>>();
+        Self {
+            addresses: (!addresses.is_empty()).then_some(addresses),
+            rows: Vec::new(),
+        }
+    }
+
+    pub(crate) fn add(&mut self, argument: &EncodedArg) -> Result<(), Error> {
+        // Keep small file-only loads allocation-free for duplicate checks.
+        // Any visible base address requires the index from the first row.
+        const SCAN_ROWS: usize = 8;
+        if self.addresses.is_none() && self.rows.len() == SCAN_ROWS {
+            self.addresses = Some(self.rows.iter().filter_map(|h| h.address).collect());
+        }
+        let host = match &mut self.addresses {
+            None => HostConfig::parse(argument, &self.rows)?,
+            Some(seen) => {
+                let host = HostConfig::parse_row(argument, TakenAddresses::Bank(seen))?;
+                // Check every field, but only a fully accepted row commits
+                // its final address; earlier fields can still be used later.
+                if let Some(ip) = host.address {
+                    seen.insert(ip);
+                }
+                host
+            }
+        };
+        self.rows.push(host);
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<HostConfig> {
+        self.rows.reverse();
+        self.rows
+    }
+}
+
 impl HostConfig {
     pub(super) fn parse(argument: &EncodedArg, existing: &[Self]) -> Result<Self, Error> {
+        Self::parse_row(argument, TakenAddresses::Inline(existing))
+    }
+
+    fn parse_row(argument: &EncodedArg, taken: TakenAddresses<'_>) -> Result<Self, Error> {
         let mut host = Self::default();
         for part in argument.split(b',') {
             let bytes = part.encoded();
@@ -157,7 +222,7 @@ impl HostConfig {
                         .insert(0, parse_hardware(bytes, 16, true, true)?);
                 }
             } else if let Ok(address) = ip(bytes) {
-                if existing.iter().any(|entry| entry.address == Some(address)) {
+                if taken.contains(address) {
                     return Err(Error("duplicate DHCP host IPv4 address"));
                 }
                 host.address = Some(address);

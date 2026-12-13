@@ -912,10 +912,13 @@ impl LeaseStore {
     }
 
     /// The basic five-field IPv4 format consumed by rpcd-rs/LuCI. The caller
-    /// handles durable I/O. Agent-info/vendorclass extension rows remain a
-    /// separate, explicitly pending integration contract.
-    pub fn write_basic_leases(&self, mut writer: impl Write) -> io::Result<()> {
-        for lease in self.active_newest_first() {
+    /// handles durable I/O. For the optional extension section use write_leases.
+    pub fn write_basic_leases(&self, writer: impl Write) -> io::Result<()> {
+        Self::write_basic_rows(&self.active_newest_first(), writer)
+    }
+
+    fn write_basic_rows(leases: &[&Lease], mut writer: impl Write) -> io::Result<()> {
+        for lease in leases {
             write!(writer, "{} ", lease.expires.unwrap_or(0) as u64)?;
             let identity = &lease.identity;
             if identity.hardware_type != 1 || identity.hardware_address.is_empty() {
@@ -940,8 +943,9 @@ impl LeaseStore {
     /// supplied writer accepted bytes; callers still must flush/fsync and only
     /// then call file_written().
     pub fn write_leases(&self, mut writer: impl Write) -> io::Result<()> {
-        self.write_basic_leases(&mut writer)?;
-        for lease in self.active_newest_first() {
+        let leases = self.active_newest_first();
+        Self::write_basic_rows(&leases, &mut writer)?;
+        for lease in leases {
             for (name, value) in [
                 ("agent-info", &lease.agent_id),
                 ("vendorclass", &lease.vendor_class),
@@ -1329,7 +1333,14 @@ mod tests {
 
     #[test]
     fn recovery_prunes_expired_and_preserves_extensions_and_order() {
-        let file = super::super::lease_file::parse(b"200 00:01:02:03:04:05 192.0.2.7 host 01:02\n0 06-aa:bb:cc 192.0.2.8 * *\n100 01:02:03:04:05:06 192.0.2.9 gone *\nagent-info 192.0.2.7 01:02:03\nvendorclass 192.0.2.7 74:65:73:74\n");
+        let file = super::super::lease_file::parse(
+            b"200 00:01:02:03:04:05 192.0.2.7 host 01:02\n\
+              0 06-aa:bb:cc 192.0.2.8 * *\n\
+              100 01:02:03:04:05:06 192.0.2.9 gone *\n\
+              agent-info 192.0.2.7 01:02:03\n\
+              vendorclass 192.0.2.7 74:65:73:74\n\
+              vendorclass 192.0.2.8 a0:ff\n",
+        );
         let mut store = LeaseStore::new(3);
         let expired = store.restore(file.records, 100).unwrap();
         assert_eq!(expired.len(), 1);
@@ -1344,7 +1355,14 @@ mod tests {
         assert_eq!(store.next_expiry(), Some(200));
         let mut output = Vec::new();
         store.write_leases(&mut output).unwrap();
-        assert_eq!(output, b"0 06-aa:bb:cc 192.0.2.8 * *\n200 00:01:02:03:04:05 192.0.2.7 host 01:02\nagent-info 192.0.2.7 01:02:03\nvendorclass 192.0.2.7 74:65:73:74\n");
+        assert_eq!(
+            output,
+            b"0 06-aa:bb:cc 192.0.2.8 * *\n\
+              200 00:01:02:03:04:05 192.0.2.7 host 01:02\n\
+              vendorclass 192.0.2.8 a0:ff\n\
+              agent-info 192.0.2.7 01:02:03\n\
+              vendorclass 192.0.2.7 74:65:73:74\n"
+        );
     }
 
     #[test]

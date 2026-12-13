@@ -139,6 +139,7 @@ fn lower_header_name(name: &str) -> Cow<'static, str> {
 }
 
 /// OpenWrt 25.12.6 shares these limits between header fields and trailers.
+const MAX_HEAD_LINE: usize = 4096;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADER_FIELDS: usize = 100;
 
@@ -479,7 +480,7 @@ impl HeadDeadline {
 
     /// A read timed out before any byte of the head: idle if budget remains,
     /// the usual timeout error otherwise.
-    fn idle(&self) -> io::Result<HeadLine> {
+    fn idle(&self) -> io::Result<HeadLine<'static>> {
         if self.linger.is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -492,9 +493,9 @@ impl HeadDeadline {
 }
 
 /// Outcome of a bounded head-line read.
-enum HeadLine {
+enum HeadLine<'a> {
     /// A complete line (its trailing CRLF/LF included), within the cap.
-    Line,
+    Line(&'a [u8]),
     /// Peer closed before any bytes of this line.
     Eof,
     /// The line exceeded the cap before a newline arrived.
@@ -503,72 +504,98 @@ enum HeadLine {
     Idle,
 }
 
-/// Read one line (up to and including LF) into `raw`, buffering at most
-/// `max` bytes. uhttpd caps the request/header buffer at 4 KiB and answers
-/// 413 rather than reading an unbounded line into memory.
-fn read_head_line<R: Read>(
-    reader: &mut BufReader<R>,
-    raw: &mut Vec<u8>,
-    max: usize,
-    deadline: Option<&HeadDeadline>,
-    first_line: bool,
-) -> io::Result<HeadLine> {
-    raw.clear();
-    loop {
-        // No byte of this head has arrived yet: the linger, if any, applies.
-        let first_byte = first_line && raw.is_empty();
-        if let Some(deadline) = deadline {
-            if reader.buffer().is_empty() {
-                // Only fill_buf on an empty buffer can read the transport.
-                deadline.arm(first_byte)?;
-            } else {
-                // Buffered or pipelined input must still obey the same
-                // whole-head deadline; it just needs no socket option.
-                deadline.remaining()?;
+/// Both sources include LF, cap each line separately and return even a
+/// final partial line. Only the worker can read a transport or go idle.
+trait HeadLines {
+    fn next_line(&mut self, first_line: bool) -> io::Result<HeadLine<'_>>;
+}
+
+/// Only scan the bytes we already have. Calling skip_until on a socket
+/// reader would bypass line limits and the whole-head deadline.
+fn take_line<'a>(input: &mut &'a [u8]) -> io::Result<&'a [u8]> {
+    let bytes = *input;
+    let len = input.skip_until(b'\n')?;
+    Ok(&bytes[..len])
+}
+
+impl HeadLines for &[u8] {
+    fn next_line(&mut self, _: bool) -> io::Result<HeadLine<'_>> {
+        let line = take_line(self)?;
+        Ok(match line.len() {
+            0 => HeadLine::Eof,
+            1..=MAX_HEAD_LINE => HeadLine::Line(line),
+            _ => HeadLine::TooLong,
+        })
+    }
+}
+
+struct WorkerHead<'a, R> {
+    reader: &'a mut BufReader<R>,
+    raw: &'a mut Vec<u8>,
+    deadline: Option<&'a HeadDeadline>,
+}
+
+impl<R: Read> HeadLines for WorkerHead<'_, R> {
+    fn next_line(&mut self, first_line: bool) -> io::Result<HeadLine<'_>> {
+        let reader = &mut *self.reader;
+        let raw = &mut *self.raw;
+        let deadline = self.deadline;
+        raw.clear();
+        loop {
+            // No byte of this head has arrived yet: the linger, if any, applies.
+            let first_byte = first_line && raw.is_empty();
+            if let Some(deadline) = deadline {
+                if reader.buffer().is_empty() {
+                    // Only fill_buf on an empty buffer can read the transport.
+                    deadline.arm(first_byte)?;
+                } else {
+                    // Buffered or pipelined input must still obey the same
+                    // whole-head deadline; it just needs no socket option.
+                    deadline.remaining()?;
+                }
             }
-        }
-        let chunk = match reader.fill_buf() {
-            Ok(chunk) => chunk,
-            // Concurrent CGI activity can interrupt a socket read. Keep the
-            // partial line and recheck the original deadline before retrying.
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error)
-                if first_byte
-                    && matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-            {
-                return match deadline {
-                    Some(deadline) => deadline.idle(),
-                    None => Err(error),
-                };
+            let mut chunk = match reader.fill_buf() {
+                Ok(chunk) => chunk,
+                // Concurrent CGI activity can interrupt a socket read. Keep the
+                // partial line and recheck the original deadline before retrying.
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error)
+                    if first_byte
+                        && matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                        ) =>
+                {
+                    return match deadline {
+                        Some(deadline) => deadline.idle(),
+                        None => Err(error),
+                    };
+                }
+                Err(error) => return Err(error),
+            };
+            let line = take_line(&mut chunk)?;
+            if line.is_empty() {
+                if raw.is_empty() {
+                    return Ok(HeadLine::Eof);
+                }
+                break;
             }
-            Err(error) => return Err(error),
-        };
-        if chunk.is_empty() {
-            if raw.is_empty() {
-                return Ok(HeadLine::Eof);
-            }
-            break;
-        }
-        if let Some(pos) = chunk.iter().position(|&b| b == b'\n') {
-            if raw.len() + pos + 1 > max {
+            let n = line.len();
+            let complete = line.ends_with(b"\n");
+            if raw.len() + n > MAX_HEAD_LINE {
+                if !complete {
+                    reader.consume(n);
+                }
                 return Ok(HeadLine::TooLong);
             }
-            raw.extend_from_slice(&chunk[..=pos]);
-            reader.consume(pos + 1);
-            break;
-        }
-        let n = chunk.len();
-        if raw.len() + n > max {
+            raw.extend_from_slice(line);
             reader.consume(n);
-            return Ok(HeadLine::TooLong);
+            if complete {
+                break;
+            }
         }
-        raw.extend_from_slice(chunk);
-        reader.consume(n);
+        Ok(HeadLine::Line(raw))
     }
-    Ok(HeadLine::Line)
 }
 
 /// Rejectable header bytes: control characters other than HTAB, and DEL.
@@ -712,7 +739,17 @@ impl HeadBuffer {
         keepalive: bool,
         deadline: Option<&HeadDeadline>,
     ) -> io::Result<ParseOutcome> {
-        read_request_into(reader, keepalive, deadline, &mut self.line, &mut self.spare)
+        let mut lines = WorkerHead {
+            reader,
+            raw: &mut self.line,
+            deadline,
+        };
+        read_request_into(&mut lines, keepalive, &mut self.spare)
+    }
+
+    /// Parse an already-peeked head. No reader or socket access escapes this call.
+    pub fn read_peeked(&mut self, mut head: &[u8], keepalive: bool) -> io::Result<ParseOutcome> {
+        read_request_into(&mut head, keepalive, &mut self.spare)
     }
 
     /// Large headers must not pin their peak capacity while a connection is
@@ -754,35 +791,33 @@ impl HeadBuffer {
     }
 }
 
-fn read_request_into<R: Read>(
-    reader: &mut BufReader<R>,
+fn read_request_into(
+    reader: &mut dyn HeadLines,
     keepalive: bool,
-    deadline: Option<&HeadDeadline>,
-    raw: &mut Vec<u8>,
     spare: &mut Option<Request>,
 ) -> io::Result<ParseOutcome> {
     // Bound leading blank lines separately; uhttpd's field budget excludes
     // the request line and the terminating empty line.
     let mut head_bytes = 0;
     let mut first_line = true;
-    loop {
-        match read_head_line(reader, raw, 4096, deadline, first_line)? {
+    let raw = loop {
+        let raw = match reader.next_line(first_line)? {
             HeadLine::Eof => return Ok(ParseOutcome::Eof),
             HeadLine::Idle => return Ok(ParseOutcome::Idle),
             HeadLine::TooLong => return Ok(bad_line(413, "Request Entity Too Large")),
-            HeadLine::Line => {}
-        }
+            HeadLine::Line(raw) => raw,
+        };
         head_bytes += raw.len();
         if head_bytes > MAX_HEADER_BYTES {
             return Ok(bad_line(413, "Request Entity Too Large"));
         }
         // A stray blank line is input: from here on the whole budget applies.
         first_line = false;
-        if raw.as_slice() == b"\r\n" || raw.as_slice() == b"\n" {
+        if raw == b"\r\n" || raw == b"\n" {
             continue;
         }
-        break;
-    }
+        break raw;
+    };
     let line = String::from_utf8_lossy(raw);
     // strtok(data, " "): runs of spaces separate the three tokens, extra tokens are ignored
     let mut parts = line
@@ -835,11 +870,12 @@ fn read_request_into<R: Read>(
     let mut transfer_encodings = 0;
     let mut ua = None;
     loop {
-        match read_head_line(reader, raw, 4096, deadline, false)? {
+        let raw = match reader.next_line(false)? {
             HeadLine::Eof => return Ok(bad_header(400, "Bad Request", version)),
             HeadLine::TooLong => return Ok(bad_header(413, "Request Entity Too Large", version)),
-            HeadLine::Line | HeadLine::Idle => {}
-        }
+            HeadLine::Line(raw) => raw,
+            HeadLine::Idle => return Ok(ParseOutcome::Idle),
+        };
         let line = String::from_utf8_lossy(raw);
         let trimmed = line.strip_suffix('\n').unwrap_or(&line);
         let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
@@ -861,8 +897,21 @@ fn read_request_into<R: Read>(
         if name.is_empty() || !name.bytes().all(is_header_token) {
             return Ok(bad_header(400, "Bad Request", version));
         }
-        let name = lower_header_name(name);
         let value = value.trim_matches([' ', '\t']);
+        // Only the validated, lowercase key can survive a request. Always
+        // replace the value and derive every flag from this head alone.
+        if let Some((old_name, old_value)) = request.headers.get_mut(used_headers) {
+            if !name.eq_ignore_ascii_case(old_name) {
+                *old_name = lower_header_name(name);
+            }
+            old_value.clear();
+            old_value.push_str(value);
+        } else {
+            request
+                .headers
+                .push((lower_header_name(name), value.to_owned()));
+        }
+        let name = &request.headers[used_headers].0;
         match name.as_ref() {
             "expect" => {
                 if value.eq_ignore_ascii_case("100-continue") {
@@ -901,13 +950,6 @@ fn read_request_into<R: Read>(
                 }
             }
             _ => {}
-        }
-        if let Some((old_name, old_value)) = request.headers.get_mut(used_headers) {
-            *old_name = name;
-            old_value.clear();
-            old_value.push_str(value);
-        } else {
-            request.headers.push((name, value.to_owned()));
         }
         used_headers += 1;
     }
@@ -1256,17 +1298,18 @@ fn borrow<T>(cell: &RefCell<T>) -> io::Result<std::cell::RefMut<'_, T>> {
         .map_err(|_| io::Error::other("client stream already borrowed"))
 }
 
-/// Where the chunked decoder is between calls, so a client that stops
-/// mid-framing pauses the decoder instead of blocking inside it.
-enum Stage {
-    /// Reading the "<hex>\r\n" size line.
+/// The next permitted read. Only payload states owe bytes, and never zero.
+/// Absent and Complete are both reusable but differ for the /ubus caller.
+#[derive(Clone, Copy)]
+enum BodyState {
+    Absent,
+    Length(std::num::NonZeroUsize),
     Size,
-    /// Passing chunk data through.
-    Data,
-    /// Consuming the CRLF that closes a chunk.
+    Data(std::num::NonZeroUsize),
     AfterChunk,
-    /// Reading the trailer section that follows the 0-size chunk.
     Trailer,
+    Complete,
+    Rejected,
 }
 
 /// Incremental request-body decoder: Content-Length or chunked, pulled in
@@ -1282,25 +1325,12 @@ enum Stage {
 /// relayed output, and each borrow lasts only for one operation.
 pub struct BodyReader<'a, R: BufRead> {
     src: &'a RefCell<R>,
-    framing: Framing,
-    /// Bytes still owed by the current chunk (chunked framing only).
-    chunk_left: u64,
-    stage: Stage,
+    state: BodyState,
     /// Partial size or trailer line carried between calls.
     line: Vec<u8>,
     /// Header and trailer totals, so trailers share the original request's cap.
     trailer_bytes: usize,
     trailer_lines: usize,
-    done: bool,
-    /// Set when framing turned out to be malformed; the connection cannot be
-    /// reused because we no longer know where the next request starts.
-    bad: bool,
-}
-
-enum Framing {
-    None,
-    Length(u64),
-    Chunked,
 }
 
 /// Cap on one chunk size line or trailer line.
@@ -1349,87 +1379,47 @@ fn parse_chunk_size(line: &[u8]) -> Option<u64> {
 
 impl<'a, R: BufRead> BodyReader<'a, R> {
     pub fn new(src: &'a RefCell<R>, request: &Request) -> Self {
-        let framing = if request.transfer_chunked {
-            Framing::Chunked
+        let state = if request.transfer_chunked {
+            BodyState::Size
         } else {
-            match request.content_length.unwrap_or(0) {
-                0 => Framing::None,
-                n => Framing::Length(n as u64),
-            }
+            request
+                .content_length
+                .and_then(std::num::NonZeroUsize::new)
+                .map_or(BodyState::Absent, BodyState::Length)
         };
-        let done = matches!(framing, Framing::None);
         BodyReader {
             src,
-            framing,
-            chunk_left: 0,
-            stage: Stage::Size,
+            state,
             line: Vec::new(),
             trailer_bytes: request.header_bytes,
             trailer_lines: request.headers.len(),
-            done,
-            bad: false,
         }
     }
 
-    /// Whether the request carries a body at all.
+    /// Whether the request carried a body, even once consumed.
     pub fn present(&self) -> bool {
-        !matches!(self.framing, Framing::None)
+        !matches!(self.state, BodyState::Absent)
     }
 
     /// Body fully read and framing intact, i.e. the connection may be reused.
     pub fn reusable(&self) -> bool {
-        self.done && !self.bad
+        matches!(self.state, BodyState::Absent | BodyState::Complete)
     }
 
     /// Next slice of decoded body. `Ok(0)` is the end of the body;
     /// `WouldBlock` means "nothing more from the client yet, ask again".
     pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.done || buf.is_empty() {
+        use std::num::NonZeroUsize;
+        use BodyState::*;
+        if buf.is_empty() {
             return Ok(0);
         }
-        match self.framing {
-            Framing::None => Ok(0),
-            Framing::Length(left) => {
-                let want = buf.len().min(left as usize);
-                let n = loop {
-                    let mut src = self.src.borrow_mut();
-                    match src.read(&mut buf[..want]) {
-                        Ok(n) => break n,
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(e) => return Err(e),
-                    }
-                };
-                if n == 0 {
-                    return Err(self.fail(io::ErrorKind::UnexpectedEof, "body ended early"));
-                }
-                let left = left - n as u64;
-                self.framing = Framing::Length(left);
-                self.done = left == 0;
-                Ok(n)
-            }
-            Framing::Chunked => self.read_chunked(buf),
-        }
-    }
-
-    fn read_chunked(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            match self.stage {
-                Stage::Size => {
-                    let Some(line) = self.take_line(CHUNK_LINE_MAX)? else {
-                        continue;
-                    };
-                    let Some(size) = parse_chunk_size(&line) else {
-                        return Err(self.fail(io::ErrorKind::InvalidData, "bad chunk size"));
-                    };
-                    if size == 0 {
-                        self.stage = Stage::Trailer;
-                    } else {
-                        self.chunk_left = size;
-                        self.stage = Stage::Data;
-                    }
-                }
-                Stage::Data => {
-                    let want = buf.len().min(self.chunk_left as usize);
+            match self.state {
+                Absent | Complete | Rejected => return Ok(0),
+                Length(left) | Data(left) => {
+                    let chunked = matches!(self.state, Data(_));
+                    let want = buf.len().min(left.get());
                     let n = loop {
                         let mut src = self.src.borrow_mut();
                         match src.read(&mut buf[..want]) {
@@ -1439,31 +1429,41 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
                         }
                     };
                     if n == 0 {
-                        return Err(self.fail(io::ErrorKind::UnexpectedEof, "truncated chunk"));
+                        let why = if chunked {
+                            "truncated chunk"
+                        } else {
+                            "body ended early"
+                        };
+                        return Err(self.fail(io::ErrorKind::UnexpectedEof, why));
                     }
-                    self.chunk_left -= n as u64;
-                    if self.chunk_left == 0 {
-                        self.stage = Stage::AfterChunk;
-                    }
+                    let remaining = NonZeroUsize::new(left.get() - n);
+                    self.state = if chunked {
+                        remaining.map_or(AfterChunk, Data)
+                    } else {
+                        remaining.map_or(Complete, Length)
+                    };
                     return Ok(n);
                 }
-                Stage::AfterChunk => {
-                    let Some(line) = self.take_line(2)? else {
-                        continue;
+                Size => {
+                    let line = self.take_line(CHUNK_LINE_MAX)?;
+                    let Some(size) = parse_chunk_size(&line) else {
+                        return Err(self.fail(io::ErrorKind::InvalidData, "bad chunk size"));
                     };
-                    if !line.is_empty() {
+                    // parse_chunk_size enforces i32::MAX on all targets.
+                    self.state = NonZeroUsize::new(size as usize).map_or(Trailer, Data);
+                }
+                AfterChunk => {
+                    if !self.take_line(2)?.is_empty() {
                         return Err(
                             self.fail(io::ErrorKind::InvalidData, "missing chunk terminator")
                         );
                     }
-                    self.stage = Stage::Size;
+                    self.state = Size;
                 }
-                Stage::Trailer => {
-                    let Some(line) = self.take_line(CHUNK_LINE_MAX)? else {
-                        continue;
-                    };
+                Trailer => {
+                    let line = self.take_line(CHUNK_LINE_MAX)?;
                     if line.is_empty() {
-                        self.done = true;
+                        self.state = Complete;
                         return Ok(0);
                     }
                     self.trailer_lines += 1;
@@ -1481,11 +1481,9 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
     }
 
     /// Pull one CRLF-terminated line without blocking, resuming across calls.
-    /// `Ok(Some(line))` returns the complete line without CRLF; `WouldBlock`
-    /// keeps its partial bytes for the next call. The optional result is kept
-    /// for the existing decoder dispatch contract.
-    #[allow(clippy::type_complexity)]
-    fn take_line(&mut self, max: usize) -> io::Result<Option<Vec<u8>>> {
+    /// `Ok(line)` returns the complete line without CRLF; `WouldBlock`
+    /// keeps its partial bytes for the next call.
+    fn take_line(&mut self, max: usize) -> io::Result<Vec<u8>> {
         loop {
             let (found, used) = {
                 let mut src = self.src.borrow_mut();
@@ -1520,14 +1518,13 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
                 if line.pop() != Some(b'\r') {
                     return Err(self.fail(io::ErrorKind::InvalidData, "framing line requires CRLF"));
                 }
-                return Ok(Some(line));
+                return Ok(line);
             }
         }
     }
 
     fn fail(&mut self, kind: io::ErrorKind, what: &'static str) -> io::Error {
-        self.bad = true;
-        self.done = true;
+        self.state = BodyState::Rejected;
         io::Error::new(kind, what)
     }
 
@@ -1545,8 +1542,7 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
             if out.len() + n > limit {
                 // reading on is pointless: framing stays unfinished, so the
                 // caller must close the connection
-                self.bad = true;
-                self.done = true;
+                self.state = BodyState::Rejected;
                 return Ok(None);
             }
             out.extend_from_slice(&buf[..n]);
@@ -1558,7 +1554,7 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
     pub fn drain(&mut self, limit: usize) -> bool {
         let mut left = limit;
         let mut buf = [0u8; 8192];
-        while !self.done {
+        loop {
             match self.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) if n <= left => left -= n,
@@ -1578,7 +1574,6 @@ pub struct Response<'a, W: Write> {
     code: i32,
     chunked: bool,
     disable_chunked: bool,
-    headers_done: bool,
 }
 
 impl<'a, W: Write> Response<'a, W> {
@@ -1592,7 +1587,6 @@ impl<'a, W: Write> Response<'a, W> {
             code: 200,
             chunked: false,
             disable_chunked: false,
-            headers_done: false,
         }
     }
 
@@ -1657,7 +1651,6 @@ impl<'a, W: Write> Response<'a, W> {
 
     /// End of headers.
     pub fn end_headers(&mut self) -> io::Result<()> {
-        self.headers_done = true;
         self.out.write_all(b"\r\n")
     }
 
@@ -1876,14 +1869,22 @@ pub fn url_decode(input: &str) -> Option<Vec<u8>> {
 /// byte.
 pub fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' | '&' | '\'' | '<' | '>' => {
-                out.push_str(&format!("&#x{:02x};", c as u32));
-            }
-            c => out.push(c),
-        }
+    let mut start = 0;
+    for (index, byte) in s.bytes().enumerate() {
+        let escaped = match byte {
+            b'"' => "&#x22;",
+            b'&' => "&#x26;",
+            b'\'' => "&#x27;",
+            b'<' => "&#x3c;",
+            b'>' => "&#x3e;",
+            _ => continue,
+        };
+        // A matched ASCII byte always starts and ends on UTF-8 boundaries.
+        out.push_str(&s[start..index]);
+        out.push_str(escaped);
+        start = index + 1;
     }
+    out.push_str(&s[start..]);
     out
 }
 
@@ -2402,6 +2403,53 @@ mod tests {
     }
 
     #[test]
+    fn peeked_heads_reset_reused_slots_and_match_fragmented_workers() {
+        let mut listener = HeadBuffer::default();
+        let mut worker = HeadBuffer::default();
+        for (line, fields, close) in [
+            (
+                "GET /one HTTP/1.1",
+                "X-Tag: A\r\nX-Old: old\r\nConnection: close\r\n",
+                true,
+            ),
+            ("HEAD /two HTTP/1.1", "x-tag: B\nX-New: new\n", false),
+            ("GET /three HTTP/1.0", "Host: test\r\n", true),
+        ] {
+            let mut wire = format!("{line}\r\n{fields}\r\n").into_bytes();
+            let ParseOutcome::Request(a) = listener.read_peeked(&wire, true).unwrap() else {
+                panic!("peeked head rejected")
+            };
+            let mut input = BufReader::with_capacity(3, wire.as_slice());
+            let ParseOutcome::Request(b) = worker.read_request(&mut input, true, None).unwrap()
+            else {
+                panic!("worker head rejected")
+            };
+            wire.fill(0); // Returned data must outlive the next peek.
+            for request in [&a, &b] {
+                assert_eq!(
+                    format!(
+                        "{} {} {}",
+                        request.method.name(),
+                        request.url,
+                        request.version.name()
+                    ),
+                    line
+                );
+                assert_eq!(request.header_bytes, fields.len());
+                assert_eq!(request.connection_close, close);
+                assert_eq!(request.headers.len(), fields.lines().count());
+                for ((name, value), field) in request.headers.iter().zip(fields.lines()) {
+                    let (key, val) = field.split_once(": ").unwrap();
+                    assert_eq!(name, &key.to_ascii_lowercase());
+                    assert_eq!(value, val);
+                }
+            }
+            listener.recycle(a);
+            worker.recycle(b);
+        }
+    }
+
+    #[test]
     fn reused_head_resets_credentials_framing_and_connection_flags() {
         let raw = concat!(
             "POST /first HTTP/1.1\r\nHost: old\r\nAuthorization: Bearer fixture\r\n",
@@ -2885,6 +2933,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn response_header_boundary_preserves_bytes_and_write_errors() {
+        let req = chunked_request();
+        let mut bytes = Vec::new();
+        let mut response = Response::new(&mut bytes, &req, 3);
+        response.status(200, "OK").unwrap();
+        response.end_headers().unwrap();
+        response.body(b"x").unwrap();
+        response.finish().unwrap();
+        assert_eq!(bytes, b"HTTP/1.1 200 OK\r\nConnection: Keep-Alive\r\nTransfer-Encoding: chunked\r\nKeep-Alive: timeout=3\r\n\r\n1\r\nx\r\n0\r\n\r\n");
+        let mut short = [0u8; 1];
+        let error = Response::new(&mut short.as_mut_slice(), &req, 3)
+            .end_headers()
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+        assert_eq!(short, [b'\r']);
+    }
+
     fn chunked_request() -> Request {
         Request {
             method: Method::Post,
@@ -2935,6 +3001,75 @@ mod tests {
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    #[test]
+    fn body_partitions_preserve_progress_terminal_state_and_next_input() {
+        let wire = b"1\r\nx\r\n0\r\n\r\n";
+        // Every subset of inter-byte gaps, not just one split at a time.
+        for cuts in 0..1 << (wire.len() - 1) {
+            let mut pieces = Vec::new();
+            let mut first = 0;
+            for end in 1..wire.len() {
+                if cuts & (1 << (end - 1)) != 0 {
+                    pieces.push(&wire[first..end]);
+                    first = end;
+                }
+            }
+            pieces.push(&wire[first..]);
+            assert_eq!(decode_in_pieces(&pieces).unwrap(), b"x");
+        }
+
+        for (chunked, bytes) in [(true, wire.as_slice()), (false, b"xyz".as_slice())] {
+            let mut req = chunked_request();
+            req.transfer_chunked = chunked;
+            req.content_length = (!chunked).then_some(bytes.len());
+            for end in 0..=bytes.len() {
+                let mut stream = bytes[..end].to_vec();
+                if end == bytes.len() {
+                    stream.extend_from_slice(b"NEXT");
+                }
+                let input = RefCell::new(io::Cursor::new(stream));
+                let mut body = BodyReader::new(&input, &req);
+                assert!(body.present() && !body.reusable());
+                assert_eq!(body.read(&mut []).unwrap(), 0);
+                let read = body.read_all(3);
+                if end == bytes.len() {
+                    let expected: &[u8] = if chunked { b"x" } else { b"xyz" };
+                    assert_eq!(read.unwrap().unwrap(), expected);
+                    assert!(body.reusable());
+                } else {
+                    assert_eq!(read.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+                    assert!(!body.reusable());
+                }
+                assert!(body.present());
+                assert_eq!(body.read(&mut [0]).unwrap(), 0);
+                assert_eq!(body.drain(0), end == bytes.len());
+                assert_eq!(input.borrow().position() as usize, end);
+            }
+        }
+    }
+
+    #[test]
+    fn an_absent_body_and_a_rejected_collection_are_distinct_terminals() {
+        let mut req = chunked_request();
+        req.transfer_chunked = false;
+        let src = RefCell::new(io::Cursor::new(b"abcNEXT"));
+        for length in [None, Some(0)] {
+            req.content_length = length;
+            let mut body = BodyReader::new(&src, &req);
+            assert!(!body.present() && body.reusable());
+            assert!(body.drain(0));
+            assert_eq!(src.borrow().position(), 0);
+        }
+        req.content_length = Some(3);
+        let mut body = BodyReader::new(&src, &req);
+        // Even when all bytes fit in the read buffer, a collection over
+        // the endpoint's limit must not become a reusable connection.
+        assert_eq!(body.read_all(2).unwrap(), None);
+        assert!(body.present() && !body.reusable());
+        assert!(!body.drain(3));
+        assert_eq!(src.borrow().position(), 3);
     }
 
     /// The client picks the split points, not us: size line, data, CRLF and
@@ -3074,6 +3209,7 @@ mod tests {
             "&#x3c;a href=&#x27;x&#x27;&#x3e;&#x26;&#x22;&#x3c;/a&#x3e;"
         );
         assert_eq!(html_escape("/nope.txt?a=1"), "/nope.txt?a=1");
+        assert_eq!(html_escape("é<中>🙂"), "é&#x3c;中&#x3e;🙂");
     }
 
     #[test]

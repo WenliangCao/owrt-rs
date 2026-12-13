@@ -72,6 +72,8 @@ use std::path::Path;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 use std::path::PathBuf;
 use std::rc::Rc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicI32;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 #[cfg(not(target_os = "linux"))]
@@ -915,14 +917,7 @@ fn run_inner(
     let tftp_config = runtime.tftp.clone();
     let dhcp_config = runtime.dhcp.clone();
     #[cfg(target_os = "linux")]
-    let signal_wake = rustix::pipe::pipe_with(
-        rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
-    )
-    .ok();
-    #[cfg(target_os = "linux")]
-    if let Some((_, write_end)) = &signal_wake {
-        SIGNAL_WAKE_WRITE.store(write_end.as_raw_fd(), Ordering::Release);
-    }
+    let signal_wake = SignalWake::publish(&SIGNAL_WAKE_WRITE).ok();
     dnsmasq_platform::signals::install_handlers(runtime.process.debug);
     // dnsmasq.c allocates `edns_pktsz + MAXDNAME + RRFIXEDSZ` as scratch space.
     // TCP uses this frame limit; UDP admission enforces edns_pktsz itself.
@@ -1526,9 +1521,8 @@ fn run_inner(
         poll_listeners,
     );
     #[cfg(target_os = "linux")]
-    if let Some((read_end, write_end)) = signal_wake {
-        poll.signal_wake_read = Some(read_end);
-        poll.signal_wake_write = Some(write_end);
+    {
+        poll.signal_wake = signal_wake;
     }
     #[cfg(target_os = "linux")]
     {
@@ -2039,7 +2033,9 @@ fn run_inner(
         poll.wait_for_files()?;
     }
     #[cfg(target_os = "linux")]
-    SIGNAL_WAKE_WRITE.store(-1, Ordering::Release);
+    if let Some(wake) = &poll.signal_wake {
+        wake.detach();
+    }
     poll.m6b.write()?;
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     if let Some(neighbors) = &mut poll.neighbors {
@@ -2350,6 +2346,44 @@ impl InterfaceRefresh {
     }
 }
 
+/// The daemon is single-threaded: a signal callback runs to completion
+/// before this owner can resume. Fork workers sever their inherited slot
+/// with signals blocked. Never publish a descriptor beyond its pipe's life,
+/// including a failed startup or an early return from the poll loop.
+#[cfg(target_os = "linux")]
+struct SignalWake {
+    read: OwnedFd,
+    write: OwnedFd,
+    slot: &'static AtomicI32,
+}
+
+#[cfg(target_os = "linux")]
+impl SignalWake {
+    fn publish(slot: &'static AtomicI32) -> io::Result<Self> {
+        let (read, write) = rustix::pipe::pipe_with(
+            rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
+        )?;
+        slot.store(write.as_raw_fd(), Ordering::Release);
+        Ok(Self { read, write, slot })
+    }
+
+    fn detach(&self) {
+        let _ = self.slot.compare_exchange(
+            self.write.as_raw_fd(),
+            -1,
+            Ordering::Release,
+            Ordering::Relaxed,
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for SignalWake {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
 /// The production event owner advances all sockets in the caller's loop;
 /// no listener or TCP connection gets a worker thread.
 /// Shared callback state uses Rc/RefCell. Borrows end before socket waits;
@@ -2375,9 +2409,7 @@ struct SinglePoll {
     m6b: M6bDiagnostics,
     udp_buffer: Vec<u8>,
     #[cfg(target_os = "linux")]
-    signal_wake_read: Option<OwnedFd>,
-    #[cfg(target_os = "linux")]
-    signal_wake_write: Option<OwnedFd>,
+    signal_wake: Option<SignalWake>,
     #[cfg(target_os = "linux")]
     poll_fds: Vec<dnsmasq_platform::poll::PollFd>,
     // One wait may authorize one UDP-only turn. Never infer idle work from
@@ -3306,9 +3338,7 @@ impl SinglePoll {
             m6b: M6bDiagnostics::new(listener_count),
             udp_buffer: vec![0; 65_535],
             #[cfg(target_os = "linux")]
-            signal_wake_read: None,
-            #[cfg(target_os = "linux")]
-            signal_wake_write: None,
+            signal_wake: None,
             #[cfg(target_os = "linux")]
             poll_fds: Vec::new(),
             #[cfg(any(target_os = "linux", test))]
@@ -3465,9 +3495,12 @@ impl SinglePoll {
         match read_hosts_with_notices(
             &self.config,
             local_ttl,
-            self.packet_limit,
-            cache_size,
-            name_hash_capacity,
+            HostRead {
+                system_file: Path::new(SYSTEM_HOSTS),
+                packet_limit: self.packet_limit,
+                cache_size,
+                name_hash_capacity,
+            },
             retained_leases,
             |notice| {
                 #[cfg(target_os = "linux")]
@@ -4410,10 +4443,10 @@ impl SinglePoll {
             self.append_file_fds(&mut fds, true);
             let file_fd_count = fds.len();
             let mut signal_fd_index = None;
-            if let Some(signal) = &self.signal_wake_read {
+            if let Some(signal) = &self.signal_wake {
                 signal_fd_index = Some(fds.len());
                 fds.push(PollFd {
-                    fd: signal.as_raw_fd(),
+                    fd: signal.read.as_raw_fd(),
                     events: POLLIN,
                     revents: 0,
                 });
@@ -4650,7 +4683,7 @@ impl SinglePoll {
             // A failed wake-pipe allocation must not make TERM/HUP sleep
             // indefinitely. This is only an error fallback;
             // the normal path is woken by the pipe and uses the real deadline.
-            if self.signal_wake_read.is_none() {
+            if self.signal_wake.is_none() {
                 wake_at(now + Duration::from_millis(100));
             }
             for logger in self.early_logger.iter().chain(self.logger.iter()) {
@@ -4743,12 +4776,12 @@ impl SinglePoll {
 
     #[cfg(target_os = "linux")]
     fn drain_signal_wake(&self) {
-        let Some(signal) = &self.signal_wake_read else {
+        let Some(signal) = &self.signal_wake else {
             return;
         };
         let mut buffer = [0u8; 64];
         loop {
-            match rustix::io::read(signal, &mut buffer[..]) {
+            match rustix::io::read(&signal.read, &mut buffer[..]) {
                 Ok(length) if length == buffer.len() => (),
                 _ => break,
             }
@@ -7770,14 +7803,33 @@ impl HostsReadNotice {
     }
 }
 
+const SYSTEM_HOSTS: &str = "/etc/hosts";
+
+// A system file is still a separate source from explicit addn-hosts.
+// Name the bulk sizing inputs rather than relying on three adjacent usize arguments.
+struct HostRead<'a> {
+    system_file: &'a Path,
+    packet_limit: usize,
+    cache_size: usize,
+    name_hash_capacity: usize,
+}
+
+#[cfg(any(test, not(target_os = "linux")))]
+fn standalone_hosts(system_file: &Path) -> HostRead<'_> {
+    HostRead {
+        system_file,
+        packet_limit: 1232 + 255 + 10,
+        cache_size: 1000,
+        name_hash_capacity: 1000,
+    }
+}
+
 #[cfg(any(test, not(target_os = "linux")))]
 fn read_hosts(config: &DnsConfig, local_ttl: u32) -> Hosts {
     let mut hosts = read_hosts_with_notices(
         config,
         local_ttl,
-        1232 + 255 + 10,
-        1000,
-        1000,
+        standalone_hosts(Path::new(SYSTEM_HOSTS)),
         &dnsmasq_rs::dns::lease_names::LeaseNames::default(),
         |_| {},
     )
@@ -7789,9 +7841,7 @@ fn read_hosts(config: &DnsConfig, local_ttl: u32) -> Hosts {
 fn read_hosts_with_notices(
     config: &DnsConfig,
     local_ttl: u32,
-    packet_limit: usize,
-    cache_size: usize,
-    name_hash_capacity: usize,
+    input: HostRead<'_>,
     retained_leases: &dnsmasq_rs::dns::lease_names::LeaseNames,
     mut report: impl FnMut(HostsReadNotice),
 ) -> Result<Hosts, dnsmasq_rs::hosts::IngestionError> {
@@ -7877,9 +7927,9 @@ fn read_hosts_with_notices(
     let mut hosts = dnsmasq_rs::dns::local::configured_hosts_bulk(
         config,
         local_ttl,
-        packet_limit,
-        cache_size,
-        name_hash_capacity,
+        input.packet_limit,
+        input.cache_size,
+        input.name_hash_capacity,
         retained_leases,
     )?;
     // `no-hosts` suppresses only the built-in /etc/hosts source. Explicit
@@ -7888,7 +7938,7 @@ fn read_hosts_with_notices(
         read(
             &mut hosts,
             config,
-            Path::new("/etc/hosts"),
+            input.system_file,
             0,
             local_ttl,
             &mut report,
@@ -8225,7 +8275,7 @@ mod tests {
     #[cfg(feature = "process-test-support")]
     pub(super) fn delivered_signal_counters_wake_even_without_a_pipe_byte() {
         let mut owner = test_owner(DnsConfig::default(), None);
-        assert!(owner.signal_wake_read.is_none());
+        assert!(owner.signal_wake.is_none());
         for event in 0..5 {
             let before = match event {
                 0 => usize::from(STOP_REQUESTED.swap(true, Ordering::AcqRel)),
@@ -8253,22 +8303,52 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn signal_wake_is_retired_on_startup_and_poll_errors() {
+        static SLOT: AtomicI32 = AtomicI32::new(-1);
+        fn fail(after_transfer: bool) -> io::Result<()> {
+            let wake = SignalWake::publish(&SLOT)?;
+            assert_eq!(SLOT.load(Ordering::Acquire), wake.write.as_raw_fd());
+            if !after_transfer {
+                return Err(io::Error::other("startup"));
+            }
+            let mut owner = test_owner(DnsConfig::default(), None);
+            owner.signal_wake = Some(wake);
+            Err(io::Error::other("poll"))
+        }
+        for after_transfer in [false, true] {
+            fail(after_transfer).unwrap_err();
+            assert_eq!(SLOT.load(Ordering::Acquire), -1);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn signal_wake_shutdown_does_not_detach_a_successor() {
+        static SLOT: AtomicI32 = AtomicI32::new(-1);
+        let old = SignalWake::publish(&SLOT).unwrap();
+        old.detach();
+        assert_eq!(SLOT.load(Ordering::Acquire), -1);
+        let next = SignalWake::publish(&SLOT).unwrap();
+        drop(old);
+        assert_eq!(SLOT.load(Ordering::Acquire), next.write.as_raw_fd());
+        drop(next);
+        assert_eq!(SLOT.load(Ordering::Acquire), -1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn signal_wake_drains_a_full_buffer_without_another_write() {
+        static SLOT: AtomicI32 = AtomicI32::new(-1);
         let mut owner = test_owner(DnsConfig::default(), None);
-        let (reader, writer) = rustix::pipe::pipe_with(
-            rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
-        )
-        .unwrap();
-        let mut writer = std::fs::File::from(writer);
-        writer.write_all(&[1; 64]).unwrap();
-        owner.signal_wake_read = Some(reader);
+        let wake = SignalWake::publish(&SLOT).unwrap();
+        assert_eq!(rustix::io::write(&wake.write, &[1; 64]).unwrap(), 64);
+        owner.signal_wake = Some(wake);
         let started = Instant::now();
         owner.drain_signal_wake();
         assert!(started.elapsed() < Duration::from_millis(50));
-        let mut reader = std::fs::File::from(owner.signal_wake_read.take().unwrap());
         assert_eq!(
-            reader.read(&mut [0; 1]).unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
+            rustix::io::read(&owner.signal_wake.unwrap().read, &mut [0; 1]),
+            Err(rustix::io::Errno::AGAIN)
         );
     }
 
@@ -10432,21 +10512,51 @@ mod tests {
     }
 
     #[test]
-    fn no_hosts_keeps_explicit_addn_hosts() {
-        let path = std::env::temp_dir().join(format!(
-            "dnsmasq-rs-addn-{}-{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
-        ));
-        std::fs::write(&path, b"192.0.2.44 addn.test\n").unwrap();
+    fn no_hosts_keeps_explicit_addn_hosts_with_the_final_local_ttl() {
+        let dir = std::env::temp_dir().join(format!("dnsmasq-rs-host-ttl-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let system = dir.join("hosts");
+        let extra = dir.join("extra");
+        std::fs::write(&system, b"192.0.2.41 default.test\n").unwrap();
+        std::fs::write(&extra, b"192.0.2.44 addn.test\n").unwrap();
         let mut config = DnsConfig::default();
-        let no_hosts = lex_line(b"no-hosts").unwrap().unwrap();
-        validate_directive(&no_hosts).unwrap();
-        config.apply(&no_hosts).unwrap();
-        config.addn_hosts.push(Some(path.clone()));
-        let mut hosts = read_hosts(&config, 0);
-        assert_eq!(hosts.lookup(b"addn.test", Some(false), true).len(), 1);
-        let _ = std::fs::remove_file(path);
+        config.addn_hosts.push(Some(extra.clone()));
+        for suppress in [false, true] {
+            if suppress {
+                let directive = lex_line(b"no-hosts").unwrap().unwrap();
+                validate_directive(&directive).unwrap();
+                config.apply(&directive).unwrap();
+            }
+            let mut hosts = read_hosts_with_notices(
+                &config,
+                37,
+                standalone_hosts(&system),
+                &dnsmasq_rs::dns::lease_names::LeaseNames::default(),
+                |_| {},
+            )
+            .unwrap();
+            hosts.finish_bulk();
+            assert_eq!(hosts.len(), if suppress { 1 } else { 2 });
+            for (name, path, source, ip) in [
+                ("default.test", &system, 0, "192.0.2.41"),
+                ("addn.test", &extra, 1, "192.0.2.44"),
+            ] {
+                let answer = hosts.lookup(name.as_bytes(), Some(false), true);
+                if suppress && source == 0 {
+                    assert!(answer.is_empty());
+                    continue;
+                }
+                assert_eq!(answer.len(), 1);
+                let row = answer[0];
+                assert_eq!((row.ttl, row.source), (37, source));
+                assert_eq!(row.address.to_string(), ip);
+                assert_eq!(
+                    hosts.source_name(source),
+                    Some(path.as_os_str().as_encoded_bytes())
+                );
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -10475,17 +10585,6 @@ mod tests {
     }
 
     #[test]
-    fn hosts_receive_the_final_local_ttl() {
-        let path = std::env::temp_dir().join(format!("dnsmasq-rs-ttl-{}", std::process::id()));
-        std::fs::write(&path, b"192.0.2.44 ttl.test\n").unwrap();
-        let mut config = DnsConfig::default();
-        config.addn_hosts.push(Some(path.clone()));
-        let hosts = read_hosts(&config, 37);
-        assert_eq!(hosts.entries()[0].ttl, 37);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
     fn ordinary_hosts_diagnostics_include_the_source_and_complete_after_errors() {
         let path =
             std::env::temp_dir().join(format!("dnsmasq-rs-bad hosts-{}", std::process::id()));
@@ -10497,9 +10596,7 @@ mod tests {
         let hosts = read_hosts_with_notices(
             &config,
             37,
-            1232 + 255 + 10,
-            1000,
-            1000,
+            standalone_hosts(Path::new(SYSTEM_HOSTS)),
             &dnsmasq_rs::dns::lease_names::LeaseNames::default(),
             |notice| notices.push(notice),
         )

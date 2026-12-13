@@ -73,11 +73,7 @@ struct Objects {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Boot {
     NotPid1,
-    /// EARLY and UBUS run inside `run()` before `Procd` exists; the field
-    /// therefore starts at `Ubus` on PID 1 and `Early` is only the C's name
-    /// for that pre-bus phase.
-    #[allow(dead_code)]
-    Early,
+    // Early setup precedes construction of the supervisor.
     Ubus,
     Init,
     Running,
@@ -194,19 +190,9 @@ impl Procd {
             );
             return;
         }
-        if inst.state == Run::Running || inst.state == Run::Halting {
-            // Already has a child. A halting one is asked to come back.
-            if inst.halt {
-                inst.restart = true;
-            }
+        if !inst.state.begin_start() {
             return;
         }
-        inst.halt = false;
-        inst.restart = false;
-        // A successful start ends the crash loop; leaving the flag set would
-        // also make the instance un-deletable, since collect_stopped uses it
-        // to tell "ran out of retries" from "was asked to go away".
-        inst.crash_looped = false;
         let started = self
             .process
             .as_ref()
@@ -216,7 +202,7 @@ impl Procd {
             .and_then(|process| proc::start(inst, svc, process));
         match started {
             Ok((pid, out, err)) => {
-                inst.pid = pid;
+                inst.state = Run::running(pid);
                 inst.log_out = out;
                 inst.log_err = err;
                 // instance_writepid(): the parent writes the child's pid
@@ -238,7 +224,6 @@ impl Procd {
                 } else {
                     None
                 };
-                inst.state = Run::Running;
                 inst.started = now;
                 inst.deadline = None;
                 self.service_event("instance.start", svc, name);
@@ -252,8 +237,6 @@ impl Procd {
                 // Rust-only line: the C's child fails execvp silently and
                 // exits 127.
                 log!(sys::LOG_ERR, "{svc}::{name} failed to start: {e}");
-                inst.pid = 0;
-                inst.state = Run::Stopped;
                 inst.started = now;
                 failed_exec = true;
             }
@@ -284,32 +267,12 @@ impl Procd {
         else {
             return;
         };
-        // C tests `in->proc.pending` -- the child still exists -- which is
-        // true in the TERM grace period too. Testing Run::Running instead
-        // returned early for a Halting instance and left `restart` set, so
-        // deleting a service while one of its instances was restarting had
-        // the instance come back with a new pid instead of going away.
-        if inst.state != Run::Running && inst.state != Run::Halting {
-            if halt {
-                inst.halt = true;
-                // Already stopped and being deleted: let it be collected.
-                inst.crash_looped = false;
-            }
+        let Some(pid) = inst.state.stop(halt) else {
             return;
-        }
-        inst.halt = halt;
-        // `in->restart = in->respawn = false` -- both, in one statement.
-        inst.restart = false;
-        // A deliberate stop outranks the crash-loop state: the instance was
-        // asked to go away, so it goes.
-        if halt {
-            inst.crash_looped = false;
-        }
-        // Clearing respawn here is what stops a deliberate stop from being
-        // undone by the respawn branch in instance_exit.
-        inst.respawn_active = false;
-        inst.state = Run::Halting;
-        proc::signal(inst.pid, SIGTERM);
+        };
+        // A deliberate stop cancels respawn but keeps the configured policy.
+        inst.respawn.suppress();
+        proc::signal(pid, SIGTERM);
         if !inst.has_jail {
             inst.deadline = Some(now + inst.term_timeout as i64 * 1000);
         }
@@ -327,18 +290,15 @@ impl Procd {
         else {
             return;
         };
-        // `if (!in->proc.pending) return;` -- Halting counts as pending.
-        if inst.state != Run::Running && inst.state != Run::Halting {
+        let Some(pid) = inst.state.child() else {
             return;
-        }
+        };
         if inst.reload_signal != 0 {
-            proc::signal(inst.pid, inst.reload_signal);
+            proc::signal(pid.as_raw_pid(), inst.reload_signal);
             return;
         }
-        inst.halt = true;
-        inst.restart = true;
-        inst.state = Run::Halting;
-        proc::signal(inst.pid, SIGTERM);
+        inst.state = Run::Restarting(pid);
+        proc::signal(pid.as_raw_pid(), SIGTERM);
         if !inst.has_jail {
             inst.deadline = Some(now + inst.term_timeout as i64 * 1000);
         }
@@ -360,8 +320,7 @@ impl Procd {
         Self::pump_instance_logs(inst);
         let runtime = (now - inst.started) / 1000;
         inst.exit_code = Instance::exit_code_of(wstatus);
-        inst.pid = 0;
-        inst.state = Run::Stopped;
+        let restart = inst.state.exited();
         inst.deadline = None;
         // The confirmed-exit drain above preserves output that arrived
         // between the earlier scan and waitpid.
@@ -369,27 +328,15 @@ impl Procd {
         inst.log_err = None;
         inst.watchdog_deadline = None;
 
-        let mut restart = false;
         let mut event: Option<&'static str> = None;
 
-        if inst.halt {
+        if inst.state == Run::Retired {
             // instance_removepid() runs on the halt path only, not on every
             // exit -- a respawning instance keeps its file across restarts.
             if let Some(path) = &inst.pidfile {
                 let _ = std::fs::remove_file(path);
             }
-            if inst.restart {
-                restart = true;
-            }
-            // Deleting a halted instance happens in the caller, which can see
-            // the whole service.
-        } else if inst.restart {
-            restart = true;
-        } else if inst.respawn_active {
-            let r = inst
-                .respawn
-                .clone()
-                .expect("respawn_active implies a policy");
+        } else if let Some(r) = inst.respawn.active() {
             if runtime < r.threshold as i64 {
                 inst.respawn_count += 1;
             } else {
@@ -403,22 +350,20 @@ impl Procd {
                     "Instance {svc}::{name} s in a crash loop {} crashes, {runtime} seconds since last crash",
                     inst.respawn_count
                 );
-                inst.restart = false;
-                inst.respawn_active = false;
+                inst.respawn.suppress();
                 // The C sets in->halt here too, but that flag is read by
                 // instance_exit's ALREADY-TAKEN branch; it does not send the
                 // instance back through the delete path in this callback.
                 // Deleting it loses the last failure -- the C keeps it
                 // listed as running=false with its exit_code, minus the
                 // respawn block.
-                inst.crash_looped = true;
+                inst.state = Run::CrashLoop;
                 event = Some("instance.fail");
             } else {
                 event = Some("instance.respawn");
                 inst.deadline = Some(now + r.timeout as i64 * 1000);
             }
         }
-        inst.restart = false;
 
         self.service_event("instance.stop", svc, name);
         if let Some(e) = event {
@@ -429,7 +374,7 @@ impl Procd {
 
     /// `instance_timeout()`: only the halt flag authorizes SIGKILL. A
     /// `service state {spawn:false}` stop keeps halt=false even while the
-    /// child is in Run::Halting, so an ignored SIGTERM does not escalate.
+    /// child is in Run::Pausing, so an ignored SIGTERM does not escalate.
     fn fire_timeouts(&mut self) {
         let now = self.now_ms();
         let mut kill: Vec<(String, i32)> = Vec::new();
@@ -448,7 +393,7 @@ impl Procd {
                     continue;
                 }
                 inst.watchdog_deadline = None;
-                if inst.respawn_active {
+                if inst.respawn.active().is_some() {
                     wd_restart.push((sname.clone(), iname.clone()));
                 } else {
                     wd_stop.push((sname.clone(), iname.clone()));
@@ -471,9 +416,9 @@ impl Procd {
                     continue;
                 }
                 inst.deadline = None;
-                if inst.halt {
-                    kill.push((format!("{sname}::{iname}"), inst.pid));
-                } else if inst.restart || inst.respawn_active {
+                if inst.state.halt() {
+                    kill.push((format!("{sname}::{iname}"), inst.state.pid()));
+                } else if inst.respawn.active().is_some() {
                     start.push((sname.clone(), iname.clone()));
                 }
             }
@@ -564,7 +509,7 @@ impl Procd {
             }
         }
         for j in self.rc.jobs.iter().chain(self.serial.jobs.iter()) {
-            if let Some(p) = &j.out {
+            if let Some(p) = j.output() {
                 fds.push(pfd(p.fd.as_raw_fd()));
             }
         }
@@ -618,7 +563,7 @@ impl Procd {
             .unwrap_or("");
         // snprintf(ident, 32, "%s[%d]", ...): the WHOLE ident is
         // capped at 31 bytes, basename and pid included.
-        let ident = syslog_ident(arg0, inst.pid);
+        let ident = syslog_ident(arg0, inst.state.pid());
         // instance_config_parse keeps LOG_DAEMON when
         // syslog_facility_str_to_int() finds nothing (-1).
         let facility = inst
@@ -650,7 +595,7 @@ impl Procd {
             let mut found = None;
             for (sname, s) in self.services.iter() {
                 for (iname, inst) in s.instances.iter() {
-                    if inst.state != Run::Stopped && inst.pid == pid {
+                    if inst.state.child().is_some_and(|p| p.as_raw_pid() == pid) {
                         found = Some((sname.clone(), iname.clone()));
                     }
                 }
@@ -660,14 +605,7 @@ impl Procd {
                 // consumes the status for the whole process, so the trigger
                 // table has to be told here rather than polling waitpid
                 // itself, or the exit would be lost.
-                if let Some(c) = self
-                    .triggers
-                    .pending
-                    .iter_mut()
-                    .find(|c| c.pid == Some(pid))
-                {
-                    c.pid = None;
-                    c.finished = true;
+                if self.triggers.reaped(pid) {
                     continue;
                 }
                 if self.rc.reaped(pid) {
@@ -719,8 +657,7 @@ impl Procd {
         let drop_instance = s
             .instances
             .get(name)
-            .map(|i| i.halt && !i.crash_looped && i.state == Run::Stopped)
-            .unwrap_or(false);
+            .is_some_and(|i| i.state == Run::Retired);
         if drop_instance {
             // instance_free() calls service_data_trigger on the instance's
             // own data before releasing it.
@@ -768,7 +705,6 @@ impl Procd {
     fn state_next(&mut self) {
         self.boot = match self.boot {
             Boot::NotPid1 => return,
-            Boot::Early => Boot::Ubus,
             Boot::Ubus => Boot::Init,
             Boot::Init => Boot::Running,
             Boot::Running | Boot::Shutdown | Boot::Halt => Boot::Halt,
@@ -1719,10 +1655,9 @@ impl Procd {
             return;
         };
         // C: `running = in->proc.pending; stopping = in->halt;`
-        // A child in the TERM grace period is still running. The halt flag
-        // is independent: state(spawn=false) sets Run::Halting but halt=false.
-        let running = inst.state == Run::Running || inst.state == Run::Halting;
-        let stopping = inst.halt;
+        // A pause is still pending without being halted.
+        let running = inst.state.child().is_some();
+        let stopping = inst.state.halt();
         let changed = inst.config_changed(&new);
         let data_changed = inst.data != new.data;
 
@@ -2250,60 +2185,19 @@ impl Procd {
     fn pump_triggers(&mut self) {
         let now = self.now_ms();
 
-        // `reap()` has already cleared `pid` and set `finished` for anything
-        // that exited. A finished command either requeues once or goes away.
-        let mut i = 0;
-        while i < self.triggers.pending.len() {
-            if !self.triggers.pending[i].finished {
-                i += 1;
-                continue;
-            }
-            if self.triggers.pending[i].requeue {
-                let c = &mut self.triggers.pending[i];
-                c.requeue = false;
-                c.finished = false;
-                c.due = now;
-                i += 1;
-            } else {
-                self.triggers.pending.remove(i);
-            }
-        }
-
-        // A set's data updates may have queued commands that notify its
-        // watched objects. Keep their old ordering behind initial watch
-        // attempts; already running children and their reap bookkeeping
-        // above continue while the reply is deferred.
-        if self.pending_set.is_some() || self.triggers.pending.iter().any(|c| c.pid.is_some()) {
-            return;
-        }
-        let Some(slot) = self
-            .triggers
-            .pending
-            .iter()
-            .position(|c| c.pid.is_none() && now >= c.due)
-        else {
-            return;
-        };
-        let argv = self.triggers.pending[slot].argv.clone();
-        if argv.is_empty() {
-            self.triggers.pending.remove(slot);
-            return;
-        }
-        // stdio to /dev/null, as trigger_command_run does below debug level 3.
-        let mut cmd = std::process::Command::new(&argv[0]);
-        cmd.args(&argv[1..])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        proc::inherit_ignored_sigpipe(&mut cmd);
-        match cmd.spawn() {
-            Ok(child) => self.triggers.pending[slot].pid = Some(child.id() as i32),
-            // The C forks and the child exits 1 when exec fails; either way
-            // the queue entry goes away.
-            Err(_) => {
-                self.triggers.pending.remove(slot);
-            }
-        }
+        self.triggers.pump(now, self.pending_set.is_some(), |argv| {
+            let (program, args) = argv.split_first()?;
+            let mut cmd = std::process::Command::new(program);
+            cmd.args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            proc::inherit_ignored_sigpipe(&mut cmd);
+            cmd.spawn()
+                .ok()
+                .as_ref()
+                .map(rustix::process::Pid::from_child)
+        });
     }
 
     /// `service_handle_state()`. `spawn` is a target state for every
@@ -2334,12 +2228,7 @@ impl Procd {
         let todo: Vec<(String, bool)> = s
             .instances
             .iter()
-            .map(|(n, i)| {
-                (
-                    n.clone(),
-                    i.state == Run::Running || i.state == Run::Halting,
-                )
-            })
+            .map(|(n, i)| (n.clone(), i.state.child().is_some()))
             .filter(|(_, running)| *running != spawn)
             .collect();
         for (iname, running) in todo {
@@ -2541,7 +2430,7 @@ impl Procd {
             .instances
             .iter()
             .filter(|(iname, _)| inst.as_ref().is_none_or(|want| want == *iname))
-            .map(|(iname, i)| (iname.clone(), i.pid))
+            .map(|(iname, i)| (iname.clone(), i.state.pid()))
             .collect();
         let mut rv = status::OK;
         for (_, pid) in targets {
@@ -2727,12 +2616,11 @@ fn run_inner(startup: startup::Startup) -> io::Result<()> {
         let mut inst = instance::Instance::new("instance1");
         inst.valid = true;
         inst.command = vec!["/sbin/ubusd".to_string()];
-        inst.respawn = Some(instance::Respawn {
+        inst.respawn = instance::RespawnState::Active(instance::Respawn {
             threshold: 3600,
             timeout: 1,
             retry: 0,
         });
-        inst.respawn_active = true;
         if ubus_user.is_some() {
             inst.user = Some("ubus".to_string());
             inst.group = Some("ubus".to_string());
@@ -2774,8 +2662,9 @@ fn run_inner(startup: startup::Startup) -> io::Result<()> {
                 }
             }
         };
-        inst.state = if pid > 0 { Run::Running } else { Run::Stopped };
-        inst.pid = pid;
+        if pid > 0 {
+            inst.state = Run::running(pid);
+        }
         inst.started = base.elapsed().as_millis() as i64;
         if pid == 0 {
             inst.deadline = Some(inst.started + 1000);
@@ -3295,9 +3184,7 @@ mod watch_tests {
             .spawn()
             .unwrap();
         let mut instance = Instance::new("batch-child");
-        instance.pid = child.id() as i32;
-        instance.halt = true;
-        instance.state = Run::Halting;
+        instance.state = Run::Deleting(rustix::process::Pid::from_child(&child));
         instance.deadline = Some(p.now_ms() + 50);
         let mut service = Service::new("batch-service");
         service.instances.insert(instance.name.clone(), instance);
@@ -3421,9 +3308,7 @@ mod watch_tests {
             .spawn()
             .unwrap();
         let mut instance = Instance::new("deferred-child");
-        instance.pid = child.id() as i32;
-        instance.halt = true;
-        instance.state = Run::Halting;
+        instance.state = Run::Deleting(rustix::process::Pid::from_child(&child));
         instance.deadline = Some(50);
         let mut service = Service::new("deferred-service");
         service.instances.insert(instance.name.clone(), instance);
@@ -3447,17 +3332,14 @@ mod watch_tests {
             new_service: false,
         });
         let marker = format!("/tmp/procd-set-trigger-{}", std::process::id());
-        p.triggers.pending.push(trigger::Pending {
-            argv: vec![
+        p.triggers.pending.push(trigger::Pending::waiting(
+            vec![
                 "/bin/sh".into(),
                 "-c".into(),
                 format!("echo done > {marker}"),
             ],
-            due: 0,
-            requeue: false,
-            pid: None,
-            finished: false,
-        });
+            0,
+        ));
         let start = Instant::now();
         let mut stopped_at = None;
         let mut turns = 0;
@@ -3469,7 +3351,7 @@ mod watch_tests {
             p.wdt.pump(p.now_ms());
             p.pump_triggers();
             assert!(
-                p.triggers.pending[0].pid.is_none(),
+                p.triggers.pending[0].pid().is_none(),
                 "trigger started before watch attempts finished"
             );
             assert!(!std::path::Path::new(&marker).exists());
@@ -3492,7 +3374,7 @@ mod watch_tests {
         assert_eq!(turns, 6);
         p.pump_triggers();
         assert!(
-            p.triggers.pending[0].pid.is_some(),
+            p.triggers.pending[0].pid().is_some(),
             "trigger starts after completion"
         );
         let until = Instant::now() + Duration::from_secs(1);
@@ -3502,7 +3384,7 @@ mod watch_tests {
         assert!(std::path::Path::new(&marker).exists());
         std::fs::remove_file(marker).unwrap();
         // Reap this test-owned trigger directly (no global signal handler).
-        let pid = rustix::process::Pid::from_raw(p.triggers.pending[0].pid.unwrap()).unwrap();
+        let pid = rustix::process::Pid::from_raw(p.triggers.pending[0].pid().unwrap()).unwrap();
         let reaped = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty())
             .unwrap()
             .unwrap()
@@ -3629,7 +3511,7 @@ mod watch_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(std::path::Path::new(&completed).exists());
-        let pid = rustix::process::Pid::from_raw(p.rc.jobs[0].pid.unwrap()).unwrap();
+        let pid = rustix::process::Pid::from_raw(p.rc.jobs[0].pid().unwrap()).unwrap();
         let reaped = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty())
             .unwrap()
             .unwrap()
@@ -3676,9 +3558,7 @@ mod watch_tests {
                 .spawn()
                 .unwrap();
             let mut instance = Instance::new("owned-child");
-            instance.pid = child.id() as i32;
-            instance.halt = true;
-            instance.state = Run::Halting;
+            instance.state = Run::Deleting(rustix::process::Pid::from_child(&child));
             instance.deadline = Some(p.now_ms() + 50);
             let mut service = Service::new("owned-service");
             service.instances.insert(instance.name.clone(), instance);

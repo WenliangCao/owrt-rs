@@ -3,7 +3,7 @@
 //! `&mut Server`, so there is no shared mutable state to reason about.
 
 use crate::acl::{Acl, AclType, Cred};
-use crate::client::{Client, InMsg, OutMsg, PendingCmd};
+use crate::client::{Client, InMsg, PendingCmd};
 use crate::obj::{
     self, Registry, SYSTEM_OBJECT_ACL, SYSTEM_OBJECT_EVENT, SYSTEM_OBJECT_MAX,
     SYSTEM_OBJECT_MONITOR,
@@ -35,22 +35,13 @@ struct Pattern {
 /// the existing borrowed one-frame path instead of multiplying their bytes.
 const MAX_EVENT_BATCH: usize = 16 * 1024;
 
-/// A client's credentials, copied out so ACL checks do not borrow the table.
-struct ClientCred {
-    uid: u32,
-    gid: u32,
-    extra: Vec<u32>,
-    user: String,
-    group: String,
-}
-
-impl ClientCred {
-    fn as_cred(&self) -> Cred<'_> {
-        Cred {
-            uid: self.uid,
-            gid: self.gid,
-            extra_gid: &self.extra,
-        }
+/// ACLs borrow only the identity fields they need. The borrow can end
+/// before routing, or coexist with a mutable borrow of another table.
+fn credentials(client: &Client) -> Cred<'_> {
+    Cred {
+        uid: client.uid,
+        gid: client.gid,
+        extra_gid: &client.extra_gid,
     }
 }
 
@@ -109,9 +100,8 @@ impl Server {
     }
 
     pub fn load_acl(&mut self) {
-        let dir = self.acl_dir.clone();
         // nothing to load: C returns before vlist_update, seq++ and the event
-        if !self.acl.load(&dir) {
+        if !self.acl.load(&self.acl_dir) {
             return;
         }
         let seq = self.acl.seq;
@@ -135,58 +125,34 @@ impl Server {
         let group = owrt_platform::identity::group_name(cred.gid)
             .ok_or_else(|| std::io::Error::other("no group entry for peer gid"))?;
 
-        let id = Registry::alloc_id(|id| self.clients.contains_key(&id))?;
+        let id = Registry::alloc_id(|id| self.clients.contains_key(&id));
         self.clients
             .insert(id, Box::new(Client::new(sock, cred, user, group)));
-        // HELLO carries an empty blob and the client's own id as peer. It goes
-        // out through Server::send so that it reaches any monitor, which is
-        // what ubusd_send_hello -> ubus_msg_send does.
-        let mut b = BlobBuf::new();
-        let hello = OutMsg::new(ty::HELLO, 0, id, b.as_bytes().to_vec());
-        self.send(id, hello);
+        // A monitor sees the same empty HELLO as the newly connected peer.
+        self.scratch.reset();
+        self.send_scratch(
+            id,
+            Header {
+                ty: ty::HELLO,
+                seq: 0,
+                peer: id,
+            },
+            None,
+        );
         Ok(id)
     }
 
     pub fn remove_client(&mut self, id: u32) {
         self.monitors.retain(|(c, _)| *c != id);
-        let objects = self
-            .clients
-            .get(&id)
-            .map(|c| c.objects.clone())
-            .unwrap_or_default();
-        for obj in objects {
+        let Some(client) = self.clients.get_mut(&id) else {
+            return;
+        };
+        // Detach once: free_object can still send to this client, but
+        // does not repeatedly scan and compact the whole ownership list.
+        for obj in std::mem::take(&mut client.objects).into_iter().rev() {
             self.free_object(obj);
         }
         self.clients.remove(&id);
-    }
-
-    fn cred_of(&self, id: u32) -> Option<ClientCred> {
-        let c = self.clients.get(&id)?;
-        Some(ClientCred {
-            uid: c.uid,
-            gid: c.gid,
-            extra: c.extra_gid.clone(),
-            user: c.user.clone(),
-            group: c.group.clone(),
-        })
-    }
-
-    fn send(&mut self, client: u32, msg: OutMsg) {
-        if msg.header.ty != ty::MONITOR {
-            Self::mirror(
-                &mut self.clients,
-                &mut self.monitors,
-                &mut self.touched,
-                client,
-                &msg.header,
-                &msg.blob,
-                true,
-            );
-        }
-        if let Some(c) = self.clients.get_mut(&client) {
-            c.send(msg);
-            self.touched.push(client);
-        }
     }
 
     /// Reuse received bytes for PING and response forwarding. A borrowed
@@ -198,48 +164,46 @@ impl Server {
         blob: Cow<'_, [u8]>,
         fd: Option<OwnedFd>,
     ) {
-        if header.ty != ty::MONITOR {
-            Self::mirror(
-                &mut self.clients,
-                &mut self.monitors,
-                &mut self.touched,
-                client,
-                &header,
-                &blob,
-                true,
-            );
-        }
-        if let Some(c) = self.clients.get_mut(&client) {
-            match blob {
-                Cow::Borrowed(blob) => {
-                    c.send_borrowed(header, blob, fd);
-                }
-                Cow::Owned(blob) => {
-                    c.send(OutMsg { header, blob, fd });
-                }
-            }
-            self.touched.push(client);
-        }
+        Self::route(
+            &mut self.clients,
+            &mut self.monitors,
+            &mut self.touched,
+            client,
+            header,
+            blob,
+            fd,
+        );
     }
 
-    /// Send the assembled bytes directly. Keeping the buffer in its field
-    /// avoids mem::take constructing and dropping an allocated empty buffer.
     fn send_scratch(&mut self, client: u32, header: Header, fd: Option<OwnedFd>) {
-        let blob = self.scratch.as_bytes();
+        Self::route(
+            &mut self.clients,
+            &mut self.monitors,
+            &mut self.touched,
+            client,
+            header,
+            Cow::Borrowed(self.scratch.as_bytes()),
+            fd,
+        );
+    }
+
+    /// The registry and scratch may stay borrowed throughout a fanout.
+    /// Always mirror before delivering or queueing the destination frame.
+    fn route(
+        clients: &mut HashMap<u32, Box<Client>>,
+        monitors: &mut [(u32, u16)],
+        touched: &mut Vec<u32>,
+        client: u32,
+        header: Header,
+        blob: Cow<'_, [u8]>,
+        fd: Option<OwnedFd>,
+    ) {
         if header.ty != ty::MONITOR {
-            Self::mirror(
-                &mut self.clients,
-                &mut self.monitors,
-                &mut self.touched,
-                client,
-                &header,
-                blob,
-                true,
-            );
+            Self::mirror(clients, monitors, touched, client, &header, &blob, true);
         }
-        if let Some(c) = self.clients.get_mut(&client) {
-            c.send_borrowed(header, blob, fd);
-            self.touched.push(client);
+        if let Some(c) = clients.get_mut(&client) {
+            c.send_frame(header, blob, fd);
+            touched.push(client);
         }
     }
 
@@ -276,19 +240,7 @@ impl Server {
             }
             return Outcome::NoStatus;
         }
-        Self::mirror(
-            &mut self.clients,
-            &mut self.monitors,
-            &mut self.touched,
-            client,
-            &header,
-            &blob[..len],
-            true,
-        );
-        if let Some(c) = self.clients.get_mut(&client) {
-            c.send_borrowed(header, &blob[..len], None);
-            self.touched.push(client);
-        }
+        self.send_received(client, header, Cow::Borrowed(&blob[..len]), None);
         Outcome::Status(status::OK)
     }
 
@@ -373,68 +325,21 @@ impl Server {
 
     fn add_object(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let type_id = if let Some(a) = attrs[attr::OBJTYPE as usize] {
-            a.as_u32().and_then(|t| self.reg.ref_type(t))
-        } else if let Some(sig) = attrs[attr::SIGNATURE as usize] {
-            let mut methods = Vec::new();
-            let mut ok = true;
-            let mut offset = 0;
-            loop {
-                // blob_for_each_attr visits a 1..3-byte raw attribute; the
-                // method validator then rejects it. It must not become an
-                // apparently empty (valid) signature when our iterator stops.
-                if short_attr(sig.payload, offset) {
-                    ok = false;
-                    break;
-                }
-                let Some((item, next)) = blob::attr_at(sig.payload, offset) else {
-                    break;
-                };
-                offset = next;
-                match check_method(&item) {
-                    Some(name) => {
-                        let blob = method_blob(&item, name);
-                        methods.push(obj::Method::new(blob));
-                    }
-                    None => {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
-            if ok {
-                self.reg.new_type(methods).ok()
-            } else {
-                // ubus_create_obj_type returns NULL on a bad signature and the
-                // C daemon carries on, creating an object with no type: it gets
-                // an id and can be removed, but never appears in a lookup.
-                None
-            }
-        } else {
-            None
+        let signature = attrs.signature;
+        let requested = match attrs.object_type {
+            Some(id) => Some(obj::Signature::Existing(id)),
+            None => signature
+                .and_then(signature_methods)
+                .map(obj::Signature::Defined),
         };
-
-        let Ok(id) = self.reg.create(type_id, None) else {
-            if let Some(t) = type_id {
-                self.reg.unref_type(t);
-            }
+        let Ok(id) = self.reg.create(requested, None) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
-        // create() took its own reference; drop the one this call held.
-        if let Some(t) = type_id {
-            self.reg.unref_type(t);
-        }
 
-        if let Some(p) = attrs[attr::OBJPATH as usize] {
-            let path = obj::cstr_bytes(p.payload);
-            let cred = self.clients.get(&client).map(|c| Cred {
-                uid: c.uid,
-                gid: c.gid,
-                extra_gid: &c.extra_gid,
-            });
-            let allowed = self
-                .acl
-                .check(cred.as_ref(), Some(path), None, AclType::Publish);
+        if let Some(p) = attrs.path {
+            let path = obj::cstr_bytes(p);
+            let cred = self.clients.get(&client).map(|c| credentials(c));
+            let allowed = self.acl.check(cred.as_ref(), Some(path), AclType::Publish);
             if !allowed || !self.reg.set_path(id, path) {
                 self.reg.destroy(id);
                 return Outcome::Status(status::INVALID_ARGUMENT);
@@ -442,24 +347,20 @@ impl Server {
             self.send_obj_event(id, true);
         }
 
-        if let Some(o) = self.reg.get_mut(id) {
-            o.client = Some(client);
-        }
+        let type_id = self.reg.get_mut(id).and_then(|object| {
+            object.client = Some(client);
+            object.type_id
+        });
         if let Some(c) = self.clients.get_mut(&client) {
-            c.objects.insert(0, id);
+            c.objects.push(id);
         }
-
-        let reply_type = if attrs[attr::SIGNATURE as usize].is_some() {
-            type_id
-        } else {
-            None
-        };
+        let reply_type = type_id.filter(|_| signature.is_some());
         self.send_object_reply(client, msg, id, reply_type)
     }
 
     fn remove_object(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let Some(id) = attrs[attr::OBJID as usize].and_then(|a| a.as_u32()) else {
+        let Some(id) = attrs.object else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
         let Some(o) = self.reg.get(id) else {
@@ -481,21 +382,24 @@ impl Server {
     /// subscriber first), drop its event patterns and announce its removal.
     fn free_object(&mut self, id: u32) {
         let Some(o) = self.reg.get(id) else { return };
-        let targets = o.targets.clone();
-        let subscribers = o.subscribers.clone();
         let owner = o.client;
-
-        for t in targets {
-            if self.reg.unsubscribe(id, t) {
+        // The newest adjacent edge is at the end of our vector. Each
+        // removal pops that edge without cloning or shifting the full list.
+        while let Some(t) = self.reg.get(id).and_then(obj::Object::newest_target) {
+            let Some(last) = self.reg.unsubscribe(id, t) else {
+                break;
+            };
+            if last {
                 self.notify_subscription(t);
             }
         }
-        for s in subscribers {
-            // ubus_notify_unsubscribe: UNSUBSCRIBE to the subscriber, then
-            // ubus_unsubscribe(), which tells the owner NOTIFY(ACTIVE=0) once
-            // the last subscriber is gone -- the object still exists here
+        while let Some(s) = self.reg.get(id).and_then(|o| o.subscribers().next()) {
+            // UNSUBSCRIBE first, then NOTIFY(ACTIVE=0) once on the final edge.
             self.notify_unsubscribe(s, id);
-            if self.reg.unsubscribe(s, id) {
+            let Some(last) = self.reg.unsubscribe(s, id) else {
+                break;
+            };
+            if last {
                 self.notify_subscription(id);
             }
         }
@@ -586,11 +490,11 @@ impl Server {
         resume: Option<Vec<u8>>,
     ) -> Result<Outcome, Option<Vec<u8>>> {
         let attrs = attrs_of(msg.payload());
-        let Some(p) = attrs[attr::OBJPATH as usize] else {
+        let Some(p) = attrs.path else {
             return self.lookup_range(client, msg, b"", resume, true);
         };
 
-        let path = obj::cstr_bytes(p.payload);
+        let path = obj::cstr_bytes(p);
         if path.is_empty() {
             return Ok(Outcome::Status(status::INVALID_ARGUMENT));
         }
@@ -662,16 +566,11 @@ impl Server {
                             o.path.as_deref(),
                             o.type_id.and_then(|id| self.reg.types.get(&id)),
                         ) {
-                            bytes += Header::LEN
-                                + 4
-                                + crate::client::pad4(4 + path.len() + 1)
-                                + 8
-                                + 8
-                                + 4;
+                            bytes += Header::LEN + 4 + blob::pad4(4 + path.len() + 1) + 8 + 8 + 4;
                             bytes += t
                                 .methods
                                 .iter()
-                                .map(|m| crate::client::pad4(m.as_bytes().len()))
+                                .map(|m| blob::pad4(m.as_bytes().len()))
                                 .sum::<usize>();
                         }
                     }
@@ -683,11 +582,7 @@ impl Server {
         if let Some(bytes) = bytes {
             self.lookup_batch.clear();
             self.lookup_batch.reserve_exact(bytes);
-            let cred = self.clients.get(&client).map(|c| Cred {
-                uid: c.uid,
-                gid: c.gid,
-                extra_gid: &c.extra_gid,
-            });
+            let cred = self.clients.get(&client).map(|c| credentials(c));
             for (_, &id) in paths {
                 if Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch) {
                     self.lookup_batch.extend_from_slice(&header.encode());
@@ -706,7 +601,7 @@ impl Server {
             self.lookup_batch.extend_from_slice(self.scratch.as_bytes());
             debug_assert!(self.lookup_batch.len() <= bytes);
             if let Some(c) = self.clients.get_mut(&client) {
-                c.send_lookup_batch(&self.lookup_batch);
+                c.send_borrowed_batch(&self.lookup_batch);
                 self.touched.push(client);
             }
             self.lookup_batch.clear();
@@ -716,26 +611,17 @@ impl Server {
             if self.clients.get(&client).is_some_and(|c| !c.tx_empty()) {
                 return Err(Some(path.to_vec()));
             }
-            let cred = self.clients.get(&client).map(|c| Cred {
-                uid: c.uid,
-                gid: c.gid,
-                extra_gid: &c.extra_gid,
-            });
+            let cred = self.clients.get(&client).map(|c| credentials(c));
             if Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch) {
-                let blob = self.scratch.as_bytes();
-                Self::mirror(
+                Self::route(
                     &mut self.clients,
                     &mut self.monitors,
                     &mut self.touched,
                     client,
-                    &header,
-                    blob,
-                    true,
+                    header,
+                    Cow::Borrowed(self.scratch.as_bytes()),
+                    None,
                 );
-                if let Some(c) = self.clients.get_mut(&client) {
-                    c.send_borrowed(header, blob, None);
-                    self.touched.push(client);
-                }
             }
         }
         Ok(Outcome::Status(status::OK))
@@ -755,11 +641,7 @@ impl Server {
     }
 
     fn build_obj(&mut self, client: u32, id: u32) -> bool {
-        let cred = self.clients.get(&client).map(|c| Cred {
-            uid: c.uid,
-            gid: c.gid,
-            extra_gid: &c.extra_gid,
-        });
+        let cred = self.clients.get(&client).map(|c| credentials(c));
         Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch)
     }
 
@@ -790,7 +672,7 @@ impl Server {
         let mut visible = 0usize;
         for m in &t.methods {
             all += 1;
-            if acl.check(cred, Some(path), Some(m.name()), AclType::Access) {
+            if acl.check(cred, Some(path), AclType::Access(m.name())) {
                 b.put_raw_fields(m.as_bytes());
                 visible += 1;
             }
@@ -803,10 +685,7 @@ impl Server {
 
     fn invoke(&mut self, client: u32, msg: InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let (Some(method), Some(id)) = (
-            attrs[attr::METHOD as usize].map(|a| obj::cstr_bytes(a.payload)),
-            attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
-        ) else {
+        let (Some(method), Some(id)) = (attrs.method.map(obj::cstr_bytes), attrs.object) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
         let Some(o) = self.reg.get(id) else {
@@ -820,25 +699,18 @@ impl Server {
         // Borrow the caller's credentials rather than copying them: this is
         // the hot path, and the table and the ACL are disjoint fields.
         let caller = self.clients.get(&client);
-        let cred = caller.map(|c| Cred {
-            uid: c.uid,
-            gid: c.gid,
-            extra_gid: &c.extra_gid,
-        });
-        if !self
-            .acl
-            .check(cred.as_ref(), path, Some(method), AclType::Access)
-        {
+        let cred = caller.map(|c| credentials(c));
+        if !self.acl.check(cred.as_ref(), path, AclType::Access(method)) {
             return Outcome::Status(status::PERMISSION_DENIED);
         }
 
-        let data = attrs[attr::DATA as usize].map(|a| a.payload);
+        let data = attrs.data;
         let Some(owner) = owner else {
             return self.system_object(client, id, method, &msg, data);
         };
 
         let who = caller.map(|c| (c.user.as_str(), c.group.as_str()));
-        build_forward_blob(&mut self.scratch, id, method, who, data, None);
+        build_forward_blob(&mut self.scratch, id, method, who, data, false);
         self.send_scratch(
             owner,
             Header {
@@ -855,13 +727,13 @@ impl Server {
     /// original caller. Every failure here is silent, as in the C daemon.
     fn response(&mut self, client: u32, msg: InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let Some(id) = attrs[attr::OBJID as usize].and_then(|a| a.as_u32()) else {
+        let Some(id) = attrs.object else {
             return Outcome::NoStatus;
         };
-        if msg.header.ty == ty::STATUS && attrs[attr::STATUS as usize].is_none() {
+        if msg.header.ty == ty::STATUS && attrs.status.is_none() {
             return Outcome::NoStatus;
         }
-        if msg.header.ty == ty::DATA && attrs[attr::DATA as usize].is_none() {
+        if msg.header.ty == ty::DATA && attrs.data.is_none() {
             return Outcome::NoStatus;
         }
         if self.reg.get(id).and_then(|o| o.client) != Some(client) {
@@ -887,10 +759,7 @@ impl Server {
 
     fn add_watch(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let (Some(id), Some(target)) = (
-            attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
-            attrs[attr::TARGET as usize].and_then(|a| target_u32(a.payload)),
-        ) else {
+        let (Some(id), Some(target)) = (attrs.object, attrs.target) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
         let Some(o) = self.reg.get(id) else {
@@ -908,13 +777,13 @@ impl Server {
         if t_owner == client {
             return Outcome::Status(status::INVALID_ARGUMENT);
         }
-        let t_path = t.path.clone();
 
         // A denied subscribe reports NOT_FOUND, not PERMISSION_DENIED: an
         // unauthorized client must not learn the object exists.
-        match t_path {
+        match t.path.as_deref() {
             None => {
-                let (Some(a), Some(b)) = (self.cred_of(client), self.cred_of(t_owner)) else {
+                let (Some(a), Some(b)) = (self.clients.get(&client), self.clients.get(&t_owner))
+                else {
                     return Outcome::Status(status::NOT_FOUND);
                 };
                 if a.user != b.user && a.group != b.group {
@@ -922,13 +791,11 @@ impl Server {
                 }
             }
             Some(path) => {
-                let cred = self.cred_of(client);
-                if !self.acl.check(
-                    cred.as_ref().map(|c| c.as_cred()).as_ref(),
-                    Some(&path),
-                    None,
-                    AclType::Subscribe,
-                ) {
+                let cred = self.clients.get(&client).map(|c| credentials(c));
+                if !self
+                    .acl
+                    .check(cred.as_ref(), Some(path), AclType::Subscribe)
+                {
                     return Outcome::Status(status::NOT_FOUND);
                 }
             }
@@ -942,10 +809,7 @@ impl Server {
 
     fn remove_watch(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let (Some(id), Some(target)) = (
-            attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
-            attrs[attr::TARGET as usize].and_then(|a| target_u32(a.payload)),
-        ) else {
+        let (Some(id), Some(target)) = (attrs.object, attrs.target) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
         let Some(o) = self.reg.get(id) else {
@@ -954,10 +818,10 @@ impl Server {
         if o.client != Some(client) {
             return Outcome::Status(status::INVALID_ARGUMENT);
         }
-        if !o.targets.contains(&target) {
+        let Some(last) = self.reg.unsubscribe(id, target) else {
             return Outcome::Status(status::NOT_FOUND);
-        }
-        if self.reg.unsubscribe(id, target) {
+        };
+        if last {
             self.notify_subscription(target);
         }
         Outcome::Status(status::OK)
@@ -965,14 +829,12 @@ impl Server {
 
     fn notify(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let (Some(method), Some(id)) = (
-            attrs[attr::METHOD as usize].map(|a| obj::cstr_bytes(a.payload).to_vec()),
-            attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
-        ) else {
+        let (Some(method), Some(id)) = (attrs.method.map(obj::cstr_bytes), attrs.object) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
-        let no_reply = attrs[attr::NO_REPLY as usize]
-            .and_then(|a| a.payload.first().copied())
+        let no_reply = attrs
+            .no_reply
+            .and_then(|bytes| bytes.first().copied())
             .is_some_and(|v| v != 0);
 
         let Some(o) = self.reg.get(id) else {
@@ -981,36 +843,63 @@ impl Server {
         if o.client != Some(client) {
             return Outcome::Status(status::PERMISSION_DENIED);
         }
-        let subscribers = o.subscribers.clone();
-
+        let has_subscribers = o.subscribers().next().is_some();
         if !no_reply {
-            let mut b = BlobBuf::new();
+            let b = &mut self.scratch;
+            b.reset();
             b.put_u32(attr::OBJID, id);
-            let c = b.nest_start(attr::SUBSCRIBERS);
-            for s in &subscribers {
-                b.put_u32(0, *s);
+            let list = b.nest_start(attr::SUBSCRIBERS);
+            for subscriber in o.subscribers() {
+                b.put_u32(0, subscriber);
             }
-            b.nest_end(c);
+            b.nest_end(list);
             b.put_u32(attr::STATUS, 0);
-            let out = OutMsg::new(
-                ty::STATUS,
-                msg.header.seq,
-                msg.header.peer,
-                b.as_bytes().to_vec(),
+            Self::route(
+                &mut self.clients,
+                &mut self.monitors,
+                &mut self.touched,
+                client,
+                Header {
+                    ty: ty::STATUS,
+                    ..msg.header
+                },
+                Cow::Borrowed(b.as_bytes()),
+                None,
             );
-            self.send(client, out);
         }
-
-        let data = attrs[attr::DATA as usize].map(|a| a.payload);
-        let cred = self.cred_of(client);
-        let who = cred.as_ref().map(|c| (c.user.as_str(), c.group.as_str()));
-        for s in subscribers {
-            let Some(owner) = self.reg.get(s).and_then(|o| o.client) else {
-                continue;
-            };
-            let blob = forward_blob(s, &method, who, data, Some(no_reply));
-            let out = OutMsg::new(ty::INVOKE, msg.header.seq, client, blob);
-            self.send(owner, out);
+        let data = attrs.data;
+        let header = Header {
+            ty: ty::INVOKE,
+            seq: msg.header.seq,
+            peer: client,
+        };
+        if has_subscribers {
+            let who = self
+                .clients
+                .get(&client)
+                .map(|c| (c.user.as_str(), c.group.as_str()));
+            let id_slot = build_forward_blob(&mut self.scratch, 0, method, who, data, no_reply);
+            let frame = self.scratch.as_mut_bytes();
+            for subscriber in o.subscribers() {
+                let Some(owner) = self.reg.get(subscriber).and_then(|o| o.client) else {
+                    continue;
+                };
+                frame[id_slot.clone()].copy_from_slice(&subscriber.to_be_bytes());
+                Self::route(
+                    &mut self.clients,
+                    &mut self.monitors,
+                    &mut self.touched,
+                    owner,
+                    header,
+                    Cow::Borrowed(frame),
+                    None,
+                );
+            }
+        }
+        // A single large notification must not permanently grow the
+        // assembly buffer. Use the existing event batching budget.
+        if has_subscribers || !no_reply {
+            self.scratch.reset_bounded(MAX_EVENT_BATCH);
         }
         Outcome::NoStatus
     }
@@ -1019,16 +908,21 @@ impl Server {
         let Some(o) = self.reg.get_mut(target) else {
             return;
         };
-        let active = !o.subscribers.is_empty();
+        let active = o.subscribers().next().is_some();
         o.invoke_seq = o.invoke_seq.wrapping_add(1);
         let seq = o.invoke_seq;
         let Some(owner) = o.client else { return };
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, target);
-        b.put_u8(attr::ACTIVE, u8::from(active));
-        self.send(
+        self.scratch.reset();
+        self.scratch.put_u32(attr::OBJID, target);
+        self.scratch.put_u8(attr::ACTIVE, u8::from(active));
+        self.send_scratch(
             owner,
-            OutMsg::new(ty::NOTIFY, seq, 0, b.as_bytes().to_vec()),
+            Header {
+                ty: ty::NOTIFY,
+                seq,
+                peer: 0,
+            },
+            None,
         );
     }
 
@@ -1039,12 +933,17 @@ impl Server {
         o.invoke_seq = o.invoke_seq.wrapping_add(1);
         let seq = o.invoke_seq;
         let Some(owner) = o.client else { return };
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, subscriber);
-        b.put_u32(attr::TARGET, target);
-        self.send(
+        self.scratch.reset();
+        self.scratch.put_u32(attr::OBJID, subscriber);
+        self.scratch.put_u32(attr::TARGET, target);
+        self.send_scratch(
             owner,
-            OutMsg::new(ty::UNSUBSCRIBE, seq, 0, b.as_bytes().to_vec()),
+            Header {
+                ty: ty::UNSUBSCRIBE,
+                seq,
+                peer: 0,
+            },
+            None,
         );
     }
 
@@ -1100,14 +999,14 @@ impl Server {
         let mut object = None;
         for f in blob::fields(data) {
             match f.name {
-                "pattern" if pattern.is_none() => pattern = f.as_bytes().map(<[u8]>::to_vec),
+                "pattern" if pattern.is_none() => pattern = f.as_bytes(),
                 "object" if object.is_none() && f.ty == MsgType::Int32 as u32 => {
                     object = f.as_u32()
                 }
                 _ => {}
             }
         }
-        let (Some(mut pattern), Some(object)) = (pattern, object) else {
+        let (Some(pattern), Some(object)) = (pattern, object) else {
             return status::INVALID_ARGUMENT;
         };
         // Registering against a system object id is never allowed.
@@ -1123,26 +1022,26 @@ impl Server {
         if pattern.is_empty() {
             return status::PERMISSION_DENIED;
         }
-        let partial = pattern.last() == Some(&b'*');
-        if partial {
-            pattern.pop();
-        }
-        let cred = self.cred_of(client);
-        if !self.acl.check(
-            cred.as_ref().map(|c| c.as_cred()).as_ref(),
-            Some(&pattern),
-            None,
-            AclType::Listen,
-        ) {
+        let (pattern, partial) = match pattern.strip_suffix(b"*") {
+            Some(prefix) => (prefix, true),
+            None => (pattern, false),
+        };
+        let cred = self.clients.get(&client).map(|c| credentials(c));
+        if !self
+            .acl
+            .check(cred.as_ref(), Some(pattern), AclType::Listen)
+        {
             return status::PERMISSION_DENIED;
         }
         // Keep the vector sorted, inserting after any equal keys so equal
         // patterns fire in registration order.
-        let at = self.patterns.partition_point(|p| p.key <= pattern);
+        let at = self
+            .patterns
+            .partition_point(|p| p.key.as_slice() <= pattern);
         self.patterns.insert(
             at,
             Pattern {
-                key: pattern,
+                key: pattern.to_vec(),
                 partial,
                 obj: object,
             },
@@ -1175,12 +1074,8 @@ impl Server {
             return status::PERMISSION_DENIED;
         }
         let caller = self.clients.get(&client);
-        let cred = caller.map(|c| Cred {
-            uid: c.uid,
-            gid: c.gid,
-            extra_gid: &c.extra_gid,
-        });
-        if !self.acl.check(cred.as_ref(), Some(id), None, AclType::Send) {
+        let cred = caller.map(|c| credentials(c));
+        if !self.acl.check(cred.as_ref(), Some(id), AclType::Send) {
             return status::PERMISSION_DENIED;
         }
         self.dispatch_event(Some(client), id, |b| {
@@ -1232,7 +1127,6 @@ impl Server {
         let batch_events = self.monitors.is_empty();
         self.event_batch.clear();
         let mut batch_owner = None;
-        let mut batch_count = 0usize;
         // Sending only changes client queues/monitors. Patterns and object
         // ownership cannot change until this single-threaded handler returns,
         // so neither a target snapshot nor a payload copy per receiver is
@@ -1271,86 +1165,42 @@ impl Server {
                 seq: self.event_seq,
                 peer: 0,
             };
-            Self::mirror(
-                &mut self.clients,
-                &mut self.monitors,
-                &mut self.touched,
-                owner,
-                &header,
-                blob,
-                true,
-            );
-            if !batch_events {
-                Self::send_event_frame_to(
-                    &mut self.clients,
-                    &mut self.touched,
-                    owner,
-                    header,
-                    blob,
-                );
-                continue;
-            }
-
-            // A stale registry entry has no destination. Do not retain a
-            // previous owner's batch across it; the old path also emits
-            // nothing for this case.
-            if !self.clients.contains_key(&owner) {
-                Self::flush_event_batch_to(
-                    &mut self.clients,
-                    &mut self.touched,
-                    &mut self.event_batch,
-                    batch_owner.take(),
-                );
-                batch_count = 0;
-                continue;
-            }
-
-            if batch_owner != Some(owner) {
-                Self::flush_event_batch_to(
-                    &mut self.clients,
-                    &mut self.touched,
-                    &mut self.event_batch,
-                    batch_owner,
-                );
-                batch_owner = Some(owner);
-                batch_count = 0;
-            }
-
+            // The first direct send starts a run only for a live,
+            // unmonitored destination. Until dispatch returns the client
+            // table is stable, so subsequent frames do not need a lookup.
             let frame_len = Header::LEN + blob.len();
-            if batch_count == 0 {
-                // Preserve the single-frame zero-copy path. Only a later
-                // frame in this same owner run is copied into the batch.
-                Self::send_event_frame_to(
-                    &mut self.clients,
-                    &mut self.touched,
-                    owner,
-                    header,
-                    blob,
-                );
-                batch_count = 1;
-            } else if frame_len <= MAX_EVENT_BATCH
+            if batch_owner == Some(owner)
                 && self.event_batch.len().saturating_add(frame_len) <= MAX_EVENT_BATCH
             {
                 self.event_batch.extend_from_slice(&header.encode());
                 self.event_batch.extend_from_slice(blob);
-                batch_count += 1;
-            } else {
-                // Keep large frames and oversized runs on the old path. A
-                // later small frame starts a fresh run after this direct one.
-                Self::flush_event_batch_to(
+                continue;
+            }
+
+            // Changing owner or exhausting the byte budget ends the run.
+            Self::flush_event_batch_to(
+                &mut self.clients,
+                &mut self.touched,
+                &mut self.event_batch,
+                batch_owner.take(),
+            );
+            if !batch_events {
+                Self::mirror(
                     &mut self.clients,
-                    &mut self.touched,
-                    &mut self.event_batch,
-                    Some(owner),
-                );
-                Self::send_event_frame_to(
-                    &mut self.clients,
+                    &mut self.monitors,
                     &mut self.touched,
                     owner,
-                    header,
+                    &header,
                     blob,
+                    true,
                 );
-                batch_count = 1;
+            }
+            if let Some(client) = self.clients.get_mut(&owner) {
+                client.send_borrowed(header, blob, None);
+                if client.event_needs_sync() {
+                    self.touched.push(owner);
+                }
+                batch_owner = batch_events.then_some(owner);
             }
         }
         Self::flush_event_batch_to(
@@ -1361,25 +1211,6 @@ impl Server {
         );
     }
 
-    /// Send one event using the existing borrowed path and readiness rules.
-    fn send_event_frame_to(
-        clients: &mut HashMap<u32, Box<Client>>,
-        touched: &mut Vec<u32>,
-        owner: u32,
-        header: Header,
-        blob: &[u8],
-    ) {
-        if let Some(client) = clients.get_mut(&owner) {
-            client.send_borrowed(header, blob, None);
-            // A complete direct write leaves no readiness state to change.
-            // Keep the conservative retry cases used by the old inline path.
-            if !client.tx_empty() || client.out_registered || (!client.eof != client.in_registered)
-            {
-                touched.push(owner);
-            }
-        }
-    }
-
     /// Submit the pending same-owner frames as one stream write. The client
     /// helper restores individual queue entries if the write is partial.
     fn flush_event_batch_to(
@@ -1388,18 +1219,13 @@ impl Server {
         event_batch: &mut Vec<u8>,
         owner: Option<u32>,
     ) {
-        let Some(owner) = owner else {
-            event_batch.clear();
+        if event_batch.is_empty() {
             return;
-        };
-        if !event_batch.is_empty() {
-            let frames = event_batch.as_slice();
+        }
+        if let Some(owner) = owner {
             if let Some(client) = clients.get_mut(&owner) {
-                client.send_borrowed_batch(frames);
-                if !client.tx_empty()
-                    || client.out_registered
-                    || (!client.eof != client.in_registered)
-                {
+                client.send_borrowed_batch(event_batch);
+                if client.event_needs_sync() {
                     touched.push(owner);
                 }
             }
@@ -1411,41 +1237,31 @@ impl Server {
         let objects = self
             .clients
             .get(&client)
-            .map(|c| c.objects.clone())
+            .map(|c| c.objects.as_slice())
             .unwrap_or_default();
-        let mut b = BlobBuf::new();
+        let b = &mut self.scratch;
+        b.reset();
         b.put_u32(attr::OBJID, SYSTEM_OBJECT_ACL);
         let d = b.nest_start(attr::DATA);
         b.msg_u32("seq", self.acl.seq);
         let a = b.msg_open_array("acl");
-        for id in objects {
-            let Some(path) = self.reg.get(id).and_then(|o| o.path.clone()) else {
+        for &id in objects.iter().rev() {
+            let Some(path) = self.reg.get(id).and_then(|o| o.path.as_deref()) else {
                 continue;
             };
-            for (entry, priv_acl) in self.acl.private_for(&path) {
-                let t = b.msg_open_table("");
-                b.msg_field(MsgType::String as u32, "obj", &with_nul(&path));
-                if let Some(u) = entry.user() {
-                    b.msg_string("user", u);
-                }
-                if let Some(g) = entry.group() {
-                    b.msg_string("group", g);
-                }
-                // the C daemon stores the file's blobmsg form and echoes it,
-                // so the `acl` table has blobmsg_add_json_element's types
-                owrt_ubus::convert::json_to_fields(&mut b, "acl", priv_acl);
-                b.msg_close(t);
-            }
+            self.acl.append_query_entries(b, path);
         }
         b.msg_close(a);
         b.nest_end(d);
-        let out = OutMsg::new(
-            ty::DATA,
-            msg.header.seq,
-            msg.header.peer,
-            b.as_bytes().to_vec(),
+        self.send_scratch(
+            client,
+            Header {
+                ty: ty::DATA,
+                ..msg.header
+            },
+            None,
         );
-        self.send(client, out);
+        self.scratch.reset_bounded(MAX_EVENT_BATCH);
         Outcome::Status(status::OK)
     }
 
@@ -1465,59 +1281,52 @@ impl Server {
         }
         // attribute order as ubusd_monitor_message puts them: CLIENT, PEER,
         // SEQ, TYPE, SEND, DATA
-        let mut b = BlobBuf::new();
+        let data = blob.get(4..).unwrap_or_default();
+        // One root, five padded scalar attributes and one DATA header.
+        let mut b = BlobBuf::with_capacity(4 + 5 * 8 + 4 + blob::pad4(data.len()));
         b.put_u32(0, client); // UBUS_MONITOR_CLIENT
         b.put_u32(1, header.peer); // UBUS_MONITOR_PEER
         b.put_u32(3, header.seq as u32); // UBUS_MONITOR_SEQ
         b.put_u32(4, header.ty as u32); // UBUS_MONITOR_TYPE
         b.put_u8(2, u8::from(send)); // UBUS_MONITOR_SEND
-        b.put(5, if blob.len() > 4 { &blob[4..] } else { &[] }); // UBUS_MONITOR_DATA
-        let payload = b.as_bytes().to_vec();
-
-        let mons: Vec<u32> = monitors.iter().map(|(c, _)| *c).collect();
-        for m in mons {
-            let seq = {
-                let Some(entry) = monitors.iter_mut().find(|(c, _)| *c == m) else {
-                    continue;
-                };
-                entry.1 = entry.1.wrapping_add(1);
-                entry.1
-            };
-            if let Some(c) = clients.get_mut(&m) {
-                c.send(OutMsg::new(ty::MONITOR, seq, 0, payload.clone()));
-                touched.push(m);
+        b.put(5, data);
+        // Registration is unique per client. No callback can change the
+        // monitor table while these direct sends advance its counters.
+        let payload = b.as_bytes();
+        for (id, seq) in monitors {
+            *seq = seq.wrapping_add(1);
+            if let Some(client) = clients.get_mut(id) {
+                client.send_borrowed(
+                    Header {
+                        ty: ty::MONITOR,
+                        seq: *seq,
+                        peer: 0,
+                    },
+                    payload,
+                    None,
+                );
+                touched.push(*id);
             }
         }
     }
 }
 
-/// The type each ubus attribute must have, from `ubus_policy` in
-/// ubusd_proto.c. Anything not listed is unconstrained.
-fn policy_type(id: u32) -> Option<u32> {
-    Some(match id {
-        attr::SIGNATURE => 1,                                         // NESTED
-        attr::OBJTYPE | attr::OBJID | attr::STATUS => 6,              // INT32
-        attr::OBJPATH | attr::METHOD | attr::USER | attr::GROUP => 3, // STRING
-        _ => return None,
-    })
+/// Keep only what a handler can use, borrowing names and opaque data from
+/// the frame. Forwarded replies retain the entire original wire payload.
+/// Caller credentials always come from the connection, never USER or GROUP.
+#[derive(Default)]
+struct Attributes<'a> {
+    object: Option<u32>,
+    object_type: Option<u32>,
+    status: Option<u32>,
+    path: Option<&'a [u8]>,
+    method: Option<&'a [u8]>,
+    signature: Option<&'a [u8]>,
+    data: Option<&'a [u8]>,
+    target: Option<u32>,
+    no_reply: Option<&'a [u8]>,
 }
 
-/// `blob_check_type` for the types the ubus policy uses.
-fn check_policy(ty: u32, payload: &[u8]) -> bool {
-    match ty {
-        3 => !payload.is_empty() && payload[payload.len() - 1] == 0, // STRING
-        6 => payload.len() == 4,                                     // INT32
-        _ => true, // NESTED and the unconstrained ones have minlen 0
-    }
-}
-
-/// Top-level attributes of a message payload, indexed by attribute id --
-/// `ubus_parse_msg`, i.e. `blob_parse_untrusted` under `ubus_policy`.
-///
-/// Attributes that fail the policy are *dropped*, not rejected: the handler
-/// then sees the attribute as absent and usually answers INVALID_ARGUMENT.
-/// Skipping this filter would let, for example, an OBJPATH that is not
-/// NUL-terminated reach a handler that the C daemon never lets it reach.
 fn short_attr(payload: &[u8], offset: usize) -> bool {
     payload.get(offset..offset + 4).is_some_and(|raw| {
         matches!(
@@ -1535,8 +1344,13 @@ fn target_u32(payload: &[u8]) -> Option<u32> {
         .map(|raw| u32::from_be_bytes(raw.try_into().unwrap()))
 }
 
-fn attrs_of(payload: &[u8]) -> [Option<blob::Attr<'_>>; attr::MAX] {
-    let mut out: [Option<blob::Attr<'_>>; attr::MAX] = Default::default();
+/// Project ubus_policy onto the fields used for dispatch. A bad number
+/// or string is skipped, not an error: the last *valid* value still wins.
+// Each handler consumes a different subset. Let the optimizer discard
+// unused slots and their decoding even in the larger dispatchers.
+#[inline(always)]
+fn attrs_of(payload: &[u8]) -> Attributes<'_> {
+    let mut out = Attributes::default();
     let mut offset = 0usize;
     // blob::attr_at already stops where blob_for_each_attr_len does: when the
     // PADDED length of an attribute no longer fits
@@ -1551,53 +1365,48 @@ fn attrs_of(payload: &[u8]) -> [Option<blob::Attr<'_>>; attr::MAX] {
             break;
         };
         offset = next;
-        if (item.id as usize) >= attr::MAX {
-            continue;
-        }
-        if let Some(ty) = policy_type(item.id) {
-            if !check_policy(ty, item.payload) {
-                continue;
+        let bytes = item.payload;
+        match item.id {
+            attr::OBJID | attr::OBJTYPE | attr::STATUS => {
+                let Ok(raw) = bytes.try_into() else { continue };
+                let number = Some(u32::from_be_bytes(raw));
+                match item.id {
+                    attr::OBJID => out.object = number,
+                    attr::OBJTYPE => out.object_type = number,
+                    _ => out.status = number,
+                }
             }
+            attr::OBJPATH if bytes.last() == Some(&0) => out.path = Some(bytes),
+            attr::METHOD if bytes.last() == Some(&0) => out.method = Some(bytes),
+            attr::SIGNATURE => out.signature = Some(bytes),
+            attr::DATA => out.data = Some(bytes),
+            attr::NO_REPLY => out.no_reply = Some(bytes),
+            // TARGET has no policy width. Even a short final occurrence
+            // supersedes any earlier value, and the handler rejects it.
+            attr::TARGET => out.target = target_u32(bytes),
+            _ => {}
         }
-        // a later attribute of the same id replaces an earlier one
-        out[item.id as usize] = Some(item);
     }
     out
 }
 
-fn with_nul(s: &[u8]) -> Vec<u8> {
-    let mut v = s.to_vec();
-    v.push(0);
-    v
-}
-
 /// The payload ubusd builds when relaying a call to the object's owner
 /// (`ubusd_forward_invoke`); `who` is the caller's user and group names.
-fn forward_blob(
-    objid: u32,
-    method: &[u8],
-    who: Option<(&str, &str)>,
-    data: Option<&[u8]>,
-    no_reply: Option<bool>,
-) -> Vec<u8> {
-    let mut b = BlobBuf::new();
-    build_forward_blob(&mut b, objid, method, who, data, no_reply);
-    b.as_bytes().to_vec()
-}
-
 fn build_forward_blob(
     b: &mut BlobBuf,
     objid: u32,
     method: &[u8],
     who: Option<(&str, &str)>,
     data: Option<&[u8]>,
-    no_reply: Option<bool>,
-) {
+    no_reply: bool,
+) -> std::ops::Range<usize> {
     b.reset();
-    if no_reply == Some(true) {
+    if no_reply {
         b.put_u8(attr::NO_REPLY, 1);
     }
     b.put_u32(attr::OBJID, objid);
+    // The aligned u32 ends the current buffer, with or without NO_REPLY.
+    let end = 4 + b.payload().len();
     b.put_string_bytes(attr::METHOD, method);
     if let Some((user, group)) = who {
         b.put_string(attr::USER, user);
@@ -1606,6 +1415,7 @@ fn build_forward_blob(
     if let Some(d) = data {
         b.put(attr::DATA, d);
     }
+    end - 4..end
 }
 
 /// Overwrite the first attribute's u32 payload -- the OBJID placeholder in an
@@ -1616,6 +1426,26 @@ fn patch_first_u32(blob: &mut [u8], value: u32) {
     }
 }
 
+/// As in ubus_create_obj_type, a rejected signature yields a typeless
+/// object. A present, empty signature instead defines a valid empty type.
+fn signature_methods(payload: &[u8]) -> Option<Vec<obj::Method>> {
+    let mut methods = Vec::new();
+    let mut offset = 0;
+    loop {
+        // C visits short raw attributes and rejects them as methods. Do
+        // not let an early iterator stop turn one into an empty signature.
+        if short_attr(payload, offset) {
+            return None;
+        }
+        let Some((item, next)) = blob::attr_at(payload, offset) else {
+            return Some(methods);
+        };
+        let name = check_method(&item)?;
+        methods.push(obj::Method::new(method_blob(&item, name)));
+        offset = next;
+    }
+}
+
 /// The wire bytes of an attribute: its 4-byte header plus payload, unpadded --
 /// what `blobmsg_add_blob` copies.
 // C blobmsg_add_blob() rebuilds the method's outer header using strlen,
@@ -1623,8 +1453,8 @@ fn patch_first_u32(blob: &mut [u8], value: u32) {
 // at registration rather than preserving an embedded-NUL suffix on lookup.
 fn method_blob(a: &blob::Attr, name: &[u8]) -> Vec<u8> {
     let declared = u16::from_be_bytes(a.payload[..2].try_into().unwrap()) as usize;
-    let data = &a.payload[crate::client::pad4(2 + declared + 1)..];
-    let header = 4 + crate::client::pad4(2 + name.len() + 1);
+    let data = &a.payload[blob::pad4(2 + declared + 1)..];
+    let header = 4 + blob::pad4(2 + name.len() + 1);
     let raw = header + data.len();
     let mut v = Vec::with_capacity(raw);
     v.extend_from_slice(&((a.id << 24) | blob::EXTENDED | raw as u32).to_be_bytes());
@@ -1688,51 +1518,65 @@ fn check_method<'a>(a: &blob::Attr<'a>) -> Option<&'a [u8]> {
 mod tests {
     use super::*;
 
-    fn attr_bytes(id: u32, payload: &[u8]) -> Vec<u8> {
-        let raw = 4 + payload.len();
-        let mut v = (((id << 24) & 0x7f00_0000) | raw as u32)
-            .to_be_bytes()
-            .to_vec();
-        v.extend_from_slice(payload);
-        while !v.len().is_multiple_of(4) {
-            v.push(0);
+    #[test]
+    fn attributes_keep_the_last_valid_number_and_name() {
+        let mut b = BlobBuf::new();
+        for field in [attr::STATUS, attr::OBJID, attr::OBJTYPE] {
+            b.put(field, &[0, 1]);
+            b.put(field, &[0, 0, 0, 0, 1]);
         }
-        v
-    }
-
-    #[test]
-    fn string_attrs_must_be_nul_terminated() {
-        let good = attr_bytes(attr::OBJPATH, b"session\0");
-        assert!(attrs_of(&good)[attr::OBJPATH as usize].is_some());
-        // the terminator mutated away: libubox drops the attribute, so the
-        // handler sees no path at all and dumps every object instead
-        let bad = attr_bytes(attr::OBJPATH, b"session\xe4");
-        assert!(attrs_of(&bad)[attr::OBJPATH as usize].is_none());
-        let empty = attr_bytes(attr::OBJPATH, b"");
-        assert!(attrs_of(&empty)[attr::OBJPATH as usize].is_none());
-    }
-
-    #[test]
-    fn int32_attrs_must_be_exactly_four_bytes() {
-        assert!(attrs_of(&attr_bytes(attr::OBJID, &[0, 0, 0, 1]))[attr::OBJID as usize].is_some());
-        assert!(attrs_of(&attr_bytes(attr::OBJID, &[0, 1]))[attr::OBJID as usize].is_none());
-        assert!(
-            attrs_of(&attr_bytes(attr::OBJID, &[0, 0, 0, 0, 1]))[attr::OBJID as usize].is_none()
+        for field in [attr::METHOD, attr::OBJPATH] {
+            b.put(field, b"");
+            b.put(field, b"session\xe4");
+        }
+        let attrs = attrs_of(b.payload());
+        assert_eq!(
+            (attrs.status, attrs.object, attrs.object_type),
+            (None, None, None)
         );
+        assert_eq!((attrs.method, attrs.path), (None, None));
+        for (field, expected) in [
+            (attr::STATUS, 0),
+            (attr::OBJID, 0x11223344),
+            (attr::OBJTYPE, 4000),
+        ] {
+            b.put_u32(field, 3);
+            b.put_u32(field, expected);
+            b.put(field, &[0, 1]);
+        }
+        b.put_string(attr::METHOD, "set");
+        b.put_string(attr::METHOD, "get");
+        b.put(attr::METHOD, b"skip");
+        b.put_string(attr::OBJPATH, "config");
+        b.put(attr::OBJPATH, b"session\0suffix\0");
+        b.put(attr::OBJPATH, b"");
+        let attrs = attrs_of(b.payload());
+        assert_eq!(attrs.status, Some(0));
+        assert_eq!(attrs.object, Some(0x11223344));
+        assert_eq!(attrs.object_type, Some(4000));
+        assert_eq!(obj::cstr_bytes(attrs.method.unwrap()), b"get");
+        assert_eq!(obj::cstr_bytes(attrs.path.unwrap()), b"session");
     }
 
     #[test]
-    fn unconstrained_attrs_pass_any_payload() {
-        assert!(attrs_of(&attr_bytes(attr::DATA, &[1, 2, 3]))[attr::DATA as usize].is_some());
-        assert!(attrs_of(&attr_bytes(attr::NO_REPLY, &[]))[attr::NO_REPLY as usize].is_some());
-    }
-
-    #[test]
-    fn a_later_attribute_replaces_an_earlier_one() {
-        let mut buf = attr_bytes(attr::OBJID, &[0, 0, 0, 1]);
-        buf.extend_from_slice(&attr_bytes(attr::OBJID, &[0, 0, 0, 2]));
-        let got = attrs_of(&buf)[attr::OBJID as usize].unwrap();
-        assert_eq!(got.as_u32(), Some(2));
+    fn attributes_keep_unconstrained_bytes_and_empty_values() {
+        let mut b = BlobBuf::new();
+        b.put(attr::SIGNATURE, &[]);
+        b.put(attr::DATA, &[1, 2, 3]);
+        b.put_u8(attr::NO_REPLY, 1);
+        b.put(attr::NO_REPLY, &[]);
+        b.put(attr::TARGET, &[1, 2, 3, 4, 5]);
+        b.put(attr::MAX as u32, b"unused");
+        let attrs = attrs_of(b.payload());
+        assert_eq!(attrs.signature.unwrap(), &[]);
+        assert_eq!(attrs.data.unwrap(), &[1, 2, 3]);
+        assert_eq!(attrs.no_reply.unwrap(), &[]);
+        assert_eq!(attrs.target, Some(0x01020304));
+        b.put(attr::TARGET, &[]);
+        b.put(attr::DATA, &[]);
+        let attrs = attrs_of(b.payload());
+        assert_eq!(attrs.target, None);
+        assert_eq!(attrs.data.unwrap(), &[]);
     }
 
     #[test]
@@ -1755,7 +1599,7 @@ mod tests {
             let mut payload = (wire_name.len() as u16).to_be_bytes().to_vec();
             payload.extend_from_slice(wire_name);
             payload.push(0);
-            payload.resize(crate::client::pad4(payload.len()), 0);
+            payload.resize(blob::pad4(payload.len()), 0);
             let attr = blob::Attr {
                 id: 2,
                 extended: true,
@@ -1924,9 +1768,9 @@ mod tests {
         use std::io::Read;
         use std::os::unix::net::UnixStream;
 
-        // No type, a newly declared type, a reused type, and an invalid
-        // signature cover both DATA sizes and successful typeless creation.
-        for kind in 0..4 {
+        // Declared, shared, unknown and absent types. An explicit type id
+        // wins over a simultaneous signature, but the latter requests echo.
+        for kind in 0..6 {
             let mut s = Server::new(String::new()).unwrap();
             let (caller, mut peer) = lookup_client();
             s.clients.insert(2000, Box::new(caller));
@@ -1940,13 +1784,26 @@ mod tests {
 
             let mut request = BlobBuf::new();
             request.put_string(attr::OBJPATH, "reply.test");
+            let mut shared = None;
             match kind {
                 1 => {
                     request.put(attr::SIGNATURE, &[]);
                 }
-                2 => {
-                    let type_id = s.reg.new_type(Vec::new()).unwrap();
+                2 | 4 => {
+                    let other = s
+                        .reg
+                        .create(Some(obj::Signature::Defined(Vec::new())), Some(4001))
+                        .unwrap();
+                    let type_id = s.reg.get(other).unwrap().type_id.unwrap();
+                    shared = Some((other, type_id));
                     request.put_u32(attr::OBJTYPE, type_id);
+                    if kind == 4 {
+                        request.put(attr::SIGNATURE, &[]);
+                    }
+                }
+                5 => {
+                    request.put_u32(attr::OBJTYPE, 1);
+                    request.put(attr::SIGNATURE, &[]);
                 }
                 3 => {
                     request.put(attr::SIGNATURE, &[0, 0, 0, 1]);
@@ -1984,10 +1841,16 @@ mod tests {
             event.nest_end(data);
             let mut reply = BlobBuf::new();
             reply.put_u32(attr::OBJID, id);
-            if kind == 1 {
-                reply.put_u32(attr::OBJTYPE, s.reg.get(id).unwrap().type_id.unwrap());
+            let registered = s.reg.get(id).unwrap().type_id;
+            if let Some((_, type_id)) = shared {
+                assert_eq!(registered, Some(type_id));
+                assert_eq!(s.reg.types[&type_id].refcount, 2);
+            } else {
+                assert_eq!(registered.is_some(), kind == 1);
             }
-            assert_eq!(reply.as_bytes().len(), if kind == 1 { 20 } else { 12 });
+            if matches!(kind, 1 | 4) {
+                reply.put_u32(attr::OBJTYPE, registered.unwrap());
+            }
             let mut ok = BlobBuf::new();
             ok.put_u32(attr::STATUS, status::OK as u32);
             let actual = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
@@ -2051,7 +1914,78 @@ mod tests {
                 (s.reg.objects.len(), s.reg.types.len(), s.obj_event_seq),
                 before
             );
+            if let Some((other, type_id)) = shared {
+                // A failed duplicate-path publication released its own claim.
+                assert_eq!(s.reg.types[&type_id].refcount, 2);
+                s.free_object(id);
+                assert_eq!(s.reg.types[&type_id].refcount, 1);
+                s.reg.destroy(other);
+                assert!(!s.reg.types.contains_key(&type_id));
+            }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn acl_query_preserves_newest_object_first_then_matching_entry_order() {
+        let mut s = Server::new(String::new()).unwrap();
+        s.acl = Acl::query_fixture();
+        let (caller, mut peer) = lookup_client();
+        s.clients.insert(2000, Box::new(caller));
+        let mut request = |ty, mut b: BlobBuf| {
+            assert!(s.receive(
+                2000,
+                InMsg {
+                    header: Header {
+                        ty,
+                        seq: 27,
+                        peer: 32
+                    },
+                    blob: Cow::Borrowed(b.as_bytes()),
+                    fd: None,
+                }
+            ));
+            let replies = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
+            assert_eq!(replies.len(), 2);
+            for ((h, _), ty) in replies.iter().zip([ty::DATA, ty::STATUS]) {
+                assert_eq!((h.ty, h.seq, h.peer), (ty, 27, 32));
+            }
+            let mut ok = BlobBuf::new();
+            ok.put_u32(attr::STATUS, 0);
+            assert_eq!(replies[1].1, ok.as_bytes());
+            replies.into_iter().next().unwrap().1
+        };
+        for path in [Some("service.a"), None, Some("other"), Some("service.b")] {
+            let mut add = BlobBuf::new();
+            if let Some(path) = path {
+                add.put_string(attr::OBJPATH, path);
+            }
+            request(ty::ADD_OBJECT, add);
+        }
+        let mut query = BlobBuf::new();
+        query
+            .put_u32(attr::OBJID, SYSTEM_OBJECT_ACL)
+            .put_string(attr::METHOD, "query");
+        let mut expected = BlobBuf::new();
+        expected.put_u32(attr::OBJID, SYSTEM_OBJECT_ACL);
+        let data = expected.nest_start(attr::DATA);
+        expected.msg_u32("seq", 13);
+        let grants = expected.msg_open_array("acl");
+        for (path, kind, name, read) in [
+            ("service.b", "user", "alice", true),
+            ("service.b", "group", "staff", false),
+            ("service.a", "user", "alice", true),
+        ] {
+            let item = expected.msg_open_table("");
+            expected.msg_string("obj", path).msg_string(kind, name);
+            let acl = expected.msg_open_table("acl");
+            expected.msg_bool("read", read);
+            expected.msg_close(acl);
+            expected.msg_close(item);
+        }
+        expected.msg_close(grants);
+        expected.nest_end(data);
+        assert_eq!(request(ty::INVOKE, query), expected.as_bytes());
     }
 
     #[cfg(target_os = "linux")]
@@ -2075,7 +2009,7 @@ mod tests {
             ("missing client", None, status::OK),
         ] {
             let mut s = Server::new(String::new()).unwrap();
-            s.acl = Acl::send_group_fixture("group.event", 42);
+            s.acl = Acl::send_group_fixture();
             let (mut caller, _peer) = lookup_client();
             if let Some((uid, gid, extra_gid)) = credentials {
                 caller.uid = uid;
@@ -2194,12 +2128,7 @@ mod tests {
             "deleted listener patterns must not survive"
         );
         assert_eq!(frames[0].0.seq, 2);
-        assert_eq!(
-            attrs_of(&frames[0].1[4..])[attr::OBJID as usize]
-                .unwrap()
-                .as_u32(),
-            Some(4000)
-        );
+        assert_eq!(attrs_of(&frames[0].1[4..]).object, Some(4000));
     }
 
     #[cfg(target_os = "linux")]
@@ -2232,12 +2161,15 @@ mod tests {
         let mut filler = BlobBuf::new();
         filler.put(attr::DATA, &vec![0x5a; 32768]);
         for id in [OWNER, MONITOR] {
-            s.clients.get_mut(&id).unwrap().send(OutMsg::new(
-                ty::DATA,
-                0,
-                0,
-                filler.as_bytes().to_vec(),
-            ));
+            s.clients.get_mut(&id).unwrap().send_frame(
+                Header {
+                    ty: ty::DATA,
+                    seq: 0,
+                    peer: 0,
+                },
+                Cow::Owned(filler.as_bytes().to_vec()),
+                None,
+            );
             assert!(
                 !s.clients[&id].tx_empty(),
                 "fixture must queue before invoke"
@@ -2383,77 +2315,28 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn direct_event_write_does_not_mark_interest_dirty() {
-        let mut s = Server::new(String::new()).unwrap();
-        let (owner, mut peer) = lookup_client();
-        s.clients.insert(2000, Box::new(owner));
-        s.reg.create(None, Some(4000)).unwrap();
-        s.reg.get_mut(4000).unwrap().client = Some(2000);
-        s.patterns.push(Pattern {
-            key: b"event".to_vec(),
-            partial: false,
-            obj: 4000,
-        });
-        s.dispatch_event(None, b"event", |b| {
-            b.put_u32(attr::OBJID, 0);
-            b.put_string(attr::METHOD, "event");
-        });
-        assert!(s.touched.is_empty());
-        let mut buf = [0u8; 128];
-        let n = std::io::Read::read(&mut peer, &mut buf).unwrap();
-        assert!(n > 0);
-    }
-
-    #[cfg(target_os = "linux")]
-    fn check_event_round_wrap(last_seen: u32) {
-        let mut s = Server::new(String::new()).unwrap();
-        let (owner, mut peer) = lookup_client();
-        s.clients.insert(2000, Box::new(owner));
-        s.reg.create(None, Some(4000)).unwrap();
-        let o = s.reg.get_mut(4000).unwrap();
-        o.client = Some(2000);
-        o.event_seen = last_seen;
-        for _ in 0..2 {
+    fn event_round_wrap_delivers_once_for_unseen_old_and_recent_listeners() {
+        for last_seen in [0, 1, u32::MAX] {
+            let (mut s, mut peer) = event_server_with_owner(&[4000]);
+            s.reg.get_mut(4000).unwrap().event_seen = last_seen;
             s.patterns.push(Pattern {
                 key: b"event".to_vec(),
                 partial: false,
                 obj: 4000,
             });
+            s.obj_event_seq = u32::MAX;
+            simple_event(&mut s);
+            let frames = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
+            assert_eq!(
+                frames.len(),
+                1,
+                "last_seen={last_seen}: omitted or duplicated"
+            );
+            assert_eq!(
+                (frames[0].0.ty, frames[0].0.seq, frames[0].0.peer),
+                (ty::INVOKE, 1, 0)
+            );
         }
-        s.obj_event_seq = u32::MAX;
-        s.dispatch_event(None, b"event", |b| {
-            b.put_u32(attr::OBJID, 0);
-            b.put_string(attr::METHOD, "event");
-            b.put(attr::DATA, &[]);
-        });
-        let frames = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
-        assert_eq!(
-            frames.len(),
-            1,
-            "last_seen={last_seen}: wrap must deliver once, not omit or duplicate"
-        );
-        assert_eq!(
-            (frames[0].0.ty, frames[0].0.seq, frames[0].0.peer),
-            (ty::INVOKE, 1, 0)
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn event_round_wrap_unseen_listener() {
-        check_event_round_wrap(0);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn event_round_wrap_old_epoch_listener() {
-        check_event_round_wrap(1);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn event_round_wrap_recent_listener() {
-        check_event_round_wrap(u32::MAX);
     }
 
     #[cfg(target_os = "linux")]
@@ -2550,72 +2433,46 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn same_owner_event_batch_preserves_each_frame() {
-        let objects = [4000, 4001, 4002];
-        let (mut server, mut peer) = event_server_with_owner(&objects);
-        simple_event(&mut server);
-        let frames = lookup_frames(&drain_lookup(&mut server, 2000, &mut peer));
-        assert_eq!(frames.len(), objects.len());
-        assert!(server.event_batch.is_empty());
-        for (i, ((header, blob), object)) in frames.iter().zip(objects).enumerate() {
-            assert_eq!(
-                (header.ty, header.seq, header.peer),
-                (ty::INVOKE, i as u16 + 1, 0)
-            );
-            assert_eq!(
-                attrs_of(&blob[4..])[attr::OBJID as usize].unwrap().as_u32(),
-                Some(object)
-            );
-            assert_eq!(
-                attrs_of(&blob[4..])[attr::METHOD as usize].unwrap().payload,
-                b"event\0"
-            );
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn interleaved_owners_keep_per_client_and_global_event_order() {
-        let mut server = Server::new(String::new()).unwrap();
-        let (a, mut a_peer) = lookup_client();
-        let (b, mut b_peer) = lookup_client();
-        server.clients.insert(2000, Box::new(a));
-        server.clients.insert(2001, Box::new(b));
-        for (object, owner) in [(4000, 2000), (4001, 2001), (4002, 2000)] {
-            server.reg.create(None, Some(object)).unwrap();
-            server.reg.get_mut(object).unwrap().client = Some(owner);
-            server.patterns.push(Pattern {
-                key: b"event".to_vec(),
-                partial: false,
-                obj: object,
+    fn direct_and_batched_events_preserve_clean_interests_complete_bytes_and_global_order() {
+        // Single send; one batch; alternating owners; pending batches at
+        // changes of owner and at a stale destination (2, with no socket).
+        for owners in [&[0][..], &[0, 0, 0], &[0, 1, 0], &[0, 0, 1, 1, 2, 0, 0]] {
+            let mut s = Server::new(String::new()).unwrap();
+            let mut peers = [0, 1].map(|index| {
+                let (client, peer) = lookup_client();
+                s.clients.insert(2000 + index, Box::new(client));
+                peer
             });
+            for (i, &owner) in owners.iter().enumerate() {
+                let id = 4000 + i as u32;
+                s.reg.create(None, Some(id)).unwrap();
+                s.reg.get_mut(id).unwrap().client = Some(2000 + owner);
+                s.patterns.push(Pattern {
+                    key: b"event".to_vec(),
+                    partial: false,
+                    obj: id,
+                });
+            }
+            simple_event(&mut s);
+            assert!(s.touched.is_empty());
+            for (index, peer) in peers.iter_mut().enumerate() {
+                let frames = lookup_frames(&drain_lookup(&mut s, 2000 + index as u32, peer));
+                let mut got = frames.iter();
+                for (i, &owner) in owners.iter().enumerate() {
+                    if owner != index as u32 {
+                        continue;
+                    }
+                    let (h, body) = got.next().expect("missing event");
+                    assert_eq!((h.ty, h.seq, h.peer), (ty::INVOKE, i as u16 + 1, 0));
+                    let mut expected = BlobBuf::new();
+                    expected.put_u32(attr::OBJID, 4000 + i as u32);
+                    expected.put_string(attr::METHOD, "event");
+                    expected.msg_u32("value", 0x1234_5678);
+                    assert_eq!(body, expected.as_bytes());
+                }
+                assert!(got.next().is_none());
+            }
         }
-        simple_event(&mut server);
-        let a_frames = lookup_frames(&drain_lookup(&mut server, 2000, &mut a_peer));
-        let b_frames = lookup_frames(&drain_lookup(&mut server, 2001, &mut b_peer));
-        assert_eq!(
-            a_frames.iter().map(|(h, _)| h.seq).collect::<Vec<_>>(),
-            [1, 3]
-        );
-        assert_eq!(b_frames.iter().map(|(h, _)| h.seq).collect::<Vec<_>>(), [2]);
-        assert_eq!(
-            attrs_of(&a_frames[0].1[4..])[attr::OBJID as usize]
-                .unwrap()
-                .as_u32(),
-            Some(4000)
-        );
-        assert_eq!(
-            attrs_of(&a_frames[1].1[4..])[attr::OBJID as usize]
-                .unwrap()
-                .as_u32(),
-            Some(4002)
-        );
-        assert_eq!(
-            attrs_of(&b_frames[0].1[4..])[attr::OBJID as usize]
-                .unwrap()
-                .as_u32(),
-            Some(4001)
-        );
     }
 
     #[cfg(target_os = "linux")]
@@ -2661,22 +2518,26 @@ mod tests {
         let (mut server, mut peer) = event_server_with_owner(&[4000, 4001, 4002]);
         let mut filler = BlobBuf::new();
         filler.put(attr::DATA, &[0x5a; 32 * 1024]);
-        server.clients.get_mut(&2000).unwrap().send(OutMsg::new(
-            ty::DATA,
-            0,
-            0,
-            filler.as_bytes().to_vec(),
-        ));
+        server.clients.get_mut(&2000).unwrap().send_frame(
+            Header {
+                ty: ty::DATA,
+                seq: 0,
+                peer: 0,
+            },
+            Cow::Owned(filler.as_bytes().to_vec()),
+            None,
+        );
+        assert!(!server.clients[&2000].tx_empty());
         simple_event(&mut server);
+        assert!(server.touched.contains(&2000));
+        server.scratch.reset();
+        server.scratch.put_u32(attr::OBJID, 42);
         let frames = lookup_frames(&drain_lookup(&mut server, 2000, &mut peer));
         assert_eq!(frames.len(), 4);
         assert_eq!(frames[0].0.ty, ty::DATA);
         for (i, (header, blob)) in frames.iter().skip(1).enumerate() {
             assert_eq!((header.ty, header.seq), (ty::INVOKE, i as u16 + 1));
-            assert_eq!(
-                attrs_of(&blob[4..])[attr::OBJID as usize].unwrap().as_u32(),
-                Some(4000 + i as u32)
-            );
+            assert_eq!(attrs_of(&blob[4..]).object, Some(4000 + i as u32));
         }
     }
 
@@ -2707,7 +2568,10 @@ mod tests {
             let mut expected = Vec::new();
             for i in 0..count {
                 let id = 4000 + i;
-                server.reg.create(Some(TYPE), Some(id)).unwrap();
+                server
+                    .reg
+                    .create(Some(obj::Signature::Existing(TYPE)), Some(id))
+                    .unwrap();
                 assert!(server
                     .reg
                     .set_path(id, &format!("lookup.{i:04}").into_bytes()));
@@ -2751,12 +2615,7 @@ mod tests {
                 let (header, blob) = group.last().unwrap();
                 assert_eq!(header.ty, ty::STATUS);
                 assert_eq!(header.seq, 10 + sequence as u16);
-                assert_eq!(
-                    attrs_of(&blob[4..])[attr::STATUS as usize]
-                        .unwrap()
-                        .as_u32(),
-                    Some(0)
-                );
+                assert_eq!(attrs_of(&blob[4..]).status, Some(0));
             }
         }
     }
@@ -2789,7 +2648,10 @@ mod tests {
             let mut expected = Vec::new();
             for i in 0..12 {
                 let id = FIRST + i;
-                server.reg.create(Some(TYPE), Some(id)).unwrap();
+                server
+                    .reg
+                    .create(Some(obj::Signature::Existing(TYPE)), Some(id))
+                    .unwrap();
                 assert!(server
                     .reg
                     .set_path(id, &format!("lookup.{i:02}").into_bytes()));
@@ -2819,7 +2681,10 @@ mod tests {
             let removed = server.reg.by_path(&next).unwrap();
             server.reg.destroy(removed).unwrap();
             if change == "recreate" {
-                server.reg.create(Some(TYPE), Some(9000)).unwrap();
+                server
+                    .reg
+                    .create(Some(obj::Signature::Existing(TYPE)), Some(9000))
+                    .unwrap();
                 assert!(server.reg.set_path(9000, &next));
                 assert!(server.build_obj(CALLER, 9000));
                 expected[1] = server.scratch.as_bytes().to_vec();
@@ -2833,10 +2698,16 @@ mod tests {
             }
             // A newly inserted path before the saved lower bound must not
             // restart the completed prefix or appear in this continuation.
-            server.reg.create(Some(TYPE), Some(9001)).unwrap();
+            server
+                .reg
+                .create(Some(obj::Signature::Existing(TYPE)), Some(9001))
+                .unwrap();
             assert!(server.reg.set_path(9001, b"lookup.00a"));
             if pattern != "*" {
-                server.reg.create(Some(TYPE), Some(9002)).unwrap();
+                server
+                    .reg
+                    .create(Some(obj::Signature::Existing(TYPE)), Some(9002))
+                    .unwrap();
                 assert!(server.reg.set_path(9002, b"outside"));
             }
             // The first DATA is partially sent and queued. Deleting its
@@ -2856,12 +2727,182 @@ mod tests {
             assert_eq!(header.ty, ty::STATUS);
             assert_eq!(header.seq, 0xabcd);
             assert_eq!(header.peer, 0x12345678);
-            assert_eq!(
-                attrs_of(&blob[4..])[attr::STATUS as usize]
-                    .unwrap()
-                    .as_u32(),
-                Some(0)
-            );
+            assert_eq!(attrs_of(&blob[4..]).status, Some(0));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notification_preserves_subscriber_order_optional_status_and_monitor_sequences() {
+        for no_reply in [false, true] {
+            let mut s = Server::new(String::new()).unwrap();
+            let mut peers = [2000, 2001, 2002, 2003].map(|id| {
+                let (client, peer) = lookup_client();
+                s.clients.insert(id, Box::new(client));
+                peer
+            });
+            let source = s.clients.get_mut(&2000).unwrap();
+            source.user = "client".into();
+            source.group = "group".into();
+            s.monitors = vec![(2002, 41), (2003, u16::MAX - 1)];
+            for id in 4000..=4002 {
+                s.reg.create(None, Some(id)).unwrap();
+                s.reg.get_mut(id).unwrap().client = Some(if id == 4000 { 2000 } else { 2001 });
+            }
+            // Duplicate subscriptions are distinct, newest first.
+            for id in [4001, 4001, 4002] {
+                s.reg.subscribe(id, 4000);
+            }
+            let mut body = BlobBuf::new();
+            body.msg_string("value", &"x".repeat(16_384));
+            let mut raw = BlobBuf::new();
+            raw.put_u32(attr::OBJID, 4000);
+            raw.put_string_bytes(attr::METHOD, b"event\xff");
+            raw.put(attr::DATA, body.payload());
+            if no_reply {
+                raw.put_u8(attr::NO_REPLY, 1);
+            }
+            let header = Header {
+                ty: ty::NOTIFY,
+                seq: 77,
+                peer: 4000,
+            };
+            let mut input = raw.as_bytes().to_vec();
+            assert!(s.receive(
+                2000,
+                InMsg {
+                    header,
+                    blob: Cow::Borrowed(&input),
+                    fd: None
+                }
+            ));
+            assert!(!s.clients[&2001].tx_empty());
+            input.fill(0xa5);
+            s.scratch.reset();
+            s.scratch.put_u32(attr::OBJID, 0xdeadbeef);
+
+            let mut expected = vec![(2000, header, raw.as_bytes().to_vec())];
+            let subscribers = [4002, 4001, 4001];
+            let responses = lookup_frames(&drain_lookup(&mut s, 2000, &mut peers[0]));
+            assert_eq!(responses.len(), usize::from(!no_reply));
+            if !no_reply {
+                let mut status = BlobBuf::new();
+                status.put_u32(attr::OBJID, 4000);
+                let list = status.nest_start(attr::SUBSCRIBERS);
+                for id in subscribers {
+                    status.put_u32(0, id);
+                }
+                status.nest_end(list);
+                status.put_u32(attr::STATUS, 0);
+                let h = Header {
+                    ty: ty::STATUS,
+                    ..header
+                };
+                assert_eq!(responses[0].0.encode(), h.encode());
+                assert_eq!(responses[0].1, status.as_bytes());
+                expected.push((2000, h, status.as_bytes().to_vec()));
+            }
+            let forwarded = lookup_frames(&drain_lookup(&mut s, 2001, &mut peers[1]));
+            assert_eq!(forwarded.len(), subscribers.len());
+            for ((actual, payload), id) in forwarded.into_iter().zip(subscribers) {
+                let h = Header {
+                    ty: ty::INVOKE,
+                    seq: 77,
+                    peer: 2000,
+                };
+                let mut b = BlobBuf::new();
+                if no_reply {
+                    b.put_u8(attr::NO_REPLY, 1);
+                }
+                b.put_u32(attr::OBJID, id);
+                b.put_string_bytes(attr::METHOD, b"event\xff");
+                b.put_string(attr::USER, "client");
+                b.put_string(attr::GROUP, "group");
+                b.put(attr::DATA, body.payload());
+                assert_eq!(actual.encode(), h.encode());
+                assert_eq!(payload, b.as_bytes());
+                expected.push((2001, h, payload));
+            }
+            for (index, initial) in [(2, 41u16), (3, u16::MAX - 1)] {
+                let frames = lookup_frames(&drain_lookup(
+                    &mut s,
+                    2000 + index as u32,
+                    &mut peers[index],
+                ));
+                assert_eq!(frames.len(), expected.len());
+                for (i, ((h, mirror), (client, frame, blob))) in
+                    frames.iter().zip(&expected).enumerate()
+                {
+                    let seq = initial.wrapping_add(i as u16 + 1);
+                    assert_eq!((h.ty, h.peer, h.seq), (ty::MONITOR, 0, seq));
+                    let mut b = BlobBuf::new();
+                    b.put_u32(0, *client);
+                    b.put_u32(1, frame.peer);
+                    b.put_u32(3, frame.seq as u32);
+                    b.put_u32(4, frame.ty as u32);
+                    b.put_u8(2, u8::from(i != 0));
+                    b.put(5, &blob[4..]);
+                    assert_eq!(mirror, b.as_bytes());
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn prefix_lookup_includes_the_literal_root_and_preserves_a_trailing_dot() {
+        let mut s = Server::new(String::new()).unwrap();
+        let (caller, mut peer) = lookup_client();
+        s.clients.insert(2000, Box::new(caller));
+        // Both neighbors and an extension that does not start with a dot.
+        for (i, path) in [
+            "system",
+            "network.if",
+            "network",
+            "net",
+            "network.dev",
+            "networks",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let id = s
+                .reg
+                .create(
+                    Some(obj::Signature::Defined(Vec::new())),
+                    Some(4000 + i as u32),
+                )
+                .unwrap();
+            assert!(s.reg.set_path(id, path.as_bytes()));
+        }
+        for (pattern, expected) in [
+            ("network*", &[4002, 4004, 4001, 4005][..]),
+            ("network.*", &[4004, 4001]),
+            ("sys*", &[4000]),
+        ] {
+            let mut query = BlobBuf::new();
+            query.put_string(attr::OBJPATH, pattern);
+            assert!(s.receive(
+                2000,
+                InMsg {
+                    header: Header {
+                        ty: ty::LOOKUP,
+                        seq: 1,
+                        peer: 0
+                    },
+                    blob: Cow::Borrowed(query.as_bytes()),
+                    fd: None,
+                }
+            ));
+            let frames = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
+            assert_eq!(frames.len(), expected.len() + 1, "{pattern}");
+            for ((header, blob), &id) in frames.iter().zip(expected) {
+                assert_eq!(header.ty, ty::DATA);
+                assert_eq!(attrs_of(&blob[4..]).object, Some(id));
+            }
+            let (last, status_blob) = frames.last().unwrap();
+            assert_eq!(last.ty, ty::STATUS);
+            assert_eq!(attrs_of(&status_blob[4..]).status, Some(0));
         }
     }
 
@@ -2904,7 +2945,10 @@ mod tests {
                 (4002, &b"b"[..], None),
                 (4003, &b"a"[..], Some(3000)),
             ] {
-                server.reg.create(kind, Some(id)).unwrap();
+                server
+                    .reg
+                    .create(kind.map(obj::Signature::Existing), Some(id))
+                    .unwrap();
                 assert!(server.reg.set_path(id, path));
             }
             let mut blob = BlobBuf::new();
@@ -2926,10 +2970,7 @@ mod tests {
             let paths: Vec<_> = frames
                 .iter()
                 .filter(|(h, _)| h.ty == ty::DATA)
-                .map(|(_, b)| {
-                    obj::cstr_bytes(attrs_of(&b[4..])[attr::OBJPATH as usize].unwrap().payload)
-                        .to_vec()
-                })
+                .map(|(_, b)| obj::cstr_bytes(attrs_of(&b[4..]).path.unwrap()).to_vec())
                 .collect();
             let expected = if root {
                 vec![b"a".to_vec(), b"c".to_vec(), b"z\xff".to_vec()]
@@ -2988,7 +3029,10 @@ mod tests {
         let mut expected = Vec::new();
         for i in 0..40 {
             let id = 4000 + i;
-            server.reg.create(Some(3000), Some(id)).unwrap();
+            server
+                .reg
+                .create(Some(obj::Signature::Existing(3000)), Some(id))
+                .unwrap();
             assert!(server
                 .reg
                 .set_path(id, &format!("lookup.{i:02}").into_bytes()));
@@ -3068,9 +3112,7 @@ mod tests {
         assert_eq!((frames[45].0.ty, frames[45].0.seq), (ty::STATUS, 12));
         for index in [2, 42, 44, 45] {
             assert_eq!(
-                attrs_of(&frames[index].1[4..])[attr::STATUS as usize]
-                    .unwrap()
-                    .as_u32(),
+                attrs_of(&frames[index].1[4..]).status,
                 Some(if index == 45 {
                     status::NOT_FOUND as u32
                 } else {
@@ -3186,7 +3228,10 @@ mod tests {
             },
         );
         for (id, byte) in [(4000, b'a'), (4001, b'z')] {
-            server.reg.create(Some(3000), Some(id)).unwrap();
+            server
+                .reg
+                .create(Some(obj::Signature::Existing(3000)), Some(id))
+                .unwrap();
             assert!(server.reg.set_path(id, &vec![byte; 300 * 1024]));
         }
         let mut echo = BlobBuf::new();

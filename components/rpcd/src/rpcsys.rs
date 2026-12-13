@@ -268,29 +268,22 @@ pub fn call(req: Request, ctx: &Ctx, deferrer: &Deferrer) -> Outcome {
             if keep {
                 ctx.delayed
                     .borrow_mut()
-                    .exec(&["/sbin/sysupgrade", "/tmp/firmware.bin"]);
+                    .exec(&["/sbin/sysupgrade", "/tmp/firmware.bin"])
             } else {
                 ctx.delayed
                     .borrow_mut()
-                    .exec(&["/sbin/sysupgrade", "-n", "/tmp/firmware.bin"]);
+                    .exec(&["/sbin/sysupgrade", "-n", "/tmp/firmware.bin"])
             }
-            code(0)
         }
         "upgrade_clean" => match fs::remove_file("/tmp/firmware.bin") {
             Ok(()) => code(0),
             Err(e) => code(errno_status(&e)),
         },
-        "factory" => {
-            ctx.delayed
-                .borrow_mut()
-                .exec(&["/sbin/jffs2reset", "-y", "-r"]);
-            code(0)
-        }
-        "reboot" => {
-            let pid = owrt_platform::rpcd::delayed_reboot();
-            ctx.delayed.borrow_mut().track(pid);
-            code(0)
-        }
+        "factory" => ctx
+            .delayed
+            .borrow_mut()
+            .exec(&["/sbin/jffs2reset", "-y", "-r"]),
+        "reboot" => ctx.delayed.borrow_mut().reboot(),
         _ => code(status::METHOD_NOT_FOUND),
     };
     Outcome::Now(req, reply)

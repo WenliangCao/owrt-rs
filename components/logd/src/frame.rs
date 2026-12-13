@@ -29,9 +29,12 @@ const TIME_FIELD: [u8; 12] = [0x84, 0, 0, 20, 0, 4, b't', b'i', b'm', b'e', 0, 0
 const TABLE_NAME: [u8; 4] = [0, 0, 0, 0];
 const ARRAY_NAME: [u8; 8] = [0, 3, b'l', b'o', b'g', 0, 0, 0];
 
+const FIXED_FIELDS_LEN: usize =
+    ID_FIELD.len() + PRIORITY_FIELD.len() + SOURCE_FIELD.len() + TIME_FIELD.len() + 3 * 4 + 8;
+
 /// Bytes of the five fields for a record whose text (with NUL) is `size`.
 pub const fn fields_len(size: usize) -> usize {
-    (4 + MSG_NAME.len() + pad4(size)) + 16 + 20 + 20 + 20
+    (4 + MSG_NAME.len() + pad4(size)) + FIXED_FIELDS_LEN
 }
 
 /// Bytes of one stream frame (head attr around the fields).
@@ -49,20 +52,28 @@ pub const REPLY_HEADER_LEN: usize = 4 + ARRAY_NAME.len();
 
 fn push_fields(out: &mut Vec<u8>, record: &Record) {
     let size = record.size();
-    out.extend_from_slice(
-        &(EXTENDED | STRING << 24 | (4 + MSG_NAME.len() + size) as u32).to_be_bytes(),
-    );
-    out.extend_from_slice(&MSG_NAME);
-    out.extend_from_slice(record.text);
-    out.resize(out.len() + pad4(size) - size, 0);
-    out.extend_from_slice(&ID_FIELD);
-    out.extend_from_slice(&record.id.to_be_bytes());
-    out.extend_from_slice(&PRIORITY_FIELD);
-    out.extend_from_slice(&record.priority.to_be_bytes());
-    out.extend_from_slice(&SOURCE_FIELD);
-    out.extend_from_slice(&record.source.to_be_bytes());
-    out.extend_from_slice(&TIME_FIELD);
-    out.extend_from_slice(&record.time_ms.to_be_bytes());
+    let mut name = [0; 4 + MSG_NAME.len()];
+    let tag = EXTENDED | STRING << 24 | (name.len() + size) as u32;
+    name[..4].copy_from_slice(&tag.to_be_bytes());
+    name[4..].copy_from_slice(&MSG_NAME);
+    out.extend_from_slice(&name);
+    out.extend_from_slice(record.text_with_nul());
+    out.extend_from_slice(&[0; 3][..pad4(size) - size]);
+    // Append the fixed-width suffix with one capacity check.
+    let mut tail = [0; FIXED_FIELDS_LEN];
+    let mut at = 0;
+    let mut field = |header: &[u8], value: &[u8]| {
+        let start = at + header.len();
+        let end = start + value.len();
+        tail[at..start].copy_from_slice(header);
+        tail[start..end].copy_from_slice(value);
+        at = end;
+    };
+    field(&ID_FIELD, &record.id.to_be_bytes());
+    field(&PRIORITY_FIELD, &record.priority.to_be_bytes());
+    field(&SOURCE_FIELD, &record.source.to_be_bytes());
+    field(&TIME_FIELD, &record.time_ms.to_be_bytes());
+    out.extend_from_slice(&tail);
 }
 
 /// Append one stream frame: the head attr logd hands to `ustream_write`.

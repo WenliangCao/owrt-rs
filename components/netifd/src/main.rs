@@ -2232,7 +2232,7 @@ impl Netifd {
         };
         let plan = {
             let st = self.proto_state(name);
-            proto::plan(st, cmd, &handler)
+            proto::plan(st, cmd, &handler, now_ms)
         };
         match plan {
             proto::Action::Nothing => {}
@@ -2245,18 +2245,12 @@ impl Netifd {
                 let st = self.proto_state(name);
                 let _ = st.script.signal(process::SIGTERM as u32);
                 let _ = st.task.signal(process::SIGTERM as u32);
-                // `uloop_timeout_set(&state->teardown_timeout, 1000)`
-                st.teardown_deadline = Some(now_ms() + 1000);
             }
             proto::Action::Run { action, env } => {
                 if action != "setup" {
                     // `uloop_timeout_cancel(&state->checkup_timeout)` on
                     // teardown and on abort
                     self.proto_state(name).checkup_at = None;
-                }
-                if action == "teardown" {
-                    // `uloop_timeout_set(&state->teardown_timeout, 5000)`
-                    self.proto_state(name).teardown_deadline = Some(now_ms() + 5000);
                 }
                 // `proto_ext_clear_host_dep` runs when a SETUP starts, not on
                 // teardown -- so a dependency that went unsatisfied keeps the
@@ -2271,10 +2265,8 @@ impl Netifd {
                 let argv = proto::argv(&handler, action, name, &config, ic.device.as_deref());
                 let dir = self.protodir.clone();
                 let st = self.proto_state(name);
-                st.script_start_failed = false;
                 // the scripts source ../netifd-proto.sh, so cwd matters
-                if let Err(e) = st.script.start_in(&argv, &env, &dir) {
-                    st.script_start_failed = true;
+                if let Err(e) = st.script.start_script(&argv, &env, &dir) {
                     logging::log!(Warning, "{name}: cannot run {action}: {e}");
                 }
             }
@@ -2340,8 +2332,7 @@ impl Netifd {
         let Some(action) = find("action").and_then(|f| f.as_u32()) else {
             return status::INVALID_ARGUMENT;
         };
-        let sm = self.proto_state(name).sm;
-        let tearing = matches!(sm, proto::Sm::Teardown | proto::Sm::SetupAbort);
+        let tearing = self.proto_state(name).closing();
 
         match action {
             0 => {
@@ -2380,7 +2371,6 @@ impl Netifd {
                     })
                     .collect();
                 let st = self.proto_state(name);
-                st.task_killed = false;
                 match st.task.start(&argv, &env) {
                     Ok(()) => status::OK,
                     Err(e) => {
@@ -2392,18 +2382,7 @@ impl Netifd {
             2 => {
                 let sig = find("signal").and_then(|f| f.as_u32()).unwrap_or(u32::MAX);
                 let st = self.proto_state(name);
-                if st.task.is_running() {
-                    let effective = if sig > 31 {
-                        process::SIGTERM as u32
-                    } else {
-                        sig
-                    };
-                    if effective == process::SIGTERM as u32 || effective == process::SIGKILL as u32
-                    {
-                        st.task_killed = true;
-                    }
-                    let _ = st.task.signal(sig);
-                }
+                let _ = st.task.signal_helper(sig);
                 status::OK
             }
             3 => {
@@ -2450,18 +2429,14 @@ impl Netifd {
                 }
                 self.add_host_dependency(name, &fields)
             }
-            7 => match sm {
-                proto::Sm::Idle => {
+            7 if tearing => status::PERMISSION_DENIED,
+            7 => {
+                if self.proto_state(name).is_idle() {
                     self.link_lost(name);
-                    self.proto_cmd(name, proto::Cmd::Teardown);
-                    status::OK
                 }
-                proto::Sm::Setup => {
-                    self.proto_cmd(name, proto::Cmd::Teardown);
-                    status::OK
-                }
-                _ => status::PERMISSION_DENIED,
-            },
+                self.proto_cmd(name, proto::Cmd::Teardown);
+                status::OK
+            }
             _ => status::INVALID_ARGUMENT,
         }
     }
@@ -2987,7 +2962,7 @@ impl Netifd {
             }
             // `interface_ip_flush` + update: the DNS lists may have changed
             self.write_resolv_conf();
-            self.proto_state(name).sm = proto::Sm::Idle;
+            self.proto_state(name).link_up();
             return status::OK;
         }
         if let Some(idx) = self.iface_index(name) {
@@ -3002,7 +2977,7 @@ impl Netifd {
             i.errors.clear();
             i.started_at = Some(now());
         }
-        self.proto_state(name).sm = proto::Sm::Idle;
+        self.proto_state(name).link_up();
         // `interface_ip_set_enabled(&iface->config_ip, true)` at IFPEV_UP
         self.apply_config_routes(name, devidx);
         self.apply_prefix_assignments();
@@ -3131,7 +3106,7 @@ impl Netifd {
         for name in names {
             for which in [proto::Which::Script, proto::Which::Task] {
                 if which == proto::Which::Script
-                    && std::mem::take(&mut self.proto_state(&name).script_start_failed)
+                    && self.proto_state(&name).script.take_script_failure()
                 {
                     // Do not finish inside proto_cmd: repeated exec failures
                     // would recurse through teardown and setup indefinitely.
@@ -3157,7 +3132,7 @@ impl Netifd {
                 }
                 if which == proto::Which::Task {
                     let st = self.proto_state(&name);
-                    if matches!(st.sm, proto::Sm::Idle | proto::Sm::Setup) {
+                    if !st.closing() {
                         st.last_error = status;
                     }
                 }
@@ -3215,7 +3190,6 @@ impl Netifd {
                 }
                 proto::Finish::SignalTask(sig) => {
                     let st = self.proto_state(name);
-                    st.task_killed = true;
                     let _ = st.task.signal(sig);
                 }
                 proto::Finish::ArmCheckup => {
@@ -4390,7 +4364,7 @@ impl Netifd {
             if self
                 .protos
                 .iter()
-                .any(|(n, st)| n == &owner && st.sm == proto::Sm::Idle)
+                .any(|(n, st)| n == &owner && st.is_idle())
             {
                 self.link_lost(&owner);
                 self.proto_cmd(&owner, proto::Cmd::Teardown);
@@ -5456,7 +5430,7 @@ impl Netifd {
         let t = now_ms();
         self.protos
             .iter()
-            .filter_map(|(_, st)| st.teardown_deadline)
+            .filter_map(|(_, st)| st.teardown_deadline())
             .chain(self.wdeadline)
             .chain(self.restart_at)
             .map(|d| d.saturating_sub(t).min(1000) as i32)
@@ -5492,18 +5466,22 @@ impl Netifd {
         let names: Vec<String> = self
             .protos
             .iter()
-            .filter(|(_, st)| st.teardown_deadline.is_some_and(|d| t >= d))
+            .filter(|(_, st)| st.teardown_deadline().is_some_and(|d| t >= d))
             .map(|(n, _)| n.clone())
             .collect();
         for name in names {
+            if !self
+                .protos
+                .iter_mut()
+                .find(|(n, _)| n == &name)
+                .is_some_and(|(_, st)| st.expire(t))
+            {
+                continue;
+            }
             logging::log!(
                 Warning,
                 "{name}: teardown timed out, killing the protocol handler"
             );
-            let st = self.proto_state(&name);
-            st.teardown_deadline = None;
-            st.script.terminate();
-            st.task.terminate();
             self.finish_proto_task(&name, proto::Which::Script);
         }
     }

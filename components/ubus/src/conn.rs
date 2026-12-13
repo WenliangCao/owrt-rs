@@ -20,17 +20,41 @@ pub struct Reply {
 }
 
 impl Reply {
+    fn into_success(self) -> io::Result<Self> {
+        if self.status == status::OK {
+            Ok(self)
+        } else {
+            Err(ubus_error(self.status))
+        }
+    }
+
     /// Concatenated blobmsg fields carried in the DATA attrs of all replies.
     pub fn fields(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        self.fields_view().into_owned()
+    }
+
+    /// Borrow the common single DATA payload. Only split replies need joining;
+    /// a blobmsg field can span two attributes, even in different messages.
+    pub fn fields_view(&self) -> Cow<'_, [u8]> {
+        let mut result = Cow::Borrowed(&[] as &[u8]);
         for payload in &self.data {
             for a in blob::iter(payload) {
-                if a.id == attr::DATA {
-                    out.extend_from_slice(a.payload);
+                if a.id != attr::DATA || a.payload.is_empty() {
+                    continue;
+                }
+                match &mut result {
+                    Cow::Borrowed([]) => result = Cow::Borrowed(a.payload),
+                    Cow::Borrowed(first) => {
+                        let mut out = Vec::with_capacity(first.len() + a.payload.len());
+                        out.extend_from_slice(first);
+                        out.extend_from_slice(a.payload);
+                        result = Cow::Owned(out);
+                    }
+                    Cow::Owned(out) => out.extend_from_slice(a.payload),
                 }
             }
         }
-        out
+        result
     }
 }
 
@@ -108,6 +132,38 @@ enum Body {
     Owned(Vec<u8>),
 }
 
+/// Total matching DATA per synchronous call, including each blob root.
+/// Adapters combining multiple lookups into one response use the same ceiling.
+pub const MAX_DATA_FRAMES: usize = 4096;
+pub const MAX_DATA_BYTES: usize = 4 * MAX_MSGLEN;
+
+// Two independent bounds: tiny frames cost metadata (and possibly a
+// descriptor); large frames must not consume the whole device.
+struct FrameBudget {
+    frames: usize,
+    bytes: usize,
+}
+
+impl FrameBudget {
+    const PENDING: Self = Self {
+        frames: 128,
+        bytes: MAX_MSGLEN,
+    };
+    const DATA: Self = Self {
+        frames: MAX_DATA_FRAMES,
+        bytes: MAX_DATA_BYTES,
+    };
+
+    fn charge(&mut self, bytes: usize) -> bool {
+        if self.frames == 0 || bytes > self.bytes {
+            return false;
+        }
+        self.frames -= 1;
+        self.bytes -= bytes;
+        true
+    }
+}
+
 /// Remove the root header without a new allocation. SDK musl memmove falls
 /// back to byte copies for this four-byte misalignment; fixed-size loads keep
 /// the overlapping move efficient and read each word before overwriting it.
@@ -159,6 +215,18 @@ fn ubus_error(code: i32) -> io::Error {
 /// status. Transport errors have no ubus status and return None.
 pub fn error_status(error: &io::Error) -> Option<i32> {
     error.get_ref()?.downcast_ref::<StatusError>().map(|e| e.0)
+}
+
+fn request_deadline(timeout_ms: i32) -> Option<Instant> {
+    (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64))
+}
+
+fn call_body(objid: u32, method: &str, fields: &[u8]) -> BlobBuf {
+    let mut b = BlobBuf::new();
+    b.put_u32(attr::OBJID, objid)
+        .put_string(attr::METHOD, method)
+        .put(attr::DATA, fields);
+    b
 }
 
 impl Connection {
@@ -436,7 +504,9 @@ impl Connection {
             blob[..have].copy_from_slice(&self.rx[s + Header::LEN..s + Header::LEN + have]);
             self.rx_start = s + Header::LEN + have;
             if have < len {
-                let rest = deadline.or_else(|| self.server_deadline());
+                let rest = deadline
+                    .or(self.rx_deadline)
+                    .or_else(|| self.server_deadline());
                 sys::recv_exact_until_cancelled(
                     self.stream.as_raw_fd(),
                     &mut blob[have..],
@@ -444,7 +514,10 @@ impl Connection {
                     rest,
                     self.cancelled,
                 )
-                .map_err(sys::partial_timeout)?;
+                .map_err(|error| {
+                    self.rx_reset();
+                    sys::partial_timeout(error)
+                })?;
             }
             (s, Body::Owned(blob))
         };
@@ -461,6 +534,49 @@ impl Connection {
             Body::Buffered(range) => self.rx[range].to_vec(),
             Body::Owned(blob) => blob,
         }
+    }
+
+    fn abandon(&mut self) {
+        let _ = self.shutdown();
+        self.rx_reset();
+        self.pending.clear();
+    }
+
+    fn pending_budget(&self) -> FrameBudget {
+        // A previous synchronous call may already have queued messages.
+        // No other reader can drain them while we hold &mut self.
+        FrameBudget {
+            frames: FrameBudget::PENDING.frames - self.pending.len(),
+            bytes: FrameBudget::PENDING.bytes
+                - self.pending.iter().map(|m| m.blob.len()).sum::<usize>(),
+        }
+    }
+
+    fn admit(&mut self, budget: &mut FrameBudget, body: &Body) -> io::Result<()> {
+        let len = match body {
+            Body::Buffered(range) => range.len(),
+            Body::Owned(bytes) => bytes.len(),
+        };
+        if !budget.charge(len) {
+            // Neither dropping an invocation nor reporting a prefix as a
+            // complete reply is safe. Abandon this generation and its FDs.
+            self.abandon();
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        Ok(())
+    }
+
+    fn queue_pending(
+        &mut self,
+        budget: &mut FrameBudget,
+        header: Header,
+        fd: Option<OwnedFd>,
+        body: Body,
+    ) -> io::Result<()> {
+        self.admit(budget, &body)?;
+        let blob = self.blob_of(body);
+        self.pending.push_back(Message { header, blob, fd });
+        Ok(())
     }
 
     #[cfg(test)]
@@ -492,11 +608,10 @@ impl Connection {
         cmd: u8,
         peer: u32,
         blob: &mut BlobBuf,
-        fd: Option<RawFd>,
         timeout_ms: i32,
     ) -> io::Result<Reply> {
         let mut data = Vec::new();
-        let mut reply = self.request_with_data(cmd, peer, blob, fd, timeout_ms, |blob| {
+        let mut reply = self.request_with_data(cmd, peer, blob, timeout_ms, |blob| {
             data.push(reply_payload(blob))
         })?;
         reply.data = data;
@@ -511,55 +626,53 @@ impl Connection {
         cmd: u8,
         peer: u32,
         blob: &mut BlobBuf,
-        fd: Option<RawFd>,
         timeout_ms: i32,
         mut on_data: impl FnMut(Cow<'_, [u8]>),
     ) -> io::Result<Reply> {
         // One deadline covers sending and every byte of every reply. A
         // readable prefix alone must not turn a bounded call into a hang.
-        let deadline =
-            (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
-        let result = self.request_until(cmd, peer, blob, fd, deadline, &mut on_data);
-        if result
-            .as_ref()
-            .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
-        {
-            // Only a partial frame loses its framing boundary. A clean
-            // request timeout must keep object servers connected: rpcd may
-            // be awaiting service.event while an apply rollback is armed.
-            if result.as_ref().is_err_and(sys::is_partial_timeout) {
-                let _ = self.shutdown();
-            }
-            return Err(ubus_error(status::TIMEOUT));
-        }
-        result
+        let deadline = request_deadline(timeout_ms);
+        let result = self.request_until(cmd, peer, blob, deadline, &mut on_data);
+        self.relative_result(result)
     }
 
+    /// Keep a clean relative timeout usable for rpcd rollback. A partial
+    /// timeout has lost framing and must not be followed by another request.
+    fn relative_result<T>(&self, result: io::Result<T>) -> io::Result<T> {
+        match result {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                if sys::is_partial_timeout(&error) {
+                    let _ = self.shutdown();
+                }
+                Err(ubus_error(status::TIMEOUT))
+            }
+            result => result,
+        }
+    }
+
+    // Keep one copy of the framing/deadline loop across the DATA reducers.
+    // The borrowed callback allocates nothing and is dispatched only on DATA.
     fn request_until(
         &mut self,
         cmd: u8,
         peer: u32,
         blob: &mut BlobBuf,
-        fd: Option<RawFd>,
         deadline: Option<Instant>,
-        on_data: &mut impl FnMut(Cow<'_, [u8]>),
+        on_data: &mut dyn FnMut(Cow<'_, [u8]>),
     ) -> io::Result<Reply> {
         if blob.as_bytes().len() > MAX_MSGLEN {
             return Err(ubus_error(status::INVALID_ARGUMENT));
         }
+        let mut pending = self.pending_budget();
+        let mut data = FrameBudget::DATA;
         let seq = self.next_seq();
         sys::send_parts_until_cancelled(
             self.as_raw_fd(),
             [&Header { ty: cmd, seq, peer }.encode(), blob.as_bytes()],
-            fd,
+            None,
             deadline.into(),
             self.cancelled,
         )?;
-        let mut reply = Reply {
-            status: status::UNKNOWN_ERROR,
-            data: Vec::new(),
-            fd: None,
-        };
         loop {
             sys::check_cancelled(self.cancelled)?;
             sys::check_deadline(deadline)?;
@@ -576,17 +689,19 @@ impl Connection {
                 if matches!(header.ty, ty::DATA | ty::STATUS) {
                     continue;
                 }
-                let blob = self.blob_of(body);
-                self.pending.push_back(Message { header, blob, fd });
+                self.queue_pending(&mut pending, header, fd, body)?;
                 continue;
             }
             // Matching replies need no intermediate owned Message. DATA
             // is consumed by the caller; STATUS is consumed in place.
             match header.ty {
-                ty::DATA => on_data(match body {
-                    Body::Buffered(range) => Cow::Borrowed(&self.rx[range]),
-                    Body::Owned(bytes) => Cow::Owned(bytes),
-                }),
+                ty::DATA => {
+                    self.admit(&mut data, &body)?;
+                    on_data(match body {
+                        Body::Buffered(range) => Cow::Borrowed(&self.rx[range]),
+                        Body::Owned(bytes) => Cow::Owned(bytes),
+                    });
+                }
                 ty::STATUS => {
                     let bytes = match &body {
                         Body::Buffered(range) => &self.rx[range.clone()],
@@ -594,12 +709,15 @@ impl Connection {
                     };
                     // libubus-req.c defaults a STATUS without a status attr
                     // to UBUS_STATUS_INVALID_ARGUMENT.
-                    reply.status = Message::attrs_from(bytes)[attr::STATUS as usize]
+                    let status = Message::attrs_from(bytes)[attr::STATUS as usize]
                         .and_then(|a| a.as_u32())
                         .map(|v| v as i32)
                         .unwrap_or(status::INVALID_ARGUMENT);
-                    reply.fd = fd;
-                    return Ok(reply);
+                    return Ok(Reply {
+                        status,
+                        data: Vec::new(),
+                        fd,
+                    });
                 }
                 _ => unreachable!("only matching DATA and STATUS reach this point"),
             }
@@ -608,19 +726,9 @@ impl Connection {
 
     /// Resolve an object path to its id.
     pub fn lookup_id(&mut self, path: &str, timeout_ms: i32) -> io::Result<u32> {
-        let deadline =
-            (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
+        let deadline = request_deadline(timeout_ms);
         let result = self.lookup_id_deadline(path, deadline);
-        if result
-            .as_ref()
-            .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
-        {
-            if result.as_ref().is_err_and(sys::is_partial_timeout) {
-                let _ = self.shutdown();
-            }
-            return Err(ubus_error(status::TIMEOUT));
-        }
-        result
+        self.relative_result(result)
     }
 
     /// Resolve a path using the caller's absolute deadline. Unlike lookup_id,
@@ -639,9 +747,7 @@ impl Connection {
                 io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
             )
         }) {
-            let _ = self.shutdown();
-            self.rx_reset();
-            self.pending.clear();
+            self.abandon();
         }
         result
     }
@@ -650,7 +756,7 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_string(attr::OBJPATH, path);
         let mut found = None;
-        let reply = self.request_until(ty::LOOKUP, 0, &mut b, None, deadline, &mut |blob| {
+        let reply = self.request_until(ty::LOOKUP, 0, &mut b, deadline, &mut |blob| {
             // Keep the first usable matching DATA frame, as the collected path did.
             if found.is_some() {
                 return;
@@ -668,9 +774,7 @@ impl Connection {
                 found = id;
             }
         })?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
+        reply.into_success()?;
         found.ok_or_else(|| ubus_error(status::NOT_FOUND))
     }
 
@@ -680,25 +784,28 @@ impl Connection {
         if let Some(path) = path {
             b.put_string(attr::OBJPATH, path);
         }
-        let reply = self.request(ty::LOOKUP, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
         let mut out = Vec::new();
-        for payload in &reply.data {
-            let mut entry = LookupEntry::default();
-            for a in blob::iter(payload) {
-                match a.id {
-                    attr::OBJID => entry.id = a.as_u32().unwrap_or(0),
-                    attr::OBJPATH => entry.path = a.as_str().unwrap_or("").to_owned(),
-                    attr::SIGNATURE => entry.signature = a.payload.to_vec(),
-                    _ => {}
-                }
-            }
-            if !entry.path.is_empty() {
-                out.push(entry);
-            }
-        }
+        let reply = self.request_with_data(ty::LOOKUP, 0, &mut b, timeout_ms, |blob| {
+            // Last attribute wins. Skip nameless rows before copying the
+            // signature, which is often the largest field in a lookup reply.
+            let attrs = Message::attrs_from(&blob);
+            let Some(path) = attrs[attr::OBJPATH as usize]
+                .and_then(|a| a.as_str())
+                .filter(|s| !s.is_empty())
+            else {
+                return;
+            };
+            out.push(LookupEntry {
+                id: attrs[attr::OBJID as usize]
+                    .and_then(|a| a.as_u32())
+                    .unwrap_or(0),
+                path: path.to_owned(),
+                signature: attrs[attr::SIGNATURE as usize]
+                    .map(|a| a.payload.to_vec())
+                    .unwrap_or_default(),
+            });
+        })?;
+        reply.into_success()?;
         Ok(out)
     }
 
@@ -710,11 +817,8 @@ impl Connection {
         args: &[u8],
         timeout_ms: i32,
     ) -> io::Result<Reply> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid)
-            .put_string(attr::METHOD, method);
-        b.put(attr::DATA, args);
-        self.request(ty::INVOKE, objid, &mut b, None, timeout_ms)
+        let mut b = call_body(objid, method, args);
+        self.request(ty::INVOKE, objid, &mut b, timeout_ms)
     }
 
     /// Invoke within the same absolute budget used for connect and lookup.
@@ -727,12 +831,9 @@ impl Connection {
         args: &[u8],
         deadline: Instant,
     ) -> io::Result<i32> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid)
-            .put_string(attr::METHOD, method);
-        b.put(attr::DATA, args);
+        let mut b = call_body(objid, method, args);
         let result = self
-            .request_until(ty::INVOKE, objid, &mut b, None, Some(deadline), &mut |_| {})
+            .request_until(ty::INVOKE, objid, &mut b, Some(deadline), &mut |_| {})
             .map(|reply| reply.status);
         self.absolute_result(result)
     }
@@ -745,15 +846,8 @@ impl Connection {
         args: &[u8],
         timeout_ms: i32,
     ) -> io::Result<Reply> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid)
-            .put_string(attr::METHOD, method);
-        b.put(attr::DATA, args);
-        let reply = self.request(ty::INVOKE, objid, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(reply)
+        self.invoke_status(objid, method, args, timeout_ms)?
+            .into_success()
     }
 
     /// Unregister an object by the id `add_object` returned. Needed when a
@@ -762,11 +856,8 @@ impl Connection {
     pub fn remove_object(&mut self, id: u32, timeout_ms: i32) -> io::Result<()> {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, id);
-        let reply = self.request(ty::REMOVE_OBJECT, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(())
+        let reply = self.request_with_data(ty::REMOVE_OBJECT, 0, &mut b, timeout_ms, |_| {})?;
+        reply.into_success().map(drop)
     }
 
     /// Register an object. `methods` lists (name, [(arg name, arg type)]).
@@ -853,21 +944,20 @@ impl Connection {
             }
             b.nest_end(sig);
         }
-        let reply = self.request(ty::ADD_OBJECT, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
         let mut object_id = None;
         let mut assigned_type = None;
-        for payload in &reply.data {
-            for a in blob::iter(payload) {
+        let reply = self.request_with_data(ty::ADD_OBJECT, 0, &mut b, timeout_ms, |blob| {
+            // ADD_OBJECT keeps the first usable ID of each kind, potentially
+            // split across DATA frames. The final STATUS still takes priority.
+            for a in blob::iter(&blob[4..]) {
                 if a.id == attr::OBJID && object_id.is_none() {
                     object_id = a.as_u32();
                 } else if a.id == attr::OBJTYPE && assigned_type.is_none() {
                     assigned_type = a.as_u32();
                 }
             }
-        }
+        })?;
+        reply.into_success()?;
         object_id
             .map(|id| (id, assigned_type))
             .ok_or_else(|| ubus_error(status::NO_DATA))
@@ -895,13 +985,13 @@ impl Connection {
         if let Some(p) = pattern {
             b.msg_string("pattern", p);
         }
-        let fields = b.payload().to_vec();
-        let reply =
-            self.invoke_status(Self::SYSTEM_OBJECT_EVENT, "register", &fields, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(())
+        let reply = self.invoke_status(
+            Self::SYSTEM_OBJECT_EVENT,
+            "register",
+            b.payload(),
+            timeout_ms,
+        )?;
+        reply.into_success().map(drop)
     }
 
     /// Subscribe our object `objid` to notifications from `target`.
@@ -914,11 +1004,8 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, objid);
         b.put_u32(attr::TARGET, target);
-        let reply = self.request(ty::SUBSCRIBE, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(())
+        let reply = self.request_with_data(ty::SUBSCRIBE, 0, &mut b, timeout_ms, |_| {})?;
+        reply.into_success().map(drop)
     }
 
     /// Ask ubusd to stop sending `target`'s notifications to `objid`.
@@ -926,18 +1013,14 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, objid);
         b.put_u32(attr::TARGET, target);
-        let reply = self.request(ty::UNSUBSCRIBE, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(())
+        let reply = self.request_with_data(ty::UNSUBSCRIBE, 0, &mut b, timeout_ms, |_| {})?;
+        reply.into_success().map(drop)
     }
 
     /// Send a notification to subscribers of our object (no reply requested).
     pub fn notify(&mut self, objid: u32, kind: &str, fields: &[u8]) -> io::Result<()> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid).put_string(attr::METHOD, kind);
-        b.put(attr::DATA, fields).put_u8(attr::NO_REPLY, 1);
+        let mut b = call_body(objid, kind, fields);
+        b.put_u8(attr::NO_REPLY, 1);
         let seq = self.next_seq();
         self.send(
             Header {
@@ -978,9 +1061,7 @@ impl Connection {
                 Ok(false)
             }
             Err(error) => {
-                let _ = self.shutdown();
-                self.rx_reset();
-                self.pending.clear();
+                self.abandon();
                 Err(error)
             }
             result => result,
@@ -995,9 +1076,7 @@ impl Connection {
         deadline: Instant,
         on_data: &mut impl FnMut(&[u8]),
     ) -> io::Result<bool> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid).put_string(attr::METHOD, kind);
-        b.put(attr::DATA, fields);
+        let mut b = call_body(objid, kind, fields);
         if b.as_bytes().len() > MAX_MSGLEN {
             return Err(ubus_error(status::INVALID_ARGUMENT));
         }
@@ -1021,7 +1100,7 @@ impl Connection {
         let mut peers = [0u32; 17];
         peers[0] = objid;
         let mut pending = 1u32;
-        let mut pending_bytes: usize = self.pending.iter().map(|message| message.blob.len()).sum();
+        let mut budget = self.pending_budget();
         while pending != 0 {
             sys::check_cancelled(self.cancelled)?;
             sys::check_deadline(Some(deadline))?;
@@ -1075,23 +1154,15 @@ impl Connection {
                 // to the callback. Any attached fd closes here or on continue.
                 drop(fd);
             } else {
-                let blob = self.blob_of(body);
-                // An idle owner cannot drain this queue until notification
-                // completion. Bound that temporary backlog and its retained FDs.
-                if self.pending.len() >= 128 || pending_bytes + blob.len() > MAX_MSGLEN {
-                    return Err(io::Error::new(
-                        io::ErrorKind::OutOfMemory,
-                        "ubus notification pending queue limit",
-                    ));
-                }
-                pending_bytes += blob.len();
-                self.pending.push_back(Message { header, blob, fd });
+                self.queue_pending(&mut budget, header, fd, body)?;
                 #[cfg(test)]
                 {
                     self.notification_pending_peak.0 =
                         self.notification_pending_peak.0.max(self.pending.len());
-                    self.notification_pending_peak.1 =
-                        self.notification_pending_peak.1.max(pending_bytes);
+                    self.notification_pending_peak.1 = self
+                        .notification_pending_peak
+                        .1
+                        .max(FrameBudget::PENDING.bytes - budget.bytes);
                     self.notification_pending_peak.2 = self.notification_pending_peak.2.max(
                         self.pending
                             .iter()
@@ -1429,6 +1500,136 @@ mod tests {
     }
 
     #[test]
+    fn registration_invokes_the_event_object_and_notify_has_no_reply() {
+        for pattern in [None, Some("network.*")] {
+            let (mut client, mut server) = pair();
+            // The first synchronous call uses sequence 1. Stage its STATUS
+            // up front so the fixture needs no scheduling or worker thread.
+            let mut answer = request();
+            answer.seq = 1;
+            answer.peer = 1;
+            server.reply_status(&answer, status::OK, None).unwrap();
+            client.register_event_handler(42, pattern, 1000).unwrap();
+            let receive = |server: &mut Connection| {
+                server
+                    .recv_until(Some(Instant::now() + Duration::from_secs(1)))
+                    .unwrap()
+            };
+            let event = receive(&mut server);
+            assert_eq!(
+                event.header,
+                Header {
+                    ty: ty::INVOKE,
+                    seq: 1,
+                    peer: 1
+                }
+            );
+            let ids = |message: &Message| {
+                blob::iter(&message.blob[4..])
+                    .map(|a| a.id)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(ids(&event), [attr::OBJID, attr::METHOD, attr::DATA]);
+            let attrs = event.attrs();
+            assert_eq!(attrs[attr::OBJID as usize].unwrap().as_u32(), Some(1));
+            assert_eq!(
+                attrs[attr::METHOD as usize].unwrap().as_str(),
+                Some("register")
+            );
+            let body = attrs[attr::DATA as usize].unwrap().payload;
+            let mut fields = blob::fields(body);
+            let object = fields.next().unwrap();
+            assert_eq!((object.name, object.as_u32()), ("object", Some(42)));
+            if let Some(expected) = pattern {
+                let field = fields.next().unwrap();
+                assert_eq!((field.name, field.as_str()), ("pattern", Some(expected)));
+            }
+            assert!(fields.next().is_none());
+
+            client.notify(42, "changed", body).unwrap();
+            let message = receive(&mut server);
+            assert_eq!(
+                message.header,
+                Header {
+                    ty: ty::NOTIFY,
+                    seq: 2,
+                    peer: 42
+                }
+            );
+            assert_eq!(
+                ids(&message),
+                [attr::OBJID, attr::METHOD, attr::DATA, attr::NO_REPLY]
+            );
+            let attrs = message.attrs();
+            assert_eq!(attrs[attr::OBJID as usize].unwrap().as_u32(), Some(42));
+            assert_eq!(
+                attrs[attr::METHOD as usize].unwrap().as_str(),
+                Some("changed")
+            );
+            assert_eq!(attrs[attr::DATA as usize].unwrap().payload, body);
+            assert_eq!(attrs[attr::NO_REPLY as usize].unwrap().payload, [1]);
+        }
+    }
+
+    #[test]
+    fn reply_data_keeps_order_and_concatenation_across_messages() {
+        use crate::convert::fields_to_json;
+        let mut fields = BlobBuf::new();
+        fields.msg_bool("access", true).msg_string("value", "data");
+        let data = fields.payload();
+        let reply = |chunks: Vec<Vec<u8>>| Reply {
+            status: 0,
+            data: chunks,
+            fd: None,
+        };
+        let mut one = BlobBuf::new();
+        one.put_u32(attr::OBJID, 17).put(attr::DATA, data);
+        let single = reply(vec![one.into_payload()]);
+        assert_eq!(&*single.fields_view(), data);
+        assert!(matches!(single.fields_view(), Cow::Borrowed(_)));
+        assert!(reply(Vec::new()).fields_view().is_empty());
+        let mut unrelated = BlobBuf::new();
+        unrelated.put_u32(attr::OBJID, 17);
+        assert!(reply(vec![unrelated.into_payload()])
+            .fields_view()
+            .is_empty());
+        let mut triple = BlobBuf::new();
+        triple
+            .put(attr::DATA, b"one")
+            .put(attr::DATA, b"two")
+            .put(attr::DATA, b"three");
+        assert_eq!(
+            &*reply(vec![triple.into_payload()]).fields_view(),
+            b"onetwothree"
+        );
+
+        // A field split between DATA attrs must still be reassembled exactly,
+        // even across messages or alongside unrelated protocol attrs.
+        for split in 0..=data.len() {
+            let mut first = BlobBuf::new();
+            first
+                .put(attr::DATA, &data[..split])
+                .put_u32(attr::OBJID, 17);
+            let mut second = BlobBuf::new();
+            second.put(attr::DATA, &data[split..]);
+            let multiple = reply(vec![first.into_payload(), second.into_payload()]);
+            assert_eq!(&*multiple.fields_view(), data, "split at {split}");
+            assert_eq!(multiple.fields(), data);
+            let mut grouped = BlobBuf::new();
+            grouped
+                .put(attr::DATA, &data[..split])
+                .put_u32(attr::OBJID, 17)
+                .put(attr::DATA, &data[split..]);
+            let together = reply(vec![grouped.into_payload()]);
+            assert_eq!(&*together.fields_view(), data);
+            assert_eq!(
+                fields_to_json(&multiple.fields_view()).unwrap(),
+                fields_to_json(data).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn stale_request_replies_release_descriptors_and_preserve_live_messages() {
         let (mut client, mut server) = pair();
         let (stale_fd, mut stale_watch) = UnixStream::pair().unwrap();
@@ -1540,6 +1741,92 @@ mod tests {
             ty::STATUS
         };
         server.send(Header { ty, seq, peer }, &mut b, None).unwrap();
+    }
+
+    #[test]
+    fn frame_budget_matches_prefix_costs() {
+        // All 4-step sequences of small frame sizes, including zero and
+        // exact boundaries. A rejected frame must not spend either credit.
+        for frames in 0..=4 {
+            for bytes in 0..=8 {
+                for mut choices in 0..5usize.pow(4) {
+                    let mut budget = FrameBudget { frames, bytes };
+                    let mut accepted = Vec::new();
+                    for _ in 0..4 {
+                        let size = choices % 5;
+                        choices /= 5;
+                        let fits = accepted.len() < frames
+                            && accepted.iter().sum::<usize>() + size <= bytes;
+                        assert_eq!(budget.charge(size), fits);
+                        if fits {
+                            accepted.push(size);
+                        }
+                        assert_eq!(budget.frames + accepted.len(), frames);
+                        assert_eq!(budget.bytes + accepted.iter().sum::<usize>(), bytes);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pending_credit_follows_fifo_and_admission_failure_releases_fds() {
+        let (mut client, mut peer) = pair();
+        let (descriptor, mut watch) = UnixStream::pair().unwrap();
+        watch.set_nonblocking(true).unwrap();
+        peer.stream.set_nonblocking(true).unwrap();
+        let header = Header {
+            ty: ty::INVOKE,
+            seq: 1,
+            peer: 9,
+        };
+        let mut pending = client.pending_budget();
+        client
+            .queue_pending(
+                &mut pending,
+                header,
+                Some(descriptor.into()),
+                Body::Owned(vec![0; 4]),
+            )
+            .unwrap();
+        let next = client.pending_budget();
+        assert_eq!(next.frames, FrameBudget::PENDING.frames - 1);
+        assert_eq!(next.bytes, FrameBudget::PENDING.bytes - 4);
+        assert_eq!(client.pending.pop_front().unwrap().header.seq, 1);
+        assert_eq!(client.pending_budget().bytes, FrameBudget::PENDING.bytes);
+        assert_eq!(watch.read(&mut [0]).unwrap(), 0);
+
+        let (first, mut first_watch) = UnixStream::pair().unwrap();
+        let (excess, mut excess_watch) = UnixStream::pair().unwrap();
+        let mut small = FrameBudget {
+            frames: 2,
+            bytes: 4,
+        };
+        client
+            .queue_pending(
+                &mut small,
+                header,
+                Some(first.into()),
+                Body::Owned(vec![0; 4]),
+            )
+            .unwrap();
+        client.rx = vec![0; 4];
+        client.rx_end = 4;
+        let err = client
+            .queue_pending(
+                &mut small,
+                header,
+                Some(excess.into()),
+                Body::Buffered(0..4),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+        assert!(client.pending.is_empty() && client.rx_fds.is_empty());
+        assert_eq!(client.rx_end, 0);
+        for stream in [&mut peer.stream, &mut first_watch, &mut excess_watch] {
+            stream.set_nonblocking(true).unwrap();
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -2077,6 +2364,62 @@ mod tests {
     }
 
     #[test]
+    fn listing_and_registration_keep_distinct_duplicate_rules_and_final_status() {
+        for code in [status::OK, status::NOT_FOUND] {
+            let (mut client, mut server) = pair();
+            // The same DATA stream has different contracts: LOOKUP lists
+            // named rows with last-attribute wins, ADD keeps the first IDs.
+            for seq in 1..=2 {
+                let mut data = BlobBuf::new();
+                data.put_u32(attr::OBJID, 1)
+                    .put_u32(attr::OBJID, 2)
+                    .put_string(attr::OBJPATH, "old")
+                    .put_string(attr::OBJPATH, "first")
+                    .put(attr::SIGNATURE, b"old")
+                    .put(attr::SIGNATURE, &[5; 8192]);
+                let header = Header {
+                    ty: ty::DATA,
+                    seq,
+                    peer: 0,
+                };
+                server.send(header, &mut data, None).unwrap();
+                data.reset();
+                data.put_u32(attr::OBJTYPE, 71).put_u32(attr::OBJTYPE, 80);
+                server.send(header, &mut data, None).unwrap();
+                data.reset();
+                data.put_string(attr::OBJPATH, "second");
+                server.send(header, &mut data, None).unwrap();
+                data.reset();
+                data.put_u32(attr::STATUS, code as u32);
+                server
+                    .send(
+                        Header {
+                            ty: ty::STATUS,
+                            ..header
+                        },
+                        &mut data,
+                        None,
+                    )
+                    .unwrap();
+            }
+            let rows = client.lookup(None, 1000);
+            let added = client.add_object_typed("first", &[], None, 1000);
+            if code == status::OK {
+                let rows = rows.unwrap();
+                assert_eq!(rows.len(), 2);
+                assert_eq!((rows[0].id, rows[0].path.as_str()), (2, "first"));
+                assert_eq!(rows[0].signature, [5; 8192]);
+                assert_eq!((rows[1].id, rows[1].path.as_str()), (0, "second"));
+                assert!(rows[1].signature.is_empty());
+                assert_eq!(added.unwrap(), (1, 71));
+            } else {
+                assert_eq!(error_status(&rows.unwrap_err()), Some(code));
+                assert_eq!(error_status(&added.unwrap_err()), Some(code));
+            }
+        }
+    }
+
+    #[test]
     fn lookup_reduction_preserves_first_match_and_waits_for_final_status() {
         for final_status in [status::OK, status::NOT_FOUND] {
             let (mut client, mut server) = pair();
@@ -2189,7 +2532,7 @@ mod tests {
                     .unwrap();
             });
             let reply = client
-                .request(ty::INVOKE, 42, &mut BlobBuf::new(), None, 1000)
+                .request(ty::INVOKE, 42, &mut BlobBuf::new(), 1000)
                 .unwrap();
             assert_eq!(reply.status, status::OK, "last STATUS attr wins");
             assert_eq!(reply.data.len(), 1);
@@ -2444,6 +2787,35 @@ mod tests {
     }
 
     #[test]
+    fn large_body_keeps_header_deadline_and_drops_its_descriptor_on_timeout() {
+        let (mut sender, mut receiver) = pair();
+        receiver.set_server_io_timeout(Duration::from_secs(1));
+        let (passed, mut observer) = UnixStream::pair().unwrap();
+        observer.set_nonblocking(true).unwrap();
+        let mut b = BlobBuf::new();
+        b.put_string(attr::METHOD, &"x".repeat(INCOMING_BUFFER_SIZE));
+        sender
+            .send(
+                Header {
+                    ty: ty::INVOKE,
+                    seq: 1,
+                    peer: 9,
+                },
+                &mut b,
+                Some(passed.as_raw_fd()),
+            )
+            .unwrap();
+        drop(passed);
+        // Model the instant after a header wait consumed the frame budget.
+        // The entire valid body is available; no timing race or sleep needed.
+        assert!(receiver.rx_fill(Header::LEN + 4, true, None).unwrap());
+        receiver.rx_deadline = Some(Instant::now());
+        let result = receiver.incoming_if_started();
+        assert!(matches!(result, Err(error) if sys::is_partial_timeout(&error)));
+        assert_eq!(observer.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
     fn server_io_budget_bounds_partial_frames_and_reply_backpressure() {
         for size in [1, 12] {
             let (mut sender, mut server) = pair();
@@ -2519,9 +2891,7 @@ mod tests {
         let mut b = BlobBuf::new();
         b.put(attr::DATA, &vec![0; MAX_MSGLEN - 16]);
         let start = Instant::now();
-        let error = client
-            .request(ty::INVOKE, 42, &mut b, None, 40)
-            .unwrap_err();
+        let error = client.request(ty::INVOKE, 42, &mut b, 40).unwrap_err();
         assert_eq!(error_status(&error), Some(status::TIMEOUT));
         assert!(start.elapsed() < Duration::from_millis(200));
         server.stream.set_nonblocking(true).unwrap();
@@ -2565,11 +2935,11 @@ mod tests {
                 .unwrap();
         });
         let error = client
-            .request(ty::LOOKUP, 0, &mut BlobBuf::new(), None, 30)
+            .request(ty::LOOKUP, 0, &mut BlobBuf::new(), 30)
             .unwrap_err();
         assert_eq!(error_status(&error), Some(status::TIMEOUT));
         let next = client
-            .request(ty::LOOKUP, 0, &mut BlobBuf::new(), None, 500)
+            .request(ty::LOOKUP, 0, &mut BlobBuf::new(), 500)
             .unwrap();
         assert_eq!(next.status, status::OK);
         assert!(
@@ -2613,7 +2983,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(150));
                 }
             });
-            let reply = client.request(ty::LOOKUP, 0, &mut BlobBuf::new(), None, 80);
+            let reply = client.request(ty::LOOKUP, 0, &mut BlobBuf::new(), 80);
             if complete {
                 let reply = reply.unwrap();
                 assert_eq!(reply.status, status::OK);
@@ -2633,40 +3003,33 @@ mod tests {
         }
     }
 
+    fn queue_then_send(sender: &mut Connection, receiver: &mut Connection) {
+        let mut send = |seq, method, data: &[u8]| {
+            let mut b = BlobBuf::new();
+            b.put_string(attr::METHOD, method).put(attr::DATA, data);
+            sender
+                .send(
+                    Header {
+                        ty: ty::INVOKE,
+                        seq,
+                        peer: 9,
+                    },
+                    &mut b,
+                    None,
+                )
+                .unwrap();
+        };
+        send(1, "queued", b"first");
+        let queued = receiver.recv().unwrap();
+        receiver.pending.push_back(queued);
+        send(2, "socket", b"second");
+    }
+
     #[test]
     fn started_receive_preserves_empty_socket_pending_order_and_eof() {
         let (mut sender, mut receiver) = pair();
         assert!(receiver.incoming_if_started().unwrap().is_none());
-        let mut b = BlobBuf::new();
-        b.put_string(attr::METHOD, "queued")
-            .put(attr::DATA, b"first");
-        sender
-            .send(
-                Header {
-                    ty: ty::INVOKE,
-                    seq: 1,
-                    peer: 9,
-                },
-                &mut b,
-                None,
-            )
-            .unwrap();
-        let queued = receiver.recv().unwrap();
-        receiver.pending.push_back(queued);
-        b = BlobBuf::new();
-        b.put_string(attr::METHOD, "socket")
-            .put(attr::DATA, b"second");
-        sender
-            .send(
-                Header {
-                    ty: ty::INVOKE,
-                    seq: 2,
-                    peer: 9,
-                },
-                &mut b,
-                None,
-            )
-            .unwrap();
+        queue_then_send(&mut sender, &mut receiver);
         let Some(Incoming::Invoke(first)) = receiver.incoming_if_started().unwrap() else {
             panic!("queued")
         };
@@ -2766,36 +3129,7 @@ mod tests {
 
     #[test]
     fn started_receive_error_releases_descriptor() {
-        for (version, len, truncated) in [
-            (1, 4, false),
-            (0, 3, false),
-            (0, MAX_MSGLEN + 1, false),
-            (0, 16, true),
-        ] {
-            let (sender, mut receiver) = pair();
-            let (passed, mut observer) = UnixStream::pair().unwrap();
-            observer.set_nonblocking(true).unwrap();
-            let mut header = Header {
-                ty: ty::INVOKE,
-                seq: 1,
-                peer: 2,
-            }
-            .encode();
-            header[0] = version;
-            sys::send_with_fd(
-                sender.as_raw_fd(),
-                &header,
-                &(len as u32).to_be_bytes(),
-                Some(passed.as_raw_fd()),
-            )
-            .unwrap();
-            drop(passed);
-            if truncated {
-                sender.stream.shutdown(std::net::Shutdown::Write).unwrap();
-            }
-            assert!(receiver.incoming_if_started().is_err());
-            assert_eq!(observer.read(&mut [0]).unwrap(), 0);
-        }
+        check_descriptor_cleanup(|receiver| receiver.incoming_if_started().map(drop));
     }
 
     #[test]
@@ -3042,13 +3376,14 @@ mod tests {
         ));
         assert_eq!(receiver.rx.capacity(), INCOMING_BUFFER_SIZE);
 
+        let sizes = [
+            INCOMING_BUFFER_SIZE + 4,
+            INCOMING_BUFFER_SIZE,
+            MAX_MSGLEN,
+            8,
+        ];
         let writer = std::thread::spawn(move || {
-            for len in [
-                INCOMING_BUFFER_SIZE + 4,
-                INCOMING_BUFFER_SIZE,
-                MAX_MSGLEN,
-                8,
-            ] {
+            for len in sizes {
                 let mut b = BlobBuf::new();
                 b.put(attr::DATA, &vec![0xa5; len - 8]);
                 assert_eq!(b.as_bytes().len(), len);
@@ -3066,12 +3401,7 @@ mod tests {
             }
         });
         let mut retained = None;
-        for len in [
-            INCOMING_BUFFER_SIZE + 4,
-            INCOMING_BUFFER_SIZE,
-            MAX_MSGLEN,
-            8,
-        ] {
+        for len in sizes {
             let Incoming::Invoke(req) = receiver.read_incoming().unwrap() else {
                 panic!("expected INVOKE");
             };
@@ -3118,36 +3448,7 @@ mod tests {
     #[test]
     fn queued_invokes_keep_order_ahead_of_socket_frames() {
         let (mut sender, mut receiver) = pair();
-        let mut b = BlobBuf::new();
-        b.put_string(attr::METHOD, "queued")
-            .put(attr::DATA, b"first");
-        sender
-            .send(
-                Header {
-                    ty: ty::INVOKE,
-                    seq: 1,
-                    peer: 9,
-                },
-                &mut b,
-                None,
-            )
-            .unwrap();
-        let queued = receiver.recv().unwrap();
-        receiver.pending.push_back(queued);
-        b = BlobBuf::new();
-        b.put_string(attr::METHOD, "socket")
-            .put(attr::DATA, b"second");
-        sender
-            .send(
-                Header {
-                    ty: ty::INVOKE,
-                    seq: 2,
-                    peer: 9,
-                },
-                &mut b,
-                None,
-            )
-            .unwrap();
+        queue_then_send(&mut sender, &mut receiver);
         let Some(Incoming::Invoke(first)) = receiver.next_incoming(0).unwrap() else {
             panic!("expected queued INVOKE");
         };
@@ -3168,6 +3469,10 @@ mod tests {
 
     #[test]
     fn malformed_or_truncated_frames_release_received_descriptors() {
+        check_descriptor_cleanup(|receiver| receiver.read_incoming().map(drop));
+    }
+
+    fn check_descriptor_cleanup(receive: impl Fn(&mut Connection) -> io::Result<()>) {
         for (version, len, truncated) in [
             (1, 4, false),
             (0, 3, false),
@@ -3195,7 +3500,10 @@ mod tests {
             if truncated {
                 sender.stream.shutdown(std::net::Shutdown::Write).unwrap();
             }
-            assert!(receiver.read_incoming().is_err());
+            let error = receive(&mut receiver).unwrap_err();
+            if truncated {
+                assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+            }
             // EOF proves the received descriptor was closed on the error path.
             // A leak returns WouldBlock instead of hanging this test.
             assert_eq!(observer.read(&mut [0]).unwrap(), 0);
