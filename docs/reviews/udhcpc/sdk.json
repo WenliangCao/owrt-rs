@@ -1,0 +1,28 @@
+{
+  "controls_rejected": [
+    "missing-repeat",
+    "effect-order",
+    "duplicate-key",
+    "hook-path",
+    "hook-value",
+    "action",
+    "time",
+    "destination",
+    "wrong-fresh-id",
+    "wire-body",
+    "ip-checksum",
+    "udp-checksum",
+    "unexpected-secs"
+  ],
+  "projected": {
+    "secs": 3,
+    "xid": 70
+  },
+  "sha256": "e9269ac214a4df788812fdcdeef905b92f4a8fee4e410ad94094f289bb53deaf",
+  "totals": {
+    "cases": 91,
+    "exact": 68,
+    "frames": 275,
+    "hooks": 252
+  }
+}
