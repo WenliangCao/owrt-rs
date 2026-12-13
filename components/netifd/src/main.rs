@@ -31,6 +31,8 @@ mod resolver;
 mod rt;
 mod sys;
 mod ubus;
+#[cfg(any(feature = "wan-events", test))]
+mod wan;
 mod wireless;
 
 use std::io;
@@ -6823,6 +6825,12 @@ fn sys_route(r: &interface::Route) -> sys::Route {
 
 fn main() {
     use std::io::Write;
+    // The kernel passes the interpreter argument before the script path.
+    // Dispatch before parsing daemon options or opening privileged resources.
+    #[cfg(any(feature = "wan-events", test))]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--wan-event")) {
+        std::process::exit(wan::run());
+    }
     let mut confdir = "/etc/config".to_string();
     let mut hotplug = DEFAULT_HOTPLUG_PATH.to_string();
     let mut protodir = DEFAULT_PROTO_DIR.to_string();

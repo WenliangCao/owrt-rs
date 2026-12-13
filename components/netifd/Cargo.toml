@@ -16,6 +16,10 @@ doctest = false
 name = "netifd-rs"
 path = "src/main.rs"
 
+[features]
+# Opt-in interpreter paired with the two callback files. No default image change.
+wan-events = []
+
 [dependencies]
 owrt-platform = { path = "../platform" }
 rustix = { version = "=1.1.6", features = ["event", "fs", "net", "pipe", "process", "time"] }
