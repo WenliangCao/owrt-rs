@@ -114,6 +114,11 @@ fn verify() {
             expected,
             "step {step}"
         );
+        emit(&owrt_odhcpd::leases::ubus_leases(
+            &rows,
+            &["guest".into(), "br-lan".into(), "guest".into()],
+            CLOCK,
+        ));
         let (mapping, hosts) = audit(&state);
         emit(&[mapping.len() as u8, hosts.len() as u8]);
         for (addr, name) in mapping {
@@ -140,7 +145,10 @@ pub fn run() {
         (6, 3, 80_000),
         (16, 16, 25_000),
         (128, 4, 4_000),
+        (128, 8, 2_000),
+        (128, 32, 1_000),
         (128, 128, 1_000),
+        (1024, 1024, 10),
     ] {
         let names: Vec<_> = (0..n).map(|i| format!("port.{}", i * 17 % m)).collect();
         super::measure(&format!("offload-{n}-{m}"), k, || {
@@ -150,6 +158,10 @@ pub fn run() {
     let cfg = config();
     for (n, k) in [(6, 20_000), (150, 800)] {
         let mut rows: Vec<_> = (0..n).map(lease).collect();
+        let devices = ["guest".to_owned(), "br-lan".to_owned(), "guest".to_owned()];
+        super::measure(&format!("ipv6leases-{n}"), k, || {
+            owrt_odhcpd::leases::ubus_leases(black_box(&rows), &devices, CLOCK)
+        });
         let mut files = StateFiles::default();
         assert!(files.write(&cfg, &rows, CLOCK).unwrap());
         for changed in [false, true] {
