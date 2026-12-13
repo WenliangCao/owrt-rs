@@ -1805,9 +1805,9 @@ mod tests {
         use std::io::Read;
         use std::os::unix::net::UnixStream;
 
-        // No type, a newly declared type, a reused type, and an invalid
-        // signature cover both DATA sizes and successful typeless creation.
-        for kind in 0..4 {
+        // Declared, shared, unknown and absent types. An explicit type id
+        // wins over a simultaneous signature, but the latter requests echo.
+        for kind in 0..6 {
             let mut s = Server::new(String::new()).unwrap();
             let (caller, mut peer) = lookup_client();
             s.clients.insert(2000, Box::new(caller));
@@ -1821,13 +1821,24 @@ mod tests {
 
             let mut request = BlobBuf::new();
             request.put_string(attr::OBJPATH, "reply.test");
+            let mut shared = None;
             match kind {
                 1 => {
                     request.put(attr::SIGNATURE, &[]);
                 }
-                2 => {
+                2 | 4 => {
                     let type_id = s.reg.new_type(Vec::new()).unwrap();
+                    let other = s.reg.create(Some(type_id), Some(4001)).unwrap();
+                    s.reg.unref_type(type_id);
+                    shared = Some((other, type_id));
                     request.put_u32(attr::OBJTYPE, type_id);
+                    if kind == 4 {
+                        request.put(attr::SIGNATURE, &[]);
+                    }
+                }
+                5 => {
+                    request.put_u32(attr::OBJTYPE, 1);
+                    request.put(attr::SIGNATURE, &[]);
                 }
                 3 => {
                     request.put(attr::SIGNATURE, &[0, 0, 0, 1]);
@@ -1865,10 +1876,16 @@ mod tests {
             event.nest_end(data);
             let mut reply = BlobBuf::new();
             reply.put_u32(attr::OBJID, id);
-            if kind == 1 {
-                reply.put_u32(attr::OBJTYPE, s.reg.get(id).unwrap().type_id.unwrap());
+            let registered = s.reg.get(id).unwrap().type_id;
+            if let Some((_, type_id)) = shared {
+                assert_eq!(registered, Some(type_id));
+                assert_eq!(s.reg.types[&type_id].refcount, 2);
+            } else {
+                assert_eq!(registered.is_some(), kind == 1);
             }
-            assert_eq!(reply.as_bytes().len(), if kind == 1 { 20 } else { 12 });
+            if matches!(kind, 1 | 4) {
+                reply.put_u32(attr::OBJTYPE, registered.unwrap());
+            }
             let mut ok = BlobBuf::new();
             ok.put_u32(attr::STATUS, status::OK as u32);
             let actual = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
@@ -1932,6 +1949,14 @@ mod tests {
                 (s.reg.objects.len(), s.reg.types.len(), s.obj_event_seq),
                 before
             );
+            if let Some((other, type_id)) = shared {
+                // A failed duplicate-path publication released its own claim.
+                assert_eq!(s.reg.types[&type_id].refcount, 2);
+                s.free_object(id);
+                assert_eq!(s.reg.types[&type_id].refcount, 1);
+                s.reg.destroy(other);
+                assert!(!s.reg.types.contains_key(&type_id));
+            }
         }
     }
 
