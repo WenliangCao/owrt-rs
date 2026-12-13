@@ -162,6 +162,33 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "raw protocol"):
                 candidate.run_candidate(self.root, [])
 
+    def test_legacy_size_comparison_is_observable_but_not_a_rejection(self):
+        # Decision 0022 removed this verdict. Keep schema v1 reports comparable.
+        out = self.root / "out.json"
+        binary = self.root / "sample"
+        binary.write_bytes(b"a" * (512 * 1024 + 1))
+        args = ["r1", "--rootfs", str(self.root), "--candidate", str(binary),
+                "--cases", str(self.cases), "--output", str(out),
+                "--image-id", "offline", "--recorded-at", "fixture"]
+
+        def prepare(_source, destination, **kwargs):
+            (destination / "sbin").mkdir(parents=True)
+            return {}
+
+        case = dict(candidate_events=["a"], reference_events=["a"],
+                    baseline_byte_equivalent=True, trace_delivery_equivalent=True)
+        with patch("sys.argv", args), patch("builtins.print"), \
+                patch.object(oracle, "prepare_rootfs", side_effect=prepare), \
+                patch.object(candidate, "run_reference_cases", return_value=([case] * 11, [])), \
+                patch.object(candidate, "run_fault_cases", return_value=([], [])), \
+                patch.object(candidate, "run_f26_cases", return_value=([], [])):
+            candidate.main()
+        report = json.loads(out.read_text())
+        self.assertEqual(report["candidate"]["size_bytes"], 524289)
+        self.assertFalse(report["gate"]["within_size_budget"])
+        self.assertFalse(report["method"]["size_budget_enforced"])
+        self.assertTrue(report["gate"]["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()

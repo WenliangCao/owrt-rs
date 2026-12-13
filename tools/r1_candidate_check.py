@@ -25,6 +25,7 @@ import r1_reference_oracle as oracle
 from reload_protocol_fixture import C_UBUSD_SHA256, ProtocolFixture, raw_events
 
 
+# Historical schema v1 comparison only. Decision 0022 §2 retired this gate.
 SIZE_BUDGET_BYTES = 512 * 1024
 
 
@@ -836,11 +837,12 @@ def prepare_rootfs(
     source: Path, destination: Path, candidate: Path, *, protocol: bool = False
 ) -> tuple[dict[str, str], dict[str, Any]]:
     observed = oracle.prepare_rootfs(source, destination, delivery_adapter=not protocol)
+    size = candidate.stat().st_size
     candidate_info = {
         "sha256": oracle.sha256_file(candidate),
-        "size_bytes": candidate.stat().st_size,
+        "size_bytes": size,
         "size_budget_bytes": SIZE_BUDGET_BYTES,
-        "within_size_budget": candidate.stat().st_size <= SIZE_BUDGET_BYTES,
+        "within_size_budget": size <= SIZE_BUDGET_BYTES,
     }
     target = destination / "sbin/reload_config_rs"
     shutil.copy2(candidate, target)
@@ -889,8 +891,6 @@ def main() -> None:
                         shutil.copy2(root / "tmp" / name, evidence / name)
 
     problems = case_problems + fault_problems
-    if not candidate_info["within_size_budget"]:
-        problems.append("target binary exceeds size budget")
     payload = {
         "schema_version": 1,
         "stage": "R1.2",
@@ -902,6 +902,7 @@ def main() -> None:
             "device_writes": False,
             "rootfs_copy_is_disposable": True,
             "candidate_and_reference_inputs_are_identical": True,
+            "size_budget_enforced": False,
             "reference_normalizer": "exact image /sbin/uci",
             "reference_digest_tool": "exact image BusyBox md5sum",
             "candidate_normalizer_and_digest": "candidate implementation",
