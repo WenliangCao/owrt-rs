@@ -715,6 +715,12 @@ impl HeadBuffer {
         read_request_into(reader, keepalive, deadline, &mut self.line, &mut self.spare)
     }
 
+    /// Parse an already-peeked head. No reader or socket access escapes this call.
+    pub fn read_peeked(&mut self, head: &[u8], keepalive: bool) -> io::Result<ParseOutcome> {
+        let mut reader = BufReader::new(io::Cursor::new(head));
+        self.read_request(&mut reader, keepalive, None)
+    }
+
     /// Large headers must not pin their peak capacity while a connection is
     /// idle. This limits retained storage, not which requests are accepted.
     pub fn recycle(&mut self, request: Request) {
