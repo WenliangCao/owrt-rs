@@ -105,5 +105,5 @@ cp "$KO" "$WORK/out/mt7915e.ko"; cp "$APK" "$WORK/out/$APK_BASE"
 } > "$WORK/out/mt7915e-manifest.json"
 if command -v jq >/dev/null 2>&1; then jq empty "$WORK/out/mt7915e-manifest.json"; fi
 (cd "$WORK/out" && sha256sum mt7915e.ko "$APK_BASE" mt7915e-manifest.json > SHA256SUMS)
-echo "built: $KO"; echo "patches: {$PATCHES}"; echo "parameters:"; strings "$KO" | sed -n 's/^parm=/  /p'; echo "vermagic built=$BUILT_VERMAGIC stock=$STOCK_VERMAGIC match=$MATCH"; echo "depends built=$BUILT_DEPENDS stock=$STOCK_DEPENDS match=$DEPENDS_MATCH"; echo "out: $WORK/out"
+echo "built: $KO"; echo "patches: {$PATCHES}"; echo "parameters:"; strings "$KO" | sed -n 's/^parmtype=/  /p'; echo "vermagic built=$BUILT_VERMAGIC stock=$STOCK_VERMAGIC match=$MATCH"; echo "depends built=$BUILT_DEPENDS stock=$STOCK_DEPENDS match=$DEPENDS_MATCH"; echo "out: $WORK/out"
 [ "$MATCH" = true ] && [ "$DEPENDS_MATCH" = true ] || { echo "error: built/stock vermagic or depends mismatch/unavailable" >&2; exit 1; }
