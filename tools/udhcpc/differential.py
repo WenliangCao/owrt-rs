@@ -7,8 +7,9 @@ import struct
 import subprocess as sp
 import sys
 from collections import Counter
+from dataclasses import replace
 
-from cases import cases
+from cases import LEASE_LENGTHS, cases
 
 HERE = Path(__file__).resolve().parent
 
@@ -53,7 +54,18 @@ def normalize(line):
 # frame; index zero is the first deterministic draw (01:02:03:04 on the wire).
 # A mask over an entire case could otherwise hide a stale SELECT or retransmit.
 IDS = {
+    **{f"lease-{seconds}": ("000000", "001234") for seconds in LEASE_LENGTHS},
     "netifd": ("0000001", "0012345"),
+    "absent-id-usr1": ("00011", "00122"),
+    "zero-id-usr1": ("00011", "00122"),
+    "absent-id-short-send": ("000000", "001111"),
+    "zero-id-short-send": ("000000", "001111"),
+    "absent-id-long-send": ("0000", "0012"),
+    "zero-id-long-send": ("0000", "0012"),
+    "absent-id-short": ("000000", "001111"),
+    "zero-id-short": ("000000", "001111"),
+    "absent-id-long": ("0000", "0012"),
+    "zero-id-long": ("0000", "0012"),
     "no-lease": ("000", "001"),
     "address-change": ("00001", "00123"),
     "failed-callback-time": ("000", "001"),
@@ -74,7 +86,9 @@ def compare(case, expected, actual):
         raise ValueError(f"{len(expected)} vs {len(actual)} records")
     delta = Counter()
     frames = 0
-    ids = ("000000", "001234") if case.name.startswith("lease-") else IDS.get(case.name)
+    ids = IDS.get(case.name)
+    if case.fresh != (ids is not None):
+        raise ValueError("unregistered or inactive transaction exception")
     for i, (a, b) in enumerate(zip(expected, actual)):
         left, right = normalize(a), normalize(b)
         if left[0] == right[0] == "F" and left[:3] == right[:3]:
@@ -108,6 +122,8 @@ def compare(case, expected, actual):
             raise ValueError(f"record {i} {left[:3]} vs {right[:3]}: {str(only)[:220]}")
     if ids and frames != len(ids[0]):
         raise ValueError("wrong number of exchanges")
+    if delta["secs"] != sum(name == case.name for name, _ in SECS):
+        raise ValueError("missing elapsed-time exception")
     if bool(delta["xid"]) != case.fresh or bool(delta["secs"]) != case.secs:
         raise ValueError("expected named exception was not exercised")
     return delta
@@ -140,9 +156,9 @@ def controls(case, oracle, rust):
     """Falsify the comparator itself at the two intentional exceptions."""
     rejected = []
 
-    def reject(name, lines):
+    def reject(name, lines, declaration=case):
         try:
-            compare(case, oracle, lines)
+            compare(declaration, oracle, lines)
         except ValueError:
             rejected.append(name)
         else:
@@ -166,6 +182,7 @@ def controls(case, oracle, rust):
     if case.name == "netifd":
         renew = next(n for n, line in enumerate(rust) if " renew " in line)
         frame = frames[2]  # first unicast; no checksum to mask a corrupt XID
+        reject("unlisted-renewal", rust, replace(case, name="unlisted-renewal"))
         reject("missing-repeat", rust[:renew] + rust[renew+1:])
         moved = rust.copy()
         moved[renew], moved[frame] = moved[frame], moved[renew]
@@ -182,6 +199,12 @@ def controls(case, oracle, rust):
         change("wire-body", frame, 3, toggle(12))
         change("ip-checksum", frames[0], 3, toggle(10))
         change("udp-checksum", frames[0], 3, toggle(26))
+    elif case.name == "b-trumps-n":
+        # The second exception remains present. A boolean comparison would
+        # silently accept loss of the first if the entire frame were copied.
+        partial = rust.copy()
+        partial[frames[3]] = oracle[frames[3]]
+        reject("missing-secs", partial)
     elif case.name == "release-at-exit":
         change("unexpected-secs", frames[2], 3, toggle(9))
     return rejected
@@ -191,7 +214,11 @@ def run(c, rust):
     rejected = []
     totals, changes, digest = Counter(), Counter(), hashlib.sha256()
     errors = 0
+    seen = set()
     for case in cases():
+        if case.name in seen:
+            raise ValueError(f"duplicate case {case.name}")
+        seen.add(case.name)
         try:
             a = replay(c, case, False)
             b = replay(rust, case, True)
@@ -211,7 +238,9 @@ def run(c, rust):
             errors += 1
     if errors:
         raise ValueError(f"{errors} differential failure(s)")
-    if len(set(rejected)) != 13:
+    if missing := (set(IDS) | {name for name, _ in SECS}) - seen:
+        raise ValueError(f"missing named exceptions: {sorted(missing)}")
+    if len(set(rejected)) != 15:
         raise ValueError("missing comparator controls")
     return {"totals": dict(totals), "projected": dict(changes),
             "controls_rejected": rejected, "sha256": digest.hexdigest()}

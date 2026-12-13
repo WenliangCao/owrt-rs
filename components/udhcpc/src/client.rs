@@ -2,7 +2,7 @@
 //! No lease is stored outside a state which is entitled to use it.
 use super::cli::{Config, Failure};
 use super::hook::Hook;
-use super::wire::{Binding, Frame, Link, Message, Packet, RX_MAX, Reply, Server, Xid};
+use super::wire::{Binding, Frame, Link, Message, Packet, RX_MAX, Reply, Server, Target, Xid};
 use std::fmt;
 use std::io;
 use std::net::Ipv4Addr;
@@ -70,6 +70,18 @@ struct Exchange {
 struct Lease {
     binding: Binding,
     expires: Time,
+}
+
+impl Lease {
+    // The destination selects the receiver, not the renewal phase.
+    // Without a server ID the first request must be broadcast too, but
+    // it still owns the normal timeout and long-lease backoff.
+    fn renewal_listener(self) -> Listen {
+        match Message::Renew(self.binding).target() {
+            Target::Broadcast => Listen::Packet,
+            Target::Unicast(..) => Listen::Udp,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -146,7 +158,7 @@ impl State {
         match self {
             Self::Start { .. } | Self::Bound { .. } | Self::Released { .. } => Listen::None,
             Self::Discover { .. } | Self::Request { .. } | Self::Rebind { .. } => Listen::Packet,
-            Self::Renew { .. } => Listen::Udp,
+            Self::Renew { lease, .. } => lease.renewal_listener(),
         }
     }
 }
@@ -278,19 +290,21 @@ impl<H: Host> Client<'_, H> {
         if manual {
             lease.expires = lease.expires.min(tx.started.after(30));
         }
-        if lease.binding.server.0.is_unspecified() {
-            return self.rebind(lease, tx, 0);
-        }
         // Open the interface-bound socket *before* the request so that
         // even an immediate reply from an on-link server can be received.
-        if let Err(e) = self.listen(Listen::Udp) {
+        let listener = lease.renewal_listener();
+        if let Err(e) = self.listen(listener) {
             self.host.log(true, format_args!("renew socket: {e}"));
             return self.renew_failed(lease, tx, manual);
         }
-        self.host.log(
-            false,
-            format_args!("sending renew to server {}", lease.binding.server.0),
-        );
+        if listener == Listen::Packet {
+            self.host.log(false, format_args!("broadcasting renew"));
+        } else {
+            self.host.log(
+                false,
+                format_args!("sending renew to server {}", lease.binding.server.0),
+            );
+        }
         if self.send(Message::Renew(lease.binding), tx) {
             self.state = State::Renew {
                 tx,

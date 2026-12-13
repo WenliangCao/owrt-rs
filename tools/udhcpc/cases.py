@@ -13,6 +13,7 @@ NETIFD = ("-p", "/var/run/udhcpc-eth0.7.pid", "-s", "/lib/netifd/dhcp.script",
           "-x", "0x3d:ff0000000100030001020000000007", "-B", "-R",
           "-x", "0x3c:6f777274", "-O", "212", "-O", "121")
 ACK = "D 0 0 D 1 0"
+LEASE_LENGTHS = (30, 31, 59, 60, 61, 90, 120, 600, 3600, 86_400)
 
 
 def addr(text):
@@ -102,6 +103,18 @@ def cases():
         name=tlvs([(56, b"second field")]))))
     yield Case("unknown-80", packets=(OFFER, HEAVY))
     yield Case("no-server", packets=(reply(2, server=None), reply(server=None)))
+    # A broadcast renewal is not yet a rebind. Keep the original three
+    # rebind attempts / long-lease backoff even without a server address.
+    for prefix, server in (("absent", None), ("zero", "0.0.0.0")):
+        yield Case(f"{prefix}-id-usr1", ACK + " S 10 0 S 10 0 " + ACK,
+                   packets=(reply(2, server=server, lease=None), reply(server=server)), fresh=True)
+        for label, seconds, ticks in (("short", 60, 4), ("long", 3600, 3)):
+            pair = (reply(2, server=server, lease=None), reply(server=server, lease=seconds))
+            yield Case(f"{prefix}-id-{label}", ACK + " T" * ticks + " D 1 0",
+                       packets=pair, fresh=True)
+            # A local send error is immediate; do not charge a reply timeout.
+            yield Case(f"{prefix}-id-{label}-send", ACK + " F" + " T" * (ticks-1) + " D 1 0",
+                       packets=pair, fresh=True)
     yield Case("no-lease", ACK + " T D 1 0", packets=(OFFER, reply(lease=None)), fresh=True)
     yield Case("address-change", ACK + " T D 2 0 T D 2 0", BASE + ("-R",),
                (OFFER, BASIC, reply(ip="192.0.2.101")), fresh=True)
@@ -157,7 +170,7 @@ def cases():
         dest = addr("198.51.100.128")
         route = bytes((prefix,)) + dest[:(prefix + 7) // 8] + addr(SERVER)
         yield Case(f"route-{prefix}", packets=(OFFER, reply(extra=[(121, route), (249, route)])))
-    for length in (30, 31, 59, 60, 61, 90, 120, 600, 3600, 86_400):
+    for length in LEASE_LENGTHS:
         yield Case(f"lease-{length}", ACK + " B 4 1", packets=(OFFER, reply(lease=length)), fresh=True)
     for count in (1, 2, 8, 24, 60):
         yield Case(f"concat-{count}", packets=(OFFER, reply(extra=[(224, bytes((i,)))

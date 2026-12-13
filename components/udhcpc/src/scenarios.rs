@@ -175,7 +175,9 @@ impl Host for Scenario {
             },
             "receiver must be open before sending"
         );
-        let failed = self.fail_send && sent.kind() == 3 && sent.server().is_some();
+        let failed = sent.kind() == 3
+            && sent.body()[12..16] != [0; 4]
+            && std::mem::take(&mut self.fail_send);
         self.sent.push(sent);
         if failed {
             Err(io::ErrorKind::NetworkUnreachable.into())
@@ -591,6 +593,63 @@ fn finite_ownership_monitor_all_four_step_words_after_acquisition() {
         cases += 1;
     }
     assert_eq!(cases, 4096);
+}
+
+#[test]
+fn addressless_renewal_keeps_its_retry_budget_on_loss_or_send_failure() {
+    for server in [None, Some([0; 4])] {
+        for (seconds, ticks, fail, times) in [
+            (60, 4, false, vec![30_000, 33_000, 36_000, 39_000]),
+            (60, 3, true, vec![30_000, 30_000, 33_000, 36_000]),
+            (3600, 3, false, vec![1_800_000, 2_701_000]),
+            (3600, 2, true, vec![1_800_000, 2_700_000]),
+        ] {
+            let grant = After(0, reply(5, WAN, server, Some(seconds)));
+            let mut steps = vec![After(0, reply(2, WAN, server, None)), grant.clone()];
+            steps.extend(std::iter::repeat_n(Tick, ticks));
+            steps.push(grant);
+            let mut s = Scenario::new(steps);
+            s.fail_send = fail;
+            s.foreground();
+            assert!(!s.fail_send);
+            assert_eq!(s.events(), ["deconfig", "bound", "renew"]);
+            let renewals = &s.sent[2..];
+            assert_eq!(renewals.iter().map(|f| f.at).collect::<Vec<_>>(), times);
+            assert!(
+                renewals
+                    .iter()
+                    .all(|f| f.server().is_none() && f.kind() == 3 && f.body()[12..16] == WAN)
+            );
+            // A rebind continues the exchange; a later renewal is a new one.
+            assert_eq!(renewals[0].xid() == renewals[1].xid(), seconds == 60);
+        }
+    }
+}
+
+#[test]
+fn addressless_manual_renew_remains_interruptible() {
+    for server in [None, Some([0; 4])] {
+        let offer = After(0, reply(2, WAN, server, None));
+        let grant = After(0, reply(5, WAN, server, Some(60)));
+        let mut s = Scenario::new(vec![
+            offer.clone(),
+            grant.clone(),
+            Renew,
+            Renew,
+            offer,
+            grant,
+        ]);
+        s.foreground();
+        assert_eq!(s.events(), ["deconfig", "bound", "deconfig", "bound"]);
+        assert_eq!(
+            s.sent.iter().map(Sent::kind).collect::<Vec<_>>(),
+            [1, 3, 3, 1, 3]
+        );
+        assert!(s.sent.iter().all(|f| f.server().is_none()));
+        assert_eq!(s.sent[2].body()[12..16], WAN);
+        assert_ne!(s.sent[2].xid(), s.sent[3].xid());
+        assert_eq!(s.sent[3].xid(), s.sent[4].xid());
+    }
 }
 
 #[test]
