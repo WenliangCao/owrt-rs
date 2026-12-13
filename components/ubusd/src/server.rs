@@ -2369,77 +2369,28 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn direct_event_write_does_not_mark_interest_dirty() {
-        let mut s = Server::new(String::new()).unwrap();
-        let (owner, mut peer) = lookup_client();
-        s.clients.insert(2000, Box::new(owner));
-        s.reg.create(None, Some(4000)).unwrap();
-        s.reg.get_mut(4000).unwrap().client = Some(2000);
-        s.patterns.push(Pattern {
-            key: b"event".to_vec(),
-            partial: false,
-            obj: 4000,
-        });
-        s.dispatch_event(None, b"event", |b| {
-            b.put_u32(attr::OBJID, 0);
-            b.put_string(attr::METHOD, "event");
-        });
-        assert!(s.touched.is_empty());
-        let mut buf = [0u8; 128];
-        let n = std::io::Read::read(&mut peer, &mut buf).unwrap();
-        assert!(n > 0);
-    }
-
-    #[cfg(target_os = "linux")]
-    fn check_event_round_wrap(last_seen: u32) {
-        let mut s = Server::new(String::new()).unwrap();
-        let (owner, mut peer) = lookup_client();
-        s.clients.insert(2000, Box::new(owner));
-        s.reg.create(None, Some(4000)).unwrap();
-        let o = s.reg.get_mut(4000).unwrap();
-        o.client = Some(2000);
-        o.event_seen = last_seen;
-        for _ in 0..2 {
+    fn event_round_wrap_delivers_once_for_unseen_old_and_recent_listeners() {
+        for last_seen in [0, 1, u32::MAX] {
+            let (mut s, mut peer) = event_server_with_owner(&[4000]);
+            s.reg.get_mut(4000).unwrap().event_seen = last_seen;
             s.patterns.push(Pattern {
                 key: b"event".to_vec(),
                 partial: false,
                 obj: 4000,
             });
+            s.obj_event_seq = u32::MAX;
+            simple_event(&mut s);
+            let frames = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
+            assert_eq!(
+                frames.len(),
+                1,
+                "last_seen={last_seen}: omitted or duplicated"
+            );
+            assert_eq!(
+                (frames[0].0.ty, frames[0].0.seq, frames[0].0.peer),
+                (ty::INVOKE, 1, 0)
+            );
         }
-        s.obj_event_seq = u32::MAX;
-        s.dispatch_event(None, b"event", |b| {
-            b.put_u32(attr::OBJID, 0);
-            b.put_string(attr::METHOD, "event");
-            b.put(attr::DATA, &[]);
-        });
-        let frames = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
-        assert_eq!(
-            frames.len(),
-            1,
-            "last_seen={last_seen}: wrap must deliver once, not omit or duplicate"
-        );
-        assert_eq!(
-            (frames[0].0.ty, frames[0].0.seq, frames[0].0.peer),
-            (ty::INVOKE, 1, 0)
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn event_round_wrap_unseen_listener() {
-        check_event_round_wrap(0);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn event_round_wrap_old_epoch_listener() {
-        check_event_round_wrap(1);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn event_round_wrap_recent_listener() {
-        check_event_round_wrap(u32::MAX);
     }
 
     #[cfg(target_os = "linux")]
@@ -2536,72 +2487,46 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn same_owner_event_batch_preserves_each_frame() {
-        let objects = [4000, 4001, 4002];
-        let (mut server, mut peer) = event_server_with_owner(&objects);
-        simple_event(&mut server);
-        let frames = lookup_frames(&drain_lookup(&mut server, 2000, &mut peer));
-        assert_eq!(frames.len(), objects.len());
-        assert!(server.event_batch.is_empty());
-        for (i, ((header, blob), object)) in frames.iter().zip(objects).enumerate() {
-            assert_eq!(
-                (header.ty, header.seq, header.peer),
-                (ty::INVOKE, i as u16 + 1, 0)
-            );
-            assert_eq!(
-                attrs_of(&blob[4..])[attr::OBJID as usize].unwrap().as_u32(),
-                Some(object)
-            );
-            assert_eq!(
-                attrs_of(&blob[4..])[attr::METHOD as usize].unwrap().payload,
-                b"event\0"
-            );
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn interleaved_owners_keep_per_client_and_global_event_order() {
-        let mut server = Server::new(String::new()).unwrap();
-        let (a, mut a_peer) = lookup_client();
-        let (b, mut b_peer) = lookup_client();
-        server.clients.insert(2000, Box::new(a));
-        server.clients.insert(2001, Box::new(b));
-        for (object, owner) in [(4000, 2000), (4001, 2001), (4002, 2000)] {
-            server.reg.create(None, Some(object)).unwrap();
-            server.reg.get_mut(object).unwrap().client = Some(owner);
-            server.patterns.push(Pattern {
-                key: b"event".to_vec(),
-                partial: false,
-                obj: object,
+    fn direct_and_batched_events_preserve_clean_interests_complete_bytes_and_global_order() {
+        // Single send; one batch; alternating owners; pending batches at
+        // changes of owner and at a stale destination (2, with no socket).
+        for owners in [&[0][..], &[0, 0, 0], &[0, 1, 0], &[0, 0, 1, 1, 2, 0, 0]] {
+            let mut s = Server::new(String::new()).unwrap();
+            let mut peers = [0, 1].map(|index| {
+                let (client, peer) = lookup_client();
+                s.clients.insert(2000 + index, Box::new(client));
+                peer
             });
+            for (i, &owner) in owners.iter().enumerate() {
+                let id = 4000 + i as u32;
+                s.reg.create(None, Some(id)).unwrap();
+                s.reg.get_mut(id).unwrap().client = Some(2000 + owner);
+                s.patterns.push(Pattern {
+                    key: b"event".to_vec(),
+                    partial: false,
+                    obj: id,
+                });
+            }
+            simple_event(&mut s);
+            assert!(s.touched.is_empty());
+            for (index, peer) in peers.iter_mut().enumerate() {
+                let frames = lookup_frames(&drain_lookup(&mut s, 2000 + index as u32, peer));
+                let mut got = frames.iter();
+                for (i, &owner) in owners.iter().enumerate() {
+                    if owner != index as u32 {
+                        continue;
+                    }
+                    let (h, body) = got.next().expect("missing event");
+                    assert_eq!((h.ty, h.seq, h.peer), (ty::INVOKE, i as u16 + 1, 0));
+                    let mut expected = BlobBuf::new();
+                    expected.put_u32(attr::OBJID, 4000 + i as u32);
+                    expected.put_string(attr::METHOD, "event");
+                    expected.msg_u32("value", 0x1234_5678);
+                    assert_eq!(body, expected.as_bytes());
+                }
+                assert!(got.next().is_none());
+            }
         }
-        simple_event(&mut server);
-        let a_frames = lookup_frames(&drain_lookup(&mut server, 2000, &mut a_peer));
-        let b_frames = lookup_frames(&drain_lookup(&mut server, 2001, &mut b_peer));
-        assert_eq!(
-            a_frames.iter().map(|(h, _)| h.seq).collect::<Vec<_>>(),
-            [1, 3]
-        );
-        assert_eq!(b_frames.iter().map(|(h, _)| h.seq).collect::<Vec<_>>(), [2]);
-        assert_eq!(
-            attrs_of(&a_frames[0].1[4..])[attr::OBJID as usize]
-                .unwrap()
-                .as_u32(),
-            Some(4000)
-        );
-        assert_eq!(
-            attrs_of(&a_frames[1].1[4..])[attr::OBJID as usize]
-                .unwrap()
-                .as_u32(),
-            Some(4002)
-        );
-        assert_eq!(
-            attrs_of(&b_frames[0].1[4..])[attr::OBJID as usize]
-                .unwrap()
-                .as_u32(),
-            Some(4001)
-        );
     }
 
     #[cfg(target_os = "linux")]
@@ -2656,7 +2581,11 @@ mod tests {
             Cow::Owned(filler.as_bytes().to_vec()),
             None,
         );
+        assert!(!server.clients[&2000].tx_empty());
         simple_event(&mut server);
+        assert!(server.touched.contains(&2000));
+        server.scratch.reset();
+        server.scratch.put_u32(attr::OBJID, 42);
         let frames = lookup_frames(&drain_lookup(&mut server, 2000, &mut peer));
         assert_eq!(frames.len(), 4);
         assert_eq!(frames[0].0.ty, ty::DATA);
