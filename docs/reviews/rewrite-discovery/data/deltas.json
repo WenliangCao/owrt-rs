@@ -1,0 +1,15 @@
+{
+  "D_E1_IPI1_s": 111.9,
+  "D_E1_ctxt_s": 265.25,
+  "D_E1_faults_s": 10.75,
+  "D_E1_hostapd_ms_s": 4.165,
+  "D_E2_cpu_ms_per_1000_dumps": 7.94,
+  "D_E2_faults_per_1000_dumps": 944.0,
+  "D_E4_faults_per_35s": 146.0,
+  "D_E6_total_forks_per_65s_not_attributed": 142.0,
+  "scenario_conntrack_increment_MiB": {
+    "256": 4.25,
+    "512": 8.5,
+    "1024": 17.0
+  }
+}
