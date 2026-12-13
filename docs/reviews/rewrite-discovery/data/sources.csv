@@ -1,0 +1,18 @@
+manifest,package,role,path,release_rs,source_rs,changed_rs,local_deps,other_deps
+components/dnsmasq/Cargo.toml,dnsmasq-rs,product,usr/sbin/dnsmasq,161,163,26,dnsmasq-platform owrt-ubus,rustix
+components/dnsmasq/fuzz/Cargo.toml,dnsmasq-fuzz,tool,,5,5,0,dnsmasq-rs,libfuzzer-sys
+components/dnsmasq/platform/Cargo.toml,dnsmasq-platform,library,,17,17,0,owrt-platform,rustix
+components/fw4/Cargo.toml,owrt-fw4,product,sbin/fw4,16,16,3,owrt-platform owrt-ubus owrt-uci,rustix
+components/httpd/Cargo.toml,owrt-httpd,product,usr/sbin/uhttpd,11,11,5,owrt-platform owrt-ubus,rustix rustls
+components/logd/Cargo.toml,owrt-logd,product,sbin/logd,3,3,3,owrt-platform owrt-ubus,rustix
+components/netifd/Cargo.toml,owrt-netifd,product,sbin/netifd,22,22,9,owrt-platform owrt-ubus owrt-uci,rustix
+components/odhcpd/Cargo.toml,owrt-odhcpd,product,usr/sbin/odhcpd,12,12,3,owrt-netifd owrt-platform owrt-ubus owrt-uci,rustix
+components/platform/Cargo.toml,owrt-platform,library,,23,26,18,,rustix
+components/procd/Cargo.toml,owrt-procd,product,sbin/procd,25,25,8,owrt-platform owrt-ubus,rustix
+components/reload-config/Cargo.toml,owrt-reload-config,product,sbin/reload_config,7,7,3,owrt-platform owrt-ubus owrt-uci,rustix
+components/rpcd/Cargo.toml,owrt-rpcd,product,sbin/rpcd,36,36,8,owrt-platform owrt-ubus owrt-uci,rustix
+components/ubus/Cargo.toml,owrt-ubus,library,,10,11,7,owrt-platform,rustix
+components/ubusd/Cargo.toml,owrt-ubusd,product,sbin/ubusd,16,18,14,owrt-platform owrt-ubus,rustix
+components/uci/Cargo.toml,owrt-uci,product,sbin/uci,20,21,4,owrt-platform,rustix
+tools/benchmark/Cargo.toml,owrt-benchmark,tool,,15,18,3,owrt-ubus,
+tools/owrt-tools/Cargo.toml,owrt-tools,tool,,27,27,7,,flate2 libc regex serde_json sha1 sha2 tar toml

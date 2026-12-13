@@ -1,0 +1,29 @@
+init,links,lines,procd,launch_lines,trigger_lines
+boot,K90 S10,57,False,,
+bootcount,S99,52,False,,
+cron,S50,41,True,"7:PROG=/usr/sbin/crond ; 31:procd_set_param command ""$PROG"" -f -c /etc/crontabs -l ""${loglevel:-7}""",
+dnsmasq,S19,1407,True,"7:PROG=/usr/sbin/dnsmasq ; 1267:procd_set_param command $PROG -C $CONFIGFILE -k -x /var/run/dnsmasq/dnsmasq.""${cfg}"".pid","1318:[ -n ""$interface"" ] && [ $ignore -eq 0 ] && procd_add_interface_trigger ""interface.*"" ""$interface"" /etc/init.d/dnsmasq reload ; 1323:procd_add_reload_trigger ""dhcp"" ""system"""
+done,S95,18,False,,
+dropbear,K50 S19,476,True,"9:PROG=/usr/sbin/dropbear ; 305:procd_set_param command ""$PROG"" -F -P ""$pid_file""","404:procd_add_config_trigger ""config.change"" ""${NAME}"" /etc/init.d/dropbear reload ; 412:procd_add_interface_trigger ""interface.*"" $n /etc/init.d/dropbear reload"
+firewall,S19,33,True,,8:procd_add_reload_trigger firewall ; 9:procd_add_reload_data_trigger firewall
+gpio_switch,K10 S94,66,True,,"57:procd_add_reload_trigger ""system"""
+led,S96,230,False,,
+log,K89 S12,116,True,"10:PROG=/sbin/logread ; 38:procd_set_param command ""/sbin/logd"" ; 65:procd_set_param command ""$PROG"" -f -F ""$log_file"" -p ""$pid_file"" ; 84:procd_set_param command ""$PROG"" -f -h ""$log_hostname"" -r ""$log_ip"" ""${log_port}"" -p ""$pid_file""","95:[ -n ""${log_file}"" ] && procd_add_action_mount_trigger start ""${log_file}"" ; 101:procd_add_reload_trigger ""system"""
+mt7981b-datapath-tune,K10 S99,140,False,,
+network,K90 S20,143,True,19:procd_set_param command /sbin/netifd ; 21:procd_set_param watch network.interface,127:procd_add_reload_trigger network wireless
+odhcpd,K85 S35,21,True,9:procd_set_param command /usr/sbin/odhcpd,"20:procd_add_reload_trigger ""dhcp"" ""network"" ""system"""
+owrt-s4,K10 S98,272,False,,
+packet_steering,S25,25,True,,"11:procd_add_reload_trigger ""network"" ; 12:procd_add_reload_trigger ""firewall"" ; 13:procd_add_raw_trigger ""interface.*"" 1000 /etc/init.d/packet_steering reload"
+radius,,47,True,27:procd_set_param command /usr/sbin/hostapd-radius \,"46:procd_add_reload_trigger ""radius"""
+rpcd,S12,21,True,"7:PROG=/sbin/rpcd ; 14:procd_set_param command ""$PROG"" ${socket:+-s ""$socket""} ${timeout:+-t ""$timeout""}",
+sysctl,S11,44,False,,
+sysfixtime,K90 S00,44,False,,
+sysntpd,S98,130,True,"7:PROG=/usr/sbin/ntpd ; 56:procd_set_param command ""$PROG"" -n -N","99:procd_add_config_trigger ""config.change"" ""system"" /etc/init.d/$name reload ; 110:procd_add_interface_trigger ""interface.*"" $n /etc/init.d/$name reload ; 113:procd_add_raw_trigger ""interface.*"" 1000 /etc/init.d/$name reload ; 125:procd_add_interface_trigger ""interface.*"" ""$ifname"" \"
+system,S10,45,True,,"39:procd_add_reload_trigger ""system"""
+ubihealthd,S99,27,True,"6:PROG=/usr/sbin/ubihealthd ; 19:procd_set_param command ""$PROG"" -f -d ""$device""",
+ucitrack,S80,69,True,,"15:procd_add_config_trigger ""config.change"" ""$config"" ""$init"" ""$@"" ; 47:procd_add_config_trigger ""config.change"" ""$config"" $exec ; 54:procd_add_config_trigger ""config.change"" ""$config"" \"
+uhttpd,S50,301,True,"123:procd_set_param command ""$UHTTPD_BIN"" -f","276:procd_add_reload_trigger ""uhttpd"" ; 277:procd_add_raw_trigger acme.renew 5000 /etc/init.d/uhttpd reload ; 290:procd_add_raw_trigger ""interface.*.up"" 1000 /etc/init.d/uhttpd start ; 293:procd_add_raw_trigger ""interface.$iface.up"" 1000 /etc/init.d/uhttpd start"
+umount,K90,13,False,,
+urandom_seed,S99,12,True,"8:procd_set_param command ""/sbin/urandom_seed""",
+urngd,S00,17,True,"7:PROG=/sbin/urngd ; 11:procd_set_param command ""$PROG""",
+wpad,K21 S19,43,True,14:procd_set_param command /usr/sbin/hostapd -s -g /var/run/hostapd/global ; 31:procd_set_param command /usr/sbin/wpa_supplicant -n -s -g /var/run/wpa_supplicant/global,

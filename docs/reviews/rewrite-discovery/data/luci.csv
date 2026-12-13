@@ -1,0 +1,4 @@
+view,baseline,proposed,uci_loads
+first,system.board system.info luci.getVersion luci.getUnixtime system.board system.info system.info luci.getMountPoints,system.board system.info luci.getVersion luci.getUnixtime luci.getMountPoints,system attendedsysupgrade
+shown,system.board system.info luci.getVersion luci.getUnixtime system.board system.info system.info luci.getMountPoints,system.board system.info luci.getVersion luci.getUnixtime luci.getMountPoints,system attendedsysupgrade
+one,system.board system.info luci.getVersion luci.getUnixtime,system.board system.info luci.getVersion luci.getUnixtime,system
