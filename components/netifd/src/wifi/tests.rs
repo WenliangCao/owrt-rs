@@ -530,10 +530,15 @@ fn oracle() {
     for row in load("teardown.json").as_array().unwrap() {
         teardown(row);
     }
-    for (file, label, expected, departures) in [
+    let mut suites = vec![
         ("fixtures.json", "setups", 128, 4),
         ("controls.json", "capability overrides", 64, 0),
-    ] {
+    ];
+    let sweep = std::env::var_os("OWRT_WIFI_SWEEP").is_some();
+    if sweep {
+        suites.push(("sweep.cases", "single-option and HE renders", 462, 0));
+    }
+    for (file, label, expected, departures) in suites {
         let records = load(file);
         let cases = records.as_array().unwrap();
         assert_eq!(cases.len(), expected);
@@ -565,24 +570,39 @@ fn oracle() {
 
     if std::env::var_os("OWRT_WIFI_PROJECTED").is_some() {
         Schemas::profile_drift(&root);
-        projected(&load("uci.cases"), &s, &phy);
+        projected(&load("uci.cases"), &s, &phy, 128, 4, 0);
+        if sweep {
+            projected(&load("sweep.uci"), &s, &phy, 466, 0, 4);
+        }
     }
 }
 
 /// Second path: the committed cases originate in the pinned pre-rewrite
 /// UCI reader, not the test-only JSON decoder. Only the bridge resolution
 /// (which depends on live devices) comes from an explicit topology fixture.
-fn projected(records: &Json, schemas: &Schemas, phy: &Wiphy) {
+fn projected(
+    records: &Json,
+    schemas: &Schemas,
+    phy: &Wiphy,
+    cases: usize,
+    departures: usize,
+    invalid_uci: usize,
+) {
     use std::fs;
     let dir = std::env::temp_dir().join(format!("wifi-config-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let handlers = [schemas.handler()];
     let rows = records.as_array().unwrap();
-    assert_eq!(rows.len(), 128);
-    let (mut injected, mut rejected, mut failed) = (0, 0, 0);
+    assert_eq!(rows.len(), cases);
+    let (mut injected, mut rejected, mut failed, mut invalid) = (0, 0, 0, 0);
     for row in rows {
         fs::write(dir.join("wireless"), get(row, "text")).unwrap();
         let radio = wireless::load_config(dir.to_str().unwrap(), &handlers);
+        if get(row, "document") == "null" {
+            assert!(radio.is_empty(), "{}", get(row, "name"));
+            invalid += 1;
+            continue;
+        }
         assert_eq!(radio.len(), 1);
         let mut generation = wireless::Generation::project(&radio[0], &handlers, &[]);
         let input = row.get("input").unwrap();
@@ -616,8 +636,9 @@ fn projected(records: &Json, schemas: &Schemas, phy: &Wiphy) {
         }
     }
     fs::remove_dir_all(dir).unwrap();
-    eprintln!("{} UCI replays (including {rejected} fail-closed), {injected} interruptions, {failed} failures", rows.len());
-    assert_eq!(rejected, 4);
+    eprintln!("{} UCI replays ({invalid} invalid names, {rejected} fail-closed), {injected} interruptions, {failed} failures", rows.len());
+    assert_eq!(invalid, invalid_uci);
+    assert_eq!(rejected, departures);
     assert_eq!(failed, 0);
 }
 

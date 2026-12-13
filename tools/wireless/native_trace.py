@@ -84,6 +84,7 @@ def run(tree, cases, root, report):
     env = dict(os.environ, OWRT_WIFI_ROOT=str(root), OWRT_WIFI_CASES=str(cases),
                OWRT_WIFI_PROJECTED="1", CARGO_NET_OFFLINE="true")
     env.pop("CARGO_BUILD_TARGET", None)
+    env.pop("OWRT_WIFI_SWEEP", None)
     for group, crate, selector, target in [
             ("platform", "platform", "genl::", ["--lib"]),
             ("iwinfo", "rpcd", "iwinfo::", ["--bin", "rpcd-rs"]),

@@ -526,6 +526,7 @@ def verify(args, folder):
     # Do not let a sourced SDK set the host job's default target.
     env.pop("CARGO_BUILD_TARGET",None)
     env.pop("OWRT_WIFI_PROJECTED",None)
+    env.pop("OWRT_WIFI_SWEEP",None)
     def run(**kwargs):
         receipt(env,"components/netifd","wifi::tests::oracle",**kwargs)
     run()

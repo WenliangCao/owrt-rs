@@ -156,3 +156,40 @@ or swap in unrelated ELFs. The re-compression uses one SDK compressor,
 one worker, a fixed epoch and xz 256 KiB blocks. Compression interactions
 include layout changes to unrelated files. These are **not** flashable
 images or whole-firmware release results.
+
+### Result: an explicit storage cost
+
+The four [SDK executables](data/elf.csv) are stripped static AArch64 ELFs.
+The [compressed proxies](data/sizes.csv) differ from one another as follows;
+their absolute sizes should **not** be compared with the official download.
+
+| Arm | netifd bytes | SquashFS bytes | SquashFS vs baseline |
+|---|---:|---:|---:|
+| Baseline `6254af6a` | 1,147,072 | 10,219,940 | 0 |
+| New code, wireless off | 1,147,072 | 10,219,020 | −920 |
+| Native + fallback | 1,519,904 | 10,367,156 | **+147,216** |
+| No applet backup (invalid control) | 1,519,904 | 10,366,316 | +146,376 |
+| Native + WAN events (ELF interoperability only) | 1,589,536 | not built | not applicable |
+
+* The enabled ELF costs **372,832 B** (+32.5%) and the proxy **147,216 B**
+  (+1.44%) vs baseline, or 148,136 B vs wireless off. The two equal-length
+  ELFs are not identical: their sections and hashes differ. GNU size
+  reports a BSS increase of 2,224 B with wireless enabled; this does not
+  measure resident pages or transient worker memory.
+* The original applet backup is 1,864 B raw; the marginal proxy cost of
+  retaining it is 840 B here. This does **not** price the complete fallback
+  stack. Multiple independent consumers block its removal. The extra WAN
+  interpreter adds 69,632 B over the wireless ELF. No second daemon, ELF
+  or dynamic library is added for wireless.
+* The first pair was staged before the HE correction. After both completed,
+  the native build was stopped, its private slot checked against the corrected
+  tree, and the sole differing file, feature-gated `wifi/radio.rs`, refreshed
+  before the two enabled builds. No changed code was compiled into either
+  earlier arm. The published builder takes a single snapshot for all arms.
+  The recorded slot was `/tmp/owrt-wireless-recheck`, using a separate
+  warm Cargo home to avoid contention. Path-dependent digests can vary.
+* APK ownership, integration, recovery archive preparation and both applet
+  selectors passed with these ELFs and the installed v0.4.1 metadata.
+  The 18 QEMU CLI checks cover usage, deprecated, error and invalid dispatch,
+  **not** service startup or device recovery. No complete eleven-component
+  image, signature or physical flash validation is implied.

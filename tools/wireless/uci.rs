@@ -8,7 +8,10 @@ fn main() {
     assert_eq!(handlers.len(), 1);
     for folder in args {
         let radios = wireless::load_config(&folder, &handlers);
-        assert_eq!(radios.len(), 1);
-        println!("{}", wireless::handler_json(&radios[0], &handlers, "{}"));
+        match radios.as_slice() {
+            [] => println!("null"),
+            [radio] => println!("{}", wireless::handler_json(radio, &handlers, "{}")),
+            _ => panic!("test topology contains only one radio"),
+        }
     }
 }

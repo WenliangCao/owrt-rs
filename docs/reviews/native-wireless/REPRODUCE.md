@@ -13,7 +13,7 @@ without spaces. Do not copy wireless configurations or credentials from a router
   `huacnlee/cargo 0.103.0-1`, rustc 1.100.1, rustfmt, Clippy and
   `aarch64-unknown-linux-musl` std. Warm, locked Cargo cache. No target dir
   override, release profile overrides, custom Rust flags or cache cleanup.
-* Here: Debian Linux x86-64, CPython 3.12, GCC 14.2, GNU tar with zstd,
+* Here: Debian Linux x86-64, CPython 3.12, GCC 14.2, GNU binutils (readelf/size), GNU tar with zstd,
   squashfs-tools, json-c headers and `libjson-c.so.5`, `libmd.so.0`,
   QEMU user-mode 10.0.13 on PATH. The host render trial links the runtime
   libraries, not a substitute hash implementation. Host library SHA-256:
@@ -76,7 +76,8 @@ source remapping is enabled. Keep the output outside that slot.
    database, and records lexical consumers. No package is uninstalled.
 2. `build.py` stages the pinned baseline and one candidate snapshot, then
    builds baseline, plain, wireless and wireless+WAN netifd ELFs in the same
-   SDK slot. It checks feature markers, copies out those binaries and creates
+   SDK slot. It checks feature markers and static ELF headers, records section
+   sizes, copies out those binaries and creates
    four same-compressor size proxies. These are **not valid firmware**.
 3. `check.py` regenerates the hash-pinned input set from local release files,
    including the real ucode script and BusyBox ash dispatcher. `--projected`
@@ -87,6 +88,9 @@ source remapping is enabled. Keep the output outside that slot.
    both standalone interpreter entries for help/invalid dispatch under QEMU.
    `trace.py` runs the release fixtures again with named functions instrumented.
    It must reproduce the original JSON files byte for byte.
+   `sweep.py` adds the separate paired property and HE screen, testing
+   both literal and normalized driver names. It rejects any unexpected
+   upstream exception rather than shrinking the sample.
    `receipts.py` catalogs both sets of setup inputs, the 64 extra policy
    overrides and the schema validation probes. `native_trace.py` adds
    first-entry markers to a disposable Rust source copy only. Neither
@@ -128,6 +132,7 @@ implementation. It predates the native wdev adapter.
 
 ```sh
 python3 -B tools/wireless/check.py "$V" --sdk --projected --out "$scratch/cases"
+python3 -B tools/wireless/sweep.py "$V" "$scratch/cases" --sdk --out "$scratch/sweep.csv"
 tools/cargo.sh test --offline --locked --all-features --manifest-path components/netifd/Cargo.toml --bin netifd-rs wifi::
 tools/cargo.sh test --offline --locked --all-features --manifest-path components/netifd/Cargo.toml --bin netifd-rs wireless::
 tools/cargo.sh test --offline --locked --manifest-path components/platform/Cargo.toml genl::

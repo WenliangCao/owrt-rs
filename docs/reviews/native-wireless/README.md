@@ -5,6 +5,12 @@ netifd side of the AX3000T OpenWrt 25.12.6 wireless stack. It does not
 replace the access point, supplicant, firmware, drivers or their internal
 ucode. The public image recipe does not select this mode.
 
+**Decision:** retain the feature as an explicit build choice. The
+enabled image proxy grows by 147,216 bytes, and the final diagnostic
+render CPU trial does not clear its noise gate. The evidence supports
+less copying, fewer external operations and fewer allocations in the
+projection, not a proven whole-device speedup or a smaller firmware.
+
 Start with [decision 0039](../../decisions/0039-native-wireless.md)
 and [the wireless API](../../contracts/netifd.md#5-networkwirelessp6).
 The evidence has four different scopes:

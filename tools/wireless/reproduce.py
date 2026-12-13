@@ -34,13 +34,14 @@ def run(args):
     trial("check.py", root, "--qemu", args.qemu, "--out", cases, "--sdk", "--projected",
           "--matrix", matrix, "--apk", args.apk.resolve())
     trial("trace.py", root, cases, "--qemu", args.qemu, "--out", artifacts/"trace.csv")
+    trial("sweep.py", root, cases, "--qemu", args.qemu, "--sdk", "--out", artifacts/"sweep.csv")
     trial("receipts.py", root, cases, "--out", artifacts)
     trial("native_trace.py", root, cases, "--out", artifacts/"native.csv")
     trial("bench.py", root, cases, "--qemu", args.qemu, "--out", out/"projection")
     for group in ("deps", "matrix", "projection"):
         for path in (out/group).glob("*.csv"):
             shutil.copyfile(path, artifacts/path.name)
-    for batch, name in [(1, "handler.csv"), (8, "handler-corrected.csv")]:
+    for batch, name in [(1, "handler.csv"), (8, "handler-he.csv")]:
         trial("handler.py", root, cases, "--archive", args.archive.resolve(), "--batch", str(batch),
               "--include", args.include.resolve(), "--out", artifacts/name)
     trial("summary.py", artifacts)

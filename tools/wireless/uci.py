@@ -75,20 +75,33 @@ def reference(work, folder, samples):
     return records
 
 
-def projected(root, qemu, folder, work):
-    rows = list(variants())
+# Literal schema entries containing a colon are not UCI option names.
+# Require the baseline reader to reject exactly these textual sections.
+INVALID_NAMES = {"iface:password:wpakey", "iface:port:port", "iface:server:host", "iface:ssid:string"}
+
+
+def project(root, qemu, folder, work, rows):
     samples = [uci(row["config"]) for row in rows]
     documents = reference(work, folder, samples)
     prepare(root, work)
     results = []
     for row, text, doc in zip(rows, samples, documents, strict=True):
+        assert (doc == "null") == (row["name"] in INVALID_NAMES), row["name"]
+        if doc == "null":
+            results.append(dict(name=row["name"], text=text, document=doc))
+            continue
         original = row["config"]
         cfg = row["config"] = json.loads(doc)
         row["country"] = cfg["config"].get("country", "")
         cfg["data"] = original["data"]
         # The bridge is provided by netifd after projection. Bind a known
         # fixture bridge to AP and WDS exactly where that topology requested it.
-        assert list(cfg["interfaces"]) == list(original["interfaces"])
+        # A disabled radio remains visible with zero associated VIFs;
+        # a disabled BSS itself never receives an ordinal.
+        if row["name"] in ("device:disabled", "iface:disabled"):
+            assert not cfg["interfaces"]
+        else:
+            assert list(cfg["interfaces"]) == list(original["interfaces"]), row["name"]
         for key, vif in cfg["interfaces"].items():
             before = original["interfaces"][key]
             assert vif["name"] == before["name"]
@@ -98,6 +111,13 @@ def projected(root, qemu, folder, work):
         expected = execute(root, qemu, work, row)
         results.append(dict(name=row["name"], text=text, document=doc,
                             country=row["country"], mesh=row["mesh"], input=cfg, expected=expected))
+        if len(results) % 100 == 0:
+            print(len(results), "UCI replays generated", flush=True)
+    return results
+
+
+def projected(root, qemu, folder, work):
+    results = project(root, qemu, folder, work, list(variants()))
     (folder/"uci.cases").write_text(compact(results))
     print(len(results), "UCI -> pinned projector -> published handler traces", flush=True)
 

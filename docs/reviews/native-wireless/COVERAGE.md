@@ -49,6 +49,38 @@ The accepted direct inputs explicitly set 29/151 device, 83/288 interface,
 3/4 station and 2/9 VLAN property names. The UCI route sets 29, 84, 4 and
 3 respectively. Default and capability-only probes are separate.
 
+### A second screen: one option at a time
+
+The [supplemental ledger](data/sweep.csv) is separate from the frozen
+workloads. [sweep.py](../../../tools/wireless/sweep.py) enumerates all
+452 schema names. It assigns a sample to each on a single AP or, for
+station/VLAN options, a transition-AP fixture. A given sample can be a
+default or inactive in that mode. This is a render-path probe, **not**
+a claim that every option changed a generated file or is supported in
+every mode.
+
+* 450 names reach the direct renderer. Two owner-supplied credential file
+  options select the complete external transaction; the preflight unit
+  test checks both. Twelve additional HE combinations exercise string
+  zero, a nonzero pair and empty strings across 2.4, 5 and 6 GHz.
+* The 462 direct renders and their textual counterparts are paired.
+  Of the 462 pairs, 455 produce identical oracle effects. Two omit an
+  interface only after the baseline UCI reader honors a disabled radio
+  or BSS; the direct driver fixture still has an interface. One omits
+  empty HE options in the 2.4 GHz UCI route, while the direct renderer
+  writes both empty assignments. The ledger asserts these exact cases.
+* The four remaining dump names have a **validator suffix**:
+  `password:wpakey`, `port:port`, `server:host`, `ssid:string`. Literal
+  UCI keys containing the colon produce no loaded radio in either reader.
+  Four additional positive controls use the real names before the colon
+  and require that the old projector forwards them. This accounts for
+  all 466 textual inputs (462 rendered, 4 expected parse rejections).
+* Both Rust targets (host and SDK/QEMU) matched the corresponding release
+  results. There were 3,710 additional single-step interruptions in the
+  direct cohort and 3,706 in the textual one, not independent defect
+  classes. Each digest binds synthetic input and oracle effects; for the
+  textual cohort it also binds the UCI document and old projection.
+
 ### Counterexamples and bounded checks
 
 * **Intentional departures:** `adhoc-secured`, `mesh-secured`,
@@ -66,6 +98,11 @@ The accepted direct inputs explicitly set 29/151 device, 83/288 interface,
   explicit user limits. The finite Rust check covers 4 hardware × 4
   policy × 16 encoded dimension × 4 paired limit combinations = 1,024.
   It is not a proof over all PHY attributes.
+* **Corrected during the additional screen:** 5 GHz HE80, channel 36,
+  emitted `he_oper_chwidth=1` instead of an explicit `2`, or center
+  `42` instead of an explicit `50`. The two fields now fall back
+  independently and preserve string `"0"`. On 6 GHz EHT320 the calculated
+  compatibility half takes precedence, as in the pinned handler.
 * The direct 128 traces interrupt each visible reset/apply effect once
   (987 positions across accepted trials); the 64 extra controls add
   512. The UCI route has another 987 positions, **not** a further
@@ -83,6 +120,14 @@ The accepted direct inputs explicitly set 29/151 device, 83/288 interface,
   The existing listener-backed retry test also drives the owner's helper
   and expiry paths in feature-on CI. Its named Unix listener is unavailable
   in this restricted lab; do not infer it ran from `wifi::` passing.
+
+The four ordinary filtered suites also passed under the AArch64 SDK and
+QEMU (3 generic netlink, 25 rpcd iwinfo, 19 external wireless and 15 native
+wireless). The separate, ignored input-dependent test is counted above,
+not among those 62. The default and all-feature netifd tests both exited
+successfully in [host run 49180976181](https://github.com/WenliangCao/owrt-rs/actions/runs/49180976181)
+on the HE production change and measurement plan, before these additional
+test-only changes.
 
 ## Entry ledgers
 

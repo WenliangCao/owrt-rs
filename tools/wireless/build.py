@@ -52,6 +52,23 @@ def build(root, out, version):
     print(version, elf.stat().st_size, digest(elf), flush=True)
 
 
+def elf_table(out):
+    """The combined interpreter is also a build target, not a rootfs arm."""
+    env = dict(os.environ, LC_ALL="C")
+    with (out/"elf.csv").open("x") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow("version elf_B text_B data_B bss_B dynamic elf_sha256".split())
+        for version in VARIANTS:
+            elf = out/version
+            info = subprocess.check_output(["readelf", "-W", "-h", "-l", elf],
+                                           env=env, text=True)
+            assert "AArch64" in info and "INTERP" not in info and "DYNAMIC" not in info
+            counts = subprocess.check_output(["size", "-B", elf], env=env, text=True)
+            text, data, bss, total = map(int, counts.splitlines()[1].split()[:4])
+            assert text + data + bss == total
+            writer.writerow([version, elf.stat().st_size, text, data, bss, "no", digest(elf)])
+
+
 def rootfs(release, out, mksq):
     # SDK and ImageBuilder wrappers of the same upstream tool are distinct.
     assert digest(mksq.with_name(".mksquashfs4.bin")) in {
@@ -144,4 +161,5 @@ if __name__ == "__main__":
             build(project, args.out, name)
     finally:
         shutil.rmtree(slot)
+    elf_table(args.out.resolve())
     rootfs(args.release.resolve(), args.out.resolve(), args.mksq.resolve())
