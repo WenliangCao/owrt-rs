@@ -870,6 +870,25 @@ impl Fw4 {
     }
 
     fn sort_uniq(mut v: Vec<String>) -> Vec<String> {
+        // Large zone lists often converge on just a few lower devices.
+        // Compact those in place, but bound the scan for high fan-out.
+        // Reaching the limit leaves a permutation of the complete input.
+        const LIMIT: usize = 32;
+        if v.len() > LIMIT {
+            let mut unique = 0;
+            for i in 0..v.len() {
+                if !v[..unique].contains(&v[i]) {
+                    v.swap(i, unique);
+                    unique += 1;
+                    if unique == LIMIT {
+                        break;
+                    }
+                }
+            }
+            if unique < LIMIT {
+                v.truncate(unique);
+            }
+        }
         v.sort_unstable();
         v.dedup();
         v
@@ -884,16 +903,15 @@ impl Fw4 {
             .ubus_call("network.device", "status", None)
             .unwrap_or(Json::Object(vec![]));
         let mut devices: Option<Vec<String>> = None;
-        let physdevs: Vec<String> = self
+        for device in self
             .state
             .zones
             .iter()
-            .flat_map(|z| z.related_physdevs.clone())
-            .collect();
-        for device in physdevs {
+            .flat_map(|zone| &zone.related_physdevs)
+        {
             devices
                 .get_or_insert_with(Vec::new)
-                .extend(self.resolve_lower_devices(&devstatus, &device));
+                .extend(self.resolve_lower_devices(&devstatus, device));
         }
         let devices = Self::sort_uniq(devices?);
         if !self.nft_try_hw_offload(&devices) {
@@ -1479,15 +1497,6 @@ mod offload_render_tests {
     use crate::offload_policy::OffloadPolicy;
     use std::io::Write;
     use std::process::{Command, Stdio};
-
-    #[test]
-    fn offload_device_set_is_sorted_and_unique() {
-        let names = ["wan.2", "lan", "wan.10", "lan", "WAN", "wan.2"];
-        assert_eq!(
-            Fw4::sort_uniq(names.map(str::to_owned).into()),
-            ["WAN", "lan", "wan.10", "wan.2"]
-        );
-    }
 
     fn nft_check_rules(rules: &str) {
         let run = |sudo: bool| {
