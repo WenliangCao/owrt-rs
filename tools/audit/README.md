@@ -19,7 +19,7 @@ build offline, check versions and verify source archive hashes before use.
 set -euo pipefail
 T=$(mktemp -d)
 mkdir "$T/ref"
-git rev-parse 'v0.4.1^{commit}' '9ff2a206^{commit}' '417b83b2^{commit}'
+git rev-parse 'v0.4.1^{commit}' '9ff2a206^{commit}' '417b83b2^{commit}' '5a4a8d36^{commit}'
 sh tools/install_cargo.sh
 export PATH="$HOME/.local/bin:$PATH"
 cargo -V | grep -F 'huacnlee/cargo 0.103.0-1'
@@ -45,6 +45,9 @@ python3 -B tools/audit/measure.py "$T/bench"
 python3 -B tools/audit/mutate.py "$T/mutations"
 python3 -B tools/test_r1_reference_oracle.py
 python3 -BOO tools/test_r1_reference_oracle.py
+cargo test --offline --locked --manifest-path tools/owrt-tools/Cargo.toml \
+  --bin owrt-tools -- history::tests::
+cargo test --offline --locked --manifest-path components/ubus/Cargo.toml --lib -- json::tests::
 cargo test --offline --locked --manifest-path components/httpd/Cargo.toml \
   --bin httpd-rs -- http::head_cache_tests:: peeked_heads_reset masking_preserves
 cargo test --offline --locked --manifest-path components/ubus/Cargo.toml --lib -- \
@@ -71,6 +74,9 @@ compare native
   including reading and validating the complete file on each call. Its
   heap CSV reports name, retained bytes, peak bytes, allocs, reallocs.
 * `mutate.py`: individual edits against passing controls on 9ff2a206 and HEAD.
+  Separately, ten JSON and commit-map mutations keep production code fixed at
+  HEAD and vary only two test modules (5a4a8d36 vs HEAD). `--prior-tests`
+  accepts an equivalent earlier commit when reproducing from a local mirror.
   A build error, missing control or timeout invalidates the run. This is a
   targeted sensitivity check, not a repository-wide mutation score.
 * `check_wire.py`: digest, blob, JSON, history and log policy. The Rust
