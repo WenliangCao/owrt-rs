@@ -59,6 +59,21 @@ PY
 )
 ```
 
+## 只核对源码分类
+
+在仓库根执行。只读 Git 和已提交的 CSV，不下载镜像，也不运行回放。完整实验也会在生成 `rust-files.csv` 后执行同一个检查。
+
+```sh
+(
+set -eu
+d="$PWD/docs/reviews/rewrite-discovery"
+awk '/^```python$/{f=1;next} f && /^```$/{exit} f' "$d/reproduce.md" |
+    OWRT_TREE="$PWD" python3 -I - verify-rust "$d/data/rust-files.csv"
+)
+```
+
+生成器按两棵树的同路径 blob 比较。核验器独立读取 M 的路径和 `git diff --raw --no-renames`，逐行校验相对 V 和研究起点的分类，另计只在旧树出现的文件。负控把整列改成 `new` 后必须被同一判定拒绝；仅重复执行生成器不能发现这类错误。
+
 ## 判读和证伪
 
 - 先验模型：V 中 Rust 的压缩边际大于 4 MiB、恢复小于 1 MiB；不同压缩器会以更大的镜像换取较低的主机解包 CPU。v4 单网关仍应经过两次 ipcalc 和一次通知，v6 路由按源展开，steering 探测应随 PID 总数而非接口数增长。配置发布次数取决于 commit 次数而非进程数。E1 的 hostapd 差应是 3–5 ms/s 量级而非整个 NAPI；E6 的全机 forks 不应据此直接归到每次不变租约。Q 的计数冷启动、跨平台和脚本裁剪影响见[成本账](evidence.md)。
@@ -204,12 +219,56 @@ if sys.argv[1:2] == ['compare']:
                              int(sys.argv[4])), indent=2))
     sys.exit(0)
 
+# ---- rustcheck ----
+import os, csv, subprocess
+V = '0779ba252728b38761843698ed1c226c7aa588bb'
+M0 = 'fc31d52b7e1cd81375a53bed5bc1b31dc8765db6' # start of discovery
+M = 'c44ebfd90907cc9168a7dfcb5eb016a98c281b8b' # merged source pin
+def git(*args):
+    return subprocess.check_output(['git', '-C', os.environ['OWRT_TREE'], *args])
+
+def verify_rust(path):
+    # Independent of snapshot(), APK traversal and the rows used to write the CSV.
+    if not __debug__:
+        raise SystemExit('enable assertions')
+    with path.open(newline='') as f:
+        records = list(csv.DictReader(f))
+    names = {p for p in git('ls-tree','-r','--name-only','-z',M).decode().split('\0')
+             if p.endswith('.rs')}
+    for column, old, counts in [('against_release',V,(361,109,26,3)),
+                                ('against_start',M0,(373,98,25,0))]:
+        expected = dict.fromkeys(names,'same')
+        removed = set()
+        raw = git('diff','--raw','--no-abbrev','--no-renames','--no-ext-diff',
+                  '-z',old,M,'--','*.rs').decode().split('\0')
+        assert raw.pop() == ''
+        for meta, name in zip(raw[::2],raw[1::2],strict=True):
+            _,_,before,after,op = meta.split()
+            if op == 'D':
+                assert name not in names
+                removed.add(name)
+                continue
+            assert name in names and op in ('A','M')
+            if before != after:
+                expected[name] = 'new' if op == 'A' else 'modified'
+        tally = collections.Counter(expected.values())
+        assert (tally['same'],tally['modified'],tally['new'],len(removed)) == counts
+        def matches(items):
+            return len(items)==len(expected) and {r['path']:r[column] for r in items}==expected
+        assert matches(records), f'{path}: {column} differs from Git'
+        # Regression: a module-level provider loop used to replace the entire release tree.
+        assert not matches([dict(r, **{column:'new'}) for r in records])
+        print(column, 'same/modified/new/old-only:', *counts)
+
+if sys.argv[1:2] == ['verify-rust'] and len(sys.argv)==3:
+    verify_rust(Path(sys.argv[2]))
+    sys.exit(0)
 if len(sys.argv)!=1:
-    raise SystemExit('usage: lab.py [collector | compare before after USER_HZ]')
+    raise SystemExit('usage: lab.py [collector | compare before after USER_HZ | verify-rust CSV]')
 
 # ---- common ----
 """Run unprivileged from a new, empty scratch directory, never on a router."""
-import collections, csv, hashlib, json, os, re, shutil, statistics, subprocess, sys
+import hashlib, re, shutil, statistics
 import tarfile, tempfile, time, resource, itertools, struct, random, pathlib
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -279,20 +338,14 @@ for spec in m['integration_files'].values():
 
 # ---- source ----
 import tomllib
-repo = Path(os.environ['OWRT_TREE']).resolve()
-V = '0779ba252728b38761843698ed1c226c7aa588bb'
-M0 = 'fc31d52b7e1cd81375a53bed5bc1b31dc8765db6' # start of discovery
 M17 = '4e0189f2466689b23777beb75d5b7b313ea6cf30'
-M = 'c44ebfd90907cc9168a7dfcb5eb016a98c281b8b' # merged source pin
 P18 = 'ca50d211167f62585fb23b3b1a0ee283a47e923e'
 P17 = 'bac8f99d8197aa8cf2a5e01a6b578491dee19905'
-def git(*args):
-    return run('git','-C',repo,*args).stdout
 assert m['source_commit'] == V
 def snapshot(commit):
     lines = git('ls-tree','-r',commit).decode().splitlines()
     return {f:meta.split()[2] for meta,f in (ln.split('\t',1) for ln in lines)}
-v, previous_source, base = snapshot(V), snapshot(M0), snapshot(M)
+release_tree, previous_source, base = snapshot(V), snapshot(M0), snapshot(M)
 after17 = snapshot(M17)
 assert git('show','-s','--format=%P',M17).decode().split() == [M0,P17]
 assert git('show','-s','--format=%P',M).decode().split() == [M17,P18]
@@ -324,12 +377,12 @@ save('source-delta.json',{
     'source_packaging_changes_since_start':[f for f in sorted(base.keys()|previous_source.keys())
         if f.startswith('packaging/') and base.get(f)!=previous_source.get(f)],
     'dns_inputs':len(d['source_files']),
-    'dns_inputs_diff_release':[f for f in d['source_files'] if frozen[f]!=v.get(f)],
+    'dns_inputs_diff_release':[f for f in d['source_files'] if frozen[f]!=release_tree.get(f)],
     'dns_inputs_diff_source':[f for f in d['source_files'] if frozen[f]!=base.get(f)],
     'main_files':len(base),'main_rs':sum(f.endswith('.rs') for f in base),
     'main_scopes':dict(collections.Counter(f.split('/')[0] for f in base)),
-    'component_changes':[f for f in sorted(v.keys() | base.keys())
-        if f.startswith('components/') and v.get(f)!=base.get(f)]
+    'component_changes':[f for f in sorted(release_tree.keys() | base.keys())
+        if f.startswith('components/') and release_tree.get(f)!=base.get(f)]
 })
 manifests = sorted(f for f in base if f.endswith('/Cargo.toml'))
 def crate(f):
@@ -340,14 +393,14 @@ for k in manifests:
     deps0 = data.get('dependencies',{})
     deps1 = sorted(d for d,t in deps0.items() if isinstance(t,dict) and 'path' in t)
     inside = [f for f in base if f.endswith('.rs') and crate(f)==k]
-    baseline = [f for f in v if f.endswith('.rs') and crate(f)==k]
+    baseline = [f for f in release_tree if f.endswith('.rs') and crate(f)==k]
     targets = [a['name'] for a in data.get('bin',[])]
     if 'reload-config-rs' in targets:  # packaging/openwrt/owrt-reload-config/Makefile:70-71
         targets.append('reload_config_rs')
     deployed = [f for f in native if native[f]['binary'] in targets]
     role = ('product' if deployed else 'tool' if k.startswith('tools/') or 'fuzz' in k else 'library')
     rows.append([k,data['package']['name'],role,' '.join(deployed),len(baseline),len(inside),
-        sum(v.get(f)!=base.get(f) for f in set(inside+baseline)), ' '.join(deps1),
+        sum(release_tree.get(f)!=base.get(f) for f in set(inside+baseline)), ' '.join(deps1),
         ' '.join(sorted(set(deps0)-set(deps1)))])
 assert len(manifests)==17 and sum(bool(r[3]) for r in rows)==11
 table('sources.csv','manifest package role path release_rs source_rs changed_rs local_deps other_deps',rows)
@@ -414,8 +467,8 @@ def token(s):
 providers = collections.defaultdict(set)
 for name, data in pkgs.items():
     providers[name].add(name)
-    for v in data.get('p','').split():
-        providers[token(v)].add(name)
+    for provided in data.get('p','').split():
+        providers[token(provided)].add(name)
 def deps(data):
     for raw in data.get('D','').split():
         if not raw.startswith('!'):
@@ -595,11 +648,12 @@ for f in sorted(base):
         role = 'probe'
     else:
         role = next(row[2] for row in rows if row[0]==own)
-    scope.append([f,own or '',role,'new' if f not in v else 'modified' if v[f]!=base[f] else 'same',
+    scope.append([f,own or '',role,'new' if f not in release_tree else 'modified' if release_tree[f]!=base[f] else 'same',
                   'new' if f not in previous_source else 'modified' if previous_source[f]!=base[f] else 'same',
                   'differs' if f in mismatch else 'same'])
 assert len(scope) == 496
 table('rust-files.csv','path manifest scope against_release against_start engineering_csv_hash',scope)
+verify_rust(out/'rust-files.csv')
 
 # ---- dhcp ----
 q = shutil.which('qemu-aarch64')

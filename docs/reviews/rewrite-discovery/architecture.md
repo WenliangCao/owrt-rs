@@ -46,6 +46,8 @@
 |[builtins.csv](data/builtins.csv)|251 行 `modules.builtin`，另有 55 个独立 .ko（见 image）|前者其名虽以 .ko 结尾却是内建索引；family 是便于导航的连续区段，不是设备探测。都不能代替 `/proc/modules`、中断及硬件计数。|
 |[sources.csv](data/sources.csv) · [rust-files.csv](data/rust-files.csv)|M 1,137 项、496 个 .rs；按最近 manifest 归类 438，另 58 个探针（40 dnsmasq、16 audit、2 其他工具）|17 个 Cargo 清单 = 11 产品 + 3 库 + fuzz、benchmark 和 owrt-tools；普通依赖按路径/外部分列。文件归属含测试，**不是**链接图、编译证明或逐函数签字。|
 
+`rust-files.csv` 只列 M 中的路径，按同路径 Git blob 比较，不推断重命名。相对 V 的 473 个 `.rs`，M 有 **361 同内容、109 修改、26 新增**（共 496）；另有 3 个旧路径已删除，故不在表中。变化中的 `components/` 占 102 修改、9 新增，即上文的 111 个；其余 7 修改、17 新增都在 `tools/`，删除在 `docs/`（2）和 `tools/`（1）。相对研究起点 `fc31d52b` 是 373 同内容、98 修改、25 新增、0 删除。`engineering_csv_hash` 是另一项 SHA-256 核验，不代表相对 V 的变化。[独立逐路径校验和负控](reproduce.md#只核对源码分类)不需要镜像。
+
 V 的 933 个普通文件按互斥规则：Rust 标准入口 11，其他可执行 ELF 58，动态库/插件 ELF 49，模块 55，shell 183，ucode/模板 60，JS 91，JSON 42，数据/其他 384。设置、词典、ACL、固件和索引不是待翻译的代码。另有 119 个链接指向 BusyBox；这是共享 applet，不是 119 份可删除二进制。未登记不等于可删（rc 链接、包索引等）。优先以 manifest 覆盖身份区分原包、标准入口、恢复件，而非按路径猜语言。
 
 ## 逐入口边界
