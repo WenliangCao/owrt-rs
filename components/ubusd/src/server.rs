@@ -325,19 +325,19 @@ impl Server {
 
     fn add_object(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let signature = attrs[attr::SIGNATURE as usize];
-        let requested = match attrs[attr::OBJTYPE as usize] {
-            Some(a) => a.as_u32().map(obj::Signature::Existing),
+        let signature = attrs.signature;
+        let requested = match attrs.object_type {
+            Some(id) => Some(obj::Signature::Existing(id)),
             None => signature
-                .and_then(|a| signature_methods(a.payload))
+                .and_then(signature_methods)
                 .map(obj::Signature::Defined),
         };
         let Ok(id) = self.reg.create(requested, None) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
 
-        if let Some(p) = attrs[attr::OBJPATH as usize] {
-            let path = obj::cstr_bytes(p.payload);
+        if let Some(p) = attrs.path {
+            let path = obj::cstr_bytes(p);
             let cred = self.clients.get(&client).map(|c| credentials(c));
             let allowed = self
                 .acl
@@ -362,7 +362,7 @@ impl Server {
 
     fn remove_object(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let Some(id) = attrs[attr::OBJID as usize].and_then(|a| a.as_u32()) else {
+        let Some(id) = attrs.object else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
         let Some(o) = self.reg.get(id) else {
@@ -492,11 +492,11 @@ impl Server {
         resume: Option<Vec<u8>>,
     ) -> Result<Outcome, Option<Vec<u8>>> {
         let attrs = attrs_of(msg.payload());
-        let Some(p) = attrs[attr::OBJPATH as usize] else {
+        let Some(p) = attrs.path else {
             return self.lookup_range(client, msg, b"", resume, true);
         };
 
-        let path = obj::cstr_bytes(p.payload);
+        let path = obj::cstr_bytes(p);
         if path.is_empty() {
             return Ok(Outcome::Status(status::INVALID_ARGUMENT));
         }
@@ -692,10 +692,7 @@ impl Server {
 
     fn invoke(&mut self, client: u32, msg: InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let (Some(method), Some(id)) = (
-            attrs[attr::METHOD as usize].map(|a| obj::cstr_bytes(a.payload)),
-            attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
-        ) else {
+        let (Some(method), Some(id)) = (attrs.method.map(obj::cstr_bytes), attrs.object) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
         let Some(o) = self.reg.get(id) else {
@@ -717,7 +714,7 @@ impl Server {
             return Outcome::Status(status::PERMISSION_DENIED);
         }
 
-        let data = attrs[attr::DATA as usize].map(|a| a.payload);
+        let data = attrs.data;
         let Some(owner) = owner else {
             return self.system_object(client, id, method, &msg, data);
         };
@@ -740,13 +737,13 @@ impl Server {
     /// original caller. Every failure here is silent, as in the C daemon.
     fn response(&mut self, client: u32, msg: InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let Some(id) = attrs[attr::OBJID as usize].and_then(|a| a.as_u32()) else {
+        let Some(id) = attrs.object else {
             return Outcome::NoStatus;
         };
-        if msg.header.ty == ty::STATUS && attrs[attr::STATUS as usize].is_none() {
+        if msg.header.ty == ty::STATUS && attrs.status.is_none() {
             return Outcome::NoStatus;
         }
-        if msg.header.ty == ty::DATA && attrs[attr::DATA as usize].is_none() {
+        if msg.header.ty == ty::DATA && attrs.data.is_none() {
             return Outcome::NoStatus;
         }
         if self.reg.get(id).and_then(|o| o.client) != Some(client) {
@@ -772,10 +769,7 @@ impl Server {
 
     fn add_watch(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let (Some(id), Some(target)) = (
-            attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
-            attrs[attr::TARGET as usize].and_then(|a| target_u32(a.payload)),
-        ) else {
+        let (Some(id), Some(target)) = (attrs.object, attrs.target) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
         let Some(o) = self.reg.get(id) else {
@@ -825,10 +819,7 @@ impl Server {
 
     fn remove_watch(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let (Some(id), Some(target)) = (
-            attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
-            attrs[attr::TARGET as usize].and_then(|a| target_u32(a.payload)),
-        ) else {
+        let (Some(id), Some(target)) = (attrs.object, attrs.target) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
         let Some(o) = self.reg.get(id) else {
@@ -848,14 +839,12 @@ impl Server {
 
     fn notify(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
-        let (Some(method), Some(id)) = (
-            attrs[attr::METHOD as usize].map(|a| obj::cstr_bytes(a.payload)),
-            attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
-        ) else {
+        let (Some(method), Some(id)) = (attrs.method.map(obj::cstr_bytes), attrs.object) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
         };
-        let no_reply = attrs[attr::NO_REPLY as usize]
-            .and_then(|a| a.payload.first().copied())
+        let no_reply = attrs
+            .no_reply
+            .and_then(|bytes| bytes.first().copied())
             .is_some_and(|v| v != 0);
 
         let Some(o) = self.reg.get(id) else {
@@ -888,7 +877,7 @@ impl Server {
                 None,
             );
         }
-        let data = attrs[attr::DATA as usize].map(|a| a.payload);
+        let data = attrs.data;
         let header = Header {
             ty: ty::INVOKE,
             seq: msg.header.seq,
@@ -1345,33 +1334,22 @@ impl Server {
     }
 }
 
-/// The type each ubus attribute must have, from `ubus_policy` in
-/// ubusd_proto.c. Anything not listed is unconstrained.
-fn policy_type(id: u32) -> Option<u32> {
-    Some(match id {
-        attr::SIGNATURE => 1,                                         // NESTED
-        attr::OBJTYPE | attr::OBJID | attr::STATUS => 6,              // INT32
-        attr::OBJPATH | attr::METHOD | attr::USER | attr::GROUP => 3, // STRING
-        _ => return None,
-    })
+/// Keep only what a handler can use, borrowing names and opaque data from
+/// the frame. Forwarded replies retain the entire original wire payload.
+/// Caller credentials always come from the connection, never USER or GROUP.
+#[derive(Default)]
+struct Attributes<'a> {
+    object: Option<u32>,
+    object_type: Option<u32>,
+    status: Option<u32>,
+    path: Option<&'a [u8]>,
+    method: Option<&'a [u8]>,
+    signature: Option<&'a [u8]>,
+    data: Option<&'a [u8]>,
+    target: Option<u32>,
+    no_reply: Option<&'a [u8]>,
 }
 
-/// `blob_check_type` for the types the ubus policy uses.
-fn check_policy(ty: u32, payload: &[u8]) -> bool {
-    match ty {
-        3 => !payload.is_empty() && payload[payload.len() - 1] == 0, // STRING
-        6 => payload.len() == 4,                                     // INT32
-        _ => true, // NESTED and the unconstrained ones have minlen 0
-    }
-}
-
-/// Top-level attributes of a message payload, indexed by attribute id --
-/// `ubus_parse_msg`, i.e. `blob_parse_untrusted` under `ubus_policy`.
-///
-/// Attributes that fail the policy are *dropped*, not rejected: the handler
-/// then sees the attribute as absent and usually answers INVALID_ARGUMENT.
-/// Skipping this filter would let, for example, an OBJPATH that is not
-/// NUL-terminated reach a handler that the C daemon never lets it reach.
 fn short_attr(payload: &[u8], offset: usize) -> bool {
     payload.get(offset..offset + 4).is_some_and(|raw| {
         matches!(
@@ -1389,8 +1367,10 @@ fn target_u32(payload: &[u8]) -> Option<u32> {
         .map(|raw| u32::from_be_bytes(raw.try_into().unwrap()))
 }
 
-fn attrs_of(payload: &[u8]) -> [Option<blob::Attr<'_>>; attr::MAX] {
-    let mut out: [Option<blob::Attr<'_>>; attr::MAX] = Default::default();
+/// Project ubus_policy onto the fields used for dispatch. A bad number
+/// or string is skipped, not an error: the last *valid* value still wins.
+fn attrs_of(payload: &[u8]) -> Attributes<'_> {
+    let mut out = Attributes::default();
     let mut offset = 0usize;
     // blob::attr_at already stops where blob_for_each_attr_len does: when the
     // PADDED length of an attribute no longer fits
@@ -1405,16 +1385,27 @@ fn attrs_of(payload: &[u8]) -> [Option<blob::Attr<'_>>; attr::MAX] {
             break;
         };
         offset = next;
-        if (item.id as usize) >= attr::MAX {
-            continue;
-        }
-        if let Some(ty) = policy_type(item.id) {
-            if !check_policy(ty, item.payload) {
-                continue;
+        let bytes = item.payload;
+        match item.id {
+            attr::OBJID | attr::OBJTYPE | attr::STATUS => {
+                let Ok(raw) = bytes.try_into() else { continue };
+                let number = Some(u32::from_be_bytes(raw));
+                match item.id {
+                    attr::OBJID => out.object = number,
+                    attr::OBJTYPE => out.object_type = number,
+                    _ => out.status = number,
+                }
             }
+            attr::OBJPATH if bytes.last() == Some(&0) => out.path = Some(bytes),
+            attr::METHOD if bytes.last() == Some(&0) => out.method = Some(bytes),
+            attr::SIGNATURE => out.signature = Some(bytes),
+            attr::DATA => out.data = Some(bytes),
+            attr::NO_REPLY => out.no_reply = Some(bytes),
+            // TARGET has no policy width. Even a short final occurrence
+            // supersedes any earlier value, and the handler rejects it.
+            attr::TARGET => out.target = target_u32(bytes),
+            _ => {}
         }
-        // a later attribute of the same id replaces an earlier one
-        out[item.id as usize] = Some(item);
     }
     out
 }
@@ -1559,15 +1550,11 @@ mod tests {
             b.put(field, b"session\xe4");
         }
         let attrs = attrs_of(b.payload());
-        for field in [
-            attr::STATUS,
-            attr::OBJID,
-            attr::OBJTYPE,
-            attr::METHOD,
-            attr::OBJPATH,
-        ] {
-            assert!(attrs[field as usize].is_none());
-        }
+        assert_eq!(
+            (attrs.status, attrs.object, attrs.object_type),
+            (None, None, None)
+        );
+        assert_eq!((attrs.method, attrs.path), (None, None));
         for (field, expected) in [
             (attr::STATUS, 0),
             (attr::OBJID, 0x11223344),
@@ -1584,20 +1571,11 @@ mod tests {
         b.put(attr::OBJPATH, b"session\0suffix\0");
         b.put(attr::OBJPATH, b"");
         let attrs = attrs_of(b.payload());
-        assert_eq!(attrs[attr::STATUS as usize].unwrap().as_u32(), Some(0));
-        assert_eq!(
-            attrs[attr::OBJID as usize].unwrap().as_u32(),
-            Some(0x11223344)
-        );
-        assert_eq!(attrs[attr::OBJTYPE as usize].unwrap().as_u32(), Some(4000));
-        assert_eq!(
-            obj::cstr_bytes(attrs[attr::METHOD as usize].unwrap().payload),
-            b"get"
-        );
-        assert_eq!(
-            obj::cstr_bytes(attrs[attr::OBJPATH as usize].unwrap().payload),
-            b"session"
-        );
+        assert_eq!(attrs.status, Some(0));
+        assert_eq!(attrs.object, Some(0x11223344));
+        assert_eq!(attrs.object_type, Some(4000));
+        assert_eq!(obj::cstr_bytes(attrs.method.unwrap()), b"get");
+        assert_eq!(obj::cstr_bytes(attrs.path.unwrap()), b"session");
     }
 
     #[test]
@@ -1610,21 +1588,15 @@ mod tests {
         b.put(attr::TARGET, &[1, 2, 3, 4, 5]);
         b.put(attr::MAX as u32, b"unused");
         let attrs = attrs_of(b.payload());
-        assert_eq!(attrs[attr::SIGNATURE as usize].unwrap().payload, &[]);
-        assert_eq!(attrs[attr::DATA as usize].unwrap().payload, &[1, 2, 3]);
-        assert_eq!(attrs[attr::NO_REPLY as usize].unwrap().payload, &[]);
-        assert_eq!(
-            attrs[attr::TARGET as usize].and_then(|a| target_u32(a.payload)),
-            Some(0x01020304)
-        );
+        assert_eq!(attrs.signature.unwrap(), &[]);
+        assert_eq!(attrs.data.unwrap(), &[1, 2, 3]);
+        assert_eq!(attrs.no_reply.unwrap(), &[]);
+        assert_eq!(attrs.target, Some(0x01020304));
         b.put(attr::TARGET, &[]);
         b.put(attr::DATA, &[]);
         let attrs = attrs_of(b.payload());
-        assert_eq!(
-            attrs[attr::TARGET as usize].and_then(|a| target_u32(a.payload)),
-            None
-        );
-        assert_eq!(attrs[attr::DATA as usize].unwrap().payload, &[]);
+        assert_eq!(attrs.target, None);
+        assert_eq!(attrs.data.unwrap(), &[]);
     }
 
     #[test]
@@ -2176,12 +2148,7 @@ mod tests {
             "deleted listener patterns must not survive"
         );
         assert_eq!(frames[0].0.seq, 2);
-        assert_eq!(
-            attrs_of(&frames[0].1[4..])[attr::OBJID as usize]
-                .unwrap()
-                .as_u32(),
-            Some(4000)
-        );
+        assert_eq!(attrs_of(&frames[0].1[4..]).object, Some(4000));
     }
 
     #[cfg(target_os = "linux")]
@@ -2590,10 +2557,7 @@ mod tests {
         assert_eq!(frames[0].0.ty, ty::DATA);
         for (i, (header, blob)) in frames.iter().skip(1).enumerate() {
             assert_eq!((header.ty, header.seq), (ty::INVOKE, i as u16 + 1));
-            assert_eq!(
-                attrs_of(&blob[4..])[attr::OBJID as usize].unwrap().as_u32(),
-                Some(4000 + i as u32)
-            );
+            assert_eq!(attrs_of(&blob[4..]).object, Some(4000 + i as u32));
         }
     }
 
@@ -2671,12 +2635,7 @@ mod tests {
                 let (header, blob) = group.last().unwrap();
                 assert_eq!(header.ty, ty::STATUS);
                 assert_eq!(header.seq, 10 + sequence as u16);
-                assert_eq!(
-                    attrs_of(&blob[4..])[attr::STATUS as usize]
-                        .unwrap()
-                        .as_u32(),
-                    Some(0)
-                );
+                assert_eq!(attrs_of(&blob[4..]).status, Some(0));
             }
         }
     }
@@ -2788,12 +2747,7 @@ mod tests {
             assert_eq!(header.ty, ty::STATUS);
             assert_eq!(header.seq, 0xabcd);
             assert_eq!(header.peer, 0x12345678);
-            assert_eq!(
-                attrs_of(&blob[4..])[attr::STATUS as usize]
-                    .unwrap()
-                    .as_u32(),
-                Some(0)
-            );
+            assert_eq!(attrs_of(&blob[4..]).status, Some(0));
         }
     }
 
@@ -2964,19 +2918,11 @@ mod tests {
             assert_eq!(frames.len(), expected.len() + 1, "{pattern}");
             for ((header, blob), &id) in frames.iter().zip(expected) {
                 assert_eq!(header.ty, ty::DATA);
-                assert_eq!(
-                    attrs_of(&blob[4..])[attr::OBJID as usize].unwrap().as_u32(),
-                    Some(id)
-                );
+                assert_eq!(attrs_of(&blob[4..]).object, Some(id));
             }
             let (last, status_blob) = frames.last().unwrap();
             assert_eq!(last.ty, ty::STATUS);
-            assert_eq!(
-                attrs_of(&status_blob[4..])[attr::STATUS as usize]
-                    .unwrap()
-                    .as_u32(),
-                Some(0)
-            );
+            assert_eq!(attrs_of(&status_blob[4..]).status, Some(0));
         }
     }
 
@@ -3044,10 +2990,7 @@ mod tests {
             let paths: Vec<_> = frames
                 .iter()
                 .filter(|(h, _)| h.ty == ty::DATA)
-                .map(|(_, b)| {
-                    obj::cstr_bytes(attrs_of(&b[4..])[attr::OBJPATH as usize].unwrap().payload)
-                        .to_vec()
-                })
+                .map(|(_, b)| obj::cstr_bytes(attrs_of(&b[4..]).path.unwrap()).to_vec())
                 .collect();
             let expected = if root {
                 vec![b"a".to_vec(), b"c".to_vec(), b"z\xff".to_vec()]
@@ -3189,9 +3132,7 @@ mod tests {
         assert_eq!((frames[45].0.ty, frames[45].0.seq), (ty::STATUS, 12));
         for index in [2, 42, 44, 45] {
             assert_eq!(
-                attrs_of(&frames[index].1[4..])[attr::STATUS as usize]
-                    .unwrap()
-                    .as_u32(),
+                attrs_of(&frames[index].1[4..]).status,
                 Some(if index == 45 {
                     status::NOT_FOUND as u32
                 } else {
