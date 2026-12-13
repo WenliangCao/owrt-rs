@@ -20,6 +20,14 @@ pub struct Reply {
 }
 
 impl Reply {
+    fn into_success(self) -> io::Result<Self> {
+        if self.status == status::OK {
+            Ok(self)
+        } else {
+            Err(ubus_error(self.status))
+        }
+    }
+
     /// Concatenated blobmsg fields carried in the DATA attrs of all replies.
     pub fn fields(&self) -> Vec<u8> {
         self.fields_view().into_owned()
@@ -175,6 +183,18 @@ fn ubus_error(code: i32) -> io::Error {
 /// status. Transport errors have no ubus status and return None.
 pub fn error_status(error: &io::Error) -> Option<i32> {
     error.get_ref()?.downcast_ref::<StatusError>().map(|e| e.0)
+}
+
+fn request_deadline(timeout_ms: i32) -> Option<Instant> {
+    (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64))
+}
+
+fn call_body(objid: u32, method: &str, fields: &[u8]) -> BlobBuf {
+    let mut b = BlobBuf::new();
+    b.put_u32(attr::OBJID, objid)
+        .put_string(attr::METHOD, method)
+        .put(attr::DATA, fields);
+    b
 }
 
 impl Connection {
@@ -513,11 +533,10 @@ impl Connection {
         cmd: u8,
         peer: u32,
         blob: &mut BlobBuf,
-        fd: Option<RawFd>,
         timeout_ms: i32,
     ) -> io::Result<Reply> {
         let mut data = Vec::new();
-        let mut reply = self.request_with_data(cmd, peer, blob, fd, timeout_ms, |blob| {
+        let mut reply = self.request_with_data(cmd, peer, blob, timeout_ms, |blob| {
             data.push(reply_payload(blob))
         })?;
         reply.data = data;
@@ -532,28 +551,28 @@ impl Connection {
         cmd: u8,
         peer: u32,
         blob: &mut BlobBuf,
-        fd: Option<RawFd>,
         timeout_ms: i32,
         mut on_data: impl FnMut(Cow<'_, [u8]>),
     ) -> io::Result<Reply> {
         // One deadline covers sending and every byte of every reply. A
         // readable prefix alone must not turn a bounded call into a hang.
-        let deadline =
-            (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
-        let result = self.request_until(cmd, peer, blob, fd, deadline, &mut on_data);
-        if result
-            .as_ref()
-            .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
-        {
-            // Only a partial frame loses its framing boundary. A clean
-            // request timeout must keep object servers connected: rpcd may
-            // be awaiting service.event while an apply rollback is armed.
-            if result.as_ref().is_err_and(sys::is_partial_timeout) {
-                let _ = self.shutdown();
+        let deadline = request_deadline(timeout_ms);
+        let result = self.request_until(cmd, peer, blob, deadline, &mut on_data);
+        self.relative_result(result)
+    }
+
+    /// Keep a clean relative timeout usable for rpcd rollback. A partial
+    /// timeout has lost framing and must not be followed by another request.
+    fn relative_result<T>(&self, result: io::Result<T>) -> io::Result<T> {
+        match result {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                if sys::is_partial_timeout(&error) {
+                    let _ = self.shutdown();
+                }
+                Err(ubus_error(status::TIMEOUT))
             }
-            return Err(ubus_error(status::TIMEOUT));
+            result => result,
         }
-        result
     }
 
     fn request_until(
@@ -561,7 +580,6 @@ impl Connection {
         cmd: u8,
         peer: u32,
         blob: &mut BlobBuf,
-        fd: Option<RawFd>,
         deadline: Option<Instant>,
         on_data: &mut impl FnMut(Cow<'_, [u8]>),
     ) -> io::Result<Reply> {
@@ -572,15 +590,10 @@ impl Connection {
         sys::send_parts_until_cancelled(
             self.as_raw_fd(),
             [&Header { ty: cmd, seq, peer }.encode(), blob.as_bytes()],
-            fd,
+            None,
             deadline.into(),
             self.cancelled,
         )?;
-        let mut reply = Reply {
-            status: status::UNKNOWN_ERROR,
-            data: Vec::new(),
-            fd: None,
-        };
         loop {
             sys::check_cancelled(self.cancelled)?;
             sys::check_deadline(deadline)?;
@@ -615,12 +628,15 @@ impl Connection {
                     };
                     // libubus-req.c defaults a STATUS without a status attr
                     // to UBUS_STATUS_INVALID_ARGUMENT.
-                    reply.status = Message::attrs_from(bytes)[attr::STATUS as usize]
+                    let status = Message::attrs_from(bytes)[attr::STATUS as usize]
                         .and_then(|a| a.as_u32())
                         .map(|v| v as i32)
                         .unwrap_or(status::INVALID_ARGUMENT);
-                    reply.fd = fd;
-                    return Ok(reply);
+                    return Ok(Reply {
+                        status,
+                        data: Vec::new(),
+                        fd,
+                    });
                 }
                 _ => unreachable!("only matching DATA and STATUS reach this point"),
             }
@@ -629,19 +645,9 @@ impl Connection {
 
     /// Resolve an object path to its id.
     pub fn lookup_id(&mut self, path: &str, timeout_ms: i32) -> io::Result<u32> {
-        let deadline =
-            (timeout_ms > 0).then(|| Instant::now() + Duration::from_millis(timeout_ms as u64));
+        let deadline = request_deadline(timeout_ms);
         let result = self.lookup_id_deadline(path, deadline);
-        if result
-            .as_ref()
-            .is_err_and(|e| e.kind() == io::ErrorKind::TimedOut)
-        {
-            if result.as_ref().is_err_and(sys::is_partial_timeout) {
-                let _ = self.shutdown();
-            }
-            return Err(ubus_error(status::TIMEOUT));
-        }
-        result
+        self.relative_result(result)
     }
 
     /// Resolve a path using the caller's absolute deadline. Unlike lookup_id,
@@ -671,7 +677,7 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_string(attr::OBJPATH, path);
         let mut found = None;
-        let reply = self.request_until(ty::LOOKUP, 0, &mut b, None, deadline, &mut |blob| {
+        let reply = self.request_until(ty::LOOKUP, 0, &mut b, deadline, &mut |blob| {
             // Keep the first usable matching DATA frame, as the collected path did.
             if found.is_some() {
                 return;
@@ -689,9 +695,7 @@ impl Connection {
                 found = id;
             }
         })?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
+        reply.into_success()?;
         found.ok_or_else(|| ubus_error(status::NOT_FOUND))
     }
 
@@ -701,10 +705,8 @@ impl Connection {
         if let Some(path) = path {
             b.put_string(attr::OBJPATH, path);
         }
-        let reply = self.request(ty::LOOKUP, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
+        let reply = self.request(ty::LOOKUP, 0, &mut b, timeout_ms)?;
+        let reply = reply.into_success()?;
         let mut out = Vec::new();
         for payload in &reply.data {
             let mut entry = LookupEntry::default();
@@ -731,11 +733,8 @@ impl Connection {
         args: &[u8],
         timeout_ms: i32,
     ) -> io::Result<Reply> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid)
-            .put_string(attr::METHOD, method);
-        b.put(attr::DATA, args);
-        self.request(ty::INVOKE, objid, &mut b, None, timeout_ms)
+        let mut b = call_body(objid, method, args);
+        self.request(ty::INVOKE, objid, &mut b, timeout_ms)
     }
 
     /// Invoke within the same absolute budget used for connect and lookup.
@@ -748,12 +747,9 @@ impl Connection {
         args: &[u8],
         deadline: Instant,
     ) -> io::Result<i32> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid)
-            .put_string(attr::METHOD, method);
-        b.put(attr::DATA, args);
+        let mut b = call_body(objid, method, args);
         let result = self
-            .request_until(ty::INVOKE, objid, &mut b, None, Some(deadline), &mut |_| {})
+            .request_until(ty::INVOKE, objid, &mut b, Some(deadline), &mut |_| {})
             .map(|reply| reply.status);
         self.absolute_result(result)
     }
@@ -766,15 +762,8 @@ impl Connection {
         args: &[u8],
         timeout_ms: i32,
     ) -> io::Result<Reply> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid)
-            .put_string(attr::METHOD, method);
-        b.put(attr::DATA, args);
-        let reply = self.request(ty::INVOKE, objid, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(reply)
+        self.invoke_status(objid, method, args, timeout_ms)?
+            .into_success()
     }
 
     /// Unregister an object by the id `add_object` returned. Needed when a
@@ -783,11 +772,8 @@ impl Connection {
     pub fn remove_object(&mut self, id: u32, timeout_ms: i32) -> io::Result<()> {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, id);
-        let reply = self.request(ty::REMOVE_OBJECT, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(())
+        let reply = self.request(ty::REMOVE_OBJECT, 0, &mut b, timeout_ms)?;
+        reply.into_success().map(drop)
     }
 
     /// Register an object. `methods` lists (name, [(arg name, arg type)]).
@@ -874,10 +860,8 @@ impl Connection {
             }
             b.nest_end(sig);
         }
-        let reply = self.request(ty::ADD_OBJECT, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
+        let reply = self.request(ty::ADD_OBJECT, 0, &mut b, timeout_ms)?;
+        let reply = reply.into_success()?;
         let mut object_id = None;
         let mut assigned_type = None;
         for payload in &reply.data {
@@ -916,13 +900,13 @@ impl Connection {
         if let Some(p) = pattern {
             b.msg_string("pattern", p);
         }
-        let fields = b.payload().to_vec();
-        let reply =
-            self.invoke_status(Self::SYSTEM_OBJECT_EVENT, "register", &fields, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(())
+        let reply = self.invoke_status(
+            Self::SYSTEM_OBJECT_EVENT,
+            "register",
+            b.payload(),
+            timeout_ms,
+        )?;
+        reply.into_success().map(drop)
     }
 
     /// Subscribe our object `objid` to notifications from `target`.
@@ -935,11 +919,8 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, objid);
         b.put_u32(attr::TARGET, target);
-        let reply = self.request(ty::SUBSCRIBE, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(())
+        let reply = self.request(ty::SUBSCRIBE, 0, &mut b, timeout_ms)?;
+        reply.into_success().map(drop)
     }
 
     /// Ask ubusd to stop sending `target`'s notifications to `objid`.
@@ -947,18 +928,14 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, objid);
         b.put_u32(attr::TARGET, target);
-        let reply = self.request(ty::UNSUBSCRIBE, 0, &mut b, None, timeout_ms)?;
-        if reply.status != status::OK {
-            return Err(ubus_error(reply.status));
-        }
-        Ok(())
+        let reply = self.request(ty::UNSUBSCRIBE, 0, &mut b, timeout_ms)?;
+        reply.into_success().map(drop)
     }
 
     /// Send a notification to subscribers of our object (no reply requested).
     pub fn notify(&mut self, objid: u32, kind: &str, fields: &[u8]) -> io::Result<()> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid).put_string(attr::METHOD, kind);
-        b.put(attr::DATA, fields).put_u8(attr::NO_REPLY, 1);
+        let mut b = call_body(objid, kind, fields);
+        b.put_u8(attr::NO_REPLY, 1);
         let seq = self.next_seq();
         self.send(
             Header {
@@ -1016,9 +993,7 @@ impl Connection {
         deadline: Instant,
         on_data: &mut impl FnMut(&[u8]),
     ) -> io::Result<bool> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid).put_string(attr::METHOD, kind);
-        b.put(attr::DATA, fields);
+        let mut b = call_body(objid, kind, fields);
         if b.as_bytes().len() > MAX_MSGLEN {
             return Err(ubus_error(status::INVALID_ARGUMENT));
         }
@@ -2340,7 +2315,7 @@ mod tests {
                     .unwrap();
             });
             let reply = client
-                .request(ty::INVOKE, 42, &mut BlobBuf::new(), None, 1000)
+                .request(ty::INVOKE, 42, &mut BlobBuf::new(), 1000)
                 .unwrap();
             assert_eq!(reply.status, status::OK, "last STATUS attr wins");
             assert_eq!(reply.data.len(), 1);
@@ -2699,9 +2674,7 @@ mod tests {
         let mut b = BlobBuf::new();
         b.put(attr::DATA, &vec![0; MAX_MSGLEN - 16]);
         let start = Instant::now();
-        let error = client
-            .request(ty::INVOKE, 42, &mut b, None, 40)
-            .unwrap_err();
+        let error = client.request(ty::INVOKE, 42, &mut b, 40).unwrap_err();
         assert_eq!(error_status(&error), Some(status::TIMEOUT));
         assert!(start.elapsed() < Duration::from_millis(200));
         server.stream.set_nonblocking(true).unwrap();
@@ -2745,11 +2718,11 @@ mod tests {
                 .unwrap();
         });
         let error = client
-            .request(ty::LOOKUP, 0, &mut BlobBuf::new(), None, 30)
+            .request(ty::LOOKUP, 0, &mut BlobBuf::new(), 30)
             .unwrap_err();
         assert_eq!(error_status(&error), Some(status::TIMEOUT));
         let next = client
-            .request(ty::LOOKUP, 0, &mut BlobBuf::new(), None, 500)
+            .request(ty::LOOKUP, 0, &mut BlobBuf::new(), 500)
             .unwrap();
         assert_eq!(next.status, status::OK);
         assert!(
@@ -2793,7 +2766,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(150));
                 }
             });
-            let reply = client.request(ty::LOOKUP, 0, &mut BlobBuf::new(), None, 80);
+            let reply = client.request(ty::LOOKUP, 0, &mut BlobBuf::new(), 80);
             if complete {
                 let reply = reply.unwrap();
                 assert_eq!(reply.status, status::OK);
