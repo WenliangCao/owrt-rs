@@ -68,7 +68,7 @@ impl Ctx {
         if reply.status != 0 {
             return None;
         }
-        fields_to_json(&reply.fields()).ok()
+        fields_to_json(&reply.fields_view()).ok()
     }
 }
 

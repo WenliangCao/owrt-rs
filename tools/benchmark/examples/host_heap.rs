@@ -47,6 +47,6 @@ fn main() {
         });
     }
     for (name, reply) in reply_cases::cases() {
-        measure(&name, || black_box(&reply).fields());
+        measure(&name, || black_box(&reply).fields_view());
     }
 }

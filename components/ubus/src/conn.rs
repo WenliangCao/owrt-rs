@@ -22,15 +22,31 @@ pub struct Reply {
 impl Reply {
     /// Concatenated blobmsg fields carried in the DATA attrs of all replies.
     pub fn fields(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        self.fields_view().into_owned()
+    }
+
+    /// Borrow the common single DATA payload. Only split replies need joining;
+    /// a blobmsg field can span two attributes, even in different messages.
+    pub fn fields_view(&self) -> Cow<'_, [u8]> {
+        let mut result = Cow::Borrowed(&[] as &[u8]);
         for payload in &self.data {
             for a in blob::iter(payload) {
-                if a.id == attr::DATA {
-                    out.extend_from_slice(a.payload);
+                if a.id != attr::DATA || a.payload.is_empty() {
+                    continue;
+                }
+                match &mut result {
+                    Cow::Borrowed([]) => result = Cow::Borrowed(a.payload),
+                    Cow::Borrowed(first) => {
+                        let mut out = Vec::with_capacity(first.len() + a.payload.len());
+                        out.extend_from_slice(first);
+                        out.extend_from_slice(a.payload);
+                        result = Cow::Owned(out);
+                    }
+                    Cow::Owned(out) => out.extend_from_slice(a.payload),
                 }
             }
         }
-        out
+        result
     }
 }
 
@@ -1431,6 +1447,64 @@ mod tests {
             notification_pending_peak: (0, 0, 0),
         };
         (conn(a), conn(b))
+    }
+
+    #[test]
+    fn reply_data_keeps_order_and_concatenation_across_messages() {
+        use crate::convert::fields_to_json;
+        let mut fields = BlobBuf::new();
+        fields.msg_bool("access", true).msg_string("value", "data");
+        let data = fields.payload();
+        let reply = |chunks: Vec<Vec<u8>>| Reply {
+            status: 0,
+            data: chunks,
+            fd: None,
+        };
+        let mut one = BlobBuf::new();
+        one.put_u32(attr::OBJID, 17).put(attr::DATA, data);
+        let single = reply(vec![one.into_payload()]);
+        assert_eq!(&*single.fields_view(), data);
+        assert!(matches!(single.fields_view(), Cow::Borrowed(_)));
+        assert!(reply(Vec::new()).fields_view().is_empty());
+        let mut unrelated = BlobBuf::new();
+        unrelated.put_u32(attr::OBJID, 17);
+        assert!(reply(vec![unrelated.into_payload()])
+            .fields_view()
+            .is_empty());
+        let mut triple = BlobBuf::new();
+        triple
+            .put(attr::DATA, b"one")
+            .put(attr::DATA, b"two")
+            .put(attr::DATA, b"three");
+        assert_eq!(
+            &*reply(vec![triple.into_payload()]).fields_view(),
+            b"onetwothree"
+        );
+
+        // A field split between DATA attrs must still be reassembled exactly,
+        // even across messages or alongside unrelated protocol attrs.
+        for split in 0..=data.len() {
+            let mut first = BlobBuf::new();
+            first
+                .put(attr::DATA, &data[..split])
+                .put_u32(attr::OBJID, 17);
+            let mut second = BlobBuf::new();
+            second.put(attr::DATA, &data[split..]);
+            let multiple = reply(vec![first.into_payload(), second.into_payload()]);
+            assert_eq!(&*multiple.fields_view(), data, "split at {split}");
+            assert_eq!(multiple.fields(), data);
+            let mut grouped = BlobBuf::new();
+            grouped
+                .put(attr::DATA, &data[..split])
+                .put_u32(attr::OBJID, 17)
+                .put(attr::DATA, &data[split..]);
+            let together = reply(vec![grouped.into_payload()]);
+            assert_eq!(&*together.fields_view(), data);
+            assert_eq!(
+                fields_to_json(&multiple.fields_view()).unwrap(),
+                fields_to_json(data).unwrap()
+            );
+        }
     }
 
     #[test]

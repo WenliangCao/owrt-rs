@@ -187,7 +187,7 @@ fn main() {
     }
     for (name, reply) in reply_cases::cases() {
         measure(&name, 150_000, || {
-            black_box(black_box(&reply).fields());
+            black_box(black_box(&reply).fields_view());
         });
     }
 }
