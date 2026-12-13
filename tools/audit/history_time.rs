@@ -19,6 +19,15 @@ pub fn lookups() -> impl Fn() -> String {
 #[path = "../../benchmark/src/cpu_clock.rs"]
 mod cpu_clock;
 
+pub fn samples() -> Vec<i64> {
+    let samples: Vec<i64> = (1..=100_000).collect();
+    assert_eq!(
+        stats::mean_samples(&samples).unwrap(),
+        stats::Num::Float(50_000.5)
+    );
+    samples
+}
+
 pub fn means() -> impl Iterator<Item = (&'static str, u32, Vec<stats::Num>)> {
     [
         ("mean-21", 21, 400_000),
@@ -73,6 +82,10 @@ fn main() {
     }
     measure("history", 60, lookups());
     measure("hex-32", 50_000, || util::hex(black_box(&[0xb3; 32])));
+    let samples = samples();
+    measure("mean-samples-100000", 80, || {
+        stats::mean_samples(black_box(&samples)).unwrap()
+    });
     for (label, k, values) in means() {
         measure(label, k, || stats::mean(black_box(&values)).unwrap());
     }

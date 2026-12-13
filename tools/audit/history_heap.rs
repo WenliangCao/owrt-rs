@@ -20,6 +20,10 @@ fn measure<T>(name: &str, run: impl Fn() -> T) {
 fn main() {
     measure("history", lookups());
     measure("hex-32", || util::hex(black_box(&[0xb3; 32])));
+    let samples = history_time::samples();
+    measure("mean-samples-100000", || {
+        history_time::stats::mean_samples(black_box(&samples)).unwrap()
+    });
     for (label, _, values) in history_time::means() {
         measure(label, || {
             history_time::stats::mean(black_box(&values)).unwrap()

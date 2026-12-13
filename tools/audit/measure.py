@@ -169,6 +169,17 @@ def main():
         if "history" in args.groups:
             examples = tree / HISTORY / "examples"
             examples.mkdir(exist_ok=True)
+            # Exercise the original projection for the two native latency
+            # callers without needing any of their process or run machinery.
+            stats = tree / HISTORY / "src/bench/stats.rs"
+            if "fn mean_samples(" not in stats.read_text():
+                caller = (tree / HISTORY / "src/bench/candidate.rs").read_text()
+                line = "let ints: Vec<Num> = samples.iter().map(|&value| Num::Int(value)).collect();"
+                if caller.count(line) != 1 or "mean(&ints)?" not in caller:
+                    raise ValueError("latency projection changed")
+                with stats.open("a") as f:
+                    f.write("\npub fn mean_samples(samples: &[i64]) -> Result<Num> {\n")
+                    f.write(line + "\nmean(&ints)\n}\n")
             for src in ["history_time.rs", "history_heap.rs"]:
                 shutil.copyfile(Path(__file__).with_name(src), examples / src)
         for crate, example in sorted(build.union(memory)):
