@@ -381,37 +381,6 @@ impl Fields {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn aliases_override_targets_before_defaults_and_bounds_are_truthy() {
-        let schema = Schema::parse(
-            r#"{"properties":{
-            "old":{"type":"alias","default":"count"},
-            "count":{"type":"number","minimum":0,"maximum":8,"default":4},
-            "list":{"type":"array","items":{"type":"string","enum":["yes","no"]}},
-            "on":{"type":"boolean","default":true}}}"#,
-        )
-        .unwrap();
-        let mut values = Fields::parse(
-            &json::parse(r#"{"old":"-1","count":1,"list":"yes","z":"kept"}"#).unwrap(),
-        )
-        .unwrap();
-        schema.validate(&mut values).unwrap();
-        assert_eq!(values.number("count"), -1);
-        assert!(values.enabled("on"));
-        assert!(!values.has("old"));
-        assert_eq!(values.string("z"), "kept");
-        assert_eq!(values.list("list"), &[Json::Str("yes".into())]);
-        values.int("count", 9);
-        assert!(schema.validate(&mut values).is_err());
-        values.int("count", 1);
-        values.set("list", "unknown");
-        assert!(schema.validate(&mut values).is_err());
-    }
-}
-
-#[cfg(test)]
 impl Schemas {
     pub fn replay(&self, rows: &Json) -> usize {
         let mut errors = 0;
@@ -444,5 +413,36 @@ impl Schemas {
             }
         }
         errors
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aliases_override_targets_before_defaults_and_bounds_are_truthy() {
+        let schema = Schema::parse(
+            r#"{"properties":{
+            "old":{"type":"alias","default":"count"},
+            "count":{"type":"number","minimum":0,"maximum":8,"default":4},
+            "list":{"type":"array","items":{"type":"string","enum":["yes","no"]}},
+            "on":{"type":"boolean","default":true}}}"#,
+        )
+        .unwrap();
+        let mut values = Fields::parse(
+            &json::parse(r#"{"old":"-1","count":1,"list":"yes","z":"kept"}"#).unwrap(),
+        )
+        .unwrap();
+        schema.validate(&mut values).unwrap();
+        assert_eq!(values.number("count"), -1);
+        assert!(values.enabled("on"));
+        assert!(!values.has("old"));
+        assert_eq!(values.string("z"), "kept");
+        assert_eq!(values.list("list"), &[Json::Str("yes".into())]);
+        values.int("count", 9);
+        assert!(schema.validate(&mut values).is_err());
+        values.int("count", 1);
+        values.set("list", "unknown");
+        assert!(schema.validate(&mut values).is_err());
     }
 }

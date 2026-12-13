@@ -60,7 +60,7 @@ impl Band {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct Caps {
     pub ht: u16,
     pub vht: u32,
@@ -71,6 +71,7 @@ pub(super) struct Caps {
     pub frequencies: Vec<(u32, bool)>,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Radio {
     pub index: u32,
     pub ranges: Vec<(u32, u32)>,
@@ -85,12 +86,13 @@ impl Radio {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct Wiphy {
     pub name: String,
     pub rx: Option<u32>,
     pub tx: Option<u32>,
     pub gcmp256: bool,
+    pub softmac: bool,
     pub bands: BTreeMap<Band, Caps>,
     pub radios: Vec<Radio>,
 }
@@ -101,44 +103,41 @@ fn attr(parent: Attr<'_>, id: u16) -> Option<Attr<'_>> {
 
 impl Caps {
     fn update(&mut self, band: Attr<'_>) {
-        for a in band.nested() {
-            match a.nla_type() {
-                NL80211_BAND_ATTR_HT_CAPA => self.ht = a.get_u16(),
-                NL80211_BAND_ATTR_VHT_CAPA => self.vht = a.get_u32(),
-                NL80211_BAND_ATTR_FREQS => {
-                    for f in a.nested() {
-                        let Some(mhz) = attr(f, NL80211_FREQUENCY_ATTR_FREQ).map(|a| a.get_u32())
-                        else {
-                            continue;
-                        };
-                        if mhz > 0 {
-                            self.frequencies
-                                .push((mhz, attr(f, NL80211_FREQUENCY_ATTR_DISABLED).is_some()));
-                        }
-                    }
+        let view = BandView::parse(band);
+        if let Some(ht) = view.ht {
+            self.ht = ht;
+        }
+        if let Some(vht) = view.vht {
+            self.vht = vht;
+        }
+        if let Some(freqs) = view.frequencies {
+            for f in freqs.nested() {
+                let Some(mhz) = attr(f, NL80211_FREQUENCY_ATTR_FREQ).map(|a| a.get_u32()) else {
+                    continue;
+                };
+                if mhz > 0 {
+                    self.frequencies
+                        .push((mhz, attr(f, NL80211_FREQUENCY_ATTR_DISABLED).is_some()));
                 }
-                NL80211_BAND_ATTR_IFTYPE_DATA => {
-                    for info in a.nested() {
-                        let Some(he) = attr(info, NL80211_BAND_IFTYPE_ATTR_HE_CAP_PHY) else {
-                            continue;
-                        };
-                        *self.he.get_or_insert(0) |= he.get_u8();
-                        if let Some(eht) = attr(info, NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY) {
-                            *self.eht.get_or_insert(0) |= eht.get_u8();
-                        }
-                        if attr(info, NL80211_BAND_IFTYPE_ATTR_IFTYPES)
-                            .and_then(|ifs| attr(ifs, NL80211_IFTYPE_AP))
-                            .is_some()
-                        {
-                            let len = he.data.len().min(self.ap_he_phy.len());
-                            self.ap_he_phy.fill(0);
-                            self.ap_he_phy[..len].copy_from_slice(&he.data[..len]);
-                            self.ap_he_mac = attr(info, NL80211_BAND_IFTYPE_ATTR_HE_CAP_MAC)
-                                .map_or(0, |m| m.get_u8());
-                        }
-                    }
-                }
-                _ => {}
+            }
+        }
+        for info in view.interfaces() {
+            let Some(he) = info.he_phy else {
+                continue;
+            };
+            *self.he.get_or_insert(0) |= he.get_u8();
+            if let Some(eht) = info.eht_phy {
+                *self.eht.get_or_insert(0) |= eht.get_u8();
+            }
+            if info
+                .types
+                .and_then(|ifs| attr(ifs, NL80211_IFTYPE_AP))
+                .is_some()
+            {
+                let len = he.data.len().min(self.ap_he_phy.len());
+                self.ap_he_phy.fill(0);
+                self.ap_he_phy[..len].copy_from_slice(&he.data[..len]);
+                self.ap_he_mac = info.he_mac.map_or(0, |m| m.get_u8());
             }
         }
     }
@@ -148,6 +147,9 @@ impl Wiphy {
     pub(super) fn update(&mut self, attrs: &[u8]) {
         for a in AttrIter::new(attrs) {
             match a.nla_type() {
+                NL80211_ATTR_SOFTWARE_IFTYPES => {
+                    self.softmac |= attr(a, NL80211_IFTYPE_MONITOR).is_some();
+                }
                 NL80211_ATTR_WIPHY_NAME => {
                     if let Ok(name) = std::ffi::CStr::from_bytes_until_nul(a.data) {
                         if let Ok(s) = name.to_str() {
@@ -212,8 +214,17 @@ impl Kernel {
     pub fn open(until: Instant) -> Result<Self> {
         genl::connect(Some(until)).map(Self).map_err(kernel_error)
     }
+    pub fn message(&self, command: u8, flags: u16) -> Msg {
+        Msg::new(self.0.nl80211, command, flags)
+    }
+    pub fn send(&mut self, message: Msg, receive: &mut dyn FnMut(&genl::Nlmsg)) -> Result<()> {
+        match genl::send_on(&mut self.0, message, receive) {
+            0 => Ok(()),
+            rc => Err(kernel_error(rc)),
+        }
+    }
     pub fn dump(&mut self, id: Option<u32>) -> Result<BTreeMap<u32, Wiphy>> {
-        let mut req = Msg::new(self.0.nl80211, NL80211_CMD_GET_WIPHY, genl::NLM_F_DUMP);
+        let mut req = self.message(NL80211_CMD_GET_WIPHY, genl::NLM_F_DUMP);
         req.put_flag(NL80211_ATTR_SPLIT_WIPHY_DUMP);
         if let Some(idx) = id {
             req.put_u32(NL80211_ATTR_WIPHY, idx);
@@ -222,7 +233,7 @@ impl Kernel {
         // Runtime bound on retained multipart data, not a radio count.
         let mut remaining = super::FILE_LIMIT;
         let mut overflow = false;
-        let rc = genl::send_on(&mut self.0, req, &mut |reply| {
+        self.send(req, &mut |reply| {
             let attrs = reply.genl_attrs();
             let Some(idx) = AttrIter::new(attrs)
                 .find(|a| a.nla_type() == NL80211_ATTR_WIPHY && a.data.len() == 4)
@@ -239,24 +250,17 @@ impl Kernel {
             }
             remaining -= attrs.len();
             phys.entry(idx).or_default().update(attrs);
-        });
-        if rc != 0 {
-            return Err(kernel_error(rc));
-        }
+        })?;
         if overflow || phys.values().any(|phy| !token(&phy.name)) {
             return Err(invalid());
         }
         Ok(phys)
     }
     fn set(&mut self, index: u32, fill: impl FnOnce(&mut Msg)) -> Result<()> {
-        let mut msg = Msg::new(self.0.nl80211, NL80211_CMD_SET_WIPHY, 0);
+        let mut msg = self.message(NL80211_CMD_SET_WIPHY, 0);
         msg.put_u32(NL80211_ATTR_WIPHY, index);
         fill(&mut msg);
-        let rc = genl::send_on(&mut self.0, msg, &mut |_| {});
-        if rc != 0 {
-            return Err(kernel_error(rc));
-        }
-        Ok(())
+        self.send(msg, &mut |_| {})
     }
     pub fn rename(&mut self, index: u32, name: &str) -> Result<()> {
         self.set(index, |m| m.put_string(NL80211_ATTR_WIPHY_NAME, name))

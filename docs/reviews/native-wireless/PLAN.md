@@ -35,3 +35,22 @@ removals.
    consumers before considering removal. No extrapolation from standalone
    compressed files to firmware. Estimate: minutes. A missing build is a
    blocker, never a zero. Hardware protocol and recovery gates separate.
+
+## Follow-up measurement (registered after projection, before measuring render)
+
+Projection alone cannot justify a handler cost claim. Compare the pinned
+ucode source at -Os (x86-64, host json-c and libmd) with a diagnostic
+release netifd binary on the same host. Use one fresh process per arm,
+identical I/O stubs as the interpreter checks and process floors. Require
+the host interpreter to reproduce **every** captured interpreter trace
+before timing. Include candidate profile file verification, split dump
+input, schema conversion, planning and a worker spawn (no real I/O);
+validate the resulting files and wpad arguments on every sampled run.
+Use 8 ABBA groups per case: empty invocation floor, one AP, three APs,
+AP plus station, credential sidecars and unchanged prior antenna record.
+Capture child CPU, wall, VmHWM and rollup RSS/PSS and keep all observations.
+Same 10% and 3x same-code noise criterion applies to CPU per case, no
+subtraction, no aggregation into an overall score. Compare memory in the
+diagnostic process only. Neither arm measures on-router resident overhead,
+real system calls to wpad or effects of scheduling. Do not equate time
+under emulation to Filogic time.

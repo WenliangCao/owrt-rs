@@ -16,9 +16,6 @@ use std::os::fd::OwnedFd;
 
 // ------------------------------------------------------ nl80211.h constants
 
-const NL80211_CMD_GET_INTERFACE: u8 = 5;
-const NL80211_CMD_NEW_INTERFACE: u8 = 7;
-const NL80211_CMD_DEL_INTERFACE: u8 = 8;
 const NL80211_CMD_GET_STATION: u8 = 17;
 const NL80211_CMD_GET_REG: u8 = 31;
 const NL80211_CMD_GET_SCAN: u8 = 32;
@@ -28,10 +25,6 @@ const NL80211_CMD_SCAN_ABORTED: u8 = 35;
 const NL80211_CMD_GET_SURVEY: u8 = 50;
 const NL80211_CMD_GET_PROTOCOL_FEATURES: u8 = 95;
 
-const NL80211_ATTR_IFINDEX: u16 = 3;
-const NL80211_ATTR_IFNAME: u16 = 4;
-const NL80211_ATTR_IFTYPE: u16 = 5;
-const NL80211_ATTR_MAC: u16 = 6;
 const NL80211_ATTR_STA_INFO: u16 = 21;
 const NL80211_ATTR_WIPHY_FREQ: u16 = 38;
 const NL80211_ATTR_BSS: u16 = 47;
@@ -101,10 +94,6 @@ const NL80211_STA_INFO_TX_BYTES64: u16 = 24;
 const NL80211_STA_INFO_EXPECTED_THROUGHPUT: u16 = 27;
 const NL80211_STA_INFO_RX_DROP_MISC: u16 = 28;
 const NL80211_STA_INFO_MAX: usize = 43;
-
-const NL80211_BAND_ATTR_MAX: usize = 13;
-
-const NL80211_BAND_IFTYPE_ATTR_MAX: usize = 11;
 
 const NL80211_FREQUENCY_ATTR_NO_IR: u16 = 3;
 const NL80211_FREQUENCY_ATTR_RADAR: u16 = 5;
@@ -2070,8 +2059,7 @@ fn nl80211_get_txpwrlist_cb(msg: &Nlmsg, dbm_max: &mut i32) {
         return;
     };
     for band in bands_attr.nested() {
-        let (bands, _) = nla_parse(band.data, NL80211_BAND_ATTR_MAX, &[]);
-        let Some(freqs_attr) = at(&bands, NL80211_BAND_ATTR_FREQS) else {
+        let Some(freqs_attr) = BandView::parse(band).frequencies else {
             continue;
         };
         for freq in freqs_attr.nested() {
@@ -2662,8 +2650,7 @@ fn nl80211_get_freqlist_cb(msg: &Nlmsg, arr: &mut Vec<FreqlistEntry>) {
         return;
     };
     for band in bands_attr.nested() {
-        let (bands, _) = nla_parse(band.data, NL80211_BAND_ATTR_MAX, &[]);
-        let Some(freqs_attr) = at(&bands, NL80211_BAND_ATTR_FREQS) else {
+        let Some(freqs_attr) = BandView::parse(band).frequencies else {
             continue;
         };
         for freq in freqs_attr.nested() {
@@ -2882,27 +2869,22 @@ fn nl80211_get_modelist_cb(msg: &Nlmsg, m: &mut Modes) {
     };
     for band in bands_attr.nested() {
         m.bands |= nl80211_get_band(band.raw_type) as u8;
-        let (bands, _) = nla_parse(band.data, NL80211_BAND_ATTR_MAX, &[]);
-
-        if let Some(a) = at(&bands, NL80211_BAND_ATTR_HT_CAPA) {
-            m.nl_ht = a.get_u16();
+        let view = BandView::parse(band);
+        if let Some(ht) = view.ht {
+            m.nl_ht = ht;
         }
-        if let Some(a) = at(&bands, NL80211_BAND_ATTR_VHT_CAPA) {
-            m.nl_vht = a.get_u32();
+        if let Some(vht) = view.vht {
+            m.nl_vht = vht;
         }
-        if let Some(iftype_data) = at(&bands, NL80211_BAND_ATTR_IFTYPE_DATA) {
-            for nl_iftype in iftype_data.nested() {
-                let (tb, _) = nla_parse(nl_iftype.data, NL80211_BAND_IFTYPE_ATTR_MAX, &[]);
-                // HE
-                if let Some(a) = at(&tb, NL80211_BAND_IFTYPE_ATTR_HE_CAP_PHY) {
-                    let len = a.nla_len().min(m.he_phy_cap.len() - 1);
-                    m.he_phy_cap[1..1 + len].copy_from_slice(&a.data[..len]);
-                }
-                // EHT
-                if let Some(a) = at(&tb, NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY) {
-                    let len = a.nla_len().min(m.eht_phy_cap.len() - 1);
-                    m.eht_phy_cap[1..1 + len].copy_from_slice(&a.data[..len]);
-                }
+        // Preserve iwinfo's reserved byte and partial overwrite across dumps.
+        for iface in view.interfaces() {
+            if let Some(a) = iface.he_phy {
+                let len = a.nla_len().min(m.he_phy_cap.len() - 1);
+                m.he_phy_cap[1..1 + len].copy_from_slice(&a.data[..len]);
+            }
+            if let Some(a) = iface.eht_phy {
+                let len = a.nla_len().min(m.eht_phy_cap.len() - 1);
+                m.eht_phy_cap[1..1 + len].copy_from_slice(&a.data[..len]);
             }
         }
     }

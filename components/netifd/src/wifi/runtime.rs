@@ -6,7 +6,7 @@ use super::{
     phy::{self, Identity, Kernel},
     read,
     schema::{Fields, Schemas},
-    sta, Result,
+    sta, wdev, Result,
 };
 use crate::wireless::{self, Generation};
 use owrt_ubus::{convert, json::Json, Connection};
@@ -96,21 +96,75 @@ fn executable(path: &str) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-struct System {
+pub(super) struct System {
     events: SyncSender<Event>,
     writer: UnixStream,
-    deadline: Instant,
+    pub(super) deadline: Instant,
     bus: Option<Connection>,
 }
 
 impl System {
+    fn rpc(
+        &mut self,
+        service: &str,
+        method: &str,
+        fields: Vec<(String, Json)>,
+        wait: bool,
+    ) -> Result<owrt_ubus::Reply> {
+        if self.bus.is_none() {
+            self.bus = Some(Connection::connect_timeout(
+                None,
+                remaining(self.deadline)?.min(Duration::from_secs(1)),
+            )?);
+        }
+        let bus = self.bus.as_mut().ok_or_else(invalid)?;
+        let id = loop {
+            match bus.lookup_id_until(service, self.deadline) {
+                Ok(id) => break id,
+                Err(e)
+                    if wait
+                        && owrt_ubus::conn::error_status(&e)
+                            == Some(owrt_ubus::status::NOT_FOUND) =>
+                {
+                    std::thread::sleep(remaining(self.deadline)?.min(Duration::from_millis(100)));
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let request = convert::object_to_payload(&Json::Object(fields));
+        let timeout = remaining(self.deadline)?.as_millis().clamp(1, 30_000) as i32;
+        bus.invoke(id, method, &request, timeout)
+    }
+    pub fn reserved(
+        &mut self,
+        target: &Target,
+        used: &mut std::collections::BTreeSet<[u8; 6]>,
+    ) -> Result<()> {
+        let reply = match self.rpc("hostapd", "config_get_macaddr_list", target.fields(), false) {
+            Ok(reply) => reply,
+            Err(e) if owrt_ubus::conn::error_status(&e) == Some(owrt_ubus::status::NOT_FOUND) => {
+                return Ok(())
+            }
+            Err(e) => return Err(e),
+        };
+        let row = convert::fields_to_json(&reply.fields_view()).map_err(|_| invalid())?;
+        let addresses = row
+            .get("macaddr")
+            .and_then(Json::as_array)
+            .ok_or_else(invalid)?;
+        for address in addresses.iter().filter_map(Json::as_str) {
+            used.insert(crate::config::parse_macaddr(address).ok_or_else(invalid)?);
+        }
+        Ok(())
+    }
+
     fn report(&mut self, value: Event) -> Result<()> {
         self.events
             .send(value)
             .map_err(|_| io::ErrorKind::BrokenPipe)?;
         self.writer.write_all(&[1])
     }
-    fn helper(&mut self, args: Vec<String>) -> Result<bool> {
+    pub fn helper(&mut self, args: Vec<String>) -> Result<bool> {
         remaining(self.deadline)?;
         let (tx, rx) = mpsc::sync_channel(1);
         self.report(Event::Helper(args, tx))?;
@@ -138,6 +192,19 @@ impl System {
         let board = phy::board().unwrap_or(Json::Null);
         let (id, phy) = phy::resolve(&phys, &board, &cfg)?;
         let setup = Setup::prepare(&input, cfg, country, id, &phy, &schemas)?;
+        let mut kernel = Kernel::open(self.deadline)?;
+        let wiphy = kernel
+            .dump(Some(id.index))?
+            .remove(&id.index)
+            .ok_or_else(invalid)?;
+        if wiphy.name != id.name {
+            return Err(invalid());
+        }
+        // FullMAC drivers can require reusing a down interface rather than
+        // creating one. Let their installed handler own the whole transaction.
+        if !wiphy.softmac {
+            return Ok(external());
+        }
         let mesh = if setup
             .interfaces
             .iter()
@@ -147,14 +214,11 @@ impl System {
         } else {
             false
         };
-        let mut kernel = Kernel::open(self.deadline)?;
-        let wiphy = kernel
-            .dump(Some(id.index))?
-            .remove(&id.index)
-            .ok_or_else(invalid)?;
-        if wiphy.name != id.name {
-            return Err(invalid());
-        }
+        // A malformed candidate must not partially retune a live radio.
+        // Render once before the first side effect, and repeat only when the
+        // new antenna mask or radio name changed a material input.
+        let has_ca = Path::new(sta::CA_BUNDLE).is_file();
+        let mut plan = setup.render(&wiphy, mesh, has_ca)?;
         let d = &setup.device;
         let previous = &previous;
         remaining(self.deadline)?;
@@ -182,7 +246,10 @@ impl System {
         if phy.name != d.target.phy {
             return Err(invalid());
         }
-        let mut plan = setup.render(&phy, mesh, Path::new(sta::CA_BUNDLE).is_file())?;
+        if phy != wiphy {
+            drop(plan);
+            plan = setup.render(&phy, mesh, has_ca)?;
+        }
         let ifnames = std::mem::take(&mut plan.ifnames);
         let procs = apply(self, d, plan)?;
         Ok(Event::Ready { ifnames, procs })
@@ -215,18 +282,13 @@ fn compatibility_path(input: &Generation) -> bool {
                 c.text("mode"),
                 Some("ap" | "sta" | "adhoc" | "mesh" | "monitor")
             )
-            || matches!(c.text("mode"), Some("sta" | "mesh" | "adhoc"))
-                && matches!(
-                    c.text("encryption").and_then(|v| v.split('+').next()),
-                    Some("sae-compat" | "wpa3-mixed")
-                )
     })
 }
 
 pub(super) trait Effects {
     fn present(&self, service: &str) -> bool;
     fn publish(&mut self, path: &str, data: &str, rotate: bool) -> Result<()>;
-    fn wdev(&mut self, target: &Target, config: Json) -> Result<()>;
+    fn wdev(&mut self, target: &Target, desired: wdev::Desired<'_>) -> Result<()>;
     fn call(&mut self, service: &str, fields: Vec<(String, Json)>, wait: bool) -> Result<i64>;
     fn exe(&self, service: &str) -> Result<String>;
 }
@@ -243,42 +305,11 @@ impl Effects for System {
         remaining(self.deadline)?;
         replace(Path::new(path), data.as_bytes(), rotate, 0o600)
     }
-    fn wdev(&mut self, target: &Target, config: Json) -> Result<()> {
-        if !self.helper(vec![
-            "/usr/bin/ucode".into(),
-            "/usr/share/hostap/wdev.uc".into(),
-            target.name(':'),
-            "set_config".into(),
-            config.to_compact(),
-        ])? {
-            return Err(io::Error::other("wdev helper failed"));
-        }
-        Ok(())
+    fn wdev(&mut self, target: &Target, desired: wdev::Desired<'_>) -> Result<()> {
+        wdev::reconcile(self, target, desired)
     }
     fn call(&mut self, service: &str, fields: Vec<(String, Json)>, wait: bool) -> Result<i64> {
-        if self.bus.is_none() {
-            self.bus = Some(Connection::connect_timeout(
-                None,
-                remaining(self.deadline)?.min(Duration::from_secs(1)),
-            )?);
-        }
-        let bus = self.bus.as_mut().ok_or_else(invalid)?;
-        let id = loop {
-            match bus.lookup_id_until(service, self.deadline) {
-                Ok(id) => break id,
-                Err(e)
-                    if wait
-                        && owrt_ubus::conn::error_status(&e)
-                            == Some(owrt_ubus::status::NOT_FOUND) =>
-                {
-                    std::thread::sleep(remaining(self.deadline)?.min(Duration::from_millis(100)));
-                }
-                Err(e) => return Err(e),
-            }
-        };
-        let request = convert::object_to_payload(&Json::Object(fields));
-        let timeout = remaining(self.deadline)?.as_millis().clamp(1, 30_000) as i32;
-        let reply = bus.invoke(id, "config_set", &request, timeout)?;
+        let reply = self.rpc(service, "config_set", fields, wait)?;
         let fields = reply.fields_view();
         let pid = owrt_ubus::blob::fields(&fields)
             .find(|f| f.name == "pid")
@@ -374,7 +405,7 @@ pub(super) fn reset(io: &mut impl Effects, target: &Target) -> Result<()> {
     let mut sta = target.fields();
     sta.push(("config".into(), Json::Array(Vec::new())));
     let sta_result = clear(io.call("wpa_supplicant", sta, false));
-    let dev_result = io.wdev(target, Json::Object(Vec::new()));
+    let dev_result = io.wdev(target, wdev::Desired::Reset);
     ap_result.and(sta_result).and(dev_result)
 }
 
@@ -406,9 +437,7 @@ pub(super) fn apply(io: &mut impl Effects, d: &Device, plan: Plan) -> Result<Vec
     for file in &plan.files {
         io.publish(&file.path, &file.bytes, file.rotate)?;
     }
-    for entry in plan.wdev {
-        io.wdev(&d.target, entry)?;
-    }
+    io.wdev(&d.target, wdev::Desired::Set(&plan.wdev))?;
     if supplicant {
         let pid = io.call("wpa_supplicant", client(d, Some(plan.supplicant)), true)?;
         procs.push((pid, io.exe("wpa_supplicant")?));

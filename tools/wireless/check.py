@@ -10,18 +10,21 @@ import hashlib
 import json
 import os
 from pathlib import Path
+
 import re
 import shlex
 import shutil
 import subprocess
 import tempfile
 
+import driver
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SCRIPT = "lib/netifd/wireless/mac80211.sh"
 UC = "usr/share/ucode/wifi"
 CAPS = dict(
-    wiphy_name="phy0",
+    wiphy_name="phy0",software_iftypes={"monitor":True},
     wiphy_antenna_avail_rx=3,
     wiphy_antenna_avail_tx=7,
     cipher_suites=[0x000fac09],
@@ -48,6 +51,9 @@ def variants():
             if station and i==1:
                 v["vlans"]["01"]=dict(name="guest",config=dict(vid="7",name="g"))
                 v["stas"]["01"]=dict(name="station",config=dict(key="synthetic-station",vid="7"))
+                if name=="station-multiple":
+                    v["stas"]["01"]["config"]["mac"]=["02:20:30:40:50:60","02:20:30:40:50:61"]
+                    v["stas"]["02"]=dict(name="wildcard",config=dict(key="example-guest"))
             interfaces[f"{i:02}"]=v
         return dict(name=name, country=country, mesh=mesh, caps=CAPS, board={},
                     config=dict(config={**BASE,**(dev or {})},interfaces=interfaces,data={}))
@@ -122,6 +128,41 @@ def variants():
     yield case("sta-adhoc",dict(STA,mode="adhoc",encryption="psk2"),dev=dict(channel="auto"))
     yield case("custom-tx",dev=dict(macaddr_base="00:11:22:33:44:55",num_global_macaddr=2,channel="149",
                                     channels=["36","149"],beacon_int=350,airtime_mode=1))
+    yield case("mesh-secured",dict(mode="mesh",mesh_id="lab",encryption="sae",key="synthetic test key"),mesh=False)
+    yield case("sta-compat",dict(STA,encryption="sae-compat"))
+    yield case("sta-mixed-eap",dict(STA,encryption="wpa3-mixed"))
+    yield case("minimal",dict(mode="ap",ssid="lab"))
+    yield case("wpa-mix",dict(AP,encryption="wpa-mixed",eap_server=True,auth_server="192.0.2.1"))
+    yield case("psk3",dict(AP,encryption="psk3-mixed",wpa_group_rekey=1600,ieee80211w=1))
+    yield case("vlan-only",dict(AP,encryption="none",dynamic_vlan=2),station=True)
+    yield case("station-multiple",dict(AP,encryption="sae-mixed",dynamic_vlan=1),station=True)
+    yield case("legacy-ch14",dev=dict(channel="14",band="2g",htmode="NOHT"))
+    yield case("legacy-5g",dev=dict(channel="182",band="5g",htmode="HT20"))
+    yield case("adhoc-basic",dict(mode="adhoc",ssid="lab",bssid="02:10:22:33:44:55",mcast_rate=5500),
+               dev=dict(basic_rate=["1000","2000"],channel="8",band="2g",htmode="HT40"))
+    yield case("direct-two",dict(mode="monitor"),extra=[dict(mode="monitor")])
+    yield case("monitor-auto",dict(mode="monitor"),dev=dict(channel="auto",htmode="VHT160"))
+    yield case("monitor-40",dict(mode="monitor"),dev=dict(channel="6",band="2g",htmode="HT40+"))
+    yield case("bridge-sta",dict(STA,wds=True,disabled=False,scan_ssid=False,multi_ap=1,ocv=1),dev=dict(channel="auto"))
+    yield case("sta-certs",dict(STA,encryption="wpa2",eap_type="peap",auth="EAP-TLS",identity="station",
+               private_key="/etc/unit",ca_cert2_usesystem=True,domain_match2=["one.invalid","two.invalid"]))
+    yield case("vht-2g",dev=dict(htmode="VHT20",channel="6",band="2g",legacy_rates=True))
+    yield case("6g-owe",dict(AP,encryption="owe",ieee80211w=2),dev=dict(band="6g",channel="auto",htmode="EHT80"))
+    yield case("6g-sae",dict(AP,encryption="sae",sae_pwe=1),dev=dict(band="6g",channel="21",htmode="HE160"))
+    yield case("country-last",dev=dict(country="FR"),country="US")
+    yield case("country-empty",dev=dict(country="DE"),country="")
+    yield case("antenna",dev=dict(txantenna=1,rxantenna=3,txpower=17,frag=2346,rts=2347,distance=1))
+    yield case("sta-plain",dict(mode="sta",ssid="plain",encryption="none"))
+    yield case("custom-mesh",dict(mode="mesh",mesh_id="lab",encryption="none",mesh_fwding=True,
+        mesh_rssi_threshold=-70,mesh_retry_timeout=255,mesh_plink_timeout=50),mesh=False,dev=dict(htmode="NOHT"))
+    yield case("tx-service",dict(AP,dtim_period=4,disassoc_low_ack=True,ap_isolate=True,utf8_ssid=True,
+        multi_ap=2,wds=True,proxy_arp=True),dev=dict(beacon_int=200,distance=452))
+    yield case("bsses",dict(AP,ieee80211r=True,ieee80211k=True,ieee80211v=True),extra=[dict(AP,ssid="guest",isolate=True),STA])
+    yield case("tx-narrow",dev=dict(cell_density=2,require_mode="n",distance=450,channel="auto",htmode="HE20"))
+    for style in ["11g","11a","11ad"]:
+        row=case("hwmode-"+style,dev=dict(hwmode=style,htmode="NOHT",channel="1"))
+        del row["config"]["config"]["band"]
+        yield row
     row=case("unchanged")
     row["config"]["data"]=dict(phy="phy0",radio=-1,rxantenna=4294967295,txantenna=4294967295)
     yield row
@@ -168,10 +209,12 @@ def prepare(root, work):
         exit(ret);""")
     (work/"main.uc").write_text(main)
 
-def execute(root,qemu,work,row,verb="setup"):
+def execute(root,qemu,work,row,verb="setup",radio="radio0"):
     args=[qemu,"-L",str(root),str(root/"usr/bin/ucode"),"-L",str(work),"-D","case_data="+compact(row),
-          str(work/"main.uc"),"mac80211",verb,"radio0",compact(row["config"])]
+          str(work/"main.uc"),"mac80211",verb,radio,compact(row["config"])]
     p=subprocess.run(args,cwd=work,capture_output=True,timeout=15,text=True)
+    if verb=="teardown" and p.returncode in (0,1) and "RESULT=" in p.stdout:
+        return dict(code=p.returncode,result=json.loads(p.stdout.split("RESULT=")[-1]))
     if p.returncode:
         raise RuntimeError(f"{row['name']} interpreter failed: {p.stderr[:2200]} {p.stdout[:400]}")
     if verb=="dump":
@@ -190,7 +233,7 @@ def netlink(caps):
         return pack("<HH",4+len(payload),key)+payload+bytes((-len(payload)) % 4)
     def part(payload):
         return a(1,u32(0))+payload
-    chunks=[part(a(2,b"phy0\0")+a(113,u32(7))+a(114,u32(3))+a(57,u32(0x000fac09)))]
+    chunks=[part(a(2,b"phy0\0")+a(121,a(6))+a(113,u32(7))+a(114,u32(3))+a(57,u32(0x000fac09)))]
     for index,band in enumerate(caps["wiphy_bands"]):
         if not band: continue
         def add(fields):
@@ -373,7 +416,8 @@ def verify(args, folder):
     original=f.read_bytes()
     try:
         for kind in ("file","pid","ifname","wpad","iw","up"):
-            item=json.loads(original)[0]
+            records=json.loads(original)
+            item=records[0]
             record=item["expected"]
             calls=record["calls"]
             if kind=="file":
@@ -389,11 +433,31 @@ def verify(args, folder):
             else:
                 assert calls[-1][2]["command"]==0
                 calls.pop()
-            f.write_text(compact([item]))
+            f.write_text(compact(records))
             run(fail=True)
             print("rejected control:",kind,flush=True)
     finally:
         f.write_bytes(original)
+    for key in ("wdev","cli","validation","detect","teardown"):
+        f=folder/(key+".json")
+        original=f.read_bytes()
+        rows=json.loads(original)
+        if key=="wdev":
+            rows[0]["expected"]["created"][0]["iftype"]+=1
+        elif key=="cli":
+            rows[0]["err"]+="changed"
+        elif key=="validation":
+            rows[0]["result"]["beacon_int"]+=1
+        elif key=="detect":
+            rows[0]["edits"][0][1]="wrong"
+        else:
+            rows[0]["result"]["calls"][0][2]["phy"]="other"
+        try:
+            f.write_text(compact(rows))
+            run(fail=True)
+            print("rejected control:",key,flush=True)
+        finally:
+            f.write_bytes(original)
     if args.matrix:
         assert args.apk
         env.update(OWRT_WIFI_MATRIX=str(args.matrix.resolve()),OWRT_WIFI_APK=str(args.apk.resolve()))
@@ -418,6 +482,12 @@ def generate(root,qemu,folder,limit):
         work=Path(temp)
         prepare(root,work)
         (folder/'wire.json').write_text(compact(netlink(CAPS)))
+        teardown=[]
+        for radio,token in [("radio0",dict(phy="phy0",radio=-1)),("radio0",dict(phy="phy0",radio=1)),("#mlo",{}),("radio0",{})]:
+            row=next(variants())
+            row["config"]["data"]=token
+            teardown.append(dict(radio=radio,data=token,**execute(root,qemu,work,row,"teardown",radio)))
+        (folder/"teardown.json").write_text(compact(teardown))
         detection(root,qemu,work,folder)
         cli(root,qemu,folder)
         validation(root,qemu,work,folder)
@@ -427,6 +497,7 @@ def generate(root,qemu,folder,limit):
             if limit and i>=limit:break
             result=execute(root,qemu,work,row)
             records.append(dict(name=row["name"],country=row["country"],mesh=row["mesh"],input=row["config"],expected=result))
+        driver.replay(root,qemu,folder,records)
         (folder/"fixtures.json").write_text(compact(records))
         print(f"{len(records)} pinned interpreter generations; "+str(sum(len(r["expected"]["files"]) for r in records))+" artifacts",flush=True)
 

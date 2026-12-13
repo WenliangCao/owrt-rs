@@ -8,7 +8,7 @@ use owrt_ubus::json;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-fn identity() -> Identity {
+pub(super) fn identity() -> Identity {
     let mac = String::from("02:1a:2b:3c:4d:50");
     Identity {
         index: 0,
@@ -123,9 +123,16 @@ impl Effects for Trace {
         self.files.insert(path.into(), data.into());
         Ok(())
     }
-    fn wdev(&mut self, t: &Target, c: Json) -> Result<()> {
-        self.step()?;
-        self.wdev.push((t.name(':'), c));
+    fn wdev(&mut self, t: &Target, c: wdev::Desired<'_>) -> Result<()> {
+        if matches!(c, wdev::Desired::Reset) {
+            self.step()?;
+            self.wdev.push((t.name(':'), Json::Object(Vec::new())));
+        }
+        for item in c.entries() {
+            self.step()?;
+            self.wdev
+                .push((t.name(':'), Json::Object(vec![item.pair()])));
+        }
         Ok(())
     }
     fn call(&mut self, s: &str, f: Vec<(String, Json)>, _: bool) -> Result<i64> {
@@ -237,19 +244,86 @@ fn generation(input: &Json) -> wireless::Generation {
     }
 }
 
-fn check(row: &Json, s: &Schemas, phy: &Wiphy, injected: &mut usize) -> Result<bool> {
+fn teardown(row: &Json) {
+    let target = Target::from_record(row.get("data").unwrap());
+    let expected = row.get("result").unwrap();
+    let mut trace = Trace::default();
+    let mut commands = vec![];
+    if let Ok(ref t) = target {
+        runtime::reset(&mut trace, t).unwrap();
+    }
+    let no_token = target.is_err() && get(row, "radio") != "#mlo";
+    // The pinned program exits 1 on missing data, but its caller always
+    // completes the teardown. Neither side performs remote effects then.
+    assert_eq!(row.get("code"), Some(&Json::Int(i64::from(no_token))));
+    for (device, opts) in trace.wdev {
+        commands.push(Json::Str(format!(
+            "ucode /usr/share/hostap/wdev.uc {device} set_config '{}'",
+            opts.to_compact()
+        )));
+    }
+    let calls = trace
+        .calls
+        .into_iter()
+        .map(|(name, data)| {
+            Json::Array(vec![Json::Str(name), Json::Str("config_set".into()), data])
+        })
+        .collect();
+    assert_eq!(expected.get("calls"), Some(&Json::Array(calls)));
+    assert_eq!(expected.get("commands"), Some(&Json::Array(commands)));
+}
+
+fn check(
+    row: &Json,
+    s: &Schemas,
+    phy: &Wiphy,
+    injected: &mut usize,
+    rejected: &mut usize,
+) -> Result<bool> {
     let name = get(row, "name");
     let input = row.get("input").unwrap();
     let config = generation(input);
     let setup = Setup::prepare(
         &config,
         schema::Fields::from_parameters(&config.device),
-        Some(get(row, "country").into()),
+        status_country(std::iter::once(get(row, "country"))),
         &identity(),
         "phy0",
         s,
     )?;
-    let plan = setup.render(phy, row.get("mesh") == Some(&Json::Bool(true)), true)?;
+    let render = setup.render(phy, row.get("mesh") == Some(&Json::Bool(true)), true);
+    // Keep these as *counted* intentional differences: there is no
+    // authenticated configuration at the original direct-join boundary.
+    if matches!(
+        name,
+        "adhoc-secured" | "mesh-secured" | "sta-compat" | "sta-mixed-eap"
+    ) {
+        let expected = row.get("expected").unwrap();
+        let protected_setup = setup
+            .interfaces
+            .iter()
+            .all(|v| !matches!(v.fields.string("encryption"), "" | "none"));
+        assert!(protected_setup);
+        if name.starts_with("sta-") {
+            assert!(members(expected.get("files"))
+                .iter()
+                .any(|(path, value)| path.contains("supplicant")
+                    && value.as_str().unwrap().contains("key_mgmt=NONE")));
+        } else {
+            assert!(expected
+                .get("commands")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Json::as_str)
+                .any(|c| c.contains(" set_config ") && c.contains("ssid") && !c.contains("keys")));
+        }
+        assert!(matches!(render,Err(e) if e.kind()==io::ErrorKind::InvalidData));
+        *rejected += 1;
+        return Ok(true);
+    }
+    let plan = render?;
     let mut trace = Trace::default();
     let dev = &setup.device;
     if dev.reset_needed(input.get("data").unwrap()) {
@@ -441,17 +515,27 @@ fn oracle() {
         failures += 1;
     }
     cli::oracle(&load("cli.json"));
+    wdev::tests::replay(&load("wdev.json"));
     failures += s.replay(&load("validation.json"));
     let phy = parse_wire(&load("wire.json"));
+    assert!(phy.softmac);
+    assert_eq!(
+        status_country(["FR", "DE", ""].into_iter()).as_deref(),
+        Some("DE")
+    );
     for row in load("detect.json").as_array().unwrap() {
         discovery(row);
     }
+    for row in load("teardown.json").as_array().unwrap() {
+        teardown(row);
+    }
     let records = load("fixtures.json");
     let cases = records.as_array().unwrap();
-    assert!(!cases.is_empty());
+    assert_eq!(cases.len(), 128);
     let mut injected = 0;
+    let mut rejected = 0;
     for row in cases {
-        match check(row, &s, &phy, &mut injected) {
+        match check(row, &s, &phy, &mut injected, &mut rejected) {
             Ok(true) => {}
             Ok(false) => failures += 1,
             Err(e) => {
@@ -461,9 +545,10 @@ fn oracle() {
         }
     }
     eprintln!(
-        "{} setups, 4 schema projections, {injected} interruptions, {failures} failures",
+        "{} setups (including {rejected} fail-closed), 4 schema projections, {injected} interruptions, {failures} failures",
         cases.len()
     );
+    assert_eq!(rejected, 4);
     assert_eq!(failures, 0);
 }
 

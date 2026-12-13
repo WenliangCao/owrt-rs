@@ -105,6 +105,19 @@ impl Msg {
         self.put(ty, &d);
     }
 
+    pub fn put_mac(&mut self, ty: u16, mac: &[u8; 6]) {
+        self.put(ty, mac);
+    }
+
+    /// The caller builds an aligned child NLA list, not untrusted wire bytes.
+    pub fn put_nested(&mut self, ty: u16, attrs: &[u8]) -> std::io::Result<()> {
+        if attrs.len() > u16::MAX as usize - NLA_HDRLEN || !attrs.len().is_multiple_of(4) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        self.put(ty | 0x8000, attrs);
+        Ok(())
+    }
+
     /// NLA_PUT_FLAG
     pub fn put_flag(&mut self, ty: u16) {
         self.put(ty, &[]);
@@ -484,6 +497,76 @@ pub fn send_on(st: &mut Nls, mut msg: Msg, cb: &mut dyn FnMut(&Nlmsg)) -> i32 {
 
 /// Shared nl80211 UAPI ids (Linux nl80211.h, iw 6.17) and conversions.
 pub mod wifi {
+    use super::Attr;
+
+    /// A borrowed, single-pass view of one (possibly split) band fragment.
+    /// No per-band or per-iftype attribute table allocation. Later duplicate
+    /// attributes replace earlier values, as in nla_parse(..., NULL).
+    #[derive(Default)]
+    pub struct BandView<'a> {
+        pub ht: Option<u16>,
+        pub vht: Option<u32>,
+        pub frequencies: Option<Attr<'a>>,
+        iftypes: Option<Attr<'a>>,
+    }
+
+    #[derive(Default)]
+    pub struct IfTypeView<'a> {
+        pub he_mac: Option<Attr<'a>>,
+        pub he_phy: Option<Attr<'a>>,
+        pub eht_phy: Option<Attr<'a>>,
+        pub types: Option<Attr<'a>>,
+    }
+
+    impl<'a> BandView<'a> {
+        pub fn parse(band: Attr<'a>) -> Self {
+            let mut view = Self::default();
+            for a in band.nested() {
+                match a.nla_type() {
+                    NL80211_BAND_ATTR_HT_CAPA => view.ht = Some(a.get_u16()),
+                    NL80211_BAND_ATTR_VHT_CAPA => view.vht = Some(a.get_u32()),
+                    NL80211_BAND_ATTR_FREQS => view.frequencies = Some(a),
+                    NL80211_BAND_ATTR_IFTYPE_DATA => view.iftypes = Some(a),
+                    _ => {}
+                }
+            }
+            view
+        }
+        pub fn interfaces(&self) -> impl Iterator<Item = IfTypeView<'a>> {
+            self.iftypes
+                .into_iter()
+                .flat_map(|x| x.nested())
+                .map(|value| {
+                    let mut view = IfTypeView::default();
+                    for a in value.nested() {
+                        match a.nla_type() {
+                            NL80211_BAND_IFTYPE_ATTR_HE_CAP_MAC => view.he_mac = Some(a),
+                            NL80211_BAND_IFTYPE_ATTR_HE_CAP_PHY => view.he_phy = Some(a),
+                            NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY => view.eht_phy = Some(a),
+                            NL80211_BAND_IFTYPE_ATTR_IFTYPES => view.types = Some(a),
+                            _ => {}
+                        }
+                    }
+                    view
+                })
+        }
+    }
+
+    pub const NL80211_CMD_GET_INTERFACE: u8 = 5;
+    pub const NL80211_CMD_NEW_INTERFACE: u8 = 7;
+    pub const NL80211_CMD_DEL_INTERFACE: u8 = 8;
+    pub const NL80211_CMD_SET_MESH_CONFIG: u8 = 29;
+    pub const NL80211_ATTR_IFINDEX: u16 = 3;
+    pub const NL80211_ATTR_IFNAME: u16 = 4;
+    pub const NL80211_ATTR_IFTYPE: u16 = 5;
+    pub const NL80211_ATTR_MAC: u16 = 6;
+    pub const NL80211_ATTR_MESH_CONFIG: u16 = 35;
+    pub const NL80211_ATTR_SOFTWARE_IFTYPES: u16 = 121;
+    pub const NL80211_ATTR_VIF_RADIO_MASK: u16 = 333;
+    pub const NL80211_IFTYPE_ADHOC: u16 = 1;
+    pub const NL80211_IFTYPE_AP_VLAN: u16 = 4;
+    pub const NL80211_IFTYPE_MONITOR: u16 = 6;
+    pub const NL80211_IFTYPE_MESH_POINT: u16 = 7;
     pub const NL80211_CMD_GET_WIPHY: u8 = 1;
     pub const NL80211_CMD_SET_WIPHY: u8 = 2;
     pub const NL80211_CMD_REQ_SET_REG: u8 = 27;
@@ -575,6 +658,50 @@ pub mod wifi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_band_view_retains_policy_free_table_semantics_for_every_prefix() {
+        let mut raw = Msg::new(1, 1, 0);
+        raw.put_u32(4, 123);
+        raw.put_u32(4, 456);
+        raw.put_u32(8, 789);
+        raw.put_flag(1);
+        let mut interface = Msg::new(1, 1, 0);
+        for id in [1, 2, 3, 9, 3, 33] {
+            interface.put_u8(id, id as u8);
+        }
+        let mut list = Msg::new(1, 1, 0);
+        list.put_nested(1, &interface.buf[20..]).unwrap();
+        raw.put_nested(9, &list.buf[20..]).unwrap();
+        for end in 20..=raw.buf.len() {
+            let band = Attr {
+                raw_type: 1,
+                data: &raw.buf[20..end],
+            };
+            let view = wifi::BandView::parse(band);
+            let (table, _) = nla_parse(band.data, 13, &[]);
+            assert_eq!(view.ht, table[4].map(|a| a.get_u16()));
+            assert_eq!(view.vht, table[8].map(|a| a.get_u32()));
+            assert_eq!(view.frequencies.map(|a| a.data), table[1].map(|a| a.data));
+            let original = table[9]
+                .into_iter()
+                .flat_map(|v| v.nested())
+                .collect::<Vec<_>>();
+            assert_eq!(view.interfaces().count(), original.len());
+            for (record, source) in view.interfaces().zip(original) {
+                let (t, _) = nla_parse(source.data, 11, &[]);
+                for (id, field) in [
+                    (1, record.types),
+                    (2, record.he_mac),
+                    (3, record.he_phy),
+                    (9, record.eht_phy),
+                ] {
+                    assert_eq!(field.map(|a| a.data), t[id].map(|a| a.data));
+                }
+            }
+        }
+        assert!(raw.put_nested(9, &[1; 5]).is_err());
+    }
 
     #[test]
     fn profile_specific_frequency_and_phy_path_edges() {

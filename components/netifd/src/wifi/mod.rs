@@ -13,6 +13,7 @@ mod schema;
 mod sta;
 #[cfg(test)]
 mod tests;
+mod wdev;
 
 use crate::{wireless, Netifd};
 use owrt_ubus::json::Json;
@@ -142,6 +143,10 @@ impl crate::WRadio {
     }
 }
 
+fn status_country<'a>(countries: impl Iterator<Item = &'a str>) -> Option<String> {
+    countries.filter(|v| !v.is_empty()).last().map(String::from)
+}
+
 impl Netifd {
     pub(super) fn native_start(
         &mut self,
@@ -150,18 +155,12 @@ impl Netifd {
     ) {
         // wifi.hostapd reads every radio and uses the LAST configured country.
         // Snapshot it before dispatch; a reload cannot mutate this generation.
-        let country = self
-            .wireless_devices()
-            .filter_map(|r| {
-                r.opts.iter().find_map(|(k, v)| match (k.as_str(), v) {
-                    ("country", wireless::Val::Str(value)) if !value.is_empty() => {
-                        Some(value.as_str())
-                    }
-                    _ => None,
-                })
+        let country = status_country(self.wireless_devices().filter_map(|r| {
+            r.opts.iter().find_map(|(k, v)| match (k.as_str(), v) {
+                ("country", wireless::Val::Str(value)) => Some(value.as_str()),
+                _ => None,
             })
-            .last()
-            .map(String::from);
+        }));
         self.dispatch_native(Request::Setup {
             config,
             country,
@@ -202,6 +201,7 @@ impl Netifd {
             Event::Data(data) => {
                 if let Some(r) = self.wradio(&name) {
                     // Even a later failure needs this token for teardown.
+                    r.native_generation = true;
                     r.device_data = data;
                 }
                 return;

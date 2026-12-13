@@ -205,7 +205,15 @@ pub(crate) fn run() -> i32 {
     let Ok(device) = args.next().unwrap_or_default().into_string() else {
         return legacy();
     };
-    if schema::stock() || has_hooks(Path::new("/lib/wifi")) {
+    if schema::stock()
+        || has_hooks(Path::new("/lib/wifi"))
+        || !super::read(Path::new(SCRIPT)).is_ok_and(|src| {
+            matches!(
+                schema::hash(&src).as_str(),
+                "53bcc62d36db3ba5d9ecaabcbe50f523" | "338ef4683b9061c4c76b34ebcfd82928"
+            )
+        })
+    {
         return legacy();
     }
     if let Some(steps) = sequence(&command) {
@@ -249,35 +257,6 @@ pub(crate) fn run() -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn caller_preserves_reload_order_and_scope() {
-        use Op::*;
-        for (cmd, expected) in [
-            ("", vec![Down, Reload, Up]),
-            ("up", vec![Down, Reload, Up]),
-            ("reconf", vec![Reload, Reconf]),
-            ("reload", vec![Reload]),
-            ("isup", vec![Status]),
-            ("down", vec![Down]),
-        ] {
-            assert_eq!(sequence(cmd), Some(&expected[..]));
-        }
-        assert_eq!(sequence("detect"), None);
-    }
-    #[test]
-    fn formatting_ignores_escaped_quotes_and_preserves_empty_container_layout() {
-        let mut out = vec![];
-        pretty(br#"{"a":"b,\":{","c":[]}"#, &mut out).unwrap();
-        assert_eq!(
-            out,
-            b"{\n\t\"a\": \"b,\\\":{\",\n\t\"c\": [\n\t\t\n\t]\n}\n"
-        );
-    }
-}
-
-#[cfg(test)]
 pub(super) fn oracle(cases: &Json) {
     use std::fmt::Write as _;
     for row in cases.as_array().unwrap() {
@@ -308,5 +287,34 @@ pub(super) fn oracle(cases: &Json) {
             0
         };
         assert_eq!(row.get("code"), Some(&Json::Int(result.into())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn caller_preserves_reload_order_and_scope() {
+        use Op::*;
+        for (cmd, expected) in [
+            ("", vec![Down, Reload, Up]),
+            ("up", vec![Down, Reload, Up]),
+            ("reconf", vec![Reload, Reconf]),
+            ("reload", vec![Reload]),
+            ("isup", vec![Status]),
+            ("down", vec![Down]),
+        ] {
+            assert_eq!(sequence(cmd), Some(&expected[..]));
+        }
+        assert_eq!(sequence("detect"), None);
+    }
+    #[test]
+    fn formatting_ignores_escaped_quotes_and_preserves_empty_container_layout() {
+        let mut out = vec![];
+        pretty(br#"{"a":"b,\":{","c":[]}"#, &mut out).unwrap();
+        assert_eq!(
+            out,
+            b"{\n\t\"a\": \"b,\\\":{\",\n\t\"c\": [\n\t\t\n\t]\n}\n"
+        );
     }
 }

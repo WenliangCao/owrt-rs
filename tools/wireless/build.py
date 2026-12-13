@@ -81,8 +81,8 @@ def rootfs(release, out, mksq):
         original = subprocess.check_output(["git", "show", f"{BASE}:packaging/image/owrt-recover-c"], cwd=REPO)
         backup = safe("usr/libexec/owrt-stock/sbin/wifi")
         assert not backup.exists()
-        for version in ("base", "plain", "native"):
-            elf = out/version
+        for version in ("base", "plain", "native", "recovery-control"):
+            elf = out/("native" if version == "recovery-control" else version)
             shutil.copyfile(elf, safe("sbin/netifd"))
             safe(recover).write_bytes(original if version == "base" else (REPO/"packaging/image/owrt-recover-c").read_bytes())
             if version == "native":
@@ -90,6 +90,11 @@ def rootfs(release, out, mksq):
                 shutil.copy2(script, backup)
                 script.write_bytes(b"#!/sbin/netifd --wifi\n"+stock.split(b"\n", 1)[1])
                 assert digest(script) == "242e1aa20356404cab067dc09b3dd7a260ab8cf0c02d95c624872b4fc67d3dd7"
+            if version == "recovery-control":
+                # Nonfunctional sizing control, NEVER a removal candidate.
+                # Remove only the previous script copy from our temporary
+                # userspace clone. Recompression can move unrelated blocks.
+                backup.unlink()
             sq = work/(version+".sq")
             subprocess.run([mksq, tree, sq, "-nopad", "-noappend", "-root-owned", "-comp", "xz",
                             "-Xpreset", "9", "-Xe", "-Xlc", "0", "-Xlp", "2", "-Xpb", "2", "-b",

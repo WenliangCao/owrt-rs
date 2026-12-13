@@ -1,4 +1,4 @@
-//! Supplicant and the retained wdev.uc interface contract. The supplicant's
+//! Supplicant and the non-wpad interface contract. The supplicant's
 //! daemon still owns association, roaming and the deferred configuration.
 use super::{
     auth::{Auth, Security},
@@ -316,8 +316,12 @@ fn iw_mode(d: &Device) -> Option<&'static str> {
     })
 }
 
-pub(super) fn wdev(v: &Interface, d: &Device) -> Json {
+pub(super) fn wdev(v: &Interface, d: &Device) -> Result<super::wdev::Entry> {
     let c = &v.fields;
+    // iw's unprotected join is never an encryption fallback.
+    if v.mode != Mode::Monitor && !matches!(c.string("encryption"), "" | "none") {
+        return Err(invalid());
+    }
     let ssid = if v.mode == Mode::Mesh {
         c.get("mesh_id").or_else(|| c.get("ssid"))
     } else {
@@ -359,5 +363,5 @@ pub(super) fn wdev(v: &Interface, d: &Device) -> Json {
             mesh_fields(&mut entry, c);
         }
     }
-    Json::Object(vec![(v.name.clone(), Json::Object(entry))])
+    super::wdev::Entry::new(&v.name, v.mode, entry)
 }

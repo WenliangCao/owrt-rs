@@ -6420,7 +6420,11 @@ impl Netifd {
                 r.handler_config = config.clone();
                 #[cfg(feature = "wireless-native")]
                 {
-                    r.native_generation = native;
+                    // Preserve the prior owner's teardown route if native
+                    // preflight fails before the new worker publishes data.
+                    if !native || r.device_data.is_empty() {
+                        r.native_generation = native;
+                    }
                 }
             }
             #[cfg(feature = "wireless-native")]

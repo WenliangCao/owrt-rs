@@ -308,7 +308,7 @@ impl Setup {
                     continue;
                 }
             }
-            out.wdev.push(sta::wdev(v, d));
+            out.wdev.push(sta::wdev(v, d)?);
         }
         let mut config = radio::radio(d, phy)?;
         for v in self.interfaces.iter().filter(|v| v.mode == Mode::Ap) {
@@ -331,7 +331,7 @@ pub(super) struct Plan {
     pub ifnames: Vec<(String, String)>,
     pub files: Vec<File>,
     pub supplicant: Vec<Json>,
-    pub wdev: Vec<Json>,
+    pub wdev: Vec<super::wdev::Entry>,
     pub ap: bool,
     size: usize,
 }
