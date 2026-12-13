@@ -701,7 +701,8 @@ mod tests {
     #[test]
     fn wide_objects_keep_first_key_order_and_last_values() {
         for n in [
-            2, 15, 16, 17, 24, 31, 32, 33, 63, 64, 65, 127, 128, 129, 256,
+            2, 15, 16, 17, 23, 24, 25, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 96, 97, 127, 128,
+            129, 256,
         ] {
             for order in [
                 (0..n).collect::<Vec<_>>(),
@@ -711,16 +712,20 @@ mod tests {
             ] {
                 let mut input = String::from("{");
                 let mut expected = Vec::new();
+                let greatest = n - 1;
                 for i in order {
                     input.push_str(&format!(r#""k{i:03}":{i},"#));
                     let value = match i {
                         0 => Json::Bool(true),
                         1 => Json::Null,
+                        _ if i == greatest => Json::Bool(false),
                         _ => Json::Int(i),
                     };
                     expected.push((format!("k{i:03}"), value));
                 }
-                // A duplicate may spell the same key with a Unicode escape.
+                // The largest decoded key can be the last entry in a sorted
+                // prefix, or greater than the last entry in an unsorted one.
+                input.push_str(&format!(r#""\u006b{greatest:03}":false,"#));
                 input.push_str(r#""\u006b000":false,"k001":null,"k000":true,}"#);
                 assert_eq!(parse(&input), Ok(Json::Object(expected)), "{n} keys");
             }

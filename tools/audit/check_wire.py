@@ -75,6 +75,11 @@ def json_inputs():
             if mode == 3:
                 fields += [rf'"\u0068ost{i}":[true,null,"héllo"]' for i in order[::3]]
             yield "{" + ",".join(fields) + "}"
+    for n in [16, 17, 24, 25, 48, 49, 96, 97]:
+        for order in (range(n), reversed(range(n))):
+            fields = [f'"k{i:03}":{i}' for i in order]
+            fields += [rf'"\u006b{n - 1:03}":false', '"k000":"updated"']
+            yield "{" + ",".join(fields) + "}"
     for n in [*range(33), 63, 64, 65, 127, 255, 1024]:
         for value in [r'\uD83D\uDE00', r'\/\b\f\n\r\t\"\\', r'\u0000\u00ff', r'\u2603', 'aé/汉字']:
             yield '["' + 'x' * n + value + 'abc",{},true,1]'
@@ -198,13 +203,13 @@ def main():
         if hashes != run(exe, "digest") or blobs != run(exe, "blob"):
             raise ValueError((sha, "MD5 or blob bytes"))
         output = run(exe, "json", data=b"\n".join(rows) + b"\n")
-        if len(values) != 483 or list(map(typed, output.splitlines())) != values:
+        if len(values) != 499 or list(map(typed, output.splitlines())) != values:
             raise ValueError((sha, "JSON type, value or order"))
         if label == "old":
             previous = output
         elif previous != output:
             raise ValueError("changed serialization bytes")
-        print(sha, "1034 MD5, 1320 blob, 483 JSON")
+        print(sha, "1034 MD5, 1320 blob, 499 JSON")
         history[label] = windows(exe)
         if label == "new":
             policy(tree, cases, expected, 0)
