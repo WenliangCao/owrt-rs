@@ -1603,7 +1603,8 @@ fn bounded_state_survives_repeated_abort_expiry_and_reuse() {
 
 #[test]
 fn cname_terminal_preview_does_not_expire_terminal_or_mutate_lookup_order() {
-    let alias = Name::from_ascii("alias.interface.test").unwrap();
+    let address = std::net::Ipv4Addr::new(192, 0, 2, 1);
+    let alias = Name::from_ascii("1.2.0.192.IN-ADDR.Arpa").unwrap();
     let target = Name::from_ascii("target.interface.test").unwrap();
     let mut cache = Cache::new(8, Policy::default());
     cache.start_insert();
@@ -1634,6 +1635,9 @@ fn cname_terminal_preview_does_not_expire_terminal_or_mutate_lookup_order() {
     assert!(cache.set_cname_target(alias_id, target_id));
     assert!(cache.commit());
     let before = (cache.head, cache.tail, cache.names.clone());
+    assert!(cache.has_reverse_candidate(address.into(), 102));
+    assert!(!cache.has_reverse_candidate(address.into(), 160));
+    assert!(cache.get(alias_id).is_some());
     assert_eq!(cache.cname_terminal_name(&alias, 102), Some(target.clone()));
     assert_eq!((cache.head, cache.tail, cache.names.clone()), before);
     assert!(cache.get(target_id).is_some());
@@ -1643,6 +1647,52 @@ fn cname_terminal_preview_does_not_expire_terminal_or_mutate_lookup_order() {
         cache.cname_terminal_name(&Name::from_ascii("other.test").unwrap(), 102),
         None
     );
+}
+
+#[test]
+fn reverse_index_names_match_decimal_and_lowercase_nibble_spellings() {
+    for octet in 0..=u8::MAX {
+        let v4 = std::net::Ipv4Addr::new(0, octet, 10, 255);
+        let dotted = format!("255.10.{octet}.0.in-addr.arpa");
+        let v6 = std::net::Ipv6Addr::from(std::array::from_fn::<_, 16, _>(|i| {
+            octet.wrapping_add(i as u8)
+        }));
+        let reversed = format!("{:032x}", u128::from(v6))
+            .chars()
+            .rev()
+            .map(|digit| format!("{digit}."))
+            .collect::<String>()
+            + "ip6.arpa";
+        for (ip, text) in [(IpAddr::V4(v4), dotted), (IpAddr::V6(v6), reversed)] {
+            let expected = Name::from_ascii(&text).unwrap();
+            assert_eq!(
+                reverse_name(ip, &mut [0; REVERSE_NAME_LEN]),
+                expected.as_wire()
+            );
+        }
+    }
+}
+
+#[test]
+fn reverse_lookup_removes_adjacent_expiries_without_skipping_live_members() {
+    let mut cache = Cache::new(8, Policy::default());
+    let address = std::net::Ipv4Addr::new(192, 0, 2, 1);
+    cache.start_insert();
+    for ttl in [1, 1, 1, 90, 1, 90] {
+        let mut r = record("alias.test", Kind::ReverseIpv4, 0);
+        r.data = address.octets().to_vec();
+        cache.insert(r, 100, ttl).unwrap();
+    }
+    assert!(cache.commit());
+    let mut expected = cache.lookup_reverse(address.into(), 100);
+    assert_eq!(expected.len(), 6);
+    expected.retain(|id| cache.get(*id).unwrap().expires > 101);
+    assert_eq!(expected.len(), 2);
+    assert_eq!(cache.lookup_reverse(address.into(), 101), expected);
+    assert_eq!(cache.reverse_chain.len(), 2);
+    assert!(cache.lookup_reverse(address.into(), 190).is_empty());
+    assert!(cache.reverse_chain.is_empty());
+    check_ownership(&cache);
 }
 
 #[test]
@@ -1715,7 +1765,17 @@ fn reverse_ip_rrsets_coexist_with_forward_names_and_replace_by_address() {
     assert_eq!(cache.get(id).unwrap().record.name, changed);
     let id = cache.lookup_reverse(other, 101)[0];
     assert_eq!(cache.get(id).unwrap().record.name, target);
-    assert_eq!(cache.lookup(&target, &[Kind::Ipv4], 101, false).len(), 1);
+    let forward = cache.lookup(&target, &[Kind::Ipv4], 101, false);
+    assert_eq!(forward.len(), 1);
+    let reverse_chain = cache.reverse_chain.clone();
+    cache.start_insert();
+    cache
+        .insert(record("target.reverse.test", Kind::Ipv4, 9), 102, 60)
+        .unwrap();
+    assert!(cache.commit());
+    assert!(cache.get(forward[0]).is_none());
+    assert_eq!(cache.reverse_chain, reverse_chain);
+    check_ownership(&cache);
 }
 
 #[test]
