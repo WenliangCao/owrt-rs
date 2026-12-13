@@ -152,9 +152,25 @@ unsafe extern "C" {
     fn __errno_location() -> *mut i32;
 }
 
-#[cfg(target_os = "linux")]
+/// A full nonblocking pipe already means a wake is pending. A handler
+/// must not leak the resulting EAGAIN into the interrupted code.
+pub(crate) fn wake(fd: i32, byte: u8) {
+    if fd < 0 {
+        return;
+    }
+    // SAFETY: this thread's errno is live for the duration of a single
+    // async-signal-safe write. The byte is on the stack; no FD is adopted.
+    unsafe {
+        let errno = __errno_location();
+        let saved = *errno;
+        write_fd(fd, &[byte]);
+        *errno = saved;
+    }
+}
+
+#[cfg(test)]
 /// Synchronous errno observation used by signal regression tests.
-pub fn with_errno<R>(value: i32, action: impl FnOnce() -> R) -> (R, i32) {
+pub(crate) fn with_errno<R>(value: i32, action: impl FnOnce() -> R) -> (R, i32) {
     struct Restore(*mut i32, i32);
     impl Drop for Restore {
         fn drop(&mut self) {

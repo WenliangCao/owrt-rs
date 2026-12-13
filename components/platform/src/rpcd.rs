@@ -13,9 +13,7 @@ unsafe extern "C" {
     fn _exit(status: i32) -> !;
     fn sync();
     fn reboot(command: i32) -> i32;
-    fn write(fd: i32, bytes: *const std::ffi::c_void, count: usize) -> isize;
     fn read(fd: i32, bytes: *mut std::ffi::c_void, count: usize) -> isize;
-    fn __errno_location() -> *mut i32;
     fn localtime_r(time: *const i64, output: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     fn time(output: *mut i64) -> i64;
 }
@@ -65,19 +63,6 @@ pub fn delayed_reboot() -> i32 {
     }
 }
 
-/// Fixed async-signal-safe operation on a raw wake descriptor snapshot. An
-/// invalid or closed descriptor is a syscall error, never a fabricated owner.
-pub fn wake(fd: i32) {
-    // SAFETY: one stack byte and libc's thread-local errno remain live for the
-    // bounded async-signal-safe write. No allocation, lock or Rust callback.
-    unsafe {
-        let errno = __errno_location();
-        let saved = *errno;
-        let _ = write(fd, [1u8].as_ptr().cast(), 1);
-        *errno = saved;
-    }
-}
-
 pub fn drain_pipe(fd: i32) {
     let mut buffer = [0; 64];
     loop {
@@ -88,8 +73,6 @@ pub fn drain_pipe(fd: i32) {
         }
     }
 }
-
-pub use crate::unix::with_errno;
 
 #[repr(C)]
 struct Tm {

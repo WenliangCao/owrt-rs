@@ -1,22 +1,4 @@
-//! ubusd's signal wake and integer peer-credential ABI boundaries.
-pub use crate::unix::with_errno;
-
-unsafe extern "C" {
-    fn write(fd: i32, bytes: *const std::ffi::c_void, count: usize) -> isize;
-    fn __errno_location() -> *mut i32;
-}
-
-pub fn wake(fd: i32) {
-    // SAFETY: one initialized stack byte remains live across async-signal-safe
-    // write. Raw fd is a handler snapshot; errors are ignored without inventing
-    // ownership. Linux errno belongs to this calling thread and is restored.
-    unsafe {
-        let errno = __errno_location();
-        let saved = *errno;
-        let _ = write(fd, [0u8].as_ptr().cast(), 1);
-        *errno = saved;
-    }
-}
+//! Integer peer-credential ABI boundary for ubusd.
 
 /// Linux can return pid=0 for an unavailable/invisible peer. Keep that valid
 /// kernel result as integers, like ubusd's original ucred. rustix 1.1.5 UCred

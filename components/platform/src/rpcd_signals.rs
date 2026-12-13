@@ -57,10 +57,7 @@ pub fn install() -> io::Result<RawFd> {
 
 /// Wake the event loop after a worker completion or fixed signal callback.
 pub fn wake() {
-    let fd = WAKE_FD.load(Ordering::SeqCst);
-    if fd >= 0 {
-        crate::rpcd::wake(fd);
-    }
+    crate::unix::wake(WAKE_FD.load(Ordering::SeqCst), 1);
 }
 
 /// Drain queued wake bytes without changing the pending action.

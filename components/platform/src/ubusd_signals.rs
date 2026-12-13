@@ -21,10 +21,7 @@ extern "C" fn on_stop(_: i32) {
 }
 
 fn wake() {
-    let fd = WAKE_FD.load(Ordering::SeqCst);
-    if fd >= 0 {
-        crate::ubusd::wake(fd);
-    }
+    crate::unix::wake(WAKE_FD.load(Ordering::SeqCst), 0);
 }
 
 /// Install fixed HUP/TERM/INT handlers and return the wake reader's descriptor.

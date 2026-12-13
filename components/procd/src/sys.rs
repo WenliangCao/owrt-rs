@@ -124,25 +124,6 @@ pub fn atoi_u32(s: &str) -> u32 {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn full_sigchld_pipe_preserves_the_interrupted_error() {
-        let (_reader, writer) = rustix::pipe::pipe_with(
-            rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
-        )
-        .unwrap();
-        let bytes = [0; 4096];
-        while rustix::io::write(&writer, &bytes).is_ok() {}
-        assert_eq!(
-            rustix::io::write(&writer, &bytes).unwrap_err(),
-            rustix::io::Errno::AGAIN
-        );
-        assert_eq!(
-            owrt_platform::procd::signals::sigchld_errno_probe(&writer, 22),
-            22
-        );
-    }
-
     #[test]
     fn an_unknown_limit_is_a_no_op_not_an_error() {
         assert!(apply_limit("no-such-limit", "1234").is_ok());
