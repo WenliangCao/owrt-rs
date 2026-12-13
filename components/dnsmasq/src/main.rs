@@ -72,6 +72,8 @@ use std::path::Path;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 use std::path::PathBuf;
 use std::rc::Rc;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicI32;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 #[cfg(not(target_os = "linux"))]
@@ -915,14 +917,7 @@ fn run_inner(
     let tftp_config = runtime.tftp.clone();
     let dhcp_config = runtime.dhcp.clone();
     #[cfg(target_os = "linux")]
-    let signal_wake = rustix::pipe::pipe_with(
-        rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
-    )
-    .ok();
-    #[cfg(target_os = "linux")]
-    if let Some((_, write_end)) = &signal_wake {
-        SIGNAL_WAKE_WRITE.store(write_end.as_raw_fd(), Ordering::Release);
-    }
+    let signal_wake = SignalWake::publish(&SIGNAL_WAKE_WRITE).ok();
     dnsmasq_platform::signals::install_handlers(runtime.process.debug);
     // dnsmasq.c allocates `edns_pktsz + MAXDNAME + RRFIXEDSZ` as scratch space.
     // TCP uses this frame limit; UDP admission enforces edns_pktsz itself.
@@ -1526,9 +1521,8 @@ fn run_inner(
         poll_listeners,
     );
     #[cfg(target_os = "linux")]
-    if let Some((read_end, write_end)) = signal_wake {
-        poll.signal_wake_read = Some(read_end);
-        poll.signal_wake_write = Some(write_end);
+    {
+        poll.signal_wake = signal_wake;
     }
     #[cfg(target_os = "linux")]
     {
@@ -2039,7 +2033,9 @@ fn run_inner(
         poll.wait_for_files()?;
     }
     #[cfg(target_os = "linux")]
-    SIGNAL_WAKE_WRITE.store(-1, Ordering::Release);
+    if let Some(wake) = &poll.signal_wake {
+        wake.detach();
+    }
     poll.m6b.write()?;
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     if let Some(neighbors) = &mut poll.neighbors {
@@ -2350,6 +2346,44 @@ impl InterfaceRefresh {
     }
 }
 
+/// The daemon is single-threaded: a signal callback runs to completion
+/// before this owner can resume. Fork workers sever their inherited slot
+/// with signals blocked. Never publish a descriptor beyond its pipe's life,
+/// including a failed startup or an early return from the poll loop.
+#[cfg(target_os = "linux")]
+struct SignalWake {
+    read: OwnedFd,
+    write: OwnedFd,
+    slot: &'static AtomicI32,
+}
+
+#[cfg(target_os = "linux")]
+impl SignalWake {
+    fn publish(slot: &'static AtomicI32) -> io::Result<Self> {
+        let (read, write) = rustix::pipe::pipe_with(
+            rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
+        )?;
+        slot.store(write.as_raw_fd(), Ordering::Release);
+        Ok(Self { read, write, slot })
+    }
+
+    fn detach(&self) {
+        let _ = self.slot.compare_exchange(
+            self.write.as_raw_fd(),
+            -1,
+            Ordering::Release,
+            Ordering::Relaxed,
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for SignalWake {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
 /// The production event owner advances all sockets in the caller's loop;
 /// no listener or TCP connection gets a worker thread.
 /// Shared callback state uses Rc/RefCell. Borrows end before socket waits;
@@ -2375,9 +2409,7 @@ struct SinglePoll {
     m6b: M6bDiagnostics,
     udp_buffer: Vec<u8>,
     #[cfg(target_os = "linux")]
-    signal_wake_read: Option<OwnedFd>,
-    #[cfg(target_os = "linux")]
-    signal_wake_write: Option<OwnedFd>,
+    signal_wake: Option<SignalWake>,
     #[cfg(target_os = "linux")]
     poll_fds: Vec<dnsmasq_platform::poll::PollFd>,
     // One wait may authorize one UDP-only turn. Never infer idle work from
@@ -3306,9 +3338,7 @@ impl SinglePoll {
             m6b: M6bDiagnostics::new(listener_count),
             udp_buffer: vec![0; 65_535],
             #[cfg(target_os = "linux")]
-            signal_wake_read: None,
-            #[cfg(target_os = "linux")]
-            signal_wake_write: None,
+            signal_wake: None,
             #[cfg(target_os = "linux")]
             poll_fds: Vec::new(),
             #[cfg(any(target_os = "linux", test))]
@@ -4410,10 +4440,10 @@ impl SinglePoll {
             self.append_file_fds(&mut fds, true);
             let file_fd_count = fds.len();
             let mut signal_fd_index = None;
-            if let Some(signal) = &self.signal_wake_read {
+            if let Some(signal) = &self.signal_wake {
                 signal_fd_index = Some(fds.len());
                 fds.push(PollFd {
-                    fd: signal.as_raw_fd(),
+                    fd: signal.read.as_raw_fd(),
                     events: POLLIN,
                     revents: 0,
                 });
@@ -4650,7 +4680,7 @@ impl SinglePoll {
             // A failed wake-pipe allocation must not make TERM/HUP sleep
             // indefinitely. This is only an error fallback;
             // the normal path is woken by the pipe and uses the real deadline.
-            if self.signal_wake_read.is_none() {
+            if self.signal_wake.is_none() {
                 wake_at(now + Duration::from_millis(100));
             }
             for logger in self.early_logger.iter().chain(self.logger.iter()) {
@@ -4743,12 +4773,12 @@ impl SinglePoll {
 
     #[cfg(target_os = "linux")]
     fn drain_signal_wake(&self) {
-        let Some(signal) = &self.signal_wake_read else {
+        let Some(signal) = &self.signal_wake else {
             return;
         };
         let mut buffer = [0u8; 64];
         loop {
-            match rustix::io::read(signal, &mut buffer[..]) {
+            match rustix::io::read(&signal.read, &mut buffer[..]) {
                 Ok(length) if length == buffer.len() => (),
                 _ => break,
             }
@@ -8225,7 +8255,7 @@ mod tests {
     #[cfg(feature = "process-test-support")]
     pub(super) fn delivered_signal_counters_wake_even_without_a_pipe_byte() {
         let mut owner = test_owner(DnsConfig::default(), None);
-        assert!(owner.signal_wake_read.is_none());
+        assert!(owner.signal_wake.is_none());
         for event in 0..5 {
             let before = match event {
                 0 => usize::from(STOP_REQUESTED.swap(true, Ordering::AcqRel)),
@@ -8253,22 +8283,52 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn signal_wake_is_retired_on_startup_and_poll_errors() {
+        static SLOT: AtomicI32 = AtomicI32::new(-1);
+        fn fail(after_transfer: bool) -> io::Result<()> {
+            let wake = SignalWake::publish(&SLOT)?;
+            assert_eq!(SLOT.load(Ordering::Acquire), wake.write.as_raw_fd());
+            if !after_transfer {
+                return Err(io::Error::other("startup"));
+            }
+            let mut owner = test_owner(DnsConfig::default(), None);
+            owner.signal_wake = Some(wake);
+            Err(io::Error::other("poll"))
+        }
+        for after_transfer in [false, true] {
+            fail(after_transfer).unwrap_err();
+            assert_eq!(SLOT.load(Ordering::Acquire), -1);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn signal_wake_shutdown_does_not_detach_a_successor() {
+        static SLOT: AtomicI32 = AtomicI32::new(-1);
+        let old = SignalWake::publish(&SLOT).unwrap();
+        old.detach();
+        assert_eq!(SLOT.load(Ordering::Acquire), -1);
+        let next = SignalWake::publish(&SLOT).unwrap();
+        drop(old);
+        assert_eq!(SLOT.load(Ordering::Acquire), next.write.as_raw_fd());
+        drop(next);
+        assert_eq!(SLOT.load(Ordering::Acquire), -1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn signal_wake_drains_a_full_buffer_without_another_write() {
+        static SLOT: AtomicI32 = AtomicI32::new(-1);
         let mut owner = test_owner(DnsConfig::default(), None);
-        let (reader, writer) = rustix::pipe::pipe_with(
-            rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
-        )
-        .unwrap();
-        let mut writer = std::fs::File::from(writer);
-        writer.write_all(&[1; 64]).unwrap();
-        owner.signal_wake_read = Some(reader);
+        let wake = SignalWake::publish(&SLOT).unwrap();
+        assert_eq!(rustix::io::write(&wake.write, &[1; 64]).unwrap(), 64);
+        owner.signal_wake = Some(wake);
         let started = Instant::now();
         owner.drain_signal_wake();
         assert!(started.elapsed() < Duration::from_millis(50));
-        let mut reader = std::fs::File::from(owner.signal_wake_read.take().unwrap());
         assert_eq!(
-            reader.read(&mut [0; 1]).unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
+            rustix::io::read(&owner.signal_wake.unwrap().read, &mut [0; 1]),
+            Err(rustix::io::Errno::AGAIN)
         );
     }
 
