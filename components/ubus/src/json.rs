@@ -273,36 +273,55 @@ pub fn parse_prefix_bytes(input: &[u8]) -> Result<Json, String> {
 #[derive(Default)]
 struct Members {
     entries: Vec<(String, Json)>,
-    // Sorted by (tag, full key). Index offsets keep keys in one place.
-    by_key: Vec<(u64, usize)>,
+    // None proves the keys so far are strictly increasing. On the first
+    // reversal or repetition, use Some(empty) for scans and promote to
+    // sorted (tag, offset) entries only if lookup work justifies it.
+    by_key: Option<Vec<(u64, usize)>>,
 }
 
 impl Members {
-    fn insert(&mut self, key: String, value: Json) {
+    // host_paths sweeps the crossover at 16–32 keys. Skip promotion if
+    // <128 bytes remain: even a shortest possible member takes five bytes
+    // including its separator, so at most 25 more lookups could use it.
+    const SMALL: usize = 16;
+    const SHORT_TAIL: usize = 128;
+
+    fn insert(&mut self, key: String, value: Json, remaining: usize) {
         let n = self.entries.len();
-        // The host_paths sweep puts the mixed-key crossover near 24–32.
-        // Start indexing at the preceding Vec growth boundary, not on small objects.
-        if n < 16 {
-            if let Some((_, old)) = self.entries.iter_mut().find(|(k, _)| *k == key) {
+        if self.by_key.is_none() && self.entries.last().is_none_or(|(name, _)| name < &key) {
+            self.entries.push((key, value));
+            return;
+        }
+
+        let index = self.by_key.get_or_insert_with(Vec::new);
+        if n < Self::SMALL || (index.is_empty() && remaining < Self::SHORT_TAIL) {
+            // Numbered names often differ near the end. Reject unequal
+            // lengths or final bytes before comparing the whole key.
+            let suffix = key.as_bytes().last();
+            if let Some((_, old)) = self
+                .entries
+                .iter_mut()
+                .find(|(k, _)| k.len() == key.len() && k.as_bytes().last() == suffix && *k == key)
+            {
                 *old = value;
                 return;
             }
         } else {
-            if self.by_key.is_empty() {
-                self.by_key.reserve(2 * n);
+            if index.is_empty() {
+                index.reserve(2 * n);
             }
             // On promotion this covers the existing prefix and the incoming
             // key. From then on only the incoming key needs a lookup.
-            for i in self.by_key.len()..=n {
+            for i in index.len()..=n {
                 let name = self.entries.get(i).map_or(&key, |(k, _)| k);
                 let tag = Self::tag(name);
-                match self.slot(name, tag) {
+                match Self::slot(&self.entries, index, name, tag) {
                     Ok(slot) => {
-                        let (_, index) = self.by_key[slot];
-                        self.entries[index].1 = value;
+                        let (_, offset) = index[slot];
+                        self.entries[offset].1 = value;
                         return;
                     }
-                    Err(slot) => self.by_key.insert(slot, (tag, i)),
+                    Err(slot) => index.insert(slot, (tag, i)),
                 }
             }
         }
@@ -310,8 +329,8 @@ impl Members {
     }
 
     // Compare a cached word before following an offset to a heap string.
-    // Mix both ends of long names because either one may be a common prefix
-    // or suffix. Equal tags always fall back to the full decoded key.
+    // Mix the middle (swapping its halves) for names with common ends.
+    // This is a sort key, not a hash table: ties compare full decoded keys.
     fn tag(key: &str) -> u64 {
         let bytes = key.as_bytes();
         let mut word = [0; 8];
@@ -319,30 +338,41 @@ impl Members {
         word[..n].copy_from_slice(&bytes[..n]);
         let head = u64::from_be_bytes(word);
         if bytes.len() > word.len() {
-            head ^ u64::from_be_bytes(*bytes.last_chunk::<8>().unwrap())
+            let middle = (bytes.len() - 8) / 2;
+            let word = u64::from_be_bytes(*bytes[middle..].first_chunk::<8>().unwrap());
+            head ^ word.rotate_left(u64::BITS / 2)
+                ^ u64::from_be_bytes(*bytes.last_chunk::<8>().unwrap())
         } else {
             head
         }
     }
 
-    fn slot(&self, key: &str, tag: u64) -> Result<usize, usize> {
-        let compare = |&(other, index): &(u64, usize)| {
-            other
-                .cmp(&tag)
-                .then_with(|| self.entries[index].0.as_str().cmp(key))
-        };
-        // A new extremum needs no binary search.
-        if self.by_key.last().is_some_and(|tail| compare(tail).is_lt()) {
-            return Err(self.by_key.len());
-        }
-        if self
-            .by_key
-            .first()
-            .is_some_and(|head| compare(head).is_gt())
-        {
+    fn slot(
+        entries: &[(String, Json)],
+        index: &[(u64, usize)],
+        key: &str,
+        tag: u64,
+    ) -> Result<usize, usize> {
+        if index.first().is_some_and(|&(first, _)| first > tag) {
             return Err(0);
         }
-        self.by_key.binary_search_by(compare)
+        if index.last().is_some_and(|&(last, _)| last < tag) {
+            return Err(index.len());
+        }
+        // A missing tag needs no string dereference. On a tie, the
+        // full sort order still gives logarithmic lookup.
+        let at = index.partition_point(|&(cached, _)| cached < tag);
+        if index.get(at).is_none_or(|item| item.0 != tag) {
+            return Err(at);
+        }
+        if entries[index[at].1].0 == key {
+            return Ok(at);
+        }
+        index.binary_search_by(|&(other, offset)| {
+            other
+                .cmp(&tag)
+                .then_with(|| entries[offset].0.as_str().cmp(key))
+        })
     }
 }
 
@@ -444,7 +474,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     self.skip_ws();
                     let value = self.value()?;
-                    members.insert(key, value);
+                    members.insert(key, value, self.bytes.len() - self.pos);
                     self.skip_ws();
                     match self.peek() {
                         Some(b',') => self.pos += 1,
