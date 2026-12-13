@@ -116,19 +116,10 @@ fn drain(peer: &mut UnixStream, frames: usize, scratch: &mut Vec<u8>) {
 // Force repeated command parking. The regular profile's replies fit in the
 // socket buffer and cannot reveal repeated work over the unconsumed suffix.
 fn backpressure(n: u64, filter: &str) {
-    unsafe extern "C" {
-        fn setsockopt(fd: i32, level: i32, name: i32, value: *const i32, len: u32) -> i32;
-    }
     for count in [16, 64, 256] {
         let (mut s, mut peer, _provider) = fixture(count, 1);
         peer.set_nonblocking(true).unwrap();
-        let size: i32 = 4096;
-        // SAFETY: the live Linux socket and i32 value have the declared size;
-        // SOL_SOCKET/SO_SNDBUF changes this fixture's socket only.
-        assert_eq!(
-            unsafe { setsockopt(s.clients[&CALLER].fd(), 1, 7, &size, 4) },
-            0
-        );
+        rustix::net::sockopt::set_socket_send_buffer_size(&s.clients[&CALLER].sock, 4096).unwrap();
         let mut signature = BlobBuf::new();
         let table = signature.msg_open_table("method_0000");
         signature.msg_string("large", &"x".repeat(16384));
