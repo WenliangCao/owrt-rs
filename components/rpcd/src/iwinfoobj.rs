@@ -43,13 +43,6 @@ fn close() {
     iw::iwinfo_finish();
 }
 
-/// blobmsg_add_string with the C `char[]` payload (may be non-UTF-8).
-fn add_bytes(b: &mut BlobBuf, name: &str, s: &[u8]) {
-    let mut v = s.to_vec();
-    v.push(0);
-    b.msg_field(MsgType::String as u32, name, &v);
-}
-
 fn mac_str(m: &[u8; 6]) -> String {
     format!(
         "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
@@ -196,7 +189,7 @@ fn info(raw: &[u8]) -> Reply {
     let mut b = BlobBuf::new();
     call_str(&mut b, "phy", nl80211::phyname(&dev));
     if let Ok(ssid) = nl80211::ssid(&dev) {
-        add_bytes(&mut b, "ssid", &ssid);
+        b.msg_string_bytes("ssid", &ssid);
     }
     call_str(&mut b, "bssid", nl80211::bssid(&dev));
     call_str(&mut b, "country", nl80211::country(&dev));
@@ -263,7 +256,7 @@ fn info(raw: &[u8]) -> Reply {
     call_str(&mut b, "name", hw.name());
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 // DEVIATION: the C indexes these tables with IE-derived values unchecked; an
@@ -284,7 +277,7 @@ fn scan(raw: &[u8]) -> Reply {
             let d = b.msg_open_table("");
             let ssid = iw::cstr(&e.ssid);
             if !ssid.is_empty() {
-                add_bytes(&mut b, "ssid", ssid);
+                b.msg_string_bytes("ssid", ssid);
             }
             b.msg_string("bssid", &mac_str(&e.mac));
             b.msg_string(
@@ -355,7 +348,7 @@ fn scan(raw: &[u8]) -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 /// rpc_iwinfo_add_rateinfo
@@ -428,10 +421,10 @@ fn assoclist(raw: &[u8]) -> Reply {
             b.msg_bool("tdls", a.is_tdls);
             b.msg_u16("mesh llid", a.llid);
             b.msg_u16("mesh plid", a.plid);
-            add_bytes(&mut b, "mesh plink", iw::cstr(&a.plink_state));
-            add_bytes(&mut b, "mesh local PS", iw::cstr(&a.local_ps));
-            add_bytes(&mut b, "mesh peer PS", iw::cstr(&a.peer_ps));
-            add_bytes(&mut b, "mesh non-peer PS", iw::cstr(&a.nonpeer_ps));
+            b.msg_string_bytes("mesh plink", iw::cstr(&a.plink_state));
+            b.msg_string_bytes("mesh local PS", iw::cstr(&a.local_ps));
+            b.msg_string_bytes("mesh peer PS", iw::cstr(&a.peer_ps));
+            b.msg_string_bytes("mesh non-peer PS", iw::cstr(&a.nonpeer_ps));
             let e = b.msg_open_table("rx");
             b.msg_u64("drop_misc", a.rx_drop_misc);
             b.msg_u32("packets", a.rx_packets);
@@ -462,7 +455,7 @@ fn assoclist(raw: &[u8]) -> Reply {
         }
     }
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 fn survey(raw: &[u8]) -> Reply {
@@ -487,7 +480,7 @@ fn survey(raw: &[u8]) -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 fn freqlist(raw: &[u8]) -> Reply {
@@ -524,7 +517,7 @@ fn freqlist(raw: &[u8]) -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 fn txpowerlist(raw: &[u8]) -> Reply {
@@ -549,7 +542,7 @@ fn txpowerlist(raw: &[u8]) -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 // nl80211 is the only compiled backend and its country list is exactly
@@ -583,7 +576,7 @@ fn countrylist(raw: &[u8]) -> Reply {
     let cur = nl80211::country(&dev).unwrap_or_default();
     let b = country_payload(&cur);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 fn phyname(raw: &[u8]) -> Reply {
@@ -597,7 +590,7 @@ fn phyname(raw: &[u8]) -> Reply {
         Ok(name) => {
             let mut b = BlobBuf::new();
             b.msg_string("phyname", &name);
-            Reply::one(status::OK, b.into_payload())
+            Reply::blob(status::OK, b)
         }
         Err(()) => code(status::NOT_FOUND),
     }
@@ -620,7 +613,7 @@ fn devices() -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 pub fn call(method: &str, raw: &[u8]) -> Reply {
@@ -706,7 +699,7 @@ pub fn luci_iwinfo(b: &mut BlobBuf, dev: &str, phy_only: bool) -> bool {
             );
         }
         if let Ok(ssid) = nl80211::ssid(dev) {
-            add_bytes(b, "ssid", &ssid);
+            b.msg_string_bytes("ssid", &ssid);
         }
         call_str(b, "bssid", nl80211::bssid(dev));
         if let Ok(crypto) = nl80211::encryption(dev) {
