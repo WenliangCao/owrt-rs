@@ -2,6 +2,7 @@
 # OpenWrt package Makefiles copy crate directories one by one), so there is no
 # root Cargo workspace on purpose.
 COMPONENTS := platform ubus uci reload-config logd httpd fw4 rpcd ubusd netifd procd dnsmasq/platform dnsmasq odhcpd
+COMPONENTS += udhcpc
 VERSION ?= 25.12.6
 
 .PHONY: check-netlink-consts check-rlimit-consts test check-rust check-target fmt-check check-tools check-benchmark check-toolchain check-toolchain-negative check-abi build apk image ci-image
