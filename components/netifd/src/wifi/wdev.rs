@@ -354,6 +354,7 @@ fn diff<'a>(
             .iter()
             .any(|r| r.number() == link.kind);
         if !interrupted
+            && !link.down
             && direct
             && new.is_some_and(|e| e.role.number() == link.kind && prior == Some(&e.record))
         {

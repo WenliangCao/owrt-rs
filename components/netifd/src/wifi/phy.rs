@@ -342,8 +342,20 @@ pub(super) struct Identity {
 
 impl Identity {
     pub fn all() -> Result<Vec<Self>> {
+        Self::scan(Path::new("/sys/class/ieee80211"))
+    }
+
+    pub(super) fn scan(root: &Path) -> Result<Vec<Self>> {
+        // /etc/init.d/boot invokes wifi config *before* kmodloader. A
+        // missing class is normal then. A device disappearing mid-scan is
+        // not an empty class and must not commit an incomplete generation.
+        let entries = match std::fs::read_dir(root) {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
         let mut out = Vec::new();
-        for entry in std::fs::read_dir("/sys/class/ieee80211")? {
+        for entry in entries {
             let entry = entry?;
             let name = entry.file_name().into_string().map_err(|_| invalid())?;
             if !token(&name) {
@@ -453,6 +465,21 @@ pub(super) fn resolve<'a>(
     board: &Json,
     cfg: &Fields,
 ) -> Result<(&'a Identity, String)> {
+    resolve_by(all, board, cfg, |id| {
+        // wifi.utils.find_phy and hostap/common.uc use different attributes:
+        // "macaddr" is a raw selector, "macaddress" is the trimmed address
+        // seed. Substituting the latter can steal a BSS from a named PHY.
+        let path = format!("/sys/class/ieee80211/{}/macaddr", id.name);
+        read(Path::new(&path)).ok()
+    })
+}
+
+pub(super) fn resolve_by<'a>(
+    all: &'a [Identity],
+    board: &Json,
+    cfg: &Fields,
+    selector: impl Fn(&Identity) -> Option<String>,
+) -> Result<(&'a Identity, String)> {
     let by_path = |s: &str| {
         let (path, offset) = s.split_once('+').unwrap_or((s, "0"));
         if path.is_empty() {
@@ -481,10 +508,8 @@ pub(super) fn resolve<'a>(
         return Ok((p, p.name.clone()));
     }
     if let Some(mac) = cfg.text("macaddr") {
-        if let Some(p) = all
-            .iter()
-            .find(|p| !p.mac.is_empty() && p.mac.eq_ignore_ascii_case(mac))
-        {
+        let mac = mac.to_ascii_lowercase();
+        if let Some(p) = all.iter().find(|p| selector(p).as_deref() == Some(&mac)) {
             return Ok((p, p.name.clone()));
         }
     }

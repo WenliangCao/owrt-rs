@@ -430,38 +430,104 @@ pub(super) fn apply(ctx: &mut Context<'_>, idx: usize, sections: Vec<NewSection>
     file::commit(ctx, idx, false).map_err(|_| std::io::Error::other("UCI commit failed"))
 }
 
-pub(super) fn configure() -> Result<()> {
+fn reserve(path: &Path, until: Instant) -> Result<std::fs::File> {
+    use std::fs::TryLockError;
     let lock = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open("/var/run/owrt-wifi-config.lock")?;
-    lock.lock()?;
-    let ids = Identity::all()?;
-    let mut board = phy::board()?;
-    // Never purge the board's previous generation after an interrupted dump.
-    if !ids.is_empty() {
-        let phys = Kernel::open(Instant::now() + Duration::from_secs(30))?.dump(None)?;
-        if phys.len() != ids.len() {
-            return Err(invalid());
-        }
-        let old = board.clone();
-        refresh(&mut board, &ids, &phys)?;
-        if board != old {
-            let mut bytes = board.to_bytes();
-            bytes.push(b'\n');
-            replace(Path::new("/etc/board.json"), &bytes, false, 0o644)?;
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(path)?;
+    if !lock.metadata()?.is_file() {
+        return Err(invalid());
+    }
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(super::runtime::remaining(until)?.min(Duration::from_millis(25)))
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
         }
     }
-    OpenOptions::new()
-        .create(true)
-        .append(true)
+}
+
+fn prepare_file(path: &Path) -> Result<()> {
+    // Match [ ! -f ... ] && touch ... without reopening an existing file
+    // for writing, including before cfg80211 has registered the class.
+    if path.is_file() {
+        return Ok(());
+    }
+    match OpenOptions::new()
+        .create_new(true)
+        .write(true)
         .mode(0o600)
-        .open("/etc/config/wireless")?;
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn configure() -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let _lock = reserve(Path::new("/var/run/owrt-wifi-config.lock"), deadline)?;
+    let ids = Identity::all()?;
+    prepare_file(Path::new("/etc/config/wireless"))?;
+    if ids.is_empty() {
+        // Do not synthesize defaults from a stale board or erase that
+        // board while the driver is absent. Hotplug retries discovery.
+        return Ok(());
+    }
+    let mut board = phy::board()?;
+    let phys = Kernel::open(deadline)?.dump(None)?;
+    if phys.len() != ids.len() {
+        return Err(invalid());
+    }
+    let old = board.clone();
+    refresh(&mut board, &ids, &phys)?;
+    if board != old {
+        let mut bytes = board.to_bytes();
+        bytes.push(b'\n');
+        replace(Path::new("/etc/board.json"), &bytes, false, 0o644)?;
+    }
     let mut ctx = Context::new();
     let idx = file::load(&mut ctx, "wireless").map_err(|_| invalid())?;
     let edits = defaults(&board, &ids, &ctx.root[idx])?;
     apply(&mut ctx, idx, edits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn pre_module_boot_and_incomplete_hotplug_are_distinct() {
+        let root = std::env::temp_dir().join(format!("wifi-class-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let sys = root.join("ieee80211");
+        let uci = root.join("wireless");
+        let lockfile = root.join("lock");
+        let owner = reserve(&lockfile, Instant::now()).unwrap();
+        assert_eq!(
+            reserve(&lockfile, Instant::now()).unwrap_err().kind(),
+            ErrorKind::TimedOut
+        );
+        assert!(Identity::scan(&sys).unwrap().is_empty());
+        prepare_file(&uci).unwrap();
+        fs::write(&uci, "existing").unwrap();
+        prepare_file(&uci).unwrap();
+        assert_eq!(fs::read(&uci).unwrap(), b"existing");
+        fs::create_dir(&sys).unwrap();
+        assert!(Identity::scan(&sys).unwrap().is_empty());
+        fs::create_dir(sys.join("phy0")).unwrap();
+        assert!(Identity::scan(&sys).is_err());
+        drop(owner);
+        drop(reserve(&lockfile, Instant::now()).unwrap());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

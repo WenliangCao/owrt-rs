@@ -6380,8 +6380,9 @@ impl Netifd {
         // and `check_interfaces` then queues the next radio from inside here.
         self.wcur = Some((name.clone(), op));
         #[cfg(feature = "wireless-native")]
-        if native
-            && op == "teardown"
+        // A stock marker installed during a transaction changes the NEXT
+        // setup. Current cleanup must drain any native pending journal.
+        if op == "teardown"
             && self
                 .wradios
                 .iter()

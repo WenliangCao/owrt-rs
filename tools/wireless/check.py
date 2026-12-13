@@ -224,6 +224,87 @@ def execute(root,qemu,work,row,verb="setup",radio="radio0"):
         raise RuntimeError("missing UP for "+row["name"])
     return data
 
+def identities(root, qemu, work, folder):
+    """Cover wifi.utils.find_phy for the handler and the iwinfo phyname caller."""
+    script=(work/"wifi/utils.uc").read_text()
+    for name,file in (("idutils",script),("idcommon",(work/"hostcommon.uc").read_text())):
+        file=file.replace("'fixturefs'","'idfs'").replace("'fixturenl'","'idnl'")
+        file=file.replace('from "rtnl"', "from 'idnl'").replace("rtnl.const.","rtnl.consts.")
+        (work/(name+".uc")).write_text(file)
+    (work/"idnl.uc").write_text("""
+        export const consts={NL80211_CMD_SET_WIPHY:2};
+        export function request(cmd,flags,row){push(global.writes,row);return true;};
+    """)
+    (work/"idfs.uc").write_text("""
+        export function lsdir(path){return keys(global.case_data.phys);};
+        export function realpath(path){return global.case_data.phys[split(path,'/')[-2]].path;};
+        export function readfile(path) {
+            if (path=='/etc/board.json') return sprintf('%J',global.board);
+            let parts=split(path,'/');
+            let phy=global.case_data.phys[parts[-2]];
+            switch (parts[-1]) {
+            case 'index':return phy.index+'\\n';
+            case 'macaddr':return phy.selector;
+            case 'macaddress':return global.hw.mac+'\\n';
+            case 'addresses':return join('\\n',global.hw.addresses)+'\\n';
+            case 'address_mask':return global.hw.mask+'\\n';
+            }
+            return null;
+        };
+        export function glob(p){die('unexpected glob');};
+        export function basename(p){die('unexpected basename');};
+        export function readlink(p){die('unexpected readlink');};
+        export function open(p,m){die('unexpected open');};
+    """)
+    (work/"identity.uc").write_text("""
+        import { find_phy } from 'idutils';
+        import { phy_open } from 'idcommon';
+        let lookups=[], addresses=[];
+        for (let test in global.case_data.lookups) {
+            global.board=test.board;
+            global.writes=[];
+            let selected=find_phy(test.cfg,true);
+            let writes=global.writes;
+            global.writes=[];
+            let cli=find_phy(test.cfg,false);
+            push(lookups,{selected:selected??null,cli:cli??null,writes});
+        }
+        for (let test in global.case_data.macs) {
+            global.hw=test;
+            let source=phy_open("phy0",test.radio);
+            push(addresses,map(global.case_data.options, (args)=>source.macaddr_generate(args)));
+        }
+        printf("%J\\n",{lookups,addresses});
+    """)
+    path="/sys/devices/platform/wifi"
+    a="00:11:22:ff:ff:f8"
+    b="02:03:04:05:06:07"
+    phys={"phy1":dict(index=1,path=path,selector=b),"phy0":dict(index=0,path=path,selector=a+"\n"),
+            "phy2":dict(index=2,path=path+"-aux")}
+    board=dict(wlan=dict(primary=dict(path="platform/wifi"),aux=dict(path="wifi-aux")))
+    lookups=[]
+    for cfg in [dict(phy="phy0"),dict(phy="missing"),dict(path="platform/wifi"),dict(path="wifi+1"),
+                dict(path="wifi+2",phy="phy2"),dict(path="wifi-aux"),dict(phy="primary"),
+                dict(phy="aux"),dict(macaddr=b.upper(),phy="phy0"),dict(macaddr=a,phy="phy1"),
+                dict(path="wifi+1",macaddr=a,phy="phy2"),{}]:
+        for info in [{},board]:
+            lookups.append(dict(cfg=cfg,board=info))
+    macs=[]
+    for radio in [-1,0,1,2]:
+        for mask in ["ff:ff:ff:ff:ff:ff","00:00:00:00:00:00","00:00:00:00:00:0f","00:00:00:00:00:ff"]:
+            macs.append(dict(mac=a,radio=radio,addresses=[a,b],mask=mask))
+    options=[dict(id=i,mbssid=mb,num_global=n,macaddr_base=base)
+             for mb in [0,1] for n in [1,4,32] for base in ["",b] for i in [0,1,2,3,7,9,13,16,24,31]]
+    payload=dict(phys=phys,lookups=lookups,macs=macs,options=options)
+    p=subprocess.run([qemu,"-L",root,root/"usr/bin/ucode","-L",work,
+                      "-D","case_data="+compact(payload),work/"identity.uc"],
+                     cwd=work,capture_output=True,timeout=60,text=True)
+    if p.returncode:raise RuntimeError(p.stderr[:1600])
+    payload["expected"]=json.loads(p.stdout)
+    print(len(lookups),"PHY resolution pairs;",len(macs)*len(options),"MAC derivations",flush=True)
+    (folder/"identity.json").write_text(compact(payload))
+
+
 def netlink(caps):
     """A split GET_WIPHY, encoded with the iw 6.17 UAPI, not Rust constants."""
     from struct import pack
@@ -438,12 +519,14 @@ def verify(args, folder):
             print("rejected control:",kind,flush=True)
     finally:
         f.write_bytes(original)
-    for key in ("wdev","cli","validation","detect","teardown"):
+    for key in ("wdev","cli","validation","detect","teardown","identity"):
         f=folder/(key+".json")
         original=f.read_bytes()
         rows=json.loads(original)
         if key=="wdev":
             rows[0]["expected"]["created"][0]["iftype"]+=1
+        elif key=="identity":
+            rows["expected"]["addresses"][0][0]="wrong"
         elif key=="cli":
             rows[0]["err"]+="changed"
         elif key=="validation":
@@ -476,8 +559,10 @@ def verify(args, folder):
         print("18 SDK applet / invalid-dispatch checks",flush=True)
 
 
-def generate(root,qemu,folder,limit):
+def generate(root,qemu,folder,limit,instrument=None):
     check_pins(root)
+    if instrument:
+        root=instrument(root)
     with tempfile.TemporaryDirectory(prefix="wifi-fixture-") as temp:
         work=Path(temp)
         prepare(root,work)
@@ -489,6 +574,7 @@ def generate(root,qemu,folder,limit):
             teardown.append(dict(radio=radio,data=token,**execute(root,qemu,work,row,"teardown",radio)))
         (folder/"teardown.json").write_text(compact(teardown))
         detection(root,qemu,work,folder)
+        identities(root,qemu,work,folder)
         cli(root,qemu,folder)
         validation(root,qemu,work,folder)
         (folder/"dump.json").write_text(compact(execute(root,qemu,work,next(variants()),"dump")))
@@ -512,6 +598,8 @@ if __name__=="__main__":
     p.add_argument("--apk",type=Path,help="SDK host apk")
     p.add_argument("--generate-only",action="store_true")
     args=p.parse_args()
+    if args.limit and not args.generate_only:
+        p.error("--limit only applies with --generate-only")
     if args.generate_only and not args.out:
         p.error("--generate-only requires --out")
     with tempfile.TemporaryDirectory(prefix="wifi-verify-") as tmp:

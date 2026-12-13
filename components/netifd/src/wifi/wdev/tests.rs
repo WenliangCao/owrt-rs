@@ -225,12 +225,16 @@ fn first_link_survives_sibling_and_orphan_is_retried() {
     let entries = ["mon0", "mon1"]
         .map(|s| Entry::new(s, Mode::Monitor, vec![("ssid".into(), Json::Null)]).unwrap());
     let committed = Json::Object(vec![entries[0].pair()]);
-    let links = [link];
+    let mut links = [link];
     let d = diff(&links, &committed, &Json::Null, &Desired::Set(&entries)).unwrap();
     assert!(d.remove.is_empty());
     assert_eq!(d.create.len(), 1);
     assert_eq!(d.create[0].name, "mon1");
     let d = diff(&links, &committed, &committed, &Desired::Set(&entries)).unwrap();
+    assert_eq!(d.remove.len(), 1);
+    assert_eq!(d.create.len(), 2);
+    links[0].down = true;
+    let d = diff(&links, &committed, &Json::Null, &Desired::Set(&entries)).unwrap();
     assert_eq!(d.remove.len(), 1);
     assert_eq!(d.create.len(), 2);
 }

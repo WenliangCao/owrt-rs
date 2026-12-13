@@ -1,0 +1,103 @@
+path,owner,kind,line,edge
+etc/hotplug.d/ieee80211/10-wifi-detect,wifi-scripts,shell,4,wifi
+etc/hotplug.d/ieee80211/11-ath12k-trigger,wifi-scripts,shell,31,iwinfo
+etc/hotplug.d/net/50-mt7981b-datapath-tune,owrt-control-plane,shell,9,iw
+etc/init.d/boot,base-files,shell,46,wifi
+etc/init.d/boot,base-files,shell,48,wifi
+etc/init.d/mt7981b-datapath-tune,owrt-control-plane,shell,28,iw
+etc/init.d/mt7981b-datapath-tune,owrt-control-plane,shell,32,iw
+etc/init.d/mt7981b-datapath-tune,owrt-control-plane,shell,36,iw
+etc/init.d/network,netifd,shell,37,wifi
+etc/init.d/owrt-s4,owrt-control-plane,shell,114,iw
+etc/init.d/owrt-s4,owrt-control-plane,shell,157,wifi
+etc/init.d/owrt-s4,owrt-control-plane,shell,167,wifi
+etc/init.d/owrt-s4,owrt-control-plane,shell,170,wifi
+etc/rc.button/rfkill,base-files,shell,30,wifi
+lib/netifd/hostapd.sh,wifi-scripts,shell,899,iw
+lib/netifd/wireless.uc,wifi-scripts,ucode,10,wifi-scripts
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,5,wifi-scripts
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,6,wifi-scripts
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,7,wifi-scripts
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,8,wifi-scripts
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,9,wifi-scripts
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,10,wifi-scripts
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,11,wifi-scripts
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,42,wdev
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,75,iw
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,102,iw
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,103,iw
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,104,iw
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,107,iw
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,109,iw
+lib/netifd/wireless/mac80211.sh,wifi-scripts,ucode,298,wdev
+sbin/wifi,wifi-scripts,shell,59,wifi
+sbin/wifi,wifi-scripts,shell,65,cli fallback
+sbin/wifi,wifi-scripts,shell,67,cli fallback
+sbin/wifi,wifi-scripts,shell,80,cli fallback
+usr/bin/iwinfo,wifi-scripts,ucode,5,wifi-scripts
+usr/bin/iwinfo,wifi-scripts,ucode,7,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,133,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,142,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,143,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,144,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,145,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,146,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,147,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,148,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,169,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,183,iwinfo
+usr/bin/iwinfo,wifi-scripts,ucode,187,iwinfo
+usr/bin/ucode,ucode,elf,-,NEEDED libucode.so.20230711
+usr/lib/libiwinfo.so.20230701,libiwinfo20230701,dso,-,NEEDED libnl-tiny.so.1
+usr/lib/rpcd/iwinfo.so,rpcd-mod-iwinfo,dso,-,NEEDED libiwinfo.so.20230701
+usr/lib/rpcd/luci.so,rpcd-mod-luci,dso,-,NEEDED libnl-tiny.so.1
+usr/lib/rpcd/ucode.so,rpcd-mod-ucode,dso,-,NEEDED libucode.so.20230711
+usr/lib/ucode/lucihttp.so,liblucihttp-ucode,dso,-,NEEDED libucode.so.20230711
+usr/lib/ucode/nl80211.so,ucode-mod-nl80211,dso,-,NEEDED libnl-tiny.so.1
+usr/lib/ucode/rtnl.so,ucode-mod-rtnl,dso,-,NEEDED libnl-tiny.so.1
+usr/libexec/owrt-stock/sbin/netifd,owrt-control-plane,elf,-,NEEDED libucode.so.20230711
+usr/libexec/owrt-stock/sbin/netifd,owrt-control-plane,elf,-,NEEDED libnl-tiny.so.1
+usr/libexec/owrt-stock/usr/sbin/odhcpd,owrt-control-plane,elf,-,NEEDED libnl-tiny.so.1
+usr/sbin/iw,iw,elf,-,NEEDED libnl-tiny.so.1
+usr/sbin/wpad,wpad-mbedtls,elf,-,NEEDED libucode.so.20230711
+usr/sbin/wpad,wpad-mbedtls,elf,-,NEEDED libnl-tiny.so.1
+usr/share/hostap/hostapd.uc,wpad-mbedtls,ucode,3,hostap shared
+usr/share/hostap/wdev.uc,wifi-scripts,ucode,3,hostap shared
+usr/share/hostap/wdev.uc,wifi-scripts,ucode,37,iw
+usr/share/hostap/wifi-detect.uc,wifi-scripts,ucode,4,hostap shared
+usr/share/hostap/wpa_supplicant.uc,wpad-mbedtls,ucode,4,hostap shared
+usr/share/rpcd/acl.d/luci-mod-network.json,luci-mod-network,json,16,iwinfo
+usr/share/rpcd/acl.d/luci-mod-network.json,luci-mod-network,json,26,wifi
+usr/share/rpcd/acl.d/luci-mod-network.json,luci-mod-network,json,31,iwinfo
+usr/share/rpcd/acl.d/luci-mod-status-index.json,luci-mod-status,json,64,iwinfo
+usr/share/rpcd/acl.d/luci-mod-status.json,luci-mod-status,json,82,iwinfo
+usr/share/rpcd/ucode/luci,luci-base,ucode,241,wifi
+usr/share/ucode/wifi/ap.uc,wifi-scripts,ucode,4,digest
+usr/share/ucode/wifi/ap.uc,wifi-scripts,ucode,7,wifi-scripts
+usr/share/ucode/wifi/ap.uc,wifi-scripts,ucode,8,wifi-scripts
+usr/share/ucode/wifi/ap.uc,wifi-scripts,ucode,9,wifi-scripts
+usr/share/ucode/wifi/hostapd.uc,wifi-scripts,ucode,6,wifi-scripts
+usr/share/ucode/wifi/hostapd.uc,wifi-scripts,ucode,7,wifi-scripts
+usr/share/ucode/wifi/hostapd.uc,wifi-scripts,ucode,8,wifi-scripts
+usr/share/ucode/wifi/hostapd.uc,wifi-scripts,ucode,9,wifi-scripts
+usr/share/ucode/wifi/hostapd.uc,wifi-scripts,ucode,11,wifi-scripts
+usr/share/ucode/wifi/iface.uc,wifi-scripts,ucode,3,wifi-scripts
+usr/share/ucode/wifi/iface.uc,wifi-scripts,ucode,265,wdev
+usr/share/ucode/wifi/netifd.uc,wifi-scripts,ucode,3,wifi-scripts
+usr/share/ucode/wifi/supplicant.uc,wifi-scripts,ucode,7,wifi-scripts
+usr/share/ucode/wifi/supplicant.uc,wifi-scripts,ucode,8,wifi-scripts
+usr/share/ucode/wifi/supplicant.uc,wifi-scripts,ucode,9,wifi-scripts
+usr/share/ucode/wifi/validate.uc,wifi-scripts,ucode,3,wifi-scripts
+www/luci-static/resources/network.js,luci-base,js,1,iwinfo
+www/luci-static/resources/network.js,luci-base,js,322,iwinfo
+www/luci-static/resources/network.js,luci-base,js,337,iwinfo
+www/luci-static/resources/network.js,luci-base,js,341,iwinfo
+www/luci-static/resources/network.js,luci-base,js,345,iwinfo
+www/luci-static/resources/network.js,luci-base,js,346,iwinfo
+www/luci-static/resources/network.js,luci-base,js,347,iwinfo
+www/luci-static/resources/network.js,luci-base,js,349,iwinfo
+www/luci-static/resources/view/network/wireless.js,luci-mod-network,js,35,iwinfo
+www/luci-static/resources/view/network/wireless.js,luci-mod-network,js,47,iwinfo
+www/luci-static/resources/view/network/wireless.js,luci-mod-network,js,48,iwinfo
+www/luci-static/resources/view/network/wireless.js,luci-mod-network,js,169,wifi
+www/luci-static/resources/view/status/channel_analysis.js,luci-mod-status,js,1,iwinfo

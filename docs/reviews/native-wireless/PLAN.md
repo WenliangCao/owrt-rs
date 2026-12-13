@@ -54,3 +54,12 @@ subtraction, no aggregation into an overall score. Compare memory in the
 diagnostic process only. Neither arm measures on-router resident overhead,
 real system calls to wpad or effects of scheduling. Do not equate time
 under emulation to Filogic time.
+
+### Replication after the first handler trial
+
+The fresh-process floor proved noisy (same-arm CPU differences of
+32% and 61%). Keep that run and repeat on the final source, with the
+same workloads and criteria, averaging eight consecutive fresh processes
+per observation before comparing same-arm pairs. Keep all individual
+measurements. This is a separate sensitivity check: 6 workloads × 8 ABBA
+groups × 4 observations × 8 invocations. Do not mix the two experiments.

@@ -515,6 +515,7 @@ fn oracle() {
         failures += 1;
     }
     cli::oracle(&load("cli.json"));
+    selectors(&load("identity.json"));
     wdev::tests::replay(&load("wdev.json"));
     failures += s.replay(&load("validation.json"));
     let phy = parse_wire(&load("wire.json"));
@@ -715,6 +716,84 @@ fn only_live_setup_can_commit_callbacks_and_claim_the_radio() {
                     assert_eq!(radio.retry, 3);
                 }
             }
+        }
+    }
+}
+
+fn selectors(row: &Json) {
+    let list = |key| row.get(key).unwrap().as_array().unwrap();
+    let number = |j: &Json, key| match j.get(key) {
+        Some(Json::Int(n)) => *n,
+        _ => panic!("missing integer {key}"),
+    };
+    let expected = row.get("expected").unwrap();
+    let phys = row.get("phys").unwrap();
+    let mut ids = members(Some(phys))
+        .iter()
+        .map(|(name, spec)| Identity {
+            name: name.clone(),
+            path: get(spec, "path").into(),
+            index: number(spec, "index") as u32,
+            ..identity()
+        })
+        .collect::<Vec<_>>();
+    ids.sort_by_key(|item| item.index);
+    let lookups = expected.get("lookups").unwrap().as_array().unwrap();
+    assert_eq!(list("lookups").len(), lookups.len());
+    for (test, outcome) in list("lookups").iter().zip(lookups) {
+        let cfg = schema::Fields::parse(test.get("cfg").unwrap()).unwrap();
+        let resolved = phy::resolve_by(&ids, test.get("board").unwrap(), &cfg, |id| {
+            phys.get(&id.name)?
+                .get("selector")?
+                .as_str()
+                .map(String::from)
+        });
+        let name = resolved.as_ref().ok().map(|(_, name)| name.as_str());
+        assert_eq!(
+            name,
+            outcome.get("selected").and_then(Json::as_str),
+            "{test:?}"
+        );
+        assert_eq!(name, outcome.get("cli").and_then(Json::as_str), "{test:?}");
+        let mut writes = vec![];
+        if let Ok((id, selected)) = resolved {
+            if selected != id.name {
+                writes.push(Json::Object(vec![
+                    ("wiphy".into(), Json::Int(id.index.into())),
+                    ("wiphy_name".into(), Json::Str(selected)),
+                ]));
+            }
+        }
+        assert_eq!(Some(&Json::Array(writes)), outcome.get("writes"));
+    }
+    let results = expected.get("addresses").unwrap().as_array().unwrap();
+    assert_eq!(results.len(), list("macs").len());
+    for (spec, outcomes) in list("macs").iter().zip(results) {
+        let id = Identity {
+            mac: get(spec, "mac").into(),
+            mask: get(spec, "mask").into(),
+            addresses: spec
+                .get("addresses")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().into())
+                .collect(),
+            ..identity()
+        };
+        let radio = number(spec, "radio") as i32;
+        let values = outcomes.as_array().unwrap();
+        assert_eq!(values.len(), list("options").len());
+        for (args, value) in list("options").iter().zip(values) {
+            let actual = id.mac(
+                get(args, "macaddr_base"),
+                radio,
+                number(args, "id") as u32,
+                number(args, "num_global") as u32,
+                number(args, "mbssid") != 0,
+            );
+            assert_eq!(actual.as_deref().ok(), value.as_str(), "{spec:?} {args:?}");
         }
     }
 }

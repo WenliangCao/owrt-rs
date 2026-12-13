@@ -37,7 +37,12 @@ def compile_example(temp, base):
 def effects(cases, file):
     records = json.loads((cases/"fixtures.json").read_bytes())
     writer = csv.writer(file, lineterminator="\n")
-    writer.writerow("case ucode_handler iw wdev_MAC self_ubus kept_wdev kept_mesh_probe kept_wpad files".split())
+    direct = json.loads((cases/"wdev.json").read_bytes())
+    # Rows are calls at mocked OS boundaries, not measured execve or latency.
+    # Do not silently credit the four fail-closed cases with evaded work.
+    writer.writerow(("case verdict legacy_handler legacy_iw_phy legacy_wdev_mac legacy_wdev_set "
+                     "legacy_mesh_probe legacy_self_ubus legacy_wpad_config legacy_files "
+                     "native_mesh_probe native_direct_iw native_wpad_config").split())
     for row in records:
         expected = row["expected"]
         cmd = expected["commands"]
@@ -48,7 +53,17 @@ def effects(cases, file):
         mesh = sum("mesh" in c and "wpa_supplicant" in c for c in cmd)
         local = sum(c[0] == "network.wireless" for c in calls)
         assert iw+mac+wdev+mesh == len(cmd), cmd
-        writer.writerow([row["name"], 1, iw, mac, local, wdev, mesh, len(calls)-local, len(expected["files"])])
+        name = row["name"]
+        ok = name not in ("adhoc-secured", "mesh-secured", "sta-compat", "sta-mixed-eap")
+        native = ["", "", ""]
+        if ok:
+            # One probe per job containing any mesh interface. Count direct
+            # iw joins/freq only for the corresponding fresh-state wdev trials.
+            probe = int(any(v["config"]["mode"] == "mesh" for v in row["input"]["interfaces"].values()))
+            joins = sum(len(r["expected"]["commands"]) for r in direct if r["name"] == name)
+            native = [probe, joins, len(calls)-local]
+        writer.writerow([name, "match" if ok else "closed", 1, iw, mac, wdev, mesh, local,
+                         len(calls)-local, len(expected["files"]), *native])
 
 
 def compare(temp, cases, out):
