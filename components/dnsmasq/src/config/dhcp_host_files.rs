@@ -484,6 +484,28 @@ mod tests {
             report.errors.iter().map(|e| e.line).collect::<Vec<_>>(),
             [Some(1), Some(3)]
         );
+
+        // File-only reload: old rows must still block duplicate addresses
+        // when the bank grows. A rejected line must not reserve a fresh IP.
+        let mut rows = String::new();
+        for i in 1..=8 {
+            rows.push_str(&format!("h{i},192.0.2.{i}\n"));
+        }
+        rows.push_str(
+            "dup,192.0.2.1\nbad,192.0.2.9,192.0.2.8\n\
+             ok,192.0.2.9\nnew,192.0.2.10\nagain,192.0.2.9",
+        );
+        fs::write(&path, rows).unwrap();
+        let report = files.reload(&[]);
+        assert_eq!(
+            report.errors.iter().map(|e| e.line).collect::<Vec<_>>(),
+            [Some(9), Some(10), Some(13)]
+        );
+        assert!(report
+            .hosts
+            .iter()
+            .map(|h| h.address.unwrap().octets()[3])
+            .eq((1..=10).rev()));
         fs::remove_dir_all(folder).unwrap();
     }
 }
