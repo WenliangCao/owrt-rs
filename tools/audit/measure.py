@@ -24,6 +24,7 @@ BROKER = "components/ubusd"
 
 # Empty argument list: process CPU clock, otherwise elapsed-time CSV.
 RUNS = {
+    "dhcp": (CACHE, "dhcp_time", []),
     "dns": (CACHE, "dns_event_time", []),
     "history": (HISTORY, "history_time", []),
     "host": (HOST, "host_paths", []),
@@ -59,6 +60,17 @@ def adapt(old, new):
     change(f"{BROKER}/examples/profile.rs", "obj::Signature::Existing(TYPE)", "TYPE")
     change(f"{HTTP}/examples/profile.rs", "heads.read_peeked(black_box(bytes), true)",
            "heads.read_request(&mut BufReader::new(Cursor::new(black_box(bytes))), true, None)")
+
+
+def dhcp_workload(crate):
+    from check_dns import install_dhcp
+    install_dhcp(crate)
+    for n in (6, 150, 1024):
+        (crate / f"hosts-{n}").write_text("".join(
+            f"02:00:00:00:{i // 250:02x}:{i % 250 + 1:02x},10.0.{i // 250}.{i % 250 + 1},host-{i}\n"
+            for i in range(n)))
+        (crate / f"opts-{n}").write_text("".join(
+            f"option:domain-name,domain-{i}.test\n" for i in range(n)))
 
 
 def executable(root, crate, example):
@@ -137,6 +149,10 @@ def main():
     memory = [(HOST, "host_heap"), (BUS, "lookup_memory")] if "host" in args.groups else []
     if "history" in args.groups:
         memory.append((HISTORY, "history_heap"))
+    if "dhcp" in args.groups:
+        memory.append((CACHE, "dhcp_heap"))
+        for tree in roots.values():
+            dhcp_workload(tree / CACHE)
     if "dns" in args.groups:
         from check_dns import install_events
         memory.append((CACHE, "dns_event_heap"))
