@@ -341,7 +341,7 @@ ubus() { printf '%s %s [%s]\n' "$2" "$3" "$4" >&2; }
 def receipt(env, package, name, sdk=False, fail=False):
     args=[REPO/"tools/cargo.sh","test","--locked","--manifest-path",REPO/package/"Cargo.toml"]
     if package=="components/netifd":
-        args += ["--features","wireless-native","--bin","netifd-rs"]
+        args += ["--all-features","--bin","netifd-rs"]
         if sdk:
             args += ["--target","aarch64-unknown-linux-musl"]
     else:
@@ -358,6 +358,7 @@ def receipt(env, package, name, sdk=False, fail=False):
 
 def verify(args, folder):
     root=args.root.resolve()
+    folder=folder.resolve()
     env=dict(os.environ,OWRT_WIFI_CASES=str(folder),OWRT_WIFI_ROOT=str(root))
     # Do not let a sourced SDK set the host job's default target.
     env.pop("CARGO_BUILD_TARGET",None)

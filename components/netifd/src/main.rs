@@ -5237,9 +5237,7 @@ impl Netifd {
                 let name = name.to_string();
                 let fields = self.prepare_interface_bridge(&name).unwrap_or_default();
                 let mut b = BlobBuf::new();
-                if let Some((_, owrt_ubus::json::Json::Str(br))) =
-                    fields.iter().find(|(k, _)| k == "bridge")
-                {
+                if let Some(br) = fields.device() {
                     b.msg_string("bridge", br);
                 }
                 if let Err(e) = self.conn.reply_data(req, b.payload()) {
@@ -5602,7 +5600,7 @@ struct WRadio {
     /// Handler ifnames keyed by section, or parent/section for a VLAN.
     ifnames: Vec<(String, String)>,
     /// The configuration actually passed to this generation's handler.
-    handler_config: std::sync::Arc<owrt_ubus::json::Json>,
+    handler_config: std::sync::Arc<wireless::Generation>,
     /// Teardown follows the generation actually dispatched, including a
     /// preflight fallback on an otherwise native radio.
     #[cfg(feature = "wireless-native")]
@@ -5653,7 +5651,7 @@ impl Netifd {
                 retry_setup_failed: false,
                 autostart: true,
                 ifnames: Vec::new(),
-                handler_config: std::sync::Arc::new(owrt_ubus::json::Json::Null),
+                handler_config: Default::default(),
                 #[cfg(feature = "wireless-native")]
                 native_generation: false,
                 removed_config: None,
@@ -5766,7 +5764,7 @@ impl Netifd {
                 retry_setup_failed: false,
                 autostart: true,
                 ifnames: Vec::new(),
-                handler_config: std::sync::Arc::new(owrt_ubus::json::Json::Null),
+                handler_config: Default::default(),
                 #[cfg(feature = "wireless-native")]
                 native_generation: false,
                 removed_config: None,
@@ -6169,11 +6167,7 @@ impl Netifd {
 
     /// `uc_netifd_interface_get_bridge` and `bridge_hotplug_prepare`.
     /// A valid non-bridge network returns an empty object and stops the search.
-    fn prepare_interface_bridge(
-        &mut self,
-        network: &str,
-    ) -> Option<Vec<(String, owrt_ubus::json::Json)>> {
-        use owrt_ubus::json::Json;
+    fn prepare_interface_bridge(&mut self, network: &str) -> Option<wireless::Binding> {
         let dev = self
             .cfg
             .interfaces
@@ -6187,7 +6181,7 @@ impl Netifd {
             .iter()
             .any(|d| d.name == dev && d.kind.as_deref() == Some("bridge"))
         {
-            return Some(Vec::new());
+            return Some(wireless::Binding::Standalone);
         }
         if !self.prepared_bridges.contains(&dev) {
             self.prepared_bridges.push(dev.clone());
@@ -6202,84 +6196,52 @@ impl Netifd {
             self.present.push(dev.clone());
         }
         self.device_added(&dev);
-        let mut fields = vec![
-            ("bridge".into(), Json::Str(dev.clone())),
-            ("bridge-ifname".into(), Json::Str(dev.clone())),
-        ];
-        if let Some(d) = self.devices.get(&dev) {
-            if d.settings.has(device::opt::MULTICAST_TO_UNICAST) {
-                fields.push((
-                    "multicast_to_unicast".into(),
-                    Json::Bool(d.settings.multicast_to_unicast),
-                ));
-            }
-        }
-        Some(fields)
+        let multicast = self
+            .devices
+            .get(&dev)
+            .filter(|d| d.settings.has(device::opt::MULTICAST_TO_UNICAST))
+            .map(|d| d.settings.multicast_to_unicast);
+        Some(wireless::Binding::Bridge {
+            device: dev,
+            multicast,
+        })
     }
 
-    fn wireless_prepare_vif(&mut self, vif: &mut owrt_ubus::json::Json) {
-        use owrt_ubus::json::Json;
-        let networks = vif
-            .get("config")
-            .and_then(|c| c.get("network"))
-            .and_then(Json::as_array)
-            .unwrap_or(&[])
-            .to_vec();
-        for net in networks.iter().filter_map(Json::as_str) {
-            let Some(fields) = self.prepare_interface_bridge(net) else {
-                continue;
-            };
-            if let Json::Object(obj) = vif {
-                obj.extend(fields);
-            }
-            break;
-        }
-        if let Json::Object(obj) = vif {
-            if let Some((_, Json::Object(vlans))) = obj.iter_mut().find(|(k, _)| k == "vlans") {
-                for (_, vlan) in vlans {
-                    self.wireless_prepare_vif(vlan);
-                }
-            }
-        }
+    fn wireless_prepare_vif(&mut self, record: &mut wireless::HandlerSection) {
+        record.binding = record
+            .opts
+            .networks()
+            .iter()
+            .find_map(|network| self.prepare_interface_bridge(network))
+            .unwrap_or_default();
     }
 
     /// Attach interfaces only after NOTIFY_UP, using the same configuration
     /// generation that the handler received. hostapd may already have added
     /// the kernel port; netifd must still own its membership and settings.
     fn wireless_mark_up(&mut self, name: &str) {
-        use owrt_ubus::json::Json;
         let Some(r) = self.wradios.iter().find(|r| r.name == name).cloned() else {
             return;
         };
-        let Some(Json::Object(vifs)) = r.handler_config.get("interfaces") else {
-            return;
-        };
-        let mut records = Vec::new();
-        for (_, vif) in vifs {
-            records.push((vif, None));
-            if let Some(Json::Object(vlans)) = vif.get("vlans") {
-                records.extend(vlans.iter().map(|(_, v)| (v, Some(vif))));
-            }
-        }
+        let records = r.handler_config.interfaces.iter().flat_map(|vif| {
+            std::iter::once((&vif.section, None)).chain(
+                vif.vlans
+                    .iter()
+                    .map(|v| (v, Some(vif.section.name.as_str()))),
+            )
+        });
         for (record, parent) in records {
-            let Some(section) = record.get("name").and_then(Json::as_str) else {
-                continue;
-            };
-            let key = parent
-                .and_then(|vif| vif.get("name"))
-                .and_then(Json::as_str)
-                .map(|vif| format!("{vif}/{section}"))
-                .unwrap_or_else(|| section.to_string());
-            let Some((_, port)) = r.ifnames.iter().find(|(s, _)| *s == key) else {
-                continue;
-            };
             let vlan = parent.is_some();
-            let Some(config) = record.get("config") else {
+            let key = parent.map(|p| format!("{p}/{}", record.name));
+            let key = key.as_deref().unwrap_or(&record.name);
+            let Some((_, port)) = r.ifnames.iter().find(|(s, _)| s == key) else {
                 continue;
             };
-            let Some(networks) = config.get("network").and_then(Json::as_array) else {
+            let config = &record.opts;
+            let networks = config.networks();
+            if networks.is_empty() {
                 continue;
-            };
+            }
             if self.sys.if_index(port).unwrap_or(0) == 0 {
                 continue;
             }
@@ -6290,7 +6252,7 @@ impl Netifd {
             if let Some(d) = self.devices.get_mut(port) {
                 d.external = true;
             }
-            for net in networks.iter().filter_map(Json::as_str) {
+            for net in networks.iter().map(String::as_str) {
                 let bridge = self
                     .cfg
                     .interfaces
@@ -6313,8 +6275,8 @@ impl Netifd {
                 {
                     continue;
                 }
-                let ap = vlan || config.get("mode").and_then(Json::as_str) == Some("ap");
-                let flag = |key| matches!(config.get(key), Some(Json::Bool(true)));
+                let ap = vlan || config.text("mode") == Some("ap");
+                let flag = |key| matches!(config.get(key), Some(wireless::Projected::Bool(true)));
                 let proxy = !vlan && ap && flag("proxy_arp");
                 let isolated = !vlan && ap && flag("isolate");
                 let mcast = self.devices.get(&br).is_none_or(|d| {
@@ -6397,9 +6359,7 @@ impl Netifd {
             self.wradios
                 .iter()
                 .find(|r| r.name == name)
-                .and_then(|r| r.handler_config.get("config"))
-                .and_then(|c| c.get("type"))
-                .and_then(owrt_ubus::json::Json::as_str)
+                .and_then(|r| r.handler_config.device.text("type"))
                 .map(str::to_string)
         };
         let Some(h) = kind.and_then(|k| self.whandlers.iter().find(|h| h.name == k)) else {
@@ -6430,23 +6390,23 @@ impl Netifd {
             self.native_stop(data);
             return;
         }
-        let mut config = if op == "setup" {
-            let Some(mut cfg) = cfg.cloned() else {
+        let config = if op == "setup" {
+            let Some(cfg) = cfg else {
                 self.wcur = None;
                 return;
             };
-            if let Some(r) = self.wradios.iter().find(|r| r.name == name) {
-                cfg.vifs.retain(|v| !r.disabled_vifs.contains(&v.section));
-            }
-            let mut config = wireless::handler_value(&cfg, &self.whandlers);
+            let disabled = self
+                .wradios
+                .iter()
+                .find(|r| r.name == name)
+                .map(|r| r.disabled_vifs.as_slice())
+                .unwrap_or_default();
+            let mut config = wireless::Generation::project(cfg, &self.whandlers, disabled);
             let asked_again = self.wradio(&name).is_some_and(|r| r.config_change);
-            if let owrt_ubus::json::Json::Object(obj) = &mut config {
-                if let Some((_, owrt_ubus::json::Json::Object(vifs))) =
-                    obj.iter_mut().find(|(k, _)| k == "interfaces")
-                {
-                    for (_, vif) in vifs {
-                        self.wireless_prepare_vif(vif);
-                    }
+            for vif in &mut config.interfaces {
+                self.wireless_prepare_vif(&mut vif.section);
+                for vlan in &mut vif.vlans {
+                    self.wireless_prepare_vif(vlan);
                 }
             }
             // a bridge created just now is already in this config
@@ -6455,21 +6415,7 @@ impl Netifd {
                 r.config_change = asked_again;
                 r.ifnames.clear();
             }
-            config
-        } else {
-            self.wradio(&name)
-                .map(|r| r.handler_config.as_ref().clone())
-                .unwrap_or(owrt_ubus::json::Json::Null)
-        };
-        if let owrt_ubus::json::Json::Object(obj) = &mut config {
-            if let Some((_, value)) = obj.iter_mut().find(|(k, _)| k == "data") {
-                *value = data;
-            }
-        }
-        // The owner retains exactly the immutable snapshot dispatched to
-        // the worker. Association callbacks must never consult a later reload.
-        let config = std::sync::Arc::new(config);
-        if op == "setup" {
+            let config = std::sync::Arc::new(config);
             if let Some(r) = self.wradio(&name) {
                 r.handler_config = config.clone();
                 #[cfg(feature = "wireless-native")]
@@ -6479,16 +6425,22 @@ impl Netifd {
             }
             #[cfg(feature = "wireless-native")]
             if native {
-                self.native_start(config);
+                self.native_start(config, data);
                 return;
             }
-        }
+            config
+        } else {
+            self.wradio(&name)
+                .map(|r| r.handler_config.clone())
+                .unwrap_or_default()
+        };
         let file = script.file_name().unwrap_or_default().to_string_lossy();
         let dir = script
             .parent()
             .unwrap_or_else(|| Path::new(""))
             .to_string_lossy();
-        self.wireless_external(&file, &hname, op, &name, &dir, &config);
+        let body = config.external_json(&wireless::handler_value_json(&data));
+        self.wireless_external(&file, &hname, op, &name, &dir, body);
     }
 
     fn wireless_external(
@@ -6498,14 +6450,14 @@ impl Netifd {
         op: &str,
         name: &str,
         dir: &str,
-        config: &owrt_ubus::json::Json,
+        body: String,
     ) {
         let argv = vec![
             format!("./{file}"),
             hname.to_owned(),
             op.to_string(),
             name.to_owned(),
-            wireless::handler_value_json(config),
+            body,
         ];
         if let Err(e) = self.wslot.start_in(&argv, &[], dir) {
             logging::log!(Warning, "{name}: cannot run the wireless handler: {e}");
@@ -6711,32 +6663,13 @@ impl Netifd {
                 };
                 // Resolve against the exact handler generation, including
                 // wifi-vlan records, rather than the current UCI file.
-                let record = self
+                let Some(section) = self
                     .wradios
                     .iter()
                     .find(|r| r.name == dev)
-                    .and_then(|r| r.handler_config.get("interfaces"))
-                    .and_then(|v| v.get(&key));
-                let Some(section) = record
-                    .and_then(|v| v.get("name"))
-                    .and_then(owrt_ubus::json::Json::as_str)
+                    .and_then(|r| r.handler_config.section_key(&key, vlan.as_deref()))
                 else {
                     return status::NOT_FOUND;
-                };
-                // A wifi-vlan section can be shared by multiple vifs. Match
-                // wdev_set_data's parent/name key so their ifnames stay distinct.
-                let section = if let Some(vlan) = vlan {
-                    let Some(child) = record
-                        .and_then(|v| v.get("vlans"))
-                        .and_then(|v| v.get(&vlan))
-                        .and_then(|v| v.get("name"))
-                        .and_then(owrt_ubus::json::Json::as_str)
-                    else {
-                        return status::NOT_FOUND;
-                    };
-                    format!("{section}/{child}")
-                } else {
-                    section.to_string()
                 };
                 let ifname = find("data")
                     .and_then(|f| f.children().into_iter().find(|c| c.name == "ifname"))

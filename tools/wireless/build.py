@@ -33,26 +33,23 @@ def source(root, base):
     else:
         for name in SOURCE:
             shutil.copytree(REPO/"components"/name, root/name,
-                            ignore=shutil.ignore_patterns("target"))
+                            ignore=shutil.ignore_patterns("target"), copy_function=shutil.copyfile)
 
 
-def build(out, version):
-    with tempfile.TemporaryDirectory(prefix="wifi-build-") as directory:
-        root = Path(directory)
-        source(root, version == "base")
-        home = os.environ.get("CARGO_HOME", str(Path.home()/".cargo"))
-        flags = f"-Dwarnings --remap-path-prefix={root}=/build --remap-path-prefix={home}=/cargo {FLAGS}"
-        feature = VARIANTS[version]
-        subprocess.run([REPO/"tools/cargo.sh", "build", "--locked", "--release", "--bins",
-                        "--target", TARGET, "--manifest-path", root/"netifd/Cargo.toml",
-                        *(["--features", feature] if feature else [])], cwd=REPO,
-                       env=dict(os.environ, RUSTFLAGS=flags), check=True)
-        elf = root/"netifd/target"/TARGET/"release/netifd-rs"
-        for key, marker in [(b"/etc/owrt-wireless-stock", "wireless-native"),
-                            (b"/etc/owrt-dhcp-stock", "wan-events")]:
-            assert (key in elf.read_bytes()) == (marker in feature)
-        shutil.copy2(elf, out/version)
-        print(version, elf.stat().st_size, digest(elf), flush=True)
+def build(root, out, version):
+    home = os.environ.get("CARGO_HOME", str(Path.home()/".cargo"))
+    flags = f"-Dwarnings --remap-path-prefix={root}=/build --remap-path-prefix={home}=/cargo {FLAGS}"
+    feature = VARIANTS[version]
+    subprocess.run([REPO/"tools/cargo.sh", "build", "--locked", "--release", "--bins",
+                    "--target", TARGET, "--manifest-path", root/"netifd/Cargo.toml",
+                    *(["--features", feature] if feature else [])], cwd=REPO,
+                   env=dict(os.environ, RUSTFLAGS=flags), check=True)
+    elf = root/"netifd/target"/TARGET/"release/netifd-rs"
+    for key, marker in [(b"/etc/owrt-wireless-stock", "wireless-native"),
+                        (b"/etc/owrt-dhcp-stock", "wan-events")]:
+        assert (key in elf.read_bytes()) == (marker in feature)
+    shutil.copy2(elf, out/version)
+    print(version, elf.stat().st_size, digest(elf), flush=True)
 
 
 def rootfs(release, out, mksq):
@@ -87,7 +84,7 @@ def rootfs(release, out, mksq):
         for version in ("base", "plain", "native"):
             elf = out/version
             shutil.copyfile(elf, safe("sbin/netifd"))
-            safe(recover).write_bytes(original if version == "base" else (REPO/recover).read_bytes())
+            safe(recover).write_bytes(original if version == "base" else (REPO/"packaging/image/owrt-recover-c").read_bytes())
             if version == "native":
                 backup.parent.mkdir(exist_ok=True, parents=True)
                 shutil.copy2(script, backup)
@@ -108,8 +105,38 @@ if __name__ == "__main__":
     p.add_argument("release", type=Path)
     p.add_argument("--out", type=Path, required=True, help="a NEW output directory")
     p.add_argument("--mksq", type=Path, required=True)
+    p.add_argument("--work", type=Path, default=Path("/tmp/owrt-wireless-matrix"),
+                   help="fixed NEW private build slot (removed afterwards)")
     args = p.parse_args()
+    args.work = args.work.resolve()
+    if args.out.resolve().is_relative_to(args.work):
+        p.error("--out must be outside --work")
     args.out.mkdir()
-    for name in VARIANTS:
-        build(args.out, name)
+    # The cargo fork keys cached objects by source path as well as flags.
+    # Require a fresh private slot, then reuse the same paths for all arms.
+    # Stage a candidate snapshot once, before the baseline build.
+    slot = args.work
+    slot.mkdir(mode=0o700)
+    try:
+        project = slot/"tree"
+        project.mkdir()
+        candidate = slot/"next"
+        candidate.mkdir()
+        source(candidate, False)
+        source(project, True)
+        build(project, args.out, "base")
+        for name in SOURCE:
+            (project/name).rename(slot/name)
+            (candidate/name).rename(project/name)
+        # Reuse target dependencies, but force changed crate sources newer
+        # than the baseline (git archive preserves old commit timestamps).
+        old = slot/"netifd"/"target"
+        old.rename(project/"netifd"/"target")
+        for name in SOURCE:
+            for path in (project/name/"src").rglob("*.rs"):
+                path.touch()
+        for name in ("plain", "native", "combined"):
+            build(project, args.out, name)
+    finally:
+        shutil.rmtree(slot)
     rootfs(args.release.resolve(), args.out.resolve(), args.mksq.resolve())

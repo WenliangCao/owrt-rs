@@ -73,15 +73,15 @@ fn main() {
         #[cfg(not(feature = "wireless-native"))]
         let generation = json::parse(&wireless::handler_json(&input, &handlers, "{}")).unwrap();
         #[cfg(feature = "wireless-native")]
-        let generation = wireless::handler_value(&input, &handlers);
+        let generation = wireless::Generation::project(&input, &handlers, &[]);
         generation
     };
     let value = project();
-    assert_eq!(
-        value,
-        json::parse(&wireless::handler_json(&input, &handlers, "{}")).unwrap()
-    );
-    let data = wireless::handler_value_json(&value);
+    #[cfg(not(feature = "wireless-native"))]
+    let data=wireless::handler_value_json(&value);
+    #[cfg(feature = "wireless-native")]
+    let data=value.external_json("{}");
+    assert_eq!(json::parse(&data).unwrap(), json::parse(&wireless::handler_json(&input,&handlers,"{}")).unwrap());
     let action = || {
         if work == "floor" {
             black_box(&input);

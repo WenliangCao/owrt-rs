@@ -286,6 +286,30 @@ impl Schema {
 pub(super) struct Fields(BTreeMap<String, Json>);
 
 impl Fields {
+    pub fn from_parameters(input: &wireless::Parameters) -> Self {
+        Self(
+            input
+                .0
+                .iter()
+                .map(|(key, value)| {
+                    let v = match value {
+                        Projected::Str(v) => Json::Str(v.clone()),
+                        Projected::Bool(v) => Json::Bool(*v),
+                        Projected::Int(v) => Json::Int(*v),
+                        Projected::Float(n) if n.is_nan() => Json::Str("NaN".into()),
+                        Projected::Float(n) => Json::Float(*n),
+                        Projected::Undefined => Json::Null,
+                        Projected::Array(v) => {
+                            Json::Array(v.iter().cloned().map(Json::Str).collect())
+                        }
+                    };
+                    (key.clone(), v)
+                })
+                .collect(),
+        )
+    }
+
+    #[cfg(test)]
     pub fn parse(value: &Json) -> Result<Self> {
         let Json::Object(items) = value else {
             return Err(invalid());

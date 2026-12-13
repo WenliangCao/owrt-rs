@@ -8,6 +8,7 @@ use super::{
     schema::{Fields, Schemas},
     sta, Result,
 };
+use crate::wireless::{self, Generation};
 use owrt_ubus::{convert, json::Json, Connection};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -22,7 +23,8 @@ use std::time::{Duration, Instant};
 
 pub(super) enum Request {
     Setup {
-        config: Arc<Json>,
+        config: Arc<Generation>,
+        previous: Json,
         country: Option<String>,
     },
     Teardown {
@@ -33,7 +35,7 @@ pub(super) enum Request {
 pub(super) enum Event {
     Helper(Vec<String>, SyncSender<bool>),
     Data(Vec<(String, Json)>),
-    External(Arc<Json>),
+    External(String),
     Ready {
         ifnames: Vec<(String, String)>,
         procs: Vec<(i64, String)>,
@@ -63,7 +65,11 @@ impl Job {
             .name("wifi".into())
             .spawn(move || {
                 let result = match request {
-                    Request::Setup { config, country } => io.setup(config, country),
+                    Request::Setup {
+                        config,
+                        previous,
+                        country,
+                    } => io.setup(config, previous, country),
                     Request::Teardown { data } => io.teardown(&data).map(|_| Event::Stopped),
                 };
                 let event = result
@@ -111,20 +117,27 @@ impl System {
         rx.recv_timeout(remaining(self.deadline)?)
             .map_err(|_| io::ErrorKind::TimedOut.into())
     }
-    fn setup(&mut self, input: Arc<Json>, country: Option<String>) -> Result<Event> {
+    fn setup(
+        &mut self,
+        input: Arc<Generation>,
+        previous: Json,
+        country: Option<String>,
+    ) -> Result<Event> {
+        let external =
+            || Event::External(input.external_json(&wireless::handler_value_json(&previous)));
         let Some(schemas) = Schemas::qualified(Path::new("/")) else {
-            return Ok(Event::External(input));
+            return Ok(external());
         };
         // Third-party or locally extended configurations run the entire
         // external transaction, never just its final half.
         if compatibility_path(&input) {
-            return Ok(Event::External(input));
+            return Ok(external());
         }
-        let cfg = Fields::parse(input.get("config").ok_or_else(invalid)?)?;
+        let cfg = Fields::from_parameters(&input.device);
         let phys = Identity::all()?;
         let board = phy::board().unwrap_or(Json::Null);
         let (id, phy) = phy::resolve(&phys, &board, &cfg)?;
-        let setup = Setup::prepare(&input, country, id, &phy, &schemas)?;
+        let setup = Setup::prepare(&input, cfg, country, id, &phy, &schemas)?;
         let mesh = if setup
             .interfaces
             .iter()
@@ -143,7 +156,7 @@ impl System {
             return Err(invalid());
         }
         let d = &setup.device;
-        let previous = input.get("data").unwrap_or(&Json::Null);
+        let previous = &previous;
         remaining(self.deadline)?;
         if phy != id.name {
             kernel.rename(id.index, &phy)?;
@@ -192,30 +205,22 @@ impl System {
 
 /// Supported custom credential files must remain under the control of their
 /// owner. Never create an arbitrary path through netifd's file publisher.
-fn compatibility_path(input: &Json) -> bool {
-    super::model::members(input.get("interfaces"))
-        .iter()
-        .any(|(_, v)| {
-            let Some(c) = v.get("config") else {
-                return false;
-            };
-            ["sae_password_file", "wpa_psk_file"]
-                .iter()
-                .any(|key| c.get(key).is_some())
-                || !matches!(
-                    c.get("mode").and_then(Json::as_str),
-                    Some("ap" | "sta" | "adhoc" | "mesh" | "monitor")
-                )
-                || matches!(
-                    c.get("mode").and_then(Json::as_str),
-                    Some("sta" | "mesh" | "adhoc")
-                ) && matches!(
-                    c.get("encryption")
-                        .and_then(Json::as_str)
-                        .and_then(|v| v.split('+').next()),
+fn compatibility_path(input: &Generation) -> bool {
+    input.interfaces.iter().any(|v| {
+        let c = &v.section.opts;
+        ["sae_password_file", "wpa_psk_file"]
+            .iter()
+            .any(|k| c.get(k).is_some())
+            || !matches!(
+                c.text("mode"),
+                Some("ap" | "sta" | "adhoc" | "mesh" | "monitor")
+            )
+            || matches!(c.text("mode"), Some("sta" | "mesh" | "adhoc"))
+                && matches!(
+                    c.text("encryption").and_then(|v| v.split('+').next()),
                     Some("sae-compat" | "wpa3-mixed")
                 )
-        })
+    })
 }
 
 pub(super) trait Effects {

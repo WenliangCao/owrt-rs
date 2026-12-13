@@ -151,19 +151,15 @@ fn ifname(s: &str) -> Result<String> {
     Ok(s.into())
 }
 
-fn config(record: &Json) -> Result<Fields> {
-    Fields::parse(record.get("config").ok_or_else(invalid)?)
-}
-
 impl Setup {
     pub fn prepare(
-        input: &Json,
+        input: &crate::wireless::Generation,
+        mut fields: Fields,
         country: Option<String>,
         id: &Identity,
         phy: &str,
         schemas: &Schemas,
     ) -> Result<Self> {
-        let mut fields = config(input)?;
         if !fields.enabled("band") {
             fields.set(
                 "band",
@@ -193,9 +189,9 @@ impl Setup {
         let mut interfaces = Vec::new();
         let global = u32::try_from(fields.number("num_global_macaddr")).map_err(|_| invalid())?;
         let base = fields.string("macaddr_base");
-        for (_, v) in members(input.get("interfaces")) {
-            let section = v.get("name").and_then(Json::as_str).ok_or_else(invalid)?;
-            let mut cfg = config(v)?;
+        for v in &input.interfaces {
+            let section = &v.section.name;
+            let mut cfg = Fields::from_parameters(&v.section.opts);
             let mode = Mode::parse(cfg.string("mode"))?;
             let idx = counts.entry(mode).or_default();
             let name = if let Some(n) = cfg.text("ifname").filter(|s| !s.is_empty()) {
@@ -220,18 +216,14 @@ impl Setup {
             let mut stations = vec![];
             let mut vlans = vec![];
             if mode == Mode::Ap {
-                for (_, sta) in members(v.get("stas")) {
-                    let mut station = config(sta)?;
+                for sta in &v.stations {
+                    let mut station = Fields::from_parameters(&sta.opts);
                     schemas.station.validate(&mut station)?;
                     stations.push(station);
                 }
-                for (_, vlan) in members(v.get("vlans")) {
-                    let name = vlan
-                        .get("name")
-                        .and_then(Json::as_str)
-                        .ok_or_else(invalid)?;
+                for vlan in &v.vlans {
                     // The pinned handler validates stations, not VLANs.
-                    vlans.push((name.into(), config(vlan)?));
+                    vlans.push((vlan.name.clone(), Fields::from_parameters(&vlan.opts)));
                 }
             }
             let address = if mode == Mode::Monitor {
@@ -256,15 +248,15 @@ impl Setup {
                     }
                 }
             };
-            let bridge = |key| v.get(key).and_then(Json::as_str).map(String::from);
+            let bridge = v.section.binding.device().map(String::from);
             interfaces.push(Interface {
-                section: section.into(),
+                section: section.clone(),
                 name,
                 mode,
                 address,
                 fields: cfg,
-                bridge: bridge("bridge"),
-                bridge_ifname: bridge("bridge-ifname"),
+                bridge_ifname: bridge.clone(),
+                bridge,
                 stations,
                 vlans,
                 transition,

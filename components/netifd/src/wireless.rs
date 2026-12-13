@@ -1556,90 +1556,211 @@ fn same_attrs(a: &[(String, Val)], b: &[(String, Val)], spec: &[(String, u32)]) 
     })
 }
 
-/// Ordered in-memory handler generation. Keep the exact key order and
-/// independently numbered VLAN/station children of wdev_config_init.
-/// No serialization takes place until an external handler is selected.
-pub fn handler_value(radio: &Radio, handlers: &[Handler]) -> Json {
-    let handler = radio
-        .kind()
-        .and_then(|k| handlers.iter().find(|h| h.name == k));
-    let attrs = |kind, opts: &[_]| {
-        let spec = handler.map(|h| h.attrs_of(kind)).unwrap_or_default();
-        attribute_list(opts, spec)
-            .into_iter()
-            .map(|(key, value)| {
-                let value = match value {
-                    Projected::Str(v) => Json::Str(v),
-                    Projected::Array(v) => Json::Array(v.into_iter().map(Json::Str).collect()),
-                    Projected::Bool(v) => Json::Bool(v),
-                    Projected::Int(v) => Json::Int(v),
-                    Projected::Float(v) if v.is_nan() => Json::Str("NaN".into()),
-                    Projected::Float(v) => Json::Float(v),
-                    Projected::Undefined => Json::Null,
-                };
-                (key, value)
-            })
-            .collect::<Vec<_>>()
-    };
-    let children = |kind, children: &[Sub]| {
-        Json::Object(
+/// One admitted generation, shared read-only by the owner and native worker.
+/// Only extensible *leaf* options keep the handler's dynamic type. Shape,
+/// nesting, parentage and numbering are not re-discovered from a JSON tree.
+#[derive(Default)]
+pub struct Generation {
+    pub device: Parameters,
+    pub interfaces: Vec<HandlerVif>,
+}
+
+pub struct HandlerVif {
+    pub section: HandlerSection,
+    pub radios: Vec<i64>,
+    pub vlans: Vec<HandlerSection>,
+    pub stations: Vec<HandlerSection>,
+}
+
+pub struct HandlerSection {
+    pub name: String,
+    pub opts: Parameters,
+    pub binding: Binding,
+}
+
+#[derive(Default)]
+pub enum Binding {
+    #[default]
+    Standalone,
+    Bridge {
+        device: String,
+        multicast: Option<bool>,
+    },
+}
+impl Binding {
+    pub fn device(&self) -> Option<&str> {
+        match self {
+            Self::Standalone => None,
+            Self::Bridge { device, .. } => Some(device),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Parameters(pub Vec<(String, Projected)>);
+impl Parameters {
+    pub fn get(&self, key: &str) -> Option<&Projected> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+    pub fn text(&self, key: &str) -> Option<&str> {
+        match self.get(key) {
+            Some(Projected::Str(v)) => Some(v),
+            _ => None,
+        }
+    }
+    pub fn networks(&self) -> &[String] {
+        match self.get("network") {
+            Some(Projected::Array(v)) => v,
+            _ => &[],
+        }
+    }
+
+    fn emit(&self, out: &mut String, radios: Option<&[i64]>) {
+        use std::fmt::Write as _;
+        out.push('{');
+        let mut comma = false;
+        for (key, value) in &self.0 {
+            let Some(text) = projected(value) else {
+                continue;
+            };
+            if comma {
+                out.push(',');
+            }
+            let _ = write!(out, "\"{}\":{text}", esc(key));
+            comma = true;
+        }
+        if let Some(radios) = radios {
+            if comma {
+                out.push(',');
+            }
+            out.push_str("\"radios\":[");
+            for (i, n) in radios.iter().enumerate() {
+                if i != 0 {
+                    out.push(',');
+                }
+                let _ = write!(out, "{n}");
+            }
+            out.push(']');
+        }
+        out.push('}');
+    }
+}
+
+impl HandlerSection {
+    fn emit(&self, out: &mut String, index: usize, vif: Option<&HandlerVif>) {
+        use std::fmt::Write as _;
+        if index != 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "\"{:02}\":{{\"name\":\"{}\",\"config\":",
+            index + 1,
+            esc(&self.name)
+        );
+        self.opts.emit(out, vif.map(|v| v.radios.as_slice()));
+        if let Some(vif) = vif {
+            for (kind, children) in [("vlans", &vif.vlans), ("stas", &vif.stations)] {
+                let _ = write!(out, ",\"{kind}\":{{");
+                for (idx, child) in children.iter().enumerate() {
+                    child.emit(out, idx, None);
+                }
+                out.push('}');
+            }
+        }
+        if let Binding::Bridge { device, multicast } = &self.binding {
+            let dev = esc(device);
+            let _ = write!(out, ",\"bridge\":\"{dev}\",\"bridge-ifname\":\"{dev}\"");
+            if let Some(enabled) = multicast {
+                let _ = write!(out, ",\"multicast_to_unicast\":{enabled}");
+            }
+        }
+        out.push('}');
+    }
+}
+
+impl Generation {
+    pub fn project(radio: &Radio, handlers: &[Handler], disabled: &[String]) -> Self {
+        let handler = radio
+            .kind()
+            .and_then(|k| handlers.iter().find(|h| h.name == k));
+        let attrs = |kind, opts: &[_]| {
+            Parameters(attribute_list(
+                opts,
+                handler.map(|h| h.attrs_of(kind)).unwrap_or_default(),
+            ))
+        };
+        let section = |kind, name: &String, opts: &[_]| HandlerSection {
+            name: name.clone(),
+            opts: attrs(kind, opts),
+            binding: Binding::Standalone,
+        };
+        let children = |kind, children: &[Sub]| {
             children
                 .iter()
-                .enumerate()
-                .map(|(i, sub)| {
-                    (
-                        format!("{:02}", i + 1),
-                        Json::Object(vec![
-                            ("name".into(), Json::Str(sub.section.clone())),
-                            ("config".into(), Json::Object(attrs(kind, &sub.opts))),
-                        ]),
-                    )
+                .map(|sub| section(kind, &sub.section, &sub.opts))
+                .collect()
+        };
+        Self {
+            device: attrs("device", &radio.opts),
+            interfaces: radio
+                .vifs
+                .iter()
+                .filter(|v| !disabled.contains(&v.section))
+                .map(|v| {
+                    let mut section = section("iface", &v.section, &v.opts);
+                    section.opts.0.retain(|(k, _)| k != "radios");
+                    HandlerVif {
+                        section,
+                        radios: v.radios.clone(),
+                        vlans: children("vlan", &v.vlans),
+                        stations: children("station", &v.stas),
+                    }
                 })
                 .collect(),
-        )
-    };
-    let interfaces = radio
-        .vifs
-        .iter()
-        .enumerate()
-        .map(|(i, vif)| {
-            let mut opts = attrs("iface", &vif.opts);
-            opts.retain(|(k, _)| k != "radios");
-            opts.push((
-                "radios".into(),
-                Json::Array(vif.radios.iter().copied().map(Json::Int).collect()),
-            ));
-            (
-                format!("{:02}", i + 1),
-                Json::Object(vec![
-                    ("name".into(), Json::Str(vif.section.clone())),
-                    ("config".into(), Json::Object(opts)),
-                    ("vlans".into(), children("vlan", &vif.vlans)),
-                    ("stas".into(), children("station", &vif.stas)),
-                ]),
-            )
-        })
-        .collect();
-    Json::Object(vec![
-        ("config".into(), Json::Object(attrs("device", &radio.opts))),
-        ("interfaces".into(), Json::Object(interfaces)),
-        ("data".into(), Json::Object(Vec::new())),
-    ])
+        }
+    }
+
+    /// The external ABI uses two-digit, one-based minimum-width indices.
+    /// Do not accept another spelling for the same index (e.g. "1", "+1").
+    pub fn section_key(&self, interface: &str, vlan: Option<&str>) -> Option<String> {
+        fn ordinal(s: &str) -> Option<usize> {
+            let n = s.parse::<usize>().ok()?;
+            if s != format!("{n:02}") {
+                return None;
+            }
+            n.checked_sub(1)
+        }
+        let vif = self.interfaces.get(ordinal(interface)?)?;
+        let section = &vif.section.name;
+        match vlan {
+            None => Some(section.clone()),
+            Some(child) => Some(format!(
+                "{section}/{}",
+                vif.vlans.get(ordinal(child)?)?.name
+            )),
+        }
+    }
+
+    /// The only production path that builds a complete handler document.
+    pub fn external_json(&self, device_data: &str) -> String {
+        let mut out = String::from("{\"config\":");
+        self.device.emit(&mut out, None);
+        out.push_str(",\"interfaces\":{");
+        for (i, vif) in self.interfaces.iter().enumerate() {
+            vif.section.emit(&mut out, i, Some(vif));
+        }
+        out.push_str("},\"data\":");
+        out.push_str(device_data);
+        out.push('}');
+        out
+    }
 }
 
 /// Compatibility diagnostic, including the caller-provided device record.
 #[allow(dead_code)] // Public diagnostic also used by out-of-tree probes.
 pub fn handler_json(radio: &Radio, handlers: &[Handler], device_data: &str) -> String {
-    let mut value = handler_value(radio, handlers);
-    if let Json::Object(ref mut fields) = value {
-        fields.pop();
-    }
-    let mut text = handler_value_json(&value);
-    text.pop();
-    text.push_str(",\"data\":");
-    text.push_str(device_data);
-    text.push('}');
-    text
+    Generation::project(radio, handlers, &[]).external_json(device_data)
 }
 
 /// The device-level `handler_data` record, in `wdev_set_data`'s shape:
@@ -1773,6 +1894,49 @@ mod handler_tests {
         .unwrap();
         let radios = load(&dir.to_string_lossy(), &hs);
         (hs, radios)
+    }
+
+    #[test]
+    fn disabled_records_never_consume_an_ordinal_or_receive_a_late_callback() {
+        let mut radio = Radio::default();
+        for n in 0..=100 {
+            radio.vifs.push(Vif {
+                section: format!("ap{n}"),
+                vlans: vec![Sub {
+                    section: "tenant".into(),
+                    opts: vec![],
+                }],
+                ..Default::default()
+            });
+        }
+        let mut generation = Generation::project(&radio, &[], &["ap0".into()]);
+        generation.interfaces[0].section.binding = Binding::Bridge {
+            device: "br-lan".into(),
+            multicast: Some(false),
+        };
+        let key = |n| generation.section_key(n, None);
+        for n in ["", "+1", "00", "1", "001", "0100", "101"] {
+            assert_eq!(key(n), None);
+        }
+        assert_eq!(key("01").as_deref(), Some("ap1"));
+        assert_eq!(key("100").as_deref(), Some("ap100"));
+        assert_eq!(
+            generation.section_key("01", Some("01")).as_deref(),
+            Some("ap1/tenant")
+        );
+        assert_eq!(generation.section_key("01", Some("02")), None);
+        let token = r#"{"phy":"phy0","radio":0}"#;
+        let output = generation.external_json(token);
+        let value = json::parse(&output).unwrap();
+        let interfaces = value.get("interfaces").unwrap();
+        assert_eq!(value.get("data"), Some(&json::parse(token).unwrap()));
+        assert_eq!(
+            interfaces.get("100").unwrap().get("name").unwrap().as_str(),
+            Some("ap100")
+        );
+        assert!(output.contains(
+            r#""bridge":"br-lan","bridge-ifname":"br-lan","multicast_to_unicast":false"#
+        ));
     }
 
     // Byte for byte what the C hands the handler, measured with a recording

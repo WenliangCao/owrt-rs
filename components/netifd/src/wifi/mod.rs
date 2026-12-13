@@ -143,7 +143,11 @@ impl crate::WRadio {
 }
 
 impl Netifd {
-    pub(super) fn native_start(&mut self, config: std::sync::Arc<Json>) {
+    pub(super) fn native_start(
+        &mut self,
+        config: std::sync::Arc<wireless::Generation>,
+        previous: Json,
+    ) {
         // wifi.hostapd reads every radio and uses the LAST configured country.
         // Snapshot it before dispatch; a reload cannot mutate this generation.
         let country = self
@@ -158,7 +162,11 @@ impl Netifd {
             })
             .last()
             .map(String::from);
-        self.dispatch_native(Request::Setup { config, country });
+        self.dispatch_native(Request::Setup {
+            config,
+            country,
+            previous,
+        });
     }
     pub(super) fn native_stop(&mut self, data: Json) {
         self.dispatch_native(Request::Teardown { data });
@@ -210,7 +218,7 @@ impl Netifd {
                     op,
                     &name,
                     crate::DEFAULT_WIRELESS_DIR,
-                    &config,
+                    config,
                 );
                 return;
             }

@@ -169,11 +169,81 @@ fn iw(row: &Json) -> Vec<Vec<(u16, Vec<u8>)>> {
         .collect()
 }
 
+/// Test-only decoder of the oracle's scripted inputs. The daemon projects
+/// UCI directly into Generation and never runs this decoder.
+fn generation(input: &Json) -> wireless::Generation {
+    use wireless::{Binding, Generation, HandlerSection, HandlerVif, Parameters, Projected};
+    fn options(j: &Json) -> Parameters {
+        Parameters(
+            members(j.get("config"))
+                .iter()
+                .filter(|(k, _)| k != "radios")
+                .map(|(key, value)| {
+                    let item = match value {
+                        Json::Str(v) => Projected::Str(v.clone()),
+                        Json::Bool(v) => Projected::Bool(*v),
+                        Json::Int(v) => Projected::Int(*v),
+                        Json::Float(v) => Projected::Float(*v),
+                        Json::Null => Projected::Undefined,
+                        Json::Array(v) => Projected::Array(
+                            v.iter()
+                                .map(|n| {
+                                    n.as_str()
+                                        .map(String::from)
+                                        .unwrap_or_else(|| n.to_compact())
+                                })
+                                .collect(),
+                        ),
+                        _ => panic!(),
+                    };
+                    (key.clone(), item)
+                })
+                .collect(),
+        )
+    }
+    fn section(j: &Json) -> HandlerSection {
+        let binding = if let Some(Json::Str(name)) = j.get("bridge") {
+            assert_eq!(name, get(j, "bridge-ifname"));
+            Binding::Bridge {
+                device: name.clone(),
+                multicast: None,
+            }
+        } else {
+            Binding::Standalone
+        };
+        HandlerSection {
+            name: get(j, "name").into(),
+            opts: options(j),
+            binding,
+        }
+    }
+    Generation {
+        device: options(input),
+        interfaces: members(input.get("interfaces"))
+            .iter()
+            .map(|(_, v)| HandlerVif {
+                section: section(v),
+                radios: vec![0],
+                vlans: members(v.get("vlans"))
+                    .iter()
+                    .map(|(_, p)| section(p))
+                    .collect(),
+                stations: members(v.get("stas"))
+                    .iter()
+                    .map(|(_, p)| section(p))
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
 fn check(row: &Json, s: &Schemas, phy: &Wiphy, injected: &mut usize) -> Result<bool> {
     let name = get(row, "name");
     let input = row.get("input").unwrap();
+    let config = generation(input);
     let setup = Setup::prepare(
-        input,
+        &config,
+        schema::Fields::from_parameters(&config.device),
         Some(get(row, "country").into()),
         &identity(),
         "phy0",
@@ -486,7 +556,6 @@ fn only_live_setup_can_commit_callbacks_and_claim_the_radio() {
     use crate::{wireless::WState, WRadio};
     use std::io::Write;
     use std::os::unix::net::UnixStream;
-    use std::sync::Arc;
     for state in [WState::Setup, WState::Teardown, WState::Down] {
         for auto in [true, false] {
             for expired in [true, false] {
@@ -499,7 +568,7 @@ fn only_live_setup_can_commit_callbacks_and_claim_the_radio() {
                         retry: 3,
                         retry_setup_failed: false,
                         ifnames: vec![],
-                        handler_config: Arc::new(Json::Null),
+                        handler_config: Default::default(),
                         native_generation: true,
                         removed_config: None,
                         links: vec![],
