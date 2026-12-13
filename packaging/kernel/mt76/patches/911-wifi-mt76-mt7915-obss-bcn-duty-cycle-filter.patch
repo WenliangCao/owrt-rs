@@ -12,6 +12,10 @@ period and drops neighbour beacons in hardware for the rest. 0 (default)
 keeps the stock behaviour; other values are clamped to 2000-30000 ms and can
 be changed at run time.
 
+Time is counted in runs of the 100 ms watchdog work, so the period is rounded
+down to 100 ms and both windows stretch when the work runs late. How many
+beacons of a neighbour arrive depends on its beacon interval and on losses.
+
 The filter stays open unless all active interfaces of the phy are APs, and
 while mac80211 asks for beacons (software scan, ACS), for other BSSs or for
 monitor mode. FIF_BCN_PRBRESP_PROMISC is now reported as supported, because
@@ -86,9 +90,9 @@ index 8eca65e..1adcf26 100644
 +				phy->obss_bcn_tick = (phy->obss_bcn_tick + 1) % ticks;
 +			else if (phy->obss_bcn_tick >= ticks)
 +				phy->obss_bcn_tick = 0;
-+			/* Keep open for first 1000 ms (10 ticks) each period so
-+			 * mac80211 HE BSS color collision and hostapd OLBC
-+			 * (60 s expiry) receive ~9-10 beacons per neighbor AP.
++			/* Open for the first 10 watchdog runs (nominally 1 s)
++			 * of each period, so that BSS color collision detection
++			 * and hostapd OLBC still see some neighbour beacons.
 +			 */
 +			want_drop = phy->obss_bcn_tick >= 10;
 +		} else {
