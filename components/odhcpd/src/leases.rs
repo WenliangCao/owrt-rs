@@ -159,12 +159,15 @@ fn escaped_hostname(name: &[u8]) -> String {
 pub fn ubus_leases(leases: &[Lease], devices: &[String], clock: Clock) -> Vec<u8> {
     let mut output = BlobBuf::new();
     let device = output.msg_open_table("device");
-    let mut names = devices.to_vec();
-    names.extend(leases.iter().map(|lease| lease.device.clone()));
-    names.sort();
+    let mut names: Vec<_> = devices
+        .iter()
+        .chain(leases.iter().map(|lease| &lease.device))
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
     names.dedup();
     for name in names {
-        let interface = output.msg_open_table(&name);
+        let interface = output.msg_open_table(name);
         let entries = output.msg_open_array("leases");
         for lease in leases
             .iter()
@@ -273,45 +276,64 @@ fn state_text(leases: &[Lease], clock: Clock) -> String {
     text
 }
 
-fn host_text(leases: &[Lease], config: &Config, clock: Clock) -> BTreeMap<String, String> {
+// Trigger identity is ordered, byte-preserving and independent of the
+// search domain. In particular, a name can count here but fail UTF-8
+// conversion when writing host text.
+fn host_mapping(leases: &[Lease], now: u64) -> impl Iterator<Item = (Ipv6Addr, &[u8])> {
+    named_leases(leases, now).flat_map(move |(lease, name)| {
+        lease
+            .addresses
+            .iter()
+            .filter(move |a| remaining(a.valid_until, now) != 0)
+            .map(move |a| (a.address, name))
+    })
+}
+
+fn named_leases(leases: &[Lease], now: u64) -> impl Iterator<Item = (&Lease, &[u8])> {
+    leases
+        .iter()
+        .filter(move |lease| {
+            lease.kind == LeaseKind::Na && lease.bound && lease.valid(now) && lease.hostname_valid
+        })
+        .filter_map(|lease| Some((lease, lease.hostname.as_deref()?)))
+}
+
+struct HostFile<'a> {
+    domain: Option<&'a str>,
+    text: String,
+}
+
+fn host_text<'a>(
+    leases: &[Lease],
+    config: &'a Config,
+    clock: Clock,
+) -> BTreeMap<&'a str, HostFile<'a>> {
     let mut files = BTreeMap::new();
     for pool in config.pools.iter().filter(|pool| pool.dhcpv6) {
-        files.insert(pool.name.clone(), String::new());
+        // Keep the first enabled entry even if the same pool is repeated.
+        files.entry(pool.name.as_str()).or_insert_with(|| HostFile {
+            domain: pool.domains.first().map(|s| s.trim_end_matches('.')),
+            text: String::new(),
+        });
     }
-    for lease in leases.iter().filter(|lease| {
-        lease.kind == LeaseKind::Na
-            && lease.bound
-            && lease.valid(clock.seconds())
-            && lease.hostname_valid
-    }) {
-        let Some(name) = lease
-            .hostname
-            .as_deref()
-            .and_then(|name| std::str::from_utf8(name).ok())
-        else {
+    if config.hosts_dir.is_none() {
+        // These names can still become stale on a later configuration change.
+        return files;
+    }
+    for (lease, name) in named_leases(leases, clock.seconds()) {
+        let Ok(name) = std::str::from_utf8(name) else {
             continue;
         };
-        let Some(pool) = config
-            .pools
-            .iter()
-            .find(|pool| pool.name == lease.pool && pool.dhcpv6)
-        else {
+        let Some(file) = files.get_mut(lease.pool.as_str()) else {
             continue;
         };
-        let text = files.entry(pool.name.clone()).or_default();
+        let text = &mut file.text;
         for address in &lease.addresses {
             if remaining(address.valid_until, clock.seconds()) == 0 {
                 continue;
             }
-            if let Some(domain) = pool.domains.first() {
-                let _ = writeln!(
-                    text,
-                    "{}\t{}.{}\t{}",
-                    address.address,
-                    name,
-                    domain.trim_end_matches('.'),
-                    name
-                );
+            if let Some(domain) = file.domain {
+                let _ = writeln!(text, "{}\t{name}.{domain}\t{name}", address.address);
             } else {
                 let _ = writeln!(text, "{}\t{}", address.address, name);
             }
@@ -496,13 +518,13 @@ impl StateFiles {
     fn retire_hosts(
         &mut self,
         directory: &Path,
-        hosts: &BTreeMap<String, String>,
+        hosts: &BTreeMap<&str, HostFile<'_>>,
     ) -> io::Result<()> {
         if self.hosts_directory.as_deref() == Some(directory) {
             let removed: Vec<_> = self
                 .installed_hosts
                 .iter()
-                .filter(|name| !hosts.contains_key(*name))
+                .filter(|name| !hosts.contains_key(name.as_str()))
                 .cloned()
                 .collect();
             for name in removed {
@@ -521,14 +543,14 @@ impl StateFiles {
     fn publish_hosts(
         &mut self,
         directory: &Path,
-        hosts: &BTreeMap<String, String>,
+        hosts: &BTreeMap<&str, HostFile<'_>>,
     ) -> io::Result<()> {
         // A succession of different failed generations must not accumulate
         // ever more installed names. Resolve old partials before adding more.
         if self.published_mapping.is_none() {
             self.retire_hosts(directory, hosts)?;
         }
-        for (name, text) in hosts {
+        for (&name, file) in hosts {
             if name.is_empty()
                 || name.contains('/')
                 || name.contains('\0')
@@ -539,7 +561,7 @@ impl StateFiles {
             }
             atomic_write(
                 &directory.join(format!("odhcpd.hosts.{name}")),
-                text.as_bytes(),
+                file.text.as_bytes(),
             )?;
             // From the first successful rename onwards, even a return to the
             // old mapping must rewrite the whole set before taking the fast path.
@@ -549,7 +571,7 @@ impl StateFiles {
                 self.hosts_directory = Some(directory.to_owned());
             }
             if !self.installed_hosts.contains(name) {
-                self.installed_hosts.insert(name.clone());
+                self.installed_hosts.insert(name.to_owned());
             }
         }
         self.retire_hosts(directory, hosts)
@@ -561,32 +583,20 @@ impl StateFiles {
         if let Some(path) = &config.lease_file {
             atomic_write(path, state_text(leases, clock).as_bytes())?;
         }
-        let hosts = host_text(leases, config, clock);
-        let mapping: Vec<_> = leases
-            .iter()
-            .filter(|lease| {
-                lease.kind == LeaseKind::Na
-                    && lease.bound
-                    && lease.valid(clock.seconds())
-                    && lease.hostname_valid
-            })
-            .flat_map(|lease| {
-                lease
-                    .addresses
-                    .iter()
-                    .filter(|address| remaining(address.valid_until, clock.seconds()) != 0)
-                    .filter_map(|address| {
-                        lease
-                            .hostname
-                            .as_ref()
-                            .map(|name| (address.address, name.clone()))
-                    })
-            })
-            .collect();
-        if self.published_mapping.as_ref() == Some(&mapping) {
+        let current = || host_mapping(leases, clock.seconds());
+        if self.published_mapping.as_ref().is_some_and(|previous| {
+            previous
+                .iter()
+                .map(|(addr, name)| (*addr, name.as_slice()))
+                .eq(current())
+        }) {
             self.poll_trigger(config, clock)?;
             return Ok(false);
         }
+        let mapping = current()
+            .map(|(addr, name)| (addr, name.to_vec()))
+            .collect();
+        let hosts = host_text(leases, config, clock);
         if let Some(directory) = &config.hosts_dir {
             self.publish_hosts(directory, &hosts)?;
         } else {

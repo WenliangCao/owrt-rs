@@ -5,10 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 static CHILD_PIPE_W: AtomicI32 = AtomicI32::new(-1);
 static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
-unsafe extern "C" {
-    fn write(fd: i32, bytes: *const std::ffi::c_void, count: usize) -> isize;
-    fn __errno_location() -> *mut i32;
-}
 
 extern "C" fn on_exit_signal(number: i32) {
     EXIT_REQUESTED.store(true, Ordering::SeqCst);
@@ -16,17 +12,7 @@ extern "C" fn on_exit_signal(number: i32) {
 }
 
 extern "C" fn on_sigchld(_number: i32) {
-    // SAFETY: Linux errno is live thread-local storage. Preserve it around a
-    // single async-signal-safe write; the process-lifetime pipe is nonblocking.
-    unsafe {
-        let errno = __errno_location();
-        let saved = *errno;
-        let fd = CHILD_PIPE_W.load(Ordering::Relaxed);
-        if fd >= 0 {
-            let _ = write(fd, [1u8].as_ptr().cast(), 1);
-        }
-        *errno = saved;
-    }
+    crate::unix::wake(CHILD_PIPE_W.load(Ordering::Relaxed), 1);
 }
 
 pub struct ChildSignal {
@@ -65,21 +51,20 @@ mod tests {
     use super::*;
     #[test]
     fn saturated_signal_pipe_preserves_errno() {
-        let (_read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::NONBLOCK).unwrap();
-        let bytes = [0; 4096];
-        while rustix::io::write(&write, &bytes).is_ok() {}
+        let (reader, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::NONBLOCK).unwrap();
         let previous = CHILD_PIPE_W.swap(write.as_raw_fd(), Ordering::Relaxed);
-        // SAFETY: only this thread's errno is read/written, and the fixed
-        // handler is called synchronously; no signal disposition is installed.
-        let observed = unsafe {
-            let errno = __errno_location();
-            let saved = *errno;
-            *errno = 22;
-            on_sigchld(17);
-            let observed = *errno;
-            *errno = saved;
-            observed
-        };
+        on_sigchld(17);
+        let mut byte = [0];
+        assert_eq!(rustix::io::read(&reader, &mut byte).unwrap(), 1);
+        assert_eq!(byte, [1]);
+        assert!(!EXIT_REQUESTED.load(Ordering::SeqCst));
+
+        while rustix::io::write(&write, &[0; 4096]).is_ok() {}
+        assert_eq!(
+            rustix::io::write(&write, b"x"),
+            Err(rustix::io::Errno::AGAIN)
+        );
+        let (_, observed) = crate::unix::with_errno(22, || on_sigchld(17));
         CHILD_PIPE_W.store(previous, Ordering::Relaxed);
         assert_eq!(observed, 22);
     }

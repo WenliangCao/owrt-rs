@@ -8,6 +8,7 @@
 //! Usage: wireprobe <socket> <scenario>
 //!   pathless  as any user: the system objects' own verdicts once the ACL
 //!             table no longer stands in the way (ubusd_acl.c:108)
+//!   notify    anonymous local subscriptions, ACK and disconnect order
 //!   events    two listener objects on one connection, one event: each
 //!             delivered copy carries its own `++event_seq`
 //!   monitor   attribute order and sequence of MONITOR mirror messages
@@ -41,6 +42,7 @@ const MONITOR_OBJ: u32 = 3;
 struct Conn {
     s: UnixStream,
     next_seq: u16,
+    id: u32,
 }
 
 type Msg = (Header, Vec<u8>);
@@ -49,9 +51,14 @@ impl Conn {
     fn open(path: &str) -> Conn {
         let s = UnixStream::connect(path).expect("connect");
         s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let mut c = Conn { s, next_seq: 1 };
+        let mut c = Conn {
+            s,
+            next_seq: 1,
+            id: 0,
+        };
         let (h, _) = c.recv().expect("hello");
         assert_eq!(h.ty, ty::HELLO, "first message is HELLO");
+        c.id = h.peer;
         c
     }
 
@@ -416,16 +423,114 @@ fn release(sock: &str) {
     );
 }
 
-fn remove_reply(sock: &str) {
-    fn expect(c: &mut Conn, header: Header, bytes: &[u8]) {
-        let (actual, blob) = c.recv().expect("remove reply before timeout");
-        assert_eq!(
-            actual.encode(),
-            header.encode(),
-            "remove reply header/order"
-        );
-        assert_eq!(blob, bytes, "remove reply attributes/order");
+fn expect(c: &mut Conn, header: Header, bytes: &[u8]) {
+    let (actual, blob) = c.recv().expect("frame before timeout");
+    assert_eq!(actual.encode(), header.encode(), "frame header/order");
+    assert_eq!(blob, bytes, "frame attributes/order");
+}
+
+// Two peers with the same local identity, no ACL files or privilege required.
+fn notify(sock: &str) {
+    let mut publisher = Conn::open(sock);
+    let mut listener = Conn::open(sock);
+    let first = publisher.add_object(None, &[]);
+    let last = publisher.add_object(None, &[]);
+    let a = listener.add_object(None, &[]);
+    let b = listener.add_object(None, &[]);
+    for (sub, target) in [(a, first), (a, first), (b, first), (a, last)] {
+        let mut req = BlobBuf::new();
+        req.put_u32(attr::OBJID, sub).put_u32(attr::TARGET, target);
+        let (code, frames) = listener.request(ty::SUBSCRIBE, 0, &mut req);
+        assert!(code == 0 && frames.is_empty());
     }
+    for id in [first, last] {
+        let mut msg = BlobBuf::new();
+        msg.put_u32(attr::OBJID, id).put_u8(attr::ACTIVE, 1);
+        expect(
+            &mut publisher,
+            Header {
+                ty: ty::NOTIFY,
+                seq: 1,
+                peer: 0,
+            },
+            msg.as_bytes(),
+        );
+    }
+
+    let user = owrt_platform::identity::user_name(rustix::process::geteuid().as_raw()).unwrap();
+    let group = owrt_platform::identity::group_name(rustix::process::getegid().as_raw()).unwrap();
+    let mut data = BlobBuf::new();
+    data.msg_u32("value", 61);
+    for (seq, no_reply) in [(100, false), (101, true)] {
+        let mut req = BlobBuf::new();
+        req.put_u32(attr::OBJID, first)
+            .put_string(attr::METHOD, "changed")
+            .put(attr::DATA, data.payload());
+        if no_reply {
+            req.put_u8(attr::NO_REPLY, 1);
+        }
+        publisher.send(ty::NOTIFY, seq, first, &mut req);
+        if !no_reply {
+            let mut ack = BlobBuf::new();
+            ack.put_u32(attr::OBJID, first);
+            let list = ack.nest_start(attr::SUBSCRIBERS);
+            for id in [b, a, a] {
+                ack.put_u32(0, id);
+            }
+            ack.nest_end(list);
+            ack.put_u32(attr::STATUS, 0);
+            expect(
+                &mut publisher,
+                Header {
+                    ty: ty::STATUS,
+                    seq,
+                    peer: first,
+                },
+                ack.as_bytes(),
+            );
+        }
+        for id in [b, a, a] {
+            let mut call = BlobBuf::new();
+            if no_reply {
+                call.put_u8(attr::NO_REPLY, 1);
+            }
+            call.put_u32(attr::OBJID, id)
+                .put_string(attr::METHOD, "changed")
+                .put_string(attr::USER, &user)
+                .put_string(attr::GROUP, &group)
+                .put(attr::DATA, data.payload());
+            expect(
+                &mut listener,
+                Header {
+                    ty: ty::INVOKE,
+                    seq,
+                    peer: publisher.id,
+                },
+                call.as_bytes(),
+            );
+        }
+    }
+    // A PING barrier distinguishes no reply from an ACK that arrived late.
+    let (code, frames) = publisher.request(ty::PING, 0, &mut BlobBuf::new());
+    assert!(code == 0 && frames.len() == 1 && frames[0].0.ty == ty::DATA);
+    drop(publisher);
+    for (target, sub, seq) in [(last, a, 1), (first, b, 1), (first, a, 2), (first, a, 3)] {
+        let mut msg = BlobBuf::new();
+        msg.put_u32(attr::OBJID, sub).put_u32(attr::TARGET, target);
+        expect(
+            &mut listener,
+            Header {
+                ty: ty::UNSUBSCRIBE,
+                seq,
+                peer: 0,
+            },
+            msg.as_bytes(),
+        );
+    }
+    println!("notify: active=2 ack=1 invoke=6 unsubscribe=4 ordered=true exact_frames=true");
+}
+
+fn remove_reply(sock: &str) {
     fn start(c: &mut Conn, id: u32, type_id: Option<u32>) -> (Header, Vec<u8>, Vec<u8>) {
         let header = Header {
             ty: ty::REMOVE_OBJECT,
@@ -1054,12 +1159,13 @@ fn fd_boundary(sock: &str, read_ahead_contract: bool) -> bool {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 3 {
-        eprintln!("usage: wireprobe <socket> <pathless|events|monitor|release|remove_reply|aclquery|utf8|slowlookup|monitor_lookup|fd_boundary|fd_boundary_read_ahead>");
+        eprintln!("usage: wireprobe <socket> <pathless|notify|events|object_events|monitor|release|remove_reply|aclquery|utf8|slowlookup|monitor_lookup|method_acl|fd_boundary|fd_boundary_read_ahead>");
         std::process::exit(2);
     }
     let sock = &args[1];
     match args[2].as_str() {
         "pathless" => pathless(sock),
+        "notify" => notify(sock),
         "events" => events(sock),
         "object_events" => object_events(sock),
         "monitor" => monitor(sock),

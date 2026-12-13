@@ -1,4 +1,5 @@
 //! libc-compatible text/regex operations, with no pointer escaping.
+pub use crate::clock::local_epoch;
 use std::ffi::CString;
 
 extern "C" {
@@ -62,40 +63,6 @@ pub fn regex_matches(s: &str, pattern: &str) -> bool {
     // SAFETY: frees the compiled regex exactly once.
     unsafe { regfree(reg.0.as_mut_ptr()) };
     hit
-}
-
-#[repr(C)]
-struct Tm {
-    tm_sec: i32,
-    tm_min: i32,
-    tm_hour: i32,
-    tm_mday: i32,
-    tm_mon: i32,
-    tm_year: i32,
-    tm_wday: i32,
-    tm_yday: i32,
-    tm_isdst: i32,
-    tm_gmtoff: i64,
-    tm_zone: *const u8,
-}
-
-unsafe extern "C" {
-    fn time(value: *mut i64) -> i64;
-    fn localtime_r(value: *const i64, out: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-}
-
-pub fn local_epoch() -> Option<i64> {
-    // SAFETY: scalar time query; localtime_r initializes one correctly aligned
-    // Linux64 tm. No libc-owned string pointer is returned to the caller.
-    unsafe {
-        let now = time(std::ptr::null_mut());
-        let mut tm = std::mem::MaybeUninit::<Tm>::uninit();
-        if localtime_r(&now, tm.as_mut_ptr().cast()).is_null() {
-            None
-        } else {
-            Some(now + tm.assume_init().tm_gmtoff)
-        }
-    }
 }
 
 unsafe extern "C" {

@@ -189,18 +189,38 @@ fn read_response(peer: &mut TcpStream) -> Vec<u8> {
 }
 
 fn mask_date(response: &[u8]) -> Vec<u8> {
-    let text = String::from_utf8_lossy(response);
-    text.lines()
-        .map(|l| {
-            if l.starts_with("Date: ") {
-                "Date: MASKED"
-            } else {
-                l
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        .into_bytes()
+    const PREFIX: &str = "\r\nDate: ";
+    let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = std::str::from_utf8(&response[..end]).unwrap();
+    let (before, rest) = head.split_once(PREFIX).expect("missing response date");
+    assert!(!rest.contains(PREFIX), "duplicate response date");
+    let date = rest.split("\r\n").next().unwrap();
+    let stamp = http::parse_http_date(date).expect("invalid response date");
+    assert_eq!(date, http::http_date(stamp));
+    let start = before.len() + PREFIX.len();
+    let mut masked = response.to_vec();
+    masked[start..start + date.len()].fill(b'_');
+    masked
+}
+
+#[test]
+fn masking_preserves_status_framing_and_binary_body() {
+    let body = b"\xff\xfe\r\nDate: a line in the body\n";
+    let wire = |seconds| {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nDate: {}\r\n\r\n",
+            http::http_date(seconds)
+        );
+        [head.as_bytes(), body].concat()
+    };
+    let expected = [
+        b"HTTP/1.1 200 OK\r\nDate: _____________________________\r\n\r\n".as_slice(),
+        body,
+    ]
+    .concat();
+    for time in [1, 86_401] {
+        assert_eq!(mask_date(&wire(time)), expected);
+    }
 }
 
 /// The same request through the existing thread path, for byte comparison.

@@ -1,5 +1,6 @@
 //! JSONL diagnostics for configuration comparison, delivery and fatal errors.
 
+use std::ffi::OsStr;
 use std::io::{self, Write};
 
 pub struct Trace<W: Write> {
@@ -14,14 +15,19 @@ impl<W: Write> Trace<W> {
     pub fn comparison(
         &mut self,
         compared_count: usize,
-        changed: &[String],
+        changed: &[&OsStr],
         new_baseline_count: usize,
     ) -> io::Result<()> {
         write!(
             self.writer,
             "{{\"schema\":1,\"kind\":\"comparison\",\"compared_count\":{compared_count},\"changed_entries\":["
         )?;
-        write_strings(&mut self.writer, changed)?;
+        for (index, name) in changed.iter().enumerate() {
+            if index > 0 {
+                self.writer.write_all(b",")?;
+            }
+            write!(self.writer, "\"{}\"", escape(&name.to_string_lossy()))?;
+        }
         writeln!(
             self.writer,
             "],\"new_baseline_count\":{new_baseline_count}}}"
@@ -77,16 +83,6 @@ impl<W: Write> Trace<W> {
     }
 }
 
-fn write_strings(writer: &mut impl Write, values: &[String]) -> io::Result<()> {
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            write!(writer, ",")?;
-        }
-        write!(writer, "\"{}\"", escape(value))?;
-    }
-    Ok(())
-}
-
 pub fn escape(value: &str) -> String {
     // Escaping only replaces ASCII bytes with ASCII sequences; UTF-8 input
     // therefore remains UTF-8 without a second, drifting implementation.
@@ -95,7 +91,32 @@ pub fn escape(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::escape;
+    use super::{escape, OsStr, Trace};
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn comparison_renders_borrowed_names_in_order_and_lossy_only_in_the_trace() {
+        let mut bytes = Vec::new();
+        Trace::new(&mut bytes)
+            .comparison(
+                3,
+                &[
+                    OsStr::new("x\"y"),
+                    OsStr::from_bytes(b"raw\xff"),
+                    OsStr::new("x\"y"),
+                ],
+                1,
+            )
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(bytes).unwrap(),
+            concat!(
+                r#"{"schema":1,"kind":"comparison","compared_count":3,"#,
+                r#""changed_entries":["x\"y","raw�","x\"y"],"new_baseline_count":1}"#,
+                "\n"
+            )
+        );
+    }
 
     #[test]
     fn json_escape_covers_control_characters() {

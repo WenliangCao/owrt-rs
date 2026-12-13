@@ -80,7 +80,7 @@ R134 候选使用事件循环共享的 4096 字节读前缓冲，完整帧借用
   当前 Rust 和匹配 C 在空队列的下一次部分写入时都会重设 offset；不能仅凭残值存在
   推断下一条消息从错误位置续传。单条近上限消息的拒绝/部分交付仍是独立边界，
   不在本次 prefix 多消息累计背压修复的覆盖范围内。
-- 队列排空且收到 `ULOOP_WRITE` 时处理 `cmd_queue`（见 §4 lookup），空了就退回只监听 READ。
+- 队列排空且收到 `ULOOP_WRITE` 时处理 `cmd_queue`（见 §5 LOOKUP），空了就退回只监听 READ。
 
 ## 4. ID 分配
 
@@ -88,13 +88,13 @@ R134 候选使用事件循环共享的 4096 字节读前缓冲，完整帧借用
 冲突就重取。client id 与 object id 用同一套规则、各自独立的表。
 
 R134 候选改为线程内计数器加带密钥哈希，包括 client/object/type ID；保留保留值过滤
-与活跃 ID 碰撞重试。固定 Rust 1.98.1 的
+与活跃 ID 碰撞重试。R134 当时使用的 Rust 1.98.1 的
 [RandomState 实现](https://raw.githubusercontent.com/rust-lang/rust/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/hash/random.rs)
 使用 SipHash-1-3 和线程内缓存种子；
 [Linux 种子路径](https://raw.githubusercontent.com/rust-lang/rust/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/sys/random/linux.rs)
 不等待 CRNG 初始化。它不是 CSPRNG 等价性保证：早期种子的质量会被保留，
 后续不会像 C 的逐次系统随机数调用那样获得新熵。ID 仍只用于寻址，所有权和 ACL
-检查独立执行。此处记录机制和边界，不宣称其随机安全性与 C 完全相同。
+检查独立执行。当前 crate 要求 Rust 1.100.1，不依赖上述哈希内部实现。此处记录机制和边界，不宣称其随机安全性与 C 完全相同。
 
 系统对象固定 id：`EVENT=1`、`ACL=2`、`MONITOR=3`。它们 `client == NULL`，走内建 `recv_msg`。
 
@@ -116,13 +116,13 @@ libubus 的请求不会完成，调用方一路超时（`UBUS_STATUS_TIMEOUT`）
 | type | 行为 |
 |---|---|
 | `PING` | 原消息改成 `DATA` 回给自己，再回 `STATUS(0)` |
-| `ADD_OBJECT` | 见 §5 |
-| `REMOVE_OBJECT` | 见 §5 |
+| `ADD_OBJECT` | 见 §6 |
+| `REMOVE_OBJECT` | 见 §6 |
 | `LOOKUP` | 见下 |
-| `INVOKE` | 见 §6 |
-| `STATUS` / `DATA` | 对象回复，见 §6 |
-| `SUBSCRIBE` / `UNSUBSCRIBE` | 见 §7 |
-| `NOTIFY` | 见 §7 |
+| `INVOKE` | 见 §7 |
+| `STATUS` / `DATA` | 对象回复，见 §7 |
+| `SUBSCRIBE` / `UNSUBSCRIBE` | 见 §8 |
+| `NOTIFY` | 见 §8 |
 
 **LOOKUP**：无 `OBJPATH` 时遍历整棵 path 树（strcmp 序）；每发一个就检查 `tx_queue`，
 一旦非空就把命令连同「下一个对象」入 `cmd_queue` 并返回 `-2`，等可写时继续。
@@ -135,7 +135,8 @@ source05 均实测只发 62 条 DATA 后返回成功 STATUS。Rust 现在与无�
 续传点使用 owned 字节路径下界，删除/重建对象不会重复已经交付的项；若剩余匹配项
 全部删除，则结束为成功，只有最初就无匹配的请求返回 NOT_FOUND。当前查询结束时若
 又产生缓冲，下一条排队 LOOKUP 继续等待排空。PING 等非 LOOKUP 回复仍可先行完成。
-复现与验证：`tools/r93_ubusd_prefix_probe.py`，原版失败不能算通过或低 CPU 优势。
+历史探针见 `62e2af1bbc:tools/r93_ubusd_prefix_probe.py`；现行回归见
+`server.rs` 的 `prefix_lookup_` 系列。原版失败不能算通过或低 CPU 优势。
 
 每个对象由 `ubusd_send_obj` 发出：**无 type 的对象直接跳过**；方法按 ACL `ACCESS` 逐个过滤；
 `cnt || !all_cnt` 才发送（一个方法都看不见且该类型有方法时，整个对象对该客户端不可见）。
@@ -156,6 +157,9 @@ ARRAY/TABLE 不额外检查）。
 有 `OBJPATH` → 先过 ACL `PUBLISH`；`strdup` 后插入 path 树，**重名插入失败即整个对象创建失败**
 （回 `INVALID_ARGUMENT`）；成功则发 `ubus.object.add` 事件。
 回复：总是 `OBJID`；只有当请求带 `SIGNATURE` 且类型创建成功时才带 `OBJTYPE`。
+
+Rust 在对象槽空闲后才取得类型引用；同时给出 OBJTYPE 和 SIGNATURE 时，不因找不到
+指定类型而改用新签名。类型的最后一个引用随对象释放，失败的同名注册不增加引用。
 
 **REMOVE_OBJECT**：必须是属主，否则 `PERMISSION_DENIED`；对象不存在 `NOT_FOUND`。
 回复带 `OBJID`，并且**当 `type->refcount == 1`（即将销毁）时带 `OBJTYPE`**。
@@ -190,6 +194,11 @@ ARRAY/TABLE 不额外检查）。
 （每个订阅者 id，attr id = 0）+ `STATUS=0`。然后对每个订阅者转发一条 `INVOKE`
 （`no_reply` 时 payload 带 `NO_REPLY=1`）。返回 `-1`。
 
+同一对对象可以重复订阅，每次对应两端各一条记录，退订只移除最新的一个匹配；
+通知、确认列表和断开清理从新到旧。Rust 在两端都存在且不同的情况下才同时修改两边，
+内部向量尾部是最新条目。断开时先取走所拥有的对象列表，仍按上述顺序逐个释放；
+同样按从新到旧的顺序返回 ACL query 条目。
+
 ## 9. 事件对象（id 1）
 
 `register`：`{pattern: string, object: u32}`。`object < 1024` → `PERMISSION_DENIED`；
@@ -219,10 +228,14 @@ root 完全不受 ACL 约束。其余按字典序遍历 acl 树，同样的单�
 **加载**（`ubusd_acl_load`，启动时和 SIGHUP 时）：glob `<acl_dir>/*.json`；
 **必须是普通文件、`st_uid == 0 && st_gid == 0`、且不含 `S_IWOTH|S_IWGRP|S_IXOTH`**，
 否则记日志跳过。文件里 `user` 优先于 `group`；两者都没有则整个文件忽略。
-`getpwnam`/`getgrnam` 查不到时 uid/gid 记为 **0**（不是 -1）——即匹配 root，这是原版行为。
-加载完 `ubusd_acl_seq++` 并广播 `ubus.acl.sequence`。
+`getpwnam`/`getgrnam` 查不到时 uid/gid 记为 **0**（不是 -1）。用户项按 uid 比较；
+组项仍会比较主组和附加组，不能把 gid 0 简化为只匹配 uid 0。
+glob 未命中（包括目录不存在）时保留旧表和序号，不广播。命中后即使所有候选都被跳过，
+也替换为本轮结果，序号按 u32 加一并广播 `ubus.acl.sequence`。
 
 `query` 方法：返回 `{seq, acl: [...]}`，只包含调用方自己注册的、且有 `acl` 私有字段的对象。
+同一路径命中的多个私有表不合并：按模式键升序，键相等时保留加载顺序。
+只有私有表或标签但没有方法的条目不授予调用权限。
 
 **客户端凭据**：`SO_PEERCRED` 拿 uid/gid/pid；`getpwuid`/`getgrgid` 任一失败则**拒绝该连接**。
 附加组从 `/proc/<pid>/status` 的 `Groups:` 行读，最多 64 个。
@@ -252,8 +265,28 @@ type = `UBUS_MSG_MONITOR`，seq = 每个监听者自己的 `++m->seq`。
 1.6 KB 签名慢 13.5%、6.6 KB 签名慢 19.1%；改成复用一个 `scratch` 缓冲区后变成 -4.8% / -5.1%。
 对象数量本身不是因素（10/160 个小对象两端持平）。
 
-回复也按 C 的做法**借用而不是拷贝**：队列为空时直接从装配缓冲区写进 socket，
-只有 socket 没收完的部分才分配。
+队列为空时，Rust 直接借用装配缓冲区写 socket。短写后或已有积压时，按帧核算**未发送**
+字节；获准入队才接管或复制**完整**帧，另记首帧已写偏移。计费长度不等于持有的内存。
+合并发送仍逐帧应用上限，已交付的 fd 不在续写时重发。每条通知仅装配一次转发体，
+按实际写入的 OBJID 位置逐次替换，已入队的副本不受复用影响。只有同时存在多个监听者时
+才涉及它们彼此的投递顺序；每个监听者保留独立序号。通知结束后若本次使用了装配缓冲区，
+按现有的事件批次预算（16 KiB）限制留存容量，不限制合法的单条消息大小。
+
+本地验证（不连接设备）：
+
+```sh
+cd components/ubusd
+cargo test --locked --bin ubusd-rs
+cargo run --locked --release --example acl_memory
+cargo run --locked --release --example profile -- 4000 notify
+cargo run --locked --release --example profile -- 120 lifecycle
+```
+
+`acl_memory` 只测合成文档从 JSON 到条目的堆申请、峰值及留存。5 份文档对应
+§0 的文件数量；每份 1、8、64 条路径是规模扫描，不是设备实测分布。排除文件读取、
+用户/组查询、合并和排序。两个 profile 场景使用本地 socket 对，分别观察订阅者数量、ACK、monitor 的影响，以及
+注册、ACL 查询、断开的整轮开销。分配计数包含输入副本；这些是合成负载，不代表路由器吞吐量。
+`wireprobe <socket> notify` 仅用于独立测试实例，检查重复订阅、确认、转发及断开顺序。
 
 ## 14. 已知缺口与有意差异
 
@@ -276,6 +309,7 @@ type = `UBUS_MSG_MONITOR`，seq = 每个监听者自己的 `++m->seq`。
 - TARGET 长于 4 字节时使用前 4 字节；声明长度不足 4 时有意返回 INVALID_ARGUMENT，
   不复刻原版跨 attribute 读取。合同例子中原版读到其它字节后回 NOT_FOUND，并不构成合法短字段。
 
+历史探针均在提交 `62e2af1bbc` 的 `tools/` 下，可用 `git show 62e2af1bbc:tools/<文件名>` 查看。
 原版/R89 反例与候选门：`r92_recovery_probe.py`；原始报文、debug build 补齐断言与非 root ACL
 可见性：`r92_compat_probe.py` 的 `ubusd_wire`、`ubusd_acl_types`。
 
@@ -291,7 +325,7 @@ listener，并在 100 ms 后重试。已有客户端断开可提前触发重试�
 100 ms 重试期限。正常状态没有周期唤醒。移除监听本身失败时返回事件循环错误，避免
 带着永久可读的失效 listener 空转。
 
-探针 `tools/r93_ubusd_accept_probe.py GNU_BINARY OUTPUT` 在 Linux 的独立 Unix socket
+历史探针 `62e2af1bbc:tools/r93_ubusd_accept_probe.py` 在 Linux 的独立 Unix socket
 上保留一个持续 PING 的客户端，再排队第二个连接。单次 `EINTR`/`ECONNABORTED`、
 短时错误流、`ENFILE`/`ENOMEM`/`ENOBUFS`/未知错误通过 `LD_PRELOAD` 注入；`EMFILE`
 则实际耗尽测试子进程的 96-FD 限额，再只释放占位 FD。恢复条件是两个客户端均未断开时

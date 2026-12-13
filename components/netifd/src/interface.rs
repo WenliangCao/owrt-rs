@@ -149,12 +149,19 @@ impl Route {
 /// `route_cmp`: longest mask first, then metric, then flags **descending**,
 /// then sourcemask, table, source and target. netifd keeps routes in a vlist
 /// ordered by this, and the status prints them in that order.
+// Keep one comparator shared by sorting, lookup and removal instead
+// of inlining the mixed-family comparison into each loop.
+#[inline(never)]
 pub fn route_order(a: &Route, b: &Route) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    fn key_bytes(ip: IpAddr) -> Vec<u8> {
-        match ip {
-            IpAddr::V4(v) => v.octets().to_vec(),
-            IpAddr::V6(v) => v.octets().to_vec(),
+    // The vlist compares raw octets, not the address-family tag. Equal
+    // four-byte prefixes sort before the longer IPv6 key, as before.
+    fn addr_order(a: IpAddr, b: IpAddr) -> std::cmp::Ordering {
+        use IpAddr::{V4, V6};
+        match (a, b) {
+            (V4(a), V4(b)) => a.octets().cmp(&b.octets()),
+            (V6(a), V6(b)) => a.octets().cmp(&b.octets()),
+            (V4(a), V6(b)) => a.octets().as_slice().cmp(&b.octets()),
+            (V6(a), V4(b)) => a.octets().as_slice().cmp(&b.octets()),
         }
     }
     if a.mask != b.mask {
@@ -172,10 +179,7 @@ pub fn route_order(a: &Route, b: &Route) -> std::cmp::Ordering {
     if a.table != b.table {
         return a.table.cmp(&b.table);
     }
-    match key_bytes(a.source).cmp(&key_bytes(b.source)) {
-        Ordering::Equal => key_bytes(a.target).cmp(&key_bytes(b.target)),
-        o => o,
-    }
+    addr_order(a.source, b.source).then_with(|| addr_order(a.target, b.target))
 }
 
 /// A delegated prefix and what has been assigned out of it.
@@ -309,39 +313,27 @@ pub fn find_by_name<'a>(interfaces: &'a [Interface], name: &str) -> Option<&'a I
     interfaces.get(at).filter(|i| i.name == name)
 }
 
-/// An address's text on the stack: the same `Display` output as
-/// `to_string()` (longest IPv6 form is 45 bytes) without a heap allocation
-/// per field, which a 32-interface dump pays hundreds of times.
-struct IpText {
-    buf: [u8; 48],
-    len: usize,
-}
-
-impl IpText {
-    fn of(addr: &IpAddr) -> IpText {
-        use std::io::Write;
-        let mut text = IpText {
-            buf: [0u8; 48],
-            len: 0,
-        };
-        let mut cursor = std::io::Cursor::new(&mut text.buf[..]);
-        // Display of an IpAddr never exceeds 45 bytes.
-        let _ = write!(cursor, "{addr}");
-        text.len = cursor.position() as usize;
-        text
+/// Copy the standard IP display, with a suffix only for route sources.
+/// IPs occupy at most 45 ASCII bytes; a slash and decimal u8 add at most four.
+fn put_ip(b: &mut BlobBuf, name: &str, addr: IpAddr, mask: Option<u8>) {
+    use std::io::Write;
+    let mut buf = [0u8; 45 + 1 + 3];
+    let mut cursor = std::io::Cursor::new(&mut buf[..]);
+    match mask {
+        Some(bits) => write!(cursor, "{addr}/{bits}"),
+        None => write!(cursor, "{addr}"),
     }
-
-    fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
-    }
+    .expect("IP text and mask fit 49 bytes");
+    let len = cursor.position() as usize;
+    b.msg_string_bytes(name, &buf[..len]);
 }
 
 fn put_addr(b: &mut BlobBuf, a: &Address) {
     let t = b.msg_open_table("");
-    b.msg_string("address", IpText::of(&a.addr).as_str());
+    put_ip(b, "address", a.addr, None);
     b.msg_u32("mask", a.mask as u32);
     if let Some(p) = a.point_to_point {
-        b.msg_string("ptpaddress", IpText::of(&p).as_str());
+        put_ip(b, "ptpaddress", p, None);
     }
     // Only a lifetime-bearing address needs the clock; static addresses are
     // the common case and a dump touches every one of them.
@@ -362,9 +354,9 @@ fn put_addr(b: &mut BlobBuf, a: &Address) {
 
 fn put_route(b: &mut BlobBuf, r: &Route) {
     let t = b.msg_open_table("");
-    b.msg_string("target", IpText::of(&r.target).as_str());
+    put_ip(b, "target", r.target, None);
     b.msg_u32("mask", r.mask as u32);
-    b.msg_string("nexthop", IpText::of(&r.nexthop).as_str());
+    put_ip(b, "nexthop", r.nexthop, None);
     if r.flags & devroute::TYPE != 0 {
         b.msg_u32("type", r.ty);
     }
@@ -385,16 +377,16 @@ fn put_route(b: &mut BlobBuf, r: &Route) {
     }
     // `source` is always printed, as "<address>/<sourcemask>", even when the
     // source is unspecified and the mask is zero.
-    b.msg_string("source", &format!("{}/{}", r.source, r.sourcemask));
+    put_ip(b, "source", r.source, Some(r.sourcemask));
     b.msg_close(t);
 }
 
 fn put_neighbor(b: &mut BlobBuf, n: &Neighbor) {
     let t = b.msg_open_table("");
     if let Some(m) = n.mac {
-        b.msg_string("mac", &crate::device::format_macaddr(&m));
+        b.msg_string_bytes("mac", &crate::device::mac_bytes(&m));
     }
-    b.msg_string("address", &n.addr.to_string());
+    put_ip(b, "address", n.addr, None);
     if n.proxy != 0 {
         b.msg_u32("proxy", n.proxy);
     }
@@ -429,7 +421,7 @@ impl IpSettings {
             return;
         }
         for d in &self.dns_servers {
-            b.msg_string("", &d.to_string());
+            put_ip(b, "", *d, None);
         }
     }
 
@@ -451,7 +443,7 @@ impl IpSettings {
     fn dump_prefixes(b: &mut BlobBuf, prefixes: &[Prefix]) {
         for p in prefixes {
             let t = b.msg_open_table("");
-            b.msg_string("address", &p.addr.to_string());
+            put_ip(b, "address", p.addr.into(), None);
             b.msg_u32("mask", p.length as u32);
             let now = rtime();
             if let Some(v) = p.preferred_until {
@@ -464,7 +456,7 @@ impl IpSettings {
             let c = b.msg_open_table("assigned");
             for (name, addr, len) in &p.assigned {
                 let d = b.msg_open_table(name);
-                b.msg_string("address", &addr.to_string());
+                put_ip(b, "address", (*addr).into(), None);
                 b.msg_u32("mask", *len as u32);
                 b.msg_close(d);
             }
@@ -542,10 +534,10 @@ impl Interface {
                 b.msg_u32("ip6weight", self.assignment_weight);
             }
 
-            self.dump_ip_block(b, true, proto_prefixes);
+            self.dump_ip_block(b, Some(proto_prefixes));
 
             let inactive = b.msg_open_table("inactive");
-            self.dump_inactive_block(b);
+            self.dump_ip_block(b, None);
             b.msg_close(inactive);
         }
 
@@ -577,8 +569,10 @@ impl Interface {
         }
     }
 
-    /// The enabled lists: config entries then protocol entries, per list.
-    fn dump_ip_block(&self, b: &mut BlobBuf, enabled: bool, proto_prefixes: &[Prefix]) {
+    /// Both views emit each list in config-then-protocol order. Only the
+    /// enabled view has a prefix section, even when its live slice is empty.
+    fn dump_ip_block(&self, b: &mut BlobBuf, proto_prefixes: Option<&[Prefix]>) {
+        let enabled = proto_prefixes.is_some();
         let a = b.msg_open_array("ipv4-address");
         self.config_ip.dump_addresses(b, false, enabled);
         self.proto_ip.dump_addresses(b, false, enabled);
@@ -587,31 +581,9 @@ impl Interface {
         self.config_ip.dump_addresses(b, true, enabled);
         self.proto_ip.dump_addresses(b, true, enabled);
         b.msg_close(a);
-        let a = b.msg_open_array("ipv6-prefix");
-        IpSettings::dump_prefixes(b, &self.config_ip.prefixes);
-        IpSettings::dump_prefixes(b, proto_prefixes);
-        b.msg_close(a);
-        let a = b.msg_open_array("ipv6-prefix-assignment");
-        for p in &self.prefix_assignments {
-            let t = b.msg_open_table("");
-            b.msg_string("address", &p.addr.to_string());
-            b.msg_u32("mask", p.length as u32);
-            let now = rtime();
-            if let Some(v) = p.preferred_until {
-                b.msg_u32("preferred", preferred_left(v, now));
-            }
-            if let Some(v) = p.valid_until {
-                b.msg_u32("valid", valid_left(v, now));
-            }
-            let c = b.msg_open_table("local-address");
-            if let Some((addr, len)) = &p.local {
-                b.msg_string("address", &addr.to_string());
-                b.msg_u32("mask", *len as u32);
-            }
-            b.msg_close(c);
-            b.msg_close(t);
+        if let Some(prefixes) = proto_prefixes {
+            self.dump_prefix_block(b, prefixes);
         }
-        b.msg_close(a);
         let a = b.msg_open_array("route");
         self.config_ip.dump_routes(b, enabled);
         self.proto_ip.dump_routes(b, enabled);
@@ -630,32 +602,31 @@ impl Interface {
         b.msg_close(a);
     }
 
-    /// The `inactive` table holds the same lists with `enabled == false`, but
-    /// not the two prefix lists — those have no inactive form.
-    fn dump_inactive_block(&self, b: &mut BlobBuf) {
-        let a = b.msg_open_array("ipv4-address");
-        self.config_ip.dump_addresses(b, false, false);
-        self.proto_ip.dump_addresses(b, false, false);
+    fn dump_prefix_block(&self, b: &mut BlobBuf, proto_prefixes: &[Prefix]) {
+        let a = b.msg_open_array("ipv6-prefix");
+        IpSettings::dump_prefixes(b, &self.config_ip.prefixes);
+        IpSettings::dump_prefixes(b, proto_prefixes);
         b.msg_close(a);
-        let a = b.msg_open_array("ipv6-address");
-        self.config_ip.dump_addresses(b, true, false);
-        self.proto_ip.dump_addresses(b, true, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("route");
-        self.config_ip.dump_routes(b, false);
-        self.proto_ip.dump_routes(b, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("dns-server");
-        self.config_ip.dump_dns_servers(b, false);
-        self.proto_ip.dump_dns_servers(b, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("dns-search");
-        self.config_ip.dump_dns_search(b, false);
-        self.proto_ip.dump_dns_search(b, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("neighbors");
-        self.config_ip.dump_neighbors(b, false);
-        self.proto_ip.dump_neighbors(b, false);
+        let a = b.msg_open_array("ipv6-prefix-assignment");
+        for p in &self.prefix_assignments {
+            let t = b.msg_open_table("");
+            put_ip(b, "address", p.addr.into(), None);
+            b.msg_u32("mask", p.length as u32);
+            let now = rtime();
+            if let Some(v) = p.preferred_until {
+                b.msg_u32("preferred", preferred_left(v, now));
+            }
+            if let Some(v) = p.valid_until {
+                b.msg_u32("valid", valid_left(v, now));
+            }
+            let c = b.msg_open_table("local-address");
+            if let Some((addr, len)) = &p.local {
+                put_ip(b, "address", (*addr).into(), None);
+                b.msg_u32("mask", *len as u32);
+            }
+            b.msg_close(c);
+            b.msg_close(t);
+        }
         b.msg_close(a);
     }
 }
@@ -663,6 +634,7 @@ impl Interface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owrt_ubus::json::{parse, Json};
 
     #[test]
     fn named_lookup_preserves_first_match_and_tracks_list_changes() {
@@ -694,104 +666,99 @@ mod tests {
         }
     }
 
-    fn json(i: &Interface) -> String {
+    fn json(i: &Interface) -> Json {
         let mut b = BlobBuf::new();
         i.dump_status_with(&mut b, 5, &i.proto_ip.prefixes);
-        owrt_ubus::convert::fields_to_json(b.payload())
-            .unwrap()
-            .to_compact()
+        owrt_ubus::convert::fields_to_json(b.payload()).unwrap()
     }
 
     #[test]
-    fn a_down_interface_stops_before_the_ip_block() {
-        let mut i = Interface::new("lan");
-        i.proto = Some("static".into());
-        i.device = Some("br-lan".into());
-        let j = json(&i);
-        assert!(j.contains("\"up\":false"), "{j}");
-        assert!(!j.contains("uptime"), "{j}");
-        assert!(!j.contains("ipv4-address"), "{j}");
-        // the data table is emitted whatever the state
-        assert!(j.contains("\"data\""), "{j}");
-    }
+    fn status_preserves_wire_types_order_and_omissions_in_each_state() {
+        use owrt_ubus::blob::{
+            fields,
+            MsgType::{self, *},
+        };
 
-    #[test]
-    fn an_up_interface_prints_every_list_even_when_empty() {
+        const ADDRESSES: [&str; 2] = ["ipv4-address", "ipv6-address"];
+        const PREFIXES: [&str; 2] = ["ipv6-prefix", "ipv6-prefix-assignment"];
+        const REST: [&str; 4] = ["route", "dns-server", "dns-search", "neighbors"];
         let mut i = Interface::new("lan");
-        i.state = State::Up;
         i.available = true;
-        i.autostart = true;
         i.l3_device = Some("br-lan".into());
         i.proto = Some("static".into());
         i.device = Some("br-lan".into());
-        let j = json(&i);
-        for k in [
-            "uptime",
-            "l3_device",
-            "metric",
-            "dns_metric",
-            "delegation",
-            "ipv4-address",
-            "ipv6-address",
-            "ipv6-prefix",
-            "ipv6-prefix-assignment",
-            "route",
-            "dns-server",
-            "dns-search",
-            "neighbors",
-            "inactive",
+        for (state, updates, values) in [
+            (State::Down, 0, &[][..]),
+            (State::Setup, 15, &[]),
+            (State::Teardown, 15, &[]),
+            (State::Up, 0, &[]),
+            (State::Up, updated::ADDRESS, &["addresses"]),
+            (
+                State::Up,
+                updated::ROUTE | updated::DATA,
+                &["routes", "data"],
+            ),
+            (State::Up, 15, &["addresses", "routes", "prefixes", "data"]),
         ] {
-            assert!(j.contains(&format!("\"{k}\"")), "{k} missing from {j}");
+            i.state = state;
+            i.updated = updates;
+            let mut b = BlobBuf::new();
+            i.dump_status_with(&mut b, 77, &[]);
+            let mut rows = fields(b.payload());
+            let mut take = |name: &str, ty: MsgType| {
+                let row = rows.next().unwrap();
+                assert_eq!((row.name, row.ty), (name, ty as u32), "{state:?}");
+                row
+            };
+            let up = state == State::Up;
+            for (key, value) in [
+                ("up", up),
+                ("pending", state == State::Setup),
+                ("available", true),
+                ("autostart", false),
+                ("dynamic", false),
+            ] {
+                assert_eq!(take(key, Int8).as_bool(), Some(value));
+            }
+            if up {
+                assert_eq!(take("uptime", Int32).as_u32(), Some(77));
+                assert_eq!(take("l3_device", String).as_str(), Some("br-lan"));
+            }
+            assert_eq!(take("proto", String).as_str(), Some("static"));
+            assert_eq!(take("device", String).as_str(), Some("br-lan"));
+            if up {
+                if !values.is_empty() {
+                    assert!(fields(take("updated", Array).data)
+                        .map(|f| (f.name, f.as_str().unwrap()))
+                        .eq(values.iter().map(|&value| ("", value))));
+                }
+                assert_eq!(take("metric", Int32).as_u32(), Some(0));
+                assert_eq!(take("dns_metric", Int32).as_u32(), Some(0));
+                assert!(take("delegation", Int8).as_bool().unwrap());
+                for key in ADDRESSES.into_iter().chain(PREFIXES).chain(REST) {
+                    assert!(take(key, Array).data.is_empty());
+                }
+                let inactive = fields(take("inactive", Table).data);
+                assert!(inactive.map(|f| (f.name, f.ty, f.data.len())).eq(ADDRESSES
+                    .into_iter()
+                    .chain(REST)
+                    .map(|key| (key, Array as u32, 0))));
+            }
+            assert!(take("data", Table).data.is_empty());
+            assert!(rows.next().is_none());
         }
-        // updated is omitted when nothing has been updated
-        assert!(!j.contains("\"updated\""), "{j}");
+    }
+
+    fn lists(status: &Json, name: &str, active: &str, inactive: &str) {
+        assert_eq!(status.get(name), Some(&parse(active).unwrap()));
+        assert_eq!(
+            status.get("inactive").unwrap().get(name),
+            Some(&parse(inactive).unwrap())
+        );
     }
 
     #[test]
-    fn the_status_field_order_matches_the_c() {
-        let mut i = Interface::new("lan");
-        i.state = State::Up;
-        i.proto = Some("static".into());
-        i.device = Some("br-lan".into());
-        i.l3_device = Some("br-lan".into());
-        i.updated = updated::ADDRESS;
-        let j = json(&i);
-        let order = [
-            "up",
-            "pending",
-            "available",
-            "autostart",
-            "dynamic",
-            "uptime",
-            "l3_device",
-            "proto",
-            "device",
-            "updated",
-            "metric",
-            "dns_metric",
-            "delegation",
-            "ipv4-address",
-            "ipv6-address",
-            "ipv6-prefix",
-            "ipv6-prefix-assignment",
-            "route",
-            "dns-server",
-            "dns-search",
-            "neighbors",
-            "inactive",
-            "data",
-        ];
-        let mut pos = 0;
-        for k in order {
-            let at = j[pos..]
-                .find(&format!("\"{k}\""))
-                .unwrap_or_else(|| panic!("{k} missing or out of order in {j}"));
-            pos += at;
-        }
-    }
-
-    #[test]
-    fn config_addresses_come_before_protocol_ones() {
+    fn config_precedes_protocol_until_the_address_moves_to_inactive() {
         let mut i = Interface::new("lan");
         i.state = State::Up;
         i.config_ip
@@ -800,15 +767,23 @@ mod tests {
         i.proto_ip
             .addresses
             .push(Address::new("10.0.0.1".parse().unwrap(), 8));
-        let j = json(&i);
-        let a = j.find("192.168.1.1").unwrap();
-        let b = j.find("10.0.0.1").unwrap();
-        assert!(a < b, "{j}");
+        lists(
+            &json(&i),
+            "ipv4-address",
+            r#"[{"address":"192.168.1.1","mask":24},{"address":"10.0.0.1","mask":8}]"#,
+            "[]",
+        );
+        i.config_ip.addresses[0].enabled = false;
+        lists(
+            &json(&i),
+            "ipv4-address",
+            r#"[{"address":"10.0.0.1","mask":8}]"#,
+            r#"[{"address":"192.168.1.1","mask":24}]"#,
+        );
     }
 
     #[test]
     fn daemon_status_overrides_uptime_and_protocol_prefixes_without_mutating_state() {
-        use owrt_ubus::json::Json;
         let prefix = |address: &str| Prefix {
             addr: address.parse().unwrap(),
             length: 64,
@@ -869,78 +844,68 @@ mod tests {
     }
 
     #[test]
-    fn disabled_addresses_move_to_inactive() {
-        let mut i = Interface::new("lan");
-        i.state = State::Up;
-        let mut a = Address::new("192.168.1.1".parse().unwrap(), 24);
-        a.enabled = false;
-        i.config_ip.addresses.push(a);
-        let j = json(&i);
-        let inactive_at = j.find("\"inactive\"").unwrap();
-        let addr_at = j.find("192.168.1.1").unwrap();
-        assert!(addr_at > inactive_at, "{j}");
-    }
-
-    #[test]
-    fn a_route_always_prints_its_source_even_when_unset() {
+    fn default_route_needs_both_policy_and_install_state_to_move_to_inactive() {
+        // Source always appears but optional numeric fields require their flags.
+        const DEFAULT: &str =
+            r#"[{"target":"0.0.0.0","mask":0,"nexthop":"10.0.0.2","source":"0.0.0.0/0"}]"#;
+        const SUBNET: &str =
+            r#"[{"target":"10.9.0.0","mask":24,"nexthop":"10.0.0.2","source":"0.0.0.0/0"}]"#;
         let mut i = Interface::new("wan");
         i.state = State::Up;
-        i.proto_ip.routes.push(Route::new(
-            "0.0.0.0".parse().unwrap(),
-            0,
-            "10.0.0.2".parse().unwrap(),
-        ));
-        let j = json(&i);
-        assert!(j.contains("\"source\":\"0.0.0.0/0\""), "{j}");
-        // flags are clear, so none of the optional numeric fields appear
-        assert!(!j.contains("\"metric\":0,\"table\""), "{j}");
-    }
+        let gateway = "10.0.0.2".parse().unwrap();
+        i.proto_ip
+            .routes
+            .push(Route::new("0.0.0.0".parse().unwrap(), 0, gateway));
+        lists(&json(&i), "route", DEFAULT, "[]");
 
-    #[test]
-    fn no_defaultroute_moves_only_the_default_route() {
-        let mut i = Interface::new("wan");
-        i.state = State::Up;
         i.proto_ip.no_defaultroute = true;
-        i.proto_ip.routes.push(Route::new(
-            "0.0.0.0".parse().unwrap(),
-            0,
-            "10.0.0.2".parse().unwrap(),
-        ));
-        i.proto_ip.routes.push(Route::new(
-            "10.9.0.0".parse().unwrap(),
-            24,
-            "10.0.0.2".parse().unwrap(),
-        ));
-        let j = json(&i);
-        let inactive_at = j.find("\"inactive\"").unwrap();
-        assert!(j.find("10.9.0.0").unwrap() < inactive_at, "{j}");
-        // the enabled side skips the default route; it is not in inactive
-        // either, because its `enabled` flag is still true
-        assert!(!j.contains("\"target\":\"0.0.0.0\""), "{j}");
+        i.proto_ip
+            .routes
+            .push(Route::new("10.9.0.0".parse().unwrap(), 24, gateway));
+        // An enabled default is absent on both sides under this policy.
+        lists(&json(&i), "route", SUBNET, "[]");
+        i.proto_ip.routes[0].enabled = false;
+        lists(&json(&i), "route", SUBNET, DEFAULT);
     }
 
     #[test]
-    fn route_order_is_longest_mask_then_metric() {
-        let mut a = Route::new("10.0.0.0".parse().unwrap(), 8, "0.0.0.0".parse().unwrap());
-        let mut b = Route::new("10.1.0.0".parse().unwrap(), 16, "0.0.0.0".parse().unwrap());
-        assert_eq!(route_order(&b, &a), std::cmp::Ordering::Less);
-        a.mask = 16;
-        a.metric = 5;
-        b.metric = 1;
-        assert_eq!(route_order(&b, &a), std::cmp::Ordering::Less);
-        // equal mask and metric: flags descending
-        a.metric = 1;
-        a.flags = devroute::METRIC;
-        assert_eq!(route_order(&a, &b), std::cmp::Ordering::Less);
+    fn route_order_compares_the_vlist_key_not_the_nexthop_or_ip_variant() {
+        use std::cmp::Ordering::{Equal, Less};
+        let mut a = Route::new(
+            "32.1.13.184".parse().unwrap(),
+            24,
+            "0.0.0.0".parse().unwrap(),
+        );
+        let mut b = a.clone();
+        b.nexthop = "192.0.2.1".parse().unwrap();
+        assert_eq!(route_order(&a, &b), Equal);
+        // Shorter equal byte prefix first; the family tag isn't a key.
+        b.target = "2001:db8::".parse().unwrap();
+        assert_eq!(route_order(&a, &b), Less);
+        b.target = "::1".parse().unwrap();
+        assert_eq!(route_order(&b, &a), Less);
+        // Each earlier key overrides the current result, on a tie above it.
+        b.source = "192.0.2.1".parse().unwrap();
+        assert_eq!(route_order(&a, &b), Less);
+        a.table = 1;
+        assert_eq!(route_order(&b, &a), Less);
+        b.sourcemask = 24;
+        assert_eq!(route_order(&a, &b), Less);
+        b.flags = devroute::METRIC;
+        assert_eq!(route_order(&b, &a), Less);
+        b.metric = 5;
+        assert_eq!(route_order(&a, &b), Less);
+        b.mask = 25;
+        assert_eq!(route_order(&b, &a), Less);
     }
 
     #[test]
     fn delegation_is_the_negation_of_no_delegation() {
         let mut i = Interface::new("lan");
         i.state = State::Up;
-        assert!(json(&i).contains("\"delegation\":true"));
+        assert_eq!(json(&i).get("delegation"), Some(&Json::Bool(true)));
         i.proto_ip.no_delegation = true;
-        assert!(json(&i).contains("\"delegation\":false"));
+        assert_eq!(json(&i).get("delegation"), Some(&Json::Bool(false)));
     }
 
     #[test]
@@ -957,7 +922,10 @@ mod tests {
             owner: None,
         });
         let j = json(&i);
-        assert!(j.contains("\"local-address\":{}"), "{j}");
+        let [row] = j.get("ipv6-prefix-assignment").unwrap().as_array().unwrap() else {
+            panic!()
+        };
+        assert_eq!(row.get("local-address"), Some(&Json::Object(vec![])));
     }
 
     #[test]
@@ -969,12 +937,15 @@ mod tests {
             data: vec![],
         });
         let j = json(&i);
-        assert!(
-            j.find("\"data\"").unwrap() < j.find("\"errors\"").unwrap(),
-            "{j}"
+        let Json::Object(rows) = j else { panic!() };
+        let [.., (data, values), (errors, list)] = rows.as_slice() else {
+            panic!()
+        };
+        assert_eq!((data.as_str(), errors.as_str()), ("data", "errors"));
+        assert_eq!(values, &Json::Object(vec![]));
+        assert_eq!(
+            list,
+            &parse(r#"[{"subsystem":"interface","code":"NO_DEVICE"}]"#).unwrap()
         );
-        assert!(j.contains("\"code\":\"NO_DEVICE\""), "{j}");
-        // no `data` array inside the error when there is none
-        assert!(!j.contains("\"data\":[]"), "{j}");
     }
 }

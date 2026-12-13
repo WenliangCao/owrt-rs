@@ -2,6 +2,7 @@
 //! the bounded transmit queue.
 
 use crate::sys;
+use owrt_ubus::blob::pad4;
 use owrt_ubus::msg::{ty, Header, MAX_MSGLEN};
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -11,7 +12,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 /// Header (8) plus the 4-byte blob attribute header that precedes the payload.
 pub const PREFIX_LEN: usize = Header::LEN + 4;
 /// `UBUS_CLIENT_MAX_TXQ_LEN`.
-pub const MAX_TXQ_LEN: i64 = MAX_MSGLEN as i64;
+pub const MAX_TXQ_LEN: usize = MAX_MSGLEN;
 /// A slow reader may pipeline LOOKUPs, but cannot retain arbitrary input.
 const MAX_PENDING_COMMANDS: usize = 64;
 const MAX_PENDING_BYTES: usize = 2 * MAX_MSGLEN;
@@ -46,21 +47,13 @@ impl InMsg<'_> {
 }
 
 /// A message queued for transmission.
-pub struct OutMsg {
-    pub header: Header,
-    pub blob: Vec<u8>,
-    pub fd: Option<OwnedFd>,
+struct OutMsg {
+    header: Header,
+    blob: Vec<u8>,
+    fd: Option<OwnedFd>,
 }
 
 impl OutMsg {
-    pub fn new(ty: u8, seq: u16, peer: u32, blob: Vec<u8>) -> Self {
-        OutMsg {
-            header: Header { ty, seq, peer },
-            blob,
-            fd: None,
-        }
-    }
-
     fn total(&self) -> usize {
         Header::LEN + self.blob.len()
     }
@@ -94,14 +87,14 @@ pub struct Client {
     pub user: String,
     pub group: String,
     pub extra_gid: Vec<u32>,
-    /// Objects owned by this client, newest first (libubox list_add).
+    /// Stored in insertion order. ACL replies and disconnect walk newest first.
     pub objects: Vec<u32>,
     pub cmd_queue: VecDeque<PendingCmd>,
     tx: VecDeque<OutMsg>,
     /// Bytes of the head-of-queue message already written.
     txq_ofs: usize,
-    /// Bytes still owed, which goes negative after a partial direct write.
-    txq_len: i64,
+    /// Unsent bytes only, including the remaining portion of the head.
+    txq_len: usize,
     /// Only an incomplete frame survives a readiness round. Complete input
     /// lives in the event loop's shared buffer during dispatch.
     rx: Vec<u8>,
@@ -163,6 +156,12 @@ impl Client {
         self.tx.is_empty()
     }
 
+    /// Direct delivery needs no readiness change; keep the conservative
+    /// retry for a queued write, an existing writer or changed input state.
+    pub fn event_needs_sync(&self) -> bool {
+        !self.tx_empty() || self.out_registered || self.eof == self.in_registered
+    }
+
     /// Include the owned continuation path as well as the original frame.
     /// Recompute over at most 64 commands so popping/requeueing needs no
     /// separate accounting state that could drift on an error path.
@@ -179,44 +178,51 @@ impl Client {
         needed <= MAX_PENDING_BYTES.saturating_sub(queued)
     }
 
-    /// Queue a message, dropping it silently when the client is too far behind
-    /// -- exactly what `ubus_msg_enqueue` does for a slow reader.
-    fn enqueue(&mut self, msg: OutMsg) {
-        if self.txq_len + msg.total() as i64 > MAX_TXQ_LEN {
+    /// Admit a complete frame but charge only its unsent suffix. A partial
+    /// direct write belongs to the queue head. No payload copy or offset
+    /// change is needed when the C-compatible cap rejects the frame.
+    fn enqueue(
+        &mut self,
+        header: Header,
+        blob: Cow<'_, [u8]>,
+        fd: Option<OwnedFd>,
+        written: usize,
+    ) {
+        debug_assert!(written == 0 || self.tx.is_empty());
+        let remaining = Header::LEN + blob.len() - written;
+        if self.txq_len + remaining > MAX_TXQ_LEN {
             return;
         }
-        self.txq_len += msg.total() as i64;
-        self.tx.push_back(msg);
-    }
-
-    /// Send without owning the payload. When nothing is queued the bytes go
-    /// straight from the caller's buffer to the socket, and an allocation only
-    /// happens for whatever the socket did not take -- which is what the C
-    /// daemon gets from its shared-buffer msg_buf. Worth using wherever the
-    /// payload was just assembled and would otherwise be copied, notably the
-    /// lookup replies that carry a whole object signature.
-    pub fn send_borrowed(&mut self, header: Header, blob: &[u8], fd: Option<OwnedFd>) -> bool {
         if self.tx.is_empty() {
-            let head = header.encode();
-            let total = Header::LEN + blob.len();
-            let raw_fd = fd.as_ref().map(|f| f.as_raw_fd());
-            let written = match sys::sendmsg_two(self.fd(), &head, blob, raw_fd) {
-                Ok(n) => n,
-                Err(e) if would_block(&e) => 0,
-                Err(_) => 0,
-            };
-            if written >= total {
-                return true;
-            }
             self.txq_ofs = written;
-            self.txq_len = -(written as i64);
         }
-        self.enqueue(OutMsg {
+        self.txq_len += remaining;
+        self.tx.push_back(OutMsg {
             header,
-            blob: blob.to_vec(),
+            blob: blob.into_owned(),
             fd,
         });
-        true
+    }
+
+    /// Keep a received frame borrowed on a direct write and move a large
+    /// owned body into the queue without a second copy. As in ubus_msg_send,
+    /// write errors defer delivery; flush decides when to disconnect.
+    pub fn send_frame(&mut self, header: Header, blob: Cow<'_, [u8]>, fd: Option<OwnedFd>) {
+        let written = if self.tx.is_empty() {
+            let raw = fd.as_ref().map(AsRawFd::as_raw_fd);
+            let n = sys::sendmsg_two(self.fd(), &header.encode(), &blob, raw).unwrap_or(0);
+            if n == Header::LEN + blob.len() {
+                return;
+            }
+            n
+        } else {
+            0
+        };
+        self.enqueue(header, blob, fd, written);
+    }
+
+    pub fn send_borrowed(&mut self, header: Header, blob: &[u8], fd: Option<OwnedFd>) {
+        self.send_frame(header, Cow::Borrowed(blob), fd);
     }
 
     /// A DATA reply and its immediately following successful STATUS are known together.
@@ -241,24 +247,17 @@ impl Client {
         let written =
             sys::sendmsg_three(self.fd(), [&header.encode(), blob, &status_frame]).unwrap_or(0);
         if written < first_len {
-            self.txq_ofs = written;
-            self.txq_len = -(written as i64);
-            self.enqueue(OutMsg {
-                header,
-                blob: blob.to_vec(),
-                fd: None,
-            });
+            self.enqueue(header, Cow::Borrowed(blob), None, written);
             // If DATA was silently dropped at the cap, STATUS can still go
             // directly, exactly as on the per-message path.
             self.send_borrowed(status_header, &status_blob, None);
         } else if written < first_len + status_frame.len() {
-            self.txq_ofs = written - first_len;
-            self.txq_len = -(self.txq_ofs as i64);
-            self.enqueue(OutMsg {
-                header: status_header,
-                blob: status_blob.to_vec(),
-                fd: None,
-            });
+            self.enqueue(
+                status_header,
+                Cow::Borrowed(&status_blob),
+                None,
+                written - first_len,
+            );
         }
     }
 
@@ -276,8 +275,7 @@ impl Client {
         if frames.is_empty() {
             return;
         }
-        let direct = self.tx.is_empty();
-        let written = if direct {
+        let written = if self.tx.is_empty() {
             sys::sendmsg_two(self.fd(), frames, &[], None).unwrap_or(0)
         } else {
             0
@@ -286,59 +284,23 @@ impl Client {
             return;
         }
         let mut pos = 0;
-        let mut first_unsent = true;
         while pos < frames.len() {
             let header =
                 Header::decode(frames[pos..pos + Header::LEN].try_into().unwrap()).unwrap();
             let start = pos + Header::LEN;
             let end = start + blob_raw_len(&frames[start..]);
             if written < end {
-                let blob = &frames[start..end];
-                if direct && first_unsent && written >= pos {
-                    self.txq_ofs = written - pos;
-                    self.txq_len = -(self.txq_ofs as i64);
-                    first_unsent = false;
-                } else {
-                    // Either the client already had a queue, or an earlier
-                    // frame in this direct batch is now the queue head.
-                    // Do not retry direct I/O here: preserve stream order if
-                    // the earlier frame was rejected by the cap.
-                    first_unsent = false;
-                }
-                self.enqueue(OutMsg {
+                // Only the first unfinished frame can have a nonzero offset.
+                // Never retry direct I/O for a later member of the batch.
+                self.enqueue(
                     header,
-                    blob: blob.to_vec(),
-                    fd: None,
-                });
+                    Cow::Borrowed(&frames[start..end]),
+                    None,
+                    written.saturating_sub(pos),
+                );
             }
             pos = end;
         }
-    }
-
-    /// Compatibility name for the existing lookup batching call site.
-    pub fn send_lookup_batch(&mut self, frames: &[u8]) {
-        self.send_borrowed_batch(frames);
-    }
-
-    /// Send a message: try the socket directly when nothing is queued, then
-    /// queue whatever is left. Returns false when the connection is dead.
-    pub fn send(&mut self, msg: OutMsg) -> bool {
-        if self.tx.is_empty() {
-            let head = msg.header.encode();
-            let fd = msg.fd.as_ref().map(|f| f.as_raw_fd());
-            let written = match sys::sendmsg_two(self.fd(), &head, &msg.blob, fd) {
-                Ok(n) => n,
-                Err(e) if would_block(&e) => 0,
-                Err(_) => 0,
-            };
-            if written >= msg.total() {
-                return true;
-            }
-            self.txq_ofs = written;
-            self.txq_len = -(written as i64);
-        }
-        self.enqueue(msg);
-        true
     }
 
     /// Drain as much of the queue as the socket accepts. Returns false when
@@ -362,7 +324,7 @@ impl Client {
             match sys::sendmsg_two(self.fd(), a, b, fd) {
                 Ok(n) => {
                     self.txq_ofs += n;
-                    self.txq_len -= n as i64;
+                    self.txq_len -= n;
                     if self.txq_ofs < total {
                         if n == 0 {
                             return true;
@@ -377,7 +339,7 @@ impl Client {
                 Err(_) => return false,
             }
         }
-        self.txq_len = 0;
+        debug_assert_eq!(self.txq_len, 0);
         true
     }
 
@@ -550,10 +512,6 @@ pub fn blob_raw_len(hdr: &[u8]) -> usize {
         return 0;
     }
     (u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) & 0x00ff_ffff) as usize
-}
-
-pub fn pad4(len: usize) -> usize {
-    (len + 3) & !3
 }
 
 #[cfg(test)]
@@ -989,12 +947,16 @@ mod tests {
                 let (mut combined, _combined_peer) = rx_pair();
                 let (mut separate, _separate_peer) = rx_pair();
                 for client in [&mut combined, &mut separate] {
-                    client.enqueue(OutMsg::new(
-                        ty::DATA,
-                        10,
-                        20,
-                        vec![0; MAX_MSGLEN - room - Header::LEN],
-                    ));
+                    client.enqueue(
+                        Header {
+                            ty: ty::DATA,
+                            seq: 10,
+                            peer: 20,
+                        },
+                        Cow::Owned(vec![0; MAX_MSGLEN - room - Header::LEN]),
+                        None,
+                        0,
+                    );
                 }
                 let header = Header {
                     ty: ty::DATA,
@@ -1012,6 +974,27 @@ mod tests {
                     },
                     &[0, 0, 0, 12, 1, 0, 0, 8, 0, 0, 0, 0],
                     None,
+                );
+                // The two paths share queue admission. An independent wire
+                // budget oracle catches a common off-by-one in both of them.
+                let mut left = room;
+                let mut expected = Vec::new();
+                for (kind, size) in [(ty::DATA, Header::LEN + blob_len), (ty::STATUS, 20)] {
+                    if size <= left {
+                        left -= size;
+                        expected.push(kind);
+                    }
+                }
+                assert_eq!(combined.txq_len, MAX_MSGLEN - left);
+                assert_eq!(combined.txq_ofs, 0);
+                assert_eq!(
+                    combined
+                        .tx
+                        .iter()
+                        .skip(1)
+                        .map(|m| m.header.ty)
+                        .collect::<Vec<_>>(),
+                    expected
                 );
                 assert_eq!(
                     (combined.txq_len, combined.txq_ofs, combined.tx.len()),
@@ -1157,7 +1140,7 @@ mod tests {
             );
             batch.extend_from_slice(status.as_bytes());
             expected.extend_from_slice(&batch);
-            c.send_lookup_batch(&batch);
+            c.send_borrowed_batch(&batch);
             batch.fill(0xaa);
             let deadline = Instant::now() + Duration::from_secs(3);
             let mut buf = [0u8; 8192];
@@ -1180,6 +1163,50 @@ mod tests {
     fn set_send_buffer(fd: impl std::os::fd::AsFd, bytes: i32) -> i32 {
         rustix::net::sockopt::set_socket_send_buffer_size(&fd, bytes as usize).unwrap();
         rustix::net::sockopt::socket_send_buffer_size(fd).unwrap() as i32
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn short_write_keeps_the_owned_body_and_delivers_one_descriptor() {
+        let (mut client, peer) = rx_pair();
+        peer.set_nonblocking(true).unwrap();
+        let size = set_send_buffer(&client.sock, 4096) as usize;
+        let expected = rx_frame(77, 3 * size);
+        let header = Header::decode(expected[..Header::LEN].try_into().unwrap()).unwrap();
+        let blob = expected[Header::LEN..].to_vec();
+        let storage = blob.as_ptr();
+        let (sent, mut witness) = UnixStream::pair().unwrap();
+        client.send_frame(header, Cow::Owned(blob), Some(sent.into()));
+        assert!(client.txq_ofs > 0);
+        assert_eq!(client.txq_len + client.txq_ofs, expected.len());
+        assert_eq!(client.tx.front().unwrap().blob.as_ptr(), storage);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut got = Vec::new();
+        let mut buf = [0; 4096];
+        let mut descriptors = 0;
+        while !client.tx_empty() || got.len() < expected.len() {
+            assert!(Instant::now() < deadline);
+            match sys::recvmsg_fd(peer.as_raw_fd(), &mut buf, true) {
+                Ok((0, _)) => panic!("unexpected EOF"),
+                Ok((n, fd)) => {
+                    if fd.is_some() {
+                        assert!(got.is_empty(), "descriptor repeated on a resumed write");
+                        descriptors += 1;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                }
+                Err(e) if would_block(&e) => (),
+                Err(e) => panic!("recv: {e}"),
+            }
+            assert!(client.flush());
+        }
+        assert_eq!(descriptors, 1);
+        assert_eq!(got, expected);
+        assert_eq!((client.txq_ofs, client.txq_len), (0, 0));
+        witness
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        assert_eq!(witness.read(&mut [0]).unwrap(), 0);
     }
 
     #[cfg(target_os = "linux")]

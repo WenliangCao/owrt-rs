@@ -154,28 +154,25 @@ impl std::ops::Deref for Bytes {
 
 #[cfg(test)]
 mod storage_tests {
-    use super::{Bytes, Section};
+    use super::Bytes;
 
     #[test]
-    fn metadata_owns_utf8_across_short_and_long_values() {
-        for value in [
-            "",
-            "123456789012345",
-            "1234567890123456",
-            "接口名称",
-            "接口名称非常长的元数据",
+    fn replacing_values_preserves_bytes_across_storage_transitions() {
+        let mut current = Bytes::default();
+        let mut expected = b"".as_slice();
+        for input in [
+            b"123456789012345".as_slice(),
+            b"1234567890123456",
+            b"\xff234567890123456",
+            "接口名称".as_bytes(),
+            "接口名称非常长的元数据".as_bytes(),
+            b"",
         ] {
-            let source = value.to_owned();
-            let section = Section {
-                name: source.clone(),
-                ty: source.clone(),
-                anonymous: false,
-                options: vec![],
-            };
-            drop(source);
-            assert_eq!(section.name.as_str(), value);
-            assert_eq!(section.ty.as_bytes(), value.as_bytes());
-            assert_eq!(section.clone(), section);
+            let previous = current.clone();
+            current.clone_from(&Bytes::from(input.to_vec()));
+            assert_eq!(current.as_slice(), input);
+            assert_eq!(previous.as_slice(), expected);
+            expected = input;
         }
     }
 

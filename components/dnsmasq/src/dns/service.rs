@@ -436,7 +436,7 @@ impl LocalDnsService {
                 usize::from(self.edns_packet_max)
             };
             if answer.stale || answer.filtered {
-                super::tcp_service::add_ede(
+                super::edns_policy::add_ede(
                     &mut answer.packet,
                     self.edns_packet_max,
                     opt.dnssec_ok() && (tcp || !answer.forward_rule),

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import os
 import shutil
@@ -26,20 +25,13 @@ import r1_reference_oracle as oracle
 from reload_protocol_fixture import C_UBUSD_SHA256, ProtocolFixture, raw_events
 
 
+# Historical schema v1 comparison only. Decision 0022 §2 retired this gate.
 SIZE_BUDGET_BYTES = 512 * 1024
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def parse_traces(stderr: bytes) -> list[dict[str, Any]]:
     traces: list[dict[str, Any]] = []
-    for line in stderr.decode("utf-8", "surrogateescape").splitlines():
+    for line in stderr.decode("utf-8", "surrogateescape").split("\n"):
         if not line:
             continue
         item = json.loads(line)
@@ -83,9 +75,9 @@ def run_candidate(
     received = [item for item in records if item["event"] == "receive"]
     deliveries = oracle.read_deliveries(root)
     if (root / "tmp/r1-delivery-ready").exists():
-        assert [bytes.fromhex(item["package_hex"]) for item in received] == [
-            os.fsencode(item["package"]) for item in deliveries
-        ], "raw protocol delivery differs from textual adapter evidence"
+        raw = [bytes.fromhex(item["package_hex"]) for item in received]
+        if raw != [os.fsencode(item["package"]) for item in deliveries]:
+            raise ValueError("raw protocol delivery differs from textual adapter evidence")
     return {
         "exit_status": result.returncode,
         "deliveries": deliveries,
@@ -97,75 +89,56 @@ def run_candidate(
     }
 
 
-def prepare_case(
-    root: Path,
-    given: dict[str, Any],
-    *,
-    final_comment: str | None = None,
-) -> dict[str, str]:
-    initial = oracle.establish_baseline(
-        root, given["baseline"], given.get("uci_lookups")
-    )
-    oracle.write_config_set(
-        root,
-        given["etc_config"],
-        given["var_run_uci"],
-        given.get("uci_lookups"),
-        final_comment,
-    )
-    return initial
-
-
 def trace_of_kind(result: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     return [item for item in result["traces"] if item["kind"] == kind]
+
+
+def trace_matches(result: dict[str, Any], events: list[str], old_count: int) -> bool:
+    """Normalizations may precede a single comparison, ordered successes and commit."""
+    trace = result["traces"]
+    start = len(trace) - len(events) - 2
+    if start < 0 or any(t["kind"] != "normalization" for t in trace[:start]):
+        return False
+    comparison, complete = trace[start], trace[-1]
+    return (
+        comparison["kind"] == "comparison"
+        and comparison["compared_count"] == old_count
+        and comparison["new_baseline_count"] == len(result["baseline"])
+        and comparison["changed_entries"] == events
+        and all(
+            t["kind"] == "delivery" and t["package"] == name
+            and t["outcome"] == "success" and t["status"] == 0
+            for t, name in zip(trace[start + 1:-1], events, strict=True)
+        )
+        and complete["kind"] == "complete"
+        and complete["baseline_rewritten"] is True
+        and complete["delivery_failures"] == 0
+    )
 
 
 def run_reference_cases(
     root: Path, case_dir: Path
 ) -> tuple[list[dict[str, Any]], list[str]]:
     results: list[dict[str, Any]] = []
-    problems: list[str] = []
-    paths = sorted(case_dir.glob("*.json"))
-    observed_ids = {json.loads(path.read_text()).get("id") for path in paths}
-    if observed_ids != oracle.EXPECTED_CASE_IDS:
-        return [], [
-            "reference case identity gate failed: "
-            f"missing={sorted(oracle.EXPECTED_CASE_IDS - observed_ids)}, "
-            f"unexpected={sorted(observed_ids - oracle.EXPECTED_CASE_IDS)}"
-        ]
-
-    for path in paths:
-        case = json.loads(path.read_text())
-        given = case["given"]
-        final_comment = "comment-only final form" if case["id"].startswith("c09-") else None
-
-        initial = prepare_case(root, given, final_comment=final_comment)
-        candidate = run_candidate(root, [0] * len(case["expect"]["events"]))
-
-        prepare_case(root, given, final_comment=final_comment)
-        reference = oracle.run_exact(root, [0] * len(case["expect"]["events"]))
+    cases, problems = oracle.load_reference_cases(case_dir)
+    for case in cases:
+        statuses = [0] * len(case["expect"]["events"])
+        initial = oracle.prepare_case(root, case)
+        candidate = run_candidate(root, statuses)
+        reference_initial = oracle.prepare_case(root, case)
+        reference = oracle.run_exact(root, statuses)
         reference_baseline_bytes = (root / "var/run/config.md5").read_bytes()
 
         candidate_events = [item["package"] for item in candidate["deliveries"]]
         reference_events = [item["package"] for item in reference["deliveries"]]
-        trace_deliveries = [
-            item["package"] for item in trace_of_kind(candidate, "delivery")
-        ]
-        comparisons = trace_of_kind(candidate, "comparison")
-        completions = trace_of_kind(candidate, "complete")
-        expected_events = case["expect"]["events"]
+        trace_ok = trace_matches(candidate, candidate_events, len(initial))
+        bytes_ok = candidate["baseline_bytes"] == reference_baseline_bytes
         passed = (
-            candidate["exit_status"] == 0
-            and reference["exit_status"] == 0
-            and candidate_events == reference_events == expected_events
-            and trace_deliveries == candidate_events
-            and candidate["baseline_bytes"] == reference_baseline_bytes
-            and len(comparisons) == 1
-            and comparisons[0]["compared_count"] == len(initial)
-            and comparisons[0]["changed_entries"] == expected_events
-            and len(completions) == 1
-            and completions[0]["baseline_rewritten"] is True
-            and completions[0]["delivery_failures"] == 0
+            initial == reference_initial
+            and oracle.case_matches(case, candidate)
+            and oracle.case_matches(case, reference)
+            and trace_ok
+            and bytes_ok
         )
         if not passed:
             problems.append(f"{case['id']}: candidate/reference mismatch")
@@ -177,9 +150,8 @@ def run_reference_cases(
                 "candidate_events": candidate_events,
                 "candidate_protocol_events": candidate["raw_events"],
                 "reference_events": reference_events,
-                "baseline_byte_equivalent": candidate["baseline_bytes"]
-                == reference_baseline_bytes,
-                "trace_delivery_equivalent": trace_deliveries == candidate_events,
+                "baseline_byte_equivalent": bytes_ok,
+                "trace_delivery_equivalent": trace_ok,
                 "passed": passed,
             }
         )
@@ -865,11 +837,12 @@ def prepare_rootfs(
     source: Path, destination: Path, candidate: Path, *, protocol: bool = False
 ) -> tuple[dict[str, str], dict[str, Any]]:
     observed = oracle.prepare_rootfs(source, destination, delivery_adapter=not protocol)
+    size = candidate.stat().st_size
     candidate_info = {
-        "sha256": sha256_file(candidate),
-        "size_bytes": candidate.stat().st_size,
+        "sha256": oracle.sha256_file(candidate),
+        "size_bytes": size,
         "size_budget_bytes": SIZE_BUDGET_BYTES,
-        "within_size_budget": candidate.stat().st_size <= SIZE_BUDGET_BYTES,
+        "within_size_budget": size <= SIZE_BUDGET_BYTES,
     }
     target = destination / "sbin/reload_config_rs"
     shutil.copy2(candidate, target)
@@ -918,8 +891,6 @@ def main() -> None:
                         shutil.copy2(root / "tmp" / name, evidence / name)
 
     problems = case_problems + fault_problems
-    if not candidate_info["within_size_budget"]:
-        problems.append("target binary exceeds size budget")
     payload = {
         "schema_version": 1,
         "stage": "R1.2",
@@ -931,11 +902,12 @@ def main() -> None:
             "device_writes": False,
             "rootfs_copy_is_disposable": True,
             "candidate_and_reference_inputs_are_identical": True,
+            "size_budget_enforced": False,
             "reference_normalizer": "exact image /sbin/uci",
             "reference_digest_tool": "exact image BusyBox md5sum",
             "candidate_normalizer_and_digest": "candidate implementation",
             "delivery_adapter": ("private exact C ubusd + trigger-free protocol receiver" if args.receiver else "test-only /bin/ubus shim in disposable rootfs"),
-            "receiver_sha256": sha256_file(args.receiver) if args.receiver else None,
+            "receiver_sha256": oracle.sha256_file(args.receiver) if args.receiver else None,
             "receiver_bus_sha256": C_UBUSD_SHA256 if args.receiver else None,
         },
         "source_artifacts": observed,
@@ -973,7 +945,7 @@ def main() -> None:
                 "reference_cases": len(cases),
                 "fault_cases": len(faults),
                 "gate_passed": payload["gate"]["passed"],
-                "output_sha256": sha256_file(args.output),
+                "output_sha256": oracle.sha256_file(args.output),
             },
             indent=2,
             sort_keys=True,

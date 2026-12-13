@@ -645,12 +645,22 @@ impl BridgeState {
     }
 }
 
+/// The fixed-width, lowercase, colon-separated wire spelling.
+pub(crate) fn mac_bytes(m: &[u8; 6]) -> [u8; 17] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = *b"00:00:00:00:00:00";
+    for (pair, &byte) in out.chunks_mut(3).zip(m) {
+        pair[0] = HEX[usize::from(byte >> 4)];
+        pair[1] = HEX[usize::from(byte & 15)];
+    }
+    out
+}
+
 /// `format_macaddr`: lowercase, colon-separated.
 pub fn format_macaddr(m: &[u8; 6]) -> String {
-    format!(
-        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-        m[0], m[1], m[2], m[3], m[4], m[5]
-    )
+    std::str::from_utf8(&mac_bytes(m))
+        .expect("hex and colons are ASCII")
+        .to_owned()
 }
 
 /// `if_indextoname`, via sysfs so no libc call is needed.

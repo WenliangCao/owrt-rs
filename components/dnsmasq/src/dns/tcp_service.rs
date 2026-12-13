@@ -7,10 +7,10 @@
 //! Static aliases run once on each eligible upstream reply.
 
 use super::daemon::{address_policy, validate_runtime_config, DaemonError};
-use super::process::{apply_static_aliases, process_admitted_reply, AddressPolicy, ProcessError};
-use super::reply::{
-    apply_known_local_nxdomain, filter_rrs, prepare_udp_reply, resize_reply, ReplyPolicy,
+use super::process::{
+    apply_admitted_policy, apply_static_aliases, AddressPolicy, Admitted, ProcessError,
 };
+use super::reply::{apply_known_local_nxdomain, prepare_udp_reply, resize_reply, ReplyPolicy};
 use super::routing::{RouteReason, RoutingTable};
 use super::service::LocalDnsService;
 pub use super::tcp_upstream::TcpWait;
@@ -589,7 +589,7 @@ pub(super) fn refusal(
     let do_bit = copy_do && scan.opt.is_some_and(|opt| opt.dnssec_ok());
     let mut packet = error_reply(query, 5)?;
     if had_opt {
-        add_ede(&mut packet, edns_packet_max, do_bit, ede, out_limit)?;
+        super::edns_policy::add_ede(&mut packet, edns_packet_max, do_bit, ede, out_limit)?;
     }
     Ok(packet)
 }
@@ -727,67 +727,34 @@ fn finish_reply_with_edns(
         if cache_failed {
             super::process::reject_malformed_reply(&mut packet)?;
         }
-        // Read the match before process_admitted_reply removes all answer
-        // records. Only its bogus decision is allowed to publish this event.
-        let bogus_candidate =
-            super::process::bogus_cache_entry(&packet, Header::parse(&packet)?.answers, policy);
-        let report = process_admitted_reply(&mut packet, policy, envelope.rcode)
+        // A sink owns cache publication. Otherwise capture the first match
+        // before the policy removes it, and publish only a confirmed Bogus.
+        let bogus_candidate = if has_cache_sink {
+            None
+        } else {
+            super::process::bogus_cache_entry(&packet, Header::parse(&packet)?.answers, policy)
+        };
+        let decision = apply_admitted_policy(&mut packet, policy, envelope.rcode)
             .map_err(TcpServiceError::Process)?;
-        if report.bogus_nxdomain {
+        if decision == Admitted::Bogus {
             bogus = bogus_candidate;
         }
-        let ede = if report.blocked_rebind || report.bogus_nxdomain {
-            Some(15)
-        } else if report.malformed_address || cache_failed {
-            Some(0)
-        } else {
-            None
-        };
-        if let Some(ede) = ede {
-            if find_pseudoheader(&packet, false)?.opt.is_some() {
-                add_ede(&mut packet, edns_packet_max, do_bit, ede, TCP_LIMIT)?;
-            }
-        }
-        // C's process_reply only applies configured filtering to a complete
-        // NOERROR answer. NXDOMAIN authority data and TC prefixes bypass the
-        // rrfilter branch entirely.
-        if envelope.rcode == 0 && Header::parse(&packet)?.flags & 0x0200 == 0 {
-            let filtered = filter_rrs(&mut packet, filter_rr)?.matched != 0;
-            if filtered && find_pseudoheader(&packet, false)?.opt.is_some() {
-                add_ede(&mut packet, edns_packet_max, do_bit, 17, TCP_LIMIT)?;
-            }
-        }
+        super::edns_policy::finish_admitted_reply(
+            &mut packet,
+            envelope.rcode,
+            filter_rr,
+            decision.ede().or(cache_failed.then_some(0)),
+            edns_packet_max,
+            do_bit,
+            TCP_LIMIT,
+        )?;
     }
     resize_reply(&mut packet);
-    if has_cache_sink {
-        bogus = None;
-    }
     Ok(FinishedReply {
         packet,
         bogus,
         from_upstream: true,
     })
-}
-
-/// EDE insertion/replacement follows edns0.c::add_pseudoheader, including its
-/// strict option-loop bound and relocation of a non-final OPT. Other EDNS
-/// decoration is deliberately not inferred from the UDP dispatcher.
-pub(super) fn add_ede(
-    packet: &mut Vec<u8>,
-    max: u16,
-    set_do: bool,
-    ede: u16,
-    limit: usize,
-) -> Result<(), WireError> {
-    super::edns_policy::add_pseudoheader(
-        packet,
-        max,
-        limit,
-        Some(15),
-        &ede.to_be_bytes(),
-        set_do,
-        super::edns_policy::Replace::Replace,
-    )
 }
 
 #[cfg(test)]
@@ -860,6 +827,62 @@ mod tests {
                 .unwrap();
         }
         writer.finish()
+    }
+
+    #[test]
+    fn failed_sink_preserves_servfail_and_adds_ede_only_with_opt() {
+        for with_opt in [false, true] {
+            let request = query(with_opt);
+            let mut response = PacketWriter::new(0x2930, 0x8180, 1232).unwrap();
+            response
+                .question(&Name::from_ascii("caller.test").unwrap(), 1, 1)
+                .unwrap();
+            response
+                .record_at(Section::Answer, 12, 1, 1, 60, &[192, 0, 2, 1])
+                .unwrap();
+            response
+                .record(Section::Additional, &Name::root(), 41, 1232, 0, &[])
+                .unwrap();
+            let mut calls = 0;
+            let result = finish_reply_with_edns(
+                &request,
+                &response.finish(),
+                &AddressPolicy::default(),
+                false,
+                1232,
+                &[1],
+                None,
+                None,
+                None,
+                Some(&mut |packet, _, _, _| {
+                    calls += 1;
+                    assert_eq!(Header::parse(packet)?.answers, 1);
+                    Err(WireError::Truncated)
+                }),
+                false,
+                Some(100),
+                false,
+            )
+            .unwrap();
+            assert_eq!(calls, 1);
+            assert!(result.bogus.is_none());
+            let header = Header::parse(&result.packet).unwrap();
+            assert_eq!(
+                (header.rcode(), header.answers, header.additionals),
+                (2, 0, u16::from(with_opt))
+            );
+            if with_opt {
+                let opt = find_pseudoheader(&result.packet, false)
+                    .unwrap()
+                    .opt
+                    .unwrap();
+                assert!(opt.dnssec_ok());
+                assert_eq!(
+                    opt.options().next().unwrap().unwrap(),
+                    (15, [0, 0].as_slice())
+                );
+            }
+        }
     }
 
     #[test]
@@ -973,6 +996,33 @@ mod tests {
             let header = Header::parse(&finished.packet).unwrap();
             assert_eq!((header.rcode(), header.answers), (3, 0));
             assert_eq!(header.flags & 0x10 != 0, checking_disabled);
+
+            // With a sink, it owns publication. The final client packet is
+            // identical, but the caller must not get a second cache event.
+            let mut calls = 0;
+            let cached = finish_reply_with_edns(
+                &request,
+                &reply,
+                &policy,
+                false,
+                1232,
+                &[],
+                None,
+                None,
+                None,
+                Some(&mut |packet, _, _, _| {
+                    calls += 1;
+                    assert_eq!(Header::parse(packet)?.answers, 2);
+                    Ok(())
+                }),
+                false,
+                Some(100),
+                false,
+            )
+            .unwrap();
+            assert_eq!(calls, 1);
+            assert_eq!(cached.packet, finished.packet);
+            assert_eq!(cached.bogus, None);
 
             // TC and an original NXDOMAIN bypass check_for_bogus_wildcard.
             for flags in [0x8380u16, 0x8183] {

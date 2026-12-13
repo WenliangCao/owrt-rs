@@ -10,6 +10,7 @@ use super::wire::{
     decode_name, find_pseudoheader, skip_name, skip_questions, validate_name, Header, Question,
     RecordRef, WireError, HEADER_LEN,
 };
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// A family-valid address prefix for reply filtering.
@@ -68,7 +69,7 @@ impl AddressPolicy {
                 if domain == &[0] {
                     name.len() <= usize::from(name[0]) + 2
                 } else {
-                    suffix_match(&question.canonical_wire(), domain)
+                    suffix_match(question, domain)
                 }
             })
             && !is_allowed_address(address, self.rebind_localhost_ok)
@@ -204,40 +205,54 @@ pub fn process_admitted_reply(
     policy: &AddressPolicy,
     rcode: u16,
 ) -> Result<ProcessReport, ProcessError> {
-    let mut header = Header::parse(packet)?;
-    skip_questions(packet)?;
-    find_pseudoheader(packet, false)?;
-    let mut report = ProcessReport {
+    let decision = apply_admitted_policy(packet, policy, rcode)?;
+    Ok(ProcessReport {
         action: ProcessAction::Deliver,
-        blocked_rebind: false,
-        malformed_address: false,
-        bogus_nxdomain: false,
+        blocked_rebind: decision == Admitted::Rebind,
+        malformed_address: decision == Admitted::Malformed,
+        bogus_nxdomain: decision == Admitted::Bogus,
         ignored_address: false,
-    };
-    if header.opcode() != 0 || !matches!(rcode, 0 | 3) || header.flags & 0x0200 != 0 {
-        return Ok(report);
-    }
+    })
+}
 
-    // C's bogus wildcard branch runs before extract_addresses, so its first
-    // match suppresses both rebind and malformed-address processing.
-    report.bogus_nxdomain = rcode != 3
-        && scan_bad_addresses(packet, header.answers, &policy.bogus_addresses, true).is_some();
-    if !report.bogus_nxdomain {
-        match extract_address_policy(packet, header, policy) {
-            1 => report.blocked_rebind = true,
-            2 => report.malformed_address = true,
-            _ => {}
+/// Ignore is only possible before admission. Afterwards exactly one result
+/// determines the records to keep, the low RCODE and the EDE for both paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Admitted {
+    Deliver,
+    Rebind,
+    Malformed,
+    Bogus,
+}
+
+impl Admitted {
+    pub(super) fn ede(self) -> Option<u16> {
+        match self {
+            Self::Deliver => None,
+            Self::Rebind | Self::Bogus => Some(15),
+            Self::Malformed => Some(0),
         }
     }
-    if report.blocked_rebind || report.malformed_address || report.bogus_nxdomain {
-        if report.bogus_nxdomain {
-            header.flags = (header.flags & !0x040f) | 3;
-        } else if report.malformed_address {
-            header.flags = (header.flags & !0x000f) | 2;
-        }
-        discard_reply_records(packet, header)?;
+}
+
+pub(super) fn apply_admitted_policy(
+    packet: &mut Vec<u8>,
+    policy: &AddressPolicy,
+    rcode: u16,
+) -> Result<Admitted, ProcessError> {
+    let mut header = Header::parse(packet)?;
+    // Validate the question even for bypassed replies. An unsigned OPT
+    // scan adds no error past this point and is needed only for discards.
+    let question_end = skip_questions(packet)?;
+    let decision = address_decision(packet, header, policy, rcode);
+    match decision {
+        Admitted::Deliver => return Ok(decision),
+        Admitted::Rebind => {}
+        Admitted::Malformed => header.flags = (header.flags & !0x000f) | 2,
+        Admitted::Bogus => header.flags = (header.flags & !0x040f) | 3,
     }
-    Ok(report)
+    discard_reply_records(packet, header, question_end)?;
+    Ok(decision)
 }
 
 /// Propagate an ordered cache-extraction failure to the client. The caller
@@ -245,24 +260,28 @@ pub fn process_admitted_reply(
 pub(super) fn reject_malformed_reply(packet: &mut Vec<u8>) -> Result<(), WireError> {
     let mut header = Header::parse(packet)?;
     header.flags = (header.flags & !0x000f) | 2;
-    discard_reply_records(packet, header)
+    discard_reply_records(packet, header, skip_questions(packet)?)
 }
 
-fn discard_reply_records(packet: &mut Vec<u8>, mut header: Header) -> Result<(), WireError> {
-    let question_end = skip_questions(packet)?;
-    let scan = find_pseudoheader(packet, false)?;
+fn discard_reply_records(
+    packet: &mut Vec<u8>,
+    mut header: Header,
+    question_end: usize,
+) -> Result<(), WireError> {
     // resize_packet restores the last OPT after clearing the sections.
-    // Preserve it byte-for-byte; EDE insertion belongs to the caller.
-    let opt = scan
+    // Preserve it byte-for-byte, including overlapping moves. EDE is separate.
+    let opt = find_pseudoheader(packet, false)?
         .opt
-        .map(|opt| packet[opt.record.start..opt.record.end].to_vec());
+        .map(|opt| opt.record.start..opt.record.end);
     header.answers = 0;
     header.authorities = 0;
-    header.additionals = 0;
-    packet.truncate(question_end);
-    if let Some(opt) = opt {
-        packet.extend_from_slice(&opt);
-        header.additionals = 1;
+    header.additionals = u16::from(opt.is_some());
+    if let Some(range) = opt {
+        let end = question_end + range.len();
+        packet.copy_within(range, question_end);
+        packet.truncate(end);
+    } else {
+        packet.truncate(question_end);
     }
     header.write(packet)
 }
@@ -321,18 +340,27 @@ pub(super) fn bogus_cache_entry(
     Some((decode_name(packet, position, 10).ok()?.0, ttl))
 }
 
-/// Return C extract_addresses' 0/1/2 decision for the address/CNAME subset.
-fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy) -> u8 {
+fn address_decision(packet: &[u8], header: Header, policy: &AddressPolicy, rcode: u16) -> Admitted {
+    if header.opcode() != 0 || !matches!(rcode, 0 | 3) || header.flags & 0x0200 != 0 {
+        return Admitted::Deliver;
+    }
+    // C's bogus wildcard branch runs before extract_addresses, so its first
+    // match suppresses both rebind and malformed-address processing.
+    if rcode != 3
+        && scan_bad_addresses(packet, header.answers, &policy.bogus_addresses, true).is_some()
+    {
+        return Admitted::Bogus;
+    }
     if header.questions != 1 {
-        return 2;
+        return Admitted::Malformed;
     }
     let Ok(question) = Question::parse(packet, HEADER_LEN) else {
-        return 2;
+        return Admitted::Malformed;
     };
     if question.class != 1 {
-        return 0;
+        return Admitted::Deliver;
     }
-    let mut current = question.name.clone();
+    let mut current = Cow::Borrowed(&question.name);
     let mut cnames_left = 10;
     'cname: loop {
         let mut position = question.end;
@@ -340,25 +368,25 @@ fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy)
             // The ordinary extract_addresses path checks endrr before any
             // CNAME/address policy, but only after earlier RRs have run.
             let Ok(rr) = RecordRef::parse(packet, position) else {
-                return 2;
+                return Admitted::Malformed;
             };
             position = rr.end;
             // C decodes every owner even when its class/type/name is unrelated.
-            let Ok((owner, _)) = decode_name(packet, rr.start, 10) else {
-                return 2;
+            let Ok(matches) = rr.owner_matches(&current) else {
+                return Admitted::Malformed;
             };
-            if rr.class != 1 || !owner.eq_ignore_ascii_case(&current) {
+            if rr.class != 1 || !matches {
                 continue;
             }
             if rr.rrtype == 5 {
                 if cnames_left == 0 {
-                    return 0;
+                    return Admitted::Deliver;
                 }
                 cnames_left -= 1;
                 let Ok((target, _)) = decode_name(packet, rr.fixed + 10, 0) else {
-                    return 2;
+                    return Admitted::Malformed;
                 };
-                current = target;
+                current = Cow::Owned(target);
                 if question.qtype != 5 {
                     continue 'cname;
                 }
@@ -367,14 +395,14 @@ fn extract_address_policy(packet: &[u8], header: Header, policy: &AddressPolicy)
                 && header.rcode() != 3
             {
                 let Some(address) = packet_address(packet, rr.fixed + 10, question.qtype) else {
-                    return 2;
+                    return Admitted::Malformed;
                 };
                 if policy.rejects_rebind(&question.name, address) {
-                    return 1;
+                    return Admitted::Rebind;
                 }
             }
         }
-        return 0;
+        return Admitted::Deliver;
     }
 }
 
@@ -390,30 +418,18 @@ fn packet_address(packet: &[u8], start: usize, rrtype: u16) -> Option<IpAddr> {
     }
 }
 
-fn suffix_match(name: &[u8], suffix: &[u8]) -> bool {
-    fn labels(mut wire: &[u8]) -> Option<Vec<&[u8]>> {
-        let mut result = Vec::new();
-        while wire.first().copied()? != 0 {
-            let length = usize::from(wire[0]);
-            if length > 63 || wire.len() < length + 1 {
-                return None;
-            }
-            result.push(&wire[1..length + 1]);
-            wire = &wire[length + 1..];
-        }
-        Some(result)
+fn suffix_match(name: &super::wire::Name, domain: &[u8]) -> bool {
+    // Match whole labels, never an arbitrary byte suffix. Only bytes through
+    // the configured root count. A pointer or extended label cannot equal
+    // any length byte in a validated, uncompressed Name.
+    let Ok(end) = skip_name(domain, 0, 0) else {
+        return false;
+    };
+    let mut labels = name.as_wire();
+    while labels.len() > end {
+        labels = &labels[1 + usize::from(labels[0])..];
     }
-    let Some(name) = labels(name) else {
-        return false;
-    };
-    let Some(suffix) = labels(suffix) else {
-        return false;
-    };
-    suffix.len() <= name.len()
-        && name[name.len() - suffix.len()..]
-            .iter()
-            .zip(suffix)
-            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+    labels.eq_ignore_ascii_case(&domain[..end])
 }
 
 pub(super) fn is_allowed_address(address: IpAddr, allow_localhost: bool) -> bool {
@@ -745,6 +761,28 @@ mod tests {
     }
 
     #[test]
+    fn rebind_exceptions_match_complete_binary_labels() {
+        let private = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let mut policy = AddressPolicy {
+            stop_rebind: true,
+            rebind_domains: vec![b"\x01a\0".to_vec()],
+            ..AddressPolicy::default()
+        };
+        // The last three wire bytes look like a one-byte label but the
+        // length byte is part of the preceding binary label.
+        let name = Name::from_dotted_bytes(b"outer.\x01A").unwrap();
+        assert!(policy.rejects_rebind(&name, private));
+        for suffix in [b"\x02\x01a\0".as_slice(), b"\x02\x01A\0unused"] {
+            policy.rebind_domains[0] = suffix.to_vec();
+            assert!(!policy.rejects_rebind(&name, private));
+        }
+        for suffix in [b"".as_slice(), b"\x02\x01A", b"\x03\x01A\0", b"\xc0\x00"] {
+            policy.rebind_domains[0] = suffix.to_vec();
+            assert!(policy.rejects_rebind(&name, private));
+        }
+    }
+
+    #[test]
     fn rebind_matches_only_the_queried_type_and_cname_chain() {
         let mut unrelated = named_packet(
             "rebind.test",
@@ -827,7 +865,7 @@ mod tests {
             assert_eq!(Message::parse(&packet).unwrap().header.answers, 1);
         }
 
-        let mut packet = named_packet(
+        let plain = named_packet(
             "rebind.test",
             1,
             "other.test",
@@ -835,30 +873,38 @@ mod tests {
             0x8180,
             true,
         );
-        let before_opt = Message::parse(&packet)
-            .unwrap()
-            .records(Section::Additional)
-            .next()
+        // A second, padded OPT is the one to restore. Its destination
+        // overlaps the original record, which must survive byte-for-byte.
+        let mut padded = plain.clone();
+        padded[11] = 2;
+        padded.extend_from_slice(&[0, 0, 41, 4, 208, 0, 0, 128, 0, 0, 52, 0, 12, 0, 48]);
+        padded.extend(0..48);
+        for mut packet in [plain, padded] {
+            let before_opt = Message::parse(&packet)
+                .unwrap()
+                .records(Section::Additional)
+                .last()
+                .unwrap();
+            let before_opt_bytes = packet[before_opt.start..before_opt.end].to_vec();
+            let report = process_reply(
+                &mut packet,
+                &AddressPolicy {
+                    bogus_addresses: vec![AddressPrefix::new(
+                        IpAddr::V4(Ipv4Addr::new(10, 0, 0, 0)),
+                        8,
+                    )
+                    .unwrap()],
+                    ..AddressPolicy::default()
+                },
+            )
             .unwrap();
-        let before_opt_bytes = packet[before_opt.start..before_opt.end].to_vec();
-        let report = process_reply(
-            &mut packet,
-            &AddressPolicy {
-                bogus_addresses: vec![AddressPrefix::new(
-                    IpAddr::V4(Ipv4Addr::new(10, 0, 0, 0)),
-                    8,
-                )
-                .unwrap()],
-                ..AddressPolicy::default()
-            },
-        )
-        .unwrap();
-        assert!(report.bogus_nxdomain);
-        let message = Message::parse(&packet).unwrap();
-        assert_eq!(message.header.answers, 0);
-        assert_eq!(message.header.additionals, 1);
-        let after_opt = message.records(Section::Additional).next().unwrap();
-        assert_eq!(&packet[after_opt.start..after_opt.end], before_opt_bytes);
+            assert!(report.bogus_nxdomain);
+            let message = Message::parse(&packet).unwrap();
+            assert_eq!(message.header.answers, 0);
+            assert_eq!(message.header.additionals, 1);
+            let after_opt = message.records(Section::Additional).next().unwrap();
+            assert_eq!(&packet[after_opt.start..after_opt.end], before_opt_bytes);
+        }
     }
 
     #[test]

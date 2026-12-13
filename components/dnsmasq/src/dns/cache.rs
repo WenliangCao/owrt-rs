@@ -127,18 +127,21 @@ pub struct EntryId {
 /// A local CNAME terminal owns its name rather than borrowing a lease's
 /// storage. DHCP identity changes on an actual new publication; static hosts
 /// remain valid until the containing cache is cleared on reload.
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Clone, Debug)]
 pub struct LocalTarget {
     pub name: Name,
     lease_generation: Option<u64>,
 }
 
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Clone, Debug)]
 pub enum CnameTarget {
     Dynamic(EntryId),
     Local(Arc<LocalTarget>),
 }
 
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Debug, Clone)]
 pub struct Record {
     pub name: Name,
@@ -149,6 +152,7 @@ pub struct Record {
     pub data: Vec<u8>,
 }
 
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Debug, Clone)]
 pub struct Entry {
     /// Record payloads are immutable after insertion. A TCP fork view shares
@@ -172,10 +176,12 @@ impl Entry {
         if threshold_pct == 0 || self.original_ttl < 2 || self.is_stale(now) {
             return false;
         }
-        let remaining = self.expires - now;
+        // is_stale ruled out now > expires. The remaining interval can
+        // nevertheless exceed i64::MAX after a backward clock adjustment.
+        let remaining = self.expires.abs_diff(now);
         let lead = ((u64::from(self.original_ttl) * u64::from(threshold_pct)) / 100)
             .clamp(1, u64::from(max_lead_secs.max(1)));
-        remaining > 0 && (remaining as u64) <= lead
+        remaining > 0 && remaining <= lead
     }
 
     pub fn reply_ttl(&self, now: i64, policy: Policy) -> u32 {
@@ -264,6 +270,14 @@ fn slot_index(link: Option<NonZeroU32>) -> Option<usize> {
 #[derive(Clone)]
 struct ContentBlock {
     entries: Box<[Option<Entry>]>,
+}
+
+impl ContentBlock {
+    fn empty(len: usize) -> Arc<Self> {
+        Arc::new(Self {
+            entries: vec![None; len].into_boxed_slice(),
+        })
+    }
 }
 
 type NameIndex = HashMap<Arc<[u8]>, SlotIndices>;
@@ -376,9 +390,7 @@ impl Cache {
             .map(|block| {
                 let start = block * CONTENT_BLOCK_SLOTS;
                 let len = (capacity - start).min(CONTENT_BLOCK_SLOTS);
-                Arc::new(ContentBlock {
-                    entries: vec![None; len].into_boxed_slice(),
-                })
+                ContentBlock::empty(len)
             })
             .collect();
         Self {
@@ -428,12 +440,15 @@ impl Cache {
         self.name_revision = self.name_revision.saturating_add(1);
         self.expiry_lower_bound = i64::MAX;
         let capacity = self.slots.len();
-        // Each root's uniqueness is a block-level property. Detach once before
-        // clearing that block, in the same record order, instead of repeating
-        // Arc's atomic ownership check for every slot in the block.
-        for block in 0..self.content.len() {
-            for entry in &mut Arc::make_mut(&mut self.content[block]).entries {
-                *entry = None;
+        for block in &mut self.content {
+            if let Some(unique) = Arc::get_mut(block) {
+                for entry in &mut unique.entries {
+                    *entry = None;
+                }
+            } else {
+                // A snapshot still owns the old entries. Do not copy records
+                // or negative authorities only to discard them in this view.
+                *block = ContentBlock::empty(block.entries.len());
             }
         }
         for (index, slot) in self.slots.iter_mut().enumerate() {
@@ -748,14 +763,13 @@ impl Cache {
     /// synthesis, and a CNAME changes the reverse cursor. Generic PTR/NX
     /// markers are a later forward-name tier and must not suppress synthesis.
     pub fn has_reverse_candidate(&self, address: IpAddr, now: i64) -> bool {
-        let (kind, bytes) = reverse_key(address);
         self.reverse_chain.iter().any(|&slot| {
             !self.invalid(slot, now)
                 && self
                     .entry(slot)
-                    .is_some_and(|entry| entry.record.kind == kind && entry.record.data == bytes)
+                    .is_some_and(|entry| reverse_matches(&entry.record, address))
         }) || self
-            .names_for(&reverse_name(address).canonical_wire())
+            .names_for(reverse_name(address, &mut [0; REVERSE_NAME_LEN]))
             .is_some_and(|slots| {
                 slots.iter().any(|&slot| {
                     self.entry(slot)
@@ -1372,8 +1386,7 @@ impl Cache {
         if round_robin && found.len() > 1 {
             // Move subsequent matching entries before the first match, leaving
             // unrelated kinds in their positions relative to that first match.
-            let slots: Vec<_> = found.iter().map(|id| id.slot).collect();
-            self.names_for_mut(key).unwrap().rotate_matches(&slots);
+            self.names_for_mut(key).unwrap().rotate_matches(&found);
         }
         found.reverse();
         found
@@ -1403,19 +1416,20 @@ impl Cache {
     /// cache_find_by_addr scans every reverse hash prefix, removes expired
     /// reverse records, and promotes matches. It never applies round-robin.
     pub fn lookup_reverse(&mut self, address: IpAddr, now: i64) -> Vec<EntryId> {
-        let (kind, data) = reverse_key(address);
         let mut found = Vec::new();
-        for slot in self.reverse_chain.clone() {
-            if self.policy.expired(self.entry(slot).unwrap().expires, now) {
+        let mut i = 0;
+        while let Some(&slot) = self.reverse_chain.get(i) {
+            let entry = self.entry(slot).unwrap();
+            if self.policy.expired(entry.expires, now) {
                 self.remove(slot);
-            } else if self
-                .entry(slot)
-                .is_some_and(|entry| entry.record.kind == kind && entry.record.data == data)
-            {
+                continue; // removal shifted the next slot into this index
+            }
+            if reverse_matches(&entry.record, address) {
                 self.unlink(slot);
                 self.link_head(slot);
                 found.push(self.id(slot));
             }
+            i += 1;
         }
         found.reverse();
         found
@@ -1447,8 +1461,11 @@ impl Cache {
     }
 
     fn remove(&mut self, slot: usize) {
-        self.reverse_chain.retain(|&entry| entry != slot);
-        let key = self.entry(slot).unwrap().record.name.canonical_wire();
+        let record = &self.entry(slot).unwrap().record;
+        let key = record.name.canonical_wire();
+        if record.kind.is_reverse() {
+            self.reverse_chain.retain(|&entry| entry != slot);
+        }
         let indices = self.names_for_mut(&key).unwrap();
         indices.remove(slot);
         if indices.is_empty() {
@@ -1540,7 +1557,7 @@ pub fn clip_live_reply_ttls(
         for _ in 0..header.answers {
             let rr = RecordRef::parse(packet, at)?;
             at = rr.end;
-            if rr.class == 1 && rr.rrtype == 12 && rr.name()?.eq_ignore_ascii_case(&question.name) {
+            if rr.class == 1 && rr.rrtype == 12 && rr.owner_matches(&question.name)? {
                 let (fixed, ttl) = (rr.fixed, rr.ttl);
                 clip(packet, fixed, ttl);
                 found = true;
@@ -1557,7 +1574,7 @@ pub fn clip_live_reply_ttls(
         for _ in 0..header.answers {
             let rr = RecordRef::parse(packet, at)?;
             at = rr.end;
-            if rr.class != 1 || !rr.name()?.eq_ignore_ascii_case(&current) {
+            if rr.class != 1 || !rr.owner_matches(&current)? {
                 continue;
             }
             // rfc1035.c::extract_addresses rewrites TTLs in-place for every IN-class
@@ -1672,15 +1689,15 @@ impl PublicationCache for Cache {
         // cache_add_dhcp_entry does not apply expiry at this ownership probe.
         self.reverse_chain.iter().any(|&slot| {
             let entry = self.entry(slot).unwrap();
-            entry.record.kind == Kind::ReverseIpv4 && entry.record.data == address.octets()
+            reverse_matches(&entry.record, IpAddr::V4(address))
         })
     }
 }
 
-fn reverse_key(address: IpAddr) -> (Kind, Vec<u8>) {
+fn reverse_matches(record: &Record, address: IpAddr) -> bool {
     match address {
-        IpAddr::V4(address) => (Kind::ReverseIpv4, address.octets().to_vec()),
-        IpAddr::V6(address) => (Kind::ReverseIpv6, address.octets().to_vec()),
+        IpAddr::V4(address) => record.kind == Kind::ReverseIpv4 && record.data == address.octets(),
+        IpAddr::V6(address) => record.kind == Kind::ReverseIpv6 && record.data == address.octets(),
     }
 }
 
@@ -1691,28 +1708,45 @@ fn reverse_bucket(name: &Name, capacity: usize) -> usize {
     crate::hosts::name_hash_bucket(&name.dnsmasq_bytes(), capacity)
 }
 
-fn reverse_name(address: IpAddr) -> Name {
-    let dotted = match address {
+// The longest reverse index key is 32 one-byte labels, followed by
+// two length-prefixed suffix labels and the root. IPv4 needs at most 30.
+const REVERSE_NAME_LEN: usize = 32 * 2 + b"\x03ip6\x04arpa\0".len();
+
+/// A canonical (lowercase) uncompressed key, not a dotted text name.
+fn reverse_name(address: IpAddr, out: &mut [u8; REVERSE_NAME_LEN]) -> &[u8] {
+    match address {
         IpAddr::V4(address) => {
-            let octets = address.octets();
-            format!(
-                "{}.{}.{}.{}.in-addr.arpa",
-                octets[3], octets[2], octets[1], octets[0]
-            )
+            let mut pos = 0;
+            for byte in address.octets().into_iter().rev() {
+                let digits = [b'0' + byte / 100, b'0' + byte / 10 % 10, b'0' + byte % 10];
+                let len = 1 + usize::from(byte >= 10) + usize::from(byte >= 100);
+                out[pos] = len as u8;
+                out[pos + 1..pos + 1 + len].copy_from_slice(&digits[3 - len..]);
+                pos += 1 + len;
+            }
+            let suffix = b"\x07in-addr\x04arpa\0";
+            out[pos..pos + suffix.len()].copy_from_slice(suffix);
+            &out[..pos + suffix.len()]
         }
         IpAddr::V6(address) => {
-            address
-                .octets()
-                .iter()
-                .rev()
-                .flat_map(|byte| [byte & 0x0f, byte >> 4])
-                .map(|nibble| format!("{nibble:x}"))
-                .collect::<Vec<_>>()
-                .join(".")
-                + ".ip6.arpa"
+            let hex = b"0123456789abcdef";
+            for (dst, byte) in out
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(address.octets().into_iter().rev())
+            {
+                dst.copy_from_slice(&[
+                    1,
+                    hex[usize::from(byte & 15)],
+                    1,
+                    hex[usize::from(byte >> 4)],
+                ]);
+            }
+            out[64..].copy_from_slice(b"\x03ip6\x04arpa\0");
+            out
         }
-    };
-    Name::from_ascii(&dotted).expect("IP reverse name is always valid")
+    }
 }
 
 #[cfg(test)]
@@ -1751,6 +1785,8 @@ mod prefetch_math_tests {
             committed: true,
         };
         assert!(!entry.needs_prefetch(98, 10, 30));
+        assert!(!entry.needs_prefetch(i64::MIN + 10, 10, 30));
+        assert!(!entry.needs_prefetch(110, 10, 30));
         assert!(entry.needs_prefetch(109, 10, 30));
         assert!(!entry.needs_prefetch(109, 0, 30));
         assert!(!entry.needs_prefetch(112, 10, 30));

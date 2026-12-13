@@ -3,7 +3,7 @@
 //! (INVALID_ARGUMENT without `device`, NOT_FOUND when the probe fails), fills
 //! the reply in the C field order and ends with `rpc_iwinfo_close()`.
 
-use crate::iwinfo::{self as iw, nl80211, utils, CryptoEntry, RateEntry};
+use crate::iwinfo::{self as iw, nl80211, tables, utils, CryptoEntry, RateEntry};
 use crate::session::{arg_str, Reply};
 use owrt_ubus::blob::MsgType;
 use owrt_ubus::{status, BlobBuf};
@@ -41,13 +41,6 @@ fn open(raw: &[u8]) -> Result<String, i32> {
 /// rpc_iwinfo_close
 fn close() {
     iw::iwinfo_finish();
-}
-
-/// blobmsg_add_string with the C `char[]` payload (may be non-UTF-8).
-fn add_bytes(b: &mut BlobBuf, name: &str, s: &[u8]) {
-    let mut v = s.to_vec();
-    v.push(0);
-    b.msg_field(MsgType::String as u32, name, &v);
 }
 
 fn mac_str(m: &[u8; 6]) -> String {
@@ -113,7 +106,7 @@ pub fn add_encryption(b: &mut BlobBuf, name: &str, e: &CryptoEntry) {
                 b,
                 "wep",
                 e.auth_algs as u32,
-                &iw::IWINFO_AUTH_NAMES,
+                &tables::IWINFO_AUTH_NAMES,
                 true,
                 0,
             );
@@ -129,7 +122,7 @@ pub fn add_encryption(b: &mut BlobBuf, name: &str, e: &CryptoEntry) {
                 b,
                 "authentication",
                 e.auth_suites as u32,
-                &iw::IWINFO_KMGMT_NAMES,
+                &tables::IWINFO_KMGMT_NAMES,
                 true,
                 iw::IWINFO_KMGMT_NONE as u32,
             );
@@ -138,7 +131,7 @@ pub fn add_encryption(b: &mut BlobBuf, name: &str, e: &CryptoEntry) {
             b,
             "ciphers",
             (e.pair_ciphers | e.group_ciphers) as u32,
-            &iw::IWINFO_CIPHER_NAMES,
+            &tables::IWINFO_CIPHER_NAMES,
             true,
             iw::IWINFO_CIPHER_NONE as u32,
         );
@@ -196,7 +189,7 @@ fn info(raw: &[u8]) -> Reply {
     let mut b = BlobBuf::new();
     call_str(&mut b, "phy", nl80211::phyname(&dev));
     if let Ok(ssid) = nl80211::ssid(&dev) {
-        add_bytes(&mut b, "ssid", &ssid);
+        b.msg_string_bytes("ssid", &ssid);
     }
     call_str(&mut b, "bssid", nl80211::bssid(&dev));
     call_str(&mut b, "country", nl80211::country(&dev));
@@ -204,7 +197,7 @@ fn info(raw: &[u8]) -> Reply {
         &mut b,
         "mode",
         nl80211::mode(&dev),
-        Some(&iw::IWINFO_OPMODE_NAMES),
+        Some(&tables::IWINFO_OPMODE_NAMES),
     );
     call_int(&mut b, "channel", nl80211::channel(&dev), None);
     call_int(&mut b, "center_chan1", nl80211::center_chan1(&dev), None);
@@ -229,7 +222,7 @@ fn info(raw: &[u8]) -> Reply {
             &mut b,
             "htmodes",
             (modes & !iw::IWINFO_HTMODE_NOHT) as u32,
-            &iw::IWINFO_HTMODE_NAMES,
+            &tables::IWINFO_HTMODE_NAMES,
             false,
             0,
         );
@@ -240,7 +233,7 @@ fn info(raw: &[u8]) -> Reply {
                 &mut b,
                 "hwmodes",
                 modes as u32,
-                &iw::IWINFO_80211_NAMES,
+                &tables::IWINFO_80211_NAMES,
                 false,
                 0,
             );
@@ -263,7 +256,7 @@ fn info(raw: &[u8]) -> Reply {
     call_str(&mut b, "name", hw.name());
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 // DEVIATION: the C indexes these tables with IE-derived values unchecked; an
@@ -284,12 +277,12 @@ fn scan(raw: &[u8]) -> Reply {
             let d = b.msg_open_table("");
             let ssid = iw::cstr(&e.ssid);
             if !ssid.is_empty() {
-                add_bytes(&mut b, "ssid", ssid);
+                b.msg_string_bytes("ssid", ssid);
             }
             b.msg_string("bssid", &mac_str(&e.mac));
             b.msg_string(
                 "mode",
-                iw::IWINFO_OPMODE_NAMES
+                tables::IWINFO_OPMODE_NAMES
                     .get(e.mode as usize)
                     .copied()
                     .unwrap_or(""),
@@ -308,14 +301,14 @@ fn scan(raw: &[u8]) -> Reply {
                 b.msg_u32("primary_channel", e.ht_chan_info.primary_chan as u32);
                 b.msg_string(
                     "secondary_channel_offset",
-                    iw::HT_SECONDARY_OFFSET
+                    tables::HT_SECONDARY_OFFSET
                         .get(e.ht_chan_info.secondary_chan_off as usize)
                         .copied()
                         .unwrap_or(""),
                 );
                 b.msg_u32(
                     "channel_width",
-                    tbl_u16(&iw::HT_CHAN_WIDTH, e.ht_chan_info.chan_width),
+                    tbl_u16(&tables::HT_CHAN_WIDTH, e.ht_chan_info.chan_width),
                 );
                 b.msg_close(t);
             }
@@ -323,7 +316,7 @@ fn scan(raw: &[u8]) -> Reply {
                 let t = b.msg_open_table("vht_operation");
                 b.msg_u32(
                     "channel_width",
-                    tbl_u16(&iw::VHT_CHAN_WIDTH, e.vht_chan_info.chan_width),
+                    tbl_u16(&tables::VHT_CHAN_WIDTH, e.vht_chan_info.chan_width),
                 );
                 b.msg_u32("center_freq_1", e.vht_chan_info.center_chan_1 as u32);
                 b.msg_u32("center_freq_2", e.vht_chan_info.center_chan_2 as u32);
@@ -333,7 +326,7 @@ fn scan(raw: &[u8]) -> Reply {
                 let t = b.msg_open_table("he_operation");
                 b.msg_u32(
                     "channel_width",
-                    tbl_u16(&iw::EHT_CHAN_WIDTH, e.he_chan_info.chan_width),
+                    tbl_u16(&tables::EHT_CHAN_WIDTH, e.he_chan_info.chan_width),
                 );
                 b.msg_u32("center_freq_1", e.he_chan_info.center_chan_1 as u32);
                 b.msg_u32("center_freq_2", e.he_chan_info.center_chan_2 as u32);
@@ -343,7 +336,7 @@ fn scan(raw: &[u8]) -> Reply {
                 let t = b.msg_open_table("eht_operation");
                 b.msg_u32(
                     "channel_width",
-                    tbl_u16(&iw::EHT_CHAN_WIDTH, e.eht_chan_info.chan_width),
+                    tbl_u16(&tables::EHT_CHAN_WIDTH, e.eht_chan_info.chan_width),
                 );
                 b.msg_u32("center_freq_1", e.eht_chan_info.center_chan_1 as u32);
                 b.msg_u32("center_freq_2", e.eht_chan_info.center_chan_2 as u32);
@@ -355,7 +348,7 @@ fn scan(raw: &[u8]) -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 /// rpc_iwinfo_add_rateinfo
@@ -428,10 +421,10 @@ fn assoclist(raw: &[u8]) -> Reply {
             b.msg_bool("tdls", a.is_tdls);
             b.msg_u16("mesh llid", a.llid);
             b.msg_u16("mesh plid", a.plid);
-            add_bytes(&mut b, "mesh plink", iw::cstr(&a.plink_state));
-            add_bytes(&mut b, "mesh local PS", iw::cstr(&a.local_ps));
-            add_bytes(&mut b, "mesh peer PS", iw::cstr(&a.peer_ps));
-            add_bytes(&mut b, "mesh non-peer PS", iw::cstr(&a.nonpeer_ps));
+            b.msg_string_bytes("mesh plink", iw::cstr(&a.plink_state));
+            b.msg_string_bytes("mesh local PS", iw::cstr(&a.local_ps));
+            b.msg_string_bytes("mesh peer PS", iw::cstr(&a.peer_ps));
+            b.msg_string_bytes("mesh non-peer PS", iw::cstr(&a.nonpeer_ps));
             let e = b.msg_open_table("rx");
             b.msg_u64("drop_misc", a.rx_drop_misc);
             b.msg_u32("packets", a.rx_packets);
@@ -462,7 +455,7 @@ fn assoclist(raw: &[u8]) -> Reply {
         }
     }
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 fn survey(raw: &[u8]) -> Reply {
@@ -487,7 +480,7 @@ fn survey(raw: &[u8]) -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 fn freqlist(raw: &[u8]) -> Reply {
@@ -512,7 +505,7 @@ fn freqlist(raw: &[u8]) -> Reply {
                 &mut b,
                 "flags",
                 f.flags,
-                &iw::IWINFO_FREQ_FLAG_NAMES,
+                &tables::IWINFO_FREQ_FLAG_NAMES,
                 true,
                 0,
             );
@@ -524,7 +517,7 @@ fn freqlist(raw: &[u8]) -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 fn txpowerlist(raw: &[u8]) -> Reply {
@@ -549,7 +542,30 @@ fn txpowerlist(raw: &[u8]) -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
+}
+
+// nl80211 is the only compiled backend and its country list is exactly
+// this table, independent of the requested device. The active code still
+// comes from the live backend; a failed lookup omits every active field.
+fn country_payload(cur: &str) -> BlobBuf {
+    // 247 labels currently encode to 17,860 / 22,800 bytes. Reserve a
+    // rounded size, not a limit: longer labels can still grow the buffer.
+    let mut b = BlobBuf::with_capacity(if cur.is_empty() { 18 * 1024 } else { 23 * 1024 });
+    let c = b.msg_open_array("results");
+    for label in &tables::IWINFO_ISO3166_NAMES {
+        let iso = label.iso3166.to_be_bytes();
+        let row = b.msg_open_table("");
+        b.msg_string_bytes("code", &iso);
+        b.msg_string("country", label.name);
+        b.msg_string_bytes("iso3166", &iso);
+        if !cur.is_empty() {
+            b.msg_bool("active", cur.as_bytes().starts_with(&iso));
+        }
+        b.msg_close(row);
+    }
+    b.msg_close(c);
+    b
 }
 
 fn countrylist(raw: &[u8]) -> Reply {
@@ -557,32 +573,10 @@ fn countrylist(raw: &[u8]) -> Reply {
         Ok(d) => d,
         Err(c) => return code(c),
     };
-    let mut b = BlobBuf::new();
-    let c = b.msg_open_array("results");
-    if let Ok(list) = nl80211::countrylist(&dev) {
-        let cur = nl80211::country(&dev).unwrap_or_default();
-        for l in iw::IWINFO_ISO3166_NAMES.iter() {
-            let Some(entry) = list.iter().find(|e| e.iso3166 == l.iso3166) else {
-                continue;
-            };
-            let ccode = iw::cstr(&entry.ccode);
-            let d = b.msg_open_table("");
-            add_bytes(&mut b, "code", ccode);
-            b.msg_string("country", l.name);
-            let iso = [(l.iso3166 / 256) as u8, (l.iso3166 % 256) as u8];
-            add_bytes(&mut b, "iso3166", &iso);
-            if !cur.is_empty() {
-                // strncmp(ccode, cur, 2)
-                let a: Vec<u8> = ccode.iter().take(2).copied().collect();
-                let bb: Vec<u8> = cur.as_bytes().iter().take(2).copied().collect();
-                b.msg_bool("active", a == bb);
-            }
-            b.msg_close(d);
-        }
-    }
-    b.msg_close(c);
+    let cur = nl80211::country(&dev).unwrap_or_default();
+    let b = country_payload(&cur);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 fn phyname(raw: &[u8]) -> Reply {
@@ -596,7 +590,7 @@ fn phyname(raw: &[u8]) -> Reply {
         Ok(name) => {
             let mut b = BlobBuf::new();
             b.msg_string("phyname", &name);
-            Reply::one(status::OK, b.into_payload())
+            Reply::blob(status::OK, b)
         }
         Err(()) => code(status::NOT_FOUND),
     }
@@ -619,7 +613,7 @@ fn devices() -> Reply {
     }
     b.msg_close(c);
     close();
-    Reply::one(status::OK, b.into_payload())
+    Reply::blob(status::OK, b)
 }
 
 pub fn call(method: &str, raw: &[u8]) -> Reply {
@@ -657,7 +651,14 @@ pub fn luci_iwinfo(b: &mut BlobBuf, dev: &str, phy_only: bool) -> bool {
     call_int(b, "frequency_offset", hw.frequency_offset(), None);
     let (htmodes, hwmodes) = nl80211::modelists(dev);
     if let Ok(modes) = hwmodes {
-        add_bit_array(b, "hwmodes", modes as u32, &iw::IWINFO_80211_NAMES, true, 0);
+        add_bit_array(
+            b,
+            "hwmodes",
+            modes as u32,
+            &tables::IWINFO_80211_NAMES,
+            true,
+            0,
+        );
         let text = utils::iwinfo_format_hwmodes(modes);
         if !text.is_empty() {
             b.msg_string("hwmodes_text", &text);
@@ -668,7 +669,7 @@ pub fn luci_iwinfo(b: &mut BlobBuf, dev: &str, phy_only: bool) -> bool {
             b,
             "htmodes",
             (modes & !iw::IWINFO_HTMODE_NOHT) as u32,
-            &iw::IWINFO_HTMODE_NAMES,
+            &tables::IWINFO_HTMODE_NAMES,
             false,
             0,
         );
@@ -691,14 +692,14 @@ pub fn luci_iwinfo(b: &mut BlobBuf, dev: &str, phy_only: bool) -> bool {
         if let Ok(m) = nl80211::mode(dev) {
             b.msg_string(
                 "mode",
-                iw::IWINFO_OPMODE_NAMES
+                tables::IWINFO_OPMODE_NAMES
                     .get(m as usize)
                     .copied()
                     .unwrap_or(""),
             );
         }
         if let Ok(ssid) = nl80211::ssid(dev) {
-            add_bytes(b, "ssid", &ssid);
+            b.msg_string_bytes("ssid", &ssid);
         }
         call_str(b, "bssid", nl80211::bssid(dev));
         if let Ok(crypto) = nl80211::encryption(dev) {
@@ -770,4 +771,40 @@ pub fn bench(dev: &str) {
         SENDS.load(Ordering::Relaxed) - s_all
     );
     iw::iwinfo_finish();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owrt_ubus::blob::fields;
+
+    #[test]
+    fn country_rows_keep_table_order_and_optional_two_byte_match() {
+        for cur in ["", "D", "DE-extra", "00", "??"] {
+            let reply = country_payload(cur);
+            let array = fields(reply.payload()).next().unwrap();
+            assert_eq!(array.name, "results");
+            let rows = fields(array.data).collect::<Vec<_>>();
+            assert_eq!(rows.len(), tables::IWINFO_ISO3166_NAMES.len());
+            for (row, label) in rows.iter().zip(&tables::IWINFO_ISO3166_NAMES) {
+                let iso = label.iso3166.to_be_bytes();
+                let mut fields = fields(row.data);
+                let code = fields.next().unwrap();
+                assert_eq!((code.name, code.as_bytes()), ("code", Some(&iso[..])));
+                let name = fields.next().unwrap();
+                assert_eq!((name.name, name.as_str()), ("country", Some(label.name)));
+                let alpha = fields.next().unwrap();
+                assert_eq!((alpha.name, alpha.as_bytes()), ("iso3166", Some(&iso[..])));
+                if !cur.is_empty() {
+                    let active = fields.next().unwrap();
+                    assert_eq!(active.name, "active");
+                    assert_eq!(
+                        active.as_bool(),
+                        Some(cur.as_bytes().get(..2) == Some(&iso[..]))
+                    );
+                }
+                assert!(fields.next().is_none());
+            }
+        }
+    }
 }

@@ -1,4 +1,6 @@
 //! Small libc boundaries for rpcd. Request policy and protocol state stay in rpcd.
+use crate::clock::Timeval;
+pub use crate::clock::{localtime, LocalTime};
 use std::ffi::{c_char, CStr, CString};
 use std::io;
 
@@ -13,11 +15,6 @@ unsafe extern "C" {
     fn _exit(status: i32) -> !;
     fn sync();
     fn reboot(command: i32) -> i32;
-    fn write(fd: i32, bytes: *const std::ffi::c_void, count: usize) -> isize;
-    fn read(fd: i32, bytes: *mut std::ffi::c_void, count: usize) -> isize;
-    fn __errno_location() -> *mut i32;
-    fn localtime_r(time: *const i64, output: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-    fn time(output: *mut i64) -> i64;
 }
 pub fn fnmatch(pattern: &CStr, name: &CStr, flags: i32) -> bool {
     // SAFETY: both terminated strings live across libc's synchronous matcher.
@@ -63,77 +60,6 @@ pub fn delayed_reboot() -> i32 {
         }
         pid
     }
-}
-
-/// Fixed async-signal-safe operation on a raw wake descriptor snapshot. An
-/// invalid or closed descriptor is a syscall error, never a fabricated owner.
-pub fn wake(fd: i32) {
-    // SAFETY: one stack byte and libc's thread-local errno remain live for the
-    // bounded async-signal-safe write. No allocation, lock or Rust callback.
-    unsafe {
-        let errno = __errno_location();
-        let saved = *errno;
-        let _ = write(fd, [1u8].as_ptr().cast(), 1);
-        *errno = saved;
-    }
-}
-
-pub fn drain_pipe(fd: i32) {
-    let mut buffer = [0; 64];
-    loop {
-        // SAFETY: writable local buffer has the supplied size. Raw snapshots
-        // may already be closed, which read reports without claiming ownership.
-        if unsafe { read(fd, buffer.as_mut_ptr().cast(), buffer.len()) } <= 0 {
-            break;
-        }
-    }
-}
-
-pub use crate::unix::with_errno;
-
-#[repr(C)]
-struct Tm {
-    sec: i32,
-    min: i32,
-    hour: i32,
-    mday: i32,
-    mon: i32,
-    year: i32,
-    wday: i32,
-    yday: i32,
-    isdst: i32,
-    gmtoff: i64,
-    zone: *const c_char,
-}
-
-pub struct LocalTime {
-    pub sec: i32,
-    pub min: i32,
-    pub hour: i32,
-    pub mday: i32,
-    pub mon: i32,
-    pub year: i32,
-}
-
-pub fn localtime(provided: Option<i64>) -> Option<LocalTime> {
-    // SAFETY: null time output requests the return value only.
-    let timestamp = provided.unwrap_or_else(|| unsafe { time(std::ptr::null_mut()) });
-    let mut tm = std::mem::MaybeUninit::<Tm>::uninit();
-    // SAFETY: Linux64 musl/glibc tm storage has the native size/alignment and
-    // remains writable. localtime_r writes it on a non-null successful return.
-    if unsafe { localtime_r(&timestamp, tm.as_mut_ptr().cast()) }.is_null() {
-        return None;
-    }
-    // SAFETY: the successful call initialized every calendar field consumed.
-    let tm = unsafe { tm.assume_init() };
-    Some(LocalTime {
-        sec: tm.sec,
-        min: tm.min,
-        hour: tm.hour,
-        mday: tm.mday,
-        mon: tm.mon,
-        year: tm.year,
-    })
 }
 
 use std::os::fd::{AsFd, AsRawFd};
@@ -254,11 +180,6 @@ pub fn bind_unix_path(fd: impl AsFd, path: &[u8]) -> io::Result<()> {
     }
 }
 
-#[repr(C)]
-struct Timeval {
-    seconds: i64,
-    micros: i64,
-}
 pub fn select_readable(fd: impl AsFd, micros: i64) -> io::Result<bool> {
     let fd = fd.as_fd().as_raw_fd();
     if !(0..1024).contains(&fd) || !(0..1_000_000).contains(&micros) {

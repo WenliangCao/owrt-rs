@@ -15,17 +15,28 @@
 ## 这些用例不证明什么
 
 **不证明规范化本身。** 「替换实现产出的规范化输出与 `uci show` 逐字节一致」
-是合同 C-06 的要求，只能由 V1 在真实设备上做差分验证。本目录的 token 模型刻意
+是合同 C-06 的要求，需要另做差分验证。本目录的 token 模型刻意
 不触碰这一层，避免用一个假设去验证另一个假设。
 
 ## 运行
 
+**离线验证**（仓库根目录，Linux CI）：先检查当前判定逻辑，再按需运行历史 token 模型：
+
 ```sh
-python3 tools/c1_reference_check.py --cases tests/reference/config-change-dispatch/cases
+python3 -B tools/test_r1_reference_oracle.py
+git show '6ffcaefc^:tools/c1_reference_check.py' |
+  python3 -B - --cases tests/reference/config-change-dispatch/cases
 ```
 
-参考模型即 `tools/c1_reference_check.py` 中的 `reload_config()`，是 R1 实现必须
-在这些用例上对齐的 oracle。
+第一条只检查测试工具及合成记录。第二条需要完整 Git 历史；模型已在 `6ffcaefc` 删除，
+它的 `reload_config()` 仅验证算法。两者都不运行精确镜像。
+
+**规范化与基线字节**：按 [check_uci.py](../../../tools/audit/check_uci.py) 文件头准备固定源码包，
+用已缓存依赖的项目工具链运行 `python3 -B tools/audit/check_uci.py REF NEW_OUTPUT`。
+它在独立归档里将实际投递改为本地记录，逐例比较上游 C `uci show` 输出的摘要、Rust 基线完整字节、
+事件顺序、成功 trace 及第二轮静默。它不覆盖原 shell、BusyBox 或 ubus 接收。
+完整镜像对照仍需 [C 差分的 reload-config 门](../../../docs/C_DIFFERENTIALS.md)。
+按决策 0022，R1 报告为可比性保留原体积字段，但该比较不再决定通过与否。
 
 ## 证据等级
 
