@@ -63,9 +63,15 @@ def exercise(root, native, apk):
     # separate requirements; no root, live socket or namespace necessary.
     tools = REPO/"tools/owrt-tools/Cargo.toml"
     subprocess.run(["cargo","test","--locked","--manifest-path",tools,"--","native_image::"],check=True)
-    subprocess.run(["cargo","test","--locked","--manifest-path",tools,"--","--ignored","pinned_release_pair"],
-                   env=dict(os.environ,WAN_TEST_RELEASE=str(root),WAN_TEST_BINARY=str(native),
-                            WAN_TEST_APK=str(apk)),check=True)
+    case = "native_image::wan::tests::pinned_release_pair"
+    output = subprocess.check_output(
+        ["cargo","test","--locked","--manifest-path",tools,"--bin","owrt-tools","--",
+         "--ignored","--exact",case],
+        env=dict(os.environ,WAN_TEST_RELEASE=str(root),WAN_TEST_BINARY=str(native),
+                 WAN_TEST_APK=str(apk)),text=True)
+    print(output, end="")
+    # A name filter with zero matches also returns success.
+    assert f"test {case} ... ok" in output.splitlines(), case
     for flags in ([],["--target",TARGET]):
         pkg = ["--locked","--manifest-path",REPO/"components/netifd/Cargo.toml","--features","wan-events",*flags]
         subprocess.run(["cargo","clippy",*pkg,"--all-targets","--","-D","warnings"],check=True)
