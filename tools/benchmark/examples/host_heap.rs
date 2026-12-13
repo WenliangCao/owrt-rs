@@ -25,7 +25,7 @@ fn measure<T>(name: &str, run: impl Fn() -> T) {
 
 fn main() {
     println!("case,retained,peak,allocations,reallocations");
-    for width in [8, 16, 17, 24, 32, 64, 65, 96, 128, 256, 1024] {
+    for width in [8, 16, 17, 24, 26, 27, 28, 32, 64, 65, 96, 128, 256, 1024] {
         let keys = (0..width)
             .map(|i| i * 37 % width)
             .map(|i| format!(r#""host{i:03}":{i}"#))

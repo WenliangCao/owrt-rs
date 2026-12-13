@@ -85,7 +85,8 @@ def json_inputs():
             yield '["' + 'x' * n + value + 'abc",{},true,1]'
     for n in [15, 16, 17, 18, 24, 25, 32, 63, 64, 65, 66, 96, 128, 255, 256, 512, 1024]:
         for prefix, suffix in [('network.interface.', '.dhcp.label-end'), ('', '-status'),
-                               ('bridge-', ''), ('éç/', '名')]:
+                               ('bridge-', ''), ('éç/', '名'),
+                               ('network.interface.', '.dhcp.profile.address.options.client.config.label-end')]:
             for mode in range(3):
                 order = list(range(n))
                 if mode == 1:
@@ -203,13 +204,13 @@ def main():
         if hashes != run(exe, "digest") or blobs != run(exe, "blob"):
             raise ValueError((sha, "MD5 or blob bytes"))
         output = run(exe, "json", data=b"\n".join(rows) + b"\n")
-        if len(values) != 499 or list(map(typed, output.splitlines())) != values:
+        if len(values) != 550 or list(map(typed, output.splitlines())) != values:
             raise ValueError((sha, "JSON type, value or order"))
         if label == "old":
             previous = output
         elif previous != output:
             raise ValueError("changed serialization bytes")
-        print(sha, "1034 MD5, 1320 blob, 499 JSON")
+        print(sha, "1034 MD5, 1320 blob, 550 JSON")
         history[label] = windows(exe)
         if label == "new":
             policy(tree, cases, expected, 0)

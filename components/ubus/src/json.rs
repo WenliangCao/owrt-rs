@@ -763,18 +763,28 @@ mod tests {
     }
 
     #[test]
-    fn matching_key_ends_do_not_merge_distinct_names() {
-        let mut input = String::from("{");
-        let mut expected = Vec::new();
-        for i in 0..96 {
-            let key = format!("network.interface.{i:03}.dhcp.label-end");
-            input.push_str(&format!(r#""{key}":{i},"#));
-            expected.push((key, Json::Int(i)));
+    fn matching_key_fragments_do_not_merge_distinct_names() {
+        // The long form shares its beginning, middle and end. Mix the keys
+        // so lookup and replacement cannot rely on monotonic insertion.
+        for tail in [
+            ".dhcp.label-end",
+            ".dhcp.profile.address.options.client.config.label-end",
+        ] {
+            let mut input = String::from("{");
+            let mut expected = Vec::new();
+            for i in (0..96).map(|i| (37 * i) % 96) {
+                let key = format!("network.interface.{i:03}{tail}");
+                input.push_str(&format!(r#""{key}":{i},"#));
+                let value = if i == 42 {
+                    Json::Bool(true)
+                } else {
+                    Json::Int(i)
+                };
+                expected.push((key, value));
+            }
+            input.push_str(&format!(r#""\u006eetwork.interface.042{tail}":true}}"#));
+            assert_eq!(parse(&input), Ok(Json::Object(expected)));
         }
-        // Replace a middle entry, including an escaped spelling of its key.
-        input.push_str(r#""\u006eetwork.interface.042.dhcp.label-end":true}"#);
-        expected[42].1 = Json::Bool(true);
-        assert_eq!(parse(&input), Ok(Json::Object(expected)));
     }
 
     #[test]

@@ -124,6 +124,11 @@ fn main() {
         ("mixed-16", 16, 7, 10000),
         ("mixed-17", 17, 7, 10000),
         ("mixed-24", 24, 7, 7000),
+        ("mixed-26", 26, 7, 7000),
+        ("mixed-27", 27, 7, 7000),
+        ("mixed-28", 28, 9, 7000),
+        ("same-tail-17", 17, 7, 10000),
+        ("same-tail-24", 24, 7, 7000),
         ("mixed-32", 32, 7, 6000),
         ("mixed-48", 48, 37, 4000),
         ("small", 64, 1, 2500),
@@ -143,6 +148,7 @@ fn main() {
         let mut keys: Vec<_> = (0..n)
             .map(|i| i * step % n)
             .map(|i| match name {
+                "same-tail-17" | "same-tail-24" => format!(r#""h{i:03}lan":{i}"#),
                 "shared-start" => format!(r#""network.interface.bridge.{i:03}":{i}"#),
                 "shared-end" => format!(r#""lan{i:03}.dhcp.label-end":{i}"#),
                 "shared-both" => format!(r#""network.interface.{i:03}.dhcp.label-end":{i}"#),
