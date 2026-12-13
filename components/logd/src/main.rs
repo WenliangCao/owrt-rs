@@ -5,11 +5,10 @@
 //! `logread` over a pipe passed with the STATUS reply, and notifies
 //! subscribers. Drops privileges to user `logd` after binding sockets.
 //!
-//! Per record the daemon allocates nothing: the message is copied once from
-//! the receive buffer into the ring arena, and its stream frame is appended
-//! to a batch buffer that is written to every stream once per input round
-//! (up to 256 datagrams), so a burst costs one write per stream instead of
-//! one per record. The byte stream each reader sees is unchanged.
+//! Record text is copied once into a fixed arena. Offset storage and output
+//! buffers may grow on demand. Frames are batched once per input round
+//! (up to 256 datagrams) before delivery. A writable stream can take the
+//! entire batch in one write; a slower one queues the remaining bytes.
 
 #![deny(clippy::undocumented_unsafe_blocks)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -28,7 +27,7 @@ use std::os::unix::net::UnixDatagram;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct Options {
-    log_size: usize,
+    log_size: u32,
     ubus_socket: Option<String>,
     log_socket: String,
     kmsg: Option<String>,
@@ -36,13 +35,12 @@ struct Options {
 }
 
 /// Ring offsets are stored as u32; reject sizes their representation cannot hold.
-fn parse_log_size(value: &str) -> Result<usize, String> {
+fn parse_log_size(value: &str) -> Result<u32, String> {
     let kib: i64 = value.parse().map_err(|_| "-S must be an integer")?;
     let kib = if kib < 1 { 16 } else { kib };
-    usize::try_from(kib)
+    u32::try_from(kib)
         .ok()
         .and_then(|kib| kib.checked_mul(1024))
-        .filter(|size| *size <= u32::MAX as usize)
         .ok_or_else(|| "-S exceeds the ring's addressable capacity".into())
 }
 
@@ -56,7 +54,10 @@ fn parse_args() -> Result<Options, String> {
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        let mut value = |name: &str| args.next().ok_or(format!("{name} requires a value"));
+        let mut value = |name: &str| {
+            args.next()
+                .ok_or_else(|| format!("{name} requires a value"))
+        };
         match arg.as_str() {
             "-S" => {
                 options.log_size = parse_log_size(&value("-S")?)?;
@@ -798,11 +799,11 @@ fn main() {
         }
     }
     let mut daemon = Daemon {
-        ubus_socket: options.ubus_socket.clone(),
+        ubus_socket: options.ubus_socket,
         conn,
         objid,
         ring: Ring::new(options.log_size),
-        max_stream_pending: stream_pending_limit(options.log_size),
+        max_stream_pending: stream_pending_limit(options.log_size as usize),
         clients: Vec::new(),
         has_subscribers: false,
         syslog,
@@ -872,7 +873,7 @@ mod stream_tests {
     fn read_distinguishes_absent_and_zero_lines_and_preflights_the_wire_limit() {
         let limit = owrt_ubus::msg::MAX_MSGLEN - 16;
         let size = limit - REPLY_HEADER_LEN - table_len(0);
-        let mut ring = Ring::new(limit + 1024);
+        let mut ring = Ring::new((limit + 1024).try_into().unwrap());
         ring.add(&vec![b'x'; size - 1], 0, 1, 0);
         let mut out = Vec::new();
         encode_reply(&mut out, history(&ring, Some(0))).unwrap();
@@ -896,6 +897,7 @@ mod stream_tests {
             assert_eq!(parse_log_size(value).unwrap(), 16 * 1024);
         }
         assert_eq!(parse_log_size("2048").unwrap(), 2 * 1024 * 1024);
+        assert_eq!(parse_log_size("4194303").unwrap(), u32::MAX - 1023);
         for value in [
             "4194304",
             "18014398509481984",
@@ -910,7 +912,7 @@ mod stream_tests {
     fn stream_budget_holds_the_most_expensive_full_ring() {
         assert_eq!(stream_pending_limit(128 * 1024), MAX_STREAM_PENDING);
         let capacity = 2048 * 1024;
-        let mut ring = Ring::new(capacity);
+        let mut ring = Ring::new(capacity.try_into().unwrap());
         // Minimal messages maximize frame overhead relative to arena storage.
         for _ in 0..capacity / (ring::HEAD + 4) + 1 {
             ring.add(b"", 0, 1, 0);

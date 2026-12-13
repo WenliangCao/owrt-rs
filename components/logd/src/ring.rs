@@ -3,10 +3,9 @@
 //! its NUL-terminated text padded to 4 bytes; writes wrap to offset 0 and
 //! evict whatever they overwrite.
 //!
-//! Records live in the arena itself, as in C: adding a record allocates
-//! nothing, and the retained set costs exactly `capacity` bytes plus a
-//! 4-byte offset per record. The arena header is private (native endian);
-//! records are read back through the borrowed `Record` view.
+//! Record bodies live in a fixed arena. The separate offset deque stores
+//! one u32 per retained record and may grow to leave spare slots. Private
+//! native-endian headers are read back through a borrowed `Record` view.
 
 use std::collections::VecDeque;
 
@@ -24,10 +23,15 @@ pub struct Record<'a> {
     pub source: u32,
     pub time_ms: u64,
     /// Message text followed by its NUL terminator, as stored (`size` bytes).
-    pub text: &'a [u8],
+    text: &'a [u8],
 }
 
 impl Record<'_> {
+    /// Includes the final NUL supplied by Ring::add.
+    pub fn text_with_nul(&self) -> &[u8] {
+        self.text
+    }
+
     /// Message bytes without the terminator.
     #[cfg(test)]
     pub fn msg(&self) -> &[u8] {
@@ -41,8 +45,7 @@ impl Record<'_> {
 }
 
 pub struct Ring {
-    arena: Vec<u8>,
-    capacity: usize,
+    arena: Box<[u8]>,
     /// Offsets of retained records, oldest first (ids wrap at u32::MAX).
     offsets: VecDeque<u32>,
     newest: usize,
@@ -61,11 +64,12 @@ const H_SOURCE: usize = 12;
 const H_TIME: usize = 16;
 
 impl Ring {
-    pub fn new(capacity: usize) -> Self {
-        let capacity = capacity.max(HEAD + 4);
+    /// A fixed arena with u32-addressable offsets and room for one header
+    /// plus at least one padded NUL, even for a zero-byte request.
+    pub fn new(capacity: u32) -> Self {
+        let capacity = (capacity as usize).max(HEAD + 4);
         Self {
-            arena: vec![0u8; capacity],
-            capacity,
+            arena: vec![0u8; capacity].into_boxed_slice(),
             offsets: VecDeque::new(),
             newest: 0,
             next_id: 0,
@@ -81,12 +85,12 @@ impl Ring {
     /// Largest `size` (text with NUL) a record can have in this arena. C has
     /// no such check and writes past its buffer; we truncate instead.
     fn max_size(&self) -> usize {
-        (self.capacity - HEAD) & !3
+        (self.arena.len() - HEAD) & !3
     }
 
     fn log_next(&self, offset: usize, size: usize) -> usize {
         let next = offset + HEAD + pad4(size);
-        if next >= self.capacity {
+        if next >= self.arena.len() {
             0
         } else {
             next

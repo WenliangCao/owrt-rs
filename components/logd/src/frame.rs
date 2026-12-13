@@ -57,7 +57,7 @@ fn push_fields(out: &mut Vec<u8>, record: &Record) {
     name[..4].copy_from_slice(&tag.to_be_bytes());
     name[4..].copy_from_slice(&MSG_NAME);
     out.extend_from_slice(&name);
-    out.extend_from_slice(record.text);
+    out.extend_from_slice(record.text_with_nul());
     out.extend_from_slice(&[0; 3][..pad4(size) - size]);
     // Append the fixed-width suffix with one capacity check.
     let mut tail = [0; FIXED_FIELDS_LEN];
