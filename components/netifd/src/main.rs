@@ -26,6 +26,8 @@ mod netdev_types;
 mod netlink;
 mod process;
 mod proto;
+mod proto_routes;
+mod resolver;
 mod rt;
 mod sys;
 mod ubus;
@@ -45,6 +47,7 @@ use owrt_uci::model::{Bytes, OptionValue};
 use config::Config;
 use device::{Device, Devices};
 use interface::{Address, Interface, State};
+use proto_routes::{keep_proto_route, kernel_table, same_kernel_route};
 
 pub const BUILD_ID: &str = concat!("netifd-rs ", env!("CARGO_PKG_VERSION"));
 
@@ -1044,7 +1047,7 @@ impl Netifd {
                 // interface_ip_set_enabled attempts both even on an address error.
                 match addr_route_action(&sa) {
                     AddrRouteAction::SubnetRoute if !a.failed => {
-                        self.replace_subnet_route(di, &sa, &ic);
+                        Self::replace_subnet_route(&mut self.sys, di, &sa, &ic);
                     }
                     AddrRouteAction::OfflinkNull(route) => {
                         let _ = self.sys.add_route(0, &route);
@@ -2007,7 +2010,11 @@ impl Netifd {
             }
         };
         if let Some(e) = error {
-            self.iface_error(name, "interface", e, &[]);
+            if let Some(idx) = self.iface_index(name) {
+                self.interfaces[idx]
+                    .errors
+                    .push(Self::iface_error("interface", e, &[]));
+            }
         }
     }
 
@@ -2137,7 +2144,7 @@ impl Netifd {
             match self.sys.add_address(devidx, &sa) {
                 Ok(()) => {
                     ipset.addresses.push(Address::new(IpAddr::V4(*a), *m));
-                    self.replace_subnet_route(devidx, &sa, &ic);
+                    Self::replace_subnet_route(&mut self.sys, devidx, &sa, &ic);
                     applied_any = true;
                 }
                 Err(e) => logging::log!(Warning, "{name}: cannot add {a}/{m}: {e}"),
@@ -2148,7 +2155,7 @@ impl Netifd {
             match self.sys.add_address(devidx, &sa) {
                 Ok(()) => {
                     ipset.addresses.push(Address::new(IpAddr::V6(*a), *m));
-                    self.replace_subnet_route(devidx, &sa, &ic);
+                    Self::replace_subnet_route(&mut self.sys, devidx, &sa, &ic);
                     applied_any = true;
                 }
                 Err(e) => logging::log!(Warning, "{name}: cannot add {a}/{m}: {e}"),
@@ -2457,16 +2464,15 @@ impl Netifd {
     /// With `keep` the new set starts as a copy of the old, so nothing here
     /// matches and nothing is removed -- which is what `keep` means.
     fn flush_stale_ip(
-        &mut self,
+        sys: &mut sys::System,
         name: &str,
         devidx: u32,
         old: &interface::IpSettings,
         new: &interface::IpSettings,
     ) {
-        // The comparisons are the vlist keys, not the whole struct: an address
-        // is its prefix, a route its destination and nexthop, a neighbour its
-        // address. A renewal that only changes a lifetime is the same entry
-        // and must not be removed and re-added.
+        // Test the kernel replacement key (not the whole status record).
+        // A gateway or deadline alone does not distinguish an old route
+        // from the replacement just installed at the same destination.
         for a in &old.addresses {
             // In the pinned C callback, v6 is still false in the old-address
             // branch: IPv6 /64 offlink null routes survive a protocol-only
@@ -2480,22 +2486,19 @@ impl Netifd {
                 let mut sa = sys::Address::new(a.addr, a.mask);
                 sa.offlink = a.offlink;
                 if let Some(route) = sys::offlink_route(&sa) {
-                    let _ = self.sys.del_route(0, &route);
+                    let _ = sys.del_route(0, &route);
                 }
             }
             if new.addresses.iter().any(|n| same_address(n, a)) {
                 continue;
             }
             let sa = sys::Address::new(a.addr, a.mask);
-            if let Err(e) = self.sys.del_address(devidx, &sa) {
+            if let Err(e) = sys.del_address(devidx, &sa) {
                 logging::log!(Warning, "{name}: cannot remove {}/{}: {e}", a.addr, a.mask);
             }
         }
-        for r in &old.routes {
-            if !r.enabled || new.routes.iter().any(|n| same_kernel_route(n, r)) {
-                continue;
-            }
-            let _ = self.sys.del_route(devidx, &sys_route(r));
+        for r in proto_routes::withdrawals(&old.routes, &new.routes) {
+            let _ = sys.del_route(devidx, &sys_route(r));
         }
         for n in &old.neighbors {
             if !n.enabled {
@@ -2514,7 +2517,7 @@ impl Netifd {
                 proxy: n.proxy != 0,
                 router: n.router != 0,
             };
-            let _ = self.sys.neighbor(devidx, &sn, false);
+            let _ = sys.neighbor(devidx, &sn, false);
         }
     }
 
@@ -2582,14 +2585,15 @@ impl Netifd {
         // `interface_update_start(iface, keep)` marks the applied entries
         // stale unless `keep`; whatever this update does not re-add is
         // removed from the kernel by `interface_update_complete` below.
+        // Borrow the published snapshot. Only keep=true needs an owned
+        // output initialized from it. Leave live settings in the interface
+        // throughout delegation: prefix assignment can consult them.
+        let empty = interface::IpSettings::default();
         let previous = self
             .iface_index(name)
-            .map(|i| self.interfaces[i].proto_ip.clone())
-            .unwrap_or_default();
+            .map_or(&empty, |i| &self.interfaces[i].proto_ip);
         let mut ipset = if keep {
-            self.iface_index(name)
-                .map(|i| self.interfaces[i].proto_ip.clone())
-                .unwrap_or_default()
+            previous.clone()
         } else {
             interface::IpSettings::default()
         };
@@ -2669,7 +2673,7 @@ impl Netifd {
                         continue;
                     }
                     if !a.offlink {
-                        self.replace_subnet_route(devidx, &sa, &ic);
+                        Self::replace_subnet_route(&mut self.sys, devidx, &sa, &ic);
                     } else if !previous
                         .addresses
                         .iter()
@@ -2747,11 +2751,27 @@ impl Netifd {
         }
         let changed_prefixes = self.set_delegated_prefixes(name, delegated, keep);
 
+        // Delegation changes prefix assignments, not proto_ip. Borrow the
+        // lease again and split off the error sink: a malformed gateway
+        // can still report INVALID_GATEWAY without invalidating the lease.
+        let (previous, errors, ip_enabled) = match self.iface_index(name) {
+            Some(idx) => {
+                let i = &mut self.interfaces[idx];
+                (
+                    &i.proto_ip,
+                    Some(&mut i.errors),
+                    matches!(i.state, State::Setup | State::Up),
+                )
+            }
+            None => (&empty, None, false),
+        };
+
         // A notification may submit the same route key more than once, also
         // across gateway/routes. After the first attempt the previous lease
         // is no longer proof of kernel state. Re-apply subsequent occurrences
         // so the last value wins, including when an earlier attempt failed.
-        let mut seen_routes: Vec<interface::Route> = Vec::new();
+        let mut renewal =
+            proto_routes::Renewal::new(if same_device { &previous.routes } else { &[] });
         let (ip4table, ip6table) = (ic.ip4table.unwrap_or(0), ic.ip6table.unwrap_or(0));
         // `gateway`/`ip6gw` are applied only when that family got an address
         if !bad {
@@ -2764,7 +2784,9 @@ impl Netifd {
                 };
                 let Ok(nexthop) = gw.parse::<IpAddr>() else {
                     logging::log!(Warning, "{name}: proto sent a bad {key} '{gw}'");
-                    self.iface_error(name, "proto", "INVALID_GATEWAY", &[gw]);
+                    if let Some(errors) = errors {
+                        errors.push(Self::iface_error("proto", "INVALID_GATEWAY", &[gw]));
+                    }
                     break;
                 };
                 if nexthop.is_ipv6() != v6 {
@@ -2779,19 +2801,8 @@ impl Netifd {
                 // DEVROUTE_TABLE, so neither field is printed
                 let mut r = interface::Route::new(target, 0, nexthop);
                 set_route_info(&mut r, ic.metric, ip4table, ip6table);
-                let unique = !seen_routes
-                    .iter()
-                    .any(|seen| interface::route_order(seen, &r).is_eq());
-                let old = (same_device && unique)
-                    .then(|| {
-                        previous
-                            .routes
-                            .iter()
-                            .find(|old| interface::route_order(old, &r).is_eq())
-                    })
-                    .flatten();
-                self.add_iface_route(name, devidx, &r, &mut ipset, old);
-                seen_routes.push(r);
+                let old = renewal.claim(&r);
+                Self::add_iface_route(&mut self.sys, name, devidx, ip_enabled, r, &mut ipset, old);
             }
         }
 
@@ -2803,19 +2814,8 @@ impl Netifd {
                     continue;
                 };
                 set_route_info(&mut r, ic.metric, ip4table, ip6table);
-                let unique = !seen_routes
-                    .iter()
-                    .any(|seen| interface::route_order(seen, &r).is_eq());
-                let old = (same_device && unique)
-                    .then(|| {
-                        previous
-                            .routes
-                            .iter()
-                            .find(|old| interface::route_order(old, &r).is_eq())
-                    })
-                    .flatten();
-                self.add_iface_route(name, devidx, &r, &mut ipset, old);
-                seen_routes.push(r);
+                let old = renewal.claim(&r);
+                Self::add_iface_route(&mut self.sys, name, devidx, ip_enabled, r, &mut ipset, old);
             }
         }
         // `neighbor`/`neighbor6`: permanent entries the protocol asks for
@@ -2825,9 +2825,6 @@ impl Netifd {
                 let Some(mut n) = proto::parse_neighbor_item(&item, v6) else {
                     continue;
                 };
-                let ip_enabled = self.iface_index(name).is_some_and(|idx| {
-                    matches!(self.interfaces[idx].state, State::Setup | State::Up)
-                });
                 if ip_enabled {
                     let sn = sys::Neighbor {
                         addr: n.addr,
@@ -2866,7 +2863,7 @@ impl Netifd {
         // kernel. Without this a protocol that reports a new address on every
         // renewal accumulates them all on the device -- r55 caught exactly
         // that, three addresses on veth4 where the C had one.
-        self.flush_stale_ip(name, devidx, &previous, &ipset);
+        Self::flush_stale_ip(&mut self.sys, name, devidx, previous, &ipset);
 
         // `interface_update_start` zeroes `updated` unconditionally, and the
         // vlist callbacks set a bit only when an entry is genuinely added or
@@ -2886,15 +2883,7 @@ impl Netifd {
                 .addresses
                 .iter()
                 .all(|a| previous.addresses.iter().any(|n| same_address(n, a)));
-        let changed_routes = previous.routes.len() != ipset.routes.len()
-            || !previous
-                .routes
-                .iter()
-                .all(|r| ipset.routes.iter().any(|n| same_route(n, r)))
-            || !ipset
-                .routes
-                .iter()
-                .all(|r| previous.routes.iter().any(|n| same_route(n, r)));
+        let changed_routes = proto_routes::changed(&previous.routes, &ipset.routes);
         if std::env::var_os("NETIFD_RS_DEBUG_UPDATED").is_some() {
             eprintln!(
                 "DBG {name}: keep={keep} prev a={} r={} new a={} r={} ca={} cr={}",
@@ -2953,7 +2942,6 @@ impl Netifd {
             if let Some(idx) = self.iface_index(name) {
                 let i = &mut self.interfaces[idx];
                 i.proto_ip = ipset;
-                i.proto_ip.routes.sort_by(interface::route_order);
                 i.updated = new_updated;
                 let update = i.state == State::Up && i.updated != 0;
                 if update {
@@ -2972,7 +2960,6 @@ impl Netifd {
             i.l3_device = Some(l3.clone());
             i.device = ic.device.clone();
             i.proto_ip = ipset;
-            i.proto_ip.routes.sort_by(interface::route_order);
             i.updated = new_updated;
             i.errors.clear();
             i.started_at = Some(now());
@@ -3008,24 +2995,21 @@ impl Netifd {
 
     /// Apply one route to the kernel and record it for the status.
     fn add_iface_route(
-        &mut self,
+        sys: &mut sys::System,
         name: &str,
         devidx: u32,
-        r: &interface::Route,
+        ip_enabled: bool,
+        mut r: interface::Route,
         ipset: &mut interface::IpSettings,
         old: Option<&interface::Route>,
     ) {
         // `enable_route` also gates protocol routes on active IP settings.
         // Inactive entries stay tracked without touching the kernel.
-        let ip_enabled = self
-            .iface_index(name)
-            .is_some_and(|idx| matches!(self.interfaces[idx].state, State::Setup | State::Up));
-        let mut applied = r.clone();
         if !ip_enabled || (ipset.no_defaultroute && r.mask == 0) {
-            applied.enabled = false;
-        } else if !old.is_some_and(|old| keep_proto_route(old, r, now())) {
-            let k = sys_route(r);
-            if let Err(e) = self.sys.add_route(devidx, &k) {
+            r.enabled = false;
+        } else if !old.is_some_and(|old| keep_proto_route(old, &r, now())) {
+            let k = sys_route(&r);
+            if let Err(e) = sys.add_route(devidx, &k) {
                 logging::log!(
                     Warning,
                     "{name}: cannot add the route to {}/{}: {e}",
@@ -3038,19 +3022,14 @@ impl Netifd {
                 return;
             }
         }
-        ipset
-            .routes
-            .retain(|entry| !interface::route_order(entry, r).is_eq());
-        ipset.routes.push(applied);
+        proto_routes::record(&mut ipset.routes, r);
     }
 
-    fn iface_error(&mut self, name: &str, subsystem: &str, code: &str, data: &[&str]) {
-        if let Some(idx) = self.iface_index(name) {
-            self.interfaces[idx].errors.push(interface::IfaceError {
-                subsystem: subsystem.into(),
-                code: code.into(),
-                data: data.iter().map(|s| s.to_string()).collect(),
-            });
+    fn iface_error(subsystem: &str, code: &str, data: &[&str]) -> interface::IfaceError {
+        interface::IfaceError {
+            subsystem: subsystem.into(),
+            code: code.into(),
+            data: data.iter().map(|s| s.to_string()).collect(),
         }
     }
 
@@ -3206,7 +3185,7 @@ impl Netifd {
     /// installs its own carrying the interface's metric and table. Skipping
     /// either half leaves the wrong route in place.
     fn replace_subnet_route(
-        &mut self,
+        sys: &mut sys::System,
         devidx: u32,
         addr: &sys::Address,
         ic: &config::InterfaceConfig,
@@ -3227,10 +3206,10 @@ impl Netifd {
         // has. Deleting with the interface metric would match nothing.
         let mut r = sys::subnet_route(addr, 0, 0);
         r.proto = Some(sys::RTPROT_KERNEL);
-        let _ = self.sys.del_route(devidx, &r);
+        let _ = sys.del_route(devidx, &r);
         let mut r = sys::subnet_route(addr, ic.metric, table);
         r.proto = None;
-        if let Err(e) = self.sys.add_route(devidx, &r) {
+        if let Err(e) = sys.add_route(devidx, &r) {
             logging::log!(
                 Warning,
                 "{}: cannot take over the {}/{} prefix route: {e}",
@@ -4464,19 +4443,20 @@ impl Netifd {
         let mut r = interface::Route::new(addr, mask, nexthop);
         r.flags = 0;
         if let Some(idx) = self.iface_index(&name) {
-            let dev = self.interfaces[idx].l3_device.clone();
-            if let Some(dev) = dev {
-                if let Ok(di) = self.sys.if_index(&dev) {
+            let iface = &mut self.interfaces[idx];
+            if let Some(dev) = iface.l3_device.as_deref() {
+                if let Ok(di) = self.sys.if_index(dev) {
                     if di != 0 {
-                        let mut ipset = self.interfaces[idx].proto_ip.clone();
-                        self.add_iface_route(&name, di, &r, &mut ipset, None);
-                        if let Some(idx) = self.iface_index(&name) {
-                            self.interfaces[idx].proto_ip = ipset;
-                            self.interfaces[idx]
-                                .proto_ip
-                                .routes
-                                .sort_by(interface::route_order);
-                        }
+                        let ip_enabled = matches!(iface.state, State::Setup | State::Up);
+                        Self::add_iface_route(
+                            &mut self.sys,
+                            &name,
+                            di,
+                            ip_enabled,
+                            r,
+                            &mut iface.proto_ip,
+                            None,
+                        );
                     }
                 }
             }
@@ -4562,51 +4542,19 @@ impl Netifd {
         }
     }
 
-    /// `mark_interface_down`: flush everything the protocol applied, release
-    /// the L3 device and emit the state's event. Returns early when already
-    /// down, so a second call emits nothing.
     /// `interface_write_resolv_conf` (this build has no jails): every UP
     /// interface with DNS servers or search domains, ordered by dns_metric,
     /// then metric, then name; config_ip entries first, then proto_ip unless
     /// `no_dns`; a link-local v6 server carries `%<l3 device>`. Written to
     /// `<path>.tmp` and renamed only when the bytes changed -- the C compares
-    /// crc32 of old and new, which decides the same thing. dnsmasq reads this
+    /// crc32 instead of exact bytes. dnsmasq reads this
     /// file as its resolvfile: without it every client has a lease and no name
     /// resolution, which is exactly how P6 window #3 failed on the device.
     fn write_resolv_conf(&self) {
-        let mut ifs: Vec<&Interface> = self
-            .interfaces
-            .iter()
-            .filter(|i| {
-                i.state == State::Up
-                    && !(i.config_ip.dns_servers.is_empty()
-                        && i.config_ip.dns_search.is_empty()
-                        && i.proto_ip.dns_servers.is_empty()
-                        && i.proto_ip.dns_search.is_empty())
-            })
-            .collect();
-        ifs.sort_by(|a, b| {
-            a.dns_metric
-                .cmp(&b.dns_metric)
-                .then(a.metric.cmp(&b.metric))
-                .then(a.name.cmp(&b.name))
-        });
-        let mut out = String::new();
-        for i in ifs {
-            let dev = i
-                .l3_device
-                .clone()
-                .or_else(|| i.device.clone())
-                .unwrap_or_default();
-            out.push_str(&format!("# Interface {}\n", i.name));
-            write_resolv_entries(&mut out, &i.config_ip, &dev);
-            if !i.proto_ip.no_dns {
-                write_resolv_entries(&mut out, &i.proto_ip, &dev);
-            }
-        }
+        let out = resolver::render(&self.interfaces);
         let path = &self.resolvconf;
-        if std::fs::read(path)
-            .map(|old| old == out.as_bytes())
+        if std::fs::File::open(path)
+            .and_then(|file| resolver::identical(file, out.as_bytes()))
             .unwrap_or(false)
         {
             return;
@@ -4621,6 +4569,9 @@ impl Netifd {
         }
     }
 
+    /// `mark_interface_down`: flush everything the protocol applied, release
+    /// the L3 device and emit the state's event. Returns early when already
+    /// down, so a second call emits nothing.
     fn mark_interface_down(&mut self, name: &str) {
         let Some(idx) = self.iface_index(name) else {
             return;
@@ -5577,21 +5528,6 @@ impl Netifd {
     }
 }
 
-/// `write_resolv_conf_entries`: nameserver lines, then search lines.
-fn write_resolv_entries(out: &mut String, ip: &interface::IpSettings, dev: &str) {
-    for s in &ip.dns_servers {
-        match s {
-            IpAddr::V6(a) if (a.segments()[0] & 0xffc0) == 0xfe80 => {
-                out.push_str(&format!("nameserver {a}%{dev}\n"))
-            }
-            a => out.push_str(&format!("nameserver {a}\n")),
-        }
-    }
-    for d in &ip.dns_search {
-        out.push_str(&format!("search {d}\n"));
-    }
-}
-
 /// `__interface_update_route`'s `keep`, for a whole list: a route in `new` that
 /// is already installed as it stands inherits that, and its entry leaves `old`.
 /// What remains in `old` is what has to leave the kernel.
@@ -5602,50 +5538,6 @@ fn carry_config_routes(old: &mut Vec<interface::Route>, new: &mut [interface::Ro
             route.enabled = true;
         }
     }
-}
-
-/// The vlist key of a route: its destination and where it sits, not how it
-/// gets there. See the note on `flush_stale_ip`.
-fn same_route(a: &interface::Route, b: &interface::Route) -> bool {
-    a.target == b.target
-        && a.mask == b.mask
-        && a.table == b.table
-        && a.metric == b.metric
-        && a.source == b.source
-        && a.sourcemask == b.sourcemask
-}
-
-/// The table a route ends up in. Without `option table` or `ip4table` the types
-/// that belong to the host go to the local table (`system_rt`).
-fn kernel_table(r: &interface::Route) -> u32 {
-    use interface::devroute::{SRCTABLE, TABLE, TYPE};
-    let host = r.flags & TYPE != 0
-        && matches!(
-            r.ty as u8,
-            sys::RTN_LOCAL | sys::RTN_BROADCAST | sys::RTN_NAT | sys::RTN_ANYCAST
-        );
-    if host && r.flags & (TABLE | SRCTABLE) == 0 {
-        u32::from(sys::RT_TABLE_LOCAL)
-    } else if r.table == 0 {
-        sys::RT_TABLE_MAIN
-    } else {
-        r.table
-    }
-}
-
-/// Whether installing one of these replaces the other: the same destination,
-/// table and metric once the kernel has filled in its defaults.
-fn same_kernel_route(a: &interface::Route, b: &interface::Route) -> bool {
-    let metric = |r: &interface::Route| match r.metric {
-        0 if r.target.is_ipv6() => 1024,
-        metric => metric,
-    };
-    a.target == b.target
-        && a.mask == b.mask
-        && a.source == b.source
-        && a.sourcemask == b.sourcemask
-        && kernel_table(a) == kernel_table(b)
-        && metric(a) == metric(b)
 }
 
 /// The vlist key of an address: its prefix. A renewal that only moves a
@@ -5671,20 +5563,6 @@ fn keep_proto_address(old: &Address, new: &Address, now: u32) -> bool {
 
 fn same_proto_address(old: &Address, new: &Address) -> bool {
     same_address(old, new) && old.index == new.index && old.offlink == new.offlink
-}
-
-/// The route vlist key includes flags, metric, table and source. Its callback
-/// then compares these four non-key fields. Route lifetimes are daemon expiry
-/// deadlines, not kernel attributes: renewing one alone needs no netlink write.
-fn keep_proto_route(old: &interface::Route, new: &interface::Route, now: u64) -> bool {
-    interface::route_order(old, new).is_eq()
-        && old.nexthop == new.nexthop
-        && old.mtu == new.mtu
-        && old.ty == new.ty
-        && old.proto == new.proto
-        && old.enabled
-        && !old.failed
-        && old.valid_until.is_none_or(|until| u64::from(until) > now)
 }
 
 // ---------------------------------------------------------------------------

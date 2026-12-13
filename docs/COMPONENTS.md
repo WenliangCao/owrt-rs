@@ -3,6 +3,8 @@
 2026-12-12 整理，对应 v0.4.1。规则见 [AGENTS.md](../AGENTS.md)，行为以[合同](contracts/)为准。
 本页只记现状、历史缺陷和未决项；原始报告已归档，见 [ARCHIVE.md](ARCHIVE.md)。
 
+选下一项改造前，先看 [AX3000T 的剩余瓶颈、九项排名和验证路线](reviews/rewrite-discovery/README.md)。
+
 ## 一览
 
 | 组件 | 镜像内路径 | 合同 | 决策 |

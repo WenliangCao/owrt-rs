@@ -4,6 +4,8 @@
 use owrt_netifd::{clock, device, ethtool, interface, sys, ubus, wireless};
 #[path = "../../rpcd/examples/profile_support/mod.rs"]
 mod profile_support;
+#[path = "../src/resolver.rs"]
+mod resolver;
 
 use owrt_ubus::blob::{self, BlobBuf};
 use std::hint::black_box;
@@ -42,7 +44,15 @@ fn main() {
         .parse()
         .unwrap();
     let filter = std::env::args().nth(2).unwrap_or_default();
+    if filter == "resolver-oracle" {
+        oracle_resolver();
+        return;
+    }
     println!("stage,iterations,ns_per_op,allocations,reallocations,allocated_bytes");
+    if filter == "resolver" {
+        profile_resolver(n);
+        return;
+    }
     let mut reply = BlobBuf::with_capacity(1024);
     profile_support::measure("reply_take_default", n, &filter, || {
         let mut b = std::mem::take(&mut reply);
@@ -268,4 +278,111 @@ fn main() {
     profile_support::measure("one_sysfs_counter", n, &filter, || {
         black_box(dev_sysfs("lo", "statistics/rx_bytes").unwrap());
     });
+}
+
+// 98ac07f projection retained solely for the paired offline comparison.
+fn prior_resolver(interfaces: &[interface::Interface]) -> String {
+    use interface::{Interface, State};
+    use std::net::IpAddr;
+    /// `write_resolv_conf_entries`: nameserver lines, then search lines.
+    fn write_resolv_entries(out: &mut String, ip: &interface::IpSettings, dev: &str) {
+        for s in &ip.dns_servers {
+            match s {
+                IpAddr::V6(a) if (a.segments()[0] & 0xffc0) == 0xfe80 => {
+                    out.push_str(&format!("nameserver {a}%{dev}\n"))
+                }
+                a => out.push_str(&format!("nameserver {a}\n")),
+            }
+        }
+        for d in &ip.dns_search {
+            out.push_str(&format!("search {d}\n"));
+        }
+    }
+
+    let mut ifs: Vec<&Interface> = interfaces
+        .iter()
+        .filter(|i| {
+            i.state == State::Up
+                && !(i.config_ip.dns_servers.is_empty()
+                    && i.config_ip.dns_search.is_empty()
+                    && i.proto_ip.dns_servers.is_empty()
+                    && i.proto_ip.dns_search.is_empty())
+        })
+        .collect();
+    ifs.sort_by(|a, b| {
+        a.dns_metric
+            .cmp(&b.dns_metric)
+            .then(a.metric.cmp(&b.metric))
+            .then(a.name.cmp(&b.name))
+    });
+    let mut out = String::new();
+    for i in ifs {
+        let dev = i
+            .l3_device
+            .clone()
+            .or_else(|| i.device.clone())
+            .unwrap_or_default();
+        out.push_str(&format!("# Interface {}\n", i.name));
+        write_resolv_entries(&mut out, &i.config_ip, &dev);
+        if !i.proto_ip.no_dns {
+            write_resolv_entries(&mut out, &i.proto_ip, &dev);
+        }
+    }
+    out
+}
+
+fn profile_resolver(n: u64) {
+    let dir = std::env::temp_dir().join(format!("owrt-resolver-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("fixture");
+    for count in [0, 1, 2, 8, 32] {
+        let ifs = (0..count)
+            .map(|j| {
+                let mut i = interface(j);
+                i.dns_metric = (count - j) as u32 % 3;
+                i.proto_ip.dns_servers =
+                    vec!["192.0.2.1".parse().unwrap(), "fe80::1".parse().unwrap()];
+                i.config_ip.dns_search = vec!["example.test".into()];
+                i
+            })
+            .collect::<Vec<_>>();
+        let expected = prior_resolver(&ifs);
+        assert_eq!(resolver::render(&ifs), expected);
+        std::fs::write(&path, expected).unwrap();
+        for round in 0..8 {
+            let order = if round % 2 == 0 { "ABBA" } else { "BAAB" };
+            for phase in ["AA", "AB"] {
+                for (pos, arm) in order.bytes().enumerate() {
+                    let label = format!("resolver-{count}-{round}-{phase}-{pos}");
+                    if phase == "AA" || arm == b'A' {
+                        profile_support::measure(&label, n, "", || {
+                            let text = prior_resolver(black_box(&ifs));
+                            assert!(std::fs::read(&path).unwrap() == text.as_bytes());
+                        });
+                    } else {
+                        profile_support::measure(&label, n, "", || {
+                            let text = resolver::render(black_box(&ifs));
+                            assert!(resolver::identical(
+                                std::fs::File::open(&path).unwrap(),
+                                text.as_bytes()
+                            )
+                            .unwrap());
+                        });
+                    }
+                }
+            }
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+fn oracle_resolver() {
+    // The projected C printer sees the same addresses, in the same list order.
+    let mut i = interface(0);
+    i.config_ip.dns_search = vec!["a.test".into()];
+    for addr in ["192.0.2.1", "fe7f::1", "fe80::2", "febf::3", "fec0::4"] {
+        i.config_ip.dns_servers.push(addr.parse().unwrap());
+    }
+    print!("{}", resolver::render(&[i]));
 }

@@ -1,0 +1,335 @@
+path,kind,scope,lines,first_lexical_match
+bin/board_detect,shell,support,22,
+bin/config_generate,shell,support,550,uci:14 jshn:5 cat:512
+bin/ipcalc.sh,shell,R4,142,
+etc/board.d/01_leds,shell,lifecycle,393,uci:191
+etc/board.d/02_network,shell,lifecycle,379,grep:293 awk:351 sed:314 cat:271
+etc/board.d/03_gpio_switches,shell,lifecycle,33,
+etc/board.d/04_defaults,shell,lifecycle,16,
+etc/board.d/05_compat-version,shell,lifecycle,22,
+etc/board.d/05_fw_defaults,shell,lifecycle,17,cat:8
+etc/board.d/99-default_network,shell,lifecycle,16,
+etc/diag.sh,shell,support,52,
+etc/hotplug.d/firmware/11-mt76-caldata,shell,service,57,
+etc/hotplug.d/ieee80211/05-wifi-migrate,shell,W+A,63,uci:29 logger:32
+etc/hotplug.d/ieee80211/10-wifi-detect,shell,W+A,6,ubus:5
+etc/hotplug.d/ieee80211/11-ath12k-trigger,shell,W+A,36,ubus:13 jshn:8 grep:6
+etc/hotplug.d/ieee80211/11_fix_wifi_mac,shell,W+A,300,grep:182 awk:280 sed:211 cat:16
+etc/hotplug.d/iface/00-netstate,shell,service,6,
+etc/hotplug.d/iface/20-firewall,shell,F,17,ubus:5 jsonfilter:5 fw4:4 logger:16
+etc/hotplug.d/leds/00-init,shell,service,3,
+etc/hotplug.d/net/00-sysctl,shell,service,9,logger:7 sed:6
+etc/hotplug.d/net/50-mt7981b-datapath-tune,shell,S,16,iw:9 grep:10 cat:8
+etc/hotplug.d/ntp/25-dnsmasqsec,shell,service,12,
+etc/init.d/boot,shell,service,57,uci:17 grep:41
+etc/init.d/bootcount,shell,service,52,logger:11 awk:35 md5sum:35
+etc/init.d/cron,shell,service,41,
+etc/init.d/dnsmasq,shell,F,1407,uci:610 ubus:23 jsonfilter:117 jshn:23 fw4:883 nft:868 ipcalc:606 logger:129 grep:31 sed:865 cut:31 md5sum:431 cat:113
+etc/init.d/done,shell,service,18,
+etc/init.d/dropbear,shell,service,476,logger:75 grep:439 awk:218 sed:151 cut:18 cat:446
+etc/init.d/firewall,shell,F,33,fw4:13
+etc/init.d/gpio_switch,shell,service,66,sleep:32 grep:25
+etc/init.d/led,shell,service,230,uci:200 grep:220 sed:85 cat:24
+etc/init.d/log,shell,L,116,grep:59 cat:81
+etc/init.d/mt7981b-datapath-tune,shell,S,140,iw:28 ethtool:15 logger:70 grep:29 awk:18 cat:26
+etc/init.d/network,shell,F,143,ubus:32 sleep:39
+etc/init.d/odhcpd,shell,F,21,
+etc/init.d/owrt-s4,shell,S,272,uci:44 fw4:175 nft:175 iw:114 sleep:158 grep:114 awk:44 cat:29
+etc/init.d/packet_steering,shell,P,25,uci:17
+etc/init.d/radius,shell,service,47,cat:24
+etc/init.d/rpcd,shell,service,21,uci:10
+etc/init.d/sysctl,shell,service,44,awk:7
+etc/init.d/sysfixtime,shell,service,44,logger:34
+etc/init.d/sysntpd,shell,service,130,ubus:19 jsonfilter:19 jshn:76
+etc/init.d/system,shell,service,45,
+etc/init.d/ubihealthd,shell,service,27,
+etc/init.d/ucitrack,shell,C,69,ubus:55 jshn:6 logger:14 grep:13
+etc/init.d/uhttpd,shell,service,301,cat:133
+etc/init.d/umount,shell,service,13,
+etc/init.d/urandom_seed,shell,service,12,
+etc/init.d/urngd,shell,service,17,
+etc/init.d/wpad,shell,W+A,43,
+etc/odhcp6c.user,shell,R6,1,
+etc/owut.d/pre-install.sh,shell,lifecycle,75,uci:62
+etc/preinit,shell,support,29,
+etc/profile,shell,support,39,grep:7 cut:21 cat:4
+etc/profile.d/00-passwordless-root.sh,shell,support,11,grep:1 cat:2
+etc/profile.d/apk-cheatsheet.sh,shell,support,21,cat:2
+etc/profile.d/busybox-history-file.sh,shell,support,2,
+etc/rc.button/failsafe,shell,service,5,
+etc/rc.button/power,shell,service,7,
+etc/rc.button/reboot,shell,service,12,
+etc/rc.button/reset,shell,service,31,grep:5
+etc/rc.button/rfkill,shell,service,32,uci:10
+etc/rc.button/wps,shell,service,6,
+etc/rc.common,shell,support,190,cat:82
+etc/rc.local,shell,support,4,
+etc/rc.wps/40-wps_ap,shell,W+A,10,ubus:5
+etc/rc.wps/50-wps_sta,shell,W+A,57,uci:27 ubus:10 jshn:9 cut:46
+etc/shinit,shell,support,12,cat:8
+etc/uci-defaults/00_uhttpd_ubus,shell,lifecycle,11,uci:3 ubus:4
+etc/uci-defaults/05-owrt-native,shell,lifecycle,19,sed:10 cat:7
+etc/uci-defaults/05_fix-compat-version,shell,lifecycle,13,uci:5
+etc/uci-defaults/06-owrt-log-settings,shell,L,22,uci:10
+etc/uci-defaults/07-owrt-s4,shell,S,6,
+etc/uci-defaults/08-owrt-dnsmasq-resilience,shell,lifecycle,10,uci:5
+etc/uci-defaults/10_migrate-shadow,shell,lifecycle,10,logger:5 sed:1
+etc/uci-defaults/11_network-migrate-bridges,shell,lifecycle,49,uci:17
+etc/uci-defaults/12_network-generate-ula,shell,lifecycle,9,uci:1
+etc/uci-defaults/14_migrate-dhcp-release,shell,lifecycle,23,uci:21
+etc/uci-defaults/14_network-generate-duid,shell,lifecycle,9,uci:1 sed:5 cat:5
+etc/uci-defaults/15_migrate-time-zonename,shell,lifecycle,6,uci:1
+etc/uci-defaults/15_odhcpd,shell,lifecycle,139,uci:46 jshn:3 cat:92
+etc/uci-defaults/30_luci-theme-bootstrap,shell,lifecycle,28,uci:9
+etc/uci-defaults/30_uboot-envtools,shell,lifecycle,188,
+etc/uci-defaults/50-attendedsysupgrade,shell,lifecycle,17,uci:7
+etc/uci-defaults/50-dnsmasq-migrate-ipset.sh,shell,lifecycle,32,uci:3
+etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh,shell,lifecycle,8,uci:3
+etc/uci-defaults/50-dropbear,shell,lifecycle,20,uci:11 jshn:3 cat:6
+etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh,shell,lifecycle,8,uci:3 ubus:3
+etc/uci-defaults/50-root-passwd,shell,lifecycle,18,jshn:1 sleep:15 sed:10 cat:4
+etc/uci-defaults/50_luci-mod-admin-full,shell,lifecycle,22,uci:3
+etc/uci-defaults/51-attendedsysupgrade-owut,shell,lifecycle,32,uci:11 cat:12
+etc/uci-defaults/95-luci-app-attendedsysupgrade-housekeeping,shell,lifecycle,9,uci:2
+etc/uci-defaults/99_fwenv-store-ethaddr.sh,shell,lifecycle,25,cat:10
+etc/uci-defaults/luci-i18n-attendedsysupgrade-zh-cn,shell,lifecycle,1,uci:1
+etc/uci-defaults/luci-i18n-base-zh-cn,shell,lifecycle,1,uci:1
+etc/uci-defaults/luci-i18n-firewall-zh-cn,shell,lifecycle,1,uci:1
+etc/uci-defaults/luci-i18n-package-manager-zh-cn,shell,lifecycle,1,uci:1
+etc/uci-defaults/ubihealthd,shell,lifecycle,18,uci:11
+etc/udhcpc.user,shell,R4,1,
+lib/config/uci.sh,shell,C,163,uci:1
+lib/functions.sh,shell,support,546,uci:385 ipcalc:423 grep:236 awk:429 sed:23 cut:457 cat:254
+lib/functions/caldata.sh,shell,support,218,
+lib/functions/ipv4.sh,shell,support,268,
+lib/functions/leds.sh,shell,support,125,cat:8
+lib/functions/migrations.sh,shell,support,67,uci:23 logger:25 grep:40 sed:19
+lib/functions/network.sh,shell,R4+R6,336,ubus:10 jsonfilter:18 cut:33 md5sum:33
+lib/functions/preinit.sh,shell,support,87,
+lib/functions/procd.sh,shell,support,714,ubus:82 jsonfilter:526 jshn:43 logger:57
+lib/functions/service.sh,shell,support,103,sleep:94
+lib/functions/system.sh,shell,support,343,jshn:4 grep:107 sed:69 cut:107 cat:20
+lib/functions/uci-defaults.sh,shell,C,812,jshn:2 cat:797
+lib/netifd/dhcp-get-server.sh,shell,W+A,2,
+lib/netifd/dhcp.script,shell,R4,120,ubus:96 fw3:78 ipcalc:22
+lib/netifd/dhcpv6.script,shell,R6,253,ubus:192 fw3:174 cat:14
+lib/netifd/hostapd.sh,shell,W+A,1650,jsonfilter:741 iw:899 grep:899 awk:963 cut:1541 md5sum:729 cat:270
+lib/netifd/main.uc,ucode,W+A,79,uci:1 ubus:3
+lib/netifd/netifd-proto.sh,shell,R4+R6,484,ubus:325 jshn:3
+lib/netifd/netifd-wireless.sh,shell,W+A,452,ubus:132 jshn:3 grep:32
+lib/netifd/ppp-down,shell,PPP,13,
+lib/netifd/ppp-up,shell,PPP,20,
+lib/netifd/ppp6-up,shell,PPP,36,ubus:35 fw3:20
+lib/netifd/proto/dhcp.sh,shell,R4,140,uci:8 logger:47 cat:68
+lib/netifd/proto/dhcpv6.sh,shell,R6,234,uci:6 ubus:176 logger:57 sed:104
+lib/netifd/proto/ppp.sh,shell,PPP,347,sleep:324
+lib/netifd/utils.sh,shell,W+A,50,
+lib/netifd/utils.uc,ucode,W+A,131,
+lib/netifd/wireless-device.uc,ucode,W+A,657,ubus:2
+lib/netifd/wireless.uc,ucode,W+A,586,uci:111 ubus:3
+lib/netifd/wireless/mac80211.sh,ucode,W+A,349,ubus:38 iw:75
+lib/network/config.sh,shell,support,76,ubus:9 jshn:4
+lib/preinit/00_preinit.conf,shell,lifecycle,13,
+lib/preinit/02_default_set_state,shell,lifecycle,5,
+lib/preinit/02_sysinfo,shell,lifecycle,10,cat:7
+lib/preinit/04_set_netdev_label,shell,lifecycle,23,
+lib/preinit/05_set_preinit_iface,shell,lifecycle,52,
+lib/preinit/07_trigger_fip_scrubbing,shell,lifecycle,16,cat:7
+lib/preinit/09_mount_cfg_part,shell,lifecycle,37,grep:6 awk:8 sed:6 cut:6
+lib/preinit/10_fix_eth_mac.sh,shell,lifecycle,68,grep:54 awk:54
+lib/preinit/10_indicate_failsafe,shell,lifecycle,22,cat:12
+lib/preinit/10_indicate_preinit,shell,lifecycle,223,jshn:100 grep:14 cat:80
+lib/preinit/30_failsafe_wait,shell,lifecycle,105,sleep:37 grep:97 cat:43
+lib/preinit/40_run_failsafe_hook,shell,lifecycle,16,
+lib/preinit/50_indicate_regular_preinit,shell,lifecycle,9,
+lib/preinit/70_initramfs_test,shell,lifecycle,12,
+lib/preinit/75_rootfs_prepare,shell,lifecycle,35,cat:6
+lib/preinit/80_mount_root,shell,lifecycle,54,grep:12 cat:27
+lib/preinit/81_urandom_seed,shell,lifecycle,22,uci:18 cat:10
+lib/preinit/82_config_generate,shell,lifecycle,16,uci:4
+lib/preinit/99_10_failsafe_dropbear,shell,lifecycle,61,
+lib/preinit/99_10_failsafe_login,shell,lifecycle,23,sleep:18 cat:5
+lib/preinit/99_10_run_init,shell,lifecycle,8,
+lib/uboot-envtools.sh,shell,support,73,uci:13 grep:45
+lib/upgrade/common.sh,shell,lifecycle,318,logger:70 grep:104 awk:81 sed:6 cat:92
+lib/upgrade/do_stage2,shell,lifecycle,25,sleep:19
+lib/upgrade/elecom.sh,shell,lifecycle,33,
+lib/upgrade/emmc.sh,shell,lifecycle,83,grep:19 cut:33 cat:17
+lib/upgrade/fit.sh,shell,lifecycle,73,cat:4
+lib/upgrade/fwtool.sh,shell,lifecycle,113,uci:49 jshn:30 cat:41
+lib/upgrade/nand.sh,shell,lifecycle,513,grep:317 cat:24
+lib/upgrade/platform.sh,shell,lifecycle,501,
+lib/upgrade/stage2,shell,lifecycle,175,ubus:150 jshn:58 sleep:41 logger:48 grep:20 awk:44 sed:44 cut:44 md5sum:42 cat:42
+lib/upgrade/tar.sh,shell,lifecycle,71,
+lib/wifi/mac80211.uc,ucode,W+A,124,uci:3
+sbin/devstatus,shell,support,12,ubus:12 jshn:2
+sbin/firstboot,shell,support,3,
+sbin/hotplug-call,shell,support,18,
+sbin/ifstatus,shell,support,13,ubus:9
+sbin/ifup,shell,support,44,ubus:8
+sbin/led.sh,shell,support,25,
+sbin/service,shell,support,30,ubus:22 jsonfilter:23
+sbin/sysupgrade,shell,support,452,ubus:451 jshn:5 grep:196 awk:141 sed:168 cut:191 cat:71
+sbin/urandom_seed,shell,support,20,uci:15
+sbin/wifi,shell,W+A,93,uci:67 ubus:21 jshn:5 cat:8
+usr/bin/iwinfo,ucode,W+A,200,uci:6
+usr/bin/owut,ucode,support,1896,uci:13 ubus:11 sleep:1683
+usr/lib/dnsmasq/dhcp-script.sh,shell,F,62,ubus:62 jshn:5
+usr/libexec/login.sh,shell,support,17,uci:15
+usr/libexec/luci-peeraddr,shell,management,46,uci:23 ubus:7 jsonfilter:8 sed:36 cat:39
+usr/libexec/network/packet-steering.uc,ucode,P,279,taskset:53
+usr/libexec/owrt-stock/etc/init.d/dnsmasq,shell,recovery,1404,uci:610 ubus:23 jsonfilter:117 jshn:23 fw4:883 nft:868 ipcalc:606 logger:129 grep:31 sed:865 cut:31 md5sum:431 cat:113
+usr/libexec/owrt-stock/sbin/fw4,shell,recovery,181,ubus:30 fw4:6 nft:36 cat:130
+usr/libexec/owrt-stock/sbin/reload_config,shell,recovery,17,uci:4 ubus:13 grep:12 cut:12 md5sum:12
+usr/libexec/package-manager-call,shell,support,115,jshn:3 sed:26 cat:19
+usr/libexec/syslog-wrapper,shell,L,21,cat:10
+usr/libexec/validate_firmware_image,shell,support,76,jshn:5
+usr/sbin/fw_loadenv,ucode,support,26,
+usr/sbin/fw_printsys,shell,support,2,
+usr/sbin/fw_setsys,shell,support,2,
+usr/sbin/ntpd-hotplug,shell,support,12,ubus:12 jshn:3
+usr/sbin/odhcpd-update,shell,F,8,
+usr/sbin/owrt-recover-c,shell,support,77,uci:26 ubus:3 jsonfilter:10 fw4:26 awk:23
+usr/share/firewall4/main.uc,ucode,recovery,159,fw4:3
+usr/share/firewall4/templates/mangle-rule.uc,ucode,recovery,93,fw4:4
+usr/share/firewall4/templates/redirect.uc,ucode,recovery,83,fw4:2
+usr/share/firewall4/templates/rule.uc,ucode,recovery,107,fw4:2
+usr/share/firewall4/templates/ruleset.uc,ucode,recovery,472,fw4:2 nft:104
+usr/share/firewall4/templates/zone-drop-invalid.uc,ucode,recovery,13,fw4:2
+usr/share/firewall4/templates/zone-jump.uc,ucode,recovery,6,fw4:2
+usr/share/firewall4/templates/zone-masq.uc,ucode,recovery,13,fw4:1
+usr/share/firewall4/templates/zone-match.uc,ucode,recovery,12,fw4:2
+usr/share/firewall4/templates/zone-mssfix.uc,ucode,recovery,8,fw4:2
+usr/share/firewall4/templates/zone-notrack.uc,ucode,recovery,19,fw4:2
+usr/share/firewall4/templates/zone-verdict.uc,ucode,recovery,17,fw4:2
+usr/share/hostap/common.uc,ucode,W+A,423,
+usr/share/hostap/hostapd.uc,ucode,W+A,1428,ubus:1
+usr/share/hostap/wdev.uc,ucode,W+A,188,ubus:5 iw:37
+usr/share/hostap/wifi-detect.uc,ucode,W+A,260,
+usr/share/hostap/wpa_supplicant.uc,ucode,W+A,869,ubus:1
+usr/share/libubox/jshn.sh,shell,R4+R6,420,jshn:282
+usr/share/rpcd/ucode/luci,ucode,U,686,uci:7 ubus:12 fw3:203 fw4:227 sleep:474 uci.load:201
+usr/share/ucode/fw4.uc,ucode,recovery,3376,uci:2 ubus:3 fw4:5 nft:455
+usr/share/ucode/iwinfo.uc,ucode,W+A,688,ubus:4
+usr/share/ucode/luci/controller/admin/index.uc,ucode,management,160,ubus:35
+usr/share/ucode/luci/controller/admin/uci.uc,ucode,management,150,uci:50 ubus:4
+usr/share/ucode/luci/dispatcher.uc,ucode,management,1034,uci:7 ubus:6 uci.load:236
+usr/share/ucode/luci/http.uc,ucode,management,574,
+usr/share/ucode/luci/runtime.uc,ucode,management,186,uci:5
+usr/share/ucode/luci/sys.uc,ucode,management,160,
+usr/share/ucode/luci/template/admin_status/index.ut,ucode,management,69,
+usr/share/ucode/luci/template/csrftoken.ut,ucode,management,24,
+usr/share/ucode/luci/template/error404.ut,ucode,management,14,
+usr/share/ucode/luci/template/error500.ut,ucode,management,67,
+usr/share/ucode/luci/template/footer.ut,ucode,management,42,
+usr/share/ucode/luci/template/header.ut,ucode,U,31,ubus:21
+usr/share/ucode/luci/template/sysauth.ut,ucode,management,73,uci:43
+usr/share/ucode/luci/template/themes/bootstrap/footer.ut,ucode,management,20,
+usr/share/ucode/luci/template/themes/bootstrap/header.ut,ucode,U,85,ubus:11
+usr/share/ucode/luci/template/themes/bootstrap/sysauth.ut,ucode,management,48,
+usr/share/ucode/luci/template/view.ut,ucode,management,12,
+usr/share/ucode/luci/uhttpd.uc,ucode,management,12,
+usr/share/ucode/luci/version.uc,ucode,management,1,
+usr/share/ucode/luci/zoneinfo.uc,ucode,management,449,
+usr/share/ucode/utils/argparse.uc,ucode,support,242,uci:6
+usr/share/ucode/wifi/ap.uc,ucode,W+A,625,uci:3
+usr/share/ucode/wifi/common.uc,ucode,W+A,174,ubus:3
+usr/share/ucode/wifi/hostapd.uc,ucode,W+A,609,ubus:72
+usr/share/ucode/wifi/iface.uc,ucode,W+A,278,
+usr/share/ucode/wifi/netifd.uc,ucode,W+A,49,ubus:16
+usr/share/ucode/wifi/supplicant.uc,ucode,W+A,348,ubus:323
+usr/share/ucode/wifi/utils.uc,ucode,W+A,112,
+usr/share/ucode/wifi/validate.uc,ucode,W+A,121,
+usr/share/udhcpc/default.script,shell,R4,57,awk:29
+www/cgi-bin/luci,ucode,U,41,
+www/luci-static/resources/cbi.js,js,management,135,
+www/luci-static/resources/firewall.js,js,management,66,uci:1 uci.load:1
+www/luci-static/resources/form.js,js,management,294,uci:1 rpc.declare:1 uci.load:41
+www/luci-static/resources/fs.js,js,management,17,rpc.declare:1
+www/luci-static/resources/luci.js,js,U,218,uci:190 ubus:179 rpc.declare:181 setInterval:82 poll.add:74
+www/luci-static/resources/menu-bootstrap.js,js,management,9,
+www/luci-static/resources/network.js,js,management,355,uci:1 ubus:319 rpc.declare:1 uci.load:55
+www/luci-static/resources/protocol/464xlat.js,js,management,1,
+www/luci-static/resources/protocol/6in4.js,js,management,3,uci:1
+www/luci-static/resources/protocol/6rd.js,js,management,2,
+www/luci-static/resources/protocol/6to4.js,js,management,2,
+www/luci-static/resources/protocol/dhcp.js,js,management,5,rpc.declare:1
+www/luci-static/resources/protocol/dhcpv6.js,js,management,4,
+www/luci-static/resources/protocol/dslite.js,js,management,3,
+www/luci-static/resources/protocol/ipip6.js,js,management,3,
+www/luci-static/resources/protocol/l2tp.js,js,management,2,uci:1
+www/luci-static/resources/protocol/map.js,js,management,1,
+www/luci-static/resources/protocol/none.js,js,management,1,
+www/luci-static/resources/protocol/ppp.js,js,PPP,11,uci:1 rpc.declare:1
+www/luci-static/resources/protocol/pppoa.js,js,PPP,7,uci:1
+www/luci-static/resources/protocol/pppoe.js,js,PPP,7,uci:1
+www/luci-static/resources/protocol/pptp.js,js,management,7,uci:1
+www/luci-static/resources/protocol/static.js,js,management,23,
+www/luci-static/resources/rpc.js,js,U,29,ubus:1 rpc.call:26
+www/luci-static/resources/tools/dnsrecordhandlers.js,js,management,25,
+www/luci-static/resources/tools/firewall.js,js,management,72,uci:1 fw4:51
+www/luci-static/resources/tools/network.js,js,management,82,uci:1
+www/luci-static/resources/tools/prng.js,js,management,13,
+www/luci-static/resources/tools/views.js,js,management,3,uci:1 logger:1 rpc.declare:1 uci.load:2 poll.add:2
+www/luci-static/resources/tools/widgets.js,js,management,82,
+www/luci-static/resources/uci.js,js,management,97,uci:4 rpc.declare:4
+www/luci-static/resources/ui.js,js,management,376,uci:1 poll.add:339
+www/luci-static/resources/uqr.js,js,management,4,
+www/luci-static/resources/validation.js,js,management,79,fw4:62
+www/luci-static/resources/view/attendedsysupgrade/configuration.js,js,management,1,
+www/luci-static/resources/view/attendedsysupgrade/overview.js,js,management,32,uci:1 rpc.declare:2 uci.load:32 poll.add:23
+www/luci-static/resources/view/bootstrap/sysauth.js,js,management,2,
+www/luci-static/resources/view/firewall/custom.js,js,management,1,
+www/luci-static/resources/view/firewall/forwards.js,js,management,24,uci:1 fw4:13 rpc.declare:11 uci.load:11
+www/luci-static/resources/view/firewall/ipsets.js,js,management,11,uci:1 fw4:5 uci.load:1
+www/luci-static/resources/view/firewall/rules.js,js,management,20,uci:1 rpc.declare:7 uci.load:7
+www/luci-static/resources/view/firewall/snats.js,js,management,30,uci:1 fw4:20 rpc.declare:18 uci.load:18
+www/luci-static/resources/view/firewall/zones.js,js,management,35,uci:1 fw4:3 rpc.declare:1
+www/luci-static/resources/view/network/dhcp.js,js,management,95,uci:1 rpc.declare:1 uci.load:6 poll.add:23
+www/luci-static/resources/view/network/diagnostics.js,js,management,4,uci:1 uci.load:3
+www/luci-static/resources/view/network/dns.js,js,management,63,uci:1 fw4:61 rpc.declare:1 uci.load:20
+www/luci-static/resources/view/network/interfaces.js,js,management,149,uci:1 rpc.declare:1 uci.load:43 poll.add:145
+www/luci-static/resources/view/network/routes.js,js,management,15,uci:1
+www/luci-static/resources/view/network/switch.js,js,management,42,uci:1 rpc.declare:18 poll.add:42
+www/luci-static/resources/view/network/wireless.js,js,management,173,uci:1 sleep:115 rpc.declare:35 uci.load:65 poll.add:123
+www/luci-static/resources/view/package-manager.js,js,management,238,rpc.declare:80
+www/luci-static/resources/view/status/bandwidth.js,js,U,25,rpc.declare:1 poll.add:7
+www/luci-static/resources/view/status/channel_analysis.js,js,U,49,rpc.declare:1 poll.add:49
+www/luci-static/resources/view/status/connections.js,js,U,41,rpc.declare:1 poll.add:25
+www/luci-static/resources/view/status/dmesg.js,js,U,10,poll.add:9
+www/luci-static/resources/view/status/include/10_system.js,js,U,3,uci:1 rpc.declare:1 uci.load:1
+www/luci-static/resources/view/status/include/11_upgrades.js,js,U,15,uci:1 rpc.declare:1 uci.load:11
+www/luci-static/resources/view/status/include/20_memory.js,js,U,6,rpc.declare:1
+www/luci-static/resources/view/status/include/25_storage.js,js,U,6,rpc.declare:1
+www/luci-static/resources/view/status/include/29_ports.js,js,U,88,uci:1 rpc.declare:1 uci.load:74
+www/luci-static/resources/view/status/include/30_network.js,js,U,10,rpc.declare:1
+www/luci-static/resources/view/status/include/40_dhcp.js,js,U,28,uci:1 rpc.declare:1 uci.load:1
+www/luci-static/resources/view/status/include/50_dsl.js,js,U,5,rpc.declare:1
+www/luci-static/resources/view/status/include/60_wifi.js,js,U,32,uci:1 rpc.declare:1 uci.load:9
+www/luci-static/resources/view/status/index.js,js,U,14,poll.add:14
+www/luci-static/resources/view/status/iptables.js,js,U,20,fw3:14 poll.add:17
+www/luci-static/resources/view/status/load.js,js,U,20,rpc.declare:1 poll.add:6
+www/luci-static/resources/view/status/nftables.js,js,U,53,fw4:31 nft:1
+www/luci-static/resources/view/status/processes.js,js,U,2,rpc.declare:1
+www/luci-static/resources/view/status/routes.js,js,U,16,rpc.declare:1
+www/luci-static/resources/view/status/routesj.js,js,U,15,rpc.declare:1
+www/luci-static/resources/view/status/syslog.js,js,U,1,
+www/luci-static/resources/view/status/wireless.js,js,U,24,rpc.declare:1 poll.add:7
+www/luci-static/resources/view/system/crontab.js,js,management,1,
+www/luci-static/resources/view/system/dropbear.js,js,management,1,
+www/luci-static/resources/view/system/flash.js,js,management,24,rpc.declare:1
+www/luci-static/resources/view/system/led-trigger/default-on.js,js,management,1,
+www/luci-static/resources/view/system/led-trigger/heartbeat.js,js,management,2,
+www/luci-static/resources/view/system/led-trigger/netdev.js,js,management,1,
+www/luci-static/resources/view/system/led-trigger/none.js,js,management,2,
+www/luci-static/resources/view/system/led-trigger/timer.js,js,management,1,
+www/luci-static/resources/view/system/leds.js,js,management,18,uci:1 rpc.declare:1
+www/luci-static/resources/view/system/mounts.js,js,management,46,uci:1 rpc.declare:1 uci.load:14
+www/luci-static/resources/view/system/password.js,js,management,11,rpc.declare:1
+www/luci-static/resources/view/system/reboot.js,js,management,3,uci:1 rpc.declare:1
+www/luci-static/resources/view/system/repokeys.js,js,management,29,
+www/luci-static/resources/view/system/sshkeys.js,js,management,36,
+www/luci-static/resources/view/system/startup.js,js,management,7,rpc.declare:1
+www/luci-static/resources/view/system/system.js,js,management,15,uci:1 rpc.declare:1 uci.load:3 poll.add:15
+www/luci-static/resources/view/system/uhttpd.js,js,management,1,
+www/luci-static/resources/xhr.js,js,management,0,
