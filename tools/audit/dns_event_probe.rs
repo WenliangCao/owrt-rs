@@ -38,6 +38,9 @@ enum Mode {
     Proxy,
     SignedMarker,
     Extended,
+    Cname,
+    Allowed,
+    Blocked,
     Error,
 }
 
@@ -51,6 +54,12 @@ impl Trial {
         if cache {
             daemon.enable_cache(150, 0, 0, StalePolicy::Disabled);
             daemon.enable_negative_cache(30, true);
+        }
+        daemon.policy.stop_rebind = matches!(mode, Mode::Allowed | Mode::Blocked);
+        if matches!(mode, Mode::Allowed) {
+            daemon.policy.rebind_domains = ["other.test", "example", "TeSt"]
+                .map(|s| Name::from_ascii(s).unwrap().as_wire().to_vec())
+                .into();
         }
         daemon.proxy_dnssec = matches!(mode, Mode::Proxy);
         daemon.filter_rr = match mode {
@@ -116,9 +125,18 @@ impl Trial {
         let mut writer = PacketWriter::new(pending.upstream_id, 0x8120 | suffix, 4096).unwrap();
         writer.question(&pending.question.name, 1, 1).unwrap();
         if !matches!(mode, Mode::Negative | Mode::Error) {
+            let owner = if matches!(mode, Mode::Cname) {
+                let alias = Name::from_ascii("Target.Test").unwrap();
+                writer
+                    .record_at(Section::Answer, 12, 5, 1, 60, alias.as_wire())
+                    .unwrap();
+                (writer.position() - alias.as_wire().len()) as u16
+            } else {
+                12
+            };
             for i in 1..=count {
                 writer
-                    .record_at(Section::Answer, 12, 1, 1, 60, &[192, 0, 2, i])
+                    .record_at(Section::Answer, owner, 1, 1, 60, &[192, 0, 2, i])
                     .unwrap();
             }
         }
@@ -208,7 +226,14 @@ impl Trial {
                 self.pending.flags.had_opt || matches!(mode, Mode::SignedMarker)
             );
             assert_eq!(answer.packet.len(), parsed.end);
-            if matches!(mode, Mode::Plain | Mode::Notify) {
+            if matches!(mode, Mode::Blocked) {
+                assert_eq!(parsed.header.answers, 0);
+                assert_eq!(parsed.header.flags & 0x200, 0);
+            }
+            if matches!(
+                mode,
+                Mode::Plain | Mode::Notify | Mode::Allowed | Mode::Cname
+            ) {
                 let tc = self.wire.len() > usize::from(recipient.client.udp_limit);
                 assert_eq!(parsed.header.flags & 0x200 != 0, tc);
                 assert_eq!(parsed.header.answers == 0, tc);
@@ -218,11 +243,18 @@ impl Trial {
         if let Some(cache) = self.daemon.cache.as_ref() {
             if matches!(
                 mode,
-                Mode::Plain | Mode::CD | Mode::RawCD | Mode::Notify | Mode::Extended
+                Mode::Plain
+                    | Mode::CD
+                    | Mode::RawCD
+                    | Mode::Notify
+                    | Mode::Extended
+                    | Mode::Cname
+                    | Mode::Allowed
+                    | Mode::Blocked
             ) {
                 assert_eq!(
                     cache.contains_forward_name(&self.pending.question.name, 100),
-                    matches!(mode, Mode::Plain)
+                    matches!(mode, Mode::Plain | Mode::Allowed | Mode::Cname)
                 );
             }
         }
@@ -261,6 +293,9 @@ pub fn verify() {
         Proxy,
         SignedMarker,
         Extended,
+        Cname,
+        Allowed,
+        Blocked,
         Error,
     ] {
         for n in [1, 2, 8] {
@@ -286,6 +321,8 @@ pub fn profile(mut measure: impl FnMut(&str, u32, &mut dyn FnMut() -> Vec<Client
         ("miss", NoMatch, 2, 4, true, 8_000),
         ("filter", Filter, 2, 4, true, 8_000),
         ("negative", Negative, 1, 1, true, 20_000),
+        ("cname", Cname, 2, 4, true, 8_000),
+        ("allowed", Allowed, 2, 4, true, 8_000),
     ] {
         let mut trial = Trial::new(mode, n, count, cache);
         let first = trial.run();
