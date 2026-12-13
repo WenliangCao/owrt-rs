@@ -258,3 +258,18 @@ fn whitespace_only_arguments_are_not_an_eof() {
     assert_eq!(check(b"bool, ", b"v"), Err(Syntax::End));
     assert_eq!(check(b"string(1,2)\x0b", b"123"), Ok(None));
 }
+
+#[test]
+fn legacy_registration_is_not_the_executable_rule() {
+    let field = Field::parse(br#"proto:or("tcp", "udp"):udp"#).unwrap();
+    let (name, value) = field.registered_description().unwrap();
+    assert_eq!(name, "proto");
+    assert_eq!(value, "or(tcp, udp)");
+    assert_eq!(field.description().unwrap().1, r#"or("tcp", "udp")"#);
+    assert_eq!(check(field.expression(), b"udp"), Ok(Some(Kind::String)));
+    let field = Field::parse(b"enabled:bool:1").unwrap();
+    assert!(matches!(
+        field.registered_description().unwrap().1,
+        std::borrow::Cow::Borrowed("bool")
+    ));
+}

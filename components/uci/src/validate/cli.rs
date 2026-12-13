@@ -6,13 +6,30 @@ use std::io::{self, BufWriter, Write};
 
 const FAILURE: i32 = 255;
 
+// Single-value calls normally produce only a diagnostic on stderr.
+// Do not initialize stdout's line buffer until there is something to write.
+#[derive(Default)]
+struct Output(Option<io::StdoutLock<'static>>);
+
+impl Write for Output {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0
+            .get_or_insert_with(|| io::stdout().lock())
+            .write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.as_mut().map_or(Ok(()), Write::flush)
+    }
+}
+
 /// argv includes argv[0]. Return the process status to the libc adapter.
 pub fn command(argv: &[&[u8]]) -> i32 {
     // stdout is already line-buffered. Coalesce only the short diagnostic
     // fragments; registration does not write stderr at all.
-    let mut out = io::stdout().lock();
+    let mut out = Output::default();
     let describe = matches!(argv, [_, _, _, section, _, ..] if section.is_empty());
-    let mut err = BufWriter::with_capacity(if describe { 0 } else { 256 }, io::stderr().lock());
+    let mut err = BufWriter::with_capacity(if describe { 0 } else { 256 }, io::stderr());
     run(argv, &mut out, &mut err)
         .and_then(|code| {
             err.flush()?;
@@ -131,7 +148,7 @@ fn describe_pair(out: &mut dyn Write, name: &[u8], value: &[u8]) -> io::Result<(
 // Preserve upstream spelling for init scripts (including or("tcp","udp")).
 // Only permit a balanced unquoted span of plain word bytes. Otherwise
 // encode the entire field as literal data inside its surrounding quotes.
-fn double_quoted(out: &mut dyn Write, value: &[u8]) -> io::Result<()> {
+fn ordinary(value: &[u8]) -> bool {
     let mut quoted = true;
     let ordinary = value.iter().enumerate().all(|(i, &b)| match b {
         b'"' => {
@@ -147,7 +164,21 @@ fn double_quoted(out: &mut dyn Write, value: &[u8]) -> io::Result<()> {
         }
         _ => quoted || plain(b),
     });
-    if ordinary && quoted {
+    ordinary && quoted
+}
+
+/// Only this small grammar can lose quote delimiters in a legacy registration.
+/// Everything else uses the fully literal encoding below.
+pub(super) fn registered(value: &str) -> std::borrow::Cow<'_, str> {
+    if value.contains('"') && ordinary(value.as_bytes()) {
+        std::borrow::Cow::Owned(value.replace('"', ""))
+    } else {
+        std::borrow::Cow::Borrowed(value)
+    }
+}
+
+fn double_quoted(out: &mut dyn Write, value: &[u8]) -> io::Result<()> {
+    if ordinary(value) {
         return out.write_all(value);
     }
     for &b in value {
@@ -258,6 +289,18 @@ fn shell_value(out: &mut dyn Write, kind: Kind, value: &[u8]) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::identifier;
+
+    #[test]
+    fn simple_results_never_initialize_stdout() {
+        for value in [b"yes".as_slice(), b"wrong"] {
+            let mut out = super::Output::default();
+            let mut err = Vec::new();
+            super::run(&[b"validate_data", b"bool", value], &mut out, &mut err).unwrap();
+            std::io::Write::flush(&mut out).unwrap();
+            assert!(out.0.is_none());
+            assert!(!err.is_empty());
+        }
+    }
 
     #[test]
     fn only_shell_identifiers_can_be_exported() {

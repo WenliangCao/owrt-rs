@@ -20,6 +20,15 @@ fn class(result: Result<Option<Kind>, Syntax>, out: &mut impl Write) -> io::Resu
 }
 
 fn main() -> io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("describe") {
+        let mut out = io::stdout().lock();
+        for arg in std::env::args().skip(2) {
+            let field = owrt_uci::validate::Field::parse(arg.as_bytes()).expect("fixture tuple");
+            let (key, value) = field.registered_description().expect("text description");
+            write!(out, "{key}\0{value}\0")?;
+        }
+        return Ok(());
+    }
     let count = std::env::args()
         .nth(1)
         .map(|s| s.parse::<u32>().expect("repetitions"));

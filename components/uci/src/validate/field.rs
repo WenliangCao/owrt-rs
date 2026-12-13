@@ -131,6 +131,18 @@ impl<'a> Field<'a> {
         ))
     }
 
+    /// The text that reaches procd *after* the compatibility command has
+    /// been interpreted. Use this instead of [`Self::description`] when
+    /// migrating existing declarations. Never evaluate this display form
+    /// as a rule: the legacy shell removes some double-quote delimiters.
+    /// No string allocation when both fields can be borrowed.
+    pub fn registered_description(
+        &self,
+    ) -> Option<(std::borrow::Cow<'a, str>, std::borrow::Cow<'a, str>)> {
+        let (key, value) = self.description()?;
+        Some((super::cli::registered(key), super::cli::registered(value)))
+    }
+
     /// Inspect one already-resolved section, in UCI order. A missing
     /// section selects the default. Cross-package rules use the default
     /// context per value, as in the CLI; for custom paths see [`Rule::validate_in`].
