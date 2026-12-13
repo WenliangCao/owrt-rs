@@ -27,3 +27,11 @@ oracle 上先用 ns_exec 和 night_limit 在发布根验证正常退出 0、slee
 ## F06 客户端独立对照
 
 oracle M 按 [v4](../udhcpc/README.md) 的 BB、OW 哈希和 [v6](../odhcp6c/README.md) 的三个 SOURCES 包，分别执行 `python3 -B tools/udhcpc/verify.py "$BB" "$OW" "$NEW"` 与 `python3 -B tools/testsrc/odhcp6c/verify.py "$SOURCES"`，两次均退出 0。见 [v4](v4-summary.txt)、[v6](v6-summary.txt)。v4 共 101 例 325 帧 284 回调，68 例精确，事务号和秒数按夹具规则投影。v6 偏好变更在 60 秒抑制期内 C 不报告且保留 metric 512，M 报告 384。短寿命场景 C 剩 20，M 更新至 30。另有 RIO 零寿命及标志重复路由差异。支持 #31 的定向修正价值，不证明家庭网络有同样触发。客户端回放无实网接管。
+
+## F07 低扰动首窗与丢弃计数
+
+[V1](V1.json) 首尾同启动，1800.44 s，整机 28.37 CPU-ms/s，客户端 v4/v6 等待回收子任务 251/146 ticks，按 100 Hz 分别为 1.39/0.81 CPU-ms/s，不能全算为回调可节省成本。WAN rx_dropped 增加 10932，eth0 为零，计数层次不同。首次健康门前 149 条跟踪中 14 硬卸载、15 含 OFFLOAD，PPE 两处 bind 行数 4 和 0。没有将异步时点的表项与客户端字节绑定。5 s 临时目录断开控制会话后自动清理，前后启动、挂载和配置摘要相同。
+
+## F08 内核写入
+
+[netifd 34 组](net.csv) 包括桥重入、无线 handler、PD、重连和配置交错。见 [48 个 renewal 场景汇总](renew.json)，C 与 M 的 7 次同值更新都不发送增删地址和路由请求。43 次可比较内核状态均一致，故障恢复中 M 重试产生四种写而 C 没有。复跑使用 tools/netifd_renewal_keep.sh，参数为匹配 C 根、默认研究 netifd ELF、新输出目录。无法推出每次续约的整机节省。
