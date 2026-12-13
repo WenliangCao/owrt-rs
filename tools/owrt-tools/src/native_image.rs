@@ -5,7 +5,9 @@
 //! the standard paths using APK's explicit file-replacement metadata;
 //! official packages supply their libraries, helpers and configuration. Two
 //! precisely pinned dnsmasq integration files accompany its accepted SDK
-//! binary.
+//! binary. A separately selected WAN interpreter also owns both callbacks.
+
+pub mod wan;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -1077,6 +1079,7 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
     );
     verify_component_references(&hashes, spec)?;
     let installed = installed_packages(apk, &root)?;
+    let wan_events = wan::selected(spec)?;
     let mut owners: BTreeSet<String> = components_spec
         .values()
         .filter_map(|c| c["stock_package"].as_str().map(str::to_owned))
@@ -1085,6 +1088,9 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         for item in json_object(items)?.values() {
             owners.insert(item.str_field("stock_package")?.to_owned());
         }
+    }
+    if wan_events {
+        owners.insert("odhcp6c".into());
     }
     let owner = apk_owner(apk);
     let payload = work.join("native/payload");
@@ -1130,7 +1136,7 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         rust_sums += &format!("{binary_sha}  /{path}\n");
         stock_sums += &format!("{}  /{STOCK}/{path}\n", sha(&original)?);
     }
-    let integration = integration_files(
+    let mut integration = integration_files(
         &payload,
         &root,
         &out.join("dnsmasq/payload"),
@@ -1138,14 +1144,26 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         &owner,
         &installed,
     )?;
+    if wan_events {
+        wan::stage(&root, &payload, &owner, &installed, &mut integration)?;
+    }
+    // Restore stock shebangs before replacing their interpreter. A partial
+    // recovery must never ask C netifd to run a Rust applet.
+    let mut callbacks = String::new();
     for (path, item) in &integration {
         rust_sums += &format!("{}  /{path}\n", item.str_field("replacement_sha256")?);
-        stock_sums += &format!(
+        let row = format!(
             "{}  {}\n",
             item.str_field("stock_sha256")?,
             item.str_field("recovery_path")?
         );
+        if path.starts_with("lib/netifd/") {
+            callbacks += &row;
+        } else {
+            stock_sums += &row;
+        }
     }
+    stock_sums.insert_str(0, &callbacks);
     let kernel_modules = kernel_module_overrides(
         &payload,
         &root,
@@ -1173,6 +1191,11 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         "stock_packages": stock_packages,
         "recovery": format!("owrt-recover-c stages all {count} stock programs and exact dnsmasq init/ACL; reboot separately"),
     });
+    if wan_events {
+        manifest["wan_events"] = json!(wan::CONTRACT);
+        manifest["recovery"] = json!("owrt-recover-c stages the original WAN scripts before the C programs and dnsmasq init/ACL; reboot separately");
+    }
+    wan::verify_inventory(&manifest)?;
     let substitution = substitution_record(spec, &installed)?;
     if !substitution.is_null() {
         manifest["stock_package_substitution"] = substitution;
@@ -1413,6 +1436,11 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
     ensure!(
         util::read_json(&root.join(METADATA).join("release.json"))? == manifest,
         "installed release metadata differs"
+    );
+    wan::verify_inventory(&manifest)?;
+    ensure!(
+        wan::selected(&manifest)? == wan::selected(spec)?,
+        "WAN event selection differs"
     );
     let layout = native_layout(&manifest["components"])?;
     ensure!(
@@ -2095,6 +2123,12 @@ mod tests {
             "unknown",
             "missing-odhcpd",
             "missing-odhcpd-rehashed",
+            "wan",
+            "wan-missing-six",
+            "wan-substituted",
+            "wan-reordered",
+            "wan-unknown-contract",
+            "wan-undeclared",
             "bad-layout",
             "bad-digest",
         ] {
@@ -2112,7 +2146,18 @@ mod tests {
             if variant != "ten" {
                 paths.push("/usr/sbin/odhcpd".into());
             }
+            if variant.starts_with("wan") {
+                paths.insert(0, "/lib/netifd/dhcp.script".into());
+                paths.insert(1, "/lib/netifd/dhcpv6.script".into());
+            }
             match variant {
+                "wan-missing-six" => {
+                    paths.remove(1);
+                }
+                "wan-substituted" => {
+                    paths[1] = "/lib/netifd/other.script".into();
+                }
+                "wan-reordered" => paths.swap(0, 3),
                 "missing" => paths.retain(|path| path != "/sbin/fw4"),
                 "substituted" => paths.retain(|path| path != "/etc/init.d/dnsmasq"),
                 "duplicate" => {
@@ -2143,6 +2188,13 @@ mod tests {
             fs::write(&manifest, lines.concat()).unwrap();
             let mut metadata = json!({"layout": if variant == "ten" { "native-ten" } else { "native-eleven" },
                                       "stock_manifest_sha256": sha(&manifest).unwrap()});
+            if variant.starts_with("wan") && variant != "wan-undeclared" {
+                metadata["wan_events"] = json!(if variant == "wan-unknown-contract" {
+                    "future"
+                } else {
+                    wan::CONTRACT
+                });
+            }
             if variant.starts_with("missing-odhcpd") {
                 fs::write(
                     &manifest,
@@ -2197,7 +2249,7 @@ mod tests {
                 .unwrap();
             std::io::Write::write_all(child.stdin.as_mut().unwrap(), script.as_bytes()).unwrap();
             let result = child.wait_with_output().unwrap();
-            let accepted = matches!(variant, "ten" | "eleven");
+            let accepted = matches!(variant, "ten" | "eleven" | "wan");
             assert_eq!(
                 result.status.success(),
                 accepted,

@@ -13,6 +13,17 @@ case "$layout" in
     native-eleven) expected_count=13 ;;
     *) echo 'unknown native recovery layout' >&2; exit 1 ;;
 esac
+# Older images omit the optional marker. A failed/missing marker cannot
+# accept a 15-row manifest, and an unknown marker never downgrades.
+wan=$(jsonfilter -i "$release" -e '@.wan_events' || :)
+case "$wan" in
+    '') ;;
+    netifd-v1)
+        test "$layout" = native-eleven
+        expected_count=15
+        ;;
+    *) echo 'unknown WAN callback contract' >&2; exit 1 ;;
+esac
 manifest_sha=$(jsonfilter -i "$release" -e '@.stock_manifest_sha256')
 test "${#manifest_sha}" -eq 64
 case "$manifest_sha" in *[!0-9a-f]*) echo 'invalid stock manifest identity' >&2; exit 1 ;; esac
@@ -21,13 +32,20 @@ test "${actual_sha%% *}" = "$manifest_sha" || { echo 'stock recovery manifest id
 count=$(wc -l < "$manifest")
 test "$count" -eq "$expected_count" || { echo "incomplete $layout recovery set" >&2; exit 1; }
 test "$(awk 'NF != 2 { exit 1 } {print $2}' "$manifest" | sort -u | wc -l)" -eq "$count"
-# The twelve historic paths are mandatory; odhcpd is the only permitted
-# thirteenth path. A 12-line subset of the 13-path allowlist is not sufficient.
+# The twelve historic paths are mandatory. Neither optional extension
+# may substitute for any of them, nor for the other extension.
 for target in /sbin/procd /sbin/ubusd /sbin/netifd /sbin/rpcd /sbin/logd /sbin/uci /sbin/fw4 /sbin/reload_config /usr/sbin/uhttpd /usr/sbin/dnsmasq /etc/init.d/dnsmasq /usr/share/acl.d/dnsmasq_acl.json; do
     awk -v source="$base$target" '$2 == source { found++ } END { exit found != 1 }' "$manifest"
 done
-if [ "$count" -eq 13 ]; then
+if [ "$layout" = native-eleven ]; then
     awk -v source="$base/usr/sbin/odhcpd" '$2 == source { found++ } END { exit found != 1 }' "$manifest"
+fi
+if [ -n "$wan" ]; then
+    # The apply loop follows file order: restore callbacks before netifd.
+    awk -v b="$base/lib/netifd/" '
+        NR == 1 && $2 != b "dhcp.script" { exit 1 }
+        NR == 2 && $2 != b "dhcpv6.script" { exit 1 }
+    ' "$manifest"
 fi
 sha256sum -c "$manifest" >/dev/null
 
@@ -40,7 +58,7 @@ while read -r hash source; do
     esac
     target=${source#"$base"}
     case "$target" in
-        /sbin/procd|/sbin/ubusd|/sbin/netifd|/sbin/rpcd|/sbin/logd|/sbin/uci|/sbin/fw4|/sbin/reload_config|/usr/sbin/uhttpd|/usr/sbin/dnsmasq|/usr/sbin/odhcpd|/etc/init.d/dnsmasq|/usr/share/acl.d/dnsmasq_acl.json) ;;
+        /sbin/procd|/sbin/ubusd|/sbin/netifd|/sbin/rpcd|/sbin/logd|/sbin/uci|/sbin/fw4|/sbin/reload_config|/usr/sbin/uhttpd|/usr/sbin/dnsmasq|/usr/sbin/odhcpd|/lib/netifd/dhcp.script|/lib/netifd/dhcpv6.script|/etc/init.d/dnsmasq|/usr/share/acl.d/dnsmasq_acl.json) ;;
         *) echo "invalid recovery path: $source" >&2; exit 1 ;;
     esac
     if awk -v target="$target" '$5 == target { found = 1 } END { exit !found }' /proc/self/mountinfo; then
@@ -74,4 +92,8 @@ while read -r hash source; do
     cmp -s "$source" "$target"
 done < "$manifest"
 sync
+if [ -n "$wan" ]; then
+    echo "Original DHCPv4 and DHCPv6 event scripts staged."
+    count=$((count - 2))
+fi
 echo "All $((count - 2)) C programs and the original dnsmasq init/ACL staged. Reboot to activate the complete C stack."

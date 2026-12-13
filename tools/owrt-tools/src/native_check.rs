@@ -38,6 +38,9 @@ pub fn stock_owners(spec: &Value) -> Result<Vec<String>> {
     if spec["components"].get("odhcpd").is_some() {
         owners.push("odhcpd-ipv6only".into());
     }
+    if native_image::wan::selected(spec)? {
+        owners.push("odhcp6c".into());
+    }
     Ok(owners)
 }
 
@@ -112,15 +115,7 @@ impl Check {
             manifest["layout"] == native_layout(&manifest["components"])?,
             "release layout differs from inventory"
         );
-        let paths: std::collections::BTreeSet<&str> = manifest
-            .obj_field("integration_files")?
-            .values()
-            .filter_map(|item| item["path"].as_str())
-            .collect();
-        ensure!(
-            paths == ["/etc/init.d/dnsmasq", "/usr/share/acl.d/dnsmasq_acl.json"].into(),
-            "unexpected integration files"
-        );
+        native_image::wan::verify_inventory(&manifest)?;
         Ok(Self {
             source: source.to_path_buf(),
             out: out.to_path_buf(),
@@ -415,7 +410,7 @@ if /etc/init.d/cron enabled; then exit 1; fi
                 .filter(|row| row.split_whitespace().nth(1) != Some(source.as_str()))
                 .collect();
             ensure!(
-                rows.len() == 12,
+                rows.len() == 10 + self.manifest.obj_field("integration_files")?.len(),
                 "unexpected eleven-component recovery rows"
             );
             fs::write(&sums, rows.join("\n") + "\n")?;
