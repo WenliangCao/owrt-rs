@@ -151,6 +151,27 @@ mod tests {
     }
 
     #[test]
+    fn rotation_matches_repeated_moves_for_every_subset() {
+        let original = [6, 2, 0, 3, 5, 1, 8, 7, 4];
+        for mask in 0..1 << original.len() {
+            let matches: Vec<_> = original
+                .into_iter()
+                .filter(|slot| mask & (1 << slot) != 0)
+                .collect();
+            // The reference moves each later match before the initial one.
+            let mut expected = original;
+            for &slot in matches.iter().skip(1) {
+                let first = expected.iter().position(|&s| s == matches[0]).unwrap();
+                let next = expected.iter().position(|&s| s == slot).unwrap();
+                expected[first..=next].rotate_right(1);
+            }
+            let mut indices: SlotIndices = original.into_iter().collect();
+            indices.rotate_matches(&matches);
+            assert_eq!(indices.as_ref(), expected, "mask {mask}");
+        }
+    }
+
+    #[test]
     fn mixed_kind_rotation_detaches_once_and_then_preserves_the_unique_buffer() {
         let parent: SlotIndices = [0, 1, 2, 3, 4, 5].into_iter().collect();
         let mut child = parent.clone();
