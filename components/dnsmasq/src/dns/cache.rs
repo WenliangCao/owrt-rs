@@ -172,10 +172,12 @@ impl Entry {
         if threshold_pct == 0 || self.original_ttl < 2 || self.is_stale(now) {
             return false;
         }
-        let remaining = self.expires - now;
+        // is_stale ruled out now > expires. The remaining interval can
+        // nevertheless exceed i64::MAX after a backward clock adjustment.
+        let remaining = self.expires.abs_diff(now);
         let lead = ((u64::from(self.original_ttl) * u64::from(threshold_pct)) / 100)
             .clamp(1, u64::from(max_lead_secs.max(1)));
-        remaining > 0 && (remaining as u64) <= lead
+        remaining > 0 && remaining <= lead
     }
 
     pub fn reply_ttl(&self, now: i64, policy: Policy) -> u32 {
@@ -1751,6 +1753,8 @@ mod prefetch_math_tests {
             committed: true,
         };
         assert!(!entry.needs_prefetch(98, 10, 30));
+        assert!(!entry.needs_prefetch(i64::MIN + 10, 10, 30));
+        assert!(!entry.needs_prefetch(110, 10, 30));
         assert!(entry.needs_prefetch(109, 10, 30));
         assert!(!entry.needs_prefetch(109, 0, 30));
         assert!(!entry.needs_prefetch(112, 10, 30));
