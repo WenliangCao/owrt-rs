@@ -72,6 +72,8 @@ cargo test --offline --locked --manifest-path components/dnsmasq/Cargo.toml --li
   config::dhcp::host_files::tests:: config::ethers::tests::
 service_projections() {
   python3 -B tools/audit/check_records.py "$T/$1-records"
+  cargo test --offline --locked --manifest-path components/netifd/Cargo.toml --bin netifd-rs -- \
+    interface::tests:: device::tests::macaddr_is_lowercase_hex
   cargo test --offline --locked --manifest-path components/procd/Cargo.toml --lib -- \
     an_invalid_instance_always_counts_as_changed data_alone_does_not_count_as_a_config_change \
     jail_fields_alone_require_restart
@@ -100,7 +102,7 @@ compare native
 * `measure.py`: defaults to the first permitted CPU; use `--cpu N` to pin
   another one. Nine alternating pairs, same examples on archived v0.4.1 and
   HEAD with call-site adaptations only. `summary.csv` contains median ns/op,
-  median absolute deviations and paired wins. Host, history, records, cache, DHCP and UDP DNS
+  median absolute deviations and paired wins. Host, history, records, routes, cache, DHCP and UDP DNS
   use process CPU time; HTTP and broker use elapsed time. Heap CSVs and raw stage
   files report allocator requests, **not** RSS. Do not interpret these as
   end-to-end, device or C vs Rust speed measurements.
@@ -137,6 +139,19 @@ compare native
   including non-BMP and control characters. The live-byte delta after
   `TempDir::keep`, explicit removal and dropping the returned path depends
   on the CI account's temp path; compare within the same environment.
+* `--groups routes` and `check_records.py`: a second, isolated example in
+  netifd. Compare 96×96 route pairs against the old ordering and a tuple of
+  integer keys and raw address bytes. This is **vlist** equality, not kernel
+  route identity. Keep the input clone and stable sort in the measured
+  tie-heavy 4/32/128 cases. Check 512 framed interface payloads (four
+  scales × four states × 32 combinations), including point-to-point,
+  assignment, active/inactive, IPv4/IPv6 and maximum `u8` source masks.
+  Verify 256 device records varying every byte of the MAC. All inputs are
+  synthetic, with fixed uptime, absent deadlines and explicit counters;
+  no adapter, sysfs, shell or transport. The `neighbors-N` variant adds
+  MACs to the N neighbor rows and alternates enabled and inactive; the
+  ordinary `status-N` has the same N addresses, DNS rows and neighbors
+  plus N IPv4 routes, N IPv6 routes, one default and a prefix section.
 * `--groups records` and `check_records.py`: one disposable odhcpd example
   per revision. Use that release profile for all projections. No device
   backend, command, hook or listener. Extract exact private fw4 sorting,
@@ -169,6 +184,12 @@ compare native
   multi-frame assertions and a panic-wording check. The two retained cases
   cover the pointer witness and a shared accessor matrix including constant
   and owned bytes, single and multiple frames and the index boundary.
+  Twenty netifd edits freeze 9ff2a206, including changes to field width,
+  omissions, state flags, list placement and route-key ties. Replace only
+  the interface test module. The original 13 tests and the nine current
+  ones exercise the same production projection; the four-state typed
+  sequence replaces three substring checks, and two pairs of fixtures
+  become before/after assertions over the same interface.
   A build error, missing control or timeout invalidates the run. This is a
   targeted sensitivity check, not a repository-wide mutation score.
 * `check_wire.py`: digest, blob, JSON, history and log policy. The Rust
