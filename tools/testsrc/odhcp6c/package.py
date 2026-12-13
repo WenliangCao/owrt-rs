@@ -78,16 +78,25 @@ def verify(stock, root):
 
     reference = help_text(backup)
     matching(reference, help_text(staged))
-    # Replace *only* path declarations, then execute the installed script.
-    # No test environment overrides or alternate roots in production.
+    # Only the three path declarations in the installed script change.
+    # Host scripts have no extra prefix. For ash, adapt nested executable
+    # dispatch to QEMU explicitly; there is no binfmt dependency.
     script = (root / SELECTOR).read_text()
     for var, name in [('client', CLIENT), ('copy', BACKUP), ('candidate', CANDIDATE)]:
         old = f'{var}=/{name}\n'
         check(script.count(old) == 1, 'script declaration drift')
         script = script.replace(old, var + '=' + shlex.quote(str(root/name)) + '\n')
-    for command in [['/bin/sh'], [*qemu, stock / 'bin/busybox', 'ash']]:
-        def select(mode, status=0):
-            p = sp.run([*command, '-s', mode], input=script.encode(), capture_output=True, timeout=30)
+    busybox = stock / 'bin/busybox'
+    applets = []
+    for name in ['bin/mktemp', 'bin/cp', 'bin/chmod', 'bin/mv', 'bin/rm', 'usr/bin/sha256sum']:
+        path = stock / name
+        check(path.resolve(strict=True) == busybox, 'unexpected release provider: ' + name)
+        dispatch = shlex.join(map(str, [*qemu, busybox, path.name]))
+        applets.append(path.name + '() { ' + dispatch + ' "$@"; }\n')
+    for command, prefix in [(['/bin/sh'], ''), ([*qemu, busybox, 'ash'], ''.join(applets))]:
+        def select(mode, status=0, fault=''):
+            test = (prefix + fault + script).encode()
+            p = sp.run([*command, '-s', mode], input=test, capture_output=True, timeout=60)
             check(p.returncode == status, f'select status {p.returncode}: {p.stderr!r}')
             check(not list(client.parent.glob('odhcp6c.??????')), 'leftover staging file')
 
@@ -97,6 +106,10 @@ def verify(stock, root):
         select('native', 1)
         matching(original, client.read_bytes())
         staged.write_bytes(native)
+        for applet in ['cp', 'mv']:
+            select('native', 7, applet + '() { return 7; }\n')
+            matching(original, client.read_bytes())
+            check(client.stat().st_ino == previous, 'partially switched on ' + applet + ' failure')
         select('native')
         check(client.stat().st_ino != previous, 'not activated')
         matching(native, client.read_bytes())
@@ -126,7 +139,7 @@ def verify(stock, root):
         select('stock')
         check(client.stat().st_ino == previous, 'idempotence')
         matching(reference, help_text(client))
-        print(f'{command[-1]}: 5 refusal cases, activation, recovery, idempotence, restored CLI: OK')
+        print(f'{command[-1]}: 5 refusals, 2 staging failures, activation, recovery, idempotence, restored CLI: OK')
 
 
 def main():

@@ -177,6 +177,7 @@ def differential(directory, c, r):
         result = tuple(map(last, execute(trace)))
         check(result == expected[name], f'{name}: unexpected results {result}')
         print(f'{name}: upstream/native {result}')
+    return projection
 
 
 def benchmark(directory, c, fast, r, path):
@@ -253,6 +254,8 @@ def main():
     parser.add_argument('--target', action='store_true', help='use the Filogic SDK cross environment')
     parser.add_argument('--stock', type=Path, help='also run the AX3000T v0.4.1 -h under QEMU')
     parser.add_argument('--bench', type=Path, help='write host process CPU batches to this CSV')
+    parser.add_argument('--withdrawal-output', type=Path,
+                        help='export checked synthetic bound and last-withdrawal projections to a new file')
     args = parser.parse_args()
     if args.target:
         check(not args.bench, 'do not report emulator CPU as target performance')
@@ -270,12 +273,15 @@ def main():
         r = [*prefix, build(True)]
         cli = run([*r, '--exact', 'client::oracle::netifd_argument_to_first_packet'])
         check(b'1 passed' in cli, 'missing Rust CLI-to-wire test')
-        differential(directory, c, r)
+        projection = differential(directory, c, r)
         if args.bench:
             fast = [*prefix, oracle(directory, cc, '3')]
-            differential(directory, fast, r)
+            matching(projection, differential(directory, fast, r))
             benchmark(directory, c, fast, r, args.bench)
         help_abi(prefix, args.stock.resolve() if args.stock else None)
+        if args.withdrawal_output:
+            with args.withdrawal_output.open('xb') as out:
+                out.write(projection)
 
 
 if __name__ == '__main__':
