@@ -184,41 +184,46 @@ impl Server {
         blob: Cow<'_, [u8]>,
         fd: Option<OwnedFd>,
     ) {
-        if header.ty != ty::MONITOR {
-            Self::mirror(
-                &mut self.clients,
-                &mut self.monitors,
-                &mut self.touched,
-                client,
-                &header,
-                &blob,
-                true,
-            );
-        }
-        if let Some(c) = self.clients.get_mut(&client) {
-            c.send_frame(header, blob, fd);
-            self.touched.push(client);
-        }
+        Self::route(
+            &mut self.clients,
+            &mut self.monitors,
+            &mut self.touched,
+            client,
+            header,
+            blob,
+            fd,
+        );
     }
 
-    /// Send the assembled bytes directly. Keeping the buffer in its field
-    /// avoids mem::take constructing and dropping an allocated empty buffer.
     fn send_scratch(&mut self, client: u32, header: Header, fd: Option<OwnedFd>) {
-        let blob = self.scratch.as_bytes();
+        Self::route(
+            &mut self.clients,
+            &mut self.monitors,
+            &mut self.touched,
+            client,
+            header,
+            Cow::Borrowed(self.scratch.as_bytes()),
+            fd,
+        );
+    }
+
+    /// The registry and scratch may stay borrowed throughout a fanout.
+    /// Always mirror before delivering or queueing the destination frame.
+    fn route(
+        clients: &mut HashMap<u32, Box<Client>>,
+        monitors: &mut [(u32, u16)],
+        touched: &mut Vec<u32>,
+        client: u32,
+        header: Header,
+        blob: Cow<'_, [u8]>,
+        fd: Option<OwnedFd>,
+    ) {
         if header.ty != ty::MONITOR {
-            Self::mirror(
-                &mut self.clients,
-                &mut self.monitors,
-                &mut self.touched,
-                client,
-                &header,
-                blob,
-                true,
-            );
+            Self::mirror(clients, monitors, touched, client, &header, &blob, true);
         }
-        if let Some(c) = self.clients.get_mut(&client) {
-            c.send_borrowed(header, blob, fd);
-            self.touched.push(client);
+        if let Some(c) = clients.get_mut(&client) {
+            c.send_frame(header, blob, fd);
+            touched.push(client);
         }
     }
 
@@ -255,19 +260,7 @@ impl Server {
             }
             return Outcome::NoStatus;
         }
-        Self::mirror(
-            &mut self.clients,
-            &mut self.monitors,
-            &mut self.touched,
-            client,
-            &header,
-            &blob[..len],
-            true,
-        );
-        if let Some(c) = self.clients.get_mut(&client) {
-            c.send_borrowed(header, &blob[..len], None);
-            self.touched.push(client);
-        }
+        self.send_received(client, header, Cow::Borrowed(&blob[..len]), None);
         Outcome::Status(status::OK)
     }
 
@@ -701,20 +694,15 @@ impl Server {
                 extra_gid: &c.extra_gid,
             });
             if Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch) {
-                let blob = self.scratch.as_bytes();
-                Self::mirror(
+                Self::route(
                     &mut self.clients,
                     &mut self.monitors,
                     &mut self.touched,
                     client,
-                    &header,
-                    blob,
-                    true,
+                    header,
+                    Cow::Borrowed(self.scratch.as_bytes()),
+                    None,
                 );
-                if let Some(c) = self.clients.get_mut(&client) {
-                    c.send_borrowed(header, blob, None);
-                    self.touched.push(client);
-                }
             }
         }
         Ok(Outcome::Status(status::OK))
@@ -817,7 +805,7 @@ impl Server {
         };
 
         let who = caller.map(|c| (c.user.as_str(), c.group.as_str()));
-        build_forward_blob(&mut self.scratch, id, method, who, data, None);
+        build_forward_blob(&mut self.scratch, id, method, who, data, false);
         self.send_scratch(
             owner,
             Header {
@@ -945,7 +933,7 @@ impl Server {
     fn notify(&mut self, client: u32, msg: &InMsg) -> Outcome {
         let attrs = attrs_of(msg.payload());
         let (Some(method), Some(id)) = (
-            attrs[attr::METHOD as usize].map(|a| obj::cstr_bytes(a.payload).to_vec()),
+            attrs[attr::METHOD as usize].map(|a| obj::cstr_bytes(a.payload)),
             attrs[attr::OBJID as usize].and_then(|a| a.as_u32()),
         ) else {
             return Outcome::Status(status::INVALID_ARGUMENT);
@@ -960,36 +948,63 @@ impl Server {
         if o.client != Some(client) {
             return Outcome::Status(status::PERMISSION_DENIED);
         }
-        let subscribers = o.subscribers.clone();
-
+        let subscribers = &o.subscribers;
         if !no_reply {
-            let mut b = BlobBuf::new();
+            let b = &mut self.scratch;
+            b.reset();
             b.put_u32(attr::OBJID, id);
-            let c = b.nest_start(attr::SUBSCRIBERS);
-            for s in &subscribers {
-                b.put_u32(0, *s);
+            let list = b.nest_start(attr::SUBSCRIBERS);
+            for &subscriber in subscribers {
+                b.put_u32(0, subscriber);
             }
-            b.nest_end(c);
+            b.nest_end(list);
             b.put_u32(attr::STATUS, 0);
-            let out = OutMsg::new(
-                ty::STATUS,
-                msg.header.seq,
-                msg.header.peer,
-                b.as_bytes().to_vec(),
+            Self::route(
+                &mut self.clients,
+                &mut self.monitors,
+                &mut self.touched,
+                client,
+                Header {
+                    ty: ty::STATUS,
+                    ..msg.header
+                },
+                Cow::Borrowed(b.as_bytes()),
+                None,
             );
-            self.send(client, out);
         }
-
         let data = attrs[attr::DATA as usize].map(|a| a.payload);
-        let cred = self.cred_of(client);
-        let who = cred.as_ref().map(|c| (c.user.as_str(), c.group.as_str()));
-        for s in subscribers {
-            let Some(owner) = self.reg.get(s).and_then(|o| o.client) else {
-                continue;
-            };
-            let blob = forward_blob(s, &method, who, data, Some(no_reply));
-            let out = OutMsg::new(ty::INVOKE, msg.header.seq, client, blob);
-            self.send(owner, out);
+        let header = Header {
+            ty: ty::INVOKE,
+            seq: msg.header.seq,
+            peer: client,
+        };
+        if !subscribers.is_empty() {
+            let who = self
+                .clients
+                .get(&client)
+                .map(|c| (c.user.as_str(), c.group.as_str()));
+            let id_slot = build_forward_blob(&mut self.scratch, 0, method, who, data, no_reply);
+            let frame = self.scratch.as_mut_bytes();
+            for &subscriber in subscribers {
+                let Some(owner) = self.reg.get(subscriber).and_then(|o| o.client) else {
+                    continue;
+                };
+                frame[id_slot.clone()].copy_from_slice(&subscriber.to_be_bytes());
+                Self::route(
+                    &mut self.clients,
+                    &mut self.monitors,
+                    &mut self.touched,
+                    owner,
+                    header,
+                    Cow::Borrowed(frame),
+                    None,
+                );
+            }
+        }
+        // A single large notification must not permanently grow the
+        // assembly buffer. Use the existing event batching budget.
+        if !subscribers.is_empty() || !no_reply {
+            self.scratch.reset_bounded(MAX_EVENT_BATCH);
         }
         Outcome::NoStatus
     }
@@ -1556,31 +1571,21 @@ fn with_nul(s: &[u8]) -> Vec<u8> {
 
 /// The payload ubusd builds when relaying a call to the object's owner
 /// (`ubusd_forward_invoke`); `who` is the caller's user and group names.
-fn forward_blob(
-    objid: u32,
-    method: &[u8],
-    who: Option<(&str, &str)>,
-    data: Option<&[u8]>,
-    no_reply: Option<bool>,
-) -> Vec<u8> {
-    let mut b = BlobBuf::new();
-    build_forward_blob(&mut b, objid, method, who, data, no_reply);
-    b.as_bytes().to_vec()
-}
-
 fn build_forward_blob(
     b: &mut BlobBuf,
     objid: u32,
     method: &[u8],
     who: Option<(&str, &str)>,
     data: Option<&[u8]>,
-    no_reply: Option<bool>,
-) {
+    no_reply: bool,
+) -> std::ops::Range<usize> {
     b.reset();
-    if no_reply == Some(true) {
+    if no_reply {
         b.put_u8(attr::NO_REPLY, 1);
     }
     b.put_u32(attr::OBJID, objid);
+    // The aligned u32 ends the current buffer, with or without NO_REPLY.
+    let end = 4 + b.payload().len();
     b.put_string_bytes(attr::METHOD, method);
     if let Some((user, group)) = who {
         b.put_string(attr::USER, user);
@@ -1589,6 +1594,7 @@ fn build_forward_blob(
     if let Some(d) = data {
         b.put(attr::DATA, d);
     }
+    end - 4..end
 }
 
 /// Overwrite the first attribute's u32 payload -- the OBJID placeholder in an
