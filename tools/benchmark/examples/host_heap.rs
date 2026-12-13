@@ -1,4 +1,4 @@
-//! Requested live bytes and allocation calls in single-process JSON fixtures.
+//! Requested live bytes and allocation calls in single-process JSON and reply fixtures.
 //! Run separately from host_paths: bookkeeping itself changes CPU cost.
 //! No allocator metadata, internal realloc copies, stack, or RSS are counted.
 
@@ -6,6 +6,8 @@
 mod heap;
 use owrt_ubus::json::{self, Json};
 use std::hint::black_box;
+
+mod reply_cases;
 
 fn measure<T>(name: &str, run: impl Fn() -> T) {
     drop(black_box(run()));
@@ -43,5 +45,8 @@ fn main() {
         measure(&format!("compact-{size}"), || {
             black_box(&value).to_compact()
         });
+    }
+    for (name, reply) in reply_cases::cases() {
+        measure(&name, || black_box(&reply).fields());
     }
 }

@@ -5,6 +5,8 @@ use owrt_ubus::{convert, digest, json};
 use owrt_uci::{parse, show::Show, Context};
 use std::hint::black_box;
 
+mod reply_cases;
+
 #[path = "../src/cpu_clock.rs"]
 mod cpu_clock;
 #[path = "../../../components/logd/src/frame.rs"]
@@ -181,6 +183,11 @@ fn main() {
         });
         measure(&format!("blob-{name}"), 50_000, || {
             black_box(convert::object_to_payload(black_box(&value)));
+        });
+    }
+    for (name, reply) in reply_cases::cases() {
+        measure(&name, 150_000, || {
+            black_box(black_box(&reply).fields());
         });
     }
 }
