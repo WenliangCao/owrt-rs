@@ -91,8 +91,7 @@ fn run(socket: &str, acl_dir: &str) -> std::io::Result<()> {
     result
 }
 
-/// Tokens for the two descriptors that are not clients; client tokens are
-/// their ids, which the registry keeps below `u32::MAX`.
+/// Reserved tokens are outside the entire range of u32 client IDs.
 const TOKEN_LISTENER: u64 = u64::MAX;
 const TOKEN_WAKE: u64 = u64::MAX - 1;
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
