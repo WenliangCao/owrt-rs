@@ -2974,6 +2974,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn response_header_boundary_preserves_bytes_and_write_errors() {
+        let req = chunked_request();
+        let mut bytes = Vec::new();
+        let mut response = Response::new(&mut bytes, &req, 3);
+        response.status(200, "OK").unwrap();
+        response.end_headers().unwrap();
+        response.body(b"x").unwrap();
+        response.finish().unwrap();
+        assert_eq!(bytes, b"HTTP/1.1 200 OK\r\nConnection: Keep-Alive\r\nTransfer-Encoding: chunked\r\nKeep-Alive: timeout=3\r\n\r\n1\r\nx\r\n0\r\n\r\n");
+        let mut short = [0u8; 1];
+        let error = Response::new(&mut short.as_mut_slice(), &req, 3)
+            .end_headers()
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+        assert_eq!(short, [b'\r']);
+    }
+
     fn chunked_request() -> Request {
         Request {
             method: Method::Post,

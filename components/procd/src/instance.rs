@@ -1014,6 +1014,23 @@ mod tests {
     }
 
     #[test]
+    fn jail_fields_alone_require_restart() {
+        let mut old = Instance::new("a");
+        old.valid = true;
+        let mut new = Instance::new("a");
+        new.valid = true;
+        assert!(!old.config_changed(&new));
+        new.jail.mount.insert("/tmp".into(), "1".into());
+        assert!(old.config_changed(&new));
+        new.jail.mount.clear();
+        new.jail.setns.push("3:c".into());
+        assert!(old.config_changed(&new));
+        new.jail.setns.clear();
+        new.jail.setns_raw.push((2, vec![0; 4]));
+        assert!(old.config_changed(&new));
+    }
+
+    #[test]
     fn data_alone_does_not_count_as_a_config_change() {
         let mut old = Instance::new("a");
         old.valid = true;

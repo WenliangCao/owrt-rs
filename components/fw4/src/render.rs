@@ -1488,6 +1488,15 @@ mod offload_render_tests {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
+    #[test]
+    fn offload_device_set_is_sorted_and_unique() {
+        let names = ["wan.2", "lan", "wan.10", "lan", "WAN", "wan.2"];
+        assert_eq!(
+            Fw4::sort_uniq(names.map(str::to_owned).into()),
+            ["WAN", "lan", "wan.10", "wan.2"]
+        );
+    }
+
     fn nft_check_rules(rules: &str) {
         let run = |sudo: bool| {
             let mut command = if sudo {
