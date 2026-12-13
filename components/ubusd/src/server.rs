@@ -339,9 +339,7 @@ impl Server {
         if let Some(p) = attrs.path {
             let path = obj::cstr_bytes(p);
             let cred = self.clients.get(&client).map(|c| credentials(c));
-            let allowed = self
-                .acl
-                .check(cred.as_ref(), Some(path), None, AclType::Publish);
+            let allowed = self.acl.check(cred.as_ref(), Some(path), AclType::Publish);
             if !allowed || !self.reg.set_path(id, path) {
                 self.reg.destroy(id);
                 return Outcome::Status(status::INVALID_ARGUMENT);
@@ -674,7 +672,7 @@ impl Server {
         let mut visible = 0usize;
         for m in &t.methods {
             all += 1;
-            if acl.check(cred, Some(path), Some(m.name()), AclType::Access) {
+            if acl.check(cred, Some(path), AclType::Access(m.name())) {
                 b.put_raw_fields(m.as_bytes());
                 visible += 1;
             }
@@ -702,10 +700,7 @@ impl Server {
         // the hot path, and the table and the ACL are disjoint fields.
         let caller = self.clients.get(&client);
         let cred = caller.map(|c| credentials(c));
-        if !self
-            .acl
-            .check(cred.as_ref(), path, Some(method), AclType::Access)
-        {
+        if !self.acl.check(cred.as_ref(), path, AclType::Access(method)) {
             return Outcome::Status(status::PERMISSION_DENIED);
         }
 
@@ -799,7 +794,7 @@ impl Server {
                 let cred = self.clients.get(&client).map(|c| credentials(c));
                 if !self
                     .acl
-                    .check(cred.as_ref(), Some(path), None, AclType::Subscribe)
+                    .check(cred.as_ref(), Some(path), AclType::Subscribe)
                 {
                     return Outcome::Status(status::NOT_FOUND);
                 }
@@ -1034,7 +1029,7 @@ impl Server {
         let cred = self.clients.get(&client).map(|c| credentials(c));
         if !self
             .acl
-            .check(cred.as_ref(), Some(pattern), None, AclType::Listen)
+            .check(cred.as_ref(), Some(pattern), AclType::Listen)
         {
             return status::PERMISSION_DENIED;
         }
@@ -1080,7 +1075,7 @@ impl Server {
         }
         let caller = self.clients.get(&client);
         let cred = caller.map(|c| credentials(c));
-        if !self.acl.check(cred.as_ref(), Some(id), None, AclType::Send) {
+        if !self.acl.check(cred.as_ref(), Some(id), AclType::Send) {
             return status::PERMISSION_DENIED;
         }
         self.dispatch_event(Some(client), id, |b| {
