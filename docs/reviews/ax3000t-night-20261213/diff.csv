@@ -1,0 +1,14 @@
+component,status,exit,elapsed
+procd,ok,exit=0,403s
+odhcpd,ok,exit=0,69s
+netifd,ok,exit=0,1539s
+uci,ok,exit=0,1s
+fw4,ok,exit=0,0s
+logd,ok,exit=0,11s
+httpd,ok,exit=0,10s
+rpcd-core,ok,exit=0,39s
+rpcd-plugins,ok,exit=0,12s
+rpcd-luci,ok,exit=0,5s
+ubusd,ok,exit=0,69s
+ubusd-user,ok,exit=0,69s
+reload-config,ok,exit=0,7s

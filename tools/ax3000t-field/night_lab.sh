@@ -3,7 +3,7 @@
 set -eu
 [ "${OWRT_BENCH_NAMESPACE-}" = 1 ] && [ "$$" = 2 ] || exit 125
 image=$1; bundle=$2; scenario=$3; variant=$4
-case "$scenario" in check|expiry|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
+case "$scenario" in check|expiry|meter|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
 case "$variant" in V|M|E|H|A) ;; *) exit 2;; esac
 [ "$(awk -F: 'NR>2 {gsub(/ /,"",$1); print $1}' /proc/net/dev)" = lo ] || exit 125
 root=$bundle/root

@@ -24,11 +24,12 @@ if [ "$1" = uci ]; then
 fi
 bus=/sbin/ubusd; log=/sbin/logd
 if [ "$2" != V ]; then bus=/tmp/test/ubusd-rs; log=/tmp/test/logd-rs; fi
+if [ "$1" = meter ]; then bus=/sbin/ubusd; fi
 "$bus" & daemon=$!
 sleep 1
 kill -0 "$daemon"
 sha256sum /proc/$daemon/exe
-if [ "$1" = bus ] || [ "$1" = log ]; then
+if [ "$1" = meter ] || [ "$1" = bus ] || [ "$1" = log ]; then
     "$log" -S 16 & worker=$!
     sleep 1
     kill -0 "$worker"
@@ -42,6 +43,7 @@ if [ "$1" = bus ] || [ "$1" = log ]; then
     for n in 1 100 0; do
         logread -l "$n" | awk -F'row-' '/row-/{v=$2+0;if(n&&v!=last+1)bad++;if(!n)first=v;last=v;n++}END{print "read", n+0,first,last,bad+0}'
     done
+    if [ "$1" = meter ]; then /tmp/test/meter; fi
     grep -E '^(VmHWM|RssAnon)' /proc/$worker/status
     kill "$worker"; wait "$worker" || :
     if ubus list | grep -x log; then exit 1; fi
