@@ -49,6 +49,9 @@ pub mod text;
 pub mod identity;
 
 #[cfg(target_os = "linux")]
+pub mod udhcpc;
+
+#[cfg(target_os = "linux")]
 pub mod process_owner;
 #[cfg(target_os = "linux")]
 pub mod reload_signals;

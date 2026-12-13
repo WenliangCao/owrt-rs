@@ -21,6 +21,8 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <linux/netlink.h>
+#include <linux/if_packet.h>
+#include <linux/if_ether.h>
 #include <poll.h>
 #include <time.h>
 #include <pwd.h>
@@ -109,6 +111,17 @@ A(offsetof(struct ucred, gid) == 8);
 A(sizeof(struct sockaddr_nl) == 12);
 A(offsetof(struct sockaddr_nl, nl_pid) == 4);
 A(offsetof(struct sockaddr_nl, nl_groups) == 8);
+
+/* components/platform/src/udhcpc.rs: LinkAddr and tpacket_auxdata */
+A(sizeof(struct sockaddr_ll) == 20);
+A(offsetof(struct sockaddr_ll, sll_ifindex) == 4);
+A(offsetof(struct sockaddr_ll, sll_halen) == 11);
+A(offsetof(struct sockaddr_ll, sll_addr) == 12);
+A(AF_PACKET == 17 && ETH_P_IP == 0x0800 && SO_BINDTODEVICE == 25);
+A(SOL_PACKET == 263 && PACKET_AUXDATA == 8);
+A(offsetof(struct tpacket_auxdata, tp_status) == 0 && TP_STATUS_CSUMNOTREADY == 8);
+A(CMSG_LEN(sizeof(struct tpacket_auxdata)) == 36);
+A(CMSG_SPACE(sizeof(struct tpacket_auxdata)) == 40);
 
 /* components/httpd/src/main.rs: SockAddrIn6 */
 A(sizeof(struct sockaddr_in6) == 28);
