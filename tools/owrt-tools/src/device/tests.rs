@@ -687,6 +687,20 @@ impl ProbeHost for FakeProbe {
                     STOCK_UJAIL_SHA256.to_owned(),
                 );
             }
+            if self.manifest.get("wan_events").is_some() {
+                for (path, item) in self.manifest.obj_field("integration_files")? {
+                    if path.starts_with("lib/netifd/") {
+                        for prefix in ["", "/rom"] {
+                            let name = format!("{prefix}/{path}");
+                            assert!(command.contains(&name));
+                            hashes.insert(name, item.str_field("replacement_sha256")?.to_owned());
+                        }
+                    }
+                }
+                if self.fault == Some("changed-callback") {
+                    hashes.insert("/lib/netifd/dhcp.script".into(), "e".repeat(64));
+                }
+            }
             if self.fault == Some("installed") {
                 hashes.insert("/sbin/procd".into(), "f".repeat(64));
             }
@@ -706,7 +720,11 @@ impl ProbeHost for FakeProbe {
             self.snapshots += 1;
             let mut rows = self.rows.clone();
             if self.fault == Some("reused") && self.snapshots == 2 {
-                rows.last_mut().unwrap()[2] += 1;
+                if self.manifest.get("wan_events").is_some() {
+                    rows.iter_mut().find(|r| r[0] == 13).unwrap()[2] += 1;
+                } else {
+                    rows.last_mut().unwrap()[2] += 1;
+                }
             }
             return Ok(rows
                 .iter()
@@ -714,6 +732,15 @@ impl ProbeHost for FakeProbe {
                 .map(|(r, d)| format!("{} {} {} {d}", r[0], r[1], r[2]))
                 .collect::<Vec<_>>()
                 .join("\n"));
+        }
+        if command.starts_with("candidates=") {
+            assert_eq!(command, format!("candidates='13 69'\n{WAN_NETIFD_PID}"));
+            return Ok(if self.fault == Some("other-pid") {
+                "20"
+            } else {
+                "13"
+            }
+            .into());
         }
         if command == "cat /proc/41/cmdline" {
             return Ok(if self.fault == Some("argv") {
@@ -824,6 +851,115 @@ fn client_egress_rejects_missing_dns_and_false_https_success() {
             .to_string()
             .contains("HTTPS"));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn interpreter_is_not_a_daemon_even_after_reparenting() {
+    // Execute the actual observation window command in a synthetic tree.
+    // No router, process enumeration, signals, or live procfs reads.
+    let temp = TempDir::new("wan-daemon");
+    let base = temp.path();
+    fs::create_dir(base.join("sbin")).unwrap();
+    let exe = base.join("sbin/netifd");
+    fs::write(&exe, "fixture").unwrap();
+    let fixture = |pid: u32, comm: &str, argv: &str, parent: u32| {
+        let task = base.join(format!("proc/{pid}"));
+        fs::create_dir_all(&task).unwrap();
+        fs::write(task.join("comm"), format!("{comm}\n")).unwrap();
+        fs::write(task.join("cmdline"), argv).unwrap();
+        fs::write(task.join("status"), format!("PPid:\t{parent}\n")).unwrap();
+        fs::hard_link(&exe, task.join("exe")).unwrap();
+    };
+    let four = "/sbin/netifd\0--wan-event\0/lib/netifd/dhcp.script\0renew\0";
+    fixture(11, "netifd", "/sbin/netifd\0", 1);
+    fixture(12, "dhcp.script", four, 7);
+    fixture(
+        13,
+        "dhcpv6.script",
+        "/sbin/netifd\0--wan-event\0/lib/netifd/dhcpv6.script\0wan\0bound\0",
+        1,
+    );
+    fixture(14, "netifd", "/sbin/netifd\0", 1);
+    fixture(15, "netifd", four, 1);
+    fixture(16, "dhcpv6.script", four, 1);
+    fixture(17, "netifd", "/sbin/netifd\0", 2);
+    fixture(
+        18,
+        "dhcp.script",
+        "/sbin/netifd\0--wan-event\0/lib/netifd/dhcp.script.more\0",
+        1,
+    );
+    fixture(19, "other", four, 7);
+    let probe = daemon_probe(true, true)
+        .replace("/proc/", "./proc/")
+        .replace("-ef \"$program\"", "-ef \"./sbin/netifd\"");
+    let code = format!(
+        r#"pidof() {{ if [ "$1" = netifd ]; then printf '%s\n' "$FIXTURE"; else echo 11; fi; }}
+sha256sum() {{ case "$1" in -c) :;; *) echo "$1";; esac; }}
+{probe}"#
+    );
+    let run = |ids: &str| {
+        std::process::Command::new("sh")
+            .current_dir(base)
+            .arg("-c")
+            .arg(&code)
+            .env("FIXTURE", ids)
+            .output()
+            .unwrap()
+    };
+    for ids in ["11", "11 12", "13 12 11", "12 11 13"] {
+        let r = run(ids);
+        assert!(r.status.success(), "{ids}: {r:?}");
+        assert!(String::from_utf8_lossy(&r.stdout)
+            .lines()
+            .any(|line| line == "netifd ./proc/11/exe"));
+    }
+    for ids in [
+        "", "12", "13", "12 13", "11 14", "15", "11 16", "17", "11 18", "11 19", "11 x", "11 20",
+    ] {
+        assert!(!run(ids).status.success(), "{ids}");
+    }
+    fs::remove_file(base.join("proc/12/exe")).unwrap();
+    fs::write(base.join("proc/12/exe"), "unrelated").unwrap();
+    assert!(!run("11 12").status.success());
+    assert!(!daemon_probe(true, false).contains("--wan-event"));
+    assert!(!daemon_probe(false, false).contains("odhcpd"));
+}
+
+#[test]
+fn wan_probe_keeps_generation_and_file_checks_including_reparented_events() {
+    use crate::native_image::wan;
+    let mut fake = fake_probe();
+    let mut spec =
+        util::read_json(&util::repo().join("packaging/image/native-25.12.6.json")).unwrap();
+    spec["wan_events"] = json!(wan::CONTRACT);
+    spec["source_commit"] = fake.manifest["source_commit"].clone();
+    spec["deployment_layout"] = json!("native-eleven");
+    wan::add_test_records(&mut spec);
+    for (name, item) in spec["components"].as_object_mut().unwrap() {
+        item["rust_sha256"] = if name == "odhcpd" {
+            json!("c".repeat(64))
+        } else {
+            json!(fake.digest(name))
+        };
+    }
+    fake.manifest = spec.clone();
+    fake.release = spec;
+    fake.release["layout"] = json!("native-eleven");
+    fake.push(59, 1, 123, fake.digest("odhcpd"));
+    fake.push(69, 1, 234, fake.digest("netifd"));
+    fake.push(70, 9, 235, fake.digest("netifd"));
+    let text = identity(&mut fake).unwrap();
+    assert!(text.contains("netifd 13 103 "));
+    for fault in ["other-pid", "changed-callback", "reused"] {
+        fake.fault = Some(fault);
+        fake.snapshots = 0;
+        assert!(identity(&mut fake).is_err(), "{fault}");
+    }
+    fake.fault = None;
+    fake.release["wan_events"] = Value::Null;
+    assert!(identity(&mut fake).is_err());
 }
 
 #[test]

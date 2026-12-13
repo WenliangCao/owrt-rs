@@ -162,13 +162,85 @@ pub fn load_native_manifest(path: &Path) -> Result<(Value, String)> {
     Ok((manifest, util::sha256_bytes(&raw)))
 }
 
+// BusyBox pidof also matches the interpreter's argv[0] and exe. The
+// netifd applet and daemon have identical hashes, even if an orphaned
+// callback's parent has become PID 1. Exclude only the exact shebang
+// prefix, and require a unique PID-1 child with the release init argv.
+// The caller supplies only numeric candidate PIDs, and checks the hash.
+// A changing/ambiguous snapshot fails closed; never emit command lines.
+const WAN_NETIFD_PID: &str = r#"set -eu
+program=/sbin/netifd
+flag=--wan-event
+daemon=
+for id in $candidates; do
+    case "$id" in ''|*[!0-9]*) exit 1;; esac
+    task=/proc/$id
+    test "$task/exe" -ef "$program" || exit 1
+    comm=$(cat "$task/comm") || exit 1
+    case "$comm" in
+        netifd)
+            test -z "$daemon" || exit 1
+            printf '%s\000' "$program" | cmp -s - "$task/cmdline" || exit 1
+            test "$(awk '$1 == "PPid:" {print $2}' "$task/status")" = 1 || exit 1
+            daemon=$id
+            ;;
+        dhcp.script|dhcpv6.script)
+            path=/lib/netifd/$comm
+            bytes=$((${#program} + ${#flag} + ${#path} + 3))
+            printf '%s\000' "$program" "$flag" "$path" | cmp -s -n "$bytes" - "$task/cmdline" || exit 1
+            ;;
+        *) exit 1;;
+    esac
+done
+test -n "$daemon" || exit 1
+printf '%s\n' "$daemon"
+"#;
+
+fn daemon_probe(odhcpd: bool, wan: bool) -> String {
+    let extra = if odhcpd { " odhcpd" } else { "" };
+    let selector = if wan {
+        format!("netifd) pid=$(candidates=$(pidof netifd) || exit 1\n{WAN_NETIFD_PID}) ;;")
+    } else {
+        String::new()
+    };
+    format!(
+        r#"set -eu
+sha256sum -c /usr/share/owrt-control-plane/rust.sha256 >/dev/null
+sha256sum -c /usr/share/owrt-control-plane/stock.sha256 >/dev/null
+for name in procd ubusd netifd rpcd logd uhttpd{extra}; do
+    case "$name" in
+        procd) pid=1 ;;
+        {selector}
+        *) pid=$(pidof "$name") ;;
+    esac
+    case "$pid" in ''|*[!0-9]*) exit 1;; esac
+    printf '%s %s\n' "$name" "$(sha256sum /proc/$pid/exe | cut -d' ' -f1)"
+done
+"#
+    )
+}
+
 /// `(pid, (parent, start, digest))` rows of a production process snapshot.
 type Inventory = BTreeMap<u64, (u64, u64, String)>;
 
 /// Reads installed/ROM bytes and production generations; never switches.
 pub fn native_identity(probe: &mut dyn ProbeHost, host: &str, manifest: &Value) -> Result<String> {
     let components = manifest.obj_field("components")?;
+    let wan = crate::native_image::wan::selected(manifest)?;
     let mut expected = BTreeMap::new();
+    if wan {
+        crate::native_image::wan::verify_inventory(manifest)?;
+        for (path, item) in manifest.obj_field("integration_files")? {
+            if path.starts_with("lib/netifd/") {
+                for prefix in ["", "/rom"] {
+                    expected.insert(
+                        format!("{prefix}/{path}"),
+                        item.str_field("replacement_sha256")?.to_owned(),
+                    );
+                }
+            }
+        }
+    }
     for item in components.values() {
         for prefix in ["", "/rom"] {
             expected.insert(
@@ -203,7 +275,9 @@ pub fn native_identity(probe: &mut dyn ProbeHost, host: &str, manifest: &Value) 
     let layout = manifest.str_field("deployment_layout")?;
     ensure!(
         release.get("layout") == Some(&json!(layout))
-            && release.get("source_commit") == manifest.get("source_commit"),
+            && release.get("source_commit") == manifest.get("source_commit")
+            && release.get("wan_events") == manifest.get("wan_events")
+            && (!wan || release["integration_files"] == manifest["integration_files"]),
         "wrong installed native release"
     );
     let installed: BTreeSet<String> = release
@@ -297,7 +371,7 @@ pub fn native_identity(probe: &mut dyn ProbeHost, host: &str, manifest: &Value) 
         if matches!(name.as_str(), "uci" | "fw4" | "reload-config") {
             lines.push(format!("{name} - - {digest}"));
         } else if name != "dnsmasq" {
-            let matches: Vec<u64> = before
+            let mut matches: Vec<u64> = before
                 .iter()
                 .filter(|(pid, (parent, _, value))| {
                     value == digest
@@ -309,6 +383,18 @@ pub fn native_identity(probe: &mut dyn ProbeHost, host: &str, manifest: &Value) 
                 })
                 .map(|(pid, _)| *pid)
                 .collect();
+            if wan && name == "netifd" {
+                // These candidates already passed the executable hash and
+                // parent checks. Keep the two-snapshot generation check too.
+                let ids = matches
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let command = format!("candidates='{ids}'\n{WAN_NETIFD_PID}");
+                let daemon = probe.ssh(host, &command, 12.0)?.trim().parse::<u64>()?;
+                matches.retain(|pid| *pid == daemon);
+            }
             ensure!(
                 matches.len() == 1,
                 "expected one production process: {name}"
@@ -1168,16 +1254,10 @@ impl Deployment<'_> {
     }
 
     fn native_identities(&mut self) -> Result<Value> {
-        let mut code = String::from("set -eu\nsha256sum -c /usr/share/owrt-control-plane/rust.sha256 >/dev/null\n\
-            sha256sum -c /usr/share/owrt-control-plane/stock.sha256 >/dev/null\nfor name in procd ubusd netifd rpcd logd uhttpd; do\n    \
-            if [ \"$name\" = procd ]; then pid=1; else pid=$(pidof \"$name\"); fi\n    case \"$pid\" in ''|*[!0-9]*) exit 1;; esac\n    \
-            printf '%s %s\\n' \"$name\" \"$(sha256sum /proc/$pid/exe | cut -d' ' -f1)\"\ndone\n");
-        if self.manifest["components"].get("odhcpd").is_some() {
-            code = code.replace(
-                "for name in procd ubusd netifd rpcd logd uhttpd;",
-                "for name in procd ubusd netifd rpcd logd uhttpd odhcpd;",
-            );
-        }
+        let code = daemon_probe(
+            self.manifest["components"].get("odhcpd").is_some(),
+            crate::native_image::wan::selected(&self.manifest)?,
+        );
         let mut observed: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for line in self.remote(&code, 15.0)?.lines() {
             let fields: Vec<&str> = line.split_whitespace().collect();
@@ -1273,13 +1353,16 @@ impl Deployment<'_> {
         )?;
         ensure!(
             util::sum_map(&actual)? == integration,
-            "dnsmasq init/ACL identity mismatch"
+            "native integration file identity mismatch"
         );
         let release: Value = serde_json::from_str(
             &self.remote("cat /usr/share/owrt-control-plane/release.json", 15.0)?,
         )?;
         ensure!(
-            release["source_commit"] == self.manifest["source_commit"],
+            release["source_commit"] == self.manifest["source_commit"]
+                && release.get("wan_events") == self.manifest.get("wan_events")
+                && (self.manifest.get("wan_events").is_none()
+                    || release["integration_files"] == self.manifest["integration_files"]),
             "wrong installed firmware release"
         );
         let mounts: Value =
@@ -1309,11 +1392,13 @@ impl Deployment<'_> {
             &format!("printf %s {} | sha256sum -c - >/dev/null", quote(&payload)),
             60.0,
         )?;
-        Ok(
-            json!({"runtime_daemons": observed, "dnsmasq_runtime": dns, "ROM_components_verified": components.len(),
-                  "dnsmasq_integration_files_verified": self.manifest["integration_files"].as_object().map_or(0, Map::len),
-                  "executable_bind_mounts": 0}),
-        )
+        let mut result = json!({"runtime_daemons": observed, "dnsmasq_runtime": dns,
+            "ROM_components_verified": components.len(), "dnsmasq_integration_files_verified": 2,
+            "executable_bind_mounts": 0});
+        if self.manifest.get("wan_events").is_some() {
+            result["wan_event_files_verified"] = json!(2);
+        }
+        Ok(result)
     }
 }
 
@@ -1377,6 +1462,9 @@ pub fn deploy_window(args: &WindowArgs, window: &mut dyn Window) -> Result<i32> 
             == native_paths(manifest.get("deployment_layout").and_then(Value::as_str))?,
         "deployment component set differs from layout"
     );
+    if manifest.get("wan_events").is_some() || manifest.obj_field("integration_files")?.len() != 2 {
+        crate::native_image::wan::verify_inventory(&manifest)?;
+    }
     let previous_boot = if args.phase == "observe" {
         args.previous_boot_id.clone().unwrap_or_default()
     } else {
@@ -1757,10 +1845,7 @@ pub fn trial_prepare(args: &TrialArgs) -> Result<Value> {
         component_paths(&manifest)? == paths,
         "component paths differ from layout"
     );
-    ensure!(
-        manifest.obj_field("integration_files")?.len() == 2,
-        "expected two integration files"
-    );
+    crate::native_image::wan::verify_inventory(&manifest)?;
     let rollback_image = fs::read(&args.rollback_image)?;
     ensure!(
         util::sha256_bytes(&rollback_image) == args.rollback_sha256,
@@ -1790,7 +1875,12 @@ pub fn trial_prepare(args: &TrialArgs) -> Result<Value> {
         .rootfs
         .join("usr/share/owrt-control-plane/release.json");
     let image_manifest = util::read_json(&release_path)?;
-    for key in ["source_commit", "components", "integration_files"] {
+    for key in [
+        "source_commit",
+        "components",
+        "integration_files",
+        "wan_events",
+    ] {
         ensure!(
             image_manifest.get(key) == manifest.get(key),
             "candidate rootfs {key} differs from the manifest"
@@ -1801,6 +1891,15 @@ pub fn trial_prepare(args: &TrialArgs) -> Result<Value> {
             .rootfs
             .join("usr/share/owrt-control-plane/stock.sha256"),
     )?;
+    crate::native_image::wan::verify_recovery_order(&manifest, &stock)?;
+    if manifest.get("wan_events").is_some() {
+        ensure!(
+            image_manifest["stock_manifest_sha256"] == manifest["stock_manifest_sha256"]
+                && image_manifest["layout"] == manifest["deployment_layout"]
+                && image_manifest["openwrt"] == manifest["openwrt"],
+            "WAN trial root and recovery metadata differ"
+        );
+    }
     let observed = util::sum_map(&stock)?;
     ensure!(
         util::splitlines(&stock).len() == files.len() && observed.len() == files.len(),
