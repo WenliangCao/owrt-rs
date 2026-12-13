@@ -65,20 +65,11 @@ pub(crate) fn observe() {
 
         // Warm the reusable output buffer, then count the work left in
         // the actual projection. Do not charge stdout formatting to it.
-        let render = |b: &mut BlobBuf| {
-            b.reset();
-            for (entry, private) in acl.private_for(path) {
-                let t = b.msg_open_table("");
-                b.msg_string_bytes("obj", path);
-                let (field, name) = entry.principal_field();
-                b.msg_string(field, name);
-                owrt_ubus::convert::json_to_fields(b, "acl", private);
-                b.msg_close(t);
-            }
-        };
-        render(&mut b);
+        b.reset();
+        acl.append_query_entries(&mut b, path);
+        b.reset();
         heap::reset_calls();
-        render(&mut b);
+        acl.append_query_entries(&mut b, path);
         let (allocs, reallocs) = heap::calls();
         for x in b.payload() {
             write!(out, "{x:02x}").unwrap();

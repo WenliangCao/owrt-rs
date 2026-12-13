@@ -1249,16 +1249,7 @@ impl Server {
             let Some(path) = self.reg.get(id).and_then(|o| o.path.as_deref()) else {
                 continue;
             };
-            for (entry, priv_acl) in self.acl.private_for(path) {
-                let t = b.msg_open_table("");
-                b.msg_string_bytes("obj", path);
-                let (field, name) = entry.principal_field();
-                b.msg_string(field, name);
-                // the C daemon stores the file's blobmsg form and echoes it,
-                // so the `acl` table has blobmsg_add_json_element's types
-                owrt_ubus::convert::json_to_fields(b, "acl", priv_acl);
-                b.msg_close(t);
-            }
+            self.acl.append_query_entries(b, path);
         }
         b.msg_close(a);
         b.nest_end(d);

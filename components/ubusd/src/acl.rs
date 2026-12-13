@@ -6,6 +6,7 @@
 
 use crate::obj::strmatch_len;
 use owrt_ubus::json::{self, Json};
+use owrt_ubus::BlobBuf;
 use std::io;
 use std::rc::Rc;
 
@@ -101,10 +102,7 @@ impl Acl {
 
     /// Entries carrying a private `acl` table that match `path` -- the payload
     /// of the `acl` object's `query` method.
-    pub fn private_for<'a>(
-        &'a self,
-        path: &'a [u8],
-    ) -> impl Iterator<Item = (&'a AclEntry, &'a Json)> {
+    fn private_for<'a>(&'a self, path: &'a [u8]) -> impl Iterator<Item = (&'a AclEntry, &'a Json)> {
         let mut match_len = 0;
         self.entries
             .iter()
@@ -120,6 +118,21 @@ impl Acl {
                 Some(matches.then_some((e, private)))
             })
             .flatten()
+    }
+
+    /// Append only the query rows for one path. Caller selects the
+    /// querying client's own objects and supplies the enclosing array.
+    pub fn append_query_entries(&self, b: &mut BlobBuf, path: &[u8]) {
+        for (entry, priv_acl) in self.private_for(path) {
+            let t = b.msg_open_table("");
+            b.msg_string_bytes("obj", path);
+            let (field, name) = entry.principal_field();
+            b.msg_string(field, name);
+            // the C daemon stores the file's blobmsg form and echoes it,
+            // so the `acl` table has blobmsg_add_json_element's types
+            owrt_ubus::convert::json_to_fields(b, "acl", priv_acl);
+            b.msg_close(t);
+        }
     }
 
     /// Reload every `*.json` under `dir`. Files that are not regular, not owned
@@ -189,7 +202,7 @@ impl AclEntry {
         }
     }
 
-    pub fn principal_field(&self) -> (&'static str, &str) {
+    fn principal_field(&self) -> (&'static str, &str) {
         match self.principal.as_ref() {
             Principal::User { name, .. } => ("user", name),
             Principal::Group { name, .. } => ("group", name),
