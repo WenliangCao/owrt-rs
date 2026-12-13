@@ -782,13 +782,8 @@ impl HeadBuffer {
     /// At most four idle workers retain at most 8 KiB each; idle sockets keep
     /// neither this storage nor the reader's separate 8 KiB allocation.
     pub fn trim(&mut self) {
-        let bytes = self.retained_bytes();
-        if bytes > 8192 {
-            // Drop the scratch line first. A large line is already copied
-            // into the request; keeping just the latter may fit the budget.
-            if bytes - self.line.capacity() > 8192 {
-                self.spare = None;
-            }
+        if self.retained_bytes() > 8192 {
+            self.spare = None;
             self.line = Vec::new();
         } else {
             self.line.clear();
