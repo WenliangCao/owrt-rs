@@ -7,6 +7,10 @@ license = "MIT OR Apache-2.0"
 description = "Contract C6 compatible libuci read/write/delta semantics and the /sbin/uci CLI"
 publish = false
 
+[features]
+# Opt in to the libvalidate DSL and the validate_data multicall entry.
+validation = []
+
 [lib]
 name = "owrt_uci"
 path = "src/lib.rs"
@@ -14,6 +18,11 @@ path = "src/lib.rs"
 [[bin]]
 name = "uci-rs"
 path = "platform/entry.rs"
+
+[[example]]
+name = "validation"
+path = "examples/validation.rs"
+required-features = ["validation"]
 
 [dependencies]
 owrt-platform = { path = "../platform" }
