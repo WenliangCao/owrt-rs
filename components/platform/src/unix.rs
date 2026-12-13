@@ -14,14 +14,16 @@ pub struct PollFd {
     pub revents: i16,
 }
 
-#[cfg(target_os = "macos")]
-type Nfds = u32;
-#[cfg(not(target_os = "macos"))]
-type Nfds = usize;
+// The supported Linux LP64 ABIs use unsigned long for nfds_t.
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<PollFd>() == 8);
+    assert!(offset_of!(PollFd, events) == 4 && offset_of!(PollFd, revents) == 6);
+};
 
 unsafe extern "C" {
     #[link_name = "poll"]
-    fn system_poll(fds: *mut PollFd, count: Nfds, timeout: i32) -> i32;
+    fn system_poll(fds: *mut PollFd, count: usize, timeout: i32) -> i32;
     fn fcntl(fd: i32, operation: i32, ...) -> i32;
     fn signal(number: i32, handler: usize) -> usize;
     fn strerror(error: i32) -> *const c_char;
@@ -30,10 +32,9 @@ unsafe extern "C" {
 }
 
 pub fn poll_once(fds: &mut [PollFd], timeout: i32) -> io::Result<usize> {
-    let count = Nfds::try_from(fds.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: initialized pollfd storage covers count entries exclusively for
     // this call. The kernel defines ignored/invalid FD slots; no FD is owned.
-    let result = unsafe { system_poll(fds.as_mut_ptr(), count, timeout) };
+    let result = unsafe { system_poll(fds.as_mut_ptr(), fds.len(), timeout) };
     if result < 0 {
         Err(io::Error::last_os_error())
     } else {

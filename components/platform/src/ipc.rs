@@ -22,6 +22,18 @@ struct MsgHdr {
 }
 #[repr(align(8))]
 struct Control([u8; 24]);
+// tools/testsrc/abi_assert.c checks the matching SDK definitions. On musl
+// iovlen and controllen are 32-bit counts followed by zero padding.
+const _: () = {
+    use std::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<IoVec>() == 16 && offset_of!(IoVec, len) == 8);
+    assert!(size_of::<MsgHdr>() == 56 && offset_of!(MsgHdr, namelen) == 8);
+    assert!(offset_of!(MsgHdr, iov) == 16 && offset_of!(MsgHdr, iovlen) == 24);
+    assert!(offset_of!(MsgHdr, control) == 32 && offset_of!(MsgHdr, controllen) == 40);
+    assert!(offset_of!(MsgHdr, flags) == 48);
+    assert!(size_of::<Control>() == 24 && align_of::<Control>() == 8);
+};
+
 unsafe extern "C" {
     fn sendmsg(fd: i32, message: *const MsgHdr, flags: i32) -> isize;
     fn recvmsg(fd: i32, message: *mut MsgHdr, flags: i32) -> isize;
