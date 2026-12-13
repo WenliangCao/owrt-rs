@@ -72,15 +72,10 @@ impl Acl {
         let Some(obj) = obj else { return true };
         let mut match_len = 0usize;
         for e in &self.entries {
-            let (full, cur) = strmatch_len(obj, &e.key);
-            if cur < match_len {
+            let Some(matches) = e.matches_path(obj, &mut match_len) else {
                 break;
-            }
-            match_len = cur;
-            if !full && (!e.partial || match_len != e.key.len()) {
-                continue;
-            }
-            if !e.matches_cred(cred) {
+            };
+            if !matches || !e.matches_cred(cred) {
                 continue;
             }
             let ok = match (&e.grant, requested) {
@@ -106,27 +101,25 @@ impl Acl {
 
     /// Entries carrying a private `acl` table that match `path` -- the payload
     /// of the `acl` object's `query` method.
-    pub fn private_for(&self, path: &[u8]) -> Vec<(&AclEntry, &Json)> {
-        let mut out = Vec::new();
-        let mut match_len = 0usize;
-        for e in &self.entries {
-            let Permission::Access(Access {
-                private: Some(p), ..
-            }) = &e.grant
-            else {
-                continue;
-            };
-            let (full, cur) = strmatch_len(path, &e.key);
-            if cur < match_len {
-                break;
-            }
-            match_len = cur;
-            if !full && (!e.partial || match_len != e.key.len()) {
-                continue;
-            }
-            out.push((e, p));
-        }
-        out
+    pub fn private_for<'a>(
+        &'a self,
+        path: &'a [u8],
+    ) -> impl Iterator<Item = (&'a AclEntry, &'a Json)> {
+        let mut match_len = 0;
+        self.entries
+            .iter()
+            .filter_map(|e| {
+                let Permission::Access(grant) = &e.grant else {
+                    return None;
+                };
+                Some((e, grant.private.as_ref()?))
+            })
+            // As in ubusd_reply_add, only private entries advance the scan.
+            .map_while(move |(e, private)| {
+                let matches = e.matches_path(path, &mut match_len)?;
+                Some(matches.then_some((e, private)))
+            })
+            .flatten()
     }
 
     /// Reload every `*.json` under `dir`. Files that are not regular, not owned
@@ -178,6 +171,17 @@ fn acl_files(dir: &str) -> Vec<String> {
 }
 
 impl AclEntry {
+    /// In a sorted scan, a decreasing common prefix means no subsequent
+    /// entry can match. Return None to stop, not just to skip this entry.
+    fn matches_path(&self, path: &[u8], matched: &mut usize) -> Option<bool> {
+        let (full, cur) = strmatch_len(path, &self.key);
+        if cur < *matched {
+            return None;
+        }
+        *matched = cur;
+        Some(full || (self.partial && cur == self.key.len()))
+    }
+
     fn matches_cred(&self, cred: &Cred) -> bool {
         match self.principal.as_ref() {
             Principal::User { uid, .. } => cred.uid == *uid,
@@ -461,7 +465,6 @@ mod tests {
         assert!(!a.check(Some(&c), Some(b"service"), AclType::Access(b"read")));
         let private: Vec<_> = a
             .private_for(b"service")
-            .into_iter()
             .map(|(_, acl)| acl.to_compact())
             .collect();
         assert_eq!(private, [r#"{"read":true}"#, r#"{"read":false}"#]);
