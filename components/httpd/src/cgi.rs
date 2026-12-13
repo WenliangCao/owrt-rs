@@ -836,6 +836,44 @@ mod tests {
         (String::from_utf8_lossy(&out.0).into_owned(), elapsed)
     }
 
+    /// Removing cgi-io's inner pipe must not lose a producer's last
+    /// output or terminate its cleanup. Keep these cases in ordinary CI
+    /// without requiring an OpenWrt toolchain or an authorized request.
+    #[test]
+    fn packaged_producers_need_both_exit_and_eof() {
+        for (entry, script) in [
+            ("cgi-exec", "(sleep 0.25; printf tail) &"),
+            (
+                "cgi-backup",
+                "exec 1>&-\nsleep 0.25\nprintf ok > ../complete",
+            ),
+        ] {
+            let (root, _) = script_fixture(&format!(
+                "printf 'Status: 200 OK\\r\\nContent-Type: text/plain\\r\\n\\r\\n'\n{script}\n"
+            ));
+            let doc = root.join("www");
+            fs::create_dir_all(doc.join("cgi-bin")).unwrap();
+            fs::create_dir_all(root.join("usr/libexec")).unwrap();
+            fs::rename(root.join("script"), root.join("usr/libexec/cgi-io")).unwrap();
+            let link = doc.join("cgi-bin").join(entry);
+            std::os::unix::fs::symlink("../../usr/libexec/cgi-io", &link).unwrap();
+            let pi = PathInfo::for_test(
+                link.to_str().unwrap().to_owned(),
+                doc.to_str().unwrap().len(),
+                fs::metadata(&link).unwrap(),
+            );
+            let (out, _) = run_fixture((doc, pi), 5);
+            let cleanup = fs::read(root.join("complete")).ok();
+            let _ = fs::remove_dir_all(root);
+            assert!(out.starts_with("HTTP/1.0 200 OK"), "{entry}: {out:?}");
+            if entry == "cgi-exec" {
+                assert!(out.ends_with("\r\n\r\ntail"), "{out:?}");
+            } else {
+                assert_eq!(cleanup.as_deref(), Some(b"ok".as_slice()));
+            }
+        }
+    }
+
     /// relay_close_if_done() finishes on stdout EOF and uh_relay_free() kills
     /// the script that is still running; we must not wait out its lifetime.
     /// No header block was produced, so this is proc_handle_close's 502.
