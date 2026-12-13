@@ -367,9 +367,9 @@ mod tests {
             cause.downcast_ref::<io::Error>().unwrap().kind(),
             io::ErrorKind::PermissionDenied
         );
-        for kind in [
-            HostFileErrorKind::Line(Error("bad row")),
-            HostFileErrorKind::Unsupported(Error("bad row")),
+        for (kind, ready) in [
+            (HostFileErrorKind::Line(Error("bad row")), true),
+            (HostFileErrorKind::Unsupported(Error("bad row")), false),
         ] {
             let error = HostFileError {
                 path: "hosts.fixture".into(),
@@ -386,6 +386,11 @@ mod tests {
                     .downcast_ref::<Error>(),
                 Some(&Error("bad row"))
             );
+            let report = HostReload {
+                hosts: vec![],
+                errors: vec![error],
+            };
+            assert_eq!(report.ready(), ready);
         }
     }
 
