@@ -1,6 +1,8 @@
 //! Copied to owrt-tools/examples in a disposable archive by measure.py.
 #[path = "../src/history.rs"]
 mod history;
+#[path = "../src/bench/stats.rs"]
+pub mod stats;
 #[path = "../src/util.rs"]
 pub mod util;
 use std::hint::black_box;
@@ -16,6 +18,44 @@ pub fn lookups() -> impl Fn() -> String {
 }
 #[path = "../../benchmark/src/cpu_clock.rs"]
 mod cpu_clock;
+
+pub fn means() -> impl Iterator<Item = (&'static str, u32, Vec<stats::Num>)> {
+    [
+        ("mean-21", 21, 400_000),
+        ("mean-100000", 100_000, 80),
+        ("mean-mixed-100000", 100_000, 25),
+    ]
+    .into_iter()
+    .map(|(label, n, k)| {
+        let mut values: Vec<_> = (1..=n).map(stats::Num::Int).collect();
+        let expected = if label.contains("mixed") {
+            *values.last_mut().unwrap() = stats::Num::Float(n as f64);
+            stats::Num::Float((n + 1) as f64 / 2.)
+        } else if n % 2 == 1 {
+            stats::Num::Int((n + 1) / 2)
+        } else {
+            stats::Num::Float((n + 1) as f64 / 2.)
+        };
+        assert_eq!(stats::mean(&values).unwrap(), expected);
+        (label, k, values)
+    })
+}
+
+fn measure<T>(name: &str, n: u32, run: impl Fn() -> T) {
+    let clock = || cpu_clock::sample(std::process::id()).unwrap();
+    for _ in 0..(n / 15).max(1) {
+        black_box(run());
+    }
+    let start = clock();
+    assert!(start.resolution_ns > 0);
+    for _ in 0..n {
+        black_box(run());
+    }
+    let ns = clock().ns - start.ns;
+    assert!(ns > 1000 * start.resolution_ns);
+    println!("{name} {n} {ns} {:.2}", ns as f64 / f64::from(n));
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--verify-map") {
         let root = util::repo();
@@ -31,16 +71,9 @@ fn main() {
         println!("{count} mappings checked");
         return;
     }
-    let lookup = lookups();
-    let clock = || cpu_clock::sample(std::process::id()).unwrap();
-    for _ in 0..4 {
-        black_box(lookup());
+    measure("history", 60, lookups());
+    measure("hex-32", 50_000, || util::hex(black_box(&[0xb3; 32])));
+    for (label, k, values) in means() {
+        measure(label, k, || stats::mean(black_box(&values)).unwrap());
     }
-    let start = clock();
-    assert!(start.resolution_ns > 0);
-    for _ in 0..60 {
-        black_box(lookup());
-    }
-    let ns = clock().ns - start.ns;
-    println!("history 60 {ns} {:.2}", ns as f64 / 60.);
 }
