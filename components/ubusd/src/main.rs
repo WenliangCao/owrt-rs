@@ -173,31 +173,60 @@ fn event_loop(server: &mut Server, listener: &OwnedFd, wake_reader: RawFd) -> st
         }
         // Relays and events write to clients other than the one being served;
         // bring their output interest in line with what is queued for them.
-        let mut touched = std::mem::take(&mut server.touched);
-        for id in touched.drain(..) {
-            sync_write_interest(server, &mut poller, id);
-        }
-        server.touched = touched;
+        drain_touched(server, |server, id| {
+            sync_write_interest(server, &mut poller, id)
+        });
     }
     Ok(())
+}
+
+fn drain_touched(server: &mut Server, mut sync: impl FnMut(&mut Server, u32)) {
+    // Removing a client can itself notify its subscribers. Process those
+    // writes in order before the next (possibly unbounded) readiness wait.
+    let mut cursor = 0;
+    while let Some(&id) = server.touched.get(cursor) {
+        cursor += 1;
+        sync(server, id);
+    }
+    server.touched.clear();
 }
 
 /// Ask for output readiness exactly while the client has queued output, the
 /// way the C daemon adds and drops ULOOP_WRITE around a blocked write.
 fn sync_write_interest(server: &mut Server, poller: &mut owrt_ubus::readiness::Poller, id: u32) {
+    if update_interest(server, id, |fd, read, write| {
+        poller.set_interest(fd, u64::from(id), read, write)
+    })
+    .is_err()
+    {
+        // A missing write edge can strand queued output forever, and an
+        // unwanted one can spin. As on failed add, retire just this peer.
+        disconnect(server, poller, id);
+    }
+}
+
+fn update_interest(
+    server: &mut Server,
+    id: u32,
+    mut set: impl FnMut(RawFd, bool, bool) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let Some(c) = server.clients.get_mut(&id) else {
-        return;
+        return Ok(());
     };
     let want = !c.tx_empty();
     let read = !c.eof;
-    if (want != c.out_registered || read != c.in_registered)
-        && poller
-            .set_interest(c.fd(), u64::from(id), read, want)
-            .is_ok()
-    {
+    if want != c.out_registered || read != c.in_registered {
+        // Retry one interruption inline; repeated failures must also yield.
+        match set(c.fd(), read, want) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                set(c.fd(), read, want)?
+            }
+            result => result?,
+        }
         c.out_registered = want;
         c.in_registered = read;
     }
+    Ok(())
 }
 
 fn disconnect(server: &mut Server, poller: &mut owrt_ubus::readiness::Poller, id: u32) {
@@ -315,4 +344,65 @@ fn service_client(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn failed_interest_update_never_claims_registration() {
+        let mut server = Server::new(String::new()).unwrap();
+        // Descriptor identity only. No listener, socket, registration or I/O.
+        let (reader, _writer) = rustix::pipe::pipe().unwrap();
+        let fd = reader.as_raw_fd();
+        let mut peer =
+            client::Client::new(reader, sys::Ucred::default(), String::new(), String::new());
+        peer.out_registered = true;
+        server.clients.insert(7, Box::new(peer));
+        for (error, expected) in [(ErrorKind::NotFound, 1), (ErrorKind::Interrupted, 2)] {
+            let mut attempts = 0;
+            let failure = update_interest(&mut server, 7, |raw, read, write| {
+                assert_eq!((raw, read, write), (fd, true, false));
+                attempts += 1;
+                Err(error.into())
+            });
+            assert_eq!(failure.unwrap_err().kind(), error);
+            assert_eq!(attempts, expected);
+            assert!(server.clients[&7].out_registered);
+        }
+        let mut attempts = 0;
+        update_interest(&mut server, 7, |_, _, _| {
+            attempts += 1;
+            if attempts == 1 {
+                Err(ErrorKind::Interrupted.into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+        assert!(!server.clients[&7].out_registered);
+        for id in [7, 42] {
+            update_interest(&mut server, id, |_, _, _| panic!("unchanged or absent")).unwrap();
+        }
+    }
+
+    #[test]
+    fn cleanup_notifications_are_not_lost_before_wait() {
+        let mut server = Server::new(String::new()).unwrap();
+        server.touched.extend([1, 2, 2]);
+        let mut seen = Vec::new();
+        drain_touched(&mut server, |server, id| {
+            seen.push(id);
+            if id == 1 {
+                server.touched.push(3);
+            } else if id == 3 {
+                server.touched.push(4);
+            }
+        });
+        assert_eq!(seen, [1, 2, 2, 3, 4]);
+        assert!(server.touched.is_empty());
+    }
 }
