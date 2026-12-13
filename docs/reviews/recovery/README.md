@@ -1,7 +1,11 @@
 # Recovery after interrupted publication
 
-Base: `fc31d52b7e1cd81375a53bed5bc1b31dc8765db6`. Tested production tree:
-`74d40fb422004ac7f4640e71e7d7d325fa4bb727`. This is a **partial qualification**:
+Current base: `4e0189f2466689b23777beb75d5b7b313ea6cf30` (includes #17).
+Tested integration commit: `dce590380535e23ae71706052687ee9de5da42e0`,
+tree `593e622f73ef43a83339616cbd876ea4eeeee95a`. Only this evidence
+directory changed afterwards. Use the commands and controls at the PR head.
+
+This is a **partial qualification**:
 the index covers the repository; the executed fault campaign covers specific paths
 in four components. It is not a claim that every external failure has been tested.
 
@@ -72,11 +76,11 @@ done
 
 | Scope | x86_64 Linux | AArch64 musl under QEMU |
 | --- | ---: | ---: |
-| UCI | 59 (all default tests) | 28 (lib + commit_failure) |
+| UCI | 60 (all default tests) | 28 (lib + commit_failure) |
 | rpcd | 9 | 9 |
 | odhcpd library | 5 | 5 |
 | ubusd | 2 | 2 |
-| Total passed | **75** | **44** |
+| Total passed | **76** | **44** |
 
 Zero failures in these runs. Each test is counted once per platform, not again
 for earlier filters or combined trees. Host UCI includes the compiled CLI
@@ -84,7 +88,7 @@ for earlier filters or combined trees. Host UCI includes the compiled CLI
 lease tests use in-process helpers, file fixtures and synthetic route outcomes;
 no bus listener, service invocation or actual link transition was required.
 Replaying the complete host block in a fresh shell with no inherited `TMPDIR`
-passed all 75 tests above, including `revert_cli_and_library_match_libuci_66127cd7`,
+passed all 76 tests above, including `revert_cli_and_library_match_libuci_66127cd7`,
 plus formatting and all-target Clippy checks for all four crates.
 
 For the target subset, in the same shell with `SDK` pointing to the extracted
@@ -115,8 +119,8 @@ assertion failures, not a build error. These are **deliberately failing**
 controls, not tests to install on a running system.
 
 ```sh
-base=fc31d52b7e1cd81375a53bed5bc1b31dc8765db6
-lab=$(mktemp -d)
+base=4e0189f2466689b23777beb75d5b7b313ea6cf30
+lab=$(mktemp -d /tmp/owrt-controls-XXXXXXXX)
 git worktree add --detach "$lab/control" "$base"
 python3 docs/reviews/recovery/controls.py > "$lab/negative.patch"
 git -C "$lab/control" apply --check "$lab/negative.patch"
@@ -147,24 +151,30 @@ git -C "$lab/control" apply "$lab/negative.patch"
 ## Coverage and open work
 
 [paths.tsv](paths.tsv) records 35 focused traces. [prefix-review.tsv](prefix-review.tsv)
-covers every one of the 151 same-branch **lexical** candidates selected by the
-index, grouped by 72 owners: 25 local/iterator, 8 fixture-only, 3 compatibility
-boundaries, 9 review-only, 4 associated with focused checks and 23 open. The
-notes distinguish what those checks did and did not hit. The two tables tag 74
+covers every one of the 152 same-branch **lexical** candidates selected by the
+index, grouped by 73 owners: 25 local/iterator, 9 fixture-only, 3 compatibility
+boundaries, 11 review-only, 4 associated with focused checks and 21 open. The
+notes distinguish what those checks did and did not hit. The two tables tag 75
 distinct files; they are not additive coverage percentages.
 
-[summary.tsv](summary.tsv) groups the 1,083 tracked paths outside this evidence
-directory (1,081 at base plus the decision and index tool). All 13 component
-directories are indexed. [rust.tsv](rust.tsv) pins all 471 Rust files (253,554
+On synchronization, all 149 retained pairs had the same endpoint lines
+after relocation and whitespace trimming. The two former DNS filter sites
+(P10/P11) now share one helper, recorded under P10. P73 covers the new
+owned-reply transfer and P74 is a signal fixture. The change in the open
+count is not evidence that two new production failures were repaired.
+
+[summary.tsv](summary.tsv) groups the 1,128 tracked paths outside this evidence
+directory (1,126 at base plus the decision and index tool). All 13 component
+directories are indexed. [rust.tsv](rust.tsv) pins all 496 Rust files (257,170
 lines) including tests, examples, standalone tools and fuzz targets. It records
 rule hints, first lexical sites, manual evidence IDs or `open` and an independent
 full-reading status. [full-reads.tsv](full-reads.tsv) pins the five complete
 source reads claimed here. Other files are partial or inventory-only. No
 full-project guideline or line-by-line conformance claim follows.
 
-The four parsers see 8,837 Rust bodies, 197 Rust signatures, 652 shell, 428 C
-and 312 Python functions. There are also 1,649 scope nodes (including 744 Rust
-module items), 37,616 control nodes and 221,080 total site rows. Not every site
+The four parsers see 8,943 Rust bodies, 180 Rust signatures, 652 shell, 446 C
+and 425 Python functions. There are also 1,693 scope nodes (including 775 Rust
+module items), 38,448 control nodes and 226,681 total site rows. Not every site
 is fallible. The 30 parse-gap nodes span 16 paths (12 shell, 3 C, one Rust
 template containing an index placeholder), none under `components/`. Bash is
 only an approximation to ash. Build rules, embedded languages and non-parsed
@@ -204,13 +214,21 @@ SHA-256 `e69533b0541a5d185ad9d8304f5eb5cf4b033135b7046f89c499b6126dced3b6`
 was checked; focused reads 1–72, 138–180, 251–299, 336–359, 2561–2598,
 2783–2805, 2903–2935 covered failure policy, testing and dependency seams.
 
-### Integration boundary
+### Integration and historical receipt
 
-This branch is based on main alone. A synthetic merge with optimization PR
-#17 at `bac8f99d8197aa8cf2a5e01a6b578491dee19905` conflicts in
-`components/odhcpd/src/leases.rs`. Do not choose an entire side: keep the
-borrowed `host_mapping` comparison and delay building `HostFile` text until a
-change, but use this branch's directory-scoped installed-name set and
-invalidation on partial progress. The three lease-module checks passed with
-that local source adaptation. Neither that adaptation nor any other branch's
-history is in this PR. Re-run the ledger and tests after integration.
+The sole conflict with main was `components/odhcpd/src/leases.rs`. Retain
+#17's borrowed `host_mapping` comparison before constructing any `HostFile`
+text. Track successful renames and retire stale names separately in the
+current directory. A partial write invalidates the comparison until a full
+generation succeeds. The partial-publication fixture passes on both targets
+and fails against the current main base as described above.
+
+The original audit was based on `fc31d52b7e1cd81375a53bed5bc1b31dc8765db6`,
+production tree `74d40fb422004ac7f4640e71e7d7d325fa4bb727`. To reproduce that
+historical ledger use commit `80e0c49c6c9d781b3d1203851d54c47e4ec92ce7`,
+including its own generator, controls and hashes (1,083 paths, 471 Rust
+files, 151 pairs, 221,080 sites). Its dot-free host replay passed 75 tests;
+the earlier SDK/QEMU subset passed 44. These are **not added** to the current
+results. Main added a UCI renderer fixture in `components/uci/tests/show.rs`,
+hence the extra host test. The target UCI selection remains library plus
+`commit_failure`. The reproduction filters are unchanged.
