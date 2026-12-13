@@ -63,7 +63,8 @@ python3 -IB tools/wan-events/run.py --release "$V" --libubox "$U" --staging "$SD
 The command builds the application, not the #28 planner, using the
 release linker settings for size. It also builds the off-device observer,
 C oracle, measurement helpers and disposable test projections. It runs both
-sets of targeted tests and Clippy, real installed-package owner checks,
+sets of targeted tests and Clippy, installed-package owner checks and
+disposable trial archive validation with a synthetic empty backup,
 the script comparison, fault injection, request/handler projections,
 mutation controls, guest process traces, allocation controls, CPU samples
 and four SquashFS constructions. Deterministic receipts must match the

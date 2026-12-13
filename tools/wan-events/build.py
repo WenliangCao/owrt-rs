@@ -1,10 +1,12 @@
 """Build the application through the netifd --bins route; measure paired images."""
 import csv
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 from replay import REPO, TARGET, CALLBACK, checked, pinned_cases
 
@@ -36,6 +38,29 @@ def binary(work, version):
     dest = work/version
     shutil.copy2(exe,dest)
     return dest
+
+
+def selection(release, work):
+    """Check the build gate and parser used by the recovery script."""
+    for name in ("main","plain","native"):
+        assert (b"/etc/owrt-dhcp-stock" in (work/name).read_bytes()) == (name=="native")
+    gate = REPO/"tools/ci_build_core.sh"
+    with tempfile.TemporaryDirectory() as d:
+        for version,core,events in [
+            ("25.12.5","1","1"), ("25.12.6","0","1"), ("25.12.6","1","other"), ("25.12.6","bad","1")
+        ]:
+            env = dict(os.environ,OPENWRT_VERSION=version,OWRT_CORE_INCLUDE_ODHCPD=core,OWRT_WAN_EVENTS=events)
+            p = subprocess.run(["sh",gate,d],env=env,capture_output=True,timeout=10)
+            assert p.returncode==2 and not list(Path(d).iterdir()), (version,core,events,p.stderr)
+    tool = release/"usr/bin/jsonfilter"
+    checked(tool,"0320a4cc63b7828db43a0d5aa3f77cae42a71b6b3771acd56599a40f22f8aa44")
+    root = json.loads((release/"usr/share/owrt-control-plane/release.json").read_bytes())
+    for marker in (None,"netifd-v1","other"):
+        data = root if marker is None else dict(root,wan_events=marker)
+        p = subprocess.run(["qemu-aarch64","-L",release,tool,"-e","@.wan_events"],
+                           input=json.dumps(data).encode(),capture_output=True,timeout=30)
+        assert p.returncode==int(marker is None) and not p.stderr
+        assert p.stdout.strip()==(marker or "").encode()
 
 
 def smoke(exe):

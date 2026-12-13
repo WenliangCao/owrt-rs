@@ -115,6 +115,7 @@ def main():
         for version in ("main","native","plain"):
             print("build:",version,flush=True)
             build.binary(work,version)
+        build.selection(root,work)
         build.smoke(work/"native")
         exercise(root,work/"native",mksq.with_name("apk"))
         with (out/"size.csv").open("w") as data:

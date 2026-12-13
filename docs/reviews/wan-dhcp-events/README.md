@@ -98,6 +98,11 @@ Callback implementation `4188fab5b41ac040b07aaf3da2f432f2ff9fddcc`. See the
   uninstrumented SDK ELF. The host native-image filter passed 26 tests
   with two ignored; the offline owner/backup pair test was then selected
   explicitly and passed against the pinned installed APK database.
+  Extending this check through offline trial-archive creation exposed
+  the old `expected two integration files` guard. The public and internal
+  manifests now carry the same selector. A missing selector or reversed,
+  rehashed callback pair fails; the complete synthetic trial succeeds.
+  This builds a disposable archive, not a deployment window.
   Broader local feature-on netifd run: 228 passed; the existing wireless
   retry listener test failed with `UnixListener::bind` EPERM, also reproduced
   on #28. No skip or relaxation of this test.
@@ -220,7 +225,9 @@ does not measure daemon PSS or additional instruction pages after boot.
    verifies both owners (netifd, odhcp6c), identities, executable modes,
    enabled ELF marker and resulting script hashes. It changes **only** the
    first line to `#!/sbin/netifd --wan-event` and records a four-file
-   integration set. Qualify through normal image verification,
+   integration set. Use the resulting matching manifest and root in
+   offline `native-trial-prepare`; the two-file legacy format cannot
+   represent this candidate. Qualify through normal image verification,
    `native-image-check` with the APK and image inputs, and
    `native-package-reinstall-selftest` before requesting device approval.
    These privileged gates were not run in this x86-64 lab.

@@ -1273,13 +1273,16 @@ impl Deployment<'_> {
         )?;
         ensure!(
             util::sum_map(&actual)? == integration,
-            "dnsmasq init/ACL identity mismatch"
+            "native integration file identity mismatch"
         );
         let release: Value = serde_json::from_str(
             &self.remote("cat /usr/share/owrt-control-plane/release.json", 15.0)?,
         )?;
         ensure!(
-            release["source_commit"] == self.manifest["source_commit"],
+            release["source_commit"] == self.manifest["source_commit"]
+                && release.get("wan_events") == self.manifest.get("wan_events")
+                && (self.manifest.get("wan_events").is_none()
+                    || release["integration_files"] == self.manifest["integration_files"]),
             "wrong installed firmware release"
         );
         let mounts: Value =
@@ -1309,11 +1312,13 @@ impl Deployment<'_> {
             &format!("printf %s {} | sha256sum -c - >/dev/null", quote(&payload)),
             60.0,
         )?;
-        Ok(
-            json!({"runtime_daemons": observed, "dnsmasq_runtime": dns, "ROM_components_verified": components.len(),
-                  "dnsmasq_integration_files_verified": self.manifest["integration_files"].as_object().map_or(0, Map::len),
-                  "executable_bind_mounts": 0}),
-        )
+        let mut result = json!({"runtime_daemons": observed, "dnsmasq_runtime": dns,
+            "ROM_components_verified": components.len(), "dnsmasq_integration_files_verified": 2,
+            "executable_bind_mounts": 0});
+        if self.manifest.get("wan_events").is_some() {
+            result["wan_event_files_verified"] = json!(2);
+        }
+        Ok(result)
     }
 }
 
@@ -1377,6 +1382,9 @@ pub fn deploy_window(args: &WindowArgs, window: &mut dyn Window) -> Result<i32> 
             == native_paths(manifest.get("deployment_layout").and_then(Value::as_str))?,
         "deployment component set differs from layout"
     );
+    if manifest.get("wan_events").is_some() || manifest.obj_field("integration_files")?.len() != 2 {
+        crate::native_image::wan::verify_inventory(&manifest)?;
+    }
     let previous_boot = if args.phase == "observe" {
         args.previous_boot_id.clone().unwrap_or_default()
     } else {
@@ -1757,10 +1765,7 @@ pub fn trial_prepare(args: &TrialArgs) -> Result<Value> {
         component_paths(&manifest)? == paths,
         "component paths differ from layout"
     );
-    ensure!(
-        manifest.obj_field("integration_files")?.len() == 2,
-        "expected two integration files"
-    );
+    crate::native_image::wan::verify_inventory(&manifest)?;
     let rollback_image = fs::read(&args.rollback_image)?;
     ensure!(
         util::sha256_bytes(&rollback_image) == args.rollback_sha256,
@@ -1790,7 +1795,12 @@ pub fn trial_prepare(args: &TrialArgs) -> Result<Value> {
         .rootfs
         .join("usr/share/owrt-control-plane/release.json");
     let image_manifest = util::read_json(&release_path)?;
-    for key in ["source_commit", "components", "integration_files"] {
+    for key in [
+        "source_commit",
+        "components",
+        "integration_files",
+        "wan_events",
+    ] {
         ensure!(
             image_manifest.get(key) == manifest.get(key),
             "candidate rootfs {key} differs from the manifest"
@@ -1801,6 +1811,15 @@ pub fn trial_prepare(args: &TrialArgs) -> Result<Value> {
             .rootfs
             .join("usr/share/owrt-control-plane/stock.sha256"),
     )?;
+    crate::native_image::wan::verify_recovery_order(&manifest, &stock)?;
+    if manifest.get("wan_events").is_some() {
+        ensure!(
+            image_manifest["stock_manifest_sha256"] == manifest["stock_manifest_sha256"]
+                && image_manifest["layout"] == manifest["deployment_layout"]
+                && image_manifest["openwrt"] == manifest["openwrt"],
+            "WAN trial root and recovery metadata differ"
+        );
+    }
     let observed = util::sum_map(&stock)?;
     ensure!(
         util::splitlines(&stock).len() == files.len() && observed.len() == files.len(),

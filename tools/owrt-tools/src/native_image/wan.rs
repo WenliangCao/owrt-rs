@@ -150,6 +150,28 @@ pub fn verify_inventory(manifest: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Both the image and offline trial archive must agree with the order
+/// enforced by owrt-recover-c. An unordered path map alone loses that fact.
+pub fn verify_recovery_order(manifest: &Value, stock: &str) -> Result<()> {
+    if !selected(manifest)? {
+        return Ok(());
+    }
+    ensure!(
+        stock.lines().count() == 15
+            && manifest["stock_manifest_sha256"] == util::sha256_bytes(stock.as_bytes()).as_str(),
+        "WAN recovery set differs from release"
+    );
+    let mut rows = stock.lines();
+    for script in &PAIR {
+        let row = format!("{}  /{STOCK}/{}", script.stock, script.path);
+        ensure!(
+            rows.next() == Some(row.as_str()),
+            "restore both WAN callbacks before C netifd"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +211,18 @@ mod tests {
                 assert!(verify_inventory(&bad).is_err(), "{field}");
             }
         }
+        let prefix: String = PAIR
+            .iter()
+            .map(|s| format!("{}  /{STOCK}/{}\n", s.stock, s.path))
+            .collect();
+        let other = "remainder\n".repeat(13);
+        let stock = format!("{prefix}{other}");
+        v["stock_manifest_sha256"] = json!(util::sha256_bytes(stock.as_bytes()));
+        verify_recovery_order(&v, &stock).unwrap();
+        let swapped = format!("{other}{prefix}");
+        v["stock_manifest_sha256"] = json!(util::sha256_bytes(swapped.as_bytes()));
+        assert!(verify_recovery_order(&v, &swapped).is_err());
+        assert!(verify_recovery_order(&v, &stock).is_err());
         let mut no_ref = v.clone();
         no_ref["components"]["netifd"]["reference_elf_sha256"] = Value::Null;
         assert!(selected(&no_ref).is_err());
@@ -240,5 +274,83 @@ mod tests {
             assert_eq!(sha(&target).unwrap(), s.replacement);
             assert_eq!(sha(&payload.join(STOCK).join(s.path)).unwrap(), s.stock);
         }
+        archive_trial(&base, payload, items);
+    }
+
+    /// The release and both stock copies must also be usable by the offline
+    /// recovery archive gate. Synthetic config and rollback bytes only.
+    fn archive_trial(base: &Path, payload: &Path, pair: Map<String, Value>) {
+        use crate::device::{trial_prepare, TrialArgs};
+
+        let tmp = TempDir::new("wan-offline-trial");
+        let out = tmp.path();
+        let meta = "usr/share/owrt-control-plane";
+        let old = base.join(meta);
+        let new = payload.join(meta);
+        fs::create_dir_all(&new).unwrap();
+        let mut release = util::read_json(&old.join("release.json")).unwrap();
+        let originals = util::read_text(&old.join("stock.sha256")).unwrap();
+        for path in util::sum_map(&originals).unwrap().keys() {
+            let path = path.trim_start_matches('/');
+            install(&base.join(path), &payload.join(path), 0o755).unwrap();
+        }
+        let recover = "usr/sbin/owrt-recover-c";
+        install(
+            &util::repo().join("packaging/image/owrt-recover-c"),
+            &payload.join(recover),
+            0o755,
+        )
+        .unwrap();
+        release["wan_events"] = json!(CONTRACT);
+        release["integration_files"]
+            .as_object_mut()
+            .unwrap()
+            .extend(pair);
+        let hash = sha(&payload.join("sbin/netifd")).unwrap();
+        release["components"]["netifd"]["rust_sha256"] = json!(hash);
+        release["components"]["netifd"]["reference_elf_sha256"] = json!(hash);
+        let args = TrialArgs {
+            config: out.join("empty.tar.gz"),
+            manifest: out.join("manifest.json"),
+            bounded: out.join("bounded"),
+            output: out.join("trial.tar.gz"),
+            rootfs: payload.to_owned(),
+            rollback_image: out.join("synthetic.bin"),
+            rollback_sha256: util::sha256_bytes(b"synthetic rollback"),
+            rollback_version: "v0.4.1".into(),
+        };
+        fs::write(&args.rollback_image, "synthetic rollback").unwrap();
+        fs::write(&args.bounded, "#!/bin/sh\nexit 1\n").unwrap();
+        tar::Builder::new(flate2::write::GzEncoder::new(
+            fs::File::create(&args.config).unwrap(),
+            flate2::Compression::default(),
+        ))
+        .into_inner()
+        .unwrap()
+        .finish()
+        .unwrap();
+        let rows = PAIR.map(|s| format!("{}  /{STOCK}/{}\n", s.stock, s.path));
+        let write = |first: usize, marker: bool| {
+            let stock = format!("{}{}{}", rows[first], rows[1 - first], originals);
+            fs::write(new.join("stock.sha256"), &stock).unwrap();
+            let mut inside = release.clone();
+            inside["stock_manifest_sha256"] = json!(util::sha256_bytes(stock.as_bytes()));
+            util::write_json(&new.join("release.json"), &inside).unwrap();
+            let mut outside = inside;
+            outside["deployment_layout"] = json!("native-eleven");
+            outside["image"] = json!({"sha256": "a".repeat(64)});
+            if !marker {
+                outside.as_object_mut().unwrap().shift_remove("wan_events");
+            }
+            util::write_json(&args.manifest, &outside).unwrap();
+        };
+        write(0, false);
+        assert!(trial_prepare(&args).is_err());
+        write(1, true);
+        assert!(trial_prepare(&args).is_err());
+        write(0, true);
+        let result = trial_prepare(&args).unwrap();
+        assert_eq!(result["original_members_preserved"], 0);
+        assert!(args.output.is_file());
     }
 }

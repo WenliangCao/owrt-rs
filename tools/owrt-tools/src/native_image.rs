@@ -1196,6 +1196,7 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         manifest["recovery"] = json!("owrt-recover-c stages the original WAN scripts before the C programs and dnsmasq init/ACL; reboot separately");
     }
     wan::verify_inventory(&manifest)?;
+    wan::verify_recovery_order(&manifest, &stock_sums)?;
     let substitution = substitution_record(spec, &installed)?;
     if !substitution.is_null() {
         manifest["stock_package_substitution"] = substitution;
@@ -1806,7 +1807,16 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         result.insert("stock_package_substitution".into(), record.clone());
         result["validation"]["substituted_packages_match_pinned_apks"] = json!(added.len());
     }
+    if let Some(contract) = manifest.get("wan_events") {
+        result.insert("wan_events".into(), contract.clone());
+        result["validation"]["wan_scripts_and_recovery_files"] = json!(2);
+    }
     let result = Value::Object(result);
+    wan::verify_inventory(&result)?;
+    wan::verify_recovery_order(
+        &result,
+        &util::read_text(&root.join(METADATA).join("stock.sha256"))?,
+    )?;
     util::write_json(&output.join("manifest.json"), &result)?;
     util::write_json(&output.join("build-inputs.json"), &inputs)?;
     fs::write(
