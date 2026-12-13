@@ -423,10 +423,10 @@ mod tests {
         let mut a = acl(vec![entry("dnsmasq", false, 453)]);
         let seq_before = a.seq;
         let dir = std::env::temp_dir().join(format!("owrt-empty-acl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "not an acl file").unwrap();
         assert!(!a.load(dir.to_str().unwrap()));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
         let dnsmasq = Cred {
             uid: 453,
             gid: 453,
@@ -434,7 +434,7 @@ mod tests {
         };
         assert!(a.check(Some(&dnsmasq), Some(b"dnsmasq"), None, AclType::Publish));
         assert_eq!(a.seq, seq_before);
-        assert!(!a.load("/nonexistent/owrt/acl.d"));
+        assert!(!a.load(dir.to_str().unwrap()));
         assert!(a.check(Some(&dnsmasq), Some(b"dnsmasq"), None, AclType::Publish));
         assert_eq!(a.seq, seq_before);
     }
@@ -443,13 +443,13 @@ mod tests {
     #[test]
     fn dotfiles_are_not_acl_files() {
         let dir = std::env::temp_dir().join(format!("owrt-dot-acl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join(".hidden.json"), "{}").unwrap();
         std::fs::write(dir.join("b.json"), "{}").unwrap();
         std::fs::write(dir.join("a.json"), "{}").unwrap();
         std::fs::write(dir.join("c.json.bak"), "{}").unwrap();
         let files = acl_files(dir.to_str().unwrap());
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
         let names: Vec<&str> = files
             .iter()
             .map(|p| p.rsplit('/').next().unwrap())
