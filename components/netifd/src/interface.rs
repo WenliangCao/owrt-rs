@@ -149,6 +149,9 @@ impl Route {
 /// `route_cmp`: longest mask first, then metric, then flags **descending**,
 /// then sourcemask, table, source and target. netifd keeps routes in a vlist
 /// ordered by this, and the status prints them in that order.
+// Keep one comparator shared by sorting, lookup and removal instead
+// of inlining the mixed-family comparison into each loop.
+#[inline(never)]
 pub fn route_order(a: &Route, b: &Route) -> std::cmp::Ordering {
     // The vlist compares raw octets, not the address-family tag. Equal
     // four-byte prefixes sort before the longer IPv6 key, as before.

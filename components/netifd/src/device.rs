@@ -658,7 +658,9 @@ pub(crate) fn mac_bytes(m: &[u8; 6]) -> [u8; 17] {
 
 /// `format_macaddr`: lowercase, colon-separated.
 pub fn format_macaddr(m: &[u8; 6]) -> String {
-    String::from_utf8(mac_bytes(m).into()).expect("hex and colons are ASCII")
+    std::str::from_utf8(&mac_bytes(m))
+        .expect("hex and colons are ASCII")
+        .to_owned()
 }
 
 /// `if_indextoname`, via sysfs so no libc call is needed.
