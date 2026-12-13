@@ -1364,6 +1364,9 @@ fn target_u32(payload: &[u8]) -> Option<u32> {
 
 /// Project ubus_policy onto the fields used for dispatch. A bad number
 /// or string is skipped, not an error: the last *valid* value still wins.
+// Each handler consumes a different subset. Let the optimizer discard
+// unused slots and their decoding even in the larger dispatchers.
+#[inline(always)]
 fn attrs_of(payload: &[u8]) -> Attributes<'_> {
     let mut out = Attributes::default();
     let mut offset = 0usize;
