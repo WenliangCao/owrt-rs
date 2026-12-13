@@ -240,7 +240,7 @@ components/odhcpd/src/config.rs	1055	f1feaee6a1ed60e09f9aa7ba1e8fba3c837e507e136
 components/odhcpd/src/control.rs	1270	ccb76f72917a5c15bd707d14d30fe9c57111edf8a3dbb8622b53dcfb267ac1d6	not-claimed	odhcpd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	41	41	0	202	0	open:unobserved	drop
 components/odhcpd/src/dhcpv6.rs	2446	5b6ad8e5e328975fbd6fe6da305e9a9b892936d004cac10bc5aa0b29df33ecfc	section	odhcpd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS,M-STRONG-TYPES	P4	64	64	64	518	435	bounded-only	options
 components/odhcpd/src/kernel.rs	410	a5e1905c1ad0cbdbf079b4932cdbc9272a7ec87b5554718fa80a39d5314de806	not-claimed	odhcpd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	17	17	0	96	0	open:unobserved	affects_router
-components/odhcpd/src/leases.rs	740	955a641889e3ff9252cd5b7ca71edc1dd0b3ca9eec97322a5802be876b777405	not-claimed	odhcpd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	21	21	6	145	24	retain:fixture-only	clone
+components/odhcpd/src/leases.rs	877	9a665150de753eb89aa63e5b86eb87f8f35d9ba449dbd5e02f14f03449c60879	not-claimed	odhcpd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	26	26	6	157	24	retain:fixture-only	clone
 components/odhcpd/src/lib.rs	12	a3dd58d12af9dd8d0388e4883b2d56f1a9722f36d91fe11060911a5a5c36e121	not-claimed	odhcpd	M-STATIC-VERIFICATION	-	0	0	0	0	0	open:declarations/data	-
 components/odhcpd/src/main.rs	1577	fcbbe578dbfb748968d2d26b3aae2c685245fe8175a0c77374af64d3d7322722	not-claimed	odhcpd	M-STATIC-VERIFICATION,M-UNSAFE,M-TAUTOLOGICAL-TESTS	-	50	50	4	330	6	retain:fixture-only	signal
 components/odhcpd/src/model.rs	127	84d8833c38f704461f9e1f18227a8ba8a3aecc333caf5dd5fef8f7ffbb2df878	full	odhcpd	M-STATIC-VERIFICATION,M-STRONG-TYPES	P3,P5	10	10	9	13	9	bounded-only	new
@@ -340,7 +340,7 @@ components/rpcd/src/rpcsys.rs	332	3dd413b68219041bc9bac5bd26b1da403cdc8242f41c3c
 components/rpcd/src/rrdns.rs	568	d9f73c2bbac8737b87a10f6b124cc24a72114b17ea3d577030ade83bc552e145	not-claimed	rpcd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	21	21	0	152	0	open:unobserved	signature
 components/rpcd/src/rtnl.rs	319	005f0bd43f1e0c7455b1743695db2e0db0ec9dc3e1ab6bb10209dbe46c835b08	section	rpcd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS,M-STRONG-TYPES	P3	8	8	0	73	0	bounded-only	attrs
 components/rpcd/src/session.rs	1643	06cb495d62e8b491bdcbe31bf3bd1bc0530aaf2139632373071b09c79bf3edb8	not-claimed	rpcd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	75	75	0	322	0	open:unobserved	fmt
-components/rpcd/src/uciobj.rs	1685	18f5390bfe28a353105594a99e9839bb827d3863c180d3b7e94b9deaf8c1dcce	not-claimed	rpcd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	61	61	0	493	0	open:unobserved	signature
+components/rpcd/src/uciobj.rs	1809	0cfc835c6a84225e863293cdfa9bcafd2394bb778efff071199f16a9683758d2	not-claimed	rpcd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	66	66	0	500	0	open:unobserved	signature
 components/rpcd/src/util.rs	368	038abcab9b5fbe21f8012b151be974a6471e33a01144230ed93ea0dc4ff2376c	not-claimed	rpcd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	23	23	0	62	0	open:unobserved	hex
 components/ubus/examples/lookup_memory.rs	110	cf1590a9741566754e7f33a0da0e3e54bd75b743c2aface2027e4b9ad6c8e577	not-claimed	ubus	M-STATIC-VERIFICATION	-	4	0	0	4	0	open:unobserved	stream
 components/ubus/src/blob.rs	644	b4066504dfd5b81af6815cd4e1a839ad06e2ce13c7ae723956394521b7c18694	not-claimed	ubus	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	61	61	57	38	33	retain:fixture-only	pad4
@@ -367,7 +367,7 @@ components/ubusd/examples/registry_memory.rs	64	7ef99c77acf333dae84735892cfc99c0
 components/ubusd/examples/wireprobe.rs	1190	c0a3906ee2851183b56ce6a71c06ac0a7297d406a959dc0c73538ae55fb3a4a4	not-claimed	ubusd	M-STATIC-VERIFICATION	-	37	0	0	176	0	open:unobserved	open
 components/ubusd/src/acl.rs	562	040ac22521194125189e504082bd83fe2933da4670cc1ddc51c972d0fc57cd90	not-claimed	ubusd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	20	20	0	92	0	open:unobserved	check
 components/ubusd/src/client.rs	1306	c21c3502fa87d8cb732bff14927218a784ed6b9efc5ab418f68cbdf9465b26c1	not-claimed	ubusd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	43	43	0	178	0	open:unobserved	into_owned
-components/ubusd/src/main.rs	318	16d12b935e191f3486beb485972d8e23eb8fb5d284fc7af5686b8b84d7f83a79	not-claimed	ubusd	M-STATIC-VERIFICATION	-	8	8	0	88	0	open:unobserved	usage
+components/ubusd/src/main.rs	408	1e07e0b53c722f75f4065347a35b5f54fcfe01247dc54b9bcb6d88d7d8238045	not-claimed	ubusd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	12	12	0	105	0	open:unobserved	usage
 components/ubusd/src/obj.rs	424	6db4645d2c0428e92dcfae148a2b14ec67f33456c645052d70267172e3332d1d	section	ubusd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS,M-STRONG-TYPES	B6	29	29	25	55	48	bounded-only	fmt
 components/ubusd/src/server.rs	3300	a133f4cb78fa35d3810bcb0760c73f2599371050dc798fdbded19320879540d4	section	ubusd	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS,M-STRONG-TYPES	B6-guards	75	75	0	477	0	bounded-only	credentials
 components/ubusd/src/sys.rs	161	784ee1ce0af236124537bf4994bcf532e16479c260dcfe851b02d85dc6480c0f	not-claimed	ubusd	M-STATIC-VERIFICATION	-	12	12	1	26	5	retain:fixture-only	random_id
@@ -375,10 +375,10 @@ components/uci/build.rs	16	a17deb59027f7738283bb647df9a330e473e082f7c0b393729523
 components/uci/platform/entry.rs	21	5e992fc80aa27d4d57219101fbde51bbc3dc269550be8412bff1796d098f238a	not-claimed	uci	M-STATIC-VERIFICATION,M-UNSAFE	-	1	0	0	1	0	open:unobserved	main
 components/uci/src/cli.rs	709	2e653d0ecbd85a100da483f6837a3f24a636a39156559f244bb4c485ec2a093c	not-claimed	uci	M-STATIC-VERIFICATION	-	18	18	0	194	0	open:unobserved	s
 components/uci/src/context.rs	196	754f149ad0ac13c3ddd99d5526d9ab9bdbdbc2de9ed3eef555ad3f7e6089a57f	not-claimed	uci	M-STATIC-VERIFICATION	-	14	14	9	22	13	retain:fixture-only	fmt
-components/uci/src/delta.rs	424	f8bdba947488a34005da1bcaf97c4ae8d1d939b576845cffe891b08dd5269c6c	not-claimed	uci	M-STATIC-VERIFICATION	-	13	13	2	153	8	retain:fixture-only	delta_save
+components/uci/src/delta.rs	477	aafc9dafae07c9ba696150295ee1acfe7117d946f1b7956e2bbd2ae3d5d443ae	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	15	15	2	181	8	retain:fixture-only	delta_save
 components/uci/src/error.rs	47	6663d39e9316e5edb283fb1be8f2c47db96328730ea6ca993b74bc6d86a68cec	not-claimed	uci	M-STATIC-VERIFICATION	-	3	3	1	9	2	retain:fixture-only	strerror
 components/uci/src/export.rs	92	1ad227a0df1fd9df475400a94bdd4940632d9d4fd349790b51fff44d73826523	not-claimed	uci	M-STATIC-VERIFICATION	-	5	5	1	36	2	retain:fixture-only	escape
-components/uci/src/file.rs	587	cc90c5e9ff79661a5c8093ef9faecba6b6738034278047a339fff525db37370d	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	21	20	14	183	69	retain:fixture-only	basename
+components/uci/src/file.rs	611	feeb6a9cd377819fc3360a0cc7c8f81dc3bb0eba7186310aa554d8daa897ee27	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	22	21	14	187	69	retain:fixture-only	basename
 components/uci/src/lib.rs	31	b993f0f78a2402682690e0d9fed839af8d4bffc590244de5064035bd7c1ab7f1	not-claimed	uci	M-STATIC-VERIFICATION	-	0	0	0	0	0	open:declarations/data	-
 components/uci/src/model.rs	334	56b80f22c420f51984d6a400a65271ed32881d11b503a994cb87cb7e2904d363	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	19	19	18	20	13	retain:fixture-only	prefix
 components/uci/src/ops.rs	858	0d4ab316f7b9543546634fb831e7137a67b71952272b1d6b8f530a4689d91540	section	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS,M-STRONG-TYPES	B2	33	33	26	219	120	bounded-only	validate_str
@@ -386,7 +386,7 @@ components/uci/src/parse.rs	1173	3326696d37f2d3b752237f88cbe4d32755b30916c96d6dd
 components/uci/src/read_cache.rs	349	36f062e3e69d52fd5b28e033d3f0e9cf63de060a19136165469b57aa7073d37d	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	12	12	10	50	43	retain:fixture-only	fmt
 components/uci/src/show.rs	202	a3ae4fe8afe9c6f8bd14564be23f96466122e13c1d98f1159358672bc06d9adf	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	12	12	12	26	21	retain:fixture-only	print_value
 components/uci/src/sys.rs	74	0f3f2420f37bc46385509f808f3224214963da22d04969058099b0778d01be13	not-claimed	uci	M-STATIC-VERIFICATION	-	3	3	2	19	4	retain:fixture-only	lock
-components/uci/tests/commit_failure.rs	45	73824c4ea045f4c99f8a2877698ecaf37139780a61b630d79d55707483d1e886	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	2	0	0	0	0	open:unobserved	drop
+components/uci/tests/commit_failure.rs	163	b0ba8ea1413c34da6a4ef3ea1789120858dbe9f13ca35b5b773a9d0a1ee9e96a	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	5	0	0	6	0	open:unobserved	drop
 components/uci/tests/config_listing.rs	93	65210080ba1f40101658c0313dfdaa5cba3640a881c349729a3fcec201774e9d	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	5	0	0	1	0	open:unobserved	new
 components/uci/tests/io_budget.rs	168	9a5309608e3226040841c86353b9e6639f8490ffe4be382741aa69f389539739	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	9	0	0	8	0	open:unobserved	an_unrepresentable_budget_expires_without_panicking_or_becoming_unbounded
 components/uci/tests/libuci_fidelity.rs	560	69a90cf5f4a5bf02ba24a307edf6101d28a0b573da79ca92d3e1b4af8d7f7d93	not-claimed	uci	M-STATIC-VERIFICATION,M-TAUTOLOGICAL-TESTS	-	22	0	0	14	0	open:unobserved	reorder_strtoul_saturates_before_narrowing_to_int

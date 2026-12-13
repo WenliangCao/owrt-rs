@@ -12,37 +12,37 @@
     "site": 4789
   },
   "inventory": {
-    "files": 301,
-    "lines": 183277,
+    "files": 309,
+    "lines": 184203,
     "observed_files": 0
   },
   "py": {
-    "body": 467,
-    "call": 6990,
+    "body": 480,
+    "call": 7137,
     "class_definition": 11,
-    "files": 48,
+    "files": 50,
     "hit_body": 0,
     "hit_site": 0,
-    "lines": 12074,
+    "lines": 12409,
     "mapped_body": 0,
     "observed_files": 0,
-    "site": 2288
+    "site": 2362
   },
   "rs": {
-    "body": 9053,
-    "call": 124649,
+    "body": 9073,
+    "call": 125068,
     "external": 483,
     "files": 496,
     "hit_body": 2368,
     "hit_site": 9548,
-    "impl_item": 909,
-    "inline": 293,
-    "lines": 258885,
-    "mapped_body": 8368,
+    "impl_item": 911,
+    "inline": 295,
+    "lines": 259431,
+    "mapped_body": 8385,
     "observed_files": 129,
     "parse_gaps": 1,
     "signature": 180,
-    "site": 45593,
+    "site": 45667,
     "trait_item": 16
   },
   "sh": {
