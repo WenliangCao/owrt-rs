@@ -1104,21 +1104,32 @@ mod stream_tests {
         let mut clients = vec![client];
         // pipe is empty now; a batch larger than the pipe is split between
         // the kernel and the client queue
-        let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        // Make the unsent suffix itself exceed RETAINED_QUEUE, independent
+        // of the host's default pipe capacity.
+        let len = kernel_held.len() + RETAINED_QUEUE + 1;
+        let big: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
         send_to_clients(&mut clients, &big, MAX_STREAM_PENDING);
         assert_eq!(clients.len(), 1);
         let queued = clients[0].queued();
-        assert!(queued > 0 && queued < big.len(), "queued {queued}");
+        assert!(
+            queued > RETAINED_QUEUE && queued < big.len(),
+            "queued {queued}"
+        );
         let mut got = read_available(&mut reader);
         assert_eq!(got.len(), big.len() - queued);
         // a later frame joins the queue behind the remainder, not before it
         send_to_clients(&mut clients, b"tail", MAX_STREAM_PENDING);
         while clients[0].queued() > 0 {
+            let before = clients[0].queued();
             got.extend(read_available(&mut reader));
             let mut fds: Vec<_> = clients.iter().map(Client::poll_fd).collect();
             sys::poll_fds(&mut fds, 1000).unwrap();
             flush_ready_clients(&mut clients, &fds);
             assert_eq!(clients.len(), 1);
+            assert!(
+                clients[0].queued() < before,
+                "ready writer made no progress"
+            );
         }
         got.extend(read_available(&mut reader));
         let mut expected = big;
