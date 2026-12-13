@@ -9,13 +9,13 @@ use super::utils::{
     self, atoi, cstr, fgets_chunks, readdir, strtok, strtok_all, strtol16, strtoul16,
 };
 use super::*;
+use owrt_platform::genl::wifi::*;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 
 // ------------------------------------------------------ nl80211.h constants
 
-const NL80211_CMD_GET_WIPHY: u8 = 1;
 const NL80211_CMD_GET_INTERFACE: u8 = 5;
 const NL80211_CMD_NEW_INTERFACE: u8 = 7;
 const NL80211_CMD_DEL_INTERFACE: u8 = 8;
@@ -28,30 +28,23 @@ const NL80211_CMD_SCAN_ABORTED: u8 = 35;
 const NL80211_CMD_GET_SURVEY: u8 = 50;
 const NL80211_CMD_GET_PROTOCOL_FEATURES: u8 = 95;
 
-const NL80211_ATTR_WIPHY: u16 = 1;
-const NL80211_ATTR_WIPHY_NAME: u16 = 2;
 const NL80211_ATTR_IFINDEX: u16 = 3;
 const NL80211_ATTR_IFNAME: u16 = 4;
 const NL80211_ATTR_IFTYPE: u16 = 5;
 const NL80211_ATTR_MAC: u16 = 6;
 const NL80211_ATTR_STA_INFO: u16 = 21;
-const NL80211_ATTR_WIPHY_BANDS: u16 = 22;
-const NL80211_ATTR_REG_ALPHA2: u16 = 33;
 const NL80211_ATTR_WIPHY_FREQ: u16 = 38;
 const NL80211_ATTR_BSS: u16 = 47;
 const NL80211_ATTR_SURVEY_INFO: u16 = 84;
-const NL80211_ATTR_WIPHY_TX_POWER_LEVEL: u16 = 98;
 const NL80211_ATTR_BSS_HT_OPMODE: u16 = 109;
 const NL80211_ATTR_INTERFACE_COMBINATIONS: u16 = 120;
 const NL80211_ATTR_CHANNEL_WIDTH: u16 = 159;
 const NL80211_ATTR_CENTER_FREQ1: u16 = 160;
 const NL80211_ATTR_CENTER_FREQ2: u16 = 161;
 const NL80211_ATTR_PROTOCOL_FEATURES: u16 = 173;
-const NL80211_ATTR_SPLIT_WIPHY_DUMP: u16 = 174;
 const NL80211_ATTR_MAX: usize = 326;
 
 const NL80211_IFTYPE_STATION: u32 = 2;
-const NL80211_IFTYPE_AP: u16 = 3;
 const NL80211_IFTYPE_MAX: usize = 12;
 
 const NL80211_STA_FLAG_AUTHORIZED: u32 = 1;
@@ -109,18 +102,10 @@ const NL80211_STA_INFO_EXPECTED_THROUGHPUT: u16 = 27;
 const NL80211_STA_INFO_RX_DROP_MISC: u16 = 28;
 const NL80211_STA_INFO_MAX: usize = 43;
 
-const NL80211_BAND_ATTR_FREQS: u16 = 1;
-const NL80211_BAND_ATTR_HT_CAPA: u16 = 4;
-const NL80211_BAND_ATTR_VHT_CAPA: u16 = 8;
-const NL80211_BAND_ATTR_IFTYPE_DATA: u16 = 9;
 const NL80211_BAND_ATTR_MAX: usize = 13;
 
-const NL80211_BAND_IFTYPE_ATTR_HE_CAP_PHY: u16 = 3;
-const NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY: u16 = 9;
 const NL80211_BAND_IFTYPE_ATTR_MAX: usize = 11;
 
-const NL80211_FREQUENCY_ATTR_FREQ: u16 = 1;
-const NL80211_FREQUENCY_ATTR_DISABLED: u16 = 2;
 const NL80211_FREQUENCY_ATTR_NO_IR: u16 = 3;
 const NL80211_FREQUENCY_ATTR_RADAR: u16 = 5;
 const NL80211_FREQUENCY_ATTR_MAX_TX_POWER: u16 = 6;
@@ -516,24 +501,11 @@ fn nl80211_wait(family: &str, group: &str, cmds: &[u8]) -> i32 {
 
 /// nl80211_freq2channel (ieee80211_freq_khz_to_channel)
 pub fn nl80211_freq2channel(freq: i32) -> i32 {
-    if freq == 2484 {
-        14
-    } else if freq < 2484 {
-        (freq - 2407) / 5
-    } else if (4910..=4980).contains(&freq) {
-        (freq - 4000) / 5
-    } else if freq < 5925 {
-        (freq - 5000) / 5
-    } else if freq == 5935 {
-        2
-    } else if freq <= 45000 {
-        /* DMG band lower limit; see 802.11ax D6.1 27.3.22.2 */
-        (freq - 5950) / 5
-    } else if (58320..=70200).contains(&freq) {
-        (freq - 56160) / 2160
-    } else {
-        0
+    // libiwinfo historically applies this expression even below 1 GHz.
+    if freq < 1000 {
+        return freq.saturating_sub(2407) / 5;
     }
+    freq_to_channel(freq, 5925)
 }
 
 /// nl80211_channel2freq (ieee80211_channel_to_freq_khz); `band` is the

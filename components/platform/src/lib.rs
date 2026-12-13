@@ -63,3 +63,6 @@ pub mod rpcd_signals;
 mod signal_pipe;
 #[cfg(target_os = "linux")]
 pub mod ubusd_signals;
+
+#[cfg(target_os = "linux")]
+pub mod genl;
