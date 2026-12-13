@@ -67,21 +67,11 @@ pub fn take_action() -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
-
-    unsafe extern "C" {
-        fn raise(signal: i32) -> i32;
-    }
-
-    fn deliver(signal: i32) {
-        // SAFETY: the isolated test installed our fixed handler for this
-        // signal; raise delivers it to the calling thread before returning.
-        assert_eq!(unsafe { raise(signal) }, 0);
-    }
+    use crate::signal_pipe::tests::{deliver, isolated};
 
     #[test]
     fn saturated_pipe_keeps_signals_live_and_preserves_errno() {
-        if std::env::var_os("OWRT_RPCD_SIGNAL_CHILD").is_some() {
+        isolated(|| {
             let read = install().unwrap();
             assert_eq!(install().unwrap(), read, "registration must reuse its pipe");
             let reader = PIPE.saturate();
@@ -103,31 +93,6 @@ mod tests {
             wake();
             assert_eq!(rustix::io::read(reader, &mut byte).unwrap(), 1);
             assert_eq!(byte, [1]);
-            return;
-        }
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "rpcd_signals::tests::saturated_pipe_keeps_signals_live_and_preserves_errno",
-            ])
-            .env("OWRT_RPCD_SIGNAL_CHILD", "1")
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(
-                    status.success(),
-                    "isolated rpcd signal test failed: {status}"
-                );
-                break;
-            }
-            if Instant::now() >= deadline {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("rpcd signal handler blocked on its saturated pipe");
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        });
     }
 }

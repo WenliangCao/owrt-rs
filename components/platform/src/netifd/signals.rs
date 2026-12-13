@@ -51,10 +51,19 @@ mod tests {
     use super::*;
     #[test]
     fn saturated_signal_pipe_preserves_errno() {
-        let (_read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::NONBLOCK).unwrap();
-        let bytes = [0; 4096];
-        while rustix::io::write(&write, &bytes).is_ok() {}
+        let (reader, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::NONBLOCK).unwrap();
         let previous = CHILD_PIPE_W.swap(write.as_raw_fd(), Ordering::Relaxed);
+        on_sigchld(17);
+        let mut byte = [0];
+        assert_eq!(rustix::io::read(&reader, &mut byte).unwrap(), 1);
+        assert_eq!(byte, [1]);
+        assert!(!EXIT_REQUESTED.load(Ordering::SeqCst));
+
+        while rustix::io::write(&write, &[0; 4096]).is_ok() {}
+        assert_eq!(
+            rustix::io::write(&write, b"x"),
+            Err(rustix::io::Errno::AGAIN)
+        );
         let (_, observed) = crate::unix::with_errno(22, || on_sigchld(17));
         CHILD_PIPE_W.store(previous, Ordering::Relaxed);
         assert_eq!(observed, 22);

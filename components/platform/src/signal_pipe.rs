@@ -63,3 +63,48 @@ impl SignalPipe {
         reader
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::time::{Duration, Instant};
+
+    pub(crate) fn deliver(signal: i32) {
+        unsafe extern "C" {
+            fn raise(signal: i32) -> i32;
+        }
+        // SAFETY: the isolated test installed a fixed handler for this
+        // signal; raise delivers it to the calling thread before returning.
+        assert_eq!(unsafe { raise(signal) }, 0);
+    }
+
+    /// Keep process-wide handlers out of the parent test binary. Use the
+    /// active libtest name so a rename cannot leave an obsolete --exact filter.
+    pub(crate) fn isolated(check: impl FnOnce()) {
+        const CHILD: &str = "OWRT_PLATFORM_SIGNAL_TEST";
+        let thread = std::thread::current();
+        let name = thread.name().expect("named libtest thread");
+        assert!(name.contains("::"), "missing test path: {name}");
+        if std::env::var(CHILD).as_deref() == Ok(name) {
+            check();
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(CHILD, name)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "isolated {name} failed: {status}");
+                return;
+            }
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("isolated {name} failed to finish");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
