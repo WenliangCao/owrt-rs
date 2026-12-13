@@ -355,6 +355,33 @@ fn load_impl(
     Ok(pidx)
 }
 
+/// A single-package import rejects duplicate names, so move the old one out
+/// while loading. Never let a failed refresh move another package into the
+/// caller's slot. A successful load appends one fresh package.
+pub(crate) fn refresh<T>(
+    ctx: &mut Context,
+    pidx: usize,
+    load: impl FnOnce(&mut Context) -> Result<(usize, T)>,
+) -> Result<T> {
+    let old = ctx.root.remove(pidx);
+    let remaining = ctx.root.len();
+    match load(ctx) {
+        Ok((idx, value)) => {
+            if idx != pidx {
+                let fresh = ctx.root.remove(idx);
+                ctx.root.insert(pidx, fresh);
+            }
+            Ok(value)
+        }
+        Err(error) => {
+            // A successful parse can still be followed by failed delta I/O.
+            ctx.root.truncate(remaining);
+            ctx.root.insert(pidx, old);
+            Err(error)
+        }
+    }
+}
+
 /// uci_file_commit
 pub fn commit(ctx: &mut Context, pidx: usize, overwrite: bool) -> Result<()> {
     let name = ctx.root[pidx].name.clone();
@@ -380,31 +407,28 @@ pub fn commit(ctx: &mut Context, pidx: usize, overwrite: bool) -> Result<()> {
     let mut saved_delta = None;
     let body: Result<()> = (|| {
         if ctx.root[pidx].has_delta {
-            if !overwrite {
-                // dump our own changes to the delta file
+            let (changes, stream) = if overwrite {
+                delta::prepare_commit(ctx, pidx)?
+            } else {
                 if !ctx.root[pidx].delta.is_empty() {
                     delta::save(ctx, pidx)?;
                 }
-                // other processes might have modified the config as well:
-                // dump and reload from the locked stream
-                ctx.root.remove(pidx);
+                // Other processes might have modified the config as well.
+                // Re-import from the locked stream and replay the draft.
+                let uses_conf2 = ctx.root[pidx].uses_conf2;
                 let mut stream = &f1;
                 stream.seek(SeekFrom::Start(0)).map_err(|_| Error::Io)?;
                 let data = read_whole(ctx, stream)?;
-                let mut reader: &[u8] = &data;
-                let newidx = match parse::import(ctx, &mut reader, Some(&name), None, true)? {
-                    Some(i) => i,
-                    None => return Err(Error::NotFound),
-                };
-                if newidx != pidx {
-                    let p = ctx.root.remove(newidx);
-                    ctx.root.insert(pidx, p);
-                }
-                let p = &mut ctx.root[pidx];
-                p.path = Some(path.clone());
-                p.has_delta = true;
-            }
-            let (changes, stream) = delta::prepare_commit(ctx, pidx)?;
+                refresh(ctx, pidx, |ctx| {
+                    let idx = parse::import(ctx, &mut data.as_slice(), Some(&name), None, true)?
+                        .ok_or(Error::NotFound)?;
+                    let p = &mut ctx.root[idx];
+                    p.path = Some(path.clone());
+                    p.has_delta = true;
+                    p.uses_conf2 = uses_conf2;
+                    Ok((idx, delta::prepare_commit(ctx, idx)?))
+                })?
+            };
             saved_delta = stream;
             if changes == 0 {
                 return Ok(());

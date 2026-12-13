@@ -24,6 +24,8 @@ pub const APPLY_TIMEOUT: i32 = 60;
 pub struct Apply {
     pub deadline: Option<Instant>,
     rollback_in_progress: bool,
+    // Membership comes from a successful backup, never a later directory scan.
+    rollback_files: Vec<String>,
     pending_events: std::collections::BTreeSet<String>,
     last_event: Option<String>,
     pub event_retry: Option<Instant>,
@@ -1217,38 +1219,36 @@ fn copy_snapshot(src: &str, target: &str, file: &str) -> std::io::Result<()> {
     output.sync_all()
 }
 
-/// glob("<dir>/*", GLOB_PERIOD): sorted names including "." and "..".
-fn glob_period(dir: &str) -> Vec<String> {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return vec![];
+/// Keep the same sorted, visible, nonempty files for ACLs, backup and apply.
+/// Missing savedirs are normal until the first edit. A partial listing is not.
+fn pending_configs(dir: &str) -> std::io::Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    let mut names: Vec<String> = vec![".".to_owned(), "..".to_owned()];
-    names.extend(
-        rd.flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned()),
-    );
-    names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
-    names
-}
-
-fn file_size(path: &str) -> Option<u64> {
-    fs::metadata(path).ok().map(|m| m.size())
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.as_encoded_bytes().starts_with(b".") || fs::metadata(entry.path())?.len() == 0 {
+            continue;
+        }
+        names.push(
+            name.into_string()
+                .map_err(|_| std::io::Error::other("invalid UCI package name"))?,
+        );
+    }
+    names.sort_unstable();
+    Ok(names)
 }
 
 /// rpc_uci_apply_access
-fn apply_access(rctx: &Ctx, sid: &str, dir: &str, names: &[String]) -> i32 {
-    if names.len() < 3 {
+fn apply_access(rctx: &Ctx, sid: &str, names: &[String]) -> i32 {
+    if names.is_empty() {
         return status::NO_DATA;
     }
-    let mut c = 0;
     for config in names {
-        if config.starts_with('.') {
-            continue;
-        }
-        match file_size(&format!("{dir}/{config}")) {
-            Some(n) if n > 0 => {}
-            _ => continue,
-        }
         if !rctx
             .sessions
             .borrow_mut()
@@ -1256,32 +1256,77 @@ fn apply_access(rctx: &Ctx, sid: &str, dir: &str, names: &[String]) -> i32 {
         {
             return status::PERMISSION_DENIED;
         }
-        c += 1;
-    }
-    if c == 0 {
-        return status::NO_DATA;
     }
     0
 }
 
-/// rpc_uci_do_rollback over the snapshot-files listing.
-pub fn do_rollback(
+struct SnapshotDirs<'a> {
+    files: &'a str,
+    delta: &'a str,
+    config: &'a str,
+}
+
+const SNAPSHOTS: SnapshotDirs<'static> = SnapshotDirs {
+    files: SNAPSHOT_FILES,
+    delta: SNAPSHOT_DELTA,
+    config: UCI_DIR,
+};
+
+impl SnapshotDirs<'_> {
+    fn backup(&self, savedir: &str, configs: &[String]) -> std::io::Result<()> {
+        for config in configs {
+            copy_snapshot(self.config, self.files, config)?;
+            copy_snapshot(savedir, self.delta, config)?;
+        }
+        Ok(())
+    }
+
+    fn purge(&self) {
+        purge_dir(self.files);
+        purge_dir(self.delta);
+    }
+}
+
+fn retire_rollback(rctx: &Ctx, paths: &SnapshotDirs<'_>) -> Vec<String> {
+    paths.purge();
+    let mut apply = rctx.apply.borrow_mut();
+    apply.deadline = None;
+    apply.rollback_in_progress = false;
+    rctx.sessions.borrow_mut().apply_sid = None;
+    std::mem::take(&mut apply.rollback_files)
+}
+
+/// Retry the entire original batch, including temporarily absent snapshots.
+fn do_rollback(
     rctx: &Ctx,
     mut conn: Option<&mut Connection>,
-    names: &[String],
+    paths: &SnapshotDirs<'_>,
 ) -> std::io::Result<()> {
-    // Once restoration starts, only a complete rollback may retire its state.
-    // A failed batch may already have replaced some files on disk.
-    rctx.apply.borrow_mut().rollback_in_progress = true;
-    let apply_sid = rctx.sessions.borrow().apply_sid.clone();
-    let deny = match &apply_sid {
-        Some(sid) => apply_access(rctx, sid, SNAPSHOT_FILES.trim_end_matches('/'), names),
-        None => status::NOT_FOUND,
+    let Some(sid) = rctx.sessions.borrow().apply_sid.clone() else {
+        return Ok(());
     };
-    let tmp = if deny == 0 {
-        apply_sid
-            .as_deref()
-            .and_then(|sid| rctx.sessions.borrow().savedir(sid))
+    let mut apply = rctx.apply.borrow_mut();
+    // A queued notification for a previous commit must not publish the
+    // partially restored batch. Success below reissues every affected event.
+    if !apply.rollback_in_progress {
+        apply.rollback_in_progress = true;
+        let Apply {
+            pending_events,
+            rollback_files,
+            ..
+        } = &mut *apply;
+        for config in rollback_files {
+            pending_events.remove(config);
+        }
+        if pending_events.is_empty() {
+            apply.event_retry = None;
+        }
+    }
+    let names = &apply.rollback_files;
+    let tmp = if apply_access(rctx, &sid, names) == 0 {
+        rctx.sessions
+            .borrow()
+            .savedir(&sid)
             .map(|dir| format!("{dir}/"))
     } else {
         None
@@ -1295,17 +1340,14 @@ pub fn do_rollback(
     } else {
         None
     };
-    if !names.iter().any(|name| !name.starts_with('.')) {
+    if names.is_empty() {
         failure = Some(std::io::Error::other("rollback snapshot is unavailable"));
     }
     for config in names {
-        if config.starts_with('.') {
-            continue;
-        }
         // The snapshot is already a committed config. Do not merge any deltas.
-        let restored = restore_file(SNAPSHOT_FILES, UCI_DIR, config).and_then(|()| {
+        let restored = restore_file(paths.files, paths.config, config).and_then(|()| {
             if let Some(tmp) = &tmp {
-                restore_file(SNAPSHOT_DELTA, tmp, config)
+                restore_file(paths.delta, tmp, config)
             } else {
                 Ok(())
             }
@@ -1316,17 +1358,14 @@ pub fn do_rollback(
     }
     if let Some(error) = failure {
         // A temporary flash/filesystem error must not consume the only backup.
-        rctx.apply.borrow_mut().deadline = Some(Instant::now() + Duration::from_secs(1));
+        apply.deadline = Some(Instant::now() + Duration::from_secs(1));
         return Err(error);
     }
-    purge_dir(SNAPSHOT_FILES);
-    purge_dir(SNAPSHOT_DELTA);
-    rctx.apply.borrow_mut().deadline = None;
-    rctx.apply.borrow_mut().rollback_in_progress = false;
-    rctx.sessions.borrow_mut().apply_sid = None;
+    drop(apply);
+    let restored = retire_rollback(rctx, paths);
     // Restore every file before a procd event can wait for a reply. Manual
     // rollback retains its synchronous event attempts; a timer queues them.
-    for config in names.iter().filter(|name| !name.starts_with('.')) {
+    for config in &restored {
         trigger_event(rctx, conn.as_deref_mut(), config);
     }
     Ok(())
@@ -1334,8 +1373,7 @@ pub fn do_rollback(
 
 /// The apply rollback timer fired.
 pub fn apply_timeout(rctx: &Ctx) {
-    let names = glob_period(SNAPSHOT_FILES.trim_end_matches('/'));
-    if let Err(error) = do_rollback(rctx, None, &names) {
+    if let Err(error) = do_rollback(rctx, None, &SNAPSHOTS) {
         eprintln!("rpcd-rs: rollback failed, retaining snapshots for retry: {error}");
     }
 }
@@ -1386,15 +1424,13 @@ fn apply(rctx: &Ctx, conn: &mut Connection, raw: &[u8]) -> Reply {
         .and_then(|f| f.as_u32())
         .map(|v| v as i32)
         .unwrap_or(APPLY_TIMEOUT);
-    purge_dir(SNAPSHOT_FILES);
-    purge_dir(SNAPSHOT_DELTA);
     if has_apply {
         // The owner explicitly made its pending apply permanent. There is no
         // snapshot left to restore or retry after this successful cancellation.
-        rctx.apply.borrow_mut().deadline = None;
-        rctx.sessions.borrow_mut().apply_sid = None;
+        retire_rollback(rctx, &SNAPSHOTS);
         return code(0);
     }
+    SNAPSHOTS.purge();
     if let Some(dir) = dir {
         let mut ctx = Context::new();
         set_savedir(&mut ctx, &rctx.sessions.borrow(), Some(sid));
@@ -1411,38 +1447,23 @@ fn apply(rctx: &Ctx, conn: &mut Connection, raw: &[u8]) -> Reply {
         if directories.is_err() {
             return code(status::UNKNOWN_ERROR);
         }
-        let names = glob_period(&dir);
-        let tmp = format!("{dir}/");
-        let ret = apply_access(rctx, sid, &dir, &names);
+        let Ok(configs) = pending_configs(&dir) else {
+            return code(status::UNKNOWN_ERROR);
+        };
+        let ret = apply_access(rctx, sid, &configs);
         if ret != 0 {
             return code(ret);
         }
-        let configs: Vec<_> = names
-            .iter()
-            .filter(|config| {
-                !config.starts_with('.')
-                    && file_size(&format!("{dir}/{config}")).is_some_and(|n| n > 0)
-            })
-            .collect();
         // Back up the complete batch before committing its first package.
-        // Otherwise a later ENOSPC can leave an earlier package applied and
-        // a truncated snapshot that the rollback timer would copy over it.
-        let snapshots = (|| -> std::io::Result<()> {
-            for config in &configs {
-                copy_snapshot(UCI_DIR, SNAPSHOT_FILES, config)?;
-                copy_snapshot(&tmp, SNAPSHOT_DELTA, config)?;
-            }
-            Ok(())
-        })();
-        if snapshots.is_err() {
-            purge_dir(SNAPSHOT_FILES);
-            purge_dir(SNAPSHOT_DELTA);
+        if SNAPSHOTS.backup(&format!("{dir}/"), &configs).is_err() {
+            SNAPSHOTS.purge();
             return code(status::UNKNOWN_ERROR);
         }
         if rollback {
             rctx.sessions.borrow_mut().apply_sid = Some(sid.to_owned());
+            rctx.apply.borrow_mut().rollback_files = configs.clone();
         }
-        for config in configs {
+        for config in &configs {
             apply_config(rctx, &mut ctx, Some(conn), config);
             if ctx.err.is_some() {
                 break;
@@ -1471,10 +1492,7 @@ fn confirm(rctx: &Ctx, raw: &[u8]) -> Reply {
     if rctx.apply.borrow().rollback_in_progress {
         return code(status::UNKNOWN_ERROR);
     }
-    purge_dir(SNAPSHOT_FILES);
-    purge_dir(SNAPSHOT_DELTA);
-    rctx.apply.borrow_mut().deadline = None;
-    rctx.sessions.borrow_mut().apply_sid = None;
+    retire_rollback(rctx, &SNAPSHOTS);
     code(0)
 }
 
@@ -1489,8 +1507,7 @@ fn rollback(rctx: &Ctx, conn: &mut Connection, raw: &[u8]) -> Reply {
     if apply_sid != sid {
         return code(status::PERMISSION_DENIED);
     }
-    let names = glob_period(SNAPSHOT_FILES.trim_end_matches('/'));
-    match do_rollback(rctx, Some(conn), &names) {
+    match do_rollback(rctx, Some(conn), &SNAPSHOTS) {
         Ok(()) => code(0),
         Err(error) => {
             eprintln!("rpcd-rs: rollback failed, retaining snapshots for retry: {error}");
@@ -1529,14 +1546,13 @@ pub fn call(rctx: &Ctx, conn: &mut Connection, method: &str, raw: &[u8]) -> Repl
 mod reply_capacity_tests {
     use super::*;
 
-    #[test]
-    fn session_delta_paths_keep_get_set_isolated_and_unknown_sessions_fail_closed() {
-        struct Fixture(std::path::PathBuf);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
+    struct Fixture(std::path::PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
         }
+    }
+    fn fixture() -> (Fixture, Ctx) {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "rpcd-uci-session-{}-{}",
@@ -1545,13 +1561,6 @@ mod reply_capacity_tests {
         ));
         fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
         let fixture = Fixture(root);
-        let config = fixture.0.join("config");
-        fs::create_dir(&config).unwrap();
-        fs::write(
-            config.join("network"),
-            b"config interface 'lan'\noption proto 'dhcp'\n",
-        )
-        .unwrap();
         let rctx = Ctx {
             socket: None,
             exec_timeout_ms: 1000,
@@ -1562,6 +1571,121 @@ mod reply_capacity_tests {
             delayed: Default::default(),
             uci_read_cache: Default::default(),
         };
+        (fixture, rctx)
+    }
+
+    #[test]
+    fn discovery_never_applies_a_partial_directory() {
+        let (root, _) = fixture();
+        let dir = root.0.to_str().unwrap();
+        assert!(pending_configs(&format!("{dir}/missing"))
+            .unwrap()
+            .is_empty());
+        for (name, data) in [(".ignored", "x"), ("empty", ""), ("z", "z"), ("a", "a")] {
+            fs::write(root.0.join(name), data).unwrap();
+        }
+        let link = root.0.join("pending");
+        std::os::unix::fs::symlink("missing", &link).unwrap();
+        assert!(pending_configs(dir).is_err());
+        fs::remove_file(link).unwrap();
+        assert_eq!(pending_configs(dir).unwrap(), ["a", "z"]);
+    }
+
+    #[test]
+    fn rollback_retries_exact_members_until_all_backups_return() {
+        for (missing, owner_expires) in [
+            ("files/a", false),
+            ("files/z", false),
+            ("delta/a", false),
+            ("delta/z", false),
+            ("files/z", true),
+        ] {
+            let (root, rctx) = fixture();
+            let sid = rctx.sessions.borrow_mut().create(120).unwrap();
+            let saved = rctx.sessions.borrow().savedir(&sid).unwrap();
+            let subdir = |name| format!("{}/{name}/", root.0.display());
+            let paths = SnapshotDirs {
+                files: &subdir("files"),
+                delta: &subdir("delta"),
+                config: &subdir("config"),
+            };
+            for dir in [paths.files, paths.delta, paths.config, &saved] {
+                fs::create_dir(dir).unwrap();
+            }
+            // Even an initially empty config must recover its nonempty delta.
+            for name in ["a", "z"] {
+                rctx.sessions.borrow_mut().get(&sid).unwrap().grant(
+                    "uci",
+                    Some(name),
+                    Some("write"),
+                );
+                fs::write(format!("{}{name}", paths.config), "").unwrap();
+                fs::write(format!("{saved}/{name}"), name).unwrap();
+            }
+            let configs = pending_configs(&saved).unwrap();
+            assert_eq!(apply_access(&rctx, &sid, &configs), 0);
+            paths.backup(&format!("{saved}/"), &configs).unwrap();
+            for name in &configs {
+                fs::write(format!("{}{name}", paths.config), "new").unwrap();
+                fs::write(format!("{saved}/{name}"), "").unwrap();
+            }
+            rctx.sessions.borrow_mut().apply_sid = Some(sid.clone());
+            rctx.apply.borrow_mut().rollback_files = configs;
+            trigger_event(&rctx, None, "a");
+            trigger_event(&rctx, None, "other");
+            // Include an older, unrelated snapshot and interrupt one pair.
+            fs::write(root.0.join("files/old"), "unrelated").unwrap();
+            let hidden = root.0.join("hidden");
+            fs::rename(root.0.join(missing), &hidden).unwrap();
+            for _ in 0..2 {
+                assert!(do_rollback(&rctx, None, &paths).is_err(), "{missing}");
+                let apply = rctx.apply.borrow();
+                assert!(apply.rollback_in_progress && apply.deadline.is_some());
+                assert_eq!(apply.rollback_files, ["a", "z"]);
+                assert_eq!(rctx.sessions.borrow().apply_sid.as_ref(), Some(&sid));
+                assert_eq!(apply.pending_events, ["other".to_string()].into());
+            }
+            if owner_expires {
+                rctx.sessions.borrow_mut().destroy(&sid);
+            }
+            fs::rename(&hidden, root.0.join(missing)).unwrap();
+            do_rollback(&rctx, None, &paths).unwrap();
+            // A late duplicate must neither re-arm a retry nor touch files.
+            do_rollback(&rctx, None, &paths).unwrap();
+            for name in ["a", "z"] {
+                assert_eq!(fs::read(root.0.join("config").join(name)).unwrap(), b"");
+                if owner_expires {
+                    assert!(!std::path::Path::new(&saved).exists());
+                } else {
+                    assert_eq!(
+                        fs::read(format!("{saved}/{name}")).unwrap(),
+                        name.as_bytes()
+                    );
+                }
+            }
+            assert!(!root.0.join("config/old").exists());
+            assert!(!root.0.join("files").exists() && !root.0.join("delta").exists());
+            assert!(rctx.sessions.borrow().apply_sid.is_none());
+            let apply = rctx.apply.borrow();
+            assert!(!apply.rollback_in_progress && apply.deadline.is_none());
+            assert!(apply.rollback_files.is_empty());
+            assert_eq!(
+                apply.pending_events,
+                ["a", "other", "z"].map(str::to_owned).into()
+            );
+        }
+    }
+
+    #[test]
+    fn session_delta_paths_keep_get_set_isolated_and_unknown_sessions_fail_closed() {
+        let (fixture, rctx) = fixture();
+        let config = fixture.0.join("config");
+        fs::create_dir(&config).unwrap();
+        fs::write(
+            config.join("network"),
+            b"config interface 'lan'\noption proto 'dhcp'\n",
+        )
+        .unwrap();
         let sid = rctx.sessions.borrow_mut().create(120).unwrap();
         let other = rctx.sessions.borrow_mut().create(120).unwrap();
         for id in [&sid, &other] {
