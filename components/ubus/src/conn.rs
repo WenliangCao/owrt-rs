@@ -1450,6 +1450,78 @@ mod tests {
     }
 
     #[test]
+    fn registration_invokes_the_event_object_and_notify_has_no_reply() {
+        for pattern in [None, Some("network.*")] {
+            let (mut client, mut server) = pair();
+            // The first synchronous call uses sequence 1. Stage its STATUS
+            // up front so the fixture needs no scheduling or worker thread.
+            let mut answer = request();
+            answer.seq = 1;
+            answer.peer = 1;
+            server.reply_status(&answer, status::OK, None).unwrap();
+            client.register_event_handler(42, pattern, 1000).unwrap();
+            let receive = |server: &mut Connection| {
+                server
+                    .recv_until(Some(Instant::now() + Duration::from_secs(1)))
+                    .unwrap()
+            };
+            let event = receive(&mut server);
+            assert_eq!(
+                event.header,
+                Header {
+                    ty: ty::INVOKE,
+                    seq: 1,
+                    peer: 1
+                }
+            );
+            let ids = |message: &Message| {
+                blob::iter(&message.blob[4..])
+                    .map(|a| a.id)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(ids(&event), [attr::OBJID, attr::METHOD, attr::DATA]);
+            let attrs = event.attrs();
+            assert_eq!(attrs[attr::OBJID as usize].unwrap().as_u32(), Some(1));
+            assert_eq!(
+                attrs[attr::METHOD as usize].unwrap().as_str(),
+                Some("register")
+            );
+            let body = attrs[attr::DATA as usize].unwrap().payload;
+            let mut fields = blob::fields(body);
+            let object = fields.next().unwrap();
+            assert_eq!((object.name, object.as_u32()), ("object", Some(42)));
+            if let Some(expected) = pattern {
+                let field = fields.next().unwrap();
+                assert_eq!((field.name, field.as_str()), ("pattern", Some(expected)));
+            }
+            assert!(fields.next().is_none());
+
+            client.notify(42, "changed", body).unwrap();
+            let message = receive(&mut server);
+            assert_eq!(
+                message.header,
+                Header {
+                    ty: ty::NOTIFY,
+                    seq: 2,
+                    peer: 42
+                }
+            );
+            assert_eq!(
+                ids(&message),
+                [attr::OBJID, attr::METHOD, attr::DATA, attr::NO_REPLY]
+            );
+            let attrs = message.attrs();
+            assert_eq!(attrs[attr::OBJID as usize].unwrap().as_u32(), Some(42));
+            assert_eq!(
+                attrs[attr::METHOD as usize].unwrap().as_str(),
+                Some("changed")
+            );
+            assert_eq!(attrs[attr::DATA as usize].unwrap().payload, body);
+            assert_eq!(attrs[attr::NO_REPLY as usize].unwrap().payload, [1]);
+        }
+    }
+
+    #[test]
     fn reply_data_keeps_order_and_concatenation_across_messages() {
         use crate::convert::fields_to_json;
         let mut fields = BlobBuf::new();
