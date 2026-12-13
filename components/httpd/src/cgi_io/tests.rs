@@ -140,6 +140,55 @@ fn every_split_and_strict_prefix_respects_a_complete_delimiter() {
     }
 }
 
+/// Finite delimiter model, independent of the streaming scanner. Include
+/// all suffixes up to five bytes over its separator alphabet. After a
+/// failed candidate, a later valid delimiter must not lose its first CR.
+#[test]
+fn ambiguous_delimiter_suffixes_match_a_whole_buffer_model() {
+    let mut cases = 0;
+    for length in 0..=5 {
+        for mut pattern in 0..4usize.pow(length) {
+            let mut raw = b"--x\r\n\r\np\r\n--x".to_vec();
+            for _ in 0..length {
+                raw.push(b"\r\n-x"[pattern & 3]);
+                pattern >>= 2;
+            }
+            raw.extend_from_slice(b"\r\n--x--\r\n");
+            let body = &raw[b"--x\r\n\r\n".len()..];
+            let (cut, used) = (0..body.len())
+                .find_map(|i| {
+                    [b"\r\n--x\r\n".as_slice(), b"\r\n--x--\r\n"]
+                        .into_iter()
+                        .find(|token| body[i..].starts_with(token))
+                        .map(|token| (i, token.len()))
+                })
+                .unwrap();
+            for window in 1..=9 {
+                let mut src = BufReader::with_capacity(window, raw.as_slice());
+                let mut received = Vec::new();
+                {
+                    let mut parts =
+                        multipart::Parts::start(&mut src, "multipart/form-data; boundary=x")
+                            .unwrap();
+                    assert_eq!(parts.header().unwrap(), Some(multipart::Part::Unknown));
+                    parts
+                        .body(|bytes| {
+                            received.extend_from_slice(bytes);
+                            Ok(())
+                        })
+                        .unwrap();
+                }
+                assert_eq!(received, &body[..cut], "{body:?} at {window}");
+                let mut rest = Vec::new();
+                src.read_to_end(&mut rest).unwrap();
+                assert_eq!(rest, &body[cut + used..], "{body:?} at {window}");
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 12_285);
+}
+
 #[test]
 fn generated_payloads_are_invariant_to_fragmentation() {
     let mut state = 0x9e3779b9_u32;
