@@ -1444,35 +1444,31 @@ impl Server {
         }
         // attribute order as ubusd_monitor_message puts them: CLIENT, PEER,
         // SEQ, TYPE, SEND, DATA
-        let mut b = BlobBuf::new();
+        let data = blob.get(4..).unwrap_or_default();
+        // One root, five padded scalar attributes and one DATA header.
+        let mut b = BlobBuf::with_capacity(4 + 5 * 8 + 4 + crate::client::pad4(data.len()));
         b.put_u32(0, client); // UBUS_MONITOR_CLIENT
         b.put_u32(1, header.peer); // UBUS_MONITOR_PEER
         b.put_u32(3, header.seq as u32); // UBUS_MONITOR_SEQ
         b.put_u32(4, header.ty as u32); // UBUS_MONITOR_TYPE
         b.put_u8(2, u8::from(send)); // UBUS_MONITOR_SEND
-        b.put(5, if blob.len() > 4 { &blob[4..] } else { &[] }); // UBUS_MONITOR_DATA
-        let payload = b.as_bytes().to_vec();
-
-        let mons: Vec<u32> = monitors.iter().map(|(c, _)| *c).collect();
-        for m in mons {
-            let seq = {
-                let Some(entry) = monitors.iter_mut().find(|(c, _)| *c == m) else {
-                    continue;
-                };
-                entry.1 = entry.1.wrapping_add(1);
-                entry.1
-            };
-            if let Some(c) = clients.get_mut(&m) {
-                c.send_frame(
+        b.put(5, data);
+        // Registration is unique per client. No callback can change the
+        // monitor table while these direct sends advance its counters.
+        let payload = b.as_bytes();
+        for (id, seq) in monitors {
+            *seq = seq.wrapping_add(1);
+            if let Some(client) = clients.get_mut(id) {
+                client.send_borrowed(
                     Header {
                         ty: ty::MONITOR,
-                        seq,
+                        seq: *seq,
                         peer: 0,
                     },
-                    Cow::Owned(payload.clone()),
+                    payload,
                     None,
                 );
-                touched.push(m);
+                touched.push(*id);
             }
         }
     }
