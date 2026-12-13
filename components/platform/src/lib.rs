@@ -21,6 +21,8 @@ mod clock;
 #[cfg(target_os = "linux")]
 pub mod netifd;
 #[cfg(target_os = "linux")]
+pub mod odhcp6c;
+#[cfg(target_os = "linux")]
 pub mod procd;
 #[cfg(target_os = "linux")]
 pub mod rpcd;

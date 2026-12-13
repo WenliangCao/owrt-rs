@@ -1,0 +1,39 @@
+Usage: odhcp6c [options] <interface>
+
+Feature options:
+	-S		Don't allow configuration via SLAAC (RAs) only
+	-D		Discard advertisements without any address or prefix proposed
+	-N <mode>	Mode for requesting addresses [try|force|none]
+	-P <[pfx/]len>	Request IPv6-Prefix (0 = auto)
+	-F		Force IPv6-Prefix
+	-V <class>	Set vendor-class option (base-16 encoded)
+	-u <user-class> Set user-class option string
+	-x <opt>:<val>	Add option opt (with value val) in sent packets (cumulative)
+			Examples of IPv6 address, string and base-16 encoded options:
+			-x dns:2001:2001::1,2001:2001::2 - option 23
+			-x 15:office - option 15 (userclass)
+			-x 0x1f4:ABBA - option 500
+			-x 202:'"file"' - option 202
+	-c <clientid>	Override client-ID (base-16 encoded 16-bit type + value)
+	-i <iface-id>	Use a custom interface identifier for RA handling
+	-r <options>	Options to be requested (comma-separated)
+	-R		Do not request any options except those specified with -r
+	-s <script>	Status update script (/lib/netifd/dhcpv6.script)
+	-E		Only use UBUS event and disable status update script
+	-a		Don't send Accept Reconfigure option
+	-f		Don't send Client FQDN option
+	-k		Don't send a RELEASE when stopping
+	-K <sk-prio>	Set packet kernel priority (0)
+	-C <dscp>	Set packet DSCP value (0)
+	-t <seconds>	Maximum timeout for DHCPv6-SOLICIT (120)
+	-m <seconds>	Minimum time between accepting RA updates (3)
+	-L		Ignore default lifetime for RDNSS records
+	-U		Ignore Server Unicast option
+       --strict-rfc7550 Enforce RFC7550 compliance
+
+Invocation options:
+	-p <pidfile>	Set pidfile (/var/run/odhcp6c.pid)
+	-d		Daemonize
+	-e		Write logmessages to stderr
+	-l <level>	Set logging level (0-7)
+	-h		Show this help

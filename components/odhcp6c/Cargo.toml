@@ -1,0 +1,25 @@
+[package]
+name = "owrt-odhcp6c"
+description = "OpenWrt DHCPv6 and Router Advertisement client"
+publish = false
+version = "0.1.0"
+license = "GPL-2.0-only"
+edition = "2024"
+rust-version = "1.100.1"
+
+[[bin]]
+name = "odhcp6c-rs"
+path = "src/main.rs"
+
+[dependencies]
+owrt-platform = { path = "../platform" }
+owrt-ubus = { path = "../ubus" }
+rustix = { version = "=1.1.6", features = ["event", "fs", "net", "process", "time"] }
+subtle = { version = "=2.6.1", default-features = false }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

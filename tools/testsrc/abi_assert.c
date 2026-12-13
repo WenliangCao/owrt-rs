@@ -164,3 +164,18 @@ A(EALREADY == 114);
 A(EISCONN == 106);
 
 int main(void) { return 0; }
+
+/* components/platform/src/odhcp6c.rs: interface fallback and IPv6 ancillary data. */
+#include <netinet/icmp6.h>
+#include <sys/ioctl.h>
+A(sizeof(struct ifconf) == 16 && offsetof(struct ifconf, ifc_req) == 8);
+A(SIOCGIFCONF == 0x8912 && SIOCGIFHWADDR == 0x8927);
+A(offsetof(struct ifreq, ifr_hwaddr.sa_data) == 18);
+A(sizeof(struct sockaddr_in6) == 28 && offsetof(struct sockaddr_in6, sin6_addr) == 8);
+A(offsetof(struct sockaddr_in6, sin6_port) == 2);
+A(sizeof(struct in6_pktinfo) == 20 && offsetof(struct in6_pktinfo, ipi6_ifindex) == 16);
+A(CMSG_SPACE(sizeof(struct in6_pktinfo)) + CMSG_SPACE(sizeof(int)) == 64);
+A(sizeof(struct icmp6_filter) == 32 && ICMP6_FILTER == 1 && IPPROTO_ICMPV6 == 58);
+A(SO_BINDTODEVICE == 25 && SO_PRIORITY == 12 && IPPROTO_RAW == 255);
+A(IPV6_CHECKSUM == 7 && IPV6_RECVPKTINFO == 49 && IPV6_PKTINFO == 50);
+A(IPV6_RECVHOPLIMIT == 51 && IPV6_HOPLIMIT == 52);

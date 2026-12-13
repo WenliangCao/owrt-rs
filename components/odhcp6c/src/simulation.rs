@@ -1,0 +1,488 @@
+//! Benign offline packet fixtures, driven through the production scheduler.
+//! The fake transport has no file descriptors and no access to the network.
+use super::*;
+use crate::config::Exchange;
+use crate::wire::{Options, put};
+use std::collections::{BTreeMap, VecDeque};
+use std::net::Ipv6Addr;
+
+#[derive(Default)]
+struct Fake {
+    dhcp: VecDeque<Vec<u8>>,
+    ra: VecDeque<Vec<u8>>,
+    sent: Vec<Vec<u8>>,
+    rs: usize,
+    resets: usize,
+    seq: u8,
+    fail_random: bool,
+    fail_send: bool,
+    carrier: bool,
+    wrong_link: bool,
+}
+impl Transport for Fake {
+    fn random(&mut self) -> io::Result<[u8; 8]> {
+        if self.fail_random {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.seq = self.seq.wrapping_add(1);
+        Ok([self.seq, 2, 3, 4, 0, 0, 0, 0])
+    }
+    fn identity(&self, d: &Dhcp) -> Identity {
+        Identity::new("wan6", d, [2, 0, 0, 0, 0, 1], "router.test")
+    }
+    fn reconfigure(&mut self, _: &Dhcp) -> io::Result<()> {
+        self.resets += 1;
+        self.dhcp.clear();
+        Ok(())
+    }
+    fn carrier_changed(&mut self) -> io::Result<bool> {
+        Ok(self.carrier)
+    }
+    fn interface(&mut self) -> Option<Interface> {
+        Some(Interface {
+            id: 1u64.to_be_bytes(),
+            point_to_point: false,
+        })
+    }
+    fn mac(&self) -> Option<[u8; 6]> {
+        Some([2, 0, 0, 0, 0, 1])
+    }
+    fn index(&self) -> u32 {
+        3
+    }
+    fn receive(&mut self, ch: Channel, buf: &mut [u8]) -> io::Result<Option<Datagram>> {
+        let queue = match ch {
+            Channel::Dhcp => &mut self.dhcp,
+            Channel::Router => &mut self.ra,
+        };
+        let Some(data) = queue.pop_front() else {
+            return Err(io::ErrorKind::WouldBlock.into());
+        };
+        buf[..data.len()].copy_from_slice(&data);
+        Ok(Some(Datagram {
+            length: data.len(),
+            source: "fe80::1".parse().unwrap(),
+            destination: "fe80::2".parse().unwrap(),
+            hops: Some(255),
+            interface: if self.wrong_link { 2 } else { 3 },
+            port: 547,
+        }))
+    }
+    fn send(&mut self, tx: Transmission, packet: &[u8]) -> io::Result<()> {
+        assert_eq!(tx.kind.number(), packet[0]);
+        if self.fail_send {
+            return Err(io::ErrorKind::NetworkUnreachable.into());
+        }
+        self.sent.push(packet.to_vec());
+        Ok(())
+    }
+    fn solicit(&mut self, packet: &[u8]) -> io::Result<()> {
+        assert_eq!(packet[0], 133);
+        self.rs += 1;
+        Ok(())
+    }
+}
+fn config(flags: &str) -> Config {
+    let mut c = Config::parse(
+        format!("-E -l0 {flags} wan6")
+            .split_whitespace()
+            .map(str::to_owned),
+    )
+    .unwrap();
+    c.dhcp.retry[Exchange::Solicit as usize].delay = 0;
+    c.dhcp.retry[Exchange::Info as usize].delay = 0;
+    c
+}
+fn tick(d: &mut Driver<'_>, io: &mut Fake, t: u64, signals: Signals) -> bool {
+    d.turn(
+        io,
+        Time(t * 1000),
+        Ready {
+            bus: false,
+            link: io.carrier,
+            ra: !io.ra.is_empty(),
+            dhcp: !io.dhcp.is_empty(),
+        },
+        signals,
+    )
+    .unwrap()
+}
+fn run(d: &mut Driver<'_>, io: &mut Fake, t: u64) {
+    assert!(tick(d, io, t, Signals::default()));
+}
+fn new<'a>(c: &'a Config, io: &mut Fake) -> Driver<'a> {
+    let mut d = Driver::new(c, Time(0), io.identity(&c.dhcp));
+    run(&mut d, io, 0);
+    d
+}
+fn reply(io: &Fake, server: u8, preference: u8) -> Vec<u8> {
+    let packet = io.sent.last().unwrap();
+    let mut out = packet[..4].to_vec();
+    out[0] = if packet[0] == 1 { 2 } else { 7 };
+    put(&mut out, 1, &[0, 3, 0, 1, 2, 0, 0, 0, 0, 1]);
+    put(&mut out, 2, &[0, 3, 0, 1, 2, 0, 0, 0, 0, server]);
+    if packet[0] == 1 {
+        put(&mut out, 7, &[preference]);
+    }
+    out
+}
+fn ia(packet: &mut Vec<u8>, id: u32, pd: bool, valid: u32) {
+    let mut association = id.to_be_bytes().to_vec();
+    association.extend_from_slice(&40u32.to_be_bytes());
+    association.extend_from_slice(&80u32.to_be_bytes());
+    let mut body = Vec::new();
+    if !pd {
+        body.extend_from_slice(&"2001:db8::23".parse::<Ipv6Addr>().unwrap().octets())
+    }
+    body.extend_from_slice(&(valid / 2).to_be_bytes());
+    body.extend_from_slice(&valid.to_be_bytes());
+    if pd {
+        body.push(56);
+        body.extend_from_slice(&"2001:db8:3400::".parse::<Ipv6Addr>().unwrap().octets());
+        put(&mut body, 67, &[64, 0xab]);
+    }
+    put(&mut association, if pd { 26 } else { 5 }, &body);
+    put(packet, if pd { 25 } else { 3 }, &association);
+}
+fn lease(d: &Driver<'_>, io: &Fake, server: u8, preferred: u8) -> Vec<u8> {
+    let mut p = reply(io, server, preferred);
+    ia(&mut p, d.client.identity.iaid.0, false, 100);
+    if !d.base.hints.is_empty() {
+        ia(&mut p, d.base.hints[0].id.0, true, 100)
+    }
+    put(
+        &mut p,
+        23,
+        &"2001:db8::53".parse::<Ipv6Addr>().unwrap().octets(),
+    );
+    p
+}
+fn bind<'a>(c: &'a Config, io: &mut Fake) -> Driver<'a> {
+    let mut d = new(c, io);
+    assert_eq!(io.sent[0][0], 1);
+    io.dhcp.push_back(lease(&d, io, 9, 255));
+    run(&mut d, io, 1);
+    assert_eq!(io.sent[1][0], 3);
+    io.dhcp.push_back(lease(&d, io, 9, 0));
+    run(&mut d, io, 2);
+    assert!(d.client.is_bound());
+    d
+}
+fn sent(io: &Fake) -> Vec<u8> {
+    io.sent.iter().map(|p| p[0]).collect()
+}
+fn env(d: &Driver<'_>, t: u64) -> BTreeMap<String, String> {
+    View::new(&d.client, &d.ra)
+        .env(Time(t * 1000))
+        .into_iter()
+        .map(|(k, v)| (k.into_owned(), v))
+        .collect()
+}
+
+#[test]
+fn complete_lifecycle_and_valid_withdrawal() {
+    let c = config("-P56:23");
+    let mut io = Fake::default();
+    let mut d = bind(&c, &mut io);
+    assert_eq!(env(&d, 2)["ADDRESSES"], "2001:db8::23/128,50,100,40,80");
+    assert_eq!(
+        env(&d, 3)["PREFIXES"],
+        "2001:db8:3400::/56,49,99,39,79,class=00000023,excluded=2001:db8:3400:ab::/64"
+    );
+    run(&mut d, &mut io, 41);
+    assert_eq!(sent(&io), [1, 3]);
+    run(&mut d, &mut io, 42);
+    assert_eq!(sent(&io), [1, 3, 5]);
+    let mut reply = reply(&io, 9, 0);
+    ia(&mut reply, d.client.identity.iaid.0, false, 100);
+    ia(&mut reply, 0x23, true, 0);
+    io.dhcp.push_back(reply);
+    run(&mut d, &mut io, 43);
+    assert!(env(&d, 43)["PREFIXES"].starts_with("2001:db8:3400::/56,0,0,"));
+    run(&mut d, &mut io, 83);
+    run(&mut d, &mut io, 123);
+    assert_eq!(sent(&io), [1, 3, 5, 5, 6]);
+    assert!(
+        Options::parse(&io.sent.last().unwrap()[4..])
+            .unwrap()
+            .first(2)
+            .is_none()
+    );
+    io.dhcp.push_back(lease(&d, &io, 10, 0));
+    run(&mut d, &mut io, 124);
+    assert!(d.client.is_bound());
+    d.unbind(&mut io, Time(125000), true);
+    d.unbind(&mut io, Time(125000), true);
+    assert_eq!(sent(&io), [1, 3, 5, 5, 6, 8]);
+    assert_eq!(
+        Options::parse(&io.sent.last().unwrap()[4..])
+            .unwrap()
+            .first(2)
+            .unwrap()[9],
+        10
+    );
+    assert!(!env(&d, 125).contains_key("PREFIXES"));
+    assert_eq!(d.client.event_label(Action::Unbound), "EXIT");
+}
+#[test]
+fn no_binding_restarts_request_and_t2_rebinds() {
+    let c = config("");
+    let mut io = Fake::default();
+    let mut d = bind(&c, &mut io);
+    tick(
+        &mut d,
+        &mut io,
+        3,
+        Signals {
+            renew: true,
+            ..Default::default()
+        },
+    );
+    let mut reply = reply(&io, 9, 0);
+    let mut a = d.client.identity.iaid.0.to_be_bytes().to_vec();
+    a.resize(12, 0);
+    put(&mut a, 13, &[0, 3]);
+    put(&mut reply, 3, &a);
+    io.dhcp.push_back(reply);
+    run(&mut d, &mut io, 4);
+    assert_eq!(sent(&io), [1, 3, 5, 3]);
+    io.dhcp.push_back(lease(&d, &io, 9, 0));
+    run(&mut d, &mut io, 5);
+    assert!(d.client.is_bound());
+    run(&mut d, &mut io, 85);
+    assert_eq!(sent(&io), [1, 3, 5, 3, 6]);
+    io.dhcp.push_back(lease(&d, &io, 10, 0));
+    run(&mut d, &mut io, 105); // final expiry wins over simultaneous Reply
+    assert!(!d.client.is_bound());
+    assert_eq!(d.client.stats.discarded, 1);
+    assert_eq!(d.client.event_label(Action::Unbound), "INVALID_STATE");
+    run(&mut d, &mut io, 106);
+    assert_eq!(io.sent.last().unwrap()[0], 1);
+}
+#[test]
+fn carrier_and_shutdown_win_over_old_datagrams() {
+    for mask in 0u8..32 {
+        let c = config("-k");
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        io.carrier = mask & 1 != 0;
+        if mask & 2 != 0 {
+            io.dhcp.push_back(lease(&d, &io, 9, 0))
+        }
+        let signals = Signals {
+            stop: mask & 4 != 0,
+            restart: mask & 8 != 0,
+            renew: mask & 16 != 0,
+            child: false,
+        };
+        let proceed = tick(&mut d, &mut io, 3, signals);
+        if mask & 4 != 0 {
+            assert!(!proceed);
+            d.unbind(&mut io, Time(3000), c.dhcp.release);
+            assert_eq!(sent(&io), [1, 3]);
+        } else if mask & 9 != 0 {
+            assert!(proceed);
+            assert_eq!(sent(&io), [1, 3, 8, 1]);
+            assert_eq!(io.resets, 1);
+            assert!(!d.client.is_bound());
+        } else if mask & 16 != 0 {
+            assert_eq!(sent(&io), [1, 3, 5]);
+        } else {
+            assert_eq!(sent(&io), [1, 3]);
+        }
+    }
+}
+#[test]
+fn stateless_refresh_and_invalid_interface() {
+    let c = config("-Nnone");
+    let mut io = Fake::default();
+    let mut d = new(&c, &mut io);
+    assert_eq!(sent(&io), [11]);
+    let mut packet = reply(&io, 9, 0);
+    put(&mut packet, 32, &2u32.to_be_bytes());
+    put(&mut packet, 24, b"\x04demo\x04test\0");
+    io.wrong_link = true;
+    io.dhcp.push_back(packet.clone());
+    run(&mut d, &mut io, 0);
+    assert!(!d.client.is_bound());
+    io.wrong_link = false;
+    io.dhcp.push_back(packet);
+    run(&mut d, &mut io, 0);
+    assert!(d.client.is_bound());
+    assert_eq!(env(&d, 0)["DOMAINS"], "demo.test");
+    assert_eq!(env(&d, 0)["PREFIXES"], "");
+    run(&mut d, &mut io, 599);
+    assert_eq!(sent(&io), [11]);
+    run(&mut d, &mut io, 600);
+    assert_eq!(sent(&io), [11, 11]);
+}
+#[test]
+fn transient_failures_and_burst_budgets() {
+    let c = config("");
+    let mut io = Fake {
+        fail_random: true,
+        ..Default::default()
+    };
+    let mut d = new(&c, &mut io);
+    assert_eq!(d.entropy_retry, Time(1000));
+    assert!(io.sent.is_empty());
+    io.fail_random = false;
+    io.fail_send = true;
+    run(&mut d, &mut io, 1);
+    assert_eq!(d.client.stats.failures, 1);
+    io.fail_send = false;
+    run(&mut d, &mut io, 3);
+    assert_eq!(sent(&io), [1]);
+    for _ in 0..65 {
+        io.dhcp.push_back(vec![2, 0, 0, 0])
+    }
+    let mut ra = vec![134, 0, 0, 0, 64, 0, 7, 8];
+    ra.resize(16, 0);
+    io.ra.push_back(ra);
+    run(&mut d, &mut io, 4);
+    assert_eq!(io.dhcp.len(), 49);
+    assert_eq!(io.rs, 1);
+    assert_eq!(d.ra.routes.len(), 1);
+    for _ in 0..4 {
+        run(&mut d, &mut io, 4)
+    }
+    assert_eq!(d.client.stats.discarded, 65);
+    run(&mut d, &mut io, 1804);
+    assert!(d.ra.routes.is_empty());
+}
+#[test]
+fn candidate_ranking_and_fallback() {
+    let mut c = config("");
+    c.dhcp.retry[Exchange::Request as usize].attempts = 1;
+    let mut io = Fake::default();
+    let mut d = new(&c, &mut io);
+    for i in [3, 6, 5, 2, 4, 1, 5, 7] {
+        io.dhcp.push_back(lease(&d, &io, i, i * 10))
+    }
+    run(&mut d, &mut io, 1);
+    for (time, choice) in [(2, 7), (4, 6), (6, 5), (8, 4), (10, 3)] {
+        run(&mut d, &mut io, time);
+        run(&mut d, &mut io, time);
+        let options = Options::parse(&io.sent.last().unwrap()[4..]).unwrap();
+        assert_eq!(options.first(2).unwrap()[9], choice);
+    }
+    run(&mut d, &mut io, 12);
+    run(&mut d, &mut io, 12);
+    assert_eq!(io.sent.last().unwrap()[0], 1);
+}
+#[test]
+fn strict_7550_vs_access_network_workaround() {
+    for strict in [false, true] {
+        let c = config(if strict {
+            "-P56 --strict-rfc7550"
+        } else {
+            "-P56"
+        });
+        let mut io = Fake::default();
+        let mut d = new(&c, &mut io);
+        let mut advert = reply(&io, 9, 255);
+        ia(&mut advert, 1, true, 100);
+        io.dhcp.push_back(advert);
+        run(&mut d, &mut io, 1);
+        let packet = io.sent.last().unwrap();
+        assert_eq!(packet[0], if strict { 3 } else { 1 });
+        assert_eq!(
+            Options::parse(&packet[4..]).unwrap().first(3).is_some(),
+            strict
+        );
+    }
+}
+
+fn authenticated(io: &Fake, kind: u8) -> Vec<u8> {
+    let mut p = reply(io, 9, 0);
+    p[..4].copy_from_slice(&[10, 12, 34, 56]); // deliberately nonzero; §18.2.11
+    put(&mut p, 19, &[kind]);
+    put(&mut p, 11, &[&[0; 11][..], b"fixture"].concat());
+    p
+}
+fn listen<'a>(cfg: &'a Config, io: &mut Fake) -> Driver<'a> {
+    let mut d = new(cfg, io);
+    let mut a = lease(&d, io, 9, 255);
+    put(&mut a, 20, &[]);
+    io.dhcp.push_back(a);
+    run(&mut d, io, 1);
+    io.dhcp.push_back(lease(&d, io, 9, 0));
+    run(&mut d, io, 2);
+    assert_eq!(d.client.label(), "BOUND_PROCESSING");
+    d
+}
+#[test]
+fn authenticated_commands_are_serialized_and_information_cannot_mask_t1() {
+    let mut c = config("");
+    c.dhcp.auth = crate::config::Authentication::Token;
+    c.dhcp.token = Some("fixture".to_owned());
+    for kind in [5, 6, 11] {
+        let mut io = Fake::default();
+        let mut d = listen(&c, &mut io);
+        let command = authenticated(&io, kind);
+        io.dhcp.push_back(command.clone());
+        run(&mut d, &mut io, 3);
+        assert_eq!(sent(&io), [1, 3, kind]);
+        assert_eq!(d.client.label(), "RECONF_PROCESSING");
+        let o = Options::parse(&io.sent.last().unwrap()[4..]).unwrap();
+        assert_eq!(o.first(2).is_some(), kind != 6);
+        assert_eq!(o.first(3).is_some(), kind != 11);
+        io.dhcp.push_back(command);
+        run(&mut d, &mut io, 3);
+        assert_eq!(d.client.stats.discarded, 1);
+        assert_eq!(d.client.stats.packets[9], 1);
+        let response = if kind == 11 {
+            reply(&io, 9, 0)
+        } else {
+            lease(&d, &io, 9, 0)
+        };
+        let origin = "fe80::1".parse().unwrap();
+        let dst = "fe80::2".parse().unwrap();
+        let action = d
+            .client
+            .receive(Time(4000), origin, dst, &response)
+            .unwrap();
+        assert_eq!(action.name(), "updated");
+        assert_eq!(d.client.event_label(action), "BOUND");
+        assert_eq!(d.client.label(), "BOUND_PROCESSING");
+    }
+    let mut io = Fake::default();
+    let mut d = listen(&c, &mut io);
+    io.dhcp.push_back(authenticated(&io, 11));
+    run(&mut d, &mut io, 3);
+    let unrelated = reply(&io, 10, 0);
+    io.dhcp.push_back(unrelated);
+    run(&mut d, &mut io, 3);
+    assert_eq!(d.client.stats.discarded, 1);
+    run(&mut d, &mut io, 42);
+    assert_eq!(sent(&io), [1, 3, 11, 5]);
+}
+
+#[test]
+fn ra_burst_only_restarts_for_a_net_change_with_dhcp() {
+    let c = config("");
+    let mut io = Fake::default();
+    let mut d = bind(&c, &mut io);
+    let mut p = vec![134, 0, 0, 0, 64, 128, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0];
+    p.extend_from_slice(&[3, 4, 64, 192, 0, 0, 7, 8, 0, 0, 3, 132, 0, 0, 0, 0]);
+    p.extend_from_slice(&"2001:db8:3400::".parse::<Ipv6Addr>().unwrap().octets());
+    let mut withdrawn = p.clone();
+    withdrawn[20..28].fill(0);
+    io.ra.extend([p.clone(), withdrawn]);
+    run(&mut d, &mut io, 3);
+    assert!(d.client.is_bound());
+    assert_eq!(io.resets, 0);
+    io.ra.push_back(p.clone());
+    run(&mut d, &mut io, 4);
+    assert_eq!(io.resets, 1);
+    assert_eq!(sent(&io), [1, 3, 8, 1]);
+    p[5] = 8; // flags and metric change, not the set of SLAAC prefixes
+    io.ra.push_back(p);
+    run(&mut d, &mut io, 5);
+    assert_eq!(io.resets, 1);
+    assert!(!d.ra.advertises_dhcp());
+    assert_eq!(
+        env(&d, 5)["RA_ROUTES"].split_whitespace().next(),
+        Some("::/0,fe80::1,1800,384")
+    );
+}

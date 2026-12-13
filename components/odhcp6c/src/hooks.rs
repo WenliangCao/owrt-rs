@@ -1,0 +1,352 @@
+//! One executing hook plus one superseding snapshot. Upstream starts a new
+//! sleeping child on every update. Keep its delay/action semantics without
+//! occupying a process while coalescing or reusing an already-reaped PID.
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command};
+
+use crate::client::Action;
+use crate::event::{Snapshot, View};
+use crate::wire::Time;
+
+const SYNC: u64 = 10000;
+const ACCUMULATE: u64 = 1000;
+const GRACE: u64 = 1000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Plan {
+    action: Action,
+    resume: Option<Action>,
+    due: Time,
+}
+impl Plan {
+    fn new(now: Time, next: Action, first_ra: bool, previous: Option<Self>) -> Self {
+        let mut action = next;
+        let mut delay = match next {
+            Action::Bound | Action::Informed => SYNC,
+            Action::Router if first_ra => SYNC,
+            Action::Router => ACCUMULATE,
+            _ => 0,
+        };
+        if let Some(old) = previous {
+            delay = 0;
+            if !next.resumes() {
+                action = old.resume.unwrap_or(next)
+            }
+        }
+        Self {
+            action,
+            resume: next.resumes().then_some(next),
+            due: now.later(delay),
+        }
+    }
+}
+struct Waiting {
+    plan: Plan,
+    snapshot: Snapshot,
+    retries: u8,
+}
+struct Running {
+    plan: Plan,
+    child: Child,
+    stop: Stop,
+}
+enum Stop {
+    None,
+    Grace(Time),
+    Killed,
+}
+#[derive(Default)]
+pub(crate) struct Hooks {
+    active: Option<Running>,
+    pending: Option<Waiting>,
+}
+fn launch(
+    script: &str,
+    device: &str,
+    plan: Plan,
+    view: View<'_>,
+    now: Time,
+) -> io::Result<Running> {
+    // execv semantics: a relative hook is relative to the process directory,
+    // never searched for in an inherited PATH.
+    let mut command = if script.contains('/') {
+        Command::new(script)
+    } else {
+        Command::new(std::path::Path::new(".").join(script))
+    };
+    command.arg0(script).args([device, plan.action.name()]);
+    for (name, value) in view.env(now) {
+        command.env(name.as_ref(), value);
+    }
+    Ok(Running {
+        plan,
+        child: command.spawn()?,
+        stop: Stop::None,
+    })
+}
+impl Hooks {
+    pub fn next(&self) -> Time {
+        match &self.active {
+            Some(Running {
+                stop: Stop::Grace(deadline),
+                ..
+            }) => *deadline,
+            Some(_) => Time(u64::MAX),
+            None => self.pending.as_ref().map_or(Time(u64::MAX), |q| q.plan.due),
+        }
+    }
+    pub fn awaiting_launch(&self) -> bool {
+        self.pending.is_some()
+    }
+    fn reap(&mut self, now: Time) -> io::Result<()> {
+        if let Some(r) = &mut self.active {
+            match r.child.try_wait() {
+                Ok(Some(_)) => self.active = None,
+                Err(e) if e.raw_os_error() == Some(10) => self.active = None, // ECHILD
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => (),
+                Err(e) => return Err(e),
+                Ok(None) => {
+                    if let Stop::Grace(deadline) = r.stop
+                        && now >= deadline
+                    {
+                        r.child.kill()?;
+                        r.stop = Stop::Killed;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn submit(
+        &mut self,
+        now: Time,
+        action: Action,
+        first_ra: bool,
+        view: View<'_>,
+        script: &str,
+        device: &str,
+    ) -> io::Result<()> {
+        self.reap(now)?;
+        let old = self
+            .pending
+            .take()
+            .map(|q| q.plan)
+            .or_else(|| self.active.as_ref().map(|r| r.plan));
+        let plan = Plan::new(now, action, first_ra, old);
+        if let Some(r) = &mut self.active {
+            if matches!(r.stop, Stop::None) {
+                // Only this owner ever reaps this child. It therefore
+                // cannot refer to a recycled PID even after a racing exit.
+                let _ = owrt_platform::netifd::signal_child(r.child.id(), 15);
+                r.stop = Stop::Grace(now.later(GRACE));
+            }
+        } else if plan.due <= now {
+            match launch(script, device, plan, view, now) {
+                Ok(child) => {
+                    self.active = Some(child);
+                    return Ok(());
+                }
+                Err(e) => {
+                    self.pending = Some(Waiting {
+                        plan: Plan {
+                            due: now.later(100),
+                            ..plan
+                        },
+                        snapshot: view.snapshot(),
+                        retries: 1,
+                    });
+                    return Err(e);
+                }
+            }
+        }
+        self.pending = Some(Waiting {
+            plan,
+            snapshot: view.snapshot(),
+            retries: 0,
+        });
+        Ok(())
+    }
+    pub fn service(&mut self, now: Time, script: &str, device: &str) -> io::Result<()> {
+        self.reap(now)?;
+        if self.active.is_some() || self.next() > now {
+            return Ok(());
+        }
+        if let Some(mut pending) = self.pending.take() {
+            match launch(script, device, pending.plan, pending.snapshot.view(), now) {
+                Ok(child) => self.active = Some(child),
+                Err(e) => {
+                    if pending.retries < 2 {
+                        pending.plan.due = now.later(100 << pending.retries);
+                        pending.retries += 1;
+                        self.pending = Some(pending);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{client::Client, config::Dhcp, encode::Identity, ra::RouterState};
+
+    #[test]
+    fn actual_custom_callback_sees_aged_snapshot_and_argv() {
+        use crate::{config::RaPolicy, ra::Interface};
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let tmp = std::env::temp_dir().join(format!("odhcp6c-hook-{}", std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        let hook = tmp.join("fixture hook");
+        let result = tmp.join("fixture hook.out");
+        fs::write(
+            &hook,
+            r#"#!/bin/sh
+printf '%s\n' "$@" "$RA_ROUTES" "$RA_HOPLIMIT" > "$0.out"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+        let script = hook.to_str().unwrap();
+        let dhcp = Dhcp::default();
+        let id = Identity::new("wan6", &dhcp, [2; 6], "fixture");
+        let c = Client::new(Time(0), dhcp, id);
+        let mut ra = RouterState::default();
+        ra.receive(
+            Time(0),
+            "fe80::1".parse().unwrap(),
+            255,
+            &[134, 0, 0, 0, 64, 8, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0],
+            Interface {
+                id: [1; 8],
+                point_to_point: false,
+            },
+            RaPolicy::default(),
+        )
+        .unwrap();
+        let mut hooks = Hooks::default();
+        hooks
+            .submit(
+                Time(0),
+                Action::Router,
+                true,
+                View::new(&c, &ra),
+                script,
+                "wan6",
+            )
+            .unwrap();
+        ra.routes.clear();
+        hooks.service(Time(9999), script, "wan6").unwrap();
+        assert!(hooks.active.is_none());
+        assert!(!result.exists());
+        hooks.service(Time(10000), script, "wan6").unwrap();
+        assert!(
+            hooks
+                .active
+                .as_mut()
+                .unwrap()
+                .child
+                .wait()
+                .unwrap()
+                .success()
+        );
+        hooks.service(Time(10001), script, "wan6").unwrap();
+        assert!(hooks.active.is_none());
+        assert_eq!(
+            fs::read_to_string(&result).unwrap(),
+            "wan6\nra-updated\n::/0,fe80::1,1790,384\n64\n"
+        );
+        // Same initial ordering as the C parent-branch probe. A bound
+        // snapshot coalesced by an RA launches exactly the final child.
+        fs::remove_file(&result).unwrap();
+        hooks
+            .submit(
+                Time(11000),
+                Action::Bound,
+                false,
+                View::new(&c, &ra),
+                script,
+                "wan6",
+            )
+            .unwrap();
+        assert!(hooks.active.is_none());
+        assert_eq!(hooks.next(), Time(21000));
+        hooks
+            .submit(
+                Time(12000),
+                Action::Router,
+                false,
+                View::new(&c, &ra),
+                script,
+                "wan6",
+            )
+            .unwrap();
+        assert!(hooks.pending.is_none());
+        assert!(
+            hooks
+                .active
+                .as_mut()
+                .unwrap()
+                .child
+                .wait()
+                .unwrap()
+                .success()
+        );
+        hooks.service(Time(12001), script, "wan6").unwrap();
+        assert_eq!(fs::read_to_string(&result).unwrap(), "wan6\nbound\n\n64\n");
+        assert!(hooks.active.is_none() && hooks.pending.is_none());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+    #[test]
+    fn pairwise_preemption() {
+        let all = [
+            Action::Bound,
+            Action::Informed,
+            Action::Rebound,
+            Action::Unbound,
+            Action::Stopped,
+            Action::Started,
+            Action::Updated,
+            Action::Router,
+        ];
+        for (i, &first) in all.iter().enumerate() {
+            for (j, &next) in all.iter().enumerate() {
+                let old = Plan::new(Time(0), first, false, None);
+                let plan = Plan::new(Time(50), next, false, Some(old));
+                assert_eq!(plan.action, if i < 5 && j >= 5 { first } else { next });
+                assert_eq!(plan.due, Time(50));
+                let third = Plan::new(Time(60), Action::Router, false, Some(plan));
+                assert_eq!(third.action, if j < 5 { next } else { Action::Router });
+            }
+        }
+    }
+    #[test]
+    fn failed_launch_has_finite_recovery() {
+        let d = Dhcp::default();
+        let id = Identity::new("wan6", &d, [2; 6], "fixture");
+        let client = Client::new(Time(0), d, id);
+        let ra = RouterState::default();
+        let mut hooks = Hooks::default();
+        let path = "/dev/null/does-not-exist";
+        hooks
+            .submit(
+                Time(0),
+                Action::Router,
+                true,
+                View::new(&client, &ra),
+                path,
+                "wan6",
+            )
+            .unwrap();
+        assert_eq!(hooks.next(), Time(10000));
+        assert!(hooks.service(Time(9999), path, "wan6").is_ok());
+        for at in [10000, 10100, 10300] {
+            assert!(hooks.service(Time(at), path, "wan6").is_err())
+        }
+        assert!(!hooks.awaiting_launch());
+        assert_eq!(hooks.next(), Time(u64::MAX));
+    }
+}
