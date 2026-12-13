@@ -277,6 +277,55 @@ fn notify(n: u64) {
     }
 }
 
+// One local client lifetime: connection fixture, real ADD requests, one
+// ACL query over the owned paths (empty ACL), and disconnect cleanup.
+// The connection and response drains are intentionally counted.
+fn lifecycle(n: u64) {
+    for count in [1, 64, 128, 512] {
+        let adds: Vec<_> = (0..count)
+            .map(|i| {
+                let mut request = BlobBuf::new();
+                request.put_string(attr::OBJPATH, &format!("service.{i:04}"));
+                request.put(attr::SIGNATURE, &[]);
+                input(ty::ADD_OBJECT, request)
+            })
+            .collect();
+        let mut b = BlobBuf::new();
+        b.put_u32(attr::OBJID, obj::SYSTEM_OBJECT_ACL);
+        b.put_string(attr::METHOD, "query");
+        let query = input(ty::INVOKE, b);
+        let mut bytes = Vec::new();
+        profile_support::measure_with_warmup(
+            &format!("lifecycle_{count}"),
+            n,
+            5,
+            "lifecycle",
+            || {
+                let mut s = server::Server::new(String::new()).unwrap();
+                let (client, mut peer) = connection();
+                s.clients.insert(CALLER, Box::new(client));
+                for add in &adds {
+                    assert!(s.receive(CALLER, copy(add)));
+                    s.touched.clear();
+                    drain(&mut peer, 2, &mut bytes);
+                }
+                assert_eq!(s.reg.paths.len(), count);
+                assert_eq!(s.reg.types.len(), count);
+                assert!(s.receive(CALLER, copy(&query)));
+                drain(&mut peer, 2, &mut bytes);
+                assert_eq!(
+                    Header::decode(bytes[..8].try_into().unwrap()).unwrap().ty,
+                    ty::DATA
+                );
+                assert!(s.clients[&CALLER].tx_empty());
+                s.remove_client(CALLER);
+                assert!(s.clients.is_empty() && s.reg.paths.is_empty() && s.reg.types.is_empty());
+                assert_eq!(s.reg.objects.len(), 3);
+            },
+        );
+    }
+}
+
 fn main() {
     let n = std::env::args()
         .nth(1)
@@ -285,8 +334,11 @@ fn main() {
         .unwrap();
     let filter = std::env::args().nth(2).unwrap_or_default();
     println!("stage,iterations,ns_per_op,allocations,reallocations,allocated_bytes");
+    assert!(n > 0);
+    if filter == "lifecycle" {
+        return lifecycle(n);
+    }
     if filter == "notify" {
-        assert!(n > 0);
         return notify(n);
     }
     if filter == "backpressure" {
