@@ -17,7 +17,7 @@ class P1l(unittest.TestCase):
     def current(self, shown, *, action='', aifs='4'):
         text = (ROOT / 'packaging/image/mt7981b/owrt-s4.init').read_text()
         # Isolate only the read-only predicate, with no executable on PATH.
-        guard = text[text.index('p1l_tail_current() {'):].split('\n}', 1)[0] + '\n}\n'
+        guard = text[text.index('p1l_tail_current() {'):text.index('sync_config_files() {')]
         stub = """
 uci() {
     case "$*" in
@@ -32,7 +32,7 @@ uci() {
 }
 P1L_CWMIN=31
 P1L_CWMAX=255
-p1l_tail_current radio1
+p1l_tail_quiet radio1
 """
         result = subprocess.run(['/bin/sh', '-c', guard + stub], capture_output=True,
                                 env={'LIST': shown, 'FAIL': action, 'P1L_AIFS': aifs,
@@ -53,6 +53,49 @@ p1l_tail_current radio1
         for action in ['show', 'changes', 'pending']:
             self.assertFalse(self.current(WANT, action=action))
         self.assertFalse(self.current(WANT.replace('aifs=4', 'aifs=*'), aifs='*'))
+
+    def test_skip_requires_an_exact_match_after_burst(self):
+        text = (ROOT / 'packaging/image/mt7981b/owrt-s4.init').read_text()
+        sync = text[text.index('strip_txq_hostapd_opts() {'):text.index('find_active_5g_conf() {')]
+        # One shared working directory lets the read subprocess see the marker
+        # only after the writer returns. No real CLI, config or service.
+        stub = r"""
+find_5g_radio() { printf 'radio1\n'; }
+cat() { printf 'mt7915e wed_enable=1\n'; }
+uci() {
+    printf '%s\n' "$*" >> calls
+    case "$*" in
+        '-q get firewall.'*) printf '1\n' ;;
+        '-q show wireless.radio1.hostapd_options')
+            if [ -e burst ]; then
+                [ "$SCENARIO" != error ] || return 1
+                [ "$SCENARIO" != drift ] || { printf "%s\n" "opts='extra=1'"; return; }
+            fi
+            printf 'opts=%s\n' "$LIST" ;;
+        'set wireless.radio1.tx_queue_data2_burst=0') : >burst ;;
+        '-q get wireless.radio1.hostapd_options') printf 'extra=1\n' ;;
+        '-q changes wireless'|'commit firewall'|'commit wireless'|'add_list wireless.radio1.hostapd_options='*) ;;
+        *) exit 44 ;;
+    esac
+}
+P1L_AIFS=4 P1L_CWMIN=31 P1L_CWMAX=255 P1L_BURST=0
+MOD_FILE=module ENABLED=1 EDCA_MODE=p1l
+sync_config_files
+"""
+        for case in ('stable', 'drift', 'error'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as d:
+                subprocess.run(['/bin/sh', '-c', sync + stub], cwd=d, check=True, timeout=5,
+                               env={'PATH': '/nonexistent', 'SCENARIO': case, 'LIST': WANT})
+                calls = (Path(d) / 'calls').read_text().splitlines()
+                self.assertEqual(calls.count('commit firewall'), 1)
+                self.assertEqual(calls.count('commit wireless'), 1)
+                burst = calls.index('set wireless.radio1.tx_queue_data2_burst=0')
+                tail = ['-q show wireless.radio1.hostapd_options']
+                if case != 'stable':
+                    tail.append('-q get wireless.radio1.hostapd_options')
+                    tail.extend('add_list wireless.radio1.hostapd_options=' + opt.strip("'")
+                                for opt in WANT.split())
+                self.assertEqual(calls[burst + 1:], [*tail, 'commit wireless'])
 
 
 class Blocks(unittest.TestCase):

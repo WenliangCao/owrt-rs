@@ -67,7 +67,7 @@ strip_txq_hostapd_opts() {
 # Any additional managed item, ambiguous prefix or pending change falls back
 # to the original strip/add sequence. Commit, burst and live repair stay on.
 p1l_tail_current() {
-	local shown want prefix pending value
+	local shown want prefix value
 	for value in "$P1L_AIFS" "$P1L_CWMIN" "$P1L_CWMAX"; do
 		case "$value" in ''|*[!0-9]*) return 1 ;; esac
 	done
@@ -82,6 +82,12 @@ p1l_tail_current() {
 			;;
 		*) return 1 ;;
 	esac
+	return 0
+}
+
+p1l_tail_quiet() {
+	local pending
+	p1l_tail_current "$1" || return 1
 	pending=$(uci -q changes wireless) || return 1
 	[ -z "$pending" ]
 }
@@ -103,13 +109,20 @@ sync_config_files() {
 		uci commit firewall
 
 		if [ -n "$rad5" ]; then
-			if [ "$EDCA_MODE" = "p1l" ] && p1l_tail_current "$rad5"; then
+			if [ "$EDCA_MODE" = "p1l" ] && p1l_tail_quiet "$rad5"; then
 				current=1
 			else
 				strip_txq_hostapd_opts "$rad5"
 			fi
 			if [ "$EDCA_MODE" = "p1l" ]; then
 				uci set "wireless.$rad5.tx_queue_data2_burst=$P1L_BURST"
+				# A concurrent writer may already have committed a replacement
+				# (so changes is empty), or staged it during set. Check the
+				# actual tail before skipping the adds. This is not a lock.
+				if [ "$current" = 1 ] && ! p1l_tail_current "$rad5"; then
+					strip_txq_hostapd_opts "$rad5"
+					current=0
+				fi
 				if [ "$current" = 0 ]; then
 					uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_aifs=$P1L_AIFS"
 					uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_cwmin=$P1L_CWMIN"

@@ -72,6 +72,11 @@ def scenarios():
     yield 'absent', lite
     for name in ['off', 'stock', 'pending', 'pending-fails', 'after-read', 'show-fails', 'changes-fail', 'commit-fails']:
         yield name, stable
+    # after-read already covers an unrelated edit staged after the first read.
+    for name in ('read-list-pending', 'read-list-committed', 'read-other-committed',
+                 'burst-list-pending', 'burst-list-committed', 'burst-other-pending',
+                 'burst-other-committed', 'late-show-fails'):
+        yield name, stable
 
 
 def execute(src, binary, case, w, lab):
@@ -89,16 +94,32 @@ def execute(src, binary, case, w, lab):
 printf '%s\n' "$*" >>"$U/calls"
 case "$CASE:$*" in
     "show-fails:-q show wireless.radio1.hostapd_options"|"changes-fail:-q changes wireless"|"commit-fails:commit wireless"|"pending-fails:commit wireless") exit 1 ;;
+    "late-show-fails:-q show wireless.radio1.hostapd_options")
+        if [ -e "$U/burst" ]; then
+            : >"$U/late-failed"
+            exit 1
+        fi ;;
 esac
+serial=0
 run() {
-    "$Q" -L "$R" -d strace -D "$U/trace/$$.$1" "$CLI" -c "$U/config" -C "$U/override" -t "$U/delta" "$@"
+    serial=$((serial + 1))
+    "$Q" -L "$R" -d strace -D "$U/trace/$$.$serial" "$CLI" -c "$U/config" -C "$U/override" -t "$U/delta" "$@"
 }
 run "$@"
 rc=$?
+if [ "$*" = "set wireless.radio1.tx_queue_data2_burst=0" ]; then
+    : >"$U/burst"
+fi
 case "$CASE:$*" in
-    "after-read:-q "*".hostapd_options")
+    "after-read:-q "*".hostapd_options"|read-*":-q "*".hostapd_options"|burst-*":set wireless.radio1.tx_queue_data2_burst=0")
         if [ ! -e "$U/inserted" ]; then
-            run set wireless.radio1.parallel=1 || exit 99
+            case "$CASE" in
+                *-list-*) run set wireless.radio1.hostapd_options=extra=1 || exit 99 ;;
+                *) run set wireless.radio1.parallel=1 || exit 99 ;;
+            esac
+            case "$CASE" in
+                *-committed) run commit wireless || exit 99 ;;
+            esac
             : >"$U/inserted"
         fi ;;
 esac
@@ -134,7 +155,16 @@ exit "$rc"
     calls = (lab/'calls').read_text().splitlines()
     assert calls.count('commit firewall') == 1
     assert calls.count('commit wireless') == int(case != 'absent')
-    if case in ('pending', 'after-read'):
+    if case == 'late-show-fails':
+        assert (lab/'late-failed').exists() == (src != base)
+        assert calls.count('-q get wireless.radio1.hostapd_options') == 1
+    if case == 'after-read' or case.startswith(('read-', 'burst-')):
+        assert (lab/'inserted').exists(), case
+        if '-list-' in case:
+            # The other writer's value survives. The three managed items must
+            # occur exactly once, in order, even after an intervening commit.
+            assert radio.read_text() == stable.replace('keep=on', 'extra=1'), case
+    if case in ('pending', 'after-read') or '-other-' in case:
         assert "option parallel '1'" in radio.read_text()
     trace = '\n'.join(x.read_text() for x in (lab/'trace').iterdir())
     renames = [c for c in trace.splitlines() if ' renameat(' in c and c.endswith(' = 0')]
@@ -169,7 +199,23 @@ for tag, binary in [('V', root/'sbin/uci'), ('C', root/'usr/libexec/owrt-stock/s
             after, y = execute(new, binary, case, w, Path(b))
             assert before == after, (tag, case, before, after)
             if case in ('stable', 'reload', 'non-default', 'equals'):
-                assert before[0] == w and x == [15, 1, 1] and y == [10, 0, 0], (tag, case, x, y)
+                assert before[0] == w and x == [15, 1, 1] and y == [11, 0, 0], (tag, case, x, y)
             out.writerow([tag, case, *(v for pair in zip(x,y) for v in pair),
                           len(after[0]), hashlib.sha256(after[0].encode()).hexdigest()])
             sys.stdout.flush()
+
+    # Keep the second read and normal exit but suppress repair. The negative
+    # control must lose the managed tail, not just change a command count.
+    check = 'if [ "$current" = 1 ] && ! p1l_tail_current "$rad5"; then'
+    assert new.count(check) == 1
+    broken = new.replace(check, check.replace('; then', ' && false; then'))
+    for case in ('read-list-committed', 'burst-list-pending', 'burst-list-committed'):
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                execute(broken, binary, case, stable, Path(d))
+            except AssertionError as error:
+                assert error.args == (case,), error.args
+                actual = (Path(d)/'config/wireless').read_text()
+                assert 'extra=1' in actual and not any(v in actual for v in managed)
+            else:
+                raise AssertionError((tag, case, 'stale skip went undetected'))
