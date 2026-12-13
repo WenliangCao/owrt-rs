@@ -368,6 +368,24 @@ pub fn resolve(addrs: &[String], timeout_ms: i32, limit: i32) -> Option<Vec<(Str
 }
 
 pub fn call(req: Request, deferrer: &Deferrer) -> Outcome {
+    call_with_socket(req, deferrer, |server, port| {
+        let default_server;
+        let server = match server.filter(|s| !s.is_empty()) {
+            Some(s) => s,
+            None => {
+                default_server = find_nameserver().ok_or(status::NOT_FOUND)?;
+                &default_server
+            }
+        };
+        connect_server(server, port).map_err(|_| status::UNKNOWN_ERROR)
+    })
+}
+
+pub(super) fn call_with_socket(
+    req: Request,
+    deferrer: &Deferrer,
+    connect: impl FnOnce(Option<&str>, u16) -> Result<UdpSocket, i32>,
+) -> Outcome {
     if req.method != "lookup" {
         return Outcome::Now(req, Reply::empty(status::METHOD_NOT_FOUND));
     }
@@ -384,23 +402,18 @@ pub fn call(req: Request, deferrer: &Deferrer) -> Outcome {
         .and_then(|f| f.as_u32())
         .map(|v| v as i32)
         .unwrap_or(DEF_TIMEOUT);
-    let server = arg_str(raw, "server").map(str::to_owned);
     let Some(addrs) = arg(raw, "addrs", MsgType::Array) else {
         return Outcome::Now(req, Reply::empty(status::INVALID_ARGUMENT));
     };
     if port <= 0 || limit <= 0 || limit > MAX_LIMIT || timeout <= 0 || timeout > MAX_TIMEOUT {
         return Outcome::Now(req, Reply::empty(status::INVALID_ARGUMENT));
     }
-    let server = match server.filter(|s| !s.is_empty()) {
-        Some(s) => s,
-        None => match find_nameserver() {
-            Some(s) => s,
-            None => return Outcome::Now(req, Reply::empty(status::NOT_FOUND)),
-        },
+    let Some(admission) = deferrer.reserve() else {
+        return Outcome::Now(req, Reply::empty(status::UNKNOWN_ERROR));
     };
-    let sock = match connect_server(&server, port as u16) {
+    let sock = match connect(arg_str(raw, "server"), port as u16) {
         Ok(s) => s,
-        Err(_) => return Outcome::Now(req, Reply::empty(status::UNKNOWN_ERROR)),
+        Err(code) => return Outcome::Now(req, Reply::empty(code)),
     };
     let list: Vec<Option<String>> = blob::iter(addrs.data)
         .map(|a| {
@@ -421,7 +434,7 @@ pub fn call(req: Request, deferrer: &Deferrer) -> Outcome {
         seen: BTreeSet::new(),
         out: BlobBuf::new(),
     };
-    match deferrer.defer(req, move || run(lk, limit, timeout)) {
+    match admission.defer(req, move || run(lk, limit, timeout)) {
         None => Outcome::Deferred,
         Some((req, reply)) => Outcome::Now(req, reply),
     }
