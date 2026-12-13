@@ -131,6 +131,37 @@ class GateTests(unittest.TestCase):
             flipped = oracle.EMPTY_MD5 if name == "dhcp.state" else "b" * 32
             self.assertFalse(oracle.baseline_matches(tokens, {**correct, name: flipped}))
 
+    def test_lf_is_the_record_boundary_and_last_tab_precedes_status(self):
+        name = b"raw-\xff\twith\rcontrols\v\xe2\x80\xa8"
+        text = os.fsdecode(name)
+        (self.root / "var/run/config.md5").write_bytes(
+            b"a" * 32 + b"  /var/run/config.check/" + name + b"\n")
+        self.assertEqual(oracle.parse_baseline(self.root), {text: "a" * 32})
+        oracle.write_statuses(self.root, [])
+        log = self.root / "tmp/r1-delivery.log"
+        self.assertEqual(oracle.read_deliveries(self.root), [])
+        log.write_bytes(name + b"\t0\nsecond\tpending\n")
+        self.assertEqual(oracle.read_deliveries(self.root), [
+            {"package": text, "status": 0, "outcome": "exited"},
+            {"package": "second", "status": None, "outcome": "pending"},
+        ])
+        log.write_bytes(b"undelimited\n")
+        with self.assertRaises(ValueError):
+            oracle.read_deliveries(self.root)
+        trace = {"schema": 1, "kind": "delivery", "package": "first\u2028second"}
+        self.assertEqual(candidate.parse_traces(json.dumps(trace, ensure_ascii=False).encode()), [trace])
+
+    def test_mismatched_receipts_fail_even_under_optimized_python(self):
+        oracle.write_statuses(self.root, [])
+        (self.root / "tmp/r1-delivery-ready").touch()
+        (self.root / "var/run/config.md5").touch()
+        self.command.side_effect = None
+        self.command.return_value.stderr = b""
+        self.command.return_value.returncode = 0
+        with patch.object(candidate, "raw_events", return_value=[{"event": "receive", "package_hex": "41"}]):
+            with self.assertRaisesRegex(ValueError, "raw protocol"):
+                candidate.run_candidate(self.root, [])
+
 
 if __name__ == "__main__":
     unittest.main()

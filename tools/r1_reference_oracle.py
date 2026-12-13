@@ -161,7 +161,7 @@ def parse_baseline(root: Path) -> dict[str, str]:
     # baseline verbatim (R81 F26), so decode with surrogateescape and keep the
     # lines md5sum's own format cannot express (a name with a newline) out.
     text = path.read_bytes().decode("utf-8", "surrogateescape")
-    for line in text.splitlines():
+    for line in text.split("\n"):
         match = re.fullmatch(r"([0-9a-f]{32})  /var/run/config\.check/(.+)", line)
         if not match:
             continue
@@ -181,16 +181,16 @@ def write_statuses(root: Path, statuses: list[int | str]) -> None:
 
 def read_deliveries(root: Path) -> list[dict[str, Any]]:
     deliveries = []
-    log = (root / "tmp/r1-delivery.log").read_bytes()
-    for line in log.decode("utf-8", "surrogateescape").splitlines():
-        package, status = line.split("\t", 1)
-        deliveries.append(
-            {
-                "package": package,
-                "outcome": "pending" if status == "pending" else "exited",
-                "status": None if status == "pending" else int(status),
-            }
-        )
+    # reload_fault.rs appends raw name bytes, TAB, status, LF. Even other
+    # Unicode line separators and earlier tabs are part of the filename.
+    with (root / "tmp/r1-delivery.log").open("rb") as log:
+        for line in log:
+            name, status = line.removesuffix(b"\n").rsplit(b"\t", 1)
+            deliveries.append({
+                "package": name.decode("utf-8", "surrogateescape"),
+                "outcome": "pending" if status == b"pending" else "exited",
+                "status": None if status == b"pending" else int(status),
+            })
     return deliveries
 
 

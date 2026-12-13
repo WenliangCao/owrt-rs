@@ -30,7 +30,7 @@ SIZE_BUDGET_BYTES = 512 * 1024
 
 def parse_traces(stderr: bytes) -> list[dict[str, Any]]:
     traces: list[dict[str, Any]] = []
-    for line in stderr.decode("utf-8", "surrogateescape").splitlines():
+    for line in stderr.decode("utf-8", "surrogateescape").split("\n"):
         if not line:
             continue
         item = json.loads(line)
@@ -74,9 +74,9 @@ def run_candidate(
     received = [item for item in records if item["event"] == "receive"]
     deliveries = oracle.read_deliveries(root)
     if (root / "tmp/r1-delivery-ready").exists():
-        assert [bytes.fromhex(item["package_hex"]) for item in received] == [
-            os.fsencode(item["package"]) for item in deliveries
-        ], "raw protocol delivery differs from textual adapter evidence"
+        raw = [bytes.fromhex(item["package_hex"]) for item in received]
+        if raw != [os.fsencode(item["package"]) for item in deliveries]:
+            raise ValueError("raw protocol delivery differs from textual adapter evidence")
     return {
         "exit_status": result.returncode,
         "deliveries": deliveries,
