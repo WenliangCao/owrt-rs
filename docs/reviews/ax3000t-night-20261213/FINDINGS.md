@@ -1,0 +1,13 @@
+# 现场与反例
+
+## F01 先区分入口与进程
+
+[文件](artifacts.csv)与[进程](process.csv)按哈希交叉。V 的 14 个发布文件及 13 个恢复件自检通过，11 个 ELF 符合配方。常驻 8 个服务匹配运行映像，fw4、uci、reload_config 只有文件。两个 dnsmasq 名称命中只有一个是冻结 ELF，另一个匹配 oracle 发布根的 ujail，hostapd 也有同一哈希。按 pidof 计实例会多算。auxv AT_CLKTCK 为 100。冻结输入 233 项逐文件回查 ec224265。两份回调均匹配合同，v4 是 BusyBox，v6 为发布 C 版。911 参数不存在，不能归给它当前负载。
+
+## F02 仪器和旧假设
+
+直接 SSH 身份不匹配，被拒后使用指向同一 Wi-Fi 网关的现有管理别名。内核粗筛 1 条是 ramoops 初始化，严格筛选 0。LuCI 首次按 HTTP 状态误判，复查为 403 登录页，此后核对 LuCI 和密码表单标记，仅证明登录入口。logread 格式化文本 3023 行、337248 字节（不含换行），[长度分布](lengths.csv)不能反推环内消息大小。现场读数见 [现场表](field.csv)。
+
+## F03 主机对照
+
+oracle 非交互 shell 初始无 cargo，加载现有环境后验证 huacnlee/cargo。全量 DNS 辅助 bin 并发构建有 fingerprint 文件不存在错误，改为单独构建服务。主线 [缓存差分](cache.csv) 在固定参考上无额外差异，6 步 C 自身有多解。不能据此接受新 PGO 或推断网络延迟。

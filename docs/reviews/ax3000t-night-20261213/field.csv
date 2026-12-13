@@ -1,0 +1,4 @@
+run,utc,uptime_s,available_KiB,temp_mC,tmp_free_KiB,uci_pending,kernel_alerts,clients24,clients5,leases,routes4,routes6,objects,bridge_members,pd_count,lease_s,wed,hfo,p1l,obss_parameter
+identity,2026-12-13T22:03:28Z,24781.07,91292,57664,119400,0,,,,,,,,,,,,,,
+inventory,2026-12-13T22:03:44Z,,,,,,,2,3,6,3,11,40,,,,,,,0
+detail,2026-12-13T22:04:54Z,,,,,,0,,,,,,,5,1,60,1,1,1,
