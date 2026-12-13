@@ -3,8 +3,8 @@
 set -eu
 [ "${OWRT_BENCH_NAMESPACE-}" = 1 ] && [ "$$" = 2 ] || exit 125
 image=$1; bundle=$2; scenario=$3; variant=$4
-case "$scenario" in check|expiry|meter|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
-case "$variant" in V|M|E|H|A) ;; *) exit 2;; esac
+case "$scenario" in check|expiry|client|s4|meter|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
+case "$variant" in V|M|T|E|H|A) ;; *) exit 2;; esac
 [ "$(awk -F: 'NR>2 {gsub(/ /,"",$1); print $1}' /proc/net/dev)" = lo ] || exit 125
 root=$bundle/root
 mount --bind "$image" "$root"
@@ -38,9 +38,14 @@ PROTO
     chmod 755 "$root/tmp/proto/test.sh"
     mount --bind "$root/tmp/proto" "$root/lib/netifd/proto"
     mount --bind "$bundle/bin/events" "$root/sbin/netifd"
-    if [ "$variant" = E ]; then
+    if [ "$variant" = E ] || [ "$variant" = T ]; then
         for script in dhcp.script dhcpv6.script; do
             sed '1c\#!/sbin/netifd --wan-event' "$image/lib/netifd/$script" >"$root/tmp/$script"
+            if [ "$variant" = T ]; then
+                sed '1a\
+echo shell-path' "$root/tmp/$script" >"$root/tmp/instrumented"
+                mv "$root/tmp/instrumented" "$root/tmp/$script"
+            fi
             chmod 755 "$root/tmp/$script"
             mount --bind "$root/tmp/$script" "$root/lib/netifd/$script"
         done

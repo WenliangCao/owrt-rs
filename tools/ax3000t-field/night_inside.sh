@@ -10,6 +10,61 @@ case "$1" in
 check) echo clean; exit;;
 expiry) sleep 60; exit 1;;
 esac
+if [ "$1" = client ]; then
+    case "$2" in
+      V) set -- /sbin/udhcpc -f -i lo -t 2 -T 3 -n -s /lib/netifd/dhcp.script;;
+      H) set -- /tmp/test/udhcpc-rs -f -i lo -t 2 -T 3 -n -s /lib/netifd/dhcp.script;;
+      M) set -- /usr/sbin/odhcp6c -s /lib/netifd/dhcpv6.script lo;;
+      A) set -- /tmp/test/odhcp6c-rs -s /lib/netifd/dhcpv6.script lo;;
+    esac
+    sha256sum "$1"
+    INTERFACE=trial "$@" & worker=$!
+    sleep 2
+    if [ -f /proc/$worker/status ]; then
+        sha256sum /proc/$worker/exe
+        grep -E '^(VmHWM|RssAnon|voluntary_ctxt_switches|nonvoluntary_ctxt_switches)' /proc/$worker/status
+        awk '{print "ticks",$14,$15,$16,$17}' /proc/$worker/stat
+        kill "$worker" || :
+    fi
+    rc=0; wait "$worker" || rc=$?; echo client-exit "$rc"
+    exit
+fi
+if [ "$1" = dns ]; then
+    service=/usr/sbin/dnsmasq
+    [ "$2" = V ] || service=/tmp/test/dnsmasq-rs
+    echo '192.0.2.10 night.test' >/etc/hosts
+    "$service" -k --conf-file=/dev/null --user= --group= --listen-address=127.0.0.1 --bind-interfaces --pid-file= --log-facility=/tmp/messages --port=1053 --no-resolv & worker=$!
+    sleep 1
+    sha256sum /proc/$worker/exe
+    /tmp/test/question
+    kill -HUP "$worker"; sleep 1
+    /tmp/test/question
+    grep -E '^(VmHWM|RssAnon)' /proc/$worker/status
+    kill "$worker"; wait "$worker"; echo stopped
+    exit
+fi
+if [ "$1" = s4 ]; then
+    mkdir -p /etc/modules.d
+    echo 'mt7915e wed_enable=1' >/etc/modules.d/mt7915e
+    echo ENABLED=1 >/etc/owrt-s4.conf
+    echo 'config defaults' >/etc/config/firewall
+    cp /tmp/test/s4$2 /tmp/configure
+    sha256sum /tmp/configure /sbin/uci
+    for test in init stable drift pending retry; do
+        case "$test" in
+        init) printf "config wifi-device 'radio'\n option band 5g\n list hostapd_options keep=on\n" >/etc/config/wireless;;
+        drift) uci del_list wireless.radio.hostapd_options=tx_queue_data2_cwmax=255; uci commit wireless;;
+        pending) uci set wireless.radio.other=edit;;
+        esac
+        before=$(ls -i /etc/config/wireless | awk '{print $1}')
+        sh /tmp/configure
+        after=$(ls -i /etc/config/wireless | awk '{print $1}')
+        replaced=0; if [ "$before" != "$after" ]; then replaced=1; fi
+        [ "$(uci get wireless.radio.hostapd_options)" = 'keep=on tx_queue_data2_aifs=4 tx_queue_data2_cwmin=31 tx_queue_data2_cwmax=255' ]
+        echo s4 "$test" "$replaced" "$(uci changes wireless | wc -l)" "$(uci -q get wireless.radio.other || echo none)" "$(sha256sum /etc/config/wireless | cut -d' ' -f1)"
+    done
+    exit
+fi
 if [ "$1" = uci ]; then
     cli=/sbin/uci
     [ "$2" = V ] || cli=/tmp/test/uci-rs

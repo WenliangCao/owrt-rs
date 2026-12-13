@@ -1,0 +1,220 @@
+run,metric,values
+clientA,isolated,
+clientA,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+clientA,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+clientA,VmHWM,500 kB
+clientA,RssAnon,36 kB
+clientA,voluntary_ctxt_switches,6
+clientA,nonvoluntary_ctxt_switches,0
+clientA,ticks,0 0 2 0
+clientA,client-exit,0
+clientH,isolated,
+clientH,sha256,4fbde30e0276f84851f0e985bd7598ddf39ef870d77ed4875671ceecc0ca9a92
+clientH,sha256,4fbde30e0276f84851f0e985bd7598ddf39ef870d77ed4875671ceecc0ca9a92
+clientH,VmHWM,500 kB
+clientH,RssAnon,36 kB
+clientH,voluntary_ctxt_switches,3
+clientH,nonvoluntary_ctxt_switches,1
+clientH,ticks,0 0 1 0
+clientH,client-exit,0
+clientV,isolated,
+clientV,sha256,aeeda86015e809106a5d247fd8504ac45e01bde0711f4d80af60fc2885ee923a
+clientV,sha256,aeeda86015e809106a5d247fd8504ac45e01bde0711f4d80af60fc2885ee923a
+clientV,VmHWM,980 kB
+clientV,RssAnon,48 kB
+clientV,voluntary_ctxt_switches,6
+clientV,nonvoluntary_ctxt_switches,0
+clientV,ticks,0 0 1 0
+clientV,client-exit,0
+dnsM,isolated,
+dnsM,sha256,1864fa967e5a5c2ea4d52f8bcf6fcd793bc99dbe845a92605419886b14aadbcd
+dnsM,answer,0 0 44 343
+dnsM,answer,1 1 44 582
+dnsM,answer,2 0 44 331
+dnsM,answer,3 1 44 432
+dnsM,answer,4 0 44 352
+dnsM,answer,5 1 44 425
+dnsM,answer,6 0 44 322
+dnsM,answer,7 1 44 626
+dnsM,answer,8 0 44 340
+dnsM,answer,9 1 44 436
+dnsM,answer,10 0 44 324
+dnsM,answer,11 1 44 429
+dnsM,answer,0 0 44 286
+dnsM,answer,1 1 44 470
+dnsM,answer,2 0 44 1129
+dnsM,answer,3 1 44 805
+dnsM,answer,4 0 44 346
+dnsM,answer,5 1 44 780
+dnsM,answer,6 0 44 320
+dnsM,answer,7 1 44 441
+dnsM,answer,8 0 44 331
+dnsM,answer,9 1 44 549
+dnsM,answer,10 0 44 329
+dnsM,answer,11 1 44 422
+dnsM,VmHWM,2100 kB
+dnsM,RssAnon,128 kB
+dnsM,stopped,
+dnsV,isolated,
+dnsV,sha256,5065a6420d1b16eb75aa83ab18c359fd9bde575996ba9f2c64be598f4177ade7
+dnsV,answer,0 0 44 328
+dnsV,answer,1 1 44 574
+dnsV,answer,2 0 44 288
+dnsV,answer,3 1 44 382
+dnsV,answer,4 0 44 258
+dnsV,answer,5 1 44 376
+dnsV,answer,6 0 44 256
+dnsV,answer,7 1 44 367
+dnsV,answer,8 0 44 263
+dnsV,answer,9 1 44 376
+dnsV,answer,10 0 44 261
+dnsV,answer,11 1 44 380
+dnsV,answer,0 0 44 348
+dnsV,answer,1 1 44 714
+dnsV,answer,2 0 44 237
+dnsV,answer,3 1 44 691
+dnsV,answer,4 0 44 205
+dnsV,answer,5 1 44 411
+dnsV,answer,6 0 44 265
+dnsV,answer,7 1 44 384
+dnsV,answer,8 0 44 264
+dnsV,answer,9 1 44 377
+dnsV,answer,10 0 44 263
+dnsV,answer,11 1 44 376
+dnsV,VmHWM,2156 kB
+dnsV,RssAnon,192 kB
+dnsV,stopped,
+empty,isolated,
+expiry,isolated,
+logM,isolated,
+logM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+logM,sha256,1e829b05236448094800790315c48e2919794187e323e250fd0dc26370b8531c
+logM,read,1 128 128 0
+logM,read,92 37 128 0
+logM,read,92 37 128 0
+logM,VmHWM,452 kB
+logM,RssAnon,56 kB
+logM,unregister-ok,
+logV,isolated,
+logV,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+logV,sha256,4ae52b25706077db79f1cd13db4969c4ed081fb67d8e016c7801f8322d8fc63f
+logV,read,1 128 128 0
+logV,read,92 37 128 0
+logV,read,92 37 128 0
+logV,VmHWM,456 kB
+logV,RssAnon,60 kB
+logV,unregister-ok,
+meterM,isolated,
+meterM,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+meterM,sha256,1e829b05236448094800790315c48e2919794187e323e250fd0dc26370b8531c
+meterM,read,1 128 128 0
+meterM,read,92 37 128 0
+meterM,read,92 37 128 0
+meterM,VmHWM,452 kB
+meterM,RssAnon,56 kB
+meterM,unregister-ok,
+meterV,isolated,
+meterV,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+meterV,sha256,4ae52b25706077db79f1cd13db4969c4ed081fb67d8e016c7801f8322d8fc63f
+meterV,read,1 128 128 0
+meterV,read,92 37 128 0
+meterV,read,92 37 128 0
+meterV,VmHWM,452 kB
+meterV,RssAnon,56 kB
+meterV,unregister-ok,
+s4M,isolated,
+s4M,sha256,74178109b82b5e5afcb17040d7dcb444b7a186f82be17929fc328b46d6a441e2
+s4M,sha256,abbdeeab1b7811aa48667860a91843a7d0be14b831b0378f8d115ced16998a5a
+s4M,s4,init 1 0 none 1ab2785e2ea3aaf2e636524f84d80599638eba49ef1b547cf627095a48d9fa66
+s4M,s4,stable 0 0 none 1ab2785e2ea3aaf2e636524f84d80599638eba49ef1b547cf627095a48d9fa66
+s4M,s4,drift 1 0 none 1ab2785e2ea3aaf2e636524f84d80599638eba49ef1b547cf627095a48d9fa66
+s4M,s4,pending 1 0 edit 23648fbbcc266d253d882b4ddcfb36ef96066523f347ae40666327734d165588
+s4M,s4,retry 0 0 edit 23648fbbcc266d253d882b4ddcfb36ef96066523f347ae40666327734d165588
+s4V,isolated,
+s4V,sha256,28083ad78e11f32f0207ac89fdc5ac50231192d96935b9a6be0dcf4b6b642adf
+s4V,sha256,abbdeeab1b7811aa48667860a91843a7d0be14b831b0378f8d115ced16998a5a
+s4V,s4,init 1 0 none 1ab2785e2ea3aaf2e636524f84d80599638eba49ef1b547cf627095a48d9fa66
+s4V,s4,stable 1 0 none 1ab2785e2ea3aaf2e636524f84d80599638eba49ef1b547cf627095a48d9fa66
+s4V,s4,drift 1 0 none 1ab2785e2ea3aaf2e636524f84d80599638eba49ef1b547cf627095a48d9fa66
+s4V,s4,pending 1 0 edit 23648fbbcc266d253d882b4ddcfb36ef96066523f347ae40666327734d165588
+s4V,s4,retry 1 0 edit 23648fbbcc266d253d882b4ddcfb36ef96066523f347ae40666327734d165588
+uciM,isolated,
+uciM,transaction-ok,
+uciV,isolated,
+uciV,transaction-ok,
+wanE,isolated,
+wanE,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wanE,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wanE,sha256,1789022add0bc1b80b76c12b4a4a8e9cce15a08a2689a3a0182c71145f77c702
+wanE,sha256,4658bf0e888ed42fa98f4b55852f8aea99534e43b0f8927d96dada5edf733029
+wanE,event4,bound
+wanE,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+wanE,event4,renew
+wanE,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+wanE,event4,renew
+wanE,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanE,event4,renew
+wanE,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanE,event4,renew
+wanE,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanE,event4,renew
+wanE,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanE,event6,bound
+wanE,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanE,event6,bound
+wanE,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanE,event6,updated
+wanE,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanE,event6,unbound
+wanE,sha256,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+wanM,isolated,
+wanM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wanM,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wanM,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wanM,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wanM,event4,bound
+wanM,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+wanM,event4,renew
+wanM,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+wanM,event4,renew
+wanM,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanM,event4,renew
+wanM,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanM,event4,renew
+wanM,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanM,event4,renew
+wanM,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanM,event6,bound
+wanM,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanM,event6,bound
+wanM,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanM,event6,updated
+wanM,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanM,event6,unbound
+wanM,sha256,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+wanT,isolated,
+wanT,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wanT,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wanT,sha256,123e9ffdd9294fc88175cc459d010c1da2f3433385144856acb81f8d08eea524
+wanT,sha256,38073ffe9314a62a99853d3bc308326ec948eff9d3f7bfb20b3805a81ebfc28c
+wanT,event4,bound
+wanT,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+wanT,event4,renew
+wanT,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+wanT,event4,renew
+wanT,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanT,event4,renew
+wanT,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanT,event4,renew
+wanT,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanT,event4,renew
+wanT,shell-path,
+wanT,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+wanT,event6,bound
+wanT,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanT,event6,bound
+wanT,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanT,event6,updated
+wanT,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+wanT,event6,unbound
+wanT,sha256,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
