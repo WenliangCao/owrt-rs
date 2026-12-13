@@ -680,91 +680,127 @@ pub fn iwinfo_hardware_id_from_mtd(id: &mut HardwareId) -> i32 {
     // DEVIATION: the C code mmap()s the partition with MAP_LOCKED and reads
     // 16-bit words through the mapping; reading the same bytes with read()
     // yields identical data without the mlock requirement.
-    let mut bc = Vec::new();
-    if f.read_to_end(&mut bc).is_ok() {
-        let word = |i: i64| -> u16 {
-            if i < 0 {
-                return 0;
-            }
-            let b = i as usize * 2;
-            match bc.get(b..b + 2) {
-                Some(w) => u16::from_ne_bytes([w[0], w[1]]),
-                None => 0,
-            }
-        };
-        id.vendor_id = 0;
-        id.device_id = 0;
-        let mut o: i64 = (len as i64) / 2 - 0x800;
-        while o >= 0 {
-            let w = word(o);
-            /* AR531X board data magic */
-            if w == 0x3533 && word(o + 1) == 0x3131 {
-                id.vendor_id = word(o + 0x7d);
-                id.device_id = word(o + 0x7c);
-                id.subsystem_vendor_id = word(o + 0x84);
-                id.subsystem_device_id = word(o + 0x83);
-                break;
-            }
-            /* AR5416 EEPROM magic */
-            else if w == 0xA55A || w == 0x5AA5 {
-                id.vendor_id = word(o + 0x0D);
-                id.device_id = word(o + 0x0E);
-                id.subsystem_vendor_id = word(o + 0x13);
-                id.subsystem_device_id = word(o + 0x14);
-                break;
-            }
-            /* Rt3xxx SoC */
-            else if matches!(
-                w,
-                0x3050
-                    | 0x5030
-                    | 0x3051
-                    | 0x5130
-                    | 0x3052
-                    | 0x5230
-                    | 0x3350
-                    | 0x5033
-                    | 0x3352
-                    | 0x5233
-                    | 0x3662
-                    | 0x6236
-                    | 0x3883
-                    | 0x8338
-                    | 0x5350
-                    | 0x5053
-            ) {
-                /* vendor: RaLink */
-                id.vendor_id = 0x1814;
-                id.subsystem_vendor_id = 0x1814;
-                /* device */
-                if (w & 0xf0) == 0x30 || (w & 0xff) == 0x53 {
-                    id.device_id = (w >> 8) | ((w & 0x00ff) << 8);
-                } else {
-                    id.device_id = w;
-                }
-                /* subsystem from EEPROM_NIC_CONF0_RF_TYPE */
-                id.subsystem_device_id = (word(o + 0x1a) & 0x0f00) >> 8;
-            } else if matches!(w, 0x7620 | 0x2076 | 0x7628 | 0x2876 | 0x7688 | 0x8876) {
-                /* vendor: MediaTek */
-                id.vendor_id = 0x14c3;
-                id.subsystem_vendor_id = 0x14c3;
-                /* device */
-                if (w & 0xff) == 0x76 {
-                    id.device_id = (w >> 8) | ((w & 0x00ff) << 8);
-                } else {
-                    id.device_id = w;
-                }
-                /* subsystem from EEPROM_NIC_CONF0_RF_TYPE */
-                id.subsystem_device_id = (word(o + 0x1a) & 0x0f00) >> 8;
-            }
-            o -= 0x800;
-        }
+    if let Ok(candidate) = scan_mtd(&mut f, len, *id) {
+        *id = candidate;
     }
     if id.vendor_id != 0 && id.device_id != 0 {
         0
     } else {
         -1
     }
+}
+
+// A reverse scan at 0x800-word intervals needs only one 4 KiB
+// window at a time: highest AR match, otherwise lowest Rt/MediaTek.
+// Scan forward to keep sequential reads and preserve late I/O failures.
+fn scan_mtd(reader: &mut impl Read, len: u32, mut id: HardwareId) -> std::io::Result<HardwareId> {
+    const WINDOW: usize = 0x800 * 2;
+    let mut block = [0; WINDOW];
+    // The historical origin rounds the partition length down to a word.
+    let mut skip = (len as usize & !1) % WINDOW;
+    let mut windows = len as usize / WINDOW;
+    let mut filled = 0;
+    let mut matched = false;
+    id.vendor_id = 0;
+    id.device_id = 0;
+    loop {
+        let end = if skip != 0 { skip } else { WINDOW };
+        let n = match reader.read(&mut block[filled..end]) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => other?,
+        };
+        filled += n;
+        if filled == end || n == 0 {
+            if skip != 0 {
+                skip = 0;
+            } else if windows != 0 && filled != 0 {
+                matched = mtd_window(&block[..filled], &mut id, matched);
+                windows -= 1;
+            }
+            filled = 0;
+        }
+        if n == 0 {
+            return Ok(id);
+        }
+    }
+}
+
+fn mtd_window(block: &[u8], id: &mut HardwareId, matched: bool) -> bool {
+    let word = |i: usize| -> u16 {
+        match block.get(i * 2..i * 2 + 2) {
+            Some(w) => u16::from_ne_bytes([w[0], w[1]]),
+            None => 0,
+        }
+    };
+    let w = word(0);
+    /* AR531X board data magic */
+    if w == 0x3533 && word(1) == 0x3131 {
+        id.vendor_id = word(0x7d);
+        id.device_id = word(0x7c);
+        id.subsystem_vendor_id = word(0x84);
+        id.subsystem_device_id = word(0x83);
+        return true;
+    }
+    /* AR5416 EEPROM magic */
+    else if w == 0xA55A || w == 0x5AA5 {
+        id.vendor_id = word(0x0D);
+        id.device_id = word(0x0E);
+        id.subsystem_vendor_id = word(0x13);
+        id.subsystem_device_id = word(0x14);
+        return true;
+    }
+    // The reverse scanner stopped on an AR match but kept going
+    // after Rt3xxx/MediaTek. Only the lowest fallback can win.
+    else if matched {
+        return true;
+    }
+    /* Rt3xxx SoC */
+    else if matches!(
+        w,
+        0x3050
+            | 0x5030
+            | 0x3051
+            | 0x5130
+            | 0x3052
+            | 0x5230
+            | 0x3350
+            | 0x5033
+            | 0x3352
+            | 0x5233
+            | 0x3662
+            | 0x6236
+            | 0x3883
+            | 0x8338
+            | 0x5350
+            | 0x5053
+    ) {
+        /* vendor: RaLink */
+        id.vendor_id = 0x1814;
+        id.subsystem_vendor_id = 0x1814;
+        /* device */
+        if (w & 0xf0) == 0x30 || (w & 0xff) == 0x53 {
+            id.device_id = (w >> 8) | ((w & 0x00ff) << 8);
+        } else {
+            id.device_id = w;
+        }
+        /* subsystem from EEPROM_NIC_CONF0_RF_TYPE */
+        id.subsystem_device_id = (word(0x1a) & 0x0f00) >> 8;
+    } else if matches!(w, 0x7620 | 0x2076 | 0x7628 | 0x2876 | 0x7688 | 0x8876) {
+        /* vendor: MediaTek */
+        id.vendor_id = 0x14c3;
+        id.subsystem_vendor_id = 0x14c3;
+        /* device */
+        if (w & 0xff) == 0x76 {
+            id.device_id = (w >> 8) | ((w & 0x00ff) << 8);
+        } else {
+            id.device_id = w;
+        }
+        /* subsystem from EEPROM_NIC_CONF0_RF_TYPE */
+        id.subsystem_device_id = (word(0x1a) & 0x0f00) >> 8;
+    } else {
+        return false;
+    }
+    true
 }
 
 // ------------------------------------------------------------------- RSN
@@ -1095,6 +1131,70 @@ mod tests {
         // a 64+ char name fails the %63[^"] conversion and skips the line
         let long = b"0x1111 0x2222 0x3333 0x4444 0 0 \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\" \"x\"\n";
         assert!(iwinfo_hardware_from(long, &id(0x1111, 0x2222, 0x3333, 0x4444, b"")).is_none());
+    }
+
+    #[test]
+    fn mtd_stream_keeps_reverse_priority_and_word_alignment() {
+        let mut blocks = vec![0; 4 * 4096 + 3];
+        let len = blocks.len() as u32;
+        fn put(buf: &mut [u8], block: usize, word: usize, value: u16) {
+            let at = 2 + block * 4096 + word * 2;
+            buf[at..at + 2].copy_from_slice(&value.to_ne_bytes());
+        }
+        let scan = |data: &[u8]| scan_mtd(&mut &data[..], len, HardwareId::default()).unwrap();
+        put(&mut blocks, 0, 0, 0x7628);
+        put(&mut blocks, 0, 0x1a, 0x0400);
+        put(&mut blocks, 3, 0, 0x3050);
+        let id = scan(&blocks);
+        assert_eq!(
+            (id.vendor_id, id.device_id, id.subsystem_device_id),
+            (0x14c3, 0x7628, 4)
+        );
+        put(&mut blocks, 1, 0, 0x3533);
+        put(&mut blocks, 1, 1, 0x3131);
+        put(&mut blocks, 1, 0x7d, 17);
+        put(&mut blocks, 1, 0x7c, 18);
+        let id = scan(&blocks);
+        assert_eq!((id.vendor_id, id.device_id), (17, 18));
+        put(&mut blocks, 2, 0, 0xA55A);
+        put(&mut blocks, 2, 0xd, 23);
+        put(&mut blocks, 2, 0xe, 24);
+        let id = scan(&blocks);
+        assert_eq!((id.vendor_id, id.device_id), (23, 24));
+        // A trailing partial word was absent in the whole-file scanner.
+        let id = scan(&blocks[..2 * 4096 + 2 + 2 * 0xe + 1]);
+        assert_eq!((id.vendor_id, id.device_id), (23, 0));
+    }
+
+    #[test]
+    fn mtd_reader_handles_short_reads_and_requires_successful_eof() {
+        struct Short {
+            left: usize,
+            fail: bool,
+        }
+        impl Read for Short {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                assert!(out.len() <= 4096);
+                if self.left == 0 && self.fail {
+                    return Err(std::io::ErrorKind::Other.into());
+                }
+                let n = 7.min(out.len()).min(self.left);
+                out[..n].fill(0);
+                if self.left == 8192 {
+                    out[..2].copy_from_slice(&0x2076u16.to_ne_bytes());
+                }
+                self.left -= n;
+                Ok(n)
+            }
+        }
+        for fail in [false, true] {
+            let result = scan_mtd(&mut Short { left: 8192, fail }, 8192, HardwareId::default());
+            if fail {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap().device_id, 0x7620);
+            }
+        }
     }
 
     #[test]

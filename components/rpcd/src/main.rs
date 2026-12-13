@@ -33,7 +33,9 @@ use owrt_ubus::{status, Connection, Incoming, MsgType, Request};
 use std::cell::RefCell;
 use std::os::fd::RawFd;
 use std::os::unix::fs::DirBuilderExt;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub struct Ctx {
@@ -72,31 +74,73 @@ impl Ctx {
     }
 }
 
-/// A finished deferred request coming back from a worker thread.
-pub struct Done {
-    pub req: Request,
-    pub reply: session::Reply,
+// Counts outstanding requests, not just running threads. In particular a
+// completed reply (including any descriptors) still owns its admission slot.
+const MAX_DEFERRED: usize = 8;
+
+#[derive(Clone)]
+struct Workers(Arc<AtomicUsize>);
+
+struct Permit(Arc<AtomicUsize>);
+
+impl Workers {
+    fn reserve(&self) -> Option<Permit> {
+        // This is only a counter; the channel synchronizes the reply itself.
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .ok()?;
+        Some(Permit(Arc::clone(&self.0)))
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+struct Done {
+    req: Request,
+    reply: session::Reply,
+    _permit: Permit,
 }
 
 #[derive(Clone)]
 pub struct Deferrer {
-    tx: Sender<Done>,
+    tx: SyncSender<Done>,
+    workers: Workers,
 }
 
 impl Deferrer {
-    fn channel() -> (Self, Receiver<Done>) {
-        let (tx, rx) = mpsc::channel();
-        (Self { tx }, rx)
+    fn channel(workers: &Workers) -> (Self, Receiver<Done>) {
+        let (tx, rx) = mpsc::sync_channel(MAX_DEFERRED);
+        (
+            Self {
+                tx,
+                workers: workers.clone(),
+            },
+            rx,
+        )
     }
 
-    pub fn finish(&self, req: Request, reply: session::Reply) {
-        if self.tx.send(Done { req, reply }).is_ok() {
+    fn finish(&self, req: Request, reply: session::Reply, permit: Permit) {
+        // Every Done owns one of MAX_DEFERRED permits, including this sender:
+        // at most MAX_DEFERRED - 1 messages can already be in this queue.
+        if self
+            .tx
+            .send(Done {
+                req,
+                reply,
+                _permit: permit,
+            })
+            .is_ok()
+        {
             rpcd_signals::wake();
         }
     }
 
     /// Run `work` on a worker thread and finish `req` with its reply; None
-    /// means the request is now deferred. When the thread cannot be created
+    /// means the request is now deferred. On saturation or spawn failure,
     /// the request comes back with an UNKNOWN_ERROR reply to answer at once,
     /// as the C answers a failed fork with rpc_errno_status();
     /// the release profile is panic=abort, so an unchecked spawn would have
@@ -105,16 +149,43 @@ impl Deferrer {
     where
         F: FnOnce() -> session::Reply + Send + 'static,
     {
-        let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(req)));
-        let taken = std::sync::Arc::clone(&slot);
-        let d = self.clone();
+        let Some(admission) = self.reserve() else {
+            return Some((req, session::Reply::empty(status::UNKNOWN_ERROR)));
+        };
+        admission.defer(req, work)
+    }
+
+    fn reserve(&self) -> Option<Admission<'_>> {
+        Some(Admission {
+            owner: self,
+            permit: self.workers.reserve()?,
+        })
+    }
+}
+
+// Permit ownership ties preflight resources to the same completion channel.
+// A failed setup returns capacity without spawning a worker.
+struct Admission<'a> {
+    owner: &'a Deferrer,
+    permit: Permit,
+}
+
+impl Admission<'_> {
+    fn defer<F>(self, req: Request, work: F) -> Option<(Request, session::Reply)>
+    where
+        F: FnOnce() -> session::Reply + Send + 'static,
+    {
+        let slot = Arc::new(std::sync::Mutex::new(Some(req)));
+        let taken = Arc::clone(&slot);
+        let d = self.owner.clone();
+        let permit = self.permit;
         let spawned = std::thread::Builder::new().spawn(move || {
             let req = taken
                 .lock()
                 .expect("shared daemon state poisoned by a panic")
                 .take();
             if let Some(req) = req {
-                d.finish(req, work());
+                d.finish(req, work(), permit);
             }
         });
         match spawned {
@@ -329,8 +400,11 @@ fn main() {
         ctx.sessions.borrow_mut().thaw();
     }
 
+    // Per-process admission, per-connection replies: reconnecting must not
+    // grant a second budget while old workers are finishing.
+    let workers = Workers(Arc::new(AtomicUsize::new(MAX_DEFERRED)));
     loop {
-        if let Err(error) = serve(&ctx, &mut conn, &ids, wake_reader) {
+        if let Err(error) = serve(&ctx, &mut conn, &ids, wake_reader, &workers) {
             eprintln!("ubus connection lost: {error}");
         }
         // A deferred worker may still be running, but serve() has dropped its
@@ -441,8 +515,14 @@ fn register_objects(ctx: &Ctx, conn: &mut Connection) -> std::io::Result<Ids> {
     })
 }
 
-fn serve(ctx: &Ctx, conn: &mut Connection, ids: &Ids, read_fd: RawFd) -> std::io::Result<()> {
-    let (deferrer, rx) = Deferrer::channel();
+fn serve(
+    ctx: &Ctx,
+    conn: &mut Connection,
+    ids: &Ids,
+    read_fd: RawFd,
+    workers: &Workers,
+) -> std::io::Result<()> {
+    let (deferrer, rx) = Deferrer::channel(workers);
     let ubus_fd = conn.as_raw_fd();
     let mut readiness = readiness::Readiness::new([ubus_fd, read_fd]);
     let mut immediate_left = 0;
@@ -588,28 +668,109 @@ mod reconnect_tests {
         assert!(ctx.file_access_bytes(None, b"/does-not-exist", "read"));
     }
 
+    fn request() -> Request {
+        Request {
+            peer: 42,
+            seq: 7,
+            objid: 99,
+            method: "exec".into(),
+            user: None,
+            group: None,
+            data: vec![],
+            fd: None,
+            no_reply: false,
+        }
+    }
+
+    #[test]
+    fn rrdns_admission_precedes_socket_setup_and_returns_on_setup_failure() {
+        let workers = Workers(Arc::new(AtomicUsize::new(1)));
+        let (deferrer, _rx) = Deferrer::channel(&workers);
+        let mut args = owrt_ubus::BlobBuf::new();
+        let array = args.msg_open_array("addrs");
+        args.msg_close(array);
+        let req = || Request {
+            method: "lookup".into(),
+            data: args.payload().to_vec(),
+            ..request()
+        };
+        let busy = deferrer.reserve().unwrap();
+        let outcome = rrdns::call_with_socket(req(), &deferrer, |_, _| panic!("over budget"));
+        let rrdns::Outcome::Now(_, reply) = outcome else {
+            panic!("unexpected worker")
+        };
+        assert_eq!(reply.code, status::UNKNOWN_ERROR);
+        drop(busy);
+        let outcome = rrdns::call_with_socket(req(), &deferrer, |_, _| Err(status::NOT_FOUND));
+        let rrdns::Outcome::Now(_, reply) = outcome else {
+            panic!("unexpected worker")
+        };
+        assert_eq!(reply.code, status::NOT_FOUND);
+        assert!(deferrer.reserve().is_some());
+    }
+
+    #[test]
+    fn deferred_admission_covers_work_delivery_and_recovery() {
+        let workers = Workers(Arc::new(AtomicUsize::new(1)));
+        let (defer, rx) = Deferrer::channel(&workers);
+        let (release, wait) = mpsc::channel();
+        let limit = Duration::from_secs(5);
+        assert!(defer
+            .defer(request(), move || {
+                wait.recv_timeout(limit).unwrap();
+                session::Reply::empty(status::OK)
+            })
+            .is_none());
+        let reject = || {
+            let (req, reply) = defer.defer(request(), || panic!("over budget")).unwrap();
+            assert_eq!((req.seq, reply.code), (7, status::UNKNOWN_ERROR));
+        };
+        reject();
+        release.send(()).unwrap();
+        let completed = rx.recv_timeout(limit).unwrap();
+        assert_eq!(completed.reply.code, status::OK);
+        reject();
+        drop(completed);
+        assert!(defer
+            .defer(request(), || session::Reply::empty(status::NOT_FOUND))
+            .is_none());
+        assert_eq!(
+            rx.recv_timeout(limit).unwrap().reply.code,
+            status::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn queued_replies_return_capacity_on_disconnect() {
+        let workers = Workers(Arc::new(AtomicUsize::new(1)));
+        let (old, receiver) = Deferrer::channel(&workers);
+        old.finish(
+            request(),
+            session::Reply::empty(0),
+            workers.reserve().unwrap(),
+        );
+        assert!(workers.reserve().is_none());
+        drop(receiver);
+        assert!(workers.reserve().is_some());
+    }
+
     #[test]
     fn old_worker_completion_cannot_enter_a_reconnected_generation() {
-        let (old, receiver) = Deferrer::channel();
+        let workers = Workers(Arc::new(AtomicUsize::new(1)));
+        let (old, receiver) = Deferrer::channel(&workers);
+        let permit = old.workers.reserve().unwrap();
         drop(receiver);
-        let (_current, receiver) = Deferrer::channel();
+        let (current, receiver) = Deferrer::channel(&workers);
+        assert!(current.workers.reserve().is_none());
         let done = Done {
-            req: Request {
-                peer: 42,
-                seq: 7,
-                objid: 99,
-                method: "exec".into(),
-                user: None,
-                group: None,
-                data: vec![],
-                fd: None,
-                no_reply: false,
-            },
+            req: request(),
             reply: session::Reply::empty(0),
+            _permit: permit,
         };
         // A worker's captured Sender stays on the old generation even if the
         // new daemon happens to reuse the same peer/sequence/object numbers.
         assert!(old.tx.send(done).is_err());
+        assert!(current.workers.reserve().is_some());
         assert!(matches!(
             receiver.try_recv(),
             Err(mpsc::TryRecvError::Empty)
