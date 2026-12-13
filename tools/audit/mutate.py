@@ -78,7 +78,7 @@ def cases(old):
 
 
 def boundary_cases():
-    # Keep the candidate implementation fixed; swap only the two test modules.
+    # Keep the candidate implementation fixed; swap only the corresponding test modules.
     keys = [
         ("allow-equal-tail", "name < &key", "name <= &key"),
         ("forget-order", "self.by_key.is_none() &&",
@@ -94,8 +94,15 @@ def boundary_cases():
         ("allow-null-id", " && id.bytes().any(|byte| byte != b'0')", ""),
         ("reject-indentation", "line.trim().split_at_checked", "line.split_at_checked"),
     ]
+    dns = [
+        ("keep-old-target", "target - reduction", "target"),
+        ("ignore-removed-name", "range.contains(&target)", "false"),
+        ("any-answer-only", "(ALL, true)", "(&[Section::Answer], true)"),
+        ("ignore-rr-class", "if rr.class != 1 => false", "if false => false"),
+    ]
     return ([('ubus', 'json.rs', *row, ['json::tests::']) for row in keys]
-            + [('owrt-tools', 'history.rs', *row, ['history::tests::']) for row in ids])
+            + [('owrt-tools', 'history.rs', *row, ['history::tests::']) for row in ids]
+            + [('dnsmasq', 'dns/reply.rs', *row, ['dns::reply::tests::']) for row in dns])
 
 
 def location(tree, crate):
@@ -107,13 +114,14 @@ def boundary_trial(tree, rev, prior=None):
     sha = snapshot(tree, rev, "components", "tools/owrt-tools")
     if prior:
         source = tree / "prior"
-        stamp = snapshot(source, prior, "components/ubus/src/json.rs",
-                         "tools/owrt-tools/src/history.rs")
+        modules = sorted({location(Path(), crate) / "src" / module
+                          for crate, module, *_ in rows})
+        stamp = snapshot(source, prior, *map(str, modules))
         print("testing candidate with earlier modules from", stamp)
         marker = "#[cfg(test)]\nmod tests {"
-        for crate, module in sorted({r[:2] for r in rows}):
-            path = location(tree, crate) / "src" / module
-            old = (source / path.relative_to(tree)).read_text()
+        for module in modules:
+            path = tree / module
+            old = (source / module).read_text()
             new = path.read_text()
             if old.count(marker) != 1 or new.count(marker) != 1:
                 raise ValueError(("ambiguous test boundary", module))
@@ -122,7 +130,7 @@ def boundary_trial(tree, rev, prior=None):
 
 
 def test(tree, crate, filters, log):
-    flags = ["--lib"] if crate in ("procd", "ubus") else []
+    flags = ["--lib"] if crate in ("procd", "ubus", "dnsmasq") else []
     try:
         run = cargo(location(tree, crate), "test", *flags, "--", *filters,
                     "--test-threads=1", capture_output=True, text=True, timeout=120)
