@@ -3220,6 +3220,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_bands_preserve_iwinfo_policy_and_capability_layout() {
+        // Encode the Linux wire format independently of the shared builder
+        // and field constants. No live family lookup or socket is needed.
+        fn attr(id: u16, value: &[u8]) -> Vec<u8> {
+            let len = 4 + value.len();
+            let mut out = vec![0; len.next_multiple_of(4)];
+            out[..2].copy_from_slice(&(len as u16).to_ne_bytes());
+            out[2..4].copy_from_slice(&id.to_ne_bytes());
+            out[4..len].copy_from_slice(value);
+            out
+        }
+        fn dump(band: Vec<u8>) -> Vec<u8> {
+            let mut data = vec![0u8; 20];
+            data.extend(attr(22, &attr(1, &band))); // WIPHY_BANDS, 5 GHz
+            let len = data.len() as u32;
+            data[..4].copy_from_slice(&len.to_ne_bytes());
+            data
+        }
+        let disabled = [attr(1, &5200u32.to_ne_bytes()), attr(2, &[])].concat();
+        let restricted = [
+            attr(1, &5180u32.to_ne_bytes()),
+            attr(3, &[]),
+            attr(6, &2375u32.to_ne_bytes()),
+        ]
+        .concat();
+        let frequencies = [attr(0, &disabled), attr(1, &restricted)].concat();
+        let iftype = [attr(3, &[2, 4, 6]), attr(9, &[8, 10])].concat();
+        let data = dump(
+            [
+                attr(1, &frequencies),
+                attr(4, &123u16.to_ne_bytes()),
+                attr(8, &456u32.to_ne_bytes()),
+                attr(9, &attr(1, &iftype)),
+            ]
+            .concat(),
+        );
+        let msg = Nlmsg { data: &data };
+        let mut list = Vec::new();
+        nl80211_get_freqlist_cb(&msg, &mut list);
+        assert_eq!(list.len(), 1);
+        let f = &list[0];
+        assert_eq!((f.band, f.mhz, f.channel), (IWINFO_BAND_5 as u8, 5180, 36));
+        assert_eq!((f.restricted, f.flags), (1, IWINFO_FREQ_NO_IR));
+        for (mut channel, dbm) in [(0, 23), (36, 23), (40, -1)] {
+            nl80211_get_txpwrlist_cb(&msg, &mut channel);
+            assert_eq!(channel, dbm);
+        }
+
+        let mut modes = Modes::default();
+        nl80211_get_modelist_cb(&msg, &mut modes);
+        let next = dump(attr(9, &attr(1, &attr(3, &[7]))));
+        nl80211_get_modelist_cb(&Nlmsg { data: &next }, &mut modes);
+        assert!(modes.ok);
+        assert_eq!(modes.bands, IWINFO_BAND_5 as u8);
+        assert_eq!((modes.nl_ht, modes.nl_vht), (123, 456));
+        assert_eq!(&modes.he_phy_cap[..4], &[0, 7, 4, 6]);
+        assert_eq!(&modes.eht_phy_cap[..3], &[0, 8, 10]);
+    }
+
+    #[test]
     fn ssid2_requires_space_for_its_terminator() {
         for input in [b"\"wifi\"".as_slice(), b"P\"wifi\"", b"77696669", b""] {
             assert_eq!(parse_ssid2(input, &mut []), -1);

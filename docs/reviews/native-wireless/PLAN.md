@@ -63,3 +63,15 @@ same workloads and criteria, averaging eight consecutive fresh processes
 per observation before comparing same-arm pairs. Keep all individual
 measurements. This is a separate sensitivity check: 6 workloads × 8 ABBA
 groups × 4 observations × 8 invocations. Do not mix the two experiments.
+
+### Review correction sensitivity
+
+The first replication preceded a VHT role/subordinate-field correction.
+Keep both recorded trials. Repeat only the batch-of-eight plan, unchanged,
+on the revised source. The added 64 explicitly toggled capability cases
+are correctness probes, **not** replacement workload samples. Record a
+third standalone file; do not pool across revisions, cherry-pick trials,
+repeat to significance or transfer a previously detected reduction to
+a newer binary. Accept a direction for the corrected render arm only
+when that arm independently clears its own gate. The projection kernel
+is unchanged by this correction.
