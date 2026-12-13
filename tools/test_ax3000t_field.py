@@ -73,6 +73,25 @@ class FieldTest(unittest.TestCase):
         b.write_text(b.read_text().replace("cpu 80", "cpu 20"))
         self.assertEqual(self.cli("window", a, b, 100)["residual_ms_s"], -15)
 
+    def test_background_services_are_not_hidden_in_other(self):
+        tree = self.endpoint(0).with_suffix("")
+        for pid, name in [(20, "netmon.sh"), (21, "crond"), (22, "kworker/u4:1-mt76"),
+                          (23, "netmon.sh.bak")]:
+            stat = (tree / "proc/1/stat").read_text()
+            (tree / f"proc/{pid}").mkdir()
+            (tree / f"proc/{pid}/stat").write_text(stat.replace("1 (procd)", f"{pid} ({name})"))
+        data = subprocess.check_output([*CAPTURE, "--fixture", tree], text=True, env={}, timeout=10)
+        names = {p[1]: p[3] for p in map(str.split, data.splitlines()) if p[0] == "p"}
+        self.assertEqual([names[p] for p in ("20", "21", "22", "23")],
+                         ["netmon", "crond", "kworker", "other"])
+        path = self.root / "services.txt"
+        path.write_text(data)
+        # The analyzer must know every class the sampler can emit.
+        later = self.root / "later.txt"
+        later.write_text(data.replace("begin 100", "begin 110").replace("end 100", "end 110"))
+        stable = self.cli("window", path, later, 100)["stable_only"]
+        self.assertLessEqual({"netmon", "crond", "kworker"}, stable.keys())
+
     def test_invalid_window(self):
         a, b = self.endpoint(0), self.endpoint(1)
         self.cli("window", b, a, 100, fail=True)

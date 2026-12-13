@@ -32,7 +32,7 @@ python3 -I "$a" probes rtt.csv 10000 1000
 python3 -I "$a" energy power.csv 300 1.1
 ```
 
-- **window**：同一启动、同一命名空间，USER_HZ 来自目标的 `sysconf(_SC_CLK_TCK)`，不是 CPU 主频或内核 HZ。分母为 begin 到 begin；另报读取跨度。busy 用 user+nice+system+irq+softirq+steal，不重复 guest；不跨网卡层相加。按 PID/start/类匹配进程领头，直接 ticks 与已回收子 ticks 分开。残差保留符号，负值先查端点偏斜。PSS 按类求和，HWM 仅列类内最大值，均非瞬时整机峰值。失稳、未读到的进程和同 PID 同类 exec 不能从两张快照还原。先核对 thermal_zone0 类型及 wan/eth0 拓扑；额外计数器按下表另取。
+- **window**：同一启动、同一命名空间，USER_HZ 来自目标的 `sysconf(_SC_CLK_TCK)`，不是 CPU 主频或内核 HZ。分母为 begin 到 begin；另报读取跨度。busy 用 user+nice+system+irq+softirq+steal，不重复 guest；不跨网卡层相加。按 PID/start/类匹配进程领头，直接 ticks 与已回收子 ticks 分开。残差保留符号，负值先查端点偏斜。PSS 按类求和，HWM 仅列类内最大值，均非瞬时整机峰值。`netmon`（所有者自装的 `netmon.sh`，V 的 ROM 没有）、`crond` 和 `kworker` 单列，不混入 `other`；其短命子进程只出现在本类或 PID 1 的 `waited_ticks_not_added`，后者还含别的孤儿，不可整笔归给 netmon。失稳、未读到的进程和同 PID 同类 exec 不能从两张快照还原。先核对 thermal_zone0 类型及 wan/eth0 拓扑；额外计数器按下表另取。
 - **blocks**：CSV 首行为 `phase,block,order,v1,v2,v3,v4`，每行一个独立块，例如 `AB,1,ABBA,10,7,7,10`。AA 用同一产物占两个标签，AB 用对照和候选。预排 ABBA/BAAB 交替、同等预热，AA 和 AB 每个关键场景各至少 6 块，按时段/启动批次隔离；开关采样器的对照和已知方向的阳性校准另做。每个文件一个指标、同单位，越小越好。先定最小有意义差和分辨率（后者 ≤ 前者 1/3）。输出块内 A 两次均值减 B 两次均值、块中位、固定种子 5,000 次按块重采样的 95% 百分位区间；整段越过最小差与最大绝对 AA 波动才给方向，不自动验收。块相关、偏置、漏样或校准不符仍记未分辨。冷启先 3 对仅定位；不为满足统计重复刷机。两轮仅有噪声就换问题。
 - **probes**：首行 `slot,rtt_ms`，按预定发送时刻从 0 连续编号；每个计划一次，超出截止或丢失记 `timeout`，不挑完成样本重编号。报告成功样本 nearest-rank p50/p95/p99、最大值、相邻成功的绝对 RTT 差（不跨超时）和超时数/总数；这不是全量 p99 或单程抖动。每档宜 ≥10,000 次，预算不足给样本数，不推尾部。另记实际发送/迟发和 UDP 到达间隔偏差，负载机跟不上则该窗不能用于设备归因。
 - **energy**：外部功率计校零，热稳态后同步记录；`elapsed_s,watts` 从 0 到指定窗长，拒绝逆序、缺端点及超过最大采样间隔。梯形积分得 J，除以成功事务或有效 GiB；0 分母不计算。另记峰值、环境温度、温差与降频。没有表就写未知，不能用 CPU 代替瓦数。

@@ -27,7 +27,7 @@ def number(value):
 CLASSES = set("""
 hostapd wpa_supplicant netifd dnsmasq odhcpd odhcp6c udhcpc pppd ubusd logd
 procd rpcd uhttpd ujail ubus uci nft fw4 ucode jshn napi-wifi napi-eth mt76-tx
-ksoftirqd other
+ksoftirqd kworker crond netmon other
 """.split())
 COUNTERS = {"ctxt", "processes", "intr", "softirq"} | {
     f"{dev}_{direction}_{metric}" for dev in ("eth0", "wan")

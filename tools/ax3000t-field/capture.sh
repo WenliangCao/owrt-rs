@@ -53,11 +53,13 @@ for dir in "$proc"/[0-9]*; do
     name=${line#*(}
     name=${name%)*}
     case "$name" in
-        hostapd|wpa_supplicant|netifd|dnsmasq|odhcpd|odhcp6c|udhcpc|pppd|ubusd|logd|procd|rpcd|uhttpd|ujail|ubus|uci|nft|fw4|ucode|jshn) ;;
+        hostapd|wpa_supplicant|netifd|dnsmasq|odhcpd|odhcp6c|udhcpc|pppd|ubusd|logd|procd|rpcd|uhttpd|ujail|ubus|uci|nft|fw4|ucode|jshn|crond) ;;
+        netmon.sh) name=netmon ;;
         napi/phy*) name=napi-wifi ;;
         napi/mtk_eth*) name=napi-eth ;;
         mt76-tx*) name=mt76-tx ;;
         ksoftirqd*) name=ksoftirqd ;;
+        kworker/*) name=kworker ;;
         *) name=other ;;
     esac
     set -- ${line##*) }
