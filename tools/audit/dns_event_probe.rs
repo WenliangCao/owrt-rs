@@ -41,6 +41,8 @@ enum Mode {
     Cname,
     Allowed,
     Blocked,
+    BlockedOpt,
+    Bogus,
     Error,
 }
 
@@ -55,7 +57,12 @@ impl Trial {
             daemon.enable_cache(150, 0, 0, StalePolicy::Disabled);
             daemon.enable_negative_cache(30, true);
         }
-        daemon.policy.stop_rebind = matches!(mode, Mode::Allowed | Mode::Blocked);
+        daemon.policy.stop_rebind =
+            matches!(mode, Mode::Allowed | Mode::Blocked | Mode::BlockedOpt);
+        if matches!(mode, Mode::Bogus) {
+            daemon.policy.bogus_addresses =
+                vec![AddressPrefix::new([192, 0, 2, 0].into(), 24).unwrap()];
+        }
         if matches!(mode, Mode::Allowed) {
             daemon.policy.rebind_domains = ["other.test", "example", "TeSt"]
                 .map(|s| Name::from_ascii(s).unwrap().as_wire().to_vec())
@@ -69,7 +76,10 @@ impl Trial {
         };
         let flags = Flags {
             checking_disabled: matches!(mode, Mode::CD),
-            had_opt: matches!(mode, Mode::KeepOpt | Mode::Filter | Mode::NoMatch),
+            had_opt: matches!(
+                mode,
+                Mode::KeepOpt | Mode::Filter | Mode::NoMatch | Mode::BlockedOpt | Mode::Bogus
+            ),
             ..Flags::default()
         };
         let mut table = ForwardTable::new(ForwardOptions::default());
@@ -226,9 +236,23 @@ impl Trial {
                 self.pending.flags.had_opt || matches!(mode, Mode::SignedMarker)
             );
             assert_eq!(answer.packet.len(), parsed.end);
-            if matches!(mode, Mode::Blocked) {
+            if matches!(mode, Mode::Blocked | Mode::BlockedOpt | Mode::Bogus) {
                 assert_eq!(parsed.header.answers, 0);
                 assert_eq!(parsed.header.flags & 0x200, 0);
+            }
+            if matches!(mode, Mode::BlockedOpt | Mode::Bogus) {
+                let opt = find_pseudoheader(&answer.packet, false)
+                    .unwrap()
+                    .opt
+                    .unwrap();
+                assert_eq!(
+                    opt.options().next().unwrap().unwrap(),
+                    (15, [0, 15].as_slice())
+                );
+                assert_eq!(
+                    parsed.header.rcode(),
+                    if matches!(mode, Mode::Bogus) { 3 } else { 0 }
+                );
             }
             if matches!(
                 mode,
@@ -251,6 +275,7 @@ impl Trial {
                     | Mode::Cname
                     | Mode::Allowed
                     | Mode::Blocked
+                    | Mode::BlockedOpt
             ) {
                 assert_eq!(
                     cache.contains_forward_name(&self.pending.question.name, 100),
@@ -260,7 +285,10 @@ impl Trial {
         }
         assert_eq!(self.daemon.poll_failures(), PollFailures::default());
         let counters = self.daemon.upstream.server_counters(ServerId(7));
-        assert_eq!(counters.nxdomain, u32::from(matches!(mode, Mode::Negative)));
+        assert_eq!(
+            counters.nxdomain,
+            u32::from(matches!(mode, Mode::Negative | Mode::Bogus))
+        );
         println!(
             "{responses:?} {:?} {:?} {:?} {}",
             responses
@@ -296,6 +324,8 @@ pub fn verify() {
         Cname,
         Allowed,
         Blocked,
+        BlockedOpt,
+        Bogus,
         Error,
     ] {
         for n in [1, 2, 8] {
@@ -323,6 +353,7 @@ pub fn profile(mut measure: impl FnMut(&str, u32, &mut dyn FnMut() -> Vec<Client
         ("negative", Negative, 1, 1, true, 20_000),
         ("cname", Cname, 2, 4, true, 8_000),
         ("allowed", Allowed, 2, 4, true, 8_000),
+        ("blocked", BlockedOpt, 1, 4, false, 16_000),
     ] {
         let mut trial = Trial::new(mode, n, count, cache);
         let first = trial.run();

@@ -863,6 +863,62 @@ mod tests {
     }
 
     #[test]
+    fn failed_sink_preserves_servfail_and_adds_ede_only_with_opt() {
+        for with_opt in [false, true] {
+            let request = query(with_opt);
+            let mut response = PacketWriter::new(0x2930, 0x8180, 1232).unwrap();
+            response
+                .question(&Name::from_ascii("caller.test").unwrap(), 1, 1)
+                .unwrap();
+            response
+                .record_at(Section::Answer, 12, 1, 1, 60, &[192, 0, 2, 1])
+                .unwrap();
+            response
+                .record(Section::Additional, &Name::root(), 41, 1232, 0, &[])
+                .unwrap();
+            let mut calls = 0;
+            let result = finish_reply_with_edns(
+                &request,
+                &response.finish(),
+                &AddressPolicy::default(),
+                false,
+                1232,
+                &[1],
+                None,
+                None,
+                None,
+                Some(&mut |packet, _, _, _| {
+                    calls += 1;
+                    assert_eq!(Header::parse(packet)?.answers, 1);
+                    Err(WireError::Truncated)
+                }),
+                false,
+                Some(100),
+                false,
+            )
+            .unwrap();
+            assert_eq!(calls, 1);
+            assert!(result.bogus.is_none());
+            let header = Header::parse(&result.packet).unwrap();
+            assert_eq!(
+                (header.rcode(), header.answers, header.additionals),
+                (2, 0, u16::from(with_opt))
+            );
+            if with_opt {
+                let opt = find_pseudoheader(&result.packet, false)
+                    .unwrap()
+                    .opt
+                    .unwrap();
+                assert!(opt.dnssec_ok());
+                assert_eq!(
+                    opt.options().next().unwrap().unwrap(),
+                    (15, [0, 0].as_slice())
+                );
+            }
+        }
+    }
+
+    #[test]
     fn no_route_is_refused_with_not_ready_only_for_edns_clients() {
         let mut config = DnsConfig::default();
         config
