@@ -6,7 +6,8 @@ OpenWrt's patches; five ignored Rust tests run the same commands through the
 production cache. Both sides get the same frozen clock, so every answer, TTL,
 counter and record order has to agree. No socket is opened.
 
-Usage (Linux): c_cache_diff.py --reference DIR --out NEWDIR [suite ...]
+Usage (Linux): c_cache_diff.py --reference DIR --out NEWDIR [--sdk] [suite ...]
+--sdk builds both sides for AArch64 musl. See tools/audit/README.md.
 DIR is the output of build_reference.sh; docs/C_DIFFERENTIALS.md has the steps.
 """
 import argparse
@@ -143,7 +144,26 @@ def build_c(reference, driver, out):
     subprocess.run(["cc", *COPTS, '-DVERSION="2.93"', "-O2", "-Wall", "-Wextra", "-Werror", f"-I{objects}",
                     f"-I{deps / 'include'}", HERE / driver, *parts, renamed, f"-L{deps / 'lib'}",
                     f"-Wl,-rpath,{deps / 'lib'}", "-lubus", "-lubox", "-o", binary], check=True)
-    return binary
+
+
+def build_sdk(reference, drivers, out):
+    """Recompile the reference source set. Never link host objects into an SDK test."""
+    cc = os.environ["CC_aarch64_unknown_linux_musl"]
+    objects = reference / "dnsmasq"
+    flags = [cc, *COPTS, '-DVERSION="2.93"', "-O2", "-ffunction-sections", "-fdata-sections",
+             f"-I{objects}", f"-I{reference / 'deps/include'}"]
+    parts = []
+    for native in sorted(objects.glob("*.o")):
+        target = out / native.name
+        rename = ["-Dmain=reference_main"] if native.name == "dnsmasq.o" else []
+        subprocess.run([*flags, *rename, "-c", native.with_suffix(".c"), "-o", target], check=True)
+        parts.append(target)
+    # The drivers enter cache code directly, not the service entry point. Link
+    # only reachable sections. Any missing dependency is a hard linker error.
+    for driver in drivers:
+        inputs = [obj for obj in parts if obj.name != "cache.o" or "transfer" not in driver]
+        subprocess.run([*flags, "-Wall", "-Wextra", "-Werror", HERE / driver, *inputs,
+                        "-static", "-Wl,--gc-sections", "-o", out / Path(driver).stem], check=True)
 
 
 def build_rust():
@@ -160,7 +180,7 @@ def build_rust():
 
 
 def run_rust(binary, test, prefix, env):
-    result = subprocess.run([binary, test, "--ignored", "--exact", "--nocapture", "--test-threads=1"],
+    result = subprocess.run([*binary, test, "--ignored", "--exact", "--nocapture", "--test-threads=1"],
                             env={**os.environ, **{k: str(v) for k, v in env.items()}}, capture_output=True, text=True)
     if result.returncode or "test result: ok. 1 passed" not in result.stdout:
         raise SystemExit(f"{test} did not run and pass:\n{result.stdout[-2000:]}{result.stderr[-2000:]}")
@@ -170,7 +190,7 @@ def run_rust(binary, test, prefix, env):
 
 
 def run_c(binary, arguments, text=""):
-    return subprocess.run([binary, *arguments], input=text, capture_output=True, text=True, check=True).stdout.splitlines()
+    return subprocess.run([*binary, *arguments], input=text, capture_output=True, text=True, check=True).stdout.splitlines()
 
 
 def meaning(command, line):
@@ -303,6 +323,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--reference", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--sdk", action="store_true")
     p.add_argument("suites", nargs="*", default=list(SUITES))
     a = p.parse_args()
     reference, out = a.reference.resolve(), a.out.resolve()
@@ -314,12 +335,22 @@ def main():
     # The Rust tests insist that their input lies below a directory `private`.
     work = out / "private"
     work.mkdir(parents=True)
-    rust = build_rust()
+    drivers = sorted({SUITES[name][0] for name in a.suites})
+    if a.sdk:
+        if os.environ.get("CARGO_BUILD_TARGET") != "aarch64-unknown-linux-musl":
+            p.error("--sdk requires CARGO_BUILD_TARGET=aarch64-unknown-linux-musl")
+        runner = [os.environ["CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER"]]
+        build_sdk(reference, drivers, out)
+    else:
+        runner = []
+        for driver in drivers:
+            build_c(reference, driver, out)
+    rust = [*runner, build_rust()]
     failed = False
     for name in a.suites:
         driver, suite = SUITES[name]
         compare = Comparison(name)
-        suite(compare, build_c(reference, driver, out), rust, work / name)
+        suite(compare, [*runner, out / Path(driver).stem], rust, work / name)
         failed |= compare.different > 0
         print(f"{name}: {compare.steps} steps, {compare.different} differ, "
               f"{compare.unstable} where C varies between runs")

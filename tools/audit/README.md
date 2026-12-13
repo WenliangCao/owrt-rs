@@ -106,3 +106,46 @@ compare QEMU timings with native performance.
 
 `sizes.csv` compares default-feature service ELFs at 9ff2a206 and HEAD with
 the same linker flags. These are not PGO, packaged or compressed image sizes.
+
+## DNS cache and child-to-parent transfer
+
+With the same `T` as above, plus CMake, make, patch, binutils and xz, prepare
+a **native** reference. The SDK comparison recompiles its source list rather
+than using any host object. Run the comparisons independently: a mismatch exits
+nonzero. The two profiles can disagree, so report both. In particular, the C
+assignment of a negative remaining lifetime to `unsigned long` is not portable;
+a host result cannot define the target contract.
+
+```bash
+D=$T/cache
+mkdir "$D"
+curl -fsSL https://sources.openwrt.org/dnsmasq-2.93.tar.xz -o "$D/src.tar.xz"
+patches=https://raw.githubusercontent.com/openwrt/openwrt/64900e756efa667774214f9c6b17c113222e01f7/package/network/services/dnsmasq/patches
+curl -fsSL "$patches/100-remove-old-runtime-kernel-support.patch" -o "$D/100.patch"
+curl -fsSL "$patches/200-ubus_dns.patch" -o "$D/200.patch"
+(
+  cd "$D"
+  sha256sum -c - <<'HASHES'
+0c00d4e5c97c8306e5fb932b348b34269c9c29a0e7df0e8e82958b407092bc19  src.tar.xz
+abaf5832b92619d141d58a5a81ae785ba48f3f38f3bd41e2fdd4f42b66826a45  100.patch
+c1aaa1b2bec2d2519f40f3754a2c53be6fc1c213a17cd6a566116a3f109d7ed2  200.patch
+f4d6b5511e66b56027ba818d2a0e1dfe544077909d54921ad7a27b37abbb3719  ../ref/libubox.tar.gz
+2593c373bc43d7c7417d3585935913df0b375430a4365cec9f60a929e006b3af  ../ref/ubus.tar.gz
+HASHES
+  tar -xf src.tar.xz
+  for p in 100.patch 200.patch; do patch --fuzz=0 -d dnsmasq-2.93 -p1 < "$p"; done
+  for n in libubox ubus; do mkdir "$n"; tar --strip-components=1 -xf "../ref/$n.tar.gz" -C "$n"; done
+)
+sh tools/dnsmasq/build_reference.sh "$D/dnsmasq-2.93" "$D/libubox" "$D/ubus" "$D/ref"
+python3 -B tools/dnsmasq/test_c_cache_diff.py
+export CARGO_NET_OFFLINE=true
+# Native shell:
+python3 -B tools/dnsmasq/c_cache_diff.py --reference "$D/ref" --out "$D/native"
+# Separately, inside the SDK subshell:
+python3 -B tools/dnsmasq/c_cache_diff.py --reference "$D/ref" --out "$D/sdk" --sdk
+```
+
+To isolate a baseline, archive `components`, `tools/dnsmasq` and
+`rust-toolchain.toml` at 9ff2a206 and copy only the current `c_cache_diff.py`
+over the archived harness. Reuse the verified reference; choose fresh output
+paths. Do not run a listener or use a system configuration.
