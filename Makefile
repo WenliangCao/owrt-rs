@@ -4,7 +4,7 @@
 COMPONENTS := platform ubus uci reload-config logd httpd fw4 rpcd ubusd netifd procd dnsmasq/platform dnsmasq odhcpd
 VERSION ?= 25.12.6
 
-.PHONY: check-netlink-consts check-rlimit-consts test check-rust fmt-check check-tools check-benchmark check-toolchain check-toolchain-negative check-abi build apk image ci-image
+.PHONY: check-netlink-consts check-rlimit-consts test check-rust check-target fmt-check check-tools check-benchmark check-toolchain check-toolchain-negative check-abi build apk image ci-image
 
 # Host tooling (gates, release, device windows, benchmark analysis) is the
 # tools/owrt-tools crate; tools/owrt-tools.sh builds it and runs a subcommand.
@@ -16,6 +16,16 @@ test:
 
 check-rust:
 	@$(OWRT_TOOLS) rust-check check
+
+# Exercise shipping cfg branches. Clang compiles ring's freestanding C on
+# x86 hosts. The actual SDK link and image checks stay in release-image.
+check-target:
+	@set -e; for c in $(COMPONENTS); do \
+		echo "checking aarch64 musl: $$c"; \
+		CC_aarch64_unknown_linux_musl=clang CARGO_INCREMENTAL=0 RUSTFLAGS=-Dwarnings \
+		sh tools/cargo.sh check --release --locked --target aarch64-unknown-linux-musl \
+		  --manifest-path components/$$c/Cargo.toml; \
+	done
 
 fmt-check:
 	@$(OWRT_TOOLS) rust-check fmt-check
@@ -30,9 +40,9 @@ check-toolchain:
 	@id=$$(sh tools/toolchain_identity.sh) || exit 1; \
 	echo "$$id" | grep -E '^(channel|cargo_version|rustc_version|official)=' | sed 's/=/: /'; \
 	channel=$$(echo "$$id" | sed -n 's/^channel=//p'); \
-	for c in $(COMPONENTS); do \
-		have=$$(sed -n 's/^rust-version = "\(.*\)"/\1/p' components/$$c/Cargo.toml); \
-		[ "$$have" = "$$channel" ] || { echo "components/$$c: rust-version $$have != $$channel" >&2; exit 1; }; \
+	for c in $(addprefix components/,$(COMPONENTS)) tools/benchmark tools/owrt-tools; do \
+		have=$$(sed -n 's/^rust-version = "\(.*\)"/\1/p' $$c/Cargo.toml); \
+		[ "$$have" = "$$channel" ] || { echo "$$c: rust-version $$have != $$channel" >&2; exit 1; }; \
 	done; \
 	echo "toolchain: pinned and consistent"
 
@@ -61,7 +71,7 @@ check-tools:
 	@sh tools/native_trial_guard_selftest.sh
 	@sh tools/check_network_config_selftest.sh
 	@bash tools/netifd_config_diff.sh --selftest
-	@python3 -B -m unittest discover -s tools -p 'test_*.py'
+	@python3 -B tools/check_python.py
 
 # The load generator must reject failed requests and count every operation
 # (the fw4 CLI and isolated.sh gate tests are integration tests of the crate).

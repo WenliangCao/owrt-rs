@@ -41,6 +41,13 @@ class Repository(unittest.TestCase):
     def setUpClass(cls):
         cls.tracked = git_paths("ls-files", "-z")
 
+    def test_target_inventory_matches_component_manifests(self):
+        makefile = (ROOT / "Makefile").read_text()
+        names = re.search(r"^COMPONENTS := (.+)$", makefile, re.M)[1].split()
+        components = [p for p in self.tracked if p.startswith("components/")
+                      and p.endswith("/Cargo.toml") and p != "components/dnsmasq/fuzz/Cargo.toml"]
+        self.assertCountEqual(components, [f"components/{name}/Cargo.toml" for name in names])
+
     def test_artifacts_stay_local(self):
         # .gitignore alone does not catch already tracked or force-added files.
         ignored = git_paths("ls-files", "-z", "--cached", "--ignored", "--exclude-from=.gitignore")
