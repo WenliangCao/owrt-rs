@@ -1,0 +1,155 @@
+file	line	function	rust	evidence	scope	boundary
+config.c	75	config_dhcp_get	config::Dhcp::default; client::Client::reset	CFG/SIM	model	per-interface instance instead of global reset
+config.c	79	config_dhcp_reset	config::Dhcp::default; client::Client::reset	CFG/SIM	model	per-interface instance instead of global reset
+config.c	116	config_set_release	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	120	config_set_dscp	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	129	config_set_sk_priority	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	138	config_set_client_options	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	146	config_set_request_addresses	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	162	config_set_request_prefix	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	183	config_set_force_prefix	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	192	config_set_stateful_only	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	196	config_set_allow_slaac_only	config::Config::parse; bus::configure	CFG/BUS/CLI	diff	selected CLI policies; kernel effects need D1
+config.c	200	config_clear_requested_options	config::Dhcp::add_request; bus::configure; encode::Outbound::encode	CFG/BUS/CLI	diff	checked CLI order; ubus prepends requests
+config.c	204	config_add_requested_options	config::Dhcp::add_request; bus::configure; encode::Outbound::encode	CFG/BUS/CLI	diff	checked CLI order; ubus prepends requests
+config.c	219	config_clear_send_options	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	223	config_add_send_options	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	236	config_set_rtx_delay_max	bus::retry; bus::configure; timer::Transaction::tick	BUS/TIMER	model	custom timers and bounds; no wall-clock parity claim
+config.c	246	config_set_rtx_timeout_init	bus::retry; bus::configure; timer::Transaction::tick	BUS/TIMER	model	custom timers and bounds; no wall-clock parity claim
+config.c	256	config_set_rtx_timeout_max	bus::retry; bus::configure; timer::Transaction::tick	BUS/TIMER	model	custom timers and bounds; no wall-clock parity claim
+config.c	266	config_set_rtx_rc_max	bus::retry; bus::configure; timer::Transaction::tick	BUS/TIMER	model	custom timers and bounds; no wall-clock parity claim
+config.c	276	config_set_irt_default	bus::retry; bus::configure; timer::Transaction::tick	BUS/TIMER	model	custom timers and bounds; no wall-clock parity claim
+config.c	286	config_set_irt_min	bus::retry; bus::configure; timer::Transaction::tick	BUS/TIMER	model	custom timers and bounds; no wall-clock parity claim
+config.c	296	config_set_rand_factor	bus::retry; bus::configure; timer::Transaction::tick	BUS/TIMER	model	custom timers and bounds; no wall-clock parity claim
+config.c	306	config_set_auth_protocol	config::Authentication; bus::configure; receive::Reconfigure	BUS/AUTH	model	in-memory key and token; no persistent replay state
+config.c	322	config_set_auth_token	config::Authentication; bus::configure; receive::Reconfigure	BUS/AUTH	model	in-memory key and token; no persistent replay state
+config.c	330	config_set_client_opt_cfg	config::SEND_OPTIONS; config::internal	CFG/WIRE	review	static opt table replaces client opt callback
+config.c	335	config_parse_opt_u8	config::Encoding::Hex; wire::unhex	CFG/CLI	diff	hex input including vendor class
+config.c	347	config_parse_opt_string	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	380	config_parse_opt_dns_string	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	417	config_parse_opt_ip6	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	451	config_parse_opt_user_class	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	489	config_state_find_opt	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	503	config_add_opt	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	522	config_parse_opt_data	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	556	config_parse_opt	config::Dhcp::option; wire::Options; bus::configure	CFG/BUS/CLI	diff	valid option syntaxes and packet bytes; not libc error text
+config.c	617	config_apply_dhcp_rtx	bus::retry; bus::configure; timer::Transaction::tick	BUS/TIMER	model	custom timers and bounds; no wall-clock parity claim
+dhcpv6.c	270	ntohl_unaligned	wire::u32be	TLV/WIRE	diff	safe byte extraction
+dhcpv6.c	278	dhcpv6_next_state	client::Phase; client::Client::drive; runtime::Driver::turn	SIM/TIMER	model	stable states not transient dispatcher PCs
+dhcpv6.c	284	dhcpv6_prev_state	client::Phase; client::Client::drive; runtime::Driver::turn	SIM/TIMER	model	stable states not transient dispatcher PCs
+dhcpv6.c	290	dhcpv6_inc_counter	client::Statistics; bus::statistics; bus::dispatch	SIM/BUS	model	saturating counts; malformed attribution can differ
+dhcpv6.c	338	dhcpv6_msg_to_str	main::Config::log; config::Exchange; receive::Status	CLI	review	diagnostic words and verbosity not verbatim
+dhcpv6.c	378	dhcpv6_status_code_to_str	main::Config::log; config::Exchange; receive::Status	CLI	review	diagnostic words and verbosity not verbatim
+dhcpv6.c	409	dhcpv6_state_to_str	client::Client::label; client::Client::event_label	SIM/BLOB	model	two passive labels differential; subscriber dispatch model only
+dhcpv6.c	486	fd_set_nonblocking	platform::odhcp6c::Endpoint; runtime::Linux::wait	ABI/D1	target	live fd and poll
+dhcpv6.c	507	dhcpv6_get_socket	platform::odhcp6c::Endpoint; runtime::Linux::wait	ABI/D1	target	live fd and poll
+dhcpv6.c	512	dhcpv6_get_state	client::Phase; client::Client::drive; runtime::Driver::turn	SIM/TIMER	model	stable states not transient dispatcher PCs
+dhcpv6.c	517	dhcpv6_set_state	client::Phase; client::Client::drive; runtime::Driver::turn	SIM/TIMER	model	stable states not transient dispatcher PCs
+dhcpv6.c	523	dhcpv6_get_state_timeout	runtime::timeout; runtime::Driver::next; client::Client::next	TIMER/SIM	model	absolute deadlines replace global timeout
+dhcpv6.c	528	dhcpv6_set_state_timeout	runtime::timeout; runtime::Driver::next; client::Client::next	TIMER/SIM	model	absolute deadlines replace global timeout
+dhcpv6.c	535	dhcpv6_reset_state_timeout	runtime::timeout; runtime::Driver::next; client::Client::next	TIMER/SIM	model	absolute deadlines replace global timeout
+dhcpv6.c	540	dhcpv6_get_stats	client::Statistics; bus::statistics; bus::dispatch	SIM/BUS	model	saturating counts; malformed attribution can differ
+dhcpv6.c	545	dhcpv6_reset_stats	client::Statistics; bus::statistics; bus::dispatch	SIM/BUS	model	saturating counts; malformed attribution can differ
+dhcpv6.c	550	dhcpv6_generate_iface_iaid	encode::Identity::new	WIRE	diff	synthetic wan6
+dhcpv6.c	567	init_dhcpv6	platform::odhcp6c::Endpoint::dhcp; link::Link::identity; encode::Identity	WIRE/ABI/D1	target	identity and default ORO differential; bind and kernel options not run
+dhcpv6.c	733	dhcpv6_get_ia_mode	client::Phase::discover; client::Client::promote	SIM/WIRE	model	force, try, no-IA modes
+dhcpv6.c	745	dhcpv6_send	encode::Outbound::encode; link::Link::transmit	WIRE/SIM/D1	diff	six output types; destination and kernel pending
+dhcpv6.c	1078	dhcpv6_rand_delay	timer::jitter; timer::interval	TIMER	model	deterministic entropy; no distribution claim
+dhcpv6.c	1087	dhcpv6_response_is_valid	receive::Envelope::read; runtime::Driver::packets	WIRE/TLV/SIM	diff	generated documentation-address packets only
+dhcpv6.c	1239	dhcpv6_handle_reconfigure	receive::Reconfigure::accept; client::Maintenance	AUTH	model	RFC 9915 XID and server ID correction
+dhcpv6.c	1285	dhcpv6_handle_advert	client::Client::receive; client::Client::promote	WIRE/SIM	diff	valid NA and NA+PD adverts; fallback separately simulated
+dhcpv6.c	1414	dhcpv6_commit_advert	client::Client::receive; client::Client::promote	WIRE/SIM	diff	valid NA and NA+PD adverts; fallback separately simulated
+dhcpv6.c	1419	dhcpv6_handle_rebind_reply	client::Client::receive; client::Maintenance::Rebind	SIM	model	alternate peer; no live rebind
+dhcpv6.c	1429	dhcpv6_handle_reply	receive::Applied::read; receive::Services::parse; lease::Bindings::apply	WIRE/ENV/BLOB/IA	diff	IA and service fixture matrix; not every combination
+dhcpv6.c	1766	dhcpv6_parse_ia	receive::Applied::read; receive::Services::parse; lease::Bindings::apply	WIRE/ENV/BLOB/IA	diff	IA and service fixture matrix; not every combination
+dhcpv6.c	1961	dhcpv6_calc_refresh_timers	lease::Bindings::timers; client::Client::next	IA/SIM	model	absolute monotonic deadlines
+dhcpv6.c	2020	dhcpv6_log_status_code	main::Config::log; config::Exchange; receive::Status	CLI	review	diagnostic words and verbosity not verbatim
+dhcpv6.c	2043	dhcpv6_handle_status_code	receive::Applied::read; lease::Association::error; client::Client::receive	SIM/IA	model	NoBinding, retry, multicast, partial leases
+dhcpv6.c	2081	dhcpv6_handle_ia_status_code	receive::Applied::read; lease::Association::error; client::Client::receive	SIM/IA	model	NoBinding, retry, multicast, partial leases
+dhcpv6.c	2117	dhcpv6_add_server_cand	client::Candidates; client::Client::promote	SIM/WIRE	model	bounded top five; no shared raw state
+dhcpv6.c	2145	dhcpv6_clear_all_server_cand	client::Candidates; client::Client::promote	SIM/WIRE	model	bounded top five; no shared raw state
+dhcpv6.c	2158	dhcpv6_promote_server_cand	client::Candidates; client::Client::promote	SIM/WIRE	model	bounded top five; no shared raw state
+dhcpv6.c	2248	dhcpv6_send_request	client::Client::drive; client::Client::stop; timer::Transaction::tick	SIM/TIMER	model	Release fire once; Decline policy but no upstream caller
+dhcpv6.c	2355	dhcpv6_receive_response	runtime::Driver::packets; platform::odhcp6c::Endpoint::receive	SIM/ABI/D1	target	synthetic metadata; kernel recvmsg not run
+dhcpv6.c	2424	dhcpv6_state_processing	client::Phase; client::Client::drive; runtime::Driver::turn	SIM/TIMER	model	stable states not transient dispatcher PCs
+odhcp6c.c	73	odhcp6c_cleanup	main::Pidfile::drop; runtime::run	D1	target	daemon lifetime and pidfile cleanup on target
+odhcp6c.c	98	__iflog	main::Config::log	CLI/D1	review	stderr and LOG_DAEMON level; /dev/log pending
+odhcp6c.c	221	main	main::main; config::Config::parse; runtime::run; runtime::Driver::turn	CLI/CFG/SIM/D1	target	help and scheduler covered; privileged daemon lifecycle pending
+odhcp6c.c	868	usage	main::main; usage.txt	CLI	diff	published AArch64 stderr and exit
+odhcp6c.c	914	odhcp6c_get_milli_time	runtime::clock; wire::Time; wire::Deadline	TIMER/RA	model	injected monotonic epoch
+odhcp6c.c	923	odhcp6c_resize_state	ra::update; lease::Bindings; receive::Services; client::Candidates	RA/IA/SIM	model	owned typed collections, no generic erase or move
+odhcp6c.c	941	odhcp6c_server_advertised	ra::RouterState::advertises_dhcp	SIM	model	M/O retained independently of preference
+odhcp6c.c	961	odhcp6c_signal_process	platform::odhcp6c::take_signals; runtime::Driver::turn	SIM/ABI/D1	model	stop dominates simultaneous restart and renew
+odhcp6c.c	990	odhcp6c_clear_state	ra::update; lease::Bindings; receive::Services; client::Candidates	RA/IA/SIM	model	owned typed collections, no generic erase or move
+odhcp6c.c	995	odhcp6c_add_state	ra::update; lease::Bindings; receive::Services; client::Candidates	RA/IA/SIM	model	owned typed collections, no generic erase or move
+odhcp6c.c	1007	odhcp6c_insert_state	ra::update; lease::Bindings; receive::Services; client::Candidates	RA/IA/SIM	model	owned typed collections, no generic erase or move
+odhcp6c.c	1026	odhcp6c_remove_state	ra::update; lease::Bindings; receive::Services; client::Candidates	RA/IA/SIM	model	owned typed collections, no generic erase or move
+odhcp6c.c	1039	odhcp6c_move_state	ra::update; lease::Bindings; receive::Services; client::Candidates	RA/IA/SIM	model	owned typed collections, no generic erase or move
+odhcp6c.c	1050	odhcp6c_get_state	ra::update; lease::Bindings; receive::Services; client::Candidates	RA/IA/SIM	model	owned typed collections, no generic erase or move
+odhcp6c.c	1057	odhcp6c_find_entry	ra::update; ra::refresh; lease::Bindings::apply	RA/ENV/IA	diff	changed identity, finite holdoff, and withdrawals
+odhcp6c.c	1073	odhcp6c_update_entry	ra::update; ra::refresh; lease::Bindings::apply	RA/ENV/IA	diff	changed identity, finite holdoff, and withdrawals
+odhcp6c.c	1101	odhcp6c_expire_list	ra::RouterState::expire; lease::Bindings::expire	RA/IA/SIM	model	PD survives to callback
+odhcp6c.c	1139	odhcp6c_expire	ra::RouterState::expire; lease::Bindings::expire	RA/IA/SIM	model	PD survives to callback
+odhcp6c.c	1154	odhcp6c_elapsed	runtime::clock; wire::Time; wire::Deadline	TIMER/RA	model	injected monotonic epoch
+odhcp6c.c	1159	odhcp6c_random	runtime::random; timer::Transaction::tick	TIMER/SIM	model	interrupt and retry
+odhcp6c.c	1164	odhcp6c_is_bound	client::Client::is_bound	SIM/ENV	diff	stateful and stateless exports
+odhcp6c.c	1169	odhcp6c_addr_in_scope	link::in_scope; link::Link::transmit	LINK/D1	model	synthetic proc text, no packet delivery
+odhcp6c.c	1232	sighandler	platform::odhcp6c::take_signals; runtime::Driver::turn	SIM/ABI/D1	model	stop dominates simultaneous restart and renew
+odhcp6c.c	1244	notify_state_change	runtime::Driver::publish; hooks::Hooks::submit; bus::Bus::notify	HOOK/ENV/BLOB/D2	model	process ABI and state data, not netifd application
+odhcp6c.c	1253	odhcp6c_find_opt	config::internal; config::requested; config::SEND_OPTIONS	CFG/WIRE	model	static typed classification
+odhcp6c.c	1267	odhcp6c_find_opt_by_name	config::internal; config::requested; config::SEND_OPTIONS	CFG/WIRE	model	static typed classification
+odhcp6c.h	617	odhcp6c_is_multicast_ether_addr	link::eui; link::LinkState::observe	LINK	model	Ethernet EUI-64; non-Ethernet target D1
+odhcp6c.h	622	odhcp6c_is_zero_ether_addr	link::eui; link::LinkState::observe	LINK	model	Ethernet EUI-64; non-Ethernet target D1
+odhcp6c.h	628	odhcp6c_is_valid_ether_addr	link::eui; link::LinkState::observe	LINK	model	Ethernet EUI-64; non-Ethernet target D1
+ra.c	77	ra_init	platform::odhcp6c::Endpoint::router; link::Link::new	ABI/D1	target	raw socket, membership, filter, RTM_GETLINK
+ra.c	221	ra_send_rs	ra::Solicitations::take; link::Link::solicit	RA/SIM/D1	model	timing and length only, no live send
+ra.c	239	pref_to_priority	ra::Preference::parse; ra::Route::metric	RA/ENV	diff	high, medium, low, header vs RIO
+ra.c	247	ra_link_up	link::LinkState::observe; runtime::Driver::turn	LINK/SIM/D1	model	synthetic link notifications
+ra.c	292	ra_icmpv6_valid	ra::Nd::parse; ra::RouterState::receive; runtime::Driver::routers	RA/ENV/BLOB	diff	valid examples and separate intentional differences
+ra.c	318	ra_set_hoplimit	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
+ra.c	328	ra_set_mtu	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
+ra.c	338	ra_set_reachable	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
+ra.c	348	ra_set_retransmit	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
+ra.c	358	ra_generate_addr_eui64	link::eui; link::local_id; link::Link::interface	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
+ra.c	405	ra_generate_addr_ll	link::eui; link::local_id; link::Link::interface	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
+ra.c	442	ra_generate_addr_rand	link::eui; link::local_id; link::Link::interface	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
+ra.c	459	ra_generate_addr	link::eui; link::local_id; link::Link::interface	LINK/RA/D1	target	fixed and Ethernet fixtures; actual interface source selection pending
+ra.c	482	ra_get_hoplimit	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
+ra.c	487	ra_get_mtu	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
+ra.c	492	ra_get_reachable	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
+ra.c	497	ra_get_retransmit	ra::RouterState::receive; event::View::project	RA/ENV/BLOB	diff	hop, MTU, reachable, retransmit
+ra.c	502	ra_process	ra::Nd::parse; ra::RouterState::receive; runtime::Driver::routers	RA/ENV/BLOB	diff	valid examples and separate intentional differences
+script.c	48	script_sighandle	hooks::Hooks::submit; hooks::Hooks::service; config::Config::parse	HOOK/SIM	model	bounded cancellation and resume; no signal races on live netifd
+script.c	59	script_init	hooks::Hooks::submit; hooks::Hooks::service; config::Config::parse	HOOK/SIM	model	bounded cancellation and resume; no signal races on live netifd
+script.c	68	script_unhexlify	wire::unhex; wire::hex	CFG/ENV	model	bounded hex forms
+script.c	87	script_hexlify	wire::unhex; wire::hex	CFG/ENV	model	bounded hex forms
+script.c	97	ipv6_to_env	event::View::project; event::Sink; event::Entry	ENV	diff	named fields, order, empty vs absent
+script.c	122	fqdn_to_env	event::View::project; event::Sink; event::Entry	ENV	diff	named fields, order, empty vs absent
+script.c	151	string_to_env	event::View::project; event::Sink; event::Entry	ENV	diff	named fields, order, empty vs absent
+script.c	166	bin_to_env	event::View::project; event::Sink; event::Entry	ENV	diff	named fields, order, empty vs absent
+script.c	193	entry_to_env	event::View::project; event::Sink; event::Entry	ENV	diff	named fields, order, empty vs absent
+script.c	274	search_to_env	event::View::project; event::Sink; event::Entry	ENV	diff	named fields, order, empty vs absent
+script.c	303	int_to_env	event::View::project; event::Sink; event::Entry	ENV	diff	named fields, order, empty vs absent
+script.c	315	s46_to_env_portparams	event::Sink::map; event::Rule::text	ENV/S46	diff	MAP-E, MAP-T and LW4o6
+script.c	330	s46_to_env	event::Sink::map; event::Rule::text	ENV/S46	diff	MAP-E, MAP-T and LW4o6
+script.c	444	script_call	hooks::launch; hooks::Plan; event::View::env	HOOK/ENV/D2	diff	environment projection plus real fixture child, no user script
+ubus.c	191	ubus_disconnect_cb	bus::Bus::reconnect; bus::Bus::service	BUS/D2	target	transport and reconnect require target
+ubus.c	202	ubus_init	bus::Bus::reconnect; bus::Bus::service	BUS/D2	target	transport and reconnect require target
+ubus.c	222	ubus_get_ctx	bus::Bus::reconnect; bus::Bus::service	BUS/D2	target	transport and reconnect require target
+ubus.c	227	ubus_destroy	bus::Bus::reconnect; bus::Bus::service	BUS/D2	target	transport and reconnect require target
+ubus.c	240	ipv6_to_blob	event::View::blob; event::Sink; event::Entry::blob	BLOB	diff	byte projection; not broker delivery
+ubus.c	256	fqdn_to_blob	event::View::blob; event::Sink; event::Entry::blob	BLOB	diff	byte projection; not broker delivery
+ubus.c	282	bin_to_blob	event::View::blob; event::Sink; event::Entry::blob	BLOB	diff	byte projection; not broker delivery
+ubus.c	300	entry_to_blob	event::View::blob; event::Sink; event::Entry::blob	BLOB	diff	byte projection; not broker delivery
+ubus.c	369	search_to_blob	event::View::blob; event::Sink; event::Entry::blob	BLOB	diff	byte projection; not broker delivery
+ubus.c	392	s46_to_blob_portparams	event::Sink::map; event::Rule::blob	BLOB/S46	diff	RFC 7598 DMR correction
+ubus.c	409	s46_to_blob	event::Sink::map; event::Rule::blob	BLOB/S46	diff	RFC 7598 DMR correction
+ubus.c	539	states_to_blob	event::View::blob; event::Sink; event::Entry::blob	BLOB	diff	byte projection; not broker delivery
+ubus.c	637	ubus_handle_get_stats	bus::dispatch; bus::statistics; event::View::blob	BUS/BLOB	model	get-state payload differential; dispatch unit
+ubus.c	664	ubus_handle_reset_stats	bus::dispatch; bus::statistics; event::View::blob	BUS/BLOB	model	get-state payload differential; dispatch unit
+ubus.c	673	ubus_handle_get_state	bus::dispatch; bus::statistics; event::View::blob	BUS/BLOB	model	get-state payload differential; dispatch unit
+ubus.c	684	ubus_handle_reconfigure_dhcp_rtx	bus::configure; bus::retry	BUS/TIMER	model	atomic candidate; validation differences
+ubus.c	722	ubus_handle_reconfigure_dhcp	bus::configure; bus::retry	BUS/TIMER	model	atomic candidate; validation differences
+ubus.c	974	ubus_handle_renew	bus::dispatch; runtime::Driver::turn	BUS/SIM/D2	model	signals and control enums; broker pending
+ubus.c	982	ubus_handle_release	bus::dispatch; runtime::Driver::turn	BUS/SIM/D2	model	signals and control enums; broker pending
+ubus.c	990	ubus_dhcp_event	bus::Bus::notify; client::Client::event_label	BLOB/SIM/D2	target	labels and bodies tested; subscription delivery pending

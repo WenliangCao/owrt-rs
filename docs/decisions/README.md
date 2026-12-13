@@ -36,3 +36,4 @@
 | [0034](0034-netifd-encodable-prefix-offsets.md) | netifd 子网偏移必须可编码 | 有效 |
 
 | [0035](0035-s4-idempotent-p1l.md) | S4 已满足的 P1l 列表不重复写入 | 有效 |
+| [0037](0037-native-odhcp6c.md) | 选装原生 odhcp6c：RA 偏好、事件合同与独立恢复 | 可选，默认关闭 |

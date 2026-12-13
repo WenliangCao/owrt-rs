@@ -1,0 +1,15 @@
+scenario,build,delta_iterations,requests,request_bytes,free_calls
+positive_control,C-Os,4000,4000,64000,4000
+positive_control,Rust,4000,4000,64000,4000
+redundant,C-Os,4000,0,0,0
+redundant,Rust,4000,0,0,0
+accepted,C-Os,4000,0,0,0
+accepted,Rust,4000,0,0,0
+solicit,C-Os,4000,0,0,0
+solicit,Rust,4000,0,0,0
+interval10,C-Os,4000,0,0,0
+interval10,Rust,4000,0,0,0
+preference60,C-Os,4000,0,0,0
+preference60,Rust,4000,0,0,0
+dns10,C-Os,4000,0,0,0
+dns10,Rust,4000,0,0,0
