@@ -368,14 +368,8 @@ pub fn revert(ctx: &mut Context, ptr: &mut Ptr) -> Result<()> {
     let package = ctx.root[pidx].name.clone();
     let section = ptr.section.clone();
     let option = ptr.option.clone();
-    ctx.root.remove(pidx);
     filter_delta(ctx, &package, section.as_deref(), option.as_deref());
-    let newidx = file::load(ctx, &package)?;
-    // keep the caller's index stable
-    if newidx != pidx && pidx < ctx.root.len() {
-        let p = ctx.root.remove(newidx);
-        ctx.root.insert(pidx, p);
-    }
+    file::refresh(ctx, pidx, |ctx| Ok((file::load(ctx, &package)?, ())))?;
     ptr.p = Some(pidx);
     ctx.err = None;
     Ok(())
