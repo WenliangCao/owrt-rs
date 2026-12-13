@@ -32,10 +32,10 @@ fn main() {
     // Count live bytes after keep, explicit removal and release of the returned path.
     let start = heap::live();
     let dir = util::TempDir::try_new("audit-temp-dir").unwrap();
-    let capacity = dir.path().as_os_str().len();
+    let len = dir.path().as_os_str().len();
     let kept = dir.keep();
     std::fs::remove_dir(&kept).unwrap();
     drop(kept);
     let delta = heap::live() - start;
-    eprintln!("tempdir path length {capacity}, residual live bytes {delta}");
+    eprintln!("tempdir path length {len}, residual live bytes {delta}");
 }

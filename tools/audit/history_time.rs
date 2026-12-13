@@ -30,14 +30,14 @@ pub fn samples() -> Vec<i64> {
 
 pub fn means() -> impl Iterator<Item = (&'static str, u32, Vec<stats::Num>)> {
     [
-        ("mean-21", 21, 400_000),
-        ("mean-100000", 100_000, 80),
-        ("mean-mixed-100000", 100_000, 25),
+        ("mean-21", 21, 400_000, false),
+        ("mean-100000", 100_000, 80, false),
+        ("mean-mixed-100000", 100_000, 25, true),
     ]
     .into_iter()
-    .map(|(label, n, k)| {
+    .map(|(label, n, k, mixed)| {
         let mut values: Vec<_> = (1..=n).map(stats::Num::Int).collect();
-        let expected = if label.contains("mixed") {
+        let expected = if mixed {
             *values.last_mut().unwrap() = stats::Num::Float(n as f64);
             stats::Num::Float((n + 1) as f64 / 2.)
         } else if n % 2 == 1 {
