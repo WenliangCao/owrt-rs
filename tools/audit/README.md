@@ -6,6 +6,18 @@ Linux. Fetch the PR history and tags, not just the merge commit. Snapshots use
 device or running service is needed. Keep the scratch directory outside the
 checkout; use a different path for every run. No test output belongs in Git.
 
+## Static ledger
+
+`python3 -B tools/audit/check_review.py --checkout` checks the
+[review descriptor](../../docs/reviews/engineering-review.json) and
+[Rust ledger](../../docs/reviews/engineering-rust.csv) against both pinned Git trees.
+Omit `--checkout` to check the historical snapshots after later development.
+`original` means the file was read by source intervals at the initial
+snapshot and is unchanged; `patched` adds review of every zero-context
+diff hunk; `new` covers a complete added file. The script can verify
+identities, ranges of change and declared rules, **not** the quality of a
+reading, behavior, mutation sensitivity, target verification or deployment.
+
 ## Prepare inputs
 
 Use Bash, Python 3.10+, GNU tar, Git, curl, taskset, a C compiler, pkg-config,
