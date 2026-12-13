@@ -5,9 +5,11 @@ Only a fresh copy of the public v0.4.1 release is changed. No package scripts,
 chroot, service, network, guest /sbin/sysupgrade or device is used.
 """
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess as sp
@@ -49,6 +51,42 @@ def applets(root, qemu):
                     f"entry failed {name}: {run.stderr[:100]!r}")
             answers[(name, body)] = run.stdout
     return answers
+
+
+def startup_cost(root, native, small, qemu, work):
+    """Like #27 measure.trace: count guest instructions, NOT elapsed cycles.
+
+    Keep the interpreter and startup relocations. No POST body, service,
+    session, command, network or system action. The side effects and exit
+    status must still match with and without tracing.
+    """
+    cmd = [qemu, "-cpu", "cortex-a53", "-L", root, "-0", "cgi-exec"]
+    env = {"CONTENT_TYPE": "application/x-www-form-urlencoded", "CONTENT_LENGTH": "0"}
+    expected = b"Status: 400 Invalid form data\r\nContent-Type: text/plain\r\n\r\nInvalid form data\n"
+    results = {}
+    paths = [("stock", root / TARGET), ("shared", native), ("standalone", small)]
+    for name, elf in paths:
+        if not elf:
+            continue
+
+        def run(*options):
+            result = sp.run([*cmd, *options, elf], env=env, input=b"", timeout=90,
+                            capture_output=True)
+            require(result.returncode == 255 and result.stdout == expected, "startup response")
+            return result.stderr
+
+        run()
+        log = work / "guest.trace"
+        counts = []
+        for _ in range(2):
+            run("-one-insn-per-tb", "-d", "exec,nochain", "-D", log)
+            with log.open("rb") as f:
+                counts.append(sum(line.startswith(b"Trace ") for line in f))
+            log.unlink()
+        calls = Counter(re.findall(r"^\d+ (\w+)\(", run("-strace").decode(), re.MULTILINE))
+        require(min(counts) > 0 and calls["exit_group"] == 1, "QEMU trace format")
+        results[name] = {"guest_instructions": counts, "guest_calls": dict(sorted(calls.items()))}
+    return results
 
 
 def packages(root):
@@ -163,7 +201,8 @@ def check(host, image, base, native, small, qemu, work):
     require(packages(root) == expected and not backup.exists() and not (root / SELECTOR).exists()
             and sha(helper) == STOCK_SHA and sha(root / "sbin/sysupgrade") == old_upgrade,
             "rollback drift")
-    return {"root_sha256": ROOT_SHA, "sdk_apk_sha256": SDK_APK, "sdk_mksquashfs_sha256": SDK_MK,
+    return {"startup": startup_cost(root, native, small, qemu, work),
+            "root_sha256": ROOT_SHA, "sdk_apk_sha256": SDK_APK, "sdk_mksquashfs_sha256": SDK_MK,
             "elf_bytes": {k: v.stat().st_size for k, v in
                           (("httpd_before", base), ("httpd_after", native),
                            ("cgi_stock", helper), ("standalone", small)) if v},

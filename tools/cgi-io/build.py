@@ -77,7 +77,7 @@ def rust_build(tree, out, destination, extra_flags=()):
     (out / destination).chmod(0o700)
 
 
-def compile_rust(out, paths, meter):
+def compile_rust(out, paths, meter, producer):
     tree = out / "components"
     for crate in ("platform", "ubus", "httpd"):
         shutil.copytree(REPO / "components" / crate, tree / crate,
@@ -101,6 +101,13 @@ def compile_rust(out, paths, meter):
     mod.write_text(replace(text, "session_access(&mut bus, sid, grant)", "{" + witness + "}")
                    .replace("let mut bus = None;", "").replace("drop(bus);", ""))
     form.write_text(replace(form.read_text(), 'c"/sbin/sysupgrade"', f'c"{paths["PROBE"]}"'))
+    if producer:
+        platform = tree / "platform/src/httpd.rs"
+        call = "unsafe { execve(program.as_ptr(), args.as_ptr(), envp.as_ptr()) };"
+        marker = 'unsafe extern "C" { fn producer_snapshot(); } unsafe { producer_snapshot() };'
+        platform.write_text(replace(platform.read_text(), call, marker + call))
+        rust_build(tree, out, "rust-meter", meter)
+        return
     # Only the disposable replay has unused wire functions.
     rust_build(tree, out, "rust")
     if meter:
@@ -127,7 +134,7 @@ def compile_rust(out, paths, meter):
     rust_build(tree, out, "reread")
 
 
-def build(out, source, busybox, extra, *, metered=True):
+def build(out, source, busybox, extra, *, metered=True, producer=False):
     check(not os.environ.get("CARGO_BUILD_TARGET"), "use a host build environment")
     check(all(re.fullmatch(r"/[A-Za-z0-9._/-]+", str(v)) for v in (out, busybox, extra)),
           "use fixture paths without spaces or shell metacharacters")
@@ -141,7 +148,8 @@ def build(out, source, busybox, extra, *, metered=True):
     meter = None
     if metered:
         obj = out / "meter.o"
-        sp.run(["cc", "-O2", "-fPIC", "-c", HERE / "meter.c", "-o", obj], check=True)
+        define = ["-DCGI_PRODUCER"] if producer else []
+        sp.run(["cc", "-O2", "-fPIC", *define, "-c", HERE / "meter.c", "-o", obj], check=True)
         meter = [obj, "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=fork"]
     compile_c(source, busybox, out, paths, meter)
-    compile_rust(out, paths, meter)
+    compile_rust(out, paths, meter, producer)

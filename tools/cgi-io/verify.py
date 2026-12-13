@@ -70,7 +70,8 @@ def invoke(out, variant, request, metered=False):
         check(len(rows) == 2 and len(counters.get("alloc", [])) == 5
               and len(counters.get("io", [])) == 3, f"missing counters: {rows}")
         metrics = counters["alloc"] + counters["io"]
-        expected = 2 if variant == "c-meter" and request.entry == "upload" else 0
+        forks = {"upload": 2, "backup": 1, "exec": 1, "download": 0}
+        expected = forks[request.entry] if variant == "c-meter" else 0
         check(metrics[5] == expected, f"unexpected direct forks: {metrics[5]}")
     else:
         check(not proc.stderr, f"unexpected stderr: {proc.stderr[:160]}")
@@ -233,18 +234,39 @@ def benchmarks(out):
     return results
 
 
+def producer_profile(out):
+    output = {}
+    for entry, body in (("backup", encoded()), ("exec", encoded(command=str(out / "probe") + " exact"))):
+        request = Request(entry, body)
+        expected = invoke(out, "c", request)[0]
+        check(expected[0] == 0 and expected[1].startswith(b"Status: 200 OK"), "producer baseline")
+        output[entry] = {}
+        for variant in ("c", "rust"):
+            samples = []
+            for _ in range(3):
+                reply, row = invoke(out, variant + "-meter", request, True)
+                check(reply == expected, "producer response drift")
+                samples.append(row)
+            output[entry][variant] = samples
+    return output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="pinned cgi-io tar.zst")
     parser.add_argument("--busybox", type=Path, required=True, help="host BusyBox executable")
     parser.add_argument("--second-mount", type=Path, default=Path("/dev/shm"))
+    parser.add_argument("--producer-profile", action="store_true", help="separate PID-change memory diagnostic")
     args = parser.parse_args()
     busybox = args.busybox.resolve()
     with tempfile.TemporaryDirectory(prefix="cgi-io-", dir="/tmp") as work, \
             tempfile.TemporaryDirectory(prefix="cgi-io-", dir=args.second_mount) as other:
         out = Path(work)
         extra = Path(other).resolve() / "target"
-        build(out, args.source.resolve(), busybox, extra)
+        build(out, args.source.resolve(), busybox, extra, producer=args.producer_profile)
+        if args.producer_profile:
+            print(json.dumps(producer_profile(out), indent=2))
+            return
         result = {"machine": platform.machine(), "upstream_sha256": SOURCE_SHA,
                   "host_busybox_sha256": sha(busybox),
                   "differential": differential(out, extra),
