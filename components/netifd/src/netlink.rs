@@ -666,6 +666,43 @@ mod tests {
     }
 
     #[test]
+    fn reused_event_buffer_reports_truncation_and_never_replays_old_bytes() {
+        use std::os::unix::net::UnixDatagram;
+        let message = |ty: u16, payload: usize| {
+            let mut bytes = vec![0xaa; 16 + payload];
+            bytes[..4].copy_from_slice(&(16 + payload as u32).to_le_bytes());
+            bytes[4..6].copy_from_slice(&ty.to_le_bytes());
+            bytes
+        };
+        let (socket, peer) = UnixDatagram::pair().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let mut netlink = Netlink::from_fd(socket.into(), REQUEST_TIMEOUT);
+        assert!(netlink.recv_events().unwrap().is_empty());
+        let (storage, capacity) = (netlink.reply.as_ptr(), netlink.reply.capacity());
+
+        // Two messages, then a shorter datagram into the same storage.
+        peer.send(&[message(16, 64), message(17, 64)].concat())
+            .unwrap();
+        assert_eq!(netlink.recv_events().unwrap().len(), 2);
+        peer.send(&message(20, 4)).unwrap();
+        let events = netlink.recv_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].ty, events[0].payload.len()), (20, 4));
+
+        // A full buffer is complete; one more word lost its tail.
+        peer.send(&message(16, capacity - 16)).unwrap();
+        assert_eq!(netlink.recv_events().unwrap().len(), 1);
+        peer.send(&message(16, capacity - 12)).unwrap();
+        let error = netlink.recv_events().err().unwrap();
+        assert_eq!(error.raw_os_error(), Some(ENOBUFS));
+        assert!(netlink.recv_events().unwrap().is_empty());
+        assert_eq!(
+            (netlink.reply.as_ptr(), netlink.reply.capacity()),
+            (storage, capacity)
+        );
+    }
+
+    #[test]
     fn request_times_out_when_ack_is_missing() {
         use std::os::unix::net::UnixDatagram;
         let (socket, peer) = UnixDatagram::pair().unwrap();
