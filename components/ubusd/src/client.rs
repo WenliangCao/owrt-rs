@@ -46,21 +46,13 @@ impl InMsg<'_> {
 }
 
 /// A message queued for transmission.
-pub struct OutMsg {
-    pub header: Header,
-    pub blob: Vec<u8>,
-    pub fd: Option<OwnedFd>,
+struct OutMsg {
+    header: Header,
+    blob: Vec<u8>,
+    fd: Option<OwnedFd>,
 }
 
 impl OutMsg {
-    pub fn new(ty: u8, seq: u16, peer: u32, blob: Vec<u8>) -> Self {
-        OutMsg {
-            header: Header { ty, seq, peer },
-            blob,
-            fd: None,
-        }
-    }
-
     fn total(&self) -> usize {
         Header::LEN + self.blob.len()
     }
@@ -94,7 +86,7 @@ pub struct Client {
     pub user: String,
     pub group: String,
     pub extra_gid: Vec<u32>,
-    /// Objects owned by this client, newest first (libubox list_add).
+    /// Stored in insertion order. ACL replies and disconnect walk newest first.
     pub objects: Vec<u32>,
     pub cmd_queue: VecDeque<PendingCmd>,
     tx: VecDeque<OutMsg>,

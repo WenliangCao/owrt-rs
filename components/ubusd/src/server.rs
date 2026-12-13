@@ -3,7 +3,7 @@
 //! `&mut Server`, so there is no shared mutable state to reason about.
 
 use crate::acl::{Acl, AclType, Cred};
-use crate::client::{Client, InMsg, OutMsg, PendingCmd};
+use crate::client::{Client, InMsg, PendingCmd};
 use crate::obj::{
     self, Registry, SYSTEM_OBJECT_ACL, SYSTEM_OBJECT_EVENT, SYSTEM_OBJECT_MAX,
     SYSTEM_OBJECT_MONITOR,
@@ -128,30 +128,31 @@ impl Server {
         let id = Registry::alloc_id(|id| self.clients.contains_key(&id))?;
         self.clients
             .insert(id, Box::new(Client::new(sock, cred, user, group)));
-        // HELLO carries an empty blob and the client's own id as peer. It goes
-        // out through Server::send so that it reaches any monitor, which is
-        // what ubusd_send_hello -> ubus_msg_send does.
-        let mut b = BlobBuf::new();
-        let hello = OutMsg::new(ty::HELLO, 0, id, b.as_bytes().to_vec());
-        self.send(id, hello);
+        // A monitor sees the same empty HELLO as the newly connected peer.
+        self.scratch.reset();
+        self.send_scratch(
+            id,
+            Header {
+                ty: ty::HELLO,
+                seq: 0,
+                peer: id,
+            },
+            None,
+        );
         Ok(id)
     }
 
     pub fn remove_client(&mut self, id: u32) {
         self.monitors.retain(|(c, _)| *c != id);
-        let objects = self
-            .clients
-            .get(&id)
-            .map(|c| c.objects.clone())
-            .unwrap_or_default();
-        for obj in objects {
+        let Some(client) = self.clients.get_mut(&id) else {
+            return;
+        };
+        // Detach once: free_object can still send to this client, but
+        // does not repeatedly scan and compact the whole ownership list.
+        for obj in std::mem::take(&mut client.objects).into_iter().rev() {
             self.free_object(obj);
         }
         self.clients.remove(&id);
-    }
-
-    fn send(&mut self, client: u32, msg: OutMsg) {
-        self.send_received(client, msg.header, Cow::Owned(msg.blob), msg.fd);
     }
 
     /// Reuse received bytes for PING and response forwarding. A borrowed
@@ -393,7 +394,7 @@ impl Server {
             o.client = Some(client);
         }
         if let Some(c) = self.clients.get_mut(&client) {
-            c.objects.insert(0, id);
+            c.objects.push(id);
         }
 
         let reply_type = if attrs[attr::SIGNATURE as usize].is_some() {
@@ -974,12 +975,17 @@ impl Server {
         o.invoke_seq = o.invoke_seq.wrapping_add(1);
         let seq = o.invoke_seq;
         let Some(owner) = o.client else { return };
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, target);
-        b.put_u8(attr::ACTIVE, u8::from(active));
-        self.send(
+        self.scratch.reset();
+        self.scratch.put_u32(attr::OBJID, target);
+        self.scratch.put_u8(attr::ACTIVE, u8::from(active));
+        self.send_scratch(
             owner,
-            OutMsg::new(ty::NOTIFY, seq, 0, b.as_bytes().to_vec()),
+            Header {
+                ty: ty::NOTIFY,
+                seq,
+                peer: 0,
+            },
+            None,
         );
     }
 
@@ -990,12 +996,17 @@ impl Server {
         o.invoke_seq = o.invoke_seq.wrapping_add(1);
         let seq = o.invoke_seq;
         let Some(owner) = o.client else { return };
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, subscriber);
-        b.put_u32(attr::TARGET, target);
-        self.send(
+        self.scratch.reset();
+        self.scratch.put_u32(attr::OBJID, subscriber);
+        self.scratch.put_u32(attr::TARGET, target);
+        self.send_scratch(
             owner,
-            OutMsg::new(ty::UNSUBSCRIBE, seq, 0, b.as_bytes().to_vec()),
+            Header {
+                ty: ty::UNSUBSCRIBE,
+                seq,
+                peer: 0,
+            },
+            None,
         );
     }
 
@@ -1289,20 +1300,21 @@ impl Server {
         let objects = self
             .clients
             .get(&client)
-            .map(|c| c.objects.clone())
+            .map(|c| c.objects.as_slice())
             .unwrap_or_default();
-        let mut b = BlobBuf::new();
+        let b = &mut self.scratch;
+        b.reset();
         b.put_u32(attr::OBJID, SYSTEM_OBJECT_ACL);
         let d = b.nest_start(attr::DATA);
         b.msg_u32("seq", self.acl.seq);
         let a = b.msg_open_array("acl");
-        for id in objects {
-            let Some(path) = self.reg.get(id).and_then(|o| o.path.clone()) else {
+        for &id in objects.iter().rev() {
+            let Some(path) = self.reg.get(id).and_then(|o| o.path.as_deref()) else {
                 continue;
             };
-            for (entry, priv_acl) in self.acl.private_for(&path) {
+            for (entry, priv_acl) in self.acl.private_for(path) {
                 let t = b.msg_open_table("");
-                b.msg_field(MsgType::String as u32, "obj", &with_nul(&path));
+                b.msg_string_bytes("obj", path);
                 if let Some(u) = entry.user() {
                     b.msg_string("user", u);
                 }
@@ -1311,19 +1323,21 @@ impl Server {
                 }
                 // the C daemon stores the file's blobmsg form and echoes it,
                 // so the `acl` table has blobmsg_add_json_element's types
-                owrt_ubus::convert::json_to_fields(&mut b, "acl", priv_acl);
+                owrt_ubus::convert::json_to_fields(b, "acl", priv_acl);
                 b.msg_close(t);
             }
         }
         b.msg_close(a);
         b.nest_end(d);
-        let out = OutMsg::new(
-            ty::DATA,
-            msg.header.seq,
-            msg.header.peer,
-            b.as_bytes().to_vec(),
+        self.send_scratch(
+            client,
+            Header {
+                ty: ty::DATA,
+                ..msg.header
+            },
+            None,
         );
-        self.send(client, out);
+        self.scratch.reset_bounded(MAX_EVENT_BATCH);
         Outcome::Status(status::OK)
     }
 
@@ -1445,12 +1459,6 @@ fn attrs_of(payload: &[u8]) -> [Option<blob::Attr<'_>>; attr::MAX] {
         out[item.id as usize] = Some(item);
     }
     out
-}
-
-fn with_nul(s: &[u8]) -> Vec<u8> {
-    let mut v = s.to_vec();
-    v.push(0);
-    v
 }
 
 /// The payload ubusd builds when relaying a call to the object's owner
