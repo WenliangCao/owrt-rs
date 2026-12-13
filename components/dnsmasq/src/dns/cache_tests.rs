@@ -859,10 +859,7 @@ fn expiry_bound_matches_forced_scan_across_pressure_and_clock_changes() {
                 (a.generation, a.prev, a.next),
                 (b.generation, b.prev, b.next)
             );
-            assert_eq!(
-                format!("{:?}", left.entry(slot)),
-                format!("{:?}", right.entry(slot))
-            );
+            assert_eq!(left.entry(slot), right.entry(slot), "cache slot {slot}");
         }
         check_ownership(left);
         check_ownership(right);

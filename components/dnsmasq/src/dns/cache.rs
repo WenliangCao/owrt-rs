@@ -127,18 +127,21 @@ pub struct EntryId {
 /// A local CNAME terminal owns its name rather than borrowing a lease's
 /// storage. DHCP identity changes on an actual new publication; static hosts
 /// remain valid until the containing cache is cleared on reload.
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Clone, Debug)]
 pub struct LocalTarget {
     pub name: Name,
     lease_generation: Option<u64>,
 }
 
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Clone, Debug)]
 pub enum CnameTarget {
     Dynamic(EntryId),
     Local(Arc<LocalTarget>),
 }
 
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Debug, Clone)]
 pub struct Record {
     pub name: Name,
@@ -149,6 +152,7 @@ pub struct Record {
     pub data: Vec<u8>,
 }
 
+#[cfg_attr(test, derive(PartialEq, Eq))]
 #[derive(Debug, Clone)]
 pub struct Entry {
     /// Record payloads are immutable after insertion. A TCP fork view shares
