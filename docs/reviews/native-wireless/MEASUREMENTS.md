@@ -1,0 +1,126 @@
+# Wireless control costs
+
+[Method frozen before each experiment](PLAN.md) · [reproduce](REPRODUCE.md)
+· [coverage](COVERAGE.md) · [dependencies](DEPENDENCIES.md)
+
+**Scope:** isolated x86-64 Linux host diagnostics and AArch64 SDK/QEMU
+compatibility. No router cycles, idle CPU, daemon PSS, first beacon,
+association, throughput, radio power, flash wear or availability timings
+are inferred. In particular a CPU percentage here is not a reduction in
+system load. These trials share a host with other builds.
+
+## 1. Work removed before measuring cycles
+
+[effects.csv](data/effects.csv) counts the 124 accepted setups of the
+frozen corpus, not weighted by deployment frequency. The other four
+have explicit fail-closed outcomes. These are counts of the original
+commands and calls compared to the new design's checked effects,
+**not** a syscall trace of a running router.
+
+| Action | Original | Native | What is still required |
+|---|---:|---:|---|
+| mac80211 handler process | 124 | 0 | A temporary worker per job |
+| iw radio tuning commands | 376 | 0 | Direct kernel requests, private timed socket, capability dumps |
+| wdev MAC request / configuration dispatcher | 117 / 133 | 0 / 0 | Derivation, reconciliation, state journal |
+| Mesh probe | 6 | 4 | Probe remains external when mesh is present |
+| Self-directed netifd ubus calls | 762 | 0 | Owner notifications and process watches |
+| wpad configuration calls | 516 | 516 | Hostapd and supplicant own service state |
+| Generated files in this cohort | 338 | 338 | A byte-equal file may avoid replacement, not confirmation by wpad |
+
+There are also 13 direct frequency/join command intents on the tested
+fresh direct-link paths. They are **not** another 13 savings; they are
+inside the legacy wdev boundary and retained by native reconciliation.
+The ordinary one-AP case has one handler, three iw tuning commands, one
+MAC invocation, one wdev dispatch, six self calls and four wpad calls.
+Do not add counts with different units or extrapolate to re-association.
+An unchanged `network.reload` already avoided the handler.
+
+## 2. Projection kernel
+
+[profile.rs](../../../tools/wireless/profile.rs) compares the actual
+pre-rewrite projection plus parse to the immutable typed projection.
+Inputs and dump are identical. A separate serialization witness must match
+byte-for-byte in every observation (315 B and 2,134 B respectively).
+Discovery, bridge actions and external execution are not timed. No claim
+that this is the full cost of either handler. One VIF vs four VIFs, one
+VLAN and four stations per VIF in the dense case.
+
+[Raw data](data/projection.csv). Four ABBA groups of 4,096 iterations
+per observation, using process CPU separately from the wall/allocation
+counter pass. Each floor observation is one million black-box reads.
+Report medians. Noise is the median absolute paired relative difference
+within an arm. Require the absolute relative CPU change to exceed **both**
+10% and 3× the larger same-arm noise. No floor subtraction.
+
+| Workload | Median CPU µs A → B | Noise A / B | CPU outcome | Alloc / realloc A → B | Requested bytes A → B |
+|---|---:|---:|---|---:|---:|
+| Single | 112.55 → 30.63 | 30.5 / 34.0% | unresolved (101.9% gate) | 181 / 65 → 32 / 2 | 11,262 → 2,211 |
+| Dense | 896.78 → 120.65 | 14.4 / 18.2% | 86.5% lower (54.6% gate) | 1,331 / 497 → 214 / 5 | 94,020 → 11,385 |
+
+The CPU floor was 21.65/9.93 ns; the arms did not resolve on the
+same criterion. Allocation volume includes requested reallocations;
+it is not live or peak heap. An earlier [dynamic-object alternative](data/dynamic-prototype.csv)
+used 45/2 and 334/5 allocation/reallocation calls and requested 2,192
+and 14,689 B. The typed design saves calls but requests **19 B more**
+in the small case. The trials were not matched across prototype versions;
+do not infer a CPU ranking between them.
+
+## 3. Renderer diagnostic
+
+Fresh processes include the pinned ucode interpreter built at `-Os` on
+the host and an optimized Rust diagnostic ELF. Both use synthetic effects,
+check rendered files and wpad arguments, and sample their own memory.
+The Rust process includes a worker spawn, profile reads, schema validation
+and a synthetic split dump. It is not a daemon boot. The interpreter is
+checked against the published AArch64 program before timing. The hardware
+and real service costs in [the plan](PLAN.md) are missing from both.
+Use the same gate as above; CPU = child user + system time. The PSS/RSS
+values below are medians of individual samples, not differences of real
+working sets, and a sample taken before exit can miss later activity.
+
+Historical sensitivity results, **before** the VHT policy correction:
+
+* [First run](data/handler.csv): 6 cases × 8 ABBA groups = 192 fresh
+  processes; all CPU differences unresolved. Even the empty floor had
+  32.0% / 61.2% intra-arm noise. Do not select only favorable cases.
+* [Replication](data/handler-replication.csv): eight independent fresh
+  processes per observation (1,536 total), arithmetic mean per batch,
+  then the same median and gate. A single floor A sample in group 2
+  recorded 0.0 µs CPU and 3,179.4 µs elapsed. It remains in the raw
+  records and the mean; no actual render yielded zero. The floor is
+  unresolved. Neither trial qualifies a different binary.
+
+| Case | CPU ms A → B | Threshold | Result for that replication | PSS KiB A → B |
+|---|---:|---:|---|---:|
+| Empty | 3.64 → 3.44 | 85.2% | unresolved | 474 → 695 |
+| One AP | 52.78 → 7.61 | 64.9% | 85.6% lower | 1,845 → 1,825 |
+| Three APs | 75.23 → 8.18 | 68.6% | 89.1% lower | 1,848 → 1,834 |
+| AP + STA | 66.33 → 9.27 | 47.4% | 86.0% lower | 1,846 → 1,823 |
+| Transition | 72.79 → 10.16 | 58.4% | 86.0% lower | 1,846 → 1,816 |
+| Prior antenna token | 69.00 → 9.09 | 95.5% | unresolved | 1,834 → 1,823 |
+
+The last case explicitly invokes setup with a prior token. It is **not**
+the skipped unchanged reload. Empty PSS increased by 221 KiB; the small
+differences in render PSS are not evidence of lower resident memory.
+[QEMU launch samples](data/launch.csv) include emulation and harness
+overhead: empty vs schema medians 402,544 / 609,778 child CPU µs. They
+are an independent process floor, not a basis for a target speed ratio.
+
+## 4. Firmware comparison scope
+
+A release-style cross-build and the same-compressor userspace comparison
+are independent of the host data. The [builder](../../../tools/wireless/build.py)
+pins the common baseline and measures default, native+fallback and an
+intentionally nonfunctional sizing control. It also checks the combined
+WAN + wireless ELF. No package is removable in the third, Rust-only
+configuration: see the [eight solver results](data/packages.csv). The
+sizing control omits **only** the stock applet backup; the shell body
+still exists in the selected script. It is neither a third installable
+candidate nor a measure of a removable APK.
+
+The proxy holds the v0.4.1 release tree constant except the netifd ELF,
+recovery script, applet and applet backup. It does not update manifests
+or swap in unrelated ELFs. The re-compression uses one SDK compressor,
+one worker, a fixed epoch and xz 256 KiB blocks. Compression interactions
+include layout changes to unrelated files. These are **not** flashable
+images or whole-firmware release results.

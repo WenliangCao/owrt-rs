@@ -40,7 +40,7 @@ def run(args):
     for group in ("deps", "matrix", "projection"):
         for path in (out/group).glob("*.csv"):
             shutil.copyfile(path, artifacts/path.name)
-    for batch, name in [(1, "handler.csv"), (8, "handler-replication.csv")]:
+    for batch, name in [(1, "handler.csv"), (8, "handler-corrected.csv")]:
         trial("handler.py", root, cases, "--archive", args.archive.resolve(), "--batch", str(batch),
               "--include", args.include.resolve(), "--out", artifacts/name)
     trial("summary.py", artifacts)

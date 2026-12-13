@@ -102,12 +102,18 @@ def invoke(work, argv):
                                    kib(rollup, "Rss"), kib(rollup, "Pss")]
 
 
-def compare_interpreter(work, rows):
+def compare_interpreter(work, rows, controls):
     for case in variants():
         observed, _ = invoke(work, uc(work, case))
         if observed != rows[case["name"]]["expected"]:
             raise ValueError(f"{case['name']}: release and host interpreter disagree")
-    print(f"{len(rows)} host / published interpreter traces match", flush=True)
+    for row in controls:
+        case = next(variants())
+        case["config"] = row["input"]
+        observed, _ = invoke(work, uc(work, case))
+        if observed != row["expected"]:
+            raise ValueError(f"{row['name']}: capability override mismatch")
+    print(f"{len(rows)} workload + {len(controls)} override interpreter traces match", flush=True)
 
 def native(work, root):
     """Reuse test-only decoders without importing the fixtures in the image."""
@@ -201,7 +207,9 @@ if __name__ == "__main__":
         work = Path(directory).resolve()
         interpreter(args.archive.resolve(), work, args.include)
         host_adapter(work, root)
-        compare_interpreter(work, rows)
+        controls = json.loads((args.cases/"controls.json").read_bytes())
+        assert len(controls) == 64
+        compare_interpreter(work, rows, controls)
         binary, profile = native(work, root)
         with args.out.open("x") as stream:
             observe(work, rows, args.cases, binary, profile, stream, args.batch)

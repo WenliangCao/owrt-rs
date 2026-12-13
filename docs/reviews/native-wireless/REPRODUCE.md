@@ -87,13 +87,22 @@ source remapping is enabled. Keep the output outside that slot.
    both standalone interpreter entries for help/invalid dispatch under QEMU.
    `trace.py` runs the release fixtures again with named functions instrumented.
    It must reproduce the original JSON files byte for byte.
+   `receipts.py` catalogs both sets of setup inputs, the 64 extra policy
+   overrides and the schema validation probes. `native_trace.py` adds
+   first-entry markers to a disposable Rust source copy only. Neither
+   instrumented tree participates in timing or image assembly.
 4. `bench.py` builds temporary release examples for the same source pair.
    `handler.py` independently compiles the corresponding host ucode at `-Os`,
-   checks the 128 pinned traces, then measures both implementations first
-   alone and again in batches of eight **fresh processes**. Check
+   checks 128 pinned traces and 64 overrides, then measures both implementations
+   singly and in batches of eight **fresh processes**. Check
    `results/data/*.csv`, not the output artifacts, into evidence only after
    checking the [frozen plan](PLAN.md) and [coverage boundaries](COVERAGE.md).
    Never discard trials that fail the noise gate. Results vary by host.
+   New results are `handler.csv` and `handler-corrected.csv`; the
+   historical first replication (`handler-replication.csv`) stays in Git,
+   but the runner does not relabel an additional trial as historical.
+   Use `python3 -B tools/wireless/summary.py docs/reviews/native-wireless/data`
+   to inspect all recorded trials independently of reproduction.
 
 The experiments here ran stage by stage. To check **only** the committed raw
 trial order, medians, thresholds, call counts and size deltas without an SDK:

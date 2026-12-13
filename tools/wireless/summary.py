@@ -13,6 +13,11 @@ def rows(root, file):
 
 def measurements(data, metric, series, batch):
     samples = [float(row[metric]) for row in data]
+    if any(v < 0 for v in samples):
+        raise ValueError(f"{metric}: negative sample")
+    zeros = samples.count(0.0)
+    if zeros:
+        print(f"  {data[0]['case']} {metric}: {zeros} zero-valued samples retained")
     if len(samples) != series*4*batch:
         raise ValueError(f"{metric}: wrong trial count: {len(samples)}")
     if "".join(r["arm"] for r in data) != ("A"*batch + "B"*(2*batch) + "A"*batch)*series:
@@ -21,6 +26,8 @@ def measurements(data, metric, series, batch):
     for arm in "AB":
         values = [value for row, value in zip(data, samples) if row["arm"] == arm]
         means = [mean(values[i:i+batch]) for i in range(0, len(values), batch)]
+        if any(value == 0 for value in means):
+            raise ValueError(f"{metric}: zero batch mean; unresolved")
         result.append((median(means), median(abs(a/b-1) for a, b in zip(means[::2], means[1::2]))))
     return result
 
@@ -61,7 +68,13 @@ if __name__ == "__main__":
     for file in ("dynamic-prototype.csv", "projection.csv"):
         if file == "projection.csv" or (path/file).exists():
             compare(path, file, ["floor", "single", "dense"], 1, False)
-    for file, batch in [("handler.csv", 1), ("handler-replication.csv", 8)]:
+    batches = [("handler.csv", 1)]
+    for name in ("handler-replication.csv", "handler-corrected.csv"):
+        if (path/name).exists():
+            batches.append((name, 8))
+    if len(batches) < 2:
+        raise ValueError("missing batch-of-eight trial")
+    for file, batch in batches:
         compare(path, file, ["floor", "base", "multi", "ap-sta", "transition", "unchanged"], batch, True)
     effects = rows(path, "effects.csv")
     passed = [r for r in effects if r["verdict"] == "match"]

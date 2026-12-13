@@ -76,6 +76,22 @@ def inventory(root, cases, out):
                              len(a["expected"]["files"]), reason, digest(a), digest(b)])
     assert CLOSED <= seen
     print("Cohort comparison", dict(differences))
+    controls = load("controls.json")
+    assert len(controls) == len({row["name"] for row in controls}) == 64
+    with (out/"overrides.csv").open("x") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow("case su_beamformer sounding_dimension su_beamformee bf_antenna handler_sha256".split())
+        for row in controls:
+            lines = row["expected"]["files"]["/var/run/hostapd-phy0.conf"].splitlines()
+            caps, = [line for line in lines if line.startswith("vht_capab=")]
+            roles = []
+            for name, field in [("SU-BEAMFORMER", "SOUNDING-DIMENSION"), ("SU-BEAMFORMEE", "BF-ANTENNA")]:
+                active = f"[{name}]" in caps
+                values = [i for i in range(1,5) if f"[{field}-{i}]" in caps]
+                assert len(values) == int(active)
+                assert active == row["input"]["config"].get(name.replace("-","_").lower(), True)
+                roles.extend([int(active), values[0] if active else ""])
+            writer.writerow([row["name"], *roles, digest(row)])
     probes, throws = Counter(), Counter()
     records = load("validation.json")
     for row in records:
@@ -103,6 +119,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("release", type=Path)
     p.add_argument("cases", type=Path)
-    p.add_argument("--out", type=Path, required=True, help="directory for two new CSVs")
+    p.add_argument("--out", type=Path, required=True, help="directory for three new CSVs")
     args = p.parse_args()
     inventory(args.release, args.cases, args.out)
