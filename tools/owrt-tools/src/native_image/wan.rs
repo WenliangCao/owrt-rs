@@ -216,26 +216,23 @@ mod tests {
         let tmp = TempDir::new("wan-pair");
         let payload = tmp.path();
         let executable = payload.join("sbin/netifd");
-        let packages = json!({"netifd":{"version":"1"},"odhcp6c":{"version":"2"}});
-        let installed = packages.as_object().unwrap();
-        let owner = |_: &Path, p: &str| {
-            Ok(format!(
-                "{p} is owned by {}",
-                if p.ends_with("/dhcp.script") {
-                    "netifd-1"
-                } else {
-                    "odhcp6c-2"
-                }
-            ))
-        };
+        let apk = std::path::PathBuf::from(std::env::var_os("WAN_TEST_APK").unwrap());
+        let installed = super::super::installed_packages(&apk, &base).unwrap();
+        let owner = super::super::apk_owner(&apk);
         let mut items = Map::new();
         install(&base.join("sbin/netifd"), &executable, 0o755).unwrap();
-        assert!(stage(&base, payload, &owner, installed, &mut items).is_err());
+        assert!(stage(&base, payload, &owner, &installed, &mut items).is_err());
         install(&binary, &executable, 0o755).unwrap();
-        let wrong_owner = |_: &Path, p: &str| Ok(format!("{p} is owned by netifd-1"));
-        assert!(stage(&base, payload, &wrong_owner, installed, &mut items).is_err());
+        let wrong_owner = |root: &Path, p: &str| {
+            if p.ends_with("/dhcp.script") {
+                owner(root, p)
+            } else {
+                Ok(format!("{p} is owned by netifd-1"))
+            }
+        };
+        assert!(stage(&base, payload, &wrong_owner, &installed, &mut items).is_err());
         assert!(items.is_empty() && !payload.join(PAIR[0].path).exists());
-        stage(&base, payload, &owner, installed, &mut items).unwrap();
+        stage(&base, payload, &owner, &installed, &mut items).unwrap();
         assert_eq!(items.len(), 2);
         for s in &PAIR {
             let target = payload.join(s.path);
