@@ -1,0 +1,10 @@
+{
+  "before": {
+    "bytes": 1274112,
+    "sha256": "7be08a692848bbb870791928ea0937dc3750e89258b6fb5460c7a2e7ad253b62"
+  },
+  "after": {
+    "bytes": 1274112,
+    "sha256": "a1b6ade6aabe1e828aa71090c97392755a63ea435c99a97d2ad5cae6da04af93"
+  }
+}

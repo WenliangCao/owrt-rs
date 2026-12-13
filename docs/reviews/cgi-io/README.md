@@ -12,13 +12,13 @@
 | [覆盖记录](coverage.md) | 上游三个实现文件、31 个函数、调用者、失败点、测试与缺口 |
 | [测量前计划](plan.md) | 输入、顺序、噪声下限；初始提交 `a0d74022` |
 | [包和恢复](../../../packaging/cgi-io/README.md) | 无自动切换的选择器，先恢复 CGI 再替换 HTTP |
-| [主试验](host.json)、[追加诊断](diagnostic.json)、[依赖](inventory.json) | 原始计数、成对观测值与尺寸；不含二进制、请求凭据或设备数据 |
+| [主试验](host.json)、[追加诊断](diagnostic.json)、[镜像](build.json)、[依赖](inventory.json) | 原始计数、成对观测值与尺寸；不含二进制、请求凭据或设备数据 |
 
 共同源基线 `6254af6a83417186080ee5703ff1077645548ad6`（#31 之后）；
 首轮宿主数据对应四入口实现 `8ccedfb4ff1294adac2e0823d62641fc1eb889c5`。
 中继复测发现两种先后顺序不兼容，修复后生产实现为
 `524164d3c60a2f2c6c86bad757e81a6268016d15`。不替换首轮观测；
-下文另列修复后同方案复测。修复版构建矩阵正在复测，不沿用原型尺寸。
+下文另列修复后同方案复测。构建矩阵使用修复版。
 参考 `cgi-io 2026.07.21~31cb3c89-r1`。上游包运行时、宿主编译对照、当前 main
 对应的 Rust HTTP 和旧发布根互不等价，下面分别注明。
 
@@ -35,6 +35,11 @@
   执行 14。15 个成功上传对照同一组 C、Rust、单次重读原型，含跨挂载；
   另用 Python hashlib、目的字节和实际权限校验。执行与备份的测试子进程只回显
   固定参数或产生合成归档；它的 PID 与 CGI 相同仅出现在 Rust 一侧。
+* [SDK/QEMU 交叉差分](guest-diff.json) 同样 **61/61**。SDK 编译的 C（`-Os`）、Rust 及
+  单次重读原型（`dev`，启用调试断言）在 AArch64 QEMU 运行；固定程序和
+  BusyBox 哈希仍由宿主执行。
+  不增加不同场景的计数，不含真实会话、路由器或物理 A53 计时。仅在临时授权见证中
+  允许被替换的建连函数未使用的告警，不对正式构建放宽。
 * [HTTP 中继测试](../../../tools/cgi-io/relay.rs) 不开监听端口，使用真实路径查找、
   四条相对链接、C3 BodyReader、spawn、非阻塞管道、relay 和 Response。C 和 Rust
   都通过 131073 B 定长 POST 与分块 PUT 上传、下载、备份和执行（各 5 例）；
@@ -45,12 +50,19 @@
   延迟写入标记；原 2 秒脚本期限后锁已可获得且未写入延迟标记。普通 CGI 的
   13 项 C3 测试仍通过。两种顺序另有一项无需上游源码或镜像的常规 CI 用例，
   主机及 SDK/QEMU 均通过。这个对照不要求测出的延迟恰好等于某个毫秒数。
-* 初轮在 AArch64 上用 v0.4.1 原 C、共享 ELF、独立 ELF 运行四条入口，各两种无有效会话
+* AArch64 上用 v0.4.1 原 C、共享 ELF、独立 ELF 运行四条入口，各两种无有效会话
   的表单。比较 8 个不同请求的原始 stdout 与退出码，不把多次重跑算新样本。
   离线 APK 试装、重复选择、拒绝错误哈希、HTTP 替换、恢复、拒绝损坏备份及
   陌生 helper、缺链接、无硬链接时的复制路径、卸载均独立检查。
   在另一份私有目录，还用发布版 AArch64 BusyBox 通过硬链接、重复选择、恢复、
   强制复制与再次恢复五个步骤，逐项核对哈希和 inode 关系。
+  巡审指出草稿 `5e4f12bd` 的模拟恢复用 `copyfile` 新建替换文件，导致
+  umask 022 下模式为 0644。单跑 APK 与选择器部分（不压缩、不测启动）
+  复现强制复制处 `Not the matching build`；`dded5260` 保留模式后
+  022/077 各通过一次。只把替换处的 `shutil.copy` 变异回 `copyfile`，
+  新的执行位/哈希/inode 断言立即拒绝。还单独取消正确 ELF 的执行位，
+  证明不能选择；五个拒绝场景均检查退出码及确切错误，不接受任意失败。
+  下列完整压缩结果使用修正后的重放，不使用此前的初测值。
 * 遵循 [Rust 规则](../../RUST_GUIDELINES.md)：`M-STRONG-TYPES` 的入口、操作、
   生产者及已授权传输类型；`M-UNSAFE` / `M-FFI-TRANSLATES` 的固定 ioctl、argv
   与信号边界在平台层，业务仍 `forbid(unsafe_code)`；`M-PANIC-ON-BUG` 不以
@@ -64,6 +76,12 @@
   **本地完整套件不是全绿**：HTTP 101/102、ubus 80/84；各有 1 和 4 项原有测试在
   `UnixListener::bind` 得到 EPERM（`bridge.rs:891`、`connect.rs:140`）。
   未删除或放宽。上面的匿名 socketpair 回放不是替代这五项测试。
+* [GitHub CI 49177848028](https://github.com/WenliangCao/owrt-rs/actions/runs/49177848028)
+  （分支 `5e4f12bd`）的 `rust-host` 归档 `16703266271`，ZIP SHA-256
+  `25aa53bf17ef819f87e9293bc154811e9a8dca653fee963bef81f07a4bdfbc55`：
+  逐项核对 `components-{httpd,ubus,rpcd}-test-default.log`，HTTP 102/102、
+  ubus 84/84、rpcd 98/98，无忽略项。上述五项在托管环境均有具名的 `ok`，
+  两种生产者完成顺序的回归亦实际执行。不将子测试回显重复加总。
 
 ## 二、宿主成本：没有一个通用的加速比
 
@@ -189,17 +207,59 @@ HTTP、ubus、platform 三个组件分别从固定基线或候选工作树复制
 真实会话调用的独立 ELF；去掉监听器根后由 LTO 丢弃无关代码。它是**尺寸原型**，
 不另发软件包。三种正式对照均维持每个请求一个 CGI 进程。
 
-**本草稿仅记录已完成的宿主与来宾测试。** 修复中继后的 SDK 同轮复测另列；
-以下是矩阵方法，不把修复前的值当作当前结果。
+本轮在同一临时构建树续接已完成的基线，三份 ELF 就绪后使用修正了离线事务和
+可执行模式检查的 `dded5260` 版 `check.py` 单独重放。排除 `target`，将实际
+构建输入与两份 `git archive` 和从候选归档派生的 `standalone()` 逐文件比对，
+三臂 56、63、63 个文件均相符；rpcd 两臂 105、107 个文件也相符。
+独立原型 ELF 的 SHA-256 为
+`ca57d99546a9cf3db2bc4c0479f4a0de455ed9daf0e1452ffe1cdbad8465e991`，
+其余两个见 [build.json](build.json)。
 
-比较对象是**实际压缩的受控候选根文件系统**，不是能刷写的固件，也不是旧发布文件的
+| 同轮 Filogic 对照 | 主要 ELF 字节（不同 inode） | SquashFS 字节 | 相对基线 |
+|---|---:|---:|---:|
+| 基线：原 HTTP + C helper | 1630472 + 20571 | 10207104 | 0 |
+| 原生 + C 回退 | 1696088 + 20571 | 10241792 | +34688 |
+| 实验性原生，保留包记录 | 1696088 | 10229708 | +22604 |
+| 独立原生 CGI 尺寸原型 + 原 HTTP | 1630472 + 463024 | 10392616 | +185512 |
+
+共享 HTTP ELF 增加 **65616 B**。细分到同轮 HTTP 的 `readelf -W -S`（另以 `size -A`
+独立比对），`.text` 增加 57376 B、`.rodata` 176 B、
+`.data.rel.ro` 600 B、`.data` 80 B，另有
+`.bss` 208 B（NOBITS，不计入文件）。这不是全部节或对齐填充的总和，
+也不是实驻内存。发布的 C 助手已无节表，不作同口径拆分。
+
+相较独立的原生 CGI 原型，共享版原生根少 162908 B，但仍比 C 基线大 22604 B。保留 C 回退的增量为
+**12084 B**，包括选择器、回退文件和 APK 事务元数据，不等于
+未签名选择器 APK 的 12108 B。硬链接共享同一个文件，不能把两个文件名的
+`stat` 长度相加；回退到复制时的现场 overlay 占用未计入这个硬链接对照。
+
+另测[同配置 rpcd](rpcd-size.json)：1274112 → 1274112 B（长度不变，哈希不同）。
+这是共享路径和等待代码移动后的独立 ELF 观测，不把其变化直接加到压缩根差值中。
+除固定输入外，未重建所有依赖 platform 的程序。
+
+**目标启动对照。** 使用 `qemu-aarch64 -cpu cortex-a53`，仅对空表单
+`cgi-exec` 的相同 400 正文和 255 状态计数。按 #27 的每 TB 一条指令、
+禁用链式跳转的 trace 方法跑两遍，另用 `-strace` 统计用户态可观察的调用：
+
+| 版本 | 两次来宾指令数 | 系统调用次数 | 其中 openat |
+|---|---:|---:|---:|
+| 发布 C（含动态加载） | 276722、276722 | 34 | 4 |
+| 集成 CGI 的 HTTP | 11001、11001 | 23 | 0 |
+| 独立原生原型 | 10889、10889 | 22 | 0 |
+
+两次计数相同不代表换一个运行目录或地址布局仍会逐条相同。这里只调查启动路径
+差异，不等于 CPU 周期、缺页、磁盘读量或真实响应时间。
+宿主 C 夹具排除了 libubus，ABI、链接方式和启动环境也不同，因此不能用这张表
+推翻上述宿主开销回归。该请求不包含授权、正文传输或命令执行。
+
+这些是**实际压缩的受控候选根文件系统**，不是能刷写的固件，也不是旧发布文件的
 文件长度相加。用固定的 v0.4.1 已发布根作共同背景，只换 HTTP/CGI、可选包及其
 APK 事务元数据，不将 v0.4.1 的其余用户态误称为 #31 全量发版。普通用户解包
 排除 `dev/console`；SDK mksquashfs4，XZ、256 KiB 块、无 padding、无 xattr、
 单线程、时间归零。旧发布 `bytes_used` 10206660，不用它替代重打包的基线。
 未重做内核、UBI 或设备填充；未更新正式发布哈希、签名或系统级恢复清单。
 临时路径会进入 Cargo 的依赖身份，不能承诺每次生成相同的文件哈希；比较以**同回合**
-的尺寸为准。`build.json` 将记录本轮实际产物及输入，不是要求接受其他构建的哈希。
+的尺寸为准。`build.json` 固定的是这次实际产物及输入，不是要求接受其他构建的哈希。
 
 ## 四、Dependency Elimination Ledger
 
@@ -279,9 +339,10 @@ TMPDIR="$DISK_TMP" python3 -B packaging/cgi-io/compare.py --staging "$SDK" --hos
 
 compare.py 全自动重建三个 ELF 和四份压缩根，独立检查选择与回退。若已有三份
 **同轮**产物，可用 `packaging/cgi-io/check.py --help` 查看单跑参数。它只修改
-临时解包目录。APK 使用 SDK 主机工具、无网络、无安装脚本；选择器重定向四个绝对
-位置后由宿主 /bin/sh 运行，非 overlayfs 或实际 BusyBox 事务。另用目标 QEMU
-检查切换后的程序。若还要验证目标 BusyBox 的 shell 和 applet，用上述解开的公开根和
+临时解包目录。APK 使用 SDK 主机工具，无安装脚本。仓库列表显式设为 /dev/null，私有 PATH 以
+假 wget 检测尝试；两次 query、一次 add、一次 del 均未触发，模拟吞掉失败的 add/del 均被拦截。
+选择器重定向四个绝对位置后由宿主 /bin/sh 运行，非 overlayfs 或实际 BusyBox 事务。
+另用目标 QEMU 检查切换后的程序。若还要验证目标 BusyBox 的 shell 和 applet，用上述解开的公开根和
 候选构建的实际 HTTP 文件（`ELF`）。[guest.py](../../../packaging/cgi-io/guest.py)
 不更改输入根，仅在私有临时目录实例化选择器。四个绝对位置重定向，关闭 PATH
 回退，另用函数为每个外部 applet 补上独立 QEMU runner；不等于验证了真机 PATH 或包管理器。
@@ -304,6 +365,7 @@ python3 -B packaging/cgi-io/guest.py --root "$WORK/public" --elf "$ELF" --qemu "
   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$CC_aarch64_unknown_linux_musl"
   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="$QEMU" QEMU_LD_PREFIX="$TC"
   export RUSTFLAGS="-Dwarnings --remap-path-prefix=$PWD=/build --remap-path-prefix=$CARGO_HOME=/cargo -Clink-arg=-fuse-ld=bfd -Clink-arg=-Wl,-z,max-page-size=4096 -Clink-arg=-Wl,-z,now -Clink-arg=-Wl,-z,relro -Clink-arg=-Wl,-z,pack-relative-relocs"
+  env -u RUSTFLAGS CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 python3 -B tools/cgi-io/verify.py --source "$SOURCE" --busybox "$BUSYBOX" --arm-differential > guest-diff.json
   sh tools/check_abi.sh
   sh tools/cargo.sh test --locked --manifest-path components/httpd/Cargo.toml -- cgi_io:: cgi::tests::packaged_producers_need_both_exit_and_eof --test-threads=1
   sh tools/cargo.sh test --locked --manifest-path components/ubus/Cargo.toml --lib digest::tests::

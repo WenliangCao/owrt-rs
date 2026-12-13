@@ -8,7 +8,8 @@
 生产选项 `-Os`，原仓库 cram 只覆盖三个 exec 请求；这次不运行外来命令。
 
 * **H**：[Rust 测试](../../../components/httpd/src/cgi_io/tests.rs)，主机和 Filogic SDK/QEMU。
-* **D**：[宿主差分](../../../tools/cgi-io/verify.py)，相同的受限文件/命令夹具；
+* **D**：[宿主差分](../../../tools/cgi-io/verify.py) 和 [SDK/QEMU CGI 重放](guest-diff.json)，
+  相同的受限文件/命令夹具（后者的固定生产者、哈希程序仍由宿主运行）；
   比较 C、Rust 的退出码和原始 stdout。有效上传再对照单遍重读原型、独立摘要与落盘文件。
 * **W**：[独立线协议回放](../../../tools/cgi-io/session.rs)，两端均用匿名 socketpair。
   只替换临时副本的建连点；真实的 HELLO、lookup、invoke、DATA/STATUS 和 CGI 判定。

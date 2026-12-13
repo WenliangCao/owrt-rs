@@ -2,6 +2,7 @@
 """Host CGI differential, resource measurements and competing digest prototype."""
 import argparse
 from dataclasses import dataclass
+from functools import partial
 import hashlib
 import json
 import os
@@ -55,10 +56,19 @@ def cpu():
     return u.ru_utime + u.ru_stime
 
 
-def invoke(out, variant, request, metered=False):
+def invoke(out, variant, request, metered=False, *, runner=None):
     length = request.length if request.length is not None else len(request.body)
     env = {"CONTENT_TYPE": request.ctype, "CONTENT_LENGTH": str(length),
            "TZ": "UTC", "PATH": "/bin:/usr/bin", "LC_ALL": "C"}
+    if runner:
+        # Only the actual C/Rust helper under test is emulated. The fixed
+        # producer and BusyBox run on the host after execve. Do not mix
+        # these costs into either the host benchmark or the guest trace.
+        check(not metered, "no mixed-architecture measurements")
+        proc = sp.run([*runner, "-0", "cgi-" + request.entry, out / variant],
+                      input=request.body, capture_output=True, env=env, cwd=out, timeout=60)
+        check(proc.returncode in (0, 255) and not proc.stderr, proc.stderr[:200])
+        return (proc.returncode, proc.stdout), None
     wall = time.monotonic_ns()
     started = cpu()
     proc = sp.run(["cgi-" + request.entry], executable=out / variant,
@@ -80,13 +90,13 @@ def invoke(out, variant, request, metered=False):
     return (proc.returncode, proc.stdout), metrics
 
 
-def differential(out, extra):
+def differential(out, extra, call=invoke):
     target = out / "target"
     probe = str(out / "probe")
     counts = dict(upload=0, download=0, backup=0, exec=0)
 
     def compare(req, status, expected=None):
-        pair = [invoke(out, v, req)[0] for v in ("c", "rust")]
+        pair = [call(out, v, req)[0] for v in ("c", "rust")]
         check(pair[0] == pair[1], f"{req.entry} mismatch: {[p[1][:260] for p in pair]}")
         code, reply = pair[0]
         check(reply.startswith(f"Status: {status} ".encode()), reply[:128])
@@ -100,7 +110,7 @@ def differential(out, extra):
         replies = []
         for v in ("c", "rust", "reread"):
             path.write_bytes(b"previous")
-            result, _ = invoke(out, v, request)
+            result, _ = call(out, v, request)
             replies.append(result)
             check(result[0] == 0, f"{v} upload status: {result[0]}")
             obj = json.loads(result[1].split(b"\r\n\r\n", 1)[1])
@@ -257,12 +267,25 @@ def main():
     parser.add_argument("--busybox", type=Path, required=True, help="host BusyBox executable")
     parser.add_argument("--second-mount", type=Path, default=Path("/dev/shm"))
     parser.add_argument("--producer-profile", action="store_true", help="separate PID-change memory diagnostic")
+    parser.add_argument("--arm-differential", action="store_true", help="offline mixed-ABI compatibility only")
     args = parser.parse_args()
     busybox = args.busybox.resolve()
     with tempfile.TemporaryDirectory(prefix="cgi-io-", dir="/tmp") as work, \
             tempfile.TemporaryDirectory(prefix="cgi-io-", dir=args.second_mount) as other:
         out = Path(work)
         extra = Path(other).resolve() / "target"
+        if args.arm_differential:
+            check(not args.producer_profile, "use a separate host profile")
+            runner = (os.environ["CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER"],
+                      "-L", os.environ["QEMU_LD_PREFIX"])
+            build(out, args.source.resolve(), busybox, extra, metered=False, arm=True)
+            for name in ("c", "rust", "reread"):
+                check(b"AArch64" in sp.check_output(["readelf", "-h", out / name]), name)
+            print(json.dumps({"helpers": "AArch64 QEMU (C -Os, Rust dev); host probe and hashes",
+                              "upstream_sha256": SOURCE_SHA, "host_busybox_sha256": sha(busybox),
+                              "differential": differential(out, extra, partial(invoke, runner=runner))},
+                             indent=2))
+            return
         build(out, args.source.resolve(), busybox, extra, producer=args.producer_profile)
         if args.producer_profile:
             print(json.dumps(producer_profile(out), indent=2))

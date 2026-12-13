@@ -1,0 +1,112 @@
+{
+  "startup": {
+    "stock": {
+      "guest_instructions": [
+        276722,
+        276722
+      ],
+      "guest_calls": {
+        "brk": 2,
+        "close": 3,
+        "exit_group": 1,
+        "fcntl": 3,
+        "fstat": 3,
+        "ioctl": 1,
+        "mmap": 7,
+        "mprotect": 4,
+        "openat": 4,
+        "read": 3,
+        "set_tid_address": 1,
+        "writev": 2
+      }
+    },
+    "shared": {
+      "guest_instructions": [
+        11001,
+        11001
+      ],
+      "guest_calls": {
+        "brk": 2,
+        "exit_group": 1,
+        "mmap": 5,
+        "mprotect": 1,
+        "munmap": 2,
+        "ppoll": 1,
+        "rt_sigaction": 5,
+        "rt_sigprocmask": 1,
+        "set_tid_address": 1,
+        "sigaltstack": 2,
+        "write": 2
+      }
+    },
+    "standalone": {
+      "guest_instructions": [
+        10889,
+        10889
+      ],
+      "guest_calls": {
+        "brk": 2,
+        "exit_group": 1,
+        "mmap": 4,
+        "mprotect": 1,
+        "munmap": 2,
+        "ppoll": 1,
+        "rt_sigaction": 5,
+        "rt_sigprocmask": 1,
+        "set_tid_address": 1,
+        "sigaltstack": 2,
+        "write": 2
+      }
+    }
+  },
+  "root_sha256": "c45689d41e3de807aeefd69b91e5b479a5f6e0938053b91901e905670d8d7ec6",
+  "sdk_apk_sha256": "333ac1a66c2d616bedbb3bdf8d1d80fdf4e19f8512e0f4241bf8e865dd710930",
+  "sdk_mksquashfs_sha256": "f90939cea60780c8ec188d2dac22b2b4ac2b84cee16fb120480a5d6c5f55c5c2",
+  "elf_bytes": {
+    "httpd_before": 1630472,
+    "httpd_after": 1696088,
+    "cgi_stock": 20571,
+    "standalone": 463024
+  },
+  "section_bytes": {
+    "httpd_before": {
+      ".text": 1186176,
+      ".rodata": 283884,
+      ".data.rel.ro": 31272,
+      ".data": 2936,
+      ".bss": 6440
+    },
+    "httpd_after": {
+      ".text": 1243552,
+      ".rodata": 284060,
+      ".data.rel.ro": 31872,
+      ".data": 3016,
+      ".bss": 6648
+    }
+  },
+  "native_sha256": "0d6ea543275c123bbbe76c412149eed20309b58e816dea1310fb2a3bbfb5fcd9",
+  "httpd_before_sha256": "c5230dc9ad7e59c8e86ed11b864d48bee30cf68a53b63128fe01271ac5750c69",
+  "selector_apk_bytes": 12108,
+  "selector_apk_sha256": "aeabee0caa2bac204dfd05462377cda774791c712dba38d954b5871a87132b24",
+  "squashfs": {
+    "baseline": {
+      "bytes": 10207104,
+      "sha256": "93a49038af1dbb588eb57b123d5334f881084ee85391660b6287b1a5328fd5f9"
+    },
+    "standalone_only": {
+      "bytes": 10392616,
+      "sha256": "d503690e28f839c98f65bd694e6a200faae8c75505ae88f226c6fddd229e9727"
+    },
+    "rust_only": {
+      "bytes": 10229708,
+      "sha256": "eb176012d7ea8878d40a21bc5d4222e5cbdc854f85275e804de26bddf2c5f56a"
+    },
+    "rust_fallback": {
+      "bytes": 10241792,
+      "sha256": "a5eb07470faf23b6b7e12b028ffc052417e558391cac7edbe84035061e6820d8"
+    }
+  },
+  "qemu_distinct_entries": 8,
+  "apk_offline": "empty repositories; query/add/del: 0 wget; masked add/del: rejected",
+  "activation": "inactive/mismatch/enable/idempotent/server replacement/restore/non-executable server/missing link/copy/bad backup/unknown helper/uninstall passed"
+}

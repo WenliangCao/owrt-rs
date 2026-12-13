@@ -1,0 +1,11 @@
+{
+  "helpers": "AArch64 QEMU (C -Os, Rust dev); host probe and hashes",
+  "upstream_sha256": "ecb2ce93b5f62d9fa35ca2b514faa5ef14e462d782bc1dd0de0e4b2ecabcec71",
+  "host_busybox_sha256": "b8744863758c9e192ecc6aa758699b3ee865bf1df3727f7f6eff12021ea51ca3",
+  "differential": {
+    "upload": 18,
+    "download": 21,
+    "backup": 8,
+    "exec": 14
+  }
+}

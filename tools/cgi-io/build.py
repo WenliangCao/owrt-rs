@@ -31,7 +31,7 @@ def replace(text, old, new):
     return text.replace(old, new)
 
 
-def compile_c(source, busybox, out, paths, meter):
+def compile_c(source, busybox, out, paths, meter, compiler):
     check(sha(source) == SOURCE_SHA, "wrong upstream tar.zst (tools/aarch64/sources.tsv)")
     for file in ("main.c", "util.h", "util.c", "multipart_parser.c", "multipart_parser.h"):
         data = sp.check_output(["tar", "--zstd", "-xOf", source, f"{UPSTREAM}/{file}"])
@@ -56,15 +56,18 @@ def compile_c(source, busybox, out, paths, meter):
     for label, flags in [("c", []), ("c-meter", meter)]:
         if flags is None:
             continue
-        sp.run(["cc", "-Os", "-std=gnu99", "-DUNIT_TESTING", *defines,
+        sp.run([compiler, "-Os", "-std=gnu99", "-DUNIT_TESTING", *defines,
                 "main.c", "util.c", "multipart_parser.c", "-o", label, *flags],
                cwd=out, check=True)
 
 
-def rust_build(tree, out, destination, extra_flags=()):
+def rust_build(tree, out, destination, extra_flags=(), *, checked=False):
     manifest = tree / "httpd/Cargo.toml"
     # -- passes link instrumentation only to this bin, not its dependencies.
-    command = ["sh", REPO / "tools/cargo.sh", "rustc", "--locked", "--release",
+    # The additional mixed-ABI replay is correctness-only: enable debug
+    # assertions. Keep all timed or metered host programs in release.
+    profile = ["--profile", "dev"] if checked else ["--release"]
+    command = ["sh", REPO / "tools/cargo.sh", "rustc", "--locked", *profile,
                "--bin", "httpd-rs", "--message-format", "json-render-diagnostics",
                "--manifest-path", manifest]
     if extra_flags:
@@ -77,7 +80,7 @@ def rust_build(tree, out, destination, extra_flags=()):
     (out / destination).chmod(0o700)
 
 
-def compile_rust(out, paths, meter, producer):
+def compile_rust(out, paths, meter, producer, *, checked):
     tree = out / "components"
     for crate in ("platform", "ubus", "httpd"):
         shutil.copytree(REPO / "components" / crate, tree / crate,
@@ -109,7 +112,7 @@ def compile_rust(out, paths, meter, producer):
         rust_build(tree, out, "rust-meter", meter)
         return
     # Only the disposable replay has unused wire functions.
-    rust_build(tree, out, "rust")
+    rust_build(tree, out, "rust", checked=checked)
     if meter:
         rust_build(tree, out, "rust-meter", meter)
 
@@ -131,11 +134,18 @@ def compile_rust(out, paths, meter, producer):
                 }
                 if len == 0 {''')
     upload.write_text(text)
-    rust_build(tree, out, "reread")
+    rust_build(tree, out, "reread", checked=checked)
 
 
-def build(out, source, busybox, extra, *, metered=True, producer=False):
-    check(not os.environ.get("CARGO_BUILD_TARGET"), "use a host build environment")
+def build(out, source, busybox, extra, *, metered=True, producer=False, arm=False):
+    compiler = "cc"
+    if arm:
+        check(not metered and not producer, "no mixed-architecture measurements")
+        check(os.environ.get("CARGO_BUILD_TARGET") == "aarch64-unknown-linux-musl",
+              "use an AArch64 SDK build environment")
+        compiler = os.environ["CC_aarch64_unknown_linux_musl"]
+    else:
+        check(not os.environ.get("CARGO_BUILD_TARGET"), "use a host build environment")
     check(all(re.fullmatch(r"/[A-Za-z0-9._/-]+", str(v)) for v in (out, busybox, extra)),
           "use fixture paths without spaces or shell metacharacters")
     check("huacnlee/cargo" in sp.check_output(["cargo", "-V"], text=True), "cargo fork")
@@ -151,5 +161,5 @@ def build(out, source, busybox, extra, *, metered=True, producer=False):
         define = ["-DCGI_PRODUCER"] if producer else []
         sp.run(["cc", "-O2", "-fPIC", *define, "-c", HERE / "meter.c", "-o", obj], check=True)
         meter = [obj, "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=fork"]
-    compile_c(source, busybox, out, paths, meter)
-    compile_rust(out, paths, meter, producer)
+    compile_c(source, busybox, out, paths, meter, compiler)
+    compile_rust(out, paths, meter, producer, checked=arm)
