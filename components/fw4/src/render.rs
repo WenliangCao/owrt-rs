@@ -870,23 +870,22 @@ impl Fw4 {
     }
 
     fn sort_uniq(mut v: Vec<String>) -> Vec<String> {
-        // Repeated lower devices are common across zones. Move distinct
-        // names into a small vector, but cap linear work on wide fan-out;
-        // the untouched suffix still goes through the final sort and dedup.
+        // Large zone lists can repeat the same few lower devices. Keep the
+        // cheap early filter for that case only, with a bounded number of
+        // clones and comparisons per item; sorting handles wider fan-out.
         const LIMIT: usize = 32;
         if v.len() > LIMIT {
-            let mut rest = v.into_iter();
-            let mut names = Vec::with_capacity(LIMIT);
-            for name in &mut rest {
-                if !names.contains(&name) {
-                    names.push(name);
-                    if names.len() == LIMIT {
-                        break;
-                    }
+            let mut seen = Vec::new();
+            v.retain(|name| {
+                if seen.len() == LIMIT {
+                    return true;
                 }
-            }
-            names.extend(rest);
-            v = names;
+                if seen.contains(name) {
+                    return false;
+                }
+                seen.push(name.clone());
+                true
+            });
         }
         v.sort_unstable();
         v.dedup();
