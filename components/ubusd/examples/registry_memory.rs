@@ -8,58 +8,7 @@ mod obj;
 #[path = "../src/sys.rs"]
 mod sys;
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-
-struct Heap;
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-fn add(bytes: usize) {
-    let now = LIVE.fetch_add(bytes, Relaxed) + bytes;
-    PEAK.fetch_max(now, Relaxed);
-}
-
-// SAFETY: every operation forwards the caller's allocation and layout to
-// System unchanged. Atomic accounting neither allocates nor dereferences it.
-unsafe impl GlobalAlloc for Heap {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the caller supplied a valid layout.
-        let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() {
-            add(layout.size());
-        }
-        ptr
-    }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the caller supplied a valid layout.
-        let ptr = unsafe { System.alloc_zeroed(layout) };
-        if !ptr.is_null() {
-            add(layout.size());
-        }
-        ptr
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Relaxed);
-        // SAFETY: forward the original live allocation and its layout.
-        unsafe { System.dealloc(ptr, layout) };
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // SAFETY: forward the caller's valid allocation, layout and new size.
-        let next = unsafe { System.realloc(ptr, layout, size) };
-        if !next.is_null() {
-            if size >= layout.size() {
-                add(size - layout.size());
-            } else {
-                LIVE.fetch_sub(layout.size() - size, Relaxed);
-            }
-        }
-        next
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: Heap = Heap;
+mod heap_support;
 
 fn path(index: u32, len: usize) -> Vec<u8> {
     let mut bytes = vec![b'x'; len];
@@ -75,8 +24,8 @@ fn main() {
     drop(obj::Registry::default());
     for len in [16, 64, 256] {
         for count in [1u32, 64, 128, 512] {
-            let baseline = LIVE.load(Relaxed);
-            PEAK.store(baseline, Relaxed);
+            let baseline = heap_support::live();
+            heap_support::reset_peak();
             let mut r = obj::Registry::default();
             r.types.insert(
                 2048,
@@ -89,8 +38,8 @@ fn main() {
                 r.create(Some(2048), Some(4096 + i)).unwrap();
                 assert!(r.set_path(4096 + i, &path(i, len)));
             }
-            let retained = LIVE.load(Relaxed) - baseline;
-            let peak = PEAK.load(Relaxed) - baseline;
+            let retained = heap_support::live() - baseline;
+            let peak = heap_support::peak() - baseline;
             for i in 0..count {
                 assert_eq!(r.by_path(&path(i, len)), Some(4096 + i));
             }
@@ -104,7 +53,7 @@ fn main() {
             assert_eq!(&held[..], path(0, len).as_slice());
             drop(held);
             assert_eq!(
-                LIVE.load(Relaxed),
+                heap_support::live(),
                 baseline,
                 "registry allocations retained after drop"
             );
