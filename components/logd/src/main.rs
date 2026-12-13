@@ -400,6 +400,24 @@ struct Daemon {
     spin: u8,
 }
 
+// Keep only an unfinished line across reads. Complete lines in the current
+// chunk can go straight to the ring; never rescan a saved prefix for LF.
+fn kernel_lines(pending: &mut Vec<u8>, chunk: &[u8], mut emit: impl FnMut(&[u8])) {
+    for part in chunk.split_inclusive(|&byte| byte == b'\n') {
+        let Some(line) = part.strip_suffix(b"\n") else {
+            pending.extend_from_slice(part);
+            break;
+        };
+        if pending.is_empty() {
+            emit(line);
+        } else {
+            pending.extend_from_slice(line);
+            emit(pending);
+            pending.clear();
+        }
+    }
+}
+
 /// Polls with a zero timeout after a round that found a burst in progress.
 /// A producer writing back to back is otherwise met by a daemon that drains
 /// faster than it writes and sleeps between datagrams, so every datagram
@@ -580,16 +598,12 @@ impl Daemon {
         };
         let mut chunk = [0u8; 4096];
         if let Ok(n) = kmsg.read(&mut chunk) {
-            self.kmsg_buf.extend_from_slice(&chunk[..n]);
+            let mut pending = std::mem::take(&mut self.kmsg_buf);
+            kernel_lines(&mut pending, &chunk[..n], |line| {
+                self.add(line, SOURCE_KLOG)
+            });
+            self.kmsg_buf = pending;
         }
-        let mut buf = std::mem::take(&mut self.kmsg_buf);
-        let mut start = 0;
-        while let Some(pos) = buf[start..].iter().position(|&b| b == b'\n') {
-            self.add(&buf[start..start + pos], SOURCE_KLOG);
-            start += pos + 1;
-        }
-        buf.drain(..start);
-        self.kmsg_buf = buf;
         self.flush_batch();
     }
 
@@ -823,6 +837,29 @@ fn main() {
 #[cfg(test)]
 mod stream_tests {
     use super::*;
+
+    #[test]
+    fn kernel_input_emits_only_complete_lines_at_every_chunk_boundary() {
+        let bytes = b"\n<4>a\xff\n\nb\npartial";
+        for first in 0..=bytes.len() {
+            for second in first..=bytes.len() {
+                let mut pending = Vec::new();
+                let mut output = Vec::new();
+                for chunk in [&bytes[..first], &bytes[first..second], &bytes[second..]] {
+                    kernel_lines(&mut pending, chunk, |line| output.push(line.to_vec()));
+                }
+                assert_eq!(output, [b"".as_slice(), b"<4>a\xff", b"", b"b"]);
+                assert_eq!(pending, b"partial");
+            }
+        }
+        let mut pending = Vec::new();
+        let line = b"ordinary\n";
+        kernel_lines(&mut pending, line, |text| {
+            assert_eq!(text, b"ordinary");
+            assert_eq!(text.as_ptr(), line.as_ptr());
+        });
+        assert_eq!(pending.capacity(), 0);
+    }
 
     #[test]
     fn read_policy_keeps_first_matching_type_and_signed_lines() {
