@@ -1,0 +1,108 @@
+"""Isolated record projections: no device lookup, daemon, hook or state-file writes.
+
+To compare released and candidate bytes on host or SDK/QEMU:
+python3 -B tools/audit/check_records.py NEW_OUTPUT
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import subprocess as sp
+
+from offline import HERE, cargo, snapshot
+
+
+def fragment(text, start, end):
+    if text.count(start) != 1:
+        raise ValueError(start)
+    left = text.index(start)
+    return text[left:text.index(end, left)]
+
+
+def install(tree):
+    """Use unmodified function bodies except for the old country backend input.
+
+    Put the three independent pure projections in one disposable example so
+    both sides use the odhcpd release profile and rustix clock dependency.
+    Fail if the extraction boundaries drift. The actual on-disk adapters
+    are retained for inspection.
+    """
+    root = tree / "components"
+    crate = root / "odhcpd"
+    examples = crate / "examples"
+    examples.mkdir(exist_ok=True)
+    leases = crate / "src/leases.rs"
+    src = leases.read_text()
+    field = "pub(crate) configured_host:"
+    if src.count(field) != 1:
+        raise ValueError(field)
+    leases.write_text(src.replace(field, "pub configured_host:") + """
+pub fn audit(state: &StateFiles) -> (&[(Ipv6Addr, Vec<u8>)], &BTreeMap<String, String>) {
+    (state.published_mapping.as_deref().unwrap(), state.published_hosts.as_ref().unwrap())
+}
+""")
+    render = (root / "fw4/src/render.rs").read_text()
+    sort = fragment(render, "fn sort_uniq(", "fn resolve_hw_offload_devices(")
+    rpc = root / "rpcd/src"
+    obj = (rpc / "iwinfoobj.rs").read_text()
+    iw = (rpc / "iwinfo/mod.rs").read_text()
+    adapter = ["use owrt_ubus::BlobBuf;\n", sort, "\nmod iw {\n",
+               fragment(iw, "pub struct Iso3166Label {", "/// struct iwinfo_hardware_id"),
+               fragment((rpc / "iwinfo/tables.rs").read_text(), "const fn l(",
+                        "/// Label lookup by the packed two-letter code")]
+    if "fn country_payload(" in obj:
+        adapter += ["}\n", fragment(obj, "fn country_payload(", "fn countrylist(")]
+    else:
+        # The only compiled backend projects every table label, independent of
+        # device name. Inject only the current-country result, not a fake row list.
+        nl = (rpc / "iwinfo/nl80211.rs").read_text()
+        body = fragment(fragment(obj, "fn countrylist(", "fn phyname("),
+                        "let mut b = BlobBuf::new();", "    close();")
+        for old, new in [('nl80211::countrylist(&dev)', 'nl80211::countrylist("")'),
+                         ("let cur = nl80211::country(&dev).unwrap_or_default();", "")]:
+            if body.count(old) != 1:
+                raise ValueError(old)
+            body = body.replace(old, new)
+        adapter += [fragment(iw, "pub struct CountryEntry {", "/// struct iwinfo_iso3166_label"),
+                    fragment(iw, "pub fn cstr(", "\n}\n"), "\n}\n}\n",
+                    "mod nl80211 { use super::iw::*;\n",
+                    fragment(nl, "pub fn countrylist(", "/// struct nl80211_modes;"),
+                    "}\nuse owrt_ubus::blob::MsgType;\n",
+                    fragment(obj, "fn add_bytes(", "fn mac_str("),
+                    "fn country_payload(cur: &str) -> BlobBuf {\n", body, "b\n}\n"]
+    (examples / "records_cases.rs").write_text(
+        "".join(adapter) + (HERE / "records_cases.rs").read_text())
+    for suffix in ("time", "heap"):
+        template = (HERE / f"dhcp_{suffix}.rs").read_text()
+        (examples / f"records_{suffix}.rs").write_text(
+            template.replace("dhcp_cases", "records_cases"))
+
+
+def compare(roots):
+    before = None
+    for name, tree in roots.items():
+        result = cargo(tree / "components/odhcpd", "run", "--quiet", "--release",
+                       "--example", "records_time", "--", "--verify", stdout=sp.PIPE)
+        transcript = result.stdout
+        if not transcript or (before is not None and before != transcript):
+            raise ValueError("empty or different record transcript")
+        print(name, len(transcript), hashlib.sha256(transcript).hexdigest(), flush=True)
+        (tree.parent / f"records-{name}.bin").write_bytes(transcript)
+        before = transcript
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--candidate", default="HEAD")
+    args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir()
+    roots = {name: out / name for name in ("old", "new")}
+    for name, rev in (("old", "v0.4.1"), ("new", args.candidate)):
+        print(name, snapshot(roots[name], rev, "components"), flush=True)
+        install(roots[name])
+    compare(roots)
+
+
+if __name__ == "__main__":
+    main()
