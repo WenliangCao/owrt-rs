@@ -76,7 +76,7 @@ fn trace(input: &str) -> String {
                 writeln!(out, "R {}", u8::from(changed)).unwrap();
                 show(&mut out, &c, &ra, now, Action::Router);
             }
-            "S" | "P" => {
+            "S" | "P" | "M" => {
                 if kind == "S" {
                     c = setup(now, data == "1", n == 11)
                 }
@@ -85,7 +85,12 @@ fn trace(input: &str) -> String {
                     .map(|(_, msg)| msg)
                     .find(|m| u32::from(m.number()) == n)
                     .unwrap();
-                if matches!(msg, Exchange::Solicit | Exchange::Request | Exchange::Info) {
+                if kind == "M" {
+                    c.renew(now)
+                }
+                if kind == "M"
+                    || matches!(msg, Exchange::Solicit | Exchange::Request | Exchange::Info)
+                {
                     let step = c.drive(now, &mut entropy, &mut packet).unwrap();
                     assert!(
                         matches!(step,Step::Send(tx) if tx.kind==msg),

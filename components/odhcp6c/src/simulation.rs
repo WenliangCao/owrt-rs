@@ -200,6 +200,9 @@ fn complete_lifecycle_and_valid_withdrawal() {
     run(&mut d, &mut io, 43);
     assert!(env(&d, 43)["PREFIXES"].starts_with("2001:db8:3400::/56,0,0,"));
     run(&mut d, &mut io, 83);
+    let next = Options::parse(&io.sent.last().unwrap()[4..]).unwrap();
+    assert!(next.first(3).is_some());
+    assert!(next.first(25).is_none());
     run(&mut d, &mut io, 123);
     assert_eq!(sent(&io), [1, 3, 5, 5, 6]);
     assert!(
@@ -485,4 +488,42 @@ fn ra_burst_only_restarts_for_a_net_change_with_dhcp() {
         env(&d, 5)["RA_ROUTES"].split_whitespace().next(),
         Some("::/0,fe80::1,1800,384")
     );
+}
+
+#[test]
+fn withdraw_final_delegation_before_rediscovery() {
+    let c = config("-P56:23");
+    let mut io = Fake::default();
+    let mut d = bind(&c, &mut io);
+    run(&mut d, &mut io, 42);
+    let mut response = reply(&io, 9, 0);
+    ia(&mut response, d.client.identity.iaid.0, false, 0);
+    ia(&mut response, 0x23, true, 0);
+    let now = Time(43000);
+    let action = d
+        .client
+        .receive(
+            now,
+            "fe80::1".parse().unwrap(),
+            "fe80::2".parse().unwrap(),
+            &response,
+        )
+        .unwrap();
+    // The pinned handler and its script writer expose the withdrawn PD
+    // even if this reply leaves no other valid leases.
+    assert_eq!(action.name(), "updated");
+    assert_eq!(d.client.event_label(action), "RENEW_REPLY");
+    assert_eq!(
+        env(&d, 43)["PREFIXES"],
+        "2001:db8:3400::/56,0,0,40,80,class=00000023,excluded=2001:db8:3400:ab::/64"
+    );
+    assert_eq!(env(&d, 43)["ADDRESSES"], "");
+    assert!(!d.client.is_bound());
+    d.transaction_event(&io, now, action);
+    run(&mut d, &mut io, 43);
+    assert_eq!(sent(&io), [1, 3, 5, 1]);
+    assert!(!env(&d, 43).contains_key("PREFIXES"));
+    let new = Options::parse(&io.sent.last().unwrap()[4..]).unwrap();
+    assert!(new.first(2).is_none());
+    assert_eq!(&new.first(25).unwrap()[25..], &[0; 16]);
 }

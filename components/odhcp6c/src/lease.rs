@@ -1,6 +1,6 @@
 //! Identity associations (RFC 9915 §§21.4, 21.6, 21.21, 21.22).
-//! Keep withdrawn PD entries until the next accepted reply: the netifd
-//! callback must see them even though they are not renewable resources.
+//! Keep withdrawn PD entries for the next netifd publication, then drop
+//! them before the next wire exchange. They are not renewable resources.
 use super::wire::{Deadline, Iaid, Lifetimes, MAX_STATE, Options, Prefix, Time, ip, u16be, u32be};
 use std::net::Ipv6Addr;
 
@@ -203,11 +203,9 @@ impl Bindings {
     pub fn count(&self) -> usize {
         self.addresses.len() + self.delegated.len()
     }
-    pub fn expire(&mut self, now: Time, consume_withdrawals: bool) {
+    pub fn expire(&mut self, now: Time) {
         self.addresses.retain(|a| a.lifetime.valid.at() > now);
-        if consume_withdrawals {
-            self.delegated.retain(|p| p.lifetime.valid.at() > now)
-        }
+        self.delegated.retain(|p| p.lifetime.valid.at() > now);
     }
     pub fn timers(&self, now: Time) -> Option<Timers> {
         let mut renew = Deadline::NEVER;
@@ -288,9 +286,8 @@ mod tests {
             }
         }
         assert!(value.timers(Time(100)).is_none());
-        value.expire(Time(100), false);
         assert_eq!(value.count(), 1);
-        value.expire(Time(100), true);
+        value.expire(Time(100));
         assert_eq!(value.count(), 0);
     }
 }

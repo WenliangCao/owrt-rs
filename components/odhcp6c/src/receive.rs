@@ -295,7 +295,7 @@ impl Applied {
     ) -> Self {
         let mut status = Status::Success;
         let mut updated = 0;
-        bindings.expire(now, true);
+        bindings.expire(now);
         for o in options {
             if o.code == 13 {
                 match u16be(o.data, 0) {

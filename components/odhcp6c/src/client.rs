@@ -160,6 +160,10 @@ enum Phase {
         active: Active,
         work: Maintenance,
     },
+    /// A Reply explicitly revoked the last usable bindings. Expose its
+    /// tombstones to a single update, but keep no server, key or timers.
+    /// No message can renew or release these withdrawn resources.
+    Withdrawn(Bindings),
     Stopped,
 }
 impl Phase {
@@ -273,6 +277,7 @@ impl Client {
         };
         match &self.phase {
             Phase::Informed { .. } => Some(&EMPTY),
+            Phase::Withdrawn(last) => Some(last),
             Phase::Bound { active, .. } => Some(&active.leases),
             _ => None,
         }
@@ -283,6 +288,7 @@ impl Client {
         match action {
             Action::Started => "INIT",
             Action::Bound | Action::Informed | Action::Reconfigured => "BOUND",
+            Action::Updated if matches!(self.phase, Phase::Withdrawn(_)) => "RENEW_REPLY",
             Action::Updated
                 if matches!(
                     self.phase,
@@ -332,7 +338,7 @@ impl Client {
                 (Exchange::Release | Exchange::Decline, _) => "EXIT",
             };
         }
-        if self.is_bound() {
+        if self.is_bound() || matches!(self.phase, Phase::Withdrawn(_)) {
             "BOUND_PROCESSING"
         } else {
             "EXIT"
@@ -341,6 +347,7 @@ impl Client {
     pub fn next(&self) -> Time {
         match &self.phase {
             Phase::Informed { refresh, tx: None } => refresh.at(),
+            Phase::Withdrawn(_) => Time(0),
             Phase::Bound { active, work } => {
                 let t = active.timers;
                 let end = t.expire.at();
@@ -452,8 +459,14 @@ impl Client {
         id: Xid,
         buf: &mut Vec<u8>,
     ) -> Option<Transmission> {
+        if let Phase::Bound { active, .. } = &mut self.phase {
+            active.leases.expire(now);
+        }
         let send = release
-            && matches!(&self.phase,Phase::Bound{active,work} if active.leases.count()>0&&!matches!(work,Maintenance::Rebind(_)|Maintenance::Reconfigure(Directive::Rebind,_)));
+            && matches!(&self.phase, Phase::Bound { active, work }
+                if active.leases.count() > 0
+                    && !matches!(work, Maintenance::Rebind(_)
+                        | Maintenance::Reconfigure(Directive::Rebind, _)));
         let outgoing = send.then(|| self.packet(Exchange::Release, id, now, now, buf));
         self.phase = Phase::Stopped;
         outgoing
@@ -470,6 +483,11 @@ impl Client {
             return Ok(Step::Idle);
         }
         match &mut self.phase {
+            Phase::Withdrawn(_) => {
+                self.phase = Phase::discover(&self.config, now);
+                self.source = None;
+                self.services = Services::default();
+            }
             Phase::Solicit { offers, .. } if !offers.0.is_empty() => self.promote(now),
             Phase::Bound { active, work } => {
                 let t = active.timers;
@@ -497,7 +515,9 @@ impl Client {
                 } else if matches!(work, Maintenance::Waiting) {
                     *work = Maintenance::Renew(Transaction::new(now));
                 }
-                active.leases.expire(now, false);
+                // Retain zero-valid prefixes for the preceding publication
+                // only. They are no longer renewable (RFC 9915 §18.2.10.1).
+                active.leases.expire(now);
             }
             Phase::Informed { tx, .. } if tx.is_none() => *tx = Some(Transaction::new(now)),
             _ => (),
@@ -677,9 +697,17 @@ impl Client {
         }
         let Some(mut timers) = bindings.timers(now) else {
             if self.is_bound() && updated != 0 {
-                self.phase = Phase::discover(&self.config, now);
-                self.source = None;
-                return Some(Action::Unbound);
+                // A zero-valid Reply is not a local expiry. The last PD
+                // still has to reach netifd (including class/exclusion)
+                // before rediscovery, even if there is no address left.
+                self.services = Services::parse(opts);
+                self.source = Some(source);
+                self.phase = Phase::Withdrawn(bindings);
+                return Some(if kind == Exchange::Rebind {
+                    Action::Rebound
+                } else {
+                    Action::Updated
+                });
             }
             return None;
         };
