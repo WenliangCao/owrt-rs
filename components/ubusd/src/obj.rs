@@ -213,25 +213,6 @@ impl Registry {
         true
     }
 
-    /// Object ids in path order -- the order `lookup` without a pattern walks.
-    #[cfg(test)]
-    pub fn path_order(&self) -> Vec<u32> {
-        self.paths.values().copied().collect()
-    }
-
-    /// Path-ordered ids whose path starts with `prefix`.
-    #[cfg(test)]
-    pub fn path_prefix(&self, prefix: &[u8]) -> Vec<u32> {
-        self.paths
-            .range::<[u8], _>((
-                std::ops::Bound::Included(prefix),
-                std::ops::Bound::Unbounded,
-            ))
-            .take_while(|(k, _)| k.starts_with(prefix))
-            .map(|(_, v)| *v)
-            .collect()
-    }
-
     /// Record a subscription. Returns true when this is the first subscriber,
     /// which is when the target's owner has to be told the object went active.
     pub fn subscribe(&mut self, subscriber: u32, target: u32) -> bool {
@@ -340,31 +321,6 @@ mod tests {
     }
 
     #[test]
-    fn path_prefix_walks_in_strcmp_order() {
-        let mut r = Registry::default();
-        for (i, p) in [
-            &b"network"[..],
-            b"network.device",
-            b"network.interface",
-            b"system",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let id = 2000 + i as u32;
-            r.objects.insert(id, Object::new(None));
-            assert!(r.set_path(id, p));
-        }
-        assert_eq!(r.path_prefix(b"network").len(), 3);
-        assert_eq!(r.path_prefix(b"network.").len(), 2);
-        assert_eq!(r.path_prefix(b"sys").len(), 1);
-        assert_eq!(r.path_order().len(), 4);
-        // duplicate path is refused, which makes add_object fail in the C daemon
-        r.objects.insert(3000, Object::new(None));
-        assert!(!r.set_path(3000, b"network"));
-    }
-
-    #[test]
     fn failed_path_binding_preserves_both_registry_indexes() {
         let mut registry = Registry::default();
         assert!(!registry.set_path(2000, b"missing"));
@@ -372,6 +328,9 @@ mod tests {
         registry.objects.insert(2000, Object::new(None));
         assert!(registry.set_path(2000, b"original"));
         assert!(!registry.set_path(2000, b"replacement"));
+        registry.objects.insert(3000, Object::new(None));
+        assert!(!registry.set_path(3000, b"original"));
+        assert!(registry.get(3000).unwrap().path.is_none());
         assert_eq!(registry.by_path(b"original"), Some(2000));
         assert!(registry.by_path(b"replacement").is_none());
         registry.destroy(2000).unwrap();

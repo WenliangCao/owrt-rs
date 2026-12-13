@@ -2867,6 +2867,67 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn prefix_lookup_includes_the_literal_root_and_preserves_a_trailing_dot() {
+        let mut s = Server::new(String::new()).unwrap();
+        let (caller, mut peer) = lookup_client();
+        s.clients.insert(2000, Box::new(caller));
+        let kind = s.reg.new_type(Vec::new()).unwrap();
+        // Both neighbors and an extension that does not start with a dot.
+        for (i, path) in [
+            "system",
+            "network.if",
+            "network",
+            "net",
+            "network.dev",
+            "networks",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let id = s.reg.create(Some(kind), Some(4000 + i as u32)).unwrap();
+            assert!(s.reg.set_path(id, path.as_bytes()));
+        }
+        for (pattern, expected) in [
+            ("network*", &[4002, 4004, 4001, 4005][..]),
+            ("network.*", &[4004, 4001]),
+            ("sys*", &[4000]),
+        ] {
+            let mut query = BlobBuf::new();
+            query.put_string(attr::OBJPATH, pattern);
+            assert!(s.receive(
+                2000,
+                InMsg {
+                    header: Header {
+                        ty: ty::LOOKUP,
+                        seq: 1,
+                        peer: 0
+                    },
+                    blob: Cow::Borrowed(query.as_bytes()),
+                    fd: None,
+                }
+            ));
+            let frames = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
+            assert_eq!(frames.len(), expected.len() + 1, "{pattern}");
+            for ((header, blob), &id) in frames.iter().zip(expected) {
+                assert_eq!(header.ty, ty::DATA);
+                assert_eq!(
+                    attrs_of(&blob[4..])[attr::OBJID as usize].unwrap().as_u32(),
+                    Some(id)
+                );
+            }
+            let (last, status_blob) = frames.last().unwrap();
+            assert_eq!(last.ty, ty::STATUS);
+            assert_eq!(
+                attrs_of(&status_blob[4..])[attr::STATUS as usize]
+                    .unwrap()
+                    .as_u32(),
+                Some(0)
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn prefix_lookup_preserves_acl_typeless_filter_raw_order_and_monitor_frames() {
         const CALLER: u32 = 2000;
         const MONITOR: u32 = 2001;
