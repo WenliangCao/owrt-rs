@@ -2203,6 +2203,62 @@ mod tests {
     }
 
     #[test]
+    fn listing_and_registration_keep_distinct_duplicate_rules_and_final_status() {
+        for code in [status::OK, status::NOT_FOUND] {
+            let (mut client, mut server) = pair();
+            // The same DATA stream has different contracts: LOOKUP lists
+            // named rows with last-attribute wins, ADD keeps the first IDs.
+            for seq in 1..=2 {
+                let mut data = BlobBuf::new();
+                data.put_u32(attr::OBJID, 1)
+                    .put_u32(attr::OBJID, 2)
+                    .put_string(attr::OBJPATH, "old")
+                    .put_string(attr::OBJPATH, "first")
+                    .put(attr::SIGNATURE, b"old")
+                    .put(attr::SIGNATURE, &[5; 8192]);
+                let header = Header {
+                    ty: ty::DATA,
+                    seq,
+                    peer: 0,
+                };
+                server.send(header, &mut data, None).unwrap();
+                data.reset();
+                data.put_u32(attr::OBJTYPE, 71).put_u32(attr::OBJTYPE, 80);
+                server.send(header, &mut data, None).unwrap();
+                data.reset();
+                data.put_string(attr::OBJPATH, "second");
+                server.send(header, &mut data, None).unwrap();
+                data.reset();
+                data.put_u32(attr::STATUS, code as u32);
+                server
+                    .send(
+                        Header {
+                            ty: ty::STATUS,
+                            ..header
+                        },
+                        &mut data,
+                        None,
+                    )
+                    .unwrap();
+            }
+            let rows = client.lookup(None, 1000);
+            let added = client.add_object_typed("first", &[], None, 1000);
+            if code == status::OK {
+                let rows = rows.unwrap();
+                assert_eq!(rows.len(), 2);
+                assert_eq!((rows[0].id, rows[0].path.as_str()), (2, "first"));
+                assert_eq!(rows[0].signature, [5; 8192]);
+                assert_eq!((rows[1].id, rows[1].path.as_str()), (0, "second"));
+                assert!(rows[1].signature.is_empty());
+                assert_eq!(added.unwrap(), (1, 71));
+            } else {
+                assert_eq!(error_status(&rows.unwrap_err()), Some(code));
+                assert_eq!(error_status(&added.unwrap_err()), Some(code));
+            }
+        }
+    }
+
+    #[test]
     fn lookup_reduction_preserves_first_match_and_waits_for_final_status() {
         for final_status in [status::OK, status::NOT_FOUND] {
             let (mut client, mut server) = pair();
