@@ -1226,7 +1226,6 @@ impl Server {
         let batch_events = self.monitors.is_empty();
         self.event_batch.clear();
         let mut batch_owner = None;
-        let mut batch_count = 0usize;
         // Sending only changes client queues/monitors. Patterns and object
         // ownership cannot change until this single-threaded handler returns,
         // so neither a target snapshot nor a payload copy per receiver is
@@ -1265,86 +1264,42 @@ impl Server {
                 seq: self.event_seq,
                 peer: 0,
             };
-            Self::mirror(
-                &mut self.clients,
-                &mut self.monitors,
-                &mut self.touched,
-                owner,
-                &header,
-                blob,
-                true,
-            );
-            if !batch_events {
-                Self::send_event_frame_to(
-                    &mut self.clients,
-                    &mut self.touched,
-                    owner,
-                    header,
-                    blob,
-                );
-                continue;
-            }
-
-            // A stale registry entry has no destination. Do not retain a
-            // previous owner's batch across it; the old path also emits
-            // nothing for this case.
-            if !self.clients.contains_key(&owner) {
-                Self::flush_event_batch_to(
-                    &mut self.clients,
-                    &mut self.touched,
-                    &mut self.event_batch,
-                    batch_owner.take(),
-                );
-                batch_count = 0;
-                continue;
-            }
-
-            if batch_owner != Some(owner) {
-                Self::flush_event_batch_to(
-                    &mut self.clients,
-                    &mut self.touched,
-                    &mut self.event_batch,
-                    batch_owner,
-                );
-                batch_owner = Some(owner);
-                batch_count = 0;
-            }
-
+            // The first direct send starts a run only for a live,
+            // unmonitored destination. Until dispatch returns the client
+            // table is stable, so subsequent frames do not need a lookup.
             let frame_len = Header::LEN + blob.len();
-            if batch_count == 0 {
-                // Preserve the single-frame zero-copy path. Only a later
-                // frame in this same owner run is copied into the batch.
-                Self::send_event_frame_to(
-                    &mut self.clients,
-                    &mut self.touched,
-                    owner,
-                    header,
-                    blob,
-                );
-                batch_count = 1;
-            } else if frame_len <= MAX_EVENT_BATCH
+            if batch_owner == Some(owner)
                 && self.event_batch.len().saturating_add(frame_len) <= MAX_EVENT_BATCH
             {
                 self.event_batch.extend_from_slice(&header.encode());
                 self.event_batch.extend_from_slice(blob);
-                batch_count += 1;
-            } else {
-                // Keep large frames and oversized runs on the old path. A
-                // later small frame starts a fresh run after this direct one.
-                Self::flush_event_batch_to(
+                continue;
+            }
+
+            // Changing owner or exhausting the byte budget ends the run.
+            Self::flush_event_batch_to(
+                &mut self.clients,
+                &mut self.touched,
+                &mut self.event_batch,
+                batch_owner.take(),
+            );
+            if !batch_events {
+                Self::mirror(
                     &mut self.clients,
-                    &mut self.touched,
-                    &mut self.event_batch,
-                    Some(owner),
-                );
-                Self::send_event_frame_to(
-                    &mut self.clients,
+                    &mut self.monitors,
                     &mut self.touched,
                     owner,
-                    header,
+                    &header,
                     blob,
+                    true,
                 );
-                batch_count = 1;
+            }
+            if let Some(client) = self.clients.get_mut(&owner) {
+                client.send_borrowed(header, blob, None);
+                if client.event_needs_sync() {
+                    self.touched.push(owner);
+                }
+                batch_owner = batch_events.then_some(owner);
             }
         }
         Self::flush_event_batch_to(
@@ -1355,25 +1310,6 @@ impl Server {
         );
     }
 
-    /// Send one event using the existing borrowed path and readiness rules.
-    fn send_event_frame_to(
-        clients: &mut HashMap<u32, Box<Client>>,
-        touched: &mut Vec<u32>,
-        owner: u32,
-        header: Header,
-        blob: &[u8],
-    ) {
-        if let Some(client) = clients.get_mut(&owner) {
-            client.send_borrowed(header, blob, None);
-            // A complete direct write leaves no readiness state to change.
-            // Keep the conservative retry cases used by the old inline path.
-            if !client.tx_empty() || client.out_registered || (!client.eof != client.in_registered)
-            {
-                touched.push(owner);
-            }
-        }
-    }
-
     /// Submit the pending same-owner frames as one stream write. The client
     /// helper restores individual queue entries if the write is partial.
     fn flush_event_batch_to(
@@ -1382,18 +1318,13 @@ impl Server {
         event_batch: &mut Vec<u8>,
         owner: Option<u32>,
     ) {
-        let Some(owner) = owner else {
-            event_batch.clear();
+        if event_batch.is_empty() {
             return;
-        };
-        if !event_batch.is_empty() {
-            let frames = event_batch.as_slice();
+        }
+        if let Some(owner) = owner {
             if let Some(client) = clients.get_mut(&owner) {
-                client.send_borrowed_batch(frames);
-                if !client.tx_empty()
-                    || client.out_registered
-                    || (!client.eof != client.in_registered)
-                {
+                client.send_borrowed_batch(event_batch);
+                if client.event_needs_sync() {
                     touched.push(owner);
                 }
             }

@@ -163,6 +163,12 @@ impl Client {
         self.tx.is_empty()
     }
 
+    /// Direct delivery needs no readiness change; keep the conservative
+    /// retry for a queued write, an existing writer or changed input state.
+    pub fn event_needs_sync(&self) -> bool {
+        !self.tx_empty() || self.out_registered || self.eof == self.in_registered
+    }
+
     /// Include the owned continuation path as well as the original frame.
     /// Recompute over at most 64 commands so popping/requeueing needs no
     /// separate accounting state that could drift on an error path.
