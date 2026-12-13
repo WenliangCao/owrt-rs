@@ -319,99 +319,178 @@ pub(crate) fn parse_document(
 mod tests {
     use super::*;
 
-    fn entry(key: &str, partial: bool, uid: i64) -> AclEntry {
-        AclEntry {
-            key: key.as_bytes().to_vec(),
-            partial,
-            user: None,
-            group: None,
-            uid,
-            gid: -1,
-            methods: vec!["call".to_owned()],
-            priv_acl: None,
-            subscribe: false,
-            publish: true,
-            listen: false,
-            send: false,
+    fn table(documents: &[&str]) -> Acl {
+        let mut entries = Vec::new();
+        for doc in documents {
+            entries.extend(
+                parse_document(
+                    doc,
+                    |u| match u {
+                        "alice" => Some(123),
+                        "dnsmasq" => Some(453),
+                        "network" => Some(101),
+                        _ => None,
+                    },
+                    |g| (g == "staff").then_some(42),
+                )
+                .unwrap(),
+            );
         }
-    }
-
-    fn acl(entries: Vec<AclEntry>) -> Acl {
-        let mut a = Acl::default();
-        let mut e = entries;
-        e.sort_by(|x, y| x.key.cmp(&y.key));
-        a.entries = e;
-        a
+        entries.sort_by(|a, b| a.key.cmp(&b.key));
+        Acl { entries, seq: 13 }
     }
 
     impl Acl {
         #[cfg(target_os = "linux")]
         pub(crate) fn query_fixture() -> Self {
-            let mut prefix = entry("service.", true, 123);
-            prefix.user = Some("alice".into());
-            prefix.priv_acl = Some(json::parse(r#"{"read":true}"#).unwrap());
-            let mut exact = entry("service.b", false, -1);
-            exact.group = Some("staff".into());
-            exact.gid = 42;
-            exact.priv_acl = Some(json::parse(r#"{"read":false}"#).unwrap());
-            let mut table = acl(vec![exact, entry("service.a", false, 321), prefix]);
-            table.seq = 13;
-            table
+            table(&[
+                r#"{"group":"staff","access":{"service.b":{"acl":{"read":false}}}}"#,
+                r#"{"user":"alice","publish":["service.a"],"access":{"service.*":{"acl":{"read":true}}}}"#,
+            ])
         }
 
-        pub(crate) fn send_group_fixture(key: &str, gid: u32) -> Self {
-            let mut e = entry(key, false, -1);
-            e.gid = i64::from(gid);
-            e.methods.clear();
-            e.publish = false;
-            e.send = true;
-            acl(vec![e])
+        pub(crate) fn send_group_fixture() -> Self {
+            table(&[r#"{"group":"staff","send":["group.event"]}"#])
         }
     }
 
     #[test]
     fn method_grants_use_c_string_names() {
+        let a = table(&[r#"{"user":"alice","access":{
+            "named":{"methods":["ping\u0000suffix"]},
+            "wild":{"methods":["*\u0000suffix"]},
+            "other":{"methods":["safe\u0000ping"]},
+            "empty":{"methods":["\u0000suffix"]}
+        }}"#]);
         let cred = Cred {
-            uid: 1234,
-            gid: 1234,
+            uid: 123,
+            gid: 7,
             extra_gid: &[],
         };
-        for (grant, method, allowed) in [
-            ("ping\0suffix", &b"ping"[..], true),
-            ("*\0suffix", b"other", true),
-            ("safe\0ping", b"ping", false),
-            ("\0suffix", b"", true),
+        for (path, method, allowed) in [
+            ("named", &b"ping"[..], true),
+            ("wild", b"other", true),
+            ("other", b"ping", false),
+            ("empty", b"", true),
         ] {
-            let mut e = entry("example", false, 1234);
-            e.methods = vec![grant.to_owned()];
-            let a = acl(vec![e]);
             assert_eq!(
-                a.check(Some(&cred), Some(b"example"), Some(method), AclType::Access),
-                allowed
+                a.check(
+                    Some(&cred),
+                    Some(path.as_bytes()),
+                    Some(method),
+                    AclType::Access
+                ),
+                allowed,
+                "{path}"
             );
         }
     }
 
     #[test]
-    fn root_bypasses_every_check() {
-        let a = acl(vec![]);
-        let cred = Cred {
-            uid: 0,
-            gid: 0,
+    fn each_document_grant_is_specific_to_its_principal_operation_and_path() {
+        let a = table(&[r#"{"user":"alice","group":"staff",
+            "access":{"hotplug.dhcp":{"methods":["call"]}},
+            "publish":["dnsmasq","hostapd.*"],"subscribe":["radio"],
+            "listen":["state.*"],"send":["update"]}"#]);
+        let alice = Cred {
+            uid: 123,
+            gid: 7,
             extra_gid: &[],
         };
-        assert!(a.check(
-            Some(&cred),
-            Some(b"anything"),
-            Some(b"call"),
-            AclType::Publish
+        // user takes precedence over group, so another staff member does not match.
+        let staff = Cred {
+            uid: 101,
+            gid: 42,
+            extra_gid: &[],
+        };
+        let root = Cred {
+            uid: 0,
+            gid: 7,
+            extra_gid: &[],
+        };
+        for (path, allowed) in [
+            ("hotplug.dhcp", Some(AclType::Access)),
+            ("dnsmasq", Some(AclType::Publish)),
+            ("dnsmasq.dns", None),
+            ("hostapd.wlan0", Some(AclType::Publish)),
+            ("hostapd", None),
+            ("radio", Some(AclType::Subscribe)),
+            ("state.changed", Some(AclType::Listen)),
+            ("update", Some(AclType::Send)),
+            ("none", None),
+        ] {
+            let path = Some(path.as_bytes());
+            for op in [
+                AclType::Publish,
+                AclType::Subscribe,
+                AclType::Listen,
+                AclType::Send,
+                AclType::Access,
+            ] {
+                let method = (op == AclType::Access).then_some(b"call".as_slice());
+                assert_eq!(a.check(Some(&alice), path, method, op), Some(op) == allowed);
+                assert!(!a.check(Some(&staff), path, method, op));
+                assert!(a.check(Some(&root), path, method, op));
+                assert!(a.check(None, path, method, op));
+            }
+        }
+        assert!(!a.check(
+            Some(&alice),
+            Some(b"hotplug.dhcp"),
+            Some(b"other"),
+            AclType::Access
         ));
     }
 
     #[test]
-    fn internal_caller_is_always_allowed() {
-        let a = acl(vec![]);
-        assert!(a.check(None, Some(b"ubus.object.add"), None, AclType::Send));
+    fn group_membership_includes_primary_and_supplementary_and_preserves_zero_fallback() {
+        let a = table(&[
+            r#"{"group":"staff","publish":["log"]}"#,
+            r#"{"group":"missing","publish":["other"]}"#,
+            r#"{"publish":["ignored"]}"#,
+        ]);
+        assert_eq!(a.entries.len(), 2);
+        for (gid, extra_gid, staff, fallback) in [
+            (42, &[][..], true, false),
+            (7, &[42], true, false),
+            (7, &[0, 42], true, true),
+            (0, &[], false, true),
+            (7, &[], false, false),
+        ] {
+            let c = Cred {
+                uid: 101,
+                gid,
+                extra_gid,
+            };
+            assert_eq!(
+                a.check(Some(&c), Some(b"log"), None, AclType::Publish),
+                staff
+            );
+            assert_eq!(
+                a.check(Some(&c), Some(b"other"), None, AclType::Publish),
+                fallback
+            );
+        }
+    }
+
+    #[test]
+    fn private_tables_keep_document_order_and_do_not_grant_a_method() {
+        let a = table(&[
+            r#"{"user":"alice","access":{"service":{"tags":[],"acl":{"read":true}}}}"#,
+            r#"{"group":"staff","access":{"service":{"acl":{"read":false}}}}"#,
+        ]);
+        let c = Cred {
+            uid: 123,
+            gid: 42,
+            extra_gid: &[],
+        };
+        assert!(!a.check(Some(&c), Some(b"service"), Some(b"read"), AclType::Access));
+        let private: Vec<_> = a
+            .private_for(b"service")
+            .into_iter()
+            .map(|(_, acl)| acl.to_compact())
+            .collect();
+        assert_eq!(private, [r#"{"read":true}"#, r#"{"read":false}"#]);
     }
 
     // ubusd_acl.c:108 `!obj -> return 0`: an object without a path (the
@@ -420,9 +499,7 @@ mod tests {
     // `network` and reaches the event object's own SEND check only this way.
     #[test]
     fn pathless_object_bypasses_the_table_like_c() {
-        let mut e = entry("bss.", true, 101);
-        e.send = true;
-        let a = acl(vec![e]);
+        let a = table(&[r#"{"user":"network","send":["bss.*"]}"#]);
         let network = Cred {
             uid: 101,
             gid: 101,
@@ -431,7 +508,7 @@ mod tests {
         for method in [&b"send"[..], b"register", b"query", b"add"] {
             assert!(a.check(Some(&network), None, Some(method), AclType::Access));
         }
-        let empty = acl(vec![]);
+        let empty = Acl::default();
         assert!(empty.check(Some(&network), None, Some(b"send"), AclType::Access));
         // an empty path is a real path, not the absence of one
         assert!(!empty.check(Some(&network), Some(b""), Some(b"send"), AclType::Access));
@@ -444,7 +521,7 @@ mod tests {
     // dir): the previous table stays, seq is not bumped.
     #[test]
     fn load_with_no_files_keeps_the_previous_table() {
-        let mut a = acl(vec![entry("dnsmasq", false, 453)]);
+        let mut a = table(&[r#"{"user":"dnsmasq","publish":["dnsmasq"]}"#]);
         let seq_before = a.seq;
         let dir = std::env::temp_dir().join(format!("owrt-empty-acl-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -479,70 +556,5 @@ mod tests {
             .map(|p| p.rsplit('/').next().unwrap())
             .collect();
         assert_eq!(names, ["a.json", "b.json"]);
-    }
-
-    #[test]
-    fn non_root_needs_a_matching_entry() {
-        let a = acl(vec![entry("dnsmasq", false, 100)]);
-        let ok = Cred {
-            uid: 100,
-            gid: 100,
-            extra_gid: &[],
-        };
-        let other = Cred {
-            uid: 101,
-            gid: 101,
-            extra_gid: &[],
-        };
-        assert!(a.check(Some(&ok), Some(b"dnsmasq"), None, AclType::Publish));
-        assert!(!a.check(Some(&other), Some(b"dnsmasq"), None, AclType::Publish));
-        assert!(!a.check(Some(&ok), Some(b"dnsmasq.dns"), None, AclType::Publish));
-    }
-
-    #[test]
-    fn partial_entry_matches_prefix_only() {
-        let a = acl(vec![entry("hostapd.", true, 100)]);
-        let c = Cred {
-            uid: 100,
-            gid: 100,
-            extra_gid: &[],
-        };
-        assert!(a.check(Some(&c), Some(b"hostapd.wlan0"), None, AclType::Publish));
-        assert!(!a.check(Some(&c), Some(b"hostapd"), None, AclType::Publish));
-    }
-
-    #[test]
-    fn access_needs_the_method_or_a_wildcard() {
-        let a = acl(vec![entry("hotplug.dhcp", false, 100)]);
-        let c = Cred {
-            uid: 100,
-            gid: 100,
-            extra_gid: &[],
-        };
-        assert!(a.check(
-            Some(&c),
-            Some(b"hotplug.dhcp"),
-            Some(b"call"),
-            AclType::Access
-        ));
-        assert!(!a.check(
-            Some(&c),
-            Some(b"hotplug.dhcp"),
-            Some(b"other"),
-            AclType::Access
-        ));
-    }
-
-    #[test]
-    fn supplementary_group_matches() {
-        let mut e = entry("log", false, -1);
-        e.gid = 42;
-        let a = acl(vec![e]);
-        let c = Cred {
-            uid: 100,
-            gid: 7,
-            extra_gid: &[42],
-        };
-        assert!(a.check(Some(&c), Some(b"log"), None, AclType::Publish));
     }
 }

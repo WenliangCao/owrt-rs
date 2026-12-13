@@ -2027,7 +2027,7 @@ mod tests {
             ("missing client", None, status::OK),
         ] {
             let mut s = Server::new(String::new()).unwrap();
-            s.acl = Acl::send_group_fixture("group.event", 42);
+            s.acl = Acl::send_group_fixture();
             let (mut caller, _peer) = lookup_client();
             if let Some((uid, gid, extra_gid)) = credentials {
                 caller.uid = uid;
