@@ -651,7 +651,10 @@ fn write_value(out: &mut String, value: &Value, style: &Style, depth: usize) {
             Some(float) if !number.is_i64() && !number.is_u64() => {
                 out.push_str(&python_float(float))
             }
-            _ => out.push_str(&number.to_string()),
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{number}");
+            }
         },
         Value::String(text) => write_string(out, text, style.ascii),
         Value::Array(items) => {
@@ -675,12 +678,8 @@ fn write_value(out: &mut String, value: &Value, style: &Style, depth: usize) {
                 out.push_str("{}");
                 return;
             }
-            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            if style.sort_keys {
-                entries.sort_by(|left, right| left.0.cmp(right.0));
-            }
             out.push('{');
-            for (index, (key, item)) in entries.into_iter().enumerate() {
+            let mut entry = |index, key: &str, item: &Value| {
                 if index > 0 {
                     out.push_str(style.item);
                 }
@@ -688,6 +687,17 @@ fn write_value(out: &mut String, value: &Value, style: &Style, depth: usize) {
                 write_string(out, key, style.ascii);
                 out.push_str(style.key);
                 write_value(out, item, style, depth + 1);
+            };
+            if style.sort_keys {
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_unstable_by_key(|&(key, _)| key);
+                for (i, (key, item)) in entries.into_iter().enumerate() {
+                    entry(i, key, item);
+                }
+            } else {
+                for (i, (key, item)) in map.iter().enumerate() {
+                    entry(i, key, item);
+                }
             }
             newline(out, style, depth);
             out.push('}');
