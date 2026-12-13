@@ -1,4 +1,5 @@
 //! No daemon, interfaces, transport or commands. All lifetime fields are absent.
+use owrt_netifd::device::{format_macaddr, opt, Device};
 use owrt_netifd::interface::{
     route_order, Address, Interface, Neighbor, Prefix, PrefixAssignment, Route, State,
 };
@@ -71,6 +72,30 @@ fn fixture(n: u8) -> Interface {
     view
 }
 
+fn with_hardware_rows(i: &mut Interface) {
+    for (id, row) in i.config_ip.neighbors.iter_mut().enumerate() {
+        let n = u8::try_from(id).unwrap();
+        row.mac = Some([2, 0x0f, n, 0xff - n, 0xab, 0xcd]);
+        row.enabled = n % 2 == 0;
+    }
+}
+
+fn device(mac: [u8; 6]) -> Device {
+    let mut view = Device::new("synthetic", "fixture");
+    view.present = true;
+    view.active = true;
+    view.settings.flags = opt::MACADDR;
+    view.settings.macaddr = mac;
+    view
+}
+
+fn device_status(view: &Device) -> BlobBuf {
+    // Explicit counters, no master, no ethtool: this cannot fall back to sysfs.
+    let mut blob = BlobBuf::with_capacity(1024);
+    view.dump_status(&mut blob, None, Some(&[7; 23]));
+    blob
+}
+
 fn status(i: &Interface) -> BlobBuf {
     let mut blob = BlobBuf::with_capacity(1024);
     i.dump_status_with(&mut blob, 77, &i.proto_ip.prefixes);
@@ -137,17 +162,46 @@ fn verify() {
             stdout.write_all(&[(order as i8) as u8]).unwrap();
         }
     }
+    for x in 0..=u8::MAX {
+        let mac = std::array::from_fn(|pos| x.wrapping_add(pos as u8 * 43));
+        let expected = mac.map(|b| format!("{b:02x}")).join(":");
+        assert_eq!(format_macaddr(&mac), expected);
+        let blob = device_status(&device(mac));
+        let field = owrt_ubus::blob::fields(blob.payload())
+            .find(|f| f.name == "macaddr")
+            .unwrap();
+        assert_eq!(field.as_str(), Some(expected.as_str()));
+        stdout.write_all(blob.payload()).unwrap();
+    }
     for n in [0, 1, 4, 32] {
         let mut i = fixture(n);
         for state in [State::Down, State::Setup, State::Up, State::Teardown] {
             i.state = state;
-            for bits in 0..16 {
+            for bits in 0..32 {
                 i.proto_ip.no_dns = bits & 1 != 0;
                 i.proto_ip.no_defaultroute = bits & 2 != 0;
                 i.proto_ip.no_delegation = bits & 4 != 0;
-                i.updated = bits;
+                i.updated = bits & 15;
+                // Cross-check both sides of delegation/neighbor publication
+                // also with the full representable suffix, not just /128.
+                let extra = bits & 16 != 0;
+                i.prefix_assignments[0].local = extra.then_some((Ipv6Addr::LOCALHOST, 64));
+                if extra {
+                    with_hardware_rows(&mut i);
+                } else {
+                    for row in &mut i.config_ip.neighbors {
+                        row.enabled = true;
+                        row.mac = None;
+                    }
+                }
+                for row in &mut i.proto_ip.addresses {
+                    row.point_to_point = extra.then_some(Ipv6Addr::LOCALHOST.into());
+                }
                 for r in &mut i.proto_ip.routes {
                     r.enabled = bits & 8 != 0;
+                    if r.target.is_ipv6() {
+                        r.sourcemask = if extra { u8::MAX } else { 128 };
+                    }
                 }
                 let blob = status(&i);
                 let body = blob.payload();
@@ -172,8 +226,12 @@ pub fn run() {
             rows
         });
     }
+    let view = device([2, 3, 0xab, 0xcd, 0xef, 0x12]);
+    super::measure("device", 30_000, || device_status(black_box(&view)));
     for (n, reps) in [(1, 10_000), (4, 5_000), (32, 800)] {
-        let i = fixture(n);
+        let mut i = fixture(n);
         super::measure(&format!("status-{n}"), reps, || status(black_box(&i)));
+        with_hardware_rows(&mut i);
+        super::measure(&format!("neighbors-{n}"), reps, || status(black_box(&i)));
     }
 }
