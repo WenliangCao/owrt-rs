@@ -3465,9 +3465,12 @@ impl SinglePoll {
         match read_hosts_with_notices(
             &self.config,
             local_ttl,
-            self.packet_limit,
-            cache_size,
-            name_hash_capacity,
+            HostRead {
+                system_file: Path::new(SYSTEM_HOSTS),
+                packet_limit: self.packet_limit,
+                cache_size,
+                name_hash_capacity,
+            },
             retained_leases,
             |notice| {
                 #[cfg(target_os = "linux")]
@@ -7770,14 +7773,33 @@ impl HostsReadNotice {
     }
 }
 
+const SYSTEM_HOSTS: &str = "/etc/hosts";
+
+// A system file is still a separate source from explicit addn-hosts.
+// Name the bulk sizing inputs rather than relying on three adjacent usize arguments.
+struct HostRead<'a> {
+    system_file: &'a Path,
+    packet_limit: usize,
+    cache_size: usize,
+    name_hash_capacity: usize,
+}
+
+#[cfg(any(test, not(target_os = "linux")))]
+fn standalone_hosts(system_file: &Path) -> HostRead<'_> {
+    HostRead {
+        system_file,
+        packet_limit: 1232 + 255 + 10,
+        cache_size: 1000,
+        name_hash_capacity: 1000,
+    }
+}
+
 #[cfg(any(test, not(target_os = "linux")))]
 fn read_hosts(config: &DnsConfig, local_ttl: u32) -> Hosts {
     let mut hosts = read_hosts_with_notices(
         config,
         local_ttl,
-        1232 + 255 + 10,
-        1000,
-        1000,
+        standalone_hosts(Path::new(SYSTEM_HOSTS)),
         &dnsmasq_rs::dns::lease_names::LeaseNames::default(),
         |_| {},
     )
@@ -7789,9 +7811,7 @@ fn read_hosts(config: &DnsConfig, local_ttl: u32) -> Hosts {
 fn read_hosts_with_notices(
     config: &DnsConfig,
     local_ttl: u32,
-    packet_limit: usize,
-    cache_size: usize,
-    name_hash_capacity: usize,
+    input: HostRead<'_>,
     retained_leases: &dnsmasq_rs::dns::lease_names::LeaseNames,
     mut report: impl FnMut(HostsReadNotice),
 ) -> Result<Hosts, dnsmasq_rs::hosts::IngestionError> {
@@ -7877,9 +7897,9 @@ fn read_hosts_with_notices(
     let mut hosts = dnsmasq_rs::dns::local::configured_hosts_bulk(
         config,
         local_ttl,
-        packet_limit,
-        cache_size,
-        name_hash_capacity,
+        input.packet_limit,
+        input.cache_size,
+        input.name_hash_capacity,
         retained_leases,
     )?;
     // `no-hosts` suppresses only the built-in /etc/hosts source. Explicit
@@ -7888,7 +7908,7 @@ fn read_hosts_with_notices(
         read(
             &mut hosts,
             config,
-            Path::new("/etc/hosts"),
+            input.system_file,
             0,
             local_ttl,
             &mut report,
@@ -10497,9 +10517,7 @@ mod tests {
         let hosts = read_hosts_with_notices(
             &config,
             37,
-            1232 + 255 + 10,
-            1000,
-            1000,
+            standalone_hosts(Path::new(SYSTEM_HOSTS)),
             &dnsmasq_rs::dns::lease_names::LeaseNames::default(),
             |notice| notices.push(notice),
         )
