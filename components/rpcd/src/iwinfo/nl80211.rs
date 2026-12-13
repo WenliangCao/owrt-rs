@@ -2807,17 +2807,6 @@ pub fn country(ifname: &str) -> Result<String, ()> {
     Ok(String::from_utf8_lossy(cstr(&buf)).into_owned())
 }
 
-/// nl80211_get_countrylist: every ISO 3166 label as a country entry.
-pub fn countrylist(_ifname: &str) -> Result<Vec<CountryEntry>, ()> {
-    Ok(IWINFO_ISO3166_NAMES
-        .iter()
-        .map(|l| CountryEntry {
-            iso3166: l.iso3166,
-            ccode: [(l.iso3166 / 256) as u8, (l.iso3166 % 256) as u8, 0, 0],
-        })
-        .collect())
-}
-
 /// struct nl80211_modes; the HE/EHT PHY capability arrays keep the C byte
 /// layout (`uint16_t he_phy_cap[6]` filled from byte offset 1).
 #[derive(Default)]

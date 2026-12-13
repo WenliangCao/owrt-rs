@@ -50,7 +50,7 @@ pub fn audit(state: &StateFiles) -> (&[(Ipv6Addr, Vec<u8>)], &BTreeMap<String, S
                fragment((rpc / "iwinfo/tables.rs").read_text(), "const fn l(",
                         "/// Label lookup by the packed two-letter code")]
     if "fn country_payload(" in obj:
-        adapter += ["}\n", fragment(obj, "fn country_payload(", "fn countrylist(")]
+        adapter += ["}\nuse iw as tables;\n", fragment(obj, "fn country_payload(", "fn countrylist(")]
     else:
         # The only compiled backend projects every table label, independent of
         # device name. Inject only the current-country result, not a fake row list.
