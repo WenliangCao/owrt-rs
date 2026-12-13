@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 
 use owrt_ubus::blob::{BlobBuf, MsgType};
 
-use crate::instance::{Instance, Run};
+use crate::instance::Instance;
+#[cfg(test)]
+use crate::instance::Run;
 
 /// `service_handle_list()`: the optional name is an exact map key. Field
 /// parsing keeps the original last-field-wins behaviour, including a later
@@ -122,7 +124,7 @@ impl Service {
     /// `service_stopped()`: a deleted service stays around until nothing of
     /// it is still running.
     pub fn can_be_freed(&self) -> bool {
-        self.deleted && self.instances.values().all(|i| i.state == Run::Stopped)
+        self.deleted && self.instances.values().all(|i| i.state.child().is_none())
     }
 
     /// The vlist diff `set` performs: old names not in `fresh` stop, shared
@@ -284,7 +286,7 @@ mod tests {
     fn a_deleted_service_survives_until_its_children_reap() {
         let mut s = Service::new("svc");
         let mut i = inst("a");
-        i.state = Run::Running;
+        i.state = Run::running(42);
         s.instances.insert("a".into(), i);
         s.deleted = true;
         assert!(!s.can_be_freed());

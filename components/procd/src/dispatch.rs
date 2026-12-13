@@ -570,9 +570,7 @@ mod tests {
             let mut p = crate::watch_tests::supervisor(conn);
             let mut child = Command::new("/bin/sleep").arg("10").spawn().unwrap();
             let mut instance = crate::Instance::new("directory-child");
-            instance.pid = child.id() as i32;
-            instance.halt = true;
-            instance.state = crate::Run::Halting;
+            instance.state = crate::Run::Deleting(rustix::process::Pid::from_child(&child));
             instance.deadline = Some(p.now_ms() + 50);
             let mut service = crate::Service::new("directory-service");
             service.instances.insert(instance.name.clone(), instance);
