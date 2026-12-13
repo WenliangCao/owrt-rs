@@ -10,6 +10,34 @@ case "$1" in
 check) echo clean; exit;;
 expiry) sleep 60; exit 1;;
 esac
+if [ "$1" = web ]; then
+    mkdir -p /tmp/www/cgi-bin
+    dd if=/dev/zero of=/tmp/www/sample bs=1024 count=64 2>/dev/null
+    cat >/tmp/www/cgi-bin/check <<'SCRIPT'
+#!/bin/sh
+if [ "$QUERY_STRING" = slow ]; then sleep 3; fi
+printf 'Content-Type: text/plain\r\n\r\nnight-ok\n'
+SCRIPT
+    chmod 755 /tmp/www/cgi-bin/check
+    server=/usr/sbin/uhttpd
+    [ "$2" = V ] || server=/tmp/test/httpd-rs
+    "$server" -f -h /tmp/www -p 127.0.0.1:8080 -x /cgi-bin -t 1 -n 1 & worker=$!
+    sleep 1
+    sha256sum /proc/$worker/exe
+    for path in cgi-bin/check 'cgi-bin/check?slow' cgi-bin/check sample; do
+        rc=0
+        : > /tmp/file
+        wget -O /tmp/file "http://127.0.0.1:8080/$path" 2>/tmp/info || rc=$?
+        echo request "$rc" "$(wc -c </tmp/file)"
+        case "$path" in
+        cgi-bin/check) grep -qx night-ok /tmp/file;;
+        sample) cmp /tmp/file /tmp/www/sample;;
+        *) grep '502' /tmp/info;;
+        esac
+    done
+    echo http-ok
+    exit
+fi
 if [ "$1" = client ]; then
     case "$2" in
       V) set -- /sbin/udhcpc -f -i lo -t 2 -T 3 -n -s /lib/netifd/dhcp.script;;
@@ -78,13 +106,67 @@ if [ "$1" = uci ]; then
     echo transaction-ok; exit
 fi
 bus=/sbin/ubusd; log=/sbin/logd
-if [ "$2" != V ]; then bus=/tmp/test/ubusd-rs; log=/tmp/test/logd-rs; fi
+if [ "$1" = pair ] || [ "$2" != V ] || [ "$1" = chain ]; then bus=/tmp/test/ubusd-rs; log=/tmp/test/logd-rs; fi
 if [ "$1" = meter ]; then bus=/sbin/ubusd; fi
 "$bus" & daemon=$!
 sleep 1
 kill -0 "$daemon"
 sha256sum /proc/$daemon/exe
-if [ "$1" = meter ] || [ "$1" = bus ] || [ "$1" = log ]; then
+if [ "$1" = reload ]; then
+    tool=/sbin/reload_config
+    [ "$2" = V ] || tool=/tmp/test/reload_config_rs
+    sha256sum "$tool"
+    printf "config demo 'main'\n option value first\n" >/etc/config/night
+    for state in init stable draft retry commit; do
+        case "$state" in
+        draft) uci set night.main.value=later;;
+        commit) uci commit night;;
+        esac
+        rc=0; "$tool" || rc=$?
+        echo digest "$state" "$rc" "$(sha256sum /var/run/config.md5 | cut -d' ' -f1)" "$(uci changes night | wc -l)"
+    done
+    exit
+fi
+if [ "$1" = bus ]; then
+    mkdir -p /tmp/resolv.conf.d /tmp/hosts
+    touch /etc/config/network /etc/config/dhcp /etc/config/rpcd
+    if [ "$2" = V ]; then
+        network=/sbin/netifd; dhcp=/usr/sbin/odhcpd; rpc=/sbin/rpcd
+    else
+        network=/tmp/test/netifd-rs; dhcp=/tmp/test/odhcpd-rs; rpc=/tmp/test/rpcd-rs
+    fi
+    "$network" -S & n=$!
+    "$dhcp" & d=$!
+    "$rpc" & r=$!
+    "$log" -S 16 & l=$!
+    sleep 2
+    for step in before idle after again; do
+        if [ "$step" = idle ]; then
+            sleep 6
+        elif [ "$step" != before ]; then
+            kill "$daemon"; wait "$daemon" || :
+            "$bus" & daemon=$!
+            sleep 6
+        fi
+        echo phase "$step"
+        ubus list | sort | tee /tmp/objects.$step
+        for i in $n $d $r $l $daemon; do
+            sha256sum /proc/$i/exe
+            echo fd "$(ls /proc/$i/fd | wc -l)"
+        done
+        ubus -t 2 call network.interface dump >/dev/null
+        ubus -t 2 call dhcp ipv6leases >/dev/null
+        ubus -t 2 call uci configs >/dev/null
+        logger -t night "delivered-$step"
+        logread -l 1 | grep -q "delivered-$step"
+        echo delivered "$step"
+        cmp /tmp/objects.before /tmp/objects.$step
+    done
+    cmp /tmp/objects.before /tmp/objects.after
+    echo identical
+    exit
+fi
+if [ "$1" = meter ] || [ "$1" = log ]; then
     "$log" -S 16 & worker=$!
     sleep 1
     kill -0 "$worker"
@@ -104,7 +186,7 @@ if [ "$1" = meter ] || [ "$1" = bus ] || [ "$1" = log ]; then
     if ubus list | grep -x log; then exit 1; fi
     echo unregister-ok
 fi
-if [ "$1" = wan ]; then
+if [ "$1" = pair ] || [ "$1" = wan ] || [ "$1" = chain ]; then
     cat >/etc/config/network <<'CONFIG'
 config interface 'trial'
  option device 'lo'
@@ -117,6 +199,34 @@ CONFIG
     sha256sum /proc/$worker/exe /lib/netifd/dhcp.script /lib/netifd/dhcpv6.script
     ubus call network.interface.trial status | jsonfilter -e '@.up' | grep -x true
     export INTERFACE=trial interface=lo ip=192.0.2.10 mask=24 subnet=255.255.255.0 lease=60 dns=192.0.2.53
+    if [ "$1" = chain ]; then
+        for id in 53 54; do
+            ip addr add "192.0.2.$id/32" dev lo
+            /usr/sbin/dnsmasq -k --conf-file=/dev/null --user= --group= --listen-address="192.0.2.$id" --bind-interfaces --pid-file= --no-hosts --no-resolv --local-ttl=2 --address="/night.test/192.0.2.$id" --log-queries --log-facility="/tmp/up$id" &
+        done
+        /lib/netifd/dhcp.script bound
+        service=/usr/sbin/dnsmasq
+        [ "$2" = V ] || service=/tmp/test/dnsmasq-rs
+        if [ "$2" = H ]; then service=/tmp/test/frozen; fi
+        "$service" -k --conf-file=/dev/null --user= --group= --listen-address=127.0.0.1 --bind-interfaces --pid-file= --log-facility=/tmp/down --port=1053 --no-hosts --resolv-file=/tmp/resolv.conf.d/resolv.conf.auto & front=$!
+        sleep 1
+        sha256sum /proc/$front/exe
+        for stage in cold warm expired change rollback; do
+            case "$stage" in
+            warm) /lib/netifd/dhcp.script renew;;
+            expired) sleep 3;;
+            change|rollback)
+                if [ "$stage" = change ]; then dns=192.0.2.54; else dns=192.0.2.53; fi
+                /lib/netifd/dhcp.script renew; sleep 3;;
+            esac
+            echo stage "$stage" "${dns##*.}"
+            grep -Fxq "nameserver $dns" /tmp/resolv.conf.d/resolv.conf.auto
+            /tmp/test/ask "${dns##*.}" || { cat /tmp/down; exit 1; }
+            echo queries "$(grep -c 'query\[A\]' /tmp/up53 || :)" "$(grep -c 'query\[A\]' /tmp/up54 || :)"
+        done
+        kill "$front"; wait "$front"; echo stopped
+        exit
+    fi
     observe() {
         ubus call network.interface.trial status | jsonfilter -e '@.up' -e '@["ipv4-address"][*].mask' -e '@["ipv6-address"][*].mask' -e '@["ipv6-prefix"][*].mask' | awk '{print}'
         ip addr show dev lo | awk '/inet /{n++} /inet6 /{m++}END{print "addr",n+0,m+0}'

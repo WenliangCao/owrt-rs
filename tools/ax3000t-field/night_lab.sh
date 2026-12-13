@@ -3,7 +3,7 @@
 set -eu
 [ "${OWRT_BENCH_NAMESPACE-}" = 1 ] && [ "$$" = 2 ] || exit 125
 image=$1; bundle=$2; scenario=$3; variant=$4
-case "$scenario" in check|expiry|client|s4|meter|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
+case "$scenario" in check|expiry|reload|web|client|pair|chain|s4|meter|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
 case "$variant" in V|M|T|E|H|A) ;; *) exit 2;; esac
 [ "$(awk -F: 'NR>2 {gsub(/ /,"",$1); print $1}' /proc/net/dev)" = lo ] || exit 125
 root=$bundle/root
@@ -23,7 +23,7 @@ done
 mkfifo "$root/dev/mock"
 exec 3<>"$root/dev/mock"
 mount --bind "$root/dev/mock" "$root/proc/kmsg"
-if [ "$scenario" = wan ]; then
+if [ "$scenario" = pair ] || [ "$scenario" = wan ] || [ "$scenario" = chain ]; then
     mkdir "$root/tmp/proto"
     cat >"$root/tmp/proto/test.sh" <<'PROTO'
 #!/bin/sh
@@ -37,7 +37,11 @@ add_protocol night
 PROTO
     chmod 755 "$root/tmp/proto/test.sh"
     mount --bind "$root/tmp/proto" "$root/lib/netifd/proto"
-    mount --bind "$bundle/bin/events" "$root/sbin/netifd"
+    component=events
+    if [ "$scenario" = pair ]; then
+        case "$variant" in V) component=before28;; M) component=after28;; *) exit 2;; esac
+    fi
+    mount --bind "$bundle/bin/$component" "$root/sbin/netifd"
     if [ "$variant" = E ] || [ "$variant" = T ]; then
         for script in dhcp.script dhcpv6.script; do
             sed '1c\#!/sbin/netifd --wan-event' "$image/lib/netifd/$script" >"$root/tmp/$script"
