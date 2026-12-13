@@ -69,6 +69,16 @@ class Repository(unittest.TestCase):
                 target = (ROOT / path).parent.joinpath(link).resolve()
                 self.assertTrue(str(target.relative_to(ROOT)) in self.tracked, f"{path}: {link}")
 
+    def test_driver_patches_apply_with_p1(self):
+        # OpenWrt applies package patches with -p1 and skips other layouts.
+        patches = [p for p in self.tracked if re.fullmatch(r"packaging/kernel/[^/]+/patches/[^/]+\.patch", p)]
+        self.assertTrue(patches)
+        for path in sorted(patches):
+            files = re.findall(r"^--- (\S+).*\n\+\+\+ (\S+)", (ROOT / path).read_text(), re.M)
+            self.assertTrue(files, path)
+            for old, new in files:
+                self.assertEqual((old[:2], new[:2]), ("a/", "b/"), f"{path}: {old}")
+
     def test_decisions_are_discoverable(self):
         names = {Path(p).name for p in self.tracked
                  if re.fullmatch(r"docs/decisions/\d{4}-[^/]+\.md", p)}

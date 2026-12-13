@@ -24,6 +24,7 @@
 | [0018](0018-canonical-build-host-ci.md) | 正式产物由 CI 构建 | 有效 |
 | [0019](0019-full-wpad-for-80211v.md) | 完整 wpad | 有效 |
 | [0020](0020-frozen-dnsmasq-stock-cargo.md) | 冻结产品由 spec 声明 Cargo 种类 | 有效 |
+| [0021](0021-mt7915-obss-beacon-duty-cycle-filter.md) | 2.4 GHz 邻区信标过滤 | 补丁有效，未接入镜像 |
 | [0022](0022-current-engineering-rules.md) | 清理旧规定 | 有效 |
 | [0023](0023-odhcpd-observable-differences.md) | odhcpd-rs 与 C 的已接受差异 | 有效 |
 | [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段 | 有效 |
@@ -34,4 +35,3 @@
 | [0033](0033-recovery-after-partial-publication.md) | 局部写入失败后的恢复与通知 | 有效 |
 | [0034](0034-netifd-encodable-prefix-offsets.md) | netifd 子网偏移必须可编码 | 有效 |
 
-0021（2.4 GHz 邻区信标过滤）在 `research/v0.5-explore` 分支上，尚未合入。

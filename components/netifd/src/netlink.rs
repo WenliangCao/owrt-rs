@@ -281,7 +281,8 @@ impl Netlink {
     pub fn request(&mut self, ty: u16, flags: u16, hdr: &[u8], attrs: &[u8]) -> io::Result<()> {
         let seq = self.send_msg(ty, flags | NLM_F_REQUEST | NLM_F_ACK, hdr, attrs)?;
         let deadline = std::time::Instant::now() + self.request_timeout;
-        let mut buf = vec![0u8; 32768];
+        self.reply.clear();
+        self.reply.reserve(32768);
         loop {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
@@ -302,12 +303,17 @@ impl Netlink {
                     "netlink request timed out waiting for ACK",
                 ));
             }
-            let n = match rustix::net::recv(&self.fd, &mut buf, RecvFlags::empty()) {
+            self.reply.clear();
+            let n = match rustix::net::recv(
+                &self.fd,
+                rustix::buffer::spare_capacity(&mut self.reply),
+                RecvFlags::empty(),
+            ) {
                 Ok((_, n)) => n,
                 Err(rustix::io::Errno::INTR | rustix::io::Errno::AGAIN) => continue,
                 Err(err) => return Err(err.into()),
             };
-            for m in split(&buf[..n]) {
+            for m in split(&self.reply[..n]) {
                 if m.seq != seq {
                     continue;
                 }
@@ -326,10 +332,16 @@ impl Netlink {
         let seq = self.send_msg(ty, NLM_F_REQUEST | NLM_F_DUMP, hdr, &[])?;
         let mut out = Vec::new();
         let mut interrupted = false;
-        let mut buf = vec![0u8; 1 << 17];
+        self.reply.clear();
+        self.reply.reserve(1 << 17);
         'dump: loop {
-            let (_, n) = rustix::net::recv(&self.fd, &mut buf, RecvFlags::empty())?;
-            for m in split(&buf[..n]) {
+            self.reply.clear();
+            let (_, n) = rustix::net::recv(
+                &self.fd,
+                rustix::buffer::spare_capacity(&mut self.reply),
+                RecvFlags::empty(),
+            )?;
+            for m in split(&self.reply[..n]) {
                 if m.seq != seq {
                     continue;
                 }
@@ -399,19 +411,25 @@ impl Netlink {
     }
 
     /// Drain whatever the event socket has; `Ok(vec![])` when it would block.
-    pub fn recv_events(&self) -> io::Result<Vec<Msg>> {
-        let mut buf = vec![0u8; 1 << 17];
-        let (_, n) = match rustix::net::recv(&self.fd, &mut buf, RecvFlags::TRUNC) {
+    pub fn recv_events(&mut self) -> io::Result<Vec<Msg>> {
+        self.reply.clear();
+        self.reply.reserve(1 << 17);
+        let cap = self.reply.capacity();
+        let (_, n) = match rustix::net::recv(
+            &self.fd,
+            rustix::buffer::spare_capacity(&mut self.reply),
+            RecvFlags::TRUNC,
+        ) {
             Ok(result) => result,
             Err(rustix::io::Errno::AGAIN) => return Ok(Vec::new()),
             Err(error) => return Err(error.into()),
         };
-        if n > buf.len() {
+        if n > cap {
             // recv(MSG_TRUNC) reports the full datagram size. A discarded
             // tail loses events just like a receive-queue overflow.
             return Err(io::Error::from_raw_os_error(ENOBUFS));
         }
-        Ok(split(&buf[..n]))
+        Ok(split(&self.reply[..n]))
     }
 }
 
@@ -645,6 +663,43 @@ mod tests {
         let got = parse_attrs(a.as_bytes());
         assert_eq!(attr_str(&got, 3), Some("wan"));
         assert_eq!(attr(&got, 3).unwrap(), b"wan\0");
+    }
+
+    #[test]
+    fn reused_event_buffer_reports_truncation_and_never_replays_old_bytes() {
+        use std::os::unix::net::UnixDatagram;
+        let message = |ty: u16, payload: usize| {
+            let mut bytes = vec![0xaa; 16 + payload];
+            bytes[..4].copy_from_slice(&(16 + payload as u32).to_le_bytes());
+            bytes[4..6].copy_from_slice(&ty.to_le_bytes());
+            bytes
+        };
+        let (socket, peer) = UnixDatagram::pair().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let mut netlink = Netlink::from_fd(socket.into(), REQUEST_TIMEOUT);
+        assert!(netlink.recv_events().unwrap().is_empty());
+        let (storage, capacity) = (netlink.reply.as_ptr(), netlink.reply.capacity());
+
+        // Two messages, then a shorter datagram into the same storage.
+        peer.send(&[message(16, 64), message(17, 64)].concat())
+            .unwrap();
+        assert_eq!(netlink.recv_events().unwrap().len(), 2);
+        peer.send(&message(20, 4)).unwrap();
+        let events = netlink.recv_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].ty, events[0].payload.len()), (20, 4));
+
+        // A full buffer is complete; one more word lost its tail.
+        peer.send(&message(16, capacity - 16)).unwrap();
+        assert_eq!(netlink.recv_events().unwrap().len(), 1);
+        peer.send(&message(16, capacity - 12)).unwrap();
+        let error = netlink.recv_events().err().unwrap();
+        assert_eq!(error.raw_os_error(), Some(ENOBUFS));
+        assert!(netlink.recv_events().unwrap().is_empty());
+        assert_eq!(
+            (netlink.reply.as_ptr(), netlink.reply.capacity()),
+            (storage, capacity)
+        );
     }
 
     #[test]
