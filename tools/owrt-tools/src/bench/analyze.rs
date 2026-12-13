@@ -16,7 +16,7 @@ use super::json::{
     at, bytes, first_word, json_lines, key, kf, ki, kn, lines, list, merge, need_pid, pick, read,
     text,
 };
-use super::stats::{isclose, mean, num, py_eq, stats, sum_nums, value_stats, Num};
+use super::stats::{isclose, mean_samples, num, py_eq, stats, sum_nums, value_stats, Num};
 use crate::util::{self, bail, ensure, Error, Result};
 
 pub const COMPONENT_WORK: &[(&str, &[&str])] = &[
@@ -120,9 +120,13 @@ pub fn native(path: &Path) -> Result<Value> {
         .collect();
     let wall = kf(&data, "wall_s")?;
     ensure!(wall.is_finite() && wall > 0.0, "{at_path}");
-    let ints: Vec<Num> = ordered.iter().map(|&value| Num::Int(value)).collect();
     ensure!(
-        isclose(kf(&data, "mean_us")?, mean(&ints)?.f() / 1000.0, 1e-8, 1e-6),
+        isclose(
+            kf(&data, "mean_us")?,
+            mean_samples(&ordered)?.f() / 1000.0,
+            1e-8,
+            1e-6
+        ),
         "{at_path}"
     );
     ordered.sort_unstable();

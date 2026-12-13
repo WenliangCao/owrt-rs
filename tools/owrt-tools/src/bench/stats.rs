@@ -156,29 +156,33 @@ fn exact_mean(values: &[Num]) -> Dd {
     total.div(values.len() as f64)
 }
 
+// Even the longest addressable slice of i64s has an exact i128 sum.
+// Preserve the integer quotient before converting to f64 for latency output.
+fn integer_mean(total: i128, len: usize) -> Result<Num> {
+    ensure!(len != 0, "mean requires at least one data point");
+    let count = len as i128;
+    Ok(if total % count == 0 {
+        Num::Int((total / count) as i64)
+    } else {
+        Num::Float(total as f64 / count as f64)
+    })
+}
+
+/// Native latency samples are already validated integers; no Num vector needed.
+pub fn mean_samples(samples: &[i64]) -> Result<Num> {
+    integer_mean(samples.iter().copied().map(i128::from).sum(), samples.len())
+}
+
 /// Python `statistics.mean`.
 pub fn mean(values: &[Num]) -> Result<Num> {
-    ensure!(!values.is_empty(), "mean requires at least one data point");
-    if let Some(ints) = values
-        .iter()
-        .map(|v| {
-            if let Num::Int(i) = v {
-                Some(i128::from(*i))
-            } else {
-                None
-            }
-        })
-        .collect::<Option<Vec<_>>>()
-    {
-        let total: i128 = ints.iter().sum();
-        let count = ints.len() as i128;
-        return Ok(if total % count == 0 {
-            Num::Int((total / count) as i64)
-        } else {
-            Num::Float(total as f64 / count as f64)
-        });
+    let total = values.iter().try_fold(0i128, |sum, value| match value {
+        Num::Int(i) => Some(sum + i128::from(*i)),
+        Num::Float(_) => None,
+    });
+    match total {
+        Some(sum) => integer_mean(sum, values.len()),
+        None => Ok(Num::Float(exact_mean(values).0)),
     }
-    Ok(Num::Float(exact_mean(values).0))
 }
 
 fn sorted(values: &[Num]) -> Vec<Num> {
@@ -261,6 +265,13 @@ mod tests {
             Num::Float(2.0)
         );
         assert!(mean(&[]).is_err());
+        assert!(mean_samples(&[]).is_err());
+        for samples in [[i64::MIN, i64::MAX], [i64::MAX; 2], [i64::MIN; 2], [1, 3]] {
+            assert_eq!(
+                mean_samples(&samples).unwrap(),
+                mean(&samples.map(Num::Int)).unwrap()
+            );
+        }
         assert_eq!(mean(&[Num::Int(1), Num::Int(2)]).unwrap(), Num::Float(1.5));
         for bound in [i64::MIN, i64::MAX] {
             assert_eq!(mean(&[Num::Int(bound); 3]).unwrap(), Num::Int(bound));
