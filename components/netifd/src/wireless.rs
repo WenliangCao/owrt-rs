@@ -6,12 +6,12 @@
 //! discovery, the merged attribute schema built from it, and the projection
 //! of `/etc/config/wireless`.
 //!
-//! Radio setup remains the handler script's job. The daemon drives those
-//! scripts and their notifications using the contracts encoded here.
+//! Both external scripts and the optional native mac80211 adapter consume
+//! the same generation. Only the former needs a JSON document and notify RPCs.
 
 use std::path::{Path, PathBuf};
 
-use owrt_ubus::json::{self as json, Json};
+use owrt_ubus::json::{self, Json};
 
 /// `utils.uc`'s attribute type codes.
 pub const TYPE_ARRAY: u32 = 1;
@@ -101,7 +101,7 @@ pub fn default_attrs(kind: &str) -> Vec<(String, u32)> {
 /// An entry's name may carry its validation expression after a colon
 /// (`split(cur[0], ":", 2)`), which is what `get_validate` prints instead of
 /// the type name.
-fn merge_attrs(kind: &str, dumped: &[(String, u32)]) -> (Attrs, Validators) {
+pub(crate) fn merge_attrs(kind: &str, dumped: &[(String, u32)]) -> (Attrs, Validators) {
     let mut attrs = default_attrs(kind);
     let mut validate: Vec<(String, String)> = Vec::new();
     for (raw, ty) in dumped {
@@ -179,7 +179,7 @@ impl Handler {
     }
 }
 
-fn handler_from(script: &Path, j: &Json) -> Option<Handler> {
+pub(crate) fn handler_from(script: &Path, j: &Json) -> Option<Handler> {
     let name = j.get("name")?.as_str()?.to_string();
     let mut h = Handler {
         name,
@@ -214,6 +214,12 @@ fn handler_from(script: &Path, j: &Json) -> Option<Handler> {
 /// -- they source `/lib/netifd/netifd-wireless.sh` relatively -- and read the
 /// JSON it prints.
 pub fn discover(dir: &Path) -> Vec<Handler> {
+    discover_with(dir, |_| None)
+}
+
+/// Replace only explicitly selected paths, preserving sort order and the
+/// last-registration-wins convention even with third-party handlers.
+pub fn discover_with(dir: &Path, mut native: impl FnMut(&Path) -> Option<Handler>) -> Vec<Handler> {
     let mut out: Vec<Handler> = Vec::new();
     let Ok(rd) = std::fs::read_dir(dir) else {
         return out;
@@ -224,6 +230,11 @@ pub fn discover(dir: &Path) -> Vec<Handler> {
         .collect();
     names.sort();
     for path in names {
+        if let Some(h) = native(&path) {
+            out.retain(|known: &Handler| known.name != h.name);
+            out.push(h);
+            continue;
+        }
         let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
             continue;
         };
@@ -523,7 +534,7 @@ fn split_list(s: &str) -> Vec<String> {
 }
 
 /// ucode's unary plus on a string (`uc_number_parse`).
-fn number(s: &str) -> Projected {
+pub(crate) fn number(s: &str) -> Projected {
     const NAN: Projected = Projected::Float(f64::NAN);
     let s = s.trim_matches(is_space);
     let (negative, s) = match s.strip_prefix('-') {
@@ -1545,73 +1556,90 @@ fn same_attrs(a: &[(String, Val)], b: &[(String, Val)], spec: &[(String, u32)]) 
     })
 }
 
-/// The JSON handed to the handler as its fourth argument. Same projections as
-/// `status`, arranged the way `wdev_config_init` arranges them: interfaces
-/// keyed by a two-digit index from 1, and `vlans`/`stas` as objects rather
-/// than the arrays `status` reports.
-pub fn handler_json(radio: &Radio, handlers: &[Handler], device_data: &str) -> String {
-    let h = radio
+/// Ordered in-memory handler generation. Keep the exact key order and
+/// independently numbered VLAN/station children of wdev_config_init.
+/// No serialization takes place until an external handler is selected.
+pub fn handler_value(radio: &Radio, handlers: &[Handler]) -> Json {
+    let handler = radio
         .kind()
         .and_then(|k| handlers.iter().find(|h| h.name == k));
-    let dev_spec = h.map(|h| h.attrs_of("device")).unwrap_or(&[]);
-    let if_spec = h.map(|h| h.attrs_of("iface")).unwrap_or(&[]);
-
-    let vlan_spec = h.map(|h| h.attrs_of("vlan")).unwrap_or(&[]);
-    let sta_spec = h.map(|h| h.attrs_of("station")).unwrap_or(&[]);
-    let mut ifaces: Vec<(String, String)> = Vec::new();
-    for (n, v) in radio.vifs.iter().enumerate() {
-        // wdev_config_init numbers children independently within each vif.
-        let mut vlan_idx = 0usize;
-        let mut sta_idx = 0usize;
-        let mut cfg: Vec<(String, String)> = attribute_list(&v.opts, if_spec)
+    let attrs = |kind, opts: &[_]| {
+        let spec = handler.map(|h| h.attrs_of(kind)).unwrap_or_default();
+        attribute_list(opts, spec)
             .into_iter()
-            .filter_map(|(k, p)| projected(&p).map(|p| (k, p)))
-            .collect();
-        let list: Vec<String> = v.radios.iter().map(|x| x.to_string()).collect();
-        cfg.retain(|(k, _)| k != "radios");
-        cfg.push(("radios".into(), format!("[{}]", list.join(","))));
-        let mut vlans: Vec<(String, String)> = Vec::new();
-        for sub in &v.vlans {
-            vlan_idx += 1;
-            vlans.push((
-                format!("{vlan_idx:02}"),
-                obj(&[
-                    ("name".into(), format!("\"{}\"", esc(&sub.section))),
-                    ("config".into(), attr_obj(&sub.opts, vlan_spec)),
-                ]),
+            .map(|(key, value)| {
+                let value = match value {
+                    Projected::Str(v) => Json::Str(v),
+                    Projected::Array(v) => Json::Array(v.into_iter().map(Json::Str).collect()),
+                    Projected::Bool(v) => Json::Bool(v),
+                    Projected::Int(v) => Json::Int(v),
+                    Projected::Float(v) if v.is_nan() => Json::Str("NaN".into()),
+                    Projected::Float(v) => Json::Float(v),
+                    Projected::Undefined => Json::Null,
+                };
+                (key, value)
+            })
+            .collect::<Vec<_>>()
+    };
+    let children = |kind, children: &[Sub]| {
+        Json::Object(
+            children
+                .iter()
+                .enumerate()
+                .map(|(i, sub)| {
+                    (
+                        format!("{:02}", i + 1),
+                        Json::Object(vec![
+                            ("name".into(), Json::Str(sub.section.clone())),
+                            ("config".into(), Json::Object(attrs(kind, &sub.opts))),
+                        ]),
+                    )
+                })
+                .collect(),
+        )
+    };
+    let interfaces = radio
+        .vifs
+        .iter()
+        .enumerate()
+        .map(|(i, vif)| {
+            let mut opts = attrs("iface", &vif.opts);
+            opts.retain(|(k, _)| k != "radios");
+            opts.push((
+                "radios".into(),
+                Json::Array(vif.radios.iter().copied().map(Json::Int).collect()),
             ));
-        }
-        let mut stas: Vec<(String, String)> = Vec::new();
-        for sub in &v.stas {
-            sta_idx += 1;
-            stas.push((
-                format!("{sta_idx:02}"),
-                obj(&[
-                    ("name".into(), format!("\"{}\"", esc(&sub.section))),
-                    ("config".into(), attr_obj(&sub.opts, sta_spec)),
+            (
+                format!("{:02}", i + 1),
+                Json::Object(vec![
+                    ("name".into(), Json::Str(vif.section.clone())),
+                    ("config".into(), Json::Object(opts)),
+                    ("vlans".into(), children("vlan", &vif.vlans)),
+                    ("stas".into(), children("station", &vif.stas)),
                 ]),
-            ));
-        }
-        ifaces.push((
-            format!("{:02}", n + 1),
-            obj(&[
-                ("name".into(), format!("\"{}\"", esc(&v.section))),
-                ("config".into(), obj(&cfg)),
-                ("vlans".into(), obj(&vlans)),
-                ("stas".into(), obj(&stas)),
-            ]),
-        ));
-    }
-
-    obj(&[
-        ("config".into(), attr_obj(&radio.opts, dev_spec)),
-        ("interfaces".into(), obj(&ifaces)),
-        // `__run_next_handler`: `wdev.handler_config.data =
-        // wdev.handler_data[wdev.name] ?? {}`. The device-level record the
-        // handler set through notify comes back to it on the next setup AND on
-        // teardown, which is how a handler keeps a token across a reconf.
-        ("data".into(), device_data.to_string()),
+            )
+        })
+        .collect();
+    Json::Object(vec![
+        ("config".into(), Json::Object(attrs("device", &radio.opts))),
+        ("interfaces".into(), Json::Object(interfaces)),
+        ("data".into(), Json::Object(Vec::new())),
     ])
+}
+
+/// Compatibility diagnostic, including the caller-provided device record.
+#[allow(dead_code)] // Public diagnostic also used by out-of-tree probes.
+pub fn handler_json(radio: &Radio, handlers: &[Handler], device_data: &str) -> String {
+    let mut value = handler_value(radio, handlers);
+    if let Json::Object(ref mut fields) = value {
+        fields.pop();
+    }
+    let mut text = handler_value_json(&value);
+    text.pop();
+    text.push_str(",\"data\":");
+    text.push_str(device_data);
+    text.push('}');
+    text
 }
 
 /// The device-level `handler_data` record, in `wdev_set_data`'s shape:

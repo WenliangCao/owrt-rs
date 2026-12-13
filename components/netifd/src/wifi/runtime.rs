@@ -1,0 +1,397 @@
+//! The only side-effecting mac80211 adapter. Each dispatch owns a separate
+//! ubus and netlink connection, a deadline and a one-element mailbox.
+use super::{
+    invalid,
+    model::{Device, Plan, Setup, Target},
+    phy::{self, Identity, Kernel},
+    read,
+    schema::{Fields, Schemas},
+    sta, Result,
+};
+use owrt_ubus::{convert, json::Json, Connection};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::{
+    fs::{OpenOptionsExt, PermissionsExt},
+    net::UnixStream,
+};
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub(super) enum Request {
+    Setup {
+        config: Arc<Json>,
+        country: Option<String>,
+    },
+    Teardown {
+        data: Json,
+    },
+}
+
+pub(super) enum Event {
+    Helper(Vec<String>, SyncSender<bool>),
+    Data(Vec<(String, Json)>),
+    External(Arc<Json>),
+    Ready {
+        ifnames: Vec<(String, String)>,
+        procs: Vec<(i64, String)>,
+    },
+    Stopped,
+    Failed(bool),
+}
+
+pub(super) struct Job {
+    pub wake: UnixStream,
+    pub events: Receiver<Event>,
+    pub expired: bool,
+}
+
+impl Job {
+    pub fn spawn(request: Request) -> Result<Self> {
+        let (wake, writer) = UnixStream::pair()?;
+        wake.set_nonblocking(true)?;
+        let (events, rx) = mpsc::sync_channel(1);
+        let mut io = System {
+            events,
+            writer,
+            deadline: Instant::now() + Duration::from_secs(30),
+            bus: None,
+        };
+        std::thread::Builder::new()
+            .name("wifi".into())
+            .spawn(move || {
+                let result = match request {
+                    Request::Setup { config, country } => io.setup(config, country),
+                    Request::Teardown { data } => io.teardown(&data).map(|_| Event::Stopped),
+                };
+                let event = result
+                    .unwrap_or_else(|e| Event::Failed(e.kind() == io::ErrorKind::InvalidData));
+                let _ = io.report(event);
+            })?;
+        Ok(Self {
+            wake,
+            events: rx,
+            expired: false,
+        })
+    }
+}
+
+pub(super) fn remaining(until: Instant) -> Result<Duration> {
+    let time = until.saturating_duration_since(Instant::now());
+    if time.is_zero() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(time)
+}
+
+fn executable(path: &str) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+struct System {
+    events: SyncSender<Event>,
+    writer: UnixStream,
+    deadline: Instant,
+    bus: Option<Connection>,
+}
+
+impl System {
+    fn report(&mut self, value: Event) -> Result<()> {
+        self.events
+            .send(value)
+            .map_err(|_| io::ErrorKind::BrokenPipe)?;
+        self.writer.write_all(&[1])
+    }
+    fn helper(&mut self, args: Vec<String>) -> Result<bool> {
+        remaining(self.deadline)?;
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.report(Event::Helper(args, tx))?;
+        rx.recv_timeout(remaining(self.deadline)?)
+            .map_err(|_| io::ErrorKind::TimedOut.into())
+    }
+    fn setup(&mut self, input: Arc<Json>, country: Option<String>) -> Result<Event> {
+        let Some(schemas) = Schemas::open(Path::new("/")) else {
+            return Ok(Event::External(input));
+        };
+        // Third-party or locally extended configurations run the entire
+        // external transaction, never just its final half.
+        if compatibility_path(&input) {
+            return Ok(Event::External(input));
+        }
+        let cfg = Fields::parse(input.get("config").ok_or_else(invalid)?)?;
+        let phys = Identity::all()?;
+        let board = phy::board().unwrap_or(Json::Null);
+        let (id, phy) = phy::resolve(&phys, &board, &cfg)?;
+        let setup = Setup::prepare(&input, country, id, &phy, &schemas)?;
+        let mesh = if setup
+            .interfaces
+            .iter()
+            .any(|v| v.mode == super::model::Mode::Mesh)
+        {
+            self.helper(vec!["/usr/sbin/wpa_supplicant".into(), "-vmesh".into()])?
+        } else {
+            false
+        };
+        let mut kernel = Kernel::open(self.deadline)?;
+        let wiphy = kernel
+            .dump(Some(id.index))?
+            .remove(&id.index)
+            .ok_or_else(invalid)?;
+        if wiphy.name != id.name {
+            return Err(invalid());
+        }
+        let d = &setup.device;
+        let previous = input.get("data").unwrap_or(&Json::Null);
+        remaining(self.deadline)?;
+        if phy != id.name {
+            kernel.rename(id.index, &phy)?;
+        }
+        // Keep the worker's socket private and the plan immutable after
+        // admission. No errors below this point may re-enter the script.
+        if let Ok(old) = Target::from_record(previous) {
+            if old != d.target {
+                reset(self, &old)?;
+            }
+        }
+        if d.reset_needed(previous) {
+            reset(self, &d.target)?;
+        }
+        // Changes to the antenna mask can change advertised capabilities.
+        // Keep a teardown token even when the post-tuning dump or render fails.
+        self.report(Event::Data(d.record()))?;
+        kernel.tune(id.index, d.tx, d.rx, &d.fields);
+        let phy = kernel
+            .dump(Some(id.index))?
+            .remove(&id.index)
+            .ok_or_else(invalid)?;
+        if phy.name != d.target.phy {
+            return Err(invalid());
+        }
+        let mut plan = setup.render(&phy, mesh, Path::new(sta::CA_BUNDLE).is_file())?;
+        let ifnames = std::mem::take(&mut plan.ifnames);
+        let procs = apply(self, d, plan)?;
+        Ok(Event::Ready { ifnames, procs })
+    }
+    fn teardown(&mut self, data: &Json) -> Result<()> {
+        if data.get("phy").is_none() {
+            return Ok(());
+        }
+        reset(self, &Target::from_record(data)?)
+    }
+}
+
+/// Supported custom credential files must remain under the control of their
+/// owner. Never create an arbitrary path through netifd's file publisher.
+fn compatibility_path(input: &Json) -> bool {
+    super::model::members(input.get("interfaces"))
+        .iter()
+        .any(|(_, v)| {
+            let Some(c) = v.get("config") else {
+                return false;
+            };
+            ["sae_password_file", "wpa_psk_file"]
+                .iter()
+                .any(|key| c.get(key).is_some())
+                || !matches!(
+                    c.get("mode").and_then(Json::as_str),
+                    Some("ap" | "sta" | "adhoc" | "mesh" | "monitor")
+                )
+                || matches!(
+                    c.get("mode").and_then(Json::as_str),
+                    Some("sta" | "mesh" | "adhoc")
+                ) && matches!(
+                    c.get("encryption")
+                        .and_then(Json::as_str)
+                        .and_then(|v| v.split('+').next()),
+                    Some("sae-compat" | "wpa3-mixed")
+                )
+        })
+}
+
+pub(super) trait Effects {
+    fn present(&self, service: &str) -> bool;
+    fn publish(&mut self, path: &str, data: &str, rotate: bool) -> Result<()>;
+    fn wdev(&mut self, target: &Target, config: Json) -> Result<()>;
+    fn call(&mut self, service: &str, fields: Vec<(String, Json)>, wait: bool) -> Result<i64>;
+    fn exe(&self, service: &str) -> Result<String>;
+}
+
+fn program(service: &str) -> String {
+    format!("/usr/sbin/{service}")
+}
+
+impl Effects for System {
+    fn present(&self, service: &str) -> bool {
+        executable(&program(service))
+    }
+    fn publish(&mut self, path: &str, data: &str, rotate: bool) -> Result<()> {
+        remaining(self.deadline)?;
+        replace(Path::new(path), data.as_bytes(), rotate, 0o600)
+    }
+    fn wdev(&mut self, target: &Target, config: Json) -> Result<()> {
+        if !self.helper(vec![
+            "/usr/bin/ucode".into(),
+            "/usr/share/hostap/wdev.uc".into(),
+            target.name(':'),
+            "set_config".into(),
+            config.to_compact(),
+        ])? {
+            return Err(io::Error::other("wdev helper failed"));
+        }
+        Ok(())
+    }
+    fn call(&mut self, service: &str, fields: Vec<(String, Json)>, wait: bool) -> Result<i64> {
+        if self.bus.is_none() {
+            self.bus = Some(Connection::connect_timeout(
+                None,
+                remaining(self.deadline)?.min(Duration::from_secs(1)),
+            )?);
+        }
+        let bus = self.bus.as_mut().ok_or_else(invalid)?;
+        let id = loop {
+            match bus.lookup_id_until(service, self.deadline) {
+                Ok(id) => break id,
+                Err(e)
+                    if wait
+                        && owrt_ubus::conn::error_status(&e)
+                            == Some(owrt_ubus::status::NOT_FOUND) =>
+                {
+                    std::thread::sleep(remaining(self.deadline)?.min(Duration::from_millis(100)));
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let request = convert::object_to_payload(&Json::Object(fields));
+        let timeout = remaining(self.deadline)?.as_millis().clamp(1, 30_000) as i32;
+        let reply = bus.invoke(id, "config_set", &request, timeout)?;
+        let fields = reply.fields_view();
+        let pid = owrt_ubus::blob::fields(&fields)
+            .find(|f| f.name == "pid")
+            .and_then(|f| f.as_u32())
+            .filter(|p| *p > 0 && *p <= i32::MAX as u32)
+            .ok_or_else(invalid)?;
+        Ok(i64::from(pid))
+    }
+    fn exe(&self, service: &str) -> Result<String> {
+        fs::canonicalize(program(service))?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| invalid())
+    }
+}
+
+/// Identical bytes skip writes, not side effects. Keep .prev coherent
+/// with the running generation, including when hostapd has just restarted.
+pub(super) fn replace(path: &Path, data: &[u8], rotate: bool, mode: u32) -> Result<()> {
+    let old = fs::symlink_metadata(path);
+    if let Ok(ref meta) = old {
+        if !meta.is_file() {
+            return Err(invalid());
+        }
+        if meta.permissions().mode() & 0o777 == mode
+            && meta.len() == data.len() as u64
+            && read(path).is_ok_and(|s| s.as_bytes() == data)
+        {
+            if !rotate {
+                return Ok(());
+            }
+            let prev = path.as_os_str().to_owned();
+            let mut other = prev;
+            other.push(".prev");
+            if read(Path::new(&other)).is_ok_and(|s| s.as_bytes() == data) {
+                return Ok(());
+            }
+        }
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".owrt-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&tmp)?;
+    let result = (|| {
+        file.write_all(data)?;
+        drop(file);
+        if rotate && old.is_ok() {
+            let mut prev = path.as_os_str().to_owned();
+            prev.push(".prev");
+            match fs::remove_file(&prev) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+            fs::hard_link(path, prev)?;
+        }
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+pub(super) fn reset(io: &mut impl Effects, target: &Target) -> Result<()> {
+    let mut ap = target.fields();
+    ap.push(("config".into(), Json::Str(String::new())));
+    ap.push(("prev_config".into(), Json::Str(target.hostapd())));
+    let _ = io.call("hostapd", ap, false);
+    let mut sta = target.fields();
+    sta.push(("config".into(), Json::Array(Vec::new())));
+    let _ = io.call("wpa_supplicant", sta, false);
+    io.wdev(target, Json::Object(Vec::new()))
+}
+
+fn client(d: &Device, config: Option<Vec<Json>>) -> Vec<(String, Json)> {
+    let mut request = d.target.fields();
+    if let Some(config) = config {
+        request.push(("config".into(), Json::Array(config)));
+        request.push(("defer".into(), Json::Bool(true)));
+    }
+    request.push((
+        "num_global_macaddr".into(),
+        Json::Int(d.fields.number("num_global_macaddr")),
+    ));
+    request.push((
+        "macaddr_base".into(),
+        Json::Str(d.fields.string("macaddr_base").into()),
+    ));
+    request
+}
+
+pub(super) fn apply(io: &mut impl Effects, d: &Device, plan: Plan) -> Result<Vec<(i64, String)>> {
+    let mut procs = vec![];
+    let active = !plan.supplicant.is_empty();
+    let hostapd = io.present("hostapd");
+    let supplicant = io.present("wpa_supplicant");
+    if (active && !supplicant) || (plan.ap && !hostapd) {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    for file in &plan.files {
+        io.publish(&file.path, &file.bytes, file.rotate)?;
+    }
+    for entry in plan.wdev {
+        io.wdev(&d.target, entry)?;
+    }
+    if supplicant {
+        let pid = io.call("wpa_supplicant", client(d, Some(plan.supplicant)), true)?;
+        procs.push((pid, io.exe("wpa_supplicant")?));
+    }
+    if hostapd {
+        let path = d.target.hostapd();
+        let mut ap = d.target.fields();
+        ap.push((
+            "config".into(),
+            Json::Str(if plan.ap { path.clone() } else { String::new() }),
+        ));
+        ap.push(("prev_config".into(), Json::Str(format!("{path}.prev"))));
+        let pid = io.call("hostapd", ap, true)?;
+        procs.push((pid, io.exe("hostapd")?));
+    }
+    if active {
+        io.call("wpa_supplicant", client(d, None), false)?;
+    }
+    Ok(procs)
+}

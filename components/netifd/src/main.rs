@@ -33,6 +33,8 @@ mod sys;
 mod ubus;
 #[cfg(any(feature = "wan-events", test))]
 mod wan;
+#[cfg(feature = "wireless-native")]
+mod wifi;
 mod wireless;
 
 use std::io;
@@ -480,6 +482,8 @@ struct Netifd {
     /// A reload is changing interfaces before it has the new wireless config.
     wireless_hold: bool,
     wradios: Vec<WRadio>,
+    #[cfg(feature = "wireless-native")]
+    native: wifi::Control,
     wslot: process::Slot,
     wcur: Option<(String, &'static str)>,
     wdeadline: Option<u64>,
@@ -547,6 +551,8 @@ impl Netifd {
             wconfig: Vec::new(),
             wireless_hold: false,
             wradios: Vec::new(),
+            #[cfg(feature = "wireless-native")]
+            native: wifi::Control::default(),
             wslot: process::Slot::default(),
             wcur: None,
             wdeadline: None,
@@ -3059,6 +3065,10 @@ impl Netifd {
             .unwrap_or_default();
         if let Some(pid) = self.wslot.pid() {
             for line in self.wslot.poll_lines() {
+                #[cfg(feature = "wireless-native")]
+                if self.native.active() {
+                    continue;
+                }
                 logging::log!(Notice, "{who} ({pid}): {line}");
             }
         }
@@ -5480,6 +5490,12 @@ impl Netifd {
                     events: POLLIN,
                     revents: 0,
                 },
+                #[cfg(feature = "wireless-native")]
+                PollFd {
+                    fd: self.native.fd(),
+                    events: POLLIN,
+                    revents: 0,
+                },
             ];
             // the timeout is a backstop now that SIGCHLD wakes us, or the
             // nearest proto teardown deadline when that is sooner
@@ -5503,6 +5519,10 @@ impl Netifd {
             self.pump_proto_deadlines();
             self.pump_prefix_expiry();
             self.pump_wireless_deadline();
+            #[cfg(feature = "wireless-native")]
+            if fds[3].revents != 0 && self.native.active() {
+                self.native_poll();
+            }
             self.pump_wireless_procs();
             self.pump_removals();
             self.pump_checkups();
@@ -5582,7 +5602,7 @@ struct WRadio {
     /// Handler ifnames keyed by section, or parent/section for a VLAN.
     ifnames: Vec<(String, String)>,
     /// The configuration actually passed to this generation's handler.
-    handler_config: owrt_ubus::json::Json,
+    handler_config: std::sync::Arc<owrt_ubus::json::Json>,
     /// A destroyed radio stays observable until its pending handler completes
     /// teardown. ucode's queued wdev retains this configuration generation.
     removed_config: Option<wireless::Radio>,
@@ -5612,7 +5632,12 @@ impl Netifd {
 
     /// Discover the handlers, read the config, and start every radio.
     fn wireless_load(&mut self) {
-        self.whandlers = wireless::discover(std::path::Path::new(&self.wirelessdir));
+        let dir = std::path::Path::new(&self.wirelessdir);
+        #[cfg(not(feature = "wireless-native"))]
+        let handlers = wireless::discover(dir);
+        #[cfg(feature = "wireless-native")]
+        let handlers = self.native.discover(dir);
+        self.whandlers = handlers;
         self.wconfig = wireless::load(&self.confdir, &self.whandlers);
         self.wradios = self
             .wconfig
@@ -5624,7 +5649,7 @@ impl Netifd {
                 retry_setup_failed: false,
                 autostart: true,
                 ifnames: Vec::new(),
-                handler_config: owrt_ubus::json::Json::Null,
+                handler_config: std::sync::Arc::new(owrt_ubus::json::Json::Null),
                 removed_config: None,
                 links: Vec::new(),
                 device_data: Vec::new(),
@@ -5735,7 +5760,7 @@ impl Netifd {
                 retry_setup_failed: false,
                 autostart: true,
                 ifnames: Vec::new(),
-                handler_config: owrt_ubus::json::Json::Null,
+                handler_config: std::sync::Arc::new(owrt_ubus::json::Json::Null),
                 removed_config: None,
                 links: Vec::new(),
                 device_data: Vec::new(),
@@ -6352,19 +6377,14 @@ impl Netifd {
         let Some((name, op)) = self.wqueue.pop_front() else {
             return;
         };
-        let cfg = self
-            .wconfig
-            .iter()
-            .find(|r| r.name == name)
-            .cloned()
-            .or_else(|| {
-                self.wradios
-                    .iter()
-                    .find(|r| r.name == name)
-                    .and_then(|r| r.removed_config.clone())
-            });
+        let cfg = self.wconfig.iter().find(|r| r.name == name).or_else(|| {
+            self.wradios
+                .iter()
+                .find(|r| r.name == name)
+                .and_then(|r| r.removed_config.as_ref())
+        });
         let kind = if op == "setup" {
-            cfg.as_ref().and_then(|c| c.kind()).map(str::to_string)
+            cfg.and_then(|c| c.kind()).map(str::to_string)
         } else {
             self.wradios
                 .iter()
@@ -6379,14 +6399,8 @@ impl Netifd {
         };
         let script = h.script.clone();
         let hname = h.name.clone();
-        let file = script
-            .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let dir = script
-            .parent()
-            .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        #[cfg(feature = "wireless-native")]
+        let native = self.native.selected(&script, &hname) && name != "#mlo";
         let data = self
             .wradios
             .iter()
@@ -6397,17 +6411,20 @@ impl Netifd {
         // Taken before the bridges are prepared: that can start an interface,
         // and `check_interfaces` then queues the next radio from inside here.
         self.wcur = Some((name.clone(), op));
+        #[cfg(feature = "wireless-native")]
+        if native && op == "teardown" {
+            self.native_stop(data);
+            return;
+        }
         let mut config = if op == "setup" {
-            let Some(mut cfg) = cfg else {
+            let Some(mut cfg) = cfg.cloned() else {
                 self.wcur = None;
                 return;
             };
             if let Some(r) = self.wradios.iter().find(|r| r.name == name) {
                 cfg.vifs.retain(|v| !r.disabled_vifs.contains(&v.section));
             }
-            let mut config =
-                owrt_ubus::json::parse(&wireless::handler_json(&cfg, &self.whandlers, "{}"))
-                    .expect("wireless projection is valid JSON");
+            let mut config = wireless::handler_value(&cfg, &self.whandlers);
             let asked_again = self.wradio(&name).is_some_and(|r| r.config_change);
             if let owrt_ubus::json::Json::Object(obj) = &mut config {
                 if let Some((_, owrt_ubus::json::Json::Object(vifs))) =
@@ -6422,13 +6439,12 @@ impl Netifd {
             self.wireless_network_state(&name);
             if let Some(r) = self.wradio(&name) {
                 r.config_change = asked_again;
-                r.handler_config = config.clone();
                 r.ifnames.clear();
             }
             config
         } else {
             self.wradio(&name)
-                .map(|r| r.handler_config.clone())
+                .map(|r| r.handler_config.as_ref().clone())
                 .unwrap_or(owrt_ubus::json::Json::Null)
         };
         if let owrt_ubus::json::Json::Object(obj) = &mut config {
@@ -6436,14 +6452,44 @@ impl Netifd {
                 *value = data;
             }
         }
+        // The owner retains exactly the immutable snapshot dispatched to
+        // the worker. Association callbacks must never consult a later reload.
+        let config = std::sync::Arc::new(config);
+        if op == "setup" {
+            if let Some(r) = self.wradio(&name) {
+                r.handler_config = config.clone();
+            }
+            #[cfg(feature = "wireless-native")]
+            if native {
+                self.native_start(config);
+                return;
+            }
+        }
+        let file = script.file_name().unwrap_or_default().to_string_lossy();
+        let dir = script
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_string_lossy();
+        self.wireless_external(&file, &hname, op, &name, &dir, &config);
+    }
+
+    fn wireless_external(
+        &mut self,
+        file: &str,
+        hname: &str,
+        op: &str,
+        name: &str,
+        dir: &str,
+        config: &owrt_ubus::json::Json,
+    ) {
         let argv = vec![
             format!("./{file}"),
-            hname,
+            hname.to_owned(),
             op.to_string(),
-            name.clone(),
-            wireless::handler_value_json(&config),
+            name.to_owned(),
+            wireless::handler_value_json(config),
         ];
-        if let Err(e) = self.wslot.start_in(&argv, &[], &dir) {
+        if let Err(e) = self.wslot.start_in(&argv, &[], dir) {
             logging::log!(Warning, "{name}: cannot run the wireless handler: {e}");
             self.wireless_complete();
             return;
@@ -6456,6 +6502,13 @@ impl Netifd {
     fn pump_wireless_deadline(&mut self) {
         if self.wdeadline.is_some_and(|deadline| now_ms() >= deadline) {
             self.wslot.terminate();
+            #[cfg(feature = "wireless-native")]
+            if self.native.expire() {
+                // Don't admit another writer until this generation has
+                // relinquished its socket/file ownership. No spin at deadline.
+                self.wdeadline = None;
+                return;
+            }
             self.wireless_complete();
         }
     }
@@ -6468,6 +6521,10 @@ impl Netifd {
         let Some((name, _)) = self.wcur.as_ref() else {
             return;
         };
+        #[cfg(feature = "wireless-native")]
+        if self.native.helper_done(status) {
+            return;
+        }
         for line in output.lines().filter(|l| !l.trim().is_empty()) {
             logging::log!(Notice, "{name} ({pid}): {line}");
         }
@@ -6825,6 +6882,10 @@ fn sys_route(r: &interface::Route) -> sys::Route {
 
 fn main() {
     use std::io::Write;
+    #[cfg(feature = "wireless-native")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--wifi")) {
+        std::process::exit(wifi::run());
+    }
     // The kernel passes the interpreter argument before the script path.
     // Dispatch before parsing daemon options or opening privileged resources.
     #[cfg(any(feature = "wan-events", test))]

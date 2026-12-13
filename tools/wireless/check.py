@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Replay *synthetic* mac80211 generations against the pinned target programs.
+
+The ucode interpreter is the published AArch64 one. A temporary module tree
+replaces operating-system effects, not configuration logic. The Rust test
+binary's fixture path is absent from all production builds.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+SCRIPT = "lib/netifd/wireless/mac80211.sh"
+UC = "usr/share/ucode/wifi"
+CAPS = dict(
+    wiphy_name="phy0",
+    wiphy_antenna_avail_rx=3,
+    wiphy_antenna_avail_tx=7,
+    cipher_suites=[0x000fac09],
+    extended_features=[],
+    radios=[],
+    wiphy_bands=[dict(
+        ht_capa=0x19f1, vht_capa=0x39bb99b6,
+        iftype_data=[dict(iftypes=dict(ap=True), he_cap_phy=[30,0,0,128,3,0,0,1],
+                          he_cap_mac=[1], eht_cap_phy=[2])],
+        freqs=[dict(freq=f, disabled=i == 1) for i, f in enumerate(freqs)]
+    ) for freqs in ([2412,2437,2462],[5180,5200,5220],[58320],[5955,5975])],
+)
+BASE=dict(type="mac80211",phy="phy0",country="DE",band="5g",channel="36",htmode="HE80")
+AP=dict(mode="ap",ssid="lab",network=["lan"],encryption="psk2",key="synthetic test key")
+STA=dict(mode="sta",ssid="upstream",network=["wwan"],encryption="psk2",key="synthetic test key")
+
+def variants():
+    def case(name, ap=AP, *, dev=None, extra=(), mesh=True, station=False, country="DE"):
+        interfaces={}
+        for i,c in enumerate(([ap] if ap else [])+list(extra),1):
+            v=dict(name=f"bss{i}",config={**c,"radios":[0]},vlans={},stas={})
+            if c["mode"]=="ap" or c.get("wds"):
+                v.update(bridge="br-lan",**{"bridge-ifname":"br-lan"})
+            if station and i==1:
+                v["vlans"]["01"]=dict(name="guest",config=dict(vid="7",name="g"))
+                v["stas"]["01"]=dict(name="station",config=dict(key="synthetic-station",vid="7"))
+            interfaces[f"{i:02}"]=v
+        return dict(name=name, country=country, mesh=mesh, caps=CAPS, board={},
+                    config=dict(config={**BASE,**(dev or {})},interfaces=interfaces,data={}))
+    yield case("base")
+    yield case("empty",None)
+    yield case("2g",dict(AP,encryption="none",ssid="实验室"),dev=dict(htmode="HT40-",band="2g",channel="6"))
+    yield case("auto",dev=dict(channel="auto",htmode="VHT160",cell_density=1,basic_rate=["6000","12000"]))
+    yield case("hidden",dict(AP,hidden=True,isolate=True,ieee80211k=True,bss_transition=True,wnm_sleep_mode=True,
+                             hostapd_bss_options=["ap_max_inactivity=92"]),dev=dict(hostapd_options=["abc=xyz"]))
+    yield case("owe",dict(AP,encryption="owe",owe_transition=True))
+    yield case("transition",dict(AP,encryption="sae-mixed",ieee80211r=True,transition_disable=["sae","owe"]),station=True)
+    yield case("sae-compat",dict(AP,encryption="sae-compat",ieee80211r=True),dev=dict(htmode="EHT160"))
+    yield case("multi",extra=[dict(AP,ssid="guest",encryption="sae"),dict(AP,ssid="guest2")])
+    yield case("wps",dict(AP,wps_pushbutton=True,wps_label=True,ext_registrar=True))
+    yield case("6g",dict(AP,encryption="sae-compat"),dev=dict(band="6g",channel="37",htmode="EHT320",radio=1))
+    yield case("radius",dict(AP,encryption="wpa3",auth_server=["192.0.2.1"],acct_server=["192.0.2.2"],auth_secret="test-only",
+                             acct_secret="test-only",fils=True))
+    yield case("filters",dict(AP,macfilter="allow",maclist=["02:00:00:00:00:01"],dynamic_vlan=1),station=True)
+    yield case("hs20",dict(AP,hs20=True,iw_enabled=True,iw_domain_name=["example.invalid","lab.invalid"]))
+    yield case("wds",dict(STA,wds=True))
+    yield case("ap-sta",extra=[STA])
+    yield case("eap-sta",dict(STA,encryption="wpa2",eap_type="ttls",auth="EAP-TLS",identity="fixture",
+                               ca_cert_usesystem=True,domain_suffix_match=["a.invalid","b.invalid"]))
+    yield case("mesh",dict(mode="mesh",mesh_id="lab",encryption="sae",key="synthetic test key",
+                          basic_rate=["5500","11000"],mesh_fwding=True))
+    yield case("mesh-fallback",dict(mode="mesh",mesh_id="lab",encryption="none",mesh_fwding=True),mesh=False)
+    yield case("monitor",dict(mode="monitor"))
+    yield case("adhoc",dict(mode="adhoc",ssid="lab",basic_rate=["5500","6000"]))
+    yield case("adhoc-auto",dict(mode="adhoc",ssid="lab"),dev=dict(channel="auto"))
+    yield case("radio",dict(AP,mlo=True),dev=dict(radio=0,ifname_prefix="wl",scan_list=["2412","2437"]))
+    yield case("11ad",dev=dict(band="60g",channel="1",htmode="NOHT"))
+    for mode in ("HT20","HT40","VHT40","VHT80","VHT160","HE20","HE40","HE80","HE160","EHT20","EHT40","EHT80","EHT160"):
+        yield case("width-"+mode,dev=dict(htmode=mode,channel="44",country="US"),country="FR")
+    for mode in ("psk","psk-mixed","psk2+tkip+aes","sae","sae-mixed","wpa","wpa2","wpa3-mixed","wpa3-192"):
+        yield case("auth-"+mode,dict(AP,encryption=mode,ieee80211w=1))
+
+    for mode in ("none","owe","sae","psk","sae-mixed","wpa","wpa2","wpa3","wpa3-192"):
+        yield case("sta-"+mode,dict(STA,encryption=mode,macaddr="02:00:00:33:44:55",ieee80211r=True,
+                                    eap_type="peap",auth="EAP-MSCHAPV2",identity="station",password="test-only",
+                                    anonymous_identity="anonymous",basic_rate=[5500,12000],mcast_rate=11000))
+    for mode in ("wpa2","wpa3","wpa3-192","wpa3-mixed","sae-mixed","sae","sae-compat","psk2","owe"):
+        yield case("extended-"+mode,dict(AP,encryption=mode,ieee80211r=True,ft_over_ds=True,ieee80211k=True,
+                            ftm_responder=True,sae_ext_key=True,gcmp256=True,fils=True,mbo=True,disable_pmksa_caching=False,
+                            auth_server="192.0.2.1",auth_secret="test-only",acct_server="192.0.2.2",
+                            acct_secret="test-only",auth_port=1812,acct_port=1813),station=True)
+    for mode in ("psk2+gcmp256","psk2+ccmp256","psk2+tkip","psk2+gcmp","psk2+aes","psk2+ccmp+tkip"):
+        yield case("cipher-"+mode,dict(AP,encryption=mode,ieee80211w=2,ieee80211r=True))
+    for mode in ("none","psk2","sae","sae-mixed","owe","wpa2","wpa3-mixed"):
+        yield case("six-"+mode,dict(AP,encryption=mode),dev=dict(channel="2",band="6g",htmode="HE40"))
+    for d in range(4):
+        for legacy in (False,True):
+            yield case(f"2g-{d}-{legacy}",dev=dict(cell_density=d,legacy_rates=legacy,channel="11",band="2g",htmode="HT40"))
+    yield case("custom",dict(AP,ifname="wlan0",macaddr="02:23:34:45:56:67",macfilter="deny",
+                               maclist=["02:00:00:00:00:01","02:00:00:00:00:02"],ieee80211r=True,r0kh=["fixture-a","fixture-b"],
+                               r1kh=["fixture-c"],wps_pushbutton=True),
+               dev=dict(txpower=10,distance=451,frag=1500,rts=1000,txantenna=3,rxantenna=2,
+                        beacon_rate="6000",basic_rates=[5500,11000],supported_rates=[6000,12000],require_mode="ax"))
+    yield case("macs",extra=[dict(AP,ssid="sec"),dict(AP,ssid="tri",macaddr="02:11:22:33:44:55"),STA],
+               dev=dict(radio=0,num_global_macaddr=3,macaddr_base="06:44:55:66:77:88"))
+    yield case("client-multi",dict(STA,ssid="beta"),extra=[STA],dev=dict(scan_list=["5180","5200"]))
+    yield case("adhoc-secured",dict(STA,mode="adhoc",ssid="adhoc",encryption="psk2"))
+    yield case("ssid-special",dict(AP,ssid="unit\tbyte and \"quote\"",key="a"*64))
+    yield case("ppsk",dict(AP,ppsk=True,auth_server="192.0.2.1",auth_secret="synthetic",dynamic_vlan=2),station=True)
+    yield case("multi-ap",dict(AP,multi_ap=3,multi_ap_backhaul_ssid="lab",multi_ap_backhaul_key="sample-test",wps_pushbutton=True))
+    yield case("radius-multi",dict(AP,encryption="wpa2",auth_server="192.0.2.3",auth_secret="synthetic",
+                                  radius_auth_req_attr=["1:s:sample","1:s:another"],radius_acct_req_attr=["7:d:11","8:d:12"],
+                                  eap_server=True,server_id="example.invalid",eap_user_file="/etc/fixture"))
+    yield case("passpoint",dict(AP,hs20=True,interworking=True,venue_name=["eng:Fixture","deu:Probe"],
+                                roaming_consortium=["112233"],domain_name=["one.invalid","two.invalid"],disable_dgaf=True,
+                                hs20_oper_friendly_name=["eng:Lab"],hs20_conn_capab=["6:80:1"]))
+    yield case("mesh-monitor",dict(mode="mesh",mesh_id="lab",encryption="none",mesh_fwding=True),extra=[dict(mode="monitor")])
+    yield case("sta-adhoc",dict(STA,mode="adhoc",encryption="psk2"),dev=dict(channel="auto"))
+    yield case("custom-tx",dev=dict(macaddr_base="00:11:22:33:44:55",num_global_macaddr=2,channel="149",
+                                    channels=["36","149"],beacon_int=350,airtime_mode=1))
+    row=case("unchanged")
+    row["config"]["data"]=dict(phy="phy0",radio=-1,rxantenna=4294967295,txantenna=4294967295)
+    yield row
+
+
+def compact(value):
+    return json.dumps(value,ensure_ascii=False,separators=(",",":"))
+
+def check_pins(root):
+    for line in (HERE/"profile.sha256").read_text().splitlines():
+        sha,path=line.split()
+        if hashlib.sha256((root/path).read_bytes()).hexdigest()!=sha:
+            raise RuntimeError(f"unrecognized input: {path}")
+
+def prepare(root, work):
+    (work/"wifi").mkdir()
+    shutil.copyfile(HERE/"io.uc",work/"fixturefs.uc")
+    (work/"fixturenl.uc").write_text("""
+        export const consts={NL80211_CMD_GET_WIPHY:1,NLM_F_DUMP:768};
+        export function request(cmd,flags,data){return global.case_data.caps;};
+    """)
+    # Keep the actual MAC generation implementation. Its sysfs reads use
+    # the deterministic local file adapter. No command execution is allowed.
+    def adapt(src):
+        s=(root/src).read_text()
+        s=re.sub(r"from ['\"]fs['\"]","from 'fixturefs'",s)
+        s=re.sub(r"from ['\"]nl80211['\"]","from 'fixturenl'",s).replace("nl80211.const.","nl80211.consts.")
+        s=s.replace("system(","global.run_command(")
+        if "system(" in s or "fs.popen(" in s and "from 'fixturefs'" not in s:
+            raise RuntimeError("unmocked effect")
+        return s
+    (work/"hostcommon.uc").write_text(adapt("usr/share/hostap/common.uc"))
+    for p in (root/UC).glob("*.uc"):
+        s=adapt(p)
+        if p.name=="common.uc":
+            assert "global.ubus = libubus.connect();" in s
+            s=s.replace("global.ubus = libubus.connect();",(HERE/"adapter.uc").read_text())
+        (work/"wifi"/p.name).write_text(s)
+    main=adapt(SCRIPT)
+    main=main.replace("global.radio = ARGV[2];", """import { phy_open } from 'hostcommon';
+        global.phy_open=phy_open;
+        global.radio=ARGV[2];""")
+    main=main.replace("exit(ret);", """printf('RESULT=%J\\n',{files:global.files,calls:global.calls,commands:global.commands});
+        exit(ret);""")
+    (work/"main.uc").write_text(main)
+
+def execute(root,qemu,work,row,verb="setup"):
+    args=[qemu,"-L",str(root),str(root/"usr/bin/ucode"),"-L",str(work),"-D","case_data="+compact(row),
+          str(work/"main.uc"),"mac80211",verb,"radio0",compact(row["config"])]
+    p=subprocess.run(args,cwd=work,capture_output=True,timeout=15,text=True)
+    if p.returncode:
+        raise RuntimeError(f"{row['name']} interpreter failed: {p.stderr[:2200]} {p.stdout[:400]}")
+    if verb=="dump":
+        return json.loads(p.stdout.splitlines()[0])
+    data=json.loads(p.stdout.split("RESULT=")[-1])
+    if not any(c[0]=="network.wireless" and c[1]=="notify" and c[2].get("command")==0 for c in data["calls"]):
+        raise RuntimeError("missing UP for "+row["name"])
+    return data
+
+def netlink(caps):
+    """A split GET_WIPHY, encoded with the iw 6.17 UAPI, not Rust constants."""
+    from struct import pack
+    def u32(v):
+        return pack("<I",v)
+    def a(key,payload=b""):
+        return pack("<HH",4+len(payload),key)+payload+bytes((-len(payload)) % 4)
+    def part(payload):
+        return a(1,u32(0))+payload
+    chunks=[part(a(2,b"phy0\0")+a(113,u32(7))+a(114,u32(3))+a(57,u32(0x000fac09)))]
+    for index,band in enumerate(caps["wiphy_bands"]):
+        if not band: continue
+        def add(fields):
+            chunks.append(part(a(22,a(index,fields))))
+        add(a(4,pack("<H",band["ht_capa"]))+a(8,u32(band["vht_capa"])))
+        for i,row in enumerate(band["iftype_data"]):
+            fields=a(1,a(3))+a(2,bytes(row["he_cap_mac"]))+a(3,bytes(row["he_cap_phy"]))
+            if "eht_cap_phy" in row:
+                fields+=a(9,bytes(row["eht_cap_phy"]))
+            add(a(9,a(i+1,fields)))
+        for i,f in enumerate(band["freqs"]):
+            add(a(1,a(i,a(1,u32(f["freq"]))+(a(2) if f["disabled"] else b""))))
+    for i,r in enumerate(caps["radios"]):
+        ranges=b"".join(a(2,a(1,u32(f["start"]))+a(2,u32(f["end"]))) for f in r["freq_ranges"])
+        chunks.append(part(a(331,a(i+1,a(1,u32(r["index"]))+ranges))))
+    return [chunk.hex() for chunk in chunks]
+
+
+def detection(root,qemu,work,folder):
+    def run(file,payload):
+        p=subprocess.run([qemu,"-L",str(root),str(root/"usr/bin/ucode"),"-L",str(work),
+                  "-D","case_data="+compact(payload),str(work/file)],cwd=work,capture_output=True,timeout=15,text=True)
+        if p.returncode:raise RuntimeError(p.stderr[:1700])
+        return p.stdout
+    detect=(root/"usr/share/hostap/wifi-detect.uc").read_text()
+    detect=detect.replace('from "fs"', 'from "fixturefs"').replace('from "/usr/share/hostap/common.uc"', 'from "hostcommon"')
+    detect=detect.replace('let nl = require("nl80211");', 'global.files={}; let nl={const:{},request:function(){return [global.case_data.caps];}};')
+    detect+='\nprint(global.files[board_file] ?? sprintf("%J",prev_board_data));\n'
+    (work/"detect.uc").write_text(detect)
+    config=(root/"lib/wifi/mac80211.uc").read_text().replace('from "fs"', 'from "fixturefs"')
+    config=config.replace("import * as uci from 'uci';","let uci={cursor:function(){return {get_all:function(){return global.case_data.existing;}};}};")
+    (work/"config.uc").write_text(config)
+    samples=[]
+    bands=CAPS["wiphy_bands"]
+    defaults=dict(country="DE",ssids={"2g":dict(ssid="Lab",mac_count=1),"all":dict(ssid="Any")})
+    radios=[dict(index=i,freq_ranges=[dict(start=a,end=b)]) for i,(a,b) in enumerate([(2400000,2500000),(5000000,5800000),(5900000,6100000)])]
+    multi=dict(CAPS,radios=radios)
+    for name,caps,board,existing in [
+        ("all",CAPS,{},{}),
+        ("2g",dict(CAPS,wiphy_bands=bands[:1]),dict(wlan=dict(defaults=defaults)),{}),
+        ("6g",dict(CAPS,wiphy_bands=[None,None,None,bands[3]]),{},{}),
+        ("multi",multi,dict(wlan=dict(defaults=defaults)),{}),
+        ("named",multi,dict(wlan=dict(defaults=defaults,phy3={},ax=dict(path="platform/wifi",info={}))),{}),
+        ("path",CAPS,{},dict(radio0={".type":"wifi-device","path":"soc/platform/wifi"})),
+        ("skip-one",multi,{},dict(radio0={".type":"wifi-device","phy":"phy0","radio":"1"})),
+        ("mac",CAPS,{},dict(radio0={".type":"wifi-device","macaddr":"02:1A:2B:3C:4D:50"}))
+    ]:
+        result=json.loads(run("detect.uc",dict(caps=caps,board=board)))
+        script=run("config.uc",dict(board=result,existing=existing))
+        edits=[]
+        for line in script.splitlines():
+            if not line.strip() or line=="commit wireless":continue
+            kind,assignment=shlex.split(line)
+            assert kind=="set"
+            key,value=assignment.split("=",1)
+            edits.append([key,value])
+        samples.append(dict(name=name,wire=netlink(caps),board=board,existing=existing,result=result,edits=edits))
+    (folder/"detect.json").write_text(compact(samples))
+    print(f"{len(samples)} discovery/UCI transactions",flush=True)
+
+
+
+def generate(root,qemu,folder,limit):
+    check_pins(root)
+    with tempfile.TemporaryDirectory(prefix="wifi-fixture-") as temp:
+        work=Path(temp)
+        prepare(root,work)
+        (folder/'wire.json').write_text(compact(netlink(CAPS)))
+        detection(root,qemu,work,folder)
+        (folder/"dump.json").write_text(compact(execute(root,qemu,work,next(variants()),"dump")))
+        records=[]
+        for i,row in enumerate(variants()):
+            if limit and i>=limit:break
+            result=execute(root,qemu,work,row)
+            records.append(dict(name=row["name"],country=row["country"],mesh=row["mesh"],input=row["config"],expected=result))
+        (folder/"fixtures.json").write_text(compact(records))
+        print(f"{len(records)} pinned interpreter generations; "+str(sum(len(r["expected"]["files"]) for r in records))+" artifacts",flush=True)
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("root",type=Path)
+    p.add_argument("--qemu",default="qemu-aarch64")
+    p.add_argument("--limit",type=int)
+    p.add_argument("--out",type=Path)
+    args=p.parse_args()
+    with tempfile.TemporaryDirectory(prefix="wifi-verify-") as tmp:
+        folder=args.out or Path(tmp)
+        folder.mkdir(exist_ok=True,parents=True)
+        generate(args.root.resolve(),args.qemu,folder,args.limit)
+        if not args.out:
+            env=dict(os.environ,OWRT_WIFI_CASES=str(folder),OWRT_WIFI_ROOT=str(args.root.resolve()))
+            subprocess.run([REPO/"tools/cargo.sh","test","--locked","--manifest-path",REPO/"components/netifd/Cargo.toml",
+                            "--features","wireless-native","--bin","netifd-rs","wifi::tests::oracle","--","--ignored","--nocapture"],
+                           cwd=REPO,check=True,env=env)
