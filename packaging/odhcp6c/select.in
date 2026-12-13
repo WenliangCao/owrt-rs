@@ -1,0 +1,37 @@
+#!/bin/sh
+# Manual opt-in or recovery. Does not terminate or start a process.
+set -eu
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+export PATH
+umask 077
+client=/usr/sbin/odhcp6c
+copy=/usr/libexec/owrt-odhcp6c/stock
+candidate=/usr/libexec/owrt-odhcp6c/native
+stock=@STOCK@
+native=@RUST@
+digest() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return 1
+    line=$(sha256sum "$1") || return 1
+    printf '%s\n' "${line%% *}"
+}
+case "$#:${1:-}" in
+    1:native) source=$candidate; expected=$native; previous=$stock ;;
+    1:stock) source=$copy; expected=$stock; previous=$native ;;
+    *) echo 'Usage: owrt-select-odhcp6c native|stock' >&2; exit 2 ;;
+esac
+[ "$(digest "$copy")" = "$stock" ] || { echo 'Missing or invalid odhcp6c backup' >&2; exit 1; }
+[ "$(digest "$source")" = "$expected" ] || { echo 'Invalid odhcp6c source' >&2; exit 1; }
+case "$(digest "$client")" in
+    "$expected") echo "Already using $1 odhcp6c"; exit 0 ;;
+    "$previous") ;;
+    *) echo 'Unrecognized odhcp6c; refusing to overwrite' >&2; exit 1 ;;
+esac
+stage=$(mktemp "$client.XXXXXX")
+trap 'rm -f "$stage"' EXIT
+cp "$source" "$stage"
+chmod 755 "$stage"
+[ "$(digest "$stage")" = "$expected" ]
+[ "$(digest "$client")" = "$previous" ]
+mv -f "$stage" "$client"
+[ "$(digest "$client")" = "$expected" ]
+echo "Selected $1 odhcp6c for next invocation; no process was restarted."
