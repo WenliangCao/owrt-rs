@@ -13,7 +13,6 @@ unsafe extern "C" {
     fn _exit(status: i32) -> !;
     fn sync();
     fn reboot(command: i32) -> i32;
-    fn read(fd: i32, bytes: *mut std::ffi::c_void, count: usize) -> isize;
     fn localtime_r(time: *const i64, output: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     fn time(output: *mut i64) -> i64;
 }
@@ -60,17 +59,6 @@ pub fn delayed_reboot() -> i32 {
             }
         }
         pid
-    }
-}
-
-pub fn drain_pipe(fd: i32) {
-    let mut buffer = [0; 64];
-    loop {
-        // SAFETY: writable local buffer has the supplied size. Raw snapshots
-        // may already be closed, which read reports without claiming ownership.
-        if unsafe { read(fd, buffer.as_mut_ptr().cast(), buffer.len()) } <= 0 {
-            break;
-        }
     }
 }
 

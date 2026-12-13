@@ -1,16 +1,15 @@
 //! Fixed rpcd signals and the process-owned nonblocking wake pipe.
 
+use crate::signal_pipe::SignalPipe;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::OnceLock;
 
 const SIGHUP: i32 = 1;
 const SIGUSR1: i32 = 10;
 const SIGCHLD: i32 = 17;
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
-static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
-static PIPE: OnceLock<Result<(OwnedFd, OwnedFd), i32>> = OnceLock::new();
+static PIPE: SignalPipe = SignalPipe::new(1);
 
 /// A non-child signal consumed by the rpcd event loop.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,16 +33,7 @@ extern "C" fn handle_signal(signal: i32) {
 /// Pipe creation errors propagate; signal registration remains best effort,
 /// as in rpcd's existing startup path. No arbitrary callback is accepted.
 pub fn install() -> io::Result<RawFd> {
-    let pipe = PIPE.get_or_init(|| {
-        rustix::pipe::pipe_with(
-            rustix::pipe::PipeFlags::CLOEXEC | rustix::pipe::PipeFlags::NONBLOCK,
-        )
-        .map_err(|error| error.raw_os_error())
-    });
-    let (reader, writer) = pipe
-        .as_ref()
-        .map_err(|code| io::Error::from_raw_os_error(*code))?;
-    WAKE_FD.store(writer.as_raw_fd(), Ordering::SeqCst);
+    let reader = PIPE.install()?;
     // SAFETY: only this fixed atomic/errno-preserving write handler is
     // registered. PIPE permanently owns its nonblocking writer before the
     // handler can run; no callback, allocation, lock or unwind occurs there.
@@ -52,19 +42,17 @@ pub fn install() -> io::Result<RawFd> {
         let _ = crate::unix::set_signal_handler(SIGUSR1, handle_signal);
         let _ = crate::unix::set_signal_handler(SIGCHLD, handle_signal);
     }
-    Ok(reader.as_raw_fd())
+    Ok(reader)
 }
 
 /// Wake the event loop after a worker completion or fixed signal callback.
 pub fn wake() {
-    crate::unix::wake(WAKE_FD.load(Ordering::SeqCst), 1);
+    PIPE.wake();
 }
 
 /// Drain queued wake bytes without changing the pending action.
 pub fn drain() {
-    if let Some(Ok((reader, _))) = PIPE.get() {
-        crate::rpcd::drain_pipe(reader.as_raw_fd());
-    }
+    PIPE.drain();
 }
 
 /// Consume the last HUP/USR1 action; SIGCHLD only wakes child reaping.
@@ -96,16 +84,7 @@ mod tests {
         if std::env::var_os("OWRT_RPCD_SIGNAL_CHILD").is_some() {
             let read = install().unwrap();
             assert_eq!(install().unwrap(), read, "registration must reuse its pipe");
-            let (reader, writer) = PIPE.get().unwrap().as_ref().unwrap();
-            for fd in [reader, writer] {
-                assert!(rustix::fs::fcntl_getfl(fd)
-                    .unwrap()
-                    .contains(rustix::fs::OFlags::NONBLOCK));
-                assert!(rustix::io::fcntl_getfd(fd)
-                    .unwrap()
-                    .contains(rustix::io::FdFlags::CLOEXEC));
-            }
-            while rustix::io::write(writer, &[0; 4096]).is_ok() {}
+            let reader = PIPE.saturate();
             for signal in [SIGCHLD, SIGHUP, SIGUSR1] {
                 let (_, errno) = crate::unix::with_errno(22, || deliver(signal));
                 assert_eq!(errno, 22);

@@ -53,4 +53,6 @@ pub mod reload_signals;
 #[cfg(target_os = "linux")]
 pub mod rpcd_signals;
 #[cfg(target_os = "linux")]
+mod signal_pipe;
+#[cfg(target_os = "linux")]
 pub mod ubusd_signals;
