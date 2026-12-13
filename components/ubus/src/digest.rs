@@ -24,15 +24,23 @@ pub fn md5_reader(reader: &mut impl Read) -> io::Result<[u8; 16]> {
     }
 }
 
-struct Md5 {
+/// Incremental RFC 1321 compatibility checksum. Never use as authentication.
+pub struct Md5 {
     state: [u32; 4],
     block: [u8; 64],
     used: usize,
     bit_len: u64,
 }
 
+impl Default for Md5 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Md5 {
-    fn new() -> Self {
+    /// Start an empty checksum.
+    pub fn new() -> Self {
         Self {
             state: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476],
             block: [0; 64],
@@ -41,7 +49,8 @@ impl Md5 {
         }
     }
 
-    fn update(&mut self, mut input: &[u8]) {
+    /// Append the next ordered chunk without allocating.
+    pub fn update(&mut self, mut input: &[u8]) {
         self.bit_len = self
             .bit_len
             .wrapping_add((input.len() as u64).wrapping_mul(8));
@@ -64,7 +73,8 @@ impl Md5 {
         self.used = tail.len();
     }
 
-    fn finish(mut self) -> [u8; 16] {
+    /// Consume the state and return the 16 raw bytes.
+    pub fn finish(mut self) -> [u8; 16] {
         self.block[self.used] = 0x80;
         self.block[self.used + 1..].fill(0);
         if self.used >= 56 {

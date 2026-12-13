@@ -7,6 +7,7 @@ use crate::util;
 use crate::{Ctx, Deferrer};
 use owrt_ubus::blob::{self, MsgType};
 use owrt_ubus::convert::{fields_to_json, json_to_fields};
+use owrt_ubus::file_acl::exec_lookup_os;
 use owrt_ubus::json::Json;
 use owrt_ubus::sys::{poll_fds, PollFd, POLLIN};
 use owrt_ubus::{status, BlobBuf, Request};
@@ -440,24 +441,6 @@ pub fn remove(ctx: &Ctx, args: &Json) -> Result<Option<Json>, i32> {
 /// file.c `rpc_file_exec_lookup`: as given if a regular file, else PATH search.
 pub fn exec_lookup(cmd: &str) -> Option<String> {
     exec_lookup_os(OsStr::new(cmd))?.into_string().ok()
-}
-
-fn exec_lookup_os(cmd: &OsStr) -> Option<OsString> {
-    if fs::metadata(cmd).map(|m| m.is_file()).unwrap_or(false) {
-        return Some(cmd.to_owned());
-    }
-    let search = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin:/sbin:/usr/sbin".into());
-    for dir in search.as_bytes().split(|&b| b == b':') {
-        // C concatenates even when cmd starts with '/', unlike Path::join.
-        let mut p = dir.to_vec();
-        p.push(b'/');
-        p.extend_from_slice(cmd.as_bytes());
-        let p = OsString::from_vec(p);
-        if fs::metadata(&p).map(|m| m.is_file()).unwrap_or(false) {
-            return Some(p);
-        }
-    }
-    None
 }
 
 /// The command line rpc_file_exec_run builds for its second ACL check: the
