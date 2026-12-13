@@ -531,10 +531,10 @@ impl Interface {
                 b.msg_u32("ip6weight", self.assignment_weight);
             }
 
-            self.dump_ip_block(b, true, proto_prefixes);
+            self.dump_ip_block(b, Some(proto_prefixes));
 
             let inactive = b.msg_open_table("inactive");
-            self.dump_inactive_block(b);
+            self.dump_ip_block(b, None);
             b.msg_close(inactive);
         }
 
@@ -566,8 +566,10 @@ impl Interface {
         }
     }
 
-    /// The enabled lists: config entries then protocol entries, per list.
-    fn dump_ip_block(&self, b: &mut BlobBuf, enabled: bool, proto_prefixes: &[Prefix]) {
+    /// Both views emit each list in config-then-protocol order. Only the
+    /// enabled view has a prefix section, even when its live slice is empty.
+    fn dump_ip_block(&self, b: &mut BlobBuf, proto_prefixes: Option<&[Prefix]>) {
+        let enabled = proto_prefixes.is_some();
         let a = b.msg_open_array("ipv4-address");
         self.config_ip.dump_addresses(b, false, enabled);
         self.proto_ip.dump_addresses(b, false, enabled);
@@ -576,6 +578,28 @@ impl Interface {
         self.config_ip.dump_addresses(b, true, enabled);
         self.proto_ip.dump_addresses(b, true, enabled);
         b.msg_close(a);
+        if let Some(prefixes) = proto_prefixes {
+            self.dump_prefix_block(b, prefixes);
+        }
+        let a = b.msg_open_array("route");
+        self.config_ip.dump_routes(b, enabled);
+        self.proto_ip.dump_routes(b, enabled);
+        b.msg_close(a);
+        let a = b.msg_open_array("dns-server");
+        self.config_ip.dump_dns_servers(b, enabled);
+        self.proto_ip.dump_dns_servers(b, enabled);
+        b.msg_close(a);
+        let a = b.msg_open_array("dns-search");
+        self.config_ip.dump_dns_search(b, enabled);
+        self.proto_ip.dump_dns_search(b, enabled);
+        b.msg_close(a);
+        let a = b.msg_open_array("neighbors");
+        self.config_ip.dump_neighbors(b, enabled);
+        self.proto_ip.dump_neighbors(b, enabled);
+        b.msg_close(a);
+    }
+
+    fn dump_prefix_block(&self, b: &mut BlobBuf, proto_prefixes: &[Prefix]) {
         let a = b.msg_open_array("ipv6-prefix");
         IpSettings::dump_prefixes(b, &self.config_ip.prefixes);
         IpSettings::dump_prefixes(b, proto_prefixes);
@@ -600,51 +624,6 @@ impl Interface {
             b.msg_close(c);
             b.msg_close(t);
         }
-        b.msg_close(a);
-        let a = b.msg_open_array("route");
-        self.config_ip.dump_routes(b, enabled);
-        self.proto_ip.dump_routes(b, enabled);
-        b.msg_close(a);
-        let a = b.msg_open_array("dns-server");
-        self.config_ip.dump_dns_servers(b, enabled);
-        self.proto_ip.dump_dns_servers(b, enabled);
-        b.msg_close(a);
-        let a = b.msg_open_array("dns-search");
-        self.config_ip.dump_dns_search(b, enabled);
-        self.proto_ip.dump_dns_search(b, enabled);
-        b.msg_close(a);
-        let a = b.msg_open_array("neighbors");
-        self.config_ip.dump_neighbors(b, enabled);
-        self.proto_ip.dump_neighbors(b, enabled);
-        b.msg_close(a);
-    }
-
-    /// The `inactive` table holds the same lists with `enabled == false`, but
-    /// not the two prefix lists — those have no inactive form.
-    fn dump_inactive_block(&self, b: &mut BlobBuf) {
-        let a = b.msg_open_array("ipv4-address");
-        self.config_ip.dump_addresses(b, false, false);
-        self.proto_ip.dump_addresses(b, false, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("ipv6-address");
-        self.config_ip.dump_addresses(b, true, false);
-        self.proto_ip.dump_addresses(b, true, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("route");
-        self.config_ip.dump_routes(b, false);
-        self.proto_ip.dump_routes(b, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("dns-server");
-        self.config_ip.dump_dns_servers(b, false);
-        self.proto_ip.dump_dns_servers(b, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("dns-search");
-        self.config_ip.dump_dns_search(b, false);
-        self.proto_ip.dump_dns_search(b, false);
-        b.msg_close(a);
-        let a = b.msg_open_array("neighbors");
-        self.config_ip.dump_neighbors(b, false);
-        self.proto_ip.dump_neighbors(b, false);
         b.msg_close(a);
     }
 }
