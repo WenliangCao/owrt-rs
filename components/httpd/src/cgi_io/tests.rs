@@ -518,3 +518,68 @@ fn transfer_aliases_require_the_same_resolved_grants_as_rpcd() {
         );
     }
 }
+
+#[test]
+fn download_commits_one_length_even_if_the_file_changes_after_headers() {
+    use std::io::{self, Write};
+    use std::os::fd::{AsFd, BorrowedFd};
+
+    struct Output<'a> {
+        fd: File,
+        change: Option<(&'a std::path::Path, &'a [u8])>,
+    }
+    impl AsFd for Output<'_> {
+        fn as_fd(&self) -> BorrowedFd<'_> {
+            self.fd.as_fd()
+        }
+    }
+    impl Write for Output<'_> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.fd.write(data)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.fd.flush()?;
+            if let Some((path, bytes)) = self.change.take() {
+                fs::write(path, bytes)?;
+            }
+            Ok(())
+        }
+    }
+
+    // O_APPEND makes Linux reject sendfile, exercising the read fallback.
+    for append in [false, true] {
+        for (replacement, expected, code) in [
+            (b"ab".as_slice(), b"ab".as_slice(), 255),
+            (b"abcdefg", b"abcde", 0),
+        ] {
+            let dir = Temp::new();
+            let input = dir.0.join("in");
+            let path = dir.0.join("out");
+            fs::write(&input, b"abcde").unwrap();
+            let mut out = Output {
+                fd: File::options()
+                    .create_new(true)
+                    .write(true)
+                    .append(append)
+                    .open(&path)
+                    .unwrap(),
+                change: Some((&input, replacement)),
+            };
+            let query = format!("sessionid=fixture&path={}", input.display());
+            let actual = form::run(
+                Entry::Download,
+                FORM,
+                Some(query.len() as u64),
+                &mut query.as_bytes(),
+                &mut out,
+                &mut |_, _| true,
+            );
+            assert_eq!(actual, code);
+            let head = b"Status: 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 5\r\n\r\n";
+            assert_eq!(
+                fs::read(path).unwrap().strip_prefix(head.as_slice()),
+                Some(expected)
+            );
+        }
+    }
+}
