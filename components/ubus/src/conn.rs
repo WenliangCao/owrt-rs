@@ -575,13 +575,15 @@ impl Connection {
         }
     }
 
+    // Keep one copy of the framing/deadline loop across the DATA reducers.
+    // The borrowed callback allocates nothing and is dispatched only on DATA.
     fn request_until(
         &mut self,
         cmd: u8,
         peer: u32,
         blob: &mut BlobBuf,
         deadline: Option<Instant>,
-        on_data: &mut impl FnMut(Cow<'_, [u8]>),
+        on_data: &mut dyn FnMut(Cow<'_, [u8]>),
     ) -> io::Result<Reply> {
         if blob.as_bytes().len() > MAX_MSGLEN {
             return Err(ubus_error(status::INVALID_ARGUMENT));
@@ -705,23 +707,28 @@ impl Connection {
         if let Some(path) = path {
             b.put_string(attr::OBJPATH, path);
         }
-        let reply = self.request(ty::LOOKUP, 0, &mut b, timeout_ms)?;
-        let reply = reply.into_success()?;
         let mut out = Vec::new();
-        for payload in &reply.data {
-            let mut entry = LookupEntry::default();
-            for a in blob::iter(payload) {
-                match a.id {
-                    attr::OBJID => entry.id = a.as_u32().unwrap_or(0),
-                    attr::OBJPATH => entry.path = a.as_str().unwrap_or("").to_owned(),
-                    attr::SIGNATURE => entry.signature = a.payload.to_vec(),
-                    _ => {}
-                }
-            }
-            if !entry.path.is_empty() {
-                out.push(entry);
-            }
-        }
+        let reply = self.request_with_data(ty::LOOKUP, 0, &mut b, timeout_ms, |blob| {
+            // Last attribute wins. Skip nameless rows before copying the
+            // signature, which is often the largest field in a lookup reply.
+            let attrs = Message::attrs_from(&blob);
+            let Some(path) = attrs[attr::OBJPATH as usize]
+                .and_then(|a| a.as_str())
+                .filter(|s| !s.is_empty())
+            else {
+                return;
+            };
+            out.push(LookupEntry {
+                id: attrs[attr::OBJID as usize]
+                    .and_then(|a| a.as_u32())
+                    .unwrap_or(0),
+                path: path.to_owned(),
+                signature: attrs[attr::SIGNATURE as usize]
+                    .map(|a| a.payload.to_vec())
+                    .unwrap_or_default(),
+            });
+        })?;
+        reply.into_success()?;
         Ok(out)
     }
 
@@ -772,7 +779,7 @@ impl Connection {
     pub fn remove_object(&mut self, id: u32, timeout_ms: i32) -> io::Result<()> {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, id);
-        let reply = self.request(ty::REMOVE_OBJECT, 0, &mut b, timeout_ms)?;
+        let reply = self.request_with_data(ty::REMOVE_OBJECT, 0, &mut b, timeout_ms, |_| {})?;
         reply.into_success().map(drop)
     }
 
@@ -860,19 +867,20 @@ impl Connection {
             }
             b.nest_end(sig);
         }
-        let reply = self.request(ty::ADD_OBJECT, 0, &mut b, timeout_ms)?;
-        let reply = reply.into_success()?;
         let mut object_id = None;
         let mut assigned_type = None;
-        for payload in &reply.data {
-            for a in blob::iter(payload) {
+        let reply = self.request_with_data(ty::ADD_OBJECT, 0, &mut b, timeout_ms, |blob| {
+            // ADD_OBJECT keeps the first usable ID of each kind, potentially
+            // split across DATA frames. The final STATUS still takes priority.
+            for a in blob::iter(&blob[4..]) {
                 if a.id == attr::OBJID && object_id.is_none() {
                     object_id = a.as_u32();
                 } else if a.id == attr::OBJTYPE && assigned_type.is_none() {
                     assigned_type = a.as_u32();
                 }
             }
-        }
+        })?;
+        reply.into_success()?;
         object_id
             .map(|id| (id, assigned_type))
             .ok_or_else(|| ubus_error(status::NO_DATA))
@@ -919,7 +927,7 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, objid);
         b.put_u32(attr::TARGET, target);
-        let reply = self.request(ty::SUBSCRIBE, 0, &mut b, timeout_ms)?;
+        let reply = self.request_with_data(ty::SUBSCRIBE, 0, &mut b, timeout_ms, |_| {})?;
         reply.into_success().map(drop)
     }
 
@@ -928,7 +936,7 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_u32(attr::OBJID, objid);
         b.put_u32(attr::TARGET, target);
-        let reply = self.request(ty::UNSUBSCRIBE, 0, &mut b, timeout_ms)?;
+        let reply = self.request_with_data(ty::UNSUBSCRIBE, 0, &mut b, timeout_ms, |_| {})?;
         reply.into_success().map(drop)
     }
 
