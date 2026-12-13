@@ -100,9 +100,18 @@ def boundary_cases():
         ("any-answer-only", "(ALL, true)", "(&[Section::Answer], true)"),
         ("ignore-rr-class", "if rr.class != 1 => false", "if false => false"),
     ]
+    wire = [
+        ("owner-case", "head.eq_ignore_ascii_case(label)", "(head == label)"),
+        ("invalid-owner-is-miss", ")?;\n        Ok(matches!(rest, Some([])))",
+         ").unwrap_or_default();\n        Ok(matches!(rest, Some([])))"),
+        ("wire-length", "expanded >= MAX_NAME_LEN", "expanded > MAX_NAME_LEN"),
+        ("cursor-tail", "end(packet, next, extra)", "end(packet, next, extra.saturating_sub(1))"),
+        ("hop-limit", "hops > 255", "hops >= 255"),
+    ]
     return ([('ubus', 'json.rs', *row, ['json::tests::']) for row in keys]
             + [('owrt-tools', 'history.rs', *row, ['history::tests::']) for row in ids]
-            + [('dnsmasq', 'dns/reply.rs', *row, ['dns::reply::tests::']) for row in dns])
+            + [('dnsmasq', 'dns/reply.rs', *row, ['dns::reply::tests::']) for row in dns]
+            + [('dnsmasq', 'dns/wire.rs', *row, ['dns::wire::tests::']) for row in wire])
 
 
 def location(tree, crate):
@@ -114,14 +123,22 @@ def boundary_trial(tree, rev, prior=None):
     sha = snapshot(tree, rev, "components", "tools/owrt-tools")
     if prior:
         source = tree / "prior"
-        modules = sorted({location(Path(), crate) / "src" / module
-                          for crate, module, *_ in rows})
+        modules = {location(Path(), crate) / "src" / module for crate, module, *_ in rows}
+        wire = Path("components/dnsmasq/src/dns/wire.rs")
+        if wire in modules:
+            # This test module is external. Never replace the wire implementation.
+            modules.remove(wire)
+            modules.add(wire.with_name("wire_tests.rs"))
+        modules = sorted(modules)
         stamp = snapshot(source, prior, *map(str, modules))
         print("testing candidate with earlier modules from", stamp)
         marker = "#[cfg(test)]\nmod tests {"
         for module in modules:
             path = tree / module
             old = (source / module).read_text()
+            if module.name == "wire_tests.rs":
+                path.write_text(old)
+                continue
             new = path.read_text()
             if old.count(marker) != 1 or new.count(marker) != 1:
                 raise ValueError(("ambiguous test boundary", module))
