@@ -1,5 +1,6 @@
 """Mutation controls in a disposable host test crate. No product edits."""
 import csv
+import json
 import os
 from pathlib import Path
 import shutil
@@ -31,6 +32,28 @@ EDITS = [
     ("nat46","dynamic","&& io.available(Plugin::Nat46)","&& !io.available(Plugin::Nat46)",
      "dynamic_priority_with_all_handler_and_offer_subsets"),
 ]
+
+
+def affine(crate):
+    """Check that the production plan cannot be committed twice."""
+    src = crate/"src"
+    (src/"main.rs").write_text("#![forbid(unsafe_code)]\nmod wan;\nfn main() {}\n")
+    module = src/"wan/mod.rs"
+    base = module.read_text()
+    for uses in (1,2):
+        module.write_text(base+"\nfn consume(p: Plan<'_>, io: &mut impl Effects) {\n"
+                          +"    p.commit(io);\n"*uses+"}\n")
+        p = subprocess.run(["cargo","check","--locked","--bin","netifd-rs","--message-format=json"],
+                           cwd=crate,check=False,text=True,capture_output=True,
+                           env=dict(os.environ,CARGO_NET_OFFLINE="true"))
+        diagnostics = [json.loads(row).get("message",{}) for row in p.stdout.splitlines()]
+        errors = [m for m in diagnostics if m.get("level")=="error"]
+        if uses == 1:
+            assert p.returncode==0 and not errors, (errors,p.stderr[-300:])
+        else:
+            assert p.returncode==101 and len(errors)==1 and errors[0]["code"]["code"]=="E0382", errors
+            assert any(s["file_name"].endswith("wan/mod.rs") and s["is_primary"] and
+                       s["text"][0]["text"].strip()=="p.commit(io);" for s in errors[0]["spans"])
 
 
 def check(output):
@@ -65,3 +88,5 @@ def check(output):
                     assert "assertion " in p.stdout and "1 failed" in p.stdout, (key,p.stdout[-500:])
             writer.writerow([prefix,test,"pass","assertion"])
             output.flush()
+        affine(crate)
+        writer.writerow(["consume","Plan::commit","compiled","E0382"])

@@ -40,13 +40,15 @@ def binary(work, version):
 
 def smoke(exe):
     """These paths return before any service or live hardware operation."""
+    qemu = shutil.which("qemu-aarch64")
+    assert qemu
     for family, client in [(4,b"udhcpc"),(6,b"odhcpc6c")]:
         args = [CALLBACK[family][1:]] + (["fixture0"] if family == 6 else [])
         p = subprocess.run(["qemu-aarch64",exe,"--wan-event",*args],capture_output=True,timeout=10)
         assert p.returncode==1 and p.stdout==b"Error: should be run by "+client+b"\n" and not p.stderr
         assert not Path(args[0]).exists(), "no production callback files on the test host"
         noop = "nak" if family == 4 else "ra-updated"
-        p = subprocess.run(["qemu-aarch64",exe,"--wan-event",*args,noop],env={"INTERFACE":"fixture"},
+        p = subprocess.run([qemu,exe,"--wan-event",*args,noop],env={"INTERFACE":"fixture"},
                            capture_output=True,timeout=10)
         assert not p.returncode and not p.stdout and not p.stderr
     # Unrecognised callbacks cannot start the daemon.

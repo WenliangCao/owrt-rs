@@ -97,3 +97,12 @@ and verified netifd as an explicit **comparison and integration** dependency.
 Do not duplicate its route or resolver patch. This consumer's wire ABI is
 independent of its merge order. A field observation is not a measurement
 of this code.
+
+**Integration update:** #23, #26 and #28 are now in main at
+`f8b886f8a34421997fbf03138969d5a194caacb0`. The process ABI above is unchanged.
+The holdoff clause describes the consumer, not a new policy for protocol
+producers. Zero-valid rows must be preserved *if exported*; upstream expiration
+may already have removed a route before the snapshot. See the
+[decision](../decisions/0036-wan-dhcp-events.md) for admission, diagnostics,
+installation and recovery differences, and the
+[replay ledger](../reviews/wan-dhcp-events/COVERAGE.md) for exercised paths.

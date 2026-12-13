@@ -15,6 +15,7 @@ import handler
 import measure
 import mutations
 import replay
+import transport
 from replay import REPO, HERE, TARGET, checked
 
 CFLAGS = ["-O2","-Wall","-Wextra","-Werror"]
@@ -125,6 +126,8 @@ def main():
             replay.compare(lab,data,stream)
         with (out/"faults.csv").open("w") as data:
             faults.check(lab,data)
+        with (out/"transport.csv").open("w") as data:
+            transport.verify(packets,data)
         with (out/"handler.csv").open("w") as data:
             handler.verify(packets,data)
         with (out/"guest.csv").open("w") as data:
@@ -132,7 +135,7 @@ def main():
         with (out/"mutations.csv").open("w") as data:
             mutations.check(data)
         measure.profile(lab,work,out)
-    for name in ("replay.csv","handler.csv","faults.csv","mutations.csv"):
+    for name in ("replay.csv","handler.csv","transport.csv","faults.csv","mutations.csv"):
         saved = REPO/"docs/reviews/wan-dhcp-events"/name
         if saved.is_file():
             assert (out/name).read_bytes() == saved.read_bytes(), name

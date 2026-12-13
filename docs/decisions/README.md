@@ -36,3 +36,4 @@
 | [0034](0034-netifd-encodable-prefix-offsets.md) | netifd 子网偏移必须可编码 | 有效 |
 
 | [0035](0035-s4-idempotent-p1l.md) | S4 已满足的 P1l 列表不重复写入 | 有效 |
+| [0036](0036-wan-dhcp-events.md) | WAN DHCP 回调的独立解释器入口、回退和成对恢复 | 可选，默认关闭 |

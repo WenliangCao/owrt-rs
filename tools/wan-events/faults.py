@@ -25,7 +25,8 @@ def check(lab, output):
         for step in ("connect","lookup","error-status","lost-ack"):
             expected = (*clean[:4],clean[4][1:]) if step in ("connect","lookup") else clean
             trial(step,lambda d,_:replay.write(d,"fault",step),expected)
-        for key in clean[2]:
+        # Keep the published receipt independent of directory iteration.
+        for key in sorted(clean[2], reverse=True):
             def no_file(d, _):
                 path = d/key
                 path.unlink()
