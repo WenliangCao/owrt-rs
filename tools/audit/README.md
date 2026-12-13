@@ -43,6 +43,7 @@ broker stages use anonymous Unix socket pairs, not listeners.
 ```bash
 python3 -B tools/audit/measure.py "$T/bench"
 python3 -B tools/audit/mutate.py "$T/mutations"
+python3 -BOO tools/audit/check_receipts.py
 python3 -B tools/test_r1_reference_oracle.py
 python3 -BOO tools/test_r1_reference_oracle.py
 cargo test --offline --locked --manifest-path tools/owrt-tools/Cargo.toml \
@@ -195,6 +196,16 @@ compare native
 * `check_wire.py`: digest, blob, JSON, history and log policy. The Rust
   before/after byte comparison is separate from the C comparison. Pin the
   eleven C ring sentinels and the pre-fix duplicate-field witness explicitly.
+  The separate R83 fixture feeds the recorded 320 mixed lengths to a
+  4 KiB in-memory ring. Compare every retained ID, length and value
+  against both the upstream implementation and a suffix of the inputs.
+* `check_receipts.py` checks only the reviewed **last comparisons** of R60
+  and R83, not the privileged setup, daemons, commands or transport. Both
+  9ff2a206 and current fragments are SHA-checked before running over fresh
+  temporary data. Do not update the pins without reviewing the extraction.
+  Cases include an unready second radio in the uncommanded flood scenario,
+  missing or malformed exit receipts and matching-but-empty histories.
+  Recheck the full scenarios on the intended rootfs before target acceptance.
 * `check_uci.py`: CLI and reload baseline bytes. Only the temporary Rust
   dispatch adapter is replaced by a capture sink, not a real ubus delivery.
 * `check_http.py`: positive request headers with C dispatch replaced by a

@@ -103,15 +103,25 @@ run_impl() {
   tail -3 "$tmp/out-$impl/logd.log" 2>/dev/null || true
 }
 
-field() { sed -n "s/^$2=//p" "$tmp/out-$1/verdict.txt" | head -1; }
+field() {
+  awk -F= -v key="$2" '
+    $1 == key { count++; value = substr($0, length(key) + 2) }
+    END { if (count == 1) print value }
+  ' "$tmp/out-$1/verdict.txt"
+}
 
 run_impl c
 run_impl rs
 status=0
 for impl in c rs; do
   [ "$(field "$impl" filled)" = 3 ] || { echo "FAIL $impl: the ring was not filled, the oversize read proved nothing"; status=1; }
-  # a reply that fits is not the case under test
-  [ "$(field "$impl" oversize_rc)" != 0 ] || { echo "FAIL $impl: the full read succeeded -- raise -S/lines, nothing was proved"; status=1; }
+  # Require one nonzero shell exit status (1..255). Missing or corrupt
+  # output is not evidence of a failed oversize request.
+  case "$(field "$impl" oversize_rc)" in
+    [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;;
+    0) echo "FAIL $impl: the full read succeeded -- raise -S/lines, nothing was proved"; status=1 ;;
+    *) echo "FAIL $impl: missing or invalid oversize exit status"; status=1 ;;
+  esac
   [ "$(field "$impl" still_listed)" = 1 ] || { echo "FAIL $impl: the log object is gone after the oversize read"; status=1; }
   [ "$(field "$impl" write_rc)" = 0 ] || { echo "FAIL $impl: log write fails after the oversize read"; status=1; }
   [ "$(field "$impl" marker_read)" = 1 ] || { echo "FAIL $impl: log read does not return records written after the oversize read"; status=1; }
