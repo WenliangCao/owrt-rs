@@ -2,7 +2,7 @@
 use crate::config::{Config, HostConfig};
 use crate::model::{remaining, Clock, INFINITE};
 use owrt_ubus::blob::BlobBuf;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -349,7 +349,10 @@ pub struct StateFiles {
     // C hashes just these bytes, excluding deadlines and search domains. Compare
     // directly to preserve that trigger boundary without a crypto dependency.
     published_mapping: Option<Vec<(Ipv6Addr, Vec<u8>)>>,
-    published_hosts: Option<BTreeMap<String, String>>,
+    // Successful renames can outlive a failed batch. Track only the names
+    // we installed in this root, independent of the last complete mapping.
+    hosts_directory: Option<PathBuf>,
+    installed_hosts: BTreeSet<String>,
     trigger: Option<TriggerRun>,
     trigger_path: Option<PathBuf>,
     trigger_pending: bool,
@@ -382,7 +385,7 @@ fn kill_trigger(child: &Child) -> io::Result<()> {
 impl StateFiles {
     pub fn trigger_deadline(&self) -> Option<u64> {
         self.trigger.as_ref().map(|run| run.deadline).or_else(|| {
-            self.trigger_pending
+            (self.published_mapping.is_some() && self.trigger_pending)
                 .then_some(self.trigger_retry_at.unwrap_or(0))
         })
     }
@@ -432,7 +435,12 @@ impl StateFiles {
                 }
             }
         }
-        if !self.trigger_pending || self.trigger_retry_at.is_some_and(|at| now < at) {
+        // Continue reaping a running child, but don't launch a pending retry
+        // against a partial set of host files.
+        if self.published_mapping.is_none()
+            || !self.trigger_pending
+            || self.trigger_retry_at.is_some_and(|at| now < at)
+        {
             return Ok(());
         }
         let Some(path) = &self.trigger_path else {
@@ -485,7 +493,70 @@ impl StateFiles {
         }
     }
 
-    /// Returns whether the host mapping changed. Lease deadlines alone do not run the trigger.
+    fn retire_hosts(
+        &mut self,
+        directory: &Path,
+        hosts: &BTreeMap<String, String>,
+    ) -> io::Result<()> {
+        if self.hosts_directory.as_deref() == Some(directory) {
+            let removed: Vec<_> = self
+                .installed_hosts
+                .iter()
+                .filter(|name| !hosts.contains_key(*name))
+                .cloned()
+                .collect();
+            for name in removed {
+                match fs::remove_file(directory.join(format!("odhcpd.hosts.{name}"))) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+                self.published_mapping = None;
+                self.installed_hosts.remove(&name);
+            }
+        }
+        Ok(())
+    }
+
+    fn publish_hosts(
+        &mut self,
+        directory: &Path,
+        hosts: &BTreeMap<String, String>,
+    ) -> io::Result<()> {
+        // A succession of different failed generations must not accumulate
+        // ever more installed names. Resolve old partials before adding more.
+        if self.published_mapping.is_none() {
+            self.retire_hosts(directory, hosts)?;
+        }
+        for (name, text) in hosts {
+            if name.is_empty()
+                || name.contains('/')
+                || name.contains('\0')
+                || name == "."
+                || name == ".."
+            {
+                return Err(io::Error::other("invalid host-file interface name"));
+            }
+            atomic_write(
+                &directory.join(format!("odhcpd.hosts.{name}")),
+                text.as_bytes(),
+            )?;
+            // From the first successful rename onwards, even a return to the
+            // old mapping must rewrite the whole set before taking the fast path.
+            self.published_mapping = None;
+            if self.hosts_directory.as_deref() != Some(directory) {
+                self.installed_hosts.clear();
+                self.hosts_directory = Some(directory.to_owned());
+            }
+            if !self.installed_hosts.contains(name) {
+                self.installed_hosts.insert(name.clone());
+            }
+        }
+        self.retire_hosts(directory, hosts)
+    }
+
+    /// Returns whether the host mapping was published (including repairs).
+    /// Lease deadlines alone do not run the trigger.
     pub fn write(&mut self, config: &Config, leases: &[Lease], clock: Clock) -> io::Result<bool> {
         if let Some(path) = &config.lease_file {
             atomic_write(path, state_text(leases, clock).as_bytes())?;
@@ -517,32 +588,12 @@ impl StateFiles {
             return Ok(false);
         }
         if let Some(directory) = &config.hosts_dir {
-            for (name, text) in &hosts {
-                if name.is_empty()
-                    || name.contains('/')
-                    || name.contains('\0')
-                    || name == "."
-                    || name == ".."
-                {
-                    return Err(io::Error::other("invalid host-file interface name"));
-                }
-                atomic_write(
-                    &directory.join(format!("odhcpd.hosts.{name}")),
-                    text.as_bytes(),
-                )?;
-            }
-            if let Some(previous) = &self.published_hosts {
-                for name in previous.keys().filter(|name| !hosts.contains_key(*name)) {
-                    match fs::remove_file(directory.join(format!("odhcpd.hosts.{name}"))) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                        Err(error) => return Err(error),
-                    }
-                }
-            }
+            self.publish_hosts(directory, &hosts)?;
+        } else {
+            self.hosts_directory = None;
+            self.installed_hosts.clear();
         }
         self.published_mapping = Some(mapping);
-        self.published_hosts = Some(hosts);
         self.trigger_pending = config.lease_trigger.is_some();
         self.poll_trigger(config, clock)?;
         Ok(true)
@@ -632,6 +683,128 @@ mod tests {
         assert_eq!(target.duid.as_ptr(), duid_buffer);
     }
 
+    fn stable_lease() -> Lease {
+        Lease {
+            pool: "lan".into(),
+            device: "br-lan".into(),
+            interface_index: 7,
+            duid: vec![0, 3, 0, 1, 2, 0, 0, 0, 0, 2],
+            iaid: 0x123,
+            kind: LeaseKind::Na,
+            assigned: 0x9ed,
+            prefix_length: 128,
+            hostname: Some(b"client".to_vec()),
+            hostname_valid: true,
+            bound: true,
+            is_static: false,
+            configured_host: None,
+            lease_time: 43200,
+            valid_until: 5500,
+            preferred_until: 2800,
+            peer: "[fe80::2]:546".parse().unwrap(),
+            addresses: vec![LeaseAddress {
+                address: "2001:db8::9ed".parse().unwrap(),
+                length: 128,
+                preferred_until: 2800,
+                valid_until: 5500,
+            }],
+        }
+    }
+
+    #[test]
+    fn partial_host_generation_cannot_mask_a_return_to_the_previous_mapping() {
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!("odhcpd-host-retry-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let directory = Cleanup(root);
+        let host_path = |name| directory.0.join(format!("odhcpd.hosts.{name}"));
+        let pool = |name| {
+            let mut pool = PoolConfig::new(name);
+            pool.dhcpv6 = true;
+            pool
+        };
+        let clock = Clock {
+            monotonic_ms: 100_000,
+            unix_seconds: 2_000_000_000,
+        };
+        let config = Config {
+            pools: vec![pool("lan")],
+            hosts_dir: Some(directory.0.clone()),
+            ..Config::default()
+        };
+        let mut files = StateFiles::default();
+        let lease = stable_lease();
+        let original = std::slice::from_ref(&lease);
+        assert!(files.write(&config, original, clock).unwrap());
+        let before = fs::read(host_path("lan")).unwrap();
+        let mut next = config.clone();
+        next.pools.extend([pool("guest"), pool("zzz")]);
+        let mut changed = lease.clone();
+        changed.hostname = Some(b"new".to_vec());
+        // guest and lan are installed before the last rename fails.
+        fs::create_dir(host_path("zzz")).unwrap();
+        for _ in 0..2 {
+            assert!(files
+                .write(&next, std::slice::from_ref(&changed), clock)
+                .is_err());
+            assert_ne!(fs::read(host_path("lan")).unwrap(), before);
+            assert!(host_path("guest").is_file());
+            assert!(!directory.0.join(".odhcpd.tmp").exists());
+        }
+        // An older queued callback must not race publication of this prefix.
+        files.trigger_pending = true;
+        assert!(files.trigger_deadline().is_none());
+        let mut next_retry = next.clone();
+        next_retry.pools.retain(|p| p.name != "guest");
+        next_retry.pools.push(pool("extra"));
+        assert!(files
+            .write(&next_retry, std::slice::from_ref(&changed), clock)
+            .is_err());
+        assert!(!host_path("guest").exists() && host_path("extra").is_file());
+        fs::remove_dir(host_path("zzz")).unwrap();
+        // Lease churn has returned to the old mapping by retry time.
+        assert!(files.write(&config, original, clock).unwrap());
+        assert_eq!(fs::read(host_path("lan")).unwrap(), before);
+        assert!(!host_path("guest").exists() && !host_path("extra").exists());
+        assert!(!files.trigger_pending);
+        assert!(!files.write(&config, original, clock).unwrap());
+
+        // The inverse failure: removal can succeed for only a prefix.
+        assert!(files.write(&next, &[changed], clock).unwrap());
+        fs::remove_file(host_path("zzz")).unwrap();
+        fs::create_dir(host_path("zzz")).unwrap();
+        let empty = Config {
+            pools: vec![],
+            ..config.clone()
+        };
+        assert!(files.write(&empty, &[], clock).is_err());
+        assert!(!host_path("guest").exists() && !host_path("lan").exists());
+        fs::remove_dir(host_path("zzz")).unwrap();
+        let mut again = lease.clone();
+        again.hostname = Some(b"new".to_vec());
+        assert!(files.write(&next, &[again], clock).unwrap());
+        assert!(["guest", "lan", "zzz"]
+            .iter()
+            .all(|name| host_path(name).is_file()));
+
+        // Names installed in one root never authorize deletion in another.
+        let alternate = directory.0.join("alternate");
+        fs::create_dir(&alternate).unwrap();
+        let unrelated = alternate.join("odhcpd.hosts.guest");
+        fs::write(&unrelated, "unrelated").unwrap();
+        let moved = Config {
+            hosts_dir: Some(alternate),
+            ..config
+        };
+        assert!(files.write(&moved, original, clock).unwrap());
+        assert_eq!(fs::read(unrelated).unwrap(), b"unrelated");
+    }
+
     #[test]
     fn lifetime_renewal_does_not_republish_hosts_or_spawn_trigger() {
         let directory =
@@ -659,31 +832,7 @@ mod tests {
                 monotonic_ms: 100_000,
                 unix_seconds: 2_000_000_000,
             };
-            let mut lease = Lease {
-                pool: "lan".into(),
-                device: "br-lan".into(),
-                interface_index: 7,
-                duid: vec![0, 3, 0, 1, 2, 0, 0, 0, 0, 2],
-                iaid: 0x123,
-                kind: LeaseKind::Na,
-                assigned: 0x9ed,
-                prefix_length: 128,
-                hostname: Some(b"client".to_vec()),
-                hostname_valid: true,
-                bound: true,
-                is_static: false,
-                configured_host: None,
-                lease_time: 43200,
-                valid_until: 5500,
-                preferred_until: 2800,
-                peer: "[fe80::2]:546".parse().unwrap(),
-                addresses: vec![LeaseAddress {
-                    address: "2001:db8::9ed".parse().unwrap(),
-                    length: 128,
-                    preferred_until: 2800,
-                    valid_until: 5500,
-                }],
-            };
+            let mut lease = stable_lease();
             let mut files = StateFiles::default();
             assert!(files.write(&config, &[lease.clone()], clock).unwrap());
             if let Some(run) = &mut files.trigger {
