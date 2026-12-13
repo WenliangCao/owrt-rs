@@ -23,7 +23,7 @@ impl Write for Output {
     }
 }
 
-/// argv includes argv[0]. Return the process status to the libc adapter.
+/// The first argument is `argv[0]`. Return the process status to the libc adapter.
 pub fn command(argv: &[&[u8]]) -> i32 {
     // stdout is already line-buffered. Coalesce only the short diagnostic
     // fragments; registration does not write stderr at all.
