@@ -228,10 +228,14 @@ root 完全不受 ACL 约束。其余按字典序遍历 acl 树，同样的单�
 **加载**（`ubusd_acl_load`，启动时和 SIGHUP 时）：glob `<acl_dir>/*.json`；
 **必须是普通文件、`st_uid == 0 && st_gid == 0`、且不含 `S_IWOTH|S_IWGRP|S_IXOTH`**，
 否则记日志跳过。文件里 `user` 优先于 `group`；两者都没有则整个文件忽略。
-`getpwnam`/`getgrnam` 查不到时 uid/gid 记为 **0**（不是 -1）——即匹配 root，这是原版行为。
-加载完 `ubusd_acl_seq++` 并广播 `ubus.acl.sequence`。
+`getpwnam`/`getgrnam` 查不到时 uid/gid 记为 **0**（不是 -1）。用户项按 uid 比较；
+组项仍会比较主组和附加组，不能把 gid 0 简化为只匹配 uid 0。
+glob 未命中（包括目录不存在）时保留旧表和序号，不广播。命中后即使所有候选都被跳过，
+也替换为本轮结果，序号按 u32 加一并广播 `ubus.acl.sequence`。
 
 `query` 方法：返回 `{seq, acl: [...]}`，只包含调用方自己注册的、且有 `acl` 私有字段的对象。
+同一路径命中的多个私有表不合并：按模式键升序，键相等时保留加载顺序。
+只有私有表或标签但没有方法的条目不授予调用权限。
 
 **客户端凭据**：`SO_PEERCRED` 拿 uid/gid/pid；`getpwuid`/`getgrgid` 任一失败则**拒绝该连接**。
 附加组从 `/proc/<pid>/status` 的 `Groups:` 行读，最多 64 个。
@@ -273,11 +277,14 @@ type = `UBUS_MSG_MONITOR`，seq = 每个监听者自己的 `++m->seq`。
 ```sh
 cd components/ubusd
 cargo test --locked --bin ubusd-rs
+cargo run --locked --release --example acl_memory
 cargo run --locked --release --example profile -- 4000 notify
 cargo run --locked --release --example profile -- 120 lifecycle
 ```
 
-两个 profile 场景使用本地 socket 对，分别观察订阅者数量、ACK、monitor 的影响，以及
+`acl_memory` 只测合成文档从 JSON 到条目的堆申请、峰值及留存。5 份文档对应
+§0 的文件数量；每份 1、8、64 条路径是规模扫描，不是设备实测分布。排除文件读取、
+用户/组查询、合并和排序。两个 profile 场景使用本地 socket 对，分别观察订阅者数量、ACK、monitor 的影响，以及
 注册、ACL 查询、断开的整轮开销。分配计数包含输入副本；这些是合成负载，不代表路由器吞吐量。
 `wireprobe <socket> notify` 仅用于独立测试实例，检查重复订阅、确认、转发及断开顺序。
 
