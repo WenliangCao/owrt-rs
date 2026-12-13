@@ -218,7 +218,17 @@ fn load_file(path: &str) -> io::Result<Vec<AclEntry>> {
     }
 
     let text = std::fs::read_to_string(path)?;
-    let doc = json::parse(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    parse_document(&text, crate::sys::user_id, crate::sys::group_id)
+}
+
+/// Only load_file may install content from disk, after verifying metadata.
+/// Keep the document projection independent of NSS and the filesystem.
+pub(crate) fn parse_document(
+    text: &str,
+    user_id: fn(&str) -> Option<u32>,
+    group_id: fn(&str) -> Option<u32>,
+) -> io::Result<Vec<AclEntry>> {
+    let doc = json::parse(text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
     // `user` wins over `group`; a file with neither is ignored entirely.
     let (user, group, uid, gid) = match (
@@ -226,11 +236,11 @@ fn load_file(path: &str) -> io::Result<Vec<AclEntry>> {
         doc.get("group").and_then(Json::as_str),
     ) {
         (Some(u), _) => {
-            let uid = crate::sys::user_id(u).unwrap_or(0) as i64;
+            let uid = user_id(u).unwrap_or(0) as i64;
             (Some(u.to_owned()), None, uid, -1)
         }
         (None, Some(g)) => {
-            let gid = crate::sys::group_id(g).unwrap_or(0) as i64;
+            let gid = group_id(g).unwrap_or(0) as i64;
             (None, Some(g.to_owned()), -1, gid)
         }
         _ => return Ok(Vec::new()),
