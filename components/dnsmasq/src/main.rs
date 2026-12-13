@@ -10452,21 +10452,51 @@ mod tests {
     }
 
     #[test]
-    fn no_hosts_keeps_explicit_addn_hosts() {
-        let path = std::env::temp_dir().join(format!(
-            "dnsmasq-rs-addn-{}-{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
-        ));
-        std::fs::write(&path, b"192.0.2.44 addn.test\n").unwrap();
+    fn no_hosts_keeps_explicit_addn_hosts_with_the_final_local_ttl() {
+        let dir = std::env::temp_dir().join(format!("dnsmasq-rs-host-ttl-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let system = dir.join("hosts");
+        let extra = dir.join("extra");
+        std::fs::write(&system, b"192.0.2.41 default.test\n").unwrap();
+        std::fs::write(&extra, b"192.0.2.44 addn.test\n").unwrap();
         let mut config = DnsConfig::default();
-        let no_hosts = lex_line(b"no-hosts").unwrap().unwrap();
-        validate_directive(&no_hosts).unwrap();
-        config.apply(&no_hosts).unwrap();
-        config.addn_hosts.push(Some(path.clone()));
-        let mut hosts = read_hosts(&config, 0);
-        assert_eq!(hosts.lookup(b"addn.test", Some(false), true).len(), 1);
-        let _ = std::fs::remove_file(path);
+        config.addn_hosts.push(Some(extra.clone()));
+        for suppress in [false, true] {
+            if suppress {
+                let directive = lex_line(b"no-hosts").unwrap().unwrap();
+                validate_directive(&directive).unwrap();
+                config.apply(&directive).unwrap();
+            }
+            let mut hosts = read_hosts_with_notices(
+                &config,
+                37,
+                standalone_hosts(&system),
+                &dnsmasq_rs::dns::lease_names::LeaseNames::default(),
+                |_| {},
+            )
+            .unwrap();
+            hosts.finish_bulk();
+            assert_eq!(hosts.len(), if suppress { 1 } else { 2 });
+            for (name, path, source, ip) in [
+                ("default.test", &system, 0, "192.0.2.41"),
+                ("addn.test", &extra, 1, "192.0.2.44"),
+            ] {
+                let answer = hosts.lookup(name.as_bytes(), Some(false), true);
+                if suppress && source == 0 {
+                    assert!(answer.is_empty());
+                    continue;
+                }
+                assert_eq!(answer.len(), 1);
+                let row = answer[0];
+                assert_eq!((row.ttl, row.source), (37, source));
+                assert_eq!(row.address.to_string(), ip);
+                assert_eq!(
+                    hosts.source_name(source),
+                    Some(path.as_os_str().as_encoded_bytes())
+                );
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -10492,17 +10522,6 @@ mod tests {
         assert_eq!(host.name, b"first.test");
         assert_eq!(host.ttl, 37);
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn hosts_receive_the_final_local_ttl() {
-        let path = std::env::temp_dir().join(format!("dnsmasq-rs-ttl-{}", std::process::id()));
-        std::fs::write(&path, b"192.0.2.44 ttl.test\n").unwrap();
-        let mut config = DnsConfig::default();
-        config.addn_hosts.push(Some(path.clone()));
-        let hosts = read_hosts(&config, 37);
-        assert_eq!(hosts.entries()[0].ttl, 37);
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -191,6 +191,48 @@ def reply_cases():
     return [('rpcd', 'reply.rs', *row, ['reply::tests::']) for row in rows]
 
 
+def host_source_trial(tree, rev, prior=False):
+    # Vary only the two file-source fixtures on a single implementation.
+    # The former test inspects the first ambient entry: inject a known
+    # nonempty system file in the disposable archive on BOTH sides.
+    sha = snapshot(tree, rev, "components")
+    file = Path("components/dnsmasq/src/main.rs")
+    path = tree / file
+    text = path.read_text()
+    if prior:
+        source = tree / "old-tests"
+        stamp = snapshot(source, "9ff2a206", str(file))
+        print("testing host sources with fixtures from", stamp)
+        old = (source / file).read_text()
+        left = "    #[test]\n    fn no_hosts_keeps_explicit_addn_hosts"
+        right = "    #[test]\n    fn ordinary_hosts_diagnostics_include_the_source"
+        for body in (old, text):
+            if body.count(left) != 1 or body.count(right) != 1:
+                raise ValueError("ambiguous host fixture boundary")
+        text = text[:text.index(left)] + old[old.index(left):old.index(right)] + text[text.index(right):]
+    site = 'const SYSTEM_HOSTS: &str = "/etc/hosts";'
+    if text.count(site) != 1:
+        raise ValueError("missing system source")
+    (path.parents[1] / "audit-default-hosts").write_text("192.0.2.41 default.test\n")
+    path.write_text(text.replace(site, 'const SYSTEM_HOSTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/audit-default-hosts");'))
+    edits = [
+        ("ordinary-ttl", "(index + 1) as u32,\n                local_ttl,",
+         "(index + 1) as u32,\n                0,"),
+        ("ordinary-source", "(index + 1) as u32,\n                local_ttl,",
+         "(index + 2) as u32,\n                local_ttl,"),
+        ("system-ttl", "input.system_file,\n            0,\n            local_ttl,",
+         "input.system_file,\n            0,\n            0,"),
+        ("system-source", "input.system_file,\n            0,", "input.system_file,\n            77,"),
+        ("ignore-no-hosts", "if !config.no_hosts {\n        read(", "if true {\n        read("),
+        ("no-system-file", "if !config.no_hosts {\n        read(", "if false {\n        read("),
+        ("drop-first-extra", "config.addn_hosts.iter().enumerate() {",
+         "config.addn_hosts.iter().enumerate().skip(1) {"),
+    ]
+    filters = ["daemon::tests::no_hosts_keeps_explicit_addn_hosts",
+               "daemon::tests::hosts_receive_the_final_local_ttl"]
+    return trials(tree, sha, [('dnsmasq', 'main.rs', *row, filters) for row in edits])
+
+
 def location(tree, crate):
     return tree / ("tools" if crate == "owrt-tools" else "components") / crate
 
@@ -227,6 +269,8 @@ def boundary_trial(tree, rev, rows, tests=None):
 
 def test(tree, crate, filters, log):
     flags = ["--lib"] if crate in ("procd", "ubus", "dnsmasq") else []
+    if crate == "dnsmasq" and filters and filters[0].startswith("daemon::"):
+        flags = ["--bin", "dnsmasq-rs"]
     try:
         run = cargo(location(tree, crate), "test", *flags, "--", *filters,
                     "--test-threads=1", capture_output=True, text=True, timeout=120)
@@ -301,6 +345,10 @@ def main():
     prior = boundary_trial(root / "released-replies", "9ff2a206", reply_cases())
     current = boundary_trial(root / "current-replies", "9ff2a206", reply_cases(), args.candidate)
     if current != len(reply_cases()):
+        raise ValueError((prior, current))
+    prior = host_source_trial(root / "prior-hosts", args.candidate, prior=True)
+    current = host_source_trial(root / "current-hosts", args.candidate)
+    if current != 7:
         raise ValueError((prior, current))
 
 
