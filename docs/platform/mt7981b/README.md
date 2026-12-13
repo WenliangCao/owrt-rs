@@ -15,6 +15,7 @@
 | [hardware-engines-and-datapath.md](hardware-engines-and-datapath.md) | 非一致性总线与 256 MiB 内存、NETSYS v2 帧引擎/FE SRAM/PPE/QDMA HQoS、**双向端到端数据链路实测拆解（415 Mbps 下行 / 252 Mbps 上行）**、GRO→`skb_copy_and_csum_bits` 错配、中断/Tasklet/IPI1 精确归因、2.4G OBSS→`hostapd` 缺页链、30 s DHCP 与 `netmon.sh` 后台账本、WED v2 与 EIP-97B | 网络转发软硬件协同、低尾延迟卸载、双核负载均衡、后台 CPU 治理、256 MiB 内存与存储优化 |
 | [optimization-opportunities.md](optimization-opportunities.md) | 实载速率版五大工作负载成本模型、**可执行软硬件协同方案 S1–S7（机制、量化预测、可证伪实验协议）**、已降级/否决方向清单及待用户授权的路由器实验清单 | 决定下一轮立项实验、执行 ABBA 证伪测试、避免陷入低价值微优化 |
 | [RESEARCH_LOG_20261204-05.md](RESEARCH_LOG_20261204-05.md) | 2026-12-04/05 Gemini × Claude 研究全程：时间线、主要发现、被推翻结论与纠正经过、否定结果、落地改动的理由、方法教训、原始对话存档位置 | 想知道某项改动“当年为什么这么做” |
+| [RESEARCH_LOG_20261208.md](RESEARCH_LOG_20261208.md) | 2026-12-08 后续实验记录，包括邻区信标过滤（决策 0021）及未落地的实验 | 查某项实验的数据和结论 |
 
 ---
 

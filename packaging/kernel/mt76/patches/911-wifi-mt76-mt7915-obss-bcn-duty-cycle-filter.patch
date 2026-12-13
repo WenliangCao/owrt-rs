@@ -1,25 +1,40 @@
---- mt7915/mt7915.h.orig	2026-12-05 03:38:01.569470373 +0000
-+++ mt7915/mt7915.h	2026-12-05 03:38:01.594294861 +0000
-@@ -211,6 +211,9 @@
- 	u32 throttle_temp[2]; /* 0: critical high, 1: maximum */
+Subject: [PATCH] wifi: mt76: mt7915: duty-cycle neighbour beacons on AP-only phys
+
+mt7915 never sets MT_WF_RFCR_DROP_OTHER_BEACON, so every beacon of every
+neighbouring BSS crosses DMA, wakes the RX NAPI thread and is passed on to
+hostapd. On an idle AX3000T with about 31 neighbours on 2.4 GHz this is the
+largest share of the CPU time that is left.
+
+Dropping those beacons for good would break BSS colour collision detection
+in mac80211 and the OLBC protection in hostapd. Add the module parameter
+obss_bcn_duty_ms instead: the filter opens for the first 1000 ms of every
+period and drops neighbour beacons in hardware for the rest. 0 (default)
+keeps the stock behaviour; other values are clamped to 2000-30000 ms and can
+be changed at run time.
+
+The filter stays open unless all active interfaces of the phy are APs, and
+while mac80211 asks for beacons (software scan, ACS), for other BSSs or for
+monitor mode. FIF_BCN_PRBRESP_PROMISC is now reported as supported, because
+the driver has to see it to open the filter for a scan.
+
+It applies to each AP-only phy, not just to 2.4 GHz.
+---
+diff --git a/mt7915/mac.c b/mt7915/mac.c
+index b581d8f..7d235df 100644
+--- a/mt7915/mac.c
++++ b/mt7915/mac.c
+@@ -1995,6 +1995,7 @@ void mt7915_mac_work(struct work_struct *work)
+ 	mutex_lock(&mphy->dev->mutex);
  
- 	u32 rxfilter;
-+	u32 fif_flags;
-+	u16 obss_bcn_tick;
-+	bool obss_bcn_dropped;
- 	u64 omac_mask;
+ 	mt76_update_survey(mphy);
++	mt7915_update_obss_bcn_filter(phy, true);
+ 	if (++mphy->mac_work_count == 5) {
+ 		mphy->mac_work_count = 0;
  
- 	u16 noise;
-@@ -614,6 +617,7 @@
- void mt7915_mac_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
- 			   struct ieee80211_sta *sta);
- void mt7915_mac_work(struct work_struct *work);
-+void mt7915_update_obss_bcn_filter(struct mt7915_phy *phy, bool advance);
- void mt7915_mac_reset_work(struct work_struct *work);
- void mt7915_mac_dump_work(struct work_struct *work);
- void mt7915_mac_sta_rc_work(struct work_struct *work);
---- mt7915/main.c.orig	2026-12-05 03:38:01.570888785 +0000
-+++ mt7915/main.c	2026-12-05 03:38:01.594439342 +0000
+diff --git a/mt7915/main.c b/mt7915/main.c
+index 8eca65e..1adcf26 100644
+--- a/mt7915/main.c
++++ b/mt7915/main.c
 @@ -8,6 +8,81 @@
  #include "mt7915.h"
  #include "mcu.h"
@@ -102,7 +117,7 @@
  static bool mt7915_dev_running(struct mt7915_dev *dev)
  {
  	struct mt7915_phy *phy;
-@@ -541,7 +616,6 @@
+@@ -531,7 +606,6 @@ static void mt7915_configure_filter(struct ieee80211_hw *hw,
  			MT_WF_RFCR1_DROP_BA |
  			MT_WF_RFCR1_DROP_CFEND |
  			MT_WF_RFCR1_DROP_CFACK;
@@ -110,7 +125,7 @@
  	u32 flags = 0;
  
  #define MT76_FILTER(_flag, _hw) do {					\
-@@ -574,13 +648,10 @@
+@@ -564,13 +638,10 @@ static void mt7915_configure_filter(struct ieee80211_hw *hw,
  			     MT_WF_RFCR_DROP_RTS |
  			     MT_WF_RFCR_DROP_CTL_RSV);
  
@@ -127,13 +142,25 @@
  
  	if (*total_flags & FIF_CONTROL)
  		mt76_clear(dev, MT_WF_RFCR1(band), ctl_flags);
---- mt7915/mac.c.orig	2026-12-05 03:38:01.572504438 +0000
-+++ mt7915/mac.c	2026-12-05 03:38:01.594586623 +0000
-@@ -1995,6 +1995,7 @@
- 	mutex_lock(&mphy->dev->mutex);
+diff --git a/mt7915/mt7915.h b/mt7915/mt7915.h
+index b2fc713..c51aac0 100644
+--- a/mt7915/mt7915.h
++++ b/mt7915/mt7915.h
+@@ -211,6 +211,9 @@ struct mt7915_phy {
+ 	u32 throttle_temp[2]; /* 0: critical high, 1: maximum */
  
- 	mt76_update_survey(mphy);
-+	mt7915_update_obss_bcn_filter(phy, true);
- 	if (++mphy->mac_work_count == 5) {
- 		mphy->mac_work_count = 0;
+ 	u32 rxfilter;
++	u32 fif_flags;
++	u16 obss_bcn_tick;
++	bool obss_bcn_dropped;
+ 	u64 omac_mask;
  
+ 	u16 noise;
+@@ -596,6 +599,7 @@ int mt7915_mac_sta_event(struct mt76_dev *mdev, struct ieee80211_vif *vif,
+ void mt7915_mac_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
+ 			   struct ieee80211_sta *sta);
+ void mt7915_mac_work(struct work_struct *work);
++void mt7915_update_obss_bcn_filter(struct mt7915_phy *phy, bool advance);
+ void mt7915_mac_reset_work(struct work_struct *work);
+ void mt7915_mac_dump_work(struct work_struct *work);
+ void mt7915_mac_sta_rc_work(struct work_struct *work);
