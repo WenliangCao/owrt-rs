@@ -1,8 +1,8 @@
 # Recovery after interrupted publication
 
-Current base: `4e0189f2466689b23777beb75d5b7b313ea6cf30` (includes #17).
-Tested integration commit: `dce590380535e23ae71706052687ee9de5da42e0`,
-tree `593e622f73ef43a83339616cbd876ea4eeeee95a`. Only this evidence
+Current base: `f6c19c19ece0b4eebc8ec449cd8577e4cd4be943` (includes #17, #18, #20 and #21).
+Tested integration commit: `5b96b4717cb41200a30e89ba23eced22edbd6ac6`,
+tree `c0c7e37240e3bd60370064b677a7fa8cd2e327ee`. Only this evidence
 directory changed afterwards. Use the commands and controls at the PR head.
 
 This is a **partial qualification**:
@@ -25,7 +25,9 @@ atomic multi-file transaction: readers may observe a prefix. A failed restore of
 a UCI draft is **not** retry-safe by assertion. A completed revert filter may
 already have changed disk even if the subsequent reload fails. The application
 must reload to reconcile. The commit path assumes the existing advisory-lock
-contract; concurrent pathname/inode races are not solved by this change.
+contract. Main now rechecks inode identity after locking and retries one
+handoff. Neither this test nor the new refresh helper guarantees protection
+against arbitrary concurrent pathname substitutions.
 
 rpcd retains the names of one active batch until confirmation or completion.
 It retries missing snapshots, but cannot recreate destroyed backups. The
@@ -76,11 +78,11 @@ done
 
 | Scope | x86_64 Linux | AArch64 musl under QEMU |
 | --- | ---: | ---: |
-| UCI | 60 (all default tests) | 28 (lib + commit_failure) |
+| UCI | 62 (all default tests) | 30 (lib + commit_failure) |
 | rpcd | 9 | 9 |
 | odhcpd library | 5 | 5 |
 | ubusd | 2 | 2 |
-| Total passed | **76** | **44** |
+| Total passed | **78** | **46** |
 
 Zero failures in these runs. Each test is counted once per platform, not again
 for earlier filters or combined trees. Host UCI includes the compiled CLI
@@ -88,7 +90,7 @@ for earlier filters or combined trees. Host UCI includes the compiled CLI
 lease tests use in-process helpers, file fixtures and synthetic route outcomes;
 no bus listener, service invocation or actual link transition was required.
 Replaying the complete host block in a fresh shell with no inherited `TMPDIR`
-passed all 76 tests above, including `revert_cli_and_library_match_libuci_66127cd7`,
+passed all 78 tests above, including `revert_cli_and_library_match_libuci_66127cd7`,
 plus formatting and all-target Clippy checks for all four crates.
 
 For the target subset, in the same shell with `SDK` pointing to the extracted
@@ -119,7 +121,7 @@ assertion failures, not a build error. These are **deliberately failing**
 controls, not tests to install on a running system.
 
 ```sh
-base=4e0189f2466689b23777beb75d5b7b313ea6cf30
+base=f6c19c19ece0b4eebc8ec449cd8577e4cd4be943
 lab=$(mktemp -d /tmp/owrt-controls-XXXXXXXX)
 git worktree add --detach "$lab/control" "$base"
 python3 docs/reviews/recovery/controls.py > "$lab/negative.patch"
@@ -152,29 +154,29 @@ git -C "$lab/control" apply "$lab/negative.patch"
 
 [paths.tsv](paths.tsv) records 35 focused traces. [prefix-review.tsv](prefix-review.tsv)
 covers every one of the 152 same-branch **lexical** candidates selected by the
-index, grouped by 73 owners: 25 local/iterator, 9 fixture-only, 3 compatibility
-boundaries, 11 review-only, 4 associated with focused checks and 21 open. The
-notes distinguish what those checks did and did not hit. The two tables tag 75
+index, grouped by 75 owners: 25 local/iterator, 9 fixture-only, 3 compatibility
+boundaries, 12 review-only, 4 associated with focused checks and 22 open. The
+notes distinguish what those checks did and did not hit. The two tables tag 76
 distinct files; they are not additive coverage percentages.
 
-On synchronization, all 149 retained pairs had the same endpoint lines
-after relocation and whitespace trimming. The two former DNS filter sites
-(P10/P11) now share one helper, recorded under P10. P73 covers the new
-owned-reply transfer and P74 is a signal fixture. The change in the open
-count is not evidence that two new production failures were repaired.
+Two former DNS filter sites (P10/P11) now share a helper (P10). P73 covers
+the owned-reply transfer and P74 is a signal fixture. Relative to the #17
+integration, 147 pairs retained the same endpoint lines after trimming.
+Five earlier P72 edges were replaced by five across P72, P75 and P76
+as main changed process ownership. No child lifecycle tests are claimed.
 
-[summary.tsv](summary.tsv) groups the 1,128 tracked paths outside this evidence
-directory (1,126 at base plus the decision and index tool). All 13 component
-directories are indexed. [rust.tsv](rust.tsv) pins all 496 Rust files (257,170
+[summary.tsv](summary.tsv) groups the 1,150 tracked paths outside this evidence
+directory (1,148 at base plus the decision and index tool). All 13 component
+directories are indexed. [rust.tsv](rust.tsv) pins all 496 Rust files (259,047
 lines) including tests, examples, standalone tools and fuzz targets. It records
 rule hints, first lexical sites, manual evidence IDs or `open` and an independent
 full-reading status. [full-reads.tsv](full-reads.tsv) pins the five complete
 source reads claimed here. Other files are partial or inventory-only. No
 full-project guideline or line-by-line conformance claim follows.
 
-The four parsers see 8,943 Rust bodies, 180 Rust signatures, 652 shell, 446 C
-and 425 Python functions. There are also 1,693 scope nodes (including 775 Rust
-module items), 38,448 control nodes and 226,681 total site rows. Not every site
+The four parsers see 9,056 Rust bodies, 180 Rust signatures, 654 shell, 446 C
+and 477 Python functions. There are also 1,716 scope nodes (including 778 Rust
+module items), 38,919 control nodes and 229,381 total site rows. Not every site
 is fallible. The 30 parse-gap nodes span 16 paths (12 shell, 3 C, one Rust
 template containing an index placeholder), none under `components/`. Bash is
 only an approximation to ash. Build rules, embedded languages and non-parsed
@@ -216,12 +218,20 @@ was checked; focused reads 1–72, 138–180, 251–299, 336–359, 2561–2598,
 
 ### Integration and historical receipt
 
-The sole conflict with main was `components/odhcpd/src/leases.rs`. Retain
-#17's borrowed `host_mapping` comparison before constructing any `HostFile`
-text. Track successful renames and retire stale names separately in the
-current directory. A partial write invalidates the comparison until a full
-generation succeeds. The partial-publication fixture passes on both targets
-and fails against the current main base as described above.
+The latest synchronization only conflicted in `docs/decisions/README.md`;
+both 0031 and 0033 remain in order. The main-branch UCI lock handoff and
+diagnostic-order tests passed on host and target. The separate rpcd reload
+path still returns the admission result from main. The simulated admission
+test passed on host (one additional check, **excluded** from both totals):
+`cargo test --offline --locked --manifest-path components/rpcd/Cargo.toml -- delayed::tests::admission_precedes_fork_and_survives_reexec`.
+This does not invoke a real reload or fork.
+
+The earlier #17 synchronization conflicted only in
+`components/odhcpd/src/leases.rs`. Retain #17's borrowed `host_mapping`
+comparison before constructing any `HostFile` text. Track successful renames
+and retire stale names separately in the current directory. A partial write
+invalidates the comparison until a full generation succeeds. The recovery
+fixture passes on both targets and fails on the current main base.
 
 The original audit was based on `fc31d52b7e1cd81375a53bed5bc1b31dc8765db6`,
 production tree `74d40fb422004ac7f4640e71e7d7d325fa4bb727`. To reproduce that
@@ -229,6 +239,8 @@ historical ledger use commit `80e0c49c6c9d781b3d1203851d54c47e4ec92ce7`,
 including its own generator, controls and hashes (1,083 paths, 471 Rust
 files, 151 pairs, 221,080 sites). Its dot-free host replay passed 75 tests;
 the earlier SDK/QEMU subset passed 44. These are **not added** to the current
-results. Main added a UCI renderer fixture in `components/uci/tests/show.rs`,
-hence the extra host test. The target UCI selection remains library plus
-`commit_failure`. The reproduction filters are unchanged.
+results. The intermediate receipt at
+`482cfb25218da3f37b487e1161a441aa2a5c84a7` used main
+`4e0189f2466689b23777beb75d5b7b313ea6cf30` (76 host, 44 SDK/QEMU;
+one extra UCI renderer fixture on host). The latest two additional UCI
+library tests run on both targets. The reproduction filters are unchanged.
