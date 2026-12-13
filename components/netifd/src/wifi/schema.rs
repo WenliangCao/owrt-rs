@@ -90,6 +90,12 @@ pub(super) struct Schemas {
 }
 
 impl Schemas {
+    pub fn qualified(root: &Path) -> Option<Self> {
+        for &(path, digest) in PROFILE {
+            pinned(root, path, digest)?;
+        }
+        Self::open(root)
+    }
     pub fn open(root: &Path) -> Option<Self> {
         let parse = |kind, fingerprint| {
             let path = format!("/usr/share/schema/wireless.wifi-{kind}.json");
@@ -127,11 +133,7 @@ pub(super) fn discover(path: &Path) -> Option<Handler> {
     if path != Path::new(MAC80211) || stock() {
         return None;
     }
-    let root = Path::new("/");
-    for &(path, digest) in PROFILE {
-        pinned(root, path, digest)?;
-    }
-    Some(Schemas::open(root)?.handler())
+    Some(Schemas::qualified(Path::new("/"))?.handler())
 }
 
 pub(super) struct Schema {
@@ -382,5 +384,41 @@ mod tests {
         values.int("count", 1);
         values.set("list", "unknown");
         assert!(schema.validate(&mut values).is_err());
+    }
+}
+
+#[cfg(test)]
+impl Schemas {
+    pub fn replay(&self, rows: &Json) -> usize {
+        let mut errors = 0;
+        for row in rows.as_array().unwrap() {
+            let kind = row.get("kind").unwrap().as_str().unwrap();
+            let schema = match kind {
+                "device" => &self.device,
+                "iface" => &self.iface,
+                "vlan" => &self.vlan,
+                "station" => &self.station,
+                _ => panic!(),
+            };
+            let mut fields = Fields::parse(row.get("fields").unwrap()).unwrap();
+            let expected = row.get("result").unwrap();
+            let ok = match schema.validate(&mut fields) {
+                Err(_) => expected == &Json::Null,
+                Ok(()) => {
+                    if let Some(key) = row.get("key").and_then(Json::as_str) {
+                        let target = row.get("target").unwrap().as_str().unwrap();
+                        fields.0.retain(|name, _| name == key || name == target);
+                    }
+                    Fields::parse(expected).is_ok_and(|v| v.0 == fields.0)
+                }
+            };
+            if !ok {
+                errors += 1;
+                if errors <= 12 {
+                    eprintln!("validator mismatch: {}", row.to_compact());
+                }
+            }
+        }
+        errors
     }
 }

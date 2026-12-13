@@ -8,7 +8,7 @@ use super::{
     runtime::replace,
     Result,
 };
-use owrt_platform::genl::wifi::freq_to_channel;
+use owrt_platform::genl::wifi::Projection;
 use owrt_ubus::json::Json;
 use owrt_uci::{
     context::Context,
@@ -31,7 +31,7 @@ fn number(value: u32) -> Json {
 fn channel(frequency: u32) -> u32 {
     i32::try_from(frequency)
         .ok()
-        .map(|n| freq_to_channel(n, 5950))
+        .map(|n| Projection::Board.channel(n))
         .unwrap_or(0)
         .max(0) as u32
 }

@@ -241,13 +241,9 @@ fn nl80211_phy_path_str(phyname: &str) -> Option<String> {
     let dev = format!("/sys/class/ieee80211/{phyname}/device");
     let link = std::fs::canonicalize(&dev).ok()?;
     let link = link.to_string_lossy().into_owned();
-    let prefix = "/sys/devices/";
-    let mut link = link.strip_prefix(prefix)?.to_owned();
-    if link.starts_with("platform/") && link.contains("/pci") {
-        link = link["platform/".len()..].to_owned();
-    }
+    let relative = link.strip_prefix("/sys/devices/")?;
     let Some(entries) = readdir(&format!("{dev}/ieee80211")) else {
-        return Some(link);
+        return Some(Projection::Iwinfo.phy_path(relative, 0));
     };
     let mut seq = 0;
     for e in entries {
@@ -260,10 +256,7 @@ fn nl80211_phy_path_str(phyname: &str) -> Option<String> {
         }
         seq += 1;
     }
-    if seq == 0 {
-        return Some(link);
-    }
-    Some(format!("{link}+{seq}"))
+    Some(Projection::Iwinfo.phy_path(relative, seq))
 }
 
 /// nl80211_phy_idx_from_path
@@ -501,11 +494,7 @@ fn nl80211_wait(family: &str, group: &str, cmds: &[u8]) -> i32 {
 
 /// nl80211_freq2channel (ieee80211_freq_khz_to_channel)
 pub fn nl80211_freq2channel(freq: i32) -> i32 {
-    // libiwinfo historically applies this expression even below 1 GHz.
-    if freq < 1000 {
-        return freq.saturating_sub(2407) / 5;
-    }
-    freq_to_channel(freq, 5925)
+    Projection::Iwinfo.channel(freq)
 }
 
 /// nl80211_channel2freq (ieee80211_channel_to_freq_khz); `band` is the

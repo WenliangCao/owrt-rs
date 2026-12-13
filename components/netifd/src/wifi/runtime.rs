@@ -112,7 +112,7 @@ impl System {
             .map_err(|_| io::ErrorKind::TimedOut.into())
     }
     fn setup(&mut self, input: Arc<Json>, country: Option<String>) -> Result<Event> {
-        let Some(schemas) = Schemas::open(Path::new("/")) else {
+        let Some(schemas) = Schemas::qualified(Path::new("/")) else {
             return Ok(Event::External(input));
         };
         // Third-party or locally extended configurations run the entire
@@ -178,7 +178,15 @@ impl System {
         if data.get("phy").is_none() {
             return Ok(());
         }
-        reset(self, &Target::from_record(data)?)
+        let target = Target::from_record(data)?;
+        if reset(self, &target).is_ok() {
+            return Ok(());
+        }
+        // Repeat an idempotent cleanup once on a fresh connection, still
+        // within this transaction's single deadline. There is no UP on failure.
+        remaining(self.deadline)?;
+        self.bus = None;
+        reset(self, &target)
     }
 }
 
@@ -269,7 +277,7 @@ impl Effects for System {
         let fields = reply.fields_view();
         let pid = owrt_ubus::blob::fields(&fields)
             .find(|f| f.name == "pid")
-            .and_then(|f| f.as_u32())
+            .and_then(|f| f.as_u32().or_else(|| u32::try_from(f.as_u64()?).ok()))
             .filter(|p| *p > 0 && *p <= i32::MAX as u32)
             .ok_or_else(invalid)?;
         Ok(i64::from(pid))
@@ -305,13 +313,27 @@ pub(super) fn replace(path: &Path, data: &[u8], rotate: bool, mode: u32) -> Resu
             }
         }
     }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".owrt-{}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(&tmp)?;
+    // A previous process can have died after creating a staging file.
+    // Never open, truncate or remove another writer's staging inode.
+    let mut created = None;
+    for slot in 0..8 {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(format!(".owrt-{}-{slot}", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&tmp)
+        {
+            Ok(file) => {
+                created = Some((tmp, file));
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    let (tmp, mut file) = created.ok_or(io::ErrorKind::AlreadyExists)?;
     let result = (|| {
         file.write_all(data)?;
         drop(file);
@@ -337,11 +359,18 @@ pub(super) fn reset(io: &mut impl Effects, target: &Target) -> Result<()> {
     let mut ap = target.fields();
     ap.push(("config".into(), Json::Str(String::new())));
     ap.push(("prev_config".into(), Json::Str(target.hostapd())));
-    let _ = io.call("hostapd", ap, false);
+    // A daemon not yet registered (or absent from the image) has no state
+    // to clear. Other errors are real, but never skip the remaining actors.
+    let clear = |reply: Result<i64>| match reply {
+        Err(e) if owrt_ubus::conn::error_status(&e) == Some(owrt_ubus::status::NOT_FOUND) => Ok(()),
+        result => result.map(|_| ()),
+    };
+    let ap_result = clear(io.call("hostapd", ap, false));
     let mut sta = target.fields();
     sta.push(("config".into(), Json::Array(Vec::new())));
-    let _ = io.call("wpa_supplicant", sta, false);
-    io.wdev(target, Json::Object(Vec::new()))
+    let sta_result = clear(io.call("wpa_supplicant", sta, false));
+    let dev_result = io.wdev(target, Json::Object(Vec::new()));
+    ap_result.and(sta_result).and(dev_result)
 }
 
 fn client(d: &Device, config: Option<Vec<Json>>) -> Vec<(String, Json)> {

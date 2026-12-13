@@ -83,6 +83,11 @@ impl Msg {
         }
     }
 
+    /// Encoded generic-netlink attributes, without transport headers.
+    pub fn attrs(&self) -> AttrIter<'_> {
+        AttrIter::new(&self.buf[NLMSG_HDRLEN + GENL_HDRLEN..])
+    }
+
     /// NLA_PUT_U8
     pub fn put_u8(&mut self, ty: u16, value: u8) {
         self.put(ty, &[value]);
@@ -514,28 +519,55 @@ pub mod wifi {
     pub const NL80211_WIPHY_RADIO_FREQ_ATTR_START: u16 = 1;
     pub const NL80211_WIPHY_RADIO_FREQ_ATTR_END: u16 = 2;
     pub const NL80211_IFTYPE_AP: u16 = 3;
-    /// The upper 5 GHz boundary is 5925 MHz for libiwinfo but 5950 for the
-    /// board detector. Both special-case the 5935 MHz 6 GHz channel.
-    pub fn freq_to_channel(freq: i32, upper_5ghz: i32) -> i32 {
-        if freq < 1000 {
-            0
-        } else if freq == 2484 {
-            14
-        } else if freq < 2484 {
-            (freq - 2407) / 5
-        } else if (4910..=4980).contains(&freq) {
-            (freq - 4000) / 5
-        } else if freq == 5935 {
-            2
-        } else if freq < upper_5ghz {
-            (freq - 5000) / 5
-        } else if freq <= 45000 {
-            /* DMG band lower limit; see 802.11ax D6.1 27.3.22.2 */
-            (freq - 5950) / 5
-        } else if (58320..=70200).contains(&freq) {
-            (freq - 56160) / 2160
-        } else {
-            0
+
+    /// The release's board detector and libiwinfo intentionally disagree
+    /// on the 5 GHz upper boundary, direct PCI children, and sub-GHz values.
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    pub enum Projection {
+        Board,
+        Iwinfo,
+    }
+
+    impl Projection {
+        /// Relative /sys/devices path plus the ordinal on this device.
+        /// Callers own discovery: iwinfo queries on demand, while netifd
+        /// takes one consistent snapshot for all devices.
+        pub fn phy_path(self, relative: &str, ordinal: usize) -> String {
+            let path = relative
+                .strip_prefix("platform/")
+                .filter(|tail| {
+                    tail.contains("/pci") || (self == Self::Iwinfo && tail.starts_with("pci"))
+                })
+                .unwrap_or(relative);
+            if ordinal > 0 {
+                format!("{path}+{ordinal}")
+            } else {
+                path.to_owned()
+            }
+        }
+
+        pub fn channel(self, freq: i32) -> i32 {
+            let upper_5ghz = if self == Self::Board { 5950 } else { 5925 };
+            if freq < 1000 && self == Self::Board {
+                0
+            } else if freq == 2484 {
+                14
+            } else if freq < 2484 {
+                freq.saturating_sub(2407) / 5
+            } else if (4910..=4980).contains(&freq) {
+                (freq - 4000) / 5
+            } else if freq == 5935 {
+                2
+            } else if freq < upper_5ghz {
+                (freq - 5000) / 5
+            } else if freq <= 45000 {
+                /* DMG band lower limit; see 802.11ax D6.1 27.3.22.2 */
+                (freq - 5950) / 5
+            } else if (58320..=70200).contains(&freq) {
+                (freq - 56160) / 2160
+            } else {
+                0
+            }
         }
     }
 }
@@ -543,6 +575,36 @@ pub mod wifi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_specific_frequency_and_phy_path_edges() {
+        use wifi::Projection::*;
+        for (freq, board, iwinfo) in [
+            (0, 0, -481),
+            (2412, 1, 1),
+            (2484, 14, 14),
+            (4910, 182, 182),
+            (5925, 185, -5),
+            (5935, 2, 2),
+            (5945, 189, -1),
+            (5955, 1, 1),
+            (58320, 1, 1),
+            (70200, 6, 6),
+        ] {
+            assert_eq!(Board.channel(freq), board);
+            assert_eq!(Iwinfo.channel(freq), iwinfo);
+        }
+        let direct = "platform/pci0000:00";
+        assert_eq!(Board.phy_path(direct, 0), direct);
+        assert_eq!(Iwinfo.phy_path(direct, 0), "pci0000:00");
+        for dialect in [Board, Iwinfo] {
+            assert_eq!(dialect.phy_path("platform/soc/pci0", 2), "soc/pci0+2");
+            assert_eq!(
+                dialect.phy_path("platform/soc/usb0", 0),
+                "platform/soc/usb0"
+            );
+        }
+    }
 
     #[test]
     fn build_and_parse_roundtrip() {

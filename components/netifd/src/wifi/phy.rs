@@ -264,41 +264,67 @@ impl Kernel {
     /// Preserve the independent best-effort iw command boundaries. Unsupported
     /// optional settings must not prevent unrelated settings reaching the driver.
     pub fn tune(&mut self, index: u32, tx: u32, rx: u32, c: &Fields) {
-        let _ = self.set(index, |m| {
-            m.put_u32(NL80211_ATTR_WIPHY_ANTENNA_TX, tx);
-            m.put_u32(NL80211_ATTR_WIPHY_ANTENNA_RX, rx);
-        });
-        if let Ok(distance) = u32::try_from(c.number("distance")) {
-            if let Ok(coverage) = u8::try_from(distance.div_ceil(450)) {
-                let _ = self.set(index, |m| {
-                    m.put_u8(NL80211_ATTR_WIPHY_COVERAGE_CLASS, coverage)
-                });
-            }
-        }
-        let power = c.number("txpower");
-        if let Some(mbm) = power.checked_mul(100).and_then(|v| i32::try_from(v).ok()) {
-            let _ = self.set(index, |m| {
-                // NL80211_TX_POWER_AUTOMATIC / NL80211_TX_POWER_FIXED
-                m.put_u32(
-                    NL80211_ATTR_WIPHY_TX_POWER_SETTING,
-                    if mbm == 0 { 0 } else { 2 },
-                );
-                if mbm != 0 {
-                    m.put_u32(NL80211_ATTR_WIPHY_TX_POWER_LEVEL, mbm as u32);
-                }
-            });
-        }
-        for (key, attr) in [
-            ("frag", NL80211_ATTR_WIPHY_FRAG_THRESHOLD),
-            ("rts", NL80211_ATTR_WIPHY_RTS_THRESHOLD),
-        ] {
-            if c.enabled(key) {
-                if let Ok(n) = u32::try_from(c.number(key)) {
-                    let _ = self.set(index, |m| m.put_u32(attr, n));
-                }
-            }
+        for setting in settings(tx, rx, c) {
+            let _ = self.set(index, |m| setting.encode(m));
         }
     }
+}
+
+/// Keep each independent iw operation independently fallible. In particular
+/// TX/RX antenna masks belong to the same kernel request, as do mode and
+/// mBm for fixed TX power. Do not mix hostapd dBm and nl80211 mBm.
+pub(super) enum Setting {
+    Antenna { tx: u32, rx: u32 },
+    Coverage(u8),
+    AutoPower,
+    FixedPower(i32),
+    Frag(u32),
+    Rts(u32),
+}
+
+impl Setting {
+    pub fn encode(self, m: &mut Msg) {
+        match self {
+            Self::Antenna { tx, rx } => {
+                m.put_u32(NL80211_ATTR_WIPHY_ANTENNA_TX, tx);
+                m.put_u32(NL80211_ATTR_WIPHY_ANTENNA_RX, rx);
+            }
+            Self::Coverage(n) => m.put_u8(NL80211_ATTR_WIPHY_COVERAGE_CLASS, n),
+            Self::AutoPower => m.put_u32(NL80211_ATTR_WIPHY_TX_POWER_SETTING, 0),
+            Self::FixedPower(mbm) => {
+                m.put_u32(NL80211_ATTR_WIPHY_TX_POWER_SETTING, 2);
+                m.put_u32(NL80211_ATTR_WIPHY_TX_POWER_LEVEL, mbm as u32);
+            }
+            Self::Frag(n) => m.put_u32(NL80211_ATTR_WIPHY_FRAG_THRESHOLD, n),
+            Self::Rts(n) => m.put_u32(NL80211_ATTR_WIPHY_RTS_THRESHOLD, n),
+        }
+    }
+}
+
+pub(super) fn settings(tx: u32, rx: u32, c: &Fields) -> impl Iterator<Item = Setting> {
+    let coverage = u32::try_from(c.number("distance"))
+        .ok()
+        .and_then(|d| u8::try_from(d.div_ceil(450)).ok());
+    let power = c
+        .number("txpower")
+        .checked_mul(100)
+        .and_then(|v| i32::try_from(v).ok());
+    let threshold = |key| u32::try_from(c.number(key)).ok().filter(|n| *n != 0);
+    [
+        Some(Setting::Antenna { tx, rx }),
+        coverage.map(Setting::Coverage),
+        power.map(|n| {
+            if n == 0 {
+                Setting::AutoPower
+            } else {
+                Setting::FixedPower(n)
+            }
+        }),
+        threshold("frag").map(Setting::Frag),
+        threshold("rts").map(Setting::Rts),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 pub(super) struct Identity {
@@ -345,20 +371,11 @@ impl Identity {
             .path
             .strip_prefix("/sys/devices/")
             .unwrap_or(&self.path);
-        let path = if path.starts_with("platform/") && path[9..].contains("/pci") {
-            &path[9..]
-        } else {
-            path
-        };
         let suffix = all
             .iter()
             .filter(|p| p.path == self.path && p.index < self.index)
             .count();
-        if suffix > 0 {
-            format!("{path}+{suffix}")
-        } else {
-            path.into()
-        }
+        Projection::Board.phy_path(path, suffix)
     }
 
     /// Keep the release's b1/b5/add carry convention, including a radio's

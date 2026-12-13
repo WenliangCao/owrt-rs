@@ -101,6 +101,45 @@ impl Control {
             false
         }
     }
+    /// A timeout closes admission, not ownership. The worker must still send
+    /// its teardown token and relinquish its writers before a successor starts.
+    fn event(&mut self) -> Option<Event> {
+        let job = self.job.as_mut()?;
+        let _ = job.wake.read(&mut [0u8; 1]);
+        let event = match job.events.try_recv() {
+            Ok(event) => event,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Event::Failed(false),
+        };
+        match event {
+            Event::Helper(_, answer) if job.expired => {
+                let _ = answer.try_send(false);
+                None
+            }
+            Event::Data(_) => Some(event),
+            _ if job.expired => Some(Event::Failed(false)),
+            _ => Some(event),
+        }
+    }
+}
+
+impl crate::WRadio {
+    fn native_ready(&mut self, ifnames: Vec<(String, String)>, procs: Vec<(i64, String)>) -> bool {
+        if self.state != wireless::WState::Setup || !self.autostart {
+            return false;
+        }
+        self.procs = procs;
+        self.ifnames = ifnames;
+        self.state = wireless::WState::Up;
+        true
+    }
+    fn native_rejected(&mut self) {
+        // An invalid old generation must not exhaust the retry budget of
+        // a corrected concurrent reload.
+        if !self.config_change && self.state == wireless::WState::Setup {
+            self.retry = 0;
+        }
+    }
 }
 
 impl Netifd {
@@ -140,19 +179,12 @@ impl Netifd {
         let Some((name, op)) = self.wcur.clone() else {
             return;
         };
-        let Some(job) = self.native.job.as_mut() else {
+        let Some(event) = self.native.event() else {
             return;
-        };
-        let _ = job.wake.read(&mut [0u8; 32]);
-        let expired = job.expired;
-        let event = match job.events.try_recv() {
-            Ok(event) => event,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Event::Failed(false),
         };
         match event {
             Event::Helper(argv, answer) => {
-                if expired || self.wslot.start_in(&argv, &[], "/").is_err() {
+                if self.wslot.start_in(&argv, &[], "/").is_err() {
                     let _ = answer.try_send(false);
                 } else {
                     self.native.helper = Some(answer);
@@ -166,9 +198,12 @@ impl Netifd {
                 }
                 return;
             }
-            Event::External(config) if !expired => {
+            Event::External(config) => {
                 self.native.job = None;
                 self.wdeadline = None;
+                if let Some(r) = self.wradio(&name) {
+                    r.native_generation = false;
+                }
                 self.wireless_external(
                     "mac80211.sh",
                     "mac80211",
@@ -179,29 +214,23 @@ impl Netifd {
                 );
                 return;
             }
-            Event::Ready { ifnames, procs } if !expired => {
-                let up = self.wradio(&name).is_some_and(|r| {
-                    if r.state != wireless::WState::Setup || !r.autostart {
-                        return false;
-                    }
-                    r.procs = procs;
-                    r.ifnames = ifnames;
-                    r.state = wireless::WState::Up;
-                    true
-                });
-                if up {
+            Event::Ready { ifnames, procs } => {
+                if self
+                    .wradio(&name)
+                    .is_some_and(|r| r.native_ready(ifnames, procs))
+                {
                     self.wireless_mark_up(&name);
                 }
             }
             Event::Failed(permanent) => {
-                if permanent {
+                if permanent && op == "setup" {
                     if let Some(r) = self.wradio(&name) {
-                        r.retry = 0;
+                        r.native_rejected();
                     }
                 }
                 crate::logging::log!(Warning, "{name}: native mac80211 {op} failed");
             }
-            Event::Stopped | Event::Ready { .. } | Event::External(_) => {}
+            Event::Stopped => {}
         }
         self.native.job = None;
         if self.native.helper.take().is_some() {

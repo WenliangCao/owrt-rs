@@ -393,7 +393,44 @@ mod tests {
         archive_trial(&base, payload, items);
     }
 
-    /// The release and both stock copies must also be usable by the offline
+    #[test]
+    #[ignore = "needs offline root and SDK interpreters; run tools/wireless/check.py --matrix"]
+    fn pinned_wireless_applet() {
+        let path = |name| std::path::PathBuf::from(std::env::var_os(name).unwrap());
+        let base = path("OWRT_WIFI_ROOT");
+        let matrix = path("OWRT_WIFI_MATRIX");
+        let apk = path("OWRT_WIFI_APK");
+        let installed = super::super::installed_packages(&apk, &base).unwrap();
+        let owner = super::super::apk_owner(&apk);
+        for version in ["native", "combined"] {
+            let tmp = TempDir::new("wireless-release");
+            let payload = tmp.path();
+            let exe = payload.join("sbin/netifd");
+            let mut items = Map::new();
+            for wrong in ["base", "plain"] {
+                install(&matrix.join(wrong), &exe, 0o755).unwrap();
+                assert!(stage_wireless(&base, payload, &owner, &installed, &mut items).is_err());
+            }
+            install(&matrix.join(version), &exe, 0o755).unwrap();
+            let foreign = |_: &Path, _: &str| Ok("/sbin/wifi is owned by vendor-1".into());
+            assert!(stage_wireless(&base, payload, &foreign, &installed, &mut items).is_err());
+            assert!(items.is_empty() && !payload.join(WIFI.path).exists());
+            if version == "combined" {
+                stage(&base, payload, &owner, &installed, &mut items).unwrap();
+            }
+            stage_wireless(&base, payload, &owner, &installed, &mut items).unwrap();
+            let active = payload.join(WIFI.path);
+            let stock = payload.join(STOCK).join(WIFI.path);
+            assert_eq!(file_mode(&active).unwrap(), 0o755);
+            assert_eq!(sha(&active).unwrap(), WIFI.replacement);
+            assert_eq!(file_mode(&stock).unwrap(), 0o755);
+            assert_eq!(sha(&stock).unwrap(), WIFI.stock);
+            assert_eq!(items.len(), if version == "combined" { 3 } else { 1 });
+            archive_trial(&base, payload, items);
+        }
+    }
+
+    /// The release and all stock copies must also be usable by the offline
     /// recovery archive gate. Synthetic config and rollback bytes only.
     fn archive_trial(base: &Path, payload: &Path, pair: Map<String, Value>) {
         use crate::device::{trial_prepare, TrialArgs};
@@ -417,7 +454,14 @@ mod tests {
             0o755,
         )
         .unwrap();
-        release["wan_events"] = json!(CONTRACT);
+        let mut marker = "wan_events";
+        if pair.contains_key(PAIR[0].path) {
+            release["wan_events"] = json!(CONTRACT);
+        }
+        if pair.contains_key(WIFI.path) {
+            release["wireless_control"] = json!(CONTRACT);
+            marker = "wireless_control";
+        }
         release["integration_files"]
             .as_object_mut()
             .unwrap()
@@ -445,9 +489,16 @@ mod tests {
         .unwrap()
         .finish()
         .unwrap();
-        let rows = PAIR.map(|s| format!("{}  /{STOCK}/{}\n", s.stock, s.path));
-        let write = |first: usize, marker: bool| {
-            let stock = format!("{}{}{}", rows[first], rows[1 - first], originals);
+        let mut rows = scripts(&release)
+            .unwrap()
+            .iter()
+            .map(|s| format!("{}  /{STOCK}/{}\n", s.stock, s.path))
+            .collect::<Vec<_>>();
+        rows.push(originals);
+        let write = |first: usize, retain: bool| {
+            let mut order = rows.clone();
+            order.swap(0, first);
+            let stock = order.concat();
             fs::write(new.join("stock.sha256"), &stock).unwrap();
             let mut inside = release.clone();
             inside["stock_manifest_sha256"] = json!(util::sha256_bytes(stock.as_bytes()));
@@ -455,8 +506,8 @@ mod tests {
             let mut outside = inside;
             outside["deployment_layout"] = json!("native-eleven");
             outside["image"] = json!({"sha256": "a".repeat(64)});
-            if !marker {
-                outside.as_object_mut().unwrap().shift_remove("wan_events");
+            if !retain {
+                outside.as_object_mut().unwrap().shift_remove(marker);
             }
             util::write_json(&args.manifest, &outside).unwrap();
         };

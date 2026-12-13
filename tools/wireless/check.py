@@ -253,6 +253,164 @@ def detection(root,qemu,work,folder):
 
 
 
+def validation(root, qemu, work, folder):
+    """Cover every property, including aliases and validator failures."""
+    def sample(rule):
+        if rule.get("enum"):
+            return rule["enum"][0]
+        if rule["type"]=="number":
+            return str(rule.get("minimum",1))
+        if rule["type"]=="boolean":
+            return "1"
+        if rule["type"]=="array":
+            return [sample(rule.get("items",dict(type="string")))]
+        return "sample"
+    cases=[]
+    count=0
+    for kind in ("device","iface","station","vlan"):
+        spec=json.loads((root/f"usr/share/schema/wireless.wifi-{kind}.json").read_bytes())["properties"]
+        cases.append(dict(kind=kind,fields={}))
+        for key, original in spec.items():
+            count+=1
+            target=original["default"] if original["type"]=="alias" else key
+            rule=spec[target]
+            values=[sample(rule),None]
+            if rule.get("enum"):
+                values.extend(rule["enum"])
+                values.append(9999999 if rule["type"]=="number" else "not-a-choice")
+            if rule["type"]=="boolean":
+                values.extend(["0","yes",1,False])
+            elif rule["type"]=="array":
+                values.extend([[],sample(rule)[0]])
+            elif rule["type"]=="number":
+                values.extend(["-1","1.5",0])
+                for limit,direction in [("minimum",-1),("maximum",1)]:
+                    if limit in rule:
+                        values.extend([rule[limit],rule[limit]+direction])
+            for value in values:
+                fields={key:value}
+                if key!=target:
+                    fields[target]=None
+                row=dict(kind=kind,key=key,target=target,fields=fields)
+                cases.append(row)
+    for i in range(0,len(cases),120):
+        batch=cases[i:i+120]
+        p=subprocess.run([qemu,"-L",root,root/"usr/bin/ucode","-L",work,
+                          "-D","case_data={}","-D","batch="+compact(batch),HERE/"validation.uc"],
+                         cwd=work,capture_output=True,timeout=60,text=True)
+        results=[json.loads(line[6:]) for line in p.stdout.splitlines() if line.startswith("CHECK=")]
+        if p.returncode or len(results)!=len(batch):
+            raise RuntimeError(f"validator replay {i}: {p.stderr[:1200]} {p.stdout[:350]}")
+        for row,value in zip(batch,results):
+            row["result"]=value
+    print(count,"schema properties;",len(cases),"validation cases,",
+          sum(r["result"] is None for r in cases),"throws",flush=True)
+    (folder/"validation.json").write_text(compact(cases))
+
+
+def cli(root, qemu, folder):
+    """Run the actual ash dispatcher with stub JSON and IPC boundaries."""
+    busybox=root/"bin/busybox"
+    assert hashlib.sha256(busybox.read_bytes()).hexdigest()=="aeeda86015e809106a5d247fd8504ac45e01bde0711f4d80af60fc2885ee923a"
+    script=(root/"sbin/wifi").read_text()
+    script=script.replace(". /lib/functions.sh", "include() { :; }")
+    script=script.replace(". /usr/share/libubox/jshn.sh", r"""
+cat() { while IFS= read -r line; do printf '%s\n' "$line"; done; }
+json_init() { key=""; }
+json_add_string() { key="$2"; }
+json_dump() { printf '%s' "$key"; }
+json_load() { :; }
+json_get_keys() { devices="radio0 radio1"; }
+json_select() { current="$1"; }
+json_get_var() { if [ "$current" = radio0 ]; then up=1; else up="$LAST_UP"; fi; }
+ubus() { printf '%s %s [%s]\n' "$2" "$3" "$4" >&2; }
+""")
+    rows=[]
+    for cmd in ["","up","down","reconf","reload","status","isup","help","--help","detect","unknown"]:
+        for selector in ("","radio0"):
+            for last in ([1,0] if cmd=="isup" else [1]):
+                result=subprocess.run([qemu,"-L",root,busybox,"ash","-c",script,"/sbin/wifi",cmd,selector],
+                                       capture_output=True,text=True,timeout=30,
+                                       env=dict(os.environ,LAST_UP=str(last)))
+                rows.append(dict(command=cmd,device=selector,up=bool(last),code=result.returncode,
+                                 out=result.stdout,err=result.stderr))
+    (folder/"cli.json").write_text(compact(rows))
+    print(len(rows),"ash dispatches",flush=True)
+
+
+def receipt(env, package, name, sdk=False, fail=False):
+    args=[REPO/"tools/cargo.sh","test","--locked","--manifest-path",REPO/package/"Cargo.toml"]
+    if package=="components/netifd":
+        args += ["--features","wireless-native","--bin","netifd-rs"]
+        if sdk:
+            args += ["--target","aarch64-unknown-linux-musl"]
+    else:
+        args += ["--bin","owrt-tools"]
+    result=subprocess.run(args+[name,"--","--exact","--ignored","--nocapture"],cwd=REPO,
+                          env=env,capture_output=True,text=True)
+    passing=result.returncode==0 and f"test {name} ... ok" in result.stdout.splitlines()
+    rejected=result.returncode!=0 and f"test {name} ... FAILED" in result.stdout.splitlines()
+    if not (rejected if fail else passing):
+        raise RuntimeError(f"missing receipt {name}: {result.stdout} {result.stderr}")
+    if not fail:
+        print(result.stdout.strip(),result.stderr.strip(),flush=True)
+
+
+def verify(args, folder):
+    root=args.root.resolve()
+    env=dict(os.environ,OWRT_WIFI_CASES=str(folder),OWRT_WIFI_ROOT=str(root))
+    # Do not let a sourced SDK set the host job's default target.
+    env.pop("CARGO_BUILD_TARGET",None)
+    def run(**kwargs):
+        receipt(env,"components/netifd","wifi::tests::oracle",**kwargs)
+    run()
+    if args.sdk:
+        run(sdk=True)
+    # Mutate one independently compared value in each class. A compile error,
+    # an ignored name or an empty test filter never qualifies as a rejection.
+    f=folder/"fixtures.json"
+    original=f.read_bytes()
+    try:
+        for kind in ("file","pid","ifname","wpad","iw","up"):
+            item=json.loads(original)[0]
+            record=item["expected"]
+            calls=record["calls"]
+            if kind=="file":
+                record["files"][next(iter(record["files"]))]+="!"
+            elif kind=="pid":
+                next(r for r in calls if r[0]=="network.wireless" and r[1]=="notify" and r[2]["command"]==2)[2]["data"]["pid"]+=1
+            elif kind=="ifname":
+                next(r for r in calls if r[0]=="network.wireless" and r[1]=="notify" and "interface" in r[2])[2]["data"]["ifname"]="other"
+            elif kind=="wpad":
+                next(r for r in calls if r[0]=="hostapd")[2]["config"]="other"
+            elif kind=="iw":
+                record["commands"]=[v.replace("distance 0","distance 901") for v in record["commands"]]
+            else:
+                assert calls[-1][2]["command"]==0
+                calls.pop()
+            f.write_text(compact([item]))
+            run(fail=True)
+            print("rejected control:",kind,flush=True)
+    finally:
+        f.write_bytes(original)
+    if args.matrix:
+        assert args.apk
+        env.update(OWRT_WIFI_MATRIX=str(args.matrix.resolve()),OWRT_WIFI_APK=str(args.apk.resolve()))
+        receipt(env,"tools/owrt-tools","native_image::wan::tests::pinned_wireless_applet")
+        for version in ("native","combined"):
+            exe=args.matrix.resolve()/version
+            def applet(*params):
+                return subprocess.run([args.qemu,"-L",root,exe,"--wifi",*params],
+                                      capture_output=True,text=True,timeout=30)
+            assert applet("not-the-applet").returncode==2
+            for row in json.loads((folder/"cli.json").read_text()):
+                if row["command"] not in ("help","--help","detect","unknown"):
+                    continue
+                actual=applet("/sbin/wifi",row["command"],row["device"])
+                assert (actual.returncode,actual.stdout,actual.stderr)==(row["code"],row["out"],row["err"]), (row,actual)
+        print("18 SDK applet / invalid-dispatch checks",flush=True)
+
+
 def generate(root,qemu,folder,limit):
     check_pins(root)
     with tempfile.TemporaryDirectory(prefix="wifi-fixture-") as temp:
@@ -260,6 +418,8 @@ def generate(root,qemu,folder,limit):
         prepare(root,work)
         (folder/'wire.json').write_text(compact(netlink(CAPS)))
         detection(root,qemu,work,folder)
+        cli(root,qemu,folder)
+        validation(root,qemu,work,folder)
         (folder/"dump.json").write_text(compact(execute(root,qemu,work,next(variants()),"dump")))
         records=[]
         for i,row in enumerate(variants()):
@@ -275,13 +435,16 @@ if __name__=="__main__":
     p.add_argument("--qemu",default="qemu-aarch64")
     p.add_argument("--limit",type=int)
     p.add_argument("--out",type=Path)
+    p.add_argument("--sdk",action="store_true",help="also replay on the cross-built test binary")
+    p.add_argument("--matrix",type=Path,help="ELF directory from build.py")
+    p.add_argument("--apk",type=Path,help="SDK host apk")
+    p.add_argument("--generate-only",action="store_true")
     args=p.parse_args()
+    if args.generate_only and not args.out:
+        p.error("--generate-only requires --out")
     with tempfile.TemporaryDirectory(prefix="wifi-verify-") as tmp:
         folder=args.out or Path(tmp)
         folder.mkdir(exist_ok=True,parents=True)
         generate(args.root.resolve(),args.qemu,folder,args.limit)
-        if not args.out:
-            env=dict(os.environ,OWRT_WIFI_CASES=str(folder),OWRT_WIFI_ROOT=str(args.root.resolve()))
-            subprocess.run([REPO/"tools/cargo.sh","test","--locked","--manifest-path",REPO/"components/netifd/Cargo.toml",
-                            "--features","wireless-native","--bin","netifd-rs","wifi::tests::oracle","--","--ignored","--nocapture"],
-                           cwd=REPO,check=True,env=env)
+        if not args.generate_only:
+            verify(args,folder)

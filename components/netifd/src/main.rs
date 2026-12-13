@@ -5603,6 +5603,10 @@ struct WRadio {
     ifnames: Vec<(String, String)>,
     /// The configuration actually passed to this generation's handler.
     handler_config: std::sync::Arc<owrt_ubus::json::Json>,
+    /// Teardown follows the generation actually dispatched, including a
+    /// preflight fallback on an otherwise native radio.
+    #[cfg(feature = "wireless-native")]
+    native_generation: bool,
     /// A destroyed radio stays observable until its pending handler completes
     /// teardown. ucode's queued wdev retains this configuration generation.
     removed_config: Option<wireless::Radio>,
@@ -5650,6 +5654,8 @@ impl Netifd {
                 autostart: true,
                 ifnames: Vec::new(),
                 handler_config: std::sync::Arc::new(owrt_ubus::json::Json::Null),
+                #[cfg(feature = "wireless-native")]
+                native_generation: false,
                 removed_config: None,
                 links: Vec::new(),
                 device_data: Vec::new(),
@@ -5761,6 +5767,8 @@ impl Netifd {
                 autostart: true,
                 ifnames: Vec::new(),
                 handler_config: std::sync::Arc::new(owrt_ubus::json::Json::Null),
+                #[cfg(feature = "wireless-native")]
+                native_generation: false,
                 removed_config: None,
                 links: Vec::new(),
                 device_data: Vec::new(),
@@ -6412,7 +6420,13 @@ impl Netifd {
         // and `check_interfaces` then queues the next radio from inside here.
         self.wcur = Some((name.clone(), op));
         #[cfg(feature = "wireless-native")]
-        if native && op == "teardown" {
+        if native
+            && op == "teardown"
+            && self
+                .wradios
+                .iter()
+                .any(|r| r.name == name && r.native_generation)
+        {
             self.native_stop(data);
             return;
         }
@@ -6458,6 +6472,10 @@ impl Netifd {
         if op == "setup" {
             if let Some(r) = self.wradio(&name) {
                 r.handler_config = config.clone();
+                #[cfg(feature = "wireless-native")]
+                {
+                    r.native_generation = native;
+                }
             }
             #[cfg(feature = "wireless-native")]
             if native {
@@ -6638,6 +6656,12 @@ impl Netifd {
             .to_string();
         if self.wradios.iter().all(|r| r.name != dev) {
             return status::NOT_FOUND;
+        }
+        // A running native generation has one completion authority. A late
+        // script callback must not commit a partial setup or overwrite its token.
+        #[cfg(feature = "wireless-native")]
+        if self.native.active() && self.wcur.as_ref().is_some_and(|(n, _)| *n == dev) {
+            return status::INVALID_ARGUMENT;
         }
         let cmd = find("command")
             .and_then(|f| f.as_u32())

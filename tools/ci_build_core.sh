@@ -19,7 +19,7 @@ esac
 case ${OWRT_WIRELESS_NATIVE:-0} in
     0) ;;
     1) [ "$ver:${OWRT_CORE_INCLUDE_ODHCPD:-0}" = "25.12.6:1" ] ||
-           { echo 'Wireless control require native-eleven on 25.12.6' >&2; exit 2; } ;;
+           { echo 'Wireless control requires native-eleven on 25.12.6' >&2; exit 2; } ;;
     *) echo 'OWRT_WIRELESS_NATIVE must be 0 or 1' >&2; exit 2 ;;
 esac
 repo=$(cd "$(dirname "$0")/.." && pwd)

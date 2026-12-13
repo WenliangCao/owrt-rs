@@ -111,12 +111,25 @@ fn pretty(bytes: &[u8], out: &mut impl Write) -> Result<()> {
     out.write_all(b"\n")
 }
 
-fn invoke(op: Op, selector: &str, isup: bool) -> i32 {
-    let (path, method) = op.target();
+fn request(op: Op, selector: &str) -> BlobBuf {
     let mut args = BlobBuf::new();
     if op != Op::Reload && !selector.is_empty() {
         args.msg_string("device", selector);
     }
+    args
+}
+
+fn status_code(v: &Json) -> i32 {
+    i32::from(
+        members(Some(v))
+            .iter()
+            .any(|(_, v)| matches!(v.get("up"), Some(Json::Bool(false) | Json::Int(0)))),
+    )
+}
+
+fn invoke(op: Op, selector: &str, isup: bool) -> i32 {
+    let (path, method) = op.target();
+    let args = request(op, selector);
     let Ok(mut bus) = Connection::connect(None) else {
         eprintln!("Failed to connect to ubus");
         return if isup { 0 } else { 255 };
@@ -140,11 +153,7 @@ fn invoke(op: Op, selector: &str, isup: bool) -> i32 {
     let data = reply.fields_view();
     if isup && reply.status == 0 {
         return match convert::fields_to_json(&data) {
-            Ok(v) => i32::from(
-                members(Some(&v))
-                    .iter()
-                    .any(|(_, v)| matches!(v.get("up"), Some(Json::Bool(false) | Json::Int(0)))),
-            ),
+            Ok(v) => status_code(&v),
             Err(_) => 1,
         };
     }
@@ -265,5 +274,39 @@ mod tests {
             out,
             b"{\n\t\"a\": \"b,\\\":{\",\n\t\"c\": [\n\t\t\n\t]\n}\n"
         );
+    }
+}
+
+#[cfg(test)]
+pub(super) fn oracle(cases: &Json) {
+    use std::fmt::Write as _;
+    for row in cases.as_array().unwrap() {
+        let text = |k| row.get(k).unwrap().as_str().unwrap();
+        let cmd = text("command");
+        let Some(steps) = sequence(cmd) else { continue };
+        let mut trace = String::new();
+        for &op in steps {
+            let (path, method) = op.target();
+            let args = request(op, text("device"));
+            let fields = convert::fields_to_json(args.payload()).unwrap();
+            let device = fields
+                .get("device")
+                .and_then(Json::as_str)
+                .unwrap_or_default();
+            writeln!(trace, "{path} {method} [{device}]").unwrap();
+        }
+        assert_eq!(trace, text("err"));
+        let up = row.get("up").unwrap().clone();
+        let state = |v| Json::Object(vec![("up".into(), v)]);
+        let status = Json::Object(vec![
+            ("radio0".into(), state(Json::Bool(true))),
+            ("radio1".into(), state(up)),
+        ]);
+        let result = if cmd == "isup" {
+            status_code(&status)
+        } else {
+            0
+        };
+        assert_eq!(row.get("code"), Some(&Json::Int(result.into())));
     }
 }

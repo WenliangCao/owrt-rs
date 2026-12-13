@@ -142,7 +142,34 @@ fn get<'a>(v: &'a Json, key: &str) -> &'a str {
     v.get(key).unwrap().as_str().unwrap()
 }
 
-fn check(row: &Json, s: &Schemas, phy: &Wiphy) -> Result<bool> {
+/// Independent translation of captured iw arguments to iw-6.17/phy.c
+/// attribute widths and values. No WIPHY_SET is ever sent during testing.
+fn iw(row: &Json) -> Vec<Vec<(u16, Vec<u8>)>> {
+    let word = |n: u32| n.to_ne_bytes().to_vec();
+    let number = |n: &str| n.parse::<u32>().unwrap();
+    row.get("commands")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| {
+            let args = v.as_str()?.strip_prefix("iw phy phy0 set ")?;
+            Some(
+                match args.split_whitespace().collect::<Vec<_>>().as_slice() {
+                    ["antenna", tx, rx] => vec![(105, word(number(tx))), (106, word(number(rx)))],
+                    ["distance", d] => vec![(89, vec![number(d).div_ceil(450) as u8])],
+                    ["txpower", "auto"] => vec![(97, word(0))],
+                    ["txpower", "fixed", n] => vec![(97, word(2)), (98, word(number(n)))],
+                    ["frag", n] => vec![(63, word(number(n)))],
+                    ["rts", n] => vec![(64, word(number(n)))],
+                    _ => panic!("unknown setting {args}"),
+                },
+            )
+        })
+        .collect()
+}
+
+fn check(row: &Json, s: &Schemas, phy: &Wiphy, injected: &mut usize) -> Result<bool> {
     let name = get(row, "name");
     let input = row.get("input").unwrap();
     let setup = Setup::prepare(
@@ -160,6 +187,34 @@ fn check(row: &Json, s: &Schemas, phy: &Wiphy) -> Result<bool> {
     }
     let ifnames = plan.ifnames.clone();
     let procs = runtime::apply(&mut trace, dev, plan)?;
+    // Interrupt every externally visible apply step. No interrupted
+    // transaction may publish Ready, and an independent replay against
+    // its retained file state must converge to the original generation.
+    let replay = |adapter: &mut Trace| -> Result<_> {
+        if dev.reset_needed(input.get("data").unwrap()) {
+            runtime::reset(adapter, &dev.target)?;
+        }
+        let plan = setup.render(phy, row.get("mesh") == Some(&Json::Bool(true)), true)?;
+        runtime::apply(adapter, dev, plan)
+    };
+    for n in 1..=trace.actions {
+        let mut interrupted = Trace {
+            stop_at: Some(n),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&mut interrupted).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        interrupted.stop_at = None;
+        interrupted.wdev.clear();
+        interrupted.calls.clear();
+        assert_eq!(replay(&mut interrupted)?, procs);
+        assert_eq!(interrupted.files, trace.files);
+        assert_eq!(interrupted.wdev, trace.wdev);
+        assert_eq!(interrupted.calls, trace.calls);
+        *injected += 1;
+    }
     let expected = row.get("expected").unwrap();
     let mut ok = true;
     for (path, value) in members(expected.get("files")) {
@@ -194,6 +249,7 @@ fn check(row: &Json, s: &Schemas, phy: &Wiphy) -> Result<bool> {
     let mut vifs = vec![];
     let mut pids = vec![];
     let mut data = None;
+    let mut up = 0;
     for event in expected.get("calls").unwrap().as_array().unwrap() {
         let call = event.as_array().unwrap();
         let service = call[0].as_str().unwrap();
@@ -239,7 +295,7 @@ fn check(row: &Json, s: &Schemas, phy: &Wiphy) -> Result<bool> {
                     };
                     pids.push((*pid, get(fields, "exe").to_owned()));
                 }
-                Some(Json::Int(0)) => {}
+                Some(Json::Int(0)) => up += 1,
                 _ => panic!("unexpected notification in {name}"),
             }
         }
@@ -274,6 +330,17 @@ fn check(row: &Json, s: &Schemas, phy: &Wiphy) -> Result<bool> {
             }
         };
     }
+    let tuning = phy::settings(dev.tx, dev.rx, &dev.fields)
+        .map(|op| {
+            let mut msg = owrt_platform::genl::Msg::new(1, 2, 0);
+            op.encode(&mut msg);
+            msg.attrs()
+                .map(|a| (a.nla_type(), a.data.to_vec()))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    compare!(tuning, iw(expected));
+    compare!(1, up);
     compare!(trace.calls, calls);
     compare!(trace.wdev, wdev);
     compare!(ifnames, vifs);
@@ -303,6 +370,8 @@ fn oracle() {
         eprintln!("mismatch in schema validator order");
         failures += 1;
     }
+    cli::oracle(&load("cli.json"));
+    failures += s.replay(&load("validation.json"));
     let phy = parse_wire(&load("wire.json"));
     for row in load("detect.json").as_array().unwrap() {
         discovery(row);
@@ -310,8 +379,9 @@ fn oracle() {
     let records = load("fixtures.json");
     let cases = records.as_array().unwrap();
     assert!(!cases.is_empty());
+    let mut injected = 0;
     for row in cases {
-        match check(row, &s, &phy) {
+        match check(row, &s, &phy, &mut injected) {
             Ok(true) => {}
             Ok(false) => failures += 1,
             Err(e) => {
@@ -321,8 +391,176 @@ fn oracle() {
         }
     }
     eprintln!(
-        "{} setups, 4 schema projections, {failures} failures",
+        "{} setups, 4 schema projections, {injected} interruptions, {failures} failures",
         cases.len()
     );
     assert_eq!(failures, 0);
+}
+
+#[test]
+fn atomic_files_are_private_replayable_and_do_not_consume_stale_staging() {
+    use std::{
+        fs,
+        os::unix::fs::{symlink, MetadataExt},
+    };
+    let dir = std::env::temp_dir().join(format!("wifi-private-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("config");
+    let prev = dir.join("config.prev");
+    let abandoned = dir.join(format!("config.owrt-{}-0", std::process::id()));
+    fs::write(&abandoned, "interrupted").unwrap();
+    runtime::replace(&path, b"first", true, 0o600).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+    assert!(!prev.exists());
+    runtime::replace(&path, b"new", true, 0o600).unwrap();
+    assert_eq!(fs::read(&prev).unwrap(), b"first");
+    runtime::replace(&path, b"new", true, 0o600).unwrap();
+    let inode = fs::metadata(&path).unwrap().ino();
+    runtime::replace(&path, b"new", true, 0o600).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    assert_eq!(fs::read(&prev).unwrap(), b"new");
+    assert_eq!(fs::read(&abandoned).unwrap(), b"interrupted");
+    let link = dir.join("not-generated");
+    symlink(&path, &link).unwrap();
+    assert!(runtime::replace(&link, b"skip", false, 0o600).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn split_dumps_and_mac_indices_keep_identity_in_bounds() {
+    let source = identity();
+    let addresses: std::collections::BTreeSet<_> = (0..64)
+        .map(|index| source.mac("", -1, index, 1, false).unwrap())
+        .collect();
+    assert_eq!(addresses.len(), 64);
+    assert!(source.mac("", -1, 64, 1, false).is_err());
+    for idx in 0..=255 {
+        let addr = source.mac("", -1, idx, 1, true).unwrap();
+        assert_eq!(
+            crate::config::parse_macaddr(&addr).unwrap()[5],
+            0x50 ^ idx as u8
+        );
+    }
+    let mut state = 0x0038_0291u32;
+    let mut bytes = [0u8; 256];
+    for i in 0..4096 {
+        for v in &mut bytes {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *v = (state >> 24) as u8;
+        }
+        let input = &bytes[..i % 257];
+        let mut phy = Wiphy::default();
+        phy.update(input);
+        assert!(phy.radios.len() <= input.len() / 4);
+        assert!(phy.bands.len() <= 4);
+    }
+}
+
+#[test]
+fn qualification_never_claims_an_extension_and_empty_teardown_needs_no_io() {
+    use std::time::{Duration, Instant};
+    let mut c = Control::default();
+    let dir = Path::new("/no-such-wireless-folder");
+    assert!(c.discover(dir).is_empty());
+    assert!(!c.selected(Path::new(schema::MAC80211), "mac80211"));
+    c.enabled = true;
+    assert!(!c.selected(&dir.join("mac80211.sh"), "mac80211"));
+    assert!(!c.selected(Path::new(schema::MAC80211), "vendor"));
+    assert!(runtime::remaining(Instant::now()).is_err());
+    let job = Job::spawn(Request::Teardown { data: Json::Null }).unwrap();
+    assert!(matches!(
+        job.events.recv_timeout(Duration::from_secs(5)),
+        Ok(Event::Stopped)
+    ));
+    for name in ["", "..", "not/phy", "-", "phy0\n", "phy 0"] {
+        assert!(Target::new(name, 0).is_err());
+    }
+    for radio in [-2, 32] {
+        assert!(Target::new("phy0", radio).is_err());
+    }
+}
+
+#[test]
+fn only_live_setup_can_commit_callbacks_and_claim_the_radio() {
+    use crate::{wireless::WState, WRadio};
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    use std::sync::Arc;
+    for state in [WState::Setup, WState::Teardown, WState::Down] {
+        for auto in [true, false] {
+            for expired in [true, false] {
+                for failure in [true, false] {
+                    let name = "radioTest".to_owned();
+                    let mut radio = WRadio {
+                        name: name.clone(),
+                        state,
+                        autostart: auto,
+                        retry: 3,
+                        retry_setup_failed: false,
+                        ifnames: vec![],
+                        handler_config: Arc::new(Json::Null),
+                        native_generation: true,
+                        removed_config: None,
+                        links: vec![],
+                        device_data: vec![],
+                        procs: vec![],
+                        config_change: failure,
+                        disabled_vifs: vec![],
+                        bridges: vec![],
+                    };
+                    let (tx, rx) = mpsc::sync_channel(1);
+                    let (wake, mut writer) = UnixStream::pair().unwrap();
+                    wake.set_nonblocking(true).unwrap();
+                    let mut owner = Control {
+                        job: Some(Job {
+                            wake,
+                            events: rx,
+                            expired: false,
+                        }),
+                        ..Default::default()
+                    };
+                    let mut send = |owner: &mut Control, event| {
+                        tx.try_send(event).unwrap();
+                        writer.write_all(&[1]).unwrap();
+                        owner.event()
+                    };
+                    if expired {
+                        assert!(owner.expire() && owner.active());
+                        let (reply, result) = mpsc::sync_channel(1);
+                        assert!(send(&mut owner, Event::Helper(vec![], reply)).is_none());
+                        assert!(!result.try_recv().unwrap());
+                    }
+                    let stamp = vec![("phy".into(), Json::Str("phy0".into()))];
+                    assert!(
+                        matches!(send(&mut owner,Event::Data(stamp.clone())),Some(Event::Data(v)) if v==stamp)
+                    );
+                    let terminal = if failure {
+                        Event::Failed(true)
+                    } else {
+                        Event::Ready {
+                            ifnames: vec![("s".into(), "ap".into())],
+                            procs: vec![(111, "wpad".into())],
+                        }
+                    };
+                    let committed = match send(&mut owner, terminal).unwrap() {
+                        Event::Ready { ifnames, procs } => radio.native_ready(ifnames, procs),
+                        Event::Failed(permanent) => {
+                            if permanent {
+                                radio.native_rejected();
+                            }
+                            false
+                        }
+                        _ => panic!("unexpected terminal event"),
+                    };
+                    let valid = !expired && auto && !failure && state == WState::Setup;
+                    assert_eq!(committed, valid);
+                    assert_eq!(radio.state == WState::Up, valid);
+                    assert_eq!(radio.ifnames.len(), usize::from(valid));
+                    assert_eq!(radio.procs.len(), usize::from(valid));
+                    assert_eq!(radio.retry, 3);
+                }
+            }
+        }
+    }
 }
