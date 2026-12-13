@@ -286,24 +286,38 @@ fn send_to_clients(clients: &mut Vec<Client>, bytes: &[u8], max_stream_pending: 
     });
 }
 
-/// ubus_add_object("log", ...)
+const READ_POLICY: [(&str, MsgType); 3] = [
+    ("lines", MsgType::Int32),
+    ("stream", MsgType::Int8),
+    ("oneshot", MsgType::Int8),
+];
+const WRITE_POLICY: [(&str, MsgType); 1] = [("event", MsgType::String)];
+
 fn register_log(conn: &mut Connection) -> io::Result<u32> {
     conn.set_server_io_timeout(Duration::from_secs(1));
     conn.add_object(
         "log",
-        &[
-            (
-                "read",
-                &[
-                    ("lines", MsgType::Int32),
-                    ("stream", MsgType::Int8),
-                    ("oneshot", MsgType::Int8),
-                ],
-            ),
-            ("write", &[("event", MsgType::String)]),
-        ],
+        &[("read", &READ_POLICY), ("write", &WRITE_POLICY)],
         5_000,
     )
+}
+
+// libubox blobmsg_parse: select the first field with both the requested name
+// and type. Wrong types do not occupy a slot; later duplicates cannot replace it.
+fn select_fields<'a, const N: usize>(
+    data: &'a [u8],
+    policy: &[(&str, MsgType); N],
+) -> [Option<blob::Field<'a>>; N] {
+    let mut result = [None; N];
+    for field in blob::fields(data) {
+        for (&(name, ty), slot) in policy.iter().zip(&mut result) {
+            if slot.is_none() && field.ty == ty as u32 && field.name == name {
+                *slot = Some(field);
+                break;
+            }
+        }
+    }
+    result
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -315,40 +329,21 @@ struct ReadOptions {
 
 impl ReadOptions {
     fn parse(data: &[u8]) -> Self {
-        // logd read_policy is strict: lines is INT32, stream/oneshot BOOL
-        // (INT8). blobmsg_parse drops attributes of any other type, so a
-        // wrong-typed field leaves the default in place (as in logd.c).
-        let mut lines: Option<i64> = None;
-        let mut stream = true;
-        let mut oneshot = false;
-        for field in blob::fields(data) {
-            match field.name {
-                "lines" if field.ty == MsgType::Int32 as u32 => {
-                    // blobmsg_get_u32 into an int: reinterpret as signed.
-                    lines = field.as_u32().map(|v| v as i32 as i64);
-                }
-                "stream" if field.ty == MsgType::Int8 as u32 => {
-                    stream = field.as_bool().unwrap_or(true);
-                }
-                "oneshot" if field.ty == MsgType::Int8 as u32 => {
-                    oneshot = field.as_bool().unwrap_or(false);
-                }
-                _ => {}
-            }
-        }
+        let [lines, stream, oneshot] = select_fields(data, &READ_POLICY);
         Self {
-            lines,
-            stream,
-            oneshot,
+            // C stores blobmsg_get_u32 in a signed int.
+            lines: lines.and_then(|f| f.as_u32()).map(|v| i64::from(v as i32)),
+            stream: stream.and_then(|f| f.as_bool()).unwrap_or(true),
+            oneshot: oneshot.and_then(|f| f.as_bool()).unwrap_or(false),
         }
     }
 }
 
 fn write_event(data: &[u8]) -> Option<&[u8]> {
-    let event = blob::fields(data)
-        .find(|f| f.name == "event")
-        .and_then(|f| f.as_bytes())?;
-    Some(&event[..event.len().min(LINE_SIZE - 1)])
+    let [event] = select_fields(data, &WRITE_POLICY);
+    let bytes = event?.as_bytes()?;
+    // Truncate before normalization, including inside a UTF-8 character.
+    Some(&bytes[..bytes.len().min(LINE_SIZE - 1)])
 }
 
 // A present zero suppresses backlog. An absent lines field asks
@@ -523,8 +518,6 @@ impl Daemon {
     }
 
     fn handle_write(&mut self, req: &Request) -> io::Result<()> {
-        // blobmsg_get_string / strlen operate on bytes. Truncate before
-        // normalization, including when the cut splits a UTF-8 character.
         if let Some(event) = write_event(&req.data) {
             self.add(event, SOURCE_SYSLOG);
             self.flush_batch();
@@ -829,6 +822,51 @@ fn main() {
 #[cfg(test)]
 mod stream_tests {
     use super::*;
+
+    #[test]
+    fn read_policy_keeps_first_matching_type_and_signed_lines() {
+        let mut b = owrt_ubus::BlobBuf::new();
+        b.msg_u16("lines", 7)
+            .msg_u32("stream", 1)
+            .msg_u32("oneshot", 1);
+        assert_eq!(
+            ReadOptions::parse(b.payload()),
+            ReadOptions {
+                lines: None,
+                stream: true,
+                oneshot: false
+            }
+        );
+        b.msg_u32("lines", u32::MAX)
+            .msg_bool("stream", false)
+            .msg_bool("oneshot", true)
+            .msg_u32("lines", 0)
+            .msg_bool("stream", true)
+            .msg_bool("oneshot", false);
+        assert_eq!(
+            ReadOptions::parse(b.payload()),
+            ReadOptions {
+                lines: Some(-1),
+                stream: false,
+                oneshot: true
+            }
+        );
+        b.reset();
+        b.msg_u32("lines", 0).msg_u32("lines", 1);
+        assert_eq!(ReadOptions::parse(b.payload()).lines, Some(0));
+    }
+
+    #[test]
+    fn write_policy_skips_other_types_and_truncates_first_string_as_bytes() {
+        let mut b = owrt_ubus::BlobBuf::new();
+        b.msg_u32("event", 7);
+        assert_eq!(write_event(b.payload()), None);
+        let text = format!("{}é", "x".repeat(LINE_SIZE - 2));
+        b.msg_string("event", &text).msg_string("event", "second");
+        let raw = write_event(b.payload()).unwrap();
+        assert_eq!(raw, &text.as_bytes()[..LINE_SIZE - 1]);
+        assert_eq!(raw.last(), Some(&0xc3));
+    }
 
     #[test]
     fn read_distinguishes_absent_and_zero_lines_and_preflights_the_wire_limit() {
