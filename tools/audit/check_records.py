@@ -1,4 +1,5 @@
-"""Isolated record projections: no device lookup, daemon, hook or state-file writes.
+"""Isolated record projections: no device lookup, daemon, hook or real state files.
+Verification writes lease and host copies only under the fresh output tree.
 
 To compare released and candidate bytes on host or SDK/QEMU:
 python3 -B tools/audit/check_records.py NEW_OUTPUT
@@ -36,8 +37,11 @@ def install(tree):
     if src.count(field) != 1:
         raise ValueError(field)
     leases.write_text(src.replace(field, "pub configured_host:") + """
-pub fn audit(state: &StateFiles) -> (&[(Ipv6Addr, Vec<u8>)], &BTreeMap<String, String>) {
-    (state.published_mapping.as_deref().unwrap(), state.published_hosts.as_ref().unwrap())
+pub fn audit(state: &StateFiles) -> &[(Ipv6Addr, Vec<u8>)] {
+    state.published_mapping.as_deref().unwrap()
+}
+pub fn render<'a>(rows: &'a [Lease], cfg: &'a Config, clock: Clock) -> impl Sized + 'a {
+    host_text(rows, cfg, clock)
 }
 """)
     render = (root / "fw4/src/render.rs").read_text()
@@ -80,8 +84,10 @@ pub fn audit(state: &StateFiles) -> (&[(Ipv6Addr, Vec<u8>)], &BTreeMap<String, S
 def compare(roots):
     before = None
     for name, tree in roots.items():
+        state = tree / "private-state"
+        state.mkdir(mode=0o700)
         result = cargo(tree / "components/odhcpd", "run", "--quiet", "--release",
-                       "--example", "records_time", "--", "--verify", stdout=sp.PIPE)
+                       "--example", "records_time", "--", "--verify", state, stdout=sp.PIPE)
         transcript = result.stdout
         if not transcript or (before is not None and before != transcript):
             raise ValueError("empty or different record transcript")

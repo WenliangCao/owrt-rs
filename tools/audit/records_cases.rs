@@ -3,6 +3,7 @@ use owrt_odhcpd::config::{Config, PoolConfig};
 use owrt_odhcpd::leases::{audit, Lease, LeaseAddress, LeaseKind, StateFiles};
 use owrt_odhcpd::model::Clock;
 use std::collections::BTreeSet;
+use std::fs;
 use std::hint::black_box;
 use std::io::Write;
 
@@ -78,7 +79,13 @@ fn verify() {
             assert!(got.iter().eq(&expected));
         }
     }
+    let root = std::path::PathBuf::from(std::env::args_os().nth(2).unwrap());
     let mut cfg = config();
+    let path = root.join("leases");
+    let hosts = root.join("hosts");
+    let lan = hosts.join("odhcpd.hosts.lan");
+    cfg.lease_file = Some(path.clone());
+    cfg.hosts_dir = Some(hosts.clone());
     let mut state = StateFiles::default();
     let mut rows = vec![lease(0), lease(1), lease(2)];
     for (step, expected) in [
@@ -119,17 +126,52 @@ fn verify() {
             &["guest".into(), "br-lan".into(), "guest".into()],
             CLOCK,
         ));
-        let (mapping, hosts) = audit(&state);
-        emit(&[mapping.len() as u8, hosts.len() as u8]);
+        emit(&fs::read(&path).unwrap());
+        emit(&fs::read(&lan).unwrap());
+        let mapping = audit(&state);
+        emit(&[u8::try_from(mapping.len()).unwrap()]);
         for (addr, name) in mapping {
             emit(&addr.octets());
             emit(name);
         }
-        for (pool, text) in hosts {
-            emit(pool.as_bytes());
-            emit(text.as_bytes());
-        }
     }
+
+    // Same-name pools use the first enabled domain; a failed write must
+    // neither claim publication nor consume the next stale-file cleanup.
+    let mut other = cfg.pools[0].clone();
+    other.name = "guest".to_owned();
+    other.domains = vec!["one.test.".into()];
+    cfg.pools = vec![other.clone(), other];
+    cfg.pools[1].domains = vec!["two.test.".into()];
+    let mut row = lease(9);
+    row.pool = "guest".to_owned();
+    rows.push(row);
+    let guest = hosts.join("odhcpd.hosts.guest");
+    let tmp = hosts.join(".odhcpd.tmp");
+    fs::create_dir(&tmp).unwrap();
+    assert!(state.write(&cfg, &rows, CLOCK).is_err());
+    assert!(lan.is_file() && !guest.exists() && audit(&state).is_empty());
+    emit(&fs::read(&path).unwrap());
+    fs::remove_dir(&tmp).unwrap();
+    assert!(state.write(&cfg, &rows, CLOCK).unwrap());
+    assert!(!lan.exists());
+    let text = fs::read_to_string(&guest).unwrap();
+    assert_eq!(text, "2001:db8::a\tclient-9.one.test\tclient-9\n");
+    emit(text.as_bytes());
+
+    // Publication without a directory still defines which keys become
+    // stale when the directory is re-enabled on a later mapping change.
+    cfg.hosts_dir = None;
+    cfg.pools[0].name = "office".into();
+    cfg.pools.pop();
+    assert!(state.write(&cfg, &[], CLOCK).unwrap());
+    let stale = hosts.join("odhcpd.hosts.office");
+    fs::write(&stale, b"previous").unwrap();
+    cfg.pools.clear();
+    cfg.hosts_dir = Some(hosts);
+    assert!(state.write(&cfg, &rows, CLOCK).unwrap());
+    assert!(guest.is_file() && !stale.exists());
+    emit(&fs::read(&guest).unwrap());
 }
 
 pub fn run() {
@@ -161,6 +203,16 @@ pub fn run() {
         let devices = ["guest".to_owned(), "br-lan".to_owned(), "guest".to_owned()];
         super::measure(&format!("ipv6leases-{n}"), k, || {
             owrt_odhcpd::leases::ubus_leases(black_box(&rows), &devices, CLOCK)
+        });
+        super::measure(&format!("publish-{n}"), k, || {
+            let mut state = StateFiles::default();
+            assert!(state.write(&cfg, black_box(&rows), CLOCK).unwrap());
+            state
+        });
+        let mut enabled = cfg.clone();
+        enabled.hosts_dir = Some("not-opened".into());
+        super::measure(&format!("render-{n}"), k, || {
+            owrt_odhcpd::leases::render(black_box(&rows), &enabled, CLOCK)
         });
         let mut files = StateFiles::default();
         assert!(files.write(&cfg, &rows, CLOCK).unwrap());
