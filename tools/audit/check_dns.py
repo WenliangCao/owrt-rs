@@ -131,14 +131,14 @@ def main():
         if run(examples / "dns_filter") != expected:
             raise ValueError(f"{label}: C/Rust filter transcript mismatch")
         transcript = sp.check_output([*runner, examples / "dns_event_time", "--verify"], timeout=90)
-        if len(transcript.splitlines()) != 288:
+        if len(transcript.splitlines()) != 17 * 3 * 4 * 2:
             raise ValueError("incomplete UDP event comparison")
         (out / f"{label}.txt").write_bytes(transcript)
         if label == "released":
             baseline = transcript
         elif transcript != baseline:
             raise ValueError("UDP event mismatch: compare released.txt and new.txt")
-    print(f"{len(cases)} C filters ({len(expected)} bytes), 288 Rust UDP event comparisons")
+    print(f"{len(cases)} C filters ({len(expected)} bytes), 408 Rust UDP event comparisons")
 
 
 if __name__ == "__main__":

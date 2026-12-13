@@ -33,6 +33,11 @@ enum Mode {
     SilentDuplicate,
     Trailing,
     CD,
+    RawCD,
+    Notify,
+    Proxy,
+    SignedMarker,
+    Extended,
     Error,
 }
 
@@ -47,9 +52,10 @@ impl Trial {
             daemon.enable_cache(150, 0, 0, StalePolicy::Disabled);
             daemon.enable_negative_cache(30, true);
         }
+        daemon.proxy_dnssec = matches!(mode, Mode::Proxy);
         daemon.filter_rr = match mode {
             Mode::NoMatch => vec![28],
-            Mode::Filter => vec![1],
+            Mode::Filter | Mode::Notify | Mode::Extended => vec![1],
             _ => Vec::new(),
         };
         let flags = Flags {
@@ -103,6 +109,8 @@ impl Trial {
             Mode::Negative => 3,
             Mode::Truncated => 0x200,
             Mode::Error => 2,
+            Mode::RawCD => 0x10,
+            Mode::Notify => 4 << 11,
             _ => 0,
         };
         let mut writer = PacketWriter::new(pending.upstream_id, 0x8120 | suffix, 4096).unwrap();
@@ -114,9 +122,16 @@ impl Trial {
                     .unwrap();
             }
         }
-        if flags.had_opt || matches!(mode, Mode::StripOpt) {
+        if flags.had_opt || matches!(mode, Mode::StripOpt | Mode::Extended | Mode::SignedMarker) {
+            let ttl = u32::from(matches!(mode, Mode::Extended)) << 24;
             writer
-                .record(Section::Additional, &Name::root(), 41, 4096, 0, &[])
+                .record(Section::Additional, &Name::root(), 41, 4096, ttl, &[])
+                .unwrap();
+        }
+        if matches!(mode, Mode::SignedMarker) {
+            // Exercise the envelope's final-type/class marker only, not TSIG validation.
+            writer
+                .record(Section::Additional, &Name::root(), 250, 255, 0, &[])
                 .unwrap();
         }
         let mut wire = writer.finish();
@@ -183,21 +198,43 @@ impl Trial {
                 recipient.question_name
             );
             assert_eq!(parsed.header.flags & 0x10 != 0, matches!(mode, Mode::CD));
-            assert_eq!(parsed.header.flags & 0xa0, 0x80);
-            assert_eq!(parsed.header.additionals != 0, self.pending.flags.had_opt);
+            assert_ne!(parsed.header.flags & 0x80, 0);
+            assert_eq!(
+                parsed.header.flags & 0x20 != 0,
+                matches!(mode, Mode::Proxy | Mode::SignedMarker)
+            );
+            assert_eq!(
+                parsed.header.additionals != 0,
+                self.pending.flags.had_opt || matches!(mode, Mode::SignedMarker)
+            );
             assert_eq!(answer.packet.len(), parsed.end);
-            if matches!(mode, Mode::Plain) {
+            if matches!(mode, Mode::Plain | Mode::Notify) {
                 let tc = self.wire.len() > usize::from(recipient.client.udp_limit);
                 assert_eq!(parsed.header.flags & 0x200 != 0, tc);
                 assert_eq!(parsed.header.answers == 0, tc);
             }
         }
         assert!(expected.next().is_none());
+        if let Some(cache) = self.daemon.cache.as_ref() {
+            if matches!(
+                mode,
+                Mode::Plain | Mode::CD | Mode::RawCD | Mode::Notify | Mode::Extended
+            ) {
+                assert_eq!(
+                    cache.contains_forward_name(&self.pending.question.name, 100),
+                    matches!(mode, Mode::Plain)
+                );
+            }
+        }
         assert_eq!(self.daemon.poll_failures(), PollFailures::default());
         let counters = self.daemon.upstream.server_counters(ServerId(7));
         assert_eq!(counters.nxdomain, u32::from(matches!(mode, Mode::Negative)));
         println!(
-            "{responses:?} {:?} {:?} {}",
+            "{responses:?} {:?} {:?} {:?} {}",
+            responses
+                .iter()
+                .map(|r| r.packet.capacity())
+                .collect::<Vec<_>>(),
             self.daemon.take_query_events(),
             self.daemon.cache_counters(),
             counters.nxdomain
@@ -219,6 +256,11 @@ pub fn verify() {
         SilentDuplicate,
         Trailing,
         CD,
+        RawCD,
+        Notify,
+        Proxy,
+        SignedMarker,
+        Extended,
         Error,
     ] {
         for n in [1, 2, 8] {
