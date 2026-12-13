@@ -54,7 +54,11 @@ fn insert(cache: &mut Cache, record: Record) {
 }
 
 fn main() {
-    let v4: IpAddr = "192.0.2.1".parse().unwrap();
+    // Probe absent addresses on candidate scans so the first-hit position
+    // cannot vary with the process-specific name hashes. lookup_reverse scans
+    // every reverse row even on a hit, so include that case separately.
+    let hit: IpAddr = "192.0.2.1".parse().unwrap();
+    let v4: IpAddr = "192.0.2.254".parse().unwrap();
     let v6: IpAddr = "2001:db8::1".parse().unwrap();
     for reverse in [0, 1, 32, 128] {
         let mut cache = Cache::new(CAPACITY, Policy::default());
@@ -63,12 +67,18 @@ fn main() {
         }
         let forward = record(0, false);
         insert(&mut cache, forward.clone());
-        assert_eq!(cache.has_reverse_candidate(v4, NOW), reverse > 0);
+        assert_eq!(cache.has_reverse_candidate(hit, NOW), reverse > 0);
+        assert!(!cache.has_reverse_candidate(v4, NOW));
         assert!(!cache.has_reverse_candidate(v6, NOW));
         assert_eq!(
-            cache.lookup_reverse(v4, NOW).len(),
+            cache.lookup_reverse(hit, NOW).len(),
             usize::from(reverse > 0)
         );
+        if reverse != 0 {
+            measure(&format!("lookup-hit-{reverse}"), 50_000, || {
+                black_box(cache.lookup_reverse(black_box(hit), NOW));
+            });
+        }
         for (family, ip) in [("v4", v4), ("v6", v6)] {
             measure(&format!("candidate-{family}-{reverse}"), 25_000, || {
                 black_box(cache.has_reverse_candidate(black_box(ip), NOW));
