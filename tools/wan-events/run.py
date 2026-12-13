@@ -12,6 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import build
 import faults
 import handler
+import identity
 import measure
 import mutations
 import replay
@@ -122,6 +123,7 @@ def main():
             print("build:",version,flush=True)
             build.binary(work,version)
         build.selection(root,work)
+        identity.verify(root)
         build.smoke(work/"native")
         exercise(root,work/"native",mksq.with_name("apk"))
         with (out/"size.csv").open("w") as data:

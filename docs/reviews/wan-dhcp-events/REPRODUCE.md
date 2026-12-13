@@ -65,7 +65,8 @@ release linker settings for size. It also builds the off-device observer,
 C oracle, measurement helpers and disposable test projections. It runs both
 sets of targeted tests and Clippy, installed-package owner checks and
 disposable trial archive validation with a synthetic empty backup,
-the script comparison, fault injection, request/handler projections,
+synthetic BusyBox PID selection, the script comparison, fault injection,
+request/handler projections,
 mutation controls, guest process traces, allocation controls, CPU samples
 and four SquashFS constructions. Deterministic receipts must match the
 committed comparison, fault, projection and mutation records. It does not

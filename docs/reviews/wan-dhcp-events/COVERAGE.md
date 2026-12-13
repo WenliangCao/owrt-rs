@@ -61,6 +61,26 @@ boundary. Shell helper names below refer to the unmodified release source.
 | libubox jshn shell object/array/string/int/bool operations, `json_dump`, CLI JSON to blob | `owrt_ubus::BlobBuf`; existing `Connection::{connect,lookup_id_until,invoke_status_until}` | **Diff**: release jshn and C libblobmsg_json via #28 blob oracle on guest, no receipt derived from Rust conversion. Recorder replaces connection only; #28’s pre-existing socket tests are not evidence of this applet on a live bus. |
 | Host build, applet selection, APK fixture list and rollback | `tools/ci_build_core.sh`; `native_image/wan.rs`: `selected`, `Script::{replacement,record}`, `stage`, `verify_inventory`, `verify_recovery_order`; `native_image.rs::{prepare,verify}`; `native_check.rs::{stock_owners,Check::new}`; `device.rs::trial_prepare` and manifest checks; `packaging/image/owrt-recover-c` | Applet smoke on uninstrumented musl ELF; header marker absent in main/plain, present in native. Four invalid core selections fail before writing output. Release jsonfilter checks missing, declared and unknown selectors. Real installed owner queries, both hashes and mode, wrong owner, disabled marker, inventory mutations and ordered 12/13/15-item recovery fixtures. Disposable trial gate: empty synthetic tar, placeholder rollback, pinned 13 originals plus the two callback copies. Missing marker and rehashed swapped order fail before the complete input succeeds. **Read only**: privileged install, FIT verification, package reinstall, mount handling and reboot. |
 
+## Process identity
+
+The release `/etc/init.d/network` submits exactly `/sbin/netifd`.
+BusyBox 1.37.0 `libbb/find_pid_by_name.c` matches the interpreter's argv[0]
+or executable basename as well as comm. [Guest regression](../../../tools/wan-events/identity.py):
+the release AArch64 `pidof netifd` reports **three** synthetic PIDs for
+one service plus two callbacks under a private QEMU prefix. The old
+single-number check rejects this, yet one remaining callback alone
+could pass even the executable hash check. With the optional contract,
+[device.rs](../../../tools/owrt-tools/src/device.rs) uses one selector for
+the deployment observer and the read-only, two-snapshot identity probe.
+Only the exact release daemon launch as PID 1's child qualifies. A
+callback must have the same executable, the corresponding script comm
+and all three NUL-delimited interpreter arguments (including the path).
+The release guest selects only the service; two callbacks alone, one
+alone, duplicate service and a suffix on the callback path all fail.
+Host `device::tests` also exercise the generated command, changed bytes,
+unexpected names, daemon parent, invalid or vanished candidates, duplicate
+matches and reused PID. This is not a real procfs race or boot test.
+
 ## Transport and downstream scope
 
 [Transport](../../../tools/wan-events/transport.py) builds a private copy

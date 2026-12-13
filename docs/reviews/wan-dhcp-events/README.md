@@ -105,7 +105,12 @@ Callback implementation `4188fab5b41ac040b07aaf3da2f432f2ff9fddcc`. See the
   This builds a disposable archive, not a deployment window.
   Broader local feature-on netifd run: 228 passed; the existing wireless
   retry listener test failed with `UnixListener::bind` EPERM, also reproduced
-  on #28. No skip or relaxation of this test.
+  on #28. No skip or relaxation of this test. On GitHub Actions
+  [49151506107](https://github.com/WenliangCao/owrt-rs/actions/runs/49151506107)
+  both the default and all-feature netifd suites passed 229/229.
+* The release BusyBox `pidof netifd` sees both callbacks and the daemon.
+  The observation gate now requires the single service process, not
+  just a PID with matching ELF bytes. [Controls and boundaries](COVERAGE.md#process-identity).
 
 ## What the measurements mean
 
@@ -203,6 +208,9 @@ over plain**, **30,052 B over minimal**. Main and plain are the same ELF
 size, not the same hash. This is a paired compressed-tree proxy, not a
 complete APK, FIT, UBI, upgrade footprint or flash-space guarantee. It
 does not measure daemon PSS or additional instruction pages after boot.
+A [fresh build in a different directory](size-repeat.csv) reproduced
+the ELF sizes, not the digests. The measured native-minus-main delta was
++31,180 B there, 80 B above the first run. Neither set is a release pin.
 
 ## Integration and rollback
 

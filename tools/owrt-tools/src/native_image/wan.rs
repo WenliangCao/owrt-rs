@@ -173,6 +173,13 @@ pub fn verify_recovery_order(manifest: &Value, stock: &str) -> Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) fn add_test_records(v: &mut Value) {
+    for script in &PAIR {
+        v["integration_files"][script.path] = script.record();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::util::TempDir;
@@ -193,9 +200,7 @@ mod tests {
             .iter()
             .any(|k| k == "odhcp6c"));
         assert!(verify_inventory(&v).is_err());
-        for s in &PAIR {
-            v["integration_files"][s.path] = s.record();
-        }
+        add_test_records(&mut v);
         verify_inventory(&v).unwrap();
         for field in [
             "path",
