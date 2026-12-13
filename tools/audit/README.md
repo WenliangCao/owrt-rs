@@ -53,7 +53,14 @@ cargo test --offline --locked --manifest-path components/httpd/Cargo.toml \
 cargo test --offline --locked --manifest-path components/ubus/Cargo.toml --lib -- \
   large_body_keeps_header_deadline server_io_budget request_deadline reply_data_keeps
 cargo test --offline --locked --manifest-path components/dnsmasq/Cargo.toml --lib -- \
-  dns::cache::tests:: dns::cache::name_index::tests:: dns::cache::prefetch_math_tests::
+  dns::cache::tests:: dns::cache::name_index::tests:: dns::cache::prefetch_math_tests:: \
+  dns::wire::tests:: dns::process::tests:: dns::cache_engine::tests:: \
+  dns::cache_engine::plain_udp_tests::
+cargo test --offline --locked --manifest-path components/dnsmasq/Cargo.toml --lib -- \
+  dns::reply::tests:: dns::forward::tests:: completion_sink_precedes_filter \
+  bogus_cache_event_keeps_matching_owner clipped_tcp_rr_runs_bogus \
+  dns::tcp_service::tests::non_query_opcode_reply_skips \
+  failed_sink_preserves_servfail dns::edns_policy::tests:: dns::service::tests::
 compare() {
   for check in wire uci http ubusd_acl; do
     python3 -B "tools/audit/check_$check.py" "$T/ref" "$T/$1-$check"
@@ -65,17 +72,27 @@ compare native
 * `measure.py`: defaults to the first permitted CPU; use `--cpu N` to pin
   another one. Nine alternating pairs, same examples on archived v0.4.1 and
   HEAD with call-site adaptations only. `summary.csv` contains median ns/op,
-  median absolute deviations and paired wins. Host, history and cache use process
-  CPU time; HTTP and broker stages use elapsed time. The heap CSVs and raw stage
+  median absolute deviations and paired wins. Host, history, cache and UDP DNS
+  use process CPU time; HTTP and broker use elapsed time. Heap CSVs and raw stage
   files report allocator requests, **not** RSS. Do not interpret these as
   end-to-end, device or C vs Rust speed measurements.
-  The host-only `--groups history` check first resolves every historical
+  The log fixtures include 2 MiB history populated with 653 messages (267
+  kernel) as counted in [v0.3.2](../../docs/releases/v0.3.2.md), plus a separate
+  32,768-insert eviction workload. Contents are synthetic, not captured logs.
+* For `--groups dns`, mount the same probe in each **disposable** daemon
+  module. Time construction of the synthetic completed event (including the
+  input clone), policy, extraction, recipient projection and response drop
+  on a warm daemon. Forward-table setup occurs before timing. The separate
+  heap checks record retained and peak bytes, calls, reallocations and total
+  packet capacity for a single warmed completion. No DNS sockets or files.
+* The host-only `--groups history` check first resolves every historical
   mapping outside the timed interval. It then times a middle-row lookup,
   including reading and validating the complete file on each call. Its
   heap CSV reports name, retained bytes, peak bytes, allocs, reallocs.
 * `mutate.py`: individual edits against passing controls on 9ff2a206 and HEAD.
-  Separately, ten JSON and commit-map mutations keep production code fixed at
-  HEAD and vary only two test modules (5a4a8d36 vs HEAD). `--prior-tests`
+  Separately, 24 JSON, commit-map, RR-filter, wire-name, address and TCP
+  mutations keep production code fixed at HEAD and vary only the six
+  corresponding test modules (5a4a8d36 vs HEAD). `--prior-tests`
   accepts an equivalent earlier commit when reproducing from a local mirror.
   A build error, missing control or timeout invalidates the run. This is a
   targeted sensitivity check, not a repository-wide mutation score.
@@ -117,7 +134,7 @@ compare QEMU timings with native performance.
 `sizes.csv` compares default-feature service ELFs at 9ff2a206 and HEAD with
 the same linker flags. These are not PGO, packaged or compressed image sizes.
 
-## DNS cache and child-to-parent transfer
+## DNS filters, TCP policy, UDP completion and cache transfer
 
 With the same `T` as above, plus CMake, make, patch, binutils and xz, prepare
 a **native** reference. The SDK comparison recompiles its source list rather
@@ -150,12 +167,37 @@ sh tools/dnsmasq/build_reference.sh "$D/dnsmasq-2.93" "$D/libubox" "$D/ubus" "$D
 python3 -B tools/dnsmasq/test_c_cache_diff.py
 export CARGO_NET_OFFLINE=true
 # Native shell:
+python3 -B tools/audit/check_dns.py "$D/ref" "$D/native-filter"
 python3 -B tools/dnsmasq/c_cache_diff.py --reference "$D/ref" --out "$D/native"
 # Separately, inside the SDK subshell:
+python3 -B tools/audit/check_dns.py "$D/ref" "$D/sdk-filter"
 python3 -B tools/dnsmasq/c_cache_diff.py --reference "$D/ref" --out "$D/sdk" --sdk
 ```
 
-To isolate a baseline, archive `components`, `tools/dnsmasq` and
+The SDK invocation expects the extracted ubus and libubox sources alongside
+the native reference. If they are in another directory, pass
+`--support-sources DIR` containing both trees to `check_dns.py`.
+
+`check_dns.py` compares both v0.4.1 and HEAD to the **C** filter for 384
+inputs (no match, conservative no-op and actual elision). The same command
+also compares 864 TCP policy answers to C, byte for byte. It supplies the
+missing include for `tcp_caller_driver.c` in the temporary directory by
+extracting the pinned `domain_no_rebind` and `process_reply` definitions.
+The driver sends diagnostics only to stderr. The Rust adapter invokes
+`finish_reply_with_edns` at the same fixed time with no cache sink. Nine
+configurations cover aliases, response filters, AD, CD, A/AAAA, CNAME,
+address and suffix decisions with and without OPT. The TCP comparison
+does **not** cover stream handling, cache publication or ubus callbacks.
+
+Separately, compare 528 UDP completions to **released Rust**, not C: 22 modes ×
+1/2/8 recipients × 1/4/32/64 addresses × cache off/on. Negative and error
+controls lack answers by design. Check wire bytes, recipient context, retained
+capacities, logging and selected cache/RCODE counters, including CNAME,
+allowed suffixes, rejected addresses and blocked/negative EDE. The final-record
+type/class marker exercises the signed-envelope branch, not cryptography.
+This does not test transport, an actual DNS client or a running server.
+
+To isolate a cache baseline, archive `components`, `tools/dnsmasq` and
 `rust-toolchain.toml` at 9ff2a206 and copy the current `tools/dnsmasq/c_cache_diff.py`
 and `components/dnsmasq/src/dns/cache_reverse_transfer_tests.rs` over the
 archived test adapters. Do not overwrite production sources. In both trees,
