@@ -2045,6 +2045,69 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn acl_query_preserves_newest_object_first_then_matching_entry_order() {
+        let mut s = Server::new(String::new()).unwrap();
+        s.acl = Acl::query_fixture();
+        let (caller, mut peer) = lookup_client();
+        s.clients.insert(2000, Box::new(caller));
+        let mut request = |ty, mut b: BlobBuf| {
+            assert!(s.receive(
+                2000,
+                InMsg {
+                    header: Header {
+                        ty,
+                        seq: 27,
+                        peer: 32
+                    },
+                    blob: Cow::Borrowed(b.as_bytes()),
+                    fd: None,
+                }
+            ));
+            let replies = lookup_frames(&drain_lookup(&mut s, 2000, &mut peer));
+            assert_eq!(replies.len(), 2);
+            for ((h, _), ty) in replies.iter().zip([ty::DATA, ty::STATUS]) {
+                assert_eq!((h.ty, h.seq, h.peer), (ty, 27, 32));
+            }
+            let mut ok = BlobBuf::new();
+            ok.put_u32(attr::STATUS, 0);
+            assert_eq!(replies[1].1, ok.as_bytes());
+            replies.into_iter().next().unwrap().1
+        };
+        for path in [Some("service.a"), None, Some("other"), Some("service.b")] {
+            let mut add = BlobBuf::new();
+            if let Some(path) = path {
+                add.put_string(attr::OBJPATH, path);
+            }
+            request(ty::ADD_OBJECT, add);
+        }
+        let mut query = BlobBuf::new();
+        query
+            .put_u32(attr::OBJID, SYSTEM_OBJECT_ACL)
+            .put_string(attr::METHOD, "query");
+        let mut expected = BlobBuf::new();
+        expected.put_u32(attr::OBJID, SYSTEM_OBJECT_ACL);
+        let data = expected.nest_start(attr::DATA);
+        expected.msg_u32("seq", 13);
+        let grants = expected.msg_open_array("acl");
+        for (path, kind, name, read) in [
+            ("service.b", "user", "alice", true),
+            ("service.b", "group", "staff", false),
+            ("service.a", "user", "alice", true),
+        ] {
+            let item = expected.msg_open_table("");
+            expected.msg_string("obj", path).msg_string(kind, name);
+            let acl = expected.msg_open_table("acl");
+            expected.msg_bool("read", read);
+            expected.msg_close(acl);
+            expected.msg_close(item);
+        }
+        expected.msg_close(grants);
+        expected.nest_end(data);
+        assert_eq!(request(ty::INVOKE, query), expected.as_bytes());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn event_send_preserves_group_root_and_missing_client_acl() {
         const SENDER: u32 = 2000;
         let mut data = BlobBuf::new();

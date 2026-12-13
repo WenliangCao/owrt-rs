@@ -335,6 +335,20 @@ mod tests {
     }
 
     impl Acl {
+        #[cfg(target_os = "linux")]
+        pub(crate) fn query_fixture() -> Self {
+            let mut prefix = entry("service.", true, 123);
+            prefix.user = Some("alice".into());
+            prefix.priv_acl = Some(json::parse(r#"{"read":true}"#).unwrap());
+            let mut exact = entry("service.b", false, -1);
+            exact.group = Some("staff".into());
+            exact.gid = 42;
+            exact.priv_acl = Some(json::parse(r#"{"read":false}"#).unwrap());
+            let mut table = acl(vec![exact, entry("service.a", false, 321), prefix]);
+            table.seq = 13;
+            table
+        }
+
         pub(crate) fn send_group_fixture(key: &str, gid: u32) -> Self {
             let mut e = entry(key, false, -1);
             e.gid = i64::from(gid);
