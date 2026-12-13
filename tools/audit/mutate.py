@@ -116,7 +116,7 @@ def boundary_cases():
     ]
     tcp = [
         ("second-bogus-event", "let bogus_candidate = if has_cache_sink {",
-         "let bogus_candidate = if false {"),
+         "let bogus_candidate = if has_cache_sink && cache_failed {"),
         ("omit-cache-failure-ede", ".or(cache_failed.then_some(0))", ""),
     ]
     # Do not select TCP listener tests. The earlier module lacks the new
