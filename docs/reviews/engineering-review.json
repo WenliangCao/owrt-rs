@@ -1,0 +1,263 @@
+{
+  "scope": "Static source reading and patch review. Revision identifiers below precede these two generated review files; they are not a claim about later history.",
+  "base_commit": "9ff2a206506c60bf8e5749e17877baebe865a2df",
+  "original": {
+    "commit": "35ca2026ae4841ebad2919229779d5ff4bb47f8e",
+    "tree": "17664b26363a93f66d755aeeea257fd9884a1167",
+    "tracked_files": 1070,
+    "physical_lines": 473966,
+    "rust_files": 473,
+    "rust_lines": 252081,
+    "rust_out_of_line_mod": 455,
+    "rust_inline_mod": 287,
+    "rust_function_bodies": 8777,
+    "rust_signatures": 197,
+    "rust_macro_definitions": 18,
+    "all_indexed_units": 10630
+  },
+  "reviewed": {
+    "commit": "c84814da699951397938ca8e129ab099d8f28183",
+    "tree": "ccbef7039b762a3200117a59b0283fb0959ff930",
+    "tracked_files": 1111,
+    "physical_lines": 480642,
+    "rust_files": 496,
+    "rust_lines": 255463,
+    "rust_out_of_line_mod": 483,
+    "rust_inline_mod": 288,
+    "rust_function_bodies": 8875,
+    "rust_signatures": 180,
+    "rust_macro_definitions": 18,
+    "all_indexed_units": 10842
+  },
+  "rust_ledger_sha256": "452632be0ecd98e82b7ac6efbfba59702bcf59c8a9c8d413d99ba73662e617cc",
+  "interpretation": {
+    "original": "Full reading of the original file by source intervals. Unchanged since the original snapshot.",
+    "patched": "Full original reading plus review of the intervening net zero-context diff, including removals. Not an independent reread of unchanged lines.",
+    "new": "Complete added file reviewed at the second snapshot. One diff hunk per added Rust file.",
+    "rules": "Selected applicable rule IDs, including retained decisions at the original snapshot. Not a claim of conformance to every rule.",
+    "indexed_units": "Rust definitions above plus C, Python and shell functions; recovered embedded units, build rules, patch hunks, callbacks, workflow jobs and steps. Nested spans overlap. Not a count of executable functions.",
+    "notes": "The five review axes were language/compatibility, invariants, architecture, cost and test value. A source interval may cover multiple related definitions, or one definition may require several intervals. Findings, candidates and patches are different denominators.",
+    "limits": "Static review is distinct from execution. Data files had structure, identity and sampled semantic checks. Units exclude anonymous closures, macro expansions and generated code as separate functions. Template, shell and C parser diagnostics were reviewed separately. No live router qualification or new frozen-PGO qualification.",
+    "verification": "Run python3 -B tools/audit/check_review.py --checkout in a full checkout. For dynamic tests, comparisons and paired timings see tools/audit/README.md and PR #17."
+  },
+  "original_interval_decisions": {
+    "keep": 4066,
+    "defer": 1123,
+    "blocked": 1102,
+    "change": 647
+  },
+  "change_candidate_outcomes": {
+    "hold": 345,
+    "partial": 10,
+    "not-needed": 19,
+    "implemented": 255,
+    "external": 18
+  },
+  "delta": {
+    "files": 135,
+    "edited": 94,
+    "added": 41,
+    "hunks": 1021,
+    "deletion_only_hunks": 109,
+    "added_lines": 10861,
+    "removed_lines": 4185,
+    "review_notes": {
+      "add": 148,
+      "remove": 7,
+      "replace": 89,
+      "correct": 34,
+      "merge": 50
+    },
+    "rust_read_status": {
+      "new": 23,
+      "original": 390,
+      "patched": 83
+    }
+  },
+  "rust_by_nearest_manifest": {
+    "dnsmasq-rs": {
+      "files": 163,
+      "lines": 109991,
+      "patched_or_new": 22,
+      "targets": 15
+    },
+    "dnsmasq-fuzz": {
+      "files": 5,
+      "lines": 185,
+      "patched_or_new": 0,
+      "targets": 5
+    },
+    "dnsmasq-platform": {
+      "files": 17,
+      "lines": 1895,
+      "patched_or_new": 0,
+      "targets": 1
+    },
+    "owrt-fw4": {
+      "files": 16,
+      "lines": 10441,
+      "patched_or_new": 3,
+      "targets": 3
+    },
+    "owrt-httpd": {
+      "files": 11,
+      "lines": 10186,
+      "patched_or_new": 5,
+      "targets": 2
+    },
+    "owrt-logd": {
+      "files": 3,
+      "lines": 1949,
+      "patched_or_new": 3,
+      "targets": 1
+    },
+    "owrt-netifd": {
+      "files": 22,
+      "lines": 18618,
+      "patched_or_new": 2,
+      "targets": 6
+    },
+    "owrt-odhcpd": {
+      "files": 12,
+      "lines": 9779,
+      "patched_or_new": 2,
+      "targets": 4
+    },
+    "owrt-platform": {
+      "files": 26,
+      "lines": 3035,
+      "patched_or_new": 18,
+      "targets": 3
+    },
+    "owrt-procd": {
+      "files": 25,
+      "lines": 11736,
+      "patched_or_new": 2,
+      "targets": 7
+    },
+    "owrt-reload-config": {
+      "files": 7,
+      "lines": 1384,
+      "patched_or_new": 0,
+      "targets": 1
+    },
+    "owrt-rpcd": {
+      "files": 36,
+      "lines": 18539,
+      "patched_or_new": 7,
+      "targets": 12
+    },
+    "owrt-ubus": {
+      "files": 11,
+      "lines": 6972,
+      "patched_or_new": 6,
+      "targets": 2
+    },
+    "owrt-ubusd": {
+      "files": 18,
+      "lines": 8829,
+      "patched_or_new": 14,
+      "targets": 11
+    },
+    "owrt-uci": {
+      "files": 21,
+      "lines": 6140,
+      "patched_or_new": 0,
+      "targets": 9
+    },
+    "owrt-benchmark": {
+      "files": 18,
+      "lines": 4912,
+      "patched_or_new": 3,
+      "targets": 7
+    },
+    "owrt-tools": {
+      "files": 27,
+      "lines": 24232,
+      "patched_or_new": 5,
+      "targets": 2
+    },
+    "-": {
+      "files": 58,
+      "lines": 6640,
+      "patched_or_new": 14,
+      "targets": 0
+    }
+  },
+  "grouping": "Physical path groups only; - means no ancestor manifest. Cargo targets come from locked offline metadata, not the nearest directory. Example: platform/entry.rs under dnsmasq belongs to the dnsmasq-rs binary. Standalone tools and archive-only fixtures are included.",
+  "rust_guidelines": {
+    "title": "Pragmatic Rust Guidelines",
+    "repository": "https://github.com/microsoft/rust-guidelines",
+    "revision": "19723b30aadf1854fef6a56c2da2395dc03255c1",
+    "basis": "Reassembled concatenation in scripts/agents_summary.sh order (root and second-level sections excluding checklist, sorted M-*.md, skip source copyright line). Verified against docs/RUST_GUIDELINES.md; read untruncated intervals in the order given.",
+    "sha256": "e69533b0541a5d185ad9d8304f5eb5cf4b033135b7046f89c499b6126dced3b6",
+    "bytes": 136201,
+    "source_release_files_sha256": "8dae6e4af2228f3aecff77de792d721acd411526242b290b437bb8110f97d441",
+    "archive_all_txt_sha256": "5cf536f19c53ecd003897c2065c044b1abaf17612e0838f69a7fe0ce547ad650",
+    "live_txt_sha256": "a21a5df273fdb921ff9ecedb94adade529d044a1253a14824d7cde21d62a0de2",
+    "lines": 3529,
+    "read_ranges": [
+      [
+        1138,
+        1282
+      ],
+      [
+        1,
+        260
+      ],
+      [
+        261,
+        512
+      ],
+      [
+        513,
+        738
+      ],
+      [
+        739,
+        932
+      ],
+      [
+        933,
+        1137
+      ],
+      [
+        1283,
+        1540
+      ],
+      [
+        1541,
+        1736
+      ],
+      [
+        1737,
+        1970
+      ],
+      [
+        1971,
+        2233
+      ],
+      [
+        2234,
+        2510
+      ],
+      [
+        2511,
+        2780
+      ],
+      [
+        2781,
+        3040
+      ],
+      [
+        3041,
+        3290
+      ],
+      [
+        3291,
+        3529
+      ]
+    ],
+    "drift": "Both raw generated file and live site differed from the documented baseline. Kept verified pinned assembly, not either alternative."
+  }
+}
