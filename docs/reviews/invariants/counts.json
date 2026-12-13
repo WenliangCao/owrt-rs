@@ -1,0 +1,59 @@
+{
+  "c": {
+    "body": 428,
+    "call": 4874,
+    "files": 61,
+    "hit_body": 0,
+    "hit_site": 0,
+    "lines": 9974,
+    "mapped_body": 0,
+    "observed_files": 0,
+    "parse_gaps": 5,
+    "site": 4656
+  },
+  "inventory": {
+    "files": 287,
+    "lines": 180494,
+    "observed_files": 0
+  },
+  "py": {
+    "body": 302,
+    "call": 5138,
+    "class_definition": 6,
+    "files": 26,
+    "hit_body": 0,
+    "hit_site": 0,
+    "lines": 8235,
+    "mapped_body": 0,
+    "observed_files": 0,
+    "site": 1452
+  },
+  "rs": {
+    "body": 8833,
+    "call": 121378,
+    "external": 452,
+    "files": 471,
+    "hit_body": 2329,
+    "hit_site": 9384,
+    "impl_item": 882,
+    "inline": 290,
+    "lines": 253368,
+    "mapped_body": 8213,
+    "observed_files": 131,
+    "parse_gaps": 1,
+    "signature": 197,
+    "site": 44919,
+    "trait_item": 15
+  },
+  "sh": {
+    "body": 652,
+    "files": 237,
+    "hit_body": 0,
+    "hit_site": 0,
+    "lines": 28608,
+    "mapped_body": 0,
+    "observed_files": 0,
+    "parse_gaps": 15,
+    "site": 2640
+  }
+}
