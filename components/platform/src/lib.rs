@@ -17,6 +17,8 @@
 compile_error!("owrt-platform supports only little-endian LP64 Linux aarch64 and x86_64 ABIs");
 
 #[cfg(target_os = "linux")]
+mod clock;
+#[cfg(target_os = "linux")]
 pub mod netifd;
 #[cfg(target_os = "linux")]
 pub mod procd;
