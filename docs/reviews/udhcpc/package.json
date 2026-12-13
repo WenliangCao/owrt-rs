@@ -1,6 +1,6 @@
 {
   "apk_bytes": {
-    "owrt-udhcpc": 270520,
+    "owrt-udhcpc": 270310,
     "owrt-udhcpc-use": 813
   },
   "apk_inventory": [
@@ -10,8 +10,8 @@
     166,
     165
   ],
-  "elf_bytes": 506731,
-  "elf_sha256": "9540ef39782c1b74a94e3f49236d39e8bcc90e9b269ba91e17e61e937f07866d",
+  "elf_bytes": 502635,
+  "elf_sha256": "48b2398218290202dc2d5f6663387b8e47e18d076f705ffb8a0ff12c93e45185",
   "preserved": {
     "bin/busybox": "aeeda86015e809106a5d247fd8504ac45e01bde0711f4d80af60fc2885ee923a",
     "lib/functions.sh": "9517db82e694624559c41f3773f3f18bf5d3cd1b0ffc41bfb514fa2c08d08062",
@@ -27,8 +27,8 @@
     "/bin/busybox"
   ],
   "squashfs_proxy_bytes": {
-    "delta": 212896,
-    "selected": 10419352,
+    "delta": 212380,
+    "selected": 10418836,
     "stock": 10206456
   }
 }

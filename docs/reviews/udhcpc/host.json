@@ -1,5 +1,6 @@
 {
   "controls_rejected": [
+    "unlisted-renewal",
     "missing-repeat",
     "effect-order",
     "duplicate-key",
@@ -12,17 +13,18 @@
     "wire-body",
     "ip-checksum",
     "udp-checksum",
+    "missing-secs",
     "unexpected-secs"
   ],
   "projected": {
     "secs": 3,
-    "xid": 70
+    "xid": 100
   },
-  "sha256": "e9269ac214a4df788812fdcdeef905b92f4a8fee4e410ad94094f289bb53deaf",
+  "sha256": "f39f8809d899c5bb1f951acbb1f187b8b53fef75e2168950d9cb6ba228a63104",
   "totals": {
-    "cases": 91,
+    "cases": 101,
     "exact": 68,
-    "frames": 275,
-    "hooks": 252
+    "frames": 325,
+    "hooks": 284
   }
 }

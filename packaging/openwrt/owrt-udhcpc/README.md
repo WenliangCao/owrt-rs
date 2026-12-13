@@ -33,6 +33,7 @@ needs a persistent staging filesystem), with several GiB free:
 
 ```sh
 set -eu
+umask 022
 REPO=$PWD
 SDK="$WORK/sdk"
 mkdir "$SDK"
@@ -48,7 +49,12 @@ make -C "$SDK" package/owrt-udhcpc/compile V=s -j1 \
   V1_CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
   V1_RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
   OWRT_COMPONENTS_SOURCE="$REPO/components"
-(cd "$WORK" && python3 -B "$REPO/tools/udhcpc/package_check.py" "$SDK" "$WORK/root.sq")
+(
+  cd "$WORK"
+  sha256sum "$SDK"/bin/packages/aarch64_cortex-a53/base/owrt-udhcpc*.apk > apks.sha256
+  python3 -B "$REPO/tools/udhcpc/package_check.py" "$SDK" "$WORK/root.sq"
+  sha256sum -c apks.sha256
+)
 ```
 
 This is a non-default SDK package target, **not** `make image`. Build
@@ -63,7 +69,11 @@ script) against the staged tree at the same install/pre-remove points.
 QEMU runs the selected guest program with argv[0] `udhcpc` explicitly, never
 following a guest-absolute symlink on the host. A help and rejected-config
 check are **not a lease test**. Repacked XZ sizes include the changed APK
-database, not device flash blocks, a release image or a sysupgrade.
+database, not device flash blocks, a release image or a sysupgrade. Treat
+the byte delta as one observation, not an acceptance threshold: permission
+masks, build metadata and the database can change it. Use a private SDK
+output or immutable copy for the whole check; never rebuild into the same
+directory concurrently. Discard results if either APK digest changes.
 
 ## Selection and rollback contract
 

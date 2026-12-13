@@ -49,7 +49,10 @@ the C oracle at bind and four renewals. It is byte-identical to the
 (blob `32b49bfe159cad634a4715948fb2b87575de1184`). The event owner reports
 that adding `INTERFACE=wan ZONE=wan IFACE6RD=1 CUSTOMROUTES=192.0.2.0/24`
 gave identical ordered 1,360 B `notify_proto` then 232 B `add_dynamic`
-records from the release script and host/SDK Rust consumers. That is a
+records from the release script and host/SDK Rust consumers. The [consumer's recorded row](https://github.com/WenliangCao/owrt-rs/blob/537fafe34b6afe9e4af3e20459bdba9b622516af/docs/reviews/wan-dhcp-events/replay.csv)
+is `4,producer,bound,native`, two calls, aggregate SHA-256
+`bc192ed7812840c16dbefc462b829ce8ecf73054ae9d5a6c12fcd1519484df5c`.
+This is a
 **separate snapshot replay**, not a client-to-router run. To repeat on that
 consumer commit, use `python3 -IB tools/wan-events/run.py --producers-only
 --release "$V" --libubox "$LIBUBOX" --staging "$SDK/staging_dir" --output NEW_DIR`
@@ -59,17 +62,17 @@ with its pinned inputs; see `producers.csv`. These inputs are not needed here.
 
 | Check | Result | What it covers |
 |---|---:|---|
-| [Host](host.json), [Filogic SDK/QEMU](sdk.json), each | 91/91 cases; 275 sends; 252 callbacks | real main-loop, CLI, serializer, option and environment semantics inside offline adapters |
-| No projected exceptions | 68/91 | same ordered effects after sorting environment keys and independently validating raw checksums |
-| Explicit differences | 70 XIDs; 3 `secs` values | exact per-frame deterministic draws and elapsed times, not an ignored field |
-| Comparator controls | 13/13 rejected on each architecture | missing repeat, reordering, duplicate key, path, value, action, clock, destination, XID, body, IPv4 sum, UDP sum, elapsed seconds |
-| Client tests | host 26 + 1 CLI; AArch64 25 | host-only real custom script with spaces and exit 17; AArch64 CLI probed separately via packaged binary |
+| [Host](host.json), [Filogic SDK/QEMU](sdk.json), each | 101/101 cases; 325 sends; 284 callbacks | real main-loop, CLI, serializer, option and environment semantics inside offline adapters |
+| No projected exceptions | 68/101 | same ordered effects after sorting environment keys and independently validating raw checksums |
+| Explicit differences | 100 XIDs; 3 `secs` values | exact per-frame deterministic draws and elapsed times, not an ignored field |
+| Comparator controls | 15/15 rejected on each architecture | missing repeat, reordering, duplicate key, path, value, action, clock, destination, XID, body, IPv4 sum, UDP sum, elapsed seconds, unregistered exception and incomplete clock vector |
+| Client tests | host 28 + 1 CLI; AArch64 27 | host-only real custom script with spaces and exit 17; AArch64 CLI probed separately via packaged binary |
 | Platform signals | 1 each | real ordered USR1/USR2 and TERM under full pipe; same inner test, not a double count of the host isolation wrapper |
 | Build gates | 13 rust-check tests; SDK ABI assertions; fmt and Clippy | host client/platform/tools; AArch64 client/platform Clippy |
 
 The digest over the ordered case name, argv, both input traces, both raw
 effect logs and expected exit status is identical on host and target ISA:
-`e9269ac214a4df788812fdcdeef905b92f4a8fee4e410ad94094f289bb53deaf`.
+`f39f8809d899c5bb1f951acbb1f187b8b53fef75e2168950d9cb6ba228a63104`.
 The checker independently verifies each result code and requires exceptions
 to occur. In particular, `b-trumps-n` frames 3 and 4 reset 29 → 0 seconds,
 and `release-at-exit` frame 2 resets 5 → 0 (zero-based). The new client
@@ -97,6 +100,57 @@ DNS list's concatenation rules. Other cases include 120 consecutive renewals,
 stale replies, fractional deadlines, link replacement and failure injection.
 Finite exploration is not an unbounded convergence proof.
 
+### Falsifying the first revision
+
+The [independent review](https://github.com/WenliangCao/owrt-rs/pull/29#issuecomment-7678174959)
+and the author reproduced an early withdrawal at `3db0c9a4`. With no
+option 54 (or an explicit zero), the destination must be broadcast. The
+first revision treated that as a transition to Rebind, spending a rebind
+attempt too early and ignoring a second manual renew. Now the destination
+only determines the receiver and sender. Renew still owns the initial
+request; an unsuccessful send goes through the same lease-budget decision
+as a missing reply, but without charging a timeout.
+
+Ten new differential cases fail against that revision: each of absent and
+zero server ID, crossed with the following five scenarios. The independent
+Rust monitor also checks the active address, XID continuity and callbacks.
+
+| Scenario | Patched C and corrected Rust, seconds after bind |
+|---|---|
+| 60 s, first replies lost | Renew at 30; Rebind at 33, 36 and 39; an ACK at 39 still produces `renew` rather than `deconfig` |
+| 60 s, first send failed | failed Renew at 30; Rebind immediately at 30, then 33 and 36 |
+| 3,600 s, lost reply | 1,800 then 2,701 (the first wait consumed three seconds) |
+| 3,600 s, first send failed | 1,800 then 2,700 (no wait) |
+| two consecutive USR1 | first sends a broadcast Renew; second deconfigures, starts discovery and can bind again |
+
+For the negative run, point `OLD` at an independent checkout of
+`3db0c9a4fd55638b21e9d4c6a378433bfb23bb8e`, run the current reproduction
+below, then run these commands from the **current** checkout. The second
+command must exit nonzero and report ten differences:
+
+```sh
+(cd "$OLD" && CARGO_NET_OFFLINE=true python3 -B tools/udhcpc/build_replay.py "$SCRATCH/old-client")
+python3 -B tools/udhcpc/differential.py "$SCRATCH/replay/host-c/udhcpc" "$SCRATCH/old-client/udhcpc/target/release/udhcpc-rs"
+```
+
+Two additional checker mutations initially slipped through: changing the
+case name while retaining its XID exception flag, or keeping only one of
+the two required `b-trumps-n` elapsed-time resets. The verifier now requires
+a registered vector, every specified position and every named case. Both
+mutations are included in the 15 rejected controls.
+
+A separate [whole-second monitor](../../../tools/udhcpc/renew_boundary.py)
+crosses leases 58…69 s with known, absent and zero server IDs, and a local
+failure versus a missing reply. It checks the next two request times and
+destinations against arithmetic independent of the client, exact XID draws,
+and C/Rust effect equality. All 72 host pairs passed, including residual
+budgets 29, 30 and 31 seconds. This overlaps the main corpus; do not sum
+these counts. After the normal build:
+
+```sh
+python3 -BOO tools/udhcpc/renew_boundary.py "$SCRATCH/replay"
+```
+
 ## Cost and trade-offs
 
 [First sample](bench.json) and [independent repeat](bench-repeat.json) on
@@ -105,9 +159,9 @@ CPU**, not wall latency, a real A53 measurement or a whole-system speedup.
 
 | Workload, keys; renewals/process | C → Rust median µs, run 1 | paired change / floor | C → Rust median µs, run 2 | paired change / floor |
 |---|---:|---:|---:|---:|
-| basic, 9; 16,000 | 28.96 → 12.79 | −55.69% / 20.68% | 25.09 → 11.71 | −52.60% / 9.30% |
-| WAN, 24; 8,000 | 124.29 → 51.16 | −63.70% / 21.20% | 103.71 → 33.87 | −66.14% / 13.87% |
-| 80 opaque options, 85; 2,500 | 87.81 → 12.86 | −83.55% / 26.81% | 462.35 → 87.24 | −80.49% / 10.68% |
+| basic, 9; 16,000 | 28.14 → 12.49 | −56.24% / 13.84% | 27.97 → 11.46 | −54.51% / 16.46% |
+| WAN, 24; 8,000 | 115.07 → 35.07 | −69.60% / 5.61% | 109.72 → 34.81 | −68.04% / 9.69% |
+| 80 opaque options, 85; 2,500 | 473.80 → 90.05 | −81.39% / 14.98% | 449.92 → 92.50 | −80.80% / 6.93% |
 
 Each run warms both binaries, pins one logical CPU and records seven
 C/Rust/Rust/C blocks per workload. The CPU metric is the change in
@@ -116,7 +170,7 @@ is the median of `100 × ((B1+B2)/(A1+A2) − 1)`, not the ratio of pooled
 medians. The floor is max(5%, median absolute C/C change, median absolute
 Rust/Rust change). Counters check the final simulated time, total sends,
 hooks and variable count on every run. Results clear the floor in both
-samples, but the large absolute drift, especially for the last workload,
+samples, but background contention on this shared host
 precludes ranking workloads or extrapolating cycles. The measurement
 includes process setup, adapter overhead, formatting and constructing a
 Command vs installing and releasing C's environment. No live sockets,
@@ -132,19 +186,33 @@ Separately linked `malloc/calloc/realloc` counters subtract the 0-renewal
 run and require equal increments for 0→N and N→2N. They omit hidden libc
 calls and are not live memory. JSON rows hold calls, requested bytes, RSS,
 PSS and VmHWM (last three in KiB), sampled at exit. At 8,000 WAN renewals,
-RSS/PSS/high water were 812/186/820 → 1,072/437/1,076 in run 1 and
-808/182/816 → 1,140/504/1,144 in run 2. **More bytes requested and more
+RSS/PSS/high water were 812/179/820 → 1,072/431/1,076 in run 1 and
+808/169/816 → 1,080/436/1,084 in run 2. **More bytes requested and more
 resident memory**, even where directly counted calls decrease. These
 different linked replay executables are not a device RAM estimate.
 
-[Package evidence](package.json): a 506,731 B stripped target executable,
-270,520 B base APK and 813 B selector. A fixed-time XZ repack of the public
-root with APK metadata changed 10,206,456 → 10,419,352 B (**+212,896 B**).
-Do not add APK sizes to that delta. This is not a signed image size. The
+[Package evidence](package.json): a 502,635 B stripped target executable,
+270,310 B base APK and 813 B selector. In this run (umask 022) a fixed-time XZ
+repack of the public root including APK metadata changed 10,206,456 → 10,418,836 B (**+212,380 B**).
+Do not add APK sizes to that delta. It is an observation, not an exact
+size gate or a signed image. Permission and package metadata can move it. The
 staged inventory changed 165 → 166 → 167 → 166 → 165. Both staged APK
 transactions and the release's alternatives function were exercised;
 package maintainer scripts were not. QEMU executed the selected program's
 help and rejected configuration; the BusyBox and script hashes survived.
+
+The staged executable matches [0017](../../decisions/0017-release-profile-opt3-static.md):
+ELF64 little-endian AArch64 EXEC, no program interpreter or dynamic section.
+The original BusyBox still needs libc and libgcc_s; no library eviction
+is assumed. To inspect after the SDK build, with a new scratch directory:
+
+```sh
+mkdir "$WORK/check-elf"
+"$SDK/staging_dir/host/bin/apk" extract --allow-untrusted --no-chown \
+  --destination "$WORK/check-elf" "$SDK/bin/packages/aarch64_cortex-a53/base/owrt-udhcpc-0.1.0-r1.apk"
+readelf -h -l -d "$WORK/check-elf/usr/sbin/udhcpc-rs"
+```
+
 The measured footprint and small expected event frequency are reasons to
 leave activation optional.
 
