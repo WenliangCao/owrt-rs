@@ -106,6 +106,38 @@ differences in render PSS are not evidence of lower resident memory.
 overhead: empty vs schema medians 402,544 / 609,778 child CPU µs. They
 are an independent process floor, not a basis for a target speed ratio.
 
+### Rechecks after independent corrections
+
+The [beamforming-corrected pass](data/handler-corrected.csv) used the
+source at `61309a7f`, the same six workloads and the preregistered
+1,536-invocation plan. Only multi-AP (55.30 → 7.11 ms, 49.5% gate),
+AP + STA (83.60 → 14.15 ms, 65.7%) and prior token (91.73 → 11.87 ms,
+80.8%) cleared the CPU noise gate. One AP (57.61 → 7.92 ms, 110.9%),
+transition (80.94 → 12.43 ms, 107.1%) and empty (5.85 → 4.14 ms, 74.7%)
+were unresolved. Neither a large median gap nor a passing prior run is
+enough. These are isolated host renders, not total system CPU.
+
+The [final HE pass](data/handler-he.csv) on `735a3772` followed the
+same protocol (1,536 fresh invocations; plan extension `b4db38e3`).
+**No final render CPU result clears its noise threshold.** The gaps
+below are observed medians only. In particular this experiment does
+not establish a system speedup, and no further run was selected to
+obtain a favorable outcome.
+
+| Workload | CPU ms A → B | Same-code noise A / B | Required gap | VmHWM KiB A → B | PSS KiB A → B |
+|---|---:|---:|---:|---:|---:|
+| Empty | 2.85 → 2.42 | 20.0 / 19.4% | 59.9% | 1,164 → 1,300 | 478 → 748 |
+| One AP | 40.45 → 5.77 | 40.7 / 45.7% | 137.0% | 2,604 → 2,444 | 1,849.5 → 1,769 |
+| Three APs | 40.09 → 4.01 | 40.2 / 54.2% | 162.6% | 2,616 → 2,456 | 1,852 → 1,772 |
+| AP + STA | 39.38 → 4.91 | 22.8 / 32.7% | 98.2% | 2,608 → 2,476 | 1,844 → 1,791 |
+| Transition | 32.35 → 5.40 | 42.8 / 17.2% | 128.3% | 2,624 → 2,440 | 1,861 → 1,757 |
+| Prior antenna token | 47.45 → 6.92 | 53.0 / 32.0% | 159.1% | 2,604 → 2,474 | 1,841 → 1,791 |
+
+The empty diagnostic process costs an additional 270 KiB PSS. Even though
+render samples have smaller PSS on B, the real change is from a temporary
+interpreter to a larger resident daemon with a transient worker. That
+trade-off requires time-aligned, whole-system measurements on the target.
+
 ## 4. Firmware comparison scope
 
 A release-style cross-build and the same-compressor userspace comparison

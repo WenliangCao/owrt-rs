@@ -240,8 +240,9 @@ components/netifd/src/wifi/radio.rs,82,rates,1,0,0,0,1
 components/netifd/src/wifi/radio.rs,119,flags,1,0,0,0,1
 components/netifd/src/wifi/radio.rs,130,ht,1,0,0,0,1
 components/netifd/src/wifi/radio.rs,176,vht,1,0,0,0,1
-components/netifd/src/wifi/radio.rs,253,channel_layout,1,0,0,0,1
-components/netifd/src/wifi/radio.rs,305,capabilities,1,0,0,0,1
+components/netifd/src/wifi/radio.rs,254,write_he,1,0,0,0,1
+components/netifd/src/wifi/radio.rs,270,channel_layout,1,0,0,0,1
+components/netifd/src/wifi/radio.rs,322,capabilities,1,0,0,0,1
 components/netifd/src/wifi/runtime.rs,54,spawn,1,0,0,0,1
 components/netifd/src/wifi/runtime.rs,87,remaining,1,0,0,0,1
 components/netifd/src/wifi/runtime.rs,95,executable,0,0,0,0,0

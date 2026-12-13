@@ -87,15 +87,16 @@ The accepted direct inputs explicitly set 29/151 device, 83/288 interface,
 ## Entry ledgers
 
 * [trace.py](../../../tools/wireless/trace.py) counts 146 named bodies
-  identified in the 14 specified release shell/ucode files. The initial
-  trace covered 146/146, 196,036 entries, with all nine generated JSON
-  files byte-identical after instrumentation. Top-level code, unnamed
+  identified in the 14 specified release shell/ucode files. With the
+  64 capability controls, **146/146**, 228,782 entries, all ten JSON
+  files byte-identical after instrumentation. The later option sweep
+  runs outside this instrumentation. Top-level code, unnamed
   callbacks and dependencies outside the selection are not denominators.
 * [native_trace.py](../../../tools/wireless/native_trace.py) inserts
   once-only markers into a disposable host checkout. Across `genl::`,
   `iwinfo::`, `wireless::` and `wifi::` (including the release oracle),
-  **233/322** selected named, non-const Rust bodies entered. Group counts
-  29, 18, 45, 194 overlap. The ledger records every zero. In particular
+  **234/323** selected named, non-const Rust bodies entered. Group counts
+  29, 18, 45, 195 overlap. The ledger records every zero. In particular
   all 29 selected daemon-main methods and five rpcd socket-owner methods
   were not observed in this run. The separate listener-backed test,
   AArch64 applet, SDK and CI executions are not merged into this number.

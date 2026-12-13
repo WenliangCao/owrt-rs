@@ -98,9 +98,10 @@ source remapping is enabled. Keep the output outside that slot.
    `results/data/*.csv`, not the output artifacts, into evidence only after
    checking the [frozen plan](PLAN.md) and [coverage boundaries](COVERAGE.md).
    Never discard trials that fail the noise gate. Results vary by host.
-   New results are `handler.csv` and `handler-corrected.csv`; the
-   historical first replication (`handler-replication.csv`) stays in Git,
-   but the runner does not relabel an additional trial as historical.
+   New results are `handler.csv` and `handler-he.csv`; the historical
+   first replication (`handler-replication.csv`) and first corrected run
+   (`handler-corrected.csv`) stay in Git. The runner does not relabel a
+   fresh trial as historical.
    Use `python3 -B tools/wireless/summary.py docs/reviews/native-wireless/data`
    to inspect all recorded trials independently of reproduction.
 
