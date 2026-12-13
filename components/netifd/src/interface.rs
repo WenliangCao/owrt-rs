@@ -150,11 +150,15 @@ impl Route {
 /// then sourcemask, table, source and target. netifd keeps routes in a vlist
 /// ordered by this, and the status prints them in that order.
 pub fn route_order(a: &Route, b: &Route) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    fn key_bytes(ip: IpAddr) -> Vec<u8> {
-        match ip {
-            IpAddr::V4(v) => v.octets().to_vec(),
-            IpAddr::V6(v) => v.octets().to_vec(),
+    // The vlist compares raw octets, not the address-family tag. Equal
+    // four-byte prefixes sort before the longer IPv6 key, as before.
+    fn addr_order(a: IpAddr, b: IpAddr) -> std::cmp::Ordering {
+        use IpAddr::{V4, V6};
+        match (a, b) {
+            (V4(a), V4(b)) => a.octets().cmp(&b.octets()),
+            (V6(a), V6(b)) => a.octets().cmp(&b.octets()),
+            (V4(a), V6(b)) => a.octets().as_slice().cmp(&b.octets()),
+            (V6(a), V4(b)) => a.octets().as_slice().cmp(&b.octets()),
         }
     }
     if a.mask != b.mask {
@@ -172,10 +176,7 @@ pub fn route_order(a: &Route, b: &Route) -> std::cmp::Ordering {
     if a.table != b.table {
         return a.table.cmp(&b.table);
     }
-    match key_bytes(a.source).cmp(&key_bytes(b.source)) {
-        Ordering::Equal => key_bytes(a.target).cmp(&key_bytes(b.target)),
-        o => o,
-    }
+    addr_order(a.source, b.source).then_with(|| addr_order(a.target, b.target))
 }
 
 /// A delegated prefix and what has been assigned out of it.
