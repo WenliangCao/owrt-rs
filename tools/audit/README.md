@@ -1,0 +1,108 @@
+# Offline engineering checks
+
+Run these scripts from the root of a trusted full checkout on disposable x86-64
+Linux. Fetch the PR history and tags, not just the merge commit. Snapshots use
+`git archive`, so uncommitted changes are not candidates. No image, target
+device or running service is needed. Keep the scratch directory outside the
+checkout; use a different path for every run. No test output belongs in Git.
+
+## Prepare inputs
+
+Use Bash, Python 3.10+, GNU tar, Git, curl, taskset, a C compiler, pkg-config,
+json-c **0.18** development files and `libjson-c.so.5`. Use the toolchain in
+`rust-toolchain.toml` and the repository's Cargo fork. Install in a fresh CI
+account: the installer writes `~/.local/bin/cargo`. With dependencies and
+upstream archives already cached, skip the downloads. The scripts themselves
+build offline, check versions and verify source archive hashes before use.
+
+```bash
+set -euo pipefail
+T=$(mktemp -d)
+mkdir "$T/ref"
+git rev-parse 'v0.4.1^{commit}' '9ff2a206^{commit}' '417b83b2^{commit}'
+sh tools/install_cargo.sh
+export PATH="$HOME/.local/bin:$PATH"
+cargo -V | grep -F 'huacnlee/cargo 0.103.0-1'
+rustc -V | grep -F 'rustc 1.100.1 '
+for m in components/*/Cargo.toml tools/benchmark/Cargo.toml; do
+  cargo fetch --locked --manifest-path "$m"
+done
+for input in libubox:7dd12784 ubus:24864e78 ubox:6f78fa49 uci:66127cd7 \
+  uhttpd:373145f72c884c36a2b16f7f47e74ffae06bd754; do
+  name=${input%:*}
+  curl -fsSL "https://codeload.github.com/openwrt/$name/tar.gz/${input#*:}" -o "$T/ref/$name.tar.gz"
+done
+```
+
+## Native Linux
+
+Use default Cargo target directories, no target override or custom compiler
+flags. The HTTP profile runs **only** its in-memory `head_` stages. Local
+broker stages use anonymous Unix socket pairs, not listeners.
+
+```bash
+python3 -B tools/audit/measure.py "$T/bench"
+python3 -B tools/audit/mutate.py "$T/mutations"
+python3 -B tools/test_r1_reference_oracle.py
+python3 -BOO tools/test_r1_reference_oracle.py
+cargo test --offline --locked --manifest-path components/httpd/Cargo.toml \
+  --bin httpd-rs -- http::head_cache_tests:: peeked_heads_reset masking_preserves
+cargo test --offline --locked --manifest-path components/ubus/Cargo.toml --lib -- \
+  large_body_keeps_header_deadline server_io_budget request_deadline reply_data_keeps
+cargo test --offline --locked --manifest-path components/dnsmasq/Cargo.toml --lib -- \
+  dns::cache::tests:: dns::cache::name_index::tests:: dns::cache::prefetch_math_tests::
+compare() {
+  for check in wire uci http ubusd_acl; do
+    python3 -B "tools/audit/check_$check.py" "$T/ref" "$T/$1-$check"
+  done
+}
+compare native
+```
+
+* `measure.py`: defaults to the first permitted CPU; use `--cpu N` to pin
+  another one. Nine alternating pairs, same examples on archived v0.4.1 and
+  HEAD with call-site adaptations only. `summary.csv` contains median ns/op,
+  median absolute deviations and paired wins. Host and cache use process CPU
+  time; HTTP and broker stages use elapsed time. The heap CSVs and raw stage
+  files report allocator requests, **not** RSS. Do not interpret these as
+  end-to-end, device or C vs Rust speed measurements.
+* `mutate.py`: individual edits against passing controls on 9ff2a206 and HEAD.
+  A build error, missing control or timeout invalidates the run. This is a
+  targeted sensitivity check, not a repository-wide mutation score.
+* `check_wire.py`: digest, blob, JSON, history and log policy. The Rust
+  before/after byte comparison is separate from the C comparison. Pin the
+  eleven C ring sentinels and the pre-fix duplicate-field witness explicitly.
+* `check_uci.py`: CLI and reload baseline bytes. Only the temporary Rust
+  dispatch adapter is replaced by a capture sink, not a real ubus delivery.
+* `check_http.py`: positive request headers with C dispatch replaced by a
+  counter. `check_ubusd_acl.py`: synthetic identities and ACL projections.
+  Neither tests a daemon startup or an actual account.
+
+## AArch64 cross-check
+
+In the same shell, with the matching Rust target, zstd and qemu-aarch64
+available (tested with QEMU 10.0.13), run the following in a subshell.
+The json-c reference and the C ACL projection stay on the host. Do not
+compare QEMU timings with native performance.
+
+```bash
+(
+  file=openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+  curl -fsSL "https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/$file" -o "$T/sdk.zst"
+  echo "1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e  $T/sdk.zst" | sha256sum -c -
+  tar --zstd -xf "$T/sdk.zst" -C "$T" --wildcards '*/staging_dir/toolchain-aarch64*' '*/staging_dir/target-aarch64*' '*/staging_dir/host/lib/*'
+  export STAGING_DIR="$(realpath "$T"/openwrt-sdk-*/staging_dir)"
+  export TOOLCHAIN="$(realpath "$STAGING_DIR"/toolchain-*)"
+  export CARGO_BUILD_TARGET=aarch64-unknown-linux-musl
+  export CC_aarch64_unknown_linux_musl="$TOOLCHAIN/bin/aarch64-openwrt-linux-musl-gcc"
+  export AR_aarch64_unknown_linux_musl="$TOOLCHAIN/bin/aarch64-openwrt-linux-musl-ar"
+  export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$CC_aarch64_unknown_linux_musl"
+  export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="$(command -v qemu-aarch64)"
+  export QEMU_LD_PREFIX="$TOOLCHAIN"
+  compare sdk
+  python3 -B tools/audit/size_sdk.py "$T/size"
+)
+```
+
+`sizes.csv` compares default-feature service ELFs at 9ff2a206 and HEAD with
+the same linker flags. These are not PGO, packaged or compressed image sizes.
