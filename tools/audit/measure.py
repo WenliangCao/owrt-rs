@@ -15,6 +15,7 @@ import subprocess as sp
 
 from offline import cargo, snapshot
 
+HISTORY = "tools/owrt-tools"
 HOST = "tools/benchmark"
 CACHE = "components/dnsmasq"
 HTTP = "components/httpd"
@@ -23,6 +24,7 @@ BROKER = "components/ubusd"
 
 # Empty argument list: process CPU clock, otherwise elapsed-time CSV.
 RUNS = {
+    "history": (HISTORY, "history_time", []),
     "host": (HOST, "host_paths", []),
     "cache": (CACHE, "cache_paths", []),
     "head": (HTTP, "profile", ["36000", "head_"]),
@@ -124,14 +126,27 @@ def main():
     out = args.output.resolve()
     out.mkdir()
     roots = {name: out / name for name in ["old", "new"]}
+    paths = ["components", HOST]
+    if "history" in args.groups:
+        paths.extend([HISTORY, "docs/history/commit-map-20261020.txt"])
     for name, rev in [("old", "v0.4.1"), ("new", args.candidate)]:
-        print(name, snapshot(roots[name], rev, "components", HOST), flush=True)
+        print(name, snapshot(roots[name], rev, *paths), flush=True)
     adapt(roots["old"], roots["new"])
     build = {(RUNS[g][0], RUNS[g][1]) for g in args.groups}
     memory = [(HOST, "host_heap"), (BUS, "lookup_memory")] if "host" in args.groups else []
+    if "history" in args.groups:
+        memory.append((HISTORY, "history_heap"))
     for name, tree in roots.items():
+        if "history" in args.groups:
+            examples = tree / HISTORY / "examples"
+            examples.mkdir(exist_ok=True)
+            for src in ["history_time.rs", "history_heap.rs"]:
+                shutil.copyfile(Path(__file__).with_name(src), examples / src)
         for crate, example in sorted(build.union(memory)):
             cargo(tree / crate, "build", "--quiet", "--release", "--example", example)
+        if "history" in args.groups:
+            sp.run([executable(tree, HISTORY, "history_time"), "--verify-map"],
+                   check=True, timeout=180)
         for crate, example in memory:
             data = sp.check_output([executable(tree, crate, example)], timeout=60)
             (out / f"{example}-{name}.csv").write_bytes(data)

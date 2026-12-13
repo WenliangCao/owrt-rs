@@ -24,7 +24,7 @@ sh tools/install_cargo.sh
 export PATH="$HOME/.local/bin:$PATH"
 cargo -V | grep -F 'huacnlee/cargo 0.103.0-1'
 rustc -V | grep -F 'rustc 1.100.1 '
-for m in components/*/Cargo.toml tools/benchmark/Cargo.toml; do
+for m in components/*/Cargo.toml tools/benchmark/Cargo.toml tools/owrt-tools/Cargo.toml; do
   cargo fetch --locked --manifest-path "$m"
 done
 for input in libubox:7dd12784 ubus:24864e78 ubox:6f78fa49 uci:66127cd7 \
@@ -62,10 +62,14 @@ compare native
 * `measure.py`: defaults to the first permitted CPU; use `--cpu N` to pin
   another one. Nine alternating pairs, same examples on archived v0.4.1 and
   HEAD with call-site adaptations only. `summary.csv` contains median ns/op,
-  median absolute deviations and paired wins. Host and cache use process CPU
-  time; HTTP and broker stages use elapsed time. The heap CSVs and raw stage
+  median absolute deviations and paired wins. Host, history and cache use process
+  CPU time; HTTP and broker stages use elapsed time. The heap CSVs and raw stage
   files report allocator requests, **not** RSS. Do not interpret these as
   end-to-end, device or C vs Rust speed measurements.
+  The host-only `--groups history` check first resolves every historical
+  mapping outside the timed interval. It then times a middle-row lookup,
+  including reading and validating the complete file on each call. Its
+  heap CSV reports name, retained bytes, peak bytes, allocs, reallocs.
 * `mutate.py`: individual edits against passing controls on 9ff2a206 and HEAD.
   A build error, missing control or timeout invalidates the run. This is a
   targeted sensitivity check, not a repository-wide mutation score.
