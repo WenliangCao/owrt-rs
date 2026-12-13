@@ -1,0 +1,34 @@
+{
+  "apk_bytes": {
+    "owrt-udhcpc": 270310,
+    "owrt-udhcpc-use": 813
+  },
+  "apk_inventory": [
+    165,
+    166,
+    167,
+    166,
+    165
+  ],
+  "elf_bytes": 502635,
+  "elf_sha256": "48b2398218290202dc2d5f6663387b8e47e18d076f705ffb8a0ff12c93e45185",
+  "preserved": {
+    "bin/busybox": "aeeda86015e809106a5d247fd8504ac45e01bde0711f4d80af60fc2885ee923a",
+    "lib/functions.sh": "9517db82e694624559c41f3773f3f18bf5d3cd1b0ffc41bfb514fa2c08d08062",
+    "lib/netifd/dhcp.script": "8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1",
+    "lib/netifd/proto/dhcp.sh": "34fe54e96fddddd1f4edc4f5fd41572f3950dbe284ec72d7e5d66c1872db5b3a",
+    "usr/share/udhcpc/default.script": "ef25c434f69211932e9bd2e4f5eed92ba2461a4b4d08e343f390ef08e274bba9"
+  },
+  "root_sha256": "c45689d41e3de807aeefd69b91e5b479a5f6e0938053b91901e905670d8d7ec6",
+  "selector": [
+    "../bin/busybox",
+    "../bin/busybox",
+    "/usr/sbin/udhcpc-rs",
+    "/bin/busybox"
+  ],
+  "squashfs_proxy_bytes": {
+    "delta": 212380,
+    "selected": 10418836,
+    "stock": 10206456
+  }
+}

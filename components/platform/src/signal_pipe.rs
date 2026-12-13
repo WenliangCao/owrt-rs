@@ -34,7 +34,11 @@ impl SignalPipe {
     }
 
     pub(crate) fn wake(&self) {
-        crate::unix::wake(self.writer.load(Ordering::SeqCst), self.byte);
+        self.wake_with(self.byte);
+    }
+
+    pub(crate) fn wake_with(&self, byte: u8) {
+        crate::unix::wake(self.writer.load(Ordering::SeqCst), byte);
     }
 
     pub(crate) fn drain(&self) {
