@@ -1,4 +1,337 @@
 run,metric,values
+busM,isolated,
+busM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+busM,phase,before
+busM,sha256,641d2ae5e3b30f61b563aaf78eaa2efc0e2c47d5a600f47a8cc0bbb877899902
+busM,fd,10
+busM,sha256,ffabe532753e5cb78261c401eca80f71c36866194e3649b08dd59a14430de268
+busM,fd,13
+busM,sha256,dbceffc9986d0c687c77adca9d29d5acd6c57bfec5a99e091fe59adfb6b406b4
+busM,fd,8
+busM,sha256,1e829b05236448094800790315c48e2919794187e323e250fd0dc26370b8531c
+busM,fd,7
+busM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+busM,fd,12
+busM,delivered,before
+busM,phase,idle
+busM,sha256,641d2ae5e3b30f61b563aaf78eaa2efc0e2c47d5a600f47a8cc0bbb877899902
+busM,fd,10
+busM,sha256,ffabe532753e5cb78261c401eca80f71c36866194e3649b08dd59a14430de268
+busM,fd,13
+busM,sha256,dbceffc9986d0c687c77adca9d29d5acd6c57bfec5a99e091fe59adfb6b406b4
+busM,fd,8
+busM,sha256,1e829b05236448094800790315c48e2919794187e323e250fd0dc26370b8531c
+busM,fd,7
+busM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+busM,fd,12
+busM,delivered,idle
+busM,phase,after
+busM,sha256,641d2ae5e3b30f61b563aaf78eaa2efc0e2c47d5a600f47a8cc0bbb877899902
+busM,fd,10
+busM,sha256,ffabe532753e5cb78261c401eca80f71c36866194e3649b08dd59a14430de268
+busM,fd,14
+busM,sha256,dbceffc9986d0c687c77adca9d29d5acd6c57bfec5a99e091fe59adfb6b406b4
+busM,fd,8
+busM,sha256,1e829b05236448094800790315c48e2919794187e323e250fd0dc26370b8531c
+busM,fd,7
+busM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+busM,fd,12
+busM,delivered,after
+busM,phase,again
+busM,sha256,641d2ae5e3b30f61b563aaf78eaa2efc0e2c47d5a600f47a8cc0bbb877899902
+busM,fd,10
+busM,sha256,ffabe532753e5cb78261c401eca80f71c36866194e3649b08dd59a14430de268
+busM,fd,14
+busM,sha256,dbceffc9986d0c687c77adca9d29d5acd6c57bfec5a99e091fe59adfb6b406b4
+busM,fd,8
+busM,sha256,1e829b05236448094800790315c48e2919794187e323e250fd0dc26370b8531c
+busM,fd,7
+busM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+busM,fd,12
+busM,delivered,again
+busM,identical,
+busV,isolated,
+busV,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+busV,phase,before
+busV,sha256,e3c577159b807d94ad82ffd3cf7f4ce0eff85163273d61c21d3ae95243177576
+busV,fd,10
+busV,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+busV,fd,13
+busV,sha256,96e30eb7bae3b333865b7d2cfbb74cf4f4845b202552d32fb5105c61fba8262a
+busV,fd,8
+busV,sha256,4ae52b25706077db79f1cd13db4969c4ed081fb67d8e016c7801f8322d8fc63f
+busV,fd,7
+busV,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+busV,fd,12
+busV,delivered,before
+busV,phase,idle
+busV,sha256,e3c577159b807d94ad82ffd3cf7f4ce0eff85163273d61c21d3ae95243177576
+busV,fd,10
+busV,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+busV,fd,13
+busV,sha256,96e30eb7bae3b333865b7d2cfbb74cf4f4845b202552d32fb5105c61fba8262a
+busV,fd,8
+busV,sha256,4ae52b25706077db79f1cd13db4969c4ed081fb67d8e016c7801f8322d8fc63f
+busV,fd,7
+busV,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+busV,fd,12
+busV,delivered,idle
+busV,phase,after
+busV,sha256,e3c577159b807d94ad82ffd3cf7f4ce0eff85163273d61c21d3ae95243177576
+busV,fd,10
+busV,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+busV,fd,14
+busV,sha256,96e30eb7bae3b333865b7d2cfbb74cf4f4845b202552d32fb5105c61fba8262a
+busV,fd,8
+busV,sha256,4ae52b25706077db79f1cd13db4969c4ed081fb67d8e016c7801f8322d8fc63f
+busV,fd,7
+busV,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+busV,fd,12
+busV,delivered,after
+busV,phase,again
+busV,sha256,e3c577159b807d94ad82ffd3cf7f4ce0eff85163273d61c21d3ae95243177576
+busV,fd,10
+busV,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+busV,fd,14
+busV,sha256,96e30eb7bae3b333865b7d2cfbb74cf4f4845b202552d32fb5105c61fba8262a
+busV,fd,8
+busV,sha256,4ae52b25706077db79f1cd13db4969c4ed081fb67d8e016c7801f8322d8fc63f
+busV,fd,7
+busV,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+busV,fd,12
+busV,delivered,again
+busV,identical,
+chainH,isolated,
+chainH,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+chainH,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+chainH,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+chainH,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+chainH,sha256,770f10265eb34f9d818f0d2952ab30c29220e13d169dd7aed5a700b3edc3454f
+chainH,stage,cold 53
+chainH,answer,0 0 44 1297
+chainH,answer,1 1 44 513
+chainH,answer,2 0 44 288
+chainH,answer,3 1 44 446
+chainH,answer,4 0 44 275
+chainH,answer,5 1 44 436
+chainH,answer,6 0 44 282
+chainH,answer,7 1 44 435
+chainH,answer,8 0 44 278
+chainH,answer,9 1 44 433
+chainH,answer,10 0 44 276
+chainH,answer,11 1 44 430
+chainH,queries,1 0
+chainH,stage,warm 53
+chainH,answer,0 0 44 286
+chainH,answer,1 1 44 485
+chainH,answer,2 0 44 310
+chainH,answer,3 1 44 444
+chainH,answer,4 0 44 281
+chainH,answer,5 1 44 474
+chainH,answer,6 0 44 319
+chainH,answer,7 1 44 490
+chainH,answer,8 0 44 487
+chainH,answer,9 1 44 470
+chainH,answer,10 0 44 287
+chainH,answer,11 1 44 439
+chainH,queries,1 0
+chainH,stage,expired 53
+chainH,answer,0 0 44 1118
+chainH,answer,1 1 44 488
+chainH,answer,2 0 44 286
+chainH,answer,3 1 44 439
+chainH,answer,4 0 44 279
+chainH,answer,5 1 44 432
+chainH,answer,6 0 44 273
+chainH,answer,7 1 44 424
+chainH,answer,8 0 44 275
+chainH,answer,9 1 44 432
+chainH,answer,10 0 44 280
+chainH,answer,11 1 44 429
+chainH,queries,2 0
+chainH,stage,change 54
+chainH,answer,0 0 44 1095
+chainH,answer,1 1 44 500
+chainH,answer,2 0 44 299
+chainH,answer,3 1 44 476
+chainH,answer,4 0 44 343
+chainH,answer,5 1 44 490
+chainH,answer,6 0 44 286
+chainH,answer,7 1 44 436
+chainH,answer,8 0 44 347
+chainH,answer,9 1 44 456
+chainH,answer,10 0 44 295
+chainH,answer,11 1 44 435
+chainH,queries,2 1
+chainH,stage,rollback 53
+chainH,answer,0 0 44 1172
+chainH,answer,1 1 44 493
+chainH,answer,2 0 44 300
+chainH,answer,3 1 44 437
+chainH,answer,4 0 44 287
+chainH,answer,5 1 44 657
+chainH,answer,6 0 44 301
+chainH,answer,7 1 44 442
+chainH,answer,8 0 44 336
+chainH,answer,9 1 44 455
+chainH,answer,10 0 44 281
+chainH,answer,11 1 44 435
+chainH,queries,3 1
+chainH,stopped,
+chainM,isolated,
+chainM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+chainM,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+chainM,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+chainM,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+chainM,sha256,1864fa967e5a5c2ea4d52f8bcf6fcd793bc99dbe845a92605419886b14aadbcd
+chainM,stage,cold 53
+chainM,answer,0 0 44 1249
+chainM,answer,1 1 44 604
+chainM,answer,2 0 44 199
+chainM,answer,3 1 44 473
+chainM,answer,4 0 44 292
+chainM,answer,5 1 44 439
+chainM,answer,6 0 44 285
+chainM,answer,7 1 44 431
+chainM,answer,8 0 44 284
+chainM,answer,9 1 44 437
+chainM,answer,10 0 44 339
+chainM,answer,11 1 44 452
+chainM,queries,1 0
+chainM,stage,warm 53
+chainM,answer,0 0 44 277
+chainM,answer,1 1 44 488
+chainM,answer,2 0 44 298
+chainM,answer,3 1 44 442
+chainM,answer,4 0 44 292
+chainM,answer,5 1 44 434
+chainM,answer,6 0 44 290
+chainM,answer,7 1 44 436
+chainM,answer,8 0 44 285
+chainM,answer,9 1 44 439
+chainM,answer,10 0 44 275
+chainM,answer,11 1 44 429
+chainM,queries,1 0
+chainM,stage,expired 53
+chainM,answer,0 0 44 1058
+chainM,answer,1 1 44 492
+chainM,answer,2 0 44 297
+chainM,answer,3 1 44 443
+chainM,answer,4 0 44 274
+chainM,answer,5 1 44 431
+chainM,answer,6 0 44 283
+chainM,answer,7 1 44 435
+chainM,answer,8 0 44 285
+chainM,answer,9 1 44 434
+chainM,answer,10 0 44 280
+chainM,answer,11 1 44 435
+chainM,queries,2 0
+chainM,stage,change 54
+chainM,answer,0 0 44 1116
+chainM,answer,1 1 44 489
+chainM,answer,2 0 44 304
+chainM,answer,3 1 44 441
+chainM,answer,4 0 44 290
+chainM,answer,5 1 44 435
+chainM,answer,6 0 44 287
+chainM,answer,7 1 44 440
+chainM,answer,8 0 44 279
+chainM,answer,9 1 44 437
+chainM,answer,10 0 44 282
+chainM,answer,11 1 44 429
+chainM,queries,2 1
+chainM,stage,rollback 53
+chainM,answer,0 0 44 1074
+chainM,answer,1 1 44 495
+chainM,answer,2 0 44 285
+chainM,answer,3 1 44 439
+chainM,answer,4 0 44 281
+chainM,answer,5 1 44 425
+chainM,answer,6 0 44 275
+chainM,answer,7 1 44 428
+chainM,answer,8 0 44 275
+chainM,answer,9 1 44 431
+chainM,answer,10 0 44 274
+chainM,answer,11 1 44 430
+chainM,queries,3 1
+chainM,stopped,
+chainV,isolated,
+chainV,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+chainV,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+chainV,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+chainV,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+chainV,sha256,5065a6420d1b16eb75aa83ab18c359fd9bde575996ba9f2c64be598f4177ade7
+chainV,stage,cold 53
+chainV,answer,0 0 44 1227
+chainV,answer,1 1 44 511
+chainV,answer,2 0 44 259
+chainV,answer,3 1 44 400
+chainV,answer,4 0 44 246
+chainV,answer,5 1 44 386
+chainV,answer,6 0 44 243
+chainV,answer,7 1 44 384
+chainV,answer,8 0 44 242
+chainV,answer,9 1 44 386
+chainV,answer,10 0 44 236
+chainV,answer,11 1 44 377
+chainV,queries,1 0
+chainV,stage,warm 53
+chainV,answer,0 0 44 261
+chainV,answer,1 1 44 443
+chainV,answer,2 0 44 255
+chainV,answer,3 1 44 399
+chainV,answer,4 0 44 247
+chainV,answer,5 1 44 424
+chainV,answer,6 0 44 303
+chainV,answer,7 1 44 424
+chainV,answer,8 0 44 243
+chainV,answer,9 1 44 388
+chainV,answer,10 0 44 242
+chainV,answer,11 1 44 531
+chainV,queries,1 0
+chainV,stage,expired 53
+chainV,answer,0 0 44 990
+chainV,answer,1 1 44 461
+chainV,answer,2 0 44 253
+chainV,answer,3 1 44 391
+chainV,answer,4 0 44 241
+chainV,answer,5 1 44 383
+chainV,answer,6 0 44 241
+chainV,answer,7 1 44 389
+chainV,answer,8 0 44 237
+chainV,answer,9 1 44 390
+chainV,answer,10 0 44 239
+chainV,answer,11 1 44 379
+chainV,queries,2 0
+chainV,stage,change 54
+chainV,answer,0 0 44 970
+chainV,answer,1 1 44 445
+chainV,answer,2 0 44 255
+chainV,answer,3 1 44 394
+chainV,answer,4 0 44 244
+chainV,answer,5 1 44 388
+chainV,answer,6 0 44 252
+chainV,answer,7 1 44 382
+chainV,answer,8 0 44 235
+chainV,answer,9 1 44 378
+chainV,answer,10 0 44 249
+chainV,answer,11 1 44 380
+chainV,queries,2 1
+chainV,stage,rollback 53
+chainV,answer,0 0 44 1059
+chainV,answer,1 1 44 462
+chainV,answer,2 0 44 252
+chainV,answer,3 1 44 394
+chainV,answer,4 0 44 243
+chainV,answer,5 1 44 381
+chainV,answer,6 0 44 313
+chainV,answer,7 1 44 451
+chainV,answer,8 0 44 245
+chainV,answer,9 1 44 386
+chainV,answer,10 0 44 243
+chainV,answer,11 1 44 384
+chainV,queries,3 1
+chainV,stopped,
 clientA,isolated,
 clientA,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
 clientA,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
@@ -122,6 +455,72 @@ meterV,read,92 37 128 0
 meterV,VmHWM,452 kB
 meterV,RssAnon,56 kB
 meterV,unregister-ok,
+pairM,isolated,
+pairM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+pairM,sha256,6438b640a3445956a24d5ad75581c207d9fa00252e2924f15f7b8075953e5571
+pairM,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+pairM,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+pairM,event4,bound
+pairM,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+pairM,event4,renew
+pairM,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+pairM,event4,renew
+pairM,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+pairM,event4,renew
+pairM,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+pairM,event4,renew
+pairM,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+pairM,event4,renew
+pairM,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+pairM,event6,bound
+pairM,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+pairM,event6,bound
+pairM,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+pairM,event6,updated
+pairM,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+pairM,event6,unbound
+pairM,sha256,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+pairV,isolated,
+pairV,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+pairV,sha256,567411d65070599993f620443f90e000f3145ee8444b154566cd1895d09f3300
+pairV,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+pairV,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+pairV,event4,bound
+pairV,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+pairV,event4,renew
+pairV,sha256,f04f6aab83f98a646aa7ffdb514a1d62768dec89be1e8f432998fa4c5d879c35
+pairV,event4,renew
+pairV,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+pairV,event4,renew
+pairV,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+pairV,event4,renew
+pairV,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+pairV,event4,renew
+pairV,sha256,9254eb5cd4982bebc22078a337eebeb950c82ee9d8b7300d625749d488a110e6
+pairV,event6,bound
+pairV,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+pairV,event6,bound
+pairV,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+pairV,event6,updated
+pairV,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
+pairV,event6,unbound
+pairV,sha256,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+reloadM,isolated,
+reloadM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+reloadM,sha256,9e62c8d52ec5f88a853b77f8eb180a1ab32369f25c8c3d8f90382aade1ee033d
+reloadM,digest,init 0 a2300201018303ec49d6b2cb291db143c4b09acc227d8c0b203dff756caba3b2 0
+reloadM,digest,stable 0 a2300201018303ec49d6b2cb291db143c4b09acc227d8c0b203dff756caba3b2 0
+reloadM,digest,draft 2 949e768ad850edab17a1422e97dd44e479251667dc62877bd4188dd85eada128 1
+reloadM,digest,retry 0 949e768ad850edab17a1422e97dd44e479251667dc62877bd4188dd85eada128 1
+reloadM,digest,commit 0 949e768ad850edab17a1422e97dd44e479251667dc62877bd4188dd85eada128 0
+reloadV,isolated,
+reloadV,sha256,942f0201fe3cb8e40f2a87e312b6dc891a5818752aa85deefb966dad4b01257a
+reloadV,sha256,f441317de09799ee84a9f61a6f95ced71d8c38a6d5d7f42c68765c933b5a9b60
+reloadV,digest,init 0 a2300201018303ec49d6b2cb291db143c4b09acc227d8c0b203dff756caba3b2 0
+reloadV,digest,stable 0 a2300201018303ec49d6b2cb291db143c4b09acc227d8c0b203dff756caba3b2 0
+reloadV,digest,draft 2 949e768ad850edab17a1422e97dd44e479251667dc62877bd4188dd85eada128 1
+reloadV,digest,retry 0 949e768ad850edab17a1422e97dd44e479251667dc62877bd4188dd85eada128 1
+reloadV,digest,commit 0 949e768ad850edab17a1422e97dd44e479251667dc62877bd4188dd85eada128 0
 s4M,isolated,
 s4M,sha256,74178109b82b5e5afcb17040d7dcb444b7a186f82be17929fc328b46d6a441e2
 s4M,sha256,abbdeeab1b7811aa48667860a91843a7d0be14b831b0378f8d115ced16998a5a
@@ -218,3 +617,19 @@ wanT,event6,updated
 wanT,sha256,092d1eaf7cadaf00ddb5adacb573a2540660f0f19b7839a5f15c54ae87e9b55b
 wanT,event6,unbound
 wanT,sha256,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+webM,isolated,
+webM,sha256,682db9913a9bdda878e462b9b5386580d7101099a73c7df1b7978bbb9f1b6762
+webM,request,0 9
+webM,request,8 0
+webM,HTTP,error 502
+webM,request,0 9
+webM,request,0 65536
+webM,http-ok,
+webV,isolated,
+webV,sha256,d0c90230788678b30374dcfff75257fb79f85e92a2c6dc6422b4963a40e9f822
+webV,request,0 9
+webV,request,8 0
+webV,HTTP,error 502
+webV,request,0 9
+webV,request,0 65536
+webV,http-ok,
