@@ -809,26 +809,38 @@ pub fn parse_argument_bytes(pctx: &mut Pctx) -> Result<Vec<u8>> {
     Ok(pctx.bytes_at(ofs))
 }
 
-/// The static `error_info[128]` buffer of uci_get_errorstr. It is only
-/// rewritten on a parse error while a parser context exists and gets a
-/// newline appended on every call, so its content leaks into later messages
-/// of the same process exactly as in libuci.
-static ERROR_INFO: Mutex<String> = Mutex::new(String::new());
-
 /// uci_perror(ctx, prefix): prints `prefix: <errstr><error_info>` to stderr.
 pub fn perror(ctx: &Context, prefix: Option<&str>) {
+    // A libuci caller may already hold stderr. Acquire it before the private
+    // history mutex, never the other way around. Keep the stream locked
+    // through publication so output order still matches history order.
+    perror_locked(std::io::stderr().lock(), ctx, prefix);
+}
+
+fn perror_locked(mut stream: std::io::StderrLock<'_>, ctx: &Context, prefix: Option<&str>) {
+    // libuci's static error_info[128] is only rewritten on a parse error
+    // with an active parser; each call appends another newline.
+    static ERROR_INFO: Mutex<String> = Mutex::new(String::new());
     let mut info = ERROR_INFO
         .lock()
         .expect("UCI error formatting panicked while holding error state");
-    if let Some(s) = ctx.parse_error_info() {
-        let mut s = s;
+    write_diagnostic(&mut stream, ctx, prefix, &mut info);
+}
+
+fn write_diagnostic(
+    stream: &mut impl Write,
+    ctx: &Context,
+    prefix: Option<&str>,
+    info: &mut String,
+) {
+    if let Some(mut s) = ctx.parse_error_info() {
         s.truncate(s.floor_char_boundary(126));
         *info = s;
     }
     info.push('\n');
     let err = ctx.err.map(Error::strerror).unwrap_or("Success");
     let _ = write!(
-        std::io::stderr(),
+        stream,
         "{}{}{}{}",
         prefix.unwrap_or(""),
         if prefix.is_some() { ": " } else { "" },
@@ -841,6 +853,27 @@ pub fn perror(ctx: &Context, prefix: Option<&str>) {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn diagnostic_prefix_and_accumulated_history_follow_publication_order() {
+        let mut output = Vec::new();
+        let mut history = String::new();
+        let mut ctx = Context::new();
+        ctx.err = Some(Error::Parse);
+        ctx.pctx = Some(ParseInfo {
+            reason: Some("example"),
+            line: 2,
+            byte: 7,
+        });
+        write_diagnostic(&mut output, &ctx, Some("uci"), &mut history);
+        ctx.cleanup();
+        ctx.err = Some(Error::Inval);
+        write_diagnostic(&mut output, &ctx, None, &mut history);
+        assert_eq!(
+            output,
+            b"uci: Parse error (example) at line 2, byte 7\nInvalid argument (example) at line 2, byte 7\n\n"
+        );
+    }
 
     #[test]
     fn caller_supplied_unicode_error_reason_can_be_reported_without_panicking() {

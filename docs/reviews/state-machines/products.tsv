@@ -1,0 +1,270 @@
+path	start	type	group	flags	options	class	obligation
+components/dnsmasq/src/config/dhcp.rs	52	RangeConfig	dns.config-dhcp	lease_time_explicit	set_tag;netmask;broadcast	projection	-
+components/dnsmasq/src/config/dhcp.rs	69	BootConfig	dns.config-dhcp		filename;server_name;next_server_name	projection	-
+components/dnsmasq/src/config/dhcp.rs	158	DhcpConfig	dns.config-dhcp	script_on_renewal;authoritative;rapid_commit;bootp_dynamic;no_override;sequential;ignore_client_id;fqdn_only;read_ethers;client_update;no_ping;quiet_dhcp;log_dhcp;lease_read_only	script;script_user;boot;lease_file	projection	-
+components/dnsmasq/src/config/dhcp_device.rs	4	DeclaredInterface	dns.config-dhcp	used	name	projection	-
+components/dnsmasq/src/config/dhcp_device.rs	11	DeviceInterface	dns.config-dhcp	dhcp4_ok;dhcp6_ok		projection	-
+components/dnsmasq/src/config/dhcp_host.rs	21	HostConfig	dns.config-dhcp	ignore_client_id;ignore	address;lease_time;hostname;domain;client_id	projection	-
+components/dnsmasq/src/config/dhcp_host_files.rs	80	Entry	dns.config-dhcp	from_directory;inactive		retain	Directory origin and inactivity govern planning independently.
+components/dnsmasq/src/config/dhcp_options.rs	59	DhcpOption	dns.config-dhcp	force;pxe_only		projection	-
+components/dnsmasq/src/config/dhcp_options.rs	180	DhcpMatch	dns.config-dhcp	hex;string	enterprise	projection	-
+components/dnsmasq/src/config/dhcp_pxe.rs	9	PxeConfig	dns.config-dhcp	enabled;custom_vendors		projection	-
+components/dnsmasq/src/config/dhcp_relay.rs	7	RelayRule	dns.config-dhcp	split	interface	projection	-
+components/dnsmasq/src/config/dns.rs	18	DomainPattern	dns.config-sources	wildcard;wildcard_dot;dotless		projection	-
+components/dnsmasq/src/config/dns.rs	37	SourceBinding	dns.config-sources		address;interface	projection	-
+components/dnsmasq/src/config/dns.rs	45	ServerEndpoint	dns.config-sources		scope;scope_id;source	projection	-
+components/dnsmasq/src/config/dns.rs	71	HostRecord	dns.config-sources		address4;address6;ttl	projection	-
+components/dnsmasq/src/config/dns.rs	126	DnsConfig	dns.config-sources	filter_win2k;loop_detect;domain_from_resolv;no_hosts;no_resolv;no_poll;clear_on_reload;expand_hosts;bind_interfaces;bind_dynamic;local_service_net;local_service_host;domain_needed;bogus_priv;strict_order;all_servers;no_negative_cache;no_round_robin;stop_rebind;rebind_localhost_ok;localise_queries;proxy_dnssec;no_0x20_encode;do_0x20_encode;resolv_default	servers_file;domain_suffix	projection	-
+components/dnsmasq/src/config/dns_lookup.rs	35	EndpointLookup	dns.config-sources	eof;cancelled	pid;status;failure	defer	Pipe EOF can precede child exit or follow it. Caller takes completion and removes lookup; cancellation must still reap.
+components/dnsmasq/src/config/edns.rs	7	MacModes	dns.config-sources	raw;base64;text		projection	-
+components/dnsmasq/src/config/edns.rs	29	EdnsConfig	dns.config-sources	strip_mac;add_subnet;strip_subnet	subnet4;subnet6;cpe_id;umbrella	projection	-
+components/dnsmasq/src/config/ethers.rs	37	Origin	dns.config-dhcp	inferred_address	previous	projection	-
+components/dnsmasq/src/config/ethers.rs	298	EthersRead	dns.config-dhcp	wait_readiness;done		retain	Readiness and logical completion differ for blocked special files.
+components/dnsmasq/src/config/interface_records.rs	6	InterfaceRule	dns.config-sources	family4;family6	prototype4;prototype6	projection	-
+components/dnsmasq/src/config/loader.rs	31	Location	dns.config	from_script	file;line	projection	-
+components/dnsmasq/src/config/logging.rs	8	LoggingConfig	dns.config	debug	facility;file	projection	-
+components/dnsmasq/src/config/logging.rs	20	QueryLogging	dns.config	enabled;extra;protocol;only_failed;authoritative_only		projection	-
+components/dnsmasq/src/config/mod.rs	52	OptionSpec	dns.config	available	short	projection	-
+components/dnsmasq/src/config/records.rs	39	NaptrRecord	dns.config-sources		flags;services;regexp;replacement	projection	-
+components/dnsmasq/src/config/records.rs	55	RecordConfig	dns.config-sources	local_mx;self_mx;hostname_finalized	mx_target	projection	-
+components/dnsmasq/src/config/scalar.rs	20	ScalarConfig	dns.config	query_port_os_assigned	dhcp_ttl;fast_retry	projection	-
+components/dnsmasq/src/config/tftp.rs	50	TftpRoot	dns.config		path;interface	projection	-
+components/dnsmasq/src/config/tftp.rs	60	TftpConfig	dns.config	enabled;unique_root_ip;unique_root_mac;lowercase;no_block_size;secure;no_fail;quiet;single_port	root;port_range;mtu	projection	-
+components/dnsmasq/src/dhcp/daemon.rs	101	RestoreStats	dns.dhcp-owner	clean_end;diagnostics_logged		projection	-
+components/dnsmasq/src/dhcp/daemon.rs	109	MaintenanceReport	dns.dhcp-owner		restore;address_error;name_error;file_error_message	projection	-
+components/dnsmasq/src/dhcp/daemon.rs	179	LocalProvider	dns.dhcp-owner	host_files_valid;host_files_ready;file_reload_pending;file_init_ready;file_scripts_pending;force_broadcast;pxe_menu_failed;tftp_enabled;restart_interfaces;initialized	file_owner;ethers_read;reply_hostname;selected_boot;pxe_client;direct_pxe;interface_owner;packet_interfaces;probe_error;dns_publisher;boot_host_lookup;config_host_lookup;reverse_host_lookup;startup_script_time;restore_stats;alarm_deadline;maintenance_report;pending_delivery	defer	File readiness gates admission, while lease maintenance, helper queues and DNS publication can still progress.
+components/dnsmasq/src/dhcp/files_runtime.rs	81	BankUpdate	dns.dhcp-files	replacement;refresh_hosts		projection	-
+components/dnsmasq/src/dhcp/files_runtime.rs	94	FileStep	dns.dhcp-files	runnable	update	projection	-
+components/dnsmasq/src/dhcp/files_runtime.rs	101	Generation	dns.dhcp-files	replacement;refresh_hosts		retain	Replacement and host refresh are independent of each other and option-file publication.
+components/dnsmasq/src/dhcp/files_runtime.rs	221	DhcpFiles	dns.dhcp-files		watch;generation;scan;job	defer	Generation encloses read jobs. A directory scan can legitimately remain suspended under an active job; preserve FIFO wake behavior.
+components/dnsmasq/src/dhcp/filewatch.rs	25	Directory	dns.dhcp-files	attempted	watch_error	retain	A failed watch attempt and an absent watch are distinct diagnostics.
+components/dnsmasq/src/dhcp/lease.rs	29	Changes	dns.dhcp-lease	file;dns		retain	File and DNS dirty flags acknowledge distinct consumers; one success cannot acknowledge both.
+components/dnsmasq/src/dhcp/lease.rs	45	Lease	dns.dhcp-lease	authoritative_name	expires;hostname;fqdn;agent_id;vendor_class;server_override;helper_context;old_hostname	retain	Name authority, old name and expiration separately drive lease scripts and DNS publication.
+components/dnsmasq/src/dhcp/lease.rs	96	ScriptFlags	dns.dhcp-lease	new;changed;auxiliary;expiry		retain	New, changed and auxiliary-only changes select different notifications.
+components/dnsmasq/src/dhcp/lease.rs	119	ScriptOptions	dns.dhcp-lease	lease_file_read_only;notify_renewals		projection	-
+components/dnsmasq/src/dhcp/lease_file.rs	9	LeaseRecord	dns.dhcp-files		client_id;hostname;agent_id;vendor_class	projection	-
+components/dnsmasq/src/dhcp/lease_query.rs	77	Query	dns.dhcp-lease	enabled;ignore_client_id	configured_lease_time	projection	-
+components/dnsmasq/src/dhcp/lease_query.rs	90	LeaseQueryReply	dns.dhcp-lease		context;client_id;lease_time;renewal_time;rebinding_time;last_transaction;agent_id	projection	-
+components/dnsmasq/src/dhcp/lease_query.rs	264	LeaseQueryWriter	dns.dhcp-lease	allow_overload	overload_offset	retain	Overload policy permits a later offset; it does not require that overflow has happened.
+components/dnsmasq/src/dhcp/logging.rs	7	PacketLog	dns.dhcp-wire		address;mac;interface;extra;error	projection	-
+components/dnsmasq/src/dhcp/persistence.rs	30	PersistReport	dns.dhcp-lease	attempted	error;next_event;retry_in	projection	-
+components/dnsmasq/src/dhcp/pxe.rs	11	Service	dns.dhcp-wire		basename;server_name	projection	-
+components/dnsmasq/src/dhcp/pxe.rs	38	Client	dns.dhcp-wire		architecture;uuid	projection	-
+components/dnsmasq/src/dhcp/reply.rs	633	OptionWriter	dns.dhcp-wire	allow_overload	overload_offset	retain	Overload eligibility precedes actual option placement; not equivalent to the current field.
+components/dnsmasq/src/dhcp/runtime.rs	217	ReplyNames	dns.dhcp-owner		hostname;domain	projection	-
+components/dnsmasq/src/dhcp/runtime.rs	223	NetworkOptions	dns.dhcp-owner		broadcast;router;dns_server	projection	-
+components/dnsmasq/src/dhcp/runtime.rs	237	PxeEncoding	dns.dhcp-owner	direct;include_vendor	client	projection	-
+components/dnsmasq/src/dhcp/runtime.rs	319	StateProvider	dns.dhcp-owner	ignore_client_name;quiet_dhcp	host;configured_name;generated_name;rapid_name;domains;message_counters;event_sink;before_offer	retain	Configured, generated and client names have explicit precedence; hooks can be present without name policy.
+components/dnsmasq/src/dhcp/runtime.rs	640	RuntimeFailure	dns.dhcp-owner	committed	outcome	projection	-
+components/dnsmasq/src/dhcp/service.rs	135	DeviceBinding	dns.dhcp-owner	bind_main;did_bind;warned		retain	Requested binding, success and one-time warning distinguish retry from completed setup.
+components/dnsmasq/src/dhcp/service.rs	245	SocketListener	dns.dhcp-owner		pxe_socket;pending_reply;relay;device_binding	defer	Bound device, PXE and delayed reply have separate deadlines and socket ownership.
+components/dnsmasq/src/dhcp/state.rs	20	HostPolicy	dns.dhcp-state	ignore_client_id	address;lease_time;declined_at	projection	-
+components/dnsmasq/src/dhcp/state.rs	40	Name	dns.dhcp-state	authoritative	domains	projection	-
+components/dnsmasq/src/dhcp/state.rs	47	Environment	dns.dhcp-state	authoritative;unicast_destination;ignored;ignore_client_id;fqdn_only;rapid_commit;bootp_dynamic;consecutive_addresses	override_server	projection	-
+components/dnsmasq/src/dhcp/state.rs	66	Request	dns.dhcp-state		host;name	projection	-
+components/dnsmasq/src/dns/cache.rs	153	Entry	dns.cache	referenced;committed	target;authority_name	defer	Reference/commit and alias target validity are separate. Verify removal, reuse and transfer in both directions.
+components/dnsmasq/src/dns/cache.rs	238	LocalCacheMatch	dns.cache	same_address;from_lease		projection	-
+components/dnsmasq/src/dns/cache.rs	244	Slot	dns.cache		prev;next	retain	Both end links may be absent for a singleton. Link presence cannot infer slot validity.
+components/dnsmasq/src/dns/cache.rs	297	Cache	dns.cache	failed	head;tail	defer	Transaction failure latch is orthogonal to live LRU ends and pending insertion order.
+components/dnsmasq/src/dns/cache_engine.rs	17	CachedAnswer	dns.cache	stale;filtered	packet;forward_name	projection	-
+components/dnsmasq/src/dns/daemon.rs	67	LocalLookup	dns.dispatch		answer;forward_name	projection	-
+components/dnsmasq/src/dns/daemon.rs	140	DaemonOptions	dns.dispatch	proxy_dnssec	fast_retry	projection	-
+components/dnsmasq/src/dns/daemon.rs	238	DnsDaemon	dns.dispatch	negative_cache;proxy_dnssec;prefetch_needed	startup_routing;cache	defer	Startup routing, optional cache and pending prefetch have separate owners and clocks.
+components/dnsmasq/src/dns/doctor.rs	36	DoctorOutcome	dns.policy	clear_cache_secure	stopped	projection	-
+components/dnsmasq/src/dns/edns_policy.rs	23	Decoration	dns.policy	cacheable;padded_subnet		projection	-
+components/dnsmasq/src/dns/files.rs	170	SourceRule	dns.sources	reverse	address	projection	-
+components/dnsmasq/src/dns/files_runtime.rs	100	FileStep	dns.sources	initial_cache_reload;signal_complete;runnable	update	projection	-
+components/dnsmasq/src/dns/files_runtime.rs	114	ReadRequest	dns.sources	reload	resolver_index	projection	-
+components/dnsmasq/src/dns/files_runtime.rs	200	DnsFiles	dns.sources	hosts_enabled;no_poll;clear_on_reload;warned_empty;initializing;initial_cache_reloaded;notify_seen	watch;servers_file;job;active_reason;endpoint_lookup;endpoint_update	defer	In-flight read, resolver child and queued reload can overlap. Cancellation and endpoint result publication require owner traces.
+components/dnsmasq/src/dns/filewatch.rs	24	NetworkEvents	dns.sources	route;address		projection	-
+components/dnsmasq/src/dns/forward.rs	64	Flags	dns.forward	checking_disabled;ad_requested;dnssec_ok;had_opt;no_cache		projection	-
+components/dnsmasq/src/dns/forward.rs	106	Client	dns.forward	reply_requested	listener	projection	-
+components/dnsmasq/src/dns/forward.rs	717	ServerGroup	dns.forward	strict_order;all_servers	last_server	retain	Strict-order and broadcast are policy inputs. Last successful selection is runtime history.
+components/dnsmasq/src/dns/forward.rs	736	SendPlan	dns.forward	send_all;exhausted		projection	-
+components/dnsmasq/src/dns/forward_service.rs	58	QueryMetadata	dns.forward	had_opt;signed		projection	-
+components/dnsmasq/src/dns/forward_service.rs	69	DispatchSubmission	dns.forward		packet;send_plan	projection	-
+components/dnsmasq/src/dns/hostsdir.rs	33	Directory	dns.sources	watch_attempted;watch_ok	path	retain	Watch attempt and success distinguish unattempted, failed and watched sources.
+components/dnsmasq/src/dns/lease_names.rs	18	LeasePolicy	dns.sources	no_round_robin	dhcp_ttl	projection	-
+components/dnsmasq/src/dns/lease_names.rs	74	PublicationBlocker	dns.sources	reverse;immortal		projection	-
+components/dnsmasq/src/dns/lease_names.rs	122	LeaseName	dns.sources	reverse	expires	projection	-
+components/dnsmasq/src/dns/local.rs	125	LocalAnswer	dns.policy	forward_rule;stale;filtered		projection	-
+components/dnsmasq/src/dns/local.rs	1238	CnameCacheAnswer	dns.policy	clear_aa;stale;filtered	negative	projection	-
+components/dnsmasq/src/dns/process.rs	79	AddressPolicy	dns.policy	stop_rebind;rebind_localhost_ok		projection	-
+components/dnsmasq/src/dns/process.rs	104	ProcessReport	dns.policy	blocked_rebind;malformed_address;bogus_nxdomain;ignored_address		projection	-
+components/dnsmasq/src/dns/query_policy.rs	10	QueryPolicy	dns.policy	domain_needed;bogus_priv		projection	-
+components/dnsmasq/src/dns/reply.rs	293	ReplyPolicy	dns.policy	client_had_opt;checking_disabled;proxy_dnssec		projection	-
+components/dnsmasq/src/dns/resilience.rs	14	ResilienceConfig	dns.forward	enabled;prefer_ipv6		projection	-
+components/dnsmasq/src/dns/resilience.rs	265	ServerHealthSnapshot	dns.forward	circuit_open	ewma_rtt_ms	projection	-
+components/dnsmasq/src/dns/resilience.rs	273	ServerHealth	dns.forward		ewma_rtt_ms;circuit_open_until_ms;half_open_probe_until_ms	defer	Circuit-open and half-open probe clocks may retain historical values. Need monotonic-time traces, not a Boolean reduction.
+components/dnsmasq/src/dns/routing.rs	90	RuleBucket	dns.forward	local_only;use_defaults	group	projection	-
+components/dnsmasq/src/dns/service.rs	218	LocalDnsService	dns.dispatch	query_logging	local_network	projection	-
+components/dnsmasq/src/dns/tcp_service.rs	67	FinishedReply	dns.tcp	from_upstream	bogus	projection	-
+components/dnsmasq/src/dns/tcp_service.rs	73	TcpDnsService	dns.tcp	query_logging;proxy_dnssec	pending_query;pending_bogus;client_source	defer	Pending query and published bogus reply belong to different turns; preserve cache import and cancellation boundaries.
+components/dnsmasq/src/dns/tcp_upstream.rs	70	Server	dns.tcp		source;connection	retain	Optional binding belongs to future connects; a live connection retains its actual peer.
+components/dnsmasq/src/dns/tcp_upstream.rs	102	TcpUpstream	dns.tcp		pending;reply_server;completed_reply_server	defer	Pending exchange indexes a group. Mid-exchange permutation needs cursor ownership; daemon applies ranking only on new snapshots.
+components/dnsmasq/src/dns/upstream.rs	191	UncheckedReply	dns.udp	truncated;cache_eligible		projection	-
+components/dnsmasq/src/dns/upstream.rs	252	ResilienceTx	dns.udp	is_probe_broadcast	next_hedge_at	retain	Probe/broadcast choice and a scheduled hedge are not aliases for pending receipt.
+components/dnsmasq/src/dns/upstream.rs	273	OwnedSocket	dns.udp	persistent;pooled;pinned	pool_slot;origin;empty_error_retry	defer	Persistent, pooled and pinned lifetimes drive distinct return paths. Need release/late-reply traces.
+components/dnsmasq/src/dns/wire.rs	667	EdnsScan	dns.policy	signed	opt	projection	-
+components/dnsmasq/src/helper.rs	24	Config	dns.helper	debug	script_user	projection	-
+components/dnsmasq/src/helper.rs	60	LeaseEvent	dns.helper	log_dhcp	hostname;relay_address;extra	projection	-
+components/dnsmasq/src/helper.rs	84	LeaseEventContext	dns.helper	log_dhcp	relay_address;extra	projection	-
+components/dnsmasq/src/helper/process.rs	33	HelperStartup	dns.helper	initialization_only	init_capacity;identity	projection	-
+components/dnsmasq/src/helper/process.rs	62	Helper	dns.helper	stopping;eof;ready	script_user;writer;reader;reaped;init_capacity	defer	Ready, stopping, EOF and reap are independent; completion may wait for a pipe tail.
+components/dnsmasq/src/hosts.rs	77	Host	dns.ifaces	configured;reverse		projection	-
+components/dnsmasq/src/hosts.rs	165	BulkLease	dns.ifaces	reverse;immortal		projection	-
+components/dnsmasq/src/hosts.rs	450	HashRecord	dns.ifaces	reverse;immortal		projection	-
+components/dnsmasq/src/hosts.rs	806	Hosts	dns.ifaces	no_round_robin	bulk	retain	Bulk staging and round-robin policy affect publication and lookup independently.
+components/dnsmasq/src/hosts.rs	1672	HostsParser	dns.ifaces	comment;first;allocation_failed	address;suffix	retain	First alias, comment and allocation failure affect different line and file boundaries.
+components/dnsmasq/src/interfaces.rs	25	DnsInterface	dns.ifaces	loopback;tentative		projection	-
+components/dnsmasq/src/logging.rs	179	Logger	dns.observers	omit_timestamp;connection_good;debug_enabled;fallback	echo;fifo_retry_at	defer	FIFO retry, fallback and connection readiness interact with partial output and reopen.
+components/dnsmasq/src/logging.rs	201	TcpLogContext	dns.observers	fallback;omit_timestamp;connection_good	fifo_retry_at	retain	Per-client log context preserves fallback and timestamp state across a handoff.
+components/dnsmasq/src/logging/query.rs	84	QueryEvent	dns.observers		name;argument	projection	-
+components/dnsmasq/src/main.rs	282	ParentDns	dns.owner	hosts_initializing	daemon;pending_hosts	defer	Initial publication and pending host banks have distinct ownership during startup.
+components/dnsmasq/src/main.rs	321	ParentEvents	dns.owner	ubus_error_logged;ubus_registration_error_logged	ubus_name;ubus	retain	Error logging latches do not establish whether service registration succeeded.
+components/dnsmasq/src/main.rs	2228	DhcpService	dns.owner	pxe_next	provider	retain	PXE turn selection and provider readiness are separate admission observations.
+components/dnsmasq/src/main.rs	2327	InterfaceRefresh	dns.owner	requested	retry_at	retain	A refresh request can arrive while a retry deadline is already armed.
+components/dnsmasq/src/main.rs	2357	SinglePoll	dns.owner	edns_udp_runnable;hosts_reload_failed;ubus_ready;upstream_ready;dhcp_ready;tftp_ready;neighbors_ready;full_reload_pending;retry_bound_listeners;interfaces_enumerated;log_cleared_cache;files_runnable;hosts_bulk;hosts_full_reload;helper_init_end;script_arp;arp_awake	hosts_staged;signal_wake_read;signal_wake_write;udp_only_wake;upstream_next_due;tftp_next_due;probe_metrics;pending_interface_udp;pending_udp_admission;pending_interface_tcp;pending_interface_files;interface_collector;logger;early_logger;dns_files;route_watch;route_retry_at;hosts_read;dhcp;helper;helper_init;helper_init_error;pending_delivery;tftp;neighbors;tftp_parent_wake	defer	Multiple services are independently runnable. Cold-start gates, blocked jobs and budget tails must not mask ready peers.
+components/dnsmasq/src/main.rs	2469	PollListener	dns.owner		udp;tcp	retain	UDP and TCP presence correspond to independent transports on a single listener.
+components/dnsmasq/src/main.rs	2754	PendingInterfaceTcp	dns.owner	mac_ready;mac_deferred;auth_query	local_network;mac	defer	MAC acquisition can be deferred while interface identity or local-network selection is pending.
+components/dnsmasq/src/main.rs	2787	PollTcpClient	dns.owner		log_context;poll_slot;dns_work	defer	Poll slot and DNS work have different lifetimes; a delayed reply may retain logging context.
+components/dnsmasq/src/main.rs	2801	TcpDnsWork	dns.owner	auth_query;mac_ready;mac_deferred;parent_cache_activity;cache_negative;cache_debug;no_cache;refreshing_stale	stream;mac;cache_view;stale_query	defer	MAC, cache view and stale refresh can survive different client phase changes. Require owner-loop replay.
+components/dnsmasq/src/neighbors.rs	61	NeighborCache	dns.ifaces	script_arp	refreshed;dump	defer	ARP publication, refresh and outstanding dump interact with interface replacement.
+components/dnsmasq/src/net.rs	129	DatagramSocket	dns.ifaces	ipv6	bound_dns_ipv4	projection	-
+components/dnsmasq/src/startup.rs	17	ProcessConfig	dns.start	group_set;debug;keep_in_foreground	user;group;pid_file	projection	-
+components/dnsmasq/src/startup.rs	144	PidFile	dns.start		path;ownership_warning	projection	-
+components/dnsmasq/src/startup.rs	204	Identity	dns.start	root	uid;user_gid;gid;group_name	projection	-
+components/dnsmasq/src/startup/daemonize.rs	20	StartupChannel	dns.start		writer;failure_bytes	retain	Failure payload can be retained while the parent channel is closing.
+components/dnsmasq/src/tftp.rs	40	Options	dns.tftp	send_block_size;send_transfer_size;send_timeout;send_window_size		projection	-
+components/dnsmasq/src/tftp.rs	349	Transfer	dns.tftp	failed;last_carry_lf;carry_lf		defer	Netascii carry and previous carry are both needed for retransmission. Distinguish failed transfer from final acknowledgement.
+components/dnsmasq/src/tftp_listener.rs	20	Server	dns.tftp	accepting;persistent_unowned	bound_interface	defer	Listener ownership can outlast acceptance of new requests while existing transfers drain.
+components/dnsmasq/src/tftp_listener.rs	46	TftpListener	dns.tftp	single_port;accepting;shared_listener_owner	port_range;policy;pending_admission;restricted_transfer_limit	defer	Per-transfer and single-port modes have different socket ownership and pending admission.
+components/dnsmasq/src/tftp_runtime.rs	134	RuntimeConfig	dns.tftp	ipv6;no_block_size;secure;single_port	mtu	projection	-
+components/dnsmasq/src/tftp_runtime.rs	149	RequestPolicy	dns.tftp	ipv6	mtu	projection	-
+components/dnsmasq/src/tftp_runtime.rs	156	RuntimePathPolicy	dns.tftp	lowercase	prefix	projection	-
+components/dnsmasq/src/ubus_service.rs	57	UbusService	dns.observers	main_subscribed;dns_subscribed		retain	Main and DNS subscriptions may independently change.
+components/dnsmasq/src/ubus_service.rs	303	DhcpEventFields	dns.observers		mac;ip;name;interface	projection	-
+components/dnsmasq/src/ubus_service.rs	327	DhcpLogging	dns.observers	quiet_dhcp;log_options;has_error		projection	-
+components/fw4/src/input.rs	15	Inputs	fw4.render	trace	mock_dirs	projection	-
+components/fw4/src/parse.rs	20	Fw4	fw4.render	quiet;aborted;tty		projection	-
+components/fw4/src/reload.rs	83	InputStamp	fw4.reload	comments	link;target	projection	-
+components/fw4/src/sections.rs	13	Split	fw4.render		v4;v6;family	projection	-
+components/fw4/src/sections.rs	250	RuleOpts	fw4.render	enabled;counter	name;family;src;dest;device;direction;ipset;helper;set_helper;src_ip;src_mac;src_port;dest_ip;dest_port;icmp_type;limit;limit_burst;start_date;stop_date;start_time;stop_time;weekdays;mark;set_mark;set_xmark;dscp;set_dscp;log;log_limit;target	projection	-
+components/fw4/src/sections.rs	433	Z	fw4.render	enabled;masq;masq_allow_invalid;masq6;mtu_fix;auto_helper;counter	family;network;device;subnet;masq_src;masq_dest;log;log_limit;helper	projection	-
+components/fw4/src/sections.rs	1431	RedirBase	fw4.render	counter	src;dest;device;helper;src_mac;limit;limit_burst;start_date;stop_date;start_time;stop_time;weekdays;mark;ipset;log;log_limit	projection	-
+components/fw4/src/sections.rs	1612	Rd	fw4.render	enabled;reflection;counter	name;family;src;dest;ipset;helper;src_ip;src_mac;src_port;src_dip;src_dport;dest_ip;dest_port;limit;limit_burst;start_date;stop_date;start_time;stop_time;weekdays;mark;reflection_src;reflection_zone;log;log_limit	projection	-
+components/fw4/src/sections.rs	2146	N	fw4.render	enabled;counter	name;family;src;device;src_ip;src_port;snat_ip;snat_port;dest_ip;dest_port;limit;limit_burst;start_date;stop_date;start_time;stop_time;weekdays;mark;log	projection	-
+components/fw4/src/state.rs	7	Addr	fw4.render	range;invert	mask;bits;addr2	projection	-
+components/fw4/src/state.rs	33	Proto	fw4.render	invert;any	name	projection	-
+components/fw4/src/state.rs	95	SetMatch	fw4.render	invert	fields	projection	-
+components/fw4/src/state.rs	103	Helper	fw4.render	available	description;module;family;proto;port	projection	-
+components/fw4/src/state.rs	121	IcmpType	fw4.render		ty;code_min;code_max;ty6;code6_min;code6_max	projection	-
+components/fw4/src/state.rs	132	ZoneRef	fw4.render	any	zone	projection	-
+components/fw4/src/state.rs	138	Device	fw4.render	invert;any	device	projection	-
+components/fw4/src/state.rs	145	Network	fw4.render	invert	addrs	projection	-
+components/fw4/src/state.rs	154	MatchRule	fw4.render		devices_pos;devices_neg;devices_neg_wildcard;subnets_pos;subnets_neg;subnets_masked	projection	-
+components/fw4/src/state.rs	179	Zone	fw4.render	masq;masq_allow_invalid;masq6;mtu_fix;auto_helper;counter	log;log_limit;helper	projection	-
+components/fw4/src/state.rs	221	Rule	fw4.render	has_addrs;has_ports;counter	src;dest;saddrs_pos;saddrs_neg;saddrs_masked;daddrs_pos;daddrs_neg;daddrs_masked;sports_pos;sports_neg;dports_pos;dports_neg;smacs_pos;smacs_neg;icmp_types;icmp_codes;iifnames;oifnames;helper;set_helper;limit;limit_burst;start_date;stop_date;start_time;stop_time;weekdays;mark;set_xmark;dscp;set_dscp;ipset;log;log_limit;target;jump_chain	projection	-
+components/fw4/src/state.rs	279	Redirect	fw4.render	has_addrs;has_ports;counter	src;dest;device;saddrs_pos;saddrs_neg;saddrs_masked;daddrs_pos;daddrs_neg;daddrs_masked;sports_pos;sports_neg;dports_pos;dports_neg;smacs_pos;smacs_neg;raddr;rport;helper;limit;limit_burst;start_date;stop_date;start_time;stop_time;weekdays;mark;ipset;log;log_limit	projection	-
+components/fw4/src/state.rs	320	Ipset	fw4.render	interval	comment;maxelem;loadfile;flags	projection	-
+components/fw4/src/state.rs	336	Include	fw4.render	enabled;fw4_compatible	chain	projection	-
+components/fw4/src/state.rs	346	Net	fw4.render	up	device;physdev;zone	projection	-
+components/fw4/src/state.rs	355	Defaults	fw4.render		input;output;forward;drop_invalid;tcp_reject_code;any_reject_code;synflood_protect;synflood_rate;synflood_burst;auto_helper;flow_offloading;flow_offloading_hw;auto_includes	projection	-
+components/httpd/src/bridge.rs	41	Bridge	http.routes	noauth;cors;record_calls	socket	projection	-
+components/httpd/src/cgi.rs	68	CgiContext	http.routes	tls	interpreter;remote_user	projection	-
+components/httpd/src/files.rs	12	PathInfo	http.routes		dir_name;info;query	projection	-
+components/httpd/src/http.rs	76	Request	http.body	transfer_chunked;connection_close;expect_continue	content_length	projection	-
+components/httpd/src/http.rs	403	HeadDeadline	http.body	linger_socket	linger	retain	A lingering socket and its absolute time window are scoped to a header read, not body progress.
+components/httpd/src/http.rs	983	Out	http.body	deferred;plain_vectored		defer	Buffering mode and vectored eligibility are independent of byte progress; partial writes need a sink oracle.
+components/httpd/src/http.rs	1283	BodyReader	http.body	done;bad		change	One phase owns byte debt. Rejected cannot grant reuse. Absent and successfully consumed differ for present().
+components/httpd/src/http.rs	1572	Response	http.body	connection_close;chunked;disable_chunked;headers_done		defer	Header commit freezes chunking choice. Handler policy and actual framing are different values.
+components/httpd/src/http.rs	2857	Segments	http.body	eof_after;pause		test	Fixture controls EOF and temporary backpressure independently.
+components/httpd/src/main.rs	42	Config	http.owner	ubus_noauth;ubus_cors;rfc1918_filter;no_dirlists;no_symlinks;tls_redirect	cgi_prefix;ubus_prefix;ubus_socket;tls_ciphers;error_handler;cert;key;call_log	projection	-
+components/httpd/src/main.rs	538	Server	http.owner		cgi_physical_prefix;inventory	projection	-
+components/logd/src/main.rs	30	Options	logd		ubus_socket;kmsg;user	projection	-
+components/logd/src/main.rs	309	Daemon	logd	has_subscribers	ubus_socket;kmsg	defer	Subscriber state changes independently of kernel log input presence and reconnect path.
+components/netifd/src/config.rs	50	Globals	netifd.model		ula_prefix;packet_steering;dhcp_default_duid;steering_flows	projection	-
+components/netifd/src/config.rs	60	DeviceConfig	netifd.model		kind;macaddr;mtu;mtu6;txqueuelen;ipv6;promisc;multicast;stp;igmp_snooping;bridge_empty;vlan_filtering;priority;forward_delay;hello_time;max_age;ageing_time	projection	-
+components/netifd/src/config.rs	95	InterfaceConfig	netifd.model		device;alias_of;auto;gateway;ip6gw;ip6assign;ip6hint;checkup_interval;ip4table;ip6table;delegate;force_link;defaultroute;peerdns;static_error;request	projection	-
+components/netifd/src/device.rs	56	Settings	netifd.model	ipv6;ip6segmentrouting;promisc;acceptlocal;multicast;multicast_to_unicast;multicast_fast_leave;learning;unicast_flood;sendredirects;drop_v4_unicast_in_l2_multicast;drop_v6_unicast_in_l2_multicast;drop_gratuitous_arp;drop_unsolicited_na;arp_accept;auth;gro;eee		projection	-
+components/netifd/src/device.rs	339	Device	netifd.model	external;present;sys_present;deferred;active;link_active;auth_status	bridge	defer	Observed presence and active claim can diverge during replacement or deferred setup.
+components/netifd/src/ethtool.rs	40	LinkInfo	netifd.io	autoneg;pause_autoneg	speed;pause_selected;pause_negotiated	projection	-
+components/netifd/src/interface.rs	33	Address	netifd.model	offlink;enabled;failed	point_to_point;preferred_until;valid_until;class;broadcast	defer	Desired enablement is not install success. Lifetime refresh may require replay without identity change.
+components/netifd/src/interface.rs	105	Route	netifd.model	enabled;failed	valid_until	defer	Route ownership and kernel installation failure are separate; table and expiration affect replacement.
+components/netifd/src/interface.rs	183	Prefix	netifd.model		preferred_until;valid_until	projection	-
+components/netifd/src/interface.rs	196	PrefixAssignment	netifd.model		preferred_until;valid_until;local;route;owner	defer	Lease validity and downstream route/address installation require independent observations.
+components/netifd/src/interface.rs	220	IpSettings	netifd.model	no_dns;no_defaultroute;no_delegation	device_index	projection	-
+components/netifd/src/interface.rs	238	Neighbor	netifd.model	enabled	mac	retain	Configuration can name a desired neighbor before hardware address discovery.
+components/netifd/src/interface.rs	266	Interface	netifd.model	available;autostart;enabled;dynamic	started_at;l3_device;proto;device;zone	defer	Eligibility, autostart and effective L3 device are not equivalent to the link-up report.
+components/netifd/src/ip.rs	15	DevicePrefix	netifd.model		preferred_until;valid_until;excl;iface	projection	-
+components/netifd/src/main.rs	113	Change	netifd.owner	reload;reload_ip;delegation;assignment;autostart_changed		projection	-
+components/netifd/src/main.rs	325	HostDep	netifd.owner	any	host;satisfied_by	retain	Wildcard dependency and a resolved owner are separate; an owner going down may request protocol teardown.
+components/netifd/src/main.rs	419	Netifd	netifd.owner	netlink_resync;bus_down;wireless_hold	restart_at;reply;hotplug_current;socket;wcur;wdeadline	defer	A bus outage, RTNL resync and wireless job may overlap. Kernel and handler scheduling are external.
+components/netifd/src/main.rs	5718	WRadio	netifd.owner	retry_setup_failed;autostart;config_change	removed_config	defer	Retry eligibility and config replacement/removal are distinct; need handler exit vs. notification timing.
+components/netifd/src/proto.rs	36	Handler	netifd.shell	no_device;no_device_config;no_task;init_available;renew_available;last_error;teardown_on_l3_link_down		projection	-
+components/netifd/src/proto.rs	280	ProtoState	netifd.shell	script_start_failed;renew_pending;task_killed;available;block_restart	teardown_config;checkup_at;teardown_deadline	change	Carry queued renew only in idle/setup; abort and teardown own their deadline. Renew survives reported link-up.
+components/netifd/src/proto.rs	1184	NotifyAddr	netifd.shell	offlink	broadcast;point_to_point;class;preferred;valid	projection	-
+components/netifd/src/proto.rs	1611	Prefix6	netifd.shell		preferred;valid;excl;class	projection	-
+components/netifd/src/sys.rs	245	Address	netifd.io	offlink	broadcast;point_to_point;preferred;valid	projection	-
+components/netifd/src/sys.rs	292	Neighbor	netifd.io	proxy;router	mac	projection	-
+components/netifd/src/sys.rs	302	Route	netifd.io	onlink;nodev	source;mtu;proto;ty	projection	-
+components/netifd/src/sys.rs	526	BridgeConfig	netifd.io	stp;stp_kernel;igmp_snoop;multicast_querier;bridge_empty;vlan_filtering	ageing_time	projection	-
+components/netifd/src/wireless.rs	892	RadioState	netifd.wifi	up;pending;autostart;retry_setup_failed		defer	Reported up, pending work and automatic retry are separate projections of daemon and driver state.
+components/odhcpd/src/config.rs	28	HostConfig	odhcpd.owner	ignore_v6	hostname;lease_time;ipv4	projection	-
+components/odhcpd/src/config.rs	39	PoolConfig	odhcpd.owner	ra;dhcpv6;ignore_updates;dynamic_dhcp;dhcpv6_assign_all;dhcpv6_na;dhcpv6_pd;ra_slaac;ra_offlink;ra_dns;dns_service	ifname;ra_mtu	projection	-
+components/odhcpd/src/config.rs	114	Config	odhcpd.owner	enable_tz	lease_file;hosts_dir;pio_dir;lease_trigger;timezone;zonename;default_duid	projection	-
+components/odhcpd/src/config.rs	149	NetworkInterface	odhcpd.owner	up	device	projection	-
+components/odhcpd/src/control.rs	103	Bus	odhcpd.bus		worker;before_wake_read	defer	Stop/join must synchronize with pending reads. Test-only hook is not daemon state.
+components/odhcpd/src/control.rs	346	Session	odhcpd.bus	dump_needed	netifd	retain	Pending dump and presence of the netifd object are independent after reconnect.
+components/odhcpd/src/dhcpv6.rs	32	DhcpOutcome	odhcpd.lease	write_state	reply	projection	-
+components/odhcpd/src/kernel.rs	22	Changes	odhcpd.owner	any;all_routers		projection	-
+components/odhcpd/src/leases.rs	30	Lease	odhcpd.lease	hostname_valid;bound;is_static	hostname;configured_host	retain	Binding, static assignment and hostname validity affect different projections.
+components/odhcpd/src/leases.rs	348	StateFiles	odhcpd.lease	trigger_pending	published_mapping;published_hosts;trigger;trigger_path;trigger_retry_at	defer	Keep publication, callback kill/reap and coalesced retry boundaries separate. A failed file update need not mean no disk change.
+components/odhcpd/src/main.rs	128	Options	odhcpd.owner	stderr;no_ubus	directory;log_level	projection	-
+components/odhcpd/src/main.rs	240	Service	odhcpd.owner		ra;dhcp	retain	RA and DHCPv6 may be enabled independently per device.
+components/odhcpd/src/main.rs	272	App	odhcpd.owner	kernel_dirty;files_dirty	kernel_retry_at;route_retry_at;service_retry_at;pending_config;file_flush_at;bus;next_snapshot_error	defer	Fresh kernel snapshot wins over route retry; a pending configuration can coexist with dirty files.
+components/odhcpd/src/router.rs	53	Router	odhcpd.ra	dirty	pending;next_ms	defer	Dirty and pending may overlap while advertisement is in flight. Validate multicast timing and withdrawal before coalescing.
+components/platform/src/procd/process.rs	24	InstanceSetup	platform.process		cgroup;user_groups;gid;uid	projection	-
+components/procd/src/inittab.rs	62	Action	procd.owner		pid;respawn_at	defer	A console event can relaunch before a scheduled timer. Do not equate timer presence with absence of a PID without a hotplug/TTY timing oracle.
+components/procd/src/instance.rs	38	Jail	procd.service	procfs;sysfs;ubus;udebug;log;ronly;netns;userns;cgroupsns;console;requirejail;immediately	name;hostname;pidfile	projection	-
+components/procd/src/instance.rs	84	Instance	procd.service	valid;stdout_to_log;stderr_to_log;no_new_privs;trace;has_jail;watchdog_self_managed;restart;halt;respawn_active;crash_looped;stale	respawn;user;group;pidfile;seccomp;capabilities;facility;bundle;extroot;overlaydir;tmpoverlaysize;triggers;deadline;log_out;log_err;watchdog_deadline	change	A live PID and pending exit intent travel together. New config replaces policy, not the live child's pipe/deadline.
+components/procd/src/jsonscript.rs	47	Ctx	procd.triggers	abort;devname_fallback	own_type;files	retain	Script abort controls interpretation, not whether fallback names and files exist.
+components/procd/src/main.rs	97	Procd	procd.owner	serial_awaited;inotify_ready	process;pending_set;console;hotplug	retain	Pending set delays watched starts but not reaps; boot serial barrier is distinct from inotify readiness.
+components/procd/src/main.rs	153	Activity	procd.owner	bus;other		projection	-
+components/procd/src/rcs.rs	41	Job	procd.rc		pid;run_timeout_ms;started;kill_at;out	change	Only Active owns PID/output/timeout. Failed start is removal, not a value in the input alphabet.
+components/procd/src/service.rs	69	Service	procd.service	autostart;deleted;update_pending	trigger	defer	Deletion waits for live children while an update can replace desired config. Need interleaved set/delete traces.
+components/procd/src/trigger.rs	54	Pending	procd.triggers	requeue;finished	pid	change	Reaped has no PID. A due-but-waiting duplicate can legitimately request one further run.
+components/procd/src/watchdog.rs	14	Wdt	procd.platform	magicclose	fd;inherited;next_ping	defer	Inherited descriptor, magic close and next ping have independent consequences on real watchdog hardware.
+components/rpcd/src/file.rs	147	PathArgs	rpcd.owner		path;sid	projection	-
+components/rpcd/src/file.rs	704	Pipe	rpcd.owner	overflow	file	retain	Overflow can remain observable after descriptor closure, and file lifetime does not determine reply choice.
+components/rpcd/src/iwinfo/mod.rs	108	RateEntry	rpcd.backends	is_40mhz;is_short_gi;is_ht;is_vht;is_he;is_eht		projection	-
+components/rpcd/src/iwinfo/mod.rs	128	AssoclistEntry	rpcd.backends	is_authorized;is_authenticated;is_preamble_short;is_wme;is_mfp;is_tdls		projection	-
+components/rpcd/src/lucirpc.rs	193	Lease	rpcd.backends	v6	iface;hostname;duid;iaid	projection	-
+components/rpcd/src/rc.rs	87	Entry	rpcd.owner	enabled;running;use_procd		projection	-
+components/rpcd/src/rtnl.rs	137	IfAddr	rpcd.backends		netmask;broadcast;dst	projection	-
+components/rpcd/src/rtnl.rs	271	Neigh	rpcd.backends		lladdr;dst	projection	-
+components/rpcd/src/session.rs	272	Store	rpcd.session		expiry_hint;apply_sid	defer	Expiry hint and rollback owner are not the same session invariant. Need expiry, confirmation and restart traces.
+components/rpcd/src/uciobj.rs	24	Apply	rpcd.apply	rollback_in_progress	deadline;last_event;event_retry	defer	Rollback may have started while an event remains queued. Completion, deadline and event retry do not form one linear phase.
+components/ubus/src/conn.rs	48	Request	ubus.client	no_reply	user;group;fd	projection	-
+components/ubus/src/conn.rs	72	Connection	ubus.client		rx_deadline;spare_request;server_io_timeout;cancelled	defer	Partial-frame deadline, cancellation and pending request bodies have separate lifetimes across nested calls.
+components/ubusd/src/acl.rs	20	AclEntry	ubusd.registry	partial;subscribe;publish;listen;send	user;group;priv_acl	projection	-
+components/ubusd/src/client.rs	90	Client	ubusd.client	rx_drained;eof;out_registered;in_registered	rx_fd;pending_fd;large	defer	Read-side EOF need not imply output drain. Descriptor ownership and poll registration must survive partial sends.
+components/ubusd/src/obj.rs	80	Object	ubusd.registry		type_id;path;client	retain	Anonymous objects, named objects and optional owners must not be collapsed by path presence.
+components/uci/src/cli.rs	53	Cli	uci.cli	batch_eof	input;batch_carry	retain	Batch carry must outlive a short input read; EOF is not an empty command.
+components/uci/src/context.rs	36	Context	uci.storage		conf2dir;err;pctx;io_budget	retain	Parse context, error and I/O budget can vary independently across packages.
+components/uci/src/model.rs	45	Delta	uci.model		option;value	projection	-
+components/uci/src/model.rs	248	Package	uci.model	has_delta;uses_conf2	path	retain	Conf2 source selection is independent of whether staged deltas exist.
+components/uci/src/model.rs	305	Ptr	uci.model		target;p;s;o;package;section;option;value	defer	A partial lookup deliberately leaves several name and resolved target combinations valid.
+components/uci/src/parse.rs	30	Pctx	uci.model	merge;eof	reason;name;package;section	retain	Merge and EOF flags serve different parser stages. Current section can be absent while package exists.
+components/uci/src/read_cache.rs	29	ReadCache	uci.storage		entry;spare	retain	Cached model and spare storage have separate release points; dirty packages cannot be treated as clean imports.
+components/uci/src/show.rs	13	Show	uci.cli	extended	cur_section_ref	retain	Section formatting cursor is per package; extended output is a caller choice.
+tools/dnsmasq/m6b_resource_meter.rs	98	Trace	tools.dns	was_busy	drain	projection	-
+tools/dnsmasq/m6b_resource_meter.rs	128	Stamp	tools.dns		nominal_drain_second;actual_drain_ns	projection	-
+tools/dnsmasq/m6b_resource_roots.rs	4	M6bRoot	tools.dns	ever_parent;parent;view		projection	-
+tools/owrt-tools/src/bench/run_candidate.rs	546	Options	build.measure	resume;matrix;extended	native_manifest_path;native_manifest;cpus;seed;guard;health_guard_root;exec_resource_probe;exec_task_probe;reload_workloads;httpd_workloads;rpcd_workloads;procd_workloads;fw4_workloads;fw4_count;fw4_fixture;fw4_fixture_hash;netifd_fixture;netifd_event_contracts;netifd_workloads;memory_probe;rpc_client_probe;bench	projection	-
+tools/owrt-tools/src/device.rs	478	ProbeOptions	build.device	ipv6;static_client;require_client_egress	interface;native_manifest	projection	-
+tools/owrt-tools/src/device/tests.rs	11	Scenario	build.device	odhcpd;migration;migrated;success;omit_system;receipt_changed;no_remote	fault;gate_override	projection	-
+tools/owrt-tools/src/dnsmasq_package.rs	781	Options	build.device		source_commit;source_date_epoch;expected_source_digest;frozen_elf;freeze_manifest	projection	-
+tools/owrt-tools/src/util.rs	553	Style	build.rust	sort_keys;ascii	indent	projection	-
+tools/owrt-tools/src/wed_profile.rs	105	WedTxInfo	build.device		tx_bm_free;tx_bm_total;tx_bm_used;wdma_tx_packets;wdma_rx_packets	projection	-
+tools/owrt-tools/src/wed_profile.rs	279	Measurement	build.device	local_syn_wmm_enabled;uses_ct_bytes;bidirectional_ppe_growth	rpm;be_interactive_p95_ms;nf_conntrack_acct	projection	-

@@ -808,6 +808,35 @@ fn drain_object_events(
     Ok(())
 }
 
+/// No participant enters a fixed-size barrier until every spawn succeeded.
+/// On a partial launch, dropping the guard stops the observer and releases
+/// already-started clients with admission still false, before scope joins.
+struct PacedLaunch<'a> {
+    admitted: std::sync::MutexGuard<'a, bool>,
+    stop: &'a std::sync::atomic::AtomicBool,
+}
+
+impl<'a> PacedLaunch<'a> {
+    fn begin(gate: &'a std::sync::Mutex<bool>, stop: &'a std::sync::atomic::AtomicBool) -> Self {
+        Self {
+            admitted: gate.lock().expect("new launch gate"),
+            stop,
+        }
+    }
+
+    fn commit(mut self) {
+        *self.admitted = true;
+    }
+}
+
+impl Drop for PacedLaunch<'_> {
+    fn drop(&mut self) {
+        if !*self.admitted {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 fn main_inner(a: &[String]) -> Result<()> {
     let mode = a.get(1).ok_or(
         "missing mode: rpc/lookup/lookup-fixture/rpc-fixture/exec/http/syslog/serve/snapshot/idle",
@@ -1274,6 +1303,7 @@ fn main_inner(a: &[String]) -> Result<()> {
             let before = proc_sample(pid)?;
             let stop = std::sync::atomic::AtomicBool::new(false);
             let barrier = std::sync::Barrier::new(concurrency + 1);
+            let gate = std::sync::Mutex::new(false);
             let baseline_tasks: std::collections::BTreeSet<_> =
                 fs::read_dir(format!("/proc/{pid}/task"))?
                     .filter_map(|e| e.ok())
@@ -1281,7 +1311,8 @@ fn main_inner(a: &[String]) -> Result<()> {
                     .collect();
             let started = Instant::now();
             let (samples, tasks) = std::thread::scope(|scope| -> Result<_> {
-                let observer = scope.spawn(|| {
+                let launch = PacedLaunch::begin(&gate, &stop);
+                let observer = std::thread::Builder::new().spawn_scoped(scope, || {
                     let mut seen = baseline_tasks.clone();
                     while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                         if let Ok(entries) = fs::read_dir(format!("/proc/{pid}/task")) {
@@ -1290,14 +1321,19 @@ fn main_inner(a: &[String]) -> Result<()> {
                         std::thread::sleep(Duration::from_millis(2));
                     }
                     seen.len().saturating_sub(baseline_tasks.len())
-                });
+                })?;
                 let mut workers = Vec::new();
                 for mut client in clients {
                     let expected = &expected;
                     let path = &a[3];
                     let barrier = &barrier;
-                    workers.push(
-                        scope.spawn(move || -> std::result::Result<Vec<u64>, String> {
+                    let gate = &gate;
+                    workers.push(std::thread::Builder::new().spawn_scoped(
+                        scope,
+                        move || -> std::result::Result<Vec<u64>, String> {
+                            if !*gate.lock().map_err(|_| "launch interrupted")? {
+                                return Err("launch cancelled".into());
+                            }
                             barrier.wait();
                             let mut samples = Vec::new();
                             for _ in 0..count / concurrency {
@@ -1316,9 +1352,10 @@ fn main_inner(a: &[String]) -> Result<()> {
                                 }
                             }
                             Ok(samples)
-                        }),
-                    );
+                        },
+                    )?);
                 }
+                launch.commit();
                 barrier.wait();
                 let results: Vec<_> = workers.into_iter().map(|w| w.join()).collect();
                 stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1500,6 +1537,43 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paced_launch_cancels_partial_admission_before_scope_joins() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Mutex,
+        };
+
+        for fail_at in [Some(0), Some(1), Some(2), None] {
+            let stop = AtomicBool::new(false);
+            let gate = Mutex::new(false);
+            std::thread::scope(|scope| {
+                let mut workers = Vec::new();
+                let result = (|| -> std::io::Result<()> {
+                    let launch = PacedLaunch::begin(&gate, &stop);
+                    for i in 0..3 {
+                        if fail_at == Some(i) {
+                            return Err(std::io::Error::other("synthetic spawn refusal"));
+                        }
+                        // A mock participant reports admission instead of
+                        // waiting on an incomplete barrier in a failed test.
+                        workers.push(
+                            std::thread::Builder::new()
+                                .spawn_scoped(scope, || *gate.lock().unwrap())?,
+                        );
+                    }
+                    launch.commit();
+                    Ok(())
+                })();
+                assert_eq!(result.is_err(), fail_at.is_some());
+                assert_eq!(stop.load(Ordering::Relaxed), fail_at.is_some());
+                for worker in workers {
+                    assert_eq!(worker.join().unwrap(), fail_at.is_none());
+                }
+            });
+        }
+    }
 
     #[test]
     fn http_body_limits_reject_truncated_close_bodies_and_chunk_overflow() {

@@ -53,15 +53,56 @@ pub struct Trigger {
 /// `trigger_pending` avl tree deduplicates.
 pub struct Pending {
     pub argv: Vec<String>,
-    /// Monotonic ms at which it should start.
-    pub due: i64,
-    /// Set when an identical command arrives while this one is running.
-    pub requeue: bool,
-    /// Live child, once started.
-    pub pid: Option<i32>,
-    /// The child has been reaped by the main loop's waitpid and this entry
-    /// is waiting to be requeued or dropped.
-    pub finished: bool,
+    phase: Phase,
+    // Independent of the child: even a due job waiting for a slot can
+    // have a second run requested. Multiple such requests coalesce.
+    requeue: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Waiting(i64),
+    Running(rustix::process::Pid),
+    Reaped,
+}
+
+impl Pending {
+    pub fn waiting(argv: Vec<String>, due: i64) -> Self {
+        Self {
+            argv,
+            phase: Phase::Waiting(due),
+            requeue: false,
+        }
+    }
+
+    pub fn pid(&self) -> Option<i32> {
+        match self.phase {
+            Phase::Running(pid) => Some(pid.as_raw_pid()),
+            _ => None,
+        }
+    }
+
+    fn due(&self, now: i64) -> bool {
+        matches!(self.phase, Phase::Waiting(at) if now >= at)
+    }
+
+    fn repeat(&mut self, timeout_ms: i32, now: i64) {
+        match &mut self.phase {
+            Phase::Waiting(at) if now < *at => *at = (*at).max(now + i64::from(timeout_ms)),
+            _ => self.requeue = true,
+        }
+    }
+
+    fn advance(&mut self, now: i64) -> bool {
+        if self.phase != Phase::Reaped {
+            return true;
+        }
+        if !std::mem::take(&mut self.requeue) {
+            return false;
+        }
+        self.phase = Phase::Waiting(now);
+        true
+    }
 }
 
 impl std::fmt::Debug for Trigger {
@@ -78,10 +119,8 @@ impl std::fmt::Debug for Pending {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Pending")
             .field("argument_count", &self.argv.len())
-            .field("due", &self.due)
+            .field("phase", &self.phase)
             .field("requeue", &self.requeue)
-            .field("pid", &self.pid)
-            .field("finished", &self.finished)
             .finish_non_exhaustive()
     }
 }
@@ -195,24 +234,42 @@ impl Triggers {
             // is queued behind another task. Only a delay still counting
             // down gets extended. Treating "queued but not yet running" as
             // still-pending drops the second trigger entirely.
-            if cmd.pid.is_some() || now >= cmd.due {
-                cmd.requeue = true;
-                return;
-            }
-            let want = now + timeout_ms as i64;
-            if cmd.due < want {
-                cmd.due = want;
-            }
+            cmd.repeat(timeout_ms, now);
             return;
         }
-        let delay = if timeout_ms > 0 { timeout_ms as i64 } else { 1 };
-        self.pending.push(Pending {
-            argv,
-            due: now + delay,
-            requeue: false,
-            pid: None,
-            finished: false,
-        });
+        self.pending
+            .push(Pending::waiting(argv, now + i64::from(timeout_ms.max(1))));
+    }
+
+    pub fn reaped(&mut self, pid: i32) -> bool {
+        let Some(cmd) = self.pending.iter_mut().find(|c| c.pid() == Some(pid)) else {
+            return false;
+        };
+        cmd.phase = Phase::Reaped;
+        true
+    }
+
+    /// The caller performs the actual spawn. Advancing already-reaped
+    /// entries is independent of the deferred-set gate; starting is not.
+    pub fn pump(
+        &mut self,
+        now: i64,
+        deferred: bool,
+        spawn: impl FnOnce(&[String]) -> Option<rustix::process::Pid>,
+    ) {
+        self.pending.retain_mut(|c| c.advance(now));
+        if deferred || self.pending.iter().any(|c| c.pid().is_some()) {
+            return;
+        }
+        let Some(slot) = self.pending.iter().position(|c| c.due(now)) else {
+            return;
+        };
+        let cmd = &mut self.pending[slot];
+        if let Some(pid) = spawn(&cmd.argv) {
+            cmd.phase = Phase::Running(pid);
+        } else {
+            self.pending.remove(slot);
+        }
     }
 }
 
@@ -259,14 +316,14 @@ mod tests {
         let mut t = Triggers::default();
         t.queue(vec!["a".into()], 5000, 0);
         assert_eq!(t.pending.len(), 1);
-        assert_eq!(t.pending[0].due, 5000);
+        assert_eq!(t.pending[0].phase, Phase::Waiting(5000));
         // A shorter timeout must not pull the deadline in.
         t.queue(vec!["a".into()], 100, 0);
         assert_eq!(t.pending.len(), 1);
-        assert_eq!(t.pending[0].due, 5000);
+        assert_eq!(t.pending[0].phase, Phase::Waiting(5000));
         // A longer one pushes it out.
         t.queue(vec!["a".into()], 9000, 0);
-        assert_eq!(t.pending[0].due, 9000);
+        assert_eq!(t.pending[0].phase, Phase::Waiting(9000));
     }
 
     #[test]
@@ -275,7 +332,7 @@ mod tests {
         // Delay 0 -> due at now+1, so at now+5 it has elapsed but has not
         // been given a slot yet (no pid).
         t.queue(vec!["a".into()], 0, 0);
-        assert!(t.pending[0].pid.is_none());
+        assert!(t.pending[0].pid().is_none());
         t.queue(vec!["a".into()], 0, 5);
         assert_eq!(t.pending.len(), 1);
         assert!(
@@ -288,16 +345,33 @@ mod tests {
     fn a_running_command_is_requeued_once_rather_than_duplicated() {
         let mut t = Triggers::default();
         t.queue(vec!["a".into()], 0, 0);
-        t.pending[0].pid = Some(1234);
-        t.queue(vec!["a".into()], 0, 0);
+        t.pump(1, false, |_| rustix::process::Pid::from_raw(1234));
+        t.queue(vec!["a".into()], 0, 1);
         assert_eq!(t.pending.len(), 1);
         assert!(t.pending[0].requeue);
+        t.queue(vec!["b".into()], 0, 1);
+        assert!(!t.reaped(321));
+        t.pump(2, false, |_| panic!("width one"));
+        assert!(t.reaped(1234));
+        assert!(!t.reaped(1234));
+        // A duplicate between reap and pump is still a single rerun.
+        t.queue(vec!["a".into()], 99, 2);
+        t.pump(2, true, |_| panic!("set is deferred"));
+        let mut starts = Vec::new();
+        for now in 3..6 {
+            t.pump(now, false, |args| {
+                starts.push(args[0].clone());
+                None // failed spawn removes only this entry
+            });
+        }
+        assert_eq!(starts, ["a", "b"]);
+        assert!(t.pending.is_empty());
     }
 
     #[test]
     fn a_zero_timeout_still_gets_a_one_millisecond_delay() {
         let mut t = Triggers::default();
         t.queue(vec!["a".into()], 0, 100);
-        assert_eq!(t.pending[0].due, 101);
+        assert_eq!(t.pending[0].phase, Phase::Waiting(101));
     }
 }

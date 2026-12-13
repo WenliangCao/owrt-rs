@@ -45,14 +45,43 @@ pub fn open_stream(
     if create {
         oo.create(true).mode(mode & 0o7777);
     }
-    let mut f = oo.open(filename).map_err(|_| Error::Io)?;
-    ctx.lock_file(&f, if write { sys::LOCK_EX } else { sys::LOCK_SH })?;
+    let mut f = lock_current(ctx, filename, write, || oo.open(filename))?;
     // a freshly opened descriptor is already at offset 0
     if seek_end && f.seek(SeekFrom::End(0)).is_err() {
         sys::unlock(&f);
         return Err(Error::Io);
     }
     Ok(f)
+}
+
+// flock follows the open file description, not the pathname. If another
+// commit renamed a replacement while we were opening or blocked on the old
+// lock, that inode must not become the next baseline. Keep the existing
+// lock protocol. Allow one handoff, not an unbounded retry under churn.
+fn lock_current(
+    ctx: &Context,
+    filename: &str,
+    write: bool,
+    mut open: impl FnMut() -> std::io::Result<File>,
+) -> Result<File> {
+    for _ in 0..2 {
+        ctx.check_io_budget()?;
+        let file = open().map_err(|_| Error::Io)?;
+        ctx.lock_file(&file, if write { sys::LOCK_EX } else { sys::LOCK_SH })?;
+        let held = file.metadata().map_err(|_| Error::Io)?;
+        let current = fs::metadata(filename).map_err(|error| {
+            if !write && error.kind() == std::io::ErrorKind::NotFound {
+                Error::NotFound
+            } else {
+                Error::Io
+            }
+        })?;
+        if (held.dev(), held.ino()) == (current.dev(), current.ino()) {
+            return Ok(file);
+        }
+        // Close before reopening: never hold two generations' locks.
+    }
+    Err(Error::Io)
 }
 
 /// Read through EOF from the current offset. Metadata is only an allocation
@@ -98,6 +127,72 @@ fn read_into(
 mod read_tests {
     use super::*;
     use std::io::{self, Cursor};
+
+    #[test]
+    fn locked_stream_tracks_one_replacement_but_never_returns_a_retired_inode() {
+        use std::os::unix::fs::symlink;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!("uci-lock-handoff-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let base = dir.join("config");
+        let alias = dir.join("alias");
+        let next = dir.join("staging");
+        fs::write(&base, b"old").unwrap();
+        symlink(&base, &alias).unwrap();
+        let path = alias.to_str().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut ctx = Context::new();
+        ctx.set_io_budget(Duration::from_secs(5), &cancel);
+
+        // Separate open and flock deterministically. The first descriptor
+        // predates the predecessor's rename; the second must follow the link.
+        let mut attempts = 0;
+        let mut current = lock_current(&ctx, path, true, || {
+            attempts += 1;
+            let file = OpenOptions::new().read(true).write(true).open(path)?;
+            if attempts == 1 {
+                fs::write(&next, b"published")?;
+                fs::rename(&next, &base)?;
+            }
+            Ok(file)
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+        let mut text = String::new();
+        current.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "published");
+        drop(current);
+
+        // The retry must not reset a budget or spin through repeated changes.
+        for cancelling in [false, true] {
+            attempts = 0;
+            let error = lock_current(&ctx, path, false, || {
+                attempts += 1;
+                let file = File::open(path)?;
+                fs::write(&next, b"newer")?;
+                fs::rename(&next, &base)?;
+                cancel.store(cancelling, Ordering::Relaxed);
+                Ok(file)
+            })
+            .unwrap_err();
+            if cancelling {
+                assert_eq!((attempts, error), (1, Error::Cancelled));
+            } else {
+                assert_eq!((attempts, error), (2, Error::Io));
+            }
+        }
+
+        cancel.store(false, Ordering::Relaxed);
+        fs::remove_file(&base).unwrap();
+        assert_eq!(
+            open_stream(&ctx, path, false, false, false).unwrap_err(),
+            Error::NotFound
+        );
+        fs::remove_file(&alias).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     struct Fragmented<'a> {
         bytes: Cursor<&'a [u8]>,
@@ -260,6 +355,33 @@ fn load_impl(
     Ok(pidx)
 }
 
+/// A single-package import rejects duplicate names, so move the old one out
+/// while loading. Never let a failed refresh move another package into the
+/// caller's slot. A successful load appends one fresh package.
+pub(crate) fn refresh<T>(
+    ctx: &mut Context,
+    pidx: usize,
+    load: impl FnOnce(&mut Context) -> Result<(usize, T)>,
+) -> Result<T> {
+    let old = ctx.root.remove(pidx);
+    let remaining = ctx.root.len();
+    match load(ctx) {
+        Ok((idx, value)) => {
+            if idx != pidx {
+                let fresh = ctx.root.remove(idx);
+                ctx.root.insert(pidx, fresh);
+            }
+            Ok(value)
+        }
+        Err(error) => {
+            // A successful parse can still be followed by failed delta I/O.
+            ctx.root.truncate(remaining);
+            ctx.root.insert(pidx, old);
+            Err(error)
+        }
+    }
+}
+
 /// uci_file_commit
 pub fn commit(ctx: &mut Context, pidx: usize, overwrite: bool) -> Result<()> {
     let name = ctx.root[pidx].name.clone();
@@ -285,31 +407,28 @@ pub fn commit(ctx: &mut Context, pidx: usize, overwrite: bool) -> Result<()> {
     let mut saved_delta = None;
     let body: Result<()> = (|| {
         if ctx.root[pidx].has_delta {
-            if !overwrite {
-                // dump our own changes to the delta file
+            let (changes, stream) = if overwrite {
+                delta::prepare_commit(ctx, pidx)?
+            } else {
                 if !ctx.root[pidx].delta.is_empty() {
                     delta::save(ctx, pidx)?;
                 }
-                // other processes might have modified the config as well:
-                // dump and reload from the locked stream
-                ctx.root.remove(pidx);
+                // Other processes might have modified the config as well.
+                // Re-import from the locked stream and replay the draft.
+                let uses_conf2 = ctx.root[pidx].uses_conf2;
                 let mut stream = &f1;
                 stream.seek(SeekFrom::Start(0)).map_err(|_| Error::Io)?;
                 let data = read_whole(ctx, stream)?;
-                let mut reader: &[u8] = &data;
-                let newidx = match parse::import(ctx, &mut reader, Some(&name), None, true)? {
-                    Some(i) => i,
-                    None => return Err(Error::NotFound),
-                };
-                if newidx != pidx {
-                    let p = ctx.root.remove(newidx);
-                    ctx.root.insert(pidx, p);
-                }
-                let p = &mut ctx.root[pidx];
-                p.path = Some(path.clone());
-                p.has_delta = true;
-            }
-            let (changes, stream) = delta::prepare_commit(ctx, pidx)?;
+                refresh(ctx, pidx, |ctx| {
+                    let idx = parse::import(ctx, &mut data.as_slice(), Some(&name), None, true)?
+                        .ok_or(Error::NotFound)?;
+                    let p = &mut ctx.root[idx];
+                    p.path = Some(path.clone());
+                    p.has_delta = true;
+                    p.uses_conf2 = uses_conf2;
+                    Ok((idx, delta::prepare_commit(ctx, idx)?))
+                })?
+            };
             saved_delta = stream;
             if changes == 0 {
                 return Ok(());
