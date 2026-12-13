@@ -261,10 +261,30 @@ def load_reference_cases(case_dir: Path) -> tuple[list[dict[str, Any]], list[str
     return cases, []
 
 
+def baseline_matches(tokens: dict[str, str], observed: dict[str, str]) -> bool:
+    """Tokens pin names and empty entries, not the MD5 of a real 'uci show'."""
+    return tokens.keys() == observed.keys() and all(
+        (observed[name] == EMPTY_MD5) == (token == "<EMPTY>")
+        for name, token in tokens.items()
+    )
+
+
+def case_matches(case: dict[str, Any], result: dict[str, Any]) -> bool:
+    expect = case["expect"]
+    return (
+        result["exit_status"] == 0
+        and [item["package"] for item in result["deliveries"]] == expect["events"]
+        and all(item["status"] == 0 for item in result["deliveries"])
+        and baseline_matches(expect["baseline"], result["baseline"])
+    )
+
+
 def prepare_case(root: Path, case: dict[str, Any]) -> dict[str, str]:
     given = case["given"]
     lookups = given.get("uci_lookups")
     initial = establish_baseline(root, given["baseline"], lookups)
+    if not baseline_matches(given["baseline"] or {}, initial):
+        raise RuntimeError(f"{case['id']}: unexpected initial baseline")
     comment = "comment-only final form" if case["id"].startswith("c09-") else None
     write_config_set(root, given["etc_config"], given["var_run_uci"], lookups, comment)
     return initial
@@ -277,21 +297,10 @@ def run_reference_cases(root: Path, case_dir: Path) -> tuple[list[dict[str, Any]
         initial = prepare_case(root, case)
         result = run_exact(root, [0] * len(case["expect"]["events"]))
         events = [item["package"] for item in result["deliveries"]]
-        expected_events = case["expect"]["events"]
-        expected_names = sorted(case["expect"]["baseline"])
         empty_entries = sorted(
             name for name, digest in result["baseline"].items() if digest == EMPTY_MD5
         )
-        passed = (
-            result["exit_status"] == 0
-            and events == expected_events
-            and sorted(result["baseline"]) == expected_names
-            and all(item["status"] == 0 for item in result["deliveries"])
-        )
-        if case["id"].startswith(("c05-", "c06-", "c10-")):
-            passed = passed and "dhcp.bak-x" in empty_entries
-        if case["id"].startswith("c11-"):
-            passed = passed and result["baseline"].get("dhcp.state") != EMPTY_MD5
+        passed = case_matches(case, result)
         if not passed:
             problems.append(f"{case['id']}: exact oracle mismatch")
         traces.append(

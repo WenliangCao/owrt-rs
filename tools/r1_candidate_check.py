@@ -92,6 +92,29 @@ def trace_of_kind(result: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     return [item for item in result["traces"] if item["kind"] == kind]
 
 
+def trace_matches(result: dict[str, Any], events: list[str], old_count: int) -> bool:
+    """Normalizations may precede a single comparison, ordered successes and commit."""
+    trace = result["traces"]
+    start = len(trace) - len(events) - 2
+    if start < 0 or any(t["kind"] != "normalization" for t in trace[:start]):
+        return False
+    comparison, complete = trace[start], trace[-1]
+    return (
+        comparison["kind"] == "comparison"
+        and comparison["compared_count"] == old_count
+        and comparison["new_baseline_count"] == len(result["baseline"])
+        and comparison["changed_entries"] == events
+        and all(
+            t["kind"] == "delivery" and t["package"] == name
+            and t["outcome"] == "success" and t["status"] == 0
+            for t, name in zip(trace[start + 1:-1], events, strict=True)
+        )
+        and complete["kind"] == "complete"
+        and complete["baseline_rewritten"] is True
+        and complete["delivery_failures"] == 0
+    )
+
+
 def run_reference_cases(
     root: Path, case_dir: Path
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -101,30 +124,20 @@ def run_reference_cases(
         statuses = [0] * len(case["expect"]["events"])
         initial = oracle.prepare_case(root, case)
         candidate = run_candidate(root, statuses)
-        oracle.prepare_case(root, case)
+        reference_initial = oracle.prepare_case(root, case)
         reference = oracle.run_exact(root, statuses)
         reference_baseline_bytes = (root / "var/run/config.md5").read_bytes()
 
         candidate_events = [item["package"] for item in candidate["deliveries"]]
         reference_events = [item["package"] for item in reference["deliveries"]]
-        trace_deliveries = [
-            item["package"] for item in trace_of_kind(candidate, "delivery")
-        ]
-        comparisons = trace_of_kind(candidate, "comparison")
-        completions = trace_of_kind(candidate, "complete")
-        expected_events = case["expect"]["events"]
+        trace_ok = trace_matches(candidate, candidate_events, len(initial))
+        bytes_ok = candidate["baseline_bytes"] == reference_baseline_bytes
         passed = (
-            candidate["exit_status"] == 0
-            and reference["exit_status"] == 0
-            and candidate_events == reference_events == expected_events
-            and trace_deliveries == candidate_events
-            and candidate["baseline_bytes"] == reference_baseline_bytes
-            and len(comparisons) == 1
-            and comparisons[0]["compared_count"] == len(initial)
-            and comparisons[0]["changed_entries"] == expected_events
-            and len(completions) == 1
-            and completions[0]["baseline_rewritten"] is True
-            and completions[0]["delivery_failures"] == 0
+            initial == reference_initial
+            and oracle.case_matches(case, candidate)
+            and oracle.case_matches(case, reference)
+            and trace_ok
+            and bytes_ok
         )
         if not passed:
             problems.append(f"{case['id']}: candidate/reference mismatch")
@@ -136,9 +149,8 @@ def run_reference_cases(
                 "candidate_events": candidate_events,
                 "candidate_protocol_events": candidate["raw_events"],
                 "reference_events": reference_events,
-                "baseline_byte_equivalent": candidate["baseline_bytes"]
-                == reference_baseline_bytes,
-                "trace_delivery_equivalent": trace_deliveries == candidate_events,
+                "baseline_byte_equivalent": bytes_ok,
+                "trace_delivery_equivalent": trace_ok,
                 "passed": passed,
             }
         )

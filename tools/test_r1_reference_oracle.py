@@ -84,6 +84,53 @@ class GateTests(unittest.TestCase):
                         self.assertFalse(rows)
                         self.assertIn("identity", problems[0])
 
+    def test_agreement_alone_is_not_a_success_witness(self):
+        case = {"id": "known", "evidence": "DEP",
+                "given": {"baseline": {"a": "old"}, "etc_config": {"a": "new"}, "var_run_uci": {}},
+                "expect": {"events": ["a"], "baseline": {"a": "new"}}}
+        self.cases.joinpath("a.json").write_text(json.dumps(case))
+        path = self.root / "var/run/config.md5"
+
+        def run(*, baseline=None, status=0, reference_status=0, outcome="success",
+                trace_status=0, count=1, reverse=False, different=False):
+            baseline = {"a": "a" * 32} if baseline is None else baseline
+            data = b"".join(f"{v}  /var/run/config.check/{k}\n".encode() for k, v in baseline.items())
+            path.write_bytes(data)
+            traces = [
+                {"kind": "comparison", "compared_count": 1, "changed_entries": ["a"],
+                 "new_baseline_count": count},
+                {"kind": "delivery", "package": "a", "outcome": outcome, "status": trace_status},
+                {"kind": "complete", "delivery_failures": 0, "baseline_rewritten": True},
+            ]
+            common = {"exit_status": 0, "baseline": baseline}
+            ref = dict(common, deliveries=[{"package": "a", "status": reference_status}])
+            rust = dict(common, deliveries=[{"package": "a", "status": status}], raw_events=[],
+                        traces=traces[::-1] if reverse else traces,
+                        baseline_bytes=data + (b"x" if different else b""))
+            with patch.object(oracle, "EXPECTED_CASE_IDS", {"known"}), \
+                    patch.object(oracle, "establish_baseline", return_value={"a": "b" * 32}), \
+                    patch.object(candidate, "run_candidate", return_value=rust), \
+                    patch.object(oracle, "run_exact", return_value=ref):
+                rows, problems = candidate.run_reference_cases(self.root, self.cases)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["passed"], not problems)
+            return rows[0]["passed"]
+
+        self.assertTrue(run())
+        for change in (dict(baseline={}), dict(baseline={"a": oracle.EMPTY_MD5}),
+                       dict(status=1), dict(reference_status=1), dict(outcome="timeout"),
+                       dict(trace_status=7), dict(count=0), dict(reverse=True), dict(different=True)):
+            with self.subTest(change=change):
+                self.assertFalse(run(**change))
+
+    def test_dotted_tokens_may_be_empty_or_resolved(self):
+        tokens = {"dhcp.bak-x": "<EMPTY>", "dhcp.state": "SECTION"}
+        correct = {"dhcp.bak-x": oracle.EMPTY_MD5, "dhcp.state": "a" * 32}
+        self.assertTrue(oracle.baseline_matches(tokens, correct))
+        for name in tokens:
+            flipped = oracle.EMPTY_MD5 if name == "dhcp.state" else "b" * 32
+            self.assertFalse(oracle.baseline_matches(tokens, {**correct, name: flipped}))
+
 
 if __name__ == "__main__":
     unittest.main()
