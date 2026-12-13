@@ -2408,6 +2408,53 @@ mod tests {
     }
 
     #[test]
+    fn peeked_heads_reset_reused_slots_and_match_fragmented_workers() {
+        let mut listener = HeadBuffer::default();
+        let mut worker = HeadBuffer::default();
+        for (line, fields, close) in [
+            (
+                "GET /one HTTP/1.1",
+                "X-Tag: A\r\nX-Old: old\r\nConnection: close\r\n",
+                true,
+            ),
+            ("HEAD /two HTTP/1.1", "x-tag: B\nX-New: new\n", false),
+            ("GET /three HTTP/1.0", "Host: test\r\n", true),
+        ] {
+            let mut wire = format!("{line}\r\n{fields}\r\n").into_bytes();
+            let ParseOutcome::Request(a) = listener.read_peeked(&wire, true).unwrap() else {
+                panic!("peeked head rejected")
+            };
+            let mut input = BufReader::with_capacity(3, wire.as_slice());
+            let ParseOutcome::Request(b) = worker.read_request(&mut input, true, None).unwrap()
+            else {
+                panic!("worker head rejected")
+            };
+            wire.fill(0); // Returned data must outlive the next peek.
+            for request in [&a, &b] {
+                assert_eq!(
+                    format!(
+                        "{} {} {}",
+                        request.method.name(),
+                        request.url,
+                        request.version.name()
+                    ),
+                    line
+                );
+                assert_eq!(request.header_bytes, fields.len());
+                assert_eq!(request.connection_close, close);
+                assert_eq!(request.headers.len(), fields.lines().count());
+                for ((name, value), field) in request.headers.iter().zip(fields.lines()) {
+                    let (key, val) = field.split_once(": ").unwrap();
+                    assert_eq!(name, &key.to_ascii_lowercase());
+                    assert_eq!(value, val);
+                }
+            }
+            listener.recycle(a);
+            worker.recycle(b);
+        }
+    }
+
+    #[test]
     fn reused_head_resets_credentials_framing_and_connection_flags() {
         let raw = concat!(
             "POST /first HTTP/1.1\r\nHost: old\r\nAuthorization: Bearer fixture\r\n",
