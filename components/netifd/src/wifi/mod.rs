@@ -247,3 +247,6 @@ impl Netifd {
         self.wireless_complete();
     }
 }
+
+#[cfg(test)]
+pub(crate) use tests::exercise_owner;

@@ -865,3 +865,116 @@ fn selectors(row: &Json) {
         }
     }
 }
+
+/// Called with the existing isolated ubusd peer and stub radio. Exercise
+/// completion through Netifd (including helper reaping and deadline expiry),
+/// not only through the lower-level transition checks above. There is no
+/// PHY in the synthetic cleanup record, so teardown has no device effects.
+pub(crate) fn exercise_owner(n: &mut Netifd) {
+    use crate::wireless::WState;
+    use owrt_ubus::{blob, status};
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    let mut notify = blob::BlobBuf::new();
+    notify.msg_string("device", "radio0");
+    notify.msg_u32("command", wireless::NOTIFY_UP as u32);
+    let fields = blob::fields(notify.payload()).collect::<Vec<_>>();
+    for expire in [false, true] {
+        assert!(n.wcur.is_none() && n.wqueue.is_empty());
+        let r = n.wradio("radio0").unwrap();
+        assert_eq!(r.state, WState::Down);
+        r.state = WState::Setup;
+        r.retry = 0;
+        r.retry_setup_failed = false;
+        r.autostart = true;
+        r.native_generation = false;
+        n.wcur = Some(("radio0".into(), "setup"));
+        let (tx, events) = mpsc::sync_channel(1);
+        let (wake, mut writer) = UnixStream::pair().unwrap();
+        wake.set_nonblocking(true).unwrap();
+        n.native.job = Some(Job {
+            wake,
+            events,
+            expired: false,
+        });
+        assert!(n.native.fd() >= 0);
+        let mut deliver = |n: &mut Netifd, event: Event| {
+            tx.try_send(event).unwrap();
+            writer.write_all(&[1]).unwrap();
+            n.native_poll();
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        let (reply, result) = mpsc::sync_channel(1);
+        deliver(n, Event::Helper(vec!["/bin/true".into()], reply));
+        while n.native.helper.is_some() {
+            assert!(Instant::now() < until);
+            n.poll_child_output();
+            n.wireless_reap();
+            std::thread::yield_now();
+        }
+        assert!(result.try_recv().unwrap());
+        assert_eq!(n.wireless_notify(&fields), status::INVALID_ARGUMENT);
+        assert_eq!(n.wradios[0].state, WState::Setup);
+        if expire {
+            n.wdeadline = Some(0);
+            n.pump_wireless_deadline();
+            assert!(n.native.active() && n.wdeadline.is_none());
+        }
+        deliver(n, Event::Data(vec![("probe".into(), Json::Bool(true))]));
+        assert!(n.wradios[0].native_generation);
+        assert_eq!(n.wradios[0].device_data.len(), 1);
+        deliver(
+            n,
+            Event::Ready {
+                ifnames: vec![("test".into(), "stub".into())],
+                procs: vec![(1234, "synthetic".into())],
+            },
+        );
+        if !expire {
+            assert_eq!(n.wradios[0].state, WState::Up);
+            assert_eq!(n.wradios[0].procs.len(), 1);
+            assert!(n.wcur.is_none() && n.native.fd() == -1);
+            n.wireless_reload(); // an identical generation stays untouched
+            assert_eq!(n.wradios[0].state, WState::Up);
+            assert!(n.wcur.is_none());
+            n.wradios[0].autostart = false;
+            n.wireless_teardown("radio0");
+        }
+        // Even though the only discovered handler is external, ownership
+        // stays with the generation that supplied the teardown stamp.
+        assert_eq!(n.wradios[0].state, WState::Teardown);
+        assert!(n.native.active());
+        while n.native.active() {
+            assert!(Instant::now() < until);
+            n.native_poll();
+            std::thread::yield_now();
+        }
+        let r = &n.wradios[0];
+        assert_eq!(r.state, WState::Down);
+        assert_eq!(r.retry_setup_failed, expire);
+        assert!(r.procs.is_empty() && r.ifnames.is_empty() && r.device_data.is_empty());
+        assert!(n.wcur.is_none() && n.wdeadline.is_none());
+    }
+}
+
+#[test]
+fn unsupported_setup_returns_one_external_generation_with_the_previous_token() {
+    let source = json::parse(
+        r#"{"config":{"type":"mac80211"},"interfaces":{"01":{"name":"x","config":{"mode":"vendor"}}}}"#,
+    ).unwrap();
+    let config = std::sync::Arc::new(generation(&source));
+    let expected = config.external_json(r#"{"previous":"kept"}"#);
+    let previous = json::parse(r#"{"previous":"kept"}"#).unwrap();
+    let job = Job::spawn(Request::Setup {
+        config,
+        previous,
+        country: None,
+    })
+    .unwrap();
+    assert!(matches!(
+        job.events.recv_timeout(std::time::Duration::from_secs(5)),
+        Ok(Event::External(document)) if document == expected
+    ));
+}

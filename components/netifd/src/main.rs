@@ -7364,6 +7364,9 @@ mod wireless_retry_tests {
         assert_eq!(select(b"\0tail"), Err(status::NOT_FOUND));
         assert_eq!(select(b"radio1"), Err(status::NOT_FOUND));
 
+        #[cfg(feature = "wireless-native")]
+        wifi::exercise_owner(&mut n);
+
         drop(n);
         peer.join().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
