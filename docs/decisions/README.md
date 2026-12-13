@@ -35,3 +35,4 @@
 | [0033](0033-recovery-after-partial-publication.md) | 局部写入失败后的恢复与通知 | 有效 |
 | [0034](0034-netifd-encodable-prefix-offsets.md) | netifd 子网偏移必须可编码 | 有效 |
 
+| [0035](0035-s4-idempotent-p1l.md) | S4 已满足的 P1l 列表不重复写入 | 有效 |
