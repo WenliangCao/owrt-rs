@@ -1013,6 +1013,27 @@ mod tests {
                     &[0, 0, 0, 12, 1, 0, 0, 8, 0, 0, 0, 0],
                     None,
                 );
+                // The two paths share queue admission. An independent wire
+                // budget oracle catches a common off-by-one in both of them.
+                let mut left = room;
+                let mut expected = Vec::new();
+                for (kind, size) in [(ty::DATA, Header::LEN + blob_len), (ty::STATUS, 20)] {
+                    if size <= left {
+                        left -= size;
+                        expected.push(kind);
+                    }
+                }
+                assert_eq!(combined.txq_len as usize, MAX_MSGLEN - left);
+                assert_eq!(combined.txq_ofs, 0);
+                assert_eq!(
+                    combined
+                        .tx
+                        .iter()
+                        .skip(1)
+                        .map(|m| m.header.ty)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
                 assert_eq!(
                     (combined.txq_len, combined.txq_ofs, combined.tx.len()),
                     (separate.txq_len, separate.txq_ofs, separate.tx.len())
