@@ -201,6 +201,82 @@ fn backpressure(n: u64, filter: &str) {
     }
 }
 
+// Separate opt-in fixture: ordinary NOTIFY forwarding, not event-object
+// fanout. One publisher, one peer owning every subscriber, optional monitor.
+// Include the original incoming copy and the drains in both revisions.
+fn notify(n: u64) {
+    for (count, size, reply, monitored) in [
+        (0, 16, false, false),
+        (1, 16, false, false),
+        (8, 16, false, false),
+        (8, 1024, false, false),
+        (8, 1024, true, false),
+        (8, 1024, true, true),
+    ] {
+        let (mut s, mut peer, mut publisher) = fixture(1, 1);
+        for id in OBJECT + 1..=OBJECT + count {
+            s.reg.create(None, Some(id)).unwrap();
+            s.reg.get_mut(id).unwrap().client = Some(CALLER);
+            s.reg.subscribe(id, OBJECT);
+        }
+        let mut bytes = Vec::new();
+        let mut monitor = monitored.then(|| {
+            let (client, mut socket) = connection();
+            s.clients.insert(2000, Box::new(client));
+            let mut add = BlobBuf::new();
+            add.put_u32(attr::OBJID, obj::SYSTEM_OBJECT_MONITOR);
+            add.put_string(attr::METHOD, "add");
+            assert!(s.receive(2000, input(ty::INVOKE, add)));
+            // Newly enabled monitor sees both the mirror and its STATUS.
+            drain(&mut socket, 2, &mut bytes);
+            socket
+        });
+
+        let mut body = BlobBuf::new();
+        body.put_u32(attr::OBJID, OBJECT);
+        body.put_string(attr::METHOD, "message");
+        body.put(attr::DATA, &vec![0x5a; size]);
+        if !reply {
+            body.put_u8(attr::NO_REPLY, 1);
+        }
+        let msg = input(ty::NOTIFY, body);
+        let mut mirrored = Vec::new();
+        let mut ack = Vec::new();
+        let count = count as usize;
+        let name = format!("notify_{count}_bytes_{size}_reply_{reply}_monitor_{monitored}");
+        profile_support::measure(&name, n, "notify", || {
+            assert!(s.receive(OWNER, copy(&msg)));
+            s.touched.clear();
+            drain(&mut publisher, usize::from(reply), &mut ack);
+            drain(&mut peer, count, &mut bytes);
+            if let Some(socket) = &mut monitor {
+                drain(socket, 1 + usize::from(reply) + count, &mut mirrored);
+            }
+            black_box((&bytes, &ack, &mirrored));
+        });
+        assert!(s.clients.values().all(|client| client.tx_empty()));
+        // Guard against reporting a speedup for missing or reordered bodies.
+        let mut rest = bytes.as_slice();
+        for index in (1..=count).rev() {
+            let h = Header::decode(rest[..8].try_into().unwrap()).unwrap();
+            assert_eq!((h.ty, h.peer, h.seq), (ty::INVOKE, OWNER, 1));
+            let raw = client::blob_raw_len(&rest[8..]);
+            let mut expected = BlobBuf::new();
+            if !reply {
+                expected.put_u8(attr::NO_REPLY, 1);
+            }
+            expected.put_u32(attr::OBJID, OBJECT + index as u32);
+            expected.put_string(attr::METHOD, "message");
+            expected.put_string(attr::USER, "root");
+            expected.put_string(attr::GROUP, "root");
+            expected.put(attr::DATA, &vec![0x5a; size]);
+            assert_eq!(&rest[8..8 + raw], expected.as_bytes());
+            rest = &rest[8 + raw..];
+        }
+        assert!(rest.is_empty());
+    }
+}
+
 fn main() {
     let n = std::env::args()
         .nth(1)
@@ -209,6 +285,10 @@ fn main() {
         .unwrap();
     let filter = std::env::args().nth(2).unwrap_or_default();
     println!("stage,iterations,ns_per_op,allocations,reallocations,allocated_bytes");
+    if filter == "notify" {
+        assert!(n > 0);
+        return notify(n);
+    }
     if filter == "backpressure" {
         backpressure(n, &filter);
         return;
