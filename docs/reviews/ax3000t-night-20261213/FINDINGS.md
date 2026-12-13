@@ -19,3 +19,11 @@ oracle 非交互 shell 初始无 cargo，加载现有环境后验证 huacnlee/ca
 oracle 发布根、同一启用 wan-events 的 netifd，合成协议让 lo 在私有 netns 上接收更新。M 为原脚本，E 只换两行 shebang。前两次夹具分别因可选 JSON 路径无匹配和镜像没有 stat 退出 1、127。修正后先各跑 8 次，再追加漂移与强制回退。[主机逐事件表](wan-host.csv) 中 1–4 为首次、同值、变更、同值，5 先改坏 resolver，6 加 stock 标志，7–10 连续 bound、更新、撤销。E 的 strace 记录 10 次回调 execve，第 6 次另有一次 /bin/sh 执行回调，9 次无二次 shell。两侧同值不换 inode，漂移恢复，重复 bound 即使内容相同也重新发布，符合 down 再 up。使用相同逻辑接口会让 v6 更新替代 v4，不能当成双栈并存。没有上游客户端、实际应用首包或逐次 ACK 跟踪。地址列为内核计数，PD 为总线报告，inode 和内容分别按首次出现编号。
 
 oracle 上先用 ns_exec 和 night_limit 在发布根验证正常退出 0、sleep 60 在 2 s 到期退出 124。UCI 两侧合成提交再暂存再撤销均回到首次值。私有总线 16 KiB 日志环各写 128，最近 1 为 128，最近 100 和全读均为 37–128 连续 92 条，终止后对象消失。未隔离 logd 与 ubusd 各自贡献。
+
+## F05 离线恢复条件
+
+配置 gzip 完整解压，54 个条目含 network、wireless、firewall、dhcp。5 份分区备份 SHA 对照本地清单一致。V 镜像哈希符合恢复手册。研究模块哈希符合清单，vermagic 为 6.12.112 SMP mod_unload aarch64，依赖均为 mt76-connac-lib、mt76、mac80211、cfg80211。见 artifacts.csv。无法验证无线失效或机器不启动时的无人救援，手工救援需要现场人员且刷写未授权。保持当前模块。
+
+## F06 客户端独立对照
+
+oracle M 按 [v4](../udhcpc/README.md) 的 BB、OW 哈希和 [v6](../odhcp6c/README.md) 的三个 SOURCES 包，分别执行 `python3 -B tools/udhcpc/verify.py "$BB" "$OW" "$NEW"` 与 `python3 -B tools/testsrc/odhcp6c/verify.py "$SOURCES"`，两次均退出 0。见 [v4](v4-summary.txt)、[v6](v6-summary.txt)。v4 共 101 例 325 帧 284 回调，68 例精确，事务号和秒数按夹具规则投影。v6 偏好变更在 60 秒抑制期内 C 不报告且保留 metric 512，M 报告 384。短寿命场景 C 剩 20，M 更新至 30。另有 RIO 零寿命及标志重复路由差异。支持 #31 的定向修正价值，不证明家庭网络有同样触发。客户端回放无实网接管。

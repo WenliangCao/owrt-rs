@@ -1,0 +1,5 @@
+carrier: cycles=20 coalesced=10 draws=1 address_counts=1,1,1,0,1,0
+ubus: blobs=259 RFC7598 corrections=3 upstream_sha256=e39b2bd85720c06afbb61cd58df8ce943f47425953494576c20731b6c4d924e5
+common: traces=77 rows=505 lines=6045 bytes=390313 sha256=a6c3db533739005fc499fbb9fcce6411736acdeb13c38b65f52727416b2c7d9c negative_controls=3
+transitions: traces=244 bytes=1742482 sha256=8a8d76df06a488c32fadef458d1819b54160f22c5c195654bcd430f4f5e1c7ea
+last withdrawal: bytes=4807 sha256=6bcb612a22c4d04db8c2ba301736bd23638aa4fc019cf0a6357448d9ba3e1cd3

@@ -39,3 +39,5 @@ v0.4.1,A53,image,e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba3
 6254af6a,aarch64-unknown-linux-musl,bin/uci-rs,5e06e20db08d1f761175fa7832fcf25400c1aec907cac4f1aaae10ee7468caa9,oracle-528624B,release-noPGO
 6254af6a,aarch64-unknown-linux-musl,bin/udhcpc-rs,4fbde30e0276f84851f0e985bd7598ddf39ef870d77ed4875671ceecc0ca9a92,oracle-528600B,release-noPGO
 6254af6a,aarch64-unknown-linux-musl,events/netifd-rs,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768,oracle-1249552B,release-noPGO-wan-events
+v0.4.1,AX3000T,sysupgrade,e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38,offline-14571808B,runbook
+75430c04,6.12.112,mt7915e.ko,43f119d6474526766cc69d641753604be42eb67854a61c75998b25d56efd784b,offline-only,900+910+911
