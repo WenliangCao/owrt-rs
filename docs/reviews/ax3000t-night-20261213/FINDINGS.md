@@ -63,3 +63,7 @@ oracle 首次 ubusd 重启两版 odhcpd FD 13→14。增加同时间空等再重
 [单变量 R2](pair.csv) 两侧原回调、同一研究总线，#28 前后 10 步在地址和发布上完全一致，首次计入共 6 次 inode、4 种内容。父版 main.rs 4608 已整文件读回比较，新版分块 1024 B。不能归功于 #28 首次避免同值写入。[D3](board.csv) 中 chainV/H/M 为冻结发版、冻结无 PGO、M 无 PGO，均用同一 M events 和原回调。每侧 5 组各 12，交替 UDP/TCP，0 错答。两台私有上游累计请求 (1,0)、(1,0)、(2,0)、(2,1)、(3,1)。TTL 2 秒后等足 3 秒验证，未声称切换即刻刷新。
 
 U2 两侧四轮对象比较成功，network、dhcp、uci 请求和日志交付均通过，FD 顺序 netifd、odhcpd、rpcd、logd、ubusd，13→14 后持平的现象在板上复现。检查点为重启后 6 秒。C2 两版草稿 rc 2、retry 0、commit 0，后三者摘要相同，缺接收者持续存在，engine.rs 在派发失败后仍更新 baseline。保留兼容性，使用方应单验状态。L2 私有 HTTP 两版返回 9 字节、502、9 字节、65536 字节，验证正文和 cmp。均在 tmpfs，不能代表 overlay 或真实浏览器。
+
+## F15 首租和续租
+
+oracle 发布根的 ip 未按要求命名 veth，改在外层隔离网络创建。单网络两端均无 ACK，改为两个独立 netns 后三组预演成功。追加查询与还原组见 [K2](peers.csv)，V、H、E、V 共四次，同一 M events、冻结 DNS，分别 BusyBox 原回调、研究 v4 原回调、BusyBox 配对回调、恢复 BusyBox 原回调。每组首次和 USR1 后累计 ACK 1、2，地址数 1、1。各验证 resolver 发布和直接访问该 DNS 的 UDP A 记录，未测系统 resolver 选路。H 与 E 单独替换，未叠加。无自动选择器、自然 T1 和重绑。板上发布根未见 veth 模块，不为夹具加载驱动。

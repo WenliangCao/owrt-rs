@@ -3,9 +3,10 @@
 set -eu
 [ "${OWRT_BENCH_NAMESPACE-}" = 1 ] && [ "$$" = 2 ] || exit 125
 image=$1; bundle=$2; scenario=$3; variant=$4
-case "$scenario" in check|expiry|reload|web|client|pair|chain|s4|meter|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
+case "$scenario" in lease|dual|names|check|expiry|reload|web|client|pair|chain|s4|meter|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
 case "$variant" in V|M|T|E|H|A) ;; *) exit 2;; esac
 [ "$(awk -F: 'NR>2 {gsub(/ /,"",$1); print $1}' /proc/net/dev)" = lo ] || exit 125
+
 root=$bundle/root
 mount --bind "$image" "$root"
 mount -o remount,bind,ro "$root"
@@ -23,7 +24,7 @@ done
 mkfifo "$root/dev/mock"
 exec 3<>"$root/dev/mock"
 mount --bind "$root/dev/mock" "$root/proc/kmsg"
-if [ "$scenario" = pair ] || [ "$scenario" = wan ] || [ "$scenario" = chain ]; then
+if [ "$scenario" = lease ] || [ "$scenario" = dual ] || [ "$scenario" = pair ] || [ "$scenario" = wan ] || [ "$scenario" = chain ]; then
     mkdir "$root/tmp/proto"
     cat >"$root/tmp/proto/test.sh" <<'PROTO'
 #!/bin/sh
@@ -56,5 +57,18 @@ echo shell-path' "$root/tmp/$script" >"$root/tmp/instrumented"
     fi
 fi
 cp "$bundle/inside.sh" "$root/tmp/inside.sh"
+if [ "$scenario" = lease ]; then
+    ip link add trial0 type veth peer name trial1
+    unshare -n sh -c 'touch "$1/tmp/ready"; sleep 26' sh "$root" & other=$!
+    sleep 1
+    test -e "$root/tmp/ready"
+    ip link set trial1 netns "$other"
+    nsenter -t "$other" -n ip link set lo up
+    nsenter -t "$other" -n ip link set trial1 up
+    nsenter -t "$other" -n ip addr add 192.0.2.1/24 dev trial1
+    nsenter -t "$other" -n chroot "$root" /usr/sbin/dnsmasq -k --conf-file=/dev/null --user= --group= --interface=trial1 --bind-interfaces --pid-file= --log-facility=/tmp/up --no-hosts --no-resolv --dhcp-leasefile=/tmp/testleases --dhcp-range=192.0.2.10,192.0.2.11,60s --dhcp-authoritative --no-ping --address=/night.test/192.0.2.1 & peer=$!
+    sleep 1
+    sha256sum /proc/$peer/exe
+fi
 cd "$root"
 exec chroot . /bin/sh /tmp/inside.sh "$scenario" "$variant"

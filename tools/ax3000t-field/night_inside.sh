@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-[ "$$" = 2 ] && [ "$(ls /sys/class/net)" = lo ] && [ -p /proc/kmsg ] || exit 125
+[ "$$" = 2 ] && [ "$(ls /sys/class/net | grep -v "^trial[01]$")" = lo ] && [ -p /proc/kmsg ] || exit 125
 [ ! -e /dev/watchdog ] && [ ! -e /dev/log ] && [ ! -e /var/run/ubus/ubus.sock ] || exit 125
 [ -z "$(ls -A /etc/config)" ] || exit 125
 ip link set lo up
@@ -57,6 +57,21 @@ if [ "$1" = client ]; then
     rc=0; wait "$worker" || rc=$?; echo client-exit "$rc"
     exit
 fi
+if [ "$1" = names ]; then
+    service=/usr/sbin/dnsmasq
+    [ "$2" = V ] || service=/tmp/test/dnsmasq-rs
+    if [ "$2" = H ]; then service=/tmp/test/frozen; fi
+    printf '192.0.2.10 first.test\n192.0.2.10 other.test\n' >/etc/hosts
+    "$service" -k --conf-file=/dev/null --user= --group= --listen-address=127.0.0.1 --bind-interfaces --pid-file= --log-facility=/tmp/messages --port=1053 --no-resolv --cname=alias.test,first.test & worker=$!
+    sleep 1
+    sha256sum /proc/$worker/exe
+    /tmp/test/names
+    printf '192.0.2.10 other.test\n192.0.2.10 first.test\n' >/etc/hosts
+    kill -HUP "$worker"; sleep 1
+    /tmp/test/names
+    kill "$worker"; wait "$worker"; echo stopped
+    exit
+fi
 if [ "$1" = dns ]; then
     service=/usr/sbin/dnsmasq
     [ "$2" = V ] || service=/tmp/test/dnsmasq-rs
@@ -106,7 +121,7 @@ if [ "$1" = uci ]; then
     echo transaction-ok; exit
 fi
 bus=/sbin/ubusd; log=/sbin/logd
-if [ "$1" = pair ] || [ "$2" != V ] || [ "$1" = chain ]; then bus=/tmp/test/ubusd-rs; log=/tmp/test/logd-rs; fi
+if [ "$1" = lease ] || [ "$1" = dual ] || [ "$1" = pair ] || [ "$2" != V ] || [ "$1" = chain ]; then bus=/tmp/test/ubusd-rs; log=/tmp/test/logd-rs; fi
 if [ "$1" = meter ]; then bus=/sbin/ubusd; fi
 "$bus" & daemon=$!
 sleep 1
@@ -186,19 +201,53 @@ if [ "$1" = meter ] || [ "$1" = log ]; then
     if ubus list | grep -x log; then exit 1; fi
     echo unregister-ok
 fi
-if [ "$1" = pair ] || [ "$1" = wan ] || [ "$1" = chain ]; then
+if [ "$1" = lease ] || [ "$1" = dual ] || [ "$1" = pair ] || [ "$1" = wan ] || [ "$1" = chain ]; then
     cat >/etc/config/network <<'CONFIG'
 config interface 'trial'
  option device 'lo'
  option proto 'night'
 CONFIG
+    if [ "$1" = dual ]; then
+        printf "config interface 'trial6'\n option proto night\n option device lo\n" >>/etc/config/network
+    fi
     mkdir -p /tmp/resolv.conf.d
+    if [ "$1" = lease ]; then
+        ip link set trial0 up
+        sed -i 's/device .lo./device trial0/' /etc/config/network
+    fi
     /sbin/netifd -S & worker=$!
     sleep 2
     kill -0 "$worker"
     sha256sum /proc/$worker/exe /lib/netifd/dhcp.script /lib/netifd/dhcpv6.script
     ubus call network.interface.trial status | jsonfilter -e '@.up' | grep -x true
+    if [ "$1" = lease ]; then
+        cli=/sbin/udhcpc
+        [ "$2" != H ] || cli=/tmp/test/udhcpc-rs
+        INTERFACE=trial "$cli" -i trial0 -f -t 2 -T 2 -n -s /lib/netifd/dhcp.script & client=$!
+        for phase in first renew; do
+            sleep 4
+            echo lease "$phase" "$(grep -c DHCPACK /tmp/up || :)" "$(ip -4 addr show dev trial0 | grep -c 'inet ' || :)"
+            sha256sum /proc/$client/exe
+            grep -q 'nameserver 192.0.2.1' /tmp/resolv.conf.d/resolv.conf.auto
+            /tmp/test/names lease
+            if [ "$phase" = first ]; then kill -USR1 "$client"; fi
+        done
+        grep -q 'nameserver 192.0.2.1' /tmp/resolv.conf.d/resolv.conf.auto
+        kill "$client"; wait "$client" || :
+        exit
+    fi
     export INTERFACE=trial interface=lo ip=192.0.2.10 mask=24 subnet=255.255.255.0 lease=60 dns=192.0.2.53
+    if [ "$1" = dual ]; then
+        export ADDRESSES='2001:db8:1::2/64,300,600,150,250' PREFIXES='2001:db8:2::/56,300,600,150,250' RDNSS='2001:db8::53'
+        for action in bound4 bound6 renew4 updated6 unbound6 bound6 deconfig4 unbound6; do
+            case "$action" in
+            *4) INTERFACE=trial /lib/netifd/dhcp.script "${action%4}";;
+            *6) INTERFACE=trial6 /lib/netifd/dhcpv6.script lo "${action%6}";;
+            esac
+            echo overlap "$action" "$(ip -4 addr show dev lo | grep -c 'inet ')" "$(ip -6 addr show dev lo | grep -c 'inet6 ')" "$(grep -c '^nameserver' /tmp/resolv.conf.d/resolv.conf.auto || :)" "$(ubus call network.interface.trial6 status | jsonfilter -e '@["ipv6-prefix"][*].mask' | wc -l)"
+        done
+        exit
+    fi
     if [ "$1" = chain ]; then
         for id in 53 54; do
             ip addr add "192.0.2.$id/32" dev lo

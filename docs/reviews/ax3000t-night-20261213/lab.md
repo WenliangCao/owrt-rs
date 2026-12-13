@@ -20,3 +20,5 @@ python3 "$T/night_extract.py" wanM wanE
 ```
 
 追加复跑用 `sh tools/ax3000t-field/night_s4.sh "$LAB/bin"` 从本仓库导出脚本。oracle 在含 lab 的目录执行 `sh "$T/night_frozen.sh" "$REPO"`，并分别 `git archive` 77bd3de0 和 f8b886f8 的 `components/{netifd,platform,ubus,uci} rust-toolchain.toml`，gzip 存为完整 SHA 加 `.tgz`，执行 `sh "$T/night_pair.sh"`。复制 bin 中其他研究程序至 lab/bin。以相同 gcc 参数编译 night_meter.c 为 meter、night_dns.c 为 ask 和 question。原 question 用 4dbdbc5f 版。上面循环增加 `s4 V/M`、`client V/H/A`、`wan T`、`meter V/M`、`chain V/H/M`、`pair V/M`、`reload V/M`、`web V/M`、`bus V/M`，每种变体单独一次，limit 改为 25。client M 仅为主机原版 v6 无对端失败观察，禁移至路由器。V/M 对应的具体身份以各场景的进程 SHA 为准。A53 的 J2 由 `python3 -IB tools/ax3000t-field/night_blocks.py --approved "$PRIVATE_CONTROLLER"` 调用，控制器依赖本地授权和恢复核验，入参为窗名、meter、版本，每窗执行上述隔离命令，前后均需通过 night_gate 与客户端检查。离线复算无此依赖。
+
+K2 仅 oracle，外层需 iproute2、unshare、nsenter。按上面相同命令以 25 秒限额运行 `lease V/H/E/V`（四个独立进程树）。D4 用 `names V/H/M`，E2 用 `dual M/E`。均按前述 gcc 参数编译 night_names.c 为 lab/bin/names。names 的 lookup 五列为序号、是否 PTR、是否 EDNS、是否含合成名称 first、耗时微秒。K2 的 lookup 固定查询合成上游。原始文本只留私有目录。
