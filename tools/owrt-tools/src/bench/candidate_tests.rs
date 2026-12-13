@@ -185,6 +185,27 @@ fn strip_rusage(data: &mut Value) {
 }
 
 #[test]
+fn raw_clock_evidence_rejects_an_adjacent_integer_not_just_a_different_float() {
+    let s = sample();
+    let mut data = command_sample();
+    let n = 1_i64 << 53;
+    data["client_after"]["process_cpu_ns"] = json!(n + 1001);
+    data["client_cpu_clock_ns"] = json!(n + 1);
+    put(&s.path, &data);
+    serial(&s.path, &Value::Null, None).unwrap();
+    let mut changed_resolution = data.clone();
+    changed_resolution["client_before"]["process_cpu_resolution_ns"] = json!(n);
+    changed_resolution["client_after"]["process_cpu_resolution_ns"] = json!(n + 1);
+    put(&s.path, &changed_resolution);
+    assert!(err(serial(&s.path, &Value::Null, None)).contains("resolution changed"));
+    for rounded in [json!(n), json!(n as f64)] {
+        data["client_cpu_clock_ns"] = rounded;
+        put(&s.path, &data);
+        assert!(err(serial(&s.path, &Value::Null, None)).contains("client CPU clock differs"));
+    }
+}
+
+#[test]
 fn one_shot_command_cpu_uses_measured_delta_and_count() {
     let s = sample();
     let mut data = command_sample();
