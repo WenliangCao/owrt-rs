@@ -172,21 +172,7 @@ impl Server {
     }
 
     fn send(&mut self, client: u32, msg: OutMsg) {
-        if msg.header.ty != ty::MONITOR {
-            Self::mirror(
-                &mut self.clients,
-                &mut self.monitors,
-                &mut self.touched,
-                client,
-                &msg.header,
-                &msg.blob,
-                true,
-            );
-        }
-        if let Some(c) = self.clients.get_mut(&client) {
-            c.send(msg);
-            self.touched.push(client);
-        }
+        self.send_received(client, msg.header, Cow::Owned(msg.blob), msg.fd);
     }
 
     /// Reuse received bytes for PING and response forwarding. A borrowed
@@ -210,14 +196,7 @@ impl Server {
             );
         }
         if let Some(c) = self.clients.get_mut(&client) {
-            match blob {
-                Cow::Borrowed(blob) => {
-                    c.send_borrowed(header, blob, fd);
-                }
-                Cow::Owned(blob) => {
-                    c.send(OutMsg { header, blob, fd });
-                }
-            }
+            c.send_frame(header, blob, fd);
             self.touched.push(client);
         }
     }
@@ -706,7 +685,7 @@ impl Server {
             self.lookup_batch.extend_from_slice(self.scratch.as_bytes());
             debug_assert!(self.lookup_batch.len() <= bytes);
             if let Some(c) = self.clients.get_mut(&client) {
-                c.send_lookup_batch(&self.lookup_batch);
+                c.send_borrowed_batch(&self.lookup_batch);
                 self.touched.push(client);
             }
             self.lookup_batch.clear();
@@ -1484,7 +1463,15 @@ impl Server {
                 entry.1
             };
             if let Some(c) = clients.get_mut(&m) {
-                c.send(OutMsg::new(ty::MONITOR, seq, 0, payload.clone()));
+                c.send_frame(
+                    Header {
+                        ty: ty::MONITOR,
+                        seq,
+                        peer: 0,
+                    },
+                    Cow::Owned(payload.clone()),
+                    None,
+                );
                 touched.push(m);
             }
         }
@@ -2232,12 +2219,15 @@ mod tests {
         let mut filler = BlobBuf::new();
         filler.put(attr::DATA, &vec![0x5a; 32768]);
         for id in [OWNER, MONITOR] {
-            s.clients.get_mut(&id).unwrap().send(OutMsg::new(
-                ty::DATA,
-                0,
-                0,
-                filler.as_bytes().to_vec(),
-            ));
+            s.clients.get_mut(&id).unwrap().send_frame(
+                Header {
+                    ty: ty::DATA,
+                    seq: 0,
+                    peer: 0,
+                },
+                Cow::Owned(filler.as_bytes().to_vec()),
+                None,
+            );
             assert!(
                 !s.clients[&id].tx_empty(),
                 "fixture must queue before invoke"
@@ -2661,12 +2651,15 @@ mod tests {
         let (mut server, mut peer) = event_server_with_owner(&[4000, 4001, 4002]);
         let mut filler = BlobBuf::new();
         filler.put(attr::DATA, &[0x5a; 32 * 1024]);
-        server.clients.get_mut(&2000).unwrap().send(OutMsg::new(
-            ty::DATA,
-            0,
-            0,
-            filler.as_bytes().to_vec(),
-        ));
+        server.clients.get_mut(&2000).unwrap().send_frame(
+            Header {
+                ty: ty::DATA,
+                seq: 0,
+                peer: 0,
+            },
+            Cow::Owned(filler.as_bytes().to_vec()),
+            None,
+        );
         simple_event(&mut server);
         let frames = lookup_frames(&drain_lookup(&mut server, 2000, &mut peer));
         assert_eq!(frames.len(), 4);
