@@ -568,16 +568,11 @@ impl Server {
                             o.path.as_deref(),
                             o.type_id.and_then(|id| self.reg.types.get(&id)),
                         ) {
-                            bytes += Header::LEN
-                                + 4
-                                + crate::client::pad4(4 + path.len() + 1)
-                                + 8
-                                + 8
-                                + 4;
+                            bytes += Header::LEN + 4 + blob::pad4(4 + path.len() + 1) + 8 + 8 + 4;
                             bytes += t
                                 .methods
                                 .iter()
-                                .map(|m| crate::client::pad4(m.as_bytes().len()))
+                                .map(|m| blob::pad4(m.as_bytes().len()))
                                 .sum::<usize>();
                         }
                     }
@@ -1306,7 +1301,7 @@ impl Server {
         // SEQ, TYPE, SEND, DATA
         let data = blob.get(4..).unwrap_or_default();
         // One root, five padded scalar attributes and one DATA header.
-        let mut b = BlobBuf::with_capacity(4 + 5 * 8 + 4 + crate::client::pad4(data.len()));
+        let mut b = BlobBuf::with_capacity(4 + 5 * 8 + 4 + blob::pad4(data.len()));
         b.put_u32(0, client); // UBUS_MONITOR_CLIENT
         b.put_u32(1, header.peer); // UBUS_MONITOR_PEER
         b.put_u32(3, header.seq as u32); // UBUS_MONITOR_SEQ
@@ -1473,8 +1468,8 @@ fn signature_methods(payload: &[u8]) -> Option<Vec<obj::Method>> {
 // at registration rather than preserving an embedded-NUL suffix on lookup.
 fn method_blob(a: &blob::Attr, name: &[u8]) -> Vec<u8> {
     let declared = u16::from_be_bytes(a.payload[..2].try_into().unwrap()) as usize;
-    let data = &a.payload[crate::client::pad4(2 + declared + 1)..];
-    let header = 4 + crate::client::pad4(2 + name.len() + 1);
+    let data = &a.payload[blob::pad4(2 + declared + 1)..];
+    let header = 4 + blob::pad4(2 + name.len() + 1);
     let raw = header + data.len();
     let mut v = Vec::with_capacity(raw);
     v.extend_from_slice(&((a.id << 24) | blob::EXTENDED | raw as u32).to_be_bytes());
@@ -1619,7 +1614,7 @@ mod tests {
             let mut payload = (wire_name.len() as u16).to_be_bytes().to_vec();
             payload.extend_from_slice(wire_name);
             payload.push(0);
-            payload.resize(crate::client::pad4(payload.len()), 0);
+            payload.resize(blob::pad4(payload.len()), 0);
             let attr = blob::Attr {
                 id: 2,
                 extended: true,

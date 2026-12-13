@@ -2,6 +2,7 @@
 //! the bounded transmit queue.
 
 use crate::sys;
+use owrt_ubus::blob::pad4;
 use owrt_ubus::msg::{ty, Header, MAX_MSGLEN};
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -511,10 +512,6 @@ pub fn blob_raw_len(hdr: &[u8]) -> usize {
         return 0;
     }
     (u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) & 0x00ff_ffff) as usize
-}
-
-pub fn pad4(len: usize) -> usize {
-    (len + 3) & !3
 }
 
 #[cfg(test)]
