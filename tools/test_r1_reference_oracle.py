@@ -1,4 +1,5 @@
-"""Exact-release identity and private root-copy boundaries; no router or SDK."""
+"""Offline fixture, identity and result checks; no router, chroot or SDK."""
+import json
 import os
 from pathlib import Path
 import stat
@@ -6,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import r1_candidate_check as candidate
 import r1_reference_oracle as oracle
 
 
@@ -54,6 +56,33 @@ class RootCopyTests(unittest.TestCase):
             self.assertEqual((destination / "bin/ubus").read_bytes(), (self.source / "bin/ubus").read_bytes())
             with self.assertRaises(FileExistsError):
                 oracle.prepare_rootfs(self.source, destination, delivery_adapter=False)
+
+
+class GateTests(unittest.TestCase):
+    """Use synthetic transcripts, never launch the privileged harness."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "var/run").mkdir(parents=True)
+        self.cases = self.root / "cases"
+        self.cases.mkdir()
+        # Every test here must stay offline, even if the gate changes.
+        guard = patch.object(oracle.subprocess, "run", side_effect=AssertionError("unexpected command"))
+        self.command = guard.start()
+        self.addCleanup(guard.stop)
+
+    def test_case_identity_is_unique_and_checked_before_preparation(self):
+        self.cases.joinpath("a.json").write_text(json.dumps({"id": "known", "given": {}}))
+        with patch.object(oracle, "EXPECTED_CASE_IDS", {"known"}):
+            for other in ({"id": "known"}, {"id": "extra"}, {}, {"id": []}):
+                self.cases.joinpath("b.json").write_text(json.dumps(other))
+                for harness in (oracle, candidate):
+                    with self.subTest(other=other, harness=harness.__name__):
+                        rows, problems = harness.run_reference_cases(self.root, self.cases)
+                        self.assertFalse(rows)
+                        self.assertIn("identity", problems[0])
 
 
 if __name__ == "__main__":

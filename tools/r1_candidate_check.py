@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import os
 import shutil
@@ -27,14 +26,6 @@ from reload_protocol_fixture import C_UBUSD_SHA256, ProtocolFixture, raw_events
 
 
 SIZE_BUDGET_BYTES = 512 * 1024
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def parse_traces(stderr: bytes) -> list[dict[str, Any]]:
@@ -97,25 +88,6 @@ def run_candidate(
     }
 
 
-def prepare_case(
-    root: Path,
-    given: dict[str, Any],
-    *,
-    final_comment: str | None = None,
-) -> dict[str, str]:
-    initial = oracle.establish_baseline(
-        root, given["baseline"], given.get("uci_lookups")
-    )
-    oracle.write_config_set(
-        root,
-        given["etc_config"],
-        given["var_run_uci"],
-        given.get("uci_lookups"),
-        final_comment,
-    )
-    return initial
-
-
 def trace_of_kind(result: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     return [item for item in result["traces"] if item["kind"] == kind]
 
@@ -124,26 +96,13 @@ def run_reference_cases(
     root: Path, case_dir: Path
 ) -> tuple[list[dict[str, Any]], list[str]]:
     results: list[dict[str, Any]] = []
-    problems: list[str] = []
-    paths = sorted(case_dir.glob("*.json"))
-    observed_ids = {json.loads(path.read_text()).get("id") for path in paths}
-    if observed_ids != oracle.EXPECTED_CASE_IDS:
-        return [], [
-            "reference case identity gate failed: "
-            f"missing={sorted(oracle.EXPECTED_CASE_IDS - observed_ids)}, "
-            f"unexpected={sorted(observed_ids - oracle.EXPECTED_CASE_IDS)}"
-        ]
-
-    for path in paths:
-        case = json.loads(path.read_text())
-        given = case["given"]
-        final_comment = "comment-only final form" if case["id"].startswith("c09-") else None
-
-        initial = prepare_case(root, given, final_comment=final_comment)
-        candidate = run_candidate(root, [0] * len(case["expect"]["events"]))
-
-        prepare_case(root, given, final_comment=final_comment)
-        reference = oracle.run_exact(root, [0] * len(case["expect"]["events"]))
+    cases, problems = oracle.load_reference_cases(case_dir)
+    for case in cases:
+        statuses = [0] * len(case["expect"]["events"])
+        initial = oracle.prepare_case(root, case)
+        candidate = run_candidate(root, statuses)
+        oracle.prepare_case(root, case)
+        reference = oracle.run_exact(root, statuses)
         reference_baseline_bytes = (root / "var/run/config.md5").read_bytes()
 
         candidate_events = [item["package"] for item in candidate["deliveries"]]
@@ -866,7 +825,7 @@ def prepare_rootfs(
 ) -> tuple[dict[str, str], dict[str, Any]]:
     observed = oracle.prepare_rootfs(source, destination, delivery_adapter=not protocol)
     candidate_info = {
-        "sha256": sha256_file(candidate),
+        "sha256": oracle.sha256_file(candidate),
         "size_bytes": candidate.stat().st_size,
         "size_budget_bytes": SIZE_BUDGET_BYTES,
         "within_size_budget": candidate.stat().st_size <= SIZE_BUDGET_BYTES,
@@ -935,7 +894,7 @@ def main() -> None:
             "reference_digest_tool": "exact image BusyBox md5sum",
             "candidate_normalizer_and_digest": "candidate implementation",
             "delivery_adapter": ("private exact C ubusd + trigger-free protocol receiver" if args.receiver else "test-only /bin/ubus shim in disposable rootfs"),
-            "receiver_sha256": sha256_file(args.receiver) if args.receiver else None,
+            "receiver_sha256": oracle.sha256_file(args.receiver) if args.receiver else None,
             "receiver_bus_sha256": C_UBUSD_SHA256 if args.receiver else None,
         },
         "source_artifacts": observed,
@@ -973,7 +932,7 @@ def main() -> None:
                 "reference_cases": len(cases),
                 "fault_cases": len(faults),
                 "gate_passed": payload["gate"]["passed"],
-                "output_sha256": sha256_file(args.output),
+                "output_sha256": oracle.sha256_file(args.output),
             },
             indent=2,
             sort_keys=True,

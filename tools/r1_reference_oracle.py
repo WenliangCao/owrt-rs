@@ -14,9 +14,9 @@ all command output stay in a temporary directory outside Git.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -241,29 +241,40 @@ def establish_baseline(
     return result["baseline"]
 
 
-def run_reference_cases(root: Path, case_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    traces: list[dict[str, Any]] = []
-    problems: list[str] = []
-    paths = sorted(case_dir.glob("*.json"))
-    observed_ids = {json.loads(path.read_text()).get("id") for path in paths}
-    if observed_ids != EXPECTED_CASE_IDS:
+def load_reference_cases(case_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """Read each fixture once and check the complete matrix before preparing any case."""
+    cases = []
+    for path in sorted(case_dir.glob("*.json")):
+        case = json.loads(path.read_text())
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+            return [], [f"reference case identity gate failed: invalid id in {path.name}"]
+        cases.append(case)
+    counts = Counter(case["id"] for case in cases)
+    duplicates = sorted(key for key, count in counts.items() if count > 1)
+    if counts.keys() != EXPECTED_CASE_IDS or duplicates:
         return [], [
             "reference case identity gate failed: "
-            f"missing={sorted(EXPECTED_CASE_IDS - observed_ids)}, "
-            f"unexpected={sorted(observed_ids - EXPECTED_CASE_IDS)}"
+            f"missing={sorted(EXPECTED_CASE_IDS - counts.keys())}, "
+            f"unexpected={sorted(counts.keys() - EXPECTED_CASE_IDS)}, "
+            f"duplicate={duplicates}"
         ]
-    for path in paths:
-        case = json.loads(path.read_text())
-        given = case["given"]
-        initial = establish_baseline(root, given["baseline"], given.get("uci_lookups"))
-        final_comment = "comment-only final form" if case["id"].startswith("c09-") else None
-        write_config_set(
-            root,
-            given["etc_config"],
-            given["var_run_uci"],
-            given.get("uci_lookups"),
-            final_comment,
-        )
+    return cases, []
+
+
+def prepare_case(root: Path, case: dict[str, Any]) -> dict[str, str]:
+    given = case["given"]
+    lookups = given.get("uci_lookups")
+    initial = establish_baseline(root, given["baseline"], lookups)
+    comment = "comment-only final form" if case["id"].startswith("c09-") else None
+    write_config_set(root, given["etc_config"], given["var_run_uci"], lookups, comment)
+    return initial
+
+
+def run_reference_cases(root: Path, case_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    traces: list[dict[str, Any]] = []
+    cases, problems = load_reference_cases(case_dir)
+    for case in cases:
+        initial = prepare_case(root, case)
         result = run_exact(root, [0] * len(case["expect"]["events"]))
         events = [item["package"] for item in result["deliveries"]]
         expected_events = case["expect"]["events"]
