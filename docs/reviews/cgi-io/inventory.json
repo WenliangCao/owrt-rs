@@ -1,0 +1,50 @@
+{
+  "busybox_links": [
+    "bin/sh",
+    "bin/ln",
+    "bin/cp",
+    "bin/mv",
+    "bin/rm",
+    "bin/rmdir",
+    "bin/mktemp",
+    "bin/chmod",
+    "usr/bin/readlink",
+    "usr/bin/sha256sum",
+    "usr/bin/md5sum"
+  ],
+  "cgi_dynamic_loader_import": false,
+  "cgi_package_consumers": [
+    "luci-app-attendedsysupgrade",
+    "luci-base"
+  ],
+  "elf_magic_count": 173,
+  "literal_references": [
+    "etc/apk/world",
+    "lib/apk/db/installed",
+    "lib/apk/packages/cgi-io.list",
+    "usr/libexec/cgi-io",
+    "usr/share/rpcd/acl.d/luci-app-attendedsysupgrade.json",
+    "usr/share/rpcd/acl.d/luci-app-package-manager.json",
+    "usr/share/rpcd/acl.d/luci-base.json",
+    "usr/share/rpcd/acl.d/luci-mod-network.json",
+    "usr/share/rpcd/acl.d/luci-mod-status.json",
+    "usr/share/rpcd/acl.d/luci-mod-system.json",
+    "www/luci-static/resources/fs.js",
+    "www/luci-static/resources/ui.js",
+    "www/luci-static/resources/view/attendedsysupgrade/overview.js",
+    "www/luci-static/resources/view/system/flash.js"
+  ],
+  "other_direct_elf_consumers": {
+    "libc.so": 105,
+    "libgcc_s.so.1": 103,
+    "libubox.so.20260213": 49,
+    "libubus.so.20251202": 21
+  },
+  "other_exact_declared_consumers": {
+    "cgi-io": 2,
+    "libc": 108,
+    "libubox20260213": 33,
+    "libubus20251202": 21
+  },
+  "package_count": 165
+}
