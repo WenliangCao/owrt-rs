@@ -1,7 +1,7 @@
 //! option.c expand_filelist/reread_dhcp. File entries retain their list position
 //! across reloads; only configuration rules loaded from files are replaced.
 
-use super::HostConfig;
+use super::{HostBank, HostConfig};
 use crate::config::{lex_argument_line, Error};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -62,7 +62,7 @@ impl std::error::Error for HostFileError {
 
 #[derive(Debug)]
 pub struct HostReload {
-    /// Complete newest-first list: file rules followed by unchanged main rules.
+    /// File rules newest first. HostFiles::reload appends the unchanged main rules.
     pub hosts: Vec<HostConfig>,
     pub errors: Vec<HostFileError>,
 }
@@ -117,16 +117,6 @@ pub enum FilePlanStep {
 }
 
 impl HostFiles {
-    /// Reuse the qualified bank grammar outside the configuration module;
-    /// `existing` includes every row visible to C's duplicate-address check.
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    pub(crate) fn parse_row(
-        argument: &crate::config::EncodedArg,
-        existing: &[HostConfig],
-    ) -> Result<HostConfig, Error> {
-        HostConfig::parse(argument, existing)
-    }
-
     /// Paths must already be in C's last-directive-first order.
     pub fn new(paths: &[Vec<u8>]) -> Self {
         Self {
@@ -285,13 +275,26 @@ impl HostFiles {
     }
 
     pub fn reload(&mut self, main_hosts: &[HostConfig]) -> HostReload {
-        let mut report = HostReload {
-            hosts: main_hosts.to_vec(),
-            errors: Vec::new(),
+        let mut report = self.reload_bank(main_hosts);
+        report.hosts.extend_from_slice(main_hosts);
+        report
+    }
+
+    /// Replacing the file bank only needs main/ethers addresses for validation.
+    /// Their ownership, inference and policy history stay with the caller.
+    pub(crate) fn reload_bank<'a>(
+        &mut self,
+        base: impl IntoIterator<Item = &'a HostConfig>,
+    ) -> HostReload {
+        let mut bank = if self.entries.is_empty() {
+            HostBank::default()
+        } else {
+            HostBank::new(base)
         };
+        let mut errors = Vec::new();
         self.begin_plan();
         loop {
-            let path = match self.step_plan(&mut report.errors) {
+            let path = match self.step_plan(&mut errors) {
                 FilePlanStep::Pending => continue,
                 FilePlanStep::Done => break,
                 FilePlanStep::File(path) => path,
@@ -299,7 +302,7 @@ impl HostFiles {
             let file = match File::open(&path) {
                 Ok(file) => file,
                 Err(error) => {
-                    report.errors.push(HostFileError {
+                    errors.push(HostFileError {
                         path: path.clone(),
                         line: None,
                         kind: HostFileErrorKind::Io(error),
@@ -318,27 +321,23 @@ impl HostFiles {
                     break;
                 }
                 lineno += 1;
-                let result = lex_argument_line(&line).and_then(|argument| {
-                    argument
-                        .map(|argument| HostConfig::parse(&argument, &report.hosts))
-                        .transpose()
+                let result = lex_argument_line(&line).and_then(|argument| match argument {
+                    Some(argument) => bank.add(&argument),
+                    None => Ok(()),
                 });
-                match result {
-                    Ok(Some(host)) => report.hosts.insert(0, host),
-                    Ok(None) => {}
-                    Err(error) => report.errors.push(HostFileError {
+                if let Err(error) = result {
+                    errors.push(HostFileError {
                         path: path.clone(),
                         line: Some(lineno),
-                        kind: if super::host::unsupported(&error) {
-                            HostFileErrorKind::Unsupported(error)
-                        } else {
-                            HostFileErrorKind::Line(error)
-                        },
-                    }),
+                        kind: HostFileErrorKind::Line(error),
+                    });
                 }
             }
         }
-        report
+        HostReload {
+            hosts: bank.finish(),
+            errors,
+        }
     }
 }
 
