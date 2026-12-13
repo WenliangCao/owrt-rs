@@ -203,7 +203,7 @@ fn profile_rpc(n: u64, filter: &str, fixture: &str) -> io::Result<()> {
         events_retry: 1000,
         record_calls: false,
         idle: Mutex::new(Vec::new()),
-        calls: Mutex::new(Vec::new()),
+        calls: Mutex::default(),
     };
     // Validate a real authorized call before profiling. Never print the session
     // fixture; this mode runs with the exact image's disposable ubusd/rpcd.

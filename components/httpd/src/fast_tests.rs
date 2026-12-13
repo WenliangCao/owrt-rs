@@ -65,7 +65,7 @@ fn fixture() -> Fixture {
             events_retry: 0,
             record_calls: false,
             idle: Mutex::new(Vec::new()),
-            calls: Mutex::new(Vec::new()),
+            calls: Mutex::default(),
         },
         connections: AtomicUsize::new(0),
         accept_lock: Mutex::new(()),
