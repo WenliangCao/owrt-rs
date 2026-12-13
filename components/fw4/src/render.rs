@@ -870,16 +870,8 @@ impl Fw4 {
     }
 
     fn sort_uniq(mut v: Vec<String>) -> Vec<String> {
-        let mut seen: Vec<String> = Vec::new();
-        v.retain(|d| {
-            if seen.contains(d) {
-                false
-            } else {
-                seen.push(d.clone());
-                true
-            }
-        });
-        v.sort();
+        v.sort_unstable();
+        v.dedup();
         v
     }
 
