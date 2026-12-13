@@ -36,9 +36,14 @@ remove files in the newly selected root. These are not power-loss guarantees.
 
 Use the repository-pinned toolchain and lockfiles. The runs used rustc
 1.100.1, huacnlee/cargo 0.103.0-1 (cargo 1.102.0), two jobs, no incremental
-compilation, no dev/test debug info and a populated offline cache. Set a private
-writable TMPDIR. No root privileges, router, live control plane, network setup,
-or package installation are needed for these fixtures.
+compilation, no dev/test debug info and a populated offline cache. No root
+privileges, router, live control plane, network setup or package installation
+are needed for these fixtures.
+
+Use a private, writable **absolute path without dots** for `TMPDIR`. The UCI
+`revert` fidelity fixture passes an external file's full path to `lookup_ptr`,
+which treats dots as tuple separators. The default `mktemp -d` can produce
+`/tmp/tmp.XXXXXXXXXX` and cause a spurious `NotFound`.
 
 ```sh
 set -eu
@@ -46,7 +51,8 @@ rustc -V
 cargo -V
 export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-export TMPDIR="$(mktemp -d)"
+TMPDIR=$(mktemp -d /tmp/owrt-recovery-XXXXXXXX)
+export TMPDIR
 focused() {
   cargo test --offline --locked --manifest-path components/rpcd/Cargo.toml -- \
     uciobj:: old_worker_completion entropy_failure_never legacy_thaw_fails thaw_and_touch
@@ -77,9 +83,13 @@ for earlier filters or combined trees. Host UCI includes the compiled CLI
 `revert` fidelity fixture with private config and draft directories. RPC and
 lease tests use in-process helpers, file fixtures and synthetic route outcomes;
 no bus listener, service invocation or actual link transition was required.
-Host all-target Clippy passed for each changed crate. For the target subset, in
-the same shell with `SDK` pointing to the extracted **OpenWrt 25.12.6 Filogic**
-SDK root, the installed AArch64 musl standard library and qemu-aarch64 10.0.13:
+Replaying the complete host block in a fresh shell with no inherited `TMPDIR`
+passed all 75 tests above, including `revert_cli_and_library_match_libuci_66127cd7`,
+plus formatting and all-target Clippy checks for all four crates.
+
+For the target subset, in the same shell with `SDK` pointing to the extracted
+**OpenWrt 25.12.6 Filogic** SDK root, the installed AArch64 musl standard
+library and qemu-aarch64 10.0.13:
 
 ```sh
 (
