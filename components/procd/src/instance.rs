@@ -25,11 +25,41 @@ pub const WATCHDOG_MODE_MAX: u32 = 3;
 /// A `respawn` policy. `retry == 0` means "never give up" -- the crash-loop
 /// test in `instance_exit` is `count > retry && retry > 0`, so a zero retry
 /// disables the give-up branch entirely rather than disabling respawn.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Respawn {
     pub threshold: u32,
     pub timeout: u32,
     pub retry: u32,
+}
+
+/// Suppression affects watchdog/exit handling and dump, not config equality.
+#[derive(Clone, Copy, Debug)]
+pub enum RespawnState {
+    Disabled,
+    Active(Respawn),
+    Suppressed(Respawn),
+}
+
+impl RespawnState {
+    fn policy(self) -> Option<Respawn> {
+        match self {
+            Self::Active(r) | Self::Suppressed(r) => Some(r),
+            Self::Disabled => None,
+        }
+    }
+
+    pub fn active(self) -> Option<Respawn> {
+        match self {
+            Self::Active(r) => Some(r),
+            Self::Disabled | Self::Suppressed(_) => None,
+        }
+    }
+
+    pub fn suppress(&mut self) {
+        if let Self::Active(r) = *self {
+            *self = Self::Suppressed(r);
+        }
+    }
 }
 
 /// The `jail` table, as `jail_attr` parses it. Every flag maps to one ujail
@@ -66,15 +96,93 @@ pub struct Jail {
     pub setns_raw: Vec<(u32, Vec<u8>)>,
 }
 
-/// What an instance is doing right now.
+/// The child, the TERM request and the outcome of an exit are one state.
+/// In particular a pause keeps a pending process but does *not* authorize
+/// SIGKILL or deletion. A restart always follows the halt path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Run {
-    /// Not started, or exited and not respawning.
     Stopped,
-    /// Has a live child.
-    Running,
-    /// SIGTERM sent, waiting for the child or for term_timeout.
-    Halting,
+    Running(rustix::process::Pid),
+    Pausing(rustix::process::Pid),
+    Deleting(rustix::process::Pid),
+    Restarting(rustix::process::Pid),
+    /// Halt completed. Collection happens after the stop notification.
+    Retired,
+    /// Retain the last failure in service.list until a new config/start/delete.
+    CrashLoop,
+}
+
+impl Run {
+    /// Only a PID returned by the process launcher can start a live state.
+    pub fn running(pid: i32) -> Self {
+        Self::Running(rustix::process::Pid::from_raw(pid).expect("spawn returned a child pid"))
+    }
+
+    pub fn child(self) -> Option<rustix::process::Pid> {
+        match self {
+            Self::Running(pid)
+            | Self::Pausing(pid)
+            | Self::Deleting(pid)
+            | Self::Restarting(pid) => Some(pid),
+            Self::Stopped | Self::Retired | Self::CrashLoop => None,
+        }
+    }
+
+    /// Keep the C field's zero value at the signal-status/log boundary.
+    pub fn pid(self) -> i32 {
+        self.child().map_or(0, rustix::process::Pid::as_raw_pid)
+    }
+
+    pub fn halt(self) -> bool {
+        matches!(
+            self,
+            Self::Deleting(_) | Self::Restarting(_) | Self::Retired
+        )
+    }
+
+    /// Called only after checking the new command and errors. A start
+    /// requested during deletion revives that child *after* it is reaped.
+    pub fn begin_start(&mut self) -> bool {
+        match *self {
+            Self::Deleting(pid) => {
+                *self = Self::Restarting(pid);
+                false
+            }
+            Self::Running(_) | Self::Pausing(_) | Self::Restarting(_) => false,
+            Self::Stopped | Self::CrashLoop | Self::Retired => {
+                *self = Self::Stopped;
+                true
+            }
+        }
+    }
+
+    /// A later stop supersedes a pending restart, even in the grace period.
+    pub fn stop(&mut self, halt: bool) -> Option<i32> {
+        let Some(pid) = self.child() else {
+            if halt {
+                *self = Self::Retired;
+            }
+            return None;
+        };
+        *self = if halt {
+            Self::Deleting(pid)
+        } else {
+            Self::Pausing(pid)
+        };
+        Some(pid.as_raw_pid())
+    }
+
+    /// Ordinary exit (including synthetic exec failure) or halt. Only
+    /// restart returns true: the caller starts *after* removing the pidfile.
+    pub fn exited(&mut self) -> bool {
+        let restart = matches!(self, Self::Restarting(_));
+        *self = if self.halt() {
+            Self::Retired
+        } else {
+            Self::Stopped
+        };
+        restart
+    }
 }
 
 /// The parsed form of one `instances` table entry.
@@ -108,7 +216,7 @@ pub struct Instance {
     /// See watch.c -- this is a subscription list, not a file watch.
     pub watch: Vec<String>,
     pub errors: Vec<String>,
-    pub respawn: Option<Respawn>,
+    pub respawn: RespawnState,
     pub term_timeout: u32,
     pub reload_signal: i32,
     pub nice: i32,
@@ -143,19 +251,10 @@ pub struct Instance {
 
     // Runtime, not config.
     pub state: Run,
-    pub pid: i32,
     pub exit_code: i32,
     pub respawn_count: u32,
     /// CLOCK_MONOTONIC seconds at the last successful spawn.
     pub started: i64,
-    /// Set when the instance should be started again after the child reaps.
-    pub restart: bool,
-    /// Set when the instance is going away for good once the child reaps.
-    pub halt: bool,
-    /// The C's `in->respawn`: a live respawn budget, separate from the
-    /// `respawn` policy. `instance_stop` clears it so a deliberate stop is
-    /// not undone by the respawn branch, while the policy stays for `list`.
-    pub respawn_active: bool,
     /// Monotonic milliseconds at which `instance_timeout` should fire. One
     /// timer per instance, as in the C: SIGKILL when halting, otherwise the
     /// respawn delay.
@@ -168,9 +267,6 @@ pub struct Instance {
     /// `deadline`, which is the stop/respawn timer -- the C keeps two
     /// uloop_timeouts and both can be armed at once.
     pub watchdog_deadline: Option<i64>,
-    /// Set when the respawn budget ran out. Such an instance stays listed
-    /// with its last exit code; only a deliberate stop or delete removes it.
-    pub crash_looped: bool,
     /// The vlist version bit `update_start` sets and a re-add clears.
     /// `update_complete` stops whatever is still marked -- that is what
     /// vlist_update/vlist_flush do across a multi-call update.
@@ -185,7 +281,7 @@ impl std::fmt::Debug for Instance {
             .field("name", &self.name)
             .field("valid", &self.valid)
             .field("state", &self.state)
-            .field("pid", &self.pid)
+            .field("pid", &self.state.pid())
             .field("exit_code", &self.exit_code)
             .field("respawn_count", &self.respawn_count)
             .field("deadline", &self.deadline)
@@ -209,7 +305,7 @@ impl Instance {
             file: Vec::new(),
             watch: Vec::new(),
             errors: Vec::new(),
-            respawn: None,
+            respawn: RespawnState::Disabled,
             term_timeout: DEFAULT_TERM_TIMEOUT,
             reload_signal: 0,
             nice: 0,
@@ -234,17 +330,12 @@ impl Instance {
             watchdog_freq: 30,
             watchdog_self_managed: false,
             state: Run::Stopped,
-            pid: 0,
             exit_code: 0,
             respawn_count: 0,
             started: 0,
-            restart: false,
-            halt: false,
-            respawn_active: false,
             deadline: None,
             stale: false,
             watchdog_deadline: None,
-            crash_looped: false,
             log_out: None,
             log_err: None,
         }
@@ -273,7 +364,7 @@ impl Instance {
             || self.user != new.user
             || self.group != new.group
             || self.pidfile != new.pidfile
-            || self.respawn != new.respawn
+            || self.respawn.policy() != new.respawn.policy()
             || self.reload_signal != new.reload_signal
             || self.term_timeout != new.term_timeout
             || self.seccomp != new.seccomp
@@ -296,14 +387,16 @@ impl Instance {
     /// `instance_config_move()`: the process, its pid and the respawn budget
     /// belong to the running child, not to the config that replaced it.
     pub fn take_config(&mut self, new: Instance) {
-        let (state, pid, exit_code, respawn_count, started, restart, halt, deadline) = (
-            self.state,
-            self.pid,
+        // A new config clears the reported crash latch even if the new
+        // command will be rejected before attempting to start.
+        let state = match self.state {
+            Run::CrashLoop => Run::Stopped,
+            state => state,
+        };
+        let (exit_code, respawn_count, started, deadline) = (
             self.exit_code,
             self.respawn_count,
             self.started,
-            self.restart,
-            self.halt,
             self.deadline,
         );
         let (self_managed, wd_mode, wd_freq, wd_deadline) = (
@@ -321,12 +414,9 @@ impl Instance {
         self.log_out = log_out;
         self.log_err = log_err;
         self.state = state;
-        self.pid = pid;
         self.exit_code = exit_code;
         self.respawn_count = respawn_count;
         self.started = started;
-        self.restart = restart;
-        self.halt = halt;
         self.deadline = deadline;
         // instance_config_move keeps the self-managed watchdog values: they
         // belong to the running service, not to the config that replaced it.
@@ -339,10 +429,11 @@ impl Instance {
         // Letting the new config's None overwrite it silently disarmed the
         // timer on the next `set` -- which is every reload.
         self.watchdog_deadline = wd_deadline;
-        // `respawn_active` follows the NEW config: the C sets in->respawn in
-        // instance_config_parse, so a config that dropped `respawn` stops
-        // respawning even though the running child predates the change.
-        self.respawn_active = self.respawn.is_some();
+        // Suppression is runtime state of the old configuration. The C
+        // arms any policy supplied by the replacement.
+        if let RespawnState::Suppressed(policy) = self.respawn {
+            self.respawn = RespawnState::Active(policy);
+        }
     }
 
     /// `instance_exit_code()`. Note the order: exited, then signalled, then
@@ -374,10 +465,10 @@ impl Instance {
         // `running` is proc.pending in the C: it stays true until the child
         // is reaped, INCLUDING the SIGTERM grace period. Reporting the stop
         // intent instead makes a still-live process look gone.
-        let alive = self.state == Run::Running || self.state == Run::Halting;
+        let alive = self.state.child().is_some();
         b.msg_bool("running", alive);
         if alive {
-            b.msg_u32("pid", self.pid as u32);
+            b.msg_u32("pid", self.state.pid() as u32);
         }
         if !self.command.is_empty() {
             let a = b.msg_open_array("command");
@@ -434,7 +525,7 @@ impl Instance {
         // instance_dump prints respawn from in->respawn -- the live budget.
         // A crash-looped instance has had it cleared, so keeping a stored
         // policy in the output would claim supervision that stopped.
-        if let (true, Some(r)) = (self.respawn_active, &self.respawn) {
+        if let Some(r) = self.respawn.active() {
             let t = b.msg_open_table("respawn");
             b.msg_u32("threshold", r.threshold);
             b.msg_u32("timeout", r.timeout);
@@ -444,7 +535,7 @@ impl Instance {
         if self.respawn_count > 0 {
             b.msg_u32("respawn_count", self.respawn_count);
         }
-        if self.crash_looped {
+        if self.state == Run::CrashLoop {
             b.msg_bool("crash_looped", true);
         }
         if self.trace {
@@ -752,12 +843,11 @@ fn parse_with_jail_probe(
                         vals[n] = crate::sys::atoi_u32(&payload_cstr(c.data));
                     }
                 }
-                i.respawn = Some(Respawn {
+                i.respawn = RespawnState::Active(Respawn {
                     threshold: vals[0],
                     timeout: vals[1],
                     retry: vals[2],
                 });
-                i.respawn_active = true;
             }
             "term_timeout" => i.term_timeout = f.as_u32().unwrap_or(DEFAULT_TERM_TIMEOUT),
             "reload_signal" => i.reload_signal = f.as_u32().unwrap_or(0) as i32,
@@ -947,8 +1037,7 @@ mod tests {
         let mut live = Instance::new("a");
         live.valid = true;
         live.command = vec!["/bin/true".into()];
-        live.state = Run::Running;
-        live.pid = 12345;
+        live.state = Run::running(12345);
         live.log_out = Some(crate::proc::LogPipe::new(r, crate::sys::LOG_INFO).unwrap());
 
         let mut fresh = Instance::new("a");
@@ -1354,7 +1443,7 @@ mod dump_tests {
             .any(|n| n == "respawn_count" || n == "crash_looped"));
 
         i.respawn_count = 3;
-        i.crash_looped = true;
+        i.state = Run::CrashLoop;
         let mut b = BlobBuf::new();
         i.dump(&mut b, false);
         let table = fields(b.payload()).next().expect("instance table");
@@ -1505,12 +1594,121 @@ mod r73_fidelity_tests {
             b.msg_u32("", 10);
             b.msg_close(w);
         });
-        let r = i.respawn.as_ref().expect("respawn set");
+        let r = i.respawn.active().expect("respawn set");
         assert_eq!((r.threshold, r.timeout, r.retry), (0, 0, 0));
         assert_eq!(
             i.watchdog_mode, 0,
             "mode 99->0 fallback applies to the atoi'd 0"
         );
         assert_eq!(i.watchdog_freq, 30, "freq 0 falls back to 30");
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use owrt_ubus::blob::fields;
+
+    #[test]
+    fn child_intent_matches_the_service_protocol() {
+        use Run::*;
+        let pid = rustix::process::Pid::from_raw(71).unwrap();
+        // Rows: running bit, halt authority, explicit start result,
+        // legal reaper result (retire, restart). No child: no waitpid.
+        for (initial, live, halt, start, exit) in [
+            (Stopped, false, false, Stopped, None),
+            (Retired, false, true, Stopped, None),
+            (CrashLoop, false, false, Stopped, None),
+            (
+                Running(pid),
+                true,
+                false,
+                Running(pid),
+                Some((false, false)),
+            ),
+            (
+                Pausing(pid),
+                true,
+                false,
+                Pausing(pid),
+                Some((false, false)),
+            ),
+            (
+                Deleting(pid),
+                true,
+                true,
+                Restarting(pid),
+                Some((true, false)),
+            ),
+            (
+                Restarting(pid),
+                true,
+                true,
+                Restarting(pid),
+                Some((true, true)),
+            ),
+        ] {
+            let mut i = Instance::new("one");
+            i.valid = true;
+            i.state = initial;
+            i.exit_code = 19;
+            let mut b = BlobBuf::new();
+            i.dump(&mut b, false);
+            let record = fields(b.payload()).next().unwrap();
+            let field = |key| fields(record.data).find(|f| f.name == key);
+            assert_eq!(field("running").unwrap().as_bool(), Some(live));
+            assert_eq!(field("pid").and_then(|f| f.as_u32()), live.then_some(71));
+            assert_eq!(
+                field("exit_code").and_then(|f| f.as_u32()),
+                (!live).then_some(19)
+            );
+            assert_eq!(field("crash_looped").is_some(), initial == CrashLoop);
+            assert_eq!(initial.halt(), halt);
+            assert_eq!(i.state.begin_start(), !live);
+            assert_eq!(i.state, start);
+            if let Some((remove, restart)) = exit {
+                let mut reaped = initial;
+                assert_eq!(reaped.exited(), restart);
+                assert_eq!(reaped, if remove { Retired } else { Stopped });
+            }
+            for delete in [false, true] {
+                let mut stopping = initial;
+                assert_eq!(stopping.stop(delete), live.then_some(71));
+                if live {
+                    assert_eq!(stopping.halt(), delete);
+                    assert!(!stopping.exited(), "a stop cancels restart");
+                    assert_eq!(stopping, if delete { Retired } else { Stopped });
+                } else {
+                    assert_eq!(stopping, if delete { Retired } else { initial });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn suppression_is_not_a_configuration_change() {
+        let policy = Respawn {
+            threshold: 3600,
+            timeout: 1,
+            retry: 0,
+        };
+        let configured = || {
+            let mut i = Instance::new("one");
+            i.valid = true;
+            i.respawn = RespawnState::Active(policy);
+            i
+        };
+        let mut i = configured();
+        i.state = Run::CrashLoop;
+        i.respawn.suppress();
+        i.respawn.suppress();
+        assert_eq!(i.respawn.active(), None);
+        assert!(!i.config_changed(&configured()));
+        assert!(i.config_changed(&Instance::new("one")));
+        i.take_config(configured());
+        assert_eq!(i.state, Run::Stopped);
+        assert_eq!(i.respawn.active(), Some(policy));
+        i.take_config(Instance::new("one"));
+        assert_eq!(i.respawn.active(), None);
     }
 }

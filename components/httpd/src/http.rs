@@ -1298,17 +1298,18 @@ fn borrow<T>(cell: &RefCell<T>) -> io::Result<std::cell::RefMut<'_, T>> {
         .map_err(|_| io::Error::other("client stream already borrowed"))
 }
 
-/// Where the chunked decoder is between calls, so a client that stops
-/// mid-framing pauses the decoder instead of blocking inside it.
-enum Stage {
-    /// Reading the "<hex>\r\n" size line.
+/// The next permitted read. Only payload states owe bytes, and never zero.
+/// Absent and Complete are both reusable but differ for the /ubus caller.
+#[derive(Clone, Copy)]
+enum BodyState {
+    Absent,
+    Length(std::num::NonZeroUsize),
     Size,
-    /// Passing chunk data through.
-    Data,
-    /// Consuming the CRLF that closes a chunk.
+    Data(std::num::NonZeroUsize),
     AfterChunk,
-    /// Reading the trailer section that follows the 0-size chunk.
     Trailer,
+    Complete,
+    Rejected,
 }
 
 /// Incremental request-body decoder: Content-Length or chunked, pulled in
@@ -1324,25 +1325,12 @@ enum Stage {
 /// relayed output, and each borrow lasts only for one operation.
 pub struct BodyReader<'a, R: BufRead> {
     src: &'a RefCell<R>,
-    framing: Framing,
-    /// Bytes still owed by the current chunk (chunked framing only).
-    chunk_left: u64,
-    stage: Stage,
+    state: BodyState,
     /// Partial size or trailer line carried between calls.
     line: Vec<u8>,
     /// Header and trailer totals, so trailers share the original request's cap.
     trailer_bytes: usize,
     trailer_lines: usize,
-    done: bool,
-    /// Set when framing turned out to be malformed; the connection cannot be
-    /// reused because we no longer know where the next request starts.
-    bad: bool,
-}
-
-enum Framing {
-    None,
-    Length(u64),
-    Chunked,
 }
 
 /// Cap on one chunk size line or trailer line.
@@ -1391,87 +1379,47 @@ fn parse_chunk_size(line: &[u8]) -> Option<u64> {
 
 impl<'a, R: BufRead> BodyReader<'a, R> {
     pub fn new(src: &'a RefCell<R>, request: &Request) -> Self {
-        let framing = if request.transfer_chunked {
-            Framing::Chunked
+        let state = if request.transfer_chunked {
+            BodyState::Size
         } else {
-            match request.content_length.unwrap_or(0) {
-                0 => Framing::None,
-                n => Framing::Length(n as u64),
-            }
+            request
+                .content_length
+                .and_then(std::num::NonZeroUsize::new)
+                .map_or(BodyState::Absent, BodyState::Length)
         };
-        let done = matches!(framing, Framing::None);
         BodyReader {
             src,
-            framing,
-            chunk_left: 0,
-            stage: Stage::Size,
+            state,
             line: Vec::new(),
             trailer_bytes: request.header_bytes,
             trailer_lines: request.headers.len(),
-            done,
-            bad: false,
         }
     }
 
-    /// Whether the request carries a body at all.
+    /// Whether the request carried a body, even once consumed.
     pub fn present(&self) -> bool {
-        !matches!(self.framing, Framing::None)
+        !matches!(self.state, BodyState::Absent)
     }
 
     /// Body fully read and framing intact, i.e. the connection may be reused.
     pub fn reusable(&self) -> bool {
-        self.done && !self.bad
+        matches!(self.state, BodyState::Absent | BodyState::Complete)
     }
 
     /// Next slice of decoded body. `Ok(0)` is the end of the body;
     /// `WouldBlock` means "nothing more from the client yet, ask again".
     pub fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.done || buf.is_empty() {
+        use std::num::NonZeroUsize;
+        use BodyState::*;
+        if buf.is_empty() {
             return Ok(0);
         }
-        match self.framing {
-            Framing::None => Ok(0),
-            Framing::Length(left) => {
-                let want = buf.len().min(left as usize);
-                let n = loop {
-                    let mut src = self.src.borrow_mut();
-                    match src.read(&mut buf[..want]) {
-                        Ok(n) => break n,
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(e) => return Err(e),
-                    }
-                };
-                if n == 0 {
-                    return Err(self.fail(io::ErrorKind::UnexpectedEof, "body ended early"));
-                }
-                let left = left - n as u64;
-                self.framing = Framing::Length(left);
-                self.done = left == 0;
-                Ok(n)
-            }
-            Framing::Chunked => self.read_chunked(buf),
-        }
-    }
-
-    fn read_chunked(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            match self.stage {
-                Stage::Size => {
-                    let Some(line) = self.take_line(CHUNK_LINE_MAX)? else {
-                        continue;
-                    };
-                    let Some(size) = parse_chunk_size(&line) else {
-                        return Err(self.fail(io::ErrorKind::InvalidData, "bad chunk size"));
-                    };
-                    if size == 0 {
-                        self.stage = Stage::Trailer;
-                    } else {
-                        self.chunk_left = size;
-                        self.stage = Stage::Data;
-                    }
-                }
-                Stage::Data => {
-                    let want = buf.len().min(self.chunk_left as usize);
+            match self.state {
+                Absent | Complete | Rejected => return Ok(0),
+                Length(left) | Data(left) => {
+                    let chunked = matches!(self.state, Data(_));
+                    let want = buf.len().min(left.get());
                     let n = loop {
                         let mut src = self.src.borrow_mut();
                         match src.read(&mut buf[..want]) {
@@ -1481,31 +1429,41 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
                         }
                     };
                     if n == 0 {
-                        return Err(self.fail(io::ErrorKind::UnexpectedEof, "truncated chunk"));
+                        let why = if chunked {
+                            "truncated chunk"
+                        } else {
+                            "body ended early"
+                        };
+                        return Err(self.fail(io::ErrorKind::UnexpectedEof, why));
                     }
-                    self.chunk_left -= n as u64;
-                    if self.chunk_left == 0 {
-                        self.stage = Stage::AfterChunk;
-                    }
+                    let remaining = NonZeroUsize::new(left.get() - n);
+                    self.state = if chunked {
+                        remaining.map_or(AfterChunk, Data)
+                    } else {
+                        remaining.map_or(Complete, Length)
+                    };
                     return Ok(n);
                 }
-                Stage::AfterChunk => {
-                    let Some(line) = self.take_line(2)? else {
-                        continue;
+                Size => {
+                    let line = self.take_line(CHUNK_LINE_MAX)?;
+                    let Some(size) = parse_chunk_size(&line) else {
+                        return Err(self.fail(io::ErrorKind::InvalidData, "bad chunk size"));
                     };
-                    if !line.is_empty() {
+                    // parse_chunk_size enforces i32::MAX on all targets.
+                    self.state = NonZeroUsize::new(size as usize).map_or(Trailer, Data);
+                }
+                AfterChunk => {
+                    if !self.take_line(2)?.is_empty() {
                         return Err(
                             self.fail(io::ErrorKind::InvalidData, "missing chunk terminator")
                         );
                     }
-                    self.stage = Stage::Size;
+                    self.state = Size;
                 }
-                Stage::Trailer => {
-                    let Some(line) = self.take_line(CHUNK_LINE_MAX)? else {
-                        continue;
-                    };
+                Trailer => {
+                    let line = self.take_line(CHUNK_LINE_MAX)?;
                     if line.is_empty() {
-                        self.done = true;
+                        self.state = Complete;
                         return Ok(0);
                     }
                     self.trailer_lines += 1;
@@ -1523,11 +1481,9 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
     }
 
     /// Pull one CRLF-terminated line without blocking, resuming across calls.
-    /// `Ok(Some(line))` returns the complete line without CRLF; `WouldBlock`
-    /// keeps its partial bytes for the next call. The optional result is kept
-    /// for the existing decoder dispatch contract.
-    #[allow(clippy::type_complexity)]
-    fn take_line(&mut self, max: usize) -> io::Result<Option<Vec<u8>>> {
+    /// `Ok(line)` returns the complete line without CRLF; `WouldBlock`
+    /// keeps its partial bytes for the next call.
+    fn take_line(&mut self, max: usize) -> io::Result<Vec<u8>> {
         loop {
             let (found, used) = {
                 let mut src = self.src.borrow_mut();
@@ -1562,14 +1518,13 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
                 if line.pop() != Some(b'\r') {
                     return Err(self.fail(io::ErrorKind::InvalidData, "framing line requires CRLF"));
                 }
-                return Ok(Some(line));
+                return Ok(line);
             }
         }
     }
 
     fn fail(&mut self, kind: io::ErrorKind, what: &'static str) -> io::Error {
-        self.bad = true;
-        self.done = true;
+        self.state = BodyState::Rejected;
         io::Error::new(kind, what)
     }
 
@@ -1587,8 +1542,7 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
             if out.len() + n > limit {
                 // reading on is pointless: framing stays unfinished, so the
                 // caller must close the connection
-                self.bad = true;
-                self.done = true;
+                self.state = BodyState::Rejected;
                 return Ok(None);
             }
             out.extend_from_slice(&buf[..n]);
@@ -1600,7 +1554,7 @@ impl<'a, R: BufRead> BodyReader<'a, R> {
     pub fn drain(&mut self, limit: usize) -> bool {
         let mut left = limit;
         let mut buf = [0u8; 8192];
-        while !self.done {
+        loop {
             match self.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) if n <= left => left -= n,
@@ -3047,6 +3001,75 @@ mod tests {
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    #[test]
+    fn body_partitions_preserve_progress_terminal_state_and_next_input() {
+        let wire = b"1\r\nx\r\n0\r\n\r\n";
+        // Every subset of inter-byte gaps, not just one split at a time.
+        for cuts in 0..1 << (wire.len() - 1) {
+            let mut pieces = Vec::new();
+            let mut first = 0;
+            for end in 1..wire.len() {
+                if cuts & (1 << (end - 1)) != 0 {
+                    pieces.push(&wire[first..end]);
+                    first = end;
+                }
+            }
+            pieces.push(&wire[first..]);
+            assert_eq!(decode_in_pieces(&pieces).unwrap(), b"x");
+        }
+
+        for (chunked, bytes) in [(true, wire.as_slice()), (false, b"xyz".as_slice())] {
+            let mut req = chunked_request();
+            req.transfer_chunked = chunked;
+            req.content_length = (!chunked).then_some(bytes.len());
+            for end in 0..=bytes.len() {
+                let mut stream = bytes[..end].to_vec();
+                if end == bytes.len() {
+                    stream.extend_from_slice(b"NEXT");
+                }
+                let input = RefCell::new(io::Cursor::new(stream));
+                let mut body = BodyReader::new(&input, &req);
+                assert!(body.present() && !body.reusable());
+                assert_eq!(body.read(&mut []).unwrap(), 0);
+                let read = body.read_all(3);
+                if end == bytes.len() {
+                    let expected: &[u8] = if chunked { b"x" } else { b"xyz" };
+                    assert_eq!(read.unwrap().unwrap(), expected);
+                    assert!(body.reusable());
+                } else {
+                    assert_eq!(read.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+                    assert!(!body.reusable());
+                }
+                assert!(body.present());
+                assert_eq!(body.read(&mut [0]).unwrap(), 0);
+                assert_eq!(body.drain(0), end == bytes.len());
+                assert_eq!(input.borrow().position() as usize, end);
+            }
+        }
+    }
+
+    #[test]
+    fn an_absent_body_and_a_rejected_collection_are_distinct_terminals() {
+        let mut req = chunked_request();
+        req.transfer_chunked = false;
+        let src = RefCell::new(io::Cursor::new(b"abcNEXT"));
+        for length in [None, Some(0)] {
+            req.content_length = length;
+            let mut body = BodyReader::new(&src, &req);
+            assert!(!body.present() && body.reusable());
+            assert!(body.drain(0));
+            assert_eq!(src.borrow().position(), 0);
+        }
+        req.content_length = Some(3);
+        let mut body = BodyReader::new(&src, &req);
+        // Even when all bytes fit in the read buffer, a collection over
+        // the endpoint's limit must not become a reusable connection.
+        assert_eq!(body.read_all(2).unwrap(), None);
+        assert!(body.present() && !body.reusable());
+        assert!(!body.drain(3));
+        assert_eq!(src.borrow().position(), 3);
     }
 
     /// The client picks the split points, not us: size line, data, CRLF and
