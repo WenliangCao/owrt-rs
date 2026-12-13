@@ -30,22 +30,11 @@ pub fn control(epoll: impl AsFd, operation: Control, fd: i32, event: &Event) -> 
     }
 }
 
-#[test]
-fn epoll_event_matches_the_sdk_layout() {
+// The SDK layout is natural on AArch64, packed on the x86_64 test host.
+const _: () = {
+    use std::mem::{offset_of, size_of};
     #[cfg(target_arch = "aarch64")]
-    assert_eq!(
-        (
-            std::mem::size_of::<Event>(),
-            std::mem::offset_of!(Event, data)
-        ),
-        (16, 8)
-    );
+    assert!(size_of::<Event>() == 16 && offset_of!(Event, data) == 8);
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(
-        (
-            std::mem::size_of::<Event>(),
-            std::mem::offset_of!(Event, data)
-        ),
-        (12, 4)
-    );
-}
+    assert!(size_of::<Event>() == 12 && offset_of!(Event, data) == 4);
+};

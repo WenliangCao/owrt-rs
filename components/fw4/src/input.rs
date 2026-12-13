@@ -191,7 +191,7 @@ impl Inputs {
         if reply.status != 0 {
             return None;
         }
-        fields_to_json(&reply.fields()).ok()
+        fields_to_json(&reply.fields_view()).ok()
     }
 
     /// fw4.read_ubus uses one connection for both input objects and emits

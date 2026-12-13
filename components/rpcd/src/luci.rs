@@ -6,7 +6,9 @@ use owrt_ubus::blob;
 use owrt_ubus::convert::fields_to_json;
 use owrt_ubus::json::{self, Json};
 use owrt_ubus::{status, MsgType};
-use std::process::Command;
+use std::io::Write as _;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const METHODS: &[(&str, &[(&str, MsgType)])] = {
     use MsgType::*;
@@ -119,6 +121,12 @@ fn dirname(p: &str) -> &str {
 }
 fn arg_str<'a>(args: &'a Json, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Json::as_str)
+}
+/// An argument as ucode interpolates it into a command line. The values in a
+/// ucode method's `args` table only declare types; `ucode.so` does not fill
+/// them in, so an omitted argument is null and prints as `null`.
+fn arg_text<'a>(args: &'a Json, key: &str) -> &'a str {
+    arg_str(args, key).unwrap_or("null")
 }
 /// `\ooo` octal escapes in /proc/mounts and /proc/swaps
 fn unescape_octal(v: &str) -> String {
@@ -903,7 +911,7 @@ fn first_group<'a>(line: &'a str, prefix: &str, stop: &[char]) -> Option<&'a str
 }
 
 fn get_swconfig_features(args: &Json) -> Json {
-    let sw = shellquote(arg_str(args, "switch").unwrap_or("switch0"));
+    let sw = shellquote(arg_text(args, "switch"));
     let out = popen(&format!("swconfig dev {sw} help 2>/dev/null"));
     let (mut is_vlan_attr, mut r): (bool, Vec<(String, Json)>) = (false, Vec::new());
     let set = |r: &mut Vec<(String, Json)>, k: &str, v: Json| {
@@ -973,7 +981,7 @@ fn get_swconfig_features(args: &Json) -> Json {
 }
 
 fn get_swconfig_port_state(args: &Json) -> Json {
-    let sw = shellquote(arg_str(args, "switch").unwrap_or("switch0"));
+    let sw = shellquote(arg_text(args, "switch"));
     let out = popen(&format!("swconfig dev {sw} show 2>/dev/null"));
     let mut ports: Vec<Vec<(String, Json)>> = Vec::new();
     for line in out.lines() {
@@ -1058,14 +1066,40 @@ fn get_swconfig_port_state(args: &Json) -> Json {
     }
 }
 
-fn set_password(args: &Json) -> Json {
-    let u = shellquote(arg_str(args, "username").unwrap_or("root"));
-    let p = shellquote(arg_str(args, "password").unwrap_or("password"));
-    result(Json::Bool(
-        system(&format!(
-            "(echo {p}; sleep 1; echo {p}) | /bin/busybox passwd {u} >/dev/null 2>&1"
-        )) == 0,
-    ))
+/// Change a password only when the request names both the user and the new
+/// password. ucode interpolates an omitted one as `null`, so `{"username":
+/// "root"}` sets root's password to the word "null" there (decision 0025).
+fn set_password(busybox: &str, args: &Json) -> Json {
+    let changed = match (arg_str(args, "username"), arg_str(args, "password")) {
+        (Some(username), Some(password)) => run_passwd(busybox, username, password),
+        _ => false,
+    };
+    result(Json::Bool(changed))
+}
+
+const BUSYBOX: &str = "/bin/busybox";
+
+/// `(echo PW; sleep 1; echo PW) | busybox passwd USER`, with the password on
+/// the pipe only: the shell form shows it in `/proc/<pid>/cmdline`.
+fn run_passwd(busybox: &str, username: &str, password: &str) -> bool {
+    let child = Command::new(busybox)
+        .args(["passwd", username])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let line = format!("{password}\n");
+        // passwd exits early for an unknown user; its status is the answer.
+        if stdin.write_all(line.as_bytes()).is_ok() {
+            std::thread::sleep(Duration::from_secs(1));
+            let _ = stdin.write_all(line.as_bytes());
+        }
+    }
+    child.wait().is_ok_and(|status| status.success())
 }
 
 fn get_block_devices() -> Json {
@@ -1162,8 +1196,8 @@ fn get_mount_points() -> Json {
 }
 
 fn get_realtime_stats(args: &Json) -> Json {
-    let device = shellquote(arg_str(args, "device").unwrap_or("eth0"));
-    let flags = match arg_str(args, "mode").unwrap_or("interface") {
+    let device = shellquote(arg_text(args, "device"));
+    let flags = match arg_text(args, "mode") {
         "interface" => format!("-i {device}"),
         "wireless" => format!("-r {device}"),
         "conntrack" => "-c".to_owned(),
@@ -1268,7 +1302,7 @@ pub fn call(ctx: &Ctx, method: &str, raw: &[u8]) -> Result<Option<Json>, i32> {
         "getFeatures" => get_features(),
         "getSwconfigFeatures" => get_swconfig_features(&args),
         "getSwconfigPortState" => get_swconfig_port_state(&args),
-        "setPassword" => set_password(&args),
+        "setPassword" => set_password(BUSYBOX, &args),
         "getBlockDevices" => get_block_devices(),
         "setBlockDetect" => set_block_detect(),
         "getMountPoints" => get_mount_points(),
@@ -1286,6 +1320,48 @@ pub fn call(ctx: &Ctx, method: &str, raw: &[u8]) -> Result<Option<Json>, i32> {
 mod tests {
     use super::*;
     use owrt_ubus::BlobBuf;
+
+    #[test]
+    fn omitted_arguments_are_not_filled_from_the_type_table() {
+        let none = obj(vec![]);
+        assert_eq!(get_realtime_stats(&none), error("Invalid mode"));
+        assert_eq!(arg_text(&none, "device"), "null");
+    }
+
+    #[test]
+    fn passwd_receives_the_password_twice_on_stdin_and_only_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rpcd-passwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("busybox");
+        let log = dir.join("log");
+        let script = format!(
+            "#!/bin/sh\n{{ echo \"$*\"; cat; }} > '{}'\n[ \"$2\" = root ]\n",
+            log.display()
+        );
+        std::fs::write(&stub, script).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let stub = stub.to_str().unwrap();
+        assert!(run_passwd(stub, "root", r"it's $x \n"));
+        let seen = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(seen, "passwd root\nit's $x \\n\nit's $x \\n\n");
+
+        // The method goes through the same program, and only with both arguments.
+        let call = |args| set_password(stub, &obj(args));
+        std::fs::remove_file(&log).unwrap();
+        let refused = result(Json::Bool(false));
+        assert_eq!(call(vec![]), refused);
+        assert_eq!(call(vec![("username", s("root"))]), refused);
+        assert_eq!(call(vec![("password", s("x"))]), refused);
+        assert!(!log.exists(), "passwd ran without both arguments");
+        let both = vec![("username", s("root")), ("password", s("x"))];
+        assert_eq!(call(both), result(Json::Bool(true)));
+        assert!(log.exists());
+
+        assert!(!run_passwd(stub, "nobody", "x"));
+        assert!(!run_passwd("/nonexistent/busybox", "root", "x"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn validation_checks_every_supplied_field_and_preserves_the_session_exception() {

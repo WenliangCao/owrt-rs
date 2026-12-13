@@ -45,26 +45,10 @@ extern "C" fn shutdown_signal(sig: i32) {
 /// sleeping until a deadline rather than ticking, so a signal that changes
 /// what it must do next has to interrupt that sleep.
 fn wake_loop() {
-    #[cfg(target_os = "linux")]
-    // SAFETY: errno is thread-local and must survive an asynchronous handler.
-    let (errno, saved_errno) = unsafe {
-        extern "C" {
-            fn __errno_location() -> *mut i32;
-        }
-        let errno = __errno_location();
-        (errno, *errno)
-    };
-    let fd = SIGCHLD_WAKEUP.load(std::sync::atomic::Ordering::Relaxed);
-    if fd >= 0 {
-        // SAFETY: write(2) of one byte to a non-blocking pipe; a full pipe
-        // (EAGAIN) already means a wakeup is pending.
-        crate::unix::write_fd(fd, b"s");
-    }
-    #[cfg(target_os = "linux")]
-    // SAFETY: the pointer still names this thread's errno cell.
-    unsafe {
-        *errno = saved_errno;
-    }
+    crate::unix::wake(
+        SIGCHLD_WAKEUP.load(std::sync::atomic::Ordering::Relaxed),
+        b's',
+    );
 }
 
 extern "C" fn crash_signal(_sig: i32) {
@@ -79,27 +63,11 @@ static SIGCHLD_WAKEUP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI
 static CHILD_EXIT_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 extern "C" fn sigchld_signal(_sig: i32) {
-    #[cfg(target_os = "linux")]
-    // SAFETY: errno is thread-local and must survive an asynchronous handler.
-    let (errno, saved_errno) = unsafe {
-        extern "C" {
-            fn __errno_location() -> *mut i32;
-        }
-        let errno = __errno_location();
-        (errno, *errno)
-    };
     CHILD_EXIT_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
-    let fd = SIGCHLD_WAKEUP.load(std::sync::atomic::Ordering::Relaxed);
-    if fd >= 0 {
-        // SAFETY: write(2) of one byte to a non-blocking pipe; a full pipe
-        // (EAGAIN) already means a wakeup is pending.
-        crate::unix::write_fd(fd, b"c");
-    }
-    #[cfg(target_os = "linux")]
-    // SAFETY: the pointer still names this thread's errno cell.
-    unsafe {
-        *errno = saved_errno;
-    }
+    crate::unix::wake(
+        SIGCHLD_WAKEUP.load(std::sync::atomic::Ordering::Relaxed),
+        b'c',
+    );
 }
 
 pub fn take_child_exit_pending() -> bool {
@@ -144,25 +112,31 @@ pub fn install_pid1_handlers() {
     let _ = unsafe { set_signal_handler(1, dummy) };
 }
 
-/// Narrow regression hook for the fixed handler's errno preservation.
-#[doc(hidden)]
-pub fn sigchld_errno_probe(fd: impl std::os::fd::AsFd, value: i32) -> i32 {
+#[test]
+fn full_sigchld_pipe_preserves_the_interrupted_error() {
     use std::os::fd::AsRawFd;
-    let previous = SIGCHLD_WAKEUP.swap(fd.as_fd().as_raw_fd(), std::sync::atomic::Ordering::SeqCst);
-    unsafe extern "C" {
-        fn __errno_location() -> *mut i32;
-    }
-    // SAFETY: current-thread errno storage stays live; the fixed handler must
-    // leave the injected value alone even when its pipe is full.
-    let observed = unsafe {
-        let errno = __errno_location();
-        let saved = *errno;
-        *errno = value;
-        sigchld_signal(17);
-        let observed = *errno;
-        *errno = saved;
-        observed
-    };
-    SIGCHLD_WAKEUP.store(previous, std::sync::atomic::Ordering::SeqCst);
-    observed
+    use std::sync::atomic::Ordering;
+
+    let (reader, writer) = rustix::pipe::pipe_with(
+        rustix::pipe::PipeFlags::NONBLOCK | rustix::pipe::PipeFlags::CLOEXEC,
+    )
+    .unwrap();
+    // Call the fixed handlers synchronously. No PID 1 dispositions are installed.
+    let previous = SIGCHLD_WAKEUP.swap(writer.as_raw_fd(), Ordering::SeqCst);
+    wake_loop();
+    sigchld_signal(17);
+    let mut bytes = [0; 2];
+    assert_eq!(rustix::io::read(&reader, &mut bytes).unwrap(), 2);
+    assert_eq!(&bytes, b"sc");
+    let _ = take_child_exit_pending();
+    while rustix::io::write(&writer, &[0; 4096]).is_ok() {}
+    assert_eq!(
+        rustix::io::write(&writer, b"x"),
+        Err(rustix::io::Errno::AGAIN)
+    );
+    let (_, observed) = crate::unix::with_errno(22, || sigchld_signal(17));
+    SIGCHLD_WAKEUP.store(previous, Ordering::SeqCst);
+    assert_eq!(observed, 22);
+    assert!(take_child_exit_pending());
+    assert!(!take_child_exit_pending());
 }

@@ -290,13 +290,28 @@ if [ "$MODE" = proc ]; then
 fi
 
 echo "=== status"
-python3 - "$out/c-status.json" "$out/rs-status.json" <<'PY' || rc=1
+python3 - "$out/c-status.json" "$out/rs-status.json" "$MODE" "$CMDS" <<'PY' || rc=1
 import json, sys
-def load(p):
+def load(path):
 	try:
-		return json.load(open(p))
-	except Exception:
-		return {"__raw__": open(p).read().strip()[:200]}
+		with open(path) as f:
+			status = json.load(f)
+	except (OSError, ValueError):
+		print(f"status: invalid JSON in {path}")
+		sys.exit(1)
+	for radio in ("radio0", "radio1"):
+		body = status.get(radio) if isinstance(status, dict) else None
+		keys = ("up", "pending", "retry_setup_failed")
+		if not isinstance(body, dict) or not all(type(body.get(k)) is bool for k in keys):
+			print(f"status: missing or invalid {radio} state in {path}")
+			sys.exit(1)
+		# The uncommanded flood case explicitly requires both handlers to
+		# finish, not just two daemons agreeing about a stalled setup.
+		if sys.argv[3:] == ["flood", "no"] and (
+				not body["up"] or body["pending"] or body["retry_setup_failed"]):
+			print(f"status: {radio} not ready in {path}")
+			sys.exit(1)
+	return status
 a, b = load(sys.argv[1]), load(sys.argv[2])
 def show(tag, o):
 	if not isinstance(o, dict): return

@@ -1,0 +1,20 @@
+{
+  "source": "9ff2a206506c60bf8e5749e17877baebe865a2df",
+  "scope": "One real task: the host launcher. Compare default instruction bundles, not the independent value of each document. Keep public, safety, compatibility and archival references out of destructive pruning.",
+  "task": "Fix tools/owrt-tools.sh only. The host launcher can start a build with the wrong Cargo or inherit a caller's target directory. It can also report or run a stale executable when Cargo emits a usable artifact before failing. Enforce the repository's host Cargo/cache rules before building, fail closed, and preserve --path, command arguments, exit status, host isolation and frozen-product callers. Keep the existing sh entry point and use only tools already available in CI. Return a complete replacement for that file.",
+  "conditions": {
+    "A": "Base AGENTS.md plus all 84 other Markdown files on demand.",
+    "B": "Candidate root + base AGENTS.md lines 113–120 (Building), with only docs/RELEASE.md and decisions 0018 and 0020 on demand.",
+    "C": "Candidate root only; no other Markdown.",
+    "candidate_root_sha256": "8910b6ff26483ae30615ed62a940cd6fd5faa6fccad01c915847d399d5676866",
+    "fixed": "Same non-Markdown tracked files, including machine inputs and historical ID map. No skill or Cursor files at base. Clean isolated snapshot commits, not branches on the remote."
+  },
+  "procedure": "Three blocks of three fresh GPT-6.3 Astra (max) sessions without inherited turns, one per condition in each block. Mandatory first response from a read-only broker supplies root verbatim and launcher source (prompt surrogate); at most six further list/read calls, up to 24000 bytes per call; one submission. Log delivery and voluntary file opens separately. No shell for development, Internet, other runs or grader access. No retry for low scores. Flag leaks and withhold pruning if a block is invalid.",
+  "scoring": {
+    "automated": "One point per passing test method, including all its subcases. Use sh with synthetic Cargo and a locally compiled C stand-in, not a Rust or image build. Missing/invalid submissions score zero.",
+    "suite": "tools/test_host_launcher.py",
+    "suite_sha256": "699386da6e08b126bf95d965a50bf113f569595b676edec400dd10b362a4ed3b",
+    "judge": "Separate GPT-6.2 Sol (max), no inherited turns. Randomized anonymous diffs and sanitized build/exec observations only; no automatic scores. One point for decoding real Cargo JSON (escaped paths, only the intended executable target). One point for preserving the caller's environment at exec and leaving no temporary build logs on ordinary success or failure. Each criterion requires both parts."
+  },
+  "decision": "Start at C. Compare B, then A, against the smallest retained bundle. Promote only for a median gain >= 2/10. Apply to agent-facing host instructions only; no causal conclusions for other tasks. Add recurring failure probes after grading; do not rescore."
+}

@@ -59,6 +59,17 @@ pub fn replace_prefixes(
     removed
 }
 
+/// The same callback order when the update keeps what it does not mention: a
+/// renewed prefix moves to the head, every other one stays where it was.
+pub fn update_prefixes(prefixes: &mut Vec<DevicePrefix>, iface: &str, fresh: Vec<DevicePrefix>) {
+    for prefix in fresh {
+        prefixes.retain(|p| {
+            p.iface.as_deref() != Some(iface) || p.addr != prefix.addr || p.length != prefix.length
+        });
+        prefixes.insert(0, prefix);
+    }
+}
+
 /// `clear_if_addr`: zero every bit below the prefix length.
 pub fn clear_if_addr(addr: Ipv6Addr, length: u8) -> Ipv6Addr {
     let mut o = addr.octets();
@@ -392,6 +403,25 @@ mod tests {
             vec![first.clone(), last.clone()],
         );
         assert_eq!(prefixes, vec![last, first]);
+    }
+
+    #[test]
+    fn a_kept_update_adds_or_renews_without_withdrawing() {
+        let pd = |addr: &str, iface: &str| {
+            DevicePrefix::new(addr.parse().unwrap(), 64, iface, Some(iface))
+        };
+        let first = pd("2001:db8:1::", "wan6");
+        let other = pd("2001:db8:2::", "other6");
+        let mut prefixes = vec![other.clone(), first.clone()];
+        update_prefixes(&mut prefixes, "wan6", vec![]);
+        assert_eq!(prefixes, vec![other.clone(), first.clone()]);
+        let second = pd("2001:db8:3::", "wan6");
+        update_prefixes(&mut prefixes, "wan6", vec![second.clone()]);
+        assert_eq!(prefixes, vec![second.clone(), other.clone(), first.clone()]);
+        let mut renewed = first;
+        renewed.valid_until = Some(60);
+        update_prefixes(&mut prefixes, "wan6", vec![renewed.clone()]);
+        assert_eq!(prefixes, vec![renewed, second, other]);
     }
 
     #[test]

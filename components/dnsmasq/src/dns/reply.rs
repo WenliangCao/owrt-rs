@@ -9,6 +9,7 @@ use super::wire::{
     find_pseudoheader, name_descriptor, skip_name, skip_questions, Header, Message, Name, Question,
     Section, WireError, HEADER_LEN, TYPE_OPT,
 };
+use std::borrow::Cow;
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -22,25 +23,80 @@ pub struct FilterResult {
 /// causes the entire operation to leave the packet unchanged. Unknown RDATA
 /// is opaque. Collect/check first, then mutate, so failure is atomic.
 pub fn strip_opt(packet: &mut Vec<u8>) -> Result<FilterResult, WireError> {
-    // rrfilter.c scans bounded sections and simply leaves malformed/clipped
-    // replies unchanged. The caller still performs the strict policy checks
-    // elsewhere; filtering must not turn a clipped upstream packet into a
-    // transport failure.
+    remove_records(packet, Removal::Opt)
+}
+
+/// Apply `--filter-A`, `--filter-AAAA` and `--filter-rr` to a reply.
+///
+/// Normally only IN answers are eligible. With `filter-rr=ANY` on an ANY
+/// question, rrfilter.c considers all sections and retains A, AAAA, MX
+/// and CNAME. As with OPT removal, a retained pointer into a selected
+/// record vetoes the entire change, but matches are still reported.
+pub fn filter_rrs(packet: &mut Vec<u8>, filter_rr: &[u16]) -> Result<FilterResult, WireError> {
+    if filter_rr.is_empty() {
+        return Ok(FilterResult::default());
+    }
+    remove_records(packet, Removal::Configured(filter_rr))
+}
+
+enum Removal<'a> {
+    Opt,
+    Configured(&'a [u16]),
+}
+
+fn remove_records(packet: &mut Vec<u8>, rule: Removal<'_>) -> Result<FilterResult, WireError> {
+    const ALL: &[Section] = &[Section::Answer, Section::Authority, Section::Additional];
+
+    // Malformed or clipped replies pass through here; the caller still
+    // performs strict address and policy checks elsewhere.
     let Ok(message) = Message::parse(packet) else {
         return Ok(FilterResult::default());
     };
-    if message.header.questions != 1 {
+    let mut header = message.header;
+    if header.questions != 1 {
         return Ok(FilterResult::default());
     }
-    let removed: Vec<Range<usize>> = message
-        .records(Section::Additional)
-        .filter(|rr| rr.rrtype == TYPE_OPT)
-        .map(|rr| rr.start..rr.end)
-        .collect();
-    let mut result = FilterResult {
-        matched: removed.len(),
-        removed: 0,
+    let (sections, any): (&[Section], bool) = match rule {
+        Removal::Opt => (&[Section::Additional], false),
+        Removal::Configured(types) => {
+            let Ok(question) = Question::parse(packet, HEADER_LEN) else {
+                return Ok(FilterResult::default());
+            };
+            if question.qtype == 255 && types.contains(&255) {
+                (ALL, true)
+            } else {
+                (&[Section::Answer], false)
+            }
+        }
     };
+
+    // The message remains borrowed until all kept names have been checked.
+    // Only store the gaps, coalescing adjacent matches in wire order.
+    let mut removed: Vec<Range<usize>> = Vec::new();
+    let mut result = FilterResult::default();
+    for &section in sections {
+        for rr in message.records(section) {
+            let selected = match rule {
+                Removal::Opt => rr.rrtype == TYPE_OPT,
+                Removal::Configured(_) if rr.class != 1 => false,
+                Removal::Configured(_) if any => !matches!(rr.rrtype, 1 | 28 | 15 | 5),
+                Removal::Configured(types) => types.contains(&rr.rrtype),
+            };
+            if !selected {
+                continue;
+            }
+            match section {
+                Section::Answer => header.answers -= 1,
+                Section::Authority => header.authorities -= 1,
+                Section::Additional => header.additionals -= 1,
+            }
+            result.matched += 1;
+            match removed.last_mut() {
+                Some(last) if last.end == rr.start => last.end = rr.end,
+                _ => removed.push(rr.start..rr.end),
+            }
+        }
+    }
     if removed.is_empty() {
         return Ok(result);
     }
@@ -49,10 +105,16 @@ pub fn strip_opt(packet: &mut Vec<u8>) -> Result<FilterResult, WireError> {
     if relocate_name(packet, HEADER_LEN, &removed, &mut fixups).is_err() {
         return Ok(result);
     }
-    for section in [Section::Answer, Section::Authority, Section::Additional] {
+    let mut gaps = removed.iter().peekable();
+    for &section in ALL {
         for rr in message.records(section) {
-            if removed.iter().any(|range| range.start == rr.start) {
-                continue;
+            if let Some(range) = gaps.peek() {
+                if range.contains(&rr.start) {
+                    if rr.end == range.end {
+                        gaps.next();
+                    }
+                    continue;
+                }
             }
             if relocate_name(packet, rr.start, &removed, &mut fixups).is_err() {
                 return Ok(result);
@@ -75,23 +137,11 @@ pub fn strip_opt(packet: &mut Vec<u8>) -> Result<FilterResult, WireError> {
             }
         }
     }
-    let mut header = message.header;
-    // Keep pointer locations in the pre-compaction coordinate space until all
-    // bytes have moved. A pointer in a record after the removed OPT shifts by
-    // the same number of removed bytes preceding that location.
-    let fixups: Vec<_> = fixups
-        .into_iter()
-        .map(|(at, target)| {
-            (
-                at - removed
-                    .iter()
-                    .filter(|range| range.start < at)
-                    .map(Range::len)
-                    .sum::<usize>(),
-                target,
-            )
-        })
-        .collect();
+    // Validation is complete. Patch pointers at their original locations
+    // before moving the kept bytes; no second relocation of offsets is needed.
+    for (at, target) in fixups {
+        packet[at..at + 2].copy_from_slice(&(0xc000 | target as u16).to_be_bytes());
+    }
     let mut write = removed[0].start;
     for (index, range) in removed.iter().enumerate() {
         let end = removed
@@ -101,155 +151,9 @@ pub fn strip_opt(packet: &mut Vec<u8>) -> Result<FilterResult, WireError> {
         write += end - range.end;
     }
     packet.truncate(write);
-    header.additionals -= removed.len() as u16;
     header.write(packet)?;
-    for (at, target) in fixups {
-        packet[at..at + 2].copy_from_slice(&(0xc000 | target as u16).to_be_bytes());
-    }
-    result.removed = removed.len();
+    result.removed = result.matched;
     Ok(result)
-}
-
-/// Apply `--filter-A`, `--filter-AAAA` and `--filter-rr` to an answer.
-///
-/// `rrfilter.c::rrfilter(RRFILTER_CONF)` only elides IN records in the answer
-/// section.  `filter-rr=ANY` has the RFC 8482 special case for ANY queries:
-/// retain A, AAAA, MX and CNAME while removing every other IN answer.  The
-/// packet is left byte-for-byte unchanged when a kept name points into a
-/// record selected for removal, matching C's conservative pointer check.
-pub fn filter_rrs(packet: &mut Vec<u8>, filter_rr: &[u16]) -> Result<FilterResult, WireError> {
-    if filter_rr.is_empty() {
-        return Ok(FilterResult::default());
-    }
-    let Ok(message) = Message::parse(packet) else {
-        return Ok(FilterResult::default());
-    };
-    if message.header.questions != 1 {
-        return Ok(FilterResult::default());
-    }
-    let Ok(question) = Question::parse(packet, HEADER_LEN) else {
-        return Ok(FilterResult::default());
-    };
-    let any_filter = question.qtype == 255 && filter_rr.contains(&255);
-    let mut header = message.header;
-    let mut retained = Vec::new();
-    for section in [Section::Answer, Section::Authority, Section::Additional] {
-        retained.extend(
-            message
-                .records(section)
-                .map(|rr| (rr.start, rr.end, rr.fixed, rr.class, rr.rrtype)),
-        );
-    }
-    let sections = if any_filter {
-        vec![Section::Answer, Section::Authority, Section::Additional]
-    } else {
-        vec![Section::Answer]
-    };
-    let mut selected = Vec::new();
-    for section in sections {
-        for (start, end, _fixed, class, rrtype) in message
-            .records(section)
-            .map(|rr| (rr.start, rr.end, rr.fixed, rr.class, rr.rrtype))
-        {
-            if class == 1
-                && if any_filter {
-                    !matches!(rrtype, 1 | 28 | 15 | 5)
-                } else {
-                    filter_rr.contains(&rrtype)
-                }
-            {
-                selected.push((start..end, section));
-            }
-        }
-    }
-    let removed: Vec<Range<usize>> = selected.iter().map(|(range, _)| range.clone()).collect();
-    let matched = removed.len();
-    if removed.is_empty() {
-        return Ok(FilterResult::default());
-    }
-
-    let mut fixups = Vec::new();
-    if relocate_name(packet, HEADER_LEN, &removed, &mut fixups).is_err() {
-        return Ok(FilterResult {
-            matched,
-            removed: 0,
-        });
-    }
-    for (start, end, fixed, class, rrtype) in retained {
-        if removed.iter().any(|range| range.start == start) {
-            continue;
-        }
-        if relocate_name(packet, start, &removed, &mut fixups).is_err() {
-            return Ok(FilterResult {
-                matched,
-                removed: 0,
-            });
-        }
-        if class == 1 {
-            let mut cursor = fixed + 10;
-            for &part in name_descriptor(rrtype) {
-                if part == 0 {
-                    cursor = match relocate_name(&packet[..end], cursor, &removed, &mut fixups) {
-                        Ok(next) => next,
-                        Err(_) => {
-                            return Ok(FilterResult {
-                                matched,
-                                removed: 0,
-                            })
-                        }
-                    };
-                } else {
-                    cursor += part;
-                }
-            }
-        }
-    }
-
-    let fixups: Vec<_> = fixups
-        .into_iter()
-        .map(|(at, target)| {
-            (
-                at - removed
-                    .iter()
-                    .filter(|range| range.start < at)
-                    .map(Range::len)
-                    .sum::<usize>(),
-                target,
-            )
-        })
-        .collect();
-    let mut write = removed[0].start;
-    for (index, range) in removed.iter().enumerate() {
-        let end = removed
-            .get(index + 1)
-            .map_or(packet.len(), |next| next.start);
-        packet.copy_within(range.end..end, write);
-        write += end - range.end;
-    }
-    packet.truncate(write);
-    let answer_removed = selected
-        .iter()
-        .filter(|(_, section)| matches!(section, Section::Answer))
-        .count();
-    let authority_removed = selected
-        .iter()
-        .filter(|(_, section)| matches!(section, Section::Authority))
-        .count();
-    let additional_removed = selected
-        .iter()
-        .filter(|(_, section)| matches!(section, Section::Additional))
-        .count();
-    header.answers -= answer_removed as u16;
-    header.authorities -= authority_removed as u16;
-    header.additionals -= additional_removed as u16;
-    header.write(packet)?;
-    for (at, target) in fixups {
-        packet[at..at + 2].copy_from_slice(&(0xc000 | target as u16).to_be_bytes());
-    }
-    Ok(FilterResult {
-        matched,
-        removed: matched,
-    })
 }
 
 fn relocate_name(
@@ -281,7 +185,9 @@ fn relocate_name(
                     }
                     reduction += range.len();
                 }
-                fixups.push((at, target - reduction));
+                if reduction != 0 {
+                    fixups.push((at, target - reduction));
+                }
                 return Ok(next);
             }
             _ => return Err(WireError::LabelType),
@@ -362,20 +268,27 @@ pub fn prepare_reply(packet: &[u8], policy: ReplyPolicy) -> Result<ReplyEnvelope
 /// Delay resize until after policy, whose packet-bound reads may use trailing
 /// bytes outside the declared sections.
 pub fn prepare_udp_reply(packet: &[u8], policy: ReplyPolicy) -> Result<ReplyEnvelope, WireError> {
-    let header = Header::parse(packet)?;
-    skip_questions(packet)?;
-    let scan = find_pseudoheader(packet, true)?;
-    let rcode = u16::from(header.rcode())
-        | scan
-            .opt
-            .as_ref()
-            .map_or(0, |opt| u16::from(packet[opt.record.fixed + 4]) << 4);
-    let mut output = packet.to_vec();
-    if !scan.signed {
-        if let Some(opt) = scan.opt {
+    prepare_udp_reply_from(Cow::Borrowed(packet), policy)
+}
+
+/// Preserve a borrowed TCP input but consume an already-owned UDP datagram.
+/// Validate and capture extended RCODE before copying or changing the OPT.
+pub(super) fn prepare_udp_reply_from(
+    packet: Cow<'_, [u8]>,
+    policy: ReplyPolicy,
+) -> Result<ReplyEnvelope, WireError> {
+    let header = Header::parse(&packet)?;
+    skip_questions(&packet)?;
+    let scan = find_pseudoheader(&packet, true)?;
+    let signed = scan.signed;
+    let opt = scan.opt.map(|opt| opt.record.fixed);
+    let rcode =
+        u16::from(header.rcode()) | opt.map_or(0, |fixed| u16::from(packet[fixed + 4]) << 4);
+    let mut output = packet.into_owned();
+    if !signed {
+        if let Some(fixed) = opt {
             if policy.client_had_opt {
-                output[opt.record.fixed + 2..opt.record.fixed + 4]
-                    .copy_from_slice(&policy.edns_packet_max.to_be_bytes());
+                output[fixed + 2..fixed + 4].copy_from_slice(&policy.edns_packet_max.to_be_bytes());
             } else {
                 strip_opt(&mut output)?;
             }
@@ -383,7 +296,7 @@ pub fn prepare_udp_reply(packet: &[u8], policy: ReplyPolicy) -> Result<ReplyEnve
     }
     let mut header = Header::parse(&output)?;
     header.flags = (header.flags & !0x10) | if policy.checking_disabled { 0x10 } else { 0 };
-    if !scan.signed && !policy.proxy_dnssec {
+    if !signed && !policy.proxy_dnssec {
         header.flags &= !0x20;
     }
     header.flags |= 0x80;
@@ -391,7 +304,7 @@ pub fn prepare_udp_reply(packet: &[u8], policy: ReplyPolicy) -> Result<ReplyEnve
     Ok(ReplyEnvelope {
         packet: output,
         rcode,
-        signed: scan.signed,
+        signed,
     })
 }
 
@@ -588,6 +501,69 @@ mod tests {
         let records = message.records(Section::Answer).collect::<Vec<_>>();
         assert_eq!(records[0].rrtype, 28);
         assert_eq!(records[1].class, 3);
+    }
+
+    #[test]
+    fn filtering_relocates_owner_and_rdata_or_preserves_the_entire_packet() {
+        let ns = Name::from_ascii("ns.test").unwrap();
+        let mut writer = PacketWriter::new(9, 0x8180, 1232).unwrap();
+        writer
+            .question(&Name::from_ascii("test").unwrap(), 1, 1)
+            .unwrap();
+        for &byte in b"ab" {
+            writer
+                .record_at(Section::Answer, 12, 16, 1, 60, &[1, byte])
+                .unwrap();
+        }
+        let target = writer.position() as u16;
+        writer
+            .record(Section::Answer, &ns, 1, 1, 60, &[192, 0, 2, 1])
+            .unwrap();
+        writer
+            .record_at(Section::Answer, 12, 16, 1, 60, &[1, b'c'])
+            .unwrap();
+        writer
+            .record_at(
+                Section::Authority,
+                12,
+                2,
+                1,
+                60,
+                &(0xc000 | target).to_be_bytes(),
+            )
+            .unwrap();
+        writer
+            .record_at(Section::Additional, target, 1, 1, 60, &[192, 0, 2, 2])
+            .unwrap();
+        let original = writer.finish();
+        let mut packet = original.clone();
+
+        // Removing the A answer would invalidate both compressed names.
+        assert_eq!(
+            filter_rrs(&mut packet, &[1]).unwrap(),
+            FilterResult {
+                matched: 1,
+                removed: 0
+            }
+        );
+        assert_eq!(packet, original);
+
+        // The target moves past two TXT records; the pointers move past three.
+        assert_eq!(
+            filter_rrs(&mut packet, &[16]).unwrap(),
+            FilterResult {
+                matched: 3,
+                removed: 3
+            }
+        );
+        let msg = Message::parse(&packet).unwrap();
+        assert_eq!(msg.header.answers, 1);
+        let auth = msg.records(Section::Authority).next().unwrap();
+        let additional = msg.records(Section::Additional).next().unwrap();
+        assert_eq!(auth.rdata_name(0).unwrap().0, ns);
+        assert_eq!(additional.name().unwrap(), ns);
+        assert_eq!(additional.rdata, [192, 0, 2, 2]);
+        assert_eq!(msg.end, packet.len());
     }
 
     #[test]

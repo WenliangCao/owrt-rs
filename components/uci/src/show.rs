@@ -5,32 +5,32 @@
 
 use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::model::{OptionValue, Package, Ptr, Section};
+use crate::model::{Opt, OptionValue, Package, Ptr, Section};
 use crate::ops;
+use std::fmt::Write as _;
 use std::io::Write;
 
-/// Per-invocation `uci show` rendering state.
+/// Formatting options for `uci show`.
 pub struct Show {
     /// CLI_FLAG_SHOW_EXT: anonymous sections print as `@type[index]`.
     pub extended: bool,
     /// `-d <str>`: separator between list items.
     pub delimiter: Vec<u8>,
-    /// per-type counters behind `@type[index]`
-    type_list: Vec<(String, u32)>,
-    cur_section_ref: Option<String>,
 }
 
 /// `'…'` with each `'` written as `'\''`.
 pub fn print_value(out: &mut impl Write, v: &[u8]) {
     let _ = out.write_all(b"'");
-    for &c in v {
-        if c != b'\'' {
-            let _ = out.write_all(&[c]);
-        } else {
-            let _ = out.write_all(b"'\\''");
-        }
-    }
+    let _ = crate::export::write_escaped(out, v);
     let _ = out.write_all(b"'");
+}
+
+// This prefix occurs once per output line. Write the borrowed byte slices
+// directly rather than invoking a formatter for every option.
+fn write_prefix(out: &mut impl Write, p: &Package, name: &str) {
+    let _ = out.write_all(p.name.as_bytes());
+    let _ = out.write_all(b".");
+    let _ = out.write_all(name.as_bytes());
 }
 
 impl Show {
@@ -38,38 +38,7 @@ impl Show {
         Show {
             extended,
             delimiter: delimiter.to_vec(),
-            type_list: Vec::new(),
-            cur_section_ref: None,
         }
-    }
-
-    /// uci_reset_typelist
-    fn reset(&mut self) {
-        self.type_list.clear();
-        self.cur_section_ref = None;
-    }
-
-    /// uci_lookup_section_ref
-    fn section_ref(&mut self, s: &Section) -> String {
-        if !self.extended {
-            return s.name.clone();
-        }
-        let ti = match self.type_list.iter().position(|(t, _)| *t == s.ty) {
-            Some(i) => i,
-            None => {
-                // new entries are pushed at the list head in C; order is
-                // irrelevant for lookups
-                self.type_list.push((s.ty.clone(), 0));
-                self.type_list.len() - 1
-            }
-        };
-        let ret = if s.anonymous {
-            format!("@{}[{}]", self.type_list[ti].0, self.type_list[ti].1)
-        } else {
-            s.name.clone()
-        };
-        self.type_list[ti].1 += 1;
-        ret
     }
 
     /// uci_show_value
@@ -81,54 +50,87 @@ impl Show {
                 } else {
                     let _ = out.write_all(s);
                 }
-                let _ = out.write_all(b"\n");
             }
             OptionValue::List(items) => {
-                let mut sep = false;
-                for item in items {
-                    if sep {
+                for (i, item) in items.iter().enumerate() {
+                    if i != 0 {
                         let _ = out.write_all(&self.delimiter);
                     }
-                    let space = item
-                        .iter()
-                        .any(|&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
-                    if !space && !quote {
-                        let _ = out.write_all(item);
-                    } else {
+                    if quote
+                        || item
+                            .iter()
+                            .any(|&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                    {
                         print_value(out, item);
+                    } else {
+                        let _ = out.write_all(item);
                     }
-                    sep = true;
                 }
-                let _ = out.write_all(b"\n");
             }
         }
+        let _ = out.write_all(b"\n");
     }
 
-    /// uci_show_option
+    /// A direct option lookup prints the actual section name, even for an
+    /// extended tuple. Only whole-package output substitutes an anonymous label.
     pub fn option(&self, out: &mut impl Write, p: &Package, s: &Section, oidx: usize, quote: bool) {
-        let o = &s.options[oidx];
-        let sname = self.cur_section_ref.as_deref().unwrap_or(&s.name);
-        let _ = write!(out, "{}.{}.{}=", p.name, sname, o.name);
-        self.value(out, &o.value, quote);
+        self.write_option(out, p, &s.name, &s.options[oidx], quote);
     }
 
-    /// uci_show_section
+    fn write_option(&self, out: &mut impl Write, p: &Package, name: &str, opt: &Opt, quote: bool) {
+        write_prefix(out, p, name);
+        let _ = out.write_all(b".");
+        let _ = out.write_all(opt.name.as_bytes());
+        let _ = out.write_all(b"=");
+        self.value(out, &opt.value, quote);
+    }
+
+    /// Render a directly requested section using its actual name.
     pub fn section(&self, out: &mut impl Write, p: &Package, s: &Section) {
-        let sname = self.cur_section_ref.as_deref().unwrap_or(&s.name);
-        let _ = writeln!(out, "{}.{}={}", p.name, sname, s.ty);
-        for i in 0..s.options.len() {
-            self.option(out, p, s, i, true);
+        self.write_section(out, p, s, &s.name);
+    }
+
+    fn write_section(&self, out: &mut impl Write, p: &Package, s: &Section, name: &str) {
+        write_prefix(out, p, name);
+        let _ = out.write_all(b"=");
+        let _ = out.write_all(s.ty.as_bytes());
+        let _ = out.write_all(b"\n");
+        for opt in &s.options {
+            self.write_option(out, p, name, opt, true);
         }
     }
 
-    /// uci_show_package
+    /// Render a package. Counters borrow type names for this call only and
+    /// cannot leak a previous package's label into a later tuple lookup.
     pub fn package(&mut self, out: &mut impl Write, p: &Package) {
-        self.reset();
+        let mut counters = Vec::<(&str, usize)>::new();
+        let mut label = String::new();
         for s in &p.sections {
-            self.cur_section_ref = Some(self.section_ref(s));
-            self.section(out, p, s);
+            if !self.extended {
+                self.section(out, p, s);
+                continue;
+            }
+            // Named sections occupy an index too.
+            // The common case is a handful of types. Borrow the names instead
+            // of keeping a second owned copy of each one.
+            let index = match counters.iter_mut().find(|(ty, _)| *ty == s.ty) {
+                Some((_, n)) => {
+                    *n += 1;
+                    *n
+                }
+                None => {
+                    counters.push((&s.ty, 0));
+                    0
+                }
+            };
+            if s.anonymous {
+                label.clear();
+                write!(label, "@{}[{index}]", s.ty).expect("writing to a String cannot fail");
+                self.write_section(out, p, s, &label);
+            } else {
+                self.section(out, p, s);
+            }
         }
-        self.reset();
     }
 }
 

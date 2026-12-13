@@ -5,11 +5,10 @@
 //! `logread` over a pipe passed with the STATUS reply, and notifies
 //! subscribers. Drops privileges to user `logd` after binding sockets.
 //!
-//! Per record the daemon allocates nothing: the message is copied once from
-//! the receive buffer into the ring arena, and its stream frame is appended
-//! to a batch buffer that is written to every stream once per input round
-//! (up to 256 datagrams), so a burst costs one write per stream instead of
-//! one per record. The byte stream each reader sees is unchanged.
+//! Record text is copied once into a fixed arena. Offset storage and output
+//! buffers may grow on demand. Frames are batched once per input round
+//! (up to 256 datagrams) before delivery. A writable stream can take the
+//! entire batch in one write; a slower one queues the remaining bytes.
 
 #![deny(clippy::undocumented_unsafe_blocks)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -28,7 +27,7 @@ use std::os::unix::net::UnixDatagram;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct Options {
-    log_size: usize,
+    log_size: u32,
     ubus_socket: Option<String>,
     log_socket: String,
     kmsg: Option<String>,
@@ -36,13 +35,12 @@ struct Options {
 }
 
 /// Ring offsets are stored as u32; reject sizes their representation cannot hold.
-fn parse_log_size(value: &str) -> Result<usize, String> {
+fn parse_log_size(value: &str) -> Result<u32, String> {
     let kib: i64 = value.parse().map_err(|_| "-S must be an integer")?;
     let kib = if kib < 1 { 16 } else { kib };
-    usize::try_from(kib)
+    u32::try_from(kib)
         .ok()
         .and_then(|kib| kib.checked_mul(1024))
-        .filter(|size| *size <= u32::MAX as usize)
         .ok_or_else(|| "-S exceeds the ring's addressable capacity".into())
 }
 
@@ -56,7 +54,10 @@ fn parse_args() -> Result<Options, String> {
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        let mut value = |name: &str| args.next().ok_or(format!("{name} requires a value"));
+        let mut value = |name: &str| {
+            args.next()
+                .ok_or_else(|| format!("{name} requires a value"))
+        };
         match arg.as_str() {
             "-S" => {
                 options.log_size = parse_log_size(&value("-S")?)?;
@@ -286,24 +287,96 @@ fn send_to_clients(clients: &mut Vec<Client>, bytes: &[u8], max_stream_pending: 
     });
 }
 
-/// ubus_add_object("log", ...)
+const READ_POLICY: [(&str, MsgType); 3] = [
+    ("lines", MsgType::Int32),
+    ("stream", MsgType::Int8),
+    ("oneshot", MsgType::Int8),
+];
+const WRITE_POLICY: [(&str, MsgType); 1] = [("event", MsgType::String)];
+
 fn register_log(conn: &mut Connection) -> io::Result<u32> {
     conn.set_server_io_timeout(Duration::from_secs(1));
     conn.add_object(
         "log",
-        &[
-            (
-                "read",
-                &[
-                    ("lines", MsgType::Int32),
-                    ("stream", MsgType::Int8),
-                    ("oneshot", MsgType::Int8),
-                ],
-            ),
-            ("write", &[("event", MsgType::String)]),
-        ],
+        &[("read", &READ_POLICY), ("write", &WRITE_POLICY)],
         5_000,
     )
+}
+
+// libubox blobmsg_parse: select the first field with both the requested name
+// and type. Wrong types do not occupy a slot; later duplicates cannot replace it.
+fn select_fields<'a, const N: usize>(
+    data: &'a [u8],
+    policy: &[(&str, MsgType); N],
+) -> [Option<blob::Field<'a>>; N] {
+    let mut result = [None; N];
+    for field in blob::fields(data) {
+        for (&(name, ty), slot) in policy.iter().zip(&mut result) {
+            if slot.is_none() && field.ty == ty as u32 && field.name == name {
+                *slot = Some(field);
+                break;
+            }
+        }
+    }
+    result
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ReadOptions {
+    lines: Option<i64>,
+    stream: bool,
+    oneshot: bool,
+}
+
+impl ReadOptions {
+    fn parse(data: &[u8]) -> Self {
+        let [lines, stream, oneshot] = select_fields(data, &READ_POLICY);
+        Self {
+            // C stores blobmsg_get_u32 in a signed int.
+            lines: lines.and_then(|f| f.as_u32()).map(|v| i64::from(v as i32)),
+            stream: stream.and_then(|f| f.as_bool()).unwrap_or(true),
+            oneshot: oneshot.and_then(|f| f.as_bool()).unwrap_or(false),
+        }
+    }
+}
+
+fn write_event(data: &[u8]) -> Option<&[u8]> {
+    let [event] = select_fields(data, &WRITE_POLICY);
+    let bytes = event?.as_bytes()?;
+    // Truncate before normalization, including inside a UTF-8 character.
+    Some(&bytes[..bytes.len().min(LINE_SIZE - 1)])
+}
+
+// A present zero suppresses backlog. An absent lines field asks
+// log_list for all records (count zero); negative counts remain signed.
+fn history(ring: &Ring, lines: Option<i64>) -> impl Iterator<Item = ring::Record<'_>> + Clone {
+    match lines {
+        Some(0) => None,
+        count => Some(ring.list(count.unwrap_or(0))),
+    }
+    .into_iter()
+    .flatten()
+}
+
+// Refuse oversized replies before allocating or serializing their body.
+// C lets ubusd drop the connection; we must keep the log object registered
+// and fail only this request. The enclosing ubus message needs 16 bytes.
+fn encode_reply<'a>(
+    out: &mut Vec<u8>,
+    records: impl Iterator<Item = ring::Record<'a>> + Clone,
+) -> Result<(), usize> {
+    let total = REPLY_HEADER_LEN + records.clone().map(|r| table_len(r.size())).sum::<usize>();
+    if total > owrt_ubus::msg::MAX_MSGLEN - 16 {
+        return Err(total);
+    }
+    out.clear();
+    out.reserve_exact(total);
+    push_reply_header(out, total);
+    for record in records {
+        push_table(out, &record);
+    }
+    debug_assert_eq!(out.len(), total);
+    Ok(())
 }
 
 struct Daemon {
@@ -325,6 +398,24 @@ struct Daemon {
     fds: Vec<sys::PollFd>,
     /// Zero-timeout polls left before the loop blocks again (see `drain_syslog`).
     spin: u8,
+}
+
+// Keep only an unfinished line across reads. Complete lines in the current
+// chunk can go straight to the ring; never rescan a saved prefix for LF.
+fn kernel_lines(pending: &mut Vec<u8>, chunk: &[u8], mut emit: impl FnMut(&[u8])) {
+    for part in chunk.split_inclusive(|&byte| byte == b'\n') {
+        let Some(line) = part.strip_suffix(b"\n") else {
+            pending.extend_from_slice(part);
+            break;
+        };
+        if pending.is_empty() {
+            emit(line);
+        } else {
+            pending.extend_from_slice(line);
+            emit(pending);
+            pending.clear();
+        }
+    }
 }
 
 /// Polls with a zero timeout after a round that found a burst in progress.
@@ -372,34 +463,12 @@ impl Daemon {
 
     fn handle_read(&mut self, req: &Request) -> io::Result<()> {
         debug_assert!(self.batch.is_empty(), "read served with unsent frames");
-        // logd read_policy is strict: lines is INT32, stream/oneshot BOOL
-        // (INT8). blobmsg_parse drops attributes of any other type, so a
-        // wrong-typed field leaves the default in place (as in logd.c).
-        let mut lines: Option<i64> = None;
-        let mut stream = true;
-        let mut oneshot = false;
-        for field in blob::fields(&req.data) {
-            match field.name {
-                "lines" if field.ty == MsgType::Int32 as u32 => {
-                    // blobmsg_get_u32 into an int: reinterpret as signed.
-                    lines = field.as_u32().map(|v| v as i32 as i64);
-                }
-                "stream" if field.ty == MsgType::Int8 as u32 => {
-                    stream = field.as_bool().unwrap_or(true);
-                }
-                "oneshot" if field.ty == MsgType::Int8 as u32 => {
-                    oneshot = field.as_bool().unwrap_or(false);
-                }
-                _ => {}
-            }
-        }
-        // log_list(count): a present lines==0 yields no backlog, absent
-        // yields all, otherwise the C min window applies.
-        let window = match lines {
-            Some(0) => None,
-            Some(count) => Some(count),
-            None => Some(0),
-        };
+        let ReadOptions {
+            lines,
+            stream,
+            oneshot,
+        } = ReadOptions::parse(&req.data);
+        let history = history(&self.ring, lines);
         if stream {
             if self.clients.len() >= MAX_STREAM_CLIENTS {
                 return self
@@ -407,9 +476,7 @@ impl Daemon {
                     .reply_status(req, owrt_ubus::status::NOT_SUPPORTED, None);
             }
             let total: usize = self.clients.iter().map(Client::queued).sum();
-            let backlog: usize = window.map_or(0, |count| {
-                self.ring.list(count).map(|r| frame_len(r.size())).sum()
-            });
+            let backlog: usize = history.clone().map(|r| frame_len(r.size())).sum();
             if backlog > self.max_stream_pending
                 || total + backlog > MAX_TOTAL_PENDING.max(self.max_stream_pending)
             {
@@ -436,10 +503,8 @@ impl Daemon {
                 }
             };
             let mut pending = Vec::with_capacity(backlog);
-            if let Some(count) = window {
-                for record in self.ring.list(count) {
-                    push_frame(&mut pending, &record);
-                }
+            for record in history {
+                push_frame(&mut pending, &record);
             }
             debug_assert_eq!(pending.len(), backlog);
             let mut client = Client {
@@ -456,34 +521,15 @@ impl Daemon {
             }
             return Ok(());
         }
-        let total = REPLY_HEADER_LEN
-            + window.map_or(0, |count| {
-                self.ring
-                    .list(count)
-                    .map(|r| table_len(r.size()))
-                    .sum::<usize>()
-            });
-        self.reply.clear();
-        self.reply.reserve_exact(total);
-        push_reply_header(&mut self.reply, total);
-        if let Some(count) = window {
-            for record in self.ring.list(count) {
-                push_table(&mut self.reply, &record);
-            }
-        }
-        debug_assert_eq!(self.reply.len(), total);
-        // A reply past UBUS_MAX_MSGLEN is refused locally (C hands it to
-        // ubusd, which drops the client instead). Either way the request
-        // fails, but it must fail as this request's status: dropping the
-        // connection would cost us the `log` object until `service log restart`.
-        let result = if total > owrt_ubus::msg::MAX_MSGLEN - 16 {
+        if let Err(total) = encode_reply(&mut self.reply, history) {
             eprintln!("logd-rs: log read reply of {total} bytes exceeds the ubus message limit");
-            self.conn
-                .reply_status(req, owrt_ubus::status::INVALID_ARGUMENT, None)
-        } else {
-            self.conn
-                .reply_data_status(req, &self.reply, owrt_ubus::status::OK)
-        };
+            return self
+                .conn
+                .reply_status(req, owrt_ubus::status::INVALID_ARGUMENT, None);
+        }
+        let result = self
+            .conn
+            .reply_data_status(req, &self.reply, owrt_ubus::status::OK);
         if self.reply.capacity() > RETAINED_REPLY {
             self.reply = Vec::new();
         }
@@ -491,13 +537,8 @@ impl Daemon {
     }
 
     fn handle_write(&mut self, req: &Request) -> io::Result<()> {
-        // blobmsg_get_string / strlen operate on bytes. Truncate before
-        // normalization, including when the cut splits a UTF-8 character.
-        let event = blob::fields(&req.data)
-            .find(|f| f.name == "event")
-            .and_then(|f| f.as_bytes());
-        if let Some(event) = event {
-            self.add(&event[..event.len().min(LINE_SIZE - 1)], SOURCE_SYSLOG);
+        if let Some(event) = write_event(&req.data) {
+            self.add(event, SOURCE_SYSLOG);
             self.flush_batch();
         }
         self.conn.reply_status(req, owrt_ubus::status::OK, None)
@@ -557,16 +598,12 @@ impl Daemon {
         };
         let mut chunk = [0u8; 4096];
         if let Ok(n) = kmsg.read(&mut chunk) {
-            self.kmsg_buf.extend_from_slice(&chunk[..n]);
+            let mut pending = std::mem::take(&mut self.kmsg_buf);
+            kernel_lines(&mut pending, &chunk[..n], |line| {
+                self.add(line, SOURCE_KLOG)
+            });
+            self.kmsg_buf = pending;
         }
-        let mut buf = std::mem::take(&mut self.kmsg_buf);
-        let mut start = 0;
-        while let Some(pos) = buf[start..].iter().position(|&b| b == b'\n') {
-            self.add(&buf[start..start + pos], SOURCE_KLOG);
-            start += pos + 1;
-        }
-        buf.drain(..start);
-        self.kmsg_buf = buf;
         self.flush_batch();
     }
 
@@ -776,11 +813,11 @@ fn main() {
         }
     }
     let mut daemon = Daemon {
-        ubus_socket: options.ubus_socket.clone(),
+        ubus_socket: options.ubus_socket,
         conn,
         objid,
         ring: Ring::new(options.log_size),
-        max_stream_pending: stream_pending_limit(options.log_size),
+        max_stream_pending: stream_pending_limit(options.log_size as usize),
         clients: Vec::new(),
         has_subscribers: false,
         syslog,
@@ -802,11 +839,102 @@ mod stream_tests {
     use super::*;
 
     #[test]
+    fn kernel_input_emits_only_complete_lines_at_every_chunk_boundary() {
+        let bytes = b"\n<4>a\xff\n\nb\npartial";
+        for first in 0..=bytes.len() {
+            for second in first..=bytes.len() {
+                let mut pending = Vec::new();
+                let mut output = Vec::new();
+                for chunk in [&bytes[..first], &bytes[first..second], &bytes[second..]] {
+                    kernel_lines(&mut pending, chunk, |line| output.push(line.to_vec()));
+                }
+                assert_eq!(output, [b"".as_slice(), b"<4>a\xff", b"", b"b"]);
+                assert_eq!(pending, b"partial");
+            }
+        }
+        let mut pending = Vec::new();
+        let line = b"ordinary\n";
+        kernel_lines(&mut pending, line, |text| {
+            assert_eq!(text, b"ordinary");
+            assert_eq!(text.as_ptr(), line.as_ptr());
+        });
+        assert_eq!(pending.capacity(), 0);
+    }
+
+    #[test]
+    fn read_policy_keeps_first_matching_type_and_signed_lines() {
+        let mut b = owrt_ubus::BlobBuf::new();
+        b.msg_u16("lines", 7)
+            .msg_u32("stream", 1)
+            .msg_u32("oneshot", 1);
+        assert_eq!(
+            ReadOptions::parse(b.payload()),
+            ReadOptions {
+                lines: None,
+                stream: true,
+                oneshot: false
+            }
+        );
+        b.msg_u32("lines", u32::MAX)
+            .msg_bool("stream", false)
+            .msg_bool("oneshot", true)
+            .msg_u32("lines", 0)
+            .msg_bool("stream", true)
+            .msg_bool("oneshot", false);
+        assert_eq!(
+            ReadOptions::parse(b.payload()),
+            ReadOptions {
+                lines: Some(-1),
+                stream: false,
+                oneshot: true
+            }
+        );
+        b.reset();
+        b.msg_u32("lines", 0).msg_u32("lines", 1);
+        assert_eq!(ReadOptions::parse(b.payload()).lines, Some(0));
+    }
+
+    #[test]
+    fn write_policy_skips_other_types_and_truncates_first_string_as_bytes() {
+        let mut b = owrt_ubus::BlobBuf::new();
+        b.msg_u32("event", 7);
+        assert_eq!(write_event(b.payload()), None);
+        let text = format!("{}é", "x".repeat(LINE_SIZE - 2));
+        b.msg_string("event", &text).msg_string("event", "second");
+        let raw = write_event(b.payload()).unwrap();
+        assert_eq!(raw, &text.as_bytes()[..LINE_SIZE - 1]);
+        assert_eq!(raw.last(), Some(&0xc3));
+    }
+
+    #[test]
+    fn read_distinguishes_absent_and_zero_lines_and_preflights_the_wire_limit() {
+        let limit = owrt_ubus::msg::MAX_MSGLEN - 16;
+        let size = limit - REPLY_HEADER_LEN - table_len(0);
+        let mut ring = Ring::new((limit + 1024).try_into().unwrap());
+        ring.add(&vec![b'x'; size - 1], 0, 1, 0);
+        let mut out = Vec::new();
+        encode_reply(&mut out, history(&ring, Some(0))).unwrap();
+        assert_eq!(out.len(), REPLY_HEADER_LEN);
+        encode_reply(&mut out, history(&ring, None)).unwrap();
+        assert_eq!(out.len(), limit);
+        ring.add(b"y", 0, 1, 0);
+        assert_eq!(history(&ring, Some(1)).next().unwrap().msg(), b"y");
+        assert_eq!(history(&ring, Some(-1)).count(), 0);
+        let mut tiny = Vec::new();
+        assert_eq!(
+            encode_reply(&mut tiny, history(&ring, None)),
+            Err(limit + table_len(2))
+        );
+        assert_eq!(tiny.capacity(), 0);
+    }
+
+    #[test]
     fn log_size_preserves_default_and_rejects_unrepresentable_offsets() {
         for value in ["0", "-1", "-9223372036854775808"] {
             assert_eq!(parse_log_size(value).unwrap(), 16 * 1024);
         }
         assert_eq!(parse_log_size("2048").unwrap(), 2 * 1024 * 1024);
+        assert_eq!(parse_log_size("4194303").unwrap(), u32::MAX - 1023);
         for value in [
             "4194304",
             "18014398509481984",
@@ -821,7 +949,7 @@ mod stream_tests {
     fn stream_budget_holds_the_most_expensive_full_ring() {
         assert_eq!(stream_pending_limit(128 * 1024), MAX_STREAM_PENDING);
         let capacity = 2048 * 1024;
-        let mut ring = Ring::new(capacity);
+        let mut ring = Ring::new(capacity.try_into().unwrap());
         // Minimal messages maximize frame overhead relative to arena storage.
         for _ in 0..capacity / (ring::HEAD + 4) + 1 {
             ring.add(b"", 0, 1, 0);
@@ -976,21 +1104,32 @@ mod stream_tests {
         let mut clients = vec![client];
         // pipe is empty now; a batch larger than the pipe is split between
         // the kernel and the client queue
-        let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        // Make the unsent suffix itself exceed RETAINED_QUEUE, independent
+        // of the host's default pipe capacity.
+        let len = kernel_held.len() + RETAINED_QUEUE + 1;
+        let big: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
         send_to_clients(&mut clients, &big, MAX_STREAM_PENDING);
         assert_eq!(clients.len(), 1);
         let queued = clients[0].queued();
-        assert!(queued > 0 && queued < big.len(), "queued {queued}");
+        assert!(
+            queued > RETAINED_QUEUE && queued < big.len(),
+            "queued {queued}"
+        );
         let mut got = read_available(&mut reader);
         assert_eq!(got.len(), big.len() - queued);
         // a later frame joins the queue behind the remainder, not before it
         send_to_clients(&mut clients, b"tail", MAX_STREAM_PENDING);
         while clients[0].queued() > 0 {
+            let before = clients[0].queued();
             got.extend(read_available(&mut reader));
             let mut fds: Vec<_> = clients.iter().map(Client::poll_fd).collect();
             sys::poll_fds(&mut fds, 1000).unwrap();
             flush_ready_clients(&mut clients, &fds);
             assert_eq!(clients.len(), 1);
+            assert!(
+                clients[0].queued() < before,
+                "ready writer made no progress"
+            );
         }
         got.extend(read_available(&mut reader));
         let mut expected = big;

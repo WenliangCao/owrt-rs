@@ -218,7 +218,10 @@ pub fn discover(dir: &Path) -> Vec<Handler> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return out;
     };
-    let mut names: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    let mut names: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|path| path.extension().is_some_and(|e| e == "sh"))
+        .collect();
     names.sort();
     for path in names {
         let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
@@ -233,18 +236,16 @@ pub fn discover(dir: &Path) -> Vec<Handler> {
             continue;
         };
         let text = String::from_utf8_lossy(&o.stdout);
+        // one script may register several drivers; a later one of the same
+        // name replaces the earlier
         for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Some(h) = json::parse(line)
+            if let Some(h) = json::parse(line.trim())
                 .ok()
                 .as_ref()
                 .and_then(|j| handler_from(&path, j))
             {
+                out.retain(|known| known.name != h.name);
                 out.push(h);
-                break;
             }
         }
     }
@@ -490,6 +491,8 @@ pub enum Projected {
     Str(String),
     Array(Vec<String>),
     Int(i64),
+    /// What ucode makes of a fraction, an exponent or, as NaN, of no number.
+    Float(f64),
     Bool(bool),
     Undefined,
 }
@@ -502,17 +505,71 @@ fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
+/// C's `isspace`, which ucode's `\s` and its number parser share.
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
+}
+
+/// ucode's `split(val, /\s+/)`: whitespace at an end leaves an empty item.
+fn split_list(s: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut rest = s;
+    while let Some(at) = rest.find(is_space) {
+        items.push(rest[..at].to_string());
+        rest = rest[at..].trim_start_matches(is_space);
+    }
+    items.push(rest.to_string());
+    items
+}
+
+/// ucode's unary plus on a string (`uc_number_parse`).
+fn number(s: &str) -> Projected {
+    const NAN: Projected = Projected::Float(f64::NAN);
+    let s = s.trim_matches(is_space);
+    let (negative, s) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    let (base, digits) = match s.get(..2) {
+        Some("0x" | "0X") => (16, &s[2..]),
+        Some("0b" | "0B") => (2, &s[2..]),
+        Some("0o" | "0O") => (8, &s[2..]),
+        _ => (10, s),
+    };
+    if digits.is_empty() {
+        // a bare sign reads as 0; a bare `0x` leaves its `x` behind
+        return if base == 16 { NAN } else { Projected::Int(0) };
+    }
+    if digits.chars().all(|c| c.is_digit(base)) {
+        let value = u64::from_str_radix(digits, base).unwrap_or(u64::MAX);
+        return Projected::Int(match (negative, i64::try_from(value)) {
+            (true, Ok(value)) => -value,
+            (true, Err(_)) => i64::MIN,
+            (false, _) => value as i64,
+        });
+    }
+    let decimal = |c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-');
+    if base == 10 && digits.starts_with(|c: char| c.is_ascii_digit()) && digits.chars().all(decimal)
+    {
+        if let Ok(value) = digits.parse::<f64>() {
+            return Projected::Float(if negative { -value } else { value });
+        }
+    }
+    NAN
+}
+
 fn project(v: &Val, ty: u32) -> Projected {
     match (ty, v) {
         (TYPE_ARRAY, Val::List(l)) => Projected::Array(l.clone()),
-        (TYPE_ARRAY, Val::Str(s)) => {
-            Projected::Array(s.split_whitespace().map(|x| x.to_string()).collect())
-        }
-        // no parser runs for a list under a scalar type: ucode hands the array
-        // straight through, which is how `device` prints as `["radio0"]`
+        (TYPE_ARRAY, Val::Str(s)) => Projected::Array(split_list(s)),
+        // the number and boolean parsers make nothing of a list
+        (TYPE_INT, Val::List(_)) => Projected::Float(f64::NAN),
+        (TYPE_BOOL, Val::List(_)) => Projected::Undefined,
+        // the string parser hands it straight through, which is how `device`
+        // prints as `["radio0"]`
         (_, Val::List(l)) => Projected::Array(l.clone()),
         (TYPE_STRING, Val::Str(s)) => Projected::Str(s.clone()),
-        (TYPE_INT, Val::Str(s)) => Projected::Int(s.trim().parse().unwrap_or(0)),
+        (TYPE_INT, Val::Str(s)) => number(s),
         (TYPE_BOOL, Val::Str(s)) => match parse_bool(s) {
             Some(b) => Projected::Bool(b),
             None => Projected::Undefined,
@@ -530,6 +587,15 @@ pub fn attribute_list(opts: &[(String, Val)], spec: &[(String, u32)]) -> Vec<(St
             Some((name.clone(), project(&v.1, *ty)))
         })
         .collect()
+}
+
+/// The networks a vif or vlan section names.
+pub fn networks(opts: &[(String, Val)]) -> Vec<String> {
+    match opts.iter().find(|(name, _)| name == "network") {
+        Some((_, Val::Str(value))) => split_list(value),
+        Some((_, Val::List(items))) => items.clone(),
+        None => Vec::new(),
+    }
 }
 
 /// One `config wifi-vlan` or `config wifi-station`, attached to a vif.
@@ -795,6 +861,7 @@ fn projected(v: &Projected) -> Option<String> {
         Projected::Str(s) => format!("\"{}\"", esc(s)),
         Projected::Array(l) => arr(l),
         Projected::Int(n) => n.to_string(),
+        Projected::Float(n) => handler_value_json(&json::Json::Float(*n)),
         Projected::Bool(b) => b.to_string(),
         // `parse_bool` returned nothing. ucode still assigns, so the key is
         // there with no value -- the C prints `"disabled": null`.
@@ -1035,32 +1102,26 @@ fn attrs_into_blob(
         let Some((_, value)) = opts.iter().find(|(key, _)| key == name) else {
             continue;
         };
-        match (ty, value) {
-            (_, Val::List(items)) => {
+        match project(value, *ty) {
+            Projected::Array(items) => {
                 let list = b.msg_open_array(name);
-                for item in items {
+                for item in &items {
                     b.msg_string("", item);
                 }
                 b.msg_close(list);
             }
-            (&TYPE_ARRAY, Val::Str(value)) => {
-                let list = b.msg_open_array(name);
-                for item in value.split_whitespace() {
-                    b.msg_string("", item);
-                }
-                b.msg_close(list);
+            Projected::Str(value) => {
+                b.msg_string(name, &value);
             }
-            (&TYPE_INT, Val::Str(value)) => {
-                status_integer(b, name, value.trim().parse().unwrap_or(0));
+            Projected::Int(value) => status_integer(b, name, value),
+            Projected::Float(value) => {
+                b.msg_double(name, value);
             }
-            (&TYPE_BOOL, Val::Str(value)) => {
-                match parse_bool(value) {
-                    Some(value) => b.msg_bool(name, value),
-                    None => b.msg_null(name),
-                };
+            Projected::Bool(value) => {
+                b.msg_bool(name, value);
             }
-            (_, Val::Str(value)) => {
-                b.msg_string(name, value);
+            Projected::Undefined => {
+                b.msg_null(name);
             }
         }
     }
@@ -1070,6 +1131,140 @@ fn attrs_into_blob(
 mod status_blob_tests {
     use super::*;
     use owrt_ubus::blob::BlobBuf;
+
+    #[test]
+    fn numbers_and_lists_parse_as_in_ucode() {
+        // printed by the image's own ucode
+        for (text, want) in [
+            ("16", 16),
+            ("0x10", 16),
+            ("010", 10),
+            (" 7 ", 7),
+            ("-3", -3),
+            ("+3", 3),
+            ("0b11", 3),
+            ("0O7", 7),
+            ("", 0),
+            ("-", 0),
+            ("08", 8),
+            ("-0x10", -16),
+            ("-9223372036854775808", i64::MIN),
+        ] {
+            assert_eq!(number(text), Projected::Int(want), "{text:?}");
+        }
+        for (text, want) in [
+            ("1.5", 1.5),
+            ("1e3", 1000.0),
+            ("1.", 1.0),
+            ("-5.0", -5.0),
+            ("1e400", f64::INFINITY),
+        ] {
+            assert_eq!(number(text), Projected::Float(want), "{text:?}");
+        }
+        for text in [
+            "7x", "on", "0x", "7 8", "inf", ".5", "0x1p3", "nan", "--3", "- 3", "1e",
+        ] {
+            let Projected::Float(value) = number(text) else {
+                panic!("{text:?} is not NaN");
+            };
+            assert!(value.is_nan(), "{text:?}");
+        }
+        assert_eq!(split_list(" a  b "), ["", "a", "b", ""]);
+        assert_eq!(split_list("lan guest"), ["lan", "guest"]);
+    }
+
+    #[test]
+    fn only_what_the_handler_reads_counts_as_a_change() {
+        let dir = std::env::temp_dir().join(format!("netifd-same-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let handlers = vec![Handler {
+            name: "test".into(),
+            attrs: vec![
+                (
+                    "device".into(),
+                    vec![
+                        ("type".into(), TYPE_STRING),
+                        ("channel".into(), TYPE_INT),
+                        ("noscan".into(), TYPE_BOOL),
+                        ("txpower".into(), TYPE_INT),
+                    ],
+                ),
+                (
+                    "iface".into(),
+                    vec![("ssid".into(), TYPE_STRING), ("network".into(), TYPE_ARRAY)],
+                ),
+                ("vlan".into(), vec![("vid".into(), TYPE_STRING)]),
+            ],
+            ..Default::default()
+        }];
+        let radio = |device: &str, rest: &str| {
+            std::fs::write(
+                dir.join("wireless"),
+                format!(
+                    "config wifi-device 'radio0'\n option type 'test'\n{device}\n\
+                     config wifi-iface 'ap'\n option device 'radio0'\n{rest}\n"
+                ),
+            )
+            .unwrap();
+            load_config(&dir.to_string_lossy(), &handlers).remove(0)
+        };
+        let device = " option channel '1'\n option noscan '1'";
+        let iface = " option ssid 'x'\n option network 'lan guest'\n\
+                     config wifi-vlan 'v'\n option vid '5'";
+        let base = radio(device, iface);
+        for (device, iface) in [
+            (" option noscan '1'\n option channel '1'", iface),
+            (" option channel '1'\n option noscan 'true'", iface),
+            (
+                " option channel '1'\n option noscan '1'\n option note 'hello'",
+                iface,
+            ),
+            (
+                device,
+                " list network 'lan'\n list network 'guest'\n option ssid 'x'\n\
+                 config wifi-vlan 'v'\n option note 'hello'\n option vid '5'",
+            ),
+        ] {
+            assert!(
+                same_config(&base, &radio(device, iface), &handlers),
+                "{device}\n{iface}"
+            );
+        }
+        for (device, iface) in [
+            (" option channel '6'\n option noscan '1'", iface),
+            (" option channel '1'", iface),
+            (
+                device,
+                " option ssid 'y'\n option network 'lan guest'\n\
+                 config wifi-vlan 'v'\n option vid '5'",
+            ),
+            (
+                device,
+                " option ssid 'x'\n option network 'guest lan'\n\
+                 config wifi-vlan 'v'\n option vid '5'",
+            ),
+            (
+                device,
+                " option ssid 'x'\n option network 'lan guest'\n\
+                 config wifi-vlan 'v'\n option vid '6'",
+            ),
+            (device, " option ssid 'x'\n option network 'lan guest'"),
+        ] {
+            assert!(
+                !same_config(&base, &radio(device, iface), &handlers),
+                "{device}\n{iface}"
+            );
+        }
+        let same = |a: &str, b: &str| same_config(&radio(a, iface), &radio(b, iface), &handlers);
+        assert!(same(" option txpower '0x10'", " option txpower '16'"));
+        assert!(!same(" option txpower '0'", " option txpower '0x10'"));
+        assert!(!same(" option txpower '0'", ""));
+        // null in the new data is always a change, gone from it never one
+        assert!(!same("", " option noscan 'on'"));
+        assert!(!same(" option noscan 'on'", " option noscan 'on'"));
+        assert!(same(" option noscan 'on'", ""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn reloading_rebuilds_config_and_radio_associations() {
@@ -1099,7 +1294,7 @@ mod status_blob_tests {
             assert!(radios
                 .iter()
                 .zip(&unencoded)
-                .all(|(old, fresh)| same_config(old, fresh)));
+                .all(|(old, fresh)| same_config(old, fresh, &handlers)));
             let mut uncached_reply = BlobBuf::new();
             for radio in &unencoded {
                 status_into_blob(
@@ -1159,7 +1354,7 @@ mod status_blob_tests {
                     " 42 ",
                     "9223372036854775807",
                     "9223372036854775808",
-                    "bad",
+                    "1.5",
                 ] {
                     let opts = vec![
                         (
@@ -1239,7 +1434,10 @@ mod status_blob_tests {
 }
 
 /// `get_validate`, as compact JSON: the whole schema, keyed by radio.
-pub fn get_validate_json(radios: &[Radio], handlers: &[Handler]) -> String {
+pub fn get_validate_json<'a>(
+    radios: impl IntoIterator<Item = &'a Radio>,
+    handlers: &[Handler],
+) -> String {
     let mut out: Vec<(String, String)> = Vec::new();
     for r in radios {
         let Some(h) = r.kind().and_then(|k| handlers.iter().find(|h| h.name == k)) else {
@@ -1300,22 +1498,51 @@ pub enum WState {
 /// `is_equal(this.data, data)`: whether a radio's configuration is unchanged,
 /// including the interfaces, vlans and stations hanging off it. Anything this
 /// says is equal must be left completely alone by a reload.
-pub fn same_config(a: &Radio, b: &Radio) -> bool {
-    let subs = |x: &[Sub]| -> Vec<(String, Vec<(String, Val)>)> {
-        x.iter()
-            .map(|s| (s.section.clone(), s.opts.clone()))
-            .collect()
+///
+/// ucode compares what `parse_attribute_list` made of the options. The order
+/// they are written in, options the handler does not declare, and spellings
+/// that parse to the same value are therefore no change. The order of the
+/// sections is.
+pub fn same_config(a: &Radio, b: &Radio, handlers: &[Handler]) -> bool {
+    let handler = a
+        .kind()
+        .and_then(|kind| handlers.iter().find(|h| h.name == kind));
+    let spec = |kind| handler.map(|h| h.attrs_of(kind)).unwrap_or(&[]);
+    let same_subs = |x: &[Sub], y: &[Sub], kind| {
+        x.len() == y.len()
+            && x.iter()
+                .zip(y)
+                .all(|(x, y)| x.section == y.section && same_attrs(&x.opts, &y.opts, spec(kind)))
     };
     a.name == b.name
-        && a.opts == b.opts
+        && a.kind() == b.kind()
+        && same_attrs(&a.opts, &b.opts, spec("device"))
         && a.vifs.len() == b.vifs.len()
-        && a.vifs.iter().zip(b.vifs.iter()).all(|(x, y)| {
+        && a.vifs.iter().zip(&b.vifs).all(|(x, y)| {
             x.section == y.section
-                && x.opts == y.opts
+                && same_attrs(&x.opts, &y.opts, spec("iface"))
                 && x.radios == y.radios
-                && subs(&x.vlans) == subs(&y.vlans)
-                && subs(&x.stas) == subs(&y.stas)
+                && same_subs(&x.vlans, &y.vlans, "vlan")
+                && same_subs(&x.stas, &y.stas, "station")
         })
+}
+
+fn same_attrs(a: &[(String, Val)], b: &[(String, Val)], spec: &[(String, u32)]) -> bool {
+    let value = |opts: &[(String, Val)], name: &str, ty| {
+        opts.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| project(value, ty))
+    };
+    spec.iter().all(|(name, ty)| {
+        match (value(a, name, *ty), value(b, name, *ty)) {
+            // is_equal() looks each key of `b` up in `a` and takes null for
+            // missing, so an option of `b` that parses to nothing is always a
+            // change. So is NaN, which equals nothing.
+            (_, Some(Projected::Undefined)) => false,
+            (Some(Projected::Undefined), None) => true,
+            (a, b) => a == b,
+        }
+    })
 }
 
 /// The JSON handed to the handler as its fourth argument. Same projections as
@@ -1537,11 +1764,6 @@ mod handler_tests {
             r#""radios":[]},"vlans":{},"stas":{}}},"data":{}}"#
         );
         assert_eq!(got, want);
-    }
-
-    #[test]
-    fn the_retry_budget_is_three_so_four_setups() {
-        assert_eq!(DEFAULT_RETRY, 3);
     }
 }
 

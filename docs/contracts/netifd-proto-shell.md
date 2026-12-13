@@ -4,19 +4,9 @@
 以及设备上的 `/lib/netifd/netifd-proto.sh`（484 行）与
 `/lib/netifd/proto/{dhcp,dhcpv6,ppp}.sh`。
 
-本文是**实现前的合同记录**，不是已实现的说明。当前状态：
-
-- **已实现**：受监管子进程子系统（`components/netifd/src/process.rs`，
-  7 个单元测试）——§1 说的那个前提。
-- **已实现但**未接入 daemon（`components/netifd/src/proto.rs`，12 个单元测试）：
-  §1c 的 handler 发现（含"以 proto 目录为 cwd"和"空 dump 视为失败"）、
-  §3 的状态机（`plan()`，含 setup 只在 IDLE 接受、setup 中 teardown 走 abort、
-  teardown 幂等、renew 记住而不排队、`ERROR=` 的传递）、以及 §2 的 argv 构造。
-- **未实现**：§4 的 8 个 `notify_proto` action。
-  没有 action 0，接口即使脚本成功也永远到不了 `IFS_UP`。因此 daemon **故意还没有
-  接线**：`get_proto_handlers` 仍只报 `static`，遇到 `dhcp`/`dhcpv6` 的接口发
-  `ifup-failed` 并**保持 down**。报一个 handler 却让接口卡在 SETUP，比明确拒绝更糟
-  （见 R45 §"两个已知缺口"）。
+> 状态（2026-12-12）：已全部实现并接入 daemon（`components/netifd/src/{process,proto,main}.rs`），
+> `dhcp`、`dhcpv6` 等 handler 由 `get_proto_handlers` 列出并实际运行。本文最初写于实现之前，
+> “必须先实现”之类的句子是当时的顺序说明，行为要求仍然有效。
 
 ## 1. 最关键的一点：netifd 是协议 helper 的进程监管者
 
@@ -129,10 +119,14 @@ setup 期间收到 teardown 则进 `S_SETUP_ABORT`：
   `IFS_SETUP`（不是 `IFS_DOWN`），因为 helper 还在跑，还可能拿到地址。
 - `keep=true` 表示保留现有 L3 设备与地址；但如果接口不是 `IFS_UP` 或没有
   `l3_dev`，`keep` 被强制为 false。
-- `ifname` 存在时 `keep` 也被强制为 false，并按 `ifname` 取/建设备
-  （`addr_ext` 时 `dev_create` 从 1 变 2）；`tunnel` 存在时改为建隧道。
-- 随后 `interface_set_l3_dev` + `device_claim` + `device_set_present(true)`，
-  再 `interface_update_start(iface, keep)` 走地址/路由/DNS 的增量更新。
+- `keep` 仍为 true 时**不读** `ifname` 和 `tunnel`，L3 设备原样保留。PPPoE 的
+  `ipv6-up` 就同时带 `keep` 和 `ifname`；让 `ifname` 取消 `keep` 会把 `ip-up`
+  刚装好的 IPv4 地址和默认路由清掉。
+- `keep` 为 false 时才按 `ifname` 取/建设备（`addr_ext` 时 `dev_create` 从 1 变
+  2），`tunnel` 存在时改为建隧道，然后 `interface_set_l3_dev` + `device_claim` +
+  `device_set_present(true)`。
+- 最后 `interface_update_start(iface, keep)` 走地址/路由/DNS/前缀的增量更新；
+  `keep` 时没提到的条目（包括委派前缀）不撤销，邻居只按地址判同一条。
 
 19 个属性（`notify_attr`，proto-ext.c；名字照抄，注意混用连字符和下划线）：
 

@@ -40,6 +40,7 @@ use owrt_ubus::blob::{self, BlobBuf, MsgType};
 use owrt_ubus::conn::{Connection, Incoming, Request};
 use owrt_ubus::msg::status;
 use owrt_ubus::sys::{PollFd, POLLHUP, POLLIN};
+use owrt_uci::model::{Bytes, OptionValue};
 
 use config::Config;
 use device::{Device, Devices};
@@ -117,16 +118,16 @@ struct Change {
     autostart_changed: bool,
 }
 
-/// `proto_static`'s config_params (proto.c).
-const STATIC_PARAMS: &[&str] = &[
-    "ipaddr",
-    "ip6addr",
-    "netmask",
-    "broadcast",
-    "gateway",
-    "ip6gw",
-    "ip6prefix",
-    "ip6deprecated",
+/// `proto_static`'s config_params (proto.c), with the type each carries.
+const STATIC_PARAMS: &[(&str, MsgType)] = &[
+    ("ipaddr", MsgType::Array),
+    ("ip6addr", MsgType::Array),
+    ("netmask", MsgType::String),
+    ("broadcast", MsgType::String),
+    ("gateway", MsgType::String),
+    ("ip6gw", MsgType::String),
+    ("ip6prefix", MsgType::Array),
+    ("ip6deprecated", MsgType::Int8),
 ];
 
 /// `device_attr_list` names an interface section may carry
@@ -166,6 +167,14 @@ fn raw_get<'a>(c: &'a config::InterfaceConfig, name: &str) -> Option<Vec<&'a str
     })
 }
 
+/// `IFACE_ATTR_ZONE`, a string: fw4 reads it back from the status `data`.
+fn config_zone(c: &config::InterfaceConfig) -> Option<String> {
+    c.raw
+        .iter()
+        .find(|option| option.name == "zone" && !option.is_list)
+        .and_then(|option| option.values.first().cloned())
+}
+
 fn raw_differs(a: &config::InterfaceConfig, b: &config::InterfaceConfig, names: &[&str]) -> bool {
     names.iter().any(|n| raw_get(a, n) != raw_get(b, n))
 }
@@ -176,13 +185,15 @@ fn classify_change(
     handler: Option<&proto::Handler>,
 ) -> Change {
     let mut c = Change::default();
-    if o.device != n.device || o.proto != n.proto {
+    if o.device != n.device || o.alias_of != n.alias_of || o.proto != n.proto {
         c.reload = true;
     }
     // `uci_blob_check_equal(old, new, proto_handler->config_params)`
     let proto_changed = match handler {
         Some(h) => h.config_changed(&o.raw, &n.raw),
-        None if n.proto == "static" => raw_differs(o, n, STATIC_PARAMS),
+        None if n.proto == "static" => STATIC_PARAMS
+            .iter()
+            .any(|(name, _)| raw_get(o, name) != raw_get(n, name)),
         None => false,
     };
     if proto_changed || raw_differs(o, n, IFACE_DEVICE_OPTS) {
@@ -195,7 +206,7 @@ fn classify_change(
             c.reload = true;
         }
     }
-    if raw_get(o, "zone") != raw_get(n, "zone") {
+    if config_zone(o) != config_zone(n) {
         c.reload = true;
     }
     if o.metric != n.metric
@@ -252,6 +263,62 @@ fn set_route_info(r: &mut interface::Route, metric: u32, ip4table: u32, ip6table
             r.flags |= interface::devroute::SRCTABLE;
         }
     }
+}
+
+/// The L3 device a protocol's link update applies to, and whether the update
+/// adds to what is there. `keep` needs an interface that is up on `current`;
+/// otherwise the device the script named wins over the main device.
+fn proto_l3_device(
+    keep: bool,
+    current: Option<String>,
+    named: Option<String>,
+    main: Option<String>,
+) -> Option<(String, bool)> {
+    match current {
+        Some(current) if keep => Some((current, true)),
+        _ => named.or(main).map(|device| (device, false)),
+    }
+}
+
+/// The options of an `add_dynamic` request, in the form a section would give
+/// them. `name` is the section itself, and `disabled` only counts in UCI.
+/// blobmsg_parse ignores a field of another type than declared: `ipaddr` has to
+/// be an array here, where UCI would split a string.
+fn dynamic_options(
+    fields: &[blob::Field],
+    handler: Option<&proto::Handler>,
+) -> Vec<(String, OptionValue)> {
+    let is_static = fields
+        .iter()
+        .any(|f| f.name == "proto" && f.as_str() == Some("static"));
+    let declared = |name: &str| {
+        proto::IFACE_ATTRS
+            .iter()
+            .chain(STATIC_PARAMS.iter().filter(|_| is_static))
+            .find(|(declared, _)| *declared == name)
+            .map(|(_, ty)| *ty as u32)
+            .or_else(|| handler?.param_type(name))
+    };
+    // a blobmsg boolean is an int8, which reads as 0 or 1
+    fn scalar(f: &blob::Field) -> Option<Bytes> {
+        match f.as_str() {
+            Some(text) => Some(text.into()),
+            None => Some(f.as_u32()?.to_string().as_str().into()),
+        }
+    }
+    fields
+        .iter()
+        .filter(|f| !matches!(f.name, "name" | "disabled"))
+        .filter(|f| declared(f.name).is_none_or(|ty| ty == f.ty))
+        .filter_map(|f| {
+            let value = if f.ty == MsgType::Array as u32 {
+                OptionValue::List(f.children().filter_map(|c| scalar(&c)).collect())
+            } else {
+                OptionValue::Str(scalar(f)?)
+            };
+            Some((f.name.to_string(), value))
+        })
+        .collect()
 }
 
 /// One entry of a protocol's `state->deps`.
@@ -405,6 +472,8 @@ struct Netifd {
     wirelessdir: String,
     whandlers: Vec<wireless::Handler>,
     wconfig: Vec<wireless::Radio>,
+    /// A reload is changing interfaces before it has the new wireless config.
+    wireless_hold: bool,
     wradios: Vec<WRadio>,
     wslot: process::Slot,
     wcur: Option<(String, &'static str)>,
@@ -471,6 +540,7 @@ impl Netifd {
             wirelessdir: DEFAULT_WIRELESS_DIR.to_string(),
             whandlers: Vec::new(),
             wconfig: Vec::new(),
+            wireless_hold: false,
             wradios: Vec::new(),
             wslot: process::Slot::default(),
             wcur: None,
@@ -549,6 +619,29 @@ impl Netifd {
             return Err(format!("configuration refused: {}", what.join("; ")));
         }
         self.cfg = new;
+        // "Don't delete dynamic interface on reload": no section describes it,
+        // so its entry moves over -- unless a section now takes the name
+        for i in self.interfaces.iter_mut().filter(|i| i.dynamic) {
+            if self.cfg.interfaces.iter().any(|c| c.name == i.name) {
+                i.dynamic = false;
+            } else if let Some(ic) = old.interfaces.iter().find(|c| c.name == i.name) {
+                self.cfg.interfaces.push(ic.clone());
+            }
+        }
+
+        // An alias keeps the device it has; the interface below it decides
+        // when that changes.
+        for i in 0..self.cfg.interfaces.len() {
+            let ic = &self.cfg.interfaces[i];
+            if ic.alias_of.is_none() {
+                continue;
+            }
+            let device = match old.interfaces.iter().find(|o| o.name == ic.name) {
+                Some(o) if o.alias_of == ic.alias_of => o.device.clone(),
+                _ => self.alias_target(ic),
+            };
+            self.cfg.interfaces[i].device = device;
+        }
 
         // bridge_config_init flushes configured members that left the UCI
         // list. Dynamic wireless members are not in the old list and survive.
@@ -601,7 +694,10 @@ impl Netifd {
         if first {
             self.setup_interfaces();
         } else {
+            // the C has the new wireless config before it starts an interface
+            self.wireless_hold = true;
             self.apply_config_change(&old);
+            self.wireless_hold = false;
             // `network.reload` re-reads the wireless config too; it used to be
             // read once at startup and never again
             self.wireless_reload();
@@ -655,63 +751,14 @@ impl Netifd {
                     if let Err(e) = self.register_interface(&name) {
                         logging::log!(Warning, "cannot register {name}: {e}");
                     }
+                    // The interface below may have come up earlier in this walk,
+                    // before there was an alias to tell.
+                    self.alias_sync(&name);
                     if nc.auto.unwrap_or(true) {
                         self.iface_up(&name);
                     }
                 }
-                Some(oc) => {
-                    let handler = self.handler_for(&nc.proto).cloned();
-                    let ch = classify_change(oc, &nc, handler.as_ref());
-                    refresh_assignments |= ch.assignment;
-                    // everything `interface_change_config` copies over in
-                    // place, reload or not
-                    let new_routes: Vec<interface::Route> = self.config_routes_for(&nc.name);
-                    let mut routes_changed = false;
-                    if let Some(i) = self.iface_index(&name) {
-                        let iface = &mut self.interfaces[i];
-                        iface.metric = nc.metric;
-                        iface.dns_metric = nc.dns_metric;
-                        iface.assignment_weight = nc.ip6weight;
-                        iface.ip4table = nc.ip4table.unwrap_or(0);
-                        iface.ip6table = nc.ip6table.unwrap_or(0);
-                        iface.proto_ip.no_dns = nc.peerdns == Some(false);
-                        iface.proto_ip.no_defaultroute = nc.defaultroute == Some(false);
-                        iface.proto_ip.no_delegation = nc.delegate == Some(false);
-                        // `interface_replace_dns(&if_old->config_ip, ...)`
-                        iface.config_ip.dns_servers = nc.dns.clone();
-                        iface.config_ip.dns_search = nc.dns_search.clone();
-                        if ch.autostart_changed {
-                            iface.autostart = nc.auto.unwrap_or(true);
-                        }
-                        let old_keys: Vec<_> =
-                            iface.config_ip.routes.iter().map(route_key).collect();
-                        let new_keys: Vec<_> = new_routes.iter().map(route_key).collect();
-                        routes_changed = old_keys != new_keys;
-                    }
-                    if ch.reload {
-                        logging::log!(Debug, "Reload interface '{name}' because of config changes");
-                        // proto_shell keeps its own config until the old
-                        // protocol is freed. A second reload during teardown
-                        // must still use the first running configuration.
-                        self.proto_state(&name)
-                            .teardown_config
-                            .get_or_insert_with(|| Box::new(oc.clone()));
-                        self.set_config_state(&name, interface::ConfigState::Reload);
-                        continue;
-                    }
-                    if routes_changed {
-                        // the config_ip route vlist: departed routes leave the
-                        // kernel, new ones enter it, while the interface is up
-                        self.replace_config_routes(&name, new_routes);
-                    }
-                    if ch.reload_ip {
-                        self.reload_ip(&name);
-                    }
-                    if ch.delegation {
-                        self.update_prefix_delegation();
-                    }
-                    self.check_state(&name);
-                }
+                Some(oc) => refresh_assignments |= self.change_interface(oc, &nc),
             }
         }
         if refresh_assignments {
@@ -741,6 +788,62 @@ impl Netifd {
         self.write_resolv_conf();
     }
 
+    /// `interface_change_config`. The new config is already in `self.cfg`.
+    /// True if every prefix assignment has to be redone, which the caller does
+    /// once for all the interfaces it changed.
+    fn change_interface(
+        &mut self,
+        oc: &config::InterfaceConfig,
+        nc: &config::InterfaceConfig,
+    ) -> bool {
+        let name = nc.name.as_str();
+        let handler = self.handler_for(&nc.proto).cloned();
+        let ch = classify_change(oc, nc, handler.as_ref());
+        // everything `interface_change_config` copies over in
+        // place, reload or not
+        let new_routes: Vec<interface::Route> = self.config_routes_for(&nc.name);
+        if let Some(i) = self.iface_index(name) {
+            let iface = &mut self.interfaces[i];
+            iface.metric = nc.metric;
+            iface.dns_metric = nc.dns_metric;
+            iface.assignment_weight = nc.ip6weight;
+            iface.ip4table = nc.ip4table.unwrap_or(0);
+            iface.ip6table = nc.ip6table.unwrap_or(0);
+            iface.proto_ip.no_dns = nc.peerdns == Some(false);
+            iface.proto_ip.no_defaultroute = nc.defaultroute == Some(false);
+            iface.proto_ip.no_delegation = nc.delegate == Some(false);
+            iface.zone = config_zone(nc);
+            // `interface_replace_dns(&if_old->config_ip, ...)`
+            iface.config_ip.dns_servers = nc.dns.clone();
+            iface.config_ip.dns_search = nc.dns_search.clone();
+            if ch.autostart_changed {
+                iface.autostart = nc.auto.unwrap_or(true);
+            }
+        }
+        if ch.reload {
+            logging::log!(Debug, "Reload interface '{name}' because of config changes");
+            // proto_shell keeps its own config until the old
+            // protocol is freed. A second reload during teardown
+            // must still use the first running configuration.
+            self.proto_state(name)
+                .teardown_config
+                .get_or_insert_with(|| Box::new(oc.clone()));
+            self.set_config_state(name, interface::ConfigState::Reload);
+            return ch.assignment;
+        }
+        if ch.reload_ip {
+            self.reload_ip(name);
+        }
+        // `config_init_ip` re-parses the routes after the
+        // interfaces, so their keys already carry a new metric
+        self.replace_config_routes(name, new_routes);
+        if ch.delegation {
+            self.update_prefix_delegation();
+        }
+        self.check_state(name);
+        ch.assignment
+    }
+
     /// The `config route`/`route6` sections attached to `name`, with the
     /// interface's own metric and tables filled in (`interface_set_route_info`).
     fn config_routes_for(&self, name: &str) -> Vec<interface::Route> {
@@ -765,6 +868,14 @@ impl Netifd {
             })
             .collect();
         out.sort_by(interface::route_order);
+        // one vlist node per key, and the last section wins
+        out.dedup_by(|later, kept| {
+            let same = interface::route_order(later, kept).is_eq();
+            if same {
+                std::mem::swap(later, kept);
+            }
+            same
+        });
         out
     }
 
@@ -787,7 +898,8 @@ impl Netifd {
             } else {
                 continue;
             };
-            if let Err(e) = self.sys.add_route(di, &sys_route(r)) {
+            let added = self.sys.add_route(di, &sys_route(r));
+            if let Err(e) = &added {
                 logging::log!(
                     Warning,
                     "{name}: cannot add the route to {}/{}: {e}",
@@ -795,7 +907,9 @@ impl Netifd {
                     r.mask
                 );
             }
-            // `route->enabled = _enabled` whatever the kernel said
+            // `route->enabled = _enabled` whatever the kernel said; `failed`
+            // is what makes the next reload try again
+            r.failed = added.is_err();
             r.enabled = true;
         }
         if let Some(idx) = self.iface_index(name) {
@@ -820,9 +934,9 @@ impl Netifd {
     }
 
     /// The config_ip route vlist after a reload that did not need a teardown:
-    /// what left the config leaves the kernel, what entered it is installed
-    /// if the interface is up.
-    fn replace_config_routes(&mut self, name: &str, new: Vec<interface::Route>) {
+    /// what left the config or changed leaves the kernel, what entered it is
+    /// installed if the interface is up, and an unchanged route is not touched.
+    fn replace_config_routes(&mut self, name: &str, mut new: Vec<interface::Route>) {
         let Some(idx) = self.iface_index(name) else {
             return;
         };
@@ -832,11 +946,37 @@ impl Netifd {
             .as_deref()
             .and_then(|d| self.sys.if_index(d).ok())
             .unwrap_or(0);
-        let old = std::mem::replace(&mut self.interfaces[idx].config_ip.routes, new);
+        let mut old = std::mem::take(&mut self.interfaces[idx].config_ip.routes);
+        let holds = |routes: &[interface::Route], r: &interface::Route| {
+            routes.iter().any(|o| interface::route_order(o, r).is_eq())
+        };
+        if up && !(old.iter().all(|r| holds(&new, r)) && new.iter().all(|r| holds(&old, r))) {
+            self.interfaces[idx].updated |= interface::updated::ROUTE;
+        }
+        carry_config_routes(&mut old, &mut new);
+        // The C replaces a route under the same key on the spot. One whose key
+        // is gone is only flushed after the new ones are in.
+        let (replaced, mut gone): (Vec<_>, Vec<_>) = old.into_iter().partition(|r| holds(&new, r));
+        self.interfaces[idx].config_ip.routes = new;
+        // also while a protocol is still tearing down: nothing else remembers
+        // a route that has left the list
+        self.del_routes(devidx, &replaced);
         if up && devidx != 0 {
-            self.del_routes(devidx, &old);
             self.apply_config_routes(name, devidx);
         }
+        // Adding or dropping an option such as `mtu` changes the key but not
+        // the kernel's entry, which the install above has replaced. Deleting
+        // the old one would take the new one with it, as it does in the C
+        // (decision 0027).
+        if let Some(idx) = self.iface_index(name) {
+            let installed = &self.interfaces[idx].config_ip.routes;
+            gone.retain(|r| {
+                !installed
+                    .iter()
+                    .any(|n| n.enabled && !n.failed && same_kernel_route(n, r))
+            });
+        }
+        self.del_routes(devidx, &gone);
     }
 
     /// `interface_change_config` with `reload_ip`: metric, ip4table/ip6table
@@ -995,9 +1135,12 @@ impl Netifd {
         let Some(i) = self.iface_index(name) else {
             return;
         };
-        let autostart = self.interfaces[i].autostart;
+        let old = &self.interfaces[i];
+        let (autostart, dynamic, updated) = (old.autostart, old.dynamic, old.updated);
         let mut fresh = self.new_interface(&nc);
         fresh.autostart = autostart;
+        fresh.dynamic = dynamic;
+        fresh.updated = updated;
         self.interfaces[i] = fresh;
         self.link_state.retain(|(n, _)| n != name);
         // `interface_set_proto_state(iface, NULL)` then `proto_init_interface`
@@ -1245,6 +1388,80 @@ impl Netifd {
         // not after a successful `set_alias`, which is why a device named
         // there stays visible until some user goes away.
         self.free_unused_devices();
+        if !l3 {
+            self.alias_sync(iface);
+        }
+    }
+
+    /// The device an alias should be on: the L3 device of the interface it
+    /// names, while that is up (`alias_check_state`).
+    fn alias_target(&self, ic: &config::InterfaceConfig) -> Option<String> {
+        let parent = self.iface_index(ic.alias_of.as_deref()?)?;
+        let parent = &self.interfaces[parent];
+        (parent.state == State::Up)
+            .then(|| parent.l3_device.clone())
+            .flatten()
+    }
+
+    /// `alias_set_device` for the interface `name`, if it is an alias. One
+    /// that is in use stays on its old device until it has been torn down and
+    /// lets go of it; `iface_unclaim` then comes back here.
+    fn alias_sync(&mut self, name: &str) {
+        let Some(at) = self.cfg.interfaces.iter().position(|c| c.name == name) else {
+            return;
+        };
+        let ic = &self.cfg.interfaces[at];
+        if ic.alias_of.is_none() {
+            return;
+        }
+        let Some(idx) = self.iface_index(name) else {
+            return;
+        };
+        let target = self.alias_target(ic);
+        let removed = self.interfaces[idx].config_state == interface::ConfigState::Remove;
+        if ic.device == target {
+            if target.is_some() && !removed {
+                self.set_available(name, true);
+            }
+            return;
+        }
+        self.set_available(name, false);
+        if self.claimed_main.iter().any(|(i, _)| i == name) {
+            if self
+                .iface_index(name)
+                .is_some_and(|i| self.interfaces[i].state == State::Down)
+            {
+                self.iface_unclaim(name, false);
+            }
+            return;
+        }
+        self.cfg.interfaces[at].device.clone_from(&target);
+        if let Some(i) = self.iface_index(name) {
+            self.interfaces[i].device.clone_from(&target);
+        }
+        let Some(dev) = target else { return };
+        // the interface below created the device and keeps its state
+        if !self.device_objects.contains(&dev) {
+            self.device_objects.push(dev);
+        }
+        self.rescan_devices();
+        if !removed {
+            self.set_available(name, true);
+        }
+    }
+
+    /// `alias_notify_device`, for every alias of the interface `parent`.
+    fn alias_notify(&mut self, parent: &str) {
+        let aliases: Vec<String> = self
+            .cfg
+            .interfaces
+            .iter()
+            .filter(|c| c.alias_of.as_deref() == Some(parent))
+            .map(|c| c.name.clone())
+            .collect();
+        for name in aliases {
+            self.alias_sync(&name);
+        }
     }
 
     fn handler_for(&self, proto: &str) -> Option<&proto::Handler> {
@@ -1655,6 +1872,7 @@ impl Netifd {
         i.ip4table = ic.ip4table.unwrap_or(0);
         i.ip6table = ic.ip6table.unwrap_or(0);
         i.proto_ip.no_delegation = ic.delegate == Some(false);
+        i.zone = config_zone(ic);
         // `interface_add_dns_server_list(&iface->config_ip, ...)`, and the
         // proto_ip flags from `peerdns`/`defaultroute` (R81 F06)
         i.config_ip.dns_servers = ic.dns.clone();
@@ -1742,6 +1960,7 @@ impl Netifd {
         };
         // autostart is set by every caller, before the state check
         self.interfaces[idx].autostart = true;
+        self.wireless_check_networks();
         if self.interfaces[idx].state != State::Down {
             return;
         }
@@ -1853,11 +2072,9 @@ impl Netifd {
             i.device = ic.device;
             ipset.routes.sort_by(interface::route_order);
             i.proto_ip = ipset;
-            i.updated = if i.config_ip.routes.iter().any(|r| r.enabled) {
-                interface::updated::ROUTE
-            } else {
-                0
-            };
+            if i.config_ip.routes.iter().any(|r| r.enabled) {
+                i.updated |= interface::updated::ROUTE;
+            }
             i.errors.clear();
             i.started_at = Some(now());
 
@@ -1990,7 +2207,6 @@ impl Netifd {
         i.proto_ip.routes.sort_by(interface::route_order);
         // only what was actually applied: an interface that came up with no
         // addresses has `updated` empty, and the status omits the key
-        i.updated = 0;
         if !i.proto_ip.addresses.is_empty() {
             i.updated |= interface::updated::ADDRESS;
         }
@@ -2048,7 +2264,10 @@ impl Netifd {
                 if action == "setup" {
                     self.host_deps.retain(|d| d.owner != name);
                 }
-                let config = proto::config_json(&handler, &ic.raw);
+                let config = ic
+                    .request
+                    .clone()
+                    .unwrap_or_else(|| proto::config_json(&handler, &ic.raw));
                 let argv = proto::argv(&handler, action, name, &config, ic.device.as_deref());
                 let dir = self.protodir.clone();
                 let st = self.proto_state(name);
@@ -2298,7 +2517,7 @@ impl Netifd {
             }
         }
         for r in &old.routes {
-            if !r.enabled || new.routes.iter().any(|n| same_route(n, r)) {
+            if !r.enabled || new.routes.iter().any(|n| same_kernel_route(n, r)) {
                 continue;
             }
             let _ = self.sys.del_route(devidx, &sys_route(r));
@@ -2342,8 +2561,11 @@ impl Netifd {
 
         // `keep` asks netifd to add to what is already applied rather than
         // replace it. It is forced off unless the interface is already up with
-        // an L3 device, and forced off again if the script named a device.
-        let mut keep = find("keep").and_then(|f| f.as_bool()).unwrap_or(false);
+        // an L3 device. When it survives, `ifname` and `tunnel` are ignored and
+        // the current L3 device stays: ppp's ipv6-up reports the address it
+        // learned with both `keep` and `ifname`, and must not replace the IPv4
+        // address ip-up applied a moment earlier.
+        let keep = find("keep").and_then(|f| f.as_bool()).unwrap_or(false);
         // `address-external` only changes how the L3 device is looked up
         // (`dev_create` 2 rather than 1, i.e. create it as an external
         // device). This build does not create devices on demand here, so it
@@ -2351,28 +2573,18 @@ impl Netifd {
         let _addr_ext = find("address-external")
             .and_then(|f| f.as_bool())
             .unwrap_or(false);
-        if find("tunnel").is_some() {
-            logging::log!(Warning, "{name}: proto-created tunnels are out of scope");
-            return status::NOT_SUPPORTED;
-        }
-        let already_up = self
+        let current_l3 = self
             .iface_index(name)
-            .map(|i| {
-                self.interfaces[i].state == State::Up && self.interfaces[i].l3_device.is_some()
-            })
-            .unwrap_or(false);
-        if !already_up {
-            keep = false;
-        }
-
-        // the script may name its own L3 device (ppp0); otherwise main_dev
+            .filter(|&i| self.interfaces[i].state == State::Up)
+            .and_then(|i| self.interfaces[i].l3_device.clone());
         let named = find("ifname").and_then(|f| f.as_str().map(|s| s.to_string()));
-        if named.is_some() {
-            keep = false;
-        }
-        let l3 = named.or_else(|| ic.device.clone());
-        let Some(l3) = l3 else {
-            return status::INVALID_ARGUMENT;
+        let (l3, keep) = match proto_l3_device(keep, current_l3, named, ic.device.clone()) {
+            Some((_, false)) if find("tunnel").is_some() => {
+                logging::log!(Warning, "{name}: proto-created tunnels are out of scope");
+                return status::NOT_SUPPORTED;
+            }
+            Some(choice) => choice,
+            None => return status::INVALID_ARGUMENT,
         };
         let devidx = self.sys.if_index(&l3).unwrap_or(0);
         if devidx == 0 {
@@ -2389,7 +2601,6 @@ impl Netifd {
                 && self.interfaces[i].proto_ip.device_index == Some(devidx)
         });
         if !keep {
-            let _ = devidx;
             self.iface_claim(name, &l3, true);
         }
 
@@ -2519,7 +2730,7 @@ impl Netifd {
         // held the ULA, so a LAN whose GUA comes from WAN6 delegation -- which
         // is how this device is actually addressed -- got nothing.
         //
-        // They are replaced wholesale for this interface on every update, the
+        // Without `keep` they are replaced wholesale for this interface, the
         // same shape as the address and route flush above: whatever the
         // protocol no longer reports has been withdrawn.
         let mut delegated: Vec<ip::DevicePrefix> = Vec::new();
@@ -2559,13 +2770,14 @@ impl Netifd {
                 delegated.push(dp);
             }
         }
-        let changed_prefixes = self.set_delegated_prefixes(name, delegated);
+        let changed_prefixes = self.set_delegated_prefixes(name, delegated, keep);
 
         // A notification may submit the same route key more than once, also
         // across gateway/routes. After the first attempt the previous lease
         // is no longer proof of kernel state. Re-apply subsequent occurrences
         // so the last value wins, including when an earlier attempt failed.
         let mut seen_routes: Vec<interface::Route> = Vec::new();
+        let (ip4table, ip6table) = (ic.ip4table.unwrap_or(0), ic.ip6table.unwrap_or(0));
         // `gateway`/`ip6gw` are applied only when that family got an address
         if !bad {
             for (key, v6) in [("gateway", false), ("ip6gw", true)] {
@@ -2591,12 +2803,7 @@ impl Netifd {
                 // parse_gateway_option sets neither DEVROUTE_METRIC nor
                 // DEVROUTE_TABLE, so neither field is printed
                 let mut r = interface::Route::new(target, 0, nexthop);
-                r.metric = ic.metric;
-                let t = if v6 { ic.ip6table } else { ic.ip4table };
-                if let Some(t) = t.filter(|t| *t != 0) {
-                    r.table = t;
-                    r.flags |= interface::devroute::SRCTABLE;
-                }
+                set_route_info(&mut r, ic.metric, ip4table, ip6table);
                 let unique = !seen_routes
                     .iter()
                     .any(|seen| interface::route_order(seen, &r).is_eq());
@@ -2617,9 +2824,10 @@ impl Netifd {
         for (key, v6) in [("routes", false), ("routes6", true)] {
             let Some(list) = find(key) else { continue };
             for item in list.children() {
-                let Some(r) = proto::parse_route_item(&item, v6) else {
+                let Some(mut r) = proto::parse_route_item(&item, v6) else {
                     continue;
                 };
+                set_route_info(&mut r, ic.metric, ip4table, ip6table);
                 let unique = !seen_routes
                     .iter()
                     .any(|seen| interface::route_order(seen, &r).is_eq());
@@ -2659,6 +2867,8 @@ impl Netifd {
                 } else {
                     n.enabled = false;
                 }
+                // `neighbor_cmp` keys on the address alone
+                ipset.neighbors.retain(|old| old.addr != n.addr);
                 ipset.neighbors.push(n);
             }
         }
@@ -3427,6 +3637,7 @@ impl Netifd {
         // `interface_set_down(NULL)` -- what a restart uses -- does not, so
         // that path goes through `set_down` instead.
         self.interfaces[idx].autostart = false;
+        self.wireless_check_networks();
         self.set_down(name);
     }
 
@@ -3458,6 +3669,10 @@ impl Netifd {
             return;
         };
         self.interfaces[idx].state = State::Teardown;
+        // a dynamic interface has no section to come back from
+        if self.interfaces[idx].dynamic {
+            self.interfaces[idx].config_state = interface::ConfigState::Remove;
+        }
         if emit_down {
             self.emit_event(name, Event::Down);
         }
@@ -3964,24 +4179,28 @@ impl Netifd {
         else {
             return status::INVALID_ARGUMENT;
         };
-        if self.interfaces.iter().any(|i| i.name == name) {
-            return status::OK;
-        }
-        // `get_proto_handler`: no `proto` in the config means the "none"
-        // handler, and the status prints that name
-        let mut ic = config::InterfaceConfig {
-            name: name.clone(),
-            proto: "none".to_string(),
-            ..Default::default()
+        let Ok(request) = owrt_ubus::convert::fields_to_json(data) else {
+            return status::INVALID_ARGUMENT;
         };
-        for f in &fields {
-            match f.name {
-                "proto" => ic.proto = f.as_str().unwrap_or_default().to_string(),
-                "device" | "ifname" => ic.device = f.as_str().map(|s| s.to_string()),
-                "auto" => ic.auto = f.as_bool(),
-                "metric" => ic.metric = f.as_u32().unwrap_or(0),
-                _ => {}
+        let handler = fields
+            .iter()
+            .find(|f| f.name == "proto")
+            .and_then(|f| f.as_str())
+            .and_then(|proto| self.handler_for(proto));
+        let mut ic = config::dynamic_interface(&name, dynamic_options(&fields, handler));
+        ic.request = Some(request.to_compact());
+        ic.device = ic.device.take().or_else(|| self.alias_target(&ic));
+        if let Some(idx) = self.iface_index(&name) {
+            let Some(at) = self.cfg.interfaces.iter().position(|c| c.name == name) else {
+                return status::UNKNOWN_ERROR;
+            };
+            self.interfaces[idx].dynamic = true;
+            let old = std::mem::replace(&mut self.cfg.interfaces[at], ic.clone());
+            if self.change_interface(&old, &ic) {
+                self.rebuild_prefix_assignments();
             }
+            self.write_resolv_conf();
+            return status::OK;
         }
         self.cfg.interfaces.push(ic.clone());
         // `interface_claim_device`: `device_get(iface->device, true)` creates
@@ -4527,9 +4746,15 @@ impl Netifd {
             }
         }
         let i = &mut self.interfaces[idx];
+        // `interface_ip_set_enabled(&iface->config_ip, false)`: the static
+        // routes are out of the kernel, so the next bring-up has to install
+        // them again. Nothing rebuilds this list between an ifdown and ifup.
+        for r in &mut i.config_ip.routes {
+            r.enabled = false;
+        }
         let released = i.l3_device.take();
-        // `device` is main_dev and survives the interface going down
-        i.updated = 0;
+        // `device` is main_dev and survives the interface going down, and so
+        // does `updated`: only a protocol's next update starts it afresh
         i.proto_ip = interface::IpSettings::default();
         i.prefix_assignments.clear();
         // `interface_flush_state` calls `interface_data_flush`, so the data a
@@ -4540,7 +4765,7 @@ impl Netifd {
         // A prefix is only delegated while the uplink that carries it is up.
         // Leaving it behind would keep handing the LAN addresses that no
         // longer route.
-        self.set_delegated_prefixes(name, Vec::new());
+        self.set_delegated_prefixes(name, Vec::new(), false);
 
         let _ = released;
         // `IFPEV_DOWN`: main_dev is kept only while the interface would come
@@ -4602,6 +4827,9 @@ impl Netifd {
 
         self.call_hotplug(name, ev);
         self.host_dependency_event(name, ev);
+        if ev != Event::Update {
+            self.alias_notify(name);
+        }
     }
 
     /// `run_cmd`: fork `/sbin/hotplug-call iface` with the event in the
@@ -4789,33 +5017,23 @@ impl Netifd {
             // anything down. Only `netifd_restart` does, and it uses
             // `interface_set_down(NULL)`, which does NOT clear autostart --
             // so everything comes back up afterwards.
-            (ubus::Target::Wireless, "status") => {
-                let selected = match self.wireless_selector(&req.data) {
-                    Ok(selected) => selected,
-                    Err(code) => {
-                        let _ = self.conn.reply_status(req, code, None);
-                        return;
-                    }
-                };
+            (ubus::Target::Wireless, "status" | "get_validate") => {
                 let mut b = self.take_reply();
-                self.wireless_status_into_blob(&mut b, selected);
-                self.send_reply(req, b)
-            }
-            (ubus::Target::Wireless, "get_validate") => {
-                let selected = match self.wireless_selector(&req.data) {
-                    Ok(selected) => selected,
-                    Err(code) => {
-                        let _ = self.conn.reply_status(req, code, None);
-                        return;
+                let found = self.wireless_selected(&req.data).map(|radios| {
+                    if method == "status" {
+                        self.wireless_status_into_blob(&mut b, &radios);
+                    } else {
+                        let text = wireless::get_validate_json(radios, &self.whandlers);
+                        wireless::json_text_into_blob(&mut b, &text);
                     }
-                };
-                let mut b = self.take_reply();
-                let radios = selected.map_or(self.wconfig.as_slice(), |index| {
-                    std::slice::from_ref(&self.wconfig[index])
                 });
-                let text = wireless::get_validate_json(radios, &self.whandlers);
-                wireless::json_text_into_blob(&mut b, &text);
-                self.send_reply(req, b)
+                match found {
+                    Ok(()) => self.send_reply(req, b),
+                    Err(code) => {
+                        self.reply = Some(b);
+                        self.conn.reply_status(req, code, None)
+                    }
+                }
             }
             (ubus::Target::Wireless, "notify") => {
                 let st = self.wireless_notify(&blob::fields(&req.data).collect::<Vec<_>>());
@@ -5396,24 +5614,20 @@ fn write_resolv_entries(out: &mut String, ip: &interface::IpSettings, dev: &str)
     }
 }
 
-/// The vlist key of a route: its destination and where it sits, not how it
-/// gets there. See the note on `flush_stale_ip`.
-/// The config_ip route vlist key plus the fields a re-parse can change.
-fn route_key(r: &interface::Route) -> (IpAddr, u8, IpAddr, u32, u32, u32, u32, u32, IpAddr, u8) {
-    (
-        r.target,
-        r.mask,
-        r.nexthop,
-        r.flags,
-        r.metric,
-        r.table,
-        r.mtu,
-        r.ty,
-        r.source,
-        r.sourcemask,
-    )
+/// `__interface_update_route`'s `keep`, for a whole list: a route in `new` that
+/// is already installed as it stands inherits that, and its entry leaves `old`.
+/// What remains in `old` is what has to leave the kernel.
+fn carry_config_routes(old: &mut Vec<interface::Route>, new: &mut [interface::Route]) {
+    for route in new {
+        if let Some(pos) = old.iter().position(|o| keep_proto_route(o, route, 0)) {
+            old.remove(pos);
+            route.enabled = true;
+        }
+    }
 }
 
+/// The vlist key of a route: its destination and where it sits, not how it
+/// gets there. See the note on `flush_stale_ip`.
 fn same_route(a: &interface::Route, b: &interface::Route) -> bool {
     a.target == b.target
         && a.mask == b.mask
@@ -5421,6 +5635,39 @@ fn same_route(a: &interface::Route, b: &interface::Route) -> bool {
         && a.metric == b.metric
         && a.source == b.source
         && a.sourcemask == b.sourcemask
+}
+
+/// The table a route ends up in. Without `option table` or `ip4table` the types
+/// that belong to the host go to the local table (`system_rt`).
+fn kernel_table(r: &interface::Route) -> u32 {
+    use interface::devroute::{SRCTABLE, TABLE, TYPE};
+    let host = r.flags & TYPE != 0
+        && matches!(
+            r.ty as u8,
+            sys::RTN_LOCAL | sys::RTN_BROADCAST | sys::RTN_NAT | sys::RTN_ANYCAST
+        );
+    if host && r.flags & (TABLE | SRCTABLE) == 0 {
+        u32::from(sys::RT_TABLE_LOCAL)
+    } else if r.table == 0 {
+        sys::RT_TABLE_MAIN
+    } else {
+        r.table
+    }
+}
+
+/// Whether installing one of these replaces the other: the same destination,
+/// table and metric once the kernel has filled in its defaults.
+fn same_kernel_route(a: &interface::Route, b: &interface::Route) -> bool {
+    let metric = |r: &interface::Route| match r.metric {
+        0 if r.target.is_ipv6() => 1024,
+        metric => metric,
+    };
+    a.target == b.target
+        && a.mask == b.mask
+        && a.source == b.source
+        && a.sourcemask == b.sourcemask
+        && kernel_table(a) == kernel_table(b)
+        && metric(a) == metric(b)
 }
 
 /// The vlist key of an address: its prefix. A renewal that only moves a
@@ -5489,6 +5736,11 @@ struct WRadio {
     /// `wdev.config_change`: a setup was asked for while the handler was
     /// running; `wdev_setup_cb` runs it again once the handler is done.
     config_change: bool,
+    /// `disabled_vifs`: sections all of whose networks are `ifdown`ed. The
+    /// handler is not given them.
+    disabled_vifs: Vec<String>,
+    /// `ifindex_cache`: the bridge each section's network was on.
+    bridges: Vec<(String, u32)>,
     /// `handler_data[wdev.name]`: the device-level record, handed back to the
     /// handler on its next setup and on teardown. Cleared when a teardown
     /// completes, the way `wdev_teardown_cb` empties the whole map.
@@ -5520,6 +5772,8 @@ impl Netifd {
                 device_data: Vec::new(),
                 procs: Vec::new(),
                 config_change: false,
+                disabled_vifs: Vec::new(),
+                bridges: Vec::new(),
             })
             .collect();
         for name in self
@@ -5528,7 +5782,8 @@ impl Netifd {
             .map(|r| r.name.clone())
             .collect::<Vec<_>>()
         {
-            self.wireless_setup(&name);
+            // not again if the bridge made for an earlier radio started it
+            self.wireless_start(&name);
         }
     }
 
@@ -5571,7 +5826,7 @@ impl Netifd {
                 self.wconfig
                     .iter()
                     .find(|c| c.name == f.name)
-                    .map(|c| !wireless::same_config(c, f))
+                    .map(|c| !wireless::same_config(c, f, &self.whandlers))
                     .unwrap_or(false)
             })
             .map(|f| f.name.clone())
@@ -5582,8 +5837,8 @@ impl Netifd {
             .map(|f| f.name.clone())
             .collect();
 
-        // The schema is unchanged during reload. same_config already proved
-        // the exact radio/VIF option and association order for these survivors.
+        // The schema is unchanged during reload, and same_config already proved
+        // that these survivors parse to the same values and associations.
         // Move their immutable bytes instead of re-encoding or shifting that
         // work to the next status request.
         for radio in &mut fresh {
@@ -5607,6 +5862,14 @@ impl Netifd {
             self.wconfig.iter().any(|c| c.name == r.name) || r.state != wireless::WState::Down
         });
         for name in &added {
+            // Back before its teardown finished: the same radio starts again
+            // once that is done (decision 0026). A second record would leave
+            // this one, which may not start, in front of it for good.
+            if let Some(r) = self.wradio(name) {
+                r.removed_config = None;
+                r.autostart = true;
+                continue;
+            }
             self.wradios.push(WRadio {
                 name: name.clone(),
                 state: wireless::WState::Down,
@@ -5620,6 +5883,8 @@ impl Netifd {
                 device_data: Vec::new(),
                 procs: Vec::new(),
                 config_change: false,
+                disabled_vifs: Vec::new(),
+                bridges: Vec::new(),
             });
         }
         for name in added.iter().chain(changed.iter()) {
@@ -5628,7 +5893,99 @@ impl Netifd {
                 r.retry = wireless::DEFAULT_RETRY;
                 r.retry_setup_failed = false;
             }
+            self.wireless_network_state(name);
             self.wireless_setup(name);
+        }
+        self.wireless_check_networks();
+        // `config_start`: a radio that is down, also one that had given up,
+        // gets another round of attempts
+        let waiting: Vec<String> = self
+            .wradios
+            .iter()
+            .filter(|r| r.autostart)
+            .map(|r| r.name.clone())
+            .collect();
+        for name in waiting {
+            self.wireless_start(&name);
+        }
+    }
+
+    /// `wdev_update_disabled_vifs`: which of a radio's sections have only
+    /// networks that are down for good, and which bridge the others are on.
+    /// True if the handler has to run again for it.
+    fn wireless_network_state(&mut self, radio: &str) -> bool {
+        let (Some(at), Some(config)) = (
+            self.wradios.iter().position(|r| r.name == radio),
+            self.wconfig.iter().find(|r| r.name == radio),
+        ) else {
+            return false;
+        };
+        let mut sections = Vec::new();
+        for vif in &config.vifs {
+            sections.push((vif.section.clone(), wireless::networks(&vif.opts)));
+            for vlan in &vif.vlans {
+                sections.push((vlan.section.clone(), wireless::networks(&vlan.opts)));
+            }
+        }
+        let (mut disabled, mut bridges) = (Vec::new(), Vec::new());
+        let mut changed = false;
+        for (section, networks) in sections {
+            let known = self.wradios[at]
+                .bridges
+                .iter()
+                .find(|(s, _)| *s == section)
+                .map(|(_, index)| *index);
+            let (mut enabled, mut ifindex) = (None, None);
+            for network in networks {
+                let Some(i) = self.iface_index(&network) else {
+                    continue;
+                };
+                let iface = &self.interfaces[i];
+                enabled = Some(enabled == Some(true) || iface.autostart);
+                let bridge = iface.device.as_deref().filter(|dev| {
+                    let mut devices = self.cfg.devices.iter();
+                    devices.any(|d| d.name == *dev && d.kind.as_deref() == Some("bridge"))
+                });
+                if let Some(bridge) = bridge {
+                    // a bridge that is gone keeps its last index in the C; a
+                    // network that moved off its bridge has none
+                    ifindex = match self.sys.if_index(bridge) {
+                        Ok(index) if index != 0 => Some(index),
+                        _ => ifindex.or(known),
+                    };
+                }
+            }
+            if enabled == Some(false) {
+                disabled.push(section.clone());
+            } else if ifindex != known {
+                changed = true;
+            }
+            if let Some(index) = ifindex {
+                bridges.push((section, index));
+            }
+        }
+        let r = &mut self.wradios[at];
+        changed |= r.disabled_vifs != disabled;
+        r.disabled_vifs = disabled;
+        r.bridges = bridges;
+        changed
+    }
+
+    /// `check_interfaces`: an interface was started or stopped.
+    fn wireless_check_networks(&mut self) {
+        if self.wireless_hold {
+            return;
+        }
+        let names: Vec<String> = self
+            .wradios
+            .iter()
+            .filter(|r| r.autostart)
+            .map(|r| r.name.clone())
+            .collect();
+        for name in names {
+            if self.wireless_network_state(&name) {
+                self.wireless_setup(&name);
+            }
         }
     }
 
@@ -5698,8 +6055,14 @@ impl Netifd {
 
     /// Replace the prefixes delegated to one interface. `class` and `iface`
     /// are the uplink's name, which is what the C reports and what the
-    /// assignments are keyed by; the ULA keeps `local`.
-    fn set_delegated_prefixes(&mut self, iface: &str, fresh: Vec<ip::DevicePrefix>) -> bool {
+    /// assignments are keyed by; the ULA keeps `local`. With `keep` the
+    /// prefixes `fresh` does not mention stay delegated.
+    fn set_delegated_prefixes(
+        &mut self,
+        iface: &str,
+        fresh: Vec<ip::DevicePrefix>,
+        keep: bool,
+    ) -> bool {
         // interface_update_prefix sets IUF_PREFIX for added/removed entries,
         // or when a renewal changes either deadline on an existing entry.
         let old: Vec<_> = self
@@ -5707,7 +6070,7 @@ impl Netifd {
             .iter()
             .filter(|p| p.iface.as_deref() == Some(iface))
             .collect();
-        let changed = old.len() != fresh.len()
+        let changed = (!keep && old.len() != fresh.len())
             || fresh.iter().any(|n| {
                 !old.iter().any(|p| {
                     p.addr == n.addr
@@ -5725,7 +6088,7 @@ impl Netifd {
         let departing: Vec<(Ipv6Addr, u8)> = self
             .prefixes
             .iter()
-            .filter(|p| p.iface.as_deref() == Some(iface))
+            .filter(|p| !keep && p.iface.as_deref() == Some(iface))
             .filter(|p| {
                 !fresh
                     .iter()
@@ -5740,7 +6103,12 @@ impl Netifd {
             let _ = self.sys.del_route(0, &null);
         }
         let added = fresh.len();
-        let removed = ip::replace_prefixes(&mut self.prefixes, Some(iface), fresh);
+        let removed = if keep {
+            ip::update_prefixes(&mut self.prefixes, iface, fresh);
+            0
+        } else {
+            ip::replace_prefixes(&mut self.prefixes, Some(iface), fresh)
+        };
         if removed != 0 || added != 0 {
             self.refresh_prefix_assignments();
         }
@@ -5923,6 +6291,7 @@ impl Netifd {
             None => return,
         };
         if down {
+            self.wireless_network_state(name);
             self.wireless_setup(name);
         }
     }
@@ -6199,11 +6568,21 @@ impl Netifd {
             .filter(|r| !r.device_data.is_empty())
             .map(|r| wireless::device_data_record(&r.name, &r.device_data))
             .unwrap_or_else(|| owrt_ubus::json::Json::Object(Vec::new()));
+        // Taken before the bridges are prepared: that can start an interface,
+        // and `check_interfaces` then queues the next radio from inside here.
+        self.wcur = Some((name.clone(), op));
         let mut config = if op == "setup" {
-            let Some(cfg) = cfg else { return };
+            let Some(mut cfg) = cfg else {
+                self.wcur = None;
+                return;
+            };
+            if let Some(r) = self.wradios.iter().find(|r| r.name == name) {
+                cfg.vifs.retain(|v| !r.disabled_vifs.contains(&v.section));
+            }
             let mut config =
                 owrt_ubus::json::parse(&wireless::handler_json(&cfg, &self.whandlers, "{}"))
                     .expect("wireless projection is valid JSON");
+            let asked_again = self.wradio(&name).is_some_and(|r| r.config_change);
             if let owrt_ubus::json::Json::Object(obj) = &mut config {
                 if let Some((_, owrt_ubus::json::Json::Object(vifs))) =
                     obj.iter_mut().find(|(k, _)| k == "interfaces")
@@ -6213,7 +6592,10 @@ impl Netifd {
                     }
                 }
             }
+            // a bridge created just now is already in this config
+            self.wireless_network_state(&name);
             if let Some(r) = self.wradio(&name) {
+                r.config_change = asked_again;
                 r.handler_config = config.clone();
                 r.ifnames.clear();
             }
@@ -6235,7 +6617,6 @@ impl Netifd {
             name.clone(),
             wireless::handler_value_json(&config),
         ];
-        self.wcur = Some((name.clone(), op));
         if let Err(e) = self.wslot.start_in(&argv, &[], &dir) {
             logging::log!(Warning, "{name}: cannot run the wireless handler: {e}");
             self.wireless_complete();
@@ -6319,43 +6700,36 @@ impl Netifd {
 }
 
 impl Netifd {
-    fn wireless_selector(&self, data: &[u8]) -> Result<Option<usize>, i32> {
-        let device = ubus::wireless_read_device(data)?;
-        let Some(device) = device else {
-            return Ok(None);
-        };
+    /// Every radio ucode still keeps in `wireless.devices`: the configured
+    /// ones, then those deleted from the configuration whose teardown has not
+    /// finished. `wdev_call` resolves and enumerates exactly this set.
+    fn wireless_devices(&self) -> impl Iterator<Item = &wireless::Radio> {
+        self.wconfig.iter().chain(
+            self.wradios
+                .iter()
+                .filter_map(|r| r.removed_config.as_ref()),
+        )
+    }
+
+    /// The radios a `network.wireless` read method addresses.
+    fn wireless_selected(&self, data: &[u8]) -> Result<Vec<&wireless::Radio>, i32> {
+        let device = ubus::wireless_read_device(data)?.unwrap_or_default();
+        // the whole string decides whether there is a selector, the C string
+        // which radio it names
         if device.is_empty() {
-            return Ok(None);
+            return Ok(self.wireless_devices().collect());
         }
-        let device = device.split(|byte| *byte == 0).next().unwrap();
-        self.wconfig
-            .iter()
-            .chain(
-                self.wradios
-                    .iter()
-                    .filter_map(|r| r.removed_config.as_ref()),
-            )
-            .position(|radio| radio.name.as_bytes() == device)
+        let device = device.split(|byte| *byte == 0).next().unwrap_or_default();
+        self.wireless_devices()
+            .find(|radio| radio.name.as_bytes() == device)
+            .map(|radio| vec![radio])
             .ok_or(status::NOT_FOUND)
-            .map(Some)
     }
 
     /// `status` follows the live state machine; only the configuration is
     /// shared with the no-hardware projection. ifnames come from notify.
-    fn wireless_status_into_blob(&self, b: &mut BlobBuf, selected: Option<usize>) {
-        for (index, cfg) in self
-            .wconfig
-            .iter()
-            .chain(
-                self.wradios
-                    .iter()
-                    .filter_map(|r| r.removed_config.as_ref()),
-            )
-            .enumerate()
-        {
-            if selected.is_some_and(|wanted| wanted != index) {
-                continue;
-            }
+    fn wireless_status_into_blob(&self, b: &mut BlobBuf, selected: &[&wireless::Radio]) {
+        for cfg in selected {
             let Some(r) = self.wradios.iter().find(|r| r.name == cfg.name) else {
                 continue;
             };
@@ -6604,11 +6978,7 @@ fn sys_route(r: &interface::Route) -> sys::Route {
     };
     k.nexthop = r.nexthop;
     k.metric = r.metric;
-    k.table = if r.table != 0 {
-        r.table
-    } else {
-        sys::RT_TABLE_MAIN
-    };
+    k.table = kernel_table(r);
     k.mtu = (r.flags & interface::devroute::MTU != 0).then_some(r.mtu);
     if r.flags & interface::devroute::ONLINK != 0 {
         k.onlink = true;
@@ -6734,6 +7104,71 @@ mod proto_keep_tests {
     }
 
     #[test]
+    fn a_config_reload_touches_only_the_routes_that_changed() {
+        let route = |target: &str, proto: u32| {
+            let mut r =
+                interface::Route::new(target.parse().unwrap(), 24, "192.0.2.1".parse().unwrap());
+            r.proto = proto;
+            r.flags = interface::devroute::PROTO;
+            r
+        };
+        let fresh = |target: &str, proto: u32| {
+            let mut r = route(target, proto);
+            r.enabled = false;
+            r
+        };
+        let kept = route("198.51.100.0", 4);
+        let reprotocoled = route("203.0.113.0", 4);
+        let removed = route("192.0.2.0", 4);
+        let mut failed = route("10.0.0.0", 4);
+        failed.failed = true;
+        let mut old = vec![
+            kept.clone(),
+            reprotocoled.clone(),
+            removed.clone(),
+            failed.clone(),
+        ];
+        let mut new = vec![
+            fresh("198.51.100.0", 4),
+            fresh("203.0.113.0", 100),
+            fresh("10.0.0.0", 4),
+            fresh("10.1.0.0", 4),
+        ];
+        carry_config_routes(&mut old, &mut new);
+        assert_eq!(old, [reprotocoled, removed, failed]);
+        assert_eq!(
+            new.iter().map(|r| r.enabled).collect::<Vec<_>>(),
+            [true, false, false, false]
+        );
+    }
+
+    #[test]
+    fn a_route_type_decides_the_table_until_one_is_configured() {
+        use interface::devroute::{SRCTABLE, TABLE, TYPE};
+        let plain =
+            interface::Route::new("10.9.0.0".parse().unwrap(), 16, "0.0.0.0".parse().unwrap());
+        for (ty, flags, table, kernel) in [
+            (0, 0, 0, sys::RT_TABLE_MAIN),
+            (sys::RTN_LOCAL, TYPE, 0, 255),
+            (sys::RTN_BROADCAST, TYPE, 0, 255),
+            (sys::RTN_NAT, TYPE, 0, 255),
+            (sys::RTN_ANYCAST, TYPE, 0, 255),
+            (sys::RTN_BLACKHOLE, TYPE, 0, sys::RT_TABLE_MAIN),
+            (sys::RTN_LOCAL, TYPE | TABLE, 254, 254),
+            (sys::RTN_LOCAL, TYPE | SRCTABLE, 100, 100),
+        ] {
+            let mut typed = plain.clone();
+            typed.ty = ty.into();
+            typed.flags = flags;
+            typed.table = table;
+            assert_eq!(sys_route(&typed).table, kernel, "type {ty} table {table}");
+            let same = kernel == sys::RT_TABLE_MAIN;
+            assert_eq!(same_kernel_route(&typed, &plain), same);
+            assert_eq!(same_kernel_route(&plain, &typed), same);
+        }
+    }
+
+    #[test]
     fn route_keep_uses_full_key_and_non_key_attributes_but_not_deadline() {
         let old =
             interface::Route::new("0.0.0.0".parse().unwrap(), 0, "192.0.2.1".parse().unwrap());
@@ -6763,8 +7198,103 @@ mod proto_keep_tests {
 }
 
 #[cfg(test)]
+mod dynamic_tests {
+    use super::*;
+
+    #[test]
+    fn a_request_field_of_the_wrong_type_is_ignored() {
+        let mut b = BlobBuf::new();
+        b.msg_string("name", "dyn0");
+        b.msg_string("proto", "static");
+        b.msg_string("ipaddr", "10.3.3.1");
+        b.msg_string("metric", "5");
+        b.msg_bool("delegate", false);
+        b.msg_u32("ip6assign", 60);
+        let dns = b.msg_open_array("dns");
+        b.msg_string("", "9.9.9.9");
+        b.msg_close(dns);
+        let fields: Vec<_> = blob::fields(b.payload()).collect();
+        let text = |v: &str| OptionValue::Str(v.into());
+        assert_eq!(
+            dynamic_options(&fields, None),
+            [
+                ("proto".to_string(), text("static")),
+                ("delegate".to_string(), text("0")),
+                ("ip6assign".to_string(), text("60")),
+                ("dns".to_string(), OptionValue::List(vec!["9.9.9.9".into()])),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod proto_l3_tests {
+    use super::proto_l3_device;
+
+    fn choose(keep: bool, current: Option<&str>, named: Option<&str>) -> Option<(String, bool)> {
+        proto_l3_device(
+            keep,
+            current.map(Into::into),
+            named.map(Into::into),
+            Some("eth0".into()),
+        )
+    }
+
+    #[test]
+    fn keep_survives_a_named_device() {
+        // ppp's ipv6-up: link-up, keep and ifname in one notification
+        assert_eq!(
+            choose(true, Some("pppoe-wan"), Some("pppoe-wan")),
+            Some(("pppoe-wan".into(), true))
+        );
+        assert_eq!(
+            choose(true, Some("pppoe-wan"), None),
+            Some(("pppoe-wan".into(), true))
+        );
+    }
+
+    #[test]
+    fn keep_needs_an_interface_that_is_up() {
+        assert_eq!(
+            choose(true, None, Some("ppp0")),
+            Some(("ppp0".into(), false))
+        );
+        assert_eq!(choose(true, None, None), Some(("eth0".into(), false)));
+        assert_eq!(proto_l3_device(true, None, None, None), None);
+    }
+
+    #[test]
+    fn without_keep_the_named_device_replaces_the_current_one() {
+        assert_eq!(
+            choose(false, Some("eth0"), Some("ppp0")),
+            Some(("ppp0".into(), false))
+        );
+    }
+}
+
+#[cfg(test)]
 mod reload_tests {
     use super::*;
+
+    #[test]
+    fn a_zone_is_the_string_option_and_a_change_reloads() {
+        let with = |values: &[&str], is_list| {
+            let mut c = config::InterfaceConfig::default();
+            c.raw.push(config::RawOpt {
+                name: "zone".into(),
+                is_list,
+                values: values.iter().map(|v| v.to_string()).collect(),
+            });
+            c
+        };
+        let guest = with(&["guest"], false);
+        assert_eq!(config_zone(&guest).as_deref(), Some("guest"));
+        assert_eq!(config_zone(&with(&["guest"], true)), None);
+        assert_eq!(config_zone(&config::InterfaceConfig::default()), None);
+        assert!(classify_change(&guest, &with(&["lan"], false), None).reload);
+        assert!(!classify_change(&guest, &guest, None).reload);
+    }
+
     #[test]
     fn loading_the_same_config_twice_reports_no_change() {
         let dir = std::env::temp_dir().join(format!("r54test{}", std::process::id()));
@@ -6845,5 +7375,135 @@ mod bridge_port_tests {
         assert_eq!(kernel_bridge_of(&sysfs, "phy1-ap0"), None);
         assert_eq!(kernel_bridge_of(&sysfs, "absent0"), None);
         let _ = std::fs::remove_dir_all(&sysfs);
+    }
+}
+
+#[cfg(test)]
+mod wireless_retry_tests {
+    use super::*;
+    use owrt_ubus::msg::{attr, ty, Header};
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    /// Enough of ubusd for `Objects::register`: every request succeeds and
+    /// every object gets an id.
+    fn serve(listener: UnixListener) {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .write_all(&[0, ty::HELLO, 0, 0, 0, 0, 4, 0, 0, 0, 0, 4])
+            .unwrap();
+        let mut objid = 1000;
+        loop {
+            let mut head = [0; 12];
+            if stream.read_exact(&mut head).is_err() {
+                return;
+            }
+            let request = Header::decode(head[..8].try_into().unwrap()).unwrap();
+            let len = (u32::from_be_bytes(head[8..].try_into().unwrap()) & 0xff_ffff) as usize;
+            stream.read_exact(&mut vec![0; len - 4]).unwrap();
+            let mut answer = |ty, mut body: BlobBuf| {
+                let header = Header {
+                    ty,
+                    seq: request.seq,
+                    peer: request.peer,
+                };
+                stream.write_all(&header.encode()).unwrap();
+                stream.write_all(body.as_bytes()).unwrap();
+            };
+            if request.ty == ty::ADD_OBJECT {
+                objid += 1;
+                let mut ids = BlobBuf::new();
+                ids.put_u32(attr::OBJID, objid);
+                ids.put_u32(attr::OBJTYPE, objid);
+                answer(ty::DATA, ids);
+            }
+            let mut status = BlobBuf::new();
+            status.put_u32(attr::STATUS, 0);
+            answer(ty::STATUS, status);
+        }
+    }
+
+    /// Runs handlers until none is left, as the main loop does.
+    fn settle(n: &mut Netifd) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while n.wcur.is_some() {
+            assert!(std::time::Instant::now() < deadline, "handler still runs");
+            n.wireless_reap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_failing_radio_gets_four_setups_until_it_is_started_again() {
+        let dir = std::env::temp_dir().join(format!("netifd-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("wireless")).unwrap();
+        std::fs::create_dir(dir.join("config")).unwrap();
+        std::fs::write(dir.join("config/network"), "").unwrap();
+        std::fs::write(
+            dir.join("config/wireless"),
+            "config wifi-device 'radio0'\n\toption type 'stub'\n",
+        )
+        .unwrap();
+        // The handler exits without ever reporting its interfaces up.
+        let handler = dir.join("wireless/stub.sh");
+        std::fs::write(
+            &handler,
+            "#!/bin/sh\nif [ \"$2\" = dump ]; then\n\techo '{\"name\":\"stub\",\"device\":[],\"iface\":[],\"vlan\":[],\"station\":[]}'\n\texit\nfi\necho \"$2\" >> calls\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&handler, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let socket = dir.join("ubus.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let peer = std::thread::spawn(move || serve(listener));
+        let mut n = Netifd::new(
+            dir.join("config").to_str().unwrap(),
+            socket.to_str(),
+            "/bin/true",
+            "/nonexistent",
+        )
+        .unwrap();
+        n.wirelessdir = dir.join("wireless").to_str().unwrap().to_owned();
+
+        let calls = |n: &mut Netifd| {
+            settle(n);
+            let log = std::fs::read_to_string(dir.join("wireless/calls")).unwrap();
+            std::fs::write(dir.join("wireless/calls"), "").unwrap();
+            log
+        };
+        let four = "setup\nteardown\n".repeat(4);
+
+        n.wireless_load();
+        assert_eq!(calls(&mut n), four);
+        assert!(n.wradios[0].retry_setup_failed);
+        assert_eq!(n.wradios[0].state, wireless::WState::Down);
+
+        // Given up: asking for a setup starts nothing.
+        n.wireless_setup("radio0");
+        assert!(n.wcur.is_none());
+
+        // An explicit start restores the whole budget.
+        n.wireless_start("radio0");
+        assert!(!n.wradios[0].retry_setup_failed);
+        assert_eq!(calls(&mut n), four);
+        assert!(n.wradios[0].retry_setup_failed);
+
+        // Only a really empty selector means every radio.
+        let select = |device: &[u8]| {
+            let mut b = BlobBuf::new();
+            let value = [device, b"\0"].concat();
+            b.msg_field(owrt_ubus::blob::MsgType::String as u32, "device", &value);
+            n.wireless_selected(b.payload()).map(|radios| radios.len())
+        };
+        assert_eq!(n.wireless_selected(&[]).unwrap().len(), 1);
+        assert_eq!(select(b""), Ok(1));
+        assert_eq!(select(b"radio0\0tail"), Ok(1));
+        assert_eq!(select(b"\0tail"), Err(status::NOT_FOUND));
+        assert_eq!(select(b"radio1"), Err(status::NOT_FOUND));
+
+        drop(n);
+        peer.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

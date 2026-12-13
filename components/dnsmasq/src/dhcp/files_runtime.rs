@@ -3,8 +3,8 @@
 
 use super::filewatch::{self, DirectoryScan, DirectoryWatch, ScanError, WatchStep};
 use crate::config::dhcp::{
-    DhcpOption, DynamicFileDirectory, DynamicFileKind, FilePlanStep, HostConfig, HostFileError,
-    HostFileErrorKind, HostFiles,
+    DhcpOption, DynamicFileDirectory, DynamicFileKind, FilePlanStep, HostBank, HostConfig,
+    HostFileError, HostFileErrorKind, HostFiles,
 };
 use crate::config::lex_argument_line;
 use dnsmasq_platform::poll::PollFd;
@@ -100,28 +100,26 @@ pub struct FileStep {
 
 struct Generation {
     replacement: bool,
-    hosts: Vec<HostConfig>,
-    base_hosts: usize,
+    hosts: HostBank,
     options: Vec<DhcpOption>,
     refresh_hosts: bool,
 }
 
 impl Generation {
-    fn new(base: &[HostConfig], replacement: bool) -> Self {
+    fn new(hosts: HostBank, replacement: bool) -> Self {
         Self {
             replacement,
-            hosts: base.to_vec(),
-            base_hosts: base.len(),
+            hosts,
             options: Vec::new(),
             refresh_hosts: replacement,
         }
     }
 
     fn complete(mut self) -> BankUpdate {
-        self.hosts.truncate(self.hosts.len() - self.base_hosts);
+        self.options.reverse();
         BankUpdate {
             replacement: self.replacement,
-            hosts: self.hosts,
+            hosts: self.hosts.finish(),
             options: self.options,
             refresh_hosts: self.refresh_hosts,
         }
@@ -143,12 +141,10 @@ impl ReadJob {
         let parsed = lex_argument_line(&self.line).and_then(|argument| {
             if let Some(argument) = argument {
                 match self.kind {
-                    DynamicFileKind::Hosts => generation
-                        .hosts
-                        .insert(0, HostFiles::parse_row(&argument, &generation.hosts)?),
+                    DynamicFileKind::Hosts => generation.hosts.add(&argument)?,
                     DynamicFileKind::Options => generation
                         .options
-                        .insert(0, DhcpOption::parse(&argument, false)?),
+                        .push(DhcpOption::parse(&argument, false)?),
                 }
             }
             Ok(())
@@ -222,6 +218,7 @@ pub struct DhcpFiles {
     hosts: HostFiles,
     options: HostFiles,
     watch: Option<DirectoryWatch>,
+    has_host_sources: bool,
     phase: Phase,
     generation: Option<Generation>,
     scan: Option<DirectoryScan>,
@@ -237,6 +234,8 @@ impl DhcpFiles {
         directories: &[DynamicFileDirectory],
     ) -> io::Result<Self> {
         Ok(Self {
+            has_host_sources: !host_files.is_empty()
+                || directories.iter().any(|d| d.kind == DynamicFileKind::Hosts),
             hosts: HostFiles::new(host_files),
             options: HostFiles::new(option_files),
             watch: (!directories.is_empty())
@@ -252,10 +251,22 @@ impl DhcpFiles {
     /// False asks the owner to retain its pending reload trigger until the
     /// previous update has been published. It never discards an active job.
     pub fn begin_reload(&mut self, nonbank_hosts: &[HostConfig]) -> bool {
+        self.reload_from(nonbank_hosts)
+    }
+
+    pub(crate) fn reload_from<'a>(
+        &mut self,
+        nonbank_hosts: impl IntoIterator<Item = &'a HostConfig>,
+    ) -> bool {
         if self.busy() {
             return false;
         }
-        self.generation = Some(Generation::new(nonbank_hosts, true));
+        let hosts = if self.has_host_sources {
+            HostBank::new(nonbank_hosts)
+        } else {
+            HostBank::default()
+        };
+        self.generation = Some(Generation::new(hosts, true));
         self.hosts.begin_plan();
         self.phase = Phase::StaticHosts;
         true
@@ -440,7 +451,12 @@ impl DhcpFiles {
                         match watch.step_with_readiness(watch_ready) {
                             Ok(WatchStep::File(kind, path)) => {
                                 self.phase = Phase::Live;
-                                self.generation = Some(Generation::new(current_hosts, false));
+                                let base = if kind == DynamicFileKind::Hosts {
+                                    HostBank::new(current_hosts)
+                                } else {
+                                    HostBank::default()
+                                };
+                                self.generation = Some(Generation::new(base, false));
                                 result
                                     .diagnostics
                                     .push(FileDiagnostic::Modified(path.clone()));
@@ -542,9 +558,6 @@ mod tests {
         panic!("watch did not drain");
     }
 
-    fn host(line: &[u8]) -> HostConfig {
-        HostFiles::parse_row(&lex_argument_line(line).unwrap().unwrap(), &[]).unwrap()
-    }
     fn option_values(options: &[DhcpOption]) -> Vec<Vec<u8>> {
         options
             .iter()
@@ -555,7 +568,18 @@ mod tests {
     #[test]
     fn full_generation_keeps_valid_rows_and_replaces_banks_after_open_failure() {
         let directory = Directory::new();
-        fs::write(directory.path("hosts"), b"02:00:00:00:00:01,192.0.2.10\n02:00:00:00:00:02,192.0.2.10\n\"\n02:00:00:00:00:03,192.0.2.11").unwrap();
+        fs::write(
+            directory.path("hosts"),
+            b"02:00:00:00:00:01,192.0.2.10\n\
+              02:00:00:00:00:02,192.0.2.10\n\
+              \"\n\
+              main,192.0.2.2,192.0.2.12\n\
+              first,192.0.2.12,192.0.2.11\n\
+              bad,192.0.2.13,192.0.2.11\n\
+              second,192.0.2.12,192.0.2.12\n\
+              third,192.0.2.13",
+        )
+        .unwrap();
         fs::write(
             directory.path("opts"),
             b"option:domain-name,first\ninvalid option\noption:domain-name,second\n",
@@ -563,13 +587,28 @@ mod tests {
         .unwrap();
         let mut owner =
             DhcpFiles::new(&[directory.bytes("hosts")], &[directory.bytes("opts")], &[]).unwrap();
-        let base = vec![host(b"02:00:00:00:00:ff,192.0.2.2")];
+        let base = vec![HostConfig {
+            address: Some("192.0.2.2".parse().unwrap()),
+            ..Default::default()
+        }];
         assert!(owner.begin_reload(&base));
         assert!(!owner.begin_reload(&base));
         let (update, diagnostics) = complete(&mut owner, &base);
         assert!(update.replacement && update.refresh_hosts);
-        assert_eq!(update.hosts.len(), 2);
-        assert_eq!(update.hosts[0].address.unwrap().octets(), [192, 0, 2, 11]);
+        // Every address field is checked against prior rows, but only the
+        // last address of a successful row can shadow a later assignment.
+        assert_eq!(
+            update
+                .hosts
+                .iter()
+                .map(|h| h.address.unwrap().octets()[3])
+                .collect::<Vec<_>>(),
+            [13, 12, 11, 10]
+        );
+        assert_eq!(
+            update.hosts[2].hostname.as_deref(),
+            Some(b"first".as_slice())
+        );
         assert_eq!(
             option_values(&update.options),
             [b"second".to_vec(), b"first".to_vec()]
@@ -578,12 +617,23 @@ mod tests {
             .options
             .iter()
             .all(|option| !option.force && !option.pxe_only));
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter_map(|item| match item {
+                FileDiagnostic::File(e) => Some((e.line.unwrap(), e.kind.to_string())),
+                _ => None,
+            })
+            .collect();
+        let duplicate = "duplicate DHCP host IPv4 address".to_owned();
         assert_eq!(
-            diagnostics
-                .iter()
-                .filter(|diagnostic| matches!(diagnostic, FileDiagnostic::File(_)))
-                .count(),
-            3
+            errors,
+            [
+                (2, duplicate.clone()),
+                (3, "missing \"".into()),
+                (4, duplicate.clone()),
+                (6, duplicate),
+                (2, "bad dhcp-option".into())
+            ]
         );
         fs::remove_file(directory.path("hosts")).unwrap();
         fs::write(directory.path("opts"), b"").unwrap();

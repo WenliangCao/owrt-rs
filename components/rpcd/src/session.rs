@@ -227,7 +227,7 @@ impl Session {
         for (scope, list) in &self.acls {
             let c = b.msg_open_table(scope);
             let mut lastobj: Option<&[u8]> = None;
-            let mut d: Option<usize> = None;
+            let mut d = None;
             for acl in list {
                 if lastobj != Some(acl.object.as_slice()) {
                     if let Some(cookie) = d.take() {

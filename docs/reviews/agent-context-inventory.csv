@@ -1,0 +1,249 @@
+base_path,base_bytes,role,base_line_spans,disposition_or_evidence
+.github/workflows/ci.yml,2345,executable,M:1-54,"Build, package or CI rule."
+.github/workflows/dnsmasq-pgo-candidate.yml,5151,executable,M:1-111,"Build, package or CI rule."
+.github/workflows/mt76-wed-kmod.yml,1215,executable,M:1-34,"Build, package or CI rule."
+.github/workflows/release-image.yml,8196,executable,M:1-177,"Build, package or CI rule."
+.gitignore,297,executable,M:1-25,"Build, package or CI rule."
+AGENTS.md,6351,root,J:1-4 J:5-8 J:9-10 MJ:11-13 J:14-15 J:16-18 J:19-22 J:23 J:24-25 J:26 J:27 J:28-29 J:30-32 J:33-35 J:36-37 J:38 J:39-40 MJ:41-43 M:44-48 MJ:49-52 J:53-56 MJ:57-61 J:62-65 MJ:66-68 J:69-70 J:71-73 J:74-75 J:76-77 J:78-83 J:84-85 J:86-90 MJ:91-95 J:96-101 J:102-105 J:106-107 J:108-110 J:111-112 M:113-114 MJ:115-116 MJ:117-118 J:119-120,"Trim default; decision index, ignored inputs, oracle dispatch and host launch checked. Consent, recovery, design, research and out-of-band commands require judgment."
+Makefile,4347,executable,M:1-92,"Build, package or CI rule."
+README.md,20848,reference,R:1-9 M:10-19 X:20-215,Public navigation and dated release history; inline document links checked.
+components/dnsmasq/Cargo.toml,1006,executable,M:1-45,"Build, package or CI rule."
+components/dnsmasq/fuzz/Cargo.toml,722,executable,M:1-47,"Build, package or CI rule."
+components/dnsmasq/platform/Cargo.toml,460,executable,M:1-13,"Build, package or CI rule."
+components/fw4/Cargo.toml,591,executable,M:1-25,"Build, package or CI rule."
+components/httpd/Cargo.toml,686,executable,M:1-25,"Build, package or CI rule."
+components/logd/Cargo.toml,550,executable,M:1-24,"Build, package or CI rule."
+components/netifd/Cargo.toml,704,executable,M:1-30,"Build, package or CI rule."
+components/odhcpd/Cargo.toml,594,executable,M:1-26,"Build, package or CI rule."
+components/odhcpd/README.md,2391,reference,R:1-6 X:7-11 M:12-22 R:23-25 M:26-35 R:36-42 J:43-45,"User-facing compatibility, Linux examples and isolated-fixture prerequisites."
+components/platform/Cargo.toml,417,executable,M:1-15,"Build, package or CI rule."
+components/procd/Cargo.toml,884,executable,M:1-39,"Build, package or CI rule."
+components/reload-config/Cargo.toml,592,executable,M:1-25,"Build, package or CI rule."
+components/reload-config/README.md,2469,reference,R:1-5 M:6-18 M:19-20 J:21 R:22-29 RJ:30-32,CLI reference; C1 and atomicity are not internal style constraints.
+components/rpcd/Cargo.toml,611,executable,M:1-25,"Build, package or CI rule."
+components/rpcd/tests/fixtures/luci-system-flash-25.12.5.json,741,spec,M:1-43,Machine input or fixture.
+components/ubus/Cargo.toml,435,executable,M:1-16,"Build, package or CI rule."
+components/ubusd/Cargo.toml,563,executable,M:1-24,"Build, package or CI rule."
+components/uci/Cargo.toml,577,executable,M:1-27,"Build, package or CI rule."
+docs/ARCHIVE.md,2801,reference,J:1-5 R:6-15 X:16-44 X:45-49,Preserve provenance; point restored C gates to current instructions.
+docs/COMPONENTS.md,6766,reference,X:1-5 RM:6-25 X:26-27 X:28-41 J:42-44 R:45-55 J:56-59 M:60-84 J:85-93,Replace stale oracle list with live dispatch coverage and canonical page.
+docs/C_DIFFERENTIALS.md,4360,reference,MJ:1-4 R:5-10 J:11-12 R:13-34 M:35-36 MJ:37-53 R:54-65 M:66-69 M:70-74,Operator entry points; registration checked without claiming the privileged tests ran.
+docs/RELEASE.md,5382,reference,X:1-7 R:8-18 M:19-23 J:24-26 R:27-44 MJ:45-48 M:49-61 J:62-66 M:67-69 MJ:70-73 J:74-79 MJ:80-84 J:85-86 J:87-91,"Build provenance, frozen inputs, deployment and sign-off; keep untested operating procedure."
+docs/RESEARCH_GUIDANCE_FROM_FABLE.md,10392,conditional,X:1-7 J:8-9 X:10-15 J:16-26 J:27-28 X:29-34 J:35-41 J:42-43 X:44-50 J:51-56 J:57-58 X:59-63 J:64-69 J:70-71 X:72-76 J:77-85 J:86-87 X:88-94 J:95-101 J:102-103 X:104-107 J:108-115 J:116-117 X:118-122 J:123-128 J:129-130 X:131-133 J:134-135 J:136-144,Retain research judgment. Replace anecdotes and duplicate checklist with a link to the original.
+docs/RUNBOOK_AX3000T_RECOVERY.md,8224,runbook,J:1-11 J:12-21 J:22-40 J:41-52 J:53-74 MJ:75-99 J:100-118 J:119-141 J:142-147 X:148-158,Never prune a recovery route from a host-only experiment.
+docs/RUST_GUIDELINES.md,11551,conditional,J:1-7 X:8-19 J:20-27 J:28-29 J:30-35 M:36-37 J:38-40 MJ:41-43 MJ:44-50 J:51-55 J:56-59 M:60-61 J:62-63 J:64-66 MJ:67-69 J:70-71 MJ:72-73 J:74-79 J:80-87 RJ:88 MJ:89 J:90 MJ:91 MJ:92 J:93 J:94-95 M:96-97 MJ:98-100 M:101-102 J:103-104 MJ:105-107 J:108-112 J:113-116 J:117-127 J:128-132 MJ:133-136 J:137-142 X:143-146 R:147-149 J:150-152,"Remove repeat of rust_check.rs boundaries, host build commands and test matrix. Keep review decisions and provenance."
+docs/UPSTREAM_KNOWN_ISSUES.md,3538,reference,X:1-14 X:15-20 J:21-25,"Observations and troubleshooting, not an instruction source."
+docs/contracts/README.md,1015,contract,J:1-4 X:5-10 R:11-12,Remove obsolete restoration instructions.
+docs/contracts/config-change-dispatch.md,15605,contract,X:1-6 J:7-11 J:12-23 M:24-33 R:34-49 M:50-150 X:151-161 M:162-171 MJ:172-183 X:184-192 J:193-205 J:206-218 MX:219-230 M:231-280,"Drop retired switch requirements; preserve baseline compatibility, failure and ordering. Gate: reload-config."
+docs/contracts/dnsmasq.md,4169,contract,J:1-8 MJ:9-54 J:55-68,C cache oracle is partial; explicit deviations and open differences remain.
+docs/contracts/fw4.md,4274,contract,X:1-7 M:8-19 M:20-31 M:32-38 J:39-40 R:41-43 M:44-58,"Gate: fw4. Remove obsolete mount mechanism, keep caller contract."
+docs/contracts/httpd.md,14588,contract,X:1-9 X:10-21 M:22-34 M:35-50 M:51-67 M:68-86 M:87-93 M:94-102 X:103-110 M:111-136 M:137-147 MJ:148-156 M:157-171,"Gate: httpd. CLI, protocol, files, release-specific behavior."
+docs/contracts/logd.md,5238,contract,X:1-6 M:7-17 M:18-35 J:36-40 X:41-46 M:47-57 M:58-72,"Gate: logd. Queueing, streaming, recovery."
+docs/contracts/netifd-proto-shell.md,15464,contract,J:1-10 R:11-20 M:21-33 M:34-62 M:63-73 M:74-93 M:94-159 M:160-181 M:182-196 X:197-205 X:206-224 X:225-238 M:239-259,"Gate: netifd. State machine and helper outcomes, not implementation."
+docs/contracts/netifd.md,17935,contract,J:1-10 M:11-45 MJ:46-51 M:52-61 M:62-70 M:71-102 M:103-122 M:123-172 M:173-199 M:200-211 M:212-220,"Gate: netifd. Observe changes, ordering, restarts."
+docs/contracts/odhcpd-control.md,12192,contract,J:1-18 M:19-45 M:46-77 M:78-91 M:92-119 M:120-152 M:153-187,"Gate: odhcpd. Config, lease and control interfaces; see 0023."
+docs/contracts/odhcpd-dhcpv6.md,12063,contract,J:1-15 MJ:16-45 M:46-77 M:78-115 M:116-154 M:155-185,Gate: odhcpd. Lifetimes and state files; see 0023.
+docs/contracts/odhcpd-ra.md,8322,contract,J:1-9 X:10-31 M:32-62 M:63-79 M:80-100 M:101-115,"Gate: odhcpd. Packets, timing and withdrawal; see 0023."
+docs/contracts/procd.md,25523,contract,J:1-22 M:23-41 M:42-61 MX:62-88 M:89-99 M:100-110 M:111-124 M:125-156 M:157-162 M:163-170 M:171-187 M:188-220 MJ:221-271 M:272-348 M:349-380 M:381-392,Gate: procd. Lifecycle and replies; see 0024.
+docs/contracts/rpcd-core.md,11033,contract,X:1-6 M:7-33 M:34-61 M:62-70 X:71-78 M:79-92 M:93-125,Gate: rpcd-core. Session and config operations.
+docs/contracts/rpcd-plugins-stage8.md,7009,contract,X:1-6 M:7-21 M:22-30 M:31-49 M:50-64 X:65-82,Gates: rpcd-plugins and rpcd-luci. Interface surfaces.
+docs/contracts/rpcd-plugins.md,5259,contract,X:1-7 M:8-30 M:31-40 X:41-47 M:48-59,Gates: rpcd-plugins and rpcd-luci. File operations and lifecycle.
+docs/contracts/ubus-client.md,2638,contract,J:1-4 M:5-22 M:23-36,Shared client connection and deadline contracts; no standalone C gate.
+docs/contracts/ubusd.md,19983,contract,J:1-6 X:7-24 M:25-41 M:42-71 M:72-84 M:85-100 M:101-143 M:144-167 M:168-178 M:179-192 M:193-211 M:212-229 M:230-236 M:237-246 R:247-257 J:258-266 M:267-281 M:282-298,Gates: ubusd and ubusd-user. Protocol outcomes versus implementation notes.
+docs/contracts/uci.md,9045,contract,X:1-5 J:6-11 M:12-13 M:14-31 M:32-35 M:36-43 M:44-48 M:49-66 M:67-74 X:75-83 J:84-89 M:90-98 M:99-108 M:109-118,"Gate: uci. Normalization, CLI, persisted files and failed commits."
+docs/decisions/0002-correct-dotted-name-contract-boundary.md,1466,decision,X:1-16 M:17-27 J:28-33,Dotted names via UCI observation.
+docs/decisions/0005-commit-the-runtime-baseline-atomically.md,1372,decision,X:1-13 M:14-22 J:23-29,Atomic runtime baseline and failure semantics.
+docs/decisions/0008-replace-logd-with-rust-and-own-ubus-library.md,1945,decision,J:1-4 X:5-14 MJ:15-28 X:29-32,logd/ubus boundary; superseded deployment is history.
+docs/decisions/0009-replace-uhttpd-with-rust-httpd.md,2703,decision,J:1-4 X:5-13 MJ:14-31 X:32-36,HTTP and transport scope; retired limits not inherited.
+docs/decisions/0010-port-firewall4-to-rust.md,1883,decision,J:1-4 X:5-13 MJ:14-26 X:27-30,CLI parity; do not enforce structure.
+docs/decisions/0012-uci-library-and-cli-in-rust.md,3138,decision,J:1-4 X:5-17 M:18-33 X:34-37 X:38-43,"UCI formats and atomic commits, not old switching."
+docs/decisions/0013-rpcd-core-objects-in-rust.md,3300,decision,J:1-4 X:5-19 MJ:20-34 X:35-38 X:39-43,rpcd object boundaries; dependency cap retired.
+docs/decisions/0014-rpcd-plugin-objects-and-netlink-read-side.md,2471,decision,J:1-4 X:5-6 MJ:7-18 J:19-27 X:28-32,rpcd plugin ownership and callers.
+docs/decisions/0016-reboot-verification-and-rescue-boundary.md,6655,decision,J:1-4 X:5-17 X:18-42 X:43-69 X:70-76,Historical authorization is not current permission.
+docs/decisions/0017-release-profile-opt3-static.md,3905,decision,J:1-4 X:5-11 X:12-25 MJ:26-36 X:37-47 X:48-60,Release profile; obsolete size exception is historical.
+docs/decisions/0018-canonical-build-host-ci.md,6726,decision,X:1-15 J:16-23 X:24-35 X:36-45 R:46-53 X:54-85 M:86-90 RX:91-103,Canonical CI provenance and comparison method.
+docs/decisions/0019-full-wpad-for-80211v.md,3368,decision,X:1-15 MJ:16-29 J:30-35 X:36-43,Package selection and residual trust boundary.
+docs/decisions/0020-frozen-dnsmasq-stock-cargo.md,3306,decision,X:1-18 M:19-30 X:31-34 J:35-40,"Frozen-product choice from spec, not host Cargo."
+docs/decisions/0022-current-engineering-rules.md,3766,decision,X:1-10 MJ:11-15 J:16-21 J:22-24 J:25-31 X:32-48 MJ:49-55,Supersession and exception decisions; update stale oracle status.
+docs/decisions/0023-odhcpd-observable-differences.md,2448,decision,X:1-6 MJ:7-20 R:21-25,Deliberate odhcpd differences; compare.ACCEPTED.
+docs/decisions/0024-procd-service-list-respawn-fields.md,1371,decision,X:1-7 MJ:8-21 R:22-25,Intentional response field exceptions and tests.
+docs/decisions/README.md,2854,index,J:1-4 M:5-28 X:29,Add missing 0023 and 0024. Check local links and unique decision numbers.
+docs/dnsmasq/DNS_SOURCE_MAP.md,16964,history,X:1-81,"Archived role, still referenced by code or frozen inputs; docs/ARCHIVE.md."
+docs/dnsmasq/LEASE_NAMES_PHASE.md,8755,history,X:1-131,"Archived role, still referenced by code or frozen inputs; docs/ARCHIVE.md."
+docs/dnsmasq/TRIAL_RUNBOOK.md,10318,history,X:1-97,"Archived role, still referenced by code or frozen inputs; docs/ARCHIVE.md."
+docs/history/PRIVACY_MIGRATION_20261020.md,5756,history,X:1-89 J:90-95,Provenance and old-clone handling.
+docs/history/README.md,1922,history,X:1-30,History index.
+docs/history/commit-map-20261020.txt,592987,data,X:1-7232,"ID map, package input or frozen receipt."
+docs/plans/WARP_IPV4_FAILOVER_PLAN_20261020.md,6587,history,X:1-15 J:16-22 R:23-47 X:48-55 J:56-70 M:71-82 X:83-97,"Historical plan and outcome, not deployment authority."
+docs/platform/mt7981b/README.md,54331,research,X:1-9 M:10-20 X:21-41 X:42-132 X:133-214 X:215-238 J:239-244,"Measurements, correction history and maintenance judgment."
+docs/platform/mt7981b/RESEARCH_LOG_20261204-05.md,16494,research,X:1-109 J:110-121 J:122-129 X:130-142,Research log; not a current mandate.
+docs/platform/mt7981b/cpu-microarchitecture-isa.md,31727,research,X:1-42 XJ:43-79 X:80-98 X:99-224,Hardware observations and inference.
+docs/platform/mt7981b/hardware-engines-and-datapath.md,42545,research,X:1-227 XJ:228-264 X:265-293,Datapath observations and inference.
+docs/platform/mt7981b/optimization-opportunities.md,158654,research,J:1-10 X:11-28 X:29-42 XJ:43-553 XJ:554-569 J:570-592 J:593-603,Measurements versus future proposals; not authorization.
+docs/releases/v0.1.0.md,3728,history,X:1-23,Version-specific release record.
+docs/releases/v0.1.1.md,3068,history,X:1-23,Version-specific release record.
+docs/releases/v0.2.0.md,3573,history,X:1-23,Version-specific release record.
+docs/releases/v0.2.1.md,2336,history,X:1-25,Version-specific release record.
+docs/releases/v0.2.2.md,2165,history,X:1-25,Version-specific release record.
+docs/releases/v0.2.3.md,3062,history,X:1-26,Version-specific release record.
+docs/releases/v0.3.0.md,5043,history,X:1-36,Version-specific release record.
+docs/releases/v0.3.1.md,6374,history,X:1-57,Version-specific release record.
+docs/releases/v0.3.2.md,6688,history,X:1-45,Version-specific release record.
+docs/releases/v0.3.3.md,4022,history,X:1-40,Version-specific release record.
+docs/releases/v0.4.0.md,8876,history,X:1-93,Version-specific release record.
+docs/releases/v0.4.1.md,3329,history,X:1-56,Version-specific release record.
+docs/reviews/OPENWRT_25126_UPSTREAM_20261022.md,14701,history,X:1-143 J:144-156,Intake provenance; referenced by pinned manifest.
+docs/reviews/PLATFORM_BOUNDARY_VALIDATION_20261023.json,90305,data,X:1-1782,"ID map, package input or frozen receipt."
+docs/reviews/V033_DNSMASQ_PGO_QUALIFICATION_20261023.json,23875,data,X:1-615,"ID map, package input or frozen receipt."
+docs/reviews/v041-dnsmasq-pgo/collection.json,31682,data,X:1-1163,"ID map, package input or frozen receipt."
+docs/reviews/v041-dnsmasq-pgo/generate-manifest.json,92350,data,X:1-1496,"ID map, package input or frozen receipt."
+docs/reviews/v041-dnsmasq-pgo/plan.json,3873,data,X:1-152,"ID map, package input or frozen receipt."
+docs/reviews/v041-dnsmasq-pgo/training-receipt.json,10886,data,X:1-272,"ID map, package input or frozen receipt."
+manifests/audit-round1.json,920,data,X:1-28,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/boot-chain.json,34380,data,X:1-1091,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/config-flow.json,137079,data,X:1-4491,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/executables.json,650980,data,X:1-22873,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/filesystem.json,4159,data,X:1-150,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/final-window.json,2986,data,X:1-137,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/h1-1a-authorization.json,2449,data,X:1-68,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/h1-1a-observations.json,10440,data,X:1-347,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/h1-1b-authorization.json,1770,data,X:1-57,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/h1-1b-observations.json,4004,data,X:1-115,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/h1-4-observations.json,7035,data,X:1-190,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/h1-5-observations.json,8004,data,X:1-173,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/h1-no-disassembly-policy.json,4228,data,X:1-120,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/h1-read-only-commands.json,5511,data,X:1-129,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/i0-followup-review.json,3650,data,X:1-108,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/intake.json,2397,data,X:1-55,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/ipc-catalog.json,94182,data,X:1-3493,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/packages.json,485465,data,X:1-16276,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/payloads.json,8903,data,X:1-227,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/r05-go-live.json,5463,data,X:1-169,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/r09-fw4.json,3556,data,X:1-109,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/r1-candidate.json,6052,data,X:1-220,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/r1-reference-oracle.json,6670,data,X:1-280,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/r13-rpcd.json,3538,data,X:1-127,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/r14-httpd.json,3157,data,X:1-97,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/r15-logd.json,2881,data,X:1-98,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/replacement-boundary.json,23442,data,X:1-550,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/responsibility-candidates.json,28935,data,X:1-921,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/runtime-observations.json,36951,data,X:1-1532,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/runtime-questions.json,24364,data,X:1-607,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/service-graph.json,78050,data,X:1-2469,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/source-baseline.json,9405,data,X:1-223,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/sources.json,778261,data,X:1-18866,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.5/v1-validation.json,10497,data,X:1-363,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.6/fit-validation.json,4061,data,X:1-102,"Historical manifest, not standing authorization."
+manifests/ax3000t-stock-openwrt-25.12.6/intake.json,6281,data,X:1-160,"Historical manifest, not standing authorization."
+manifests/dnsmasq-pgo-frozen-v032.json,27238,spec,M:1-274,Machine input or fixture.
+manifests/dnsmasq-pgo-frozen-v033.json,30879,spec,M:1-321,Machine input or fixture.
+manifests/dnsmasq-pgo-frozen-v041.json,28720,spec,M:1-262,Machine input or fixture.
+manifests/dnsmasq-pgo-generate-e21245d2.json,25500,spec,M:1-234,Machine input or fixture.
+manifests/dnsmasq-pgo-generate-v032.json,25440,spec,M:1-235,Machine input or fixture.
+manifests/dnsmasq-pgo-generate-v033.json,27779,spec,M:1-256,Machine input or fixture.
+manifests/dnsmasq-pgo-generate-v041.json,28047,spec,M:1-257,Machine input or fixture.
+manifests/dnsmasq-pgo-smoke-v033.json,1221,spec,M:1-41,Machine input or fixture.
+manifests/dnsmasq-pgo-training-audit110-r3.json,9374,spec,M:1-247,Machine input or fixture.
+manifests/dnsmasq-pgo-training-v032.json,5008,spec,M:1-171,Machine input or fixture.
+manifests/dnsmasq-pgo-training-v033.json,9482,spec,M:1-247,Machine input or fixture.
+manifests/dnsmasq-pgo-use-e21245d2.json,26000,spec,M:1-237,Machine input or fixture.
+manifests/dnsmasq-pgo-use-v032.json,25966,spec,M:1-238,Machine input or fixture.
+manifests/dnsmasq-pgo-use-v033.json,28268,spec,M:1-259,Machine input or fixture.
+manifests/dnsmasq-pgo-use-v041.json,28604,spec,M:1-260,Machine input or fixture.
+manifests/r16-uci.json,1703,data,X:1-29,"Historical manifest, not standing authorization."
+manifests/r17-rpcd-core.json,1833,data,X:1-29,"Historical manifest, not standing authorization."
+manifests/r18-rpcd-plugins.json,1956,data,X:1-29,"Historical manifest, not standing authorization."
+manifests/r23-boot-path.json,2430,data,X:1-74,"Historical manifest, not standing authorization."
+manifests/r24-logd-r2.json,766,data,X:1-25,"Historical manifest, not standing authorization."
+manifests/release-25.12.5.json,2214,spec,M:1-59,Machine input or fixture.
+manifests/release-25.12.6.json,2870,spec,M:1-56,Machine input or fixture.
+manifests/round2.json,1399,data,X:1-18,"Historical manifest, not standing authorization."
+manifests/round4.json,3527,data,X:1-100,"Historical manifest, not standing authorization."
+manifests/round5.json,2498,data,X:1-55,"Historical manifest, not standing authorization."
+packaging/image/README.md,6470,reference,X:1-42 MJ:43-102,"Native image manifest, ownership and recovery."
+packaging/image/audit110-r3-final-frozen.json,29600,spec,M:1-289,Machine input or fixture.
+packaging/image/audit110-r3-final-generate.json,28417,spec,M:1-268,Machine input or fixture.
+packaging/image/audit110-r3-final-use.json,29045,spec,M:1-278,Machine input or fixture.
+packaging/image/audit110-r3-toolchain-tmp-generate.json,28075,spec,M:1-265,Machine input or fixture.
+packaging/image/audit110-r3-toolchain-use.json,28703,spec,M:1-275,Machine input or fixture.
+packaging/image/audit110-r3-v033-tmp-generate.json,28071,spec,M:1-265,Machine input or fixture.
+packaging/image/audit110-r3-v033-tmp-use.json,28699,spec,M:1-275,Machine input or fixture.
+packaging/image/ax3000t-fit-inputs.json,827,spec,M:1-16,Machine input or fixture.
+packaging/image/native-25.12.5.json,33543,spec,M:1-413,Machine input or fixture.
+packaging/image/native-25.12.6.json,37090,spec,M:1-440,Machine input or fixture.
+packaging/image/native-audit110-r3.json,155345,spec,M:1-1512,Machine input or fixture.
+packaging/image/packages-25.12.5.txt,2389,data,X:1-170,"ID map, package input or frozen receipt."
+packaging/image/packages-25.12.6.txt,2389,data,X:1-170,"ID map, package input or frozen receipt."
+packaging/kernel/mt76/README.md,4529,reference,R:1-11 M:12-36 J:37-67 M:68-119 M:120-125,"Kernel integration, operator rollback and validation."
+packaging/openwrt/owrt-dnsmasq/Makefile,5888,executable,M:1-128,"Build, package or CI rule."
+packaging/openwrt/owrt-dnsmasq/README.md,2559,frozen,RM:1-42,"Frozen packaging input, not disposable text."
+packaging/openwrt/owrt-dnsmasq/files/dnsmasq_acl.json,232,spec,M:1-15,Machine input or fixture.
+packaging/openwrt/owrt-fw4/Makefile,4443,executable,M:1-108,"Build, package or CI rule."
+packaging/openwrt/owrt-fw4/README.md,1285,reference,X:1-7 R:8-24,"Intermediate package reference, not current deployment policy."
+packaging/openwrt/owrt-httpd/Makefile,4089,executable,M:1-102,"Build, package or CI rule."
+packaging/openwrt/owrt-httpd/README.md,1306,reference,X:1-7 R:8-23,"Intermediate package reference, not current deployment policy."
+packaging/openwrt/owrt-logd/Makefile,3808,executable,M:1-98,"Build, package or CI rule."
+packaging/openwrt/owrt-logd/README.md,1251,reference,X:1-7 R:8-25,"Intermediate package reference, not current deployment policy."
+packaging/openwrt/owrt-reload-config/Makefile,4436,executable,M:1-107,"Build, package or CI rule."
+packaging/openwrt/owrt-reload-config/README.md,2171,reference,X:1-7 R:8-46,"Intermediate package reference, not current deployment policy."
+packaging/openwrt/owrt-rpcd/Makefile,4633,executable,M:1-111,"Build, package or CI rule."
+packaging/openwrt/owrt-rpcd/README.md,1212,reference,X:1-7 R:8-24,"Intermediate package reference, not current deployment policy."
+packaging/openwrt/owrt-rpcd/files/owrt-rpcd-compat.json,118,spec,M:1-9,Machine input or fixture.
+packaging/openwrt/owrt-switch/Makefile,969,executable,M:1-40,"Build, package or CI rule."
+packaging/openwrt/owrt-switch/README.md,743,reference,X:1-7 R:8-13,"Intermediate package reference, not current deployment policy."
+packaging/openwrt/owrt-ubusd/Makefile,3990,executable,M:1-87,"Build, package or CI rule."
+packaging/openwrt/owrt-uci/Makefile,4111,executable,M:1-105,"Build, package or CI rule."
+packaging/openwrt/owrt-uci/README.md,1278,reference,X:1-7 R:8-21,"Intermediate package reference, not current deployment policy."
+reports/ax3000t-stock-openwrt-25.12.5/R45_NETIFD_SCOPE.md,67059,history,X:1-1144,"Archived role, still referenced by code or frozen inputs; docs/ARCHIVE.md."
+rust-toolchain.toml,508,executable,M:1-11,"Build, package or CI rule."
+tests/reference/config-change-dispatch/README.md,1968,reference,R:1-4 M:5-14 J:15-20 R:21-29 J:30-48,Fixture scope and evidence levels.
+tests/reference/config-change-dispatch/cases/c01-first-run-emits-nothing.json,468,spec,M:1-24,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c02-modified-config-emits.json,518,spec,M:1-29,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c03-new-config-is-silent.json,556,spec,M:1-29,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c04-deleted-config-emits-once.json,557,spec,M:1-27,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c05-dotted-name-yields-empty-entry.json,583,spec,M:1-24,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c06-dotted-name-change-never-emits.json,612,spec,M:1-28,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c07-dotted-rename-to-valid-becomes-live.json,631,spec,M:1-29,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c08-var-run-uci-takes-precedence.json,550,spec,M:1-28,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c09-comment-only-change-is-invisible.json,471,spec,M:1-24,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c10-switchover-must-be-silent.json,705,spec,M:1-31,Machine input or fixture.
+tests/reference/config-change-dispatch/cases/c11-dotted-name-can-resolve-section.json,665,spec,M:1-27,Machine input or fixture.
+tests/reference/httpd/r92-deviations.json,2790,spec,M:1-24,Machine input or fixture.
+tools/benchmark/Cargo.toml,323,executable,M:1-20,"Build, package or CI rule."
+tools/benchmark/README.md,30331,reference,J:1-8 R:9-27 RM:28-169 RM:170-261 J:262-406 RM:407-436 RM:437-502,"CLI usage, measurement validity and process matrices."
+tools/dnsmasq/m5_cli_final.json,68318,spec,MJ:1-2605,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_config_inputs.json,57750,spec,MJ:1-1919,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_device_binding.json,8440,spec,MJ:1-385,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_dhcp_files.json,19384,spec,MJ:1-411,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_dhcp_network.json,5946,spec,MJ:1-175,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_dhcp_range_checklist.json,35368,spec,MJ:1-896,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_dns_cache.json,33760,spec,MJ:1-868,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_dns_endpoints.json,24306,spec,MJ:1-707,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_dns_endpoints_requirements.json,108491,spec,MJ:1-2844,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_dns_files_requirements.json,59944,spec,MJ:1-2145,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_dump.json,8646,spec,MJ:1-270,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_edns.json,15346,spec,MJ:1-432,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_filterwin2k.json,22389,spec,MJ:1-940,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_final_assets.json,3751,spec,MJ:1-36,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_final_budget.json,256,spec,MJ:1-6,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_final_families.draft.json,186178,spec,MJ:1-5446,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_final_inputs.example.json,2927,spec,MJ:1-42,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_interface_records.json,159119,spec,MJ:1-5056,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_lease_recovery.json,15313,spec,MJ:1-520,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_listeners.json,131449,spec,MJ:1-5661,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_logging_requirements.json,102587,spec,MJ:1-2525,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_loop_detect.json,6598,spec,MJ:1-201,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_option_matrix.json,58325,spec,MJ:1-2374,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_option_matrix_admission_timing.json,3330,spec,MJ:1-105,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_option_matrix_dhcp.json,79450,spec,MJ:1-3188,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_option_matrix_dhcp_v4.json,23883,spec,MJ:1-961,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_option_matrix_lease_names.json,103802,spec,MJ:1-4326,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_option_matrix_next.json,180700,spec,MJ:1-5993,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_option_matrix_tag_if.json,52296,spec,MJ:1-2469,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_option_matrix_third.json,244098,spec,MJ:1-9214,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_script_arp.json,9949,spec,MJ:1-250,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m5_tftp_errors.json,9940,spec,MJ:1-251,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m6b_perf_guard.final.json,4193,spec,MJ:1-112,Historical qualification criteria; not active agent rules.
+tools/dnsmasq/m6b_perf_guard_inputs.example.json,320,spec,MJ:1-14,Historical qualification criteria; not active agent rules.
+tools/mt7981b/README.md,1945,reference,X:1-7 R:8-14 MJ:15-21 R:22-34,Research-only scripts; preserve explicit consent and rollback.
+tools/owrt-tools/Cargo.toml,397,executable,M:1-17,"Build, package or CI rule."

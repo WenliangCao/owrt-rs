@@ -12,6 +12,7 @@ use super::wire::{
     WireError,
 };
 use crate::query_logging::{self as qlog, QueryData, QueryEvent};
+use std::borrow::Cow;
 use std::net::IpAddr;
 
 pub struct CachedAnswer {
@@ -368,7 +369,7 @@ impl CacheContext<'_> {
                 if answer.stale || answer.filtered {
                     // Add the 17-byte OPT/EDE directly. Adding an empty OPT
                     // first would retain the wrong output at the fit boundary.
-                    super::tcp_service::add_ede(
+                    super::edns_policy::add_ede(
                         packet,
                         edns_packet_max,
                         false,
@@ -1342,10 +1343,7 @@ impl CacheContext<'_> {
                 for _ in 0..header.answers {
                     let rr = super::wire::RecordRef::parse(packet, position)?;
                     position = rr.end;
-                    if rr.class != 1
-                        || rr.rrtype != 12
-                        || !rr.name()?.eq_ignore_ascii_case(&question.name)
-                    {
+                    if rr.class != 1 || rr.rrtype != 12 || !rr.owner_matches(&question.name)? {
                         continue;
                     }
                     found = true;
@@ -1409,7 +1407,7 @@ impl CacheContext<'_> {
                 || (question.qtype != 0 && local.config.cache_rr.contains(&question.qtype))
                 || local.config.cache_rr.contains(&255));
         let max_reply_ttl = cache.policy().max_reply_ttl;
-        let mut current = question.name.clone();
+        let mut current = Cow::Borrowed(&question.name);
         let mut cname_left = 10;
         let mut cname_target = None;
         let mut found = false;
@@ -1424,10 +1422,10 @@ impl CacheContext<'_> {
                     return Ok(None);
                 };
                 position = rr.end;
-                let Ok(owner) = rr.name() else {
+                let Ok(matches) = rr.owner_matches(&current) else {
                     return Ok(None);
                 };
-                if rr.class != 1 || !owner.eq_ignore_ascii_case(&current) {
+                if rr.class != 1 || !matches {
                     continue;
                 }
                 let ttl = if max_reply_ttl == 0 {
@@ -1455,7 +1453,7 @@ impl CacheContext<'_> {
                             counters,
                             local,
                             Record {
-                                name: current.clone(),
+                                name: current.as_ref().clone(),
                                 kind: Kind::Cname,
                                 negative: false,
                                 data: target
@@ -1480,7 +1478,7 @@ impl CacheContext<'_> {
                     let Ok((target, _)) = target else {
                         return Ok(None);
                     };
-                    current = target;
+                    current = Cow::Owned(target);
                     if question.qtype != 5 {
                         continue 'cname;
                     }
@@ -1565,7 +1563,7 @@ impl CacheContext<'_> {
                         counters,
                         local,
                         Record {
-                            name: current.clone(),
+                            name: current.as_ref().clone(),
                             kind,
                             negative: false,
                             data,
@@ -1636,7 +1634,7 @@ impl CacheContext<'_> {
                     counters,
                     local,
                     Record {
-                        name: current,
+                        name: current.into_owned(),
                         kind: if header.rcode() == 3 {
                             Kind::NxDomain
                         } else {

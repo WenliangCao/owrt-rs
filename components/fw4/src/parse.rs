@@ -1287,6 +1287,35 @@ mod tests {
     }
 
     #[test]
+    fn offload_device_set_is_sorted_across_zones() {
+        let mut f = fw();
+        assert!(f.inputs.is_mock());
+        f.state.defaults = Some(Defaults {
+            flow_offloading: Some(true),
+            flow_offloading_hw: Some(true),
+            ..Default::default()
+        });
+        for (zone, names) in [
+            ("inside", ["wan.2", "lan", "wan.10"]),
+            ("outside", ["lan", "WAN", "wan.2"]),
+        ] {
+            f.parse_zone(&Json::Object(vec![("name".into(), js(zone))]));
+            f.state.zones.last_mut().unwrap().related_physdevs = names.map(str::to_owned).into();
+        }
+        assert_eq!(
+            f.resolve_offload_devices(),
+            ["WAN", "lan", "wan.10", "wan.2"]
+        );
+        // Many repeated logical paths to the same lower devices.
+        let lane = &mut f.state.zones[0].related_physdevs;
+        lane.extend((0..48).map(|_| "lan".to_owned()));
+        assert_eq!(
+            f.resolve_offload_devices(),
+            ["WAN", "lan", "wan.10", "wan.2"]
+        );
+    }
+
+    #[test]
     fn primitives() {
         let f = fw();
         assert_eq!(

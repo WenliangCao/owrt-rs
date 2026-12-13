@@ -1,5 +1,8 @@
 # DNS wire 阶段：源码、实现与证据
 
+> 2026-12-12：保留本文是因为 `components/dnsmasq/src/dns/wire.rs` 引用它作源码对照。下面的“尚未完成”等状态
+> 是 2026-09-29 的情况；dnsmasq 早已随镜像发布，现状见[组件现状](../COMPONENTS.md)和[行为合同](../contracts/dnsmasq.md)。
+
 2026-09-29。状态：**wire 核心已实现并完成限定范围对照；DNS 服务替代尚未完成，性能收益尚未证明。** 本任务已取代旧 DNS 研究报告的“不完整重写”建议。
 
 接口与变体依据是 `docs/reviews/NETWORK_DNS_20260929.md` 的第 1、2、7 节。参考为镜像对应的 dnsmasq 2.93-r1 普通 nodhcpv6 包，源码归档 SHA256 `0c00d4e5c97c8306e5fb932b348b34269c9c29a0e7df0e8e82958b407092bc19`，应用该镜像两份 OpenWrt 补丁的树位于 ignored `private/network-research-20260929/dns/dnsmasq-2.93-openwrt/`。没有访问或更改物理路由器。
