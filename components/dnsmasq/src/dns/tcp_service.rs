@@ -10,9 +10,7 @@ use super::daemon::{address_policy, validate_runtime_config, DaemonError};
 use super::process::{
     apply_admitted_policy, apply_static_aliases, AddressPolicy, Admitted, ProcessError,
 };
-use super::reply::{
-    apply_known_local_nxdomain, filter_rrs, prepare_udp_reply, resize_reply, ReplyPolicy,
-};
+use super::reply::{apply_known_local_nxdomain, prepare_udp_reply, resize_reply, ReplyPolicy};
 use super::routing::{RouteReason, RoutingTable};
 use super::service::LocalDnsService;
 pub use super::tcp_upstream::TcpWait;
@@ -591,7 +589,7 @@ pub(super) fn refusal(
     let do_bit = copy_do && scan.opt.is_some_and(|opt| opt.dnssec_ok());
     let mut packet = error_reply(query, 5)?;
     if had_opt {
-        add_ede(&mut packet, edns_packet_max, do_bit, ede, out_limit)?;
+        super::edns_policy::add_ede(&mut packet, edns_packet_max, do_bit, ede, out_limit)?;
     }
     Ok(packet)
 }
@@ -741,20 +739,15 @@ fn finish_reply_with_edns(
         if decision == Admitted::Bogus {
             bogus = bogus_candidate;
         }
-        if let Some(ede) = decision.ede().or(cache_failed.then_some(0)) {
-            if find_pseudoheader(&packet, false)?.opt.is_some() {
-                add_ede(&mut packet, edns_packet_max, do_bit, ede, TCP_LIMIT)?;
-            }
-        }
-        // C's process_reply only applies configured filtering to a complete
-        // NOERROR answer. NXDOMAIN authority data and TC prefixes bypass the
-        // rrfilter branch entirely.
-        if envelope.rcode == 0 && Header::parse(&packet)?.flags & 0x0200 == 0 {
-            let filtered = filter_rrs(&mut packet, filter_rr)?.matched != 0;
-            if filtered && find_pseudoheader(&packet, false)?.opt.is_some() {
-                add_ede(&mut packet, edns_packet_max, do_bit, 17, TCP_LIMIT)?;
-            }
-        }
+        super::edns_policy::finish_admitted_reply(
+            &mut packet,
+            envelope.rcode,
+            filter_rr,
+            decision.ede().or(cache_failed.then_some(0)),
+            edns_packet_max,
+            do_bit,
+            TCP_LIMIT,
+        )?;
     }
     resize_reply(&mut packet);
     Ok(FinishedReply {
@@ -762,27 +755,6 @@ fn finish_reply_with_edns(
         bogus,
         from_upstream: true,
     })
-}
-
-/// EDE insertion/replacement follows edns0.c::add_pseudoheader, including its
-/// strict option-loop bound and relocation of a non-final OPT. Other EDNS
-/// decoration is deliberately not inferred from the UDP dispatcher.
-pub(super) fn add_ede(
-    packet: &mut Vec<u8>,
-    max: u16,
-    set_do: bool,
-    ede: u16,
-    limit: usize,
-) -> Result<(), WireError> {
-    super::edns_policy::add_pseudoheader(
-        packet,
-        max,
-        limit,
-        Some(15),
-        &ede.to_be_bytes(),
-        set_do,
-        super::edns_policy::Replace::Replace,
-    )
 }
 
 #[cfg(test)]

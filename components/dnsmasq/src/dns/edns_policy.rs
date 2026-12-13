@@ -179,6 +179,58 @@ pub fn add_pseudoheader(
     Ok(())
 }
 
+/// EDE insertion/replacement follows edns0.c::add_pseudoheader, including its
+/// strict option-loop bound and relocation of a non-final OPT. The caller supplies
+/// the transport-specific output limit and DO bit.
+pub(super) fn add_ede(
+    packet: &mut Vec<u8>,
+    max: u16,
+    set_do: bool,
+    ede: u16,
+    limit: usize,
+) -> Result<(), WireError> {
+    add_pseudoheader(
+        packet,
+        max,
+        limit,
+        Some(15),
+        &ede.to_be_bytes(),
+        set_do,
+        Replace::Replace,
+    )
+}
+
+/// Both transports decorate an admitted upstream reply in this order.
+/// Only an existing OPT gets an error. A negative response or a clipped
+/// prefix bypasses configured filtering. A match still requests EDE 17
+/// when a compression pointer prevents actual record removal.
+pub(super) fn finish_admitted_reply(
+    packet: &mut Vec<u8>,
+    rcode: u16,
+    filter_rr: &[u16],
+    policy_ede: Option<u16>,
+    maximum: u16,
+    set_do: bool,
+    limit: usize,
+) -> Result<(), WireError> {
+    let decorate = |packet: &mut Vec<u8>, code| {
+        if find_pseudoheader(packet, false)?.opt.is_some() {
+            add_ede(packet, maximum, set_do, code, limit)?;
+        }
+        Ok::<_, WireError>(())
+    };
+    if let Some(code) = policy_ede {
+        decorate(packet, code)?;
+    }
+    if rcode == 0
+        && Header::parse(packet)?.flags & 0x0200 == 0
+        && super::reply::filter_rrs(packet, filter_rr)?.matched != 0
+    {
+        decorate(packet, 17)?;
+    }
+    Ok(())
+}
+
 /// calc_subnet_opt, including positional family selection, zero-mask behavior
 /// and its assignment (not AND) to the caller's cacheable flag.
 pub fn source_subnet(config: &EdnsConfig, source: IpAddr) -> (Vec<u8>, bool, bool) {

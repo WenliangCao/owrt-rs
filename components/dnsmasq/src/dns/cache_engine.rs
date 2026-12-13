@@ -369,7 +369,7 @@ impl CacheContext<'_> {
                 if answer.stale || answer.filtered {
                     // Add the 17-byte OPT/EDE directly. Adding an empty OPT
                     // first would retain the wrong output at the fit boundary.
-                    super::tcp_service::add_ede(
+                    super::edns_policy::add_ede(
                         packet,
                         edns_packet_max,
                         false,

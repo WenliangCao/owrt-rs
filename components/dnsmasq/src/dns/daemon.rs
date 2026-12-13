@@ -20,8 +20,7 @@ use super::process::{
     AddressPrefix, ProcessError,
 };
 use super::reply::{
-    apply_known_local_nxdomain, filter_rrs, limit_udp_reply, prepare_udp_reply_from, resize_reply,
-    ReplyPolicy,
+    apply_known_local_nxdomain, limit_udp_reply, prepare_udp_reply_from, resize_reply, ReplyPolicy,
 };
 use super::routing::{RouteReason, RoutingError, RoutingTable};
 use super::service::{LocalDnsService, ServiceError};
@@ -1702,7 +1701,7 @@ impl<R: Random> DnsDaemon<R> {
                     // Reject the wire reply without rolling that state back.
                     super::process::reject_malformed_reply(&mut reply.packet)?;
                     if find_pseudoheader(&reply.packet, false)?.opt.is_some() {
-                        super::tcp_service::add_ede(
+                        super::edns_policy::add_ede(
                             &mut reply.packet,
                             self.edns_packet_max,
                             reply.flags.dnssec_ok,
@@ -1736,33 +1735,15 @@ impl<R: Random> DnsDaemon<R> {
         let mut packet = prepare_udp_reply_from(packet.into(), self.reply_policy(flags))?.packet;
         if Header::parse(&packet)?.opcode() == 0 && matches!(rcode, 0 | 3) {
             let decision = apply_admitted_policy(&mut packet, &self.policy, rcode)?;
-            if let Some(ede) = decision.ede() {
-                if find_pseudoheader(&packet, false)?.opt.is_some() {
-                    super::tcp_service::add_ede(
-                        &mut packet,
-                        self.edns_packet_max,
-                        flags.dnssec_ok,
-                        ede,
-                        usize::from(self.edns_packet_max),
-                    )?;
-                }
-            }
-            // forward.c skips the configured rrfilter for non-NOERROR
-            // replies and for upstream TC packets. Filtering either case
-            // would mutate a negative authority or a clipped prefix that C
-            // deliberately returns untouched.
-            if rcode == 0 && Header::parse(&packet)?.flags & 0x0200 == 0 {
-                let filtered = filter_rrs(&mut packet, &self.filter_rr)?.matched != 0;
-                if filtered && find_pseudoheader(&packet, false)?.opt.is_some() {
-                    super::tcp_service::add_ede(
-                        &mut packet,
-                        self.edns_packet_max,
-                        flags.dnssec_ok,
-                        17,
-                        usize::from(self.edns_packet_max),
-                    )?;
-                }
-            }
+            super::edns_policy::finish_admitted_reply(
+                &mut packet,
+                rcode,
+                &self.filter_rr,
+                decision.ede(),
+                self.edns_packet_max,
+                flags.dnssec_ok,
+                usize::from(self.edns_packet_max),
+            )?;
         }
         resize_reply(&mut packet);
         let clipped = packet.len() > usize::from(recipient.client.udp_limit);
