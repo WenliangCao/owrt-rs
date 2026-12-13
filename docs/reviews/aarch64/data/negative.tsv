@@ -1,0 +1,14 @@
+symbol	from	to	caught_at_case
+memcmp	x5, x5, #56	x5, x5, #48	716
+memrchr	x3, x3, #15	x3, x3, #14	4114
+script_hexlify	0123456789abcdef	0123456789abCdef	155
+nla_ok	ok nla_ok, ldrh, 4	ok nla_ok, ldrh, 5	14
+nlmsg_ok	ok nlmsg_ok, ldr, 16	ok nlmsg_ok, ldr, 17	50
+nla_find	w4, w4, #0x3fff	w4, w4, #0x7fff	10
+ucv_type	w1, w1, #15	w1, w1, #7	34
+cw2ecw	mov     w0, #32	mov     w0, #31	1
+olbc_rates	v3.16b, #12	v3.16b, #13	13
+strlen	sub     x0, x0, #1	sub     x0, x0, #2	1
+strcmp	sub     w0, w2, w3	sub     w0, w3, w2	3
+strncmp	2:  mov     w0, w5	2:  neg     w0, w5	8
+adler32_z	.byte 16,15,14	.byte 15,15,14	18
