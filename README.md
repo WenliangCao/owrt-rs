@@ -10,6 +10,7 @@
 | 想知道 | 看这里 |
 |---|---|
 | 各组件现状、历史缺陷、验证手段 | [组件现状](docs/COMPONENTS.md) |
+| PR 门禁、实验与覆盖缺口 | [CI 验证账本](docs/CI.md) |
 | 构建、发布、升级 | [发布与维护](docs/RELEASE.md) |
 | 断网或无法启动 | [救援手册](docs/RUNBOOK_AX3000T_RECOVERY.md) |
 | 硬件卸载、驱动、平台测量 | [MT7981B 知识库](docs/platform/mt7981b/README.md) |
