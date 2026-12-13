@@ -127,3 +127,44 @@ pub fn recv_into(
     };
     Ok((n as usize, received))
 }
+
+/// Reuse this module's checked Linux LP64 msghdr for IPv6 packet information
+/// plus hop limit. An IPv6 endpoint cannot deliver SCM_RIGHTS.
+pub(crate) fn recv_ipv6(
+    fd: &crate::odhcp6c::Endpoint,
+    buf: &mut [u8],
+    source: &mut [u8; 28],
+    control: &mut [u8; 64],
+) -> io::Result<Option<(usize, usize)>> {
+    use std::os::fd::AsRawFd;
+    let mut vector = IoVec {
+        base: buf.as_mut_ptr(),
+        len: buf.len(),
+    };
+    let mut msg = MsgHdr {
+        name: source.as_mut_ptr(),
+        namelen: 28,
+        iov: &mut vector,
+        iovlen: 1,
+        control: control.as_mut_ptr(),
+        controllen: control.len(),
+        flags: 0,
+    };
+    // SAFETY: endpoint is borrowed for this call, vector, name and control
+    // are distinct exclusive initialized byte buffers of the lengths given.
+    // recvmsg copies data to opaque byte pointers (no aligned dereferences);
+    // the 32-bit musl count slots have zero high padding on these targets.
+    let n = unsafe { recvmsg(fd.as_raw_fd(), &mut msg, 0x40) };
+    if n < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // MSG_TRUNC or MSG_CTRUNC, or a peer without a full sockaddr_in6.
+    if msg.flags & (32 | 8) != 0
+        || msg.namelen != 28
+        || n as usize > buf.len()
+        || msg.controllen > control.len()
+    {
+        return Ok(None);
+    }
+    Ok(Some((n as usize, msg.controllen)))
+}

@@ -24,6 +24,7 @@ const COMPONENTS: &[&str] = &[
     "dnsmasq/platform",
     "dnsmasq",
     "odhcpd",
+    "odhcp6c",
 ];
 /// Business roots, even when a platform binary adapter invokes them. Forbid
 /// is deliberately stronger than deny: no descendant may opt out.
@@ -43,6 +44,7 @@ const BUSINESS_ROOTS: &[&str] = &[
     "logd/src/main.rs",
     "netifd/src/lib.rs",
     "netifd/src/main.rs",
+    "odhcp6c/src/main.rs",
 ];
 // These require external inputs or measure timing. Everything else ignored by
 // dnsmasq must actually run in a private namespace, even after a module rename.
@@ -342,7 +344,17 @@ fn verify_private(log: &Path, expected: &BTreeSet<String>) -> Result<()> {
 }
 
 fn verify_suite(name: &str, step: &str, log: &Path) -> Result<()> {
-    let ignored = test_evidence(log)?;
+    let mut ignored = test_evidence(log)?;
+    if name == "components-odhcp6c" && matches!(step, "test-default" | "test-all-features") {
+        // This comparator consumes hash-pinned upstream archives. The
+        // standalone verifier runs the exact test and checks its output.
+        // Require it to be listed; leave every other ignored name to the
+        // usual rejection path below.
+        ensure!(
+            ignored.remove("client::oracle::offline_reference"),
+            "missing odhcp6c external reference test: {step}"
+        );
+    }
     if !matches!(name, "components-dnsmasq" | "components-odhcpd") {
         for case in ignored {
             ensure!(
@@ -950,6 +962,31 @@ mod tests {
         assert_eq!(executed.len(), 1);
         assert!(executed[0].contains(&name.to_owned()));
         assert!(executed[0].contains(&"--exact".to_owned()));
+    }
+
+    #[test]
+    fn odhcp6c_external_case_is_required_and_narrowly_classified() {
+        let dir = TempDir::new("odhcp6c-classification");
+        let log = dir.path().join("test.log");
+        let valid = "test client::oracle::offline_reference ... ignored, needs C source\n\
+                     test result: ok. 1 passed; 0 failed; 1 ignored;";
+        std::fs::write(&log, valid).unwrap();
+        for step in ["test-default", "test-all-features"] {
+            verify_suite("components-odhcp6c", step, &log).unwrap();
+        }
+        assert!(verify_suite("components-netifd", "test-default", &log).is_err());
+        assert!(verify_suite("components-odhcp6c", "example-other", &log).is_err());
+        for bad in [
+            valid.replace("offline_reference", "offline_reference_other"),
+            format!(
+                "test lost ... ignored\n{}",
+                valid.replace("1 ignored", "2 ignored")
+            ),
+            "test result: ok. 1 passed; 0 failed; 0 ignored;".into(),
+        ] {
+            std::fs::write(&log, bad).unwrap();
+            assert!(verify_suite("components-odhcp6c", "test-default", &log).is_err());
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! RFC 1321 compatibility digest for change detection and rpcd file.md5.
-//! This compatibility primitive is not used for authentication.
+//! Never authenticate with a bare digest. The opt-in DHCPv6 client also
+//! uses this primitive *inside* the legacy RFC 2104 HMAC construction.
 use std::io::{self, Read};
 
 /// RFC 1321 MD5 over an in-memory slice.
