@@ -36,12 +36,13 @@ read_duty() {
     case "$value" in ''|*[!0-9]*) return 1 ;; esac
     echo "$value"
 }
-# Overwrite only a value this run left there; a write may be cut short, so either end counts.
+# Overwrite only the value this run last confirmed. While a write is unconfirmed, either end
+# of it counts.
 set_duty() {
     now=$(read_duty) || return 1
     [ "$now" = "$duty_old" ] || [ "$now" = "$duty_new" ] || return 1
     duty_old=$now duty_new=$1
-    echo "$1" > "$duty" && [ "$(read_duty)" = "$1" ]
+    echo "$1" > "$duty" && [ "$(read_duty)" = "$1" ] && duty_old=$1
 }
 
 # Preflight. Anything that cannot be read is a refusal, not an assumption.
@@ -128,7 +129,7 @@ restore() {
             bad="$bad hold-off"
         fi
     fi
-    [ -z "$uses_w" ] || set_duty "$was" || bad="$bad beacon-filter"
+    [ -z "$uses_w" ] || [ "$(read_duty)" = "$was" ] || set_duty "$was" || bad="$bad beacon-filter"
     [ -z "$bad" ]
 }
 finish() {

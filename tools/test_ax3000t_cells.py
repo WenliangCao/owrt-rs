@@ -62,7 +62,8 @@ CAPTURE = PRELUDE + """
 fails capture && exit 1
 fails empty && exit 0
 [ -e "$R/intrude" ] && { cat "$R/intrude" >> "$R/staged"; rm "$R/intrude"; }
-[ -e "$R/intrude-duty" ] && mv "$R/intrude-duty" "$R/sys/module/mt7915e/parameters/obss_bcn_duty_ms"
+d="$R/intrude-duty.$(cat "$R/calls/capture")"
+[ -e "$d" ] && mv "$d" "$R/sys/module/mt7915e/parameters/obss_bcn_duty_ms"
 echo "begin 1"; echo "end 2"
 """
 
@@ -227,10 +228,22 @@ class CellsTest(unittest.TestCase):
         self.assertIn("unstage", self.log())
 
     def test_filter_changed_by_another_writer_is_kept(self):
-        (self.root / "intrude-duty").write_text("55\n")
-        self.run_cells("W", code=3)
-        self.assertIn("beacon-filter", self.log())
-        self.assertEqual(self.duty.read_text(), "55\n")
+        # The 3rd endpoint opens the second cell; values this run wrote earlier are no exception.
+        for cells, first, call, theirs in [("W", 7, 1, 55), ("W V", 0, 3, 10000),
+                                           ("V W", 10000, 3, 0), ("W V", 7, 3, 10000)]:
+            with self.subTest(cells=cells, first=first, theirs=theirs):
+                self.fresh()
+                self.duty.write_text(f"{first}\n")
+                (self.root / f"intrude-duty.{call}").write_text(f"{theirs}\n")
+                self.run_cells(cells, code=3)
+                self.assertIn("beacon-filter", self.log())
+                self.assertNotIn("restored", self.log())
+                self.assertEqual(self.duty.read_text(), f"{theirs}\n")
+
+    def test_filter_already_back_at_the_original_needs_no_takeover(self):
+        (self.root / "intrude-duty.1").write_text("7\n")
+        self.run_cells("W", code=1)
+        self.assert_original()
 
     def test_foreign_change_in_default_cell_still_restores(self):
         (self.root / "intrude").write_text(OTHER)
