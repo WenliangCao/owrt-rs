@@ -61,6 +61,12 @@ class FieldTest(unittest.TestCase):
             p = subprocess.run([*CAPTURE, *inputs], env={}, capture_output=True, timeout=10)
             self.assertEqual((p.returncode, p.stdout), (2, b""))
 
+    def test_cells_refuses_without_approval(self):
+        out = self.root / "cells"
+        p = subprocess.run(["sh", str(LAB / "cells.sh"), str(out), CAPTURE[1]], env={},
+                           capture_output=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout, out.exists()), (2, b"", False))
+
     def test_window(self):
         a, b = self.endpoint(0), self.endpoint(1)
         result = self.cli("window", a, b, 100)
