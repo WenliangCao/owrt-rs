@@ -1620,7 +1620,6 @@ pub struct Response<'a, W: Write> {
     code: i32,
     chunked: bool,
     disable_chunked: bool,
-    headers_done: bool,
 }
 
 impl<'a, W: Write> Response<'a, W> {
@@ -1634,7 +1633,6 @@ impl<'a, W: Write> Response<'a, W> {
             code: 200,
             chunked: false,
             disable_chunked: false,
-            headers_done: false,
         }
     }
 
@@ -1699,7 +1697,6 @@ impl<'a, W: Write> Response<'a, W> {
 
     /// End of headers.
     pub fn end_headers(&mut self) -> io::Result<()> {
-        self.headers_done = true;
         self.out.write_all(b"\r\n")
     }
 

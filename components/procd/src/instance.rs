@@ -284,8 +284,6 @@ impl Instance {
             || self.trace != new.trace
             || self.no_new_privs != new.no_new_privs
             || self.jail != new.jail
-            || self.jail.mount != new.jail.mount
-            || self.jail.setns != new.jail.setns
             // A self-managed watchdog is excluded from the comparison, so a
             // service that set its own mode/timeout is not restarted by the
             // next `set` carrying the original values.
