@@ -19,6 +19,21 @@ pub fn lookups() -> impl Fn() -> String {
 #[path = "../../benchmark/src/cpu_clock.rs"]
 mod cpu_clock;
 
+pub fn report() -> serde_json::Value {
+    serde_json::Value::Array(
+        (0..256)
+            .map(|i| {
+                serde_json::json!({
+                    "z": i,
+                    "中": {"z": "\u{1f600}\n", "a": [[], {}, false, null]},
+                    "é": {"k": "\u{0}\u{7f}", "b": 1},
+                    "a": "ascii",
+                })
+            })
+            .collect(),
+    )
+}
+
 pub fn samples() -> Vec<i64> {
     let samples: Vec<i64> = (1..=100_000).collect();
     assert_eq!(
@@ -66,6 +81,18 @@ fn measure<T>(name: &str, n: u32, run: impl Fn() -> T) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--verify-json") {
+        let value = report();
+        for s in [
+            util::line_json,
+            util::pretty_json,
+            util::pretty_json_unicode,
+            util::canonical_json,
+        ] {
+            println!("{}", s(&value));
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--verify-map") {
         let root = util::repo();
         let data =
@@ -82,6 +109,11 @@ fn main() {
     }
     measure("history", 60, lookups());
     measure("hex-32", 50_000, || util::hex(black_box(&[0xb3; 32])));
+    let value = report();
+    measure("report-line", 180, || util::line_json(black_box(&value)));
+    measure("report-canonical", 180, || {
+        util::canonical_json(black_box(&value))
+    });
     let samples = samples();
     measure("mean-samples-100000", 80, || {
         stats::mean_samples(black_box(&samples)).unwrap()

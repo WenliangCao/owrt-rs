@@ -6,6 +6,7 @@ Fresh snapshots and raw measurements are kept in NEW_OUTPUT, not in Git.
 """
 import argparse
 import csv
+import json
 import math
 import os
 from pathlib import Path
@@ -126,6 +127,18 @@ def measure(output, roots, cpu, group, writer):
         writer.writerow([group, key, baseline[key], *stats(old), *stats(new), wins])
 
 
+def compare_report(tree):
+    rows = [{"z": i, "中": {"z": "😀\n", "a": [[], {}, False, None]},
+             "é": {"k": "\0\x7f", "b": 1}, "a": "ascii"} for i in range(256)]
+    styles = [{}, {"indent": 2}, {"indent": 2, "ensure_ascii": False},
+              {"sort_keys": True, "separators": (",", ":")}]
+    expected = "".join(json.dumps(rows, **style) + "\n" for style in styles).encode()
+    data = sp.check_output([executable(tree, HISTORY, "history_time"), "--verify-json"], timeout=60)
+    if data != expected:
+        raise ValueError("different JSON report bytes")
+    print(len(data), "report bytes checked against Python", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
@@ -185,6 +198,7 @@ def main():
         for crate, example in sorted(build.union(memory)):
             cargo(tree / crate, "build", "--quiet", "--release", "--example", example)
         if "history" in args.groups:
+            compare_report(tree)
             sp.run([executable(tree, HISTORY, "history_time"), "--verify-map"],
                    check=True, timeout=180)
         for crate, example in memory:

@@ -1,4 +1,33 @@
-// check_records.py prepends the isolated firmware helper and country encoder.
+// check_records.py prepends the isolated formatting and reply projections.
+#[path = "../../rpcd/src/reply.rs"]
+#[allow(
+    dead_code,
+    reason = "only one successful DATA frame is emitted in this example"
+)]
+mod reply;
+struct Entry {
+    ssid: [u8; 33],
+}
+
+fn ssids() -> Vec<Entry> {
+    (0..=33)
+        .map(|n| {
+            let mut ssid = [255; 33];
+            if n < ssid.len() {
+                ssid[n] = 0;
+            }
+            Entry { ssid }
+        })
+        .collect()
+}
+
+fn wire(reply: &Reply) -> &[u8] {
+    assert_eq!((reply.code, reply.data.len()), (status::OK, 1));
+    let bytes = reply.data.single().unwrap();
+    assert_eq!(&reply.data[0], bytes);
+    assert!(reply.data.iter().eq([bytes]));
+    bytes
+}
 use owrt_odhcpd::config::{Config, PoolConfig};
 use owrt_odhcpd::leases::{audit, Lease, LeaseAddress, LeaseKind, StateFiles};
 use owrt_odhcpd::model::Clock;
@@ -62,12 +91,28 @@ fn verify() {
         stdout.write_all(bytes).unwrap();
     };
     for cur in ["", "D", "DE-extra", "??", "é", "de"] {
-        emit(country_payload(cur).payload());
+        emit(wire(&finish(country_payload(cur))));
     }
     assert_eq!(iw::IWINFO_ISO3166_NAMES.len(), 247);
     for item in &iw::IWINFO_ISO3166_NAMES {
         let code = item.iso3166.to_be_bytes();
-        emit(country_payload(std::str::from_utf8(&code).unwrap()).payload());
+        let cur = std::str::from_utf8(&code).unwrap();
+        emit(wire(&finish(country_payload(cur))));
+    }
+    let entries = ssids();
+    for n in 0..=entries.len() {
+        emit(wire(&ssid_reply(&entries[..n])));
+    }
+    for code in (0..=127).chain([0xe9, 0x4e2d, 0x1f600]) {
+        let c = char::from_u32(code).unwrap();
+        let want = match c {
+            '<' | '>' | '&' | '"' | '\'' => format!("&#x{code:02x};"),
+            _ => c.to_string(),
+        };
+        let sample = format!("日{c}🙂");
+        let text = html_escape(&sample);
+        assert_eq!(text, format!("日{want}🙂"));
+        emit(text.as_bytes());
     }
     for n in 0..=128 {
         for m in [1, 3, 16, 139] {
@@ -178,9 +223,21 @@ pub fn run() {
     if std::env::args().nth(1).as_deref() == Some("--verify") {
         return verify();
     }
+    let entries = ssids();
+    super::measure("raw-ssids", 10_000, || ssid_reply(black_box(&entries)));
+    for (kind, body) in [
+        ("plain", "/index.html"),
+        ("quoted", "<a href='x'>&\"</a>"),
+        ("utf8", "a日é>🙂"),
+    ] {
+        let sample = body.repeat(32);
+        super::measure(&format!("escape-{kind}"), 4000, || {
+            html_escape(black_box(&sample))
+        });
+    }
     for cur in ["", "DE"] {
         super::measure(&format!("country-{}", cur.len()), 500, || {
-            country_payload(black_box(cur)).into_payload()
+            finish(country_payload(black_box(cur)))
         });
     }
     for (n, m, k) in [

@@ -56,6 +56,7 @@ pub fn render<'a>(rows: &'a [Lease], cfg: &'a Config, clock: Clock) -> impl Size
                fragment(iw, "pub struct Iso3166Label {", "/// struct iwinfo_hardware_id"),
                fragment((rpc / "iwinfo/tables.rs").read_text(), "const fn l(",
                         "/// Label lookup by the packed two-letter code")]
+    adapter += [fragment(iw, "pub fn cstr(", "\n}\n"), "\n}\n"]
     if "fn country_payload(" in obj:
         adapter += ["}\nuse iw as tables;\n", fragment(obj, "fn country_payload(", "fn countrylist(")]
     else:
@@ -70,12 +71,25 @@ pub fn render<'a>(rows: &'a [Lease], cfg: &'a Config, clock: Clock) -> impl Size
                 raise ValueError(old)
             body = body.replace(old, new)
         adapter += [fragment(iw, "pub struct CountryEntry {", "/// struct iwinfo_iso3166_label"),
-                    fragment(iw, "pub fn cstr(", "\n}\n"), "\n}\n}\n",
+                    "}\n",
                     "mod nl80211 { use super::iw::*;\n",
                     fragment(nl, "pub fn countrylist(", "/// struct nl80211_modes;"),
-                    "}\nuse owrt_ubus::blob::MsgType;\n",
-                    fragment(obj, "fn add_bytes(", "fn mac_str("),
+                    "}\n",
                     "fn country_payload(cur: &str) -> BlobBuf {\n", body, "b\n}\n"]
+    if "fn add_bytes(" in obj:
+        adapter += ["use owrt_ubus::blob::MsgType;\n", fragment(obj, "fn add_bytes(", "fn mac_str(")]
+    # Use the exact SSID projection and success handoff. There is no
+    # device enumeration or backend call in these disposable adapters.
+    ssid = fragment(obj, "let ssid = iw::cstr(&e.ssid);", 'b.msg_string("bssid", &mac_str(&e.mac));')
+    end = fragment(fragment(obj, "fn countrylist(", "fn phyname("), "    close();", "\n}")
+    if end.count("Reply::") != 1:
+        raise ValueError(end)
+    adapter += ["use owrt_ubus::status;\nuse reply::Reply;\n",
+                "fn finish(b: BlobBuf) -> Reply {\n", end.removeprefix("    close();"), "\n}\n",
+                "fn ssid_reply(rows: &[Entry]) -> Reply {\nlet mut b = BlobBuf::new();\n",
+                "for e in rows {\n", ssid, "\n}\nfinish(b)\n}\n"]
+    http = (root / "httpd/src/http.rs").read_text()
+    adapter.append(fragment(http, "pub fn html_escape(", "#[cfg(test)]"))
     (examples / "records_cases.rs").write_text(
         "".join(adapter) + (HERE / "records_cases.rs").read_text())
     for suffix in ("time", "heap"):
