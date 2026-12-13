@@ -233,6 +233,46 @@ def host_source_trial(tree, rev, prior=False):
     return trials(tree, sha, [('dnsmasq', 'main.rs', *row, filters) for row in edits])
 
 
+def interface_cases():
+    # As in the reply controls, freeze main and vary only the test module.
+    edits = [
+        ("metric-width", 'b.msg_u32("metric", self.metric);',
+         'b.msg_u16("metric", self.metric as u16);'),
+        ("duplicate-dynamic", 'b.msg_bool("dynamic", self.dynamic);',
+         'b.msg_bool("dynamic", self.dynamic).msg_bool("dynamic", self.dynamic);'),
+        ("missing-neighbors", 'let a = b.msg_open_array("neighbors");\n'
+         '        self.config_ip.dump_neighbors(b, enabled);',
+         'let a = b.msg_open_array("neighbor");\n        self.config_ip.dump_neighbors(b, enabled);'),
+        ("inactive-kind", 'b.msg_open_table("inactive")', 'b.msg_open_array("inactive")'),
+        ("data-kind", 'b.msg_open_table("data")', 'b.msg_open_array("data")'),
+        ("addresses-update", 'b.msg_string("", "addresses");', 'b.msg_string("", "address");'),
+        ("overwrite-routes", 'self.updated & updated::ROUTE', 'self.updated & updated::PREFIX'),
+        ("inactive-dns", 'let a = b.msg_open_array("dns-server");\n'
+         '        self.config_ip.dump_dns_servers(b, false);',
+         'let a = b.msg_open_array("dns");\n        self.config_ip.dump_dns_servers(b, false);'),
+        ("setup-pending", 'self.state == State::Setup', 'self.state == State::Teardown'),
+        ("address-order", 'self.config_ip.dump_addresses(b, false, enabled);\n'
+         '        self.proto_ip.dump_addresses(b, false, enabled);',
+         'self.proto_ip.dump_addresses(b, false, enabled);\n'
+         '        self.config_ip.dump_addresses(b, false, enabled);'),
+        ("address-mask", 'b.msg_u32("mask", a.mask as u32);', 'b.msg_u32("mask", 0);'),
+        ("empty-source", 'b.msg_string("source", &format!("{}/{}", r.source, r.sourcemask));', ''),
+        ("phantom-mtu", 'if r.flags & devroute::MTU != 0 {', 'if true {'),
+        ("discard-inactive-default", 'self.no_defaultroute == enabled && r.mask == 0',
+         'self.no_defaultroute && r.mask == 0'),
+        ("reverse-mask", 'b.mask.cmp(&a.mask)', 'a.mask.cmp(&b.mask)'),
+        ("reverse-table", 'a.table.cmp(&b.table)', 'b.table.cmp(&a.table)'),
+        ("reverse-source", 'key_bytes(a.source).cmp(&key_bytes(b.source))',
+         'key_bytes(b.source).cmp(&key_bytes(a.source))'),
+        ("compare-family", 'key_bytes(a.target).cmp(&key_bytes(b.target))',
+         'a.target.cmp(&b.target)'),
+        ("compare-gateway", 'key_bytes(a.target).cmp(&key_bytes(b.target))',
+         'key_bytes(a.target).cmp(&key_bytes(b.target)).then(a.nexthop.cmp(&b.nexthop))'),
+        ("empty-error-data", 'if !err.data.is_empty() {', 'if true {'),
+    ]
+    return [('netifd', 'interface.rs', *row, ['interface::tests::']) for row in edits]
+
+
 def location(tree, crate):
     return tree / ("tools" if crate == "owrt-tools" else "components") / crate
 
@@ -269,6 +309,8 @@ def boundary_trial(tree, rev, rows, tests=None):
 
 def test(tree, crate, filters, log):
     flags = ["--lib"] if crate in ("procd", "ubus", "dnsmasq") else []
+    if crate == "netifd":
+        flags = ["--bin", "netifd-rs"]
     if crate == "dnsmasq" and filters and filters[0].startswith("daemon::"):
         flags = ["--bin", "dnsmasq-rs"]
     try:
@@ -345,6 +387,10 @@ def main():
     prior = boundary_trial(root / "released-replies", "9ff2a206", reply_cases())
     current = boundary_trial(root / "current-replies", "9ff2a206", reply_cases(), args.candidate)
     if current != len(reply_cases()):
+        raise ValueError((prior, current))
+    prior = boundary_trial(root / "old-status", "9ff2a206", interface_cases())
+    current = boundary_trial(root / "current-status", "9ff2a206", interface_cases(), args.candidate)
+    if current != len(interface_cases()):
         raise ValueError((prior, current))
     prior = host_source_trial(root / "prior-hosts", args.candidate, prior=True)
     current = host_source_trial(root / "current-hosts", args.candidate)
