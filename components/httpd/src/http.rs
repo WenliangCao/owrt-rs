@@ -1915,14 +1915,22 @@ pub fn url_decode(input: &str) -> Option<Vec<u8>> {
 /// byte.
 pub fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' | '&' | '\'' | '<' | '>' => {
-                out.push_str(&format!("&#x{:02x};", c as u32));
-            }
-            c => out.push(c),
-        }
+    let mut start = 0;
+    for (index, byte) in s.bytes().enumerate() {
+        let escaped = match byte {
+            b'"' => "&#x22;",
+            b'&' => "&#x26;",
+            b'\'' => "&#x27;",
+            b'<' => "&#x3c;",
+            b'>' => "&#x3e;",
+            _ => continue,
+        };
+        // A matched ASCII byte always starts and ends on UTF-8 boundaries.
+        out.push_str(&s[start..index]);
+        out.push_str(escaped);
+        start = index + 1;
     }
+    out.push_str(&s[start..]);
     out
 }
 
@@ -3178,6 +3186,7 @@ mod tests {
             "&#x3c;a href=&#x27;x&#x27;&#x3e;&#x26;&#x22;&#x3c;/a&#x3e;"
         );
         assert_eq!(html_escape("/nope.txt?a=1"), "/nope.txt?a=1");
+        assert_eq!(html_escape("é<中>🙂"), "é&#x3c;中&#x3e;🙂");
     }
 
     #[test]
