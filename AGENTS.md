@@ -25,8 +25,16 @@ workloads to the release (and C for claims against it); quantify trade-offs and
 call sub-floor effects unresolved. For research or difficult debugging use
 `docs/RESEARCH_GUIDANCE_FROM_FABLE.md`.
 
+Performance claims need a committed benchmark that reproduces them with one
+command. Device end-to-end results outrank microbenchmarks.
+
+Kernel, device tree and driver changes are in scope when a problem measured on
+the device justifies them. Prefer configuration and focused patches to rewrites.
+
 ## Dependencies
 
 Prefer std and rustix. Justify added crates by risk, code saved and size. For
 Rust changes use `docs/RUST_GUIDELINES.md`. Build only on `ssh oracle` or CI;
-the Mac is for editing and formatting. Never clean the shared cache.
+the Mac is for editing and formatting. Check that `cargo -V` reports
+`huacnlee/cargo` (except decision 0020's frozen product). Never override the
+target directory or clean the shared cache.
