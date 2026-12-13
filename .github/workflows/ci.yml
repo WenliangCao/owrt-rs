@@ -4,19 +4,30 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      mutations:
+        description: Run the offline five-component mutation controls after host tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# Only superseded revisions of the same PR share a cancellation group.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   host-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Release input tests archive the exact frozen product revisions.
           fetch-depth: 0
+          persist-credentials: false
       - name: rust toolchain (pinned by rust-toolchain.toml)
         id: rust
         run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
@@ -24,23 +35,36 @@ jobs:
         with:
           toolchain: ${{ steps.rust.outputs.channel }}
           components: rustfmt, clippy
+          targets: aarch64-unknown-linux-musl
       - name: install verified huacnlee/cargo
         run: sh tools/install_cargo.sh
+      - run: make check-toolchain check-toolchain-negative
       - name: host deps (rpcd, fw4 and dnsmasq namespace tests)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libcrypt-dev nftables iproute2 util-linux
-      - name: cache shared Rust artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        run: |
+          packages=(libcrypt-dev nftables iproute2 util-linux)
+          if ! dpkg -s "${packages[@]}" >/dev/null 2>&1 || ! command -v nft >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq "${packages[@]}"
+          fi
+      - name: restore shared Rust artifacts
+        id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cargo/targets
-          key: cargo-0.103.0-1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.channel }}-${{ hashFiles('components/**/Cargo.lock', 'tools/benchmark/Cargo.lock') }}-${{ github.sha }}
+          key: cargo-0.103.0-1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.channel }}-${{ hashFiles('components/**/Cargo.lock', 'tools/**/Cargo.lock') }}-${{ hashFiles('components/**/Cargo.toml', 'tools/**/Cargo.toml', 'components/**/*.rs', 'tools/owrt-tools/**/*.rs', 'tools/benchmark/**/*.rs', 'tools/install_cargo.sh') }}
           restore-keys: |
-            cargo-0.103.0-1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.channel }}-${{ hashFiles('components/**/Cargo.lock', 'tools/benchmark/Cargo.lock') }}-
+            cargo-0.103.0-1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.channel }}-${{ hashFiles('components/**/Cargo.lock', 'tools/**/Cargo.lock') }}-
             cargo-0.103.0-1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.channel }}-
+      - name: Check tools and AArch64 musl release configuration
+        run: make -j2 check-tools check-target
       - name: default and feature tests, isolated process tests, examples and Clippy
-        run: make test check-rust fmt-check check-benchmark
+        run: make fmt-check test check-rust check-benchmark
+      - name: Verify mutation sensitivity on a disposable archive
+        if: inputs.mutations
+        run: python3 -B tools/audit/mutate.py --current-only "$RUNNER_TEMP/mutations"
       - name: preserve host warning and test diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -49,6 +73,20 @@ jobs:
           path: work/out/rust-host/*
           if-no-files-found: warn
           retention-days: 30
-      - run: make check-toolchain
-      - run: make check-toolchain-negative
-      - run: make check-tools
+      - name: preserve mutation controls and assertion failures
+        if: always() && inputs.mutations
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-logs-${{ github.sha }}
+          path: ${{ runner.temp }}/mutations/new/*.log
+          if-no-files-found: error
+          retention-days: 7
+      - name: save reusable main cache
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/targets
+          key: ${{ steps.cache.outputs.cache-primary-key }}

@@ -3,10 +3,8 @@
 //! Crates compile as the calling user; only already-built test executables
 //! of privileged suites cross the sudo boundary, through `run-test`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-
-use regex::Regex;
 
 use crate::util::{self, bail, ensure, strings, Args, Env, Result};
 
@@ -28,7 +26,7 @@ const COMPONENTS: [&str; 14] = [
 ];
 /// Business roots, even when a platform binary adapter invokes them. Forbid
 /// is deliberately stronger than deny: no descendant may opt out.
-const BUSINESS_ROOTS: [&str; 13] = [
+const BUSINESS_ROOTS: [&str; 14] = [
     "dnsmasq/src/lib.rs",
     "dnsmasq/src/main.rs",
     "fw4/src/lib.rs",
@@ -38,22 +36,26 @@ const BUSINESS_ROOTS: [&str; 13] = [
     "ubusd/src/main.rs",
     "ubus/src/lib.rs",
     "uci/src/lib.rs",
+    "uci/src/cli.rs",
     "httpd/src/main.rs",
     "logd/src/main.rs",
     "netifd/src/lib.rs",
     "netifd/src/main.rs",
 ];
-/// Ignored tests that need only the namespace our runner supplies; the rest
-/// need an independently built exact-C oracle or corpus.
-const DNS_NAMESPACE_PREFIXES: [&str; 8] = [
-    "net::",
-    "interfaces::",
-    "interfaces_ipv4::",
-    "listeners::",
-    "tftp_listener::",
-    "dhcp::service::",
-    "tftp_admission_tests::",
-    "tests::dns_listener_factories_preserve_bound_ipv4_policy_on_rebind",
+// These require external inputs or measure timing. Everything else ignored by
+// dnsmasq must actually run in a private namespace, even after a module rename.
+const DNS_EXTERNAL: &[&str] = &[
+    "config::dns::tests::dns_config_acceptance_matches_c",
+    "config::loader::tests::cli_include_acceptance_matches_c",
+    "config::records::tests::local_record_acceptance_matches_c",
+    "config::tests::scalar_config_acceptance_matches_c",
+    "dns::cache::reverse_transfer_tests::exact_c_reverse_transfer_probe",
+    "dns::cache::transfer_tests::exact_c_transfer_probe",
+    "dns::daemon::cache_tests::exact_c_oracle_driver",
+    "dns::daemon::lease_cache_tests::exact_c_lease_cache_driver",
+    "dns::daemon::stale_tests::exact_c_stale_driver",
+    "dns::resilience_integration_tests::ab_tcp_blackhole_measurement",
+    "dns::resilience_integration_tests::ab_udp_loss_measurement",
 ];
 
 fn linux_only() -> Result<()> {
@@ -66,12 +68,19 @@ fn linux_only() -> Result<()> {
 
 /// Rejects weakening a business root before a compiler can hide the change.
 fn verify_business_boundaries(root: &Path, roots: &[&str]) -> Result<()> {
-    static FORBID: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^\s*#!\[forbid\(unsafe_code\)\]\s*$").unwrap());
     for relative in roots {
         let source = util::read_text(&root.join("components").join(relative))?;
         ensure!(
-            FORBID.is_match(&source),
+            source.lines().map(str::trim).find(|line| {
+                !line.is_empty()
+                    && !line.starts_with("//")
+                    && !matches!(
+                        *line,
+                        "#![deny(clippy::undocumented_unsafe_blocks)]"
+                            | "#![deny(unsafe_op_in_unsafe_fn)]"
+                            | "#![cfg_attr(target_os = \"linux\", deny(warnings))]"
+                    )
+            }) == Some("#![forbid(unsafe_code)]"),
             "business root must retain #![forbid(unsafe_code)]: {relative}"
         );
     }
@@ -108,37 +117,18 @@ fn run_test(arguments: &[String]) -> Result<i32> {
 
 /// `(has [features], runs doctests)` for a crate manifest.
 fn configuration(manifest: &Path) -> Result<(bool, bool)> {
-    static FEATURES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\[features\]$").unwrap());
-    static PATH: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?m)^path\s*=\s*"([^"\n]+)"\s*$"#).unwrap());
-    static NO_DOCTEST: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^doctest\s*=\s*false\s*$").unwrap());
-    let text = util::read_text(manifest)?;
-    let library = lib_section(&text);
+    let spec: toml::Value = toml::from_str(&util::read_text(manifest)?)?;
+    let library = spec.get("lib");
     let path = library
-        .and_then(|section| PATH.captures(section))
-        .map_or("src/lib.rs", |c| c.get(1).unwrap().as_str());
+        .and_then(|lib| lib.get("path"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or("src/lib.rs");
     let docs = manifest.parent().unwrap().join(path).is_file()
-        && !library.is_some_and(|s| NO_DOCTEST.is_match(s));
-    Ok((FEATURES.is_match(&text), docs))
-}
-
-/// The body of `[lib]` up to the next section header.
-pub fn lib_section(text: &str) -> Option<&str> {
-    let start = text
-        .match_indices("[lib]\n")
-        .find(|(index, _)| *index == 0 || text.as_bytes()[index - 1] == b'\n')?
-        .0;
-    let body = &text[start + "[lib]\n".len()..];
-    let end = body
-        .match_indices('\n')
-        .find(|(index, _)| body[index + 1..].starts_with('['))
-        .map_or(body.len(), |(i, _)| i + 1);
-    Some(if body.starts_with('[') {
-        ""
-    } else {
-        &body[..end]
-    })
+        && library
+            .and_then(|lib| lib.get("doctest"))
+            .and_then(toml::Value::as_bool)
+            != Some(false);
+    Ok((spec.get("features").is_some(), docs))
 }
 
 fn runner_config(host: &str) -> Vec<String> {
@@ -220,26 +210,19 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
                         ],
                     ),
                 ));
-                if has_examples(manifest)? {
-                    rows.push((
-                        format!("examples-{label}"),
-                        cargo(
-                            "check",
-                            &[base.clone(), flags.clone(), strings(["--examples"])],
-                        ),
-                    ));
-                }
             }
         }
         "test" => {
             // --tests takes the targets whose tests are enabled, so netifd's
             // library does not repeat its binary. Examples that include a
-            // component's sources by path would repeat its tests; only
-            // ubusd's fuzz example has one of its own. The check mode
-            // compiles every example.
+            // component's sources by path would repeat its tests. Select
+            // examples with their own cases and compile all in check mode.
             let mut selections = vec![(strings(["--tests"]), "test")];
             if manifest.ends_with("ubusd/Cargo.toml") {
                 selections.push((strings(["--example", "fuzz"]), "example"));
+            }
+            if manifest.ends_with("benchmark/Cargo.toml") {
+                selections.push((strings(["--example", "netifd_renewal_cpu"]), "example"));
             }
             for (flags, label) in &feature_sets {
                 for (selection, step) in &selections {
@@ -275,13 +258,6 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
     Ok(rows)
 }
 
-fn has_examples(manifest: &Path) -> Result<bool> {
-    let directory = manifest.parent().unwrap().join("examples");
-    Ok(directory.is_dir()
-        && std::fs::read_dir(directory)?
-            .any(|entry| entry.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "rs"))))
-}
-
 /// Runs one gate step with all output in `log`.
 pub type Executor<'a> = dyn FnMut(&[String], &Path, &Env) -> Result<()> + 'a;
 
@@ -296,12 +272,101 @@ fn execute(command: &[String], log: &Path, env: &Env) -> Result<()> {
     }
     println!("+ {}", command.join(" "));
     std::fs::create_dir_all(log.parent().unwrap())?;
+    let start = std::time::Instant::now();
     let code = util::run_to_log(command, log, Some(&util::repo()), Some(env))?;
+    println!(
+        "{}: {:.2}s (exit {code})",
+        log.display(),
+        start.elapsed().as_secs_f64()
+    );
     if code != 0 {
         let text = util::read_lossy(log)?;
         let lines = util::splitlines(&text);
         eprintln!("{}", lines[lines.len().saturating_sub(60)..].join("\n"));
         bail!("command {:?} exited {code}", command);
+    }
+    Ok(())
+}
+
+/// Read the pinned libtest output, including counts. An exit code of zero
+/// alone is also what libtest reports when a filter matches no tests.
+fn test_evidence(log: &Path) -> Result<BTreeSet<String>> {
+    let text = util::read_text(log)?;
+    let mut passed = 0usize;
+    let mut ignored = BTreeSet::new();
+    let mut count = 0usize;
+    for line in text.lines() {
+        if let Some(summary) = line.strip_prefix("test result: ok. ") {
+            let (ok, rest) = summary
+                .split_once(" passed; 0 failed; ")
+                .ok_or_else(|| util::Error::new(line))?;
+            passed += ok.parse::<usize>()?;
+            count += rest
+                .split_once(" ignored;")
+                .ok_or_else(|| util::Error::new(line))?
+                .0
+                .parse::<usize>()?;
+        } else if let Some((name, _)) = line
+            .strip_prefix("test ")
+            .and_then(|line| line.split_once(" ... ignored"))
+        {
+            ignored.insert(name.to_owned());
+        }
+    }
+    ensure!(
+        passed > 0 && count == ignored.len(),
+        "missing tests or inconsistent ignored results in {}",
+        log.display()
+    );
+    Ok(ignored)
+}
+
+fn verify_private(log: &Path, expected: &BTreeSet<String>) -> Result<()> {
+    let text = util::read_text(log)?;
+    let actual: BTreeSet<_> = text
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("test ")?
+                .strip_suffix(" ... ok")
+                .map(str::to_owned)
+        })
+        .collect();
+    ensure!(
+        !expected.is_empty() && &actual == expected,
+        "{}: expected private tests {expected:?}, ran {actual:?}",
+        log.display()
+    );
+    Ok(())
+}
+
+fn verify_suite(name: &str, step: &str, log: &Path) -> Result<()> {
+    let ignored = test_evidence(log)?;
+    if !matches!(name, "components-dnsmasq" | "components-odhcpd") {
+        for case in ignored {
+            ensure!(
+                name == "tools-owrt-tools"
+                    && case == "native_image::tests::substitution_on_a_stock_rootfs",
+                "unclassified ignored test: {name}: {case}"
+            );
+        }
+    }
+    if step == "test-all-features" {
+        let markers: &[&str] = match name {
+            "components-procd" => &["process ownership tests: 7 passed; threads=1"],
+            "components-dnsmasq" => &[
+                "process owner tests: 7 passed",
+                "process test: registration::child_hook_is_severed_and_parent_hook_preserved",
+            ],
+            _ => &[],
+        };
+        let text = util::read_text(log)?;
+        for marker in markers {
+            ensure!(
+                text.lines().any(|line| line == *marker),
+                "missing process suite evidence in {}: {marker}",
+                log.display()
+            );
+        }
     }
     Ok(())
 }
@@ -313,6 +378,11 @@ fn namespace_tests(
     env: &Env,
     exec: &mut Executor,
 ) -> Result<()> {
+    let mut pending = test_evidence(&output.join("components-dnsmasq-test-all-features.log"))?;
+    ensure!(
+        pending == test_evidence(&output.join("components-dnsmasq-test-default.log"))?,
+        "dnsmasq ignored tests differ by feature set"
+    );
     // Run each ignored namespace case in its own new namespace: some cases
     // deliberately leave loopback aliases or process limits changed.
     for (target, label) in [
@@ -335,32 +405,29 @@ fn namespace_tests(
         let mut list = base.clone();
         list.extend(strings(["--", "--ignored", "--list"]));
         exec(&list, &listing, env)?;
-        let text = util::read_lossy(&listing).unwrap_or_default();
-        let names: Vec<&str> = text
-            .lines()
-            .filter_map(|line| line.strip_suffix(": test"))
-            .collect();
-        for (index, name) in names.into_iter().enumerate() {
-            // The platform binary adapter nests the unchanged business owner
-            // under daemon; preserve the exact discovered name when executing.
-            let business = name.strip_prefix("daemon::").unwrap_or(name);
-            if !DNS_NAMESPACE_PREFIXES
-                .iter()
-                .any(|prefix| business.starts_with(prefix))
-            {
-                println!("requires separate oracle/corpus: {name}");
+        let text = util::read_text(&listing)?;
+        let names = text.lines().filter_map(|line| line.strip_suffix(": test"));
+        for (index, name) in names.enumerate() {
+            ensure!(
+                pending.remove(name),
+                "unexpected or duplicate ignored test: {name}"
+            );
+            if DNS_EXTERNAL.contains(&name) {
+                println!("requires external inputs or benchmark: {name}");
                 continue;
             }
             let mut command = base.clone();
             command.push(name.into());
             command.extend(strings(["--", "--exact", "--ignored", "--test-threads=1"]));
-            exec(
-                &command,
-                &output.join(format!("dnsmasq-namespace-{label}-{index}.log")),
-                env,
-            )?;
+            let log = output.join(format!("dnsmasq-namespace-{label}-{index}.log"));
+            exec(&command, &log, env)?;
+            verify_private(&log, &BTreeSet::from([name.to_owned()]))?;
         }
     }
+    ensure!(
+        pending.is_empty(),
+        "undiscovered dnsmasq ignored tests: {pending:?}"
+    );
     Ok(())
 }
 
@@ -415,7 +482,12 @@ fn odhcpd_private_tests(
         &["sudo", "-n", "sh", &script, &executable],
     ));
     command.extend(strings(["--", "--ignored", "--test-threads=1"]));
-    exec(&command, &output.join("odhcpd-private.log"), env)
+    let log = output.join("odhcpd-private.log");
+    exec(&command, &log, env)?;
+    verify_private(
+        &log,
+        &test_evidence(&output.join("components-odhcpd-test-default.log"))?,
+    )
 }
 
 /// Runs every step for `mode`, returning the summary lines it printed.
@@ -424,6 +496,7 @@ fn gates(
     benchmark: bool,
     output: &Path,
     host: &str,
+    serial_tests: bool,
     exec: &mut Executor,
 ) -> Result<Vec<String>> {
     let root = util::repo();
@@ -452,7 +525,7 @@ fn gates(
     if mode == "fmt-check" && !benchmark {
         manifests.push(root.join("tools/benchmark/Cargo.toml"));
     }
-    for manifest in &manifests {
+    let run = |manifest: &Path, exec: &mut Executor| -> Result<()> {
         let parent = manifest.parent().unwrap();
         let name = if benchmark {
             "benchmark".to_owned()
@@ -460,7 +533,11 @@ fn gates(
             util::display(parent.strip_prefix(&root).unwrap_or(parent)).replace('/', "-")
         };
         for (step, command) in commands(mode, manifest, host)? {
-            exec(&command, &output.join(format!("{name}-{step}.log")), &env)?;
+            let log = output.join(format!("{name}-{step}.log"));
+            exec(&command, &log, &env)?;
+            if step.starts_with("test-") || step.starts_with("example-") {
+                verify_suite(&name, &step, &log)?;
+            }
         }
         if mode == "test" && parent == root.join("components/dnsmasq") {
             namespace_tests(manifest, host, output, &env, exec)?;
@@ -468,7 +545,29 @@ fn gates(
         if mode == "test" && parent == root.join("components/odhcpd") {
             odhcpd_private_tests(manifest, host, output, &env, exec)?;
         }
-    }
+        Ok(())
+    };
+    // Only the two suites with their own network, mount and PID namespaces
+    // overlap the serial lane. Join both before returning, even on failure.
+    std::thread::scope(|scope| -> Result<()> {
+        let mut private = Vec::new();
+        let (isolated, serial): (Vec<_>, Vec<_>) = manifests.iter().partition(|path| {
+            !serial_tests
+                && mode == "test"
+                && (path.ends_with("components/procd/Cargo.toml")
+                    || path.ends_with("components/dnsmasq/Cargo.toml"))
+        });
+        for manifest in isolated {
+            private.push(scope.spawn(move || run(manifest, &mut execute)));
+        }
+        for manifest in serial {
+            run(manifest, exec)?;
+        }
+        for task in private {
+            task.join().expect("isolated test worker panicked")?;
+        }
+        Ok(())
+    })?;
     let mut summary = Vec::new();
     if !benchmark && matches!(mode, "check" | "fmt-check") {
         // Fuzz targets are standalone binaries, not libtest targets. Keep
@@ -503,7 +602,7 @@ pub fn main(raw: &[String]) -> Result<i32> {
     if raw.first().is_some_and(|arg| arg == "run-test") {
         return run_test(&raw[1..]);
     }
-    let args = Args::parse(raw, &["--output"], &["--benchmark"])?;
+    let args = Args::parse(raw, &["--output"], &["--benchmark", "--serial"])?;
     let [mode] = args
         .exact(&["test|check|build|fmt-check"])?
         .try_into()
@@ -544,6 +643,7 @@ pub fn main(raw: &[String]) -> Result<i32> {
         args.flag("--benchmark"),
         &output,
         &host,
+        args.flag("--serial"),
         &mut execute,
     )? {
         println!("{line}");
@@ -565,6 +665,7 @@ mod tests {
             benchmark,
             Path::new("/unused"),
             HOST,
+            true,
             &mut |command: &[String], _: &Path, _: &Env| {
                 commands.push(command.to_vec());
                 Ok(())
@@ -585,6 +686,8 @@ mod tests {
             "#![deny(unsafe_code)]",
             "#![cfg_attr(test, forbid(unsafe_code))]",
             "// #![forbid(unsafe_code)]",
+            "/*\n#![forbid(unsafe_code)]\n*/",
+            "mod nested {\n#![forbid(unsafe_code)]\n}",
         ] {
             std::fs::write(&source, format!("{weakened}\n")).unwrap();
             let error =
@@ -641,21 +744,29 @@ mod tests {
     }
 
     #[test]
-    fn manifest_inventory_includes_both_platform_crates() {
-        let components = util::repo().join("components");
-        let mut actual: Vec<String> = std::fs::read_dir(&components)
-            .unwrap()
-            .filter_map(|entry| {
-                let path = entry.unwrap().path();
-                path.join("Cargo.toml")
-                    .is_file()
-                    .then(|| path.file_name().unwrap().to_string_lossy().into_owned())
+    fn every_tracked_manifest_is_in_the_format_plan() {
+        let paths = util::output(
+            &strings(["git", "ls-files", "-z", "Cargo.toml", "*/Cargo.toml"]),
+            Some(&util::repo()),
+            None,
+        )
+        .unwrap();
+        let actual: BTreeSet<_> = paths.split_terminator('\0').map(PathBuf::from).collect();
+        let (plan, _) = recorded("fmt-check", false);
+        let expected: BTreeSet<_> = plan
+            .iter()
+            .map(|args| {
+                let path = &args[args
+                    .iter()
+                    .position(|arg| arg == "--manifest-path")
+                    .unwrap()
+                    + 1];
+                Path::new(path)
+                    .strip_prefix(util::repo())
+                    .unwrap()
+                    .to_owned()
             })
             .collect();
-        actual.push("dnsmasq/platform".into());
-        actual.sort();
-        let mut expected: Vec<String> = COMPONENTS.iter().map(|name| (*name).to_owned()).collect();
-        expected.sort();
         assert_eq!(actual, expected);
     }
 
@@ -688,35 +799,29 @@ mod tests {
     }
 
     #[test]
-    fn only_the_ubusd_example_with_its_own_test_is_run() {
+    fn examples_with_their_own_tests_are_selected() {
         let root = util::repo();
-        for component in COMPONENTS {
-            let manifest = root.join("components").join(component).join("Cargo.toml");
-            let rows = commands("test", &manifest, HOST).unwrap();
-            let examples: Vec<_> = rows
-                .iter()
-                .filter(|(_, command)| {
-                    command.contains(&"--example".to_owned())
-                        || command.contains(&"--all-targets".to_owned())
-                })
-                .map(|(label, _)| label.as_str())
-                .collect();
-            if component == "ubusd" {
-                assert_eq!(examples, ["example-default"]);
-            } else {
-                assert!(examples.is_empty(), "{component}: {examples:?}");
+        for dir in COMPONENTS
+            .map(|c| root.join("components").join(c))
+            .into_iter()
+            .chain([root.join("tools/benchmark"), root.join("tools/owrt-tools")])
+        {
+            let rows = commands("test", &dir.join("Cargo.toml"), HOST).unwrap();
+            if !dir.join("examples").is_dir() {
+                continue;
             }
-        }
-        // An example that gains a test of its own has to be listed above.
-        for manifest in COMPONENTS.map(|c| root.join("components").join(c)) {
-            for file in util::walk_sorted(&manifest.join("examples")).unwrap_or_default() {
-                let source = util::read_lossy(&file).unwrap_or_default();
-                assert_eq!(
-                    source.contains("#[test]"),
-                    file.ends_with("ubusd/examples/fuzz.rs"),
-                    "{}",
-                    file.display()
-                );
+            for file in util::walk_sorted(&dir.join("examples")).unwrap() {
+                if !file.extension().is_some_and(|e| e == "rs") {
+                    continue;
+                }
+                let own = util::read_text(&file).unwrap().contains("#[test]");
+                let selected = rows.iter().any(|(_, command)| {
+                    command.windows(2).any(|pair| {
+                        pair[0] == "--example"
+                            && pair[1] == file.file_stem().unwrap().to_string_lossy()
+                    })
+                });
+                assert_eq!(own, selected, "{}", file.display());
             }
         }
     }
@@ -725,6 +830,11 @@ mod tests {
     fn odhcpd_private_tests_get_the_ubusd_cargo_built() {
         let output = TempDir::new("odhcpd-private");
         let mut executed = Vec::new();
+        std::fs::write(
+            output.path().join("components-odhcpd-test-default.log"),
+            "test bus ... ignored\ntest result: ok. 1 passed; 0 failed; 1 ignored;",
+        )
+        .unwrap();
         let manifest = util::repo().join("components/odhcpd/Cargo.toml");
         odhcpd_private_tests(
             &manifest,
@@ -737,6 +847,9 @@ mod tests {
                     "   Compiling\n{\"reason\":\"x\"}\n{\"executable\":\"/t/ubusd-rs\"}\n",
                 )
                 .unwrap();
+                if command.contains(&"--ignored".into()) {
+                    std::fs::write(log, "test bus ... ok\n").unwrap();
+                }
                 executed.push(command.to_vec());
                 Ok(())
             },
@@ -755,8 +868,8 @@ mod tests {
             .unwrap()
             .into_iter()
             .collect();
-        assert!(rows["examples-default"].contains(&"--examples".to_owned()));
-        assert!(!rows["examples-default"].contains(&"--all-targets".to_owned()));
+        assert!(rows["check-default"].contains(&"--all-targets".to_owned()));
+        assert!(rows["clippy-default"].contains(&"--all-targets".to_owned()));
         assert_eq!(
             rows["clippy-default"][rows["clippy-default"].len() - 3..],
             strings(["--", "-D", "warnings"])
@@ -780,15 +893,27 @@ mod tests {
             .into_iter()
             .collect();
         assert!(rows["doc"].contains(&"--doc".to_owned()));
-        std::fs::write(&manifest, "[package]\nname=\"fixture\"\n[lib]\npath=\"src/main.rs\"\ndoctest = false\n[features]\n").unwrap();
+        std::fs::write(&manifest, "[package]\nname=\"fixture\"\n[lib]\npath=\"src/main.rs\"\ndoctest = false # intentional\n[features] # process suite\n").unwrap();
         assert_eq!(configuration(&manifest).unwrap(), (true, false));
     }
 
     #[test]
     fn namespace_discovery_keeps_platform_adapter_test_names() {
-        let name = "daemon::tests::dns_listener_factories_preserve_bound_ipv4_policy_on_rebind";
+        let name = "daemon::moved::new_namespace_case";
         let output = TempDir::new("namespace");
         let mut executed = Vec::new();
+        for mode in ["default", "all-features"] {
+            let log = output
+                .path()
+                .join(format!("components-dnsmasq-test-{mode}.log"));
+            let external = DNS_EXTERNAL[0];
+            let cases = format!("test {name} ... ignored, isolated\ntest {external} ... ignored\n");
+            std::fs::write(
+                log,
+                cases + "test result: ok. 1 passed; 0 failed; 2 ignored;",
+            )
+            .unwrap();
+        }
         namespace_tests(
             &util::repo().join("components/dnsmasq/Cargo.toml"),
             HOST,
@@ -797,12 +922,13 @@ mod tests {
             &mut |command: &[String], log: &Path, _: &Env| {
                 if command.contains(&"--list".to_owned()) {
                     let listed = if command.contains(&"--bin".to_owned()) {
-                        format!("{name}: test\nother::x: test\n")
+                        format!("{name}: test\n{}: test\n", DNS_EXTERNAL[0])
                     } else {
                         String::new()
                     };
                     std::fs::write(log, listed).unwrap();
                 } else {
+                    std::fs::write(log, format!("test {name} ... ok\n")).unwrap();
                     executed.push(command.to_vec());
                 }
                 Ok(())
@@ -812,6 +938,39 @@ mod tests {
         assert_eq!(executed.len(), 1);
         assert!(executed[0].contains(&name.to_owned()));
         assert!(executed[0].contains(&"--exact".to_owned()));
+    }
+
+    #[test]
+    fn empty_filtered_or_wrong_private_results_are_not_success() {
+        let dir = TempDir::new("libtest");
+        let log = dir.path().join("test.log");
+        for bad in [
+            "",
+            "test result: ok. 0 passed; 0 failed; 0 ignored;",
+            "test result: ok. 1 passed; 0 failed; 1 ignored;",
+        ] {
+            std::fs::write(&log, bad).unwrap();
+            assert!(test_evidence(&log).is_err());
+            assert!(verify_private(&log, &BTreeSet::from(["wanted".into()])).is_err());
+        }
+        std::fs::write(&log, "test different ... ok\n").unwrap();
+        assert!(verify_private(&log, &BTreeSet::from(["wanted".into()])).is_err());
+    }
+
+    #[test]
+    fn process_harness_and_ignored_tests_cannot_disappear_behind_green_libtest() {
+        let dir = TempDir::new("process");
+        let log = dir.path().join("test.log");
+        std::fs::write(&log, "test result: ok. 10 passed; 0 failed; 0 ignored;").unwrap();
+        for name in ["components-procd", "components-dnsmasq"] {
+            assert!(verify_suite(name, "test-all-features", &log).is_err());
+        }
+        std::fs::write(
+            &log,
+            "test lost ... ignored\ntest result: ok. 10 passed; 0 failed; 1 ignored;",
+        )
+        .unwrap();
+        assert!(verify_suite("components-netifd", "test-default", &log).is_err());
     }
 
     #[test]
