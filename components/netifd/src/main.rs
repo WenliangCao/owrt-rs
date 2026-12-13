@@ -6041,39 +6041,7 @@ impl Netifd {
         fresh: Vec<ip::DevicePrefix>,
         keep: bool,
     ) -> bool {
-        // interface_update_prefix sets IUF_PREFIX for added/removed entries,
-        // or when a renewal changes either deadline on an existing entry.
-        let old: Vec<_> = self
-            .prefixes
-            .iter()
-            .filter(|p| p.iface.as_deref() == Some(iface))
-            .collect();
-        let changed = (!keep && old.len() != fresh.len())
-            || fresh.iter().any(|n| {
-                !old.iter().any(|p| {
-                    p.addr == n.addr
-                        && p.length == n.length
-                        && p.class == n.class
-                        && p.preferred_until == n.preferred_until
-                        && p.valid_until == n.valid_until
-                })
-            });
-        // The null route belongs to the parent prefix, and the C removes it in
-        // the same `node_old` branch that withdraws the assignments
-        // (`system_del_route(NULL, &route)`). This has to be decided against
-        // the list as it stands NOW -- after the swap the departing prefix is
-        // already gone and there is nothing left to compare against.
-        let departing: Vec<(Ipv6Addr, u8)> = self
-            .prefixes
-            .iter()
-            .filter(|p| !keep && p.iface.as_deref() == Some(iface))
-            .filter(|p| {
-                !fresh
-                    .iter()
-                    .any(|n| n.addr == p.addr && n.length == p.length)
-            })
-            .map(|p| (p.addr, p.length))
-            .collect();
+        let (changed, departing) = ip::delegated_changes(&self.prefixes, iface, &fresh, keep);
         for (addr, length) in departing {
             let mut null = sys::Route::v6(addr, length);
             null.metric = i32::MAX as u32;
@@ -7306,12 +7274,19 @@ mod prefix_status_tests {
             ("2001:db8:1::", 64),
             ("2001:db8:2::", 64),
         ];
-        let fresh = expected
+        let mut fresh: Vec<_> = expected
             .iter()
             .map(|(addr, len)| {
                 ip::DevicePrefix::new(addr.parse().unwrap(), *len, "wan6", Some("wan6"))
             })
             .collect();
+        // The last renewal of the same /56 is one vlist key, even with host bits.
+        fresh.push(ip::DevicePrefix::new(
+            "2001:db8:1::ff".parse().unwrap(),
+            56,
+            "wan6",
+            Some("wan6"),
+        ));
         let mut prefixes = Vec::new();
         ip::replace_prefixes(&mut prefixes, Some("wan6"), fresh);
         let assignment_order = prefixes.clone();

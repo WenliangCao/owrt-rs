@@ -185,6 +185,27 @@ fn strip_rusage(data: &mut Value) {
 }
 
 #[test]
+fn raw_clock_evidence_rejects_an_adjacent_integer_not_just_a_different_float() {
+    let s = sample();
+    let mut data = command_sample();
+    let n = 1_i64 << 53;
+    data["client_after"]["process_cpu_ns"] = json!(n + 1001);
+    data["client_cpu_clock_ns"] = json!(n + 1);
+    put(&s.path, &data);
+    serial(&s.path, &Value::Null, None).unwrap();
+    let mut changed_resolution = data.clone();
+    changed_resolution["client_before"]["process_cpu_resolution_ns"] = json!(n);
+    changed_resolution["client_after"]["process_cpu_resolution_ns"] = json!(n + 1);
+    put(&s.path, &changed_resolution);
+    assert!(err(serial(&s.path, &Value::Null, None)).contains("resolution changed"));
+    for rounded in [json!(n), json!(n as f64)] {
+        data["client_cpu_clock_ns"] = rounded;
+        put(&s.path, &data);
+        assert!(err(serial(&s.path, &Value::Null, None)).contains("client CPU clock differs"));
+    }
+}
+
+#[test]
 fn one_shot_command_cpu_uses_measured_delta_and_count() {
     let s = sample();
     let mut data = command_sample();
@@ -315,6 +336,33 @@ fn one_shot_collection_does_not_require_a_resident_process_hash() {
             700.0
         );
     }
+    // Exercise the real analyzer dispatch. A one-nanosecond disagreement
+    // must not publish files, even when both integers round to one float.
+    let output = root.join("report");
+    let args = [
+        "analyze-candidate".to_owned(),
+        root.to_str().unwrap().to_owned(),
+        "--output".to_owned(),
+        output.to_str().unwrap().to_owned(),
+        "--label".to_owned(),
+        "clock fixture".to_owned(),
+    ];
+    let n = 1_i64 << 53;
+    let clock = |data: &mut Value, delta| {
+        data["client_after"]["process_cpu_ns"] = json!(n + 1001);
+        data["client_cpu_clock_ns"] = json!(delta);
+    };
+    rewrite(&|d| clock(d, n));
+    assert!(err(crate::dispatch("owrt-tools", &args)).contains("client CPU clock differs"));
+    assert!(!output.exists());
+    rewrite(&|d| clock(d, n + 1));
+    assert_eq!(crate::dispatch("owrt-tools", &args).unwrap(), 0);
+    assert_eq!(
+        read(&output.join("results.json")).unwrap()["acceptance_eligible"],
+        json!(true)
+    );
+    assert!(output.join("results.md").is_file());
+
     // A valid command counter cannot replace the caller's own CPU clock.
     rewrite(&|data| {
         data.as_object_mut().unwrap().remove("client_cpu_clock_ns");

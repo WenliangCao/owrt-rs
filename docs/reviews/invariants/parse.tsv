@@ -1,0 +1,22 @@
+file	line	col	end_line	end_col	scope	node
+packaging/openwrt/owrt-dnsmasq/files/dnsmasq.init	88	7	88	9	hex_to_hostid@76::	ERROR
+packaging/openwrt/owrt-dnsmasq/files/dnsmasq.init	89	7	89	9	hex_to_hostid@76::	ERROR
+packaging/openwrt/owrt-dnsmasq/static-pie-linker.sh	25	1	25	8		ERROR
+packaging/openwrt/owrt-dnsmasq/static-pie-linker.sh	35	1	35	8		ERROR
+tools/benchmark/isolated.sh	151	16	151	17		ERROR
+tools/benchmark/user_event_libubus.c	301	9	304	7	run_user_event@185::	ERROR
+tools/benchmark/user_event_libubus.c	302	1	302	7	run_user_event@185::	ERROR
+tools/dnsmasq/query_shape_stats.c	248	5	254	17	print_pair_counts@245::	ERROR
+tools/dnsmasq/query_shape_stats.c	253	1	253	7	print_pair_counts@245::	ERROR
+tools/dnsmasq/tcp_snapshot_one_index_screen.checks.rs	2	18	2	19		ERROR
+tools/offload_runtime_guard.sh	9	26	178	1		ERROR
+tools/offload_runtime_guard.sh	15	4	15	36		ERROR
+tools/offload_runtime_guard.sh	16	4	16	8		ERROR
+tools/offload_runtime_guard.sh	16	26	18	7		ERROR
+tools/offload_runtime_guard.sh	16	39	16	42		ERROR
+tools/offload_runtime_guard.sh	18	8	18	9		ERROR
+tools/procd_watchdog_check.c	18	35	18	36	injected_ioctl@15::	ERROR
+tools/r124_event_memory.sh	158	12	158	13		ERROR
+tools/r126_ubusd_matrix.sh	79	16	79	17		ERROR
+tools/r131_event_memory_plateau.sh	155	12	155	13		ERROR
+tools/r131_fanout_memory.sh	158	12	158	13		ERROR
