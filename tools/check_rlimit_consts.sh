@@ -1,41 +1,59 @@
 #!/bin/sh
-# Check the RLIMIT_* numbers procd-rs hard-codes against the real headers.
-#
-# The table in components/procd/src/sys.rs maps procd's limit names to resource
-# numbers. Those numbers are architecture-dependent -- RLIMIT_NOFILE is 7 on
-# Linux and 8 on Darwin -- and a wrong one is not a compile error: it silently
-# sets a different limit than the service asked for. This extracts the pairs
-# from the Rust table and compiles C static assertions against the headers.
-# The target executable need not run on the build host.
-#
-# Usage: check_rlimit_consts.sh [rust src file] [cc]
-#
-# `cc` may carry flags so the headers are the target's rather than the host's.
-# Run it with the target toolchain: on a Darwin build host the host cc will
-# disagree, and that disagreement is the point.
+# Compare procd's complete RLIMIT_NAMES table with the selected headers.
+# Usage: check_rlimit_consts.sh [rust src file] [cc with optional flags]
+# Compile-only; see docs/CI_HEADERS.md for coverage and target selection.
 set -eu
 src=${1:-components/procd/src/sys.rs}
 cc=${2:-cc}
-tmp=$(mktemp -d /tmp/rlconst-XXXXXX)
-trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rlconst-XXXXXX")
+trap 'rm -rf "$tmp"' 0
+trap 'exit 1' HUP INT TERM
 
-# Other tables (notably syslog facilities) have the same tuple shape.
-sed -n '/^pub const RLIMIT_NAMES:/,/^];/p' "$src" |
-    sed -n 's/^[[:space:]]*("\([a-z]*\)", \([0-9]*\)),$/\1 \2/p' |
-    sort -u > "$tmp/rust.txt"
-[ -s "$tmp/rust.txt" ] || { echo "no limits found in $src"; exit 1; }
+python3 - "$src" "$tmp/probe.c" "$tmp/count" <<'PY'
+import pathlib
+import re
+import sys
 
-{
-	echo '#include <sys/resource.h>'
-	while read -r name value; do
-		up=$(echo "$name" | tr 'a-z' 'A-Z')
-		printf '_Static_assert(RLIMIT_%s == %s, "RLIMIT_%s mismatch");\n' "$up" "$value" "$up"
-	done < "$tmp/rust.txt"
-} > "$tmp/probe.c"
+try:
+    text = pathlib.Path(sys.argv[1]).read_text()
+    text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+    declarations = list(re.finditer(r"\bconst\s+RLIMIT_NAMES\b", text))
+    if len(declarations) != 1:
+        raise ValueError("expected exactly one RLIMIT_NAMES table")
+    table = re.match(r"\s*:\s*&\s*\[\s*\(\s*&str\s*,\s*i32\s*\)\s*\]\s*=\s*&\s*\[(.*?)\]\s*;",
+                     text[declarations[0].end():], flags=re.S)
+    if not table:
+        raise ValueError("unsupported RLIMIT_NAMES declaration")
+    body = table[1].strip()
+    assertions = []
+    names = set()
+    while body:
+        row = re.match(r'\(\s*"([a-z][a-z0-9_]*)"\s*,\s*(0[xX][0-9a-fA-F_]+|[0-9][0-9_]*)(?:i32)?\s*,?\s*\)\s*(,|$)', body)
+        if not row:
+            raise ValueError(f"unparsed RLIMIT_NAMES entry: {body[:100]!r}")
+        name, literal = row[1], row[2].replace("_", "")
+        if name in names:
+            raise ValueError(f"duplicate RLIMIT_NAMES entry: {name}")
+        names.add(name)
+        value = int(literal, 16 if literal.lower().startswith("0x") else 10)
+        if value > 2147483647:
+            raise ValueError(f"RLIMIT_{name.upper()}: value outside i32")
+        macro = "RLIMIT_" + name.upper()
+        assertions.append(f'_Static_assert({macro} == {value}, "{macro} mismatch");')
+        body = body[row.end():].strip()
+    if not assertions:
+        raise ValueError("empty RLIMIT_NAMES table")
+    pathlib.Path(sys.argv[2]).write_text('#include <sys/resource.h>\n' + "\n".join(assertions) + "\n")
+    pathlib.Path(sys.argv[3]).write_text(str(len(assertions)))
+except (OSError, ValueError) as error:
+    sys.exit(str(error))
+PY
 
-if $cc -c -o "$tmp/probe.o" "$tmp/probe.c"; then
-	echo "rlimit constants: $(wc -l < "$tmp/rust.txt" | tr -d ' ') ok"
+# Intentional splitting permits a compiler command followed by flags.
+# shellcheck disable=SC2086
+if $cc -std=c11 -c -o "$tmp/probe.o" "$tmp/probe.c"; then
+    echo "rlimit constants: $(cat "$tmp/count") match the selected headers"
 else
-	echo "rlimit constants DISAGREE with the headers" >&2
-	exit 1
+    echo "rlimit constants: header mismatch, missing name, or compiler failure" >&2
+    exit 1
 fi

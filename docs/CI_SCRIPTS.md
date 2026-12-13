@@ -7,7 +7,7 @@ python3 -B tools/check_host_scripts.py
 python3 -B -m unittest discover -s tools -p 'test_host_scripts.py' -v
 ```
 
-根 Makefile 的 `check-tools` 应调用第一条命令；现有 `test_*.py` discovery
+根 Makefile 的 `check-tools` 调用第一条命令；现有 `test_*.py` discovery
 自动包含第二条的测试。入口使用 `python3`，无需设置可执行位。
 
 ## 递归语法检查的边界
@@ -107,6 +107,3 @@ ssh oracle "cd '$scratch' && mkdir tmp && TMPDIR='$scratch/tmp' /usr/bin/time -p
 
 mutation 全部恢复后，再次运行上述两条命令：236 文件通过（0.44 秒），
 9 测试通过（0.55 秒；unittest 自报 0.465 秒）。这些时间不包含 SSH 与传输。
-
-前述注入验证了测试能拒绝破坏保护条件和发现规则的变化。完整 `make check-tools`
-由根 Makefile 的维护者集成后验证；此分工未改 Makefile 或 CI 文件。

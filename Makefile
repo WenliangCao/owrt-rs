@@ -4,7 +4,7 @@
 COMPONENTS := platform ubus uci reload-config logd httpd fw4 rpcd ubusd netifd procd dnsmasq/platform dnsmasq odhcpd
 VERSION ?= 25.12.6
 
-.PHONY: check-netlink-consts test check-rust fmt-check check-tools check-benchmark check-toolchain check-toolchain-negative check-abi build apk image ci-image
+.PHONY: check-netlink-consts check-rlimit-consts test check-rust fmt-check check-tools check-benchmark check-toolchain check-toolchain-negative check-abi build apk image ci-image
 
 # Host tooling (gates, release, device windows, benchmark analysis) is the
 # tools/owrt-tools crate; tools/owrt-tools.sh builds it and runs a subcommand.
@@ -40,9 +40,6 @@ check-toolchain:
 check-toolchain-negative:
 	@sh tools/toolchain_negative_test.sh
 
-# The FFI structs are the one thing here that can be wrong without the compiler
-# noticing: a layout mismatch just reads and writes the wrong offsets. Needs an
-# OpenWrt SDK present; exits 2 (not run) when it is unavailable.
 # The kernel constants netifd-rs hard-codes, against the real UAPI headers.
 # A wrong constant is not a compile error and often not a runtime error either
 # -- it silently sets the wrong option. Needs a C compiler whose <linux/*.h>
@@ -55,15 +52,12 @@ check-netlink-consts:
 check-rlimit-consts:
 	sh tools/check_rlimit_consts.sh components/procd/src/sys.rs "$(CC)"
 
+# Selected C layout assumptions. Missing SDK exits 2 (not run).
 check-abi:
 	@sh tools/check_abi.sh
 
 check-tools:
-	@# bash scripts (`<<<`, `<( )`) must be checked with bash: CI's sh is dash
-	@for f in tools/*.sh tools/benchmark/*.sh packaging/image/owrt-recover-c packaging/image/05-owrt-native packaging/image/06-owrt-log-settings; do \
-		if head -1 "$$f" | grep -q bash; then bash -n "$$f" || exit 1; else sh -n "$$f" || exit 1; fi; \
-	done
-	@echo "tools: syntax ok"
+	@python3 -B tools/check_host_scripts.py
 	@sh tools/native_trial_guard_selftest.sh
 	@sh tools/check_network_config_selftest.sh
 	@bash tools/netifd_config_diff.sh --selftest
