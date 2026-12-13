@@ -14,14 +14,16 @@ pub struct PollFd {
     pub revents: i16,
 }
 
-#[cfg(target_os = "macos")]
-type Nfds = u32;
-#[cfg(not(target_os = "macos"))]
-type Nfds = usize;
+// The supported Linux LP64 ABIs use unsigned long for nfds_t.
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<PollFd>() == 8);
+    assert!(offset_of!(PollFd, events) == 4 && offset_of!(PollFd, revents) == 6);
+};
 
 unsafe extern "C" {
     #[link_name = "poll"]
-    fn system_poll(fds: *mut PollFd, count: Nfds, timeout: i32) -> i32;
+    fn system_poll(fds: *mut PollFd, count: usize, timeout: i32) -> i32;
     fn fcntl(fd: i32, operation: i32, ...) -> i32;
     fn signal(number: i32, handler: usize) -> usize;
     fn strerror(error: i32) -> *const c_char;
@@ -30,10 +32,9 @@ unsafe extern "C" {
 }
 
 pub fn poll_once(fds: &mut [PollFd], timeout: i32) -> io::Result<usize> {
-    let count = Nfds::try_from(fds.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: initialized pollfd storage covers count entries exclusively for
     // this call. The kernel defines ignored/invalid FD slots; no FD is owned.
-    let result = unsafe { system_poll(fds.as_mut_ptr(), count, timeout) };
+    let result = unsafe { system_poll(fds.as_mut_ptr(), fds.len(), timeout) };
     if result < 0 {
         Err(io::Error::last_os_error())
     } else {
@@ -151,9 +152,25 @@ unsafe extern "C" {
     fn __errno_location() -> *mut i32;
 }
 
-#[cfg(target_os = "linux")]
+/// A full nonblocking pipe already means a wake is pending. A handler
+/// must not leak the resulting EAGAIN into the interrupted code.
+pub(crate) fn wake(fd: i32, byte: u8) {
+    if fd < 0 {
+        return;
+    }
+    // SAFETY: this thread's errno is live for the duration of a single
+    // async-signal-safe write. The byte is on the stack; no FD is adopted.
+    unsafe {
+        let errno = __errno_location();
+        let saved = *errno;
+        write_fd(fd, &[byte]);
+        *errno = saved;
+    }
+}
+
+#[cfg(test)]
 /// Synchronous errno observation used by signal regression tests.
-pub fn with_errno<R>(value: i32, action: impl FnOnce() -> R) -> (R, i32) {
+pub(crate) fn with_errno<R>(value: i32, action: impl FnOnce() -> R) -> (R, i32) {
     struct Restore(*mut i32, i32);
     impl Drop for Restore {
         fn drop(&mut self) {

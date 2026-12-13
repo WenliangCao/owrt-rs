@@ -5,7 +5,6 @@ use crate::http::{Method, Request, Response, Sink};
 use owrt_ubus::convert::{append_fields_json, fields_to_json, json_to_fields};
 use owrt_ubus::json::{self, Json};
 use owrt_ubus::{blob, BlobBuf, Connection};
-use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::{Deref, DerefMut};
 use std::sync::Mutex;
@@ -47,7 +46,50 @@ pub struct Bridge {
     pub record_calls: bool,
     pub idle: Mutex<Vec<Connection>>,
     /// object -> method -> count, exported for the stage-5 call inventory
-    pub calls: Mutex<Vec<(String, String, u64)>>,
+    pub calls: Mutex<CallStats>,
+}
+
+// Optional --call-log only. Retain the first keys, continue counting
+// known calls and expose omissions separately from actual method names.
+#[derive(Default)]
+pub struct CallStats<const KEYS: usize = 1024, const BYTES: usize = { 4 * MAX_POST }> {
+    rows: Vec<(String, String, u64)>,
+    bytes: usize,
+    omitted: u64,
+}
+
+impl<const KEYS: usize, const BYTES: usize> CallStats<KEYS, BYTES> {
+    fn record(&mut self, object: &str, method: &str) {
+        if let Some(entry) = self
+            .rows
+            .iter_mut()
+            .find(|(o, m, _)| o == object && m == method)
+        {
+            entry.2 = entry.2.saturating_add(1);
+            return;
+        }
+        let cost = object.len().saturating_add(method.len());
+        if self.rows.len() >= KEYS || cost > BYTES - self.bytes {
+            self.omitted = self.omitted.saturating_add(1);
+            return;
+        }
+        self.rows.push((object.to_owned(), method.to_owned(), 1));
+        self.bytes += cost;
+    }
+
+    fn inventory(&self) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        let mut sorted: Vec<_> = self.rows.iter().collect();
+        sorted.sort_unstable();
+        for (object, method, count) in sorted {
+            let _ = writeln!(out, "{object} {method} {count}");
+        }
+        if self.omitted != 0 {
+            let _ = writeln!(out, "# omitted_calls {}", self.omitted);
+        }
+        out
+    }
 }
 
 impl Bridge {
@@ -76,27 +118,15 @@ impl Bridge {
             return;
         }
         if let Ok(mut calls) = self.calls.lock() {
-            if let Some(entry) = calls
-                .iter_mut()
-                .find(|(o, m, _)| o == object && m == method)
-            {
-                entry.2 += 1;
-            } else {
-                calls.push((object.to_owned(), method.to_owned(), 1));
-            }
+            calls.record(object, method);
         }
     }
 
     pub fn call_inventory(&self) -> String {
-        let mut out = String::new();
-        if let Ok(calls) = self.calls.lock() {
-            let mut sorted = calls.clone();
-            sorted.sort();
-            for (object, method, count) in sorted {
-                out.push_str(&format!("{object} {method} {count}\n"));
-            }
-        }
-        out
+        self.calls
+            .lock()
+            .map(|calls| calls.inventory())
+            .unwrap_or_default()
     }
 }
 
@@ -256,24 +286,6 @@ fn rpc_result(id: Json, result: Json) -> RpcResponse {
     }
 }
 
-/// Most replies carry a single DATA attr. Borrow that payload; multiple DATA
-/// attrs still use the exact concatenation semantics of Reply::fields().
-fn reply_fields(reply: &owrt_ubus::Reply) -> Cow<'_, [u8]> {
-    let mut fields = reply
-        .data
-        .iter()
-        .flat_map(|payload| blob::iter(payload))
-        .filter(|attr| attr.id == owrt_ubus::attr::DATA);
-    let Some(first) = fields.next() else {
-        return Cow::Borrowed(&[]);
-    };
-    if fields.next().is_none() {
-        Cow::Borrowed(first.payload)
-    } else {
-        Cow::Owned(reply.fields())
-    }
-}
-
 fn allowed(
     conn: &mut Connection,
     bridge: &Bridge,
@@ -289,7 +301,7 @@ fn allowed(
         .msg_string("object", object)
         .msg_string("function", function);
     match conn.invoke(session_id, "access", b.payload(), bridge.timeout_ms / 2) {
-        Ok(reply) => blob::fields(&reply_fields(&reply))
+        Ok(reply) => blob::fields(&reply.fields_view())
             .any(|f| f.name == "access" && f.as_bool() == Some(true)),
         Err(_) => false,
     }
@@ -353,7 +365,7 @@ fn rpc_call_result(id: Json, legacy: bool, reply: &owrt_ubus::Reply) -> RpcRespo
             ]),
         };
     }
-    let data = reply_fields(reply);
+    let data = reply.fields_view();
     let has_data = !data.is_empty();
     // Encode into the final envelope while the reply and connection lease
     // still have their original lifetimes. Single calls can move this buffer
@@ -388,25 +400,58 @@ fn do_list(bridge: &Bridge, id: Json, params: Option<&Json>) -> RpcResponse {
     let Ok(mut conn) = bridge.connect() else {
         return rpc_error(id, RpcError::Internal);
     };
+    list_response(
+        id,
+        params,
+        |path| conn.lookup(path, bridge.timeout_ms),
+        owrt_ubus::conn::MAX_DATA_FRAMES,
+        owrt_ubus::conn::MAX_DATA_BYTES,
+    )
+}
+
+// A list of paths can combine many independent lookups. Do not retain
+// several full response budgets or turn a local admission error into a
+// successful partial/empty result. Preserve the usual missing-object rule.
+fn list_response(
+    id: Json,
+    params: Option<&Json>,
+    mut lookup: impl FnMut(Option<&str>) -> io::Result<Vec<owrt_ubus::LookupEntry>>,
+    max_entries: usize,
+    mut bytes: usize,
+) -> RpcResponse {
     match params {
         Some(Json::Array(paths)) => {
             let mut table = Vec::new();
-            for path in paths {
-                if let Some(path) = path.as_str() {
-                    if let Ok(entries) = conn.lookup(Some(path), bridge.timeout_ms) {
-                        for entry in entries {
-                            table.push((entry.path, signature_to_json(&entry.signature)));
-                        }
+            for (index, path) in paths.iter().filter_map(Json::as_str).enumerate() {
+                if index >= max_entries {
+                    return rpc_error(id, RpcError::Internal);
+                }
+                let entries = match lookup(Some(path)) {
+                    Ok(entries) => entries,
+                    Err(error) if error.kind() == io::ErrorKind::OutOfMemory => {
+                        return rpc_error(id, RpcError::Internal);
                     }
+                    Err(_) => continue,
+                };
+                for entry in entries {
+                    let cost = entry.path.len().saturating_add(entry.signature.len());
+                    if table.len() >= max_entries || cost > bytes {
+                        return rpc_error(id, RpcError::Internal);
+                    }
+                    bytes -= cost;
+                    table.push((entry.path, signature_to_json(&entry.signature)));
                 }
             }
             rpc_result(id, Json::Object(table))
         }
         _ => {
-            let names = conn
-                .lookup(None, bridge.timeout_ms)
-                .map(|entries| entries.into_iter().map(|e| Json::Str(e.path)).collect())
-                .unwrap_or_default();
+            let names = match lookup(None) {
+                Ok(entries) => entries.into_iter().map(|e| Json::Str(e.path)).collect(),
+                Err(error) if error.kind() == io::ErrorKind::OutOfMemory => {
+                    return rpc_error(id, RpcError::Internal);
+                }
+                Err(_) => Vec::new(),
+            };
             rpc_result(id, Json::Array(names))
         }
     }
@@ -907,7 +952,7 @@ mod tests {
             events_retry: 0,
             record_calls: true,
             idle: Mutex::new(Vec::new()),
-            calls: Mutex::new(Vec::new()),
+            calls: Mutex::default(),
         };
         for args in [
             Json::Null,
@@ -963,6 +1008,65 @@ mod tests {
             worker.join().unwrap(),
             2,
             "only the valid objects may invoke ubus"
+        );
+    }
+
+    #[test]
+    fn diagnostic_inventory_bounds_names_and_keys_but_keeps_counting() {
+        let mut stats = CallStats::<2, 6>::default();
+        stats.record("b", "go");
+        stats.record("too", "long");
+        stats.record("a", "go");
+        stats.record("", "");
+        stats.record("b", "go");
+        assert_eq!(stats.inventory(), "a go 1\nb go 2\n# omitted_calls 2\n");
+    }
+
+    #[test]
+    fn list_limits_never_publish_a_prefix_or_false_empty_success() {
+        let id = Json::Int(7);
+        let internal = rpc_error(id.clone(), RpcError::Internal).into_bytes();
+        let params = Json::Array(vec![
+            Json::Str("a".into()),
+            Json::Null,
+            Json::Str("b".into()),
+        ]);
+        let lookup = |path: Option<&str>| {
+            Ok(vec![owrt_ubus::LookupEntry {
+                path: path.unwrap().to_owned(),
+                id: 1,
+                signature: vec![],
+            }])
+        };
+        let result = |count, bytes| {
+            list_response(id.clone(), Some(&params), lookup, count, bytes).into_bytes()
+        };
+        assert_eq!(
+            result(2, 2),
+            br#"{"jsonrpc":"2.0","id":7,"result":{"a":{},"b":{}}}"#
+        );
+        assert_eq!(result(1, 2), internal);
+        assert_eq!(result(2, 1), internal);
+        for params in [None, Some(&params)] {
+            let failure = list_response(
+                id.clone(),
+                params,
+                |_| Err(io::ErrorKind::OutOfMemory.into()),
+                2,
+                2,
+            );
+            assert_eq!(failure.into_bytes(), internal);
+        }
+        let missing = list_response(
+            id,
+            Some(&params),
+            |_| Err(io::ErrorKind::NotFound.into()),
+            2,
+            2,
+        );
+        assert_eq!(
+            missing.into_bytes(),
+            br#"{"jsonrpc":"2.0","id":7,"result":{}}"#
         );
     }
 
@@ -1057,7 +1161,7 @@ mod tests {
                         data: payloads.clone(),
                         fd: None,
                     };
-                    let fields = reply_fields(&reply);
+                    let fields = reply.fields();
                     let has_data = !fields.is_empty();
                     let expected = if !legacy && status != 0 {
                         RpcResponse::Json {
@@ -1147,41 +1251,5 @@ mod tests {
         });
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
         assert_eq!(handled, 1);
-    }
-
-    #[test]
-    fn reply_data_keeps_order_and_concatenation_across_messages() {
-        use owrt_ubus::{attr, Reply};
-        let mut fields = BlobBuf::new();
-        fields.msg_bool("access", true).msg_string("value", "data");
-        let data = fields.payload();
-        let reply = |chunks: Vec<Vec<u8>>| Reply {
-            status: 0,
-            data: chunks,
-            fd: None,
-        };
-        let mut one = BlobBuf::new();
-        one.put_u32(attr::OBJID, 17).put(attr::DATA, data);
-        let single = reply(vec![one.into_payload()]);
-        assert_eq!(&*reply_fields(&single), data);
-        assert!(matches!(reply_fields(&single), Cow::Borrowed(_)));
-        assert!(reply_fields(&reply(Vec::new())).is_empty());
-
-        // A field split between DATA attrs must still be reassembled exactly,
-        // even across messages or alongside unrelated protocol attrs.
-        for split in 0..=data.len() {
-            let mut first = BlobBuf::new();
-            first
-                .put(attr::DATA, &data[..split])
-                .put_u32(attr::OBJID, 17);
-            let mut second = BlobBuf::new();
-            second.put(attr::DATA, &data[split..]);
-            let multiple = reply(vec![first.into_payload(), second.into_payload()]);
-            assert_eq!(&*reply_fields(&multiple), data, "split at {split}");
-            assert_eq!(
-                fields_to_json(&reply_fields(&multiple)).unwrap(),
-                fields_to_json(data).unwrap()
-            );
-        }
     }
 }

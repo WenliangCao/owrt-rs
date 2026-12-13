@@ -1006,7 +1006,7 @@ impl LocalProvider {
             &self.config.option_files,
             &self.config.dynamic_dirs,
         )?;
-        files.begin_reload(&self.ethers.file_bank_base(&self.config.hosts));
+        files.reload_from(self.ethers.file_bank_base(&self.config.hosts));
         self.file_owner = Some(files);
         self.file_init_ready = false;
         Ok(())
@@ -1119,7 +1119,7 @@ impl LocalProvider {
         }
         let files = self.file_owner.as_mut()?;
         if self.file_reload_pending && !files.busy() {
-            files.begin_reload(&self.ethers.file_bank_base(&self.config.hosts));
+            files.reload_from(self.ethers.file_bank_base(&self.config.hosts));
             self.file_reload_pending = false;
         }
         let step = files.step_with_watch_readiness(&self.config.hosts, watch_ready);
@@ -1478,14 +1478,16 @@ impl LocalProvider {
         // dnsmasq.c clear_cache_and_reload: reread_dhcp, dhcp_read_ethers,
         // then dhcp_update_configs. Ethers merges into the fresh file rows.
         let report = self
-            .ethers
-            .reload_host_files(&mut self.host_files, &self.config.hosts);
+            .host_files
+            .reload_bank(self.ethers.file_bank_base(&self.config.hosts));
         self.host_files_valid = report.ready();
         self.host_files_ready = self.host_files_valid;
         let mut errors = report.errors;
         if !self.host_files_ready {
             return errors;
         }
+        self.ethers
+            .replace_file_bank(report.hosts, &self.config.hosts);
         if self.config.read_ethers {
             match self.ethers.reload(ethers_path) {
                 Ok(lines) => {

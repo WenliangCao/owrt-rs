@@ -115,6 +115,12 @@ impl Fixture {
                         negative: false,
                         data: bytes(words[3]),
                     };
+                    // Match the C driver's diagnostics without influencing cache order.
+                    eprintln!(
+                        "{stage} HASH {} {}",
+                        words[1],
+                        reverse_bucket(&record.name, self.cache.slots.len())
+                    );
                     let ok = self
                         .cache
                         .insert_counted(record, time(5), number(4), &mut self.counters)

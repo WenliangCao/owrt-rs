@@ -39,6 +39,41 @@ fn header_and_compressed_response() {
 }
 
 #[test]
+fn borrowed_owner_comparison_has_the_same_label_and_error_boundaries_as_decode() {
+    let expected = [
+        Name::root(),
+        Name::from_ascii("A.test").unwrap(),
+        Name::from_ascii("test").unwrap(),
+        Name::from_ascii("a.test.example").unwrap(),
+        Name::from_dotted_bytes(b"\xff.test").unwrap(),
+    ];
+    for byte in 0..=255 {
+        // Independent uncompressed and compressed spellings of the same owner.
+        let mut packet = vec![4, b'T', b'e', b'S', b't', 0, 1, byte, 0xc0, 0];
+        packet.extend_from_slice(&[0; 10]);
+        let plain = [
+            1, byte, 4, b'T', b'e', b'S', b't', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        for rr in [
+            RecordRef::parse(&packet, 6).unwrap(),
+            RecordRef::parse(&plain, 0).unwrap(),
+        ] {
+            for name in &expected {
+                assert_eq!(
+                    rr.owner_matches(name),
+                    rr.name().map(|n| n.eq_ignore_ascii_case(name))
+                );
+            }
+        }
+    }
+    // The first label already mismatches. A missing suffix is still an error.
+    let mut clipped = [0; 14];
+    clipped[..4].copy_from_slice(&[1, b'z', 0xc0, 14]);
+    let rr = RecordRef::parse(&clipped, 0).unwrap();
+    assert_eq!(rr.owner_matches(&expected[1]), Err(WireError::Truncated));
+}
+
+#[test]
 fn record_section_replays_complete_answers_without_requiring_later_records() {
     let mut packet = A_RESPONSE.to_vec();
     packet[11] = 1;
@@ -74,39 +109,16 @@ fn pointer_cursor_uses_encoded_location() {
     let (name, next) = decode_name(&packet, 3, 1).unwrap();
     assert_eq!(name.dnsmasq_bytes(), b"a");
     assert_eq!(next, 5);
+    assert_eq!(validate_name(&packet, 3, 1), Ok(5));
+    assert_eq!(validate_name(&packet, 3, 2), Err(WireError::Truncated));
     assert_eq!(decode_name(&packet, 3, 2), Err(WireError::Truncated));
 }
 
 #[test]
-fn validation_preserves_decoded_cursor_and_error_boundaries() {
-    // These bytes are independent of PacketWriter and exercise the validation
-    // contract used for compressed owners and canonical CNAME targets.
-    let pointer = [1, b'a', 0, 0xc0, 0, 42];
-    assert_eq!(validate_name(&pointer, 3, 1), Ok(5));
-    assert_eq!(validate_name(&pointer, 3, 2), Err(WireError::Truncated));
+fn pointer_loop_and_forward_pointer() {
     assert_eq!(validate_name(&[0xc0, 0], 0, 0), Err(WireError::PointerLoop));
     assert_eq!(validate_name(&[0xc0, 2, 0], 0, 0), Ok(2));
     assert_eq!(validate_name(&[0xc0, 3], 0, 0), Err(WireError::Truncated));
-    assert_eq!(
-        validate_name(&[65, 8, 255, 0], 0, 0),
-        Err(WireError::LabelType)
-    );
-    assert_eq!(validate_name(&[5, 0, 1, b'.', 255, b'A', 0], 0, 0), Ok(7));
-
-    let mut maximum = Vec::new();
-    for length in [63, 63, 63, 61] {
-        maximum.push(length);
-        maximum.extend(std::iter::repeat_n(0, length.into()));
-    }
-    maximum.push(0);
-    assert_eq!(validate_name(&maximum, 0, 0), Ok(255));
-    maximum[192] = 62;
-    maximum.push(0);
-    assert_eq!(validate_name(&maximum, 0, 0), Err(WireError::NameTooLong));
-}
-
-#[test]
-fn pointer_loop_and_forward_pointer() {
     assert_eq!(decode_name(&[0xc0, 0], 0, 0), Err(WireError::PointerLoop));
     assert_eq!(decode_name(&[0xc0, 2, 0], 0, 0).unwrap().0, Name::root());
     assert_eq!(decode_name(&[0xc0, 3], 0, 0), Err(WireError::Truncated));
@@ -133,12 +145,14 @@ fn maximum_name_uses_wire_length_even_for_escaped_bytes() {
     }
     packet.push(0);
     assert_eq!(packet.len(), 255);
+    assert_eq!(validate_name(&packet, 0, 0), Ok(255));
     let (name, next) = decode_name(&packet, 0, 0).unwrap();
     assert_eq!(next, 255);
     assert_eq!(name.dnsmasq_bytes().len(), 503);
     assert_eq!(name.dnsmasq_bytes_len(), 503);
     packet[192] = 62;
     packet.push(0);
+    assert_eq!(validate_name(&packet, 0, 0), Err(WireError::NameTooLong));
     assert_eq!(decode_name(&packet, 0, 0), Err(WireError::NameTooLong));
 }
 
@@ -158,7 +172,9 @@ fn escaped_length_matches_materialized_binary_names() {
 
 #[test]
 fn binary_labels_are_not_lossily_converted_to_text() {
-    let (name, _) = decode_name(&[5, 0, 1, b'.', 255, b'A', 0], 0, 0).unwrap();
+    let packet = [5, 0, 1, b'.', 255, b'A', 0];
+    assert_eq!(validate_name(&packet, 0, 0), Ok(7));
+    let (name, _) = decode_name(&packet, 0, 0).unwrap();
     assert_eq!(name.dnsmasq_bytes(), &[1, 1, 1, 2, 1, 47, 255, b'A']);
     assert_eq!(name.canonical_wire(), &[5, 0, 1, b'.', 255, b'a', 0]);
 }
@@ -167,6 +183,7 @@ fn binary_labels_are_not_lossily_converted_to_text() {
 fn bitstrings_only_supported_for_skipping() {
     let packet = [65, 8, 255, 0, 42];
     assert_eq!(skip_name(&packet, 0, 1), Ok(4));
+    assert_eq!(validate_name(&packet[..4], 0, 0), Err(WireError::LabelType));
     assert_eq!(decode_name(&packet, 0, 0), Err(WireError::LabelType));
     assert_eq!(skip_name(&[66, 0], 0, 0), Err(WireError::LabelType));
     assert_eq!(skip_name(&[128, 0], 0, 0), Err(WireError::LabelType));

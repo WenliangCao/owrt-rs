@@ -203,7 +203,7 @@ fn profile_rpc(n: u64, filter: &str, fixture: &str) -> io::Result<()> {
         events_retry: 1000,
         record_calls: false,
         idle: Mutex::new(Vec::new()),
-        calls: Mutex::new(Vec::new()),
+        calls: Mutex::default(),
     };
     // Validate a real authorized call before profiling. Never print the session
     // fixture; this mode runs with the exact image's disposable ubusd/rpcd.
@@ -347,6 +347,47 @@ fn profile_rpc(n: u64, filter: &str, fixture: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Parser only: the listener has already peeked a complete head. The worker
+/// control, unlike the listener, keeps its BufReader across requests.
+fn profile_heads(n: u64, filter: &str) {
+    let asset = concat!(
+        "GET /luci-static/bootstrap/cascade.css HTTP/1.1\r\nHost: router.test\r\n",
+        "Connection: keep-alive\r\nAccept: text/css,*/*;q=0.1\r\nUser-Agent: Fixture/1\r\n",
+        "Accept-Language: en-US,en;q=0.5\r\nAccept-Encoding: gzip\r\n",
+        "If-None-Match: \"a-b-c\"\r\nReferer: http://router.test/\r\n\r\n",
+    );
+    let mut limit = b"HEAD /static.dat HTTP/1.1\r\nHost: router.test\r\nX-Note: ".to_vec();
+    limit.resize(4096 - 4, b'x');
+    limit.extend_from_slice(b"\r\n\r\n");
+    for (label, bytes) in [
+        ("small", REQUEST),
+        ("asset", asset.as_bytes()),
+        ("window", limit.as_slice()),
+    ] {
+        let mut heads = http::HeadBuffer::default();
+        measure(&format!("head_peek_{label}"), n, filter, || {
+            let result = heads.read_peeked(black_box(bytes), true).unwrap();
+            let http::ParseOutcome::Request(request) = result else {
+                panic!("peeked profile head rejected")
+            };
+            heads.recycle(black_box(request));
+        });
+        let mut heads = http::HeadBuffer::default();
+        let mut reader = BufReader::new(Cursor::new(black_box(bytes)));
+        measure(&format!("head_worker_{label}"), n, filter, || {
+            reader.get_mut().set_position(0);
+            let deadline = http::HeadDeadline::new(-1, Duration::from_secs(30));
+            let result = heads
+                .read_request(&mut reader, true, Some(&deadline))
+                .unwrap();
+            let http::ParseOutcome::Request(request) = result else {
+                panic!("worker profile head rejected")
+            };
+            heads.recycle(black_box(request));
+        });
+    }
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let n: u64 = args
@@ -358,6 +399,10 @@ fn main() -> io::Result<()> {
     println!("stage,iterations,ns_per_op,allocs,reallocs,requested_bytes,timeout_syscalls,transport_writes");
     if let Some(fixture) = args.get(3) {
         return profile_rpc(n, filter, fixture);
+    }
+    if filter.starts_with("head_") {
+        profile_heads(n, filter);
+        return Ok(());
     }
     let root = format!("/tmp/owrt-httpd-profile-{}", std::process::id());
     std::fs::create_dir(&root)?;

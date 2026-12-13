@@ -34,6 +34,10 @@ pub struct Ctx {
 #[derive(Clone)]
 pub struct Deferrer;
 impl Deferrer {
+    fn reserve(&self) -> Option<&Self> {
+        panic!("deferred delivery is outside this profiler's scope");
+    }
+
     pub fn defer<F>(&self, _: Request, _: F) -> Option<(Request, session::Reply)>
     where
         F: FnOnce() -> session::Reply + Send + 'static,

@@ -71,7 +71,9 @@ fn fixture(count: usize, methods: usize) -> (server::Server, UnixStream, UnixStr
     );
     for i in 0..count {
         let id = OBJECT + i as u32;
-        s.reg.create(Some(TYPE), Some(id)).unwrap();
+        s.reg
+            .create(Some(obj::Signature::Existing(TYPE)), Some(id))
+            .unwrap();
         assert!(s
             .reg
             .set_path(id, &format!("bench.object{i:04}").into_bytes()));
@@ -116,19 +118,10 @@ fn drain(peer: &mut UnixStream, frames: usize, scratch: &mut Vec<u8>) {
 // Force repeated command parking. The regular profile's replies fit in the
 // socket buffer and cannot reveal repeated work over the unconsumed suffix.
 fn backpressure(n: u64, filter: &str) {
-    unsafe extern "C" {
-        fn setsockopt(fd: i32, level: i32, name: i32, value: *const i32, len: u32) -> i32;
-    }
     for count in [16, 64, 256] {
         let (mut s, mut peer, _provider) = fixture(count, 1);
         peer.set_nonblocking(true).unwrap();
-        let size: i32 = 4096;
-        // SAFETY: the live Linux socket and i32 value have the declared size;
-        // SOL_SOCKET/SO_SNDBUF changes this fixture's socket only.
-        assert_eq!(
-            unsafe { setsockopt(s.clients[&CALLER].fd(), 1, 7, &size, 4) },
-            0
-        );
+        rustix::net::sockopt::set_socket_send_buffer_size(&s.clients[&CALLER].sock, 4096).unwrap();
         let mut signature = BlobBuf::new();
         let table = signature.msg_open_table("method_0000");
         signature.msg_string("large", &"x".repeat(16384));
@@ -210,6 +203,131 @@ fn backpressure(n: u64, filter: &str) {
     }
 }
 
+// Separate opt-in fixture: ordinary NOTIFY forwarding, not event-object
+// fanout. One publisher, one peer owning every subscriber, optional monitor.
+// Include the original incoming copy and the drains in both revisions.
+fn notify(n: u64) {
+    for (count, size, reply, monitored) in [
+        (0, 16, false, false),
+        (1, 16, false, false),
+        (8, 16, false, false),
+        (8, 1024, false, false),
+        (8, 1024, true, false),
+        (8, 1024, true, true),
+    ] {
+        let (mut s, mut peer, mut publisher) = fixture(1, 1);
+        for id in OBJECT + 1..=OBJECT + count {
+            s.reg.create(None, Some(id)).unwrap();
+            s.reg.get_mut(id).unwrap().client = Some(CALLER);
+            s.reg.subscribe(id, OBJECT);
+        }
+        let mut bytes = Vec::new();
+        let mut monitor = monitored.then(|| {
+            let (client, mut socket) = connection();
+            s.clients.insert(2000, Box::new(client));
+            let mut add = BlobBuf::new();
+            add.put_u32(attr::OBJID, obj::SYSTEM_OBJECT_MONITOR);
+            add.put_string(attr::METHOD, "add");
+            assert!(s.receive(2000, input(ty::INVOKE, add)));
+            // Newly enabled monitor sees both the mirror and its STATUS.
+            drain(&mut socket, 2, &mut bytes);
+            socket
+        });
+
+        let mut body = BlobBuf::new();
+        body.put_u32(attr::OBJID, OBJECT);
+        body.put_string(attr::METHOD, "message");
+        body.put(attr::DATA, &vec![0x5a; size]);
+        if !reply {
+            body.put_u8(attr::NO_REPLY, 1);
+        }
+        let msg = input(ty::NOTIFY, body);
+        let mut mirrored = Vec::new();
+        let mut ack = Vec::new();
+        let count = count as usize;
+        let name = format!("notify_{count}_bytes_{size}_reply_{reply}_monitor_{monitored}");
+        profile_support::measure(&name, n, "notify", || {
+            assert!(s.receive(OWNER, copy(&msg)));
+            s.touched.clear();
+            drain(&mut publisher, usize::from(reply), &mut ack);
+            drain(&mut peer, count, &mut bytes);
+            if let Some(socket) = &mut monitor {
+                drain(socket, 1 + usize::from(reply) + count, &mut mirrored);
+            }
+            black_box((&bytes, &ack, &mirrored));
+        });
+        assert!(s.clients.values().all(|client| client.tx_empty()));
+        // Guard against reporting a speedup for missing or reordered bodies.
+        let mut rest = bytes.as_slice();
+        for index in (1..=count).rev() {
+            let h = Header::decode(rest[..8].try_into().unwrap()).unwrap();
+            assert_eq!((h.ty, h.peer, h.seq), (ty::INVOKE, OWNER, 1));
+            let raw = client::blob_raw_len(&rest[8..]);
+            let mut expected = BlobBuf::new();
+            if !reply {
+                expected.put_u8(attr::NO_REPLY, 1);
+            }
+            expected.put_u32(attr::OBJID, OBJECT + index as u32);
+            expected.put_string(attr::METHOD, "message");
+            expected.put_string(attr::USER, "root");
+            expected.put_string(attr::GROUP, "root");
+            expected.put(attr::DATA, &vec![0x5a; size]);
+            assert_eq!(&rest[8..8 + raw], expected.as_bytes());
+            rest = &rest[8 + raw..];
+        }
+        assert!(rest.is_empty());
+    }
+}
+
+// One local client lifetime: connection fixture, real ADD requests, one
+// ACL query over the owned paths (empty ACL), and disconnect cleanup.
+// The connection and response drains are intentionally counted.
+fn lifecycle(n: u64) {
+    for count in [1, 64, 128, 512] {
+        let adds: Vec<_> = (0..count)
+            .map(|i| {
+                let mut request = BlobBuf::new();
+                request.put_string(attr::OBJPATH, &format!("service.{i:04}"));
+                request.put(attr::SIGNATURE, &[]);
+                input(ty::ADD_OBJECT, request)
+            })
+            .collect();
+        let mut b = BlobBuf::new();
+        b.put_u32(attr::OBJID, obj::SYSTEM_OBJECT_ACL);
+        b.put_string(attr::METHOD, "query");
+        let query = input(ty::INVOKE, b);
+        let mut bytes = Vec::new();
+        profile_support::measure_with_warmup(
+            &format!("lifecycle_{count}"),
+            n,
+            5,
+            "lifecycle",
+            || {
+                let mut s = server::Server::new(String::new()).unwrap();
+                let (client, mut peer) = connection();
+                s.clients.insert(CALLER, Box::new(client));
+                for add in &adds {
+                    assert!(s.receive(CALLER, copy(add)));
+                    s.touched.clear();
+                    drain(&mut peer, 2, &mut bytes);
+                }
+                assert_eq!(s.reg.paths.len(), count);
+                assert_eq!(s.reg.types.len(), count);
+                assert!(s.receive(CALLER, copy(&query)));
+                drain(&mut peer, 2, &mut bytes);
+                assert_eq!(
+                    Header::decode(bytes[..8].try_into().unwrap()).unwrap().ty,
+                    ty::DATA
+                );
+                assert!(s.clients[&CALLER].tx_empty());
+                s.remove_client(CALLER);
+                assert!(s.clients.is_empty() && s.reg.paths.is_empty() && s.reg.types.is_empty());
+                assert_eq!(s.reg.objects.len(), 3);
+            },
+        );
+    }
+}
+
 fn main() {
     let n = std::env::args()
         .nth(1)
@@ -218,6 +336,13 @@ fn main() {
         .unwrap();
     let filter = std::env::args().nth(2).unwrap_or_default();
     println!("stage,iterations,ns_per_op,allocations,reallocations,allocated_bytes");
+    assert!(n > 0);
+    if filter == "lifecycle" {
+        return lifecycle(n);
+    }
+    if filter == "notify" {
+        return notify(n);
+    }
     if filter == "backpressure" {
         backpressure(n, &filter);
         return;

@@ -16,12 +16,11 @@ use super::files::{ServerSources, Source, SourceRule};
 use super::forward::{Client, Options as ForwardOptions, QueryId, Random};
 use super::forward_service::ForwardDispatcher;
 use super::process::{
-    apply_doctor, apply_static_aliases, ignore_reply, process_admitted_reply, AddressPolicy,
-    AddressPrefix, ProcessAction, ProcessError,
+    apply_admitted_policy, apply_doctor, apply_static_aliases, ignore_reply, AddressPolicy,
+    AddressPrefix, ProcessError,
 };
 use super::reply::{
-    apply_known_local_nxdomain, filter_rrs, limit_udp_reply, prepare_udp_reply, resize_reply,
-    ReplyPolicy,
+    apply_known_local_nxdomain, limit_udp_reply, prepare_udp_reply_from, resize_reply, ReplyPolicy,
 };
 use super::routing::{RouteReason, RoutingError, RoutingTable};
 use super::service::{LocalDnsService, ServiceError};
@@ -1481,12 +1480,26 @@ impl<R: Random> DnsDaemon<R> {
                 };
             let mut projected_truncated = false;
             let mut counted_reply = false;
+            let mut source = reply.packet;
             for (index, recipient) in reply.recipients.iter().enumerate() {
                 if !recipient.client.reply_requested && counted_reply {
                     continue;
                 }
-                match self.recipient_packet(&reply, recipient, rcode) {
-                    Ok(Some((packet, clipped))) => {
+                // Every recipient restores its own ID and case from the same
+                // unmodified input. The final one can take the input itself.
+                let packet = if index + 1 == reply.recipients.len() {
+                    std::mem::take(&mut source)
+                } else {
+                    source.clone()
+                };
+                match self.recipient_packet(
+                    packet,
+                    &reply.upstream_name,
+                    reply.flags,
+                    recipient,
+                    rcode,
+                ) {
+                    Ok((packet, clipped)) => {
                         // C counts the post-policy RCODE once before copying
                         // recipients, including a replyless stale refresh.
                         if !counted_reply {
@@ -1524,7 +1537,6 @@ impl<R: Random> DnsDaemon<R> {
                             query_context: recipient.client.query_context(),
                         });
                     }
-                    Ok(None) => {}
                     Err(_) => {
                         self.poll_failures.recipient_errors =
                             self.poll_failures.recipient_errors.saturating_add(1)
@@ -1553,6 +1565,15 @@ impl<R: Random> DnsDaemon<R> {
         responses
     }
 
+    fn reply_policy(&self, flags: super::forward::Flags) -> ReplyPolicy {
+        ReplyPolicy {
+            client_had_opt: flags.had_opt,
+            checking_disabled: flags.checking_disabled,
+            proxy_dnssec: self.proxy_dnssec,
+            edns_packet_max: self.edns_packet_max,
+        }
+    }
+
     fn process_completed_reply(
         &mut self,
         reply: &mut UncheckedReply,
@@ -1579,18 +1600,13 @@ impl<R: Random> DnsDaemon<R> {
         let reply_header = Header::parse(&reply.packet)?;
         let reply_opcode = reply_header.opcode();
         let upstream_checking_disabled = reply_header.flags & 0x10 != 0;
-        let envelope = prepare_udp_reply(
-            &reply.packet,
-            ReplyPolicy {
-                client_had_opt: reply.flags.had_opt,
-                checking_disabled: reply.flags.checking_disabled,
-                proxy_dnssec: self.proxy_dnssec,
-                edns_packet_max: self.edns_packet_max,
-            },
+        let envelope = prepare_udp_reply_from(
+            std::mem::take(&mut reply.packet).into(),
+            self.reply_policy(reply.flags),
         )?;
         let rcode = envelope.rcode;
+        reply.packet = envelope.packet;
         if reply_opcode != 0 {
-            reply.packet = envelope.packet;
             return Ok(Some(rcode));
         }
         let context = reply
@@ -1604,7 +1620,7 @@ impl<R: Random> DnsDaemon<R> {
                 context,
                 QueryEvent::error(qlog::REPLY, b"error", rcode, None),
             );
-        } else if Header::parse(&reply.packet)?.flags & 0x0200 != 0 {
+        } else if reply_header.flags & 0x0200 != 0 {
             self.query_notice(
                 context,
                 QueryEvent {
@@ -1616,7 +1632,6 @@ impl<R: Random> DnsDaemon<R> {
                 },
             );
         }
-        reply.packet = envelope.packet;
         // These common stages happen once, before both cache insertion and
         // recipient copies. Repeating known-local after the doctor would
         // restore AA and repeating alias rules could rewrite an address twice.
@@ -1686,7 +1701,7 @@ impl<R: Random> DnsDaemon<R> {
                     // Reject the wire reply without rolling that state back.
                     super::process::reject_malformed_reply(&mut reply.packet)?;
                     if find_pseudoheader(&reply.packet, false)?.opt.is_some() {
-                        super::tcp_service::add_ede(
+                        super::edns_policy::add_ede(
                             &mut reply.packet,
                             self.edns_packet_max,
                             reply.flags.dnssec_ok,
@@ -1710,68 +1725,34 @@ impl<R: Random> DnsDaemon<R> {
 
     fn recipient_packet(
         &self,
-        reply: &UncheckedReply,
+        mut packet: Vec<u8>,
+        upstream_name: &Name,
+        flags: super::forward::Flags,
         recipient: &super::forward::Recipient,
         rcode: u16,
-    ) -> Result<Option<(Vec<u8>, bool)>, DaemonError> {
-        let mut packet = reply.packet.clone();
-        recipient.restore_question(&mut packet, &reply.upstream_name)?;
-        let envelope = prepare_udp_reply(
-            &packet,
-            ReplyPolicy {
-                client_had_opt: reply.flags.had_opt,
-                checking_disabled: reply.flags.checking_disabled,
-                proxy_dnssec: self.proxy_dnssec,
-                edns_packet_max: self.edns_packet_max,
-            },
-        )?;
-        let mut packet = envelope.packet;
+    ) -> Result<(Vec<u8>, bool), DaemonError> {
+        recipient.restore_question(&mut packet, upstream_name)?;
+        let mut packet = prepare_udp_reply_from(packet.into(), self.reply_policy(flags))?.packet;
         if Header::parse(&packet)?.opcode() == 0 && matches!(rcode, 0 | 3) {
-            let report = process_admitted_reply(&mut packet, &self.policy, rcode)?;
-            if report.action == ProcessAction::Ignore {
-                return Ok(None);
-            }
-            let ede = if report.blocked_rebind || report.bogus_nxdomain {
-                Some(15)
-            } else if report.malformed_address {
-                Some(0)
-            } else {
-                None
-            };
-            if let Some(ede) = ede {
-                if find_pseudoheader(&packet, false)?.opt.is_some() {
-                    super::tcp_service::add_ede(
-                        &mut packet,
-                        self.edns_packet_max,
-                        reply.flags.dnssec_ok,
-                        ede,
-                        usize::from(self.edns_packet_max),
-                    )?;
-                }
-            }
-            // forward.c skips the configured rrfilter for non-NOERROR
-            // replies and for upstream TC packets. Filtering either case
-            // would mutate a negative authority or a clipped prefix that C
-            // deliberately returns untouched.
-            if rcode == 0 && Header::parse(&packet)?.flags & 0x0200 == 0 {
-                let filtered = filter_rrs(&mut packet, &self.filter_rr)?.matched != 0;
-                if filtered && find_pseudoheader(&packet, false)?.opt.is_some() {
-                    super::tcp_service::add_ede(
-                        &mut packet,
-                        self.edns_packet_max,
-                        reply.flags.dnssec_ok,
-                        17,
-                        usize::from(self.edns_packet_max),
-                    )?;
-                }
-            }
+            let decision = apply_admitted_policy(&mut packet, &self.policy, rcode)?;
+            super::edns_policy::finish_admitted_reply(
+                &mut packet,
+                rcode,
+                &self.filter_rr,
+                decision.ede(),
+                self.edns_packet_max,
+                flags.dnssec_ok,
+                usize::from(self.edns_packet_max),
+            )?;
         }
         resize_reply(&mut packet);
         let clipped = packet.len() > usize::from(recipient.client.udp_limit);
-        Ok(Some((
-            limit_udp_reply(&packet, recipient.client.udp_limit)?,
-            clipped,
-        )))
+        // Keep a fitting exact-size buffer. After filtering or trimming,
+        // do not retain upstream capacity in a small queued response.
+        if clipped || packet.capacity() != packet.len() {
+            packet = limit_udp_reply(&packet, recipient.client.udp_limit)?;
+        }
+        Ok((packet, clipped))
     }
 
     #[cfg(test)]

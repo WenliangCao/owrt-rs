@@ -441,6 +441,26 @@ impl<'a> RecordRef<'a> {
         decode_name(self.packet, self.start, 10).map(|(name, _)| name)
     }
 
+    /// Like `name()?.eq_ignore_ascii_case(expected)`, but without retaining
+    /// the expanded name. Even after a mismatch the walk must validate
+    /// every remaining label and pointer: a malformed owner is not a miss.
+    pub(super) fn owner_matches(&self, expected: &Name) -> Result<bool, WireError> {
+        let mut rest = Some(expected.as_wire());
+        walk_name(
+            self.packet,
+            self.start,
+            10,
+            |label| {
+                rest = rest.and_then(|bytes| {
+                    let (head, tail) = bytes.split_at_checked(label.len())?;
+                    head.eq_ignore_ascii_case(label).then_some(tail)
+                });
+            },
+            |_, _| {},
+        )?;
+        Ok(matches!(rest, Some([])))
+    }
+
     /// Decode a name embedded in RDATA, checking its encoded bytes fit RDLEN.
     /// A compression target may lie outside RDATA, as required by DNS.
     pub fn rdata_name(&self, offset: usize) -> Result<(Name, usize), WireError> {

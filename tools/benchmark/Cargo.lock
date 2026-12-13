@@ -35,6 +35,7 @@ name = "owrt-benchmark"
 version = "0.1.0"
 dependencies = [
  "owrt-ubus",
+ "owrt-uci",
 ]
 
 [[package]]
@@ -46,6 +47,14 @@ dependencies = [
 
 [[package]]
 name = "owrt-ubus"
+version = "0.1.0"
+dependencies = [
+ "owrt-platform",
+ "rustix",
+]
+
+[[package]]
+name = "owrt-uci"
 version = "0.1.0"
 dependencies = [
  "owrt-platform",

@@ -35,20 +35,11 @@ pub fn is_cancelled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    unsafe extern "C" {
-        fn raise(signal: i32) -> i32;
-    }
-
-    fn deliver(signal: i32) {
-        // SAFETY: the isolated test installed our fixed handler for this
-        // signal; raise delivers it to the calling thread before returning.
-        assert_eq!(unsafe { raise(signal) }, 0);
-    }
+    use crate::signal_pipe::tests::{deliver, isolated};
 
     #[test]
     fn cancellation_handler_preserves_errno_and_latches_both_signals() {
-        if std::env::var_os("OWRT_RELOAD_SIGNAL_CHILD").is_some() {
+        isolated(|| {
             install().unwrap();
             assert!(!is_cancelled());
             for signal in [2, 15] {
@@ -58,16 +49,6 @@ mod tests {
                 assert!(is_cancelled());
                 assert!(cancellation_flag().load(Ordering::Relaxed));
             }
-            return;
-        }
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "reload_signals::tests::cancellation_handler_preserves_errno_and_latches_both_signals"])
-            .env("OWRT_RELOAD_SIGNAL_CHILD", "1")
-            .status()
-            .unwrap();
-        assert!(
-            status.success(),
-            "isolated cancellation test failed: {status}"
-        );
+        });
     }
 }

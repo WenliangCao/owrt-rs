@@ -126,53 +126,31 @@ mod tests {
     }
 
     #[test]
-    fn empty_blob_is_one_empty_data_reply_and_multi_replies_keep_order() {
-        let empty = Reply::blob(0, BlobBuf::new());
-        assert_eq!(empty.data.len(), 1);
-        assert_eq!(empty.data.single(), Some(b"".as_slice()));
-        assert_eq!(empty.data.iter().collect::<Vec<_>>(), [b"".as_slice()]);
-        assert_eq!(&empty.data[0], b"");
-        let absent = Reply::empty(0);
-        assert_eq!(absent.data.len(), 0);
-        assert_eq!(absent.data.single(), None);
-        assert_eq!(absent.data.iter().count(), 0);
-        let many = Reply::many(0, vec![b"first".to_vec(), Vec::new(), b"last".to_vec()]);
-        assert_eq!(many.data.len(), 3);
-        assert_eq!(many.data.single(), None);
-        assert_eq!(
-            many.data.iter().collect::<Vec<_>>(),
-            [b"first".as_slice(), b"", b"last"]
-        );
-        assert_eq!(&many.data[2], b"last");
-    }
-
-    #[test]
-    #[should_panic(expected = "assertion `left == right` failed")]
-    fn owned_blob_index_rejects_a_second_data_reply() {
-        let reply = Reply::blob(0, BlobBuf::new());
-        // The first one is there, so the panic can only come from the second.
-        let first = std::panic::catch_unwind(|| reply.data[0].len());
-        if first.is_ok() {
-            let _ = &reply.data[1];
+    fn absent_single_and_multiple_data_frames_agree_across_accessors() {
+        fn check(reply: Reply, code: i32, frames: &[&[u8]]) {
+            assert_eq!((reply.code, reply.data.len()), (code, frames.len()));
+            let single = match frames {
+                [one] => Some(*one),
+                _ => None,
+            };
+            assert_eq!(reply.data.single(), single);
+            assert!(reply.data.iter().eq(frames.iter().copied()));
+            for (i, &frame) in frames.iter().enumerate() {
+                assert_eq!(&reply.data[i], frame);
+            }
+            // Out-of-range indexing must panic, independent of panic wording.
+            assert!(std::panic::catch_unwind(|| &reply.data[frames.len()]).is_err());
         }
-    }
-
-    #[test]
-    fn empty_payload_is_distinct_from_no_data_and_multi_replies_keep_order() {
-        let absent = Reply::empty(4);
-        assert_eq!((absent.code, absent.data.len()), (4, 0));
-        assert!(absent.data.single().is_none());
-        let empty = Reply::one(0, Vec::new());
-        assert_eq!(empty.data.single(), Some(b"".as_slice()));
-        let many = Reply::many(0, vec![b"first".to_vec(), Vec::new(), b"last".to_vec()]);
-        assert!(many.data.single().is_none());
-        assert_eq!(
-            many.data.iter().collect::<Vec<_>>(),
-            [b"first".as_slice(), b"", b"last"]
-        );
-        assert_eq!(
-            Reply::many(0, vec![b"only".to_vec()]).data.single(),
-            Some(b"only".as_slice())
+        check(Reply::empty(4), 4, &[]);
+        check(Reply::blob(0, BlobBuf::new()), 0, &[b""]);
+        check(Reply::one(0, Vec::new()), 0, &[b""]);
+        check(Reply::one(2, b"owned".to_vec()), 2, &[b"owned"]);
+        check(Reply::constant(3, b"static"), 3, &[b"static"]);
+        check(Reply::many(1, vec![b"only".to_vec()]), 1, &[b"only"]);
+        check(
+            Reply::many(0, vec![b"first".to_vec(), Vec::new(), b"last".to_vec()]),
+            0,
+            &[b"first", b"", b"last"],
         );
     }
 }

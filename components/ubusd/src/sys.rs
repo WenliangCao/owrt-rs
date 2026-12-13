@@ -17,14 +17,12 @@ pub const S_IWGRP: u32 = 0o020;
 pub const S_IWOTH: u32 = 0o002;
 pub const S_IXOTH: u32 = 0o001;
 
-/// Generate ID candidates with a thread-local keyed counter hash
-/// (RandomState uses SipHash-1-3 in pinned Rust 1.98.1). On Linux, std seeds
-/// its thread-local cache without waiting for CRNG initialization; subsequent
-/// candidates need no randomness syscall. This is not a cryptographic RNG:
+/// Generate ID candidates with a thread-local keyed counter hash.
+/// RandomState does not promise a specific hash or cryptographic RNG:
 /// output quality depends on the retained initial seed. Reject values below
-/// `min` to exclude reserved system IDs; the registry separately retries
+/// `min` to exclude reserved system IDs. The registry separately retries
 /// collisions with live IDs, as C does.
-pub fn random_id(min: u32) -> io::Result<u32> {
+pub fn random_id(min: u32) -> u32 {
     use std::cell::Cell;
     use std::hash::{BuildHasher, RandomState};
     thread_local! {
@@ -39,7 +37,7 @@ pub fn random_id(min: u32) -> io::Result<u32> {
         });
         let v = KEY.with(|k| k.hash_one(n)) as u32;
         if v >= min {
-            return Ok(v);
+            return v;
         }
     }
 }

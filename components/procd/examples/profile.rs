@@ -40,8 +40,7 @@ fn fielded_services(count: usize) -> BTreeMap<String, service::Service> {
         );
         let mut inst = instance::Instance::new("main");
         inst.valid = true;
-        inst.state = instance::Run::Running;
-        inst.pid = 1000 + i as i32;
+        inst.state = instance::Run::running(1000 + i as i32);
         inst.command = vec!["/bin/sh".into(), "-c".into(), "exec sleep 600".into()];
         inst.env.insert("MODE".into(), "fixture".into());
         inst.env
@@ -56,12 +55,11 @@ fn fielded_services(count: usize) -> BTreeMap<String, service::Service> {
         inst.limits.insert("nofile".into(), "1024 1024".into());
         inst.netdev.push(("lo".into(), 1));
         inst.reload_signal = 1;
-        inst.respawn = Some(instance::Respawn {
+        inst.respawn = instance::RespawnState::Active(instance::Respawn {
             threshold: 3600,
             timeout: 5,
             retry: 5,
         });
-        inst.respawn_active = true;
         inst.no_new_privs = true;
         inst.user = Some("nobody".into());
         inst.group = Some("nogroup".into());

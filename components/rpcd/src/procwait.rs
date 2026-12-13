@@ -1,13 +1,12 @@
-//! Wait for a child process within a timeout, reaping it on every completion.
+//! One owner waits, decides timeout and reaps each direct child.
 //!
-//! The blocking `wait()` runs on a scoped helper thread so the exit is seen
-//! the moment it happens (the C rpcd gets the same from uloop's SIGCHLD
-//! handling). The 50 ms tick only bounds how late a timeout is noticed.
-//! If a helper thread cannot be created, waitpid polling uses the same tick.
+//! A waiter must not free a PID while a separate timer can still signal it.
+//! rpcd's SIGCHLD handler only wakes the event loop; delayed actions reap
+//! their own children, never ours. Keep that invariant even on the fallback.
+use rustix::event::{poll, PollFd, PollFlags, Timespec};
+use rustix::process::{pidfd_open, Pid, PidfdFlags};
 use std::io;
 use std::process::{Child, ExitStatus};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
 use std::time::{Duration, Instant};
 
 pub enum Outcome {
@@ -16,58 +15,146 @@ pub enum Outcome {
 }
 
 pub fn wait(child: &mut Child, timeout: Duration) -> io::Result<Outcome> {
-    let pid = child.id() as i32;
     let started = Instant::now();
-    let (tx, rx) = mpsc::channel();
-    thread::scope(|scope| {
-        // Scope::spawn panics when the OS refuses a thread; under panic=abort
-        // that would take the daemon down. Fall back to polling the child
-        // when no helper thread can be created (R88 rpcd F1).
-        let waiter = thread::Builder::new().spawn_scoped(scope, move || {
-            let _ = tx.send(child.wait());
-        });
-        if waiter.is_err() {
-            return wait_polling(pid, timeout, started);
-        }
-        loop {
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(result) => return result.map(Outcome::Exited),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(io::Error::other("child wait thread ended without a status"))
+    // Like Child::wait, close piped stdin before waiting for a reader to exit.
+    drop(child.stdin.take());
+    if let Some(status) = child.try_wait()? {
+        return Ok(Outcome::Exited(status));
+    }
+    // Readiness is only a hint. Opening the descriptor neither reaps the
+    // child nor hands signal authority to another thread.
+    let mut watch = pidfd_open(Pid::from_child(child), PidfdFlags::empty()).ok();
+    wait_until(
+        child,
+        timeout,
+        || started.elapsed(),
+        |remaining| {
+            if let Some(ref fd) = watch {
+                let mut events = [PollFd::new(fd, PollFlags::IN)];
+                if let Ok(limit) = Timespec::try_from(remaining) {
+                    match poll(&mut events, Some(&limit)) {
+                        Ok(0) | Err(rustix::io::Errno::INTR) => return,
+                        Ok(_) if events[0].revents().contains(PollFlags::IN) => return,
+                        _ => {}
+                    }
                 }
+                // Recheck the child before sleeping on a failed readiness backend.
+                watch = None;
+                return;
             }
-            if started.elapsed() >= timeout {
-                let _ = rustix::process::kill_process(
-                    rustix::process::Pid::from_raw(pid).unwrap(),
-                    rustix::process::Signal::KILL,
-                );
-                let _ = rx.recv();
-                return Ok(Outcome::TimedOut);
-            }
-        }
-    })
+            // Older kernels and descriptor pressure: retain the 50 ms fallback
+            // but never add a whole tick after the caller's deadline.
+            std::thread::sleep(remaining.min(Duration::from_millis(50)));
+        },
+    )
 }
 
-/// waitpid(WNOHANG) every 50 ms until exit or timeout; used only when the
-/// helper thread could not be created.
-fn wait_polling(pid: i32, timeout: Duration, started: Instant) -> io::Result<Outcome> {
-    let pid = rustix::process::Pid::from_raw(pid).unwrap();
+fn wait_until(
+    child: &mut Child,
+    timeout: Duration,
+    elapsed: impl Fn() -> Duration,
+    mut pause: impl FnMut(Duration),
+) -> io::Result<Outcome> {
     loop {
-        match rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::NOHANG) {
-            Ok(Some((_, status))) => {
-                return Ok(Outcome::Exited(
-                    std::os::unix::process::ExitStatusExt::from_raw(status.as_raw()),
-                ))
-            }
-            Ok(None) => {}
-            Err(error) => return Err(error.into()),
+        // If both exit and timeout are observable, collect the status. After
+        // a negative probe, even an immediate exit retains its PID as a
+        // zombie until this same owner waits. Never signal after a reap.
+        if let Some(status) = child.try_wait()? {
+            return Ok(Outcome::Exited(status));
         }
-        if started.elapsed() >= timeout {
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-            let _ = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty());
+        let remaining = timeout.saturating_sub(elapsed());
+        if remaining.is_zero() {
+            let result = child.kill();
+            child.wait()?;
+            result?;
             return Ok(Outcome::TimedOut);
         }
-        std::thread::sleep(Duration::from_millis(50));
+        pause(remaining);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, Stdio};
+
+    fn reader() -> Child {
+        Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn zero_budget_still_collects_completed_status_and_closes_piped_input() {
+        let mut child = reader();
+        let Outcome::Exited(first) = wait(&mut child, Duration::from_secs(3)).unwrap() else {
+            panic!("reader did not observe EOF");
+        };
+        assert!(first.success());
+        let Outcome::Exited(second) = wait(&mut child, Duration::ZERO).unwrap() else {
+            panic!("a cached status takes precedence over timeout");
+        };
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn pending_at_expiry_is_reaped_on_the_same_handle_even_after_early_wakes() {
+        // Keeping stdin open is the barrier. No sleeps or PID reuse required.
+        let mut child = reader();
+        let _held = child.stdin.take().unwrap();
+        let elapsed = Cell::new(Duration::ZERO);
+        let mut waits = vec![];
+        let budget = Duration::from_millis(7);
+        let outcome = wait_until(
+            &mut child,
+            budget,
+            || elapsed.get(),
+            |remaining| {
+                waits.push(remaining.as_millis());
+                elapsed.set(elapsed.get() + Duration::from_millis(3));
+            },
+        )
+        .unwrap();
+        let status = child.try_wait().unwrap().expect("wait cached the exit");
+        assert_eq!(status.signal(), Some(9));
+        assert!(matches!(outcome, Outcome::TimedOut));
+        assert_eq!(waits, [7, 4, 1]);
+    }
+
+    #[test]
+    fn exit_between_probe_and_deadline_wins_without_a_second_reaper() {
+        use rustix::process::{waitid, WaitId, WaitIdOptions};
+        let mut child = reader();
+        let pid = Pid::from_child(&child);
+        let mut release = child.stdin.take();
+        let budget = Duration::from_millis(1);
+        let elapsed = Cell::new(Duration::ZERO);
+        let outcome = wait_until(
+            &mut child,
+            budget,
+            || elapsed.get(),
+            |remaining| {
+                assert_eq!(remaining, budget);
+                drop(release.take().unwrap());
+                waitid(
+                    WaitId::Pid(pid),
+                    WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+                )
+                .unwrap()
+                .expect("reader exited without being reaped");
+                elapsed.set(budget);
+            },
+        )
+        .unwrap();
+        let Outcome::Exited(status) = outcome else {
+            panic!("discarded an observable exit at the deadline");
+        };
+        assert!(status.success());
+        assert_eq!(child.try_wait().unwrap(), Some(status));
     }
 }
