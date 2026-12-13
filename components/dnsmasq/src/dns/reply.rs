@@ -9,6 +9,7 @@ use super::wire::{
     find_pseudoheader, name_descriptor, skip_name, skip_questions, Header, Message, Name, Question,
     Section, WireError, HEADER_LEN, TYPE_OPT,
 };
+use std::borrow::Cow;
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -267,20 +268,27 @@ pub fn prepare_reply(packet: &[u8], policy: ReplyPolicy) -> Result<ReplyEnvelope
 /// Delay resize until after policy, whose packet-bound reads may use trailing
 /// bytes outside the declared sections.
 pub fn prepare_udp_reply(packet: &[u8], policy: ReplyPolicy) -> Result<ReplyEnvelope, WireError> {
-    let header = Header::parse(packet)?;
-    skip_questions(packet)?;
-    let scan = find_pseudoheader(packet, true)?;
-    let rcode = u16::from(header.rcode())
-        | scan
-            .opt
-            .as_ref()
-            .map_or(0, |opt| u16::from(packet[opt.record.fixed + 4]) << 4);
-    let mut output = packet.to_vec();
-    if !scan.signed {
-        if let Some(opt) = scan.opt {
+    prepare_udp_reply_from(Cow::Borrowed(packet), policy)
+}
+
+/// Preserve a borrowed TCP input but consume an already-owned UDP datagram.
+/// Validate and capture extended RCODE before copying or changing the OPT.
+pub(super) fn prepare_udp_reply_from(
+    packet: Cow<'_, [u8]>,
+    policy: ReplyPolicy,
+) -> Result<ReplyEnvelope, WireError> {
+    let header = Header::parse(&packet)?;
+    skip_questions(&packet)?;
+    let scan = find_pseudoheader(&packet, true)?;
+    let signed = scan.signed;
+    let opt = scan.opt.map(|opt| opt.record.fixed);
+    let rcode =
+        u16::from(header.rcode()) | opt.map_or(0, |fixed| u16::from(packet[fixed + 4]) << 4);
+    let mut output = packet.into_owned();
+    if !signed {
+        if let Some(fixed) = opt {
             if policy.client_had_opt {
-                output[opt.record.fixed + 2..opt.record.fixed + 4]
-                    .copy_from_slice(&policy.edns_packet_max.to_be_bytes());
+                output[fixed + 2..fixed + 4].copy_from_slice(&policy.edns_packet_max.to_be_bytes());
             } else {
                 strip_opt(&mut output)?;
             }
@@ -288,7 +296,7 @@ pub fn prepare_udp_reply(packet: &[u8], policy: ReplyPolicy) -> Result<ReplyEnve
     }
     let mut header = Header::parse(&output)?;
     header.flags = (header.flags & !0x10) | if policy.checking_disabled { 0x10 } else { 0 };
-    if !scan.signed && !policy.proxy_dnssec {
+    if !signed && !policy.proxy_dnssec {
         header.flags &= !0x20;
     }
     header.flags |= 0x80;
@@ -296,7 +304,7 @@ pub fn prepare_udp_reply(packet: &[u8], policy: ReplyPolicy) -> Result<ReplyEnve
     Ok(ReplyEnvelope {
         packet: output,
         rcode,
-        signed: scan.signed,
+        signed,
     })
 }
 
