@@ -591,6 +591,69 @@ mod tests {
     }
 
     #[test]
+    fn filtering_relocates_owner_and_rdata_or_preserves_the_entire_packet() {
+        let ns = Name::from_ascii("ns.test").unwrap();
+        let mut writer = PacketWriter::new(9, 0x8180, 1232).unwrap();
+        writer
+            .question(&Name::from_ascii("test").unwrap(), 1, 1)
+            .unwrap();
+        for &byte in b"ab" {
+            writer
+                .record_at(Section::Answer, 12, 16, 1, 60, &[1, byte])
+                .unwrap();
+        }
+        let target = writer.position() as u16;
+        writer
+            .record(Section::Answer, &ns, 1, 1, 60, &[192, 0, 2, 1])
+            .unwrap();
+        writer
+            .record_at(Section::Answer, 12, 16, 1, 60, &[1, b'c'])
+            .unwrap();
+        writer
+            .record_at(
+                Section::Authority,
+                12,
+                2,
+                1,
+                60,
+                &(0xc000 | target).to_be_bytes(),
+            )
+            .unwrap();
+        writer
+            .record_at(Section::Additional, target, 1, 1, 60, &[192, 0, 2, 2])
+            .unwrap();
+        let original = writer.finish();
+        let mut packet = original.clone();
+
+        // Removing the A answer would invalidate both compressed names.
+        assert_eq!(
+            filter_rrs(&mut packet, &[1]).unwrap(),
+            FilterResult {
+                matched: 1,
+                removed: 0
+            }
+        );
+        assert_eq!(packet, original);
+
+        // The target moves past two TXT records; the pointers move past three.
+        assert_eq!(
+            filter_rrs(&mut packet, &[16]).unwrap(),
+            FilterResult {
+                matched: 3,
+                removed: 3
+            }
+        );
+        let msg = Message::parse(&packet).unwrap();
+        assert_eq!(msg.header.answers, 1);
+        let auth = msg.records(Section::Authority).next().unwrap();
+        let additional = msg.records(Section::Additional).next().unwrap();
+        assert_eq!(auth.rdata_name(0).unwrap().0, ns);
+        assert_eq!(additional.name().unwrap(), ns);
+        assert_eq!(additional.rdata, [192, 0, 2, 2]);
+        assert_eq!(msg.end, packet.len());
+    }
+
+    #[test]
     fn any_filter_keeps_address_mx_cname_and_removes_other_in_types() {
         let name = Name::from_ascii("any.test").unwrap();
         let mut writer = PacketWriter::new(10, 0x8180, 1232).unwrap();
