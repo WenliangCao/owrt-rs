@@ -306,6 +306,51 @@ fn register_log(conn: &mut Connection) -> io::Result<u32> {
     )
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct ReadOptions {
+    lines: Option<i64>,
+    stream: bool,
+    oneshot: bool,
+}
+
+impl ReadOptions {
+    fn parse(data: &[u8]) -> Self {
+        // logd read_policy is strict: lines is INT32, stream/oneshot BOOL
+        // (INT8). blobmsg_parse drops attributes of any other type, so a
+        // wrong-typed field leaves the default in place (as in logd.c).
+        let mut lines: Option<i64> = None;
+        let mut stream = true;
+        let mut oneshot = false;
+        for field in blob::fields(data) {
+            match field.name {
+                "lines" if field.ty == MsgType::Int32 as u32 => {
+                    // blobmsg_get_u32 into an int: reinterpret as signed.
+                    lines = field.as_u32().map(|v| v as i32 as i64);
+                }
+                "stream" if field.ty == MsgType::Int8 as u32 => {
+                    stream = field.as_bool().unwrap_or(true);
+                }
+                "oneshot" if field.ty == MsgType::Int8 as u32 => {
+                    oneshot = field.as_bool().unwrap_or(false);
+                }
+                _ => {}
+            }
+        }
+        Self {
+            lines,
+            stream,
+            oneshot,
+        }
+    }
+}
+
+fn write_event(data: &[u8]) -> Option<&[u8]> {
+    let event = blob::fields(data)
+        .find(|f| f.name == "event")
+        .and_then(|f| f.as_bytes())?;
+    Some(&event[..event.len().min(LINE_SIZE - 1)])
+}
+
 // A present zero suppresses backlog. An absent lines field asks
 // log_list for all records (count zero); negative counts remain signed.
 fn history(ring: &Ring, lines: Option<i64>) -> impl Iterator<Item = ring::Record<'_>> + Clone {
@@ -404,27 +449,11 @@ impl Daemon {
 
     fn handle_read(&mut self, req: &Request) -> io::Result<()> {
         debug_assert!(self.batch.is_empty(), "read served with unsent frames");
-        // logd read_policy is strict: lines is INT32, stream/oneshot BOOL
-        // (INT8). blobmsg_parse drops attributes of any other type, so a
-        // wrong-typed field leaves the default in place (as in logd.c).
-        let mut lines: Option<i64> = None;
-        let mut stream = true;
-        let mut oneshot = false;
-        for field in blob::fields(&req.data) {
-            match field.name {
-                "lines" if field.ty == MsgType::Int32 as u32 => {
-                    // blobmsg_get_u32 into an int: reinterpret as signed.
-                    lines = field.as_u32().map(|v| v as i32 as i64);
-                }
-                "stream" if field.ty == MsgType::Int8 as u32 => {
-                    stream = field.as_bool().unwrap_or(true);
-                }
-                "oneshot" if field.ty == MsgType::Int8 as u32 => {
-                    oneshot = field.as_bool().unwrap_or(false);
-                }
-                _ => {}
-            }
-        }
+        let ReadOptions {
+            lines,
+            stream,
+            oneshot,
+        } = ReadOptions::parse(&req.data);
         let history = history(&self.ring, lines);
         if stream {
             if self.clients.len() >= MAX_STREAM_CLIENTS {
@@ -496,11 +525,8 @@ impl Daemon {
     fn handle_write(&mut self, req: &Request) -> io::Result<()> {
         // blobmsg_get_string / strlen operate on bytes. Truncate before
         // normalization, including when the cut splits a UTF-8 character.
-        let event = blob::fields(&req.data)
-            .find(|f| f.name == "event")
-            .and_then(|f| f.as_bytes());
-        if let Some(event) = event {
-            self.add(&event[..event.len().min(LINE_SIZE - 1)], SOURCE_SYSLOG);
+        if let Some(event) = write_event(&req.data) {
+            self.add(event, SOURCE_SYSLOG);
             self.flush_batch();
         }
         self.conn.reply_status(req, owrt_ubus::status::OK, None)
