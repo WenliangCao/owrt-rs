@@ -391,6 +391,9 @@ mod tests {
             gid: 7,
             extra_gid: &[],
         };
+        let empty = Acl::default();
+        assert!(empty.check(Some(&root), Some(b"anything"), AclType::Publish));
+        assert!(empty.check(None, Some(b"ubus.object.add"), AclType::Send));
         for (path, allowed) in [
             ("hotplug.dhcp", Some(AclType::Access(b"call"))),
             ("dnsmasq", Some(AclType::Publish)),
@@ -494,12 +497,12 @@ mod tests {
         assert!(a.check(Some(&network), Some(b"bss.add"), AclType::Send));
     }
 
-    // ubusd_acl_load() returns when glob() finds no *.json (missing or empty
-    // dir): the previous table stays, seq is not bumped.
+    // No filename match keeps the old generation; matching a name but
+    // rejecting every file still replaces the table (ubusd_acl_load).
     #[test]
-    fn load_with_no_files_keeps_the_previous_table() {
+    fn reload_distinguishes_an_empty_glob_from_an_empty_replacement() {
         let mut a = table(&[r#"{"user":"dnsmasq","publish":["dnsmasq"]}"#]);
-        let seq_before = a.seq;
+        a.seq = u32::MAX;
         let dir = std::env::temp_dir().join(format!("owrt-empty-acl-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "not an acl file").unwrap();
@@ -511,10 +514,19 @@ mod tests {
             extra_gid: &[],
         };
         assert!(a.check(Some(&dnsmasq), Some(b"dnsmasq"), AclType::Publish));
-        assert_eq!(a.seq, seq_before);
+        assert_eq!(a.seq, u32::MAX);
         assert!(!a.load(dir.to_str().unwrap()));
         assert!(a.check(Some(&dnsmasq), Some(b"dnsmasq"), AclType::Publish));
-        assert_eq!(a.seq, seq_before);
+        assert_eq!(a.seq, u32::MAX);
+
+        std::fs::create_dir(&dir).unwrap();
+        // Not a regular file. This exercises the metadata gate without
+        // requiring a privileged owner or looking up any host accounts.
+        std::fs::create_dir(dir.join("ignored.json")).unwrap();
+        assert!(a.load(dir.to_str().unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(a.seq, 0);
+        assert!(!a.check(Some(&dnsmasq), Some(b"dnsmasq"), AclType::Publish));
     }
 
     // glob("*.json") never matches dotfiles; the loader must not either.
