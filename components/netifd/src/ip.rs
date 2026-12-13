@@ -39,6 +39,41 @@ impl DevicePrefix {
             iface: iface.map(|s| s.to_string()),
         }
     }
+    // prefix_cmp compares addr through length within one owner's vlist.
+    fn same_network(&self, other: &Self) -> bool {
+        self.addr == other.addr && self.length == other.length
+    }
+}
+
+/// IUF_PREFIX and null routes to withdraw before swapping an owner's prefixes.
+pub fn delegated_changes(
+    prefixes: &[DevicePrefix],
+    iface: &str,
+    fresh: &[DevicePrefix],
+    keep: bool,
+) -> (bool, Vec<(Ipv6Addr, u8)>) {
+    let owned = || {
+        prefixes
+            .iter()
+            .filter(|p| p.iface.as_deref() == Some(iface))
+    };
+    let departing: Vec<_> = owned()
+        .filter(|p| !keep && !fresh.iter().any(|n| p.same_network(n)))
+        .map(|p| (p.addr, p.length))
+        .collect();
+    // interface_update_prefix latches the bit across all callbacks. For an
+    // existing key, any deadline change (even a change back) entails some
+    // input differing from the original pair. Class and exclusion are
+    // payload, not part of this notification predicate.
+    let changed = !departing.is_empty()
+        || fresh.iter().any(|n| {
+            !owned().any(|p| {
+                p.same_network(n)
+                    && p.preferred_until == n.preferred_until
+                    && p.valid_until == n.valid_until
+            })
+        });
+    (changed, departing)
 }
 
 /// Replace one owner's prefixes in protocol callback order. The reference
@@ -53,8 +88,13 @@ pub fn replace_prefixes(
     let before = prefixes.len();
     prefixes.retain(|p| p.iface.as_deref() != iface);
     let removed = before - prefixes.len();
-    for prefix in fresh {
-        prefixes.insert(0, prefix);
+    if let Some(iface) = iface {
+        // A single replacement can renew the same key more than once.
+        update_prefixes(prefixes, iface, fresh);
+    } else {
+        for prefix in fresh {
+            prefixes.insert(0, prefix);
+        }
     }
     removed
 }
@@ -63,9 +103,7 @@ pub fn replace_prefixes(
 /// renewed prefix moves to the head, every other one stays where it was.
 pub fn update_prefixes(prefixes: &mut Vec<DevicePrefix>, iface: &str, fresh: Vec<DevicePrefix>) {
     for prefix in fresh {
-        prefixes.retain(|p| {
-            p.iface.as_deref() != Some(iface) || p.addr != prefix.addr || p.length != prefix.length
-        });
+        prefixes.retain(|p| p.iface.as_deref() != Some(iface) || !p.same_network(&prefix));
         prefixes.insert(0, prefix);
     }
 }
@@ -176,25 +214,32 @@ pub fn assign(prefix: &DevicePrefix, requests: &[AssignRequest]) -> Vec<Assignme
     {
         return Vec::new();
     }
-    // the end-of-assignment sentinel
+    // Only the second 32-bit word is writable by assignment_address.
+    // A wider parent must not let offset 2^32 wrap back to zero.
+    let offset_bits = 64 - prefix.length;
+    let end = 1i64 << offset_bits.min(32);
     let mut list = vec![Entry {
         name: String::new(),
         length: 64,
-        assigned: 1i64 << (64 - prefix.length),
+        assigned: end,
     }];
 
     // the excluded prefix, inserted at the head as the C's list_add does
     if let Some((excl_addr, excl_length)) = prefix.excl.filter(|(_, length)| *length != 0) {
-        let o = excl_addr.octets();
-        let word1 = u32::from_be_bytes([o[4], o[5], o[6], o[7]]) as i64;
-        list.insert(
-            0,
-            Entry {
-                name: "!excluded".to_string(),
-                length: excl_length,
-                assigned: word1 & ((1i64 << (64 - prefix.length)) - 1),
-            },
-        );
+        // Locate the exclusion in the *whole* parent before intersecting
+        // it with the representable window. Do not alias distant subnets.
+        let network = (u128::from(excl_addr) >> 64) as u64;
+        let assigned = (network & ((1u64 << offset_bits) - 1)) as i64;
+        if assigned < end {
+            list.insert(
+                0,
+                Entry {
+                    name: "!excluded".to_string(),
+                    length: excl_length,
+                    assigned,
+                },
+            );
+        }
     }
 
     let mut later: Vec<(AssignRequest, Entry)> = Vec::new();
@@ -237,7 +282,7 @@ pub fn assign(prefix: &DevicePrefix, requests: &[AssignRequest]) -> Vec<Assignme
         .map(|e| Assignment {
             name: e.name,
             length: e.length,
-            assigned: e.assigned.max(0) as u32,
+            assigned: e.assigned as u32, // placement requires 0 <= assigned < end <= 2^32
         })
         .collect()
 }
@@ -314,6 +359,107 @@ mod tests {
             weight: 0,
             classes: vec![],
         }
+    }
+
+    #[test]
+    fn delegated_callbacks_match_versioned_keys_and_sticky_notifications() {
+        use std::collections::BTreeMap;
+
+        let pd =
+            |addr: &str, len| DevicePrefix::new(addr.parse().unwrap(), len, "wan", Some("wan"));
+        let a = pd("2001:db8:1::", 56);
+        let b = pd("2001:db8:1::", 64);
+        let mut other = a.clone();
+        other.iface = Some("wan2".into());
+        let mut renamed = pd("2001:db8:1::123", 56);
+        renamed.class = "guest".into();
+        let mut preferred = a.clone();
+        preferred.preferred_until = Some(5);
+        let mut valid = a.clone();
+        valid.valid_until = Some(8);
+        let mut excluded = a.clone();
+        excluded.excl = Some((a.addr, 64));
+        let alphabet = [a.clone(), b.clone(), renamed, preferred, valid, excluded];
+
+        // Versioned last-writer map, compared to the production list. Vary
+        // initial ownership, generation, every word of up to four callbacks,
+        // and a second owner sharing the same network.
+        let key = |p: &DevicePrefix| (p.addr, p.length);
+        for mask in 0..4 {
+            let mut initial = vec![other.clone()];
+            if mask & 1 != 0 {
+                initial.insert(0, a.clone());
+            }
+            if mask & 2 != 0 {
+                initial.push(b.clone());
+            }
+            for keep in [false, true] {
+                for len in 0..=4 {
+                    for mut word in 0..alphabet.len().pow(len) {
+                        let mut model = BTreeMap::new();
+                        for (clock, p) in initial.iter().rev().enumerate() {
+                            if p.iface.as_deref() == Some("wan") {
+                                model.insert(key(p), (clock, p));
+                            }
+                        }
+                        let mut changed = false;
+                        let mut fresh = Vec::new();
+                        for clock in 0..len {
+                            let p = &alphabet[word % alphabet.len()];
+                            word /= alphabet.len();
+                            if let Some((_, old)) =
+                                model.insert(key(p), (initial.len() + clock as usize, p))
+                            {
+                                changed |= old.preferred_until != p.preferred_until
+                                    || old.valid_until != p.valid_until;
+                            } else {
+                                changed = true;
+                            }
+                            fresh.push(p.clone());
+                        }
+                        let mut deleted = Vec::new();
+                        model.retain(|&k, (clock, _)| {
+                            if !keep && *clock < initial.len() {
+                                changed = true;
+                                deleted.push(k);
+                                return false;
+                            }
+                            true
+                        });
+                        let mut order: Vec<_> = model.into_values().collect();
+                        order.push((initial.len() - 1 - usize::from(mask & 1 != 0), &other));
+                        order.sort_by_key(|(clock, _)| std::cmp::Reverse(*clock));
+                        let expected: Vec<_> = order.into_iter().map(|(_, p)| p.clone()).collect();
+                        let (notify, mut departing) =
+                            delegated_changes(&initial, "wan", &fresh, keep);
+                        departing.sort();
+                        assert_eq!(
+                            (notify, departing),
+                            (changed, deleted),
+                            "{initial:?} -> {fresh:?}, keep={keep}"
+                        );
+                        let mut actual = initial.clone();
+                        if keep {
+                            update_prefixes(&mut actual, "wan", fresh);
+                        } else {
+                            replace_prefixes(&mut actual, Some("wan"), fresh);
+                        }
+                        assert_eq!(actual, expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_parent_never_wraps_an_assignment_into_an_exclusion() {
+        let address = "2001:db8::".parse().unwrap();
+        let mut prefix = DevicePrefix::new(address, 31, "wan", Some("wan"));
+        prefix.excl = Some((address, 32));
+        assert!(assign(&prefix, &[req("lan", 64)]).is_empty());
+        // The other /32, however, has no overlap with encodable offsets.
+        prefix.excl = Some(("2001:db9::".parse().unwrap(), 32));
+        assert_eq!(assign(&prefix, &[req("lan", 64)])[0].assigned, 0);
     }
 
     #[test]

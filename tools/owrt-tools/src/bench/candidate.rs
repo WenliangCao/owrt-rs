@@ -242,7 +242,11 @@ fn process_clock_delta(before: &Value, after: &Value) -> Result<Num> {
     );
     let resolution = kf(before, "process_cpu_resolution_ns")?;
     ensure!(
-        resolution == kf(after, "process_cpu_resolution_ns")? && resolution > 0.0,
+        resolution > 0.0
+            && py_eq(
+                key(before, "process_cpu_resolution_ns")?,
+                key(after, "process_cpu_resolution_ns")?
+            ),
         "CPU clock resolution changed"
     );
     let delta = kn(after, "process_cpu_ns")?.sub(kn(before, "process_cpu_ns")?);
@@ -251,7 +255,7 @@ fn process_clock_delta(before: &Value, after: &Value) -> Result<Num> {
 }
 
 fn same(value: &Value, number: Num) -> Result<bool> {
-    Ok(num(value)?.f() == number.f())
+    Ok(number.f().is_finite() && num(value)?.compare(number).is_eq())
 }
 
 fn resource_pair(
@@ -1114,7 +1118,11 @@ fn parallel_with(
     );
     let hz = kf(&before, "clock_ticks_per_second")?;
     ensure!(
-        hz == kf(&after, "clock_ticks_per_second")? && hz > 0.0,
+        hz > 0.0
+            && py_eq(
+                key(&before, "clock_ticks_per_second")?,
+                key(&after, "clock_ticks_per_second")?
+            ),
         "clock tick rate changed"
     );
     let elapsed = kn(&after, "uptime_s")?.sub(kn(&before, "uptime_s")?);
@@ -1223,7 +1231,10 @@ fn parallel_with(
         let mut caller_parents = Vec::new();
         for client in &clients {
             ensure!(
-                kf(client, "clock_ticks_per_second")? == hz,
+                py_eq(
+                    key(client, "clock_ticks_per_second")?,
+                    key(&before, "clock_ticks_per_second")?
+                ),
                 "client HZ differs from outer interval"
             );
             caller_parents.push(child_cpu_parent(

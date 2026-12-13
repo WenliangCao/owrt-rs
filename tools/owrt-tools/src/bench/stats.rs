@@ -25,22 +25,34 @@ impl Num {
         }
     }
 
-    /// Python `a + b`: int when both are ints.
+    /// Order finite measurements without rounding the integer operand.
+    pub fn compare(self, other: Self) -> Ordering {
+        match (self, other) {
+            (Self::Int(a), Self::Int(b)) => a.cmp(&b),
+            (Self::Float(a), Self::Float(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+            (Self::Int(i), Self::Float(f)) => int_float_order(i.into(), f),
+            (Self::Float(f), Self::Int(i)) => int_float_order(i.into(), f).reverse(),
+        }
+    }
+
+    /// Python `a + b`: int when both are ints and the result fits i64.
     pub fn add(self, other: Num) -> Num {
         match (self, other) {
-            (Num::Int(a), Num::Int(b)) => a
-                .checked_add(b)
-                .map_or(Num::Float(a as f64 + b as f64), Num::Int),
+            (Num::Int(a), Num::Int(b)) => a.checked_add(b).map_or_else(
+                || Num::Float((i128::from(a) + i128::from(b)) as f64),
+                Num::Int,
+            ),
             _ => Num::Float(self.f() + other.f()),
         }
     }
 
-    /// Python `a - b`: int when both are ints.
+    /// Python `a - b`: int when both are ints and the result fits i64.
     pub fn sub(self, other: Num) -> Num {
         match (self, other) {
-            (Num::Int(a), Num::Int(b)) => a
-                .checked_sub(b)
-                .map_or(Num::Float(a as f64 - b as f64), Num::Int),
+            (Num::Int(a), Num::Int(b)) => a.checked_sub(b).map_or_else(
+                || Num::Float((i128::from(a) - i128::from(b)) as f64),
+                Num::Int,
+            ),
             _ => Num::Float(self.f() - other.f()),
         }
     }
@@ -53,11 +65,16 @@ impl Num {
     }
 }
 
-/// A JSON number (bools are not numbers here).
+/// Arithmetic accepts signed 64-bit integers or floats, not booleans. Never
+/// silently reclassify a larger JSON integer as an approximate measurement.
 pub fn num(value: &Value) -> Result<Num> {
     if let Some(int) = value.as_i64() {
         return Ok(Num::Int(int));
     }
+    ensure!(
+        !value.is_u64(),
+        "integer outside signed measurement range: {value}"
+    );
     if let Some(float) = value.as_f64() {
         return Ok(Num::Float(float));
     }
@@ -75,16 +92,35 @@ pub fn sum_nums(values: impl IntoIterator<Item = Num>) -> Num {
 
 /// Python `math.isclose`.
 pub fn isclose(a: f64, b: f64, rel: f64, abs: f64) -> bool {
-    a == b || (a - b).abs() <= (rel * a.abs().max(b.abs())).max(abs)
+    a == b
+        || (a.is_finite()
+            && b.is_finite()
+            && (a - b).abs() <= (rel * a.abs().max(b.abs())).max(abs))
+}
+
+// Integers are at most 64 bits. Truncating a finite float to i128 leaves
+// room on both sides, even when the cast saturates. Only a tie on the
+// integer part needs the sign of the discarded fraction.
+fn int_float_order(i: i128, f: f64) -> Ordering {
+    i.cmp(&(f as i128))
+        .then_with(|| 0.0_f64.partial_cmp(&f.fract()).unwrap_or(Ordering::Equal))
+}
+
+fn json_integer(x: &serde_json::Number) -> Option<i128> {
+    x.as_i64()
+        .map(i128::from)
+        .or_else(|| x.as_u64().map(i128::from))
 }
 
 /// Python equality of decoded JSON: numbers compare by value across int and
 /// float; objects compare without regard to key order.
 pub fn py_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(x), Value::Number(y)) => match (x.as_i64(), y.as_i64()) {
+        (Value::Number(x), Value::Number(y)) => match (json_integer(x), json_integer(y)) {
             (Some(x), Some(y)) => x == y,
-            _ => x.as_f64() == y.as_f64(),
+            (Some(i), None) => y.as_f64().is_some_and(|f| int_float_order(i, f).is_eq()),
+            (None, Some(i)) => x.as_f64().is_some_and(|f| int_float_order(i, f).is_eq()),
+            (None, None) => x.as_f64() == y.as_f64(),
         },
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| py_eq(x, y))
@@ -97,8 +133,8 @@ pub fn py_eq(a: &Value, b: &Value) -> bool {
 }
 
 /// A double-double value (`hi + lo`, about 106 bits). Python's `statistics`
-/// sums exactly with fractions and rounds once; double-double reproduces that
-/// single rounding for every realistic input.
+/// sums exactly with fractions; this approximation is not exact for arbitrary
+/// exponent spreads or inputs whose intermediate squares overflow.
 #[derive(Clone, Copy)]
 struct Dd(f64, f64);
 
@@ -114,6 +150,15 @@ fn normalize(hi: f64, lo: f64) -> Dd {
 }
 
 impl Dd {
+    fn sample(value: Num) -> Self {
+        let hi = value.f();
+        let lo = match value {
+            Num::Int(i) => (i128::from(i) - hi as i128) as f64,
+            Num::Float(_) => 0.0,
+        };
+        Dd(hi, lo)
+    }
+
     fn add(self, other: Dd) -> Dd {
         let (sum, error) = two_sum(self.0, other.0);
         normalize(sum, error + self.1 + other.1)
@@ -152,8 +197,33 @@ impl Dd {
 fn exact_mean(values: &[Num]) -> Dd {
     let total = values
         .iter()
-        .fold(Dd(0.0, 0.0), |total, value| total.add(Dd(value.f(), 0.0)));
+        .fold(Dd(0.0, 0.0), |total, value| total.add(Dd::sample(*value)));
     total.div(values.len() as f64)
+}
+
+// Round a non-integral integer mean directly from its exact ratio. First
+// scale it into [2^52, 2^53); on 32/64-bit hosts the scaled numerator is
+// below 2^53 * count <= 2^117 when shifting left. Both shifts fit in u128.
+fn fractional_mean(total: i128, count: i128) -> f64 {
+    let n = total.unsigned_abs();
+    let d = count as u128;
+    let shorter = (n << n.leading_zeros()) < (d << d.leading_zeros());
+    let exponent = d.leading_zeros() as i32 - n.leading_zeros() as i32 - i32::from(shorter);
+    let shift = f64::MANTISSA_DIGITS as i32 - 1 - exponent;
+    let (n, d) = if shift >= 0 {
+        (n << shift, d)
+    } else {
+        (n, d << -shift)
+    };
+    let q = n / d;
+    let twice_remainder = (n % d) * 2;
+    let round_up = twice_remainder > d || (twice_remainder == d && q % 2 == 1);
+    let rounded = (q + u128::from(round_up)) as f64 * 2.0_f64.powi(-shift);
+    if total < 0 {
+        -rounded
+    } else {
+        rounded
+    }
 }
 
 // Even the longest addressable slice of i64s has an exact i128 sum.
@@ -164,7 +234,7 @@ fn integer_mean(total: i128, len: usize) -> Result<Num> {
     Ok(if total % count == 0 {
         Num::Int((total / count) as i64)
     } else {
-        Num::Float(total as f64 / count as f64)
+        Num::Float(fractional_mean(total, count))
     })
 }
 
@@ -187,7 +257,7 @@ pub fn mean(values: &[Num]) -> Result<Num> {
 
 fn sorted(values: &[Num]) -> Vec<Num> {
     let mut data = values.to_vec();
-    data.sort_by(|a, b| a.f().partial_cmp(&b.f()).unwrap_or(Ordering::Equal));
+    data.sort_by(|a, b| a.compare(*b));
     data
 }
 
@@ -199,7 +269,11 @@ pub fn median(values: &[Num]) -> Result<Num> {
     Ok(if n % 2 == 1 {
         data[n / 2]
     } else {
-        Num::Float((data[n / 2 - 1].f() + data[n / 2].f()) / 2.0)
+        let sum = match (data[n / 2 - 1], data[n / 2]) {
+            (Num::Int(a), Num::Int(b)) => (i128::from(a) + i128::from(b)) as f64,
+            (a, b) => a.f() + b.f(),
+        };
+        Num::Float(sum / 2.0)
     })
 }
 
@@ -208,7 +282,7 @@ pub fn stdev(values: &[Num]) -> Result<f64> {
     ensure!(values.len() > 1, "stdev requires at least two data points");
     let centre = exact_mean(values).neg();
     let squares = values.iter().fold(Dd(0.0, 0.0), |total, value| {
-        let deviation = Dd(value.f(), 0.0).add(centre);
+        let deviation = Dd::sample(*value).add(centre);
         total.add(deviation.mul(deviation))
     });
     Ok(squares.div((values.len() - 1) as f64).sqrt())
@@ -218,7 +292,7 @@ pub fn stdev(values: &[Num]) -> Result<f64> {
 fn extreme(values: &[Num], want: Ordering) -> Num {
     let mut best = values[0];
     for &value in &values[1..] {
-        if value.f().partial_cmp(&best.f()) == Some(want) {
+        if value.compare(best) == want {
             best = value;
         }
     }
@@ -231,15 +305,23 @@ pub fn stats(values: &[Num]) -> Result<Value> {
         !values.is_empty() && values.iter().all(|v| v.f().is_finite()),
         "statistics require finite values"
     );
-    let stdev = if values.len() > 1 {
-        json!(stdev(values)?)
+    // serde_json maps non-finite floats to null. A finite input alone
+    // does not rule out an overflow in the sum or squared deviations.
+    let mean = mean(values)?;
+    let median = median(values)?;
+    let deviation = if values.len() > 1 {
+        Num::Float(stdev(values)?)
     } else {
-        json!(0)
+        Num::Int(0)
     };
+    ensure!(
+        mean.f().is_finite() && median.f().is_finite() && deviation.f().is_finite(),
+        "non-finite summary statistic"
+    );
     Ok(
-        json!({"n": values.len(), "median": median(values)?.value(), "mean": mean(values)?.value(),
+        json!({"n": values.len(), "median": median.value(), "mean": mean.value(),
               "min": extreme(values, Ordering::Less).value(), "max": extreme(values, Ordering::Greater).value(),
-              "stdev": stdev}),
+              "stdev": deviation.value()}),
     )
 }
 
@@ -252,6 +334,128 @@ pub fn value_stats<'a>(values: impl IntoIterator<Item = &'a Value>) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nonfinite_intermediates_do_not_turn_into_null_metrics() {
+        for pair in [[f64::MAX, f64::MAX], [f64::MAX, -f64::MAX]] {
+            let result = stats(&pair.map(Num::Float));
+            assert!(result.is_err(), "{result:?}");
+        }
+    }
+
+    #[test]
+    fn only_equal_infinities_are_close() {
+        let close = |a, b| isclose(a, b, 1e-8, 1e-6);
+        assert!(close(f64::INFINITY, f64::INFINITY));
+        assert!(!close(f64::INFINITY, 1.0));
+        assert!(!close(f64::INFINITY, f64::NEG_INFINITY));
+        assert!(!close(f64::NAN, f64::NAN));
+    }
+
+    #[test]
+    fn integer_equality_is_not_binary64_rounding() {
+        let n = 1_i64 << 53;
+        let x = json!(n);
+        let y = json!(n as f64);
+        let z = json!(n + 1);
+        assert!(py_eq(&x, &y));
+        assert!(!py_eq(&y, &z));
+        assert!(!py_eq(&x, &z));
+        assert!(!py_eq(
+            &json!([{"x": u64::MAX}]),
+            &json!([{"x": u64::MAX-1}])
+        ));
+        assert!(!py_eq(&json!(u64::MAX), &json!(u64::MAX as f64)));
+        assert!(py_eq(&json!(1_u64 << 63), &json!((1_u64 << 63) as f64)));
+        assert!(py_eq(&json!(0), &json!(-0.0)));
+        assert!(!py_eq(&json!(0), &json!(-0.5)));
+        assert!(num(&json!(u64::MAX)).is_err());
+    }
+
+    #[test]
+    fn mixed_order_retains_first_equal_element_and_resolves_adjacent_integers() {
+        use Num::{Float, Int};
+        let n = 1_i64 << 53;
+        let values = [
+            Int(i64::MIN),
+            Int(-n - 1),
+            Float(-(n as f64)),
+            Int(-n),
+            Float(-1.5),
+            Int(-1),
+            Float(-0.5),
+            Int(0),
+            Float(-0.0),
+            Float(0.5),
+            Int(1),
+            Float(1.5),
+            Float(n as f64),
+            Int(n),
+            Int(n + 1),
+            Int(i64::MAX),
+            Float(-(i64::MIN as f64)),
+        ];
+        // This independently ordered lattice labels Python-equality classes.
+        let ranks = [0, 1, 2, 2, 3, 4, 5, 6, 6, 7, 8, 9, 10, 10, 11, 12, 13];
+        for (i, &a) in values.iter().enumerate() {
+            for (j, &b) in values.iter().enumerate() {
+                let (lo, hi) = if ranks[i] < ranks[j] { (a, b) } else { (b, a) };
+                assert_eq!(py_eq(&a.value(), &b.value()), ranks[i] == ranks[j]);
+                assert_eq!(
+                    extreme(&[a, b], Ordering::Less),
+                    if ranks[i] == ranks[j] { a } else { lo }
+                );
+                assert_eq!(
+                    extreme(&[a, b], Ordering::Greater),
+                    if ranks[i] == ranks[j] { a } else { hi }
+                );
+                for (k, &c) in values.iter().enumerate() {
+                    let mut order = [i, j, k];
+                    order.sort_by_key(|&index| ranks[index]);
+                    assert_eq!(median(&[a, b, c]).unwrap(), values[order[1]]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_and_generic_integer_means_round_the_ratio_once() {
+        for (samples, expected) in [
+            ([9007199254740995, 0, 0], Num::Float(3002399751580331.5)),
+            ([-9007199254740995, 0, 0], Num::Float(-3002399751580331.5)),
+            ([i64::MAX, i64::MIN, 1], Num::Int(0)),
+        ] {
+            assert_eq!(mean_samples(&samples).unwrap(), expected);
+            assert_eq!(mean(&samples.map(Num::Int)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn integer_statistics_round_after_adding() {
+        use Num::{Float, Int};
+        assert_eq!(Int(i64::MAX).add(Int(1025)), Float(9223372036854775808.0));
+        assert_eq!(Int(i64::MAX).sub(Int(-1025)), Float(9223372036854775808.0));
+        assert_eq!(
+            median(&[Int(i64::MAX), Int(i64::MIN)]).unwrap(),
+            Float(-0.5)
+        );
+        assert_eq!(
+            mean(&[Int(9007199254740995), Int(0), Int(0)]).unwrap(),
+            Float(3002399751580331.5)
+        );
+        assert_eq!(
+            mean(&[Int(i64::MAX), Int(i64::MIN), Float(1.0)]).unwrap(),
+            Float(0.0)
+        );
+    }
+
+    #[test]
+    fn adjacent_large_integer_samples_still_have_dispersion() {
+        for base in [i64::MIN, -(1_i64 << 53) - 1, 1_i64 << 53, i64::MAX - 1] {
+            let got = stdev(&[Num::Int(base), Num::Int(base + 1)]).unwrap();
+            assert_eq!(got, 0.5_f64.sqrt(), "{base}");
+        }
+    }
 
     #[test]
     fn python_statistics_types_and_values() {
