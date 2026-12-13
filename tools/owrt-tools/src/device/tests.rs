@@ -891,7 +891,32 @@ fn interpreter_is_not_a_daemon_even_after_reparenting() {
         1,
     );
     fixture(19, "other", four, 7);
-    let probe = daemon_probe(true, true)
+    fixture(21, "wifi", "/sbin/netifd\0--wifi\0/sbin/wifi\0config\0", 1);
+    fixture(22, "wifi", "/sbin/netifd\0--wifi\0/sbin/wifi.more\0", 1);
+    for (wan, wifi) in [(true, false), (false, true), (true, true)] {
+        let selector = applet_pid(wan, wifi)
+            .replace("/proc/", "./proc/")
+            .replace("-ef \"$program\"", "-ef \"./sbin/netifd\"");
+        for (ids, ok) in [
+            ("11 21", wifi),
+            ("11 22", false),
+            ("11 13", wan),
+            ("11 13 21", wan && wifi),
+            ("21", false),
+        ] {
+            let result = std::process::Command::new("sh")
+                .current_dir(base)
+                .arg("-c")
+                .arg(format!("candidates='{ids}'\n{selector}"))
+                .output()
+                .unwrap();
+            assert_eq!(result.status.success(), ok, "{ids}");
+            if ok {
+                assert_eq!(result.stdout, b"11\n");
+            }
+        }
+    }
+    let probe = daemon_probe(true, true, false)
         .replace("/proc/", "./proc/")
         .replace("-ef \"$program\"", "-ef \"./sbin/netifd\"");
     let code = format!(
@@ -923,8 +948,8 @@ sha256sum() {{ case "$1" in -c) :;; *) echo "$1";; esac; }}
     fs::remove_file(base.join("proc/12/exe")).unwrap();
     fs::write(base.join("proc/12/exe"), "unrelated").unwrap();
     assert!(!run("11 12").status.success());
-    assert!(!daemon_probe(true, false).contains("--wan-event"));
-    assert!(!daemon_probe(false, false).contains("odhcpd"));
+    assert!(!daemon_probe(true, false, false).contains("--wan-event"));
+    assert!(!daemon_probe(false, false, false).contains("odhcpd"));
 }
 
 #[test]

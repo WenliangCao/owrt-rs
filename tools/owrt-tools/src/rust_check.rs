@@ -345,6 +345,14 @@ fn verify_private(log: &Path, expected: &BTreeSet<String>) -> Result<()> {
 
 fn verify_suite(name: &str, step: &str, log: &Path) -> Result<()> {
     let mut ignored = test_evidence(log)?;
+    if name == "components-netifd" && step == "test-all-features" {
+        // Firmware inputs are not in the repository. tools/wireless/check.py
+        // runs this exact comparator and requires one passing receipt.
+        ensure!(
+            ignored.remove("wifi::tests::oracle"),
+            "missing external wireless oracle"
+        );
+    }
     if name == "components-odhcp6c" && matches!(step, "test-default" | "test-all-features") {
         // This comparator consumes hash-pinned upstream archives. The
         // standalone verifier runs the exact test and checks its output.
