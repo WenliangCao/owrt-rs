@@ -77,10 +77,54 @@ def cases(old):
     ]
 
 
+def boundary_cases():
+    # Keep the candidate implementation fixed; swap only the two test modules.
+    keys = [
+        ("allow-equal-tail", "name < &key", "name <= &key"),
+        ("forget-order", "self.by_key.is_none() &&",
+         "self.by_key.as_ref().is_none_or(Vec::is_empty) &&"),
+        ("lose-first-key", "index.len()..=n", "index.len().max(1)..=n"),
+        ("merge-key", "if entries[index[at].1].0 == key {", "if true {"),
+    ]
+    ids = [
+        ("skip-map-tail", "result = new;", "result = new; break;"),
+        ("omit-separator", "new.len() < rest.len() && ", ""),
+        ("sorted-only", ".map(str::trim_start).is_sorted()", ".next().is_some()"),
+        ("ignore-map-header", '.eq(["old", "new"])', ".count() == 2"),
+        ("allow-null-id", " && id.bytes().any(|byte| byte != b'0')", ""),
+        ("reject-indentation", "line.trim().split_at_checked", "line.split_at_checked"),
+    ]
+    return ([('ubus', 'json.rs', *row, ['json::tests::']) for row in keys]
+            + [('owrt-tools', 'history.rs', *row, ['history::tests::']) for row in ids])
+
+
+def location(tree, crate):
+    return tree / ("tools" if crate == "owrt-tools" else "components") / crate
+
+
+def boundary_trial(tree, rev, prior=None):
+    rows = boundary_cases()
+    sha = snapshot(tree, rev, "components", "tools/owrt-tools")
+    if prior:
+        source = tree / "prior"
+        stamp = snapshot(source, prior, "components/ubus/src/json.rs",
+                         "tools/owrt-tools/src/history.rs")
+        print("testing candidate with earlier modules from", stamp)
+        marker = "#[cfg(test)]\nmod tests {"
+        for crate, module in sorted({r[:2] for r in rows}):
+            path = location(tree, crate) / "src" / module
+            old = (source / path.relative_to(tree)).read_text()
+            new = path.read_text()
+            if old.count(marker) != 1 or new.count(marker) != 1:
+                raise ValueError(("ambiguous test boundary", module))
+            path.write_text(new.split(marker)[0] + marker + old.split(marker)[1])
+    return trials(tree, sha, rows)
+
+
 def test(tree, crate, filters, log):
     flags = ["--lib"] if crate in ("procd", "ubus") else []
     try:
-        run = cargo(tree / "components" / crate, "test", *flags, "--", *filters,
+        run = cargo(location(tree, crate), "test", *flags, "--", *filters,
                     "--test-threads=1", capture_output=True, text=True, timeout=120)
     except sp.CalledProcessError as exc:
         run = exc
@@ -99,10 +143,14 @@ def test(tree, crate, filters, log):
 def check(tree, rev, old):
     rows = cases(old)
     sha = snapshot(tree, rev, "components")
+    return trials(tree, sha, rows)
+
+
+def trials(tree, sha, rows):
     clean = set()
     killed = 0
     for crate, module, label, before, after, filters in rows:
-        path = tree / "components" / crate / "src" / module
+        path = location(tree, crate) / "src" / module
         text = path.read_text()
         if text.count(before) != 1:
             raise ValueError((label, "unexpected mutation site"))
@@ -126,6 +174,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
     p.add_argument("--candidate", default="HEAD")
+    p.add_argument("--prior-tests", default="5a4a8d36ea70be4ecc71320e06523448379289e9")
     args = p.parse_args()
     if os.environ.get("CARGO_BUILD_TARGET"):
         raise ValueError("use a native Linux host")
@@ -136,6 +185,10 @@ def main():
     after = check(root / "new", args.candidate, False)
     if (before, after) != (8, 20):
         raise ValueError((before, after))
+    prior = boundary_trial(root / "prior-tests", args.candidate, args.prior_tests)
+    current = boundary_trial(root / "current-tests", args.candidate)
+    if current != len(boundary_cases()):
+        raise ValueError((prior, current))
 
 
 if __name__ == "__main__":
