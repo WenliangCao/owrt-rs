@@ -1,4 +1,5 @@
 //! Keep allocator instrumentation out of the CPU sample.
+#[expect(dead_code, reason = "reuse just the fixture, not its timing loop")]
 mod history_time;
 use history_time::{lookups, util};
 use std::hint::black_box;

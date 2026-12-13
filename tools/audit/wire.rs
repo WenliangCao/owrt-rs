@@ -1,5 +1,5 @@
 //! Installed as a temporary ubus example by check_wire.py.
-#![allow(dead_code)]
+#[expect(dead_code, reason = "only the ring read and write paths are exercised")]
 #[path = "../../logd/src/ring.rs"]
 mod ring;
 

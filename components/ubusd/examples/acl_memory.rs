@@ -1,11 +1,13 @@
 //! Requested live heap for the JSON → ACL entry projection only. No real
 //! ACL files, NSS, socket, process credentials or daemon state are touched.
-#![allow(dead_code)]
+#[expect(dead_code, reason = "measure ACL projection without a daemon")]
 #[path = "../src/acl.rs"]
 mod acl;
 mod heap_support;
+#[expect(dead_code, reason = "only object types needed by the ACL are used")]
 #[path = "../src/obj.rs"]
 mod obj;
+#[expect(dead_code, reason = "no listening socket or real identity lookup")]
 #[path = "../src/sys.rs"]
 mod sys;
 

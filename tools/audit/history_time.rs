@@ -1,5 +1,4 @@
 //! Copied to owrt-tools/examples in a disposable archive by measure.py.
-#![allow(dead_code)]
 #[path = "../src/history.rs"]
 mod history;
 #[path = "../src/util.rs"]
@@ -38,6 +37,7 @@ fn main() {
         black_box(lookup());
     }
     let start = clock();
+    assert!(start.resolution_ns > 0);
     for _ in 0..60 {
         black_box(lookup());
     }

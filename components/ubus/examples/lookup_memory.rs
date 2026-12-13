@@ -4,15 +4,19 @@
 #[path = "../../ubusd/examples/heap_support/mod.rs"]
 mod heap;
 
-#[allow(dead_code)]
+#[expect(dead_code, reason = "only the lookup path runs in this example")]
 #[path = "../src/conn.rs"]
 mod conn;
-#[allow(dead_code, unused_imports)]
+#[expect(
+    dead_code,
+    unused_imports,
+    reason = "private transport has other users and reexports"
+)]
 #[path = "../src/sys.rs"]
 mod sys;
 #[cfg(test)]
 use owrt_ubus::convert;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "only a scripted subset of message types is used")]
 #[path = "../src/msg.rs"]
 mod msg;
 use owrt_ubus::blob;

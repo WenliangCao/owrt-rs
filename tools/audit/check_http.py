@@ -64,7 +64,7 @@ int main(void) {
 '''
 
 RUST = r'''
-#![allow(dead_code)]
+#[expect(dead_code, reason = "in-memory request parsing does not serve responses")]
 #[path="../src/http.rs"] mod http;
 use std::io::{self, BufReader, Read};
 use http::{HeadBuffer, ParseOutcome};
