@@ -226,17 +226,21 @@ is a tie, not evidence that the whole service allocates nothing. Private
 libc allocations, setup, initial snapshots, child work, RSS/PSS and elapsed
 lifetimes are not measured by this method.
 
+The package measurements below use the carrier fix and the synchronized
+platform from main `3394f738` (after #29). The v4 client, its adapter
+and both decision records are retained; its binary is not in this APK.
+
 | Filogic artifact | ELF B | XZ preset 6 B | SHA-256 of ELF |
 | --- | ---: | ---: | --- |
 | v0.4.1 dynamic C | 71,619 | 28,928 | `efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2` |
-| Static Rust, size-optimized with LTO | 524,384 | 223,460 | `64afcdacb583878785f1f33e665c6e224c9b2308d63a2ce86d3518ae3d1b9c9f` |
+| Static Rust, size-optimized with LTO | 524,384 | 223,412 | `1fa3af2a6e9e9bc28b341896162912d28d2da6b9731eb24e2ea5f58b6d4735ab` |
 
-That is **+452,765 B raw, +194,532 B XZ**, not zero-cost. The dynamic
+That is **+452,765 B raw, +194,484 B XZ**, not zero-cost. The dynamic
 baseline also uses shared libraries. Standalone XZ is not a SquashFS
 delta. Staging the sidecar costs extra: both executables and the selector
 stay available, plus entry-point and transient staging space on selection.
-Observed unsigned APK: 321,892 B, SHA-256
-`bfccf73ff68f18e3dad2fb32ccb6b452d840dd6fbed0744cb7d969791e88ed0e`.
+Observed unsigned APK: 321,863 B, SHA-256
+`ee34e0fcbe6ccf24da2f8a56a5f17387a476ba66987ab4dc94541b036dc5a55a`.
 This is a research build identity, not a signed release. The activation
 and recovery checks are performed **only in a disposable root**. APK
 ownership and both installed scripts survive a restore followed by removal.
