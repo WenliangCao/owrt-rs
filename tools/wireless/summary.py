@@ -69,7 +69,7 @@ if __name__ == "__main__":
         if file == "projection.csv" or (path/file).exists():
             compare(path, file, ["floor", "single", "dense"], 1, False)
     batches = [("handler.csv", 1)]
-    for name in ("handler-replication.csv", "handler-corrected.csv"):
+    for name in ("handler-replication.csv", "handler-corrected.csv", "handler-he.csv"):
         if (path/name).exists():
             batches.append((name, 8))
     if len(batches) < 2:

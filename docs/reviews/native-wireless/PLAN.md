@@ -75,3 +75,14 @@ repeat to significance or transfer a previously detected reduction to
 a newer binary. Accept a direction for the corrected render arm only
 when that arm independently clears its own gate. The projection kernel
 is unchanged by this correction.
+
+### Explicit HE fields after single-option testing
+
+The independent survey of schema options found a second issue affecting
+the measured HE rendering path: fallback widths and centers overwrote
+user-specified values. Retain the third trial and add one separate final
+sensitivity run of exactly the same six workloads and eight-process plan
+on the production code at 735a3772. Record this as handler-he.csv. The
+additional option cases are correctness checks only. Keep the existing
+CPU noise gate even if it leaves all differences unresolved. No pooling,
+selective reruns or transfer across binaries.
