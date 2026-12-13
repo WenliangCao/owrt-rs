@@ -64,6 +64,9 @@ check-tools:
 		if head -1 "$$f" | grep -q bash; then bash -n "$$f" || exit 1; else sh -n "$$f" || exit 1; fi; \
 	done
 	@echo "tools: syntax ok"
+	@sh tools/native_trial_guard_selftest.sh
+	@sh tools/check_network_config_selftest.sh
+	@bash tools/netifd_config_diff.sh --selftest
 	@python3 -B -m unittest discover -s tools -p 'test_*.py'
 
 # The load generator must reject failed requests and count every operation

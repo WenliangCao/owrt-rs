@@ -7,6 +7,9 @@ umask 077
 BASE=/root/owrt-native-trial
 HELPER=$BASE/bounded
 STAGE=/tmp/owrt-native-rollback
+# flock(1), not a lock directory: the kernel drops it with its holder, so a
+# confirm whose SSH session dies cannot block the rollback.
+DECISION=/tmp/owrt-native-decision.flock
 
 uptime_seconds() { cut -d. -f1 /proc/uptime; }
 record() {
@@ -19,12 +22,27 @@ put() {
     mv -f "$BASE/$1.new" "$BASE/$1" &&
     sync
 }
+# The contents of `accepted`: what a rollback decision was based on. The last
+# word is different for every confirm, so that a second one in the same boot
+# counts as well.
+accepted_now() { cat "$BASE/accepted" 2>/dev/null || true; }
+# restore ACCEPTED: roll back, unless a confirm is being decided or has
+# succeeded since the caller read ACCEPTED. 75 means: look again.
 restore() {
+    exec 9>"$DECISION"
+    flock -n 9 || return 75
+    if [ "$(accepted_now)" != "$1" ]; then
+        exec 9>&-
+        record 'confirmed while the rollback was being decided; not rolling back'
+        return 75
+    fi
+    roll_back
+}
+roll_back() {
     if [ -f "$BASE/rollback-requested" ]; then
         record 'rollback already submitted; refusing another automatic flash'
         return 1
     fi
-    mkdir /tmp/owrt-native-decision-lock 2>/dev/null || return 75
     record 'restore-start' || return 1
     # Validate both persistent inputs before copying to RAM. sysupgrade must
     # not read its image from an overlay that it is about to replace.
@@ -36,7 +54,6 @@ restore() {
        ! cmp -s "$BASE/rollback.bin" "$STAGE/image.bin" ||
        ! cmp -s "$BASE/rollback-config.tar.gz" "$STAGE/config.tar.gz"; then
         record 'restore-refused: input identity, RAM staging or sysupgrade preflight failed'
-        rmdir /tmp/owrt-native-decision-lock
         return 1
     fi
     # Carry the reason across the rollback without carrying the guard, its
@@ -53,7 +70,6 @@ restore() {
        ! tar -czf "$STAGE/config.tar.gz" -C "$STAGE/config" -T "$BASE/rollback-members.txt" root/owrt-native-rollback-receipt ||
        ! "$HELPER" bounded-no-file-limit 90 /sbin/sysupgrade -T -f "$STAGE/config.tar.gz" "$STAGE/image.bin" >> "$BASE/restore.log" 2>&1; then
         record 'restore-refused: receipt archive or sysupgrade preflight failed'
-        rmdir /tmp/owrt-native-decision-lock
         return 1
     fi
     boot=$(cat /proc/sys/kernel/random/boot_id)
@@ -109,14 +125,14 @@ case "${1:-}" in
     confirm)
         token=${2:?trial token required}
         boot=${3:?current boot required}
-        mkdir /tmp/owrt-native-decision-lock
-        trap 'rmdir /tmp/owrt-native-decision-lock' EXIT
+        exec 9>"$DECISION"
+        flock -n 9
         [ "$(cat "$BASE/armed")" = "$token" ]
         [ "$(cat /proc/sys/kernel/random/boot_id)" = "$boot" ]
         [ ! -f "$BASE/rollback-requested" ]
         sha256sum -c /usr/share/owrt-control-plane/rust.sha256 >/dev/null
-        "$HELPER" bounded 25 /bin/sh "$BASE/native_trial_guard.sh" health
-        put accepted "$token $boot"
+        "$HELPER" bounded 25 /bin/sh "$BASE/native_trial_guard.sh" health 9>&-
+        put accepted "$token $boot $(cat /proc/sys/kernel/random/uuid)"
         record 'client confirmed this boot; every future boot still needs fresh confirmation'
         ;;
     run)
@@ -138,27 +154,63 @@ case "${1:-}" in
             fi
             put c-bridge-rollback-attempted "$(cat /proc/sys/kernel/random/boot_id)"
             record 'C bridge boot: retrying complete firmware rollback once'
-            restore
-            exit $?
+            while :; do
+                rc=0
+                restore "$(accepted_now)" || rc=$?
+                [ "$rc" -eq 75 ] || exit "$rc"
+                sleep 15
+            done
         fi
         token=$(cat "$BASE/armed")
         boot=$(cat /proc/sys/kernel/random/boot_id)
+        this_boot() { case "$accepted" in "$token $boot "*) ;; *) return 1 ;; esac; }
         count=0
+        give_up=
+        accepted=$(accepted_now)
         [ ! -f "$BASE/unhealthy-boots" ] || count=$(cat "$BASE/unhealthy-boots")
-        case "$count" in ''|*[!0-9]*) record 'invalid-boot-counter'; restore; exit 1 ;; esac
-        [ "$count" -lt 1000 ] || { restore; exit 1; }
-        count=$((count + 1))
-        put unhealthy-boots "$count"
-        record "Rust-boot pending_count=$count"
-        if [ "$count" -ge 3 ]; then record 'third-unhealthy-boot'; restore; exit 0; fi
+        case "$count" in
+            ''|*[!0-9]*|????*) give_up=invalid-boot-counter ;;
+            *)
+                count=$((count + 1))
+                put unhealthy-boots "$count"
+                record "Rust-boot pending_count=$count"
+                [ "$count" -lt 3 ] || give_up=third-unhealthy-boot
+                ;;
+        esac
+        if [ -n "$give_up" ]; then
+            record "$give_up"
+            # Only a confirmation of this very boot overrules it.
+            while ! this_boot; do
+                rc=0
+                restore "$accepted" || rc=$?
+                [ "$rc" -eq 75 ] || exit "$rc"
+                sleep 15
+                accepted=$(accepted_now)
+            done
+        fi
         bad_since=$(uptime_seconds)
         good=0
         healthy=0
+        confirmed=
         while [ -f "$BASE/armed" ] && [ "$(cat "$BASE/armed")" = "$token" ]; do
-            accepted=$(cat "$BASE/accepted" 2>/dev/null || true)
             if "$HELPER" bounded 25 /bin/sh "$BASE/native_trial_guard.sh" health >/dev/null 2>&1; then
+                health=good
+            else
+                health=bad
+            fi
+            # Read after the probe: a confirmation that arrived during its 25
+            # seconds must count before this iteration judges the deadline.
+            accepted=$(accepted_now)
+            if this_boot && [ "$accepted" != "$confirmed" ]; then
+                # The shorter limit below is a recovery window from here on,
+                # not a retroactive deadline on the time before confirmation.
+                # Confirming again, which needs a good probe, starts it anew.
+                confirmed=$accepted
+                bad_since=$(uptime_seconds)
+            fi
+            if [ "$health" = good ]; then
                 good=$((good + 1))
-                if [ "$good" -ge 3 ] && [ "$accepted" = "$token $boot" ]; then
+                if [ "$good" -ge 3 ] && this_boot; then
                     bad_since=$(uptime_seconds)
                     if [ "$healthy" -eq 0 ]; then
                         put unhealthy-boots 0
@@ -177,23 +229,20 @@ case "${1:-}" in
                 fi
             fi
             limit=600
-            [ "$accepted" != "$token $boot" ] || limit=300
+            [ -z "$confirmed" ] || limit=300
             now=$(uptime_seconds)
             if [ "$healthy" -eq 0 ] && [ $((now - bad_since)) -ge "$limit" ]; then
                 record "deadline expired after $limit seconds"
-                if restore; then
-                    exit 0
-                else
-                    status=$?
-                    # A simultaneous confirm owns the decision lock. Re-read
-                    # its result next iteration instead of losing the guard.
-                    [ "$status" -eq 75 ] || exit "$status"
-                fi
+                rc=0
+                restore "$accepted" || rc=$?
+                # A simultaneous confirm: read its result next iteration
+                # instead of losing the guard.
+                [ "$rc" -eq 75 ] || exit "$rc"
             fi
             sleep 15
         done
         record 'explicitly disarmed'
         ;;
-    restore) restore ;;
+    restore) restore "$(accepted_now)" ;;
     *) echo 'usage: native_trial_guard.sh run|health|confirm TOKEN BOOT|restore' >&2; exit 2 ;;
 esac

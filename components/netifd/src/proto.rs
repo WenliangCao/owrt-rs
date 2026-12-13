@@ -204,6 +204,12 @@ impl Handler {
         self.config.iter().any(|param| param.name == name)
     }
 
+    /// The type this protocol declares for a parameter of its own.
+    pub fn param_type(&self, name: &str) -> Option<u32> {
+        let param = self.config.iter().find(|param| param.name == name)?;
+        Some(param.ty)
+    }
+
     /// Compare the typed parameters read by `uci_blob_check_equal`.
     pub fn config_changed(&self, old: &[RawOpt], new: &[RawOpt]) -> bool {
         self.config.iter().any(|param| {

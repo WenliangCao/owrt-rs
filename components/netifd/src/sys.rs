@@ -311,7 +311,7 @@ pub struct Route {
     pub onlink: bool,
     pub proto: Option<u8>,
     /// `RTN_*`. `None` is netifd's default `RTN_UNICAST`; a set value also
-    /// moves the route to the local table and picks its scope.
+    /// picks the scope. `table` already allows for it.
     pub ty: Option<u8>,
     /// No output device: an unreachable route.
     pub nodev: bool,
@@ -424,20 +424,16 @@ pub fn encode_route(index: u32, route: &Route, add: bool) -> (u16, [u8; 12], Vec
             ty = RTN_UNREACHABLE;
         }
     }
-    // An explicit route type overrides the type, and can move the route to
-    // the local table and change its scope -- and for the reject types it
-    // drops the output device, which is how netifd writes a null route.
-    let mut table_byte = if table < 256 {
+    // An explicit route type overrides the type and can change the scope --
+    // and for the reject types it drops the output device, which is how
+    // netifd writes a null route.
+    let table_byte = if table < 256 {
         table as u8
     } else {
         RT_TABLE_UNSPEC
     };
     if let Some(t) = route.ty {
         ty = t;
-        if table == RT_TABLE_MAIN && matches!(t, RTN_LOCAL | RTN_BROADCAST | RTN_NAT | RTN_ANYCAST)
-        {
-            table_byte = RT_TABLE_LOCAL;
-        }
         match t {
             RTN_LOCAL | RTN_NAT => scope = RT_SCOPE_HOST,
             RTN_BROADCAST | RTN_MULTICAST | RTN_ANYCAST => scope = RT_SCOPE_LINK,
