@@ -91,6 +91,32 @@ fn main() {
             insert(&mut cache, black_box(&forward).clone());
         });
     }
+    for count in [1, 2, 4, 8, 32, 128] {
+        for mixed in [false, true] {
+            let name = Name::from_ascii("rrset.test").unwrap();
+            let mut cache = Cache::new(CAPACITY, Policy::default());
+            cache.start_insert();
+            let mut expected = 0;
+            for i in 1..=count {
+                let mut row = record(i, false);
+                row.name = name.clone();
+                if mixed && i % 2 == 0 {
+                    row.kind = Kind::Ipv6;
+                    row.data = vec![i as u8; 16];
+                } else {
+                    expected += 1;
+                }
+                cache.insert(row, NOW, 3600).unwrap();
+            }
+            assert!(cache.commit());
+            let mut lookup = || cache.lookup(black_box(&name), &[Kind::Ipv4], NOW, true);
+            assert_eq!(lookup().len(), expected);
+            let mode = if mixed { "mixed" } else { "all" };
+            measure(&format!("rotate-{mode}-{count}"), 8_000, || {
+                black_box(lookup());
+            });
+        }
+    }
     let records: Vec<_> = (0..=CAPACITY).map(|i| record(i, false)).collect();
     let mut cache = Cache::new(CAPACITY, Policy::default());
     for r in &records[..CAPACITY] {
