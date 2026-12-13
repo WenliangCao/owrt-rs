@@ -250,6 +250,23 @@ struct Channel {
     class: Option<i64>,
 }
 
+impl Channel {
+    fn write_he(&self, band: Band, cfg: &Fields, out: &mut Lines) {
+        // Independent string options: "0" is explicit, "" is not. On
+        // 6 GHz EHT320 the HE half follows the primary even with overrides.
+        for (key, value) in [
+            ("he_oper_chwidth", self.he_width),
+            ("he_oper_centr_freq_seg0_idx", self.he_center),
+        ] {
+            if self.width == 7 || (band.mode() == "a" && !cfg.enabled(key)) {
+                out.line(key, value);
+            } else {
+                out.keys(cfg, key);
+            }
+        }
+    }
+}
+
 fn channel_layout(mode: &str, ch: u16, six: bool) -> Channel {
     let ch = i64::from(ch);
     let block = ch / 4 + i64::from(six);
@@ -344,10 +361,7 @@ fn capabilities(d: &Device, out: &mut Lines, c: &mut Fields, caps: &Caps) {
             }
         }
         out.line("ieee80211ax", 1);
-        if d.band.mode() == "a" {
-            out.line("he_oper_chwidth", layout.he_width);
-            out.line("he_oper_centr_freq_seg0_idx", layout.he_center);
-        }
+        layout.write_he(d.band, c, out);
         out.keys(c,"he_su_beamformer he_su_beamformee he_mu_beamformer he_twt_required
           he_default_pe_duration he_rts_threshold he_mu_edca_qos_info_param_count
           he_mu_edca_qos_info_q_ack he_mu_edca_qos_info_queue_request he_mu_edca_qos_info_txop_request
@@ -414,6 +428,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn he_overrides_are_independent_except_the_320mhz_compatibility_half() {
+        let render = |band, mode, ch, opts: &Fields| {
+            let mut out = Lines::default();
+            channel_layout(mode, ch, band == Band::Ghz6).write_he(band, opts, &mut out);
+            out.finish()
+        };
+        let mut opts = Fields::default();
+        assert_eq!(render(Band::Ghz2, "HE20", 6, &opts), "");
+        opts.set("he_oper_chwidth", "0");
+        assert_eq!(render(Band::Ghz2, "HE20", 6, &opts), "he_oper_chwidth=0\n");
+        assert_eq!(
+            render(Band::Ghz5, "HE80", 36, &opts),
+            "he_oper_chwidth=0\nhe_oper_centr_freq_seg0_idx=42\n"
+        );
+        opts.set("he_oper_chwidth", "");
+        opts.set("he_oper_centr_freq_seg0_idx", "50");
+        assert_eq!(
+            render(Band::Ghz5, "HE80", 36, &opts),
+            "he_oper_chwidth=1\nhe_oper_centr_freq_seg0_idx=50\n"
+        );
+        opts.set("he_oper_chwidth", "2");
+        assert_eq!(
+            render(Band::Ghz6, "EHT320", 37, &opts),
+            "he_oper_chwidth=3\nhe_oper_centr_freq_seg0_idx=47\n"
+        );
     }
 
     #[test]
