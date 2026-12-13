@@ -64,7 +64,15 @@ fn isolated_cgi_relay() {
         {
             let mut response = Response::new(&mut out, &req, 0);
             let mut body = crate::http::BodyReader::new(&src, &req);
-            run(&ctx, &req, &mut body, &mut response, &pi).unwrap();
+            let context = CgiContext {
+                script_timeout: if mode == "deadline" {
+                    2
+                } else {
+                    ctx.script_timeout
+                },
+                ..ctx
+            };
+            run(&context, &req, &mut body, &mut response, &pi).unwrap();
         }
         assert!(out.0.starts_with(b"HTTP/1.0 200 OK\r\n"), "{entry}: {mode}");
         let pos = out.0.windows(4).position(|s| s == b"\r\n\r\n").unwrap();
@@ -73,6 +81,9 @@ fn isolated_cgi_relay() {
     let target = root.join("target");
     let payload = fs::read(root.join("payload")).unwrap();
     let helper = root.join("usr/libexec/cgi-io");
+    let mut violations = Vec::new();
+    let command = root.join("exec.body");
+    let exact = fs::read(&command).unwrap();
     for variant in ["c", "rust"] {
         fs::hard_link(root.join(variant), &helper).unwrap();
         for mode in ["fixed", "chunked"] {
@@ -88,12 +99,51 @@ fn isolated_cgi_relay() {
         assert!(relay("download", "fixed") == payload);
         assert_eq!(relay("backup", "fixed"), b"fixture\0archive");
         assert_eq!(relay("exec", "fixed"), b"exact\0");
+        // The CGI pipe before the rewrite was not the producer pipe.
+        // Model both orderings. Success depends on bytes and side effects,
+        // never on whether a timeout estimator happened to be precise.
+        let probe = root.join("probe");
+        for phase in ["cleanup", "tail"] {
+            fs::write(
+                &command,
+                format!("sessionid=fixture&command={}+{phase}", probe.display()),
+            )
+            .unwrap();
+            let reply = relay("exec", "fixed");
+            if phase == "cleanup" {
+                assert!(reply.is_empty());
+                if fs::remove_file(root.join("complete")).is_err() {
+                    violations.push((variant, phase));
+                }
+            } else if reply != b"tail" {
+                violations.push((variant, phase));
+            }
+        }
         if variant == "rust" {
+            // No upper/lower wall-time assertion. Verify an actual
+            // operation reached the producer, but its final write did
+            // not, and there is no still-running lock holder at return.
+            fs::write(
+                &command,
+                format!("sessionid=fixture&command={}+deadline", probe.display()),
+            )
+            .unwrap();
+            assert_eq!(relay("exec", "deadline"), b"ready");
+            let complete = root.join("complete");
+            let marker = File::open(&complete).unwrap();
+            marker.try_lock().expect("CGI outlived script timeout");
+            assert_eq!(marker.metadata().unwrap().len(), 0, "deadline lost");
+            fs::remove_file(complete).unwrap();
             fs::write(&target, b"previous").unwrap();
             let reply = relay("upload", "truncated");
             assert!(reply.windows(9).any(|s| s == b"\"failure\""));
             assert_eq!(fs::read(&target).unwrap(), b"previous");
         }
+        fs::write(&command, &exact).unwrap();
         fs::remove_file(&helper).unwrap();
     }
+    assert!(
+        violations.is_empty(),
+        "premature CGI completion: {violations:?}"
+    );
 }

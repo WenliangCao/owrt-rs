@@ -11,7 +11,10 @@ from build import HERE, REPO, build, check, sha
 from verify import MULTI, Request, encoded, measure, multipart, pattern
 
 
-def relay(out):
+def relay(out, *, control=False):
+    # Only this separate HTTP replay enables the delayed fixtures.
+    sp.run(["cc", "-Os", "-Wall", "-Wextra", "-Werror", HERE / "probe.c",
+            f'-DCOMPLETION="{out / "complete"}"', "-o", out / "probe"], check=True)
     data = pattern(131073)
     path = out / "target"
     (out / "payload").write_bytes(data)
@@ -31,14 +34,28 @@ def relay(out):
     for path in ("cgi_io/mod.rs", "cgi_io/form.rs", "cgi_io/upload.rs"):
         (tree / "src" / path).write_bytes((REPO / "components/httpd/src" / path).read_bytes())
     tests = tree / "src/cgi.rs"
-    head = tests.read_text().rstrip()
-    check(head.endswith("}") and "mod tests {" in head, "relay test module moved")
-    tests.write_text(head[:-1] + (HERE / "relay.rs").read_text() + "}\n")
-    log = sp.check_output(["sh", REPO / "tools/cargo.sh", "test", "--locked", "--manifest-path",
-                           tree / "Cargo.toml", "cgi::tests::isolated_cgi_relay", "--", "--exact"],
-                          text=True, cwd=REPO)
-    check("test result: ok. 1 passed; 0 failed;" in log, "relay not executed")
-    return "C+Rust fixed POST, chunked PUT, download, backup, exec; Rust truncated POST preserved"
+    current = tests.read_text()
+    command = ["sh", REPO / "tools/cargo.sh", "test", "--locked", "--manifest-path",
+               tree / "Cargo.toml", "cgi::tests::isolated_cgi_relay", "--", "--exact", "--nocapture"]
+
+    def trial(server):
+        head = server.rstrip()
+        check(head.endswith("}") and "mod tests {" in head, "relay test module moved")
+        tests.write_text(head[:-1] + (HERE / "relay.rs").read_text() + "}\n")
+        return sp.run(command, cwd=REPO, stdout=sp.PIPE, stderr=sp.STDOUT, text=True, timeout=600)
+
+    if control:
+        base = "6254af6a83417186080ee5703ff1077645548ad6"
+        previous = sp.check_output(["git", "show", base + ":components/httpd/src/cgi.rs"],
+                                   text=True, cwd=REPO)
+        before = trial(previous)
+        expected = 'premature CGI completion: [("rust", "cleanup"), ("rust", "tail")]'
+        check(before.returncode and expected in before.stdout, before.stdout[-1500:])
+    after = trial(current)
+    check(after.returncode == 0 and "test result: ok. 1 passed; 0 failed;" in after.stdout,
+          after.stdout[-1500:])
+    return ("C+Rust fixed POST, chunked PUT, download, backup, exec; both EOF/exit orders; "
+            "Rust closed-output deadline and truncated POST preserved")
 
 
 def diagnose(out):
@@ -58,10 +75,15 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--busybox", type=Path, required=True)
+    p.add_argument("--relay-control", action="store_true",
+                   help="repeat only the relay replay with a negative control at the original HTTP relay")
     a = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="cgi-io-", dir="/tmp") as work:
         root = Path(work)
         build(root, a.source.resolve(), a.busybox.resolve(), root / "extra", metered=False)
-        result = diagnose(root)
+        if a.relay_control:
+            result = {"relay": relay(root, control=True), "baseline_mismatches": ["cleanup", "tail"]}
+        else:
+            result = diagnose(root)
         result["host_busybox_sha256"] = sha(a.busybox)
         print(json.dumps(result, indent=2))

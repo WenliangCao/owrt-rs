@@ -58,6 +58,30 @@ impl Drop for NonBlockingFor {
 /// or blocks on a descendant that inherited the pipe.
 struct ChildGuard(Child);
 
+impl ChildGuard {
+    /// The native producer took the CGI's place with execve. Like the
+    /// previous splice + waitpid wrapper, after a clean EOF allow it to
+    /// complete work that does not write output. Never reset the deadline.
+    fn finish_producer(&mut self, deadline: Option<Instant>) {
+        if let Some(end) = deadline {
+            let _ = owrt_platform::procwait::wait(
+                &mut self.0,
+                end.saturating_duration_since(Instant::now()),
+            );
+        } else {
+            // -t 0 explicitly disables the script timeout.
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum OutputPipe {
+    Open,
+    Eof,
+    Failed,
+}
+
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -245,6 +269,13 @@ pub fn run<W: Sink, R: io::BufRead>(
             command.env(env, value);
         }
     }
+    // Only the two packaged producer links bypass cgi-io's inner pipe.
+    // This selects completion semantics, not authorization or dispatch.
+    // Normal scripts (including lookalikes and interpreters) retain C3.
+    let producer_endpoint = ctx.interpreter.is_none()
+        && matches!(pi.name(), "/cgi-bin/cgi-exec" | "/cgi-bin/cgi-backup")
+        && std::fs::read_link(pi.path())
+            .is_ok_and(|p| p == std::path::Path::new("../../usr/libexec/cgi-io"));
     let mut child = match command.spawn() {
         Ok(child) => ChildGuard(child),
         Err(error) => return spawn_failed(resp, request, pi, &error, ctx.interpreter),
@@ -289,14 +320,17 @@ pub fn run<W: Sink, R: io::BufRead>(
     let mut header_bytes = 0usize;
     let mut headers_done = false;
     let mut script_done = false;
-    let mut relay_eof = false;
+    let mut pipe = OutputPipe::Open;
     let mut body_failed = false;
     let mut aborted = false;
     let mut buf = [0u8; 16384];
     loop {
         // relay_proc_cb() marks process_done and schedules relay_close_if_done,
         // so the *direct* script exiting ends the request even while a
-        // descendant still holds stdout.
+        // descendant still holds stdout. A successful native producer is
+        // different: that descendant previously wrote to cgi-io's pipe,
+        // which cgi-io drained to EOF before exiting itself.
+        let join_output = producer_endpoint && headers_done && status_code == 200;
         if !script_done && matches!(child.0.try_wait(), Ok(Some(_))) {
             script_done = true;
         }
@@ -308,7 +342,7 @@ pub fn run<W: Sink, R: io::BufRead>(
         }
         // Read the script only while the response window has room: that is the
         // back-pressure path from a slow client all the way to the script.
-        let want_stdout = !relay_eof && resp.sink().pending() < OUT_WINDOW;
+        let want_stdout = pipe == OutputPipe::Open && resp.sink().pending() < OUT_WINDOW;
         // Refill the stage before choosing what to wait on. Doing it here also
         // consumes what BufReader (or rustls) already holds, which no socket
         // event would ever announce.
@@ -383,11 +417,11 @@ pub fn run<W: Sink, R: io::BufRead>(
         if n == 0 {
             break;
         }
-        // A finished script gets one non-blocking pass (the ustream_poll in
+        // A finished ordinary script gets one non-blocking pass (ustream_poll in
         // relay_proc_cb), never a wait on a descendant's EOF. Otherwise cap the
         // wait at one tick: uloop learns of the exit from SIGCHLD, we re-check
         // try_wait, so the exit is noticed within CHILD_TICK_MS.
-        let wait_ms = if script_done && !want_write {
+        let wait_ms = if script_done && !want_write && !join_output {
             0
         } else {
             remaining.map_or(CHILD_TICK_MS as i32, |left| {
@@ -448,9 +482,9 @@ pub fn run<W: Sink, R: io::BufRead>(
         if want_stdout && stdout_ready {
             let got = match stdout.read(&mut buf) {
                 // relay EOF: relay_close_if_done() finishes the request here
-                // even when the script is still alive; the guard kills it.
+                // even when an ordinary script is still alive; the guard kills it.
                 Ok(0) => {
-                    relay_eof = true;
+                    pipe = OutputPipe::Eof;
                     0
                 }
                 Ok(got) => got,
@@ -463,7 +497,7 @@ pub fn run<W: Sink, R: io::BufRead>(
                     continue;
                 }
                 Err(_) => {
-                    relay_eof = true;
+                    pipe = OutputPipe::Failed;
                     0
                 }
             };
@@ -485,10 +519,13 @@ pub fn run<W: Sink, R: io::BufRead>(
                 break;
             }
         }
-        if relay_eof && resp.sink().pending() == 0 {
+        if pipe != OutputPipe::Open && resp.sink().pending() == 0 {
+            if pipe == OutputPipe::Eof && join_output && !script_done {
+                child.finish_producer(deadline);
+            }
             break;
         }
-        if script_done && ready == 0 && resp.sink().pending() == 0 {
+        if !join_output && script_done && ready == 0 && resp.sink().pending() == 0 {
             break;
         }
     }
