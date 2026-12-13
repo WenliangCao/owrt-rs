@@ -1547,51 +1547,84 @@ fn check_method<'a>(a: &blob::Attr<'a>) -> Option<&'a [u8]> {
 mod tests {
     use super::*;
 
-    fn attr_bytes(id: u32, payload: &[u8]) -> Vec<u8> {
-        let raw = 4 + payload.len();
-        let mut v = (((id << 24) & 0x7f00_0000) | raw as u32)
-            .to_be_bytes()
-            .to_vec();
-        v.extend_from_slice(payload);
-        while !v.len().is_multiple_of(4) {
-            v.push(0);
+    #[test]
+    fn attributes_keep_the_last_valid_number_and_name() {
+        let mut b = BlobBuf::new();
+        for field in [attr::STATUS, attr::OBJID, attr::OBJTYPE] {
+            b.put(field, &[0, 1]);
+            b.put(field, &[0, 0, 0, 0, 1]);
         }
-        v
-    }
-
-    #[test]
-    fn string_attrs_must_be_nul_terminated() {
-        let good = attr_bytes(attr::OBJPATH, b"session\0");
-        assert!(attrs_of(&good)[attr::OBJPATH as usize].is_some());
-        // the terminator mutated away: libubox drops the attribute, so the
-        // handler sees no path at all and dumps every object instead
-        let bad = attr_bytes(attr::OBJPATH, b"session\xe4");
-        assert!(attrs_of(&bad)[attr::OBJPATH as usize].is_none());
-        let empty = attr_bytes(attr::OBJPATH, b"");
-        assert!(attrs_of(&empty)[attr::OBJPATH as usize].is_none());
-    }
-
-    #[test]
-    fn int32_attrs_must_be_exactly_four_bytes() {
-        assert!(attrs_of(&attr_bytes(attr::OBJID, &[0, 0, 0, 1]))[attr::OBJID as usize].is_some());
-        assert!(attrs_of(&attr_bytes(attr::OBJID, &[0, 1]))[attr::OBJID as usize].is_none());
-        assert!(
-            attrs_of(&attr_bytes(attr::OBJID, &[0, 0, 0, 0, 1]))[attr::OBJID as usize].is_none()
+        for field in [attr::METHOD, attr::OBJPATH] {
+            b.put(field, b"");
+            b.put(field, b"session\xe4");
+        }
+        let attrs = attrs_of(b.payload());
+        for field in [
+            attr::STATUS,
+            attr::OBJID,
+            attr::OBJTYPE,
+            attr::METHOD,
+            attr::OBJPATH,
+        ] {
+            assert!(attrs[field as usize].is_none());
+        }
+        for (field, expected) in [
+            (attr::STATUS, 0),
+            (attr::OBJID, 0x11223344),
+            (attr::OBJTYPE, 4000),
+        ] {
+            b.put_u32(field, 3);
+            b.put_u32(field, expected);
+            b.put(field, &[0, 1]);
+        }
+        b.put_string(attr::METHOD, "set");
+        b.put_string(attr::METHOD, "get");
+        b.put(attr::METHOD, b"skip");
+        b.put_string(attr::OBJPATH, "config");
+        b.put(attr::OBJPATH, b"session\0suffix\0");
+        b.put(attr::OBJPATH, b"");
+        let attrs = attrs_of(b.payload());
+        assert_eq!(attrs[attr::STATUS as usize].unwrap().as_u32(), Some(0));
+        assert_eq!(
+            attrs[attr::OBJID as usize].unwrap().as_u32(),
+            Some(0x11223344)
+        );
+        assert_eq!(attrs[attr::OBJTYPE as usize].unwrap().as_u32(), Some(4000));
+        assert_eq!(
+            obj::cstr_bytes(attrs[attr::METHOD as usize].unwrap().payload),
+            b"get"
+        );
+        assert_eq!(
+            obj::cstr_bytes(attrs[attr::OBJPATH as usize].unwrap().payload),
+            b"session"
         );
     }
 
     #[test]
-    fn unconstrained_attrs_pass_any_payload() {
-        assert!(attrs_of(&attr_bytes(attr::DATA, &[1, 2, 3]))[attr::DATA as usize].is_some());
-        assert!(attrs_of(&attr_bytes(attr::NO_REPLY, &[]))[attr::NO_REPLY as usize].is_some());
-    }
-
-    #[test]
-    fn a_later_attribute_replaces_an_earlier_one() {
-        let mut buf = attr_bytes(attr::OBJID, &[0, 0, 0, 1]);
-        buf.extend_from_slice(&attr_bytes(attr::OBJID, &[0, 0, 0, 2]));
-        let got = attrs_of(&buf)[attr::OBJID as usize].unwrap();
-        assert_eq!(got.as_u32(), Some(2));
+    fn attributes_keep_unconstrained_bytes_and_empty_values() {
+        let mut b = BlobBuf::new();
+        b.put(attr::SIGNATURE, &[]);
+        b.put(attr::DATA, &[1, 2, 3]);
+        b.put_u8(attr::NO_REPLY, 1);
+        b.put(attr::NO_REPLY, &[]);
+        b.put(attr::TARGET, &[1, 2, 3, 4, 5]);
+        b.put(attr::MAX as u32, b"unused");
+        let attrs = attrs_of(b.payload());
+        assert_eq!(attrs[attr::SIGNATURE as usize].unwrap().payload, &[]);
+        assert_eq!(attrs[attr::DATA as usize].unwrap().payload, &[1, 2, 3]);
+        assert_eq!(attrs[attr::NO_REPLY as usize].unwrap().payload, &[]);
+        assert_eq!(
+            attrs[attr::TARGET as usize].and_then(|a| target_u32(a.payload)),
+            Some(0x01020304)
+        );
+        b.put(attr::TARGET, &[]);
+        b.put(attr::DATA, &[]);
+        let attrs = attrs_of(b.payload());
+        assert_eq!(
+            attrs[attr::TARGET as usize].and_then(|a| target_u32(a.payload)),
+            None
+        );
+        assert_eq!(attrs[attr::DATA as usize].unwrap().payload, &[]);
     }
 
     #[test]
