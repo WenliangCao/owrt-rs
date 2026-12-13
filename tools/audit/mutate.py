@@ -131,14 +131,49 @@ def boundary_cases():
             + [('dnsmasq', 'dns/tcp_service.rs', *row, sink) for row in tcp])
 
 
+def dhcp_cases():
+    # Freeze the v0.4.1 production parser and serialization, compare test suites.
+    parse = [
+        ("first-address", "host.address = Some(address);", "host.address.get_or_insert(address);"),
+        ("only-first-check", "if existing.iter().any(", "if host.address.is_none() && existing.iter().any("),
+        ("reject-repeat-in-row", "if existing.iter().any(",
+         "if host.address == Some(address) || existing.iter().any("),
+    ]
+    staged = [
+        ("wrong-line", "line: Some(self.line_number),", "line: Some(self.line_number + 1),"),
+        ("ignore-base", "hosts: base.to_vec(),\n            base_hosts: base.len(),",
+         "hosts: base[..0].to_vec(),\n            base_hosts: 0,"),
+        ("options-order", ".insert(0, DhcpOption::parse", ".push(DhcpOption::parse"),
+        ("host-order", ".insert(0, HostFiles::parse_row", ".insert(generation.hosts.len() - generation.base_hosts, HostFiles::parse_row"),
+    ]
+    sync = [
+        ("drop-inline", "hosts: main_hosts.to_vec(),", "hosts: main_hosts[..0].to_vec(),"),
+        ("sync-order", "report.hosts.insert(0, host)", "report.hosts.push(host)"),
+        ("sync-line", "line: Some(lineno),", "line: Some(lineno + 1),"),
+        ("allow-unsupported", "matches!(error.kind, HostFileErrorKind::Unsupported(_))",
+         "false && matches!(error.kind, HostFileErrorKind::Unsupported(_))"),
+    ]
+    lease = [
+        ("extension-order", "in self.active_newest_first() {\n            for (name, value)",
+         "in self.active_newest_first().into_iter().rev() {\n            for (name, value)"),
+        ("swap-sections", '("agent-info", &lease.agent_id),\n                ("vendorclass", &lease.vendor_class),',
+         '("vendorclass", &lease.vendor_class), ("agent-info", &lease.agent_id),'),
+    ]
+    files = ['dhcp::files_runtime::tests::', 'config::dhcp::host_files::tests::',
+             'config::dhcp::host::tests::']
+    return ([('dnsmasq', 'config/dhcp_host.rs', *row, files) for row in parse]
+            + [('dnsmasq', 'dhcp/files_runtime.rs', *row, files) for row in staged]
+            + [('dnsmasq', 'config/dhcp_host_files.rs', *row, files) for row in sync]
+            + [('dnsmasq', 'dhcp/lease.rs', *row, ['dhcp::lease::tests::']) for row in lease])
+
+
 def location(tree, crate):
     return tree / ("tools" if crate == "owrt-tools" else "components") / crate
 
 
-def boundary_trial(tree, rev, prior=None):
-    rows = boundary_cases()
+def boundary_trial(tree, rev, rows, tests=None):
     sha = snapshot(tree, rev, "components", "tools/owrt-tools")
-    if prior:
+    if tests:
         source = tree / "prior"
         modules = {location(Path(), crate) / "src" / module for crate, module, *_ in rows}
         wire = Path("components/dnsmasq/src/dns/wire.rs")
@@ -147,8 +182,8 @@ def boundary_trial(tree, rev, prior=None):
             modules.remove(wire)
             modules.add(wire.with_name("wire_tests.rs"))
         modules = sorted(modules)
-        stamp = snapshot(source, prior, *map(str, modules))
-        print("testing candidate with earlier modules from", stamp)
+        stamp = snapshot(source, tests, *map(str, modules))
+        print("testing fixed production with modules from", stamp)
         marker = "#[cfg(test)]\nmod tests {"
         for module in modules:
             path = tree / module
@@ -227,9 +262,13 @@ def main():
     after = check(root / "new", args.candidate, False)
     if (before, after) != (8, 20):
         raise ValueError((before, after))
-    prior = boundary_trial(root / "prior-tests", args.candidate, args.prior_tests)
-    current = boundary_trial(root / "current-tests", args.candidate)
+    prior = boundary_trial(root / "prior-tests", args.candidate, boundary_cases(), args.prior_tests)
+    current = boundary_trial(root / "current-tests", args.candidate, boundary_cases())
     if current != len(boundary_cases()):
+        raise ValueError((prior, current))
+    prior = boundary_trial(root / "released-files", "v0.4.1", dhcp_cases())
+    current = boundary_trial(root / "current-files", "v0.4.1", dhcp_cases(), args.candidate)
+    if current != len(dhcp_cases()):
         raise ValueError((prior, current))
 
 

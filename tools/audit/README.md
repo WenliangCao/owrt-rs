@@ -61,6 +61,10 @@ cargo test --offline --locked --manifest-path components/dnsmasq/Cargo.toml --li
   bogus_cache_event_keeps_matching_owner clipped_tcp_rr_runs_bogus \
   dns::tcp_service::tests::non_query_opcode_reply_skips \
   failed_sink_preserves_servfail dns::edns_policy::tests:: dns::service::tests::
+cargo test --offline --locked --manifest-path components/dnsmasq/Cargo.toml --lib -- \
+  dhcp::lease::tests:: dhcp::lease_file::tests:: dhcp::persistence::tests:: \
+  dhcp::files_runtime::tests:: config::dhcp::host::tests:: \
+  config::dhcp::host_files::tests:: config::ethers::tests::
 compare() {
   for check in wire uci http ubusd_acl; do
     python3 -B "tools/audit/check_$check.py" "$T/ref" "$T/$1-$check"
@@ -72,7 +76,7 @@ compare native
 * `measure.py`: defaults to the first permitted CPU; use `--cpu N` to pin
   another one. Nine alternating pairs, same examples on archived v0.4.1 and
   HEAD with call-site adaptations only. `summary.csv` contains median ns/op,
-  median absolute deviations and paired wins. Host, history, cache and UDP DNS
+  median absolute deviations and paired wins. Host, history, cache, DHCP and UDP DNS
   use process CPU time; HTTP and broker use elapsed time. Heap CSVs and raw stage
   files report allocator requests, **not** RSS. Do not interpret these as
   end-to-end, device or C vs Rust speed measurements.
@@ -85,6 +89,20 @@ compare native
   on a warm daemon. Forward-table setup occurs before timing. The separate
   heap checks record retained and peak bytes, calls, reallocations and total
   packet capacity for a single warmed completion. No DNS sockets or files.
+* `--groups dhcp`: no daemon, inotify, real leases, network, fsync or
+  scripts. In `bank-B-H-O`, time staged parsing of H host and O option
+  rows with B retained main rows. Page cache warm; no files for zero
+  counts. `publish-B-H-O` also constructs the Ethers owner, selects its
+  base, replaces its file bank and takes the resulting host snapshot,
+  matching these particular owner operations, **not** a policy rebuild.
+  Benchmark accessors exist only inside the disposable archives.
+  `leases-N-BOOL` writes N leases to a fresh byte vector with optional
+  agent/vendor rows. Six and 150 lease scales follow the
+  [historical protocol](https://github.com/WenliangCao/owrt-rs/blob/8c5e4295171afb1c4d331a1c338ee1da89ddf8d2/docs/dnsmasq/audits/device-perf-20261014/protocol-v3-home-dhcp.md);
+  synthetic **file** sizes are not claims about deployed populations.
+  Compare CPU and heap separately. The index on bigger inputs trades
+  temporary storage for fewer scans; an unchanged publish peak can
+  conceal a higher peak during parsing.
 * The host-only `--groups history` check first resolves every historical
   mapping outside the timed interval. It then times a middle-row lookup,
   including reading and validating the complete file on each call. Its
@@ -94,6 +112,8 @@ compare native
   mutations keep production code fixed at HEAD and vary only the six
   corresponding test modules (5a4a8d36 vs HEAD). `--prior-tests`
   accepts an equivalent earlier commit when reproducing from a local mirror.
+  The 13 DHCP edits instead freeze v0.4.1 production and compare its tests
+  with the current host parser, reload, staged bank and lease test modules.
   A build error, missing control or timeout invalidates the run. This is a
   targeted sensitivity check, not a repository-wide mutation score.
 * `check_wire.py`: digest, blob, JSON, history and log policy. The Rust
@@ -134,7 +154,7 @@ compare QEMU timings with native performance.
 `sizes.csv` compares default-feature service ELFs at 9ff2a206 and HEAD with
 the same linker flags. These are not PGO, packaged or compressed image sizes.
 
-## DNS filters, TCP policy, UDP completion and cache transfer
+## DNS filters, TCP policy, UDP completion, DHCP files and cache transfer
 
 With the same `T` as above, plus CMake, make, patch, binutils and xz, prepare
 a **native** reference. The SDK comparison recompiles its source list rather
@@ -196,6 +216,17 @@ capacities, logging and selected cache/RCODE counters, including CNAME,
 allowed suffixes, rejected addresses and blocked/negative EDE. The final-record
 type/class marker exercises the signed-envelope branch, not cryptography.
 This does not test transport, an actual DNS client or a running server.
+
+The same script checks **60 C DHCP file cases** per Rust revision:
+15 sizes × main vs file-only first address × lease extensions off/on.
+Compare two consecutive `reread_dhcp` passes per case to staged Rust,
+and check the synchronous Rust projection too. Selected host names,
+addresses, option values, order and raw `lease_update_file` output must
+match exactly. Check the two expected duplicate line numbers and read
+order in each language's diagnostic format, not stderr byte equality.
+Lease initialization uses no database or script. The C writer then uses
+an anonymous temporary file, not a configured daemon path. No device,
+directory notification, transport or durable I/O claim follows.
 
 To isolate a cache baseline, archive `components`, `tools/dnsmasq` and
 `rust-toolchain.toml` at 9ff2a206 and copy the current `tools/dnsmasq/c_cache_diff.py`
