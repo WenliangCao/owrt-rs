@@ -35,22 +35,13 @@ struct Pattern {
 /// the existing borrowed one-frame path instead of multiplying their bytes.
 const MAX_EVENT_BATCH: usize = 16 * 1024;
 
-/// A client's credentials, copied out so ACL checks do not borrow the table.
-struct ClientCred {
-    uid: u32,
-    gid: u32,
-    extra: Vec<u32>,
-    user: String,
-    group: String,
-}
-
-impl ClientCred {
-    fn as_cred(&self) -> Cred<'_> {
-        Cred {
-            uid: self.uid,
-            gid: self.gid,
-            extra_gid: &self.extra,
-        }
+/// ACLs borrow only the identity fields they need. The borrow can end
+/// before routing, or coexist with a mutable borrow of another table.
+fn credentials(client: &Client) -> Cred<'_> {
+    Cred {
+        uid: client.uid,
+        gid: client.gid,
+        extra_gid: &client.extra_gid,
     }
 }
 
@@ -109,9 +100,8 @@ impl Server {
     }
 
     pub fn load_acl(&mut self) {
-        let dir = self.acl_dir.clone();
         // nothing to load: C returns before vlist_update, seq++ and the event
-        if !self.acl.load(&dir) {
+        if !self.acl.load(&self.acl_dir) {
             return;
         }
         let seq = self.acl.seq;
@@ -158,17 +148,6 @@ impl Server {
             self.free_object(obj);
         }
         self.clients.remove(&id);
-    }
-
-    fn cred_of(&self, id: u32) -> Option<ClientCred> {
-        let c = self.clients.get(&id)?;
-        Some(ClientCred {
-            uid: c.uid,
-            gid: c.gid,
-            extra: c.extra_gid.clone(),
-            user: c.user.clone(),
-            group: c.group.clone(),
-        })
     }
 
     fn send(&mut self, client: u32, msg: OutMsg) {
@@ -399,11 +378,7 @@ impl Server {
 
         if let Some(p) = attrs[attr::OBJPATH as usize] {
             let path = obj::cstr_bytes(p.payload);
-            let cred = self.clients.get(&client).map(|c| Cred {
-                uid: c.uid,
-                gid: c.gid,
-                extra_gid: &c.extra_gid,
-            });
+            let cred = self.clients.get(&client).map(|c| credentials(c));
             let allowed = self
                 .acl
                 .check(cred.as_ref(), Some(path), None, AclType::Publish);
@@ -655,11 +630,7 @@ impl Server {
         if let Some(bytes) = bytes {
             self.lookup_batch.clear();
             self.lookup_batch.reserve_exact(bytes);
-            let cred = self.clients.get(&client).map(|c| Cred {
-                uid: c.uid,
-                gid: c.gid,
-                extra_gid: &c.extra_gid,
-            });
+            let cred = self.clients.get(&client).map(|c| credentials(c));
             for (_, &id) in paths {
                 if Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch) {
                     self.lookup_batch.extend_from_slice(&header.encode());
@@ -688,11 +659,7 @@ impl Server {
             if self.clients.get(&client).is_some_and(|c| !c.tx_empty()) {
                 return Err(Some(path.to_vec()));
             }
-            let cred = self.clients.get(&client).map(|c| Cred {
-                uid: c.uid,
-                gid: c.gid,
-                extra_gid: &c.extra_gid,
-            });
+            let cred = self.clients.get(&client).map(|c| credentials(c));
             if Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch) {
                 Self::route(
                     &mut self.clients,
@@ -722,11 +689,7 @@ impl Server {
     }
 
     fn build_obj(&mut self, client: u32, id: u32) -> bool {
-        let cred = self.clients.get(&client).map(|c| Cred {
-            uid: c.uid,
-            gid: c.gid,
-            extra_gid: &c.extra_gid,
-        });
+        let cred = self.clients.get(&client).map(|c| credentials(c));
         Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch)
     }
 
@@ -787,11 +750,7 @@ impl Server {
         // Borrow the caller's credentials rather than copying them: this is
         // the hot path, and the table and the ACL are disjoint fields.
         let caller = self.clients.get(&client);
-        let cred = caller.map(|c| Cred {
-            uid: c.uid,
-            gid: c.gid,
-            extra_gid: &c.extra_gid,
-        });
+        let cred = caller.map(|c| credentials(c));
         if !self
             .acl
             .check(cred.as_ref(), path, Some(method), AclType::Access)
@@ -875,13 +834,13 @@ impl Server {
         if t_owner == client {
             return Outcome::Status(status::INVALID_ARGUMENT);
         }
-        let t_path = t.path.clone();
 
         // A denied subscribe reports NOT_FOUND, not PERMISSION_DENIED: an
         // unauthorized client must not learn the object exists.
-        match t_path {
+        match t.path.as_deref() {
             None => {
-                let (Some(a), Some(b)) = (self.cred_of(client), self.cred_of(t_owner)) else {
+                let (Some(a), Some(b)) = (self.clients.get(&client), self.clients.get(&t_owner))
+                else {
                     return Outcome::Status(status::NOT_FOUND);
                 };
                 if a.user != b.user && a.group != b.group {
@@ -889,13 +848,11 @@ impl Server {
                 }
             }
             Some(path) => {
-                let cred = self.cred_of(client);
-                if !self.acl.check(
-                    cred.as_ref().map(|c| c.as_cred()).as_ref(),
-                    Some(&path),
-                    None,
-                    AclType::Subscribe,
-                ) {
+                let cred = self.clients.get(&client).map(|c| credentials(c));
+                if !self
+                    .acl
+                    .check(cred.as_ref(), Some(path), None, AclType::Subscribe)
+                {
                     return Outcome::Status(status::NOT_FOUND);
                 }
             }
@@ -1094,14 +1051,14 @@ impl Server {
         let mut object = None;
         for f in blob::fields(data) {
             match f.name {
-                "pattern" if pattern.is_none() => pattern = f.as_bytes().map(<[u8]>::to_vec),
+                "pattern" if pattern.is_none() => pattern = f.as_bytes(),
                 "object" if object.is_none() && f.ty == MsgType::Int32 as u32 => {
                     object = f.as_u32()
                 }
                 _ => {}
             }
         }
-        let (Some(mut pattern), Some(object)) = (pattern, object) else {
+        let (Some(pattern), Some(object)) = (pattern, object) else {
             return status::INVALID_ARGUMENT;
         };
         // Registering against a system object id is never allowed.
@@ -1117,26 +1074,26 @@ impl Server {
         if pattern.is_empty() {
             return status::PERMISSION_DENIED;
         }
-        let partial = pattern.last() == Some(&b'*');
-        if partial {
-            pattern.pop();
-        }
-        let cred = self.cred_of(client);
-        if !self.acl.check(
-            cred.as_ref().map(|c| c.as_cred()).as_ref(),
-            Some(&pattern),
-            None,
-            AclType::Listen,
-        ) {
+        let (pattern, partial) = match pattern.strip_suffix(b"*") {
+            Some(prefix) => (prefix, true),
+            None => (pattern, false),
+        };
+        let cred = self.clients.get(&client).map(|c| credentials(c));
+        if !self
+            .acl
+            .check(cred.as_ref(), Some(pattern), None, AclType::Listen)
+        {
             return status::PERMISSION_DENIED;
         }
         // Keep the vector sorted, inserting after any equal keys so equal
         // patterns fire in registration order.
-        let at = self.patterns.partition_point(|p| p.key <= pattern);
+        let at = self
+            .patterns
+            .partition_point(|p| p.key.as_slice() <= pattern);
         self.patterns.insert(
             at,
             Pattern {
-                key: pattern,
+                key: pattern.to_vec(),
                 partial,
                 obj: object,
             },
@@ -1169,11 +1126,7 @@ impl Server {
             return status::PERMISSION_DENIED;
         }
         let caller = self.clients.get(&client);
-        let cred = caller.map(|c| Cred {
-            uid: c.uid,
-            gid: c.gid,
-            extra_gid: &c.extra_gid,
-        });
+        let cred = caller.map(|c| credentials(c));
         if !self.acl.check(cred.as_ref(), Some(id), None, AclType::Send) {
             return status::PERMISSION_DENIED;
         }
