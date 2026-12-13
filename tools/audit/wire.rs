@@ -45,12 +45,18 @@ fn blob(out: &mut impl Write) {
     }
 }
 
-fn history(out: &mut impl Write, capacity: usize, lines: usize) {
+fn history(out: &mut impl Write, capacity: usize, lines: usize, fixture: Option<&[String]>) {
     let mut ring = ring::Ring::new(capacity.try_into().unwrap());
     for i in 0..lines {
-        let msg = format!("l{i}_{}", "x".repeat(if i % 7 == 6 { 200 } else { 60 }));
+        let generated;
+        let msg = if let Some(rows) = fixture {
+            &rows[i]
+        } else {
+            generated = format!("l{i}_{}", "x".repeat(if i % 7 == 6 { 200 } else { 60 }));
+            &generated
+        };
         ring.add(msg.as_bytes(), 0, 1, 0);
-        let skip = if capacity == 2 * 1024 * 1024 {
+        let skip = if fixture.is_some() || capacity == 2 * 1024 * 1024 {
             i + 1 != lines
         } else {
             i > 10 && i % 5 != 4
@@ -58,7 +64,12 @@ fn history(out: &mut impl Write, capacity: usize, lines: usize) {
         if skip {
             continue;
         }
-        for count in [0, 1, 2, 7, 10, 99, 100, 101, 5000, -1, -5] {
+        let counts: &[i64] = if fixture.is_some() {
+            &[0, 5]
+        } else {
+            &[0, 1, 2, 7, 10, 99, 100, 101, 5000, -1, -5]
+        };
+        for &count in counts {
             write!(out, "{i} {count}").unwrap();
             for row in ring.list(count) {
                 write!(out, " {}:{}:", row.id, row.size()).unwrap();
@@ -76,7 +87,17 @@ fn main() {
     match args[0].as_str() {
         "digest" => digest(&mut out),
         "blob" => blob(&mut out),
-        "history" => history(&mut out, args[1].parse().unwrap(), args[2].parse().unwrap()),
+        "history" => history(
+            &mut out,
+            args[1].parse().unwrap(),
+            args[2].parse().unwrap(),
+            None,
+        ),
+        "r83" => {
+            let rows: Vec<_> = io::stdin().lines().collect::<io::Result<_>>().unwrap();
+            assert_eq!(rows.len(), 320);
+            history(&mut out, 4096, 320, Some(&rows));
+        }
         "json" => {
             for input in io::stdin().lock().split(b'\n') {
                 let value = json::parse_bytes(&input.unwrap()).unwrap();

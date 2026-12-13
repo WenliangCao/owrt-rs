@@ -64,20 +64,32 @@ static void blob(void)
 	}
 }
 
-static int history(int capacity, int lines)
+static int history(int capacity, int lines, bool fixture)
 {
 	if (regcomp(&pat_prio, "^<([0-9]*)>(.*)", REG_EXTENDED) || log_buffer_init(capacity))
 		return 2;
-	int counts[] = { 0, 1, 2, 7, 10, 99, 100, 101, 5000, -1, -5 };
+	const int sample[] = { 0, 1, 2, 7, 10, 99, 100, 101, 5000, -1, -5 };
+	const int r83[] = { 0, 5 };
+	const int *counts = fixture ? r83 : sample;
+	const int ncounts = fixture ? ARRAY_SIZE(r83) : ARRAY_SIZE(sample);
 	for (int i = 0; i < lines; i++) {
-		char msg[512];
-		int n = sprintf(msg, "l%d_", i), len = i % 7 == 6 ? 200 : 60;
-		memset(msg + n, 'x', len);
-		msg[n + len] = 0;
-		log_add(msg, n + len + 1, 1);
-		/* Large rings: one final state, not quadratic transcript output. */
-		if (capacity == 2097152 ? i + 1 != lines : (i > 10 && i % 5 != 4)) continue;
-		for (int j = 0; j < ARRAY_SIZE(counts); j++) {
+		char msg[1024];
+		size_t n;
+		if (fixture) {
+			if (!fgets(msg, sizeof(msg), stdin)) return 4;
+			n = strcspn(msg, "\n");
+			if (msg[n] != '\n') return 5;
+		} else {
+			int len = i % 7 == 6 ? 200 : 60;
+			n = sprintf(msg, "l%d_", i);
+			memset(msg + n, 'x', len);
+			n += len;
+		}
+		msg[n] = 0;
+		log_add(msg, n + 1, 1);
+		/* Large rings and R83: one final state, not quadratic output. */
+		if ((fixture || capacity == 2097152) ? i + 1 != lines : (i > 10 && i % 5 != 4)) continue;
+		for (int j = 0; j < ncounts; j++) {
 			int count = counts[j], seen = 0;
 			struct log_head *record = NULL;
 			printf("%d %d", i, count);
@@ -145,7 +157,8 @@ int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "digest")) digest();
 	else if (argc == 2 && !strcmp(argv[1], "blob")) blob();
-	else if (argc == 4 && !strcmp(argv[1], "history")) return history(atoi(argv[2]), atoi(argv[3]));
+	else if (argc == 4 && !strcmp(argv[1], "history")) return history(atoi(argv[2]), atoi(argv[3]), false);
+	else if (argc == 2 && !strcmp(argv[1], "r83")) return history(4096, 320, true);
 	else if (argc == 3 && !strcmp(argv[1], "policy")) return policy(argv[2]);
 	else return 1;
 	return fflush(stdout) != 0;

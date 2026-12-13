@@ -193,6 +193,24 @@ def main():
             result.extend(final)
         return result
 
+    # R83 uses a 4 KiB ring with no live sources. Exercise its exact event
+    # lengths, final suffix and IDs in memory, not its privileged launcher.
+    def r83(exe):
+        bodies = []
+        for i in range(320):
+            tail = ("L" * 900 if i % 17 == 0 else
+                    "M" * 300 if i % 17 == 3 else "s" * (20 + i * 7 % 100))
+            bodies.append(f"r{i}_{tail}".encode())
+        records = run(exe, "r83", data=b"\n".join(bodies) + b"\n")
+        full, limited = (row.split() for row in records.splitlines())
+        expected = [f"{i}:{len(row) + 1}:".encode() + row for i, row in enumerate(bodies)]
+        if (full[:2] != [b"319", b"0"] or limited[:2] != [b"319", b"5"]
+                or len(full) < 7 or full[2:] != expected[-(len(full) - 2):]
+                or limited[2:] != expected[-5:]):
+            raise ValueError("wrong R83 fixture suffix")
+        return full[2:]
+
+    retained = r83(c)
     history = {}
     paths = ("components/ubus", "components/platform", "components/logd")
     snapshot(out / "before-policy", args.before_policy, *paths)
@@ -219,9 +237,12 @@ def main():
             raise ValueError("changed serialization bytes")
         print(sha, "1034 MD5, 1320 blob, 550 JSON")
         history[label] = windows(exe)
+        if r83(exe) != retained:
+            raise ValueError((label, 'R83 retained set differs from ubox'))
         if label == "new":
             policy(tree, cases, expected, 0)
 
+    print("R83 mixed fixture:", len(retained), "retained; read five is the exact suffix")
     if len(history["old"]) != 3718 or history["new"] != history["old"]:
         raise ValueError("Rust window regression")
     c_rows = windows(c)
