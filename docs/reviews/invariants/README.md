@@ -1,7 +1,7 @@
 # 功能不变量：反例、边界与覆盖账本
 
-基线 `fc31d52b7e1cd81375a53bed5bc1b31dc8765db6`，独立分支
-`verify/functional-invariants`。生产改动截至 `c74e129b1cf81e0306dcd263f9fd1b6b2c101e0c`，
+基线 `f6c19c19ece0b4eebc8ec449cd8577e4cd4be943`，独立分支
+`verify/functional-invariants`。生产改动截至 `f32948168849c94285d839a5942f57d24283f62a`，
 下文的“通过”只指列出的断言和输入域。**全仓做了语法建档，未逐函数证明整仓。**
 现有证据支持修改两个路径族，其余路径明确分为局部保留、未覆盖和需外部验证。
 没有在设备上启动进程、改路由、安装固件或执行升级。不能用此报告作刷机许可。
@@ -69,6 +69,11 @@
 | 相邻大整数的样本标准差为 0 | 双双精度保留整数转换残差，两相邻点得到 √(1/2) |
 | 有限极值对计算溢出后 `stats` 成功返回 JSON null 指标；异号无穷可判接近 | 序列化前拒绝非有限汇总；只有相等的无穷接近 |
 
+`mean_samples(&[i64])` 直接对原始延迟求和；通用 `mean(&[Num])` 以 `try_fold`
+先识别全整数输入，两条整数路径均不构造额外向量，统一通过 `integer_mean`
+保留整数商或调用 `fractional_mean`。独立回归验证正负 9,007,199,254,740,995
+分别与两个零的均值以及大整数相消，防止只修通用分支。混合值仍走原近似算法。
+
 `py_eq` 的数值域是解码后的 i64、u64 与有限 f64；布尔仍非数字。
 算术域为 i64 和有限 f64，明确拒绝仍被 JSON 保留为 u64 但超出 i64 的整数，
 不再悄悄把它当浮点测量。原始 JSON 文本超出解码器能力时不能重建丢失的位。
@@ -126,23 +131,31 @@ P5 两条分支、AArch64 musl 的一条 select 路径都可达（3 SAT），
 | P3/P5 | netifd、odhcpd、fw4 对 129×130 个长度与单比特/全零/全一地址结果一致；fw4 与 rpcd 的 33+129 种掩码字节、往返一致；P5 另测 25 对边界 | 无真实内核地址或路由 |
 | P4 | odhcpd `place_pd`，八个槽位 256 种占用，/60–/64，11 种提示，14,080 次与保留零槽后的逐槽枚举比对 | 不含多种大小历史租约及持久化 |
 | J1 | ubus 任意两相邻字节×7 个位置，其余为空格，458,752 个实际整字判定 | 不证明完整 JSON 读写 |
-| B1 | ubus 内存/流式和 reload-config 变更摘要对 0–256、8191–8193 字节输入与 Python 摘要一致 | 固定循环字节，不覆盖读取错误，也不作密码学保证 |
+| B1 | ubus 内存/流式结果与 reload-config `Checksum::of` 逐字节一致，`as_bytes` 由 `parse` 回读且与 Python 独立 32 字符十六进制摘要相符（0–256、8191–8193 字节） | 固定循环字节，不覆盖读取错误，也不作密码学保证 |
 | B2 | uci `djbhash` 与 dnsmasq `client_hash` 各自对全部双字节输入符合独立的封闭公式；uci `strtol` 7 个整数边界×5 种前缀 | 不断言无碰撞或所有数字格式正确 |
 | B3 | procd `matches` 5 个事件×5 个规则；保留遇到 `.*` 前缀即匹配的现有行为 | 不是通用正则匹配或触发器队列验证 |
 | B4 | httpd `http_date` → `parse_http_date` 围绕 Unix 纪元连续 146,097 天，每天一个时刻可逆 | 双向函数可能共享错误，未核对每秒或区域设置 |
 | B5 | logd `Ring` 七种容量×192 次插入，检查 ID 单调、末项和五种截取窗口 | 以全量迭代为窗口参考，不证明物理回收、ID 回绕 |
-| B6 | ubusd `Registry` 固定两个订阅者与一个目标，4⁷ 条操作词，每步检查双向重数、倒序、首次/末次信号 | 只测已注册端点；未订阅删除由调用者挡住。不模拟断连及删除对象 |
+| B6 | ubusd `Registry` 固定两个订阅者与一个目标，枚举四个动作的 0 至 7 步全部 21,845 条操作词，含原 4⁷ 条；逐步检查订阅顺序、首个/末个信号及双向重数 | 端点固定，只在末尾清空后销毁，不覆盖断连及中途删除 |
 | B7 | `owrt-benchmark` 的 fw4 输出规范化，3⁵ 种子网词，倒序相等、重复规范化不变、少一项不相等 | 不推广至任意 nft 输出或集合 |
+
+B6 通过 `subscribers()` 比较目标端最新在前的有序多重集，并检查各源端的
+`newest_target()`。仅看表头无法证明重数，故对每个前缀重放、逐一反向退订，
+每次都要求 `Some(是否刚移除最后一个)`、顺序及两端观察正确，最后所有对象
+均可销毁；无对应订阅时要求 `None` 且状态不变。这样既能检出遗漏的反向边，
+也能检出多余的边，不需要访问私有索引。固定 ID 之外的生成替身不可调用。
+B1 用 `extern crate self as owrt_ubus` 将探针内实际的 digest 源模块提供给
+`Checksum`，二者共享算法不是两份独立证据；外部参考值仍由 Python 计算。
 
 ## 覆盖账本
 
 [每个 Rust 文件](rust.tsv) · [实跑测试](tests.tsv) · [统计](counts.json) ·
 [解析缺口](parse.tsv) · [生成明细校验和](generated.sha256)。
-对 `git ls-files` 去除验证工具及本报告两个目录后共 1,082 文件；
+对 `git ls-files` 去除验证工具及本报告两个目录后共 1,149 文件；
 `files.tsv` 对每个文件给出分组、SHA-256、行数、语法和计数。
-其中 Rust 471 文件、253,368 行，452 外部模块声明、290 内联模块、
-8,833 个函数体、197 个无体签名、44,919 个控制跨度及 121,378 个语法调用点。
-另有 C 61 文件/428 函数、脚本 237/652、Python 26/302，其他 287 项
+其中 Rust 496 文件、258,885 行，483 外部模块声明、293 内联模块、
+9,053 个函数体、180 个无体签名、45,593 个控制跨度及 124,649 个语法调用点。
+另有 C 65 文件/446 函数、脚本 239/654、Python 48/467，其他 301 项
 （含构建配置、内核补丁和资料）仅做清单。语法缺口为 Rust 1 处
 （含占位符的检查片段）、C 5、shell 15。树中宏、条件编译、生成源码、
 间接调用、脚本解释器差异和编译器内联都可能改变实际执行路径。
@@ -154,12 +167,12 @@ P5 两条分支、AArch64 musl 的一条 select 路径都可达（3 SAT），
   （1 起，右开）及带父函数起始行的词法作用域。`mapped`、`positive`
   是落在跨度内的不同 LLVM 区域起点个数，跨目标按位置 OR，过滤 gap；
   正计数可能来自嵌套体，不等同于调用数、边完全覆盖或某个断言看过该结果。
-* 18 个主测试目标列出 2,023 项，白名单选中并成功 701 项。8,213 个
-  Rust 体有映射；131 文件中的 2,329 个体、9,384 个控制跨度至少含一个
-  正计数起点。**6,504 个体、35,535 个跨度未获得此类命中。** 其中可能有
+* 18 个主测试目标列出 2,064 项，白名单选中并成功 700 项。8,368 个
+  Rust 体有映射；129 文件中的 2,368 个体、9,548 个控制跨度至少含一个
+  正计数起点。**6,685 个体、36,045 个跨度未获得此类命中。** 其中可能有
   仅由独立探针、其他 test target 或条件编译触发的代码。不能据此删除代码。
   `coverage.py` 只给所选目标加 instrumentation，不给所有依赖加。
-  初试把两个涉及 App 初始化的 odhcpd 用例纳入时出现状态 101，未保留充分
+  旧快照初试把两个涉及 App 初始化的 odhcpd 用例纳入时出现状态 101，未保留充分
   诊断，不推断根因；不依赖内核快照的选择单独重跑。这两个用例不计为通过。
 * `full` 表示全文核对，不等于全证明；`section` 是局部路径；`not-claimed`
   不作人工通读声明。`changed` 为修复或测试变更，`bounded-only` 见上述
@@ -199,7 +212,10 @@ work=$(mktemp -d)
 net() {
   cargo test --offline --locked --manifest-path components/netifd/Cargo.toml \
     --bin netifd-rs -- --test-threads=1 ip::tests prefix_status_tests \
-    proto::prefix6_tests config::tests::a_hint_is_aligned_to_the_assignment
+    proto::prefix6_tests config::tests::a_hint_is_aligned_to_the_assignment \
+    status_preserves_wire_types_order_and_omissions_in_each_state \
+    daemon_status_overrides_uptime_and_protocol_prefixes_without_mutating_state \
+    an_immediate_teardown_must_not_rearm_the_setup_checkup
 }
 net
 cargo test --locked --offline --manifest-path tools/owrt-tools/Cargo.toml \
@@ -210,15 +226,15 @@ python3 tools/invariants/ir.py
 python3 tools/invariants/properties.py
 ```
 
-预期：netifd 28/28，benchmark 40/40。`controls.py` 将 HEAD 中的独立测试和
+预期：netifd 31/31，benchmark 41/41。`controls.py` 将 HEAD 中的独立测试和
 依赖拷入临时目录，恢复基线生产代码，仅把原有通知/撤销计算提到与新测试
-相同的纯函数签名。要求恰好指定的 3 个 netifd 和 8 个 benchmark 用例在
+相同的纯函数签名。要求恰好指定的 3 个 netifd 和 9 个 benchmark 用例在
 旧语义下失败（不能用编译失败代替）。包括错误摘要输出、相邻计数、整型舍入、
 非有限值与真正的分析入口。模型和探针结果见上；不同分组有交集，不能相加。
 
 AArch64 交叉复核（OpenWrt 25.12.6 Filogic SDK、GCC 14.3.0、QEMU 用户态）：
 把 `STAGING_DIR` 指向该 SDK 的 staging_dir，`QEMU_AARCH64` 指向可执行文件。
-沿用上面的 shell 函数。结果同为 28/28，不指代真实目标内核。
+沿用上面的 shell 函数。结果同为 31/31，不指代真实目标内核。
 
 ```sh
 (
@@ -282,29 +298,25 @@ awk -F '\t' '$1=="components/netifd/src/ip.rs" && $6~/assign@/' "$work/ledger/fl
 内存模型代替。纯函数修改不主张性能收益；整批续租仍有重复扫描和前插，
 最坏二次时间，避免了错误的重复条目但并未给出吞吐保证。
 
-## 与并行改动的边界
+## 主线同步与历史证据
 
-不在此分支合入其他工作。以下以本次生产代码快照及其验证工具为准：
+[原审查快照](https://github.com/WenliangCao/owrt-rs/tree/6745eaecf322ed7bbc82567b531bd4e7b0998245/docs/reviews/invariants)
+基于 `fc31d52b`；原来的 701/2,023、8,833 个体中 2,329 个含正计数起点、
+28/28（主机、QEMU 各一组）、40/40 及 3+8 负控，只属于该版本。
+当时与 #17 一次性合成的 37/37 也不是现在的集成证据。可在上述旧提交
+单独按其自带文档重放。不可在新版本复用旧哈希或把两个版本的次数相加。
 
-* #18 `d859c59ae2c015ae4719cb0aec300df01e8a3449` 对应源树
-  `b2536e87ddca08e10d4da3cfde67368b981a0d3f`，`git merge-tree --write-tree`
-  无文本冲突，仅作静态组合检查。
-* #17 `bac8f99d8197aa8cf2a5e01a6b578491dee19905` 的 `candidate.rs`
-  自动合并，`stats.rs` 有两处冲突。一次性目录中保留本分支的
-  `fractional_mean` 和 #17 的 `integer_mean`、`mean_samples`、`mean`，
-  仅将其非整数分支的 `Num::Float(total as f64 / count as f64)` 换成
-  `Num::Float(fractional_mean(total, count))`；其余按 Git 自动合成。
-  解决后的 `stats.rs` Git blob 为 `b4d9fc64076d74f98ba8afd20a4590225ee64b37`，
-  以下 37/37 通过。不是整仓集成通过；#17 还改变摘要和对象数据结构，
-  合并时应重新连接适配探针与账本，不沿用本次数字。
+本次合入已包含 #17、#18、#20 和 #21 的主线 `f6c19c19`。保留所有已合入决策，
+只在 0031 后追加本分支的 0034。旧属性脚本在仅消除统计模块冲突后仍有
+11 条编译错误；修复只在探针里适配公开接口。统计模块采用先前验证的
+`b4d9fc64076d74f98ba8afd20a4590225ee64b37` Git blob 的实现，再增加双入口
+回归；不改变 `analyze.rs` 的调用或增加生产依赖。新主线的
+`native_and_generic_integer_means_round_the_ratio_once` 负控和原有 11 个负控
+均按名失败；新代码全部通过。双目标 IR、SMT、C 投影和属性均独立重跑。
 
-```sh
-# 需要仓库中已有上述 commits；只导出临时树，不改分支与工作目录。
-git merge-tree --write-tree HEAD bac8f99d > "$work/merge17" || test "$?" = 1
-git archive "$(head -n1 "$work/merge17")" tools/owrt-tools | tar -x -C "$work"
-stats="$work/tools/owrt-tools/src/bench/stats.rs"
-# 按上文解决临时文件中的两处冲突，再核对完整 blob。
-test "$(git hash-object "$stats")" = b4d9fc64076d74f98ba8afd20a4590225ee64b37
-cargo test --offline --locked --manifest-path "$work/tools/owrt-tools/Cargo.toml" \
-  --bin owrt-tools -- --test-threads=1 bench::candidate bench::stats bench::mt
-```
+基于这次同步后的干净检出重新编译 18 个白名单目标、导出 LLVM 区域并生成
+全量表；脚本选择表达式未变，主线的测试清单和路径已变。`full` 仍只表示
+4 个文件，另有 20 个文件仅核对局部；其余 472 个不作全文审阅声明。
+两处改动 crate 的 `cargo fmt -- --check` 与
+`cargo clippy --locked --offline --all-targets -- -D warnings` 均通过。
+本地仅做上述限定检查；CI、物理设备和完整运行时验证是不同证据。
