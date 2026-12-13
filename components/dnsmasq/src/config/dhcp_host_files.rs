@@ -433,17 +433,15 @@ mod tests {
 
     #[test]
     fn reload_preserves_selectors_and_skips_only_invalid_lines() {
-        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../private/dnsmasq-rewrite/hostfile-unit")
-            .join(format!(
-                "{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-        fs::create_dir_all(&folder).unwrap();
+        let folder = std::env::temp_dir().join(format!(
+            "dhcp-hosts-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&folder).unwrap();
         let path = folder.join("hosts");
         fs::write(&path, b"02:00:00:00:00:01,tag:known,ignore\n").unwrap();
         let mut files = HostFiles::new(&[path.as_os_str().as_bytes().to_vec()]);
@@ -452,12 +450,36 @@ mod tests {
         assert!(report.errors.is_empty());
         assert!(report.hosts[0].filter.matches_with(&[b"known"], false));
         assert!(!report.hosts[0].filter.matches_with(&[], false));
-        fs::write(&path, b"bad:hex\n02:00:00:00:00:01,192.0.2.10,valid\n").unwrap();
-        let report = files.reload(&[]);
+        fs::write(
+            &path,
+            b"bad:hex\n02:00:00:00:00:01,192.0.2.10,valid\n\
+            drop,192.0.2.20\nnewer,192.0.2.11",
+        )
+        .unwrap();
+        let base = HostConfig {
+            address: Some("192.0.2.20".parse().unwrap()),
+            ..Default::default()
+        };
+        let report = files.reload(std::slice::from_ref(&base));
         assert!(report.ready());
-        assert_eq!(report.hosts.len(), 1);
-        assert!(matches!(report.errors[0].kind, HostFileErrorKind::Line(_)));
-        assert_eq!(report.errors[0].line, Some(1));
+        assert_eq!(report.hosts.len(), 3);
+        assert_eq!(
+            report.hosts[0].hostname.as_deref(),
+            Some(b"newer".as_slice())
+        );
+        assert_eq!(
+            report.hosts[1].hostname.as_deref(),
+            Some(b"valid".as_slice())
+        );
+        assert_eq!(report.hosts[2], base);
+        assert!(report
+            .errors
+            .iter()
+            .all(|e| matches!(e.kind, HostFileErrorKind::Line(_))));
+        assert_eq!(
+            report.errors.iter().map(|e| e.line).collect::<Vec<_>>(),
+            [Some(1), Some(3)]
+        );
         fs::remove_dir_all(folder).unwrap();
     }
 }

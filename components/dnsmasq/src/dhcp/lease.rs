@@ -1329,7 +1329,14 @@ mod tests {
 
     #[test]
     fn recovery_prunes_expired_and_preserves_extensions_and_order() {
-        let file = super::super::lease_file::parse(b"200 00:01:02:03:04:05 192.0.2.7 host 01:02\n0 06-aa:bb:cc 192.0.2.8 * *\n100 01:02:03:04:05:06 192.0.2.9 gone *\nagent-info 192.0.2.7 01:02:03\nvendorclass 192.0.2.7 74:65:73:74\n");
+        let file = super::super::lease_file::parse(
+            b"200 00:01:02:03:04:05 192.0.2.7 host 01:02\n\
+              0 06-aa:bb:cc 192.0.2.8 * *\n\
+              100 01:02:03:04:05:06 192.0.2.9 gone *\n\
+              agent-info 192.0.2.7 01:02:03\n\
+              vendorclass 192.0.2.7 74:65:73:74\n\
+              vendorclass 192.0.2.8 a0:ff\n",
+        );
         let mut store = LeaseStore::new(3);
         let expired = store.restore(file.records, 100).unwrap();
         assert_eq!(expired.len(), 1);
@@ -1344,7 +1351,14 @@ mod tests {
         assert_eq!(store.next_expiry(), Some(200));
         let mut output = Vec::new();
         store.write_leases(&mut output).unwrap();
-        assert_eq!(output, b"0 06-aa:bb:cc 192.0.2.8 * *\n200 00:01:02:03:04:05 192.0.2.7 host 01:02\nagent-info 192.0.2.7 01:02:03\nvendorclass 192.0.2.7 74:65:73:74\n");
+        assert_eq!(
+            output,
+            b"0 06-aa:bb:cc 192.0.2.8 * *\n\
+              200 00:01:02:03:04:05 192.0.2.7 host 01:02\n\
+              vendorclass 192.0.2.8 a0:ff\n\
+              agent-info 192.0.2.7 01:02:03\n\
+              vendorclass 192.0.2.7 74:65:73:74\n"
+        );
     }
 
     #[test]

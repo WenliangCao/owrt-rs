@@ -555,7 +555,18 @@ mod tests {
     #[test]
     fn full_generation_keeps_valid_rows_and_replaces_banks_after_open_failure() {
         let directory = Directory::new();
-        fs::write(directory.path("hosts"), b"02:00:00:00:00:01,192.0.2.10\n02:00:00:00:00:02,192.0.2.10\n\"\n02:00:00:00:00:03,192.0.2.11").unwrap();
+        fs::write(
+            directory.path("hosts"),
+            b"02:00:00:00:00:01,192.0.2.10\n\
+              02:00:00:00:00:02,192.0.2.10\n\
+              \"\n\
+              main,192.0.2.2,192.0.2.12\n\
+              first,192.0.2.12,192.0.2.11\n\
+              bad,192.0.2.13,192.0.2.11\n\
+              second,192.0.2.12,192.0.2.12\n\
+              third,192.0.2.13",
+        )
+        .unwrap();
         fs::write(
             directory.path("opts"),
             b"option:domain-name,first\ninvalid option\noption:domain-name,second\n",
@@ -568,8 +579,20 @@ mod tests {
         assert!(!owner.begin_reload(&base));
         let (update, diagnostics) = complete(&mut owner, &base);
         assert!(update.replacement && update.refresh_hosts);
-        assert_eq!(update.hosts.len(), 2);
-        assert_eq!(update.hosts[0].address.unwrap().octets(), [192, 0, 2, 11]);
+        // Every address field is checked against prior rows, but only the
+        // last address of a successful row can shadow a later assignment.
+        assert_eq!(
+            update
+                .hosts
+                .iter()
+                .map(|h| h.address.unwrap().octets()[3])
+                .collect::<Vec<_>>(),
+            [13, 12, 11, 10]
+        );
+        assert_eq!(
+            update.hosts[2].hostname.as_deref(),
+            Some(b"first".as_slice())
+        );
         assert_eq!(
             option_values(&update.options),
             [b"second".to_vec(), b"first".to_vec()]
@@ -578,12 +601,23 @@ mod tests {
             .options
             .iter()
             .all(|option| !option.force && !option.pxe_only));
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter_map(|item| match item {
+                FileDiagnostic::File(e) => Some((e.line.unwrap(), e.kind.to_string())),
+                _ => None,
+            })
+            .collect();
+        let duplicate = "duplicate DHCP host IPv4 address".to_owned();
         assert_eq!(
-            diagnostics
-                .iter()
-                .filter(|diagnostic| matches!(diagnostic, FileDiagnostic::File(_)))
-                .count(),
-            3
+            errors,
+            [
+                (2, duplicate.clone()),
+                (3, "missing \"".into()),
+                (4, duplicate.clone()),
+                (6, duplicate),
+                (2, "bad dhcp-option".into())
+            ]
         );
         fs::remove_file(directory.path("hosts")).unwrap();
         fs::write(directory.path("opts"), b"").unwrap();
