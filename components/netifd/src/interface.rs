@@ -381,7 +381,7 @@ fn put_route(b: &mut BlobBuf, r: &Route) {
 fn put_neighbor(b: &mut BlobBuf, n: &Neighbor) {
     let t = b.msg_open_table("");
     if let Some(m) = n.mac {
-        b.msg_string("mac", &crate::device::format_macaddr(&m));
+        b.msg_string_bytes("mac", &crate::device::mac_bytes(&m));
     }
     put_ip(b, "address", n.addr, None);
     if n.proxy != 0 {
