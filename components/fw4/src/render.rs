@@ -870,24 +870,23 @@ impl Fw4 {
     }
 
     fn sort_uniq(mut v: Vec<String>) -> Vec<String> {
-        // Large zone lists often converge on just a few lower devices.
-        // Compact those in place, but bound the scan for high fan-out.
-        // Reaching the limit leaves a permutation of the complete input.
+        // Repeated lower devices are common across zones. Move distinct
+        // names into a small vector, but cap linear work on wide fan-out;
+        // the untouched suffix still goes through the final sort and dedup.
         const LIMIT: usize = 32;
         if v.len() > LIMIT {
-            let mut unique = 0;
-            for i in 0..v.len() {
-                if !v[..unique].contains(&v[i]) {
-                    v.swap(i, unique);
-                    unique += 1;
-                    if unique == LIMIT {
+            let mut rest = v.into_iter();
+            let mut names = Vec::new();
+            for name in &mut rest {
+                if !names.contains(&name) {
+                    names.push(name);
+                    if names.len() == LIMIT {
                         break;
                     }
                 }
             }
-            if unique < LIMIT {
-                v.truncate(unique);
-            }
+            names.extend(rest);
+            v = names;
         }
         v.sort_unstable();
         v.dedup();
