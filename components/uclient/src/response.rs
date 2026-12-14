@@ -1,7 +1,11 @@
 //! One bounded, reusable receive window. Header ranges refer to a single
 //! byte arena. No UTF-8 conversion of unknown metadata or response bodies.
-use super::{HEAD, Method, Url, WINDOW, connect::Wire, field_value};
-use std::io::{self, BufRead, BufReader, ErrorKind, Read};
+use super::{
+    HEAD, Method, Url,
+    connect::{Incoming, Wire},
+    field_value,
+};
+use std::io::{self, BufRead, ErrorKind, Read};
 use std::net::SocketAddr;
 use std::ops::Range;
 
@@ -163,6 +167,7 @@ struct Body<R> {
     input: R,
     state: State,
     scratch: Vec<u8>,
+    offered: usize,
 }
 
 impl<R: BufRead> Body<R> {
@@ -171,6 +176,7 @@ impl<R: BufRead> Body<R> {
             input,
             state,
             scratch: Vec::new(),
+            offered: 0,
         }
     }
 
@@ -211,31 +217,39 @@ impl<R: BufRead> Body<R> {
         }
         Err(invalid())
     }
+}
 
-    fn data(&mut self, dest: &mut [u8], left: u64) -> io::Result<usize> {
-        let end = left.min(dest.len() as u64) as usize;
-        let count = self.input.read(&mut dest[..end])?;
-        if count == 0 {
-            return Err(truncated());
-        }
-        Ok(count)
+fn copy_from_window(input: &mut impl BufRead, dest: &mut [u8]) -> io::Result<usize> {
+    if dest.is_empty() {
+        return Ok(0);
     }
+    let count = input.fill_buf()?.read(dest)?;
+    input.consume(count);
+    Ok(count)
 }
 
 impl<R: BufRead> Read for Body<R> {
     fn read(&mut self, dest: &mut [u8]) -> io::Result<usize> {
-        if dest.is_empty() {
-            return Ok(0);
-        }
+        copy_from_window(self, dest)
+    }
+}
+
+impl<R: BufRead> BufRead for Body<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
         loop {
+            // Commit the borrowed window only after every framing check.
             // Any early error (including partial CRLF/size reads) is terminal.
-            match std::mem::replace(&mut self.state, State::Failed) {
+            let state = std::mem::replace(&mut self.state, State::Failed);
+            let limit = match state {
                 State::Done => {
                     self.state = State::Done;
-                    return Ok(0);
+                    return Ok(&[]);
                 }
                 State::Failed => return Err(invalid()),
-                State::Size => self.state = self.chunk_size()?,
+                State::Size => {
+                    self.state = self.chunk_size()?;
+                    continue;
+                }
                 State::CrLf => {
                     let mut crlf = [0; 2];
                     self.input.read_exact(&mut crlf)?;
@@ -243,32 +257,45 @@ impl<R: BufRead> Read for Body<R> {
                         return Err(invalid());
                     }
                     self.state = State::Size;
+                    continue;
                 }
-                State::Fixed(left) => {
-                    let n = self.data(dest, left)?;
-                    self.state = if n as u64 == left {
-                        State::Done
-                    } else {
-                        State::Fixed(left - n as u64)
-                    };
-                    return Ok(n);
-                }
-                State::Chunk(left) => {
-                    let n = self.data(dest, left)?;
-                    self.state = if n as u64 == left {
-                        State::CrLf
-                    } else {
-                        State::Chunk(left - n as u64)
-                    };
-                    return Ok(n);
-                }
-                State::Unframed => {
-                    let n = self.data(dest, u64::MAX)?;
-                    self.state = State::Unframed;
-                    return Ok(n);
-                }
+                State::Fixed(left) | State::Chunk(left) => left,
+                State::Unframed => u64::MAX,
+            };
+            let data = self.input.fill_buf()?;
+            if data.is_empty() {
+                return Err(truncated());
             }
+            self.offered = limit.min(data.len() as u64) as usize;
+            self.state = state;
+            return Ok(&data[..self.offered]);
         }
+    }
+
+    fn consume(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        // A caller exceeding its lease cannot consume framing bytes or
+        // advance a fixed body into a subsequent response.
+        if n > self.offered {
+            self.state = State::Failed;
+            return;
+        }
+        let count = n as u64;
+        self.state = match self.state {
+            State::Fixed(left) if left == count => State::Done,
+            State::Fixed(left) => State::Fixed(left - count),
+            State::Chunk(left) if left == count => State::CrLf,
+            State::Chunk(left) => State::Chunk(left - count),
+            State::Unframed => State::Unframed,
+            _ => {
+                self.state = State::Failed;
+                return;
+            }
+        };
+        self.input.consume(n);
+        self.offered -= n;
     }
 }
 
@@ -278,7 +305,7 @@ impl<R: BufRead> Read for Body<R> {
 pub struct Response {
     url: Url,
     head: Head,
-    body: Body<BufReader<Wire>>,
+    body: Body<Incoming>,
     remote: SocketAddr,
     local: SocketAddr,
 }
@@ -290,9 +317,9 @@ impl Response {
         wire: Wire,
         (local, remote): (SocketAddr, SocketAddr),
     ) -> io::Result<Self> {
-        let mut input = BufReader::with_capacity(WINDOW, wire);
+        let mut input = Incoming::from(wire);
         let head = Head::read(&mut input)?;
-        input.get_mut().start_body();
+        input.start_body();
         let body = Body::new(input, head.framing(method));
         Ok(Self {
             url,
@@ -350,22 +377,39 @@ impl Response {
     }
 
     pub(crate) fn observe(&mut self, progress: Box<dyn FnMut(u64)>) {
-        self.body.input.get_mut().observe(progress);
+        self.body.input.observe(progress);
+    }
+
+    pub(crate) fn finish_progress(&mut self) {
+        self.body.input.delivered(0);
     }
 }
 
 impl Read for Response {
     fn read(&mut self, dest: &mut [u8]) -> io::Result<usize> {
+        copy_from_window(self, dest)
+    }
+}
+
+/// Borrow a de-framed receive window. Repeated fill_buf calls do not
+/// advance the stream. As with other BufRead implementations consume
+/// must not exceed the offered bytes; doing so poisons this response.
+impl BufRead for Response {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
         if self.body.state != State::Done
-            && !dest.is_empty()
-            && let Err(error) = self.body.input.get_mut().check_cancel()
+            && let Err(error) = self.body.input.check_cancel()
         {
             self.body.state = State::Failed;
             return Err(error);
         }
-        let count = self.body.read(dest)?;
-        self.body.input.get_mut().delivered(count);
-        Ok(count)
+        self.body.fill_buf()
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.body.consume(n);
+        if n > 0 && self.body.state != State::Failed {
+            self.body.input.delivered(n);
+        }
     }
 }
 

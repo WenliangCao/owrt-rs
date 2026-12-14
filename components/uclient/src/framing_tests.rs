@@ -2,7 +2,7 @@
 //! a network connection. Positive values and bad prefixes are independent
 //! of the state machine under test.
 use super::*;
-use std::io::Cursor;
+use std::io::{BufReader, Cursor};
 
 fn decode(mut input: impl BufRead, method: Method) -> io::Result<Vec<u8>> {
     let head = Head::read(&mut input)?;
@@ -185,5 +185,25 @@ fn one_byte_mutations_do_not_create_output_or_hide_read_errors() {
             }
         }
         wire[i] = original;
+    }
+}
+
+#[test]
+fn leased_windows_are_consume_driven_and_misuse_is_terminal() {
+    for state in [State::Chunk(3), State::Fixed(3)] {
+        let mut reader = Body::new(&b"abc\r\n0\r\n\r\nNEXT"[..], state);
+        assert_eq!(reader.fill_buf().unwrap(), b"abc");
+        reader.consume(0);
+        assert_eq!(reader.fill_buf().unwrap(), b"abc");
+        reader.consume(2);
+        assert_eq!(reader.fill_buf().unwrap(), b"c");
+        reader.consume(1);
+        assert_eq!(reader.fill_buf().unwrap(), b"");
+        assert!(reader.input.ends_with(b"NEXT"));
+        let mut reader = Body::new(&b"abc\r\n0\r\n\r\nNEXT"[..], state);
+        assert_eq!(reader.fill_buf().unwrap(), b"abc");
+        reader.consume(4);
+        assert!(reader.fill_buf().is_err());
+        assert_eq!(reader.input, b"abc\r\n0\r\n\r\nNEXT");
     }
 }

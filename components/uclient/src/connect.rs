@@ -4,7 +4,7 @@ use super::{Error, Tls, Url, WINDOW};
 use owrt_platform::unix::{PollFd, poll_once};
 use owrt_ubus::sys::{POLLIN, POLLOUT};
 use rustix::net::{self, AddressFamily, SocketFlags, SocketType};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::fd::AsRawFd;
 use std::sync::{
@@ -249,9 +249,10 @@ impl Write for Socket {
 
 // At most two layers: TLS to a configured HTTPS proxy, then TLS to the
 // HTTPS origin through a CONNECT tunnel. No recursive redirect construction.
+type Encrypted = Box<rustls::StreamOwned<rustls::ClientConnection, Wire>>;
 pub(crate) enum Wire {
     Tcp(Socket),
-    Secure(Box<rustls::StreamOwned<rustls::ClientConnection, Wire>>),
+    Secure(Encrypted),
 }
 
 impl Wire {
@@ -308,16 +309,66 @@ impl Wire {
         Ok((stream.local_addr()?, stream.peer_addr()?))
     }
 
-    pub(crate) fn check_cancel(&mut self) -> io::Result<()> {
-        check(self.socket().cancel.as_ref())
-    }
-
     pub(crate) fn check_upload(&mut self) -> io::Result<()> {
-        self.check_cancel()?;
+        check(self.socket().cancel.as_ref())?;
         if Instant::now() >= self.socket().deadline {
             return Err(ErrorKind::TimedOut.into());
         }
         Ok(())
+    }
+}
+
+// After the request's last byte there is no further application writer.
+// rustls already lends its decrypted records via BufRead: allocate a
+// separate receive window only on a plaintext connection.
+pub(crate) enum Incoming {
+    Plain(BufReader<Socket>),
+    Secure(Encrypted),
+}
+
+impl From<Wire> for Incoming {
+    fn from(value: Wire) -> Self {
+        match value {
+            Wire::Tcp(s) => Self::Plain(BufReader::with_capacity(WINDOW, s)),
+            Wire::Secure(s) => Self::Secure(s),
+        }
+    }
+}
+
+impl Read for Incoming {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.read(data),
+            Self::Secure(s) => s.read(data),
+        }
+    }
+}
+
+impl BufRead for Incoming {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        match self {
+            Self::Plain(s) => s.fill_buf(),
+            Self::Secure(s) => s.fill_buf(),
+        }
+    }
+    fn consume(&mut self, n: usize) {
+        match self {
+            Self::Plain(s) => s.consume(n),
+            Self::Secure(s) => s.consume(n),
+        }
+    }
+}
+
+impl Incoming {
+    fn socket(&mut self) -> &mut Socket {
+        match self {
+            Self::Plain(s) => s.get_mut(),
+            Self::Secure(s) => s.sock.socket(),
+        }
+    }
+
+    pub(crate) fn check_cancel(&mut self) -> io::Result<()> {
+        check(self.socket().cancel.as_ref())
     }
 
     pub(crate) fn start_body(&mut self) {

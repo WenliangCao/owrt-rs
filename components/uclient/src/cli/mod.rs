@@ -4,13 +4,11 @@ mod options;
 mod output;
 mod progress;
 
-use super::{
-    Client, Error, Event, Family, Method, Request, Response, Url, WINDOW, request, response,
-};
+use super::{Client, Error, Event, Family, Method, Request, Response, Url, request, response};
 use options::{Options, Upload};
 use output::{Existing, Sink};
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Write};
 
 enum Failure {
     Open(io::Error),
@@ -111,19 +109,20 @@ fn send(options: &mut Options<'_>, url: Url, range: Option<u64>) -> Result<Respo
 
 fn copy(response: &mut Response, sink: &mut Sink, expected: Option<u64>) -> Result<u64, Failure> {
     let mut bytes = 0u64;
-    let mut buffer = [0; WINDOW];
     loop {
-        let count = match response.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => n,
+        let data = match response.fill_buf() {
+            Ok([]) => break,
+            Ok(data) => data,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Err(Failure::Short),
             Err(e) => return Err(Error::from(e).into()),
         };
+        let count = data.len();
         bytes = bytes.checked_add(count as u64).ok_or(Failure::Short)?;
         if expected.is_some_and(|size| bytes > size) {
             return Err(Failure::Resume);
         }
-        sink.write_all(&buffer[..count]).map_err(Failure::Write)?;
+        sink.write_all(data).map_err(Failure::Write)?;
+        response.consume(count);
     }
     if expected.is_some_and(|size| bytes != size) {
         return Err(Failure::Short);
@@ -218,6 +217,9 @@ fn download(options: &mut Options<'_>, url: Url, shared: &mut Option<Sink>) -> R
     };
     let result = copy(&mut response, sink, expected);
     if show {
+        if result.is_ok() {
+            response.finish_progress();
+        }
         let _ = writeln!(io::stderr());
     }
     let bytes = result?.saturating_add(offset);
