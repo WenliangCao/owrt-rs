@@ -283,6 +283,7 @@ impl Root {
     }
     pub fn prepare(
         args: &mut Args,
+        bundle_root: Option<File>,
         oci: &[Json],
         linux: Option<Object<'_>>,
         program: &Path,
@@ -301,7 +302,22 @@ impl Root {
         let external = args
             .root
             .as_deref()
-            .map(|p| crate::filesystem::tree(&host_directory(p)?, M::empty()).map(File::from))
+            .map(host_directory)
+            .transpose()?
+            .or(bundle_root)
+            .map(|dir| {
+                if !dir.metadata()?.is_dir() {
+                    return Err(bad("external root needs a directory"));
+                }
+                // Read-only external trees must already be protected during setup;
+                // do not create missing mountpoints on the source as a side effect.
+                let flags = if args.readonly || args.overlay.is_some() {
+                    M::RDONLY
+                } else {
+                    M::empty()
+                };
+                crate::filesystem::tree(&dir, flags).map(File::from)
+            })
             .transpose()?;
         let overlay = match args.overlay.take() {
             Some(Overlay::Persistent(p)) => Some(Layer::Persistent(

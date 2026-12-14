@@ -2,23 +2,37 @@
 //! A field may be absent, but its presence can never mean "ignore parse error".
 use crate::{Result, bad};
 use owrt_ubus::json::{Json, parse_unique};
-use std::fs::OpenOptions;
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
 const MAX_JSON: u64 = 512 * 1024;
 
 pub fn read(path: &Path) -> Result<Json> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-        .open(path)?;
+    decode(crate::discover::pin(path)?)
+}
+
+/// Config and relative roots are resolved against one pinned directory.
+/// BENEATH checks the whole walk and any relative symlinks in the kernel.
+pub fn relative(bundle: &File, path: &Path) -> Result<File> {
+    Ok(openat2(
+        bundle,
+        path,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
+    )?
+    .into())
+}
+pub fn decode(file: File) -> Result<Json> {
     if !file.metadata()?.is_file() {
         return Err(bad("policy is not a regular file"));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_JSON + 1).read_to_end(&mut bytes)?;
+    File::open(crate::discover::fd_path(&file))?
+        .take(MAX_JSON + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_JSON {
         return Err(bad("policy too large"));
     }

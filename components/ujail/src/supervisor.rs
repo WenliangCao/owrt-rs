@@ -14,6 +14,7 @@ use rustix::event::{PollFd, PollFlags};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -69,17 +70,17 @@ fn task_file(pid: i32, file: &str, data: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// Only Created owns a start gate. Sending start consumes it exactly once.
 enum Phase {
     Creating,
-    Created,
+    Created(UnixStream),
     Running,
 }
 impl Phase {
-    fn name(self) -> &'static str {
+    fn name(&self) -> &'static str {
         match self {
             Self::Creating => "creating",
-            Self::Created => "created",
+            Self::Created(_) => "created",
             Self::Running => "running",
         }
     }
@@ -98,12 +99,12 @@ impl Object {
         let id = host.add_object(&format!("container.{}", doc.id), methods, 3000)?;
         Ok(Self { id, doc })
     }
-    fn state(&self, phase: Phase, pid: i32) -> BlobBuf {
+    fn state(&self, phase: &Phase, pid: i32) -> BlobBuf {
         let mut b = BlobBuf::new();
         b.msg_string("ociVersion", "1.0.2")
             .msg_string("id", &self.doc.id)
             .msg_string("status", phase.name());
-        if phase != Phase::Creating {
+        if !matches!(phase, Phase::Creating) {
             b.msg_u32("pid", pid as u32);
         }
         b.msg_string("bundle", &self.doc.bundle);
@@ -164,34 +165,38 @@ impl Runtime {
         }
         Ok(())
     }
-    fn start(&mut self, child: &mut Child, signals: &Signals) -> Result<()> {
-        if self.phase != Phase::Created || self.escalation.is_some() {
+    fn start(&mut self, child: &Child, signals: &Signals) -> Result<()> {
+        let Phase::Created(mut gate) = std::mem::replace(&mut self.phase, Phase::Creating) else {
             return Err(bad("container not startable"));
+        };
+        if self.escalation.is_some() {
+            return Err(bad("container stopping"));
         }
-        child.control.write_all(b"!")?;
-        self.expect(child, signals, b'x')?;
+        gate.write_all(b"!")?;
+        Self::expect(&mut gate, signals, b'x')?;
         // A CLOEXEC close (or process death) terminates the protocol. Never
         // start a poststart hook after a reported exec/filter setup failure.
-        self.expect(child, signals, 0)?;
+        Self::expect(&mut gate, signals, 0)?;
+        drop(gate);
         self.phase = Phase::Running;
         std::mem::take(&mut self.poststart).run(signals, Some(child))
     }
-    fn dispatch(&mut self, child: &mut Child, req: &Request) -> Result<bool> {
+    fn dispatch(&mut self, child: &Child, req: &Request) -> Result<bool> {
         let mut start = false;
         let code = if let Some(obj) = self.object.as_ref().filter(|o| o.id == req.objid) {
             match req.method.as_str() {
                 "state" => {
-                    let data = obj.state(self.phase, child.id());
+                    let data = obj.state(&self.phase, child.id());
                     self.host
                         .reply_data_status(req, data.payload(), status::OK)?;
                     return Ok(false);
                 }
-                "start" if self.phase == Phase::Created && self.escalation.is_none() => {
+                "start" if matches!(self.phase, Phase::Created(_)) && self.escalation.is_none() => {
                     start = true;
                     status::OK
                 }
                 "start" => status::INVALID_ARGUMENT,
-                "kill" if self.phase == Phase::Creating => status::NOT_FOUND,
+                "kill" if matches!(self.phase, Phase::Creating) => status::NOT_FOUND,
                 "kill" => {
                     let number = blob::fields(&req.data)
                         .find(|f| f.name == "signal")
@@ -229,13 +234,13 @@ impl Runtime {
         Ok(start)
     }
 
-    fn expect(&self, child: &mut Child, signals: &Signals, token: u8) -> Result<()> {
+    fn expect(gate: &mut UnixStream, signals: &Signals, token: u8) -> Result<()> {
         // Hooks have their own timeouts. Parent cancellation never waits on a
         // blocked setup read; a closed launch socket is always an error.
         loop {
             let mut fds = [
                 PollFd::new(signals, PollFlags::IN),
-                PollFd::new(&child.control, PollFlags::IN),
+                PollFd::new(&*gate, PollFlags::IN),
             ];
             wait::wait(&mut fds, None)?;
             let ready = !fds[1].revents().is_empty();
@@ -247,12 +252,12 @@ impl Runtime {
             if ready {
                 let mut b = [0u8];
                 if token == 0 {
-                    return match child.control.read(&mut b)? {
+                    return match gate.read(&mut b)? {
                         0 => Ok(()),
                         _ => Err(bad("worker exec failed")),
                     };
                 }
-                child.control.read_exact(&mut b).map_err(|e| {
+                gate.read_exact(&mut b).map_err(|e| {
                     io::Error::new(
                         e.kind(),
                         format!("worker stopped before {}: {e}", char::from(token)),
@@ -268,12 +273,12 @@ impl Runtime {
     }
     fn supervise(
         &mut self,
-        mut child: Child,
+        (mut child, mut gate): (Child, UnixStream),
         signals: &Signals,
         mut args: Args,
         parent: Parent,
     ) -> Result<i32> {
-        self.expect(&mut child, signals, b'i')?;
+        Self::expect(&mut gate, signals, b'i')?;
         let pid = child.id();
         if let Some(value) = parent.oom {
             task_file(pid, "oom_score_adj", &value.to_string())?;
@@ -293,13 +298,13 @@ impl Runtime {
             self.pidfile = Some(PidFile::create(name, pid)?);
         }
         parent.hooks.create_runtime.run(signals, Some(&child))?;
-        child.control.write_all(b"O")?;
-        self.expect(&mut child, signals, b'r')?;
-        self.phase = Phase::Created;
+        gate.write_all(b"O")?;
+        Self::expect(&mut gate, signals, b'r')?;
+        self.phase = Phase::Created(gate);
         let immediate = self.object.is_none() || args.immediate;
         drop(args);
         if immediate {
-            self.start(&mut child, signals)?;
+            self.start(&child, signals)?;
         }
         loop {
             if let Some(status) = child.poll()? {
@@ -334,10 +339,10 @@ impl Runtime {
                         break;
                     };
                     if let Incoming::Invoke(req) = msg {
-                        let start = self.dispatch(&mut child, &req)?;
+                        let start = self.dispatch(&child, &req)?;
                         self.host.recycle_request(req);
                         if start {
-                            self.start(&mut child, signals)?;
+                            self.start(&child, signals)?;
                         }
                     }
                 }

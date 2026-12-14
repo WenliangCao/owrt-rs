@@ -347,8 +347,20 @@ impl Root {
             if binds.contains(Path::new("/etc")) {
                 return Err(bad("network resolver inside host bind"));
             }
-            let etc = directory(&root, Path::new("/etc"))?;
-            fs::symlinkat("../dev/resolv.conf.d/resolv.conf.auto", &etc, "resolv.conf")?;
+            let etc = match lookup(&root, Path::new("/etc")) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    directory(&root, Path::new("/etc"))?
+                }
+                Err(e) => return Err(e),
+            };
+            let dest = "../dev/resolv.conf.d/resolv.conf.auto";
+            match fs::readlinkat(&etc, "resolv.conf", Vec::new()) {
+                Ok(s) if s.as_bytes() == dest.as_bytes() => (),
+                Ok(_) => return Err(bad("conflicting resolver link")),
+                Err(rustix::io::Errno::NOENT) => fs::symlinkat(dest, &etc, "resolv.conf")?,
+                Err(e) => return Err(e.into()),
+            }
         }
         restrictions(
             &root,

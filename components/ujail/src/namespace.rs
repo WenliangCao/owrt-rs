@@ -133,7 +133,17 @@ impl Namespaces {
         for (k, o) in &self.0 {
             match o {
                 Origin::Fresh => flags |= k.link() as u32,
-                Origin::Join(p) => join.push((k.link(), File::open(p)?)),
+                Origin::Join(p) => {
+                    // setns also checks the namespace type. Never stall startup
+                    // opening a non-namespace device/FIFO from configuration.
+                    use rustix::fs::{Mode, OFlags, open};
+                    let fd = open(
+                        p,
+                        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY,
+                        Mode::empty(),
+                    )?;
+                    join.push((k.link(), fd.into()));
+                }
             }
         }
         Ok((flags, join))

@@ -13,6 +13,7 @@ use crate::{
 use owrt_ubus::json::Json;
 use rustix::process::{Resource, Rlimit};
 use std::ffi::{CString, OsString};
+use std::fs::File;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
@@ -119,20 +120,20 @@ fn errno(n: i32) -> io::Error {
     io::Error::from_raw_os_error(n)
 }
 
-fn root_path(bundle: &Path, path: &str) -> Result<PathBuf> {
+pub struct Bundle {
+    dir: File,
+    json: Json,
+}
+fn root_path(bundle: &File, path: &str) -> Result<File> {
     let p = Path::new(path);
     if p.as_os_str().is_empty() || p.components().any(|part| part == Component::ParentDir) {
         return Err(bad("invalid OCI root"));
     }
     if p.is_absolute() {
-        return policy::absolute(p);
+        crate::discover::pin(p)
+    } else {
+        policy::relative(bundle, p)
     }
-    let dir = bundle.canonicalize()?;
-    let root = dir.join(p).canonicalize()?;
-    if !root.starts_with(dir) {
-        return Err(bad("OCI root outside bundle"));
-    }
-    Ok(root)
 }
 
 fn imported(args: &Args, process: Option<Object<'_>>) -> Result<Vec<CString>> {
@@ -164,11 +165,12 @@ fn imported(args: &Args, process: Option<Object<'_>>) -> Result<Vec<CString>> {
 }
 
 /// Administrative checks that preserve the public errno-style OCI exits.
-pub fn document(args: &Args) -> Result<Option<Json>> {
+pub fn document(args: &Args) -> Result<Option<Bundle>> {
     let Some(bundle) = &args.bundle else {
         return Ok(None);
     };
-    let json = policy::read(&bundle.join("config.json"))?;
+    let dir = crate::discover::pin(bundle)?;
+    let json = policy::decode(policy::relative(&dir, Path::new("config.json"))?)?;
     let version = json.get("ociVersion").ok_or_else(|| errno(42))?;
     let version = string(version)?;
     if !(version == "1.0" || version.starts_with("1.0.")) {
@@ -177,12 +179,12 @@ pub fn document(args: &Args) -> Result<Option<Json>> {
     for key in ["root", "process", "mounts"] {
         json.get(key).ok_or_else(|| errno(61))?;
     }
-    Ok(Some(json))
+    Ok(Some(Bundle { dir, json }))
 }
 
 pub fn prepare(
     args: &mut Args,
-    doc: Option<&Json>,
+    doc: Option<&Bundle>,
     mut caps: Option<Caps>,
     mut filter: Option<Filter>,
 ) -> Result<(Parent, Process)> {
@@ -201,7 +203,8 @@ pub fn prepare(
     let mut mounts = &[][..];
     let mut linux = None;
     let mut process = None;
-    if let Some(json) = doc {
+    let mut bundle_root = None;
+    if let Some(Bundle { dir, json }) = doc {
         let cfg = Object::new(
             json,
             &[
@@ -252,7 +255,7 @@ pub fn prepare(
         if args.root.is_some() {
             return Err(bad("conflicting root filesystems"));
         }
-        args.root = Some(root_path(bundle, root.text("path")?)?);
+        bundle_root = Some(root_path(dir, root.text("path")?)?);
         args.readonly |= root.yes("readonly")?;
         mounts = cfg.list("mounts")?;
         let proc = Object::new(
@@ -363,7 +366,7 @@ pub fn prepare(
         .iter()
         .map(|s| Ok(CString::new(s.as_bytes())?))
         .collect::<Result<_>>()?;
-    let root = Root::prepare(args, mounts, linux, Path::new(&program))?;
+    let root = Root::prepare(args, bundle_root, mounts, linux, Path::new(&program))?;
     let child = Process {
         root,
         filter,

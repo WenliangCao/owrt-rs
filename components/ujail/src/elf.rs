@@ -176,6 +176,57 @@ pub fn inspect(file: &File) -> Result<Vec<Dependency>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Independent host-only check against section-stripped public release ELFs.
+    // The full-system ramdisk does not contain readelf or the firmware tree.
+    #[test]
+    #[ignore = "requires UJAIL_LAB_REF and GNU readelf"]
+    fn release_dependencies() {
+        let mut todo = vec![PathBuf::from(std::env::var_os("UJAIL_LAB_REF").unwrap())];
+        let (mut files, mut deps) = (0, 0);
+        while let Some(dir) = todo.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    todo.push(entry.path());
+                }
+                if !kind.is_file() || entry.metadata().unwrap().len() < 4 {
+                    continue;
+                }
+                let file = File::open(entry.path()).unwrap();
+                let mut magic = [0; 4];
+                file.read_exact_at(&mut magic, 0).unwrap();
+                if magic != *b"\x7fELF" {
+                    continue;
+                }
+                let output = std::process::Command::new("readelf")
+                    .env("LC_ALL", "C")
+                    .arg("-W")
+                    .arg("-ld")
+                    .arg(entry.path())
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{:?}", entry.path());
+                let text = std::str::from_utf8(&output.stdout).unwrap();
+                let mut expected = Vec::new();
+                for line in text.lines() {
+                    if let Some((_, name)) = line.split_once("[Requesting program interpreter: ") {
+                        expected.push(Dependency::Interpreter(
+                            name.strip_suffix(']').unwrap().into(),
+                        ));
+                    } else if line.contains("(NEEDED)") {
+                        let name = line.split_once('[').unwrap().1.strip_suffix(']').unwrap();
+                        expected.push(Dependency::Library(name.into()));
+                    }
+                }
+                assert_eq!(inspect(&file).unwrap(), expected, "{:?}", entry.path());
+                files += 1;
+                deps += expected.len();
+            }
+        }
+        println!("ELF_DIFF {files} {deps}");
+        assert_eq!(files, 173);
+    }
     fn decode(b: &[u8]) -> Result<Vec<Dependency>> {
         Image {
             size: b.len() as u64,

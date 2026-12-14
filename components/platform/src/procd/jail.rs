@@ -73,6 +73,12 @@ impl Signals {
             bits &= !(1u64 << (n - 1));
         }
         mask(0, bits)?;
+        // A launcher may inherit SIGCHLD=SIG_IGN. Linux then discards the
+        // child's wait status. Catch it while blocked to restore waitpid
+        // ownership; this disposition resets to default on payload exec.
+        extern "C" fn child_status(_: i32) {}
+        // SAFETY: fixed, empty, process-owned handler with no mutable state.
+        unsafe { crate::unix::set_signal_handler(SIGCHLD as i32, child_status)? };
         let flags = rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::NONBLOCK;
         // SAFETY: -1 creates a new descriptor, with the same mask ABI as above.
         let fd = unsafe { syscall(ABI.1, -1i32, &bits as *const u64, MASK_LEN, flags.bits()) };
@@ -126,7 +132,12 @@ impl<T> Launcher<T> {
         &self.signals
     }
 
-    pub fn spawn(&self, flags: u32, joins: Vec<(Link, File)>, input: T) -> io::Result<Child> {
+    pub fn spawn(
+        &self,
+        flags: u32,
+        joins: Vec<(Link, File)>,
+        input: T,
+    ) -> io::Result<(Child, UnixStream)> {
         const ALLOWED: u32 = Link::User as u32
             | Link::Network as u32
             | Link::Mount as u32
@@ -198,10 +209,9 @@ impl<T> Launcher<T> {
         let result = Child {
             pid: Pid::from_raw(pid as i32).expect("positive child"),
             status: None,
-            control: parent,
         };
         restored?;
-        Ok(result)
+        Ok((result, parent))
     }
 }
 fn restore(list: &[(Link, &File, File)]) -> io::Result<()> {
@@ -216,7 +226,6 @@ fn restore(list: &[(Link, &File, File)]) -> io::Result<()> {
 pub struct Child {
     pid: Pid,
     status: Option<i32>,
-    pub control: UnixStream,
 }
 impl Child {
     pub fn id(&self) -> i32 {
