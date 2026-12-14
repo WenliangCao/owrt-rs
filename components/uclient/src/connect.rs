@@ -120,7 +120,8 @@ fn race(
 ) -> io::Result<TcpStream> {
     check(cancel)?;
     let addresses = (url.host(), url.port()).to_socket_addrs()?;
-    let mut order = candidates(addresses, family).peekable();
+    // Clone only cursors, not the resolver's owning Vec::IntoIter.
+    let mut order = candidates(addresses.as_slice().iter().copied(), family).peekable();
     let mut active = Vec::with_capacity(CANDIDATES);
     let mut polls = [PollFd::default(); CANDIDATES];
     let mut next = Instant::now();

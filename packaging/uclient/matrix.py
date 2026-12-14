@@ -40,20 +40,43 @@ def transact(apk, root, action, arg):
     offline(apk, root, *opts, action, arg)
 
 
-def selector(root, work):
-    # The five absolute guest paths are the only production seams.
-    # Run host sh as a second check; BusyBox ash is run separately for
-    # shell grammar. Applets are host file tools against private files.
+def selector(root, work, qemu=None):
+    # Relocate five absolute paths in disposable copies. On the guest
+    # route we additionally confine PATH to wrappers for public applets.
     script = (root / SELECTOR).read_text()
     for key in ["target", "stock", "native", "wget_link", "alternatives"]:
         seam = f"\n{key}=/"
         require(script.count(seam) == 1, f"selector path seam {key}")
         script = script.replace(seam, f"\n{key}={shlex.quote(str(root))}/")
 
+    runner = ["/bin/sh"]
+    if qemu:
+        # Without binfmt, each external applet needs an architecture shim.
+        # Its fixed exec is the only host code; both the actual shell and
+        # all named utilities come from this same public BusyBox.
+        box = root / "bin/busybox"
+        shim = work / "applets"
+        shim.mkdir()
+        for app in "mkdir rm rmdir cat readlink sha256sum ln cp chmod mv".split():
+            path = next(p for p in (root / "bin" / app, root / "usr/bin" / app) if p.is_symlink())
+            require(path.resolve() == box.resolve(), f"unexpected applet: {app}")
+            file = shim / app
+            cmd = shlex.join([str(qemu), "-L", str(root), str(box), app])
+            file.write_text("#!/bin/sh\nexec " + cmd + ' "$@"\n')
+            file.chmod(0o700)
+        path = "\nPATH=/bin:/usr/bin:/sbin:/usr/sbin\n"
+        require(script.count(path) == 1, "unexpected selector PATH")
+        script = script.replace(path, "\nPATH=" + shlex.quote(str(shim)) + "\n")
+        runner = [qemu, "-L", root, box, "ash"]
+
     def run(choice, reject=None, copy_only=False):
         trial = ("ln() { return 1; }\n" if copy_only else "") + script
         result = sp.run(
-            ["/bin/sh", "-c", trial, "selector", choice], cwd=work, capture_output=True, timeout=10
+            [*runner, "-c", trial, "selector", choice],
+            cwd=work,
+            env={"LC_ALL": "C"},
+            capture_output=True,
+            timeout=25,
         )
         expected = (0, b"") if not reject else (1, reject.encode() + b"\n")
         require(
@@ -178,16 +201,26 @@ def matrix(host, image, base, separate, shared, qemu, work):
         ]
     }
     require(os.access(base, os.X_OK) and sha(base) != sha(shared), "bad baseline HTTP executable")
-    shutil.copy(base, source / SERVER)
     sizes = {}
+    repeat = ["baseline", "shared_fallback", "shared_experimental_provider", "separate_fallback"]
     packages_built = {}
 
     def record(label, root):
         for path, digest in preserved.items():
             require(sha(root / path) == digest, f"unrelated file changed: {path}")
         require(os.readlink(root / LINK) == "/" + TARGET, "wget alternative drift")
-        sizes[label] = squash(mk, root, work / (label + ".sq"))
+        # A hash and length are enough for the comparison. Free the
+        # measured file before constructing the next candidate.
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            sizes[label] = squash(mk, root, Path(tmp) / (label + ".sq"))
 
+        if label in repeat:
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                duplicate = squash(mk, root, Path(tmp) / (label + ".sq"))
+            require(duplicate == sizes[label], f"non-deterministic repack: {label}")
+
+    record("public_repack", source)
+    shutil.copy(base, source / SERVER)
     record("baseline", source)
     control = work / "no-network"
     control.write_text("#!/bin/sh\nwget || :\nexit 0\n")
@@ -278,6 +311,11 @@ def matrix(host, image, base, separate, shared, qemu, work):
         )
         if use_suite:
             shutil.copy(shared, server)
+        guest_choose = selector(root, stage, qemu)
+        guest_choose("native")
+        require(sha(target) == sha(elf) and target.samefile(native), "guest selection drift")
+        guest_choose("stock")
+        require(sha(target) == STOCK_SHA and not target.samefile(backup), "guest restore drift")
         choose("native", copy_only=True)
         require(not target.samefile(native) and sha(target) == sha(elf), "copy selection")
         choose("stock")
@@ -328,6 +366,8 @@ def matrix(host, image, base, separate, shared, qemu, work):
             ]
         },
         squashfs=sizes,
+        repeated_identical=repeat,
+        selectors=["host sh", "guest BusyBox ash and packaged applets (QEMU PATH adapters)"],
         artifacts=packages_built,
         consumers="6 roots x HTTP/HTTPS: signed apk index query, missing-key rejection, retrieval argv + unmodified owut HTTP functions in ucode",
         recovery="Both layouts: reject wrong modes/links/backup/unknown; idempotent native/stock; "

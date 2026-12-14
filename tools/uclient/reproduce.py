@@ -220,6 +220,7 @@ def reproduce(a, work):
     run(test("body_tail", "--control", program), a.out / "body-tail.json")
     if a.probe:
         run(test("tls_probe", "--control", program), a.out / "tls-probe.json")
+        run(test("tail_probe"), a.out / "tail-probe.json")
     with (a.out / "series.log").open("xb") as log:
         run(
             test(
@@ -253,7 +254,7 @@ if __name__ == "__main__":
     p.add_argument(
         "--probe",
         action="store_true",
-        help="also rebuild the four TLS isolation variants from history",
+        help="also rebuild historical TLS handshake and body-tail variants",
     )
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=False)
