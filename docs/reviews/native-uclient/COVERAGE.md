@@ -40,7 +40,10 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
 |V 6|`pending_bytes` 两层、VM 代理 setter、写就绪、写完成和错误回调 → **原件保留**|源级审查和导入验证；没有包装成同步伪接口。VM 脚本代理配置、大上传写回压、GC 重入、特定错误回调还需将来迁移时单验|
 
 该 DSO 的 23 个实际 `uclient_*` 导出（包括 `uclient_backend_http`，另有工具
-函数）及两个消费者各自 18 个导入逐名列在 inventory。新 API 不是同名 C ABI：
+函数）及两个消费者各自 18 个导入逐名列在 inventory。另扫全根的非前缀辅助导出
+`base64_encode`、`bin_to_hex`、`http_digest_calculate_auth_hash`、
+`http_digest_calculate_response`，只有该 DSO 导出且未见外部未定义导入；这不能排除
+运行时按字符串查找，亦不把 ELF 初始化/终结符号当 API。新 API 不是同名 C ABI：
 `new/set_url/set_proxy_url/set_timeout` → `Url/Request/Client`；
 `connect/request/disconnect/free` → `execute[_with]`、`Cancel`、drop；
 `set_header/reset_headers/set_request_type/write` → 每次独立构造并消费 `Request`；

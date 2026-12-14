@@ -99,6 +99,13 @@ def census(root):
     }
     elfs = {}
     hits = {}
+    helpers = {
+        "base64_encode",
+        "bin_to_hex",
+        "http_digest_calculate_auth_hash",
+        "http_digest_calculate_response",
+    }
+    exports, candidates = {}, {}
     count = 0
     symlinks = {}
     for path in sorted(root.rglob("*")):
@@ -116,6 +123,13 @@ def census(root):
         if data.startswith(b"\x7fELF"):
             dynamic = sp.check_output(["readelf", "-dW", path], text=True)
             elfs[name] = re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic)
+            if any(symbol.encode() in data for symbol in helpers):
+                symbols = sp.check_output(["readelf", "-Ws", "--use-dynamic", path], text=True)
+                for line in symbols.splitlines():
+                    row = line.split()
+                    if len(row) >= 8 and row[4] in ("GLOBAL", "WEAK") and row[7] in helpers:
+                        table = candidates if row[6] == "UND" else exports
+                        table.setdefault(name, []).append(row[7])
             if re.search(rb"uclient|\bwget\b", data, re.I):
                 hits[name] = "ELF literal"
         elif not name.startswith("/lib/apk/"):
@@ -143,7 +157,10 @@ def census(root):
             bytes=p.stat().st_size, sha256=sha(p.read_bytes()), needed=elfs[name], api=client
         )
     require(len(audit["/usr/lib/libuclient.so"]["api"]) == 23, "ABI drift")
+    require(set(exports["/usr/lib/libuclient.so"]) == helpers, "helper symbol drift")
     return dict(
+        unprefixed_exports=exports,
+        unprefixed_imports_not_necessarily_from_uclient=candidates,
         package_count=len(packages),
         paths=count,
         ELFs=len(elfs),

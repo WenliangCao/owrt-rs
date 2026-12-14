@@ -237,6 +237,14 @@ def reproduce(a, work):
             a.out / "bench.json",
             log=log,
         )
+    # Keep unrelated compilers out of the frozen ABBA interval. Price
+    # rpcd Base64 extraction and the normal, unselected daemon separately.
+    run(
+        test("neighbors", "--host", host, "--image", a.image, "--qemu", a.qemu),
+        a.out / "neighbors.json",
+    )
+    with (a.out / "MEASUREMENTS.md").open("xb") as md:
+        sp.run(test("report", a.out), stdout=md, cwd=ROOT, check=True)
 
 
 def absolute(value):

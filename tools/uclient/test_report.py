@@ -1,7 +1,9 @@
 """Independent falsifiers for the frozen pairing, resolution and noise gate."""
 
+from pathlib import Path
 import subprocess
 import unittest
+from report import render
 from differential import early_c_rejection
 from bench import ORDER, summarize
 
@@ -24,6 +26,12 @@ class Control(unittest.TestCase):
             changed = args.copy()
             changed[i] = bad
             self.assertFalse(early_c_rejection(*changed))
+
+
+class Evidence(unittest.TestCase):
+    def test_published_tables_match_raw_abba_and_package_rows(self):
+        public = Path(__file__).resolve().parents[2] / "docs/reviews/native-uclient"
+        self.assertEqual(render(public), (public / "MEASUREMENTS.md").read_text())
 
 
 class Pairing(unittest.TestCase):

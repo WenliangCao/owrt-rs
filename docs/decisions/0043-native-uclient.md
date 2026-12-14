@@ -68,5 +68,17 @@
 依赖固定 Linux C 启动约定、可写参数和链接器。用固定 rustc 在 x86_64 GNU 与 AArch64
 musl 上对最小 `fn main() {}` 运行 `-O --emit=llvm-ir`，均得 `i32 @main(i32, ptr)`；
 另在两端实跑分派。更换工具链须重验，不推及 Miri、非 Linux 或任意链接器。
-新客户端为 edition 2024；共享构建沿用原 httpd 的 2021 edition，避免在可选链接实验
-中迫使另一组件更改语言或 rustfmt 语义。服务器自身测试只跑原目标，共享版另测真实入口。
+新客户端为 edition 2024；共享构建沿用原 httpd 的 2021 edition（`M-LATEST-EDITION`
+的局部例外），避免在可选链接实验中迫使另一组件更改语言或 rustfmt 语义。服务器迁移
+edition 时同步收回例外。共享构建清单放在 uclient 下（`M-CRATES-FLAT-FOLDER` 同 SDK
+布局约束），将来统一工作区时复审。服务器自身测试只跑原目标，共享版另测真实入口。
+
+## 差异的判定
+
+[兼容边界逐项表](../reviews/native-uclient/COVERAGE.md#关键路径和已知差异)及其
+测试映射是本决策的一部分。尤其是更新调用者：apk 仍用原 argv 顺序与下载子进程，
+以签名索引查询及无公钥反例验证；sysupgrade 只重放取文件参数，未运行升级；
+owut 继续使用绑定。旧代理若不支持隧道、只提供旧算法、错误的域名或不完整信任链，
+以及依赖原先宽松分帧、跨站转发认证头或仅凭 416 判断完成的脚本，不应默认启用。
+分别见 `tunnel-*`、`tls-*`、`chunk-cut`、`new-origin` 与 `no-unsolicited-416`。
+不为通过对照而关闭校验；发布前验证实际源、第三方脚本及独立恢复。

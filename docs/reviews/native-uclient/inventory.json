@@ -1,0 +1,284 @@
+{
+  "image": {
+    "ELFs": 173,
+    "details": {
+      "/bin/uclient-fetch": {
+        "api": [
+          "uclient_connect",
+          "uclient_disconnect",
+          "uclient_free",
+          "uclient_get_addr",
+          "uclient_get_url_filename",
+          "uclient_http_redirect",
+          "uclient_http_reset_headers",
+          "uclient_http_set_address_family",
+          "uclient_http_set_header",
+          "uclient_http_set_request_type",
+          "uclient_http_set_ssl_ctx",
+          "uclient_new",
+          "uclient_new_ssl_context",
+          "uclient_read",
+          "uclient_request",
+          "uclient_set_proxy_url",
+          "uclient_set_url",
+          "uclient_write"
+        ],
+        "bytes": 20524,
+        "needed": [
+          "libuclient.so",
+          "libubox.so.20260213",
+          "libgcc_s.so.1",
+          "libc.so"
+        ],
+        "sha256": "899a27bc08f58cb302ddba34ab09d0e66143cb85f3f3938681cf42379657f13c"
+      },
+      "/lib/libustream-ssl.so": {
+        "api": [],
+        "bytes": 16386,
+        "needed": [
+          "libubox.so.20260213",
+          "libmbedtls.so.21",
+          "libmbedx509.so.7",
+          "libmbedcrypto.so.16",
+          "libgcc_s.so.1",
+          "libc.so"
+        ],
+        "sha256": "b62c4319863b939fe022aea483d52a31ae6f8e3916e9bfc9f159ca0950f0d6e0"
+      },
+      "/usr/bin/apk": {
+        "api": [],
+        "bytes": 235539,
+        "needed": [
+          "libmbedcrypto.so.16",
+          "libz.so.1",
+          "libc.so"
+        ],
+        "sha256": "8e248863f4e5e9c828ee00942476946de9131a46bc1cb14178ad5c8d35d3eca5"
+      },
+      "/usr/lib/libuclient.so": {
+        "api": [
+          "uclient_backend_http",
+          "uclient_connect",
+          "uclient_disconnect",
+          "uclient_free",
+          "uclient_get_addr",
+          "uclient_get_url_filename",
+          "uclient_http_redirect",
+          "uclient_http_reset_headers",
+          "uclient_http_set_address_family",
+          "uclient_http_set_header",
+          "uclient_http_set_request_type",
+          "uclient_http_set_ssl_ctx",
+          "uclient_new",
+          "uclient_new_ssl_context",
+          "uclient_pending_bytes",
+          "uclient_read",
+          "uclient_request",
+          "uclient_set_proxy_url",
+          "uclient_set_timeout",
+          "uclient_set_url",
+          "uclient_strerror",
+          "uclient_urldecode",
+          "uclient_write"
+        ],
+        "bytes": 24578,
+        "needed": [
+          "libubox.so.20260213",
+          "libgcc_s.so.1",
+          "libc.so"
+        ],
+        "sha256": "b6e79922f28a367250dc04e884169bcbb038719f15371aa4f0bf2780e5d0bc30"
+      },
+      "/usr/lib/ucode/uclient.so": {
+        "api": [
+          "uclient_connect",
+          "uclient_disconnect",
+          "uclient_free",
+          "uclient_get_addr",
+          "uclient_http_redirect",
+          "uclient_http_reset_headers",
+          "uclient_http_set_header",
+          "uclient_http_set_request_type",
+          "uclient_http_set_ssl_ctx",
+          "uclient_new",
+          "uclient_new_ssl_context",
+          "uclient_pending_bytes",
+          "uclient_read",
+          "uclient_request",
+          "uclient_set_proxy_url",
+          "uclient_set_timeout",
+          "uclient_set_url",
+          "uclient_write"
+        ],
+        "bytes": 16386,
+        "needed": [
+          "libuclient.so",
+          "libubox.so.20260213",
+          "libgcc_s.so.1",
+          "libc.so"
+        ],
+        "sha256": "06c80c7ad45b02240055a918a821affb7e48003d61156e7f24fc4e4f1fb4ec59"
+      }
+    },
+    "direct": [
+      "/bin/uclient-fetch",
+      "/usr/lib/ucode/uclient.so"
+    ],
+    "literal_hits_outside_apk_metadata": {
+      "/bin/uclient-fetch": "ELF literal",
+      "/etc/apk/world": [
+        74,
+        126,
+        136
+      ],
+      "/sbin/sysupgrade": [
+        374
+      ],
+      "/usr/bin/apk": "ELF literal",
+      "/usr/bin/owut": [
+        9,
+        347,
+        392,
+        396,
+        398,
+        415,
+        430,
+        1802
+      ],
+      "/usr/lib/libuclient.so": "ELF literal",
+      "/usr/lib/ucode/uclient.so": "ELF literal"
+    },
+    "package_count": 165,
+    "packages": {
+      "apk-mbedtls": {
+        "D": "libc libmbedtls21 wget-any zlib",
+        "V": "3.0.5-r3",
+        "p": "apk=3.0.5-r3 apk-mbedtls-any"
+      },
+      "libuclient20201210": {
+        "D": "libc libubox20260213",
+        "V": "2026.06.07~daad21fa-r1",
+        "p": "libuclient libuclient-any"
+      },
+      "libustream-mbedtls20201210": {
+        "D": "libc libmbedtls21 libubox20260213",
+        "V": "2026.03.01~99f1c0db-r1",
+        "p": "libustream-mbedtls libustream-mbedtls-any"
+      },
+      "luci-ssl": {
+        "D": "libc libustream-mbedtls20201210 luci-app-package-manager luci-light px5g-mbedtls",
+        "V": "26.288.56989~75a306d",
+        "p": "luci-ssl-any"
+      },
+      "owut": {
+        "D": "attendedsysupgrade-common libc rpcd-mod-file ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uclient ucode-mod-uloop",
+        "V": "2026.08.30~9b51eeec-r1",
+        "p": "owut-any"
+      },
+      "uclient-fetch": {
+        "D": "libc libuclient20201210",
+        "V": "2026.06.07~daad21fa-r1",
+        "p": "uclient-fetch-any wget-any"
+      },
+      "ucode-mod-uclient": {
+        "D": "libc libuclient20201210 libucode20230711",
+        "V": "2026.06.07~daad21fa-r1",
+        "p": "ucode-mod-uclient-any"
+      }
+    },
+    "paths": 1151,
+    "symlinks": {
+      "/usr/bin/wget": "/bin/uclient-fetch"
+    },
+    "unprefixed_exports": {
+      "/usr/lib/libuclient.so": [
+        "http_digest_calculate_response",
+        "bin_to_hex",
+        "base64_encode",
+        "http_digest_calculate_auth_hash"
+      ]
+    },
+    "unprefixed_imports_not_necessarily_from_uclient": {}
+  },
+  "registry_locks": {
+    "client_extra": [],
+    "client_missing": [],
+    "httpd": [
+      "bitflags@2.13.2",
+      "cc@1.13.0",
+      "cfg-if@1.0.5",
+      "errno@0.3.15",
+      "find-msvc-tools@0.1.17",
+      "getrandom@0.2.17",
+      "libc@0.2.191",
+      "linux-raw-sys@0.12.1",
+      "once_cell@1.21.4",
+      "ring@0.17.14",
+      "rustix@1.1.6",
+      "rustls-pki-types@1.16.0",
+      "rustls-webpki@0.103.17",
+      "rustls@0.23.47",
+      "shlex@2.0.1",
+      "subtle@2.6.1",
+      "untrusted@0.9.0",
+      "wasi@0.11.1+wasi-snapshot-preview1",
+      "windows-link@0.2.1",
+      "windows-sys@0.52.0",
+      "windows-sys@0.61.2",
+      "windows-targets@0.52.6",
+      "windows_aarch64_gnullvm@0.52.6",
+      "windows_aarch64_msvc@0.52.6",
+      "windows_i686_gnu@0.52.6",
+      "windows_i686_gnullvm@0.52.6",
+      "windows_i686_msvc@0.52.6",
+      "windows_x86_64_gnu@0.52.6",
+      "windows_x86_64_gnullvm@0.52.6",
+      "windows_x86_64_msvc@0.52.6",
+      "zeroize@1.9.2"
+    ],
+    "suite_extra": [],
+    "suite_missing": []
+  },
+  "source": {
+    "progress.c": {
+      "lines": 229,
+      "sha256": "01e91686bc1647f47c89ad28aee7ebac686b72b275966433b4f96fd13d8fad1d"
+    },
+    "progress.h": {
+      "lines": 25,
+      "sha256": "3ea5ee96bdfa1a5d8c3c4fe114cfe7a6a9eb588abe058683b2b9eac53f4af450"
+    },
+    "uclient-backend.h": {
+      "lines": 50,
+      "sha256": "5404a1b9fc3441bc4083671385696310fe5deb098166a3168633cb8be017930c"
+    },
+    "uclient-fetch.c": {
+      "lines": 980,
+      "sha256": "e5d4a64173926c14504c70df61ca0073a947e2d6da502684ca3c35e9a7bb70e6"
+    },
+    "uclient-http.c": {
+      "lines": 1385,
+      "sha256": "e8eef3afeb6a6b2fd7612ec638fce568b96d2de3c0a26ffeea753e1c79eece38"
+    },
+    "uclient-utils.c": {
+      "lines": 183,
+      "sha256": "f58e8c77fcf740f4911c2a389e8c1ac3138a0d2728ec8fb5ff62612b0c17a1fc"
+    },
+    "uclient-utils.h": {
+      "lines": 49,
+      "sha256": "80c2abe6a185fc5fec98889886488063e51b7bac57fc78388a08057e732f0b18"
+    },
+    "uclient.c": {
+      "lines": 504,
+      "sha256": "d2faab1596c5402496089423e735c137528c4b126e7da05171cb0fdf61c81769"
+    },
+    "uclient.h": {
+      "lines": 155,
+      "sha256": "419a4c8592abe31ce2b86aa40893984eb695dc974f67544203c92e25a0bead8b"
+    },
+    "ucode.c": {
+      "lines": 572,
+      "sha256": "87554a20f9ea29826ed787a75d7a989abba335e86c2a0c1eb6d60908d1bb64b8"
+    }
+  }
+}
