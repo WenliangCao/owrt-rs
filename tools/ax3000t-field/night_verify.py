@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from night_blocks import schedule
+from night_x4 import audit
 
 ROOT = Path(__file__).resolve().parents[2]
 D = ROOT / 'docs/reviews/ax3000t-night-20261213'
@@ -112,6 +113,7 @@ def main():
         assert [int(x['slot']) for x in a] == list(range(0, int(health[-1]['slot'])+1, stride))
         distribution(kind+' ms', [float(x['ms']) for x in a])
         print('max sample gap s', round(max(float(y['elapsed_s'])-float(x['elapsed_s']) for x,y in zip(a,a[1:])), 3))
+    audit(D)
     print('OK')
 
 

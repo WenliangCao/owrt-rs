@@ -114,5 +114,1977 @@
       "anon_kib": 716,
       "pss_kib": null
     }
+  },
+  "mem01": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2728,
+      "anon_kib": 668,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 40,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 720,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 584,
+      "anon_kib": 128,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem02": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 40,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 740,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 584,
+      "anon_kib": 128,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem03": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 892,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 40,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 756,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 584,
+      "anon_kib": 128,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem04": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 39,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 776,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 240,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 584,
+      "anon_kib": 128,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem05": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 39,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 792,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 584,
+      "anon_kib": 128,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem06": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 892,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 39,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 808,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem07": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 904,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 40,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 828,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem08": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 40,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 844,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem09": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 900,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 40,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 860,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem10": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 39,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 884,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 252,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem11": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 900,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 40,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 900,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 252,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem12": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 38,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 916,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 252,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem13": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 888,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 39,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 932,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 252,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem14": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 900,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 39,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 948,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 252,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem15": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 900,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 40,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 968,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 252,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem16": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 39,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 984,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 252,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  },
+  "mem17": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2724,
+      "anon_kib": 664,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 896,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 39,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 1004,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1296,
+      "anon_kib": 248,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 252,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 592,
+      "anon_kib": 136,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
   }
 }
