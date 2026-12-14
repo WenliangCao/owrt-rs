@@ -185,6 +185,23 @@ def differential(directory, c, r):
         result = tuple(map(last, execute(trace)))
         check(result == expected[name], f'{name}: unexpected results {result}')
         print(f'{name}: upstream/native {result}')
+    # Same M/O, autonomous /64 and 1800s route. A 5400s resolver
+    # intentionally behaves differently only when capped under holdoff.
+    resolver = cases.nd(25, b'\0\0' + (5400).to_bytes(4, 'big') + cases.ip('2001:db8::53'))
+    for hold, cap, dns, expected in [
+        (60, 1, resolver, (1, 0)), (60, 0, resolver, (0, 0)),
+        (60, 1, b'', (0, 0)), (0, 1, resolver, (1, 1)),
+    ]:
+        packet = cases.advert(192, 1800, cases.prefix(192, 5400, 5400) + dns)
+        outputs = execute([f'Z {hold} {cap}', f'R 4 {packet}', f'R 5 {packet}'])
+        for output, change in zip(outputs, expected, strict=True):
+            flags = [row for row in output.splitlines() if row.startswith(b'R ')]
+            check(flags == [b'R 1', f'R {change}'.encode()], f'double RA: {flags}')
+            value = b'RA_DNS=' + (b'2001:db8::53' if dns else b'')
+            check(output.splitlines().count(value) == 2, 'missing resolver projection')
+        if expected[0] == expected[1]:
+            matching(*outputs)
+        print(f'double RA: hold={hold} cap={cap} dns={bool(dns)} C/native={expected}')
     return projection
 
 

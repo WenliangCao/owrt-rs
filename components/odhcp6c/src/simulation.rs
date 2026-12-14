@@ -621,3 +621,290 @@ fn carrier_cycles_retain_the_slaac_identity() {
         "2001:db8:1234:5678::2/64,1800,3600,0,0"
     );
 }
+
+fn first_connect_ra(dns: bool) -> Vec<u8> {
+    let mut p = vec![134, 0, 0, 0, 64, 0xc0, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0];
+    p.extend_from_slice(&[3, 4, 64, 192, 0, 0, 21, 24, 0, 0, 21, 24, 0, 0, 0, 0]);
+    p.extend_from_slice(&"2001:db8:3400::".parse::<Ipv6Addr>().unwrap().octets());
+    if dns {
+        p.extend_from_slice(&[25, 3, 0, 0, 0, 0, 21, 24]);
+        p.extend_from_slice(&"2001:db8::53".parse::<Ipv6Addr>().unwrap().octets());
+    }
+    p
+}
+
+#[test]
+fn first_connect_after_router_restart_does_not_wait_for_redundant_dns() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let root = std::env::temp_dir().join(format!("odhcp6c-first-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let script = root.join("local-callback");
+    let log = root.join("local-callback.out");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+printf '%s|%s|%s|%s|%s\n' "$2" "$ADDRESSES" "$RA_ADDRESSES" "$RA_ROUTES" "$RA_DNS" >> "$0.out"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    for (flags, dns, repeat) in [
+        ("-m60", true, true),
+        ("-m60", true, false),
+        ("-m60", false, true),
+        ("-m60 -L", true, true),
+        ("-m0", true, true),
+    ] {
+        let mut c = config(flags);
+        c.script = Some(script.to_str().unwrap().to_owned());
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        assert_eq!(d.hooks.next(), Time(12000)); // ordinary initial binding
+        assert!(!log.exists());
+        io.ra.push_back(first_connect_ra(dns));
+        run(&mut d, &mut io, 4);
+        assert_eq!(sent(&io), [1, 3, 8, 1]);
+        assert!(!d.client.is_bound());
+        d.hooks.finish_test_child();
+        d.service_hooks(Time(4000));
+        d.hooks.finish_test_child();
+        if repeat {
+            io.ra.push_back(first_connect_ra(dns));
+        }
+        io.dhcp.push_back(lease(&d, &io, 9, 255));
+        run(&mut d, &mut io, 5);
+        assert_eq!(sent(&io), [1, 3, 8, 1, 3]);
+        if dns {
+            let at = Time(5000);
+            let remaining = d.ra.dns[0].times.valid.remaining(at);
+            let expected = match flags {
+                "-m60 -L" => 5399,
+                "-m0" => 1800,
+                _ => 1799,
+            };
+            assert_eq!(remaining, expected);
+        }
+        io.dhcp.push_back(lease(&d, &io, 9, 0));
+        run(&mut d, &mut io, 6);
+        assert!(d.client.is_bound());
+        assert_eq!(
+            d.hooks.next(),
+            Time(u64::MAX),
+            "{flags} dns={dns} repeat={repeat}"
+        );
+        d.hooks.finish_test_child();
+        let events = fs::read_to_string(&log).unwrap();
+        let rows: Vec<_> = events.lines().collect();
+        assert_eq!(rows.len(), 2, "{events}");
+        assert!(rows[0].starts_with("unbound|"));
+        assert!(rows[1].starts_with("bound|2001:db8::23/128,50,100,40,80|2001:db8:3400::1/64,"));
+        assert!(rows[1].contains("|::/0,fe80::1,"));
+        assert_eq!(rows[1].ends_with("|2001:db8::53"), dns);
+        for t in 7..=22 {
+            run(&mut d, &mut io, t);
+            assert!(d.client.is_bound());
+            assert!(env(&d, t)["RA_ROUTES"].contains("::/0,fe80::1,"));
+        }
+        d.hooks.finish_test_child();
+        assert_eq!(fs::read_to_string(&log).unwrap(), events);
+        fs::remove_file(&log).unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn router_restart_pairing_does_not_cross_reset_or_withdrawal() {
+    // -S isolates the lease clock; an unbound RA-only hook cannot wake it.
+    for cause in [
+        "carrier",
+        "explicit",
+        "no-default",
+        "no-prefix",
+        "extra-prefix",
+    ] {
+        let c = config("-m60 -S");
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        let mut p = first_connect_ra(true);
+        io.ra.push_back(p.clone());
+        run(&mut d, &mut io, 4);
+        assert!(d.router_phase == RouterPhase::Reacquiring);
+        let mut signals = Signals::default();
+        match cause {
+            "carrier" => io.carrier = true,
+            "explicit" => signals.restart = true,
+            _ => {
+                match cause {
+                    "no-default" => p[6..8].fill(0),
+                    "no-prefix" => p[20..28].fill(0),
+                    _ => p[37] = 1, // a second /64 during the same acquisition
+                }
+                io.ra.push_back(p);
+            }
+        }
+        assert!(tick(&mut d, &mut io, 5, signals));
+        assert_eq!(
+            d.router_phase == RouterPhase::Reacquiring,
+            cause == "extra-prefix",
+            "{cause}"
+        );
+        io.carrier = false;
+        io.dhcp.push_back(lease(&d, &io, 9, 255));
+        run(&mut d, &mut io, 6);
+        io.dhcp.push_back(lease(&d, &io, 9, 0));
+        run(&mut d, &mut io, 7);
+        assert!(d.client.is_bound());
+        assert!(d.router_phase != RouterPhase::Reacquiring);
+    }
+}
+
+#[test]
+fn running_bound_does_not_replay_teardown_on_router_refresh() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::{fs, io::Write, os::unix::fs::PermissionsExt, time::Duration};
+
+    let root = std::env::temp_dir().join(format!("odhcp6c-refresh-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let script = root.join("callback");
+    let log = root.join("callback.out");
+    let ready = root.join("callback.ready");
+    let fifo = root.join("callback.wait");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+printf '%s|%s|%s\n' "$2" "$ADDRESSES" "$RA_ROUTES" >> "$0.out"
+if [ "$2" = bound ] && [ -p "$0.wait" ] && [ ! -e "$0.ready" ]; then
+    trap '' TERM
+    exec 3< "$0.wait"
+    : > "$0.ready"
+    # EOF must also record completion: simply dropping the writer is
+    # not proof that the driver's cancellation deadline was enforced.
+    read -r resume <&3
+    : > "$0.finished"
+fi
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+
+    for (mode, flags, preference, metric) in [
+        ("fast", "-m60", 0xc8, Some(384)),
+        ("fast", "-m0", 0xc0, Some(512)),
+        ("slow", "-m60", 0xc8, Some(384)),
+        ("slow", "-m0", 0xc0, Some(512)),
+        ("slow", "-m60", 0xc0, None),
+        ("stuck", "-m60", 0xc8, Some(640)),
+        ("withdraw", "-m60", 0xc8, None),
+        ("stop", "-m60", 0xc8, None),
+    ] {
+        let mut c = config(flags);
+        c.script = Some(script.to_str().unwrap().to_owned());
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        let mut ra = first_connect_ra(true);
+        io.ra.push_back(ra.clone());
+        run(&mut d, &mut io, 4);
+        d.hooks.finish_test_child();
+        io.dhcp.push_back(lease(&d, &io, 9, 255));
+        run(&mut d, &mut io, 5);
+        let mut gate = (mode != "fast").then(|| {
+            mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&fifo)
+                .unwrap()
+        });
+        io.dhcp.push_back(lease(&d, &io, 9, 0));
+        run(&mut d, &mut io, 6);
+        if gate.is_some() {
+            // The first setup was observed, but the child has NOT exited.
+            let start = std::time::Instant::now();
+            while !ready.exists() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        } else {
+            d.hooks.finish_test_child();
+        }
+        ra[5] = preference;
+        io.ra.push_back(ra.clone());
+        run(&mut d, &mut io, 7);
+        let finished = root.join("callback.finished");
+        match mode {
+            "fast" => (),
+            "slow" => {
+                writeln!(gate.as_mut().unwrap(), "done").unwrap();
+                d.hooks.finish_test_child();
+                assert!(finished.exists());
+                fs::remove_file(finished).unwrap();
+            }
+            "stuck" | "withdraw" | "stop" => {
+                assert_eq!(d.hooks.next(), Time(8000));
+                if mode == "stuck" {
+                    // Newer snapshot, same drain deadline. TERM is ignored.
+                    ra[5] = 0xd8;
+                    io.ra.push_back(ra);
+                    d.turn(
+                        &mut io,
+                        Time(7500),
+                        Ready {
+                            ra: true,
+                            ..Ready::default()
+                        },
+                        Signals::default(),
+                    )
+                    .unwrap();
+                    assert_eq!(d.hooks.next(), Time(8000));
+                    d.service_hooks(Time(8000));
+                    assert_eq!(d.hooks.next(), Time(9000));
+                    d.service_hooks(Time(9000));
+                } else {
+                    d.unbind(&mut io, Time(7500), true);
+                    if mode == "stop" {
+                        d.publish(Time(7500), Action::Stopped);
+                    }
+                    assert_eq!(d.hooks.next(), Time(8500));
+                    d.service_hooks(Time(8500));
+                }
+                assert_eq!(d.hooks.next(), Time(u64::MAX));
+                drop(gate.take());
+                d.hooks.finish_test_child();
+                assert!(!finished.exists());
+            }
+            _ => unreachable!(),
+        }
+        drop(gate);
+        if mode != "fast" {
+            fs::remove_file(&fifo).unwrap();
+            fs::remove_file(&ready).unwrap();
+        }
+        for t in 9..=22 {
+            d.service_hooks(Time(t * 1000));
+            d.hooks.finish_test_child();
+        }
+        let events = fs::read_to_string(&log).unwrap();
+        let rows: Vec<_> = events.lines().collect();
+        assert!(rows[0].starts_with("unbound|"));
+        assert!(rows[1].starts_with("bound|2001:db8::23/128,50,100,40,80|"));
+        if let Some(metric) = metric {
+            assert_eq!(rows.len(), 3, "{events}");
+            assert!(
+                rows[2].starts_with("ra-updated|2001:db8::23/128,"),
+                "{mode} {flags}: {events}"
+            );
+            assert!(rows[2].contains(&format!(",{metric}")), "{events}");
+        } else if matches!(mode, "withdraw" | "stop") {
+            assert_eq!(rows.len(), 3, "{events}");
+            assert!(rows[2].starts_with(if mode == "stop" {
+                "stopped|"
+            } else {
+                "unbound|"
+            }));
+        } else {
+            assert_eq!(rows.len(), 2, "{events}");
+        }
+        fs::remove_file(&log).unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
+}

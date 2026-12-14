@@ -60,7 +60,8 @@
    [调度模型](../../components/odhcp6c/src/simulation.rs)和
    [控制面](../../components/odhcp6c/src/bus.rs)。
 4. 保留现有脚本路径、设备名和动作、继承环境及关键日志。延迟脚本改为
-   有界快照，原脚本尚未退出时先发 TERM，宽限一秒后才强制结束直接子进程；
+   有界快照，替换活动脚本一般先发 TERM，宽限一秒后才强制结束直接子进程
+   （纯 RA 遇到已启动的 `bound` 时先给一个合并窗口，见下文）；
    其自建后代不由客户端接管。启动失败有限重试，非零退出不重放副作用。
    代价是重叠事件的精确时间、子进程数量、部分调试文本和错误计数
    可与上游不同。守护化使用重新执行与 setsid，避免 fork 后执行任意 Rust。
@@ -88,3 +89,81 @@
 对应调用方、实测、命令、不能离线证明的边界和回退条件见
 [证据与覆盖](../reviews/odhcp6c/README.md)。若更换客户端版本、RA 策略、
 ubus 字段或脚本合同，重新跑对应差分和设备准入，不沿用本次结论。
+
+## #39：同一链路上的 RA 触发重取，不为已具备的输入再等十秒
+
+[原报告](../reviews/odhcp6c-first-connect.md)记录的是隔离环境的 TCP 时序；
+这里验证到**脚本发布边界**，不把这两个量相等看待。报告提交 `84e1ec34`
+与 `676fdd97` 的客户端、上游对照器相同。
+
+**保留先截断再限频。** 路由寿命 1800 秒，PIO 和 RDNSS 为 5400 秒，
+相同 M/O 和前缀的两份通告相隔一秒。固定 C 版比较 5400 与剩余 1799，
+判为改变后才截断；Rust 比较有效的 1800 与 1799，按 60 秒门槛抑制。
+这是有意差异。不为了叫醒回调而把每个冗余公告变成一次更新。
+[上游差分](../../tools/testsrc/odhcp6c/verify.py)锁定第二次 changed：
+
+| 条件 | C | Rust |
+|---|---:|---:|
+| 默认截断，holdoff 60 | 1 | 0 |
+| 同输入但 `-L` | 0 | 0 |
+| 不带 RDNSS | 0 | 0 |
+| holdoff 0 | 1 | 1 |
+
+**修复的是等待逻辑。** 已有绑定收到带 M/O 的新 SLAAC 前缀后，会主动
+释放并重新获取。此时 RA 已到，新的有状态绑定不应再靠碰巧出现的第二次
+`ra-updated` 消除十秒等待。用 `Reacquiring` 表示这一轮；仍有有效的
+M/O 路由与 SLAAC 地址时，新的 `bound` 即时入队。再次增加前缀不丢失这一
+状态；失去默认路由/全部前缀、载波变化、显式重启或完成绑定会结束配对。
+其它初次绑定、无状态 `informed` 和尚未启动的快照合并规则不变。
+
+仍通知 ubus 的 RA 订阅者。若同一次轮询已确定释放旧绑定，不启动即将作废
+的旧脚本，而由 `unbound` 接替。已绑定同时有 RA、或重新获取时同时有
+DHCP 就绪的窗口，先处理新输入再服务到期快照。自定义脚本也能观察到这项
+顺序差异。仍保留一个活动子进程、一份待处理快照；子进程未退出
+或启动失败时不能保证马上执行。未改变重试、租期、DNS 寿命、默认 C 客户端
+或消费者的 `bound` 先 down 后 setup 合同。
+
+**反例与复查。** [调度回归](../../components/odhcp6c/src/simulation.rs)
+用生产调度器、假传输和单调虚拟时钟，真实启动本地记录脚本。t=2 已绑定，
+t=4 新 RA 触发释放，t=5 再收相同 RA 和 Advertise，t=6 重新取得 IA。
+修复前脚本期限为 t=16；修复后在 t=6 已交付带新地址、SLAAC、默认路由
+及相应 DNS 的 `bound`。双 RA、单 RA、无 RDNSS、`-L` 和零门槛五组
+均仅观察到 `unbound → bound`，到 t=22 无第二次拆除；另测载波、显式重启、
+撤路由、撤前缀与增加第二前缀。普通测试 45 项通过，外部资料驱动的一项
+由下述 verify 单独执行；原 77 组、244 条转换、259 个 ubus 投影仍受检。
+
+**复审：已经开始执行的绑定不能当成待发布快照。** 在 `dcffd097`，
+将第二个 RA 移至 t=7，并只把默认路由偏好从 Medium 改成 High。若 t=6
+的 `bound` 仍在执行，实测第二次启动的动作也是 `bound`。按
+[WAN 合同](../contracts/wan-dhcp-events.md#v6-input-and-effects)，
+这会再次请求 down，而不只是更新路由。现在排队的绑定仍能与 RA 合并；
+已启动的绑定遇到单纯的 RA 更新则保留最新的 `ra-updated` 快照，不重放
+`bound`。这也适用于非重取路径。正在运行的脚本最多先等一个现有 RA
+合并窗口（1 秒），后续 RA 不延长它；到期再按原规则发 TERM、宽限一秒
+后强制结束。撤回和停止不等这个额外窗口。以上为调度期限，不保证实时性
+或任意用户脚本已成功完成。
+
+`running_bound_does_not_replay_teardown_on_router_refresh` 通过 FIFO
+在真实本地脚本已记录动作但未退出时推进虚拟时钟，不依赖固定的 sleep。
+退出和未退出两组均检查偏好变化得到指标 384、`-m0` 重复通告得到 512，
+动作均为一次 `bound` 后接一次 `ra-updated`。另四组覆盖 `-m60` 抑制
+冗余更新、忽略 TERM 时连续变更仅发布最终指标 640、撤回和停止抢占。
+验证对象是调度器、真实子进程和脚本输入，不是线上接口或 TCP。
+
+按[离线依赖和 SDK 环境](../reviews/odhcp6c/README.md#reproduction)，在
+x86-64 主机和 Filogic SDK/QEMU 环境各跑一次（最后一条仅后者）：
+
+```sh
+m=components/odhcp6c/Cargo.toml
+sh tools/cargo.sh test --locked --manifest-path "$m"
+sh tools/cargo.sh clippy --locked --manifest-path "$m" --all-targets -- -D warnings
+# 主机：
+python3 -B tools/testsrc/odhcp6c/verify.py "$SOURCES"
+# SDK/QEMU：
+python3 -B tools/testsrc/odhcp6c/verify.py "$SOURCES" --target --stock "$V"
+```
+
+这不是首次 TCP 缩短十秒的实测。仍需在报告的隔离拓扑，分别用原回调和原生
+消费者，对齐首次成功、之后的失败、持续可用、实际路由和回调时间轴；对端
+应答较慢、前缀或路由过期、DAD 和 netifd 执行均能改变端到端结果。
+不据此接受设备、切换默认客户端或部署。
