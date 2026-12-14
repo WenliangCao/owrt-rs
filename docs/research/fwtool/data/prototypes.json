@@ -1,0 +1,31 @@
+{
+  "screen": {
+    "arm/fwtool": {
+      "bytes": 17464,
+      "sha256": "5015b06b863a75d44a609def681153660633b25a55ea1dcad7536b3f9609b892",
+      "xz": 8604
+    },
+    "combined/uci": {
+      "bytes": 503968,
+      "sha256": "603386114fba9db7e57a152024e919a62deab4734eb0a1c85bb9dfe76a46600d",
+      "xz": 202080
+    },
+    "scalar-arm/fwtool": {
+      "bytes": 17464,
+      "sha256": "50fec84c7d3d79932344cd32f639634379823be1210d24130a558e9e1b9e5bb1",
+      "xz": 8556
+    },
+    "uci-only/uci": {
+      "bytes": 491680,
+      "sha256": "bf5bcc44bc6386c378df7e197aaefd7b598da5599cd0792e4fd51f7d0ac9cd48",
+      "xz": 196580
+    }
+  },
+  "writer_controls": [
+    "size-order",
+    "padding",
+    "type",
+    "crc-order",
+    "lookahead"
+  ]
+}

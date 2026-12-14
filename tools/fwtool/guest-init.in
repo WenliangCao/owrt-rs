@@ -1,0 +1,80 @@
+#!/bin/sh
+# PID 1 only in the isolated, diskless test guest. No upgrade or flash.
+[ "$$" = 1 ] && [ -f /fwtool-lab ] || exit 98
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+stop() {
+    echo "FW:halt:$1"
+    /bin/busybox poweroff -f
+    exit 97
+}
+mount -t proc proc /proc || stop proc
+[ "$(uname -r)" = 6.12.112 ] || stop kernel
+. /lib/upgrade/common.sh
+. /usr/share/libubox/jshn.sh
+metadata=7ff7fdee77e36ba0283139416eb6141c2f825ca971df2488973c1d3ec07bb72f
+board=xiaomi,mi-router-ax3000t
+echo "$board" >/tmp/sysinfo/board_name
+
+validate() {
+    name="$1"
+    expected="$2"
+    json=$(/usr/libexec/validate_firmware_image /image.bin) || stop "$name-output"
+    json_load "$json" || stop "$name-json"
+    json_get_var good valid
+    json_select tests || stop "$name-tests"
+    json_get_var match fwtool_device_match
+    json_get_var signature fwtool_signature
+    [ "$good:$match:$signature" = "$expected" ] || {
+        echo "$json"
+        stop "$name-verdict"
+    }
+    echo "FW:validate:$name:$expected"
+}
+validate release 1:1:1
+echo 'test,unrelated' >/tmp/sysinfo/board_name
+validate wrong-board 0:0:1
+echo "$board" >/tmp/sysinfo/board_name
+printf "config system\n\toption compat_version '2.0'\n" >/etc/config/system
+[ "$(uci -q get system.@system[0].compat_version)" = 2.0 ] || stop uci
+validate major 0:0:1
+printf "config system\n\toption compat_version '1.1'\n" >/etc/config/system
+SAVE_CONFIG=1 validate minor-keep 0:0:1
+printf "config system\n\toption compat_version '1.0'\n" >/etc/config/system
+# This release has no ucert: demanding a signature must explicitly fail.
+[ ! -x /usr/bin/ucert ] || stop unexpected-ucert
+REQUIRE_IMAGE_SIGNATURE=1 validate unsigned 0:1:0
+
+if [ -x /usr/sbin/owrt-select-fwtool ]; then
+    live=/usr/bin/fwtool
+    bank=/usr/libexec/owrt-fwtool
+    choose=/usr/sbin/owrt-select-fwtool
+    "$choose" invalid && stop invalid
+    mkdir /usr/bin/.owrt-fwtool-lock || stop create-lock
+    "$choose" stock && stop locked
+    rmdir /usr/bin/.owrt-fwtool-lock || stop remove-lock
+    chmod 0755 /lib/libgcc_s.so.1 || stop compiler-mode
+    "$choose" stock && stop wrong-compiler-mode
+    chmod 0644 /lib/libgcc_s.so.1 || stop compiler-restore
+    chmod 0644 "$bank/stock"
+    "$choose" stock && stop wrong-mode
+    chmod 0755 "$bank/stock"
+    cp "$bank/stock" /tmp/original
+    cp "$bank/native" "$bank/stock"
+    "$choose" stock && stop wrong-digest
+    cmp "$bank/native" "$live" || stop mutated
+    cp /tmp/original "$bank/stock"
+    echo "FW:rejected:mode,digest,lock,argument,compiler-mode"
+    for flow in stock native; do
+        "$choose" "$flow" || stop "$flow"
+        "$choose" "$flow" || stop "repeat-$flow"
+        cmp "$bank/$flow" "$live" || stop "mismatch-$flow"
+        validate "$flow" 1:1:1
+    done
+fi
+# Use the release RAM-copy helpers without running stage2 or pivoting.
+install_bin /usr/bin/fwtool
+cmp /usr/bin/fwtool "$RAM_ROOT/usr/bin/fwtool" || stop copy
+chroot "$RAM_ROOT" /usr/bin/fwtool -qi - - </image.bin >/tmp/check || stop chroot
+[ "$(sha256sum /tmp/check | cut -d' ' -f1)" = "$metadata" ] || stop bytes
+echo "FW:ram-root:$metadata"
+stop ok

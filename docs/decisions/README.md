@@ -21,7 +21,7 @@
 | [0015](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/decisions/0015-ubusd-replacement-not-executed.md) | 不替换 ubusd | 已被 0022 取代 |
 | [0016](0016-reboot-verification-and-rescue-boundary.md) | 重启验证与救援边界 | 部分有效 |
 | [0017](0017-release-profile-opt3-static.md) | `opt-level 3` + 静态链接 | 部分有效 |
-| [0018](0018-canonical-build-host-ci.md) | 正式产物由 CI 构建 | 有效 |
+| [0018](0018-canonical-build-host-ci.md) | 正式产物由 CI 构建；另见 [0045](0045-native-fwtool.md) 可选原生 fwtool（默认关闭） | 有效 |
 | [0019](0019-full-wpad-for-80211v.md) | 完整 wpad | 有效 |
 | [0020](0020-frozen-dnsmasq-stock-cargo.md) | 冻结产品由 spec 声明 Cargo 种类 | 有效 |
 | [0021](0021-mt7915-obss-beacon-duty-cycle-filter.md) | 2.4 GHz 邻区信标过滤 | 补丁有效，未接入镜像 |
