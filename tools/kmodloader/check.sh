@@ -20,7 +20,7 @@ run_tests() {
     printf '%s\n' "$log"
     case "$label" in
         modules)
-            printf '%s\n' "$log" | awk '/^test kmod::.* \.\.\. ok$/ { n++ } END { if (n<10) exit 1 }' ||
+            printf '%s\n' "$log" | awk '/^test kmod::.* \.\.\. ok$/ { n++ } END { if (n<11) exit 1 }' ||
                 { echo "missing module tests" >&2; exit 1; } ;;
         *) printf '%s\n' "$log" | grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' ;;
     esac

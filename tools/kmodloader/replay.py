@@ -91,6 +91,15 @@ def insert(image, opts=b""):
     return f"I{len(image)}:".encode() + image + opts + b"\0"
 
 
+def missing_graph(store):
+    """No executable content. Distinguish root order from edge order."""
+    for name, deps, aliases in (
+            ("beta", "missing2", ("zz-request",)), ("zed", "missing1", ("aa-request",)),
+            ("s_0", "under", ()), ("s10", "digit", ()), ("a", "unavailable1", ()),
+            ("b", "unavailable3", ()), ("x", "a,unavailable2,b", ()), ("z", "", ())):
+        (store / f"{name}.ko").write_bytes(metadata(name, deps, aliases))
+
+
 def check(work, source, qemu):
     counts, arch_hash = {}, {}
     total = Counter()
@@ -102,7 +111,7 @@ def check(work, source, qemu):
             proc, store = root / "proc/modules", root / MOD
             config, manifests = root / "etc/modules.conf", root / "etc/modules.d"
 
-            def case(group, *command, results="", roots=None, rc=None, out=None):
+            def case(group, *command, results="", roots=None, rc=None, out=None, missing=None):
                 answers = [launch(work, source, qemu, arch, lang, root, command, results, roots)
                            for lang in ("c", "rust")]
                 if answers[0] != answers[1]:
@@ -110,6 +119,9 @@ def check(work, source, qemu):
                 status, stream, logs = answers[0]
                 if rc is not None and rc != status or out is not None and out != stream:
                     raise ValueError(("independent assertion", command, results, short(answers)))
+                if missing is not None:
+                    observed = re.findall(rb"^3:failed to find dependency (.+)$", logs, re.M)
+                    require(observed == missing, f"missing edge order: {command} {observed}")
                 for item in (group.encode(), repr(command).encode(), results.encode(),
                              bytes([status]), stream, logs):
                     digest.update(len(item).to_bytes(8, "big") + item)
@@ -171,6 +183,25 @@ def check(work, source, qemu):
             store.mkdir()
             shutil.rmtree(manifests)
             manifests.mkdir()
+            # Use canonical root order (not argv or alias spelling), and
+            # visit a dependency subtree at its original declaration position.
+            missing_graph(store)
+            for pair in (("beta", "zed"), ("zed", "beta"), ("aa-request", "zz-request")):
+                case("root-order", "modprobe", "-a", *pair, rc=255, out=b"",
+                     missing=[b"missing2", b"missing1"])
+            case("root-order", "modprobe", "-a", "s10", "s_0", rc=255, out=b"",
+                 missing=[b"under", b"digit"])
+            sequence = [b"unavailable1", b"unavailable2", b"unavailable3"]
+            case("nested-order", "modprobe", "x", rc=255, out=b"", missing=sequence)
+            case("nested-order", "modprobe", "-a", "x", "z", rc=255, out=insert(metadata("z")),
+                 missing=sequence)
+            late = manifests / "late"
+            late.write_bytes(b"x\n")
+            case("nested-order", "kmodloader", rc=0, out=b"", missing=sequence)
+            late.unlink()
+            for item in store.glob("*.ko"):
+                item.unlink()
+
             images = {
                 "a-a": metadata("a_a", "b,z", ("alpha", "a-a", "alpha")),
                 "b": metadata("b", "z", ("shared",)),

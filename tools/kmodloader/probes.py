@@ -8,7 +8,7 @@ import subprocess as sp
 import tempfile
 
 from lab import FEATURES, HERE, build, checkout, links, staged
-from replay import EARLY, MOD, PPP, insert, launch, metadata, published, require
+from replay import EARLY, MOD, PPP, insert, launch, metadata, missing_graph, published, require
 
 
 def bounded(work, source, qemu):
@@ -107,6 +107,7 @@ def mutations(work, source, qemu):
     root = output / "data"
     published(root, source)
     (root / "etc/modules.conf").write_bytes(b"blacklist pppoe\noptions slhc key=1\n")
+    missing_graph(root / MOD)
     cmd = ("modprobe", "slhc")
     cases = (
         ("exists", "mod.rs", "ErrorKind::AlreadyExists => Ok(())",
@@ -115,8 +116,12 @@ def mutations(work, source, qemu):
          "Some(files::Setting::Blacklist) => (Phase::Available", ("modprobe", "pppoe"), "", 1),
         ("options", "plan.rs", "file.options.as_deref().unwrap_or_default()",
          'b""', cmd, "", 1),
-        ("order", "plan.rs", "self.active.sort_unstable_by(|a, b|",
-         "self.active.sort_unstable_by(|b, a|", ("modprobe", "-a", "slhc", "md5"), "", 1),
+        ("order", "plan.rs", "|a, b| order(catalog, a.id, b.id)",
+         "|b, a| order(catalog, a.id, b.id)", ("modprobe", "-a", "slhc", "md5"), "", 1),
+        ("diagnostic-roots", "plan.rs", "roots.sort_unstable_by(|a, b|",
+         "roots.sort_unstable_by(|b, a|", ("modprobe", "-a", "beta", "zed"), "", 2),
+        ("diagnostic-descent", "plan.rs", "Some((_, Need::Known(child))) => path.extend(enter(*child))",
+         "Some((_, Need::Known(_))) => {}", ("modprobe", "x"), "", 2),
         ("retry", "plan.rs", "!retry && self.seen_round", "false",
          ("modprobe", "-a", "ppp_generic", "slhc", "md5"), "0f", 0),
     )

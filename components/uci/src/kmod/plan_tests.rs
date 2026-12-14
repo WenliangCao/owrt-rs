@@ -142,3 +142,53 @@ fn builtin_dependencies_are_satisfied_not_reclassified_as_files() {
     assert!(matches!(catalog.items[1].state, State::Builtin));
     assert!(plan.active.is_empty());
 }
+
+#[test]
+fn diagnostics_follow_depth_first_order_once_for_all_three_vertex_graphs() {
+    // Independent, depth <= 3 reference. Two missing markers per vertex
+    // distinguish entering a subtree from returning to the parent's list.
+    fn walk(graph: usize, v: usize, seen: &mut [bool; N], expected: &mut Vec<Vec<u8>>) {
+        if std::mem::replace(&mut seen[v], true) {
+            return;
+        }
+        expected.push(format!("before{v}").into_bytes());
+        for child in names(edges(graph, v)) {
+            walk(graph, child, seen, expected);
+        }
+        expected.push(format!("after{v}").into_bytes());
+    }
+
+    for graph in 0..(1 << (N * N)) {
+        let (mut catalog, _, _) = fixture(graph, 0);
+        let mut requests = Vec::new();
+        for (v, item) in catalog.items.iter_mut().enumerate() {
+            let State::File(file) = &mut item.state else {
+                unreachable!()
+            };
+            let mut labels = vec![format!("before{v}")];
+            let mut needs = vec![Need::Missing];
+            for child in names(edges(graph, v)) {
+                labels.push(child.to_string());
+                needs.push(Need::Known(Id(child)));
+            }
+            labels.push(format!("after{v}"));
+            needs.push(Need::Missing);
+            file.deps = labels.join(",").into_bytes().into();
+            requests.push(Request { id: Id(v), needs });
+        }
+        for roots in 0..=MASK {
+            let mut selected: Vec<_> = names(roots).map(Id).collect();
+            selected.reverse();
+            let mut actual = Vec::new();
+            report_missing(&catalog, &mut selected, &requests, |name| {
+                actual.push(name.to_vec())
+            });
+            let mut seen = [false; N];
+            let mut expected = Vec::new();
+            for root in names(roots) {
+                walk(graph, root, &mut seen, &mut expected);
+            }
+            assert_eq!(actual, expected, "graph={graph} roots={roots}");
+        }
+    }
+}

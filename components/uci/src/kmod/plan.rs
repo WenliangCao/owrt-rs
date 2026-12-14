@@ -17,6 +17,52 @@ struct Request {
     needs: Vec<Need>,
 }
 
+fn order(catalog: &Catalog, a: Id, b: Id) -> std::cmp::Ordering {
+    catalog.items[a.0]
+        .name
+        .iter()
+        .map(weight)
+        .cmp(catalog.items[b.0].name.iter().map(weight))
+}
+
+/// Discovery order is not diagnostic order. Walk only the new requests,
+/// starting at canonical root names and descending at each declared edge.
+/// Mark a request *before* descent: a shared subtree reports each of its
+/// missing edges once and a cycle cannot recurse. No allocations on success.
+#[cold]
+fn report_missing(
+    catalog: &Catalog,
+    roots: &mut [Id],
+    added: &[Request],
+    mut report: impl FnMut(&[u8]),
+) {
+    let mut unseen = vec![None; catalog.items.len()];
+    for request in added {
+        unseen[request.id.0] = Some(request);
+    }
+    let mut enter = |id: Id| {
+        let request = unseen[id.0].take()?;
+        let State::File(file) = &catalog.items[id.0].state else {
+            return None;
+        };
+        Some(dependencies(&file.deps).zip(&request.needs))
+    };
+    roots.sort_unstable_by(|a, b| order(catalog, *a, *b));
+    let mut path = Vec::new();
+    for root in roots {
+        path.extend(enter(*root));
+        while let Some(frame) = path.last_mut() {
+            match frame.next() {
+                Some((name, Need::Missing)) => report(name),
+                Some((_, Need::Known(child))) => path.extend(enter(*child)),
+                None => {
+                    path.pop();
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Plan {
     active: Vec<Request>,
@@ -54,9 +100,14 @@ impl Plan {
         if self.roots.is_empty() {
             return Ok(());
         }
-        // Mark on discovery, before enqueueing. Even a cycle or diamond
-        // can enqueue each file at most once, without recursion.
-        while let Some(id) = self.roots.pop() {
+        // Preserve the explicit root prefix for diagnostics. Mark on
+        // discovery: even a cycle or diamond enqueues each file at most once.
+        let root_count = self.roots.len();
+        let start = self.active.len();
+        let mut missing = false;
+        let mut next = 0;
+        while let Some(&id) = self.roots.get(next) {
+            next += 1;
             let State::File(file) = &catalog.items[id.0].state else {
                 continue;
             };
@@ -69,7 +120,7 @@ impl Plan {
                 if let Some(target) = catalog.lookup(dep) {
                     needs.push(Need::Known(target));
                 } else {
-                    log.error(&[b"failed to find dependency ", dep]);
+                    missing = true;
                     needs.push(Need::Missing);
                 }
             }
@@ -84,13 +135,17 @@ impl Plan {
             }
             self.active.push(Request { id, needs });
         }
-        self.active.sort_unstable_by(|a, b| {
-            catalog.items[a.id.0]
-                .name
-                .iter()
-                .map(weight)
-                .cmp(catalog.items[b.id.0].name.iter().map(weight))
-        });
+        if missing {
+            report_missing(
+                catalog,
+                &mut self.roots[..root_count],
+                &self.active[start..],
+                |dep| log.error(&[b"failed to find dependency ", dep]),
+            );
+        }
+        self.roots.clear();
+        self.active
+            .sort_unstable_by(|a, b| order(catalog, a.id, b.id));
         Ok(())
     }
 
