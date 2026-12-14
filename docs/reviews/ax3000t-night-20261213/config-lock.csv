@@ -1,0 +1,7 @@
+run,action,blocked,rc,reader,current
+lock.H,control,1,0,old,old
+lock.H,switch,1,0,old,new
+lock.M,control,1,0,old,old
+lock.M,switch,1,0,new,new
+lock.V,control,1,0,old,old
+lock.V,switch,1,0,old,new
