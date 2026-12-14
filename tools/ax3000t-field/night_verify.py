@@ -113,7 +113,7 @@ def main():
         assert [int(x['slot']) for x in a] == list(range(0, int(health[-1]['slot'])+1, stride))
         distribution(kind+' ms', [float(x['ms']) for x in a])
         print('max sample gap s', round(max(float(y['elapsed_s'])-float(x['elapsed_s']) for x,y in zip(a,a[1:])), 3))
-    for script in ('night_jobs_verify.py', 'night_ring.py', 'night_cycles_verify.py', 'night_config.py', 'night_rebind.py'):
+    for script in ('night_jobs_verify.py', 'night_ring.py', 'night_cycles_verify.py', 'night_config.py', 'night_rebind.py', 'night_phase_verify.py'):
         subprocess.run([sys.executable, '-IB', Path(__file__).with_name(script)], check=True)
     audit(D)
     print('OK')
