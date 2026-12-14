@@ -1,0 +1,23 @@
+[package]
+name = "owrt-fstools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT OR Apache-2.0"
+description = "OpenWrt early root, overlay and authorized factory reset"
+publish = false
+
+[[bin]]
+name = "fstools-rs"
+path = "src/main.rs"
+
+[dependencies]
+owrt-platform = { path = "../platform" }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "stdio", "system"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

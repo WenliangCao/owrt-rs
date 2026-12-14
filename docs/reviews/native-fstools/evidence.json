@@ -1,0 +1,2894 @@
+{
+  "backends": {
+    "candidate": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+    "checks": {
+      "gpt-blank": [
+        "FS:phase:gpt-blank:rust",
+        "FS:temporary",
+        "FS:blank-refused",
+        "FS:ok:gpt-blank"
+      ],
+      "gpt-first": [
+        "FS:phase:gpt-first:rust",
+        "FS:ready",
+        "FS:data",
+        "FS:ok:gpt-first"
+      ],
+      "gpt-reset": [
+        "FS:phase:gpt-reset:rust",
+        "FS:ready",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ok:gpt-reset"
+      ],
+      "gpt-warm": [
+        "FS:phase:gpt-warm:rust",
+        "FS:ready",
+        "FS:data",
+        "FS:data",
+        "FS:ok:gpt-warm"
+      ],
+      "mtd-blank": [
+        "FS:phase:mtd-blank:rust",
+        "FS:temporary",
+        "FS:blank-refused",
+        "FS:ok:mtd-blank"
+      ],
+      "mtd-first": [
+        "FS:phase:mtd-first:rust",
+        "FS:ready",
+        "FS:data",
+        "FS:ok:mtd-first"
+      ],
+      "mtd-warm": [
+        "FS:phase:mtd-warm:rust",
+        "FS:ready",
+        "FS:data",
+        "FS:data",
+        "FS:ok:mtd-warm"
+      ],
+      "nand": [
+        "FS:phase:nand:rust",
+        "FS:persistent",
+        "FS:nand-upgrade",
+        "FS:ok:nand"
+      ],
+      "no-overlay-first": [
+        "FS:phase:no-overlay-first:rust",
+        "FS:no-superblock",
+        "FS:ok:no-overlay-first"
+      ],
+      "rescue": [
+        "FS:phase:rescue:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:data",
+        "FS:stock-rescue",
+        "FS:ok:rescue"
+      ],
+      "space": [
+        "FS:phase:space:rust",
+        "FS:persistent",
+        "FS:ready",
+        "FS:request-failed",
+        "FS:data",
+        "FS:full-intact",
+        "FS:ok:space"
+      ],
+      "tail-driver": [
+        "FS:phase:tail-driver:rust",
+        "FS:temporary",
+        "FS:ok:tail-driver"
+      ],
+      "tail-first": [
+        "FS:phase:tail-first:rust",
+        "FS:ready",
+        "FS:data",
+        "FS:ok:tail-first"
+      ],
+      "tail-reset": [
+        "FS:phase:tail-reset:rust",
+        "FS:ready",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ok:tail-reset"
+      ],
+      "tail-warm": [
+        "FS:phase:tail-warm:rust",
+        "FS:ready",
+        "FS:data",
+        "FS:data",
+        "FS:ok:tail-warm"
+      ]
+    }
+  },
+  "build": {
+    "factoryreset": {
+      "bytes": 421976,
+      "sha256": "7037b9dcc0d419c1b8e084dfa24736dcd2dcbb8404711a457629d701032c77ef"
+    },
+    "fstools-rs": {
+      "bytes": 507992,
+      "sha256": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0"
+    },
+    "measure": {
+      "bytes": 73864,
+      "sha256": "a8b6c9b79ad1fa32bca871bf56f453d74037aa4b4409d6cf31799a371110a0a5"
+    },
+    "meter-factoryreset": {
+      "bytes": 80912,
+      "sha256": "7f35869d20dd93317defad1bd8edb1430860078660bda79c79465a0aecaf77a6"
+    },
+    "meter-mount_root": {
+      "bytes": 83296,
+      "sha256": "f94b3d8e21cd04001f4990d374f3193688ff59fc0e24aa30565b4f2a7d1847e8"
+    },
+    "meter-rust": {
+      "bytes": 508040,
+      "sha256": "a0668a3e4fead6324e57c9189657479165a8b7623acbb3b9ef0f5cc5ae9736ec"
+    },
+    "mount_root": {
+      "bytes": 499800,
+      "sha256": "4e6f61d6d0bedddf858f83bf1cdc3ea6e5a77aa8e1415aef185f88818e3ba19e"
+    },
+    "shared": {
+      "bytes": 643232,
+      "sha256": "e0193ccf71e9d8c9dcc5813f3fe48cdeea3f6466f21b75dd36bd1acea5ca29e8"
+    },
+    "uci": {
+      "bytes": 491680,
+      "sha256": "0883995d2cda3472899330ebe9857967122c6535235596a51297fee16c5c0a1a"
+    }
+  },
+  "cost": {
+    "allocations": {
+      "c": {
+        "after": {
+          "direct_calls": 3,
+          "requested_bytes": 331
+        },
+        "decline": {
+          "direct_calls": 0,
+          "requested_bytes": 0
+        },
+        "done": {
+          "direct_calls": 1,
+          "requested_bytes": 48
+        },
+        "final": {
+          "direct_calls": 1,
+          "requested_bytes": 48
+        },
+        "finish": {
+          "direct_calls": 1,
+          "requested_bytes": 48
+        },
+        "first": {
+          "direct_calls": 3,
+          "requested_bytes": 331
+        },
+        "reset": {
+          "direct_calls": 4,
+          "requested_bytes": 336
+        },
+        "warm": {
+          "direct_calls": 2,
+          "requested_bytes": 60
+        }
+      },
+      "rust": {
+        "after": {
+          "direct_calls": 319,
+          "requested_bytes": 67560
+        },
+        "decline": {
+          "direct_calls": 4,
+          "requested_bytes": 157
+        },
+        "done": {
+          "direct_calls": 74,
+          "requested_bytes": 7739
+        },
+        "final": {
+          "direct_calls": 74,
+          "requested_bytes": 7739
+        },
+        "finish": {
+          "direct_calls": 74,
+          "requested_bytes": 7739
+        },
+        "first": {
+          "direct_calls": 144,
+          "requested_bytes": 20641
+        },
+        "reset": {
+          "direct_calls": 103,
+          "requested_bytes": 8596
+        },
+        "warm": {
+          "direct_calls": 125,
+          "requested_bytes": 16766
+        }
+      }
+    },
+    "inputs": {
+      "C/factoryreset": "ce453678d18c8c3af5afc5cff90097825895e4257e625529ca353c89790a5a10",
+      "C/mount_root": "cfd8e3104617f9e75195d4b820e2f4162344c123af3029417bd1c29c08210c8e",
+      "R/factoryreset": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+      "R/mount_root": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+      "measure": "a8b6c9b79ad1fa32bca871bf56f453d74037aa4b4409d6cf31799a371110a0a5",
+      "meter/C/factoryreset": "7f35869d20dd93317defad1bd8edb1430860078660bda79c79465a0aecaf77a6",
+      "meter/C/mount_root": "f94b3d8e21cd04001f4990d374f3193688ff59fc0e24aa30565b4f2a7d1847e8",
+      "meter/R/factoryreset": "a0668a3e4fead6324e57c9189657479165a8b7623acbb3b9ef0f5cc5ae9736ec",
+      "meter/R/mount_root": "a0668a3e4fead6324e57c9189657479165a8b7623acbb3b9ef0f5cc5ae9736ec"
+    },
+    "rom": "61b4227ff2bb6725b74a42a016ab1ce006a42212a0cdf121239a5523fc961943",
+    "samples": [
+      {
+        "again": {
+          "after": {
+            "count": 1,
+            "cpu_us": 397895,
+            "involuntary": 43,
+            "major": 0,
+            "minor": 68,
+            "peak_kib": 576,
+            "system_us": 357294,
+            "user_us": 40601,
+            "voluntary": 195,
+            "wall_us": 483762
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 136783,
+            "involuntary": 33,
+            "major": 0,
+            "minor": 386,
+            "peak_kib": 772,
+            "system_us": 113875,
+            "user_us": 22908,
+            "voluntary": 8,
+            "wall_us": 157555
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 254830,
+            "involuntary": 63,
+            "major": 0,
+            "minor": 422,
+            "peak_kib": 772,
+            "system_us": 208638,
+            "user_us": 46192,
+            "voluntary": 8,
+            "wall_us": 281886
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 32420,
+            "involuntary": 9,
+            "major": 0,
+            "minor": 52,
+            "peak_kib": 772,
+            "system_us": 28818,
+            "user_us": 3602,
+            "voluntary": 1,
+            "wall_us": 36747
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 48844,
+            "involuntary": 13,
+            "major": 0,
+            "minor": 55,
+            "peak_kib": 712,
+            "system_us": 33815,
+            "user_us": 15029,
+            "voluntary": 1,
+            "wall_us": 53251
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 371833,
+            "involuntary": 47,
+            "major": 0,
+            "minor": 66,
+            "peak_kib": 704,
+            "system_us": 348594,
+            "user_us": 23239,
+            "voluntary": 93,
+            "wall_us": 490416
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 290649,
+            "involuntary": 35,
+            "major": 0,
+            "minor": 75,
+            "peak_kib": 716,
+            "system_us": 212870,
+            "user_us": 77779,
+            "voluntary": 1,
+            "wall_us": 345744
+          },
+          "reset-cycle": {
+            "cpu_us": 720964,
+            "involuntary": 87,
+            "major": 0,
+            "minor": 195,
+            "system_us": 598982,
+            "user_us": 121982,
+            "voluntary": 197,
+            "wall_us": 866253
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 293673,
+            "involuntary": 74,
+            "major": 0,
+            "minor": 772,
+            "peak_kib": 772,
+            "system_us": 246328,
+            "user_us": 47345,
+            "voluntary": 16,
+            "wall_us": 346422
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 342987,
+            "involuntary": 41,
+            "major": 0,
+            "minor": 62,
+            "peak_kib": 712,
+            "system_us": 314741,
+            "user_us": 28246,
+            "voluntary": 158,
+            "wall_us": 408468
+          }
+        },
+        "c": {
+          "after": {
+            "count": 1,
+            "cpu_us": 464195,
+            "involuntary": 43,
+            "major": 0,
+            "minor": 68,
+            "peak_kib": 704,
+            "system_us": 424025,
+            "user_us": 40170,
+            "voluntary": 193,
+            "wall_us": 571692
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 106906,
+            "involuntary": 28,
+            "major": 0,
+            "minor": 383,
+            "peak_kib": 772,
+            "system_us": 92823,
+            "user_us": 14083,
+            "voluntary": 8,
+            "wall_us": 124705
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 140524,
+            "involuntary": 35,
+            "major": 0,
+            "minor": 422,
+            "peak_kib": 772,
+            "system_us": 96414,
+            "user_us": 44110,
+            "voluntary": 8,
+            "wall_us": 153184
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 49263,
+            "involuntary": 10,
+            "major": 0,
+            "minor": 55,
+            "peak_kib": 716,
+            "system_us": 16421,
+            "user_us": 32842,
+            "voluntary": 1,
+            "wall_us": 56913
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 45403,
+            "involuntary": 11,
+            "major": 0,
+            "minor": 51,
+            "peak_kib": 768,
+            "system_us": 37836,
+            "user_us": 7567,
+            "voluntary": 1,
+            "wall_us": 50275
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 299355,
+            "involuntary": 37,
+            "major": 0,
+            "minor": 65,
+            "peak_kib": 576,
+            "system_us": 267844,
+            "user_us": 31511,
+            "voluntary": 96,
+            "wall_us": 365969
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 71015,
+            "involuntary": 14,
+            "major": 0,
+            "minor": 73,
+            "peak_kib": 764,
+            "system_us": 66838,
+            "user_us": 4177,
+            "voluntary": 1,
+            "wall_us": 79460
+          },
+          "reset-cycle": {
+            "cpu_us": 584473,
+            "involuntary": 67,
+            "major": 0,
+            "minor": 196,
+            "system_us": 507284,
+            "user_us": 77189,
+            "voluntary": 195,
+            "wall_us": 708065
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 254346,
+            "involuntary": 46,
+            "major": 0,
+            "minor": 767,
+            "peak_kib": 772,
+            "system_us": 181189,
+            "user_us": 73157,
+            "voluntary": 16,
+            "wall_us": 293073
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 286668,
+            "involuntary": 31,
+            "major": 0,
+            "minor": 60,
+            "peak_kib": 760,
+            "system_us": 262779,
+            "user_us": 23889,
+            "voluntary": 48,
+            "wall_us": 331811
+          }
+        },
+        "rust": {
+          "after": {
+            "count": 1,
+            "cpu_us": 424240,
+            "involuntary": 51,
+            "major": 1,
+            "minor": 38,
+            "peak_kib": 388,
+            "system_us": 379369,
+            "user_us": 44871,
+            "voluntary": 166,
+            "wall_us": 512688
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 42228,
+            "involuntary": 12,
+            "major": 0,
+            "minor": 189,
+            "peak_kib": 264,
+            "system_us": 28888,
+            "user_us": 13340,
+            "voluntary": 8,
+            "wall_us": 52717
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 206776,
+            "involuntary": 38,
+            "major": 0,
+            "minor": 236,
+            "peak_kib": 392,
+            "system_us": 140748,
+            "user_us": 66028,
+            "voluntary": 8,
+            "wall_us": 236487
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 102401,
+            "involuntary": 31,
+            "major": 0,
+            "minor": 28,
+            "peak_kib": 392,
+            "system_us": 64475,
+            "user_us": 37926,
+            "voluntary": 3,
+            "wall_us": 169030
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 132281,
+            "involuntary": 14,
+            "major": 0,
+            "minor": 30,
+            "peak_kib": 392,
+            "system_us": 92196,
+            "user_us": 40085,
+            "voluntary": 1,
+            "wall_us": 148792
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 550203,
+            "involuntary": 30,
+            "major": 1,
+            "minor": 33,
+            "peak_kib": 388,
+            "system_us": 474313,
+            "user_us": 75890,
+            "voluntary": 96,
+            "wall_us": 616049
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 78534,
+            "involuntary": 13,
+            "major": 0,
+            "minor": 29,
+            "peak_kib": 392,
+            "system_us": 78534,
+            "user_us": 0,
+            "voluntary": 3,
+            "wall_us": 104135
+          },
+          "reset-cycle": {
+            "cpu_us": 605175,
+            "involuntary": 95,
+            "major": 1,
+            "minor": 95,
+            "system_us": 522378,
+            "user_us": 82797,
+            "voluntary": 172,
+            "wall_us": 785853
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 88032,
+            "involuntary": 20,
+            "major": 0,
+            "minor": 392,
+            "peak_kib": 264,
+            "system_us": 70268,
+            "user_us": 17764,
+            "voluntary": 16,
+            "wall_us": 113000
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 981129,
+            "involuntary": 34,
+            "major": 1,
+            "minor": 34,
+            "peak_kib": 388,
+            "system_us": 903526,
+            "user_us": 77603,
+            "voluntary": 153,
+            "wall_us": 1375336
+          }
+        }
+      },
+      {
+        "again": {
+          "after": {
+            "count": 1,
+            "cpu_us": 345063,
+            "involuntary": 36,
+            "major": 0,
+            "minor": 68,
+            "peak_kib": 704,
+            "system_us": 303984,
+            "user_us": 41079,
+            "voluntary": 191,
+            "wall_us": 441594
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 138917,
+            "involuntary": 36,
+            "major": 0,
+            "minor": 381,
+            "peak_kib": 716,
+            "system_us": 109519,
+            "user_us": 29398,
+            "voluntary": 8,
+            "wall_us": 163055
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 195508,
+            "involuntary": 51,
+            "major": 0,
+            "minor": 440,
+            "peak_kib": 768,
+            "system_us": 156661,
+            "user_us": 38847,
+            "voluntary": 8,
+            "wall_us": 218783
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 41732,
+            "involuntary": 10,
+            "major": 0,
+            "minor": 57,
+            "peak_kib": 716,
+            "system_us": 34145,
+            "user_us": 7587,
+            "voluntary": 1,
+            "wall_us": 46342
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 39015,
+            "involuntary": 10,
+            "major": 0,
+            "minor": 56,
+            "peak_kib": 704,
+            "system_us": 35114,
+            "user_us": 3901,
+            "voluntary": 1,
+            "wall_us": 42002
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 334600,
+            "involuntary": 46,
+            "major": 0,
+            "minor": 64,
+            "peak_kib": 704,
+            "system_us": 314684,
+            "user_us": 19916,
+            "voluntary": 91,
+            "wall_us": 390743
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 108847,
+            "involuntary": 26,
+            "major": 0,
+            "minor": 75,
+            "peak_kib": 720,
+            "system_us": 90081,
+            "user_us": 18766,
+            "voluntary": 1,
+            "wall_us": 118053
+          },
+          "reset-cycle": {
+            "cpu_us": 495642,
+            "involuntary": 72,
+            "major": 0,
+            "minor": 200,
+            "system_us": 428210,
+            "user_us": 67432,
+            "voluntary": 193,
+            "wall_us": 605989
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 265796,
+            "involuntary": 73,
+            "major": 0,
+            "minor": 788,
+            "peak_kib": 772,
+            "system_us": 222658,
+            "user_us": 43138,
+            "voluntary": 16,
+            "wall_us": 302336
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 379697,
+            "involuntary": 44,
+            "major": 0,
+            "minor": 62,
+            "peak_kib": 764,
+            "system_us": 348382,
+            "user_us": 31315,
+            "voluntary": 159,
+            "wall_us": 473954
+          }
+        },
+        "c": {
+          "after": {
+            "count": 1,
+            "cpu_us": 316434,
+            "involuntary": 38,
+            "major": 0,
+            "minor": 69,
+            "peak_kib": 704,
+            "system_us": 268090,
+            "user_us": 48344,
+            "voluntary": 196,
+            "wall_us": 420116
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 123948,
+            "involuntary": 34,
+            "major": 0,
+            "minor": 392,
+            "peak_kib": 768,
+            "system_us": 98656,
+            "user_us": 25292,
+            "voluntary": 8,
+            "wall_us": 138790
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 179520,
+            "involuntary": 46,
+            "major": 0,
+            "minor": 433,
+            "peak_kib": 768,
+            "system_us": 152122,
+            "user_us": 27398,
+            "voluntary": 8,
+            "wall_us": 197124
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 132165,
+            "involuntary": 15,
+            "major": 0,
+            "minor": 53,
+            "peak_kib": 768,
+            "system_us": 74343,
+            "user_us": 57822,
+            "voluntary": 1,
+            "wall_us": 138269
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 27744,
+            "involuntary": 7,
+            "major": 0,
+            "minor": 54,
+            "peak_kib": 712,
+            "system_us": 23781,
+            "user_us": 3963,
+            "voluntary": 1,
+            "wall_us": 30842
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 281045,
+            "involuntary": 39,
+            "major": 0,
+            "minor": 64,
+            "peak_kib": 708,
+            "system_us": 242011,
+            "user_us": 39034,
+            "voluntary": 94,
+            "wall_us": 333349
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 192946,
+            "involuntary": 33,
+            "major": 0,
+            "minor": 75,
+            "peak_kib": 716,
+            "system_us": 162680,
+            "user_us": 30266,
+            "voluntary": 1,
+            "wall_us": 228671
+          },
+          "reset-cycle": {
+            "cpu_us": 641545,
+            "involuntary": 86,
+            "major": 0,
+            "minor": 197,
+            "system_us": 505113,
+            "user_us": 136432,
+            "voluntary": 198,
+            "wall_us": 787056
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 215987,
+            "involuntary": 57,
+            "major": 0,
+            "minor": 756,
+            "peak_kib": 772,
+            "system_us": 188604,
+            "user_us": 27383,
+            "voluntary": 16,
+            "wall_us": 245289
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 387906,
+            "involuntary": 46,
+            "major": 0,
+            "minor": 60,
+            "peak_kib": 704,
+            "system_us": 328533,
+            "user_us": 59373,
+            "voluntary": 159,
+            "wall_us": 480142
+          }
+        },
+        "rust": {
+          "after": {
+            "count": 1,
+            "cpu_us": 537299,
+            "involuntary": 84,
+            "major": 1,
+            "minor": 41,
+            "peak_kib": 388,
+            "system_us": 457276,
+            "user_us": 80023,
+            "voluntary": 165,
+            "wall_us": 662447
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 47206,
+            "involuntary": 13,
+            "major": 0,
+            "minor": 196,
+            "peak_kib": 264,
+            "system_us": 33199,
+            "user_us": 14007,
+            "voluntary": 8,
+            "wall_us": 60263
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 266855,
+            "involuntary": 52,
+            "major": 0,
+            "minor": 238,
+            "peak_kib": 392,
+            "system_us": 184370,
+            "user_us": 82485,
+            "voluntary": 8,
+            "wall_us": 293836
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 128058,
+            "involuntary": 48,
+            "major": 0,
+            "minor": 29,
+            "peak_kib": 392,
+            "system_us": 103158,
+            "user_us": 24900,
+            "voluntary": 1,
+            "wall_us": 170752
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 114282,
+            "involuntary": 12,
+            "major": 0,
+            "minor": 29,
+            "peak_kib": 392,
+            "system_us": 82756,
+            "user_us": 31526,
+            "voluntary": 2,
+            "wall_us": 131318
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 376450,
+            "involuntary": 29,
+            "major": 1,
+            "minor": 31,
+            "peak_kib": 388,
+            "system_us": 337237,
+            "user_us": 39213,
+            "voluntary": 95,
+            "wall_us": 490574
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 122911,
+            "involuntary": 36,
+            "major": 0,
+            "minor": 28,
+            "peak_kib": 392,
+            "system_us": 111738,
+            "user_us": 11173,
+            "voluntary": 1,
+            "wall_us": 198452
+          },
+          "reset-cycle": {
+            "cpu_us": 788268,
+            "involuntary": 168,
+            "major": 1,
+            "minor": 98,
+            "system_us": 672172,
+            "user_us": 116096,
+            "voluntary": 167,
+            "wall_us": 1031651
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 86721,
+            "involuntary": 21,
+            "major": 0,
+            "minor": 391,
+            "peak_kib": 264,
+            "system_us": 82465,
+            "user_us": 4256,
+            "voluntary": 16,
+            "wall_us": 111114
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 365055,
+            "involuntary": 26,
+            "major": 1,
+            "minor": 31,
+            "peak_kib": 388,
+            "system_us": 318453,
+            "user_us": 46602,
+            "voluntary": 164,
+            "wall_us": 434784
+          }
+        }
+      },
+      {
+        "again": {
+          "after": {
+            "count": 1,
+            "cpu_us": 494498,
+            "involuntary": 54,
+            "major": 0,
+            "minor": 68,
+            "peak_kib": 576,
+            "system_us": 423291,
+            "user_us": 71207,
+            "voluntary": 193,
+            "wall_us": 635885
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 94214,
+            "involuntary": 24,
+            "major": 0,
+            "minor": 389,
+            "peak_kib": 772,
+            "system_us": 83746,
+            "user_us": 10468,
+            "voluntary": 8,
+            "wall_us": 108553
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 203557,
+            "involuntary": 52,
+            "major": 0,
+            "minor": 428,
+            "peak_kib": 772,
+            "system_us": 157019,
+            "user_us": 46538,
+            "voluntary": 8,
+            "wall_us": 230831
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 63651,
+            "involuntary": 15,
+            "major": 0,
+            "minor": 53,
+            "peak_kib": 768,
+            "system_us": 52419,
+            "user_us": 11232,
+            "voluntary": 1,
+            "wall_us": 73793
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 44958,
+            "involuntary": 12,
+            "major": 0,
+            "minor": 53,
+            "peak_kib": 584,
+            "system_us": 33719,
+            "user_us": 11239,
+            "voluntary": 1,
+            "wall_us": 51946
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 277816,
+            "involuntary": 32,
+            "major": 0,
+            "minor": 62,
+            "peak_kib": 576,
+            "system_us": 238687,
+            "user_us": 39129,
+            "voluntary": 96,
+            "wall_us": 336771
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 67533,
+            "involuntary": 17,
+            "major": 0,
+            "minor": 75,
+            "peak_kib": 716,
+            "system_us": 60425,
+            "user_us": 7108,
+            "voluntary": 1,
+            "wall_us": 73758
+          },
+          "reset-cycle": {
+            "cpu_us": 625682,
+            "involuntary": 86,
+            "major": 0,
+            "minor": 196,
+            "system_us": 536135,
+            "user_us": 89547,
+            "voluntary": 195,
+            "wall_us": 783436
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 174810,
+            "involuntary": 46,
+            "major": 0,
+            "minor": 790,
+            "peak_kib": 764,
+            "system_us": 151242,
+            "user_us": 23568,
+            "voluntary": 16,
+            "wall_us": 199477
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 263640,
+            "involuntary": 34,
+            "major": 0,
+            "minor": 61,
+            "peak_kib": 708,
+            "system_us": 259646,
+            "user_us": 3994,
+            "voluntary": 162,
+            "wall_us": 336578
+          }
+        },
+        "c": {
+          "after": {
+            "count": 1,
+            "cpu_us": 333045,
+            "involuntary": 35,
+            "major": 0,
+            "minor": 67,
+            "peak_kib": 704,
+            "system_us": 311419,
+            "user_us": 21626,
+            "voluntary": 194,
+            "wall_us": 432218
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 86628,
+            "involuntary": 25,
+            "major": 0,
+            "minor": 377,
+            "peak_kib": 764,
+            "system_us": 69584,
+            "user_us": 17044,
+            "voluntary": 8,
+            "wall_us": 101435
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 135166,
+            "involuntary": 37,
+            "major": 0,
+            "minor": 419,
+            "peak_kib": 772,
+            "system_us": 106259,
+            "user_us": 28907,
+            "voluntary": 8,
+            "wall_us": 149994
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 39513,
+            "involuntary": 10,
+            "major": 0,
+            "minor": 51,
+            "peak_kib": 584,
+            "system_us": 39513,
+            "user_us": 0,
+            "voluntary": 1,
+            "wall_us": 50326
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 56763,
+            "involuntary": 15,
+            "major": 0,
+            "minor": 54,
+            "peak_kib": 712,
+            "system_us": 36729,
+            "user_us": 20034,
+            "voluntary": 1,
+            "wall_us": 67757
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 437826,
+            "involuntary": 46,
+            "major": 0,
+            "minor": 64,
+            "peak_kib": 764,
+            "system_us": 377017,
+            "user_us": 60809,
+            "voluntary": 93,
+            "wall_us": 501674
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 68494,
+            "involuntary": 16,
+            "major": 0,
+            "minor": 74,
+            "peak_kib": 768,
+            "system_us": 56407,
+            "user_us": 12087,
+            "voluntary": 1,
+            "wall_us": 73617
+          },
+          "reset-cycle": {
+            "cpu_us": 441052,
+            "involuntary": 61,
+            "major": 0,
+            "minor": 192,
+            "system_us": 407339,
+            "user_us": 33713,
+            "voluntary": 196,
+            "wall_us": 556161
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 202927,
+            "involuntary": 49,
+            "major": 0,
+            "minor": 797,
+            "peak_kib": 764,
+            "system_us": 169302,
+            "user_us": 33625,
+            "voluntary": 16,
+            "wall_us": 236819
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 240373,
+            "involuntary": 30,
+            "major": 0,
+            "minor": 60,
+            "peak_kib": 576,
+            "system_us": 220671,
+            "user_us": 19702,
+            "voluntary": 160,
+            "wall_us": 287356
+          }
+        },
+        "rust": {
+          "after": {
+            "count": 1,
+            "cpu_us": 442564,
+            "involuntary": 88,
+            "major": 1,
+            "minor": 38,
+            "peak_kib": 388,
+            "system_us": 337958,
+            "user_us": 104606,
+            "voluntary": 167,
+            "wall_us": 516193
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 40980,
+            "involuntary": 10,
+            "major": 0,
+            "minor": 202,
+            "peak_kib": 388,
+            "system_us": 40980,
+            "user_us": 0,
+            "voluntary": 8,
+            "wall_us": 49935
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 145611,
+            "involuntary": 30,
+            "major": 0,
+            "minor": 227,
+            "peak_kib": 392,
+            "system_us": 98587,
+            "user_us": 47024,
+            "voluntary": 8,
+            "wall_us": 162772
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 96104,
+            "involuntary": 41,
+            "major": 0,
+            "minor": 30,
+            "peak_kib": 392,
+            "system_us": 69195,
+            "user_us": 26909,
+            "voluntary": 2,
+            "wall_us": 124640
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 99543,
+            "involuntary": 12,
+            "major": 0,
+            "minor": 28,
+            "peak_kib": 392,
+            "system_us": 76572,
+            "user_us": 22971,
+            "voluntary": 2,
+            "wall_us": 110588
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 362905,
+            "involuntary": 20,
+            "major": 1,
+            "minor": 30,
+            "peak_kib": 388,
+            "system_us": 303086,
+            "user_us": 59819,
+            "voluntary": 97,
+            "wall_us": 411465
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 49254,
+            "involuntary": 7,
+            "major": 0,
+            "minor": 29,
+            "peak_kib": 392,
+            "system_us": 36941,
+            "user_us": 12313,
+            "voluntary": 1,
+            "wall_us": 65960
+          },
+          "reset-cycle": {
+            "cpu_us": 587922,
+            "involuntary": 136,
+            "major": 1,
+            "minor": 97,
+            "system_us": 444094,
+            "user_us": 143828,
+            "voluntary": 170,
+            "wall_us": 706793
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 74935,
+            "involuntary": 20,
+            "major": 0,
+            "minor": 391,
+            "peak_kib": 264,
+            "system_us": 59692,
+            "user_us": 15243,
+            "voluntary": 16,
+            "wall_us": 94222
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 355881,
+            "involuntary": 30,
+            "major": 1,
+            "minor": 30,
+            "peak_kib": 388,
+            "system_us": 323529,
+            "user_us": 32352,
+            "voluntary": 163,
+            "wall_us": 432725
+          }
+        }
+      },
+      {
+        "again": {
+          "after": {
+            "count": 1,
+            "cpu_us": 278395,
+            "involuntary": 37,
+            "major": 0,
+            "minor": 67,
+            "peak_kib": 576,
+            "system_us": 258510,
+            "user_us": 19885,
+            "voluntary": 193,
+            "wall_us": 341959
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 101028,
+            "involuntary": 29,
+            "major": 0,
+            "minor": 401,
+            "peak_kib": 772,
+            "system_us": 91114,
+            "user_us": 9914,
+            "voluntary": 8,
+            "wall_us": 116410
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 147674,
+            "involuntary": 39,
+            "major": 0,
+            "minor": 437,
+            "peak_kib": 772,
+            "system_us": 109809,
+            "user_us": 37865,
+            "voluntary": 8,
+            "wall_us": 166187
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 24987,
+            "involuntary": 7,
+            "major": 0,
+            "minor": 55,
+            "peak_kib": 716,
+            "system_us": 17848,
+            "user_us": 7139,
+            "voluntary": 1,
+            "wall_us": 27129
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 43332,
+            "involuntary": 12,
+            "major": 0,
+            "minor": 54,
+            "peak_kib": 772,
+            "system_us": 25277,
+            "user_us": 18055,
+            "voluntary": 1,
+            "wall_us": 48436
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 256217,
+            "involuntary": 30,
+            "major": 0,
+            "minor": 64,
+            "peak_kib": 704,
+            "system_us": 230596,
+            "user_us": 25621,
+            "voluntary": 95,
+            "wall_us": 321996
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 82461,
+            "involuntary": 20,
+            "major": 0,
+            "minor": 75,
+            "peak_kib": 720,
+            "system_us": 62828,
+            "user_us": 19633,
+            "voluntary": 1,
+            "wall_us": 89545
+          },
+          "reset-cycle": {
+            "cpu_us": 385843,
+            "involuntary": 64,
+            "major": 0,
+            "minor": 197,
+            "system_us": 339186,
+            "user_us": 46657,
+            "voluntary": 195,
+            "wall_us": 458633
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 187076,
+            "involuntary": 49,
+            "major": 0,
+            "minor": 812,
+            "peak_kib": 772,
+            "system_us": 159435,
+            "user_us": 27641,
+            "voluntary": 16,
+            "wall_us": 213545
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 371251,
+            "involuntary": 41,
+            "major": 0,
+            "minor": 63,
+            "peak_kib": 712,
+            "system_us": 330455,
+            "user_us": 40796,
+            "voluntary": 159,
+            "wall_us": 448281
+          }
+        },
+        "c": {
+          "after": {
+            "count": 1,
+            "cpu_us": 306202,
+            "involuntary": 37,
+            "major": 0,
+            "minor": 69,
+            "peak_kib": 704,
+            "system_us": 283237,
+            "user_us": 22965,
+            "voluntary": 192,
+            "wall_us": 374044
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 98173,
+            "involuntary": 25,
+            "major": 0,
+            "minor": 381,
+            "peak_kib": 768,
+            "system_us": 65519,
+            "user_us": 32654,
+            "voluntary": 8,
+            "wall_us": 115497
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 144451,
+            "involuntary": 37,
+            "major": 0,
+            "minor": 435,
+            "peak_kib": 772,
+            "system_us": 112717,
+            "user_us": 31734,
+            "voluntary": 8,
+            "wall_us": 157970
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 35259,
+            "involuntary": 9,
+            "major": 0,
+            "minor": 54,
+            "peak_kib": 756,
+            "system_us": 27424,
+            "user_us": 7835,
+            "voluntary": 1,
+            "wall_us": 39941
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 48413,
+            "involuntary": 12,
+            "major": 0,
+            "minor": 56,
+            "peak_kib": 712,
+            "system_us": 40965,
+            "user_us": 7448,
+            "voluntary": 1,
+            "wall_us": 53698
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 266757,
+            "involuntary": 33,
+            "major": 0,
+            "minor": 64,
+            "peak_kib": 576,
+            "system_us": 238887,
+            "user_us": 27870,
+            "voluntary": 96,
+            "wall_us": 321597
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 71227,
+            "involuntary": 18,
+            "major": 0,
+            "minor": 75,
+            "peak_kib": 716,
+            "system_us": 59981,
+            "user_us": 11246,
+            "voluntary": 1,
+            "wall_us": 76831
+          },
+          "reset-cycle": {
+            "cpu_us": 412688,
+            "involuntary": 64,
+            "major": 0,
+            "minor": 198,
+            "system_us": 370642,
+            "user_us": 42046,
+            "voluntary": 194,
+            "wall_us": 490816
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 168344,
+            "involuntary": 41,
+            "major": 0,
+            "minor": 775,
+            "peak_kib": 772,
+            "system_us": 134032,
+            "user_us": 34312,
+            "voluntary": 16,
+            "wall_us": 190140
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 270706,
+            "involuntary": 34,
+            "major": 0,
+            "minor": 64,
+            "peak_kib": 712,
+            "system_us": 247167,
+            "user_us": 23539,
+            "voluntary": 158,
+            "wall_us": 334246
+          }
+        },
+        "rust": {
+          "after": {
+            "count": 1,
+            "cpu_us": 403813,
+            "involuntary": 70,
+            "major": 1,
+            "minor": 39,
+            "peak_kib": 388,
+            "system_us": 324634,
+            "user_us": 79179,
+            "voluntary": 169,
+            "wall_us": 495378
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 35155,
+            "involuntary": 10,
+            "major": 0,
+            "minor": 188,
+            "peak_kib": 264,
+            "system_us": 29919,
+            "user_us": 5236,
+            "voluntary": 8,
+            "wall_us": 43581
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 222992,
+            "involuntary": 31,
+            "major": 0,
+            "minor": 231,
+            "peak_kib": 392,
+            "system_us": 153431,
+            "user_us": 69561,
+            "voluntary": 8,
+            "wall_us": 238998
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 130475,
+            "involuntary": 40,
+            "major": 0,
+            "minor": 30,
+            "peak_kib": 392,
+            "system_us": 107450,
+            "user_us": 23025,
+            "voluntary": 3,
+            "wall_us": 179597
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 100976,
+            "involuntary": 9,
+            "major": 0,
+            "minor": 29,
+            "peak_kib": 392,
+            "system_us": 77674,
+            "user_us": 23302,
+            "voluntary": 1,
+            "wall_us": 109054
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 515640,
+            "involuntary": 27,
+            "major": 1,
+            "minor": 33,
+            "peak_kib": 388,
+            "system_us": 444789,
+            "user_us": 70851,
+            "voluntary": 99,
+            "wall_us": 587581
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 88469,
+            "involuntary": 37,
+            "major": 0,
+            "minor": 29,
+            "peak_kib": 392,
+            "system_us": 69237,
+            "user_us": 19232,
+            "voluntary": 3,
+            "wall_us": 169776
+          },
+          "reset-cycle": {
+            "cpu_us": 622757,
+            "involuntary": 147,
+            "major": 1,
+            "minor": 98,
+            "system_us": 501321,
+            "user_us": 121436,
+            "voluntary": 175,
+            "wall_us": 844751
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 75234,
+            "involuntary": 18,
+            "major": 0,
+            "minor": 391,
+            "peak_kib": 388,
+            "system_us": 63496,
+            "user_us": 11738,
+            "voluntary": 16,
+            "wall_us": 94073
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 452915,
+            "involuntary": 29,
+            "major": 1,
+            "minor": 31,
+            "peak_kib": 388,
+            "system_us": 396885,
+            "user_us": 56030,
+            "voluntary": 162,
+            "wall_us": 542874
+          }
+        }
+      },
+      {
+        "again": {
+          "after": {
+            "count": 1,
+            "cpu_us": 375049,
+            "involuntary": 42,
+            "major": 0,
+            "minor": 67,
+            "peak_kib": 704,
+            "system_us": 327629,
+            "user_us": 47420,
+            "voluntary": 194,
+            "wall_us": 451509
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 97325,
+            "involuntary": 26,
+            "major": 0,
+            "minor": 385,
+            "peak_kib": 768,
+            "system_us": 71930,
+            "user_us": 25395,
+            "voluntary": 8,
+            "wall_us": 110349
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 172219,
+            "involuntary": 42,
+            "major": 0,
+            "minor": 431,
+            "peak_kib": 772,
+            "system_us": 144572,
+            "user_us": 27647,
+            "voluntary": 8,
+            "wall_us": 203856
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 41682,
+            "involuntary": 11,
+            "major": 0,
+            "minor": 52,
+            "peak_kib": 584,
+            "system_us": 34104,
+            "user_us": 7578,
+            "voluntary": 1,
+            "wall_us": 46791
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 26556,
+            "involuntary": 7,
+            "major": 0,
+            "minor": 55,
+            "peak_kib": 716,
+            "system_us": 22763,
+            "user_us": 3793,
+            "voluntary": 1,
+            "wall_us": 28995
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 283408,
+            "involuntary": 40,
+            "major": 0,
+            "minor": 63,
+            "peak_kib": 576,
+            "system_us": 263450,
+            "user_us": 19958,
+            "voluntary": 93,
+            "wall_us": 328982
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 69584,
+            "involuntary": 19,
+            "major": 0,
+            "minor": 74,
+            "peak_kib": 716,
+            "system_us": 58597,
+            "user_us": 10987,
+            "voluntary": 1,
+            "wall_us": 74807
+          },
+          "reset-cycle": {
+            "cpu_us": 486315,
+            "involuntary": 72,
+            "major": 0,
+            "minor": 193,
+            "system_us": 420330,
+            "user_us": 65985,
+            "voluntary": 196,
+            "wall_us": 573107
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 173483,
+            "involuntary": 42,
+            "major": 0,
+            "minor": 773,
+            "peak_kib": 768,
+            "system_us": 143458,
+            "user_us": 30025,
+            "voluntary": 16,
+            "wall_us": 195801
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 313201,
+            "involuntary": 31,
+            "major": 0,
+            "minor": 61,
+            "peak_kib": 704,
+            "system_us": 284354,
+            "user_us": 28847,
+            "voluntary": 161,
+            "wall_us": 371507
+          }
+        },
+        "c": {
+          "after": {
+            "count": 1,
+            "cpu_us": 277140,
+            "involuntary": 37,
+            "major": 0,
+            "minor": 67,
+            "peak_kib": 704,
+            "system_us": 261744,
+            "user_us": 15396,
+            "voluntary": 192,
+            "wall_us": 338976
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 100008,
+            "involuntary": 25,
+            "major": 0,
+            "minor": 392,
+            "peak_kib": 764,
+            "system_us": 64703,
+            "user_us": 35305,
+            "voluntary": 8,
+            "wall_us": 114492
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 149152,
+            "involuntary": 41,
+            "major": 0,
+            "minor": 427,
+            "peak_kib": 764,
+            "system_us": 99484,
+            "user_us": 49668,
+            "voluntary": 8,
+            "wall_us": 166586
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 23621,
+            "involuntary": 6,
+            "major": 0,
+            "minor": 52,
+            "peak_kib": 768,
+            "system_us": 23621,
+            "user_us": 0,
+            "voluntary": 1,
+            "wall_us": 26616
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 84785,
+            "involuntary": 19,
+            "major": 0,
+            "minor": 55,
+            "peak_kib": 716,
+            "system_us": 66354,
+            "user_us": 18431,
+            "voluntary": 1,
+            "wall_us": 93023
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 969623,
+            "involuntary": 69,
+            "major": 0,
+            "minor": 65,
+            "peak_kib": 708,
+            "system_us": 852225,
+            "user_us": 117398,
+            "voluntary": 94,
+            "wall_us": 1223930
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 64657,
+            "involuntary": 16,
+            "major": 0,
+            "minor": 73,
+            "peak_kib": 716,
+            "system_us": 57473,
+            "user_us": 7184,
+            "voluntary": 2,
+            "wall_us": 75613
+          },
+          "reset-cycle": {
+            "cpu_us": 365418,
+            "involuntary": 59,
+            "major": 0,
+            "minor": 192,
+            "system_us": 342838,
+            "user_us": 22580,
+            "voluntary": 195,
+            "wall_us": 441205
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 177940,
+            "involuntary": 46,
+            "major": 0,
+            "minor": 792,
+            "peak_kib": 772,
+            "system_us": 146447,
+            "user_us": 31493,
+            "voluntary": 16,
+            "wall_us": 210944
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 258681,
+            "involuntary": 33,
+            "major": 0,
+            "minor": 65,
+            "peak_kib": 708,
+            "system_us": 235857,
+            "user_us": 22824,
+            "voluntary": 161,
+            "wall_us": 320182
+          }
+        },
+        "rust": {
+          "after": {
+            "count": 1,
+            "cpu_us": 404201,
+            "involuntary": 80,
+            "major": 1,
+            "minor": 38,
+            "peak_kib": 388,
+            "system_us": 349261,
+            "user_us": 54940,
+            "voluntary": 165,
+            "wall_us": 473729
+          },
+          "decline": {
+            "count": 8,
+            "cpu_us": 40592,
+            "involuntary": 9,
+            "major": 0,
+            "minor": 192,
+            "peak_kib": 264,
+            "system_us": 30661,
+            "user_us": 9931,
+            "voluntary": 8,
+            "wall_us": 52181
+          },
+          "done": {
+            "count": 8,
+            "cpu_us": 149966,
+            "involuntary": 31,
+            "major": 0,
+            "minor": 219,
+            "peak_kib": 392,
+            "system_us": 117272,
+            "user_us": 32694,
+            "voluntary": 8,
+            "wall_us": 166296
+          },
+          "final": {
+            "count": 1,
+            "cpu_us": 138614,
+            "involuntary": 42,
+            "major": 0,
+            "minor": 30,
+            "peak_kib": 392,
+            "system_us": 120376,
+            "user_us": 18238,
+            "voluntary": 2,
+            "wall_us": 205969
+          },
+          "finish": {
+            "count": 1,
+            "cpu_us": 96487,
+            "involuntary": 13,
+            "major": 0,
+            "minor": 28,
+            "peak_kib": 392,
+            "system_us": 84909,
+            "user_us": 11578,
+            "voluntary": 3,
+            "wall_us": 112403
+          },
+          "first": {
+            "count": 1,
+            "cpu_us": 369300,
+            "involuntary": 22,
+            "major": 1,
+            "minor": 32,
+            "peak_kib": 388,
+            "system_us": 309736,
+            "user_us": 59564,
+            "voluntary": 96,
+            "wall_us": 427025
+          },
+          "reset": {
+            "count": 1,
+            "cpu_us": 98802,
+            "involuntary": 41,
+            "major": 0,
+            "minor": 29,
+            "peak_kib": 392,
+            "system_us": 91745,
+            "user_us": 7057,
+            "voluntary": 1,
+            "wall_us": 161766
+          },
+          "reset-cycle": {
+            "cpu_us": 641617,
+            "involuntary": 163,
+            "major": 1,
+            "minor": 97,
+            "system_us": 561382,
+            "user_us": 80235,
+            "voluntary": 168,
+            "wall_us": 841464
+          },
+          "twice": {
+            "count": 16,
+            "cpu_us": 74786,
+            "involuntary": 18,
+            "major": 0,
+            "minor": 375,
+            "peak_kib": 264,
+            "system_us": 70762,
+            "user_us": 4024,
+            "voluntary": 16,
+            "wall_us": 96949
+          },
+          "warm": {
+            "count": 1,
+            "cpu_us": 418964,
+            "involuntary": 26,
+            "major": 1,
+            "minor": 33,
+            "peak_kib": 388,
+            "system_us": 343867,
+            "user_us": 75097,
+            "voluntary": 164,
+            "wall_us": 490557
+          }
+        }
+      }
+    ],
+    "summary": {
+      "after": {
+        "cpu_us": {
+          "aa": 0.14283,
+          "again": 375049,
+          "c": 316434,
+          "delta": 0.32884,
+          "direction": 4,
+          "positive": 5,
+          "rust": 424240,
+          "timing_threshold": false
+        },
+        "peak_kib": {
+          "aa": 0.18182,
+          "again": 576,
+          "c": 704,
+          "delta": -0.44886,
+          "direction": 5,
+          "positive": 0,
+          "rust": 388,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.15381,
+          "again": 451509,
+          "c": 420116,
+          "delta": 0.32438,
+          "direction": 4,
+          "positive": 5,
+          "rust": 512688,
+          "timing_threshold": false
+        }
+      },
+      "decline": {
+        "cpu_us": {
+          "aa": 0.08757,
+          "again": 101028,
+          "c": 100008,
+          "delta": -0.605,
+          "direction": 5,
+          "positive": 5,
+          "rust": 40980,
+          "timing_threshold": true
+        },
+        "peak_kib": {
+          "aa": 0.00524,
+          "again": 772,
+          "c": 768,
+          "delta": -0.65625,
+          "direction": 5,
+          "positive": 0,
+          "rust": 264,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.07017,
+          "again": 116410,
+          "c": 115497,
+          "delta": -0.5658,
+          "direction": 5,
+          "positive": 5,
+          "rust": 52181,
+          "timing_threshold": true
+        }
+      },
+      "done": {
+        "cpu_us": {
+          "aa": 0.15465,
+          "again": 195508,
+          "c": 144451,
+          "delta": 0.47146,
+          "direction": 5,
+          "positive": 5,
+          "rust": 206776,
+          "timing_threshold": false
+        },
+        "peak_kib": {
+          "aa": 0.0,
+          "again": 772,
+          "c": 772,
+          "delta": -0.49223,
+          "direction": 5,
+          "positive": 0,
+          "rust": 392,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.22373,
+          "again": 218783,
+          "c": 157970,
+          "delta": 0.49062,
+          "direction": 4,
+          "positive": 5,
+          "rust": 236487,
+          "timing_threshold": false
+        }
+      },
+      "final": {
+        "cpu_us": {
+          "aa": 0.61089,
+          "again": 41682,
+          "c": 39513,
+          "delta": 1.43221,
+          "direction": 4,
+          "positive": 5,
+          "rust": 128058,
+          "timing_threshold": false
+        },
+        "peak_kib": {
+          "aa": 0.07821,
+          "again": 716,
+          "c": 756,
+          "delta": -0.48148,
+          "direction": 5,
+          "positive": 0,
+          "rust": 392,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.4663,
+          "again": 46342,
+          "c": 50326,
+          "delta": 1.96997,
+          "direction": 5,
+          "positive": 5,
+          "rust": 170752,
+          "timing_threshold": false
+        }
+      },
+      "finish": {
+        "cpu_us": {
+          "aa": 0.20797,
+          "again": 43332,
+          "c": 48413,
+          "delta": 1.08572,
+          "direction": 5,
+          "positive": 5,
+          "rust": 100976,
+          "timing_threshold": false
+        },
+        "peak_kib": {
+          "aa": 0.07292,
+          "again": 712,
+          "c": 712,
+          "delta": -0.44944,
+          "direction": 5,
+          "positive": 0,
+          "rust": 392,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.23335,
+          "again": 48436,
+          "c": 53698,
+          "delta": 1.03088,
+          "direction": 5,
+          "positive": 5,
+          "rust": 112403,
+          "timing_threshold": false
+        }
+      },
+      "first": {
+        "cpu_us": {
+          "aa": 0.24211,
+          "again": 283408,
+          "c": 299355,
+          "delta": 0.33947,
+          "direction": 3,
+          "positive": 5,
+          "rust": 376450,
+          "timing_threshold": false
+        },
+        "peak_kib": {
+          "aa": 0.22222,
+          "again": 704,
+          "c": 708,
+          "delta": -0.45198,
+          "direction": 5,
+          "positive": 0,
+          "rust": 388,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.32871,
+          "again": 336771,
+          "c": 365969,
+          "delta": 0.47165,
+          "direction": 3,
+          "positive": 5,
+          "rust": 490574,
+          "timing_threshold": false
+        }
+      },
+      "reset": {
+        "cpu_us": {
+          "aa": 0.15772,
+          "again": 82461,
+          "c": 71015,
+          "delta": 0.10588,
+          "direction": 3,
+          "positive": 5,
+          "rust": 88469,
+          "timing_threshold": false
+        },
+        "peak_kib": {
+          "aa": 0.00559,
+          "again": 716,
+          "c": 716,
+          "delta": -0.45251,
+          "direction": 5,
+          "positive": 0,
+          "rust": 392,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.16548,
+          "again": 89545,
+          "c": 76831,
+          "delta": 0.31053,
+          "direction": 3,
+          "positive": 5,
+          "rust": 161766,
+          "timing_threshold": false
+        }
+      },
+      "reset-cycle": {
+        "cpu_us": {
+          "aa": 0.23353,
+          "again": 495642,
+          "c": 441052,
+          "delta": 0.333,
+          "direction": 5,
+          "positive": 5,
+          "rust": 622757,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.23006,
+          "again": 605989,
+          "c": 556161,
+          "delta": 0.31077,
+          "direction": 5,
+          "positive": 5,
+          "rust": 841464,
+          "timing_threshold": false
+        }
+      },
+      "twice": {
+        "cpu_us": {
+          "aa": 0.13856,
+          "again": 187076,
+          "c": 202927,
+          "delta": -0.59849,
+          "direction": 5,
+          "positive": 5,
+          "rust": 75234,
+          "timing_threshold": false
+        },
+        "peak_kib": {
+          "aa": 0.0,
+          "again": 772,
+          "c": 772,
+          "delta": -0.65803,
+          "direction": 5,
+          "positive": 0,
+          "rust": 264,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.15768,
+          "again": 213545,
+          "c": 236819,
+          "delta": -0.54701,
+          "direction": 5,
+          "positive": 5,
+          "rust": 96949,
+          "timing_threshold": false
+        }
+      },
+      "warm": {
+        "cpu_us": {
+          "aa": 0.19646,
+          "again": 342987,
+          "c": 270706,
+          "delta": 0.61962,
+          "direction": 4,
+          "positive": 5,
+          "rust": 418964,
+          "timing_threshold": false
+        },
+        "peak_kib": {
+          "aa": 0.06316,
+          "again": 712,
+          "c": 708,
+          "delta": -0.45198,
+          "direction": 5,
+          "positive": 0,
+          "rust": 388,
+          "timing_threshold": false
+        },
+        "wall_us": {
+          "aa": 0.17129,
+          "again": 408468,
+          "c": 331811,
+          "delta": 0.53212,
+          "direction": 4,
+          "positive": 5,
+          "rust": 490557,
+          "timing_threshold": false
+        }
+      }
+    }
+  },
+  "cuts": {
+    "cases": {
+      "assembled": [
+        "FS:phase:recover-boot:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-boot"
+      ],
+      "backing": [
+        "FS:phase:recover-boot:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-boot"
+      ],
+      "before-ready": [
+        "FS:phase:recover-finish:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-finish"
+      ],
+      "committed": [
+        "FS:phase:recover-committed:rust",
+        "FS:persistent",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ready",
+        "FS:ok:recover-committed"
+      ],
+      "complete": [
+        "FS:phase:recover-reset:rust",
+        "FS:persistent",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ready",
+        "FS:ok:recover-reset"
+      ],
+      "erased": [
+        "FS:phase:recover-reset:rust",
+        "FS:persistent",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ready",
+        "FS:ok:recover-reset"
+      ],
+      "inspected": [
+        "FS:phase:recover-reset:rust",
+        "FS:persistent",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ready",
+        "FS:ok:recover-reset"
+      ],
+      "layout": [
+        "FS:phase:recover-boot:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-boot"
+      ],
+      "moved": [
+        "FS:phase:recover-boot:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-boot"
+      ],
+      "partial": [
+        "FS:phase:recover-reset:rust",
+        "FS:persistent",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ready",
+        "FS:ok:recover-reset"
+      ],
+      "pending": [
+        "FS:phase:recover-boot:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-boot"
+      ],
+      "pivot": [
+        "FS:phase:recover-boot:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-boot"
+      ],
+      "preserved": [
+        "FS:phase:recover-reset:rust",
+        "FS:persistent",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ready",
+        "FS:ok:recover-reset"
+      ],
+      "proc": [
+        "FS:phase:recover-boot:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-boot"
+      ],
+      "published": [
+        "FS:phase:recover-published:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:undurable-request-absent",
+        "FS:ready",
+        "FS:ok:recover-published"
+      ],
+      "ready": [
+        "FS:phase:recover-finish:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-finish"
+      ],
+      "restored": [
+        "FS:phase:recover-boot:rust",
+        "FS:persistent",
+        "FS:data",
+        "FS:ready",
+        "FS:ok:recover-boot"
+      ],
+      "unlinked": [
+        "FS:phase:recover-reset:rust",
+        "FS:persistent",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ready",
+        "FS:ok:recover-reset"
+      ],
+      "verified": [
+        "FS:phase:recover-reset:rust",
+        "FS:persistent",
+        "FS:dot-gone",
+        "FS:cleared",
+        "FS:ready",
+        "FS:ok:recover-reset"
+      ]
+    },
+    "instrumented": "37edeb30fc84f61e084c81cd0733ad459451dc8e94f727299f576da0119de876",
+    "recovery": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0"
+  },
+  "hits": [
+    "backing",
+    "pending",
+    "moved",
+    "layout",
+    "assembled",
+    "proc",
+    "pivot",
+    "restored",
+    "before-ready",
+    "ready",
+    "published",
+    "committed",
+    "inspected",
+    "preserved",
+    "partial",
+    "erased",
+    "verified",
+    "unlinked",
+    "complete"
+  ],
+  "host": [
+    "discover::tests::no_prefix_or_suffix_slop_in_ubi_names",
+    "discover::tests::restrict_partition_search_and_reject_untrusted_names",
+    "discover::tests::sysfs_fields_are_not_shell_words",
+    "media::tests::ambiguous_header_is_not_a_blank_device",
+    "media::tests::markers_and_metadata",
+    "media::tests::no_loop_can_point_inside_the_read_only_image",
+    "mounts::tests::exact_mount_and_superblock_flags",
+    "mounts::tests::fuzz_mount_identity_and_topology",
+    "mounts::tests::no_stacks_aliases_or_truncated_snapshots",
+    "reset::tests::exact_authorization",
+    "reset::tests::truncated_or_rebound_records_are_never_permits",
+    "tests::only_exact_applets_are_dispatched"
+  ],
+  "model": {
+    "edges_including_restart": 288,
+    "rejected_mutations": {
+      "clear-before-sync": "durability",
+      "drop-upgrade": "archive",
+      "ignore-binding": "authority",
+      "pending-is-an-order": "authority"
+    },
+    "runs": 144,
+    "states": 168
+  },
+  "native": [
+    "FS:phase:first:rust",
+    "FS:persistent",
+    "FS:ready",
+    "FS:data",
+    "FS:ok:first",
+    "FS:phase:warm:rust",
+    "FS:persistent",
+    "FS:data",
+    "FS:ready",
+    "FS:ready",
+    "FS:refused",
+    "FS:confirmed-once",
+    "FS:data",
+    "FS:scheduled",
+    "FS:ok:warm",
+    "FS:phase:clear:rust",
+    "FS:persistent",
+    "FS:ready",
+    "FS:dot-gone",
+    "FS:cleared",
+    "FS:kept",
+    "FS:ok:clear",
+    "FS:phase:restore:rust",
+    "FS:persistent",
+    "FS:ready",
+    "FS:dot-gone",
+    "FS:cleared",
+    "FS:restored",
+    "FS:ok:restore",
+    "FS:phase:ram:rust",
+    "FS:temporary",
+    "FS:ok:ram",
+    "FS:phase:pending:rust",
+    "FS:persistent",
+    "FS:data",
+    "FS:ready",
+    "FS:ok:pending",
+    "FS:phase:invalid:rust",
+    "FS:temporary",
+    "FS:intact",
+    "FS:ok:invalid",
+    "FS:phase:stale:rust",
+    "FS:temporary",
+    "FS:intact",
+    "FS:ok:stale",
+    "FS:phase:layout:rust",
+    "FS:temporary",
+    "FS:intact",
+    "FS:ok:layout",
+    "FS:phase:pivot:rust",
+    "FS:temporary",
+    "FS:intact",
+    "FS:ok:pivot",
+    "FS:phase:missing:rust",
+    "FS:temporary",
+    "FS:ok:missing",
+    "FS:phase:readonly:rust",
+    "FS:persistent",
+    "FS:data",
+    "FS:data",
+    "FS:ok:readonly",
+    "FS:phase:archive:rust",
+    "FS:persistent",
+    "FS:conflict-preserved",
+    "FS:ok:archive",
+    "FS:phase:ext-overlay:rust",
+    "FS:external-checked",
+    "FS:ok:ext-overlay",
+    "FS:phase:ext-direct:rust",
+    "FS:external-checked",
+    "FS:ok:ext-direct",
+    "FS:phase:ext-error:rust",
+    "FS:persistent",
+    "FS:data",
+    "FS:external-checked",
+    "FS:ok:ext-error",
+    "FS:phase:ext-empty:rust",
+    "FS:persistent",
+    "FS:data",
+    "FS:external-checked",
+    "FS:ok:ext-empty",
+    "FS:phase:malformed:rust",
+    "FS:temporary",
+    "FS:content-intact",
+    "FS:ok:malformed",
+    "FS:phase:bad-mount:rust",
+    "FS:temporary",
+    "FS:content-intact",
+    "FS:ok:bad-mount",
+    "FS:phase:mapped:rust",
+    "FS:temporary",
+    "FS:content-intact",
+    "FS:ok:mapped",
+    "FS:phase:depth:rust",
+    "FS:temporary",
+    "FS:limit-refused",
+    "FS:ok:depth",
+    "FS:phase:replacement:rust",
+    "FS:temporary",
+    "FS:new-uuid-survived",
+    "FS:ok:replacement",
+    "FS:phase:reboot:rust",
+    "FS:persistent",
+    "FS:data",
+    "FS:reboot-request",
+    "FS:ok:reboot",
+    "FS:phase:rebooted:rust",
+    "FS:persistent",
+    "FS:dot-gone",
+    "FS:cleared",
+    "FS:ready",
+    "FS:ok:rebooted",
+    "FS:phase:arm-offline:rust",
+    "FS:ok:arm-offline",
+    "FS:phase:no-overlay:rust",
+    "FS:deferred",
+    "FS:ok:no-overlay",
+    "FS:phase:offline:rust",
+    "FS:persistent",
+    "FS:dot-gone",
+    "FS:cleared",
+    "FS:ready",
+    "FS:ok:offline"
+  ],
+  "profiles": {
+    "closure": {
+      "elf_files": 173,
+      "literals": [
+        "lib/apk/db/installed",
+        "lib/apk/packages/fstools.list",
+        "lib/libfstools.so",
+        "lib/upgrade/emmc.sh",
+        "sbin/factoryreset",
+        "sbin/mount_root"
+      ],
+      "needed": [
+        "sbin/factoryreset",
+        "sbin/mount_root"
+      ]
+    },
+    "fallback_rollback_paths": 3,
+    "image_tests": {
+      "baseline": {
+        "image-first": [
+          "FS:profile:baseline",
+          "FS:ok:image-first"
+        ],
+        "image-next": [
+          "FS:profile:baseline",
+          "FS:ok:image-next"
+        ]
+      },
+      "fallback": {
+        "image-first": [
+          "FS:profile:fallback",
+          "FS:ok:image-first"
+        ],
+        "image-next": [
+          "FS:profile:fallback",
+          "FS:ok:image-next"
+        ]
+      },
+      "matched": {
+        "image-first": [
+          "FS:profile:matched",
+          "FS:ok:image-first"
+        ],
+        "image-next": [
+          "FS:profile:matched",
+          "FS:ok:image-next"
+        ]
+      },
+      "native-only": {
+        "image-first": [
+          "FS:profile:native-only",
+          "FS:ok:image-first"
+        ],
+        "image-next": [
+          "FS:profile:native-only",
+          "FS:ok:image-next"
+        ]
+      },
+      "shared": {
+        "image-first": [
+          "FS:profile:shared",
+          "FS:ok:image-first"
+        ],
+        "image-next": [
+          "FS:profile:shared",
+          "FS:ok:image-next"
+        ]
+      },
+      "split": {
+        "image-first": [
+          "FS:profile:split",
+          "FS:ok:image-first"
+        ],
+        "image-next": [
+          "FS:profile:split",
+          "FS:ok:image-next"
+        ]
+      }
+    },
+    "native-only_rollback_paths": 3,
+    "profiles": {
+      "baseline": {
+        "apk": 21353,
+        "changed_paths": 0,
+        "factoryreset": "ce453678d18c8c3af5afc5cff90097825895e4257e625529ca353c89790a5a10",
+        "mount": "cfd8e3104617f9e75195d4b820e2f4162344c123af3029417bd1c29c08210c8e",
+        "payload_bytes": 57776,
+        "payload_inodes": 3,
+        "payload_xz6": 18012,
+        "squashfs": {
+          "bytes": 10206456,
+          "sha256": "3749b265fcfe5717ba78722df13d1cf65cc5963dafccb13050e75515a8826050"
+        }
+      },
+      "baseline-again": {
+        "apk": 21353,
+        "changed_paths": 0,
+        "factoryreset": "ce453678d18c8c3af5afc5cff90097825895e4257e625529ca353c89790a5a10",
+        "mount": "cfd8e3104617f9e75195d4b820e2f4162344c123af3029417bd1c29c08210c8e",
+        "payload_bytes": 57776,
+        "payload_inodes": 3,
+        "payload_xz6": 18012,
+        "squashfs": {
+          "bytes": 10206456,
+          "sha256": "3749b265fcfe5717ba78722df13d1cf65cc5963dafccb13050e75515a8826050"
+        }
+      },
+      "fallback": {
+        "apk": 289097,
+        "changed_paths": 10,
+        "factoryreset": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+        "mount": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+        "payload_bytes": 565768,
+        "payload_inodes": 4,
+        "payload_xz6": 225972,
+        "squashfs": {
+          "bytes": 10416424,
+          "sha256": "e5b130a100e13ccb134ba2041370f3300e223326dd3a4401d056049a9b1654ed"
+        }
+      },
+      "matched": {
+        "apk": 268072,
+        "changed_paths": 10,
+        "factoryreset": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+        "mount": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+        "payload_bytes": 507992,
+        "payload_inodes": 1,
+        "payload_xz6": 207960,
+        "squashfs": {
+          "bytes": 10403304,
+          "sha256": "83fd3cf25e870db2a2a048537dd0ca920191fc9fd2142cf3e6c28860d20b569f"
+        },
+        "trial_uci_apk": 6536298,
+        "trial_uci_elf": 491680
+      },
+      "native-only": {
+        "apk": 268072,
+        "changed_paths": 7,
+        "factoryreset": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+        "mount": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+        "payload_bytes": 507992,
+        "payload_inodes": 1,
+        "payload_xz6": 207960,
+        "squashfs": {
+          "bytes": 10400740,
+          "sha256": "eb639d5ad361a693a77045b2952fab6b0689f465e363c6a72ba995697075c57b"
+        }
+      },
+      "shared": {
+        "apk": 334193,
+        "changed_paths": 10,
+        "factoryreset": "e0193ccf71e9d8c9dcc5813f3fe48cdeea3f6466f21b75dd36bd1acea5ca29e8",
+        "mount": "e0193ccf71e9d8c9dcc5813f3fe48cdeea3f6466f21b75dd36bd1acea5ca29e8",
+        "payload_bytes": 643232,
+        "payload_inodes": 1,
+        "payload_xz6": 255560,
+        "squashfs": {
+          "bytes": 10253676,
+          "sha256": "50d22c791a213643df4fa841d641413affabd2ca2b096731eb85418a467485be"
+        },
+        "trial_uci_apk": 6617895,
+        "trial_uci_elf": 643232
+      },
+      "split": {
+        "apk": 489592,
+        "changed_paths": 7,
+        "factoryreset": "7037b9dcc0d419c1b8e084dfa24736dcd2dcbb8404711a457629d701032c77ef",
+        "mount": "4e6f61d6d0bedddf858f83bf1cdc3ea6e5a77aa8e1415aef185f88818e3ba19e",
+        "payload_bytes": 921776,
+        "payload_inodes": 2,
+        "payload_xz6": 380964,
+        "squashfs": {
+          "bytes": 10571984,
+          "sha256": "c629699b1e67131e86d2eede9f671fd76ac32a6eaa2ffd3ad0215acc1cd83bda"
+        }
+      }
+    }
+  },
+  "stock": [
+    "FS:phase:first:c",
+    "FS:persistent",
+    "FS:ready",
+    "FS:data",
+    "FS:ok:first",
+    "FS:phase:warm:c",
+    "FS:persistent",
+    "FS:data",
+    "FS:ready",
+    "FS:ready",
+    "FS:refused",
+    "FS:scheduled",
+    "FS:ok:warm",
+    "FS:phase:clear:c",
+    "FS:persistent",
+    "FS:ready",
+    "FS:dot-retained",
+    "FS:cleared",
+    "FS:kept",
+    "FS:ok:clear",
+    "FS:phase:restore:c",
+    "FS:persistent",
+    "FS:ready",
+    "FS:dot-retained",
+    "FS:cleared",
+    "FS:restored",
+    "FS:ok:restore",
+    "FS:phase:ram:c",
+    "FS:temporary",
+    "FS:ok:ram"
+  ],
+  "target": [
+    "discover::tests::no_prefix_or_suffix_slop_in_ubi_names",
+    "discover::tests::restrict_partition_search_and_reject_untrusted_names",
+    "discover::tests::sysfs_fields_are_not_shell_words",
+    "media::tests::ambiguous_header_is_not_a_blank_device",
+    "media::tests::markers_and_metadata",
+    "media::tests::no_loop_can_point_inside_the_read_only_image",
+    "mounts::tests::exact_mount_and_superblock_flags",
+    "mounts::tests::fuzz_mount_identity_and_topology",
+    "mounts::tests::no_stacks_aliases_or_truncated_snapshots",
+    "reset::tests::exact_authorization",
+    "reset::tests::truncated_or_rebound_records_are_never_permits",
+    "tests::only_exact_applets_are_dispatched"
+  ]
+}
