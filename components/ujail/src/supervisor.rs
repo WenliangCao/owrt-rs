@@ -11,51 +11,81 @@ use crate::{
 use owrt_platform::procd::jail::{Child, Launcher, Signals};
 use owrt_ubus::{BlobBuf, Connection, Incoming, MsgType, Request, blob, status};
 use rustix::event::{PollFd, PollFlags};
-use std::fs::{self, OpenOptions};
+use rustix::fs::{AtFlags, Mode, OFlags, linkat, open, openat, statat, unlinkat};
+use std::ffi::OsString;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+// Only a fully written, successfully linked file owns a public name. Hold
+// both pins through teardown, so neither directory changes nor inode reuse
+// can redirect the cleanup of a long-running service.
 struct PidFile {
-    name: PathBuf,
-    key: (u64, u64),
+    parent: OwnedFd,
+    name: OsString,
+    file: File,
     value: String,
 }
 impl PidFile {
-    fn create(name: PathBuf, pid: i32) -> Result<Self> {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o644)
-            .open(&name)?;
-        let md = file.metadata()?;
-        let guard = Self {
+    fn create(path: PathBuf, pid: i32) -> Result<Self> {
+        Self::publish(path, pid, File::write_all)
+    }
+
+    fn publish(
+        path: PathBuf,
+        pid: i32,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
+    ) -> Result<Self> {
+        let name = path
+            .file_name()
+            .ok_or_else(|| bad("missing PID filename"))?
+            .to_owned();
+        let parent = open(
+            path.parent().ok_or_else(|| bad("missing PID directory"))?,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let mut file = File::from(openat(
+            &parent,
+            ".",
+            OFlags::TMPFILE | OFlags::RDWR | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o644),
+        )?);
+        let value = format!("{pid}\n");
+        write(&mut file, value.as_bytes())?;
+        if file.metadata()?.len() != value.len() as u64 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        // Never overwrite, even if a different owner arrived during the write.
+        // On any failure the unnamed inode goes away on close, without unlink.
+        linkat(&file, "", &parent, &name, AtFlags::EMPTY_PATH)?;
+        Ok(Self {
+            parent,
             name,
-            key: (md.dev(), md.ino()),
-            value: format!("{pid}\n"),
-        };
-        file.write_all(guard.value.as_bytes())?;
-        Ok(guard)
+            file,
+            value,
+        })
     }
 }
 impl Drop for PidFile {
     fn drop(&mut self) {
-        if let Ok(file) = OpenOptions::new()
-            .read(true)
-            .custom_flags(
-                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
-            )
-            .open(&self.name)
-            && let Ok(md) = file.metadata()
-            && (md.dev(), md.ino()) == self.key
-            && md.is_file()
+        // The longest i32, including its sign and newline, fits with room
+        // to detect extra data. Read the original, never a replacement.
+        let mut data = [0; 16];
+        if let Ok(md) = self.file.metadata()
+            && md.len() == self.value.len() as u64
+            && let Ok(n) = self.file.read_at(&mut data, 0)
+            && &data[..n] == self.value.as_bytes()
+            && let Ok(entry) = statat(&self.parent, &self.name, AtFlags::SYMLINK_NOFOLLOW)
+            && (entry.st_dev, entry.st_ino) == (md.dev(), md.ino())
         {
-            let mut value = String::new();
-            if file.take(32).read_to_string(&mut value).is_ok() && value == self.value {
-                let _ = fs::remove_file(&self.name);
-            }
+            // Linux has no compare-and-unlink. Require a trusted single
+            // writer in the PID directory during this final pair of calls.
+            let _ = unlinkat(&self.parent, &self.name, AtFlags::empty());
         }
     }
 }
@@ -372,5 +402,85 @@ impl Runtime {
             eprintln!("jail: poststop: {e}");
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn pid_publication_is_all_or_nothing_and_retryable() {
+        let dir = std::env::temp_dir().join(format!("ujail-write-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("child.pid");
+        let incomplete = PidFile::publish(path.clone(), 4321, |file, bytes| {
+            file.write_all(&bytes[..4])
+        });
+        assert_eq!(incomplete.err().unwrap().kind(), io::ErrorKind::WriteZero);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        for quota in 0..=5 {
+            let result = PidFile::publish(path.clone(), 4321, |file, bytes| {
+                assert_eq!(bytes, b"4321\n");
+                file.write_all(&bytes[..quota])?;
+                assert_eq!(file.metadata()?.len(), quota as u64);
+                // Even a complete record stays private until write returns.
+                assert_eq!(fs::read_dir(&dir)?.count(), 0);
+                if quota < bytes.len() {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                Ok(())
+            });
+            if quota < 5 {
+                assert_eq!(result.err().unwrap().kind(), io::ErrorKind::StorageFull);
+            } else {
+                let owner = result.unwrap();
+                assert_eq!(fs::read(&path).unwrap(), b"4321\n");
+                drop(owner);
+            }
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+            let retry = PidFile::create(path.clone(), 4321).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"4321\n");
+            drop(retry);
+            assert!(!path.try_exists().unwrap());
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn pid_lease_preserves_other_owners_and_edits() {
+        let dir = std::env::temp_dir().join(format!("ujail-owner-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("child.pid");
+        // A competing creator wins between staging and publication.
+        let result = PidFile::publish(path.clone(), 4321, |file, bytes| {
+            file.write_all(bytes)?;
+            fs::write(&path, "other")
+        });
+        assert_eq!(result.err().unwrap().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            PidFile::create(path.clone(), 4321).err().unwrap().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+        fs::remove_file(&path).unwrap();
+
+        // A replacement may have the same PID. A retained inode may have
+        // been edited in place. Neither is ours to delete.
+        for replace in [true, false] {
+            let lease = PidFile::create(path.clone(), 4321).unwrap();
+            let content = if replace {
+                fs::remove_file(&path).unwrap();
+                "4321\n"
+            } else {
+                "3210\n"
+            };
+            fs::write(&path, content).unwrap();
+            drop(lease);
+            assert_eq!(fs::read(&path).unwrap(), content.as_bytes());
+            fs::remove_file(&path).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
     }
 }

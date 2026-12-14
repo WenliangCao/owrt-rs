@@ -67,6 +67,17 @@ int main(int argc, char **argv)
     struct utsname name;
     struct stat st;
 
+    if (!strcmp(mode, "pid-quota")) {
+        CHECK(contents("/etc/ujail-guest", "DISPOSABLE\n"));
+        CHECK(argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1") ||
+                            !strcmp(argv[2], "128")));
+        rlim_t quota = strtoul(argv[2], NULL, 10);
+        struct rlimit lim = { quota, quota };
+        CHECK(setrlimit(RLIMIT_FSIZE, &lim) == 0);
+        execl("/sbin/ujail", "ujail", "-p", "-P", "/tmp/limited.pid", "--",
+              "/bin/probe", "marker", NULL);
+        return 2;
+    }
     if (!strcmp(mode, "inherited-ignore")) {
         CHECK(contents("/etc/ujail-guest", "DISPOSABLE\n"));
         CHECK(signal(SIGCHLD, SIG_IGN) != SIG_ERR);

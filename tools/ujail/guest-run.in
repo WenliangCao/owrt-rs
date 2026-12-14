@@ -285,6 +285,20 @@ refuse conflict -r /tmp/item:/sample -w /tmp/item:/sample -- /bin/probe marker
 refuse miss-required -p -E -- /bin/dne
 refuse busy-pid -p -P /tmp/item -- /bin/probe marker
 result preserve "$(cat /tmp/item)" shared
+# Pipes (not log files) keep diagnostics outside the regular-file quota.
+for quota in 0 1; do
+    out=$(/bin/probe pid-quota "$quota" 2>&1)
+    rc=$?
+    echo "$out"
+    test "$rc" = 1 && echo "$out" | grep -q '(os error 27)' &&
+        ! echo "$out" | grep -q PAYLOAD-STARTED && test ! -e /tmp/limited.pid
+    result "pid-quota-$quota" "$?" 0
+    out=$(/bin/probe pid-quota 128 2>&1)
+    rc=$?
+    echo "$out"
+    test "$rc" = 0 && echo "$out" | grep -q PAYLOAD-STARTED && test ! -e /tmp/limited.pid
+    result "pid-retry-$quota" "$?" 0
+done
 refuse unavailable-console -p -n lab -y -- /bin/probe marker
 refuse unavailable-net -p -n lab -N -- /bin/probe marker
 # OCI and external-root tests do not use host shares.

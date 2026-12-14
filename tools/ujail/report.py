@@ -11,6 +11,7 @@ COMMON = """h o p F s wpad ntpd dnsmasq network-user ntp-user files creds
 root-ro seccomp optional alias join reap-ready-USR1 reap-ready-TERM
 reap-ignore-TERM user-map extroot oci tmp-overlay persistent-overlay"""
 RUST = """joined-root pidfile-ready-USR1 pidfile-ready-TERM pidfile-ignore-TERM
+pid-quota-0 pid-retry-0 pid-quota-1 pid-retry-1
 fd static-filter repeat-layer relative lower-unchanged oci-hooks hookfail-clean
 timeout-clean missing-clean unrelated-clean noexec-clean noexec-hook invalid-clean
 reserved cancel-setup gated start running duplicate-start kill release
@@ -26,7 +27,7 @@ CLI = {
 }
 NETWORK = ["observed " + step for step in
            "console_set netns_updown add add reload netns_updown delete delete".split()]
-TESTS = {"platform": 20, "ubus": 89, "ujail": 19}
+TESTS = {"platform": 20, "ubus": 89, "ujail": 21}
 
 
 def need(predicate, msg):
@@ -160,6 +161,7 @@ def validate(logs, layout):
 
 def sensitivity(logs, layout):
     cases = [
+        ("only", "PASS rust pid-quota-1 ", None), ("lab", "PASS rust pid-retry-0 ", None),
         ("only", "PASS rust restrictions ", None), ("lab", "PASS rust private-sysctl ", None),
         ("only", "ONLY ", None), ("only", "PASS rust procd ", None),
         ("lab", "PASS rust static-filter", None), ("lab", "PASS c files", None),
