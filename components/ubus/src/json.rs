@@ -237,10 +237,21 @@ pub fn parse(input: &str) -> Result<Json, String> {
 }
 
 pub fn parse_bytes(input: &[u8]) -> Result<Json, String> {
+    parse_document(input, false)
+}
+
+/// Parse one document, rejecting repeated object keys at every depth.
+/// Policy consumers cannot safely select either the first or the last value.
+pub fn parse_unique(input: &[u8]) -> Result<Json, String> {
+    parse_document(input, true)
+}
+
+fn parse_document(input: &[u8], unique: bool) -> Result<Json, String> {
     let mut p = Parser {
         bytes: input,
         pos: 0,
         depth: 0,
+        unique,
     };
     p.skip_ws();
     let value = p.value()?;
@@ -262,6 +273,7 @@ pub fn parse_prefix_bytes(input: &[u8]) -> Result<Json, String> {
         bytes: input,
         pos: 0,
         depth: 0,
+        unique: false,
     };
     p.skip_ws();
     p.value()
@@ -380,6 +392,7 @@ struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
     depth: usize,
+    unique: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -474,7 +487,11 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     self.skip_ws();
                     let value = self.value()?;
+                    let before = members.entries.len();
                     members.insert(key, value, self.bytes.len() - self.pos);
+                    if self.unique && members.entries.len() == before {
+                        return Err("duplicate object member".into());
+                    }
                     self.skip_ws();
                     match self.peek() {
                         Some(b',') => self.pos += 1,
@@ -852,5 +869,20 @@ mod tests {
         assert_eq!(Json::Float(f64::NEG_INFINITY).to_compact(), "-inf");
         assert_eq!(Json::Float(f64::NAN).to_compact(), "nan");
         assert_eq!(Json::Float(-f64::NAN).to_compact(), "-nan");
+    }
+}
+
+#[cfg(test)]
+mod unique_members {
+    use super::*;
+    #[test]
+    fn only_policy_mode_rejects_repeated_decoded_keys() {
+        for input in [
+            br#"{"x":[{"id":1,"\u0069d":2}]}"#.as_slice(),
+            br#"{"x":0,"x":1}"#.as_slice(),
+        ] {
+            assert!(parse_unique(input).is_err());
+            assert!(parse_bytes(input).is_ok());
+        }
     }
 }
