@@ -118,7 +118,7 @@ def install(host, published, root, archives, mode, before):
     return len(changed)
 
 
-def squash(root, stage, mode):
+def squash(root, stage, mode, *, separate_owners=False):
     output = stage / f"{mode}.sq"
     mk = Path(os.environ.get("MKSQUASHFS", "mksquashfs"))
     un = mk.with_name("unsquashfs")
@@ -137,7 +137,8 @@ def squash(root, stage, mode):
     # isn't itself evidence about what the compression step retained.
     extracted = stage / f"{mode}-unpacked"
     sp.run([un, "-d", extracted, "-processors", "2", "-no-progress", output, "sbin/uci",
-            "sbin/validate_data", "sbin/kmodloader", "lib", "usr/libexec/owrt-stock/sbin"],
+            "sbin/validate_data", "sbin/kmodloader", "lib", "usr/libexec/owrt-stock/sbin",
+            *(["sbin", "etc/modules.conf", "usr/sbin"] if separate_owners else [])],
            stdout=sp.DEVNULL, check=True, env=env)
     for name in (UCI, CLI, DSO, BACKUP, "sbin/kmodloader"):
         expected = root / name
@@ -145,7 +146,8 @@ def squash(root, stage, mode):
         require(actual.exists() == expected.exists(), f"bad presence: {name}")
         if expected.is_file():
             require(digest(actual) == digest(expected), f"bad decompression: {name}")
-    require((extracted / UCI).samefile(extracted / CLI) == (mode != "baseline"), "archive links")
+    require((extracted / UCI).samefile(extracted / CLI) == (mode != "baseline" and not separate_owners),
+            "archive links")
     return {"used": size, "padded": output.stat().st_size, "sha256": digest(output)}
 
 
@@ -156,12 +158,12 @@ def sample(qemu, root, binary):
             "wrong validation entry")
 
 
-def recovery(root, qemu):
+def recovery(root, qemu, *, cli=CLI, backup=BACKUP, selector=SELECTOR, provider=DSO, verify=sample):
     """Exercise the actual selector in release BusyBox ash and a host shell."""
-    native, live, stock = root / UCI, root / CLI, root / BACKUP
+    native, live, stock = root / UCI, root / cli, root / backup
     baseline, candidate = digest(stock), digest(native)
-    release_script = (root / SELECTOR).read_text()
-    for key, path in (("live", CLI), ("native", UCI), ("stock", BACKUP), ("lib", "lib")):
+    release_script = (root / selector).read_text()
+    for key, path in (("live", cli), ("native", UCI), ("stock", backup), ("lib", "lib")):
         old = f"{key}=/{path}\n"
         require(release_script.count(old) == 1, "selector path drift")
         release_script = release_script.replace(old, key + "=" + shlex.quote(str(root / path)) + "\n")
@@ -182,7 +184,7 @@ def recovery(root, qemu):
             proc = sp.run([*shell, "-s", mode], input=(wrappers + fault + release_script).encode(),
                           timeout=60, capture_output=True)
             require((proc.returncode == 0) == success, f"selector: {mode} {proc.returncode} {proc.stderr}")
-            require(not list(live.parent.glob("validate_data.??????")), "staging data left behind")
+            require(not list(live.parent.glob(cli.name + ".??????")), "staging data left behind")
 
         initial = live.stat().st_ino
         select("invalid", False)
@@ -191,7 +193,7 @@ def recovery(root, qemu):
         for applet in ("cp", "sync", "mv"):
             select("stock", False, applet + "() { return 7; }\n")
             require(live.stat().st_ino == initial and digest(live) == candidate, "torn update")
-        for path in (stock, root / DSO):
+        for path in (stock, root / provider):
             data = path.read_bytes()
             path.write_bytes(b"wrong")
             select("stock", False)
@@ -200,7 +202,7 @@ def recovery(root, qemu):
         select("stock")
         require(not live.samefile(stock) and digest(live) == baseline and digest(native) == candidate,
                 "coupled stock restoration")
-        sample(qemu, root, live)
+        verify(qemu, root, live)
         current = live.stat().st_ino
         select("stock")
         require(current == live.stat().st_ino, "unnecessary stock rewrite")
@@ -215,16 +217,16 @@ def recovery(root, qemu):
         select("stock")
         select("native")
         require(live.samefile(native), "normal activation did not reuse native ELF")
-        sample(qemu, root, live)
+        verify(qemu, root, live)
     # Model generic recovery's last rename. A symlink here would now
     # accidentally execute the C UCI program for a validation request.
     replacement = native.with_name("uci-replacement")
     shutil.copy2(root / "usr/libexec/owrt-stock/sbin/uci", replacement)
     replacement.replace(native)
-    sample(qemu, root, live)
+    verify(qemu, root, live)
     select("stock")
     select("native", False)
-    sample(qemu, root, live)
+    verify(qemu, root, live)
     print("verified independent restore, idempotence, link/copy failures, provider drift and stock re-entry")
 
 
