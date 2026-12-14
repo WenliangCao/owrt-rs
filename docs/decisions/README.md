@@ -8,7 +8,7 @@
 | [0002](0002-correct-dotted-name-contract-boundary.md) | 含点配置文件名以 `uci show` 的实际结果为准 | 有效 |
 | [0003](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/decisions/0003-delegate-uci-normalization-in-r1.md) | reload-config 调用外部 `uci`/`md5sum` | 已被 0022 取代 |
 | [0004](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/decisions/0004-use-a-reboot-volatile-bind-mount-switch.md) | bind mount 开关 | 已被 0022 取代 |
-| [0005](0005-commit-the-runtime-baseline-atomically.md) | `config.md5` 原子提交 | 有效 |
+| [0005](0005-commit-the-runtime-baseline-atomically.md) | `config.md5` 原子提交；另见 [0047](0047-native-entropy.md) 熵服务、种子与就绪边界（仅候选） | 有效 |
 | [0006](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/decisions/0006-use-a-no-disassembly-device-validation-profile.md) | 无拆机验证边界 | 已被 0022 取代，硬件边界并入第 6 条 |
 | [0007](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/decisions/0007-r05-boot-enable-and-syslog-trace.md) | reload-config 开机接管 | 已被 0022 取代 |
 | [0008](0008-replace-logd-with-rust-and-own-ubus-library.md) | logd 与自有 ubus 库 | 部分有效 |

@@ -1,0 +1,963 @@
+{
+  "baseline": [
+    "frequency 24000000",
+    "cli 0 24",
+    "normal 0 13",
+    "idle 0 744 -1 744 0 0 1465768579 0",
+    "service 0 TERM 0",
+    "service 0 INT 0",
+    "procd 0",
+    "accepted"
+  ],
+  "bench": {
+    "get1": {
+      "cpu_us": {
+        "change_pct": 4.63,
+        "direction": "unresolved",
+        "floor_pct": 16.13,
+        "native": {
+          "blocks": [
+            8285.0,
+            8153.0,
+            8590.5
+          ],
+          "mad": 45.5,
+          "median": 8263.0
+        },
+        "release": {
+          "blocks": [
+            8484.5,
+            7880.0,
+            7092.5
+          ],
+          "mad": 424.5,
+          "median": 7897.5
+        }
+      },
+      "elapsed_us": {
+        "change_pct": 0.89,
+        "direction": "unresolved",
+        "floor_pct": 19.57,
+        "native": {
+          "blocks": [
+            9924.0,
+            10218.0,
+            10801.5
+          ],
+          "mad": 165.5,
+          "median": 10121.5
+        },
+        "release": {
+          "blocks": [
+            10686.5,
+            9509.5,
+            9550.5
+          ],
+          "mad": 654.5,
+          "median": 10032.0
+        }
+      },
+      "involuntary": {
+        "native": {
+          "blocks": [
+            1.0,
+            0.5,
+            0.5
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            0.5,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        }
+      },
+      "peak_kib": {
+        "native": {
+          "blocks": [
+            256.0,
+            324.0,
+            256.0
+          ],
+          "mad": 0.0,
+          "median": 256.0
+        },
+        "release": {
+          "blocks": [
+            548.0,
+            566.0,
+            548.0
+          ],
+          "mad": 0.0,
+          "median": 548.0
+        }
+      },
+      "tasks": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        }
+      },
+      "voluntary": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        }
+      }
+    },
+    "get512": {
+      "cpu_us": {
+        "change_pct": -37.44,
+        "direction": "lower",
+        "floor_pct": 18.78,
+        "native": {
+          "blocks": [
+            3839.5,
+            4659.0,
+            4265.5
+          ],
+          "mad": 267.0,
+          "median": 4265.5
+        },
+        "release": {
+          "blocks": [
+            7237.0,
+            7344.5,
+            6818.0
+          ],
+          "mad": 242.0,
+          "median": 6818.0
+        }
+      },
+      "elapsed_us": {
+        "change_pct": -31.81,
+        "direction": "lower",
+        "floor_pct": 14.0,
+        "native": {
+          "blocks": [
+            5175.0,
+            5740.0,
+            5225.5
+          ],
+          "mad": 248.5,
+          "median": 5324.5
+        },
+        "release": {
+          "blocks": [
+            8203.5,
+            8335.0,
+            7808.0
+          ],
+          "mad": 284.5,
+          "median": 7808.0
+        }
+      },
+      "involuntary": {
+        "native": {
+          "blocks": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "mad": 0.5,
+          "median": 0.5
+        },
+        "release": {
+          "blocks": [
+            1.0,
+            0.5,
+            0.5
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        }
+      },
+      "peak_kib": {
+        "native": {
+          "blocks": [
+            256.0,
+            324.0,
+            256.0
+          ],
+          "mad": 0.0,
+          "median": 256.0
+        },
+        "release": {
+          "blocks": [
+            612.0,
+            612.0,
+            612.0
+          ],
+          "mad": 64.0,
+          "median": 612.0
+        }
+      },
+      "tasks": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        }
+      },
+      "voluntary": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        }
+      }
+    },
+    "get65536": {
+      "cpu_us": {
+        "change_pct": -8.38,
+        "direction": "lower",
+        "floor_pct": 7.22,
+        "native": {
+          "blocks": [
+            39271.0,
+            43018.5,
+            40240.0
+          ],
+          "mad": 969.0,
+          "median": 40240.0
+        },
+        "release": {
+          "blocks": [
+            45548.5,
+            46340.0,
+            43917.0
+          ],
+          "mad": 760.0,
+          "median": 43920.0
+        }
+      },
+      "elapsed_us": {
+        "change_pct": -8.42,
+        "direction": "lower",
+        "floor_pct": 6.08,
+        "native": {
+          "blocks": [
+            40901.5,
+            44617.5,
+            41612.0
+          ],
+          "mad": 710.5,
+          "median": 41612.0
+        },
+        "release": {
+          "blocks": [
+            47803.0,
+            47770.0,
+            45259.5
+          ],
+          "mad": 920.5,
+          "median": 45439.5
+        }
+      },
+      "involuntary": {
+        "native": {
+          "blocks": [
+            2.5,
+            4.0,
+            3.5
+          ],
+          "mad": 0.5,
+          "median": 3.5
+        },
+        "release": {
+          "blocks": [
+            2.5,
+            3.0,
+            2.5
+          ],
+          "mad": 0.0,
+          "median": 3.0
+        }
+      },
+      "peak_kib": {
+        "native": {
+          "blocks": [
+            256.0,
+            324.0,
+            256.0
+          ],
+          "mad": 0.0,
+          "median": 256.0
+        },
+        "release": {
+          "blocks": [
+            612.0,
+            574.0,
+            612.0
+          ],
+          "mad": 26.0,
+          "median": 574.0
+        }
+      },
+      "tasks": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        }
+      },
+      "voluntary": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        }
+      }
+    },
+    "keep_default": {
+      "cpu_us": {
+        "change_pct": -71.39,
+        "direction": "lower",
+        "floor_pct": 16.16,
+        "native": {
+          "blocks": [
+            10837.5,
+            8003.5,
+            7955.5
+          ],
+          "mad": 436.0,
+          "median": 8095.5
+        },
+        "release": {
+          "blocks": [
+            28294.5,
+            28826.0,
+            28368.5
+          ],
+          "mad": 1216.5,
+          "median": 28294.5
+        }
+      },
+      "elapsed_us": {
+        "change_pct": -68.68,
+        "direction": "lower",
+        "floor_pct": 15.74,
+        "native": {
+          "blocks": [
+            12530.5,
+            9331.5,
+            9347.0
+          ],
+          "mad": 490.5,
+          "median": 9347.0
+        },
+        "release": {
+          "blocks": [
+            29844.0,
+            30374.0,
+            29748.0
+          ],
+          "mad": 1286.0,
+          "median": 29844.0
+        }
+      },
+      "involuntary": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            0.5
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            6.0,
+            5.5,
+            5.5
+          ],
+          "mad": 0.0,
+          "median": 6.0
+        }
+      },
+      "peak_kib": {
+        "native": {
+          "blocks": [
+            396.0,
+            396.0,
+            396.0
+          ],
+          "mad": 0.0,
+          "median": 396.0
+        },
+        "release": {
+          "blocks": [
+            1010.0,
+            1014.0,
+            1014.0
+          ],
+          "mad": 58.0,
+          "median": 1010.0
+        }
+      },
+      "tasks": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            3.0,
+            3.0,
+            3.0
+          ],
+          "mad": 0.0,
+          "median": 3.0
+        }
+      },
+      "voluntary": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            5.5,
+            5.5,
+            6.0
+          ],
+          "mad": 0.0,
+          "median": 6.0
+        }
+      }
+    },
+    "preinit": {
+      "cpu_us": {
+        "change_pct": -63.51,
+        "direction": "unresolved",
+        "floor_pct": 162.61,
+        "native": {
+          "blocks": [
+            49531.5,
+            55268.5,
+            46478.0
+          ],
+          "mad": 5362.0,
+          "median": 48466.5
+        },
+        "release": {
+          "blocks": [
+            134190.5,
+            128609.5,
+            129363.5
+          ],
+          "mad": 71983.0,
+          "median": 132804.0
+        }
+      },
+      "elapsed_us": {
+        "change_pct": -65.28,
+        "direction": "unresolved",
+        "floor_pct": 170.54,
+        "native": {
+          "blocks": [
+            53004.0,
+            58161.0,
+            48253.0
+          ],
+          "mad": 5729.5,
+          "median": 50285.5
+        },
+        "release": {
+          "blocks": [
+            146148.5,
+            140882.0,
+            141614.5
+          ],
+          "mad": 82322.0,
+          "median": 144815.0
+        }
+      },
+      "involuntary": {
+        "native": {
+          "blocks": [
+            7.0,
+            6.5,
+            5.5
+          ],
+          "mad": 1.0,
+          "median": 6.0
+        },
+        "release": {
+          "blocks": [
+            16.0,
+            15.5,
+            16.0
+          ],
+          "mad": 4.5,
+          "median": 15.5
+        }
+      },
+      "peak_kib": {
+        "native": {
+          "blocks": [
+            1012.0,
+            1036.0,
+            1034.0
+          ],
+          "mad": 42.0,
+          "median": 1032.0
+        },
+        "release": {
+          "blocks": [
+            1014.0,
+            1032.0,
+            1032.0
+          ],
+          "mad": 46.0,
+          "median": 1032.0
+        }
+      },
+      "tasks": {
+        "native": {
+          "blocks": [
+            2.0,
+            2.0,
+            2.0
+          ],
+          "mad": 0.0,
+          "median": 2.0
+        },
+        "release": {
+          "blocks": [
+            4.0,
+            4.0,
+            4.0
+          ],
+          "mad": 0.0,
+          "median": 4.0
+        }
+      },
+      "voluntary": {
+        "native": {
+          "blocks": [
+            3.0,
+            3.0,
+            3.0
+          ],
+          "mad": 0.0,
+          "median": 3.0
+        },
+        "release": {
+          "blocks": [
+            9.0,
+            9.0,
+            9.0
+          ],
+          "mad": 0.0,
+          "median": 9.0
+        }
+      }
+    },
+    "rotate_create": {
+      "cpu_us": {
+        "change_pct": -65.36,
+        "direction": "lower",
+        "floor_pct": 16.89,
+        "native": {
+          "blocks": [
+            67882.5,
+            63195.0,
+            60772.5
+          ],
+          "mad": 2099.5,
+          "median": 63628.5
+        },
+        "release": {
+          "blocks": [
+            192730.0,
+            174145.5,
+            174894.5
+          ],
+          "mad": 10341.5,
+          "median": 183660.0
+        }
+      },
+      "elapsed_us": {
+        "change_pct": -56.14,
+        "direction": "lower",
+        "floor_pct": 18.7,
+        "native": {
+          "blocks": [
+            86575.5,
+            85128.5,
+            81371.5
+          ],
+          "mad": 3472.0,
+          "median": 83661.5
+        },
+        "release": {
+          "blocks": [
+            200560.0,
+            180676.5,
+            181607.5
+          ],
+          "mad": 11890.0,
+          "median": 190726.5
+        }
+      },
+      "involuntary": {
+        "native": {
+          "blocks": [
+            6.5,
+            6.0,
+            5.0
+          ],
+          "mad": 1.0,
+          "median": 5.5
+        },
+        "release": {
+          "blocks": [
+            35.5,
+            32.0,
+            32.0
+          ],
+          "mad": 2.0,
+          "median": 33.5
+        }
+      },
+      "peak_kib": {
+        "native": {
+          "blocks": [
+            396.0,
+            396.0,
+            396.0
+          ],
+          "mad": 0.0,
+          "median": 396.0
+        },
+        "release": {
+          "blocks": [
+            1076.0,
+            1078.0,
+            1078.0
+          ],
+          "mad": 2.0,
+          "median": 1078.0
+        }
+      },
+      "tasks": {
+        "native": {
+          "blocks": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mad": 0.0,
+          "median": 1.0
+        },
+        "release": {
+          "blocks": [
+            13.0,
+            13.0,
+            13.0
+          ],
+          "mad": 0.0,
+          "median": 13.0
+        }
+      },
+      "voluntary": {
+        "native": {
+          "blocks": [
+            7.0,
+            7.0,
+            7.0
+          ],
+          "mad": 0.0,
+          "median": 7.0
+        },
+        "release": {
+          "blocks": [
+            26.5,
+            26.5,
+            26.5
+          ],
+          "mad": 0.5,
+          "median": 26.5
+        }
+      }
+    }
+  },
+  "counts": {
+    "C": [
+      0,
+      0
+    ],
+    "Rust": [
+      0,
+      0
+    ],
+    "create": [
+      50,
+      7119
+    ],
+    "keep": [
+      33,
+      1223
+    ],
+    "preinit": [
+      34,
+      1279
+    ]
+  },
+  "dual": [
+    "frequency 24000000",
+    "cli 0 24",
+    "normal 0 13",
+    "idle 0 752 -1 752 0 0 895847786 0",
+    "service 0 TERM 0",
+    "service 0 INT 0",
+    "pivot native",
+    "pivot stock",
+    "selected 1",
+    "cli 1 24",
+    "normal 1 13",
+    "idle 1 356 -1 356 0 0 748245204 0",
+    "service 1 TERM 0",
+    "service 1 INT 0",
+    "faults 3",
+    "safe 40",
+    "procd 0",
+    "cli 2 24",
+    "normal 2 13",
+    "restored 1",
+    "accepted"
+  ],
+  "health": [
+    "frequency 62500000",
+    "cli 0 24",
+    "normal 0 13",
+    "idle 0 812 -1 812 0 0 1104432976 0",
+    "service 0 TERM 0",
+    "service 0 INT 0",
+    "pivot native",
+    "pivot stock",
+    "selected 1",
+    "cli 1 24",
+    "normal 1 13",
+    "health 1 9 255",
+    "health 1 9 255",
+    "faults 3",
+    "safe 40",
+    "cli 2 24",
+    "normal 2 13",
+    "restored 1",
+    "accepted"
+  ],
+  "only": [
+    "frequency 24000000",
+    "cli 1 24",
+    "normal 1 13",
+    "idle 1 352 -1 352 0 0 665163703 0",
+    "service 1 TERM 0",
+    "service 1 INT 0",
+    "faults 3",
+    "safe 40",
+    "procd 0",
+    "accepted"
+  ],
+  "pivot": {
+    "baseline": {
+      "first": [
+        "disk",
+        "rom",
+        "baseline",
+        "source",
+        "mounted",
+        "ready",
+        "durable",
+        "complete"
+      ],
+      "warm": [
+        "disk",
+        "rom",
+        "baseline",
+        "source",
+        "mounted",
+        "warm",
+        "ready",
+        "durable",
+        "complete"
+      ]
+    },
+    "control_shared": {
+      "first": [
+        "disk",
+        "rom",
+        "control_shared",
+        "source",
+        "mounted",
+        "ready",
+        "durable",
+        "complete"
+      ],
+      "warm": [
+        "disk",
+        "rom",
+        "control_shared",
+        "source",
+        "mounted",
+        "warm",
+        "ready",
+        "durable",
+        "shared_dispatch",
+        "pending_rejected",
+        "reset_rejected",
+        "complete"
+      ]
+    },
+    "installed_stock": {
+      "first": [
+        "disk",
+        "rom",
+        "installed_stock",
+        "source",
+        "mounted",
+        "selected",
+        "ready",
+        "durable",
+        "complete"
+      ],
+      "warm": [
+        "disk",
+        "rom",
+        "installed_stock",
+        "source",
+        "mounted",
+        "warm",
+        "ready",
+        "durable",
+        "pending_rejected",
+        "reset_rejected",
+        "restored",
+        "complete"
+      ]
+    },
+    "native_only": {
+      "first": [
+        "disk",
+        "rom",
+        "native_only",
+        "source",
+        "mounted",
+        "ready",
+        "durable",
+        "complete"
+      ],
+      "warm": [
+        "disk",
+        "rom",
+        "native_only",
+        "source",
+        "mounted",
+        "warm",
+        "ready",
+        "durable",
+        "pending_rejected",
+        "reset_rejected",
+        "complete"
+      ]
+    }
+  }
+}

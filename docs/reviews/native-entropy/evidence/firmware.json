@@ -1,0 +1,20 @@
+{
+  "dtb_sha256": "5ebbe0671eabe9b16f08573a6bc26192d7552e7447aadbc4c8a090c5b2ee1f3f",
+  "fit_sha256": "abc43bdc4368f888277164ef39e6214cea9080998473bd8c6ed9bd507c39dafb",
+  "kernel_bytes": 4351864,
+  "kernel_sha256": "a283797697b02dde89c70260c1d0ac350edd1e6360e1c04e2b743a4228f5f0ba",
+  "kernel_string_offsets": {
+    "IKCFG_ST": -1,
+    "hwrng": 11115048,
+    "jitterentropy": 11009336,
+    "mediatek,mt7981-rng": 10330608,
+    "random: crng init done": 11114642,
+    "rng_current": 11115168,
+    "smccc_trng": 11273928
+  },
+  "root_bytes": 10207232,
+  "sysupgrade_bytes": 14571808,
+  "trng": {
+    "compatible": "mediatek,mt7981-rng"
+  }
+}

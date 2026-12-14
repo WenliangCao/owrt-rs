@@ -1,0 +1,12 @@
+sys
+dev
+disk
+ready
+fs
+mounted
+allocation C 0 0
+allocation Rust 0 0
+allocation create 50 7119
+allocation keep 33 1223
+allocation preinit 34 1279
+counted

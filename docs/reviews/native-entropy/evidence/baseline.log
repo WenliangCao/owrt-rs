@@ -1,0 +1,22 @@
+sys
+dev
+disk
+ready
+fs
+mounted
+frequency 24000000
+at cli
+cli 0 24
+at normal
+normal 0 13
+at daemon
+idle 0 744 -1 744 0 0 1465768579 0
+service 0 TERM 0
+at daemon
+service 0 INT 0
+at procd
+at start
+at list
+at seedlist
+procd 0
+accepted

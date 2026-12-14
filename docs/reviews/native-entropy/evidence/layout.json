@@ -1,0 +1,313 @@
+{
+  "elf": {
+    "native": {
+      "bytes": 450712,
+      "sections": {
+        ".bss": 3864,
+        ".data": 2900,
+        ".data.rel.ro": 8008,
+        ".rodata": 32824,
+        ".text": 356032
+      },
+      "sha256": "f9f9dc0da8a4b71c5c553b5cec3b23cb042e72f36acfe7b3ef01dfb34ec78eea"
+    },
+    "shared": {
+      "bytes": 549072,
+      "sections": {
+        ".bss": 3872,
+        ".data": 2956,
+        ".data.rel.ro": 10056,
+        ".rodata": 35416,
+        ".text": 436368
+      },
+      "sha256": "fd647d741a8dcd2165b0b10499e324ab44d2e52a02b159f0a97d8bc284e2f020"
+    },
+    "uci": {
+      "bytes": 499872,
+      "sections": {
+        ".bss": 3848,
+        ".data": 2956,
+        ".data.rel.ro": 9864,
+        ".rodata": 32560,
+        ".text": 395572
+      },
+      "sha256": "43ddf54bf7bdc76642b946d6fe8d06d924beaab7776033c759844079f97a2161"
+    }
+  },
+  "inventory": {
+    "elf_count": 173,
+    "getrandom_symbols": {
+      "lib/libc.so": {
+        "absolute_cli_path": false,
+        "definition": true,
+        "import": false
+      },
+      "lib/libpreload-seccomp.so": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": false
+      },
+      "lib/libustream-ssl.so": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": true
+      },
+      "sbin/ujail": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": false
+      },
+      "sbin/utrace": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": false
+      },
+      "usr/bin/apk": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": true
+      },
+      "usr/bin/getrandom": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": false
+      },
+      "usr/lib/libjson-c.so.5.4.0": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": true
+      },
+      "usr/libexec/owrt-stock/sbin/ubusd": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": true
+      },
+      "usr/libexec/owrt-stock/usr/sbin/odhcpd": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": true
+      },
+      "usr/sbin/dropbear": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": true
+      },
+      "usr/sbin/px5g": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": true
+      },
+      "usr/sbin/ubihealthd": {
+        "absolute_cli_path": false,
+        "definition": false,
+        "import": true
+      }
+    },
+    "links": {
+      "sbin/urngd": [
+        "libc.so",
+        "libgcc_s.so.1",
+        "libubox.so.20260213"
+      ],
+      "usr/bin/getrandom": [
+        "libc.so",
+        "libgcc_s.so.1"
+      ]
+    },
+    "original": {
+      "getrandom": {
+        "depends": [
+          "libc"
+        ],
+        "name": "getrandom",
+        "version": "2025.10.30~6f78fa49-r1"
+      },
+      "urandom-seed": {
+        "depends": [
+          "getrandom",
+          "libc"
+        ],
+        "name": "urandom-seed",
+        "version": "3"
+      },
+      "urngd": {
+        "depends": [
+          "libc",
+          "libubox20260213"
+        ],
+        "name": "urngd",
+        "version": "2025.10.03~f17e33d9-r1"
+      }
+    },
+    "other_needed": {
+      "libc.so": 104,
+      "libgcc_s.so.1": 102,
+      "libubox.so.20260213": 49
+    },
+    "package_consumers": {
+      "busybox": 1,
+      "getrandom": 1,
+      "libc": 109,
+      "libgcc1": 1,
+      "libubox20260213": 34,
+      "urandom-seed": 0,
+      "urngd": 0
+    },
+    "string_mentions": {
+      "bin/config_generate": [
+        "urandom_seed"
+      ],
+      "etc/apk/world": [
+        "urngd",
+        "getrandom"
+      ],
+      "etc/init.d/urandom_seed": [
+        "urandom_seed"
+      ],
+      "etc/init.d/urngd": [
+        "urngd"
+      ],
+      "lib/apk/db/installed": [
+        "urngd",
+        "getrandom",
+        "urandom_seed",
+        "urandom.seed"
+      ],
+      "lib/apk/packages/getrandom.list": [
+        "getrandom"
+      ],
+      "lib/apk/packages/urandom-seed.list": [
+        "urandom_seed"
+      ],
+      "lib/apk/packages/urngd.list": [
+        "urngd"
+      ],
+      "lib/libc.so": [
+        "getrandom"
+      ],
+      "lib/libpreload-seccomp.so": [
+        "getrandom"
+      ],
+      "lib/libustream-ssl.so": [
+        "getrandom"
+      ],
+      "lib/preinit/81_urandom_seed": [
+        "urandom_seed",
+        "urandom.seed"
+      ],
+      "sbin/sysupgrade": [
+        "urandom.seed"
+      ],
+      "sbin/ujail": [
+        "getrandom"
+      ],
+      "sbin/urandom_seed": [
+        "getrandom",
+        "urandom_seed",
+        "urandom.seed"
+      ],
+      "sbin/urngd": [
+        "urngd"
+      ],
+      "sbin/utrace": [
+        "getrandom"
+      ],
+      "usr/bin/apk": [
+        "getrandom"
+      ],
+      "usr/bin/getrandom": [
+        "getrandom"
+      ],
+      "usr/lib/libjson-c.so.5.4.0": [
+        "getrandom"
+      ],
+      "usr/libexec/owrt-stock/sbin/ubusd": [
+        "getrandom"
+      ],
+      "usr/libexec/owrt-stock/usr/sbin/odhcpd": [
+        "getrandom"
+      ],
+      "usr/sbin/dropbear": [
+        "getrandom"
+      ],
+      "usr/sbin/px5g": [
+        "getrandom"
+      ],
+      "usr/sbin/ubihealthd": [
+        "getrandom"
+      ]
+    }
+  },
+  "lifecycle": {
+    "getrandom:post-upgrade": "f61e85ae4291dc8aaea63fdae46d96089af93206c004b75a8b49af6522398514",
+    "getrandom:pre-deinstall": "5f9398e51b0b9058a1d039204127285336d4e272158ab8c8125ef6dd3fb80465",
+    "urandom-seed:post-upgrade": "5ea210c76e78322b534425dc988a717fe3069f2027ef14e1a190436444949a81",
+    "urandom-seed:pre-deinstall": "dfa8aebf7ef50f755932b46b2bca9997fd6d83679fbdc659f5a95a2440cd81dd",
+    "urngd:post-upgrade": "dce8ff616a161b7d8054623fc53323c0e51211f0f0c2544432488c5c4827ba2d",
+    "urngd:pre-deinstall": "32012795559c57240109448e738b91dd60c376ac258f300f8a488bcad6ac29e2"
+  },
+  "profiles": {
+    "baseline": {
+      "bytes": 10206456,
+      "sha256": "3749b265fcfe5717ba78722df13d1cf65cc5963dafccb13050e75515a8826050"
+    },
+    "control_separate": {
+      "bytes": 10389264,
+      "sha256": "92ed533b59b8481e6c75d3e6a8ed2f3ef632a4995a3c80b73419bf09d07bd83f"
+    },
+    "control_shared": {
+      "bytes": 10223444,
+      "sha256": "baf1d2ddc78a5eeee104afc1682d06d10e7ec6536bff0114069855ea56e67b6c"
+    },
+    "installed_stock": {
+      "bytes": 10396492,
+      "sha256": "01e506d3c3500ae75907bb0d155380fff69059418cc592985db53e89d3193aa2"
+    },
+    "native_fallback": {
+      "bytes": 10396512,
+      "sha256": "3a661483eba664d61300a6fcf80f5109a547a4e7b963c30c4c5a80a65721647e"
+    },
+    "native_only": {
+      "bytes": 10384904,
+      "sha256": "c51c410c1f926c74dede1c5ad2d98939b42e5501764835a940c3299752cb9367"
+    }
+  },
+  "transactions": {
+    "fallback": {
+      "getrandom-2025.10.30~6f78fa49-r947.apk": {
+        "bytes": 2302,
+        "sha256": "beb47015d41f96c222a56d67b7192ffacd6c22f23cdf509dc9030162ece18df8"
+      },
+      "owrt-entropy-core-0.1.0-r947.apk": {
+        "bytes": 237996,
+        "sha256": "7fff7fe0e35004fd130edf1026fcc440e66f802ff092d94cd2d37fa18360c65a"
+      },
+      "urandom-seed-3-r947.apk": {
+        "bytes": 2105,
+        "sha256": "1da63bb48eda02e354f3a4cb627b656f51bf6435af59d0b0961af06ae0a25721"
+      },
+      "urngd-2025.10.03~f17e33d9-r947.apk": {
+        "bytes": 8553,
+        "sha256": "3fd3be47c9f9a58841e20f33653d9ed7916f1a6ba2bd5cba5f9a7fc1efb71afe"
+      }
+    },
+    "native-only": {
+      "getrandom-2025.10.30~6f78fa49-r948.apk": {
+        "bytes": 791,
+        "sha256": "5bb42f6b8e70bef96b0515d90cbf147e6c26496801cd6939360341c944b86257"
+      },
+      "owrt-entropy-core-0.1.0-r948.apk": {
+        "bytes": 235793,
+        "sha256": "5ec648f5925b04edaea4da5bb88295c1475bac418a8130dc300a81d3beb37043"
+      },
+      "urandom-seed-3-r948.apk": {
+        "bytes": 1279,
+        "sha256": "7919de64984bf856486334cd90591821496911f3b4e0c0b2f23f55126157012f"
+      },
+      "urngd-2025.10.03~f17e33d9-r948.apk": {
+        "bytes": 1260,
+        "sha256": "832706d515dc0501dd77dbba766055cf9b213925d580d5cfd5265d883458bb65"
+      }
+    }
+  }
+}
