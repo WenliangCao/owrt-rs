@@ -220,6 +220,7 @@ def reproduce(a, work):
     )
     run(test("body_tail", "--control", program), a.out / "body-tail.json")
     if a.probe:
+        run(test("control_probe", "--control", program), a.out / "control-probe.json")
         run(test("tls_probe", "--control", program), a.out / "tls-probe.json")
         run(test("tail_probe"), a.out / "tail-probe.json")
         run(test("edge_probe"), a.out / "edge-probe.json")

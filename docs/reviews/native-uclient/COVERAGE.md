@@ -105,7 +105,9 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
   解析、超时或早断；5 证书/主机名；8 HTTP、恢复、认证或重定向。对照中一次 host
   OpenSSL 验过期证书时同步回报错误，导致 `uclient-fetch.c:950–957` 在进入 uloop 前
   返回 4 而非通常的 5。另做 3 类证书 × TLS 1.2/1.3 × 80 次：480 次均无应用请求，
-  其中 1 次 1.3 缺根同样提前返回 4。仅 host C 控制接受指定证书原因和逐字的
+  其中 1 次 1.3 缺根同样提前返回 4。用本轮 C 对照再做[480 次独立复验](control-probe.json)（`--probe`），
+  全部返回 5，仍无应用请求；不能以稀有分支未出现否定上一轮，也不把上轮频率当成稳定概率。
+  仅 host C 控制接受指定证书原因和逐字的
   `Failed to send request: Unknown error -1` 组合；这种事件另记在各输出 JSON。
   不放宽 guest C、任何 Rust、HTTP 请求数、文件或内容要求，`test_report.py` 含负对照。
 
