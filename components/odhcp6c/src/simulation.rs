@@ -757,3 +757,154 @@ fn router_restart_pairing_does_not_cross_reset_or_withdrawal() {
         assert!(d.router_phase != RouterPhase::Reacquiring);
     }
 }
+
+#[test]
+fn running_bound_does_not_replay_teardown_on_router_refresh() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::{fs, io::Write, os::unix::fs::PermissionsExt, time::Duration};
+
+    let root = std::env::temp_dir().join(format!("odhcp6c-refresh-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let script = root.join("callback");
+    let log = root.join("callback.out");
+    let ready = root.join("callback.ready");
+    let fifo = root.join("callback.wait");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+printf '%s|%s|%s\n' "$2" "$ADDRESSES" "$RA_ROUTES" >> "$0.out"
+if [ "$2" = bound ] && [ -p "$0.wait" ] && [ ! -e "$0.ready" ]; then
+    trap '' TERM
+    exec 3< "$0.wait"
+    : > "$0.ready"
+    # EOF must also record completion: simply dropping the writer is
+    # not proof that the driver's cancellation deadline was enforced.
+    read -r resume <&3
+    : > "$0.finished"
+fi
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+
+    for (mode, flags, preference, metric) in [
+        ("fast", "-m60", 0xc8, Some(384)),
+        ("fast", "-m0", 0xc0, Some(512)),
+        ("slow", "-m60", 0xc8, Some(384)),
+        ("slow", "-m0", 0xc0, Some(512)),
+        ("slow", "-m60", 0xc0, None),
+        ("stuck", "-m60", 0xc8, Some(640)),
+        ("withdraw", "-m60", 0xc8, None),
+        ("stop", "-m60", 0xc8, None),
+    ] {
+        let mut c = config(flags);
+        c.script = Some(script.to_str().unwrap().to_owned());
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        let mut ra = first_connect_ra(true);
+        io.ra.push_back(ra.clone());
+        run(&mut d, &mut io, 4);
+        d.hooks.finish_test_child();
+        io.dhcp.push_back(lease(&d, &io, 9, 255));
+        run(&mut d, &mut io, 5);
+        let mut gate = (mode != "fast").then(|| {
+            mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&fifo)
+                .unwrap()
+        });
+        io.dhcp.push_back(lease(&d, &io, 9, 0));
+        run(&mut d, &mut io, 6);
+        if gate.is_some() {
+            // The first setup was observed, but the child has NOT exited.
+            let start = std::time::Instant::now();
+            while !ready.exists() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        } else {
+            d.hooks.finish_test_child();
+        }
+        ra[5] = preference;
+        io.ra.push_back(ra.clone());
+        run(&mut d, &mut io, 7);
+        let finished = root.join("callback.finished");
+        match mode {
+            "fast" => (),
+            "slow" => {
+                writeln!(gate.as_mut().unwrap(), "done").unwrap();
+                d.hooks.finish_test_child();
+                assert!(finished.exists());
+                fs::remove_file(finished).unwrap();
+            }
+            "stuck" | "withdraw" | "stop" => {
+                assert_eq!(d.hooks.next(), Time(8000));
+                if mode == "stuck" {
+                    // Newer snapshot, same drain deadline. TERM is ignored.
+                    ra[5] = 0xd8;
+                    io.ra.push_back(ra);
+                    d.turn(
+                        &mut io,
+                        Time(7500),
+                        Ready {
+                            ra: true,
+                            ..Ready::default()
+                        },
+                        Signals::default(),
+                    )
+                    .unwrap();
+                    assert_eq!(d.hooks.next(), Time(8000));
+                    d.service_hooks(Time(8000));
+                    assert_eq!(d.hooks.next(), Time(9000));
+                    d.service_hooks(Time(9000));
+                } else {
+                    d.unbind(&mut io, Time(7500), true);
+                    if mode == "stop" {
+                        d.publish(Time(7500), Action::Stopped);
+                    }
+                    assert_eq!(d.hooks.next(), Time(8500));
+                    d.service_hooks(Time(8500));
+                }
+                assert_eq!(d.hooks.next(), Time(u64::MAX));
+                drop(gate.take());
+                d.hooks.finish_test_child();
+                assert!(!finished.exists());
+            }
+            _ => unreachable!(),
+        }
+        drop(gate);
+        if mode != "fast" {
+            fs::remove_file(&fifo).unwrap();
+            fs::remove_file(&ready).unwrap();
+        }
+        for t in 9..=22 {
+            d.service_hooks(Time(t * 1000));
+            d.hooks.finish_test_child();
+        }
+        let events = fs::read_to_string(&log).unwrap();
+        let rows: Vec<_> = events.lines().collect();
+        assert!(rows[0].starts_with("unbound|"));
+        assert!(rows[1].starts_with("bound|2001:db8::23/128,50,100,40,80|"));
+        if let Some(metric) = metric {
+            assert_eq!(rows.len(), 3, "{events}");
+            assert!(
+                rows[2].starts_with("ra-updated|2001:db8::23/128,"),
+                "{mode} {flags}: {events}"
+            );
+            assert!(rows[2].contains(&format!(",{metric}")), "{events}");
+        } else if matches!(mode, "withdraw" | "stop") {
+            assert_eq!(rows.len(), 3, "{events}");
+            assert!(rows[2].starts_with(if mode == "stop" {
+                "stopped|"
+            } else {
+                "unbound|"
+            }));
+        } else {
+            assert_eq!(rows.len(), 2, "{events}");
+        }
+        fs::remove_file(&log).unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
+}

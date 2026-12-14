@@ -59,8 +59,33 @@ struct Running {
 }
 enum Stop {
     None,
+    Drain(Time),
     Grace(Time),
     Killed,
+}
+impl Running {
+    fn terminate(&mut self, now: Time) {
+        // Only this owner ever reaps this child. It therefore
+        // cannot refer to a recycled PID even after a racing exit.
+        let _ = owrt_platform::netifd::signal_child(self.child.id(), 15);
+        self.stop = Stop::Grace(now.later(GRACE));
+    }
+
+    fn supersede(&mut self, now: Time, next: Action) -> Option<Plan> {
+        if matches!(self.stop, Stop::None | Stop::Drain(_)) {
+            if self.plan.action == Action::Bound && next == Action::Router {
+                // A launched bound may already have performed down + setup.
+                // Keep the new snapshot as ra-updated. Give the first setup
+                // one RA accumulation window, never extended by later RAs.
+                if matches!(self.stop, Stop::None) {
+                    self.stop = Stop::Drain(now.later(ACCUMULATE));
+                }
+                return None;
+            }
+            self.terminate(now);
+        }
+        Some(self.plan)
+    }
 }
 #[derive(Default)]
 pub(crate) struct Hooks {
@@ -95,7 +120,7 @@ impl Hooks {
     pub fn next(&self) -> Time {
         match &self.active {
             Some(Running {
-                stop: Stop::Grace(deadline),
+                stop: Stop::Drain(deadline) | Stop::Grace(deadline),
                 ..
             }) => *deadline,
             Some(_) => Time(u64::MAX),
@@ -112,14 +137,14 @@ impl Hooks {
                 Err(e) if e.raw_os_error() == Some(10) => self.active = None, // ECHILD
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => (),
                 Err(e) => return Err(e),
-                Ok(None) => {
-                    if let Stop::Grace(deadline) = r.stop
-                        && now >= deadline
-                    {
+                Ok(None) => match r.stop {
+                    Stop::Drain(deadline) if now >= deadline => r.terminate(now),
+                    Stop::Grace(deadline) if now >= deadline => {
                         r.child.kill()?;
                         r.stop = Stop::Killed;
                     }
-                }
+                    _ => (),
+                },
             }
         }
         Ok(())
@@ -134,20 +159,10 @@ impl Hooks {
         device: &str,
     ) -> io::Result<()> {
         self.reap(now)?;
-        let old = self
-            .pending
-            .take()
-            .map(|q| q.plan)
-            .or_else(|| self.active.as_ref().map(|r| r.plan));
+        let running = self.active.as_mut().and_then(|r| r.supersede(now, action));
+        let old = self.pending.take().map(|q| q.plan).or(running);
         let plan = Plan::new(now, action, timing, old);
-        if let Some(r) = &mut self.active {
-            if matches!(r.stop, Stop::None) {
-                // Only this owner ever reaps this child. It therefore
-                // cannot refer to a recycled PID even after a racing exit.
-                let _ = owrt_platform::netifd::signal_child(r.child.id(), 15);
-                r.stop = Stop::Grace(now.later(GRACE));
-            }
-        } else if plan.due <= now {
+        if self.active.is_none() && plan.due <= now {
             match launch(script, device, plan, view, now) {
                 Ok(child) => {
                     self.active = Some(child);
