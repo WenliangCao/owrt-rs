@@ -42,6 +42,17 @@ pub(crate) struct Intent {
     mark: bool,
 }
 
+// Like the native CGI path, consume only the input we actually need.
+// Never construct std's 8 KiB stdin buffer, even for an interactive reset.
+// A -y command should not touch stdin at all.
+pub(crate) struct Answer;
+
+impl Read for Answer {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        Ok(rustix::io::read(rustix::stdio::stdin(), buf)?)
+    }
+}
+
 fn ask(mut input: impl Read) -> io::Result<()> {
     let mut answer = [0];
     input.read_exact(&mut answer)?;
@@ -130,6 +141,7 @@ pub(crate) fn authorize(intent: Intent) -> io::Result<()> {
             table.get("/")?.kind == "squashfs" && table.active()?.is_none(),
             "offline reset requires the original root",
         )?;
+        boot::require_overlay()?;
         volume.ensure_unmounted(&table)?;
         volume.binding()?;
         let mut stage = boot::stage(&volume, &cfg)?;
@@ -171,6 +183,7 @@ pub(crate) fn consume(table: &Table<'_>, volume: &Volume) -> io::Result<()> {
     };
     let binding = volume.binding()?;
     let permit = Retain::decode(&record, &binding)?;
+    boot::require_overlay()?;
     let sweep = Sweep { root, permit };
     sweep.walk(Pass::Inspect)?;
     if permit == Retain::Upgrade {

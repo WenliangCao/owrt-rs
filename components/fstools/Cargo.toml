@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 owrt-platform = { path = "../platform" }
-rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "system"] }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "stdio", "system"] }
 
 [profile.release]
 codegen-units = 1

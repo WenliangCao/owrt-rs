@@ -146,7 +146,10 @@ impl Ubi {
 }
 
 fn attr(dir: &str, key: &str) -> io::Result<String> {
-    let mut value = read(format!("{dir}/{key}"), 4096)?;
+    let mut path = std::path::PathBuf::with_capacity(dir.len() + 1 + key.len());
+    path.push(dir);
+    path.push(key);
+    let mut value = read(path, 4096)?;
     if value.ends_with('\n') {
         value.pop();
     }
@@ -560,6 +563,10 @@ impl Volume {
             label: cfg.name.clone(),
             existing,
         }))
+    }
+
+    pub fn needs_initialization(&self) -> bool {
+        self.existing.is_none()
     }
 
     pub fn kind(&self) -> Kind {

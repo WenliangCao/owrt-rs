@@ -36,7 +36,11 @@ fn require(condition: bool, reason: &'static str) -> io::Result<()> {
 /// Procfs and sysfs do not report the size of their contents reliably.
 /// Never interpret a prefix of a truncated snapshot as a negative result.
 fn read(path: impl AsRef<Path>, limit: u64) -> io::Result<String> {
-    let mut text = String::new();
+    read_reserved(path, limit, 0)
+}
+
+fn read_reserved(path: impl AsRef<Path>, limit: u64, initial: usize) -> io::Result<String> {
+    let mut text = String::with_capacity(initial);
     File::open(path)?
         .take(limit + 1)
         .read_to_string(&mut text)?;
@@ -128,7 +132,7 @@ fn command(args: &[&[u8]]) -> io::Result<()> {
             "jffs2reset will be deprected, please use factoryreset going forward"
         ));
     }
-    let intent = reset::Intent::confirm(entry, args, io::stdin().lock())?;
+    let intent = reset::Intent::confirm(entry, args, reset::Answer)?;
     let _guard = exclusive()?;
     reset::authorize(intent)
 }

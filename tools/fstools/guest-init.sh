@@ -12,7 +12,10 @@ for arg in $(cat /proc/cmdline); do
 done
 [ -n "$lab" ] && [ -n "$type" ] || exit 125
 mkdir -p /lib/modules/6.12.117+deb13-arm64
-for mod in @MODULES@; do insmod /modules/$mod.ko; done
+for mod in @MODULES@; do
+    case "$mod:$lab" in overlay:no-overlay|overlay:no-overlay-first) continue;; esac
+    insmod /modules/$mod.ko
+done
 case "$lab" in
     gpt-*) [ "$(cat /sys/class/block/vda/size)" = 393216 ] || exit 125;;
     *) [ "$(cat /sys/class/block/vda/size)" = 131072 ] || exit 125;;
@@ -71,7 +74,7 @@ tail-*)
 insmod /modules/block2mtd.ko block2mtd=/dev/vda,131072,ubi
 ubiattach -m 0
 case "$lab" in
-first|provision|space|nand|image-first)
+first|provision|space|nand|image-first|no-overlay-first)
    if [ "$lab" = image-first ]; then
        ubimkvol /dev/ubi0 -N rootfs -s 16MiB
    else

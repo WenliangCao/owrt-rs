@@ -99,7 +99,22 @@ impl Drop for Staged {
     }
 }
 
+/// An active overlay already proves kernel support. For an offline
+/// operation, check before first creation, request or consumption. This
+/// does not promise that a subsequent mount will succeed.
+pub(crate) fn require_overlay() -> io::Result<()> {
+    let list = crate::read("/proc/filesystems", 65536)?;
+    require(
+        list.lines()
+            .any(|line| line.split_ascii_whitespace().next_back() == Some("overlay")),
+        "overlay filesystem unavailable",
+    )
+}
+
 pub(crate) fn stage(volume: &Volume, cfg: &Config) -> io::Result<Staged> {
+    if volume.needs_initialization() {
+        require_overlay()?;
+    }
     prepare(STAGE)?;
     let view = Snapshot::capture()?;
     let table = view.table()?;

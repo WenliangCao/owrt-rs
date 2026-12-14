@@ -1,6 +1,6 @@
 //! Use one bounded mountinfo snapshot per decision. Never infer mount status
 //! from a path existing, the helper's exit status, or a substring match.
-use crate::{OVERLAY, RAM, invalid, read, require};
+use crate::{OVERLAY, RAM, invalid, read_reserved, require};
 use rustix::fs::{self, AtFlags, StatxFlags};
 use std::fs::File;
 use std::io;
@@ -103,7 +103,12 @@ pub(crate) struct Snapshot(String);
 
 impl Snapshot {
     pub fn capture() -> io::Result<Self> {
-        Ok(Self(read("/proc/self/mountinfo", 256 * 1024)?))
+        // This is a starting capacity, never a truncation boundary.
+        Ok(Self(read_reserved(
+            "/proc/self/mountinfo",
+            256 * 1024,
+            1024,
+        )?))
     }
 
     pub fn table(&self) -> io::Result<Table<'_>> {

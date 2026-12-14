@@ -11,6 +11,7 @@ SUITES = {
     "mtd": ["mtd-blank", "mtd-first", "mtd-warm"],
     "tail": ["tail-first", "tail-driver", "tail-warm", "tail-reset"],
     "gpt": ["gpt-blank", "gpt-first", "gpt-warm", "gpt-reset"],
+    "empty": ["no-overlay-first"],
     "space": ["space"],
     "upgrade": ["nand", "rescue"],
 }

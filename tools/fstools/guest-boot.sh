@@ -113,7 +113,13 @@ warm)
     /sbin/firstboot -y
     if [ "$phase" = rust ]; then
         [ -L /overlay/.owrt-reset-v1 ] || fail reset-record
-        /sbin/factoryreset -y
+        printf 'yz' >/tmp/confirmation
+        {
+            /sbin/factoryreset -y
+            /sbin/factoryreset
+            [ "$(cat)" = z ] || fail unexpected-stdin-consumption
+        } </tmp/confirmation
+        echo FS:confirmed-once
         no /sbin/factoryreset -ky
         no /sbin/mount_root done
         data
@@ -586,6 +592,38 @@ rescue)
     printf n | no /usr/libexec/owrt-stock/sbin/factoryreset
     data
     echo FS:stock-rescue
+    ;;
+arm-offline)
+    /sbin/jffs2mark -y
+    stage
+    [ -L /stage/.owrt-reset-v1 ] || fail missing-offline-request
+    [ "$(cat /stage/upper/etc/test)" = hello ] || fail live-erase
+    unstage
+    ;;
+no-overlay|no-overlay-first)
+    if grep -qw overlay /proc/filesystems; then fail unexpected-driver; fi
+    if [ "$mode" = no-overlay ]; then
+        stage
+        request="$(readlink /stage/.owrt-reset-v1)"
+        unstage
+        no /sbin/jffs2mark -y
+    else
+        dd if=/dev/ubi0_1 bs=4096 count=1 of=/tmp/original
+    fi
+    export PREINIT=1
+    no /sbin/mount_root start
+    grep -q '^/dev/ubiblock0_0 / squashfs ro' /proc/mounts
+    if [ "$mode" = no-overlay ]; then
+        stage
+        [ "$(readlink /stage/.owrt-reset-v1)" = "$request" ] || fail missing-authorization
+        [ "$(cat /stage/upper/etc/test)" = hello ] || fail cleared-while-unavailable
+        unstage
+        echo FS:deferred
+    else
+        dd if=/dev/ubi0_1 bs=4096 count=1 of=/tmp/after
+        /bin/busybox cmp /tmp/original /tmp/after
+        echo FS:no-superblock
+    fi
     ;;
 offline)
     /sbin/jffs2mark -y

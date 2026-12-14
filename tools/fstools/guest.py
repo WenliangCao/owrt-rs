@@ -289,7 +289,10 @@ def _boot(work, phase, kind, point):
         "gpt-blank": "unknown or uninitialized data volume",
         "malformed": "unknown or uninitialized data volume",
         "mapped": "incomplete UBI image",
+        "missing": "internal data volume not found",
         "depth": "reset depth limit exceeded",
+        "no-overlay": "overlay filesystem unavailable",
+        "no-overlay-first": "overlay filesystem unavailable",
         "invalid": "invalid .fs_state",
         "stale": "invalid reset request or replacement volume",
         "replacement": "invalid reset request or replacement volume",
@@ -297,6 +300,12 @@ def _boot(work, phase, kind, point):
     if phase in reasons and not any("fstools: persistent root unavailable: " + reasons[phase]
                                     in line for line in lines):
         raise RuntimeError(f"{phase}: not the intended failure path")
+    # Match the kernel errno, not the libc wording. This suite is pinned
+    # to one kernel/module set: ELOOP, ENOTDIR, EUCLEAN, ENOENT respectively.
+    errors = {"layout": 40, "pivot": 20, "bad-mount": 117, "tail-driver": 2}
+    if phase in errors and not any("fstools: persistent root unavailable:" in line and
+                                   f"(os error {errors[phase]})" in line for line in lines):
+        raise RuntimeError(f"{phase}: not the intended kernel refusal")
     if p.returncode or not lines or "FS:failed" in lines or "FS:ok:" + phase not in lines:
         print("rc", p.returncode, "\n".join(lines[-40:]), flush=True)
         raise RuntimeError("guest failed: " + phase)
@@ -314,7 +323,7 @@ if __name__ == "__main__":
             cases += ["pending", "invalid", "stale", "layout", "pivot", "missing",
                       "readonly", "archive", "ext-overlay", "ext-direct", "ext-error", "ext-empty",
                       "malformed", "bad-mount", "mapped", "depth", "replacement", "reboot", "rebooted",
-                      "offline"]
+                      "arm-offline", "no-overlay", "offline"]
         for phase in cases:
             if phase in ("malformed", "bad-mount", "mapped", "depth", "replacement"):
                 snapshot(work, "spare")
