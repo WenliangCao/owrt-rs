@@ -41,6 +41,9 @@ pub fn stock_owners(spec: &Value) -> Result<Vec<String>> {
     if native_image::wan::selected(spec)? {
         owners.push("odhcp6c".into());
     }
+    if native_image::wan::wireless(spec)? {
+        owners.push("wifi-scripts".into());
+    }
     Ok(owners)
 }
 

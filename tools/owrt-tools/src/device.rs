@@ -170,7 +170,8 @@ pub fn load_native_manifest(path: &Path) -> Result<(Value, String)> {
 // A changing/ambiguous snapshot fails closed; never emit command lines.
 const WAN_NETIFD_PID: &str = r#"set -eu
 program=/sbin/netifd
-flag=--wan-event
+allow_wan=1
+allow_wifi=0
 daemon=
 for id in $candidates; do
     case "$id" in ''|*[!0-9]*) exit 1;; esac
@@ -184,8 +185,11 @@ for id in $candidates; do
             test "$(awk '$1 == "PPid:" {print $2}' "$task/status")" = 1 || exit 1
             daemon=$id
             ;;
-        dhcp.script|dhcpv6.script)
-            path=/lib/netifd/$comm
+        dhcp.script|dhcpv6.script|wifi)
+            case "$comm" in
+                wifi) test "$allow_wifi" = 1 || exit 1; path=/sbin/wifi; flag=--wifi ;;
+                *) test "$allow_wan" = 1 || exit 1; path=/lib/netifd/$comm; flag=--wan-event ;;
+            esac
             bytes=$((${#program} + ${#flag} + ${#path} + 3))
             printf '%s\000' "$program" "$flag" "$path" | cmp -s -n "$bytes" - "$task/cmdline" || exit 1
             ;;
@@ -196,10 +200,23 @@ test -n "$daemon" || exit 1
 printf '%s\n' "$daemon"
 "#;
 
-fn daemon_probe(odhcpd: bool, wan: bool) -> String {
+fn applet_pid(wan: bool, wifi: bool) -> String {
+    WAN_NETIFD_PID
+        .replace(
+            "allow_wan=1",
+            if wan { "allow_wan=1" } else { "allow_wan=0" },
+        )
+        .replace(
+            "allow_wifi=0",
+            if wifi { "allow_wifi=1" } else { "allow_wifi=0" },
+        )
+}
+
+fn daemon_probe(odhcpd: bool, wan: bool, wifi: bool) -> String {
     let extra = if odhcpd { " odhcpd" } else { "" };
-    let selector = if wan {
-        format!("netifd) pid=$(candidates=$(pidof netifd) || exit 1\n{WAN_NETIFD_PID}) ;;")
+    let selector = if wan || wifi {
+        let selector = applet_pid(wan, wifi);
+        format!("netifd) pid=$(candidates=$(pidof netifd) || exit 1\n{selector}) ;;")
     } else {
         String::new()
     };
@@ -227,11 +244,12 @@ type Inventory = BTreeMap<u64, (u64, u64, String)>;
 pub fn native_identity(probe: &mut dyn ProbeHost, host: &str, manifest: &Value) -> Result<String> {
     let components = manifest.obj_field("components")?;
     let wan = crate::native_image::wan::selected(manifest)?;
+    let wifi = crate::native_image::wan::wireless(manifest)?;
     let mut expected = BTreeMap::new();
-    if wan {
+    if wan || wifi {
         crate::native_image::wan::verify_inventory(manifest)?;
         for (path, item) in manifest.obj_field("integration_files")? {
-            if path.starts_with("lib/netifd/") {
+            if path.starts_with("lib/netifd/") || path == "sbin/wifi" {
                 for prefix in ["", "/rom"] {
                     expected.insert(
                         format!("{prefix}/{path}"),
@@ -277,7 +295,8 @@ pub fn native_identity(probe: &mut dyn ProbeHost, host: &str, manifest: &Value) 
         release.get("layout") == Some(&json!(layout))
             && release.get("source_commit") == manifest.get("source_commit")
             && release.get("wan_events") == manifest.get("wan_events")
-            && (!wan || release["integration_files"] == manifest["integration_files"]),
+            && release.get("wireless_control") == manifest.get("wireless_control")
+            && (!(wan || wifi) || release["integration_files"] == manifest["integration_files"]),
         "wrong installed native release"
     );
     let installed: BTreeSet<String> = release
@@ -383,7 +402,7 @@ pub fn native_identity(probe: &mut dyn ProbeHost, host: &str, manifest: &Value) 
                 })
                 .map(|(pid, _)| *pid)
                 .collect();
-            if wan && name == "netifd" {
+            if (wan || wifi) && name == "netifd" {
                 // These candidates already passed the executable hash and
                 // parent checks. Keep the two-snapshot generation check too.
                 let ids = matches
@@ -391,7 +410,7 @@ pub fn native_identity(probe: &mut dyn ProbeHost, host: &str, manifest: &Value) 
                     .map(u64::to_string)
                     .collect::<Vec<_>>()
                     .join(" ");
-                let command = format!("candidates='{ids}'\n{WAN_NETIFD_PID}");
+                let command = format!("candidates='{ids}'\n{}", applet_pid(wan, wifi));
                 let daemon = probe.ssh(host, &command, 12.0)?.trim().parse::<u64>()?;
                 matches.retain(|pid| *pid == daemon);
             }
@@ -1257,6 +1276,7 @@ impl Deployment<'_> {
         let code = daemon_probe(
             self.manifest["components"].get("odhcpd").is_some(),
             crate::native_image::wan::selected(&self.manifest)?,
+            crate::native_image::wan::wireless(&self.manifest)?,
         );
         let mut observed: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for line in self.remote(&code, 15.0)?.lines() {
@@ -1361,7 +1381,9 @@ impl Deployment<'_> {
         ensure!(
             release["source_commit"] == self.manifest["source_commit"]
                 && release.get("wan_events") == self.manifest.get("wan_events")
+                && release.get("wireless_control") == self.manifest.get("wireless_control")
                 && (self.manifest.get("wan_events").is_none()
+                    && self.manifest.get("wireless_control").is_none()
                     || release["integration_files"] == self.manifest["integration_files"]),
             "wrong installed firmware release"
         );
@@ -1397,6 +1419,9 @@ impl Deployment<'_> {
             "executable_bind_mounts": 0});
         if self.manifest.get("wan_events").is_some() {
             result["wan_event_files_verified"] = json!(2);
+        }
+        if self.manifest.get("wireless_control").is_some() {
+            result["wireless_applet_verified"] = json!(true);
         }
         Ok(result)
     }
@@ -1462,7 +1487,10 @@ pub fn deploy_window(args: &WindowArgs, window: &mut dyn Window) -> Result<i32> 
             == native_paths(manifest.get("deployment_layout").and_then(Value::as_str))?,
         "deployment component set differs from layout"
     );
-    if manifest.get("wan_events").is_some() || manifest.obj_field("integration_files")?.len() != 2 {
+    if manifest.get("wan_events").is_some()
+        || manifest.get("wireless_control").is_some()
+        || manifest.obj_field("integration_files")?.len() != 2
+    {
         crate::native_image::wan::verify_inventory(&manifest)?;
     }
     let previous_boot = if args.phase == "observe" {
@@ -1880,6 +1908,7 @@ pub fn trial_prepare(args: &TrialArgs) -> Result<Value> {
         "components",
         "integration_files",
         "wan_events",
+        "wireless_control",
     ] {
         ensure!(
             image_manifest.get(key) == manifest.get(key),
@@ -1892,12 +1921,12 @@ pub fn trial_prepare(args: &TrialArgs) -> Result<Value> {
             .join("usr/share/owrt-control-plane/stock.sha256"),
     )?;
     crate::native_image::wan::verify_recovery_order(&manifest, &stock)?;
-    if manifest.get("wan_events").is_some() {
+    if manifest.get("wan_events").is_some() || manifest.get("wireless_control").is_some() {
         ensure!(
             image_manifest["stock_manifest_sha256"] == manifest["stock_manifest_sha256"]
                 && image_manifest["layout"] == manifest["deployment_layout"]
                 && image_manifest["openwrt"] == manifest["openwrt"],
-            "WAN trial root and recovery metadata differ"
+            "netifd applet trial root and recovery metadata differ"
         );
     }
     let observed = util::sum_map(&stock)?;

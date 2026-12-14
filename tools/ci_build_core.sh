@@ -16,6 +16,12 @@ case ${OWRT_WAN_EVENTS:-0} in
            { echo 'WAN events require native-eleven on 25.12.6' >&2; exit 2; } ;;
     *) echo 'OWRT_WAN_EVENTS must be 0 or 1' >&2; exit 2 ;;
 esac
+case ${OWRT_WIRELESS_NATIVE:-0} in
+    0) ;;
+    1) [ "$ver:${OWRT_CORE_INCLUDE_ODHCPD:-0}" = "25.12.6:1" ] ||
+           { echo 'Wireless control requires native-eleven on 25.12.6' >&2; exit 2; } ;;
+    *) echo 'OWRT_WIRELESS_NATIVE must be 0 or 1' >&2; exit 2 ;;
+esac
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(cd "${1:?usage: ci_build_core.sh WORKDIR}" && pwd)
 out=$work/out
@@ -58,6 +64,9 @@ for component in $components; do
     set --
     if [ "$component:${OWRT_WAN_EVENTS:-0}" = netifd:1 ]; then
         set -- --features wan-events
+    fi
+    if [ "$component:${OWRT_WIRELESS_NATIVE:-0}" = netifd:1 ]; then
+        set -- "$@" --features wireless-native
     fi
     CARGO_BUILD_TARGET=aarch64-unknown-linux-musl \
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$linker" \

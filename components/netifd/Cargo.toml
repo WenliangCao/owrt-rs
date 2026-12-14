@@ -19,6 +19,8 @@ path = "src/main.rs"
 [features]
 # Opt-in interpreter paired with the two callback files. No default image change.
 wan-events = []
+# Pinned mac80211 profile; independent of the WAN interpreter.
+wireless-native = []
 
 [dependencies]
 owrt-platform = { path = "../platform" }

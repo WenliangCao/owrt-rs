@@ -345,6 +345,14 @@ fn verify_private(log: &Path, expected: &BTreeSet<String>) -> Result<()> {
 
 fn verify_suite(name: &str, step: &str, log: &Path) -> Result<()> {
     let mut ignored = test_evidence(log)?;
+    if name == "components-netifd" && step == "test-all-features" {
+        // Firmware inputs are not in the repository. tools/wireless/check.py
+        // runs this exact comparator and requires one passing receipt.
+        ensure!(
+            ignored.remove("wifi::tests::oracle"),
+            "missing external wireless oracle"
+        );
+    }
     if name == "components-odhcp6c" && matches!(step, "test-default" | "test-all-features") {
         // This comparator consumes hash-pinned upstream archives. The
         // standalone verifier runs the exact test and checks its output.
@@ -358,14 +366,15 @@ fn verify_suite(name: &str, step: &str, log: &Path) -> Result<()> {
     if !matches!(name, "components-dnsmasq" | "components-odhcpd") {
         for case in ignored {
             ensure!(
-                // The second test needs both a pinned offline root and a
-                // feature-on SDK interpreter. tools/wan-events/run.py runs
-                // that exact test and checks that libtest actually ran it.
+                // The applet tests need hash-pinned roots and SDK binaries.
+                // tools/{wan-events/run,wireless/check}.py require positive
+                // receipts for the exact names before claiming success.
                 name == "tools-owrt-tools"
                     && matches!(
                         case.as_str(),
                         "native_image::tests::substitution_on_a_stock_rootfs"
                             | "native_image::wan::tests::pinned_release_pair"
+                            | "native_image::wan::tests::pinned_wireless_applet"
                     ),
                 "unclassified ignored test: {name}: {case}"
             );

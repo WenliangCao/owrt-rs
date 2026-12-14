@@ -9,16 +9,13 @@ use super::utils::{
     self, atoi, cstr, fgets_chunks, readdir, strtok, strtok_all, strtol16, strtoul16,
 };
 use super::*;
+use owrt_platform::genl::wifi::*;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 
 // ------------------------------------------------------ nl80211.h constants
 
-const NL80211_CMD_GET_WIPHY: u8 = 1;
-const NL80211_CMD_GET_INTERFACE: u8 = 5;
-const NL80211_CMD_NEW_INTERFACE: u8 = 7;
-const NL80211_CMD_DEL_INTERFACE: u8 = 8;
 const NL80211_CMD_GET_STATION: u8 = 17;
 const NL80211_CMD_GET_REG: u8 = 31;
 const NL80211_CMD_GET_SCAN: u8 = 32;
@@ -28,30 +25,19 @@ const NL80211_CMD_SCAN_ABORTED: u8 = 35;
 const NL80211_CMD_GET_SURVEY: u8 = 50;
 const NL80211_CMD_GET_PROTOCOL_FEATURES: u8 = 95;
 
-const NL80211_ATTR_WIPHY: u16 = 1;
-const NL80211_ATTR_WIPHY_NAME: u16 = 2;
-const NL80211_ATTR_IFINDEX: u16 = 3;
-const NL80211_ATTR_IFNAME: u16 = 4;
-const NL80211_ATTR_IFTYPE: u16 = 5;
-const NL80211_ATTR_MAC: u16 = 6;
 const NL80211_ATTR_STA_INFO: u16 = 21;
-const NL80211_ATTR_WIPHY_BANDS: u16 = 22;
-const NL80211_ATTR_REG_ALPHA2: u16 = 33;
 const NL80211_ATTR_WIPHY_FREQ: u16 = 38;
 const NL80211_ATTR_BSS: u16 = 47;
 const NL80211_ATTR_SURVEY_INFO: u16 = 84;
-const NL80211_ATTR_WIPHY_TX_POWER_LEVEL: u16 = 98;
 const NL80211_ATTR_BSS_HT_OPMODE: u16 = 109;
 const NL80211_ATTR_INTERFACE_COMBINATIONS: u16 = 120;
 const NL80211_ATTR_CHANNEL_WIDTH: u16 = 159;
 const NL80211_ATTR_CENTER_FREQ1: u16 = 160;
 const NL80211_ATTR_CENTER_FREQ2: u16 = 161;
 const NL80211_ATTR_PROTOCOL_FEATURES: u16 = 173;
-const NL80211_ATTR_SPLIT_WIPHY_DUMP: u16 = 174;
 const NL80211_ATTR_MAX: usize = 326;
 
 const NL80211_IFTYPE_STATION: u32 = 2;
-const NL80211_IFTYPE_AP: u16 = 3;
 const NL80211_IFTYPE_MAX: usize = 12;
 
 const NL80211_STA_FLAG_AUTHORIZED: u32 = 1;
@@ -109,18 +95,6 @@ const NL80211_STA_INFO_EXPECTED_THROUGHPUT: u16 = 27;
 const NL80211_STA_INFO_RX_DROP_MISC: u16 = 28;
 const NL80211_STA_INFO_MAX: usize = 43;
 
-const NL80211_BAND_ATTR_FREQS: u16 = 1;
-const NL80211_BAND_ATTR_HT_CAPA: u16 = 4;
-const NL80211_BAND_ATTR_VHT_CAPA: u16 = 8;
-const NL80211_BAND_ATTR_IFTYPE_DATA: u16 = 9;
-const NL80211_BAND_ATTR_MAX: usize = 13;
-
-const NL80211_BAND_IFTYPE_ATTR_HE_CAP_PHY: u16 = 3;
-const NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY: u16 = 9;
-const NL80211_BAND_IFTYPE_ATTR_MAX: usize = 11;
-
-const NL80211_FREQUENCY_ATTR_FREQ: u16 = 1;
-const NL80211_FREQUENCY_ATTR_DISABLED: u16 = 2;
 const NL80211_FREQUENCY_ATTR_NO_IR: u16 = 3;
 const NL80211_FREQUENCY_ATTR_RADAR: u16 = 5;
 const NL80211_FREQUENCY_ATTR_MAX_TX_POWER: u16 = 6;
@@ -256,13 +230,9 @@ fn nl80211_phy_path_str(phyname: &str) -> Option<String> {
     let dev = format!("/sys/class/ieee80211/{phyname}/device");
     let link = std::fs::canonicalize(&dev).ok()?;
     let link = link.to_string_lossy().into_owned();
-    let prefix = "/sys/devices/";
-    let mut link = link.strip_prefix(prefix)?.to_owned();
-    if link.starts_with("platform/") && link.contains("/pci") {
-        link = link["platform/".len()..].to_owned();
-    }
+    let relative = link.strip_prefix("/sys/devices/")?;
     let Some(entries) = readdir(&format!("{dev}/ieee80211")) else {
-        return Some(link);
+        return Some(Projection::Iwinfo.phy_path(relative, 0));
     };
     let mut seq = 0;
     for e in entries {
@@ -275,10 +245,7 @@ fn nl80211_phy_path_str(phyname: &str) -> Option<String> {
         }
         seq += 1;
     }
-    if seq == 0 {
-        return Some(link);
-    }
-    Some(format!("{link}+{seq}"))
+    Some(Projection::Iwinfo.phy_path(relative, seq))
 }
 
 /// nl80211_phy_idx_from_path
@@ -516,24 +483,7 @@ fn nl80211_wait(family: &str, group: &str, cmds: &[u8]) -> i32 {
 
 /// nl80211_freq2channel (ieee80211_freq_khz_to_channel)
 pub fn nl80211_freq2channel(freq: i32) -> i32 {
-    if freq == 2484 {
-        14
-    } else if freq < 2484 {
-        (freq - 2407) / 5
-    } else if (4910..=4980).contains(&freq) {
-        (freq - 4000) / 5
-    } else if freq < 5925 {
-        (freq - 5000) / 5
-    } else if freq == 5935 {
-        2
-    } else if freq <= 45000 {
-        /* DMG band lower limit; see 802.11ax D6.1 27.3.22.2 */
-        (freq - 5950) / 5
-    } else if (58320..=70200).contains(&freq) {
-        (freq - 56160) / 2160
-    } else {
-        0
-    }
+    Projection::Iwinfo.channel(freq)
 }
 
 /// nl80211_channel2freq (ieee80211_channel_to_freq_khz); `band` is the
@@ -2109,8 +2059,7 @@ fn nl80211_get_txpwrlist_cb(msg: &Nlmsg, dbm_max: &mut i32) {
         return;
     };
     for band in bands_attr.nested() {
-        let (bands, _) = nla_parse(band.data, NL80211_BAND_ATTR_MAX, &[]);
-        let Some(freqs_attr) = at(&bands, NL80211_BAND_ATTR_FREQS) else {
+        let Some(freqs_attr) = BandView::parse(band).frequencies else {
             continue;
         };
         for freq in freqs_attr.nested() {
@@ -2701,8 +2650,7 @@ fn nl80211_get_freqlist_cb(msg: &Nlmsg, arr: &mut Vec<FreqlistEntry>) {
         return;
     };
     for band in bands_attr.nested() {
-        let (bands, _) = nla_parse(band.data, NL80211_BAND_ATTR_MAX, &[]);
-        let Some(freqs_attr) = at(&bands, NL80211_BAND_ATTR_FREQS) else {
+        let Some(freqs_attr) = BandView::parse(band).frequencies else {
             continue;
         };
         for freq in freqs_attr.nested() {
@@ -2921,27 +2869,22 @@ fn nl80211_get_modelist_cb(msg: &Nlmsg, m: &mut Modes) {
     };
     for band in bands_attr.nested() {
         m.bands |= nl80211_get_band(band.raw_type) as u8;
-        let (bands, _) = nla_parse(band.data, NL80211_BAND_ATTR_MAX, &[]);
-
-        if let Some(a) = at(&bands, NL80211_BAND_ATTR_HT_CAPA) {
-            m.nl_ht = a.get_u16();
+        let view = BandView::parse(band);
+        if let Some(ht) = view.ht {
+            m.nl_ht = ht;
         }
-        if let Some(a) = at(&bands, NL80211_BAND_ATTR_VHT_CAPA) {
-            m.nl_vht = a.get_u32();
+        if let Some(vht) = view.vht {
+            m.nl_vht = vht;
         }
-        if let Some(iftype_data) = at(&bands, NL80211_BAND_ATTR_IFTYPE_DATA) {
-            for nl_iftype in iftype_data.nested() {
-                let (tb, _) = nla_parse(nl_iftype.data, NL80211_BAND_IFTYPE_ATTR_MAX, &[]);
-                // HE
-                if let Some(a) = at(&tb, NL80211_BAND_IFTYPE_ATTR_HE_CAP_PHY) {
-                    let len = a.nla_len().min(m.he_phy_cap.len() - 1);
-                    m.he_phy_cap[1..1 + len].copy_from_slice(&a.data[..len]);
-                }
-                // EHT
-                if let Some(a) = at(&tb, NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY) {
-                    let len = a.nla_len().min(m.eht_phy_cap.len() - 1);
-                    m.eht_phy_cap[1..1 + len].copy_from_slice(&a.data[..len]);
-                }
+        // Preserve iwinfo's reserved byte and partial overwrite across dumps.
+        for iface in view.interfaces() {
+            if let Some(a) = iface.he_phy {
+                let len = a.nla_len().min(m.he_phy_cap.len() - 1);
+                m.he_phy_cap[1..1 + len].copy_from_slice(&a.data[..len]);
+            }
+            if let Some(a) = iface.eht_phy {
+                let len = a.nla_len().min(m.eht_phy_cap.len() - 1);
+                m.eht_phy_cap[1..1 + len].copy_from_slice(&a.data[..len]);
             }
         }
     }
@@ -3275,6 +3218,66 @@ pub fn close() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_bands_preserve_iwinfo_policy_and_capability_layout() {
+        // Encode the Linux wire format independently of the shared builder
+        // and field constants. No live family lookup or socket is needed.
+        fn attr(id: u16, value: &[u8]) -> Vec<u8> {
+            let len = 4 + value.len();
+            let mut out = vec![0; len.next_multiple_of(4)];
+            out[..2].copy_from_slice(&(len as u16).to_ne_bytes());
+            out[2..4].copy_from_slice(&id.to_ne_bytes());
+            out[4..len].copy_from_slice(value);
+            out
+        }
+        fn dump(band: Vec<u8>) -> Vec<u8> {
+            let mut data = vec![0u8; 20];
+            data.extend(attr(22, &attr(1, &band))); // WIPHY_BANDS, 5 GHz
+            let len = data.len() as u32;
+            data[..4].copy_from_slice(&len.to_ne_bytes());
+            data
+        }
+        let disabled = [attr(1, &5200u32.to_ne_bytes()), attr(2, &[])].concat();
+        let restricted = [
+            attr(1, &5180u32.to_ne_bytes()),
+            attr(3, &[]),
+            attr(6, &2375u32.to_ne_bytes()),
+        ]
+        .concat();
+        let frequencies = [attr(0, &disabled), attr(1, &restricted)].concat();
+        let iftype = [attr(3, &[2, 4, 6]), attr(9, &[8, 10])].concat();
+        let data = dump(
+            [
+                attr(1, &frequencies),
+                attr(4, &123u16.to_ne_bytes()),
+                attr(8, &456u32.to_ne_bytes()),
+                attr(9, &attr(1, &iftype)),
+            ]
+            .concat(),
+        );
+        let msg = Nlmsg { data: &data };
+        let mut list = Vec::new();
+        nl80211_get_freqlist_cb(&msg, &mut list);
+        assert_eq!(list.len(), 1);
+        let f = &list[0];
+        assert_eq!((f.band, f.mhz, f.channel), (IWINFO_BAND_5 as u8, 5180, 36));
+        assert_eq!((f.restricted, f.flags), (1, IWINFO_FREQ_NO_IR));
+        for (mut channel, dbm) in [(0, 23), (36, 23), (40, -1)] {
+            nl80211_get_txpwrlist_cb(&msg, &mut channel);
+            assert_eq!(channel, dbm);
+        }
+
+        let mut modes = Modes::default();
+        nl80211_get_modelist_cb(&msg, &mut modes);
+        let next = dump(attr(9, &attr(1, &attr(3, &[7]))));
+        nl80211_get_modelist_cb(&Nlmsg { data: &next }, &mut modes);
+        assert!(modes.ok);
+        assert_eq!(modes.bands, IWINFO_BAND_5 as u8);
+        assert_eq!((modes.nl_ht, modes.nl_vht), (123, 456));
+        assert_eq!(&modes.he_phy_cap[..4], &[0, 7, 4, 6]);
+        assert_eq!(&modes.eht_phy_cap[..3], &[0, 8, 10]);
+    }
 
     #[test]
     fn ssid2_requires_space_for_its_terminator() {

@@ -6,12 +6,12 @@
 //! discovery, the merged attribute schema built from it, and the projection
 //! of `/etc/config/wireless`.
 //!
-//! Radio setup remains the handler script's job. The daemon drives those
-//! scripts and their notifications using the contracts encoded here.
+//! Both external scripts and the optional native mac80211 adapter consume
+//! the same generation. Only the former needs a JSON document and notify RPCs.
 
 use std::path::{Path, PathBuf};
 
-use owrt_ubus::json::{self as json, Json};
+use owrt_ubus::json::{self, Json};
 
 /// `utils.uc`'s attribute type codes.
 pub const TYPE_ARRAY: u32 = 1;
@@ -101,7 +101,7 @@ pub fn default_attrs(kind: &str) -> Vec<(String, u32)> {
 /// An entry's name may carry its validation expression after a colon
 /// (`split(cur[0], ":", 2)`), which is what `get_validate` prints instead of
 /// the type name.
-fn merge_attrs(kind: &str, dumped: &[(String, u32)]) -> (Attrs, Validators) {
+pub(crate) fn merge_attrs(kind: &str, dumped: &[(String, u32)]) -> (Attrs, Validators) {
     let mut attrs = default_attrs(kind);
     let mut validate: Vec<(String, String)> = Vec::new();
     for (raw, ty) in dumped {
@@ -179,7 +179,7 @@ impl Handler {
     }
 }
 
-fn handler_from(script: &Path, j: &Json) -> Option<Handler> {
+pub(crate) fn handler_from(script: &Path, j: &Json) -> Option<Handler> {
     let name = j.get("name")?.as_str()?.to_string();
     let mut h = Handler {
         name,
@@ -214,6 +214,12 @@ fn handler_from(script: &Path, j: &Json) -> Option<Handler> {
 /// -- they source `/lib/netifd/netifd-wireless.sh` relatively -- and read the
 /// JSON it prints.
 pub fn discover(dir: &Path) -> Vec<Handler> {
+    discover_with(dir, |_| None)
+}
+
+/// Replace only explicitly selected paths, preserving sort order and the
+/// last-registration-wins convention even with third-party handlers.
+pub fn discover_with(dir: &Path, mut native: impl FnMut(&Path) -> Option<Handler>) -> Vec<Handler> {
     let mut out: Vec<Handler> = Vec::new();
     let Ok(rd) = std::fs::read_dir(dir) else {
         return out;
@@ -224,6 +230,11 @@ pub fn discover(dir: &Path) -> Vec<Handler> {
         .collect();
     names.sort();
     for path in names {
+        if let Some(h) = native(&path) {
+            out.retain(|known: &Handler| known.name != h.name);
+            out.push(h);
+            continue;
+        }
         let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
             continue;
         };
@@ -523,7 +534,7 @@ fn split_list(s: &str) -> Vec<String> {
 }
 
 /// ucode's unary plus on a string (`uc_number_parse`).
-fn number(s: &str) -> Projected {
+pub(crate) fn number(s: &str) -> Projected {
     const NAN: Projected = Projected::Float(f64::NAN);
     let s = s.trim_matches(is_space);
     let (negative, s) = match s.strip_prefix('-') {
@@ -1545,73 +1556,211 @@ fn same_attrs(a: &[(String, Val)], b: &[(String, Val)], spec: &[(String, u32)]) 
     })
 }
 
-/// The JSON handed to the handler as its fourth argument. Same projections as
-/// `status`, arranged the way `wdev_config_init` arranges them: interfaces
-/// keyed by a two-digit index from 1, and `vlans`/`stas` as objects rather
-/// than the arrays `status` reports.
-pub fn handler_json(radio: &Radio, handlers: &[Handler], device_data: &str) -> String {
-    let h = radio
-        .kind()
-        .and_then(|k| handlers.iter().find(|h| h.name == k));
-    let dev_spec = h.map(|h| h.attrs_of("device")).unwrap_or(&[]);
-    let if_spec = h.map(|h| h.attrs_of("iface")).unwrap_or(&[]);
+/// One admitted generation, shared read-only by the owner and native worker.
+/// Only extensible *leaf* options keep the handler's dynamic type. Shape,
+/// nesting, parentage and numbering are not re-discovered from a JSON tree.
+#[derive(Default)]
+pub struct Generation {
+    pub device: Parameters,
+    pub interfaces: Vec<HandlerVif>,
+}
 
-    let vlan_spec = h.map(|h| h.attrs_of("vlan")).unwrap_or(&[]);
-    let sta_spec = h.map(|h| h.attrs_of("station")).unwrap_or(&[]);
-    let mut ifaces: Vec<(String, String)> = Vec::new();
-    for (n, v) in radio.vifs.iter().enumerate() {
-        // wdev_config_init numbers children independently within each vif.
-        let mut vlan_idx = 0usize;
-        let mut sta_idx = 0usize;
-        let mut cfg: Vec<(String, String)> = attribute_list(&v.opts, if_spec)
-            .into_iter()
-            .filter_map(|(k, p)| projected(&p).map(|p| (k, p)))
-            .collect();
-        let list: Vec<String> = v.radios.iter().map(|x| x.to_string()).collect();
-        cfg.retain(|(k, _)| k != "radios");
-        cfg.push(("radios".into(), format!("[{}]", list.join(","))));
-        let mut vlans: Vec<(String, String)> = Vec::new();
-        for sub in &v.vlans {
-            vlan_idx += 1;
-            vlans.push((
-                format!("{vlan_idx:02}"),
-                obj(&[
-                    ("name".into(), format!("\"{}\"", esc(&sub.section))),
-                    ("config".into(), attr_obj(&sub.opts, vlan_spec)),
-                ]),
-            ));
+pub struct HandlerVif {
+    pub section: HandlerSection,
+    pub radios: Vec<i64>,
+    pub vlans: Vec<HandlerSection>,
+    pub stations: Vec<HandlerSection>,
+}
+
+pub struct HandlerSection {
+    pub name: String,
+    pub opts: Parameters,
+    pub binding: Binding,
+}
+
+#[derive(Default)]
+pub enum Binding {
+    #[default]
+    Standalone,
+    Bridge {
+        device: String,
+        multicast: Option<bool>,
+    },
+}
+impl Binding {
+    pub fn device(&self) -> Option<&str> {
+        match self {
+            Self::Standalone => None,
+            Self::Bridge { device, .. } => Some(device),
         }
-        let mut stas: Vec<(String, String)> = Vec::new();
-        for sub in &v.stas {
-            sta_idx += 1;
-            stas.push((
-                format!("{sta_idx:02}"),
-                obj(&[
-                    ("name".into(), format!("\"{}\"", esc(&sub.section))),
-                    ("config".into(), attr_obj(&sub.opts, sta_spec)),
-                ]),
-            ));
+    }
+}
+
+#[derive(Default)]
+pub struct Parameters(pub Vec<(String, Projected)>);
+impl Parameters {
+    pub fn get(&self, key: &str) -> Option<&Projected> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+    pub fn text(&self, key: &str) -> Option<&str> {
+        match self.get(key) {
+            Some(Projected::Str(v)) => Some(v),
+            _ => None,
         }
-        ifaces.push((
-            format!("{:02}", n + 1),
-            obj(&[
-                ("name".into(), format!("\"{}\"", esc(&v.section))),
-                ("config".into(), obj(&cfg)),
-                ("vlans".into(), obj(&vlans)),
-                ("stas".into(), obj(&stas)),
-            ]),
-        ));
+    }
+    pub fn networks(&self) -> &[String] {
+        match self.get("network") {
+            Some(Projected::Array(v)) => v,
+            _ => &[],
+        }
     }
 
-    obj(&[
-        ("config".into(), attr_obj(&radio.opts, dev_spec)),
-        ("interfaces".into(), obj(&ifaces)),
-        // `__run_next_handler`: `wdev.handler_config.data =
-        // wdev.handler_data[wdev.name] ?? {}`. The device-level record the
-        // handler set through notify comes back to it on the next setup AND on
-        // teardown, which is how a handler keeps a token across a reconf.
-        ("data".into(), device_data.to_string()),
-    ])
+    fn emit(&self, out: &mut String, radios: Option<&[i64]>) {
+        use std::fmt::Write as _;
+        out.push('{');
+        let mut comma = false;
+        for (key, value) in &self.0 {
+            let Some(text) = projected(value) else {
+                continue;
+            };
+            if comma {
+                out.push(',');
+            }
+            let _ = write!(out, "\"{}\":{text}", esc(key));
+            comma = true;
+        }
+        if let Some(radios) = radios {
+            if comma {
+                out.push(',');
+            }
+            out.push_str("\"radios\":[");
+            for (i, n) in radios.iter().enumerate() {
+                if i != 0 {
+                    out.push(',');
+                }
+                let _ = write!(out, "{n}");
+            }
+            out.push(']');
+        }
+        out.push('}');
+    }
+}
+
+impl HandlerSection {
+    fn emit(&self, out: &mut String, index: usize, vif: Option<&HandlerVif>) {
+        use std::fmt::Write as _;
+        if index != 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "\"{:02}\":{{\"name\":\"{}\",\"config\":",
+            index + 1,
+            esc(&self.name)
+        );
+        self.opts.emit(out, vif.map(|v| v.radios.as_slice()));
+        if let Some(vif) = vif {
+            for (kind, children) in [("vlans", &vif.vlans), ("stas", &vif.stations)] {
+                let _ = write!(out, ",\"{kind}\":{{");
+                for (idx, child) in children.iter().enumerate() {
+                    child.emit(out, idx, None);
+                }
+                out.push('}');
+            }
+        }
+        if let Binding::Bridge { device, multicast } = &self.binding {
+            let dev = esc(device);
+            let _ = write!(out, ",\"bridge\":\"{dev}\",\"bridge-ifname\":\"{dev}\"");
+            if let Some(enabled) = multicast {
+                let _ = write!(out, ",\"multicast_to_unicast\":{enabled}");
+            }
+        }
+        out.push('}');
+    }
+}
+
+impl Generation {
+    pub fn project(radio: &Radio, handlers: &[Handler], disabled: &[String]) -> Self {
+        let handler = radio
+            .kind()
+            .and_then(|k| handlers.iter().find(|h| h.name == k));
+        let attrs = |kind, opts: &[_]| {
+            Parameters(attribute_list(
+                opts,
+                handler.map(|h| h.attrs_of(kind)).unwrap_or_default(),
+            ))
+        };
+        let section = |kind, name: &String, opts: &[_]| HandlerSection {
+            name: name.clone(),
+            opts: attrs(kind, opts),
+            binding: Binding::Standalone,
+        };
+        let children = |kind, children: &[Sub]| {
+            children
+                .iter()
+                .map(|sub| section(kind, &sub.section, &sub.opts))
+                .collect()
+        };
+        Self {
+            device: attrs("device", &radio.opts),
+            interfaces: radio
+                .vifs
+                .iter()
+                .filter(|v| !disabled.contains(&v.section))
+                .map(|v| {
+                    let mut section = section("iface", &v.section, &v.opts);
+                    section.opts.0.retain(|(k, _)| k != "radios");
+                    HandlerVif {
+                        section,
+                        radios: v.radios.clone(),
+                        vlans: children("vlan", &v.vlans),
+                        stations: children("station", &v.stas),
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// The external ABI uses two-digit, one-based minimum-width indices.
+    /// Do not accept another spelling for the same index (e.g. "1", "+1").
+    pub fn section_key(&self, interface: &str, vlan: Option<&str>) -> Option<String> {
+        fn ordinal(s: &str) -> Option<usize> {
+            let n = s.parse::<usize>().ok()?;
+            if s != format!("{n:02}") {
+                return None;
+            }
+            n.checked_sub(1)
+        }
+        let vif = self.interfaces.get(ordinal(interface)?)?;
+        let section = &vif.section.name;
+        match vlan {
+            None => Some(section.clone()),
+            Some(child) => Some(format!(
+                "{section}/{}",
+                vif.vlans.get(ordinal(child)?)?.name
+            )),
+        }
+    }
+
+    /// The only production path that builds a complete handler document.
+    pub fn external_json(&self, device_data: &str) -> String {
+        let mut out = String::from("{\"config\":");
+        self.device.emit(&mut out, None);
+        out.push_str(",\"interfaces\":{");
+        for (i, vif) in self.interfaces.iter().enumerate() {
+            vif.section.emit(&mut out, i, Some(vif));
+        }
+        out.push_str("},\"data\":");
+        out.push_str(device_data);
+        out.push('}');
+        out
+    }
+}
+
+/// Compatibility diagnostic, including the caller-provided device record.
+#[allow(dead_code)] // Public diagnostic also used by out-of-tree probes.
+pub fn handler_json(radio: &Radio, handlers: &[Handler], device_data: &str) -> String {
+    Generation::project(radio, handlers, &[]).external_json(device_data)
 }
 
 /// The device-level `handler_data` record, in `wdev_set_data`'s shape:
@@ -1745,6 +1894,49 @@ mod handler_tests {
         .unwrap();
         let radios = load(&dir.to_string_lossy(), &hs);
         (hs, radios)
+    }
+
+    #[test]
+    fn disabled_records_never_consume_an_ordinal_or_receive_a_late_callback() {
+        let mut radio = Radio::default();
+        for n in 0..=100 {
+            radio.vifs.push(Vif {
+                section: format!("ap{n}"),
+                vlans: vec![Sub {
+                    section: "tenant".into(),
+                    opts: vec![],
+                }],
+                ..Default::default()
+            });
+        }
+        let mut generation = Generation::project(&radio, &[], &["ap0".into()]);
+        generation.interfaces[0].section.binding = Binding::Bridge {
+            device: "br-lan".into(),
+            multicast: Some(false),
+        };
+        let key = |n| generation.section_key(n, None);
+        for n in ["", "+1", "00", "1", "001", "0100", "101"] {
+            assert_eq!(key(n), None);
+        }
+        assert_eq!(key("01").as_deref(), Some("ap1"));
+        assert_eq!(key("100").as_deref(), Some("ap100"));
+        assert_eq!(
+            generation.section_key("01", Some("01")).as_deref(),
+            Some("ap1/tenant")
+        );
+        assert_eq!(generation.section_key("01", Some("02")), None);
+        let token = r#"{"phy":"phy0","radio":0}"#;
+        let output = generation.external_json(token);
+        let value = json::parse(&output).unwrap();
+        let interfaces = value.get("interfaces").unwrap();
+        assert_eq!(value.get("data"), Some(&json::parse(token).unwrap()));
+        assert_eq!(
+            interfaces.get("100").unwrap().get("name").unwrap().as_str(),
+            Some("ap100")
+        );
+        assert!(output.contains(
+            r#""bridge":"br-lan","bridge-ifname":"br-lan","multicast_to_unicast":false"#
+        ));
     }
 
     // Byte for byte what the C hands the handler, measured with a recording

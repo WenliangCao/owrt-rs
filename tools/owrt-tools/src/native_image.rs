@@ -1080,6 +1080,7 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
     verify_component_references(&hashes, spec)?;
     let installed = installed_packages(apk, &root)?;
     let wan_events = wan::selected(spec)?;
+    let wifi = wan::wireless(spec)?;
     let mut owners: BTreeSet<String> = components_spec
         .values()
         .filter_map(|c| c["stock_package"].as_str().map(str::to_owned))
@@ -1091,6 +1092,9 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
     }
     if wan_events {
         owners.insert("odhcp6c".into());
+    }
+    if wifi {
+        owners.insert("wifi-scripts".into());
     }
     let owner = apk_owner(apk);
     let payload = work.join("native/payload");
@@ -1147,6 +1151,9 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
     if wan_events {
         wan::stage(&root, &payload, &owner, &installed, &mut integration)?;
     }
+    if wifi {
+        wan::stage_wireless(&root, &payload, &owner, &installed, &mut integration)?;
+    }
     // Restore stock shebangs before replacing their interpreter. A partial
     // recovery must never ask C netifd to run a Rust applet.
     let mut callbacks = String::new();
@@ -1157,7 +1164,7 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
             item.str_field("stock_sha256")?,
             item.str_field("recovery_path")?
         );
-        if path.starts_with("lib/netifd/") {
+        if path.starts_with("lib/netifd/") || path == "sbin/wifi" {
             callbacks += &row;
         } else {
             stock_sums += &row;
@@ -1194,6 +1201,10 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
     if wan_events {
         manifest["wan_events"] = json!(wan::CONTRACT);
         manifest["recovery"] = json!("owrt-recover-c stages the original WAN scripts before the C programs and dnsmasq init/ACL; reboot separately");
+    }
+    if wifi {
+        manifest["wireless_control"] = json!(wan::CONTRACT);
+        manifest["recovery"]=json!("owrt-recover-c stages the original netifd applets before the C programs and dnsmasq init/ACL; reboot separately");
     }
     wan::verify_inventory(&manifest)?;
     wan::verify_recovery_order(&manifest, &stock_sums)?;
@@ -1440,8 +1451,9 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
     );
     wan::verify_inventory(&manifest)?;
     ensure!(
-        wan::selected(&manifest)? == wan::selected(spec)?,
-        "WAN event selection differs"
+        wan::selected(&manifest)? == wan::selected(spec)?
+            && wan::wireless(&manifest)? == wan::wireless(spec)?,
+        "netifd applet selection differs"
     );
     let layout = native_layout(&manifest["components"])?;
     ensure!(
@@ -1811,6 +1823,10 @@ pub fn verify(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         result.insert("wan_events".into(), contract.clone());
         result["validation"]["wan_scripts_and_recovery_files"] = json!(2);
     }
+    if let Some(contract) = manifest.get("wireless_control") {
+        result.insert("wireless_control".into(), contract.clone());
+        result["validation"]["wireless_applet_and_recovery_files"] = json!(1);
+    }
     let result = Value::Object(result);
     wan::verify_inventory(&result)?;
     wan::verify_recovery_order(
@@ -2139,6 +2155,12 @@ mod tests {
             "wan-reordered",
             "wan-unknown-contract",
             "wan-undeclared",
+            "wifi",
+            "wan-wifi",
+            "wifi-undeclared",
+            "wifi-unknown",
+            "wifi-missing",
+            "wan-wifi-reordered",
             "bad-layout",
             "bad-digest",
         ] {
@@ -2160,7 +2182,14 @@ mod tests {
                 paths.insert(0, "/lib/netifd/dhcp.script".into());
                 paths.insert(1, "/lib/netifd/dhcpv6.script".into());
             }
+            if variant.contains("wifi") && variant != "wifi-missing" {
+                paths.insert(
+                    if variant.starts_with("wan") { 2 } else { 0 },
+                    "/sbin/wifi".into(),
+                );
+            }
             match variant {
+                "wan-wifi-reordered" => paths.swap(2, 5),
                 "wan-missing-six" => {
                     paths.remove(1);
                 }
@@ -2200,6 +2229,13 @@ mod tests {
                                       "stock_manifest_sha256": sha(&manifest).unwrap()});
             if variant.starts_with("wan") && variant != "wan-undeclared" {
                 metadata["wan_events"] = json!(if variant == "wan-unknown-contract" {
+                    "future"
+                } else {
+                    wan::CONTRACT
+                });
+            }
+            if variant.contains("wifi") && variant != "wifi-undeclared" {
+                metadata["wireless_control"] = json!(if variant == "wifi-unknown" {
                     "future"
                 } else {
                     wan::CONTRACT
@@ -2259,7 +2295,7 @@ mod tests {
                 .unwrap();
             std::io::Write::write_all(child.stdin.as_mut().unwrap(), script.as_bytes()).unwrap();
             let result = child.wait_with_output().unwrap();
-            let accepted = matches!(variant, "ten" | "eleven" | "wan");
+            let accepted = matches!(variant, "ten" | "eleven" | "wan" | "wifi" | "wan-wifi");
             assert_eq!(
                 result.status.success(),
                 accepted,

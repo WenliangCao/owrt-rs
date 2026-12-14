@@ -249,8 +249,12 @@ fn core_recipe_default_stays_three_and_opt_in_copies_netifd_dependency() {
     const RSYNC: &str = "#!/bin/sh\nfor arg; do src=${dst-}; dst=$arg; done\nmkdir -p \"$dst\"\ncp -R \"$src.\" \"$dst\"\n";
     const CARGO: &str = r#"#!/bin/sh
 if [ "$1" = -V ]; then echo 'cargo 1.102.0 (huacnlee/cargo 0.103.0-1)'; exit 0; fi
+features=
 while [ $# -gt 0 ]; do
-    case $1 in --manifest-path) manifest=$2; shift ;; esac
+    case $1 in
+        --manifest-path) manifest=$2; shift ;;
+        --features) features="$features $2"; shift ;;
+    esac
     shift
 done
 dir=$(dirname "$manifest")
@@ -259,9 +263,24 @@ component=${dir##*/}
 [ "$component" != odhcpd ] || [ -f "$dir/../netifd/Cargo.toml" ] || exit 1
 mkdir -p "$target/aarch64-unknown-linux-musl/release"
 printf 'fixture %s' "$component" > "$target/aarch64-unknown-linux-musl/release/$component-rs"
-echo "$component" >> "$TEST_CARGO_LOG"
+echo "$component$features" >> "$TEST_CARGO_LOG"
 "#;
-    for include in [None, Some("1")] {
+    for (include, version, wan, wifi, netifd) in [
+        (None, "25.12.5", "0", "0", "netifd"),
+        (Some("1"), "25.12.5", "0", "0", "netifd"),
+        (Some("1"), "25.12.6", "0", "1", "netifd wireless-native"),
+        (Some("1"), "25.12.6", "1", "0", "netifd wan-events"),
+        (
+            Some("1"),
+            "25.12.6",
+            "1",
+            "1",
+            "netifd wan-events wireless-native",
+        ),
+        (None, "25.12.6", "0", "1", ""),
+        (Some("1"), "25.12.5", "0", "1", ""),
+        (Some("1"), "25.12.6", "0", "yes", ""),
+    ] {
         let dir = TempDir::new("owrt-core-recipe");
         let root = &dir.0;
         let tools = root.join("tools");
@@ -305,14 +324,14 @@ echo "$component" >> "$TEST_CARGO_LOG"
         fs::write(
             out.join("manifest.json"),
             format!(
-                "{{\"source_commit\": \"{}\", \"openwrt\": \"25.12.5\"}}",
+                "{{\"source_commit\": \"{}\", \"openwrt\": \"{version}\"}}",
                 "a".repeat(40)
             ),
         )
         .unwrap();
-        let linker = work.join(
-            "openwrt-sdk-25.12.5-fixture/staging_dir/toolchain-aarch64_fixture/bin/aarch64-openwrt-linux-musl-gcc",
-        );
+        let linker = work.join(format!(
+            "openwrt-sdk-{version}-fixture/staging_dir/toolchain-aarch64_fixture/bin/aarch64-openwrt-linux-musl-gcc",
+        ));
         fs::create_dir_all(linker.parent().unwrap()).unwrap();
         write_exec(&linker, "#!/bin/sh\nexit 0\n");
         let commands = root.join("commands");
@@ -324,7 +343,9 @@ echo "$component" >> "$TEST_CARGO_LOG"
         command
             .arg(tools.join("ci_build_core.sh"))
             .arg(&work)
-            .env("OPENWRT_VERSION", "25.12.5")
+            .env("OPENWRT_VERSION", version)
+            .env("OWRT_WIRELESS_NATIVE", wifi)
+            .env("OWRT_WAN_EVENTS", wan)
             .env(
                 "PATH",
                 format!("{}:{}", commands.display(), std::env::var("PATH").unwrap()),
@@ -336,6 +357,14 @@ echo "$component" >> "$TEST_CARGO_LOG"
             command.env("OWRT_CORE_INCLUDE_ODHCPD", value);
         }
         let result = command.output().unwrap();
+        if netifd.is_empty() {
+            assert_eq!(result.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&result.stderr)
+                .to_ascii_lowercase()
+                .contains("wireless"));
+            assert!(!root.join("cargo.log").exists());
+            continue;
+        }
         assert!(
             result.status.success(),
             "{}{}",
@@ -352,6 +381,9 @@ echo "$component" >> "$TEST_CARGO_LOG"
                 .lines()
                 .collect::<Vec<_>>(),
             expected
+                .iter()
+                .map(|name| if *name == "netifd" { netifd } else { *name })
+                .collect::<Vec<_>>()
         );
         let names: BTreeSet<String> = expected.iter().map(|name| format!("{name}-rs")).collect();
         let manifest: serde_json::Value =
