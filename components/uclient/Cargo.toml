@@ -1,0 +1,26 @@
+[package]
+name = "owrt-uclient"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT OR Apache-2.0"
+description = "Bounded native OpenWrt HTTP(S) download client and uclient-fetch command"
+publish = false
+
+[[bin]]
+name = "uclient-fetch"
+path = "platform/entry.rs"
+
+[dependencies]
+owrt-platform = { path = "../platform" }
+owrt-ubus = { path = "../ubus" }
+ring = { version = "=0.17.14", default-features = false }
+rustix = { version = "=1.1.6", features = ["fs", "net", "stdio", "termios"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
