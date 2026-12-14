@@ -63,7 +63,8 @@ def scenario(a, root, builds, packages, name):
             require(name in ("dual", "only"), "unknown guest")
             extras["functional-clock"] = HERE / "preload.in"
     ramdisk = guest.image(root, a.arm_root, script, extras)
-    rows = guest.boot(a.qemu, a.qemu_libs, a.kernel, ramdisk, timeout=300, cpu=timer)
+    rows = guest.boot(a.qemu, a.qemu_libs, a.kernel, ramdisk, timeout=300, cpu=timer,
+                      independent=name in ("dual", "health", "only"))
     result = metrics.validate(rows, name)
     return rows, result
 
@@ -73,7 +74,8 @@ def compare(a, root, builds, packages, work):
     # release. Never inventory a live or previously booted filesystem.
     package.stock(a.host, a.image, root)
     ledger.check(a.sources, root)
-    layout = package.compare(a.host, root, builds, packages, work)
+    layout = package.compare(a.host, root, builds, packages, work,
+                             lambda name: reservation(a.lab_lock, name))
     write_json(a.out / "layout.json", layout)
     return layout["profiles"]
 
@@ -112,8 +114,7 @@ def run(a):
     with tempfile.TemporaryDirectory(dir=a.work, prefix="entropy-apk-") as workdir:
         work = Path(workdir)
         root = work / "public"
-        with reservation(a.lab_lock, "layout"):
-            profiles = compare(a, root, builds, packages, work)
+        profiles = compare(a, root, builds, packages, work)
         guests(a, root, builds, packages, profiles)
     print("verified release, native+fallback, experimental native-only; no hardware claim")
 

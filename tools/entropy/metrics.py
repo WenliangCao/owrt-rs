@@ -92,7 +92,7 @@ def validate(rows, scenario):
     if scenario != "health":
         expected.append("procd 0")
     if scenario != "baseline":
-        expected.append("controls 27")
+        expected.extend(["controls 27", "volume 16"])
     if scenario in ("dual", "health"):
         expected.extend(app(2) + ["restored 1"])
     expected.append("accepted")

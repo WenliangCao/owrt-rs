@@ -32,11 +32,13 @@ class Receipt(unittest.TestCase):
     def test_volume_control_checks_are_required(self):
         for mode in ("dual", "only", "health"):
             rows = (DATA / (mode + ".log")).read_text().splitlines()
-            i = rows.index("controls 27")
-            for replacement in ([], ["controls 26"], ["controls 27"] * 2):
-                with self.subTest(mode=mode, replacement=replacement):
-                    with self.assertRaises(ValueError):
-                        metrics.validate(rows[:i] + replacement + rows[i + 1:], mode)
+            for probe, count in (("controls", 27), ("volume", 16)):
+                label = f"{probe} {count}"
+                i = rows.index(label)
+                for replacement in ([], [f"{probe} {count - 1}"], [label] * 2):
+                    with self.subTest(mode=mode, replacement=replacement):
+                        with self.assertRaises(ValueError):
+                            metrics.validate(rows[:i] + replacement + rows[i + 1:], mode)
 
     def test_overlay_lifecycle(self):
         runs = read("metrics")["pivot"]

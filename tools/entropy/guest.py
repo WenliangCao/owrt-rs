@@ -1,4 +1,4 @@
-"""Offline release-file guest. One anonymous RAM disk; no NIC, shared filesystem or disk export."""
+"""Offline release-file guest. Anonymous RAM disks; no NIC, shared filesystem or disk export."""
 from pathlib import Path
 import os
 import re
@@ -63,11 +63,12 @@ def image(root, arm, script, extras):
     return out.data
 
 
-def boot(qemu, libs, kernel, ramdisk, *, timeout=180, cpu="cortex-a53"):
+def boot(qemu, libs, kernel, ramdisk, *, timeout=180, cpu="cortex-a53", independent=False):
     require(sha(kernel) == KERNEL, "wrong 25.12.6 armsr kernel")
     # Not a persistent file or an overlay on a host volume. The last close
     # destroys the guest block device; no path to retain or export it.
     disk = os.memfd_create("entropy-guest")
+    other = None
     try:
         os.ftruncate(disk, 32 * 1024 * 1024)
         with tempfile.TemporaryDirectory() as work:
@@ -80,14 +81,25 @@ def boot(qemu, libs, kernel, ramdisk, *, timeout=180, cpu="cortex-a53"):
                    "-initrd", initrd, "-drive",
                    f"file=/proc/self/fd/{disk},if=none,id=volatile,format=raw",
                    "-device", "virtio-blk-device,drive=volatile"]
+            disks = (disk,)
+            if independent:
+                # A second, distinct ext4 superblock: no host backing file.
+                other = os.memfd_create("entropy-separate")
+                os.ftruncate(other, 16 * 1024 * 1024)
+                cmd[cmd.index("-append") + 1] += " entropy_independent=1"
+                cmd.extend(["-drive", f"file=/proc/self/fd/{other},if=none,id=independent,format=raw",
+                            "-device", "virtio-blk-device,drive=independent"])
+                disks = (disk, other)
             env = dict(os.environ)
             if libs:
                 env["LD_LIBRARY_PATH"] = str(libs)
             result = sp.run(cmd, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE,
-                            pass_fds=(disk,), timeout=timeout, check=True)
+                            pass_fds=disks, timeout=timeout, check=True)
             rows = [r[4:] for r in result.stdout.decode("ascii", "ignore").splitlines()
                     if re.fullmatch("LAB [a-zA-Z0-9_ .:-]{1,256}", r)]
             require(rows and rows[-1] == "end 0", "guest failure: " + repr(rows[-20:]))
             return rows[:-1]
     finally:
         os.close(disk)
+        if other is not None:
+            os.close(other)

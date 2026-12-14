@@ -7,9 +7,9 @@
         ".data": 2900,
         ".data.rel.ro": 8008,
         ".rodata": 32840,
-        ".text": 357184
+        ".text": 357808
       },
-      "sha256": "c106477fe6518da8e64c0692070dbd17aab633e9ae87a99daa62f380f41257e7"
+      "sha256": "9fe70d053e97b6c42d7a0bdf9270a8906104edcc8d97deb295d4138245c166c3"
     },
     "shared": {
       "bytes": 549072,
@@ -18,9 +18,9 @@
         ".data": 2956,
         ".data.rel.ro": 10056,
         ".rodata": 35432,
-        ".text": 437520
+        ".text": 438144
       },
-      "sha256": "f9ab587539373cac20b9462f28b71b04780eeae8c6c87ab61de99ad656dc0b88"
+      "sha256": "441a9296e893cc239e7d6356295bd5fef01ed7f9fb06ffc50380b4cd6ecc41fb"
     },
     "uci": {
       "bytes": 499872,
@@ -252,24 +252,24 @@
       "sha256": "3749b265fcfe5717ba78722df13d1cf65cc5963dafccb13050e75515a8826050"
     },
     "control_separate": {
-      "bytes": 10389848,
-      "sha256": "d827b19aa26311380341f488c397a4d51e85f8d7ed726aca73fd48b163a13239"
+      "bytes": 10389920,
+      "sha256": "91034e67424c3c615a28d238734e7f54187616fcff3c55a3c2478745f87916dc"
     },
     "control_shared": {
-      "bytes": 10224032,
-      "sha256": "5cd40bc93fb5bc62bcf1741852d1aa8288f07c4d1095d558cd8b561e6b45f082"
+      "bytes": 10224072,
+      "sha256": "095644ae4c93b25c87771cad5a2090cf4354302dbf0cb80f0875dd176011c4a9"
     },
     "installed_stock": {
-      "bytes": 10397096,
-      "sha256": "423246b5b5234bd0d69de67c48d1c07aef026d6f832c16578bc60c2ef6c74c99"
+      "bytes": 10397164,
+      "sha256": "768acaac1b95479a60c12677eafb446f88a6197f458c05346d54c740956698f5"
     },
     "native_fallback": {
-      "bytes": 10397116,
-      "sha256": "ad96f2b021f3fe484b24925fc91eb18b0a1636d8f20f6c00ecb707c7eddf48fc"
+      "bytes": 10397184,
+      "sha256": "8e4df8e04ddf465942da11d06372a7f71ae39be4fb53287f09080270ff857a62"
     },
     "native_only": {
-      "bytes": 10385488,
-      "sha256": "29e3a950fa9b9af113d5a569c4b1d8f780c7eb9b88643ff5a31f17f1ab1e33ac"
+      "bytes": 10385556,
+      "sha256": "ac7b6d5909512f2a5d5f5ad71e0fe042f2bb180af16e46f5b468194560098419"
     }
   },
   "transactions": {
@@ -279,8 +279,8 @@
         "sha256": "beb47015d41f96c222a56d67b7192ffacd6c22f23cdf509dc9030162ece18df8"
       },
       "owrt-entropy-core-0.1.0-r947.apk": {
-        "bytes": 238658,
-        "sha256": "28e41ba8133bec53b440334dbc0b20a8ef16f17d466f4e0ced5435f093d2ce0c"
+        "bytes": 238744,
+        "sha256": "4d1cefe09c10921601ba7cd7c1a7fa0e6159a327b1aa8ba51923080927dac1ad"
       },
       "urandom-seed-3-r947.apk": {
         "bytes": 2105,
@@ -297,8 +297,8 @@
         "sha256": "5bb42f6b8e70bef96b0515d90cbf147e6c26496801cd6939360341c944b86257"
       },
       "owrt-entropy-core-0.1.0-r948.apk": {
-        "bytes": 236440,
-        "sha256": "bc640e61d08cc16464dbefc443d90a7f64e12d4a9f909da8ba19d8d4a485eb5b"
+        "bytes": 236521,
+        "sha256": "f508995f8d33834384f351f842d3fbcee26f0ad26f57d68e7535e60b6410477a"
       },
       "urandom-seed-3-r948.apk": {
         "bytes": 1279,

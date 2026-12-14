@@ -1,4 +1,5 @@
 """Offline-only, transactional profile builds on a pinned disposable AX3000T root."""
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -259,7 +260,7 @@ def install(host, tree, packages, before, fallback, native):
         require(sha(tree / p) == INIT[p], "procd startup changed")
 
 
-def compare(host, root, builds, out, work):
+def compare(host, root, builds, out, work, reserve=nullcontext):
     """root is a fresh unpack of stock() only, never a live filesystem."""
     verify(root)
     report = {"inventory": inventory(host / "bin/apk", root), "profiles": {}, "elf": {},
@@ -269,7 +270,8 @@ def compare(host, root, builds, out, work):
 
     def capture(name, tree):
         path = work / (name + ".sq")
-        result[name] = CGI["squash"](host / "bin/mksquashfs4", tree, path)
+        with reserve("squash-" + name):
+            result[name] = CGI["squash"](host / "bin/mksquashfs4", tree, path)
         # Four byte-identical (up to transport padding) full roots go
         # straight to the isolated UBI fixture before temporary cleanup.
         if name not in ("baseline", "installed_stock", "native_only", "control_shared"):

@@ -1,7 +1,7 @@
 //! A successful S95done or the existence of /overlay does not establish
 //! persistence. Bind decisions to the actual directory's mount, including
 //! a custom path on an independent filesystem.
-use rustix::fs::{AtFlags, Mode, OFlags, StatxFlags, open, readlinkat, statat, statx};
+use rustix::fs::{AtFlags, Mode, OFlags, StatxFlags, fstat, open, readlinkat, statat, statx};
 use rustix::io::{Errno, Result};
 use std::io::{BufRead, BufReader, Read};
 use std::os::fd::OwnedFd;
@@ -106,30 +106,55 @@ fn backing(dir: &OwnedFd) -> Result<Backing> {
     lookup(input, id(dir)?)
 }
 
-fn ready_volume() -> Result<OwnedFd> {
-    let volume = open(
-        "/overlay",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+fn open_dir(name: &str) -> Result<OwnedFd> {
+    open(
+        name,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
-    )?;
-    if backing(&volume)? != Backing::OverlayVolume
-        || readlinkat(&volume, STATE, Vec::new())?.to_bytes() != b"2"
+    )
+}
+
+fn ready(volume: &OwnedFd) -> Result<()> {
+    if backing(volume)? != Backing::OverlayVolume
+        || readlinkat(volume, STATE, Vec::new())?.to_bytes() != b"2"
     {
         return Err(Errno::ROFS);
     }
     // A published reset marker can outlive a mounted overlay. Never
     // inspect its payload or treat an I/O/permission error as absence.
-    match statat(&volume, RESET, AtFlags::SYMLINK_NOFOLLOW) {
-        Err(Errno::NOENT) => Ok(volume),
+    match statat(volume, RESET, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Ok(()),
         _ => Err(Errno::ROFS),
     }
 }
 
+// A different mount ID proves neither independence nor persistence. On
+// the supported direct filesystems, the superblock device is common to
+// every bind, including a subtree whose directory inode differs. Apply
+// the control checks to that whole filesystem, not just its root inode.
+fn direct(dir: &OwnedFd) -> Result<()> {
+    let volume = match open_dir("/overlay") {
+        Ok(volume) => volume,
+        Err(Errno::NOENT) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if fstat(dir)?.st_dev != fstat(&volume)?.st_dev {
+        return Ok(());
+    }
+    // An ordinary /overlay directory on a direct extroot is not a
+    // mounted backing volume. Check this by mount ID, not path or inode.
+    if same_mount(&volume, &open_dir("/")?)? {
+        return Ok(());
+    }
+    ready(&volume)
+}
+
 pub(super) fn persistent(dir: &OwnedFd) -> Result<()> {
     match backing(dir)? {
-        Backing::Direct => (),
+        Backing::Direct => direct(dir)?,
         Backing::OverlayRoot => {
-            let volume = ready_volume()?;
+            let volume = open_dir("/overlay")?;
+            ready(&volume)?;
             let upper = rustix::fs::openat(
                 &volume,
                 "upper",
@@ -141,7 +166,9 @@ pub(super) fn persistent(dir: &OwnedFd) -> Result<()> {
             }
         }
         Backing::OverlayVolume => {
-            if id(&ready_volume()?)? != id(dir)? {
+            let volume = open_dir("/overlay")?;
+            ready(&volume)?;
+            if !same_mount(&volume, dir)? {
                 return Err(Errno::ROFS);
             }
         }

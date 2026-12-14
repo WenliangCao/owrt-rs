@@ -23,16 +23,32 @@ mkdir -p /dev/pts
 mount -t devpts devpts /dev/pts
 echo 'LAB dev' >&3
 grep -qw entropy_lab=1 /proc/cmdline
-[ "$(cat /sys/block/vda/size)" = 65536 ]
-node=$(cat /sys/block/vda/dev)
-mknod /dev/vda b "${node%:*}" "${node#*:}"
+primary=vda
+primary_node=/dev/vda
+other=
+if grep -qw entropy_independent=1 /proc/cmdline; then
+    primary_node=/dev/primary
+    # virtio-mmio enumeration order is not a stable device identity.
+    if [ "$(cat /sys/block/vda/size)" = 32768 ]; then primary=vdb; other=vda; else other=vdb; fi
+    [ "$(cat /sys/block/$other/size)" = 32768 ]
+    node=$(cat /sys/block/$other/dev)
+    mknod /dev/other b "${node%:*}" "${node#*:}"
+fi
+[ "$(cat /sys/block/$primary/size)" = 65536 ]
+node=$(cat /sys/block/$primary/dev)
+mknod "$primary_node" b "${node%:*}" "${node#*:}"
 echo 'LAB disk' >&3
 # Kernel readiness before running the baseline: its ioctl cannot initialize
 # this guest. Never expose the output, including in an error path.
 /usr/bin/getrandom 1 >/dev/null
 echo 'LAB ready' >&3
-mke2fs -q -t ext4 -F /dev/vda
+mke2fs -q -t ext4 -F "$primary_node"
 echo 'LAB fs' >&3
-mount -t ext4 /dev/vda /mnt
+mount -t ext4 "$primary_node" /mnt
+if [ -n "$other" ]; then
+    mkdir /independent
+    mke2fs -q -t ext4 -F /dev/other
+    mount -t ext4 /dev/other /independent
+fi
 echo 'LAB mounted' >&3
 /bin/sh /run-case

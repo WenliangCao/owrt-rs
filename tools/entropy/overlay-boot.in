@@ -67,20 +67,38 @@ if [ "$1" = entropy_lab=warm ] && [ "$mode" != baseline ]; then
         [ "$(getrandom 257 | wc -c)" = 257 ]
         say shared_dispatch
     fi
+    # Also exercise a direct alias of the real UBIFS device. Only these
+    # synthetic system options are present in this disposable guest.
+    mount --bind /overlay /mnt
+    alias_config() {
+        echo 'config system' >/etc/config/system
+        echo " option urandom_seed '$1'" >>/etc/config/system
+    }
+    blocked() {
+        if /sbin/urandom_seed; then exit 1; fi
+        [ ! -e /etc/custom.seed ]
+        alias_config /mnt/volume.seed
+        if /sbin/urandom_seed; then exit 1; fi
+        [ ! -e /overlay/volume.seed ]
+        [ ! -e /overlay/.owrt-urandom-seed-v1-opkg ]
+        alias_config /etc/custom.seed
+    }
     for state in 1 unknown; do
         rm /overlay/.fs_state
         if [ "$state" = 1 ]; then ln -s 1 /overlay/.fs_state; fi
-        if /sbin/urandom_seed; then exit 1; fi
-        [ ! -e /etc/custom.seed ]
+        blocked
     done
     ln -s 2 /overlay/.fs_state
     say pending_rejected
     touch /overlay/.owrt-reset-v1
-    if /sbin/urandom_seed; then exit 1; fi
-    [ ! -e /etc/custom.seed ]
+    blocked
     rm /overlay/.owrt-reset-v1
     /sbin/urandom_seed
     test_mode /etc/custom.seed || exit 1
+    alias_config /mnt/volume.seed
+    /sbin/urandom_seed
+    test_mode /overlay/volume.seed || exit 1
+    umount /mnt
     say reset_rejected
     if [ "$mode" = installed_stock ]; then
         owrt-select-entropy stock

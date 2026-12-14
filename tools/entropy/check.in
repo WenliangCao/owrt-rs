@@ -267,12 +267,50 @@ safety() {
     "$reader"
     say safe "$negative"
 }
+blocked_volume() {
+    # Two names for the same file, a separate subtree bind, and an absent
+    # file. The second ext4 filesystem must still accept ordinary saves.
+    prior=$negative
+    for target in /overlay/review.seed /mnt/review.seed /mirror/nested.seed /mirror/new.seed; do
+        config "$target"
+        reject /sbin/urandom_seed
+        [ "$(inode "$control")" = "$stable" ]
+        [ "$(inode /mnt/review.seed)" = "$stable" ]
+        [ "$(inode /mirror/nested.seed)" = "$nested" ]
+        [ ! -e /mirror/new.seed ]
+        for parent in /overlay /mirror; do
+            slot=$parent/.owrt-urandom-seed-v1-opkg
+            [ ! -e "$slot" ] && [ ! -L "$slot" ] || exit 73
+        done
+    done
+    denied=$((denied + negative - prior))
+    negative=$prior
+    config /independent/review.seed
+    /sbin/urandom_seed
+    metadata /independent/review.seed
+    current=$(inode /independent/review.seed)
+    [ -n "$current" ] && [ "$current" != "$separate" ] || exit 74
+    separate=$current
+}
 controls() {
     # Bind the same anonymous ext4 directory through two mount points.
     # No reset program or real reset request is present in this guest.
     mark controls
     negative=0
     reader=$base/native/load-urandom-seed
+    # In a direct-root view, neither a missing /overlay nor a plain
+    # directory of that name means that a backing volume is pending.
+    mkdir -p /independent/sbin /independent/etc/config /independent/proc
+    cp "$base/native/entropy-rs" /independent/sbin/urandom_seed
+    mount --bind /proc /independent/proc
+    chroot /independent /sbin/urandom_seed
+    metadata /independent/etc/urandom.seed
+    mkdir /independent/overlay
+    echo 'config system' >/independent/etc/config/system
+    echo " option urandom_seed '/etc/direct.seed'" >>/independent/etc/config/system
+    chroot /independent /sbin/urandom_seed
+    metadata /independent/etc/direct.seed
+    umount /independent/proc
     mount --bind /mnt /overlay
     mkdir /overlay/upper
     ln -s 2 /overlay/.fs_state
@@ -311,6 +349,34 @@ controls() {
         config "$path"
         "$reader"
     done
+    # Exercise a real subtree bind (different directory inode, same
+    # superblock). Requiring only that two directory inodes match is
+    # insufficient. The other ext4 device remains mounted throughout.
+    mkdir /mnt/sub /mirror
+    mount --bind /mnt/sub /mirror
+    config /mirror/nested.seed
+    /sbin/urandom_seed
+    metadata /overlay/sub/nested.seed
+    nested=$(inode /overlay/sub/nested.seed)
+    stable=$(inode "$control")
+    [ -n "$stable" ] && [ -n "$nested" ] || exit 75
+    [ "$(inode /mnt/review.seed)" = "$stable" ]
+    denied=0
+    separate=
+    rm /overlay/.fs_state
+    blocked_volume
+    ln -s 1 /overlay/.fs_state
+    blocked_volume
+    rm /overlay/.fs_state
+    ln -s 2 /overlay/.fs_state
+    mount -o remount,bind,ro /overlay
+    blocked_volume
+    mount -o remount,bind,rw /overlay
+    config /mnt/review.seed
+    /sbin/urandom_seed
+    metadata "$control"
+    [ "$(inode "$control")" != "$stable" ]
+    stable=$(inode "$control")
     # Existence only. An opaque, dangling sentinel must not be followed,
     # overwritten or unlinked, even on a failed operation or later retry.
     ln -s out-of-scope "$marker"
@@ -323,10 +389,12 @@ controls() {
     done
     config "$control"
     reject /sbin/urandom_seed
+    blocked_volume
     [ -L "$marker" ] && [ "$(inode "$marker")" = "$saved" ] || exit 72
     [ ! -e /overlay/out-of-scope ]
     config ''
     say controls "$negative"
+    say volume "$denied"
 }
 supervised() {
     mark procd
