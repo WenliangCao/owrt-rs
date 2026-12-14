@@ -1,0 +1,49 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Manual, offline selection for future calls. Never re-run an image operation.
+set -eu
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+export PATH
+umask 077
+live=/usr/bin/fwtool
+store=/usr/libexec/owrt-fwtool
+lock=/usr/bin/.owrt-fwtool-lock
+fail() { echo "fwtool: $*" >&2; exit 1; }
+digest() {
+    mode=${2:--rwxr-xr-x}
+    [ ! -L "$1" ] && [ -f "$1" ] || return 1
+    [ "$#" = 2 ] || [ -x "$1" ] || return 1
+    row=$(ls -ldn "$1") || return 1
+    file=$1
+    set -- $row
+    [ "$1" = "$mode" ] && [ "$3" = 0 ] && [ "$4" = 0 ] || return 1
+    row=$(sha256sum "$file") || return 1
+    printf '%s\n' "${row%% *}"
+}
+case "$#:${1:-}" in
+    1:native) from=@STOCK@; to=@NATIVE@ ;;
+    1:stock) from=@NATIVE@; to=@STOCK@ ;;
+    *) echo "Usage: owrt-select-fwtool native|stock" >&2; exit 2 ;;
+esac
+[ ! -L /usr/bin ] && [ ! -L "$store" ] || fail 'unexpected directory'
+mkdir "$lock" || fail 'busy or stale lock; inspect before retrying'
+trap 'rm -f "$lock/next"; rmdir "$lock"' EXIT
+trap 'exit 1' HUP INT TERM
+[ "$(readlink /lib/ld-musl-aarch64.so.1)" = libc.so ] || fail 'wrong loader'
+[ "$(digest /lib/libc.so)" = @LIBC@ ] || fail 'unrecognized C runtime'
+[ "$(digest /lib/libgcc_s.so.1 -rw-r--r--)" = @LIBGCC@ ] || fail 'unrecognized compiler runtime'
+[ "$(digest "$store/stock")" = @STOCK@ ] || fail 'recovery not verified'
+[ "$(digest "$store/$1")" = "$to" ] || fail 'source not verified'
+case "$(digest "$live")" in
+    "$to") exit 0 ;;
+    "$from") ;;
+    *) fail 'unrecognized active command' ;;
+esac
+cp "$store/$1" "$lock/next"
+chmod 0755 "$lock/next"
+[ "$(digest "$lock/next")" = "$to" ] || fail 'staging failed'
+sync
+[ "$(digest "$live")" = "$from" ] || fail 'active command changed'
+mv -f "$lock/next" "$live"
+sync
+[ "$(digest "$live")" = "$to" ] || fail 'recheck the active command from recovery'
