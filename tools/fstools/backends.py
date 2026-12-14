@@ -8,8 +8,9 @@ import tempfile
 import guest
 
 SUITES = {
-    "mtd": ["mtd-first", "mtd-warm"],
-    "tail": ["tail-first", "tail-warm", "tail-reset"],
+    "mtd": ["mtd-blank", "mtd-first", "mtd-warm"],
+    "tail": ["tail-first", "tail-driver", "tail-warm", "tail-reset"],
+    "gpt": ["gpt-blank", "gpt-first", "gpt-warm", "gpt-reset"],
     "space": ["space"],
     "upgrade": ["nand", "rescue"],
 }
@@ -26,7 +27,7 @@ def run(candidate, suites):
                 for name in ("factoryreset", "mount_root"):
                     extras["usr/libexec/owrt-stock/sbin/" + name] = guest.STOCK / "sbin" / name
             rom = guest.make_root(work, candidate, extras)
-            (work / "ramdisk").write_bytes(guest.initramfs(rom, generic=suite == "tail"))
+            (work / "ramdisk").write_bytes(guest.initramfs(rom, generic=suite == "tail", gpt=suite == "gpt"))
             for phase in SUITES[suite]:
                 results[phase] = guest.boot(work, phase, "rust")
     return {"candidate": guest.digest(candidate), "checks": results}

@@ -6,7 +6,10 @@ export PATH=/bin:/sbin
 mode="$1"
 grep -q "lab=$mode" /proc/cmdline || exit 125
 grep -q ' / squashfs ro' /proc/mounts || exit 125
-[ "$(cat /sys/class/block/vda/size)" = 131072 ] || exit 125
+case "$mode" in
+    gpt-*) [ "$(cat /sys/class/block/vda/size)" = 393216 ] || exit 125;;
+    *) [ "$(cat /sys/class/block/vda/size)" = 131072 ] || exit 125;;
+esac
 phase="$2"
 echo "FS:phase:$mode:$phase"
 trap 'echo FS:failed; poweroff -f' EXIT
@@ -464,6 +467,43 @@ cost-*|meter-*)
         [ "$(readlink /overlay/.fs_state)" = 2 ] || fail not-ready
         ;;
     esac
+    ;;
+mtd-blank)
+    before=$(sha256sum /dev/mtd1)
+    boot
+    temporary
+    no /sbin/mount_root done
+    [ "$before" = "$(sha256sum /dev/mtd1)" ] || fail changed-mtd
+    echo FS:blank-refused
+    ;;
+gpt-blank)
+    dd if=/dev/vda2 bs=4096 count=1 of=/tmp/before
+    boot
+    temporary
+    no /sbin/mount_root done
+    dd if=/dev/vda2 bs=4096 count=1 of=/tmp/after
+    /bin/busybox cmp /tmp/before /tmp/after
+    echo FS:blank-refused
+    ;;
+gpt-first|gpt-warm|gpt-reset)
+    boot
+    grep -q '^/dev/vda2 /overlay f2fs rw' /proc/mounts || fail f2fs
+    grep -q '^/dev/vda1 /rom squashfs ro' /proc/mounts || fail lower
+    grep -q '^overlayfs:/overlay / overlay rw,noatime' /proc/mounts || fail combined
+    finish
+    case "$mode" in
+        gpt-first) save; data;;
+        gpt-warm) data; /sbin/factoryreset -y; data;;
+        gpt-reset) gone;;
+    esac
+    ;;
+tail-driver)
+    # Omit the checksum module for one boot. Mount failure must not
+    # create a new ext4, leak a loop slot or erase the previous boot.
+    boot
+    temporary
+    no /sbin/mount_root done
+    [ ! -e /sys/class/block/loop0/loop/backing_file ] || fail stale-loop
     ;;
 mtd-*|tail-*)
     boot

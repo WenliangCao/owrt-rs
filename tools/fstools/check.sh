@@ -36,6 +36,7 @@ run fmt sh tools/cargo.sh fmt --manifest-path "$manifest" --all -- --check
 run clippy serial sh tools/cargo.sh clippy --locked --all-targets --manifest-path "$manifest" -- -D warnings
 run host serial sh tools/cargo.sh test --locked --manifest-path "$manifest"
 run target serial sh tools/cargo.sh test --locked --manifest-path "$manifest" --target aarch64-unknown-linux-musl
+run abi "$CC_arm" -Wall -Wextra -Werror -fsyntax-only tools/fstools/abi.c
 run model python3 tools/fstools/model.py
 run census python3 tools/fstools/census.py
 cmp "$out/census.log" docs/reviews/native-fstools/functions.tsv
@@ -43,9 +44,25 @@ run build serial python3 tools/fstools/build.py "$out/release"
 run failstop serial python3 tools/fstools/cuts.py "$out/release" --build
 run profiles python3 tools/fstools/profiles.py "$out/release"
 run stock python3 tools/fstools/guest.py
-run native python3 tools/fstools/guest.py "$out/release/fstools-rs"
-run backends python3 tools/fstools/backends.py "$out/release/fstools-rs"
-run cuts python3 tools/fstools/cuts.py "$out/release"
+functional() {
+    run native python3 tools/fstools/guest.py "$out/release/fstools-rs"
+    run backends python3 tools/fstools/backends.py "$out/release/fstools-rs"
+}
+if [ "${FSTOOLS_PAIRED-}" = 1 ]; then
+    # At most two independent correctness guests, never a timing pair.
+    functional &
+    first=$!
+    run cuts python3 tools/fstools/cuts.py "$out/release" &
+    second=$!
+    failed=0
+    wait "$first" || failed=1
+    wait "$second" || failed=1
+    [ "$failed" = 0 ] || exit 1
+else
+    functional
+    run cuts python3 tools/fstools/cuts.py "$out/release"
+fi
+unset FSTOOLS_PAIRED
 run cost python3 tools/fstools/cost.py "$out/release"
 run evidence python3 tools/fstools/results.py "$out"
 echo "Local evidence only: $out"

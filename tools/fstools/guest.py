@@ -58,6 +58,43 @@ def snapshot(work, name, restore=False):
             shutil.copyfileobj(source, target)
 
 
+def new_gpt(work):
+    """Create only a new sparse *regular file* under the disposable VM root.
+    Its two empty Linux partitions are populated exclusively by guest PID 1.
+    """
+    import struct
+    import uuid
+    import zlib
+
+    size = 393216  # 192 MiB, sectors of 512 bytes
+    entries = bytearray(16384)
+    linux = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le
+    for i, (start, end, label) in enumerate(((2048, 14335, "rootfs"),
+                                              (16384, size - 2049, "rootfs_data"))):
+        struct.pack_into("<16s16sQQQ72s", entries, 128 * i, linux, uuid.UUID(int=i + 1).bytes_le,
+                         start, end, 0, label.encode("utf-16le"))
+    protective = bytearray(512)
+    protective[450] = 0xee
+    struct.pack_into("<II", protective, 454, 1, size - 1)
+    protective[510:] = b"\x55\xaa"
+
+    def header(here, other, directory):
+        data = bytearray(512)
+        struct.pack_into("<8sIIIIQQQQ16sQIII", data, 0, b"EFI PART", 0x10000, 92, 0, 0,
+                         here, other, 34, size - 34, uuid.UUID(int=3).bytes_le,
+                         directory, 128, 128, zlib.crc32(entries))
+        struct.pack_into("<I", data, 16, zlib.crc32(data[:92]))
+        return data
+
+    with (work / "ubi.img").open("xb") as f:
+        f.write(protective)
+        f.write(header(1, size - 1, 2))
+        f.write(entries)
+        f.seek((size - 33) * 512)
+        f.write(entries)
+        f.write(header(size - 1, 1, size - 33))
+
+
 def make_root(work, candidate=None, additions=None):
     root = work / "root"
     for d in "bin sbin etc tmp sys proc dev lib mnt rom overlay stage".split():
@@ -111,7 +148,7 @@ def make_root(work, candidate=None, additions=None):
     return image
 
 
-def initramfs(rom, generic=False, profile=False):
+def initramfs(rom, generic=False, profile=False, gpt=False):
     c = Cpio()
     for name in "bin sbin lib sys proc dev tmp etc new modules stage".split():
         c.put(name, mode=stat.S_IFDIR | 0o755)
@@ -125,16 +162,22 @@ def initramfs(rom, generic=False, profile=False):
     c.put("sbin/insmod", b"kmodloader", stat.S_IFLNK | 0o777)
     for name in "sh cat mount umount grep sleep switch_root ls poweroff echo mkdir sync dd".split():
         c.put("bin/" + name, b"busybox", stat.S_IFLNK | 0o777)
-    if generic:
+    if generic or gpt:
         bundle = Path(os.environ["FSTOOLS_ARMSR_ROOT"])
         if digest(bundle) != "8fcb00eb886d9add37e111a4ec43d47d57aa74742281c6a8f348a7a7ec37edb7":
             raise ValueError("unrecognized filesystem fixture tools")
         with tarfile.open(bundle) as archive:
+            if gpt:
+                c.put("sbin/mkfs.f2fs", archive.extractfile("./usr/sbin/mkfs.f2fs").read())
+                c.put("lib/libf2fs.so.10", archive.extractfile("./usr/lib/libf2fs.so.10").read())
             c.put("sbin/mke2fs", archive.extractfile("./usr/sbin/mke2fs").read())
             for name in ("libblkid.so.1", "libext2fs.so.2", "libe2p.so.2", "libuuid.so.1",
                          "libcom_err.so.0"):
                 c.put("lib/" + name, archive.extractfile("./usr/lib/" + name).read())
-    for mod in MODULES + (["loop", "mbcache", "jbd2", "ext4"] if generic else []):
+    extras = ["crc32c_generic", "loop", "mbcache", "jbd2", "ext4"] if generic else []
+    if gpt:
+        extras.extend(["lz4_compress", "lz4hc_compress", "crc32_generic", "f2fs"])
+    for mod in MODULES + extras:
         path = next(DEB.glob("usr/lib/modules/*/kernel/**/" + mod + ".ko.xz"))
         c.put("modules/" + mod + ".ko", lzma.decompress(path.read_bytes()))
     # Different absolute header build paths change DWARF and build ID.
@@ -164,7 +207,9 @@ def initramfs(rom, generic=False, profile=False):
 def boot(work, phase, kind, point=None):
     if "FSTOOLS_LOCK" in os.environ:
         with open(os.environ["FSTOOLS_LOCK"], "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            paired = os.environ.get("FSTOOLS_PAIRED") == "1"
+            exclusive = not paired or phase.startswith(("cost-", "meter-"))
+            fcntl.flock(lock, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
             return _boot(work, phase, kind, point)
     return _boot(work, phase, kind, point)
 
@@ -174,6 +219,8 @@ def _boot(work, phase, kind, point):
     if "," in str(work) or not work.is_absolute() or disk.is_symlink() or (
             disk.exists() and not disk.is_file()):
         raise ValueError("use only the fresh isolated test directory")
+    if phase == "gpt-blank":
+        new_gpt(work)
     if not disk.exists():
         with disk.open("xb") as file:
             for _ in range(64):
@@ -188,6 +235,8 @@ def _boot(work, phase, kind, point):
             "-append", "console=ttyAMA0 rdinit=/init loglevel=4 panic=1 lab=" + phase + " type=" + kind,
             "-drive", f"file={disk},if=none,id=disk,format=raw,cache=writeback",
             "-device", "virtio-blk-pci,drive=disk"]
+    if phase.startswith("gpt-"):
+        args[args.index("-append") + 1] += " root=/dev/vda1 fstools_overlay_compression_type=zstd"
     if phase.startswith("mtd-"):
         other = work / "jffs.img"
         if not other.exists():
@@ -233,6 +282,20 @@ def _boot(work, phase, kind, point):
             "reboot: Restarting system" in line for line in lines):
         lines.append("FS:ok:reboot")
         print("FS:ok:reboot", flush=True)
+    # A fallback for the wrong reason must not mask a broken probe.
+    reasons = {
+        "mtd-blank": "unknown or uninitialized data volume",
+        "gpt-blank": "unknown or uninitialized data volume",
+        "malformed": "unknown or uninitialized data volume",
+        "mapped": "incomplete UBI image",
+        "depth": "reset depth limit exceeded",
+        "invalid": "invalid .fs_state",
+        "stale": "invalid reset request or replacement volume",
+        "replacement": "invalid reset request or replacement volume",
+    }
+    if phase in reasons and not any("fstools: persistent root unavailable: " + reasons[phase]
+                                    in line for line in lines):
+        raise RuntimeError(f"{phase}: not the intended failure path")
     if p.returncode or not lines or "FS:failed" in lines or "FS:ok:" + phase not in lines:
         print("rc", p.returncode, "\n".join(lines[-40:]), flush=True)
         raise RuntimeError("guest failed: " + phase)

@@ -16,8 +16,8 @@ NATIVE = C + ["pending", "invalid", "stale", "layout", "pivot", "missing", "read
               "malformed", "bad-mount", "mapped", "depth", "replacement", "reboot",
               "rebooted", "offline"]
 IMAGES = {"baseline", "fallback", "native-only", "matched", "split", "shared"}
-BACKENDS = {"mtd-first", "mtd-warm", "tail-first", "tail-warm", "tail-reset",
-            "space", "nand", "rescue"}
+BACKENDS = {"mtd-blank", "mtd-first", "mtd-warm", "tail-first", "tail-driver", "tail-warm", "tail-reset",
+            "gpt-blank", "gpt-first", "gpt-warm", "gpt-reset", "space", "nand", "rescue"}
 POINTS = {"backing", "pending", "moved", "layout", "assembled", "proc", "pivot",
           "restored", "before-ready", "ready", "published", "committed", "inspected",
           "preserved", "partial", "erased", "verified", "unlinked", "complete"}

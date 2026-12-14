@@ -34,7 +34,7 @@
   `FSTOOLS_SYSTEM_LIB` 单独传递给全系统模拟器。
   `FSTOOLS_ARMSR_ROOT` 指向 [25.12.6 armsr/armv8 rootfs](https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/openwrt-25.12.6-armsr-armv8-rootfs.tar.gz)
   SHA-256 `8fcb00eb886d9add37e111a4ec43d47d57aa74742281c6a8f348a7a7ec37edb7`，
-  只给额外的块设备场景提供虚机内的 mke2fs 和 DSO 来显式预置测试数据。
+  只给额外的块设备场景提供虚机内的 mke2fs、mkfs.f2fs 和 DSO 来显式预置测试数据。
 * `KINPUT` 放下列 5 个文件。Debian 包来自 [linux-signed-arm64](https://deb.debian.org/debian/pool/main/l/linux-signed-arm64/)
   下的内核镜像和 [linux](https://deb.debian.org/debian/pool/main/l/linux/) 下的
   headers、kbuild。镜像仓轮换时按版本查 [Debian Snapshot](https://snapshot.debian.org/)；
@@ -60,6 +60,8 @@ OpenWrt armsr 6.12.112 的已得启动输入不足以组成所需 UBI/UBIFS/MTD 
 上述变量用绝对路径；`WORK` 为仓库和输入树之外的新空目录。下面在仓库根执行。
 设备节点不从原镜像解到宿主。若多个任务共机，可把 `FSTOOLS_LOCK` 设成大家约定
 的同一普通文件，驱动按重编、每份压缩、每台 VM 各自取得和释放，不在外层再持同一把锁。
+默认串行；独占机器可选 `FSTOOLS_PAIRED=1`，把功能与中断两组并行（最多两个
+相互独立、只做正确性验证的 VM，共享读锁）。计时及重编仍互斥。
 
 ```sh
 set -eu
@@ -99,7 +101,8 @@ python3 -B tools/fstools/results.py docs/reviews/native-fstools/evidence.json
   文件内容、硬链接、别名和模式。
 * `guest.py` 只构造临时普通文件盘，TCG 单 Cortex-A53、192 MiB、无网络、
   无监视器、无宿主目录或宿主设备。vda 为 64 MiB 擦除态，额外 JFFS2 场景
-  使用第二块 8 MiB vdb。initramfs 只从已知输入生成 newc。6.12.117 内核
+  使用第二块 8 MiB vdb。独立 GPT 实验例外：只在新建稀疏普通文件内给出 192 MiB
+  的分区布局；所有挂载、格式化和重置均在虚机内部。initramfs 只从已知输入生成 newc。6.12.117 内核
   SHA-256 `0c57da85c644612106cba32d3528151c73b752ad72eb0f20b898f677406e5e65`。
   模块含随机构建目录；只去调试段和 GNU build-id 后的 18,472 B
   `block2mtd.ko` 校验值为
@@ -108,7 +111,7 @@ python3 -B tools/fstools/results.py docs/reviews/native-fstools/evidence.json
   128 KiB 虚拟擦除块上由内核及 stock ubi-utils 生成 rootfs 和 rootfs_data。
   SDK 镜像只在传给虚拟卷时补到 4 KiB，计价及摘要始终用原始未补尾版本。
   在叠加 ubiblock 前，先逐字节比对虚拟 UBI 字符设备和 ROM，这会预热页缓存。
-  未声称是冷 NAND 读延时。每次启动超时 90 秒；卡住、未命中指定停车点、
+  未声称是冷 NAND 读延时。SDK 另以 `-fsyntax-only` 校验两个 ioctl 编号、参数大小和结构体偏移。每次启动超时 90 秒；卡住、未命中指定停车点、
   任何预置断言失败、错误重启或意外退出都算失败。
 * 真实计时用同一 ROM、同一组经初装和暖启预置的盘快照；不同命令不会在真实
   用户数据或宿主文件系统上执行。形式模型不代替这些执行。运行时间、匿名内存、

@@ -80,7 +80,7 @@ def evaluate(rounds):
     return output
 
 
-def compare(work, release):
+def compare(work, release, counters_only=False):
     import guest
     inputs = {"measure": release / "measure"}
     for language in ("C", "R"):
@@ -97,6 +97,8 @@ def compare(work, release):
     disk.unlink()
     guest.boot(work, "first", "c")
     guest.snapshot(work, "warm")
+    if counters_only:
+        return {lang: sample(work, lang, True) for lang in ("c", "rust")}
     # Each group restores the *same* fresh and warm virtual flash inputs.
     # Reverse the sample order across groups; the A/A duplicate is C.
     rounds = []
@@ -111,4 +113,7 @@ def compare(work, release):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        print(json.dumps(compare(Path(tmp), Path(sys.argv[1])), sort_keys=True))
+        if sys.argv[2:] not in ([], ["--counters-only"]):
+            raise SystemExit("cost.py RELEASE [--counters-only]")
+        data = compare(Path(tmp), Path(sys.argv[1]), bool(sys.argv[2:]))
+        print(json.dumps(data, sort_keys=True))

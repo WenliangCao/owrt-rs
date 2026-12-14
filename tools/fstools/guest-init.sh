@@ -13,11 +13,25 @@ done
 [ -n "$lab" ] && [ -n "$type" ] || exit 125
 mkdir -p /lib/modules/6.12.117+deb13-arm64
 for mod in @MODULES@; do insmod /modules/$mod.ko; done
-[ "$(cat /sys/class/block/vda/size)" = 131072 ] || exit 125
 case "$lab" in
+    gpt-*) [ "$(cat /sys/class/block/vda/size)" = 393216 ] || exit 125;;
+    *) [ "$(cat /sys/class/block/vda/size)" = 131072 ] || exit 125;;
+esac
+case "$lab" in
+gpt-*)
+   grep -q '^PARTNAME=rootfs$' /sys/class/block/vda1/uevent || exit 125
+   grep -q '^PARTNAME=rootfs_data$' /sys/class/block/vda2/uevent || exit 125
+   [ "$(cat /sys/class/block/vda2/start)" = 16384 ] || exit 125
+   for mod in crc32_generic lz4_compress lz4hc_compress f2fs; do insmod /modules/$mod.ko; done
+   case "$lab" in
+       gpt-blank) dd if=/boot.sqfs of=/dev/vda1 bs=4096;;
+       gpt-first) /sbin/mkfs.f2fs -f -q -O extra_attr,compression /dev/vda2;;
+   esac
+   mount -t squashfs -o ro /dev/vda1 /new
+   ;;
 mtd-*)
    [ "$(cat /sys/class/block/vdb/size)" = 16384 ] || exit 125
-   if [ "$lab" = mtd-first ]; then
+   if [ "$lab" = mtd-blank ]; then
        dd if=/boot.sqfs of=/dev/vda bs=4096
    fi
    insmod /modules/block2mtd.ko block2mtd=/dev/vda,131072,rootfs block2mtd=/dev/vdb,131072,rootfs_data
@@ -38,6 +52,7 @@ mtd-*)
    mount -t squashfs -o ro /dev/mtdblock0 /new
    ;;
 tail-*)
+   if [ "$lab" != tail-driver ]; then insmod /modules/crc32c_generic.ko; fi
    for mod in mbcache jbd2 ext4; do insmod /modules/$mod.ko; done
    insmod /modules/loop.ko max_loop=8
    if [ "$lab" = tail-first ]; then

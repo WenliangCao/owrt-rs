@@ -20,9 +20,9 @@
 |overlay|7|`Tree`、`Staged`、`boot.rs`：上层与 work 目录、首次 pending、ready、升级归档、临时 overlay，保留 noatime 目标配置。pending/invalid/layout/archive/pivot/readonly/space/nand，见下述事务。|
 |reset|7|原入口和三段 glob 遍历 → `Intent`、`authorize`、`publish`、`offline`、`consume`、`Sweep`。测试大小写、惯用组合参数、交互拒绝、重复/冲突、普通与隐藏嵌套、绝对符号链接、保留升级归档、离线 mark、虚拟重启。无 raw 标记。|
 |extroot|4|旧 `mount_extroot` 和 block 自身的三个 extroot 入口。保留 helper 解释 UCI/fstab、设备发现、UUID 与延时；`boot::extroot` 检查其退出结果及真实挂载。ext-direct/ext-overlay/ext-error/ext-empty 用可控 helper 与实际内核 mount/pivot，不是可选包全量验证。|
-|mtd|8|`mtd` 与 `media::mtd` 识别原始 MTD 上现有 JFFS2。`mtd-first/mtd-warm` 使用内核预先建立的真实 JFFS2，不以全 FF 视作同意擦写。无稳定 UUID 的原始介质拒绝原生 reset。|
-|tail|10|`media::tail`、`tail`、平台 `LOOP_CONFIGURE`。SquashFS 与 EROFS 长度溢出检查，64 KiB 对齐，复用匹配 loop，空闲槽自动清理。tail-first/warm/reset 的实际对象为预置 ext4；EROFS 仅元数据。|
-|block-media|7|FIT 的 fit0/fitrw 及非 UBI 的 PARTNAME 发现，设备名和同盘限制。ext4/F2FS 签名与压缩选择；分区命令行、带空格标签、重复参数、UUID 边界单测。未跑真实 FIT、F2FS、GPT 或可写直根板型。|
+|mtd|8|`mtd` 与 `media::mtd` 识别原始 MTD 上现有 JFFS2。`mtd-blank/first/warm` 验证空白原始盘拒绝初始化、整盘摘要未变，以及内核显式预置 JFFS2 的文件可见；不以全 FF 视作同意擦写。无稳定 UUID 的原始介质拒绝原生 reset。|
+|tail|10|`media::tail`、`tail`、平台 `LOOP_CONFIGURE`。SquashFS 与 EROFS 长度溢出检查，64 KiB 对齐，复用匹配 loop，空闲槽自动清理。tail-first/driver/warm/reset 使用预置 ext4；少 crc32c 模块时回 RAM 并释放槽，再次完整启动验证原数据。EROFS 仅元数据。|
+|block-media|7|FIT 的 fit0/fitrw 及非 UBI 的 PARTNAME 发现，设备名和同盘限制。ext4/F2FS 签名与压缩选择；分区命令行、带空格标签、重复参数、UUID 边界单测。gpt-blank/first/warm/reset 使用真实内核解析 GPT、识别同盘 F2FS、存取哨兵和兑现清除；未跑实际 FIT 或可写直根板型。|
 |deferred|5|不在不确定的挂载上把 RAM 内容、白化项和旧 JFFS2 状态复制过来。`done` 拒绝临时根；修复后下次冷启重新取持久层。仅需要原版延迟 JFFS2 在线切换的平台继续使用原版镜像。|
 |format|2|不移植失败后选择 mkfs 或自动解包未认证原始内容的逻辑。非空卷损坏时不初始化，空白裸块需要外部显式预置。|
 |raw|6|不提供原始 MTD 写入、擦除与其通用库封装。原版 snapshot、厂商 raw 后端留在独立兼容镜像。|
@@ -63,7 +63,7 @@
 
 1. **识别 → 挂载 → 对照**：检查 8 KiB cmdline、每项 4 KiB sysfs、64 KiB
    mtd 表、最多 1,024 个发现项、256 KiB/1,024 行 mountinfo、8,192 个 LEB、
-   8 个 loop 槽。任何不完整读、冲突或关键错误都不构成初始化授权。内核仍有权拒绝
+   8 个 loop 槽、8,192 个 MTD 擦除块头。任何不完整读、冲突或关键错误都不构成初始化授权。内核仍有权拒绝
    签名正确的损坏数据。mount 可发生内核日志重放，拒绝 raw 处理不等于介质零写入。
 2. **准备 → 提交**：新根先验证再 move proc，pivot 是不可逆边界。既有下层完整
    才可转 RAM；pivot 后出错须人工检查，绝不再 pivot 或自动调用旧程序。
@@ -73,7 +73,7 @@
    创建 `.owrt-ready-next`、rename、sync 是提交顺序，重复完成不再写。
    只接受顶层或 upper 一个 root 所有的常规单链接升级文件，不解包用户指定路径。
 4. **授权 → 离线执行**：仅 `-y` 或输入小写 y；挂载态数据可见直到下次原生启动；
-   按名称和 UUID 读回请求，预检最多 96 个目录层级、262,144 个条目。
+   按名称和 UUID 读回请求，预检最多 96 个目录层级、262,144 个条目。depth 构造 97 层时必须在首次删除前拒绝并保留请求。
    离线时先保全归档，逐 fd 清除所有选定内容，再查空、同步、删除控制记录。
    `replacement` 让同名同设备号但新 UUID 的新卷携带旧请求，必须保全测试文件。
    大小写、截断、单比特修改、策略冲突、挂载别名、只读与空间不足另有测试。
