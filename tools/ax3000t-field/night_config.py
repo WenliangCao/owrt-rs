@@ -1,4 +1,4 @@
-"""Verify synthetic C3-C6/S3/S5 state transitions, offline by default."""
+"""Verify synthetic C3-C6/S3/S5/S6 state transitions, offline by default."""
 import argparse
 import csv
 import json
@@ -9,11 +9,14 @@ D = Path(__file__).resolve().parents[2] / 'docs/reviews/ax3000t-night-20261213'
 RUNS = {f'{task}.{v}' for task, versions in {
     'direct': 'VMH', 'rpc': 'VM', 'apply': 'VM', 'gap': 'VM', 'partial': 'VM',
     'full': 'VMR', 'missing': 'VMR', 'busy': 'VMR', 'lock': 'VMH', 's4': 'VMH', 'overlay': 'VMH',
+    'defaults': 'VMH',
 }.items() for v in versions}
 COLUMNS = {
     'runs': 'run hashes',
     'lock': 'run action blocked rc reader current',
     'overlay': 'run script case attempt rc swap upper fw_upper delta owner options sha256',
+    'defaults': ('run script case attempt rc wireless_rc insert_rc global_rc global_io sync hook '
+                 'extra_disk owner_disk options wifi_pending extra_pending'),
     'steps': ('run step rc dirty config digest draft other snapshots other_notifications '
               'trigger_runs event_trigger config_change last_trigger_rc service kernel netifd '
               'http changed delivery_status'),
@@ -97,9 +100,9 @@ def extract(raw, directory):
         tables['runs'].append(dict(run=run, hashes=' '.join(hashes)))
         if run.startswith('s4.'):
             tables['s4'].extend(parse_s4(run, text))
-        elif run.startswith(('lock.', 'overlay.')):
+        elif run.startswith(('lock.', 'overlay.', 'defaults.')):
             table = run.split('.')[0]
-            prefix = 'handoff ' if table == 'lock' else 'overlay '
+            prefix = 'handoff ' if table == 'lock' else table + ' '
             for line in text.splitlines():
                 if line.startswith(prefix):
                     data = [run, *line.split()[1:]]
@@ -132,9 +135,12 @@ def identities(rows):
         else:
             expected = [binary('uci'), binary('reload_config')]
         expected.append('9bc20e73e500c724e0ad8132b894e7dba7ca49a41cd20c38dd0b9fa23f9412eb')
-        if task in ('s4', 'overlay'):
-            expected += ['dd8ae95c78d10cccf78cb487874f163ace4c1ee14dace05fe28393b19ba639e4',
-                         hashes['/etc/init.d/owrt-s4'],
+        if task in ('s4', 'overlay', 'defaults'):
+            expected.append('dd8ae95c78d10cccf78cb487874f163ace4c1ee14dace05fe28393b19ba639e4')
+            if task == 'defaults':
+                expected += ['d46ef875240d6ed2d82b6c4c0d7852ba6b8677c9aa07bab0b202101b1f1c8e58',
+                             'c45dbc07c543eb651a538b3919e4d02317f7239171601aef68b0f2c6a2e23386']
+            expected += [hashes['/etc/init.d/owrt-s4'],
                          'ba311df0e87acd51e7652214033af78927ce3320c66b816ff29cdd115611ca9a']
         elif task != 'lock':
             expected += [binary('ubusd'), binary('netifd'), hashes['/usr/sbin/uhttpd']]
@@ -281,6 +287,41 @@ def overlay(rows):
     print('S5', len(rows), 'rows. All 3 M stable runs copy up with no wireless inode change.')
 
 
+def defaults(rows):
+    index = {(r['run'], r['script'], r['case'], r['attempt']): r for r in rows}
+    assert len(rows) == len(index) == 144
+    for v in 'VMH':
+        for script in 'VM':
+            for mode in ('empty', 'neutral', 'reject', 'normal', 'transient', 'stuck', 'delta', 'noapply'):
+                first, again, repair = (index['defaults.' + v, script, mode, a]
+                                        for a in ('first', 'again', 'repair'))
+                assert first['rc'] == again['rc'] == repair['rc'] == '0'
+                global_commit = mode not in ('empty', 'noapply')
+                assert first['global_rc'] == ('0' if global_commit else '-')
+                assert first['sync'] == first['extra_disk'] == str(int(global_commit))
+                assert first['hook'] == again['hook'] == str(int(mode == 'reject'))
+                assert again['global_rc'] == ('0' if mode == 'reject' else '-')
+                for field in ('owner_disk', 'extra_disk', 'options', 'wifi_pending', 'extra_pending'):
+                    assert first[field] == again[field]
+                assert first['global_io'] == str(int(mode == 'stuck' and v != 'H'))
+                failed_commit = mode in ('transient', 'stuck', 'noapply')
+                lost = failed_commit and v == 'H'
+                if failed_commit:
+                    assert first['wireless_rc'] == '1'
+                    rescued = mode == 'transient' and v != 'H'
+                    assert first['owner_disk'] == str(int(rescued))
+                    assert first['options'] == ('3' if rescued else '0')
+                    assert first['wifi_pending'] == ('0' if rescued or lost else '5')
+                if mode == 'delta':
+                    assert first['wireless_rc'] == '0' and first['insert_rc'] == '1'
+                    assert first['options'] == '2'
+                if mode == 'normal':
+                    assert first['wireless_rc'] == '0' and first['options'] == '3'
+                assert repair['options'] == '3' and repair['owner_disk'] == str(int(not lost))
+                assert repair['extra_pending'] == str(int(not global_commit))
+    print('S6', len(rows), 'rows. Hook consumed on failure, transient failure recovered only by Rust UCI.')
+
+
 def audit(directory=D):
     if not __debug__:
         raise SystemExit('Enable assertions')
@@ -293,6 +334,7 @@ def audit(directory=D):
     steps(rows('steps'))
     s4(rows('s4'))
     overlay(rows('overlay'))
+    defaults(rows('defaults'))
     lock = rows('lock')
     assert len(lock) == 6
     assert {(r['run'], r['action']) for r in lock} == {

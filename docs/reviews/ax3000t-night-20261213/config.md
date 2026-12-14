@@ -48,7 +48,7 @@ C6（约 1 分钟）。C5 能恢复缺失文件后，还须验证失败发生在
 
 ## 复核和复跑
 
-运行 `python3 -IB tools/ax3000t-field/night_config.py`。入口用 [29 组身份](config-runs.csv) 校对 [制品表](artifacts.csv)。每行先记 UCI、reload_config、ubus CLI 的文件 SHA-256，再按运行顺序记 ubusd、netifd、uhttpd、可选 rpcd 和各次 procd 的 `/proc/.../exe`，S3、S5 改为 `rc.common`、两个 S4 文件。V 是发布版，M 是固定研究构建，R 仅替换 rpcd，H 在 V 上换成同镜像 C UCI 和原 shell。CLI 用绝对路径或受控 PATH，未在每个短命进程内抓取映像。每类服务重启均在命名空间内部。
+运行 `python3 -IB tools/ax3000t-field/night_config.py`。入口用 [32 组身份](config-runs.csv) 校对 [制品表](artifacts.csv)。每行先记 UCI、reload_config、ubus CLI 的文件 SHA-256，再按运行顺序记 ubusd、netifd、uhttpd、可选 rpcd 和各次 procd 的 `/proc/.../exe`，S3、S5 改为 `rc.common`、两个 S4 文件，S6 在 `rc.common` 后加发布根的 `boot` 和 `07-owrt-s4`。V 是发布版，M 是固定研究构建，R 仅替换 rpcd，H 在 V 上换成同镜像 C UCI 和原 shell。CLI 用绝对路径或受控 PATH，未在每个短命进程内抓取映像。每类服务重启均在命名空间内部。
 
 只在 Oracle，用 [lab.md](lab.md) 的 BASE（含 `lab/{ns,limit}`、`bin/`）、IMAGE 及本分支完整 Git 检出。在检出根设置 `BASE` 和 `IMAGE` 为绝对路径，再执行以下命令。输出需保留在私有目录，失败检查原始日志。脚本不接受路由器目标。
 
@@ -73,4 +73,16 @@ S5（仅 Oracle，上层和下层均 tmpfs 的独立 OverlayFS，每棵进程树
 
 `layers1` 三套 CLI 的 `stable` 均在上层生成 wireless、firewall，M 的无线 inode 均不变。`commit` 单独执行也发生复制，推翻仅 C 会复制的猜测。复验增加上层逐字节比对，并显式记录两轮上层 inode 是否更换。预计 M 首轮仍会出现同样内容的上层文件，再次执行沿用已有 inode。
 
-最终取 `final2`（26 组）和 `layers2`（3 组），私有原始记录和脚本逐文件 SHA-256 复查通过。C3–C6、S3、锁实验与各自成功预演独立提取的结果逐字节一致。故意给离线副本引入 5 种错误（重试 HTTP、回滚通知、未命中故障、未复制到上层、身份缺失），五次均被拒。S5 的正式记录补全了上层内容校验。一共 29 个命名空间，无实机访问和产品变更。
+最终取 `final2`（26 组）和 `layers2`（3 组），私有原始记录和脚本逐文件 SHA-256 复查通过。C3–C6、S3、锁实验与各自成功预演独立提取的结果逐字节一致。故意给离线副本引入 5 种错误（重试 HTTP、回滚通知、未命中故障、未复制到上层、身份缺失），五次均被拒。S5 的正式记录补全了上层内容校验。S6 之前共 29 个命名空间，无实机访问和产品变更。
+
+### S6 首次初始化调用者（约 1 分钟）
+
+S3 的 `configure` 只能说明直接调用。发布根启动脚本的 `uci_apply_defaults` 先执行 `07-owrt-s4`，后者直接 `exit 0`，外层再执行全局 `uci commit` 和删除成功的钩子。预期临时提交故障在 Rust CLI 下可被第二次提交救回，持久故障和中间错误可留下无钩子又不完整的结果。另用无钩子、仅空钩子、仅失败钩子对照，检查无关包何时被提交。仍在 Oracle 同一隔离条件，每树 45 秒，合成包、只调用这个函数，以本地标记代替 sync，不执行 boot 或 live。
+
+`defaults1` 临时失败的 Rust UCI 被全局提交救回，持续故障时仍清除了钩子，留有 5 条无线 delta。再执行 defaults 不重试。追加在解除故障后只执行 `configure`，预测恢复所有受管项，C 的独立编辑仍会丢失。为辨别全局提交实际报错，记录其 stderr 是否出现 I/O error。第二个对照只运行 `on --no-apply`，不执行任何 live 操作，预计和 `configure` 的最后一步失败退出码不同。
+
+[正式批次 defaults2](config-defaults.csv) 又有 3 个命名空间，32 组身份均已核对。两脚本、三种 CLI、八种场景分别记录首次、第二次执行默认值函数、显式 `configure`，共 144 行。读取 V 的 `/etc/init.d/boot` 中 `uci_apply_defaults`，使用同一镜像的 [07-owrt-s4](../../../packaging/image/mt7981b/07-owrt-s4)、`rc.common` 和真实 CLI。只用合成三包。同步操作由计数替代。`rc` 为外层函数或 S4 入口返回，`wireless_rc`、`insert_rc` 为末次无线提交和注入失败的中间命令，`global_rc`、`global_io` 记录全包提交退出码和错误文本次数。`hook` 为钩子是否还在，`extra_disk`、`owner_disk` 读无关包和无线共享编辑，`options` 为受管项行数，最后两列为剩余变更行数。
+
+1. 无钩子不提交。放一个仅退出 0 或仅退出 1 的钩子，均提交独立 `extra` 编辑，只有退出 1 的钩子留存。因此启动时无关包被带走有启动脚本自己的原因。直接 `configure` 只提交操作的包。
+2. `transient` 的末次提交报 1，原钩子仍返回 0。四种 Rust UCI 组合经全局提交均恢复 3 项和独立编辑。两组 C 已丢失草稿，无线文件没有新内容。`stuck` 持续阻止替换直到全局提交完成，四组 Rust 打印 I/O error 但全包 CLI 仍返回 0，钩子消失，保留 5 条草稿。解除后重跑默认值函数不重试。`delta` 在中间一步出错，六组均只写入两项，钩子也消失。最后单独调用 `configure` 全部恢复三项，C 已丢的独立编辑无法恢复。
+3. `noapply` 首次只调用 `on p1l --no-apply`，六组无线提交均返回 1，外层均返回 0。S3 直接 `configure` 在相同末次失败时返回 1。直接命令、首次初始化和不在线应用的开关各有不同的失败边界。建议后续修复同时覆盖调用者和最终状态检查。这里未执行完整启动序列，后续 S98 还会对账，不能把中间结果视为实际开机末态。

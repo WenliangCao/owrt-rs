@@ -43,6 +43,7 @@ if [ "$TASK" = lock ]; then
     done
     exit
 fi
+if [ "$TASK" = defaults ]; then . /tmp/test/night_config_defaults.sh; exit; fi
 if [ "$TASK" = overlay ]; then . /tmp/test/night_config_overlay.sh; exit; fi
 if [ "$TASK" = s4 ]; then . /tmp/test/night_config_s4.sh; exit; fi
 mkdir -p /tmp/resolv.conf.d /tmp/initd
