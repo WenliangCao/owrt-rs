@@ -305,6 +305,14 @@ impl Wire {
         check(self.socket().cancel.as_ref())
     }
 
+    pub(crate) fn check_upload(&mut self) -> io::Result<()> {
+        self.check_cancel()?;
+        if Instant::now() >= self.socket().deadline {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn start_body(&mut self) {
         let socket = self.socket();
         socket.deadline = Instant::now() + socket.timeout;

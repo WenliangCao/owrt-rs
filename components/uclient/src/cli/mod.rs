@@ -135,8 +135,11 @@ fn copy(response: &mut Response, sink: &mut Sink, expected: Option<u64>) -> Resu
 fn download(options: &mut Options<'_>, url: Url, shared: &mut Option<Sink>) -> Result<(), Failure> {
     let mut existing = Existing::inspect(options, &url)?;
     let mut range = existing.as_ref().and_then(Existing::range);
-    let mut response = send(options, url.clone(), range)?;
-    if response.status() == 204 && options.resume && options.method()? == Method::Get {
+    let retry = (options.resume && options.method()? == Method::Get).then(|| url.clone());
+    let mut response = send(options, url, range)?;
+    if response.status() == 204
+        && let Some(url) = retry
+    {
         // This is the only resume retry. Never repeat an upload.
         drop(response);
         range = None;
@@ -160,7 +163,11 @@ fn download(options: &mut Options<'_>, url: Url, shared: &mut Option<Sink>) -> R
         }
         416 => {
             let content = output::content_range(&response)?;
-            if range.is_none() || !existing.as_ref().is_some_and(|old| old.complete(content)) {
+            if range.is_none()
+                || !existing
+                    .as_ref()
+                    .is_some_and(|old| old.complete(options, response.url(), content))
+            {
                 return Err(Failure::Resume);
             }
             if !options.quiet {

@@ -196,8 +196,9 @@ impl<'a> Options<'a> {
                     .position(|&b| b == b':')
                     .ok_or(Failure::Usage)?;
                 let name = &value[..colon];
-                let data = value[colon + 1..].trim_ascii_start();
-                if !valid_header(name, data) {
+                let raw = &value[colon + 1..];
+                let data = raw.trim_ascii_start();
+                if data.is_empty() || !valid_header(name, raw) {
                     return Err(Failure::Usage);
                 }
                 if name.eq_ignore_ascii_case(b"content-type") {

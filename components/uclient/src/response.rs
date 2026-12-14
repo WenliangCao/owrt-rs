@@ -284,8 +284,12 @@ pub struct Response {
 }
 
 impl Response {
-    pub(crate) fn receive(url: Url, method: Method, mut wire: Wire) -> io::Result<Self> {
-        let (local, remote) = wire.addresses()?;
+    pub(crate) fn receive(
+        url: Url,
+        method: Method,
+        wire: Wire,
+        (local, remote): (SocketAddr, SocketAddr),
+    ) -> io::Result<Self> {
         let mut input = BufReader::with_capacity(WINDOW, wire);
         let head = Head::read(&mut input)?;
         input.get_mut().start_body();
@@ -297,6 +301,10 @@ impl Response {
             remote,
             local,
         })
+    }
+
+    pub(crate) fn into_url(self) -> Url {
+        self.url
     }
 
     /// Final response status.

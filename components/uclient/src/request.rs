@@ -4,7 +4,6 @@ use super::{
     Cancel, Error, Family, HEAD, Response, Scheme, Tls, Url, WINDOW, auth, connect::Wire,
     field_value, response::Head,
 };
-use std::borrow::Cow;
 use std::io::{self, BufReader, Read, Write};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -189,7 +188,6 @@ pub(crate) fn valid_header(name: &[u8], value: &[u8]) -> bool {
         .any(|key| name.eq_ignore_ascii_case(key))
         && name.first().is_some_and(u8::is_ascii_alphabetic)
         && name.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-')
-        && !value.is_empty()
         && field_value(value)
 }
 
@@ -279,20 +277,20 @@ impl Client {
                 Some(proxy) => proxy.credentials.as_deref().map(auth::basic).transpose()?,
             };
             let tunnel = proxy.is_some() && origin.scheme() == Scheme::Https;
-            let target = if proxy.is_some() && !tunnel {
-                Cow::Owned(format!(
+            let proxy_target = (proxy.is_some() && !tunnel).then(|| {
+                format!(
                     "{}{}{}",
                     origin.scheme().prefix(),
                     origin.authority(false),
                     origin.target()
-                ))
-            } else {
-                Cow::Borrowed(origin.target())
-            };
+                )
+            });
+            let target = proxy_target.as_deref().unwrap_or_else(|| origin.target());
             let forward_auth = if tunnel { None } else { proxy_auth.as_deref() };
-            let header = request.render(&target, forward_auth, authorization.as_deref())?;
+            let header = request.render(target, forward_auth, authorization.as_deref())?;
             let mut wire = Wire::connect(endpoint, self.family, self.timeout, self.cancel.clone())?;
-            event(Event::Connected(wire.addresses()?.1));
+            let endpoints = wire.addresses()?;
+            event(Event::Connected(endpoints.1));
             if let Some(proxy) = proxy
                 && proxy.scheme() == Scheme::Https
             {
@@ -309,18 +307,27 @@ impl Client {
             wire.write_all(&header)?;
             if request.method.chunked() {
                 if let Some(body) = request.upload.take() {
-                    send_body(body, &mut wire)?;
+                    send_body(body, &mut wire, Wire::check_upload)?;
                 }
                 wire.write_all(b"0\r\n\r\n")?;
             }
             wire.flush()?;
-            let response = Response::receive(request.url.clone(), request.method, wire)?;
+            let response = Response::receive(request.url, request.method, wire, endpoints)?;
+            let origin = response.url();
             if response.status() == 401
                 && !request.method.chunked()
                 && !request.authorization
                 && authorization.is_none()
-                && let Some(auth) = auth::challenge(&response, request.method, target.as_bytes())?
+                && let Some(auth) = auth::challenge(
+                    &response,
+                    request.method,
+                    proxy_target
+                        .as_deref()
+                        .unwrap_or_else(|| origin.target())
+                        .as_bytes(),
+                )?
             {
+                request.url = response.into_url();
                 authorization = Some(auth);
                 continue;
             }
@@ -375,13 +382,20 @@ fn connect_tunnel(wire: &mut Wire, origin: &Url, proxy_auth: Option<&[u8]>) -> R
     Ok(())
 }
 
-fn send_body(body: &mut dyn Read, out: &mut impl Write) -> io::Result<()> {
+fn send_body<W: Write>(
+    body: &mut dyn Read,
+    out: &mut W,
+    mut check: impl FnMut(&mut W) -> io::Result<()>,
+) -> io::Result<()> {
     // Read straight into the chunk frame. Six leading bytes hold up to
     // four hex digits and CRLF; two trailing bytes terminate the chunk.
     const _: () = assert!(WINDOW <= u16::MAX as usize);
     let mut frame = [0; WINDOW + 8];
     frame[4..6].copy_from_slice(b"\r\n");
     loop {
+        // A caller may return Interrupted indefinitely without ever
+        // reaching write_all. Check the same budget before every read.
+        check(out)?;
         let n = match body.read(&mut frame[6..6 + WINDOW]) {
             Ok(0) => return Ok(()),
             Ok(n) if n <= WINDOW => n,
@@ -434,12 +448,40 @@ mod tests {
         ] {
             let bytes = vec![b'X'; size];
             let mut out = ShortWrites::default();
-            send_body(&mut bytes.as_slice(), &mut out).unwrap();
+            send_body(&mut bytes.as_slice(), &mut out, |_| Ok(())).unwrap();
             let expected: String = bytes
                 .chunks(WINDOW)
                 .map(|p| format!("{:X}\r\n{}\r\n", p.len(), "X".repeat(p.len())))
                 .collect();
             assert_eq!(out.0, expected.as_bytes());
+        }
+    }
+
+    #[test]
+    fn interrupted_upload_still_observes_cancellation_and_deadline() {
+        struct Busy(usize);
+        impl Read for Busy {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                self.0 += 1;
+                assert!(self.0 <= 3, "missing per-read budget check");
+                Err(io::ErrorKind::Interrupted.into())
+            }
+        }
+        for kind in [io::ErrorKind::TimedOut, io::ErrorKind::ConnectionAborted] {
+            let mut caller = Busy(0);
+            let mut attempts = 0;
+            let mut out = Vec::new();
+            let result = send_body(&mut caller, &mut out, |_| {
+                attempts += 1;
+                if attempts == 4 {
+                    Err(kind.into())
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(result.unwrap_err().kind(), kind);
+            assert_eq!(caller.0, 3);
+            assert!(out.is_empty());
         }
     }
 
@@ -461,7 +503,9 @@ mod tests {
         }
         let mut out = Vec::new();
         assert_eq!(
-            send_body(&mut FailAfter(0), &mut out).unwrap_err().kind(),
+            send_body(&mut FailAfter(0), &mut out, |_| Ok(()))
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::BrokenPipe
         );
         assert_eq!(out, b"1\r\n*\r\n");

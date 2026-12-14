@@ -74,8 +74,9 @@ impl Existing {
         (self.file.len() > 0).then_some(self.file.len())
     }
 
-    pub fn complete(&self, header: &[u8]) -> bool {
-        header.strip_prefix(b"bytes */").and_then(decimal) == self.range()
+    pub fn complete(&self, options: &Options<'_>, url: &Url, header: &[u8]) -> bool {
+        self.path == options.directory.join(filename(options, url))
+            && header.strip_prefix(b"bytes */").and_then(decimal) == self.range()
             && self.range().is_some()
             && symlink_metadata(&self.path).is_ok_and(|m| self.same(m))
     }
