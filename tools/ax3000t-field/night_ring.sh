@@ -2,7 +2,7 @@
 # Run only on the separate arm64 Linux lab host. Paths refer to trusted inputs.
 set -eu
 [ "$(uname -sm)" = 'Linux aarch64' ]
-[ "$#" -eq 4 ] || { echo 'night_ring.sh release-root logd-rs fresh-output pilot|measure' >&2; exit 2; }
+[ "$#" -eq 4 ] || { echo 'night_ring.sh release-root logd-rs fresh-output pilot|measure|controls|limits|pressure|rescue' >&2; exit 2; }
 image=$(realpath "$1"); candidate=$(realpath "$2"); phase=$4
 here=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 umask 077
@@ -16,6 +16,9 @@ compile() { gcc -Os -static -s -Wall -Wextra -Werror "$1" -o "$2"; }
 compile "$here/../benchmark/ns_exec.c" ns
 compile "$here/night_limit.c" limit
 compile "$here/night_ring.c" bin/probe
+if [ "$phase" = controls ]; then
+    cp "$here/../../docs/reviews/ax3000t-night-20261213/lengths.csv" bin/
+fi
 sha256sum bin/* ns limit inside.sh night_lab.sh > identity
 run() {
     cargo -V | grep -F huacnlee/cargo >> version
@@ -41,6 +44,28 @@ measure)
                 j=$((j+1))
             done
         done
+    done;;
+controls)
+    for phase in dry mixed slow; do
+        j=0
+        for v in V M M V; do
+            run "$phase$j$v" "$v" 2048
+            j=$((j+1))
+        done
+    done;;
+limits)
+    for phase in boundary slots; do
+        j=0
+        for v in V V V M M V; do
+            run "$phase$j$v" "$v" 2048
+            j=$((j+1))
+        done
+    done;;
+pressure|rescue)
+    j=0
+    for v in V V V M M V; do
+        run "$phase$j$v" "$v" 2048
+        j=$((j+1))
     done;;
 *) exit 2;;
 esac

@@ -65,29 +65,33 @@ static void memory(const char *phase) {
     printf("mem %s %d %d %d %d %ld %d\n",phase,sent,anon,rssanon,hwm,faults,fds());
 }
 
-/* Exactly 75 bytes after priority removal. The retained record is 108 B. */
-static void message(char *body, int id) {
+static int sizes[3023];
+
+/* Unless varying(), exactly 75 bytes after priority removal. The retained record is 108 B. */
+static int message(char *body, int id) {
+    int len=sizes[0]?sizes[((id-1)*2237)%3023]:75;
     check(snprintf(body,76,"j3-%06d-",id)==10);
-    memset(body+10,'x',65);
-    body[75]=0;
+    memset(body+10,'x',len-10);
+    body[len]=0;
+    return len;
 }
 
 static void fill(int end) {
     check(end<=120000 && end>=sent);
-    char raw[80]="<14>";
+    char raw[256]="<14>";
     while (sent<end) {
-        message(raw+4,sent+1);
-        check(send(sock,raw,79,0)==79);
+        int len=4+message(raw+4,sent+1);
+        check(send(sock,raw,len,0)==len);
         ++sent;
     }
     usleep(20000); /* drain the last few datagrams before the validating read */
 }
 
 static void validate(char *line,int id) {
-    char expected[76];
-    message(expected,id);
+    char expected[256];
+    int len=message(expected,id);
     char *p=strstr(line,"j3-");
-    if (!p || strncmp(p,expected,75) || strcmp(p+75,"\n")) {
+    if (!p || strncmp(p,expected,len) || strcmp(p+len,"\n")) {
         fprintf(stderr,"expected %d, got %.120s\n",id,line);
         exit(3);
     }
@@ -113,7 +117,14 @@ static void query(int lines,int trial) {
     FILE *f=fdopen(out[0],"r");
     check(f);
     int got=0;
-    while (fgets(line,sizeof line,f)) validate(line,sent-count+(++got));
+    while (fgets(line,sizeof line,f)) {
+        if (sizes[0] && !lines && !got) {
+            char *tag=strstr(line,"j3-");
+            check(tag);
+            count=sent-atoi(tag+3)+1; /* independently verify the start offline */
+        }
+        validate(line,sent-count+(++got));
+    }
     check(!ferror(f));
     fclose(f);
     int status;
@@ -163,6 +174,8 @@ static void occupancy(int trials) {
     memory("end");
 }
 
+#include "night_ring_controls.h"
+
 int main(int argc,char **argv) {
     struct stat st;
     check(argc==4 && getppid()==2 && getenv("OWRT_BENCH_NAMESPACE"));
@@ -178,6 +191,13 @@ int main(int argc,char **argv) {
     memory("base");
     if (!strcmp(argv[3],"pilot")) occupancy(0);
     else if (!strcmp(argv[3],"measure")) occupancy(8);
+    else if (!strcmp(argv[3],"dry")) dry();
+    else if (!strcmp(argv[3],"mixed")) varying();
+    else if (!strcmp(argv[3],"slow")) follows();
+    else if (!strcmp(argv[3],"boundary")) boundary();
+    else if (!strcmp(argv[3],"slots")) slots();
+    else if (!strcmp(argv[3],"pressure")) pressure(0);
+    else if (!strcmp(argv[3],"rescue")) pressure(1);
     else return 4;
     close(sock);
     return 0;
