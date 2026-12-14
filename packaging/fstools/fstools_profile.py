@@ -128,6 +128,12 @@ def control(stock, host, release, out, mode):
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in ("fallback", "native-only", "rollback"):
         raise SystemExit("usage: fstools_profile.py fallback|native-only|rollback RELEASE NEW_OUTPUT")
-    archive = build(Path(os.environ["STOCK_ROOT"]), Path(os.environ["STAGING_DIR_HOST"]),
+    # The exported interface, like the image tests, accepts only the entire
+    # published tree. Package/version checks alone cannot exclude plugins.
+    sys.path.insert(0, str(ROOT / "tools/validation"))
+    from images import reference
+    stock = Path(os.environ["STOCK_ROOT"])
+    reference(stock)
+    archive = build(stock, Path(os.environ["STAGING_DIR_HOST"]),
                     Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), sys.argv[1])
     print(archive.name, digest(archive))
