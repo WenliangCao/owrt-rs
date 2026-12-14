@@ -17,6 +17,7 @@ static long micros(void) {
     if (clock_gettime(CLOCK_MONOTONIC, &t)) exit(125);
     return t.tv_sec*1000000L + t.tv_nsec/1000;
 }
+#include "http.h"
 static int value(const char *file, const char *key) {
     FILE *f=fopen(file,"r"); char line[256]; int v=-1;
     if (!f) return -1;
@@ -49,7 +50,7 @@ int main(int argc,char **argv) {
     if(argc<2 || sample(0)) return 125;
     if(unshare(CLONE_NEWNET|CLONE_NEWPID|CLONE_NEWNS|CLONE_NEWIPC|CLONE_NEWUTS)) {perror("ns");return 125;}
     if(mount(NULL,"/",NULL,MS_REC|MS_PRIVATE,NULL)) return 125;
-    const char *libs[]={"libc.so","libgcc_s.so.1","libubox.so.20260213","libuci.so.20250120","libvalidate.so",NULL};
+    const char *libs[]={"libc.so","libgcc_s.so.1","libubox.so.20260213","libuci.so.20250120","libvalidate.so","libjson_script.so.20260213","libblobmsg_json.so.20260213","libjson-c.so.5","libubus.so.20251202","libnl-tiny.so.1",NULL};
     for(int i=0;libs[i];i++) {
         char src[256],dst[128];
 #ifdef REHEARSE
@@ -58,6 +59,21 @@ int main(int argc,char **argv) {
         snprintf(src,sizeof src,"/lib/%s",libs[i]);
 #endif
         snprintf(dst,sizeof dst,"root/lib/%s",libs[i]);
+        if(i>=5 && strcmp(argv[1],"http") && strcmp(argv[1],"combo")) continue;
+        if(i==7){
+#ifdef REHEARSE
+            snprintf(src,sizeof src,"%s/owrt-cdiff/shipped/usr/lib/%s",getenv("AX_HOME"),libs[i]);
+#else
+            snprintf(src,sizeof src,"/usr/lib/%s",libs[i]);
+#endif
+        }
+        if(i==9){
+#ifdef REHEARSE
+            snprintf(src,sizeof src,"/usr/lib/%s",libs[i]);
+#else
+            snprintf(src,sizeof src,"/usr/lib/%s",libs[i]);
+#endif
+        }
         if(mount(src,dst,NULL,MS_BIND,NULL) || mount(NULL,dst,NULL,MS_BIND|MS_REMOUNT|MS_RDONLY,NULL)) {perror("lib");return 125;}
     }
     int lifetime[2]; if(pipe(lifetime)) return 125;
@@ -74,6 +90,11 @@ int main(int argc,char **argv) {
 #ifdef REHEARSE
         if(!strcmp(argv[1],"stall")) {if(!fork()) setsid();sleep(6);_exit(1);}
 #endif
+        if(!strcmp(argv[1],"http")) _exit(http_test());
+        if(!strcmp(argv[1],"combo")) {
+            execl("combo", "combo", "./ubusd", "./rpcd", "./uhttpd", (char *)NULL);
+            _exit(126);
+        }
         execv(argv[1],argv+1); _exit(126);
     }
     close(lifetime[0]);

@@ -1,0 +1,2 @@
+id,utc,kind,component,side,result,available_KiB,temp_mC,network_interruption,reboot
+http17n,2026-12-14T21:22:11Z,board_precheck,uhttpd,N,not_started_budget,76464,57968,0,0

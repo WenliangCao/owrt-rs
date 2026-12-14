@@ -9,4 +9,10 @@ e02 拒启后，五个库改私有只读挂载，候选硬链接。空窗实测�
 
 e03、e04 空根与填充最大差 1056、936 KiB，取两倍较大值加 3072 波动及单进程 900/1100/800 额外空间，第二轮 UCI/校验/fwtool 增量分别 6100/6300/6000 KiB。u01 前检拒启，不计为运行。接下来按这组固定预算配对，不再下调。每窗守卫改为清场后 1 s 内退出。
 
-B02 于 18:05 UTC 固定 4e099f8d93581a6b982babdff54588fa8ff59e05。#42、#41、#39、#40 已合并。先复查 #39 首通和复断、#40 暂存和读回，再重装六个选择器。B01 补原版复跑 f04，v04 未启动。B02 平台代码更新，不能视作相同 ELF。Oracle 按 git archive 到空目录，CC_aarch64_unknown_linux_musl=gcc，cargo -V 检查 huacnlee/cargo 后逐组件 cargo build --locked --release --target aarch64-unknown-linux-musl --manifest-path components/组件/Cargo.toml --bins。UCI 另构建 --features validation,kmodloader，HTTP 另用 uclient/shared，netifd 另加 --features wan-events。均为研究构建。板上仅用核对哈希的产物，O 为 25.12.6，V 为发布版，N 为本批候选。校验和元数据入口 O 与 V 同件，仅算一次。
+B02 于 18:05 UTC 固定 4e099f8d93581a6b982babdff54588fa8ff59e05。#42、#41、#39、#40 已合并。先复查 #39 首通和复断、#40 暂存和读回，再重装六个选择器。B01 补原版复跑 f04，v04 未启动。B02 平台代码更新，不能视作相同 ELF。Oracle 按 git archive 到空目录，CC_aarch64_unknown_linux_musl=gcc，cargo -V 检查 huacnlee/cargo 后逐组件 cargo build --locked --release --target aarch64-unknown-linux-musl --manifest-path components/组件/Cargo.toml --bins。UCI 另构建 --features validation,kmodloader，HTTP 另用 uclient/shared，netifd 另加 --features wan-events。均为研究构建。板上仅用核对哈希的产物，O 为 25.12.6，V 为发布版，N 为本批候选。设备核对显示 25.12.6 stock 根没有独立的 `validate_data` 或 `fwtool` 入口，相关窗口按 V 归档，不能把 V 结果写成 O 对照。校验和元数据入口没有 O 同件，因此只保留 V、N 与 stock 缺口。
+
+截至 2026-12-14 20:55 UTC，候选 B02 UCI 已完成一次同板成功窗口，并已补齐同一 B02 制品的 stock UCI 与 V 对照。V 校验有两次传包后因夹具哈希笔误安全退出，另有两次在固定预算前检拒启，未形成有效 V 补测。固定预算为 UCI 77780 KiB、校验 77980 KiB、fwtool 77680 KiB，任何低于预算的尝试均只记拒启。设备余量在 75956–81592 KiB 间波动，暂不降低保护线。
+
+B02 单 HTTP 服务。每个隔离根只起一个进程和内嵌客户端，lo，60 ms 等待，读 3 B、取消再读 3 B，1 s 截止。每侧预留空根 2112、文件 1800、进程 1100、波动 3072 KiB，共 8084 KiB。最低 71680，传包后还需 6000，温度 60°C。按 O O V N O 筛选功能。目标正文一致，退出且撤回，单窗不判性能。三件至少另需 1.8 MiB ELF、2 MiB 进程和脚本，单服务证据不能代替。
+
+21:22:11 UTC 的候选 HTTP `http17n` 只进入前检，首个 `MemAvailable` 为 76464 KiB，低于 79764 KiB 的固定准入预算，返回 90，未传包、未启动隔离根。对应健康窗口 LAN、DNS、LuCI、IPv4、IPv6 均为 1，温度 57968 m°C。随后 12 次每 2 秒采样为 76464 KiB，稍后只回升到 77012 KiB，仍不足以重试。`http17n.log` 和 `health17.csv` 保留该拒启及健康证据。

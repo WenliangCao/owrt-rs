@@ -12,6 +12,8 @@ run_case(){
 }
 case "$2" in
  empty|pad) run_case 0 empty;;
+ uhttpd) mkdir -p root/www; echo ok >root/www/a; chmod 755 root/www; chmod 644 root/www/a; run_case 0 http;;
+ combo) run_case 0 combo;;
  uci) run_case 0 /uci -q get ax.sample.value; run_case 1 /uci -q get ax.sample.absent;;
  validate_data) run_case 0 /validate_data port 80; run_case 1 /validate_data port 65536;;
  fwtool)
