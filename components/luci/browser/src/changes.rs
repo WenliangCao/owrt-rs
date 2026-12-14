@@ -1,0 +1,578 @@
+//! Session-local changes UI. A request that edits state is sent once.
+//! Only the dedicated confirmation probe may be retried during a reconnect.
+//! A rollback capability is kept in memory, never in a URL or browser storage.
+
+use crate::listen;
+use js_sys::{Date, JSON, Reflect, encode_uri_component};
+use wasm_bindgen::{JsCast, prelude::*};
+use web_sys::{
+    Document, DomParser, Element, Event, HtmlElement, KeyboardEvent, SupportedType, XmlHttpRequest,
+};
+
+fn window() -> Result<web_sys::Window, JsValue> {
+    web_sys::window().ok_or(JsValue::NULL)
+}
+fn document() -> Result<Document, JsValue> {
+    window()?.document().ok_or(JsValue::NULL)
+}
+fn attribute(node: &Element, name: &str) -> Result<String, JsValue> {
+    node.get_attribute(name).ok_or(JsValue::NULL)
+}
+fn child(node: &Element, selector: &str) -> Result<Element, JsValue> {
+    node.query_selector(selector)?.ok_or(JsValue::NULL)
+}
+fn visible(node: &Element, on: bool) -> Result<(), JsValue> {
+    let html: &HtmlElement = node.dyn_ref().ok_or(JsValue::NULL)?;
+    html.set_hidden(!on);
+    html.style()
+        .set_property("display", if on { "" } else { "none" })
+}
+
+fn post(
+    path: &str,
+    body: &str,
+    timeout: u32,
+    done: impl FnOnce(u16, String) + 'static,
+) -> Result<(), JsValue> {
+    let xhr = XmlHttpRequest::new()?;
+    xhr.open("POST", path)?;
+    xhr.set_timeout(timeout);
+    xhr.set_request_header("Content-Type", "application/x-www-form-urlencoded")?;
+    let request = xhr.clone();
+    let end = Closure::<dyn FnMut(Event)>::once(move |_| {
+        done(
+            request.status().unwrap_or_default(),
+            request.response_text().ok().flatten().unwrap_or_default(),
+        );
+    });
+    xhr.set_onloadend(Some(end.as_ref().unchecked_ref()));
+    xhr.send_with_opt_str(Some(body))?;
+    let _ = end.into_js_value();
+    Ok(())
+}
+
+fn later(ms: i32, run: impl FnOnce() + 'static) -> Result<(), JsValue> {
+    let next = Closure::<dyn FnMut()>::once(run);
+    window()?
+        .set_timeout_with_callback_and_timeout_and_arguments_0(next.as_ref().unchecked_ref(), ms)?;
+    let _ = next.into_js_value();
+    Ok(())
+}
+
+fn review(doc: &Document) -> Result<Element, JsValue> {
+    doc.get_element_by_id("modal_overlay").ok_or(JsValue::NULL)
+}
+
+fn present(dialog: &Element, selector: &str) -> Result<(), JsValue> {
+    let panel = child(dialog, selector)?;
+    let nodes = dialog.children();
+    for i in 0..nodes.length() {
+        if let Some(node) = nodes.item(i) {
+            visible(&node, node.is_same_node(Some(&panel)))?;
+        }
+    }
+    document()?
+        .body()
+        .ok_or(JsValue::NULL)?
+        .class_list()
+        .add_1("modal-overlay-active")?;
+    dialog.set_scroll_top(0);
+    dialog
+        .dyn_ref::<HtmlElement>()
+        .ok_or(JsValue::NULL)?
+        .focus()
+}
+
+fn close(dialog: &Element) -> Result<(), JsValue> {
+    if !dialog.has_attribute("data-busy") {
+        document()?
+            .body()
+            .ok_or(JsValue::NULL)?
+            .class_list()
+            .remove_1("modal-overlay-active")?;
+        dialog
+            .dyn_ref::<HtmlElement>()
+            .ok_or(JsValue::NULL)?
+            .blur()?;
+    }
+    Ok(())
+}
+
+fn replace_review(body: &str) -> Result<(), JsValue> {
+    let parsed = DomParser::new()?.parse_from_string(body, SupportedType::TextHtml)?;
+    let dialog = review(&parsed)?;
+    let indicator = parsed
+        .query_selector("[data-indicator=uci-changes]")?
+        .ok_or(JsValue::NULL)?;
+    let doc = document()?;
+    if let Ok(old) = review(&doc) {
+        old.remove();
+    }
+    if let Some(old) = doc.query_selector("[data-indicator=uci-changes]")? {
+        old.remove();
+    }
+    doc.get_element_by_id("indicators")
+        .ok_or(JsValue::NULL)?
+        .append_child(&indicator)?;
+    doc.body().ok_or(JsValue::NULL)?.append_child(&dialog)?;
+    present(&dialog, ".uci-dialog")
+}
+
+pub(super) fn reserve(button: &Element, finished: impl FnOnce() + 'static) -> Result<(), JsValue> {
+    let claim = String::from(encode_uri_component(&attribute(button, "data-reserve")?));
+    let token = String::from(encode_uri_component(&attribute(button, "data-token")?));
+    button.set_attribute("disabled", "")?;
+    button.class_list().add_1("spinning")?;
+    let _ = button.dyn_ref::<HtmlElement>().map(HtmlElement::blur);
+    let control = button.clone();
+    let result = post(
+        "/cgi-bin/luci/admin/status/overview",
+        &format!("reservation={claim}&token={token}"),
+        30_000,
+        move |code, body| {
+            finished();
+            let _ = control.class_list().remove_1("spinning");
+            if code == 200 && replace_review(&body).is_ok() {
+                return;
+            }
+            // Never retry an ambiguous add. Refresh the journal and eligibility
+            // from the server; they may already reflect the edit.
+            if let Ok(w) = window() {
+                let _ = w.location().reload();
+            }
+        },
+    );
+    if result.is_err() {
+        button.class_list().remove_1("spinning")?;
+        button.remove_attribute("disabled")?;
+    }
+    result
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Checked,
+    Unchecked,
+    Revert,
+}
+
+impl Action {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Checked => "/cgi-bin/luci/admin/uci/apply_rollback",
+            Self::Unchecked => "/cgi-bin/luci/admin/uci/apply_unchecked",
+            Self::Revert => "/cgi-bin/luci/admin/uci/revert",
+        }
+    }
+}
+
+fn number(node: &Element, name: &str) -> i32 {
+    node.get_attribute(name)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_default()
+}
+
+fn status(dialog: &Element, label: &str, detail: &str) -> Result<(), JsValue> {
+    if label != "remaining" {
+        dialog.remove_attribute("data-confirming")?;
+    }
+    let panel = child(dialog, "#progress")?;
+    let warning = matches!(
+        label,
+        "error" | "failed" | "offline" | "rollback" | "expired"
+    );
+    let choices = matches!(label, "offline" | "rollback");
+    let spinning = matches!(label, "revert" | "apply" | "remaining" | "expired");
+    let style = if warning { "warning" } else { "notice" };
+    panel.set_class_name(&format!(
+        "modal alert-message {style}{}",
+        if spinning { " spinning" } else { "" }
+    ));
+    let message = attribute(&panel, &format!("data-{label}"))?
+        .replace("%d", detail)
+        .replace("<code>%h</code>", detail);
+    child(&panel, "p")?.set_text_content(Some(&message));
+    visible(&child(&panel, ".button-row")?, choices)?;
+    if choices {
+        dialog.remove_attribute("data-busy")?;
+    }
+    present(dialog, "#progress")
+}
+
+fn finish(dialog: &Element, label: &str, detail: &str, reload: bool) -> Result<(), JsValue> {
+    status(dialog, label, detail)?;
+    let target = dialog.clone();
+    later(number(dialog, "data-display"), move || {
+        if reload {
+            if let Ok(w) = window() {
+                let _ = w.location().reload();
+            }
+        } else {
+            let _ = target.remove_attribute("data-busy");
+            let _ = close(&target);
+        }
+    })
+}
+
+fn capability(reply: &str) -> Option<String> {
+    let data = JSON::parse(reply).ok()?;
+    let token = Reflect::get(&data, &"token".into()).ok()?.as_string()?;
+    (token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())).then_some(token)
+}
+
+struct Confirmation {
+    dialog: Element,
+    token: Option<String>,
+    deadline: f64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Probe {
+    Continue,
+    Applied,
+    RolledBack,
+    Unreachable,
+}
+
+fn outcome(checked: bool, expired: bool, was_expired: bool, code: u16) -> Probe {
+    if expired {
+        if !checked {
+            return Probe::Unreachable;
+        }
+        if was_expired && code == 204 {
+            return Probe::RolledBack;
+        }
+    } else if matches!(code, 200 | 204) {
+        return Probe::Applied;
+    }
+    Probe::Continue
+}
+
+impl Confirmation {
+    fn probe(self) -> Result<(), JsValue> {
+        let started = Date::now();
+        let expired = started >= self.deadline;
+        if self.token.is_none() && expired {
+            return status(&self.dialog, "offline", "");
+        }
+        let token = if expired { None } else { self.token.as_deref() };
+        // After the deadline a status check must not commit pending state.
+        let body = token.map_or_else(String::new, |v| format!("token={v}"));
+        let timeout = number(&self.dialog, "data-timeout") as u32;
+        let recovery = self.dialog.clone();
+        let result = post(
+            "/cgi-bin/luci/admin/uci/confirm",
+            &body,
+            timeout,
+            move |code, _| {
+                let now = Date::now();
+                let checked = self.token.is_some();
+                match outcome(checked, now >= self.deadline, expired, code) {
+                    Probe::Applied => {
+                        let _ = finish(&self.dialog, "applied", "", true);
+                    }
+                    Probe::RolledBack => {
+                        let _ = status(&self.dialog, "rollback", "");
+                    }
+                    Probe::Unreachable => {
+                        let _ = status(&self.dialog, "offline", "");
+                    }
+                    Probe::Continue => {
+                        if now >= self.deadline {
+                            let n = number(&self.dialog, "data-rollback");
+                            let _ = status(&self.dialog, "expired", &n.to_string());
+                        }
+                        let delay = (1000. - (now - started)).clamp(0., 1000.) as i32;
+                        let _ = later(delay, move || {
+                            let _ = self.probe();
+                        });
+                    }
+                }
+            },
+        );
+        if result.is_err() {
+            status(&recovery, "offline", "")?;
+        }
+        result
+    }
+}
+
+fn countdown(dialog: Element, deadline: f64) -> Result<(), JsValue> {
+    if !dialog.has_attribute("data-confirming") {
+        return Ok(());
+    }
+    let remaining = (deadline - Date::now()).max(0.);
+    status(
+        &dialog,
+        "remaining",
+        &((remaining / 1000.).floor() as u64).to_string(),
+    )?;
+    if remaining > 0. {
+        later(1000, move || {
+            let _ = countdown(dialog, deadline);
+        })?;
+    }
+    Ok(())
+}
+
+fn submit(dialog: Element, action: Action) -> Result<(), JsValue> {
+    if dialog.has_attribute("data-busy") {
+        return Ok(());
+    }
+    let token = attribute(&dialog, "data-token")?;
+    dialog.set_attribute("data-busy", "")?;
+    status(
+        &dialog,
+        if action == Action::Revert {
+            "revert"
+        } else {
+            "apply"
+        },
+        "",
+    )?;
+    let target = dialog.clone();
+    let request = post(
+        action.path(),
+        &format!("token={token}"),
+        60_000,
+        move |code, reply| {
+            let checked = action == Action::Checked;
+            let token = checked.then(|| capability(&reply)).flatten();
+            match (action, code) {
+                (Action::Revert, 200) => {
+                    let _ = finish(&target, "reverted", "", true);
+                }
+                (Action::Checked, 204) => {
+                    let _ = finish(&target, "none", "", false);
+                }
+                (Action::Checked, 200) if token.is_some() => {
+                    let _ = start_confirmation(target, token);
+                }
+                (Action::Unchecked, 204) => {
+                    let _ = start_confirmation(target, None);
+                }
+                _ => {
+                    let label = if action == Action::Revert {
+                        "failed"
+                    } else {
+                        "error"
+                    };
+                    let _ = finish(&target, label, &code.to_string(), false);
+                }
+            }
+        },
+    );
+    if request.is_err() {
+        status(&dialog, "offline", "")?;
+    }
+    request
+}
+
+fn start_confirmation(dialog: Element, token: Option<String>) -> Result<(), JsValue> {
+    let deadline = Date::now() + f64::from(number(&dialog, "data-rollback")) * 1000.;
+    let wait = number(&dialog, "data-holdoff").saturating_add(1000);
+    dialog.set_attribute("data-confirming", "")?;
+    countdown(dialog.clone(), deadline)?;
+    later(wait, move || {
+        let _ = Confirmation {
+            dialog,
+            token,
+            deadline,
+        }
+        .probe();
+    })
+}
+
+fn open_dropdown(el: &Element) -> Result<(), JsValue> {
+    let list = child(el, "ul")?.dyn_into::<HtmlElement>()?;
+    let preview = list.clone_node_with_deep(true)?.dyn_into::<Element>()?;
+    preview.set_class_name("preview");
+    el.insert_before(&preview, list.next_sibling().as_ref())?;
+    let rect = el.get_bounding_client_rect();
+    el.set_attribute("open", "")?;
+    list.set_class_name("dropdown");
+    let style = list.style();
+    let viewport = window()?;
+    let height = viewport.inner_height()?.as_f64().unwrap_or_default();
+    let below = (height - rect.bottom()).max(0.);
+    let top = rect.top().max(0.);
+    let size = format!("{}px", rect.height());
+    if Reflect::has(&viewport, &"ontouchstart".into())? {
+        let width = viewport.inner_width()?.as_f64().unwrap_or_default();
+        style.set_property("top", &size)?;
+        style.set_property("left", &format!("{}px", -rect.left()))?;
+        style.set_property("right", &format!("{}px", rect.right() - width))?;
+        style.set_property("max-height", &format!("{}px", height * 0.5))?;
+    } else {
+        let down = f64::from(list.scroll_height()) <= below || below >= top;
+        style.set_property(if down { "top" } else { "bottom" }, &size)?;
+        style.set_property(
+            "max-height",
+            &format!("{}px", if down { below } else { top }),
+        )?;
+    }
+    let entries = list.children();
+    for i in 0..entries.length() {
+        if let Some(entry) = entries.item(i) {
+            entry.set_attribute("tabindex", "0")?;
+        }
+    }
+    if let Ok(selected) = child(&list, "li[selected]")?.dyn_into::<HtmlElement>() {
+        selected.focus()?;
+    }
+    Ok(())
+}
+
+fn fold(el: &Element) -> Result<(), JsValue> {
+    let list = child(el, "ul.dropdown")?;
+    child(el, "ul.preview")?.remove();
+    list.remove_attribute("style")?;
+    list.remove_attribute("class")?;
+    let entries = list.children();
+    for i in 0..entries.length() {
+        if let Some(entry) = entries.item(i) {
+            entry.remove_attribute("tabindex")?;
+        }
+    }
+    el.remove_attribute("open")?;
+    el.dyn_ref::<HtmlElement>().ok_or(JsValue::NULL)?.focus()
+}
+
+fn combo(el: &Element, target: &Element) -> Result<Option<Action>, JsValue> {
+    if el.has_attribute("open") {
+        let selected = target.closest("ul.dropdown li[data-value]")?;
+        fold(el)?;
+        if let Some(choice) = selected {
+            let selection = attribute(&choice, "data-value")?;
+            let old = child(el, "li[selected]")?;
+            old.remove_attribute("selected")?;
+            old.remove_attribute("display")?;
+            choice.set_attribute("selected", "")?;
+            choice.set_attribute("display", "0")?;
+            let style = if selection == "1" {
+                "negative"
+            } else {
+                "positive"
+            };
+            el.set_class_name(&format!(
+                "cbi-dropdown btn cbi-button cbi-button-{style} important"
+            ));
+        }
+        return Ok(None);
+    }
+    if target.class_list().contains("open") {
+        open_dropdown(el)?;
+        return Ok(None);
+    }
+    let selected = child(el, "li[selected]")?;
+    Ok(Some(if attribute(&selected, "data-value")? == "1" {
+        Action::Unchecked
+    } else {
+        Action::Checked
+    }))
+}
+
+fn click(doc: &Document, target: &Element) -> Result<(), JsValue> {
+    if let Some(dropdown) = doc.query_selector(".uci-dialog .cbi-dropdown[open]")?
+        && !dropdown.contains(Some(target))
+    {
+        fold(&dropdown)?;
+    }
+    if target.closest("[data-indicator=uci-changes]")?.is_some() {
+        return present(&review(doc)?, ".uci-dialog");
+    }
+    let Some(button) = target.closest("#modal_overlay [data-action]")? else {
+        return Ok(());
+    };
+    let dialog = review(doc)?;
+    match attribute(&button, "data-action")?.as_str() {
+        "close" => close(&dialog),
+        "apply" => match combo(&button, target)? {
+            Some(Action::Checked) if dialog.query_selector("#connectivity")?.is_some() => {
+                present(&dialog, "#connectivity")
+            }
+            Some(action) => submit(dialog, action),
+            None => Ok(()),
+        },
+        "checked" => submit(dialog, Action::Checked),
+        "unchecked" => submit(dialog, Action::Unchecked),
+        "revert" => submit(dialog, Action::Revert),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
+    if doc.get_element_by_id("indicators").is_none() {
+        return Ok(());
+    }
+    let page = doc.clone();
+    listen(doc, "click", move |ev| {
+        if let Some(target) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) {
+            let _ = click(&page, &target);
+        }
+    })?;
+    let page = doc.clone();
+    listen(doc, "keydown", move |ev| {
+        let Some(key) = ev.dyn_ref::<KeyboardEvent>() else {
+            return;
+        };
+        let Ok(dialog) = review(&page) else {
+            return;
+        };
+        if let Ok(Some(dropdown)) = dialog.query_selector(".cbi-dropdown[open]") {
+            match key.key().as_str() {
+                "Escape" => {
+                    ev.prevent_default();
+                    let _ = fold(&dropdown);
+                }
+                "ArrowUp" | "ArrowDown" => {
+                    ev.prevent_default();
+                    let index = if key.key() == "ArrowUp" { 1 } else { 2 };
+                    if let Ok(entry) =
+                        child(&dropdown, &format!("ul.dropdown li:nth-child({index})"))
+                        && let Some(item) = entry.dyn_ref::<HtmlElement>()
+                    {
+                        let _ = item.focus();
+                    }
+                }
+                " " | "Enter" => {
+                    ev.prevent_default();
+                    if let Some(active) = page.active_element() {
+                        let _ = click(&page, &active);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if key.key() == "ArrowDown"
+            && let Some(node) = page.active_element()
+            && node.get_attribute("data-action").as_deref() == Some("apply")
+        {
+            ev.prevent_default();
+            let _ = open_dropdown(&node);
+        } else if key.key() == "Escape" {
+            let _ = close(&dialog);
+        } else if matches!(key.key().as_str(), " " | "Enter")
+            && let Some(node) = page.active_element()
+            && node.get_attribute("data-action").as_deref() == Some("apply")
+        {
+            ev.prevent_default();
+            let _ = click(&page, &node);
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn late_success_is_not_confirmation_and_expiry_cannot_apply() {
+        assert_eq!(outcome(true, false, false, 200), Probe::Applied);
+        assert_eq!(outcome(true, true, false, 200), Probe::Continue);
+        assert_eq!(outcome(true, true, false, 204), Probe::Continue);
+        assert_eq!(outcome(true, true, true, 204), Probe::RolledBack);
+        assert_eq!(outcome(false, true, true, 204), Probe::Unreachable);
+        assert_eq!(outcome(true, false, false, 403), Probe::Continue);
+    }
+}

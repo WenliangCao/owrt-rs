@@ -1,19 +1,53 @@
-//! Shared request snapshot for the System, Memory and Storage panels.
-//! Read each ubus source once. Leave locale-sensitive date formatting to
-//! the browser, which knows the viewer's locale rather than the router's.
+//! An authenticated request snapshot shared by the status sections.
+//! The browser owns presentation and events, not privileged device I/O.
 
-use crate::bus::{Call, object, string};
+mod leases;
+mod network;
+mod ports;
+pub use leases::reserve;
+
+use crate::bus::{Call, string};
 use crate::page::{Page, escape};
 use crate::session::Session;
 use owrt_ubus::json::Json;
 use std::fmt::Write as _;
 
 pub fn fetch(bus: &mut impl Call, s: &Session, obj: &str, method: &str) -> Json {
-    if !s.permits(bus, obj, method) {
-        return Json::Null;
+    s.invoke(bus, obj, method, []).unwrap_or(Json::Null)
+}
+
+fn field<'a>(value: &'a Json, key: &str) -> &'a str {
+    value.get(key).and_then(Json::as_str).unwrap_or_default()
+}
+
+fn rows<'a>(value: &'a Json, key: &str) -> &'a [Json] {
+    value.get(key).and_then(Json::as_array).unwrap_or_default()
+}
+
+fn members(v: &Json) -> &[(String, Json)] {
+    match v {
+        Json::Object(items) => items,
+        _ => &[],
     }
-    bus.call(obj, method, object([("ubus_rpc_session", string(&s.id))]))
+}
+
+fn strings<'a>(value: &'a Json, key: &str) -> Vec<&'a str> {
+    match value.get(key) {
+        Some(Json::Array(v)) => v.iter().filter_map(Json::as_str).collect(),
+        Some(Json::Str(s)) => s.split_ascii_whitespace().collect(),
+        _ => vec![],
+    }
+}
+
+fn config(bus: &mut impl Call, s: &Session, name: &str) -> Json {
+    s.invoke(bus, "uci", "get", [("config", string(name))])
+        .ok()
+        .and_then(|j| j.get("values").cloned())
         .unwrap_or(Json::Null)
+}
+
+fn feature(features: &Json, key: &str) -> bool {
+    matches!(features.get(key), Some(Json::Bool(true) | Json::Object(_)))
 }
 
 fn num(data: &Json, key: &str) -> Option<i64> {
@@ -37,19 +71,28 @@ fn uptime(n: i64) -> String {
 }
 
 fn size(n: i64) -> String {
+    units(n, 2, false)
+}
+
+fn units(n: i64, precision: usize, packet: bool) -> String {
+    let (base, unit_name, suffixes) = if packet {
+        (1000., "Pkts.", ["k", "M", "G", "T", "P", "E"])
+    } else {
+        (1024., "B", ["Ki", "Mi", "Gi", "Ti", "Pi", "Ei"])
+    };
     let mut value = n as f64;
     let mut unit = "";
-    for suffix in ["Ki", "Mi", "Gi", "Ti", "Pi", "Ei"] {
-        if value <= 1024.0 {
+    for suffix in suffixes {
+        if value <= base {
             break;
         }
-        value /= 1024.0;
+        value /= base;
         unit = suffix;
     }
     if unit.is_empty() {
-        format!("{n} B")
+        format!("{n} {unit_name}")
     } else {
-        format!("{value:.2} {unit}B")
+        format!("{value:.precision$} {unit}{unit_name}")
     }
 }
 
@@ -65,14 +108,25 @@ fn progress(used: Option<i64>, total: Option<i64>) -> String {
     )
 }
 
-fn panel(page: &Page<'_>, out: &mut String, title: &str, rows: &[(&str, String)]) {
+fn item(out: &mut String, label: &str, html: &str) {
+    let _ = write!(
+        out,
+        r#"<span class="nowrap"><strong>{label}: </strong>{html}</span>"#
+    );
+}
+
+fn section(page: &Page<'_>, out: &mut String, title: &str, body: &str) {
     let title = page.t(title);
     let hide = page.t("Hide");
     let show = page.t("Show");
     let _ = write!(
         out,
-        r#"<div class="cbi-section fade-in" data-section="{title}"><div class="cbi-title"><h3 style="display: flex; justify-content: space-between">{title}<span class="label" style="display: flex; align-items: center; justify-content: center; min-width: 4em" data-style="inactive" data-indicator="poll-status" data-clickable="true" data-hide="{hide}" data-show="{show}">{hide}</span></h3></div><div><table class="table">"#
+        r#"<div class="cbi-section fade-in" data-section="{title}"><div class="cbi-title"><h3 style="display: flex; justify-content: space-between">{title}<span class="label" style="display: flex; align-items: center; justify-content: center; min-width: 4em" data-style="inactive" data-indicator="poll-status" data-clickable="true" data-hide="{hide}" data-show="{show}">{hide}</span></h3></div><div>{body}</div></div>"#
     );
+}
+
+fn table(page: &Page<'_>, rows: &[(&str, String)]) -> String {
+    let mut out = String::from(r#"<table class="table">"#);
     for (name, html) in rows {
         let _ = write!(
             out,
@@ -80,16 +134,28 @@ fn panel(page: &Page<'_>, out: &mut String, title: &str, rows: &[(&str, String)]
             page.t(name)
         );
     }
-    out.push_str("</table></div></div>");
+    out.push_str("</table>");
+    out
 }
 
-pub fn render(page: &Page<'_>, bus: &mut impl Call, session: &Session, board: &Json) -> String {
+fn panel(page: &Page<'_>, out: &mut String, title: &str, rows: &[(&str, String)]) {
+    section(page, out, title, &table(page, rows));
+}
+
+pub fn render(
+    page: &Page<'_>,
+    bus: &mut impl Call,
+    session: &Session,
+    board: &Json,
+    version: &Json,
+    writable: bool,
+) -> String {
     let mut out = format!(
         r#"<h2 name="content">{}</h2><div id="view">"#,
         page.t("Status")
     );
     let info = fetch(bus, session, "system", "info");
-    let version = fetch(bus, session, "luci", "getVersion");
+
     let clock = fetch(bus, session, "luci", "getUnixtime");
     let board = if session.permits(bus, "system", "board") {
         board
@@ -97,22 +163,9 @@ pub fn render(page: &Page<'_>, bus: &mut impl Call, session: &Session, board: &J
         &Json::Null
     };
     let release = board.get("release").unwrap_or(&Json::Null);
-    let system = if session.permits(bus, "uci", "get") {
-        bus.call(
-            "uci",
-            "get",
-            object([
-                ("ubus_rpc_session", string(&session.id)),
-                ("config", string("system")),
-                ("type", string("system")),
-            ]),
-        )
-        .unwrap_or(Json::Null)
-    } else {
-        Json::Null
-    };
-    let core = match system.get("values") {
-        Some(Json::Object(list)) => list
+    let system = config(bus, session, "system");
+    let core = match &system {
+        Json::Object(list) => list
             .iter()
             .find(|(_, s)| s.get(".type").and_then(Json::as_str) == Some("system"))
             .map(|(_, s)| s),
@@ -155,8 +208,8 @@ pub fn render(page: &Page<'_>, bus: &mut impl Call, session: &Session, board: &J
     let firmware = format!(
         "{} / {} {}",
         value(release, "description"),
-        value(&version, "branch"),
-        value(&version, "revision")
+        value(version, "branch"),
+        value(version, "revision")
     );
     panel(
         page,
@@ -184,33 +237,61 @@ pub fn render(page: &Page<'_>, bus: &mut impl Call, session: &Session, board: &J
     let used = total
         .zip(free)
         .and_then(|(total, free)| total.checked_sub(free));
-    let mut rows = vec![
+    let mut memory_rows = vec![
         ("Total Available", progress(available, total)),
         ("Used", progress(used, total)),
     ];
     for (k, name) in [("buffered", "Buffered"), ("cached", "Cached")] {
         if let Some(value) = num(memory, k).filter(|n| *n > 0) {
-            rows.push((name, progress(Some(value), total)));
+            memory_rows.push((name, progress(Some(value), total)));
         }
     }
     if num(swap, "total").is_some_and(|v| v > 0) {
-        rows.push(("Swap free", progress(num(swap, "free"), num(swap, "total"))));
+        memory_rows.push(("Swap free", progress(num(swap, "free"), num(swap, "total"))));
     }
-    panel(page, &mut out, "Memory", &rows);
+    panel(page, &mut out, "Memory", &memory_rows);
     let storage = |key: &str| {
         let stats = info.get(key).unwrap_or(&Json::Null);
         let bytes = |name| num(stats, name).and_then(|n| n.checked_mul(1024));
         progress(bytes("used"), bytes("total"))
     };
-    panel(
-        page,
-        &mut out,
-        "Storage",
-        &[
-            ("Disk space", storage("root")),
-            ("Temp space", storage("tmp")),
-        ],
-    );
+    let mut storage_rows = vec![
+        ("Disk space".to_owned(), storage("root")),
+        ("Temp space".to_owned(), storage("tmp")),
+    ];
+    let mounts = fetch(bus, session, "luci", "getMountPoints");
+    for mount in rows(&mounts, "result") {
+        let path = field(mount, "mount");
+        if matches!(path, "" | "/rom" | "/tmp" | "/dev" | "/overlay" | "/") {
+            continue;
+        }
+        let label = format!("{} ({path})", field(mount, "device"));
+        if storage_rows.iter().any(|(k, _)| k == &label) {
+            continue;
+        }
+        let size = num(mount, "size");
+        let used = size
+            .zip(num(mount, "free"))
+            .and_then(|(n, f)| n.checked_sub(f));
+        storage_rows.push((label, progress(used, size)));
+    }
+    let storage_rows: Vec<_> = storage_rows
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    panel(page, &mut out, "Storage", &storage_rows);
+    let features = fetch(bus, session, "luci", "getFeatures");
+    let net = network::Snapshot::read(bus, session);
+    if !feature(&features, "swconfig") {
+        let body = ports::render(page, bus, session, &net);
+        section(page, &mut out, "Port status", &body);
+    }
+    let body = network::render(page, bus, session, &net);
+    section(page, &mut out, "Network", &body);
+    if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
+        let body = leases::render(page, bus, session, &features, writable);
+        section(page, &mut out, "DHCP Leases", &body);
+    }
     out.push_str("</div>");
     out
 }

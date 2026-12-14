@@ -4,7 +4,10 @@
 
 #![forbid(unsafe_code)]
 
+mod changes;
+mod sort;
 mod status;
+mod tooltip;
 
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, Window};
@@ -78,5 +81,7 @@ pub fn start() -> Result<(), JsValue> {
         follow_theme(&window, root)?;
     }
     login(&doc)?;
+    changes::activate(&doc)?;
+    tooltip::activate(&doc)?;
     status::activate(&window, &doc)
 }

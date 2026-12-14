@@ -1,0 +1,75 @@
+//! Document-wide, text-only tooltip. Event delegation keeps the target valid
+//! when polling replaces lease rows and the underlying buttons are detached.
+
+use crate::listen;
+use wasm_bindgen::{JsCast, prelude::*};
+use web_sys::{Document, Element, Event, HtmlElement};
+
+fn show(tip: &HtmlElement, target: &Element) -> Result<(), JsValue> {
+    let Some(text) = target.get_attribute("data-tooltip") else {
+        return Ok(());
+    };
+    let window = web_sys::window().ok_or(JsValue::NULL)?;
+    let rect = target.get_bounding_client_rect();
+    tip.set_class_name("cbi-tooltip");
+    if let Some(style) = target.get_attribute("data-tooltip-style") {
+        tip.class_list().add_1(&style)?;
+    }
+    tip.set_text_content(Some(&format!("▲ {text}")));
+    let height = f64::from(tip.offset_height());
+    let above = rect.bottom() + height > window.inner_height()?.as_f64().unwrap_or_default();
+    let y = if above {
+        tip.set_text_content(Some(&format!("▼ {text}")));
+        rect.top() - height
+    } else {
+        rect.bottom()
+    };
+    tip.style()
+        .set_property("left", &format!("{}px", rect.left() + window.scroll_x()?))?;
+    tip.style()
+        .set_property("top", &format!("{}px", y + window.scroll_y()?))?;
+    tip.style().set_property("opacity", "1")
+}
+
+fn target(event: &Event) -> Option<Element> {
+    event
+        .target()?
+        .dyn_into::<Element>()
+        .ok()?
+        .closest("[data-tooltip]")
+        .ok()?
+}
+
+pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
+    let Some(body) = doc.body() else {
+        return Ok(());
+    };
+    if doc.get_element_by_id("view").is_none() || doc.get_element_by_id("login-form").is_some() {
+        return Ok(());
+    }
+    let tip = doc.create_element("div")?.dyn_into::<HtmlElement>()?;
+    tip.set_class_name("cbi-tooltip");
+    body.append_child(&tip)?;
+    for name in ["mouseover", "focusin"] {
+        let tip = tip.clone();
+        listen(doc, name, move |e| {
+            if let Some(button) = target(&e) {
+                let _ = show(&tip, &button);
+            }
+        })?;
+    }
+    for name in ["mouseout", "focusout"] {
+        let tip = tip.clone();
+        listen(doc, name, move |e| {
+            if target(&e).is_some() {
+                let _ = tip.style().set_property("opacity", "0");
+            }
+        })?;
+    }
+    let done = tip.clone();
+    listen(&tip, "transitionend", move |_| {
+        if done.style().get_property_value("opacity").as_deref() == Ok("0") {
+            let _ = done.remove_attribute("style");
+        }
+    })
+}

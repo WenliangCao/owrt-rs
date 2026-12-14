@@ -7,6 +7,7 @@ use crate::cgi::ROOT;
 use crate::config::Theme;
 use crate::i18n::Catalog;
 use crate::menu::{Node, Route};
+use owrt_ubus::json::Json;
 use std::fmt::Write as _;
 use std::io::Read as _;
 
@@ -31,6 +32,7 @@ pub fn escape(raw: &str) -> String {
 }
 
 pub struct Page<'a> {
+    pub requested_path: &'a str,
     pub lang: &'a Catalog,
     pub theme: Theme,
     pub host: &'a str,
@@ -120,8 +122,23 @@ impl Page<'_> {
         );
     }
 
-    pub fn frame(&self, menu: &Node, route: &Route<'_>, content: &str) -> String {
-        let mut out = self.head(route.node.title(), &route.path, "");
+    pub fn frame(
+        &self,
+        menu: &Node,
+        route: &Route<'_>,
+        content: &str,
+        version: &Json,
+        system: &Json,
+        changes: &crate::changes::Review,
+    ) -> String {
+        let mut out = self.head(route.node.title(), self.requested_path, "");
+        let text =
+            |obj: &Json, key: &str| escape(obj.get(key).and_then(Json::as_str).unwrap_or("?"));
+        let branch = text(version, "branch");
+        let revision = text(version, "revision");
+        let name = text(system, "distribution");
+        let release = text(system, "version");
+        let build = text(system, "revision");
         let _ = write!(
             out,
             r#"<header><a class="brand" href="/">{}</a><ul class="nav" id="topmenu">"#,
@@ -178,6 +195,7 @@ impl Page<'_> {
                 self.t("Refreshing")
             );
         }
+        out.push_str(&changes.indicator);
         out.push_str(r#"</div></header><div id="maincontent" class="container">"#);
         if root_password_unset() {
             self.warning(&mut out,"No password set!","There is no password set on this router. Please configure a root password to protect the web interface.","admin/system/admin","Go to password configuration...");
@@ -188,7 +206,8 @@ impl Page<'_> {
         let _ = write!(
             out,
             r#"<div id="tabmenu" style="display:none"></div>{content}</div>
-<footer><span>Powered by <a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">LuCI (HEAD detached at 75a306df) branch ({VERSION})</a> / <a href="https://openwrt.org/" target="_blank" rel="noreferrer">OpenWrt 25.12.6 (r33311-981c978eff)</a></span><ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul></footer></body></html>"#
+<footer><span>Powered by <a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{branch} ({revision})</a> / <a href="https://openwrt.org/" target="_blank" rel="noreferrer">{name} {release} ({build})</a></span><ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul></footer>{}</body></html>"#,
+            changes.dialog
         );
         out
     }

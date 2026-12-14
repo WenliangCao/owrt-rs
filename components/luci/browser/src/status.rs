@@ -1,7 +1,7 @@
 //! Polling owns exactly one outstanding request. Response replacement is
 //! confined to #view; menu, indicators and local collapse state survive.
 
-use crate::listen;
+use crate::{changes, listen, sort};
 use js_sys::{Array, Date, Function, Object, Reflect};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -75,6 +75,7 @@ fn refresh_dom(view: &Element, store: Option<&Storage>) -> Result<(), JsValue> {
     if let Some(time) = view.query_selector("[data-clock]")? {
         let _ = clock(&time);
     }
+    sort::restore(view)?;
     let sections = view.query_selector_all("[data-section]")?;
     for i in 0..sections.length() {
         if let Some(section) = sections.item(i).and_then(|n| n.dyn_into::<Element>().ok())
@@ -97,6 +98,9 @@ fn toggle(event: &Event, store: Option<&Storage>) -> Result<(), JsValue> {
     else {
         return Ok(());
     };
+    if let Some(th) = button.closest("th[data-sortable-row]")? {
+        return sort::clicked(&th);
+    }
     if !button.has_attribute("data-hide") {
         return Ok(());
     }
@@ -131,33 +135,47 @@ enum Phase {
 }
 
 #[derive(Default)]
-struct Poll(Cell<Phase>);
+struct Poll {
+    phase: Cell<Phase>,
+    editing: Cell<bool>,
+}
 
 impl Poll {
     fn ready(&self) -> bool {
-        self.0.get() == Phase::Ready
+        self.phase.get() == Phase::Ready && !self.editing.get()
+    }
+
+    // A response captured before a user edit cannot re-enable its button.
+    fn begin_edit(&self) -> bool {
+        if self.editing.replace(true) {
+            return false;
+        }
+        if self.phase.get() == Phase::Waiting {
+            self.phase.set(Phase::Draining);
+        }
+        true
     }
 
     fn sent(&self) {
-        self.0.set(Phase::Waiting);
+        self.phase.set(Phase::Waiting);
     }
 
     fn toggle(&self) -> bool {
         use Phase::*;
-        let next = match self.0.get() {
+        let next = match self.phase.get() {
             Ready => Paused,
             Waiting | Draining => PausedWaiting,
             Paused => Ready,
             PausedWaiting => Draining,
         };
-        self.0.set(next);
+        self.phase.set(next);
         matches!(next, Paused | PausedWaiting)
     }
 
     fn finish(&self) -> bool {
         use Phase::*;
-        let before = self.0.get();
-        self.0.set(match before {
+        let before = self.phase.get();
+        self.phase.set(match before {
             PausedWaiting | Paused => Paused,
             Ready | Waiting | Draining => Ready,
         });
@@ -165,8 +183,14 @@ impl Poll {
     }
 }
 
+fn applying(view: &Element) -> bool {
+    view.owner_document()
+        .and_then(|d| d.get_element_by_id("modal_overlay"))
+        .is_some_and(|e| e.has_attribute("data-busy"))
+}
+
 fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(), JsValue> {
-    if !state.ready() {
+    if !state.ready() || applying(view) {
         return Ok(());
     }
     let req = XmlHttpRequest::new()?;
@@ -177,7 +201,7 @@ fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(),
     let target = view.clone();
     let storage = store.cloned();
     let end = Closure::<dyn FnMut(Event)>::once(move |_| {
-        if !task.finish() {
+        if !task.finish() || applying(&target) {
             return;
         }
         if xhr.status() == Ok(403)
@@ -212,11 +236,23 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     };
     let store = window.local_storage().ok().flatten();
     refresh_dom(&view, store.as_ref())?;
+    let state = Rc::new(Poll::default());
+    let editor = state.clone();
     let storage = store.clone();
     listen(&view, "click", move |ev| {
+        if let Some(button) = ev.target().and_then(|node| node.dyn_into::<Element>().ok())
+            && button.has_attribute("data-reserve")
+            && !button.has_attribute("disabled")
+            && editor.begin_edit()
+        {
+            let done = editor.clone();
+            if changes::reserve(&button, move || done.editing.set(false)).is_err() {
+                editor.editing.set(false);
+            }
+            return;
+        }
         let _ = toggle(&ev, storage.as_ref());
     })?;
-    let state = Rc::new(Poll::default());
     let timer = state.clone();
     let tick = Closure::<dyn FnMut()>::new(move || {
         let _ = poll(&timer, &view, store.as_ref());
@@ -238,6 +274,21 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reservation_drops_preceding_snapshot_without_resuming_paused_view() {
+        let state = Poll::default();
+        state.sent();
+        assert!(state.begin_edit());
+        assert!(!state.begin_edit());
+        assert!(!state.finish());
+        assert!(!state.ready());
+        assert!(state.toggle());
+        state.editing.set(false);
+        assert!(!state.ready());
+        assert!(!state.toggle());
+        assert!(state.ready());
+    }
+
     #[test]
     fn pause_and_immediate_resume_must_not_publish_the_old_response() {
         let poll = Poll::default();

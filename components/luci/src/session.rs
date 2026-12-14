@@ -174,18 +174,44 @@ impl Session {
         ))
     }
 
+    /// A data source is always accessed as the current session, even
+    /// after a menu ACL check. rpcd must still enforce path/config ACLs.
+    pub fn invoke<const N: usize>(
+        &self,
+        bus: &mut impl Call,
+        obj: &str,
+        method: &str,
+        args: [(&str, Json); N],
+    ) -> Rpc<Json> {
+        if args.iter().any(|(k, _)| *k == "ubus_rpc_session") || !self.permits(bus, obj, method) {
+            return Err(status::PERMISSION_DENIED);
+        }
+        let mut data = Vec::with_capacity(N + 1);
+        data.push(("ubus_rpc_session".into(), string(&self.id)));
+        data.extend(args.into_iter().map(|(k, v)| (k.to_owned(), v)));
+        bus.call(obj, method, Json::Object(data))
+    }
+
+    pub fn has(&self, bus: &mut impl Call, scope: &str, obj: &str, method: &str) -> bool {
+        scoped(bus, &self.id, scope, obj, method)
+    }
+
     pub fn permits(&self, bus: &mut impl Call, obj: &str, method: &str) -> bool {
         allowed(bus, &self.id, obj, method)
     }
 }
 
 pub fn allowed(bus: &mut impl Call, id: &str, obj: &str, method: &str) -> bool {
+    scoped(bus, id, "ubus", obj, method)
+}
+
+fn scoped(bus: &mut impl Call, id: &str, scope: &str, obj: &str, method: &str) -> bool {
     bus.call(
         "session",
         "access",
         object([
             ("ubus_rpc_session", string(id)),
-            ("scope", string("ubus")),
+            ("scope", string(scope)),
             ("object", string(obj)),
             ("function", string(method)),
         ]),

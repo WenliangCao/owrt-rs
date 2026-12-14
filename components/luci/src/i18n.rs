@@ -5,7 +5,7 @@ use crate::config::valid_language;
 use owrt_ubus::json::Json;
 use std::{fs, io::Read};
 
-fn key(text: &str) -> u32 {
+pub(crate) fn key(text: &str) -> u32 {
     // SuperFastHash, including the signed 8-bit tail of the LuCI wire format.
     let bytes = text.as_bytes();
     let mut hash = bytes.len() as u32;
@@ -130,6 +130,21 @@ impl Catalog {
             .iter()
             .find_map(|table| table.lookup(id))
             .unwrap_or(text)
+    }
+
+    /// Match the installed en and zh-cn catalogues without evaluating
+    /// their plural expressions as code.
+    pub fn plural<'a>(&'a self, count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+        let one_form = self
+            .tables
+            .iter()
+            .any(|t| t.lookup(0) == Some("nplurals=1; plural=0;"));
+        let index = usize::from(!one_form && count != 1);
+        let id = key(&format!("{singular}\u{2}{index}"));
+        self.tables
+            .iter()
+            .find_map(|table| table.lookup(id))
+            .unwrap_or(if index == 0 { singular } else { plural })
     }
 
     pub fn translations(&self) -> String {

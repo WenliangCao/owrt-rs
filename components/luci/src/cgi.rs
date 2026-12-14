@@ -116,6 +116,13 @@ impl Request {
         values.next().is_none().then_some(value)
     }
 
+    pub fn posted(&self, key: &str) -> Option<&str> {
+        if self.method != "POST" || self.form[..self.query_count].iter().any(|(k, _)| k == key) {
+            return None;
+        }
+        self.value(key)
+    }
+
     pub fn cookie(&self, name: &str) -> Option<&str> {
         let mut values = self
             .cookie

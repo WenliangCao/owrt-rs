@@ -7,6 +7,7 @@
 mod apply;
 mod bus;
 mod cgi;
+mod changes;
 mod config;
 mod gateway;
 mod i18n;
@@ -79,6 +80,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         .call("system", "board", object([]))
         .unwrap_or(Json::Null);
     let page = Page {
+        requested_path: &req.path,
         lang: &catalog,
         theme: settings.theme(),
         host: board.get("hostname").and_then(Json::as_str).unwrap_or("?"),
@@ -100,16 +102,39 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if !route.allowed {
         return Err(Status::Forbidden);
     }
-    let content = match route.path.as_str() {
-        "admin/logout" => {
-            return session
-                .logout(&mut bus, req)
-                .map_err(|_| Status::Unavailable);
+    if route.path == "admin/status/overview" && req.method == "POST" {
+        overview::reserve(&mut bus, &session, req, route.writable)?;
+        // Render the actual journal, not guessed edits. A transport failure
+        // here must never cause a second add to be attempted.
+        let changes = changes::Review::read(&page, &mut bus, &session, &settings);
+        if changes.indicator.is_empty() {
+            return Err(Status::Unavailable);
         }
-        "admin/status/overview" => overview::render(&page, &mut bus, &session, &board),
+        return Ok(Response::empty(Status::Ok).body(changes.indicator + &changes.dialog));
+    }
+    if route.path == "admin/logout" {
+        return session
+            .logout(&mut bus, req)
+            .map_err(|_| Status::Unavailable);
+    }
+    let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
+    let content = match route.path.as_str() {
+        "admin/status/overview" => {
+            overview::render(&page, &mut bus, &session, &board, &version, route.writable)
+        }
         _ => return Err(Status::Unsupported),
     };
-    Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &content)))
+    if req.method == "GET" && req.value("poll") == Some("1") {
+        return Ok(Response::empty(Status::Ok).body(content));
+    }
+    let system = if session.permits(&mut bus, "system", "board") {
+        board.get("release").unwrap_or(&Json::Null)
+    } else {
+        &Json::Null
+    };
+    let changes = changes::Review::read(&page, &mut bus, &session, &settings);
+    Ok(Response::empty(Status::Ok)
+        .body(page.frame(&menu, &route, &content, &version, system, &changes)))
 }
 
 fn main() -> io::Result<()> {

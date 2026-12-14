@@ -326,6 +326,7 @@ impl Node {
             node,
             path,
             allowed: trail.iter().all(|n| n.visible()),
+            writable: trail.iter().all(|n| n.access == Access::Write),
             cors: trail
                 .iter()
                 .any(|n| n.fields.get("cors") == Some(&Json::Bool(true))),
@@ -337,6 +338,7 @@ pub struct Route<'a> {
     pub path: String,
     pub node: &'a Node,
     pub allowed: bool,
+    pub writable: bool,
     pub cors: bool,
 }
 
