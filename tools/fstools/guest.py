@@ -148,7 +148,7 @@ def make_root(work, candidate=None, additions=None):
     return image
 
 
-def initramfs(rom, generic=False, profile=False, gpt=False):
+def initramfs(rom, generic=False, profile=False, gpt=False, *, seed_contract=False):
     c = Cpio()
     for name in "bin sbin lib sys proc dev tmp etc new modules stage".split():
         c.put(name, mode=stat.S_IFDIR | 0o755)
@@ -195,7 +195,8 @@ def initramfs(rom, generic=False, profile=False, gpt=False):
         # The SDK emits unpadded images. Pad only the lab volume's transfer
         # unit; the filesystem payload and all its file entries are unchanged.
         image += bytes(-len(image) % 4096)
-        c.put("profile", (HERE / "guest-profile.sh").read_bytes())
+        probe = "guest-seed.sh" if seed_contract else "guest-profile.sh"
+        c.put("profile", (HERE / probe).read_bytes())
     c.put("boot.sqfs", image)
     c.put("init", (HERE / "guest-init.sh").read_bytes().replace(
         b"@MODULES@", " ".join(MODULES).encode()))
