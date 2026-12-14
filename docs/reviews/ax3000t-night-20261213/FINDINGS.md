@@ -89,3 +89,7 @@ oracle 发布根的 ip 未按要求命名 veth，改在外层隔离网络创建�
 ## F20 两个地址的来源
 
 [wait0V](follow.csv) 防止 tentative 时启动，八轮均立即就绪。首个 V 仍从 0 变到 2，started、unbound、bound 中最后一次带一个 ADDRESSES 和一个 RA_ADDRESSES，另有两项 RA_ROUTES。其余七轮记录 ra-updated、一个 RA 地址且没有 DHCPv6 地址。双地址有两个不同配置来源，不足以判定重复发布。经标准输出观察到的回调仅为下限，等待和包装都会扰动时序。保持 #31 选装。
+
+## F21 组合与还原
+
+[combo0V 至 combo4V](follow.csv) 五个 oracle 私有网络 V H B E V。原版、仅 v4、v4 加两份回调、仅回调、还原。每次 ACK 1→2、单地址、两次 DNS 成功。离线校验脚本核对 netifd、两份回调和两次客户端映像。这是 v4 交互兼容性证据，v6 回调未在此激活，不是选择器或现网收益验收。

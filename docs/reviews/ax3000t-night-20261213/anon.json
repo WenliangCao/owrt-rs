@@ -1,0 +1,118 @@
+{
+  "mem00": {
+    "crond": {
+      "count": 1,
+      "max_hwm_kib": 924,
+      "anon_kib": 52,
+      "pss_kib": null
+    },
+    "dnsmasq": {
+      "count": 2,
+      "max_hwm_kib": 2728,
+      "anon_kib": 668,
+      "pss_kib": null
+    },
+    "hostapd": {
+      "count": 2,
+      "max_hwm_kib": 4024,
+      "anon_kib": 900,
+      "pss_kib": null
+    },
+    "ksoftirqd": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "kworker": {
+      "count": 41,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "logd": {
+      "count": 1,
+      "max_hwm_kib": 1928,
+      "anon_kib": 704,
+      "pss_kib": null
+    },
+    "mt76-tx": {
+      "count": 1,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-eth": {
+      "count": 2,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "napi-wifi": {
+      "count": 6,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "netifd": {
+      "count": 1,
+      "max_hwm_kib": 1292,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "odhcp6c": {
+      "count": 1,
+      "max_hwm_kib": 888,
+      "anon_kib": 76,
+      "pss_kib": null
+    },
+    "odhcpd": {
+      "count": 1,
+      "max_hwm_kib": 848,
+      "anon_kib": 124,
+      "pss_kib": null
+    },
+    "other": {
+      "count": 33,
+      "max_hwm_kib": null,
+      "anon_kib": null,
+      "pss_kib": null
+    },
+    "procd": {
+      "count": 1,
+      "max_hwm_kib": 3188,
+      "anon_kib": 244,
+      "pss_kib": null
+    },
+    "rpcd": {
+      "count": 1,
+      "max_hwm_kib": 1444,
+      "anon_kib": 132,
+      "pss_kib": null
+    },
+    "ubusd": {
+      "count": 1,
+      "max_hwm_kib": 584,
+      "anon_kib": 128,
+      "pss_kib": null
+    },
+    "udhcpc": {
+      "count": 1,
+      "max_hwm_kib": 996,
+      "anon_kib": 44,
+      "pss_kib": null
+    },
+    "uhttpd": {
+      "count": 1,
+      "max_hwm_kib": 1556,
+      "anon_kib": 176,
+      "pss_kib": null
+    },
+    "wpa_supplicant": {
+      "count": 2,
+      "max_hwm_kib": 3340,
+      "anon_kib": 716,
+      "pss_kib": null
+    }
+  }
+}

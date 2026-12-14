@@ -1,0 +1,2 @@
+run,utc,uptime_s,capture_s,flows,hw,buddy_orders,MemAvailable,Cached,Slab,SUnreclaim,Shmem,KernelStack,PageTables,VmallocUsed,temp_mC,wan_rx_dropped,eth0_rx_dropped
+mem00,2026-12-14T00:33:24.853564+00:00,33778.14,0.42,96,7,595 666 184 71 35 22 9 2 0 1 17,90428,36432,29980,22188,112,1712,812,9708,57968,205036,0
