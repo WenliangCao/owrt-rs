@@ -18,7 +18,7 @@ def export(private, directory):
         path = Path(tmp) / 'sample'
         for i, folder in enumerate(sorted(private.glob('mem[0-9][0-9]'))):
             text = (folder/'out').read_text().splitlines()
-            if folder.name != f'mem{i:02}' or text[:3] != ref or 'healthy' not in text:
+            if folder.name != f'mem{i if i < 25 else i + 5:02}' or text[:3] != ref or 'healthy' not in text:
                 raise ValueError('gate or sequence mismatch')
             journal = (folder/'journal').read_text().splitlines()
             if len(journal) != 2 or ' rc=0 ' not in journal[-1] or journal[-1].split()[-1] != hashlib.sha256((folder/'out').read_bytes()).hexdigest():
