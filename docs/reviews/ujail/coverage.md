@@ -35,13 +35,28 @@ platform、默认打包和救援路径。没有将未发生的内核错误算成
 | LIMIT (4)、CG (10) | `oci/cgroup` 与监督器：rlimit、oom、控制器、独占叶、退出清理 | D NOFILE 32/64；K live 中确认子 PID、pids 4、memory 16 MiB/high 12 MiB、cpu.weight 39、oom 40，restrictions 单独用 pids=1 验证一次新增进程返回 EAGAIN；K 既有叶和不存在的控制器设置。没有耗尽内存或施加实际 CPU 压力。 |
 | IO (3) | `cgroup`：每设备权重及四种带宽/IOPS 的聚合和重复拒绝 | T 明确的 io.max、cpu、swap、内存、pids 转换与错误；系统 VM 故意无块设备，不声称实测磁盘限流。 |
 | DEVFILTER (5) | `cgroup` 与平台 `devices`：设备类型、号码、默认规则、权限、安装 | K device-control 只在自有 VM 对零设备读取被拒，null 可读；T 设备决策表。未授予一般程序载入接口，未探测其他设备。 |
-| OWNER (7)、PID (1) | 所有权、`PidFile`、`Group`、`Directory`、`Pending`、`Child` 与 CLOEXEC | D 三个信号例查实际回收；K 继承 FD、PID 文件竞争、启动取消、确认后清理两次；T 输出已替换时保留新文件。进程被杀或对端失联后不承诺全局事务。 |
+| OWNER (7)、PID (1) | 所有权、`PidFile`、`Group`、`Directory`、`Pending`、`Child` 与 CLOEXEC | D 三个信号例查实际回收；K 继承 FD、PID 文件竞争、配额失败与即时重试、启动取消、确认后清理两次；T 短写不发布、替换和原地编辑不删除。进程被杀或对端失联后不承诺全局事务。 |
 | GATE (7)、BUS (3) | `supervisor/worker`：创建与启动分离、一次性门闩、状态/信号、启动错误哨兵 | D 真实 `ubus call service set` → 发布版 procd → `/sbin/ujail` → PID 1 标记；K gated、start、running、duplicate-start、kill、wait、noexec-hook、no-bus。不是完整路由启动。 |
 | LIFE (6)、HOOK (7) | `supervisor/wait/hooks` 和平台：转发、TERM 时限、wait、五阶段 | D 37/42/43/9，K wait-owner=27、hook 按序、失败、超时、取消及失败清理。不证明特权 hook 本身的正确性。 |
 | UCI (1)、NET (10) | `network`：投影、发布，服务订阅、网络 FD、内部总线握手、重载及撤销 | P 两个完整同名生命周期、真实两层 ubusd、替身容器服务与 netifd；T 只选当前 jail；K 实际缺少服务端时拒绝。没有物理链路、真实虚拟接口或硬件数据面验收。 |
 
 ## 反例与校验器的边界
 
+- `-P` 的原实现先创建目标名、再写预期的完整字符串。写入失败时，空文件或
+  半行匹配不了清理条件，导致下一次启动报已存在。现在只在全部写完后
+  原子链接，写入失败不走路径清理。`supervisor::tests::pid_*` 在普通临时
+  目录核对 `4321` 加换行：0–4 字节后返回空间不足、4 字节后误报写完、
+  5 字节完整写入，逐项检查写入期间连临时名字也不可见，正常或失败后
+  均可立即重试。另测预存文件、写入间隙出现的同名文件、内容相同但对象
+  被换，以及保留对象但同长度内容改变。普通文件检查不代替设备断电测试。
+  两个原生 VM 还在 `/sbin/ujail -P` 的调用进程单独设置 `RLIMIT_FSIZE`
+  为 0 和 1 字节，各要求退出 1、报告 EFBIG、不启动载荷、不遗留名字，
+  各自紧接着恢复为 128 字节，在同一路径执行并正常收尾；两次之间不删文件。
+  两份日志里 `PAYLOAD-STARTED` 位于失败检查之后、重试检查之前，
+  对应恢复配额的那次启动。独立复编的对照 VM 中，1 字节失败记录带有额外的
+  `jail: setup:` 前缀，[原样保留](evidence/pid-repeat.log)。判据是错误号、退出值、载荷和路径状态，
+  不要求并发诊断逐字相同。
+  `pid-quota-*` 和 `pid-retry-*` 的证据也接受独立的缺失负控。
 - `ubus` 的既有发送取消测试在模拟 CPU 上可能尚未写出首字节就触发超时。
   用基线复测，失败前实际观察为 0 字节。现在先分配输入、限制发送缓冲、
   在接收端用 MSG_PEEK 确认真实前缀，再触发同一取消；仍要求非空且不完整
@@ -58,6 +73,10 @@ platform、默认打包和救援路径。没有将未发生的内核错误算成
   的顺序、完整最终标记、交替测量批次均单独核对，不能用一行退出码代替。
   `report.py` 在内存中删改证据，要求验证器逐例拒绝；APK 增删另有两个
   假下载控制。负控验证的是对这些错误的敏感度，不是形式化完备性。
+- 尚未覆盖的并列诊断：若创建子进程和恢复临时 PID/time 设置同时失败，
+  `platform::procd::jail::Launcher::spawn` 只返回创建错误，不同时报告恢复错误。
+  `supervisor::Runtime::run` 在该次 `spawn(...)?` 立即返回，入口随即退出；
+  不会进入服务循环或继续另一次启动。这是本次代码路径核查，未做双故障注入。
 
 ## 有限模型分母
 

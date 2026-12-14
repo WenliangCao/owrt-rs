@@ -1,6 +1,6 @@
 Linux (none) 6.12.112 #0 SMP Sat Oct 17 21:45:38 2026 aarch64 GNU/Linux
 cpuset cpu io memory pids rdma
-ONLY 4e01f11fa54545da887dd71f99fb2f5968bddd91de7ab455c6cded4e042dd6b3
+ONLY 1e2f969ebfbc74a89ced02070d4dea11d54ddaf1bcc0870016c97b6eb1a5110a
 RUN rust h
 PASS rust h 0
 RUN rust o
@@ -48,7 +48,7 @@ PASS rust optional 0
 RUN rust alias
 PASS rust alias 0
 PASS rust exit 37
-MEM rust VmHWM:824 VmRSS:824 RssAnon:36 RssFile:4 fds:5
+MEM rust VmHWM:760 VmRSS:760 RssAnon:36 RssFile:4 fds:7
 RUN rust join
 observed join
 PASS rust join 0
@@ -86,6 +86,14 @@ PASS rust conflict rejected
 PASS rust miss-required rejected
 PASS rust busy-pid rejected
 PASS rust preserve shared
+jail: File too large (os error 27)
+PASS rust pid-quota-0 0
+PAYLOAD-STARTED
+PASS rust pid-retry-0 0
+jail: File too large (os error 27)
+PASS rust pid-quota-1 0
+PAYLOAD-STARTED
+PASS rust pid-retry-1 0
 PASS rust unavailable-console rejected
 PASS rust unavailable-net rejected
 RUN rust extroot
@@ -108,8 +116,8 @@ RUN rust oci-hooks
 HOOK-createRuntime
 HOOK-createContainer
 HOOK-startContainer
-HOOK-poststart
 observed oci
+HOOK-poststart
 HOOK-poststop
 PASS rust oci-hooks 0
 HOOK-createRuntime
@@ -142,7 +150,7 @@ PASS rust mem-limit 16777216
 PASS rust high 12582912
 PASS rust cpu 39
 PASS rust oom 40
-PASS rust member 1048
+PASS rust member 1064
 PASS rust start 0
 PASS rust running 0
 PASS rust duplicate-start 0

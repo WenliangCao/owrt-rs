@@ -22,7 +22,7 @@ cgroups-bpf、elf、fs、capabilities、netifd、seccomp-oci；另一个包提�
   supervisor、载荷和可选的阶段 hook。不要把切换 namespace、凭据、
   signal mask 或运行特权 hook 的工作塞进 procd；也不引入常驻代理。
 - 不共享产品 ELF：同工具链实验里合并入口比重编两份 ELF 的根文件系统
-  少 217,512 字节，但会修改 PID 1 的可执行文件、首段分发、审计和恢复
+  少 218,280 字节，但会修改 PID 1 的可执行文件、首段分发、审计和恢复
   单元。这个对照只量体积，不是经过 PID 1 验收的产品。单独 ELF 会复制
   静态运行时和部分 UCI、ubus、platform 实现。即使拿掉旧 ujail，
   完整根文件系统仍明显增大，**不以性能、内存或空间收益为理由切换**。
@@ -48,7 +48,7 @@ cgroups-bpf、elf、fs、capabilities、netifd、seccomp-oci；另一个包提�
 | 根、bind、设备 | `-R/-T/-O` 即使单独指定也要求新 mount namespace。只在独立 tmpfs 创建设备；不能创建用户 namespace 的隐式设备时不引入宿主设备。只读外部根在准备阶段即只读，槽位须存在；不在宿主 bind 下创建缺失目标，不沿符号链接创建目标，不撤销源的已有安全位。发生歧义就拒绝。`extroot/relative/lower-unchanged/files/repeat-layer/device-control`。 |
 | 加入 namespace、资源和 sysctl | 同类只能有一个来源；`-j PID:mount` 一并固定目标根和工作目录。OCI 显式根需要新 mount namespace。只接受本实现支持的独立 namespace sysctl 和 cgroup v2 资源，拒绝复用他人叶子；swap 由 memory+swap 上限扣除内存上限。显式设备策略优先于 OpenWrt 的默认例外。`joined-root/cgroup-owner/device-control`、资源转换和 sysctl 单元测试。 |
 | OCI bundle 和 hooks | 要求可解析的 1.0 系列 bundle，无冲突的权限来源。上游警告并忽略的非空 `prestart` 这里明确拒绝；执行其余五阶段。hook 的失败或超时不能授权继续启动；poststop 失败记错，不覆盖已回收的状态。`oci-hooks/hookfail/timeout/cancel-setup/noexec-hook`。 |
-| 监督、PID 文件及错误输出 | 严格新建 `-P`，拒绝既存文件，正常收尾按设备号、inode 和内容核对后清理；与 C 的覆盖和残留不同。需管理员独占目录，掉电或 SIGKILL 后检查遗留。转发通常的异步信号；处理阶段内的取消优先终止，不转发同步异常。帮助、诊断和部分失败退出码不逐字仿 C；保留成功、子进程状态、信号编号和关键错误。`busy-pid/preserve/pidfile-*/wait-owner/ready-*/ignore-TERM`。 |
+| 监督、PID 文件及错误输出 | `-P` 在目标目录用 `O_TMPFILE` 写完才 `linkat` 独占发布；不支持时拒绝启动。保留目录和文件两个 FD，正常收尾按设备号、inode 和内容核对后清理；与 C 的覆盖和残留不同。需管理员独占目录，掉电或 SIGKILL 后检查遗留。转发通常的异步信号；处理阶段内的取消优先终止，不转发同步异常。帮助、诊断和部分失败退出码不逐字仿 C；保留成功、子进程状态、信号编号和关键错误。`busy-pid/preserve/pidfile-*/pid-quota-*/pid-retry-*/wait-owner/ready-*/ignore-TERM`。 |
 | 容器网络、控制台 | 真实对端失败或缺失时，不执行载荷代替成功。`unavailable-console/unavailable-net` 和网络 VM 验证请求、两个真实 namespace FD、PTY、配置重载与停止。当前镜像的两个 Rust 服务端未实现这些容器方法，测试对端不是它们的替代实现。 |
 
 ## 决策门槛
