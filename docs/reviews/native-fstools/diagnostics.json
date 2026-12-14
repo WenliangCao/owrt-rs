@@ -441,5 +441,116 @@
       }
     }
   },
-  "order_protocol": "cfcb1642bd82fcf825ac31392c0ac40f8b6a3a5e"
+  "order_protocol": "cfcb1642bd82fcf825ac31392c0ac40f8b6a3a5e",
+  "as_installed": {
+    "rom": "e5c231e59cd5c616313d7f8f9c199aa892d994b56da7715f230dc0055fd2f08c",
+    "inputs": {
+      "measure": "a8b6c9b79ad1fa32bca871bf56f453d74037aa4b4409d6cf31799a371110a0a5",
+      "C/factoryreset": "ce453678d18c8c3af5afc5cff90097825895e4257e625529ca353c89790a5a10",
+      "meter/C/factoryreset": "7f35869d20dd93317defad1bd8edb1430860078660bda79c79465a0aecaf77a6",
+      "C/mount_root": "cfd8e3104617f9e75195d4b820e2f4162344c123af3029417bd1c29c08210c8e",
+      "meter/C/mount_root": "f94b3d8e21cd04001f4990d374f3193688ff59fc0e24aa30565b4f2a7d1847e8",
+      "R/factoryreset": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+      "meter/R/factoryreset": "a0668a3e4fead6324e57c9189657479165a8b7623acbb3b9ef0f5cc5ae9736ec",
+      "R/mount_root": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+      "meter/R/mount_root": "a0668a3e4fead6324e57c9189657479165a8b7623acbb3b9ef0f5cc5ae9736ec"
+    },
+    "groups": [
+      {
+        "c": {
+          "decline": {"count": 8, "wall_us": 184937, "user_us": 22370, "system_us": 136054, "peak_kib": 768, "voluntary": 8, "involuntary": 40, "minor": 382, "major": 0},
+          "twice": {"count": 16, "wall_us": 343728, "user_us": 51987, "system_us": 247536, "peak_kib": 768, "voluntary": 16, "involuntary": 83, "minor": 773, "major": 0},
+          "second": {"count": 8, "wall_us": 177147, "user_us": 40797, "system_us": 105372, "peak_kib": 772, "voluntary": 8, "involuntary": 39, "minor": 382, "major": 0},
+          "double": {"count": 16, "wall_us": 321439, "user_us": 48005, "system_us": 229637, "peak_kib": 772, "voluntary": 16, "involuntary": 77, "minor": 771, "major": 0},
+          "third": {"count": 8, "wall_us": 167454, "user_us": 23354, "system_us": 125424, "peak_kib": 772, "voluntary": 8, "involuntary": 36, "minor": 390, "major": 0}
+        },
+        "rust": {
+          "decline": {"count": 8, "wall_us": 45964, "user_us": 4354, "system_us": 31767, "peak_kib": 264, "voluntary": 8, "involuntary": 9, "minor": 199, "major": 0},
+          "twice": {"count": 16, "wall_us": 95223, "user_us": 9254, "system_us": 66180, "peak_kib": 388, "voluntary": 16, "involuntary": 20, "minor": 394, "major": 0},
+          "second": {"count": 8, "wall_us": 42680, "user_us": 8460, "system_us": 25417, "peak_kib": 264, "voluntary": 8, "involuntary": 8, "minor": 189, "major": 0},
+          "double": {"count": 16, "wall_us": 85599, "user_us": 8121, "system_us": 59435, "peak_kib": 388, "voluntary": 16, "involuntary": 17, "minor": 395, "major": 0},
+          "third": {"count": 8, "wall_us": 44316, "user_us": 2279, "system_us": 33456, "peak_kib": 388, "voluntary": 8, "involuntary": 9, "minor": 203, "major": 0}
+        }
+      },
+      {
+        "rust": {
+          "decline": {"count": 8, "wall_us": 50282, "user_us": 8108, "system_us": 30561, "peak_kib": 264, "voluntary": 8, "involuntary": 11, "minor": 182, "major": 0},
+          "twice": {"count": 16, "wall_us": 97355, "user_us": 4599, "system_us": 72651, "peak_kib": 388, "voluntary": 16, "involuntary": 19, "minor": 393, "major": 0},
+          "second": {"count": 8, "wall_us": 46662, "user_us": 8320, "system_us": 29423, "peak_kib": 264, "voluntary": 8, "involuntary": 9, "minor": 179, "major": 0},
+          "double": {"count": 16, "wall_us": 93161, "user_us": 9058, "system_us": 64495, "peak_kib": 264, "voluntary": 16, "involuntary": 18, "minor": 393, "major": 0},
+          "third": {"count": 8, "wall_us": 49914, "user_us": 0, "system_us": 39873, "peak_kib": 264, "voluntary": 8, "involuntary": 11, "minor": 186, "major": 0}
+        },
+        "c": {
+          "decline": {"count": 8, "wall_us": 109163, "user_us": 14192, "system_us": 82725, "peak_kib": 760, "voluntary": 8, "involuntary": 26, "minor": 404, "major": 0},
+          "twice": {"count": 16, "wall_us": 205627, "user_us": 30794, "system_us": 147388, "peak_kib": 772, "voluntary": 16, "involuntary": 47, "minor": 786, "major": 0},
+          "second": {"count": 8, "wall_us": 91163, "user_us": 21214, "system_us": 58745, "peak_kib": 720, "voluntary": 8, "involuntary": 20, "minor": 383, "major": 0},
+          "double": {"count": 16, "wall_us": 218648, "user_us": 58595, "system_us": 133840, "peak_kib": 772, "voluntary": 16, "involuntary": 48, "minor": 779, "major": 0},
+          "third": {"count": 8, "wall_us": 125908, "user_us": 15631, "system_us": 96777, "peak_kib": 772, "voluntary": 8, "involuntary": 28, "minor": 392, "major": 0}
+        }
+      },
+      {
+        "c": {
+          "decline": {"count": 8, "wall_us": 106039, "user_us": 24693, "system_us": 68900, "peak_kib": 764, "voluntary": 8, "involuntary": 24, "minor": 388, "major": 0},
+          "twice": {"count": 16, "wall_us": 222017, "user_us": 43179, "system_us": 149878, "peak_kib": 720, "voluntary": 16, "involuntary": 49, "minor": 769, "major": 0},
+          "second": {"count": 8, "wall_us": 97802, "user_us": 13008, "system_us": 73516, "peak_kib": 764, "voluntary": 8, "involuntary": 21, "minor": 398, "major": 0},
+          "double": {"count": 16, "wall_us": 199212, "user_us": 29341, "system_us": 146911, "peak_kib": 772, "voluntary": 16, "involuntary": 47, "minor": 775, "major": 0},
+          "third": {"count": 8, "wall_us": 101782, "user_us": 13910, "system_us": 76251, "peak_kib": 760, "voluntary": 8, "involuntary": 23, "minor": 380, "major": 0}
+        },
+        "rust": {
+          "decline": {"count": 8, "wall_us": 53493, "user_us": 8264, "system_us": 34580, "peak_kib": 264, "voluntary": 8, "involuntary": 10, "minor": 182, "major": 0},
+          "twice": {"count": 16, "wall_us": 104214, "user_us": 8830, "system_us": 74070, "peak_kib": 388, "voluntary": 16, "involuntary": 21, "minor": 392, "major": 0},
+          "second": {"count": 8, "wall_us": 61961, "user_us": 17689, "system_us": 30606, "peak_kib": 264, "voluntary": 8, "involuntary": 13, "minor": 189, "major": 0},
+          "double": {"count": 16, "wall_us": 138060, "user_us": 12051, "system_us": 96343, "peak_kib": 264, "voluntary": 16, "involuntary": 30, "minor": 376, "major": 0},
+          "third": {"count": 8, "wall_us": 67329, "user_us": 7752, "system_us": 45825, "peak_kib": 388, "voluntary": 8, "involuntary": 13, "minor": 196, "major": 0}
+        }
+      },
+      {
+        "rust": {
+          "decline": {"count": 8, "wall_us": 64597, "user_us": 17928, "system_us": 30616, "peak_kib": 264, "voluntary": 8, "involuntary": 12, "minor": 204, "major": 0},
+          "twice": {"count": 16, "wall_us": 178595, "user_us": 28564, "system_us": 106353, "peak_kib": 264, "voluntary": 16, "involuntary": 37, "minor": 381, "major": 0},
+          "second": {"count": 8, "wall_us": 68417, "user_us": 4253, "system_us": 48554, "peak_kib": 264, "voluntary": 8, "involuntary": 13, "minor": 191, "major": 0},
+          "double": {"count": 16, "wall_us": 139223, "user_us": 16805, "system_us": 95994, "peak_kib": 264, "voluntary": 16, "involuntary": 30, "minor": 380, "major": 0},
+          "third": {"count": 8, "wall_us": 70851, "user_us": 7558, "system_us": 46168, "peak_kib": 264, "voluntary": 8, "involuntary": 13, "minor": 180, "major": 0}
+        },
+        "c": {
+          "decline": {"count": 8, "wall_us": 105475, "user_us": 28745, "system_us": 65070, "peak_kib": 768, "voluntary": 8, "involuntary": 25, "minor": 399, "major": 0},
+          "twice": {"count": 16, "wall_us": 250456, "user_us": 26081, "system_us": 194249, "peak_kib": 772, "voluntary": 16, "involuntary": 57, "minor": 765, "major": 0},
+          "second": {"count": 8, "wall_us": 117164, "user_us": 27334, "system_us": 76589, "peak_kib": 768, "voluntary": 8, "involuntary": 26, "minor": 388, "major": 0},
+          "double": {"count": 16, "wall_us": 282227, "user_us": 40020, "system_us": 204479, "peak_kib": 772, "voluntary": 16, "involuntary": 65, "minor": 801, "major": 0},
+          "third": {"count": 8, "wall_us": 126423, "user_us": 28968, "system_us": 79733, "peak_kib": 772, "voluntary": 8, "involuntary": 27, "minor": 388, "major": 0}
+        }
+      },
+      {
+        "c": {
+          "decline": {"count": 8, "wall_us": 117607, "user_us": 22830, "system_us": 81274, "peak_kib": 720, "voluntary": 8, "involuntary": 28, "minor": 386, "major": 0},
+          "twice": {"count": 16, "wall_us": 218636, "user_us": 35108, "system_us": 156847, "peak_kib": 768, "voluntary": 16, "involuntary": 50, "minor": 767, "major": 0},
+          "second": {"count": 8, "wall_us": 112369, "user_us": 7114, "system_us": 90008, "peak_kib": 764, "voluntary": 8, "involuntary": 22, "minor": 383, "major": 0},
+          "double": {"count": 16, "wall_us": 264785, "user_us": 37436, "system_us": 198364, "peak_kib": 768, "voluntary": 16, "involuntary": 60, "minor": 786, "major": 0},
+          "third": {"count": 8, "wall_us": 129676, "user_us": 44712, "system_us": 68681, "peak_kib": 768, "voluntary": 8, "involuntary": 30, "minor": 388, "major": 0}
+        },
+        "rust": {
+          "decline": {"count": 8, "wall_us": 53916, "user_us": 10126, "system_us": 33489, "peak_kib": 264, "voluntary": 8, "involuntary": 13, "minor": 197, "major": 0},
+          "twice": {"count": 16, "wall_us": 115642, "user_us": 18629, "system_us": 72120, "peak_kib": 264, "voluntary": 16, "involuntary": 25, "minor": 378, "major": 0},
+          "second": {"count": 8, "wall_us": 82916, "user_us": 8116, "system_us": 55091, "peak_kib": 264, "voluntary": 8, "involuntary": 17, "minor": 182, "major": 0},
+          "double": {"count": 16, "wall_us": 254828, "user_us": 39965, "system_us": 126896, "peak_kib": 264, "voluntary": 16, "involuntary": 39, "minor": 363, "major": 0},
+          "third": {"count": 8, "wall_us": 61431, "user_us": 7870, "system_us": 38985, "peak_kib": 264, "voluntary": 8, "involuntary": 11, "minor": 188, "major": 0}
+        }
+      }
+    ],
+    "summary": {
+      "c": {
+        "cpu_us": {"decline": 96917, "twice": 193057, "second": 97122, "double": 235800, "third": 112408},
+        "first_gt_last": 2,
+        "initial_control": 5,
+        "warm_control": 5
+      },
+      "rust": {
+        "cpu_us": {"decline": 42844, "twice": 82900, "second": 48295, "double": 108394, "third": 46855},
+        "first_gt_last": 1,
+        "initial_control": 5,
+        "warm_control": 5
+      }
+    }
+  },
+  "layout_protocol": "8b8e2414f7ad17a4bb9f087743d1dc8695e3ef58"
 }

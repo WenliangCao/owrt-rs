@@ -125,14 +125,18 @@ python3 -B tools/fstools/results.py docs/reviews/native-fstools/evidence.json
 
 ```sh
 python3 -B tools/fstools/order.py "$WORK/report/release" > "$WORK/order.log"
+python3 -B tools/fstools/order.py "$WORK/report/release" --as-installed > "$WORK/as-installed.log"
 python3 -B tools/fstools/results.py docs/reviews/native-fstools/evidence.json docs/reviews/native-fstools/diagnostics.json
 ```
 
 [首次执行诊断](../../../tools/fstools/order.py) 在
 [固定方法](https://github.com/WenliangCao/owrt-rs/commit/cfcb1642bd82fcf825ac31392c0ac40f8b6a3a5e)
-之后只更改临时测量根的来宾入口，不改变任何 ELF，1 次准备与 5 对启动，
-不并行计时。第二条命令无需工具链或 VM，会另核对前版计时、5 对诊断的每批
-次数、二进制和重算结果。收据只能检查内部一致性；重放才是独立的实证。
+之后只更改临时测量根的来宾入口，不改变任何 ELF。默认使用独立 inode，
+补充的 [--as-installed](https://github.com/WenliangCao/owrt-rs/commit/8b8e2414f7ad17a4bb9f087743d1dc8695e3ef58)
+与最终主试验一样，对同一 ELF 的两入口使用硬链接，以 SDK 重解压核对 C、Rust
+和计量版的实际布局。两组各 1 次准备与 5 对启动，不并行计时。最后一条命令
+无需工具链或 VM，会另核对前版计时、两组共 10 对诊断的每批次数、二进制和
+重算结果。收据只能检查内部一致性；重放才是独立的实证。
 
 * 在独立 checkout 取
   [前一候选 bfee824](https://github.com/WenliangCao/owrt-rs/commit/bfee8240bbaadec5e0156e9893b3d4b1afbaabbe)，

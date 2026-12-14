@@ -13,7 +13,7 @@ import cost
 ORDER = {"decline": 8, "twice": 16, "second": 8, "double": 16, "third": 8}
 
 
-def probe(work, release, as_installed):
+def layout(work, release, as_installed):
     import guest
     inputs = cost.inputs_for(release)
     # Modify only this copy of the test script. No changes to either applet.
@@ -27,6 +27,12 @@ def probe(work, release, as_installed):
     script.write_text(original.replace(needle, f"{needle}\n{extra}\n            data\n            halt"))
     image = guest.make_root(work, additions=inputs, entry=script, link_same_source=as_installed)
     cost.check_inodes(image, as_installed)
+    return image, inputs
+
+
+def probe(work, release, as_installed):
+    import guest
+    image, inputs = layout(work, release, as_installed)
     (work / "ramdisk").write_bytes(guest.initramfs(image))
     guest.boot(work, "first", "c")
     guest.snapshot(work, "warm")

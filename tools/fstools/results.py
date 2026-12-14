@@ -177,12 +177,18 @@ def mutation_checks(data):
 
 def diagnostics(data, extra):
     """These supplemental samples cannot replace or qualify primary data."""
-    import order
     previous = extra["previous"]["cost"]
     require(previous["inputs"]["R/mount_root"] != data["build"]["fstools-rs"]["sha256"]
             and len(previous["samples"]) == 5
             and previous["summary"] == cost.evaluate(previous["samples"]), "old timing")
-    probe = extra["order"]
+    require(extra["order"]["rom"] != extra["as_installed"]["rom"], "identical comparison roots")
+    for mode in ("order", "as_installed"):
+        check_order(data, extra[mode])
+    print("verified: previous five groups and two sets of five supplemental refusal pairs")
+
+
+def check_order(data, probe):
+    import order
     require(probe["inputs"] == data["cost"]["inputs"] and len(probe["groups"]) == 5,
             "refusal control inputs")
     for group in probe["groups"]:
@@ -194,7 +200,6 @@ def diagnostics(data, extra):
                         and all(type(v) is int and v >= 0 for v in batch.values()),
                         "refusal batch")
     require(probe["summary"] == order.evaluate(probe["groups"]), "refusal summary")
-    print("verified: previous five groups and five supplemental refusal pairs")
 
 
 def extract(folder):
