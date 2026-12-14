@@ -88,6 +88,17 @@ def guest_pcs(work, folder, arm, meta):
     return results
 
 
+def same(stream, expected):
+    """Check all bytes without retaining extra full images in the observer."""
+    view = memoryview(expected)
+    while view:
+        part = stream.read(min(len(view), 65536))
+        if not part or part != view[:len(part)]:
+            return False
+        view = view[len(part):]
+    return not stream.read(1)
+
+
 def benchmark(work, out):
     out.mkdir()
     observers(work, out)
@@ -96,8 +107,8 @@ def benchmark(work, out):
     image = (env_path("INPUTS") / "v041.bin").read_bytes()
     cert = (work / "control/tests/artifacts/key-build.ucert").read_bytes()
     meta = sp.check_output([*c, "-i", "-", "-"], input=image)
-    plain = image[:-len(meta) - 24]
-    require(metadata(plain, meta) == image, "release shape")
+    plain = memoryview(image)[:-len(meta) - 24]
+    require(metadata(bytes(plain), meta) == image, "release shape")
     signed = record(image, 0, cert)
     tests = {
         "small": (metadata(bytes(4096), meta), ["-qi", "/dev/null", "fw"], 0),
@@ -133,14 +144,17 @@ def benchmark(work, out):
                 fw.write_bytes(payload)
 
             def verify():
-                require(fw.read_bytes() == expected, label + ": unexpected mutation")
+                with fw.open("rb") as source:
+                    require(same(source, expected), label + ": unexpected mutation")
 
             # Warm both paths and verify the actual command, including output.
             for exe in (a, b):
                 prepare()
-                p = sp.run([exe, *args], cwd=folder, capture_output=True, timeout=30)
                 stdout = {"verifier-input": image, "strip-chain": plain}.get(label, b"")
-                require((p.returncode, p.stdout, p.stderr) == (code, stdout, b""), label)
+                with tempfile.TemporaryFile(dir=folder) as sink:
+                    p = sp.run([exe, *args], cwd=folder, stdout=sink, stderr=sp.PIPE, timeout=30)
+                    sink.seek(0)
+                    require(p.returncode == code and not p.stderr and same(sink, stdout), label)
                 verify()
             blocks = []
             for i in range(9):
@@ -157,8 +171,8 @@ def benchmark(work, out):
                 result["direct_alloc_calls_bytes_rss_pss_hwm_kib"] = []
                 for meter in ("meter-c", "meter-r"):
                     prepare()
-                    p = sp.run([out / meter, *args], cwd=folder, capture_output=True,
-                               timeout=30)
+                    p = sp.run([out / meter, *args], cwd=folder, stdout=sp.DEVNULL,
+                               stderr=sp.PIPE, timeout=30)
                     require(p.returncode == code and p.stderr.startswith(b"alloc "), "meter")
                     result["direct_alloc_calls_bytes_rss_pss_hwm_kib"].append(
                         list(map(int, p.stderr.split()[1:])))
