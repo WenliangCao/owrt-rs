@@ -1,11 +1,16 @@
 """Independent falsifiers for the frozen pairing, resolution and noise gate."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import json
 import subprocess
+import tempfile
+from types import SimpleNamespace
 import unittest
 from report import render
-from differential import early_c_rejection
+from differential import Matrix, early_c_rejection
+from reproduce import cases
 from bench import ORDER, summarize
 
 
@@ -14,19 +19,114 @@ def observations(a, b):
 
 
 class Control(unittest.TestCase):
-    def test_only_the_specific_host_openssl_diagnostic(self):
-        message = (
-            b"SSL verify error: certificate has expired\nFailed to send request: Unknown error -1\n"
+    guest = (
+        b"SSL verify error: certificate is self-signed or not signed by a trusted CA\n"
+        b"Failed to send request: No error information\n"
+    )
+
+    def test_exact_c_backend_diagnostic_only(self):
+        for guest, untrusted, detail in [
+            (False, b"unable to get local issuer certificate", b"Unknown error -1"),
+            (
+                True,
+                b"certificate is self-signed or not signed by a trusted CA",
+                b"No error information",
+            ),
+        ]:
+            for name in ("tls-expired", "tls-chain", "tls-missing-intermediate"):
+                reason = b"certificate has expired" if name == "tls-expired" else untrusted
+                text = (
+                    b"SSL verify error: " + reason + b"\nFailed to send request: " + detail + b"\n"
+                )
+                proc = subprocess.CompletedProcess([], 4, stderr=text)
+                args = [name, "control", guest, 5, proc]
+                self.assertTrue(early_c_rejection(*args))
+                wrong_case = "tls-chain" if name == "tls-expired" else "tls-expired"
+                for i, bad in [
+                    (0, wrong_case),
+                    (0, "tls-name"),
+                    (0, "tls-bad-store"),
+                    (1, "native"),
+                    (2, not guest),
+                    (3, 4),
+                ]:
+                    changed = args.copy()
+                    changed[i] = bad
+                    self.assertFalse(early_c_rejection(*changed), changed)
+                for stderr in (b"", text[:-1], text + b"\n", text.split(b"\n", 1)[1]):
+                    proc.stderr = stderr
+                    self.assertFalse(early_c_rejection(*args), stderr)
+                proc.returncode, proc.stderr = 1, text
+                self.assertFalse(early_c_rejection(*args))
+
+    def test_early_c_rejection_still_enforces_native_and_side_effects(self):
+        def replay(fault=None):
+            peer = SimpleNamespace(log=[])
+
+            def execute(label, directory, *_):
+                if fault == (label, "file"):
+                    (directory / "unexpected").write_bytes(b"")
+                if fault == (label, "request"):
+                    peer.log.append(None)
+                out = b"x" if fault == (label, "stdout") else b""
+                code = 4 if label == "control" or fault == (label, "code") else 5
+                return subprocess.CompletedProcess([], code, stdout=out, stderr=self.guest)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                matrix = Matrix(root, root, root, qemu=True)
+                matrix.execute = execute
+                matrix.case("tls-missing-intermediate", [], peers=[peer], status=5, count=0)
+                return matrix
+
+        good = replay()
+        self.assertEqual(good.rows[0]["status"], 5)
+        self.assertEqual(
+            good.early_rejections,
+            [dict(name="tls-missing-intermediate", status=4, stderr=self.guest.decode())],
         )
-        proc = subprocess.CompletedProcess([], 4, stderr=message)
-        args = ["tls-expired", "control", False, 5, proc]
-        self.assertTrue(early_c_rejection(*args))
-        for i, bad in enumerate(
-            ["tls-chain", "native", True, 4, subprocess.CompletedProcess([], 4, stderr=b"")]
-        ):
-            changed = args.copy()
-            changed[i] = bad
-            self.assertFalse(early_c_rejection(*changed))
+        with self.assertRaisesRegex(AssertionError, "native: expected 5, got 4"):
+            replay(("native", "code"))
+        for label in ("control", "native"):
+            for fault, message in [
+                ("file", "wrong file"),
+                ("request", "1 requests"),
+                ("stdout", "wrong output"),
+            ]:
+                with self.assertRaisesRegex(AssertionError, f"{label}: {message}"):
+                    replay((label, fault))
+
+    def test_driver_only_excludes_verified_c_events_from_layout_parity(self):
+        key = "tls-chain"
+        row = dict(name=key, path="differential", status=5, requests=0, stderr=False)
+        event = dict(name=key, status=4, stderr=self.guest.decode())
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+
+            def write(arm, *events):
+                (out / (arm + ".json")).write_text(
+                    json.dumps(
+                        dict(
+                            cases=[row],
+                            differential=1,
+                            native_controls=0,
+                            c_early_rejections=events,
+                        )
+                    )
+                )
+
+            for arm in ("host", "suite-host", "suite-guest"):
+                write(arm)
+            write("guest", event)
+            with redirect_stdout(StringIO()) as log:
+                cases(out)
+            self.assertIn("guest: C rejected tls-chain", log.getvalue())
+            self.assertIn("tls-chain\t5\t0\t", (out / "cases.tsv").read_text())
+            for arm in ("host", "guest"):
+                write(arm, event if arm == "host" else dict(event, stderr=""))
+                with self.assertRaisesRegex(AssertionError, "unexpected certificate diagnostic"):
+                    cases(out)
+                write(arm)
 
 
 class Evidence(unittest.TestCase):

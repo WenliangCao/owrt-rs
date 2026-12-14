@@ -107,9 +107,30 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
   返回 4 而非通常的 5。另做 3 类证书 × TLS 1.2/1.3 × 80 次：480 次均无应用请求，
   其中 1 次 1.3 缺根同样提前返回 4。用本轮 C 对照再做[480 次独立复验](control-probe.json)（`--probe`），
   全部返回 5，仍无应用请求；不能以稀有分支未出现否定上一轮，也不把上轮频率当成稳定概率。
-  仅 host C 控制接受指定证书原因和逐字的
-  `Failed to send request: Unknown error -1` 组合；这种事件另记在各输出 JSON。
-  不放宽 guest C、任何 Rust、HTTP 请求数、文件或内容要求，`test_report.py` 含负对照。
+  在 `cc3d5b54` 上，SDK/QEMU 也实测到同一 C 控制流：验证失败在
+  `init_request` 内就已报告，未走 `uclient-fetch.c:525–529` 的通常回调。
+  发布根 `bin/uclient-fetch` SHA-256 固定为
+  `899a27bc08f58cb302ddba34ab09d0e66143cb85f3f3938681cf42379657f13c`。
+  从 v0.4.1 SquashFS 新解包，在[独立](guest-control-probe.json)和
+  [共享](suite-guest-control-probe.json)布局分别与其配对。每类 120 对，
+  按缺中间证书、过期、缺根顺序，C 提前返回 4 的次数分别为 **1、3、0** 和
+  **2、4、0**；其余 710 次 C 均为 5。另一次独立复核的缺根用例为 1/80，
+  诊断与缺中间证书逐字相同；它不计入以下分母。Rust **720/720 为 5**；双方均无 HTTP
+  请求、stdout 或新增文件。两种布局是重复验证，不代表 720 种合同或稳定概率。
+  `--probe` 运行相同门禁，次数不是通过条件。
+
+  仅在上述三例、原 C 对照、预期 5 实际 4 时，逐字核对两行 stderr（含末尾换行）：
+
+  |对照|第一行 `SSL verify error: ` 后的原因|第二行 `Failed to send request: ` 后的文本|
+  |---|---|---|
+  |host OpenSSL / glibc|过期 `certificate has expired`；其余 `unable to get local issuer certificate`|`Unknown error -1`|
+  |guest mbedTLS / musl|过期 `certificate has expired`；其余 `certificate is self-signed or not signed by a trusted CA`|`No error information`|
+
+  `ustream-mbedtls.c:466–477` 决定原因，`uclient-http.c:980–990` 报告验证失败。
+  单臂 JSON 将实测的 4 和完整诊断保存为 `c_early_rejections`，总驱动复核事件后
+  再比较布局；`cases.tsv` 仍要求 Rust 为 5、请求数为 0。一般传输错误、无诊断、
+  其他用例或 Rust 的 4 均不属此例外。`test_report.py` 逐一注入错误后端、
+  不匹配原因、额外输出、请求和文件，检查单臂与汇总门禁，不依赖竞态碰巧出现。
 
 ## 有限状态检验
 

@@ -102,23 +102,30 @@ def digest(value, target):
     require(params[b"response"] == expected, "independent RFC 2617 digest check")
 
 
+def early_c_stderr(name, guest):
+    # Both C backends may finish verification inside init_request before
+    # uloop dispatches UCLIENT_ERROR_SSL_INVALID_CERT. uclient-fetch.c:950-957
+    # maps this path to 4. Match the entire backend- and case-specific message,
+    # including the different strerror(-1) on glibc and musl.
+    if name == "tls-expired":
+        reason = b"certificate has expired"
+    elif name in ("tls-chain", "tls-missing-intermediate"):
+        reason = (
+            b"certificate is self-signed or not signed by a trusted CA"
+            if guest
+            else b"unable to get local issuer certificate"
+        )
+    else:
+        return None
+    detail = b"No error information" if guest else b"Unknown error -1"
+    return b"SSL verify error: " + reason + b"\nFailed to send request: " + detail + b"\n"
+
+
 def early_c_rejection(name, label, guest, expected, proc):
-    # The host OpenSSL control can report validation synchronously in
-    # init_request, before uloop dispatches UCLIENT_ERROR_SSL_INVALID_CERT.
-    # uclient-fetch.c:950-957 then maps this *specific* failure to status 4.
-    # Never permit that on the release oracle, any Rust build or a silent
-    # transport error. Response bytes, files and zero HTTP requests are
-    # independently checked by case() even on this branch.
-    if guest or label != "control" or expected != 5 or proc.returncode != 4:
+    if label != "control" or expected != 5 or proc.returncode != 4:
         return False
-    messages = {
-        "tls-expired": b"certificate has expired",
-        "tls-missing-intermediate": b"unable to get local issuer certificate",
-        "tls-chain": b"unable to get local issuer certificate",
-    }
-    return name in messages and proc.stderr == (
-        b"SSL verify error: " + messages[name] + b"\nFailed to send request: Unknown error -1\n"
-    )
+    message = early_c_stderr(name, guest)
+    return message is not None and proc.stderr == message
 
 
 class Matrix:
@@ -175,8 +182,6 @@ class Matrix:
                 proc = self.execute(label, directory, entry, args, env or {})
                 tag = f"{name}/{label}"
                 early = early_c_rejection(name, label, self.qemu, status, proc)
-                if early:
-                    self.early_rejections.append(name)
                 require(
                     proc.returncode == status or early,
                     f"{tag}: expected {status}, got {proc.returncode}: {proc.stderr[:250]!r}",
@@ -206,6 +211,15 @@ class Matrix:
                 expected = dict(files or {})
                 expected.update(written or {})
                 require(observed == expected, f"{tag}: wrong file bytes; names={list(observed)}")
+                if early:
+                    # Do not let a future change in the caller's expectations
+                    # turn a partial exchange into a certificate rejection.
+                    require(
+                        peers and count == 0 and not out and not observed, f"{tag}: side effect"
+                    )
+                    self.early_rejections.append(
+                        dict(name=name, status=4, stderr=proc.stderr.decode())
+                    )
                 # Digest uses a fresh random cnonce. Verify it, then replace
                 # only that independently checked field for wire comparison.
                 for req in logs:
@@ -754,7 +768,7 @@ def run(args):
         return dict(
             architecture="SDK/QEMU" if args.qemu else "host",
             cases=matrix.rows,
-            host_c_early_rejections=matrix.early_rejections,
+            c_early_rejections=matrix.early_rejections,
             differential=sum(r["path"] == "differential" for r in matrix.rows),
             native_controls=sum(r["path"] == "native-control" for r in matrix.rows),
         )

@@ -16,6 +16,7 @@ import subprocess as sp
 import sys
 import tempfile
 
+from differential import early_c_stderr
 from fixture import require
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,10 +73,22 @@ def cases(out):
         obj = json.loads((out / (arch + ".json")).read_text())
         other = json.loads((out / ("suite-" + arch + ".json")).read_text())
         for name, result in [(arch, obj), ("suite-" + arch, other)]:
-            special = result.pop("host_c_early_rejections")
-            if special:
-                require(arch == "host", "unexpected guest status")
-                print(name + ": OpenSSL rejected in init_request: " + ", ".join(special))
+            # Only C timing may differ between layouts. Require its full
+            # diagnostic before removing those observations from the comparison.
+            special = result.pop("c_early_rejections")
+            require(len({e["name"] for e in special}) == len(special), "duplicate C diagnostic")
+            for event in special:
+                key = event["name"]
+                row = next(r for r in result["cases"] if r["name"] == key)
+                require(
+                    row["path"] == "differential"
+                    and row["status"] == 5
+                    and row["requests"] == 0
+                    and event["status"] == 4
+                    and event["stderr"].encode() == early_c_stderr(key, arch == "guest"),
+                    f"{name}: unexpected certificate diagnostic for {key}",
+                )
+                print(f"{name}: C rejected {key} in init_request (4; native 5)")
         require(obj == other, "layout parity")
         rows = {r["name"]: r for r in obj["cases"]}
         require(
@@ -221,6 +234,14 @@ def reproduce(a, work):
     run(test("body_tail", "--control", program), a.out / "body-tail.json")
     if a.probe:
         run(test("control_probe", "--control", program), a.out / "control-probe.json")
+        for exe, result in [
+            (client / arm / "uclient-fetch", "guest-control-probe.json"),
+            (suite / arm / "httpd-rs", "suite-guest-control-probe.json"),
+        ]:
+            run(
+                test("control_probe", "--qemu", a.qemu, "--root", release, "--native", exe),
+                a.out / result,
+            )
         run(test("tls_probe", "--control", program), a.out / "tls-probe.json")
         run(test("tail_probe"), a.out / "tail-probe.json")
         run(test("edge_probe"), a.out / "edge-probe.json")

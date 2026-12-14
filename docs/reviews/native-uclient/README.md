@@ -224,7 +224,10 @@ python3 -B tools/uclient/reproduce.py --source "$SRC" --sdk "$SDK" \
 脚本检查工具链、格式、Clippy、主机和 SDK 测试，构建四个下载入口、C 对照、
 主线及候选邻接组件，运行上述回环、真实消费、选择恢复、压缩和计时。
 `OUT/series.log` 保存逐项计时，`host.json`、`suite-host.json`、
-`guest.json`、`suite-guest.json` 保存逐轮用例。
+`guest.json`、`suite-guest.json` 保存逐轮用例。`cases.tsv` 的退出码是 Rust 必须
+达到的结果；原 C 特定的同步证书拒绝另存于每轮 `c_early_rejections`，详见
+[COVERAGE](COVERAGE.md)。`--probe` 另用两种布局分别复核三类证书，每类 120 对，
+输出 `guest-control-probe.json` 和 `suite-guest-control-probe.json`，不计入 156 条。
 [最终尾部分段](body-tail.json)不参与 ABBA 判定。临时根、密钥和测试证书自动清除。
 `python3 -B tools/uclient/report.py "$OUT"` 可从原始样本重算门槛并生成实测表。
 如结果有出入，先核对 SDK、Cargo 标识、ELF 哈希、CA 和调度差异，不删除失败样本。
