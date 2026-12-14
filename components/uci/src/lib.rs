@@ -17,6 +17,8 @@ pub mod parse;
 mod read_cache;
 pub mod show;
 pub mod sys;
+#[cfg(feature = "validation")]
+pub mod validate;
 
 #[doc(inline)]
 pub use context::Context;

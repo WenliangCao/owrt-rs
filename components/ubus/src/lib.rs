@@ -15,6 +15,7 @@ pub mod digest;
 pub mod json;
 pub mod msg;
 pub mod readiness;
+pub mod service;
 pub mod sys;
 
 #[doc(inline)]

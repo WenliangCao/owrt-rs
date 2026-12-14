@@ -9,13 +9,18 @@
 /// # Safety
 /// libc calls this once with argc valid, terminated argument strings.
 pub unsafe extern "C" fn main(argc: i32, argv: *const *const std::ffi::c_char) -> i32 {
-    let args = (0..argc.max(0) as usize)
-        // SAFETY: libc's entry contract supplies each live terminated argument.
-        .map(|i| {
-            unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }
-                .to_bytes()
-                .to_vec()
-        })
-        .collect();
-    owrt_uci::cli::run(args)
+    let args = (0..argc.max(0) as usize).map(|i| {
+        // SAFETY: libc's entry contract supplies each terminated argument;
+        // the slices are only used during this call, before main returns.
+        unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }.to_bytes()
+    });
+    #[cfg(feature = "validation")]
+    if args
+        .clone()
+        .next()
+        .is_some_and(|p| p.rsplit(|&b| b == b'/').next() == Some(b"validate_data".as_slice()))
+    {
+        return owrt_uci::validate::command(&args.collect::<Vec<_>>());
+    }
+    owrt_uci::cli::run(args.map(<[u8]>::to_vec).collect())
 }

@@ -39,3 +39,4 @@
 | [0036](0036-wan-dhcp-events.md) | WAN DHCP 回调的独立解释器入口、回退和成对恢复 | 可选，默认关闭 |
 | [0037](0037-native-odhcp6c.md) | 选装原生 odhcp6c：RA 偏好、事件合同与独立恢复 | 可选，默认关闭 |
 | [0038](0038-udhcpc-native.md) | 可选原生 udhcpc 的租约归属、时钟与退出 | 仅显式选择 |
+| [0040](0040-native-config-validation.md) | 可选的 UCI 配置验证、原生注册和独立恢复 | 默认关闭 |

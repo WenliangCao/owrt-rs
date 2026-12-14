@@ -32,6 +32,12 @@ struct RegexStorage([u8; REGEX_T_SIZE]);
 /// there is no second regex dialect to keep in step. A pattern that fails to
 /// compile is false, exactly as in the C.
 pub fn regex_matches(s: &str, pattern: &str) -> bool {
+    regex_matches_bytes(s.as_bytes(), pattern.as_bytes())
+}
+
+/// The same POSIX operation on byte-valued UCI data. A caller constructing
+/// an anchored pattern can transfer its allocation directly.
+pub fn regex_matches_bytes(s: &[u8], pattern: impl Into<Vec<u8>>) -> bool {
     let (Ok(cpat), Ok(cs)) = (CString::new(pattern), CString::new(s)) else {
         return false;
     };
