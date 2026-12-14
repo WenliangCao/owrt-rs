@@ -9,6 +9,7 @@ import ssl
 import subprocess as sp
 import tempfile
 from time import monotonic_ns
+from threading import Event
 
 from fixture import certificates, reply, require, serve
 
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LARGE = bytes(range(256)) * 16384
 
 
-def exercise(work, programs, cert):
+def exercise(work, programs, cert, version="TLSv1.2"):
     result = {}
     out = work / "download"
     # Change just the *tail* of the last TLS write: exact 16 KiB record
@@ -27,19 +28,22 @@ def exercise(work, programs, cert):
         data = reply(body)
         for option in [False, True]:
             stamps = []
+            sent = Event()
 
             def send(peer):
                 peer.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, int(option))
-                require(peer.version() == "TLSv1.2", "TLS version")
+                require(peer.version() == version, "TLS version")
                 stamps.append(monotonic_ns())
                 peer.sendall(data)
                 stamps.append(monotonic_ns())
+                sent.set()
 
             with serve(lambda req: send, tls=cert) as server:
                 base = server.base.replace("127.0.0.1", "localhost") + "/tail"
 
                 def sample(binary, output):
                     stamps.clear()
+                    sent.clear()
                     start = monotonic_ns()
                     proc = sp.run(
                         ["wget", "--ca-certificate", work / "pki/ca.crt", "-q", base, "-O", output],
@@ -54,7 +58,10 @@ def exercise(work, programs, cert):
                     require(proc.returncode == 0 and len(server.log) == 1, "transfer failed")
                     req = server.log.pop()
                     require(req.method == b"GET" and req.path == b"/tail", "request changed")
-                    require(len(stamps) == 2, "server did not send")
+                    # A fast reader can exit before the sender regains the GIL.
+                    # Retain the original signed offset, never charge this wait
+                    # to the child, and don't race the next repetition.
+                    require(sent.wait(2) and len(stamps) == 2, "server did not send")
                     if output == out:
                         require(out.read_bytes() == body, "wrong bytes")
                     a, b = stamps

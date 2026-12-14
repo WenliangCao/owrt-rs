@@ -1,0 +1,34 @@
+{
+  "elf": {
+    "before_rpcd": {
+      "bytes": 1265920,
+      "sha256": "25a9e67d7c07fd4d78a0f8adf62801b0bf758162685d865a8f7fdfca83412a47"
+    },
+    "before_httpd": {
+      "bytes": 1696088,
+      "sha256": "fce458292f125088b72ea1968df78762602d5e8a857f3b6be8fe538e6c41bdfc"
+    },
+    "after_rpcd": {
+      "bytes": 1270016,
+      "sha256": "c218722af02b7ef98b657c5ea55551faecf83cdf72e36b3848ac56dfdff1b2bb"
+    },
+    "after_httpd": {
+      "bytes": 1696088,
+      "sha256": "e7301bcd1e8254009f2fade6d8a100d0df87051044e73af67dd70a2575a6226f"
+    }
+  },
+  "squashfs": {
+    "before": {
+      "bytes": 10234768,
+      "sha256": "aaa38c0fa9e765c4236c3b787af6cbd5d4c75329d2aa656c29bf7a490949d5f4"
+    },
+    "after": {
+      "bytes": 10234704,
+      "sha256": "7ebb5a5cb8966d3d714a1b9bce860bb5482062bb3c6cf93f4bd8c2a62f063cb0"
+    },
+    "shared_fallback": {
+      "bytes": 10368164,
+      "sha256": "d3eb83312f6ed8b9d569fff57b7dc45e7eba72f785f22df59d1c219f51ff9ef0"
+    }
+  }
+}

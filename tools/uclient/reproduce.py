@@ -221,6 +221,8 @@ def reproduce(a, work):
     if a.probe:
         run(test("tls_probe", "--control", program), a.out / "tls-probe.json")
         run(test("tail_probe"), a.out / "tail-probe.json")
+        run(test("edge_probe"), a.out / "edge-probe.json")
+        run(test("edge_probe", "--held-out"), a.out / "edge-holdout.json")
     with (a.out / "series.log").open("xb") as log:
         run(
             test(

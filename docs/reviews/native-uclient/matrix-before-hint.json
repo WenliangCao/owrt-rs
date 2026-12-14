@@ -1,0 +1,84 @@
+{
+  "root_sha256": "c45689d41e3de807aeefd69b91e5b479a5f6e0938053b91901e905670d8d7ec6",
+  "sdk_apk": "333ac1a66c2d616bedbb3bdf8d1d80fdf4e19f8512e0f4241bf8e865dd710930",
+  "sdk_mksquashfs": "f90939cea60780c8ec188d2dac22b2b4ac2b84cee16fb120480a5d6c5f55c5c2",
+  "elf": {
+    "server": {
+      "bytes": 1696088,
+      "sha256": "d2ad2209acb97979d276d0b59b8afe582ef42c72227a9dac9234eeff09be852e"
+    },
+    "command": {
+      "bytes": 1413208,
+      "sha256": "9500a5b6fdb7fa9533df4e968f8f6bb9c64cc9d424b888c7ab9138481207806c"
+    },
+    "suite": {
+      "bytes": 2003296,
+      "sha256": "08a86d6842475b24463a7810beb5d7c0c4cbff90cb88e7cfb4553d888eeeb5f9"
+    },
+    "stock": {
+      "bytes": 20524,
+      "sha256": "899a27bc08f58cb302ddba34ab09d0e66143cb85f3f3938681cf42379657f13c"
+    }
+  },
+  "squashfs": {
+    "public_repack": {
+      "bytes": 10206456,
+      "sha256": "3749b265fcfe5717ba78722df13d1cf65cc5963dafccb13050e75515a8826050"
+    },
+    "baseline": {
+      "bytes": 10236348,
+      "sha256": "00e3c73645921f9dd506b5647c4b43e7c4fc080d684b61005b60f669e7dc8330"
+    },
+    "shared_installed_off": {
+      "bytes": 10370136,
+      "sha256": "eb672a7fe10aced5ec696bbb1eda9b41f726fb1b3e359ce037da5504c72d7887"
+    },
+    "shared_fallback": {
+      "bytes": 10369848,
+      "sha256": "dca5c414cf0b4a49a6d7e770360a0757f99d85541df7b5a2e6812eee7ff24ce7"
+    },
+    "shared_no_recovery_files": {
+      "bytes": 10358180,
+      "sha256": "e089c4cfdbdec5f9483b19b35507178b573d5c3ff27ef2b310fa160d1dbe9b64"
+    },
+    "shared_experimental_provider": {
+      "bytes": 10358148,
+      "sha256": "33e93a90dd97755003104cb90906c201fdd1bea148562d1564d8df2bc4f5658d"
+    },
+    "separate_installed_off": {
+      "bytes": 10921444,
+      "sha256": "168d9857d8f10a40a631085c92a54f2fa028839aa06174d70d180bf0ecc6f39c"
+    },
+    "separate_fallback": {
+      "bytes": 10921164,
+      "sha256": "f3b0f52cd6f19432b45aedd769313f046f0d6ed2453fa2402ae42cc7ed54e762"
+    },
+    "separate_no_recovery_files": {
+      "bytes": 10909392,
+      "sha256": "a5a06961bf518545d0fc8d059c72dac2061b41989f406436cbb649f520235830"
+    }
+  },
+  "repeated_identical": [
+    "baseline",
+    "shared_fallback",
+    "shared_experimental_provider",
+    "separate_fallback"
+  ],
+  "selectors": [
+    "host sh",
+    "guest BusyBox ash and packaged applets (QEMU PATH adapters)"
+  ],
+  "artifacts": {
+    "shared": {
+      "bytes": 11542,
+      "sha256": "1b5979d01826ce021fe1145f86d98c2bebc94db071adfe85133d4af9ae766bdf"
+    },
+    "experimental_provider_bytes": 1147704,
+    "separate": {
+      "bytes": 839010,
+      "sha256": "4aab11e724004deee609c5d3130fcca49926427dfeee4b1a5a188d5d0c36cbe6"
+    }
+  },
+  "consumers": "6 roots x HTTP/HTTPS: signed apk index query, missing-key rejection, retrieval argv + unmodified owut HTTP functions in ucode",
+  "recovery": "Both layouts: reject wrong modes/links/backup/unknown; idempotent native/stock; hardlink and copy; server rename; offline SDK add/del and masked-wget controls"
+}
