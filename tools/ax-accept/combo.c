@@ -3,6 +3,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -90,7 +92,7 @@ static int send_all(int fd, const char *buf, size_t len) {
 static int http(const char *method, int cancel, const char *label, const char *needle) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return 20;
-    struct timeval tv = {.tv_sec = 3, .tv_usec = 0};
+    struct timeval tv = {.tv_sec = 0, .tv_usec = 300000};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     struct sockaddr_in addr = {
         .sin_family = AF_INET,
@@ -131,32 +133,47 @@ static int http(const char *method, int cancel, const char *label, const char *n
     size_t used = 0;
     while (used + 1 < sizeof response) {
         ssize_t n = recv(fd, response + used, sizeof response - used - 1, 0);
-        if (n <= 0) break;
+        if (n < 0) { close(fd); return 25; }
+        if (!n) break;
         used += (size_t)n;
     }
     close(fd);
+    if (used + 1 == sizeof response) return 25;
     response[used] = 0;
     char *body_start = strstr(response, "\r\n\r\n");
-    if (!body_start || !strstr(response, " 200 ") || !strstr(body_start + 4, needle)) return 25;
+    if (!body_start || strncmp(response, "HTTP/1.0 200 ", 13) || !strstr(body_start + 4, needle)) return 25;
+    if (!strcmp(method,"static")) {
+        if (strcmp(body_start + 4,"ok\n")) return 25;
+    } else {
+        if (!strstr(body_start + 4,"\"result\":[0,{")) return 25;
+        printf("reply %s %s\n", label, body_start + 4);
+    }
     printf("%s %ld\n", label, micros() - start_us);
     return 0;
 }
 
 int main(int argc, char **argv) {
     if (argc != 4) return 2;
+    int fd=socket(AF_INET,SOCK_STREAM,0);
+    struct ifreq req={.ifr_name="lo"};
+    if (fd<0 || ioctl(fd,SIOCGIFFLAGS,&req)) return 13;
+    req.ifr_flags|=IFF_UP;
+    if (ioctl(fd,SIOCSIFFLAGS,&req)) return 13;
+    close(fd);
+    umask(022);
     fixture();
     pid_t bus = start(argv[1], (char *const[]){argv[1], NULL});
-    usleep(250000);
+    usleep(60000);
     pid_t rpc = start(argv[2], (char *const[]){argv[2], NULL});
-    usleep(250000);
+    usleep(150000);
     pid_t web = start(argv[3], (char *const[]){argv[3], "-f", "-h", "/www", "-p", "127.0.0.1:8080", "-u", "/ubus", NULL});
-    usleep(500000);
+    usleep(100000);
     int rc = alive(bus) && alive(rpc) && alive(web);
     if (rc) rc = !http("static", 0, "static", "ok\n");
-    if (rc) rc = !http("getVersion", 0, "version", "\"result\"");
+    if (rc) rc = !http("getVersion", 0, "version", "\"revision\":");
     if (rc) rc = !http("getVersion", 1, "cancel", "");
-    if (rc) rc = !http("getVersion", 0, "version_after_cancel", "\"result\"");
-    if (rc) rc = !http("getFeatures", 0, "features", "\"result\"");
+    if (rc) rc = !http("getVersion", 0, "version_after_cancel", "\"revision\":");
+    if (rc) rc = !http("getFeatures", 0, "features", "\"firewall\":");
     stop(web);
     stop(rpc);
     stop(bus);

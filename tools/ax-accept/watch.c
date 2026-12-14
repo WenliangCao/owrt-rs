@@ -27,54 +27,65 @@ static int value(const char *file, const char *key) {
     }
     fclose(f); return v;
 }
+// The launcher checks this before running the isolated short workloads.
+#define STOP_KIB 65536
+#define WARN_KIB 71680
 static int sample(long dt) {
     int m=value("/proc/meminfo","MemAvailable:"), t=value("/sys/class/thermal/thermal_zone0/temp","");
 #ifdef REHEARSE
     t=50000;
+    const char *mode=getenv("INJECT");
+    if (mode) m=!strcmp(mode,"low") ? STOP_KIB+1024 : WARN_KIB+1024;
     if (dt>10000) {
-        const char *mode=getenv("INJECT");
+        if (mode && !strcmp(mode,"warn")) m=WARN_KIB;
+        if (mode && !strcmp(mode,"drop")) m=WARN_KIB-1025;
+        if (mode && !strcmp(mode,"nomem")) m=-1;
         if (mode && !strcmp(mode,"missing")) t=-1;
         if (mode && !strcmp(mode,"hot")) t=61000;
-        if (mode && !strcmp(mode,"low")) m=71000;
+        if (mode && !strcmp(mode,"low")) m=STOP_KIB;
         if (mode && !strcmp(mode,"death")) _exit(123);
     }
 #endif
     printf("sample %ld %d %d\n",dt,m,t);
-    static int last;
-    int stop=m<=71680 || t<0 || t>=60000 || (last && last-m>2048);
-    last=m; return stop;
+    static int last, warned;
+    const char *reason = m<0 || t<0 ? "missing" : m<=STOP_KIB ? "reserve" :
+        t>=60000 ? "hot" : last && last-m>2048 ? "drop" : NULL;
+    if (reason) { printf("stop %s\n",reason); return 1; }
+    if (!warned && m<=WARN_KIB) { puts("warning memory"); warned=1; }
+    last=m; return 0;
 }
 static long usec(struct timeval v) { return v.tv_sec*1000000L+v.tv_usec; }
 int main(int argc,char **argv) {
     setbuf(stdout,NULL);
+    if(argc==2 && !strcmp(argv[1],"--limits")) {
+        printf("%d %d\n",STOP_KIB,WARN_KIB);
+        return 0;
+    }
     if(argc<2 || sample(0)) return 125;
     if(unshare(CLONE_NEWNET|CLONE_NEWPID|CLONE_NEWNS|CLONE_NEWIPC|CLONE_NEWUTS)) {perror("ns");return 125;}
     if(mount(NULL,"/",NULL,MS_REC|MS_PRIVATE,NULL)) return 125;
-    const char *libs[]={"libc.so","libgcc_s.so.1","libubox.so.20260213","libuci.so.20250120","libvalidate.so","libjson_script.so.20260213","libblobmsg_json.so.20260213","libjson-c.so.5","libubus.so.20251202","libnl-tiny.so.1",NULL};
+    const char *libs[]={
+        "/lib/libc.so","/lib/libgcc_s.so.1","/lib/libubox.so.20260213","/lib/libuci.so.20250120","/lib/libvalidate.so",
+        "/lib/libjson_script.so.20260213","/lib/libblobmsg_json.so.20260213","/usr/lib/libjson-c.so.5",
+        "/lib/libubus.so.20251202","/usr/lib/libnl-tiny.so.1",
+        "/usr/lib/uhttpd_ubus.so","/usr/lib/rpcd/ucode.so","/usr/lib/libucode.so.20230711",
+        "/usr/lib/ucode/fs.so","/usr/lib/ucode/uci.so","/usr/lib/ucode/ubus.so","/usr/lib/ucode/luci/core.so",
+        "/usr/share/rpcd/ucode/luci","/usr/share/ucode/luci/sys.uc","/usr/share/ucode/luci/version.uc",
+        "/usr/share/ucode/luci/zoneinfo.uc","/dev/urandom",NULL};
     for(int i=0;libs[i];i++) {
-        char src[256],dst[128];
+        if (i>=5 && strcmp(argv[1],"combo") && (i>=8 || strcmp(argv[1],"http"))) break;
+        char dst[160];
+        const char *src=libs[i];
 #ifdef REHEARSE
-        snprintf(src,sizeof src,"%s/owrt-cdiff/shipped/lib/%s",getenv("AX_HOME"),libs[i]);
-#else
-        snprintf(src,sizeof src,"/lib/%s",libs[i]);
-#endif
-        snprintf(dst,sizeof dst,"root/lib/%s",libs[i]);
-        if(i>=5 && strcmp(argv[1],"http") && strcmp(argv[1],"combo")) continue;
-        if(i==7){
-#ifdef REHEARSE
-            snprintf(src,sizeof src,"%s/owrt-cdiff/shipped/usr/lib/%s",getenv("AX_HOME"),libs[i]);
-#else
-            snprintf(src,sizeof src,"/usr/lib/%s",libs[i]);
-#endif
+        char path[512];
+        if (strcmp(src,"/dev/urandom")) {
+            if (!getenv("AX_HOME")) return 125;
+            if (snprintf(path,sizeof path,"%s/owrt-cdiff/shipped%s",getenv("AX_HOME"),src) >= (int)sizeof path) return 125;
+            src=path;
         }
-        if(i==9){
-#ifdef REHEARSE
-            snprintf(src,sizeof src,"/usr/lib/%s",libs[i]);
-#else
-            snprintf(src,sizeof src,"/usr/lib/%s",libs[i]);
 #endif
-        }
-        if(mount(src,dst,NULL,MS_BIND,NULL) || mount(NULL,dst,NULL,MS_BIND|MS_REMOUNT|MS_RDONLY,NULL)) {perror("lib");return 125;}
+        snprintf(dst,sizeof dst,"root%s",libs[i]);
+        if(mount(src,dst,NULL,MS_BIND,NULL) || mount(NULL,dst,NULL,MS_BIND|MS_REMOUNT|MS_RDONLY,NULL)) {perror(dst);return 125;}
     }
     int lifetime[2]; if(pipe(lifetime)) return 125;
     signal(SIGPIPE,SIG_IGN); signal(SIGHUP,SIG_IGN);
@@ -98,7 +109,7 @@ int main(int argc,char **argv) {
         execv(argv[1],argv+1); _exit(126);
     }
     close(lifetime[0]);
-    int fail=write(lifetime[1],"x",1)!=1, status; struct rusage ru;
+    int fail=sample(micros()-start) || write(lifetime[1],"x",1)!=1, status; struct rusage ru;
     close(lifetime[1]);
     while(!fail) {
         pid_t r=wait4(p,&status,WNOHANG,&ru);
