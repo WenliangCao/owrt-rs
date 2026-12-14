@@ -59,3 +59,16 @@ or treat rollback as free.
 Next decision: can either candidate justify an opt-in device trial without
 changing the default update or recovery path? Real update trust, cold boot,
 faults, RSS/PSS, energy and WAN latency remain device questions.
+
+## Additional falsifiers, frozen before the first timed series
+
+Retain the five primary workloads above unchanged, then add a 4 KiB
+POST so heap growth can be checked against the 4 MiB upload, and 4 KiB and
+4 MiB HTTPS downloads. Use an ephemeral CA, the same leaf and intermediate,
+a localhost DNS name, TLS 1.2 ECDHE-RSA-AES128-GCM-SHA256 on both sides,
+one fresh handshake per child and the same ABBA gate. These are separate
+experiments, **not** substitutions for noisy primary results. Repeat the
+whole series for the shared-ELF and separate-command layouts independently.
+Use QEMU's own guest event log for the separate output-write observation
+and the host glibc allocation tracer for diagnostic heap observations.
+Keep each raw record on stderr as well as in the final JSON.
