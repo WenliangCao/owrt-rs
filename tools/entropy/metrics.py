@@ -72,7 +72,7 @@ def validate(rows, scenario):
         return costs(rows)
 
     def app(n):
-        return [f"cli {n} 24", f"normal {n} 10"]
+        return [f"cli {n} 24", f"normal {n} 13"]
 
     def live(n):
         return [f"idle {n}", f"service {n} TERM 0", f"service {n} INT 0"]
@@ -88,7 +88,7 @@ def validate(rows, scenario):
             expected.extend(["health 1 9 255"] * 2)
         else:
             expected.extend(live(1))
-        expected.extend(["faults 3", "safe 34"])
+        expected.extend(["faults 3", "safe 40"])
     if scenario != "health":
         expected.append("procd 0")
     if scenario in ("dual", "health"):

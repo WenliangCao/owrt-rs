@@ -123,7 +123,26 @@ Seed saved (/etc/urandom.seed)" ]
     config 0
     messages=$(/sbin/urandom_seed)
     [ -z "$messages" ]
-    say normal "$1" 10
+    # Exercise conf2dir and saved-delta priority through both the shipped
+    # CLI and Rust service. Remove each private test input before re-use.
+    mkdir -p /tmp/.uci /var/run/uci
+    chmod 0700 /tmp/.uci
+    echo "config system" >/var/run/uci/system
+    echo " option urandom_seed '/etc/override.seed'" >>/var/run/uci/system
+    rm -f /etc/override.seed /etc/delta.seed
+    /sbin/urandom_seed
+    metadata /etc/override.seed
+    saved=$(inode /etc/override.seed)
+    uci -q set 'system.@system[0].urandom_seed=/etc/delta.seed'
+    [ "$(uci -q get 'system.@system[0].urandom_seed')" = /etc/delta.seed ]
+    /sbin/urandom_seed
+    metadata /etc/delta.seed
+    [ "$saved" = "$(inode /etc/override.seed)" ]
+    /bin/sh /preload
+    dmesg | grep -q 'urandom-seed: Seeding with /etc/delta.seed'
+    rm -f /tmp/.uci/system /var/run/uci/system
+    rmdir /var/run/uci
+    say normal "$1" 13
 }
 safety() {
     mark safety
@@ -230,6 +249,17 @@ safety() {
     reject "$reader"
     reject /sbin/urandom_seed
     chmod 700 /tmp/.uci
+    ln -s /etc/config/system /tmp/.uci/system
+    reject "$reader"
+    reject /sbin/urandom_seed
+    rm /tmp/.uci/system
+    ln -s /etc/config /var/run/uci
+    reject "$reader"
+    reject /sbin/urandom_seed
+    rm /var/run/uci
+    dd if=/dev/zero of=/etc/config/system bs=1024 count=257
+    reject "$reader"
+    reject /sbin/urandom_seed
     config /etc/urandom.seed
     "$reader"
     say safe "$negative"
@@ -272,6 +302,10 @@ selection() {
     chmod 0644 "$base/stock/urngd"
     reject "$select" native
     chmod 0755 "$base/stock/urngd"
+    cp -a "$base/native/entropy-rs" "$base/native/clean"
+    printf x >>"$base/native/entropy-rs"
+    reject "$select" native
+    mv "$base/native/clean" "$base/native/entropy-rs"
     mkdir "$base/.selection"
     reject "$select" native
     rmdir "$base/.selection"

@@ -8,8 +8,7 @@ use rustix::fs::{
 };
 use rustix::io::{Errno, Result, read, write};
 use std::io::{self, Write};
-use std::os::fd::OwnedFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -21,41 +20,85 @@ const LENGTH: usize = 512;
 enum Persisted {}
 type Fresh = Secret<KernelOutput, LENGTH>;
 
-fn check_config() -> Result<()> {
-    // The UCI parser owns lock, override and delta ordering. Require
-    // trusted final directories (notably the two under volatile /tmp).
-    // The root-managed /var -> /tmp symlink is normal on this image.
-    for dir in ["/etc/config", "/var/run/uci", "/tmp/.uci"] {
-        let directory = match std::fs::symlink_metadata(dir) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(Errno::IO),
-        };
-        if !directory.is_dir() || directory.uid() != 0 || directory.mode() & 0o022 != 0 {
-            return Err(Errno::ACCESS);
-        }
-        let meta = match std::fs::symlink_metadata(std::path::Path::new(dir).join("system")) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(Errno::IO),
-        };
-        if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
-            return Err(Errno::ACCESS);
-        }
-        if meta.len() > 256 * 1024 {
-            return Err(Errno::OVERFLOW);
-        }
+// Bind every UCI lookup to a trusted directory before handing control to
+// libuci. In particular a missing /tmp/.uci must stay missing for this
+// generation, rather than authorizing a directory appearing mid-lookup.
+fn checked(opened: Result<OwnedFd>) -> Result<Option<OwnedFd>> {
+    let dir = match opened {
+        Ok(dir) => dir,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let st = fstat(&dir)?;
+    if st.st_uid != 0 || st.st_mode & 0o022 != 0 {
+        return Err(Errno::ACCESS);
     }
-    Ok(())
+    Ok(Some(dir))
+}
+
+fn config_id(dir: Option<&OwnedFd>) -> Result<Option<Identity>> {
+    let Some(dir) = dir else { return Ok(None) };
+    let st = match statat(dir, "system", AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(st) => st,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile
+        || st.st_uid != 0
+        || st.st_mode & 0o022 != 0
+    {
+        return Err(Errno::ACCESS);
+    }
+    if st.st_size > 256 * 1024 {
+        return Err(Errno::OVERFLOW);
+    }
+    Ok(Some(identity(&st)))
+}
+
+fn config_path(dir: Option<&OwnedFd>) -> Result<String> {
+    let Some(dir) = dir else {
+        return Ok("/dev/null".into());
+    };
+    let path = format!("/proc/self/fd/{}", dir.as_raw_fd());
+    if identity(&rustix::fs::stat(path.as_str())?) != identity(&fstat(dir)?) {
+        return Err(Errno::AGAIN);
+    }
+    Ok(path)
 }
 
 fn configured() -> Result<Option<Vec<u8>>> {
-    // Match the system package, conf2dir and saved-delta semantics of uci
-    // -q get. Bound exceptional, root-managed inputs and cooperative waits.
-    check_config()?;
+    // v0.4.1 provides a root-managed /var -> tmp. Pin run as well as
+    // the final uci directory; do not follow a volatile intermediate link.
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let base = checked(open("/etc/config", flags, Mode::empty()))?;
+    let overrides = match checked(open("/var/run", flags, Mode::empty()))? {
+        None => None,
+        Some(run) => checked(openat(run, "uci", flags, Mode::empty()))?,
+    };
+    let delta = checked(open("/tmp/.uci", flags, Mode::empty()))?;
+    let snapshot = || {
+        Ok::<_, Errno>((
+            config_id(base.as_ref())?,
+            config_id(overrides.as_ref())?,
+            config_id(delta.as_ref())?,
+        ))
+    };
+    let before = snapshot()?;
+    if before.0.is_none() && before.1.is_none() {
+        return Ok(None);
+    }
     let cancel = AtomicBool::new(false);
     let mut ctx = Context::new();
     ctx.set_io_budget(Duration::from_secs(2), &cancel);
+    // Keep the UCI parser, lock and delta ordering. Use a known non-directory
+    // for a missing source. The read-only lookup cannot create any files.
+    ctx.confdir = config_path(base.as_ref())?;
+    ctx.conf2dir = overrides
+        .as_ref()
+        .map(|dir| config_path(Some(dir)))
+        .transpose()?;
+    ctx.savedir = config_path(delta.as_ref())?;
+    ctx.delta_path = vec![ctx.savedir.clone()];
     let mut ptr = Ptr::default();
     let result = ops::lookup_ptr(
         &mut ctx,
@@ -63,7 +106,9 @@ fn configured() -> Result<Option<Vec<u8>>> {
         Some(b"system.@system[0].urandom_seed"),
         true,
     );
-    check_config()?;
+    if snapshot()? != before {
+        return Err(Errno::AGAIN);
+    }
     match result {
         Ok(()) => (),
         Err(owrt_uci::Error::NotFound) => return Ok(None),

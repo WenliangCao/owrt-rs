@@ -31,7 +31,7 @@ class Gates(unittest.TestCase):
 
     def test_approval_is_not_a_marker(self):
         rows = ["sys", "dev", "disk", "ready", "fs", "mounted", "frequency 24000000",
-                "cli 0 24", "normal 0 10", "idle 0 900 -1 900 0 0", "service 0 TERM 0",
+                "cli 0 24", "normal 0 13", "idle 0 900 -1 900 0 0", "service 0 TERM 0",
                 "service 0 INT 0", "procd 0", "accepted"]
         validate(rows, "baseline")
         for i in range(len(rows)):
