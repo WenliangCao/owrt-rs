@@ -93,3 +93,7 @@ oracle 发布根的 ip 未按要求命名 veth，改在外层隔离网络创建�
 ## F21 组合与还原
 
 [combo0V 至 combo4V](follow.csv) 五个 oracle 私有网络 V H B E V。原版、仅 v4、v4 加两份回调、仅回调、还原。每次 ACK 1→2、单地址、两次 DNS 成功。离线校验脚本核对 netifd、两份回调和两次客户端映像。这是 v4 交互兼容性证据，v6 回调未在此激活，不是选择器或现网收益验收。
+
+## F22 大列表与末项变化
+
+Oracle 的 [14 步](large.csv)用 #28 前后两个 ELF（此处 V/M 是 before28/after28），非真实家庭基数。两边 128 项 2854 B 原序、同值、改末项、逆序、外部覆盖后修复、撤销、恢复逐次与期望比对，退出 0。同值 inode 11 保持，其余变化时更换。撤销文件长度为零。维持 F21 之外独立的 resolver 判断，免写不能归功于 #28。未测 128 个上游的实际服务或通知次数。用 [lab.md](lab.md) 的 lab 加入 night_pair.sh 生成的两个 ELF，Oracle 执行 `sh "$T/night_large.sh" "$PWD/lab" "$IMAGE"`。

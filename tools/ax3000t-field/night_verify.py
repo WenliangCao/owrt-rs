@@ -69,6 +69,13 @@ def main():
             assert ids[2:5] == [artifacts['events/netifd-rs'], artifacts[scripts+'dhcp.script'],
                                 artifacts[scripts+'dhcpv6.script']]
             assert ids[5:] == [artifacts['bin/udhcpc-rs' if side in 'BH' else '/bin/busybox']]*2
+    for side, binary in [('V', 'before28'), ('M', 'after28')]:
+        group = [r for r in rows('large') if r['side'] == side]
+        assert [r['stage'] for r in group] == 'first same tail reverse drift clear restore'.split()
+        assert all(r['sha256'] == artifacts[binary] for r in group)
+        assert [int(r['entries']) for r in group] == [128]*5 + [0, 128]
+        assert [int(r['bytes']) for r in group] == [2854]*5 + [0, 2854]
+        assert [a['inode'] == b['inode'] for a,b in zip(group, group[1:])] == [True]+[False]*5
     versions = {r['run']: r for r in rows('runs')}
     assert len(versions) == 48
     samples = rows('meter')
