@@ -2,5 +2,7 @@
 # Write the module option and UCI settings for the kept or default
 # /etc/owrt-s4.conf before network and Wi-Fi start. The kernel module is
 # already loaded on this boot; S98owrt-s4 reconciles the live state.
-/etc/init.d/owrt-s4 configure
-exit 0
+# boot removes a sourced default only on success. A later unqualified
+# "uci commit" cannot tell us whether this particular package was saved.
+/etc/init.d/owrt-s4 configure --verify
+exit $?

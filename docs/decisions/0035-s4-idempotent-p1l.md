@@ -31,3 +31,46 @@ delta。已有独立修改的失败路径保留原 delta 和重试行为。通�
 [离线验证](../reviews/roadmap-execution/README.md) 覆盖发布版本、同镜像的 C 回退和
 当前 Rust UCI；[主机回归](../../tools/roadmap/test_replay.py) 不调用真实 UCI。
 若 UCI 改变列表输出或必须用无变化发布作通知，先撤回这个谓词，再核对调用方。
+
+## #40：初始化成功后才允许移除钩子
+
+[原始故障报告](../reviews/s4-defaults-retry.md)中的两个失败路径仍存在于
+`676fdd97`。发布镜像的 `uci_apply_defaults` **先**记住子 shell 成功的文件，
+**再**运行一次全局 commit 并删除这些文件。旧钩子总是返回 0；即使只改它，
+中间的 `add_list` 失败也会被最后一次成功的 commit 掩盖。
+
+- `07-owrt-s4` 运行 `configure --verify`，原样返回它的退出码。检查模块配置、
+  防火墙选项、目标 radio 的 burst 和受管列表，且明确读取包的 changes，避免把
+  尚未提交的 delta 当成落盘结果。允许无 5 GHz 的有效配置；读取包失败不能
+  冒充没有 radio。含通配字符的无关列表项仍会触发重建，但不会单独使读回失败。
+- 必需的写入或指定包提交出错立即返回失败；`start`、`on`、`off`、
+  `reload` / `apply` 不再在这种失败后继续应用现场状态。原来允许缺失的
+  可选 burst 删除仍由首次配置的读回兜底。正常 `configure` 和常驻入口
+  不承担这组额外读回。不修改 UCI 的全局退出码、通用 boot 或 rc.common。
+- 失败后**保留钩子**，下次运行 defaults 时重试，而不是当场循环。
+  不回滚整个包，不丢弃其它调用者的暂存编辑。全局 commit 仍可能暂时写入
+  不完整的列表，直至下次对账；不保证跨包原子性、断电持久性、最后一次读取
+  之后的并发覆盖或同时发生的其它写者恢复。
+
+### 隔离重放
+
+使用 [replay.sh](../../tools/roadmap/replay.sh) 的非特权 Linux、v0.4.1
+解包根 `V`、25.12.6 Filogic SDK、QEMU 和当前 AArch64 `uci-rs`（`M`）：
+
+```sh
+sh tools/roadmap/s4-defaults.sh "$V" "$M"
+python3 -IB tools/roadmap/s4.py "$V" "$M" > s4-check.csv
+cmp s4-check.csv docs/reviews/roadmap-execution/data/s4.csv
+python3 -B -m unittest discover -s tools/roadmap -p test_replay.py
+```
+
+[回归](../../tools/roadmap/s4-defaults.sh)只提取 boot 的默认值函数，
+去掉它不使用的系统库加载，把 sync 改为空操作，使用发布版 BusyBox、rc.common、
+临时配置和真实 UCI，不调用 live 函数。三套 CLI：原 C、发布版 Rust、当前 Rust。
+在临时配置目录去掉写权限，修复前持续失败三套重试后均 0/3；单次中间添加
+失败三套均 2/3；仅首次提交失败时，原 C 0/3，两套 Rust 由全局提交补回 3/3，
+三者都已提前删钩子。修复后 3 × 14 = 42 组通过：每套十种故障（包括
+静默少写、只有暂存和读取失败）均先保留，解除后一次重试有序 3/3，原有无关项
+保留且不重复；另查正常、禁用、stock 和仅 2.4 GHz。原回放 102 组 CSV
+逐字节相同（稳态仍 11 次 UCI、无线文件 0 次重发），9 个负对照仍拒绝。
+这是隔离函数和文件级验证，不是完整启动、真实无线或设备验收。

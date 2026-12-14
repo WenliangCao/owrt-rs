@@ -9,7 +9,7 @@ EXTRA_COMMANDS="on off status apply configure"
 EXTRA_HELP="	on [p1l|stock] [--no-apply]  Enable HFO+WED (default EDCA mode: p1l)
 	off [--no-apply]             Disable HFO+WED and restore stock SFO+EDCA
 	apply                        Reconcile live state with /etc/owrt-s4.conf
-	configure                    Write module/UCI config from /etc/owrt-s4.conf, no live change
+	configure [--verify]         Write module/UCI config, optionally verify before retiring defaults
 	status                       Show configured and live HFO+WED+EDCA state"
 
 CONF_FILE="/etc/owrt-s4.conf"
@@ -40,9 +40,16 @@ EOF
 }
 
 find_5g_radio() {
-	local sec
-	for sec in $(uci -q show wireless | awk -F'[.=]' '$3=="wifi-device"{print $2}'); do
-		if [ "$(uci -q get "wireless.$sec.band" 2>/dev/null)" = "5g" ]; then
+	local sec shown radios band
+	# Distinguish an unavailable package from a valid config with no 5 GHz.
+	shown=$(uci -q show wireless) || return 2
+	radios=$(printf '%s\n' "$shown" | awk -F'[.=]' '$3=="wifi-device"{print $2}') || return 2
+	for sec in $radios; do
+		band=$(uci -q get "wireless.$sec.band") || {
+			case "$shown" in *"wireless.$sec.band="*) return 2 ;; esac
+			continue
+		}
+		if [ "$band" = "5g" ]; then
 			echo "$sec"
 			return 0
 		fi
@@ -56,7 +63,7 @@ strip_txq_hostapd_opts() {
 	for opt in $(uci -q get "wireless.$rad.hostapd_options" 2>/dev/null); do
 		case "$opt" in
 			tx_queue_data2_*)
-				uci -q del_list "wireless.$rad.hostapd_options=$opt" || true
+				uci -q del_list "wireless.$rad.hostapd_options=$opt" || return 1
 				;;
 		esac
 	done
@@ -78,74 +85,113 @@ p1l_tail_current() {
 		"$want") ;;
 		*" $want")
 			prefix=${shown%" $want"}
-			case "$prefix" in *tx_queue_data2_*|*'?'*|*'*'*|*'['*) return 1 ;; esac
+			case "$prefix" in
+				*tx_queue_data2_*) return 1 ;;
+				*'?'*|*'*'*|*'['*) [ "$2" = "--verify" ] || return 1 ;;
+			esac
 			;;
 		*) return 1 ;;
 	esac
 	return 0
 }
 
-p1l_tail_quiet() {
+no_pending_changes() {
 	local pending
-	p1l_tail_current "$1" || return 1
-	pending=$(uci -q changes wireless) || return 1
+	pending=$(uci -q changes "$1") || return 1
 	[ -z "$pending" ]
+}
+
+p1l_tail_quiet() {
+	p1l_tail_current "$@" && no_pending_changes wireless
+}
+
+value_is() {
+	local value
+	value=$(uci -q get "$1") && [ "$value" = "$2" ]
+}
+
+# One-shot check for 07-owrt-s4. A UCI read alone includes the delta overlay,
+# so a staged but unpublished list must not be mistaken for a successful save.
+verify_defaults() {
+	local rad="$1" shown
+	if [ "$ENABLED" = "1" ]; then
+		[ "$(cat "$MOD_FILE")" = 'mt7915e wed_enable=1' ] || return 1
+		value_is 'firewall.@defaults[0].flow_offloading' 1 || return 1
+		value_is 'firewall.@defaults[0].flow_offloading_hw' 1 || return 1
+	else
+		[ "$(cat "$MOD_FILE")" = mt7915e ] || return 1
+		shown=$(uci -q show 'firewall.@defaults[0]') || return 1
+		case "$shown" in *".flow_offloading_hw='1'"*) return 1 ;; esac
+	fi
+	no_pending_changes firewall || return 1
+	[ -n "$rad" ] || return 0
+	if [ "$ENABLED" = "1" ] && [ "$EDCA_MODE" = p1l ]; then
+		value_is "wireless.$rad.tx_queue_data2_burst" "$P1L_BURST" || return 1
+		p1l_tail_quiet "$rad" --verify
+	else
+		shown=$(uci -q show "wireless.$rad") || return 1
+		case "$shown" in *".tx_queue_data2_burst="*|*"'tx_queue_data2_"*) return 1 ;; esac
+		no_pending_changes wireless
+	fi
 }
 
 sync_config_files() {
 	local rad5 current=0
-	rad5=$(find_5g_radio 2>/dev/null || true)
+	rad5=$(find_5g_radio 2>/dev/null) || [ "$?" = 1 ] || return 1
 
 	if [ "$ENABLED" = "1" ]; then
 		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e wed_enable=1" ]; then
-			printf 'mt7915e wed_enable=1\n' > "$MOD_FILE"
+			printf 'mt7915e wed_enable=1\n' > "$MOD_FILE" || return 1
 		fi
 		if [ "$(uci -q get firewall.@defaults[0].flow_offloading)" != "1" ]; then
-			uci set firewall.@defaults[0].flow_offloading='1'
+			uci set firewall.@defaults[0].flow_offloading='1' || return 1
 		fi
 		if [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" != "1" ]; then
-			uci set firewall.@defaults[0].flow_offloading_hw='1'
+			uci set firewall.@defaults[0].flow_offloading_hw='1' || return 1
 		fi
-		uci commit firewall
+		uci commit firewall || return 1
 
 		if [ -n "$rad5" ]; then
 			if [ "$EDCA_MODE" = "p1l" ] && p1l_tail_quiet "$rad5"; then
 				current=1
 			else
-				strip_txq_hostapd_opts "$rad5"
+				strip_txq_hostapd_opts "$rad5" || return 1
 			fi
 			if [ "$EDCA_MODE" = "p1l" ]; then
-				uci set "wireless.$rad5.tx_queue_data2_burst=$P1L_BURST"
+				uci set "wireless.$rad5.tx_queue_data2_burst=$P1L_BURST" || return 1
 				# A concurrent writer may already have committed a replacement
 				# (so changes is empty), or staged it during set. Check the
 				# actual tail before skipping the adds. This is not a lock.
 				if [ "$current" = 1 ] && ! p1l_tail_current "$rad5"; then
-					strip_txq_hostapd_opts "$rad5"
+					strip_txq_hostapd_opts "$rad5" || return 1
 					current=0
 				fi
 				if [ "$current" = 0 ]; then
-					uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_aifs=$P1L_AIFS"
-					uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_cwmin=$P1L_CWMIN"
-					uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_cwmax=$P1L_CWMAX"
+					uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_aifs=$P1L_AIFS" || return 1
+					uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_cwmin=$P1L_CWMIN" || return 1
+					uci add_list "wireless.$rad5.hostapd_options=tx_queue_data2_cwmax=$P1L_CWMAX" || return 1
 				fi
 			else
 				uci -q delete "wireless.$rad5.tx_queue_data2_burst" || true
 			fi
-			uci commit wireless
+			uci commit wireless || return 1
 		fi
 	else
 		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ]; then
-			printf 'mt7915e\n' > "$MOD_FILE"
+			printf 'mt7915e\n' > "$MOD_FILE" || return 1
 		fi
 		if [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "1" ]; then
-			uci set firewall.@defaults[0].flow_offloading_hw='0'
-			uci commit firewall
+			uci set firewall.@defaults[0].flow_offloading_hw='0' || return 1
+			uci commit firewall || return 1
 		fi
 		if [ -n "$rad5" ]; then
-			strip_txq_hostapd_opts "$rad5"
+			strip_txq_hostapd_opts "$rad5" || return 1
 			uci -q delete "wireless.$rad5.tx_queue_data2_burst" || true
-			uci commit wireless
+			uci commit wireless || return 1
 		fi
+	fi
+	if [ "$1" = "--verify" ]; then
+		verify_defaults "$rad5"
 	fi
 }
 
@@ -233,12 +279,12 @@ start() {
 		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ] ||
 		   [ "$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null)" = "Y" ] ||
 		   [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "1" ]; then
-			sync_config_files
+			sync_config_files || return 1
 			apply_live
 		fi
 		return 0
 	fi
-	sync_config_files
+	sync_config_files || return 1
 	apply_live
 }
 
@@ -249,7 +295,7 @@ stop() {
 
 reload() {
 	load_conf
-	sync_config_files
+	sync_config_files || return 1
 	apply_live
 }
 
@@ -259,7 +305,7 @@ apply() {
 
 configure() {
 	load_conf
-	sync_config_files
+	sync_config_files "$@"
 }
 
 on() {
@@ -273,8 +319,8 @@ on() {
 		esac
 	done
 	ENABLED=1
-	write_conf
-	sync_config_files
+	write_conf || return 1
+	sync_config_files || return 1
 	if [ "$no_apply" = "0" ]; then
 		apply_live
 	fi
@@ -290,8 +336,8 @@ off() {
 		esac
 	done
 	ENABLED=0
-	write_conf
-	sync_config_files
+	write_conf || return 1
+	sync_config_files || return 1
 	if [ "$no_apply" = "0" ]; then
 		apply_live
 	fi
