@@ -32,7 +32,17 @@ for path, digest in pins.items():
     assert hashlib.sha256((root / path).read_bytes()).hexdigest() == digest, path
 base = (root / 'etc/init.d/owrt-s4').read_text()
 new = (Path(__file__).resolve().parents[2] / 'packaging/image/mt7981b/owrt-s4.init').read_text()
-assert new[new.index('find_active_5g_conf()'):] == base[base.index('find_active_5g_conf()'):]
+# The only changes after the file helpers are propagating failure before
+# live actions, recognizing fw4 booleans in disabled startup and forwarding
+# configure's optional defaults verification.
+tail = base[base.index('find_active_5g_conf()'):]
+tail = tail.replace('[ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "1" ]',
+                    'hw_offload_enabled')
+tail = tail.replace('\twrite_conf\n', '\twrite_conf || return 1\n')
+tail = tail.replace('\tsync_config_files\n', '\tsync_config_files || return 1\n')
+tail = tail.replace('configure() {\n\tload_conf\n\tsync_config_files || return 1',
+                    'configure() {\n\tload_conf\n\tsync_config_files "$@"')
+assert new[new.index('find_active_5g_conf()'):] == tail
 conf = (root / 'etc/owrt-s4.conf').read_text()
 lite = "\nconfig wifi-device 'radio0'\n\toption band '2g'\n\n"
 wifi = lite + "config wifi-device 'radio1'\n\toption band '5g'\n"

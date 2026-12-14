@@ -57,6 +57,7 @@ taskset -c "$core" "$h/profile" 1000 resolver >"$out/resolver.csv"
 
 cargo build --release --locked --manifest-path components/uci/Cargo.toml --target "$t" --bin uci-rs
 python3 -IB "$tool/s4.py" "$v" "components/uci/target/$t/release/uci-rs" >"$out/s4.csv"
+sh "$tool/s4-defaults.sh" "$v" "components/uci/target/$t/release/uci-rs" >"$out/s4-defaults.log"
 python3 -IB "$tool/wan.py" "$v" "$tmp/blob_oracle" "$h/wan_plan" "$a/wan_plan" >"$out/wan.csv"
 python3 -IB "$tool/steering.py" "$v" >"$out/steering.csv"
 node --permission --allow-fs-read="$v/www/luci-static/resources/view/status" \
