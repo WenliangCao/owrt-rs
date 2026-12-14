@@ -45,8 +45,13 @@ def summarize(raw, index):
         paired.append(delta)
         relative.append(delta / max(1, sides["A"]))
     effect = median(relative)
+    # On a virtualized host wait4 may report zero child CPU even when
+    # monotonic elapsed and RSS are nonzero. Keep the sample, but never
+    # attribute a direction to a metric with missing resolution.
+    below_resolution = sum(n == 0 for v in samples.values() for n in v)
     resolved = (
-        all(n * effect > 0 for n in relative)
+        not below_resolution
+        and all(n * effect > 0 for n in relative)
         and abs(effect) > 0.10
         and max(median(v) for v in variation.values()) < abs(effect) / 3
     )
@@ -56,6 +61,7 @@ def summarize(raw, index):
         delta=median(paired),
         pct=round(100 * effect, 3),
         max_median_AA_pct=round(100 * max(median(v) for v in variation.values()), 3),
+        zero_readings=below_resolution,
         resolved=resolved if index < 2 else None,
     )
 
@@ -175,7 +181,7 @@ def run(control, host, guest, root, qemu, meter, libmemusage, work, context, sto
                     )
                     rc, *metrics = map(int, run.stdout.split())
                     require(
-                        rc == status and len(metrics) == 3 and min(metrics) > 0,
+                        rc == status and len(metrics) == 3 and min(metrics) >= 0 and metrics[1] > 0,
                         (active, side, "wait4 sample", rc, metrics),
                     )
                     check_peer(srv)

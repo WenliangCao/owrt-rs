@@ -72,3 +72,10 @@ whole series for the shared-ELF and separate-command layouts independently.
 Use QEMU's own guest event log for the separate output-write observation
 and the host glibc allocation tracer for diagnostic heap observations.
 Keep each raw record on stderr as well as in the final JSON.
+
+**Meter correction before the first complete series:** the original
+observer rejected the first shared launch case on one child with 0 µs
+CPU, 1,725,070 ns elapsed, 1,504 KiB RSS and the expected status 1. No
+completed case. Retain zero CPU/RSS readings in the raw data; treat any
+such metric as below resolution for that series, never a resolved timing
+direction. Do not retry to obtain nonzero readings.
