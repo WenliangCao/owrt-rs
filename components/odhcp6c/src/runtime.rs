@@ -10,7 +10,7 @@ use crate::client::{Action, Client, Step, Transmission};
 use crate::config::{Config, Dhcp};
 use crate::encode::{Identity, Xid};
 use crate::event::View;
-use crate::hooks::Hooks;
+use crate::hooks::{Hooks, Timing};
 use crate::link::Link;
 use crate::ra::{Interface, RouterState, Solicitations};
 use crate::receive::MAX_REPLY;
@@ -144,6 +144,14 @@ impl Transport for Linux<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RouterPhase {
+    Awaiting,
+    Seen,
+    // This transaction exists because an M/O RA changed the SLAAC set.
+    Reacquiring,
+}
+
 struct Driver<'a> {
     cfg: &'a Config,
     base: Dhcp,
@@ -152,7 +160,7 @@ struct Driver<'a> {
     // Same lifetime as this interface's RA table. A DHCP restart or
     // carrier cycle does not retire SLAAC addresses derived with this IID.
     iid: Option<[u8; 8]>,
-    seen_ra: bool,
+    router_phase: RouterPhase,
     rs: Solicitations,
     bus: Bus,
     hooks: Hooks,
@@ -167,7 +175,7 @@ impl<'a> Driver<'a> {
             client: Client::new(now, cfg.dhcp.clone(), id),
             ra: RouterState::default(),
             iid: None,
-            seen_ra: false,
+            router_phase: RouterPhase::Awaiting,
             rs: Solicitations::start(now),
             bus: Bus::default(),
             hooks: Hooks::default(),
@@ -185,8 +193,31 @@ impl<'a> Driver<'a> {
             .min(self.ra.next_expiry())
     }
     fn publish(&mut self, now: Time, action: Action) {
-        let first = action == Action::Router && !self.seen_ra && !self.client.is_bound();
-        self.seen_ra |= action == Action::Router;
+        let timing = match action {
+            Action::Router
+                if self.router_phase == RouterPhase::Awaiting && !self.client.is_bound() =>
+            {
+                Timing::AwaitPeer
+            }
+            Action::Router => Timing::Accumulate,
+            // Both inputs are here. A duplicate RDNSS refresh may correctly
+            // be held off, so it cannot be the trigger for this publication.
+            Action::Bound
+                if self.router_phase == RouterPhase::Reacquiring
+                    && self.ra.advertises_dhcp()
+                    && !self.ra.addresses.is_empty() =>
+            {
+                Timing::Immediate
+            }
+            Action::Bound | Action::Informed => Timing::AwaitPeer,
+            _ => Timing::Immediate,
+        };
+        if (action == Action::Router && self.router_phase == RouterPhase::Awaiting)
+            || (matches!(action, Action::Bound | Action::Informed)
+                && self.router_phase == RouterPhase::Reacquiring)
+        {
+            self.router_phase = RouterPhase::Seen;
+        }
         match action {
             Action::Bound => self.cfg.log(
                 5,
@@ -204,7 +235,7 @@ impl<'a> Driver<'a> {
             && let Err(e) = self.hooks.submit(
                 now,
                 action,
-                first,
+                timing,
                 View::new(&self.client, &self.ra),
                 script,
                 &self.cfg.device,
@@ -321,12 +352,24 @@ impl<'a> Driver<'a> {
                 }
             }
         }
-        if changed && (self.client.is_bound() || self.base.slaac) {
-            self.publish(now, Action::Router)
-        }
         // Treat a burst as one coherent observation. A prefix introduced and
         // withdrawn in the same drain must not tear down the DHCP lease.
-        Ok(old_prefixes != self.ra.addresses.len() && self.ra.advertises_dhcp())
+        if self.router_phase == RouterPhase::Reacquiring
+            && (self.ra.addresses.is_empty() || !self.ra.advertises_dhcp())
+        {
+            // A later unrelated RA must not revive an abandoned pairing.
+            self.router_phase = RouterPhase::Seen;
+        }
+        let restart = old_prefixes != self.ra.addresses.len() && self.ra.advertises_dhcp();
+        if restart && self.client.is_bound() {
+            // The very next action is unbound. Retain the bus event, but do
+            // not launch a pending bound script with a lease we are releasing.
+            self.bus.notify(now, Action::Router, &self.client, &self.ra);
+            self.router_phase = RouterPhase::Seen;
+        } else if changed && (self.client.is_bound() || self.base.slaac) {
+            self.publish(now, Action::Router)
+        }
+        Ok(restart)
     }
     fn transaction_event(&mut self, io: &impl Transport, now: Time, action: Action) {
         self.publish(now, action);
@@ -369,7 +412,13 @@ impl<'a> Driver<'a> {
         if signals.stop {
             return Ok(false);
         }
-        if signals.child || now >= self.hooks.next() {
+        // A ready RA may replace the lease, and a fresh Reply may supersede
+        // a due RA snapshot. Only defer service in these two overlap windows.
+        let due = signals.child || now >= self.hooks.next();
+        let defer = due
+            && ((ready.ra && self.client.is_bound())
+                || (ready.dhcp && self.router_phase == RouterPhase::Reacquiring));
+        if due && !defer {
             self.service_hooks(now)
         }
         let control = if ready.bus || self.bus.next() <= now {
@@ -380,12 +429,21 @@ impl<'a> Driver<'a> {
         };
         let carrier = ready.link && io.carrier_changed()?;
         if carrier {
-            self.seen_ra = false;
+            self.router_phase = RouterPhase::Awaiting;
             self.rs = Solicitations::start(now);
         }
         let restart = self.routers(io, now, ready.ra)?;
-        if signals.restart || control == Control::Restart || carrier || restart {
+        let external = signals.restart || control == Control::Restart || carrier;
+        if external || restart {
+            let paired = !external
+                && (self.client.is_bound() || self.router_phase == RouterPhase::Reacquiring)
+                && !self.ra.addresses.is_empty();
             self.restart(io, now)?;
+            if paired {
+                self.router_phase = RouterPhase::Reacquiring;
+            } else if self.router_phase == RouterPhase::Reacquiring {
+                self.router_phase = RouterPhase::Seen;
+            }
         } else {
             if signals.renew || control == Control::Renew {
                 self.client.renew(now)
@@ -395,6 +453,9 @@ impl<'a> Driver<'a> {
             }
         }
         self.drive(io, now);
+        if defer {
+            self.service_hooks(now)
+        }
         Ok(true)
     }
 }

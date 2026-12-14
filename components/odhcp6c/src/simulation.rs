@@ -621,3 +621,139 @@ fn carrier_cycles_retain_the_slaac_identity() {
         "2001:db8:1234:5678::2/64,1800,3600,0,0"
     );
 }
+
+fn first_connect_ra(dns: bool) -> Vec<u8> {
+    let mut p = vec![134, 0, 0, 0, 64, 0xc0, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0];
+    p.extend_from_slice(&[3, 4, 64, 192, 0, 0, 21, 24, 0, 0, 21, 24, 0, 0, 0, 0]);
+    p.extend_from_slice(&"2001:db8:3400::".parse::<Ipv6Addr>().unwrap().octets());
+    if dns {
+        p.extend_from_slice(&[25, 3, 0, 0, 0, 0, 21, 24]);
+        p.extend_from_slice(&"2001:db8::53".parse::<Ipv6Addr>().unwrap().octets());
+    }
+    p
+}
+
+#[test]
+fn first_connect_after_router_restart_does_not_wait_for_redundant_dns() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let root = std::env::temp_dir().join(format!("odhcp6c-first-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let script = root.join("local-callback");
+    let log = root.join("local-callback.out");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+printf '%s|%s|%s|%s|%s\n' "$2" "$ADDRESSES" "$RA_ADDRESSES" "$RA_ROUTES" "$RA_DNS" >> "$0.out"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    for (flags, dns, repeat) in [
+        ("-m60", true, true),
+        ("-m60", true, false),
+        ("-m60", false, true),
+        ("-m60 -L", true, true),
+        ("-m0", true, true),
+    ] {
+        let mut c = config(flags);
+        c.script = Some(script.to_str().unwrap().to_owned());
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        assert_eq!(d.hooks.next(), Time(12000)); // ordinary initial binding
+        assert!(!log.exists());
+        io.ra.push_back(first_connect_ra(dns));
+        run(&mut d, &mut io, 4);
+        assert_eq!(sent(&io), [1, 3, 8, 1]);
+        assert!(!d.client.is_bound());
+        d.hooks.finish_test_child();
+        d.service_hooks(Time(4000));
+        d.hooks.finish_test_child();
+        if repeat {
+            io.ra.push_back(first_connect_ra(dns));
+        }
+        io.dhcp.push_back(lease(&d, &io, 9, 255));
+        run(&mut d, &mut io, 5);
+        assert_eq!(sent(&io), [1, 3, 8, 1, 3]);
+        if dns {
+            let at = Time(5000);
+            let remaining = d.ra.dns[0].times.valid.remaining(at);
+            let expected = match flags {
+                "-m60 -L" => 5399,
+                "-m0" => 1800,
+                _ => 1799,
+            };
+            assert_eq!(remaining, expected);
+        }
+        io.dhcp.push_back(lease(&d, &io, 9, 0));
+        run(&mut d, &mut io, 6);
+        assert!(d.client.is_bound());
+        assert_eq!(
+            d.hooks.next(),
+            Time(u64::MAX),
+            "{flags} dns={dns} repeat={repeat}"
+        );
+        d.hooks.finish_test_child();
+        let events = fs::read_to_string(&log).unwrap();
+        let rows: Vec<_> = events.lines().collect();
+        assert_eq!(rows.len(), 2, "{events}");
+        assert!(rows[0].starts_with("unbound|"));
+        assert!(rows[1].starts_with("bound|2001:db8::23/128,50,100,40,80|2001:db8:3400::1/64,"));
+        assert!(rows[1].contains("|::/0,fe80::1,"));
+        assert_eq!(rows[1].ends_with("|2001:db8::53"), dns);
+        for t in 7..=22 {
+            run(&mut d, &mut io, t);
+            assert!(d.client.is_bound());
+            assert!(env(&d, t)["RA_ROUTES"].contains("::/0,fe80::1,"));
+        }
+        d.hooks.finish_test_child();
+        assert_eq!(fs::read_to_string(&log).unwrap(), events);
+        fs::remove_file(&log).unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn router_restart_pairing_does_not_cross_reset_or_withdrawal() {
+    // -S isolates the lease clock; an unbound RA-only hook cannot wake it.
+    for cause in [
+        "carrier",
+        "explicit",
+        "no-default",
+        "no-prefix",
+        "extra-prefix",
+    ] {
+        let c = config("-m60 -S");
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        let mut p = first_connect_ra(true);
+        io.ra.push_back(p.clone());
+        run(&mut d, &mut io, 4);
+        assert!(d.router_phase == RouterPhase::Reacquiring);
+        let mut signals = Signals::default();
+        match cause {
+            "carrier" => io.carrier = true,
+            "explicit" => signals.restart = true,
+            _ => {
+                match cause {
+                    "no-default" => p[6..8].fill(0),
+                    "no-prefix" => p[20..28].fill(0),
+                    _ => p[37] = 1, // a second /64 during the same acquisition
+                }
+                io.ra.push_back(p);
+            }
+        }
+        assert!(tick(&mut d, &mut io, 5, signals));
+        assert_eq!(
+            d.router_phase == RouterPhase::Reacquiring,
+            cause == "extra-prefix",
+            "{cause}"
+        );
+        io.carrier = false;
+        io.dhcp.push_back(lease(&d, &io, 9, 255));
+        run(&mut d, &mut io, 6);
+        io.dhcp.push_back(lease(&d, &io, 9, 0));
+        run(&mut d, &mut io, 7);
+        assert!(d.client.is_bound());
+        assert!(d.router_phase != RouterPhase::Reacquiring);
+    }
+}

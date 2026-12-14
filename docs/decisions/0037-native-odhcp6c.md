@@ -88,3 +88,63 @@
 对应调用方、实测、命令、不能离线证明的边界和回退条件见
 [证据与覆盖](../reviews/odhcp6c/README.md)。若更换客户端版本、RA 策略、
 ubus 字段或脚本合同，重新跑对应差分和设备准入，不沿用本次结论。
+
+## #39：同一链路上的 RA 触发重取，不为已具备的输入再等十秒
+
+[原报告](../reviews/odhcp6c-first-connect.md)记录的是隔离环境的 TCP 时序；
+这里验证到**脚本发布边界**，不把这两个量相等看待。报告提交 `84e1ec34`
+与 `676fdd97` 的客户端、上游对照器相同。
+
+**保留先截断再限频。** 路由寿命 1800 秒，PIO 和 RDNSS 为 5400 秒，
+相同 M/O 和前缀的两份通告相隔一秒。固定 C 版比较 5400 与剩余 1799，
+判为改变后才截断；Rust 比较有效的 1800 与 1799，按 60 秒门槛抑制。
+这是有意差异。不为了叫醒回调而把每个冗余公告变成一次更新。
+[上游差分](../../tools/testsrc/odhcp6c/verify.py)锁定第二次 changed：
+
+| 条件 | C | Rust |
+|---|---:|---:|
+| 默认截断，holdoff 60 | 1 | 0 |
+| 同输入但 `-L` | 0 | 0 |
+| 不带 RDNSS | 0 | 0 |
+| holdoff 0 | 1 | 1 |
+
+**修复的是等待逻辑。** 已有绑定收到带 M/O 的新 SLAAC 前缀后，会主动
+释放并重新获取。此时 RA 已到，新的有状态绑定不应再靠碰巧出现的第二次
+`ra-updated` 消除十秒等待。用 `Reacquiring` 表示这一轮；仍有有效的
+M/O 路由与 SLAAC 地址时，新的 `bound` 即时入队。再次增加前缀不丢失这一
+状态；失去默认路由/全部前缀、载波变化、显式重启或完成绑定会结束配对。
+其它初次绑定、无状态 `informed` 和原有延迟合并规则不变。
+
+仍通知 ubus 的 RA 订阅者。若同一次轮询已确定释放旧绑定，不启动即将作废
+的旧脚本，而由 `unbound` 接替。已绑定同时有 RA、或重新获取时同时有
+DHCP 就绪的窗口，先处理新输入再服务到期快照。自定义脚本也能观察到这项
+顺序差异。仍保留一个活动子进程、一份待处理快照和原有超时；子进程未退出
+或启动失败时不能保证马上执行。未改变重试、租期、DNS 寿命、默认 C 客户端
+或消费者的 `bound` 先 down 后 setup 合同。
+
+**反例与复查。** [调度回归](../../components/odhcp6c/src/simulation.rs)
+用生产调度器、假传输和单调虚拟时钟，真实启动本地记录脚本。t=2 已绑定，
+t=4 新 RA 触发释放，t=5 再收相同 RA 和 Advertise，t=6 重新取得 IA。
+修复前脚本期限为 t=16；修复后在 t=6 已交付带新地址、SLAAC、默认路由
+及相应 DNS 的 `bound`。双 RA、单 RA、无 RDNSS、`-L` 和零门槛五组
+均仅观察到 `unbound → bound`，到 t=22 无第二次拆除；另测载波、显式重启、
+撤路由、撤前缀与增加第二前缀。普通测试 44 项通过，外部资料驱动的一项
+由下述 verify 单独执行；原 77 组、244 条转换、259 个 ubus 投影仍受检。
+
+按[离线依赖和 SDK 环境](../reviews/odhcp6c/README.md#reproduction)，在
+x86-64 主机和 Filogic SDK/QEMU 环境各跑一次（最后一条仅后者）：
+
+```sh
+m=components/odhcp6c/Cargo.toml
+sh tools/cargo.sh test --locked --manifest-path "$m"
+sh tools/cargo.sh clippy --locked --manifest-path "$m" --all-targets -- -D warnings
+# 主机：
+python3 -B tools/testsrc/odhcp6c/verify.py "$SOURCES"
+# SDK/QEMU：
+python3 -B tools/testsrc/odhcp6c/verify.py "$SOURCES" --target --stock "$V"
+```
+
+这不是首次 TCP 缩短十秒的实测。仍需在报告的隔离拓扑，分别用原回调和原生
+消费者，对齐首次成功、之后的失败、持续可用、实际路由和回调时间轴；对端
+应答较慢、前缀或路由过期、DAD 和 netifd 执行均能改变端到端结果。
+不据此接受设备、切换默认客户端或部署。

@@ -1,6 +1,6 @@
 //! One executing hook plus one superseding snapshot. Upstream starts a new
-//! sleeping child on every update. Keep its delay/action semantics without
-//! occupying a process while coalescing or reusing an already-reaped PID.
+//! sleeping child on every update. Use the driver's timing without
+//! keeping a sleeping process or reusing an already-reaped PID.
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
@@ -13,6 +13,13 @@ const SYNC: u64 = 10000;
 const ACCUMULATE: u64 = 1000;
 const GRACE: u64 = 1000;
 
+#[derive(Clone, Copy)]
+pub(crate) enum Timing {
+    AwaitPeer,
+    Accumulate,
+    Immediate,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Plan {
     action: Action,
@@ -20,13 +27,12 @@ struct Plan {
     due: Time,
 }
 impl Plan {
-    fn new(now: Time, next: Action, first_ra: bool, previous: Option<Self>) -> Self {
+    fn new(now: Time, next: Action, timing: Timing, previous: Option<Self>) -> Self {
         let mut action = next;
-        let mut delay = match next {
-            Action::Bound | Action::Informed => SYNC,
-            Action::Router if first_ra => SYNC,
-            Action::Router => ACCUMULATE,
-            _ => 0,
+        let mut delay = match timing {
+            Timing::AwaitPeer => SYNC,
+            Timing::Accumulate => ACCUMULATE,
+            Timing::Immediate => 0,
         };
         if let Some(old) = previous {
             delay = 0;
@@ -122,7 +128,7 @@ impl Hooks {
         &mut self,
         now: Time,
         action: Action,
-        first_ra: bool,
+        timing: Timing,
         view: View<'_>,
         script: &str,
         device: &str,
@@ -133,7 +139,7 @@ impl Hooks {
             .take()
             .map(|q| q.plan)
             .or_else(|| self.active.as_ref().map(|r| r.plan));
-        let plan = Plan::new(now, action, first_ra, old);
+        let plan = Plan::new(now, action, timing, old);
         if let Some(r) = &mut self.active {
             if matches!(r.stop, Stop::None) {
                 // Only this owner ever reaps this child. It therefore
@@ -190,6 +196,17 @@ impl Hooks {
 }
 
 #[cfg(test)]
+impl Hooks {
+    // Wait on this fixture's direct child, not a wall-clock sleep or a PID poll.
+    pub(crate) fn finish_test_child(&mut self) {
+        if let Some(mut r) = self.active.take() {
+            let status = r.child.wait().unwrap();
+            assert!(status.success() || !matches!(r.stop, Stop::None));
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{client::Client, config::Dhcp, encode::Identity, ra::RouterState};
@@ -232,7 +249,7 @@ printf '%s\n' "$@" "$RA_ROUTES" "$RA_HOPLIMIT" > "$0.out"
             .submit(
                 Time(0),
                 Action::Router,
-                true,
+                Timing::AwaitPeer,
                 View::new(&c, &ra),
                 script,
                 "wan6",
@@ -266,7 +283,7 @@ printf '%s\n' "$@" "$RA_ROUTES" "$RA_HOPLIMIT" > "$0.out"
             .submit(
                 Time(11000),
                 Action::Bound,
-                false,
+                Timing::AwaitPeer,
                 View::new(&c, &ra),
                 script,
                 "wan6",
@@ -278,7 +295,7 @@ printf '%s\n' "$@" "$RA_ROUTES" "$RA_HOPLIMIT" > "$0.out"
             .submit(
                 Time(12000),
                 Action::Router,
-                false,
+                Timing::Accumulate,
                 View::new(&c, &ra),
                 script,
                 "wan6",
@@ -314,11 +331,11 @@ printf '%s\n' "$@" "$RA_ROUTES" "$RA_HOPLIMIT" > "$0.out"
         ];
         for (i, &first) in all.iter().enumerate() {
             for (j, &next) in all.iter().enumerate() {
-                let old = Plan::new(Time(0), first, false, None);
-                let plan = Plan::new(Time(50), next, false, Some(old));
+                let old = Plan::new(Time(0), first, Timing::AwaitPeer, None);
+                let plan = Plan::new(Time(50), next, Timing::AwaitPeer, Some(old));
                 assert_eq!(plan.action, if i < 5 && j >= 5 { first } else { next });
                 assert_eq!(plan.due, Time(50));
-                let third = Plan::new(Time(60), Action::Router, false, Some(plan));
+                let third = Plan::new(Time(60), Action::Router, Timing::Accumulate, Some(plan));
                 assert_eq!(third.action, if j < 5 { next } else { Action::Router });
             }
         }
@@ -335,7 +352,7 @@ printf '%s\n' "$@" "$RA_ROUTES" "$RA_HOPLIMIT" > "$0.out"
             .submit(
                 Time(0),
                 Action::Router,
-                true,
+                Timing::AwaitPeer,
                 View::new(&client, &ra),
                 path,
                 "wan6",
