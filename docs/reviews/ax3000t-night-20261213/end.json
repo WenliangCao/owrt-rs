@@ -1,0 +1,418 @@
+{
+  "appeared": 3,
+  "busy_ms_s": 25.28988404638145,
+  "counters": {
+    "ctxt": 1212823,
+    "eth0_rx_bytes": 33479869,
+    "eth0_rx_dropped": 0,
+    "eth0_rx_packets": 107254,
+    "eth0_tx_bytes": 123361788,
+    "eth0_tx_dropped": 0,
+    "eth0_tx_packets": 109794,
+    "intr": 786611,
+    "processes": 667,
+    "softirq": 1084113,
+    "wan_rx_bytes": 8103656,
+    "wan_rx_dropped": 7287,
+    "wan_rx_packets": 55811,
+    "wan_tx_bytes": 8245470,
+    "wan_tx_dropped": 0,
+    "wan_tx_packets": 12378
+  },
+  "cpu_ticks": {
+    "cpu": {
+      "irq": 291,
+      "nice": 0,
+      "softirq": 678,
+      "steal": 0,
+      "system": 1520,
+      "user": 547
+    },
+    "cpu0": {
+      "irq": 120,
+      "nice": 0,
+      "softirq": 160,
+      "steal": 0,
+      "system": 345,
+      "user": 338
+    },
+    "cpu1": {
+      "irq": 171,
+      "nice": 0,
+      "softirq": 518,
+      "steal": 0,
+      "system": 1175,
+      "user": 208
+    }
+  },
+  "endpoints": [
+    {
+      "gauges": {
+        "Cached": 36432,
+        "Dirty": 0,
+        "KernelStack": 1736,
+        "MemAvailable": 80000,
+        "MemTotal": 239024,
+        "PageTables": 772,
+        "SUnreclaim": 22160,
+        "Shmem": 112,
+        "Slab": 29952,
+        "VmallocUsed": 9660,
+        "Writeback": 0,
+        "temp_mC": 57968
+      },
+      "memory": {
+        "crond": {
+          "anon_kib": 52,
+          "count": 1,
+          "max_hwm_kib": 924,
+          "pss_kib": null
+        },
+        "dnsmasq": {
+          "anon_kib": 668,
+          "count": 2,
+          "max_hwm_kib": 2728,
+          "pss_kib": null
+        },
+        "hostapd": {
+          "anon_kib": 900,
+          "count": 2,
+          "max_hwm_kib": 4024,
+          "pss_kib": null
+        },
+        "ksoftirqd": {
+          "anon_kib": null,
+          "count": 2,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "kworker": {
+          "anon_kib": null,
+          "count": 43,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "logd": {
+          "anon_kib": 660,
+          "count": 1,
+          "max_hwm_kib": 1304,
+          "pss_kib": null
+        },
+        "mt76-tx": {
+          "anon_kib": null,
+          "count": 1,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "napi-eth": {
+          "anon_kib": null,
+          "count": 2,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "napi-wifi": {
+          "anon_kib": null,
+          "count": 6,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "netifd": {
+          "anon_kib": 244,
+          "count": 1,
+          "max_hwm_kib": 1292,
+          "pss_kib": null
+        },
+        "odhcp6c": {
+          "anon_kib": 76,
+          "count": 1,
+          "max_hwm_kib": 888,
+          "pss_kib": null
+        },
+        "odhcpd": {
+          "anon_kib": 124,
+          "count": 1,
+          "max_hwm_kib": 848,
+          "pss_kib": null
+        },
+        "other": {
+          "anon_kib": null,
+          "count": 34,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "procd": {
+          "anon_kib": 244,
+          "count": 1,
+          "max_hwm_kib": 3188,
+          "pss_kib": null
+        },
+        "rpcd": {
+          "anon_kib": 132,
+          "count": 1,
+          "max_hwm_kib": 1444,
+          "pss_kib": null
+        },
+        "ubusd": {
+          "anon_kib": 124,
+          "count": 1,
+          "max_hwm_kib": 580,
+          "pss_kib": null
+        },
+        "udhcpc": {
+          "anon_kib": 44,
+          "count": 1,
+          "max_hwm_kib": 996,
+          "pss_kib": null
+        },
+        "uhttpd": {
+          "anon_kib": 176,
+          "count": 1,
+          "max_hwm_kib": 1556,
+          "pss_kib": null
+        },
+        "wpa_supplicant": {
+          "anon_kib": 716,
+          "count": 2,
+          "max_hwm_kib": 3340,
+          "pss_kib": null
+        }
+      },
+      "span_s": 0.48
+    },
+    {
+      "gauges": {
+        "Cached": 36432,
+        "Dirty": 0,
+        "KernelStack": 1696,
+        "MemAvailable": 92368,
+        "MemTotal": 239024,
+        "PageTables": 796,
+        "SUnreclaim": 22148,
+        "Shmem": 112,
+        "Slab": 29944,
+        "VmallocUsed": 9644,
+        "Writeback": 0,
+        "temp_mC": 57664
+      },
+      "memory": {
+        "crond": {
+          "anon_kib": 52,
+          "count": 1,
+          "max_hwm_kib": 924,
+          "pss_kib": null
+        },
+        "dnsmasq": {
+          "anon_kib": 668,
+          "count": 2,
+          "max_hwm_kib": 2728,
+          "pss_kib": null
+        },
+        "hostapd": {
+          "anon_kib": 896,
+          "count": 2,
+          "max_hwm_kib": 4024,
+          "pss_kib": null
+        },
+        "ksoftirqd": {
+          "anon_kib": null,
+          "count": 2,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "kworker": {
+          "anon_kib": null,
+          "count": 40,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "logd": {
+          "anon_kib": 672,
+          "count": 1,
+          "max_hwm_kib": 1304,
+          "pss_kib": null
+        },
+        "mt76-tx": {
+          "anon_kib": null,
+          "count": 1,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "napi-eth": {
+          "anon_kib": null,
+          "count": 2,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "napi-wifi": {
+          "anon_kib": null,
+          "count": 6,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "netifd": {
+          "anon_kib": 244,
+          "count": 1,
+          "max_hwm_kib": 1292,
+          "pss_kib": null
+        },
+        "odhcp6c": {
+          "anon_kib": 76,
+          "count": 1,
+          "max_hwm_kib": 888,
+          "pss_kib": null
+        },
+        "odhcpd": {
+          "anon_kib": 124,
+          "count": 1,
+          "max_hwm_kib": 848,
+          "pss_kib": null
+        },
+        "other": {
+          "anon_kib": null,
+          "count": 34,
+          "max_hwm_kib": null,
+          "pss_kib": null
+        },
+        "procd": {
+          "anon_kib": 244,
+          "count": 1,
+          "max_hwm_kib": 3188,
+          "pss_kib": null
+        },
+        "rpcd": {
+          "anon_kib": 132,
+          "count": 1,
+          "max_hwm_kib": 1444,
+          "pss_kib": null
+        },
+        "ubusd": {
+          "anon_kib": 124,
+          "count": 1,
+          "max_hwm_kib": 580,
+          "pss_kib": null
+        },
+        "udhcpc": {
+          "anon_kib": 44,
+          "count": 1,
+          "max_hwm_kib": 996,
+          "pss_kib": null
+        },
+        "uhttpd": {
+          "anon_kib": 176,
+          "count": 1,
+          "max_hwm_kib": 1556,
+          "pss_kib": null
+        },
+        "wpa_supplicant": {
+          "anon_kib": 716,
+          "count": 2,
+          "max_hwm_kib": 3340,
+          "pss_kib": null
+        }
+      },
+      "span_s": 0.42
+    }
+  ],
+  "gone": 6,
+  "hz": 100,
+  "matched": 98,
+  "residual_ms_s": 10.345861655337865,
+  "seconds": 1200.48,
+  "stable_only": {
+    "crond": {
+      "cpu_ticks": 1,
+      "minflt": 21,
+      "waited_ticks_not_added": 3
+    },
+    "dnsmasq": {
+      "cpu_ticks": 7,
+      "minflt": 0,
+      "waited_ticks_not_added": 0
+    },
+    "hostapd": {
+      "cpu_ticks": 541,
+      "minflt": 11557,
+      "waited_ticks_not_added": 0
+    },
+    "ksoftirqd": {
+      "cpu_ticks": 3,
+      "minflt": 0,
+      "waited_ticks_not_added": 0
+    },
+    "kworker": {
+      "cpu_ticks": 266,
+      "minflt": 0,
+      "waited_ticks_not_added": 0
+    },
+    "logd": {
+      "cpu_ticks": 0,
+      "minflt": 3,
+      "waited_ticks_not_added": 0
+    },
+    "mt76-tx": {
+      "cpu_ticks": 87,
+      "minflt": 0,
+      "waited_ticks_not_added": 0
+    },
+    "napi-eth": {
+      "cpu_ticks": 65,
+      "minflt": 0,
+      "waited_ticks_not_added": 0
+    },
+    "napi-wifi": {
+      "cpu_ticks": 741,
+      "minflt": 0,
+      "waited_ticks_not_added": 0
+    },
+    "netifd": {
+      "cpu_ticks": 25,
+      "minflt": 239,
+      "waited_ticks_not_added": 1
+    },
+    "odhcp6c": {
+      "cpu_ticks": 1,
+      "minflt": 137,
+      "waited_ticks_not_added": 92
+    },
+    "odhcpd": {
+      "cpu_ticks": 2,
+      "minflt": 540,
+      "waited_ticks_not_added": 0
+    },
+    "other": {
+      "cpu_ticks": 21,
+      "minflt": 19,
+      "waited_ticks_not_added": 43
+    },
+    "procd": {
+      "cpu_ticks": 4,
+      "minflt": 149,
+      "waited_ticks_not_added": 35
+    },
+    "rpcd": {
+      "cpu_ticks": 0,
+      "minflt": 0,
+      "waited_ticks_not_added": 0
+    },
+    "ubusd": {
+      "cpu_ticks": 5,
+      "minflt": 8,
+      "waited_ticks_not_added": 0
+    },
+    "udhcpc": {
+      "cpu_ticks": 3,
+      "minflt": 0,
+      "waited_ticks_not_added": 163
+    },
+    "uhttpd": {
+      "cpu_ticks": 4,
+      "minflt": 520,
+      "waited_ticks_not_added": 105
+    },
+    "wpa_supplicant": {
+      "cpu_ticks": 18,
+      "minflt": 0,
+      "waited_ticks_not_added": 0
+    }
+  }
+}

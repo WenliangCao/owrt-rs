@@ -417,6 +417,32 @@ dnsV,answer,11 1 44 376
 dnsV,VmHWM,2156 kB
 dnsV,RssAnon,192 kB
 dnsV,stopped,
+dualE,isolated,
+dualE,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+dualE,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+dualE,sha256,1789022add0bc1b80b76c12b4a4a8e9cce15a08a2689a3a0182c71145f77c702
+dualE,sha256,4658bf0e888ed42fa98f4b55852f8aea99534e43b0f8927d96dada5edf733029
+dualE,overlap,bound4 2 1 1 0
+dualE,overlap,bound6 2 2 2 1
+dualE,overlap,renew4 2 2 2 1
+dualE,overlap,updated6 2 2 2 1
+dualE,overlap,unbound6 2 1 1 0
+dualE,overlap,bound6 2 2 2 1
+dualE,overlap,deconfig4 1 2 1 1
+dualE,overlap,unbound6 1 1 0 0
+dualM,isolated,
+dualM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+dualM,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+dualM,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+dualM,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+dualM,overlap,bound4 2 1 1 0
+dualM,overlap,bound6 2 2 2 1
+dualM,overlap,renew4 2 2 2 1
+dualM,overlap,updated6 2 2 2 1
+dualM,overlap,unbound6 2 1 1 0
+dualM,overlap,bound6 2 2 2 1
+dualM,overlap,deconfig4 1 2 1 1
+dualM,overlap,unbound6 1 1 0 0
 empty,isolated,
 expiry,isolated,
 logM,isolated,
@@ -455,6 +481,87 @@ meterV,read,92 37 128 0
 meterV,VmHWM,452 kB
 meterV,RssAnon,56 kB
 meterV,unregister-ok,
+namesH,isolated,
+namesH,sha256,770f10265eb34f9d818f0d2952ab30c29220e13d169dd7aed5a700b3edc3454f
+namesH,lookup,0 0 0 1 375
+namesH,lookup,1 1 0 1 187
+namesH,lookup,2 0 1 1 139
+namesH,lookup,3 1 1 1 128
+namesH,lookup,4 0 0 1 126
+namesH,lookup,5 1 0 1 123
+namesH,lookup,6 0 1 1 123
+namesH,lookup,7 1 1 1 118
+namesH,lookup,8 0 0 1 120
+namesH,lookup,9 1 0 1 118
+namesH,lookup,10 0 1 1 123
+namesH,lookup,11 1 1 1 122
+namesH,lookup,0 0 0 1 337
+namesH,lookup,1 1 0 0 187
+namesH,lookup,2 0 1 1 176
+namesH,lookup,3 1 1 0 199
+namesH,lookup,4 0 0 1 172
+namesH,lookup,5 1 0 0 145
+namesH,lookup,6 0 1 1 131
+namesH,lookup,7 1 1 0 124
+namesH,lookup,8 0 0 1 128
+namesH,lookup,9 1 0 0 123
+namesH,lookup,10 0 1 1 122
+namesH,lookup,11 1 1 0 120
+namesH,stopped,
+namesM,isolated,
+namesM,sha256,1864fa967e5a5c2ea4d52f8bcf6fcd793bc99dbe845a92605419886b14aadbcd
+namesM,lookup,0 0 0 1 425
+namesM,lookup,1 1 0 1 211
+namesM,lookup,2 0 1 1 174
+namesM,lookup,3 1 1 1 136
+namesM,lookup,4 0 0 1 300
+namesM,lookup,5 1 0 1 319
+namesM,lookup,6 0 1 1 223
+namesM,lookup,7 1 1 1 150
+namesM,lookup,8 0 0 1 135
+namesM,lookup,9 1 0 1 126
+namesM,lookup,10 0 1 1 123
+namesM,lookup,11 1 1 1 117
+namesM,lookup,0 0 0 1 354
+namesM,lookup,1 1 0 0 186
+namesM,lookup,2 0 1 1 145
+namesM,lookup,3 1 1 0 251
+namesM,lookup,4 0 0 1 208
+namesM,lookup,5 1 0 0 149
+namesM,lookup,6 0 1 1 134
+namesM,lookup,7 1 1 0 128
+namesM,lookup,8 0 0 1 154
+namesM,lookup,9 1 0 0 168
+namesM,lookup,10 0 1 1 137
+namesM,lookup,11 1 1 0 127
+namesM,stopped,
+namesV,isolated,
+namesV,sha256,5065a6420d1b16eb75aa83ab18c359fd9bde575996ba9f2c64be598f4177ade7
+namesV,lookup,0 0 0 1 359
+namesV,lookup,1 1 0 1 175
+namesV,lookup,2 0 1 1 131
+namesV,lookup,3 1 1 1 109
+namesV,lookup,4 0 0 1 108
+namesV,lookup,5 1 0 1 106
+namesV,lookup,6 0 1 1 104
+namesV,lookup,7 1 1 1 97
+namesV,lookup,8 0 0 1 102
+namesV,lookup,9 1 0 1 103
+namesV,lookup,10 0 1 1 102
+namesV,lookup,11 1 1 1 101
+namesV,lookup,0 0 0 1 321
+namesV,lookup,1 1 0 0 183
+namesV,lookup,2 0 1 1 267
+namesV,lookup,3 1 1 0 158
+namesV,lookup,4 0 0 1 120
+namesV,lookup,5 1 0 0 111
+namesV,lookup,6 0 1 1 112
+namesV,lookup,7 1 1 0 105
+namesV,lookup,8 0 0 1 103
+namesV,lookup,9 1 0 0 101
+namesV,lookup,10 0 1 1 105
+namesV,lookup,11 1 1 0 121
+namesV,stopped,
 pairM,isolated,
 pairM,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
 pairM,sha256,6438b640a3445956a24d5ad75581c207d9fa00252e2924f15f7b8075953e5571

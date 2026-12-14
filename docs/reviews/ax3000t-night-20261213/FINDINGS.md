@@ -67,3 +67,7 @@ U2 两侧四轮对象比较成功，network、dhcp、uci 请求和日志交付�
 ## F15 首租和续租
 
 oracle 发布根的 ip 未按要求命名 veth，改在外层隔离网络创建。单网络两端均无 ACK，改为两个独立 netns 后三组预演成功。追加查询与还原组见 [K2](peers.csv)，V、H、E、V 共四次，同一 M events、冻结 DNS，分别 BusyBox 原回调、研究 v4 原回调、BusyBox 配对回调、恢复 BusyBox 原回调。每组首次和 USR1 后累计 ACK 1、2，地址数 1、1。各验证 resolver 发布和直接访问该 DNS 的 UDP A 记录，未测系统 resolver 选路。H 与 E 单独替换，未叠加。无自动选择器、自然 T1 和重绑。板上发布根未见 veth 模块，不为夹具加载驱动。
+
+## F16 板上重叠与反查
+
+[dualM/E](board.csv) 以两逻辑接口纠正 F04 的同接口局限。8 个事件均同序，四列为 lo 上 v4、v6 地址数（含本地基线各 1）、resolver nameserver 数、v6 接口 PD 数。先撤 v6 时仍有 v4 和 1 个 DNS，恢复后撤 v4 仍有 v6 和 PD，最后退到 1/1/0/0。namesV/H/M 各 24 答，合成 hosts 第一行决定 PTR，调换重载后反查同步变化，CNAME 指向与 EDNS 计数正确。只检查固定包的字段与字节片段，未复现三 PTR 缓存轮转或所有 wire 差异。
