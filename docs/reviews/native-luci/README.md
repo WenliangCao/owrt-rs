@@ -14,12 +14,14 @@ router, account, dump, persistent disk or live WAN was used.
 | OpenWrt 25.12.6 armsr armv8 generic kernel | 2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0 |
 | rust-std 1.100.1 wasm32-unknown-unknown archive | 8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1 |
 | wasm-bindgen 0.2.130 x86_64-unknown-linux-musl archive | 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f |
-| www/cgi-bin/luci (594088 B, AArch64) | 863d014aa17981fc41b94b1cd13b839a16c7b47bbeadd113eea963e950532b48 |
+| www/cgi-bin/luci (594088 B, initial AArch64) | 863d014aa17981fc41b94b1cd13b839a16c7b47bbeadd113eea963e950532b48 |
 | www/luci-static/rs/auto.css (685 B) | d8d8b853eb3be5aeb7860fa8178f26d5ce6d638b70547d3e8737fb357c3bdb12 |
 | www/luci-static/rs/luci.js (23775 B, generated) | 6acc0e77adace596b7c099b5a38f3838187d08748038917d83acf8f2f7ac6ad5 |
-| www/luci-static/rs/luci_bg.wasm (114859 B) | f24290df0e511a08168a8f603faefbc15296b373a9fdc6e8a893c216b55c622a |
+| www/luci-static/rs/luci_bg.wasm (114859 B, initial) | f24290df0e511a08168a8f603faefbc15296b373a9fdc6e8a893c216b55c622a |
+| www/cgi-bin/luci (594088 B, follow-up AArch64) | 66777bdb9d0dfdb8279877cc899274afb8da971976082496959c0b6f3f28ce44 |
+| www/luci-static/rs/luci_bg.wasm (114930 B, follow-up) | d54a07be9da54631b4dd6d407741038e687413e751e98964a270c3298d0b91b7 |
 
-These identify one noncanonical isolated Linux CI build, not a reproducible
+These identify two noncanonical isolated Linux CI builds, not a reproducible
 product release or compressed root-size comparison. With the verified
 Filogic SDK toolchain, matching Rust targets, qemu-aarch64 and bindgen in CI:
 
@@ -45,8 +47,12 @@ sh tools/cargo.sh run --locked --manifest-path "$m" --example stage -- "$V" "$EL
 ```
 
 10/10 host and 10/10 SDK/QEMU CGI tests; stage 1/1 host; fmt and Clippy
-clean. The browser crate has no host unit tests: its behavior was exercised
-in a browser. The repository host job is not the following guest/browser lab.
+clean. Two browser poll lifecycle tests also pass on the follow-up host build.
+The repository host job is not the following guest/browser lab. Its initial
+inventory gate caught a missing nested manifest in Makefile, and its
+positive-test gate caught the absence of browser host tests. Both are now
+addressed without disabling checks. The unchanged CGI source did **not**
+produce identical ELF bytes across these two build directories.
 
 ## Differential observations
 
@@ -94,7 +100,11 @@ checks automatically performed by the build commands above.
   did not fix that; deriving initial colors from the same Bootstrap CSS
   before Wasm sets the theme did. The resource counts are not latency.
 * Separate dashboard smoke exercise with fixture data: System, Memory and
-  Storage, local time, collapse/reopen and polling pause/resume. Not
+  Storage, local time, collapse/reopen and polling pause/resume. After the
+  follow-up change, hold one real browser request, pause then resume,
+  release the old body, then return a distinct body on the next tick.
+  The stale replacement was discarded; the fresh one was displayed.
+  The login RGB CSV was unchanged with the new Wasm. Not
   pixel parity or a complete dashboard. Remaining gates include restricted
   accounts, all pages, recovery across disconnects, other browsers,
   update/rollback packaging, dependency accounting and AX3000T measurements.

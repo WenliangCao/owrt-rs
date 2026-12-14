@@ -117,14 +117,56 @@ fn toggle(event: &Event, store: Option<&Storage>) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// An in-flight response loses ownership of the view as soon as the
+/// user pauses. Resuming before it arrives must not resurrect stale data
+/// or allow a second request to overlap the first.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Ready,
+    Waiting,
+    Paused,
+    PausedWaiting,
+    Draining,
+}
+
 #[derive(Default)]
-struct Poll {
-    paused: Cell<bool>,
-    waiting: Cell<bool>,
+struct Poll(Cell<Phase>);
+
+impl Poll {
+    fn ready(&self) -> bool {
+        self.0.get() == Phase::Ready
+    }
+
+    fn sent(&self) {
+        self.0.set(Phase::Waiting);
+    }
+
+    fn toggle(&self) -> bool {
+        use Phase::*;
+        let next = match self.0.get() {
+            Ready => Paused,
+            Waiting | Draining => PausedWaiting,
+            Paused => Ready,
+            PausedWaiting => Draining,
+        };
+        self.0.set(next);
+        matches!(next, Paused | PausedWaiting)
+    }
+
+    fn finish(&self) -> bool {
+        use Phase::*;
+        let before = self.0.get();
+        self.0.set(match before {
+            PausedWaiting | Paused => Paused,
+            Ready | Waiting | Draining => Ready,
+        });
+        before == Waiting
+    }
 }
 
 fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(), JsValue> {
-    if state.paused.get() || state.waiting.get() {
+    if !state.ready() {
         return Ok(());
     }
     let req = XmlHttpRequest::new()?;
@@ -135,8 +177,7 @@ fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(),
     let target = view.clone();
     let storage = store.cloned();
     let end = Closure::<dyn FnMut(Event)>::once(move |_| {
-        task.waiting.set(false);
-        if task.paused.get() {
+        if !task.finish() {
             return;
         }
         if xhr.status() == Ok(403)
@@ -157,7 +198,7 @@ fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(),
     });
     req.set_onloadend(Some(end.as_ref().unchecked_ref()));
     req.send()?;
-    state.waiting.set(true);
+    state.sent();
     let _ = end.into_js_value();
     Ok(())
 }
@@ -187,10 +228,46 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     let _ = tick.into_js_value();
     let label = refresh.clone();
     listen(&refresh, "click", move |_| {
-        let pause = !state.paused.get();
-        state.paused.set(pause);
+        let pause = state.toggle();
         let text = label.get_attribute(if pause { "data-off" } else { "data-on" });
         label.set_text_content(text.as_deref());
         let _ = label.set_attribute("data-style", if pause { "inactive" } else { "active" });
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pause_and_immediate_resume_must_not_publish_the_old_response() {
+        let poll = Poll::default();
+        poll.sent();
+        assert!(poll.toggle());
+        assert!(!poll.toggle());
+        assert!(!poll.ready());
+        assert!(!poll.finish());
+        assert!(poll.ready());
+        poll.sent();
+        assert!(poll.finish());
+        assert!(!poll.finish());
+    }
+
+    #[test]
+    fn every_pause_during_an_outstanding_request_invalidates_it() {
+        for n in 0..=17 {
+            let poll = Poll::default();
+            poll.sent();
+            for click in 0..n {
+                assert!(!poll.ready());
+                assert_eq!(poll.toggle(), click % 2 == 0);
+            }
+            assert!(!poll.ready());
+            assert_eq!(poll.finish(), n == 0);
+            assert_eq!(poll.ready(), n % 2 == 0);
+            if n % 2 == 1 {
+                assert!(!poll.toggle());
+                assert!(poll.ready());
+            }
+        }
+    }
 }
