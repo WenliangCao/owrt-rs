@@ -13,6 +13,7 @@ const COMPONENTS: &[&str] = &[
     "ubus",
     "uci",
     "reload-config",
+    "init",
     "fstools",
     "udhcpc",
     "entropy",
@@ -43,6 +44,7 @@ const BUSINESS_ROOTS: &[&str] = &[
     "procd/src/main.rs",
     "ujail/src/lib.rs",
     "reload-config/src/main.rs",
+    "init/src/main.rs",
     "fstools/src/lib.rs",
     "fstools/src/main.rs",
     "rpcd/src/main.rs",
@@ -239,6 +241,9 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
             }
             if manifest.ends_with("benchmark/Cargo.toml") {
                 selections.push((strings(["--example", "netifd_renewal_cpu"]), "example"));
+            }
+            if manifest.ends_with("init/Cargo.toml") {
+                selections.push((strings(["--example", "monitor"]), "example"));
             }
             for (flags, label) in &feature_sets {
                 for (selection, step) in &selections {
