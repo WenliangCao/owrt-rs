@@ -79,6 +79,11 @@ fn disposition(number: i32, handler: usize) -> io::Result<SignalDisposition> {
         Ok(SignalDisposition(old))
     }
 }
+pub(crate) fn default_sigpipe() -> io::Result<SignalDisposition> {
+    // Match Command's exec path: Rust starts with SIGPIPE ignored, but an
+    // external CGI producer should see SIG_DFL when its consumer disappears.
+    disposition(13, 0)
+}
 pub fn ignore_signal(number: i32) -> io::Result<SignalDisposition> {
     disposition(number, 1)
 }

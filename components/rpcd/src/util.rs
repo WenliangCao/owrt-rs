@@ -85,47 +85,7 @@ fn canonicalize(path: &str) -> Option<String> {
     String::from_utf8(canonicalize_bytes(path.as_bytes())?).ok()
 }
 
-pub fn canonicalize_bytes(p: &[u8]) -> Option<Vec<u8>> {
-    if p.is_empty() {
-        return None;
-    }
-    let mut out: Vec<u8> = Vec::with_capacity(p.len());
-    let mut i = 0;
-    while i < p.len() {
-        if p[i] != b'/' {
-            out.push(p[i]);
-            i += 1;
-            continue;
-        }
-        if p.get(i + 1) == Some(&b'/') {
-            i += 1;
-            continue;
-        }
-        if p.get(i + 1) == Some(&b'.') {
-            if matches!(p.get(i + 2), None | Some(b'/')) {
-                i += 2;
-                continue;
-            }
-            if p.get(i + 2) == Some(&b'.') && matches!(p.get(i + 3), None | Some(b'/')) {
-                while let Some(last) = out.pop() {
-                    if last == b'/' {
-                        break;
-                    }
-                }
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b'/');
-        i += 1;
-    }
-    if out.len() > 1 && out.last() == Some(&b'/') {
-        out.pop();
-    } else if out.is_empty() {
-        out.push(b'/');
-    }
-    Some(out)
-}
+pub use owrt_ubus::file_acl::canonicalize_bytes;
 
 /// Read a text file the way the C code consumes it with fgets/strtok: byte
 /// by byte, so one non-UTF-8 byte does not make the whole file unreadable.

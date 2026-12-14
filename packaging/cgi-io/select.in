@@ -1,0 +1,93 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# The separate stock recovery executable is the unmodified OpenWrt
+# cgi-io 2026.07.21~31cb3c89-r1 (APK: GPL-2.0-or-later). Source:
+# https://sources.openwrt.org/cgi-io-2026.07.21~31cb3c89.tar.zst
+# Upstream notices for that file, not the selector:
+#
+# cgi-io - LuCI non-RPC helper
+#
+#   Copyright (C) 2013 Jo-Philipp Wich <jo@mein.io>
+#
+# Permission to use, copy, modify, and/or distribute this software for any
+# purpose with or without fee is hereby granted, provided that the above
+# copyright notice and this permission notice appear in all copies.
+#
+# THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+# WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+# MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+# ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+# WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+# ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+# OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#
+# Based on node-formidable by Felix Geisendörfer
+# Igor Afonov - afonov@gmail.com - 2012
+# MIT License - http://www.opensource.org/licenses/mit-license.php
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+# Manual, explicit selection for *future* requests. Never restart httpd
+# or retry a CGI request after a partial operation.
+set -eu
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+export PATH
+umask 077
+target=/usr/libexec/cgi-io
+stock=/usr/libexec/owrt-cgi-io/stock
+server=/usr/sbin/uhttpd
+cgi=/www/cgi-bin
+native_sha=@NATIVE@
+stock_sha=@STOCK@
+
+digest() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return 1
+    row=$(sha256sum "$1") || return 1
+    printf '%s\n' "${row%% *}"
+}
+
+case "$#:${1:-}" in
+    1:native) from=$stock_sha; to=$native_sha; source=$server ;;
+    1:stock) from=$native_sha; to=$stock_sha; source=$stock ;;
+    *) echo "Usage: owrt-select-cgi-io native|stock" >&2; exit 2 ;;
+esac
+for name in cgi-upload cgi-download cgi-backup cgi-exec; do
+    [ "$(readlink "$cgi/$name")" = ../../usr/libexec/cgi-io ] || {
+        echo "Unexpected CGI entry $name" >&2; exit 1;
+    }
+done
+[ "$(digest "$stock")" = "$stock_sha" ] || { echo "Invalid CGI recovery copy" >&2; exit 1; }
+[ "$(digest "$source")" = "$to" ] || { echo "Not the matching build" >&2; exit 1; }
+case "$(digest "$target")" in
+    "$to") echo "Already using $1 CGI"; exit 0 ;;
+    "$from") ;;
+    *) echo "Unexpected CGI helper; refusing to overwrite" >&2; exit 1 ;;
+esac
+
+dir=$(mktemp -d "$target.XXXXXXXX")
+trap 'rm -f "$dir/helper"; rmdir "$dir"' EXIT
+trap 'exit 1' HUP INT TERM
+# Pin the selected inode. Never leave a symlink to uhttpd which could
+# turn into the C daemon on a later recovery or package transaction.
+if [ "$1" = stock ] || ! ln "$source" "$dir/helper"; then
+    cp "$source" "$dir/helper"
+    chmod 755 "$dir/helper"
+fi
+[ "$(digest "$dir/helper")" = "$to" ]
+[ "$(digest "$target")" = "$from" ]
+mv -f "$dir/helper" "$target"
+[ "$(digest "$target")" = "$to" ]
+echo "Selected $1 CGI for new requests; no process restarted."

@@ -13,7 +13,9 @@ path = "src/main.rs"
 
 [dependencies]
 owrt-platform = { path = "../platform" }
-rustix = { version = "=1.1.6", features = ["event", "fs", "net", "pipe", "process", "stdio", "time"] }
+# Already linked by rustls: reuse its SHA-256 and OS entropy, not another backend.
+ring = { version = "=0.17.14", default-features = false }
+rustix = { version = "=1.1.6", features = ["event", "fs", "net", "pipe", "process", "stdio", "system", "time"] }
 owrt-ubus = { path = "../ubus" }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 

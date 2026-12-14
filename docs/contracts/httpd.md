@@ -63,6 +63,9 @@ TCP keepalive 1；最多 3 个并发脚本、100 个连接；RFC1918 过滤；�
 3. 请求体原样写入子进程 stdin；子进程 stdout 按行解析头直到空行：`Status: NNN text` 设状态；
    `Content-Length`/`Transfer-Encoding` 出现则不分块；其余头透传；然后正文按分块转发。缺省状态 200 OK。
 4. 超时 60 s 杀进程；`-t 0` 关闭脚本超时。`-n` 控制并发脚本槽，超出时排队，静态请求继续服务。
+5. [0041 原生 CGI](../decisions/0041-native-cgi-io.md) 不改变脚本槽和隔离。原包装的
+   `cgi-exec` / `cgi-backup` 成功响应须等生产者退出且输出管道 EOF（仍受原超时限制）；
+   原 C 在 CGI 内完成该等待，显式选择原生实现时由配套中继完成。其他 CGI 保留原规则。
 5. 退出时无完整头、半头、坏头、输出头前超时 → 502；spawn/exec 失败 → 500。
 
 ## 5. `/ubus` JSON-RPC 桥（ubus.c）

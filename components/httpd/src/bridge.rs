@@ -286,6 +286,24 @@ fn rpc_result(id: Json, result: Json) -> RpcResponse {
     }
 }
 
+/// Shared wire contract, not a local ACL evaluator. The JSON bridge omits
+/// scope (ubus); native CGI always supplies cgi-io or file explicitly.
+pub(crate) fn access_query(
+    sid: &[u8],
+    scope: Option<&str>,
+    object: &[u8],
+    function: &str,
+) -> BlobBuf {
+    let mut b = BlobBuf::with_capacity(96 + sid.len() + object.len() + function.len());
+    b.msg_string_bytes("ubus_rpc_session", sid);
+    if let Some(scope) = scope {
+        b.msg_string("scope", scope);
+    }
+    b.msg_string_bytes("object", object)
+        .msg_string("function", function);
+    b
+}
+
 fn allowed(
     conn: &mut Connection,
     bridge: &Bridge,
@@ -296,10 +314,7 @@ fn allowed(
     let Ok(session_id) = conn.lookup_id("session", bridge.timeout_ms) else {
         return false;
     };
-    let mut b = BlobBuf::new();
-    b.msg_string("ubus_rpc_session", sid)
-        .msg_string("object", object)
-        .msg_string("function", function);
+    let b = access_query(sid.as_bytes(), None, object.as_bytes(), function);
     match conn.invoke(session_id, "access", b.payload(), bridge.timeout_ms / 2) {
         Ok(reply) => blob::fields(&reply.fields_view())
             .any(|f| f.name == "access" && f.as_bool() == Some(true)),

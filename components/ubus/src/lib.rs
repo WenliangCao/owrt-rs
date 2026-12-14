@@ -12,6 +12,7 @@ pub mod conn;
 mod connect;
 pub mod convert;
 pub mod digest;
+pub mod file_acl;
 pub mod json;
 pub mod msg;
 pub mod readiness;

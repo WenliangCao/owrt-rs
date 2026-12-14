@@ -1,6 +1,7 @@
 //! Fixed socket options for HTTP's numeric connection snapshots. No File or
 //! TcpStream owner is fabricated for these borrowed event-loop slots.
 use crate::clock::Timeval;
+pub use crate::clock::{localtime, LocalTime};
 use std::io;
 use std::time::Duration;
 unsafe extern "C" {
@@ -74,4 +75,68 @@ pub fn set_tcp_fastopen(fd: impl std::os::fd::AsFd, queue: i32) -> io::Result<()
     } else {
         Ok(())
     }
+}
+
+/// Replace a disposable CGI process, with *no* PATH search or shell
+/// interpretation (even on ENOEXEC). The NUL-separated argv must include
+/// argv[0] and the final NUL. Returns only on error, with execve's errno.
+pub fn replace_cgi(program: &std::ffi::CStr, argv: &[u8]) -> io::Error {
+    use std::ffi::{c_char, CString};
+    use std::os::unix::ffi::OsStringExt;
+
+    unsafe extern "C" {
+        fn execve(
+            path: *const c_char,
+            args: *const *const c_char,
+            env: *const *const c_char,
+        ) -> i32;
+    }
+    if argv.last() != Some(&0) || argv.first() == Some(&0) {
+        return io::ErrorKind::InvalidInput.into();
+    }
+    let mut args: Vec<*const c_char> = argv
+        .split_inclusive(|&b| b == 0)
+        .map(|arg| arg.as_ptr().cast())
+        .collect();
+    args.push(std::ptr::null());
+    // Snapshot through std, not a borrowed libc environ that another thread
+    // could invalidate. Only the CGI environment supplied by the relay exists.
+    let mut env = Vec::new();
+    for (mut key, value) in std::env::vars_os() {
+        key.push("=");
+        key.push(value);
+        let Ok(pair) = CString::new(key.into_vec()) else {
+            return io::ErrorKind::InvalidInput.into();
+        };
+        env.push(pair);
+    }
+    let mut envp: Vec<_> = env.iter().map(|s| s.as_ptr()).collect();
+    envp.push(std::ptr::null());
+    let previous = match crate::unix::default_sigpipe() {
+        Ok(previous) => previous,
+        Err(error) => return error,
+    };
+    // SAFETY: program and env own terminated strings. The last byte check
+    // means every argv chunk, including the last, terminates in bounds.
+    // Both pointer tables have a final null. Storage is immutable and lives
+    // through this synchronous syscall; no post-fork Rust runs.
+    unsafe { execve(program.as_ptr(), args.as_ptr(), envp.as_ptr()) };
+    let error = io::Error::last_os_error();
+    let _ = crate::unix::restore_signal(13, previous);
+    error
+}
+
+/// BLKGETSIZE64: the byte count for a Linux block-device download. A caller
+/// that cannot query it may omit Content-Length and stream to EOF.
+pub fn block_bytes(fd: impl std::os::fd::AsFd) -> io::Result<u64> {
+    use std::os::fd::AsRawFd;
+    // _IOR(0x12, 114, size_t) on the supported Linux LP64 targets.
+    const BLKGETSIZE64: std::ffi::c_ulong = 0x80081272;
+    let mut bytes = 0u64;
+    // SAFETY: this fixed query writes one aligned 64-bit scalar through
+    // live storage; the descriptor remains borrowed for the synchronous call.
+    if unsafe { ioctl(fd.as_fd().as_raw_fd(), BLKGETSIZE64, &mut bytes as *mut u64) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(bytes)
 }

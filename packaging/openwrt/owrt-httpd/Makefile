@@ -37,7 +37,7 @@ define Build/Prepare
 	test -f $(OWRT_COMPONENTS_SOURCE)/httpd/Cargo.toml
 	test -f $(OWRT_COMPONENTS_SOURCE)/httpd/Cargo.lock
 	$(CP) $(OWRT_COMPONENTS_SOURCE)/httpd/Cargo.toml $(OWRT_COMPONENTS_SOURCE)/httpd/Cargo.lock $(PKG_BUILD_DIR)/httpd/
-	$(CP) $(OWRT_COMPONENTS_SOURCE)/httpd/src/*.rs $(PKG_BUILD_DIR)/httpd/src/
+	$(CP) $(OWRT_COMPONENTS_SOURCE)/httpd/src $(PKG_BUILD_DIR)/httpd/
 	$(CP) $(OWRT_COMPONENTS_SOURCE)/ubus/Cargo.toml $(PKG_BUILD_DIR)/ubus/
 	$(CP) $(OWRT_COMPONENTS_SOURCE)/ubus/src/*.rs $(PKG_BUILD_DIR)/ubus/src/
 	$(INSTALL_DIR) $(PKG_BUILD_DIR)/platform

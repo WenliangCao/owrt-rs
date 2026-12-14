@@ -27,12 +27,12 @@ check() {
 
 check 3 components/dnsmasq --bin dnsmasq-rs -- signal_wake_
 check 3 components/httpd --bin httpd-rs -- connection_tests::cancelled connection_tests::freeing connection_tests::a_full
+check 3 components/platform --lib -- procwait::
 if test "${1:-host}" = sdk; then
-    check 3 components/rpcd --bin rpcd-rs -- procwait::
     check 11 components/uci --lib -- file::read_tests::locked_stream parse::tests::
     exit 0
 fi
-check 7 components/rpcd --bin rpcd-rs -- procwait:: file::tests::descendant_holding file::tests::output_and_exit file::tests::output_over_the_cap file::tests::output_just_under
+check 4 components/rpcd --bin rpcd-rs -- file::tests::descendant_holding file::tests::output_and_exit file::tests::output_over_the_cap file::tests::output_just_under
 check 57 components/uci --
 check 4 tools/owrt-tools -- util::process_tests::timed_run
 check 1 tools/benchmark --bin owrt-benchmark -- tests::paced_launch

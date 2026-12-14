@@ -56,6 +56,8 @@ pub mod udhcpc;
 #[cfg(target_os = "linux")]
 pub mod process_owner;
 #[cfg(target_os = "linux")]
+pub mod procwait;
+#[cfg(target_os = "linux")]
 pub mod reload_signals;
 #[cfg(target_os = "linux")]
 pub mod rpcd_signals;

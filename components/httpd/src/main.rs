@@ -13,6 +13,7 @@
 mod auth;
 mod bridge;
 mod cgi;
+mod cgi_io;
 mod fast;
 mod files;
 mod http;
@@ -1308,6 +1309,11 @@ fn set_tcp_keepalive(fd: impl AsFd, interval: u64) {
 }
 
 fn main() {
+    // The four CGI symlinks run this ELF in a fresh process. Never construct
+    // a listener, TLS context or daemon state for such an invocation.
+    if let Some(code) = cgi_io::dispatch() {
+        std::process::exit(code);
+    }
     let config = match parse_args() {
         Ok(config) => config,
         Err(error) => {
