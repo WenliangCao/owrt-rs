@@ -1,0 +1,40 @@
+{
+  "standalone_host": {
+    "sequential_files_at_nofile_24": 64,
+    "broken_pipe_exit": 2,
+    "upload_read_error_exit": 4,
+    "replaced_before_200": true,
+    "replaced_before_206": true,
+    "replaced_before_416": true,
+    "signal_after_four_bytes": true
+  },
+  "standalone_guest": {
+    "sequential_files_at_nofile_24": 64,
+    "broken_pipe_exit": 2,
+    "upload_read_error_exit": 4,
+    "replaced_before_200": true,
+    "replaced_before_206": true,
+    "replaced_before_416": true,
+    "signal_after_four_bytes": true
+  },
+  "shared_host": {
+    "sequential_files_at_nofile_24": 64,
+    "broken_pipe_exit": 2,
+    "upload_read_error_exit": 4,
+    "replaced_before_200": true,
+    "replaced_before_206": true,
+    "replaced_before_416": true,
+    "signal_after_four_bytes": true,
+    "separate_process_get_bytes_each_http_https": 66304
+  },
+  "shared_guest": {
+    "sequential_files_at_nofile_24": 64,
+    "broken_pipe_exit": 2,
+    "upload_read_error_exit": 4,
+    "replaced_before_200": true,
+    "replaced_before_206": true,
+    "replaced_before_416": true,
+    "signal_after_four_bytes": true,
+    "separate_process_get_bytes_each_http_https": 66304
+  }
+}

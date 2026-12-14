@@ -1,0 +1,70 @@
+{
+  "root_sha256": "c45689d41e3de807aeefd69b91e5b479a5f6e0938053b91901e905670d8d7ec6",
+  "sdk_apk": "333ac1a66c2d616bedbb3bdf8d1d80fdf4e19f8512e0f4241bf8e865dd710930",
+  "sdk_mksquashfs": "f90939cea60780c8ec188d2dac22b2b4ac2b84cee16fb120480a5d6c5f55c5c2",
+  "elf": {
+    "server": {
+      "bytes": 1696088,
+      "sha256": "521e64f9cf6ac267ec5bab5c0c6453b2545773bf0295f4fb09a561be711957c0"
+    },
+    "command": {
+      "bytes": 1413208,
+      "sha256": "bfe268b710ab4711dfb71688318ad7d097053d5c5753a880c306ec1cbc5bb12f"
+    },
+    "suite": {
+      "bytes": 2007392,
+      "sha256": "b3146958f32ca1e13277dde8d21a143a035a9c426d8e3bf22ed9dae97773886e"
+    },
+    "stock": {
+      "bytes": 20524,
+      "sha256": "899a27bc08f58cb302ddba34ab09d0e66143cb85f3f3938681cf42379657f13c"
+    }
+  },
+  "squashfs": {
+    "baseline": {
+      "bytes": 10236496,
+      "sha256": "7456d58b40e8d724854c18b7dbb83fa7c689870226bb85b9aead81aa92f2b977"
+    },
+    "shared_installed_off": {
+      "bytes": 10370252,
+      "sha256": "49246162e61a2164777f357d7bb7713cb46911cc6e79d3ef8f7d20e2599f3f1a"
+    },
+    "shared_fallback": {
+      "bytes": 10370020,
+      "sha256": "35c0de7dadc5b28d78180bb9ec603699b77997000c71783a195df9326e80fa10"
+    },
+    "shared_no_recovery_files": {
+      "bytes": 10358316,
+      "sha256": "24097d4a327520f4f46ec7956932d3c59daf4f1ffb321a9a71d0070786d645c4"
+    },
+    "shared_experimental_provider": {
+      "bytes": 10358232,
+      "sha256": "704838590ddb755f1134bef6fd8b6bb7e39a9e33cead7064c421d6ecb24cbc74"
+    },
+    "separate_installed_off": {
+      "bytes": 10921816,
+      "sha256": "d5838c89c1eb6f3bc8c3617584905fc6d60d1f7c31716eee1269b3a1da2dcff2"
+    },
+    "separate_fallback": {
+      "bytes": 10921560,
+      "sha256": "e934c439ea89f23df085eb8b139c9d70eee1516f2b662b70d5ecc6390d37f405"
+    },
+    "separate_no_recovery_files": {
+      "bytes": 10909752,
+      "sha256": "685b9c50ec34399d29ca4b079de5db4ddb1998e13a18cc63af7592513729d68f"
+    }
+  },
+  "artifacts": {
+    "shared": {
+      "bytes": 11546,
+      "sha256": "73aab7bd5a5d0cf8ba9181e08497005b7d0a00b1b8bc4c4c3067069de465172c"
+    },
+    "experimental_provider_bytes": 1147763,
+    "separate": {
+      "bytes": 839131,
+      "sha256": "e2ef9bf80a17877633349ea32064e64fdebd93f8d0dae966de38c5d96cc52c04"
+    }
+  },
+  "consumers": "6 roots x HTTP/HTTPS: signed apk index query, missing-key rejection, retrieval argv + unmodified owut HTTP functions in ucode",
+  "recovery": "Both layouts: reject wrong modes/links/backup/unknown; idempotent native/stock; hardlink and copy; server rename; offline SDK add/del and masked-wget controls"
+}

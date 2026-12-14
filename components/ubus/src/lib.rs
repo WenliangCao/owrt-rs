@@ -7,6 +7,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![forbid(unsafe_code)]
 
+pub mod base64;
 pub mod blob;
 pub mod conn;
 mod connect;

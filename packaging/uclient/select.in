@@ -1,0 +1,116 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Original recovery command: uclient-fetch 2026.06.07~daad21fa-r1
+# Source: https://sources.openwrt.org/uclient-2026.06.07~daad21fa.tar.zst
+# /*
+#  * uclient - ustream based protocol client library
+#  *
+#  * Copyright (C) 2014 Felix Fietkau <nbd@openwrt.org>
+#  *
+#  * Permission to use, copy, modify, and/or distribute this software for any
+#  * purpose with or without fee is hereby granted, provided that the above
+#  * copyright notice and this permission notice appear in all copies.
+#  *
+#  * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+#  * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+#  * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+#  * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+#  * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+#  * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+#  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+#  */
+#
+# /* vi: set sw=4 ts=4: */
+# /*
+#  * Progress bar code.
+#  */
+# /* Original copyright notice which applies to the CONFIG_FEATURE_WGET_STATUSBAR stuff,
+#  * much of which was blatantly stolen from openssh.
+#  */
+# /*-
+#  * Copyright (c) 1992, 1993
+#  * The Regents of the University of California.  All rights reserved.
+#  *
+#  * Redistribution and use in source and binary forms, with or without
+#  * modification, are permitted provided that the following conditions
+#  * are met:
+#  * 1. Redistributions of source code must retain the above copyright
+#  *    notice, this list of conditions and the following disclaimer.
+#  * 2. Redistributions in binary form must reproduce the above copyright
+#  *    notice, this list of conditions and the following disclaimer in the
+#  *    documentation and/or other materials provided with the distribution.
+#  *
+#  * 3. BSD Advertising Clause omitted per the July 22, 1999 licensing change
+#  *    ftp://ftp.cs.berkeley.edu/pub/4bsd/README.Impt.License.Change
+#  *
+#  * 4. Neither the name of the University nor the names of its contributors
+#  *    may be used to endorse or promote products derived from this software
+#  *    without specific prior written permission.
+#  *
+#  * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+#  * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+#  * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+#  * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
+#  * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+#  * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+#  * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+#  * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+#  * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+#  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+#  * SUCH DAMAGE.
+#  */
+# Manual, explicit selection for future commands. No package or network
+# operations. Do not remove the selector package before selecting stock.
+set -eu
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+export PATH
+umask 077
+target=/bin/uclient-fetch
+stock=/usr/libexec/owrt-uclient/stock
+native=/@SOURCE@
+wget_link=/usr/bin/wget
+alternatives=/lib/apk/packages/uclient-fetch.alternatives
+stock_sha=@STOCK@
+native_sha=@NATIVE@
+
+fail() { echo "$1" >&2; exit 1; }
+digest() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return 1
+    row=$(sha256sum "$1") || return 1
+    printf '%s\n' "${row%% *}"
+}
+entry_ok() {
+    [ "$(readlink "$wget_link")" = /bin/uclient-fetch ] &&
+    [ -f "$alternatives" ] && [ ! -L "$alternatives" ] &&
+    [ "$(cat "$alternatives")" = 200:/usr/bin/wget:/bin/uclient-fetch ]
+}
+
+case "$#:${1:-}" in
+    1:native) from=$stock_sha; to=$native_sha; source=$native ;;
+    1:stock)  from=$native_sha; to=$stock_sha; source=$stock ;;
+    *) echo "Usage: owrt-select-uclient native|stock" >&2; exit 2 ;;
+esac
+dir="$target.owrt-select"
+mkdir "$dir" || fail "Selector busy; inspect stale state before retrying"
+trap 'rm -f "$dir/helper"; rmdir "$dir"' EXIT
+trap 'exit 1' HUP INT TERM
+entry_ok || fail "Unexpected wget alternative"
+[ "$(digest "$stock")" = "$stock_sha" ] || fail "Invalid recovery copy"
+[ "$(digest "$source")" = "$to" ] || fail "Not the matching executable"
+case "$(digest "$target")" in
+    "$to") echo "Already using $1 uclient-fetch"; exit 0 ;;
+    "$from") ;;
+    *) fail "Unknown uclient-fetch; refusing to overwrite" ;;
+esac
+
+# Pin the selected inode, never a symlink to a daemon that package recovery
+# could replace. The independent stock copy must never share the live inode.
+if [ "$1" = stock ] || ! ln "$source" "$dir/helper"; then
+    cp "$source" "$dir/helper"
+    chmod 755 "$dir/helper"
+fi
+[ "$(digest "$dir/helper")" = "$to" ] || fail "Invalid staged executable"
+entry_ok && [ "$(digest "$target")" = "$from" ] || fail "Entry changed during selection"
+mv -f "$dir/helper" "$target"
+[ "$(digest "$target")" = "$to" ] || fail "Selection verification failed"
+echo "Selected $1 uclient-fetch for future requests."

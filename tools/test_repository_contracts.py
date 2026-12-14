@@ -18,6 +18,18 @@ def git_paths(*args, stdin=None):
     return set(raw.split("\0")) - {""}
 
 
+def make_components(*options):
+    # Ask the same GNU make as check-target; don't approximate its append,
+    # expansion or condition semantics by inspecting the first assignment.
+    # No component, SDK or recursive recipe is started.
+    probe = ".PHONY: owrt-component-inventory\nowrt-component-inventory:\n\t$(info $(COMPONENTS))@:"
+    return subprocess.check_output(
+        ["make", "--no-print-directory", "-s", "--eval=" + probe,
+         *options, "owrt-component-inventory"],
+        cwd=ROOT, text=True,
+    ).split()
+
+
 def decision_errors(paths, index):
     # The index, not a document's age or the next available ID, conveys authority.
     # References to archived decisions use absolute URLs.
@@ -42,11 +54,17 @@ class Repository(unittest.TestCase):
         cls.tracked = git_paths("ls-files", "-z")
 
     def test_target_inventory_matches_component_manifests(self):
-        makefile = (ROOT / "Makefile").read_text()
-        names = re.search(r"^COMPONENTS := (.+)$", makefile, re.M)[1].split()
+        names = make_components("-f", "Makefile")
         components = [p for p in self.tracked if p.startswith("components/")
                       and p.endswith("/Cargo.toml") and p != "components/dnsmasq/fuzz/Cargo.toml"]
         self.assertCountEqual(components, [f"components/{name}/Cargo.toml" for name in names])
+
+    def test_target_inventory_keeps_duplicate_and_conditional_evidence(self):
+        declarations = ("COMPONENTS := one\nnested := two/shared\n"
+                        "COMPONENTS += $(nested) one\nifeq (a,b)\n"
+                        "COMPONENTS += disabled\nendif")
+        names = make_components("-f", "/dev/null", "--eval=" + declarations)
+        self.assertEqual(names, ["one", "two/shared", "one"])
 
     def test_artifacts_stay_local(self):
         # .gitignore alone does not catch already tracked or force-added files.
