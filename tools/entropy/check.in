@@ -129,17 +129,20 @@ Seed saved (/etc/urandom.seed)" ]
     chmod 0700 /tmp/.uci
     echo "config system" >/var/run/uci/system
     echo " option urandom_seed '/etc/override.seed'" >>/var/run/uci/system
-    rm -f /etc/override.seed /etc/delta.seed
+    # Unique per activation phase: an earlier log line must not satisfy
+    # a later preinit check after switching or restoring the selection.
+    delta=/etc/delta-$1.seed
+    rm -f /etc/override.seed "$delta"
     /sbin/urandom_seed
     metadata /etc/override.seed
     saved=$(inode /etc/override.seed)
-    uci -q set 'system.@system[0].urandom_seed=/etc/delta.seed'
-    [ "$(uci -q get 'system.@system[0].urandom_seed')" = /etc/delta.seed ]
+    uci -q set "system.@system[0].urandom_seed=$delta"
+    [ "$(uci -q get 'system.@system[0].urandom_seed')" = "$delta" ]
     /sbin/urandom_seed
-    metadata /etc/delta.seed
+    metadata "$delta"
     [ "$saved" = "$(inode /etc/override.seed)" ]
     /bin/sh /preload
-    dmesg | grep -q 'urandom-seed: Seeding with /etc/delta.seed'
+    dmesg | grep -Fq "urandom-seed: Seeding with $delta"
     rm -f /tmp/.uci/system /var/run/uci/system
     rmdir /var/run/uci
     say normal "$1" 13

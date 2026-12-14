@@ -109,22 +109,36 @@ static long field(pid_t pid, const char *file, const char *name)
     return value;
 }
 
+/* Accumulated process CPU before the ready-idle window. Use the
+ * per-process clock, not the wall time of ash's readiness checks. */
+static long process_ns(pid_t pid)
+{
+    clockid_t clock;
+    struct timespec value;
+    if (clock_getcpuclockid(pid, &clock) || clock_gettime(clock, &value))
+        return -1;
+    return value.tv_sec * 1000000000L + value.tv_nsec;
+}
+
 static void idle(pid_t pid, int variant)
 {
     long before = field(pid, "status", "voluntary_ctxt_switches:");
     long a = field(pid, "schedstat", "");
+    long cpu_before = process_ns(pid);
     check(kill(pid, 0) == 0);
     struct timespec t = { 2, 0 };
     while (nanosleep(&t, &t)) check(errno == EINTR);
+    long cpu_after = process_ns(pid);
     long b = field(pid, "schedstat", "");
     long after = field(pid, "status", "voluntary_ctxt_switches:");
     long rss = field(pid, "status", "VmRSS:");
     long pss = field(pid, "smaps_rollup", "Pss:");
     long high = field(pid, "status", "VmHWM:");
     check(rss > 0 && high >= rss);
-    dprintf(3, "LAB idle %d %ld %ld %ld %ld %ld\n",
+    dprintf(3, "LAB idle %d %ld %ld %ld %ld %ld %ld %ld\n",
             variant, rss, pss, high, before < 0 || after < 0 ? -1 : after-before,
-            a < 0 || b < 0 ? -1 : b-a);
+            a < 0 || b < 0 ? -1 : b-a, cpu_before,
+            cpu_before < 0 || cpu_after < 0 ? -1 : cpu_after-cpu_before);
 }
 
 int main(int argc, char **argv)

@@ -102,7 +102,7 @@ def inventory(apk, root):
         reverse[dep] = sorted(d for d, meta in info.items() if any(
             re.split("[~=<>]", key)[0] == dep for key in meta.get("depends", [])))
     require(all(set(reverse[name]) <= VERSION.keys() for name in VERSION), "new external package consumer")
-    needed, mentions = {}, {}
+    needed, mentions, rng_symbols = {}, {}, {}
     for path in sorted(root.rglob("*")):
         if path.is_symlink() or not path.is_file():
             continue
@@ -114,7 +114,18 @@ def inventory(apk, root):
         tokens = [s for s in ("urngd", "getrandom", "urandom_seed", "urandom.seed") if s.encode() in data]
         if tokens:
             mentions[name] = tokens
+            # The shipped binaries lack ELF section tables. --dyn-syms alone
+            # silently misses their imports. Use the actual dynamic segment.
+            if name in needed and "getrandom" in tokens:
+                symbols = sp.check_output(["readelf", "-W", "-sD", path], text=True)
+                rng_symbols[name] = {
+                    "absolute_cli_path": b"/usr/bin/getrandom" in data,
+                    "import": bool(re.search(r"\bUND\s+getrandom$", symbols, re.M)),
+                    "definition": bool(re.search(r"\b[0-9]+\s+getrandom$", symbols, re.M))}
+    require(rng_symbols["lib/libc.so"]["definition"] and rng_symbols["usr/sbin/dropbear"]["import"],
+            "ELF scanner missed known stripped dynamic symbols")
     return {"package_consumers": {k: len(v) for k, v in reverse.items()},
+            "getrandom_symbols": rng_symbols,
             "original": {k: info[k] for k in VERSION}, "elf_count": len(needed),
             "links": {k: needed[k] for k in ("sbin/urngd", "usr/bin/getrandom")},
             "other_needed": {lib: sum(lib in deps for p, deps in needed.items() if p not in ENTRIES)
@@ -259,7 +270,10 @@ def compare(host, root, builds, out, work):
     def capture(name, tree):
         path = work / (name + ".sq")
         result[name] = CGI["squash"](host / "bin/mksquashfs4", tree, path)
-        path.unlink()
+        # Four byte-identical (up to transport padding) full roots go
+        # straight to the isolated UBI fixture before temporary cleanup.
+        if name not in ("baseline", "installed_stock", "native_only", "control_shared"):
+            path.unlink()
         print(name, result[name]["bytes"], file=sys.stderr, flush=True)
 
     for name in ("native", "shared", "uci"):

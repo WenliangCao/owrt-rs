@@ -97,8 +97,8 @@ def validate(rows, scenario):
     fixed = []
     for row in rows:
         if row.startswith("idle "):
-            who, rss, pss, high, switches, cost = map(int, row.split()[1:])
-            require(0 < rss <= high and min(pss, switches, cost) >= -1, "bad idle counters")
+            who, rss, pss, high, switches, cost, start, delta = map(int, row.split()[1:])
+            require(0 < rss <= high and min(pss, switches, cost, start, delta) >= -1, "bad idle counters")
             fixed.append(f"idle {who}")
         else:
             fixed.append(row)

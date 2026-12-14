@@ -14,6 +14,7 @@ import compile_applets
 import firmware
 import guest
 from guest import HERE, REPO, require, sha
+import ledger
 import metrics
 import overlay
 
@@ -71,20 +72,25 @@ def compare(a, root, builds, packages, work):
     # The source tree is extracted only from the digest-verified public
     # release. Never inventory a live or previously booted filesystem.
     package.stock(a.host, a.image, root)
+    ledger.check(a.sources, root)
     layout = package.compare(a.host, root, builds, packages, work)
     write_json(a.out / "layout.json", layout)
+    return layout["profiles"]
 
 
-def guests(a, root, builds, packages):
+def guests(a, root, builds, packages, profiles):
     report = {}
     for name in ("dual", "health", "only", "baseline", "counts", "bench"):
         with reservation(a.lab_lock, name):
             rows, summary = scenario(a, root, builds, packages, name)
         (a.out / (name + ".log")).write_text("\n".join(rows) + "\n")
         report[name] = summary
-    with reservation(a.lab_lock, "pivot"):
-        report["pivot"] = overlay.verify(root, packages / "fallback-guest", a.host,
-                                         a.qemu, a.qemu_libs, a.debian_root, a.block2mtd)
+    report["pivot"] = {}
+    for mode in ("baseline", "installed_stock", "native_only", "control_shared"):
+        with reservation(a.lab_lock, "pivot-" + mode):
+            report["pivot"][mode] = overlay.verify(
+                root, root.parent / (mode + ".sq"), profiles[mode]["sha256"], mode,
+                a.qemu, a.qemu_libs, a.debian_root, a.block2mtd)
     write_json(a.out / "metrics.json", report)
     return report
 
@@ -107,8 +113,8 @@ def run(a):
         work = Path(workdir)
         root = work / "public"
         with reservation(a.lab_lock, "layout"):
-            compare(a, root, builds, packages, work)
-        guests(a, root, builds, packages)
+            profiles = compare(a, root, builds, packages, work)
+        guests(a, root, builds, packages, profiles)
     print("verified release, native+fallback, experimental native-only; no hardware claim")
 
 

@@ -4,7 +4,6 @@ Uses the fstools lane's isolated UBI fixture layout, not its implementation.
 import lzma
 import os
 from pathlib import Path
-import shutil
 import stat
 import subprocess as sp
 import tempfile
@@ -12,38 +11,14 @@ import tempfile
 from guest import Archive, HERE, require, sha
 
 KERNEL = "0c57da85c644612106cba32d3528151c73b752ad72eb0f20b898f677406e5e65"
-BLOCK = "cb5f0f331a441a96639eec15e3d21aa440e39bd2f63401b6223ebba0ddd03b5a"
+BLOCK = "fa5b22e3ca1a2ad3f2a8d03e7f32a49d6448abbf1be90b3768b6bbd9e2528223"
 MODULES = ("virtio_blk mtd mtd_blkdevs mtdblock ubi crc16 deflate zstd ubifs "
            "jffs2 overlay squashfs")
 BOOT = ["bin/busybox", "lib/libc.so", "lib/libgcc_s.so.1",
         "lib/libubox.so.20260213", "sbin/kmodloader", "lib/ld-musl-aarch64.so.1"]
 
 
-def rom(root, stage, work, mksquashfs):
-    tmp = work / "root"
-    shutil.copytree(stage, tmp, symlinks=True)
-    for d in "bin sbin etc/config tmp sys proc dev lib mnt rom overlay stage".split():
-        (tmp / d).mkdir(parents=True, exist_ok=True)
-    for name in BOOT + ["lib/libfstools.so", "sbin/mount_root", "sbin/uci",
-                        "lib/functions/preinit.sh", "lib/preinit/80_mount_root"]:
-        path = tmp / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / name, path, follow_symlinks=False)
-    for name in ("mount umount sh cat sync mv rm ln mkdir cp sleep echo grep readlink touch "
-                 "poweroff ls sha256sum dd test chmod dmesg rmdir").split():
-        (tmp / "bin" / name).symlink_to("busybox")
-    (tmp / "etc/entropy-disposable").touch()
-    (tmp / "etc/config/system").write_text("config system\n")
-    shutil.copyfile(HERE / "overlay-boot.in", tmp / "run")
-    (tmp / "run").chmod(0o755)
-    image = work / "rom.squashfs"
-    sp.check_output([mksquashfs, tmp, image, "-noappend", "-root-owned", "-comp", "xz",
-                     "-b", "256k", "-processors", "1", "-repro-time", "0", "-quiet", "-no-progress"],
-                    env={k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"})
-    return image
-
-
-def archive(root, deb, module, image):
+def archive(root, deb, module, image, mode):
     out = Archive()
     for name in "sys proc dev tmp etc new modules stage".split():
         out.add(name, stat.S_IFDIR | 0o755)
@@ -60,15 +35,23 @@ def archive(root, deb, module, image):
         path, = deb.glob("usr/lib/modules/*/kernel/**/" + mod + ".ko.xz")
         out.add("modules/" + mod + ".ko", stat.S_IFREG | 0o600, lzma.decompress(path.read_bytes()))
     out.put("modules/block2mtd.ko", module)
-    out.put("boot.sqfs", image)
+    # Preserve the measured SquashFS byte-for-byte; only the block device
+    # transport has zero tail alignment for the ROM read-back check.
+    rom = image.read_bytes()
+    require(len(rom) < 16 * 1024**2, "unexpected ROM size")
+    out.add("boot.sqfs", stat.S_IFREG | 0o400, rom + b"\0" * (-len(rom) % 4096))
+    out.put("overlay-boot", HERE / "overlay-boot.in")
     out.add("init", stat.S_IFREG | 0o755,
-            (HERE / "overlay-init.in").read_bytes().replace(b"@MODULES@", MODULES.encode()))
+            (HERE / "overlay-init.in").read_bytes().replace(b"@MODULES@", MODULES.encode())
+            .replace(b"@PROFILE@", mode.encode()))
     out.add("etc/entropy-disposable", stat.S_IFREG | 0o400)
     out.add("TRAILER!!!", 0)
     return out.data
 
 
-def verify(root, stage, host, qemu, libs, deb, module):
+def verify(root, image, digest, mode, qemu, libs, deb, module):
+    require(mode in ("baseline", "installed_stock", "native_only", "control_shared") and sha(image) == digest,
+            "different measured profile")
     kernel, = deb.glob("boot/vmlinuz-*")
     require(sha(kernel) == KERNEL and sha(module) == BLOCK, "unexpected UBI test fixture")
     results = {}
@@ -78,9 +61,8 @@ def verify(root, stage, host, qemu, libs, deb, module):
             require(os.write(disk, b"\xff" * 1048576) == 1048576, "guest disk setup")
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
-            image = rom(root, stage, work, host / "bin/mksquashfs4")
             initrd = work / "ramdisk"
-            initrd.write_bytes(archive(root, deb, module, image))
+            initrd.write_bytes(archive(root, deb, module, image, mode))
             for phase in ("first", "warm"):
                 args = [qemu, "-M", "virt", "-cpu", "cortex-a53", "-m", "256",
                         "-accel", "tcg,tb-size=16", "-nodefaults", "-display", "none",
@@ -93,13 +75,21 @@ def verify(root, stage, host, qemu, libs, deb, module):
                 if libs:
                     env["LD_LIBRARY_PATH"] = str(libs)
                 p = sp.run(args, stdin=sp.DEVNULL, stdout=sp.PIPE, check=True,
-                           env=env, pass_fds=(disk,), timeout=160)
+                           env=env, pass_fds=(disk,), timeout=240)
                 rows = [s[4:] for s in p.stdout.decode("ascii", "ignore").splitlines()
                         if s.startswith("LAB ")]
-                expected = ["disk", "rom", "source", "mounted",
-                            "selected" if phase == "first" else "warm", "ready", "durable"]
+                expected = ["disk", "rom", mode, "source", "mounted"]
+                if phase == "first" and mode == "installed_stock":
+                    expected.append("selected")
                 if phase == "warm":
-                    expected.extend(["reset_rejected", "restored"])
+                    expected.append("warm")
+                expected.extend(["ready", "durable"])
+                if phase == "warm" and mode != "baseline":
+                    if mode == "control_shared":
+                        expected.append("shared_dispatch")
+                    expected.extend(["pending_rejected", "reset_rejected"])
+                    if mode == "installed_stock":
+                        expected.append("restored")
                 require(rows == expected + ["complete"], f"UBI {phase} markers: {rows}")
                 results[phase] = rows
     finally:

@@ -18,7 +18,7 @@ echo 'LAB disk' >&3
 insmod /modules/block2mtd.ko block2mtd=/dev/vda,131072,ubi
 ubiattach -m 0
 if [ "$lab" = entropy_lab=first ]; then
-    ubimkvol /dev/ubi0 -N rootfs -s 6MiB
+    ubimkvol /dev/ubi0 -N rootfs -s 16MiB
     ubiupdatevol /dev/ubi0_0 /boot.sqfs
     ubimkvol /dev/ubi0 -N rootfs_data -m
 fi
@@ -31,5 +31,7 @@ dd if=/dev/ubi0_0 of=/tmp/verified bs=4096 count="$((length / 4096))"
 ubiblock --create /dev/ubi0_0
 mount -t squashfs -o ro /dev/ubiblock0_0 /new
 echo 'LAB rom' >&3
+/bin/busybox cp /etc/entropy-disposable /tmp/entropy-disposable
+/bin/busybox cp /overlay-boot /tmp/overlay-boot
 for d in dev sys tmp proc; do mount -o move /$d /new/$d; done
-exec switch_root /new /run "$lab"
+exec switch_root /new /bin/sh /tmp/overlay-boot "$lab" @PROFILE@

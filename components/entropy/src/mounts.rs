@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::fd::OwnedFd;
 
 const LIMIT: u64 = 256 * 1024;
+const MAX_LINE: u64 = 16 * 1024;
 const RESET: &str = ".owrt-reset-v1";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -68,16 +69,23 @@ fn classify(line: &[u8]) -> Option<Backing> {
 fn lookup(reader: impl Read, mount: u64) -> Result<Backing> {
     // Limit both aggregate I/O and allocations on malformed or unexpectedly
     // large namespaces. Kernel mount IDs are unique in this namespace.
-    let mut input = BufReader::new(reader.take(LIMIT + 1));
+    // These are short records, reopened across several ownership checks.
+    // Avoid a fresh 8 KiB allocation for every revalidation; retain the
+    // ability to span buffers, bounded before allocating an entire bad line.
+    let mut input = BufReader::with_capacity(1024, reader.take(LIMIT));
     let mut line = Vec::new();
     let prefix = format!("{mount} ");
     loop {
         line.clear();
-        let size = input.read_until(b'\n', &mut line).map_err(|_| Errno::IO)?;
+        let size = input
+            .by_ref()
+            .take(MAX_LINE + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(|_| Errno::IO)?;
         if size == 0 {
             return Err(Errno::NODEV);
         }
-        if size > 16 * 1024 || line.pop() != Some(b'\n') {
+        if size as u64 > MAX_LINE || line.pop() != Some(b'\n') {
             return Err(Errno::OVERFLOW);
         }
         if line.starts_with(prefix.as_bytes()) {
@@ -159,6 +167,25 @@ mod tests {
         for n in [1, 2, 4, 23, 112] {
             assert!(lookup(data.as_slice(), n).is_err());
         }
+    }
+
+    #[test]
+    fn short_scratch_buffer_never_splits_a_record_or_hides_a_limit() {
+        let prefix = b"12 1 0:7 / / rw,noatime ";
+        let tail = b" - ext4 /dev/vda rw\n";
+        for size in [1023, 1024, 1025, MAX_LINE as usize, MAX_LINE as usize + 1] {
+            let mut line = Vec::from(prefix.as_slice());
+            line.resize(size - tail.len(), b'x');
+            line.extend_from_slice(tail);
+            if size as u64 <= MAX_LINE {
+                assert_eq!(lookup(line.as_slice(), 12), Ok(Backing::Direct));
+            } else {
+                assert_eq!(lookup(line.as_slice(), 12), Err(Errno::OVERFLOW));
+            }
+        }
+        let mut table = b"1 x\n".repeat(LIMIT as usize / 4);
+        table.extend_from_slice(ROOT);
+        assert!(lookup(table.as_slice(), 12).is_err());
     }
 
     #[test]
