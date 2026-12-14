@@ -12,6 +12,7 @@ umask 077
 work=$(mktemp -d)
 mkdir "$work/root" "$work/bin"
 cp "$lab/ns" "$work/"
+cp "$here/night_rebind_link.sh" "$here/night_rebind_swap.sh" "$work/"
 for exe in events udhcpc-rs ubusd-rs; do cp "$lab/bin/$exe" "$work/bin/"; done
 sed '/^    mkdir "\$root\/tmp\/proto"/,$d' "$here/night_lab.sh" >"$work/lab.sh"
 cat >>"$work/lab.sh" <<'LAB'
@@ -36,7 +37,12 @@ cp "$bundle/inside.sh" "$root/tmp/inside.sh"
 unshare -n sh -c 'touch "$1/tmp/ready"; exec sleep 84' sh "$root" & other=$!
 sleep 1
 [ -f "$root/tmp/ready" ] && [ "$(nsenter -t "$other" -n ip -o link show | wc -l)" -eq 1 ] || exit 125
-ip link add trial0 type veth peer name srv netns "$other"
+if [ "${REPLACE:-0}" = 1 ]; then
+    . ./night_rebind_link.sh
+    cp night_rebind_swap.sh "$root/tmp/swap.sh"
+else
+    ip link add trial0 type veth peer name srv netns "$other"
+fi
 nsenter -t "$other" -n ip link set lo up
 nsenter -t "$other" -n ip addr add 192.0.2.1/24 dev srv
 nsenter -t "$other" -n ip link set srv up
@@ -82,7 +88,7 @@ sleep 2
 kill -0 "$worker"
 sha256sum /proc/$worker/exe
 for step in stock selected restored; do
-    if [ "$step" != stock ]; then ubus call network.interface.trial up; fi
+    if [ "$step" != stock ] && [ "${REPLACE:-0}" = 0 ]; then ubus call network.interface.trial up; fi
     for n in 1 2 3 4 5 6 7 8; do
         if ubus call network.interface.trial status | jsonfilter -e '@.up' | grep -q true; then break; fi
         sleep 1
@@ -120,6 +126,10 @@ for step in stock selected restored; do
         report "$step" released
         kill -0 "$client"
     fi
+    if [ "${REPLACE:-0}" = 1 ] && [ "$step" != restored ]; then
+        . /tmp/swap.sh
+        continue
+    fi
     ubus call network.interface.trial down
     sleep 2
     report "$step" down
@@ -134,21 +144,33 @@ sh -n inside.sh
 for variant in "$@"; do
     stock=0
     active=0
+    replace=0
+    quick=0
     case "$variant" in
         V|E) ;;
         S) stock=1;;
         V-active|E-active) active=1;;
         S-active) stock=1; active=1;;
+        V-link|E-link) replace=1;;
+        S-link) stock=1; replace=1;;
+        V-quick|E-quick) replace=1; quick=1;;
+        S-quick) stock=1; replace=1; quick=1;;
         *) exit 2;;
     esac
-    base=${variant%-active}
+    base=${variant%%-*}
     if [ "$base" = S ]; then base=V; fi
     echo selector "$variant" "$(date -u +%FT%TZ)"
     run=$(mktemp -d)
-    sudo -n env STOCK_NETIFD="$stock" ACTIVE_RELEASE="$active" timeout -k 2 80 strace -ff -o "$run/exec" -e trace=execve ./ns /bin/sh lab.sh "$image" "$work" lease "$base"
+    sudo -n env QUICK="$quick" REPLACE="$replace" STOCK_NETIFD="$stock" ACTIVE_RELEASE="$active" timeout -k 2 80 strace -ff -ttt -o "$run/exec" -e trace=execve ./ns /bin/sh lab.sh "$image" "$work" lease "$base"
     sudo -n awk '/execve\("\/lib\/netifd\/dhcp.script"/ && / = 0$/ {c++}
         /execve\("\/bin\/sh"/ && /"\/lib\/netifd\/dhcp.script"/ && / = 0$/ {s++}
         /execve\("\/sbin\/udhcpc"/ && / = 0$/ {u++}
         END {print "execs",u+0,c+0,s+0}' "$run"/exec.*
+    if [ "$replace" = 1 ]; then
+        sudo -n awk '/execve\("\/sbin\/udhcpc"/ && / = 0$/ {starts[FILENAME]=$1}
+            /\+\+\+ exited with 0/ && starts[FILENAME] {print starts[FILENAME],$1}' "$run"/exec.* | sort -n | \
+            awk '{if (NR != 1 && $1 <= stop) overlap++; if ($1 >= $2) invalid++; stop=$2}
+                 END {print "lifetimes",NR,overlap+0,invalid+0}'
+    fi
     echo complete "$variant" "$(date -u +%FT%TZ)"
 done

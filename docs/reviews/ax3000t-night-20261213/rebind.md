@@ -55,3 +55,5 @@ out=$(mktemp -d)
 echo 0 >"$out/exit"
 python3 -IB "$T/night_rebind.py" --extract "$out/summary.json" "$out/log"
 ```
+
+补充 [K6g/h 同名设备换代和自动重连](rebind-link.md)。

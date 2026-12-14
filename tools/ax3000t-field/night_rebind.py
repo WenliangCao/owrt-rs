@@ -19,7 +19,7 @@ def extract(lines):
             continue
         key = words[0]
         if key in ('variant', 'selector'):
-            assert run is None and re.fullmatch(r'[VHEBS](-(stop|pool|old|active))?', words[1])
+            assert run is None and re.fullmatch(r'[VHEBS](-(stop|pool|old|active|link|quick))?', words[1])
             run = dict(side=words[1], utc=words[2], hashes=[])
             if key == 'variant':
                 run.update(servers=[], sample={}, resolved={}, link={}, active={})
@@ -42,7 +42,11 @@ def extract(lines):
                     run[key][phase] = [float(words[2]),*map(int,words[3:])]
                 else:
                     run[key][phase] = list(map(int,words[2:]))
-            elif key in ('residual','callbacks','probe','execs'):
+            elif key == 'absent':
+                run.setdefault('absent', []).append([words[1], *map(int, words[2:-1]), words[-1]])
+            elif key == 'replaced':
+                run.setdefault('replaced', []).append(words[1])
+            elif key in ('residual', 'callbacks', 'probe', 'execs', 'lifetimes'):
                 assert key not in run
                 run[key] = list(map(int,words[1:]))
             elif key == 'status':
@@ -131,17 +135,28 @@ def verify_selector(run, artifacts):
         artifacts[hook+'dhcp.script'], artifacts[hook+'dhcpv6.script'], artifacts[daemon],
         busy, client, busy, client, busy, client, busy, busy, busy]
     assert run['execs'] == [3, 15 if active else 9, 0]
+    replacing = run['side'].endswith(('-quick', '-link'))
+    if replacing:
+        assert run['replaced'] == ['stock', 'selected']
+        if run['side'].endswith('-quick'):
+            assert 'absent' not in run and run['lifetimes'] == [3, 0, 0]
+        else:
+            assert run['absent'] == [[s, 0, 0, 0, 0, 1, 'false'] for s in ('stock', 'selected')]
+            if 'lifetimes' in run:
+                assert run['lifetimes'] == [3, 0, 0]
     steps = []
     refusals = []
     for n, name in enumerate(('stock', 'selected', 'restored')):
         acks = (1 + active)*n + 1
-        steps.append([name, 'up', acks, n, 1, 1, 1, 1])
+        releases = 0 if replacing else n
+        steps.append([name, 'up', acks, releases, 1, 1, 1, 1])
         if active:
             acks += 1
             steps.append([name, 'renewed', acks, n, 1, 1, 1, 1])
             steps.append([name, 'released', acks, n+1, 0, 0, 0, 0])
         refusals.append([len(steps), 'publish' if side == 'E' else 'notify'])
-        steps.append([name, 'down', acks, n+1, 0, 0, 0, 0])
+        if not replacing or name == 'restored':
+            steps.append([name, 'down', acks, releases + 1, 0, 0, 0, 0])
     assert run['steps'] == steps and run['refusals'] == refusals
     print(run['side'], 'selector', run['execs'], 'refused', len(refusals))
 
@@ -151,11 +166,19 @@ def audit(directory=D, runs=None):
         sys.exit('Enable assertions')
     with (directory/'artifacts.csv').open() as source:
         artifacts = {r['name']: r['sha256'] for r in csv.DictReader(source) if r['source'] != 'wanT'}
-    if runs is None:
+    archived = runs is None
+    if archived:
         runs = json.loads((directory/'rebind.json').read_text())
     main = ['V'] + [x+s for s in ('', '-stop', '-pool', '-old') for x in 'VHEBV']
     switches = ['V', 'E', 'V', 'S', 'S-active', 'V-active', 'E-active', 'S-active']
-    assert [r['side'] for r in runs] == main + switches
+    links = [s + '-' + suffix for suffix in ('link', 'quick') for s in 'VESV']
+    if archived:
+        runs += json.loads((directory/'rebind-link.json').read_text())
+    elif runs and runs[0]['side'] == 'V-link':
+        main = switches = []
+    else:
+        links = []
+    assert [r['side'] for r in runs] == main + switches + links
     for i, run in enumerate(runs):
         if i < len(main):
             verify(run, artifacts, i == 0)
