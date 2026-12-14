@@ -409,6 +409,10 @@ impl BufRead for Response {
         self.body.consume(n);
         if n > 0 && self.body.state != State::Failed {
             self.body.input.delivered(n);
+            #[cfg(target_os = "linux")]
+            if let State::Fixed(left) = self.body.state {
+                self.body.input.fixed_progress(n, left);
+            }
         }
     }
 }

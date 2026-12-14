@@ -189,6 +189,8 @@ pub(crate) struct Socket {
     timeout: Duration,
     deadline: Instant,
     observer: Option<Observer>,
+    #[cfg(target_os = "linux")]
+    ack_pending: bool,
 }
 
 impl Socket {
@@ -214,6 +216,13 @@ impl Socket {
             match op(&mut self.stream) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    // Hint only when more bytes are actually needed. Neither
+                    // progress nor correctness depends on kernel support.
+                    #[cfg(target_os = "linux")]
+                    if events == POLLIN && std::mem::take(&mut self.ack_pending) {
+                        use std::os::linux::net::TcpStreamExt;
+                        let _ = self.stream.set_quickack(true);
+                    }
                     wait(
                         &mut [watch(&self.stream, events)],
                         wake,
@@ -270,6 +279,8 @@ impl Wire {
             timeout,
             deadline: Instant::now() + timeout,
             observer: None,
+            #[cfg(target_os = "linux")]
+            ack_pending: false,
         }))
     }
 
@@ -360,7 +371,27 @@ impl BufRead for Incoming {
     }
 }
 
+// One downward crossing per fixed-length body, regardless of partial
+// consumption. Timed independently against 16/32 KiB and no hint; see
+// docs/reviews/native-uclient. This is not a buffer size or a TCP MSS.
+#[cfg(target_os = "linux")]
+fn enters_tail(delivered: usize, left: u64) -> bool {
+    const TAIL: u64 = 64 * 1024;
+    left <= TAIL && left.saturating_add(delivered as u64) > TAIL
+}
+
 impl Incoming {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn fixed_progress(&mut self, delivered: usize, left: u64) {
+        // A final TLS fragment can stall behind an outstanding ACK.
+        // Leave plaintext, small responses and ordinary waits untouched.
+        if enters_tail(delivered, left)
+            && let Self::Secure(s) = self
+        {
+            s.sock.socket().ack_pending = true;
+        }
+    }
+
     fn socket(&mut self) -> &mut Socket {
         match self {
             Self::Plain(s) => s.get_mut(),
@@ -431,6 +462,24 @@ impl Write for Wire {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn at_most_one_ack_hint_per_large_fixed_body() {
+        for size in [0_u64, 1, 65_535, 65_536, 65_537, 131_072, 1_048_576] {
+            for step in [1, 257, 4096, WINDOW as u64] {
+                let mut left = size;
+                let mut crossings = 0;
+                while left > step {
+                    left -= step;
+                    crossings += usize::from(enters_tail(step as usize, left));
+                }
+                assert_eq!(crossings, usize::from(size > 65_536));
+            }
+        }
+        assert!(!enters_tail(0, 65_536));
+        assert!(!enters_tail(1, u64::MAX - 1));
+    }
 
     #[test]
     fn candidate_family_interleaving_and_cap() {
