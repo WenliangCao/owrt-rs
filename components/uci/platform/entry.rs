@@ -14,6 +14,10 @@ pub unsafe extern "C" fn main(argc: i32, argv: *const *const std::ffi::c_char) -
         // the slices are only used during this call, before main returns.
         unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }.to_bytes()
     });
+    #[cfg(feature = "kmodloader")]
+    if args.clone().next().is_some_and(owrt_uci::kmod::is_applet) {
+        return owrt_uci::kmod::command(&args.collect::<Vec<_>>());
+    }
     #[cfg(feature = "validation")]
     if args
         .clone()

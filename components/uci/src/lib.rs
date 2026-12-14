@@ -11,6 +11,8 @@ pub mod delta;
 pub mod error;
 pub mod export;
 pub mod file;
+#[cfg(feature = "kmodloader")]
+pub mod kmod;
 pub mod model;
 pub mod ops;
 pub mod parse;
