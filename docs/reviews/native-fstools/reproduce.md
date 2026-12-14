@@ -61,7 +61,8 @@ OpenWrt armsr 6.12.112 的已得启动输入不足以组成所需 UBI/UBIFS/MTD 
 设备节点不从原镜像解到宿主。若多个任务共机，可把 `FSTOOLS_LOCK` 设成大家约定
 的同一普通文件，驱动按重编、每份压缩、每台 VM 各自取得和释放，不在外层再持同一把锁。
 默认串行；独占机器可选 `FSTOOLS_PAIRED=1`，把功能与中断两组并行（最多两个
-相互独立、只做正确性验证的 VM，共享读锁）。计时及重编仍互斥。
+相互独立、只做正确性验证的 VM，共享读锁）。每个并行进程每第三次先等已有读锁
+释放，给等候中的独占任务留出空档；计时及重编仍互斥。
 
 ```sh
 set -eu
@@ -116,3 +117,35 @@ python3 -B tools/fstools/results.py docs/reviews/native-fstools/evidence.json
 * 真实计时用同一 ROM、同一组经初装和暖启预置的盘快照；不同命令不会在真实
   用户数据或宿主文件系统上执行。形式模型不代替这些执行。运行时间、匿名内存、
   首次生成的文件系统 UUID 和虚拟内核调度不应逐字重复；复算所有配对和门槛。
+
+## 旧版本与首批成本复核
+
+[另存的诊断样本](diagnostics.json) 不替换主结果，也不改变门槛。
+有主报告时可从这里开始，只在同样的离线交叉编译环境中重放：
+
+```sh
+python3 -B tools/fstools/order.py "$WORK/report/release" > "$WORK/order.log"
+python3 -B tools/fstools/results.py docs/reviews/native-fstools/evidence.json docs/reviews/native-fstools/diagnostics.json
+```
+
+[首次执行诊断](../../../tools/fstools/order.py) 在
+[固定方法](https://github.com/WenliangCao/owrt-rs/commit/cfcb1642bd82fcf825ac31392c0ac40f8b6a3a5e)
+之后只更改临时测量根的来宾入口，不改变任何 ELF，1 次准备与 5 对启动，
+不并行计时。第二条命令无需工具链或 VM，会另核对前版计时、5 对诊断的每批
+次数、二进制和重算结果。收据只能检查内部一致性；重放才是独立的实证。
+
+* 在独立 checkout 取
+  [前一候选 bfee824](https://github.com/WenliangCao/owrt-rs/commit/bfee8240bbaadec5e0156e9893b3d4b1afbaabbe)，
+  用相同的 `sh tools/fstools/check.sh "$WORK/before"` 可重测前版 5 组；
+  该版主验证是 150 次启动，不含后加的三个无驱动相关用例。
+  以当前 checkout 的 `python3 -B tools/fstools/guest.py "$WORK/before/release/fstools-rs"`
+  在一次性虚机上充当前版负对照：first 通过，warm 应出现
+  `FS:FAIL:unexpected-stdin-consumption` 并非零退出。它不计入主验证。
+* 中间试验只为定位分配，不是可用候选。要单独复查，从当前版本的另一隔离
+  checkout 开始，保持其他源文件，用前版 `boot.rs`、去掉 `reset.rs` 新增的两行
+  `boot::require_overlay()?;` 和 `discover.rs` 中只为该检查增加的
+  `needs_initialization` 方法。运行 `python3 -B tools/fstools/build.py "$WORK/trial"`，
+  再用 `python3 -B tools/fstools/cost.py "$WORK/trial" --counters-only`；
+  同样的第二条命令把输入换成 `"$WORK/before/release"` 可对照前版另测值。
+  两次各 8 次启动，包括准备和仪表测试。**不要**用中间试验包替代正式实现，
+  不把其缺少的检查当作性能收益。

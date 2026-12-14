@@ -9,12 +9,12 @@ import sys
 import tempfile
 
 import cost
-import guest
 
 ORDER = {"decline": 8, "twice": 16, "second": 8, "double": 16, "third": 8}
 
 
 def probe(work, release):
+    import guest
     inputs = cost.inputs_for(release)
     # Modify only this copy of the test script. No changes to either applet.
     original = (guest.HERE / "guest-boot.sh").read_text()

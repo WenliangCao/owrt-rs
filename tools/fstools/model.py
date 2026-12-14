@@ -21,7 +21,7 @@ class State:
     done: bool
 
 
-def variants(mutant):
+def variants():
     # Two distinct filesystem generations. Marker None also represents
     # arbitrary old .fs_state (including pending), not a new authorization.
     for confirmation, keep, same, archive, files in product(
@@ -45,6 +45,8 @@ def advance(s, mutant):
             return []
     if not permit.binding and mutant != "ignore-binding":
         return []
+    if mutant == "retry-with-no-progress":
+        return [s]
     if permit.keep and s.archive == "upper":
         # Atomic promotion, then directory sync before the first unlink.
         return [replace(s, archive="root")]
@@ -61,11 +63,17 @@ def advance(s, mutant):
     return [replace(s, marker=None, done=True)]
 
 
+def rank(s):
+    """Well-founded order for non-fault steps, not elapsed time."""
+    return (not s.done, s.archive == "upper", s.archive != "none",
+            s.files, not s.durable_unlinks)
+
+
 def run(mutant=None):
     seen = set()
     edges = 0
     runs = 0
-    for start, keep in variants(mutant):
+    for start, keep in variants():
         runs += 1
         pending = [start]
         while pending:
@@ -83,6 +91,9 @@ def run(mutant=None):
             steps = advance(state, mutant)
             if start.authorized and not steps and not state.done:
                 return "convergence"
+            # Absence of dead ends alone would accept a retry loop.
+            if any(rank(step) >= rank(state) for step in steps):
+                return "progress"
             # Every state is a restart point. A crash with no durable change
             # is a self-loop; a finite suffix without faults must converge.
             edges += len(steps) + 1

@@ -205,11 +205,19 @@ def initramfs(rom, generic=False, profile=False, gpt=False, *, seed_contract=Fal
     return c.body
 
 
+# Separate correctness workers can overlap. Require the previous pair
+# to drain periodically so that a continuous relay of shared locks does
+# not keep exclusive builders or measurements waiting until suite end.
+PAIRED_TURNS = itertools.count()
+
+
 def boot(work, phase, kind, point=None):
     if "FSTOOLS_LOCK" in os.environ:
         with open(os.environ["FSTOOLS_LOCK"], "a") as lock:
             paired = os.environ.get("FSTOOLS_PAIRED") == "1"
             exclusive = not paired or phase.startswith(("cost-", "meter-"))
+            if not exclusive and next(PAIRED_TURNS) % 3 == 2:
+                fcntl.flock(lock, fcntl.LOCK_EX)
             fcntl.flock(lock, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
             return _boot(work, phase, kind, point)
     return _boot(work, phase, kind, point)

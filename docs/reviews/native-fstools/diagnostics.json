@@ -1,0 +1,445 @@
+{
+  "previous": {
+    "source": "bfee8240bbaadec5e0156e9893b3d4b1afbaabbe",
+    "cost": {
+      "allocations": {
+        "c": {
+          "after": {"direct_calls": 3, "requested_bytes": 331},
+          "decline": {"direct_calls": 0, "requested_bytes": 0},
+          "done": {"direct_calls": 1, "requested_bytes": 48},
+          "final": {"direct_calls": 1, "requested_bytes": 48},
+          "finish": {"direct_calls": 1, "requested_bytes": 48},
+          "first": {"direct_calls": 3, "requested_bytes": 331},
+          "reset": {"direct_calls": 4, "requested_bytes": 336},
+          "warm": {"direct_calls": 2, "requested_bytes": 60}
+        },
+        "rust": {
+          "after": {"direct_calls": 366, "requested_bytes": 68331},
+          "decline": {"direct_calls": 5, "requested_bytes": 8349},
+          "done": {"direct_calls": 88, "requested_bytes": 9047},
+          "final": {"direct_calls": 88, "requested_bytes": 9047},
+          "finish": {"direct_calls": 88, "requested_bytes": 9047},
+          "first": {"direct_calls": 182, "requested_bytes": 21089},
+          "reset": {"direct_calls": 124, "requested_bytes": 18301},
+          "warm": {"direct_calls": 165, "requested_bytes": 18119}
+        }
+      },
+      "inputs": {
+        "C/factoryreset": "ce453678d18c8c3af5afc5cff90097825895e4257e625529ca353c89790a5a10",
+        "C/mount_root": "cfd8e3104617f9e75195d4b820e2f4162344c123af3029417bd1c29c08210c8e",
+        "R/factoryreset": "efc0813d8b6fbb48b60a7a0360bf7ae11fc7f5b0763dff3d072a81b47afad85a",
+        "R/mount_root": "efc0813d8b6fbb48b60a7a0360bf7ae11fc7f5b0763dff3d072a81b47afad85a",
+        "measure": "a8b6c9b79ad1fa32bca871bf56f453d74037aa4b4409d6cf31799a371110a0a5",
+        "meter/C/factoryreset": "7f35869d20dd93317defad1bd8edb1430860078660bda79c79465a0aecaf77a6",
+        "meter/C/mount_root": "f94b3d8e21cd04001f4990d374f3193688ff59fc0e24aa30565b4f2a7d1847e8",
+        "meter/R/factoryreset": "3d89873caa76e42a238077a0035ae4456e29c635f481684c5a9ee7fcca5e03d2",
+        "meter/R/mount_root": "3d89873caa76e42a238077a0035ae4456e29c635f481684c5a9ee7fcca5e03d2"
+      },
+      "rom": "785b30ad4afaaed0799cdb81afdcdc5c6882ecb880af8c717670de9d9c94c850",
+      "samples": [
+        {
+          "again": {
+            "after": {"count": 1, "cpu_us": 254293, "involuntary": 32, "major": 0, "minor": 71, "peak_kib": 712, "system_us": 230075, "user_us": 24218, "voluntary": 191, "wall_us": 318180},
+            "decline": {"count": 8, "cpu_us": 101232, "involuntary": 24, "major": 0, "minor": 388, "peak_kib": 764, "system_us": 67513, "user_us": 33719, "voluntary": 8, "wall_us": 114690},
+            "done": {"count": 8, "cpu_us": 154914, "involuntary": 41, "major": 0, "minor": 429, "peak_kib": 772, "system_us": 105261, "user_us": 49653, "voluntary": 8, "wall_us": 171641},
+            "final": {"count": 1, "cpu_us": 63673, "involuntary": 12, "major": 0, "minor": 55, "peak_kib": 764, "system_us": 46694, "user_us": 16979, "voluntary": 1, "wall_us": 69315},
+            "finish": {"count": 1, "cpu_us": 48236, "involuntary": 12, "major": 0, "minor": 55, "peak_kib": 712, "system_us": 37900, "user_us": 10336, "voluntary": 1, "wall_us": 55938},
+            "first": {"count": 1, "cpu_us": 305157, "involuntary": 32, "major": 0, "minor": 67, "peak_kib": 712, "system_us": 269020, "user_us": 36137, "voluntary": 95, "wall_us": 353251},
+            "reset": {"count": 1, "cpu_us": 78320, "involuntary": 19, "major": 0, "minor": 75, "peak_kib": 768, "system_us": 70488, "user_us": 7832, "voluntary": 1, "wall_us": 84656},
+            "reset-cycle": {"cpu_us": 396286, "involuntary": 63, "major": 0, "minor": 201, "system_us": 347257, "user_us": 49029, "voluntary": 193, "wall_us": 472151},
+            "twice": {"count": 16, "cpu_us": 183400, "involuntary": 49, "major": 0, "minor": 770, "peak_kib": 768, "system_us": 156374, "user_us": 27026, "voluntary": 16, "wall_us": 206422},
+            "warm": {"count": 1, "cpu_us": 261788, "involuntary": 28, "major": 0, "minor": 62, "peak_kib": 712, "system_us": 236454, "user_us": 25334, "voluntary": 160, "wall_us": 328076}
+          },
+          "c": {
+            "after": {"count": 1, "cpu_us": 261970, "involuntary": 31, "major": 0, "minor": 69, "peak_kib": 756, "system_us": 229224, "user_us": 32746, "voluntary": 194, "wall_us": 320976},
+            "decline": {"count": 8, "cpu_us": 95134, "involuntary": 24, "major": 0, "minor": 395, "peak_kib": 772, "system_us": 74479, "user_us": 20655, "voluntary": 8, "wall_us": 108927},
+            "done": {"count": 8, "cpu_us": 146306, "involuntary": 39, "major": 0, "minor": 445, "peak_kib": 764, "system_us": 105470, "user_us": 40836, "voluntary": 8, "wall_us": 166148},
+            "final": {"count": 1, "cpu_us": 37915, "involuntary": 10, "major": 0, "minor": 57, "peak_kib": 716, "system_us": 37915, "user_us": 0, "voluntary": 1, "wall_us": 43237},
+            "finish": {"count": 1, "cpu_us": 36978, "involuntary": 10, "major": 0, "minor": 55, "peak_kib": 584, "system_us": 33281, "user_us": 3697, "voluntary": 1, "wall_us": 40490},
+            "first": {"count": 1, "cpu_us": 254959, "involuntary": 32, "major": 0, "minor": 64, "peak_kib": 704, "system_us": 232463, "user_us": 22496, "voluntary": 94, "wall_us": 313369},
+            "reset": {"count": 1, "cpu_us": 76178, "involuntary": 19, "major": 0, "minor": 73, "peak_kib": 588, "system_us": 72370, "user_us": 3808, "voluntary": 1, "wall_us": 81911},
+            "reset-cycle": {"cpu_us": 376063, "involuntary": 60, "major": 0, "minor": 199, "system_us": 339509, "user_us": 36554, "voluntary": 196, "wall_us": 446124},
+            "twice": {"count": 16, "cpu_us": 156819, "involuntary": 39, "major": 0, "minor": 784, "peak_kib": 772, "system_us": 123993, "user_us": 32826, "voluntary": 16, "wall_us": 178692},
+            "warm": {"count": 1, "cpu_us": 242331, "involuntary": 31, "major": 0, "minor": 61, "peak_kib": 576, "system_us": 210021, "user_us": 32310, "voluntary": 162, "wall_us": 293353}
+          },
+          "rust": {
+            "after": {"count": 1, "cpu_us": 382588, "involuntary": 48, "major": 1, "minor": 47, "peak_kib": 388, "system_us": 330234, "user_us": 52354, "voluntary": 170, "wall_us": 465350},
+            "decline": {"count": 8, "cpu_us": 118857, "involuntary": 14, "major": 1, "minor": 219, "peak_kib": 388, "system_us": 108908, "user_us": 9949, "voluntary": 10, "wall_us": 137562},
+            "done": {"count": 8, "cpu_us": 160215, "involuntary": 39, "major": 0, "minor": 235, "peak_kib": 392, "system_us": 111498, "user_us": 48717, "voluntary": 8, "wall_us": 177304},
+            "final": {"count": 1, "cpu_us": 120421, "involuntary": 37, "major": 0, "minor": 29, "peak_kib": 392, "system_us": 98527, "user_us": 21894, "voluntary": 3, "wall_us": 168204},
+            "finish": {"count": 1, "cpu_us": 93569, "involuntary": 12, "major": 0, "minor": 31, "peak_kib": 392, "system_us": 70177, "user_us": 23392, "voluntary": 2, "wall_us": 109429},
+            "first": {"count": 1, "cpu_us": 347256, "involuntary": 18, "major": 1, "minor": 31, "peak_kib": 388, "system_us": 277025, "user_us": 70231, "voluntary": 98, "wall_us": 395297},
+            "reset": {"count": 1, "cpu_us": 124394, "involuntary": 49, "major": 0, "minor": 33, "peak_kib": 388, "system_us": 101480, "user_us": 22914, "voluntary": 1, "wall_us": 171812},
+            "reset-cycle": {"cpu_us": 627403, "involuntary": 134, "major": 1, "minor": 109, "system_us": 530241, "user_us": 97162, "voluntary": 174, "wall_us": 805366},
+            "twice": {"count": 16, "cpu_us": 77491, "involuntary": 19, "major": 0, "minor": 429, "peak_kib": 388, "system_us": 72915, "user_us": 4576, "voluntary": 16, "wall_us": 97340},
+            "warm": {"count": 1, "cpu_us": 346943, "involuntary": 20, "major": 1, "minor": 31, "peak_kib": 388, "system_us": 308864, "user_us": 38079, "voluntary": 163, "wall_us": 514602}
+          }
+        },
+        {
+          "again": {
+            "after": {"count": 1, "cpu_us": 320831, "involuntary": 37, "major": 0, "minor": 68, "peak_kib": 712, "system_us": 276159, "user_us": 44672, "voluntary": 194, "wall_us": 374807},
+            "decline": {"count": 8, "cpu_us": 93509, "involuntary": 23, "major": 0, "minor": 375, "peak_kib": 764, "system_us": 68732, "user_us": 24777, "voluntary": 8, "wall_us": 109767},
+            "done": {"count": 8, "cpu_us": 146268, "involuntary": 37, "major": 0, "minor": 428, "peak_kib": 772, "system_us": 116979, "user_us": 29289, "voluntary": 8, "wall_us": 163197},
+            "final": {"count": 1, "cpu_us": 46533, "involuntary": 12, "major": 0, "minor": 55, "peak_kib": 716, "system_us": 34900, "user_us": 11633, "voluntary": 1, "wall_us": 52214},
+            "finish": {"count": 1, "cpu_us": 44506, "involuntary": 10, "major": 0, "minor": 52, "peak_kib": 768, "system_us": 22253, "user_us": 22253, "voluntary": 1, "wall_us": 50088},
+            "first": {"count": 1, "cpu_us": 249288, "involuntary": 30, "major": 0, "minor": 63, "peak_kib": 576, "system_us": 229813, "user_us": 19475, "voluntary": 94, "wall_us": 288245},
+            "reset": {"count": 1, "cpu_us": 77045, "involuntary": 19, "major": 0, "minor": 74, "peak_kib": 772, "system_us": 65489, "user_us": 11556, "voluntary": 1, "wall_us": 84309},
+            "reset-cycle": {"cpu_us": 444409, "involuntary": 68, "major": 0, "minor": 197, "system_us": 376548, "user_us": 67861, "voluntary": 196, "wall_us": 511330},
+            "twice": {"count": 16, "cpu_us": 174323, "involuntary": 48, "major": 0, "minor": 771, "peak_kib": 768, "system_us": 145692, "user_us": 28631, "voluntary": 16, "wall_us": 198112},
+            "warm": {"count": 1, "cpu_us": 271099, "involuntary": 33, "major": 0, "minor": 65, "peak_kib": 672, "system_us": 238729, "user_us": 32370, "voluntary": 162, "wall_us": 333043}
+          },
+          "c": {
+            "after": {"count": 1, "cpu_us": 278123, "involuntary": 31, "major": 0, "minor": 70, "peak_kib": 704, "system_us": 253939, "user_us": 24184, "voluntary": 194, "wall_us": 393530},
+            "decline": {"count": 8, "cpu_us": 86692, "involuntary": 22, "major": 0, "minor": 390, "peak_kib": 768, "system_us": 56814, "user_us": 29878, "voluntary": 8, "wall_us": 97818},
+            "done": {"count": 8, "cpu_us": 145631, "involuntary": 39, "major": 0, "minor": 424, "peak_kib": 772, "system_us": 119962, "user_us": 25669, "voluntary": 8, "wall_us": 158691},
+            "final": {"count": 1, "cpu_us": 41287, "involuntary": 11, "major": 0, "minor": 53, "peak_kib": 756, "system_us": 37534, "user_us": 3753, "voluntary": 1, "wall_us": 45068},
+            "finish": {"count": 1, "cpu_us": 66392, "involuntary": 15, "major": 0, "minor": 56, "peak_kib": 712, "system_us": 47950, "user_us": 18442, "voluntary": 1, "wall_us": 73214},
+            "first": {"count": 1, "cpu_us": 297391, "involuntary": 32, "major": 0, "minor": 63, "peak_kib": 760, "system_us": 269635, "user_us": 27756, "voluntary": 94, "wall_us": 344163},
+            "reset": {"count": 1, "cpu_us": 71931, "involuntary": 18, "major": 0, "minor": 72, "peak_kib": 588, "system_us": 60574, "user_us": 11357, "voluntary": 1, "wall_us": 77591},
+            "reset-cycle": {"cpu_us": 391341, "involuntary": 60, "major": 0, "minor": 195, "system_us": 352047, "user_us": 39294, "voluntary": 196, "wall_us": 516189},
+            "twice": {"count": 16, "cpu_us": 162134, "involuntary": 41, "major": 0, "minor": 784, "peak_kib": 764, "system_us": 127824, "user_us": 34310, "voluntary": 16, "wall_us": 186737},
+            "warm": {"count": 1, "cpu_us": 236391, "involuntary": 28, "major": 0, "minor": 64, "peak_kib": 712, "system_us": 220632, "user_us": 15759, "voluntary": 162, "wall_us": 293072}
+          },
+          "rust": {
+            "after": {"count": 1, "cpu_us": 399347, "involuntary": 82, "major": 1, "minor": 49, "peak_kib": 388, "system_us": 351900, "user_us": 47447, "voluntary": 167, "wall_us": 471406},
+            "decline": {"count": 8, "cpu_us": 119213, "involuntary": 12, "major": 1, "minor": 213, "peak_kib": 388, "system_us": 111278, "user_us": 7935, "voluntary": 10, "wall_us": 135816},
+            "done": {"count": 8, "cpu_us": 149835, "involuntary": 34, "major": 0, "minor": 245, "peak_kib": 392, "system_us": 98282, "user_us": 51553, "voluntary": 8, "wall_us": 166681},
+            "final": {"count": 1, "cpu_us": 114050, "involuntary": 36, "major": 0, "minor": 30, "peak_kib": 392, "system_us": 59137, "user_us": 54913, "voluntary": 2, "wall_us": 160071},
+            "finish": {"count": 1, "cpu_us": 121814, "involuntary": 16, "major": 0, "minor": 32, "peak_kib": 392, "system_us": 93391, "user_us": 28423, "voluntary": 1, "wall_us": 134093},
+            "first": {"count": 1, "cpu_us": 421451, "involuntary": 19, "major": 1, "minor": 30, "peak_kib": 388, "system_us": 355983, "user_us": 65468, "voluntary": 95, "wall_us": 486910},
+            "reset": {"count": 1, "cpu_us": 162606, "involuntary": 44, "major": 0, "minor": 34, "peak_kib": 388, "system_us": 139377, "user_us": 23229, "voluntary": 2, "wall_us": 216697},
+            "reset-cycle": {"cpu_us": 676003, "involuntary": 162, "major": 1, "minor": 113, "system_us": 550414, "user_us": 125589, "voluntary": 171, "wall_us": 848174},
+            "twice": {"count": 16, "cpu_us": 89444, "involuntary": 23, "major": 0, "minor": 439, "peak_kib": 260, "system_us": 82822, "user_us": 6622, "voluntary": 16, "wall_us": 111546},
+            "warm": {"count": 1, "cpu_us": 330276, "involuntary": 23, "major": 1, "minor": 30, "peak_kib": 388, "system_us": 283094, "user_us": 47182, "voluntary": 164, "wall_us": 395980}
+          }
+        },
+        {
+          "again": {
+            "after": {"count": 1, "cpu_us": 365019, "involuntary": 39, "major": 0, "minor": 66, "peak_kib": 576, "system_us": 335984, "user_us": 29035, "voluntary": 188, "wall_us": 467202},
+            "decline": {"count": 8, "cpu_us": 107777, "involuntary": 29, "major": 0, "minor": 402, "peak_kib": 772, "system_us": 90194, "user_us": 17583, "voluntary": 8, "wall_us": 124005},
+            "done": {"count": 8, "cpu_us": 183516, "involuntary": 48, "major": 0, "minor": 423, "peak_kib": 772, "system_us": 127585, "user_us": 55931, "voluntary": 8, "wall_us": 205000},
+            "final": {"count": 1, "cpu_us": 23034, "involuntary": 6, "major": 0, "minor": 53, "peak_kib": 756, "system_us": 19195, "user_us": 3839, "voluntary": 1, "wall_us": 24757},
+            "finish": {"count": 1, "cpu_us": 45372, "involuntary": 11, "major": 0, "minor": 54, "peak_kib": 768, "system_us": 37810, "user_us": 7562, "voluntary": 1, "wall_us": 51283},
+            "first": {"count": 1, "cpu_us": 291488, "involuntary": 32, "major": 0, "minor": 63, "peak_kib": 764, "system_us": 268169, "user_us": 23319, "voluntary": 95, "wall_us": 347775},
+            "reset": {"count": 1, "cpu_us": 108738, "involuntary": 24, "major": 0, "minor": 72, "peak_kib": 716, "system_us": 104989, "user_us": 3749, "voluntary": 2, "wall_us": 129752},
+            "reset-cycle": {"cpu_us": 496791, "involuntary": 69, "major": 0, "minor": 191, "system_us": 460168, "user_us": 36623, "voluntary": 191, "wall_us": 621711},
+            "twice": {"count": 16, "cpu_us": 193042, "involuntary": 52, "major": 0, "minor": 774, "peak_kib": 772, "system_us": 164426, "user_us": 28616, "voluntary": 16, "wall_us": 216171},
+            "warm": {"count": 1, "cpu_us": 269310, "involuntary": 35, "major": 0, "minor": 62, "peak_kib": 756, "system_us": 236667, "user_us": 32643, "voluntary": 160, "wall_us": 330693}
+          },
+          "c": {
+            "after": {"count": 1, "cpu_us": 268951, "involuntary": 32, "major": 0, "minor": 67, "peak_kib": 704, "system_us": 237310, "user_us": 31641, "voluntary": 192, "wall_us": 331838},
+            "decline": {"count": 8, "cpu_us": 100674, "involuntary": 27, "major": 0, "minor": 380, "peak_kib": 768, "system_us": 81033, "user_us": 19641, "voluntary": 8, "wall_us": 115478},
+            "done": {"count": 8, "cpu_us": 159855, "involuntary": 42, "major": 0, "minor": 435, "peak_kib": 768, "system_us": 116530, "user_us": 43325, "voluntary": 8, "wall_us": 180754},
+            "final": {"count": 1, "cpu_us": 35975, "involuntary": 10, "major": 0, "minor": 55, "peak_kib": 716, "system_us": 32378, "user_us": 3597, "voluntary": 1, "wall_us": 40417},
+            "finish": {"count": 1, "cpu_us": 39849, "involuntary": 10, "major": 0, "minor": 54, "peak_kib": 712, "system_us": 32604, "user_us": 7245, "voluntary": 1, "wall_us": 43960},
+            "first": {"count": 1, "cpu_us": 241496, "involuntary": 28, "major": 0, "minor": 67, "peak_kib": 712, "system_us": 225124, "user_us": 16372, "voluntary": 94, "wall_us": 284770},
+            "reset": {"count": 1, "cpu_us": 89852, "involuntary": 21, "major": 0, "minor": 73, "peak_kib": 768, "system_us": 82039, "user_us": 7813, "voluntary": 1, "wall_us": 97774},
+            "reset-cycle": {"cpu_us": 394778, "involuntary": 63, "major": 0, "minor": 195, "system_us": 351727, "user_us": 43051, "voluntary": 194, "wall_us": 470029},
+            "twice": {"count": 16, "cpu_us": 189712, "involuntary": 48, "major": 0, "minor": 787, "peak_kib": 772, "system_us": 151758, "user_us": 37954, "voluntary": 16, "wall_us": 215235},
+            "warm": {"count": 1, "cpu_us": 276405, "involuntary": 33, "major": 0, "minor": 62, "peak_kib": 704, "system_us": 255466, "user_us": 20939, "voluntary": 160, "wall_us": 339379}
+          },
+          "rust": {
+            "after": {"count": 1, "cpu_us": 378594, "involuntary": 69, "major": 1, "minor": 49, "peak_kib": 388, "system_us": 331758, "user_us": 46836, "voluntary": 168, "wall_us": 456694},
+            "decline": {"count": 8, "cpu_us": 117503, "involuntary": 16, "major": 1, "minor": 204, "peak_kib": 260, "system_us": 105579, "user_us": 11924, "voluntary": 10, "wall_us": 136325},
+            "done": {"count": 8, "cpu_us": 148570, "involuntary": 36, "major": 0, "minor": 237, "peak_kib": 392, "system_us": 118910, "user_us": 29660, "voluntary": 8, "wall_us": 165228},
+            "final": {"count": 1, "cpu_us": 113729, "involuntary": 31, "major": 0, "minor": 30, "peak_kib": 392, "system_us": 93051, "user_us": 20678, "voluntary": 3, "wall_us": 171951},
+            "finish": {"count": 1, "cpu_us": 106051, "involuntary": 16, "major": 0, "minor": 29, "peak_kib": 392, "system_us": 82484, "user_us": 23567, "voluntary": 1, "wall_us": 116771},
+            "first": {"count": 1, "cpu_us": 339104, "involuntary": 18, "major": 1, "minor": 31, "peak_kib": 388, "system_us": 292331, "user_us": 46773, "voluntary": 98, "wall_us": 388320},
+            "reset": {"count": 1, "cpu_us": 116546, "involuntary": 42, "major": 0, "minor": 31, "peak_kib": 388, "system_us": 88293, "user_us": 28253, "voluntary": 2, "wall_us": 171153},
+            "reset-cycle": {"cpu_us": 608869, "involuntary": 142, "major": 1, "minor": 110, "system_us": 513102, "user_us": 95767, "voluntary": 173, "wall_us": 799798},
+            "twice": {"count": 16, "cpu_us": 78342, "involuntary": 23, "major": 0, "minor": 412, "peak_kib": 260, "system_us": 70587, "user_us": 7755, "voluntary": 16, "wall_us": 97268},
+            "warm": {"count": 1, "cpu_us": 398001, "involuntary": 25, "major": 1, "minor": 31, "peak_kib": 388, "system_us": 338892, "user_us": 59109, "voluntary": 164, "wall_us": 460672}
+          }
+        },
+        {
+          "again": {
+            "after": {"count": 1, "cpu_us": 263889, "involuntary": 30, "major": 0, "minor": 68, "peak_kib": 708, "system_us": 236319, "user_us": 27570, "voluntary": 193, "wall_us": 316857},
+            "decline": {"count": 8, "cpu_us": 327739, "involuntary": 50, "major": 0, "minor": 374, "peak_kib": 772, "system_us": 251116, "user_us": 76623, "voluntary": 8, "wall_us": 359600},
+            "done": {"count": 8, "cpu_us": 261820, "involuntary": 67, "major": 0, "minor": 428, "peak_kib": 772, "system_us": 224386, "user_us": 37434, "voluntary": 8, "wall_us": 304770},
+            "final": {"count": 1, "cpu_us": 42467, "involuntary": 11, "major": 0, "minor": 57, "peak_kib": 716, "system_us": 38607, "user_us": 3860, "voluntary": 1, "wall_us": 47468},
+            "finish": {"count": 1, "cpu_us": 44597, "involuntary": 11, "major": 0, "minor": 53, "peak_kib": 764, "system_us": 33448, "user_us": 11149, "voluntary": 1, "wall_us": 51754},
+            "first": {"count": 1, "cpu_us": 255995, "involuntary": 31, "major": 0, "minor": 63, "peak_kib": 576, "system_us": 235996, "user_us": 19999, "voluntary": 96, "wall_us": 308063},
+            "reset": {"count": 1, "cpu_us": 116081, "involuntary": 25, "major": 0, "minor": 73, "peak_kib": 776, "system_us": 104848, "user_us": 11233, "voluntary": 1, "wall_us": 128852},
+            "reset-cycle": {"cpu_us": 422437, "involuntary": 66, "major": 0, "minor": 198, "system_us": 379774, "user_us": 42663, "voluntary": 195, "wall_us": 493177},
+            "twice": {"count": 16, "cpu_us": 215922, "involuntary": 53, "major": 0, "minor": 785, "peak_kib": 768, "system_us": 173285, "user_us": 42637, "voluntary": 16, "wall_us": 246803},
+            "warm": {"count": 1, "cpu_us": 391313, "involuntary": 38, "major": 0, "minor": 63, "peak_kib": 712, "system_us": 375503, "user_us": 15810, "voluntary": 158, "wall_us": 479984}
+          },
+          "c": {
+            "after": {"count": 1, "cpu_us": 292751, "involuntary": 37, "major": 0, "minor": 71, "peak_kib": 708, "system_us": 268690, "user_us": 24061, "voluntary": 45, "wall_us": 343789},
+            "decline": {"count": 8, "cpu_us": 91052, "involuntary": 24, "major": 0, "minor": 375, "peak_kib": 772, "system_us": 71503, "user_us": 19549, "voluntary": 8, "wall_us": 102340},
+            "done": {"count": 8, "cpu_us": 144283, "involuntary": 36, "major": 0, "minor": 423, "peak_kib": 764, "system_us": 112051, "user_us": 32232, "voluntary": 8, "wall_us": 159381},
+            "final": {"count": 1, "cpu_us": 38542, "involuntary": 10, "major": 0, "minor": 54, "peak_kib": 584, "system_us": 30834, "user_us": 7708, "voluntary": 1, "wall_us": 42178},
+            "finish": {"count": 1, "cpu_us": 45548, "involuntary": 13, "major": 0, "minor": 53, "peak_kib": 772, "system_us": 35037, "user_us": 10511, "voluntary": 1, "wall_us": 51869},
+            "first": {"count": 1, "cpu_us": 377934, "involuntary": 44, "major": 0, "minor": 67, "peak_kib": 708, "system_us": 319491, "user_us": 58443, "voluntary": 95, "wall_us": 446493},
+            "reset": {"count": 1, "cpu_us": 67726, "involuntary": 16, "major": 0, "minor": 72, "peak_kib": 772, "system_us": 55775, "user_us": 11951, "voluntary": 1, "wall_us": 74000},
+            "reset-cycle": {"cpu_us": 399019, "involuntary": 63, "major": 0, "minor": 197, "system_us": 355299, "user_us": 43720, "voluntary": 47, "wall_us": 459967},
+            "twice": {"count": 16, "cpu_us": 159030, "involuntary": 43, "major": 0, "minor": 765, "peak_kib": 772, "system_us": 144180, "user_us": 14850, "voluntary": 16, "wall_us": 182378},
+            "warm": {"count": 1, "cpu_us": 256098, "involuntary": 31, "major": 0, "minor": 62, "peak_kib": 712, "system_us": 232459, "user_us": 23639, "voluntary": 162, "wall_us": 332090}
+          },
+          "rust": {
+            "after": {"count": 1, "cpu_us": 420483, "involuntary": 92, "major": 1, "minor": 50, "peak_kib": 388, "system_us": 362083, "user_us": 58400, "voluntary": 168, "wall_us": 514695},
+            "decline": {"count": 8, "cpu_us": 126418, "involuntary": 16, "major": 1, "minor": 212, "peak_kib": 260, "system_us": 105567, "user_us": 20851, "voluntary": 10, "wall_us": 144562},
+            "done": {"count": 8, "cpu_us": 154742, "involuntary": 37, "major": 0, "minor": 236, "peak_kib": 392, "system_us": 108443, "user_us": 46299, "voluntary": 8, "wall_us": 174818},
+            "final": {"count": 1, "cpu_us": 92997, "involuntary": 35, "major": 0, "minor": 31, "peak_kib": 392, "system_us": 64383, "user_us": 28614, "voluntary": 2, "wall_us": 132437},
+            "finish": {"count": 1, "cpu_us": 105448, "involuntary": 14, "major": 0, "minor": 29, "peak_kib": 392, "system_us": 85170, "user_us": 20278, "voluntary": 1, "wall_us": 114675},
+            "first": {"count": 1, "cpu_us": 393269, "involuntary": 19, "major": 1, "minor": 29, "peak_kib": 388, "system_us": 329711, "user_us": 63558, "voluntary": 96, "wall_us": 450587},
+            "reset": {"count": 1, "cpu_us": 121569, "involuntary": 42, "major": 0, "minor": 33, "peak_kib": 388, "system_us": 99466, "user_us": 22103, "voluntary": 2, "wall_us": 178387},
+            "reset-cycle": {"cpu_us": 635049, "involuntary": 169, "major": 1, "minor": 114, "system_us": 525932, "user_us": 109117, "voluntary": 172, "wall_us": 825519},
+            "twice": {"count": 16, "cpu_us": 101598, "involuntary": 27, "major": 0, "minor": 412, "peak_kib": 260, "system_us": 88990, "user_us": 12608, "voluntary": 16, "wall_us": 123718},
+            "warm": {"count": 1, "cpu_us": 391015, "involuntary": 28, "major": 1, "minor": 31, "peak_kib": 388, "system_us": 351116, "user_us": 39899, "voluntary": 158, "wall_us": 455542}
+          }
+        },
+        {
+          "again": {
+            "after": {"count": 1, "cpu_us": 275722, "involuntary": 36, "major": 0, "minor": 66, "peak_kib": 576, "system_us": 247339, "user_us": 28383, "voluntary": 196, "wall_us": 351304},
+            "decline": {"count": 8, "cpu_us": 95986, "involuntary": 25, "major": 0, "minor": 395, "peak_kib": 772, "system_us": 76024, "user_us": 19962, "voluntary": 8, "wall_us": 108444},
+            "done": {"count": 8, "cpu_us": 139898, "involuntary": 36, "major": 0, "minor": 427, "peak_kib": 772, "system_us": 116366, "user_us": 23532, "voluntary": 8, "wall_us": 153704},
+            "final": {"count": 1, "cpu_us": 37587, "involuntary": 10, "major": 0, "minor": 55, "peak_kib": 716, "system_us": 26311, "user_us": 11276, "voluntary": 1, "wall_us": 41187},
+            "finish": {"count": 1, "cpu_us": 78872, "involuntary": 16, "major": 0, "minor": 52, "peak_kib": 772, "system_us": 56963, "user_us": 21909, "voluntary": 1, "wall_us": 88668},
+            "first": {"count": 1, "cpu_us": 241292, "involuntary": 26, "major": 0, "minor": 65, "peak_kib": 712, "system_us": 220491, "user_us": 20801, "voluntary": 95, "wall_us": 290675},
+            "reset": {"count": 1, "cpu_us": 71463, "involuntary": 17, "major": 0, "minor": 75, "peak_kib": 716, "system_us": 63523, "user_us": 7940, "voluntary": 2, "wall_us": 82920},
+            "reset-cycle": {"cpu_us": 384772, "involuntary": 63, "major": 0, "minor": 196, "system_us": 337173, "user_us": 47599, "voluntary": 199, "wall_us": 475411},
+            "twice": {"count": 16, "cpu_us": 175379, "involuntary": 45, "major": 0, "minor": 787, "peak_kib": 772, "system_us": 136659, "user_us": 38720, "voluntary": 16, "wall_us": 200313},
+            "warm": {"count": 1, "cpu_us": 248884, "involuntary": 34, "major": 0, "minor": 64, "peak_kib": 708, "system_us": 222882, "user_us": 26002, "voluntary": 158, "wall_us": 310715}
+          },
+          "c": {
+            "after": {"count": 1, "cpu_us": 283469, "involuntary": 36, "major": 0, "minor": 68, "peak_kib": 760, "system_us": 242974, "user_us": 40495, "voluntary": 193, "wall_us": 347061},
+            "decline": {"count": 8, "cpu_us": 96363, "involuntary": 27, "major": 0, "minor": 386, "peak_kib": 772, "system_us": 85902, "user_us": 10461, "voluntary": 8, "wall_us": 110002},
+            "done": {"count": 8, "cpu_us": 155966, "involuntary": 38, "major": 0, "minor": 431, "peak_kib": 776, "system_us": 127837, "user_us": 28129, "voluntary": 8, "wall_us": 174194},
+            "final": {"count": 1, "cpu_us": 48029, "involuntary": 10, "major": 0, "minor": 52, "peak_kib": 764, "system_us": 36022, "user_us": 12007, "voluntary": 1, "wall_us": 53326},
+            "finish": {"count": 1, "cpu_us": 25904, "involuntary": 7, "major": 0, "minor": 55, "peak_kib": 768, "system_us": 25904, "user_us": 0, "voluntary": 1, "wall_us": 28562},
+            "first": {"count": 1, "cpu_us": 267992, "involuntary": 36, "major": 0, "minor": 64, "peak_kib": 756, "system_us": 237796, "user_us": 30196, "voluntary": 94, "wall_us": 319740},
+            "reset": {"count": 1, "cpu_us": 74952, "involuntary": 19, "major": 0, "minor": 73, "peak_kib": 716, "system_us": 67457, "user_us": 7495, "voluntary": 1, "wall_us": 81226},
+            "reset-cycle": {"cpu_us": 406450, "involuntary": 65, "major": 0, "minor": 193, "system_us": 346453, "user_us": 59997, "voluntary": 195, "wall_us": 481613},
+            "twice": {"count": 16, "cpu_us": 169458, "involuntary": 44, "major": 0, "minor": 764, "peak_kib": 764, "system_us": 139138, "user_us": 30320, "voluntary": 16, "wall_us": 192500},
+            "warm": {"count": 1, "cpu_us": 245817, "involuntary": 29, "major": 0, "minor": 61, "peak_kib": 704, "system_us": 229698, "user_us": 16119, "voluntary": 161, "wall_us": 298175}
+          },
+          "rust": {
+            "after": {"count": 1, "cpu_us": 455071, "involuntary": 65, "major": 1, "minor": 49, "peak_kib": 388, "system_us": 419457, "user_us": 35614, "voluntary": 170, "wall_us": 557991},
+            "decline": {"count": 8, "cpu_us": 141714, "involuntary": 14, "major": 1, "minor": 197, "peak_kib": 260, "system_us": 126208, "user_us": 15506, "voluntary": 10, "wall_us": 159244},
+            "done": {"count": 8, "cpu_us": 163424, "involuntary": 39, "major": 0, "minor": 244, "peak_kib": 392, "system_us": 112931, "user_us": 50493, "voluntary": 8, "wall_us": 178806},
+            "final": {"count": 1, "cpu_us": 110411, "involuntary": 26, "major": 0, "minor": 31, "peak_kib": 392, "system_us": 91375, "user_us": 19036, "voluntary": 2, "wall_us": 145361},
+            "finish": {"count": 1, "cpu_us": 109307, "involuntary": 13, "major": 0, "minor": 31, "peak_kib": 392, "system_us": 75674, "user_us": 33633, "voluntary": 1, "wall_us": 118698},
+            "first": {"count": 1, "cpu_us": 479635, "involuntary": 25, "major": 1, "minor": 32, "peak_kib": 388, "system_us": 403055, "user_us": 76580, "voluntary": 97, "wall_us": 550681},
+            "reset": {"count": 1, "cpu_us": 130857, "involuntary": 46, "major": 0, "minor": 34, "peak_kib": 388, "system_us": 105413, "user_us": 25444, "voluntary": 3, "wall_us": 186892},
+            "reset-cycle": {"cpu_us": 696339, "involuntary": 137, "major": 1, "minor": 114, "system_us": 616245, "user_us": 80094, "voluntary": 175, "wall_us": 890244},
+            "twice": {"count": 16, "cpu_us": 79787, "involuntary": 21, "major": 0, "minor": 408, "peak_kib": 260, "system_us": 67034, "user_us": 12753, "voluntary": 16, "wall_us": 100153},
+            "warm": {"count": 1, "cpu_us": 415415, "involuntary": 25, "major": 1, "minor": 31, "peak_kib": 388, "system_us": 357833, "user_us": 57582, "voluntary": 162, "wall_us": 502011}
+          }
+        }
+      ],
+      "summary": {
+        "after": {
+          "cpu_us": {"aa": 0.09859, "again": 275722, "c": 278123, "delta": 0.43632, "direction": 5, "positive": 5, "rust": 399347, "timing_threshold": true},
+          "peak_kib": {"aa": 0.0582, "again": 708, "c": 708, "delta": -0.45198, "direction": 5, "positive": 0, "rust": 388, "timing_threshold": false},
+          "wall_us": {"aa": 0.04758, "again": 351304, "c": 343789, "delta": 0.4498, "direction": 5, "positive": 5, "rust": 471406, "timing_threshold": true}
+        },
+        "decline": {
+          "cpu_us": {"aa": 0.07055, "again": 101232, "c": 95134, "delta": 0.37513, "direction": 5, "positive": 5, "rust": 119213, "timing_threshold": true},
+          "peak_kib": {"aa": 0.00521, "again": 772, "c": 772, "delta": -0.66146, "direction": 5, "positive": 0, "rust": 260, "timing_threshold": false},
+          "wall_us": {"aa": 0.07384, "again": 114690, "c": 108927, "delta": 0.38846, "direction": 5, "positive": 5, "rust": 137562, "timing_threshold": true}
+        },
+        "done": {
+          "cpu_us": {"aa": 0.10302, "again": 154914, "c": 146306, "delta": 0.04782, "direction": 4, "positive": 5, "rust": 154742, "timing_threshold": false},
+          "peak_kib": {"aa": 0.00521, "again": 772, "c": 768, "delta": -0.48958, "direction": 5, "positive": 0, "rust": 392, "timing_threshold": false},
+          "wall_us": {"aa": 0.11763, "again": 171641, "c": 166148, "delta": 0.05035, "direction": 4, "positive": 5, "rust": 174818, "timing_threshold": false}
+        },
+        "final": {
+          "cpu_us": {"aa": 0.21741, "again": 42467, "c": 38542, "delta": 1.76237, "direction": 5, "positive": 5, "rust": 113729, "timing_threshold": false},
+          "peak_kib": {"aa": 0.06283, "again": 716, "c": 716, "delta": -0.45251, "direction": 5, "positive": 0, "rust": 392, "timing_threshold": false},
+          "wall_us": {"aa": 0.22764, "again": 47468, "c": 43237, "delta": 2.55177, "direction": 5, "positive": 5, "rust": 160071, "timing_threshold": false}
+        },
+        "finish": {
+          "cpu_us": {"aa": 0.30445, "again": 45372, "c": 39849, "delta": 1.5304, "direction": 5, "positive": 5, "rust": 106051, "timing_threshold": false},
+          "peak_kib": {"aa": 0.07865, "again": 768, "c": 712, "delta": -0.44944, "direction": 5, "positive": 0, "rust": 392, "timing_threshold": false},
+          "wall_us": {"aa": 0.31587, "again": 51754, "c": 43960, "delta": 1.6563, "direction": 5, "positive": 5, "rust": 116771, "timing_threshold": false}
+        },
+        "first": {
+          "cpu_us": {"aa": 0.19689, "again": 255995, "c": 267992, "delta": 0.40418, "direction": 5, "positive": 5, "rust": 393269, "timing_threshold": false},
+          "peak_kib": {"aa": 0.07303, "again": 712, "c": 712, "delta": -0.45506, "direction": 5, "positive": 0, "rust": 388, "timing_threshold": false},
+          "wall_us": {"aa": 0.16248, "again": 308063, "c": 319740, "delta": 0.36363, "direction": 5, "positive": 5, "rust": 450587, "timing_threshold": false}
+        },
+        "reset": {
+          "cpu_us": {"aa": 0.0711, "again": 78320, "c": 74952, "delta": 0.74588, "direction": 5, "positive": 5, "rust": 124394, "timing_threshold": true},
+          "peak_kib": {"aa": 0.06771, "again": 768, "c": 716, "delta": -0.4581, "direction": 5, "positive": 0, "rust": 388, "timing_threshold": false},
+          "wall_us": {"aa": 0.08658, "again": 84656, "c": 81226, "delta": 1.30089, "direction": 5, "positive": 5, "rust": 178387, "timing_threshold": true}
+        },
+        "reset-cycle": {
+          "cpu_us": {"aa": 0.05869, "again": 422437, "c": 394778, "delta": 0.66835, "direction": 5, "positive": 5, "rust": 635049, "timing_threshold": true},
+          "wall_us": {"aa": 0.05834, "again": 493177, "c": 470029, "delta": 0.79474, "direction": 5, "positive": 5, "rust": 825519, "timing_threshold": true}
+        },
+        "twice": {
+          "cpu_us": {"aa": 0.07518, "again": 183400, "c": 162134, "delta": -0.50586, "direction": 5, "positive": 5, "rust": 79787, "timing_threshold": true},
+          "peak_kib": {"aa": 0.00518, "again": 768, "c": 772, "delta": -0.65969, "direction": 5, "positive": 0, "rust": 260, "timing_threshold": false},
+          "wall_us": {"aa": 0.06091, "again": 206422, "c": 186737, "delta": -0.45526, "direction": 5, "positive": 5, "rust": 100153, "timing_threshold": true}
+        },
+        "warm": {
+          "cpu_us": {"aa": 0.08029, "again": 269310, "c": 245817, "delta": 0.43992, "direction": 5, "positive": 5, "rust": 391015, "timing_threshold": true},
+          "peak_kib": {"aa": 0.05618, "again": 712, "c": 704, "delta": -0.44886, "direction": 5, "positive": 0, "rust": 388, "timing_threshold": false},
+          "wall_us": {"aa": 0.11837, "again": 330693, "c": 298175, "delta": 0.37174, "direction": 5, "positive": 5, "rust": 460672, "timing_threshold": false}
+        }
+      }
+    },
+    "counters_only_repeat": {
+      "c": {
+        "after": {"direct_calls": 3, "requested_bytes": 331},
+        "decline": {"direct_calls": 0, "requested_bytes": 0},
+        "done": {"direct_calls": 1, "requested_bytes": 48},
+        "final": {"direct_calls": 1, "requested_bytes": 48},
+        "finish": {"direct_calls": 1, "requested_bytes": 48},
+        "first": {"direct_calls": 3, "requested_bytes": 331},
+        "reset": {"direct_calls": 4, "requested_bytes": 336},
+        "warm": {"direct_calls": 2, "requested_bytes": 60}
+      },
+      "rust": {
+        "after": {"direct_calls": 366, "requested_bytes": 68331},
+        "decline": {"direct_calls": 5, "requested_bytes": 8349},
+        "done": {"direct_calls": 88, "requested_bytes": 9047},
+        "final": {"direct_calls": 88, "requested_bytes": 9047},
+        "finish": {"direct_calls": 88, "requested_bytes": 9047},
+        "first": {"direct_calls": 182, "requested_bytes": 21089},
+        "reset": {"direct_calls": 124, "requested_bytes": 18301},
+        "warm": {"direct_calls": 165, "requested_bytes": 18119}
+      }
+    },
+    "negative_control": "FS:FAIL:unexpected-stdin-consumption"
+  },
+  "intermediate": {
+    "description": "allocation trial only, no driver precondition yet",
+    "rust_applet": "ee900a0f5f85266ae452cb8db0e1bcc422c811bc84b5ddcd7ff2dbc2bb12d838",
+    "rust_meter": "aeea1ccc7c77d29bb12f0a68ef727f709aa65834d1a31571b9fdf1e487c7cc69",
+    "counters_only": {
+      "c": {
+        "after": {"direct_calls": 3, "requested_bytes": 331},
+        "decline": {"direct_calls": 0, "requested_bytes": 0},
+        "done": {"direct_calls": 1, "requested_bytes": 48},
+        "final": {"direct_calls": 1, "requested_bytes": 48},
+        "finish": {"direct_calls": 1, "requested_bytes": 48},
+        "first": {"direct_calls": 3, "requested_bytes": 331},
+        "reset": {"direct_calls": 4, "requested_bytes": 336},
+        "warm": {"direct_calls": 2, "requested_bytes": 60}
+      },
+      "rust": {
+        "after": {"direct_calls": 314, "requested_bytes": 66568},
+        "decline": {"direct_calls": 4, "requested_bytes": 157},
+        "done": {"direct_calls": 74, "requested_bytes": 7739},
+        "final": {"direct_calls": 74, "requested_bytes": 7739},
+        "finish": {"direct_calls": 74, "requested_bytes": 7739},
+        "first": {"direct_calls": 139, "requested_bytes": 19649},
+        "reset": {"direct_calls": 103, "requested_bytes": 8596},
+        "warm": {"direct_calls": 125, "requested_bytes": 16766}
+      }
+    }
+  },
+  "order": {
+    "rom": "283df49747ed00c740db260c522a5ce029901608e928e744a7e5ed23fdd38ac5",
+    "inputs": {
+      "measure": "a8b6c9b79ad1fa32bca871bf56f453d74037aa4b4409d6cf31799a371110a0a5",
+      "C/factoryreset": "ce453678d18c8c3af5afc5cff90097825895e4257e625529ca353c89790a5a10",
+      "meter/C/factoryreset": "7f35869d20dd93317defad1bd8edb1430860078660bda79c79465a0aecaf77a6",
+      "C/mount_root": "cfd8e3104617f9e75195d4b820e2f4162344c123af3029417bd1c29c08210c8e",
+      "meter/C/mount_root": "f94b3d8e21cd04001f4990d374f3193688ff59fc0e24aa30565b4f2a7d1847e8",
+      "R/factoryreset": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+      "meter/R/factoryreset": "a0668a3e4fead6324e57c9189657479165a8b7623acbb3b9ef0f5cc5ae9736ec",
+      "R/mount_root": "9a1b482d9b1c699a2dfef356c47b44346e7b797d409f492180bcef00403734e0",
+      "meter/R/mount_root": "a0668a3e4fead6324e57c9189657479165a8b7623acbb3b9ef0f5cc5ae9736ec"
+    },
+    "groups": [
+      {
+        "c": {
+          "decline": {"count": 8, "wall_us": 112755, "user_us": 6663, "system_us": 92603, "peak_kib": 772, "voluntary": 8, "involuntary": 27, "minor": 385, "major": 0},
+          "twice": {"count": 16, "wall_us": 252523, "user_us": 27977, "system_us": 191043, "peak_kib": 772, "voluntary": 16, "involuntary": 56, "minor": 779, "major": 0},
+          "second": {"count": 8, "wall_us": 139359, "user_us": 17629, "system_us": 103376, "peak_kib": 772, "voluntary": 8, "involuntary": 30, "minor": 384, "major": 0},
+          "double": {"count": 16, "wall_us": 245063, "user_us": 40242, "system_us": 173881, "peak_kib": 772, "voluntary": 16, "involuntary": 54, "minor": 792, "major": 0},
+          "third": {"count": 8, "wall_us": 99970, "user_us": 7721, "system_us": 80735, "peak_kib": 768, "voluntary": 8, "involuntary": 21, "minor": 386, "major": 0}
+        },
+        "rust": {
+          "decline": {"count": 8, "wall_us": 169752, "user_us": 15548, "system_us": 133386, "peak_kib": 260, "voluntary": 10, "involuntary": 16, "minor": 180, "major": 1},
+          "twice": {"count": 16, "wall_us": 106887, "user_us": 17699, "system_us": 66186, "peak_kib": 260, "voluntary": 16, "involuntary": 20, "minor": 376, "major": 0},
+          "second": {"count": 8, "wall_us": 49183, "user_us": 11657, "system_us": 27204, "peak_kib": 260, "voluntary": 8, "involuntary": 10, "minor": 195, "major": 0},
+          "double": {"count": 16, "wall_us": 96325, "user_us": 17800, "system_us": 59021, "peak_kib": 260, "voluntary": 16, "involuntary": 20, "minor": 392, "major": 0},
+          "third": {"count": 8, "wall_us": 47753, "user_us": 6750, "system_us": 29300, "peak_kib": 260, "voluntary": 8, "involuntary": 10, "minor": 188, "major": 0}
+        }
+      },
+      {
+        "rust": {
+          "decline": {"count": 8, "wall_us": 145394, "user_us": 7778, "system_us": 119607, "peak_kib": 260, "voluntary": 10, "involuntary": 13, "minor": 188, "major": 1},
+          "twice": {"count": 16, "wall_us": 92188, "user_us": 8530, "system_us": 66021, "peak_kib": 260, "voluntary": 16, "involuntary": 21, "minor": 378, "major": 0},
+          "second": {"count": 8, "wall_us": 79798, "user_us": 9805, "system_us": 52499, "peak_kib": 260, "voluntary": 8, "involuntary": 17, "minor": 190, "major": 0},
+          "double": {"count": 16, "wall_us": 100581, "user_us": 16859, "system_us": 61954, "peak_kib": 260, "voluntary": 16, "involuntary": 21, "minor": 373, "major": 0},
+          "third": {"count": 8, "wall_us": 49007, "user_us": 4818, "system_us": 33063, "peak_kib": 260, "voluntary": 8, "involuntary": 9, "minor": 198, "major": 0}
+        },
+        "c": {
+          "decline": {"count": 8, "wall_us": 105449, "user_us": 20442, "system_us": 71784, "peak_kib": 772, "voluntary": 8, "involuntary": 24, "minor": 396, "major": 0},
+          "twice": {"count": 16, "wall_us": 237893, "user_us": 34097, "system_us": 171939, "peak_kib": 772, "voluntary": 16, "involuntary": 53, "minor": 753, "major": 0},
+          "second": {"count": 8, "wall_us": 125633, "user_us": 22371, "system_us": 89790, "peak_kib": 764, "voluntary": 8, "involuntary": 29, "minor": 384, "major": 0},
+          "double": {"count": 16, "wall_us": 201856, "user_us": 21226, "system_us": 155906, "peak_kib": 772, "voluntary": 16, "involuntary": 47, "minor": 769, "major": 0},
+          "third": {"count": 8, "wall_us": 100290, "user_us": 18095, "system_us": 69753, "peak_kib": 772, "voluntary": 8, "involuntary": 23, "minor": 376, "major": 0}
+        }
+      },
+      {
+        "c": {
+          "decline": {"count": 8, "wall_us": 109126, "user_us": 27517, "system_us": 66709, "peak_kib": 760, "voluntary": 8, "involuntary": 24, "minor": 394, "major": 0},
+          "twice": {"count": 16, "wall_us": 215698, "user_us": 41485, "system_us": 150123, "peak_kib": 768, "voluntary": 16, "involuntary": 50, "minor": 788, "major": 0},
+          "second": {"count": 8, "wall_us": 97541, "user_us": 22165, "system_us": 61933, "peak_kib": 772, "voluntary": 8, "involuntary": 23, "minor": 401, "major": 0},
+          "double": {"count": 16, "wall_us": 200889, "user_us": 40355, "system_us": 138188, "peak_kib": 772, "voluntary": 16, "involuntary": 46, "minor": 791, "major": 0},
+          "third": {"count": 8, "wall_us": 122156, "user_us": 14107, "system_us": 88356, "peak_kib": 772, "voluntary": 8, "involuntary": 27, "minor": 397, "major": 0}
+        },
+        "rust": {
+          "decline": {"count": 8, "wall_us": 205507, "user_us": 25995, "system_us": 151342, "peak_kib": 388, "voluntary": 10, "involuntary": 28, "minor": 196, "major": 1},
+          "twice": {"count": 16, "wall_us": 126989, "user_us": 20270, "system_us": 76953, "peak_kib": 260, "voluntary": 16, "involuntary": 24, "minor": 414, "major": 0},
+          "second": {"count": 8, "wall_us": 48357, "user_us": 2548, "system_us": 36608, "peak_kib": 260, "voluntary": 8, "involuntary": 9, "minor": 182, "major": 0},
+          "double": {"count": 16, "wall_us": 104744, "user_us": 8884, "system_us": 76308, "peak_kib": 260, "voluntary": 16, "involuntary": 24, "minor": 380, "major": 0},
+          "third": {"count": 8, "wall_us": 54815, "user_us": 4370, "system_us": 41139, "peak_kib": 260, "voluntary": 8, "involuntary": 13, "minor": 190, "major": 0}
+        }
+      },
+      {
+        "rust": {
+          "decline": {"count": 8, "wall_us": 211687, "user_us": 13439, "system_us": 168341, "peak_kib": 260, "voluntary": 10, "involuntary": 22, "minor": 180, "major": 1},
+          "twice": {"count": 16, "wall_us": 122238, "user_us": 6704, "system_us": 87261, "peak_kib": 260, "voluntary": 16, "involuntary": 26, "minor": 377, "major": 0},
+          "second": {"count": 8, "wall_us": 61262, "user_us": 4850, "system_us": 43116, "peak_kib": 260, "voluntary": 8, "involuntary": 12, "minor": 195, "major": 0},
+          "double": {"count": 16, "wall_us": 124124, "user_us": 20579, "system_us": 78391, "peak_kib": 260, "voluntary": 16, "involuntary": 26, "minor": 394, "major": 0},
+          "third": {"count": 8, "wall_us": 64961, "user_us": 0, "system_us": 49363, "peak_kib": 388, "voluntary": 8, "involuntary": 12, "minor": 198, "major": 0}
+        },
+        "c": {
+          "decline": {"count": 8, "wall_us": 121552, "user_us": 21719, "system_us": 82892, "peak_kib": 772, "voluntary": 8, "involuntary": 29, "minor": 388, "major": 0},
+          "twice": {"count": 16, "wall_us": 197670, "user_us": 44265, "system_us": 130255, "peak_kib": 772, "voluntary": 16, "involuntary": 44, "minor": 795, "major": 0},
+          "second": {"count": 8, "wall_us": 96392, "user_us": 17649, "system_us": 67588, "peak_kib": 768, "voluntary": 8, "involuntary": 22, "minor": 396, "major": 0},
+          "double": {"count": 16, "wall_us": 199029, "user_us": 30432, "system_us": 144773, "peak_kib": 772, "voluntary": 16, "involuntary": 46, "minor": 785, "major": 0},
+          "third": {"count": 8, "wall_us": 118816, "user_us": 14504, "system_us": 90094, "peak_kib": 772, "voluntary": 8, "involuntary": 28, "minor": 384, "major": 0}
+        }
+      },
+      {
+        "c": {
+          "decline": {"count": 8, "wall_us": 148832, "user_us": 10409, "system_us": 117270, "peak_kib": 772, "voluntary": 8, "involuntary": 29, "minor": 388, "major": 0},
+          "twice": {"count": 16, "wall_us": 209702, "user_us": 21944, "system_us": 159342, "peak_kib": 772, "voluntary": 16, "involuntary": 48, "minor": 788, "major": 0},
+          "second": {"count": 8, "wall_us": 106210, "user_us": 16532, "system_us": 76498, "peak_kib": 764, "voluntary": 8, "involuntary": 23, "minor": 400, "major": 0},
+          "double": {"count": 16, "wall_us": 217598, "user_us": 53519, "system_us": 139081, "peak_kib": 772, "voluntary": 16, "involuntary": 48, "minor": 771, "major": 0},
+          "third": {"count": 8, "wall_us": 107083, "user_us": 16991, "system_us": 76916, "peak_kib": 760, "voluntary": 8, "involuntary": 23, "minor": 396, "major": 0}
+        },
+        "rust": {
+          "decline": {"count": 8, "wall_us": 219586, "user_us": 14534, "system_us": 178303, "peak_kib": 260, "voluntary": 10, "involuntary": 18, "minor": 190, "major": 1},
+          "twice": {"count": 16, "wall_us": 102114, "user_us": 28854, "system_us": 53054, "peak_kib": 388, "voluntary": 16, "involuntary": 23, "minor": 392, "major": 0},
+          "second": {"count": 8, "wall_us": 46938, "user_us": 2488, "system_us": 34325, "peak_kib": 260, "voluntary": 8, "involuntary": 9, "minor": 195, "major": 0},
+          "double": {"count": 16, "wall_us": 109029, "user_us": 12440, "system_us": 74472, "peak_kib": 388, "voluntary": 16, "involuntary": 24, "minor": 391, "major": 0},
+          "third": {"count": 8, "wall_us": 52671, "user_us": 6298, "system_us": 35951, "peak_kib": 260, "voluntary": 8, "involuntary": 11, "minor": 187, "major": 0}
+        }
+      }
+    ],
+    "summary": {
+      "c": {
+        "cpu_us": {"decline": 99266, "twice": 191608, "second": 93030, "double": 178543, "third": 93907},
+        "first_gt_last": 4,
+        "initial_control": 5,
+        "warm_control": 5
+      },
+      "rust": {
+        "cpu_us": {"decline": 177337, "twice": 83885, "second": 39156, "double": 85192, "third": 42249},
+        "first_gt_last": 5,
+        "initial_control": 0,
+        "warm_control": 4
+      }
+    }
+  },
+  "order_protocol": "cfcb1642bd82fcf825ac31392c0ac40f8b6a3a5e"
+}
