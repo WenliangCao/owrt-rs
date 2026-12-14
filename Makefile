@@ -3,6 +3,7 @@
 # root Cargo workspace on purpose.
 COMPONENTS := platform ubus uci reload-config udhcpc logd httpd fw4 rpcd ubusd netifd procd ujail dnsmasq/platform dnsmasq odhcpd odhcp6c
 COMPONENTS += fwtool
+COMPONENTS += luci
 VERSION ?= 25.12.6
 COMPONENTS += uclient uclient/shared fstools
 

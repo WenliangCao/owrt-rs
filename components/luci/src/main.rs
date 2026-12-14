@@ -1,0 +1,122 @@
+//! Native LuCI CGI. Each request gets fresh menu, transport and session
+//! state. The browser has no privileged channel and cannot grant itself
+//! an ACL by selecting a route.
+
+#![forbid(unsafe_code)]
+
+mod apply;
+mod bus;
+mod cgi;
+mod config;
+mod gateway;
+mod i18n;
+mod menu;
+mod overview;
+mod page;
+mod session;
+
+use bus::{Bus, Call, object};
+use cgi::{Request, Response, Status};
+use config::Settings;
+use i18n::Catalog;
+use menu::Node;
+use owrt_ubus::json::Json;
+use page::Page;
+use session::Session;
+use std::io::{self, Write};
+
+fn dispatch(req: &Request) -> Result<Response, Status> {
+    let settings = Settings::read();
+    let mut bus = Bus::connect().map_err(|_| Status::Unavailable)?;
+    let session = Session::restore(&mut bus, req);
+    let menu = Node::read(session.as_ref().map(|s| &s.acl)).map_err(|_| Status::Unavailable)?;
+    let route = menu
+        .resolve(&req.path, session.is_some())
+        .ok_or(Status::NotFound)?;
+    if route.cors && req.method == "OPTIONS" {
+        return Ok(Response::empty(Status::Ok)
+            .header(
+                "access-control-allow-origin",
+                req.origin.as_deref().unwrap_or("*"),
+            )
+            .header("access-control-allow-methods", "GET, POST, OPTIONS"));
+    }
+
+    match route.path.as_str() {
+        "admin/menu" => return Ok(Response::json(menu.json().to_bytes())),
+        "admin/ubus" => return Ok(gateway::handle(&mut bus, &req.body, session.as_ref())),
+        "admin/translations" => {
+            let lang = req
+                .path
+                .strip_prefix("admin/translations/")
+                .filter(|s| config::valid_language(s))
+                .map_or_else(|| settings.language(&req.accept_language), str::to_owned);
+            let mut response = Response::empty(Status::Ok).body(Catalog::read(lang).translations());
+            response.mime = "application/javascript; charset=UTF-8";
+            return Ok(response);
+        }
+        "admin/uci/confirm"
+        | "admin/uci/apply_rollback"
+        | "admin/uci/apply_unchecked"
+        | "admin/uci/revert" => {
+            if !route.allowed {
+                return Err(Status::Forbidden);
+            }
+            let action = route.path.trim_start_matches("admin/uci/");
+            return Ok(apply::handle(
+                &mut bus,
+                action,
+                req,
+                session.as_ref(),
+                settings.rollback(),
+            ));
+        }
+        _ => {}
+    }
+
+    let catalog = Catalog::read(settings.language(&req.accept_language));
+    let board = bus
+        .call("system", "board", object([]))
+        .unwrap_or(Json::Null);
+    let page = Page {
+        lang: &catalog,
+        theme: settings.theme(),
+        host: board.get("hostname").and_then(Json::as_str).unwrap_or("?"),
+        recovery: board.get("rootfs_type").and_then(Json::as_str) == Some("initramfs"),
+    };
+
+    let Some(session) = session else {
+        let mut invalid = false;
+        if let Some((user, pass)) = req.credentials() {
+            invalid = !user.is_empty();
+            if let Ok(new) = Session::login(&mut bus, user, pass, settings.timeout()) {
+                return Ok(new.redirect(req));
+            }
+        }
+        return Ok(Response::empty(Status::Forbidden)
+            .header("x-luci-login-required", "yes")
+            .body(page.login(route.node.title(), invalid)));
+    };
+    if !route.allowed {
+        return Err(Status::Forbidden);
+    }
+    let content = match route.path.as_str() {
+        "admin/logout" => {
+            return session
+                .logout(&mut bus, req)
+                .map_err(|_| Status::Unavailable);
+        }
+        "admin/status/overview" => overview::render(&page, &mut bus, &session, &board),
+        _ => return Err(Status::Unsupported),
+    };
+    Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &content)))
+}
+
+fn main() -> io::Result<()> {
+    let reply = Request::read()
+        .and_then(|req| dispatch(&req))
+        .unwrap_or_else(Response::empty);
+    let mut output = io::BufWriter::new(io::stdout().lock());
+    reply.send(&mut output)?;
+    output.flush()
+}

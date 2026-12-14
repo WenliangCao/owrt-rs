@@ -1,0 +1,390 @@
+//! Installed declarative LuCI routes. Discovery, visibility and authorization
+//! are separate: a direct URL cannot bypass a hidden parent's permissions.
+
+use crate::bus::{object, string};
+use crate::config;
+use owrt_ubus::json::{self, Json};
+use owrt_uci::{OptionValue, Package, Section};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read};
+use std::os::unix::fs::PermissionsExt;
+
+type Packages = BTreeMap<String, Option<Package>>;
+
+fn filesystem(path: &str, kind: &Json) -> bool {
+    let path = std::path::Path::new(path);
+    match kind.as_str() {
+        Some("file") => path.is_file(),
+        Some("directory") => path
+            .read_dir()
+            .is_ok_and(|mut d| matches!(d.next(), Some(Ok(_)))),
+        Some("absent") => matches!(path.try_exists(), Ok(false)),
+        Some("executable") => path
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o100 != 0),
+        _ => false,
+    }
+}
+
+fn section(s: &Section, opts: &Json) -> bool {
+    match opts {
+        Json::Str(kind) => s.ty == *kind,
+        Json::Bool(true) => true,
+        Json::Object(required) => required.iter().all(|(name, v)| {
+            let Some(index) = s.find_option(name) else {
+                return false;
+            };
+            match &s.options[index].value {
+                OptionValue::Str(bytes) => {
+                    v == &Json::Bool(true) || v.as_bytes() == Some(&bytes[..])
+                }
+                OptionValue::List(list) => list.iter().any(|b| v.as_bytes() == Some(&b[..])),
+            }
+        }),
+        _ => false,
+    }
+}
+
+fn uci(cache: &mut Packages, name: &str, query: &Json) -> bool {
+    let Some(package) = cache
+        .entry(name.to_owned())
+        .or_insert_with(|| config::load(name))
+    else {
+        return false;
+    };
+    match query {
+        Json::Bool(true) => !package.sections.is_empty(),
+        Json::Object(entries) => entries.iter().all(|(selector, opts)| {
+            package.sections.iter().any(|s| {
+                let matched = match selector.strip_prefix('@') {
+                    Some(kind) => kind == s.ty,
+                    None => selector == &s.name,
+                };
+                matched && section(s, opts)
+            })
+        }),
+        _ => false,
+    }
+}
+
+fn alternatives(input: Option<&Json>, mut predicate: impl FnMut(&str, &Json) -> bool) -> bool {
+    let Some(input) = input else {
+        return true;
+    };
+    input
+        .as_array()
+        .unwrap_or(std::slice::from_ref(input))
+        .iter()
+        .any(|variant| {
+            let Json::Object(all) = variant else {
+                return false;
+            };
+            all.iter().all(|(k, v)| predicate(k, v))
+        })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Access {
+    Denied,
+    Read,
+    Write,
+}
+
+fn access(required: Option<&Json>, acl: Option<&Json>) -> Access {
+    let Some(groups) = required else {
+        return Access::Write;
+    };
+    let Some(groups) = groups.as_array() else {
+        return Access::Denied;
+    };
+    let mut write = groups.is_empty();
+    for group in groups {
+        let Some(rights) =
+            acl.and_then(|root| root.get("access-group")?.get(group.as_str()?)?.as_array())
+        else {
+            return Access::Denied;
+        };
+        if rights.iter().any(|right| right.as_str() == Some("write")) {
+            write = true;
+        } else if !rights.iter().any(|right| right.as_str() == Some("read")) {
+            return Access::Denied;
+        }
+    }
+    if write { Access::Write } else { Access::Read }
+}
+
+pub struct Node {
+    pub name: String,
+    pub children: Vec<Node>,
+    fields: Json,
+    ready: bool,
+    wildcard: bool,
+    access: Access,
+}
+
+impl Node {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            children: vec![],
+            fields: object([]),
+            ready: true,
+            wildcard: false,
+            access: Access::Write,
+        }
+    }
+    fn insert(&mut self, path: &str, spec: Json, cache: &mut Packages, acl: Option<&Json>) {
+        if path.split('/').count() > 32 {
+            return;
+        }
+        let mut node = self;
+        for token in path.split('/').filter(|s| !s.is_empty()) {
+            if token == "*" {
+                node.wildcard = true;
+                break;
+            }
+            let i = node
+                .children
+                .iter()
+                .position(|n| n.name == token)
+                .unwrap_or_else(|| {
+                    node.children.push(Self::new(token));
+                    node.children.len() - 1
+                });
+            node = &mut node.children[i];
+        }
+        let deps = |key| spec.get("depends").and_then(|d| d.get(key));
+        node.ready = alternatives(deps("fs"), filesystem)
+            && alternatives(deps("uci"), |k, v| uci(cache, k, v));
+        node.access = access(deps("acl"), acl);
+        let Json::Object(mut fields) = spec else {
+            node.ready = false;
+            return;
+        };
+        fields.retain(|(name, _)| {
+            matches!(
+                name.as_str(),
+                "action"
+                    | "auth"
+                    | "cors"
+                    | "depends"
+                    | "order"
+                    | "setgroup"
+                    | "setuser"
+                    | "title"
+                    | "firstchild_ineligible"
+            )
+        });
+        node.fields = Json::Object(fields);
+    }
+
+    pub fn read(acl: Option<&Json>) -> io::Result<Self> {
+        let mut root = Self::new("");
+        root.fields = object([("action", object([("type", string("firstchild"))]))]);
+        let mut names = fs::read_dir("/usr/share/luci/menu.d")?
+            .map(|f| f.map(|f| f.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        names.sort();
+        let mut cache = Packages::new();
+        let mut remaining = 1 << 20;
+        for name in names
+            .into_iter()
+            .filter(|name| name.extension().is_some_and(|s| s == "json"))
+        {
+            let mut data = Vec::new();
+            fs::File::open(name)?
+                .take(remaining + 1)
+                .read_to_end(&mut data)?;
+            remaining = remaining
+                .checked_sub(data.len() as u64)
+                .ok_or_else(|| io::Error::other("menu too large"))?;
+            let Ok(Json::Object(routes)) = json::parse_unique(&data) else {
+                continue;
+            };
+            for (name, spec) in routes {
+                root.insert(&name, spec, &mut cache, acl);
+            }
+        }
+        Ok(root)
+    }
+
+    pub fn visible(&self) -> bool {
+        self.ready && self.access != Access::Denied
+    }
+
+    pub fn json(&self) -> Json {
+        let mut fields = match &self.fields {
+            Json::Object(v) => v.clone(),
+            _ => vec![],
+        };
+        if !self.name.is_empty() {
+            fields.push(("satisfied".into(), Json::Bool(self.visible())));
+        }
+        if self.access == Access::Read {
+            fields.push(("readonly".into(), Json::Bool(true)));
+        }
+        if self.wildcard {
+            fields.push(("wildcard".into(), Json::Bool(true)));
+            if let Some(action) = self.fields.get("action") {
+                fields.push(("wildcardaction".into(), action.clone()));
+            }
+        }
+        if !self.children.is_empty() {
+            fields.push((
+                "children".into(),
+                Json::Object(
+                    self.children
+                        .iter()
+                        .map(|n| (n.name.clone(), n.json()))
+                        .collect(),
+                ),
+            ));
+        }
+        Json::Object(fields)
+    }
+
+    pub fn title(&self) -> &str {
+        self.fields
+            .get("title")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+    }
+    pub fn order(&self) -> i64 {
+        match self.fields.get("order") {
+            Some(Json::Int(i)) => (*i).min(9999),
+            _ => 9999,
+        }
+    }
+    pub fn action(&self, key: &str) -> Option<&str> {
+        self.fields.get("action")?.get(key)?.as_str()
+    }
+
+    fn first(&self, logged_in: bool) -> Option<Vec<&Self>> {
+        let mut children = self
+            .children
+            .iter()
+            .filter(|child| {
+                child.ready
+                    && (!logged_in || child.visible())
+                    && !child.title().is_empty()
+                    && child.fields.get("firstchild_ineligible") != Some(&Json::Bool(true))
+            })
+            .collect::<Vec<_>>();
+        children.sort_by_key(|child| {
+            child.order()
+                + if child.fields.get("auth").and_then(|v| v.get("login"))
+                    == Some(&Json::Bool(true))
+                {
+                    10000
+                } else {
+                    0
+                }
+        });
+        for child in children {
+            match child.action("type") {
+                Some("firstchild") => {
+                    if let Some(mut found) = child.first(logged_in) {
+                        found.insert(0, child);
+                        return Some(found);
+                    }
+                }
+                Some(_) => return Some(vec![child]),
+                None => {}
+            }
+        }
+        None
+    }
+
+    pub fn resolve(&self, path: &str, logged_in: bool) -> Option<Route<'_>> {
+        let mut trail = Vec::new();
+        let mut node = self;
+        for token in path.split('/').filter(|s| !s.is_empty()) {
+            match node
+                .children
+                .iter()
+                .find(|child| child.name == token && child.ready)
+            {
+                Some(child) => {
+                    node = child;
+                    trail.push(node);
+                }
+                None if node.wildcard => break,
+                None => return None,
+            }
+        }
+        if node.action("type") == Some("firstchild") {
+            trail.extend(node.first(logged_in)?);
+        }
+        let node = *trail.last()?;
+        let path = trail
+            .iter()
+            .map(|child| child.name.as_str())
+            .collect::<Vec<_>>()
+            .join("/");
+        Some(Route {
+            node,
+            path,
+            allowed: trail.iter().all(|n| n.visible()),
+            cors: trail
+                .iter()
+                .any(|n| n.fields.get("cors") == Some(&Json::Bool(true))),
+        })
+    }
+}
+
+pub struct Route<'a> {
+    pub path: String,
+    pub node: &'a Node,
+    pub allowed: bool,
+    pub cors: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn all_groups_required_even_if_one_has_write_access() {
+        let req = Json::Array(vec![string("a"), string("b")]);
+        let acl = |right: &str| {
+            object([(
+                "access-group",
+                object([
+                    ("a", Json::Array(vec![string("read")])),
+                    ("b", Json::Array(vec![string(right)])),
+                ]),
+            )])
+        };
+        assert_eq!(access(Some(&req), None), Access::Denied);
+        for (permission, expected) in [
+            ("none", Access::Denied),
+            ("read", Access::Read),
+            ("write", Access::Write),
+        ] {
+            assert_eq!(access(Some(&req), Some(&acl(permission))), expected);
+        }
+    }
+
+    #[test]
+    fn an_explicit_child_cannot_bypass_the_parent() {
+        let mut root = Node::new("");
+        let mut cache = Packages::new();
+        root.insert(
+            "admin",
+            object([(
+                "depends",
+                object([("acl", Json::Array(vec![string("operator")]))]),
+            )]),
+            &mut cache,
+            None,
+        );
+        root.insert(
+            "admin/network",
+            object([("title", string("Network"))]),
+            &mut cache,
+            None,
+        );
+        assert!(!root.resolve("admin/network", true).unwrap().allowed);
+        assert!(root.resolve("admin/other", true).is_none());
+    }
+}

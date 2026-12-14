@@ -1,0 +1,28 @@
+[package]
+name = "owrt-luci-browser"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+description = "LuCI browser-side event handlers; no authority or transport of secrets"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+js-sys = "=0.3.107"
+wasm-bindgen = "=0.2.130"
+web-sys = { version = "=0.3.107", features = [
+  "Document", "Element", "Event", "EventTarget", "HtmlElement", "MediaQueryList",
+  "Node", "Window", "HtmlCollection", "CssStyleDeclaration",
+  "Storage", "NodeList", "Location", "XmlHttpRequest", "XmlHttpRequestEventTarget",
+  "DomParser", "SupportedType",
+] }
+
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = "debuginfo"

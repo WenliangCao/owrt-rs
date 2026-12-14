@@ -1,0 +1,196 @@
+//! Polling owns exactly one outstanding request. Response replacement is
+//! confined to #view; menu, indicators and local collapse state survive.
+
+use crate::listen;
+use js_sys::{Array, Date, Function, Object, Reflect};
+use std::cell::Cell;
+use std::rc::Rc;
+use wasm_bindgen::{JsCast, prelude::*};
+use web_sys::{
+    Document, DomParser, Element, Event, HtmlElement, Storage, SupportedType, Window,
+    XmlHttpRequest,
+};
+
+fn clock(node: &Element) -> Result<(), JsValue> {
+    let Some(seconds) = node
+        .get_attribute("data-clock")
+        .and_then(|s| s.parse::<f64>().ok())
+    else {
+        return Ok(());
+    };
+    let options = Object::new();
+    for (key, value) in [
+        ("dateStyle", "medium".into()),
+        (
+            "timeStyle",
+            node.get_attribute("data-style")
+                .unwrap_or_else(|| "long".into()),
+        ),
+        (
+            "timeZone",
+            node.get_attribute("data-zone")
+                .unwrap_or_else(|| "UTC".into()),
+        ),
+        (
+            "hourCycle",
+            node.get_attribute("data-hour").unwrap_or_default(),
+        ),
+    ] {
+        if !value.is_empty() {
+            Reflect::set(&options, &key.into(), &value.into())?;
+        }
+    }
+    // A configured but unknown timezone can throw RangeError. Reflect gives
+    // this panel a fallible constructor without aborting every other handler.
+    let intl = Reflect::get(&js_sys::global(), &"Intl".into())?;
+    let ctor: Function = Reflect::get(&intl, &"DateTimeFormat".into())?.dyn_into()?;
+    let format = Reflect::construct(&ctor, &Array::of2(&JsValue::UNDEFINED, &options))?;
+    let render: Function = Reflect::get(&format, &"format".into())?.dyn_into()?;
+    let date = Date::new(&(seconds * 1000.0).into());
+    let text = render.call1(&format, &date)?.as_string();
+    node.set_text_content(text.as_deref());
+    Ok(())
+}
+
+fn show(section: &Element, hidden: bool) -> Result<(), JsValue> {
+    let Some(button) = section.query_selector("[data-hide]")? else {
+        return Ok(());
+    };
+    let text = button.get_attribute(if hidden { "data-show" } else { "data-hide" });
+    button.set_text_content(text.as_deref());
+    button.set_class_name(if hidden { "label notice" } else { "label" });
+    button.set_attribute("data-style", if hidden { "active" } else { "inactive" })?;
+    if let Some(content) = section
+        .last_element_child()
+        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
+    {
+        content
+            .style()
+            .set_property("display", if hidden { "none" } else { "block" })?;
+    }
+    Ok(())
+}
+
+fn refresh_dom(view: &Element, store: Option<&Storage>) -> Result<(), JsValue> {
+    if let Some(time) = view.query_selector("[data-clock]")? {
+        let _ = clock(&time);
+    }
+    let sections = view.query_selector_all("[data-section]")?;
+    for i in 0..sections.length() {
+        if let Some(section) = sections.item(i).and_then(|n| n.dyn_into::<Element>().ok())
+            && let Some(key) = section.get_attribute("data-section")
+            && store
+                .and_then(|s| s.get_item(&key).ok().flatten())
+                .as_deref()
+                == Some("hide")
+        {
+            show(&section, true)?;
+        }
+    }
+    Ok(())
+}
+
+fn toggle(event: &Event, store: Option<&Storage>) -> Result<(), JsValue> {
+    let Some(button) = event
+        .target()
+        .and_then(|target| target.dyn_into::<Element>().ok())
+    else {
+        return Ok(());
+    };
+    if !button.has_attribute("data-hide") {
+        return Ok(());
+    }
+    let Some(section) = button.closest("[data-section]")? else {
+        return Ok(());
+    };
+    let hidden = button.get_attribute("data-style").as_deref() != Some("active");
+    show(&section, hidden)?;
+    if let Some(key) = section.get_attribute("data-section")
+        && let Some(store) = store
+    {
+        let _ = if hidden {
+            store.set_item(&key, "hide")
+        } else {
+            store.remove_item(&key)
+        };
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Poll {
+    paused: Cell<bool>,
+    waiting: Cell<bool>,
+}
+
+fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(), JsValue> {
+    if state.paused.get() || state.waiting.get() {
+        return Ok(());
+    }
+    let req = XmlHttpRequest::new()?;
+    req.open("GET", "/cgi-bin/luci/admin/status/overview?poll=1")?;
+    req.set_timeout(10_000);
+    let xhr = req.clone();
+    let task = state.clone();
+    let target = view.clone();
+    let storage = store.cloned();
+    let end = Closure::<dyn FnMut(Event)>::once(move |_| {
+        task.waiting.set(false);
+        if task.paused.get() {
+            return;
+        }
+        if xhr.status() == Ok(403)
+            && let Some(w) = web_sys::window()
+        {
+            let _ = w.location().reload();
+            return;
+        }
+        if xhr.status() == Ok(200)
+            && let Ok(Some(body)) = xhr.response_text()
+            && let Ok(parser) = DomParser::new()
+            && let Ok(doc) = parser.parse_from_string(&body, SupportedType::TextHtml)
+            && let Some(incoming) = doc.get_element_by_id("view")
+        {
+            let _ = refresh_dom(&incoming, storage.as_ref());
+            target.replace_children_with_node(&Array::from(&incoming.child_nodes()));
+        }
+    });
+    req.set_onloadend(Some(end.as_ref().unchecked_ref()));
+    req.send()?;
+    state.waiting.set(true);
+    let _ = end.into_js_value();
+    Ok(())
+}
+
+pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
+    let Some(refresh) = doc.get_element_by_id("refresh") else {
+        return Ok(());
+    };
+    let Some(view) = doc.get_element_by_id("view") else {
+        return Ok(());
+    };
+    let store = window.local_storage().ok().flatten();
+    refresh_dom(&view, store.as_ref())?;
+    let storage = store.clone();
+    listen(&view, "click", move |ev| {
+        let _ = toggle(&ev, storage.as_ref());
+    })?;
+    let state = Rc::new(Poll::default());
+    let timer = state.clone();
+    let tick = Closure::<dyn FnMut()>::new(move || {
+        let _ = poll(&timer, &view, store.as_ref());
+    });
+    window.set_interval_with_callback_and_timeout_and_arguments_0(
+        tick.as_ref().unchecked_ref(),
+        5000,
+    )?;
+    let _ = tick.into_js_value();
+    let label = refresh.clone();
+    listen(&refresh, "click", move |_| {
+        let pause = !state.paused.get();
+        state.paused.set(pause);
+        let text = label.get_attribute(if pause { "data-off" } else { "data-on" });
+        label.set_text_content(text.as_deref());
+        let _ = label.set_attribute("data-style", if pause { "inactive" } else { "active" });
+    })
+}
