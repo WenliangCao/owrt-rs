@@ -208,7 +208,8 @@ pub(super) fn run(
         }
         return Ok(last);
     }
-    if !bus.interfaces(first).iter().any(|name| name == first) {
+    // ubus list accepts trailing wildcards; call still receives the literal selector.
+    if bus.interfaces(first).is_empty() {
         writeln!(out, "Interface {first} not found")?;
         // ip hotplug callers rely on the original shell's bare 'exit'
         // following a successful echo. ifstatus explicitly uses exit 1.
