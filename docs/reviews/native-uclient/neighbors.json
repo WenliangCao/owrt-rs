@@ -1,12 +1,12 @@
 {
   "elf": {
     "before_rpcd": {
-      "bytes": 1270016,
-      "sha256": "3e466d218cd0a099921a6518ee1aba015e77641ee02ae6f7155d6a5c6deeacd7"
+      "bytes": 1274112,
+      "sha256": "ae6fc143043de33d3a8d2aeb4c8e1b2c9f71a9f6a476f74dcf51da83f5daf823"
     },
     "before_httpd": {
       "bytes": 1696088,
-      "sha256": "1b4f2896842f1f7ad48d7de907f132a3a814efb7c44f76e85502559739e7083a"
+      "sha256": "8c3c3c5f7e3eb1f5a54a9e04f92a08ed9ef2c8c0940b5416bfb68abef04d434e"
     },
     "after_rpcd": {
       "bytes": 1270016,
@@ -19,16 +19,16 @@
   },
   "squashfs": {
     "before": {
-      "bytes": 10235008,
-      "sha256": "16204b6eb5d23d824ff0a07d595d5ce022c13292a3843bb3a3e201fc2b0bd3c2"
+      "bytes": 10234436,
+      "sha256": "61f2d15769845ceceaa5d333c85ddc7ee6581d01366df44d67d5f0217a859f59"
     },
     "after": {
       "bytes": 10234704,
       "sha256": "7ebb5a5cb8966d3d714a1b9bce860bb5482062bb3c6cf93f4bd8c2a62f063cb0"
     },
     "shared_fallback": {
-      "bytes": 10368072,
-      "sha256": "d829a6e3545ef947e78018248fc6df078b479e5a48486f0719fabdf1a5315941"
+      "bytes": 10368200,
+      "sha256": "967b482fadd783274dd52510e8a24d9b1bcd84ae18fcc2128c63bce2e2226f40"
     }
   }
 }
