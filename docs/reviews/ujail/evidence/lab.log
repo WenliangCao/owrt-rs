@@ -1,0 +1,316 @@
+Linux (none) 6.12.112 #0 SMP Sat Oct 17 21:45:38 2026 aarch64 GNU/Linux
+cpuset cpu io memory pids rdma
+PASS package initial b141627f4c2064b69f214ecc1425904544b69b5b2210fb3195f10ad587c48644
+PASS package bad-recovery 0
+PASS package still-stock b141627f4c2064b69f214ecc1425904544b69b5b2210fb3195f10ad587c48644
+PASS package busy 0
+PASS package activation 0
+PASS package activated 395c4a6e0e5a870641bf6922d91114de39caf41cfbead78fc77f56d54f603ab3
+RUN package native-smoke
+PASS package native-smoke 0
+PASS package restore 0
+PASS package restored b141627f4c2064b69f214ecc1425904544b69b5b2210fb3195f10ad587c48644
+RUN package stock-smoke
+PASS package stock-smoke 0
+PASS package symlink 0
+PASS package no-clobber b141627f4c2064b69f214ecc1425904544b69b5b2210fb3195f10ad587c48644
+RUN c h
+PASS c h 0
+RUN c o
+PASS c o 0
+RUN c p
+PASS c p 0
+RUN c F
+PASS c F 0
+RUN c s
+PASS c s 0
+RUN c wpad
+observed caps
+PASS c wpad 0
+RUN c ntpd
+observed ntpd
+PASS c ntpd 0
+RUN c dnsmasq
+observed log
+PASS c dnsmasq 0
+RUN c network-user
+observed caps
+PASS c network-user 0
+RUN c ntp-user
+observed caps
+PASS c ntp-user 0
+CLI c hostapd 1 hostapd v2.12-devel
+CLI c wpa_supplicant 0 wpa_supplicant v2.12-devel
+CLI c ntpd 0 BusyBox v1.37.0 (2026-10-17 21:45:38 UTC) multi-call binary.
+CLI c dnsmasq 0 dnsmasq: syntax check OK.
+RUN c files
+observed files
+PASS c files 0
+PASS c writeback ok
+RUN c creds
+observed credentials
+PASS c creds 0
+RUN c root-ro
+observed root-ro
+PASS c root-ro 0
+RUN c seccomp
+observed filter
+PASS c seccomp 0
+RUN c optional
+PASS c optional 0
+RUN c alias
+PASS c alias 0
+PASS c exit 37
+MEM c VmHWM:1128 VmRSS:1040 RssAnon:108 RssFile:4 fds:7
+RUN c join
+observed join
+PASS c join 0
+PASS c ready-USR1 42
+PASS c reap-ready-USR1 0
+PASS c ready-TERM 43
+PASS c reap-ready-TERM 0
+PASS c ignore-TERM 9
+PASS c reap-ignore-TERM 0
+PASS c procd service
+RUN c user-map
+observed map
+PASS c user-map 0
+PASS c user-proc-denied 1
+RUN rust h
+PASS rust h 0
+RUN rust o
+PASS rust o 0
+RUN rust p
+PASS rust p 0
+RUN rust F
+PASS rust F 0
+RUN rust s
+PASS rust s 0
+RUN rust wpad
+observed caps
+PASS rust wpad 0
+RUN rust ntpd
+observed ntpd
+PASS rust ntpd 0
+RUN rust dnsmasq
+observed log
+PASS rust dnsmasq 0
+RUN rust network-user
+observed caps
+PASS rust network-user 0
+RUN rust ntp-user
+observed caps
+PASS rust ntp-user 0
+CLI rust hostapd 1 hostapd v2.12-devel
+CLI rust wpa_supplicant 0 wpa_supplicant v2.12-devel
+CLI rust ntpd 0 BusyBox v1.37.0 (2026-10-17 21:45:38 UTC) multi-call binary.
+CLI rust dnsmasq 0 dnsmasq: syntax check OK.
+RUN rust files
+observed files
+PASS rust files 0
+PASS rust writeback ok
+RUN rust creds
+observed credentials
+PASS rust creds 0
+RUN rust root-ro
+observed root-ro
+PASS rust root-ro 0
+RUN rust seccomp
+observed filter
+PASS rust seccomp 0
+RUN rust optional
+PASS rust optional 0
+RUN rust alias
+PASS rust alias 0
+PASS rust exit 37
+MEM rust VmHWM:824 VmRSS:824 RssAnon:36 RssFile:4 fds:5
+RUN rust join
+observed join
+PASS rust join 0
+RUN rust joined-root
+observed joined-root
+PASS rust joined-root 0
+PASS rust ready-USR1 42
+PASS rust reap-ready-USR1 0
+PASS rust pidfile-ready-USR1 0
+PASS rust ready-TERM 43
+PASS rust reap-ready-TERM 0
+PASS rust pidfile-ready-TERM 0
+PASS rust ignore-TERM 9
+PASS rust reap-ignore-TERM 0
+PASS rust pidfile-ignore-TERM 0
+PASS rust procd service
+RUN rust user-map
+observed map
+PASS rust user-map 0
+PASS rust user-proc-denied 1
+RUN rust fd
+observed fd
+PASS rust fd 0
+PASS rust wait-owner 27
+RUN rust static-filter
+observed filter
+PASS rust static-filter 0
+PASS rust no-policy rejected
+PASS rust bad-caps rejected
+PASS rust conflicting-caps rejected
+PASS rust bad-filter rejected
+PASS rust bad-user rejected
+PASS rust bad-join rejected
+PASS rust conflict rejected
+PASS rust miss-required rejected
+PASS rust busy-pid rejected
+PASS rust preserve shared
+PASS rust unavailable-console rejected
+PASS rust unavailable-net rejected
+RUN c extroot
+observed root-ro
+PASS c extroot 0
+RUN c oci
+observed oci
+PASS c oci 0
+PASS c tmp-overlay 0
+PASS c persistent-overlay 0
+PASS c lower-intact intact
+RUN rust extroot
+observed root-ro
+PASS rust extroot 0
+RUN rust oci
+observed oci
+PASS rust oci 0
+PASS rust tmp-overlay 0
+PASS rust persistent-overlay 0
+PASS rust lower-intact intact
+RUN rust repeat-layer
+PASS rust repeat-layer 0
+RUN rust relative
+observed oci
+PASS rust relative 0
+PASS rust incomplete rejected
+PASS rust lower-unchanged 0
+RUN rust oci-hooks
+HOOK-createRuntime
+HOOK-createContainer
+HOOK-startContainer
+HOOK-poststart
+observed oci
+HOOK-poststop
+PASS rust oci-hooks 0
+HOOK-createRuntime
+HOOK-createContainer
+HOOK-poststop
+PASS rust hookfail rejected
+PASS rust hookfail-clean 0
+HOOK-poststop
+PASS rust timeout rejected
+PASS rust timeout-clean 0
+PASS rust missing rejected
+PASS rust missing-clean 0
+PASS rust unrelated rejected
+PASS rust unrelated-clean 0
+HOOK-createRuntime
+HOOK-createContainer
+HOOK-startContainer
+HOOK-poststop
+PASS rust noexec rejected
+PASS rust noexec-clean 0
+PASS rust noexec-hook 0
+PASS rust invalid rejected
+PASS rust invalid-clean 0
+PASS rust cgroup-owner rejected
+PASS rust reserved 0
+PASS rust cancel-setup 0
+PASS rust gated 0
+PASS rust pids-limit 4
+PASS rust mem-limit 16777216
+PASS rust high 12582912
+PASS rust cpu 39
+PASS rust oom 40
+PASS rust member 1367
+PASS rust start 0
+PASS rust running 0
+PASS rust duplicate-start 0
+PASS rust kill 0
+PASS rust wait 42
+PASS rust release 0
+observed blocked-device
+PASS rust device-control 0
+RUN rust restrictions
+observed restrictions
+PASS rust restrictions 0
+PASS rust private-sysctl 0
+BENCH caps 0 C 1 59936 53184 836
+BENCH caps 1 R 1 57490 51615 824
+BENCH caps 2 C 8 487851 436021 896
+BENCH caps 3 C 8 528142 474850 864
+BENCH caps 4 C 8 540778 488590 864
+BENCH caps 5 R 8 238071 198614 824
+BENCH caps 6 R 8 290786 241098 824
+BENCH caps 7 C 8 485688 438633 848
+BENCH caps 8 C 8 657120 585847 960
+BENCH caps 9 R 8 324381 274995 824
+BENCH caps 10 R 8 323293 268229 868
+BENCH caps 11 C 8 552504 492975 872
+BENCH caps 12 C 8 613362 550988 860
+BENCH caps 13 R 8 259118 215050 860
+BENCH caps 14 R 8 261434 216621 868
+BENCH caps 15 C 8 712796 627538 960
+BENCH caps 16 C 8 627876 556675 872
+BENCH caps 17 R 8 425965 365414 868
+BENCH caps 18 R 8 535547 437862 824
+BENCH caps 19 C 8 557831 497230 864
+BENCH caps 20 C 8 492973 439521 864
+BENCH caps 21 R 8 331485 274066 824
+BENCH caps 22 R 8 273245 227806 864
+BENCH caps 23 C 8 633186 560930 860
+BENCH mount 0 C 1 73258 66454 1132
+BENCH mount 1 R 1 134545 119334 812
+BENCH mount 2 C 8 682146 601820 1316
+BENCH mount 3 C 8 572008 512852 1316
+BENCH mount 4 C 8 560988 495861 1260
+BENCH mount 5 R 8 517269 456035 868
+BENCH mount 6 R 8 498038 432990 868
+BENCH mount 7 C 8 697031 615351 1260
+BENCH mount 8 C 8 774411 679627 1316
+BENCH mount 9 R 8 547472 480650 864
+BENCH mount 10 R 8 645208 567424 868
+BENCH mount 11 C 8 921223 813951 1184
+BENCH mount 12 C 8 1036960 908378 1260
+BENCH mount 13 R 8 974630 845574 868
+BENCH mount 14 R 8 973904 844488 868
+BENCH mount 15 C 8 1166971 1031739 1316
+BENCH mount 16 C 8 1129218 999517 1204
+BENCH mount 17 R 8 998428 863360 868
+BENCH mount 18 R 8 1018680 864395 860
+BENCH mount 19 C 8 1093860 967390 1184
+BENCH mount 20 C 8 788734 701126 1316
+BENCH mount 21 R 8 674107 588190 868
+BENCH mount 22 R 8 720616 627713 824
+BENCH mount 23 C 8 875580 785939 1224
+BENCH aliases 0 C 1 108405 100007 1316
+BENCH aliases 1 R 1 123789 112983 812
+BENCH aliases 2 C 8 1092197 1001734 1264
+BENCH aliases 3 C 8 936111 858349 1264
+BENCH aliases 4 C 8 1097743 1003279 1264
+BENCH aliases 5 R 8 873587 788068 860
+BENCH aliases 6 R 8 951617 857028 864
+BENCH aliases 7 C 8 1122076 1007276 1316
+BENCH aliases 8 C 8 1070630 971197 1264
+BENCH aliases 9 R 8 1177375 1062677 860
+BENCH aliases 10 R 8 972264 876701 868
+BENCH aliases 11 C 8 1213385 1111282 1264
+BENCH aliases 12 C 8 943867 852854 1240
+BENCH aliases 13 R 8 937959 837634 860
+BENCH aliases 14 R 8 798617 710106 868
+BENCH aliases 15 C 8 952202 860473 1316
+BENCH aliases 16 C 8 853752 776787 1200
+BENCH aliases 17 R 8 779370 697018 868
+BENCH aliases 18 R 8 997074 903365 868
+BENCH aliases 19 C 8 1007271 923713 1184
+BENCH aliases 20 C 8 1525652 1375435 1312
+BENCH aliases 21 R 8 1338007 1210399 824
+BENCH aliases 22 R 8 719583 646016 860
+BENCH aliases 23 C 8 863383 757130 1316
+PASS rust benchmark 0
+PASS rust no-bus rejected
+LAB_DONE 0

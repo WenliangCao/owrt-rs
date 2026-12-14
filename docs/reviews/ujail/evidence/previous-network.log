@@ -1,0 +1,12 @@
+Linux (none) 6.12.112 #0 SMP Sat Oct 17 21:45:38 2026 aarch64 GNU/Linux
+cpuset cpu io memory pids rdma
+observed console_set
+observed netns_updown
+observed add
+observed add
+observed reload
+observed netns_updown
+observed delete
+observed delete
+PEER_DONE
+NET_DONE 0 0 1
