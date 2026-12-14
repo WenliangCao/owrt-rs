@@ -1,4 +1,4 @@
-# 0048 混用直接通知和配置扫描时保留一次核对机会
+# 0049 混用直接通知和配置扫描时保留一次核对机会
 
 LuCI 通过 `rpcd` 的 `uci apply` 或 `commit` 改动已有包，`procd` 收到
 `config.change` 后加载 B。若上一次 `reload_config` 记录的是 A，此时 CLI

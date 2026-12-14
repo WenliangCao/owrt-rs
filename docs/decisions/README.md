@@ -33,7 +33,7 @@
 | [0027](0027-changed-route-is-not-deleted.md) | 增减选项后不再误删静态路由 | 有效 |
 | [0031](0031-resource-admission.md) | 后台工作与同步回复的资源准入及过载错误 | 有效 |
 | [0033](0033-recovery-after-partial-publication.md) | 局部写入失败后的恢复与通知；启动存储与重置事务见 [0046](0046-native-fstools.md) | 有效 |
-| [0048](0048-config-handoff.md) | RPC 改动后按包保留一次配置扫描通知 | 有效 |
+| [0049](0049-config-handoff.md) | RPC 改动后按包保留一次配置扫描通知 | 有效 |
 | [0034](0034-netifd-encodable-prefix-offsets.md) | netifd 子网偏移必须可编码 | 有效 |
 
 | [0035](0035-s4-idempotent-p1l.md) | S4 已满足的 P1l 列表不重复写入 | 有效 |

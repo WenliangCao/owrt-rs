@@ -3,7 +3,7 @@
 配置变更检测与分发，即镜像中的 `/sbin/reload_config`。行为边界由
 [C1-01](../../docs/contracts/config-change-dispatch.md) 定义。与 Rust rpcd 联用时，
 已提交或回滚的旧包会在下一次扫描时收到一次通知，即使已经改回扫描前的值。
-带记录的包投递失败后，后续扫描可再次通知，见[决策 0048](../../docs/decisions/0048-config-handoff.md)。
+带记录的包投递失败后，后续扫描可再次通知，见[决策 0049](../../docs/decisions/0049-config-handoff.md)。
 
 规范化复用共享 UCI 实现；运行时行为是：
 
