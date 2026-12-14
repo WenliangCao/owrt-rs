@@ -26,10 +26,11 @@ pub fn relative(bundle: &File, path: &Path) -> Result<File> {
     .into())
 }
 pub fn decode(file: File) -> Result<Json> {
-    if !file.metadata()?.is_file() {
-        return Err(bad("policy is not a regular file"));
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > MAX_JSON {
+        return Err(bad("policy is not a bounded regular file"));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
     File::open(crate::discover::fd_path(&file))?
         .take(MAX_JSON + 1)
         .read_to_end(&mut bytes)?;

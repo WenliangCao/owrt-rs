@@ -130,14 +130,18 @@ impl<F: Fn(u64, &mut [u8]) -> Result<()>> Image<F> {
         if addresses.any(|address| address != file) {
             return Err(bad("ambiguous string address"));
         }
-        let strings = self.block(file, size, 1024 * 1024)?;
+        if offset(file, size)? > self.size {
+            return Err(bad("truncated string table"));
+        }
+        // The dynamic string table may be orders of magnitude larger than
+        // the needed SONAMEs. Bound traffic by actual imports, not exports.
+        let mut buf = [0; 256];
         for name in names {
-            let tail = strings
-                .get(name as usize..)
-                .ok_or_else(|| bad("library index"))?;
+            let available = size.checked_sub(name).ok_or_else(|| bad("library index"))?;
+            let tail = &mut buf[..available.min(256) as usize];
+            (self.read)(offset(file, name)?, tail)?;
             let n = tail
                 .iter()
-                .take(256)
                 .position(|c| *c == 0)
                 .ok_or_else(|| bad("library name"))?;
             let name = &tail[..n];

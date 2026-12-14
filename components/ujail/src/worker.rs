@@ -18,6 +18,7 @@ pub struct Worker {
     pub(crate) user_ns: bool,
     pub(crate) cgroup_ns: bool,
     pub(crate) hostname: Option<String>,
+    pub(crate) mount_root: Option<File>,
     pub(crate) no_new_privs: bool,
 }
 
@@ -92,6 +93,14 @@ pub fn worker(mut input: Worker, channel: &mut UnixStream, signals: &Signals) ->
         rustix::system::sethostname(name.as_bytes())?;
     }
     sysctl(input.process.sysctl)?;
+    if let Some(dir) = input.mount_root.take() {
+        if input.process.root.is_some() {
+            return Err(bad("cannot replace a joined root"));
+        }
+        process::fchdir(dir)?;
+        process::chroot(".")?;
+        process::chdir("/")?;
+    }
     let staged = input
         .process
         .root

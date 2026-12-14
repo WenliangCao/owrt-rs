@@ -170,7 +170,11 @@ impl Devices {
                 _ => return Err(bad("unknown cgroup device class")),
             };
             let mut access = 0;
-            for c in d.opt("access")?.unwrap_or("rwm").bytes() {
+            let text = d.opt("access")?.unwrap_or("rwm");
+            if text.len() > 3 {
+                return Err(bad("device access mask too long"));
+            }
+            for c in text.bytes() {
                 access |= match c {
                     b'm' => 1,
                     b'r' => 2,
@@ -181,8 +185,17 @@ impl Devices {
             if access == 0 {
                 return Err(bad("empty device access"));
             }
-            let major = d.number::<u32>("major")?;
-            let minor = d.number::<u32>("minor")?;
+            // The upstream parser uses an unsigned all-ones sentinel, also
+            // produced by JSON -1. Do not silently truncate other numbers.
+            let number = |name, end| -> Result<Option<u32>> {
+                match d.number::<i64>(name)? {
+                    None | Some(-1 | 0xffff_ffff) => Ok(None),
+                    Some(n) if (0..end).contains(&n) => Ok(Some(n as u32)),
+                    _ => Err(bad("device match number out of range")),
+                }
+            };
+            let major = number("major", 1 << 12)?;
+            let minor = number("minor", 1 << 20)?;
             if class.is_none() {
                 if major.is_some() || minor.is_some() || access != 7 {
                     return Err(bad("ambiguous device reset"));
@@ -413,6 +426,12 @@ mod tests {
         assert_eq!(p.values["memory.swap.max"], ["4096"]);
         assert_eq!(p.values["io.max"], ["1:4 rbps=7 wiops=8"]);
         assert_eq!(p.names, ["containers", "test", "test"]);
+        for k in ["-1", "4294967295"] {
+            let rule = format!(r#"{{"allow":false,"type":"c","major":1,"minor":{k}}}"#);
+            let d = Devices::parse(&[parse(&rule).unwrap()]).unwrap();
+            assert_eq!(d.rules[0].minor, None);
+            assert_eq!(d.rules[0].major, Some(1));
+        }
     }
     #[test]
     fn no_controller_confusion() {
@@ -423,6 +442,9 @@ mod tests {
             r#"{"resources":{"cpu":{"shares":1}}}"#,
             r#"{"resources":{"pids":{"limit":9},"unified":{"pids.max":"max"}}}"#,
             r#"{"resources":{"devices":[{"allow":true,"type":"a","major":9}]}}"#,
+            r#"{"resources":{"devices":[{"allow":false,"type":"c","major":4096}]}}"#,
+            r#"{"resources":{"devices":[{"allow":true,"type":"b","minor":1048576}]}}"#,
+            r#"{"resources":{"devices":[{"allow":false,"type":"c","access":"rwmm"}]}}"#,
         ] {
             assert!(plan(s).is_err(), "{s}");
         }

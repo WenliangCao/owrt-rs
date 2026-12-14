@@ -64,6 +64,12 @@ impl Kind {
 enum Origin {
     Fresh,
     Join(PathBuf),
+    Process(i32),
+}
+pub struct Pinned {
+    pub flags: u32,
+    pub joins: Vec<(Link, File)>,
+    pub mount_root: Option<File>,
 }
 #[derive(Default, Debug)]
 pub struct Namespaces(BTreeMap<Kind, Origin>);
@@ -92,10 +98,7 @@ impl Namespaces {
             .ok_or_else(|| bad("invalid namespace PID"))?;
         for name in list.split(',') {
             let kind = Kind::parse(name)?;
-            self.add(
-                kind,
-                Origin::Join(format!("/proc/{pid}/ns/{}", kind.node()).into()),
-            )?;
+            self.add(kind, Origin::Process(pid))?;
         }
         Ok(())
     }
@@ -127,26 +130,56 @@ impl Namespaces {
         }
         Ok(())
     }
-    pub fn pin(&self) -> Result<(u32, Vec<(Link, File)>)> {
+    pub fn pin(&self) -> Result<Pinned> {
+        use rustix::fs::{Mode, OFlags as O, open, openat};
+        // Hold one proc directory per PID. Looking up several namespaces
+        // through its fd cannot silently switch tasks on numeric PID reuse.
+        let mut tasks = BTreeMap::new();
         let mut flags = 0;
-        let mut join = Vec::new();
+        let mut joins = Vec::new();
+        let mut mount_root = None;
+        let read = O::RDONLY | O::CLOEXEC | O::NONBLOCK | O::NOCTTY;
+        let dir = O::DIRECTORY | O::PATH | O::CLOEXEC;
         for (k, o) in &self.0 {
-            match o {
-                Origin::Fresh => flags |= k.link() as u32,
-                Origin::Join(p) => {
-                    // setns also checks the namespace type. Never stall startup
-                    // opening a non-namespace device/FIFO from configuration.
-                    use rustix::fs::{Mode, OFlags, open};
-                    let fd = open(
-                        p,
-                        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY,
-                        Mode::empty(),
-                    )?;
-                    join.push((k.link(), fd.into()));
+            let fd = match o {
+                Origin::Fresh => {
+                    flags |= k.link() as u32;
+                    continue;
                 }
+                Origin::Join(p) => open(p, read, Mode::empty())?,
+                Origin::Process(pid) => {
+                    let task = match tasks.entry(pid) {
+                        std::collections::btree_map::Entry::Vacant(v) => v.insert(open(
+                            format!("/proc/{pid}"),
+                            dir | O::NOFOLLOW,
+                            Mode::empty(),
+                        )?),
+                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    };
+                    let get = || openat(&*task, format!("ns/{}", k.node()), read, Mode::empty());
+                    let fd = get()?;
+                    if *k == Kind::Mount {
+                        // setns alone does not set the filesystem root or cwd.
+                        let root = openat(&*task, "root", dir, Mode::empty())?;
+                        if rustix::fs::fstat(&fd)?.st_ino != rustix::fs::fstat(get()?)?.st_ino {
+                            return Err(bad("mount namespace changed while pinning root"));
+                        }
+                        mount_root = Some(root.into());
+                    }
+                    fd
+                }
+            };
+            // setns also checks the requested namespace type.
+            if rustix::fs::fstatfs(&fd)?.f_type != 0x6e736673 {
+                return Err(bad("expected nsfs descriptor"));
             }
+            joins.push((k.link(), fd.into()));
         }
-        Ok((flags, join))
+        Ok(Pinned {
+            flags,
+            joins,
+            mount_root,
+        })
     }
 }
 

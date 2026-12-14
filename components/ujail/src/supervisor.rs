@@ -352,14 +352,15 @@ impl Runtime {
     pub fn run(
         mut self,
         launcher: Launcher<Worker>,
-        worker: Worker,
+        mut worker: Worker,
         args: Args,
         parent: Parent,
     ) -> Result<i32> {
-        let (flags, joins) = args.ns.pin()?;
+        let ns = args.ns.pin()?;
+        worker.mount_root = ns.mount_root;
         let child = launcher.spawn(
-            flags & !(rustix::thread::LinkNameSpaceType::ControlGroup as u32),
-            joins,
+            ns.flags & !(rustix::thread::LinkNameSpaceType::ControlGroup as u32),
+            ns.joins,
             worker,
         )?;
         let result = self.supervise(child, launcher.signals(), args, parent);

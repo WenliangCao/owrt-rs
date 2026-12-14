@@ -85,6 +85,7 @@ fn admit(launcher: Launcher<Worker>, code: &mut i32) -> Result<i32> {
         user_ns: args.ns.contains(Kind::User),
         cgroup_ns: args.ns.new_ns(Kind::Cgroup),
         hostname: args.hostname.take(),
+        mount_root: None,
         no_new_privs: args.no_new_privs,
     };
     runtime.run(launcher, input, args, parent)

@@ -355,6 +355,14 @@ fn verify_suite(name: &str, step: &str, log: &Path) -> Result<()> {
             "missing external wireless oracle"
         );
     }
+    if name == "components-ujail" && matches!(step, "test-default" | "test-all-features") {
+        // Only the pinned release ELF comparator needs a private input root.
+        // tools/ujail/verify.py requires all 173 comparisons to run and pass.
+        ensure!(
+            ignored.remove("elf::tests::release_dependencies"),
+            "missing ujail external reference test: {step}"
+        );
+    }
     if name == "components-odhcp6c" && matches!(step, "test-default" | "test-all-features") {
         // This comparator consumes hash-pinned upstream archives. The
         // standalone verifier runs the exact test and checks its output.
@@ -973,6 +981,31 @@ mod tests {
         assert_eq!(executed.len(), 1);
         assert!(executed[0].contains(&name.to_owned()));
         assert!(executed[0].contains(&"--exact".to_owned()));
+    }
+
+    #[test]
+    fn ujail_release_case_is_required_and_narrowly_classified() {
+        let dir = TempDir::new("ujail-classification");
+        let log = dir.path().join("test.log");
+        let valid = "test elf::tests::release_dependencies ... ignored, needs release\n\
+                     test result: ok. 1 passed; 0 failed; 1 ignored;";
+        std::fs::write(&log, valid).unwrap();
+        for step in ["test-default", "test-all-features"] {
+            verify_suite("components-ujail", step, &log).unwrap();
+        }
+        assert!(verify_suite("components-ujail", "example-other", &log).is_err());
+        assert!(verify_suite("components-ubus", "test-default", &log).is_err());
+        for bad in [
+            valid.replace("release_dependencies", "other"),
+            format!(
+                "test lost ... ignored\n{}",
+                valid.replace("1 ignored", "2 ignored")
+            ),
+            "test result: ok. 1 passed; 0 failed; 0 ignored;".into(),
+        ] {
+            std::fs::write(&log, bad).unwrap();
+            assert!(verify_suite("components-ujail", "test-default", &log).is_err());
+        }
     }
 
     #[test]
