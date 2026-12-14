@@ -78,10 +78,14 @@ unsafe extern "C" {
     fn if_nametoindex(name: *const std::ffi::c_char) -> u32;
 }
 pub fn open_procd_log() {
-    // SAFETY: libc retains only this static program identifier.
-    unsafe {
-        openlog(c"procd".as_ptr(), 0, 24);
-    }
+    open_daemon_log(c"procd");
+}
+
+/// Set the process-wide daemon syslog identity at entry to a CLI or daemon.
+pub fn open_daemon_log(ident: &'static std::ffi::CStr) {
+    // SAFETY: libc can retain this static NUL-terminated identifier for
+    // the lifetime of the process. LOG_DAEMON is 3 << 3 on Linux.
+    unsafe { openlog(ident.as_ptr(), 0, 3 << 3) }
 }
 pub fn syslog_line(priority: i32, line: &std::ffi::CStr) {
     // SAFETY: format and message are terminated and live for the call.

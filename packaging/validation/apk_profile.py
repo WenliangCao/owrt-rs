@@ -126,15 +126,18 @@ def package(root, host, files, out, meta, version, epoch):
     return output
 
 
-def selector(files, root, native_hash):
-    path = files / SELECTOR
+def selector(files, root, native_hash, *, live=CLI, backup=BACKUP, action=SELECTOR,
+             providers=PROVIDERS, label="validation"):
+    path = files / action
     source = (HERE / "owrt-select-validation.in").read_text()
     checks = []
-    for name in PROVIDERS:
+    source = source.replace("@LIVE@", str(live)).replace("@BACKUP@", str(backup))
+    source = source.replace("@SELECTOR@", action.name).replace("@LABEL@", label)
+    for name in providers:
         pin = digest(root / "lib" / name)
         checks.append(f'[ "$(digest "$lib/{name}")" = "{pin}" ]')
     source = source.replace("@PROVIDERS@", "\n".join(checks))
-    path.write_text(source.replace("@NATIVE@", native_hash).replace("@STOCK@", digest(root / CLI)))
+    path.write_text(source.replace("@NATIVE@", native_hash).replace("@STOCK@", digest(root / live)))
     path.chmod(0o755)
 
 

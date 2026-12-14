@@ -10,6 +10,8 @@ publish = false
 [features]
 # Opt in to the libvalidate DSL and the validate_data multicall entry.
 validation = []
+# Build the six kernel module entry points into this executable only.
+kmodloader = ["rustix/system"]
 
 [lib]
 name = "owrt_uci"

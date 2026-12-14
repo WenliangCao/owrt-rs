@@ -8,7 +8,7 @@ PKG_MAINTAINER:=owrt-control-plane-rs project
 PKG_LICENSE:=MIT OR Apache-2.0
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 PKG_BUILD_PARALLEL:=1
-PKG_CONFIG_DEPENDS:=CONFIG_OWRT_UCI_VALIDATION
+PKG_CONFIG_DEPENDS:=CONFIG_OWRT_UCI_VALIDATION CONFIG_OWRT_UCI_KMODLOADER
 
 V1_CARGO?=cargo
 V1_CARGO_HOME?=
@@ -33,6 +33,12 @@ define Package/owrt-uci/config
     help
       Also expose the libvalidate DSL under /usr/libexec/owrt-uci.
       Never replaces /sbin/validate_data, the C DSO or its callers.
+  config OWRT_UCI_KMODLOADER
+    bool "Provide private native module management applets"
+    depends on PACKAGE_owrt-uci
+    default n
+    help
+      Private applets only. Does not change early boot or ubox alternatives.
 endef
 
 define Package/owrt-uci/description
@@ -52,6 +58,7 @@ define Build/Prepare
 	$(CP) $(OWRT_COMPONENTS_SOURCE)/uci/Cargo.toml $(OWRT_COMPONENTS_SOURCE)/uci/Cargo.lock $(OWRT_COMPONENTS_SOURCE)/uci/build.rs $(PKG_BUILD_DIR)/uci/
 	$(CP) $(OWRT_COMPONENTS_SOURCE)/uci/src/*.rs $(PKG_BUILD_DIR)/uci/src/
 	$(CP) $(OWRT_COMPONENTS_SOURCE)/uci/src/validate $(PKG_BUILD_DIR)/uci/src/
+	$(CP) $(OWRT_COMPONENTS_SOURCE)/uci/src/kmod $(PKG_BUILD_DIR)/uci/src/
 	$(CP) $(OWRT_COMPONENTS_SOURCE)/uci/examples $(PKG_BUILD_DIR)/uci/
 	$(CP) $(OWRT_COMPONENTS_SOURCE)/uci/platform $(PKG_BUILD_DIR)/uci/
 	$(INSTALL_DIR) $(PKG_BUILD_DIR)/platform
@@ -75,7 +82,7 @@ define Build/Compile
 	AR_aarch64_unknown_linux_musl="$(TARGET_AR)" \
 	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$(TARGET_CC_NOCACHE)" \
 	RUSTFLAGS="-Dwarnings --remap-path-prefix=/tmp/owrt-build/$(PKG_NAME)=/build --remap-path-prefix=$(V1_CARGO_HOME)=/cargo -Clink-arg=-fuse-ld=$(TARGET_LINKER) -Clink-arg=-Wl,-z,max-page-size=4096 -Clink-arg=-Wl,-z,now -Clink-arg=-Wl,-z,relro -Clink-arg=-Wl,-z,pack-relative-relocs" \
-	$(V1_CARGO) build --release --locked $(if $(filter y,$(CONFIG_OWRT_UCI_VALIDATION)),--features validation) --manifest-path /tmp/owrt-build/$(PKG_NAME)/uci/Cargo.toml
+	$(V1_CARGO) build --release --locked $(if $(filter y,$(CONFIG_OWRT_UCI_VALIDATION)),--features validation) $(if $(filter y,$(CONFIG_OWRT_UCI_KMODLOADER)),--features kmodloader) --manifest-path /tmp/owrt-build/$(PKG_NAME)/uci/Cargo.toml
 endef
 
 define Package/owrt-uci/install
@@ -84,6 +91,8 @@ define Package/owrt-uci/install
 		$(1)/usr/sbin/uci-rs
 	$(if $(filter y,$(CONFIG_OWRT_UCI_VALIDATION)),$(INSTALL_DIR) $(1)/usr/libexec/owrt-uci)
 	$(if $(filter y,$(CONFIG_OWRT_UCI_VALIDATION)),ln $(1)/usr/sbin/uci-rs $(1)/usr/libexec/owrt-uci/validate_data)
+	$(if $(filter y,$(CONFIG_OWRT_UCI_KMODLOADER)),$(INSTALL_DIR) $(1)/usr/libexec/owrt-uci)
+	$(if $(filter y,$(CONFIG_OWRT_UCI_KMODLOADER)),for cmd in kmodloader insmod rmmod lsmod modinfo modprobe; do ln $(1)/usr/sbin/uci-rs $(1)/usr/libexec/owrt-uci/$$cmd || exit 1; done)
 	$(INSTALL_BIN) ./files/owrt-uci-switch $(1)/usr/sbin/owrt-uci-switch
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/owrt-uci.init $(1)/etc/init.d/owrt-uci

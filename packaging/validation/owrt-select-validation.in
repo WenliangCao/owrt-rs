@@ -1,9 +1,9 @@
 #!/bin/sh
-# One-file, explicit validation rollback. No service restarts or ubus dependency.
+# One-file, explicit @LABEL@ rollback. No service restarts or ubus dependency.
 set -eu
-live=/sbin/validate_data
+live=/@LIVE@
 native=/sbin/uci
-stock=/usr/libexec/owrt-stock/sbin/validate_data
+stock=/@BACKUP@
 lib=/lib
 native_hash=@NATIVE@
 stock_hash=@STOCK@
@@ -14,11 +14,11 @@ digest() {
     printf '%s\n' "${sum%% *}"
 }
 
-case "$#" in 1) ;; *) echo 'usage: owrt-select-validation native|stock' >&2; exit 2 ;; esac
+case "$#" in 1) ;; *) echo 'usage: @SELECTOR@ native|stock' >&2; exit 2 ;; esac
 case "$1" in
     native) target=$native; expected=$native_hash ;;
     stock) target=$stock; expected=$stock_hash ;;
-    *) echo 'usage: owrt-select-validation native|stock' >&2; exit 2 ;;
+    *) echo 'usage: @SELECTOR@ native|stock' >&2; exit 2 ;;
 esac
 [ -x "$live" ] && [ -x "$stock" ] && [ -x "$target" ] || exit 1
 [ "$(digest "$stock")" = "$stock_hash" ]
@@ -29,7 +29,7 @@ before=$(digest "$live")
 case "$before" in
     "$expected") exit 0 ;;
     "$native_hash"|"$stock_hash") ;;
-    *) echo 'unknown validation entry; refusing replacement' >&2; exit 1 ;;
+    *) echo 'unknown @LABEL@ entry; refusing replacement' >&2; exit 1 ;;
 esac
 stage=$(mktemp -d "$live.XXXXXX")
 trap 'rm -f "$stage/new"; rmdir "$stage"' EXIT
