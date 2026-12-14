@@ -1,0 +1,26 @@
+[package]
+name = "owrt-ujail"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT OR Apache-2.0"
+description = "OpenWrt ujail: policy planning, isolation and process supervision"
+publish = false
+autobins = false
+
+[[bin]]
+name = "ujail-rs"
+path = "platform/entry.rs"
+
+[dependencies]
+owrt-ubus = { path = "../ubus" }
+owrt-platform = { path = "../platform" }
+owrt-uci = { path = "../uci" }
+rustix = { version = "=1.1.6", features = ["event", "fs", "mount", "net", "pipe", "process", "pty", "stdio", "system", "termios", "thread", "time"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
