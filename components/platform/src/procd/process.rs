@@ -162,7 +162,7 @@ impl Process {
 
 // Called only after a checked sole-thread fork and before application work.
 // The previous hook can capture parent resources; neither call nor drop it.
-fn exit_on_child_panic(status: i32) {
+pub(super) fn exit_on_child_panic(status: i32) {
     std::mem::forget(std::panic::take_hook());
     std::panic::set_hook(Box::new(move |_| {
         unsafe extern "C" {

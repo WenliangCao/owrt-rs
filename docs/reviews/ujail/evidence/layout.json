@@ -1,0 +1,154 @@
+{
+  "control_apk": {
+    "bytes": 443219,
+    "sha256": "d0ac72e6698c3451370fe87df5a8e4208df35a298ee5d787a39b0dca0d407dc2"
+  },
+  "elf": {
+    "C": {
+      "bytes": 95289,
+      "sections": null,
+      "sha256": "b141627f4c2064b69f214ecc1425904544b69b5b2210fb3195f10ad587c48644"
+    },
+    "native": {
+      "bytes": 831600,
+      "sections": {
+        ".bss": 4096,
+        ".data": 2908,
+        ".data.rel.ro": 13624,
+        ".rodata": 76636,
+        ".text": 658148
+      },
+      "sha256": "1e2f969ebfbc74a89ced02070d4dea11d54ddaf1bcc0870016c97b6eb1a5110a"
+    },
+    "opt-s": {
+      "bytes": 737392,
+      "sections": {
+        ".bss": 4104,
+        ".data": 2908,
+        ".data.rel.ro": 14408,
+        ".rodata": 75116,
+        ".text": 564548
+      },
+      "sha256": "084e6b9aae1d85983718e74908b2498b885fac308da73e45b47b123db249cc56"
+    },
+    "opt-z": {
+      "bytes": 716912,
+      "sections": {
+        ".bss": 4104,
+        ".data": 2908,
+        ".data.rel.ro": 16392,
+        ".rodata": 77140,
+        ".text": 524788
+      },
+      "sha256": "e8711bdb244487c13b5f03ea66dcd2fa6b1c2f52e61e2c33c60f60307361c119"
+    },
+    "procd": {
+      "bytes": 929936,
+      "sections": {
+        ".bss": 4376,
+        ".data": 2936,
+        ".data.rel.ro": 13744,
+        ".rodata": 68632,
+        ".text": 766628
+      },
+      "sha256": "4a611ff2bd48b0dc7f1730dd75ea62d697761eb773778766bd13c3b792bf61ae"
+    },
+    "shared": {
+      "bytes": 1257648,
+      "sections": {
+        ".bss": 4376,
+        ".data": 2968,
+        ".data.rel.ro": 19064,
+        ".rodata": 84824,
+        ".text": 1045892
+      },
+      "sha256": "33000cf3a33b1c7617314176e29d1d5a2f163e8012741408c8c13ed79da1a584"
+    }
+  },
+  "fallback_apk": {
+    "bytes": 485806,
+    "sha256": "47b63de5662756af6ec0dda26d9caa66dcada0eb78a916e98c4befe0f90f674b"
+  },
+  "inventory": {
+    "elf_count": 173,
+    "mentions": [
+      "etc/apk/world",
+      "etc/init.d/dnsmasq",
+      "etc/init.d/sysntpd",
+      "etc/init.d/wpad",
+      "lib/apk/db/installed",
+      "lib/apk/packages/procd-ujail.list",
+      "lib/functions/procd.sh",
+      "sbin/procd",
+      "sbin/ujail",
+      "usr/libexec/owrt-stock/etc/init.d/dnsmasq",
+      "usr/libexec/owrt-stock/sbin/procd"
+    ],
+    "original": {
+      "depends": [
+        "libblobmsg-json20260213",
+        "libc",
+        "libubox20260213",
+        "libubus20251202",
+        "libuci20250120"
+      ],
+      "name": "procd-ujail",
+      "version": "2026.03.13~58eb263d-r1"
+    },
+    "other_needed": {
+      "libblobmsg_json.so.20260213": 14,
+      "libc.so": 105,
+      "libgcc_s.so.1": 103,
+      "libubox.so.20260213": 49,
+      "libubus.so.20251202": 21,
+      "libuci.so.20250120": 8
+    },
+    "package_consumers": {
+      "libblobmsg-json20260213": 12,
+      "libc": 109,
+      "libubox20260213": 34,
+      "libubus20251202": 22,
+      "libuci20250120": 8,
+      "procd-ujail": 0
+    }
+  },
+  "profiles": {
+    "baseline": {
+      "bytes": 10206456,
+      "entry": "b141627f4c2064b69f214ecc1425904544b69b5b2210fb3195f10ad587c48644",
+      "packages": 165,
+      "sha256": "3749b265fcfe5717ba78722df13d1cf65cc5963dafccb13050e75515a8826050"
+    },
+    "control_separate": {
+      "bytes": 10528080,
+      "entry": "1e2f969ebfbc74a89ced02070d4dea11d54ddaf1bcc0870016c97b6eb1a5110a",
+      "packages": 165,
+      "sha256": "d3b5385f5236653d36ee6ee74f139078452a31d96c912fb20a5e5ac5c64f309b"
+    },
+    "control_shared": {
+      "bytes": 10309800,
+      "entry": "33000cf3a33b1c7617314176e29d1d5a2f163e8012741408c8c13ed79da1a584",
+      "packages": 165,
+      "sha256": "ddafcaa636a8e0a051cdd4e2cb33e9d3cc17358a5a533fff6f0a250d77817359"
+    },
+    "installed_inert": {
+      "bytes": 10560484,
+      "entry": "b141627f4c2064b69f214ecc1425904544b69b5b2210fb3195f10ad587c48644",
+      "packages": 166,
+      "sha256": "acaaa0522d7c9b119c151ea43fb34f02bdfd086d85aeb049744003ce4fdea83e"
+    },
+    "native_fallback": {
+      "bytes": 10560716,
+      "entry": "1e2f969ebfbc74a89ced02070d4dea11d54ddaf1bcc0870016c97b6eb1a5110a",
+      "packages": 166,
+      "sha256": "ae38ffc06746c3947c69136000058b633d51903f58119e1887f39e991291799e"
+    },
+    "native_only": {
+      "bytes": 10522904,
+      "entry": "1e2f969ebfbc74a89ced02070d4dea11d54ddaf1bcc0870016c97b6eb1a5110a",
+      "packages": 165,
+      "sha256": "43e6739f8fba44b2b0381fa808c012722197f90acd7cd4139efe8f8e729e6926"
+    }
+  },
+  "release": "c45689d41e3de807aeefd69b91e5b479a5f6e0938053b91901e905670d8d7ec6"
+}

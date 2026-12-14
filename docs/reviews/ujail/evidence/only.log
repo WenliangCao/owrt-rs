@@ -1,0 +1,167 @@
+Linux (none) 6.12.112 #0 SMP Sat Oct 17 21:45:38 2026 aarch64 GNU/Linux
+cpuset cpu io memory pids rdma
+ONLY 1e2f969ebfbc74a89ced02070d4dea11d54ddaf1bcc0870016c97b6eb1a5110a
+RUN rust h
+PASS rust h 0
+RUN rust o
+PASS rust o 0
+RUN rust p
+PASS rust p 0
+RUN rust F
+PASS rust F 0
+RUN rust s
+PASS rust s 0
+RUN rust wpad
+observed caps
+PASS rust wpad 0
+RUN rust ntpd
+observed ntpd
+PASS rust ntpd 0
+RUN rust dnsmasq
+observed log
+PASS rust dnsmasq 0
+RUN rust network-user
+observed caps
+PASS rust network-user 0
+RUN rust ntp-user
+observed caps
+PASS rust ntp-user 0
+CLI rust hostapd 1 hostapd v2.12-devel
+CLI rust wpa_supplicant 0 wpa_supplicant v2.12-devel
+CLI rust ntpd 0 BusyBox v1.37.0 (2026-10-17 21:45:38 UTC) multi-call binary.
+CLI rust dnsmasq 0 dnsmasq: syntax check OK.
+RUN rust files
+observed files
+PASS rust files 0
+PASS rust writeback ok
+RUN rust creds
+observed credentials
+PASS rust creds 0
+RUN rust root-ro
+observed root-ro
+PASS rust root-ro 0
+RUN rust seccomp
+observed filter
+PASS rust seccomp 0
+RUN rust optional
+PASS rust optional 0
+RUN rust alias
+PASS rust alias 0
+PASS rust exit 37
+MEM rust VmHWM:760 VmRSS:760 RssAnon:36 RssFile:4 fds:7
+RUN rust join
+observed join
+PASS rust join 0
+RUN rust joined-root
+observed joined-root
+PASS rust joined-root 0
+PASS rust ready-USR1 42
+PASS rust reap-ready-USR1 0
+PASS rust pidfile-ready-USR1 0
+PASS rust ready-TERM 43
+PASS rust reap-ready-TERM 0
+PASS rust pidfile-ready-TERM 0
+PASS rust ignore-TERM 9
+PASS rust reap-ignore-TERM 0
+PASS rust pidfile-ignore-TERM 0
+PASS rust procd service
+RUN rust user-map
+observed map
+PASS rust user-map 0
+PASS rust user-proc-denied 1
+RUN rust fd
+observed fd
+PASS rust fd 0
+PASS rust wait-owner 27
+RUN rust static-filter
+observed filter
+PASS rust static-filter 0
+PASS rust no-policy rejected
+PASS rust bad-caps rejected
+PASS rust conflicting-caps rejected
+PASS rust bad-filter rejected
+PASS rust bad-user rejected
+PASS rust bad-join rejected
+PASS rust conflict rejected
+PASS rust miss-required rejected
+PASS rust busy-pid rejected
+PASS rust preserve shared
+jail: File too large (os error 27)
+PASS rust pid-quota-0 0
+PAYLOAD-STARTED
+PASS rust pid-retry-0 0
+jail: File too large (os error 27)
+PASS rust pid-quota-1 0
+PAYLOAD-STARTED
+PASS rust pid-retry-1 0
+PASS rust unavailable-console rejected
+PASS rust unavailable-net rejected
+RUN rust extroot
+observed root-ro
+PASS rust extroot 0
+RUN rust oci
+observed oci
+PASS rust oci 0
+PASS rust tmp-overlay 0
+PASS rust persistent-overlay 0
+PASS rust lower-intact intact
+RUN rust repeat-layer
+PASS rust repeat-layer 0
+RUN rust relative
+observed oci
+PASS rust relative 0
+PASS rust incomplete rejected
+PASS rust lower-unchanged 0
+RUN rust oci-hooks
+HOOK-createRuntime
+HOOK-createContainer
+HOOK-startContainer
+observed oci
+HOOK-poststart
+HOOK-poststop
+PASS rust oci-hooks 0
+HOOK-createRuntime
+HOOK-createContainer
+HOOK-poststop
+PASS rust hookfail rejected
+PASS rust hookfail-clean 0
+HOOK-poststop
+PASS rust timeout rejected
+PASS rust timeout-clean 0
+PASS rust missing rejected
+PASS rust missing-clean 0
+PASS rust unrelated rejected
+PASS rust unrelated-clean 0
+HOOK-createRuntime
+HOOK-createContainer
+HOOK-startContainer
+HOOK-poststop
+PASS rust noexec rejected
+PASS rust noexec-clean 0
+PASS rust noexec-hook 0
+PASS rust invalid rejected
+PASS rust invalid-clean 0
+PASS rust cgroup-owner rejected
+PASS rust reserved 0
+PASS rust cancel-setup 0
+PASS rust gated 0
+PASS rust pids-limit 4
+PASS rust mem-limit 16777216
+PASS rust high 12582912
+PASS rust cpu 39
+PASS rust oom 40
+PASS rust member 1064
+PASS rust start 0
+PASS rust running 0
+PASS rust duplicate-start 0
+PASS rust kill 0
+PASS rust wait 42
+PASS rust release 0
+observed blocked-device
+PASS rust device-control 0
+RUN rust restrictions
+observed restrictions
+PASS rust restrictions 0
+PASS rust private-sysctl 0
+PASS rust no-bus rejected
+LAB_DONE 0

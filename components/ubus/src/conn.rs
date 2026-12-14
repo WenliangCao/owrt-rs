@@ -6,7 +6,7 @@ use crate::sys;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -227,6 +227,12 @@ fn call_body(objid: u32, method: &str, fields: &[u8]) -> BlobBuf {
         .put_string(attr::METHOD, method)
         .put(attr::DATA, fields);
     b
+}
+
+impl AsFd for Connection {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.stream.as_fd()
+    }
 }
 
 impl Connection {
@@ -632,7 +638,7 @@ impl Connection {
         // One deadline covers sending and every byte of every reply. A
         // readable prefix alone must not turn a bounded call into a hang.
         let deadline = request_deadline(timeout_ms);
-        let result = self.request_until(cmd, peer, blob, deadline, &mut on_data);
+        let result = self.request_until(cmd, peer, blob, None, deadline, &mut on_data);
         self.relative_result(result)
     }
 
@@ -657,6 +663,7 @@ impl Connection {
         cmd: u8,
         peer: u32,
         blob: &mut BlobBuf,
+        send_fd: Option<BorrowedFd<'_>>,
         deadline: Option<Instant>,
         on_data: &mut dyn FnMut(Cow<'_, [u8]>),
     ) -> io::Result<Reply> {
@@ -669,7 +676,7 @@ impl Connection {
         sys::send_parts_until_cancelled(
             self.as_raw_fd(),
             [&Header { ty: cmd, seq, peer }.encode(), blob.as_bytes()],
-            None,
+            send_fd.map(|fd| fd.as_raw_fd()),
             deadline.into(),
             self.cancelled,
         )?;
@@ -756,7 +763,7 @@ impl Connection {
         let mut b = BlobBuf::new();
         b.put_string(attr::OBJPATH, path);
         let mut found = None;
-        let reply = self.request_until(ty::LOOKUP, 0, &mut b, deadline, &mut |blob| {
+        let reply = self.request_until(ty::LOOKUP, 0, &mut b, None, deadline, &mut |blob| {
             // Keep the first usable matching DATA frame, as the collected path did.
             if found.is_some() {
                 return;
@@ -833,7 +840,32 @@ impl Connection {
     ) -> io::Result<i32> {
         let mut b = call_body(objid, method, args);
         let result = self
-            .request_until(ty::INVOKE, objid, &mut b, Some(deadline), &mut |_| {})
+            .request_until(ty::INVOKE, objid, &mut b, None, Some(deadline), &mut |_| {})
+            .map(|reply| reply.status);
+        self.absolute_result(result)
+    }
+
+    /// Invoke with one borrowed descriptor (e.g. a network namespace or
+    /// terminal master). The caller retains ownership. Ancillary data is sent
+    /// on the first write only, using the existing request deadline and budget.
+    pub fn invoke_status_with_fd_until(
+        &mut self,
+        objid: u32,
+        method: &str,
+        args: &[u8],
+        fd: BorrowedFd<'_>,
+        deadline: Instant,
+    ) -> io::Result<i32> {
+        let mut b = call_body(objid, method, args);
+        let result = self
+            .request_until(
+                ty::INVOKE,
+                objid,
+                &mut b,
+                Some(fd),
+                Some(deadline),
+                &mut |_| {},
+            )
             .map(|reply| reply.status);
         self.absolute_result(result)
     }
@@ -1497,6 +1529,46 @@ mod tests {
             notification_pending_peak: (0, 0, 0),
         };
         (conn(a), conn(b))
+    }
+
+    #[test]
+    fn invoke_fd_is_borrowed_once_and_bound_to_its_message() {
+        use std::io::{Read, Write};
+        let (mut client, mut server) = pair();
+        let (mut sender, source) = UnixStream::pair().unwrap();
+        let mut answer = request();
+        answer.seq = 1;
+        answer.peer = 99;
+        server.reply_status(&answer, status::OK, None).unwrap();
+        let status = client
+            .invoke_status_with_fd_until(
+                99,
+                "test",
+                &[],
+                source.as_fd(),
+                Instant::now() + Duration::from_secs(2),
+            )
+            .unwrap();
+        assert_eq!(status, status::OK);
+        let Incoming::Invoke(mut req) = server.read_incoming().unwrap() else {
+            panic!()
+        };
+        let mut passed = UnixStream::from(req.fd.take().unwrap());
+        sender.write_all(b"abc").unwrap();
+        let mut data = [0; 3];
+        passed.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"abc");
+        drop(passed);
+        sender.write_all(b"d").unwrap();
+        (&source).read_exact(&mut data[..1]).unwrap();
+        assert_eq!(data[0], b'd');
+        answer.seq = 2;
+        server.reply_status(&answer, status::OK, None).unwrap();
+        client.invoke(99, "next", &[], 2000).unwrap();
+        let Incoming::Invoke(req) = server.read_incoming().unwrap() else {
+            panic!()
+        };
+        assert!(req.fd.is_none());
     }
 
     #[test]
@@ -2210,18 +2282,25 @@ mod tests {
         CANCEL.store(false, Ordering::Relaxed);
         let (mut client, mut server) = pair();
         client.cancelled = Some(cancelled);
-        let cancel = std::thread::spawn(|| {
+        // The slow guest can take more than 20 ms just constructing a 1 MiB
+        // request. Observe a real partial frame, without draining it, before
+        // trying to cancel a backpressured write. Bound both fixture waits.
+        let payload = vec![0; MAX_MSGLEN - 128];
+        rustix::net::sockopt::set_socket_send_buffer_size(&client.stream, 16384).unwrap();
+        let observer = server.stream.try_clone().unwrap();
+        observer
+            .set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+        let cancel = std::thread::spawn(move || {
+            let (_, count) =
+                rustix::net::recv(&observer, &mut [0u8; 1], rustix::net::RecvFlags::PEEK).unwrap();
+            assert_eq!(count, 1, "request did not start");
             std::thread::sleep(Duration::from_millis(20));
             CANCEL.store(true, Ordering::Relaxed);
         });
         let start = Instant::now();
         let error = client
-            .invoke_status_until(
-                42,
-                "event",
-                &vec![0; MAX_MSGLEN - 128],
-                start + Duration::from_secs(2),
-            )
+            .invoke_status_until(42, "event", &payload, start + Duration::from_secs(2))
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert!(start.elapsed() < Duration::from_millis(300));
