@@ -1,0 +1,329 @@
+//! Preinit consumes trusted files as **uncredited** input. S99 publishes
+//! only fresh kernel output. Nothing ever writes the input bytes back.
+use super::{KernelOutput, Secret, device, fill, kernel_random, kmsg, mounts, send};
+use owrt_uci::{Context, OptionValue, Ptr, ops};
+use rustix::fs::{
+    AtFlags, FileType, FlockOperation, Mode, OFlags, RenameFlags, Stat, fchmod, flock, fstat,
+    fsync, open, openat, renameat_with, statat, unlinkat,
+};
+use rustix::io::{Errno, Result, read, write};
+use std::io::{self, Write};
+use std::os::fd::OwnedFd;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+const DEFAULT: &[u8] = b"/etc/urandom.seed";
+const TEMP: &[u8] = b".owrt-urandom-seed-v1.tmp";
+const LENGTH: usize = 512;
+enum Persisted {}
+type Fresh = Secret<KernelOutput, LENGTH>;
+
+fn configured() -> Result<Option<Vec<u8>>> {
+    // Match the system package, conf2dir and saved-delta semantics of uci
+    // -q get. Bound exceptional, root-managed inputs and cooperative waits.
+    for path in [
+        "/etc/config/system",
+        "/var/run/uci/system",
+        "/tmp/.uci/system",
+    ] {
+        if let Ok(meta) = std::fs::metadata(path)
+            && (!meta.is_file() || meta.len() > 256 * 1024)
+        {
+            return Err(Errno::OVERFLOW);
+        }
+    }
+    let cancel = AtomicBool::new(false);
+    let mut ctx = Context::new();
+    ctx.set_io_budget(Duration::from_secs(2), &cancel);
+    let mut ptr = Ptr::default();
+    match ops::lookup_ptr(
+        &mut ctx,
+        &mut ptr,
+        Some(b"system.@system[0].urandom_seed"),
+        true,
+    ) {
+        Ok(()) => (),
+        Err(owrt_uci::Error::NotFound) => return Ok(None),
+        Err(_) => return Err(Errno::INVAL),
+    }
+    let (Some(p), Some(s), Some(o)) = (ptr.p, ptr.s, ptr.o) else {
+        return Ok(None);
+    };
+    match &ctx.root[p].sections[s].options[o].value {
+        OptionValue::Str(v) if v.starts_with(b"/") => {
+            path_parts(v)?;
+            Ok(Some(v.to_vec()))
+        }
+        OptionValue::Str(_) => Ok(None),
+        OptionValue::List(_) => Err(Errno::INVAL),
+    }
+}
+
+fn path_parts(path: &[u8]) -> Result<(&[u8], &[u8])> {
+    let relative = path.strip_prefix(b"/").ok_or(Errno::INVAL)?;
+    if path.len() > 4095
+        || path.iter().any(u8::is_ascii_control)
+        || relative.split(|c| *c == b'/').any(|part| {
+            part.is_empty() || part.len() > 255 || matches!(part, b"." | b"..") || part == TEMP
+        })
+    {
+        return Err(Errno::INVAL);
+    }
+    Ok(match relative.iter().rposition(|&b| b == b'/') {
+        Some(i) => (&relative[..i], &relative[i + 1..]),
+        None => (&[], relative),
+    })
+}
+
+fn directory(path: &[u8]) -> Result<(OwnedFd, &[u8])> {
+    let (parents, name) = path_parts(path)?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut dir = open("/", flags, Mode::empty())?;
+    for next in parents
+        .split(|&b| b == b'/')
+        .filter(|p| !p.is_empty())
+        .map(Some)
+        .chain(std::iter::once(None))
+    {
+        let st = fstat(&dir)?;
+        if st.st_uid != 0 || st.st_mode & 0o022 != 0 {
+            return Err(Errno::ACCESS);
+        }
+        if let Some(part) = next {
+            dir = openat(&dir, part, flags, Mode::empty())?;
+        }
+    }
+    Ok((dir, name))
+}
+
+fn trusted(st: &Stat, temporary: bool) -> bool {
+    FileType::from_raw_mode(st.st_mode) == FileType::RegularFile
+        && st.st_uid == 0
+        && st.st_gid == 0
+        && st.st_nlink == 1
+        && st.st_mode & 0o7777 == 0o600
+        && (st.st_size == LENGTH as i64 || temporary && (0..LENGTH as i64).contains(&st.st_size))
+}
+
+#[derive(PartialEq, Eq)]
+struct Identity(u64, u64);
+fn identity(st: &Stat) -> Identity {
+    Identity(st.st_dev, st.st_ino)
+}
+
+fn inspect(dir: &OwnedFd, name: &[u8]) -> Result<Option<Identity>> {
+    match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(st) if trusted(&st, false) => Ok(Some(identity(&st))),
+        Ok(_) => Err(Errno::ACCESS),
+        Err(Errno::NOENT) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn load_one(path: &[u8], sink: &OwnedFd) -> Result<()> {
+    let (dir, name) = directory(path)?;
+    let expected = inspect(&dir, name)?.ok_or(Errno::NOENT)?;
+    let file = openat(
+        &dir,
+        name,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NOCTTY,
+        Mode::empty(),
+    )?;
+    let st = fstat(&file)?;
+    if !trusted(&st, false) || identity(&st) != expected {
+        return Err(Errno::ACCESS);
+    }
+    let mut seed = Secret::<Persisted, LENGTH>::empty();
+    fill(&mut seed.bytes, |b| read(&file, b))?;
+    if !trusted(&fstat(&file)?, false) {
+        return Err(Errno::IO);
+    }
+    // A clone, stale file or rollback is not evidence of fresh entropy.
+    send(&seed.bytes, |b| write(sink, b))
+}
+
+pub(super) fn load() -> i32 {
+    let Ok(sink) = device("/dev/urandom", 9) else {
+        kmsg(format_args!(
+            "urandom-seed: Something is wrong with /dev/urandom\n"
+        ));
+        return 1;
+    };
+    let consume = |path: &[u8]| {
+        let result = load_one(path, &sink);
+        let path = String::from_utf8_lossy(path);
+        match result {
+            Ok(()) => kmsg(format_args!("urandom-seed: Seeding with {path}\n")),
+            Err(Errno::NOENT) => kmsg(format_args!("urandom-seed: Seed file not found ({path})\n")),
+            Err(_) => kmsg(format_args!(
+                "urandom-seed: Rejected seed or failed I/O ({path})\n"
+            )),
+        }
+        result
+    };
+    // Default first, before even looking up UCI. A missing first-boot file
+    // is normal; it neither blocks the custom seed nor aborts preinit.
+    let mut failed = !matches!(consume(DEFAULT), Ok(()) | Err(Errno::NOENT));
+    match configured() {
+        Ok(Some(path)) if path != DEFAULT => {
+            failed |= !matches!(consume(&path), Ok(()) | Err(Errno::NOENT))
+        }
+        Err(_) => {
+            kmsg(format_args!("urandom-seed: invalid seed configuration\n"));
+            failed = true;
+        }
+        _ => (),
+    }
+    i32::from(failed)
+}
+
+// One reserved staging name per trusted directory. Native writers hold
+// its nonblocking flock. After process loss a later writer may discard
+// only its private, regular, unlinked-to-others, incomplete or full slot.
+fn clear_slot(dir: &OwnedFd) -> Result<()> {
+    match statat(dir, TEMP, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Ok(()),
+        Ok(st) if trusted(&st, true) => unlinkat(dir, TEMP, AtFlags::empty()),
+        _ => Err(Errno::ACCESS),
+    }
+}
+
+struct Pending<'a> {
+    dir: &'a OwnedFd,
+    file: OwnedFd,
+    owned: Identity,
+}
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if let Ok(st) = statat(self.dir, TEMP, AtFlags::SYMLINK_NOFOLLOW)
+            && identity(&st) == self.owned
+        {
+            let _ = unlinkat(self.dir, TEMP, AtFlags::empty());
+        }
+    }
+}
+
+impl<'a> Pending<'a> {
+    fn stage(dir: &'a OwnedFd, fresh: &Fresh) -> Result<Self> {
+        clear_slot(dir)?;
+        let mode = Mode::RUSR | Mode::WUSR;
+        let file = openat(
+            dir,
+            TEMP,
+            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            mode,
+        )?;
+        let owned = identity(&fstat(&file)?);
+        let pending = Self { dir, file, owned };
+        fchmod(&pending.file, mode)?;
+        if !trusted(&fstat(&pending.file)?, true) {
+            return Err(Errno::ACCESS);
+        }
+        send(&fresh.bytes, |b| write(&pending.file, b))?;
+        fsync(&pending.file)?;
+        Ok(pending)
+    }
+
+    fn publish(self, name: &[u8], original: Option<Identity>) -> Result<()> {
+        mounts::persistent(self.dir)?;
+        if inspect(self.dir, TEMP)?.as_ref() != Some(&self.owned)
+            || inspect(self.dir, name)? != original
+        {
+            return Err(Errno::AGAIN);
+        }
+        let flags = if original.is_some() {
+            RenameFlags::empty()
+        } else {
+            RenameFlags::NOREPLACE
+        };
+        renameat_with(self.dir, TEMP, self.dir, name, flags)?;
+        // If durability cannot be confirmed after rename, report failure.
+        // Never unlink the new complete file or roll back over another writer.
+        fsync(self.dir)?;
+        mounts::persistent(self.dir)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Save {
+    RotateConfigured,
+    CreateDefault,
+}
+
+fn save_one(path: &[u8], action: Save) -> Result<()> {
+    let (dir, name) = directory(path)?;
+    if action == Save::CreateDefault && inspect(&dir, name)?.is_some() {
+        return Ok(());
+    }
+    mounts::persistent(&dir)?;
+    // No locks or on-disk temporaries while getrandom waits for the CRNG.
+    let mut fresh = Fresh::empty();
+    fill(&mut fresh.bytes, kernel_random)?;
+    flock(&dir, FlockOperation::NonBlockingLockExclusive)?;
+    let original = inspect(&dir, name)?;
+    if action == Save::CreateDefault && original.is_some() {
+        return Ok(());
+    }
+    // Recheck after blocking. Keep the staging descriptor alive through rename.
+    mounts::persistent(&dir)?;
+    let pending = Pending::stage(&dir, &fresh)?;
+    drop(fresh);
+    pending.publish(name, original)?;
+    let _ = writeln!(
+        io::stdout(),
+        "Seed saved ({})",
+        String::from_utf8_lossy(path)
+    );
+    Ok(())
+}
+
+fn save_all() -> Result<()> {
+    if let Some(path) = configured()? {
+        save_one(&path, Save::RotateConfigured)?;
+        if path == DEFAULT {
+            return Ok(());
+        }
+    }
+    save_one(DEFAULT, Save::CreateDefault)
+}
+
+pub(super) fn save() -> i32 {
+    if let Err(e) = save_all() {
+        let _ = writeln!(io::stderr(), "urandom-seed: {e}\nAn error occured");
+        return 1;
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_canonical_absolute_non_reserved_names() {
+        for bad in [
+            b"".as_slice(),
+            b"/",
+            b"seed",
+            b"/a/../b",
+            b"/./b",
+            b"//a",
+            b"/etc/seed/",
+            b"/a//b",
+            b"/a\0b",
+            b"/a\nb",
+            b"/etc/.owrt-urandom-seed-v1.tmp",
+        ] {
+            assert!(path_parts(bad).is_err());
+        }
+        assert_eq!(
+            path_parts(DEFAULT),
+            Ok((b"etc".as_slice(), b"urandom.seed".as_slice()))
+        );
+        assert_eq!(path_parts(b"/a b"), Ok((b"".as_slice(), b"a b".as_slice())));
+        for n in 1..=512 {
+            let mut path = vec![b'/'];
+            path.extend(std::iter::repeat_n(b'x', n));
+            assert_eq!(path_parts(&path).is_ok(), n <= 255);
+        }
+    }
+}

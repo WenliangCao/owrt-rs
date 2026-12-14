@@ -1,0 +1,180 @@
+//! A successful S95done or the existence of /overlay does not establish
+//! persistence. Bind decisions to the actual directory's mount, including
+//! a custom path on an independent filesystem.
+use rustix::fs::{AtFlags, Mode, OFlags, StatxFlags, open, readlinkat, statat, statx};
+use rustix::io::{Errno, Result};
+use std::io::{BufRead, BufReader, Read};
+use std::os::fd::OwnedFd;
+
+const LIMIT: u64 = 256 * 1024;
+const RESET: &str = ".owrt-reset-v1";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Backing {
+    Direct,
+    OverlayVolume,
+    OverlayRoot,
+}
+
+fn id(dir: &OwnedFd) -> Result<u64> {
+    let st = statx(dir, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
+    if st.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
+        return Err(Errno::NOTSUP);
+    }
+    Ok(st.stx_mnt_id)
+}
+
+fn option<'a>(opts: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    opts.split(|&c| c == b',')
+        .find_map(|s| s.strip_prefix(name))
+}
+
+fn classify(line: &[u8]) -> Option<Backing> {
+    let mut fields = line.split(|&c| c == b' ');
+    let point = fields.nth(4)?;
+    let opts = fields.next()?;
+    fields.find(|f| *f == b"-")?;
+    let fs = fields.next()?;
+    let source = fields.next()?;
+    let super_opts = fields.next()?;
+    if fields.next().is_some()
+        || ![opts, super_opts].into_iter().all(|list| {
+            let mut flags = list.split(|&c| c == b',');
+            flags.next() == Some(b"rw") && !flags.any(|s| s == b"ro")
+        })
+    {
+        return None;
+    }
+    match fs {
+        b"overlay"
+            if source == b"overlayfs:/overlay"
+                && option(super_opts, b"upperdir=") == Some(b"/overlay/upper") =>
+        {
+            Some(Backing::OverlayRoot)
+        }
+        b"ubifs" | b"jffs2" | b"ext4" | b"f2fs" => Some(if point == b"/overlay" {
+            Backing::OverlayVolume
+        } else {
+            Backing::Direct
+        }),
+        _ => None,
+    }
+}
+
+fn lookup(reader: impl Read, mount: u64) -> Result<Backing> {
+    // Limit both aggregate I/O and allocations on malformed or unexpectedly
+    // large namespaces. Kernel mount IDs are unique in this namespace.
+    let mut input = BufReader::new(reader.take(LIMIT + 1));
+    let mut line = Vec::new();
+    let prefix = format!("{mount} ");
+    loop {
+        line.clear();
+        let size = input.read_until(b'\n', &mut line).map_err(|_| Errno::IO)?;
+        if size == 0 {
+            return Err(Errno::NODEV);
+        }
+        if size > 16 * 1024 || line.pop() != Some(b'\n') {
+            return Err(Errno::OVERFLOW);
+        }
+        if line.starts_with(prefix.as_bytes()) {
+            return classify(&line).ok_or(Errno::ROFS);
+        }
+    }
+}
+
+fn backing(dir: &OwnedFd) -> Result<Backing> {
+    let input = std::fs::File::open("/proc/self/mountinfo").map_err(|_| Errno::IO)?;
+    lookup(input, id(dir)?)
+}
+
+fn ready_volume() -> Result<OwnedFd> {
+    let volume = open(
+        "/overlay",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    if backing(&volume)? != Backing::OverlayVolume
+        || readlinkat(&volume, ".fs_state", Vec::new())?.to_bytes() != b"2"
+    {
+        return Err(Errno::ROFS);
+    }
+    // A published reset marker can outlive a mounted overlay. Never
+    // inspect its payload or treat an I/O/permission error as absence.
+    match statat(&volume, RESET, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Ok(volume),
+        _ => Err(Errno::ROFS),
+    }
+}
+
+pub(super) fn persistent(dir: &OwnedFd) -> Result<()> {
+    match backing(dir)? {
+        Backing::Direct => (),
+        Backing::OverlayRoot => {
+            let volume = ready_volume()?;
+            let upper = rustix::fs::openat(
+                &volume,
+                "upper",
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            if id(&upper)? != id(&volume)? {
+                return Err(Errno::ROFS);
+            }
+        }
+        Backing::OverlayVolume => {
+            if id(&ready_volume()?)? != id(dir)? {
+                return Err(Errno::ROFS);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const ROOT: &[u8] = b"12 1 0:7 / / rw,noatime shared:2 - overlay overlayfs:/overlay rw,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work\n";
+    const VOLUME: &[u8] = b"123 12 0:8 / /overlay rw - ubifs ubi0:rootfs_data rw\n";
+
+    #[test]
+    fn exact_mount_id_including_custom_and_transient_storage() {
+        let data = [
+            ROOT,
+            VOLUME,
+            b"3 12 0:8 / /mnt/ext rw - ext4 /dev/vda rw\n",
+            b"4 12 0:9 / /tmp rw - tmpfs tmpfs rw\n",
+        ]
+        .concat();
+        for (n, want) in [
+            (12, Backing::OverlayRoot),
+            (123, Backing::OverlayVolume),
+            (3, Backing::Direct),
+        ] {
+            assert_eq!(lookup(data.as_slice(), n), Ok(want));
+        }
+        for n in [1, 2, 4, 23, 112] {
+            assert!(lookup(data.as_slice(), n).is_err());
+        }
+    }
+
+    #[test]
+    fn fail_closed_on_truncation_read_only_or_wrong_backing() {
+        for end in 0..ROOT.len() {
+            assert!(lookup(&ROOT[..end], 12).is_err());
+        }
+        for (field, replacement) in [
+            ("rw,noatime", "ro,noatime"),
+            ("rw,lowerdir", "ro,lowerdir"),
+            ("upperdir=/overlay", "upperdir=/tmp/root"),
+            ("overlayfs:/overlay", "overlayfs:/tmp/root"),
+            ("- overlay", "- unknown"),
+        ] {
+            let line = std::str::from_utf8(ROOT)
+                .unwrap()
+                .replace(field, replacement);
+            assert!(lookup(line.as_bytes(), 12).is_err());
+        }
+        let huge = vec![b'x'; LIMIT as usize + 8];
+        assert_eq!(lookup(huge.as_slice(), 1), Err(Errno::OVERFLOW));
+    }
+}

@@ -14,6 +14,7 @@ const COMPONENTS: &[&str] = &[
     "uci",
     "reload-config",
     "udhcpc",
+    "entropy",
     "logd",
     "httpd",
     "uclient",
@@ -50,6 +51,7 @@ const BUSINESS_ROOTS: &[&str] = &[
     "netifd/src/lib.rs",
     "netifd/src/main.rs",
     "odhcp6c/src/main.rs",
+    "entropy/src/lib.rs",
 ];
 // These require external inputs or measure timing. Everything else ignored by
 // dnsmasq must actually run in a private namespace, even after a module rename.
