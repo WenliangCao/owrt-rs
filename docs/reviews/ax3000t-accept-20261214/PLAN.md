@@ -11,9 +11,11 @@ e02 拒启后，五个库改私有只读挂载，候选硬链接。空窗实测�
 
 e03、e04 空根与填充最大差 1056、936 KiB，取两倍较大值加 3072 波动及单进程 900/1100/800 额外空间，第二轮 UCI/校验/fwtool 增量分别 6100/6300/6000 KiB。u01 前检拒启，不计为运行。接下来按这组固定预算配对，不再下调。每窗守卫改为清场后 1 s 内退出。
 
-B02 于 18:05 UTC 固定 4e099f8d93581a6b982babdff54588fa8ff59e05。#42、#41、#39、#40 已合并。先复查 #39 首通和复断、#40 暂存和读回，再重装六个选择器。B01 补原版复跑 f04，v04 未启动。B02 平台代码更新，不能视作相同 ELF。Oracle 按 git archive 到空目录，CC_aarch64_unknown_linux_musl=gcc，cargo -V 检查 huacnlee/cargo 后逐组件 cargo build --locked --release --target aarch64-unknown-linux-musl --manifest-path components/组件/Cargo.toml --bins。UCI 另构建 --features validation,kmodloader，HTTP 另用 uclient/shared，netifd 另加 --features wan-events。均为研究构建。板上仅用核对哈希的产物，O 为 25.12.6，V 为发布版，N 为本批候选。设备核对显示 25.12.6 stock 根没有独立的 `validate_data` 或 `fwtool` 入口，相关窗口按 V 归档，不能把 V 结果写成 O 对照。校验和元数据入口没有 O 同件，因此只保留 V、N 与 stock 缺口。
+B02 于 18:05 UTC 固定 4e099f8d93581a6b982babdff54588fa8ff59e05。#42、#41、#39、#40 已合并。先复查 #39 首通和复断、#40 暂存和读回，再重装六个选择器。B01 补原版复跑 f04，v04 未启动。B02 UCI 的 feature 集与平台代码有更新，不能把 B01 ELF 当作同一候选。fwtool 源码在 B01 与 B02 固定源间无差异，但保留实测 ELF SHA。Oracle 按 git archive 到空目录，CC_aarch64_unknown_linux_musl=gcc，cargo -V 检查 huacnlee/cargo 后逐组件 cargo build --locked --release --target aarch64-unknown-linux-musl --manifest-path components/组件/Cargo.toml --bins。UCI 另构建 --features validation,kmodloader，HTTP 另用 uclient/shared，netifd 另加 --features wan-events。均为研究构建。板上仅用核对哈希的产物。原版 O 为 25.12.6，V 为实际 v0.4.1，N 为固定 SHA 候选。纠正：镜像清单和设备 `/rom` 都有原始 `/sbin/validate_data` 与 `/usr/bin/fwtool`。V 当前两路径及其被测库与 `/rom` 的哈希完全一致，因此这两项可将同一组 V 窗作为 O/V 共同对照，不需要重复启动。
 
 截至 2026-12-14 20:55 UTC，候选 B02 UCI 已完成一次同板成功窗口，并已补齐同一 B02 制品的 stock UCI 与 V 对照。V 校验有两次传包后因夹具哈希笔误安全退出，另有两次在固定预算前检拒启，未形成有效 V 补测。固定预算为 UCI 77780 KiB、校验 77980 KiB、fwtool 77680 KiB，任何低于预算的尝试均只记拒启。设备余量在 75956–81592 KiB 间波动，暂不降低保护线。
+
+21:54:09 UTC 使用修正后的 64 位哈希完成 `val16v`。连续三次预检为 80516、80312、80012 KiB，传包后最低 78824 KiB，运行最低 78356 KiB。port 80 返回 0 和 `true`，port 65536 返回 1 和 `false`，总运行 11474 µs，CPU 合计 4000 µs，wait4 RSS 676 KiB，最终清场。对应健康窗 LAN、DNS、LuCI、IPv4、IPv6 全通过。该窗口执行 V 的 `/sbin/validate_data`，SHA `026625…` 与 `/rom/sbin/validate_data` 及 25.12.6 镜像账本完全相同；依赖库 `libvalidate`、`libuci`、`libubox`、`libgcc_s`、`libc` 也逐项与 `/rom` 同哈希。因此该窗口同样是 O 的真实 C 实件对照。
 
 B02 单 HTTP 服务。每个隔离根只起一个进程和内嵌客户端，lo，60 ms 等待，读 3 B、取消再读 3 B，1 s 截止。每侧预留空根 2112、文件 1800、进程 1100、波动 3072 KiB，共 8084 KiB。最低 71680，传包后还需 6000，温度 60°C。按 O O V N O 筛选功能。目标正文一致，退出且撤回，单窗不判性能。三件至少另需 1.8 MiB ELF、2 MiB 进程和脚本，单服务证据不能代替。
 
@@ -22,3 +24,16 @@ B02 单 HTTP 服务。每个隔离根只起一个进程和内嵌客户端，lo�
 21:38:55 UTC 的 `http18n` 第二次尝试同样只进入前检，首个 `MemAvailable` 为 77372 KiB，温度 57816 m°C，低于固定预算，返回 90。传包、隔离进程和临时目录均未建立，随后设备为 77180 KiB。两次均未进入候选功能测试，这一组当时要求余量连续高于 79764 KiB。
 
 21:44:30 UTC 的短健康窗让 `http19n` 连续三次预检通过，读数为 81044、80924、80864 KiB。传包后最低 78280 KiB，隔离运行最低 77952 KiB，温度最高 58120 m°C。候选 `uhttpd` SHA `7029cc…` 完成静态请求、取消和取消后静态重试，结果 `static|cancel|static`，退出 0，耗时 69210 µs，CPU 4410 µs，wait4 RSS 928 KiB，最终清场。该短窗只证明功能和回收，未作性能裁决。运行后余量稳定在约 78460 KiB，低于 O/V 同一 79764 KiB 预算，因此 O、V 单服务窗口暂缓，不能把候选单侧结果写成三方等价。
+22:18:25–22:18:54 UTC 按新组预算完成 HTTP O/V。O 预检 81856/81328/81316 KiB，传包后最低 80680、运行最低 80428 KiB，静态/重试 973/1321 µs、RSS 704 KiB。V 预检 80744/80684/80564 KiB，传包后最低 79664、运行最低 77720 KiB，静态/重试 1129/1612 µs、RSS 928 KiB。两侧均 `static|cancel|static`、退出 0、健康五项全通、清场。HTTP 三方结果可以在该夹具上对照，但样本太少，不作性能结论。
+
+22:23:51–22:24:20 UTC 补测此前未完成的三服务组合 O/V。O 预检 80684/80564/80144 KiB，传包后最低 79496、运行最低 78920 KiB，静态/版本/取消/版本重试/特性依次完成，退出 0，RSS 1548 KiB。V 预检 78832/78768/78768 KiB，传包后最低 78480、运行最低 74352 KiB，完整序列退出 0，RSS 1056 KiB。版本与特性响应规范化后一致，健康五项全通，未重启、无现网断网或 UCI 暂存，隔离清场。候选 N 三服务包固定预算 75776 KiB，22:26 现场余量 76320 KiB 但 V 窗后波动，先不连续施压，下一次仅在稳定超过预算时尝试候选。
+22:30:57 UTC 首次重试候选 N 三服务组合。五项健康均通过，首条预检 74460 KiB 低于固定 75776 KiB，返回 90，未传包、未创建隔离根、未启动候选进程。现场无临时目录、UCI 暂存或内核告警，不能将该记录解释为候选功能失败。先保留拒启，空载余量恢复后最多再试一个窗口。
+22:36:35 UTC 最终恢复核验五项健康全通，MemAvailable 72552 KiB、温度 57968 m°C、IPv4 路由 3 条、IPv6 路由 11 条。无 UCI 暂存、无 `axaccept-*` 临时目录、无候选组合进程、无内核告警、无重启或计划外断网。此时余量仍低于组合固定预算，N 组合本批停止。
+
+21:51 UTC 复核 GitHub #39、#40。两者均已合入 `origin/main`，合入后针对 `4e099f8d93581a6b982babdff54588fa8ff59e05` 的 Oracle 复核通过，评论仍明确没有真实设备接管证据。本批没有足够的独立回归事实开新异常 PR，候选 HTTP 仍只在本地验收报告中记为单侧通过。
+
+22:02 UTC 复查 GitHub #32–#38、#41–#42。均已合并；#32–#38 的发布/复审问题各有闭环证据，#35 与 #36 留有已披露的非阻塞诊断限制。#41、#42 的近期独立复核包含 ARM64 虚机或目标用户态证据，但不包含 AX3000T 真机启用。两项都涉及真实熵初始化/启动或存储清除与启动事务，当前没有独立救援路径，本轮不在日用设备触发。没有同一新事实支持重复开 PR。
+
+本次记录前研究分支已重放到完整对象为 `4e099f8d93581a6b982babdff54588fa8ff59e05` 的 `origin/main`。对 `4e099f8d93581a6b982babdff54588fa8ff59e05..origin/main` 的 `components/uci`、`components/validate_data`、`components/fwtool`、`components/uhttpd`、`components/rpcd` 和 `components/ubus` 差分为空。因此受测组件源码没有版本漂移，但所有设备 ELF 仍明确绑定 9627 固定 SHA；本批不宣称已用该主线重新构建整套设备制品。
+
+本轮第一个实际上板候选为 2026-12-14 18:03:56 UTC 的 UCI N 窗 `u06`，SHA-256 `3ccc188f…`，绑定 B01 固定源 `676fdd97`。之后 B02 UCI N 为 `d69e4701…`，HTTP N 为 `7029cc4e…`，均固定到 `4e099f8d93581a6b982babdff54588fa8ff59e05`。最终现场恢复核验在 22:06:36 UTC 完成，LAN、DNS、LuCI、IPv4、IPv6 五项全通；MemAvailable 79176 KiB、温度 57968 m°C、无 UCI 暂存、无临时验收目录或候选进程、无内核告警。IPv4 路由 3 条、IPv6 路由 11 条；本轮没有重启或计划外断网。

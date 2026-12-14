@@ -1,4 +1,12 @@
-id,utc,kind,component,side,result,available_KiB,temp_mC,network_interruption,reboot
-http17n,2026-12-14T21:22:11Z,board_precheck,uhttpd,N,not_started_budget,76464,57968,0,0
-http18n,2026-12-14T21:38:55Z,board_precheck,uhttpd,N,not_started_budget,77372,57816,0,0
-http19n,2026-12-14T21:44:30Z,board_window,uhttpd,N,clean,77952,58120,0,0
+id,utc,kind,component,side,result,min_available_KiB,max_temp_mC,network_interruption,reboot,health_checks
+http17n,2026-12-14T21:22:11Z,board_precheck,uhttpd,N,not_started_budget,76464,57968,0,0,5/5
+http18n,2026-12-14T21:38:55Z,board_precheck,uhttpd,N,not_started_budget,77372,57816,0,0,5/5
+http19n,2026-12-14T21:44:30Z,board_window,uhttpd,N,clean,77952,58120,0,0,5/5
+val16v,2026-12-14T21:54:09Z,board_window,validate_data,V,clean,78284,58120,0,0,5/5
+recovery21,2026-12-14T22:06:36Z,network_recovery,device,system,healthy,79176,57968,0,0,5/5
+http20o,2026-12-14T22:18:25Z,board_window,uhttpd,O,clean,80428,58272,0,0,5/5
+http21v,2026-12-14T22:18:54Z,board_window,uhttpd,V,clean,77720,58424,0,0,5/5
+combo03o,2026-12-14T22:23:51Z,board_window,ubusd+rpcd+uhttpd,O,clean,78920,58424,0,0,5/5
+combo04v,2026-12-14T22:24:20Z,board_window,ubusd+rpcd+uhttpd,V,clean,74352,58424,0,0,5/5
+combo05n,2026-12-14T22:30:57Z,board_precheck,ubusd+rpcd+uhttpd,N,not_started_budget,74460,58424,0,0,5/5
+recovery27,2026-12-14T22:36:35Z,network_recovery,device,system,healthy,72552,57968,0,0,5/5

@@ -28,3 +28,9 @@ val15v,validate_data,V,,77548,budget,0,,,,,
 http17n,uhttpd,N,,76464,budget,0,,,,,
 http18n,uhttpd,N,,77372,budget,0,,,,,
 http19n,uhttpd,N,2026-12-14T21:44:30Z,77952,clean,1,0,69210,4410,928,static|cancel|static
+val16v,validate_data,V,2026-12-14T21:54:09Z,78284,clean,2,0 1,5607 5867,1932 2068,676 676,port - 80 = true|port - 65536 = false
+http20o,uhttpd,O,2026-12-14T22:18:25Z,80428,clean,1,0,65238,5524,704,static|cancel|static
+http21v,uhttpd,V,2026-12-14T22:18:54Z,77720,clean,1,0,65786,3863,928,static|cancel|static
+combo03o,combo,O,2026-12-14T22:23:51Z,78920,clean,1,0,354074,49477,1548,static|version|cancel|version_after_cancel|features
+combo04v,combo,V,2026-12-14T22:24:20Z,74352,clean,1,0,355467,16729,1056,static|version|cancel|version_after_cancel|features
+combo05n,combo,N,,74460,budget,0,,,,,

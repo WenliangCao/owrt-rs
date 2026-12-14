@@ -1,0 +1,3 @@
+component,openwrt_25_12_6_path,openwrt_sha256,v041_path,v041_sha256,shared_window_ids,image_inventory
+validate_data,/rom/sbin/validate_data,026625910cd85bf4e286a8374844b7262a5d95a67e7e7d05acf4cb2efa6a993b,/sbin/validate_data,026625910cd85bf4e286a8374844b7262a5d95a67e7e7d05acf4cb2efa6a993b,v01|v05|val16v,docs/reviews/rewrite-discovery/data/image.csv
+fwtool,/rom/usr/bin/fwtool,0b19ce993e83eedcac5a9d742302d717e2aec99fc3055f64cadcd6a3ffa53397,/usr/bin/fwtool,0b19ce993e83eedcac5a9d742302d717e2aec99fc3055f64cadcd6a3ffa53397,f01|f04,docs/reviews/rewrite-discovery/data/image.csv
