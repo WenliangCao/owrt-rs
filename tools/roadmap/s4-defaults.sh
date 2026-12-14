@@ -35,7 +35,7 @@ cat >"$lab/bin/uci" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >>"$U/calls"
 case "$FAULT:$*" in
-    "stuck:commit wireless"|"transient:commit wireless"|"stuck:commit")
+    "stuck:commit wireless"|"transient:commit wireless"|"stuck:commit"|"masked:commit")
         /bin/chmod 555 "$U/config" || exit 99 ;;
     "list:-q show wireless"|"band:-q get wireless.r.band"|"readback:-q get wireless.r.tx_queue_data2_burst"|\
     "firewall:commit firewall"|"burst:set wireless.r.tx_queue_data2_burst=0"|\
@@ -48,7 +48,9 @@ esac
 rc=$?
 if [ ! -w "$U/config" ]; then
     /bin/chmod 755 "$U/config" || exit 99
-    [ "$*" != 'commit wireless' ] || echo "$rc" >"$U/injected"
+    if [ "$*" = 'commit wireless' ] || [ "$FAULT" = masked ]; then
+        echo "$rc" >"$U/injected"
+    fi
 fi
 exit "$rc"
 STUB
@@ -87,7 +89,7 @@ for tag in C V M; do
         V) cli="$V/sbin/uci" ;;
         M) cli="$M" ;;
     esac
-    for fault in ok stuck transient delta burst firewall silent pending list band readback off stock no5g; do
+    for fault in ok stuck transient delta burst firewall silent pending list band readback off stock no5g masked unrelated off-1 off-on off-true off-yes; do
         echo "testing $tag $fault"
         U="$lab/$tag-$fault"
         mkdir -p "$U/defaults" "$U/config" "$U/override" "$U/delta"
@@ -98,28 +100,47 @@ for tag in C V M; do
         printf "config defaults\n option flow_offloading '0'\n option flow_offloading_hw '0'\n" >"$U/config/firewall"
         printf "config wifi-device 'r'\n option band '5g'\n list hostapd_options 'keep=on'\n" >"$U/config/wireless"
         case "$fault" in
-            off|stock)
-                if [ "$fault" = off ]; then
+            off|off-*|stock)
+                if [ "$fault" != stock ]; then
                     echo ENABLED=0 >>"$U/conf"
+                    if [ "$fault" != off ]; then
+                        sed -i "s/flow_offloading_hw '0'/flow_offloading_hw '${fault#off-}'/" "$U/config/firewall"
+                    fi
                 else
                     echo EDCA_MODE=stock >>"$U/conf"
                 fi
                 printf " list hostapd_options 'tx_queue_data2_aifs=3'\n option tx_queue_data2_burst '2'\n" >>"$U/config/wireless" ;;
+            masked)
+                # The read overlay hides the physical 5 GHz radio. The
+                # trailing global commit must fail, not the earlier firewall commit.
+                "$Q" -L "$V" "$cli" -c "$U/config" -C "$U/override" -t "$U/delta" set wireless.r.band=2g
+                [ -s "$U/delta/wireless" ] ;;
+            unrelated)
+                sed -i 's/keep=on/nas_identifier=tx_queue_data2_home/' "$U/config/wireless" ;;
             no5g) sed -i "s/'5g'/'2g'/" "$U/config/wireless" ;;
         esac
         run "$fault"
         case "$fault" in
-          off|stock|no5g)
+          off|off-*|stock|no5g)
+            case "$fault" in off-*) grep -q "flow_offloading_hw '0'" "$U/config/firewall" ;; esac
             [ "$(cat "$U/rc")" = 0 ] && [ ! -e "$U/defaults/07-owrt-s4" ] || exit 1
             grep -q "list hostapd_options 'keep=on'" "$U/config/wireless"
             ! grep -q tx_queue_data2_ "$U/config/wireless" || exit 1
             continue ;;
-          ok) ;;
+          ok|unrelated) ;;
           *)
             [ -e "$U/injected" ]
             case "$fault" in stuck|transient) [ "$(cat "$U/injected")" = 1 ] ;; esac
             [ "$(cat "$U/rc")" = 1 ] && [ -f "$U/defaults/07-owrt-s4" ] ||
                 { cat "$U/calls" "$U/log" >&2; exit 1; }
+            if [ "$fault" = masked ]; then
+                grep -q 'I/O error' "$U/log"
+                grep -q "band '5g'" "$U/config/wireless"
+                ! grep -q tx_queue_data2_ "$U/config/wireless" || exit 1
+                # Only this disposable boot's volatile delta is lost.
+                mv "$U/delta" "$U/delta-old"
+                mkdir "$U/delta"
+            fi
             run retry ;;
         esac
         [ "$(tail -1 "$U/rc")" = 0 ] && [ ! -e "$U/defaults/07-owrt-s4" ] || exit 1
@@ -127,7 +148,9 @@ for tag in C V M; do
         [ "$(cat "$U/module")" = 'mt7915e wed_enable=1' ]
         [ "$(grep -c "flow_offloading.*'1'" "$U/config/firewall")" = 2 ]
         grep -q "tx_queue_data2_burst '0'" "$U/config/wireless"
-        [ "$(awk '/list hostapd_options/{print $3}' "$U/config/wireless")" = "'keep=on'
+        keep=keep=on
+        [ "$fault" != unrelated ] || keep=nas_identifier=tx_queue_data2_home
+        [ "$(awk '/list hostapd_options/{print $3}' "$U/config/wireless")" = "'$keep'
 'tx_queue_data2_aifs=4'
 'tx_queue_data2_cwmin=31'
 'tx_queue_data2_cwmax=255'" ]

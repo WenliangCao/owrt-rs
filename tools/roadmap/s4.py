@@ -33,8 +33,11 @@ for path, digest in pins.items():
 base = (root / 'etc/init.d/owrt-s4').read_text()
 new = (Path(__file__).resolve().parents[2] / 'packaging/image/mt7981b/owrt-s4.init').read_text()
 # The only changes after the file helpers are propagating failure before
-# live actions and forwarding configure's optional defaults verification.
+# live actions, recognizing fw4 booleans in disabled startup and forwarding
+# configure's optional defaults verification.
 tail = base[base.index('find_active_5g_conf()'):]
+tail = tail.replace('[ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "1" ]',
+                    'hw_offload_enabled')
 tail = tail.replace('\twrite_conf\n', '\twrite_conf || return 1\n')
 tail = tail.replace('\tsync_config_files\n', '\tsync_config_files || return 1\n')
 tail = tail.replace('configure() {\n\tload_conf\n\tsync_config_files || return 1',
