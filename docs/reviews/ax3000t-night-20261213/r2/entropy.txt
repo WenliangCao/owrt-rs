@@ -1,0 +1,28 @@
+cargo 1.102.0 (6ac1245fa 2026-12-14) (huacnlee/cargo 0.103.0-3, https://huacnlee.github.io/cargo/)
+test command::tests::errors_and_no_progress_do_not_publish_incomplete_blocks ... ok
+test mounts::tests::exact_mount_id_including_custom_and_transient_storage ... ok
+test mounts::tests::fail_closed_on_truncation_read_only_or_wrong_backing ... ok
+test seed::tests::only_canonical_absolute_non_reserved_names ... ok
+test service::tests::failures_are_terminal_and_no_failed_sample_is_mixed ... ok
+test command::tests::decimal_prefix_and_limit ... ok
+test service::tests::release_options ... ok
+test command::tests::partial_interrupted_reads_and_writes_neither_duplicate_nor_skip ... ok
+test mounts::tests::short_scratch_buffer_never_splits_a_record_or_hides_a_limit ... ok
+test service::tests::no_missed_initial_feed_or_duplicate_feed_after_ready ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+cargo 1.102.0 (6ac1245fa 2026-12-14) (huacnlee/cargo 0.103.0-3, https://huacnlee.github.io/cargo/)
+test command::tests::errors_and_no_progress_do_not_publish_incomplete_blocks ... ok
+test mounts::tests::exact_mount_id_including_custom_and_transient_storage ... ok
+test mounts::tests::fail_closed_on_truncation_read_only_or_wrong_backing ... ok
+test seed::tests::only_canonical_absolute_non_reserved_names ... ok
+test service::tests::failures_are_terminal_and_no_failed_sample_is_mixed ... ok
+test command::tests::decimal_prefix_and_limit ... ok
+test service::tests::release_options ... ok
+test command::tests::partial_interrupted_reads_and_writes_neither_duplicate_nor_skip ... ok
+test mounts::tests::short_scratch_buffer_never_splits_a_record_or_hides_a_limit ... ok
+test service::tests::no_missed_initial_feed_or_duplicate_feed_after_ready ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

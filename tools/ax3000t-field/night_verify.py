@@ -116,6 +116,8 @@ def main():
     for script in ('night_jobs_verify.py', 'night_ring.py', 'night_cycles_verify.py', 'night_config.py', 'night_rebind.py', 'night_phase_verify.py', 'night_cycles_stale_verify.py'):
         subprocess.run([sys.executable, '-IB', Path(__file__).with_name(script)], check=True)
     audit(D)
+    import night_r1
+    night_r1.audit()
     print('OK')
 
 
