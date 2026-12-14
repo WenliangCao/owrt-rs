@@ -276,10 +276,29 @@ impl Pinned {
                 self.fd.read_exact_at(&mut head, 0)?;
                 media::ubi(&head)
             }
-            Origin::Mtd(_) => {
-                let mut head = [0; 4];
-                self.fd.read_exact_at(&mut head, 0)?;
-                media::mtd(head)
+            Origin::Mtd(n) => {
+                // Allocation can start near the end of a new JFFS2. A
+                // blank first eraseblock proves neither absence nor
+                // authority to mount an empty device. Skip only all-FF
+                // headers; a read error or first unknown marker is final.
+                let base = format!("/sys/class/mtd/mtd{n}");
+                let size = bytes(&base, "size")?;
+                let erase = bytes(&base, "erasesize")?;
+                require(
+                    (4096..=16_777_216).contains(&erase)
+                        && size.is_multiple_of(erase)
+                        && (1..=8192).contains(&(size / erase)),
+                    "unsupported MTD geometry",
+                )?;
+                for block in 0..size / erase {
+                    let mut head = [0; 12];
+                    self.fd.read_exact_at(&mut head, block * erase)?;
+                    let probe = media::mtd(head, erase);
+                    if probe != Probe::ErasedHeader {
+                        return Ok(probe);
+                    }
+                }
+                Probe::ErasedHeader
             }
             _ => {
                 let mut head = [0; 1152];
@@ -304,6 +323,12 @@ fn partitions(cfg: &Config) -> io::Result<Option<Pinned>> {
     for (i, entry) in entries.enumerate() {
         require(i < 1024, "block discovery limit")?;
         let entry = entry?;
+        // A per-disk sysfs directory includes regular attributes (size,
+        // queue settings, etc.). They are not partition candidates.
+        // /sys/class/block itself, on the other hand, is all symlinks.
+        if matches!(cfg.partitions, Partitions::Siblings(_)) && !entry.file_type()?.is_dir() {
+            continue;
+        }
         if !entry.path().join("partition").try_exists()? {
             continue;
         }

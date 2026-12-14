@@ -65,13 +65,38 @@ pub(crate) fn ubi(head: &[u8; 124]) -> Probe {
     }
 }
 
-pub(crate) fn mtd(head: [u8; 4]) -> Probe {
-    match head {
-        [0xde, 0xad, 0xc0, 0xde] => Probe::LegacyMark,
-        [0xff, 0xff, 0xff, 0xff] => Probe::ErasedHeader,
-        [0x85, 0x19, _, _] | [_, _, 0x85, 0x19] => Probe::identified(Kind::Jffs2, &[]),
-        [b'O', b'W', b'R', b'T'] => Probe::Snapshot,
-        _ => Probe::Unknown,
+// A little-endian Linux jffs2_unknown_node header. In particular, a
+// cleanmarker is not just the two-byte magic. Check length and the common
+// 8-byte header CRC before allowing the kernel to inspect an existing fs.
+// This is the raw Linux CRC seed (0), not zlib's complemented checksum.
+pub(crate) fn mtd(mut head: [u8; 12], erase_size: u64) -> Probe {
+    if head == [0xff; 12] {
+        return Probe::ErasedHeader;
+    }
+    if head[..4] == [0xde, 0xad, 0xc0, 0xde] {
+        return Probe::LegacyMark;
+    }
+    if &head[..4] == b"OWRT" {
+        return Probe::Snapshot;
+    }
+    let size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+    if head[..2] != [0x85, 0x19] || !(12..=erase_size).contains(&u64::from(size)) {
+        return Probe::Unknown;
+    }
+    // As in Linux fs/jffs2/scan.c, the on-flash ACCURATE flag can have
+    // been cleared after the node was written.
+    head[3] |= 0x20;
+    let mut crc = 0u32;
+    for byte in &head[..8] {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ ((crc & 1) * 0xedb8_8320);
+        }
+    }
+    if head[8..] == crc.to_le_bytes() {
+        Probe::identified(Kind::Jffs2, &[])
+    } else {
+        Probe::Unknown
     }
 }
 
@@ -146,10 +171,24 @@ mod tests {
 
     #[test]
     fn markers_and_metadata() {
-        assert_eq!(mtd(*b"OWRT"), Probe::Snapshot);
-        assert_eq!(mtd([0xde, 0xad, 0xc0, 0xde]), Probe::LegacyMark);
-        assert_eq!(mtd([0x19, 0x85, 0, 0]), Probe::Unknown);
-        assert!(matches!(mtd([0x85, 0x19, 3, 4]), Probe::Recognized(_)));
+        let mut h = [0xff; 12];
+        assert_eq!(mtd(h, 131072), Probe::ErasedHeader);
+        h[..4].copy_from_slice(b"OWRT");
+        assert_eq!(mtd(h, 131072), Probe::Snapshot);
+        h[..4].copy_from_slice(&[0xde, 0xad, 0xc0, 0xde]);
+        assert_eq!(mtd(h, 131072), Probe::LegacyMark);
+        // Observed on the actual 6.12 JFFS2 guest, beginning at PEB 60;
+        // the first 60 were blank even with an initialized upperdir.
+        let marker = [0x85, 0x19, 3, 0x20, 12, 0, 0, 0, 0xb1, 0xb0, 0x1e, 0xe4];
+        assert!(matches!(mtd(marker, 131072), Probe::Recognized(_)));
+        for i in 0..96 {
+            let mut changed = marker;
+            changed[i / 8] ^= 1 << (i % 8);
+            assert_eq!(
+                matches!(mtd(changed, 131072), Probe::Recognized(_)),
+                i == 29
+            );
+        }
         let mut raw = [0; 1152];
         raw[1080..1082].copy_from_slice(&[0x53, 0xef]);
         assert_eq!(

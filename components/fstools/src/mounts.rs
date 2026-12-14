@@ -108,9 +108,10 @@ impl Snapshot {
 
     pub fn table(&self) -> io::Result<Table<'_>> {
         require(self.0.ends_with('\n'), "truncated mountinfo")?;
-        let mut rows = Vec::new();
+        let count = self.0.lines().take(1025).count();
+        require(count <= 1024, "mount limit exceeded")?;
+        let mut rows = Vec::with_capacity(count);
         for line in self.0.lines() {
-            require(rows.len() < 1024, "mount limit exceeded")?;
             rows.push(Mount::parse(line)?);
         }
         let table = Table(rows);

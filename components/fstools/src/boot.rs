@@ -235,8 +235,10 @@ fn helper(prefix: &str) -> io::Result<Option<String>> {
     for name in [
         format!("{prefix}/upper/sbin/block"),
         format!("{prefix}/sbin/block"),
-        "/sbin/block".to_owned(),
-    ] {
+    ]
+    .into_iter()
+    .chain((!prefix.is_empty()).then(|| "/sbin/block".to_owned()))
+    {
         match std::fs::symlink_metadata(&name) {
             Ok(m) => {
                 require(
