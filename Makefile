@@ -3,7 +3,7 @@
 # root Cargo workspace on purpose.
 COMPONENTS := platform ubus uci reload-config udhcpc logd httpd fw4 rpcd ubusd netifd procd ujail dnsmasq/platform dnsmasq odhcpd odhcp6c
 VERSION ?= 25.12.6
-COMPONENTS += uclient uclient/shared
+COMPONENTS += uclient uclient/shared fstools
 
 .PHONY: check-netlink-consts check-rlimit-consts test check-rust check-target fmt-check check-tools check-benchmark check-toolchain check-toolchain-negative check-abi build apk image ci-image
 
