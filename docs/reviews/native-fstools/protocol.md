@@ -56,3 +56,11 @@ last eight and check whether doubling work behaves as expected after
 the first batch (second 16 versus preceding eight). Include all batches.
 No change to the original samples or threshold. No new speed claim:
 file cache, TCG translation and scheduling all remain possible factors.
+
+Before the final timed run, match the real APK inode layout as well as
+executable contents. The earlier comparison and the first diagnostic used
+two separate names with identical bytes but distinct inodes. Retain them.
+For the final comparison use a hardlink, as both native provider APKs do.
+Repeat the same diagnostic with that layout too; change no batch, order,
+threshold, binary or timing method. Do not compare the two revisions as
+if the layout and the code had been changed independently.

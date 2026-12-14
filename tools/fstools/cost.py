@@ -5,8 +5,10 @@ Only our disposable guest can invoke the applets. Cached guest ROM pages,
 wait4 granularity, serial I/O and TCG translation all affect results.
 """
 import json
+import os
 from pathlib import Path
 import statistics
+import subprocess as sp
 import sys
 import tempfile
 
@@ -92,10 +94,26 @@ def inputs_for(release):
     return inputs
 
 
+def check_inodes(image, linked):
+    """Check what the SDK extracts, not just the input directory."""
+    tool = Path(os.environ["STAGING_DIR_HOST"]) / "bin/unsquashfs4"
+    with tempfile.TemporaryDirectory() as d:
+        tree = Path(d) / "tree"
+        sp.run([tool, "-strict-errors", "-processors", "1", "-d", tree, image],
+               stdout=sp.DEVNULL, check=True)
+        for group in ("C", "R", "meter/C", "meter/R"):
+            directory = tree / group
+            same = (directory / "factoryreset").samefile(directory / "mount_root")
+            if same != (linked and group.endswith("R")):
+                raise ValueError(f"{group}: wrong measurement inode layout")
+
+
 def compare(work, release, counters_only=False):
     import guest
     inputs = inputs_for(release)
-    image = guest.make_root(work, additions=inputs)
+    # Match the actual APK's single storage inode, not just its bytes.
+    image = guest.make_root(work, additions=inputs, link_same_source=True)
+    check_inodes(image, True)
     (work / "ramdisk").write_bytes(guest.initramfs(image))
     guest.boot(work, "provision", "c")
     disk = work / "ubi.img"

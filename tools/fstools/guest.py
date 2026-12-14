@@ -95,7 +95,8 @@ def new_gpt(work):
         f.write(header(size - 1, 1, size - 33))
 
 
-def make_root(work, candidate=None, additions=None, *, entry=HERE / "guest-boot.sh"):
+def make_root(work, candidate=None, additions=None, *, entry=HERE / "guest-boot.sh",
+              link_same_source=False):
     root = work / "root"
     for d in "bin sbin etc tmp sys proc dev lib mnt rom overlay stage".split():
         (root / d).mkdir(parents=True)
@@ -133,9 +134,14 @@ def make_root(work, candidate=None, additions=None, *, entry=HERE / "guest-boot.
         (root / path).chmod(0o755)
     for name in ("passwd", "group", "shadow"):
         (root / "etc" / name).write_bytes(b"fixture:x:1:1:lab:/:/bin/false\n")
+    sources = {}
     for name, path in (additions or {}).items():
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
+        if link_same_source and path in sources:
+            target.hardlink_to(sources[path])
+            continue
+        sources[path] = target
         with target.open("xb") as file:
             file.write(path.read_bytes())
         target.chmod(0o755)

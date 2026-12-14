@@ -13,7 +13,7 @@ import cost
 ORDER = {"decline": 8, "twice": 16, "second": 8, "double": 16, "third": 8}
 
 
-def probe(work, release):
+def probe(work, release, as_installed):
     import guest
     inputs = cost.inputs_for(release)
     # Modify only this copy of the test script. No changes to either applet.
@@ -25,7 +25,8 @@ def probe(work, release):
                       for key, count in list(ORDER.items())[2:])
     script = work / "probe"
     script.write_text(original.replace(needle, f"{needle}\n{extra}\n            data\n            halt"))
-    image = guest.make_root(work, additions=inputs, entry=script)
+    image = guest.make_root(work, additions=inputs, entry=script, link_same_source=as_installed)
+    cost.check_inodes(image, as_installed)
     (work / "ramdisk").write_bytes(guest.initramfs(image))
     guest.boot(work, "first", "c")
     guest.snapshot(work, "warm")
@@ -67,5 +68,7 @@ def evaluate(groups):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as d:
-        result = probe(Path(d), Path(sys.argv[1]).absolute())
+        if sys.argv[2:] not in ([], ["--as-installed"]):
+            raise SystemExit("order.py RELEASE [--as-installed]")
+        result = probe(Path(d), Path(sys.argv[1]).absolute(), bool(sys.argv[2:]))
     print(json.dumps({**result, "summary": evaluate(result["groups"])}))
