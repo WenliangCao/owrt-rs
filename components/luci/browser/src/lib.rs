@@ -5,12 +5,36 @@
 #![forbid(unsafe_code)]
 
 mod changes;
+mod logs;
 mod sort;
 mod status;
 mod tooltip;
 
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Document, Element, Event, EventTarget, HtmlElement, Window};
+use web_sys::{Document, Element, Event, EventTarget, HtmlElement, Window, XmlHttpRequest};
+
+fn post(
+    path: &str,
+    body: &str,
+    timeout: u32,
+    done: impl FnOnce(u16, String) + 'static,
+) -> Result<(), JsValue> {
+    let xhr = XmlHttpRequest::new()?;
+    xhr.open("POST", path)?;
+    xhr.set_timeout(timeout);
+    xhr.set_request_header("Content-Type", "application/x-www-form-urlencoded")?;
+    let request = xhr.clone();
+    let end = Closure::<dyn FnMut(Event)>::once(move |_| {
+        done(
+            request.status().unwrap_or_default(),
+            request.response_text().ok().flatten().unwrap_or_default(),
+        );
+    });
+    xhr.set_onloadend(Some(end.as_ref().unchecked_ref()));
+    xhr.send_with_opt_str(Some(body))?;
+    let _ = end.into_js_value();
+    Ok(())
+}
 
 fn listen(
     target: &EventTarget,

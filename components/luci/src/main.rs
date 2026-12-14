@@ -11,6 +11,7 @@ mod changes;
 mod config;
 mod gateway;
 mod i18n;
+mod logs;
 mod menu;
 mod overview;
 mod page;
@@ -80,7 +81,11 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         .call("system", "board", object([]))
         .unwrap_or(Json::Null);
     let page = Page {
-        requested_path: &req.path,
+        requested_path: if route.aliased {
+            &route.path
+        } else {
+            &req.path
+        },
         lang: &catalog,
         theme: settings.theme(),
         host: board.get("hostname").and_then(Json::as_str).unwrap_or("?"),
@@ -102,6 +107,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if !route.allowed {
         return Err(Status::Forbidden);
     }
+    let log = logs::Log::route(&route.path);
+    if let Some(log) = log
+        && req.method == "POST"
+    {
+        return log.read(&mut bus, &session, req);
+    }
     if route.path == "admin/status/overview" && req.method == "POST" {
         overview::reserve(&mut bus, &session, req, route.writable)?;
         // Render the actual journal, not guessed edits. A transport failure
@@ -122,7 +133,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         "admin/status/overview" => {
             overview::render(&page, &mut bus, &session, &board, &version, route.writable)
         }
-        _ => return Err(Status::Unsupported),
+        _ => log
+            .ok_or(Status::Unsupported)?
+            .view(&page, &mut bus, &session),
     };
     if req.method == "GET" && req.value("poll") == Some("1") {
         return Ok(Response::empty(Status::Ok).body(content));
@@ -138,6 +151,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
 }
 
 fn main() -> io::Result<()> {
+    if logs::is_wrapper() {
+        return logs::run_wrapper();
+    }
     let reply = Request::read()
         .and_then(|req| dispatch(&req))
         .unwrap_or_else(Response::empty);

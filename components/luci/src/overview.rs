@@ -142,6 +142,28 @@ fn panel(page: &Page<'_>, out: &mut String, title: &str, rows: &[(&str, String)]
     section(page, out, title, &table(page, rows));
 }
 
+pub fn clock_attributes(bus: &mut impl Call, session: &Session, default_zone: &str) -> String {
+    let system = config(bus, session, "system");
+    let core = match &system {
+        Json::Object(list) => list
+            .iter()
+            .find(|(_, s)| s.get(".type").and_then(Json::as_str) == Some("system"))
+            .map(|(_, s)| s),
+        _ => None,
+    };
+    let option = |name| core.and_then(|s| s.get(name)).and_then(Json::as_str);
+    let zone = escape(&option("zonename").unwrap_or(default_zone).replace(' ', "_"));
+    let style = if option("clock_timestyle").unwrap_or("0") == "0" {
+        "long"
+    } else {
+        "full"
+    };
+    let hour = option("clock_hourcycle")
+        .filter(|s| matches!(*s, "h11" | "h12" | "h23" | "h24"))
+        .unwrap_or("");
+    format!(r#"data-zone="{zone}" data-hour="{hour}" data-style="{style}""#)
+}
+
 pub fn render(
     page: &Page<'_>,
     bus: &mut impl Call,
@@ -163,27 +185,10 @@ pub fn render(
         &Json::Null
     };
     let release = board.get("release").unwrap_or(&Json::Null);
-    let system = config(bus, session, "system");
-    let core = match &system {
-        Json::Object(list) => list
-            .iter()
-            .find(|(_, s)| s.get(".type").and_then(Json::as_str) == Some("system"))
-            .map(|(_, s)| s),
-        _ => None,
-    };
-    let option = |name| core.and_then(|s| s.get(name)).and_then(Json::as_str);
-    let zone = escape(&option("zonename").unwrap_or("UTC").replace(' ', "_"));
-    let style = if option("clock_timestyle").unwrap_or("0") == "0" {
-        "long"
-    } else {
-        "full"
-    };
-    let hour = option("clock_hourcycle")
-        .filter(|s| matches!(*s, "h11" | "h12" | "h23" | "h24"))
-        .unwrap_or("");
+    let attributes = clock_attributes(bus, session, "UTC");
     let time = num(&clock, "result").map_or_else(
         || "?".to_owned(),
-        |time| format!(r#"<time data-clock="{time}" data-zone="{zone}" data-hour="{hour}" data-style="{style}">?</time>"#),
+        |time| format!(r#"<time data-clock="{time}" {attributes}>?</time>"#),
     );
     let up = num(&info, "uptime")
         .filter(|u| *u > 0)

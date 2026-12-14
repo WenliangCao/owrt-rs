@@ -122,6 +122,52 @@ impl Page<'_> {
         );
     }
 
+    fn tabs(&self, menu: &Node, route: &Route<'_>) -> String {
+        let mut node = menu;
+        let mut path = String::new();
+        let mut tabs = String::new();
+        let mut segments = route.path.split('/').peekable();
+        let mut level = 0;
+        while let Some(part) = segments.next() {
+            let Some(next) = node.children.iter().find(|c| c.name == part) else {
+                break;
+            };
+            node = next;
+            path.push('/');
+            path.push_str(&escape(part));
+            level += 1;
+            if level < 3 {
+                continue;
+            }
+            let mut children = node
+                .children
+                .iter()
+                .filter(|c| c.visible() && !c.title().is_empty())
+                .collect::<Vec<_>>();
+            if children.is_empty() {
+                break;
+            }
+            children.sort_by_key(|n| n.order());
+            tabs.push_str(r#"<ul class="tabs">"#);
+            for child in children {
+                let class = if segments.peek() == Some(&child.name.as_str()) {
+                    " active"
+                } else {
+                    ""
+                };
+                let name = escape(&child.name);
+                let _ = write!(
+                    tabs,
+                    r#"<li class="tabmenu-item-{name} {class}"><a href="{ROOT}{path}/{name}">{}</a></li>"#,
+                    self.t(child.title())
+                );
+            }
+            tabs.push_str("</ul>");
+        }
+        let style = if tabs.is_empty() { "display:none" } else { "" };
+        format!(r#"<div id="tabmenu" style="{style}">{tabs}</div>"#)
+    }
+
     pub fn frame(
         &self,
         menu: &Node,
@@ -186,7 +232,7 @@ impl Page<'_> {
             }
         }
         out.push_str(r#"</ul><div id="indicators" class="pull-right">"#);
-        if route.path == "admin/status/overview" {
+        if route.path == "admin/status/overview" || crate::logs::Log::route(&route.path).is_some() {
             let _ = write!(
                 out,
                 r#"<span id="refresh" data-indicator="poll-status" data-clickable="true" data-style="active" data-on="{}" data-off="{}">{}</span>"#,
@@ -203,9 +249,10 @@ impl Page<'_> {
         if self.recovery {
             self.warning(&mut out,"System running in recovery (initramfs) mode.","No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade","admin/system/flash","Go to firmware upgrade...");
         }
+        let tabs = self.tabs(menu, route);
         let _ = write!(
             out,
-            r#"<div id="tabmenu" style="display:none"></div>{content}</div>
+            r#"{tabs}{content}</div>
 <footer><span>Powered by <a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{branch} ({revision})</a> / <a href="https://openwrt.org/" target="_blank" rel="noreferrer">{name} {release} ({build})</a></span><ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul></footer>{}</body></html>"#,
             changes.dialog
         );

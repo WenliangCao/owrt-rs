@@ -54,6 +54,9 @@ fn main() -> io::Result<()> {
     fs::write(assets.join("luci_bg.wasm"), wasm)?;
     fs::write(cgi.join("luci"), elf)?;
     fs::set_permissions(cgi.join("luci"), fs::Permissions::from_mode(0o755))?;
+    let helpers = output.join("usr/libexec");
+    fs::create_dir_all(&helpers)?;
+    fs::hard_link(cgi.join("luci"), helpers.join("syslog-wrapper"))?;
     Ok(())
 }
 

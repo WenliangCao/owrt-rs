@@ -41,5 +41,6 @@
 | [0038](0038-udhcpc-native.md) | 可选原生 udhcpc 的租约归属、时钟与退出 | 仅显式选择 |
 | [0049](0049-native-luci.md) | LuCI 原生 CGI、Rust 浏览器交互和视觉差分，尚未覆盖所有页面 | 仅隔离验证 |
 | [0052](0052-luci-status.md) | LuCI 概览、会话内预订、变更审核与应用 | 仅隔离验证 |
+| [0053](0053-luci-logs.md) | LuCI 系统与内核日志、无 Shell 的回退入口和原有授权边界 | 仅隔离验证 |
 | [0040](0040-native-config-validation.md) | 可选的 UCI 配置验证、原生注册和独立恢复 | 默认关闭 |
 | [0042](0042-native-kmodloader.md) | 六个内核模块入口、ubox 所有权、独立回退与挂载前边界 | 可选，默认关闭 |

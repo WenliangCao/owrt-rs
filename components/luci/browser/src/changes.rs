@@ -2,12 +2,10 @@
 //! Only the dedicated confirmation probe may be retried during a reconnect.
 //! A rollback capability is kept in memory, never in a URL or browser storage.
 
-use crate::listen;
+use crate::{listen, post};
 use js_sys::{Date, JSON, Reflect, encode_uri_component};
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{
-    Document, DomParser, Element, Event, HtmlElement, KeyboardEvent, SupportedType, XmlHttpRequest,
-};
+use web_sys::{Document, DomParser, Element, HtmlElement, KeyboardEvent, SupportedType};
 
 fn window() -> Result<web_sys::Window, JsValue> {
     web_sys::window().ok_or(JsValue::NULL)
@@ -26,29 +24,6 @@ fn visible(node: &Element, on: bool) -> Result<(), JsValue> {
     html.set_hidden(!on);
     html.style()
         .set_property("display", if on { "" } else { "none" })
-}
-
-fn post(
-    path: &str,
-    body: &str,
-    timeout: u32,
-    done: impl FnOnce(u16, String) + 'static,
-) -> Result<(), JsValue> {
-    let xhr = XmlHttpRequest::new()?;
-    xhr.open("POST", path)?;
-    xhr.set_timeout(timeout);
-    xhr.set_request_header("Content-Type", "application/x-www-form-urlencoded")?;
-    let request = xhr.clone();
-    let end = Closure::<dyn FnMut(Event)>::once(move |_| {
-        done(
-            request.status().unwrap_or_default(),
-            request.response_text().ok().flatten().unwrap_or_default(),
-        );
-    });
-    xhr.set_onloadend(Some(end.as_ref().unchecked_ref()));
-    xhr.send_with_opt_str(Some(body))?;
-    let _ = end.into_js_value();
-    Ok(())
 }
 
 fn later(ms: i32, run: impl FnOnce() + 'static) -> Result<(), JsValue> {

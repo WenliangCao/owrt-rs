@@ -11,13 +11,7 @@ use web_sys::{
     XmlHttpRequest,
 };
 
-fn clock(node: &Element) -> Result<(), JsValue> {
-    let Some(seconds) = node
-        .get_attribute("data-clock")
-        .and_then(|s| s.parse::<f64>().ok())
-    else {
-        return Ok(());
-    };
+pub(super) fn formatter(node: &Element) -> Result<Function, JsValue> {
     let options = Object::new();
     for (key, value) in [
         ("dateStyle", "medium".into()),
@@ -45,9 +39,19 @@ fn clock(node: &Element) -> Result<(), JsValue> {
     let intl = Reflect::get(&js_sys::global(), &"Intl".into())?;
     let ctor: Function = Reflect::get(&intl, &"DateTimeFormat".into())?.dyn_into()?;
     let format = Reflect::construct(&ctor, &Array::of2(&JsValue::UNDEFINED, &options))?;
-    let render: Function = Reflect::get(&format, &"format".into())?.dyn_into()?;
+    Reflect::get(&format, &"format".into())?.dyn_into()
+}
+
+fn clock(node: &Element) -> Result<(), JsValue> {
+    let Some(seconds) = node
+        .get_attribute("data-clock")
+        .and_then(|s| s.parse::<f64>().ok())
+    else {
+        return Ok(());
+    };
+    let render = formatter(node)?;
     let date = Date::new(&(seconds * 1000.0).into());
-    let text = render.call1(&format, &date)?.as_string();
+    let text = render.call1(&JsValue::UNDEFINED, &date)?.as_string();
     node.set_text_content(text.as_deref());
     Ok(())
 }
@@ -131,11 +135,12 @@ enum Phase {
     Waiting,
     Paused,
     PausedWaiting,
+    PausedManual,
     Draining,
 }
 
 #[derive(Default)]
-struct Poll {
+pub(super) struct Poll {
     phase: Cell<Phase>,
     editing: Cell<bool>,
 }
@@ -156,6 +161,15 @@ impl Poll {
         true
     }
 
+    // Explicit filters remain usable while automatic refreshing is paused.
+    pub(super) fn request(&self, manual: bool) -> bool {
+        match self.phase.get() {
+            Phase::Ready => self.sent(),
+            Phase::Paused if manual => self.phase.set(Phase::PausedManual),
+            _ => return false,
+        }
+        true
+    }
     fn sent(&self) {
         self.phase.set(Phase::Waiting);
     }
@@ -167,23 +181,24 @@ impl Poll {
             Waiting | Draining => PausedWaiting,
             Paused => Ready,
             PausedWaiting => Draining,
+            PausedManual => Waiting,
         };
         self.phase.set(next);
         matches!(next, Paused | PausedWaiting)
     }
 
-    fn finish(&self) -> bool {
+    pub(super) fn finish(&self) -> bool {
         use Phase::*;
         let before = self.phase.get();
         self.phase.set(match before {
-            PausedWaiting | Paused => Paused,
+            PausedWaiting | Paused | PausedManual => Paused,
             Ready | Waiting | Draining => Ready,
         });
-        before == Waiting
+        matches!(before, Waiting | PausedManual)
     }
 }
 
-fn applying(view: &Element) -> bool {
+pub(super) fn applying(view: &Element) -> bool {
     view.owner_document()
         .and_then(|d| d.get_element_by_id("modal_overlay"))
         .is_some_and(|e| e.has_attribute("data-busy"))
@@ -234,9 +249,13 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     let Some(view) = doc.get_element_by_id("view") else {
         return Ok(());
     };
+    let state = Rc::new(Poll::default());
+    if let Some(log) = doc.get_element_by_id("content_syslog") {
+        let tick = crate::logs::attach(doc, log, state.clone())?;
+        return install(window, refresh, state, tick);
+    }
     let store = window.local_storage().ok().flatten();
     refresh_dom(&view, store.as_ref())?;
-    let state = Rc::new(Poll::default());
     let editor = state.clone();
     let storage = store.clone();
     listen(&view, "click", move |ev| {
@@ -254,9 +273,17 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         let _ = toggle(&ev, storage.as_ref());
     })?;
     let timer = state.clone();
-    let tick = Closure::<dyn FnMut()>::new(move || {
+    install(window, refresh, state, move || {
         let _ = poll(&timer, &view, store.as_ref());
-    });
+    })
+}
+fn install(
+    window: &Window,
+    refresh: Element,
+    state: Rc<Poll>,
+    tick: impl FnMut() + 'static,
+) -> Result<(), JsValue> {
+    let tick = Closure::<dyn FnMut()>::new(tick);
     window.set_interval_with_callback_and_timeout_and_arguments_0(
         tick.as_ref().unchecked_ref(),
         5000,
@@ -274,6 +301,18 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_filter_during_pause_does_not_resume_timer() {
+        let poll = Poll::default();
+        assert!(poll.toggle());
+        assert!(!poll.request(false));
+        assert!(poll.request(true));
+        assert!(!poll.request(true));
+        assert!(poll.finish());
+        assert!(!poll.ready());
+        assert!(!poll.toggle());
+        assert!(poll.ready());
+    }
     #[test]
     fn reservation_drops_preceding_snapshot_without_resuming_paused_view() {
         let state = Poll::default();

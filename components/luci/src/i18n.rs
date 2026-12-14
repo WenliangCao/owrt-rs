@@ -132,6 +132,14 @@ impl Catalog {
             .unwrap_or(text)
     }
 
+    pub fn context<'a>(&'a self, text: &'a str, context: &str) -> &'a str {
+        let id = key(&format!("{context}\u{1}{text}"));
+        self.tables
+            .iter()
+            .find_map(|table| table.lookup(id))
+            .unwrap_or(text)
+    }
+
     /// Match the installed en and zh-cn catalogues without evaluating
     /// their plural expressions as code.
     pub fn plural<'a>(&'a self, count: usize, singular: &'a str, plural: &'a str) -> &'a str {

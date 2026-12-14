@@ -297,6 +297,25 @@ impl Node {
     }
 
     pub fn resolve(&self, path: &str, logged_in: bool) -> Option<Route<'_>> {
+        let mut route = self.direct(path, logged_in)?;
+        let mut seen = Vec::new();
+        while route.node.action("type") == Some("alias") {
+            let target = route.node.action("path")?;
+            if seen.contains(&target) {
+                return None;
+            }
+            seen.push(target);
+            let mut next = self.direct(target, logged_in)?;
+            next.allowed &= route.allowed;
+            next.writable &= route.writable;
+            next.cors &= route.cors;
+            next.aliased = true;
+            route = next;
+        }
+        Some(route)
+    }
+
+    fn direct(&self, path: &str, logged_in: bool) -> Option<Route<'_>> {
         let mut trail = Vec::new();
         let mut node = self;
         for token in path.split('/').filter(|s| !s.is_empty()) {
@@ -323,6 +342,7 @@ impl Node {
             .collect::<Vec<_>>()
             .join("/");
         Some(Route {
+            aliased: false,
             node,
             path,
             allowed: trail.iter().all(|n| n.visible()),
@@ -335,6 +355,7 @@ impl Node {
 }
 
 pub struct Route<'a> {
+    pub aliased: bool,
     pub path: String,
     pub node: &'a Node,
     pub allowed: bool,
@@ -365,6 +386,44 @@ mod tests {
         ] {
             assert_eq!(access(Some(&req), Some(&acl(permission))), expected);
         }
+    }
+
+    #[test]
+    fn aliases_keep_both_access_checks_and_never_loop() {
+        let mut root = Node::new("");
+        let mut cache = Packages::new();
+        let alias = |target: &str| {
+            object([(
+                "action",
+                object([("type", string("alias")), ("path", string(target))]),
+            )])
+        };
+        let restricted = object([(
+            "depends",
+            object([("acl", Json::Array(vec![string("operator")]))]),
+        )]);
+        root.insert("admin/restricted", restricted, &mut cache, None);
+        root.insert("admin/restricted/item", object([]), &mut cache, None);
+        root.insert(
+            "admin/logs",
+            alias("admin/restricted/item"),
+            &mut cache,
+            None,
+        );
+        root.insert(
+            "admin/restricted/link",
+            alias("admin/open"),
+            &mut cache,
+            None,
+        );
+        root.insert("admin/open", object([]), &mut cache, None);
+        let route = root.resolve("admin/logs", true).unwrap();
+        assert_eq!(route.path, "admin/restricted/item");
+        assert!(route.aliased && !route.allowed && !route.writable);
+        assert!(!root.resolve("admin/restricted/link", true).unwrap().allowed);
+        root.insert("admin/a", alias("admin/b"), &mut cache, None);
+        root.insert("admin/b", alias("admin/a"), &mut cache, None);
+        assert!(root.resolve("admin/a", true).is_none());
     }
 
     #[test]
