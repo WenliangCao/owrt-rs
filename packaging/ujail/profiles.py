@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess as sp
-import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
 TARGET = "aarch64-unknown-linux-musl"
@@ -43,8 +42,12 @@ def compile_set(staging, output, controls):
             shutil.copytree(REPO / folder, copy / folder, ignore=shutil.ignore_patterns("target"))
         return copy
 
-    with tempfile.TemporaryDirectory(prefix="ujail-variants-") as directory:
-        work = Path(directory)
+    # Cargo fingerprints of path dependencies can vary with the absolute
+    # source directory even when rustc remaps paths. Use a single private
+    # scratch root as in ADR 0018, never a shared target or existing tree.
+    work = Path("/tmp/owrt-ujail-profiles")
+    work.mkdir(mode=0o700)
+    try:
         if controls:
             for level in ("s", "z"):
                 build(fresh(work, level), f"opt-{level}", "ujail", level)
@@ -69,7 +72,9 @@ fn main() {
             sp.run(["sh", REPO / "tools/cargo.sh", "generate-lockfile", "--offline",
                     "--manifest-path", cargo], cwd=root, env=env, check=True)
             build(root, "shared", "procd", "3")
-        build(REPO, "native", "ujail", "3")
+        build(fresh(work, "native"), "native", "ujail", "3")
+    finally:
+        shutil.rmtree(work)
 
 
 if __name__ == "__main__":

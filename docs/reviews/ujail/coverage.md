@@ -5,7 +5,11 @@
 基准是 `procd-2026.03.13~58eb263d.tar.zst` 的 `jail/`。`tools/ujail/ledger.py`
 核对归档 SHA-256，逐个读 22 个源/头文件，消掉注释、字面量和预处理行，
 输出词法函数定义、起止行与下表的行为编号，完整复现须逐字相同。
-**146 是源码审阅分母，不是动态覆盖率。** 含 2 个条件编译关闭时的桩，
+**146 是源码审阅分母，不是动态覆盖率。** 13 个文件含函数定义，归入下表
+29 个合同；其余 9 个头文件没有单列函数：`capabilities.h` → CAP，
+`cgroups-bpf.h` → DEVFILTER，`cgroups.h` → CG/IO，`elf.h` → ELF/SEARCH，
+`jail.h` → MOUNT/NS，`log.h` → CLI/诊断，`netifd.h` → NET，
+`seccomp-bpf.h` → FILTER，`seccomp.h` → PRELOAD。函数表含 2 个条件编译关闭时的桩，
 4 个另包 preload 定义。还核对上游 `CMakeLists.txt:102–122`、两个名称表
 生成器、固定二进制、包数据库，及本仓库的 procd、netifd、ubus、UCI、
 platform、默认打包和救援路径。没有将未发生的内核错误算成已执行分支。

@@ -1,7 +1,7 @@
 {
   "control_apk": {
-    "bytes": 442257,
-    "sha256": "516033200cba790119b34b455eadf04bc1902640e97fb9ff047db5226eb3fe4f"
+    "bytes": 442310,
+    "sha256": "e7c8e8d01e35c3db0aab20b69eacb0b86e9e9f76c0f75d8dc5cbf2402dab89a1"
   },
   "elf": {
     "C": {
@@ -18,7 +18,7 @@
         ".rodata": 76596,
         ".text": 660052
       },
-      "sha256": "395c4a6e0e5a870641bf6922d91114de39caf41cfbead78fc77f56d54f603ab3"
+      "sha256": "4e01f11fa54545da887dd71f99fb2f5968bddd91de7ab455c6cded4e042dd6b3"
     },
     "opt-s": {
       "bytes": 737392,
@@ -29,7 +29,7 @@
         ".rodata": 75076,
         ".text": 562628
       },
-      "sha256": "738519441f86b0ca56e6108f1e24c7d411754f49c0c67107b82f7ba41fbc8477"
+      "sha256": "d67858113085f4372fc8b16ca3ae1aad50002486f6bc2cd5835f01655f4aa1bb"
     },
     "opt-z": {
       "bytes": 716912,
@@ -40,7 +40,7 @@
         ".rodata": 77100,
         ".text": 523796
       },
-      "sha256": "a05174dedf2833beb74f0f77a8c2d2d3a060375b8713706bd601c71b445ae287"
+      "sha256": "53dcf3a722ffd0cb1ec6b3a94aacfc3b373fb255f8f9d2712dca2e8687aff60d"
     },
     "procd": {
       "bytes": 929936,
@@ -51,7 +51,7 @@
         ".rodata": 68632,
         ".text": 766628
       },
-      "sha256": "217d01234e9eff425024361ecb1b1e7d6b70a8bfec57ba3e638922d6c3bcd25c"
+      "sha256": "4a611ff2bd48b0dc7f1730dd75ea62d697761eb773778766bd13c3b792bf61ae"
     },
     "shared": {
       "bytes": 1257648,
@@ -62,12 +62,12 @@
         ".rodata": 84776,
         ".text": 1043588
       },
-      "sha256": "30670b3bea2de6cdbc311697a6b35f2cad910220260815712e9b99716825b1d3"
+      "sha256": "39d369081e94a243d4f59292759afd07c1af2a6658cc7df56ef86fb10fc8e156"
     }
   },
   "fallback_apk": {
-    "bytes": 484922,
-    "sha256": "824a049fefe03dc28325f417e20135173d90437785646b6c6bfb59e1a0c4c558"
+    "bytes": 484968,
+    "sha256": "c8e5e569c1e6af9807007fb6a928a7cf754718003811a9b9b6797af256853de8"
   },
   "inventory": {
     "elf_count": 173,
@@ -120,34 +120,34 @@
       "sha256": "3749b265fcfe5717ba78722df13d1cf65cc5963dafccb13050e75515a8826050"
     },
     "control_separate": {
-      "bytes": 10526836,
-      "entry": "395c4a6e0e5a870641bf6922d91114de39caf41cfbead78fc77f56d54f603ab3",
+      "bytes": 10526944,
+      "entry": "4e01f11fa54545da887dd71f99fb2f5968bddd91de7ab455c6cded4e042dd6b3",
       "packages": 165,
-      "sha256": "aa0188c4f6e46201fa7c8ead432df199a161dd42641355469bec01890a8b6274"
+      "sha256": "510845b7a8c4c66b787cb17ade7535d4ca044a830fca2f4fe5232f4496e23db2"
     },
     "control_shared": {
-      "bytes": 10309224,
-      "entry": "30670b3bea2de6cdbc311697a6b35f2cad910220260815712e9b99716825b1d3",
+      "bytes": 10309432,
+      "entry": "39d369081e94a243d4f59292759afd07c1af2a6658cc7df56ef86fb10fc8e156",
       "packages": 165,
-      "sha256": "68341a8fceb12b348333cd2d8c57318bc0b4d2ba7b287b80748d2202698edd15"
+      "sha256": "74eaaabd5e261aa1c5b0e56814ef8cabae7af2b8d11f91be82e01ac63132e66a"
     },
     "installed_inert": {
       "bytes": 10559404,
       "entry": "b141627f4c2064b69f214ecc1425904544b69b5b2210fb3195f10ad587c48644",
       "packages": 166,
-      "sha256": "84fc5d20bf04f5a3963f4cf9342285aa26222e034b8da19fb7e32485dd7f3f10"
+      "sha256": "51ebe00c93b91d4bd315934b18e53e6591f793ae8f9e5f4f35ab99a723c74097"
     },
     "native_fallback": {
-      "bytes": 10559632,
-      "entry": "395c4a6e0e5a870641bf6922d91114de39caf41cfbead78fc77f56d54f603ab3",
+      "bytes": 10559624,
+      "entry": "4e01f11fa54545da887dd71f99fb2f5968bddd91de7ab455c6cded4e042dd6b3",
       "packages": 166,
-      "sha256": "a8468ec5d730f1d30ddbc0f3e1b36cec61c538c0a45bcf61768c0f6b23acc426"
+      "sha256": "771e234d5c65266bd3e8aeffa3ddaec47e8f73b9f25244b8008a717a87a41633"
     },
     "native_only": {
-      "bytes": 10521760,
-      "entry": "395c4a6e0e5a870641bf6922d91114de39caf41cfbead78fc77f56d54f603ab3",
+      "bytes": 10521768,
+      "entry": "4e01f11fa54545da887dd71f99fb2f5968bddd91de7ab455c6cded4e042dd6b3",
       "packages": 165,
-      "sha256": "2538538aafbaf9edeb825283d0048ac313e18fb4ee45bc1b8f50a5deb065015f"
+      "sha256": "d1d84ecf456c79a679566a8e999025f723ced27e97dc5ad0f175bd13e5d3b16f"
     }
   },
   "release": "c45689d41e3de807aeefd69b91e5b479a5f6e0938053b91901e905670d8d7ec6"

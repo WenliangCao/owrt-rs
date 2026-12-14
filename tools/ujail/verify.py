@@ -52,7 +52,9 @@ def build(args, root):
     for name in ("probe", "static-probe", "bench"):
         src = HERE / (name.removeprefix("static-") + ".c")
         run([cc, "-Wall", "-Wextra", "-Werror", "-Os", "-s",
-             *(["-static"] if name.startswith("static-") else []), "-o", args.out / name, src])
+             *(["-static"] if name.startswith("static-") else []),
+             *(["-DUJAIL_CONTIGUOUS"] if name == "bench" and args.contiguous else []),
+             "-o", args.out / name, src])
     units = args.out / "unit"
     units.mkdir()
     for crate in ("platform", "ubus", "ujail"):
@@ -102,6 +104,8 @@ def observe(args, root):
                  not any(row.startswith(("RESULT ", "FAIL ")) and not row.endswith(" 0")
                          for row in lines), f"{name}: VM failed; inspect {name}.log")
     result = receipt(out)
+    need(result["schedule"] == ("contiguous" if args.contiguous else "rotated"),
+         "benchmark schedule does not match request")
     (out / "summary.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps(result, sort_keys=True))
 
@@ -111,6 +115,8 @@ def arguments():
     for name in ("staging", "host", "image", "sources", "kernel", "qemu", "work", "out"):
         p.add_argument("--" + name, type=lambda s: Path(s).resolve(), required=True)
     p.add_argument("--qemu-libs", type=Path)
+    p.add_argument("--contiguous", action="store_true",
+                   help="reproduce the original case-by-case launch schedule")
     return p.parse_args()
 
 

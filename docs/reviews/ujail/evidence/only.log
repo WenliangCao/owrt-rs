@@ -1,6 +1,6 @@
 Linux (none) 6.12.112 #0 SMP Sat Oct 17 21:45:38 2026 aarch64 GNU/Linux
 cpuset cpu io memory pids rdma
-ONLY 395c4a6e0e5a870641bf6922d91114de39caf41cfbead78fc77f56d54f603ab3
+ONLY 4e01f11fa54545da887dd71f99fb2f5968bddd91de7ab455c6cded4e042dd6b3
 RUN rust h
 PASS rust h 0
 RUN rust o
@@ -48,7 +48,7 @@ PASS rust optional 0
 RUN rust alias
 PASS rust alias 0
 PASS rust exit 37
-MEM rust VmHWM:828 VmRSS:828 RssAnon:40 RssFile:4 fds:5
+MEM rust VmHWM:824 VmRSS:824 RssAnon:36 RssFile:4 fds:5
 RUN rust join
 observed join
 PASS rust join 0
@@ -142,7 +142,7 @@ PASS rust mem-limit 16777216
 PASS rust high 12582912
 PASS rust cpu 39
 PASS rust oom 40
-PASS rust member 1049
+PASS rust member 1048
 PASS rust start 0
 PASS rust running 0
 PASS rust duplicate-start 0

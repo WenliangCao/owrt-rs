@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from score import score
+from score import schedule, score
 
 COMMON = """h o p F s wpad ntpd dnsmasq network-user ntp-user files creds
 root-ro seccomp optional alias join reap-ready-USR1 reap-ready-TERM
@@ -103,7 +103,8 @@ def lab(lines, layout, only=False):
     bench = score(lines)
     need(bench["mount"]["wall_us"]["baseline"] > bench["caps"]["wall_us"]["baseline"],
          "positive control: mount stage not distinguishable")
-    return {"checks": {k: len(v) for k, v in records.items()}, "idle": memory, "benchmark": bench}
+    return {"checks": {k: len(v) for k, v in records.items()}, "idle": memory,
+            "benchmark": bench, "schedule": schedule(lines)}
 
 
 def units(rows):
@@ -178,7 +179,18 @@ def sensitivity(logs, layout):
         except ValueError:
             continue
         raise ValueError(f"verifier missed control: {name} {prefix}")
-    return len(cases)
+    # Swap the first two warm-ups of different cases. Per-case order,
+    # samples and medians are untouched; only the global schedule is wrong.
+    rows = list(logs["lab"])
+    a, b = [next(i for i, row in enumerate(rows) if row.startswith("BENCH " + key + " 0 "))
+            for key in ("caps", "mount")]
+    rows[a], rows[b] = rows[b], rows[a]
+    try:
+        validate({**logs, "lab": rows}, layout)
+    except ValueError as exc:
+        need(str(exc) == "unexpected cross-case schedule", "wrong reason for schedule rejection")
+        return len(cases) + 1
+    raise ValueError("verifier missed cross-case reordering")
 
 
 def receipt(directory):

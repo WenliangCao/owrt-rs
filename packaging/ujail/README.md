@@ -21,8 +21,13 @@ python3 -B packaging/ujail/compare.py --host "$SDK/host" --image "$IMAGE" \
     --builds "$WORK/build" --work "$WORK" --out "$WORK/pkg" >"$WORK/layout.json"
 ```
 
-- `profiles.py` 构建独立静态 ARM64 程序。`--controls` 只在临时副本
-  构建 s/z、重编 procd 和双入口 ELF 反事实对照，不修改产品 procd。
+- `profiles.py` 构建独立静态 ARM64 程序。`--controls` 还会构建 s/z、
+  重编 procd 和双入口 ELF 反事实对照，不修改产品 procd。五种源码副本
+  都在新建的私有 `/tmp/owrt-ujail-profiles` 内，避免把检出位置及随机
+  目录名计入本地依赖的构建身份。需要独立的 CI 实例和可执行的 `/tmp`；
+  同一实例请串行执行。若目录已存在（含并发或上次被中断），本次立即失败，
+  不复用或删除原目录。正常收尾只删除本次副本，不覆盖目标目录或清理
+  Cargo 共享缓存。固定源码路径不保证不同工具链、缓存路径或宿主逐字节相同。
 - `package.py` 的常规入口只制造 `owrt-ujail-0.1.0-r1.apk`；包不拥有
   `/sbin/ujail`，没有安装脚本，不替换原版。依赖精确版本的
   `procd-ujail=2026.03.13~58eb263d-r1`、ubusd、BusyBox。
@@ -33,7 +38,8 @@ python3 -B packaging/ujail/compare.py --host "$SDK/host" --image "$IMAGE" \
   脚本、空仓库、禁网并捕获 wget 尝试）。它还在**未启动的另一个副本**
   中用 `owrt-ujail-only` 替代原包，仅用于测量；没有独立回退，不能
   用作在线迁移顺序。根树的 `/sbin/procd` 和 `/sbin/sysupgrade` 哈希
-  必须不变（另列的 ELF 布局实验除外）。
+  必须不变（另列的 ELF 布局实验除外）。逐份计算临时压缩镜像长度和摘要，
+  在生成下一份前释放上一份。
 - `tools/ujail/verify.py` 用实际解出的文件另起 VM 执行 BusyBox 选择器，
   同时验证两种入口、高层调用和回退。离线文件树的复制只是压缩对照，
   不能冒充选择器或挂载、权限验证。

@@ -22,7 +22,7 @@ cgroups-bpf、elf、fs、capabilities、netifd、seccomp-oci；另一个包提�
   supervisor、载荷和可选的阶段 hook。不要把切换 namespace、凭据、
   signal mask 或运行特权 hook 的工作塞进 procd；也不引入常驻代理。
 - 不共享产品 ELF：同工具链实验里合并入口比重编两份 ELF 的根文件系统
-  少 217,612 字节，但会修改 PID 1 的可执行文件、首段分发、审计和恢复
+  少 217,512 字节，但会修改 PID 1 的可执行文件、首段分发、审计和恢复
   单元。这个对照只量体积，不是经过 PID 1 验收的产品。单独 ELF 会复制
   静态运行时和部分 UCI、ubus、platform 实现。即使拿掉旧 ujail，
   完整根文件系统仍明显增大，**不以性能、内存或空间收益为理由切换**。

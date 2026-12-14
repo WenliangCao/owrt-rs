@@ -77,8 +77,16 @@ int main(void)
 {
     const char *tests[] = {"caps", "mount", "aliases"};
     const char *order = "CRCCCRRCCRRCCRRCCRRCCRRC"; /* warm, calibrate, ABBA x5 */
+#ifdef UJAIL_CONTIGUOUS
+    /* Original schedule: retained for replication, including failed controls. */
     for (int i = 0; i < 3; ++i)
         for (int j = 0; order[j]; ++j)
             batch(tests[i], j, order[j], j < 2 ? 1 : 8);
+#else
+    /* Same rows per case; give each case each position eight times. */
+    for (int j = 0; order[j]; ++j)
+        for (int i = 0; i < 3; ++i)
+            batch(tests[(i + j) % 3], j, order[j], j < 2 ? 1 : 8);
+#endif
     return 0;
 }

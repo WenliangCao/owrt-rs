@@ -6,9 +6,23 @@ from pathlib import Path
 from statistics import median
 
 
+CASES = ("caps", "mount", "aliases")
+ORDER = "CRCC" + "CRRC" * 5
+
+
+def schedule(lines):
+    observed = [row.split()[1] for row in lines if row.startswith("BENCH ")]
+    if observed == [case for case in CASES for _ in ORDER]:
+        return "contiguous"
+    if observed == [CASES[(i + j) % 3] for j in range(len(ORDER)) for i in range(3)]:
+        return "rotated"
+    raise ValueError("unexpected cross-case schedule")
+
+
 def score(lines):
-    order = "CRCC" + "CRRC" * 5
-    records = {case: [] for case in ("caps", "mount", "aliases")}
+    schedule(lines)
+    order = ORDER
+    records = {case: [] for case in CASES}
     for row in lines:
         if not row.startswith("BENCH "):
             continue

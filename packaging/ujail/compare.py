@@ -78,9 +78,12 @@ def compare(host, image, builds, out, work):
     profiles = result["profiles"]
 
     def snapshot(key, tree):
-        profiles[key] = {**squash(mk, tree, work / (key + ".sq")),
-                         "packages": len(packages(tree)),
-                         "entry": sha(tree / ENTRY)}
+        # Only the length and digest survive this disposable comparison.
+        # Release each temporary image before building the next profile.
+        image_path = work / (key + ".sq")
+        packed = squash(mk, tree, image_path)
+        image_path.unlink()
+        profiles[key] = {**packed, "packages": len(packages(tree)), "entry": sha(tree / ENTRY)}
         print(key, profiles[key]["bytes"], file=sys.stderr, flush=True)
 
     def report(key, path):
