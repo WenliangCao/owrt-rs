@@ -30,6 +30,12 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
         files.push('\n');
         Ok(())
     };
+    if !fs::symlink_metadata(rom.join("usr/libexec/platform/packet-steering.sh"))
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        return Err(Error::other("platform-specific steering is not supported"));
+    }
+    check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
     let mut units = vec![];
     for &spec in UNITS {
@@ -95,6 +101,11 @@ fn main() -> io::Result<()> {
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
         out.join("usr/sbin/ntpd-hotplug"),
+    )?;
+    fs::create_dir_all(out.join("usr/libexec/network"))?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join("usr/libexec/network/packet-steering.uc"),
     )?;
     for spec in units {
         emit(&spec.path(), spec.descriptor().as_bytes())?;

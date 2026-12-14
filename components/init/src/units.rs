@@ -38,6 +38,10 @@ pub fn define(spec: Spec, script: &str, trace: bool, boot: bool) -> io::Result<B
         Unit::Log => crate::log::register(&mut reg, boot)?,
         Unit::Gpio => crate::system::gpio(&mut reg)?,
         Unit::Track => crate::track::register(&mut reg)?,
+        Unit::Steering => {
+            reg.reload(&["network", "firewall"]);
+            reg.trigger("interface.*", None, vec![spec.path(), "reload".into()]);
+        }
         Unit::Ntp => crate::ntp::register(&mut reg)?,
     }
     reg.finish()

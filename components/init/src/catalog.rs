@@ -21,6 +21,7 @@ pub enum Unit {
     Log,
     Gpio,
     Track,
+    Steering,
     Ntp,
 }
 
@@ -65,6 +66,7 @@ pub const UNITS: &[Spec] = &[
     Spec::new(Unit::Urngd, "urngd", 0, None),
     Spec::new(Unit::System, "system", 10, None),
     Spec::new(Unit::Log, "log", 12, Some(89)),
+    Spec::new(Unit::Steering, "packet_steering", 25, None),
     Spec::new(Unit::Track, "ucitrack", 80, None),
     Spec::new(Unit::Gpio, "gpio_switch", 94, Some(10)),
     Spec::new(Unit::Ntp, "sysntpd", 98, None),

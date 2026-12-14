@@ -8,6 +8,7 @@ mod config;
 mod links;
 mod log;
 mod ntp;
+mod steering;
 mod system;
 mod track;
 mod units;
@@ -187,6 +188,12 @@ fn run() -> io::Result<u8> {
         ntp::hotplug(&action)?;
         return Ok(0);
     }
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "packet-steering.uc")
+    {
+        return steering::applet(argv.map(|v| v.to_string_lossy().into_owned())).map(|()| 0);
+    }
     let script = argv
         .next()
         .and_then(|s| s.into_string().ok())
@@ -240,6 +247,10 @@ fn run() -> io::Result<u8> {
             return Ok(0);
         }
     }
+    if action == "reload" && spec.unit == Unit::Steering {
+        steering::reload()?;
+        return Ok(0);
+    }
     if action == "reload" && spec.unit == Unit::System {
         system::apply()?;
         return Ok(0);
@@ -259,11 +270,16 @@ fn run() -> io::Result<u8> {
         };
         let trace =
             action == "trace" || std::env::var_os("TRACE_SYSCALLS").is_some_and(|s| !s.is_empty());
-        request(
-            "service",
-            method,
-            &units::define(spec, &script, trace, action == "boot")?,
-        )?;
+        let registration = units::define(spec, &script, trace, action == "boot")?;
+        // A transient sysfs failure must not discard the triggers that can
+        // repair it on the next interface event.
+        let result = if spec.unit == Unit::Steering {
+            steering::reload()
+        } else {
+            Ok(())
+        };
+        request("service", method, &registration)?;
+        result?;
     }
     Ok(0)
 }
