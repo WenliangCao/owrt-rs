@@ -8,7 +8,7 @@ use rustix::fs::{
 };
 use rustix::io::{Errno, Result, read, write};
 use std::io::{self, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -143,6 +143,38 @@ fn path_parts(path: &[u8]) -> Result<(&[u8], &[u8])> {
     })
 }
 
+// Reject collisions before looking up the leaf, not after publication.
+// Bind mounts can name the same directory through different mount IDs.
+// Check the parent inode, not just the spelling of an absolute path. Never
+// read, create or clean up another component's control file.
+fn check_destination(parent: &Stat, name: &[u8]) -> Result<()> {
+    let upgrade = name == b"sysupgrade.tgz";
+    if !upgrade && !mounts::control(name) {
+        return Ok(());
+    }
+    let exclude = |at: BorrowedFd<'_>, path: &str| {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let dir = match openat(at, path, flags, Mode::empty()) {
+            Ok(dir) => dir,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if identity(&fstat(&dir)?) == identity(parent) {
+            return Err(Errno::ACCESS);
+        }
+        Ok(Some(dir))
+    };
+    if upgrade {
+        exclude(rustix::fs::CWD, "/")?;
+    }
+    if let Some(volume) = exclude(rustix::fs::CWD, "/overlay")?
+        && upgrade
+    {
+        exclude(volume.as_fd(), "upper")?;
+    }
+    Ok(())
+}
+
 fn directory(path: &[u8]) -> Result<(OwnedFd, &[u8])> {
     let (parents, name) = path_parts(path)?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -159,6 +191,8 @@ fn directory(path: &[u8]) -> Result<(OwnedFd, &[u8])> {
         }
         if let Some(part) = next {
             dir = openat(&dir, part, flags, Mode::empty())?;
+        } else {
+            check_destination(&st, name)?;
         }
     }
     Ok((dir, name))

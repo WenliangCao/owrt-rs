@@ -8,7 +8,14 @@ use std::os::fd::OwnedFd;
 
 const LIMIT: u64 = 256 * 1024;
 const MAX_LINE: u64 = 16 * 1024;
-const RESET: &str = ".owrt-reset-v1";
+const RESET: &[u8] = b".owrt-reset-v1";
+const STATE: &[u8] = b".fs_state";
+
+/// Names owned by fstools in the backing filesystem's root, even before
+/// the corresponding state transition has created the directory entry.
+pub(super) fn control(name: &[u8]) -> bool {
+    matches!(name, RESET | STATE | b".owrt-ready-next")
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Backing {
@@ -106,7 +113,7 @@ fn ready_volume() -> Result<OwnedFd> {
         Mode::empty(),
     )?;
     if backing(&volume)? != Backing::OverlayVolume
-        || readlinkat(&volume, ".fs_state", Vec::new())?.to_bytes() != b"2"
+        || readlinkat(&volume, STATE, Vec::new())?.to_bytes() != b"2"
     {
         return Err(Errno::ROFS);
     }

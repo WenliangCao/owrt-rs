@@ -267,6 +267,67 @@ safety() {
     "$reader"
     say safe "$negative"
 }
+controls() {
+    # Bind the same anonymous ext4 directory through two mount points.
+    # No reset program or real reset request is present in this guest.
+    mark controls
+    negative=0
+    reader=$base/native/load-urandom-seed
+    mount --bind /mnt /overlay
+    mkdir /overlay/upper
+    ln -s 2 /overlay/.fs_state
+    marker=/overlay/.owrt-reset-v1
+    control=/overlay/review.seed
+    config "$control"
+    /sbin/urandom_seed
+    metadata "$control"
+    old=$(inode "$control")
+    default=$(inode /etc/urandom.seed)
+    for prefix in /overlay /mnt; do
+        for leaf in .owrt-reset-v1 .owrt-ready-next .fs_state sysupgrade.tgz upper/sysupgrade.tgz; do
+            config "$prefix/$leaf"
+            reject "$reader"
+            reject /sbin/urandom_seed
+        done
+    done
+    config /sysupgrade.tgz
+    reject "$reader"
+    reject /sbin/urandom_seed
+    for path in "$marker" /overlay/.owrt-ready-next /overlay/sysupgrade.tgz \
+                /overlay/upper/sysupgrade.tgz /sysupgrade.tgz /overlay/.owrt-urandom-seed-v1-opkg; do
+        [ ! -e "$path" ] && [ ! -L "$path" ] || exit 71
+    done
+    [ "$(readlink /overlay/.fs_state)" = 2 ]
+    [ "$(inode "$control")" = "$old" ]
+    [ "$(inode /etc/urandom.seed)" = "$default" ]
+    # No cleanup or repair before restoring the ordinary path.
+    config "$control"
+    /sbin/urandom_seed
+    metadata "$control"
+    [ "$(inode "$control")" != "$old" ]
+    # These are not fstools control entries. The loader must treat an
+    # absent custom file here as an ordinary first boot, not bad input.
+    for path in /etc/.owrt-reset-v1 /etc/sysupgrade.tgz /overlay/.owrt-reset-v1.seed; do
+        config "$path"
+        "$reader"
+    done
+    # Existence only. An opaque, dangling sentinel must not be followed,
+    # overwritten or unlinked, even on a failed operation or later retry.
+    ln -s out-of-scope "$marker"
+    saved=$(inode "$marker")
+    [ -n "$saved" ]
+    for path in "$marker" /mnt/.owrt-reset-v1; do
+        config "$path"
+        reject "$reader"
+        reject /sbin/urandom_seed
+    done
+    config "$control"
+    reject /sbin/urandom_seed
+    [ -L "$marker" ] && [ "$(inode "$marker")" = "$saved" ] || exit 72
+    [ ! -e /overlay/out-of-scope ]
+    config ''
+    say controls "$negative"
+}
 supervised() {
     mark procd
     mkdir -p /var/run/ubus /var/lock /tmp/initd /tmp/rcd
@@ -341,6 +402,7 @@ daemon 1 TERM
 daemon 1 INT
 safety
 if [ -e /functional-clock ]; then supervised; fi
+controls
 if [ -x "$select" ]; then
     mark restore
     chmod 0644 "$base/native/entropy-rs"

@@ -29,6 +29,15 @@ class Receipt(unittest.TestCase):
             self.assertEqual(after[unchanged], old[unchanged])
         self.assertEqual(old["create"][1] - after["create"][1], 4 * (8192 - 1024))
 
+    def test_volume_control_checks_are_required(self):
+        for mode in ("dual", "only", "health"):
+            rows = (DATA / (mode + ".log")).read_text().splitlines()
+            i = rows.index("controls 27")
+            for replacement in ([], ["controls 26"], ["controls 27"] * 2):
+                with self.subTest(mode=mode, replacement=replacement):
+                    with self.assertRaises(ValueError):
+                        metrics.validate(rows[:i] + replacement + rows[i + 1:], mode)
+
     def test_overlay_lifecycle(self):
         runs = read("metrics")["pivot"]
         self.assertEqual(set(runs), {"baseline", "installed_stock", "native_only", "control_shared"})

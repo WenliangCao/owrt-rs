@@ -10,7 +10,7 @@ cli 0 24
 at normal
 normal 0 13
 at daemon
-idle 0 812 -1 812 0 0 1104432976 0
+idle 0 752 -1 752 0 0 803016016 0
 service 0 TERM 0
 at daemon
 service 0 INT 0
@@ -29,6 +29,8 @@ health 1 9 255
 at safety
 faults 3
 safe 40
+at controls
+controls 27
 at restore
 at cli
 cli 2 24

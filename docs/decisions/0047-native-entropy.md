@@ -26,6 +26,12 @@
 | preinit / S99 | 保留缺失首启、默认先加载、不同的绝对自定义路径后加载；保存时自定义先轮换，默认缺失才建立，显式默认仅轮换一次。非法文件/目录、列表配置、路径歧义和无法确认的持久层均不尝试“修复”。读取失败报告但 81 不阻止救援；保存失败非零且不改旧文件来冒充成功。 | `seed.rs`、`mounts.rs`、`check.in`、`overlay-boot.in` |
 | 镜像维护 | 恢复切换只在静止维护上下文执行；启动中的服务不被重启。81 必须在钩子执行时再解析当前选择，而非在 ROM 侧 source 时冻结。 | `preload.in` 双向切换，UBI 首启及温启 |
 
+### 存储管理保留名
+
+`/overlay` 卷根的 `.owrt-reset-v1`、`.fs_state`、`.owrt-ready-next` 由挂载与恢复组件独占；`sysupgrade.tgz` 在该卷根、该卷的 `upper` 和活动根由升级流程独占。**不存在的控制文件也不是空闲种子位置。** 在加载和保存共用的父目录校验中，比较目录设备号与 inode，覆盖同目录的 bind 别名，不跟随控制项、不检查其内容；不在错误返回后删除标记。普通入口不额外遍历挂载路径。不禁止其它目录中的同名普通种子或相似前缀。
+
+本规则补充了文件本身的所有权和权限检查。新建时检查晚至发布后，就无法区分自己刚建立的同名项和别的组件独立提交的真实请求。因而必须在任何目标文件查找、生成新材料及暂存之前拒绝，跨阻塞和发布重验仍经同一检查。`81` 依然先处理缺省种子，独立拒绝非法自定义项，不影响救援。见 `tools/entropy/check.in` 的 `controls`。
+
 ## 安全证据与后续替换
 
 [上游 Jitter](https://www.chronox.de/jent/jent.html)是来源而非对该构建的认证。调查过的候选包括 [rand_jitter 0.6.1](https://docs.rs/rand_jitter/0.6.1/rand_jitter/)（基于更早版本且明确不建议作密码用途）、[temper 的 JitterEntropy](https://docs.rs/temper-rs/latest/temper/entropy_source/struct.JitterEntropy.html) 和 [oxicrypt-entropy 0.27.0](https://docs.rs/oxicrypt-entropy/0.27.0/oxicrypt_entropy/)。未找到可证明这些实现保留同样的时钟路径、条件化、采样、粘滞健康失败语义且适用于此平台的独立证据；不把名字相似当作可替换性，也不据此评价其它用途。内核 crypto API 同样不是已验证、可在此启动阶段无条件替代的用户态接口。
