@@ -1,0 +1,47 @@
+sys
+dev
+disk
+ready
+fs
+mounted
+frequency 24000000
+at cli
+cli 0 24
+at normal
+normal 0 13
+at daemon
+idle 0 788 -1 788 0 0 982978207 0
+service 0 TERM 0
+at daemon
+service 0 INT 0
+at selection
+pivot native
+pivot stock
+selected 1
+at cli
+cli 1 24
+at normal
+normal 1 13
+at daemon
+idle 1 352 -1 352 0 0 594510998 0
+service 1 TERM 0
+at daemon
+service 1 INT 0
+at safety
+faults 3
+safe 40
+at procd
+at start
+at list
+at seedlist
+procd 0
+at controls
+controls 27
+volume 16
+at restore
+at cli
+cli 2 24
+at normal
+normal 2 13
+restored 1
+accepted

@@ -1,0 +1,483 @@
+#!/bin/sh
+# Disposable QEMU guest only. fd 3 receives fixed labels and numeric results.
+[ -f /etc/entropy-disposable ] && [ -f /run-case ] || exit 91
+set -e
+negative=0
+base=/usr/libexec/owrt-entropy
+select=/usr/sbin/owrt-select-entropy
+say() { echo "LAB $*" >&3; }
+reject() {
+    rc=0
+    "$@" || rc=$?
+    if [ "$rc" != "${want:-1}" ]; then say failed_rejection "$test" "$negative" "$rc"; exit 46; fi
+    negative=$((negative + 1))
+}
+mark() { test=$1; say at "$test"; }
+count() {
+    getrandom "$1" >/dev/null
+    got=$(getrandom "$1" | wc -c)
+    [ "$got" -eq "$2" ]
+}
+cli() {
+    mark cli
+    for n in 1 255 256 257 511 512 513 65536; do count "$n" "$n"; done
+    count ' +0011abc' 11
+    for bad in "" x 0 -7 -1 0x20; do
+        reject getrandom "$bad" 2>/tmp/errors
+        grep -q '^Invalid <nb> param (must be > 0)' /tmp/errors
+    done
+    reject getrandom
+    reject getrandom 1 2
+    reject getrandom 1 >&- 2>/tmp/errors
+    grep -q '^write() failed:' /tmp/errors
+    getrandom 1 >/dev/null 2>&-
+    reject getrandom 512 >/dev/full 2>/tmp/errors
+    grep -q '^write() failed:' /tmp/errors
+    reject /probe tty 2>/tmp/errors
+    grep -q '^Not outputting random to a tty' /tmp/errors
+    for option in -x -d '-d2'; do
+        reject /sbin/urngd "$option" 2>/tmp/errors
+        grep -q '^Usage: /sbin/urngd' /tmp/errors
+    done
+    say cli "$1" 24
+}
+daemon() {
+    mark daemon
+    rm -f /tmp/log
+    /probe daemon >/dev/null 2>/tmp/log &
+    p=$!
+    i=0
+    if [ "$1" = 1 ]; then expected='no entropy credit'; else expected=started; fi
+    while [ "$i" -lt 12 ] && ! grep -q "$expected" /tmp/log && kill -0 "$p"; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if ! kill -0 "$p"; then
+        rc=0
+        wait "$p" || rc=$?
+        if grep -q '^urngd: jent-rng init failed, err: 9' /tmp/log; then
+            say health "$1" 9 "$rc"
+        else
+            say health "$1" 1 "$rc"
+        fi
+        return 0
+    fi
+    grep -q '^urngd: v1.0.2 started.' /tmp/log || { say no_start "$1"; exit 51; }
+    if [ "$1" = 1 ]; then grep -q 'no entropy credit' /tmp/log; fi
+    # The stock "started" precedes gather_entropy. Wait for the loop,
+    # not merely the log line: uloop_run resets uloop_cancelled on entry.
+    sleep 1
+    grep -Eq '^State:[[:space:]]*S' "/proc/$p/status" || { say not_idle "$1"; exit 52; }
+    if [ "$2" = TERM ]; then /probe idle "$p" "$1"; fi
+    kill -"$2" "$p"
+    i=0
+    while kill -0 "$p"; do
+        i=$((i + 1))
+        [ "$i" -lt 4 ] || { kill -KILL "$p"; exit 47; }
+        sleep 1
+    done
+    rc=0
+    wait "$p" || rc=$?
+    say service "$1" "$2" "$rc"
+    [ "$rc" = 0 ]
+}
+config() {
+    echo 'config system' >/etc/config/system
+    if [ -n "$1" ]; then echo " option urandom_seed '$1'" >>/etc/config/system; fi
+}
+metadata() {
+    line=$(ls -ldn "$1")
+    set -- $line
+    [ "$1" = -rw------- ] && [ "$2" = 1 ] && [ "$3" = 0 ] && [ "$4" = 0 ] && [ "$5" = 512 ]
+}
+inode() { ls -di "$1" | awk '{print $1}'; }
+normal() {
+    mark normal
+    rm -f /etc/urandom.seed /etc/custom.seed
+    config ''
+    /bin/sh /preload
+    /sbin/urandom_seed
+    metadata /etc/urandom.seed
+    old=$(inode /etc/urandom.seed)
+    /sbin/urandom_seed
+    [ "$old" = "$(inode /etc/urandom.seed)" ]
+    config /etc/custom.seed
+    /sbin/urandom_seed
+    metadata /etc/custom.seed
+    custom=$(inode /etc/custom.seed)
+    /sbin/urandom_seed
+    [ "$custom" != "$(inode /etc/custom.seed)" ]
+    [ "$old" = "$(inode /etc/urandom.seed)" ]
+    /bin/sh /preload
+    config /etc/urandom.seed
+    /sbin/urandom_seed
+    [ "$old" != "$(inode /etc/urandom.seed)" ]
+    config relative
+    /sbin/urandom_seed
+    [ ! -e /relative ]
+    rm -f /etc/urandom.seed
+    config /etc/custom.seed
+    messages=$(/sbin/urandom_seed)
+    [ "$messages" = "Seed saved (/etc/custom.seed)
+Seed saved (/etc/urandom.seed)" ]
+    config 0
+    messages=$(/sbin/urandom_seed)
+    [ -z "$messages" ]
+    # Exercise conf2dir and saved-delta priority through both the shipped
+    # CLI and Rust service. Remove each private test input before re-use.
+    mkdir -p /tmp/.uci /var/run/uci
+    chmod 0700 /tmp/.uci
+    echo "config system" >/var/run/uci/system
+    echo " option urandom_seed '/etc/override.seed'" >>/var/run/uci/system
+    # Unique per activation phase: an earlier log line must not satisfy
+    # a later preinit check after switching or restoring the selection.
+    delta=/etc/delta-$1.seed
+    rm -f /etc/override.seed "$delta"
+    /sbin/urandom_seed
+    metadata /etc/override.seed
+    saved=$(inode /etc/override.seed)
+    uci -q set "system.@system[0].urandom_seed=$delta"
+    [ "$(uci -q get 'system.@system[0].urandom_seed')" = "$delta" ]
+    /sbin/urandom_seed
+    metadata "$delta"
+    [ "$saved" = "$(inode /etc/override.seed)" ]
+    /bin/sh /preload
+    dmesg | grep -Fq "urandom-seed: Seeding with $delta"
+    rm -f /tmp/.uci/system /var/run/uci/system
+    rmdir /var/run/uci
+    say normal "$1" 13
+}
+safety() {
+    mark safety
+    negative=0
+    reader=$base/native/load-urandom-seed
+    config /etc/custom.seed
+    source=/etc/custom.seed
+    mv "$source" "$source.keep"
+    ln -s "$source.keep" "$source"
+    reject /sbin/urandom_seed
+    reject "$reader"
+    [ -L "$source" ]
+    rm "$source"
+    ln "$source.keep" "$source"
+    reject /sbin/urandom_seed
+    reject "$reader"
+    rm "$source"
+    mv "$source.keep" "$source"
+    for mode in 644 660 601 700 777 4600; do
+        chmod "$mode" "$source"
+        reject /sbin/urandom_seed
+        reject "$reader"
+    done
+    chmod 600 "$source"
+    chown 1:0 "$source"
+    reject "$reader"
+    reject /sbin/urandom_seed
+    chown 0:1 "$source"
+    reject "$reader"
+    reject /sbin/urandom_seed
+    chown 0:0 "$source"
+    old=$(inode "$source")
+    slot=/etc/.owrt-urandom-seed-v1-opkg
+    ln -s /etc/custom.seed "$slot"
+    reject /sbin/urandom_seed
+    [ -L "$slot" ] && [ "$old" = "$(inode "$source")" ]
+    rm "$slot"
+    for fault in lock short; do
+        rc=0
+        /probe "$fault" || rc=$?
+        [ "$rc" = 1 ] && [ ! -e "$slot" ] && [ "$old" = "$(inode "$source")" ] || exit 54
+    done
+    rc=0
+    /probe interrupted || rc=$?
+    [ "$rc" = 153 ] && [ -f "$slot" ] && [ "$old" = "$(inode "$source")" ] || exit 55
+    line=$(ls -ldn "$slot")
+    set -- $line
+    [ "$1" = -rw------- ] && [ "$5" = 127 ] || exit 56
+    /sbin/urandom_seed
+    [ ! -e "$slot" ] && [ "$old" != "$(inode "$source")" ] || exit 57
+    say faults 3
+    # Interrupted staging is disposable, not a seed source.
+    (umask 077; : > "$slot")
+    /sbin/urandom_seed
+    [ ! -e "$slot" ]
+    metadata "$source"
+    config /etc/../etc/custom.seed
+    reject /sbin/urandom_seed
+    mkdir /etc/real
+    ln -s /etc/real /etc/alias
+    config /etc/alias/path
+    reject /sbin/urandom_seed
+    [ ! -e /etc/real/path ]
+    config /etc/real/path
+    chmod 777 /etc/real
+    reject /sbin/urandom_seed
+    chmod 755 /etc/real
+    /sbin/urandom_seed
+    metadata /etc/real/path
+    config /tmp/volatile
+    reject /sbin/urandom_seed
+    [ ! -e /tmp/volatile ]
+    config /etc/short
+    (umask 077; : >/etc/short)
+    reject "$reader"
+    reject /sbin/urandom_seed
+    [ ! -s /etc/short ]
+    config /etc/custom.seed
+    old=$(inode "$source")
+    mount -o remount,bind,ro /etc
+    reject /sbin/urandom_seed
+    [ "$old" = "$(inode "$source")" ]
+    mount -o remount,bind,rw /etc
+    "$reader"
+    /sbin/urandom_seed
+    mv /dev/random /dev/good
+    ln -s /dev/null /dev/random
+    want=255 reject /sbin/urngd -S
+    rm /dev/random
+    mv /dev/good /dev/random
+    mv /dev/urandom /dev/good
+    mknod /dev/urandom c 1 3
+    reject "$reader"
+    /bin/sh /preload
+    rm /dev/urandom
+    mv /dev/good /dev/urandom
+    config /etc/custom.seed
+    chmod 666 /etc/config/system
+    reject "$reader"
+    reject /sbin/urandom_seed
+    chmod 644 /etc/config/system
+    mkdir -p /tmp/.uci
+    chmod 777 /tmp/.uci
+    reject "$reader"
+    reject /sbin/urandom_seed
+    chmod 700 /tmp/.uci
+    ln -s /etc/config/system /tmp/.uci/system
+    reject "$reader"
+    reject /sbin/urandom_seed
+    rm /tmp/.uci/system
+    ln -s /etc/config /var/run/uci
+    reject "$reader"
+    reject /sbin/urandom_seed
+    rm /var/run/uci
+    dd if=/dev/zero of=/etc/config/system bs=1024 count=257
+    reject "$reader"
+    reject /sbin/urandom_seed
+    config /etc/urandom.seed
+    "$reader"
+    say safe "$negative"
+}
+blocked_volume() {
+    # Two names for the same file, a separate subtree bind, and an absent
+    # file. The second ext4 filesystem must still accept ordinary saves.
+    prior=$negative
+    for target in /overlay/review.seed /mnt/review.seed /mirror/nested.seed /mirror/new.seed; do
+        config "$target"
+        reject /sbin/urandom_seed
+        [ "$(inode "$control")" = "$stable" ]
+        [ "$(inode /mnt/review.seed)" = "$stable" ]
+        [ "$(inode /mirror/nested.seed)" = "$nested" ]
+        [ ! -e /mirror/new.seed ]
+        for parent in /overlay /mirror; do
+            slot=$parent/.owrt-urandom-seed-v1-opkg
+            [ ! -e "$slot" ] && [ ! -L "$slot" ] || exit 73
+        done
+    done
+    denied=$((denied + negative - prior))
+    negative=$prior
+    config /independent/review.seed
+    /sbin/urandom_seed
+    metadata /independent/review.seed
+    current=$(inode /independent/review.seed)
+    [ -n "$current" ] && [ "$current" != "$separate" ] || exit 74
+    separate=$current
+}
+controls() {
+    # Bind the same anonymous ext4 directory through two mount points.
+    # No reset program or real reset request is present in this guest.
+    mark controls
+    negative=0
+    reader=$base/native/load-urandom-seed
+    # In a direct-root view, neither a missing /overlay nor a plain
+    # directory of that name means that a backing volume is pending.
+    mkdir -p /independent/sbin /independent/etc/config /independent/proc
+    cp "$base/native/entropy-rs" /independent/sbin/urandom_seed
+    mount --bind /proc /independent/proc
+    chroot /independent /sbin/urandom_seed
+    metadata /independent/etc/urandom.seed
+    mkdir /independent/overlay
+    echo 'config system' >/independent/etc/config/system
+    echo " option urandom_seed '/etc/direct.seed'" >>/independent/etc/config/system
+    chroot /independent /sbin/urandom_seed
+    metadata /independent/etc/direct.seed
+    umount /independent/proc
+    mount --bind /mnt /overlay
+    mkdir /overlay/upper
+    ln -s 2 /overlay/.fs_state
+    marker=/overlay/.owrt-reset-v1
+    control=/overlay/review.seed
+    config "$control"
+    /sbin/urandom_seed
+    metadata "$control"
+    old=$(inode "$control")
+    default=$(inode /etc/urandom.seed)
+    for prefix in /overlay /mnt; do
+        for leaf in .owrt-reset-v1 .owrt-ready-next .fs_state sysupgrade.tgz upper/sysupgrade.tgz; do
+            config "$prefix/$leaf"
+            reject "$reader"
+            reject /sbin/urandom_seed
+        done
+    done
+    config /sysupgrade.tgz
+    reject "$reader"
+    reject /sbin/urandom_seed
+    for path in "$marker" /overlay/.owrt-ready-next /overlay/sysupgrade.tgz \
+                /overlay/upper/sysupgrade.tgz /sysupgrade.tgz /overlay/.owrt-urandom-seed-v1-opkg; do
+        [ ! -e "$path" ] && [ ! -L "$path" ] || exit 71
+    done
+    [ "$(readlink /overlay/.fs_state)" = 2 ]
+    [ "$(inode "$control")" = "$old" ]
+    [ "$(inode /etc/urandom.seed)" = "$default" ]
+    # No cleanup or repair before restoring the ordinary path.
+    config "$control"
+    /sbin/urandom_seed
+    metadata "$control"
+    [ "$(inode "$control")" != "$old" ]
+    # These are not fstools control entries. The loader must treat an
+    # absent custom file here as an ordinary first boot, not bad input.
+    for path in /etc/.owrt-reset-v1 /etc/sysupgrade.tgz /overlay/.owrt-reset-v1.seed; do
+        config "$path"
+        "$reader"
+    done
+    # Exercise a real subtree bind (different directory inode, same
+    # superblock). Requiring only that two directory inodes match is
+    # insufficient. The other ext4 device remains mounted throughout.
+    mkdir /mnt/sub /mirror
+    mount --bind /mnt/sub /mirror
+    config /mirror/nested.seed
+    /sbin/urandom_seed
+    metadata /overlay/sub/nested.seed
+    nested=$(inode /overlay/sub/nested.seed)
+    stable=$(inode "$control")
+    [ -n "$stable" ] && [ -n "$nested" ] || exit 75
+    [ "$(inode /mnt/review.seed)" = "$stable" ]
+    denied=0
+    separate=
+    rm /overlay/.fs_state
+    blocked_volume
+    ln -s 1 /overlay/.fs_state
+    blocked_volume
+    rm /overlay/.fs_state
+    ln -s 2 /overlay/.fs_state
+    mount -o remount,bind,ro /overlay
+    blocked_volume
+    mount -o remount,bind,rw /overlay
+    config /mnt/review.seed
+    /sbin/urandom_seed
+    metadata "$control"
+    [ "$(inode "$control")" != "$stable" ]
+    stable=$(inode "$control")
+    # Existence only. An opaque, dangling sentinel must not be followed,
+    # overwritten or unlinked, even on a failed operation or later retry.
+    ln -s out-of-scope "$marker"
+    saved=$(inode "$marker")
+    [ -n "$saved" ]
+    for path in "$marker" /mnt/.owrt-reset-v1; do
+        config "$path"
+        reject "$reader"
+        reject /sbin/urandom_seed
+    done
+    config "$control"
+    reject /sbin/urandom_seed
+    blocked_volume
+    [ -L "$marker" ] && [ "$(inode "$marker")" = "$saved" ] || exit 72
+    [ ! -e /overlay/out-of-scope ]
+    config ''
+    say controls "$negative"
+    say volume "$denied"
+}
+supervised() {
+    mark procd
+    mkdir -p /var/run/ubus /var/lock /tmp/initd /tmp/rcd
+    /sbin/ubusd &
+    broker=$!
+    sleep 1
+    /sbin/procd -I /tmp/initd &
+    supervisor=$!
+    sleep 1
+    mark start
+    /etc/rc.d/S00urngd boot
+    /etc/rc.d/S99urandom_seed boot
+    sleep 2
+    mark list
+    ubus call service list '{"name":"urngd"}' >/tmp/list
+    grep -Eq '"running":[[:space:]]*true' /tmp/list
+    grep -q '/sbin/urngd' /tmp/list
+    mark seedlist
+    ubus call service list '{"name":"urandom_seed"}' >/tmp/list
+    grep -q '/sbin/urandom_seed' /tmp/list
+    grep -Eq '"exit_code":[[:space:]]*0' /tmp/list
+    /etc/init.d/urngd stop
+    /etc/init.d/urandom_seed stop
+    kill "$supervisor" "$broker" || :
+    say procd 0
+}
+selection() {
+    mark selection
+    [ "$(readlink "$base/current")" = stock ]
+    want=2 reject "$select" invalid
+    "$select" stock
+    chmod 0644 "$base/native/entropy-rs"
+    reject "$select" native
+    chmod 0755 "$base/native/entropy-rs"
+    [ "$(readlink "$base/current")" = stock ]
+    chmod 0644 "$base/stock/urngd"
+    reject "$select" native
+    chmod 0755 "$base/stock/urngd"
+    cp -a "$base/native/entropy-rs" "$base/native/clean"
+    printf x >>"$base/native/entropy-rs"
+    reject "$select" native
+    mv "$base/native/clean" "$base/native/entropy-rs"
+    mkdir "$base/.selection"
+    reject "$select" native
+    rmdir "$base/.selection"
+    [ "$(readlink "$base/current")" = stock ]
+    /bin/sh /preload native
+    /bin/sh /preload stock
+    "$select" native
+    "$select" native
+    [ "$(readlink "$base/current")" = native ]
+    say selected 1
+}
+/probe freq
+cp -a /etc /mnt/etc
+mount --bind /mnt/etc /etc
+if [ -x "$select" ] || [ -e /baseline-only ]; then
+    cli 0
+    normal 0
+    daemon 0 TERM
+    daemon 0 INT
+    if [ -e /baseline-only ]; then
+        supervised
+        say accepted
+        exit 0
+    fi
+    selection
+fi
+cli 1
+normal 1
+daemon 1 TERM
+daemon 1 INT
+safety
+if [ -e /functional-clock ]; then supervised; fi
+controls
+if [ -x "$select" ]; then
+    mark restore
+    chmod 0644 "$base/native/entropy-rs"
+    "$select" stock
+    [ "$(readlink "$base/current")" = stock ]
+    cli 2
+    normal 2
+    say restored 1
+fi
+say accepted

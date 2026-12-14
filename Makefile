@@ -12,6 +12,7 @@ COMPONENTS += uclient uclient/shared fstools
 # tools/owrt-tools crate; tools/owrt-tools.sh builds it and runs a subcommand.
 # Its own tests run as part of `make test`.
 OWRT_TOOLS := sh tools/owrt-tools.sh
+COMPONENTS += entropy
 
 test:
 	@$(OWRT_TOOLS) rust-check test

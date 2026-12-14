@@ -124,6 +124,17 @@ pub fn drop_privileges(uid: u32, gid: u32) -> io::Result<()> {
     crate::identity::set_gid(gid)?;
     crate::identity::set_uid(uid)
 }
+/// Clear the owned memory region even if its owner is about to be dropped.
+/// This does not claim to erase registers, prior copies, swap or OS buffers.
+pub fn wipe_bytes(bytes: &mut [u8]) {
+    for byte in bytes {
+        // SAFETY: each unique, live, aligned u8 is exclusively borrowed for
+        // this store. Volatile stores cannot be elided as dead writes.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 pub fn error_text(code: i32) -> String {
     // SAFETY: target musl returns a static terminated string; supported glibc
     // keeps unknown-error storage thread-local. Copy before the next call.

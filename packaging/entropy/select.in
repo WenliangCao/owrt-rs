@@ -1,0 +1,55 @@
+#!/bin/sh
+# For an explicitly qualified image, from a quiescent maintenance context.
+# One relative directory link selects *all* entry points for future execs.
+set -eu
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+export PATH
+umask 077
+dir=/usr/libexec/owrt-entropy
+fail() { echo "entropy: $*" >&2; exit 1; }
+case "$#:${1:-}" in
+    1:native|1:stock) want=$1 ;;
+    *) echo 'Usage: owrt-select-entropy native|stock' >&2; exit 2 ;;
+esac
+check() {
+    file=$1 digest=$2 mode=$3
+    [ ! -L "$file" ] && [ -f "$file" ] || fail 'missing file'
+    meta=$(ls -ldn "$file") || fail 'metadata unavailable'
+    set -- $meta
+    [ "$1" = "$mode" ] && [ "$3" = 0 ] && [ "$4" = 0 ] || fail 'untrusted file'
+    row=$(sha256sum "$file") || fail 'digest unavailable'
+    [ "${row%% *}" = "$digest" ] || fail 'unverified file'
+}
+link() {
+    [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ] || fail 'unexpected link'
+}
+trusted_dir() {
+    [ ! -L "$1" ] && [ -d "$1" ] || fail 'unexpected directory'
+    meta=$(ls -ldn "$1") || fail 'metadata unavailable'
+    set -- $meta
+    [ "$1" = drwxr-xr-x ] && [ "$3" = 0 ] && [ "$4" = 0 ] || fail 'untrusted directory'
+}
+for path in /bin /usr /usr/libexec "$dir" "$dir/stock" /sbin /usr/bin /lib /lib/preinit \
+            /usr/sbin /etc /etc/init.d /etc/rc.d; do
+    trusted_dir "$path"
+done
+lock=$dir/.selection
+mkdir "$lock" || fail 'busy or stale selector lock'
+trap 'rm -f "$lock/next"; rmdir "$lock"' EXIT
+trap 'exit 1' HUP INT TERM
+@CHECK_BOTH@
+if [ "$want" = native ]; then
+    trusted_dir "$dir/native"
+@CHECK_NATIVE@
+fi
+from=$(readlink "$dir/current") || fail 'no selection'
+case "$from" in native|stock) ;; *) fail 'unknown selection' ;; esac
+[ "$from" != "$want" ] || exit 0
+ln -s "$want" "$lock/next"
+sync
+link "$dir/current" "$from"
+# BusyBox -T is essential: current points at a directory.
+mv -fT "$lock/next" "$dir/current"
+sync
+link "$dir/current" "$want"
+echo "Selected $want for future launches; no services restarted."

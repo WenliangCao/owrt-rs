@@ -215,6 +215,21 @@ fn environment_name(name: &OsStr) -> io::Result<CString> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "environment name contains NUL"))
 }
 
+/// Unblock only SIGINT, SIGTERM and SIGALRM in the calling thread.
+///
+/// # Errors
+/// Returns the Linux error if the signal mask cannot be changed.
+///
+/// # Safety
+/// Call only at the dedicated entropy-service entry, after its fixed
+/// async-signal-safe handlers are installed and outside any active
+/// single-thread guard. Never call this in a parent pre-exec hook.
+pub unsafe fn unblock_entropy_signals() -> io::Result<()> {
+    const SIG_UNBLOCK: c_long = 1;
+    const SERVICE: u64 = (1 << (2 - 1)) | (1 << (15 - 1)) | (1 << (14 - 1));
+    signal_mask(SIG_UNBLOCK, &SERVICE, None)
+}
+
 fn signal_mask(how: c_long, set: &u64, previous: Option<&mut u64>) -> io::Result<()> {
     let previous = previous.map_or(std::ptr::null_mut(), |mask| mask as *mut u64);
     // SAFETY: the kernel reads one initialized 64-bit mask. The private callers

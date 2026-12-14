@@ -1,0 +1,54 @@
+#!/bin/sh
+# Never a host test. Use only as PID 1 on guest.py's transient block device.
+[ "$$" = 1 ] && [ -f /etc/entropy-disposable ] || exit 91
+exec 3>/dev/console >/dev/null 2>&1
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+finish() {
+    echo "LAB end $1" >&3
+    poweroff -f
+}
+trap 'finish $?' EXIT
+set -e
+chmod 755 /
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+echo 'LAB sys' >&3
+mknod /dev/urandom c 1 9
+mknod /dev/random c 1 8
+mknod /dev/kmsg c 1 11
+mknod /dev/zero c 1 5
+mknod /dev/full c 1 7
+mknod /dev/ptmx c 5 2
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+echo 'LAB dev' >&3
+grep -qw entropy_lab=1 /proc/cmdline
+primary=vda
+primary_node=/dev/vda
+other=
+if grep -qw entropy_independent=1 /proc/cmdline; then
+    primary_node=/dev/primary
+    # virtio-mmio enumeration order is not a stable device identity.
+    if [ "$(cat /sys/block/vda/size)" = 32768 ]; then primary=vdb; other=vda; else other=vdb; fi
+    [ "$(cat /sys/block/$other/size)" = 32768 ]
+    node=$(cat /sys/block/$other/dev)
+    mknod /dev/other b "${node%:*}" "${node#*:}"
+fi
+[ "$(cat /sys/block/$primary/size)" = 65536 ]
+node=$(cat /sys/block/$primary/dev)
+mknod "$primary_node" b "${node%:*}" "${node#*:}"
+echo 'LAB disk' >&3
+# Kernel readiness before running the baseline: its ioctl cannot initialize
+# this guest. Never expose the output, including in an error path.
+/usr/bin/getrandom 1 >/dev/null
+echo 'LAB ready' >&3
+mke2fs -q -t ext4 -F "$primary_node"
+echo 'LAB fs' >&3
+mount -t ext4 "$primary_node" /mnt
+if [ -n "$other" ]; then
+    mkdir /independent
+    mke2fs -q -t ext4 -F /dev/other
+    mount -t ext4 /dev/other /independent
+fi
+echo 'LAB mounted' >&3
+/bin/sh /run-case

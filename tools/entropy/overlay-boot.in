@@ -1,0 +1,111 @@
+#!/bin/sh
+# Runs from a dedicated tmpfs after switch_root, not from the measured ROM.
+[ "$$" = 1 ] && [ -f /tmp/entropy-disposable ] || exit 125
+exec 3>/dev/console >/dev/null 2>&1
+export PATH=/bin:/sbin:/usr/sbin:/usr/bin PREINIT=1
+say() { echo "LAB $1" >&3; }
+base=/usr/libexec/owrt-entropy
+mode=$2
+case "$mode" in
+    baseline) [ ! -e "$base" ] || exit 1 ;;
+    installed_stock) [ "$(readlink "$base/current")" = stock ] || exit 1 ;;
+    native_only|control_shared) [ -x "$base/native/entropy-rs" ] && [ ! -e "$base/stock" ] || exit 1 ;;
+    *) exit 125 ;;
+esac
+say "$mode"
+# Source both hooks from the exact profile before the root changes.
+. /lib/functions/preinit.sh
+boot_hook_init preinit_main
+boot_hook_init preinit_mount_root
+. /lib/preinit/80_mount_root
+. /lib/preinit/81_urandom_seed
+[ "$preinit_main_hook" = "do_mount_root do_urandom_seed" ] || exit 1
+[ ! -e /etc/urandom.seed ] || exit 1
+say source
+boot_run_hook preinit_main
+set -e
+[ "$PI_RAN_do_mount_root" = 1 ] && [ "$PI_RAN_do_urandom_seed" = 1 ] || exit 1
+grep -q ' - overlay overlayfs:/overlay ' /proc/self/mountinfo
+grep -q '/overlay rw.* - ubifs ' /proc/self/mountinfo
+say mounted
+if [ "$1" = entropy_lab=first ]; then
+    [ ! -e /etc/urandom.seed ]
+    if [ "$mode" = installed_stock ]; then
+        owrt-select-entropy native
+        say selected
+    fi
+else
+    [ -f /etc/urandom.seed ]
+    # The boot hook itself is nonfatal. Check its path-only success marker.
+    dmesg | grep -q 'urandom-seed: Seeding with /etc/urandom.seed'
+    if [ "$mode" = installed_stock ]; then [ "$(readlink "$base/current")" = native ]; fi
+    if [ "$mode" != baseline ]; then "$base/native/load-urandom-seed"; fi
+    say warm
+fi
+/sbin/mount_root done
+[ "$(readlink /overlay/.fs_state)" = 2 ]
+say ready
+# This is a focused boot, not a run of config_generate or the whole init.
+if [ ! -f /etc/config/system ]; then echo "config system" >/etc/config/system; fi
+/sbin/urandom_seed
+test_mode() {
+    line=$(ls -ldn "$1")
+    set -- $line
+    [ "$1" = -rw------- ] && [ "$2" = 1 ] && [ "$3" = 0 ] && [ "$4" = 0 ] && [ "$5" = 512 ]
+}
+test_mode /etc/urandom.seed || exit 1
+test_mode /overlay/upper/etc/urandom.seed || exit 1
+say durable
+if [ "$1" = entropy_lab=warm ] && [ "$mode" != baseline ]; then
+    # Synthetic existence only. No reset tool, no reset, never a request
+    # payload. Exercise the path even though .fs_state still says READY.
+    echo " option urandom_seed '/etc/custom.seed'" >>/etc/config/system
+    if [ "$mode" = control_shared ]; then
+        # A layout prototype only. Require a real UCI invocation and
+        # command dispatch; do not infer owner or recovery compatibility.
+        [ "$(uci -q get 'system.@system[0].urandom_seed')" = /etc/custom.seed ]
+        [ "$(getrandom 257 | wc -c)" = 257 ]
+        say shared_dispatch
+    fi
+    # Also exercise a direct alias of the real UBIFS device. Only these
+    # synthetic system options are present in this disposable guest.
+    mount --bind /overlay /mnt
+    alias_config() {
+        echo 'config system' >/etc/config/system
+        echo " option urandom_seed '$1'" >>/etc/config/system
+    }
+    blocked() {
+        if /sbin/urandom_seed; then exit 1; fi
+        [ ! -e /etc/custom.seed ]
+        alias_config /mnt/volume.seed
+        if /sbin/urandom_seed; then exit 1; fi
+        [ ! -e /overlay/volume.seed ]
+        [ ! -e /overlay/.owrt-urandom-seed-v1-opkg ]
+        alias_config /etc/custom.seed
+    }
+    for state in 1 unknown; do
+        rm /overlay/.fs_state
+        if [ "$state" = 1 ]; then ln -s 1 /overlay/.fs_state; fi
+        blocked
+    done
+    ln -s 2 /overlay/.fs_state
+    say pending_rejected
+    touch /overlay/.owrt-reset-v1
+    blocked
+    rm /overlay/.owrt-reset-v1
+    /sbin/urandom_seed
+    test_mode /etc/custom.seed || exit 1
+    alias_config /mnt/volume.seed
+    /sbin/urandom_seed
+    test_mode /overlay/volume.seed || exit 1
+    umount /mnt
+    say reset_rejected
+    if [ "$mode" = installed_stock ]; then
+        owrt-select-entropy stock
+        [ "$(readlink "$base/current")" = stock ]
+        say restored
+    fi
+fi
+sync
+say complete
+poweroff -f

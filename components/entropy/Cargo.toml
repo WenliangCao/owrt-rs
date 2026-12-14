@@ -1,0 +1,29 @@
+[package]
+name = "owrt-entropy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+description = "OpenWrt entropy service, kernel random command and seed lifecycle"
+publish = false
+autobins = false
+
+[[bin]]
+name = "entropy-rs"
+path = "platform/entry.rs"
+
+[features]
+# Size / compatibility comparison only; never replace the release UCI implicitly.
+shared-uci = []
+
+[dependencies]
+owrt-platform = { path = "../platform" }
+owrt-uci = { path = "../uci" }
+rustix = { version = "=1.1.6", features = ["event", "fs", "process", "rand", "stdio", "termios", "time"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
