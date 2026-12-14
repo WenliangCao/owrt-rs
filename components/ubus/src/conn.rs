@@ -2282,18 +2282,25 @@ mod tests {
         CANCEL.store(false, Ordering::Relaxed);
         let (mut client, mut server) = pair();
         client.cancelled = Some(cancelled);
-        let cancel = std::thread::spawn(|| {
+        // The slow guest can take more than 20 ms just constructing a 1 MiB
+        // request. Observe a real partial frame, without draining it, before
+        // trying to cancel a backpressured write. Bound both fixture waits.
+        let payload = vec![0; MAX_MSGLEN - 128];
+        rustix::net::sockopt::set_socket_send_buffer_size(&client.stream, 16384).unwrap();
+        let observer = server.stream.try_clone().unwrap();
+        observer
+            .set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+        let cancel = std::thread::spawn(move || {
+            let (_, count) =
+                rustix::net::recv(&observer, &mut [0u8; 1], rustix::net::RecvFlags::PEEK).unwrap();
+            assert_eq!(count, 1, "request did not start");
             std::thread::sleep(Duration::from_millis(20));
             CANCEL.store(true, Ordering::Relaxed);
         });
         let start = Instant::now();
         let error = client
-            .invoke_status_until(
-                42,
-                "event",
-                &vec![0; MAX_MSGLEN - 128],
-                start + Duration::from_secs(2),
-            )
+            .invoke_status_until(42, "event", &payload, start + Duration::from_secs(2))
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert!(start.elapsed() < Duration::from_millis(300));
