@@ -1,0 +1,52 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Explicit future-launch selection only. Never supervise or retry a payload.
+set -eu
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+export PATH
+umask 077
+target=/sbin/ujail
+stock=/usr/libexec/owrt-ujail/stock
+native=/usr/libexec/owrt-ujail/native
+c=@C_SHA@
+r=@RUST_SHA@
+fail() { echo "ujail: $*" >&2; exit 1; }
+digest() {
+    [ ! -L "$1" ] && [ -f "$1" ] && [ -x "$1" ] || return 1
+    # OpenWrt BusyBox does not always include stat. Require a root-owned
+    # regular 0755, without setid or group/other write permissions.
+    listing=$(ls -ldn "$1") || return 1
+    file=$1
+    set -- $listing
+    [ "$1" = -rwxr-xr-x ] && [ "$3" = 0 ] && [ "$4" = 0 ] || return 1
+    row=$(sha256sum "$file") || return 1
+    printf '%s\n' "${row%% *}"
+}
+case "$#:${1:-}" in
+    1:native) from=$c; to=$r; source=$native ;;
+    1:stock) from=$r; to=$c; source=$stock ;;
+    *) echo 'Usage: owrt-select-ujail native|stock' >&2; exit 2 ;;
+esac
+[ ! -L /sbin ] && [ ! -L /usr/libexec/owrt-ujail ] || fail 'unexpected directory'
+lock=/sbin/.owrt-ujail-lock
+mkdir "$lock" || fail 'busy, or stale lock: verify before recovery'
+trap 'rm -f "$lock/next"; rmdir "$lock"' EXIT
+trap 'exit 1' HUP INT TERM
+[ "$(digest "$stock")" = "$c" ] || fail 'recovery not verified'
+[ "$(digest "$source")" = "$to" ] || fail 'source not verified'
+case "$(digest "$target")" in
+    "$to") echo "Already using $1 ujail"; exit 0 ;;
+    "$from") ;;
+    *) fail 'unexpected /sbin/ujail' ;;
+esac
+# Keep recovery copies independent of the live inode; same-directory rename,
+# no missing-executable window, no code writes to the running supervisor.
+cp "$source" "$lock/next"
+chmod 0755 "$lock/next"
+[ "$(digest "$lock/next")" = "$to" ] || fail 'staging failed'
+sync
+[ "$(digest "$target")" = "$from" ] || fail 'target changed'
+mv -f "$lock/next" "$target"
+sync
+[ "$(digest "$target")" = "$to" ] || fail 'verify target from recovery console'
+echo "Selected $1 ujail for future launches; no service restarted."
