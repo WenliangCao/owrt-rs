@@ -6,7 +6,7 @@
 > 分类依据：[REPLACEMENT_BOUNDARY.md](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/reports/ax3000t-stock-openwrt-25.12.5/REPLACEMENT_BOUNDARY.md) §3
 > C-03 已按[决策 0002](../decisions/0002-correct-dotted-name-contract-boundary.md)收窄。
 
-> Rust 两端合用时，RPC 变更后 C-06、C-08 的补发例外见[决策 0049](../decisions/0049-config-handoff.md)。
+> Rust 两端合用时，RPC 变更后 C-06、C-08 的补发例外见[决策 0033 的配置交接部分](../decisions/0033-recovery-after-partial-publication.md#rpc-与配置扫描的交接)。
 
 ## 0. 合同来源声明
 
