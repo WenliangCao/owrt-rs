@@ -4,7 +4,7 @@ set -eu
 [ "${OWRT_BENCH_NAMESPACE-}" = 1 ] && [ "$$" = 2 ] || exit 125
 image=$1; bundle=$2; scenario=$3; variant=$4
 case "$scenario" in lease6|lease|dual|names|check|expiry|reload|web|client|pair|chain|s4|meter|bus|log|wan|dns|uci|net) ;; *) exit 2;; esac
-case "$variant" in V|M|T|E|H|A) ;; *) exit 2;; esac
+case "$variant" in V|M|T|E|H|A|B) ;; *) exit 2;; esac
 [ "$(awk -F: 'NR>2 {gsub(/ /,"",$1); print $1}' /proc/net/dev)" = lo ] || exit 125
 
 root=$bundle/root
@@ -43,7 +43,7 @@ PROTO
         case "$variant" in V) component=before28;; M) component=after28;; *) exit 2;; esac
     fi
     mount --bind "$bundle/bin/$component" "$root/sbin/netifd"
-    if [ "$variant" = E ] || [ "$variant" = T ]; then
+    if [ "$variant" = B ] || [ "$variant" = E ] || [ "$variant" = T ]; then
         for script in dhcp.script dhcpv6.script; do
             sed '1c\#!/sbin/netifd --wan-event' "$image/lib/netifd/$script" >"$root/tmp/$script"
             if [ "$variant" = T ]; then

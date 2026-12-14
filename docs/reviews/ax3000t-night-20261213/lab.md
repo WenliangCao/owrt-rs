@@ -24,3 +24,5 @@ python3 "$T/night_extract.py" wanM wanE
 K2 仅 oracle，外层需 iproute2、unshare、nsenter。按上面相同命令以 25 秒限额运行 `lease V/H/E/V`（四个独立进程树）。D4 用 `names V/H/M`，E2 用 `dual M/E`。均按前述 gcc 参数编译 night_names.c 为 lab/bin/names。names 的 lookup 五列为序号、是否 PTR、是否 EDNS、是否含合成名称 first、耗时微秒。K2 的 lookup 固定查询合成上游。原始文本只留私有目录。
 
 K3 仅 oracle，`lease6 V/H/E/V` 分别为 C、只换 Rust、只换回调、C。每轮独立 25 秒限额，服务端为 V odhcpd -u，原版 ubus 客户端和研究总线，两个网络共享临时文件系统。control 先 H V，再将 `sudo -n ./limit` 换成 `sudo -n env NO_KERNEL_RA=1 ./limit` 做 H V 和 rep 的 VHHV HVVH。state6 三列为全局地址数、ubus 地址数、默认路由数，采样 2/6/10 秒。link6 为链路本地地址数与 up。route6 为协议和 metric，BusyBox 未显示协议时记 unspecified。K2a 在 `lease` 前缀用 `sudo -n env NATURAL=1 ./limit 45`，再用 `sudo -n env NATURAL=1 RENEW_WAIT=64 timeout -k 2 85`，后接相同的 `./ns` 及参数。四次顺序同 K2。长窗只用于 oracle。退出码仅表示夹具退出，逐项核对输出。
+
+K3b 按 rep 的八轮顺序，`sudo -n env NO_KERNEL_RA=1 WAIT_LINK=1 ./limit 25`，callback6 三个计数依次对应 ADDRESSES、RA_ADDRESSES、RA_ROUTES。K4 同 K2a 长窗，依次 V H B E V，B 为 H 客户端和 E 回调。

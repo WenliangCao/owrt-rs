@@ -409,3 +409,182 @@ long3V,lease_s,120
 long3V,lease,renew 2 1
 long3V,sha256,aeeda86015e809106a5d247fd8504ac45e01bde0711f4d80af60fc2885ee923a
 long3V,lookup,0 0 0 0 147
+wait0V,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+wait0V,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wait0V,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wait0V,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wait0V,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wait0V,ready6,0
+wait0V,callback6,started 0 0 0
+wait0V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait0V,accept,0
+wait0V,link6,1 false
+wait0V,state6,0 0 0
+wait0V,callback6,unbound 0 1 2
+wait0V,callback6,bound 1 1 2
+wait0V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait0V,accept,0
+wait0V,link6,1 true
+wait0V,state6,2 2 2
+wait0V,route6,unspecified 512
+wait0V,route6,unspecified 512
+wait0V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait0V,accept,0
+wait0V,link6,1 true
+wait0V,state6,2 2 2
+wait0V,route6,unspecified 512
+wait0V,route6,unspecified 512
+wait1H,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+wait1H,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wait1H,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wait1H,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wait1H,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wait1H,ready6,0
+wait1H,callback6,ra-updated 0 1 2
+wait1H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait1H,accept,0
+wait1H,link6,1 true
+wait1H,state6,1 1 1
+wait1H,route6,unspecified 512
+wait1H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait1H,accept,0
+wait1H,link6,1 true
+wait1H,state6,1 1 1
+wait1H,route6,unspecified 512
+wait1H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait1H,accept,0
+wait1H,link6,1 true
+wait1H,state6,1 1 1
+wait1H,route6,unspecified 512
+wait2H,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+wait2H,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wait2H,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wait2H,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wait2H,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wait2H,ready6,0
+wait2H,callback6,ra-updated 0 1 2
+wait2H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait2H,accept,0
+wait2H,link6,1 true
+wait2H,state6,1 1 1
+wait2H,route6,unspecified 512
+wait2H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait2H,accept,0
+wait2H,link6,1 true
+wait2H,state6,1 1 1
+wait2H,route6,unspecified 512
+wait2H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait2H,accept,0
+wait2H,link6,1 true
+wait2H,state6,1 1 1
+wait2H,route6,unspecified 512
+wait3V,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+wait3V,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wait3V,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wait3V,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wait3V,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wait3V,ready6,0
+wait3V,callback6,ra-updated 0 1 2
+wait3V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait3V,accept,0
+wait3V,link6,1 true
+wait3V,state6,1 1 1
+wait3V,route6,unspecified 512
+wait3V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait3V,accept,0
+wait3V,link6,1 true
+wait3V,state6,1 1 1
+wait3V,route6,unspecified 512
+wait3V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait3V,accept,0
+wait3V,link6,1 true
+wait3V,state6,1 1 1
+wait3V,route6,unspecified 512
+wait4H,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+wait4H,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wait4H,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wait4H,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wait4H,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wait4H,ready6,0
+wait4H,callback6,ra-updated 0 1 2
+wait4H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait4H,accept,0
+wait4H,link6,1 true
+wait4H,state6,1 1 1
+wait4H,route6,unspecified 512
+wait4H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait4H,accept,0
+wait4H,link6,1 true
+wait4H,state6,1 1 1
+wait4H,route6,unspecified 512
+wait4H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait4H,accept,0
+wait4H,link6,1 true
+wait4H,state6,1 1 1
+wait4H,route6,unspecified 512
+wait5V,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+wait5V,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wait5V,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wait5V,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wait5V,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wait5V,ready6,0
+wait5V,callback6,ra-updated 0 1 2
+wait5V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait5V,accept,0
+wait5V,link6,1 true
+wait5V,state6,1 1 1
+wait5V,route6,unspecified 512
+wait5V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait5V,accept,0
+wait5V,link6,1 true
+wait5V,state6,1 1 1
+wait5V,route6,unspecified 512
+wait5V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait5V,accept,0
+wait5V,link6,1 true
+wait5V,state6,1 1 1
+wait5V,route6,unspecified 512
+wait6V,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+wait6V,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wait6V,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wait6V,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wait6V,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wait6V,ready6,0
+wait6V,callback6,ra-updated 0 1 2
+wait6V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait6V,accept,0
+wait6V,link6,1 true
+wait6V,state6,1 1 1
+wait6V,route6,unspecified 512
+wait6V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait6V,accept,0
+wait6V,link6,1 true
+wait6V,state6,1 1 1
+wait6V,route6,unspecified 512
+wait6V,sha256,efab1718a2b4038d1e2d9b150bec9c8ebc9df29d4af423e956a24530e06893f2
+wait6V,accept,0
+wait6V,link6,1 true
+wait6V,state6,1 1 1
+wait6V,route6,unspecified 512
+wait7H,sha256,b3476d526969e5acb3ca54d0674c4fc895b08c5f2f52ab6cf372afb89a849e29
+wait7H,sha256,b6d1ac0c1d76ec6584d0fc6051d65a632359cdc13f995f2e1300bc5e0c873b69
+wait7H,sha256,be4b6f2e7dbc699b34d6e13ea94f636a31a1a4b41a3ead812035727d2fecb768
+wait7H,sha256,8e15600155a4562f538ec197b3852c04e7401e91eeb93cc9daedfce85b78ead1
+wait7H,sha256,7b5208d7bad126359061bc1c2e6e1e75bab40ac9779070b3064ae4bada9d4de9
+wait7H,ready6,0
+wait7H,callback6,ra-updated 0 1 2
+wait7H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait7H,accept,0
+wait7H,link6,1 true
+wait7H,state6,1 1 1
+wait7H,route6,unspecified 512
+wait7H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait7H,accept,0
+wait7H,link6,1 true
+wait7H,state6,1 1 1
+wait7H,route6,unspecified 512
+wait7H,sha256,efb86f8148f71d82d138a2826a4cfb8ec82e1c1cae2b486562fbaaf2a9597195
+wait7H,accept,0
+wait7H,link6,1 true
+wait7H,state6,1 1 1
+wait7H,route6,unspecified 512

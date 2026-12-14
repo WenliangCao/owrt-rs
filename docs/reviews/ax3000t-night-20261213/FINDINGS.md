@@ -85,3 +85,7 @@ oracle 发布根的 ip 未按要求命名 veth，改在外层隔离网络创建�
 [链路](links.csv) link1 至 link7，WAN 丢弃 177742→202150。五窗每秒增 6.05–6.08 左右，eth0 丢弃、两核 softnet 丢弃和接收错误无增长。相同现象出现在隔离前和冷却后，无法仅凭这些累计量定位包型或换算应用失败。无线 associated 为站数、重试和失败累计、最弱信号、最短连接秒数，聚合不能辨认漫游个体。两次 [IPv6 HTTPS](health.csv) 超过 1 秒，slot 24/630 同轮 LAN 2.411/2.669 ms，IPv4 72.182/64.659 ms。两次均在低扰动窗，未测独立连接阶段，外部路径和本机调度尚不能排除。
 
 [内存](memory.csv) gateOK 至 finalpost，SUnreclaim +468 KiB，Shmem 同为 112 KiB，Slab +536 KiB。最后一批前后 78552→88820 KiB 可用。长期持有量与页缓存回收不能靠这一轮分离。无 PSS 时保留 null。未跟踪精确唤醒次数，ctxt 不能替代。两段 30 分钟、三段 20 分钟为 V 描述性窗口，未扣端点开销，无候选整机 AB 结论。
+
+## F20 两个地址的来源
+
+[wait0V](follow.csv) 防止 tentative 时启动，八轮均立即就绪。首个 V 仍从 0 变到 2，started、unbound、bound 中最后一次带一个 ADDRESSES 和一个 RA_ADDRESSES，另有两项 RA_ROUTES。其余七轮记录 ra-updated、一个 RA 地址且没有 DHCPv6 地址。双地址有两个不同配置来源，不足以判定重复发布。经标准输出观察到的回调仅为下限，等待和包装都会扰动时序。保持 #31 选装。

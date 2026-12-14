@@ -226,7 +226,24 @@ CONFIG
     if [ "$1" = lease6 ]; then
         cli=/usr/sbin/odhcp6c
         if [ "$2" = H ]; then cli=/tmp/test/odhcp6c-rs; fi
-        INTERFACE=trial "$cli" -m60 -s /lib/netifd/dhcpv6.script trial0 & client=$!
+        hook=/lib/netifd/dhcpv6.script
+        if [ "${WAIT_LINK:-0}" = 1 ]; then
+            for delay in 0 1 2 3 4; do
+                if ip -6 addr show dev trial0 | grep 'scope link' | grep -qv tentative; then break; fi
+                [ "$delay" -lt 4 ] || exit 3
+                sleep 1
+            done
+            echo ready6 "$delay"
+            hook=/tmp/report6
+            cat >"$hook" <<'REPORT'
+#!/bin/sh
+count() { set -- $1; echo "$#"; }
+echo callback6 "$2" "$(count "${ADDRESSES:-}")" "$(count "${RA_ADDRESSES:-}")" "$(count "${RA_ROUTES:-}")"
+exec /lib/netifd/dhcpv6.script "$@"
+REPORT
+            chmod 755 "$hook"
+        fi
+        INTERFACE=trial "$cli" -m60 -s "$hook" trial0 & client=$!
         for seconds in 2 4 4; do
             sleep "$seconds"
             sha256sum /proc/$client/exe
@@ -240,7 +257,7 @@ CONFIG
     fi
     if [ "$1" = lease ]; then
         cli=/sbin/udhcpc
-        [ "$2" != H ] || cli=/tmp/test/udhcpc-rs
+        case "$2" in H|B) cli=/tmp/test/udhcpc-rs;; esac
         INTERFACE=trial "$cli" -i trial0 -f -t 2 -T 2 -n -s /lib/netifd/dhcp.script & client=$!
         for phase in first renew; do
             if [ "$phase" = renew ] && [ "${NATURAL:-0}" = 1 ]; then
