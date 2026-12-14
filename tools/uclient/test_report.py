@@ -1,6 +1,7 @@
 """Independent falsifiers for the frozen pairing, resolution and noise gate."""
 
 from pathlib import Path
+import json
 import subprocess
 import unittest
 from report import render
@@ -32,6 +33,34 @@ class Evidence(unittest.TestCase):
     def test_published_tables_match_raw_abba_and_package_rows(self):
         public = Path(__file__).resolve().parents[2] / "docs/reviews/native-uclient"
         self.assertEqual(render(public), (public / "MEASUREMENTS.md").read_text())
+
+    def test_published_ack_sensitivity_is_a_complete_holdout(self):
+        public = Path(__file__).resolve().parents[2] / "docs/reviews/native-uclient"
+        data = json.loads((public / "edge-holdout.json").read_text())
+        self.assertEqual(data.pop("pre_decision_tree"), "93a22d8d906c5866717c535b15d7ab0a1cbd6fb1")
+        self.assertEqual(
+            set(data),
+            {
+                "tls1.2 bytes=262144",
+                "tls1.2 bytes=2097152",
+                "tls1.3 bytes=4194304",
+                "tls1.3 bytes=8388608",
+            },
+        )
+        tails = {"boundary_0": [], "boundary_4": []}
+        for report in data.values():
+            self.assertEqual(report["intervals_us"][-1], "drain_close")
+            for alignment in ("standard", "aligned"):
+                for output in ("null", "file"):
+                    row = report["results"][f"{alignment} nodelay=0 sink={output}"]
+                    self.assertEqual(set(row), set(tails))
+                    for key, samples in row.items():
+                        self.assertEqual(len(samples), 7)
+                        tails[key].extend(t for _, _, t in samples)
+        self.assertEqual(
+            {key: (len(v), sum(t >= 35_000 for t in v)) for key, v in tails.items()},
+            {"boundary_0": (112, 31), "boundary_4": (112, 1)},
+        )
 
 
 class Pairing(unittest.TestCase):

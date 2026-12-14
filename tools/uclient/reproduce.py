@@ -197,6 +197,7 @@ def reproduce(a, work):
         run(test("differential", *options, "--native", exe), a.out / ("suite-" + arch + ".json"))
     cases(a.out)
     run(test("operations", "--qemu", a.qemu), a.out / "operations.json")
+    run(test("edge_observe", "--qemu", a.qemu, "--root", release), a.out / "edge-observed.json")
     run(
         [
             sys.executable,

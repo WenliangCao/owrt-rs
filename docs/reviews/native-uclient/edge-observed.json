@@ -1,0 +1,18 @@
+{
+  "shared": {
+    "plain": [],
+    "small": [],
+    "chunked": [],
+    "fixed": [
+      "TCP_QUICKACK=0"
+    ]
+  },
+  "separate": {
+    "plain": [],
+    "small": [],
+    "chunked": [],
+    "fixed": [
+      "TCP_QUICKACK=0"
+    ]
+  }
+}

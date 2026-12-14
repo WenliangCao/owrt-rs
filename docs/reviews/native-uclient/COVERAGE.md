@@ -30,7 +30,7 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
 |X 3|代理选择与请求目标 → `cli/options.rs`、`request.rs`|`proxy-0..5`、`proxy-basic`、`no-forward-proxy-header`、`tunnel-*`；回环代理仅接受本测试，绝不实际转发|
 |T 11|CA、握手、TLS 回调 → `tls.rs`、`Wire::encrypt`|可信根、缺根、缺中间、过期、错名、PEM/DER、重复 CA、空库、TLS 1.2/1.3、限套件、直连和隧道内外两层 TLS；不代替公网 PKI 或真实设备时钟|
 |A 17|Basic、Digest、随机数、编码 → `auth.rs`|`auth-*`、`no-upload-retry`、`url-auth`、RFC 2617 已知应答、引号与不支持算法；Base64 用 rpcd 原实现，MD5 仅用于兼容摘要|
-|Q 11|请求构造、字段、方法、上传 → `Request`、`send_body`|13 个 `method-*`、7 个 `body-*`、`--post-file*`、`--body-file*`、`reserved-*`、短写、间断读和窗口边界；不模拟 ACK 级回调|
+|Q 11|请求构造、字段、方法、上传 → `Request`、`send_body`|13 个 `method-*`、7 个 `body-*`、`--post-file*`、`--body-file*`、`reserved-*`、短写、间断读和窗口边界；不模拟上游 ACK 级回调；Linux 传输提示的 8 × 4 种长度/步长组合及两个边界见 `connect::tests::at_most_one_ack_hint_per_large_fixed_body`|
 |D 3|Location 和状态转换 → `Url::redirect`、`Client::execute_with`|`redirect-*`、`relative`、`loop-stop`、`new-origin`、`no-downgrade`；头部缺失、未知状态和超限不继续|
 |R 6|状态行与头 → `response::Head`、`cli::download`|`status-*`、`get-status/204`、`interim`、`header-limit`、歧义头与 bodyless 枚举|
 |B 7|读写就绪、切片、分帧 → `Incoming`、`response::Body`、`cli::copy`|`get-binary`、`get-chunks`、`get-fragment`、`chunk-cut`、`short`、`close`、`extra`、穷举与变异见下|
