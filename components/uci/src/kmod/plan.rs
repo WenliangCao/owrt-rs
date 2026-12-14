@@ -17,27 +17,33 @@ struct Request {
     needs: Vec<Need>,
 }
 
-fn order(catalog: &Catalog, a: Id, b: Id) -> std::cmp::Ordering {
-    catalog.items[a.0]
-        .name
-        .iter()
-        .map(weight)
-        .cmp(catalog.items[b.0].name.iter().map(weight))
+fn sort_requests(catalog: &Catalog, requests: &mut [Request]) {
+    requests.sort_unstable_by(|a, b| {
+        catalog.items[a.id.0]
+            .name
+            .iter()
+            .map(weight)
+            .cmp(catalog.items[b.id.0].name.iter().map(weight))
+    });
 }
 
 /// Discovery order is not diagnostic order. Walk only the new requests,
 /// starting at canonical root names and descending at each declared edge.
 /// Mark a request *before* descent: a shared subtree reports each of its
-/// missing edges once and a cycle cannot recurse. No allocations on success.
+/// missing edges once and a cycle cannot recurse. This pass only runs on error.
 #[cold]
 fn report_missing(
     catalog: &Catalog,
-    roots: &mut [Id],
-    added: &[Request],
+    root_count: usize,
+    added: &mut [Request],
     mut report: impl FnMut(&[u8]),
 ) {
+    // The discovery queue admits all explicit roots before any child.
+    // Reuse the execution comparator without sorting a second data type.
+    let (roots, rest) = added.split_at_mut(root_count);
+    sort_requests(catalog, roots);
     let mut unseen = vec![None; catalog.items.len()];
-    for request in added {
+    for request in roots.iter().chain(rest.iter()) {
         unseen[request.id.0] = Some(request);
     }
     let mut enter = |id: Id| {
@@ -47,10 +53,9 @@ fn report_missing(
         };
         Some(dependencies(&file.deps).zip(&request.needs))
     };
-    roots.sort_unstable_by(|a, b| order(catalog, *a, *b));
     let mut path = Vec::new();
-    for root in roots {
-        path.extend(enter(*root));
+    for root in roots.iter() {
+        path.extend(enter(root.id));
         while let Some(frame) = path.last_mut() {
             match frame.next() {
                 Some((name, Need::Missing)) => report(name),
@@ -109,7 +114,7 @@ impl Plan {
         while let Some(&id) = self.roots.get(next) {
             next += 1;
             let State::File(file) = &catalog.items[id.0].state else {
-                continue;
+                return Err(ErrorKind::InvalidData.into());
             };
             let mut needs = Vec::new();
             for dep in dependencies(&file.deps) {
@@ -136,16 +141,12 @@ impl Plan {
             self.active.push(Request { id, needs });
         }
         if missing {
-            report_missing(
-                catalog,
-                &mut self.roots[..root_count],
-                &self.active[start..],
-                |dep| log.error(&[b"failed to find dependency ", dep]),
-            );
+            report_missing(catalog, root_count, &mut self.active[start..], |dep| {
+                log.error(&[b"failed to find dependency ", dep])
+            });
         }
         self.roots.clear();
-        self.active
-            .sort_unstable_by(|a, b| order(catalog, a.id, b.id));
+        sort_requests(catalog, &mut self.active);
         Ok(())
     }
 

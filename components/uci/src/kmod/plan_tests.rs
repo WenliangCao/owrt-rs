@@ -177,12 +177,18 @@ fn diagnostics_follow_depth_first_order_once_for_all_three_vertex_graphs() {
             requests.push(Request { id: Id(v), needs });
         }
         for roots in 0..=MASK {
-            let mut selected: Vec<_> = names(roots).map(Id).collect();
-            selected.reverse();
+            // Match the root prefix produced by the discovery queue,
+            // deliberately reversing the caller's root order.
+            requests.sort_by_key(|r| (roots & (1 << r.id.0) == 0, std::cmp::Reverse(r.id.0)));
             let mut actual = Vec::new();
-            report_missing(&catalog, &mut selected, &requests, |name| {
-                actual.push(name.to_vec())
-            });
+            report_missing(
+                &catalog,
+                roots.count_ones() as usize,
+                &mut requests,
+                |name| {
+                    actual.push(name.to_vec());
+                },
+            );
             let mut seen = [false; N];
             let mut expected = Vec::new();
             for root in names(roots) {
