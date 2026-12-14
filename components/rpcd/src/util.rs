@@ -123,6 +123,68 @@ pub fn sync_all() {
     rustix::fs::sync();
 }
 
+/// Install a complete configuration in its own directory. A failed write
+/// keeps the original file intact. As with rollback, follow existing links
+/// but never replace a dangling link. An error syncing the directory can
+/// occur after the new file became visible.
+pub fn install_config(
+    path: &str,
+    mut input: impl std::io::Read,
+    absent: std::fs::Permissions,
+) -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    let destination = match fs::canonicalize(path) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match fs::symlink_metadata(path) {
+                // An existing dangling link is not a missing destination. Keep
+                // it and the snapshot so a later retry can restore its target.
+                Ok(_) => return Err(error),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => path.into(),
+                Err(error) => return Err(error),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    let metadata = match fs::metadata(&destination) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let permissions = match &metadata {
+        Some(metadata) if !metadata.is_file() => {
+            return Err(std::io::Error::other("not a regular config file"))
+        }
+        Some(metadata) => metadata.permissions(),
+        None => absent,
+    };
+    let parent = destination
+        .parent()
+        .ok_or_else(|| std::io::Error::other("config destination has no parent"))?;
+    let template = parent.join(".rpcd-rollback-XXXXXX");
+    let (mut output, temporary) = owrt_uci::sys::mkstemp(&template.to_string_lossy())?;
+    let result = (|| {
+        std::io::copy(&mut input, &mut output)?;
+        if let Some(metadata) = &metadata {
+            rustix::fs::fchown(
+                &output,
+                Some(rustix::process::Uid::from_raw(metadata.uid())),
+                Some(rustix::process::Gid::from_raw(metadata.gid())),
+            )?;
+        }
+        // chown may clear set-id bits, so restore the mode afterwards.
+        output.set_permissions(permissions)?;
+        output.sync_all()?;
+        fs::rename(&temporary, &destination)?;
+        fs::File::open(parent)?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

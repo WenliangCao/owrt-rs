@@ -90,21 +90,12 @@ fn access_or_null(path: &str) -> Json {
         Json::Null
     }
 }
-fn shellquote(v: &str) -> String {
-    format!("'{}'", v.replace('\'', "'\\''"))
-}
-fn system(cmd: &str) -> i32 {
-    Command::new("/bin/sh")
-        .arg("-c")
-        .arg(cmd)
-        .status()
-        .map(|st| st.code().unwrap_or(-1))
-        .unwrap_or(-1)
-}
-fn popen(cmd: &str) -> String {
-    Command::new("/bin/sh")
-        .arg("-c")
-        .arg(cmd)
+// These probes use stdout even on a non-zero exit. Never interpolate
+// arguments into a shell or expose stderr as part of the reply.
+fn capture(executable: &str, args: &[&str]) -> String {
+    Command::new(executable)
+        .args(args)
+        .stderr(Stdio::null())
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
@@ -244,15 +235,19 @@ fn init_enabled(name: &str) -> bool {
     false
 }
 
-fn init_action(name: &str, action: &str) -> Option<i32> {
-    let name = basename(name);
-    let m = std::fs::metadata(format!("/etc/init.d/{name}")).ok()?;
-    if !m.is_file() {
+fn init_action(name: &str, action: &str) -> Option<bool> {
+    let path = format!("/etc/init.d/{}", basename(name));
+    if !std::fs::metadata(&path).ok()?.is_file() {
         return None;
     }
-    Some(system(&format!(
-        "env -i /etc/init.d/{name} {action} >/dev/null"
-    )))
+    Some(
+        Command::new(path)
+            .arg(action)
+            .env_clear()
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success()),
+    )
 }
 
 fn conntrack_list() -> Vec<Json> {
@@ -271,7 +266,7 @@ fn conntrack_list() -> Vec<Json> {
         }
     }
     let text = readfile("/proc/net/nf_conntrack")
-        .unwrap_or_else(|| popen("/usr/sbin/conntrack -L -o extended"));
+        .unwrap_or_else(|| capture("/usr/sbin/conntrack", &["-L", "-o", "extended"]));
     let mut out = Vec::new();
     for line in text.split_inclusive('\n') {
         // ^(ipv[46]) +([0-9]+) +\S+ +([0-9]+)( +.+)\n$
@@ -375,7 +370,7 @@ fn conntrack_list() -> Vec<Json> {
 }
 
 fn process_list() -> Vec<Json> {
-    let text = popen("/bin/busybox top -bn1");
+    let text = capture("/bin/busybox", &["top", "-bn1"]);
     let mut list = Vec::new();
     for raw in text.lines() {
         let line = trim(raw);
@@ -545,7 +540,7 @@ fn set_init_action(args: &Json) -> Json {
         "enable" | "disable" | "start" | "stop" | "restart" | "reload" => {
             match init_action(arg_str(args, "name").unwrap_or(""), action) {
                 None => error("No such init script"),
-                Some(rc) => result(Json::Bool(rc == 0)),
+                Some(ok) => result(Json::Bool(ok)),
             }
         }
         _ => error("Invalid action"),
@@ -568,16 +563,24 @@ fn set_localtime(args: &Json) -> Json {
         _ => None,
     };
     if let Some(tm) = owrt_platform::rpcd::localtime(provided) {
-        system(&format!(
-            "date -s \"{:04}-{:02}-{:02} {:02}:{:02}:{:02}\" >/dev/null",
+        let timestamp = format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
             tm.year + 1900,
             tm.mon + 1,
             tm.mday,
             tm.hour,
             tm.min,
             tm.sec
-        ));
-        system("/etc/init.d/sysfixtime restart >/dev/null");
+        );
+        // The second action and the echo are not conditional on date's exit.
+        let _ = Command::new("date")
+            .args(["-s", &timestamp])
+            .stdout(Stdio::null())
+            .status();
+        let _ = Command::new("/etc/init.d/sysfixtime")
+            .arg("restart")
+            .stdout(Stdio::null())
+            .status();
     }
     result(provided.map(Json::Int).unwrap_or(Json::Null))
 }
@@ -812,13 +815,20 @@ fn get_features() -> Json {
             for f in wifi_features {
                 o.push((
                     f.to_owned(),
-                    Json::Bool(system(&format!("{bin} -v{f} >/dev/null 2>/dev/null")) == 0),
+                    Json::Bool(
+                        Command::new(bin)
+                            .arg(format!("-v{f}"))
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status()
+                            .is_ok_and(|status| status.success()),
+                    ),
                 ));
             }
             r.push((key.into(), Json::Object(o)));
         }
     }
-    let dns = popen("dnsmasq --version 2>/dev/null");
+    let dns = capture("dnsmasq", &["--version"]);
     if let Some(line) = dns
         .lines()
         .find_map(|l| l.strip_prefix("Compile time options: "))
@@ -831,7 +841,7 @@ fn get_features() -> Json {
         r.push(("dnsmasq".into(), Json::Object(o)));
     }
     r.push(("odhcpd".into(), Json::Bool(false)));
-    let od = popen("odhcpd -h 2>/dev/null");
+    let od = capture("odhcpd", &["-h"]);
     if !od.is_empty() {
         let mut o: Vec<(String, Json)> = Vec::new();
         if let Some(line) = od.lines().find_map(|l| l.strip_prefix("Features: ")) {
@@ -845,7 +855,7 @@ fn get_features() -> Json {
         }
     }
     // netifd version check (apk only on this release)
-    let apk = popen("apk list -I 'netifd' 2>/dev/null");
+    let apk = capture("apk", &["list", "-I", "netifd"]);
     // Check bytes before slicing: a malformed year such as "20中" must
     // return false without splitting a character and panicking. The exact
     // ucode regexp also finds a package line after a preceding notice.
@@ -861,7 +871,7 @@ fn get_features() -> Json {
     if let Some(slot) = r.iter_mut().find(|(k, _)| k == "netifd_vrf") {
         slot.1 = Json::Bool(vrf);
     }
-    let ipset = popen("ipset --help 2>/dev/null");
+    let ipset = capture("ipset", &["--help"]);
     let mut flag = false;
     let mut sets: Vec<(String, Json)> = Vec::new();
     for line in ipset.split_inclusive('\n') {
@@ -899,20 +909,38 @@ fn get_features() -> Json {
     Json::Object(r)
 }
 
-fn first_group<'a>(line: &'a str, prefix: &str, stop: &[char]) -> Option<&'a str> {
-    let i = line.find(prefix)?;
-    let rest = &line[i + prefix.len()..];
-    let end = rest.find(|c: char| stop.contains(&c)).unwrap_or(rest.len());
-    if end == 0 {
-        None
-    } else {
-        Some(&rest[..end])
-    }
+/// swconfig prints both bare numbers and units like 1000baseT. Match
+/// the initial decimal span, not a whitespace-delimited token.
+fn field<'a>(line: &'a str, marker: &str, accept: fn(u8) -> bool) -> Option<&'a str> {
+    line.match_indices(marker).find_map(|(at, _)| {
+        let tail = &line[at + marker.len()..];
+        let size = tail.bytes().take_while(|&b| accept(b)).count();
+        (size != 0).then(|| &tail[..size])
+    })
+}
+
+fn digits<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
+    field(line, marker, |b| b.is_ascii_digit())
+}
+
+fn word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn numbered<'a>(line: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+    let (n, rest) = line.strip_prefix(prefix)?.split_once(':')?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some((n, rest))
+}
+
+fn switch_title(line: &str) -> Option<&str> {
+    let (_, rest) = numbered(line, "switch")?;
+    let (device, body) = rest.strip_prefix(' ')?.split_once('(')?;
+    let (title, _) = body.rsplit_once(')')?;
+    (!device.is_empty() && device.bytes().all(word) && !title.is_empty()).then_some(title)
 }
 
 fn get_swconfig_features(args: &Json) -> Json {
-    let sw = shellquote(arg_text(args, "switch"));
-    let out = popen(&format!("swconfig dev {sw} help 2>/dev/null"));
+    let out = capture("swconfig", &["dev", arg_text(args, "switch"), "help"]);
     let (mut is_vlan_attr, mut r): (bool, Vec<(String, Json)>) = (false, Vec::new());
     let set = |r: &mut Vec<(String, Json)>, k: &str, v: Json| {
         if let Some(slot) = r.iter_mut().find(|(key, _)| key == k) {
@@ -929,24 +957,12 @@ fn get_swconfig_features(args: &Json) -> Json {
         } else if indented && t.starts_with("--port") {
             is_vlan_attr = false;
         } else if line.contains("cpu @") {
-            let title = line.strip_prefix("switch").and_then(|rest| {
-                let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-                let rest = rest.strip_prefix(": ")?;
-                let i = rest.find('(')?;
-                let j = rest.rfind(')')?;
-                if j > i {
-                    Some(rest[i + 1..j].to_owned())
-                } else {
-                    None
-                }
-            });
             set(
                 &mut r,
                 "switch_title",
-                title.map(Json::Str).unwrap_or(Json::Null),
+                switch_title(line).map(s).unwrap_or(Json::Null),
             );
-            let vlans = first_group(line, "vlans: ", &[' ', ',', ')', '\n'])
-                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()));
+            let vlans = digits(line, "vlans: ");
             set(&mut r, "num_vlans", vlans.map(s).unwrap_or(Json::Int(16)));
             set(&mut r, "min_vid", Json::Int(1));
         } else if [": pvid", ": tag", ": vid"]
@@ -954,12 +970,8 @@ fn get_swconfig_features(args: &Json) -> Json {
             .any(|p| line.contains(p))
         {
             if is_vlan_attr {
-                let v = first_group(line, ": ", &[' ', '\t', ':', '\n']).map(|w| {
-                    w.chars()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                        .collect::<String>()
-                });
-                set(&mut r, "vid_option", v.map(Json::Str).unwrap_or(Json::Null));
+                let option = field(line, ": ", word).map(s).unwrap_or(Json::Null);
+                set(&mut r, "vid_option", option);
             }
         } else if line.contains(": enable_vlan4k") {
             set(&mut r, "vlan4k_option", s("enable_vlan4k"));
@@ -980,90 +992,92 @@ fn get_swconfig_features(args: &Json) -> Json {
     }
 }
 
-fn get_swconfig_port_state(args: &Json) -> Json {
-    let sw = shellquote(arg_text(args, "switch"));
-    let out = popen(&format!("swconfig dev {sw} show 2>/dev/null"));
-    let mut ports: Vec<Vec<(String, Json)>> = Vec::new();
-    for line in out.lines() {
-        if line.starts_with("VLAN ") && line.contains(':') && !ports.is_empty() {
+#[derive(Default)]
+struct SwitchPort {
+    id: i64,
+    speed: i64,
+    duplex: bool,
+    link: bool,
+    auto: bool,
+    rxflow: bool,
+    txflow: bool,
+}
+
+impl SwitchPort {
+    fn update(&mut self, line: &str) {
+        self.duplex |= line.contains("full duplex") || line.contains("full-duplex");
+        if let Some(speed) = digits(line, " speed:").and_then(|v| v.parse().ok()) {
+            self.speed = speed;
+        }
+        if self.speed == 0 {
+            self.speed = line
+                .match_indices(" Mbps")
+                .find_map(|(i, _)| {
+                    let head = &line[..i];
+                    let start = head.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+                    head[start..].parse().ok()
+                })
+                .unwrap_or(0);
+        }
+        if self.speed == 0 {
+            self.speed = digits(line, "link: ")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+        }
+        self.link |= ["link:up", "link: up", "status:up", "status: up"]
+            .iter()
+            .any(|pattern| line.contains(pattern));
+        self.auto |= line.contains("auto-negotiate");
+        if let Some((_, link)) = line.split_once("link:") {
+            self.auto |= link.contains("auto");
+            self.rxflow |= link.contains("rxflow");
+            self.txflow |= link.contains("txflow");
+        }
+    }
+
+    fn into_json(self) -> Json {
+        obj(vec![
+            ("port", Json::Int(self.id)),
+            ("duplex", Json::Bool(self.duplex)),
+            ("speed", Json::Int(self.speed)),
+            ("link", Json::Bool(self.link)),
+            ("auto", Json::Bool(self.auto)),
+            ("rxflow", Json::Bool(self.rxflow)),
+            ("txflow", Json::Bool(self.txflow)),
+        ])
+    }
+}
+
+fn switch_ports(text: &str) -> Json {
+    let mut ports = Vec::new();
+    for line in text.lines() {
+        if !ports.is_empty() && numbered(line, "VLAN ").is_some() {
             break;
         }
-        if let Some(rest) = line.strip_prefix("Port ") {
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if !digits.is_empty() && rest[digits.len()..].starts_with(':') {
-                ports.push(vec![
-                    ("port".into(), Json::Int(digits.parse().unwrap_or(0))),
-                    ("duplex".into(), Json::Bool(false)),
-                    ("speed".into(), Json::Int(0)),
-                    ("link".into(), Json::Bool(false)),
-                    ("auto".into(), Json::Bool(false)),
-                    ("rxflow".into(), Json::Bool(false)),
-                    ("txflow".into(), Json::Bool(false)),
-                ]);
-            }
+        if let Some((id, _)) = numbered(line, "Port ") {
+            ports.push(SwitchPort {
+                id: id.parse().unwrap_or(0),
+                ..SwitchPort::default()
+            });
         }
         if let Some(port) = ports.last_mut() {
-            let set = |port: &mut Vec<(String, Json)>, k: &str, v: Json| {
-                if let Some(slot) = port.iter_mut().find(|(key, _)| key == k) {
-                    slot.1 = v
-                }
-            };
-            let speed_is_zero = |port: &Vec<(String, Json)>| {
-                port.iter().any(|(k, v)| k == "speed" && *v == Json::Int(0))
-            };
-            if line.contains("full duplex") || line.contains("full-duplex") {
-                set(port, "duplex", Json::Bool(true));
-            }
-            if let Some(v) =
-                first_group(line, " speed:", &[' ', '\n']).and_then(|v| v.parse::<i64>().ok())
-            {
-                set(port, "speed", Json::Int(v));
-            }
-            if let Some(i) = line.find(" Mbps") {
-                let digits: String = line[..i]
-                    .chars()
-                    .rev()
-                    .take_while(|c| c.is_ascii_digit())
-                    .collect::<String>()
-                    .chars()
-                    .rev()
-                    .collect();
-                if !digits.is_empty() && speed_is_zero(port) {
-                    set(port, "speed", Json::Int(digits.parse().unwrap_or(0)));
-                }
-            }
-            if let Some(v) =
-                first_group(line, "link: ", &[' ', '\n']).and_then(|v| v.parse::<i64>().ok())
-            {
-                if speed_is_zero(port) {
-                    set(port, "speed", Json::Int(v));
-                }
-            }
-            if line.contains("link:up")
-                || line.contains("link: up")
-                || line.contains("status:up")
-                || line.contains("status: up")
-            {
-                set(port, "link", Json::Bool(true));
-            }
-            if line.contains("auto-negotiate")
-                || (line.contains("link:") && line[line.find("link:").unwrap()..].contains("auto"))
-            {
-                set(port, "auto", Json::Bool(true));
-            }
-            if line.contains("link:") && line[line.find("link:").unwrap()..].contains("rxflow") {
-                set(port, "rxflow", Json::Bool(true));
-            }
-            if line.contains("link:") && line[line.find("link:").unwrap()..].contains("txflow") {
-                set(port, "txflow", Json::Bool(true));
-            }
+            port.update(line);
         }
     }
     if ports.is_empty() {
         error("No such switch")
     } else {
-        result(Json::Array(ports.into_iter().map(Json::Object).collect()))
+        result(Json::Array(
+            ports.into_iter().map(SwitchPort::into_json).collect(),
+        ))
     }
+}
+
+fn get_swconfig_port_state(args: &Json) -> Json {
+    switch_ports(&capture(
+        "swconfig",
+        &["dev", arg_text(args, "switch"), "show"],
+    ))
 }
 
 /// Change a password only when the request names both the user and the new
@@ -1103,7 +1117,7 @@ fn run_passwd(busybox: &str, username: &str, password: &str) -> bool {
 }
 
 fn get_block_devices() -> Json {
-    let out = popen("/sbin/block info 2>/dev/null");
+    let out = capture("/sbin/block", &["info"]);
     let mut r: Vec<(String, Json)> = Vec::new();
     for line in out.lines() {
         let Some(rest) = line.strip_prefix("/dev/") else {
@@ -1162,9 +1176,28 @@ fn get_block_devices() -> Json {
     Json::Object(r)
 }
 
+fn detect_into(block: &str, path: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    // A missing block package is normal. Do not let a failed probe
+    // truncate the active mount configuration before the helper starts.
+    let detection = Command::new(block)
+        .arg("detect")
+        .stderr(Stdio::inherit())
+        .output()?;
+    if !detection.status.success() || detection.stdout.is_empty() {
+        return Err(std::io::Error::other("block detection failed"));
+    }
+    util::install_config(
+        path,
+        detection.stdout.as_slice(),
+        std::fs::Permissions::from_mode(0o600),
+    )
+}
+
 fn set_block_detect() -> Json {
     result(Json::Bool(
-        system("/sbin/block detect > /etc/config/fstab") == 0,
+        detect_into("/sbin/block", "/etc/config/fstab").is_ok(),
     ))
 }
 
@@ -1196,15 +1229,15 @@ fn get_mount_points() -> Json {
 }
 
 fn get_realtime_stats(args: &Json) -> Json {
-    let device = shellquote(arg_text(args, "device"));
-    let flags = match arg_text(args, "mode") {
-        "interface" => format!("-i {device}"),
-        "wireless" => format!("-r {device}"),
-        "conntrack" => "-c".to_owned(),
-        "load" => "-l".to_owned(),
+    let device = arg_text(args, "device");
+    let flags: &[&str] = match arg_text(args, "mode") {
+        "interface" => &["-i", device],
+        "wireless" => &["-r", device],
+        "conntrack" => &["-c"],
+        "load" => &["-l"],
         _ => return error("Invalid mode"),
     };
-    let out = popen(&format!("luci-bwc {flags}"));
+    let out = capture("luci-bwc", flags);
     match json::parse(&format!("[{out}]")) {
         Ok(v) => result(v),
         Err(e) => error(&e),
@@ -1326,6 +1359,70 @@ mod tests {
         let none = obj(vec![]);
         assert_eq!(get_realtime_stats(&none), error("Invalid mode"));
         assert_eq!(arg_text(&none, "device"), "null");
+    }
+
+    #[test]
+    fn switch_tokens_keep_units_out_of_the_number_and_device_out_of_the_title() {
+        assert_eq!(switch_title("switch7: sw_1(Atlas)"), Some("Atlas"));
+        assert_eq!(switch_title("switch: sw_1(Atlas)"), None);
+        assert_eq!(switch_title("switch7: eth0 (Atlas)"), None);
+        let ports = switch_ports("Port 0:\nlink:up speed:1000baseT full-duplex\nlink: 10 Mbps\nVLAN label:\nPort 1: link: 77Mb\nVLAN 3:\nPort 2:");
+        let rows = ports.get("result").unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("speed"), Some(&Json::Int(1000)));
+        assert_eq!(rows[1].get("speed"), Some(&Json::Int(77)));
+    }
+
+    #[test]
+    fn probes_keep_argument_boundaries_and_nonzero_stdout() {
+        let value = "quiet guest's $name *";
+        assert_eq!(capture("/bin/echo", &[value]), format!("{value}\n"));
+        assert_eq!(
+            capture(
+                "/bin/sh",
+                &["-c", "printf kept; printf ignored >&2; exit 3"]
+            ),
+            "kept"
+        );
+        assert_eq!(capture("/no/such/probe", &[]), "");
+    }
+
+    #[test]
+    fn block_detection_never_installs_failed_or_empty_output() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("rpcd-detect-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let stub = root.join("block");
+        let target = root.join("fstab");
+        let detect = || detect_into(stub.to_str().unwrap(), target.to_str().unwrap());
+        let script = |body: &str| {
+            fs::write(
+                &stub,
+                format!("#!/bin/sh\n[ \"$1\" = detect ] || exit 4\n{body}\n"),
+            )
+            .unwrap();
+            fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        assert!(detect().is_err());
+        assert!(!target.exists());
+        fs::write(&target, b"before").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(detect().is_err());
+        for failure in ["printf partial; exit 1", "exit 0"] {
+            script(failure);
+            assert!(detect().is_err());
+            assert_eq!(fs::read(&target).unwrap(), b"before");
+        }
+        script("echo 'config global'");
+        detect().unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"config global\n");
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
