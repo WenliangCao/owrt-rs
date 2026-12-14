@@ -235,6 +235,13 @@ impl Write for Socket {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.wait_io(POLLOUT, |stream| stream.write(buf))
     }
+
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        // A TLS flight can contain several small records. The default
+        // Write implementation sends just the first one; preserve the
+        // flight instead of depending on TCP's delayed-ACK timer.
+        self.wait_io(POLLOUT, |stream| stream.write_vectored(bufs))
+    }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -349,6 +356,13 @@ impl Read for Wire {
 }
 
 impl Write for Wire {
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        match self {
+            Self::Tcp(s) => s.write_vectored(bufs),
+            Self::Secure(s) => s.write_vectored(bufs),
+        }
+    }
+
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
             Self::Tcp(s) => s.write(buf),
