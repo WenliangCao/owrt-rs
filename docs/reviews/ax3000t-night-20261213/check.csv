@@ -1,0 +1,4 @@
+utc,run,unchanged_boot,unchanged_config,unchanged_mounts,unchanged_release,unchanged_radio,holdoff,stations5,stations24,routes4,routes6,leases,objects
+2026-12-13T22:03:44.285302+00:00,inventory,1,1,1,1,1,60,3,2,3,11,6,40
+2026-12-14T00:04:25.299319+00:00,lastinv,1,1,1,1,1,60,3,2,3,11,6,40
+2026-12-14T00:25:33.796965+00:00,finalinv,1,1,1,1,1,60,3,2,3,11,6,40

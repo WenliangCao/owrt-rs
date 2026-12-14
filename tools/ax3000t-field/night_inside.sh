@@ -121,7 +121,7 @@ if [ "$1" = uci ]; then
     echo transaction-ok; exit
 fi
 bus=/sbin/ubusd; log=/sbin/logd
-if [ "$1" = lease ] || [ "$1" = dual ] || [ "$1" = pair ] || [ "$2" != V ] || [ "$1" = chain ]; then bus=/tmp/test/ubusd-rs; log=/tmp/test/logd-rs; fi
+if [ "$1" = lease6 ] || [ "$1" = lease ] || [ "$1" = dual ] || [ "$1" = pair ] || [ "$2" != V ] || [ "$1" = chain ]; then bus=/tmp/test/ubusd-rs; log=/tmp/test/logd-rs; fi
 if [ "$1" = meter ]; then bus=/sbin/ubusd; fi
 "$bus" & daemon=$!
 sleep 1
@@ -201,7 +201,7 @@ if [ "$1" = meter ] || [ "$1" = log ]; then
     if ubus list | grep -x log; then exit 1; fi
     echo unregister-ok
 fi
-if [ "$1" = lease ] || [ "$1" = dual ] || [ "$1" = pair ] || [ "$1" = wan ] || [ "$1" = chain ]; then
+if [ "$1" = lease6 ] || [ "$1" = lease ] || [ "$1" = dual ] || [ "$1" = pair ] || [ "$1" = wan ] || [ "$1" = chain ]; then
     cat >/etc/config/network <<'CONFIG'
 config interface 'trial'
  option device 'lo'
@@ -211,7 +211,10 @@ CONFIG
         printf "config interface 'trial6'\n option proto night\n option device lo\n" >>/etc/config/network
     fi
     mkdir -p /tmp/resolv.conf.d
-    if [ "$1" = lease ]; then
+    if [ "$1" = lease6 ] || [ "$1" = lease ]; then
+        if [ "$1" = lease6 ] && [ "${NO_KERNEL_RA:-0}" = 1 ]; then
+            echo 0 >/proc/sys/net/ipv6/conf/trial0/accept_ra
+        fi
         ip link set trial0 up
         sed -i 's/device .lo./device trial0/' /etc/config/network
     fi
@@ -220,17 +223,36 @@ CONFIG
     kill -0 "$worker"
     sha256sum /proc/$worker/exe /lib/netifd/dhcp.script /lib/netifd/dhcpv6.script
     ubus call network.interface.trial status | jsonfilter -e '@.up' | grep -x true
+    if [ "$1" = lease6 ]; then
+        cli=/usr/sbin/odhcp6c
+        if [ "$2" = H ]; then cli=/tmp/test/odhcp6c-rs; fi
+        INTERFACE=trial "$cli" -m60 -s /lib/netifd/dhcpv6.script trial0 & client=$!
+        for seconds in 2 4 4; do
+            sleep "$seconds"
+            sha256sum /proc/$client/exe
+            echo accept "$(cat /proc/sys/net/ipv6/conf/trial0/accept_ra)"
+            echo link6 "$(ip -6 addr show dev trial0 | grep -c "scope link" || :)" "$(ubus call network.interface.trial status | jsonfilter -e "@.up")"
+            echo state6 "$(ip -6 addr show dev trial0 | grep -c 'scope global' || :)" "$(ubus call network.interface.trial status | jsonfilter -e '@["ipv6-address"][*].mask' | wc -l)" "$(ip -6 route | grep -c '^default' || :)"
+            ip -6 route | awk '/^default/{proto="unspecified";metric="-";for(i=1;i<NF;i++){if($i=="proto")proto=$(i+1); if($i=="metric")metric=$(i+1)} print "route6",proto,metric}'
+        done
+        kill "$client"; wait "$client" || :
+        exit
+    fi
     if [ "$1" = lease ]; then
         cli=/sbin/udhcpc
         [ "$2" != H ] || cli=/tmp/test/udhcpc-rs
         INTERFACE=trial "$cli" -i trial0 -f -t 2 -T 2 -n -s /lib/netifd/dhcp.script & client=$!
         for phase in first renew; do
-            sleep 4
+            if [ "$phase" = renew ] && [ "${NATURAL:-0}" = 1 ]; then
+                sleep "${RENEW_WAIT:-31}"
+            else
+                sleep 4
+            fi
             echo lease "$phase" "$(grep -c DHCPACK /tmp/up || :)" "$(ip -4 addr show dev trial0 | grep -c 'inet ' || :)"
             sha256sum /proc/$client/exe
             grep -q 'nameserver 192.0.2.1' /tmp/resolv.conf.d/resolv.conf.auto
             /tmp/test/names lease
-            if [ "$phase" = first ]; then kill -USR1 "$client"; fi
+            if [ "$phase" = first ] && [ "${NATURAL:-0}" = 0 ]; then kill -USR1 "$client"; fi
         done
         grep -q 'nameserver 192.0.2.1' /tmp/resolv.conf.d/resolv.conf.auto
         kill "$client"; wait "$client" || :
