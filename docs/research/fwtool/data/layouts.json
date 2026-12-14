@@ -1,0 +1,38 @@
+{
+  "baseline": {
+    "apk_bytes": 4554,
+    "apk_sha256": "0910bf56b53650e80a9a4fb1fb90d99257ee28c5e692072c924f7141b4014ec6",
+    "changed_paths": 3,
+    "hooks_compared_on_install_and_reinstall": 2,
+    "squashfs_bytes": 10206536,
+    "squashfs_sha256": "c9151547c6478f4aeda5fee75c42ae075c33b3adc39b527921fad33840663198",
+    "test_tar_bytes": 14571808,
+    "test_tar_sha256": "5fd7f5842f7ab83693f644ce9587ea043e07fe0ebb65f900cb15e434539d4f9e"
+  },
+  "fallback": {
+    "apk_bytes": 15489,
+    "apk_sha256": "6674aa7182424d9312b8107d00b8c7eedac6851d422eda9e937de82c4cf3f3cd",
+    "changed_paths": 9,
+    "hooks_compared_on_install_and_reinstall": 2,
+    "squashfs_bytes": 10219616,
+    "squashfs_sha256": "87199d2b11368c6eb99abf7adcebc6be6f90b01fd2c7c64e306486c72735ce81",
+    "test_tar_bytes": 14582048,
+    "test_tar_sha256": "dd6ecf2ea733506e452f989a08298726af18d98400aa0da6d339a35592558c49"
+  },
+  "native-only": {
+    "apk_bytes": 10542,
+    "apk_sha256": "ff26feed2b415d0056848dca3293a995a3b7b25368ccfa737f46e96f424a9861",
+    "changed_paths": 4,
+    "hooks_compared_on_install_and_reinstall": 2,
+    "squashfs_bytes": 10212616,
+    "squashfs_sha256": "61d655c8ea4968558ca6bd125f734b2c79152ab629299187d34716d2d576e26a",
+    "test_tar_bytes": 14571808,
+    "test_tar_sha256": "edf4f44d45617021ae652d29d73a6883cd0ac76790f94f07b258ecd71901d17f"
+  },
+  "untouched": {
+    "squashfs_bytes": 10206496,
+    "squashfs_sha256": "587df5cc152941e53130d893cbbc5ba60762d4121eaf2f2d30716e49b42627f3",
+    "test_tar_bytes": 14571808,
+    "test_tar_sha256": "5a7043324f9149b5bf66eba3bfb5c8e2e24f1c4a005eda5199e2eb198580899c"
+  }
+}

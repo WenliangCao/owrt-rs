@@ -1,0 +1,100 @@
+{
+  "apk_consumers": [
+    "base-files"
+  ],
+  "direct_elf_users": {
+    "libc.so": 106,
+    "libgcc_s.so.1": 104
+  },
+  "elf": 173,
+  "fwtool_and_runtime": [
+    {
+      "D": "libc",
+      "P": "fwtool",
+      "V": "2025.10.03~04cd252e-r1",
+      "p": "fwtool-any"
+    },
+    {
+      "D": "libgcc1",
+      "P": "libc",
+      "V": "1.2.5-r5",
+      "p": "libc-any"
+    },
+    {
+      "P": "libgcc1",
+      "V": "14.3.0-r5",
+      "p": "libgcc libgcc-any"
+    }
+  ],
+  "literal_release_hits": {
+    "etc/apk/world": 1,
+    "lib/apk/db/installed": 7,
+    "lib/apk/packages/base-files.list": 1,
+    "lib/apk/packages/fwtool.list": 1,
+    "lib/upgrade/emmc.sh": 1,
+    "lib/upgrade/fwtool.sh": 5,
+    "lib/upgrade/stage2": 1,
+    "usr/libexec/validate_firmware_image": 4,
+    "www/luci-static/resources/view/firewall/forwards.js": 23,
+    "www/luci-static/resources/view/firewall/ipsets.js": 1,
+    "www/luci-static/resources/view/firewall/rules.js": 33,
+    "www/luci-static/resources/view/firewall/snats.js": 24,
+    "www/luci-static/resources/view/firewall/zones.js": 3
+  },
+  "packages": 165,
+  "paths": 1293,
+  "upstream_lines": {
+    "include/image-commands.mk": [
+      41,
+      42,
+      54,
+      55,
+      92,
+      98,
+      123,
+      129,
+      157
+    ],
+    "package/base-files/Makefile": [
+      44
+    ],
+    "package/base-files/files/lib/upgrade/emmc.sh": [
+      60
+    ],
+    "package/base-files/files/lib/upgrade/fwtool.sh": [
+      1,
+      12,
+      21,
+      27,
+      32
+    ],
+    "package/base-files/files/lib/upgrade/stage2": [
+      49
+    ],
+    "package/base-files/files/usr/libexec/validate_firmware_image": [
+      42,
+      46,
+      53,
+      54
+    ],
+    "package/system/fwtool/Makefile": [
+      10,
+      14,
+      24,
+      32,
+      39,
+      42,
+      44,
+      48
+    ],
+    "scripts/sign_images.sh": [
+      14,
+      18,
+      25
+    ],
+    "target/linux/ramips/image/mt7621.mk": [
+      22,
+      37
+    ]
+  }
+}

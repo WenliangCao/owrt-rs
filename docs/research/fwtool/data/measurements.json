@@ -1,0 +1,542 @@
+{
+  "binaries": {
+    "arm/fwtool": "5015b06b863a75d44a609def681153660633b25a55ea1dcad7536b3f9609b892",
+    "c/fwtool": "ee5be4f8d0cd437f1c990e6d3ac23637abe84c220e1f12ebfaaf6b7455b26a36",
+    "rust/fwtool": "09f3986d0f95d3634f90757f84761b49b9d2f564cd1d0b44db4f960f46c54ba3",
+    "scalar/fwtool": "7195dede03c8bef4a5d6e8c092348dbd6d66ccde3ca7ee63f0f45f9cef64415b"
+  },
+  "guest_pcs_c_rust_scalar": {
+    "absent-4096": [
+      [
+        130936,
+        130936
+      ],
+      [
+        36206,
+        36206
+      ],
+      [
+        49539,
+        49539
+      ]
+    ],
+    "absent-65536": [
+      [
+        394194,
+        394194
+      ],
+      [
+        2272,
+        2272
+      ],
+      [
+        2272,
+        2272
+      ]
+    ],
+    "hit-4096": [
+      [
+        166230,
+        166230
+      ],
+      [
+        36405,
+        36405
+      ],
+      [
+        49737,
+        49737
+      ]
+    ],
+    "hit-65536": [
+      [
+        658890,
+        658890
+      ],
+      [
+        284277,
+        284277
+      ],
+      [
+        550535,
+        550535
+      ]
+    ]
+  },
+  "summary": {
+    "absent": {
+      "cpu_us": {
+        "a": 54270.5,
+        "b": 1131.5,
+        "change_pct": -98.04,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 28.19
+      },
+      "direct_alloc_calls_bytes_rss_pss_hwm_kib": [
+        [
+          3,
+          98304,
+          720,
+          234,
+          732
+        ],
+        [
+          0,
+          0,
+          708,
+          229,
+          724
+        ]
+      ],
+      "qemu_syscalls": [
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 1,
+          "readv": 446,
+          "write": 0,
+          "writev": 0
+        },
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 1,
+          "read": 0,
+          "readv": 0,
+          "write": 0,
+          "writev": 0
+        }
+      ],
+      "wait4_maxrss_kib": {
+        "a": 640.0,
+        "b": 512.0,
+        "change_pct": -20.0,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 0.0
+      },
+      "wall_ns": {
+        "a": 54565892.5,
+        "b": 1278512.5,
+        "change_pct": -97.56,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 28.18
+      }
+    },
+    "append": {
+      "cpu_us": {
+        "a": 52540.0,
+        "b": 23227.0,
+        "change_pct": -56.69,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 18.39
+      },
+      "direct_alloc_calls_bytes_rss_pss_hwm_kib": [
+        [
+          0,
+          0,
+          660,
+          168,
+          672
+        ],
+        [
+          0,
+          0,
+          684,
+          196,
+          700
+        ]
+      ],
+      "qemu_syscalls": [
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 14230,
+          "readv": 4,
+          "write": 0,
+          "writev": 1
+        },
+        {
+          "fdatasync": 1,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 452,
+          "readv": 0,
+          "write": 1,
+          "writev": 0
+        }
+      ],
+      "wait4_maxrss_kib": {
+        "a": 512.0,
+        "b": 512.0,
+        "change_pct": 0.0,
+        "clears_floor": false,
+        "concordant": 0,
+        "noise_pct": 0.0
+      },
+      "wall_ns": {
+        "a": 52694436.5,
+        "b": 23354666.5,
+        "change_pct": -56.58,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 18.36
+      }
+    },
+    "inspect": {
+      "cpu_us": {
+        "a": 49666.5,
+        "b": 20323.0,
+        "change_pct": -60.03,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 58.93
+      },
+      "direct_alloc_calls_bytes_rss_pss_hwm_kib": [
+        [
+          3,
+          98304,
+          728,
+          242,
+          740
+        ],
+        [
+          0,
+          0,
+          716,
+          233,
+          732
+        ]
+      ],
+      "qemu_syscalls": [
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 1,
+          "readv": 446,
+          "write": 0,
+          "writev": 1
+        },
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 1,
+          "read": 446,
+          "readv": 0,
+          "write": 1,
+          "writev": 0
+        }
+      ],
+      "wait4_maxrss_kib": {
+        "a": 640.0,
+        "b": 512.0,
+        "change_pct": -20.0,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 0.0
+      },
+      "wall_ns": {
+        "a": 49926006.5,
+        "b": 20431273.0,
+        "change_pct": -58.63,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 58.36
+      }
+    },
+    "scalar-vs-four": {
+      "cpu_us": {
+        "a": 50477.5,
+        "b": 21891.0,
+        "change_pct": -57.39,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 31.87
+      },
+      "wait4_maxrss_kib": {
+        "a": 512.0,
+        "b": 512.0,
+        "change_pct": 0.0,
+        "clears_floor": false,
+        "concordant": 0,
+        "noise_pct": 0.0
+      },
+      "wall_ns": {
+        "a": 50700186.5,
+        "b": 22020834.5,
+        "change_pct": -57.29,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 31.33
+      }
+    },
+    "small": {
+      "cpu_us": {
+        "a": 1031.0,
+        "b": 1001.0,
+        "change_pct": -2.63,
+        "clears_floor": false,
+        "concordant": 6,
+        "noise_pct": 57.85
+      },
+      "direct_alloc_calls_bytes_rss_pss_hwm_kib": [
+        [
+          2,
+          65536,
+          672,
+          186,
+          684
+        ],
+        [
+          0,
+          0,
+          712,
+          229,
+          728
+        ]
+      ],
+      "qemu_syscalls": [
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 1,
+          "readv": 2,
+          "write": 0,
+          "writev": 1
+        },
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 2,
+          "readv": 0,
+          "write": 1,
+          "writev": 0
+        }
+      ],
+      "wait4_maxrss_kib": {
+        "a": 640.0,
+        "b": 512.0,
+        "change_pct": -20.0,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 0.0
+      },
+      "wall_ns": {
+        "a": 1122446.0,
+        "b": 1193368.5,
+        "change_pct": 4.04,
+        "clears_floor": false,
+        "concordant": 6,
+        "noise_pct": 52.69
+      }
+    },
+    "strip-chain": {
+      "cpu_us": {
+        "a": 55775.5,
+        "b": 24899.5,
+        "change_pct": -55.51,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 53.12
+      },
+      "direct_alloc_calls_bytes_rss_pss_hwm_kib": [
+        [
+          3,
+          98304,
+          732,
+          246,
+          744
+        ],
+        [
+          0,
+          0,
+          716,
+          233,
+          732
+        ]
+      ],
+      "qemu_syscalls": [
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 1,
+          "readv": 446,
+          "write": 0,
+          "writev": 446
+        },
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 446,
+          "readv": 0,
+          "write": 445,
+          "writev": 0
+        }
+      ],
+      "wait4_maxrss_kib": {
+        "a": 640.0,
+        "b": 512.0,
+        "change_pct": -20.0,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 0.0
+      },
+      "wall_ns": {
+        "a": 56039972.5,
+        "b": 25014353.0,
+        "change_pct": -55.36,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 54.87
+      }
+    },
+    "truncate": {
+      "cpu_us": {
+        "a": 55240.0,
+        "b": 22968.0,
+        "change_pct": -53.87,
+        "clears_floor": true,
+        "concordant": 8,
+        "noise_pct": 21.98
+      },
+      "direct_alloc_calls_bytes_rss_pss_hwm_kib": [
+        [
+          3,
+          98304,
+          732,
+          233,
+          744
+        ],
+        [
+          0,
+          0,
+          716,
+          228,
+          732
+        ]
+      ],
+      "qemu_syscalls": [
+        {
+          "fdatasync": 0,
+          "ftruncate": 1,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 1,
+          "readv": 446,
+          "write": 0,
+          "writev": 1
+        },
+        {
+          "fdatasync": 1,
+          "ftruncate": 1,
+          "lseek": 0,
+          "pread64": 1,
+          "read": 446,
+          "readv": 0,
+          "write": 1,
+          "writev": 0
+        }
+      ],
+      "wait4_maxrss_kib": {
+        "a": 640.0,
+        "b": 512.0,
+        "change_pct": -20.0,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 5.0
+      },
+      "wall_ns": {
+        "a": 57328565.5,
+        "b": 23285601.5,
+        "change_pct": -53.46,
+        "clears_floor": true,
+        "concordant": 8,
+        "noise_pct": 23.47
+      }
+    },
+    "verifier-input": {
+      "cpu_us": {
+        "a": 52660.0,
+        "b": 22378.5,
+        "change_pct": -57.93,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 16.8
+      },
+      "direct_alloc_calls_bytes_rss_pss_hwm_kib": [
+        [
+          3,
+          98304,
+          732,
+          246,
+          744
+        ],
+        [
+          0,
+          0,
+          712,
+          229,
+          728
+        ]
+      ],
+      "qemu_syscalls": [
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 1,
+          "readv": 446,
+          "write": 0,
+          "writev": 446
+        },
+        {
+          "fdatasync": 0,
+          "ftruncate": 0,
+          "lseek": 0,
+          "pread64": 0,
+          "read": 446,
+          "readv": 0,
+          "write": 445,
+          "writev": 0
+        }
+      ],
+      "wait4_maxrss_kib": {
+        "a": 640.0,
+        "b": 512.0,
+        "change_pct": -20.0,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 0.0
+      },
+      "wall_ns": {
+        "a": 52864541.0,
+        "b": 22672782.5,
+        "change_pct": -58.24,
+        "clears_floor": true,
+        "concordant": 9,
+        "noise_pct": 16.66
+      }
+    }
+  }
+}

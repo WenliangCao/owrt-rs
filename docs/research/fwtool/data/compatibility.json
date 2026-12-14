@@ -1,0 +1,151 @@
+{
+  "builds": {
+    "arm/fwtool": {
+      "bytes": 17464,
+      "sha256": "5015b06b863a75d44a609def681153660633b25a55ea1dcad7536b3f9609b892"
+    },
+    "c/fwtool": {
+      "bytes": 17248,
+      "sha256": "ee5be4f8d0cd437f1c990e6d3ac23637abe84c220e1f12ebfaaf6b7455b26a36"
+    },
+    "rust/fwtool": {
+      "bytes": 17168,
+      "sha256": "09f3986d0f95d3634f90757f84761b49b9d2f564cd1d0b44db4f960f46c54ba3"
+    }
+  },
+  "compiler": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "inputs": {
+    "fwtool-2025.10.03~04cd252e.tar.zst": "d0c72a6326aa5a5ee8360b0727075643aec63febc4849ab8f13aed315115d7ab",
+    "stock.bin": "286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043",
+    "v041.bin": "e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38",
+    "v041/usr/bin/fwtool": "0b19ce993e83eedcac5a9d742302d717e2aec99fc3055f64cadcd6a3ffa53397"
+  },
+  "replay": {
+    "aarch64": {
+      "by_group": {
+        "C-to-Rust": 32,
+        "Rust-to-C": 32,
+        "absent-or-corrupt": 24,
+        "byte-path": 2,
+        "cli": 7,
+        "cli-error": 15,
+        "cram": 5,
+        "extension": 4,
+        "historic": 4,
+        "insert": 64,
+        "literal-dash": 1,
+        "metadata-barrier": 2,
+        "nested-truncate": 32,
+        "official": 6,
+        "operand-order": 2,
+        "payload-and-stream": 32,
+        "signature-input": 32,
+        "stripped-input": 32
+      },
+      "comparisons": 328,
+      "fault_checks": [
+        "unknown-flag",
+        "missing-argument",
+        "empty-image",
+        "metadata-limit",
+        "signature-limit",
+        "partial-append",
+        "partial-output",
+        "payload-full",
+        "prefix-full",
+        "alias-payload",
+        "alias-input",
+        "aliased-outputs",
+        "aliased-stderr",
+        "alias-stdout",
+        "locked",
+        "read-error",
+        "length-0",
+        "length-15",
+        "length-16",
+        "length-23",
+        "length-32785",
+        "length-4294967295",
+        "interrupt-before-eof",
+        "changed-file",
+        "before-eof"
+      ],
+      "official": {
+        "stock.bin": {
+          "length": 264,
+          "metadata_sha256": "7ff7fdee77e36ba0283139416eb6141c2f825ca971df2488973c1d3ec07bb72f",
+          "restored_sha256": "286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043"
+        },
+        "v041.bin": {
+          "length": 264,
+          "metadata_sha256": "7ff7fdee77e36ba0283139416eb6141c2f825ca971df2488973c1d3ec07bb72f",
+          "restored_sha256": "e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38"
+        }
+      }
+    },
+    "host": {
+      "by_group": {
+        "C-to-Rust": 32,
+        "Rust-to-C": 32,
+        "absent-or-corrupt": 24,
+        "byte-path": 2,
+        "cli": 7,
+        "cli-error": 15,
+        "cram": 5,
+        "extension": 4,
+        "historic": 4,
+        "insert": 64,
+        "literal-dash": 1,
+        "metadata-barrier": 2,
+        "nested-truncate": 32,
+        "official": 6,
+        "operand-order": 2,
+        "payload-and-stream": 32,
+        "signature-input": 32,
+        "stripped-input": 32
+      },
+      "comparisons": 328,
+      "fault_checks": [
+        "unknown-flag",
+        "missing-argument",
+        "empty-image",
+        "metadata-limit",
+        "signature-limit",
+        "partial-append",
+        "partial-output",
+        "payload-full",
+        "prefix-full",
+        "alias-payload",
+        "alias-input",
+        "aliased-outputs",
+        "aliased-stderr",
+        "alias-stdout",
+        "locked",
+        "read-error",
+        "closed-stdout",
+        "descriptors",
+        "length-0",
+        "length-15",
+        "length-16",
+        "length-23",
+        "length-32785",
+        "length-4294967295",
+        "interrupt-before-eof",
+        "changed-file",
+        "before-eof"
+      ],
+      "official": {
+        "stock.bin": {
+          "length": 264,
+          "metadata_sha256": "7ff7fdee77e36ba0283139416eb6141c2f825ca971df2488973c1d3ec07bb72f",
+          "restored_sha256": "286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043"
+        },
+        "v041.bin": {
+          "length": 264,
+          "metadata_sha256": "7ff7fdee77e36ba0283139416eb6141c2f825ca971df2488973c1d3ec07bb72f",
+          "restored_sha256": "e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38"
+        }
+      }
+    }
+  }
+}

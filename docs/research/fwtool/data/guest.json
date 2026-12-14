@@ -1,0 +1,42 @@
+{
+  "baseline": {
+    "entry_sha256": "0b19ce993e83eedcac5a9d742302d717e2aec99fc3055f64cadcd6a3ffa53397",
+    "events": [
+      "FW:validate:release:1:1:1",
+      "FW:validate:wrong-board:0:0:1",
+      "FW:validate:major:0:0:1",
+      "FW:validate:minor-keep:0:0:1",
+      "FW:validate:unsigned:0:1:0",
+      "FW:ram-root:7ff7fdee77e36ba0283139416eb6141c2f825ca971df2488973c1d3ec07bb72f",
+      "FW:halt:ok"
+    ]
+  },
+  "fallback": {
+    "entry_sha256": "5015b06b863a75d44a609def681153660633b25a55ea1dcad7536b3f9609b892",
+    "events": [
+      "FW:validate:release:1:1:1",
+      "FW:validate:wrong-board:0:0:1",
+      "FW:validate:major:0:0:1",
+      "FW:validate:minor-keep:0:0:1",
+      "FW:validate:unsigned:0:1:0",
+      "FW:rejected:mode,digest,lock,argument,compiler-mode",
+      "FW:validate:stock:1:1:1",
+      "FW:validate:native:1:1:1",
+      "FW:ram-root:7ff7fdee77e36ba0283139416eb6141c2f825ca971df2488973c1d3ec07bb72f",
+      "FW:halt:ok"
+    ]
+  },
+  "kernel": "2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0",
+  "native-only": {
+    "entry_sha256": "5015b06b863a75d44a609def681153660633b25a55ea1dcad7536b3f9609b892",
+    "events": [
+      "FW:validate:release:1:1:1",
+      "FW:validate:wrong-board:0:0:1",
+      "FW:validate:major:0:0:1",
+      "FW:validate:minor-keep:0:0:1",
+      "FW:validate:unsigned:0:1:0",
+      "FW:ram-root:7ff7fdee77e36ba0283139416eb6141c2f825ca971df2488973c1d3ec07bb72f",
+      "FW:halt:ok"
+    ]
+  }
+}
