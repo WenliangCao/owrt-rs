@@ -28,7 +28,8 @@ ppp.sh → modprobe -qa …             owrt-s4 → rmmod / insmod
    可被截短的文件。先处理实际模块目录，再叠加 proc 和调用者所需的内建视图。
    [目录](../../../components/uci/src/kmod/catalog.rs) 只为有需要的命令保留描述。
 3. [执行计划](../../../components/uci/src/kmod/plan.rs) 对待处理项排序、在本轮
-   观察此前的成功、保留失败重试约束。若驱动需要的参数来自另一个清单，不能
+   观察此前的成功、保留失败重试约束。缺边诊断另按主名与声明顺序输出，
+   [两类反例](coverage.md#缺边诊断次序)约束其顺序。若驱动需要的参数来自另一个清单，不能
    为节省一次进程而把所有请求预先合成一批。只有
    [系统边界](../../../components/uci/src/kmod/system.rs) 提交镜像或卸载名字。
 
@@ -97,3 +98,15 @@ python3 -B tools/kmodloader/verify.py \
   这也是保留旧 ROM/可信恢复镜像及串口通路的原因。设备合入前按
   [恢复手册](../../RUNBOOK_AX3000T_RECOVERY.md) 另行验证；本 PR 不给出
   自动部署、刷写、重启或卸载驱动脚本。
+
+### 补充复核：仅在隔离的 RAM 来宾中恢复
+
+此项单独完成，不计入 `verify.py` 的三组模块命令对照。复现时取
+`fallback` 的解压根，保留权限及硬链接，制成独立的 newc initramfs。
+在与 [guest.py](../../../tools/kmodloader/guest.py) 相同的无盘、无网来宾里
+改用一次性测试 PID 1，挂载 proc，核对两个 SHA 清单和入口 inode。
+逐个选择两个入口的 stock → native → stock，每步核对目标摘要且另一个
+入口不变。最后执行原版通用恢复，与 `stock.sha256` 对应的 13 个备份
+逐一比对，并要求两个选择器都拒绝再选 native。此次 13/13 字节相同，
+恢复后的 `lsmod`（空表）和 `validate_data bool 1` 均成功。来宾随即断电；
+没有运行真实 preinit 或重启恢复后的完整系统，不能替代设备验收。
