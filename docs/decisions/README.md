@@ -27,7 +27,7 @@
 | [0021](0021-mt7915-obss-beacon-duty-cycle-filter.md) | 2.4 GHz 邻区信标过滤 | 补丁有效，未接入镜像 |
 | [0022](0022-current-engineering-rules.md) | 清理旧规定 | 有效 |
 | [0023](0023-odhcpd-observable-differences.md) | odhcpd-rs 与 C 的已接受差异 | 有效 |
-| [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段 | 有效 |
+| [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段；另见 [0044](0044-native-ujail.md) 独立原生 ujail（默认关闭） | 有效 |
 | [0025](0025-set-password-needs-both-arguments.md) | `luci.setPassword` 缺参数时拒绝执行 | 有效 |
 | [0026](0026-readded-radio-starts-again.md) | 拆除期间重新加回的 radio 自动启动 | 有效 |
 | [0027](0027-changed-route-is-not-deleted.md) | 增减选项后不再误删静态路由 | 有效 |
