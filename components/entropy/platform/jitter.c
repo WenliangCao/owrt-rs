@@ -5,6 +5,7 @@
 #ifdef __OPTIMIZE__
 #error "The Jitter RNG translation unit must be compiled without optimization"
 #endif
+#define JENT_PRIVATE_COMPILE
 #include "vendor/jitterentropy.h"
 
 /* Do not retry failed timer/health qualification with the optional
@@ -17,6 +18,8 @@
 
 int owrt_jitter(unsigned char out[64])
 {
+    if (jent_version() != 3000000U)
+        return EPROGERR;
     int rc = jent_entropy_init();
     if (rc)
         return rc;

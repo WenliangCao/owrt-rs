@@ -9,39 +9,62 @@ use rustix::fs::{
 use rustix::io::{Errno, Result, read, write};
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 const DEFAULT: &[u8] = b"/etc/urandom.seed";
-const TEMP: &[u8] = b".owrt-urandom-seed-v1.tmp";
+// End with the release's *-opkg overlay-backup exclusion. A crash
+// must not turn a private staging file into a sysupgrade archive entry.
+const TEMP: &[u8] = b".owrt-urandom-seed-v1-opkg";
 const LENGTH: usize = 512;
 enum Persisted {}
 type Fresh = Secret<KernelOutput, LENGTH>;
 
-fn configured() -> Result<Option<Vec<u8>>> {
-    // Match the system package, conf2dir and saved-delta semantics of uci
-    // -q get. Bound exceptional, root-managed inputs and cooperative waits.
-    for path in [
-        "/etc/config/system",
-        "/var/run/uci/system",
-        "/tmp/.uci/system",
-    ] {
-        if let Ok(meta) = std::fs::metadata(path)
-            && (!meta.is_file() || meta.len() > 256 * 1024)
-        {
+fn check_config() -> Result<()> {
+    // The UCI parser owns lock, override and delta ordering. Require
+    // trusted final directories (notably the two under volatile /tmp).
+    // The root-managed /var -> /tmp symlink is normal on this image.
+    for dir in ["/etc/config", "/var/run/uci", "/tmp/.uci"] {
+        let directory = match std::fs::symlink_metadata(dir) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(Errno::IO),
+        };
+        if !directory.is_dir() || directory.uid() != 0 || directory.mode() & 0o022 != 0 {
+            return Err(Errno::ACCESS);
+        }
+        let meta = match std::fs::symlink_metadata(std::path::Path::new(dir).join("system")) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(Errno::IO),
+        };
+        if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err(Errno::ACCESS);
+        }
+        if meta.len() > 256 * 1024 {
             return Err(Errno::OVERFLOW);
         }
     }
+    Ok(())
+}
+
+fn configured() -> Result<Option<Vec<u8>>> {
+    // Match the system package, conf2dir and saved-delta semantics of uci
+    // -q get. Bound exceptional, root-managed inputs and cooperative waits.
+    check_config()?;
     let cancel = AtomicBool::new(false);
     let mut ctx = Context::new();
     ctx.set_io_budget(Duration::from_secs(2), &cancel);
     let mut ptr = Ptr::default();
-    match ops::lookup_ptr(
+    let result = ops::lookup_ptr(
         &mut ctx,
         &mut ptr,
         Some(b"system.@system[0].urandom_seed"),
         true,
-    ) {
+    );
+    check_config()?;
+    match result {
         Ok(()) => (),
         Err(owrt_uci::Error::NotFound) => return Ok(None),
         Err(_) => return Err(Errno::INVAL),
@@ -224,8 +247,8 @@ impl<'a> Pending<'a> {
         Ok(pending)
     }
 
-    fn publish(self, name: &[u8], original: Option<Identity>) -> Result<()> {
-        mounts::persistent(self.dir)?;
+    fn publish(self, path: &[u8], name: &[u8], original: Option<Identity>) -> Result<()> {
+        revalidate(path, self.dir)?;
         if inspect(self.dir, TEMP)?.as_ref() != Some(&self.owned)
             || inspect(self.dir, name)? != original
         {
@@ -240,7 +263,7 @@ impl<'a> Pending<'a> {
         // If durability cannot be confirmed after rename, report failure.
         // Never unlink the new complete file or roll back over another writer.
         fsync(self.dir)?;
-        mounts::persistent(self.dir)
+        revalidate(path, self.dir)
     }
 }
 
@@ -248,6 +271,17 @@ impl<'a> Pending<'a> {
 enum Save {
     RotateConfigured,
     CreateDefault,
+}
+
+fn revalidate(path: &[u8], dir: &OwnedFd) -> Result<()> {
+    // A held descriptor can still refer to the former layer after a
+    // pivot, overmount or directory rename. Never equate it with the path.
+    let (current, _) = directory(path)?;
+    if identity(&fstat(&current)?) != identity(&fstat(dir)?) || !mounts::same_mount(&current, dir)?
+    {
+        return Err(Errno::AGAIN);
+    }
+    mounts::persistent(dir)
 }
 
 fn save_one(path: &[u8], action: Save) -> Result<()> {
@@ -260,15 +294,15 @@ fn save_one(path: &[u8], action: Save) -> Result<()> {
     let mut fresh = Fresh::empty();
     fill(&mut fresh.bytes, kernel_random)?;
     flock(&dir, FlockOperation::NonBlockingLockExclusive)?;
+    revalidate(path, &dir)?;
     let original = inspect(&dir, name)?;
     if action == Save::CreateDefault && original.is_some() {
         return Ok(());
     }
-    // Recheck after blocking. Keep the staging descriptor alive through rename.
-    mounts::persistent(&dir)?;
+    // Keep the staging descriptor alive through rename.
     let pending = Pending::stage(&dir, &fresh)?;
     drop(fresh);
-    pending.publish(name, original)?;
+    pending.publish(path, name, original)?;
     let _ = writeln!(
         io::stdout(),
         "Seed saved ({})",
@@ -311,7 +345,7 @@ mod tests {
             b"/a//b",
             b"/a\0b",
             b"/a\nb",
-            b"/etc/.owrt-urandom-seed-v1.tmp",
+            b"/etc/.owrt-urandom-seed-v1-opkg",
         ] {
             assert!(path_parts(bad).is_err());
         }

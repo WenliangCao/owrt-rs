@@ -24,6 +24,10 @@ fn id(dir: &OwnedFd) -> Result<u64> {
     Ok(st.stx_mnt_id)
 }
 
+pub(super) fn same_mount(left: &OwnedFd, right: &OwnedFd) -> Result<bool> {
+    Ok(id(left)? == id(right)?)
+}
+
 fn option<'a>(opts: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     opts.split(|&c| c == b',')
         .find_map(|s| s.strip_prefix(name))

@@ -25,25 +25,44 @@ pub enum Health {
 
 /// Dispatch one applet. The executable supplies only its fixed startup
 /// operations. Never call into the collector for a seed or command read.
+///
+/// Supply the real checked collector and signal setup in the dedicated,
+/// single-threaded applet process. Returns the CLI status; a successfully
+/// started service waits for a signal. There is no injectable source on
+/// any user-visible command line or configuration path.
 pub fn run<'a>(
     mut args: impl Iterator<Item = &'a [u8]>,
     signals: fn() -> io::Result<()>,
     gather: fn(&mut [u8; 64]) -> std::result::Result<(), Health>,
 ) -> i32 {
     let Some(name) = args.next() else { return 1 };
-    // no_main does not sanitize stdio. Reject closed output descriptors
-    // before acquiring a file that could otherwise receive diagnostics.
+    // no_main does not sanitize stdio. Check stdout before the first
+    // file open. Do not lose command output into a substituted /dev/null.
     use owrt_platform::unix::{PollFd, poll_fds, write_fd};
     let mut stdio = [1, 2].map(|fd| PollFd {
         fd,
         ..PollFd::default()
     });
-    if poll_fds(&mut stdio, 0).is_err() || stdio.iter().any(|entry| entry.revents & 32 != 0) {
-        if stdio[0].revents & 32 != 0 {
+    const POLLNVAL: i16 = 32;
+    if poll_fds(&mut stdio, 0).is_err() || stdio[0].revents & POLLNVAL != 0 {
+        if stdio[0].revents & POLLNVAL != 0 {
             let _ = write_fd(2, b"write() failed: Bad file descriptor\n");
         }
         return 1;
     }
+    // A caller may legitimately discard stderr. Keep fd 2 from being
+    // reused by a later open of a source, seed or staging file.
+    let _stderr = if stdio[1].revents & POLLNVAL != 0 {
+        let Ok(null) = device("/dev/null", 3) else {
+            return 1;
+        };
+        if rustix::stdio::dup2_stderr(&null).is_err() {
+            return 1;
+        }
+        Some(null)
+    } else {
+        None
+    };
     if set_dumpable_behavior(DumpableBehavior::NotDumpable).is_err() {
         let _ = writeln!(io::stderr(), "entropy: cannot suppress core dumps");
         return 1;

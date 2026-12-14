@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-changed=platform/jitter.c");
     println!("cargo:rerun-if-changed=platform/vendor");
     println!("cargo:rerun-if-env-changed=CC");
+    println!("cargo:rerun-if-env-changed=RUSTC_LINKER");
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("musl") {
         // Like components/uci: static musl, direct libc entry, outline atomics.
         println!("cargo:rustc-link-arg-bins=-Wl,-u,getauxval");

@@ -20,26 +20,27 @@ enum Failure {
     Wait(Errno),
 }
 
-enum Jitter {}
-struct Conditioned<'a>(&'a [u8; 64]);
-
-// Compatibility estimate: 64 conditioned bytes for at most 32 bytes of
-// claimed entropy. A health success is NOT a minimum-entropy assessment.
-// There is deliberately no constructor for a positive-credit operation.
-struct Unassessed {
-    _upstream_ceiling_bits: u16,
+// The upstream estimate is a sizing input, never a request to the
+// kernel. A complete feed uses twice this many conditioned bytes.
+struct UpstreamClaim(u16);
+impl UpstreamClaim {
+    const fn bytes_at_double_sampling(self) -> usize {
+        self.0 as usize / 8 * 2
+    }
 }
-impl Unassessed {
-    const JITTER: Self = Self {
-        _upstream_ceiling_bits: 32 * 8,
-    };
-    fn check<'a>(
-        &self,
-        storage: &'a mut Secret<Jitter, 64>,
-        gather: Collect,
-    ) -> std::result::Result<Conditioned<'a>, Failure> {
-        gather(&mut storage.bytes).map_err(Failure::Source)?;
-        Ok(Conditioned(&storage.bytes))
+const FEED: usize = UpstreamClaim(256).bytes_at_double_sampling();
+
+enum Jitter {}
+// No numeric credit field or raw-sample constructor. The only possible
+// disposition of an unassessed block is uncredited mixing or destruction.
+struct Conditioned<'a>(&'a [u8; FEED]);
+impl<'a> Conditioned<'a> {
+    fn gather(
+        storage: &'a mut Secret<Jitter, FEED>,
+        collect: Collect,
+    ) -> std::result::Result<Self, Failure> {
+        collect(&mut storage.bytes).map_err(Failure::Source)?;
+        Ok(Self(&storage.bytes))
     }
 }
 
@@ -52,7 +53,7 @@ fn feed_until_ready(
         {
             // In particular, attempt the first feed even on a warm boot.
             let mut storage = Secret::empty();
-            let block = Unassessed::JITTER.check(&mut storage, gather)?;
+            let block = Conditioned::gather(&mut storage, gather)?;
             mix(block).map_err(Failure::Mix)?;
         }
         if wait().map_err(Failure::Wait)? == Readiness::Ready {
