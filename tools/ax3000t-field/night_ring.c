@@ -198,6 +198,7 @@ int main(int argc,char **argv) {
     else if (!strcmp(argv[3],"slots")) slots();
     else if (!strcmp(argv[3],"pressure")) pressure(0);
     else if (!strcmp(argv[3],"rescue")) pressure(1);
+    else if (!strcmp(argv[3],"fragments")) fragments();
     else return 4;
     close(sock);
     return 0;

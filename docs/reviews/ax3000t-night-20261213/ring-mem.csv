@@ -1395,3 +1395,15 @@ r1-rescue4M,end,24000,2236,2236,6280,3188,7
 r1-rescue5V,base,0,40,40,440,40,7
 r1-rescue5V,held,24000,5928,5928,6328,1598,8
 r1-rescue5V,end,24000,2240,2240,6280,3192,7
+k1-fragments0V,base,0,40,40,440,41,7
+k1-fragments0V,end,336,96,96,520,76,7
+k1-fragments1V,base,0,40,40,440,40,7
+k1-fragments1V,end,336,96,96,496,74,7
+k1-fragments2V,base,0,40,40,440,40,7
+k1-fragments2V,end,336,96,96,496,75,7
+k1-fragments3M,base,0,40,40,440,40,7
+k1-fragments3M,end,336,80,80,520,70,7
+k1-fragments4M,base,0,40,40,440,40,7
+k1-fragments4M,end,336,80,80,480,70,7
+k1-fragments5V,base,0,40,40,440,41,7
+k1-fragments5V,end,336,96,96,496,76,7

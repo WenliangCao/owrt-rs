@@ -53,3 +53,9 @@ for phase in pilot controls limits pressure rescue; do
     sh tools/ax3000t-field/night_ring.sh "$IMAGE" "$CANDIDATE" "$OUT/$phase" "$phase" || exit
 done
 ```
+
+## J6 · 模拟内核分段
+
+还需覆盖 `8d9c76b4` 的完整行直传。用 `night_lab.sh` 私有 FIFO，比对 `/dev/mock` 与 `/proc/kmsg` 的设备号、inode 和管道类型，只写私有 `/dev/mock`。初始一条普通日志，随后 79 种拆分位置，每次写半行后读取末项，再补齐并复核。一次额外写 256 条合成行，超过 4096 B 内部块。预期无提前提交、丢失、拆行或错序。每行 `<14>` 加 75 B 正文和换行，计 80 B，每树不到 30 KiB，45 秒截止，先 VV 后 VMMV，主机功能验证。
+
+`k1-fragments` 六树均通过。每树 79 个未完成检查仍读到上一条，补齐 79 次均读到新末项，随后连续全读 80 和 336 条。每次分段间留 10 ms，无法断言每次拆分都对应内核两次独立 read。20,480 B 批写必须经过多个 4 KiB 缓冲。保留当前实现，未量真实内核日志性能。复跑用上方脚本的 `fragments` 模式。私有运行目录共 99 个隔离实例的记录，其中一次预试启动失败已单列。

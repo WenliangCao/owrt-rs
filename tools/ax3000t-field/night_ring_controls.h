@@ -272,3 +272,38 @@ static void pressure(int rescue) {
     try_full_read(0);
     memory("end");
 }
+
+/* Only feed the private FIFO created by night_lab.sh. Never open the kernel log. */
+static void fragments(void) {
+    struct stat mock,bound;
+    int pipe_fd=open("/dev/mock",O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
+    check(pipe_fd>=0 && !fstat(pipe_fd,&mock) && S_ISFIFO(mock.st_mode));
+    check(!stat("/proc/kmsg",&bound) && bound.st_dev==mock.st_dev && bound.st_ino==mock.st_ino);
+    char chunk[256*80];
+    for (int i=0;i<256;++i) {
+        char *line=chunk+i*80;
+        memcpy(line,"<14>",4);
+        message(line+4,i+81);
+        line[79]='\n';
+    }
+    fill(1);
+    for (int i=1;i<80;++i) {
+        char line[80]="<14>";
+        message(line+4,i+1);
+        line[79]='\n';
+        check(write(pipe_fd,line,i)==i);
+        usleep(10000);
+        query(1,0);
+        check(write(pipe_fd,line+i,80-i)==80-i);
+        ++sent;
+        usleep(10000);
+        query(1,0);
+    }
+    query(0,0);
+    check(write(pipe_fd,chunk,sizeof chunk)==sizeof chunk);
+    sent+=256;
+    usleep(20000);
+    query(0,0);
+    close(pipe_fd);
+    memory("end");
+}

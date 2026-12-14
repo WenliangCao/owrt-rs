@@ -2,7 +2,7 @@
 # Run only on the separate arm64 Linux lab host. Paths refer to trusted inputs.
 set -eu
 [ "$(uname -sm)" = 'Linux aarch64' ]
-[ "$#" -eq 4 ] || { echo 'night_ring.sh release-root logd-rs fresh-output pilot|measure|controls|limits|pressure|rescue' >&2; exit 2; }
+[ "$#" -eq 4 ] || { echo 'night_ring.sh release-root logd-rs fresh-output pilot|measure|controls|limits|pressure|rescue|fragments' >&2; exit 2; }
 image=$(realpath "$1"); candidate=$(realpath "$2"); phase=$4
 here=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 umask 077
@@ -61,7 +61,7 @@ limits)
             j=$((j+1))
         done
     done;;
-pressure|rescue)
+pressure|rescue|fragments)
     j=0
     for v in V V V M M V; do
         run "$phase$j$v" "$v" 2048

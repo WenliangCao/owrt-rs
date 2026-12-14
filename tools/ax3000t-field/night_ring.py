@@ -34,7 +34,7 @@ def rows(name):
 
 def publish(private):
     data = defaultdict(list)
-    for phase in ['pre0', 'pre1', 'pre2', 'm1', 'c1', 'l1', 'p1', 'r1']:
+    for phase in ['pre0', 'pre1', 'pre2', 'm1', 'c1', 'l1', 'p1', 'r1', 'k1']:
         root = private / phase
         if phase != 'pre0':
             for line in (root/'sums').read_text().splitlines():
@@ -131,7 +131,7 @@ def verify():
         if trial:
             assert key.startswith('m1-') and 1<=trial<=8
             samples[n,lines][key[3:]].append(r)
-    assert len(reads)==4342
+    assert len(reads)==5302
     print('verified',len(reads),'reads',sum(int(r['got']) for r in reads),'records')
     schedule_map = {name[1:]:side for name,_,_,_,_,side in schedule()}
     assert [k[3:] for k in runs if k.startswith('m1-')]==list(schedule_map)
@@ -158,7 +158,7 @@ def verify():
             if r['mark']==mark:
                 vectors[int(r['sent'])].append(int(r['anon_kib']))
         print(mark,'anon KiB by input',{n:(min(v),max(v)) for n,v in vectors.items()})
-    assert len(runs)==93 and len(rows('ring-follow'))==8
+    assert len(runs)==99 and len(rows('ring-follow'))==8
     jumps = {r['run']:r for r in rows('ring-jump')}
     assert len(jumps)==4
     for run in runs:
@@ -210,7 +210,10 @@ def verify():
             assert bus[:-1]==status[:-1] and bus[-1][:-1]==status[-1][:-1]
             assert [v[:4] for v in attempts]==expected
             assert all(t>=deadline*10**9 for _,_,rc,_,t in attempts if rc==14)
-    print('J3/J4/J5 OK')
+        if run.startswith('k1-'):
+            observed = [(int(r['sent']),int(r['lines'])) for r in reads if r['run']==run]
+            assert observed==[(n,1) for i in range(1,80) for n in (i,i+1)]+[(80,0),(336,0)]
+    print('J3/J4/J5/J6 OK')
 
 
 if __name__=='__main__':
