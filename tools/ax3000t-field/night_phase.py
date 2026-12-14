@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import subprocess as sp
 import sys
@@ -18,7 +19,7 @@ import socket, sys
 s = socket.socket(socket.AF_INET6)
 s.bind((sys.argv[1], int(sys.argv[2])))
 s.listen(4)
-for _ in range(40):
+for _ in range(170):
     c, _ = s.accept()
     with c:
         c.settimeout(1)
@@ -71,6 +72,24 @@ def link_state():
     return 'tentative' if any(v & 0x40 for v in states) else 'ready'
 
 
+def advertisement(packet):
+    """Reduce the private odhcpd fixture's RA to flags and lifetimes only."""
+    flags = packet[5] & 0xc0
+    router = int.from_bytes(packet[6:8], 'big')
+    options = []
+    pos = 16
+    while pos < len(packet):
+        if pos + 2 > len(packet) or not packet[pos+1]:
+            raise ValueError('invalid RA option')
+        size = packet[pos+1]*8
+        if pos + size > len(packet):
+            raise ValueError('short RA option')
+        if packet[pos] in (3, 25, 31):
+            options.append([packet[pos], int.from_bytes(packet[pos+4:pos+8], 'big')])
+        pos += size
+    return [flags, router, options]
+
+
 def echo(src):
     try:
         with socket.socket(socket.AF_INET6) as sock:
@@ -117,9 +136,12 @@ def main(root, variant, profile):
             or any((root/'etc/config').iterdir()) or (root/'dev/watchdog').exists()
             or (root/'tmp/run/ubus/ubus.sock').exists()):
         raise SystemExit(125)
-    if profile not in {'early', 'late', 'dad', 'slaac', 'ia', 'lateia', 'lateslaac'}:
+    proto = profile.startswith('proto')
+    mode = profile.removeprefix('proto')
+    delayed = ('managed', 'unmanaged', 'single', 'zero', 'default', 'nodns', 'keep')
+    if mode not in {*delayed, 'stock', 'steady', 'skip', 'nodad', 'early', 'late', 'dad', 'slaac', 'ia', 'lateia', 'lateslaac'}:
         raise SystemExit(2)
-    os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', INTERFACE='trial')
+    os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin')
     # Link-local DAD on the peer begins only after both veth ends are up.
     run('ip', 'link', 'set', 'lo', 'up')
     run('ip', 'link', 'add', 'trial0', 'type', 'veth', 'peer', 'name', 'trial1')
@@ -139,29 +161,40 @@ def main(root, variant, profile):
     echoer = spawn(*peer, 'python3', '-IBc', ECHO, PEER, str(PORT))
     conf = Path('/proc/sys/net/ipv6/conf/trial0')
     (conf/'accept_ra').write_text('0')
-    (conf/'dad_transmits').write_text('5' if profile == 'dad' else '1')
+    (conf/'dad_transmits').write_text({'dad': '5', 'nodad': '0'}.get(mode, '1'))
     for folder in ('hosts', 'pio', 'resolv.conf.d'):
         (root/'tmp'/folder).mkdir()
     slaac = profile.endswith('slaac')
-    (root/'tmp/dhcp').write_text(SERVER.format(dhcp='disabled' if slaac else 'server',
+    phased = mode in delayed
+    flags = not slaac and mode != 'unmanaged'
+    server_config = SERVER.format(dhcp='disabled' if slaac else 'server',
         slaac=0 if profile.endswith('ia') else 1,
-        flag='none' if slaac else 'managed-config', other='none' if slaac else 'other-config'))
-    (root/'etc/config/network').write_text("config interface 'trial'\n option device 'trial0'\n option proto 'night'\n")
+        flag='managed-config' if flags else 'none', other='other-config' if flags else 'none')
+    if mode == 'nodns':
+        server_config += " option ra_dns '0'\n"
+    (root/'tmp/dhcp').write_text(server_config.replace("option ra 'server'", "option ra 'disabled'")
+                                 if phased else server_config)
+    config = "config interface 'trial'\n option device 'trial0'\n"
+    if proto:
+        config += " option proto dhcpv6\n option reqprefix no\n option ra_holdoff 60\n option auto 0\n"
+    else:
+        config += " option proto night\n"
+    (root/'etc/config/network').write_text(config)
     hook = root/'tmp/report6'
     hook.write_text(HOOK)
     hook.chmod(0o755)
     (root/'tmp/hooks').touch()
-    bus = spawn('chroot', root, '/tmp/test/ubusd-rs')
+    bus = spawn('chroot', root, '/sbin/ubusd' if variant == 'R' else '/tmp/test/ubusd-rs')
     time.sleep(0.5)
     run('ip', 'link', 'set', 'trial0', 'up')
     net = spawn('chroot', root, '/sbin/netifd', '-S')
     time.sleep(2.2)
     up = json.loads(run('chroot', root, 'ubus', 'call', 'network.interface.trial', 'status'))['up']
-    if not up or (conf/'accept_ra').read_text().strip() != '0':
+    if up == proto or (conf/'accept_ra').read_text().strip() != '0':
         raise SystemExit(125)
     server_cmd = [*peer, 'chroot', root, '/usr/sbin/odhcpd', '-u', '-f', '-c', '/tmp']
     server = None
-    if not profile.startswith('late'):
+    if not mode.startswith('late'):
         started = clock()
         server = spawn(*server_cmd)
         time.sleep(1)
@@ -172,7 +205,24 @@ def main(root, variant, profile):
     record = dict(profile=profile, variant=variant, link=link_state(),
                   dad=int((conf/'dad_transmits').read_text()), points=[], events=[], callbacks=[])
     start = clock()
-    client = spawn('chroot', root, client_exe, '-m60', '-s', '/tmp/report6', 'trial0')
+    if phased:
+        listener = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b'trial0\0')
+        listener.setblocking(False)
+        record['ra'] = []
+    if proto or phased or mode in ('steady', 'skip'):
+        record['tcp'] = []
+    if proto:
+        run('chroot', root, 'ubus', 'call', 'network.interface.trial', 'up')
+    else:
+        os.environ['INTERFACE'] = 'trial'
+        record['holdoff'] = {'zero': 0, 'default': 3}.get(mode, 60)
+        options = ['-m' + str(record['holdoff'])]
+        if mode == 'keep':
+            options.append('-L')
+        client = spawn('chroot', root, client_exe, *options, '-s', '/tmp/report6', 'trial0')
+        client_pid = client.pid
+    check = start
     prev = None
     last = start
     gap = 0
@@ -188,7 +238,50 @@ def main(root, variant, profile):
         if not server and now-start >= 2:
             started = clock()
             server = spawn(*server_cmd)
+        if phased:
+            for _ in range(32):
+                try:
+                    packet = listener.recv(2048)
+                except BlockingIOError:
+                    break
+                if packet[0] == 134:
+                    record['ra'].append([round((now-start)*1000), *advertisement(packet)])
+        if phased and now-start >= (2.25 if mode == 'single' else 3) and 'hup' not in record:
+            (root/'tmp/dhcp').write_text(server_config)
+            server.send_signal(signal.SIGHUP)
+            record['hup'] = round((now-start)*1000)
+        if mode in ('steady', 'skip') and now-start >= 8 and 'change' not in record:
+            (conf/'dad_transmits').write_text('0' if mode == 'skip' else '1')
+            record['change'] = [round((now-start)*1000), int((conf/'dad_transmits').read_text())]
+        if 'tcp' in record and now >= check:
+            rows = Path('/proc/net/if_inet6').read_text().splitlines()
+            flags = [int(v[4], 16) for v in map(str.split, rows) if v[5] == 'trial0' and v[3] == '00']
+            record['tcp'].append([round((now-start)*1000), echo(None), len(flags),
+                                  sum(bool(f & 0x40) for f in flags), sum(not (f & 0x48) for f in flags)])
+            check = now + 0.2
         if now-start >= probe:
+            if proto:
+                # Hash the sole supervised client's image and verify its actual flags.
+                # C forks a sleeping child with identical argv. Only count netifd's children.
+                children = Path(f'/proc/{net.pid}/task/{net.pid}/children').read_text().split()
+                candidates = []
+                for child in children:
+                    cmd = Path(f'/proc/{child}/cmdline')
+                    try:
+                        if cmd.read_bytes().split(b'\0')[0].split(b'/')[-1] == b'odhcp6c':
+                            candidates.append(cmd)
+                    except FileNotFoundError:
+                        continue
+                if len(candidates) != 1:
+                    raise RuntimeError(f'expected one supervised client, got {len(candidates)}')
+                args = candidates[0].read_bytes().split(b'\0')
+                if not {b'-m60', b'/lib/netifd/dhcpv6.script', b'trial0'}.issubset(args):
+                    raise RuntimeError('incorrect flags')
+                pid = int(candidates[0].parent.name)
+                if probe == 2:
+                    client_pid = pid
+                elif client_pid != pid:
+                    raise RuntimeError('client restarted')
             row = snapshot(root)
             row.update(s=probe, begin=round((now-start)*1000), end=round((clock()-start)*1000))
             record['points'].append(row)
@@ -201,13 +294,22 @@ def main(root, variant, profile):
         t, action, ia, ra, routes = line.split()
         record['callbacks'].append([round((float(t)-start)*1000), action, int(ia), int(ra), int(routes)])
     record['hashes'] = {key: digest(f'/proc/{process.pid}/exe') for key, process in
-                        [('bus', bus), ('client', client), ('net', net), ('server', server)]}
+                        [('bus', bus), ('net', net), ('server', server)]}
+    record['hashes']['client'] = digest(f'/proc/{client_pid}/exe')
     record['hashes']['hook'] = digest(root/'lib/netifd/dhcpv6.script')
     if echoer.poll() is not None or (conf/'accept_ra').read_text().strip() != '0':
         raise SystemExit(125)
-    client.terminate()
-    record['exit'] = client.wait(timeout=4)
-    record['rs_errors'] = None  # Controller reconciles stderr separately.
+    if proto:
+        record['hashes']['proto'] = digest(root/'lib/netifd/proto/dhcpv6.sh')
+        run('chroot', root, 'ubus', 'call', 'network.interface.trial', 'down')
+        for _ in range(40):
+            if not Path(f'/proc/{client_pid}').exists():
+                break
+            time.sleep(0.1)
+        record['gone'] = not Path(f'/proc/{client_pid}').exists()
+    else:
+        client.terminate()
+        record['exit'] = client.wait(timeout=4)
     print(json.dumps(record, separators=(',', ':')))
 
 
