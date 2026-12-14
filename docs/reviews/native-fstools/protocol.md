@@ -44,3 +44,15 @@ one stock APK, not one whole additional Rust binary.
   upgrade, sentinel recovery, permission/IO failure, refusal and reset,
   including interrupted transitions. No device passthrough, persistent user
   storage, deployed image, router access, or firmware acceptance.
+
+## Post hoc diagnostic, not part of the gates above
+
+In the first four groups of the pre-optimization trial, Rust's *second*
+batch of 16 refusals consumed less guest CPU than its first batch of eight.
+Before collecting the diagnostic, fix the experiment: five fresh guest
+pairs with alternating C/R order, same provisioned warm-boot snapshot,
+first eight then 16, eight, 16, eight. Compare the first eight with the
+last eight and check whether doubling work behaves as expected after
+the first batch (second 16 versus preceding eight). Include all batches.
+No change to the original samples or threshold. No new speed claim:
+file cache, TCG translation and scheduling all remain possible factors.

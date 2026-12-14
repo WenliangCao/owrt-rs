@@ -95,7 +95,7 @@ def new_gpt(work):
         f.write(header(size - 1, 1, size - 33))
 
 
-def make_root(work, candidate=None, additions=None):
+def make_root(work, candidate=None, additions=None, *, entry=HERE / "guest-boot.sh"):
     root = work / "root"
     for d in "bin sbin etc tmp sys proc dev lib mnt rom overlay stage".split():
         (root / d).mkdir(parents=True)
@@ -117,7 +117,7 @@ def make_root(work, candidate=None, additions=None):
                  "basename dirname sed rmdir").split():
         (root / "bin" / name).symlink_to("busybox")
     (root / "lib/ld-musl-aarch64.so.1").symlink_to("libc.so")
-    (root / "run").write_bytes((HERE / "guest-boot.sh").read_bytes())
+    (root / "run").write_bytes(entry.read_bytes())
     (root / "run").chmod(0o755)
     (root / "etc/rom-proof").write_text("stock\n")
     (root / "owrt-guest-fstools").touch()

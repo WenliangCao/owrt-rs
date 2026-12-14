@@ -80,7 +80,7 @@ def evaluate(rounds):
     return output
 
 
-def compare(work, release, counters_only=False):
+def inputs_for(release):
     import guest
     inputs = {"measure": release / "measure"}
     for language in ("C", "R"):
@@ -89,6 +89,12 @@ def compare(work, release, counters_only=False):
             meter = release / ("meter-" + (name if language == "C" else "rust"))
             inputs[f"{language}/{name}"] = source
             inputs[f"meter/{language}/{name}"] = meter
+    return inputs
+
+
+def compare(work, release, counters_only=False):
+    import guest
+    inputs = inputs_for(release)
     image = guest.make_root(work, additions=inputs)
     (work / "ramdisk").write_bytes(guest.initramfs(image))
     guest.boot(work, "provision", "c")
