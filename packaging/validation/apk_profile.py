@@ -89,7 +89,7 @@ def write_list(files, name, add=(), remove=()):
     listing.write_text("".join(f"{line}\n" for line in sorted(lines)))
 
 
-def package(root, host, files, out, meta, version, epoch):
+def package(root, host, files, out, meta, version, epoch, *, lifecycle=None):
     """Same owner, same untouched files and dependencies, new local build."""
     for path in [files, *files.rglob("*")]:
         original = root / path.relative_to(files)
@@ -107,13 +107,14 @@ def package(root, host, files, out, meta, version, epoch):
     cmd = [host / "bin/fakeroot", "--", apk, "mkpkg", "--files", files, "--output", output]
     for key, value in info.items():
         cmd.extend(["--info", f"{key}:{value}"])
-    if meta["P"] == UBOX:
+    if meta["P"] == UBOX or lifecycle is not None:
+        source_version = STOCK_VERSION if lifecycle is None else lifecycle
         # Preserve the package lifecycle; do not execute any script here.
         scripts = root / "lib/apk/db/scripts.tar.gz"
         require(digest(scripts) == SCRIPTS, "unrecognized lifecycle scripts")
         with tarfile.open(scripts) as archive:
             for action in ("pre-deinstall", "post-upgrade"):
-                entry, = [e for e in archive if e.name.startswith(f"ubox-{STOCK_VERSION}.")
+                entry, = [e for e in archive if e.name.startswith(f"{meta['P']}-{source_version}.")
                           and e.name.endswith("." + action)]
                 target = files.parent / action
                 target.write_bytes(archive.extractfile(entry).read())
