@@ -1,0 +1,16 @@
+# /etc/preinit sources us from ROM BEFORE 80_mount_root. Defer the
+# selection until the hook runs, when the writable overlay is visible.
+do_urandom_seed() {
+    if [ -L /usr/libexec/owrt-entropy/current/load-urandom-seed ]; then
+        /usr/libexec/owrt-entropy/current/load-urandom-seed || :
+    else
+        # The unmodified original registers a hook. It must not add itself
+        # again, or redefine this dispatch function in the caller's shell.
+        (
+            boot_hook_add() { :; }
+            . /usr/libexec/owrt-entropy/current/81_urandom_seed
+            do_urandom_seed
+        ) || :
+    fi
+}
+boot_hook_add preinit_main do_urandom_seed

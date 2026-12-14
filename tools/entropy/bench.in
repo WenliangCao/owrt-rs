@@ -1,0 +1,39 @@
+#!/bin/sh
+[ -f /etc/entropy-disposable ] && [ -f /run-case ] || exit 91
+set -e
+cp -a /etc /mnt/etc
+mount --bind /mnt/etc /etc
+/probe freq
+# All selections happen outside the measured intervals. Restore the
+# actual release file layout for A: do not charge the original preinit
+# the fallback dispatch or extra subshell introduced by B.
+base=/usr/libexec/owrt-entropy
+entries="/sbin/urngd /usr/bin/getrandom /sbin/urandom_seed /lib/preinit/81_urandom_seed"
+mkdir /tmp/dual
+for entry in $entries; do cp -a "$entry" /tmp/dual/; done
+choose() {
+    for entry in $entries; do
+        rm "$entry"
+        cp -a "/tmp/dual/${entry##*/}" "$entry"
+    done
+    owrt-select-entropy "$1"
+    if [ "$1" = stock ]; then
+        for entry in $entries; do
+            rm "$entry"
+            cp -a "$base/stock/${entry##*/}" "$entry"
+        done
+    fi
+}
+for block in 0 1 2; do
+    slot=0
+    for variant in 0 1 1 0; do
+        if [ "$variant" = 0 ]; then
+            choose stock
+        else
+            choose native
+        fi
+        /probe cost "$variant" "$block" "$slot"
+        slot=$((slot + 1))
+    done
+done
+echo 'LAB measured' >&3

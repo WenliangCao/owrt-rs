@@ -1,0 +1,32 @@
+#!/bin/sh
+[ -f /etc/entropy-disposable ] || exit 91
+. /lib/functions/preinit.sh
+boot_hook_init preinit_main
+if [ "$#" = 1 ]; then
+    # Change selection AFTER sourcing the 81 hook, as a pivot would.
+    mkdir -p /tmp/audit
+    cat >/tmp/audit/uci <<'WRAP'
+#!/bin/sh
+: >/tmp/called-uci
+exec /sbin/uci "$@"
+WRAP
+    chmod 755 /tmp/audit/uci
+    rm -f /tmp/called-uci
+    PATH=/tmp/audit:$PATH
+    export PATH
+    goal=$1
+    mock_mount() { owrt-select-entropy "$goal" || exit 96; }
+    boot_hook_add preinit_main mock_mount
+fi
+. /lib/preinit/81_urandom_seed
+[ "$preinit_main_hook" = "${goal:+mock_mount }do_urandom_seed" ] || exit 92
+boot_run_hook preinit_main
+[ "$PI_RAN_do_urandom_seed" = 1 ] || exit 93
+if [ "$#" = 1 ]; then
+    if [ "$goal" = stock ]; then
+        [ -f /tmp/called-uci ] || exit 94
+    else
+        [ ! -f /tmp/called-uci ] || exit 95
+    fi
+    echo "LAB pivot $goal" >&3
+fi

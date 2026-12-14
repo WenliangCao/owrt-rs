@@ -1,0 +1,22 @@
+#!/bin/sh
+# Test-only --wrap counters. No random bytes leave this guest.
+[ -f /etc/entropy-disposable ] && [ -f /run-case ] || exit 91
+set -e
+cp -a /etc /mnt/etc
+mount --bind /mnt/etc /etc
+echo 'config system' >/etc/config/system
+report() {
+    label=$1
+    shift
+    "$@" >/dev/null 2>/tmp/direct
+    line=$(grep -E '^DIRECT [0-9]+ [0-9]+$' /tmp/direct)
+    set -- $line
+    [ "$#" = 3 ]
+    echo "LAB allocation $label $2 $3" >&3
+}
+report C /count-c/getrandom 512
+report Rust /count-r/getrandom 512
+report create /count-r/urandom_seed
+report keep /count-r/urandom_seed
+report preinit /count-r/load-urandom-seed
+echo 'LAB counted' >&3

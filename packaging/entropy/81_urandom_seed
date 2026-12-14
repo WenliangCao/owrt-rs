@@ -1,0 +1,6 @@
+# Called by /etc/preinit after 80_mount_root. A seed is supplemental,
+# never a prerequisite for recovery or a reason to block preinit.
+do_urandom_seed() {
+    /usr/libexec/owrt-entropy/native/load-urandom-seed || :
+}
+boot_hook_add preinit_main do_urandom_seed
