@@ -71,13 +71,20 @@ impl Running {
         self.stop = Stop::Grace(now.later(GRACE));
     }
 
-    fn supersede(&mut self, now: Time, next: Action) -> Option<Plan> {
+    fn supersede(&mut self, now: Time, next: Action, view: View<'_>) -> Option<Plan> {
         if matches!(self.stop, Stop::None | Stop::Drain(_)) {
-            if self.plan.action == Action::Bound && next == Action::Router {
-                // A launched bound may already have performed down + setup.
-                // Keep the new snapshot as ra-updated. Give the first setup
-                // one RA accumulation window, never extended by later RAs.
-                if matches!(self.stop, Stop::None) {
+            if self.plan.action == Action::Bound
+                && matches!(
+                    next,
+                    Action::Router | Action::Updated | Action::Reconfigured
+                )
+            {
+                // A launched bound may already have published the address.
+                // A refresh must not inherit its teardown. Allow one shared
+                // drain window for setup, but never delay a lease withdrawal.
+                if next != Action::Router && view.has_withdrawal(now) {
+                    self.terminate(now);
+                } else if matches!(self.stop, Stop::None) {
                     self.stop = Stop::Drain(now.later(ACCUMULATE));
                 }
                 return None;
@@ -159,7 +166,10 @@ impl Hooks {
         device: &str,
     ) -> io::Result<()> {
         self.reap(now)?;
-        let running = self.active.as_mut().and_then(|r| r.supersede(now, action));
+        let running = self
+            .active
+            .as_mut()
+            .and_then(|r| r.supersede(now, action, view));
         let old = self.pending.take().map(|q| q.plan).or(running);
         let plan = Plan::new(now, action, timing, old);
         if self.active.is_none() && plan.due <= now {

@@ -47,6 +47,12 @@ impl<'a> View<'a> {
             ra,
         }
     }
+    pub fn has_withdrawal(self, now: Time) -> bool {
+        self.leases.is_some_and(|l| {
+            l.addresses.iter().any(|a| a.lifetime.valid.at() <= now)
+                || l.delegated.iter().any(|p| p.lifetime.valid.at() <= now)
+        })
+    }
     pub fn snapshot(self) -> Snapshot {
         Snapshot {
             source: self.source,

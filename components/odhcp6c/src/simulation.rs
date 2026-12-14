@@ -758,17 +758,12 @@ fn router_restart_pairing_does_not_cross_reset_or_withdrawal() {
     }
 }
 
-#[test]
-fn running_bound_does_not_replay_teardown_on_router_refresh() {
-    use rustix::fs::{CWD, Mode, mkfifoat};
-    use std::{fs, io::Write, os::unix::fs::PermissionsExt, time::Duration};
+fn blocking_callback(name: &str) -> std::path::PathBuf {
+    use std::{fs, os::unix::fs::PermissionsExt};
 
-    let root = std::env::temp_dir().join(format!("odhcp6c-refresh-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("odhcp6c-{name}-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let script = root.join("callback");
-    let log = root.join("callback.out");
-    let ready = root.join("callback.ready");
-    let fifo = root.join("callback.wait");
     fs::write(
         &script,
         r#"#!/bin/sh
@@ -787,6 +782,32 @@ fi
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
 
+    root
+}
+
+fn block_bound(fifo: &std::path::Path) -> File {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    mkfifoat(CWD, fifo, Mode::RUSR | Mode::WUSR).unwrap();
+    File::options().read(true).write(true).open(fifo).unwrap()
+}
+
+fn wait_for_bound(ready: &std::path::Path) {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    while !ready.exists() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn running_bound_does_not_replay_teardown_on_router_refresh() {
+    use std::{fs, io::Write};
+    let root = blocking_callback("refresh");
+    let script = root.join("callback");
+    let log = root.join("callback.out");
+    let ready = root.join("callback.ready");
+    let fifo = root.join("callback.wait");
     for (mode, flags, preference, metric) in [
         ("fast", "-m60", 0xc8, Some(384)),
         ("fast", "-m0", 0xc0, Some(512)),
@@ -807,23 +828,12 @@ fi
         d.hooks.finish_test_child();
         io.dhcp.push_back(lease(&d, &io, 9, 255));
         run(&mut d, &mut io, 5);
-        let mut gate = (mode != "fast").then(|| {
-            mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
-            fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&fifo)
-                .unwrap()
-        });
+        let mut gate = (mode != "fast").then(|| block_bound(&fifo));
         io.dhcp.push_back(lease(&d, &io, 9, 0));
         run(&mut d, &mut io, 6);
         if gate.is_some() {
             // The first setup was observed, but the child has NOT exited.
-            let start = std::time::Instant::now();
-            while !ready.exists() {
-                assert!(start.elapsed() < Duration::from_secs(5));
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            wait_for_bound(&ready);
         } else {
             d.hooks.finish_test_child();
         }
@@ -907,4 +917,81 @@ fi
         fs::remove_file(&log).unwrap();
     }
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn renew_during_bound_does_not_replay_teardown() {
+    use std::{fs, io::Write};
+    for mode in ["pending", "finished", "running", "stuck", "zero", "partial"] {
+        let root = blocking_callback(mode);
+        let mut c = config(if mode == "partial" { "-P56:23" } else { "-m60" });
+        c.script = Some(root.join("callback").to_str().unwrap().to_owned());
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        let mut gate = matches!(mode, "running" | "stuck" | "zero" | "partial")
+            .then(|| block_bound(&root.join("callback.wait")));
+        let t = if mode == "pending" {
+            // The original bound is still waiting for its peer at t=12.
+            3
+        } else {
+            d.service_hooks(Time(12_000));
+            if gate.is_some() {
+                wait_for_bound(&root.join("callback.ready"));
+            } else {
+                d.hooks.finish_test_child();
+            }
+            13
+        };
+        let signals = Signals {
+            renew: true,
+            ..Default::default()
+        };
+        assert!(tick(&mut d, &mut io, t, signals));
+        assert_eq!(sent(&io), [1, 3, 5]);
+        let mut response = reply(&io, 9, 0);
+        let valid = if mode == "zero" { 0 } else { 200 };
+        ia(&mut response, d.client.identity.iaid.0, false, valid);
+        if mode == "partial" {
+            ia(&mut response, 0x23, true, 0);
+        }
+        io.dhcp.push_back(response);
+        run(&mut d, &mut io, t + 1);
+        assert_eq!(d.client.is_bound(), mode != "zero");
+        match mode {
+            "running" => writeln!(gate.as_mut().unwrap(), "done").unwrap(),
+            "stuck" | "zero" | "partial" => {
+                assert_eq!(d.hooks.next(), Time(15_000));
+                d.service_hooks(Time(15_000));
+                if mode == "stuck" {
+                    assert_eq!(d.hooks.next(), Time(16_000));
+                    d.service_hooks(Time(16_000));
+                }
+                assert_eq!(d.hooks.next(), NEVER);
+            }
+            _ => (),
+        }
+        drop(gate);
+        d.hooks.finish_test_child();
+        if mode == "running" {
+            assert!(root.join("callback.finished").exists());
+        }
+        let dispatched = match mode {
+            "stuck" => 16,
+            "zero" | "partial" => 15,
+            _ => t + 1,
+        };
+        d.service_hooks(Time(dispatched * 1000));
+        d.hooks.finish_test_child();
+        let events = fs::read_to_string(root.join("callback.out")).unwrap();
+        let initial = "bound|2001:db8::23/128,40,90,30,70|\n";
+        let expected = match mode {
+            "pending" => "bound|2001:db8::23/128,100,200,40,80|\n".to_owned(),
+            "zero" => format!("{initial}updated||\n"),
+            "partial" => format!("{initial}updated|2001:db8::23/128,99,199,39,79|\n"),
+            "stuck" => format!("{initial}updated|2001:db8::23/128,98,198,38,78|\n"),
+            _ => format!("{initial}updated|2001:db8::23/128,100,200,40,80|\n"),
+        };
+        assert_eq!(events, expected, "{mode}");
+        fs::remove_dir_all(root).unwrap();
+    }
 }
