@@ -1,0 +1,126 @@
+# 合同与验证覆盖
+
+基线、依赖图和实验边界见 [README](README.md)。这里的分母是
+[原始定义清单](functions.tsv)的 **139** 个函数（6 个 .c、4 个 .h，含
+进度与 VM 绑定；文件散列见 [inventory.json](inventory.json)），
+不是声称执行过每一条 C 分支。`inventory.py` 用已核验源码包逐文件比对，
+检查每个顶格定义和人工分类计数；源版本改变须重审，不能复用本清单。另检查了
+上游 CMakeLists、示例 `uclient-test.uc`、tests 夹具、libubox 的 usock/ustream、
+ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。这里不把源码检查、
+模型、真实入口差分、SDK/QEMU、整机验收相互折算。
+
+## 定义到行为
+
+下表模块路径相对 `components/uclient/src`。名称见 [cases.tsv](cases.tsv)：
+`differential` 是原 C 与 Rust 分别满足独立断言，并比对请求记录；
+`native-control` 是**只运行新实现**的收紧策略或故障控制。最后两列为 1 才另逐字
+比较 stderr（只去掉 ETA 时钟），不是全量日志相等。每条都检查退出、stdout 与
+目录最终文件内容；有 peer 的包括方法、目标、字段顺序和解码后的上传体；Digest 的
+随机 cnonce 用独立公式核验，不直接比较随机值。HTTP 物理分片、TCP 分组以及
+不同系统库的错误翻译不在相等范围内。两种 ELF 的用例集合、退出、请求数、类型
+及 stderr 断言范围必须一致。
+
+|组/函数数|原职责与 Rust 归属|可执行证据；保留边界|
+|---|---|---|
+|O 3|选项、usage、入口 → `cli/options.rs`、`cli/mod.rs`|`usage` 至 `bad-url`、`permutation`、`long-prefix`、`wget-apk`；19 个长选项、`46cO:P:qsT:U:vY:`，不是 GNU wget 全集|
+|P 7|进度、宽度、速率、完成 → `cli/progress.rs`、`connect::Observer`|`status-lines`、`status-file`、`spider`；独立一秒 tick，不证明所有终端宽度、暂停、宽字符或 ETA 舍入一致|
+|L 5|日志与退出 → `Error`、`cli::Failure`|`verbose-404`、`redaction`、`sink-error`、`short`、`tls-*`；省掉 C 库调试文本和可能泄露凭据的诊断|
+|U 5|地址、认证字段、解码和 setter → `url.rs`|`url-auth`、`ipv6-*`、`get-ok?*`、`validation_is_before_io_and_diagnostics_are_redacted`|
+|N 7|连接、地址族、查询端点 → `connect.rs`、`Response`|`v4-last`、`v6-wrong-family`、`ipv6-*`、双栈 localhost、候选枚举、地址查询；不证明真实 DNS 时限或丢包下的竞速次序|
+|X 3|代理选择与请求目标 → `cli/options.rs`、`request.rs`|`proxy-0..5`、`proxy-basic`、`no-forward-proxy-header`、`tunnel-*`；回环代理仅接受本测试，绝不实际转发|
+|T 11|CA、握手、TLS 回调 → `tls.rs`、`Wire::encrypt`|可信根、缺根、缺中间、过期、错名、PEM/DER、重复 CA、空库、TLS 1.2/1.3、限套件、直连和隧道内外两层 TLS；不代替公网 PKI 或真实设备时钟|
+|A 17|Basic、Digest、随机数、编码 → `auth.rs`|`auth-*`、`no-upload-retry`、`url-auth`、RFC 2617 已知应答、引号与不支持算法；Base64 用 rpcd 原实现，MD5 仅用于兼容摘要|
+|Q 11|请求构造、字段、方法、上传 → `Request`、`send_body`|13 个 `method-*`、7 个 `body-*`、`--post-file*`、`--body-file*`、`reserved-*`、短写、间断读和窗口边界；不模拟 ACK 级回调|
+|D 3|Location 和状态转换 → `Url::redirect`、`Client::execute_with`|`redirect-*`、`relative`、`loop-stop`、`new-origin`、`no-downgrade`；头部缺失、未知状态和超限不继续|
+|R 6|状态行与头 → `response::Head`、`cli::download`|`status-*`、`get-status/204`、`interim`、`header-limit`、歧义头与 bodyless 枚举|
+|B 7|读写就绪、切片、分帧 → `Incoming`、`response::Body`、`cli::copy`|`get-binary`、`get-chunks`、`get-fragment`、`chunk-cut`、`short`、`close`、`extra`、穷举与变异见下|
+|F 3|输出、续传、命名 → `cli/output.rs`|`basename-*`、`cwd`、`two-*`、`overwrite`、`resume*`、`complete`、`wrong-offset-*`、`truncate-200`、`actual-output-range`、`no-unsolicited-416`、三种同名替换|
+|E 24|建立/断开、超时、结束、释放、复位 → `Client`、`Socket`、`Cancel`、`Response`|`timeout-*`、`two-*`、取消前/中、drop 读端、低 FD、SIGTERM、重新选择和回退。语义按同步调用和资源所有权验证，不承诺异步 C 回调顺序|
+|M 21|VM 注册、对象、SSL、读写和回调 → **原件保留**|真实 VM 经保留绑定运行 owut HTTP 函数中的 GET、HEAD、POST、重定向与释放；不是 21 个函数逐一打点，更不代表跑过 owut 主流程|
+|V 6|`pending_bytes` 两层、VM 代理 setter、写就绪、写完成和错误回调 → **原件保留**|源级审查和导入验证；没有包装成同步伪接口。VM 脚本代理配置、大上传写回压、GC 重入、特定错误回调还需将来迁移时单验|
+
+该 DSO 的 23 个实际 `uclient_*` 导出（包括 `uclient_backend_http`，另有工具
+函数）及两个消费者各自 18 个导入逐名列在 inventory。新 API 不是同名 C ABI：
+`new/set_url/set_proxy_url/set_timeout` → `Url/Request/Client`；
+`connect/request/disconnect/free` → `execute[_with]`、`Cancel`、drop；
+`set_header/reset_headers/set_request_type/write` → 每次独立构造并消费 `Request`；
+`read/get_addr/get_url_filename/http_redirect` → `Response` 的 `Read/BufRead`、
+端点、`Url::filename` 与重定向策略；`urldecode/strerror` → 内部严格解码和
+带类型的错误；`new_ssl_context/set_ssl_ctx` → `Tls`，不暴露原生插件指针；
+地址族 → `Family`。保留后端对象、VM/uloop、`pending_bytes` 和 C 结构体的理由
+见 [0043](../../decisions/0043-native-uclient.md)。
+
+## 关键路径和已知差异
+
+- 入口仅指 OpenWrt 的 wget 别名。允许选项与 URL 交错，支持合并短选项、
+  `--`、长选项唯一前缀、多个 URL、相对 `-P`、原始文件名和 body 字节。
+  超时是十进制整数秒，0 用默认 30 秒，溢出/非法不交给 atoi；没有新的重试开关。
+  多 URL 保留首次失败，显式 `-O` 共享输出，默认名分别排他创建。`-c` 加多个 URL
+  加同一普通输出文件有歧义，拒绝。路径不展开 shell。仅显式、非续传的 `-O`
+  允许按调用者指定的传统文件语义覆盖。隐式名拒绝跟随符号链接，空名、点和双点
+  改为 index.html；文件名可能仍含查询，敏感请求应显式指定输出。参数隐藏不等于
+  抹去父进程、环境、文件名、URL 路径和所有内存。安静模式不承诺错误文案一致。
+- URL 使用小写 http(s)://、ASCII DNS 主机或方括号 IPv6、有效端口及 UTF-8 目标；
+  不做 IDNA、zone id、FTP、空格/反斜线容错。只解码 userinfo；fragment 不发出。
+  保留 libuclient 的相对路径追加约定（双斜线仍是根路径），不声称通用浏览器 URL
+  解析。仅 CLI 取小写 `http_proxy` / `https_proxy`，按上游不解释 NO_PROXY；
+  禁用代理后忽略。启用时两者均预先校验，因此无效但未用的代理也可能令命令失败。
+  CONNECT 是有意收紧：不将未验证源站的 HTTPS URL 当明文代理目标，代理须支持隧道。
+  只给代理发送它的 Basic 凭据或明确的 Proxy-Authorization，不自动重试 407。
+- `301/302/303/307/308` 最多 10 跳，303 非 HEAD 变 GET。其余按原实现保持方法但
+  **不**重发已消费的上传；因此不是保证请求体重放的通用 307/308 客户端。重定向不
+  允许 HTTPS 降级、对端注入凭据或多个 Location。跨源清除原字段（含认证、Cookie、
+  自定义头和 Range）与源凭据；调用方需要跨站保留字段时应禁用自动跟随并另建请求。
+  401 仅对无实体方法且没有显式认证头者每跳最多重试一次；Basic 凭据 ≤512 B，
+  Digest 为 MD5、qop=auth、用户名 ≤256 B，不把不支持的 Digest 降为 Basic。
+- 默认 CA 在实际 TLS 连接才加载，读 `/etc/ssl/certs/*.crt` 或用户提供的 CA 列表
+  （非追加默认根）。PEM 包中不能作为 anchor 的证书不增加信任，空集、不可读/坏格式、
+  超过 1024 文件或总计 4 MiB 均拒绝；可复用 `Tls` 缓存，文件更新后由调用者 `reload`。
+  rustls/webpki 与 mbedTLS/OpenSSL 的名称、签名、链和算法支持不完全相同。
+  `--ciphers` 仅允许 ring 已支持的明确套件，未知项不会扩展集合，全部未知则失败；
+  不支持任意 OpenSSL cipher 表达式、自定义 C SSL context、客户端私钥 API、
+  降级到明文或自动选择 C。明确的旧式跳过选项边界见 ADR。
+- 默认连接与请求各有 30 秒预算，正文按已消费字节重置空闲时限；DNS 沿用系统
+  同步解析，不在候选连接计时内。最多 8 个同时候选、双栈先 IPv6、250 ms 交错，
+  当前全部失败则立即继续；候选上限不是解析器内部内存上限。仅可取消的等待最多
+  50 ms 检查一次，另加调度延迟。阻塞的 DNS、文件、调用者读写与事件回调不可抢占；
+  这些时限不是整个程序的保证。未设置固定下载总量或总传输秒数，可靠的上限仍取决于
+  调用者、文件系统和远端持续供数。
+- 仅 HTTP/1.x。响应头和各自的 trailer 总量各 64 KiB，单行 8 KiB，最多 256 字段，
+  最多 8 次临时响应；不接受 101、矛盾长度或不支持的传输编码。正文不做解压。
+  非 HEAD、非无体响应没有长度和合法 chunk 终止时可输出前缀，但断开不能宣称完整。
+  发送保留字段 Host / Content-Length / Transfer-Encoding 归传输层；CLI 无实体却
+  指定 Content-Type、重复上传、方法不接受实体或续传时再指定 Range 均拒绝。
+- 200/204 普通成功；206 只在实际续传时接受匹配当前 offset、总大小和实际字节数
+  的完整剩余区间。416 须有 `bytes */N` 且 N 与未变的已有文件长度相符；长度不是
+  内容身份或 ETag 证明。GET 续传遇 204 仅再发一次不带 Range 的原请求：
+  发现隐式旧文件时拒绝覆盖（实测原命令 3），显式 `-O` 才能替换。检查打开对象的
+  dev/ino/长度/mtime/ctime，不能替代与主动写入者同步。无 fsync、断电事务或失败后
+  自动清理；与原流式接口一样挂起或中断可能留下前缀。其余状态（包括 201）CLI
+  视为 HTTP 失败；库调用者能读取最终状态而不限于 200。
+- 返回码：0 完成；1 参数、地址或 cipher 配置；2 写出；3 打开输出；4 传输、上传、
+  解析、超时或早断；5 证书/主机名；8 HTTP、恢复、认证或重定向。对照中一次 host
+  OpenSSL 验过期证书时同步回报错误，导致 `uclient-fetch.c:950–957` 在进入 uloop 前
+  返回 4 而非通常的 5。另做 3 类证书 × TLS 1.2/1.3 × 80 次：480 次均无应用请求，
+  其中 1 次 1.3 缺根同样提前返回 4。仅 host C 控制接受指定证书原因和逐字的
+  `Failed to send request: Unknown error -1` 组合；这种事件另记在各输出 JSON。
+  不放宽 guest C、任何 Rust、HTTP 请求数、文件或内容要求，`test_report.py` 含负对照。
+
+## 有限状态检验
+
+`response::Body` 的固定/分段剩余量为正。每次可消费上界为 min(当前窗口长度, 剩余量)；
+消费 n>0 且未超过借用时，剩余严格下降，等于 n 才转完成或 CRLF。零消费不前移，
+越界令状态失败。读取下一块只从合法 CRLF 和 size 进入数据；零块须经过 trailer 结束。
+先把状态换成 Failed 才尝试可能中断的帧解析，故任何中途错误不会在重读时伪装为 EOF。
+这是对单所有者、遵守 Rust I/O 契约的流的归纳论证，**不是**网络活性、内核、密码库
+或全程序的机器证明。下面的枚举直接调用生产代码：
+
+1. NUL/LF 两值字母表、1 至 7 字节的每个取值与所有连续分块，读窗 1 B，共 10,922 种；
+   两条 43/81 B 完整固定/分块报文的每个二分位置和真前缀，124 组；60 B 种子逐位置
+   轮换 256 值，共 15,360 次（含原值），要求完整与 2 B 分窗结果一致且输出有界。
+2. 字段、数字、临时响应、块尾和不可逆失败的正负边界；借用窗重复读取、部分消费、
+   过量消费；上传覆盖窗口两侧、短写、Interrupted、读错及反复中断时取消/超时。
+   IPv4/IPv6 各 0 至 10 个候选、三种族策略共 363 组，核对独立交错模型。
+3. `tests/client.rs` 实际套接字与同步通道检查事件、端点、连接释放及取消。进程级
+   另见 [operations.json](operations.json)。这不是无界 fuzz 或逐分支覆盖率；
+   真实链路拥塞、DNS、SIGKILL、存储和启动边界仍见主报告的验收清单。

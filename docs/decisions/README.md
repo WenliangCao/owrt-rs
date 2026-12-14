@@ -12,7 +12,7 @@
 | [0006](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/decisions/0006-use-a-no-disassembly-device-validation-profile.md) | 无拆机验证边界 | 已被 0022 取代，硬件边界并入第 6 条 |
 | [0007](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/decisions/0007-r05-boot-enable-and-syslog-trace.md) | reload-config 开机接管 | 已被 0022 取代 |
 | [0008](0008-replace-logd-with-rust-and-own-ubus-library.md) | logd 与自有 ubus 库 | 部分有效 |
-| [0009](0009-replace-uhttpd-with-rust-httpd.md) | httpd 与 rustls；另见 [0041](0041-native-cgi-io.md) 原生 CGI（仅显式选择） | 部分有效 |
+| [0009](0009-replace-uhttpd-with-rust-httpd.md) | httpd 与 rustls；另见 [0041](0041-native-cgi-io.md) 原生 CGI 与 [0043](0043-native-uclient.md) 原生下载（均仅显式选择） | 部分有效 |
 | [0010](0010-port-firewall4-to-rust.md) | fw4 | 部分有效 |
 | [0011](https://github.com/WenliangCao/owrt-rs/blob/archive/docs-20261212/docs/decisions/0011-rpcd-plugin-layer-in-rust.md) | rpcd 插件层 | 已被 0013、0014 取代 |
 | [0012](0012-uci-library-and-cli-in-rust.md) | uci 库与命令行 | 部分有效 |
