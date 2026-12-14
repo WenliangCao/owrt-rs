@@ -1,12 +1,12 @@
 # 可选联合验证：重置未决时不承诺种子持久化
 
-[主报告](README.md) · [单独复现 fstools](reproduce.md) · [#41 固定版本](https://github.com/WenliangCao/owrt-rs/blob/dc20389317e3bf1a3e1c9842ee2be0d9aaf8b74a/docs/reviews/native-entropy/README.md)
+[主报告](README.md) · [单独复现 fstools](reproduce.md) · [#41 固定版本](https://github.com/WenliangCao/owrt-rs/blob/b16e8c185087900c86bab5154baa1562d4995c52/docs/reviews/native-entropy/README.md)
 
 这不是生产依赖，也不影响本分支的单独编译、测试或选择。#41 已单独测试过原版存储栈
 以及仿造标记**存在**时的拒写。这里使用两个候选的实际 APK 和一次**真实、明确授权**的
 虚拟机内出厂重置，验证两项变更组合时的行为。没有共享活动镜像或持久化数据。
 
-1. 先完成本分支的主验证和 #41 `dc20389317e3bf1a3e1c9842ee2be0d9aaf8b74a`
+1. 先完成本分支的主验证和 #41 `b16e8c185087900c86bab5154baa1562d4995c52`
    的独立构建。使用这两个固定的输出目录，不合并分支，不修改主验证候选。下述命令
    仍只在[相同的隔离 Linux 环境](reproduce.md)中运行，非硬件、无网络、无宿主挂载。
 2. `REPORT` 对应本分支的验证报告，`ENTROPY_OUT` 对应 #41 验证器的 `--out`。
@@ -30,11 +30,11 @@ python3 -B tools/fstools/seed_contract.py "$REPORT/release" "$ENTROPY_OUT/packag
 |cleared|下次启动 80 在离线上层消费授权，81 运行后、S99 之前检查旧路径和待办消失；overlay 中的选择也随用户设置一起清除，恢复 ROM 的 **stock**，状态从 1 完成到 2。不能据此声称最后一次 81 选择了 native。|
 
 这次三组断言为 `saved`、`refused`、`factory`，都通过。输入 fstools APK
-SHA-256 `3d1db1edc8d01d426adfad46f70162aa1fab27f4dba08643c8f6f67dfbf2ab45`，
-联合 SquashFS 10,607,264 B，SHA-256
-`cf05113478f7a3af3c32b293bfeb44d5d0e31cba10a2df3de29d3d58344fc15e`。
-这是包含两组回退的特定镜像，不计作二者各自的额外收益。相对共同基线增加 400,808 B；
-单独 fstools +210,592 B，#41 初装为 stock 选择的双路径根为 10,396,492 B（+190,036 B），
-加入本分支后实测边际成本却为 190,216 B，两份单独增量相加会低估 180 B。
-不要拿 #41 已激活 native 的 10,396,512 B 混算。只验证当前三个使用点，
+SHA-256 `6e6827060294478da444591ea7825ebd8e037d12cc605095473d969fd3dd4f75`，
+联合 SquashFS 10,607,288 B，SHA-256
+`c9bbda6924248021c177593f4ffcc86cfd7628449c4214eeca5574f297888b1f`。
+这是包含两组回退的特定镜像，不计作二者各自的额外收益。相对共同基线增加 400,832 B；
+单独 fstools +209,968 B，#41 初装为 stock 选择的双路径根为 10,397,164 B（+190,708 B），
+加入本分支后实测边际成本为 190,864 B，两份单独增量相加会低估 156 B。
+不与 #41 已激活 native 的根混算。只验证当前三个使用点，
 不证明熵质量、设备冷启动随机性、S99 的实际调度或真实闪存持久性。

@@ -19,7 +19,7 @@ ENTROPY = {
     "getrandom-2025.10.30~6f78fa49-r947.apk":
         "beb47015d41f96c222a56d67b7192ffacd6c22f23cdf509dc9030162ece18df8",
     "owrt-entropy-core-0.1.0-r947.apk":
-        "7fff7fe0e35004fd130edf1026fcc440e66f802ff092d94cd2d37fa18360c65a",
+        "4d1cefe09c10921601ba7cd7c1a7fa0e6159a327b1aa8ba51923080927dac1ad",
     "urandom-seed-3-r947.apk":
         "1da63bb48eda02e354f3a4cb627b656f51bf6435af59d0b0961af06ae0a25721",
     "urngd-2025.10.03~f17e33d9-r947.apk":
