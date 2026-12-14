@@ -14,6 +14,7 @@
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -162,6 +163,20 @@ int main(int argc, char **argv)
         CHECK(open("/hidden", O_RDONLY) == -1 && errno == EACCES);
         CHECK(status("CapEff:") == 0);
         CHECK(!stat("/dev/lab-null", &st) && S_ISCHR(st.st_mode));
+    } else if (!strcmp(mode, "restrictions")) {
+        CHECK(!uname(&name) && !strcmp(name.domainname, "guest-scope"));
+        CHECK(prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == 2);
+        CHECK(syscall(SYS_getpriority, 0, 0) == -1 && errno == EPERM);
+        /* A one-process cgroup is already full with the ordinary payload.
+         * Make one attempt. Reap any unexpected child before reporting failure. */
+        pid_t pid = fork();
+        if (pid == 0)
+            _exit(0);
+        if (pid > 0) {
+            waitpid(pid, NULL, 0);
+            return 40;
+        }
+        CHECK(errno == EAGAIN);
     } else if (!strcmp(mode, "blocked-device")) {
         CHECK(open("/dev/zero", O_RDONLY) == -1 && errno == EPERM);
         CHECK(open("/dev/null", O_RDONLY) >= 0);

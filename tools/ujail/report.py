@@ -14,8 +14,8 @@ RUST = """joined-root pidfile-ready-USR1 pidfile-ready-TERM pidfile-ignore-TERM
 fd static-filter repeat-layer relative lower-unchanged oci-hooks hookfail-clean
 timeout-clean missing-clean unrelated-clean noexec-clean noexec-hook invalid-clean
 reserved cancel-setup gated start running duplicate-start kill release
-device-control benchmark"""
-REFUSED = """no-policy bad-caps bad-filter bad-user bad-join conflict miss-required
+device-control restrictions private-sysctl benchmark"""
+REFUSED = """no-policy bad-caps conflicting-caps bad-filter bad-user bad-join conflict miss-required
 busy-pid unavailable-console unavailable-net incomplete hookfail timeout missing
 unrelated noexec invalid cgroup-owner no-bus"""
 CLI = {
@@ -26,7 +26,7 @@ CLI = {
 }
 NETWORK = ["observed " + step for step in
            "console_set netns_updown add add reload netns_updown delete delete".split()]
-TESTS = {"platform": 20, "ubus": 89, "ujail": 17}
+TESTS = {"platform": 20, "ubus": 89, "ujail": 19}
 
 
 def need(predicate, msg):
@@ -148,7 +148,7 @@ def validate(logs, layout):
         need(not any("Kernel panic" in r or r.startswith(("FAIL ", "BUG:", "Oops:")) for r in rows),
              f"failure in {name}")
     need([r for r in logs["network"] if r.startswith(("observed ", "PEER_"))]
-         == NETWORK + ["PEER_DONE"], "network sequence mismatch")
+         == (NETWORK + ["PEER_DONE"]) * 2, "network sequence mismatch")
     need(logs["elf"].count("ELF_DIFF 173 430") == 1 and
          any("1 passed; 0 failed; 0 ignored;" in r for r in logs["elf"]),
          "missing readelf receipt")
@@ -159,6 +159,7 @@ def validate(logs, layout):
 
 def sensitivity(logs, layout):
     cases = [
+        ("only", "PASS rust restrictions ", None), ("lab", "PASS rust private-sysctl ", None),
         ("only", "ONLY ", None), ("only", "PASS rust procd ", None),
         ("lab", "PASS rust static-filter", None), ("lab", "PASS c files", None),
         ("lab", "PASS rust oci 0", "PASS rust oci 1"), ("lab", "PASS package restore ", None),

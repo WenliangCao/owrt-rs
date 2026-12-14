@@ -90,6 +90,24 @@ impl Caps {
         Ok(caps)
     }
 
+    fn ceiling(&self) -> Set {
+        self.bounding.unwrap_or(Set::all())
+            & self.permitted.unwrap_or(Set::all())
+            & self.effective.unwrap_or(Set::all())
+    }
+    // UID 0's ordinary exec also considers the inheritable set. An explicit
+    // request outside a supplied ceiling must not be "fixed" by silently
+    // expanding that ceiling. Absent fields can only narrow inherited bits.
+    fn final_inheritable(&self, current: Set, root: bool) -> Result<Set> {
+        if !root {
+            return Ok(current);
+        }
+        let limit = self.ceiling();
+        if self.inheritable.is_some() && !limit.contains(current) {
+            return Err(bad("ambiguous root capability policy"));
+        }
+        Ok(current & limit)
+    }
     fn prepare(&self) -> Result<(Bits, CapabilitySets)> {
         let old = thread::capabilities_secure_bits()?;
         let initial = thread::capabilities(None)?;
@@ -110,9 +128,7 @@ impl Caps {
         // UID 0 receives the bounding set again on ordinary exec. Never let a
         // partial file accidentally re-grant explicitly dropped permissions.
         if self.bounding.is_some() || self.effective.is_some() || self.permitted.is_some() {
-            let bound = self.bounding.unwrap_or(Set::all())
-                & self.permitted.unwrap_or(Set::all())
-                & self.effective.unwrap_or(Set::all());
+            let bound = self.ceiling();
             for n in 0..64 {
                 let cap = Set::from_bits_retain(1 << n);
                 if bound.contains(cap) {
@@ -127,7 +143,11 @@ impl Caps {
         }
         Ok((old, target))
     }
-    fn finish(&self, old: Bits, target: CapabilitySets, user_ns: bool) -> Result<()> {
+    fn finish(&self, old: Bits, mut target: CapabilitySets, user_ns: bool) -> Result<()> {
+        target.inheritable = self.final_inheritable(
+            target.inheritable,
+            process::getuid().is_root() || process::geteuid().is_root(),
+        )?;
         let lock = Bits::NO_ROOT_LOCKED | Bits::NO_SETUID_FIXUP_LOCKED | Bits::KEEP_CAPS_LOCKED;
         thread::set_capabilities_secure_bits(if user_ns { old } else { old | lock })?;
         thread::set_capabilities(None, target)?;
@@ -341,6 +361,29 @@ mod tests {
             assert!(Caps::parse(&parse(src).unwrap()).is_err());
         }
     }
+    #[test]
+    fn root_exec_never_expands_a_supplied_ceiling() {
+        for mask in 0..8 {
+            for inherited in 0..8 {
+                let cap = Set::from_bits_retain(inherited);
+                let mut policy = Caps {
+                    effective: Some(Set::from_bits_retain(mask)),
+                    ..Caps::default()
+                };
+                assert_eq!(
+                    policy.final_inheritable(cap, true).unwrap().bits(),
+                    inherited & mask
+                );
+                policy.inheritable = Some(cap);
+                assert_eq!(
+                    policy.final_inheritable(cap, true).is_ok(),
+                    inherited & !mask == 0
+                );
+                assert_eq!(policy.final_inheritable(cap, false).unwrap(), cap);
+            }
+        }
+    }
+
     #[test]
     fn map_exploration() {
         for first in 0..8 {

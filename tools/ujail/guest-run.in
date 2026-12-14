@@ -68,20 +68,24 @@ config interface 'selected'
 config interface 'unrelated'
     option device 'unused-link'
 CONFIG
-    /bin/test-peer &
-    peer=$!
-    i=0
-    while [ ! -e /tmp/peer-ready ] && [ "$i" -lt 100 ]; do
-        /bin/probe pause
-        i=$((i+1))
+    for trial in 1 2; do
+        rm -f /tmp/peer-ready
+        /bin/test-peer &
+        peer=$!
+        i=0
+        while [ ! -e /tmp/peer-ready ] && [ "$i" -lt 100 ]; do
+            /bin/probe pause
+            i=$((i+1))
+        done
+        /sbin/ujail-rs -p -N -n vm -h vm -y -- /bin/probe net
+        a=$?
+        wait "$peer"
+        b=$?
+        left=$(ls -1 /var/containers | wc -l)
+        [ ! -d /tmp/resolv.conf-vm.d ] && [ "$left" = 0 ]
+        c=$?
+        [ "$a $b $c" = "0 0 0" ] || break
     done
-    /sbin/ujail-rs -p -N -n vm -h vm -y -- /bin/probe net
-    a=$?
-    wait "$peer"
-    b=$?
-    left=$(ls -1 /var/containers | wc -l)
-    [ ! -d /tmp/resolv.conf-vm.d ] && [ "$left" = 0 ]
-    c=$?
     echo "NET_DONE $a $b $c"
     poweroff -f
 fi
@@ -94,6 +98,7 @@ echo shared >/tmp/item
 echo 'config interface loopback' >/etc/config/network
 echo '{"defaultAction":"SCMP_ACT_ALLOW","architectures":["SCMP_ARCH_AARCH64"],"syscalls":[{"names":["getpriority"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' >/tmp/policy.json
 echo '{"bounding":["bad"]}' >/tmp/badcap.json
+echo '{"effective":[],"inheritable":["CAP_NET_BIND_SERVICE"]}' >/tmp/conflictcap.json
 echo '{"defaultAction":"invalid"}' >/tmp/badfilter.json
 export KEEP_ME='value with spaces' NOT_IMPORTED=test
 if [ -e /etc/ujail-only ]; then
@@ -272,6 +277,7 @@ result wait-owner "$?" 27
 case_run static-filter -S /tmp/policy.json -- /bin/static-probe filter
 refuse no-policy -- /bin/probe marker
 refuse bad-caps -C /tmp/badcap.json -- /bin/probe marker
+refuse conflicting-caps -C /tmp/conflictcap.json -- /bin/probe marker
 refuse bad-filter -S /tmp/badfilter.json -- /bin/probe marker
 refuse bad-user -p -U absent -- /bin/probe marker
 refuse bad-join -j 999999:uts -- /bin/probe marker
@@ -379,6 +385,11 @@ else
 fi
 /sbin/ujail -n devices -J /etc/bundles/devices -i --
 result device-control "$?" 0
+domain=$(cat /proc/sys/kernel/domainname)
+case_run restrictions -n restrictions -J /etc/bundles/restricted -i --
+test "$domain" = "$(cat /proc/sys/kernel/domainname)" && test "$domain" != guest-scope &&
+    test ! -d /sys/fs/cgroup/containers/restrictions
+result private-sysctl "$?" 0
 
 cat /tmp/procd.log
 if [ -x /bin/bench ]; then

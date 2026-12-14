@@ -8,7 +8,7 @@ use owrt_uci::{Context, Opt, OptionValue, Package, Section};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -142,9 +142,75 @@ impl Directory {
 }
 impl Drop for Directory {
     fn drop(&mut self) {
-        if self.owned() {
-            let _ = fs::remove_dir(&self.path);
+        if self.owned()
+            && let Err(e) = fs::remove_dir(&self.path)
+        {
+            eprintln!(
+                "jail: retained private directory {}: {e}",
+                self.path.display()
+            );
         }
+    }
+}
+
+// Pin only the two expected generated outputs *before* asking their owner to
+// stop. No recursion or symlink traversal. Recheck identity after delete;
+// the named service and trusted parent must be the only directory writers.
+enum Output {
+    Resolver,
+    Bus,
+}
+struct Pending {
+    parent: File,
+    name: &'static str,
+    object: File,
+}
+impl Pending {
+    fn capture(dir: &Directory, kind: Output) -> io::Result<Option<Self>> {
+        use rustix::fs::{Mode, OFlags as O, open, openat};
+        let flags = O::PATH | O::NOFOLLOW | O::CLOEXEC;
+        let parent = File::from(open(&dir.path, flags | O::DIRECTORY, Mode::empty())?);
+        let md = parent.metadata()?;
+        if (md.dev(), md.ino()) != dir.key {
+            return Err(bad("output directory changed"));
+        }
+        let name = match kind {
+            Output::Bus => "ubus.sock",
+            Output::Resolver => "resolv.conf.auto",
+        };
+        let object = match openat(&parent, name, flags, Mode::empty()) {
+            Ok(fd) => File::from(fd),
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let ty = object.metadata()?.file_type();
+        let correct = match kind {
+            Output::Bus => ty.is_socket(),
+            Output::Resolver => ty.is_file(),
+        };
+        if !correct {
+            return Err(bad("unexpected generated output type"));
+        }
+        Ok(Some(Self {
+            parent,
+            name,
+            object,
+        }))
+    }
+
+    fn remove(self) -> io::Result<()> {
+        use rustix::fs::{AtFlags, statat, unlinkat};
+        let md = self.object.metadata()?;
+        let current = match statat(&self.parent, self.name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        if (current.st_dev, current.st_ino) != (md.dev(), md.ino()) {
+            return Err(bad("generated output replaced"));
+        }
+        unlinkat(&self.parent, self.name, AtFlags::empty())?;
+        Ok(())
     }
 }
 
@@ -362,14 +428,26 @@ impl Network {
         {
             eprintln!("jail: netns shutdown: {e}");
         }
-        for (running, instance) in [(self.netifd_started, "netifd"), (self.ubus_started, "ubus")] {
-            if running {
-                let mut b = BlobBuf::new();
-                b.msg_string("name", &self.name)
-                    .msg_string("instance", instance);
-                if let Err(e) = call(host, "container", "delete", &b, None) {
-                    eprintln!("jail: remove {instance}: {e}");
-                }
+        for (running, instance, dir, kind) in [
+            (
+                self.netifd_started,
+                "netifd",
+                &self.resolver,
+                Output::Resolver,
+            ),
+            (self.ubus_started, "ubus", &self.socket, Output::Bus),
+        ] {
+            if !running {
+                continue;
+            }
+            let pending = Pending::capture(dir, kind);
+            let mut b = BlobBuf::new();
+            b.msg_string("name", &self.name)
+                .msg_string("instance", instance);
+            if let Err(e) = call(host, "container", "delete", &b, None) {
+                eprintln!("jail: remove {instance}: {e}");
+            } else if let Err(e) = pending.and_then(|out| out.map_or(Ok(()), Pending::remove)) {
+                eprintln!("jail: retained {instance} output: {e}");
             }
         }
     }
@@ -385,6 +463,32 @@ impl Drop for Network {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_remove_our_generated_output() {
+        let path = std::env::temp_dir().join(format!("ujail-output-test-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let md = fs::metadata(&path).unwrap();
+        let dir = Directory {
+            path,
+            key: (md.dev(), md.ino()),
+        };
+        let file = dir.path.join("resolv.conf.auto");
+        fs::write(&file, "first").unwrap();
+        let first = Pending::capture(&dir, Output::Resolver).unwrap().unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, "second").unwrap();
+        assert!(first.remove().is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "second");
+        Pending::capture(&dir, Output::Resolver)
+            .unwrap()
+            .unwrap()
+            .remove()
+            .unwrap();
+        assert!(!file.exists());
+        std::os::unix::fs::symlink("missing", &file).unwrap();
+        assert!(Pending::capture(&dir, Output::Resolver).is_err());
+        fs::remove_file(&file).unwrap();
+    }
     #[test]
     fn loopback_and_selected_jail_only() {
         let mut p = Package::new("network");

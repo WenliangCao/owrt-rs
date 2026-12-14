@@ -92,6 +92,14 @@ def add_bundles(out):
         {"allow": False, "type": "c", "major": 1, "minor": 5, "access": "r"},
     ]}
     put("devices", blocked)
+    restricted = config("restrictions")
+    restricted["linux"]["resources"] = {"pids": {"limit": 1}}
+    restricted["linux"]["sysctl"] = {"kernel.domainname": "guest-scope"}
+    restricted["linux"]["seccomp"] = {
+        "defaultAction": "SCMP_ACT_ALLOW", "architectures": ["SCMP_ARCH_AARCH64"],
+        "syscalls": [{"names": ["getpriority"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1}],
+    }
+    put("restricted", restricted)
     for name in ("hook", "hookfail", "timeout", "interrupt", "noexec"):
         row = config("oci" if name == "hook" else "marker")
         row["hooks"] = {
