@@ -38,6 +38,11 @@ dmesg | tail -50
 | 运行多日后可用内存低于 70 MB | 先别重启，按[排查步骤](reviews/ax3000t-field/RESULTS.md)记录后再处理 | 原因未查明；重启能恢复，但会清掉现场 |
 | 某个服务没起 | `/etc/init.d/<服务> restart`，服务名为 `log` `rpcd` `network` `uhttpd` `dnsmasq` `odhcpd` `firewall` | `network` 会断网；**不要在线重启 ubusd**，需要时重启整机 |
 
+在带有关闭重试的脚本上，若 `off` 返回非零或 `owrt-s4 status` 显示 `S4 off pending`，
+先暂停依赖这次关闭的升级或回退。检查 `uci changes wireless`、`uci changes firewall` 和
+`/var/run/uci/` 下对应的覆盖文件，保留其他人的修改。解决冲突并核实当前配置后重新执行
+`/etc/init.d/owrt-s4 off`，确认命令成功、待办提示消失，再检查现场状态。
+
 `owrt-s4 off` 以后，替换过的 `mt76.ko` 仍在，但补丁代码只在 WED 或 NPU 启用时才起作用。
 
 ## 2. 控制面程序本身有问题：换回 C 版

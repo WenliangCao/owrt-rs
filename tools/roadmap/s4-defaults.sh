@@ -1,5 +1,5 @@
 #!/bin/sh
-# Replay only the defaults file path, as an unprivileged user off-device.
+# Replay defaults and shutdown reconciliation as an unprivileged user off-device.
 # No networking, live service actions, system sync or device access.
 set -eu
 [ "$#" = 2 ] && [ "$(id -u)" != 0 ] && [ ! -e /etc/openwrt_release ] ||
@@ -27,20 +27,32 @@ PINS
 lab=$(mktemp -d)
 trap 'chmod -R u+w "$lab"; rm -rf "$lab"' EXIT
 mkdir "$lab/bin"
-for app in ls basename rm cat awk; do
+for app in ls basename rm rmdir cat awk mktemp mv chmod sha256sum; do
     printf '#!/bin/sh\nexec "$Q" -L "$V" "$V/bin/busybox" %s "$@"\n' "$app" >"$lab/bin/$app"
 done
 # Only a temporary directory, never /etc/config, becomes unwritable.
 cat >"$lab/bin/uci" <<'STUB'
 #!/bin/sh
-printf '%s\n' "$*" >>"$U/calls"
-case "$FAULT:$*" in
+args=$*
+if [ "$1" = -t ]; then
+    case "$2" in "$U"/tmp/*) args=${args#"-t $2 "} ;; *) exit 98 ;; esac
+fi
+printf '%s\n' "$args" >>"$U/calls"
+case "$FAULT:$args" in
+    "off-concurrent:-q show wireless.r")
+        # Another CLI commits a new value after S4 selected its radio.
+        "$Q" -L "$V" "$CLI" -c "$U/config" -C "$U/override" -t "$U/delta" set wireless.r.country=DE || exit 99
+        "$Q" -L "$V" "$CLI" -c "$U/config" -C "$U/override" -t "$U/delta" commit wireless || exit 99
+        : >"$U/injected" ;;
     "stuck:commit wireless"|"transient:commit wireless"|"stuck:commit"|"masked:commit")
         /bin/chmod 555 "$U/config" || exit 99 ;;
+    "off-read:-q get wireless.r.hostapd_options"|"off-burst:-q delete wireless.r.tx_queue_data2_burst"|\
+    "off-commit:commit wireless"|"off-changes:-q changes wireless"|\
     "list:-q show wireless"|"band:-q get wireless.r.band"|"readback:-q get wireless.r.tx_queue_data2_burst"|\
     "firewall:commit firewall"|"burst:set wireless.r.tx_queue_data2_burst=0"|\
     "delta:add_list wireless.r.hostapd_options=tx_queue_data2_cwmin=31")
         : >"$U/injected"; exit 1 ;;
+    "off-unpublished:commit wireless"|\
     "silent:add_list wireless.r.hostapd_options=tx_queue_data2_cwmin=31"|"pending:commit wireless")
         : >"$U/injected"; exit 0 ;;
 esac
@@ -72,16 +84,29 @@ s4() {
 }
 uci_apply_defaults
 EOF
-# No live code is present in the isolated script.
+# Keep the boot and toggle entries but replace all live effects with a marker.
 sed -n '1,/^find_active_5g_conf() {/ { /^find_active_5g_conf() {/!p; }
+    /^start() {/,/^}/p
+    /^on() {/,/^}/p
+    /^off() {/,/^}/p
     /^configure() {/,/^}/p' "$image/owrt-s4.init" |
-    sed 's|/etc/owrt-s4.conf|$U/conf|g; s|/etc/modules.d/mt7915e|$U/module|g' >"$lab/init"
+    sed 's|/etc/owrt-s4.conf|$U/conf|g; s|/etc/modules.d/mt7915e|$U/module|g;
+         s|/etc/config/wireless|$U/config/wireless|g; s|/var/run/uci/|$U/override/|g;
+         s|/sys/module/mt7915e/parameters/wed_enable|$U/wed|g' >"$lab/init"
+echo 'apply_live() { echo called >>"$U/live"; }' >>"$lab/init"
 sed 's|/etc/init.d/owrt-s4 |s4 |g' "$image/07-owrt-s4" >"$lab/hook"
-! grep -E '^[^#]*(/sys/|/etc/)' "$lab/init" "$lab/hook" || exit 2
+! grep -E '^[^#]*(/sys/|/etc/|/var/run/)' "$lab/init" "$lab/hook" || exit 2
 
 run() {
-    env -i PATH="$lab/bin" Q="$Q" V="$V" IPKG_INSTROOT="$V" U="$U" CLI="$cli" FAULT="$1" \
+    env -i PATH="$lab/bin" TMPDIR="$U/tmp" Q="$Q" V="$V" IPKG_INSTROOT="$V" U="$U" CLI="$cli" FAULT="$1" \
         "$Q" -L "$V" "$V/bin/busybox" sh "$lab/run" 2>>"$U/log"
+}
+s4_entry() {
+    env -i PATH="$lab/bin" TMPDIR="$U/tmp" Q="$Q" V="$V" IPKG_INSTROOT="$V" U="$U" CLI="$cli" FAULT="$fault" \
+        "$Q" -L "$V" "$V/bin/busybox" sh "$V/etc/rc.common" "$U/init" "$@"
+}
+edit() {
+    "$Q" -L "$V" "$cli" -c "$U/config" -C "$U/override" -t "$U/delta" "$@"
 }
 for tag in C V M; do
     case "$tag" in
@@ -92,7 +117,7 @@ for tag in C V M; do
     for fault in ok stuck transient delta burst firewall silent pending list band readback off stock no5g masked unrelated off-1 off-on off-true off-yes; do
         echo "testing $tag $fault"
         U="$lab/$tag-$fault"
-        mkdir -p "$U/defaults" "$U/config" "$U/override" "$U/delta"
+        mkdir -p "$U/tmp" "$U/defaults" "$U/config" "$U/override" "$U/delta"
         cp "$lab/init" "$U/init"
         cp "$lab/hook" "$U/defaults/07-owrt-s4"
         cp "$image/owrt-s4.conf" "$U/conf"
@@ -154,5 +179,116 @@ for tag in C V M; do
 'tx_queue_data2_aifs=4'
 'tx_queue_data2_cwmin=31'
 'tx_queue_data2_cwmax=255'" ]
+    done
+    # Start after 07 has retired. Exercise the real off and S98 entries on
+    # copies of the successful defaults case, with no live radio or module.
+    for fault in off-delete off-band off-read off-burst off-commit off-unpublished off-changes \
+                 off-override off-conflict off-committed off-other off-cancel off-clean off-absent off-no5g \
+                 off-fw-staged off-concurrent off-custom off-retry; do
+        echo "testing $tag $fault"
+        U="$lab/$tag-$fault"
+        cp -R "$lab/$tag-ok" "$U"
+        [ ! -e "$U/defaults/07-owrt-s4" ]
+        echo N >"$U/wed"
+        printf "config wifi-device 'other'\n option band '2g'\n" >>"$U/config/wireless"
+        radio="$U/config/wireless"
+        grep -q tx_queue_data2_burst "$radio"
+        case "$fault" in
+            off-delete|off-conflict|off-cancel) edit delete wireless.r ;;
+            off-band) edit set wireless.r.band=2g ;;
+            off-other) edit set wireless.r.country=DE ;;
+            off-fw-staged) edit set 'firewall.@defaults[0].extra=keep' ;;
+            off-retry) edit set wireless.r.band=2g ;;
+            off-custom)
+                edit add_list 'wireless.r.hostapd_options=tx_queue_data3_cwmin=15'
+                edit add_list 'wireless.r.hostapd_options=nas_identifier=Home tx_queue_data2_test'
+                edit commit wireless ;;
+            off-override) printf "config wifi-device 'r'\n option band '2g'\n" >"$U/override/wireless" ;;
+            off-absent) edit delete wireless.r.hostapd_options; edit commit wireless ;;
+            off-no5g) edit delete wireless.r; edit commit wireless ;;
+        esac
+        cp "$radio" "$U/before"
+        rc=0
+        if [ "$fault" = off-read ]; then
+            s4_entry off || rc=$?
+        else
+            s4_entry off --no-apply || rc=$?
+        fi
+        grep -qx ENABLED=0 "$U/conf"
+        [ ! -e "$U/live" ]
+        [ -z "$(ls -A "$U/tmp")" ]
+        case "$fault" in
+            off-concurrent)
+                [ "$rc" = 1 ]; [ -e "$U/injected" ]
+                grep -q '^OFF_PENDING=.' "$U/conf"
+                [ "$(edit get wireless.r.country)" = DE ]
+                grep -q tx_queue_data2_burst "$radio"
+                [ ! -s "$U/delta/wireless" ]
+                continue ;;
+            off-clean|off-no5g|off-absent|off-committed|off-custom)
+                [ "$rc" = 0 ]
+                ! grep -Eq "(option |list hostapd_options ')tx_queue_data2_" "$radio" || exit 1 ;;
+            *)
+                [ "$rc" = 1 ] && grep -q '^OFF_PENDING=.' "$U/conf" || exit 1
+                cmp "$U/before" "$radio"
+                case "$fault" in
+                    off-fw-staged)
+                        [ "$(edit get 'firewall.@defaults[0].extra')" = keep ]
+                        [ -s "$U/delta/firewall" ]
+                        edit revert 'firewall.@defaults[0].extra' ;;
+                    off-delete|off-band|off-other|off-conflict|off-cancel|off-retry)
+                        [ -s "$U/delta/wireless" ]
+                        cp "$U/delta/wireless" "$U/staged"
+                        if s4_entry boot; then exit 1; fi
+                        cmp "$U/staged" "$U/delta/wireless"
+                        edit revert wireless.r ;;
+                    off-override) rm "$U/override/wireless" ;;
+                    *) [ -e "$U/injected" ]
+                       [ ! -s "$U/delta/wireless" ] && [ ! -s "$U/delta/firewall" ] || exit 1 ;;
+                esac ;;
+        esac
+        scenario=$fault
+        fault=retry
+        case "$scenario" in
+            off-custom)
+                grep -q 'tx_queue_data3_cwmin=15' "$radio"
+                grep -q 'nas_identifier=Home tx_queue_data2_test' "$radio" ;;
+            off-retry) s4_entry off --no-apply ;;
+            off-conflict)
+                edit add_list wireless.r.hostapd_options=tx_queue_data2_cwmin=63
+                edit commit wireless
+                cp "$radio" "$U/edited"
+                if s4_entry boot; then exit 1; fi
+                cmp "$U/edited" "$radio"
+                [ ! -e "$U/live" ]; grep -q '^OFF_PENDING=.' "$U/conf"
+                continue ;;
+            off-cancel)
+                s4_entry on --no-apply
+                grep -qx ENABLED=1 "$U/conf"
+                ! grep -q '^OFF_PENDING=.' "$U/conf" || exit 1
+                grep -q tx_queue_data2_burst "$radio"
+                continue ;;
+            off-committed)
+                # Simulate interruption between wireless commit and clearing
+                # the intent. A verified clean result needs no second commit.
+                digest=$(sha256sum <"$U/before")
+                echo "OFF_PENDING=${digest%% *}" >>"$U/conf" ;;
+        esac
+        : >"$U/calls"
+        s4_entry boot
+        ! grep -Eq "(option |list hostapd_options ')tx_queue_data2_" "$radio" || exit 1
+        ! grep -q '^OFF_PENDING=.' "$U/conf" || exit 1
+        [ ! -s "$U/delta/wireless" ]; [ "$(cat "$U/module")" = mt7915e ]
+        [ -z "$(ls -A "$U/tmp")" ]
+        [ "$(edit get 'firewall.@defaults[0].flow_offloading_hw')" = 0 ]
+        case "$scenario" in
+            off-absent|off-no5g) ;;
+            *) grep -q 'keep=on' "$radio" ;;
+        esac
+        if [ "$scenario" = off-committed ]; then ! grep -q 'commit wireless' "$U/calls" || exit 1; fi
+        : >"$U/calls"; : >"$U/live"
+        s4_entry boot
+        ! grep -q wireless "$U/calls" || exit 1
+        [ ! -s "$U/live" ]
     done
 done

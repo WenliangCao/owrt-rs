@@ -14,8 +14,10 @@ EXTRA_HELP="	on [p1l|stock] [--no-apply]  Enable HFO+WED (default EDCA mode: p1l
 
 CONF_FILE="/etc/owrt-s4.conf"
 MOD_FILE="/etc/modules.d/mt7915e"
+WIRELESS_FILE="/etc/config/wireless"
 
 load_conf() {
+	OFF_PENDING=
 	ENABLED=0
 	EDCA_MODE=p1l
 	P1L_AIFS=4
@@ -26,7 +28,9 @@ load_conf() {
 }
 
 write_conf() {
-	cat > "$CONF_FILE" <<EOF
+	local tmp
+	tmp=$(mktemp "$CONF_FILE.XXXXXX") || return 1
+	if cat > "$tmp" <<EOF
 # MT7981B HFO + WED + 5G AP EDCA mode, written by /etc/init.d/owrt-s4.
 # Controlled via: /etc/init.d/owrt-s4 {on [p1l|stock]|off|status|apply}
 # ENABLED=0 -> stock SFO + WED=N + stock EDCA.
@@ -36,7 +40,24 @@ P1L_AIFS=$P1L_AIFS
 P1L_CWMIN=$P1L_CWMIN
 P1L_CWMAX=$P1L_CWMAX
 P1L_BURST=$P1L_BURST
+OFF_PENDING=$OFF_PENDING
 EOF
+	then
+		# Keep the wireless file digest private while recovery is pending.
+		if [ -n "$OFF_PENDING" ] || chmod 644 "$tmp"; then
+			mv -f "$tmp" "$CONF_FILE" && return 0
+		fi
+	fi
+	rm -f "$tmp"
+	return 1
+}
+
+wireless_digest() {
+	local sum
+	sum=$(sha256sum < "$WIRELESS_FILE") || return 1
+	sum=${sum%% *}
+	[ "${#sum}" = 64 ] || return 1
+	printf '%s\n' "$sum"
 }
 
 find_5g_radio() {
@@ -58,12 +79,12 @@ find_5g_radio() {
 }
 
 strip_txq_hostapd_opts() {
-	local rad="$1"
-	local opt
-	for opt in $(uci -q get "wireless.$rad.hostapd_options" 2>/dev/null); do
+	local rad="$1" opt
+	shift
+	for opt in $(uci "$@" -q get "wireless.$rad.hostapd_options" 2>/dev/null); do
 		case "$opt" in
 			tx_queue_data2_*)
-				uci -q del_list "wireless.$rad.hostapd_options=$opt" || return 1
+				uci "$@" -q del_list "wireless.$rad.hostapd_options=$opt" || return 1
 				;;
 		esac
 	done
@@ -120,8 +141,20 @@ hw_offload_enabled() {
 	esac
 }
 
-# One-shot check for 07-owrt-s4. A UCI read alone includes the delta overlay,
-# so a staged but unpublished list must not be mistaken for a successful save.
+# Match the managed list entries only, not unrelated values that happen to
+# contain the same text. The full package is checked only after file drift.
+wireless_clean() {
+	local target="$1" shown
+	shift
+	shown=$(uci "$@" -q show "$target") || return 1
+	printf '%s\n' "$shown" | awk '
+		/^[^.]+\.[^.]+\.tx_queue_data2_burst=/ { exit 1 }
+		/^[^.]+\.[^.]+\.hostapd_options=/ && /[= ]\047tx_queue_data2_/ { exit 1 }
+	'
+}
+
+# Both defaults and an explicit off need a persistent result. A plain UCI
+# read also sees staged changes, including an unpublished list.
 verify_defaults() {
 	local rad="$1" shown value
 	if [ "$ENABLED" = "1" ]; then
@@ -148,14 +181,65 @@ verify_defaults() {
 		value_is "wireless.$rad.tx_queue_data2_burst" "$P1L_BURST" || return 1
 		p1l_tail_quiet "$rad" --verify
 	else
-		shown=$(uci -q show "wireless.$rad") || return 1
-		case "$shown" in *".tx_queue_data2_burst="*|*"'tx_queue_data2_"*) return 1 ;; esac
+		wireless_clean "wireless.$rad" || return 1
 		no_pending_changes wireless
 	fi
 }
 
+sync_disabled() {
+	local rad="$1"
+	shift
+	if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ]; then
+		printf 'mt7915e\n' > "$MOD_FILE" || return 1
+	fi
+	if hw_offload_enabled; then
+		uci "$@" set firewall.@defaults[0].flow_offloading_hw='0' || return 1
+		uci "$@" commit firewall || return 1
+	fi
+	if [ -n "$rad" ]; then
+		strip_txq_hostapd_opts "$rad" "$@" || return 1
+		uci "$@" -q delete "wireless.$rad.tx_queue_data2_burst" || true
+		# Check our private changes, then recheck the shared view before
+		# commit. A failed read or delete can look like an absent option.
+		if [ -n "$OFF_PENDING" ]; then
+			wireless_clean "wireless.$rad" "$@" || return 1
+			off_view_ready && [ "$(wireless_digest)" = "$OFF_PENDING" ] || return 1
+		fi
+		uci "$@" commit wireless || return 1
+	fi
+}
+
+off_view_ready() {
+	# A runtime override can hide the disk radio even without UCI changes.
+	[ ! -e /var/run/uci/wireless ] && [ ! -e /var/run/uci/firewall ] &&
+		no_pending_changes wireless && no_pending_changes firewall
+}
+
+# Keep our own unfinished deltas out of the user's staging directory.
+# A changed file may also mean that commit succeeded before interruption.
+# Accept that case only after readback, without editing a replacement radio.
+retry_off() (
+	off_view_ready || return 1
+	rad=$(find_5g_radio 2>/dev/null) || [ "$?" = 1 ] || return 1
+	digest=$(wireless_digest) || return 1
+	if [ "$digest" = "$OFF_PENDING" ]; then
+		delta=$(mktemp -d) || return 1
+		trap 'rm -f "$delta/wireless" "$delta/firewall"; rmdir "$delta"' EXIT
+		sync_disabled "$rad" -t "$delta" || return 1
+	else
+		wireless_clean wireless || return 1
+	fi
+	off_view_ready && verify_defaults "$rad" || return 1
+	OFF_PENDING=
+	write_conf
+)
+
 sync_config_files() {
 	local rad5 current=0
+	if [ "$ENABLED" != 1 ] && [ -n "$OFF_PENDING" ]; then
+		retry_off
+		return
+	fi
 	rad5=$(find_5g_radio 2>/dev/null) || [ "$?" = 1 ] || return 1
 
 	if [ "$ENABLED" = "1" ]; then
@@ -196,18 +280,7 @@ sync_config_files() {
 			uci commit wireless || return 1
 		fi
 	else
-		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ]; then
-			printf 'mt7915e\n' > "$MOD_FILE" || return 1
-		fi
-		if hw_offload_enabled; then
-			uci set firewall.@defaults[0].flow_offloading_hw='0' || return 1
-			uci commit firewall || return 1
-		fi
-		if [ -n "$rad5" ]; then
-			strip_txq_hostapd_opts "$rad5" || return 1
-			uci -q delete "wireless.$rad5.tx_queue_data2_burst" || true
-			uci commit wireless || return 1
-		fi
+		sync_disabled "$rad5" || return 1
 	fi
 	if [ "$1" = "--verify" ]; then
 		verify_defaults "$rad5"
@@ -294,8 +367,8 @@ start() {
 	load_conf
 	if [ "$ENABLED" != "1" ]; then
 		# Fast no-op when disabled.
-		# Only clean up if /etc/modules.d/mt7915e or live state drifted.
-		if [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ] ||
+		if [ -n "$OFF_PENDING" ] ||
+		   [ "$(cat "$MOD_FILE" 2>/dev/null)" != "mt7915e" ] ||
 		   [ "$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null)" = "Y" ] ||
 		   hw_offload_enabled; then
 			sync_config_files || return 1
@@ -338,6 +411,7 @@ on() {
 		esac
 	done
 	ENABLED=1
+	OFF_PENDING=
 	write_conf || return 1
 	sync_config_files || return 1
 	if [ "$no_apply" = "0" ]; then
@@ -354,9 +428,13 @@ off() {
 			*) echo "Usage: $0 off [--no-apply]" >&2; return 2 ;;
 		esac
 	done
+	OFF_PENDING=$(wireless_digest) || return 1
 	ENABLED=0
 	write_conf || return 1
-	sync_config_files || return 1
+	sync_config_files || {
+		echo "S4 off incomplete. Check pending UCI changes and retry off." >&2
+		return 1
+	}
 	if [ "$no_apply" = "0" ]; then
 		apply_live
 	fi
@@ -365,6 +443,7 @@ off() {
 status() {
 	local rad5 cur_wed hfo_live conf_5g
 	load_conf
+	[ -z "$OFF_PENDING" ] || echo "S4 off pending: configuration not yet verified"
 	rad5=$(find_5g_radio 2>/dev/null || echo "none")
 	cur_wed=$(cat /sys/module/mt7915e/parameters/wed_enable 2>/dev/null || echo "unknown")
 	hfo_live="off"

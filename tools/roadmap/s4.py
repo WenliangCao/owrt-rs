@@ -32,9 +32,8 @@ for path, digest in pins.items():
     assert hashlib.sha256((root / path).read_bytes()).hexdigest() == digest, path
 base = (root / 'etc/init.d/owrt-s4').read_text()
 new = (Path(__file__).resolve().parents[2] / 'packaging/image/mt7981b/owrt-s4.init').read_text()
-# The only changes after the file helpers are propagating failure before
-# live actions, recognizing fw4 booleans in disabled startup and forwarding
-# configure's optional defaults verification.
+# Keep release live actions and dispatch pinned. The off, on and disabled
+# boot entries have an additional rc.common replay in s4-defaults.sh.
 tail = base[base.index('find_active_5g_conf()'):]
 tail = tail.replace('[ "$(uci -q get firewall.@defaults[0].flow_offloading_hw)" = "1" ]',
                     'hw_offload_enabled')
@@ -42,7 +41,17 @@ tail = tail.replace('\twrite_conf\n', '\twrite_conf || return 1\n')
 tail = tail.replace('\tsync_config_files\n', '\tsync_config_files || return 1\n')
 tail = tail.replace('configure() {\n\tload_conf\n\tsync_config_files || return 1',
                     'configure() {\n\tload_conf\n\tsync_config_files "$@"')
-assert new[new.index('find_active_5g_conf()'):] == tail
+tail = tail.replace('\t\t# Only clean up if /etc/modules.d/mt7915e or live state drifted.\n\t\tif [ "$(cat',
+                    '\t\tif [ -n "$OFF_PENDING" ] ||\n\t\t   [ "$(cat')
+tail = tail.replace('\tENABLED=1\n', '\tENABLED=1\n\tOFF_PENDING=\n')
+tail = tail.replace('\tENABLED=0\n', '\tOFF_PENDING=$(wireless_digest) || return 1\n\tENABLED=0\n')
+tail = tail.replace('\tlocal rad5 cur_wed hfo_live conf_5g\n\tload_conf\n',
+                    '\tlocal rad5 cur_wed hfo_live conf_5g\n\tload_conf\n'
+                    '\t[ -z "$OFF_PENDING" ] || echo "S4 off pending: configuration not yet verified"\n')
+current_tail = new[new.index('find_active_5g_conf()'):]
+current_tail = re.sub(r'\tsync_config_files \|\| \{\n\t\techo "S4 off incomplete.*?" >&2\n\t\treturn 1\n\t\}',
+                      '\tsync_config_files || return 1', current_tail)
+assert current_tail == tail
 conf = (root / 'etc/owrt-s4.conf').read_text()
 lite = "\nconfig wifi-device 'radio0'\n\toption band '2g'\n\n"
 wifi = lite + "config wifi-device 'radio1'\n\toption band '5g'\n"
@@ -139,6 +148,7 @@ exit "$rc"
     # omit all live code; mark the call instead, including on a no-op reload.
     prefix = src[:src.index('find_active_5g_conf()')]
     prefix = prefix.replace('/etc/owrt-s4.conf', '$U/conf').replace('/etc/modules.d/mt7915e', '$U/module')
+    prefix = prefix.replace('/etc/config/wireless', '$U/config/wireless').replace('/var/run/uci/', '$U/override/')
     cmd = 'reload' if case == 'reload' else 'configure'
     entry = src[src.index('\n' + cmd + '() {'):].split('\n}', 1)[0] + '\n}\n'
     script = prefix + 'apply_live() { echo observed >"$U/live"; }\n' + entry + cmd + '\n'
