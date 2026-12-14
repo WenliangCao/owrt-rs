@@ -1308,7 +1308,8 @@ fn set_tcp_keepalive(fd: impl AsFd, interval: u64) {
     let _ = sockopt::set_socket_keepalive(&fd, true);
 }
 
-fn main() {
+// Also the safe daemon entry for the opt-in, separate-process HTTP suite.
+pub fn main() {
     // The four CGI symlinks run this ELF in a fresh process. Never construct
     // a listener, TLS context or daemon state for such an invocation.
     if let Some(code) = cgi_io::dispatch() {

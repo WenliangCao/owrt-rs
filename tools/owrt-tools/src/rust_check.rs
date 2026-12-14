@@ -17,6 +17,7 @@ const COMPONENTS: &[&str] = &[
     "logd",
     "httpd",
     "uclient",
+    "uclient/shared",
     "fw4",
     "rpcd",
     "ubusd",
