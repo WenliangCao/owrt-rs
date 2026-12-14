@@ -238,6 +238,9 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
             // component's sources by path would repeat its tests. Select
             // examples with their own cases and compile all in check mode.
             let mut selections = vec![(strings(["--tests"]), "test")];
+            if manifest.ends_with("luci/Cargo.toml") {
+                selections.push((strings(["--example", "stage"]), "example"));
+            }
             if manifest.ends_with("ubusd/Cargo.toml") {
                 selections.push((strings(["--example", "fuzz"]), "example"));
             }

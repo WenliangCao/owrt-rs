@@ -50,8 +50,9 @@ sh tools/cargo.sh run --locked --manifest-path "$m" --example stage -- "$V" "$EL
 clean. Two browser poll lifecycle tests also pass on the follow-up host build.
 The repository host job is not the following guest/browser lab. Its initial
 inventory gate caught a missing nested manifest in Makefile, and its
-positive-test gate caught the absence of browser host tests. Both are now
-addressed without disabling checks. The unchanged CGI source did **not**
+positive-test gate caught the absence of browser host tests. The repository's example
+coverage self-test also required selecting the stage example in rust-check.
+All three issues are addressed without disabling checks. The unchanged CGI source did **not**
 produce identical ELF bytes across these two build directories.
 
 ## Differential observations
@@ -81,6 +82,12 @@ checks automatically performed by the build commands above.
   ignore random IDs, time stamps, boot trailer and independently interleaved
   “Unable to read firewall state” console messages (two in each H arm).
   No TLS handshake, packet filtering or service convergence inferred.
+* V follow-up: two synthetic read-only roles (luci-base alone, or with
+  luci-mod-status-index) matched 24/24 status observations and six parsed
+  RPC replies. Reading the hostname succeeded, writing it was denied and
+  the second read remained Atlas. Direct system and route requests were
+  denied. Only the status role could open the overview. This compares
+  menu response status, not menu body equality for these two roles.
 * V real loopback HTTP: uhttpd listening on 127.0.0.1:8080 with root /www,
   CGI prefix /cgi-bin, /ubus. Both arms 403 → 302 → 200 home → 200 menu
   → 302 logout → 403 stale. All four requested assets (Bootstrap CSS,
