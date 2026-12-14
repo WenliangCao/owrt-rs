@@ -1,11 +1,29 @@
 """Independent falsifiers for the frozen pairing, resolution and noise gate."""
 
+import subprocess
 import unittest
+from differential import early_c_rejection
 from bench import ORDER, summarize
 
 
 def observations(a, b):
     return [[[a if s == "A" else b] for s in order] for order in ORDER]
+
+
+class Control(unittest.TestCase):
+    def test_only_the_specific_host_openssl_diagnostic(self):
+        message = (
+            b"SSL verify error: certificate has expired\nFailed to send request: Unknown error -1\n"
+        )
+        proc = subprocess.CompletedProcess([], 4, stderr=message)
+        args = ["tls-expired", "control", False, 5, proc]
+        self.assertTrue(early_c_rejection(*args))
+        for i, bad in enumerate(
+            ["tls-chain", "native", True, 4, subprocess.CompletedProcess([], 4, stderr=b"")]
+        ):
+            changed = args.copy()
+            changed[i] = bad
+            self.assertFalse(early_c_rejection(*changed))
 
 
 class Pairing(unittest.TestCase):

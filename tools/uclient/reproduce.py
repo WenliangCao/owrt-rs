@@ -69,9 +69,14 @@ def cargo(action, component, *extra, guest=False, cwd=ROOT):
 
 def cases(out):
     def records(arch):
-        raw = (out / (arch + ".json")).read_bytes()
-        require(raw == (out / ("suite-" + arch + ".json")).read_bytes(), "layout parity")
-        obj = json.loads(raw)
+        obj = json.loads((out / (arch + ".json")).read_text())
+        other = json.loads((out / ("suite-" + arch + ".json")).read_text())
+        for name, result in [(arch, obj), ("suite-" + arch, other)]:
+            special = result.pop("host_c_early_rejections")
+            if special:
+                require(arch == "host", "unexpected guest status")
+                print(name + ": OpenSSL rejected in init_request: " + ", ".join(special))
+        require(obj == other, "layout parity")
         rows = {r["name"]: r for r in obj["cases"]}
         require(
             len(rows) == len(obj["cases"]) == obj["differential"] + obj["native_controls"],
@@ -212,6 +217,7 @@ def reproduce(a, work):
         ],
         a.out / "matrix.json",
     )
+    run(test("body_tail", "--control", program), a.out / "body-tail.json")
     if a.probe:
         run(test("tls_probe", "--control", program), a.out / "tls-probe.json")
     with (a.out / "series.log").open("xb") as log:

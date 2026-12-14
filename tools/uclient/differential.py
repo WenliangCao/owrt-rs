@@ -102,6 +102,25 @@ def digest(value, target):
     require(params[b"response"] == expected, "independent RFC 2617 digest check")
 
 
+def early_c_rejection(name, label, guest, expected, proc):
+    # The host OpenSSL control can report validation synchronously in
+    # init_request, before uloop dispatches UCLIENT_ERROR_SSL_INVALID_CERT.
+    # uclient-fetch.c:950-957 then maps this *specific* failure to status 4.
+    # Never permit that on the release oracle, any Rust build or a silent
+    # transport error. Response bytes, files and zero HTTP requests are
+    # independently checked by case() even on this branch.
+    if guest or label != "control" or expected != 5 or proc.returncode != 4:
+        return False
+    messages = {
+        "tls-expired": b"certificate has expired",
+        "tls-missing-intermediate": b"unable to get local issuer certificate",
+        "tls-chain": b"unable to get local issuer certificate",
+    }
+    return name in messages and proc.stderr == (
+        b"SSL verify error: " + messages[name] + b"\nFailed to send request: Unknown error -1\n"
+    )
+
+
 class Matrix:
     def __init__(self, base, candidate, work, qemu=None, root=None):
         self.bins = dict(control=base.resolve(), native=candidate.resolve())
@@ -109,6 +128,7 @@ class Matrix:
         self.qemu = qemu
         self.root = root
         self.rows = []
+        self.early_rejections = []
         self.native = False
 
     def execute(self, label, directory, entry, args, env):
@@ -154,8 +174,11 @@ class Matrix:
                 sizes = [len(peer.log) for peer in peers]
                 proc = self.execute(label, directory, entry, args, env or {})
                 tag = f"{name}/{label}"
+                early = early_c_rejection(name, label, self.qemu, status, proc)
+                if early:
+                    self.early_rejections.append(name)
                 require(
-                    proc.returncode == status,
+                    proc.returncode == status or early,
                     f"{tag}: expected {status}, got {proc.returncode}: {proc.stderr[:250]!r}",
                 )
                 require(proc.stdout == out, f"{tag}: wrong output ({len(proc.stdout)} B)")
@@ -731,6 +754,7 @@ def run(args):
         return dict(
             architecture="SDK/QEMU" if args.qemu else "host",
             cases=matrix.rows,
+            host_c_early_rejections=matrix.early_rejections,
             differential=sum(r["path"] == "differential" for r in matrix.rows),
             native_controls=sum(r["path"] == "native-control" for r in matrix.rows),
         )
