@@ -140,7 +140,7 @@ fn pivot(root: &mut Staged, upper: Option<&mut Staged>) -> io::Result<()> {
         "incompatible proc mount",
     )?;
     mount::mount_move("/proc", "/mnt/proc")?;
-    if let Err(error) = fs::pivot_root(NEW, "/mnt/rom") {
+    if let Err(error) = rustix::process::pivot_root(NEW, "/mnt/rom") {
         mount::mount_move("/mnt/proc", "/proc")?;
         return Err(error.into());
     }
