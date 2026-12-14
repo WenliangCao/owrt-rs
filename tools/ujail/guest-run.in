@@ -1,0 +1,392 @@
+#!/bin/sh
+# This is an initramfs PID 1, never a host-side test script.
+[ "$$" = 1 ] && [ -f /etc/ujail-guest ] || exit 100
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mkdir -p /proc /sys /tmp /var/run/ubus /var/lock /dev /root /tmp/initd /tmp/rcd
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mknod /dev/urandom c 1 9
+mknod /dev/zero c 1 5
+mknod /dev/tty c 5 0
+mknod /dev/ptmx c 5 2
+chmod 666 /dev/urandom /dev/null /dev/zero /dev/tty /dev/ptmx
+ln -s /proc/self/fd /dev/fd
+chmod 1777 /tmp
+mknod /dev/full c 1 7
+mknod /dev/random c 1 8
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t cgroup2 none /sys/fs/cgroup
+uname -a
+if [ -x /bin/test-platform ]; then
+    for lib in platform ubus ujail; do
+        echo "TEST $lib"
+        /bin/test-"$lib" --test-threads=1
+        echo "RESULT $lib $?"
+    done
+    echo UNIT_DONE
+    poweroff -f
+fi
+cat /sys/fs/cgroup/cgroup.controllers
+/sbin/ubusd &
+bus=$!
+sleep 1
+if [ -x /bin/count-c ]; then
+    for tag in c r; do
+        for op in caps mount aliases; do
+            case "$op" in
+                caps) set -- -C /etc/capabilities/wpad.json ;;
+                mount) set -- -p ;;
+                aliases)
+                    set -- -p
+                    i=0
+                    while [ "$i" -lt 12 ]; do
+                        set -- "$@" -r "/bin/true:/bin/alias$i"
+                        i=$((i+1))
+                    done
+                    ;;
+            esac
+            for trial in 1 2 3; do
+                /bin/count-"$tag" "$@" -- /bin/true >/tmp/result 2>&1
+                status=$?
+                echo "ALLOC $tag $op $trial $status $(grep '^DIRECT' /tmp/result)"
+                [ "$status" = 0 ] || cat /tmp/result
+            done
+        done
+    done
+    echo COUNT_DONE
+    poweroff -f
+fi
+if [ -x /bin/test-peer ]; then
+    mkdir -p /etc/config
+    cat >/etc/config/network <<'CONFIG'
+config interface 'selected'
+    option device 'host-link'
+    option jail 'vm'
+    option jail_device 'vm-vlink'
+    option proto 'none'
+config interface 'unrelated'
+    option device 'unused-link'
+CONFIG
+    /bin/test-peer &
+    peer=$!
+    i=0
+    while [ ! -e /tmp/peer-ready ] && [ "$i" -lt 100 ]; do
+        /bin/probe pause
+        i=$((i+1))
+    done
+    /sbin/ujail-rs -p -N -n vm -h vm -y -- /bin/probe net
+    a=$?
+    wait "$peer"
+    b=$?
+    left=$(ls -1 /var/containers | wc -l)
+    [ ! -d /tmp/resolv.conf-vm.d ] && [ "$left" = 0 ]
+    c=$?
+    echo "NET_DONE $a $b $c"
+    poweroff -f
+fi
+/sbin/logd -S 32 &
+/sbin/procd -I /tmp/initd >/tmp/procd.log 2>&1 &
+sleep 1
+ubus list
+mkdir -p /var/run/dnsmasq /tmp/out /etc/config
+echo shared >/tmp/item
+echo 'config interface loopback' >/etc/config/network
+echo '{"defaultAction":"SCMP_ACT_ALLOW","architectures":["SCMP_ARCH_AARCH64"],"syscalls":[{"names":["getpriority"],"action":"SCMP_ACT_ERRNO","errnoRet":1}]}' >/tmp/policy.json
+echo '{"bounding":["bad"]}' >/tmp/badcap.json
+echo '{"defaultAction":"invalid"}' >/tmp/badfilter.json
+export KEEP_ME='value with spaces' NOT_IMPORTED=test
+if [ -e /etc/ujail-only ]; then
+    tags=rust
+    echo "ONLY $(sha256sum /sbin/ujail | awk '{print $1}')"
+else
+    tags='c rust'
+    ln /sbin/ujail /sbin/ujail-c
+fi
+bad=0
+result() {
+    if [ "$2" = "$3" ]; then
+        echo "PASS $tag $1 $2"
+    else
+        echo "FAIL $tag $1 got=$2 want=$3"
+        bad=$((bad+1))
+    fi
+}
+case_run() {
+    label=$1
+    shift
+    echo "RUN $tag $label"
+    /sbin/ujail "$@"
+    result "$label" "$?" 0
+}
+refuse() {
+    label=$1
+    shift
+    /sbin/ujail "$@" >/tmp/report 2>&1
+    rc=$?
+    cat /tmp/report
+    if [ "$rc" = 0 ] || grep -q 'PAYLOAD-STARTED' /tmp/report; then
+        result "$label" unsafe rejected
+    else
+        result "$label" rejected rejected
+    fi
+}
+# Use actual release entry points in read-only help/version/check modes.
+program() {
+    label=$1
+    shift
+    /sbin/ujail "$@" >/tmp/msg 2>&1
+    rc=$?
+    echo "CLI $tag $label $rc $(grep -v '^jail: ' /tmp/msg | head -n 1)"
+    if ! grep -qv '^jail: ' /tmp/msg; then cat /tmp/msg; fi
+}
+signal_case() {
+    mode=$1
+    deliver=$2
+    expected=$3
+    rm -f /tmp/ready /tmp/child.pid
+    /sbin/ujail -p -h test-join -r /tmp/item:/sample -P /tmp/child.pid -t 1 -- /bin/probe "$mode" >/tmp/ready &
+    supervisor=$!
+    i=0
+    while ! grep -q probe-ready /tmp/ready && [ "$i" -lt 100 ]; do
+        /bin/probe pause
+        i=$((i+1))
+    done
+    child=$(cat /tmp/child.pid)
+    if [ -n "$child" ] && [ "$i" -lt 100 ]; then
+        if [ "$deliver" = USR1 ]; then
+            memory=/proc/$supervisor/smaps_rollup
+            test -f "$memory" || memory=/proc/$supervisor/status
+            echo "MEM $tag $(awk '/^(Rss|Pss|VmRSS|RssAnon|VmHWM|RssFile|Private_Dirty|Anonymous):/{printf "%s%d ", $1,$2}' "$memory")fds:$(ls -1 /proc/$supervisor/fd | wc -l)"
+            case_run join -j "$child:uts" -- /bin/probe join
+            if [ "$tag" = rust ]; then
+                case_run joined-root -j "$child:mount,pid,uts" -- /bin/probe joined-root
+            fi
+        fi
+        kill -"$deliver" "$supervisor"
+    fi
+    wait "$supervisor"
+    result "$mode-$deliver" "$?" "$expected"
+    test -n "$child" && test ! -d "/proc/$child"
+    result "reap-$mode-$deliver" "$?" 0
+    if [ "$tag" = rust ]; then
+        test ! -e /tmp/child.pid
+        result "pidfile-$mode-$deliver" "$?" 0
+    fi
+}
+select_jail() {
+    if [ -e /etc/ujail-only ]; then
+        [ "$1" = native ] && [ ! -e /sbin/ujail-c ] && [ ! -e /usr/sbin/owrt-select-ujail ]
+    elif [ -x /usr/sbin/owrt-select-ujail ]; then
+        /usr/sbin/owrt-select-ujail "$1" || return 1
+    else
+        if [ "$1" = native ]; then app=ujail-rs; else app=ujail-c; fi
+        ln "/sbin/$app" /sbin/next && mv -f /sbin/next /sbin/ujail
+    fi
+}
+sum() { sha256sum "$1" | awk '{print $1}'; }
+if [ -x /usr/sbin/owrt-select-ujail ]; then
+    tag=package
+    csha=$(sum /sbin/ujail-c)
+    rsha=$(sum /sbin/ujail-rs)
+    cp_path=/usr/libexec/owrt-ujail/stock
+    result initial "$(sum "$cp_path")" "$csha"
+    chmod 644 "$cp_path"
+    ! select_jail native
+    result bad-recovery "$?" 0
+    chmod 755 "$cp_path"
+    result still-stock "$(sum /sbin/ujail)" "$csha"
+    mkdir /sbin/.owrt-ujail-lock
+    ! select_jail native
+    result busy "$?" 0
+    rmdir /sbin/.owrt-ujail-lock
+    select_jail native && select_jail native && test ! -L /sbin/ujail
+    result activation "$?" 0
+    result activated "$(sum /sbin/ujail)" "$rsha"
+    case_run native-smoke -p -- /bin/true
+    select_jail stock && select_jail stock && test ! -L /sbin/ujail
+    result restore "$?" 0
+    result restored "$(sum /sbin/ujail)" "$csha"
+    case_run stock-smoke -p -- /bin/true
+    mv /usr/libexec/owrt-ujail/native /usr/libexec/owrt-ujail/held
+    ln -s /sbin/ujail-rs /usr/libexec/owrt-ujail/native
+    ! select_jail native
+    result symlink "$?" 0
+    rm /usr/libexec/owrt-ujail/native
+    mv /usr/libexec/owrt-ujail/held /usr/libexec/owrt-ujail/native
+    result no-clobber "$(sum /sbin/ujail)" "$csha"
+fi
+for tag in $tags; do
+    if [ "$tag" = rust ]; then
+        select_jail native || exit 101
+    fi
+    for opt in h o p F s; do
+        if [ "$opt" = h ]; then
+            case_run h -h vm -- /bin/true
+        else
+            case_run "$opt" "-$opt" -- /bin/true
+        fi
+    done
+    case_run wpad -t 5 -n hostapd -C /etc/capabilities/wpad.json -- /bin/probe caps 3400
+    case_run ntpd -t 5 -n ntpd -C /etc/capabilities/ntpd.json -u -r /bin/ubus -r /usr/bin/env -- /bin/probe ntpd
+    case_run dnsmasq -t 5 -n dnsmasq -l -r /var/run/ubus -r /etc/passwd -r /etc/group -r /etc/ethers -w /var/run/dnsmasq/ -- /bin/probe log
+    rm -f /tmp/out/result
+    case_run network-user -t 5 -n hostapd -U network -G network -C /etc/capabilities/wpad.json -c -- /bin/probe caps 3400 101
+    case_run ntp-user -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -- /bin/probe caps 2000400 123
+    for app in hostapd wpa_supplicant; do
+        program "$app" -t 5 -n "$app" -U network -G network -C /etc/capabilities/wpad.json -c -- /usr/sbin/"$app" -v
+    done
+    program ntpd -t 5 -n ntpd -u -U ntp -G ntp -C /etc/capabilities/ntpd.json -c \
+        -r /usr/sbin/ntpd-hotplug -r /usr/share/libubox/jshn.sh -r /usr/bin/env -r /usr/bin/jshn -r /bin/ubus -- /usr/sbin/ntpd --help
+    echo 'port=0' >/tmp/dns.conf
+    program dnsmasq -t 5 -n dnsmasq -l -r /var/run/ubus -r /etc/passwd -r /etc/group -r /etc/ethers \
+        -r /tmp/dns.conf -r /usr/share/dnsmasq/dhcpbogushostname.conf -r /usr/lib/dnsmasq/dhcp-script.sh \
+        -r /usr/share/libubox/jshn.sh -r /usr/bin/jshn -r /bin/ubus -r /usr/bin/env \
+        -r /usr/share/dnsmasq/rfc6761.conf -r /usr/share/dnsmasq/trust-anchors.conf \
+        -w /var/run/dnsmasq/ -- /usr/sbin/dnsmasq --test -C /tmp/dns.conf
+    case_run files -p -s -h test-uts -e KEEP_ME -c -r /tmp/item:/sample -w /tmp/out:/out -- /bin/probe files
+    result writeback "$(cat /tmp/out/result)" ok
+    case_run creds -p -U nobody -G nogroup -- /bin/probe credentials
+    case_run root-ro -o -- /bin/probe root-ro
+    case_run seccomp -p -E -S /tmp/policy.json -- /bin/probe filter
+    case_run optional -p -r /tmp/absent -- /bin/true
+    case_run alias -p -r /bin/true:/bin/alias1 -r /bin/true:/bin/alias2 -- /bin/true
+    /sbin/ujail -p -- /bin/sh -c 'exit 37'
+    result exit "$?" 37
+    signal_case ready USR1 42
+    signal_case ready TERM 43
+    signal_case ignore TERM 9
+    rm -f /tmp/child.pid /tmp/procd-ready
+    ubus call service set '{"name":"launch","instances":{"lab":{"command":["/bin/sh","-c","if [ $$ = 1 ]; then echo service >/out/procd-ready; fi"],"jail":{"name":"procd-lab","procfs":true,"requirejail":true,"mount":{"/tmp:/out":"1"}}}}}'
+    sleep 1
+    result procd "$(cat /tmp/procd-ready)" service
+    ubus call service delete '{"name":"launch"}'
+    case_run user-map -f -- /bin/probe map
+    /sbin/ujail -f -p -- /bin/probe map
+    result user-proc-denied "$?" 1
+done
+tag=rust
+case_run fd -p -- /bin/probe fd 9</dev/null
+/bin/probe inherited-ignore
+result wait-owner "$?" 27
+case_run static-filter -S /tmp/policy.json -- /bin/static-probe filter
+refuse no-policy -- /bin/probe marker
+refuse bad-caps -C /tmp/badcap.json -- /bin/probe marker
+refuse bad-filter -S /tmp/badfilter.json -- /bin/probe marker
+refuse bad-user -p -U absent -- /bin/probe marker
+refuse bad-join -j 999999:uts -- /bin/probe marker
+refuse conflict -r /tmp/item:/sample -w /tmp/item:/sample -- /bin/probe marker
+refuse miss-required -p -E -- /bin/dne
+refuse busy-pid -p -P /tmp/item -- /bin/probe marker
+result preserve "$(cat /tmp/item)" shared
+refuse unavailable-console -p -n lab -y -- /bin/probe marker
+refuse unavailable-net -p -n lab -N -- /bin/probe marker
+# OCI and external-root tests do not use host shares.
+mkdir -p /bundle/bin /bundle/dev /bundle/sys /bundle/proc /bundle/public /tmp/upper
+cp -a /lib /bundle/
+cp /bin/probe /bin/busybox /bundle/bin/
+echo private >/bundle/hidden
+touch /bundle/sample
+for n in sh true false sleep; do
+    ln -s busybox "/bundle/bin/$n"
+done
+for tag in $tags; do
+    if [ "$tag" = c ]; then select_jail stock || exit 101
+    else select_jail native || exit 101
+    fi
+    case_run extroot -p -o -R /bundle -- /bin/probe root-ro
+    case_run oci -n "$tag-base" -J /etc/bundles/base -i --
+    /sbin/ujail -p -R /bundle -T 2M -- /bin/sh -c 'echo temporary >/mark && test -s /mark'
+    result tmp-overlay "$?" 0
+    /sbin/ujail -p -R /bundle -O /tmp/upper -- /bin/sh -c 'echo saved >/mark && test -s /mark'
+    result persistent-overlay "$?" 0
+    result lower-intact "$([ -f /bundle/mark ] && echo modified || echo intact)" intact
+done
+tag=rust
+case_run repeat-layer -p -R /bundle -O /tmp/upper -- /bin/sh -c 'test -s /mark'
+cp -a /bundle /etc/bundles/relative/rootfs
+case_run relative -n relative -J /etc/bundles/relative -i --
+refuse incomplete -n incomplete -J /etc/bundles/incomplete -i --
+test ! -e /bundle/missing-slot
+result lower-unchanged "$?" 0
+case_run oci-hooks -n hook -J /etc/bundles/hook -i --
+for fixture in hookfail timeout missing unrelated noexec invalid; do
+    refuse "$fixture" -n "$fixture" -J "/etc/bundles/$fixture" -i --
+    test ! -d "/sys/fs/cgroup/containers/$fixture"
+    result "$fixture-clean" "$?" 0
+    if [ "$fixture" = noexec ]; then
+        ! grep -q HOOK-poststart /tmp/report
+        result noexec-hook "$?" 0
+    fi
+done
+mkdir /sys/fs/cgroup/reserved
+refuse cgroup-owner -n busy -J /etc/bundles/busy -i --
+test -d /sys/fs/cgroup/reserved
+result reserved "$?" 0
+/sbin/ujail -n interrupt -P /tmp/stage.pid -J /etc/bundles/interrupt -i -- >/tmp/stage 2>&1 &
+supervisor=$!
+i=0
+while [ ! -s /tmp/stage.pid ] && [ "$i" -lt 100 ]; do
+    /bin/probe pause
+    i=$((i+1))
+done
+child=$(cat /tmp/stage.pid)
+kill -TERM "$supervisor"
+wait "$supervisor"
+test "$?" != 0 && test -n "$child" && test ! -d "/proc/$child" && test ! -f /tmp/stage.pid &&
+    test ! -d /sys/fs/cgroup/containers/interrupt && ! grep -q PAYLOAD-STARTED /tmp/stage
+result cancel-setup "$?" 0
+/sbin/ujail -n live -P /tmp/live.pid -J /etc/bundles/live -- >/tmp/live 2>&1 &
+supervisor=$!
+i=0
+while ! ubus call container.live state 2>/dev/null | grep -q created && [ "$i" -lt 60 ]; do
+    /bin/probe pause
+    i=$((i+1))
+done
+cat /tmp/live
+test "$i" -lt 60 && ! grep -q probe-ready /tmp/live
+result gated "$?" 0
+if [ "$i" -lt 60 ]; then
+    child=$(cat /tmp/live.pid)
+    leaf=/sys/fs/cgroup/containers/live/live
+    result pids-limit "$(cat "$leaf/pids.max")" 4
+    result mem-limit "$(cat "$leaf/memory.max")" 16777216
+    result high "$(cat "$leaf/memory.high")" 12582912
+    result cpu "$(cat "$leaf/cpu.weight")" 39
+    result oom "$(cat "/proc/$child/oom_score_adj")" 40
+    result member "$(cat "$leaf/cgroup.procs")" "$child"
+    ubus call container.live start
+    result start "$?" 0
+    ubus call container.live state >/tmp/state
+    grep -q running /tmp/state && grep -q annotated /tmp/state
+    result running "$?" 0
+    ! ubus call container.live start
+    result duplicate-start "$?" 0
+    i=0
+    while ! grep -q probe-ready /tmp/live && [ "$i" -lt 40 ]; do
+        /bin/probe pause
+        i=$((i+1))
+    done
+    ubus call container.live kill '{"signal":10}'
+    result kill "$?" 0
+    wait "$supervisor"
+    result wait "$?" 42
+    test ! -d "$leaf" && test ! -e /tmp/live.pid
+    result release "$?" 0
+else
+    kill -TERM "$supervisor" 2>/dev/null
+    wait "$supervisor"
+fi
+/sbin/ujail -n devices -J /etc/bundles/devices -i --
+result device-control "$?" 0
+
+cat /tmp/procd.log
+if [ -x /bin/bench ]; then
+    /bin/bench
+    result benchmark "$?" 0
+fi
+kill -TERM "$bus"
+sleep 1
+refuse no-bus -p -- /bin/probe marker
+echo "LAB_DONE $bad"
+poweroff -f

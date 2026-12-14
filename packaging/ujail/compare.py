@@ -119,6 +119,10 @@ def compare(host, image, builds, out, work):
             and not any(sha(p) == STOCK for p in temp.rglob("*") if not p.is_symlink()
                         and p.is_file() and p.stat().st_size == (root / ENTRY).stat().st_size),
             "control still contains C or unexpected inventory")
+    only = out / "only-guest" / ENTRY
+    require((temp / ENTRY).stat().st_mode & 0o7777 == 0o755, "native-only entry mode")
+    only.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(temp / ENTRY, only)
     snapshot("native_only", temp)
     transact(apk, root, "add", fallback)
     require(packages(root) == expected | {PKG} and sha(root / COPY) == sha(root / ENTRY) == STOCK
