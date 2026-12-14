@@ -1,0 +1,22 @@
+[package]
+name = "owrt-system"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "GPL-2.0-or-later"
+description = "Process-isolated native OpenWrt system applets"
+publish = false
+
+[[bin]]
+name = "system-rs"
+path = "src/main.rs"
+
+[dependencies]
+owrt-ubus = { path = "../ubus" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
