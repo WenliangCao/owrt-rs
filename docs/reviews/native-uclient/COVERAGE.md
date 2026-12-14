@@ -13,7 +13,9 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
 
 下表模块路径相对 `components/uclient/src`。名称见 [cases.tsv](cases.tsv)：
 `differential` 是原 C 与 Rust 分别满足独立断言，并比对请求记录；
-`native-control` 是**只运行新实现**的收紧策略或故障控制。最后两列为 1 才另逐字
+`differential-file-delta` 同样实跑两端、逐字比对请求、校验相同状态和 stdout，
+但分别锁定两个输出文件内容（如下述较短 GET）；`native-control`
+是**只运行新实现**的收紧策略或故障控制。最后两列为 1 才另逐字
 比较 stderr（只去掉 ETA 时钟），不是全量日志相等。每条都检查退出、stdout 与
 目录最终文件内容；有 peer 的包括方法、目标、字段顺序和解码后的上传体；Digest 的
 随机 cnonce 用独立公式核验，不直接比较随机值。HTTP 物理分片、TCP 分组以及
@@ -34,7 +36,7 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
 |D 3|Location 和状态转换 → `Url::redirect`、`Client::execute_with`|`redirect-*`、`relative`、`loop-stop`、`new-origin`、`no-downgrade`；头部缺失、未知状态和超限不继续|
 |R 6|状态行与头 → `response::Head`、`cli::download`|`status-*`、`get-status/204`、`interim`、`header-limit`、歧义头与 bodyless 枚举|
 |B 7|读写就绪、切片、分帧 → `Incoming`、`response::Body`、`cli::copy`|`get-binary`、`get-chunks`、`get-fragment`、`chunk-cut`、`short`、`close`、`extra`、穷举与变异见下|
-|F 3|输出、续传、命名 → `cli/output.rs`|`basename-*`、`cwd`、`two-*`、`overwrite`、`resume*`、`complete`、`wrong-offset-*`、`truncate-200`、`actual-output-range`、`no-unsolicited-416`、三种同名替换|
+|F 3|输出、续传、命名 → `cli/output.rs`|`basename-*`、`cwd`、`two-*`、`overwrite`、`resume*`、`complete`、`wrong-offset-*`、`truncate-200*`、`actual-output-range`、`no-unsolicited-416`、三种同名替换|
 |E 24|建立/断开、超时、结束、释放、复位 → `Client`、`Socket`、`Cancel`、`Response`|`timeout-*`、`two-*`、取消前/中、drop 读端、低 FD、SIGTERM、重新选择和回退。语义按同步调用和资源所有权验证，不承诺异步 C 回调顺序|
 |M 21|VM 注册、对象、SSL、读写和回调 → **原件保留**|真实 VM 经保留绑定运行 owut HTTP 函数中的 GET、HEAD、POST、重定向与释放；不是 21 个函数逐一打点，更不代表跑过 owut 主流程|
 |V 6|`pending_bytes` 两层、VM 代理 setter、写就绪、写完成和错误回调 → **原件保留**|源级审查和导入验证；没有包装成同步伪接口。VM 脚本代理配置、大上传写回压、GC 重入、特定错误回调还需将来迁移时单验|
@@ -94,8 +96,9 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
   非 HEAD、非无体响应没有长度和合法 chunk 终止时可输出前缀，但断开不能宣称完整。
   发送保留字段 Host / Content-Length / Transfer-Encoding 归传输层；CLI 无实体却
   指定 Content-Type、重复上传、方法不接受实体或续传时再指定 Range 均拒绝。
-- 200/204 普通成功；206 只在实际续传时接受匹配当前 offset、总大小和实际字节数
-  的完整剩余区间。416 须有 `bytes */N` 且 N 与未变的已有文件长度相符；长度不是
+- 200/204 普通成功；206 只在**最后一跳有本地续传依据**时接受匹配当前 offset、
+  总大小和实际字节数（HEAD 没有正文）的完整剩余区间。416 同样需要最后一跳的
+  续传依据，还须有 `bytes */N` 且 N 与未变的已有文件长度相符；长度不是
   内容身份或 ETag 证明。GET 续传遇 204 仅再发一次不带 Range 的原请求：
   发现隐式旧文件时拒绝覆盖（实测原命令 3），显式 `-O` 才能替换。检查打开对象的
   dev/ino/长度/mtime/ctime，不能替代与主动写入者同步。无 fsync、断电事务或失败后
@@ -131,6 +134,90 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
   再比较布局；`cases.tsv` 仍要求 Rust 为 5、请求数为 0。一般传输错误、无诊断、
   其他用例或 Rust 的 4 均不属此例外。`test_report.py` 逐一注入错误后端、
   不匹配原因、额外输出、请求和文件，检查单臂与汇总门禁，不依赖竞态碰巧出现。
+
+## 续传与请求的绑定
+
+1. **方法与输出。** `-c --method=HEAD` 不改变已经核对的已有文件。隐式
+   `/ok` 和显式 `-O file` 都取五字节 `stale`，对端忽略 `bytes=5-` 回 200，
+   声明长度 2，HEAD 不送正文。宿主 C/OpenSSL、发布 C/mbedTLS 和两个 Rust
+   布局均退出 0，原内容仍为 `stale`。GET 收到 200 与正文 `ok` 时，原 C
+   `uclient-fetch.c:124–132,154–168` 从头写却不截短，结果为 `okale`；
+   Rust 将它当作完整新对象，**结果必须为 `ok`**。四条配对分别是
+   `resume-head-200{,-O}`、`truncate-200{,-O}`。后两项不是字节相同的声称。
+   显式输出时夹具另放等长 `ok` 原文件并核对它不变，避免把 C 拿 URL
+   基名做 stat 的差异混入对照。独立的 `resume-distinct-head` 不放基名，
+   确认 Rust 从实际输出取偏移。没有把该规则扩大到非续传的 `-O`，也没有
+   把 HEAD 改成 `--spider`；缺失的目标仍按原输出规则处理。
+2. **资格与路由。** 初始资格只在有非零现有长度且成功添加自动 Range 时建立。
+   令第 i 跳的资格为 `rᵢ`。同源重定向保留，跨源以新请求继续，
+   `rᵢ₊₁ = None`，同时舍弃原字段。认证重发不更换同源请求；
+   GET 204 后是独立普通请求，资格也是 None。故任意次跨源后，包括返回原源，
+   沿后续重定向都不能恢复资格。它随本跳实际请求进入响应，不再从初始选项推断。
+   这是一条按跳数归纳的局部不变量，不证明服务端版本一致或并发文件事务。
+3. **真实入口。** 两个独立回环端口 A、B，分别实测 AA、AB、ABA、ABB、AAB。
+   依收到请求的先后次序核对方法、每跳 Range 的完整值及个数：
+   `++`、`+-`、`+--`、`+--`、`++-`（+ 是唯一 `bytes=5-`，− 是无该字段）。
+   每条路线均跑 GET、HEAD × 200、206、416。AA 允许合法 206 续写或 416 确认完成，
+   其余路线的 206、416 均须退出 8、保留 `stale`；完整 200 仍可成功。
+   另两项 `resume-204-no-range-*` 明确核对回退请求不带 Range，并拒绝随后的
+   206、416。共 37 个定向场景，已包含在主表中。常规 CI 还通过
+   `cli_resume_uses_the_final_hop_and_keeps_head_metadata_only` 在公开 CLI 入口跑 9 条，
+   不把它们重复计入主表。
+4. **负对照。** 用修正前 `65a14074fc7e1a07b9ef7e9f23ce7406f0fa848b` 的
+   现有四个 Rust 发布档重跑这 37 项，各自 13 通过、24 被新断言拦下：
+   8 项 HEAD 200 误截短，16 项在跨源后把 206 或 416 当成成功；修正后分别
+   37/37。旧版两个 AArch64 可执行文件散列见[前一轮矩阵](matrix-before-resume.json)。
+   正式驱动遇首例立即退出。下面的可选夹具只用于统计旧版命中情况，不修改
+   当前门禁。用相同参数在临时检出树构建旧提交。将两种旧 ELF 分别放到
+   `$OLD/release/` 和 `$OLD/aarch64-unknown-linux-musl/release/`，
+   名为 `uclient-fetch` 和 `httpd-rs`；`C_ORACLE` 是按
+   `python3 -B tools/uclient/control.py --source "$SRC" --out "$CTL"`
+   新建的 `$CTL/uclient-fetch`，`PUBLIC_ROOT` 是按主驱动解压的公开根副本，
+   `QEMU` 见[复现](README.md#复现)。回到本提交仓库根执行，输出每臂
+   `8 16 13`，分别为上述两类旧失败、其他通过项。
+
+```sh
+PYTHONPATH=tools/uclient python3 -B - "$OLD" "$C_ORACLE" "$PUBLIC_ROOT" "$QEMU" <<'PY'
+from pathlib import Path
+import hashlib, sys, tempfile
+from differential import Matrix, STOCK_SHA, serve, route
+old, control, root, qemu = map(Path, sys.argv[1:])
+stock = root / "bin/uclient-fetch"
+assert hashlib.sha256(stock.read_bytes()).hexdigest() == STOCK_SHA
+routes = ("AA", "AB", "ABA", "ABB", "AAB")
+cleared = {"resume-head-200", "resume-head-200-O", "resume-distinct-head"}
+cleared |= {f"resume-{r}-HEAD-200" for r in routes}
+accepted = {f"resume-{r}-{m}-{s}" for r in routes[1:]
+            for m in ("GET", "HEAD") for s in (206, 416)}
+prefixes = ("resume-head-200", "truncate-200", "resume-A",
+            "resume-distinct-head", "resume-204-no-range-")
+class Prior(Matrix):
+    def case(self, name, *args, **kw):
+        if not name.startswith(prefixes):
+            return
+        try:
+            super().case(name, *args, **kw)
+        except AssertionError as error:
+            reason = "wrong file bytes" if name in cleared else "expected 8, got 0:"
+            if not str(error).startswith(f"{name}/native: {reason}"):
+                raise
+            failed.add(name)
+
+for target, base, runner, tree in [
+    ("release", control, None, None),
+    ("aarch64-unknown-linux-musl/release", stock, qemu, root),
+]:
+    for command in ("uclient-fetch", "httpd-rs"):
+        failed = set()
+        with tempfile.TemporaryDirectory() as tmp, serve(route) as srv:
+            m = Prior(base, old / target / command, Path(tmp), runner, tree)
+            m.http(srv)
+            m.resume_redirects()
+            m.controls(srv)
+            assert failed == cleared | accepted and len(m.rows) == 13
+            print(target, command, len(cleared), len(accepted), len(m.rows))
+PY
+```
 
 ## 有限状态检验
 

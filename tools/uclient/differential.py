@@ -160,6 +160,7 @@ class Matrix:
         env=None,
         files=None,
         written=None,
+        control_written=None,
         same_err=False,
         native=False,
         verify=None,
@@ -170,6 +171,14 @@ class Matrix:
         and complete decoded request bodies, never just response bytes.
         """
         native = native or self.native
+        if control_written is not None:
+            require(
+                not native
+                and written
+                and control_written.keys() == written.keys()
+                and control_written != written,
+                "expected a paired file difference",
+            )
         previous = None
         for label in ["native"] if native else ["control", "native"]:
             with tempfile.TemporaryDirectory(dir=self.base) as tmp:
@@ -209,7 +218,10 @@ class Matrix:
                     if f.is_file()
                 }
                 expected = dict(files or {})
-                expected.update(written or {})
+                if label == "control" and control_written is not None:
+                    expected.update(control_written)
+                else:
+                    expected.update(written or {})
                 require(observed == expected, f"{tag}: wrong file bytes; names={list(observed)}")
                 if early:
                     # Do not let a future change in the caller's expectations
@@ -234,7 +246,13 @@ class Matrix:
         self.rows.append(
             dict(
                 name=name,
-                path="native-control" if native else "differential",
+                path=(
+                    "native-control"
+                    if native
+                    else "differential-file-delta"
+                    if control_written is not None
+                    else "differential"
+                ),
                 status=status,
                 requests=len(previous[1]),
                 stderr=same_err and not native,
@@ -423,6 +441,25 @@ class Matrix:
             written={"range": b"onetwo"},
             count=1,
         )
+        # C opens a continued file without truncation. Preserve its HEAD
+        # semantics, but replace the whole entity for GET, not just its prefix.
+        for suffix, flags, target in [("", [], "ok"), ("-O", ["-O", "file"], "file")]:
+            # Keep the URL basename present too: C stats it even with -O.
+            initial = {"ok": b"other", target: b"stale"}
+            for method in ("HEAD", "GET"):
+                head = method == "HEAD"
+                run(
+                    ("resume-head-200" if head else "truncate-200") + suffix,
+                    ["-qc", "--method=" + method, *flags, base + "/ok"],
+                    files=initial,
+                    written=None if head else {target: SMALL},
+                    control_written=None if head else {target: b"okale"},
+                    count=1,
+                    verify=lambda rows: require(
+                        rows[0].method == method.encode() and rows[0].get(b"Range") == b"bytes=5-",
+                        "expected file-backed range",
+                    ),
+                )
         run("complete", ["-qc", base + "/satisfied"], files={"satisfied": b"full"}, count=1)
         run("resume-204", ["-qc", base + "/retry"], files={"retry": b"one"}, status=3, count=2)
         run(
@@ -591,6 +628,54 @@ class Matrix:
                     count=0,
                 )
 
+    def resume_redirects(self):
+        # Both endpoints are private loopbacks. Observe the actual hop order
+        # rather than concatenating A and B logs, which loses A -> B -> A.
+        def respond(origin, req):
+            i = len(seen)
+            ranges = [value for key, value in req.fields if key.lower() == b"range"]
+            seen.append((origin, req.method, ranges))
+            if i + 1 < len(hops):
+                target = sites[hops[i + 1]].base
+                return reply(b"", 302, f"Location: {target}/file\r\n".encode())
+            return reply(payload, status, fields, head=method == "HEAD")
+
+        with serve(lambda req: respond("A", req)) as a, serve(lambda req: respond("B", req)) as b:
+            sites = {"A": a, "B": b}
+            for hops, sent in [
+                ("AA", "++"),
+                ("AB", "+-"),
+                ("ABA", "+--"),
+                ("ABB", "+--"),
+                ("AAB", "++-"),
+            ]:
+                for method in ("GET", "HEAD"):
+                    for status, payload, fields in [
+                        (200, b"ok", b""),
+                        (206, b"ok", b"Content-Range: bytes 5-6/7\r\n"),
+                        (416, b"", b"Content-Range: bytes */5\r\n"),
+                    ]:
+                        seen = []
+                        reject = status != 200 and sent[-1] != "+"
+                        after = b"stale"
+                        if method == "GET" and not reject:
+                            after = {200: b"ok", 206: b"staleok", 416: b"stale"}[status]
+                        self.case(
+                            f"resume-{hops}-{method}-{status}",
+                            ["-qcOfile", "--method=" + method, a.base + "/file"],
+                            peers=[a, b],
+                            count=len(hops),
+                            files={"file": b"stale"},
+                            written={"file": after},
+                            status=8 if reject else 0,
+                            native=True,
+                        )
+                        expected = [
+                            (origin, method.encode(), [b"bytes=5-"] if mark == "+" else [])
+                            for origin, mark in zip(hops, sent, strict=True)
+                        ]
+                        require(seen == expected, (hops, method, status, seen))
+
     def controls(self, srv):
         self.native = True
         base = srv.base
@@ -606,12 +691,34 @@ class Matrix:
             count=1,
         )
         run(
-            "truncate-200",
-            ["-qc", base + "/ok"],
-            files={"ok": b"stale"},
-            written={"ok": SMALL},
+            "resume-distinct-head",
+            ["-qcOother", "--method=HEAD", base + "/ok"],
+            files={"other": b"stale"},
             count=1,
+            verify=lambda rows: require(
+                rows[0].method == b"HEAD" and rows[0].get(b"Range") == b"bytes=5-",
+                "HEAD uses the actual output even without a matching basename",
+            ),
         )
+        for code, payload, field in [
+            (206, b"ok", b"Content-Range: bytes 5-6/7\r\n"),
+            (416, b"", b"Content-Range: bytes */5\r\n"),
+        ]:
+            with serve(
+                lambda req: reply(b"", 204) if req.get(b"Range") else reply(payload, code, field)
+            ) as fallback:
+                self.case(
+                    f"resume-204-no-range-{code}",
+                    ["-qcOfile", fallback.base + "/file"],
+                    peers=[fallback],
+                    files={"file": b"stale"},
+                    count=2,
+                    status=8,
+                    verify=lambda rows: require(
+                        [r.get(b"Range") for r in rows] == [b"bytes=5-", None],
+                        "normal retry must not inherit resume",
+                    ),
+                )
         run("no-unsolicited-416", ["-qO-", base + "/satisfied"], count=1, status=8)
         run(
             "resume-target-moved",
@@ -764,12 +871,15 @@ def run(args):
         with serve(route) as srv:
             matrix.http(srv)
             matrix.tls(work / "pki")
+            matrix.resume_redirects()
             matrix.controls(srv)
         return dict(
             architecture="SDK/QEMU" if args.qemu else "host",
             cases=matrix.rows,
             c_early_rejections=matrix.early_rejections,
-            differential=sum(r["path"] == "differential" for r in matrix.rows),
+            differential=sum(
+                r["path"] in ("differential", "differential-file-delta") for r in matrix.rows
+            ),
             native_controls=sum(r["path"] == "native-control" for r in matrix.rows),
         )
 

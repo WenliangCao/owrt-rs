@@ -7,6 +7,7 @@ use super::{
 };
 use std::io::{self, BufRead, ErrorKind, Read};
 use std::net::SocketAddr;
+use std::num::NonZeroU64;
 use std::ops::Range;
 
 // Field count limits the range index independently of the wire-byte bound.
@@ -303,6 +304,9 @@ impl<R: BufRead> BufRead for Body<R> {
 /// to validate body framing; a short body returns UnexpectedEof, never Ok(0).
 /// Dropping the reader cancels the transfer and closes the socket.
 pub struct Response {
+    // Metadata of the actual request on this hop, not the initial CLI intent.
+    pub(crate) sent_method: Method,
+    pub(crate) resume_from: Option<NonZeroU64>,
     url: Url,
     head: Head,
     body: Body<Incoming>,
@@ -314,6 +318,7 @@ impl Response {
     pub(crate) fn receive(
         url: Url,
         method: Method,
+        resume_from: Option<NonZeroU64>,
         wire: Wire,
         (local, remote): (SocketAddr, SocketAddr),
     ) -> io::Result<Self> {
@@ -322,6 +327,8 @@ impl Response {
         input.start_body();
         let body = Body::new(input, head.framing(method));
         Ok(Self {
+            sent_method: method,
+            resume_from,
             url,
             head,
             body,

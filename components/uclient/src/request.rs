@@ -6,6 +6,7 @@ use super::{
 };
 use std::io::{self, BufReader, Read, Write};
 use std::net::SocketAddr;
+use std::num::NonZeroU64;
 use std::time::Duration;
 
 /// Closed method set of OpenWrt libuclient.
@@ -88,6 +89,7 @@ pub struct Request<'a> {
     url: Url,
     fields: Vec<u8>,
     authorization: bool,
+    resume_from: Option<NonZeroU64>,
     proxy_authorization: Option<Vec<u8>>,
     upload: Option<&'a mut dyn Read>,
 }
@@ -100,6 +102,7 @@ impl<'a> Request<'a> {
             url,
             fields: Vec::new(),
             authorization: false,
+            resume_from: None,
             proxy_authorization: None,
             upload: None,
         }
@@ -137,6 +140,14 @@ impl<'a> Request<'a> {
             self.authorization |= name.eq_ignore_ascii_case("authorization");
             field(&mut self.fields, name, value);
         }
+        Ok(())
+    }
+
+    // Only the automatically generated, file-backed Range grants permission
+    // to continue a download. A caller-supplied header is not such a grant.
+    pub(crate) fn resume_from(&mut self, start: NonZeroU64) -> Result<(), Error> {
+        self.header("Range", format!("bytes={start}-").as_bytes())?;
+        self.resume_from = Some(start);
         Ok(())
     }
 
@@ -312,7 +323,13 @@ impl Client {
                 wire.write_all(b"0\r\n\r\n")?;
             }
             wire.flush()?;
-            let response = Response::receive(request.url, request.method, wire, endpoints)?;
+            let response = Response::receive(
+                request.url,
+                request.method,
+                request.resume_from,
+                wire,
+                endpoints,
+            )?;
             let origin = response.url();
             if response.status() == 401
                 && !request.method.chunked()
@@ -345,16 +362,17 @@ impl Client {
             }
             let next =
                 origin.redirect(std::str::from_utf8(location).map_err(|_| Error::Redirect)?)?;
-            if !origin.same_origin(&next) {
-                request.fields.clear();
-                request.authorization = false;
-                request.proxy_authorization = None;
-            }
             if response.status() == 303 && request.method != Method::Head {
                 request.method = Method::Get;
             }
+            if origin.same_origin(&next) {
+                request.url = next;
+            } else {
+                // A new origin inherits the method only. Drop the fields and
+                // the resume grant together, even on an A -> B -> A route.
+                request = Request::new(request.method, next);
+            }
             authorization = None;
-            request.url = next;
             redirects -= 1;
             event(Event::Redirect(&request.url));
         }

@@ -15,6 +15,15 @@ fn listen() -> (TcpListener, Url) {
 }
 
 fn accept(listener: &TcpListener) -> TcpStream {
+    use owrt_platform::unix::{PollFd, poll_fds};
+    use std::os::fd::AsRawFd;
+    // A missing hop must fail the test, not strand the server in accept.
+    let mut pending = [PollFd {
+        fd: listener.as_raw_fd(),
+        events: owrt_ubus::sys::POLLIN,
+        revents: 0,
+    }];
+    assert_eq!(poll_fds(&mut pending, 5_000).unwrap(), 1, "missing request");
     let (mut socket, _) = listener.accept().unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -200,4 +209,83 @@ fn validation_is_before_io_and_diagnostics_are_redacted() {
         client.execute(Request::new(Method::Get, v4)),
         Err(Error::Io(ErrorKind::AddrNotAvailable))
     ));
+}
+
+#[test]
+fn cli_resume_uses_the_final_hop_and_keeps_head_metadata_only() {
+    // Use the ordinary library entry, a private output file and two loopback
+    // origins. No process-wide chdir, proxy environment or extra dependency.
+    let (a, _) = listen();
+    let (b, _) = listen();
+    let origin = a.local_addr().unwrap();
+    let work = std::env::temp_dir().join(format!(
+        "owrt-uclient-{}-{}",
+        std::process::id(),
+        origin.port()
+    ));
+    std::fs::create_dir(&work).unwrap();
+    let file = work.join("a");
+    for (method, hops, status, exit, expected) in [
+        ("HEAD", "A", 200, 0, "stale"),
+        ("GET", "A", 200, 0, "ok"),
+        ("GET", "AA", 206, 0, "staleok"),
+        ("GET", "AA", 416, 0, "stale"),
+        ("GET", "AB", 200, 0, "ok"),
+        ("GET", "AB", 206, 8, "stale"),
+        ("GET", "AB", 416, 8, "stale"),
+        ("GET", "ABA", 206, 8, "stale"),
+        ("GET", "ABA", 416, 8, "stale"),
+    ] {
+        std::fs::write(&file, b"stale").unwrap();
+        let args = vec![
+            b"wget".to_vec(),
+            b"-qc".to_vec(),
+            b"--no-proxy".to_vec(),
+            b"-T5".to_vec(),
+            b"-P".to_vec(),
+            work.as_os_str().as_encoded_bytes().to_owned(),
+            format!("--method={method}").into_bytes(),
+            format!("http://{origin}/a").into_bytes(),
+        ];
+        thread::scope(|scope| {
+            let client = scope.spawn(|| owrt_uclient::cli::run(args));
+            let mut socket = accept(&a);
+            for next in hops.bytes().skip(1) {
+                let listener = if next == b'A' { &a } else { &b };
+                let addr = listener.local_addr().unwrap();
+                write!(
+                    socket,
+                    "HTTP/1.1 302 Found\r\nLocation: http://{addr}/a\r\nContent-Length: 0\r\n\r\n"
+                )
+                .unwrap();
+                drop(socket);
+                socket = accept(listener);
+            }
+            let extra = match status {
+                206 => "Content-Range: bytes 5-6/7\r\n",
+                416 => "Content-Range: bytes */5\r\n",
+                _ => "",
+            };
+            let len = if status == 416 { 0 } else { 2 };
+            let body = if method == "HEAD" || len == 0 {
+                ""
+            } else {
+                "ok"
+            };
+            write!(
+                socket,
+                "HTTP/1.1 {status} Reply\r\n{extra}Content-Length: {len}\r\n\r\n{body}"
+            )
+            .unwrap();
+            drop(socket);
+            assert_eq!(client.join().unwrap(), exit, "{method} {hops} {status}");
+        });
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            expected.as_bytes(),
+            "{method} {hops} {status}"
+        );
+    }
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(work).unwrap();
 }

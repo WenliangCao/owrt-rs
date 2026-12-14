@@ -129,6 +129,33 @@ class Control(unittest.TestCase):
                 write(arm)
 
 
+class Resume(unittest.TestCase):
+    def test_control_and_rust_file_contents_are_independently_required(self):
+        def exercise(control, native):
+            def execute(label, directory, *_):
+                (directory / "file").write_bytes(control if label == "control" else native)
+                return subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                matrix = Matrix(root, root, root)
+                matrix.execute = execute
+                matrix.case(
+                    "truncate-200-O",
+                    [],
+                    files={"file": b"stale"},
+                    written={"file": b"ok"},
+                    control_written={"file": b"okale"},
+                )
+                return matrix.rows[0]["path"]
+
+        self.assertEqual(exercise(b"okale", b"ok"), "differential-file-delta")
+        with self.assertRaisesRegex(AssertionError, "control: wrong file bytes"):
+            exercise(b"ok", b"ok")
+        with self.assertRaisesRegex(AssertionError, "native: wrong file bytes"):
+            exercise(b"okale", b"okale")
+
+
 class Evidence(unittest.TestCase):
     def test_published_tables_match_raw_abba_and_package_rows(self):
         public = Path(__file__).resolve().parents[2] / "docs/reviews/native-uclient"

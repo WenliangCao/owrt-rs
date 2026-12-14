@@ -9,6 +9,7 @@ use options::{Options, Upload};
 use output::{Existing, Sink};
 use std::fs::File;
 use std::io::{self, BufRead, Write};
+use std::num::NonZeroU64;
 
 enum Failure {
     Open(io::Error),
@@ -66,7 +67,11 @@ fn display(value: &str) -> &str {
     }
 }
 
-fn send(options: &mut Options<'_>, url: Url, range: Option<u64>) -> Result<Response, Failure> {
+fn send(
+    options: &mut Options<'_>,
+    url: Url,
+    range: Option<NonZeroU64>,
+) -> Result<Response, Failure> {
     let mut file;
     let mut bytes;
     let mut request = options.request(url, range)?;
@@ -133,15 +138,13 @@ fn copy(response: &mut Response, sink: &mut Sink, expected: Option<u64>) -> Resu
 
 fn download(options: &mut Options<'_>, url: Url, shared: &mut Option<Sink>) -> Result<(), Failure> {
     let mut existing = Existing::inspect(options, &url)?;
-    let mut range = existing.as_ref().and_then(Existing::range);
     let retry = (options.resume && options.method()? == Method::Get).then(|| url.clone());
-    let mut response = send(options, url, range)?;
+    let mut response = send(options, url, existing.as_ref().and_then(Existing::range))?;
     if response.status() == 204
         && let Some(url) = retry
     {
         // This is the only resume retry. Never repeat an upload.
         drop(response);
-        range = None;
         // A 204 retries as a *normal* request: the implicit basename is
         // exclusive again. An explicit -O still authorizes replacement.
         if options.output.is_none() {
@@ -149,10 +152,11 @@ fn download(options: &mut Options<'_>, url: Url, shared: &mut Option<Sink>) -> R
         }
         response = send(options, url, None)?;
     }
-    let (offset, expected) = match response.status() {
-        200 | 204 => (0, None),
-        206 => {
-            let start = range.ok_or(Failure::Resume)?;
+    let (offset, expected) = match (response.status(), response.resume_from) {
+        (200 | 204, _) => (0, None),
+        (206 | 416, None) => return Err(Failure::Resume),
+        (206, Some(start)) => {
+            let start = start.get();
             let len = output::remaining(output::content_range(&response)?, start)
                 .ok_or(Failure::Resume)?;
             if response.content_length().is_some_and(|n| n != len) {
@@ -160,12 +164,11 @@ fn download(options: &mut Options<'_>, url: Url, shared: &mut Option<Sink>) -> R
             }
             (start, Some(len))
         }
-        416 => {
+        (416, Some(start)) => {
             let content = output::content_range(&response)?;
-            if range.is_none()
-                || !existing
-                    .as_ref()
-                    .is_some_and(|old| old.complete(options, response.url(), content))
+            if !existing
+                .as_ref()
+                .is_some_and(|old| old.complete(options, response.url(), start, content))
             {
                 return Err(Failure::Resume);
             }
@@ -177,7 +180,7 @@ fn download(options: &mut Options<'_>, url: Url, shared: &mut Option<Sink>) -> R
             }
             return Ok(());
         }
-        status => return Err(Failure::Http(status)),
+        (status, _) => return Err(Failure::Http(status)),
     };
 
     let show = !options.quiet && !options.spider;
@@ -205,12 +208,12 @@ fn download(options: &mut Options<'_>, url: Url, shared: &mut Option<Sink>) -> R
         Some(sink) => sink,
         None => slot.insert(output::open(
             options,
-            response.url(),
+            &response,
             existing.as_ref(),
             offset > 0,
         )?),
     };
-    let expected = if options.method()? == Method::Head {
+    let expected = if response.sent_method == Method::Head {
         None
     } else {
         expected

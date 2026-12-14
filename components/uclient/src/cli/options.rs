@@ -4,6 +4,7 @@
 use super::{Client, Error, Family, Method, Request, Url, request::valid_header};
 use std::ffi::OsStr;
 use std::io::Write;
+use std::num::NonZeroU64;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -119,7 +120,7 @@ impl<'a> Options<'a> {
         }
     }
 
-    pub fn request<'b>(&self, url: Url, range: Option<u64>) -> Result<Request<'b>, Error> {
+    pub fn request<'b>(&self, url: Url, range: Option<NonZeroU64>) -> Result<Request<'b>, Error> {
         let mut req = Request::new(self.method()?, url);
         if let Some(user) = self.user {
             req.credentials(user, self.password.unwrap_or(b""))?;
@@ -136,7 +137,7 @@ impl<'a> Options<'a> {
             .unwrap_or(b"uclient-fetch");
         req.header("User-Agent", agent)?;
         if let Some(start) = range {
-            req.header("Range", format!("bytes={start}-").as_bytes())?;
+            req.resume_from(start)?;
         }
         if self.upload.is_some() {
             req.header(

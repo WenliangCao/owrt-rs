@@ -1,11 +1,12 @@
 //! File ownership and resume checks. Only accepted success responses may
 //! create or truncate a destination. No implicit filename follows a symlink.
-use super::{Failure, Options, Response, Url};
+use super::{Failure, Method, Options, Response, Url};
 use crate::response::decimal;
 use rustix::fs::OFlags;
 use std::ffi::OsStr;
 use std::fs::{File, Metadata, OpenOptions, symlink_metadata};
 use std::io::{self, Write};
+use std::num::NonZeroU64;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 
@@ -70,21 +71,27 @@ impl Existing {
             && self.file.ctime_nsec() == current.ctime_nsec()
     }
 
-    pub fn range(&self) -> Option<u64> {
-        (self.file.len() > 0).then_some(self.file.len())
+    pub fn range(&self) -> Option<NonZeroU64> {
+        NonZeroU64::new(self.file.len())
     }
 
-    pub fn complete(&self, options: &Options<'_>, url: &Url, header: &[u8]) -> bool {
+    pub fn complete(
+        &self,
+        options: &Options<'_>,
+        url: &Url,
+        start: NonZeroU64,
+        header: &[u8],
+    ) -> bool {
         self.path == options.directory.join(filename(options, url))
-            && header.strip_prefix(b"bytes */").and_then(decimal) == self.range()
-            && self.range().is_some()
+            && self.range() == Some(start)
+            && header.strip_prefix(b"bytes */").and_then(decimal) == Some(start.get())
             && symlink_metadata(&self.path).is_ok_and(|m| self.same(m))
     }
 }
 
 pub(super) fn open(
     options: &Options<'_>,
-    url: &Url,
+    response: &Response,
     existing: Option<&Existing>,
     append: bool,
 ) -> Result<Sink, Failure> {
@@ -94,7 +101,7 @@ pub(super) fn open(
     if stdout(options) {
         return Ok(Sink::Stdout);
     }
-    let path = options.directory.join(filename(options, url));
+    let path = options.directory.join(filename(options, response.url()));
     let mut open = OpenOptions::new();
     open.write(true).mode(0o644);
     if options.resume || options.output.is_none() {
@@ -106,7 +113,13 @@ pub(super) fn open(
         if !old.same(file.metadata().map_err(Failure::Open)?) {
             return Err(Failure::Resume);
         }
+        // A resumed HEAD only inspects metadata. Preserve the file even
+        // when the server ignores Range and returns 200, not 206.
+        if response.sent_method == Method::Head {
+            return Ok(Sink::Discard);
+        }
         if !append {
+            // A full GET replaces the old entity, including any stale tail.
             file.set_len(0).map_err(Failure::Open)?;
         }
         return Ok(Sink::File(file));

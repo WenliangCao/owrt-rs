@@ -34,10 +34,12 @@ CLI。只有下载进程才需要处理 SIGPIPE、stdio 和原始 argv。独立�
 ### 验证范围
 
 - 在隔离 Linux x86-64 和发布根下的 AArch64 用户态 QEMU，Rust 各 14 个库测试、
-  5 个外部 API 测试、2 个真实共享入口测试，另有宿主文档示例。
-  每布局每平台 **156** 条命令：宿主 123 原 C 差分 + 33 原生专测，SDK 124 + 32。
+  6 个外部 API 测试、2 个真实共享入口测试，另有宿主文档示例。
+  每布局每平台 **192** 条命令：宿主 127 条原 C 差分 + 65 条原生专测，SDK 128 + 64。
+  两端各有两项差分故意不复制旧 GET 文件尾；37 项续传回归和旧版负对照见
+  [逐跳证据](COVERAGE.md#续传与请求的绑定)。
   多出的发布差分是 mbedTLS 套件拼写。两种布局均有同等退出、数据、文件和请求断言；
-  不把四轮相同场景计为 624 个独立合同。每轮 163 个预期请求，除 ETA 外逐字比对诊断的
+  不把四轮相同场景计为 768 个独立合同。每轮 249 个预期请求，除 ETA 外逐字比对诊断的
   子集为宿主 16、guest 20，其他仅比对路径要求的输出。另有 10,922 种分块、15,360 次定向变异、
   短写、取消、候选模型等，界限及逐项例外见 [COVERAGE](COVERAGE.md)。
 - 每种布局/架构均在 `RLIMIT_NOFILE=24` 下连续下载 64 个文件，验证断管退出 2、
@@ -227,7 +229,7 @@ python3 -B tools/uclient/reproduce.py --source "$SRC" --sdk "$SDK" \
 `guest.json`、`suite-guest.json` 保存逐轮用例。`cases.tsv` 的退出码是 Rust 必须
 达到的结果；原 C 特定的同步证书拒绝另存于每轮 `c_early_rejections`，详见
 [COVERAGE](COVERAGE.md)。`--probe` 另用两种布局分别复核三类证书，每类 120 对，
-输出 `guest-control-probe.json` 和 `suite-guest-control-probe.json`，不计入 156 条。
+输出 `guest-control-probe.json` 和 `suite-guest-control-probe.json`，不计入 192 条。
 [最终尾部分段](body-tail.json)不参与 ABBA 判定。临时根、密钥和测试证书自动清除。
 `python3 -B tools/uclient/report.py "$OUT"` 可从原始样本重算门槛并生成实测表。
 如结果有出入，先核对 SDK、Cargo 标识、ELF 哈希、CA 和调度差异，不删除失败样本。
