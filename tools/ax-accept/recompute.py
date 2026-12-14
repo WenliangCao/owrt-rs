@@ -51,16 +51,16 @@ def main():
 
     windows = read_csv(root / "windows.csv")
     candidate_http = [row for row in windows if row["component"] == "uhttpd" and row["side"] == "N"]
-    require(len(candidate_http) == 1, "candidate HTTP window count")
-    require(candidate_http[0]["status"] in ("clean", "budget"), "candidate HTTP window state")
-    if candidate_http[0]["status"] == "budget":
-        require(candidate_http[0]["calls"] == "0", "candidate HTTP budget calls")
-        http_state = "not_started_budget"
-    else:
+    require(len(candidate_http) >= 1, "candidate HTTP window count")
+    require(all(row["status"] in ("clean", "budget") for row in candidate_http), "candidate HTTP window state")
+    if any(row["status"] == "clean" for row in candidate_http):
         http_state = "clean"
+    else:
+        require(all(row["calls"] == "0" for row in candidate_http), "candidate HTTP budget calls")
+        http_state = "not_started_budget"
 
     events = read_csv(root / "events.csv")
-    require(any(row["id"] == "http17n" and row["result"] == "not_started_budget" for row in events), "HTTP precheck event")
+    require({row["id"] for row in events if row["component"] == "uhttpd" and row["result"] == "not_started_budget"} >= {"http17n", "http18n"}, "HTTP precheck events")
 
     response_hashes = read_csv(root / "responses.csv")
     for row in response_hashes:
