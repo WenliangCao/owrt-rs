@@ -208,6 +208,41 @@ mod tests {
     }
 
     #[test]
+    fn fuzz_mount_identity_and_topology() {
+        // Deterministic grammar-based mutations: the oracle is defined by
+        // how we built the row, not by reparsing it with the production code.
+        let mut seed = 0x9e37_79b9u32;
+        for _ in 0..4096 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let position = (seed as usize) % 18;
+            let mut field = String::from("/overlay/upper");
+            field.insert(
+                position.min(field.len()),
+                char::from(b'a' + (seed % 26) as u8),
+            );
+            let bad_root = Snapshot(ROOT.replace("/overlay/upper", &field));
+            assert_eq!(
+                bad_root.table().expect("well formed").active().unwrap(),
+                None
+            );
+
+            let alias = seed & 1 != 0;
+            let child = seed & 2 != 0;
+            let target = if child { "/overlay" } else { "/overlay2" };
+            let dev = if alias { "0:27" } else { "0:3" };
+            let extra = format!("77 31 {dev} / {target}/dir\\040{seed} rw - tmpfs tmpfs rw\n");
+            let s = Snapshot(format!("{ROOT}{DATA}{extra}"));
+            let t = s.table().expect("generated valid input");
+            assert_eq!(
+                t.exclusive(t.get(OVERLAY).expect("volume")).is_ok(),
+                !alias && !child
+            );
+        }
+    }
+
+    #[test]
     fn no_stacks_aliases_or_truncated_snapshots() -> io::Result<()> {
         for extra in [
             "77 31 0:3 / /overlay/x rw - tmpfs tmpfs rw\n",

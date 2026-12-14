@@ -80,7 +80,14 @@ first)
     data
     ;;
 warm)
-    boot
+    if [ "$phase" = rust ]; then
+        touch /tmp/.preinit
+        /sbin/mount_root
+        rm /tmp/.preinit
+        boot
+    else
+        boot
+    fi
     persistent
     data
     finish
@@ -94,6 +101,9 @@ warm)
         mount -t tmpfs tmpfs /overlay/sub
         no /sbin/factoryreset -y
         umount /overlay/sub
+        mount -o bind /overlay/upper /stage
+        no /sbin/factoryreset -y
+        umount /stage
         [ ! -L /overlay/.owrt-reset-v1 ] || fail accidental-reset
     fi
     echo FS:refused
@@ -290,6 +300,27 @@ malformed|mapped|bad-mount)
     dd if=/dev/ubi0_1 bs=1 count="$(wc -c </tmp/fixture)" of=/tmp/after
     /bin/busybox cmp /tmp/fixture /tmp/after
     echo FS:content-intact
+    ;;
+depth)
+    stage
+    dir=/stage
+    i=0
+    while [ "$i" -lt 97 ]; do
+        dir="$dir/d"
+        mkdir "$dir"
+        i=$((i + 1))
+    done
+    echo last > "$dir/file"
+    unstage
+    /sbin/jffs2mark -y
+    boot
+    temporary
+    stage
+    [ -L /stage/.owrt-reset-v1 ] || fail lost-intent
+    [ "$(cat /stage/upper/etc/test)" = hello ] || fail early-delete
+    [ "$(cat "$dir/file")" = last ] || fail partial-delete
+    unstage
+    echo FS:limit-refused
     ;;
 replacement)
     /sbin/jffs2mark -y

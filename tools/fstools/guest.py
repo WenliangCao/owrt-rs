@@ -249,10 +249,10 @@ if __name__ == "__main__":
         if kind == "rust":
             cases += ["pending", "invalid", "stale", "layout", "pivot", "missing",
                       "readonly", "archive", "ext-overlay", "ext-direct", "ext-error", "ext-empty",
-                      "malformed", "bad-mount", "mapped", "replacement", "reboot", "rebooted",
+                      "malformed", "bad-mount", "mapped", "depth", "replacement", "reboot", "rebooted",
                       "offline"]
         for phase in cases:
-            if phase in ("malformed", "bad-mount", "mapped", "replacement"):
+            if phase in ("malformed", "bad-mount", "mapped", "depth", "replacement"):
                 snapshot(work, "spare")
                 boot(work, phase, kind)
                 snapshot(work, "spare", True)

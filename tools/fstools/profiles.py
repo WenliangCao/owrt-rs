@@ -11,6 +11,8 @@ import sys
 import tarfile
 import tempfile
 
+import guest
+
 PROJECT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(PROJECT / "tools/validation"), str(PROJECT / "packaging/fstools")]
 from images import ADD, guarded_apk, inventory, reference
@@ -115,7 +117,6 @@ def validate(host, stock, root, mode, before):
 
 
 def boot_image(stage, mode):
-    import guest
     with tempfile.TemporaryDirectory(dir=stage) as d:
         image = stage / f"{mode}.sq"
         sandbox = Path(d)

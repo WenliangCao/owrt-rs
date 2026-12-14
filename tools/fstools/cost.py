@@ -10,13 +10,13 @@ import statistics
 import sys
 import tempfile
 
-import guest
 
 FIELDS = ["count", "wall_us", "user_us", "system_us", "peak_kib", "voluntary",
           "involuntary", "minor", "major"]
 
 
 def sample(work, language, meter=False):
+    import guest
     mode = "meter" if meter else "cost"
     record = {}
     for part in ("first", "warm", "next"):
@@ -81,6 +81,7 @@ def evaluate(rounds):
 
 
 def compare(work, release):
+    import guest
     inputs = {"measure": release / "measure"}
     for language in ("C", "R"):
         for name in ("factoryreset", "mount_root"):
