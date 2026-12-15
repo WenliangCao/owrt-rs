@@ -55,10 +55,17 @@ struct dentry {
 struct trace { u32 words[256]; u32 count; };
 static struct dentry *current;
 static struct trace trace;
+static struct mtk_wed_hw *published;
 static bool locked, expect_lock, snapshot;
 static u32 fail_at, pause_at, seed;
 static pthread_mutex_t hw_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_barrier_t pause_point;
+
+static struct mtk_wed_device *wed_linux_attached(int i)
+{
+	assert(locked);
+	return published && published->index == i ? published->wed_dev : NULL;
+}
 
 void wed_rs_hw_lock(void)
 {
@@ -176,7 +183,7 @@ static void add_file(const char *name, int mode, struct dentry *dir,
 #include "bridge.inc"
 void mtk_wed_hw_add_debugfs(struct mtk_wed_hw *);
 
-static u32 cases, errors, reads, bytes, interleavings;
+static u32 cases, errors, reads, bytes, interleavings, memory_errors;
 struct reader { struct seq_file seq; struct entry file; };
 
 static void *read_file(void *arg)
@@ -287,6 +294,9 @@ static void memory(struct mtk_wed_hw *h, const struct entry *m)
 		assert(!m->ops->show(&s, NULL) && !locked);
 		assert(strstr(s.text, "tx_bm_slots 4096\ntx_bm_desc_bytes 65536\n"));
 		assert(strstr(s.text, "rx_bm_slots 8192\nrx_bm_desc_bytes 65536\n"));
+		assert(strstr(s.text, h->version == 3 ? "rro_bm_slots 65536\nrro_bm_desc_bytes 524288\n" :
+						      "rro_bm_slots 0\nrro_bm_desc_bytes 0\n"));
+		assert(strstr(s.text, "rro_slots 8192\nrro_desc_bytes 131072\n"));
 		assert(strstr(s.text, "wdma_rx1_slots 1024\nwdma_rx1_desc_bytes 32768\n"));
 		if (!run) {
 			assert(!trace.count && !strstr(s.text, "fifo_depth"));
@@ -298,10 +308,49 @@ static void memory(struct mtk_wed_hw *h, const struct entry *m)
 			assert(trace.words[1] == MTK_WED_RX_BM_PTR);
 			assert(strstr(s.text, "tx_token_fifo_depth 853\nrx_bm_head 48879\nrx_bm_tail 4660\n"));
 		}
-		if (run)
-			interleave(h, *m, trace.count);
+		if (!run)
+			continue;
+		u32 expected = trace.count;
+		interleave(h, *m, expected);
+		for (fail_at = 1; fail_at <= expected; fail_at++) {
+			trace.count = 0;
+			s.size = 0;
+			assert(m->ops->show(&s, NULL) == -EIO);
+			assert(!locked && trace.count == fail_at);
+			memory_errors++;
+		}
+		fail_at = 0;
+		h->wed_dev->rx_buf_ring.size = 0;
+		trace.count = 0;
+		s.size = 0;
+		assert(!m->ops->show(&s, NULL) && !locked);
+		assert(trace.count == 1 && !strstr(s.text, "rx_bm_head"));
+		assert(strstr(s.text, "rx_bm_slots 0\nrx_bm_desc_bytes 0\n"));
+		h->wed_dev->rx_buf_ring.size = 8192;
 	}
 	expect_lock = snapshot = false;
+}
+
+/* The WLAN attachment can still be non-NULL during a DMA switch. Only
+ * publish data when the exact pinned hardware is the live registry slot.
+ */
+static void unavailable(struct mtk_wed_hw *h, const struct dentry *candidate)
+{
+	struct mtk_wed_hw other = { .index = h->index };
+	struct mtk_wed_device d = { .hw = &other };
+	struct seq_file s = { .private = h };
+
+	other.wed_dev = &d;
+	assert(h->wed_dev);
+	trace.count = 0;
+	for (size_t n = 2; n < candidate->count; n++) {
+		published = NULL;
+		assert(!candidate->files[n].ops->show(&s, NULL));
+		published = &other;
+		assert(!candidate->files[n].ops->show(&s, NULL));
+		assert(!locked && !s.size && !trace.count);
+	}
+	published = h;
 }
 
 int main(void)
@@ -311,6 +360,7 @@ int main(void)
 	const struct mtk_wed_soc_data soc = { .tx_ring_desc_size = 16 };
 	struct mtk_wed_hw h = { .index = 1, .regs = &map, .soc = &soc, .wdma = mmio };
 	struct mtk_wed_device d = { .hw = &h, .tx_buf_ring.size = 4096, .rx_buf_ring.size = 8192,
+		.rro.ring = { .size = 8192, .desc_size = 16 },
 		.rx_wdma[1] = { .size = 1024, .desc_size = 32 } };
 	for (u32 i = 0; i < ARRAY_SIZE(mmio); ++i)
 		mmio[i] = 0x10000 + 4 * i;
@@ -319,6 +369,8 @@ int main(void)
 			wifi[i][j] = ((2 + i) << 16) + j * 4;
 	for (h.version = 1; h.version <= 3; ++h.version) {
 		struct dentry c = {}, r = {};
+		d.hw_rro.size = h.version == 3 ? 65536 : 0;
+		published = &h;
 		current = &c;
 		reference_add(&h);
 		current = &r;
@@ -343,7 +395,9 @@ int main(void)
 		}
 		h.wed_dev = &d;
 		memory(&h, &r.files[c.count]);
+		unavailable(&h, &r);
 	}
 	printf("debugfs: %u comparisons, %u reads, %u bytes, %u injected failures, "
-	       "%u detach interleavings\n", cases, reads, bytes, errors, interleavings);
+	       "%u snapshot failures, %u detach interleavings\n", cases, reads,
+	       bytes, errors, memory_errors, interleavings);
 }

@@ -31,11 +31,16 @@ python3 ../../regs.py "$mtk/mtk_wed_regs.h" > "$out/regs.rs"
 mkdir "$out/debug"
 cp ../../debug/*.rs "$out/debug/"
 printf '#![no_std]\n#[allow(dead_code,non_snake_case)] mod regs;\nmod debug;\n' > "$out/driver.rs"
+case ${2:-} in
+    '') set -- ;;
+    --rust-asan) set -- -Zsanitizer=address ;;
+    *) echo 'Unexpected argument' >&2; exit 2 ;;
+esac
 version=$(cargo -V)
 printf '%s\n' "$version"
 case $version in *huacnlee/cargo*) ;; *) exit 1 ;; esac
 rustc --edition=2024 --crate-type=lib --emit=obj -Dwarnings -C panic=abort -C opt-level=2 \
-    "$out/driver.rs" -o "$out/driver.o"
+    "$@" "$out/driver.rs" -o "$out/driver.o"
 cc -std=gnu11 -O2 -Wall -Werror -pthread -I"$out" -I"$mtk" -fsanitize=address,undefined \
     -fno-sanitize-recover=all -fno-omit-frame-pointer fixture.c "$out/driver.o" -o "$out/check"
 "$out/check"

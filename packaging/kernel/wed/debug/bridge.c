@@ -2,6 +2,7 @@
 /* Linux debugfs, seq_file, register accessors and driver layout. */
 #include <linux/seq_file.h>
 #include "../../mtk_wed.h"
+#include "../bridge.h"
 
 /* Rust calls these while hw_lock pins the mt76 attachment. */
 struct wed_debug_ring {
@@ -10,10 +11,10 @@ struct wed_debug_ring {
 
 struct wed_debug_capacity {
 	u32 running, tx_token_start, tx_tokens, rx_init_tail, rx_packet_bytes;
-	struct wed_debug_ring tx_bm, rx_bm, rro, tx[2], rx[2], wdma_tx[2], wdma_rx[2];
+	struct wed_debug_ring tx_bm, rx_bm, rro_bm, rro, tx[2], rx[2], wdma_tx[2], wdma_rx[2];
 };
 
-static_assert(sizeof(struct wed_debug_capacity) == 27 * sizeof(u32));
+static_assert(sizeof(struct wed_debug_capacity) == 29 * sizeof(u32));
 static_assert(MTK_WED_TX_QUEUES == 2 && MTK_WED_RX_QUEUES == 2);
 
 void wed_debug_capacity(struct mtk_wed_device *d, struct wed_debug_capacity *out);
@@ -45,6 +46,8 @@ void wed_debug_capacity(struct mtk_wed_device *d, struct wed_debug_capacity *out
 	out->tx_bm.stride = d->hw->soc->tx_ring_desc_size;
 	out->rx_bm.slots = READ_ONCE(d->rx_buf_ring.size);
 	out->rx_bm.stride = sizeof(struct mtk_wed_bm_desc);
+	out->rro_bm.slots = READ_ONCE(d->hw_rro.size);
+	out->rro_bm.stride = sizeof(struct mtk_wed_bm_desc);
 	out->rro = wed_debug_ring(&d->rro.ring);
 	for (i = 0; i < 2; i++) {
 		out->tx[i] = wed_debug_ring(&d->tx_ring[i]);
@@ -56,7 +59,12 @@ void wed_debug_capacity(struct mtk_wed_device *d, struct wed_debug_capacity *out
 
 struct mtk_wed_device *wed_debug_device(struct mtk_wed_hw *hw)
 {
-	return hw->wed_dev;
+	/* The Ethernet DMA switch temporarily releases hw_lock. Only expose a
+	 * fully attached device in the slot originally pinned by this file.
+	 */
+	struct mtk_wed_device *d = wed_linux_attached(hw->index);
+
+	return d && d->hw == hw ? d : NULL;
 }
 
 u32 wed_debug_version(struct mtk_wed_hw *hw)

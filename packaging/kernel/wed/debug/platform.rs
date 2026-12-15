@@ -94,6 +94,7 @@ pub(super) struct Capacity {
     pub rx_packet_bytes: u32,
     pub tx_bm: Ring,
     pub rx_bm: Ring,
+    pub rro_bm: Ring,
     pub rro: Ring,
     pub tx: [Ring; 2],
     pub rx: [Ring; 2],
@@ -101,7 +102,7 @@ pub(super) struct Capacity {
     pub wdma_rx: [Ring; 2],
 }
 
-const _: () = assert!(size_of::<Capacity>() == 27 * 4);
+const _: () = assert!(size_of::<Capacity>() == 29 * 4);
 
 // Never constructed outside show(). The borrow passed to each formatter cannot
 // escape, and raw pointers keep the wrapper confined to the calling thread.

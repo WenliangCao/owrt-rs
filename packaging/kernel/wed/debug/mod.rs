@@ -120,6 +120,7 @@ impl Dump {
         self.metric("rx_packet_bytes", c.rx_packet_bytes);
         self.geometry("tx_bm", &c.tx_bm);
         self.geometry("rx_bm", &c.rx_bm);
+        self.geometry("rro_bm", &c.rro_bm);
         self.geometry("rro", &c.rro);
         self.geometry("tx0", &c.tx[0]);
         self.geometry("tx1", &c.tx[1]);
