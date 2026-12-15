@@ -14,6 +14,7 @@
 #include <linux/module.h>
 #include <linux/rtnetlink.h>
 #include <linux/workqueue.h>
+#include <net/cfg80211.h>
 
 #ifndef CONFIG_PROVE_LOCKING
 #error Use the diagnostic guest kernel
@@ -25,7 +26,7 @@ MODULE_LICENSE("GPL");
 	pr_err("WED-FAIL %d %s\n", __LINE__, #expr); return -EINVAL; } } while (0)
 
 enum { MT76_RESET, MT76_REMOVED, MT76_STATE_INITIALIZED, MT76_STATE_WED_RESET,
-       MT76_STATE_RUNNING, MT76_STATE_MCU_RUNNING, MT76_MCU_RESET };
+       MT76_STATE_RUNNING, MT76_STATE_MCU_RUNNING, MT76_MCU_RESET, MT76_STATE_WED_STALLED };
 enum { MT_BAND1 = 1, MT_BAND2, __MT_MAX_BAND, MT_TXQ_PSD, __MT_TXQ_MAX = 2, __MT_MCUQ_MAX = 3 };
 enum { MT_INT_RX_DONE_MCU = 1, MT_INT_TX_DONE_MCU = 2, MT_INT_MCU_CMD = 4,
        MT_INT_BAND0_RX_DONE = 8, MT_INT_BAND1_RX_DONE = 16,
@@ -59,7 +60,16 @@ struct mt76_mmio {
 	spinlock_t irq_lock;
 	struct mt76_queue *wed_queues;
 };
+struct mt76_testmode_data {
+	int tx_pending, tx_done, tx_queued;
+	struct sk_buff *tx_skb;
+};
 struct mt76_phy {
+	struct mt76_dev *dev;
+	struct mt76_testmode_data test;
+	struct cfg80211_chan_def chandef, main_chandef;
+	int *chan_state, dfs_state;
+	bool offchannel;
 	unsigned long state;
 	void *priv;
 	u8 band_idx;
@@ -68,6 +78,9 @@ struct mt76_phy {
 };
 struct mt76_dev {
 	struct mt76_phy phy;
+	const struct mt76_driver_ops {
+		int (*set_channel)(struct mt76_phy *);
+	} *drv;
 	struct mutex mutex;
 	struct {
 		wait_queue_head_t wait;
@@ -102,7 +115,7 @@ struct mt7915_dev {
 	struct mt7915_phy phy;
 	bool hif2, dbdc_support;
 	struct {
-		bool hw_init_done, wed_stalled, hw_full_reset, restart;
+		bool hw_init_done, hw_full_reset, restart;
 		u8 fe_state;
 		int fe_status, state, wa_reset_count, wm_reset_count;
 	} recovery;
@@ -343,6 +356,12 @@ static int record_tx(struct mt76_queue_buf *buf, struct sk_buff *skb)
 	atomic_inc(&tx_posted);
 	return 0;
 }
+#define MT76_TM_TIMEOUT 1
+#define MT_DFS_STATE_UNKNOWN 0
+#define mt76_txq_schedule_pending(phy) ((void)0)
+#define mt76_has_tx_pending(phy) false
+#define mt76_update_survey(phy) ((void)0)
+#define mt76_channel_state(phy, c) (&(phy)->dfs_state)
 #include "callers.h"
 #undef wait_for_completion_timeout
 #undef napi_disable
@@ -581,7 +600,7 @@ static int restart(void)
 			attempts = 1; /* original run() overwrites the error */
 		CHECK(actions.firmware == attempts);
 		CHECK(!mutex_is_locked(&radio.mt76.mutex));
-		CHECK(radio.recovery.wed_stalled == stalled);
+		CHECK(test_bit(MT76_STATE_WED_STALLED, &radio.mphy.state) == stalled);
 		CHECK(actions.restarted == !stalled && !!actions.irq_on == !stalled);
 		CHECK(actions.napi_off - actions.napi_on == (stalled ? 5 : 0));
 		CHECK(actions.parked - actions.unparked == stalled);
@@ -596,7 +615,7 @@ static int restart(void)
 		radio.recovery.state = MT_MCU_CMD_STOP_DMA;
 		mt7915_mac_reset_work(&radio.reset_work);
 		CHECK(!mutex_is_locked(&radio.mt76.mutex));
-		CHECK(radio.recovery.wed_stalled == CANDIDATE);
+		CHECK(test_bit(MT76_STATE_WED_STALLED, &radio.mphy.state) == CANDIDATE);
 		CHECK(actions.resumed == !CANDIDATE && !!actions.irq_on == !CANDIDATE);
 		CHECK(actions.napi_off - actions.napi_on == (CANDIDATE ? 5 : 0));
 		CHECK(actions.parked - actions.unparked == CANDIDATE);
@@ -704,6 +723,84 @@ static int concurrent_send(void)
 	return 0;
 }
 
+static int change_channel(struct mt76_phy *phy)
+{
+	lockdep_assert_held(&radio.mt76.mutex);
+	return test_bit(MT76_MCU_RESET, &radio.mphy.state) ? -EIO : 0;
+}
+
+static int channel(void)
+{
+	static const struct mt76_driver_ops drv = { .set_channel = change_channel };
+	struct ieee80211_channel chan = { .center_freq = 2412 };
+	struct cfg80211_chan_def target = { .chan = &chan };
+	struct mt76_dev *m = &radio.mt76;
+	struct mt76_phy other = { .dev = m };
+	struct mt7915_phy ext = { .mt76 = &other };
+	int i, parked, unparked;
+
+	setup(NONE);
+	m->phy.dev = m;
+	other.priv = &ext;
+	m->phys[0] = &m->phy;
+	m->phys[1] = &other;
+	m->drv = &drv;
+	mutex_lock(&m->mutex);
+	for (i = 0; i < 2; i++) {
+		struct mt76_phy *phy = m->phys[i];
+
+		phy->chandef = target;
+		CHECK(!__mt76_set_channel(phy, &target, false));
+		mt76_testmode_tx_stop(phy);
+	}
+	CHECK(actions.parked == 4 && actions.unparked == 4);
+
+	/* The reset worker must wait for an already running channel change
+	 * to release the common mutex. Let the old operation clear RESET.
+	 */
+	overlap_case = 0;
+	fail_state = MT_MCU_CMD_RESET_DONE;
+	radio.recovery.state = MT_MCU_CMD_STOP_DMA;
+	schedule_work(&overlap);
+	for (i = 0; i < 2000; i++) {
+		bool waiting;
+
+		raw_spin_lock_irq(&m->mutex.wait_lock);
+		waiting = !list_empty(&m->mutex.wait_list);
+		raw_spin_unlock_irq(&m->mutex.wait_lock);
+		if (waiting)
+			break;
+		usleep_range(200, 500);
+	}
+	CHECK(i < 2000 && test_bit(MT76_RESET, &other.state));
+	CHECK(__mt76_set_channel(&other, &target, false) == -EIO);
+	CHECK(!test_bit(MT76_RESET, &other.state));
+	mutex_unlock(&m->mutex);
+	flush_work(&overlap);
+	fail_state = 0;
+	mutex_lock(&m->mutex);
+	parked = actions.parked;
+	unparked = actions.unparked;
+	for (i = 0; i < 2; i++) {
+		struct mt76_phy *phy = m->phys[i];
+
+		CHECK(test_bit(MT76_RESET, &phy->state) == CANDIDATE);
+		CHECK(__mt76_set_channel(phy, &target, false) == (CANDIDATE ? -EIO : 0));
+		phy->test.tx_pending = 1;
+		phy->test.tx_skb = alloc_skb(64, GFP_KERNEL);
+		CHECK(phy->test.tx_skb);
+		mt76_testmode_tx_stop(phy);
+		CHECK(!phy->test.tx_pending && !phy->test.tx_skb);
+		CHECK(test_bit(MT76_RESET, &phy->state) == CANDIDATE);
+	}
+	mutex_unlock(&m->mutex);
+	CHECK(actions.parked - parked == (CANDIDATE ? 0 : 4));
+	CHECK(actions.unparked - unparked == (CANDIDATE ? 0 : 4));
+	pr_info("WED channel and testmode after timeout candidate=%d unparked=%d/4\n",
+		CANDIDATE, actions.unparked - unparked);
+	return 0;
+}
+
 #if CANDIDATE
 static bool late_post;
 static DECLARE_COMPLETION(released);
@@ -759,7 +856,7 @@ static long poll_teardown(void *unused)
 		} else {
 			if (i == 2) {
 				napi_disable(n);
-				radio.recovery.wed_stalled = true;
+				set_bit(MT76_STATE_WED_STALLED, &radio.mphy.state);
 			}
 			mt7915_dma_cleanup(&radio);
 		}
@@ -782,6 +879,7 @@ static int __init start(void)
 	CHECK(!restart());
 	CHECK(!txfree());
 	CHECK(!concurrent_send());
+	CHECK(!channel());
 #if CANDIDATE
 	CHECK(cpu_online(1) && !work_on_cpu(0, poll_teardown, NULL));
 #endif

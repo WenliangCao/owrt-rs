@@ -63,3 +63,7 @@ with output.open('w') as f:
     mcu = (mt / 'mcu.c').read_text()
     f.write(function(mcu, 'struct sk_buff *mt76_mcu_get_response('))
     f.write(function(mcu, 'int mt76_mcu_skb_send_and_get_msg('))
+    f.write(function((mt / 'mac80211.c').read_text(), 'int __mt76_set_channel('))
+    testmode = (mt / 'testmode.c').read_text()
+    f.write(function(testmode, 'static void\nmt76_testmode_free_skb('))
+    f.write(function(testmode, 'static void\nmt76_testmode_tx_stop('))
