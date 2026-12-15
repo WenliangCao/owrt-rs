@@ -75,16 +75,16 @@ fn instance(
     s: &Section,
     sections: &[Section],
     system: &[Section],
-) -> io::Result<()> {
+) -> io::Result<files::Auth> {
     let hostname = get(
         system.iter().find(|s| s.ty == "system"),
         "hostname",
         "OpenWrt",
     );
     let mut argv = vec!["/usr/sbin/uhttpd", "-f"];
-    let generated = files::auth(s, sections)?;
-    if let Some(path) = &generated {
-        argv.extend(["-c", path.as_str()]);
+    let auth = files::Auth::plan(s, sections)?;
+    if let Some(path) = auth.generated() {
+        argv.extend(["-c", path]);
     }
     for (key, flag, default) in [
         ("home", "-h", ""),
@@ -143,11 +143,19 @@ fn instance(
             b.msg_bool("stderr", true);
         },
         |b| {
+            // procd compares file digests, not the contents of a -c
+            // argument. Credential-only changes must reach the daemon.
+            let mut watched = Vec::new();
             if let Some(files) = files {
-                strings(b, "file", &files);
+                watched.extend(files);
+            }
+            watched.extend(auth.generated());
+            if !watched.is_empty() {
+                strings(b, "file", &watched);
             }
         },
-    )
+    )?;
+    Ok(auth)
 }
 
 pub fn register(reg: &mut Registration) -> io::Result<()> {
@@ -162,11 +170,15 @@ pub(super) fn define(
     system: &[Section],
 ) -> io::Result<()> {
     triggers::register(reg, sections)?;
+    let mut plans = Vec::new();
     for s in sections
         .iter()
         .filter(|s| s.ty == "uhttpd" && enabled(s, "enabled", true))
     {
-        instance(reg, s, sections, system)?;
+        plans.push((instance(reg, s, sections, system)?, s));
+    }
+    for (auth, site) in plans {
+        auth.commit(site, sections)?;
     }
     Ok(())
 }

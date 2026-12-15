@@ -116,20 +116,25 @@ fn generate(s: &Section, key: &Path, cert: &Path) -> io::Result<()> {
     }
     tmp_key.check(0o600)?;
     tmp_cert.check(0o644)?;
-    // Refuse to replace existing data, even if a provider or another
-    // administrator changed a destination during generation.
-    fs::hard_link(&tmp_key.path, key)?;
-    if let Err(e) = fs::hard_link(&tmp_cert.path, cert) {
-        let ours = fs::symlink_metadata(&tmp_key.path)?;
-        if fs::symlink_metadata(key).is_ok_and(|m| (m.dev(), m.ino()) == (ours.dev(), ours.ino())) {
-            fs::remove_file(key)?;
-        }
-        return Err(e);
-    }
+    publish(&tmp_key.path, &tmp_cert.path, key, cert)?;
     for stage in [tmp_key, tmp_cert] {
         if let Some(directory) = stage.dir.parent() {
             File::open(directory)?.sync_all()?;
         }
+    }
+    Ok(())
+}
+
+fn publish(tmp_key: &Path, tmp_cert: &Path, key: &Path, cert: &Path) -> io::Result<()> {
+    // Refuse to replace existing data, even if a provider or another
+    // administrator changed a destination during generation.
+    fs::hard_link(tmp_key, key)?;
+    if let Err(e) = fs::hard_link(tmp_cert, cert) {
+        let ours = fs::symlink_metadata(tmp_key)?;
+        if fs::symlink_metadata(key).is_ok_and(|m| (m.dev(), m.ino()) == (ours.dev(), ours.ino())) {
+            fs::remove_file(key)?;
+        }
+        return Err(e);
     }
     Ok(())
 }
@@ -180,6 +185,32 @@ pub(super) fn options<'a>(
 mod tests {
     use super::*;
     use owrt_uci::{Opt, OptionValue};
+
+    #[test]
+    fn incomplete_publication_keeps_the_winner_and_allows_retry() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("uhttpd-test-{}", std::process::id()));
+        DirBuilder::new().mode(0o700).create(&dir)?;
+        let tmp_key = dir.join("key.new");
+        let tmp_cert = dir.join("cert.new");
+        let key = dir.join("key");
+        let cert = dir.join("cert");
+        fs::write(&tmp_key, b"first")?;
+        fs::write(&tmp_cert, b"second")?;
+        fs::write(&cert, b"existing")?;
+        let error = publish(&tmp_key, &tmp_cert, &key, &cert).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+        assert!(!present(&key)?);
+        assert_eq!(fs::read(&cert)?, b"existing");
+        fs::remove_file(&cert)?;
+        publish(&tmp_key, &tmp_cert, &key, &cert)?;
+        assert!(publish(&tmp_cert, &tmp_key, &key, &cert).is_err());
+        assert_eq!(fs::read(&key)?, b"first");
+        assert_eq!(fs::read(&cert)?, b"second");
+        for file in [tmp_key, tmp_cert, key, cert] {
+            fs::remove_file(file)?;
+        }
+        fs::remove_dir(dir)
+    }
 
     #[test]
     fn ec_and_subject_are_values_not_an_interpreted_command() {

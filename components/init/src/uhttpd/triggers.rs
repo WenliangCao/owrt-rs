@@ -78,6 +78,40 @@ pub(super) fn register(reg: &mut Registration, httpd: &[Section]) -> io::Result<
 mod tests {
     use super::*;
 
+    fn iface(name: &str, addr: &str) -> Section {
+        Section {
+            name: name.into(),
+            ty: "interface".into(),
+            anonymous: false,
+            options: vec![owrt_uci::Opt {
+                name: "ipaddr".into(),
+                value: owrt_uci::OptionValue::Str(addr.into()),
+            }],
+        }
+    }
+
+    #[test]
+    fn exact_owners_keep_uci_order_but_one_unknown_supersedes_all() -> io::Result<()> {
+        let a = "192.0.2.5";
+        let b = "192.0.2.6";
+        let network = [
+            iface("west", a),
+            iface("east", a),
+            iface("other", "192.0.2.6/24"),
+        ];
+        assert_eq!(
+            events(&[a, a], &network)?,
+            [
+                "interface.west.up",
+                "interface.east.up",
+                "interface.west.up",
+                "interface.east.up"
+            ]
+        );
+        assert_eq!(events(&[a, b], &network)?, ["interface.*.up"]);
+        Ok(())
+    }
+
     #[test]
     fn binds_are_not_routes_or_prefixes() {
         for wildcard in ["80", "0.0.0.0:80", "[::]:443", "localhost:80", "[bad]"] {
