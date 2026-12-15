@@ -241,6 +241,7 @@ impl Page<'_> {
                     | crate::firewall::legacy::COMPANION
                     | crate::channel::PATH
                     | crate::system::PATH
+                    | crate::system::switch::PATH
                     | crate::graph::LOAD
                     | crate::graph::BANDWIDTH
                     | crate::graph::WIRELESS

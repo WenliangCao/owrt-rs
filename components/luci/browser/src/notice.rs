@@ -5,6 +5,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::Element;
 
 pub(super) enum Kind {
+    Text,
     Plain,
     Info,
     Danger,
@@ -41,7 +42,7 @@ fn render(
     let main = doc.get_element_by_id("maincontent").ok_or(JsValue::NULL)?;
     let message = doc.create_element("div")?;
     message.set_class_name(match kind {
-        Kind::Plain => "alert-message fade-in",
+        Kind::Plain | Kind::Text => "alert-message fade-in",
         Kind::Info => "alert-message fade-in info",
         Kind::Warning => "alert-message fade-in warning",
         Kind::Notice => "alert-message fade-in notice",
@@ -55,7 +56,9 @@ fn render(
         h.set_text_content(Some(label));
         text.append_child(&h)?;
     }
-    if !message_text.is_empty() || title.is_none() {
+    if matches!(kind, Kind::Text) {
+        text.set_text_content(Some(message_text));
+    } else if !message_text.is_empty() || title.is_none() {
         let p = doc.create_element(if matches!(kind, Kind::Notice) {
             "div"
         } else {

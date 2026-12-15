@@ -30,6 +30,10 @@ pub(super) fn description(mut input: &str) -> String {
         } else if let Some(title) = tag
             .strip_prefix("abbr title=\"")
             .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| {
+                tag.strip_prefix("abbr title='")
+                    .and_then(|s| s.strip_suffix('\''))
+            })
         {
             let _ = write!(out, r#"<abbr title="{}">"#, escape(title));
         } else {

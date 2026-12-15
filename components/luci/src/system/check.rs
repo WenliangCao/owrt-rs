@@ -7,6 +7,8 @@ pub mod fw;
 pub mod ipset;
 #[path = "check/routing.rs"]
 pub mod routing;
+#[path = "check/switch.rs"]
+pub mod switch;
 
 fn hostname(s: &str) -> bool {
     let a = |b: u8| b.is_ascii_alphanumeric() || b == b'_';

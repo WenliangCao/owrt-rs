@@ -6,7 +6,7 @@ use js_sys::{Array, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, Event, HtmlElement, Window};
 
-fn measure(table: &Element) -> Result<(), JsValue> {
+pub(super) fn measure(table: &Element) -> Result<(), JsValue> {
     let mut max = 0;
     for actions in items(table, "td.cbi-section-actions > div")? {
         max = max.max(actions.unchecked_ref::<HtmlElement>().offset_width());

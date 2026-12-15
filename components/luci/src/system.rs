@@ -10,6 +10,7 @@ pub mod mounts;
 pub mod routing;
 mod rows;
 pub mod sections;
+pub mod switch;
 use bindings::Bindings;
 mod check;
 mod edit;
@@ -47,6 +48,14 @@ fn members(object: &Json) -> &[(String, Json)] {
 
 fn text<'a>(object: &'a Json, key: &str) -> Option<&'a str> {
     object.get(key).and_then(Json::as_str)
+}
+
+fn values<'a>(row: &'a Json, key: &str) -> Vec<&'a str> {
+    match row.get(key) {
+        Some(Json::Array(v)) => v.iter().filter_map(Json::as_str).collect(),
+        Some(Json::Str(s)) => s.split_whitespace().collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn flag(object: &Json, key: &str) -> bool {

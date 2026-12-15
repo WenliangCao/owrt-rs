@@ -3,9 +3,7 @@
 mod render;
 use super::super::{check::fw, input, patch::Delta, rows::Flag};
 use super::zones::choices as zones;
-use super::{
-    CONFIG, Call, Json, Page, Request, Rows, Session, Status, members, summary::values, text,
-};
+use super::{CONFIG, Call, Json, Page, Request, Rows, Session, Status, members, text, values};
 use crate::{
     bus::string,
     overview::{Network, fetch},

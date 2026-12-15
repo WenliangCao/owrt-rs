@@ -258,6 +258,9 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     if view.has_attribute("data-system") {
         return crate::system::attach(window, &view, refresh, state);
     }
+    if view.has_attribute("data-switches") {
+        return crate::system::switch::attach(window, &view, refresh, state);
+    }
     if view.has_attribute("data-channel") {
         return crate::channel::attach(window, &view, refresh, state);
     }

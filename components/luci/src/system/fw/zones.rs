@@ -9,9 +9,7 @@ use super::super::{
     patch::{Delta, Target},
     rows::Journal,
 };
-use super::{
-    CONFIG, Call, Json, Page, Request, Rows, Session, Status, members, summary::values, text,
-};
+use super::{CONFIG, Call, Json, Page, Request, Rows, Session, Status, members, text, values};
 use crate::{
     bus::string,
     overview::{fetch, natural},

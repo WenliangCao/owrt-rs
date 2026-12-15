@@ -153,7 +153,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if (firewall_settings.is_some()
         || matches!(
             route.path.as_str(),
-            system::routing::PATH | system::ipset::PATH
+            system::routing::PATH | system::ipset::PATH | system::switch::PATH
         ))
         && !matches!(req.method.as_str(), "GET" | "POST")
     {
@@ -252,10 +252,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                 | system::leds::PATH
                 | system::mounts::PATH
                 | system::routing::PATH
+                | system::switch::PATH
                 | system::ipset::PATH
         ) || sections.is_some()
             || firewall_settings.is_some())
     {
+        let mut migrations = None;
         let response = if route.path == system::mounts::PATH {
             match system::mounts::submit(req, &mut bus, &session, route.writable)? {
                 system::mounts::Outcome::Journal => Response::empty(Status::Ok),
@@ -265,6 +267,15 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             screen.submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::ipset::PATH {
             system::ipset::submit(req, &mut bus, &session, route.writable)?
+        } else if route.path == system::switch::PATH {
+            migrations = Some(system::switch::submit(
+                &page,
+                req,
+                &mut bus,
+                &session,
+                route.writable,
+            )?);
+            Response::empty(Status::Ok)
         } else if route.path == system::routing::PATH {
             system::routing::submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::leds::PATH {
@@ -281,7 +292,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         let changes = changes::Review::checked(&page, &mut bus, &session, &settings)
             .ok_or(Status::Unavailable)?;
         let mut content = changes.indicator + &changes.dialog;
-        // A zone edit changes a graph and may also create a network.
+        // A zone edit changes a graph and may create a network. A VLAN
+        // change can rename several interface bindings in the same form.
         // Return the authoritative session projection in the same round trip;
         // no client-side replay or second request with an assumed delta.
         if !content.is_empty()
@@ -290,8 +302,14 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         {
             let view = system::fw::Screen::Zones.view(&page, &mut bus, &session, route.writable)?;
             content.push_str(&view);
+        } else if let Some(notices) = migrations {
+            let view = system::switch::view(&page, &mut bus, &session, route.writable, &notices)?;
+            content.push_str(&view);
         }
         return Ok(response.body(content));
+    }
+    if route.path == system::switch::PATH && req.value("ports") == Some("1") {
+        return system::switch::links(&page, &mut bus, &session);
     }
     if route.path == system::PATH && req.value("clock") == Some("1") {
         return system::time(&mut bus, &session);
@@ -320,6 +338,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                 system::mounts::view(&page, &mut bus, &session, route.writable)?
             }
             system::ipset::PATH => system::ipset::view(&page, &mut bus, &session, route.writable)?,
+            system::switch::PATH => {
+                system::switch::view(&page, &mut bus, &session, route.writable, &[])?
+            }
             system::routing::PATH => {
                 system::routing::view(&page, &mut bus, &session, route.writable)?
             }

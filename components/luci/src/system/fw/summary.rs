@@ -2,7 +2,7 @@
 //! Expand their three bounded data constructs (insert, choose, repeat),
 //! never a script. Only the text and tooltip markup used by LuCI may pass.
 use super::super::check::fw::{dscp, limit, positive, protocol, word};
-use super::{Json, Page, policy::Kind, text};
+use super::{Json, Page, policy::Kind, text, values};
 use crate::{
     overview::{zone_background, zone_style},
     page::escape,
@@ -144,14 +144,6 @@ fn markup(template: &str, fields: &Value) -> String {
         rest = after;
     }
     out
-}
-
-pub(super) fn values<'a>(row: &'a Json, key: &str) -> Vec<&'a str> {
-    match row.get(key) {
-        Some(Json::Array(v)) => v.iter().filter_map(Json::as_str).collect(),
-        Some(Json::Str(s)) => s.split_whitespace().collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn inverted(row: &Json, key: &str) -> Value {

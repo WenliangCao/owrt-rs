@@ -9,6 +9,7 @@ mod ipset;
 mod leds;
 mod mounts;
 mod routing;
+pub(super) mod switch;
 mod widgets;
 use crate::{
     changes::{self, Action},
@@ -119,6 +120,9 @@ impl Editor {
     }
 
     fn save(&self, button: &Element, apply: Option<Action>) -> Result<(), JsValue> {
+        if self.view.has_attribute("data-switches") {
+            return switch::submit(self, button, apply);
+        }
         let remove = button.get_attribute("data-remove");
         if let Some(problem) = self.validate(remove.as_deref())? {
             return self.error(&problem);
@@ -196,24 +200,27 @@ fn show_time(input: &Element, seconds: f64) -> Result<(), JsValue> {
     Ok(())
 }
 
-fn tick(poll: &Rc<Poll>, view: &Element, input: &Element) -> Result<(), JsValue> {
+fn poll_text(
+    poll: &Rc<Poll>,
+    view: &Element,
+    url: &str,
+    receive: impl FnOnce(String) + 'static,
+) -> Result<(), JsValue> {
     if status::applying(view) || !poll.request(false) {
         return Ok(());
     }
     let request = || {
         let xhr = XmlHttpRequest::new()?;
-        xhr.open("GET", &format!("{PATH}?clock=1"))?;
+        xhr.open("GET", url)?;
         xhr.set_timeout(10_000);
         let reply = xhr.clone();
         let owner = poll.clone();
-        let clock = input.clone();
         let end = Closure::<dyn FnMut(Event)>::once(move |_| {
             if owner.finish()
                 && reply.status().ok() == Some(200)
                 && let Ok(Some(body)) = reply.response_text()
-                && let Ok(t) = body.parse::<i64>()
             {
-                let _ = show_time(&clock, t as f64);
+                receive(body);
             }
         });
         xhr.set_onloadend(Some(end.as_ref().unchecked_ref()));
@@ -290,7 +297,12 @@ pub(super) fn attach(
     let _ = show_time(&input, t);
     let page = bind(view)?;
     status::schedule(window, refresh, poll.clone(), 5000, move |_| {
-        let _ = tick(&poll, &page.view, &input);
+        let clock = input.clone();
+        let _ = poll_text(&poll, &page.view, &format!("{PATH}?clock=1"), move |body| {
+            if let Ok(t) = body.parse::<i64>() {
+                let _ = show_time(&clock, t as f64);
+            }
+        });
     })
     .map(drop)
 }
