@@ -89,7 +89,7 @@ fn zone_valid(form: &Editor, panel: &Element) -> Result<bool, JsValue> {
         .find_map(|s| fw::zone_problem("network", s));
     let hint = invalid.map(|s| reason(form, Problem::Expected(s)));
     mark(&net, hint.as_deref())?;
-    sync_errors(form, panel)?;
+    widgets::sync_errors(form, panel)?;
     Ok(valid && invalid.is_none())
 }
 
@@ -220,30 +220,6 @@ fn filter_addresses(el: &Element, family: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-// Bootstrap shows counts on inactive tabs. A badge is presentation only:
-// it must never make hidden controls part of the submitted policy.
-fn sync_errors(form: &Editor, panel: &Element) -> Result<(), JsValue> {
-    for pane in items(panel, "div[data-tab-title]")? {
-        let name = attr(&pane, "data-tab")?;
-        let tab = child(panel, &format!(".cbi-tabmenu li[data-tab={name}]"))?;
-        let count = pane.query_selector_all(".cbi-input-invalid")?.length();
-        if count == 0 {
-            tab.remove_attribute("data-errors")?;
-            tab.remove_attribute("data-tooltip")?;
-            tab.remove_attribute("data-tooltip-style")?;
-        } else {
-            let value = count.to_string();
-            tab.set_attribute("data-errors", &value)?;
-            tab.set_attribute(
-                "data-tooltip",
-                &form.tr("%d invalid field(s)").replace("%d", &value),
-            )?;
-            tab.set_attribute("data-tooltip-style", "error")?;
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn validate(
     form: &Editor,
     panel: &Element,
@@ -351,7 +327,7 @@ pub(super) fn validate(
         }
     }
     if rule {
-        sync_errors(form, panel)?;
+        widgets::sync_errors(form, panel)?;
         return Ok(valid);
     }
     let ip = if target == "SNAT" {
@@ -382,7 +358,7 @@ pub(super) fn validate(
         mark(&get(panel, field)?, Some(&form.tr(error)))?;
         valid = false;
     }
-    sync_errors(form, panel)?;
+    widgets::sync_errors(form, panel)?;
     Ok(valid)
 }
 

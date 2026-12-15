@@ -65,14 +65,7 @@ fn value(data: &Json, key: &str) -> String {
     escape(data.get(key).and_then(Json::as_str).unwrap_or("?"))
 }
 
-fn uptime(n: i64) -> String {
-    let days = if n >= 86400 {
-        format!("{}d ", n / 86400)
-    } else {
-        String::new()
-    };
-    format!("{days}{}h {}m {}s", (n / 3600) % 24, (n / 60) % 60, n % 60)
-}
+use crate::html::uptime;
 
 pub(crate) fn size(n: i64) -> String {
     units(n, 2, false)

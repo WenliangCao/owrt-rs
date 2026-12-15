@@ -1,12 +1,11 @@
 //! The server cards all project the same records. Only the three
 //! modal record types need a separate edit projection.
+use super::super::instances::{View, container, custom, input, option, tab};
 use super::super::render::{dynlist, table_actions};
 use super::{
     Config, Json, Page, Record,
     https::{Binding, unhex},
-    members,
-    render::{View, container, custom, input, option, tab},
-    string, text, values,
+    members, string, text, values,
 };
 use crate::{overview::natural, page::escape};
 use std::fmt::Write as _;

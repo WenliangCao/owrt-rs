@@ -7,7 +7,7 @@ const NAME: &str = "valid hostname";
 const ADDRESS: &str = "valid IP address";
 const PORT: &str = "valid port value";
 
-fn alias(name: &str) -> bool {
+pub(super) fn alias(name: &str) -> bool {
     // The installed validator accepts an empty slot in a slash list.
     // Required individual values are checked by their owning control.
     if name.is_empty() {
@@ -58,7 +58,7 @@ fn endpoint(s: &str, adapter: char) -> Result<(&str, Option<&str>), &'static str
     Ok((address, port))
 }
 
-fn v6(s: &str) -> bool {
+pub(super) fn v6(s: &str) -> bool {
     // LuCI accepts decimal zero padding in embedded IPv4 octets. A
     // leading or trailing :: also consumes one slot on the form.
     if let Some((head, last)) = s.rsplit_once(':')
@@ -122,7 +122,7 @@ fn upstream(s: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn in_range(s: &str, max: u16) -> bool {
+pub(super) fn in_range(s: &str, max: u16) -> bool {
     let raw = s.strip_prefix('-').unwrap_or(s);
     if !raw
         .split('.')

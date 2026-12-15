@@ -438,6 +438,16 @@ pub(super) fn edit_actions(page: &Page, disabled: &str, out: &mut String, clonea
 }
 
 pub(super) fn table_actions(page: &Page, disabled: &str, out: &mut String, editable: Option<bool>) {
+    grid_actions(page, disabled, out, editable, true)
+}
+
+pub(super) fn grid_actions(
+    page: &Page,
+    disabled: &str,
+    out: &mut String,
+    editable: Option<bool>,
+    sortable: bool,
+) {
     let copy = if editable == Some(true) {
         let title = page.t("Clone");
         format!(
@@ -455,10 +465,17 @@ pub(super) fn table_actions(page: &Page, disabled: &str, out: &mut String, edita
         String::new()
     };
     let delete = page.t("Delete");
+    out.push_str(r#"<td class="td cbi-section-table-cell nowrap cbi-section-actions"><div>"#);
+    if sortable {
+        let _ = write!(
+            out,
+            r#"<button title="{}" class="cbi-button drag-handle center" style="cursor:move;user-select:none;-webkit-user-select:none;display:inline-block" draggable="true">☰</button>"#,
+            page.t("Drag to reorder")
+        );
+    }
     let _ = write!(
         out,
-        r#"<td class="td cbi-section-table-cell nowrap cbi-section-actions"><div><button title="{}" class="cbi-button drag-handle center" style="cursor:move;user-select:none;-webkit-user-select:none;display:inline-block" draggable="true">☰</button>{edit}{copy}<button title="{delete}" class="btn cbi-button cbi-button-remove"{}>{delete}</button></div></td></tr>"#,
-        page.t("Drag to reorder"),
+        r#"{edit}{copy}<button title="{delete}" class="btn cbi-button cbi-button-remove"{}>{delete}</button></div></td></tr>"#,
         disabled
     );
 }

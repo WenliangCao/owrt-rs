@@ -127,15 +127,22 @@ impl Editor {
         }
         let name = attr(&field, "data-name")?;
         let raw = value(input)?;
-        let issue = if self.view.has_attribute("data-dns") {
+        let dhcp = self.view.has_attribute("data-dhcp");
+        let issue = if dhcp || self.view.has_attribute("data-dns") {
             let group = field.closest("[data-kind]")?.ok_or(JsValue::NULL)?;
             let required = input.closest("[data-required]")?.is_some();
             let empty = match field.query_selector(".cbi-dynlist")? {
                 Some(list) => names(&list)?.is_empty(),
                 None => true,
             };
-            if required && raw.is_empty() && empty {
+            if dhcp && name == "server_addr" {
+                let row = field.closest("tr")?.ok_or(JsValue::NULL)?;
+                let origin = value(&child(&row, "[data-name=local_addr] .cbi-dropdown")?)?;
+                check::dhcp::relay(&origin, &raw)
+            } else if required && raw.is_empty() && empty {
                 Some("non-empty value")
+            } else if dhcp {
+                check::dhcp::invalid(&attr(&group, "data-kind")?, &name, &raw)
             } else {
                 check::dns::invalid(&attr(&group, "data-kind")?, &name, &raw)
             }
@@ -191,7 +198,11 @@ impl Editor {
                     .collect::<String>();
                 expected = expected.replace("%s", &lines);
             }
-            let reason = if problem == "Invalid set name" {
+            let reason = if problem == "Invalid set name"
+                || dhcp
+                    && matches!(name.as_str(), "server_addr" | "mac" | "tag" | "networkid")
+                    && problem != "non-empty value"
+            {
                 expected
             } else {
                 self.tr("Expecting: %s").replace("%s", &expected)
@@ -221,7 +232,12 @@ impl Editor {
     }
 
     pub(super) fn validate(&self, remove: Option<&str>) -> Result<Option<String>, JsValue> {
-        for input in items(&self.view, ".cbi-input-text")? {
+        let fields = if self.view.has_attribute("data-dhcp") {
+            ".cbi-input-text,[data-inline] td > [data-field] > .cbi-dropdown"
+        } else {
+            ".cbi-input-text"
+        };
+        for input in items(&self.view, fields)? {
             if let Some(id) = remove
                 && input
                     .closest("[data-section-id]")?
@@ -399,7 +415,9 @@ pub(super) fn keyboard(editor: &Editor, ev: &KeyboardEvent, el: &Element) -> Res
             item.remove();
             ev.prevent_default();
         } else if ev.key() == "Enter" {
-            if !(editor.view.has_attribute("data-zones") || editor.view.has_attribute("data-dns"))
+            if !(editor.view.has_attribute("data-zones")
+                || editor.view.has_attribute("data-dns")
+                || editor.view.has_attribute("data-dhcp"))
                 || !el.class_list().contains("cbi-input-invalid")
             {
                 editor.add(&list)?;
@@ -604,4 +622,37 @@ pub(super) fn click_list(form: &Editor, el: &Element) -> Result<bool, JsValue> {
         }
     }
     Ok(true)
+}
+
+// Bootstrap shows counts on inactive tabs. A badge is presentation only:
+// it must never make hidden controls part of the submitted policy.
+pub(super) fn sync_errors(form: &Editor, panel: &Element) -> Result<(), JsValue> {
+    for pane in items(panel, "div[data-tab-title]")? {
+        let name = attr(&pane, "data-tab")?;
+        // The same tab keys can recur under multiple instances.
+        let Some(menu) = pane
+            .parent_element()
+            .and_then(|p| p.previous_element_sibling())
+        else {
+            continue;
+        };
+        let Some(tab) = menu.query_selector(&format!("li[data-tab='{name}']"))? else {
+            continue;
+        };
+        let count = pane.query_selector_all(".cbi-input-invalid")?.length();
+        if count == 0 {
+            tab.remove_attribute("data-errors")?;
+            tab.remove_attribute("data-tooltip")?;
+            tab.remove_attribute("data-tooltip-style")?;
+        } else {
+            let value = count.to_string();
+            tab.set_attribute("data-errors", &value)?;
+            tab.set_attribute(
+                "data-tooltip",
+                &form.tr("%d invalid field(s)").replace("%d", &value),
+            )?;
+            tab.set_attribute("data-tooltip-style", "error")?;
+        }
+    }
+    Ok(())
 }

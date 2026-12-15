@@ -242,6 +242,7 @@ impl Page<'_> {
                     | crate::channel::PATH
                     | crate::system::PATH
                     | crate::system::switch::PATH
+                    | crate::system::dhcp::PATH
                     | crate::graph::LOAD
                     | crate::graph::BANDWIDTH
                     | crate::graph::WIRELESS

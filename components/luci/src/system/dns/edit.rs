@@ -2,110 +2,17 @@
 //! and removals parse the whole visible form. Neither accepts an
 //! arbitrary (section, option) pair or implies commit/apply.
 use super::super::{
-    check::dns::invalid,
+    instances::{checked, list, server, shape, value},
     patch::{Delta, Target},
     rows::Journal,
 };
 use super::{
     CONFIG, Config, Json, KINDS, Record, Status, TABS,
-    fields::Control,
     https::{self, Binding},
-    members, string, text, values,
+    string, text,
 };
 
-fn value<'a>(form: &'a Json, key: &str) -> Result<&'a str, Status> {
-    text(form, key)
-        .filter(|s| !s.chars().any(char::is_control))
-        .ok_or(Status::Bad)
-}
-
-fn checked(section: &str, key: &str, s: &str, required: bool) -> Result<(), Status> {
-    if (required && s.is_empty())
-        || invalid(section, key, s).is_some()
-        || s.chars().any(char::is_control)
-    {
-        return Err(Status::Bad);
-    }
-    Ok(())
-}
-
-fn list(section: &str, key: &str, form: &Json, required: bool) -> Result<Option<Json>, Status> {
-    let Json::Array(items) = form.get(key).ok_or(Status::Bad)? else {
-        return Err(Status::Bad);
-    };
-    if items.is_empty() {
-        return if required { Err(Status::Bad) } else { Ok(None) };
-    }
-    for v in items {
-        checked(section, key, v.as_str().ok_or(Status::Bad)?, true)?;
-    }
-    Ok(Some(Json::Array(items.clone())))
-}
-
-fn shape(form: &Json, n: usize) -> Result<(), Status> {
-    if !matches!(form, Json::Object(_)) || members(form).len() != n {
-        return Err(Status::Bad);
-    }
-    Ok(())
-}
-
 impl Config {
-    fn server(&self, old: &Json, form: &Json) -> Result<Delta, Status> {
-        let mut delta = Delta::default();
-        let mut count = 0;
-        for tab in TABS {
-            if tab.name == "dnssecopt" && !self.dnssec {
-                continue;
-            }
-            for field in tab.fields {
-                let key = field.name;
-                let val = if field.active(form) {
-                    count += 1;
-                    match field.control {
-                        Control::Off | Control::Keep | Control::On => {
-                            let raw = value(form, key)?;
-                            if !matches!(raw, "0" | "1") {
-                                return Err(Status::Bad);
-                            }
-                            let keep = match field.control {
-                                Control::On => raw != "1",
-                                Control::Off => raw != "0",
-                                _ => true,
-                            };
-                            keep.then(|| string(raw))
-                        }
-                        Control::List(_)
-                        | Control::Networks
-                        | Control::Addresses
-                        | Control::Types => {
-                            let entries = list("dnsmasq", key, form, false)?;
-                            if entries.is_some()
-                                && matches!(old.get(key), Some(Json::Str(_)))
-                                && values(old, key) == values(form, key)
-                            {
-                                // Multi-select widgets also accept existing scalar bindings.
-                                // Preserve the non-edited representation.
-                                old.get(key).cloned()
-                            } else {
-                                entries
-                            }
-                        }
-                        _ => {
-                            let s = value(form, key)?;
-                            checked("dnsmasq", key, s, false)?;
-                            (!s.is_empty()).then(|| string(s))
-                        }
-                    }
-                } else {
-                    None
-                };
-                delta.change(key, old.get(key), val);
-            }
-        }
-        shape(form, count)?;
-        Ok(delta)
-    }
-
     pub(super) fn plan(&self, command: &Json) -> Result<Journal<'_>, Status> {
         let [moves, form, op] = command.as_array().ok_or(Status::Bad)? else {
             return Err(Status::Bad);
@@ -172,7 +79,12 @@ impl Config {
                     let mut target = Target::new(CONFIG, sid);
                     target.delta = match record {
                         Some(row) => row.parse_row(old, submitted)?,
-                        None => self.server(old, submitted)?,
+                        None => server(
+                            "dnsmasq",
+                            old,
+                            submitted,
+                            TABS.iter().filter(|t| t.name != "dnssecopt" || self.dnssec),
+                        )?,
                     };
                     plan.updates.push(target);
                     count += 1;

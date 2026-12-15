@@ -154,8 +154,11 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
             }
         }
     }
-    if menu.has_attribute("data-mandatory") {
-        let custom = child(menu, "li[unselectable]")?;
+    // A required picker can be bounded (e.g. relay addresses).
+    // In that case there is no custom entry, even for an empty list.
+    if menu.has_attribute("data-mandatory")
+        && let Some(custom) = menu.query_selector("li[unselectable]")?
+    {
         if chosen.is_empty() {
             custom.set_attribute("selected", "")?;
             custom.set_attribute("display", "0")?;

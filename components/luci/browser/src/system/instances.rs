@@ -1,5 +1,5 @@
-//! Independent instance tab books, shared DNS grids and three modal
-//! record types. A modal never submits pending edits in the parent map.
+//! Independent instance tab books over shared DNS and DHCP grids.
+//! A modal stages only its row, not pending edits in the parent map.
 use super::{
     Editor, attr, child, choices,
     dialog::set,
@@ -20,6 +20,13 @@ fn show(scope: &Element, key: &str, visible: bool) -> Result<(), JsValue> {
 
 fn dependencies(scope: &Element) -> Result<(), JsValue> {
     match attr(scope, "data-kind")?.as_str() {
+        "dnsmasq" if scope.query_selector("[data-name=logdhcp]")?.is_some() => {
+            let on = |key| checked(&child(scope, &format!("[data-name={key}] input"))?);
+            show(scope, "quietdhcp", !on("logdhcp")?)?;
+            let active = on("enable_tftp")?;
+            show(scope, "tftp_root", active)?;
+            show(scope, "dhcp_boot", active)?;
+        }
         "dnsmasq" => {
             let toggle = |key| checked(&child(scope, &format!("[data-name={key}] input"))?);
             let any = value(&child(scope, "[data-name=queryport] input")?)?.is_empty();
@@ -75,6 +82,13 @@ pub(super) fn fill(panel: &Element, id: &str, values: &Value) -> Result<(), JsVa
                 parent.set_id(&name)
             }
             let raw = v.raw();
+            if input.get_attribute("type").as_deref() == Some("checkbox") {
+                set(&input, "checked", &(raw == "1").into())?;
+                if let Some(label) = field.query_selector(".cbi-checkbox label")? {
+                    label.set_attribute("for", &widget)?;
+                }
+                continue;
+            }
             if key != "table_family" || !raw.is_empty() {
                 set(&input, "value", &raw.into())?
             }
@@ -87,10 +101,12 @@ fn extract(row: &Element, selector: &str) -> Result<JsValue, JsValue> {
     let fields = Array::new();
     for field in items(row, selector)? {
         let key = attr(&field, "data-name")?;
-        if key == "hexdata" || field.class_list().contains("hidden") {
+        if matches!(key.as_str(), "hexdata" | "_name") || field.class_list().contains("hidden") {
             continue;
         }
-        let input = if let Some(menu) = field.query_selector(".cbi-value-field > .cbi-dropdown")? {
+        let input = if let Some(menu) = field.query_selector(
+            ".cbi-value-field > .cbi-dropdown,:scope > [data-field] > .cbi-dropdown",
+        )? {
             choices::read(&menu)?
         } else {
             widgets::field_value(&field)?
@@ -107,7 +123,14 @@ pub(super) fn read(editor: &Editor, panel: &Element) -> Result<Option<JsValue>, 
             return Ok(None);
         }
     }
-    Ok(Some(extract(panel, ".cbi-value[data-name]")?))
+    let packed = extract(panel, ".cbi-value[data-name]")?;
+    if editor.view.has_attribute("data-dhcp")
+        && let Some(message) = super::dhcp::check_row(editor, panel, &Value(packed.clone()))?
+    {
+        editor.error(&message)?;
+        return Ok(None);
+    }
+    Ok(Some(packed))
 }
 
 pub(super) fn inline(view: &Element, remove: Option<&str>) -> Result<JsValue, JsValue> {
@@ -130,7 +153,12 @@ pub(super) fn inline(view: &Element, remove: Option<&str>) -> Result<JsValue, Js
 
 fn select(book: &Element, chosen: Option<String>) -> Result<(), JsValue> {
     let storage = web_sys::window().and_then(|w| w.session_storage().ok().flatten());
-    let key = format!("luci-rs.tabs.dns.{}", attr(book, "data-book")?);
+    let area = if book.closest("[data-dhcp]")?.is_some() {
+        "dhcp"
+    } else {
+        "dns"
+    };
+    let key = format!("luci-rs.tabs.{area}.{}", attr(book, "data-book")?);
     let initial = chosen.is_none();
     let requested = chosen.or_else(|| storage.as_ref()?.get_item(&key).ok().flatten());
     let mut current = attr(&child(book, "li[data-tab]")?, "data-tab")?;
@@ -174,7 +202,16 @@ fn changed(editor: &Editor, input: &Element) -> Result<(), JsValue> {
             && view
                 .query_selector(&format!("[data-section-id='{name}']"))?
                 .is_some();
-        let button = child(view, "[data-new-instance]")?;
+        let parent = input.closest(".cbi-section-create")?.ok_or(JsValue::NULL)?;
+        let button = child(&parent, "[data-new-instance],[data-new-tag]")?;
+        let blocked = if input.has_attribute("data-tag") {
+            Value(JSON::parse(&attr(view, "data-names")?)?)
+                .items()
+                .any(|v| v.raw() == name)
+        } else {
+            false
+        };
+        let duplicate = duplicate || blocked;
         set(
             &button,
             "disabled",
@@ -185,7 +222,13 @@ fn changed(editor: &Editor, input: &Element) -> Result<(), JsValue> {
             .class_list()
             .toggle_with_force("cbi-input-invalid", invalid)?;
         if invalid {
-            let reason = if duplicate {
+            let reason = if duplicate && input.has_attribute("data-tag") {
+                format!(
+                    "{} {}",
+                    editor.tr("Name already exists."),
+                    editor.tr("Choose a unique name.")
+                )
+            } else if duplicate {
                 editor.tr("This section already exists")
             } else {
                 editor
@@ -203,8 +246,17 @@ fn changed(editor: &Editor, input: &Element) -> Result<(), JsValue> {
     if let Some(group) = input.closest("[data-kind]")? {
         dependencies(&group)?;
     }
-    // The same global SRV/MX/CNAME rows appear in every instance.
+    if input.matches(".cbi-input-text,.create-item-input")? {
+        editor.mark(input)?;
+    }
+    if view.has_attribute("data-dhcp") && input.closest("[data-instance]")?.is_some() {
+        widgets::sync_errors(editor, view)?;
+    }
+    // Synchronize plain text cells in grids repeated by multiple instances.
     if let Some(field) = input.closest("[data-inline] [data-field]")? {
+        if !input.matches(".cbi-input-text")? || field.closest(".cbi-dynlist")?.is_some() {
+            return Ok(());
+        }
         let id = attr(&field, "data-field")?;
         let text = value(input)?;
         for e in items(view, &format!("[data-inline] [data-field='{id}'] input"))? {
@@ -212,9 +264,6 @@ fn changed(editor: &Editor, input: &Element) -> Result<(), JsValue> {
                 set(&e, "value", &text.clone().into())?
             }
         }
-    }
-    if input.matches(".cbi-input-text,.create-item-input")? {
-        editor.mark(input)?;
     }
     Ok(())
 }
@@ -224,6 +273,14 @@ pub(super) fn attach(editor: &Editor, panel: &Element) -> Result<(), JsValue> {
     widgets::lists(view)?;
     for menu in items(view, "[data-choice]")? {
         choices::fill(&menu, &Value(JSON::parse(&attr(&menu, "data-choice")?)?))?;
+    }
+    if view.has_attribute("data-dhcp") {
+        for input in items(
+            view,
+            "[data-inline] .cbi-dropdown,[data-inline] .cbi-input-text",
+        )? {
+            editor.mark(&input)?;
+        }
     }
     for book in items(view, "ul[data-book]")? {
         select(&book, None)?;

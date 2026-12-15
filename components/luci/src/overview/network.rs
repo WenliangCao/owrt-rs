@@ -50,10 +50,23 @@ impl Snapshot {
         })
     }
 
-    pub fn physical_names(&self) -> impl Iterator<Item = &str> {
-        members(&self.devices)
+    pub(crate) fn first_ipv4(&self, name: &str) -> Option<(&str, u8)> {
+        let iface = rows(&self.interfaces, "interface")
             .iter()
-            .map(|(name, _)| name.as_str())
+            .find(|r| field(r, "interface") == name)?;
+        let entry = rows(iface, "ipv4-address").first()?;
+        let Some(Json::Int(prefix)) = entry.get("mask") else {
+            return None;
+        };
+        Some((field(entry, "address"), u8::try_from(*prefix).ok()?))
+    }
+
+    pub(crate) fn device_names(&self) -> impl Iterator<Item = &str> {
+        members(&self.devices).iter().map(|(name, _)| name.as_str())
+    }
+
+    pub fn physical_names(&self) -> impl Iterator<Item = &str> {
+        self.device_names()
             .filter(|name| !name.starts_with('@') && !matches!(self.device(name), Json::Null))
     }
 

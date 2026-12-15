@@ -1,11 +1,12 @@
 //! Browser ownership ends at the form. Only the native CGI resolves
 //! section identities, installed choices, timezones and write permissions.
 mod choices;
+pub(super) mod dhcp;
 mod dialog;
-mod dns;
 mod files;
 mod fw;
 mod grid;
+mod instances;
 mod ipset;
 mod leds;
 mod mounts;
@@ -277,7 +278,7 @@ pub(super) fn sections(doc: &web_sys::Document) -> Result<(), JsValue> {
     } else if let Some(view) = doc.query_selector("#view[data-sections]")? {
         bind(&view)?;
     } else if let Some(view) = doc.query_selector(
-        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets],#view[data-policy],#view[data-dns]",
+        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets],#view[data-policy],#view[data-dns],#view[data-dhcp]",
     )? {
         dialog::attach(doc, &view)?;
     }

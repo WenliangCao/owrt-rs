@@ -153,7 +153,11 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if (firewall_settings.is_some()
         || matches!(
             route.path.as_str(),
-            system::routing::PATH | system::ipset::PATH | system::switch::PATH | system::dns::PATH
+            system::routing::PATH
+                | system::ipset::PATH
+                | system::switch::PATH
+                | system::dns::PATH
+                | system::dhcp::PATH
         ))
         && !matches!(req.method.as_str(), "GET" | "POST")
     {
@@ -252,6 +256,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                 | system::leds::PATH
                 | system::mounts::PATH
                 | system::dns::PATH
+                | system::dhcp::PATH
                 | system::routing::PATH
                 | system::switch::PATH
                 | system::ipset::PATH
@@ -266,6 +271,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             }
         } else if let Some(screen) = firewall_settings {
             screen.submit(req, &mut bus, &session, route.writable)?
+        } else if route.path == system::dhcp::PATH {
+            system::dhcp::submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::dns::PATH {
             system::dns::submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::ipset::PATH {
@@ -311,6 +318,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         }
         return Ok(response.body(content));
     }
+    if route.path == system::dhcp::PATH && req.value("leases") == Some("1") {
+        return system::dhcp::leases(&mut bus, &session);
+    }
     if route.path == system::switch::PATH && req.value("ports") == Some("1") {
         return system::switch::links(&page, &mut bus, &session);
     }
@@ -340,6 +350,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             system::mounts::PATH => {
                 system::mounts::view(&page, &mut bus, &session, route.writable)?
             }
+            system::dhcp::PATH => system::dhcp::view(&page, &mut bus, &session, route.writable)?,
             system::dns::PATH => system::dns::view(&page, &mut bus, &session, route.writable)?,
             system::ipset::PATH => system::ipset::view(&page, &mut bus, &session, route.writable)?,
             system::switch::PATH => {

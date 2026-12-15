@@ -1,54 +1,5 @@
-//! A closed option set shared by rendering and UCI staging. Flags
-//! distinguish omitted-on-default from explicit zero; dropdown lists
-//! and free-form lists have different storage and validation rules.
-use super::Json;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Control {
-    Input(&'static str),
-    List(&'static str),
-    Networks,
-    Addresses,
-    Types,
-    Mac,
-    Facility,
-    On,
-    Off,
-    Keep,
-}
-use Control::*;
-
-pub(super) struct Field {
-    pub name: &'static str,
-    pub title: &'static str,
-    pub control: Control,
-}
-
-const fn field(name: &'static str, title: &'static str, control: Control) -> Field {
-    Field {
-        name,
-        title,
-        control,
-    }
-}
-
-impl Field {
-    pub fn active(&self, row: &Json) -> bool {
-        let get = |key| row.get(key).and_then(Json::as_str).unwrap_or_default();
-        match self.name {
-            "minport" | "maxport" => get("queryport").is_empty(),
-            "rebind_localhost" | "rebind_domain" => get("rebind_protection") == "1",
-            "resolvfile" => get("noresolv") != "1",
-            _ => true,
-        }
-    }
-}
-
-pub(super) struct Tab {
-    pub name: &'static str,
-    pub title: &'static str,
-    pub fields: &'static [Field],
-}
+//! DNS owns the editable options and record shapes, not all of dhcp.
+use super::super::instances::{Control::*, Tab, field};
 pub(super) const TABS: &[Tab] = &[
     Tab {
         name: "general",
@@ -196,36 +147,6 @@ pub(super) const TABS: &[Tab] = &[
         title: "IP Sets",
         fields: &[],
     },
-];
-
-pub(super) const TYPES: [&str; 27] = [
-    "ANY",
-    "A",
-    "AAAA",
-    "ALIAS",
-    "CAA",
-    "CERT",
-    "CNAME",
-    "DS",
-    "HINFO",
-    "HIP",
-    "HTTPS",
-    "KEY",
-    "LOC",
-    "MX",
-    "NAPTR",
-    "NS",
-    "OPENPGPKEY",
-    "PTR",
-    "RP",
-    "SIG",
-    "SOA",
-    "SRV",
-    "SSHFP",
-    "SVCB",
-    "TLSA",
-    "TXT",
-    "URI",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
