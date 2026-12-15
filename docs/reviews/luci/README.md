@@ -15,6 +15,7 @@
 | 端口转发与反射区 | [详细记录](../luci-forwards/README.md) | [0086](../../decisions/0086-luci-forwards.md) |
 | 通信规则 | [详细记录](../luci-traffic/README.md) | [0087](../../decisions/0087-luci-traffic.md) |
 | 区域与默认策略 | [详细记录](../luci-zones/README.md) | [0088](../../decisions/0088-luci-zones.md) |
+| 旧版自定义规则 | [详细记录](../luci-custom/README.md) | [0089](../../decisions/0089-luci-custom.md) |
 
 ## 原有验收索引
 

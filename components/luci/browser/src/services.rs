@@ -1,5 +1,5 @@
 //! One-shot commands. The server owns file names, service membership
-//! and persistence. A successful write is distinct from a cron reload.
+//! and persistence. A successful write is distinct from the follow-up service action.
 use crate::{listen, notice, post, tabs};
 use js_sys::{JSON, Reflect, encode_uri_component};
 use wasm_bindgen::{JsCast, JsValue};
@@ -72,7 +72,12 @@ impl Operation {
                 view.set_attribute("data-revision", &version)?;
                 notice::show(view, &tr(view, "saved"), crate::notice::Kind::Info)?;
                 if !reloaded {
-                    failure(view, "cron", "reload", &tr(view, "command"))?;
+                    failure(
+                        view,
+                        &attr(view, "data-service")?,
+                        &attr(view, "data-effect")?,
+                        &tr(view, "command"),
+                    )?;
                 }
             }
             Self::Act { action, .. } => {

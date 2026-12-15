@@ -50,6 +50,7 @@ struct Recorder {
     stored: Option<String>,
     enabled: bool,
     noop: bool,
+    custom: bool,
 }
 impl Call for Recorder {
     fn call(&mut self, obj: &str, method: &str, args: Json) -> Rpc<Json> {
@@ -66,14 +67,28 @@ impl Call for Recorder {
         }
         match (obj, method) {
             ("file", "read") => {
-                assert_eq!(args.get("path"), Some(&string("/etc/crontabs/root")));
+                assert_eq!(
+                    args.get("path"),
+                    Some(&string(if self.custom {
+                        "/etc/firewall.user"
+                    } else {
+                        "/etc/crontabs/root"
+                    }))
+                );
                 self.stored
                     .as_ref()
                     .map(|v| object([("data", string(v))]))
                     .ok_or(status::NOT_FOUND)
             }
             ("file", "write") => {
-                assert_eq!(args.get("path"), Some(&string("/etc/crontabs/root")));
+                assert_eq!(
+                    args.get("path"),
+                    Some(&string(if self.custom {
+                        "/etc/firewall.user"
+                    } else {
+                        "/etc/crontabs/root"
+                    }))
+                );
                 assert_eq!(args.get("mode"), Some(&Json::Int(420)));
                 if !self.noop {
                     self.stored = args.get("data").and_then(Json::as_str).map(str::to_owned)
@@ -81,10 +96,21 @@ impl Call for Recorder {
                 Ok(Json::Null)
             }
             ("file", "exec") => {
-                assert_eq!(args.get("command"), Some(&string("/etc/init.d/cron")));
+                assert_eq!(
+                    args.get("command"),
+                    Some(&string(if self.custom {
+                        "/etc/init.d/firewall"
+                    } else {
+                        "/etc/init.d/cron"
+                    }))
+                );
                 assert_eq!(
                     args.get("params"),
-                    Some(&Json::Array(vec![string("reload")]))
+                    Some(&Json::Array(vec![string(if self.custom {
+                        "restart"
+                    } else {
+                        "reload"
+                    })]))
                 );
                 Ok(object([("code", Json::Int(0))]))
             }
@@ -153,31 +179,43 @@ fn reconcile_links_and_never_retry_an_ambiguous_action() {
 }
 
 #[test]
-fn a_saved_schedule_and_a_reloaded_schedule_are_not_the_same_event() {
-    let editor = Editor::Schedule;
+fn a_saved_file_and_a_reloaded_service_are_not_the_same_event() {
+    // Each run takes the real, nonblocking edit lock on the CGI executable.
     let s = session();
-    let old = editor.revision(None);
-    let mut b = Recorder::default();
-    assert!(editor.write(&mut b, &s, "stale", "# data").is_err());
-    assert_eq!(b.log, ["file.read"]);
-    b.log.clear();
-    b.noop = true;
-    assert!(editor.write(&mut b, &s, &old, "# data").is_err());
-    assert_eq!(b.log, ["file.read", "file.write", "file.read"]);
-    b.log.clear();
-    b.noop = false;
-    b.failure = "write";
-    assert!(editor.write(&mut b, &s, &old, "# data").is_err());
-    assert_eq!(b.log, ["file.read", "file.write"]);
-    b.failure = "";
-    for denied in [true, false] {
+    let firewall = Editor::route("admin/network/firewall/custom").unwrap();
+    assert_ne!(firewall.revision(None), Editor::Schedule.revision(None));
+    for editor in [Editor::Schedule, firewall] {
+        let old = editor.revision(None);
+        let mut b = Recorder {
+            custom: editor == firewall,
+            ..Default::default()
+        };
+        assert!(editor.write(&mut b, &s, "stale", "# data").is_err());
+        assert_eq!(b.log, ["file.read"]);
         b.log.clear();
-        b.deny = if denied { "exec" } else { "" };
-        let rev = editor.revision(b.stored.as_deref());
-        let result = editor.write(&mut b, &s, &rev, " # A\r\n# B\t").unwrap();
-        let answer = owrt_ubus::json::parse_unique(&result.body).unwrap();
-        assert_eq!(answer.get("text"), Some(&string("# A\n# B\n")));
-        assert_eq!(answer.get("reloaded"), Some(&Json::Bool(!denied)));
-        assert_eq!(b.log.len(), if denied { 3 } else { 4 });
+        b.noop = true;
+        assert!(editor.write(&mut b, &s, &old, "# data").is_err());
+        assert_eq!(b.log, ["file.read", "file.write", "file.read"]);
+        b.log.clear();
+        b.noop = false;
+        b.failure = "write";
+        assert!(editor.write(&mut b, &s, &old, "# data").is_err());
+        assert_eq!(b.log, ["file.read", "file.write"]);
+        for (deny, failure) in [("exec", ""), ("", "exec"), ("", "")] {
+            b.log.clear();
+            b.deny = deny;
+            b.failure = failure;
+            let rev = editor.revision(b.stored.as_deref());
+            let result = editor.write(&mut b, &s, &rev, " # A\r\n# B\t").unwrap();
+            let answer = owrt_ubus::json::parse_unique(&result.body).unwrap();
+            assert_eq!(answer.get("text"), Some(&string("# A\n# B\n")));
+            assert_eq!(b.stored.as_deref(), Some("# A\n# B\n"));
+            assert_eq!(
+                answer.get("reloaded"),
+                Some(&Json::Bool(deny.is_empty() && failure.is_empty()))
+            );
+            let calls = ["file.read", "file.write", "file.read", "file.exec"];
+            assert_eq!(b.log, calls[..if deny.is_empty() { 4 } else { 3 }]);
+        }
     }
 }

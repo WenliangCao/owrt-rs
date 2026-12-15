@@ -210,10 +210,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         return identity::submit(req, &mut bus, &session, route.writable);
     }
     let editor = services::Editor::route(&route.path);
-    if let Some(editor) = editor
-        && req.method == "POST"
-    {
-        return editor.submit(req, &mut bus, &session, route.writable);
+    if let Some(editor) = editor {
+        match req.method.as_str() {
+            "POST" => return editor.submit(req, &mut bus, &session, route.writable),
+            "GET" => {}
+            _ => return Err(Status::Method),
+        }
     }
     let log = logs::Log::route(&route.path);
     if let Some(log) = log

@@ -77,6 +77,9 @@ pub(super) fn view(
         r#"<div id="view" data-services data-revision="{revision}" data-token="{}""#,
         escape(&session.token)
     );
+    if let Some((unit, action)) = editor.effect() {
+        let _ = write!(out, r#" data-service="{unit}" data-effect="{action}""#);
+    }
     for (key, message) in [
         ("dismiss", "Dismiss"),
         ("saved", "Contents have been saved."),
@@ -109,6 +112,14 @@ pub(super) fn view(
             page.t(LOCAL)
         );
         (20, "btn")
+    } else if editor == Editor::Firewall {
+        let _ = write!(
+            out,
+            r#"<h2>{}</h2><p>{}</p>"#,
+            page.t("Firewall - Custom Rules"),
+            page.t("Custom rules allow you to execute arbitrary iptables commands which are not otherwise covered by the firewall framework. The commands are executed after each firewall restart, right after the default ruleset has been loaded.")
+        );
+        (25, "cbi-button")
     } else {
         let _ = write!(
             out,
@@ -118,10 +129,17 @@ pub(super) fn view(
         );
         (25, "cbi-button")
     };
+    // Custom Rules leaves its text selectable/editable even in a read-only
+    // session; Save and the server-side action remain permission gated.
+    let locked = if editor == Editor::Firewall {
+        ""
+    } else {
+        disabled
+    };
     // HTML strips the first LF in a textarea; preserve a file starting in LF.
     let _ = write!(
         out,
-        r#"<p><textarea style="width: 100%;" rows="{rows}"{disabled}>
+        r#"<p><textarea style="width: 100%;" rows="{rows}"{locked}>
 {}</textarea></p><div class="cbi-page-actions"><button class="{class} cbi-button-save" data-action="save"{disabled}>{}</button></div>"#,
         escape(text.unwrap_or("")),
         page.t("Save")

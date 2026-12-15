@@ -318,18 +318,29 @@ impl Node {
     fn direct(&self, path: &str, logged_in: bool) -> Option<Route<'_>> {
         let mut trail = Vec::new();
         let mut node = self;
-        for token in path.split('/').filter(|s| !s.is_empty()) {
-            match node
-                .children
-                .iter()
-                .find(|child| child.name == token && child.ready)
-            {
-                Some(child) => {
+        let mut tokens = path.split('/').filter(|s| !s.is_empty()).peekable();
+        while let Some(token) = tokens.next() {
+            match node.children.iter().find(|child| child.name == token) {
+                Some(child) if child.ready => {
                     node = child;
                     trail.push(node);
                 }
-                None if node.wildcard => break,
-                None => return None,
+                // A declared but unavailable tab on an alias falls back
+                // to the parent's default page (fw4 + fw3-only Custom).
+                // Never drop ACLs, unknown segments or additional suffixes.
+                Some(child)
+                    if tokens.peek().is_none()
+                        && node.action("type") == Some("alias")
+                        && child.fields.get("depends").is_some_and(|d| {
+                            d.get("acl").is_none()
+                                && (d.get("fs").is_some() || d.get("uci").is_some())
+                        })
+                        && child.action("type") == Some("view") =>
+                {
+                    break;
+                }
+                _ if node.wildcard => break,
+                _ => return None,
             }
         }
         // An explicit, existing but forbidden parent is a 403 even if none
@@ -428,6 +439,60 @@ mod tests {
         root.insert("admin/a", alias("admin/b"), &mut cache, None);
         root.insert("admin/b", alias("admin/a"), &mut cache, None);
         assert!(root.resolve("admin/a", true).is_none());
+    }
+
+    #[test]
+    fn only_a_declared_unavailable_tab_falls_back_to_its_parent_alias() {
+        let mut root = Node::new("");
+        let mut cache = Packages::new();
+        let alias = object([(
+            "action",
+            object([("type", string("alias")), ("path", string("fw/zones"))]),
+        )]);
+        root.insert("fw", alias, &mut cache, None);
+        root.insert("fw/zones", object([]), &mut cache, None);
+        let tab = |acl: bool| {
+            let mut deps = vec![("fs".to_owned(), object([("/dev/null", string("file"))]))];
+            if acl {
+                deps.push(("acl".to_owned(), Json::Array(vec![string("operator")])));
+            }
+            object([
+                ("action", object([("type", string("view"))])),
+                ("depends", Json::Object(deps)),
+            ])
+        };
+        root.insert("fw/custom", tab(false), &mut cache, None);
+        root.insert("fw/restricted", tab(true), &mut cache, None);
+        cache.insert("wireless".to_owned(), None);
+        root.insert(
+            "fw/radio",
+            object([
+                ("action", object([("type", string("view"))])),
+                (
+                    "depends",
+                    object([("uci", object([("wireless", Json::Bool(true))]))]),
+                ),
+            ]),
+            &mut cache,
+            None,
+        );
+        assert!(root.resolve("fw/radio", true).unwrap().aliased);
+        let route = root.resolve("fw/custom", true).unwrap();
+        assert_eq!(route.path, "fw/zones");
+        assert!(route.allowed && route.aliased);
+        for path in ["fw/missing", "fw/custom/child", "fw/restricted"] {
+            assert!(root.resolve(path, true).is_none());
+        }
+        root.insert(
+            "fw/zones",
+            object([(
+                "depends",
+                object([("acl", Json::Array(vec![string("operator")]))]),
+            )]),
+            &mut cache,
+            None,
+        );
+        assert!(!root.resolve("fw/custom", true).unwrap().allowed);
     }
 
     #[test]

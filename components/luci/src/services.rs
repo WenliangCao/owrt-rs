@@ -1,4 +1,4 @@
-//! Startup and Scheduled Tasks use two fixed rpcd file contracts. There
+//! Fixed-path text editors share rpcd reads, revisions and writes. There
 //! is no general-purpose path, command, environment or argument in a POST.
 mod render;
 mod units;
@@ -12,12 +12,11 @@ use crate::{
 use owrt_ubus::{json::Json, status};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const CRON: &str = "/etc/init.d/cron";
-
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub enum Editor {
     Startup,
     Schedule,
+    Firewall,
 }
 
 impl Editor {
@@ -25,6 +24,7 @@ impl Editor {
         match path {
             "admin/system/startup" => Some(Self::Startup),
             "admin/system/crontab" => Some(Self::Schedule),
+            "admin/network/firewall/custom" => Some(Self::Firewall),
             _ => None,
         }
     }
@@ -32,6 +32,15 @@ impl Editor {
         match self {
             Self::Startup => "/etc/rc.local",
             Self::Schedule => "/etc/crontabs/root",
+            Self::Firewall => "/etc/firewall.user",
+        }
+    }
+
+    fn effect(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Startup => None,
+            Self::Schedule => Some(("cron", "reload")),
+            Self::Firewall => Some(("firewall", "restart")),
         }
     }
 
@@ -69,7 +78,7 @@ impl Editor {
         let text = self.read(bus, session)?;
         let list = match self {
             Self::Startup => Some(units::read(bus, session, None)?),
-            Self::Schedule => None,
+            Self::Schedule | Self::Firewall => None,
         };
         Ok(render::view(
             page,
@@ -88,10 +97,12 @@ impl Editor {
         session: &Session,
         writable: bool,
     ) -> Result<Response, Status> {
-        if !writable || req.posted("token") != Some(&session.token) {
+        if !writable {
             return Err(Status::Forbidden);
         }
-        let action = req.posted("action").ok_or(Status::Bad)?;
+        let action = req.posted("action");
+        req.action(&session.token, if action == Some("save") { 3 } else { 2 })?;
+        let action = action.ok_or(Status::Bad)?;
         if action == "save" {
             let text = req.posted("text").ok_or(Status::Bad)?;
             let rev = req.posted("revision").ok_or(Status::Bad)?;
@@ -135,9 +146,17 @@ impl Editor {
             return Err(Status::Unavailable);
         }
         let revision = self.revision(Some(&text));
-        // Reload is a separate authorization and may fail even when
-        // storage succeeded. Never reissue a write to retry a reload.
-        let reloaded = self == Self::Startup || reload_cron(bus, session);
+        // A service action has its own rpcd authorization. Never retry
+        // the successful write if restart/reload fails or times out.
+        let reloaded = self.effect().is_none_or(|(unit, action)| {
+            let args = [
+                ("command", string(format!("/etc/init.d/{unit}"))),
+                ("params", Json::Array(vec![string(action)])),
+            ];
+            session
+                .invoke(bus, "file", "exec", args)
+                .is_ok_and(|reply| reply.get("code") == Some(&Json::Int(0)))
+        });
         Ok(Response::json(
             object([
                 ("revision", string(revision)),
@@ -147,15 +166,6 @@ impl Editor {
             .to_bytes(),
         ))
     }
-}
-
-fn reload_cron(bus: &mut impl Call, s: &Session) -> bool {
-    let args = [
-        ("command", string(CRON)),
-        ("params", Json::Array(vec![string("reload")])),
-    ];
-    s.invoke(bus, "file", "exec", args)
-        .is_ok_and(|reply| reply.get("code") == Some(&Json::Int(0)))
 }
 
 pub(crate) fn normalize(input: &str) -> Result<String, Status> {
