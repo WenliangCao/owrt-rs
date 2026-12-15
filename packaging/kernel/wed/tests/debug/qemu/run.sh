@@ -11,6 +11,8 @@ mtk=$linux/drivers/net/ethernet/mediatek
 ../run.sh "$linux"
 mkdir -p "$out/wed_rs/debug" "$out/debug"
 cp "$mtk/mtk_wed.h" "$mtk/mtk_wed_regs.h" "$mtk/mtk_wed_debugfs.c" mock.c "$out/"
+mkdir -p "$out/wed_rs/wo"
+cp ../../../wo/bridge.h "$out/wed_rs/wo/"
 cp ../../../bridge.h "$out/wed_rs/"
 cp ../../../debug/bridge.c "$out/wed_rs/debug/"
 cp ../../../debug/*.rs "$out/debug/"

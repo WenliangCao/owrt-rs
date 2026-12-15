@@ -118,6 +118,8 @@ impl Dump {
         self.metric("tx_tokens", c.tx_tokens);
         self.metric("rx_init_tail", c.rx_init_tail);
         self.metric("rx_packet_bytes", c.rx_packet_bytes);
+        self.metric("wo_tx_mapped", c.wo_tx_mapped);
+        self.metric("wo_tx_peak", c.wo_tx_peak);
         self.geometry("tx_bm", &c.tx_bm);
         self.geometry("rx_bm", &c.rx_bm);
         self.geometry("rro_bm", &c.rro_bm);

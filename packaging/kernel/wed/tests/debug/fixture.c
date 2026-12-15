@@ -180,6 +180,8 @@ static void add_file(const char *name, int mode, struct dentry *dir,
 #define wed_rtqm_fops test_rtqm_fops
 #define wed_rro_show test_rro_show
 #define wed_rro_fops test_rro_fops
+static u32 wed_wo_tx_count(struct mtk_wed_hw *hw) { assert(locked); return 2; }
+static u32 wed_wo_tx_peak(struct mtk_wed_hw *hw) { assert(locked); return 256; }
 #include "bridge.inc"
 void mtk_wed_hw_add_debugfs(struct mtk_wed_hw *);
 
@@ -292,6 +294,7 @@ static void memory(struct mtk_wed_hw *h, const struct entry *m)
 		trace.count = 0;
 		s.size = 0;
 		assert(!m->ops->show(&s, NULL) && !locked);
+		assert(strstr(s.text, "wo_tx_mapped 2\nwo_tx_peak 256\n"));
 		assert(strstr(s.text, "tx_bm_slots 4096\ntx_bm_desc_bytes 65536\n"));
 		assert(strstr(s.text, "rx_bm_slots 8192\nrx_bm_desc_bytes 65536\n"));
 		assert(strstr(s.text, h->version == 3 ? "rro_bm_slots 65536\nrro_bm_desc_bytes 524288\n" :

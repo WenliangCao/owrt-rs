@@ -66,6 +66,7 @@ static void compare(int version)
 	}
 	CHECK(contents("wed1/memory", rust, 64));
 	CHECK(strstr(rust, "running 1\n"));
+	CHECK(strstr(rust, "wo_tx_mapped 5\nwo_tx_peak 21\n"));
 	CHECK(strstr(rust, version == 3 ? "tx_bm_desc_bytes 524288\n" : "tx_bm_desc_bytes 65536\n"));
 	CHECK(strstr(rust, version == 1 ? "rx_bm_desc_bytes 0\n" : "rx_bm_desc_bytes 524288\n"));
 	CHECK(strstr(rust, version == 3 ? "rro_bm_desc_bytes 524288\n" : "rro_bm_desc_bytes 0\n"));

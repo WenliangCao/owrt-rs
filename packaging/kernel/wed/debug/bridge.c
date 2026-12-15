@@ -3,6 +3,7 @@
 #include <linux/seq_file.h>
 #include "../../mtk_wed.h"
 #include "../bridge.h"
+#include "../wo/bridge.h"
 
 /* Rust calls these while hw_lock pins the mt76 attachment. */
 struct wed_debug_ring {
@@ -11,10 +12,11 @@ struct wed_debug_ring {
 
 struct wed_debug_capacity {
 	u32 running, tx_token_start, tx_tokens, rx_init_tail, rx_packet_bytes;
+	u32 wo_tx_mapped, wo_tx_peak;
 	struct wed_debug_ring tx_bm, rx_bm, rro_bm, rro, tx[2], rx[2], wdma_tx[2], wdma_rx[2];
 };
 
-static_assert(sizeof(struct wed_debug_capacity) == 29 * sizeof(u32));
+static_assert(sizeof(struct wed_debug_capacity) == 31 * sizeof(u32));
 static_assert(MTK_WED_TX_QUEUES == 2 && MTK_WED_RX_QUEUES == 2);
 
 void wed_debug_capacity(struct mtk_wed_device *d, struct wed_debug_capacity *out);
@@ -42,6 +44,8 @@ void wed_debug_capacity(struct mtk_wed_device *d, struct wed_debug_capacity *out
 	out->tx_tokens = d->wlan.nbuf;
 	out->rx_init_tail = d->wlan.rx_npkt;
 	out->rx_packet_bytes = d->wlan.rx_size;
+	out->wo_tx_mapped = wed_wo_tx_count(d->hw);
+	out->wo_tx_peak = wed_wo_tx_peak(d->hw);
 	out->tx_bm.slots = READ_ONCE(d->tx_buf_ring.size);
 	out->tx_bm.stride = d->hw->soc->tx_ring_desc_size;
 	out->rx_bm.slots = READ_ONCE(d->rx_buf_ring.size);

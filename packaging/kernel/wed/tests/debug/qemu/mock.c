@@ -7,6 +7,7 @@
 #include <linux/mutex.h>
 #include "mtk_wed.h"
 #include "wed_rs/bridge.h"
+#include "wed_rs/wo/bridge.h"
 
 #ifndef CONFIG_PROVE_LOCKING
 #error Run this fixture with CONFIG_PROVE_LOCKING
@@ -18,6 +19,8 @@ static unsigned int version;
 module_param(version, uint, 0);
 
 static DEFINE_MUTEX(hw_lock);
+u32 wed_wo_tx_count(struct mtk_wed_hw *hw) { lockdep_assert_held(&hw_lock); return 5; }
+u32 wed_wo_tx_peak(struct mtk_wed_hw *hw) { lockdep_assert_held(&hw_lock); return 21; }
 static DECLARE_COMPLETION(in_read);
 static DECLARE_COMPLETION(resume_read);
 static bool pause_read, fail_read;
