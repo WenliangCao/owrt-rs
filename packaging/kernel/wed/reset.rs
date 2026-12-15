@@ -49,7 +49,11 @@ pub(crate) fn poll_busy(d: &Device<'_>, reg: u32, mask: u32) -> bool {
 /// ownership unresolved. Pulse-only controls have their own sequence.
 #[must_use]
 pub(crate) fn reset(d: &Device<'_>, mask: u32) -> bool {
-    d.write(MTK_WED_RESET, mask);
+    // A zero readback after a rejected write is not an acknowledgement.
+    if d.write_reset(mask).is_err() {
+        d.warn(c"WED reset request failed");
+        return false;
+    }
     let done = d.poll(MTK_WED_RESET, mask, 0, 0, RESET_TIMEOUT_US);
     if !done {
         d.warn(c"WED reset timed out");

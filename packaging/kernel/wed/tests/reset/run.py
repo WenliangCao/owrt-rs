@@ -118,6 +118,8 @@ def run(tmp, operation, version, rro, present=1, fail=0, state=0, fifo=1):
 
 def exercise(tmp):
     comparisons = 0
+    subprocess.run([tmp / 'rust', 'reject', '2', '0', '1', '0', '0', '1'], check=True,
+                   stdout=subprocess.DEVNULL)
     for version, rro in ((1, 0), (2, 0), (3, 0), (3, 1)):
         for op in ('stop', 'deinit', 'reset', 'wo', 'alone'):
             if op == 'wo' and not (version == 2 or rro):

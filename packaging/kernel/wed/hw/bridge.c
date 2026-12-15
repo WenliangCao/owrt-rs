@@ -63,6 +63,8 @@ WED_HW_GET(particular_sid, wlan.ind_cmd.particular_sid)
 WED_HW_GET(particular_addr, wlan.ind_cmd.particular_se_phys)
 WED_HW_GET(session_groups, wlan.ind_cmd.se_group_nums)
 
+int wed_rs_hw_write_reset(struct mtk_wed_device *d, u32 mask);
+int wed_rs_hw_read_reset(struct mtk_wed_device *d, u32 *value);
 bool wed_rs_hw_enable_pcie(struct mtk_wed_device *d, u32 mask);
 u64 wed_rs_hw_element(struct mtk_wed_device *d, u8 idx);
 bool wed_rs_hw_amsdu(struct mtk_wed_device *d, u32 idx, u32 *addr);
@@ -73,6 +75,16 @@ void wed_rs_hw_bind(struct mtk_wed_ring *ring, void __iomem *wpdma);
 void wed_rs_hw_publish(struct mtk_wed_ring *ring);
 bool wed_rs_hw_configured(struct mtk_wed_ring *ring);
 u32 wed_rs_hw_wpdma_read(struct mtk_wed_ring *ring, u32 offset);
+
+int wed_rs_hw_write_reset(struct mtk_wed_device *d, u32 mask)
+{
+	return regmap_write(d->hw->regs, MTK_WED_RESET, mask);
+}
+
+int wed_rs_hw_read_reset(struct mtk_wed_device *d, u32 *value)
+{
+	return regmap_read(d->hw->regs, MTK_WED_RESET, value);
+}
 
 bool wed_rs_hw_enable_pcie(struct mtk_wed_device *d, u32 mask)
 {

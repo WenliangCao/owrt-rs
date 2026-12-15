@@ -35,7 +35,7 @@ typedef struct mtk_wed_device Device;
 
 enum trial { OK, SLOW, STUCK_FILL, NO_RX, NO_WO, NO_PCIE, NO_STA, NO_QMEM,
 	     TABLE_DELAY, TABLE_LAST, TABLE_STUCK, RESTART, WDMA_OOM, RESET_STUCK, TX_BM_STUCK, ROUTE_STUCK,
-	     STALE_HEAD, INVALID_WINDOWS };
+	     ROUTE_WRITE_ERR, ROUTE_READ_ERR, STALE_HEAD, INVALID_WINDOWS };
 struct event { u32 op, reg, value, mask; };
 static struct event expected[196608];
 static size_t pos, count, total, cases;
@@ -208,7 +208,26 @@ static struct regmap *syscon_regmap_lookup_by_phandle(struct device_node *node, 
 }
 #define IS_ERR(regs) (!(regs))
 #define regmap_update_bits(map, reg, mask, val) record('b', reg, val, mask)
-#define regmap_write(map, reg, val) wed_linux_mirror_write(NULL, reg, val)
+static int regmap_write(struct regmap *map, u32 reg, u32 value)
+{
+	if (map) {
+		wed_linux_mirror_write(NULL, reg, value);
+		return 0;
+	}
+	assert(reg == MTK_WED_RESET && value == MTK_WED_RESET_RX_ROUTE_QM);
+	if (f.trial == ROUTE_WRITE_ERR)
+		return -EIO;
+	wed_linux_write(NULL, reg, value);
+	return 0;
+}
+static int regmap_read(struct regmap *map, u32 reg, u32 *result)
+{
+	assert(!map && reg == MTK_WED_RESET);
+	if (f.trial == ROUTE_READ_ERR)
+		return -EIO;
+	*result = wed_linux_read(NULL, reg);
+	return 0;
+}
 #define net_ratelimit() 1
 #define pr_err(fmt, idx, status) record('E', idx, status, 0)
 #define pr_info(...) diagnostic(__VA_ARGS__)
@@ -255,13 +274,14 @@ static void exercise(u32 v, u32 mode, enum trial trial, bool rust, u32 capacity,
 {
 	static const struct mtk_wed_soc_data *const soc[] = { NULL, &mt7622_data, &mt7986_data, &mt7988_data };
 	static struct mtk_wdma_desc wdma;
+	static struct regmap mirror;
 	struct mtk_wed_amsdu pages[MTK_WED_AMSDU_NPAGES] = {};
 	struct device platform = {};
 	struct mtk_eth eth = { .dev = &platform };
 	struct mtk_wed_hw hw = {
 		.soc = soc[v], .eth = &eth, .dev = &platform, .index = mode % (v == 3 ? 3 : 2),
 		.version = v, .num_flows = (mode & 1), .pcie_base = 0x18000000, .wdma_phy = 0x18002340,
-		.wed_amsdu = v == 3 ? pages : NULL,
+		.wed_amsdu = v == 3 ? pages : NULL, .mirror = &mirror,
 	};
 	Device d = {
 		.hw = &hw, .version = v, .wdma_idx = hw.index,
@@ -333,8 +353,8 @@ static void exercise(u32 v, u32 mode, enum trial trial, bool rust, u32 capacity,
 		assert(f.session_writes == d.wlan.ind_cmd.particular_sid);
 	}
 	err = invoke(&d, 1, 0xa55a0012, NULL);
-	if (trial >= WDMA_OOM && trial <= ROUTE_STUCK) {
-		assert(err == (trial == WDMA_OOM ? -ENOMEM : -ETIMEDOUT));
+	if (trial >= WDMA_OOM && trial <= ROUTE_READ_ERR) {
+		assert(err == (trial == WDMA_OOM ? -ENOMEM : trial >= ROUTE_WRITE_ERR ? -EIO : -ETIMEDOUT));
 		assert(!d.init_done && !d.running && f.enables == 0);
 		if (trial == ROUTE_STUCK)
 			assert(f.now == 1500000);
@@ -382,7 +402,7 @@ int main(void)
 				exercise(version, variant, trial, false, MTK_WED_RX_RING_SIZE, 12288);
 				exercise(version, variant, trial, true, MTK_WED_RX_RING_SIZE, 12288);
 			}
-	for (enum trial trial = WDMA_OOM; trial <= ROUTE_STUCK; trial++)
+	for (enum trial trial = WDMA_OOM; trial <= ROUTE_READ_ERR; trial++)
 		exercise(2, 6, trial, true, MTK_WED_RX_RING_SIZE, 12288);
 	exercise(3, 2, INVALID_WINDOWS, true, MTK_WED_RX_RING_SIZE, 12288);
 	unsigned reduced = 0;
@@ -399,7 +419,7 @@ int main(void)
 			}
 		}
 	}
-	printf("WED HW: %zu differential cases, %zu events, 5 failure-boundary and %u reduced-capacity cases\n",
+	printf("WED HW: %zu differential cases, %zu events, 7 failure-boundary and %u reduced-capacity cases\n",
 	       cases, total, reduced);
 	return 0;
 }

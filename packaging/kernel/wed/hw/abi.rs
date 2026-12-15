@@ -22,6 +22,8 @@ macro_rules! scalar_fields {
 }
 
 unsafe extern "C" {
+    fn wed_rs_hw_write_reset(dev: Raw, mask: u32) -> i32;
+    fn wed_rs_hw_read_reset(dev: Raw, value: *mut u32) -> i32;
     fn wed_rs_hw_enable_pcie(dev: Raw, mask: u32) -> bool;
     fn wed_rs_hw_element(dev: Raw, idx: u8) -> u64;
     fn wed_rs_hw_amsdu(dev: Raw, idx: u32, addr: *mut u32) -> bool;
@@ -35,6 +37,24 @@ unsafe extern "C" {
 }
 
 impl Device<'_> {
+    // A failed access cannot establish ownership of an in-flight queue.
+    pub(crate) fn write_reset(&self, mask: u32) -> Result<(), i32> {
+        // SAFETY: The callback pins the regmap. The offset is fixed in C.
+        match unsafe { wed_rs_hw_write_reset(self.raw(), mask) } {
+            0 => Ok(()),
+            err => Err(err),
+        }
+    }
+
+    pub(super) fn read_reset(&self) -> Result<u32, i32> {
+        let mut value = 0;
+        // SAFETY: The regmap writes a single u32 and does not keep its address.
+        match unsafe { wed_rs_hw_read_reset(self.raw(), &mut value) } {
+            0 => Ok(value),
+            err => Err(err),
+        }
+    }
+
     scalar_fields!(
         wdma_base,
         pcie_base,

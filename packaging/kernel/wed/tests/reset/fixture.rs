@@ -56,6 +56,14 @@ impl Device<'_> {
     fn write(&self, reg: u32, val: u32) {
         println!("write {reg} {val}");
     }
+    fn write_reset(&self, mask: u32) -> Result<(), i32> {
+        self.write(regs::MTK_WED_RESET, mask);
+        if self.operation == "reject" {
+            Err(-5)
+        } else {
+            Ok(())
+        }
+    }
     fn wdma_write(&self, reg: u32, val: u32) {
         println!("dwrite {reg} {val}");
     }
@@ -153,6 +161,11 @@ fn main() {
             0
         }
         "reset" => reset::reset_dma(&d).err().unwrap_or(0),
+        "reject" => {
+            assert!(!reset::reset(&d, regs::MTK_WED_RESET_WED));
+            assert_eq!(d.polls.get(), 0);
+            return;
+        }
         "alone" => {
             if reset::wdma_rx_reset(&d) {
                 0

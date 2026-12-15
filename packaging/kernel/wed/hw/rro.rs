@@ -75,11 +75,11 @@ pub(super) fn init_queues(d: &Device<'_>) -> Result<(), i32> {
 
     // Preserve the first sleep *before* reading. Use the same total time budget
     // as the WED busy poll so a stuck reset cannot hang a probe or SER forever.
-    d.write(MTK_WED_RESET, MTK_WED_RESET_RX_ROUTE_QM);
+    d.write_reset(MTK_WED_RESET_RX_ROUTE_QM)?;
     let start = d.time_us();
     loop {
         d.sleep_us(100, 200);
-        if d.read(MTK_WED_RESET) & MTK_WED_RESET_RX_ROUTE_QM == 0 {
+        if d.read_reset()? & MTK_WED_RESET_RX_ROUTE_QM == 0 {
             break;
         }
         if d.time_us().wrapping_sub(start) >= 1_500_000 {
