@@ -131,6 +131,11 @@ static void tx_kick(void)
 		digest = digest * 31 + m->buf[i];
 	record('T', desc->ctrl, digest);
 	requests++;
+	if (rust) {
+		/* Executed synchronously under the production TX mutex. */
+		assert(wed_wo_tx_count(&hw) == live - 256);
+		assert(wed_wo_tx_peak(&hw) == peak - 256);
+	}
 	if (!busy)
 		ccif.regs[0x3c / 4] = idx;
 	if (emit_on_kick && (last_hdr.flag & 2))
@@ -530,6 +535,7 @@ static void detach(void)
 		assert(mtk_wed_wo_stop_cpu(hw.wed_wo));
 		mtk_wed_wo_deinit(&hw);
 		mtk_wed_wo_deinit(&hw);
+		assert(!wed_wo_tx_count(&hw) && !wed_wo_tx_peak(&hw));
 	} else {
 		orig_deinit(&hw);
 		free_object(hw.wed_wo->q_rx.entry);
@@ -711,6 +717,7 @@ static void failure_and_recovery(void)
 	assert(hw.wed_wo && !irq_fn && !scheduled && live == 257);
 	mtk_wed_wo_deinit(&hw);
 	assert(hw.wed_wo && live == 257);
+	assert(wed_wo_tx_count(&hw) == 1 && wed_wo_tx_peak(&hw) == 1);
 	bad_reset = bad_boot = false;
 	detach();
 	v3 = true;
@@ -746,6 +753,8 @@ static void failure_and_recovery(void)
 	pthread_t workers[4];
 	for (size_t i = 0; i < 4; i++)
 		assert(!pthread_create(&workers[i], NULL, sender, NULL));
+	for (size_t i = 0; i < 16384; i++)
+		assert(wed_wo_tx_count(&hw) == 1 && wed_wo_tx_peak(&hw) == 1);
 	for (size_t i = 0; i < 4; i++)
 		assert(!pthread_join(workers[i], NULL));
 	assert(requests == 1 + 4*4096 && live == 257);

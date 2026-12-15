@@ -13,7 +13,7 @@ use core::{
     marker::PhantomData,
     ptr::{self, null, null_mut},
     slice,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
 };
 use protocol::{Reply, Window};
 
@@ -410,6 +410,9 @@ pub(super) struct State {
     tx: UnsafeCell<Tx>,       // Linux mutex, process context
     rx: UnsafeCell<Rx>,       // tasklet after IRQ registration
     reply: UnsafeCell<Reply>, // shared only under spin_lock_bh
+    // Sole writer is attach or the TX mutex owner. Readers never wait for WO.
+    tx_count: AtomicU8,
+    tx_peak: AtomicU8,
     active: AtomicBool,
     registered: AtomicBool,
     stopping: AtomicBool,
@@ -442,6 +445,8 @@ impl State {
         // Reserve the first command before boot. With one command pending,
         // the TX path then has no allocation dependency under memory pressure.
         tx.prime(&self.bus)?;
+        *self.tx_count.get_mut() = tx.allocated;
+        *self.tx_peak.get_mut() = tx.allocated;
         for i in 0..=u8::MAX {
             rx.ring.ensure(&self.bus, i)?;
             rx.ring.post_rx(i);
@@ -469,6 +474,14 @@ impl State {
             // in shutdown before destroying the pinned Linux context.
             unsafe { wed_wo_schedule(self.bus.0) };
         }
+    }
+
+    pub fn record_capacity(&self, count: u8) {
+        if count > self.tx_peak.load(Ordering::Relaxed) {
+            self.tx_peak.store(count, Ordering::Relaxed);
+        }
+        // A reader that sees the new count must also see at least this peak.
+        self.tx_count.store(count, Ordering::Release);
     }
 
     pub fn stop_commands(&self) {
@@ -623,6 +636,25 @@ unsafe extern "C" fn mtk_wed_wo_init(hw: Handle) -> i32 {
     // SAFETY: fully initialized pinned state, owned by hardware until deinit.
     unsafe { wed_wo_publish(hw, raw.cast()) };
     0
+}
+
+/// # Safety
+/// hw_lock or equivalent external exclusion pins hw and its WO object.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn wed_wo_tx_count(hw: Handle) -> u32 {
+    // SAFETY: the caller excludes unpublication and destruction. The TX mutex
+    // protects the queue itself. Only its independently published count is read.
+    let state = unsafe { wed_wo_current(hw).cast::<State>().as_ref() };
+    state.map_or(0, |s| u32::from(s.tx_count.load(Ordering::Acquire)))
+}
+
+/// # Safety
+/// Same pinning contract as wed_wo_tx_count, throughout both calls.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn wed_wo_tx_peak(hw: Handle) -> u32 {
+    // SAFETY: no queue fields are read and the same hardware owner is pinned.
+    let state = unsafe { wed_wo_current(hw).cast::<State>().as_ref() };
+    state.map_or(0, |s| u32::from(s.tx_peak.load(Ordering::Relaxed)))
 }
 
 /// # Safety

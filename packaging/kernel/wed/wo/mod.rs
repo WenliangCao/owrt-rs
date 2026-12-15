@@ -230,7 +230,11 @@ impl Tx {
         let bus = state.bus();
         let seq = self.seq.issue(wait);
         let size = data.len() + HEADER;
+        let old = self.allocated;
         let next = self.reserve(bus)?;
+        if old != self.allocated {
+            state.record_capacity(self.allocated);
+        }
         let header = protocol::header(id, cmd as u8, seq, size as u16);
         self.ring.fill_tx(bus, next, &header, data)?;
         if wait {

@@ -3,6 +3,10 @@
 #define MTK_WED_RS_WO_H
 
 struct wo_linux;
+struct mtk_wed_hw;
+struct mtk_wed_wo;
+struct mtk_wed_device;
+struct firmware;
 struct wo_region {
 	u32 start, size;
 };
@@ -11,6 +15,10 @@ struct wo_region {
 bool mtk_wed_wo_stop_cpu(struct mtk_wed_wo *wo);
 void wed_wo_irq(struct mtk_wed_wo *wo);
 void wed_wo_tasklet(struct mtk_wed_wo *wo);
+
+/* hw_lock pins the attachment. Read count before peak. Zero means no WO. */
+u32 wed_wo_tx_count(struct mtk_wed_hw *hw);
+u32 wed_wo_tx_peak(struct mtk_wed_hw *hw);
 
 void *wed_wo_zalloc(size_t size);
 void wed_wo_free(void *ptr);
