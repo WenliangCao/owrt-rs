@@ -134,13 +134,20 @@ impl Request {
     /// Single-field actions: one body value plus a request token. Do not
     /// accept query parameters, duplicates or alternate target selectors.
     pub fn submission(&self, token: &str, key: &str) -> Result<&str, Status> {
+        self.action(token, 1)?;
+        self.posted(key).ok_or(Status::Bad)
+    }
+
+    /// Strict cardinality; each required field also goes through posted(),
+    /// which rejects duplicate keys. Query values cannot select operations.
+    pub fn action(&self, token: &str, fields: usize) -> Result<(), Status> {
         if self.posted("token") != Some(token) {
             return Err(Status::Forbidden);
         }
-        if self.query_count != 0 || self.form.len() != 2 {
+        if self.query_count != 0 || self.form.len() != fields + 1 {
             return Err(Status::Bad);
         }
-        self.posted(key).ok_or(Status::Bad)
+        Ok(())
     }
 
     pub fn cookie(&self, name: &str) -> Option<&str> {

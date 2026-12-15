@@ -18,6 +18,7 @@ mod key;
 mod logs;
 mod notice;
 mod processes;
+mod repokeys;
 mod services;
 mod sort;
 mod sshkeys;
@@ -76,6 +77,25 @@ fn request(
     });
     xhr.set_onloadend(Some(end.as_ref().unchecked_ref()));
     send(&xhr)?;
+    let _ = end.into_js_value();
+    Ok(())
+}
+
+fn read_text(
+    file: &web_sys::File,
+    done: impl FnOnce(Option<String>) + 'static,
+) -> Result<(), JsValue> {
+    let reader = web_sys::FileReader::new()?;
+    let end = Closure::<dyn FnMut(Event)>::once(move |e: Event| {
+        done(
+            e.target()
+                .and_then(|o| o.dyn_into::<web_sys::FileReader>().ok())
+                .and_then(|r| r.result().ok())
+                .and_then(|v| v.as_string()),
+        );
+    });
+    reader.set_onloadend(Some(end.as_ref().unchecked_ref()));
+    reader.read_as_text(file)?;
     let _ = end.into_js_value();
     Ok(())
 }
@@ -156,6 +176,7 @@ pub fn start() -> Result<(), JsValue> {
     services::activate(&window, &doc)?;
     system::access(&doc)?;
     sshkeys::activate(&doc)?;
+    repokeys::activate(&doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {
         tabs::attach(&window, route)?;

@@ -26,7 +26,7 @@ fn visible(node: &Element, on: bool) -> Result<(), JsValue> {
         .set_property("display", if on { "" } else { "none" })
 }
 
-fn later(ms: i32, run: impl FnOnce() + 'static) -> Result<(), JsValue> {
+pub(super) fn later(ms: i32, run: impl FnOnce() + 'static) -> Result<(), JsValue> {
     let next = Closure::<dyn FnMut()>::once(run);
     window()?
         .set_timeout_with_callback_and_timeout_and_arguments_0(next.as_ref().unchecked_ref(), ms)?;

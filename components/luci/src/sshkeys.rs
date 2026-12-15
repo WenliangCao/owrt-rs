@@ -1,6 +1,7 @@
 //! The public-key list is a partial view of an authorization file. Never
 //! replace that file with the subset the current UI understands.
 mod decode;
+use crate::keyfile;
 use crate::{
     bus::{Call, object, string},
     cgi::{Request, Response, Status, edit_lock},
@@ -8,28 +9,10 @@ use crate::{
     session::Session,
 };
 use decode::{Size, decode};
-use owrt_ubus::{base64, json::Json, status};
 use std::fmt::Write as _;
 
 pub const PATH: &str = "admin/system/admin/sshkeys";
 const FILE: &str = "/etc/dropbear/authorized_keys";
-
-fn read(bus: &mut impl Call, s: &Session) -> Result<Vec<u8>, Status> {
-    let data = match s.invoke(
-        bus,
-        "file",
-        "read",
-        [("path", string(FILE)), ("base64", Json::Bool(true))],
-    ) {
-        Ok(r) => r,
-        Err(status::NOT_FOUND) => return Ok(Vec::new()),
-        Err(code) => return Err(Status::Ubus(code)),
-    };
-    data.get("data")
-        .and_then(Json::as_bytes)
-        .and_then(base64::decode)
-        .ok_or(Status::Unavailable)
-}
 
 fn rows(page: &Page, file: &[u8]) -> String {
     let mut out = String::new();
@@ -87,7 +70,7 @@ pub fn view(
     s: &Session,
     writable: bool,
 ) -> Result<String, Status> {
-    let file = read(bus, s)?;
+    let file = keyfile::read(bus, s, FILE)?.unwrap_or_default();
     let mut out = format!(
         r#"<div id="view" data-sshkeys data-token="{}""#,
         escape(&s.token)
@@ -190,30 +173,11 @@ pub fn submit(
     // Resolve against fresh bytes, not a list supplied by the client.
     // CGI peers serialize; other file writers do not share this lock.
     let _lock = edit_lock()?;
-    let file = match edit.apply(read(bus, s)?) {
+    let file = match edit.apply(keyfile::read(bus, s, FILE)?.unwrap_or_default()) {
         Ok(file) => file,
         Err(reason) => return Ok(Response::empty(Status::Bad).body(reason)),
     };
-    // rpcd rejects a read of 256 KiB and above. Do not write an image
-    // that cannot be read back by this editor.
-    if file.len() >= 256 * 1024 {
-        return Err(Status::TooLarge);
-    }
-    s.invoke(
-        bus,
-        "file",
-        "write",
-        [
-            ("path", string(FILE)),
-            ("mode", Json::Int(0o600)),
-            ("data", string(base64::encode(&file))),
-            ("base64", Json::Bool(true)),
-        ],
-    )
-    .map_err(Status::Ubus)?;
-    if read(bus, s)? != file {
-        return Err(Status::Unavailable);
-    }
+    keyfile::write(bus, s, FILE, &file)?;
     Ok(Response::json(
         object([("rows", string(rows(page, &file)))]).to_bytes(),
     ))

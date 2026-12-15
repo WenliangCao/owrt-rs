@@ -2,8 +2,8 @@
 //! server owns parsing, membership, file preservation and readback.
 use crate::{changes, html::escape, listen, notice, post};
 use js_sys::{JSON, Reflect, encode_uri_component};
-use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use web_sys::{Document, DragEvent, Element, Event, File, FileReader, HtmlElement, KeyboardEvent};
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{Document, DragEvent, Element, File, HtmlElement, KeyboardEvent};
 
 #[derive(Clone)]
 struct Editor {
@@ -144,24 +144,14 @@ impl Editor {
         if file.size() > 102400.0 {
             return self.warning("invalid");
         }
-        let reader = FileReader::new()?;
         let editor = self.clone();
-        let end = Closure::<dyn FnMut(Event)>::once(move |e: Event| {
-            let text = e
-                .target()
-                .and_then(|o| o.dyn_into::<FileReader>().ok())
-                .and_then(|r| r.result().ok())
-                .and_then(|v| v.as_string());
+        crate::read_text(file, move |text| {
             if let Some(text) = text {
                 let _ = editor.submit(false, &text);
             } else {
                 let _ = editor.warning("invalid");
             }
-        });
-        reader.set_onloadend(Some(end.as_ref().unchecked_ref()));
-        reader.read_as_text(file)?;
-        let _ = end.into_js_value();
-        Ok(())
+        })
     }
 }
 

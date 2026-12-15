@@ -1,4 +1,5 @@
 use super::*;
+use owrt_ubus::base64;
 fn line(algorithm: &str, fields: &[&[u8]]) -> String {
     let mut wire = Vec::new();
     for part in std::iter::once(algorithm.as_bytes()).chain(fields.iter().copied()) {
