@@ -5,16 +5,20 @@
 #![forbid(unsafe_code)]
 
 mod changes;
+mod channel;
 mod firewall;
 mod graph;
 #[path = "../../src/html.rs"]
 mod html;
+#[path = "../../src/key.rs"]
+mod key;
 mod logs;
 mod processes;
 mod sort;
 mod status;
 mod tabs;
 mod tooltip;
+mod value;
 
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, Window, XmlHttpRequest};

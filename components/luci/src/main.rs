@@ -9,6 +9,7 @@ mod assets;
 mod bus;
 mod cgi;
 mod changes;
+mod channel;
 mod config;
 mod direct;
 mod firewall;
@@ -16,6 +17,7 @@ mod gateway;
 mod graph;
 mod html;
 mod i18n;
+mod key;
 mod logs;
 mod menu;
 mod overview;
@@ -152,6 +154,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             .map_err(|_| Status::Unavailable);
     }
     let content = match route.path.as_str() {
+        channel::PATH => channel::view(&page, &mut bus, &session),
         firewall::legacy::STANDALONE | firewall::legacy::COMPANION => {
             firewall::legacy::view(&page, &mut bus, &session)
         }

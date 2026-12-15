@@ -255,6 +255,9 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         return Ok(());
     };
     let state = Rc::new(Poll::default());
+    if view.has_attribute("data-channel") {
+        return crate::channel::attach(window, &view, refresh, state);
+    }
     if view.has_attribute("data-legacy") {
         let mut tick = crate::firewall::legacy::attach(window, &view, state.clone())?;
         tick();
@@ -297,35 +300,86 @@ fn install(
     refresh: Element,
     state: Rc<Poll>,
     interval: i32,
-    tick: impl FnMut() + 'static,
+    mut tick: impl FnMut() + 'static,
 ) -> Result<(), JsValue> {
-    let tick: Function = Closure::<dyn FnMut()>::new(tick)
-        .into_js_value()
-        .unchecked_into();
-    let clock = window.clone();
-    let start = move |clock: &Window, tick: &Function| {
-        clock.set_interval_with_callback_and_timeout_and_arguments_0(tick, interval)
-    };
-    let mut timer = start(&clock, &tick)?;
-    let label = refresh.clone();
-    listen(&refresh, "click", move |_| {
-        let pause = state.toggle();
-        if pause {
-            clock.clear_interval_with_handle(timer);
-        } else {
-            // LuCI starts a fresh period at tick zero. Leaving an old
-            // interval armed can put the next result a full period late.
-            let Ok(next) = start(&clock, &tick) else {
-                state.toggle();
-                return;
-            };
-            timer = next;
-            let _ = tick.call0(&JsValue::UNDEFINED);
+    schedule(window, refresh, state, interval, move |_| tick()).map(drop)
+}
+
+/// Keep the indicator, the interval and the in-flight reply policy together.
+/// Channel analysis pauses itself after a band's first result.
+pub(super) struct Clock {
+    window: Window,
+    refresh: Element,
+    state: Rc<Poll>,
+    interval: i32,
+    timer: Cell<Option<i32>>,
+    tick: Function,
+}
+impl Clock {
+    fn start(&self) -> Result<(), JsValue> {
+        let handle = self
+            .window
+            .set_interval_with_callback_and_timeout_and_arguments_0(&self.tick, self.interval)?;
+        self.timer.set(Some(handle));
+        Ok(())
+    }
+    pub(super) fn active(&self) -> bool {
+        self.timer.get().is_some()
+    }
+    pub(super) fn set_active(&self, active: bool) -> Result<(), JsValue> {
+        if self.active() == active {
+            return Ok(());
         }
-        let text = label.get_attribute(if pause { "data-off" } else { "data-on" });
-        label.set_text_content(text.as_deref());
-        let _ = label.set_attribute("data-style", if pause { "inactive" } else { "active" });
-    })
+        if active {
+            self.start()?;
+        } else if let Some(handle) = self.timer.take() {
+            self.window.clear_interval_with_handle(handle);
+        }
+        let pause = self.state.toggle();
+        let text = self
+            .refresh
+            .get_attribute(if pause { "data-off" } else { "data-on" });
+        self.refresh.set_text_content(text.as_deref());
+        self.refresh
+            .set_attribute("data-style", if pause { "inactive" } else { "active" })?;
+        if active {
+            // Start a fresh period at tick zero, not at the old phase.
+            self.tick.call0(&JsValue::UNDEFINED)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn schedule(
+    window: &Window,
+    refresh: Element,
+    state: Rc<Poll>,
+    interval: i32,
+    mut tick: impl FnMut(Rc<Clock>) + 'static,
+) -> Result<Rc<Clock>, JsValue> {
+    // An interval must not retain itself after it is cleared.
+    let clock = Rc::new_cyclic(|owner: &std::rc::Weak<Clock>| {
+        let handle = owner.clone();
+        let callback = Closure::<dyn FnMut()>::new(move || {
+            if let Some(clock) = handle.upgrade() {
+                tick(clock)
+            }
+        });
+        Clock {
+            window: window.clone(),
+            refresh: refresh.clone(),
+            state,
+            interval,
+            timer: Cell::new(None),
+            tick: callback.into_js_value().unchecked_into(),
+        }
+    });
+    clock.start()?;
+    let control = clock.clone();
+    listen(&refresh, "click", move |_| {
+        let _ = control.set_active(!control.active());
+    })?;
+    Ok(clock)
 }
 
 #[cfg(test)]

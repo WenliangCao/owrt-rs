@@ -1,0 +1,13 @@
+root,devices,locale,identity,ref,wasm
+stock,radios,en,root,200,200
+stock,radios,en,viewer,403,403
+stock,radios,zh,root,200,200
+stock,empty,en,root,404,404
+stock,empty,en,viewer,404,404
+stock,empty,zh,root,404,404
+v041,radios,en,root,200,200
+v041,radios,en,viewer,403,403
+v041,radios,zh,root,200,200
+v041,empty,en,root,404,404
+v041,empty,en,viewer,404,404
+v041,empty,zh,root,404,404

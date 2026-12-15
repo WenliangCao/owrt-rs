@@ -234,6 +234,7 @@ impl Page<'_> {
             "admin/status/overview"
                 | crate::firewall::legacy::STANDALONE
                 | crate::firewall::legacy::COMPANION
+                | crate::channel::PATH
                 | crate::graph::LOAD
                 | crate::graph::BANDWIDTH
                 | crate::graph::WIRELESS

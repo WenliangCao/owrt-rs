@@ -4,9 +4,10 @@ mod expression;
 mod format;
 pub(super) mod legacy;
 mod table;
-mod value;
+use crate::value;
 
-use self::{format::Labels, value::Value};
+use self::format::Labels;
+use crate::value::Value;
 use crate::{listen, post};
 use std::{
     cell::{Cell, RefCell},

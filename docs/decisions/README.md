@@ -49,5 +49,6 @@
 | [0063](0063-luci-connections.md) | LuCI 活动连接、过滤、服务名与可选反查 | 仅隔离验证 |
 | [0064](0064-luci-firewall-status.md) | LuCI nftables 状态、命令权限与表达式展示 | 仅隔离验证 |
 | [0065](0065-luci-legacy-status.md) | LuCI 旧表状态、双栈检查和按动作分权 | 仅隔离验证 |
+| [0066](0066-luci-channel-analysis.md) | LuCI 信道分析、按频段的观测与刷新 | 仅隔离验证 |
 | [0040](0040-native-config-validation.md) | 可选的 UCI 配置验证、原生注册和独立恢复 | 默认关闭 |
 | [0042](0042-native-kmodloader.md) | 六个内核模块入口、ubox 所有权、独立回退与挂载前边界 | 可选，默认关闭 |
