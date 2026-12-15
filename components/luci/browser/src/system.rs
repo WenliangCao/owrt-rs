@@ -238,6 +238,17 @@ fn bind(view: &Element) -> Result<Rc<Editor>, JsValue> {
     Ok(page)
 }
 
+// The ASU package editor is not a UCI form: only the dynamic-list
+// input, keyboard and ordering behaviours are shared.
+pub(super) fn bind_packages(panel: &Element) -> Result<(), JsValue> {
+    panel.set_attribute("data-messages", "{}")?;
+    bind(panel).map(|_| ())
+}
+
+pub(super) fn packages(panel: &Element) -> Result<Vec<String>, JsValue> {
+    widgets::entries(&child(panel, "[data-name=packages] .cbi-dynlist")?)
+}
+
 pub(super) fn sections(doc: &web_sys::Document) -> Result<(), JsValue> {
     if let Some(view) = doc.query_selector("#view[data-sections]")? {
         bind(&view)?;

@@ -1,0 +1,33 @@
+root,case,requests,post,store,result
+stock,offline,1,0,0,no install
+stock,redirect,1,0,0,no install
+stock,nonjson,1,0,0,no install
+stock,too-large,1,0,0,no install
+stock,wrong-target,4,1,0,no install
+stock,wrong-type,4,1,0,no install
+stock,wrong-fs,4,1,0,no install
+stock,no-image,4,1,0,no install
+stock,bad-path,4,1,0,no install
+stock,bad-digest,4,1,0,no install
+stock,bad-queue,4,1,0,no install
+stock,unknown-status,4,1,0,no install
+stock,bad-package,3,0,0,no install
+stock,bad-revision,3,0,0,no install
+stock,bad-version,1,0,0,no install
+stock,dispatch_pause,5,1,0,resumed
+v041,offline,1,0,0,no install
+v041,redirect,1,0,0,no install
+v041,nonjson,1,0,0,no install
+v041,too-large,1,0,0,no install
+v041,wrong-target,4,1,0,no install
+v041,wrong-type,4,1,0,no install
+v041,wrong-fs,4,1,0,no install
+v041,no-image,4,1,0,no install
+v041,bad-path,4,1,0,no install
+v041,bad-digest,4,1,0,no install
+v041,bad-queue,4,1,0,no install
+v041,unknown-status,4,1,0,no install
+v041,bad-package,3,0,0,no install
+v041,bad-revision,3,0,0,no install
+v041,bad-version,1,0,0,no install
+v041,dispatch_pause,5,1,0,resumed

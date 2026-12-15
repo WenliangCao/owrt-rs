@@ -135,6 +135,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if route.path == firewall::NFT && req.method == "POST" {
         return firewall::read(&mut bus, &session, req);
     }
+    if route.path == system::attended::PATH && req.method != "GET" {
+        return Err(Status::Method);
+    }
     if route.path == flash::PATH {
         match req.method.as_str() {
             "POST" => return flash::submit(&page, req, &mut bus, &session, route.writable),
@@ -238,6 +241,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         sections.view(&page, &mut bus, &session, route.writable)?
     } else {
         match route.path.as_str() {
+            system::attended::PATH => {
+                system::attended::view(&page, &mut bus, &session, route.writable)?
+            }
             flash::PATH => flash::view(&page, &mut bus, &session, route.writable)?,
             repokeys::PATH => repokeys::view(&page, &mut bus, &session, route.writable)?,
             sshkeys::PATH => sshkeys::view(&page, &mut bus, &session, route.writable)?,

@@ -6,6 +6,7 @@
 
 #[path = "../../src/amount.rs"]
 mod amount;
+mod attended;
 mod changes;
 mod channel;
 #[path = "../../src/system/check.rs"]
@@ -183,6 +184,7 @@ pub fn start() -> Result<(), JsValue> {
     repokeys::activate(&doc)?;
     reboot::activate(&doc)?;
     flash::activate(&window, &doc)?;
+    attended::activate(&doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {
         tabs::attach(&window, route)?;

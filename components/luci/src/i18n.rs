@@ -3,9 +3,26 @@
 
 use crate::config::valid_language;
 use owrt_ubus::json::Json;
-use std::{fs, io::Read};
+use std::{borrow::Cow, fs, io::Read};
 
 pub(crate) use crate::key::key;
+
+/// cbi.js trimws: trim the edges, then collapse only space, LF and tab.
+/// This normalization affects lookup keys, never untranslated output.
+fn msgid(text: &str) -> Cow<'_, str> {
+    let s = text.trim_matches(|c: char| c == '\u{feff}' || c != '\u{85}' && c.is_whitespace());
+    if !s.contains(['\t', '\n']) && !s.contains("  ") {
+        return Cow::Borrowed(s);
+    }
+    let mut result = String::with_capacity(s.len());
+    for word in s.split([' ', '\t', '\n']).filter(|word| !word.is_empty()) {
+        if !result.is_empty() {
+            result.push(' ');
+        }
+        result.push_str(word);
+    }
+    Cow::Owned(result)
+}
 
 fn number(bytes: &[u8]) -> u32 {
     u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
@@ -91,7 +108,7 @@ impl Catalog {
     pub fn tr<'a>(&'a self, text: &'a str) -> &'a str {
         // The LuCI browser hashes a trimmed msgid but keeps the original
         // text on a miss (notably the verdict map separator " or ").
-        let id = key(text.trim());
+        let id = key(&msgid(text));
         self.tables
             .iter()
             .find_map(|table| table.lookup(id))
@@ -99,7 +116,7 @@ impl Catalog {
     }
 
     pub fn context<'a>(&'a self, text: &'a str, context: &str) -> &'a str {
-        let id = key(&format!("{context}\u{1}{text}"));
+        let id = key(&format!("{}\u{1}{}", msgid(context), msgid(text)));
         self.tables
             .iter()
             .find_map(|table| table.lookup(id))
@@ -125,9 +142,13 @@ impl Catalog {
             .any(|t| t.lookup(0) == Some("nplurals=1; plural=0;"));
         let index = usize::from(!one_form && count != 1);
         let id = if context.is_empty() {
-            key(&format!("{singular}\u{2}{index}"))
+            key(&format!("{}\u{2}{index}", msgid(singular)))
         } else {
-            key(&format!("{context}\u{1}{singular}\u{2}{index}"))
+            key(&format!(
+                "{}\u{1}{}\u{2}{index}",
+                msgid(context),
+                msgid(singular)
+            ))
         };
         self.tables
             .iter()
@@ -158,6 +179,13 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lookup_keys_collapse_ascii_runs_without_eating_internal_nonbreaking_spaces() {
+        assert_eq!(msgid(" \u{feff}.  If\tyou\n\nask  "), ". If you ask");
+        assert_eq!(msgid("A\u{a0}B\rC"), "A\u{a0}B\rC");
+        assert_eq!(msgid(" \t\n"), "");
+        assert!(matches!(msgid(" or "), Cow::Borrowed("or")));
+    }
     #[test]
     fn index_cannot_expose_trailer_or_another_entry() {
         let mut bytes = b"okay".to_vec();

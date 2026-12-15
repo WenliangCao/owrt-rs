@@ -90,7 +90,7 @@ impl Request {
         let content = var("CONTENT_TYPE");
         // Only this exact route accepts a streaming body. uhttpd does not
         // forward arbitrary custom headers. The first byte selects one of
-        // two upload kinds; the next 32 bytes contain the CSRF token.
+        // the upload kinds; the next 32 bytes contain the CSRF token.
         let streaming = path == crate::flash::PATH
             && method == "POST"
             && content.eq_ignore_ascii_case("application/octet-stream");

@@ -232,6 +232,7 @@ impl Artifact {
         bus: &mut impl Call,
         s: &Session,
         len: usize,
+        expected: Option<[u8; 64]>,
     ) -> Result<Response, Status> {
         self.authorize(bus, s)?;
         if self == Self::Image && !Layout::read(bus, s)?.platform {
@@ -258,6 +259,11 @@ impl Artifact {
                 Status::Unavailable
             }
         })?;
+        // An ASU response supplies a checksum, not authority to install.
+        // Mismatch must never replace a previously reviewed file.
+        if expected.is_some_and(|sha| !sha.eq_ignore_ascii_case(receipt.sha.as_bytes())) {
+            return Ok(result("checksum"));
+        }
         file.sync_data().map_err(|_| Status::Unavailable)?;
         let _guard = edit_lock()?;
         self.authorize(bus, s)?;

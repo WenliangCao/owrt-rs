@@ -29,14 +29,17 @@ fn names(list: &Element) -> Result<Vec<String>, JsValue> {
         .map(value)
         .collect()
 }
+pub(super) fn entries(list: &Element) -> Result<Vec<String>, JsValue> {
+    let mut entries = names(list)?;
+    let pending = value(&child(list, ".add-item input")?)?;
+    if !pending.trim().is_empty() && !entries.contains(&pending) {
+        entries.push(pending);
+    }
+    Ok(entries)
+}
 fn field_value(field: &Element) -> Result<JsValue, JsValue> {
     if let Some(list) = field.query_selector(".cbi-dynlist")? {
-        let mut entries = names(&list)?;
-        let pending = value(&child(&list, ".add-item input")?)?;
-        if !pending.trim().is_empty() && !entries.contains(&pending) {
-            entries.push(pending);
-        }
-        return Ok(entries
+        return Ok(entries(&list)?
             .into_iter()
             .map(JsValue::from)
             .collect::<Array>()
@@ -419,30 +422,35 @@ pub(super) fn attach(editor: &Rc<Editor>) -> Result<(), JsValue> {
                 }
             })?;
         }
-        listen(&list, "click", move |e| {
-            if let Some(el) = target(&e)
-                && let Ok(Some(item)) = el.closest(".item")
+    }
+    // Some lists (e.g. the ASU package selection) arrive after the map
+    // has been attached. Bind once, and scope each event to its live list.
+    listen(view, "click", move |e| {
+        if let Some(el) = target(&e)
+            && let Ok(Some(item)) = el.closest(".cbi-dynlist:not([disabled]) .item")
+        {
+            let _ = remove_click(&e, &item);
+        }
+    })?;
+    for name in [
+        "dragstart",
+        "dragover",
+        "dragenter",
+        "dragleave",
+        "drop",
+        "dragend",
+        "touchstart",
+        "touchmove",
+        "touchend",
+        "touchcancel",
+    ] {
+        listen(view, name, move |ev| {
+            if let Some(el) = target(&ev)
+                && let Ok(Some(list)) = el.closest(".cbi-dynlist:not([disabled])")
             {
-                let _ = remove_click(&e, &item);
+                let _ = drag(&list, &ev);
             }
         })?;
-        for name in [
-            "dragstart",
-            "dragover",
-            "dragenter",
-            "dragleave",
-            "drop",
-            "dragend",
-            "touchstart",
-            "touchmove",
-            "touchend",
-            "touchcancel",
-        ] {
-            let root = list.clone();
-            listen(&list, name, move |ev| {
-                let _ = drag(&root, &ev);
-            })?;
-        }
     }
     Ok(())
 }

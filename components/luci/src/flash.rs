@@ -164,6 +164,35 @@ fn authorized(bus: &mut impl Call, s: &Session, op: &str) -> Result<(), Status> 
     }
 }
 
+// A browser-fetched image shares the normal staging and one-use review
+// ticket. Only its 64-byte ASCII SHA-256 prefix is additional.
+fn expected_digest(
+    input: &mut impl std::io::Read,
+    len: usize,
+) -> Result<([u8; 64], usize), Status> {
+    let mut hash = [0u8; 64];
+    if len <= hash.len()
+        || input.read_exact(&mut hash).is_err()
+        || !hash.iter().all(u8::is_ascii_hexdigit)
+    {
+        return Err(Status::Bad);
+    }
+    Ok((hash, len - hash.len()))
+}
+
+#[test]
+fn checksum_prefix_is_exact_and_does_not_swallow_image_bytes() {
+    let data = format!("{}abc", "Af".repeat(32));
+    let mut input = data.as_bytes();
+    let (_, n) = expected_digest(&mut input, data.len()).unwrap();
+    assert_eq!(n, 3);
+    assert_eq!(input, b"abc");
+    for s in ["a".repeat(64), "g".repeat(65), "a".repeat(63)] {
+        assert!(expected_digest(&mut s.as_bytes(), s.len()).is_err());
+    }
+    assert!(expected_digest(&mut &b"tiny"[..], 75).is_err());
+}
+
 pub fn submit(
     page: &Page,
     req: &Request,
@@ -179,9 +208,13 @@ pub fn submit(
         let kind = match kind {
             b'B' => Artifact::Backup,
             b'F' => Artifact::Image,
+            b'A' => {
+                let (hash, n) = expected_digest(&mut std::io::stdin().lock(), len)?;
+                return Artifact::Image.receive(page, bus, s, n, Some(hash));
+            }
             _ => return Err(Status::Bad),
         };
-        return kind.receive(page, bus, s, len);
+        return kind.receive(page, bus, s, len, None);
     }
     let data =
         parse_unique(req.submission(&s.token, "command")?.as_bytes()).map_err(|_| Status::Bad)?;
