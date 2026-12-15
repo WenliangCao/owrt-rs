@@ -20,6 +20,7 @@ pub enum Unit {
     System,
     Log,
     Gpio,
+    Led,
     Track,
     Steering,
     Ntp,
@@ -52,7 +53,9 @@ impl Spec {
         if let Some(stop) = self.stop {
             let _ = writeln!(record, "STOP={stop:02}");
         }
-        record.push_str("USE_PROCD=1\n");
+        if self.unit != Unit::Led {
+            record.push_str("USE_PROCD=1\n");
+        }
         record
     }
 
@@ -69,6 +72,7 @@ pub const UNITS: &[Spec] = &[
     Spec::new(Unit::Steering, "packet_steering", 25, None),
     Spec::new(Unit::Track, "ucitrack", 80, None),
     Spec::new(Unit::Gpio, "gpio_switch", 94, Some(10)),
+    Spec::new(Unit::Led, "led", 96, None),
     Spec::new(Unit::Ntp, "sysntpd", 98, None),
     Spec::new(Unit::Rpcd, "rpcd", 12, None),
     Spec::new(Unit::Wpad, "wpad", 19, Some(21)),

@@ -37,6 +37,17 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     }
     check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
+    check("etc/diag.sh")?;
+    check("lib/functions/leds.sh")?;
+    match fs::read_dir(rom.join("usr/libexec/led-trigger")) {
+        Ok(mut entries) => {
+            if entries.next().is_some() {
+                return Err(Error::other("external LED trigger requires a provider"));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     let mut units = vec![];
     for &spec in UNITS {
         let source = rom.join(spec.path().trim_start_matches('/'));

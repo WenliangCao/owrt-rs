@@ -5,6 +5,7 @@
 
 mod catalog;
 mod config;
+mod led;
 mod links;
 mod log;
 mod ntp;
@@ -151,9 +152,23 @@ fn query(spec: Spec, action: &str, which: Option<&str>) -> io::Result<u8> {
     }
 }
 
-fn help(script: &str) {
+fn help(script: &str, unit: Unit) {
     println!("Syntax: {script} [command]\n\nAvailable commands:");
-    for (name, description) in [
+    let extra: &[(&str, &str)] = if unit == Unit::Led {
+        &[
+            ("turnon", "Put the LEDs into their default state"),
+            ("turnoff", "Turn all LEDs off"),
+            ("blink", "Blink all LEDs"),
+        ]
+    } else {
+        &[
+            ("running", "Check if service is running"),
+            ("status", "Service status"),
+            ("trace", "Start with syscall trace"),
+            ("info", "Dump procd service info"),
+        ]
+    };
+    let common = [
         ("start", "Start the service"),
         ("stop", "Stop the service"),
         ("restart", "Restart the service"),
@@ -164,11 +179,8 @@ fn help(script: &str) {
         ("enable", "Enable service autostart"),
         ("disable", "Disable service autostart"),
         ("enabled", "Check if service is started on boot"),
-        ("running", "Check if service is running"),
-        ("status", "Service status"),
-        ("trace", "Start with syscall trace"),
-        ("info", "Dump procd service info"),
-    ] {
+    ];
+    for (name, description) in common.iter().chain(extra) {
         println!("\t{name:<16}{description}");
     }
     println!();
@@ -225,12 +237,16 @@ fn run() -> io::Result<u8> {
     if offline.is_some() {
         return Err(Error::other("offline roots only support link operations"));
     }
+    if spec.unit == Unit::Led {
+        let _guard = lock(spec)?;
+        return led::run(&script, action, which);
+    }
     match action {
         "info" | "status" | "running" => return query(spec, action, which),
         "depends" => return Ok(0),
         "boot" | "start" | "stop" | "shutdown" | "restart" | "reload" | "trace" => {}
         _ => {
-            help(&script);
+            help(&script, spec.unit);
             return Ok(0);
         }
     }

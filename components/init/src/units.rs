@@ -18,6 +18,7 @@ use std::path::Path;
 pub fn define(spec: Spec, script: &str, trace: bool, boot: bool) -> io::Result<BlobBuf> {
     let mut reg = Registration::new(spec, script, trace);
     match spec.unit {
+        Unit::Led => return Err(Error::other("LED is not a supervised service")),
         Unit::Urngd => reg.instance("", &["/sbin/urngd"], |_| {})?,
         Unit::Seed => reg.instance("urandom_seed", &["/sbin/urandom_seed"], redirect)?,
         Unit::Rpcd => rpcd(&mut reg, &load("rpcd")?, &load("system")?)?,
