@@ -3,6 +3,7 @@
 mod legacy;
 mod policy;
 mod summary;
+mod zones;
 use super::{
     Call, Json, Page, Request, Response, Session, Status, members, package, rows::Rows, text,
 };
@@ -40,7 +41,7 @@ impl Screen {
         }
         match self {
             Self::Table(kind) => Ok(kind.view(p, bus, s, &rows, write)),
-            Self::Zones => Err(Status::Unsupported),
+            Self::Zones => Ok(zones::view(p, bus, s, &rows, write)),
         }
     }
 
@@ -66,7 +67,7 @@ impl Screen {
         } else {
             match self {
                 Self::Table(kind) => kind.submit(req, bus, s, &rows, before)?,
-                _ => return Err(Status::Bad),
+                Self::Zones => zones::submit(req, bus, s, &rows, before)?,
             }
         }
         Ok(Response::empty(Status::Ok))

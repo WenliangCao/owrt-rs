@@ -349,6 +349,64 @@ pub enum Problem {
     Message(&'static str),
 }
 
+/// Zone identifiers are deliberately stricter than UCI section names.
+/// The current fw4 form requires a non-digit and at least one more byte.
+pub fn zone_problem(key: &str, raw: &str) -> Option<&'static str> {
+    let uci = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    match key {
+        "name" if raw.is_empty() => Some("non-empty value"),
+        "name" if raw.len() < 2 || !uci(raw) || raw.as_bytes()[0].is_ascii_digit() => {
+            Some("valid fw4 zone name UCI identifier")
+        }
+        "network" if !raw.is_empty() && !uci(raw) => Some("valid UCI identifier"),
+        "subnet" if !raw.is_empty() => {
+            let valid = positive(raw).split_once('/').is_some_and(|(ip, bits)| {
+                let v6 = ip.contains(':');
+                address(ip, v6) && prefix(bits.strip_prefix('-').unwrap_or(bits), v6)
+            });
+            (!valid).then_some("valid IPv4 or IPv6 CIDR")
+        }
+        "masq_src" | "masq_dest" => {
+            let valid = raw.split_ascii_whitespace().all(|entry| {
+                let s = positive(entry);
+                uci(s) || super::hostname(s) || (!s.contains("/-") && network(s))
+            });
+            (!valid).then_some("One of the following: %s")
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod zone_fields {
+    use super::zone_problem;
+    #[test]
+    fn zone_name_and_covered_network_are_not_the_same_language() {
+        for name in ["ab", "_1", "zone_with_long_name"] {
+            assert_eq!(zone_problem("name", name), None)
+        }
+        for name in ["", "a", "4x", "test-name", "base.1", "☃️"] {
+            assert!(zone_problem("name", name).is_some())
+        }
+        assert_eq!(zone_problem("network", "4"), None);
+        assert!(zone_problem("network", "4.a").is_some());
+    }
+    #[test]
+    fn subnets_require_a_prefix_but_masquerade_also_takes_names() {
+        for s in ["192.0.2.0/-24", "!2001:db8::/32", "0.0.0.0/0"] {
+            assert_eq!(zone_problem("subnet", s), None)
+        }
+        for s in ["192.0.2.0", "192.0.2.1/33", "::/129", "::/", "host"] {
+            assert!(zone_problem("subnet", s).is_some())
+        }
+        assert_eq!(
+            zone_problem("masq_dest", "lan !outside.example 192.0.2.1 2001:db8::/32"),
+            None
+        );
+        assert!(zone_problem("masq_src", "example/128").is_some());
+    }
+}
+
 fn invalid(key: &str, s: &str) -> Option<Problem> {
     use Problem::*;
     if s.is_empty() {

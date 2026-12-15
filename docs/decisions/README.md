@@ -75,3 +75,4 @@
 | [0085](0085-luci-snat.md) | LuCI 源 NAT、旧 SNAT 转换及共享目录占位符 | 仅隔离验证 |
 | [0086](0086-luci-forwards.md) | LuCI 端口转发、反射区与共享 NAT 表单 | 仅隔离验证 |
 | [0087](0087-luci-traffic.md) | LuCI 通信规则、可见行边界与目标切换 | 仅隔离验证 |
+| [0088](0088-luci-zones.md) | LuCI 区域、默认策略与双配置包编辑 | 仅隔离验证 |

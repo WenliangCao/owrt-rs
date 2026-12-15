@@ -226,10 +226,10 @@ fn drag(body: &Element, moves: &Array, event: &Event) -> Result<(), JsValue> {
     Ok(())
 }
 
-pub(super) fn attach(table: Element, moves: &Array, writable: bool) -> Result<(), JsValue> {
+pub(super) fn prepare(table: &Element, writable: bool) -> Result<(), JsValue> {
     let window = web_sys::window().ok_or(JsValue::NULL)?;
     let touch = Reflect::has(&window, &"ontouchstart".into())?;
-    for handle in items(&table, ".drag-handle")? {
+    for handle in items(table, ".drag-handle")? {
         handle.set_attribute(
             "draggable",
             if writable && !touch { "true" } else { "false" },
@@ -241,6 +241,12 @@ pub(super) fn attach(table: Element, moves: &Array, writable: bool) -> Result<()
                 .set_property("touch-action", "none")?;
         }
     }
+    measure(table)
+}
+
+pub(super) fn attach(table: Element, moves: &Array, writable: bool) -> Result<(), JsValue> {
+    prepare(&table, writable)?;
+    let window = web_sys::window().ok_or(JsValue::NULL)?;
     if writable {
         let body = child(&table, "tbody")?;
         for name in [
@@ -260,7 +266,6 @@ pub(super) fn attach(table: Element, moves: &Array, writable: bool) -> Result<()
             })?;
         }
     }
-    measure(&table)?;
     listen(&window, "resize", move |_| {
         let _ = measure(&table);
     })

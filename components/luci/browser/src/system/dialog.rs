@@ -10,7 +10,7 @@ use crate::{
     value::Value,
 };
 use js_sys::{Array, JSON, Object, Reflect, encode_uri_component};
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, KeyboardEvent};
 
@@ -58,10 +58,9 @@ enum Grid {
 
 struct Page {
     form: Editor,
-    values: Value,
+    values: RefCell<Value>,
     grid: Grid,
     moves: Array,
-    overlay: Element,
     panel: Element,
 }
 
@@ -82,9 +81,10 @@ impl Page {
             Some(id) => {
                 self.panel.set_attribute("data-edit", id)?;
                 if self.grid != Grid::Led {
-                    self.values.get(id)
+                    self.values.borrow().get(id)
                 } else {
                     self.values
+                        .borrow()
                         .items()
                         .find(|v| v.get("id").raw() == id)
                         .ok_or(JsValue::NULL)?
@@ -93,7 +93,11 @@ impl Page {
             }
             None => {
                 self.panel.remove_attribute("data-edit")?;
-                Value(Object::new().into())
+                if name == "zone" {
+                    Value(JSON::parse(&attr(&self.form.view, "data-zone-defaults")?)?)
+                } else {
+                    Value(Object::new().into())
+                }
             }
         };
         let id = sid.as_deref().unwrap_or("new");
@@ -108,21 +112,78 @@ impl Page {
             && name != "swap"
             && let Some((storage, key)) = tab_state(&self.panel)
             && let Some(tab) = storage.get_item(&key).ok().flatten()
-            && (tab == "advanced" || (tab == "timed" && self.grid == Grid::Policy))
+            && (tab == "advanced"
+                || (tab == "timed" && self.grid == Grid::Policy && name != "zone")
+                || (tab == "conntrack" && name == "zone"))
         {
             crate::tabs::select(&self.panel, &tab, false)?;
         }
-        changes::present(&self.overlay, ".cbi-modal")
+        // Installing the UCI review replaces its overlay. Reattach the
+        // existing editor (including its listeners) to the current one.
+        let doc = self.form.view.owner_document().ok_or(JsValue::NULL)?;
+        let overlay = changes::overlay(&doc)?;
+        overlay.append_child(&self.panel)?;
+        changes::present(&overlay, ".cbi-modal")
     }
 
     fn dismiss(&self) -> Result<(), JsValue> {
-        changes::close(&self.overlay)?;
+        let overlay = self.panel.parent_element().ok_or(JsValue::NULL)?;
+        changes::close(&overlay)?;
         self.panel.set_attribute("hidden", "")?;
         self.panel.set_inner_html("");
         Ok(())
     }
 
-    fn submit(&self, button: &Element, cmd: Array, apply: Option<Action>) -> Result<(), JsValue> {
+    // LuCI keeps the add dialog defaults from the moment the map was
+    // opened, even as the user stages new policies on this page. Reuse
+    // the table and tbody: handlers stay attached exactly once, while
+    // every editable value and option comes from a fresh server read.
+    fn refresh_zones(&self, reply: &str) -> Result<(), JsValue> {
+        use web_sys::{DomParser, SupportedType};
+        let doc = DomParser::new()?.parse_from_string(reply, SupportedType::TextHtml)?;
+        let old = &self.form.view;
+        let fresh = doc
+            .query_selector("#view[data-zones]")?
+            .ok_or(JsValue::NULL)?;
+        if attr(&fresh, "data-token")? != attr(old, "data-token")?
+            || child(&fresh, ".cbi-button-save")?.has_attribute("disabled")
+        {
+            return Err(JsValue::NULL);
+        }
+        let values = attr(&fresh, "data-values")?;
+        let rows = Value(JSON::parse(&values)?);
+        let table = child(old, "table")?;
+        let replacement = child(&fresh, "table")?;
+        if !self.panel.has_attribute("hidden") {
+            self.dismiss()?;
+        }
+        changes::install_parsed_review(&doc)?.append_child(&self.panel)?;
+        for selector in ["thead", "tbody"] {
+            let src = child(&replacement, selector)?;
+            let dest = child(&table, selector)?;
+            dest.set_text_content(None);
+            while let Some(node) = src.first_child() {
+                dest.append_child(&node)?;
+            }
+        }
+        replacement.replace_with_with_node_1(&table)?;
+        for selector in ["#cbi-firewall", "#zone-edit"] {
+            let updated = child(&fresh, selector)?;
+            child(old, selector)?.replace_with_with_node_1(&updated)?;
+        }
+        old.set_attribute("data-values", &values)?;
+        old.set_attribute("data-before", &attr(&fresh, "data-before")?)?;
+        self.values.replace(rows);
+        self.moves.set_length(0);
+        inline_menus(old)?;
+        grid::prepare(&table, true)
+    }
+    fn submit(
+        self: &Rc<Self>,
+        button: &Element,
+        cmd: Array,
+        apply: Option<Action>,
+    ) -> Result<(), JsValue> {
         let before = String::from(encode_uri_component(&attr(&self.form.view, "data-before")?));
         let body = match self.grid {
             Grid::Led => format!(
@@ -137,6 +198,9 @@ impl Page {
                     // Editing a modal must not also commit unsaved table checkboxes.
                     let flags = match cmd.get(0).as_string().as_deref() {
                         Some("edit" | "add") => JsValue::NULL,
+                        _ if self.form.view.has_attribute("data-zones") => {
+                            fw::inline(&self.form.view)?
+                        }
                         _ => inline(&self.form.view)?,
                     };
                     Array::of3(&self.moves, &flags, &cmd)
@@ -144,8 +208,18 @@ impl Page {
                 format!("before={before}&command={}", encode(&packed)?)
             }
         };
-        self.form
-            .request(button, &body, move |reply| changes::saved(&reply, apply))
+        let page = self.clone();
+        self.form.request(button, &body, move |reply| {
+            if apply.is_none()
+                && !reply.is_empty()
+                && page.form.view.has_attribute("data-zones")
+                && page.refresh_zones(&reply).is_ok()
+            {
+                return Ok(());
+            }
+            // An absent or unusable readback permits a fresh GET only.
+            changes::saved(&reply, apply)
+        })
     }
 
     fn close_other(&self, el: &Element) -> Result<(), JsValue> {
@@ -159,7 +233,7 @@ impl Page {
         Ok(())
     }
 
-    fn click(&self, el: &Element) -> Result<(), JsValue> {
+    fn click(self: &Rc<Self>, el: &Element) -> Result<(), JsValue> {
         if self.form.view.has_attribute("data-pending") {
             return Ok(());
         }
@@ -249,6 +323,8 @@ impl Page {
             }
         } else if el.class_list().contains("cbi-button-add") {
             return self.open(el, None);
+        } else if let Some(menu) = el.closest("[data-zone-id] .cbi-dropdown")? {
+            choices::click(&menu, el)?;
         } else if let Some(menu) = el.closest(".cbi-page-actions .cbi-dropdown")? {
             if let Some(action) = changes::combo(&menu, el)? {
                 return self.submit(&menu, Array::of1(&"save".into()), Some(action));
@@ -264,7 +340,7 @@ impl Page {
         Ok(())
     }
 
-    fn keyboard(&self, el: &Element, ev: &KeyboardEvent) -> Result<(), JsValue> {
+    fn keyboard(self: &Rc<Self>, el: &Element, ev: &KeyboardEvent) -> Result<(), JsValue> {
         if self.form.view.has_attribute("data-pending") || el.closest("[disabled]")?.is_some() {
             return Ok(());
         }
@@ -322,6 +398,14 @@ impl Page {
     }
 }
 
+fn inline_menus(view: &Element) -> Result<(), JsValue> {
+    for menu in items(view, "[data-zone-id] .cbi-dropdown")? {
+        let selected = child(&menu, "li[selected]")?;
+        set(&menu, "value", &attr(&selected, "data-value")?.into())?;
+    }
+    Ok(())
+}
+
 pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     let overlay = changes::overlay(doc)?;
     let panel = doc.create_element("div")?;
@@ -344,18 +428,18 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     let page = Rc::new(Page {
         form: Editor::new(view)?,
         grid,
-        values: Value(JSON::parse(&attr(
+        values: RefCell::new(Value(JSON::parse(&attr(
             view,
             if grid == Grid::Led {
                 "data-before"
             } else {
                 "data-values"
             },
-        )?)?),
+        )?)?)),
         moves: Array::new(),
-        overlay,
         panel,
     });
+    inline_menus(view)?;
     let writable = !child(view, ".cbi-button-save")?.has_attribute("disabled");
     for table in items(view, "table.cbi-section-table")? {
         grid::attach(table, &page.moves, writable)?;
@@ -404,7 +488,14 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
         }
     })?;
     if grid == Grid::Policy {
-        for event in ["input", "change", "focusout"] {
+        // Dynamic list Enter consults the preceding validation result.
+        // Like LuCI, validate these fields on keyup, not on paste/input.
+        let typing = if view.has_attribute("data-zones") {
+            "keyup"
+        } else {
+            "input"
+        };
+        for event in [typing, "change", "focusout"] {
             let ui = page.clone();
             listen(&page.panel, event, move |ev| {
                 if let Some(input) = target(&ev)

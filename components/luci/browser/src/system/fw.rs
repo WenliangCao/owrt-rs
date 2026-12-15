@@ -18,6 +18,81 @@ fn control(field: &Element) -> Result<Element, JsValue> {
     child(field, ".cbi-dynlist,.cbi-dropdown,select,input")
 }
 
+/// A zone grid edits the defaults and each inline policy together.
+/// Keep modal submissions independent of pending grid changes.
+pub(super) fn inline(view: &Element) -> Result<JsValue, JsValue> {
+    // Offloading is a second defaults section writing to the same UCI row.
+    let mut groups = std::collections::BTreeMap::new();
+    for row in items(view, "[data-zone-id]")? {
+        let fields = groups
+            .entry(attr(&row, "data-zone-id")?)
+            .or_insert_with(Object::new);
+        for field in items(&row, "[data-name]:not([data-name=_info])")? {
+            let key = attr(&field, "data-name")?;
+            let v = if key == "offloading_type" {
+                choices::read(&control(&field)?)?
+            } else {
+                widgets::field_value(&field)?
+            };
+            js_sys::Reflect::set(fields, &key.into(), &v)?;
+        }
+    }
+    let rows = Array::new();
+    for (name, fields) in groups {
+        rows.push(&Array::of2(&name.into(), &fields));
+    }
+    Ok(Object::from_entries(&rows)?.into())
+}
+
+fn zone_description(form: &Editor, panel: &Element, name: &str) -> Result<(), JsValue> {
+    let label = if name.is_empty() {
+        form.tr("this new zone")
+    } else {
+        name.to_owned()
+    };
+    for mark in items(panel, "[data-zone-caption]")? {
+        // Keep the caption as text (never HTML). The original produces one
+        // text run including adjacent quotes, which matters for kerning.
+        let parent = mark.parent_element().ok_or(JsValue::NULL)?;
+        mark.replace_with_with_str_1(&label)?;
+        parent.normalize();
+    }
+    for li in items(
+        panel,
+        ".cbi-value[data-name=out] li,.cbi-value[data-name=in] li",
+    )? {
+        if li.get_attribute("data-value").as_deref() == Some(name) {
+            li.remove();
+        }
+    }
+    Ok(())
+}
+
+fn zone_valid(form: &Editor, panel: &Element) -> Result<bool, JsValue> {
+    let hide_helpers = checked(&get(panel, "auto_helper")?)?;
+    let hide_limit = value(&get(panel, "log")?)?.is_empty();
+    for (key, hide) in [("helper", hide_helpers), ("log_limit", hide_limit)] {
+        child(panel, &format!(".cbi-value[data-name={key}]"))?
+            .class_list()
+            .toggle_with_force("hidden", hide)?;
+    }
+    let mut valid = true;
+    for input in items(
+        panel,
+        "[data-name=name] .cbi-input-text,.cbi-dynlist .add-item input",
+    )? {
+        valid &= form.mark(&input)?.is_none();
+    }
+    let net = get(panel, "network")?;
+    let invalid = value(&net)?
+        .split_ascii_whitespace()
+        .find_map(|s| fw::zone_problem("network", s));
+    let hint = invalid.map(|s| reason(form, Problem::Expected(s)));
+    mark(&net, hint.as_deref())?;
+    sync_errors(form, panel)?;
+    Ok(valid && invalid.is_none())
+}
+
 pub(super) fn fill(
     form: &Editor,
     panel: &Element,
@@ -28,17 +103,26 @@ pub(super) fn fill(
     let kind = attr(panel, "data-kind")?;
     let existing_rule = kind == "rule" && panel.has_attribute("data-edit");
     let name = values.get("name").raw();
-    let label = if name.is_empty() {
-        form.tr(match kind.as_str() {
-            "redirect" => "Unnamed forward",
-            "rule" => "Unnamed rule",
-            _ => "Unnamed NAT",
-        })
+    if kind == "zone" {
+        zone_description(form, panel, &name)?;
+        for key in ["masq", "masq6"] {
+            if !values.get(&format!("warn_{key}")).present() {
+                child(panel, &format!("[data-name={key}] .cbi-tooltip-container"))?.remove();
+            }
+        }
     } else {
-        name
-    };
-    heading.set_text_content(Some(&(heading.text_content().unwrap_or_default() + &label)));
-    for field in items(panel, ".cbi-value")? {
+        let label = if name.is_empty() {
+            form.tr(match kind.as_str() {
+                "redirect" => "Unnamed forward",
+                "rule" => "Unnamed rule",
+                _ => "Unnamed NAT",
+            })
+        } else {
+            name
+        };
+        heading.set_text_content(Some(&(heading.text_content().unwrap_or_default() + &label)));
+    }
+    for field in items(panel, ".cbi-value[data-default]")? {
         let key = attr(&field, "data-name")?;
         let data = values.get(&key);
         let input = if data.present() {
@@ -165,6 +249,9 @@ pub(super) fn validate(
     panel: &Element,
     changed: Option<&Element>,
 ) -> Result<bool, JsValue> {
+    if panel.get_attribute("data-kind").as_deref() == Some("zone") {
+        return zone_valid(form, panel);
+    }
     let raw = |key| value(&get(panel, key)?);
     let proto = raw("proto")?;
     let kind = attr(panel, "data-kind")?;
@@ -304,7 +391,8 @@ pub(super) fn read(form: &Editor, panel: &Element) -> Result<Option<JsValue>, Js
         return Ok(None);
     }
     let fields = Object::new();
-    for field in items(panel, ".cbi-value")? {
+    let zone = attr(panel, "data-kind")? == "zone";
+    for field in items(panel, ".cbi-value[data-default]")? {
         let key = attr(&field, "data-name")?;
         let el = control(&field)?;
         if el.class_list().contains("cbi-dynlist") {
@@ -313,6 +401,15 @@ pub(super) fn read(form: &Editor, panel: &Element) -> Result<Option<JsValue>, Js
                 .map(JsValue::from)
                 .collect::<Array>();
             js_sys::Reflect::set(&fields, &key.into(), &entries)?;
+            continue;
+        }
+        if zone && el.has_attribute("multiple") {
+            let v = if field.class_list().contains("hidden") {
+                Array::new().into()
+            } else {
+                choices::read(&el)?
+            };
+            js_sys::Reflect::set(&fields, &key.into(), &v)?;
             continue;
         }
         let v = if field.class_list().contains("hidden") {

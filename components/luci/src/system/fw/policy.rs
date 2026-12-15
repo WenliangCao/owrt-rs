@@ -2,12 +2,13 @@
 //! change only the section type selected by its route.
 mod render;
 use super::super::{check::fw, input, patch::Delta, rows::Flag};
+use super::zones::choices as zones;
 use super::{
     CONFIG, Call, Json, Page, Request, Rows, Session, Status, members, summary::values, text,
 };
 use crate::{
     bus::string,
-    overview::{Network, fetch, natural},
+    overview::{Network, fetch},
 };
 use std::collections::BTreeSet;
 
@@ -162,17 +163,6 @@ impl Kind {
             .iter()
             .flat_map(|(_, _, keys)| keys.iter().copied())
     }
-}
-
-fn zones(rows: &Rows) -> Vec<(&str, &Json)> {
-    let mut list = rows
-        .iter()
-        .filter(|(_, r)| text(r, ".type") == Some("zone"))
-        .filter_map(|(_, r)| Some((text(r, "name")?, r)))
-        .collect::<Vec<_>>();
-    list.sort_unstable_by(|a, b| natural(a.0, b.0));
-    list.dedup_by_key(|(name, _)| *name);
-    list
 }
 
 impl Kind {

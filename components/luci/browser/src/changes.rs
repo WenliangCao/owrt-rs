@@ -86,7 +86,11 @@ pub(super) fn close(dialog: &Element) -> Result<(), JsValue> {
 
 fn install_review(body: &str) -> Result<Element, JsValue> {
     let parsed = DomParser::new()?.parse_from_string(body, SupportedType::TextHtml)?;
-    let dialog = review(&parsed)?;
+    install_parsed_review(&parsed)
+}
+
+pub(super) fn install_parsed_review(parsed: &Document) -> Result<Element, JsValue> {
+    let dialog = review(parsed)?;
     let indicator = parsed
         .query_selector("[data-indicator=uci-changes]")?
         .ok_or(JsValue::NULL)?;

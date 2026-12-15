@@ -44,6 +44,12 @@ impl Snapshot {
             })
     }
 
+    pub fn interface_up(&self, name: &str) -> bool {
+        rows(&self.interfaces, "interface").iter().any(|row| {
+            field(row, "interface") == name && matches!(row.get("up"), Some(Json::Bool(true)))
+        })
+    }
+
     pub fn physical_names(&self) -> impl Iterator<Item = &str> {
         members(&self.devices)
             .iter()

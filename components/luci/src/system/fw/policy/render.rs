@@ -385,43 +385,7 @@ impl Form<'_> {
             );
         }
         let multi = key == "reflection_zone";
-        for (name, row) in zones(self.rows) {
-            let style = zone_style(name);
-            let name = escape(name);
-            let _ = write!(out, r#"<li data-value="{name}">"#);
-            if multi {
-                out.push_str(r#"<form><input type="checkbox" tabindex="-1"></form><label>"#);
-            }
-            let _ = write!(
-                out,
-                r#"<span class="zonebadge" style="{style}"><strong>{name}</strong>"#
-            );
-            let mut empty = true;
-            for network in values(row, "network") {
-                if let Some((_, dev)) = self.links.interfaces().find(|(k, _)| *k == network) {
-                    empty = false;
-                    let _ = write!(out, r#"<span class="ifacebadge">{}: "#, escape(network));
-                    if dev.is_empty() {
-                        let _ = write!(out, "<em>{}</em>", p.t("(empty)"));
-                    } else {
-                        let (icon, title) = self.links.badge(p, dev, true);
-                        let _ = write!(
-                            out,
-                            r#"<img title="{title}" src="/luci-static/resources/icons/{icon}.svg">"#
-                        );
-                    }
-                    out.push_str("</span>");
-                }
-            }
-            if empty {
-                let _ = write!(out, "<em>{}</em>", p.t("(empty)"));
-            }
-            out.push_str(if multi {
-                "</span></label></li>"
-            } else {
-                "</span></li>"
-            });
-        }
+        super::super::zones::render::options(p, self.rows, self.links, out, multi);
     }
 
     fn addresses(&self, out: &mut String, local: bool) {

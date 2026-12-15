@@ -24,7 +24,7 @@ pub(super) fn description(mut input: &str) -> String {
         };
         if matches!(
             tag,
-            "/abbr" | "em" | "/em" | "code" | "/code" | "br" | "br /"
+            "/abbr" | "strong" | "/strong" | "em" | "/em" | "code" | "/code" | "br" | "br /"
         ) {
             let _ = write!(out, "<{tag}>");
         } else if let Some(title) = tag

@@ -78,6 +78,23 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             }
         })?;
     }
+    if doc.query_selector("#view[data-zones]")?.is_some() {
+        // A validation result can change while focus remains on the
+        // text input. Reposition the existing tooltip; don't steal focus.
+        let current = tip.clone();
+        listen(doc, "keyup", move |event| {
+            if let Some(input) = event.target().and_then(|v| v.dyn_into::<Element>().ok())
+                && input.class_list().contains("cbi-input-text")
+                && input.matches(":focus").unwrap_or(false)
+            {
+                if input.has_attribute("data-tooltip") {
+                    let _ = show(&current, &input);
+                } else if current.has_attribute("style") {
+                    let _ = current.style().set_property("opacity", "0");
+                }
+            }
+        })?;
+    }
     let done = tip.clone();
     listen(&tip, "transitionend", move |_| {
         if done.style().get_property_value("opacity").as_deref() == Ok("0") {

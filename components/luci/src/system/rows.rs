@@ -151,14 +151,29 @@ impl<'a> Journal<'a> {
         });
     }
 
+    pub(super) fn finish_order(&mut self) {
+        if !self.remove.is_empty() || self.updates.iter().any(|t| !t.delta.remove.is_empty()) {
+            self.order.clear();
+            for addition in &mut self.add {
+                addition.after = None;
+            }
+        }
+    }
+
     pub(super) fn stage(self, bus: &mut impl Call, s: &Session) -> Result<(), Status> {
+        self.prepare(bus, s)?.stage(bus, s)
+    }
+
+    /// Check every RPC before a multi-package edit can create its first
+    /// dependent section. The validated journal cannot be extended.
+    pub(super) fn prepare(self, bus: &mut impl Call, s: &Session) -> Result<Prepared<'a>, Status> {
         let Self {
-            config,
             remove,
             add,
-            mut updates,
+            updates,
             order,
-        } = self;
+            ..
+        } = &self;
         if add
             .iter()
             .filter_map(|item| item.after)
@@ -178,6 +193,21 @@ impl<'a> Journal<'a> {
                 return Err(Status::Forbidden);
             }
         }
+        Ok(Prepared(self))
+    }
+}
+
+pub(super) struct Prepared<'a>(Journal<'a>);
+
+impl Prepared<'_> {
+    pub(super) fn stage(self, bus: &mut impl Call, s: &Session) -> Result<(), Status> {
+        let Journal {
+            config,
+            remove,
+            add,
+            mut updates,
+            order,
+        } = self.0;
         let mut order: Vec<_> = order
             .into_iter()
             .filter(|id| !remove.contains(id))
@@ -365,12 +395,7 @@ impl Rows {
                 }
             }
         }
-        if !plan.remove.is_empty() || plan.updates.iter().any(|t| !t.delta.remove.is_empty()) {
-            plan.order.clear();
-            for addition in &mut plan.add {
-                addition.after = None;
-            }
-        }
+        plan.finish_order();
         Ok(plan)
     }
 }

@@ -278,7 +278,18 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         };
         let changes = changes::Review::checked(&page, &mut bus, &session, &settings)
             .ok_or(Status::Unavailable)?;
-        return Ok(response.body(changes.indicator + &changes.dialog));
+        let mut content = changes.indicator + &changes.dialog;
+        // A zone edit changes a graph and may also create a network.
+        // Return the authoritative session projection in the same round trip;
+        // no client-side replay or second request with an assumed delta.
+        if !content.is_empty()
+            && matches!(firewall_settings, Some(system::fw::Screen::Zones))
+            && req.posted("migrate").is_none()
+        {
+            let view = system::fw::Screen::Zones.view(&page, &mut bus, &session, route.writable)?;
+            content.push_str(&view);
+        }
+        return Ok(response.body(content));
     }
     if route.path == system::PATH && req.value("clock") == Some("1") {
         return system::time(&mut bus, &session);

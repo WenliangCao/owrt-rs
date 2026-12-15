@@ -43,7 +43,7 @@ pub(super) fn entries(list: &Element) -> Result<Vec<String>, JsValue> {
     }
     Ok(entries)
 }
-fn field_value(field: &Element) -> Result<JsValue, JsValue> {
+pub(super) fn field_value(field: &Element) -> Result<JsValue, JsValue> {
     if let Some(list) = field.query_selector(".cbi-dynlist")? {
         return Ok(entries(&list)?
             .into_iter()
@@ -126,7 +126,9 @@ impl Editor {
         }
         let name = attr(&field, "data-name")?;
         let raw = value(input)?;
-        let issue = if self.view.has_attribute("data-policy") {
+        let issue = if self.view.has_attribute("data-zones") {
+            check::fw::zone_problem(&name, &raw)
+        } else if self.view.has_attribute("data-policy") {
             if name == "src_mac" && input.closest("[data-kind=rule]")?.is_some() {
                 check::fw::rule_mac_error(&raw)
             } else if name == "src_mac" {
@@ -144,7 +146,9 @@ impl Editor {
         };
         if let Some(problem) = issue {
             let mut expected = self.tr(problem);
-            if name == "src_mac" && input.closest("[data-kind=rule]")?.is_none()
+            if matches!(name.as_str(), "subnet" | "masq_src" | "masq_dest")
+                && self.view.has_attribute("data-zones")
+                || name == "src_mac" && input.closest("[data-kind=rule]")?.is_none()
                 || self.view.has_attribute("data-policy")
                     && matches!(name.as_str(), "src_ip" | "dest_ip")
             {
@@ -159,14 +163,20 @@ impl Editor {
                         .replacen("%f", &hi.to_string(), 1);
             }
             if problem == "One of the following: %s" {
-                expected = expected.replace(
-                    "%s",
-                    &format!(
-                        "\n - {}\n - {}",
-                        self.tr("valid IP address or prefix"),
-                        self.tr("valid MAC address")
-                    ),
-                );
+                let alternatives: &[&str] = if self.view.has_attribute("data-zones") {
+                    &[
+                        "valid UCI identifier",
+                        "valid hostname",
+                        "valid network in address/netmask notation",
+                    ]
+                } else {
+                    &["valid IP address or prefix", "valid MAC address"]
+                };
+                let lines = alternatives
+                    .iter()
+                    .map(|name| format!("\n - {}", self.tr(name)))
+                    .collect::<String>();
+                expected = expected.replace("%s", &lines);
             }
             let reason = if problem == "Invalid set name" {
                 expected
@@ -369,7 +379,11 @@ pub(super) fn keyboard(editor: &Editor, ev: &KeyboardEvent, el: &Element) -> Res
             item.remove();
             ev.prevent_default();
         } else if ev.key() == "Enter" {
-            editor.add(&list)?;
+            if !editor.view.has_attribute("data-zones")
+                || !el.class_list().contains("cbi-input-invalid")
+            {
+                editor.add(&list)?;
+            }
             ev.prevent_default();
         }
     }

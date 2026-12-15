@@ -14,7 +14,22 @@ fn insert_device(menu: &Element, id: &str, missing: bool) -> Result<(), JsValue>
     let doc = menu.owner_document().ok_or(JsValue::NULL)?;
     let node = doc.create_element("li")?;
     node.set_attribute("data-value", id)?;
-    if menu.has_attribute("data-absent") {
+    let holder = if menu.has_attribute("multiple") {
+        node.set_inner_html(r#"<form><input type="checkbox" tabindex="-1"></form><label></label>"#);
+        child(&node, "label")?
+    } else {
+        node.clone()
+    };
+    if let Some(create) = menu.get_attribute("data-new-network") {
+        let badge = doc.create_element("span")?;
+        badge.set_class_name("ifacebadge");
+        badge.set_attribute("style","background:repeating-linear-gradient(45deg,rgba(204,204,204,0.5),rgba(204,204,204,0.5) 5px,rgba(255,255,255,0.5) 5px,rgba(255,255,255,0.5) 10px)")?;
+        badge.set_text_content(Some(&format!("{id}: ")));
+        let note = doc.create_element("em")?;
+        note.set_text_content(Some(&format!("({create})")));
+        badge.append_child(&note)?;
+        holder.append_child(&badge)?;
+    } else if menu.has_attribute("data-absent") {
         let image = doc.create_element("img")?;
         let label = attr(
             menu,
@@ -27,15 +42,15 @@ fn insert_device(menu: &Element, id: &str, missing: bool) -> Result<(), JsValue>
         let description = format!("{label}: \"{id}\"");
         image.set_attribute("title", if missing { &label } else { &description })?;
         image.set_attribute("src", "/luci-static/resources/icons/ethernet_disabled.svg")?;
-        node.append_child(&image)?;
+        holder.append_child(&image)?;
         for (class, text) in [("hide-open", id), ("hide-close", description.as_str())] {
             let span = doc.create_element("span")?;
             span.set_class_name(class);
             span.set_text_content(Some(text));
-            node.append_child(&span)?;
+            holder.append_child(&span)?;
         }
     } else {
-        node.set_text_content(Some(id));
+        holder.set_text_content(Some(id));
     }
     let list = child(menu, "ul:not(.preview)")?;
     let custom = list.query_selector("li[unselectable]")?;
@@ -88,7 +103,20 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
             list.insert_before(&node, custom.as_deref())?;
         }
     }
-    if !multi
+    if multi
+        && (menu.has_attribute("data-absent")
+            || (!missing && menu.has_attribute("data-new-network")))
+    {
+        for id in values {
+            if !id.is_empty()
+                && !entries(menu)?
+                    .iter()
+                    .any(|e| e.get_attribute("data-value").as_ref() == Some(id))
+            {
+                insert_device(menu, id, missing)?;
+            }
+        }
+    } else if !multi
         && let [id] = values
         && !id.is_empty()
         && !entries(menu)?
@@ -218,6 +246,10 @@ pub(super) fn create(menu: &Element, input: &Element) -> Result<(), JsValue> {
             if ids.iter().any(|v| v == "all") {
                 ids = vec!["all".into()];
             }
+            ids
+        } else if menu.has_attribute("multiple") {
+            let mut ids = selected(menu)?;
+            ids.push(id.to_owned());
             ids
         } else {
             vec![id.to_owned()]

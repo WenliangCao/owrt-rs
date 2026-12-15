@@ -14,6 +14,7 @@
 | 源 NAT 与四个入口的旧配置转换 | [详细记录](../luci-snat/README.md) | [0085](../../decisions/0085-luci-snat.md) |
 | 端口转发与反射区 | [详细记录](../luci-forwards/README.md) | [0086](../../decisions/0086-luci-forwards.md) |
 | 通信规则 | [详细记录](../luci-traffic/README.md) | [0087](../../decisions/0087-luci-traffic.md) |
+| 区域与默认策略 | [详细记录](../luci-zones/README.md) | [0088](../../decisions/0088-luci-zones.md) |
 
 ## 原有验收索引
 
