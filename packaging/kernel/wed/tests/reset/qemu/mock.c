@@ -8,6 +8,8 @@
 #include <linux/debug_locks.h>
 #include <linux/delay.h>
 #include <linux/idr.h>
+#include <linux/interrupt.h>
+#include <linux/netdevice.h>
 #include <linux/skbuff.h>
 #include <linux/module.h>
 #include <linux/rtnetlink.h>
@@ -84,7 +86,8 @@ struct mt76_dev {
 	struct mt76_mmio mmio;
 	struct mt76_phy *phys[__MT_MAX_BAND];
 	struct mt76_queue q_rx[4], *q_mcu[__MT_MCUQ_MAX];
-	struct { bool dev; } tx_napi;
+	struct napi_struct tx_napi, napi[4];
+	struct tasklet_struct irq_tasklet;
 	struct device *dev;
 	struct idr token;
 	spinlock_t token_lock;
@@ -261,8 +264,28 @@ static u32 hif1_ofs __maybe_unused;
 #define mt76_wed_dma_cleanup(m, idle) do { \
 	if (idle) actions.freed++; else actions.pinned++; } while (0)
 #define mt76_worker_disable(w) ((void)actions.parked++)
-#define napi_disable(n) ((void)actions.napi_off++)
-#define tasklet_kill(t) ((void)0)
+static bool real_poll, drained;
+static atomic_t ran;
+
+static void irq_tasklet(struct tasklet_struct *tasklet)
+{
+	atomic_inc(&ran);
+}
+
+static void __maybe_unused drain_tasklet(struct tasklet_struct *t)
+{
+	tasklet_kill(t);
+	WRITE_ONCE(drained, true);
+}
+
+static void disable_napi(struct napi_struct *n)
+{
+	actions.napi_off++;
+	if (real_poll && n == &radio.mt76.napi[0])
+		napi_disable(n);
+}
+#define napi_disable(n) disable_napi(n)
+#define tasklet_kill(t) drain_tasklet(t)
 #define devm_free_irq(dev, irq, data) ((void)actions.irq_removed++)
 /* Full firmware restart, partial recovery and TX-free publication. */
 static int fail_firmware, fail_state;
@@ -322,6 +345,11 @@ static int record_tx(struct mt76_queue_buf *buf, struct sk_buff *skb)
 }
 #include "callers.h"
 #undef wait_for_completion_timeout
+#undef napi_disable
+#undef napi_enable
+#undef napi_schedule
+#undef tasklet_kill
+#undef tasklet_schedule
 
 static void setup(enum failure injection)
 {
@@ -346,7 +374,9 @@ static void setup(enum failure injection)
 	radio.recovery.hw_init_done = true;
 	radio.phy.mt76 = &radio.mphy;
 	radio.dbdc_support = true;
-	radio.mt76.tx_napi.dev = true;
+	/* Presence marker for the queue-count tests, never dereferenced. */
+	radio.mt76.tx_napi.dev = (void *)&radio;
+	tasklet_setup(&radio.mt76.irq_tasklet, irq_tasklet);
 	wed->active = true;
 	fault = injection;
 	mt76_for_each_q_rx(&radio.mt76, i) {
@@ -674,6 +704,75 @@ static int concurrent_send(void)
 	return 0;
 }
 
+#if CANDIDATE
+static bool late_post;
+static DECLARE_COMPLETION(released);
+
+/* Pin poll and teardown to different CPUs. After napi_complete_done()
+ * mt7915 re-enables IRQs by scheduling a tasklet. Force this to happen
+ * after napi_disable(), at the exact point __netif_napi_del() starts.
+ */
+static int delayed_rearm(struct napi_struct *n, int budget)
+{
+	unsigned long deadline = jiffies + 2 * HZ;
+
+	WARN_ON(!napi_complete_done(n, 0));
+	complete(&released);
+	while (test_bit(NAPI_STATE_LISTED, &n->state)) {
+		if (WARN_ON(time_after(jiffies, deadline)))
+			break;
+		cpu_relax();
+	}
+	late_post = READ_ONCE(drained);
+	tasklet_schedule(&radio.mt76.irq_tasklet);
+	return 0;
+}
+
+static long poll_teardown(void *unused)
+{
+	struct napi_struct *n = &radio.mt76.napi[0];
+	struct tasklet_struct *t = &radio.mt76.irq_tasklet;
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		struct net_device *netdev = alloc_netdev_dummy(0);
+
+		CHECK(netdev);
+		setup(NONE);
+		real_poll = true;
+		drained = false;
+		late_post = false;
+		atomic_set(&ran, 0);
+		reinit_completion(&released);
+		netdev->threaded = 1;
+		netif_napi_add(netdev, n, delayed_rearm);
+		CHECK(n->thread && !set_cpus_allowed_ptr(n->thread, cpumask_of(1)));
+		napi_enable(n);
+		CHECK(napi_schedule(n));
+		CHECK(wait_for_completion_timeout(&released, HZ));
+		if (!i) {
+			/* Negative control. Killing before joining permits a requeue. */
+			napi_disable(n);
+			drain_tasklet(t);
+			netif_napi_del(n);
+			tasklet_kill(t);
+		} else {
+			if (i == 2) {
+				napi_disable(n);
+				radio.recovery.wed_stalled = true;
+			}
+			mt7915_dma_cleanup(&radio);
+		}
+		CHECK(late_post == !i && drained && atomic_read(&ran) == 1);
+		CHECK(!n->thread && !test_bit(TASKLET_STATE_SCHED, &t->state));
+		real_poll = false;
+		free_netdev(netdev);
+	}
+	pr_info("WED post-complete tasklet late in control only, running and stalled removal drained\n");
+	return 0;
+}
+#endif
+
 static int __init start(void)
 {
 	INIT_WORK(&worker, wlan_worker);
@@ -683,6 +782,9 @@ static int __init start(void)
 	CHECK(!restart());
 	CHECK(!txfree());
 	CHECK(!concurrent_send());
+#if CANDIDATE
+	CHECK(cpu_online(1) && !work_on_cpu(0, poll_teardown, NULL));
+#endif
 	CHECK(debug_locks);
 	return 0;
 }

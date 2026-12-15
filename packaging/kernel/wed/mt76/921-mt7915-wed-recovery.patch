@@ -173,7 +173,7 @@ diff --git a/dma.c b/dma.c
  }
  
  static void
-@@ -1235,3 +1263,58 @@
+@@ -1235,3 +1263,55 @@
  	free_netdev(dev->tx_napi_dev);
  }
  EXPORT_SYMBOL_GPL(mt76_dma_cleanup);
@@ -188,9 +188,6 @@ diff --git a/dma.c b/dma.c
 +	int i;
 +
 +	if (dev->tx_napi.dev) {
-+		netif_napi_del(&dev->tx_napi);
-+		mt76_for_each_q_rx(dev, i)
-+			netif_napi_del(&dev->napi[i]);
 +		free_netdev(dev->tx_napi_dev);
 +		free_netdev(dev->napi_dev);
 +	}
@@ -643,7 +640,7 @@ diff --git a/mt7915/dma.c b/mt7915/dma.c
  	}
  
  	for (i = 0; i < __MT_MCUQ_MAX; i++)
-@@ -642,21 +723,57 @@
+@@ -642,21 +723,68 @@
  
  	mt76_tx_status_check(&dev->mt76, true);
  
@@ -694,13 +691,24 @@ diff --git a/mt7915/dma.c b/mt7915/dma.c
 +#ifdef CONFIG_NET_MEDIATEK_SOC_WED
 +	devm_free_irq(mdev->dev, wed->irq, dev);
 +#endif
-+	if (!dev->recovery.wed_stalled && mdev->tx_napi.dev) {
-+		mt76_worker_disable(&mdev->tx_worker);
++	if (mdev->tx_napi.dev) {
++		if (!dev->recovery.wed_stalled) {
++			mt76_worker_disable(&mdev->tx_worker);
++			mt76_for_each_q_rx(mdev, i)
++				napi_disable(&mdev->napi[i]);
++			napi_disable(&mdev->tx_napi);
++		}
++		/* A poll may still rearm IRQs and queue the tasklet after
++		 * napi_complete_done(). Join threaded and softirq polls
++		 * before the final tasklet drain and detach.
++		 */
++		__netif_napi_del(&mdev->tx_napi);
 +		mt76_for_each_q_rx(mdev, i)
-+			napi_disable(&mdev->napi[i]);
-+		napi_disable(&mdev->tx_napi);
++			__netif_napi_del(&mdev->napi[i]);
++		synchronize_net();
 +	}
 +	tasklet_kill(&mdev->irq_tasklet);
++	mt7915_irq_disable(dev, ~0);
 +	idle = !mt7915_wed_quiesce(dev, true);
 +	mtk_wed_device_detach(wed);
 +	idle &= !mtk_wed_device_error(wed);
