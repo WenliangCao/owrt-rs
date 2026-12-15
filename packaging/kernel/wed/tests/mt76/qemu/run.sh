@@ -4,13 +4,13 @@
 # must contain the OpenWrt package patches but none of the WED overlay patches.
 set -eu
 linux=$(realpath "${1:?ARM64 guest tree}")
-mt=$(realpath "${2:?mt76 tree before patch 920}")
+mt=$(realpath "${2:?mt76 tree before WED overlay}")
 cd "$(dirname "$0")"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 grep -qx CONFIG_PAGE_POOL=y "$linux/.config"
 cp -R "$mt" "$out/candidate"
-for patch in ../../../mt76/920-*.patch ../../../mt76/921-*.patch; do
+for patch in ../../../mt76/*.patch; do
     patch --quiet --batch -d "$out/candidate" --fuzz=0 -p1 < "$patch"
 done
 cp -R "$out/candidate" "$out/direct"

@@ -94,6 +94,20 @@ static void dma_sync_single_for_cpu(void *dev, dma_addr_t addr, u32 size, int di
 #define MTK_WED_AX3000T_RX_NPKT 4096
 static bool accepted;
 #define mtk_wed_ax3000t_profile(r, n) (accepted && (r) == 512 && (n) == 4096)
+/* Simulate delayed visibility of a new descriptor. Linux's DMA barrier is
+ * the point at which the new token and status become visible to these loads.
+ * This exercises control flow, not a model of the ARM memory system.
+ */
+static struct mt76_desc *pending;
+static void publish(void)
+{
+	assert(pending);
+	pending->info = cpu_to_le32(0x1234);
+	pending->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, 14));
+	pending = NULL;
+}
+#undef dma_rmb
+#define dma_rmb() publish()
 #include "rx.h"
 
 static void free_queues(struct mt76_dev *m)
@@ -205,6 +219,71 @@ static void end(void)
 	free_queues(&d);
 	pthread_mutex_destroy(&d.rx_token_lock);
 	pthread_mutex_destroy(&d.wed_lock);
+}
+
+static void completion_order(void)
+{
+	struct mtk_wed_device *w = begin(16, 130);
+	struct mt76_queue *q = &d.q_rx[MT_RXQ_MAIN];
+	struct mt76_desc *desc = q->desc;
+	bool more, drop;
+	u32 info;
+	int len;
+	void *ptr;
+
+	assert(mt76_dma_rx_fill_buf(&d, q, false) == 15);
+	pending = desc;
+	assert(!mt76_dma_dequeue(&d, q, false, &len, &info, &more, &drop));
+	assert(pending && !q->tail && q->queued == 15);
+	desc->ctrl = cpu_to_le32(MT_DMA_CTL_DMA_DONE | MT_DMA_CTL_LAST_SEC0 |
+				 FIELD_PREP(MT_DMA_CTL_SD_LEN0, 64));
+	ptr = mt76_dma_dequeue(&d, q, false, &len, &info, &more, &drop);
+	assert(!more && !drop && len == 64 && q->tail == 1 && q->queued == 14);
+	if (WED_CLEANUP) {
+		assert(!pending && ptr == arena[14] && info == 0x1234);
+		assert(idr_find(&d.rx_token, 0) && !idr_find(&d.rx_token, 14));
+	} else {
+		assert(pending && ptr == arena[0] && info == 0);
+		assert(!idr_find(&d.rx_token, 0) && idr_find(&d.rx_token, 14));
+		pending = NULL;
+	}
+	mt76_put_page_pool_buf(ptr, false);
+	synced = 0;
+	/* A stopped flush must not wait for device completion. */
+	ptr = mt76_dma_dequeue(&d, q, true, NULL, NULL, &more, NULL);
+	assert(ptr == arena[1]);
+	mt76_put_page_pool_buf(ptr, false);
+	synced = 0;
+	end();
+
+	/* TX-free on v3 requires both status bits. v2 never sets M_DONE. */
+	for (int version = 2; version <= 3; ++version) {
+		w = begin(16, 130);
+		w->version = version;
+		q = &d.q_rx[MT_RXQ_MAIN_WA];
+		q->flags = MT_WED_Q_TXFREE;
+		q->wed = w;
+		assert(!mt76_dma_alloc_queue(&d, q, 2, 16, MT_RX_BUF_SIZE, 0));
+		assert(mt76_dma_rx_fill_buf(&d, q, false) == 15);
+		desc = q->desc;
+		pending = desc;
+		desc->ctrl = cpu_to_le32(MT_DMA_CTL_DMA_DONE | MT_DMA_CTL_LAST_SEC0 |
+					 FIELD_PREP(MT_DMA_CTL_SD_LEN0, 64));
+		if (version == 3) {
+			assert(!mt76_dma_dequeue(&d, q, false, &len, &info, &more, &drop));
+			assert(pending && !q->tail && q->queued == 15);
+			desc->ctrl |= cpu_to_le32(MT_DMA_CTL_M_DONE);
+		}
+		ptr = mt76_dma_dequeue(&d, q, false, &len, &info, &more, &drop);
+		assert(ptr == arena[0] && !more && !drop && len == 64);
+		assert(!pending == WED_CLEANUP && info == (WED_CLEANUP ? 0x1234 : 0));
+		pending = NULL;
+		mt76_put_page_pool_buf(ptr, false);
+		synced = 0;
+		for (int i = 1; i < 15; i++)
+			mt76_put_page_pool_buf(q->entry[i].buf, false);
+		end();
+	}
 }
 
 static void profile(int ring, int npkt)
@@ -425,6 +504,7 @@ int main(void)
 	rcu_register_thread();
 	radix_tree_init();
 	check_queues();
+	completion_order();
 	for (int ring = 512; ring <= 1536; ring += 512)
 		for (int npkt = 4096; npkt <= 12288; npkt += 4096)
 			profile(ring, npkt);

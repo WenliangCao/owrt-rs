@@ -24,11 +24,13 @@
 | RXWI 申请，采用原版布局时 | 0 | 982,912 B | 327,552 B |
 | 每槽软件项申请，采用原版布局时 | 120 KiB | 120 KiB | 40 KiB |
 
-[ARM64 夹具](../../../packaging/kernel/wed/tests/mt76/qemu/mock.c)使用提取的 mt76 收发队列函数。Linux 实际执行 DMA、page_pool、IDR 和内存分配。设备、寄存器、完成和部分复位调用由夹具驱动。PID 1 从 DMA API debug 独立计数，内核另核对两个池的 `hold−release`、`dma_mapped`、每个活动 ID、片段偏移和描述符地址。原版、920+921、再叠加 922 和单独的片段复用实验各跑相干与非相干两种 DMA 设置，每种设置跑关闭、两档容量、两档人为分散片段，共 40 次模块加载。每次卸载回到加载前的映射数。原版夹具直接给出 `R,N` 以隔离变量，原版镜像不可直接选择缩容。
+[ARM64 夹具](../../../packaging/kernel/wed/tests/mt76/qemu/mock.c)使用提取的 mt76 收发队列函数。Linux 实际执行 DMA、page_pool、IDR 和内存分配。设备、寄存器、完成和部分复位调用由夹具驱动。PID 1 从 DMA API debug 独立计数，内核另核对两个池的 `hold−release`、`dma_mapped`、每个活动 ID、片段偏移和描述符地址。原版、920+921+923、再叠加 922 和单独的片段复用实验各跑相干与非相干两种 DMA 设置，每种设置跑关闭、两档容量、两档人为分散片段，共 40 次模块加载。每次卸载回到加载前的映射数。原版夹具直接给出 `R,N` 以隔离变量，原版镜像不可直接选择缩容。
 
 原版布局的 `mt76_txwi_cache` 为 40 B，按 64 B 缓存行申请，经 `rxwi_cache` 回收。`mt76_queue_entry` 是 40 B。922 在已协商的 MT7981 v2 普通数据 RX 队列中，按 ID 从 `idr_remove` 取得唯一片段，省去两份元数据。页池已保存映射，片段的页内偏移补全地址。对照构建中，原容量和缩容的两项申请分别从 1,105,792 B 和 368,512 B 降至 0。其它设备、硬件 RRO 和带非零 `buf_offset` 的投放保留 RXWI。软件队列始终保留槽表。直接令牌队列若已失去 WED，不允许原地切成软件队列。
 
 [补丁 922](../../../packaging/kernel/wed/mt76/optional/922-mt76-ax3000t-rx-fragments.patch)在 `rx_token_lock` 下使用原有 IDR。每个 ID 保存低两位为 00 的 RXWI 指针或 `xa_tag_pointer(ptr, 1)` 的直接片段。Linux 6.12 的 XArray 允许标记 1，避开内部节点标记 2。直接片段必须至少按 4 B 对齐，普通 RXWI 来自对齐的 `kzalloc`。回收不依赖设备当前的型号或版本。混合令牌、两个线程争取相同 ID、重复完成、先释放再重用 ID 都有离线用例。旧描述符在 ID 已重用后迟到仍需靠硬件停机协议排除，16 位 ID 不含代数。
+
+[补丁 923](../../../packaging/kernel/wed/mt76/923-mt76-wed-rx-ordering.patch)先用 `READ_ONCE` 确认完成位，再以 `dma_rmb()` 排序 WED 数据和 TXFREE 环上后续的 token 与状态读取。v2 只检查 `DMA_DONE`，v3 TXFREE 还须看到 `M_DONE`。停止后清环无须等硬件。原有 IDR 锁和包数据同步都在读取 token 之后。主机测试把新 token 和状态延迟到屏障才发布，原版拿到旧值，候选版拿到新值。ARM64 两种候选布局的 `mt76_dma_rx_poll` 都生成 `dmb oshld`。这些结果仅验证控制流和指令。设备须先写完整描述符再交还所有权，屏障无法修复不遵守该顺序的设备，实机也需测量增加屏障的代价。
 
 IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 项需 `240+4+1=245` 个节点，5,118 项需 `80+2+1=83` 个。主机测试计数吻合。配对构建 `sizeof(struct xa_node)=576`，对应 141,120 和 47,808 B 的对象净大小。另有两个页池自己的 DMA 索引 XArray、延迟 RCU 回收、Slab 取整和每 CPU 统计。计数不能直接换算成整机可用内存。
 

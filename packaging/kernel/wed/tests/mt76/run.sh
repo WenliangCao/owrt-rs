@@ -3,7 +3,7 @@
 # Oracle or CI. Needs cc, liburcu-dev, ASan and UBSan. Write only under mktemp.
 set -eu
 linux=$(cd "${1:?OpenWrt Linux 6.12.112 tree}" && pwd)
-mt=$(cd "${2:?OpenWrt mt76 tree before patch 920}" && pwd)
+mt=$(cd "${2:?OpenWrt mt76 tree before WED overlay}" && pwd)
 cd "$(dirname "$0")"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
@@ -17,7 +17,7 @@ cp -R "$linux/tools/testing/shared" "$out/tools/testing/"
 cp "$linux/tools/testing/radix-tree/Makefile" "$linux/tools/testing/radix-tree/test.h" "$radix/"
 cp fixture.c fixture.h "$radix/"
 cp -R "$mt" "$out/candidate"
-for patch in ../../mt76/920-*.patch ../../mt76/921-*.patch; do
+for patch in ../../mt76/*.patch; do
     patch --quiet --batch -d "$out/candidate" --fuzz=0 -p1 < "$patch"
 done
 cp -R "$out/candidate" "$out/direct"
