@@ -168,17 +168,28 @@ fn stop_cpu(state: &State) -> bool {
 }
 
 /// TX and RX counters are u8 so the ring cannot be indexed out of range.
-/// WO acknowledges TX via SHADOW4. Recycle the first completed mapping and
-/// release any others. The normal one-command case needs one fragment total.
+/// Slots starting at tail+1 hold the outstanding commands followed by any
+/// spare mappings. Recycle the whole set until WO catches up. Freeing partial
+/// batches can strand one live fragment per compound page and grow far beyond
+/// the size of the ring. Keep the first fragment, packed with RX, across idle.
 struct Tx {
     ring: Ring,
     head: u8,
     tail: u8,
+    allocated: u8,
+    first: u8,
     seq: Sequence,
     fault: bool,
 }
 
 impl Tx {
+    fn prime(&mut self, bus: &Bus) -> Result<(), i32> {
+        self.ring.ensure(bus, Direction::Tx, 1)?;
+        self.first = 1;
+        self.allocated = 1;
+        Ok(())
+    }
+
     fn reserve(&mut self, bus: &Bus) -> Result<u8, i32> {
         if self.fault {
             return Err(EIO);
@@ -194,9 +205,28 @@ impl Tx {
         bus.consume();
         while self.tail != tail {
             self.tail = self.tail.wrapping_add(1);
-            self.ring.recycle(bus, self.tail, next);
+            // One slot is always empty. The next position after our pool
+            // therefore cannot hold an in-flight or a spare mapping.
+            let spare = self.tail.wrapping_add(self.allocated);
+            self.ring.swap(self.tail, spare);
+            if self.first == self.tail {
+                self.first = spare;
+            }
         }
-        self.ring.ensure(bus, Direction::Tx, next)?;
+        if tail == self.head && self.allocated > 1 {
+            self.ring.swap(self.first, next);
+            self.first = next;
+            for i in 1..self.allocated {
+                self.ring.release(bus, Direction::Tx, next.wrapping_add(i));
+            }
+            self.allocated = 1;
+            bus.drain_cache();
+        }
+        if self.head.wrapping_sub(tail) == self.allocated {
+            self.ring.ensure(bus, Direction::Tx, next)?;
+            // Full (255 outstanding) was rejected above.
+            self.allocated += 1;
+        }
         Ok(next)
     }
 

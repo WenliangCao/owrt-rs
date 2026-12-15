@@ -37,6 +37,7 @@ static struct irq_work kick;
 static int irq;
 static bool full;
 static unsigned int received, sent, callbacks, irqs, tail, maps, fail_map;
+static size_t idle_pages, peak_pages;
 static DECLARE_COMPLETION(idle);
 static struct {
 	void *buf;
@@ -324,24 +325,16 @@ static int get_fw(const struct firmware **out, const char *name, struct device *
  * has been released. Use the Linux context passed to the real IRQ handler. */
 static size_t cached_pages(void)
 {
-	unsigned int i, j;
-	size_t pages = 0;
+	struct page *head;
+	unsigned int i;
 
-	if (!owner)
+	if (!owner || !owner->cache.va)
 		return 0;
-	for (j = 0; j < ARRAY_SIZE(owner->cache); j++) {
-		struct page *head;
-
-		if (!owner->cache[j].va)
-			continue;
-		head = virt_to_head_page(owner->cache[j].va);
-		for (i = 0; i < ARRAY_SIZE(buffers); i++)
-			if (buffers[i].buf && virt_to_head_page(buffers[i].buf) == head)
-				break;
-		if (i == ARRAY_SIZE(buffers))
-			pages += 1UL << compound_order(head);
-	}
-	return pages;
+	head = virt_to_head_page(owner->cache.va);
+	for (i = 0; i < ARRAY_SIZE(buffers); i++)
+		if (buffers[i].buf && virt_to_head_page(buffers[i].buf) == head)
+			return 0;
+	return 1UL << compound_order(head);
 }
 
 static int command(void)
@@ -380,6 +373,7 @@ static int action(const char *text, const struct kernel_param *kp)
 		reinit_completion(&idle);
 		tail = 0;
 		WARN_ON(mtk_wed_wo_init(&hw));
+		idle_pages = fragment_pages();
 	} else if (sysfs_streq(text, "request")) {
 		for (i = 0; i < 512; i++)
 			WARN_ON(command());
@@ -388,10 +382,27 @@ static int action(const char *text, const struct kernel_param *kp)
 		for (i = 0; i < 255; i++)
 			WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
 		WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false) != -ENOMEM);
+		peak_pages = fragment_pages();
+	} else if (sysfs_streq(text, "scatter")) {
+		/* A 32 KiB backing page fits 21 frames. Leave one fragment of
+		 * each in flight, then refill before the next idle interval. */
+		unsigned int n;
+
+		for (n = 0; n < 4; n++) {
+			for (i = 0; i < 12; i++) {
+				regs[0x3c / 4] = (regs[0x3c / 4] + 21) & 255;
+				WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
+			}
+			for (i = 0; i < 240; i++)
+				WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
+			WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false) != -ENOMEM);
+			WARN_ON(fragment_pages() != peak_pages || cached_pages());
+		}
 	} else if (sysfs_streq(text, "recover")) {
 		full = false;
 		regs[0x3c / 4] = regs[0x28 / 4];
 		WARN_ON(command());
+		WARN_ON(fragment_pages() != idle_pages || cached_pages());
 	} else if (sysfs_streq(text, "detach")) {
 		irq_work_sync(&kick);
 		WARN_ON(!mtk_wed_wo_stop_cpu(hw.wed_wo));
@@ -437,7 +448,7 @@ fail:
 
 static void __exit uninstall(void)
 {
-	WARN_ON(!debug_locks || hw.wed_wo || irqs != 1026);
+	WARN_ON(!debug_locks || hw.wed_wo || irqs != 1028);
 	irq_free_descs(irq, 1);
 	root_device_unregister(hw.dev);
 }

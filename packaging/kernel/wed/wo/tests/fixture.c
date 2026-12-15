@@ -585,6 +585,71 @@ static void differential(void)
 	       rust ? "Rust" : "C", rust ? 257 : 512, peak);
 	detach();
 }
+/* Independent model of the peer's outstanding queue. Vary batch sizes,
+ * stale indices, allocation failures and ring wrap. No two in-flight
+ * descriptors may name the same mapping or have modified payloads. */
+static void tx_batches(void)
+{
+	struct { u32 addr, value; } pending[256];
+	bool in_use[ARRAY_SIZE(mapping)] = {};
+	u32 seed = 0x829a3a2e;
+	u8 head = 0, tail = 0;
+	size_t high_water = 1;
+
+	prepare();
+	assert(!mtk_wed_wo_init(&hw));
+	busy = true;
+	for (u32 i = 0; i < 100000; i++) {
+		seed = seed * 1664525 + 1013904223;
+		u8 n = head - tail;
+		u8 batch = seed >> 24;
+		if (!(seed & 0x1f) && n < 255) {
+			ccif.regs[0x3c / 4] = (head + 1) & 255;
+			assert(send_msg(14, &i, sizeof(i), false) == -EIO);
+			ccif.regs[0x3c / 4] = tail;
+		}
+		if ((seed & 0x3f) == 1 || n == 255) {
+			if (n == 255)
+				assert(send_msg(14, &i, sizeof(i), false) == -ENOMEM);
+			u8 retired = batch % (n + 1);
+			if (n == 255 && !retired)
+				retired = 1;
+			while (retired--) {
+				tail++;
+				u32 addr = pending[tail].addr, value;
+				struct map *m = resolve(addr, false);
+				assert(ring[0][tail].buf0 == addr && in_use[addr / 2048]);
+				memcpy(&value, m->buf + 32, sizeof(value));
+				assert(!m->cpu && value == pending[tail].value);
+				in_use[addr / 2048] = false;
+			}
+			ccif.regs[0x3c / 4] = tail;
+		}
+		n = head - tail;
+		if (!n)
+			high_water = 1;
+		if (n == high_water) {
+			fail_at = allocations + 1;
+			assert(send_msg(14, &i, sizeof(i), false) == -ENOMEM);
+			assert(ccif.regs[0x28 / 4] == head);
+			fail_at = 0;
+			high_water++;
+		}
+		assert(!send_msg(14, &i, sizeof(i), false));
+		head++;
+		u32 addr = ring[0][head].buf0;
+		assert(!in_use[addr / 2048] && live == 256 + high_water);
+		in_use[addr / 2048] = true;
+		pending[head].addr = addr;
+		pending[head].value = i;
+	}
+	busy = false;
+	ccif.regs[0x3c / 4] = head;
+	assert(!send_msg(0, NULL, 0, true));
+	assert(live == 257 && peak == 511);
+	detach();
+	puts("WO 100000 batched TX commands, in-flight descriptor and payload ownership OK");
+}
 static void *sender(void *arg)
 {
 	for (unsigned int i = 0; i < 4096; i++)
@@ -675,6 +740,7 @@ int main(void)
 	rust = true;
 	differential();
 	failure_and_recovery();
+	tx_batches();
 	printf("WO %zu fixtures, Rust state %zu bytes, 4x4096 concurrent command submissions\n",
 	       checks, last_state_size);
 	return 0;

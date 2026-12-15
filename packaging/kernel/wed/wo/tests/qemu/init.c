@@ -56,16 +56,20 @@ static void test(unsigned int coherent)
 		CHECK(mappings() == baseline + 259);
 		action("request");
 		CHECK(mappings() == baseline + 259);
-		action("fill");
-		CHECK(mappings() == baseline + 513);
-		action("recover");
-		CHECK(mappings() == baseline + 259);
+		for (int burst = 0; burst < 2; burst++) {
+			action("fill");
+			CHECK(mappings() == baseline + 513);
+			action("scatter");
+			CHECK(mappings() == baseline + 513);
+			action("recover");
+			CHECK(mappings() == baseline + 259);
+		}
 		action("detach");
 		CHECK(mappings() == baseline);
 	}
 	CHECK(!syscall(SYS_delete_module, "wed_wo_test", O_NONBLOCK));
 	CHECK(mappings() == baseline);
-	printf("WED WO coherent=%u mapping deltas 0 -> 259 -> 513 -> 259 -> 0 twice\n", coherent);
+	printf("WED WO coherent=%u two cycles with two bursts each, mapping deltas 0 -> 259 -> 513 -> 259 -> 513 -> 259 -> 0\n", coherent);
 }
 
 int main(void)

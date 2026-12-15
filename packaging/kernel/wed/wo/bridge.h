@@ -31,7 +31,7 @@ void *wed_wo_coherent(struct wo_linux *c, u64 *addr);
 void wed_wo_free_coherent(struct wo_linux *c, void *ptr, u64 addr);
 void *wed_wo_fragment(struct wo_linux *c, bool rx, u64 *addr);
 void wed_wo_free_fragment(struct wo_linux *c, bool rx, void *ptr, u64 addr);
-void wed_wo_drain(struct wo_linux *c, bool rx);
+void wed_wo_drain(struct wo_linux *c);
 void wed_wo_sync(struct wo_linux *c, bool rx, u64 addr, bool cpu);
 void wed_wo_tx_lock(struct wo_linux *c);
 void wed_wo_tx_unlock(struct wo_linux *c);

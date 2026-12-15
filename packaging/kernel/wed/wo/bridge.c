@@ -30,7 +30,8 @@ struct wo_linux {
 	struct mtk_wed_hw *hw;
 	struct mtk_wed_wo *wo;
 	struct regmap *ccif, *boot;
-	struct page_frag_cache cache[2];
+	/* Only attach and the process-context TX owner allocate fragments. */
+	struct page_frag_cache cache;
 	struct tasklet_struct tasklet;
 	struct mutex tx;
 	spinlock_t reply;
@@ -160,7 +161,7 @@ void wed_wo_free_coherent(struct wo_linux *c, void *ptr, u64 addr)
 void *wed_wo_fragment(struct wo_linux *c, bool rx, u64 *addr)
 {
 	struct device *dev = c->hw->dev;
-	void *buf = page_frag_alloc_align(&c->cache[rx], FRAG_BYTES,
+	void *buf = page_frag_alloc_align(&c->cache, FRAG_BYTES,
 					 GFP_KERNEL | GFP_DMA32, ARCH_DMA_MINALIGN);
 
 	if (!buf)
@@ -182,9 +183,9 @@ void wed_wo_free_fragment(struct wo_linux *c, bool rx, void *ptr, u64 addr)
 	page_frag_free(ptr);
 }
 
-void wed_wo_drain(struct wo_linux *c, bool rx)
+void wed_wo_drain(struct wo_linux *c)
 {
-	page_frag_cache_drain(&c->cache[rx]);
+	page_frag_cache_drain(&c->cache);
 }
 
 void wed_wo_sync(struct wo_linux *c, bool rx, u64 addr, bool cpu)

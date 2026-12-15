@@ -39,7 +39,7 @@ unsafe extern "C" {
     fn wed_wo_free_coherent(c: Handle, ptr: *mut u32, addr: u64);
     fn wed_wo_fragment(c: Handle, rx: bool, addr: *mut u64) -> *mut u8;
     fn wed_wo_free_fragment(c: Handle, rx: bool, ptr: *mut u8, addr: u64);
-    fn wed_wo_drain(c: Handle, rx: bool);
+    fn wed_wo_drain(c: Handle);
     fn wed_wo_sync(c: Handle, rx: bool, addr: u64, cpu: bool);
     fn wed_wo_tx_lock(c: Handle);
     fn wed_wo_tx_unlock(c: Handle);
@@ -194,6 +194,11 @@ impl Bus {
         // SAFETY: Linux write barrier, no pointer arguments.
         unsafe { wed_wo_wmb() };
     }
+    pub fn drain_cache(&self) {
+        // SAFETY: TX mutex excludes any allocator. This drops only the page
+        // fragment cache bias, never the references owned by live mappings.
+        unsafe { wed_wo_drain(self.0) };
+    }
     pub fn consume(&self) {
         // SAFETY: Linux coherent DMA read barrier.
         unsafe { wed_wo_rmb() };
@@ -275,8 +280,8 @@ impl Ring {
         let i = usize::from(slot);
         if self.fragments[i].is_null() {
             let mut addr = 0;
-            // SAFETY: one cache per ring. Only attach or the TX mutex owner
-            // allocates, both run in sleepable context.
+            // SAFETY: attach and the TX mutex owner exclusively allocate.
+            // They share a cache and never share an individual cache line.
             let buf = unsafe { wed_wo_fragment(bus.0, dir == Direction::Rx, &mut addr) };
             if buf.is_null() {
                 return Err(ENOMEM);
@@ -292,7 +297,7 @@ impl Ring {
         Ok(())
     }
 
-    fn release(&mut self, bus: &Bus, dir: Direction, slot: u8) {
+    pub fn release(&mut self, bus: &Bus, dir: Direction, slot: u8) {
         let i = usize::from(slot);
         let ptr = self.fragments[i];
         if !ptr.is_null() {
@@ -310,13 +315,9 @@ impl Ring {
         }
     }
 
-    pub fn recycle(&mut self, bus: &Bus, from: u8, to: u8) {
-        if self.fragments[usize::from(to)].is_null() {
-            self.fragments.swap(usize::from(from), usize::from(to));
-            self.addresses.swap(usize::from(from), usize::from(to));
-        } else {
-            self.release(bus, Direction::Tx, from);
-        }
+    pub fn swap(&mut self, from: u8, to: u8) {
+        self.fragments.swap(usize::from(from), usize::from(to));
+        self.addresses.swap(usize::from(from), usize::from(to));
     }
 
     fn destroy(&mut self, bus: &Bus, dir: Direction) {
@@ -329,7 +330,6 @@ impl Ring {
         // SAFETY: attach failed before CPU start or boot reset was confirmed,
         // all IRQ and tasklet callbacks have returned, and no mappings remain.
         unsafe {
-            wed_wo_drain(bus.0, dir == Direction::Rx);
             wed_wo_free_coherent(bus.0, self.desc, u64::from(self.bus));
         }
         self.desc = null_mut();
@@ -442,7 +442,7 @@ impl State {
         rx.ring.allocate(&self.bus)?;
         // Reserve the first command before boot. With one command pending,
         // the TX path then has no allocation dependency under memory pressure.
-        tx.ring.ensure(&self.bus, Direction::Tx, 1)?;
+        tx.prime(&self.bus)?;
         for i in 0..=u8::MAX {
             rx.ring.ensure(&self.bus, Direction::Rx, i)?;
             rx.ring.post_rx(i);
@@ -515,6 +515,7 @@ impl State {
         unsafe {
             (*self.tx.get()).ring.destroy(&self.bus, Direction::Tx);
             (*self.rx.get()).ring.destroy(&self.bus, Direction::Rx);
+            wed_wo_drain(self.bus.0);
         }
         true
     }
