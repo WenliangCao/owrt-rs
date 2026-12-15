@@ -103,14 +103,7 @@ fn failure(page: &Page, reason: &str, output: &Output) -> Response {
         ("detail", string(&output.stderr)),
     ]))
 }
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{b:02x}");
-    }
-    out
-}
+use crate::staging::hex;
 fn revision(raw: &str) -> String {
     hex(&Sha256::digest(raw.as_bytes()))
 }
@@ -152,12 +145,7 @@ pub fn view(
 }
 
 fn authorized(bus: &mut impl Call, s: &Session, op: &str) -> Result<(), Status> {
-    if s.has(
-        bus,
-        "cgi-io",
-        op,
-        if op == "upload" { "write" } else { "read" },
-    ) {
+    if s.has(bus, "cgi-io", op, "read") {
         Ok(())
     } else {
         Err(Status::Forbidden)

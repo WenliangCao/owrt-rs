@@ -13,7 +13,7 @@ const LOCK: &str = "/tmp/ipkg.lock";
 const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 const LOG_LIMIT: u64 = 1024 * 1024;
 
-fn acquire() -> io::Result<File> {
+pub(super) fn acquire(wait: bool) -> io::Result<File> {
     // Keep the inode: unlink-after-unlock lets a third caller lock a
     // different file while a waiter still holds the original one.
     // This is the single-threaded applet. Deliberately leave this fd
@@ -27,7 +27,11 @@ fn acquire() -> io::Result<File> {
     if !meta.is_file() || meta.uid() != 0 || meta.nlink() != 1 || meta.mode() & 0o022 != 0 {
         return Err(io::Error::other("invalid package lock"));
     }
-    file.lock()?;
+    if wait {
+        file.lock()?;
+    } else {
+        file.try_lock()?;
+    }
     let current = std::fs::symlink_metadata(LOCK)?;
     if (current.dev(), current.ino()) != (meta.dev(), meta.ino()) {
         return Err(io::Error::other("package lock replaced"));
@@ -115,10 +119,20 @@ fn reply(
     Ok(ExitCode::SUCCESS)
 }
 
-pub(super) fn run(mut cmd: Command) -> io::Result<ExitCode> {
-    let Ok(lock) = acquire() else {
+pub(super) fn run(
+    mut cmd: Command,
+    reviewed: Option<(crate::staging::Slot, &str)>,
+) -> io::Result<ExitCode> {
+    let Ok(lock) = acquire(true) else {
         return reply(255, None, Vec::new(), b"Failed to acquire lock".to_vec());
     };
+    // The CGI consumed the ticket before cgi-exec. Check again after
+    // any wait and exclude other native uploads until the manager exits.
+    if let Some((slot, sha)) = reviewed
+        && !slot.uploaded(sha)
+    {
+        return reply(255, None, Vec::new(), b"Reviewed upload changed".to_vec());
+    }
     // Separate anonymous files preserve independent channels even when
     // a package script fills one of them before writing the other.
     let (out, err) = (scratch()?, scratch()?);

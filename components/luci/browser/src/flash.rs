@@ -1,12 +1,12 @@
 //! The server owns paths, access, image checks and one-use review tickets.
 //! File bytes stay in a browser Blob until transport. They never enter Wasm.
-use crate::{changes, listen, notice, post, reboot, request, tabs};
+use crate::{changes, listen, notice, post, reboot, request, tabs, transfer};
 use js_sys::{Array, JSON, Reflect, encode_uri_component};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
-    Blob, Document, Element, File, HtmlElement, HtmlFormElement, HtmlInputElement,
-    HtmlSelectElement, HtmlTextAreaElement, ProgressEvent, Window,
+    Document, Element, HtmlElement, HtmlFormElement, HtmlInputElement, HtmlSelectElement,
+    HtmlTextAreaElement, Window,
 };
 
 const PATH: &str = "/cgi-bin/luci/admin/system/flash";
@@ -223,58 +223,25 @@ impl Editor {
         form.remove();
         result
     }
-    fn file(&self) -> Result<File, JsValue> {
-        child(&self.panel, "input[type=file]")?
-            .dyn_into::<HtmlInputElement>()?
-            .files()
-            .and_then(|files| files.item(0))
-            .ok_or(JsValue::NULL)
-    }
     fn select(&self) -> Result<(), JsValue> {
-        let button = child(&self.panel, "[data-action=upload]")?;
-        let Ok(file) = self.file() else {
-            return disabled(&button, true);
-        };
-        let name = file.name();
-        let display = name.rsplit(['/', '\\']).next().unwrap_or_default();
-        let size = crate::amount::bytes(file.size() as i64);
-        let body = child(&self.panel, "p")?;
-        let doc = body.owner_document().ok_or(JsValue::NULL)?;
-        let items = doc.create_element("ul")?;
-        for (key, value) in [("name-label", display), ("size-label", &size)] {
-            let item = doc.create_element("li")?;
-            item.set_text_content(Some(&format!("{}: {value}", self.label(key))));
-            items.append_child(&item)?;
-        }
-        body.set_text_content(None);
-        body.append_child(&items)?;
-        disabled(&button, false)?;
-        button.unchecked_ref::<HtmlElement>().focus()
+        transfer::selected(
+            &self.panel,
+            &self.label("name-label"),
+            &self.label("size-label"),
+        )
     }
-
     fn upload(self: &Rc<Self>, kind: Kind) -> Result<(), JsValue> {
-        let file = self.file()?;
+        let file = transfer::file(&self.panel)?;
         let prefix = format!("{}{}", kind.prefix(), self.label("token"));
-        let payload = Blob::new_with_blob_sequence(&Array::of2(&prefix.into(), file.as_ref()))?;
+        let payload = transfer::body(prefix, &file)?;
         self.template("upload", Phase::Busy)?;
         let bar = child(&self.panel, ".cbi-progressbar")?;
-        let fill = child(&bar, "div")?;
         request(PATH, 0, self.callback(kind.name()), |xhr| {
-            xhr.set_request_header("Content-Type", "application/octet-stream")?;
-            let upload = xhr.upload()?;
             let button = child(&self.view, "button[data-pending]")?;
             let label = button.clone();
-            listen(&upload, "progress", move |event| {
-                if let Some(p) = event.dyn_ref::<ProgressEvent>()
-                    && p.length_computable()
-                    && p.total() > 0.
-                {
-                    let amount = format!("{:.2}%", 100. * p.loaded() / p.total());
-                    if matches!(kind, Kind::Image) && label.has_attribute("data-pending") {
-                        label.set_text_content(Some(&amount));
-                    }
-                    let _ = bar.set_attribute("title", &amount);
-                    let _ = fill.set_attribute("style", &format!("width:{amount}"));
+            let upload = transfer::meter(xhr, bar, move |amount| {
+                if matches!(kind, Kind::Image) && label.has_attribute("data-pending") {
+                    label.set_text_content(Some(amount));
                 }
             })?;
             let editor = self.clone();

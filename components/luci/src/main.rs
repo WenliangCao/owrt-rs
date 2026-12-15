@@ -33,7 +33,9 @@ mod repokeys;
 mod routes;
 mod services;
 mod session;
+mod software;
 mod sshkeys;
+mod staging;
 mod system;
 
 use bus::{Bus, Call, object};
@@ -139,6 +141,13 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     }
     if route.path == system::attended::PATH && req.method != "GET" {
         return Err(Status::Method);
+    }
+    if route.path == software::PATH {
+        match req.method.as_str() {
+            "POST" => return software::submit(req, &mut bus, &session, route.writable),
+            "GET" => {}
+            _ => return Err(Status::Method),
+        }
     }
     if route.path == flash::PATH {
         match req.method.as_str() {
@@ -251,6 +260,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             system::attended::PATH => {
                 system::attended::view(&page, &mut bus, &session, route.writable)?
             }
+            software::PATH => software::view(&page, &session, route.writable),
             flash::PATH => flash::view(&page, &mut bus, &session, route.writable)?,
             repokeys::PATH => repokeys::view(&page, &mut bus, &session, route.writable)?,
             sshkeys::PATH => sshkeys::view(&page, &mut bus, &session, route.writable)?,

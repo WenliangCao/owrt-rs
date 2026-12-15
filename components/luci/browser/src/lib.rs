@@ -25,12 +25,14 @@ mod processes;
 mod reboot;
 mod repokeys;
 mod services;
+mod software;
 mod sort;
 mod sshkeys;
 mod status;
 mod system;
 mod tabs;
 mod tooltip;
+mod transfer;
 mod value;
 
 use wasm_bindgen::{JsCast, prelude::*};
@@ -184,6 +186,7 @@ pub fn start() -> Result<(), JsValue> {
     repokeys::activate(&doc)?;
     reboot::activate(&doc)?;
     flash::activate(&window, &doc)?;
+    software::activate(&doc)?;
     attended::activate(&doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {

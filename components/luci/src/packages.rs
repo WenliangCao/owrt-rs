@@ -12,7 +12,7 @@ use std::process::{Command, ExitCode, Stdio};
 pub const ENTRY: &str = "/usr/libexec/package-manager-call";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Manager {
+pub(crate) enum Manager {
     Apk,
     Opkg,
 }
@@ -23,13 +23,26 @@ enum Query {
     Available,
 }
 
-#[derive(Debug)]
 enum Request {
     List(Query),
     Change(Command),
+    Reviewed(Command, crate::staging::Slot, String),
 }
 
 impl Manager {
+    pub(crate) fn current() -> Self {
+        if Path::new(Self::Apk.executable()).is_file() {
+            Self::Apk
+        } else {
+            Self::Opkg
+        }
+    }
+    pub(crate) fn upload(self) -> crate::staging::Slot {
+        match self {
+            Self::Apk => crate::staging::Slot::Apk,
+            Self::Opkg => crate::staging::Slot::Ipk,
+        }
+    }
     fn executable(self) -> &'static str {
         match self {
             Self::Apk => "/usr/bin/apk",
@@ -52,6 +65,23 @@ impl Manager {
         };
         let mut cmd = Command::new(self.executable());
         let mut operands = args.peekable();
+        // The UI hands off the digest of the exact upload the user
+        // reviewed. A reserved internal switch never reaches apk/opkg.
+        if let Some(arg) = operands.next_if(|v| v.as_encoded_bytes().starts_with(b"--luci-upload="))
+        {
+            let sha = arg.to_str()?.strip_prefix("--luci-upload=")?;
+            let slot = self.upload();
+            if !matches!(verb, "add" | "install")
+                || sha.len() != 64
+                || !sha.bytes().all(|b| b.is_ascii_hexdigit())
+                || operands.next()?.to_str()? != slot.path()
+                || operands.next().is_some()
+            {
+                return None;
+            }
+            cmd.arg(verb).arg(slot.path());
+            return Some(Request::Reviewed(cmd, slot, sha.to_owned()));
+        }
         while let Some(arg) = operands.next_if(|s| s.as_encoded_bytes().starts_with(b"-")) {
             // Preserve the caller's option order. APK removal already
             // drops unused dependencies; --autoremove is not an apk flag.
@@ -87,16 +117,13 @@ fn query(which: Query) -> Command {
 }
 
 pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
-    let manager = if Path::new(Manager::Apk.executable()).is_file() {
-        Manager::Apk
-    } else {
-        Manager::Opkg
-    };
+    let manager = Manager::current();
     match manager.parse(args) {
         // No parent process, second copy of the index, or JSON re-encoding.
         Some(Request::List(which)) if manager == Manager::Apk => Err(query(which).exec()),
         Some(Request::List(which)) => legacy::list(which),
-        Some(Request::Change(cmd)) => transaction::run(cmd),
+        Some(Request::Change(cmd)) => transaction::run(cmd, None),
+        Some(Request::Reviewed(cmd, slot, sha)) => transaction::run(cmd, Some((slot, &sha))),
         None => {
             writeln!(
                 io::stderr().lock(),
@@ -105,6 +132,10 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<ExitCode> {
             Ok(ExitCode::FAILURE)
         }
     }
+}
+
+pub(crate) fn upload_lock() -> io::Result<std::fs::File> {
+    transaction::acquire(false)
 }
 
 #[cfg(test)]
@@ -166,6 +197,25 @@ mod tests {
                     .parse(["arbitrary"].into_iter().map(OsString::from))
                     .is_none()
             );
+        }
+    }
+
+    #[test]
+    fn internal_digest_is_bound_to_one_named_upload_and_no_other_action() {
+        let tag = format!("--luci-upload={}", "f".repeat(64));
+        let parse = |args: &[&str]| Manager::Apk.parse(args.iter().map(OsString::from));
+        let Some(Request::Reviewed(cmd, _, _)) = parse(&["install", &tag, "/tmp/upload.apk"])
+        else {
+            panic!("reviewed install");
+        };
+        assert!(cmd.get_args().eq(["add", "/tmp/upload.apk"]));
+        for args in [
+            vec!["remove", &tag, "/tmp/upload.apk"],
+            vec!["install", &tag, "/tmp/other.apk"],
+            vec!["install", &tag, "/tmp/upload.apk", "extra"],
+            vec!["install", "--luci-upload=bad", "/tmp/upload.apk"],
+        ] {
+            assert!(parse(&args).is_none());
         }
     }
 

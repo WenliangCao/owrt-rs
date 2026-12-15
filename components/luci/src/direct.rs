@@ -1,5 +1,5 @@
 //! A closed set of cgi-io operations. Never accept an executable, path,
-//! command suffix or session ID from a form. Exec rather than spawn so
+//! unchecked command suffix or session ID from a form. Exec rather than spawn so
 //! uhttpd still owns the timeout and a single streaming response.
 use crate::{
     cgi::{Response, Status},
@@ -82,12 +82,19 @@ impl Operation {
         })
     }
     pub fn stream(self, session: &Session) -> Result<Response, Status> {
-        let command = self.encoded();
-        // One fixed record smaller than PIPE_BUF. The session never appears
-        // in argv, browser markup, a filesystem object, or the environment.
-        let form = format!("sessionid={}&command={command}&stderr=0", session.id);
-        stream("cgi-exec", form)
+        invoke(session, &self.encoded())
     }
+}
+
+pub fn package(session: &Session, cmd: crate::software::Invocation) -> Result<Response, Status> {
+    invoke(session, &cmd.encoded())
+}
+
+fn invoke(session: &Session, command: &str) -> Result<Response, Status> {
+    // One bounded record smaller than PIPE_BUF. The session never appears
+    // in argv, browser markup, a filesystem object, or the environment.
+    let form = format!("sessionid={}&command={command}&stderr=0", session.id);
+    stream("cgi-exec", form)
 }
 
 pub fn backup(session: &Session) -> Result<Response, Status> {

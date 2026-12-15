@@ -1,24 +1,4 @@
 use super::*;
-#[test]
-fn digest_streams_binary_content_and_stops_at_content_length() {
-    let mut input = &b"abc-next-request"[..];
-    let mut sink = Vec::new();
-    let v = digest(&mut input, &mut sink, 3).unwrap();
-    assert_eq!(input, b"-next-request");
-    assert_eq!(sink, b"abc");
-    assert_eq!(v.md5, "900150983cd24fb0d6963f7d28e17f72");
-    assert_eq!(
-        v.sha,
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
-    let bytes = (0..33333).map(|i| (i % 256) as u8).collect::<Vec<_>>();
-    let mut result = Vec::new();
-    let file = digest(bytes.as_slice(), &mut result, bytes.len()).unwrap();
-    assert_eq!(bytes, result);
-    assert_eq!(file.sha, super::super::hex(&Sha256::digest(&bytes)));
-    assert!(digest(bytes.as_slice(), io::sink(), bytes.len() + 1).is_err());
-}
-
 fn test_out(code: i64) -> Output {
     Output {
         code,
