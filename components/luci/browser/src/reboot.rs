@@ -133,6 +133,20 @@ impl Watch {
     }
 }
 
+pub(super) fn reconnect(view: &Element, panel: &Element) -> Result<(), JsValue> {
+    let warning = view
+        .owner_document()
+        .ok_or(JsValue::NULL)?
+        .create_element("p")?;
+    warning.set_class_name("alert-message warning");
+    warning.set_text_content(Some(&label(view, "late")));
+    let target = panel.clone();
+    changes::later(WARNING_MS, move || {
+        let _ = target.append_child(&warning);
+    })?;
+    Watch::start(view)
+}
+
 fn waiting(view: Element, dialog: &Element) -> Result<(), JsValue> {
     let doc = view.owner_document().ok_or(JsValue::NULL)?;
     let panel = doc.create_element("div")?;

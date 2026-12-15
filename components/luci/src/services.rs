@@ -158,7 +158,7 @@ fn reload_cron(bus: &mut impl Call, s: &Session) -> bool {
         .is_ok_and(|reply| reply.get("code") == Some(&Json::Int(0)))
 }
 
-fn normalize(input: &str) -> Result<String, Status> {
+pub(crate) fn normalize(input: &str) -> Result<String, Status> {
     if input.contains('\0') {
         return Err(Status::Bad);
     }

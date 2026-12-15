@@ -15,6 +15,7 @@ path = "src/main.rs"
 owrt-ubus = { path = "../ubus" }
 owrt-uci = { path = "../uci" }
 rustix = { version = "=1.1.6", features = ["rand", "fs"] }
+sha2 = { version = "=0.11.3", default-features = false }
 
 [profile.release]
 opt-level = "s"

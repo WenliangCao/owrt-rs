@@ -2,10 +2,7 @@
 //! retain the UUID > label > path precedence of the installed LuCI view.
 use super::super::render::{actions, description, dropdown_end, messages, row_actions};
 use super::{BTreeSet, Config, FLAGS, Json, Kind, Page, members, offered, text};
-use crate::{
-    overview::{num, size},
-    page::escape,
-};
+use crate::{amount::bytes as amount, overview::num, page::escape};
 use std::fmt::Write as _;
 
 const MOUNT_HELP: &str =
@@ -27,21 +24,6 @@ fn checked(row: &Json, key: &str, default: bool) -> &'static str {
     } else {
         ""
     }
-}
-
-// Match toFixed() on binary half-cent ties, e.g. 3.625 MiB -> 3.63.
-fn amount(n: i64) -> String {
-    let mut value = n as f64;
-    for prefix in ["Ki", "Mi", "Gi", "Ti", "Pi", "Ei"] {
-        if value <= 1024. {
-            break;
-        }
-        value /= 1024.;
-        if value <= 1024. && (value * 100.).fract() == 0.5 {
-            return format!("{:.2} {prefix}B", (value * 100.).round() / 100.);
-        }
-    }
-    size(n)
 }
 
 fn shown(device: &Json, value: Option<&str>) -> String {

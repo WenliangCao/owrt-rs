@@ -25,6 +25,7 @@ pub(crate) struct Request {
     pub origin: Option<String>,
     cookie: String,
     pub body: Vec<u8>,
+    pub upload: Option<(u8, usize)>,
     form: Vec<(String, String)>,
     query_count: usize,
 }
@@ -86,14 +87,30 @@ impl Request {
             "" => 0,
             n => n.parse::<usize>().map_err(|_| Status::Bad)?,
         };
-        if length > MAX_CONTENT {
+        let content = var("CONTENT_TYPE");
+        // Only this exact route accepts a streaming body. uhttpd does not
+        // forward arbitrary custom headers. The first byte selects one of
+        // two upload kinds; the next 32 bytes contain the CSRF token.
+        let streaming = path == crate::flash::PATH
+            && method == "POST"
+            && content.eq_ignore_ascii_case("application/octet-stream");
+        if streaming && (length <= 33 || !var("QUERY_STRING").is_empty()) {
+            return Err(Status::Bad);
+        }
+        if !streaming && length > MAX_CONTENT {
             return Err(Status::TooLarge);
         }
-        let mut body = vec![0; length];
+        let mut body = vec![0; if streaming { 33 } else { length }];
         io::stdin().read_exact(&mut body).map_err(|_| Status::Bad)?;
         let mut form = fields(&var("QUERY_STRING")).ok_or(Status::Bad)?;
         let query_count = form.len();
-        let content = var("CONTENT_TYPE");
+        let upload = if streaming {
+            let token = std::str::from_utf8(&body[1..]).map_err(|_| Status::Bad)?;
+            form.push(("token".to_owned(), token.to_owned()));
+            Some((body[0], length - 33))
+        } else {
+            None
+        };
         if method == "POST"
             && content.split(';').next().is_some_and(|s| {
                 s.trim()
@@ -115,6 +132,7 @@ impl Request {
             body,
             form,
             query_count,
+            upload,
         })
     }
 

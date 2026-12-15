@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod amount;
 mod apply;
 mod assets;
 mod bus;
@@ -13,6 +14,7 @@ mod channel;
 mod config;
 mod direct;
 mod firewall;
+mod flash;
 mod gateway;
 mod graph;
 mod html;
@@ -133,6 +135,13 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if route.path == firewall::NFT && req.method == "POST" {
         return firewall::read(&mut bus, &session, req);
     }
+    if route.path == flash::PATH {
+        match req.method.as_str() {
+            "POST" => return flash::submit(&page, req, &mut bus, &session, route.writable),
+            "GET" => {}
+            _ => return Err(Status::Method),
+        }
+    }
     if route.path == reboot::PATH {
         if req.method == "POST" {
             return reboot::submit(req, &mut bus, &session, route.writable);
@@ -229,6 +238,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         access.view(&page, &mut bus, &session, route.writable)?
     } else {
         match route.path.as_str() {
+            flash::PATH => flash::view(&page, &mut bus, &session, route.writable)?,
             repokeys::PATH => repokeys::view(&page, &mut bus, &session, route.writable)?,
             sshkeys::PATH => sshkeys::view(&page, &mut bus, &session, route.writable)?,
             identity::PATH => identity::view(&page, &session, route.writable),

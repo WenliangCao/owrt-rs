@@ -86,22 +86,49 @@ impl Operation {
         // One fixed record smaller than PIPE_BUF. The session never appears
         // in argv, browser markup, a filesystem object, or the environment.
         let form = format!("sessionid={}&command={command}&stderr=0", session.id);
-        let (reader, mut writer) = io::pipe().map_err(|_| Status::Unavailable)?;
-        writer
-            .write_all(form.as_bytes())
-            .map_err(|_| Status::Unavailable)?;
-        drop(writer);
-        let _ = Command::new("/www/cgi-bin/cgi-exec")
-            .env_clear()
-            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-            .env("SCRIPT_NAME", "/cgi-bin/cgi-exec")
-            .env("REQUEST_METHOD", "POST")
-            .env("CONTENT_TYPE", "application/x-www-form-urlencoded")
-            .env("CONTENT_LENGTH", form.len().to_string())
-            .stdin(reader)
-            .exec();
-        Err(Status::Unavailable)
+        stream("cgi-exec", form)
     }
+}
+
+pub fn backup(session: &Session) -> Result<Response, Status> {
+    stream("cgi-backup", format!("sessionid={}", session.id))
+}
+
+// The id is selected from the current MTD inventory. Never take the
+// download path or Content-Disposition header from a form.
+pub fn block(session: &Session, id: u32, name: &str) -> Result<Response, Status> {
+    if name.len() > 255
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err(Status::Bad);
+    }
+    stream(
+        "cgi-download",
+        format!(
+            "sessionid={}&path=/dev/mtdblock{id}&filename={name}",
+            session.id
+        ),
+    )
+}
+
+fn stream(entry: &str, form: String) -> Result<Response, Status> {
+    let (reader, mut writer) = io::pipe().map_err(|_| Status::Unavailable)?;
+    writer
+        .write_all(form.as_bytes())
+        .map_err(|_| Status::Unavailable)?;
+    drop(writer);
+    let _ = Command::new(format!("/www/cgi-bin/{entry}"))
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("SCRIPT_NAME", format!("/cgi-bin/{entry}"))
+        .env("REQUEST_METHOD", "POST")
+        .env("CONTENT_TYPE", "application/x-www-form-urlencoded")
+        .env("CONTENT_LENGTH", form.len().to_string())
+        .stdin(reader)
+        .exec();
+    Err(Status::Unavailable)
 }
 
 #[cfg(test)]

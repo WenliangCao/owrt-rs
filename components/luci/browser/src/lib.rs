@@ -4,11 +4,14 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "../../src/amount.rs"]
+mod amount;
 mod changes;
 mod channel;
 #[path = "../../src/system/check.rs"]
 mod check;
 mod firewall;
+mod flash;
 mod graph;
 #[path = "../../src/html.rs"]
 mod html;
@@ -179,6 +182,7 @@ pub fn start() -> Result<(), JsValue> {
     sshkeys::activate(&doc)?;
     repokeys::activate(&doc)?;
     reboot::activate(&doc)?;
+    flash::activate(&window, &doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {
         tabs::attach(&window, route)?;

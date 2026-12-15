@@ -229,7 +229,10 @@ impl Page<'_> {
             }
         }
         out.push_str(r#"</ul><div id="indicators" class="pull-right">"#);
-        let deferred = route.path == crate::reboot::PATH;
+        let deferred = matches!(
+            route.path.as_str(),
+            crate::reboot::PATH | crate::flash::PATH
+        );
         if deferred
             || matches!(
                 route.path.as_str(),

@@ -19,6 +19,7 @@ web-sys = { version = "=0.3.107", features = [
   "Storage", "NodeList", "Location", "XmlHttpRequest", "XmlHttpRequestEventTarget",
   "HtmlTemplateElement", "DocumentFragment", "DomParser", "SupportedType", "DomTokenList", "KeyboardEvent", "DomRect", "UrlSearchParams",
   "Url", "RequestInit", "RequestCredentials", "ReferrerPolicy", "AbortSignal", "Response", "ReadableStream", "ReadableStreamDefaultReader",
+  "HtmlInputElement", "HtmlSelectElement", "HtmlTextAreaElement", "HtmlFormElement", "ProgressEvent", "XmlHttpRequestUpload",
   "FileReader", "File", "FileList", "DataTransfer", "DragEvent", "Blob",
 ] }
 
