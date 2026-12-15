@@ -83,7 +83,8 @@ static void *irq_data;
 static size_t events, expected, checks, allocations, fail_at, live, peak, allocated, high_at;
 static size_t images, stats_calls, timeout_calls, masks, downloads, last_state_size;
 static bool rust, compare, capable = true, busy, no_reply, bad_reset, bad_boot;
-static bool post_during_ack;
+static bool post_during_ack, mt7986;
+static u32 ilm = 0x151e0000, reset_mask = 32;
 static bool stale_response, fail_notify, bad_image, no_irq, v3, emit_on_kick, invalid_tail;
 static u32 cursor, requests, responses, stats_value, irq_count;
 static struct mtk_wed_mcu_hdr last_hdr;
@@ -213,7 +214,7 @@ static void notice(const char *format, ...)
 }
 #define dev_notice(d,...) notice(__VA_ARGS__)
 #define of_node_put(np) ((void)(np))
-#define of_device_is_compatible(np,name) (!v3 && !strcmp(name,"mediatek,mt7981-wed"))
+#define of_device_is_compatible(np,name) (!v3 && !mt7986 && !strcmp(name,"mediatek,mt7981-wed"))
 #define syscon_regmap_lookup_by_phandle(np,name) ((name) ? &boot : &ccif)
 #define irq_of_parse_and_map(np,n) 9
 #define resource_size(res) ((res)->size)
@@ -237,7 +238,7 @@ static int of_property_match_string(struct device_node *node, const char *prop, 
 static int of_address_to_resource(struct device_node *np, int n, struct resource *res)
 {
 	assert(np->index == 3 && n == 0);
-	*res = (struct resource){ 0x151e0000, 0x8000 };
+	*res = (struct resource){ ilm, 0x8000 };
 	return 0;
 }
 #define devm_ioremap(d,start,len) ((void *)(uintptr_t)(start))
@@ -252,7 +253,12 @@ static void memcpy_toio(void *dst, const u8 *src, size_t len)
 }
 static int request_firmware(const struct firmware **out, const char *name, struct device *device)
 {
-	assert(!strcmp(name, v3 ? MT7988_FIRMWARE_WO0 : MT7981_FIRMWARE_WO));
+	const char *expected_name = MT7981_FIRMWARE_WO;
+	if (mt7986)
+		expected_name = hw.index ? MT7986_FIRMWARE_WO1 : MT7986_FIRMWARE_WO0;
+	if (v3)
+		expected_name = hw.index ? MT7988_FIRMWARE_WO1 : MT7988_FIRMWARE_WO0;
+	assert(!strcmp(name, expected_name));
 	*out = &fw;
 	images++;
 	return 0;
@@ -307,7 +313,7 @@ static void dma_free_coherent(struct device *device, size_t len, void *ptr, u64 
 	u32 dir = ((u32)addr - 0xa00000u) / 8192u;
 	assert(dir < 2 && ring[dir] && ring[dir] == ptr);
 	assert(!irq_fn && !scheduled);
-	assert(!rust || !(boot.regs[0x50 / 4] & 32));
+	assert(!rust || !(boot.regs[0x50 / 4] & reset_mask));
 	free(ring[dir]);
 	ring[dir] = NULL;
 }
@@ -788,8 +794,80 @@ static void failure_and_recovery(void)
 	bad_reset = false;
 	detach();
 }
-int main(void)
+/* Separate process per SoC boot. Compare cold attachment for each WO. Then
+ * attach each pair in both orders, sharing the driver's loader state. */
+static void boot_fixture(int soc, unsigned int index, const char *path, bool second)
 {
+	mt7986 = soc == 7986;
+	v3 = soc == 7988;
+	assert(index == 0 || mt7986 || v3);
+	assert(index <= 1 || (v3 && index == 2));
+	ilm = 0x151e0000 + index * (v3 ? 0x100000 : 0x10000);
+	if (mt7986) {
+		ram[0].base = 0x4fd00000 + index * 0x40000;
+		ram[1].base = 0x4fd80000;
+	}
+	if (v3) {
+		ram[0].base = 0x4f600000 + index * 0x40000;
+		ram[1] = (struct reserved_mem){ 0x4f700000, 0x800000 };
+	}
+	reset_mask = mt7986 && index ? 1 : 32;
+	u32 entry = mt7986 && index ? 0x64 : 0x60;
+	u32 neighbour = reset_mask == 1 ? 32 : 1;
+	FILE *f = fopen(path, "rb");
+	assert(f && !fseek(f, 0, SEEK_END));
+	long len = ftell(f);
+	assert(len > 0 && len <= 2455072 && !fseek(f, 0, SEEK_SET));
+	u8 *bytes = malloc(len);
+	assert(bytes && fread(bytes, 1, len, f) == (size_t)len && !fclose(f));
+	for (unsigned int mode = 0; mode < 2; mode++) {
+		rust = mode;
+		prepare();
+		fw = (struct firmware){ bytes, len };
+		hw.index = index;
+		boot.regs[0x50 / 4] = neighbour;
+		compare = !second && index < 2;
+		int err = (rust ? mtk_wed_wo_init : orig_init)(&hw);
+		if (index == 2) {
+			/* No supplied image targets WO2's dedicated ILM and EMI. */
+			assert(err == -EINVAL && downloads == 0);
+		} else if (second && !rust) {
+			/* The C loader retains the other WO's EMI window. It already
+			 * wrote the ILM section before discovering the mismatch. */
+			assert(err == -EINVAL && downloads == 1);
+		} else {
+			assert(!err && !images && downloads == (second || v3 ? 2 : 3));
+			assert(boot.regs[entry / 4] == ram[0].base >> 16);
+			assert(boot.regs[0x50 / 4] == (reset_mask | neighbour));
+			if (!rust)
+				expected = events;
+			else if (compare)
+				assert(events == expected);
+		}
+		printf("WO MT%d #%u %s %s loader rc=%d copies=%zu events=%zu\n",
+		       soc, index, second ? "second" : "cold", rust ? "Rust" : "C",
+		       err, downloads, events);
+		compare = false;
+		if (hw.wed_wo)
+			detach();
+		assert(!live && !allocated && !images && !irq_fn && !scheduled);
+		if (rust)
+			assert(boot.regs[0x50 / 4] == neighbour);
+	}
+	free(bytes);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc != 1) {
+		assert(argc == 4 || argc == 5);
+		int soc = atoi(argv[1]);
+		unsigned int index = atoi(argv[2]);
+		boot_fixture(soc, index, argv[3], false);
+		if (argc == 5)
+			boot_fixture(soc, index ^ 1, argv[4], true);
+		return 0;
+	}
 	differential();
 	ack_race();
 	rust = true;

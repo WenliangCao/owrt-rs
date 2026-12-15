@@ -7,6 +7,11 @@ if [ -n "${2-}" ]; then
     export WO_IMAGE
     printf '%s  %s\n' 2d69d4cb56d4808727e8ab1bf9a9abfc61657f9803c284bf39017f1872af9dd1 "$WO_IMAGE" | sha256sum -c -
 fi
+case ${3-} in
+    '') set -- ;;
+    --rust-asan) set -- -Zsanitizer=address ;;
+    *) echo 'Unexpected argument' >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
@@ -43,8 +48,23 @@ else
 fi
 verify_cargo
 rustc --edition=2024 --crate-type=lib --emit=obj -Dwarnings -C panic=abort -C opt-level=2 \
-    wrapper.rs -o "$out/wo.o"
+    "$@" wrapper.rs -o "$out/wo.o"
 cc -std=gnu11 -O2 -Wall -Werror -pthread -I"$out" -I.. -fsanitize=address,undefined \
     -fno-sanitize-recover=all -fno-omit-frame-pointer fixture.c "$out/wo.o" -o "$out/check"
-verify_cargo
-"$out/check"
+run_fixture() {
+    verify_cargo
+    "$out/check" "$@"
+}
+run_fixture
+if [ -n "${WO_IMAGE-}" ]; then
+    run_fixture 7981 0 "$WO_IMAGE"
+fi
+if [ -n "${WO_IMAGES-}" ]; then
+    for soc in 7986 7988; do
+        first=$WO_IMAGES/mt${soc}_wo_0.bin
+        second=$WO_IMAGES/mt${soc}_wo_1.bin
+        run_fixture "$soc" 0 "$first" "$second"
+        run_fixture "$soc" 1 "$second" "$first"
+    done
+    run_fixture 7988 2 "$WO_IMAGES/mt7988_wo_1.bin"
+fi
