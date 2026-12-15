@@ -28,6 +28,7 @@ mod menu;
 mod overview;
 mod packages;
 mod page;
+mod peer;
 mod processes;
 mod reboot;
 mod repokeys;
@@ -129,6 +130,13 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     };
     if !route.allowed {
         return Err(Status::Forbidden);
+    }
+    if route.path == "admin/network/network" && req.method == "POST" && req.value("peer").is_some()
+    {
+        if req.submission(&session.token, "peer")? != "1" {
+            return Err(Status::Bad);
+        }
+        return direct::Operation::Peer.stream(&session);
     }
     if matches!(
         route.path.as_str(),
@@ -407,6 +415,9 @@ fn main() -> io::Result<ExitCode> {
     if name == direct::WRAPPER {
         logs::run_wrapper()?;
         return Ok(ExitCode::SUCCESS);
+    }
+    if name == peer::ENTRY {
+        return peer::run(args);
     }
     if name == packages::ENTRY {
         return packages::run(args);

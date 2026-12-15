@@ -118,12 +118,7 @@ pub(super) fn saved(body: &str, action: Option<Action>) -> Result<(), JsValue> {
     let Some(action) = action.filter(|_| !body.is_empty()) else {
         return window()?.location().reload();
     };
-    let dialog = install_review(body)?;
-    if action == Action::Checked && dialog.query_selector("#connectivity")?.is_some() {
-        present(&dialog, "#connectivity")
-    } else {
-        submit(dialog, action)
-    }
+    guarded(install_review(body)?, action)
 }
 
 pub(super) fn edit_status(
@@ -327,6 +322,108 @@ fn countdown(dialog: Element, deadline: f64) -> Result<(), JsValue> {
         later(1000, move || {
             let _ = countdown(dialog, deadline);
         })?;
+    }
+    Ok(())
+}
+
+fn parse_path(code: u16, body: &str) -> Option<Vec<String>> {
+    if code != 200 {
+        return None;
+    }
+    let data = JSON::parse(body).ok()?;
+    if !js_sys::Array::is_array(&data) {
+        return None;
+    }
+    let names: Vec<_> = js_sys::Array::from(&data)
+        .iter()
+        .map(|v| {
+            v.as_string().filter(|s| {
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        })
+        .collect::<Option<_>>()?;
+    (!names.is_empty()).then_some(names)
+}
+
+// Never carry this result across user actions: routes can change while a
+// dialog is open. No session IDs, addresses or destinations come from JS.
+pub(super) fn inlet(
+    token: &str,
+    done: impl FnOnce(Option<Vec<String>>) + 'static,
+) -> Result<(), JsValue> {
+    let token = String::from(encode_uri_component(token));
+    post(
+        "/cgi-bin/luci/admin/network/network",
+        &format!("peer=1&token={token}"),
+        5000,
+        move |code, body| done(parse_path(code, &body)),
+    )
+}
+
+// Keep the name in the surrounding text run. An inline span changes
+// glyph shaping near quotes. Only the emphasis is markup; neither the
+// translation nor the interface name is parsed as HTML.
+fn describe_path(warning: &Element, name: &str) -> Result<(), JsValue> {
+    let paragraph = child(warning, "p")?;
+    let template = attribute(&paragraph, "data-message")?;
+    if let Some((before, rest)) = template.split_once("<strong>")
+        && let Some((middle, end)) = rest.split_once("</strong>")
+    {
+        paragraph.set_text_content(Some(&before.replace("%h", name)));
+        let emphasis = document()?.create_element("strong")?;
+        emphasis.set_text_content(Some(&middle.replace("%h", name)));
+        paragraph.append_child(&emphasis)?;
+        paragraph.insert_adjacent_text("beforeend", &end.replace("%h", name))?;
+    } else {
+        paragraph.set_text_content(Some(&template.replace("%h", name)));
+    }
+    Ok(())
+}
+
+fn guarded(dialog: Element, action: Action) -> Result<(), JsValue> {
+    if action != Action::Checked {
+        return submit(dialog, action);
+    }
+    let Some(warning) = dialog.query_selector("#connectivity")? else {
+        return submit(dialog, action);
+    };
+    if dialog.has_attribute("data-busy") {
+        return Ok(());
+    }
+    let token = attribute(&dialog, "data-token")?;
+    let candidates = attribute(&warning, "data-candidates")?;
+    let fallback = candidates
+        .split_ascii_whitespace()
+        .next()
+        .ok_or(JsValue::NULL)?;
+    describe_path(&warning, fallback)?;
+    dialog.set_attribute("data-busy", "")?;
+    status(&dialog, "apply", "")?;
+    let target = dialog.clone();
+    if inlet(&token, move |names| {
+        if !target.is_connected() || target.remove_attribute("data-busy").is_err() {
+            return;
+        }
+        if let Some(names) = &names {
+            let selected = names.iter().find(|name| {
+                candidates
+                    .split_ascii_whitespace()
+                    .any(|s| s == name.as_str())
+            });
+            let Some(name) = selected else {
+                let _ = submit(target, Action::Checked);
+                return;
+            };
+            let _ = describe_path(&warning, name);
+        }
+        let _ = present(&target, "#connectivity");
+    })
+    .is_err()
+    {
+        dialog.remove_attribute("data-busy")?;
+        present(&dialog, "#connectivity")?;
     }
     Ok(())
 }
@@ -645,10 +742,7 @@ fn click(doc: &Document, target: &Element) -> Result<(), JsValue> {
     match attribute(&button, "data-action")?.as_str() {
         "close" => close(&dialog),
         "apply" => match combo(&button, target)? {
-            Some(Action::Checked) if dialog.query_selector("#connectivity")?.is_some() => {
-                present(&dialog, "#connectivity")
-            }
-            Some(action) => submit(dialog, action),
+            Some(action) => guarded(dialog, action),
             None => Ok(()),
         },
         "checked" => submit(dialog, Action::Checked),

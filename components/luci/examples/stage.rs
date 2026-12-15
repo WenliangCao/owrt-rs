@@ -84,7 +84,7 @@ fn main() -> io::Result<()> {
     fs::set_permissions(cgi.join("luci"), fs::Permissions::from_mode(0o755))?;
     let helpers = output.join("usr/libexec");
     fs::create_dir_all(&helpers)?;
-    for name in ["syslog-wrapper", "package-manager-call"] {
+    for name in ["syslog-wrapper", "package-manager-call", "luci-peeraddr"] {
         fs::hard_link(cgi.join("luci"), helpers.join(name))?;
     }
     Ok(())

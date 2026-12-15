@@ -19,6 +19,7 @@
 | 交换机 | [详细记录](../luci-switch/README.md) | [0090](../../decisions/0090-luci-switch.md) |
 | DNS | [详细记录](../luci-dns/README.md) | [0091](../../decisions/0091-luci-dns.md) |
 | DHCP | [详细记录](../luci-dhcp/README.md) | [0092](../../decisions/0092-luci-dhcp.md) |
+| 管理连接 | [详细记录](../luci-peer/README.md) | [0093](../../decisions/0093-luci-peer.md) |
 
 ## 原有验收索引
 

@@ -12,9 +12,10 @@ name = "luci-rs"
 path = "src/main.rs"
 
 [dependencies]
+owrt-netifd = { path = "../netifd" }
 owrt-ubus = { path = "../ubus" }
 owrt-uci = { path = "../uci" }
-rustix = { version = "=1.1.6", features = ["rand", "fs"] }
+rustix = { version = "=1.1.6", features = ["rand", "fs", "net"] }
 sha2 = { version = "=0.11.3", default-features = false }
 
 [profile.release]

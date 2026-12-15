@@ -40,6 +40,7 @@ impl Table {
 }
 #[derive(Clone, Copy)]
 pub enum Operation {
+    Peer,
     SystemLog,
     KernelLog,
     Ruleset,
@@ -65,6 +66,7 @@ impl Stack {
 impl Operation {
     fn encoded(self) -> Cow<'static, str> {
         Cow::Borrowed(match self {
+            Self::Peer => PEER,
             Self::Restart => "/etc/init.d/firewall%20restart",
             Self::List(stack, table) => {
                 return Cow::Owned(format!(
@@ -97,6 +99,8 @@ pub fn diagnostic(
     exec(session, cmd.encoded(), true)
 }
 
+const PEER: &str = "/usr/libexec/luci-peeraddr%20--guard";
+
 fn exec(session: &Session, command: &str, stderr: bool) -> Result<Response, Status> {
     // One bounded record smaller than PIPE_BUF. The session never appears
     // in argv, browser markup, a filesystem object, or the environment.
@@ -105,11 +109,11 @@ fn exec(session: &Session, command: &str, stderr: bool) -> Result<Response, Stat
         session.id,
         u8::from(stderr)
     );
-    stream("cgi-exec", form)
+    stream(Entry::Exec(command), form)
 }
 
 pub fn backup(session: &Session) -> Result<Response, Status> {
-    stream("cgi-backup", format!("sessionid={}", session.id))
+    stream(Entry::Backup, format!("sessionid={}", session.id))
 }
 
 // The id is selected from the current MTD inventory. Never take the
@@ -123,7 +127,7 @@ pub fn block(session: &Session, id: u32, name: &str) -> Result<Response, Status>
         return Err(Status::Bad);
     }
     stream(
-        "cgi-download",
+        Entry::Download,
         format!(
             "sessionid={}&path=/dev/mtdblock{id}&filename={name}",
             session.id
@@ -131,14 +135,37 @@ pub fn block(session: &Session, id: u32, name: &str) -> Result<Response, Status>
     )
 }
 
-fn stream(entry: &str, form: String) -> Result<Response, Status> {
+enum Entry<'a> {
+    Exec(&'a str),
+    Backup,
+    Download,
+}
+
+fn stream(target: Entry<'_>, form: String) -> Result<Response, Status> {
+    let entry = match target {
+        Entry::Exec(_) => "cgi-exec",
+        Entry::Backup => "cgi-backup",
+        Entry::Download => "cgi-download",
+    };
     let (reader, mut writer) = io::pipe().map_err(|_| Status::Unavailable)?;
     writer
         .write_all(form.as_bytes())
         .map_err(|_| Status::Unavailable)?;
     drop(writer);
-    let _ = Command::new(format!("/www/cgi-bin/{entry}"))
-        .env_clear()
+    let mut cgi = Command::new(format!("/www/cgi-bin/{entry}"));
+    cgi.env_clear();
+    if let Entry::Exec(PEER) = target {
+        // Only trusted CGI transport addresses. No cookies, headers or form
+        // values are inherited. Keep the cgi-io and file ACLs authoritative.
+        for key in ["REMOTE_ADDR", "SERVER_ADDR"] {
+            if let Ok(value) = std::env::var(key)
+                && value.parse::<std::net::IpAddr>().is_ok()
+            {
+                cgi.env(key, value);
+            }
+        }
+    }
+    let _ = cgi
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .env("SCRIPT_NAME", format!("/cgi-bin/{entry}"))
         .env("REQUEST_METHOD", "POST")
@@ -163,6 +190,7 @@ mod tests {
                 Operation::List(Stack::V6, Table::Raw),
                 "/usr/sbin/ip6tables --line-numbers -w -nvxL -t raw",
             ),
+            (Operation::Peer, "/usr/libexec/luci-peeraddr --guard"),
             (Operation::Restart, "/etc/init.d/firewall restart"),
             (Operation::SystemLog, "/usr/libexec/syslog-wrapper"),
             (Operation::KernelLog, "/bin/dmesg -r"),

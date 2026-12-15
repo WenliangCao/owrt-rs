@@ -84,7 +84,7 @@ impl Review {
         };
         let mut count = 0;
         let mut list = String::new();
-        let mut warning = None;
+        let mut warnings = Vec::new();
         for (name, changes) in packages {
             let entries = changes.as_array()?;
             if entries.is_empty() {
@@ -107,8 +107,8 @@ impl Review {
                         .and_then(Json::as_str)
                         .zip(edit.get(2).and_then(Json::as_str));
                 }
-                if warning.is_none() && affected(name, edit) {
-                    warning = edit.get(1).and_then(Json::as_str);
+                if affected(name, edit) {
+                    warnings.push(edit.get(1)?.as_str()?);
                 }
                 count += 1;
             }
@@ -151,13 +151,13 @@ impl Review {
             page.t("Apply unchecked"),
             page.t("Revert")
         );
-        if let Some(iface) = warning {
-            // Do not execute luci-peeraddr or infer a safe route from
-            // incomplete network data. Warn conservatively for these edits.
-            let message=page.t("Changes have been made to the existing connection via \"%h\". This could inhibit access to this device. Any IP change requires <strong>connecting to the new IP</strong> within %d seconds to retain the changes.").replace("&lt;strong&gt;","<strong>").replace("&lt;/strong&gt;","</strong>").replace("%d",&cfg.rollback().max(90).to_string()).replace("%h",&escape(iface));
+        warnings.dedup();
+        if !warnings.is_empty() {
+            let candidates = escape(&warnings.join(" "));
+            let message=page.t("Changes have been made to the existing connection via \"%h\". This could inhibit access to this device. Any IP change requires <strong>connecting to the new IP</strong> within %d seconds to retain the changes.").replace("%d",&cfg.rollback().max(90).to_string());
             let _ = write!(
                 dialog,
-                r#"<div hidden class="modal alert-message warning" id="connectivity"><h4>{}</h4><p>{message}</p><div class="button-row"><button type="button" class="btn cbi-button" data-action="close">{}</button> <button type="button" class="btn cbi-button-action important" data-action="checked">{}</button> <button type="button" class="btn cbi-button-negative important" data-action="unchecked">{}</button></div></div>"#,
+                r#"<div hidden class="modal alert-message warning" id="connectivity" data-candidates="{candidates}"><h4>{}</h4><p data-message="{message}"></p><div class="button-row"><button type="button" class="btn cbi-button" data-action="close">{}</button> <button type="button" class="btn cbi-button-action important" data-action="checked">{}</button> <button type="button" class="btn cbi-button-negative important" data-action="unchecked">{}</button></div></div>"#,
                 page.t("Connectivity change"),
                 page.t("Cancel"),
                 page.t("Apply checked"),
@@ -224,6 +224,23 @@ mod tests {
             "<var><ins>uci set dhcp.@host[-1].name=<strong>'&lt;a&gt;&amp;&#39;&quot;&#39;&quot;&#39;'</strong></ins></var>"
         );
         assert!(!html.contains("<a>"));
+    }
+    #[test]
+    fn connectivity_preflight_follows_the_network_change_filter() {
+        for (op, key, value, expected) in [
+            ("set", "disabled", "1", true),
+            ("set", "disabled", "0", false),
+            ("set", "proto", "static", true),
+            ("set", "ipaddr", "192.0.2.1", true),
+            ("set", "netmask", "255.255.255.0", true),
+            ("set", "metric", "9", false),
+            ("remove", "ipaddr", "", false),
+            ("add", "proto", "static", false),
+        ] {
+            let edit = [op, "uplink", key, value].map(crate::bus::string);
+            assert_eq!(affected("network", &edit), expected);
+            assert!(!affected("dhcp", &edit));
+        }
     }
     #[test]
     fn malformed_journal_is_not_a_partial_change_list() {
