@@ -14,3 +14,4 @@ a19e7e20d6646067cd694d69deacc3f0150ec9e5b4300d0c56f9cd9cdfa12421  etc/init.d/rad
 28cec01c991c59a158aa5e4c75b05b987a2842e3bbf431317a4f890349ae6887  usr/sbin/ntpd-hotplug
 a684596526de45c920382086413542ede5447bc153a99dccca7873c56e62a43e  etc/init.d/packet_steering
 f3621cb1b931cdff9f5359f9de043370f4c0014771a893a0f9324a4633026e60  usr/libexec/network/packet-steering.uc
+f87e3c58bf1eb78a6eb52643ef974ba6f2eddbfa103b5acb333bb77d53c534b9  etc/init.d/uhttpd

@@ -34,6 +34,7 @@ pub fn define(spec: Spec, script: &str, trace: bool, boot: bool) -> io::Result<B
         Unit::UbiHealth => ubi(&mut reg, &load("ubihealthd")?)?,
         Unit::Cron => cron(&mut reg, &load("system")?)?,
         Unit::Wpad => wpad(&mut reg)?,
+        Unit::Httpd => crate::uhttpd::register(&mut reg)?,
         Unit::System => crate::system::system(&mut reg)?,
         Unit::Log => crate::log::register(&mut reg, boot)?,
         Unit::Gpio => crate::system::gpio(&mut reg)?,
@@ -302,6 +303,51 @@ mod tests {
         let command = instance.get("command").and_then(Json::as_array).unwrap();
         assert_eq!(command[4].as_str(), Some(""));
         assert_eq!(command.last().and_then(Json::as_str), Some("Atlas"));
+        Ok(())
+    }
+    #[test]
+    fn httpd_command_fields_and_reload_delays_stay_ordered() -> io::Result<()> {
+        let mut reg = builder("uhttpd");
+        let mut http = section(
+            "main",
+            "uhttpd",
+            &[
+                ("config", "/etc/custom.conf"),
+                ("home", "/www"),
+                ("listen_http", "0.0.0.0:80 [::]:80"),
+                ("rfc1918_filter", "yes"),
+                ("no_symlinks", "no"),
+            ],
+        );
+        http.options.push(Opt {
+            name: "index_page".into(),
+            value: OptionValue::List(vec!["a.htm".into(), "b.htm".into()]),
+        });
+        crate::uhttpd::define(
+            &mut reg,
+            &[section("off", "uhttpd", &[("enabled", "0")]), http],
+            &[section("sys", "system", &[("hostname", "Example router")])],
+        )?;
+        let expected = owrt_ubus::json::parse(
+            r#"{
+                "name":"uhttpd","script":"/etc/init.d/uhttpd",
+                "instances":{"instance1":{
+                    "respawn":["3600","5","5"],"stderr":true,
+                    "command":["/usr/sbin/uhttpd","-f","-h","/www","-r","Example router",
+                        "-c","/etc/custom.conf","-n","3","-R","-p","0.0.0.0:80",
+                        "-p","[::]:80","-I","a.htm","-I","b.htm"]
+                }},
+                "triggers":[
+                    ["config.change",["if",["eq","package","uhttpd"],["run_script","/etc/init.d/uhttpd","reload"]],1000],
+                    ["acme.renew",[["run_script","/etc/init.d/uhttpd","reload"]],5000]
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            reg.finish()?.payload(),
+            owrt_ubus::convert::object_to_payload(&expected)
+        );
         Ok(())
     }
 }

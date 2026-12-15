@@ -23,6 +23,7 @@ pub enum Unit {
     Track,
     Steering,
     Ntp,
+    Httpd,
 }
 
 #[derive(Clone, Copy)]
@@ -75,6 +76,7 @@ pub const UNITS: &[Spec] = &[
     Spec::new(Unit::Radius, "radius", 30, None),
     Spec::new(Unit::Odhcpd, "odhcpd", 35, Some(85)),
     Spec::new(Unit::Cron, "cron", 50, None),
+    Spec::new(Unit::Httpd, "uhttpd", 50, None),
     Spec::new(Unit::Seed, "urandom_seed", 99, None),
     Spec::new(Unit::UbiHealth, "ubihealthd", 99, None),
 ];

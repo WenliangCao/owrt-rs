@@ -11,6 +11,7 @@ mod ntp;
 mod steering;
 mod system;
 mod track;
+mod uhttpd;
 mod units;
 mod wire;
 

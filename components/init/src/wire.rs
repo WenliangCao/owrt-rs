@@ -80,7 +80,8 @@ pub struct Registration {
 }
 
 struct Trigger {
-    event: &'static str,
+    event: String,
+    delay_ms: u32,
     test: Option<(&'static str, String)>,
     command: Vec<String>,
 }
@@ -108,6 +109,16 @@ impl Registration {
         command: &[&str],
         extra: impl FnOnce(&mut BlobBuf),
     ) -> io::Result<()> {
+        self.ordered_instance(name, command, |_| {}, extra)
+    }
+
+    pub fn ordered_instance(
+        &mut self,
+        name: &str,
+        command: &[&str],
+        before: impl FnOnce(&mut BlobBuf),
+        extra: impl FnOnce(&mut BlobBuf),
+    ) -> io::Result<()> {
         if name.len() > u16::MAX as usize
             || name.contains('\0')
             || command.is_empty()
@@ -129,6 +140,7 @@ impl Registration {
         if self.trace {
             self.buf.msg_bool("trace", true);
         }
+        before(&mut self.buf);
         strings(&mut self.buf, "command", command);
         extra(&mut self.buf);
         self.buf.msg_close(instance);
@@ -147,8 +159,17 @@ impl Registration {
         command: Vec<String>,
     ) {
         self.triggers.push(Trigger {
-            event,
+            event: event.to_owned(),
+            delay_ms: 1000,
             test: test.map(|(key, value)| (key, value.to_owned())),
+            command,
+        });
+    }
+    pub fn raw(&mut self, event: String, delay_ms: u32, command: Vec<String>) {
+        self.triggers.push(Trigger {
+            event,
+            delay_ms,
+            test: None,
             command,
         });
     }
@@ -168,7 +189,7 @@ impl Registration {
         let triggers = b.msg_open_array("triggers");
         for t in self.triggers {
             let item = b.msg_open_array("");
-            b.msg_string("", t.event);
+            b.msg_string("", &t.event);
             let expression = b.msg_open_array("");
             if let Some((key, value)) = t.test {
                 b.msg_string("", "if");
@@ -181,7 +202,7 @@ impl Registration {
             }
             b.msg_close(run);
             b.msg_close(expression);
-            b.msg_u32("", 1000);
+            b.msg_u32("", t.delay_ms);
             b.msg_close(item);
             if b.payload().len() >= MAX_MSGLEN {
                 return Err(Error::other("too many triggers"));
