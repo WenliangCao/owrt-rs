@@ -11,6 +11,7 @@ pub(crate) const EHWPOISON: i32 = -133;
 unsafe extern "C" {
     fn wed_rs_hw_lock();
     fn wed_rs_hw_unlock();
+    fn wed_linux_flow_id(dev: Raw) -> i32;
     fn wed_linux_claim(dev: Raw) -> i32;
     fn wed_linux_unclaim(dev: Raw, error: i32);
     fn wed_linux_attached(index: i32) -> Raw;
@@ -153,6 +154,14 @@ fn fe_reset(complete: bool) {
     }
 }
 
+// The WLAN token wait can overlap a failing SER. An abort masks the
+// hardware itself. Undo a concurrent rearm that raced past that write.
+fn refresh_irq(d: &Device<'_>) -> Result<(), i32> {
+    d.available()?;
+    hw::set_ext_int(d, true);
+    d.available().inspect_err(|_| hw::set_ext_int(d, false))
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn mtk_wed_flow_add(index: i32) -> i32 {
     let registry = Registry::lock();
@@ -162,8 +171,11 @@ extern "C" fn mtk_wed_flow_add(index: i32) -> i32 {
     if let Err(error) = d.available() {
         return error;
     }
+    // SAFETY: the registry pins a unique nonnegative binding ID. PPE stores
+    // it in the existing 8-byte software flow header until rollback/destroy.
+    let id = unsafe { wed_linux_flow_id(d.raw()) };
     if !d.can_offload() {
-        return 0;
+        return id;
     }
     let flows = d.flows();
     let Some(next) = flows.checked_add(1) else {
@@ -173,23 +185,29 @@ extern "C" fn mtk_wed_flow_add(index: i32) -> i32 {
         let result = d.enable_offload();
         if result != 0 {
             d.disable_offload();
-            hw::set_ext_int(&d, true);
+            let _ = refresh_irq(&d);
             return if result > 0 { ETIMEDOUT } else { result };
         }
     }
     d.set_flows(next);
-    if flows == 0 {
-        hw::set_ext_int(&d, true);
+    if flows == 0 && let Err(error) = refresh_irq(&d) {
+        d.set_flows(0);
+        d.disable_offload();
+        return error;
     }
-    0
+    id
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn mtk_wed_flow_remove(index: i32) {
+extern "C" fn mtk_wed_flow_remove(id: i32) {
     let registry = Registry::lock();
-    let Some(d) = registry.attached(index) else {
+    let Some(d) = registry.attached(id & 3) else {
         return;
     };
+    // SAFETY: the same registry guard protects lookup and comparison.
+    if unsafe { wed_linux_flow_id(d.raw()) } != id {
+        return;
+    }
     let flows = d.flows();
     if flows == 0 {
         return;
@@ -197,8 +215,6 @@ extern "C" fn mtk_wed_flow_remove(index: i32) {
     d.set_flows(flows - 1);
     if flows == 1 {
         d.disable_offload();
-        if d.available().is_ok() {
-            hw::set_ext_int(&d, true);
-        }
+        let _ = refresh_irq(&d);
     }
 }

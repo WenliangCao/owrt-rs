@@ -62,7 +62,15 @@
  static inline bool mtk_wed_get_rx_capa(struct mtk_wed_device *dev)
 --- a/drivers/net/ethernet/mediatek/mtk_wed.h
 +++ b/drivers/net/ethernet/mediatek/mtk_wed.h
-@@ -185,6 +185,8 @@
+@@ -47,6 +47,7 @@
+ 	u32 pcie_base;
+ 	u32 debugfs_reg;
+ 	u32 num_flows;
++	int flow_id;
+ 	u8 version;
+ 	char dirname[5];
+ 	int irq;
+@@ -185,6 +186,8 @@
  void mtk_wed_exit(void);
  int mtk_wed_flow_add(int index);
  void mtk_wed_flow_remove(int index);
@@ -71,7 +79,7 @@
  void mtk_wed_fe_reset(void);
  void mtk_wed_fe_reset_complete(void);
  #else
-@@ -206,6 +208,8 @@
+@@ -206,6 +209,8 @@
  {
  }
  
@@ -98,10 +106,40 @@
  }
  
  static int mtk_free_dev(struct mtk_eth *eth)
+--- a/drivers/net/ethernet/mediatek/mtk_ppe.h
++++ b/drivers/net/ethernet/mediatek/mtk_ppe.h
+@@ -297,8 +297,8 @@
+ 			struct hlist_head l2_flows;
+ 		};
+ 	};
++	s32 wed_flow_id;
+ 	u8 type;
+-	s8 wed_index;
+ 	u8 ppe_index;
+ 	u16 hash;
+ 	struct mtk_foe_entry data;
 --- a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
 +++ b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
-@@ -489,8 +489,10 @@
+@@ -274,7 +274,7 @@
+ 	struct mtk_foe_entry foe;
+ 	struct mtk_flow_entry *entry;
+ 	int offload_type = 0;
+-	int wed_index = -1;
++	int wed_index = -1, wed_flow_id = -1;
+ 	u16 addr_type = 0;
+ 	u8 l4proto = 0;
+ 	int err = 0;
+@@ -485,16 +485,21 @@
+ 	if (err)
  		return err;
+ 
+-	if (wed_index >= 0 && (err = mtk_wed_flow_add(wed_index)) < 0)
+-		return err;
++	if (wed_index >= 0) {
++		wed_flow_id = mtk_wed_flow_add(wed_index);
++		if (wed_flow_id < 0)
++			return wed_flow_id;
++	}
  
  	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
 -	if (!entry)
@@ -113,6 +151,33 @@
  
  	entry->cookie = f->cookie;
  	memcpy(&entry->data, &foe, sizeof(entry->data));
+-	entry->wed_index = wed_index;
++	entry->wed_flow_id = wed_flow_id;
+ 	entry->ppe_index = ppe_index;
+ 
+ 	err = mtk_foe_entry_commit(eth->ppe[entry->ppe_index], entry);
+@@ -512,8 +517,8 @@
+ 	mtk_foe_entry_clear(eth->ppe[entry->ppe_index], entry);
+ free:
+ 	kfree(entry);
+-	if (wed_index >= 0)
+-	    mtk_wed_flow_remove(wed_index);
++	if (wed_flow_id >= 0)
++		mtk_wed_flow_remove(wed_flow_id);
+ 	return err;
+ }
+ 
+@@ -530,8 +535,8 @@
+ 	mtk_foe_entry_clear(eth->ppe[entry->ppe_index], entry);
+ 	rhashtable_remove_fast(&eth->flow_table, &entry->node,
+ 			       mtk_flow_ht_params);
+-	if (entry->wed_index >= 0)
+-		mtk_wed_flow_remove(entry->wed_index);
++	if (entry->wed_flow_id >= 0)
++		mtk_wed_flow_remove(entry->wed_flow_id);
+ 	kfree(entry);
+ 
+ 	return 0;
 --- a/drivers/net/ethernet/mediatek/Makefile
 +++ b/drivers/net/ethernet/mediatek/Makefile
 @@ -5,9 +5,8 @@

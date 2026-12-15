@@ -36,9 +36,20 @@ impl Device<'_> {
             return;
         }
         if let Err(error) = hw::start(self, mask) {
-            self.fail(error);
-            reset::stop(self);
+            self.abort_operation(error);
         }
+    }
+
+    fn abort_operation(&self, error: i32) {
+        self.fail(error);
+        reset::stop(self);
+        // WO configuration can fail after both masks were installed.
+        if self.version() >= 3 && self.rx_capable() {
+            self.write(regs::MTK_WED_EXT_INT_MASK3, 0);
+        }
+        self.write(regs::MTK_WED_WPDMA_INT_MASK, 0);
+        self.write(regs::MTK_WED_INT_MASK, 0);
+        self.read(regs::MTK_WED_INT_MASK);
     }
 
     fn reset_dma(&self) {
@@ -46,8 +57,7 @@ impl Device<'_> {
             return;
         }
         if let Err(error) = reset::reset_dma(self) {
-            self.fail(error);
-            reset::stop(self);
+            self.abort_operation(error);
         } else {
             self.set_error(0);
         }
@@ -72,7 +82,12 @@ callback!(wed_rs_stop(d) { reset::stop(d) });
 callback!(wed_rs_reset_dma(d) { d.reset_dma() });
 callback!(wed_rs_irq_get(d, mask: u32) -> u32 { hw::irq_get(d, mask) });
 callback!(wed_rs_irq_set_mask(d, mask: u32) {
-    hw::irq_set_mask(d, if mask == 0 || d.error() == 0 { mask } else { 0 });
+    let enabled = mask != 0 && d.error() == 0;
+    hw::irq_set_mask(d, if enabled { mask } else { 0 });
+    // An in-flight rearm may have sampled success just before a failed start.
+    if enabled && d.error() != 0 {
+        hw::irq_set_mask(d, 0);
+    }
 });
 callback!(wed_rs_start_hw_rro(d, mask: u32, reset: bool) {
     if d.available().is_ok() { hw::start_hw_rro(d, mask, reset); }

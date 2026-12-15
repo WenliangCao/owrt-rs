@@ -18,6 +18,7 @@ static DEFINE_MUTEX(binding);
 static DEFINE_MUTEX(hw_lock);
 static struct mtk_wed_hw *slots[3];
 static unsigned long isolated;
+static int generation;
 static struct mtk_wed_device *transition;
 
 void mtk_wed_bind_lock(void) { mutex_lock(&binding); }
@@ -111,6 +112,11 @@ found:
 	/* Supplier removal must unbind WLAN before Ethernet loses MMIO. */
 	if (!device_link_add(wlan, hw->eth->dev, DL_FLAG_AUTOREMOVE_CONSUMER))
 		return -ENODEV;
+	/* A delayed PPE destroy from an old binding must not release a new
+	 * binding's final flow. Never recycle an ID within this boot. */
+	if (generation == INT_MAX >> 2)
+		return -EOVERFLOW;
+	hw->flow_id = (++generation << 2) | i;
 	hw->wed_dev = d;
 	d->hw = hw;
 	d->dev = hw->dev;
@@ -133,6 +139,8 @@ void wed_linux_unclaim(struct mtk_wed_device *d, int error)
 	}
 	hw->wed_dev = NULL;
 	memset(d, 0, sizeof(*d));
+	/* mt76 must not release its own DMA pages on an unconfirmed stop. */
+	WRITE_ONCE(d->last_error, error);
 }
 
 void wed_linux_eth_dma(struct mtk_wed_device *d, bool active)
