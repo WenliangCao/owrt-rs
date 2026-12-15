@@ -1,0 +1,13 @@
+root,side,trial,A_active,B_waiting,B_active,C_started,all_complete,C_entered_before_B_release,events,A_reply,B_reply,C_reply
+stock,shell,1,held,held,removed,removed,removed,yes,A entered; A done; B entered; C entered; C done; B done,ok,different,ok
+stock,shell,2,held,held,removed,removed,removed,yes,A entered; A done; B entered; C entered; C done; B done,ok,different,ok
+stock,shell,3,held,held,removed,removed,removed,yes,A entered; A done; B entered; C entered; C done; B done,ok,different,ok
+stock,rust,1,held,held,held,held,released,no,A entered; A done; B entered; B done; C entered; C done,ok,ok,ok
+stock,rust,2,held,held,held,held,released,no,A entered; A done; B entered; B done; C entered; C done,ok,ok,ok
+stock,rust,3,held,held,held,held,released,no,A entered; A done; B entered; B done; C entered; C done,ok,ok,ok
+v041,shell,1,held,held,removed,removed,removed,yes,A entered; A done; B entered; C entered; C done; B done,ok,different,ok
+v041,shell,2,held,held,removed,removed,removed,yes,A entered; A done; B entered; C entered; C done; B done,ok,different,ok
+v041,shell,3,held,held,removed,removed,removed,yes,A entered; A done; B entered; C entered; C done; B done,ok,different,ok
+v041,rust,1,held,held,held,held,released,no,A entered; A done; B entered; B done; C entered; C done,ok,ok,ok
+v041,rust,2,held,held,held,held,released,no,A entered; A done; B entered; B done; C entered; C done,ok,ok,ok
+v041,rust,3,held,held,held,held,released,no,A entered; A done; B entered; B done; C entered; C done,ok,ok,ok

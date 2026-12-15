@@ -7,12 +7,7 @@ use crate::bus::Call;
 use crate::overview;
 use crate::page::{Page, escape};
 use crate::session::Session;
-use std::ffi::OsStr;
 use std::fmt::Write as _;
-
-pub fn is_wrapper() -> bool {
-    std::env::args_os().next().as_deref() == Some(OsStr::new(source::WRAPPER))
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Log {

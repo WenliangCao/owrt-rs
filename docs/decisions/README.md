@@ -65,3 +65,4 @@
 | [0077](0077-luci-attended-config.md) | LuCI 值守式升级配置、分组字段及会话日志 | 仅隔离验证 |
 | [0078](0078-luci-attended-overview.md) | LuCI 值守式升级概览、构建与本地票据边界 | 仅隔离验证 |
 | [0079](0079-luci-upgrade-notice.md) | LuCI 状态首页升级通知、偏好与一次性检查 | 仅隔离验证 |
+| [0080](0080-luci-package-call.md) | LuCI 软件包查询、写入代理与并发锁 | 仅隔离验证 |

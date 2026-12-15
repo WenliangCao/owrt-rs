@@ -4,8 +4,7 @@
 use super::{FACILITIES, LEVELS, Log};
 use crate::bus::{Call, string};
 use crate::cgi::{Request, Response, Status};
-use crate::direct::Operation;
-pub(super) use crate::direct::WRAPPER;
+use crate::direct::{Operation, WRAPPER};
 use crate::session::Session;
 use owrt_ubus::json::Json;
 

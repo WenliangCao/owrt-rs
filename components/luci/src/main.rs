@@ -25,6 +25,7 @@ mod keyfile;
 mod logs;
 mod menu;
 mod overview;
+mod packages;
 mod page;
 mod processes;
 mod reboot;
@@ -44,6 +45,7 @@ use owrt_ubus::json::Json;
 use page::Page;
 use session::Session;
 use std::io::{self, Write};
+use std::process::ExitCode;
 
 fn dispatch(req: &Request) -> Result<Response, Status> {
     let settings = Settings::read();
@@ -298,14 +300,21 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &content, &changes)))
 }
 
-fn main() -> io::Result<()> {
-    if logs::is_wrapper() {
-        return logs::run_wrapper();
+fn main() -> io::Result<ExitCode> {
+    let mut args = std::env::args_os();
+    let name = args.next().unwrap_or_default();
+    if name == direct::WRAPPER {
+        logs::run_wrapper()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if name == packages::ENTRY {
+        return packages::run(args);
     }
     let reply = Request::read()
         .and_then(|req| dispatch(&req))
         .unwrap_or_else(Response::empty);
     let mut output = io::BufWriter::new(io::stdout().lock());
     reply.send(&mut output)?;
-    output.flush()
+    output.flush()?;
+    Ok(ExitCode::SUCCESS)
 }

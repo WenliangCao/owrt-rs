@@ -1,0 +1,89 @@
+root,actor,input,status,exit,exec,data
+stock,viewer,list-installed,403,255,,null
+stock,viewer,list-available,403,255,,null
+stock,viewer,update,403,255,,null
+stock,viewer,upgrade,403,255,,null
+stock,viewer,upgrade demo,403,255,,null
+stock,viewer,install,403,255,,null
+stock,viewer,install --force-overwrite demo,403,255,,null
+stock,viewer,install luci-i18n-demo-zh-cn demo,403,255,,null
+stock,viewer,install /tmp/upload.apk,403,255,,null
+stock,viewer,install refusal,403,255,,null
+stock,viewer,remove --force-removal-of-dependent-packages --autoremove demo,403,255,,null
+stock,reader,list-installed,200,0,EXEC:apk<query><--fields><all><--format><json><--installed><--from><system><*>,"[{""name"":""fixture"",""version"":""1""}]"
+stock,reader,list-available,200,0,EXEC:apk<query><--fields><all><--format><json><--available><*>,"[{""name"":""fixture"",""version"":""2""}]"
+stock,reader,update,403,255,,null
+stock,reader,upgrade,403,255,,null
+stock,reader,upgrade demo,403,255,,null
+stock,reader,install,403,255,,null
+stock,reader,install --force-overwrite demo,403,255,,null
+stock,reader,install luci-i18n-demo-zh-cn demo,403,255,,null
+stock,reader,install /tmp/upload.apk,403,255,,null
+stock,reader,install refusal,403,255,,null
+stock,reader,remove --force-removal-of-dependent-packages --autoremove demo,403,255,,null
+stock,manager,list-installed,200,0,EXEC:apk<query><--fields><all><--format><json><--installed><--from><system><*>,"[{""name"":""fixture"",""version"":""1""}]"
+stock,manager,list-available,200,0,EXEC:apk<query><--fields><all><--format><json><--available><*>,"[{""name"":""fixture"",""version"":""2""}]"
+stock,manager,update,200,0,EXEC:apk<update>,"{""code"":0,""pkmcmd"":""apk update "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,manager,upgrade,200,0,EXEC:apk<upgrade>,"{""code"":0,""pkmcmd"":""apk upgrade "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,manager,upgrade demo,200,0,EXEC:apk<upgrade><demo>,"{""code"":0,""pkmcmd"":""apk upgrade demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,manager,install,200,0,EXEC:apk<add>,"{""code"":0,""pkmcmd"":""apk add "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,manager,install --force-overwrite demo,200,0,EXEC:apk<--force-overwrite><add><demo>,"{""code"":0,""pkmcmd"":""apk --force-overwrite add demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,manager,install luci-i18n-demo-zh-cn demo,200,0,EXEC:apk<add><luci-i18n-demo-zh-cn><demo>,"{""code"":0,""pkmcmd"":""apk add luci-i18n-demo-zh-cn demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,manager,install /tmp/upload.apk,200,0,EXEC:apk<add></tmp/upload.apk>,"{""code"":0,""pkmcmd"":""apk add /tmp/upload.apk"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,manager,install refusal,200,0,EXEC:apk<add><refusal>,"{""code"":13,""pkmcmd"":""apk add refusal"",""stderr"":""unable to perform the operation""}"
+stock,manager,remove --force-removal-of-dependent-packages --autoremove demo,200,0,EXEC:apk<-r><del><demo>,"{""code"":0,""pkmcmd"":""apk -r del demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,root,list-installed,200,0,EXEC:apk<query><--fields><all><--format><json><--installed><--from><system><*>,"[{""name"":""fixture"",""version"":""1""}]"
+stock,root,list-available,200,0,EXEC:apk<query><--fields><all><--format><json><--available><*>,"[{""name"":""fixture"",""version"":""2""}]"
+stock,root,update,200,0,EXEC:apk<update>,"{""code"":0,""pkmcmd"":""apk update "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,root,upgrade,200,0,EXEC:apk<upgrade>,"{""code"":0,""pkmcmd"":""apk upgrade "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,root,upgrade demo,200,0,EXEC:apk<upgrade><demo>,"{""code"":0,""pkmcmd"":""apk upgrade demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,root,install,200,0,EXEC:apk<add>,"{""code"":0,""pkmcmd"":""apk add "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,root,install --force-overwrite demo,200,0,EXEC:apk<--force-overwrite><add><demo>,"{""code"":0,""pkmcmd"":""apk --force-overwrite add demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,root,install luci-i18n-demo-zh-cn demo,200,0,EXEC:apk<add><luci-i18n-demo-zh-cn><demo>,"{""code"":0,""pkmcmd"":""apk add luci-i18n-demo-zh-cn demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,root,install /tmp/upload.apk,200,0,EXEC:apk<add></tmp/upload.apk>,"{""code"":0,""pkmcmd"":""apk add /tmp/upload.apk"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+stock,root,install refusal,200,0,EXEC:apk<add><refusal>,"{""code"":13,""pkmcmd"":""apk add refusal"",""stderr"":""unable to perform the operation""}"
+stock,root,remove --force-removal-of-dependent-packages --autoremove demo,200,0,EXEC:apk<-r><del><demo>,"{""code"":0,""pkmcmd"":""apk -r del demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,viewer,list-installed,403,255,,null
+v041,viewer,list-available,403,255,,null
+v041,viewer,update,403,255,,null
+v041,viewer,upgrade,403,255,,null
+v041,viewer,upgrade demo,403,255,,null
+v041,viewer,install,403,255,,null
+v041,viewer,install --force-overwrite demo,403,255,,null
+v041,viewer,install luci-i18n-demo-zh-cn demo,403,255,,null
+v041,viewer,install /tmp/upload.apk,403,255,,null
+v041,viewer,install refusal,403,255,,null
+v041,viewer,remove --force-removal-of-dependent-packages --autoremove demo,403,255,,null
+v041,reader,list-installed,200,0,EXEC:apk<query><--fields><all><--format><json><--installed><--from><system><*>,"[{""name"":""fixture"",""version"":""1""}]"
+v041,reader,list-available,200,0,EXEC:apk<query><--fields><all><--format><json><--available><*>,"[{""name"":""fixture"",""version"":""2""}]"
+v041,reader,update,403,255,,null
+v041,reader,upgrade,403,255,,null
+v041,reader,upgrade demo,403,255,,null
+v041,reader,install,403,255,,null
+v041,reader,install --force-overwrite demo,403,255,,null
+v041,reader,install luci-i18n-demo-zh-cn demo,403,255,,null
+v041,reader,install /tmp/upload.apk,403,255,,null
+v041,reader,install refusal,403,255,,null
+v041,reader,remove --force-removal-of-dependent-packages --autoremove demo,403,255,,null
+v041,manager,list-installed,200,0,EXEC:apk<query><--fields><all><--format><json><--installed><--from><system><*>,"[{""name"":""fixture"",""version"":""1""}]"
+v041,manager,list-available,200,0,EXEC:apk<query><--fields><all><--format><json><--available><*>,"[{""name"":""fixture"",""version"":""2""}]"
+v041,manager,update,200,0,EXEC:apk<update>,"{""code"":0,""pkmcmd"":""apk update "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,manager,upgrade,200,0,EXEC:apk<upgrade>,"{""code"":0,""pkmcmd"":""apk upgrade "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,manager,upgrade demo,200,0,EXEC:apk<upgrade><demo>,"{""code"":0,""pkmcmd"":""apk upgrade demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,manager,install,200,0,EXEC:apk<add>,"{""code"":0,""pkmcmd"":""apk add "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,manager,install --force-overwrite demo,200,0,EXEC:apk<--force-overwrite><add><demo>,"{""code"":0,""pkmcmd"":""apk --force-overwrite add demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,manager,install luci-i18n-demo-zh-cn demo,200,0,EXEC:apk<add><luci-i18n-demo-zh-cn><demo>,"{""code"":0,""pkmcmd"":""apk add luci-i18n-demo-zh-cn demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,manager,install /tmp/upload.apk,200,0,EXEC:apk<add></tmp/upload.apk>,"{""code"":0,""pkmcmd"":""apk add /tmp/upload.apk"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,manager,install refusal,200,0,EXEC:apk<add><refusal>,"{""code"":13,""pkmcmd"":""apk add refusal"",""stderr"":""unable to perform the operation""}"
+v041,manager,remove --force-removal-of-dependent-packages --autoremove demo,200,0,EXEC:apk<-r><del><demo>,"{""code"":0,""pkmcmd"":""apk -r del demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,root,list-installed,200,0,EXEC:apk<query><--fields><all><--format><json><--installed><--from><system><*>,"[{""name"":""fixture"",""version"":""1""}]"
+v041,root,list-available,200,0,EXEC:apk<query><--fields><all><--format><json><--available><*>,"[{""name"":""fixture"",""version"":""2""}]"
+v041,root,update,200,0,EXEC:apk<update>,"{""code"":0,""pkmcmd"":""apk update "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,root,upgrade,200,0,EXEC:apk<upgrade>,"{""code"":0,""pkmcmd"":""apk upgrade "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,root,upgrade demo,200,0,EXEC:apk<upgrade><demo>,"{""code"":0,""pkmcmd"":""apk upgrade demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,root,install,200,0,EXEC:apk<add>,"{""code"":0,""pkmcmd"":""apk add "",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,root,install --force-overwrite demo,200,0,EXEC:apk<--force-overwrite><add><demo>,"{""code"":0,""pkmcmd"":""apk --force-overwrite add demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,root,install luci-i18n-demo-zh-cn demo,200,0,EXEC:apk<add><luci-i18n-demo-zh-cn><demo>,"{""code"":0,""pkmcmd"":""apk add luci-i18n-demo-zh-cn demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,root,install /tmp/upload.apk,200,0,EXEC:apk<add></tmp/upload.apk>,"{""code"":0,""pkmcmd"":""apk add /tmp/upload.apk"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
+v041,root,install refusal,200,0,EXEC:apk<add><refusal>,"{""code"":13,""pkmcmd"":""apk add refusal"",""stderr"":""unable to perform the operation""}"
+v041,root,remove --force-removal-of-dependent-packages --autoremove demo,200,0,EXEC:apk<-r><del><demo>,"{""code"":0,""pkmcmd"":""apk -r del demo"",""stderr"":""synthetic info"",""stdout"":""synthetic action""}"
