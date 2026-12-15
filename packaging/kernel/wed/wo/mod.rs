@@ -11,7 +11,7 @@ use core::{
     ffi::CStr,
     sync::atomic::{AtomicU32, Ordering},
 };
-use platform::{Bus, Direction, Payload, Ring, State};
+use platform::{Bus, Payload, RxRing, State, TxRing};
 use protocol::{Event, FRAME, HEADER, Image, MODULE_WO, Sequence};
 
 const EIO: i32 = -5;
@@ -134,17 +134,6 @@ fn program(bus: &Bus, base: u32, addr: u32) -> Result<(), i32> {
     bus.write(base + RING_SIZE, SLOTS as u32)
 }
 
-fn initialize(state: &State) -> Result<(), i32> {
-    let bus = state.bus();
-    let target = Target::identify(bus)?;
-    state.prepare_rings()?;
-    bus.publish();
-    program(bus, TX_BASE, state.tx_bus())?;
-    program(bus, RX_BASE, state.rx_bus())?;
-    state.enable_interrupts(ALL_INT)?;
-    target.boot(state)
-}
-
 fn stop_cpu(state: &State) -> bool {
     state.stop_commands();
     let mask = state.reset_mask();
@@ -173,7 +162,7 @@ fn stop_cpu(state: &State) -> bool {
 /// batches can strand one live fragment per compound page and grow far beyond
 /// the size of the ring. Keep the first fragment, packed with RX, across idle.
 struct Tx {
-    ring: Ring,
+    ring: TxRing,
     head: u8,
     tail: u8,
     allocated: u8,
@@ -184,7 +173,7 @@ struct Tx {
 
 impl Tx {
     fn prime(&mut self, bus: &Bus) -> Result<(), i32> {
-        self.ring.ensure(bus, Direction::Tx, 1)?;
+        self.ring.ensure(bus, 1)?;
         self.first = 1;
         self.allocated = 1;
         Ok(())
@@ -217,13 +206,13 @@ impl Tx {
             self.ring.swap(self.first, next);
             self.first = next;
             for i in 1..self.allocated {
-                self.ring.release(bus, Direction::Tx, next.wrapping_add(i));
+                self.ring.release(bus, next.wrapping_add(i));
             }
             self.allocated = 1;
             bus.drain_cache();
         }
         if self.head.wrapping_sub(tail) == self.allocated {
-            self.ring.ensure(bus, Direction::Tx, next)?;
+            self.ring.ensure(bus, next)?;
             // Full (255 outstanding) was rejected above.
             self.allocated += 1;
         }
@@ -273,7 +262,7 @@ impl Tx {
 }
 
 struct Rx {
-    ring: Ring,
+    ring: RxRing,
     tail: u8,
     mask: u32,
 }
@@ -300,7 +289,7 @@ impl Rx {
                                 bus.profile(record);
                             }
                         }
-                        Some(Event::RxStats(bytes)) => bus.stats(bytes),
+                        Some(Event::RxStats(bytes)) => state.unsolicited_stats(bytes),
                         None => {}
                     });
             }

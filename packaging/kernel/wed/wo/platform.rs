@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! WO's Linux boundary. The hardware owner publishes one pinned State. Linux
-//! owns the mutex, completion, BH spin lock, tasklet, IRQ and fragment caches.
+//! owns the mutex, completion, BH spin lock, tasklet, IRQ and fragment cache.
 //! Rust owns the command, mappings, and descriptor lifetime up to reset.
 
 use super::{
-    CPU_IDX, DONE, EHWPOISON, EINVAL, EIO, ENODEV, ENOMEM, FRAME, HEADER, IRQ_MASK, LAST,
-    MODULE_WO, RX_BASE, Rx, SLOTS, TX_BASE, Tx, initialize, protocol, stop_cpu,
+    ALL_INT, CPU_IDX, DONE, EHWPOISON, EINVAL, EIO, ENODEV, ENOMEM, FRAME, HEADER, IRQ_MASK, LAST,
+    MODULE_WO, RX_BASE, Rx, SLOTS, TX_BASE, Target, Tx, program, protocol, stop_cpu,
 };
 use core::{
     cell::UnsafeCell,
@@ -221,7 +221,7 @@ impl Bus {
         // SAFETY: only scalars, printed synchronously.
         unsafe { wed_wo_profile(self.0, sn, total, rro, module) };
     }
-    pub fn stats(&self, payload: &[u8]) {
+    fn stats(&self, payload: &[u8]) {
         for entry in protocol::stats(payload) {
             // SAFETY: C copies one complete record to aligned stack storage.
             // mt76's RCU callback consumes it synchronously, including from BH.
@@ -243,22 +243,21 @@ impl Payload<'_> {
     }
 }
 
-#[derive(Copy, Clone, PartialEq)]
-pub(super) enum Direction {
-    Tx,
-    Rx,
-}
+// Direction is part of the type for the entire mapping lifetime. In
+// particular, only RX can borrow a device-written fragment as a byte slice.
+pub(super) type TxRing = Ring<false>;
+pub(super) type RxRing = Ring<true>;
 
 /// Parallel arrays avoid per-slot padding. A non-null pointer owns one mapped
 /// fragment. DMA addresses are checked on allocation before narrowing to u32.
-pub(super) struct Ring {
+pub(super) struct Ring<const RX: bool> {
     desc: *mut u32,
     bus: u32,
     fragments: [*mut u8; SLOTS],
     addresses: [u32; SLOTS],
 }
 
-impl Ring {
+impl<const RX: bool> Ring<RX> {
     fn allocate(&mut self, bus: &Bus) -> Result<(), i32> {
         let mut addr = 0;
         // SAFETY: the bridge allocates SLOTS zeroed, coherent 32-byte descriptors.
@@ -276,19 +275,19 @@ impl Ring {
         Ok(())
     }
 
-    pub fn ensure(&mut self, bus: &Bus, dir: Direction, slot: u8) -> Result<(), i32> {
+    pub(super) fn ensure(&mut self, bus: &Bus, slot: u8) -> Result<(), i32> {
         let i = usize::from(slot);
         if self.fragments[i].is_null() {
             let mut addr = 0;
             // SAFETY: attach and the TX mutex owner exclusively allocate.
             // They share a cache and never share an individual cache line.
-            let buf = unsafe { wed_wo_fragment(bus.0, dir == Direction::Rx, &mut addr) };
+            let buf = unsafe { wed_wo_fragment(bus.0, RX, &mut addr) };
             if buf.is_null() {
                 return Err(ENOMEM);
             }
             if addr > (1u64 << 32) - FRAME as u64 {
                 // SAFETY: the mapping is private and still uses its full handle.
-                unsafe { wed_wo_free_fragment(bus.0, dir == Direction::Rx, buf, addr) };
+                unsafe { wed_wo_free_fragment(bus.0, RX, buf, addr) };
                 return Err(EINVAL);
             }
             self.fragments[i] = buf;
@@ -297,35 +296,23 @@ impl Ring {
         Ok(())
     }
 
-    pub fn release(&mut self, bus: &Bus, dir: Direction, slot: u8) {
+    pub(super) fn release(&mut self, bus: &Bus, slot: u8) {
         let i = usize::from(slot);
         let ptr = self.fragments[i];
         if !ptr.is_null() {
             // SAFETY: TX completion or a verified stop transferred ownership
             // back to Linux. The original direction and length are preserved.
-            unsafe {
-                wed_wo_free_fragment(
-                    bus.0,
-                    dir == Direction::Rx,
-                    ptr,
-                    u64::from(self.addresses[i]),
-                )
-            };
+            unsafe { wed_wo_free_fragment(bus.0, RX, ptr, u64::from(self.addresses[i])) };
             self.fragments[i] = null_mut();
         }
     }
 
-    pub fn swap(&mut self, from: u8, to: u8) {
-        self.fragments.swap(usize::from(from), usize::from(to));
-        self.addresses.swap(usize::from(from), usize::from(to));
-    }
-
-    fn destroy(&mut self, bus: &Bus, dir: Direction) {
+    fn destroy(&mut self, bus: &Bus) {
         if self.desc.is_null() {
             return;
         }
         for slot in 0..=u8::MAX {
-            self.release(bus, dir, slot);
+            self.release(bus, slot);
         }
         // SAFETY: attach failed before CPU start or boot reset was confirmed,
         // all IRQ and tasklet callbacks have returned, and no mappings remain.
@@ -333,17 +320,6 @@ impl Ring {
             wed_wo_free_coherent(bus.0, self.desc, u64::from(self.bus));
         }
         self.desc = null_mut();
-    }
-
-    pub fn control(&self, slot: u8) -> u32 {
-        // SAFETY: live coherent ring, one naturally aligned 32-bit read in
-        // bounds. Linux and WO may both access this DMA completion word.
-        unsafe {
-            self.desc
-                .add(usize::from(slot) * 8 + 1)
-                .read_volatile()
-                .to_le()
-        }
     }
 
     fn post(&mut self, slot: u8, ctrl: u32) {
@@ -356,8 +332,12 @@ impl Ring {
             desc.add(1).write_volatile(ctrl.to_le());
         }
     }
-    pub fn post_rx(&mut self, slot: u8) {
-        self.post(slot, LAST | ((FRAME as u32) << 16));
+}
+
+impl TxRing {
+    pub fn swap(&mut self, from: u8, to: u8) {
+        self.fragments.swap(usize::from(from), usize::from(to));
+        self.addresses.swap(usize::from(from), usize::from(to));
     }
 
     pub fn fill_tx(
@@ -386,6 +366,23 @@ impl Ring {
         }
         self.post(slot, DONE | LAST | (((data.len + HEADER) as u32) << 16));
         Ok(())
+    }
+}
+
+impl RxRing {
+    pub fn control(&self, slot: u8) -> u32 {
+        // SAFETY: live coherent ring, one naturally aligned 32-bit read in
+        // bounds. Linux and WO may both access this DMA completion word.
+        unsafe {
+            self.desc
+                .add(usize::from(slot) * 8 + 1)
+                .read_volatile()
+                .to_le()
+        }
+    }
+
+    pub fn post_rx(&mut self, slot: u8) {
+        self.post(slot, LAST | ((FRAME as u32) << 16));
     }
 
     pub fn read_rx(&mut self, bus: &Bus, slot: u8, len: usize, f: impl FnOnce(&[u8])) {
@@ -434,40 +431,36 @@ impl State {
         self.reset.load(Ordering::Acquire)
     }
 
-    pub fn prepare_rings(&self) -> Result<(), i32> {
-        // SAFETY: the only caller is initialize, before publication, enabling
-        // interrupts, or releasing the firmware reset.
-        let (tx, rx) = unsafe { (&mut *self.tx.get(), &mut *self.rx.get()) };
+    /// All mutation before publication requires exclusive access. No borrow
+    /// into either ring survives the first possible IRQ callback.
+    fn prepare(&mut self) -> Result<Target, i32> {
+        let target = Target::identify(&self.bus)?;
+        let tx = self.tx.get_mut();
+        let rx = self.rx.get_mut();
         tx.ring.allocate(&self.bus)?;
         rx.ring.allocate(&self.bus)?;
         // Reserve the first command before boot. With one command pending,
         // the TX path then has no allocation dependency under memory pressure.
         tx.prime(&self.bus)?;
         for i in 0..=u8::MAX {
-            rx.ring.ensure(&self.bus, Direction::Rx, i)?;
+            rx.ring.ensure(&self.bus, i)?;
             rx.ring.post_rx(i);
         }
+        rx.mask = ALL_INT;
         self.active.store(true, Ordering::Release);
-        Ok(())
+        self.bus.publish();
+        program(&self.bus, TX_BASE, tx.ring.bus)?;
+        program(&self.bus, RX_BASE, rx.ring.bus)?;
+        Ok(target)
     }
 
-    pub fn tx_bus(&self) -> u32 {
-        // SAFETY: called only during single-owner initialization.
-        unsafe { (*self.tx.get()).ring.bus }
-    }
-    pub fn rx_bus(&self) -> u32 {
-        // SAFETY: as above, prior to enabling IRQ.
-        unsafe { (*self.rx.get()).ring.bus }
-    }
-
-    pub fn enable_interrupts(&self, mask: u32) -> Result<(), i32> {
-        // SAFETY: the rings are initialized, and the tasklet cannot yet run.
-        unsafe { (*self.rx.get()).mask = mask };
+    fn start(&self, target: Target) -> Result<(), i32> {
         // SAFETY: IRQ handler receives a pinned, initialized context. Free is
         // paired only after registration succeeds, including boot failures.
         status(unsafe { wed_wo_irq_request(self.bus.0) })?;
         self.registered.store(true, Ordering::Release);
-        self.bus.write(IRQ_MASK, mask)
+        self.bus.write(IRQ_MASK, ALL_INT)?;
+        target.boot(self)
     }
 
     pub fn schedule(&self) {
@@ -479,11 +472,11 @@ impl State {
     }
 
     pub fn stop_commands(&self) {
-        self.stopping.store(true, Ordering::Release);
         // SAFETY: process context. The outer owner excludes new senders.
-        // Wait for any in-progress command before pulsing reset.
+        // Leave IRQ delivery enabled while an in-progress command is waiting.
         unsafe {
             wed_wo_tx_lock(self.bus.0);
+            self.stopping.store(true, Ordering::Release);
             wed_wo_tx_unlock(self.bus.0);
         }
     }
@@ -513,8 +506,8 @@ impl State {
         // SAFETY: all three asynchronous users (IRQ, tasklet, CPU) have
         // stopped and the hardware owner has excluded process callbacks.
         unsafe {
-            (*self.tx.get()).ring.destroy(&self.bus, Direction::Tx);
-            (*self.rx.get()).ring.destroy(&self.bus, Direction::Rx);
+            (*self.tx.get()).ring.destroy(&self.bus);
+            (*self.rx.get()).ring.destroy(&self.bus);
             wed_wo_drain(self.bus.0);
         }
         true
@@ -539,6 +532,16 @@ impl State {
             if (*self.reply.get()).accept(seq, bytes) {
                 wed_wo_complete(self.bus.0);
             }
+            wed_wo_reply_unlock(self.bus.0);
+        }
+    }
+
+    pub fn unsolicited_stats(&self, payload: &[u8]) {
+        // SAFETY: mt7915 updates per-peer counters under RCU. Serialize our
+        // two sources of updates, both using the softirq-safe callback.
+        unsafe {
+            wed_wo_reply_lock(self.bus.0);
+            self.bus.stats(payload);
             wed_wo_reply_unlock(self.bus.0);
         }
     }
@@ -591,13 +594,16 @@ unsafe extern "C" fn mtk_wed_wo_init(hw: Handle) -> i32 {
         unsafe { wed_wo_free(raw.cast()) };
         return ENOMEM;
     }
-    // SAFETY: final write under exclusive ownership before shared access.
-    let state = unsafe {
+    // SAFETY: unpublished and exclusively owned through ring construction.
+    // In particular, the IRQ cannot observe a partially initialized queue.
+    let target = unsafe {
         (*raw).bus = Bus(context);
-        &*raw
+        status(wed_wo_regs(context)).and_then(|()| (*raw).prepare())
     };
-    // SAFETY: both phandles and their valid syscon handles must exist.
-    let init = status(unsafe { wed_wo_regs(context) }).and_then(|()| initialize(state));
+    // SAFETY: no exclusive borrow remains when the IRQ can first run. Linux
+    // pins this allocation until the handler and tasklet have both drained.
+    let state = unsafe { &*raw };
+    let init = target.and_then(|target| state.start(target));
     if let Err(error) = init {
         if state.reset_mask() != 0 {
             stop_cpu(state);
