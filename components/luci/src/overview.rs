@@ -5,6 +5,7 @@ pub(crate) mod devices;
 mod leases;
 mod network;
 mod ports;
+pub(crate) use ports::zone_style;
 pub(crate) mod upgrades;
 pub use leases::reserve;
 pub(crate) use network::{Snapshot as Network, natural};

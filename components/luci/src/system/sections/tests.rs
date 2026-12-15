@@ -148,7 +148,7 @@ fn server_then_client_use_uci_order_and_hide_unrelated_options() {
     );
     let v = parse(EDIT).unwrap();
     let edits = f.plan(Action::Save, &base, &v).unwrap();
-    assert!(edits.add.is_empty() && edits.remove.is_none());
+    assert!(edits.add.is_empty() && edits.remove.is_empty());
     assert!(edits.updates.iter().all(|t| t.delta.remove.is_empty()));
     assert!(edits.updates[0].delta.set.is_empty());
     assert_eq!(

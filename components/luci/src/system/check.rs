@@ -1,6 +1,8 @@
 //! Validation shared by the server and the browser. These are LuCI form
 //! rules (including the accepted port zero), not DNS resolver policy.
 use std::net::Ipv6Addr;
+#[path = "check/fw.rs"]
+pub mod fw;
 #[path = "check/ipset.rs"]
 pub mod ipset;
 #[path = "check/routing.rs"]

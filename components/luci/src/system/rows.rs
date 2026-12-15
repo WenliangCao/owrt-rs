@@ -98,7 +98,7 @@ pub(super) struct Addition<'a> {
 // provider failure may leave a partial session journal; never apply here.
 pub(super) struct Journal<'a> {
     config: &'static str,
-    pub remove: Option<&'a str>,
+    pub remove: Vec<&'a str>,
     pub add: Vec<Addition<'a>>,
     pub updates: Vec<Target<'a>>,
     order: Vec<&'a str>,
@@ -108,7 +108,7 @@ impl<'a> Journal<'a> {
     pub(super) fn new(config: &'static str, order: Vec<&'a str>) -> Self {
         Self {
             config,
-            remove: None,
+            remove: Vec::new(),
             add: Vec::new(),
             updates: Vec::new(),
             order,
@@ -149,11 +149,11 @@ impl<'a> Journal<'a> {
         if add
             .iter()
             .filter_map(|item| item.after)
-            .any(|source| remove == Some(source) || !order.contains(&source))
+            .any(|source| remove.contains(&source) || !order.contains(&source))
         {
             return Err(Status::Bad);
         }
-        let delete = remove.is_some() || updates.iter().any(|t| !t.delta.remove.is_empty());
+        let delete = !remove.is_empty() || updates.iter().any(|t| !t.delta.remove.is_empty());
         let set = updates.iter().any(|t| !t.delta.set.is_empty());
         for (needed, method) in [
             (delete, "delete"),
@@ -167,10 +167,10 @@ impl<'a> Journal<'a> {
         }
         let mut order: Vec<_> = order
             .into_iter()
-            .filter(|id| Some(*id) != remove)
+            .filter(|id| !remove.contains(id))
             .map(string)
             .collect();
-        if let Some(id) = remove {
+        for id in remove {
             s.invoke(
                 bus,
                 "uci",
@@ -298,7 +298,7 @@ impl Rows {
                 match other {
                     [Json::Str(op)] if op == "save" => (),
                     [Json::Str(op), Json::Str(sid)] if op == "remove" => {
-                        plan.remove = Some(find(sid)?.0)
+                        plan.remove.push(find(sid)?.0)
                     }
                     [Json::Str(op), Json::Str(sid)] if op == "clone" => {
                         let (id, row) = find(sid)?;
@@ -323,7 +323,7 @@ impl Rows {
                     let Some(Json::Bool(checked)) = flags.get(id) else {
                         return Err(Status::Bad);
                     };
-                    if plan.remove != Some(id) {
+                    if !plan.remove.contains(&id) {
                         let mut target = Target::new(config, id);
                         target.delta.change(
                             key,
@@ -335,7 +335,7 @@ impl Rows {
                 }
             }
         }
-        if plan.remove.is_some() || plan.updates.iter().any(|t| !t.delta.remove.is_empty()) {
+        if !plan.remove.is_empty() || plan.updates.iter().any(|t| !t.delta.remove.is_empty()) {
             plan.order.clear();
             for addition in &mut plan.add {
                 addition.after = None;

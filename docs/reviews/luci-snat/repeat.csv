@@ -1,0 +1,7 @@
+case,original_pixels,original_channel,native_pixels,native_channel,settled_pixels,settled_channel
+snats-stock-en-0-0-root-base-limits,0,0,0,0,2,8
+snats-stock-en-1-0-root-base-invalidlimit,11,17,12,2,19,17
+snats-v041-en-0-0-root-base-invalidtime,15,2,2,1,0,0
+snats-v041-en-0-1-root-base-limits,0,0,0,0,2,5
+snats-v041-zh-0-0-root-base-invalidtime,15,2,7,2,19,2
+snats-v041-zh-1-0-root-base-invalidtime,6,7,6,1,6,1

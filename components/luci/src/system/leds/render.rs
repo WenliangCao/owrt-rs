@@ -2,10 +2,7 @@
 //! come from the same projection used to detect stale submissions.
 use super::super::render::{actions, description, dropdown_end, messages};
 use super::{COLUMNS, Grid, Lights, MODES, Page, Trigger, text};
-use crate::{
-    overview::{Network, natural},
-    page::escape,
-};
+use crate::{overview::Network, page::escape};
 use std::fmt::Write as _;
 
 const TITLE: &str = r#"<abbr title="Light Emitting Diode">LED</abbr> Configuration"#;
@@ -63,48 +60,6 @@ struct Render<'a> {
 }
 
 impl Render<'_> {
-    fn devices(&self, out: &mut String) {
-        let page = self.page;
-        let _ = write!(
-            out,
-            r#"<div class="cbi-dropdown" optional{} tabindex="0" data-absent="{}" data-custom="{}"><ul tabindex="-1"><li placeholder data-value=""><em>{}</em></li>"#,
-            self.disabled,
-            page.t("Absent Interface"),
-            page.t("Custom Interface"),
-            page.t("unspecified")
-        );
-        if let Some(links) = self.links {
-            let mut devices = links.physical_names().collect::<Vec<_>>();
-            devices.sort_unstable_by(|a, b| natural(a, b));
-            for name in devices {
-                let (icon, title) = links.badge(page, name, true);
-                let joined = links
-                    .bindings()
-                    .filter(|(_, dev)| *dev == name)
-                    .map(|(iface, _)| escape(iface))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let suffix = if joined.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({joined})")
-                };
-                let name = escape(name);
-                let _ = write!(
-                    out,
-                    r#"<li data-value="{name}"><img title="{title}" src="/luci-static/resources/icons/{icon}.svg"><span class="hide-open">{name}</span><span class="hide-close">{title}{suffix}</span></li>"#
-                );
-            }
-        }
-        let _ = write!(
-            out,
-            r#"<li data-value="-" unselectable><input type="text" class="create-item-input" placeholder="{}" inputmode="text" enterkeyhint="done"{}></li>"#,
-            page.t("-- custom --"),
-            self.disabled
-        );
-        dropdown_end(out, "");
-    }
-
     fn field(&self, out: &mut String, key: &str, when: Option<Trigger>) {
         let page = self.page;
         let disabled = self.disabled;
@@ -142,7 +97,7 @@ impl Render<'_> {
                     r#"<div class="cbi-checkbox"><input type="checkbox" value="1"{disabled}><label></label></div>"#
                 );
             }
-            "dev" => self.devices(out),
+            "dev" => super::super::render::devices(page, self.links, disabled, out),
             "mode" => {
                 let _ = write!(
                     out,

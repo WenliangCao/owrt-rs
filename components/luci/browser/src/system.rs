@@ -3,6 +3,7 @@
 mod choices;
 mod dialog;
 mod files;
+mod fw;
 mod grid;
 mod ipset;
 mod leds;
@@ -251,10 +252,24 @@ pub(super) fn packages(panel: &Element) -> Result<Vec<String>, JsValue> {
 }
 
 pub(super) fn sections(doc: &web_sys::Document) -> Result<(), JsValue> {
-    if let Some(view) = doc.query_selector("#view[data-sections]")? {
+    if let Some(view) = doc.query_selector("#view[data-migrate-snat]")? {
+        let form = Editor::new(&view)?;
+        let panel = changes::overlay(doc)?;
+        let body = format!("migrate=snat&before={}", attr(&view, "data-before")?);
+        panel.insert_adjacent_html("beforeend", &child(&view, "template")?.inner_html())?;
+        let button = child(&panel, ".snat-migration button")?;
+        listen(&button, "click", move |event| {
+            if let Some(button) = target(&event) {
+                let _ = form.request(&button, &body, |reply| {
+                    changes::saved(&reply, Some(Action::Unchecked))
+                });
+            }
+        })?;
+        changes::present(&panel, ".snat-migration")?;
+    } else if let Some(view) = doc.query_selector("#view[data-sections]")? {
         bind(&view)?;
     } else if let Some(view) = doc.query_selector(
-        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets]",
+        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets],#view[data-nat]",
     )? {
         dialog::attach(doc, &view)?;
     }

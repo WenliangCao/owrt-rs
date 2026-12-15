@@ -1,0 +1,286 @@
+//! Firewall fields shared by the CGI and Wasm form. Protocol labels are
+//! the installed LuCI aliases, not the host's /etc/protocols.
+use super::{
+    routing::{address, port_range, prefix},
+    unsigned,
+};
+
+const PROTOCOLS: &[(&str, u8, &str)] = &[
+    ("ip", 0, "IP"),
+    ("hopopt", 0, "HOPOPT"),
+    ("icmp", 1, "ICMP"),
+    ("igmp", 2, "IGMP"),
+    ("ggp", 3, "GGP"),
+    ("ipencap", 4, "IP-ENCAP"),
+    ("st", 5, "ST"),
+    ("tcp", 6, "TCP"),
+    ("egp", 8, "EGP"),
+    ("igp", 9, "IGP"),
+    ("pup", 12, "PUP"),
+    ("udp", 17, "UDP"),
+    ("hmp", 20, "HMP"),
+    ("xns-idp", 22, "XNS-IDP"),
+    ("rdp", 27, "RDP"),
+    ("iso-tp4", 29, "ISO-TP4"),
+    ("dccp", 33, "DCCP"),
+    ("xtp", 36, "XTP"),
+    ("ddp", 37, "DDP"),
+    ("idpr-cmtp", 38, "IDPR-CMTP"),
+    ("ipv6", 41, "IPv6"),
+    ("ipv6-route", 43, "IPv6-Route"),
+    ("ipv6-frag", 44, "IPv6-Frag"),
+    ("idrp", 45, "IDRP"),
+    ("rsvp", 46, "RSVP"),
+    ("gre", 47, "GRE"),
+    ("esp", 50, "IPSEC-ESP"),
+    ("ah", 51, "IPSEC-AH"),
+    ("skip", 57, "SKIP"),
+    ("icmpv6", 58, "IPv6-ICMP"),
+    ("ipv6-icmp", 58, "IPv6-ICMP"),
+    ("ipv6-nonxt", 59, "IPv6-NoNxt"),
+    ("ipv6-opts", 60, "IPv6-Opts"),
+    ("rspf", 73, "RSPF"),
+    ("vmtp", 81, "VMTP"),
+    ("eigrp", 88, "EIGRP"),
+    ("ospf", 89, "OSPFIGP"),
+    ("ax.25", 93, "AX.25"),
+    ("ipip", 94, "IPIP"),
+    ("etherip", 97, "ETHERIP"),
+    ("encap", 98, "ENCAP"),
+    ("pim", 103, "PIM"),
+    ("ipcomp", 108, "IPCOMP"),
+    ("vrrp", 112, "VRRP"),
+    ("l2tp", 115, "L2TP"),
+    ("isis", 124, "ISIS"),
+    ("sctp", 132, "SCTP"),
+    ("fc", 133, "FC"),
+    ("mh", 135, "Mobility-Header"),
+    ("ipv6-mh", 135, "Mobility-Header"),
+    ("mobility-header", 135, "Mobility-Header"),
+    ("udplite", 136, "UDPLite"),
+    ("mpls-in-ip", 137, "MPLS-in-IP"),
+    ("manet", 138, "MANET"),
+    ("hip", 139, "HIP"),
+    ("shim6", 140, "Shim6"),
+    ("wesp", 141, "WESP"),
+    ("rohc", 142, "ROHC"),
+];
+
+pub fn protocol(raw: &str) -> Option<(&str, &str)> {
+    if raw == "all" {
+        return Some(("all", "Any"));
+    }
+    let number = if let Some(h) = raw.strip_prefix("0x") {
+        if h.is_empty() || h.len() > 2 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(u8::from_str_radix(h, 16).ok()?)
+    } else if raw.len() <= 3 && raw.bytes().all(|b| b.is_ascii_digit()) {
+        Some(raw.parse::<u8>().ok()?)
+    } else {
+        None
+    };
+    PROTOCOLS
+        .iter()
+        .find(|(name, n, _)| raw.eq_ignore_ascii_case(name) || Some(*n) == number)
+        .map(|(name, _, label)| (*name, *label))
+        .or_else(|| number.map(|_| (raw, raw)))
+}
+
+pub fn visible(key: &str, proto: &str, target: &str, limit: &str) -> bool {
+    match key {
+        "src_port" | "dest_port" | "snat_port" => ports(proto),
+        "snat_ip" => target == "SNAT",
+        "limit_burst" => !limit.is_empty(),
+        _ => true,
+    }
+}
+
+pub fn ports(proto: &str) -> bool {
+    proto.split_whitespace().any(|k| matches!(k, "tcp" | "udp"))
+}
+
+fn date(s: &str) -> bool {
+    let [yyyy, mm, dd] = parts(s, '-');
+    if s.len() != 10 || yyyy.len() != 4 || mm.len() != 2 || dd.len() != 2 {
+        return false;
+    }
+    let (Ok(y), Ok(m), Ok(d)) = (yyyy.parse::<u16>(), mm.parse::<u8>(), dd.parse::<u8>()) else {
+        return false;
+    };
+    y >= 2015
+        && d >= 1
+        && d <= match m {
+            2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            _ => 0,
+        }
+}
+
+fn parts(s: &str, separator: char) -> [&str; 3] {
+    let mut fields = s.split(separator);
+    let parts = std::array::from_fn(|_| fields.next().unwrap_or_default());
+    if fields.next().is_none() && parts.iter().all(|x| x.bytes().all(|b| b.is_ascii_digit())) {
+        parts
+    } else {
+        [""; 3]
+    }
+}
+
+fn time(s: &str) -> bool {
+    let [h, m, ss] = parts(s, ':');
+    s.len() == 8 && [h, m, ss].iter().all(|s| s.len() == 2) && h <= "23" && m <= "59" && ss <= "60"
+}
+
+pub fn positive(s: &str) -> &str {
+    s.trim_start().strip_prefix('!').unwrap_or(s).trim_start()
+}
+
+pub fn word(s: &str) -> Option<u32> {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        (hex.len() <= 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| u32::from_str_radix(hex, 16).ok())
+            .flatten()
+    } else {
+        (s.len() <= 10 && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
+    }
+}
+
+fn mark(s: &str) -> bool {
+    let raw = positive(s);
+    let (n, mask) = raw.split_once('/').unwrap_or((raw, "0"));
+    word(n).is_some() && word(mask).is_some()
+}
+
+pub fn limit(s: &str) -> Option<(u32, &'static str)> {
+    let (amount, unit) = s.split_once('/')?;
+    if unit.is_empty() {
+        return None;
+    }
+    let name = ["second", "minute", "hour", "day"]
+        .into_iter()
+        .find(|name| name.starts_with(&unit.to_ascii_lowercase()))?;
+    Some((word(amount)?, name))
+}
+
+fn network(s: &str) -> bool {
+    let raw = positive(s);
+    let v6 = raw.contains(':');
+    let Some((addr, mask)) = raw.split_once('/') else {
+        return address(raw, v6);
+    };
+    address(addr, v6) && (address(mask, v6) || prefix(mask.strip_prefix('-').unwrap_or(mask), v6))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    Expected(&'static str),
+    Negated(&'static str),
+    Message(&'static str),
+}
+
+pub fn invalid(key: &str, s: &str) -> Option<Problem> {
+    use Problem::*;
+    if s.is_empty() {
+        return None;
+    }
+    Some(match key {
+        "src_ip" | "dest_ip" if !network(s) => Negated("valid network in address/netmask notation"),
+        "src_port" | "dest_port" if !port_range(positive(s)) => {
+            Negated("valid port or port range (port1-port2)")
+        }
+        "snat_ip" if !address(s, s.contains(':')) => Expected("valid IP address"),
+        "snat_port" if !port_range(s) => Expected("valid port or port range (port1-port2)"),
+        "limit_burst" if !unsigned(s) => Expected("positive integer value"),
+        "limit" if limit(s).is_none() => Message("Invalid limit value"),
+        "mark" if !mark(s) => Expected("valid firewall mark"),
+        "start_time" | "stop_time" if !time(s) => Expected("valid time (HH:MM:SS)"),
+        "start_date" | "stop_date" if !date(s) => Expected("valid date (YYYY-MM-DD)"),
+        _ => return None,
+    })
+}
+
+pub const MISMATCH: &str =
+    "Address family, source address, destination address, rewrite IP address must match";
+pub const REQUIRED: &str = "A rewrite IP must be specified!";
+
+pub fn rewrite(
+    family: &str,
+    source: &str,
+    dest: &str,
+    ip: &str,
+    required: bool,
+) -> Option<&'static str> {
+    if required && ip.is_empty() {
+        return Some(REQUIRED);
+    }
+    let mut ipv6 = match family {
+        "ipv4" => Some(false),
+        "ipv6" => Some(true),
+        _ => None,
+    };
+    for v in [source, dest, ip].into_iter().filter(|v| !v.is_empty()) {
+        let six = v.contains(':');
+        if ipv6.is_some_and(|expected| six != expected) {
+            return Some(MISMATCH);
+        }
+        ipv6 = Some(six);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dates_and_negated_ranges() {
+        for (k, v) in [
+            ("start_time", "23:59:60"),
+            ("stop_date", "2024-02-29"),
+            ("start_date", "2400-02-29"),
+            ("src_ip", "! 2001:db8::/-65"),
+            ("dest_ip", "192.0.2.1/255.255.255.0"),
+            ("src_port", "! 0-65535"),
+            ("mark", "!0XFF/0xff"),
+            ("limit", "0x40/min"),
+        ] {
+            assert_eq!(invalid(k, v), None, "{k} {v}");
+        }
+        for (k, v) in [
+            ("stop_time", "24:00:00"),
+            ("start_time", "0:59:60"),
+            ("start_date", "2014-12-31"),
+            ("start_date", "2100-02-29"),
+            ("stop_date", "2024-01-00"),
+            ("stop_date", "2024-02-28suffix"),
+            ("snat_ip", "192.0.2.1/32"),
+            ("dest_ip", "::1/129"),
+            ("snat_port", "!1"),
+            ("dest_port", "10-9"),
+            ("mark", "4294967296"),
+            ("limit", "40/notime"),
+        ] {
+            assert!(invalid(k, v).is_some(), "{k} {v}");
+        }
+    }
+    #[test]
+    fn family_and_transport() {
+        assert_eq!(
+            rewrite("any", "!::1", "192.0.2.2", "", false),
+            Some(MISMATCH)
+        );
+        assert_eq!(rewrite("ipv6", "", "", "", true), Some(REQUIRED));
+        assert_eq!(rewrite("ipv4", "192.0.2.1", "", "", false), None);
+        assert!(ports("icmp udp"));
+        assert!(!ports("udplite"));
+        assert_eq!(protocol("0x11"), Some(("udp", "UDP")));
+        assert_eq!(protocol("58"), Some(("icmpv6", "IPv6-ICMP")));
+        assert_eq!(protocol("255"), Some(("255", "255")));
+        assert!(protocol("256").is_none());
+        assert!(protocol("unknown").is_none());
+    }
+}

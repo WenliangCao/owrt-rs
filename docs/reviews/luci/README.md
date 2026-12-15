@@ -11,6 +11,7 @@
 | 组件 | 验收 | 决策 |
 | --- | --- | --- |
 | 防火墙 IP 集、文件选择与表格复制回归 | [详细记录](../luci-ipsets/README.md) | [0084](../../decisions/0084-luci-ipsets.md) |
+| 源 NAT 与四个入口的旧配置转换 | [详细记录](../luci-snat/README.md) | [0085](../../decisions/0085-luci-snat.md) |
 
 ## 原有验收索引
 

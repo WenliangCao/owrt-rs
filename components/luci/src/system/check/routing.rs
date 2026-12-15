@@ -4,7 +4,7 @@
 use super::{ipv4, unsigned};
 use std::net::Ipv6Addr;
 
-fn address(s: &str, v6: bool) -> bool {
+pub(super) fn address(s: &str, v6: bool) -> bool {
     if v6 {
         s.parse::<Ipv6Addr>().is_ok()
     } else {
@@ -12,7 +12,7 @@ fn address(s: &str, v6: bool) -> bool {
     }
 }
 
-fn prefix(s: &str, v6: bool) -> bool {
+pub(super) fn prefix(s: &str, v6: bool) -> bool {
     s.len() <= if v6 { 3 } else { 2 }
         && s.bytes().all(|b| b.is_ascii_digit())
         && s.parse::<u8>()
@@ -28,7 +28,7 @@ pub(super) fn network(s: &str, v6: bool, source: bool) -> bool {
     }
 }
 
-fn port_range(s: &str) -> bool {
+pub(super) fn port_range(s: &str) -> bool {
     if let Some((a, b)) = s.split_once('-') {
         return a.bytes().chain(b.bytes()).all(|n| n.is_ascii_digit())
             && matches!((a.parse::<u16>(),b.parse::<u16>()),(Ok(low),Ok(high)) if low<=high);

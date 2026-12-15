@@ -259,6 +259,52 @@ pub(super) fn network(
     }
     dropdown_end(out, current);
 }
+pub(super) fn devices(
+    page: &Page,
+    links: Option<&overview::Network>,
+    disabled: &str,
+    out: &mut String,
+) {
+    let _ = write!(
+        out,
+        r#"<div class="cbi-dropdown" optional{} tabindex="0" data-absent="{}" data-custom="{}"><ul tabindex="-1"><li placeholder data-value=""><em>{}</em></li>"#,
+        disabled,
+        page.t("Absent Interface"),
+        page.t("Custom Interface"),
+        page.t("unspecified")
+    );
+    if let Some(links) = links {
+        let mut devices = links.physical_names().collect::<Vec<_>>();
+        devices.sort_unstable_by(|a, b| overview::natural(a, b));
+        for name in devices {
+            let (icon, title) = links.badge(page, name, true);
+            let joined = links
+                .bindings()
+                .filter(|(_, dev)| *dev == name)
+                .map(|(iface, _)| escape(iface))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let suffix = if joined.is_empty() {
+                String::new()
+            } else {
+                format!(" ({joined})")
+            };
+            let name = escape(name);
+            let _ = write!(
+                out,
+                r#"<li data-value="{name}"><img title="{title}" src="/luci-static/resources/icons/{icon}.svg"><span class="hide-open">{name}</span><span class="hide-close">{title}{suffix}</span></li>"#
+            );
+        }
+    }
+    let _ = write!(
+        out,
+        r#"<li data-value="-" unselectable><input type="text" class="create-item-input" placeholder="{}" inputmode="text" enterkeyhint="done"{}></li>"#,
+        page.t("-- custom --"),
+        disabled
+    );
+    dropdown_end(out, "");
+}
+
 pub(super) fn actions(page: &Page, disabled: &str, out: &mut String) {
     let _ = write!(
         out,

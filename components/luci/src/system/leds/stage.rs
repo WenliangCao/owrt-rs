@@ -170,7 +170,7 @@ impl Plan<'_> {
         let mut journal = super::super::rows::Journal::new("system", self.order);
         match self.edit {
             Edit::Save => {}
-            Edit::Delete(id) => journal.remove = Some(id),
+            Edit::Delete(id) => journal.remove.push(id),
             Edit::Add(values) => journal.append("led", values),
             Edit::Update(target) => journal.updates.push(target),
         }

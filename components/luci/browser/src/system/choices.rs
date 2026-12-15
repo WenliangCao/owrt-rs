@@ -45,6 +45,32 @@ fn insert_device(menu: &Element, id: &str, missing: bool) -> Result<(), JsValue>
 
 fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValue> {
     let multi = menu.has_attribute("multiple");
+    let protocol = menu.has_attribute("data-protocol");
+    let display = menu
+        .get_attribute("data-display")
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(3);
+    if protocol {
+        for id in values {
+            if entries(menu)?
+                .iter()
+                .any(|e| e.get_attribute("data-value").as_ref() == Some(id))
+            {
+                continue;
+            }
+            let label = crate::check::fw::protocol(id).map_or(id.as_str(), |(_, name)| name);
+            let doc = menu.owner_document().ok_or(JsValue::NULL)?;
+            let node = doc.create_element("li")?;
+            node.set_attribute("data-value", id)?;
+            node.set_inner_html(
+                r#"<form><input type="checkbox" tabindex="-1"></form><label></label>"#,
+            );
+            child(&node, "label")?.set_text_content(Some(label));
+            let list = child(menu, "ul")?;
+            let custom = list.query_selector("li[unselectable]")?;
+            list.insert_before(&node, custom.as_deref())?;
+        }
+    }
     if !multi
         && let [id] = values
         && !id.is_empty()
@@ -60,7 +86,7 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
         let selected = values.contains(&key);
         if selected {
             entry.set_attribute("selected", "")?;
-            if chosen.len() < 3 {
+            if chosen.len() < display {
                 entry.set_attribute("display", &chosen.len().to_string())?;
             } else {
                 entry.remove_attribute("display")?;
@@ -71,7 +97,15 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
             entry.remove_attribute("display")?;
         }
         if multi {
-            set(&child(&entry, "input")?, "checked", &selected.into())?;
+            let checkbox = child(&entry, "input")?;
+            set(&checkbox, "checked", &selected.into())?;
+            if !menu.has_attribute("optional") {
+                set(
+                    &checkbox,
+                    "disabled",
+                    &(selected && values.len() == 1).into(),
+                )?;
+            }
         }
     }
     if chosen.is_empty() {
@@ -79,7 +113,7 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
     } else {
         menu.remove_attribute("empty")?;
     }
-    if chosen.len() > 3 {
+    if chosen.len() > display {
         menu.set_attribute("more", "")?;
     } else {
         menu.remove_attribute("more")?;
@@ -119,11 +153,33 @@ pub(super) fn read(menu: &Element) -> Result<JsValue, JsValue> {
     Ok(values.into())
 }
 
+fn selected(menu: &Element) -> Result<Vec<String>, JsValue> {
+    entries(menu)?
+        .iter()
+        .filter(|e| e.has_attribute("selected"))
+        .map(|e| attr(e, "data-value"))
+        .collect()
+}
+
 pub(super) fn create(menu: &Element, input: &Element) -> Result<(), JsValue> {
     let id = value(input)?;
     let id = id.trim();
     if !id.is_empty() && id != "-" {
-        select(menu, &[id.to_owned()], false)?;
+        let values = if menu.has_attribute("data-protocol") {
+            let mut ids = selected(menu)?;
+            ids.retain(|v| v != "all");
+            for raw in id.split_whitespace() {
+                let name = crate::check::fw::protocol(raw).map_or(raw, |(name, _)| name);
+                ids.push(name.to_owned());
+            }
+            if ids.iter().any(|v| v == "all") {
+                ids = vec!["all".into()];
+            }
+            ids
+        } else {
+            vec![id.to_owned()]
+        };
+        select(menu, &values, false)?;
         set(input, "value", &"".into())?;
     }
     changes::fold(menu)
@@ -143,6 +199,16 @@ pub(super) fn click(menu: &Element, node: &Element) -> Result<(), JsValue> {
             for option in entries(menu)? {
                 if option.has_attribute("selected") != option.is_same_node(Some(&entry)) {
                     chosen.push(attr(&option, "data-value")?);
+                }
+            }
+            if menu.has_attribute("data-protocol") {
+                if key == "all" {
+                    chosen = vec![key]
+                } else {
+                    chosen.retain(|v| v != "all");
+                    if chosen.is_empty() {
+                        chosen.push(key);
+                    }
                 }
             }
             return select(menu, &chosen, false);

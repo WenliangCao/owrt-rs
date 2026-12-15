@@ -216,7 +216,7 @@ impl Form {
                 return Err(Status::Bad);
             }
             if action == Action::Remove(id) {
-                journal.remove = Some(id);
+                journal.remove.push(id);
                 continue;
             }
             let mut target = Target::new(config, id);
@@ -227,7 +227,7 @@ impl Form {
             journal.updates.push(target);
         }
         if inputs.next().is_some()
-            || matches!(action, Action::Remove(_)) && journal.remove.is_none()
+            || matches!(action, Action::Remove(_)) && journal.remove.is_empty()
         {
             return Err(Status::Bad);
         }

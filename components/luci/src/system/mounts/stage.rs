@@ -127,7 +127,7 @@ impl Config {
         match edit.as_array().ok_or(Status::Bad)? {
             [] => {}
             [Json::Str(op), Json::Str(id)] if op == "remove" => {
-                plan.remove = Some(self.editor(id)?.0);
+                plan.remove.push(self.editor(id)?.0);
             }
             [Json::Str(op), Json::Str(kind), values] if op == "add" => {
                 let kind = Kind::parse(kind)?;
@@ -145,7 +145,7 @@ impl Config {
         }
         for (id, row) in self.editable() {
             let on = flag(enabled, id)?;
-            if plan.remove == Some(id) || edited == Some(id) {
+            if plan.remove.contains(&id) || edited == Some(id) {
                 continue;
             }
             let mut target = Target::new(CONFIG, id);

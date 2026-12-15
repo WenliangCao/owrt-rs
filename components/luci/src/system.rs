@@ -3,6 +3,7 @@
 pub mod attended;
 mod bindings;
 mod files;
+pub mod fw;
 pub mod ipset;
 pub mod leds;
 pub mod mounts;

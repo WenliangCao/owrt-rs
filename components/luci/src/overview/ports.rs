@@ -62,7 +62,7 @@ fn color(zone: &str) -> (i32, i32, i32) {
     }
 }
 
-fn zone_style(zone: &str) -> String {
+pub(crate) fn zone_style(zone: &str) -> String {
     let (r, g, b) = color(zone);
     format!("--zone-color-rgb:{r}, {g}, {b}; background-color:rgb(var(--zone-color-rgb))")
 }

@@ -149,10 +149,13 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     {
         return system::ipset::file_action(req, &mut bus, &session, route.writable);
     }
-    if matches!(
-        route.path.as_str(),
-        system::routing::PATH | system::ipset::PATH
-    ) && !matches!(req.method.as_str(), "GET" | "POST")
+    let firewall_settings = system::fw::Screen::route(&route.path);
+    if (firewall_settings.is_some()
+        || matches!(
+            route.path.as_str(),
+            system::routing::PATH | system::ipset::PATH
+        ))
+        && !matches!(req.method.as_str(), "GET" | "POST")
     {
         return Err(Status::Method);
     }
@@ -248,13 +251,16 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                 | system::mounts::PATH
                 | system::routing::PATH
                 | system::ipset::PATH
-        ) || sections.is_some())
+        ) || sections.is_some()
+            || firewall_settings.is_some())
     {
         let response = if route.path == system::mounts::PATH {
             match system::mounts::submit(req, &mut bus, &session, route.writable)? {
                 system::mounts::Outcome::Journal => Response::empty(Status::Ok),
                 system::mounts::Outcome::Immediate(reply) => return Ok(reply),
             }
+        } else if let Some(screen) = firewall_settings {
+            screen.submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::ipset::PATH {
             system::ipset::submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::routing::PATH {
@@ -282,7 +288,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             .logout(&mut bus, req)
             .map_err(|_| Status::Unavailable);
     }
-    let content = if let Some(sections) = sections {
+    let content = if let Some(screen) = firewall_settings {
+        screen.view(&page, &mut bus, &session, route.writable)?
+    } else if let Some(sections) = sections {
         sections.view(&page, &mut bus, &session, route.writable)?
     } else {
         match route.path.as_str() {

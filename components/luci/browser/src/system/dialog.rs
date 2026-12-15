@@ -1,7 +1,7 @@
 //! One delegated editor per page. Opening an Add doesn't allocate a section.
 //! Reuse the same drag, keyboard, modal and Save & Apply paths for the UCI grids.
 use super::{
-    Editor, attr, child, choices, grid, ipset, leds, mounts, routing, target,
+    Editor, attr, child, choices, fw, grid, ipset, leds, mounts, routing, target,
     widgets::{checked, items},
 };
 use crate::{
@@ -53,6 +53,7 @@ enum Grid {
     Mount,
     Routing,
     Ipset,
+    Nat,
 }
 
 struct Page {
@@ -100,14 +101,16 @@ impl Page {
             Grid::Mount => mounts::fill(&self.panel, button, &name, id, &values)?,
             Grid::Led => leds::fill(&self.panel, id, &values)?,
             Grid::Ipset => ipset::fill(&self.form, &self.panel, id, &values)?,
+            Grid::Nat => fw::fill(&self.form, &self.panel, id, &values)?,
             Grid::Routing => routing::fill(&self.form, &self.panel, id, &values)?,
         }
         if name != "led"
             && name != "swap"
             && let Some((storage, key)) = tab_state(&self.panel)
-            && storage.get_item(&key).ok().flatten().as_deref() == Some("advanced")
+            && let Some(tab) = storage.get_item(&key).ok().flatten()
+            && (tab == "advanced" || (tab == "timed" && self.grid == Grid::Nat))
         {
-            crate::tabs::select(&self.panel, "advanced", false)?;
+            crate::tabs::select(&self.panel, &tab, false)?;
         }
         changes::present(&self.overlay, ".cbi-modal")
     }
@@ -127,7 +130,7 @@ impl Page {
                 encode(&self.moves)?,
                 encode(&cmd)?
             ),
-            Grid::Mount | Grid::Routing | Grid::Ipset => {
+            Grid::Mount | Grid::Routing | Grid::Ipset | Grid::Nat => {
                 let packed = if self.grid == Grid::Mount {
                     mounts::pack(&self.form.view, &self.moves, &cmd)?
                 } else {
@@ -140,16 +143,23 @@ impl Page {
             .request(button, &body, move |reply| changes::saved(&reply, apply))
     }
 
-    fn click(&self, el: &Element) -> Result<(), JsValue> {
-        if self.form.view.has_attribute("data-pending") {
-            return Ok(());
-        }
+    fn close_other(&self, el: &Element) -> Result<(), JsValue> {
         for scope in [&self.form.view, &self.panel] {
             if let Some(menu) = scope.query_selector(".cbi-dropdown[open]")?
                 && !menu.contains(Some(el))
             {
-                changes::fold(&menu)?;
+                changes::collapse(&menu)?;
             }
+        }
+        Ok(())
+    }
+
+    fn click(&self, el: &Element) -> Result<(), JsValue> {
+        if self.form.view.has_attribute("data-pending") {
+            return Ok(());
+        }
+        if el.closest(".cbi-dropdown")?.is_some() {
+            self.close_other(el)?;
         }
         if el.closest("[disabled]")?.is_some() {
             return Ok(());
@@ -162,6 +172,8 @@ impl Page {
                 choices::click(&menu, el)?;
                 if self.grid == Grid::Mount {
                     mounts::dependencies(&self.panel)?;
+                } else if self.grid == Grid::Nat {
+                    fw::validate(&self.form, &self.panel, Some(&menu))?;
                 }
                 return Ok(());
             }
@@ -170,6 +182,10 @@ impl Page {
                     Grid::Led => leds::read(&self.panel)?,
                     Grid::Mount => mounts::read(&self.panel)?,
                     Grid::Ipset => match ipset::read(&self.form, &self.panel)? {
+                        Some(v) => v,
+                        None => return Ok(()),
+                    },
+                    Grid::Nat => match fw::read(&self.form, &self.panel)? {
                         Some(v) => v,
                         None => return Ok(()),
                     },
@@ -205,7 +221,7 @@ impl Page {
             if el.class_list().contains("cbi-button-edit") {
                 return self.open(el, Some(id));
             }
-            if matches!(self.grid, Grid::Routing | Grid::Ipset)
+            if matches!(self.grid, Grid::Routing | Grid::Ipset | Grid::Nat)
                 && el.class_list().contains("cbi-button-neutral")
             {
                 return self.submit(el, Array::of2(&"clone".into(), &id.into()), None);
@@ -256,6 +272,8 @@ impl Page {
                 choices::create(&menu, el)?;
                 if self.grid == Grid::Mount {
                     mounts::dependencies(&self.panel)?;
+                } else if self.grid == Grid::Nat {
+                    fw::validate(&self.form, &self.panel, Some(&menu))?;
                 }
                 return Ok(());
             }
@@ -288,6 +306,8 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     overlay.append_child(&panel)?;
     let grid = if view.has_attribute("data-mounts") {
         Grid::Mount
+    } else if view.has_attribute("data-nat") {
+        Grid::Nat
     } else if view.has_attribute("data-ipsets") {
         Grid::Ipset
     } else if view.has_attribute("data-routes") {
@@ -319,6 +339,16 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
         "value",
         &"0".into(),
     )?;
+    // A click generated by a hardware keyboard on a touch device is
+    // not an outside tap. In either case keep focus at the new target.
+    let win = web_sys::window().ok_or(JsValue::NULL)?;
+    let touch = Reflect::has(&win, &"ontouchstart".into())?;
+    let ui = page.clone();
+    listen(doc, if touch { "touchstart" } else { "click" }, move |ev| {
+        if let Some(el) = target(&ev) {
+            let _ = ui.close_other(&el);
+        }
+    })?;
     let ui = page.clone();
     listen(doc, "click", move |ev| {
         if let Some(el) = target(&ev) {
@@ -347,6 +377,18 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             let _ = leds::dependencies(&dialog, true);
         }
     })?;
+    if grid == Grid::Nat {
+        for event in ["input", "change", "focusout"] {
+            let ui = page.clone();
+            listen(&page.panel, event, move |ev| {
+                if let Some(input) = target(&ev)
+                    && input.matches(".cbi-input-text,select").unwrap_or(false)
+                {
+                    let _ = fw::validate(&ui.form, &ui.panel, Some(&input));
+                }
+            })?;
+        }
+    }
     if grid == Grid::Ipset {
         super::widgets::lists(&page.panel)?;
         super::files::bind(&page.panel)?;
@@ -363,7 +405,7 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             })?;
         }
     }
-    if grid != Grid::Led {
+    if grid != Grid::Led && !touch {
         for (event, on) in [("focusin", true), ("focusout", false)] {
             listen(&page.panel, event, move |ev| {
                 if let Some(node) = target(&ev)

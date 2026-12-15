@@ -109,6 +109,10 @@ impl Catalog {
         // The LuCI browser hashes a trimmed msgid but keeps the original
         // text on a miss (notably the verdict map separator " or ").
         let id = key(&msgid(text));
+        // LMO index zero contains plural metadata, not visible text.
+        if id == 0 {
+            return text;
+        }
         self.tables
             .iter()
             .find_map(|table| table.lookup(id))
@@ -185,6 +189,21 @@ mod tests {
         assert_eq!(msgid("A\u{a0}B\rC"), "A\u{a0}B\rC");
         assert_eq!(msgid(" \t\n"), "");
         assert!(matches!(msgid(" or "), Cow::Borrowed("or")));
+    }
+    #[test]
+    fn empty_labels_do_not_render_the_catalogue_header() {
+        let mut bytes = b"nplurals=1; plural=0;".to_vec();
+        let length = bytes.len() as u32;
+        for n in [0, 1, 0, length, length] {
+            bytes.extend_from_slice(&n.to_be_bytes());
+        }
+        let catalog = Catalog {
+            lang: "zh-cn".to_owned(),
+            tables: vec![Lmo::parse(bytes).unwrap()],
+        };
+        assert_eq!(catalog.tr(""), "");
+        assert_eq!(catalog.tr(" \t "), " \t ");
+        assert_eq!(catalog.plural(2, "one", "many"), "one");
     }
     #[test]
     fn index_cannot_expose_trailer_or_another_entry() {

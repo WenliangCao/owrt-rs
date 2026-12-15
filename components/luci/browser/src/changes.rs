@@ -477,7 +477,9 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     }
     let entries = list.children();
     for i in 0..entries.length() {
-        if let Some(entry) = entries.item(i) {
+        if let Some(entry) = entries.item(i)
+            && !entry.has_attribute("unselectable")
+        {
             entry.set_attribute("tabindex", "0")?;
         }
     }
@@ -500,7 +502,7 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     Ok(())
 }
 
-pub(super) fn fold(el: &Element) -> Result<(), JsValue> {
+pub(super) fn collapse(el: &Element) -> Result<(), JsValue> {
     let list = child(el, "ul.dropdown")?;
     child(el, "ul.preview")?.remove();
     list.remove_attribute("style")?;
@@ -519,6 +521,11 @@ pub(super) fn fold(el: &Element) -> Result<(), JsValue> {
     if let Some(field) = el.closest(".cbi-value-field")? {
         field.class_list().remove_1("cbi-dropdown-open")?;
     }
+    Ok(())
+}
+
+pub(super) fn fold(el: &Element) -> Result<(), JsValue> {
+    collapse(el)?;
     el.dyn_ref::<HtmlElement>().ok_or(JsValue::NULL)?.focus()
 }
 
