@@ -1,0 +1,98 @@
+# AX3000T 的 WED、mt76 与 HFO 内存账本
+
+**ARM64 QEMU 中，双频 RX 首填数据页从 30 MiB 降至 10 MiB。关闭 WED 仍需 6 MiB，因此 WED 相对软件路径的首填增量分别为 24 MiB 和 4 MiB。** 等容量下，可选的 mt76 补丁 922 在原容量省去 1,105,792 B 的 RXWI 和软件槽申请。两项可以独立测试。保留 4,096 个 TX 缓冲和默认 RX 容量，直到台架验证较小的 RX 容量无退化。
+
+## 我现在的模型
+
+对照 OpenWrt 25.12.6，Linux 6.12.112，mt76 `39c960c3ada5` 加上 OpenWrt 补丁和发布版 910。主对象为 MT7981B、WED v2、DBDC 两条数据队列、ARM64 4 KiB 页。设备开关的净影响约为新增 RX 页 + 8 MiB TX 页 + WED 专有环与 WO + 分配器和流量带来的差额。静态内存、随 FE 初始化的 PPE 和软件路径本来就有的队列单列。
+
+历史 `archive/docs-20261212:docs/reviews/NETWORK_OFFLOAD_20261018_RESULT.md` 在 HFO+WED 负载下记录可用内存少约 29.7 MiB。[另一次同机观察](../ax3000t-field/RESULTS.md)关闭 WED 后多约 35 MB，自然波动约 ±3 MB。前者同时改变 HFO 和 WED，后者涉及不同启动年龄及无线模块重载。两者与 RX 和 TX 的约 32 MiB 新增数据页同量级，均不足以校准几十 KiB 的改动。尚无候选的实机内存或速度结论。
+
+## 两个数据页池
+
+`mt7915/mmio.c` 确定 BM 初始包数 `N` 和 65,536 个 BM 描述符。`mt7915/dma.c` 把每条已启用 WED 的无线数据环长度 `R` 加入 16 位 RX 令牌空间。`mt76_dma_rx_fill_buf` 每环只投放 `R−1` 个缓冲，另留一槽区分空满。`mt76_wed_init_rx_buf` 从 MAIN 页池再取 `N` 个。每个分片 2,048 B，留出 skb 的 320 B 尾部后可同步 1,728 B。两个池独立分片，页数为 `ceil((R−1+N)/2)+ceil((R−1)/2)`。在受测偶数档等于 `R + N/2`。
+
+| 冷启动首填 | 关闭 WED | 原容量 | 缩容试验 |
+| --- | ---: | ---: | ---: |
+| 每条数据环 `R` | 1,536 | 1,536 | 512 |
+| RX BM 首填 `N` | 0 | 12,288 | 4,096 |
+| 共享 RX IDR 的活跃项 / 上限 | 无 | 15,358 / 15,360 | 5,118 / 5,120 |
+| MAIN / BAND1 映射页数 | 768 / 768 | 6,912 / 768 | 2,304 / 256 |
+| 数据页总计 | 6 MiB | 30 MiB | 10 MiB |
+| DMA API 映射增量，含两个无线环及启用时的 BM 描述符区 | 1,538 | 7,683 | 2,563 |
+| IDR 节点数，Linux 用户态测试构建 | 0 | 245 | 83 |
+| RXWI 申请，采用原版布局时 | 0 | 982,912 B | 327,552 B |
+| 每槽软件项申请，采用原版布局时 | 120 KiB | 120 KiB | 40 KiB |
+
+[ARM64 夹具](../../../packaging/kernel/wed/tests/mt76/qemu/mock.c)使用提取的 mt76 收发队列函数。Linux 实际执行 DMA、page_pool、IDR 和内存分配。设备、寄存器、完成和部分复位调用由夹具驱动。PID 1 从 DMA API debug 独立计数，内核另核对两个池的 `hold−release`、`dma_mapped`、每个活动 ID、片段偏移和描述符地址。原版、920+921、再叠加 922 各跑相干与非相干两种 DMA 设置，关闭、原容量和试验容量共 18 次模块加载。每次卸载回到加载前的映射数。原版夹具直接给出 `R,N` 以隔离变量，原版镜像不可直接选择缩容。
+
+原版布局的 `mt76_txwi_cache` 为 40 B，按 64 B 缓存行申请，经 `rxwi_cache` 回收。`mt76_queue_entry` 是 40 B。922 在已协商的 MT7981 v2 普通数据 RX 队列中，按 ID 从 `idr_remove` 取得唯一片段，省去两份元数据。页池已保存映射，片段的页内偏移补全地址。对照构建中，原容量和缩容的两项申请分别从 1,105,792 B 和 368,512 B 降至 0。其它设备、硬件 RRO 和带非零 `buf_offset` 的投放保留 RXWI。软件队列始终保留槽表。直接令牌队列若已失去 WED，不允许原地切成软件队列。
+
+[补丁 922](../../../packaging/kernel/wed/mt76/optional/922-mt76-ax3000t-rx-fragments.patch)在 `rx_token_lock` 下使用原有 IDR。每个 ID 保存低两位为 00 的 RXWI 指针或 `xa_tag_pointer(ptr, 1)` 的直接片段。Linux 6.12 的 XArray 允许标记 1，避开内部节点标记 2。直接片段必须至少按 4 B 对齐，普通 RXWI 来自对齐的 `kzalloc`。回收不依赖设备当前的型号或版本。混合令牌、两个线程争取相同 ID、重复完成、先释放再重用 ID 都有离线用例。旧描述符在 ID 已重用后迟到仍需靠硬件停机协议排除，16 位 ID 不含代数。
+
+IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 项需 `240+4+1=245` 个节点，5,118 项需 `80+2+1=83` 个。主机测试计数吻合。配对构建 `sizeof(struct xa_node)=576`，对应 141,120 和 47,808 B 的对象净大小。另有两个页池自己的 DMA 索引 XArray、延迟 RCU 回收、Slab 取整和每 CPU 统计。计数不能直接换算成整机可用内存。
+
+### 负载与拆除反例
+
+* `mt76_create_page_pool` 为每条数据环设 `pool_size=256`。这个容量限制回收队列，首填仍能达到数千页。另有 128 项本地缓存和正在拆分的页。夹具交替消费 BM 中倒序的 `4R` 个 ID，每次从完成所在队列补一项。原容量两池变为 5,617 和 2,304 页，缩容变为 2,033 和 768 页，都比冷启动多 241 页。清空所有令牌后两池仍保留 305 和 257 页。它们在销毁时归零。此序列不代表设备峰值，也不能用首填值当负载上界。
+* BAND1 可以拿到 MAIN 投放的片段。夹具让 BAND1 首个完成指向 MAIN 的最后一个 BM 片段。按原顺序清理 MAIN 后，IDR 中片段仍在，其页池 DMA 索引已经消失。夹具在同步前检查并避开无效访问。[921](../../../packaging/kernel/wed/mt76/921-mt7915-wed-recovery.patch)等两端停机，再清整个 IDR 和所有接收队列，最后销毁任一页池。未确认停机时隔离资源。
+* 将 ID 空间限制为两环投放量加 65 项，BM 部分填充后得到 `-ENOMEM`。921 和 922 分别在原容量保留 3,135 个 ID、缩容档保留 1,087 个。模拟停机失败后映射数保持不变，确认停机后可清空、重填和卸载。真实 SER、晚到写回和隔离资源最终回收仍按[恢复评审](reset.md)单列验证。
+
+## WED 与无线驱动的其它资源
+
+下表按分配者列出双频、两条 WED 数据环都配置时的申请量。描述符是 coherent 分配请求，未计页对齐、碎片或 devres。`stop` 可以保留缓冲，成功 SER 与确认停机后的拆除分别按[DMA 生命周期](dma.md)处理。
+
+| 资源与所有者 | 原容量 | 缩容试验 | 分配依据与边界 |
+| --- | ---: | ---: | --- |
+| WED RX BM 描述符 | 512 KiB | 512 KiB | 65,536 × 8 B。初始尾指针降低不能证明硬件最大写回地址降低 |
+| WED 内部 RX 环 | 48 KiB | 16 KiB | `2 × R × 16 B`。与无线侧协商同一 `R` |
+| WED 所有的 WDMA TX 环 | 64 KiB | 64 KiB | `2 × 1,024 × 32 B`。与 WED RX 配对 |
+| mt76 数据 RX 描述符 | 48 KiB | 16 KiB | `2 × R × 16 B`。关闭时为 48 KiB |
+| WED TX BM 页 | 8 MiB | 8 MiB | 2,048 个 order-0 页，整页双向映射，每页 2 个 2 KiB 片段，硬件 ID 4,096 至 8,191 |
+| WED TX BM 描述符 | 64 KiB | 64 KiB | 4,096 × 16 B |
+| WED TX 页索引 | C 32 KiB | Rust 0 B | 仅实现差异。Rust 借用独占 `struct page` 字段，归还前清字段 |
+| WED TX 与配对的 WDMA RX | 128 KiB | 128 KiB | `2 × 2,048 × 16 B + 2 × 1,024 × 32 B` |
+| WED 软件 RRO 队列 | 128 KiB | 128 KiB | `8,192 × 16 B`。MIOD 2 KiB 和反馈命令 4 KiB 在 DLM 设备窗口。v3 HW RRO 页和 A-MSDU 引擎不适用于 v2 |
+| WO 控制环 | 16 KiB | 16 KiB | 两个 256 × 32 B 描述符区，片段另列 |
+| mt76 数据 TX 环 | 224 KiB | 224 KiB | 每 PHY 一条，`2 × 2,048 × (16+40) B`。逻辑 AC 共用，关闭 WED 也存在 |
+| mt76 控制 TX 与 FWDL | 35 KiB | 35 KiB | `(256+256+128) × (16+40) B`。skb 及流量产生的动态 TXWI 另计 |
+| mt76 控制 RX 与 TXFREE | 112 KiB 加首填约 4 MiB | 相同 | DBDC 下 4 个 512 项环和 4 个页池，每环初填 511 个 2 KiB 片段。TXFREE 只镜像寄存器，不重复分配 |
+
+[AArch64 布局导出](../../../packaging/kernel/wed/tests/mt76/layout.c)显示 `mtk_wed_device` 各 9,192 B，`mt76_queue` 各 128 B，`page_pool` 各 1,728 B。对照构建 `mt76_dev` 43,080 → 43,088 B，外层 `mt7915_dev` 54,656 → 54,672 B，已经含嵌入的设备结构，不能再把内层相加。固件、在途 skb、站点与重排状态、NAPI 工作线程和流量下的缓存水位需在实机另测。
+
+### WO 与 HFO 单列
+
+设备树 `mt7981b.dtsi` 的 `wo-emi` 256 KiB 和 `wo-data` 2,304 KiB 合计 2.5 MiB，开机已 `no-map` 保留。WMCPU 的 1 MiB 属于无线固件。`request_firmware` 临时持有 2,454,304 B 的 AX3000T WO 文件，启动后释放引用。二者不能作为同一个常驻分配重复相加。
+
+[WO 评审](wo.md)的控制队列使用 4 KiB 基础页，正常 order-3 复合页为 32 KiB。原版每向 256 个片段，两份 24 B 软件项表共 12,288 B。Rust 首填 4 个 TX 和 256 个 RX，`State` 含队列表和应答等共 7,720 B，`wo_linux` 另计。ARM64 QEMU 原版分配方式为 208 个基础页即 832 KiB，Rust 空闲 104 页即 416 KiB，连续突发仍可到 208 页。`wo_tx_mapped` 和 `wo_tx_peak` 记录映射数。归还片段不会自动回退页内游标，应同时测实际页数。
+
+`mtk_eth_soc.c` 的 `mt7981_data` 声明 2 个 PPE，`hash_offset=4` 并启用 accounting。`mtk_probe` 调用 `mtk_ppe_init`，在以太网初始化时已经申请以下资源。HFO 开关主要影响流量、动态流项和表的利用率。`struct mtk_flow_entry` 为 216 B，另有流表哈希对象和网络栈开销。
+
+| PPE 资源 | 单实例 | 两实例 |
+| --- | ---: | ---: |
+| FOE 表，16,384 × 96 B | 1,572,864 B | 3 MiB |
+| 硬件 MIB，16,384 × 16 B | 262,144 B | 512 KiB |
+| 软件 accounting，16,384 × 16 B | 262,144 B | 512 KiB |
+| 哈希链头，4,096 × 8 B | 32,768 B | 64 KiB |
+| `struct mtk_ppe`，含 `foe_check_time` | 32,992 B | 65,984 B |
+| 上述申请合计 | 2,162,912 B | 4,325,824 B，约 4.13 MiB |
+
+## 复现
+
+在 Oracle ARM64 的仓库根目录运行。`PAIR` 是 `tests/integration/prepare.sh`、`build.sh` 已完成的对照目录。`GUEST` 是源码树外的新目录，已有同配置测试内核可省去创建步骤。主机差分需要 `liburcu-dev`、ASan 与 UBSan，虚拟机需要 QEMU ARM64。两个夹具都校验原始输入文件 SHA-256。
+
+```sh
+wed=packaging/kernel/wed
+"$wed/tests/mt76/layout.sh" "$PAIR"
+"$wed/tests/mt76/run.sh" "$PAIR/linux" "$PAIR/mt76"
+"$wed/tests/qemu/kernel.sh" "$PAIR/linux" "$GUEST"
+"$wed/tests/mt76/qemu/run.sh" "$GUEST" "$PAIR/mt76"
+```
+
+[主机差分](../../../packaging/kernel/wed/tests/mt76/run.sh)用 Linux 自带的 IDR 测试构建，模拟页池和 DMA，比较三个实现的 BM 与两条无线数据环的描述符字节。`R ∈ {512,1024,1536}` 与 `N ∈ {4096,8192,12288}` 九组都通过，另测 128 种队列协商组合、混合回收、页和 IDR 分配失败及并发出队。[虚拟机测试](../../../packaging/kernel/wed/tests/mt76/qemu/run.sh)只跑上表两档和关闭基线，启用 lockdep、DEBUG_VM、DEBUG_PAGEALLOC 与 DMA_API_DEBUG。两个测试都不模拟空口、PPE、实际 WFDMA 写入或 WO 到达时序。
+
+## 下一轮要裁决什么
+
+按[实机流程](qualification.md)单独取得授权并核实恢复路径后，先固定 HFO、EDCA、频段与负载，比较原版和等容量 Rust。接着只开 `--compact`，再分别改变 `--ring` 与 `--npkt`。`--ring 512 --npkt 4096` 是试验档。先看每档是否仍有 WED 与 PPE 双向增长、软件回退、尾时延或失包变化，再比较冷启动、负载、冷却与重复恢复。用诊断构建的分配追踪与 `wed0/memory` 交叉核对，避免把 BM 头尾差或 FIFO 水位当作在用令牌数。
+
+[既有实验](../../platform/mt7981b/optimization-opportunities.md#L528)曾在 2,048 个 TX 缓冲时降至约 86 Mbps，在 512 时死锁，因此保留 TX。若低 `N` 在高 PPS、弱信号、突发和多站时触及硬件反压，应独立加回 `N` 后复测。页池缓存的约 1 MiB 变化与等容量元数据节省都低于既有整机波动，需要先降低噪声或联合测量。没有等价实机结果前，不能把任一档称作下限。
