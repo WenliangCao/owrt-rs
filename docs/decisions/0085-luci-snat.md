@@ -27,7 +27,7 @@ snat_port。其余键（包括扩展）和列表保留，映射撞名时以最�
 
 ## 第二条路：NAT 编辑
 
-[编辑器](../../components/luci/src/system/fw/snat.rs) 只下发可编辑选项；
+[编辑器](../../components/luci/src/system/fw/nat.rs) 只下发可编辑选项；
 扩大版本覆盖到 nat、redirect 和 zone 以检测区域身份和旧配置变化。保持同一份
 字段顺序、默认值、可见依赖、协议别名、地址族/掩码、日期时间、端口、速率和标记
 [规则](../../components/luci/src/system/check/fw.rs)，供 CGI 和 Wasm 分别检查。

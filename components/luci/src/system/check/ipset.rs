@@ -2,7 +2,7 @@
 //! family selector. It also accepts MAC addresses but not transport ports.
 use super::routing::network;
 
-fn mac(s: &str) -> bool {
+pub(super) fn mac(s: &str) -> bool {
     let pair = |s: &str| s.len() == 2 && s.bytes().all(|c| c.is_ascii_hexdigit());
     // LuCI coerces the first octet as a decimal JS number. A letter
     // therefore makes it NaN, not a hexadecimal multicast check.

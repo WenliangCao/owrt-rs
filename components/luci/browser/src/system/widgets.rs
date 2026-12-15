@@ -120,7 +120,9 @@ impl Editor {
         }
         let name = attr(&field, "data-name")?;
         let raw = value(input)?;
-        let issue = if self.view.has_attribute("data-routes") {
+        let issue = if self.view.has_attribute("data-nat") && name == "src_mac" {
+            check::fw::mac_error(&raw)
+        } else if self.view.has_attribute("data-routes") {
             let dialog = field.closest("[data-kind]")?.ok_or(JsValue::NULL)?;
             check::routing::invalid(&name, attr(&dialog, "data-kind")?.ends_with('6'), &raw)
         } else if self.view.has_attribute("data-ipsets") {
@@ -130,6 +132,11 @@ impl Editor {
         };
         if let Some(problem) = issue {
             let mut expected = self.tr(problem);
+            if name == "src_mac" {
+                expected = self
+                    .tr("Potential negation of: %s")
+                    .replace("%s", &expected);
+            }
             if let Some((lo, hi)) = check::routing::limits(&name) {
                 expected =
                     expected
@@ -491,4 +498,51 @@ pub(super) fn lists(view: &Element) -> Result<(), JsValue> {
         })?;
     }
     Ok(())
+}
+
+// A list option may carry a friendly label, but only its value reaches UCI.
+pub(super) fn append_choice(list: &Element, key: &str, flash: bool) -> Result<(), JsValue> {
+    if flash && names(list)?.iter().any(|k| k == key) {
+        return Ok(());
+    }
+    let label = items(list, ".cbi-dropdown li[data-value]")?
+        .into_iter()
+        .find(|e| e.get_attribute("data-value").as_deref() == Some(key))
+        .and_then(|e| e.text_content());
+    append(list, key, label.as_deref().unwrap_or(key), flash)
+}
+
+fn choose_value(menu: &Element, key: &str) -> Result<(), JsValue> {
+    let list = menu.closest(".cbi-dynlist")?.ok_or(JsValue::NULL)?;
+    if !key.is_empty() && key != "-" {
+        append_choice(&list, key, true)?;
+        menu.class_list().remove_1("cbi-input-invalid")?;
+        menu.remove_attribute("data-tooltip")?;
+        menu.remove_attribute("data-tooltip-style")?;
+    }
+    changes::fold(menu)
+}
+pub(super) fn custom_choice(input: &Element) -> Result<(), JsValue> {
+    let menu = input.closest(".cbi-dropdown")?.ok_or(JsValue::NULL)?;
+    choose_value(&menu, value(input)?.trim())?;
+    super::dialog::set(input, "value", &"".into())
+}
+pub(super) fn click_list(form: &Editor, el: &Element) -> Result<bool, JsValue> {
+    let Some(list) = el.closest(".cbi-dynlist")? else {
+        return Ok(false);
+    };
+    if el.class_list().contains("cbi-button-add") {
+        form.add(&list)?;
+    } else if let Some(menu) = el.closest(".cbi-dropdown")? {
+        if !menu.has_attribute("open") {
+            changes::open_dropdown(&menu)?;
+        } else if el.closest("[unselectable]")?.is_none() {
+            let key = el
+                .closest("ul.dropdown > li")?
+                .and_then(|li| li.get_attribute("data-value"))
+                .unwrap_or_default();
+            choose_value(&menu, &key)?;
+        }
+    }
+    Ok(true)
 }

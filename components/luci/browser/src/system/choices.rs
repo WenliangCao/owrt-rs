@@ -45,6 +45,23 @@ fn insert_device(menu: &Element, id: &str, missing: bool) -> Result<(), JsValue>
 
 fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValue> {
     let multi = menu.has_attribute("multiple");
+    // A non-creatable zone picker falls back to its first visible entry
+    // when an explicitly configured zone is no longer available.
+    let fallback;
+    let values = if !multi
+        && menu.has_attribute("data-bounded")
+        && !entries(menu)?
+            .iter()
+            .any(|e| values.contains(&e.get_attribute("data-value").unwrap_or_default()))
+    {
+        fallback = [entries(menu)?
+            .first()
+            .and_then(|e| e.get_attribute("data-value"))
+            .unwrap_or_default()];
+        &fallback[..]
+    } else {
+        values
+    };
     let protocol = menu.has_attribute("data-protocol");
     let display = menu
         .get_attribute("data-display")
@@ -122,6 +139,20 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
         preview.set_text_content(None);
         for entry in items(menu, "ul.dropdown li[display]")? {
             preview.append_child(&entry.clone_node_with_deep(true)?)?;
+        }
+    }
+    if let Some(placeholder) = menu.get_attribute("data-empty") {
+        let more = child(menu, ".more")?;
+        more.set_text_content(None);
+        if chosen.is_empty() {
+            let em = menu
+                .owner_document()
+                .ok_or(JsValue::NULL)?
+                .create_element("em")?;
+            em.set_text_content(Some(&placeholder));
+            more.append_child(&em)?;
+        } else {
+            more.set_text_content(Some("···"));
         }
     }
     let raw = chosen.join(" ");

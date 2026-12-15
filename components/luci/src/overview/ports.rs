@@ -62,6 +62,13 @@ fn color(zone: &str) -> (i32, i32, i32) {
     }
 }
 
+// LuCI paints the DNAT destination directly. Its dark theme only adjusts
+// badges declaring --zone-color-rgb, not these fixed backgrounds.
+pub(crate) fn zone_background(zone: &str) -> String {
+    let (r, g, b) = color(zone);
+    format!("background-color:#{r:02x}{g:02x}{b:02x}")
+}
+
 pub(crate) fn zone_style(zone: &str) -> String {
     let (r, g, b) = color(zone);
     format!("--zone-color-rgb:{r}, {g}, {b}; background-color:rgb(var(--zone-color-rgb))")

@@ -1,21 +1,10 @@
 //! A modal is a projection, never a cloned UCI section. Lists keep
 //! display labels separate from the values sent back to the server.
 use super::{Editor, attr, child, dialog::set, files, value, widgets};
-use crate::{changes, value::Value};
+use crate::value::Value;
 use js_sys::{Array, Object, Reflect};
 use wasm_bindgen::JsValue;
 use web_sys::Element;
-
-fn add(list: &Element, key: &str, flash: bool) -> Result<(), JsValue> {
-    if flash && widgets::names(list)?.iter().any(|k| k == key) {
-        return Ok(());
-    }
-    let label = widgets::items(list, ".cbi-dropdown li[data-value]")?
-        .into_iter()
-        .find(|e| e.get_attribute("data-value").as_deref() == Some(key))
-        .and_then(|e| e.text_content());
-    widgets::append(list, key, label.as_deref().unwrap_or(key), flash)
-}
 
 pub(super) fn fill(
     form: &Editor,
@@ -33,7 +22,7 @@ pub(super) fn fill(
         match key.as_str() {
             "match" | "entry" => {
                 for item in data.items() {
-                    add(&control, &item.raw(), false)?;
+                    widgets::append_choice(&control, &item.raw(), false)?;
                 }
             }
             "counters" => {
@@ -99,43 +88,4 @@ pub(super) fn read(form: &Editor, panel: &Element) -> Result<Option<JsValue>, Js
         Reflect::set(&fields, &key.into(), &data)?;
     }
     Ok(valid.then(|| fields.into()))
-}
-
-fn append(menu: &Element, key: &str) -> Result<(), JsValue> {
-    let list = menu.closest(".cbi-dynlist")?.ok_or(JsValue::NULL)?;
-    if !key.is_empty() && key != "-" {
-        add(&list, key, true)?;
-        menu.class_list().remove_1("cbi-input-invalid")?;
-        menu.remove_attribute("data-tooltip")?;
-        menu.remove_attribute("data-tooltip-style")?;
-    }
-    changes::fold(menu)
-}
-pub(super) fn custom(input: &Element) -> Result<(), JsValue> {
-    let menu = input.closest(".cbi-dropdown")?.ok_or(JsValue::NULL)?;
-    append(&menu, value(input)?.trim())?;
-    set(input, "value", &"".into())
-}
-pub(super) fn click(form: &Editor, el: &Element) -> Result<bool, JsValue> {
-    if let Some(field) = el.closest("[data-name=loadfile]")? {
-        files::click(form, &field, el)?;
-        return Ok(true);
-    }
-    let Some(list) = el.closest(".cbi-dynlist")? else {
-        return Ok(false);
-    };
-    if el.class_list().contains("cbi-button-add") {
-        form.add(&list)?;
-    } else if let Some(menu) = el.closest(".cbi-dropdown")? {
-        if !menu.has_attribute("open") {
-            changes::open_dropdown(&menu)?;
-        } else if el.closest("[unselectable]")?.is_none() {
-            let key = el
-                .closest("ul.dropdown > li")?
-                .and_then(|li| li.get_attribute("data-value"))
-                .unwrap_or_default();
-            append(&menu, &key)?;
-        }
-    }
-    Ok(true)
 }

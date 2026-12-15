@@ -2,11 +2,14 @@
 //! Expand their three bounded data constructs (insert, choose, repeat),
 //! never a script. Only the text and tooltip markup used by LuCI may pass.
 use super::super::check::fw::{limit, positive, protocol, word};
-use super::{Json, Page, text};
-use crate::{overview::zone_style, page::escape};
+use super::{Json, Page, nat::Kind, text};
+use crate::{
+    overview::{zone_background, zone_style},
+    page::escape,
+};
 use std::fmt::Write as _;
 
-pub(super) enum Value {
+enum Value {
     Text(String),
     Flag(bool),
     Items(Vec<Value>),
@@ -144,7 +147,7 @@ fn inverted(row: &Json, key: &str) -> Value {
         values(row, key)
             .into_iter()
             .map(|s| {
-                let raw = if key.ends_with("_ip") {
+                let raw = if matches!(key, "src_ip" | "dest_ip" | "src_dip") {
                     s.to_ascii_lowercase()
                 } else {
                     s.to_owned()
@@ -160,16 +163,18 @@ fn inverted(row: &Json, key: &str) -> Value {
     )
 }
 
-pub(super) fn badge(p: &Page, zone: &str, empty: &str) -> String {
+fn badge(p: &Page, zone: &str, empty: &str, spot: Spot) -> String {
     let inner = if zone.is_empty() || zone == "*" {
         format!("<em>{}</em>", p.t(empty))
     } else {
         format!("<strong>{}</strong>", escape(zone))
     };
-    format!(
-        r#"<span class="zonebadge" style="{}">{inner}</span>"#,
+    let style = if matches!(spot, Spot::Forward) {
+        zone_background(zone)
+    } else {
         zone_style(zone)
-    )
+    };
+    format!(r#"<span class="zonebadge" style="{style}">{inner}</span>"#)
 }
 
 fn mark(raw: &str) -> Option<Value> {
@@ -191,11 +196,83 @@ const FROM: &str = r#"From %{src}%{src_device?, interface <var>%{src_device}</va
 const TO: &str = r#"To %{dest}%{dest_device?, via interface <var>%{dest_device}</var>}%{dest_ip?, IP %{dest_ip#%{next?, }<var%{item.inv? data-tooltip="Match IP addresses except %{item.val}."}>%{item.ival}</var>}}%{dest_port?, port %{dest_port#%{next?, }<var%{item.inv? data-tooltip="Match ports except %{item.val}."}>%{item.ival}</var>}}"#;
 const RATE: &str = r#"Limit matching to <var>%{limit.num}</var> packets per <var>%{limit.unit}</var>%{limit.burst? burst <var>%{limit.burst}</var>}"#;
 
-pub(super) fn nat_match(p: &Page, row: &Json) -> String {
-    let val = |name| text(row, name).unwrap_or_default();
-    let default6 = ["src_ip", "dest_ip", "snat_ip"]
+const INCOMING: &str = r#"Incoming %{ipv6?%{ipv4?<var>IPv4</var> and <var>IPv6</var>:<var>IPv6</var>}:<var>IPv4</var>}%{proto?, protocol %{proto#%{next?, }%{item.types?<var class="cbi-tooltip-container">%{item.name}<span class="cbi-tooltip">ICMP with types %{item.types#%{next?, }<var>%{item}</var>}</span></var>:<var>%{item.name}</var>}}}%{mark?, mark <var%{mark.inv? data-tooltip="Match fwmarks except %{mark.num}%{mark.mask? with mask %{mark.mask}}.":%{mark.mask? data-tooltip="Mask fwmark value with %{mark.mask} before compare."}}>%{mark.val}</var>}%{helper?, helper %{helper.inv?<var data-tooltip="Match any helper except &quot;%{helper.name}&quot;">%{helper.val}</var>:<var data-tooltip="%{helper.name}">%{helper.val}</var>}}"#;
+const CLIENT: &str = r#"From %{src}%{src_ip?, IP %{src_ip#%{next?, }<var%{item.inv? data-tooltip="Match IP addresses except %{item.val}."}>%{item.ival}</var>}}%{src_port?, port %{src_port#%{next?, }<var%{item.inv? data-tooltip="Match ports except %{item.val}."}>%{item.ival}</var>}}%{src_mac?, MAC %{src_mac#%{next?, }<var%{item.inv? data-tooltip="Match MACs except %{item.val}%{item.hint.name? a.k.a. %{item.hint.name}}.":%{item.hint.name? data-tooltip="%{item.hint.name}"}}>%{item.ival}</var>}}"#;
+const LOCAL: &str = r#"To %{dest}%{dest_ip?, IP %{dest_ip#%{next?, }<var%{item.inv? data-tooltip="Match IP addresses except %{item.val}."}>%{item.ival}</var>}}%{dest_port?, port %{dest_port#%{next?, }<var%{item.inv? data-tooltip="Match ports except %{item.val}."}>%{item.ival}</var>}}"#;
+const FORWARD: &str = r#"<var data-tooltip="DNAT">Forward</var> to %{dest}%{dest_ip? IP <var>%{dest_ip}</var>}%{dest_port? port <var>%{dest_port}</var>}"#;
+
+fn source_macs(row: &Json, hosts: &Json) -> Value {
+    Items(
+        values(row, "src_mac")
+            .into_iter()
+            .map(|mac| {
+                let raw = mac.to_ascii_uppercase();
+                let address = positive(&raw);
+                let mut fields = vec![("inv", Flag(address != raw)), ("val", Text(address.into()))];
+                if let Some(name) = hosts.get(address).and_then(|host| text(host, "name")) {
+                    fields.push(("hint", Fields(vec![("name", Text(name.to_owned()))])));
+                }
+                fields.push(("ival", Text(raw)));
+                Fields(fields)
+            })
+            .collect(),
+    )
+}
+
+fn helper(raw: &str, helpers: &Json) -> Value {
+    let key = positive(raw);
+    let list = helpers
+        .get("result")
+        .and_then(Json::as_array)
+        .unwrap_or_default();
+    let name = list
         .iter()
-        .any(|key| val(key).contains(':'));
+        .find(|h| text(h, "name").is_some_and(|s| s.eq_ignore_ascii_case(key)))
+        .and_then(|h| text(h, "description"))
+        .unwrap_or_default();
+    Fields(vec![
+        ("val", Text(raw.to_ascii_uppercase())),
+        ("inv", Flag(raw != key)),
+        ("name", Text(name.into())),
+    ])
+}
+
+enum Spot {
+    From,
+    To,
+    Forward,
+}
+
+fn tagged(p: &Page, template: &str, spot: Spot, zone: &str, fields: &Value) -> String {
+    let key = match spot {
+        Spot::From => "%{src}",
+        Spot::To | Spot::Forward => "%{dest}",
+    };
+    let localized = p.lang.tr(template);
+    let (a, b) = localized.split_once(key).unwrap_or((localized, ""));
+    let label = if zone.is_empty() {
+        "this device"
+    } else {
+        "any zone"
+    };
+    format!(
+        "<span>{}{}{}</span>",
+        markup(a, fields),
+        badge(p, zone, label, spot),
+        markup(b, fields)
+    )
+}
+
+pub(super) fn matches(p: &Page, row: &Json, kind: Kind, helpers: &Json, hosts: &Json) -> String {
+    let forward = kind == Kind::Forward;
+    let val = |name| text(row, name).unwrap_or_default();
+    let default6 = if forward {
+        val("dest_ip").contains(':')
+    } else {
+        ["src_ip", "dest_ip", "snat_ip"]
+            .iter()
+            .any(|key| val(key).contains(':'))
+    };
     let (ipv4, ipv6) = match val("family").to_ascii_lowercase().as_str() {
         "all" | "*" | "any" => (true, true),
         "ipv6" => (false, true),
@@ -207,7 +284,19 @@ pub(super) fn nat_match(p: &Page, row: &Json) -> String {
         .filter(|v| !matches!(*v, "any" | "*" | "all"))
         .map(|v| {
             let label = protocol(v).map_or(v, |(_, title)| title);
-            Fields(vec![("name", Text(label.to_owned()))])
+            let mut fields = vec![("name", Text(label.to_owned()))];
+            if forward && matches!(label, "ICMP" | "IPv6-ICMP") {
+                fields.push((
+                    "types",
+                    Items(
+                        values(row, "icmp_type")
+                            .into_iter()
+                            .map(|k| Text(k.into()))
+                            .collect(),
+                    ),
+                ));
+            }
+            Fields(fields)
         })
         .collect();
     let mut attrs = vec![
@@ -215,11 +304,23 @@ pub(super) fn nat_match(p: &Page, row: &Json) -> String {
         ("ipv6", Flag(ipv6)),
         ("proto", Items(protos)),
         ("src_ip", inverted(row, "src_ip")),
-        ("dest_ip", inverted(row, "dest_ip")),
+        (
+            "dest_ip",
+            inverted(row, if forward { "src_dip" } else { "dest_ip" }),
+        ),
         ("src_port", inverted(row, "src_port")),
-        ("dest_port", inverted(row, "dest_port")),
+        (
+            "dest_port",
+            inverted(row, if forward { "src_dport" } else { "dest_port" }),
+        ),
         ("dest_device", Text(val("device").into())),
     ];
+    if forward {
+        attrs.push(("src_mac", source_macs(row, hosts)));
+        if !val("helper").is_empty() {
+            attrs.push(("helper", helper(val("helper"), helpers)));
+        }
+    }
     if let Some(m) = mark(val("mark")) {
         attrs.push(("mark", m));
     }
@@ -235,31 +336,49 @@ pub(super) fn nat_match(p: &Page, row: &Json) -> String {
         ));
     }
     let fields = Fields(attrs);
+    let (headline, from, src, to, dest) = if forward {
+        (INCOMING, CLIENT, val("src"), LOCAL, "")
+    } else {
+        (PROTO, FROM, "*", TO, val("src"))
+    };
     let mut out = format!(
-        "<small><span>{}</span><br>",
-        markup(p.lang.tr(PROTO), &fields)
+        "<small><span>{}</span><br>{}<br>{}<br>",
+        markup(p.lang.tr(headline), &fields),
+        tagged(p, from, Spot::From, src, &fields),
+        tagged(p, to, Spot::To, dest, &fields)
     );
-    for (msg, key, zone) in [(FROM, "%{src}", "*"), (TO, "%{dest}", val("src"))] {
-        let template = p.lang.tr(msg);
-        let (before, after) = template.split_once(key).unwrap_or((template, ""));
-        let label = if zone.is_empty() {
-            "this device"
-        } else {
-            "any zone"
-        };
-        let _ = write!(
-            out,
-            "<span>{}{}{}</span><br>",
-            markup(before, &fields),
-            badge(p, zone, label),
-            markup(after, &fields)
-        );
-    }
     if rate.is_some() {
         let _ = write!(out, "<span>{}</span>", markup(p.lang.tr(RATE), &fields));
     }
     out.push_str("</small>");
     out
+}
+
+pub(super) fn forward_action(p: &Page, row: &Json) -> String {
+    let fields = Fields(vec![
+        (
+            "dest_ip",
+            Text(
+                text(row, "dest_ip")
+                    .unwrap_or_default()
+                    .to_ascii_lowercase(),
+            ),
+        ),
+        (
+            "dest_port",
+            Text(text(row, "dest_port").unwrap_or_default().into()),
+        ),
+    ]);
+    format!(
+        "<small>{}</small>",
+        tagged(
+            p,
+            FORWARD,
+            Spot::Forward,
+            text(row, "dest").unwrap_or_default(),
+            &fields
+        )
+    )
 }
 
 pub(super) fn nat_action(p: &Page, row: &Json) -> String {

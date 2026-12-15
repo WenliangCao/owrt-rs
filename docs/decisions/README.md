@@ -73,3 +73,4 @@
 | [0083](0083-luci-static-routing.md) | LuCI 静态路由与策略规则的会话编辑和有序复制 | 仅隔离验证 |
 | [0084](0084-luci-ipsets.md) | LuCI 防火墙 IP 集、文件操作及表格复制顺序 | 仅隔离验证 |
 | [0085](0085-luci-snat.md) | LuCI 源 NAT、旧 SNAT 转换及共享目录占位符 | 仅隔离验证 |
+| [0086](0086-luci-forwards.md) | LuCI 端口转发、反射区与共享 NAT 表单 | 仅隔离验证 |

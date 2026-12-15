@@ -87,13 +87,64 @@ pub fn protocol(raw: &str) -> Option<(&str, &str)> {
         .or_else(|| number.map(|_| (raw, raw)))
 }
 
-pub fn visible(key: &str, proto: &str, target: &str, limit: &str) -> bool {
-    match key {
-        "src_port" | "dest_port" | "snat_port" => ports(proto),
-        "snat_ip" => target == "SNAT",
-        "limit_burst" => !limit.is_empty(),
-        _ => true,
+/// Only outbound rewrites have a target selector. A port forward has
+/// independent loopback and logging dependencies instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Translation<'a> {
+    Source(&'a str),
+    Forward { reflection: bool, log: bool },
+}
+
+impl Translation<'_> {
+    pub fn visible(self, key: &str, proto: &str, limit: &str) -> bool {
+        match key {
+            "src_port" | "dest_port" | "src_dport" | "snat_port" => ports(proto),
+            "snat_ip" => self == Self::Source("SNAT"),
+            "limit_burst" => !limit.is_empty(),
+            "reflection_zone" | "reflection_src" => matches!(
+                self,
+                Self::Forward {
+                    reflection: true,
+                    ..
+                }
+            ),
+            "log_limit" => matches!(self, Self::Forward { log: true, .. }),
+            _ => true,
+        }
     }
+
+    pub fn check(self, key: &str, s: &str) -> Option<Problem> {
+        if let Self::Forward { .. } = self {
+            match key {
+                "src_dport" if s.is_empty() => return Some(Problem::Expected("non-empty value")),
+                "dest_ip" if s.starts_with('!') || !s.is_empty() && !network(s) => {
+                    return Some(Problem::Expected(
+                        "valid network in address/netmask notation",
+                    ));
+                }
+                "dest_port" => return invalid("snat_port", s),
+                "src_mac" => return mac_error(s).map(Problem::Negated),
+                _ => (),
+            }
+        }
+        invalid(key, s)
+    }
+}
+
+pub fn mac_error(s: &str) -> Option<&'static str> {
+    (!s.is_empty() && !super::ipset::mac(positive(s))).then_some("valid MAC address")
+}
+pub const FORWARD_MISMATCH: &str = "Address family, Internal IP address must match";
+pub fn forward_address(family: &str, address: &str) -> Option<&'static str> {
+    if address.is_empty() || family.is_empty() {
+        return None;
+    }
+    let expected = if address.contains(':') {
+        "ipv6"
+    } else {
+        "ipv4"
+    };
+    (family != expected).then_some(FORWARD_MISMATCH)
 }
 
 pub fn ports(proto: &str) -> bool {
@@ -183,14 +234,16 @@ pub enum Problem {
     Message(&'static str),
 }
 
-pub fn invalid(key: &str, s: &str) -> Option<Problem> {
+fn invalid(key: &str, s: &str) -> Option<Problem> {
     use Problem::*;
     if s.is_empty() {
         return None;
     }
     Some(match key {
-        "src_ip" | "dest_ip" if !network(s) => Negated("valid network in address/netmask notation"),
-        "src_port" | "dest_port" if !port_range(positive(s)) => {
+        "src_ip" | "dest_ip" | "src_dip" if !network(s) => {
+            Negated("valid network in address/netmask notation")
+        }
+        "src_port" | "dest_port" | "src_dport" if !port_range(positive(s)) => {
             Negated("valid port or port range (port1-port2)")
         }
         "snat_ip" if !address(s, s.contains(':')) => Expected("valid IP address"),
@@ -267,6 +320,29 @@ mod tests {
             assert!(invalid(k, v).is_some(), "{k} {v}");
         }
     }
+    #[test]
+    fn forwarding_preserves_the_two_sides_of_the_mapping() {
+        let d = Translation::Forward {
+            reflection: false,
+            log: true,
+        };
+        assert_eq!(d.check("src_dport", "!42-53"), None);
+        assert!(d.check("src_dport", "").is_some());
+        assert_eq!(d.check("src_dport", "-0"), None);
+        assert!(d.check("dest_port", "!42-53").is_some());
+        assert_eq!(d.check("src_dip", "!2001:db8::1/128"), None);
+        assert!(d.check("dest_ip", "!192.0.2.1").is_some());
+        assert_eq!(d.check("src_mac", "!02:00:00:00:00:11"), None);
+        assert!(d.check("src_mac", "unknown").is_some());
+        assert_eq!(forward_address("any", "192.0.2.1"), Some(FORWARD_MISMATCH));
+        assert_eq!(forward_address("ipv4", "::1"), Some(FORWARD_MISMATCH));
+        assert_eq!(forward_address("", "::1"), None);
+        assert_eq!(forward_address("any", ""), None);
+        assert!(d.visible("log_limit", "udp", ""));
+        assert!(!d.visible("reflection_zone", "udp", ""));
+        assert!(!d.visible("src_dport", "icmp", ""));
+    }
+
     #[test]
     fn family_and_transport() {
         assert_eq!(

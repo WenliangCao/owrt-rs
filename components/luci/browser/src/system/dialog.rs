@@ -134,7 +134,12 @@ impl Page {
                 let packed = if self.grid == Grid::Mount {
                     mounts::pack(&self.form.view, &self.moves, &cmd)?
                 } else {
-                    routing::pack(&self.form.view, &self.moves, &cmd)?
+                    // Editing a modal must not also commit unsaved table checkboxes.
+                    let flags = match cmd.get(0).as_string().as_deref() {
+                        Some("edit" | "add") => JsValue::NULL,
+                        _ => inline(&self.form.view)?,
+                    };
+                    Array::of3(&self.moves, &flags, &cmd)
                 };
                 format!("before={before}&command={}", encode(&packed)?)
             }
@@ -165,7 +170,14 @@ impl Page {
             return Ok(());
         }
         if self.panel.contains(Some(el)) {
-            if self.grid == Grid::Ipset && ipset::click(&self.form, el)? {
+            if self.grid == Grid::Ipset
+                && let Some(field) = el.closest("[data-name=loadfile]")?
+            {
+                return super::files::click(&self.form, &field, el);
+            }
+            if matches!(self.grid, Grid::Ipset | Grid::Nat)
+                && super::widgets::click_list(&self.form, el)?
+            {
                 return Ok(());
             }
             if let Some(menu) = el.closest(".cbi-dropdown")? {
@@ -257,13 +269,13 @@ impl Page {
             return Ok(());
         }
         let key = ev.key();
-        if self.grid == Grid::Ipset && el.closest(".cbi-dynlist")?.is_some() {
+        if matches!(self.grid, Grid::Ipset | Grid::Nat) && el.closest(".cbi-dynlist")?.is_some() {
             if el.closest(".cbi-dropdown")?.is_none() {
                 return super::widgets::keyboard(&self.form, ev, el);
             }
             if key == "Enter" && el.class_list().contains("create-item-input") {
                 ev.prevent_default();
-                return ipset::custom(el);
+                return super::widgets::custom_choice(el);
             }
         }
         if let Some(menu) = el.closest(".cbi-dropdown")? {
@@ -382,15 +394,19 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             let ui = page.clone();
             listen(&page.panel, event, move |ev| {
                 if let Some(input) = target(&ev)
-                    && input.matches(".cbi-input-text,select").unwrap_or(false)
+                    && input
+                        .matches(".cbi-input-text,select,input[type=checkbox]")
+                        .unwrap_or(false)
                 {
                     let _ = fw::validate(&ui.form, &ui.panel, Some(&input));
                 }
             })?;
         }
     }
-    if grid == Grid::Ipset {
+    if matches!(grid, Grid::Ipset | Grid::Nat) {
         super::widgets::lists(&page.panel)?;
+    }
+    if grid == Grid::Ipset {
         super::files::bind(&page.panel)?;
     }
     if matches!(grid, Grid::Routing | Grid::Ipset) {

@@ -2,12 +2,12 @@
 //! checkboxes only on a grid action, not while saving a modal.
 use super::{
     Editor, attr, child, choices,
-    dialog::{inline, set},
+    dialog::set,
     value,
     widgets::{checked, items},
 };
 use crate::value::Value;
-use js_sys::{Array, Object};
+use js_sys::Object;
 use wasm_bindgen::JsValue;
 use web_sys::Element;
 
@@ -75,12 +75,4 @@ pub(super) fn read(form: &Editor, panel: &Element) -> Result<Option<JsValue>, Js
         js_sys::Reflect::set(&fields, &key.into(), &val.into())?;
     }
     Ok(valid.then(|| fields.into()))
-}
-
-pub(super) fn pack(view: &Element, moves: &Array, cmd: &Array) -> Result<Array, JsValue> {
-    let flags = match cmd.get(0).as_string().as_deref() {
-        Some("edit" | "add") => JsValue::NULL,
-        _ => inline(view)?,
-    };
-    Ok(Array::of3(moves, &flags, cmd))
 }

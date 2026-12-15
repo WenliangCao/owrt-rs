@@ -4,18 +4,18 @@ use super::{
     Editor, attr, child, choices,
     dialog::set,
     value,
-    widgets::{checked, items},
+    widgets::{self, checked, items},
 };
 use crate::{
     check::fw::{self, Problem},
     value::Value,
 };
-use js_sys::Object;
+use js_sys::{Array, Object};
 use wasm_bindgen::JsValue;
 use web_sys::Element;
 
 fn control(field: &Element) -> Result<Element, JsValue> {
-    child(field, ".cbi-dropdown,select,input")
+    child(field, ".cbi-dynlist,.cbi-dropdown,select,input")
 }
 
 pub(super) fn fill(
@@ -27,7 +27,11 @@ pub(super) fn fill(
     let heading = child(panel, "h4")?;
     let name = values.get("name").raw();
     let label = if name.is_empty() {
-        form.tr("Unnamed NAT")
+        form.tr(if attr(panel, "data-kind")? == "redirect" {
+            "Unnamed forward"
+        } else {
+            "Unnamed NAT"
+        })
     } else {
         name
     };
@@ -44,7 +48,11 @@ pub(super) fn fill(
         let widget = format!("widget.cbid.firewall.{id}.{key}");
         el.set_id(&widget);
         child(&field, ".cbi-value-title")?.set_attribute("for", &widget)?;
-        if el.class_list().contains("cbi-dropdown") {
+        if el.class_list().contains("cbi-dynlist") {
+            for item in input.items() {
+                widgets::append_choice(&el, &item.raw(), false)?;
+            }
+        } else if el.class_list().contains("cbi-dropdown") {
             choices::fill(&el, &input)?;
         } else if el.matches("input[type=checkbox]")? {
             set(&el, "checked", &(input.raw() == "1").into())?;
@@ -93,7 +101,20 @@ pub(super) fn validate(
 ) -> Result<bool, JsValue> {
     let raw = |key| value(&get(panel, key)?);
     let proto = raw("proto")?;
-    let target = raw("target")?;
+    let forward = attr(panel, "data-kind")? == "redirect";
+    let target = if forward {
+        String::new()
+    } else {
+        raw("target")?
+    };
+    let mode = if forward {
+        fw::Translation::Forward {
+            reflection: checked(&get(panel, "reflection")?)?,
+            log: checked(&get(panel, "log")?)?,
+        }
+    } else {
+        fw::Translation::Source(&target)
+    };
     let limit = raw("limit")?;
     let family = raw("family")?;
     let mut valid = true;
@@ -101,25 +122,50 @@ pub(super) fn validate(
     for field in items(panel, ".cbi-value")? {
         let name = attr(&field, "data-name")?;
         let el = control(&field)?;
-        let active = fw::visible(&name, &proto, &target, &limit);
+        let active = mode.visible(&name, &proto, &limit);
         field.class_list().toggle_with_force("hidden", !active)?;
         if !active {
             mark(&el, None)?;
             continue;
         }
+        if name == "src_mac" {
+            let invalid = widgets::entries(&el)?
+                .into_iter()
+                .find_map(|s| mode.check(&name, &s));
+            let hint = invalid.map(|p| reason(form, p));
+            mark(&child(&el, ".add-item input")?, hint.as_deref())?;
+            valid &= invalid.is_none();
+            continue;
+        }
         let v = value(&el)?;
+        if name == "helper" && !v.is_empty() {
+            let name = fw::positive(&v);
+            let known = items(&el, "li[data-helper]")?
+                .iter()
+                .any(|e| e.get_attribute("data-value").as_deref() == Some(name));
+            if !known {
+                let msg = form
+                    .tr(r#"Unknown or not installed conntrack helper "%s""#)
+                    .replace("%s", name);
+                mark(&el, Some(&msg))?;
+                valid = false;
+                continue;
+            }
+        }
         let issue = if name == "proto" && v.split_whitespace().any(|k| fw::protocol(k).is_none()) {
             Some(Problem::Message("Unrecognized protocol"))
         } else {
-            fw::invalid(&name, &v)
+            mode.check(&name, &v)
         };
-        if issue.is_some() && matches!(name.as_str(), "src_ip" | "dest_ip" | "snat_ip") {
+        if issue.is_some()
+            && (name == "dest_ip" || !forward && matches!(name.as_str(), "src_ip" | "snat_ip"))
+        {
             address_valid = false;
         }
         valid &= issue.is_none();
         let hint = issue.map(|p| reason(form, p));
         mark(&el, hint.as_deref())?;
-        if matches!(name.as_str(), "src_ip" | "dest_ip") {
+        if name == "dest_ip" || !forward && name == "src_ip" {
             for entry in items(&el, "li[data-family]")? {
                 let hide = !family.is_empty()
                     && family != attr(&entry, "data-family")?
@@ -134,15 +180,19 @@ pub(super) fn validate(
         String::new()
     };
     let required = target == "SNAT" && (!fw::ports(&proto) || raw("snat_port")?.is_empty());
-    if address_valid
-        && let Some(error) = fw::rewrite(&family, &raw("src_ip")?, &raw("dest_ip")?, &ip, required)
-    {
+    let conflict = if forward {
+        fw::forward_address(&family, &raw("dest_ip")?)
+    } else {
+        fw::rewrite(&family, &raw("src_ip")?, &raw("dest_ip")?, &ip, required)
+    };
+    if address_valid && let Some(error) = conflict {
         let key = changed
             .and_then(|el| el.closest("[data-name]").ok().flatten())
             .and_then(|el| el.get_attribute("data-name"));
         let field = match key.as_deref() {
+            Some("dest_ip") if forward => "dest_ip",
             Some(k @ ("src_ip" | "dest_ip" | "snat_ip" | "target" | "family"))
-                if error != fw::REQUIRED =>
+                if !forward && error != fw::REQUIRED =>
             {
                 k
             }
@@ -163,6 +213,14 @@ pub(super) fn read(form: &Editor, panel: &Element) -> Result<Option<JsValue>, Js
     for field in items(panel, ".cbi-value")? {
         let key = attr(&field, "data-name")?;
         let el = control(&field)?;
+        if key == "src_mac" {
+            let entries = widgets::entries(&el)?
+                .into_iter()
+                .map(JsValue::from)
+                .collect::<Array>();
+            js_sys::Reflect::set(&fields, &key.into(), &entries)?;
+            continue;
+        }
         let v = if field.class_list().contains("hidden") {
             String::new()
         } else if el.matches("input[type=checkbox]")? {

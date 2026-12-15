@@ -29,11 +29,15 @@ pub(super) fn network(s: &str, v6: bool, source: bool) -> bool {
 }
 
 pub(super) fn port_range(s: &str) -> bool {
+    // A minus on zero is the sign of a single number, not a range.
+    if unsigned(s) {
+        return s.parse::<i32>().is_ok_and(|n| n <= 65535);
+    }
     if let Some((a, b)) = s.split_once('-') {
         return a.bytes().chain(b.bytes()).all(|n| n.is_ascii_digit())
             && matches!((a.parse::<u16>(),b.parse::<u16>()),(Ok(low),Ok(high)) if low<=high);
     }
-    unsigned(s) && s.parse::<i32>().is_ok_and(|n| n <= 65535)
+    false
 }
 
 pub fn limits(key: &str) -> Option<(i32, i32)> {
