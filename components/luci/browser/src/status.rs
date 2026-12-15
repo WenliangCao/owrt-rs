@@ -250,7 +250,7 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         return Ok(());
     };
     let state = Rc::new(Poll::default());
-    if view.has_attribute("data-load") {
+    if view.has_attribute("data-graph") {
         let mut tick = crate::graph::attach(doc, &view, state.clone())?;
         tick();
         return install(window, refresh, state, 3000, tick);

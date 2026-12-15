@@ -1,47 +1,110 @@
-//! The CGI supplies only translated markup. The browser owns a bounded
-//! sample window; ubus still checks the authenticated caller for each tick.
+//! One sample cursor per displayed interface. Wireless signal and bitrate
+//! are projections of the same call. No radio credentials cross this API.
+mod display;
 mod window;
 
-use crate::{post_as, status::Poll};
-use js_sys::{Array, Number, Reflect};
-use std::{cell::RefCell, rc::Rc};
+use crate::{post_as, sort, status::Poll, tabs};
+use js_sys::{Array, Reflect};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Document, Element, HtmlElement};
-use window::{History, STEP};
+use web_sys::{Document, Element, HtmlElement, HtmlTemplateElement};
+use window::{History, Mode, STEP};
 
-const LOAD: &str = r#"{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","luci","getRealtimeStats",{"mode":"load"}]}"#;
-const MINUTE: usize = STEP * 60;
-const SVG: &str = "http://www.w3.org/2000/svg";
-
-fn grid(doc: &Document, svg: &Element, width: usize) -> Result<(), JsValue> {
-    for x in (width % MINUTE..width).step_by(MINUTE) {
-        let mark = doc.create_element_ns(Some(SVG), "line")?;
-        mark.set_attribute("x1", &x.to_string())?;
-        mark.set_attribute("x2", &x.to_string())?;
-        mark.set_attribute("y1", "0")?;
-        mark.set_attribute("y2", "100%")?;
-        mark.set_attribute("style", "stroke:black;stroke-width:0.1")?;
-        svg.append_child(&mark)?;
-        let text = doc.create_element_ns(Some(SVG), "text")?;
-        text.set_attribute("x", &(x + 5).to_string())?;
-        text.set_attribute("y", "15")?;
-        text.set_attribute(
-            "style",
-            "fill:#eee; font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000",
-        )?;
-        text.set_text_content(Some(&format!("{}m", (width - x) / MINUTE)));
-        svg.append_child(&text)?;
-    }
-    Ok(())
+fn find(scope: &Element, selector: &str) -> Result<Element, JsValue> {
+    scope.query_selector(selector)?.ok_or(JsValue::NULL)
 }
 
-fn history(text: &str) -> Result<Array, JsValue> {
-    let reply = js_sys::JSON::parse(text)?;
-    let status: Array = Reflect::get(&reply, &"result".into())?.dyn_into()?;
-    if status.get(0).as_f64() != Some(0.0) {
-        return Err(JsValue::NULL);
+fn panels(doc: &Document, view: &Element, mode: Mode) -> Result<Vec<Element>, JsValue> {
+    if mode == Mode::Load {
+        return Ok(vec![view.clone()]);
     }
-    Reflect::get(&status.get(1), &"result".into())?.dyn_into()
+    let Some(menu) = view.query_selector(".cbi-tabmenu")? else {
+        return Ok(Vec::new());
+    };
+    let pane = menu.next_element_sibling().ok_or(JsValue::NULL)?;
+    let template = find(view, "template")?
+        .dyn_into::<HtmlTemplateElement>()?
+        .content()
+        .first_element_child()
+        .ok_or(JsValue::NULL)?;
+    let mut tabs = Vec::new();
+    for i in 0..menu.children().length() {
+        let tab = menu.children().item(i).ok_or(JsValue::NULL)?;
+        let radio = tab.get_attribute("data-radio").as_deref() == Some("true");
+        let name = tab.get_attribute("data-tab").ok_or(JsValue::NULL)?;
+        tabs.push((radio, JsValue::from_str(&name), tab));
+    }
+    if mode == Mode::Interface {
+        let compare = sort::numeric_order()?;
+        tabs.sort_by(|(r, a, _), (s, b, _)| r.cmp(s).then_with(|| compare(a, b)));
+    }
+    pane.set_attribute("data-initialized", "true")?;
+    let mut result = Vec::new();
+    for (_, _, tab) in tabs {
+        let panel = template.clone_node_with_deep(true)?.dyn_into::<Element>()?;
+        panel.set_attribute(
+            "data-tab",
+            &tab.get_attribute("data-tab").ok_or(JsValue::NULL)?,
+        )?;
+        panel.set_attribute("data-tab-title", &tab.text_content().unwrap_or_default())?;
+        menu.append_child(&tab)?;
+        pane.append_child(&panel)?;
+        result.push(panel);
+    }
+    tabs::attach(&doc.default_view().ok_or(JsValue::NULL)?, view.clone())?;
+    Ok(result)
+}
+
+fn requests(mode: Mode, panels: &[Element]) -> Result<Vec<String>, JsValue> {
+    let method = match mode {
+        Mode::Load => "load",
+        Mode::Interface => "interface",
+        Mode::Wireless => "wireless",
+    };
+    let mut calls = Vec::new();
+    for (i, panel) in panels.iter().enumerate() {
+        let device = if mode == Mode::Load {
+            String::new()
+        } else {
+            let name = panel.get_attribute("data-tab").ok_or(JsValue::NULL)?;
+            let encoded = js_sys::JSON::stringify(&name.into())?
+                .as_string()
+                .ok_or(JsValue::NULL)?;
+            format!(r#","device":{encoded}"#)
+        };
+        let id = i + 1;
+        calls.push(format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"call","params":["00000000000000000000000000000000","luci","getRealtimeStats",{{"mode":"{method}"{device}}}]}}"#));
+    }
+    // The gateway caps requests at 128 entries and replies at 4 MiB.
+    if mode == Mode::Load {
+        return Ok(calls);
+    }
+    Ok(calls
+        .chunks(64)
+        .map(|group| format!("[{}]", group.join(",")))
+        .collect())
+}
+
+fn decode(reply: JsValue) -> Option<(usize, Array)> {
+    let id = Reflect::get(&reply, &"id".into()).ok()?.as_f64()?;
+    if id.fract() != 0.0 || id < 1.0 {
+        return None;
+    }
+    let status: Array = Reflect::get(&reply, &"result".into())
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    if status.get(0).as_f64() != Some(0.0) {
+        return None;
+    }
+    let rows = Reflect::get(&status.get(1), &"result".into())
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    Some((id as usize - 1, rows))
 }
 
 fn numbers(row: JsValue) -> Option<[f64; 4]> {
@@ -54,84 +117,99 @@ fn numbers(row: JsValue) -> Option<[f64; 4]> {
     ])
 }
 
-fn decimal(value: f64) -> String {
-    Number::from(value / 100.0)
-        .to_fixed(2)
-        .ok()
-        .and_then(|n| n.as_string())
-        .unwrap_or_default()
+struct Screen {
+    mode: Mode,
+    poll: Rc<Poll>,
+    bodies: Vec<String>,
+    plots: RefCell<Vec<(Element, History)>>,
 }
 
-fn draw(view: &Element, series: &History) -> Result<(), JsValue> {
-    let values = [0, 1, 2].map(|i| series.values(i));
-    let ceiling = window::axis(values.iter().map(|v| v[2]).fold(0.0, f64::max));
-    let find = |id: &str| view.query_selector(id)?.ok_or(JsValue::NULL);
-    for (channel, id) in ["load01", "load05", "load15"].into_iter().enumerate() {
-        find(&format!("#{id}"))?.set_attribute("points", &series.points(channel, ceiling))?;
-        for (key, value) in ["cur", "avg", "peak"].into_iter().zip(values[channel]) {
-            find(&format!("#lb_{id}_{key}"))?.set_text_content(Some(&decimal(value)));
+impl Screen {
+    fn tick(self: &Rc<Self>) {
+        if self.bodies.is_empty() || !self.poll.request(false) {
+            return;
+        }
+        let remaining = Cell::new(self.bodies.len());
+        let responses = RefCell::new(vec![None; self.plots.borrow().len()]);
+        let screen = self.clone();
+        let accept = Rc::new(move |code: u16, text: String| {
+            let mut data = responses.borrow_mut();
+            if code == 200
+                && let Ok(reply) = js_sys::JSON::parse(&text)
+            {
+                let batch = if Array::is_array(&reply) {
+                    Array::from(&reply)
+                } else {
+                    Array::of1(&reply)
+                };
+                for (index, rows) in batch.iter().filter_map(decode) {
+                    if let Some(slot) = data.get_mut(index) {
+                        *slot = Some(rows);
+                    }
+                }
+            }
+            remaining.set(remaining.get() - 1);
+            if remaining.get() == 0 && screen.poll.finish() {
+                for ((root, series), rows) in screen.plots.borrow_mut().iter_mut().zip(data.iter())
+                {
+                    if let Some(rows) = rows {
+                        series.ingest(screen.mode, rows.iter().filter_map(numbers));
+                    }
+                    let _ = display::draw(root, screen.mode, series);
+                }
+            }
+        });
+        for body in &self.bodies {
+            let received = accept.clone();
+            if post_as(
+                "/cgi-bin/luci/admin/ubus",
+                "application/json",
+                body,
+                10000,
+                move |code, text| received(code, text),
+            )
+            .is_err()
+            {
+                accept(0, String::new());
+            }
         }
     }
-    for part in [25, 50, 75] {
-        find(&format!("#label_{part}"))?
-            .set_text_content(Some(&decimal(ceiling * (f64::from(part) / 100.0))));
-    }
-    Ok(())
 }
 
 pub(super) fn attach(
     doc: &Document,
     view: &Element,
-    state: Rc<Poll>,
+    poll: Rc<Poll>,
 ) -> Result<impl FnMut() + use<>, JsValue> {
+    let mode = match view.get_attribute("data-graph").as_deref() {
+        Some("load") => Mode::Load,
+        Some("interface") => Mode::Interface,
+        Some("wireless") => Mode::Wireless,
+        _ => return Err(JsValue::NULL),
+    };
     let width = view
         .dyn_ref::<HtmlElement>()
         .ok_or(JsValue::NULL)?
         .offset_width()
         .saturating_sub(2)
         .max(1) as usize;
-    grid(
-        doc,
-        &view.query_selector("svg")?.ok_or(JsValue::NULL)?,
-        width,
-    )?;
     let caption = view
         .get_attribute("data-window")
         .ok_or(JsValue::NULL)?
-        .replacen("%d", &(width / MINUTE).to_string(), 1)
+        .replacen("%d", &(width / (STEP * 60)).to_string(), 1)
         .replacen("%d", "3", 1);
-    view.query_selector("#scale")?
-        .ok_or(JsValue::NULL)?
-        .set_text_content(Some(&caption));
-    let view = view.clone();
-    let series = Rc::new(RefCell::new(History::new(width)));
-    Ok(move || {
-        if !state.request(false) {
-            return;
-        }
-        let poll = state.clone();
-        let series = series.clone();
-        let view = view.clone();
-        let result = post_as(
-            "/cgi-bin/luci/admin/ubus",
-            "application/json",
-            LOAD,
-            10000,
-            move |code, text| {
-                if !poll.finish() {
-                    return;
-                }
-                let mut series = series.borrow_mut();
-                if code == 200
-                    && let Ok(rows) = history(&text)
-                {
-                    series.ingest(rows.iter().filter_map(numbers));
-                }
-                let _ = draw(&view, &series);
-            },
-        );
-        if result.is_err() {
-            state.finish();
-        }
-    })
+    let panels = panels(doc, view, mode)?;
+    let bodies = requests(mode, &panels)?;
+    let mut plots = Vec::new();
+    for root in panels {
+        display::initialize(doc, &root, width, &caption)?;
+        plots.push((root, History::new(width)));
+    }
+    let screen = Rc::new(Screen {
+        mode,
+        poll,
+        bodies,
+        plots: RefCell::new(plots),
+    });
+    Ok(move || screen.tick())
 }

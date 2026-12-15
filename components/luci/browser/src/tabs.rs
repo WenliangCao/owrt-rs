@@ -1,7 +1,7 @@
 //! Bootstrap tab selection belongs to this browser and page, not to UCI.
 use crate::{listen, sort};
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{CustomEvent, CustomEventInit, Document, Element, Storage, Window};
+use web_sys::{CustomEvent, CustomEventInit, Element, Storage, Window};
 
 fn select(view: &Element, name: &str, initial: bool) -> Result<(), JsValue> {
     let tabs = view.query_selector_all(".cbi-tabmenu li[data-tab]")?;
@@ -44,22 +44,29 @@ fn remember(storage: Option<&Storage>, key: &str, name: &str) {
     }
 }
 
-pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
-    let Some(view) = doc.query_selector("[data-routing]")? else {
+pub(super) fn attach(window: &Window, view: Element) -> Result<(), JsValue> {
+    let Some(first) = view.query_selector(".cbi-tabmenu li[data-tab]")? else {
         return Ok(());
     };
     let storage = window.session_storage().ok().flatten();
     let key = format!("luci-rs.tabs.{}", window.location().pathname()?);
-    let name = storage
+    let mut active = first.get_attribute("data-tab").ok_or(JsValue::NULL)?;
+    if let Some(saved) = storage
         .as_ref()
-        .and_then(|store| store.get_item(&key).ok().flatten());
-    let active = if name.as_deref() == Some("ipv6routing") {
-        "ipv6routing"
-    } else {
-        "ipv4routing"
-    };
-    select(&view, active, true)?;
-    remember(storage.as_ref(), &key, active);
+        .and_then(|s| s.get_item(&key).ok().flatten())
+    {
+        let tabs = view.query_selector_all(".cbi-tabmenu li[data-tab]")?;
+        for i in 0..tabs.length() {
+            if let Some(tab) = tabs.item(i).and_then(|t| t.dyn_into::<Element>().ok())
+                && tab.get_attribute("data-tab").as_deref() == Some(&saved)
+            {
+                active = saved;
+                break;
+            }
+        }
+    }
+    select(&view, &active, true)?;
+    remember(storage.as_ref(), &key, &active);
     sort::restore(&view)?;
     let container = view.clone();
     listen(&view, "click", move |event| {

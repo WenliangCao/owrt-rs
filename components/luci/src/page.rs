@@ -243,7 +243,10 @@ impl Page<'_> {
         out.push_str(r#"</ul><div id="indicators" class="pull-right">"#);
         if matches!(
             route.path.as_str(),
-            "admin/status/overview" | crate::graph::LOAD
+            "admin/status/overview"
+                | crate::graph::LOAD
+                | crate::graph::BANDWIDTH
+                | crate::graph::WIRELESS
         ) || crate::logs::Log::route(&route.path).is_some()
         {
             let _ = write!(

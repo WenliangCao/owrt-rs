@@ -1,6 +1,7 @@
 //! An authenticated request snapshot shared by the status sections.
 //! The browser owns presentation and events, not privileged device I/O.
 
+pub(crate) mod devices;
 mod leases;
 mod network;
 mod ports;

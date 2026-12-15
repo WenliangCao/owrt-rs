@@ -8,9 +8,9 @@ mod changes;
 mod graph;
 mod logs;
 mod processes;
-mod routes;
 mod sort;
 mod status;
+mod tabs;
 mod tooltip;
 
 use wasm_bindgen::{JsCast, prelude::*};
@@ -127,6 +127,8 @@ pub fn start() -> Result<(), JsValue> {
     changes::activate(&doc)?;
     tooltip::activate(&doc)?;
     processes::activate(&doc)?;
-    routes::activate(&window, &doc)?;
+    if let Some(route) = doc.query_selector("[data-routing]")? {
+        tabs::attach(&window, route)?;
+    }
     status::activate(&window, &doc)
 }

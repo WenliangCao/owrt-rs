@@ -7,6 +7,19 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{Element, HtmlElement, Storage};
 
+pub(super) fn numeric_order() -> Result<impl Fn(&JsValue, &JsValue) -> Ordering, JsValue> {
+    let options = Object::new();
+    Reflect::set(&options, &"numeric".into(), &JsValue::TRUE)?;
+    let cmp = Collator::new(&Array::new(), &options).compare();
+    Ok(move |a: &JsValue, b: &JsValue| {
+        cmp.call2(&JsValue::UNDEFINED, a, b)
+            .ok()
+            .and_then(|v| v.as_f64())
+            .and_then(|n| n.partial_cmp(&0.))
+            .unwrap_or(Ordering::Equal)
+    })
+}
+
 fn ipv4(addr: Ipv4Addr) -> String {
     let [a, b, c, d] = addr.octets();
     format!("{a:03}{b:03}{c:03}{d:03}")
@@ -96,16 +109,9 @@ fn apply(table: &Element, col: u32, desc: bool) -> Result<(), JsValue> {
             data.push((JsValue::from_str(&key(&value)), row));
         }
     }
-    let options = Object::new();
-    Reflect::set(&options, &"numeric".into(), &JsValue::TRUE)?;
-    let cmp = Collator::new(&Array::new(), &options).compare();
+    let compare = numeric_order()?;
     data.sort_by(|(a, _), (b, _)| {
-        let order = cmp
-            .call2(&JsValue::UNDEFINED, a, b)
-            .ok()
-            .and_then(|v| v.as_f64())
-            .and_then(|n| n.partial_cmp(&0.))
-            .unwrap_or(Ordering::Equal);
+        let order = compare(a, b);
         if desc { order.reverse() } else { order }
     });
     for (i, (_, row)) in data.into_iter().enumerate() {

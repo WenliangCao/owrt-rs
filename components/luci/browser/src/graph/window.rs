@@ -7,6 +7,13 @@ use std::fmt::Write as _;
 pub(super) const STEP: usize = 5;
 const HEIGHT: usize = 298;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Load,
+    Interface,
+    Wireless,
+}
+
 pub(super) struct History {
     width: usize,
     since: f64,
@@ -25,17 +32,43 @@ impl History {
         }
     }
 
-    pub(super) fn ingest(&mut self, batch: impl IntoIterator<Item = [f64; 4]>) {
+    pub(super) fn started(&self) -> bool {
+        self.since != 0.0
+    }
+
+    pub(super) fn ingest(&mut self, mode: Mode, batch: impl IntoIterator<Item = [f64; 4]>) {
         let watermark = self.since;
-        for [time, x, y, z] in batch.into_iter().skip(usize::from(watermark == 0.0)) {
-            if time <= watermark || !time.is_finite() {
+        let mut previous = None;
+        for sample in batch {
+            let [time, x, y, z] = sample;
+            let prior = previous.replace(sample);
+            if time <= watermark || !time.is_finite() || (watermark == 0.0 && prior.is_none()) {
                 continue;
             }
             self.since = time;
             self.fill = (self.fill + 1).min(self.rows.len());
+            let values = match mode {
+                Mode::Load => [x, y, z],
+                // The counters use their *adjacent source* row, even if
+                // that row is below the watermark. A gap in the response
+                // has no predecessor; don't invent one across requests.
+                Mode::Interface => {
+                    let Some([before, rx, _, tx]) = prior else {
+                        continue;
+                    };
+                    let elapsed = time - before;
+                    if elapsed == 0.0 {
+                        continue;
+                    }
+                    [(x - rx) / elapsed, (z - tx) / elapsed, 0.0]
+                }
+                // luci-bwc encodes signal/noise as unsigned octets. Both
+                // charts derive from the same sample, never two RPCs.
+                Mode::Wireless => [y - 155.0, z - 155.0, x * 0.001],
+            };
             self.rows.pop_front();
             self.rows
-                .push_back([x, y, z].map(|n| if n.is_finite() { n.max(0.0) } else { 0.0 }));
+                .push_back(values.map(|n| if n.is_finite() { n.max(0.0) } else { 0.0 }));
         }
     }
 
@@ -98,17 +131,20 @@ mod tests {
             [2.0, 8.0, 5.0, 3.0],
             [3.0, 4.0, 0.0, 2.0],
         ];
-        window.ingest(rows);
+        window.ingest(Mode::Load, rows);
         assert_eq!(window.values(0), [4.0, 4.0, 8.0]);
         let first = window.points(0, 10.0);
         assert_eq!(first, "0,298 0,298 5,60 10,179 17,179 17,298");
-        window.ingest(rows);
+        window.ingest(Mode::Load, rows);
         assert_eq!(window.points(0, 10.0), first);
-        window.ingest([
-            [3.0, 999.0, 0.0, 0.0],
-            [4.0, 0.0, 0.0, 0.0],
-            [5.0, 2.0, 0.0, 0.0],
-        ]);
+        window.ingest(
+            Mode::Load,
+            [
+                [3.0, 999.0, 0.0, 0.0],
+                [4.0, 0.0, 0.0, 0.0],
+                [5.0, 2.0, 0.0, 0.0],
+            ],
+        );
         assert_eq!(window.values(0), [2.0, 2.0, 4.0]);
         assert_eq!(window.values(1), [0.0; 3]);
     }
@@ -127,5 +163,50 @@ mod tests {
             assert_eq!(axis(peak), next);
         }
         assert_eq!(History::new(5).points(0, 0.0), "0,298 0,298 5,298 5,298");
+    }
+
+    #[test]
+    fn counter_overlap_duplicate_time_and_reset() {
+        let mut window = History::new(1000);
+        window.ingest(
+            Mode::Interface,
+            [
+                [1., 100., 12., 0.],
+                [3., 160., 50., 1024.],
+                [4., 0., 0., 0.],
+            ],
+        );
+        assert_eq!(window.values(0), [0., 10., 30.]);
+        window.ingest(
+            Mode::Interface,
+            [
+                [4., 0., 0., 0.],
+                [5., 10., 0., 10.],
+                [5., 15., 0., 15.],
+                [7., 19., 0., 25.],
+            ],
+        );
+        assert_eq!(window.values(0), [2., 7., 30.]);
+        assert_eq!(window.values(1), [5., 527. / 6., 512.]);
+        window.ingest(Mode::Interface, [[11., 999., 0., 999.]]);
+        assert_eq!(window.values(0), [2., 6., 30.]);
+    }
+
+    #[test]
+    fn one_radio_sample_feeds_two_scales() {
+        let mut window = History::new(100);
+        assert!(!window.started());
+        window.ingest(
+            Mode::Wireless,
+            [
+                [1., 1., 155., 155.],
+                [2., 672000., 210., 162.],
+                [3., 101000., 213., 163.],
+            ],
+        );
+        assert!(window.started());
+        assert_eq!(window.values(0), [58., 113. / 3., 58.]);
+        assert_eq!(window.values(1), [8., 5., 8.]);
+        assert_eq!(window.values(2), [101., 773. / 3., 672.]);
     }
 }

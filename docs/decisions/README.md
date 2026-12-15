@@ -45,5 +45,6 @@
 | [0055](0055-luci-processes.md) | LuCI 进程表、单次操作及会话授权 | 仅隔离验证 |
 | [0057](0057-luci-routes.md) | LuCI 文本及 JSON 路由、邻居和策略表 | 仅隔离验证 |
 | [0061](0061-luci-realtime.md) | LuCI 实时负载图、窗口去重和暂停恢复 | 仅隔离验证 |
+| [0062](0062-luci-interface-graphs.md) | LuCI 实时带宽、无线信号与 PHY 速率 | 仅隔离验证 |
 | [0040](0040-native-config-validation.md) | 可选的 UCI 配置验证、原生注册和独立恢复 | 默认关闭 |
 | [0042](0042-native-kmodloader.md) | 六个内核模块入口、ubox 所有权、独立回退与挂载前边界 | 可选，默认关闭 |
