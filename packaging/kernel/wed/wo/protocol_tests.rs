@@ -170,3 +170,48 @@ fn stock_firmware() {
     assert_eq!(fw.data.unwrap().len(), 2_345_040);
     assert_eq!(&fw.trailer[7..17], b"DEV_000000");
 }
+
+#[test]
+#[ignore = "requires the five released WO images extracted by firmware.sh"]
+fn shared_data_and_per_radio_windows() {
+    let dir = std::path::PathBuf::from(std::env::var_os("WO_IMAGES").unwrap());
+    let ax = std::fs::read(dir.join("mt7981_wo.bin")).unwrap();
+    let reference = Image::decode(&ax, ILM, EMI, DATA).unwrap();
+    let common = reference.data.unwrap();
+    assert_eq!(
+        ax.len() - reference.ilm.len() - reference.emi.len() - common.len(),
+        36 + 3 * REGION + TRAILER
+    );
+    for (soc, stride, emi, data, size) in [
+        (7986, 0x10000, 0x4fd00000, 0x4fd80000, 0x240000),
+        (7988, 0x100000, 0x4f600000, 0x4f700000, 0x800000),
+    ] {
+        for index in 0..=1 {
+            let bytes = std::fs::read(dir.join(format!("mt{soc}_wo_{index}.bin"))).unwrap();
+            let image = Image::decode(
+                &bytes,
+                Window {
+                    start: ILM.start + index * stride,
+                    ..ILM
+                },
+                Window {
+                    start: emi + index * EMI.size,
+                    ..EMI
+                },
+                Window { start: data, size },
+            )
+            .unwrap();
+            let (count, shared) = if soc == 7986 {
+                assert!(image.data == Some(common));
+                (3, common.len())
+            } else {
+                assert!(image.data.is_none());
+                (2, 0)
+            };
+            assert_eq!(
+                bytes.len() - image.ilm.len() - image.emi.len() - shared,
+                36 + count * REGION + TRAILER
+            );
+        }
+    }
+}

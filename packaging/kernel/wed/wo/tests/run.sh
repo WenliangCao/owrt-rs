@@ -41,8 +41,10 @@ verify_cargo() {
 verify_cargo
 rustc --edition=2024 --test -Dwarnings protocol.rs -o "$out/protocol"
 verify_cargo
-if [ -n "${WO_IMAGE-}" ]; then
+if [ -n "${WO_IMAGES-}" ]; then
     "$out/protocol" --include-ignored
+elif [ -n "${WO_IMAGE-}" ]; then
+    "$out/protocol" --include-ignored --skip shared_data_and_per_radio_windows
 else
     "$out/protocol"
 fi
