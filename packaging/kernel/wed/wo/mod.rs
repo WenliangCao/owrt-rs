@@ -40,6 +40,11 @@ const LAST: u32 = 1 << 30;
 const DONE: u32 = 1 << 31;
 const LEN_MASK: u32 = 0x3fff;
 const SLOTS: usize = 256;
+// On arm64 a 32 KiB fragment page holds 21 aligned frames. Pack the
+// remainder (256 % 21) with RX. After a trim the other slots then fill
+// at most 12 such pages, even with a guarded slot on a previous page.
+// This only influences allocation order. Smaller pages remain valid.
+const BASE_TX: u8 = 4;
 const _: () = assert!(SLOTS == 1 << u8::BITS);
 
 // WO CPU boot syscon. MT7986 shares one syscon between WM and WA. MT7981
@@ -168,18 +173,19 @@ struct Tx {
     tail: u8,
     /// Mappings after the guarded slot, including outstanding descriptors.
     depth: u8,
-    /// Keep the two initial fragments packed with RX across later bursts.
-    initial: [u8; 2],
+    /// Keep the initial fragments packed with RX across later bursts.
+    initial: [u8; BASE_TX as usize],
     seq: Sequence,
     fault: bool,
 }
 
 impl Tx {
     fn prime(&mut self, bus: &Bus) -> Result<(), i32> {
-        self.ring.ensure(bus, 0)?;
-        self.ring.ensure(bus, 1)?;
-        self.initial = [0, 1];
-        self.depth = 1;
+        for i in 0..BASE_TX {
+            self.ring.ensure(bus, i)?;
+            self.initial[usize::from(i)] = i;
+        }
+        self.depth = BASE_TX - 1;
         Ok(())
     }
 
@@ -195,12 +201,12 @@ impl Tx {
     }
 
     fn trim(&mut self, bus: &Bus, next: u8) {
-        // Move the two initial fragments to the front of the free pool,
+        // Move the initial fragments to the front of the free pool,
         // except when one already guards the device's current descriptor.
-        // The first submission after a burst can still have a third mapping
+        // The first submission after a burst can still have one extra mapping
         // guarding that slot. The following completion retires it.
         let mut keep = 0;
-        for i in 0..2 {
+        for i in 0..self.initial.len() {
             let slot = self.initial[i];
             if slot != self.tail {
                 self.swap(slot, next.wrapping_add(keep));
@@ -236,7 +242,7 @@ impl Tx {
             let spare = self.tail.wrapping_add(self.depth);
             self.swap(retired, spare);
         }
-        if tail == self.head && self.depth > 1 {
+        if tail == self.head && self.depth >= BASE_TX {
             self.trim(bus, next);
         }
         if self.head.wrapping_sub(tail) == self.depth {

@@ -55,29 +55,35 @@ static void test(unsigned int coherent)
 	CHECK(mappings() == baseline);
 	for (int cycle = 0; cycle < 2; cycle++) {
 		action("attach");
-		CHECK(mappings() == baseline + 260);
+		CHECK(mappings() == baseline + 262);
 		action("request");
-		CHECK(mappings() == baseline + 260);
+		CHECK(mappings() == baseline + 262);
 		for (int burst = 0; burst < 2; burst++) {
 			action("fill");
 			CHECK(mappings() == baseline + 514);
 			action("scatter");
 			CHECK(mappings() == baseline + 514);
+			if (cycle) {
+				for (int i = 0; i < 3; i++) {
+					action("back-to-back");
+					CHECK(mappings() == baseline + 514);
+				}
+			}
 			action("recover");
-			CHECK(mappings() == baseline + 261);
+			CHECK(mappings() == baseline + 263);
 			action("settle");
-			CHECK(mappings() == baseline + 260);
+			CHECK(mappings() == baseline + 262);
 		}
 		if (cycle) {
 			action("failed-stop");
-			CHECK(mappings() == baseline + 260);
+			CHECK(mappings() == baseline + 262);
 		}
 		action("detach");
 		CHECK(mappings() == baseline);
 	}
 	CHECK(!syscall(SYS_delete_module, "wed_wo_test", O_NONBLOCK));
 	CHECK(mappings() == baseline);
-	printf("WED WO coherent=%u two cycles with two bursts each, mapping deltas 0 -> 260 -> 514 -> 261 -> 260 -> 514 -> 261 -> 260 -> 0\n", coherent);
+	printf("WED WO coherent=%u two cycles with two bursts each, mapping deltas 0 -> 262 -> 514 -> 263 -> 262 -> 514 -> 263 -> 262 -> 0\n", coherent);
 }
 
 int main(void)

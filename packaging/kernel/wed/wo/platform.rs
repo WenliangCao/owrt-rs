@@ -442,8 +442,8 @@ impl State {
         let rx = self.rx.get_mut();
         tx.ring.allocate(&self.bus)?;
         rx.ring.allocate(&self.bus)?;
-        // Reserve the first command before boot. With one command pending,
-        // the TX path then has no allocation dependency under memory pressure.
+        // Reserve the initial TX mappings before boot so a serialized command
+        // and its guard have no allocation dependency under memory pressure.
         tx.prime(&self.bus)?;
         *self.tx_count.get_mut() = u16::from(tx.depth) + 1;
         *self.tx_peak.get_mut() = u16::from(tx.depth) + 1;
