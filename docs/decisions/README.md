@@ -64,3 +64,4 @@
 | [0076](0076-luci-flash.md) | LuCI 备份、更新文件与一次性审查 | 仅隔离验证 |
 | [0077](0077-luci-attended-config.md) | LuCI 值守式升级配置、分组字段及会话日志 | 仅隔离验证 |
 | [0078](0078-luci-attended-overview.md) | LuCI 值守式升级概览、构建与本地票据边界 | 仅隔离验证 |
+| [0079](0079-luci-upgrade-notice.md) | LuCI 状态首页升级通知、偏好与一次性检查 | 仅隔离验证 |

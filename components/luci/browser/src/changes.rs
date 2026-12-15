@@ -122,8 +122,16 @@ pub(super) fn saved(body: &str, action: Option<Action>) -> Result<(), JsValue> {
     }
 }
 
-pub(super) fn reserve(button: &Element, finished: impl FnOnce() + 'static) -> Result<(), JsValue> {
-    let claim = String::from(encode_uri_component(&attribute(button, "data-reserve")?));
+pub(super) fn edit_status(
+    button: &Element,
+    finished: impl FnOnce() + 'static,
+) -> Result<(), JsValue> {
+    let (field, raw) = if let Some(value) = button.get_attribute("data-upgrades") {
+        ("upgrades", value)
+    } else {
+        ("reservation", attribute(button, "data-reserve")?)
+    };
+    let claim = String::from(encode_uri_component(&raw));
     let token = String::from(encode_uri_component(&attribute(button, "data-token")?));
     button.set_attribute("disabled", "")?;
     button.class_list().add_1("spinning")?;
@@ -131,7 +139,7 @@ pub(super) fn reserve(button: &Element, finished: impl FnOnce() + 'static) -> Re
     let control = button.clone();
     let result = post(
         "/cgi-bin/luci/admin/status/overview",
-        &format!("reservation={claim}&token={token}"),
+        &format!("{field}={claim}&token={token}"),
         30_000,
         move |code, body| {
             finished();
@@ -139,7 +147,7 @@ pub(super) fn reserve(button: &Element, finished: impl FnOnce() + 'static) -> Re
             if code == 200 && replace_review(&body).is_ok() {
                 return;
             }
-            // Never retry an ambiguous add. Refresh the journal and eligibility
+            // Never retry an ambiguous edit. Refresh the journal and eligibility
             // from the server; they may already reflect the edit.
             if let Ok(w) = window() {
                 let _ = w.location().reload();

@@ -4,6 +4,7 @@
 mod build;
 mod install;
 mod model;
+mod notice;
 mod render;
 mod transport;
 
@@ -218,6 +219,9 @@ impl App {
 }
 
 pub(super) fn activate(doc: &Document) -> Result {
+    if let Some(template) = doc.get_element_by_id("upgrade-check") {
+        return notice::activate(doc, template);
+    }
     let Some(view) = doc.query_selector("#view[data-attended]")? else {
         return Ok(());
     };

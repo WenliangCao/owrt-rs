@@ -193,7 +193,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         ));
     }
     if route.path == "admin/status/overview" && req.method == "POST" {
-        overview::reserve(&mut bus, &session, req, route.writable)?;
+        req.action(&session.token, 1)?;
+        if let Some(choice) = req.posted("upgrades") {
+            overview::upgrades::update(&mut bus, &session, choice, route.writable)?;
+        } else {
+            overview::reserve(&mut bus, &session, req, route.writable)?;
+        }
         // Render the actual journal, not guessed edits. A transport failure
         // here must never cause a second add to be attempted.
         let changes = changes::Review::read(&page, &mut bus, &session, &settings);
@@ -277,6 +282,17 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     };
     if req.method == "GET" && req.value("poll") == Some("1") {
         return Ok(Response::empty(Status::Ok).body(content));
+    }
+    let mut content = content;
+    if route.path == "admin/status/overview" {
+        overview::upgrades::append(
+            &mut content,
+            &page,
+            &mut bus,
+            &session,
+            &board,
+            route.writable,
+        );
     }
     let changes = changes::Review::read(&page, &mut bus, &session, &settings);
     Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &content, &changes)))

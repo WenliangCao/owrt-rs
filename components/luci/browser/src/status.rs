@@ -279,14 +279,16 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     refresh_dom(&view, store.as_ref())?;
     let editor = state.clone();
     let storage = store.clone();
-    listen(&view, "click", move |ev| {
+    // The upgrade include lives outside #view so polling cannot
+    // recreate a dismissed prompt or repeat a network request.
+    listen(doc, "click", move |ev| {
         if let Some(button) = ev.target().and_then(|node| node.dyn_into::<Element>().ok())
-            && button.has_attribute("data-reserve")
+            && (button.has_attribute("data-reserve") || button.has_attribute("data-upgrades"))
             && !button.has_attribute("disabled")
             && editor.begin_edit()
         {
             let done = editor.clone();
-            if changes::reserve(&button, move || done.editing.set(false)).is_err() {
+            if changes::edit_status(&button, move || done.editing.set(false)).is_err() {
                 editor.editing.set(false);
             }
             return;
