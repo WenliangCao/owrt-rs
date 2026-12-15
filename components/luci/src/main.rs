@@ -25,6 +25,7 @@ mod menu;
 mod overview;
 mod page;
 mod processes;
+mod reboot;
 mod repokeys;
 mod routes;
 mod services;
@@ -131,6 +132,26 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     }
     if route.path == firewall::NFT && req.method == "POST" {
         return firewall::read(&mut bus, &session, req);
+    }
+    if route.path == reboot::PATH {
+        if req.method == "POST" {
+            return reboot::submit(req, &mut bus, &session, route.writable);
+        }
+        if req.method != "GET" {
+            return Err(Status::Method);
+        }
+        // A single read drives both the header indicator and the warning.
+        // Do not present a failed journal read as a clean state.
+        let changes = changes::Review::checked(&page, &mut bus, &session, &settings)
+            .ok_or(Status::Unavailable)?;
+        let view = reboot::view(
+            &page,
+            &session,
+            &settings,
+            route.writable,
+            !changes.indicator.is_empty(),
+        );
+        return Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &view, &changes)));
     }
     if route.path == repokeys::PATH && req.method == "POST" {
         return repokeys::submit(req, &mut bus, &session, route.writable);

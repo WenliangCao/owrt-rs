@@ -229,19 +229,25 @@ impl Page<'_> {
             }
         }
         out.push_str(r#"</ul><div id="indicators" class="pull-right">"#);
-        if matches!(
-            route.path.as_str(),
-            "admin/status/overview"
-                | crate::firewall::legacy::STANDALONE
-                | crate::firewall::legacy::COMPANION
-                | crate::channel::PATH
-                | crate::system::PATH
-                | crate::graph::LOAD
-                | crate::graph::BANDWIDTH
-                | crate::graph::WIRELESS
-                | crate::graph::CONNECTIONS
-        ) || crate::logs::Log::route(&route.path).is_some()
+        let deferred = route.path == crate::reboot::PATH;
+        if deferred
+            || matches!(
+                route.path.as_str(),
+                "admin/status/overview"
+                    | crate::firewall::legacy::STANDALONE
+                    | crate::firewall::legacy::COMPANION
+                    | crate::channel::PATH
+                    | crate::system::PATH
+                    | crate::graph::LOAD
+                    | crate::graph::BANDWIDTH
+                    | crate::graph::WIRELESS
+                    | crate::graph::CONNECTIONS
+            )
+            || crate::logs::Log::route(&route.path).is_some()
         {
+            if deferred {
+                out.push_str(r#"<template id="reconnect-status">"#);
+            }
             let _ = write!(
                 out,
                 r#"<span id="refresh" data-indicator="poll-status" data-clickable="true" data-style="active" data-on="{}" data-off="{}">{}</span>"#,
@@ -249,6 +255,9 @@ impl Page<'_> {
                 self.t("Paused"),
                 self.t("Refreshing")
             );
+            if deferred {
+                out.push_str("</template>");
+            }
         }
         out.push_str(&changes.indicator);
         out.push_str(r#"</div></header><div id="maincontent" class="container">"#);

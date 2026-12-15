@@ -1,0 +1,17 @@
+profile,initial,available,first_round,destination,submits
+stock,http,,http;https,none,1
+stock,http,http,http;https,http,1
+stock,http,https,http;https,https,1
+stock,http,http;https,http;https,https,1
+stock,https,,https,none,1
+stock,https,http,https,none,1
+stock,https,https,https,https,1
+stock,https,http;https,https,https,1
+v041,http,,http;https,none,1
+v041,http,http,http;https,http,1
+v041,http,https,http;https,https,1
+v041,http,http;https,http;https,https,1
+v041,https,,https,none,1
+v041,https,http,https,none,1
+v041,https,https,https,https,1
+v041,https,http;https,https,https,1

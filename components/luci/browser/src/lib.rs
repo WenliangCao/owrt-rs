@@ -18,6 +18,7 @@ mod key;
 mod logs;
 mod notice;
 mod processes;
+mod reboot;
 mod repokeys;
 mod services;
 mod sort;
@@ -177,6 +178,7 @@ pub fn start() -> Result<(), JsValue> {
     system::access(&doc)?;
     sshkeys::activate(&doc)?;
     repokeys::activate(&doc)?;
+    reboot::activate(&doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {
         tabs::attach(&window, route)?;

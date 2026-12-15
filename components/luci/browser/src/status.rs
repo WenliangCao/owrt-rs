@@ -298,7 +298,7 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         let _ = poll(&timer, &view, store.as_ref());
     })
 }
-fn install(
+pub(super) fn install(
     window: &Window,
     refresh: Element,
     state: Rc<Poll>,
