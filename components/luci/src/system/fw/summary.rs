@@ -1,8 +1,8 @@
 //! Installed firewall catalogues translate whole conditional sentences.
 //! Expand their three bounded data constructs (insert, choose, repeat),
 //! never a script. Only the text and tooltip markup used by LuCI may pass.
-use super::super::check::fw::{limit, positive, protocol, word};
-use super::{Json, Page, nat::Kind, text};
+use super::super::check::fw::{dscp, limit, positive, protocol, word};
+use super::{Json, Page, policy::Kind, text};
 use crate::{
     overview::{zone_background, zone_style},
     page::escape,
@@ -79,12 +79,24 @@ fn expand(
         match op {
             '?' => {
                 let (yes, _, no) = split(args, ":").unwrap_or((args, ':', ""));
-                let branch = if value.is_some_and(Value::set) {
-                    yes
+                let present = value.is_some_and(Value::set);
+                // The short form %{key?:fallback} prints key on success.
+                // Insert its escaped value, never evaluate it as a new template.
+                if present
+                    && yes.is_empty()
+                    && let Some(Text(t)) = value
+                {
+                    out.push_str(&escape(t));
                 } else {
-                    no
-                };
-                expand(branch, fields, item, next, depth, out)?;
+                    expand(
+                        if present { yes } else { no },
+                        fields,
+                        item,
+                        next,
+                        depth,
+                        out,
+                    )?;
+                }
             }
             '#' => {
                 if let Some(Items(values)) = value {
@@ -191,6 +203,9 @@ fn mark(raw: &str) -> Option<Value> {
     Some(Fields(parts))
 }
 
+const RULE: &str = r#"%{src?%{dest?Forwarded:Incoming}:Outgoing} %{ipv6?%{ipv4?<var>IPv4</var> and <var>IPv6</var>:<var>IPv6</var>}:<var>IPv4</var>}%{proto?, protocol %{proto#%{next?, }%{item.types?<var class="cbi-tooltip-container">%{item.name}<span class="cbi-tooltip">ICMP with types %{item.types#%{next?, }<var>%{item}</var>}</span></var>:<var>%{item.name}</var>}}}%{mark?, mark <var%{mark.inv? data-tooltip="Match fwmarks except %{mark.num}%{mark.mask? with mask %{mark.mask}}.":%{mark.mask? data-tooltip="Mask fwmark value with %{mark.mask} before compare."}}>%{mark.val}</var>}%{dscp?, DSCP %{dscp.inv?<var data-tooltip="Match DSCP classifications except %{dscp.num?:%{dscp.name}}">%{dscp.val}</var>:<var>%{dscp.val}</var>}}%{helper?, helper %{helper.inv?<var data-tooltip="Match any helper except &quot;%{helper.name}&quot;">%{helper.val}</var>:<var data-tooltip="%{helper.name}">%{helper.val}</var>}}"#;
+const RULE_FROM: &str = r#"From %{src}%{src_device?, interface <var>%{src_device}</var>}%{src_ip?, IP %{src_ip#%{next?, }<var%{item.inv? data-tooltip="Match IP addresses except %{item.val}."}>%{item.ival}</var>}}%{src_port?, port %{src_port#%{next?, }<var%{item.inv? data-tooltip="Match ports except %{item.val}."}>%{item.ival}</var>}}%{src_mac?, MAC %{src_mac#%{next?, }<var%{item.inv? data-tooltip="Match MACs except %{item.val}%{item.hint.name? a.k.a. %{item.hint.name}}.":%{item.hint.name? data-tooltip="%{item.hint.name}"}}>%{item.ival}</var>}}"#;
+const RULE_TO: &str = r#"To %{dest}%{dest_device?, interface <var>%{dest_device}</var>}%{dest_ip?, IP %{dest_ip#%{next?, }<var%{item.inv? data-tooltip="Match IP addresses except %{item.val}."}>%{item.ival}</var>}}%{dest_port?, port %{dest_port#%{next?, }<var%{item.inv? data-tooltip="Match ports except %{item.val}."}>%{item.ival}</var>}}"#;
 const PROTO: &str = r#"Forwarded %{ipv6?%{ipv4?<var>IPv4</var> and <var>IPv6</var>:<var>IPv6</var>}:<var>IPv4</var>}%{proto?, protocol %{proto#%{next?, }<var>%{item.name}</var>}}%{mark?, mark <var%{mark.inv? data-tooltip="Match fwmarks except %{mark.num}%{mark.mask? with mask %{mark.mask}}.":%{mark.mask? data-tooltip="Mask fwmark value with %{mark.mask} before compare."}}>%{mark.val}</var>}"#;
 const FROM: &str = r#"From %{src}%{src_device?, interface <var>%{src_device}</var>}%{src_ip?, IP %{src_ip#%{next?, }<var%{item.inv? data-tooltip="Match IP addresses except %{item.val}."}>%{item.ival}</var>}}%{src_port?, port %{src_port#%{next?, }<var%{item.inv? data-tooltip="Match ports except %{item.val}."}>%{item.ival}</var>}}"#;
 const TO: &str = r#"To %{dest}%{dest_device?, via interface <var>%{dest_device}</var>}%{dest_ip?, IP %{dest_ip#%{next?, }<var%{item.inv? data-tooltip="Match IP addresses except %{item.val}."}>%{item.ival}</var>}}%{dest_port?, port %{dest_port#%{next?, }<var%{item.inv? data-tooltip="Match ports except %{item.val}."}>%{item.ival}</var>}}"#;
@@ -219,17 +234,20 @@ fn source_macs(row: &Json, hosts: &Json) -> Value {
     )
 }
 
-fn helper(raw: &str, helpers: &Json) -> Value {
-    let key = positive(raw);
-    let list = helpers
+fn helper_name<'a>(key: &str, helpers: &'a Json) -> &'a str {
+    helpers
         .get("result")
         .and_then(Json::as_array)
-        .unwrap_or_default();
-    let name = list
+        .unwrap_or_default()
         .iter()
         .find(|h| text(h, "name").is_some_and(|s| s.eq_ignore_ascii_case(key)))
         .and_then(|h| text(h, "description"))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn helper(raw: &str, helpers: &Json) -> Value {
+    let key = positive(raw);
+    let name = helper_name(key, helpers);
     Fields(vec![
         ("val", Text(raw.to_ascii_uppercase())),
         ("inv", Flag(raw != key)),
@@ -265,6 +283,7 @@ fn tagged(p: &Page, template: &str, spot: Spot, zone: &str, fields: &Value) -> S
 
 pub(super) fn matches(p: &Page, row: &Json, kind: Kind, helpers: &Json, hosts: &Json) -> String {
     let forward = kind == Kind::Forward;
+    let rule = kind == Kind::Traffic;
     let val = |name| text(row, name).unwrap_or_default();
     let default6 = if forward {
         val("dest_ip").contains(':')
@@ -276,6 +295,7 @@ pub(super) fn matches(p: &Page, row: &Json, kind: Kind, helpers: &Json, hosts: &
     let (ipv4, ipv6) = match val("family").to_ascii_lowercase().as_str() {
         "all" | "*" | "any" => (true, true),
         "ipv6" => (false, true),
+        "" if rule => (true, true),
         "" => (!default6, default6),
         _ => (true, false),
     };
@@ -285,7 +305,7 @@ pub(super) fn matches(p: &Page, row: &Json, kind: Kind, helpers: &Json, hosts: &
         .map(|v| {
             let label = protocol(v).map_or(v, |(_, title)| title);
             let mut fields = vec![("name", Text(label.to_owned()))];
-            if forward && matches!(label, "ICMP" | "IPv6-ICMP") {
+            if (forward || rule) && matches!(label, "ICMP" | "IPv6-ICMP") {
                 fields.push((
                     "types",
                     Items(
@@ -313,9 +333,35 @@ pub(super) fn matches(p: &Page, row: &Json, kind: Kind, helpers: &Json, hosts: &
             "dest_port",
             inverted(row, if forward { "src_dport" } else { "dest_port" }),
         ),
-        ("dest_device", Text(val("device").into())),
     ];
-    if forward {
+    if rule {
+        attrs.extend([
+            ("src", Flag(!val("src").is_empty())),
+            ("dest", Flag(!val("dest").is_empty())),
+        ]);
+        let raw = val("dscp");
+        let key = positive(raw);
+        if dscp(key) {
+            let mut fields = vec![("val", Text(raw.into())), ("inv", Flag(key != raw))];
+            if let Some(number) = word(key) {
+                fields.push(("num", Text(format!("0x{number:02X}"))));
+            } else {
+                fields.push(("name", Text(key.into())));
+            }
+            attrs.push(("dscp", Fields(fields)));
+        }
+        let device = match val("direction") {
+            "in" => Some("src_device"),
+            "out" => Some("dest_device"),
+            _ => None,
+        };
+        if let Some(name) = device {
+            attrs.push((name, Text(val("device").into())));
+        }
+    } else {
+        attrs.push(("dest_device", Text(val("device").into())));
+    }
+    if forward || rule {
         attrs.push(("src_mac", source_macs(row, hosts)));
         if !val("helper").is_empty() {
             attrs.push(("helper", helper(val("helper"), helpers)));
@@ -336,10 +382,10 @@ pub(super) fn matches(p: &Page, row: &Json, kind: Kind, helpers: &Json, hosts: &
         ));
     }
     let fields = Fields(attrs);
-    let (headline, from, src, to, dest) = if forward {
-        (INCOMING, CLIENT, val("src"), LOCAL, "")
-    } else {
-        (PROTO, FROM, "*", TO, val("src"))
+    let (headline, from, src, to, dest) = match kind {
+        Kind::Forward => (INCOMING, CLIENT, val("src"), LOCAL, ""),
+        Kind::Source => (PROTO, FROM, "*", TO, val("src")),
+        Kind::Traffic => (RULE, RULE_FROM, val("src"), RULE_TO, val("dest")),
     };
     let mut out = format!(
         "<small><span>{}</span><br>{}<br>{}<br>",
@@ -352,6 +398,43 @@ pub(super) fn matches(p: &Page, row: &Json, kind: Kind, helpers: &Json, hosts: &
     }
     out.push_str("</small>");
     out
+}
+
+pub(super) fn rule_action(p: &Page, row: &Json, helpers: &Json) -> String {
+    let get = |key| text(row, key).unwrap_or_default();
+    let msg = match get("target") {
+        "DROP" => r#"<var data-tooltip="DROP">Drop</var> %{src?%{dest?forward:input}:output}"#,
+        "ACCEPT" => {
+            r#"<var data-tooltip="ACCEPT">Accept</var> %{src?%{dest?forward:input}:output}"#
+        }
+        "REJECT" => {
+            r#"<var data-tooltip="REJECT">Reject</var> %{src?%{dest?forward:input}:output}"#
+        }
+        "NOTRACK" => {
+            r#"<var data-tooltip="NOTRACK">Do not track</var> %{src?%{dest?forward:input}:output}"#
+        }
+        "HELPER" => {
+            r#"<var data-tooltip="HELPER">Assign conntrack</var> helper <var%{helper_name? data-tooltip="%{helper_name}"}>%{set_helper}</var>"#
+        }
+        "MARK" => {
+            r#"<var data-tooltip="MARK">%{set_mark?Assign:XOR}</var> firewall mark <var>%{set_mark?:%{set_xmark}}</var>"#
+        }
+        "DSCP" => {
+            r#"<var data-tooltip="DSCP">Assign DSCP</var> classification <var>%{set_dscp}</var>"#
+        }
+        unknown => return escape(unknown),
+    };
+    let name = get("set_helper");
+    let fields = Fields(vec![
+        ("src", Flag(!get("src").is_empty())),
+        ("dest", Flag(!get("dest").is_empty())),
+        ("set_helper", Text(name.to_ascii_uppercase())),
+        ("helper_name", Text(helper_name(name, helpers).into())),
+        ("set_mark", Text(get("set_mark").into())),
+        ("set_xmark", Text(get("set_xmark").into())),
+        ("set_dscp", Text(get("set_dscp").into())),
+    ]);
+    format!("<span>{}</span>", markup(p.lang.tr(msg), &fields))
 }
 
 pub(super) fn forward_action(p: &Page, row: &Json) -> String {
@@ -415,5 +498,8 @@ mod tests {
         assert!(!markup("<b>test</b>", &data).contains('<'));
         assert!(!markup(r#"<var data-tooltip="one" class="two">x</var>"#, &data).contains('<'));
         assert_eq!(markup("%{bad?x:ok}", &data), "ok");
+        let fields = Fields(vec![("mark", Text("<b>%{v}".into()))]);
+        assert_eq!(markup("%{mark?:none}", &fields), "&lt;b&gt;%{v}");
+        assert_eq!(markup("%{unset?:none}", &fields), "none");
     }
 }

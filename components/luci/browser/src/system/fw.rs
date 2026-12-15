@@ -25,12 +25,14 @@ pub(super) fn fill(
     values: &Value,
 ) -> Result<(), JsValue> {
     let heading = child(panel, "h4")?;
+    let kind = attr(panel, "data-kind")?;
+    let existing_rule = kind == "rule" && panel.has_attribute("data-edit");
     let name = values.get("name").raw();
     let label = if name.is_empty() {
-        form.tr(if attr(panel, "data-kind")? == "redirect" {
-            "Unnamed forward"
-        } else {
-            "Unnamed NAT"
+        form.tr(match kind.as_str() {
+            "redirect" => "Unnamed forward",
+            "rule" => "Unnamed rule",
+            _ => "Unnamed NAT",
         })
     } else {
         name
@@ -41,6 +43,8 @@ pub(super) fn fill(
         let data = values.get(&key);
         let input = if data.present() {
             data
+        } else if existing_rule && matches!(key.as_str(), "src" | "dest") {
+            Value("".into())
         } else {
             Value(attr(&field, "data-default")?.into())
         };
@@ -57,11 +61,39 @@ pub(super) fn fill(
         } else if el.matches("input[type=checkbox]")? {
             set(&el, "checked", &(input.raw() == "1").into())?;
             child(&field, ".cbi-checkbox label")?.set_attribute("for", &widget)?;
-        } else {
+        } else if key != "set_helper" || !input.raw().is_empty() {
             set(&el, "value", &input.0)?;
         }
     }
+    if existing_rule && values.get("src").raw().is_empty() {
+        output_zone(form, panel, true, false)?;
+    }
     validate(form, panel, None)?;
+    Ok(())
+}
+
+// Selecting device output changes the *available* destinations as well
+// as the heading. Like the original selector, the removed local entry
+// does not return until the dialog is reconstructed.
+fn output_zone(form: &Editor, panel: &Element, local: bool, change: bool) -> Result<(), JsValue> {
+    let field = child(panel, ".cbi-value[data-name=dest]")?;
+    let dest = control(&field)?;
+    child(&field, ".cbi-value-title")?.set_text_content(Some(&form.tr(if local {
+        "Output zone"
+    } else {
+        "Destination zone"
+    })));
+    if local {
+        if change && value(&dest)?.is_empty() {
+            choices::fill(&dest, &Value("*".into()))?;
+        }
+        if let Some(empty) = dest.query_selector(r#"li[data-value=""]"#)? {
+            empty.remove();
+        }
+        if let Some(suffix) = dest.query_selector(r#"li[data-value="*"] > span > span"#)? {
+            suffix.remove();
+        }
+    }
     Ok(())
 }
 
@@ -94,6 +126,40 @@ fn get(panel: &Element, name: &str) -> Result<Element, JsValue> {
     control(&child(panel, &format!(".cbi-value[data-name={name}]"))?)
 }
 
+fn filter_addresses(el: &Element, family: &str) -> Result<(), JsValue> {
+    for entry in items(el, "li[data-family]")? {
+        let hide = !family.is_empty()
+            && family != attr(&entry, "data-family")?
+            && !entry.has_attribute("selected");
+        entry.class_list().toggle_with_force("hidden", hide)?;
+    }
+    Ok(())
+}
+
+// Bootstrap shows counts on inactive tabs. A badge is presentation only:
+// it must never make hidden controls part of the submitted policy.
+fn sync_errors(form: &Editor, panel: &Element) -> Result<(), JsValue> {
+    for pane in items(panel, "div[data-tab-title]")? {
+        let name = attr(&pane, "data-tab")?;
+        let tab = child(panel, &format!(".cbi-tabmenu li[data-tab={name}]"))?;
+        let count = pane.query_selector_all(".cbi-input-invalid")?.length();
+        if count == 0 {
+            tab.remove_attribute("data-errors")?;
+            tab.remove_attribute("data-tooltip")?;
+            tab.remove_attribute("data-tooltip-style")?;
+        } else {
+            let value = count.to_string();
+            tab.set_attribute("data-errors", &value)?;
+            tab.set_attribute(
+                "data-tooltip",
+                &form.tr("%d invalid field(s)").replace("%d", &value),
+            )?;
+            tab.set_attribute("data-tooltip-style", "error")?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate(
     form: &Editor,
     panel: &Element,
@@ -101,19 +167,33 @@ pub(super) fn validate(
 ) -> Result<bool, JsValue> {
     let raw = |key| value(&get(panel, key)?);
     let proto = raw("proto")?;
-    let forward = attr(panel, "data-kind")? == "redirect";
+    let kind = attr(panel, "data-kind")?;
+    let forward = kind == "redirect";
+    let rule = kind == "rule";
+    if rule
+        && let Some(el) = changed
+        && el.closest(".cbi-value[data-name=src]")?.is_some()
+    {
+        output_zone(form, panel, raw("src")?.is_empty(), true)?;
+    }
     let target = if forward {
         String::new()
     } else {
         raw("target")?
     };
     let mode = if forward {
-        fw::Translation::Forward {
+        fw::Policy::Forward {
             reflection: checked(&get(panel, "reflection")?)?,
             log: checked(&get(panel, "log")?)?,
         }
+    } else if rule {
+        fw::Policy::Traffic {
+            target: fw::Target::parse(&target).ok_or(JsValue::NULL)?,
+            device: !raw("direction")?.is_empty(),
+            log: checked(&get(panel, "log")?)?,
+        }
     } else {
-        fw::Translation::Source(&target)
+        fw::Policy::Source(&target)
     };
     let limit = raw("limit")?;
     let family = raw("family")?;
@@ -125,19 +205,33 @@ pub(super) fn validate(
         let active = mode.visible(&name, &proto, &limit);
         field.class_list().toggle_with_force("hidden", !active)?;
         if !active {
-            mark(&el, None)?;
+            // The upstream tab count retains the last validation of a
+            // field while it is hidden. Revalidate it when it reappears.
             continue;
         }
-        if name == "src_mac" {
-            let invalid = widgets::entries(&el)?
+        if el.class_list().contains("cbi-dynlist") {
+            if name != "src_mac" {
+                filter_addresses(&el, &family)?;
+            }
+            let pending = child(&el, ".add-item input")?;
+            let typed = if rule && name == "src_mac" {
+                fw::rule_mac_error(&value(&pending)?).map(Problem::Expected)
+            } else {
+                None
+            };
+            let invalid = typed.or(widgets::entries(&el)?
                 .into_iter()
-                .find_map(|s| mode.check(&name, &s));
+                .find_map(|s| mode.check(&name, &s)));
             let hint = invalid.map(|p| reason(form, p));
-            mark(&child(&el, ".add-item input")?, hint.as_deref())?;
+            mark(&pending, hint.as_deref())?;
             valid &= invalid.is_none();
             continue;
         }
         let v = value(&el)?;
+        if name == "device" && v.is_empty() && changed.is_some() {
+            mark(&el, None)?;
+            continue;
+        }
         if name == "helper" && !v.is_empty() {
             let name = fw::positive(&v);
             let known = items(&el, "li[data-helper]")?
@@ -166,13 +260,12 @@ pub(super) fn validate(
         let hint = issue.map(|p| reason(form, p));
         mark(&el, hint.as_deref())?;
         if name == "dest_ip" || !forward && name == "src_ip" {
-            for entry in items(&el, "li[data-family]")? {
-                let hide = !family.is_empty()
-                    && family != attr(&entry, "data-family")?
-                    && !entry.has_attribute("selected");
-                entry.class_list().toggle_with_force("hidden", hide)?;
-            }
+            filter_addresses(&el, &family)?;
         }
+    }
+    if rule {
+        sync_errors(form, panel)?;
+        return Ok(valid);
     }
     let ip = if target == "SNAT" {
         raw("snat_ip")?
@@ -202,6 +295,7 @@ pub(super) fn validate(
         mark(&get(panel, field)?, Some(&form.tr(error)))?;
         valid = false;
     }
+    sync_errors(form, panel)?;
     Ok(valid)
 }
 
@@ -213,7 +307,7 @@ pub(super) fn read(form: &Editor, panel: &Element) -> Result<Option<JsValue>, Js
     for field in items(panel, ".cbi-value")? {
         let key = attr(&field, "data-name")?;
         let el = control(&field)?;
-        if key == "src_mac" {
+        if el.class_list().contains("cbi-dynlist") {
             let entries = widgets::entries(&el)?
                 .into_iter()
                 .map(JsValue::from)

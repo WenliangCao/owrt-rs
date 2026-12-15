@@ -269,7 +269,7 @@ pub(super) fn sections(doc: &web_sys::Document) -> Result<(), JsValue> {
     } else if let Some(view) = doc.query_selector("#view[data-sections]")? {
         bind(&view)?;
     } else if let Some(view) = doc.query_selector(
-        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets],#view[data-nat]",
+        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets],#view[data-policy]",
     )? {
         dialog::attach(doc, &view)?;
     }

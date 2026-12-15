@@ -74,3 +74,4 @@
 | [0084](0084-luci-ipsets.md) | LuCI 防火墙 IP 集、文件操作及表格复制顺序 | 仅隔离验证 |
 | [0085](0085-luci-snat.md) | LuCI 源 NAT、旧 SNAT 转换及共享目录占位符 | 仅隔离验证 |
 | [0086](0086-luci-forwards.md) | LuCI 端口转发、反射区与共享 NAT 表单 | 仅隔离验证 |
+| [0087](0087-luci-traffic.md) | LuCI 通信规则、可见行边界与目标切换 | 仅隔离验证 |

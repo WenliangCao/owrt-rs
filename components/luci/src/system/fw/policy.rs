@@ -1,4 +1,4 @@
-//! Both NAT grids write to the same firewall package. A request can
+//! The three policy grids write to the same firewall package. A request can
 //! change only the section type selected by its route.
 mod render;
 use super::super::{check::fw, input, patch::Delta, rows::Flag};
@@ -80,10 +80,53 @@ const FORWARD: &[Tab] = &[
     ),
 ];
 
+const TRAFFIC: &[Tab] = &[
+    (
+        "general",
+        "General Settings",
+        &[
+            "name",
+            "proto",
+            "src",
+            "src_ip",
+            "src_port",
+            "dest",
+            "dest_ip",
+            "dest_port",
+            "target",
+            "set_mark",
+            "set_xmark",
+            "set_dscp",
+            "set_helper",
+        ],
+    ),
+    (
+        "advanced",
+        "Advanced Settings",
+        &[
+            "direction",
+            "device",
+            "family",
+            "icmp_type",
+            "ipset",
+            "src_mac",
+            "helper",
+            "mark",
+            "dscp",
+            "limit",
+            "limit_burst",
+            "log",
+            "log_limit",
+        ],
+    ),
+    ("timed", "Time Restrictions", TIMED),
+];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     Source,
     Forward,
+    Traffic,
 }
 
 impl Kind {
@@ -91,24 +134,27 @@ impl Kind {
         match self {
             Self::Source => "nat",
             Self::Forward => "redirect",
+            Self::Traffic => "rule",
         }
     }
     fn default_proto(self) -> &'static str {
         match self {
             Self::Source => "all",
-            Self::Forward => "tcp udp",
+            Self::Forward | Self::Traffic => "tcp udp",
         }
     }
     fn tabs(self) -> &'static [Tab] {
         match self {
             Self::Source => SOURCE,
             Self::Forward => FORWARD,
+            Self::Traffic => TRAFFIC,
         }
     }
     fn revision(self, rows: &Rows) -> String {
         rows.revision(match self {
             Self::Source => &["nat", "redirect", "zone"],
             Self::Forward => &["redirect", "zone", "ipset"],
+            Self::Traffic => &["rule", "redirect", "zone", "ipset"],
         })
     }
     fn keys(self) -> impl Iterator<Item = &'static str> {
@@ -130,14 +176,35 @@ fn zones(rows: &Rows) -> Vec<(&str, &Json)> {
 }
 
 impl Kind {
+    fn visible(self, row: &Json) -> bool {
+        self != Self::Traffic || text(row, "target") != Some("SNAT")
+    }
+    fn dynamic(self, key: &str) -> bool {
+        key == "src_mac" || self == Self::Traffic && matches!(key, "src_ip" | "dest_ip")
+    }
+
     fn rows_of(self, rows: &Rows) -> impl Iterator<Item = (&str, &Json)> {
         rows.iter()
-            .filter(move |(_, r)| text(r, ".type") == Some(self.section()))
+            .filter(move |(_, r)| text(r, ".type") == Some(self.section()) && self.visible(r))
     }
 
     fn current(self, row: &Json, key: &str) -> String {
         let value = text(row, key).unwrap_or_default();
         match key {
+            "family" if self == Self::Traffic && !matches!(value, "ipv4" | "ipv6") => String::new(),
+            "direction" => match value {
+                "in" | "ingress" => "in",
+                "out" | "egress" => "out",
+                _ => "",
+            }
+            .into(),
+            "target" if self == Self::Traffic => match value {
+                "MARK" if text(row, "set_mark").is_some_and(|v| !v.is_empty()) => "MARK_SET",
+                "MARK" => "MARK_XOR",
+                "" => "ACCEPT",
+                _ => value,
+            }
+            .into(),
             "family" => match value {
                 "*" | "all" | "any" => "any",
                 k if k == "inet" || k.contains('4') => "ipv4",
@@ -156,7 +223,9 @@ impl Kind {
                 list.sort_unstable();
                 list.join(" ")
             }
-            "weekdays" | "monthdays" | "reflection_zone" => values(row, key).join(" "),
+            "icmp_type" | "weekdays" | "monthdays" | "reflection_zone" => {
+                values(row, key).join(" ")
+            }
             "target" if value.is_empty() => "SNAT".into(),
             _ => value.to_owned(),
         }
@@ -169,11 +238,11 @@ impl Kind {
                     let fields = self
                         .keys()
                         .filter_map(|key| {
-                            if key == "src_mac" {
-                                let macs =
+                            if self.dynamic(key) {
+                                let entries =
                                     values(row, key).into_iter().map(string).collect::<Vec<_>>();
-                                return (!macs.is_empty())
-                                    .then(|| (key.to_owned(), Json::Array(macs)));
+                                return (!entries.is_empty())
+                                    .then(|| (key.to_owned(), Json::Array(entries)));
                             }
                             let value = self.current(row, key);
                             (!value.is_empty()).then(|| (key.to_owned(), string(&value)))
@@ -224,20 +293,59 @@ impl Kind {
         }
         let get = |key| text(fields, key).ok_or(Status::Bad);
         let (proto, family, limit) = (get("proto")?, get("family")?, get("limit")?);
-        if !matches!(family, "" | "ipv4" | "ipv6" | "any") {
+        if !matches!(family, "" | "ipv4" | "ipv6") && (self == Self::Traffic || family != "any") {
             return Err(Status::Bad);
         }
         let zones = zones(rows);
         let exists = |s: &str| zones.iter().any(|(key, _)| *key == s);
         let src = get("src")?;
-        if src.is_empty()
-            || !(exists(src)
-                || self == Self::Source && (src == "*" || Some(src) == text(row, "src")))
-        {
+        let source_valid = match self {
+            Self::Traffic => matches!(src, "" | "*") || exists(src),
+            Self::Source => {
+                !src.is_empty() && (src == "*" || exists(src) || Some(src) == text(row, "src"))
+            }
+            Self::Forward => exists(src),
+        };
+        if !source_valid {
             return Err(Status::Bad);
+        }
+        if self != Self::Source {
+            let helper = get("helper")?;
+            let set = if self == Self::Traffic {
+                get("set_helper")?
+            } else {
+                ""
+            };
+            if !helper.is_empty() || !set.is_empty() {
+                let available = helpers();
+                if !helper.is_empty() && !known_helper(&available, helper)
+                    || !set.is_empty()
+                        && (fw::positive(set) != set || !known_helper(&available, set))
+                {
+                    return Err(Status::Bad);
+                }
+            }
         }
         let mut delta = Delta::default();
         let mode = match self {
+            Self::Traffic => {
+                let dest = get("dest")?;
+                let direction = get("direction")?;
+                if !matches!(dest, "" | "*") && !exists(dest)
+                    || !matches!(direction, "" | "in" | "out")
+                {
+                    return Err(Status::Bad);
+                }
+                let target = fw::Target::parse(get("target")?).ok_or(Status::Bad)?;
+                if target == fw::Target::Helper && get("set_helper")?.is_empty() {
+                    return Err(Status::Bad);
+                }
+                fw::Policy::Traffic {
+                    target,
+                    device: !direction.is_empty(),
+                    log: get("log")? == "1",
+                }
+            }
             Self::Source => {
                 let target = get("target")?;
                 if !matches!(target, "ACCEPT" | "SNAT" | "MASQUERADE")
@@ -252,7 +360,7 @@ impl Kind {
                 {
                     return Err(Status::Bad);
                 }
-                fw::Translation::Source(target)
+                fw::Policy::Source(target)
             }
             Self::Forward => {
                 let dest = get("dest")?;
@@ -264,11 +372,7 @@ impl Kind {
                 if row == &Json::Null {
                     delta.change("target", None, Some(string("DNAT")));
                 }
-                let helper = get("helper")?;
-                if !helper.is_empty() && !known_helper(&helpers(), helper) {
-                    return Err(Status::Bad);
-                }
-                fw::Translation::Forward {
+                fw::Policy::Forward {
                     reflection: get("reflection")? == "1",
                     log: get("log")? == "1",
                 }
@@ -276,23 +380,30 @@ impl Kind {
         };
         for key in self.keys() {
             let old = row.get(key);
-            if key == "src_mac" {
+            if self.dynamic(key) {
                 let list = fields
                     .get(key)
                     .and_then(Json::as_array)
                     .ok_or(Status::Bad)?;
+                // The Traffic Rules widget accepts plain MACs only on
+                // input. Preserve an existing inverted match on other edits.
+                let previous = values(row, key);
                 let mut seen = BTreeSet::new();
                 for entry in list {
                     let s = entry.as_str().ok_or(Status::Bad)?;
                     if s.is_empty()
                         || s.chars().any(char::is_control)
                         || mode.check(key, s).is_some()
+                        || self == Self::Traffic
+                            && key == "src_mac"
+                            && fw::rule_mac_error(s).is_some()
+                            && !previous.contains(&s)
                         || !seen.insert(s)
                     {
                         return Err(Status::Bad);
                     }
                 }
-                if list.iter().filter_map(Json::as_str).ne(values(row, key)) {
+                if list.iter().filter_map(Json::as_str).ne(previous) {
                     delta.change(
                         key,
                         old,
@@ -316,6 +427,19 @@ impl Kind {
                 return Err(Status::Bad);
             }
             let new = match (key, raw) {
+                ("target", "MARK_SET" | "MARK_XOR") => Some(string("MARK")),
+                ("icmp_type", s) if !s.is_empty() => {
+                    if !all_unique(s, |v| {
+                        v.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'/' | b'_'))
+                    }) {
+                        return Err(Status::Bad);
+                    }
+                    if s == self.current(row, key) {
+                        continue;
+                    }
+                    Some(Json::Array(s.split(' ').map(string).collect()))
+                }
                 ("proto", _) => {
                     let list = protocols(raw)?;
                     if raw == self.current(row, key) {
@@ -373,11 +497,16 @@ impl Kind {
             return Err(Status::Bad);
         }
         let command = input(req, "command")?;
-        rows.plan(
+        rows.plan_visible(
             CONFIG,
             &[self.section()],
-            Flag::Enabled,
+            if self == Self::Traffic {
+                Flag::ExplicitEnabled
+            } else {
+                Flag::Enabled
+            },
             &command,
+            |row| self.visible(row),
             |_, row, v| {
                 self.detail(rows, row, v, || {
                     fetch(bus, s, "luci", "getConntrackHelpers")
@@ -397,7 +526,7 @@ impl Kind {
     ) -> String {
         let network = Network::links(bus, s);
         let hosts = fetch(bus, s, "luci-rpc", "getHostHints");
-        let helpers = if self == Self::Forward {
+        let helpers = if self != Self::Source {
             fetch(bus, s, "luci", "getConntrackHelpers")
         } else {
             Json::Null
@@ -422,6 +551,37 @@ mod tests {
     fn fixture() -> Rows {
         Rows::new(parse_unique(br#"{"z":{".name":"z",".index":0,".type":"zone","name":"edge"},"row":{".name":"row",".type":"nat",".index":1,"name":"X","vendor":"private","target":"SNAT","src":"edge","proto":"tcp","snat_port":"2400"}}"#).unwrap()).unwrap()
     }
+    #[test]
+    fn traffic_journal_rejects_filtered_rows_even_as_drop_anchors() {
+        let rows=Rows::new(parse_unique(br#"{"a":{".name":"a",".index":0,".type":"rule","target":"MARK","set_mark":"0xff"},"old":{".name":"old",".index":1,".type":"rule","target":"SNAT","name":"private"}}"#).unwrap()).unwrap();
+        let k = Kind::Traffic;
+        let view = k.projection(&rows);
+        assert!(view.get("old").is_none());
+        assert_eq!(text(view.get("a").unwrap(), "target"), Some("MARK_SET"));
+        let plan = |raw: &str| {
+            let command = parse_unique(raw.as_bytes()).unwrap();
+            rows.plan_visible(
+                CONFIG,
+                &["rule"],
+                Flag::ExplicitEnabled,
+                &command,
+                |row| k.visible(row),
+                |_, _, _| unreachable!(),
+            )
+        };
+        assert!(plan(r#"[[],{"a":true},["save"]]"#).is_ok());
+        for command in [
+            r#"[[],{"a":true,"old":true},["save"]]"#,
+            r#"[[],{"a":true},["clone","old"]]"#,
+            r#"[[],{"a":false},["remove","old"]]"#,
+            r#"[[],null,["edit","old",{}]]"#,
+            r#"[[["old","a",true]],{"a":true},["save"]]"#,
+            r#"[[["a","old",false]],{"a":true},["save"]]"#,
+        ] {
+            assert!(plan(command).is_err(), "{command}");
+        }
+    }
+
     #[test]
     fn a_forward_owns_only_the_redirect_fields() {
         let rows = fixture();

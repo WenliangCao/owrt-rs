@@ -1,6 +1,6 @@
 //! The installed Bootstrap page. Shared DOM templates contain no session
 //! values other than the explicitly projected fields and permitted hints.
-use super::super::super::render::{actions, devices, dropdown_end, edit_actions, message_set};
+use super::super::super::render::{actions, device_menu, dropdown_end, edit_actions, message_set};
 use super::super::summary;
 use super::{Json, Kind, Network, Page, Rows, fw, members, text, values, zones};
 use crate::{
@@ -11,11 +11,91 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::net::IpAddr;
 
+const ICMP: &[&str] = &[
+    "address-mask-reply",
+    "address-mask-request",
+    "address-unreachable",
+    "bad-header",
+    "certification-path-solicitation-message",
+    "certification-path-advertisement-message",
+    "communication-prohibited",
+    "destination-unreachable",
+    "duplicate-address-request",
+    "duplicate-address-confirmation",
+    "echo-reply",
+    "echo-request",
+    "extended-echo-request",
+    "extended-echo-reply",
+    "fmipv6-message",
+    "fragmentation-needed",
+    "home-agent-address-discovery-reply-message",
+    "home-agent-address-discovery-request-message",
+    "host-precedence-violation",
+    "host-prohibited",
+    "host-redirect",
+    "host-unknown",
+    "host-unreachable",
+    "ilnpv6-locator-update-message",
+    "inverse-neighbour-discovery-advertisement-message",
+    "inverse-neighbour-discovery-solicitation-message",
+    "ip-header-bad",
+    "mobile-prefix-advertisement",
+    "mobile-prefix-solicitation",
+    "mpl-control-message",
+    "multicast-listener-query",
+    "multicast-listener-report",
+    "multicast-listener-done",
+    "multicast-router-advertisement",
+    "multicast-router-solicitation",
+    "multicast-router-termination",
+    "neighbour-advertisement",
+    "neighbour-solicitation",
+    "network-prohibited",
+    "network-redirect",
+    "network-unknown",
+    "network-unreachable",
+    "no-route",
+    "node-info-query",
+    "node-info-response",
+    "packet-too-big",
+    "parameter-problem",
+    "port-unreachable",
+    "precedence-cutoff",
+    "protocol-unreachable",
+    "redirect",
+    "required-option-missing",
+    "router-advertisement",
+    "router-renumbering",
+    "router-solicitation",
+    "rpl-control-message",
+    "source-quench",
+    "source-route-failed",
+    "time-exceeded",
+    "timestamp-reply",
+    "timestamp-request",
+    "TOS-host-redirect",
+    "TOS-host-unreachable",
+    "TOS-network-redirect",
+    "TOS-network-unreachable",
+    "ttl-zero-during-reassembly",
+    "ttl-zero-during-transit",
+    "v2-multicast-listener-report",
+    "unknown-header-type",
+    "unknown-option",
+];
+
 const TITLE: &str = "Firewall - NAT Rules";
 const INTRO: &str = "NAT rules allow fine grained control over the source IP to use for outbound or forwarded traffic.";
 const ISSUES: &[&str] = &[
     "Unnamed NAT",
     "Unnamed forward",
+    "Unnamed rule",
+    "Destination zone",
+    "Output zone",
+    "Valid firewall mark required",
+    "Invalid DSCP mark",
+    "DSCP mark required",
+    "%d invalid field(s)",
     "valid MAC address",
     "non-empty value",
     r#"Unknown or not installed conntrack helper "%s""#,
@@ -34,6 +114,56 @@ const ISSUES: &[&str] = &[
 ];
 
 fn labels(kind: Kind, key: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    if kind == Kind::Traffic {
+        return match key {
+            "name" => ("Name", "", "Unnamed rule", "Value"),
+            "direction" => ("Match device", "", "", "ListValue"),
+            "device" => (
+                "Device name",
+                "Specifies whether to tie this traffic rule to a specific inbound or outbound network device.",
+                "",
+                "DeviceSelect",
+            ),
+            "icmp_type" => ("Match ICMP type", "", "any/all", "MultiValue"),
+            "src_ip" => ("Source address", "", "-- add IP --", "DynamicList"),
+            "dest_ip" => ("Destination address", "", "-- add IP --", "DynamicList"),
+            "src_mac" => ("Source MAC address", "", "-- add MAC --", "DynamicList"),
+            "src_port" => ("Source port", "", "any", "Value"),
+            "dest_port" => ("Destination port", "", "any", "Value"),
+            "set_mark" => (
+                "Set mark",
+                "Set the given mark value on established connections. Format is value[/mask]. If a mask is specified then only those bits set in the mask are modified.",
+                "",
+                "Value",
+            ),
+            "set_xmark" => (
+                "XOR mark",
+                "Apply a bitwise XOR of the given value and the existing mark value on established connections. Format is value[/mask]. If a mask is specified then those bits set in the mask are zeroed out.",
+                "",
+                "Value",
+            ),
+            "set_dscp" => (
+                "DSCP mark",
+                "Apply the given DSCP class or value to established connections.",
+                "any",
+                "Value",
+            ),
+            "dscp" => (
+                "Match DSCP",
+                "Matches traffic carrying the specified DSCP marking.",
+                "any",
+                "Value",
+            ),
+            "set_helper" => (
+                "Tracking helper",
+                "Assign the specified connection tracking helper to matched traffic.",
+                "any",
+                "ListValue",
+            ),
+            "src" | "dest" | "ipset" | "log_limit" | "helper" => labels(Kind::Forward, key),
+            _ => common(key),
+        };
+    }
     if kind == Kind::Forward {
         let forward = match key {
             "name" => ("Name", "", "Unnamed forward", "Value"),
@@ -189,7 +319,7 @@ fn common(key: &str) -> (&'static str, &'static str, &'static str, &'static str)
         "start_date" => ("Start Date (yyyy-mm-dd)", "", "", "Value"),
         "stop_date" => ("Stop Date (yyyy-mm-dd)", "", "", "Value"),
         "utc_time" => ("Time in UTC", "", "", "FlagValue"),
-        _ => unreachable!("static NAT field"),
+        _ => unreachable!("static policy field"),
     }
 }
 
@@ -222,13 +352,24 @@ impl Form<'_> {
     fn title(&self) -> &'static str {
         match self.kind {
             Kind::Source => TITLE,
+            Kind::Traffic => "Firewall - Traffic Rules",
             Kind::Forward => "Firewall - Port Forwards",
         }
     }
 
     fn zones(&self, out: &mut String, key: &str) {
         let p = self.p;
-        if key == "dest" {
+        if self.kind == Kind::Traffic {
+            let style = zone_style("");
+            let side = p.t(if key == "src" { "output" } else { "input" });
+            let _ = write!(
+                out,
+                r#"<li data-value=""><span class="zonebadge" style="{style}"><strong>{}</strong><span> ({side})</span></span></li><li data-value="*"><span class="zonebadge" style="{style}"><strong>{}</strong><span> ({})</span></span></li>"#,
+                p.t("Device"),
+                p.t("Any zone"),
+                p.t("forward")
+            );
+        } else if key == "dest" {
             let _ = write!(
                 out,
                 r#"<li data-value=""><span class="zonebadge" style="{}"><em>{}</em></span></li>"#,
@@ -327,11 +468,26 @@ impl Form<'_> {
             }
             hints.extend(named);
         }
+        let dynamic = self.kind == Kind::Traffic;
+        if dynamic {
+            let _ = write!(
+                out,
+                r#"<div class="cbi-dynlist"{}><div class="add-item control-group">"#,
+                self.disabled
+            );
+        }
+        let selected = if dynamic {
+            r#" selected display="0""#
+        } else {
+            ""
+        };
         let _ = write!(
             out,
-            r#"<div class="cbi-dropdown" optional tabindex="0"{}><ul tabindex="-1"><li placeholder>{}</li>"#,
+            r#"<div class="cbi-dropdown" optional tabindex="0"{}><ul tabindex="-1"><li placeholder{selected}>{}</li>"#,
             self.disabled,
-            if local && self.kind == Kind::Source {
+            if dynamic {
+                self.p.t("-- add IP --")
+            } else if local && self.kind == Kind::Source {
                 String::new()
             } else {
                 self.p.t("any")
@@ -353,6 +509,9 @@ impl Form<'_> {
         }
         self.custom(out, false);
         dropdown_end(out, "");
+        if dynamic {
+            out.push_str("</div></div>");
+        }
     }
 
     fn custom(&self, out: &mut String, multi: bool) {
@@ -372,18 +531,45 @@ impl Form<'_> {
         );
     }
 
+    fn helpers(&self, out: &mut String, select: bool) {
+        for row in self
+            .helpers
+            .get("result")
+            .and_then(Json::as_array)
+            .unwrap_or_default()
+        {
+            let Some(name) = text(row, "name") else {
+                continue;
+            };
+            let label = format!(
+                "{} ({})",
+                escape(text(row, "description").unwrap_or(name)),
+                escape(&name.to_ascii_uppercase())
+            );
+            let key = escape(name);
+            if select {
+                let _ = write!(out, r#"<option value="{key}">{label}</option>"#);
+            } else {
+                let _ = write!(out, r#"<li data-value="{key}" data-helper>{label}</li>"#);
+            }
+        }
+    }
+
     fn dropdown(&self, out: &mut String, key: &str) {
         let p = self.p;
         let attrs = match key {
+            "src" | "dest" if self.kind == Kind::Traffic => " optional data-bounded",
             "src" if self.kind == Kind::Forward => " data-bounded",
             "src" => "",
             "dest" => " optional data-bounded",
             "proto" => r#" multiple data-protocol data-display="10""#,
             "monthdays" => r#" multiple optional data-display="15""#,
-            "limit" | "helper" | "ipset" => " optional",
+            "limit" | "helper" | "ipset" | "dscp" | "set_dscp" => " optional",
             _ => " multiple optional",
         };
-        let empty = if key == "reflection_zone" {
+        let empty = if key == "icmp_type" {
+            format!(r#" data-plain data-empty="{}""#, p.t("any/all"))
+        } else if key == "reflection_zone" {
             format!(r#" data-empty="{}""#, p.t("unspecified"))
         } else {
             String::new()
@@ -394,6 +580,18 @@ impl Form<'_> {
             self.disabled
         );
         match key {
+            "icmp_type" => {
+                for name in ICMP {
+                    checkbox(out, name, name);
+                }
+            }
+            "dscp" | "set_dscp" => {
+                let _ = write!(out, "<li placeholder>{}</li>", p.t("any"));
+                for name in fw::CLASSES {
+                    let _ = write!(out, r#"<li data-value="{name}">{name}</li>"#);
+                }
+                self.custom(out, false);
+            }
             "weekdays" => {
                 for (id, name) in super::WEEK.into_iter().zip([
                     "Sunday",
@@ -423,23 +621,7 @@ impl Form<'_> {
             "src" | "dest" | "reflection_zone" => self.zones(out, key),
             "helper" => {
                 let _ = write!(out, "<li placeholder>{}</li>", p.t("any"));
-                for row in self
-                    .helpers
-                    .get("result")
-                    .and_then(Json::as_array)
-                    .unwrap_or_default()
-                {
-                    let Some(name) = text(row, "name") else {
-                        continue;
-                    };
-                    let _ = write!(
-                        out,
-                        r#"<li data-value="{}" data-helper>{} ({})</li>"#,
-                        escape(name),
-                        escape(text(row, "description").unwrap_or(name)),
-                        escape(&name.to_ascii_uppercase())
-                    );
-                }
+                self.helpers(out, false);
                 self.custom(out, false);
             }
             "ipset" => {
@@ -477,11 +659,12 @@ impl Form<'_> {
         let p = self.p;
         let disabled = self.disabled;
         let default = match key {
+            "target" if self.kind == Kind::Traffic => "ACCEPT",
             "target" => "SNAT",
             "proto" => self.kind.default_proto(),
             "reflection" => "1",
             "reflection_src" => "internal",
-            "src" if self.kind == Kind::Forward => "wan",
+            "src" if self.kind != Kind::Source => "wan",
             "dest" => "lan",
             "src" if zones(self.rows).iter().any(|(name, _)| *name == "lan") => "lan",
             "src" => "*",
@@ -493,6 +676,46 @@ impl Form<'_> {
             p.t(title)
         );
         match key {
+            "direction" => select(
+                p,
+                out,
+                disabled,
+                &[
+                    ("", "unspecified"),
+                    ("in", "Inbound device"),
+                    ("out", "Outbound device"),
+                ],
+            ),
+            "family" if self.kind == Kind::Traffic => select(
+                p,
+                out,
+                disabled,
+                &[
+                    ("", "IPv4 and IPv6"),
+                    ("ipv4", "IPv4 only"),
+                    ("ipv6", "IPv6 only"),
+                ],
+            ),
+            "target" if self.kind == Kind::Traffic => select(
+                p,
+                out,
+                disabled,
+                &[
+                    ("DROP", "drop"),
+                    ("ACCEPT", "accept"),
+                    ("REJECT", "reject"),
+                    ("NOTRACK", "don't track"),
+                    ("HELPER", "assign conntrack helper"),
+                    ("MARK_SET", "apply firewall mark"),
+                    ("MARK_XOR", "XOR firewall mark"),
+                    ("DSCP", "DSCP classification"),
+                ],
+            ),
+            "set_helper" => {
+                let _ = write!(out, r#"<div><select class="cbi-input-select"{disabled}>"#);
+                self.helpers(out, true);
+                out.push_str("</select></div>");
+            }
             "family" => select(
                 p,
                 out,
@@ -517,9 +740,8 @@ impl Form<'_> {
                     ("ACCEPT", "ACCEPT - Disable address rewriting"),
                 ],
             ),
-            "src" | "dest" | "reflection_zone" | "proto" | "limit" | "weekdays" | "monthdays" => {
-                self.dropdown(out, key)
-            }
+            "src" | "dest" | "reflection_zone" | "proto" | "limit" | "weekdays" | "monthdays"
+            | "icmp_type" | "dscp" | "set_dscp" => self.dropdown(out, key),
             "ipset"
                 if self.rows.iter().any(|(_, row)| {
                     text(row, ".type") == Some("ipset") && text(row, "name").is_some()
@@ -546,7 +768,13 @@ impl Form<'_> {
                     ("external", "Use external IP address"),
                 ],
             ),
-            "device" => devices(p, Some(self.links), disabled, out),
+            "device" => device_menu(
+                p,
+                Some(self.links),
+                disabled,
+                out,
+                self.kind == Kind::Traffic,
+            ),
             "src_ip" | "dest_ip" | "snat_ip" | "src_dip" => {
                 self.addresses(out, matches!(key, "snat_ip" | "src_dip"))
             }
@@ -661,6 +889,12 @@ impl Form<'_> {
         let (p, rows, disabled, kind) = (self.p, self.rows, self.disabled, self.kind);
         let (heading, description, unnamed, action) = match kind {
             Kind::Source => ("NAT Rules", INTRO, "Unnamed NAT", "_target"),
+            Kind::Traffic => (
+                "Traffic Rules",
+                "Traffic rules define policies for packets travelling between different zones, for example to reject traffic between certain hosts or to open WAN ports on the router.",
+                "Unnamed rule",
+                "_target",
+            ),
             Kind::Forward => (
                 "Port Forwards",
                 "Port forwarding allows remote computers on the Internet to connect to a specific computer or service within the private LAN.",
@@ -670,7 +904,7 @@ impl Form<'_> {
         };
         let section = kind.section();
         let mut out = format!(
-            r#"<div id="view" data-nat data-token="{}" data-before="{}" data-values="{}" data-messages="{}"><div id="cbi-firewall" class="cbi-map"><h2 name="content">{}</h2><div class="cbi-map-descr">{}</div><div id="cbi-firewall-{section}" class="cbi-section cbi-tblsection" data-grid="{section}"><h3>{}</h3><table class="table cbi-section-table"><thead class="thead cbi-section-thead"><tr class="tr cbi-section-table-titles named">"#,
+            r#"<div id="view" data-policy data-token="{}" data-before="{}" data-values="{}" data-messages="{}"><div id="cbi-firewall" class="cbi-map"><h2 name="content">{}</h2><div class="cbi-map-descr">{}</div><div id="cbi-firewall-{section}" class="cbi-section cbi-tblsection" data-grid="{section}"><h3>{}</h3><table class="table cbi-section-table"><thead class="thead cbi-section-thead"><tr class="tr cbi-section-table-titles named">"#,
             escape(token),
             kind.revision(rows),
             escape(&kind.projection(rows).to_compact()),
@@ -710,6 +944,7 @@ impl Form<'_> {
             let target = match kind {
                 Kind::Source => summary::nat_action(p, row),
                 Kind::Forward => summary::forward_action(p, row),
+                Kind::Traffic => summary::rule_action(p, row, self.helpers),
             };
             for (key, name, summary) in
                 [("_match", "Match", description), (action, "Action", target)]
@@ -722,9 +957,21 @@ impl Form<'_> {
             }
             let on = matches!(text(row, "enabled"), None | Some("1"));
             let checked = if on { " checked" } else { "" };
+            let timed = if kind == Kind::Traffic
+                && super::TIMED
+                    .iter()
+                    .any(|key| *key != "utc_time" && text(row, key).is_some_and(|s| !s.is_empty()))
+            {
+                format!(
+                    r#"<label class="cbi-tooltip-container">⚠️<div class="cbi-tooltip">{}</div></label>"#,
+                    p.t("Time restrictions are enabled for this rule")
+                )
+            } else {
+                String::new()
+            };
             let _ = write!(
                 out,
-                r#"<td class="td cbi-value-field" data-name="enabled" data-widget="CBI.FlagValue" data-title="{}" data-raw="{}"><div><div class="cbi-checkbox"><input type="checkbox" value="1" id="enabled-{id}"{checked}{disabled}><label for="enabled-{id}"></label></div></div></td>"#,
+                r#"<td class="td cbi-value-field" data-name="enabled" data-widget="CBI.FlagValue" data-title="{}" data-raw="{}"><div><div class="cbi-checkbox"><input type="checkbox" value="1" id="enabled-{id}"{checked}{disabled}><label for="enabled-{id}"></label>{timed}</div></div></td>"#,
                 p.t("Enable"),
                 u8::from(on)
             );

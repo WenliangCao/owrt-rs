@@ -265,14 +265,34 @@ pub(super) fn devices(
     disabled: &str,
     out: &mut String,
 ) {
+    device_menu(page, links, disabled, out, false)
+}
+
+pub(super) fn device_menu(
+    page: &Page,
+    links: Option<&overview::Network>,
+    disabled: &str,
+    out: &mut String,
+    required: bool,
+) {
+    let mode = if required {
+        " data-mandatory"
+    } else {
+        " optional"
+    };
     let _ = write!(
         out,
-        r#"<div class="cbi-dropdown" optional{} tabindex="0" data-absent="{}" data-custom="{}"><ul tabindex="-1"><li placeholder data-value=""><em>{}</em></li>"#,
-        disabled,
+        r#"<div class="cbi-dropdown"{mode}{disabled} tabindex="0" data-absent="{}" data-custom="{}"><ul tabindex="-1">"#,
         page.t("Absent Interface"),
-        page.t("Custom Interface"),
-        page.t("unspecified")
+        page.t("Custom Interface")
     );
+    if !required {
+        let _ = write!(
+            out,
+            r#"<li placeholder data-value=""><em>{}</em></li>"#,
+            page.t("unspecified")
+        );
+    }
     if let Some(links) = links {
         let mut devices = links.physical_names().collect::<Vec<_>>();
         devices.sort_unstable_by(|a, b| overview::natural(a, b));

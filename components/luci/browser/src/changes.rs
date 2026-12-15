@@ -447,6 +447,7 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     let top = rect.top().max(0.);
     let size = format!("{}px", rect.height());
     let touch = Reflect::has(&viewport, &"ontouchstart".into())?;
+    let mut animating = false;
     if touch {
         let width = viewport.inner_width()?.as_f64().unwrap_or_default();
         style.set_property("top", &size)?;
@@ -458,6 +459,9 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
             center_in_dialog(dialog, el.clone(), start, rect.top() - height * 0.5, None)?;
         }
     } else {
+        // Measure the full list while its initial collapsed height is
+        // laid out. Bootstrap animates the change, then focuses the row.
+        style.set_property("max-height", "1px")?;
         let full = f64::from(list.scroll_height());
         let down = full <= below || below >= top;
         let mut available = if down { below } else { top };
@@ -473,6 +477,13 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
             }
         }
         style.set_property(if down { "top" } else { "bottom" }, &size)?;
+        animating = available > 1.
+            && viewport.get_computed_style(&list)?.is_some_and(|s| {
+                s.get_property_value("transition-duration")
+                    .is_ok_and(|d| d != "0s" && !d.is_empty())
+                    && s.get_property_value("transition-property")
+                        .is_ok_and(|p| matches!(p.as_str(), "max-height" | "all"))
+            });
         style.set_property("max-height", &format!("{available}px"))?;
     }
     let entries = list.children();
@@ -491,13 +502,40 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
         .or(list.first_element_child())
         && let Ok(selected) = selected.dyn_into::<HtmlElement>()
     {
-        if touch {
+        if touch || animating {
             list.set_scroll_top((selected.offset_top() - selected.offset_height()).max(0));
-            list.focus()?;
+            if touch {
+                list.focus()?;
+            } else {
+                list.set_attribute("data-focus-pending", "")?;
+            }
         } else {
-            selected.class_list().add_1("focus")?;
-            selected.focus()?;
+            focus_entry(&list, &selected)?;
         }
+    }
+    Ok(())
+}
+
+fn focus_entry(list: &HtmlElement, selected: &HtmlElement) -> Result<(), JsValue> {
+    selected.class_list().add_1("focus")?;
+    list.set_scroll_top(selected.offset_top() - list.offset_top());
+    selected.focus()
+}
+
+fn finish_open(list: HtmlElement) -> Result<(), JsValue> {
+    list.remove_attribute("data-focus-pending")?;
+    if let Some(active) = document()?.active_element()
+        && !list.is_same_node(Some(&active))
+        && list.contains(Some(&active))
+    {
+        return Ok(());
+    }
+    if let Some(selected) = list
+        .query_selector("li[selected]")?
+        .or(list.first_element_child())
+        && let Ok(row) = selected.dyn_into::<HtmlElement>()
+    {
+        focus_entry(&list, &row)?;
     }
     Ok(())
 }
@@ -505,6 +543,7 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
 pub(super) fn collapse(el: &Element) -> Result<(), JsValue> {
     let list = child(el, "ul.dropdown")?;
     child(el, "ul.preview")?.remove();
+    list.remove_attribute("data-focus-pending")?;
     list.remove_attribute("style")?;
     list.remove_attribute("class")?;
     let entries = list.children();
@@ -619,6 +658,18 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     if doc.get_element_by_id("indicators").is_none() {
         return Ok(());
     }
+    // Do not steal focus from a user already editing a custom value.
+    // Deferring focus also lets an open dropdown place its error tooltip
+    // after the pointer has left the trigger.
+    listen(doc, "transitionend", move |event| {
+        if let Some(list) = event
+            .target()
+            .and_then(|e| e.dyn_into::<HtmlElement>().ok())
+            && list.has_attribute("data-focus-pending")
+        {
+            let _ = finish_open(list);
+        }
+    })?;
     // Tab past the last entry folds the list and returns focus to its
     // owner. The next Tab leaves the control, as in LuCI's desktop menu.
     listen(doc, "focusin", move |event| {

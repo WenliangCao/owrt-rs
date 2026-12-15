@@ -17,7 +17,16 @@ fn show(tip: &HtmlElement, target: &Element) -> Result<(), JsValue> {
     }
     tip.set_text_content(Some(&format!("▲ {text}")));
     let height = f64::from(tip.offset_height());
-    let above = rect.bottom() + height > window.inner_height()?.as_f64().unwrap_or_default();
+    let opens_below = target
+        .query_selector(":scope > ul.dropdown[style]:first-child")?
+        .and_then(|list| list.dyn_into::<HtmlElement>().ok())
+        .is_some_and(|list| {
+            list.style()
+                .get_property_value("top")
+                .is_ok_and(|top| !top.is_empty())
+        });
+    let above =
+        opens_below || rect.bottom() + height > window.inner_height()?.as_f64().unwrap_or_default();
     let y = if above {
         tip.set_text_content(Some(&format!("▼ {text}")));
         rect.top() - height

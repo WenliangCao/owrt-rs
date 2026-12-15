@@ -87,16 +87,94 @@ pub fn protocol(raw: &str) -> Option<(&str, &str)> {
         .or_else(|| number.map(|_| (raw, raw)))
 }
 
-/// Only outbound rewrites have a target selector. A port forward has
-/// independent loopback and logging dependencies instead.
+/// UI-only distinctions matter: both mark operations are stored as MARK,
+/// but only one of the mutually exclusive payloads may survive a save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Translation<'a> {
-    Source(&'a str),
-    Forward { reflection: bool, log: bool },
+pub enum Target {
+    Accept,
+    Drop,
+    Reject,
+    Notrack,
+    Helper,
+    Mark,
+    Xor,
+    Dscp,
 }
 
-impl Translation<'_> {
+impl Target {
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "ACCEPT" => Self::Accept,
+            "DROP" => Self::Drop,
+            "REJECT" => Self::Reject,
+            "NOTRACK" => Self::Notrack,
+            "HELPER" => Self::Helper,
+            "DSCP" => Self::Dscp,
+            "MARK_SET" => Self::Mark,
+            "MARK_XOR" => Self::Xor,
+            _ => return None,
+        })
+    }
+}
+
+pub const CLASSES: &[&str] = &[
+    "CS0", "CS1", "CS2", "CS3", "CS4", "CS5", "CS6", "CS7", "BE", "AF11", "AF12", "AF13", "AF21",
+    "AF22", "AF23", "AF31", "AF32", "AF33", "AF41", "AF42", "AF43", "EF",
+];
+pub fn dscp(raw: &str) -> bool {
+    if CLASSES.contains(&raw) {
+        return true;
+    }
+    let (radix, digits) = raw.strip_prefix("0x").map_or((10, raw), |hex| (16, hex));
+    (1..=2).contains(&digits.len())
+        && digits.bytes().all(|n| n.is_ascii_hexdigit())
+        && u8::from_str_radix(digits, radix).is_ok_and(|n| n <= 63)
+}
+
+fn interval(s: &str) -> bool {
+    use std::net::IpAddr;
+    let Some((a, b)) = positive(s).split_once('-') else {
+        return false;
+    };
+    matches!((a.parse::<IpAddr>(),b.parse::<IpAddr>()),(Ok(lo),Ok(hi)) if lo.is_ipv4()==hi.is_ipv4()&&lo<=hi)
+}
+
+pub fn ip_error(s: &str) -> Option<&'static str> {
+    (!s.is_empty() && !network(s) && !interval(s))
+        .then_some("valid network in address/netmask notation")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Policy<'a> {
+    Source(&'a str),
+    Forward {
+        reflection: bool,
+        log: bool,
+    },
+    Traffic {
+        target: Target,
+        device: bool,
+        log: bool,
+    },
+}
+
+impl Policy<'_> {
     pub fn visible(self, key: &str, proto: &str, limit: &str) -> bool {
+        if let Self::Traffic { target, device, .. } = self {
+            match key {
+                "device" => return device,
+                "icmp_type" => {
+                    return proto
+                        .split_whitespace()
+                        .any(|k| matches!(k, "icmp" | "icmpv6"));
+                }
+                "set_dscp" => return target == Target::Dscp,
+                "set_helper" => return target == Target::Helper,
+                "set_mark" => return target == Target::Mark,
+                "set_xmark" => return target == Target::Xor,
+                _ => (),
+            }
+        }
         match key {
             "src_port" | "dest_port" | "src_dport" | "snat_port" => ports(proto),
             "snat_ip" => self == Self::Source("SNAT"),
@@ -108,29 +186,66 @@ impl Translation<'_> {
                     ..
                 }
             ),
-            "log_limit" => matches!(self, Self::Forward { log: true, .. }),
+            "log_limit" => matches!(
+                self,
+                Self::Forward { log: true, .. } | Self::Traffic { log: true, .. }
+            ),
             _ => true,
         }
     }
 
     pub fn check(self, key: &str, s: &str) -> Option<Problem> {
-        if let Self::Forward { .. } = self {
-            match key {
-                "src_dport" if s.is_empty() => return Some(Problem::Expected("non-empty value")),
+        use Problem::{Expected, Message, Negated};
+        if key == "src_mac" {
+            return mac_error(s).map(|name| {
+                if matches!(self, Self::Traffic { .. }) {
+                    Expected(name)
+                } else {
+                    Negated(name)
+                }
+            });
+        }
+        match self {
+            Self::Forward { .. } => match key {
+                "src_dport" if s.is_empty() => return Some(Expected("non-empty value")),
                 "dest_ip" if s.starts_with('!') || !s.is_empty() && !network(s) => {
-                    return Some(Problem::Expected(
-                        "valid network in address/netmask notation",
-                    ));
+                    return Some(Expected("valid network in address/netmask notation"));
                 }
                 "dest_port" => return invalid("snat_port", s),
-                "src_mac" => return mac_error(s).map(Problem::Negated),
                 _ => (),
-            }
+            },
+            Self::Traffic { .. } => match key {
+                "src_port" | "dest_port" => {
+                    return s
+                        .split_ascii_whitespace()
+                        .find_map(|part| invalid(key, part));
+                }
+                "src_ip" | "dest_ip" => return ip_error(s).map(Negated),
+                "device" if s.is_empty() => return Some(Expected("non-empty value")),
+                "set_mark" | "set_xmark" if s.is_empty() => {
+                    return Some(Message("Valid firewall mark required"));
+                }
+                "set_mark" | "set_xmark" if s != positive(s) || !mark(s) => {
+                    return Some(Expected("valid firewall mark"));
+                }
+                "set_dscp" if s.is_empty() => return Some(Message("DSCP mark required")),
+                "set_dscp" if !dscp(s) => return Some(Message("Invalid DSCP mark")),
+                "dscp" if !s.is_empty() && !dscp(positive(s)) => {
+                    return Some(Message("Invalid DSCP mark"));
+                }
+                _ => (),
+            },
+            Self::Source(_) => (),
         }
         invalid(key, s)
     }
 }
 
+pub fn rule_mac_error(s: &str) -> Option<&'static str> {
+    s.split_ascii_whitespace()
+        .any(|part| !super::ipset::mac(part))
+        .then_some("valid MAC address")
+}
 pub fn mac_error(s: &str) -> Option<&'static str> {
     (!s.is_empty() && !super::ipset::mac(positive(s))).then_some("valid MAC address")
 }
@@ -290,6 +405,56 @@ pub fn rewrite(
 mod tests {
     use super::*;
     #[test]
+    fn rule_options_distinguish_matches_from_assignments() {
+        let mode = Policy::Traffic {
+            target: Target::Mark,
+            device: false,
+            log: false,
+        };
+        for id in [
+            "ACCEPT", "DROP", "REJECT", "NOTRACK", "MARK_SET", "MARK_XOR", "HELPER", "DSCP",
+        ] {
+            assert!(Target::parse(id).is_some());
+        }
+        assert_eq!(Target::parse("MARK"), None);
+        for (k, v) in [
+            ("src_port", "22 !53 8000-8050"),
+            ("src_ip", "!192.0.2.1-192.0.2.10"),
+            ("dest_ip", "2001:db8::1-2001:db8::3"),
+            ("set_mark", "0x01/0x2"),
+            ("dscp", "!EF"),
+            ("set_dscp", "0x3f"),
+        ] {
+            assert_eq!(mode.check(k, v), None, "{k} {v}");
+        }
+        for (k, v) in [
+            ("src_port", "80 90000"),
+            ("dest_ip", "192.0.2.2-192.0.2.1"),
+            ("src_ip", "192.0.2.2-::1"),
+            ("set_mark", "!42"),
+            ("set_xmark", ""),
+            ("dscp", "!AF44"),
+            ("set_dscp", "64"),
+            ("set_dscp", "!EF"),
+        ] {
+            assert!(mode.check(k, v).is_some(), "{k} {v}");
+        }
+        for k in [
+            "set_xmark",
+            "set_helper",
+            "set_dscp",
+            "device",
+            "log_limit",
+            "dest_port",
+            "limit_burst",
+        ] {
+            assert!(!mode.visible(k, "icmp", ""));
+        }
+        assert!(mode.visible("set_mark", "tcp", ""));
+        assert!(mode.visible("icmp_type", "udp icmpv6", ""));
+    }
+
+    #[test]
     fn dates_and_negated_ranges() {
         for (k, v) in [
             ("start_time", "23:59:60"),
@@ -322,7 +487,7 @@ mod tests {
     }
     #[test]
     fn forwarding_preserves_the_two_sides_of_the_mapping() {
-        let d = Translation::Forward {
+        let d = Policy::Forward {
             reflection: false,
             log: true,
         };

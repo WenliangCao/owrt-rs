@@ -1,7 +1,7 @@
 //! Network → Firewall. Only the server knows which sections are legacy
 //! redirects. No browser request supplies conversions, ids or field names.
 mod legacy;
-mod nat;
+mod policy;
 mod summary;
 use super::{
     Call, Json, Page, Request, Response, Session, Status, members, package, rows::Rows, text,
@@ -11,17 +11,16 @@ use crate::cgi::edit_lock;
 const CONFIG: &str = "firewall";
 #[derive(Clone, Copy)]
 pub enum Screen {
-    Translation(nat::Kind),
-    Traffic,
+    Table(policy::Kind),
     Zones,
 }
 
 impl Screen {
     pub fn route(path: &str) -> Option<Self> {
         Some(match path {
-            "admin/network/firewall/snats" => Self::Translation(nat::Kind::Source),
-            "admin/network/firewall/forwards" => Self::Translation(nat::Kind::Forward),
-            "admin/network/firewall/rules" => Self::Traffic,
+            "admin/network/firewall/snats" => Self::Table(policy::Kind::Source),
+            "admin/network/firewall/forwards" => Self::Table(policy::Kind::Forward),
+            "admin/network/firewall/rules" => Self::Table(policy::Kind::Traffic),
             "admin/network/firewall/zones" => Self::Zones,
             _ => return None,
         })
@@ -40,8 +39,8 @@ impl Screen {
             return Ok(legacy::view(p, &rows, &s.token, write));
         }
         match self {
-            Self::Translation(kind) => Ok(kind.view(p, bus, s, &rows, write)),
-            Self::Traffic | Self::Zones => Err(Status::Unsupported),
+            Self::Table(kind) => Ok(kind.view(p, bus, s, &rows, write)),
+            Self::Zones => Err(Status::Unsupported),
         }
     }
 
@@ -66,7 +65,7 @@ impl Screen {
             legacy::stage(bus, s, &rows)?;
         } else {
             match self {
-                Self::Translation(kind) => kind.submit(req, bus, s, &rows, before)?,
+                Self::Table(kind) => kind.submit(req, bus, s, &rows, before)?,
                 _ => return Err(Status::Bad),
             }
         }

@@ -32,7 +32,13 @@ pub(super) fn names(list: &Element) -> Result<Vec<String>, JsValue> {
 pub(super) fn entries(list: &Element) -> Result<Vec<String>, JsValue> {
     let mut entries = names(list)?;
     let pending = value(&child(list, ".add-item input")?)?;
-    if !pending.trim().is_empty() && !entries.contains(&pending) {
+    if list.closest("[data-kind=rule]")?.is_some() {
+        for raw in pending.split_ascii_whitespace() {
+            if !entries.iter().any(|v| v == raw) {
+                entries.push(raw.to_owned());
+            }
+        }
+    } else if !pending.trim().is_empty() && !entries.contains(&pending) {
         entries.push(pending);
     }
     Ok(entries)
@@ -120,8 +126,14 @@ impl Editor {
         }
         let name = attr(&field, "data-name")?;
         let raw = value(input)?;
-        let issue = if self.view.has_attribute("data-nat") && name == "src_mac" {
-            check::fw::mac_error(&raw)
+        let issue = if self.view.has_attribute("data-policy") {
+            if name == "src_mac" && input.closest("[data-kind=rule]")?.is_some() {
+                check::fw::rule_mac_error(&raw)
+            } else if name == "src_mac" {
+                check::fw::mac_error(&raw)
+            } else {
+                check::fw::ip_error(&raw)
+            }
         } else if self.view.has_attribute("data-routes") {
             let dialog = field.closest("[data-kind]")?.ok_or(JsValue::NULL)?;
             check::routing::invalid(&name, attr(&dialog, "data-kind")?.ends_with('6'), &raw)
@@ -132,7 +144,10 @@ impl Editor {
         };
         if let Some(problem) = issue {
             let mut expected = self.tr(problem);
-            if name == "src_mac" {
+            if name == "src_mac" && input.closest("[data-kind=rule]")?.is_none()
+                || self.view.has_attribute("data-policy")
+                    && matches!(name.as_str(), "src_ip" | "dest_ip")
+            {
                 expected = self
                     .tr("Potential negation of: %s")
                     .replace("%s", &expected);
@@ -199,7 +214,11 @@ impl Editor {
         if text.is_empty() || list.has_attribute("disabled") || self.mark(&input)?.is_some() {
             return Ok(());
         }
-        if !names(list)?.contains(&text) {
+        if list.closest("[data-kind=rule]")?.is_some() {
+            for part in text.split_ascii_whitespace() {
+                append_choice(list, part, true)?;
+            }
+        } else if !names(list)?.contains(&text) {
             append(list, &text, &text, true)?;
         }
         Reflect::set(&input, &"value".into(), &"".into())?;
@@ -515,7 +534,13 @@ pub(super) fn append_choice(list: &Element, key: &str, flash: bool) -> Result<()
 fn choose_value(menu: &Element, key: &str) -> Result<(), JsValue> {
     let list = menu.closest(".cbi-dynlist")?.ok_or(JsValue::NULL)?;
     if !key.is_empty() && key != "-" {
-        append_choice(&list, key, true)?;
+        if list.closest("[data-kind=rule]")?.is_some() {
+            for part in key.split_ascii_whitespace() {
+                append_choice(&list, part, true)?;
+            }
+        } else {
+            append_choice(&list, key, true)?;
+        }
         menu.class_list().remove_1("cbi-input-invalid")?;
         menu.remove_attribute("data-tooltip")?;
         menu.remove_attribute("data-tooltip-style")?;

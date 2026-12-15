@@ -125,7 +125,17 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
             }
         }
     }
-    if chosen.is_empty() {
+    if menu.has_attribute("data-mandatory") {
+        let custom = child(menu, "li[unselectable]")?;
+        if chosen.is_empty() {
+            custom.set_attribute("selected", "")?;
+            custom.set_attribute("display", "0")?;
+        } else {
+            custom.remove_attribute("selected")?;
+            custom.remove_attribute("display")?;
+        }
+    }
+    if chosen.is_empty() && !menu.has_attribute("data-mandatory") {
         menu.set_attribute("empty", "")?;
     } else {
         menu.remove_attribute("empty")?;
@@ -144,7 +154,9 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
     if let Some(placeholder) = menu.get_attribute("data-empty") {
         let more = child(menu, ".more")?;
         more.set_text_content(None);
-        if chosen.is_empty() {
+        if chosen.is_empty() && menu.has_attribute("data-plain") {
+            more.set_text_content(Some(&placeholder));
+        } else if chosen.is_empty() {
             let em = menu
                 .owner_document()
                 .ok_or(JsValue::NULL)?
@@ -218,6 +230,9 @@ pub(super) fn create(menu: &Element, input: &Element) -> Result<(), JsValue> {
 
 pub(super) fn click(menu: &Element, node: &Element) -> Result<(), JsValue> {
     if !menu.has_attribute("open") {
+        if node.matches("input")? {
+            return Ok(());
+        }
         return changes::open_dropdown(menu);
     }
     if node.closest("li[unselectable]")?.is_some() {

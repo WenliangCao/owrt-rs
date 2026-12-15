@@ -53,7 +53,7 @@ enum Grid {
     Mount,
     Routing,
     Ipset,
-    Nat,
+    Policy,
 }
 
 struct Page {
@@ -101,14 +101,14 @@ impl Page {
             Grid::Mount => mounts::fill(&self.panel, button, &name, id, &values)?,
             Grid::Led => leds::fill(&self.panel, id, &values)?,
             Grid::Ipset => ipset::fill(&self.form, &self.panel, id, &values)?,
-            Grid::Nat => fw::fill(&self.form, &self.panel, id, &values)?,
+            Grid::Policy => fw::fill(&self.form, &self.panel, id, &values)?,
             Grid::Routing => routing::fill(&self.form, &self.panel, id, &values)?,
         }
         if name != "led"
             && name != "swap"
             && let Some((storage, key)) = tab_state(&self.panel)
             && let Some(tab) = storage.get_item(&key).ok().flatten()
-            && (tab == "advanced" || (tab == "timed" && self.grid == Grid::Nat))
+            && (tab == "advanced" || (tab == "timed" && self.grid == Grid::Policy))
         {
             crate::tabs::select(&self.panel, &tab, false)?;
         }
@@ -130,7 +130,7 @@ impl Page {
                 encode(&self.moves)?,
                 encode(&cmd)?
             ),
-            Grid::Mount | Grid::Routing | Grid::Ipset | Grid::Nat => {
+            Grid::Mount | Grid::Routing | Grid::Ipset | Grid::Policy => {
                 let packed = if self.grid == Grid::Mount {
                     mounts::pack(&self.form.view, &self.moves, &cmd)?
                 } else {
@@ -175,7 +175,7 @@ impl Page {
             {
                 return super::files::click(&self.form, &field, el);
             }
-            if matches!(self.grid, Grid::Ipset | Grid::Nat)
+            if matches!(self.grid, Grid::Ipset | Grid::Policy)
                 && super::widgets::click_list(&self.form, el)?
             {
                 return Ok(());
@@ -184,7 +184,7 @@ impl Page {
                 choices::click(&menu, el)?;
                 if self.grid == Grid::Mount {
                     mounts::dependencies(&self.panel)?;
-                } else if self.grid == Grid::Nat {
+                } else if self.grid == Grid::Policy {
                     fw::validate(&self.form, &self.panel, Some(&menu))?;
                 }
                 return Ok(());
@@ -197,7 +197,7 @@ impl Page {
                         Some(v) => v,
                         None => return Ok(()),
                     },
-                    Grid::Nat => match fw::read(&self.form, &self.panel)? {
+                    Grid::Policy => match fw::read(&self.form, &self.panel)? {
                         Some(v) => v,
                         None => return Ok(()),
                     },
@@ -233,7 +233,7 @@ impl Page {
             if el.class_list().contains("cbi-button-edit") {
                 return self.open(el, Some(id));
             }
-            if matches!(self.grid, Grid::Routing | Grid::Ipset | Grid::Nat)
+            if matches!(self.grid, Grid::Routing | Grid::Ipset | Grid::Policy)
                 && el.class_list().contains("cbi-button-neutral")
             {
                 return self.submit(el, Array::of2(&"clone".into(), &id.into()), None);
@@ -269,7 +269,8 @@ impl Page {
             return Ok(());
         }
         let key = ev.key();
-        if matches!(self.grid, Grid::Ipset | Grid::Nat) && el.closest(".cbi-dynlist")?.is_some() {
+        if matches!(self.grid, Grid::Ipset | Grid::Policy) && el.closest(".cbi-dynlist")?.is_some()
+        {
             if el.closest(".cbi-dropdown")?.is_none() {
                 return super::widgets::keyboard(&self.form, ev, el);
             }
@@ -281,11 +282,24 @@ impl Page {
         if let Some(menu) = el.closest(".cbi-dropdown")? {
             if key == "Enter" && el.class_list().contains("create-item-input") {
                 ev.prevent_default();
+                // An invalid custom entry consumes Enter before the menu
+                // can commit it. The draft stays editable for another try.
+                if el.class_list().contains("cbi-input-invalid") {
+                    el.class_list().remove_1("cbi-input-invalid")?;
+                    return Ok(());
+                }
                 choices::create(&menu, el)?;
                 if self.grid == Grid::Mount {
                     mounts::dependencies(&self.panel)?;
-                } else if self.grid == Grid::Nat {
+                } else if self.grid == Grid::Policy {
                     fw::validate(&self.form, &self.panel, Some(&menu))?;
+                    if menu.class_list().contains("cbi-input-invalid")
+                        && menu
+                            .closest("[data-name=dscp],[data-name=set_dscp]")?
+                            .is_some()
+                    {
+                        el.class_list().add_1("cbi-input-invalid")?;
+                    }
                 }
                 return Ok(());
             }
@@ -318,8 +332,8 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     overlay.append_child(&panel)?;
     let grid = if view.has_attribute("data-mounts") {
         Grid::Mount
-    } else if view.has_attribute("data-nat") {
-        Grid::Nat
+    } else if view.has_attribute("data-policy") {
+        Grid::Policy
     } else if view.has_attribute("data-ipsets") {
         Grid::Ipset
     } else if view.has_attribute("data-routes") {
@@ -389,7 +403,7 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             let _ = leds::dependencies(&dialog, true);
         }
     })?;
-    if grid == Grid::Nat {
+    if grid == Grid::Policy {
         for event in ["input", "change", "focusout"] {
             let ui = page.clone();
             listen(&page.panel, event, move |ev| {
@@ -403,7 +417,7 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             })?;
         }
     }
-    if matches!(grid, Grid::Ipset | Grid::Nat) {
+    if matches!(grid, Grid::Ipset | Grid::Policy) {
         super::widgets::lists(&page.panel)?;
     }
     if grid == Grid::Ipset {

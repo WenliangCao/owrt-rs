@@ -52,6 +52,15 @@ impl Rows {
         self.iter().find(|(k, _)| *k == id).ok_or(Status::Bad)
     }
     pub(super) fn reorder(&self, moves: &Json, allowed: &[&str]) -> Result<Vec<&str>, Status> {
+        self.reorder_visible(moves, allowed, |_| true)
+    }
+
+    fn reorder_visible(
+        &self,
+        moves: &Json,
+        allowed: &[&str],
+        visible: impl Fn(&Json) -> bool,
+    ) -> Result<Vec<&str>, Status> {
         let steps = moves.as_array().ok_or(Status::Bad)?;
         if steps.is_empty() {
             return Ok(vec![]);
@@ -69,7 +78,11 @@ impl Rows {
             let (from, a) = self.find(from)?;
             let (to, b) = self.find(to)?;
             let kind = text(a, ".type").ok_or(Status::Bad)?;
-            if !allowed.contains(&kind) || text(b, ".type") != Some(kind) {
+            if !visible(a)
+                || !visible(b)
+                || !allowed.contains(&kind)
+                || text(b, ".type") != Some(kind)
+            {
                 return Err(Status::Bad);
             }
             let pos = order.iter().position(|id| *id == from).ok_or(Status::Bad)?;
@@ -266,12 +279,28 @@ impl Rows {
         command: &Json,
         detail: impl FnOnce(&'static str, &Json, &Json) -> Result<Delta, Status>,
     ) -> Result<Journal<'_>, Status> {
+        self.plan_visible(config, kinds, flag, command, |_| true, detail)
+    }
+
+    /// Some sections share their UCI type with a hidden, non-editable
+    /// legacy layout. Keep those sections in the package order, but never
+    /// allow them as action targets or drag anchors.
+    pub(super) fn plan_visible(
+        &self,
+        config: &'static str,
+        kinds: &[&'static str],
+        flag: Flag,
+        command: &Json,
+        visible: impl Fn(&Json) -> bool,
+        detail: impl FnOnce(&'static str, &Json, &Json) -> Result<Delta, Status>,
+    ) -> Result<Journal<'_>, Status> {
         let [moves, flags, action] = command.as_array().ok_or(Status::Bad)? else {
             return Err(Status::Bad);
         };
         let rows = || {
-            self.iter()
-                .filter(|(_, r)| text(r, ".type").is_some_and(|ty| kinds.contains(&ty)))
+            self.iter().filter(|(_, r)| {
+                visible(r) && text(r, ".type").is_some_and(|ty| kinds.contains(&ty))
+            })
         };
         let find = |id: &str| rows().find(|(k, _)| *k == id).ok_or(Status::Bad);
         let kind = |name: &str| {
@@ -281,7 +310,7 @@ impl Rows {
                 .find(|k| *k == name)
                 .ok_or(Status::Bad)
         };
-        let mut plan = Journal::new(config, self.reorder(moves, kinds)?);
+        let mut plan = Journal::new(config, self.reorder_visible(moves, kinds, &visible)?);
         match action.as_array().ok_or(Status::Bad)? {
             [Json::Str(op), Json::Str(name), values] if op == "add" && flags == &Json::Null => {
                 let ty = kind(name)?;
@@ -315,9 +344,10 @@ impl Rows {
                 if !matches!(flags, Json::Object(_)) || members(flags).len() != rows().count() {
                     return Err(Status::Bad);
                 }
-                let (key, default, active) = match flag {
-                    Flag::Disabled => ("disabled", false, "1"),
-                    Flag::Enabled => ("enabled", true, "0"),
+                let (key, off, on) = match flag {
+                    Flag::Disabled => ("disabled", None, Some("1")),
+                    Flag::Enabled => ("enabled", Some("0"), None),
+                    Flag::ExplicitEnabled => ("enabled", Some("0"), Some("1")),
                 };
                 for (id, row) in rows() {
                     let Some(Json::Bool(checked)) = flags.get(id) else {
@@ -328,7 +358,7 @@ impl Rows {
                         target.delta.change(
                             key,
                             row.get(key),
-                            (*checked != default).then(|| string(active)),
+                            (if *checked { on } else { off }).map(string),
                         );
                         plan.updates.push(target);
                     }
@@ -347,5 +377,6 @@ impl Rows {
 
 pub(super) enum Flag {
     Enabled,
+    ExplicitEnabled,
     Disabled,
 }

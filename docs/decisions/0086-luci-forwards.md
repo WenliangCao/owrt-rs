@@ -8,7 +8,7 @@ UCI 包编辑器，不能让隐藏字段或浏览器送来的节名决定写入�
 
 ## 决策
 
-[同一编辑器](../../components/luci/src/system/fw/nat.rs) 根据已授权路由选取
+[同一编辑器](../../components/luci/src/system/fw/policy.rs) 根据已授权路由选取
 `Kind::Forward` 或 `Kind::Source`。前者只接受 redirect，版本覆盖 redirect、
 zone 和 ipset；后者只接受 nat。保留 [旧 SNAT 转换](0085-luci-snat.md)
 独立通道。编辑命令不带启用图；克隆、删除、行移动和保存由共用表格逻辑处理。
