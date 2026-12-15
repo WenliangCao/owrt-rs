@@ -19,7 +19,7 @@ fn prefix(s: &str, v6: bool) -> bool {
             .is_ok_and(|n| n <= if v6 { 128 } else { 32 })
 }
 
-fn network(s: &str, v6: bool, source: bool) -> bool {
+pub(super) fn network(s: &str, v6: bool, source: bool) -> bool {
     match s.split_once('/') {
         Some((addr, mask)) => {
             address(addr, v6) && (prefix(mask, v6) || source && !v6 && ipv4(mask).is_some())

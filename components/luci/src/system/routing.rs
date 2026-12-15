@@ -11,10 +11,8 @@ use crate::{
     cgi::{Request, Response, Status},
     page::Page,
     session::Session,
-    staging::hex,
 };
 use owrt_ubus::json::Json;
-use sha2::{Digest, Sha256};
 use std::net::Ipv6Addr;
 
 pub const PATH: &str = "admin/network/routes";
@@ -128,28 +126,19 @@ struct Config {
 impl Config {
     fn new(package: Json) -> Result<Self, Status> {
         let rows = Rows::new(package)?;
-        let mut hash = Sha256::new();
-        for (id, row) in rows.iter() {
+        let revision = rows.revision(&Kind::ALL.map(Kind::name));
+        for (_, row) in rows.iter() {
             // Include the order of unrelated sections, not their contents.
             let ty = text(row, ".type").ok_or(Status::Unavailable)?;
-            hash.update(id);
-            hash.update([0]);
-            hash.update(ty);
-            hash.update([0]);
             if let Ok(kind) = Kind::parse(ty) {
                 for key in kind.fields().chain(["disabled", "netmask"]) {
                     if row.get(key).is_some_and(|x| x.as_str().is_none()) {
                         return Err(Status::Unavailable);
                     }
                 }
-                hash.update(row.to_bytes());
-                hash.update([0]);
             }
         }
-        Ok(Self {
-            rows,
-            revision: hex(&hash.finalize()),
-        })
+        Ok(Self { rows, revision })
     }
     fn entries(&self) -> impl Iterator<Item = (&str, Kind, &Json)> {
         self.rows

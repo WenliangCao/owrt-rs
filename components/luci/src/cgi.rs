@@ -91,8 +91,10 @@ impl Request {
         // Only these exact routes accept a streaming body. uhttpd does not
         // forward arbitrary custom headers. The first byte selects one of
         // the upload kinds; the next 32 bytes contain the CSRF token.
-        let streaming = matches!(path.as_str(), crate::flash::PATH | crate::software::PATH)
-            && method == "POST"
+        let streaming = matches!(
+            path.as_str(),
+            crate::flash::PATH | crate::software::PATH | crate::system::ipset::PATH
+        ) && method == "POST"
             && content.eq_ignore_ascii_case("application/octet-stream");
         if streaming && (length <= 33 || !var("QUERY_STRING").is_empty()) {
             return Err(Status::Bad);

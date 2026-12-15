@@ -111,9 +111,10 @@ fn read_text(
 fn listen(
     target: &EventTarget,
     name: &str,
-    callback: impl FnMut(Event) + 'static,
+    callback: impl Fn(Event) + 'static,
 ) -> Result<(), JsValue> {
-    let handler = Closure::<dyn FnMut(Event)>::new(callback);
+    // Modal Browse clicks synchronously dispatch another click on the hidden input.
+    let handler = Closure::<dyn Fn(Event)>::new(callback);
     target.add_event_listener_with_callback(name, handler.as_ref().unchecked_ref())?;
     // The browser holds the JS callback, and can collect it with the page.
     let _ = handler.into_js_value();

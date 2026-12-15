@@ -2,7 +2,9 @@
 //! section identities, installed choices, timezones and write permissions.
 mod choices;
 mod dialog;
+mod files;
 mod grid;
+mod ipset;
 mod leds;
 mod mounts;
 mod routing;
@@ -39,6 +41,7 @@ fn target(event: &Event) -> Option<Element> {
     event.target()?.dyn_into().ok()
 }
 
+#[derive(Clone)]
 struct Editor {
     view: Element,
     labels: Value,
@@ -96,10 +99,7 @@ impl Editor {
             let _ = control.class_list().remove_1("spinning");
         };
         let control = button.clone();
-        let editor = Editor {
-            view: self.view.clone(),
-            labels: self.labels.clone(),
-        };
+        let editor = self.clone();
         let result = post(
             &path,
             &format!("token={token}&{body}"),
@@ -253,9 +253,9 @@ pub(super) fn packages(panel: &Element) -> Result<Vec<String>, JsValue> {
 pub(super) fn sections(doc: &web_sys::Document) -> Result<(), JsValue> {
     if let Some(view) = doc.query_selector("#view[data-sections]")? {
         bind(&view)?;
-    } else if let Some(view) =
-        doc.query_selector("#view[data-leds],#view[data-mounts],#view[data-routes]")?
-    {
+    } else if let Some(view) = doc.query_selector(
+        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets]",
+    )? {
         dialog::attach(doc, &view)?;
     }
     Ok(())

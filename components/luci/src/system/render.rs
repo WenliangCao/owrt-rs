@@ -22,7 +22,10 @@ pub(super) fn description(mut input: &str) -> String {
             input = rest;
             break;
         };
-        if matches!(tag, "/abbr" | "em" | "/em" | "code" | "/code") {
+        if matches!(
+            tag,
+            "/abbr" | "em" | "/em" | "code" | "/code" | "br" | "br /"
+        ) {
             let _ = write!(out, "<{tag}>");
         } else if let Some(title) = tag
             .strip_prefix("abbr title=\"")

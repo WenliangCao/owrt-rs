@@ -71,3 +71,4 @@
 | [0081](0081-luci-software.md) | LuCI 软件页、源配置、上传确认及队列复验 | 仅隔离验证 |
 | [0082](0082-luci-diagnostics.md) | LuCI 网络诊断、双权限检查与增量输出 | 仅隔离验证 |
 | [0083](0083-luci-static-routing.md) | LuCI 静态路由与策略规则的会话编辑和有序复制 | 仅隔离验证 |
+| [0084](0084-luci-ipsets.md) | LuCI 防火墙 IP 集、文件操作及表格复制顺序 | 仅隔离验证 |

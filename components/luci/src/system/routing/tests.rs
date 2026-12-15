@@ -18,9 +18,12 @@ fn clone_keeps_extensions_server_side_and_reads_before_inline_changes() {
     let plan = cfg.plan(&cmd, |_| false).unwrap();
     let item = &plan.add[0];
     let data = &item.values;
-    assert_eq!((item.kind, item.after), ("route", Some("r")));
+    assert_eq!((item.kind, item.after), ("route", None));
     assert_eq!(data.get("vendor"), Some(&json(r#"["not-for-browser"]"#)));
     assert!(data.get("disabled").is_none() && data.get(".name").is_none());
+    // Deleting another row’s disable flag suppresses the package reorder.
+    let cmd = json(r#"[[],{"r":true,"s":true},["clone","r"]]"#);
+    assert_eq!(cfg.plan(&cmd, |_| false).unwrap().add[0].after, Some("r"));
     assert_eq!(plan.updates[0].delta.remove, [string("disabled")]);
     assert_eq!(
         plan.updates[1].delta.set,

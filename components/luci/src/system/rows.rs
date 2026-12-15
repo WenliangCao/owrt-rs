@@ -1,12 +1,18 @@
 //! UCI orders a package, not just the visible table. Validate identities
 //! once, then replay relative moves only between members of the same grid.
-use super::{patch::Target, text};
+use super::{
+    members,
+    patch::{Delta, Target},
+    text,
+};
+
 use crate::{
     bus::{Call, string},
     cgi::Status,
     session::Session,
 };
 use owrt_ubus::json::Json;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 fn identifier(id: &str) -> bool {
@@ -227,4 +233,119 @@ impl<'a> Journal<'a> {
         }
         Ok(())
     }
+}
+
+/// A grid displays only part of a package. Revision includes the invisible
+/// order but not the values of unrelated sections.
+impl Rows {
+    pub(super) fn revision(&self, kinds: &[&str]) -> String {
+        let mut hash = Sha256::new();
+        for (id, row) in self.iter() {
+            let ty = text(row, ".type").unwrap_or_default();
+            hash.update(id);
+            hash.update([0]);
+            hash.update(ty);
+            hash.update([0]);
+            if kinds.contains(&ty) {
+                hash.update(row.to_bytes());
+                hash.update([0]);
+            }
+        }
+        crate::staging::hex(&hash.finalize())
+    }
+
+    /// The grid and its modal are distinct save scopes. Clone reads the
+    /// stored values before the inline flags. LuCI's uci.reorderSections()
+    /// skips a package when this same save also deletes a section or option,
+    /// even if that deletion just removed an explicit default.
+    pub(super) fn plan(
+        &self,
+        config: &'static str,
+        kinds: &[&'static str],
+        flag: Flag,
+        command: &Json,
+        detail: impl FnOnce(&'static str, &Json, &Json) -> Result<Delta, Status>,
+    ) -> Result<Journal<'_>, Status> {
+        let [moves, flags, action] = command.as_array().ok_or(Status::Bad)? else {
+            return Err(Status::Bad);
+        };
+        let rows = || {
+            self.iter()
+                .filter(|(_, r)| text(r, ".type").is_some_and(|ty| kinds.contains(&ty)))
+        };
+        let find = |id: &str| rows().find(|(k, _)| *k == id).ok_or(Status::Bad);
+        let kind = |name: &str| {
+            kinds
+                .iter()
+                .copied()
+                .find(|k| *k == name)
+                .ok_or(Status::Bad)
+        };
+        let mut plan = Journal::new(config, self.reorder(moves, kinds)?);
+        match action.as_array().ok_or(Status::Bad)? {
+            [Json::Str(op), Json::Str(name), values] if op == "add" && flags == &Json::Null => {
+                let ty = kind(name)?;
+                let delta = detail(ty, &Json::Null, values)?;
+                plan.append(ty, Json::Object(delta.set));
+            }
+            [Json::Str(op), Json::Str(sid), values] if op == "edit" && flags == &Json::Null => {
+                let (id, row) = find(sid)?;
+                let mut target = Target::new(config, id);
+                target.delta = detail(kind(text(row, ".type").ok_or(Status::Bad)?)?, row, values)?;
+                plan.updates.push(target);
+            }
+            other => {
+                match other {
+                    [Json::Str(op)] if op == "save" => (),
+                    [Json::Str(op), Json::Str(sid)] if op == "remove" => {
+                        plan.remove = Some(find(sid)?.0)
+                    }
+                    [Json::Str(op), Json::Str(sid)] if op == "clone" => {
+                        let (id, row) = find(sid)?;
+                        let ty = kind(text(row, ".type").ok_or(Status::Bad)?)?;
+                        let values = members(row)
+                            .iter()
+                            .filter(|(k, _)| !k.starts_with('.'))
+                            .cloned()
+                            .collect();
+                        plan.insert_after(self, id, ty, Json::Object(values));
+                    }
+                    _ => return Err(Status::Bad),
+                }
+                if !matches!(flags, Json::Object(_)) || members(flags).len() != rows().count() {
+                    return Err(Status::Bad);
+                }
+                let (key, default, active) = match flag {
+                    Flag::Disabled => ("disabled", false, "1"),
+                    Flag::Enabled => ("enabled", true, "0"),
+                };
+                for (id, row) in rows() {
+                    let Some(Json::Bool(checked)) = flags.get(id) else {
+                        return Err(Status::Bad);
+                    };
+                    if plan.remove != Some(id) {
+                        let mut target = Target::new(config, id);
+                        target.delta.change(
+                            key,
+                            row.get(key),
+                            (*checked != default).then(|| string(active)),
+                        );
+                        plan.updates.push(target);
+                    }
+                }
+            }
+        }
+        if plan.remove.is_some() || plan.updates.iter().any(|t| !t.delta.remove.is_empty()) {
+            plan.order.clear();
+            for addition in &mut plan.add {
+                addition.after = None;
+            }
+        }
+        Ok(plan)
+    }
+}
+
+pub(super) enum Flag {
+    Enabled,
+    Disabled,
 }

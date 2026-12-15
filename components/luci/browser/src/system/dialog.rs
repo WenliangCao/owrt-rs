@@ -1,7 +1,7 @@
 //! One delegated editor per page. Opening an Add doesn't allocate a section.
 //! Reuse the same drag, keyboard, modal and Save & Apply paths for the UCI grids.
 use super::{
-    Editor, attr, child, choices, grid, leds, mounts, routing, target,
+    Editor, attr, child, choices, grid, ipset, leds, mounts, routing, target,
     widgets::{checked, items},
 };
 use crate::{
@@ -52,6 +52,7 @@ enum Grid {
     Led,
     Mount,
     Routing,
+    Ipset,
 }
 
 struct Page {
@@ -98,6 +99,7 @@ impl Page {
         match self.grid {
             Grid::Mount => mounts::fill(&self.panel, button, &name, id, &values)?,
             Grid::Led => leds::fill(&self.panel, id, &values)?,
+            Grid::Ipset => ipset::fill(&self.form, &self.panel, id, &values)?,
             Grid::Routing => routing::fill(&self.form, &self.panel, id, &values)?,
         }
         if name != "led"
@@ -125,7 +127,7 @@ impl Page {
                 encode(&self.moves)?,
                 encode(&cmd)?
             ),
-            Grid::Mount | Grid::Routing => {
+            Grid::Mount | Grid::Routing | Grid::Ipset => {
                 let packed = if self.grid == Grid::Mount {
                     mounts::pack(&self.form.view, &self.moves, &cmd)?
                 } else {
@@ -153,6 +155,9 @@ impl Page {
             return Ok(());
         }
         if self.panel.contains(Some(el)) {
+            if self.grid == Grid::Ipset && ipset::click(&self.form, el)? {
+                return Ok(());
+            }
             if let Some(menu) = el.closest(".cbi-dropdown")? {
                 choices::click(&menu, el)?;
                 if self.grid == Grid::Mount {
@@ -164,6 +169,10 @@ impl Page {
                 let input = match self.grid {
                     Grid::Led => leds::read(&self.panel)?,
                     Grid::Mount => mounts::read(&self.panel)?,
+                    Grid::Ipset => match ipset::read(&self.form, &self.panel)? {
+                        Some(v) => v,
+                        None => return Ok(()),
+                    },
                     Grid::Routing => match routing::read(&self.form, &self.panel)? {
                         Some(v) => v,
                         None => return Ok(()),
@@ -196,7 +205,9 @@ impl Page {
             if el.class_list().contains("cbi-button-edit") {
                 return self.open(el, Some(id));
             }
-            if self.grid == Grid::Routing && el.class_list().contains("cbi-button-neutral") {
+            if matches!(self.grid, Grid::Routing | Grid::Ipset)
+                && el.class_list().contains("cbi-button-neutral")
+            {
                 return self.submit(el, Array::of2(&"clone".into(), &id.into()), None);
             }
             if el.class_list().contains("cbi-button-remove") {
@@ -230,6 +241,15 @@ impl Page {
             return Ok(());
         }
         let key = ev.key();
+        if self.grid == Grid::Ipset && el.closest(".cbi-dynlist")?.is_some() {
+            if el.closest(".cbi-dropdown")?.is_none() {
+                return super::widgets::keyboard(&self.form, ev, el);
+            }
+            if key == "Enter" && el.class_list().contains("create-item-input") {
+                ev.prevent_default();
+                return ipset::custom(el);
+            }
+        }
         if let Some(menu) = el.closest(".cbi-dropdown")? {
             if key == "Enter" && el.class_list().contains("create-item-input") {
                 ev.prevent_default();
@@ -268,6 +288,8 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     overlay.append_child(&panel)?;
     let grid = if view.has_attribute("data-mounts") {
         Grid::Mount
+    } else if view.has_attribute("data-ipsets") {
+        Grid::Ipset
     } else if view.has_attribute("data-routes") {
         Grid::Routing
     } else {
@@ -300,6 +322,9 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     let ui = page.clone();
     listen(doc, "click", move |ev| {
         if let Some(el) = target(&ev) {
+            if matches!(el.closest(".cbi-filebrowser a"), Ok(Some(_))) {
+                ev.prevent_default();
+            }
             if ui.panel.contains(Some(&el))
                 && let Ok(Some(tab)) = el.closest(".cbi-tabmenu [data-tab]")
             {
@@ -322,7 +347,11 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             let _ = leds::dependencies(&dialog, true);
         }
     })?;
-    if grid == Grid::Routing {
+    if grid == Grid::Ipset {
+        super::widgets::lists(&page.panel)?;
+        super::files::bind(&page.panel)?;
+    }
+    if matches!(grid, Grid::Routing | Grid::Ipset) {
         for event in ["input", "change", "focusout"] {
             let ui = page.clone();
             listen(&page.panel, event, move |ev| {

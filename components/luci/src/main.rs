@@ -143,7 +143,17 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if route.path == system::attended::PATH && req.method != "GET" {
         return Err(Status::Method);
     }
-    if route.path == system::routing::PATH && !matches!(req.method.as_str(), "GET" | "POST") {
+    if route.path == system::ipset::PATH
+        && req.method == "POST"
+        && (req.upload.is_some() || req.value("file").is_some())
+    {
+        return system::ipset::file_action(req, &mut bus, &session, route.writable);
+    }
+    if matches!(
+        route.path.as_str(),
+        system::routing::PATH | system::ipset::PATH
+    ) && !matches!(req.method.as_str(), "GET" | "POST")
+    {
         return Err(Status::Method);
     }
     if route.path == diagnostics::PATH {
@@ -233,7 +243,11 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if req.method == "POST"
         && (matches!(
             route.path.as_str(),
-            system::PATH | system::leds::PATH | system::mounts::PATH | system::routing::PATH
+            system::PATH
+                | system::leds::PATH
+                | system::mounts::PATH
+                | system::routing::PATH
+                | system::ipset::PATH
         ) || sections.is_some())
     {
         let response = if route.path == system::mounts::PATH {
@@ -241,6 +255,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                 system::mounts::Outcome::Journal => Response::empty(Status::Ok),
                 system::mounts::Outcome::Immediate(reply) => return Ok(reply),
             }
+        } else if route.path == system::ipset::PATH {
+            system::ipset::submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::routing::PATH {
             system::routing::submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::leds::PATH {
@@ -282,6 +298,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             system::mounts::PATH => {
                 system::mounts::view(&page, &mut bus, &session, route.writable)?
             }
+            system::ipset::PATH => system::ipset::view(&page, &mut bus, &session, route.writable)?,
             system::routing::PATH => {
                 system::routing::view(&page, &mut bus, &session, route.writable)?
             }

@@ -23,7 +23,7 @@ pub(super) fn items(el: &Element, selector: &str) -> Result<Vec<Element>, JsValu
         })
         .collect()
 }
-fn names(list: &Element) -> Result<Vec<String>, JsValue> {
+pub(super) fn names(list: &Element) -> Result<Vec<String>, JsValue> {
     items(list, ".item > input[type=hidden]")?
         .iter()
         .map(value)
@@ -123,6 +123,8 @@ impl Editor {
         let issue = if self.view.has_attribute("data-routes") {
             let dialog = field.closest("[data-kind]")?.ok_or(JsValue::NULL)?;
             check::routing::invalid(&name, attr(&dialog, "data-kind")?.ends_with('6'), &raw)
+        } else if self.view.has_attribute("data-ipsets") {
+            check::ipset::invalid(&name, &raw)
         } else {
             check::invalid(&name, &raw)
         };
@@ -134,7 +136,21 @@ impl Editor {
                         .replacen("%f", &lo.to_string(), 1)
                         .replacen("%f", &hi.to_string(), 1);
             }
-            let reason = self.tr("Expecting: %s").replace("%s", &expected);
+            if problem == "One of the following: %s" {
+                expected = expected.replace(
+                    "%s",
+                    &format!(
+                        "\n - {}\n - {}",
+                        self.tr("valid IP address or prefix"),
+                        self.tr("valid MAC address")
+                    ),
+                );
+            }
+            let reason = if problem == "Invalid set name" {
+                expected
+            } else {
+                self.tr("Expecting: %s").replace("%s", &expected)
+            };
             input.class_list().add_1("cbi-input-invalid")?;
             input.set_attribute("data-tooltip", &reason)?;
             input.set_attribute("data-tooltip-style", "error")?;
@@ -177,25 +193,30 @@ impl Editor {
             return Ok(());
         }
         if !names(list)?.contains(&text) {
-            let doc = list.owner_document().ok_or(JsValue::NULL)?;
-            let row = doc.create_element("div")?;
-            row.set_class_name("item flash");
-            row.set_attribute("tabindex", "0")?;
-            row.set_attribute("draggable", "true")?;
-            let span = doc.create_element("span")?;
-            span.set_text_content(Some(&text));
-            let field = doc.create_element("input")?;
-            field.set_attribute("type", "hidden")?;
-            field.set_attribute("value", &text)?;
-            row.append_child(&span)?;
-            row.append_child(&field)?;
-            list.insert_before(&row, Some(&slot))?;
+            append(list, &text, &text, true)?;
         }
         Reflect::set(&input, &"value".into(), &"".into())?;
         Ok(())
     }
 }
 
+pub(super) fn append(list: &Element, text: &str, label: &str, flash: bool) -> Result<(), JsValue> {
+    let slot = child(list, ".add-item")?;
+    let doc = list.owner_document().ok_or(JsValue::NULL)?;
+    let row = doc.create_element("div")?;
+    row.set_class_name(if flash { "item flash" } else { "item" });
+    row.set_attribute("tabindex", "0")?;
+    row.set_attribute("draggable", "true")?;
+    let span = doc.create_element("span")?;
+    span.set_text_content(Some(label));
+    let field = doc.create_element("input")?;
+    field.set_attribute("type", "hidden")?;
+    field.set_attribute("value", text)?;
+    row.append_child(&span)?;
+    row.append_child(&field)?;
+    list.insert_before(&row, Some(&slot))?;
+    Ok(())
+}
 fn select_network(menu: &Element, entry: &Element) -> Result<(), JsValue> {
     if let Some(old) = menu.query_selector("li[selected]")? {
         old.remove_attribute("selected")?;
@@ -281,7 +302,7 @@ fn focus(item: Option<Element>) {
     }
 }
 
-fn keyboard(editor: &Editor, ev: &KeyboardEvent, el: &Element) -> Result<(), JsValue> {
+pub(super) fn keyboard(editor: &Editor, ev: &KeyboardEvent, el: &Element) -> Result<(), JsValue> {
     if let Some(drop) = el.closest(".cbi-dropdown")? {
         let open = drop.has_attribute("open");
         match ev.key().as_str() {
@@ -437,6 +458,9 @@ pub(super) fn attach(editor: &Rc<Editor>) -> Result<(), JsValue> {
             })?;
         }
     }
+    lists(view)
+}
+pub(super) fn lists(view: &Element) -> Result<(), JsValue> {
     // Some lists (e.g. the ASU package selection) arrive after the map
     // has been attached. Bind once, and scope each event to its live list.
     listen(view, "click", move |e| {
