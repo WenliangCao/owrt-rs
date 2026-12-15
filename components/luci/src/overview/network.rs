@@ -35,13 +35,18 @@ impl Snapshot {
         self.interfaces().filter(|(name, _)| *name != "loopback")
     }
 
-    pub fn interfaces(&self) -> impl Iterator<Item = (&str, &str)> {
+    pub(crate) fn states(&self) -> impl Iterator<Item = (&str, &Json)> {
         rows(&self.interfaces, "interface")
             .iter()
             .filter_map(|row| {
                 let name = field(row, "interface");
-                (!name.is_empty()).then_some((name, field(row, "l3_device")))
+                (!name.is_empty()).then_some((name, row))
             })
+    }
+
+    pub fn interfaces(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.states()
+            .map(|(name, row)| (name, field(row, "l3_device")))
     }
 
     pub fn interface_up(&self, name: &str) -> bool {

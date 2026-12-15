@@ -81,3 +81,4 @@
 | [0091](0091-luci-dns.md) | LuCI 多实例 DNS 与资源记录编辑 | 仅隔离验证 |
 | [0092](0092-luci-dhcp.md) | LuCI DHCP 租约、服务实例与网络启动 | 仅隔离验证 |
 | [0093](0093-luci-peer.md) | LuCI 管理连接回程与应用配置前的连通性提示 | 仅隔离验证 |
+| [0094](0094-luci-interfaces.md) | LuCI 网络接口、设备、桥 VLAN 与地址池 | 仅隔离验证 |

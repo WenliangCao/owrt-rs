@@ -170,15 +170,30 @@ impl Config {
     }
 }
 
-pub fn view(p: &Page, bus: &mut impl Call, s: &Session, writable: bool) -> Result<String, Status> {
-    let cfg = Config::read(bus, s)?;
-    let nets = Bindings::routing(bus, s, &cfg.rows);
-    let tables = if s.has(bus, "file", TABLES, "read") {
+fn table_file(bus: &mut impl Call, s: &Session) -> Option<Json> {
+    if s.has(bus, "file", TABLES, "read") {
         s.invoke(bus, "file", "read", [("path", string(TABLES))])
             .ok()
     } else {
         None
-    };
+    }
+}
+
+pub(super) fn table_names(bus: &mut impl Call, s: &Session) -> Vec<(String, u32)> {
+    let file = table_file(bus, s);
+    let data = file
+        .as_ref()
+        .and_then(|j| text(j, "data"))
+        .unwrap_or_default();
+    render::aliases(data)
+        .map(|(name, id)| (name.to_string(), id))
+        .collect()
+}
+
+pub fn view(p: &Page, bus: &mut impl Call, s: &Session, writable: bool) -> Result<String, Status> {
+    let cfg = Config::read(bus, s)?;
+    let nets = Bindings::routing(bus, s, &cfg.rows);
+    let tables = table_file(bus, s);
     let aliases = tables
         .as_ref()
         .and_then(|j| text(j, "data"))

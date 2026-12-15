@@ -144,6 +144,15 @@ impl<'a> Journal<'a> {
         kind: &'static str,
         name: &str,
     ) -> Result<(), Status> {
+        self.named_values(rows, kind, name, Json::Object(Vec::new()))
+    }
+    pub(super) fn named_values(
+        &mut self,
+        rows: &Rows,
+        kind: &'static str,
+        name: &str,
+        values: Json,
+    ) -> Result<(), Status> {
         if !identifier(name)
             || rows.find(name).is_ok()
             || self
@@ -155,7 +164,7 @@ impl<'a> Journal<'a> {
         }
         self.add.push(Addition {
             kind,
-            values: Json::Object(Vec::new()),
+            values,
             after: None,
             name: Some(name.to_owned()),
         });
@@ -190,6 +199,27 @@ impl<'a> Journal<'a> {
 
     pub(super) fn stage(self, bus: &mut impl Call, s: &Session) -> Result<(), Status> {
         self.prepare(bus, s)?.stage(bus, s)
+    }
+
+    // A caller preparing several packages must also preflight each
+    // package grant; a method grant alone is insufficient.
+    pub(super) fn prepare_writable(
+        self,
+        bus: &mut impl Call,
+        s: &Session,
+    ) -> Result<Prepared<'a>, Status> {
+        if (!self.order.is_empty()
+            || !self.remove.is_empty()
+            || !self.add.is_empty()
+            || self
+                .updates
+                .iter()
+                .any(|t| !t.delta.set.is_empty() || !t.delta.remove.is_empty()))
+            && !s.has(bus, "uci", self.config, "write")
+        {
+            return Err(Status::Forbidden);
+        }
+        self.prepare(bus, s)
     }
 
     /// Check every RPC before a multi-package edit can create its first

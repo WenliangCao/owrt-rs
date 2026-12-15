@@ -7,6 +7,7 @@ mod files;
 mod fw;
 mod grid;
 mod instances;
+pub(super) mod interfaces;
 mod ipset;
 mod leds;
 mod mounts;
@@ -122,6 +123,9 @@ impl Editor {
     }
 
     fn save(&self, button: &Element, apply: Option<Action>) -> Result<(), JsValue> {
+        if self.view.has_attribute("data-interfaces") {
+            return interfaces::save(self, button, apply);
+        }
         if self.view.has_attribute("data-switches") {
             return switch::submit(self, button, apply);
         }

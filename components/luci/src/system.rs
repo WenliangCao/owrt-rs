@@ -7,6 +7,7 @@ pub mod dns;
 mod files;
 pub mod fw;
 mod instances;
+pub mod interfaces;
 pub mod ipset;
 pub mod leds;
 pub mod mounts;

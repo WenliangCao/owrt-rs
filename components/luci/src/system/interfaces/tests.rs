@@ -1,0 +1,174 @@
+use super::super::check::interfaces::{list_address, prefix, subnet};
+use sha2::{Digest, Sha256};
+use std::net::Ipv4Addr;
+
+fn bits(n: u8) -> u32 {
+    if n == 0 { 0 } else { u32::MAX << (32 - n) }
+}
+
+#[test]
+fn original_subnet_previews_with_invalid_prefixes_rejected() {
+    let mut digest = Sha256::new();
+    let mut n = 0;
+    let mut feed = |ips: &[&str], list: bool, m: &str| {
+        let shown = subnet(ips, m);
+        let dynamic = list || ips.first().is_some_and(|ip| list_address(ip));
+        let prefix = prefix(m).map_or_else(|| "-".to_owned(), |n| n.to_string());
+        let mask = shown.mask.as_deref().unwrap_or("-");
+        let broadcast = shown
+            .broadcast
+            .map_or_else(|| "-".to_owned(), |v| v.to_string());
+        digest.update(format!(
+            "{}|{prefix}|{mask}|{broadcast}\n",
+            u8::from(dynamic)
+        ));
+        n += 1;
+    };
+    for a in [
+        "10.5.23.77",
+        "0.0.0.0",
+        "255.255.255.255",
+        "127.000.3.255",
+        "198.51.100.128",
+        "192.0.2.254",
+        "999.1.2.3",
+        "fd42::1",
+    ] {
+        for p in 0..=32 {
+            let m = Ipv4Addr::from(bits(p));
+            let cidr = format!("{a}/{p}");
+            feed(&[a], false, &m.to_string());
+            feed(&[&cidr], false, "");
+            feed(&[&format!("{a}/{m}")], false, "");
+            feed(&[&cidr, "172.16.4.1/24"], true, "");
+            feed(&["172.16.4.1", &cidr], true, "");
+        }
+    }
+    for octet in 0..=255 {
+        feed(&["192.0.2.1"], false, &format!("255.255.{octet}.0"))
+    }
+    let masks = ["", "255.255.0.0", "mask"];
+    for ip in [
+        "",
+        "192.0.2.1",
+        "192.0.2.1/",
+        "192.0.2.1/33",
+        "192.0.2.1/1.5",
+        "192.0.2.1/0.255.0.0",
+        "192.0.2.1/24",
+        "192.0.2.1/009",
+    ] {
+        for m in masks {
+            feed(&[ip], false, m)
+        }
+    }
+    for ips in [
+        &[][..],
+        &["192.0.2.1", "192.0.2.2"],
+        &["192.0.2.1/24", "192.0.2.2/27"],
+    ] {
+        for m in masks {
+            feed(ips, true, m)
+        }
+    }
+    for i in 0..8 {
+        for j in 0..=8 {
+            let m = Ipv4Addr::new(255, bits(i).to_be_bytes()[0], bits(j).to_be_bytes()[0], 0);
+            feed(&["198.51.100.9"], false, &m.to_string())
+        }
+    }
+    assert_eq!(n, 1681);
+    // H and V agree on all raw outputs. Replace only 56 lossy mask
+    // conversions, 3 throwing /33s and 3 fractional preview results.
+    assert_eq!(
+        crate::staging::hex(&digest.finalize()),
+        "ac78407960ad78b6303441564f7226571dbae5bf754fbb6c7befc45ec0437d30"
+    );
+}
+
+#[test]
+fn relays_do_not_advertise_server_only_options() {
+    use super::super::check::interfaces::pool_visible;
+    for master in ["1", "0"] {
+        for mode in ["", "hybrid", "relay", "server"] {
+            for dns_empty in [true, false] {
+                let is_server = mode == "server" || mode == "hybrid" && master == "0";
+                let show = |key| {
+                    pool_visible(
+                        key,
+                        |k| match k {
+                            "master" => Some(master),
+                            "ra" | "ndp" | "dhcpv6" => Some(mode),
+                            "dhcpv6_pd" => Some("1"),
+                            _ => None,
+                        },
+                        dns_empty,
+                    )
+                };
+                assert_eq!(show("ra_flags"), is_server);
+                assert_eq!(show("dns_service"), is_server && dns_empty);
+                assert_eq!(
+                    show("ndproxy_slave"),
+                    master == "0" && matches!(mode, "relay" | "hybrid")
+                );
+                assert_eq!(show("dhcpv6_pd_min_len"), mode == "server");
+                assert_eq!(show("ra_preference"), mode == "server");
+            }
+        }
+    }
+}
+#[test]
+fn pool_intervals_durations_and_limits() {
+    use super::super::check::interfaces::pool_problem;
+    for (key, ok, bad) in [
+        ("ra_retranstime", "60000", "60001"),
+        ("ra_mtu", "1280", "1279"),
+        ("dhcpv6_pd_min_len", "64", "65"),
+        ("ra_lifetime", "9000", "9001"),
+        ("leasetime", "12h", "12hh"),
+        ("leasetime", "infinite", "h"),
+        ("limit", "0", "-1"),
+        ("ipv6_only_preferred", "0", "299"),
+        ("ra_hoplimit", "255", "256"),
+    ] {
+        assert_eq!(pool_problem(key, ok), None);
+        assert!(pool_problem(key, bad).is_some());
+    }
+}
+
+#[test]
+fn chromium_bridge_table_two_columns_three_rows() {
+    use super::super::check::device::Membership;
+    // Each pair is the cell index and the action clicked. The oracle
+    // includes the other rows: a PVID can move across VLANs, not ports.
+    let actions=b"0-0u0*0t0*0t0u0-0*2t2u2*4u4t4*4t4*0u0t0*2-2*2u2*2u2*2t2-2-0-0-0*0*0t0*0t0-0u0u0-0-0*0u0u1u1*1*1-1*0u0t0u0-0-1*1-1t1u1u3-3-3t3-3-0u0*0u0u0t5*5*5*5*5t1t1u1-1*1-2-2u2u2*2*0*0-0t0-0*5*5t5-5t5-";
+    let mut state = [
+        Membership::UntaggedPrimary,
+        Membership::Tagged,
+        Membership::Absent,
+        Membership::Tagged,
+        Membership::Absent,
+        Membership::Absent,
+    ];
+    let mut digest = Sha256::new();
+    for pair in actions.as_chunks::<2>().0 {
+        let cell = usize::from(pair[0] - b'0');
+        let action = std::str::from_utf8(&pair[1..]).unwrap();
+        let mode = state[cell].toggle(action);
+        if mode.primary() {
+            for (i, member) in state.iter_mut().enumerate() {
+                if i != cell && i % 2 == cell % 2 && member.primary() {
+                    *member = member.toggle("*");
+                }
+            }
+        }
+        state[cell] = mode;
+        digest.update(state.map(Membership::key).join("|"));
+        digest.update(b"\n");
+    }
+    assert_eq!(actions.len(), 2 * 94);
+    assert_eq!(
+        crate::staging::hex(&digest.finalize()),
+        "c994c71fae04f5361e34f336b545e82f3389fab0ac1f7c58ae5c7ce41e0422e2"
+    );
+}

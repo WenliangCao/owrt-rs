@@ -267,7 +267,7 @@ fn hint(key: &str, v6: bool) -> &'static str {
     }
 }
 
-fn aliases(data: &str) -> impl Iterator<Item = (&str, u32)> {
+pub(super) fn aliases(data: &str) -> impl Iterator<Item = (&str, u32)> {
     data.lines().filter_map(|line| {
         let mut parts = line.split_whitespace();
         let number = parts.next()?;

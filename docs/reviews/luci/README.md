@@ -20,6 +20,7 @@
 | DNS | [详细记录](../luci-dns/README.md) | [0091](../../decisions/0091-luci-dns.md) |
 | DHCP | [详细记录](../luci-dhcp/README.md) | [0092](../../decisions/0092-luci-dhcp.md) |
 | 管理连接 | [详细记录](../luci-peer/README.md) | [0093](../../decisions/0093-luci-peer.md) |
+| 网络接口 | [详细记录](../luci-interfaces/README.md) | [0094](../../decisions/0094-luci-interfaces.md) |
 
 ## 原有验收索引
 

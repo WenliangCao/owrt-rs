@@ -1,12 +1,16 @@
 //! Validation shared by the server and the browser. These are LuCI form
 //! rules (including the accepted port zero), not DNS resolver policy.
 use std::net::Ipv6Addr;
+#[path = "check/device.rs"]
+pub mod device;
 #[path = "check/dhcp.rs"]
 pub mod dhcp;
 #[path = "check/dns.rs"]
 pub mod dns;
 #[path = "check/fw.rs"]
 pub mod fw;
+#[path = "check/interfaces.rs"]
+pub mod interfaces;
 #[path = "check/ipset.rs"]
 pub mod ipset;
 #[path = "check/routing.rs"]

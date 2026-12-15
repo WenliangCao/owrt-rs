@@ -531,6 +531,12 @@ fn center_in_dialog(
 }
 
 pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
+    open_dropdown_in(el, None)
+}
+
+// An overflow-clipped table has a smaller usable height than its outer
+// modal. Placement must be relative to the same owner as scrolling.
+pub(super) fn open_dropdown_in(el: &Element, container: Option<&Element>) -> Result<(), JsValue> {
     let list = child(el, "ul")?.dyn_into::<HtmlElement>()?;
     let preview = list.clone_node_with_deep(true)?.dyn_into::<Element>()?;
     preview.set_class_name("preview");
@@ -544,8 +550,12 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     let style = list.style();
     let viewport = window()?;
     let height = viewport.inner_height()?.as_f64().unwrap_or_default();
-    let below = (height - rect.bottom()).max(0.);
-    let top = rect.top().max(0.);
+    let (start, end) = container.map_or((0., height), |pane| {
+        let clip = pane.get_bounding_client_rect();
+        (clip.top(), clip.bottom())
+    });
+    let below = (end - rect.bottom()).max(0.);
+    let top = (rect.top() - start).max(0.);
     let size = format!("{}px", rect.height());
     let touch = Reflect::has(&viewport, &"ontouchstart".into())?;
     let mut animating = false;
@@ -555,7 +565,7 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
         style.set_property("left", &format!("{}px", -rect.left()))?;
         style.set_property("right", &format!("{}px", rect.right() - width))?;
         style.set_property("max-height", &format!("{}px", height * 0.5))?;
-        if let Some(dialog) = el.closest("#modal_overlay")? {
+        if let Some(dialog) = container.cloned().or(el.closest("#modal_overlay")?) {
             let start = f64::from(dialog.scroll_top());
             center_in_dialog(dialog, el.clone(), start, rect.top() - height * 0.5, None)?;
         }
@@ -608,6 +618,12 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
             if touch {
                 list.focus()?;
             } else {
+                if container.is_some() {
+                    // A matrix choice can be toggled before the opening
+                    // transition ends. LuCI focuses the entry that was
+                    // selected when it opened, not the newly toggled one.
+                    selected.set_attribute("data-opening-selection", "")?;
+                }
                 list.set_attribute("data-focus-pending", "")?;
             }
         } else {
@@ -625,6 +641,10 @@ fn focus_entry(list: &HtmlElement, selected: &HtmlElement) -> Result<(), JsValue
 
 fn finish_open(list: HtmlElement) -> Result<(), JsValue> {
     list.remove_attribute("data-focus-pending")?;
+    if let Some(original) = list.query_selector("li[data-opening-selection]")? {
+        original.remove_attribute("data-opening-selection")?;
+        return focus_entry(&list, original.unchecked_ref());
+    }
     if let Some(active) = document()?.active_element()
         && !list.is_same_node(Some(&active))
         && list.contains(Some(&active))
@@ -650,6 +670,7 @@ pub(super) fn collapse(el: &Element) -> Result<(), JsValue> {
     let entries = list.children();
     for i in 0..entries.length() {
         if let Some(entry) = entries.item(i) {
+            entry.remove_attribute("data-opening-selection")?;
             entry.remove_attribute("tabindex")?;
             entry.class_list().remove_1("focus")?;
         }

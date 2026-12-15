@@ -262,6 +262,9 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     if view.has_attribute("data-dhcp") {
         return crate::system::dhcp::attach(window, &view, refresh, state);
     }
+    if view.has_attribute("data-interfaces") {
+        return crate::system::interfaces::attach(window, &view, refresh, state);
+    }
     if view.has_attribute("data-switches") {
         return crate::system::switch::attach(window, &view, refresh, state);
     }

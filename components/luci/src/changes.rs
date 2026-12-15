@@ -76,6 +76,18 @@ impl Review {
         s: &Session,
         cfg: &Settings,
     ) -> Option<Self> {
+        Self::checked_with(page, bus, s, cfg, |_, _| {})
+    }
+
+    // Render a page's per-row counts from the same journal as its Apply
+    // dialog. In particular, do not race two independent uci.changes calls.
+    pub fn checked_with(
+        page: &Page<'_>,
+        bus: &mut impl Call,
+        s: &Session,
+        cfg: &Settings,
+        mut account: impl FnMut(&str, &str),
+    ) -> Option<Self> {
         let Ok(data) = s.invoke(bus, "uci", "changes", []) else {
             return None;
         };
@@ -100,6 +112,7 @@ impl Review {
                     // a user deciding whether to commit the entire journal.
                     return None;
                 };
+                account(name, edit.get(1)?.as_str()?);
                 list.push_str(&markup);
                 if edit.first().and_then(Json::as_str) == Some("add") {
                     added = edit

@@ -131,12 +131,48 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if !route.allowed {
         return Err(Status::Forbidden);
     }
-    if route.path == "admin/network/network" && req.method == "POST" && req.value("peer").is_some()
+    if route.path == system::interfaces::PATH && req.method == "POST" && req.value("peer").is_some()
     {
         if req.submission(&session.token, "peer")? != "1" {
             return Err(Status::Bad);
         }
         return direct::Operation::Peer.stream(&session);
+    }
+    if route.path == system::interfaces::PATH {
+        use system::interfaces::{self, Outcome};
+        let submit = match req.method.as_str() {
+            "GET" if req.value("live") == Some("1") => {
+                return interfaces::poll(&page, &mut bus, &session, route.writable);
+            }
+            "GET" => false,
+            "POST" if req.posted("inspect").is_some() => {
+                return interfaces::inspect(&page, req, &mut bus, &session, route.writable);
+            }
+            "POST" => match interfaces::submit(&page, req, &mut bus, &session, route.writable)? {
+                Outcome::Link => return Ok(Response::empty(Status::Ok)),
+                Outcome::Journal => true,
+            },
+            _ => return Err(Status::Method),
+        };
+        let mut counts = std::collections::BTreeMap::new();
+        let review =
+            changes::Review::checked_with(&page, &mut bus, &session, &settings, |package, id| {
+                if matches!(package, "network" | "dhcp") {
+                    *counts.entry(id.to_owned()).or_default() += 1
+                }
+            });
+        let response = Response::empty(Status::Ok);
+        let changes = match review {
+            Some(changes) => changes,
+            None if submit => return Err(Status::Unavailable),
+            None => Default::default(),
+        };
+        let content = interfaces::view(&page, &mut bus, &session, route.writable, &counts)?;
+        return Ok(response.body(if submit {
+            changes.indicator + &changes.dialog + &content
+        } else {
+            page.frame(&menu, &route, &content, &changes)
+        }));
     }
     if matches!(
         route.path.as_str(),
