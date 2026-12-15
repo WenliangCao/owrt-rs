@@ -1,0 +1,335 @@
+Subject: [PATCH] wifi: mt76: store MT7981 WED v2 RX fragments in the token IDR
+
+Retain ID allocation, RX descriptor layout, DMA synchronization and
+page_pool ownership. Mark the stored pointer type with an XArray tag so
+outstanding tokens remain unambiguous throughout reset and teardown.
+Keep the full RXWI for hardware RRO, nonzero offsets and other devices.
+Omit redundant per-slot software entries on negotiated WED RX queues.
+
+Requires the AX3000T WED profile header. Optional experiment for the
+pinned Linux 6.12 IDR implementation and order-0 mt76 page pools.
+
+diff --git a/mt76.h b/mt76.h
+--- a/mt76.h
++++ b/mt76.h
+@@ -2062,6 +2062,23 @@
+ struct mt76_txwi_cache *mt76_rx_token_release(struct mt76_dev *dev, int token);
+ int mt76_rx_token_consume(struct mt76_dev *dev, void *ptr,
+ 			  struct mt76_txwi_cache *r, dma_addr_t phys);
++/* MT7981 WED v2 uses order-0 page_pool fragments and has no HW RRO
++ * completions that need the original RXQ. Only opt in after negotiation.
++ */
++static inline bool mt76_wed_direct_rx(struct mt76_dev *dev)
++{
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	struct mtk_wed_device *wed = &dev->mmio.wed;
++
++	return wed->wlan.ax_rx_ring_size && wed->version == 2 &&
++	       !wed->wlan.hw_rro && mt76_chip(dev) == 0x7981;
++#else
++	return false;
++#endif
++}
++
++void *mt76_wed_rx_take(struct mt76_dev *dev, int token,
++		       struct mt76_txwi_cache **rxwi);
+ int mt76_create_page_pool(struct mt76_dev *dev, struct mt76_queue *q);
+ static inline void mt76_put_page_pool_buf(void *buf, bool allow_direct)
+ {
+diff --git a/tx.c b/tx.c
+--- a/tx.c
++++ b/tx.c
+@@ -890,12 +890,22 @@
+ int mt76_rx_token_consume(struct mt76_dev *dev, void *ptr,
+ 			  struct mt76_txwi_cache *t, dma_addr_t phys)
+ {
++	void *entry = t;
+ 	int token;
+ 
++	/* Tag the stored type per ID. Never infer it from live device state
++	 * during reset or detach. Both pointer types are >= 4-byte aligned.
++	 */
++	if (!t) {
++		if (WARN_ON_ONCE(!ptr || !IS_ALIGNED((unsigned long)ptr, 4)))
++			return -EINVAL;
++		entry = xa_tag_pointer(ptr, 1);
++	}
++
+ 	spin_lock_bh(&dev->rx_token_lock);
+-	token = idr_alloc(&dev->rx_token, t, 0, dev->rx_token_size,
++	token = idr_alloc(&dev->rx_token, entry, 0, dev->rx_token_size,
+ 			  GFP_ATOMIC);
+-	if (token >= 0) {
++	if (token >= 0 && t) {
+ 		t->ptr = ptr;
+ 		t->dma_addr = phys;
+ 	}
+@@ -940,15 +950,43 @@
+ }
+ EXPORT_SYMBOL_GPL(mt76_token_release);
+ 
++static void *mt76_rx_token_pop(struct mt76_dev *dev, int token)
++{
++	void *entry;
++
++	spin_lock_bh(&dev->rx_token_lock);
++	entry = idr_remove(&dev->rx_token, token);
++	spin_unlock_bh(&dev->rx_token_lock);
++
++	return entry;
++}
++
++/* RRO callers require a cache entry with a valid qid. */
+ struct mt76_txwi_cache *
+ mt76_rx_token_release(struct mt76_dev *dev, int token)
+ {
+-	struct mt76_txwi_cache *t;
+-
+-	spin_lock_bh(&dev->rx_token_lock);
+-	t = idr_remove(&dev->rx_token, token);
+-	spin_unlock_bh(&dev->rx_token_lock);
+-
+-	return t;
++	void *entry = mt76_rx_token_pop(dev, token);
++
++	if (WARN_ON_ONCE(xa_pointer_tag(entry))) {
++		mt76_put_page_pool_buf(xa_untag_pointer(entry), false);
++		return NULL;
++	}
++	return entry;
+ }
+ EXPORT_SYMBOL_GPL(mt76_rx_token_release);
++
++/* Pop transfers the outstanding fragment and any legacy RXWI together. */
++void *mt76_wed_rx_take(struct mt76_dev *dev, int token,
++		       struct mt76_txwi_cache **rxwi)
++{
++	void *entry = mt76_rx_token_pop(dev, token);
++	struct mt76_txwi_cache *t = entry;
++
++	if (xa_pointer_tag(entry)) {
++		*rxwi = NULL;
++		return xa_untag_pointer(entry);
++	}
++
++	*rxwi = t;
++	return t ? t->ptr : NULL;
++}
+diff --git a/dma.c b/dma.c
+--- a/dma.c
++++ b/dma.c
+@@ -248,12 +248,15 @@
+ mt76_dma_add_rx_buf(struct mt76_dev *dev, struct mt76_queue *q,
+ 		    struct mt76_queue_buf *buf, void *data)
+ {
+-	struct mt76_queue_entry *entry = &q->entry[q->head];
++	struct mt76_queue_entry *entry;
+ 	struct mt76_txwi_cache *txwi = NULL;
+ 	u32 buf1 = 0, ctrl, info = 0;
+ 	struct mt76_desc *desc;
+ 	int idx = q->head;
+ 	int rx_token;
++
++	if (!q->entry && !mt76_queue_is_wed_rx(q))
++		return -ENODEV;
+ 
+ 	if (mt76_queue_is_wed_rro_ind(q)) {
+ 		struct mt76_wed_rro_desc *rro_desc;
+@@ -273,9 +276,13 @@
+ #endif
+ 
+ 	if (mt76_queue_is_wed_rx(q) || mt76_queue_is_wed_rro_data(q)) {
+-		txwi = mt76_get_rxwi(dev);
+-		if (!txwi)
+-			return -ENOMEM;
++		if (mt76_queue_is_wed_rro_data(q) || q->buf_offset ||
++		    !mt76_wed_direct_rx(dev)) {
++			txwi = mt76_get_rxwi(dev);
++			if (!txwi)
++				return -ENOMEM;
++			txwi->qid = q - dev->q_rx;
++		}
+ 
+ 		rx_token = mt76_rx_token_consume(dev, data, txwi, buf->addr);
+ 		if (rx_token < 0) {
+@@ -285,8 +292,6 @@
+ 
+ 		buf1 |= FIELD_PREP(MT_DMA_CTL_TOKEN, rx_token);
+ 		ctrl |= MT_DMA_CTL_TO_HOST;
+-
+-		txwi->qid = q - dev->q_rx;
+ 	}
+ 
+ 	if (mt76_queue_is_wed_rro_msdu_pg(q) &&
+@@ -307,12 +312,15 @@
+ 	WRITE_ONCE(desc->info, cpu_to_le32(info));
+ 
+ done:
+-	entry->dma_addr[0] = buf->addr;
+-	entry->dma_len[0] = buf->len;
+-	entry->txwi = txwi;
+-	entry->buf = data;
+-	entry->wcid = 0xffff;
+-	entry->skip_buf1 = true;
++	if (q->entry) {
++		entry = &q->entry[idx];
++		entry->dma_addr[0] = buf->addr;
++		entry->dma_len[0] = buf->len;
++		entry->txwi = txwi;
++		entry->buf = data;
++		entry->wcid = 0xffff;
++		entry->skip_buf1 = true;
++	}
+ 	q->head = (q->head + 1) % q->ndesc;
+ 	q->queued++;
+ 
+@@ -507,10 +515,13 @@
+ mt76_dma_get_buf(struct mt76_dev *dev, struct mt76_queue *q, int idx,
+ 		 int *len, u32 *info, bool *more, bool *drop, bool flush)
+ {
+-	struct mt76_queue_entry *e = &q->entry[idx];
++	struct mt76_queue_entry *e = q->entry ? &q->entry[idx] : NULL;
+ 	struct mt76_desc *desc = &q->desc[idx];
+ 	u32 ctrl, desc_info, buf1;
+-	void *buf = e->buf;
++	void *buf = e ? e->buf : NULL;
++
++	if (!e && !mt76_queue_is_wed_rx(q))
++		return NULL;
+ 
+ 	if (mt76_queue_is_wed_rro_rxdmad_c(q) && !flush)
+ 		buf = mt76_dma_get_rxdmad_c_buf(dev, q, idx, len, more);
+@@ -533,20 +544,25 @@
+ 
+ 	if (mt76_queue_is_wed_rx(q)) {
+ 		u32 token = FIELD_GET(MT_DMA_CTL_TOKEN, buf1);
+-		struct mt76_txwi_cache *t = mt76_rx_token_release(dev, token);
+-
+-		if (!t)
++		struct mt76_txwi_cache *t;
++		dma_addr_t addr;
++
++		buf = mt76_wed_rx_take(dev, token, &t);
++		if (!buf)
+ 			return NULL;
+ 
+-		dma_sync_single_for_cpu(dev->dma_dev, t->dma_addr,
++		/* The order-0 mapping stays live until both fragments return. */
++		addr = t ? t->dma_addr :
++			page_pool_get_dma_addr(virt_to_head_page(buf)) +
++			offset_in_page(buf);
++		dma_sync_single_for_cpu(dev->dma_dev, addr,
+ 				SKB_WITH_OVERHEAD(q->buf_size),
+ 				page_pool_get_dma_dir(q->page_pool));
+-
+-		buf = t->ptr;
+-		t->dma_addr = 0;
+-		t->ptr = NULL;
+-
+-		mt76_put_rxwi(dev, t);
++		if (t) {
++			t->dma_addr = 0;
++			t->ptr = NULL;
++			mt76_put_rxwi(dev, t);
++		}
+ #ifdef CONFIG_NET_MEDIATEK_SOC_WED
+ 		/* the WO MCU owns the RX path only on WED v2, on newer
+ 		 * versions this buf1 bit carries no drop information
+@@ -561,7 +577,8 @@
+ 	}
+ 
+ done:
+-	e->buf = NULL;
++	if (e)
++		e->buf = NULL;
+ 	return buf;
+ }
+ 
+@@ -879,10 +896,18 @@
+ 		return -ENOMEM;
+ 
+ 	mt76_dma_queue_magic_cnt_init(dev, q);
+-	size = q->ndesc * sizeof(*q->entry);
+-	q->entry = devm_kzalloc(dev->dev, size, GFP_KERNEL);
+-	if (!q->entry)
+-		return -ENOMEM;
++	/* A WED RX completion names an IDR token, not its posting slot.
++	 * In particular, it may return a BM fragment from another queue.
++	 */
++	if (mt76_queue_is_wed_rx(q) && mt76_wed_direct_rx(dev) &&
++	    q->wed && mtk_wed_device_active(q->wed)) {
++		q->entry = NULL;
++	} else {
++		size = q->ndesc * sizeof(*q->entry);
++		q->entry = devm_kzalloc(dev->dev, size, GFP_KERNEL);
++		if (!q->entry)
++			return -ENOMEM;
++	}
+ 
+ 	ret = mt76_create_page_pool(dev, q);
+ 	if (ret)
+diff --git a/wed.c b/wed.c
+--- a/wed.c
++++ b/wed.c
+@@ -13,15 +13,14 @@
+ 
+ 	for (i = 0; i < dev->rx_token_size; i++) {
+ 		struct mt76_txwi_cache *t;
+-
+-		t = mt76_rx_token_release(dev, i);
+-		if (!t || !t->ptr)
+-			continue;
+-
+-		mt76_put_page_pool_buf(t->ptr, false);
+-		t->ptr = NULL;
+-
+-		mt76_put_rxwi(dev, t);
++		void *buf = mt76_wed_rx_take(dev, i, &t);
++
++		if (buf)
++			mt76_put_page_pool_buf(buf, false);
++		if (t) {
++			t->ptr = NULL;
++			mt76_put_rxwi(dev, t);
++		}
+ 	}
+ 
+ 	mt76_free_pending_rxwi(dev);
+@@ -35,6 +34,7 @@
+ 	struct mt76_dev *dev = mt76_wed_to_dev(wed);
+ 	struct mt76_queue *q = &dev->q_rx[MT_RXQ_MAIN];
+ 	struct mt76_txwi_cache *t = NULL;
++	bool direct = mt76_wed_direct_rx(dev);
+ 	int i;
+ 
+ 	/* Single-ADIE MT7986 can use band 1 as the only data RXQ. */
+@@ -47,9 +47,11 @@
+ 		int token;
+ 		void *buf;
+ 
+-		t = mt76_get_rxwi(dev);
+-		if (!t)
+-			goto unmap;
++		if (!direct) {
++			t = mt76_get_rxwi(dev);
++			if (!t)
++				goto unmap;
++		}
+ 
+ 		buf = mt76_get_page_pool_buf(q, &offset, q->buf_size);
+ 		if (!buf)
+@@ -107,8 +109,12 @@
+ 		return -EINVAL;
+ 
+ 	flags = q->flags;
+-	if (!q->wed || !mtk_wed_device_active(q->wed))
+-		q->flags &= ~MT_QFLAG_WED;
++	if (!q->wed || !mtk_wed_device_active(q->wed)) {
++		/* An existing token-only queue cannot become a software RXQ. */
++		if (!q->entry && mt76_queue_is_wed_rx(q))
++			return -ENODEV;
++		q->flags &= ~MT_QFLAG_WED;
++	}
+ 
+ 	if (!(q->flags & MT_QFLAG_WED))
+ 		return 0;
