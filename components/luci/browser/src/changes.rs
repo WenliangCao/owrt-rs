@@ -38,6 +38,17 @@ fn review(doc: &Document) -> Result<Element, JsValue> {
     doc.get_element_by_id("modal_overlay").ok_or(JsValue::NULL)
 }
 
+pub(super) fn overlay(doc: &Document) -> Result<Element, JsValue> {
+    if let Some(existing) = doc.get_element_by_id("modal_overlay") {
+        return Ok(existing);
+    }
+    let el = doc.create_element("div")?;
+    el.set_id("modal_overlay");
+    el.set_attribute("tabindex", "-1")?;
+    doc.body().ok_or(JsValue::NULL)?.append_child(&el)?;
+    Ok(el)
+}
+
 pub(super) fn present(dialog: &Element, selector: &str) -> Result<(), JsValue> {
     let panel = child(dialog, selector)?;
     let nodes = dialog.children();
@@ -58,7 +69,7 @@ pub(super) fn present(dialog: &Element, selector: &str) -> Result<(), JsValue> {
         .focus()
 }
 
-fn close(dialog: &Element) -> Result<(), JsValue> {
+pub(super) fn close(dialog: &Element) -> Result<(), JsValue> {
     if !dialog.has_attribute("data-busy") {
         document()?
             .body()

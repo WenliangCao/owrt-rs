@@ -27,6 +27,7 @@ mod processes;
 mod routes;
 mod services;
 mod session;
+mod sshkeys;
 mod system;
 
 use bus::{Bus, Call, object};
@@ -129,6 +130,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if route.path == firewall::NFT && req.method == "POST" {
         return firewall::read(&mut bus, &session, req);
     }
+    if route.path == sshkeys::PATH && req.method == "POST" {
+        return sshkeys::submit(&page, req, &mut bus, &session, route.writable);
+    }
     if route.path == identity::PATH && req.method == "POST" {
         return identity::submit(req, &mut bus, &session, route.writable);
     }
@@ -187,6 +191,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         access.view(&page, &mut bus, &session, route.writable)?
     } else {
         match route.path.as_str() {
+            sshkeys::PATH => sshkeys::view(&page, &mut bus, &session, route.writable)?,
             identity::PATH => identity::view(&page, &session, route.writable),
             system::PATH => system::view(&page, &mut bus, &session, route.writable)?,
             channel::PATH => channel::view(&page, &mut bus, &session),

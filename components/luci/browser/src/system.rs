@@ -46,15 +46,7 @@ impl Editor {
     fn error(&self, message: &str) -> Result<(), JsValue> {
         use crate::html::escape;
         let doc = self.view.owner_document().ok_or(JsValue::NULL)?;
-        let overlay = if let Some(existing) = doc.get_element_by_id("modal_overlay") {
-            existing
-        } else {
-            let el = doc.create_element("div")?;
-            el.set_id("modal_overlay");
-            el.set_attribute("tabindex", "-1")?;
-            doc.body().ok_or(JsValue::NULL)?.append_child(&el)?;
-            el
-        };
+        let overlay = changes::overlay(&doc)?;
         if let Some(old) = overlay.query_selector(".form-error")? {
             old.remove()
         }

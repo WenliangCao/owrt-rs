@@ -18,6 +18,7 @@ web-sys = { version = "=0.3.107", features = [
   "Node", "Window", "HtmlCollection", "CssStyleDeclaration",
   "Storage", "NodeList", "Location", "XmlHttpRequest", "XmlHttpRequestEventTarget",
   "HtmlTemplateElement", "DocumentFragment", "DomParser", "SupportedType", "DomTokenList", "KeyboardEvent", "DomRect", "UrlSearchParams",
+  "FileReader", "File", "FileList", "DataTransfer", "DragEvent", "Blob",
 ] }
 
 [profile.release]

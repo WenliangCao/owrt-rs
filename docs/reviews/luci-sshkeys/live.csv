@@ -1,0 +1,13 @@
+root,side,role,observations,edits,file_states,mode,service,anonymous_denials
+stock,ref,root,9,4,same;same;same;plus;plus;same;drag;same;same,0600,inactive,1
+stock,ref,reader,1,0,same,0600,inactive,1
+stock,native,root,9,4,same;same;same;plus;plus;same;drag;same;same,0600,inactive,0
+stock,native,reader,1,0,same,0600,inactive,0
+stock,native57,root,9,4,same;same;same;plus;plus;same;drag;same;same,0600,inactive,0
+stock,native57,reader,1,0,same,0600,inactive,0
+v041,ref,root,9,4,same;same;same;plus;plus;same;drag;same;same,0600,inactive,1
+v041,ref,reader,1,0,same,0600,inactive,1
+v041,native,root,9,4,same;same;same;plus;plus;same;drag;same;same,0600,inactive,0
+v041,native,reader,1,0,same,0600,inactive,0
+v041,native57,root,9,4,same;same;same;plus;plus;same;drag;same;same,0600,inactive,0
+v041,native57,reader,1,0,same,0600,inactive,0
