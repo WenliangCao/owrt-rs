@@ -106,6 +106,12 @@ with (dest / 'rx.h').open('w') as out:
         emit('static void clear_posted(struct mt76_dev *m) { int i;',
              part(reset, 'mt76_for_each_q_rx(&dev->mt76, i)', 'if (force)')
              .replace('&dev->mt76', 'm').replace('m.q_rx[i]', '&m->q_rx[i]'), '}')
+    if 'mt76_wed_repost(' in dma:
+        emit('#define REPOST 1', function(dma, 'mt76_wed_repost'))
+    else:
+        emit('#define REPOST 0')
+    emit('#define mt76_dma_read_dma_idx(q,i) 0', function(dma, 'mt76_add_fragment'),
+         function(dma, 'mt76_dma_rx_process'))
     emit('#else')
     # Real queue sizing and token arithmetic, with callbacks for allocation.
     emit('static int negotiate(struct mt7915_dev *dev, bool pci) {',

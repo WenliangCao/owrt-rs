@@ -11,7 +11,14 @@ struct mtk_wed_device {
 struct mt76_dev {
 	struct { struct mtk_wed_device wed; void *regs; struct mt76_queue *wed_queues; } mmio;
 	struct mt76_queue q_rx[__MT_RXQ_MAX];
-	struct { int (*rx_rro_add_msdu_page)(void *, void *, dma_addr_t, void *); } *drv;
+	struct {
+#ifdef __KERNEL__
+		void (*rx_skb)(void *, int, struct sk_buff *, u32 *);
+		void (*rx_rro_ind_process)(void *, void *);
+		bool (*rx_check)(void *, void *, int);
+#endif
+		int (*rx_rro_add_msdu_page)(void *, void *, dma_addr_t, void *);
+	} *drv;
 	struct idr rx_token;
 	struct list_head rxwi_cache;
 	spinlock_t rx_token_lock, wed_lock;

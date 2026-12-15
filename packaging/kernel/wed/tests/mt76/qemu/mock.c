@@ -28,6 +28,8 @@ MODULE_DESCRIPTION("mt76 WED RX token lifetime and Linux page pool checks");
 static unsigned int ring, npkt;
 static bool coherent;
 static bool cleanup = WED_CLEANUP;
+static bool repost = REPOST;
+module_param(repost, bool, 0400);
 module_param(cleanup, bool, 0400);
 module_param(ring, uint, 0);
 module_param(npkt, uint, 0);
@@ -171,7 +173,7 @@ static int post(bool refill)
 /* Hardware may complete a buffer from either queue or the BM, independently
  * of the token originally posted at this descriptor slot.
  */
-static int complete_one(struct mt76_queue *q, unsigned int token, bool second)
+static int complete_one(struct mt76_queue *q, unsigned int token)
 {
 	struct mt76_desc *d = &q->desc[q->tail];
 	void *p, *entry = idr_find(&dev.rx_token, token);
@@ -186,8 +188,6 @@ static int complete_one(struct mt76_queue *q, unsigned int token, bool second)
 	CHECK(p && !more && !drop && len == 64 && !idr_find(&dev.rx_token, token));
 	if (DIRECT_RX)
 		CHECK(p == xa_untag_pointer(entry));
-	if (second)
-		CHECK(offset_in_page(p) == 2048);
 	mt76_put_page_pool_buf(p, false);
 	CHECK(mt76_dma_rx_fill(&dev, q, false) == 1);
 	CHECK(idr_find(&dev.rx_token, token));
@@ -199,7 +199,7 @@ static int complete_and_refill(void)
 	unsigned int i;
 
 	for (i = 0; i < 4 * ring; i++)
-		CHECK(!complete_one(&dev.q_rx[qid[i & 1]], dev.rx_token_size - 3 - i, false));
+		CHECK(!complete_one(&dev.q_rx[qid[i & 1]], dev.rx_token_size - 3 - i));
 	return pools(false);
 }
 
@@ -210,10 +210,45 @@ static int complete_and_refill(void)
 static int split(unsigned int step)
 {
 	struct mt76_queue *q = &dev.q_rx[MT_RXQ_BAND1];
-	unsigned int i;
+	unsigned int i = 0;
 
-	for (i = 0; i < npkt; i += step)
-		CHECK(!complete_one(q, (ring - 1) * 2 + i, true));
+	while (i < npkt) {
+		unsigned int n, start = i, first = q->head, j;
+
+		for (n = 0; i < npkt && n < NAPI_POLL_WEIGHT; i += step, n++) {
+			struct mt76_desc *d = &q->desc[(q->tail + n) % ring];
+			u32 token = 2 * (ring - 1) + i;
+			void *entry = idr_find(&dev.rx_token, token);
+			void *buf;
+
+			CHECK(entry);
+			buf = DIRECT_RX ? xa_untag_pointer(entry) :
+				((struct mt76_txwi_cache *)entry)->ptr;
+			CHECK(offset_in_page(buf) == 2048);
+			d->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, token) |
+					      MT_DMA_CTL_WO_DROP);
+			d->ctrl = cpu_to_le32(MT_DMA_CTL_LAST_SEC0 | MT_DMA_CTL_DMA_DONE |
+					      FIELD_PREP(MT_DMA_CTL_SD_LEN0, 64));
+		}
+		/* Dropped frames consume no budget. Check the refill index
+		 * and every reposted descriptor after the batch.
+		 */
+		CHECK(!mt76_dma_rx_process(&dev, q, NAPI_POLL_WEIGHT));
+		CHECK(q->queued == ring - 1 && q->head == (first + n) % ring);
+		for (j = 0; j < n; j++) {
+			u32 token = 2 * (ring - 1) + start + j * step;
+			struct mt76_desc *d = &q->desc[(first + j) % ring];
+			void *entry = idr_find(&dev.rx_token, token);
+			void *buf;
+
+			CHECK(entry);
+			buf = DIRECT_RX ? xa_untag_pointer(entry) :
+				((struct mt76_txwi_cache *)entry)->ptr;
+			CHECK(FIELD_GET(MT_DMA_CTL_TOKEN, le32_to_cpu(d->buf1)) == token);
+			CHECK(le32_to_cpu(d->buf0) == page_pool_get_dma_addr(virt_to_head_page(buf)) +
+			      offset_in_page(buf));
+		}
+	}
 	return 0;
 }
 

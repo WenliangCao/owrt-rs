@@ -17,8 +17,15 @@ cp -R "$out/candidate" "$out/direct"
 for patch in ../../../mt76/optional/922-*.patch; do
     patch --quiet --batch -d "$out/direct" --fuzz=0 -p1 < "$patch"
 done
-cc -O2 -static -Wall -Werror init.c -o "$out/init"
-for mode in baseline candidate direct; do
+# Keep this research variant out of both install.py profiles.
+cp -R "$out/direct" "$out/repost"
+patch --quiet --batch -d "$out/repost" --fuzz=0 -p1 < repost.patch
+# Bound each boot to five module lifecycles even under host contention.
+for coherent in 0 1; do
+    mkdir "$out/$coherent"
+    cc -O2 -static -Wall -Werror -DCOHERENT=$coherent init.c -o "$out/$coherent/init"
+done
+for mode in baseline candidate direct repost; do
     src=$mt
     if [ "$mode" != baseline ]; then src=$out/$mode; fi
     dir=$out/module-$mode
@@ -31,5 +38,7 @@ obj-m := wed_rx_test.o
 ccflags-y += -DCONFIG_NET_MEDIATEK_SOC_WED=1 -Werror
 RULES
     make -s -C "$linux" ARCH=arm64 M="$dir" modules
-    ../../qemu/boot.sh "$linux" "$dir/wed_rx_test.ko" "$out/init" WED-MT76-PASS
+    for coherent in 0 1; do
+        ../../qemu/boot.sh "$linux" "$dir/wed_rx_test.ko" "$out/$coherent/init" WED-MT76-PASS
+    done
 done

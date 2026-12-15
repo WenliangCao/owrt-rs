@@ -37,22 +37,29 @@ static void action(const char *text)
 	CHECK(!close(fd));
 }
 
+static int enabled(const char *path)
+{
+	FILE *mode = fopen(path, "r");
+	int c;
+
+	CHECK(mode);
+	c = getc(mode);
+	CHECK((c == 'Y' || c == 'N') && !fclose(mode));
+	return c == 'Y';
+}
+
 static void test(unsigned int ring, unsigned int n, int coherent, int split)
 {
 	unsigned int baseline = mappings();
 	unsigned int pages = ring + n / 2;
 	int fd = open("/wed_rx_test.ko", O_RDONLY);
-	FILE *mode;
 	int patched;
 	char params[96];
 
 	snprintf(params, sizeof(params), "ring=%u npkt=%u coherent=%d", ring, n, coherent);
 	CHECK(fd >= 0 && !syscall(SYS_finit_module, fd, params, 0));
 	CHECK(!close(fd));
-	mode = fopen("/sys/module/wed_rx_test/parameters/cleanup", "r");
-	CHECK(mode);
-	patched = getc(mode) == 'Y';
-	CHECK(!fclose(mode));
+	patched = enabled("/sys/module/wed_rx_test/parameters/cleanup");
 	action("post");
 	if (!n) {
 		CHECK(mappings() == baseline + 2 + pages);
@@ -67,12 +74,17 @@ static void test(unsigned int ring, unsigned int n, int coherent, int split)
 	/* Two WFDMA rings, one BM array and the two page pools. */
 	CHECK(mappings() == baseline + 3 + pages);
 	if (split) {
+		int repost = enabled("/sys/module/wed_rx_test/parameters/repost");
+		unsigned int first, last;
+
 		action("split");
-		CHECK(mappings() == baseline + 3 + pages + n / 4);
+		first = mappings() - baseline - 3;
+		CHECK(first == pages + (repost ? 0 : n / 4));
 		action("repeat");
-		CHECK(mappings() == baseline + 3 + pages + n / 2);
-		printf("WED RX R=%u N=%u split pages %u -> %u -> %u\n",
-		       ring, n, pages, pages + n / 4, pages + n / 2);
+		last = mappings() - baseline - 3;
+		CHECK(last == pages + (repost ? 0 : n / 2));
+		printf("WED RX R=%u N=%u repost=%d split pages %u -> %u -> %u\n",
+		       ring, n, repost, pages, first, last);
 	} else {
 		action("run");
 	}
@@ -112,12 +124,10 @@ int main(void)
 	CHECK(!mount("debugfs", "/debug", "debugfs", 0, NULL));
 	CHECK(!chdir("/debug/dma-api"));
 	CHECK(value("nr_total_entries") > 13827);
-	for (int i = 0; i < 2; i++) {
-		test(1536, 0, i, 0);
-		for (int split = 0; split < 2; split++) {
-			test(1536, 12288, i, split);
-			test(512, 4096, i, split);
-		}
+	test(1536, 0, COHERENT, 0);
+	for (int split = 0; split < 2; split++) {
+		test(1536, 12288, COHERENT, split);
+		test(512, 4096, COHERENT, split);
 	}
 	puts("WED-MT76-PASS");
 	reboot(RB_POWER_OFF);
