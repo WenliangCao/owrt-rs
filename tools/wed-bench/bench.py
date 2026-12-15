@@ -40,18 +40,27 @@ async def probe(peer, port, deadline):
     return elapsed * 1000, 1000 * (start - deadline)
 
 
-async def iperf(args):
-    command = ["iperf3", "-c", str(args.peer), "-p", str(args.port), "-J", "-i", "0",
+async def iperf(args, started):
+    command = ["iperf3", "-c", str(args.peer), "-p", str(args.port), "--json-stream", "--forceflush", "-i", "0",
                "-P", str(args.streams), "-t", str(args.seconds), "-b", f"{args.mbps}M"]
     if args.mode != "up":
         command.append("-R" if args.mode == "down" else "--bidir")
     if args.protocol == "udp":
         command.extend(["-u", "-l", str(args.datagram)])
-    process = await asyncio.create_subprocess_exec(*command, stdout=PIPE)
+    # A bidirectional run can contain up to 256 per-socket results on one line.
+    process = await asyncio.create_subprocess_exec(*command, stdout=PIPE, limit=1024 * 1024)
     try:
-        data, _ = await asyncio.wait_for(process.communicate(), args.seconds + 15)
-        require(process.returncode == 0, "iperf3 failed")
-        return json.loads(data)
+        data = {}
+        async with asyncio.timeout(args.seconds + 15):
+            async for line in process.stdout:
+                event = json.loads(line)
+                if event["event"] in ("start", "end"):
+                    require(event["event"] not in data, "duplicate iperf3 event")
+                    data[event["event"]] = event["data"]
+                    if event["event"] == "start":
+                        started.set()
+            require(await process.wait() == 0 and data.keys() == {"start", "end"}, "iperf3 failed")
+        return data
     finally:
         if process.returncode is None:
             process.kill()
@@ -65,10 +74,9 @@ async def capture(args, request):
     def name(endpoint):
         return identifiers.setdefault(endpoint, len(identifiers))
 
-    async def samples(count, flows=()):
-        start = monotonic()
+    async def samples(count, start, flows=()):
         rows = []
-        for i in range(1, count + 1):
+        for i in range(0, count + 1):
             await asyncio.sleep(start + i - monotonic())
             text = await request("flows" if i in flows else "sample")
             rows.append(sample(text, name))
@@ -78,15 +86,17 @@ async def capture(args, request):
                                         "cool", "mbps", "datagram", "port", "probe_port")}
     plan["ip"] = args.peer.version
     before = metadata(await request("metadata"))
-    idle = [sample(await request("sample"), name)] + await samples(args.idle)
-    start = monotonic()
+    idle = await samples(args.idle, monotonic())
+    started = asyncio.Event()
     async with asyncio.TaskGroup() as tasks:
-        measured = tasks.create_task(iperf(args))
+        measured = tasks.create_task(iperf(args, started))
+        await started.wait()  # Skip socket setup, which grows with the number of test streams.
+        start = monotonic()
         probes = [tasks.create_task(probe(args.peer, args.probe_port, start + 1 + i / 10))
                   for i in range((args.seconds - 2) * 10)]
-        load = [idle[-1]] + await samples(args.seconds, flow_times(args.seconds))
+        load = await samples(args.seconds, start, flow_times(args.seconds))
     times, lag = zip(*(p.result() for p in probes))
-    cool = await samples(args.cool)
+    cool = await samples(args.cool - 1, start + args.seconds + 1)
     after = metadata(await request("metadata"))
     return dict(plan=plan, image=args.image, before=before, after=after,
                 idle=idle, load=load, cool=cool, connect_ms=times, max_probe_lag_ms=max(lag),

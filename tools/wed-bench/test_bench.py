@@ -136,6 +136,16 @@ class Replay(unittest.TestCase):
         with self.assertRaises(KeyError):
             summarize(run)
 
+    def test_setup_boundary(self):
+        run = synthetic()
+        for row in run["load"] + run["cool"]:
+            row["uptime"] += 2.0
+        report = summarize(run)
+        self.assertEqual(report["metrics"]["setup_s"], 2.0)
+        self.assertFalse(report["issues"])
+        run["load"][-1]["uptime"] += 0.7
+        self.assertIn("CPU sampling duration differs from workload", summarize(run)["issues"])
+
     def test_abba(self):
         runs = [synthetic(kib, boot) for kib, boot in zip([100000, 96000, 97000, 100001], "abcd")]
         metrics = compare(runs)["metrics"]
@@ -206,17 +216,18 @@ class Observer(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("iperf3"), "requires iperf3 3.20")
     def test_local_transport(self):
-        asyncio.run(self.exercise())
+        for peer, family in (("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)):
+            with self.subTest(peer=peer):
+                asyncio.run(self.exercise(peer, family))
 
-    async def exercise(self):
+    async def exercise(self, peer, family):
         # No SSH subprocess, no target device. Keep loopback-only endpoints.
-        peer = "127.0.0.1"
         listener = await asyncio.start_server(lambda _, writer: writer.close(), peer, 0)
         async with listener:
             for protocol in ("tcp", "udp"):
                 for mode in ("up", "down", "both"):
                     with self.subTest(protocol=protocol, mode=mode), tempfile.TemporaryDirectory() as tmp:
-                        with socket.socket() as s:
+                        with socket.socket(family) as s:
                             s.bind((peer, 0))
                             port = s.getsockname()[1]
                         server = await asyncio.create_subprocess_exec("iperf3", "-s", "-1", "-B", peer, "-p", str(port),
@@ -239,6 +250,7 @@ class Observer(unittest.TestCase):
                             with patch.object(asyncio, "create_subprocess_exec", local):
                                 run = await bench.record(args)
                             self.assertNotIn(peer, json.dumps(run))
+                            self.assertEqual(run["plan"]["ip"], 4 if family == socket.AF_INET else 6)
                             self.assertFalse(summarize(run)["issues"])
                             self.assertEqual(await asyncio.wait_for(server.wait(), 3), 0)
                         finally:

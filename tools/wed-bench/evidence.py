@@ -198,11 +198,14 @@ def summarize(run):
     idle, load, cool = run["idle"], run["load"], run["cool"]
     require(len(idle) == plan["idle"] + 1 and len(load) == plan["seconds"] + 1
             and len(cool) == plan["cool"], "incomplete sampling window")
-    require(idle[-1] == load[0], "misaligned CPU sampling boundaries")
+    setup = load[0]["uptime"] - idle[-1]["uptime"]
+    require(0 <= setup <= 15, "invalid iperf3 setup window")
+    if abs(load[-1]["uptime"] - load[0]["uptime"] - plan["seconds"]) > 0.5:
+        issues.append("CPU sampling duration differs from workload")
     for group in (idle, load, [load[-1]] + cool):
         if any(not 0.5 <= b["uptime"] - a["uptime"] <= 1.5 for a, b in zip(group, group[1:])):
             issues.append("missed sample or stalled observer")
-    values = {"total_kib": idle[0]["MemTotal"]}
+    values = {"total_kib": idle[0]["MemTotal"], "setup_s": setup}
     for phase, rows in (("idle", idle), ("load", load), ("cool", cool)):
         require(all(0 < r["MemAvailable"] <= r["MemTotal"] == idle[0]["MemTotal"] for r in rows),
                 "invalid memory counters")
