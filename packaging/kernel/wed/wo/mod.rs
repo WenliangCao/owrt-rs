@@ -329,9 +329,12 @@ impl Rx {
             self.drain(state)?;
             bus.write(ACK, RX_INT)?;
             self.mask |= RX_INT;
-            // Recheck pending bits before unmasking RX. This closes the
-            // completion race between observing an empty ring and the ACK.
             state.schedule();
+        } else if self.ring.control(self.tail.wrapping_add(1)) & DONE != 0 {
+            // The peer may have published another completion before the ACK
+            // cleared the shared status bit. RX is unmasked now. Consume that
+            // descriptor without ACKing any subsequent notification.
+            self.drain(state)?;
         }
         Ok(())
     }

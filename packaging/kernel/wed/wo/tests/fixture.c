@@ -83,12 +83,14 @@ static void *irq_data;
 static size_t events, expected, checks, allocations, fail_at, live, peak, allocated, high_at;
 static size_t images, stats_calls, timeout_calls, masks, downloads, last_state_size;
 static bool rust, compare, capable = true, busy, no_reply, bad_reset, bad_boot;
+static bool post_during_ack;
 static bool stale_response, fail_notify, bad_image, no_irq, v3, emit_on_kick, invalid_tail;
 static u32 cursor, requests, responses, stats_value, irq_count;
 static struct mtk_wed_mcu_hdr last_hdr;
 static unsigned long jiffies;
 static void emit_irq(u32 bits);
 static void respond(void);
+static void post(u8 event, u16 seq, u16 flags, u32 len, u32 count);
 
 static void record(char type, u32 a, u32 b)
 {
@@ -146,8 +148,14 @@ static int regmap_write(struct regmap *r, u32 reg, u32 value)
 	r->regs[reg / 4] = value;
 	if (r == &ccif && reg == 0x0c)
 		tx_kick();
-	if (r == &ccif && reg == 0x14)
+	if (r == &ccif && reg == 0x14) {
+		if (post_during_ack) {
+			post_during_ack = false;
+			post(3, 0, 0, 56, 1);
+			ccif.regs[0x10 / 4] |= 2;
+		}
 		ccif.regs[0x10 / 4] &= ~value;
+	}
 	if (r == &ccif && reg == 0x18)
 		masks++;
 	return 0;
@@ -650,6 +658,24 @@ static void tx_batches(void)
 	detach();
 	puts("WO 100000 batched TX commands, in-flight descriptor and payload ownership OK");
 }
+/* Deliver another completion after the queue looks empty, before the RX
+ * channel ACK clears both notifications. Assume a coalescing status bit. */
+static void ack_race(void)
+{
+	prepare();
+	assert(!(rust ? mtk_wed_wo_init : orig_init)(&hw));
+	post(3, 0, 0, 56, 1);
+	post_during_ack = true;
+	emit_irq(2);
+	assert(!post_during_ack && !ccif.regs[0x10 / 4]);
+	assert(stats_calls == (rust ? 2 : 1));
+	printf("WO ACK race, %s handled %zu of 2 notifications before next IRQ\n",
+	       rust ? "Rust" : "C", stats_calls);
+	emit_irq(2);
+	assert(stats_calls == 2);
+	detach();
+}
+
 static void *sender(void *arg)
 {
 	for (unsigned int i = 0; i < 4096; i++)
@@ -737,8 +763,10 @@ static void failure_and_recovery(void)
 int main(void)
 {
 	differential();
+	ack_race();
 	rust = true;
 	differential();
+	ack_race();
 	failure_and_recovery();
 	tx_batches();
 	printf("WO %zu fixtures, Rust state %zu bytes, 4x4096 concurrent command submissions\n",
