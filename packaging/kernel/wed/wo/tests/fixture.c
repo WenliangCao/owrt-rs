@@ -567,7 +567,7 @@ static void post(u8 event, u16 seq, u16 flags, u32 len, u32 count)
 	assert(d->ctrl == (0x40000000u | (1504u << 16)));
 	struct map *m = resolve(d->buf0, true);
 	assert(!m->cpu);
-	memset(m->buf, 0, 1504);
+	memset(m->buf, 0, len < 1504 ? len : 1504);
 	struct mtk_wed_mcu_hdr h = { .cmd = event, .seq = seq, .flag = flags, .length = len };
 	memcpy(m->buf, &h, sizeof(h));
 	u32 words[6] = { count, 123, 456, 789, 101112, 131415 };
