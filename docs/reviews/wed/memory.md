@@ -30,6 +30,14 @@
 
 [补丁 922](../../../packaging/kernel/wed/mt76/optional/922-mt76-ax3000t-rx-fragments.patch)在 `rx_token_lock` 下使用原有 IDR。每个 ID 保存低两位为 00 的 RXWI 指针或 `xa_tag_pointer(ptr, 1)` 的直接片段。Linux 6.12 的 XArray 允许标记 1，避开内部节点标记 2。直接片段必须至少按 4 B 对齐，普通 RXWI 来自对齐的 `kzalloc`。回收不依赖设备当前的型号或版本。混合令牌、两个线程争取相同 ID、重复完成、先释放再重用 ID 都有离线用例。旧描述符在 ID 已重用后迟到仍需靠硬件停机协议排除，16 位 ID 不含代数。
 
+### 可选的运行时内存快照
+
+[诊断补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)在 `mt76` debugfs 目录增加只读 `rx-memory`。它使用 C/Rust 两套相同的 `mt76` 源码接口，读取 RX token 上限、IDR 中 RXWI 与直接片段的数量和 `ksize`、RXWI cache，以及 MAIN/BAND1 两个数据环的槽表、描述符、page-pool inflight、DMA 映射页和分配缓存。补丁默认不应用，也没有安装器或配置开关。`apply-diagnostic.sh` 只接受两个私有 source root，因此不会修改板端树。
+
+读取会在 `rx_token_lock` 下遍历活跃 ID，并在 `page_pool->dma_mapped` 的 RCU 读侧计数，时间复杂度随令牌数和映射页数增长。它只能在停止流量且没有 reset、detach 或 teardown 并发时读取一次，不能用于延迟、PPS 或吞吐采样。输出是分配账本的观测值，不等于整机可用内存。该接口依赖 Linux 6.12 的 `struct page_pool` 计数与 `dma_mapped` XArray、mt76 的 `rx_token_lock`、`rx_token`、`rxwi_cache` 和两个固定 RX 队列。改动这些字段布局或锁协议的 backport 必须重新编译和审查，不能把输出 ABI 视作稳定内核接口。
+
+在 Oracle 的 OpenWrt 25.12.6 配置 pair 中，补丁分别在 C `mt76/debugfs.o` 和 Rust `radio/debugfs.o` 的 ARM64 内核构建上下文通过实际编译。该结果只证明源代码和头文件兼容，尚未证明 AX3000T 上 debugfs 输出、锁争用或计数与设备硬件占用一致。真机验收需在原版和 Rust 等容量、同一停止窗口各读一次 `ieee80211/phy*/mt76/rx-memory`，把 RX token、两页池映射页和 `MemAvailable` 与 `/proc/buddyinfo`、`wed0/memory` 同时保存，并在卸载后确认页池与映射回到基线。
+
 [补丁 923](../../../packaging/kernel/wed/mt76/923-mt76-wed-rx-ordering.patch)先用 `READ_ONCE` 确认完成位，再以 `dma_rmb()` 排序 WED 数据和 TXFREE 环上后续的 token 与状态读取。v2 只检查 `DMA_DONE`，v3 TXFREE 还须看到 `M_DONE`。停止后清环无须等硬件。原有 IDR 锁和包数据同步都在读取 token 之后。主机测试把新 token 和状态延迟到屏障才发布，原版拿到旧值，候选版拿到新值。ARM64 两种候选布局的 `mt76_dma_rx_poll` 都生成 `dmb oshld`。这些结果仅验证控制流和指令。设备须先写完整描述符再交还所有权，屏障无法修复不遵守该顺序的设备，实机也需测量增加屏障的代价。
 
 IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 项需 `240+4+1=245` 个节点，5,118 项需 `80+2+1=83` 个。主机测试计数吻合。配对构建 `sizeof(struct xa_node)=576`，对应 141,120 和 47,808 B 的对象净大小。另有两个页池自己的 DMA 索引 XArray、延迟 RCU 回收、Slab 取整和每 CPU 统计。计数不能直接换算成整机可用内存。
