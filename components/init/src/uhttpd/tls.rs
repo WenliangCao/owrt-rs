@@ -31,10 +31,8 @@ fn prepare(cmd: &mut Command, s: &Section, unique_id: u32, key: &Path, cert: &Pa
     let s = Some(s);
     cmd.args(["-days", get(s, "days", "397"), "-newkey"]);
     if get(s, "key_type", "") == "ec" {
-        cmd.args(["ec", "-pkeyopt"]).arg(format!(
-            "ec_paramgen_curve:{}",
-            get(s, "ec_curve", "P-256")
-        ));
+        cmd.args(["ec", "-pkeyopt"])
+            .arg(format!("ec_paramgen_curve:{}", get(s, "ec_curve", "P-256")));
     } else {
         cmd.arg(format!("rsa:{}", get(s, "bits", "2048")));
     }
@@ -123,9 +121,7 @@ fn generate(s: &Section, key: &Path, cert: &Path) -> io::Result<()> {
     fs::hard_link(&tmp_key.path, key)?;
     if let Err(e) = fs::hard_link(&tmp_cert.path, cert) {
         let ours = fs::symlink_metadata(&tmp_key.path)?;
-        if fs::symlink_metadata(key)
-            .is_ok_and(|m| (m.dev(), m.ino()) == (ours.dev(), ours.ino()))
-        {
+        if fs::symlink_metadata(key).is_ok_and(|m| (m.dev(), m.ino()) == (ours.dev(), ours.ino())) {
             fs::remove_file(key)?;
         }
         return Err(e);

@@ -19,10 +19,7 @@ fn directory(path: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn credentials<'a>(
-    s: &'a Section,
-    sections: &'a [Section],
-) -> impl Iterator<Item = [&'a str; 3]> {
+fn credentials<'a>(s: &'a Section, sections: &'a [Section]) -> impl Iterator<Item = [&'a str; 3]> {
     list(s, "httpauth")
         .filter_map(|name| sections.iter().find(|row| row.name == name))
         .map(|row| ["prefix", "username", "password"].map(|key| get(Some(row), key, "")))
