@@ -6,7 +6,7 @@ mod leases;
 mod network;
 mod ports;
 pub use leases::reserve;
-pub(crate) use network::Snapshot as Network;
+pub(crate) use network::{Snapshot as Network, natural};
 
 use crate::bus::{Call, string};
 use crate::page::{Page, escape};

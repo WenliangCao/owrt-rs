@@ -59,48 +59,6 @@ impl Render<'_> {
         }
         out.push_str("</span>")
     }
-    fn network(&self, out: &mut String, id: &str, current: &str) {
-        let _ = write!(
-            out,
-            r#"<div id="{id}" class="cbi-dropdown" optional{} tabindex="0"><ul tabindex="-1">"#,
-            self.disabled
-        );
-        item(
-            out,
-            "",
-            current,
-            &format!("<em>{}</em>", self.page.t("unspecified")),
-        );
-        let mut interfaces: Vec<_> = self.form.networks().collect();
-        interfaces.sort_by_key(|(name, _)| *name);
-        for (name, device) in interfaces {
-            let label = if let Some(net) = self
-                .form
-                .data
-                .networks
-                .as_ref()
-                .filter(|_| !device.is_empty())
-            {
-                let (icon, title) = net.badge(self.page, device, true);
-                format!(r#"<img title="{title}" src="/luci-static/resources/icons/{icon}.svg">"#)
-            } else {
-                format!(
-                    r#"<em class="hide-close">{}</em><em class="hide-open">-</em>"#,
-                    self.page.t("(no interfaces attached)")
-                )
-            };
-            item(
-                out,
-                name,
-                current,
-                &format!(
-                    r#"<span class="ifacebadge">{}: {label}</span>"#,
-                    escape(name)
-                ),
-            );
-        }
-        dropdown_end(out, current);
-    }
     fn servers(&self, out: &mut String, id: &str) {
         let disabled = self.disabled;
         let _ = write!(out, r#"<div id="{id}" class="cbi-dynlist"{disabled}>"#);
@@ -168,7 +126,14 @@ impl Render<'_> {
                     r#"<div id="{id}" class="cbi-checkbox"><input id="widget.{id}" type="checkbox" value="1"{checked}{disabled}><label for="widget.{id}"></label></div>"#
                 );
             }
-            Widget::Network => self.network(out, id, current),
+            Widget::Network => network(
+                self.page,
+                disabled,
+                self.form.data.networks.as_ref(),
+                out,
+                id,
+                current,
+            ),
             Widget::Servers => self.servers(out, id),
         }
     }
@@ -201,39 +166,74 @@ impl Render<'_> {
         }
         out.push_str("</div></div>");
     }
-    fn actions(&self, out: &mut String) {
-        let disabled = self.disabled;
-        let _ = write!(
-            out,
-            r#"<div class="cbi-page-actions"><div class="cbi-dropdown btn cbi-button cbi-button-apply important"{disabled} tabindex="0"><ul tabindex="-1">"#
-        );
-        item(out, "0", "0", &self.page.t("Save & Apply"));
-        item(out, "1", "0", &self.page.t("Apply unchecked"));
-        dropdown_end(out, "0");
-        let _ = write!(
-            out,
-            r#" <button class="cbi-button cbi-button-save"{disabled}>{}</button> <button class="cbi-button cbi-button-reset"{disabled}>{}</button></div>"#,
-            self.page.t("Save"),
-            self.page.t("Reset")
-        );
-    }
 }
 
-pub(super) fn view(
-    page: &Page<'_>,
-    form: &Form<'_>,
-    now: i64,
-    token: &str,
-    writable: bool,
-) -> String {
-    let r = Render {
-        page,
-        form,
-        values: form.values(),
-        disabled: if writable { "" } else { " disabled" },
-        now,
-    };
-    let id = escape(form.id);
+pub(super) fn network(
+    page: &Page,
+    disabled: &str,
+    networks: Option<&super::Bindings>,
+    out: &mut String,
+    id: &str,
+    current: &str,
+) {
+    let _ = write!(
+        out,
+        r#"<div id="{id}" class="cbi-dropdown" optional{} tabindex="0"><ul tabindex="-1">"#,
+        disabled
+    );
+    item(
+        out,
+        "",
+        current,
+        &format!("<em>{}</em>", page.t("unspecified")),
+    );
+    let mut interfaces: Vec<_> = networks
+        .into_iter()
+        .flat_map(|net| net.bindings())
+        .collect();
+    // Never turn an existing binding into "all" if netifd is unavailable.
+    if !current.is_empty() && !interfaces.iter().any(|(name, _)| *name == current) {
+        interfaces.push((current, ""));
+    }
+    interfaces.sort_by(|a, b| overview::natural(a.0, b.0));
+    for (name, device) in interfaces {
+        let label = if let Some(net) = networks.filter(|_| !device.is_empty()) {
+            let (icon, title) = net.links.badge(page, device, true);
+            format!(r#"<img title="{title}" src="/luci-static/resources/icons/{icon}.svg">"#)
+        } else {
+            format!(
+                r#"<em class="hide-close">{}</em><em class="hide-open">-</em>"#,
+                page.t("(no interfaces attached)")
+            )
+        };
+        item(
+            out,
+            name,
+            current,
+            &format!(
+                r#"<span class="ifacebadge">{}: {label}</span>"#,
+                escape(name)
+            ),
+        );
+    }
+    dropdown_end(out, current);
+}
+pub(super) fn actions(page: &Page, disabled: &str, out: &mut String) {
+    let _ = write!(
+        out,
+        r#"<div class="cbi-page-actions"><div class="cbi-dropdown btn cbi-button cbi-button-apply important"{disabled} tabindex="0"><ul tabindex="-1">"#
+    );
+    item(out, "0", "0", &page.t("Save & Apply"));
+    item(out, "1", "0", &page.t("Apply unchecked"));
+    dropdown_end(out, "0");
+    let _ = write!(
+        out,
+        r#" <button class="cbi-button cbi-button-save"{disabled}>{}</button> <button class="cbi-button cbi-button-reset"{disabled}>{}</button></div>"#,
+        page.t("Save"),
+        page.t("Reset")
+    );
+}
+pub(super) fn messages(page: &Page) -> String {
     let messages = Json::Object(
         [
             "Save error",
@@ -252,7 +252,24 @@ pub(super) fn view(
         .map(|name| (name.to_owned(), crate::bus::string(page.lang.tr(name))))
         .collect(),
     );
-    let mut out=format!(r#"<div id="view" data-system data-token="{}" data-before="{}" data-messages="{}"><div id="cbi-system" class="cbi-map"><h2 name="content">{}</h2><div class="cbi-map-descr">{}</div><div id="cbi-system-system" class="cbi-section"><h3>{}</h3><ul class="cbi-tabmenu">"#,escape(token),escape(&r.values.to_compact()),escape(&messages.to_compact()),page.t("System"),page.t("Here you can configure the basic aspects of your device like its hostname or the timezone."),page.t("System Properties"));
+    escape(&messages.to_compact())
+}
+pub(super) fn view(
+    page: &Page<'_>,
+    form: &Form<'_>,
+    now: i64,
+    token: &str,
+    writable: bool,
+) -> String {
+    let r = Render {
+        page,
+        form,
+        values: form.values(),
+        disabled: if writable { "" } else { " disabled" },
+        now,
+    };
+    let id = escape(form.id);
+    let mut out=format!(r#"<div id="view" data-system data-token="{}" data-before="{}" data-messages="{}"><div id="cbi-system" class="cbi-map"><h2 name="content">{}</h2><div class="cbi-map-descr">{}</div><div id="cbi-system-system" class="cbi-section"><h3>{}</h3><ul class="cbi-tabmenu">"#,escape(token),escape(&r.values.to_compact()),messages(page),page.t("System"),page.t("Here you can configure the basic aspects of your device like its hostname or the timezone."),page.t("System Properties"));
     for tab in &form.tabs {
         let _ = write!(
             out,
@@ -279,7 +296,7 @@ pub(super) fn view(
         out.push_str("</div>");
     }
     out.push_str("</div></div></div>");
-    r.actions(&mut out);
+    actions(page, r.disabled, &mut out);
     out.push_str("</div>");
     out
 }

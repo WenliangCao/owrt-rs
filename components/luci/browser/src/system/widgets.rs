@@ -50,6 +50,20 @@ fn field_value(field: &Element) -> Result<JsValue, JsValue> {
 }
 
 fn dependencies(view: &Element) -> Result<(), JsValue> {
+    if view.has_attribute("data-access") {
+        for row in items(view, "[data-section-id]")? {
+            let Some(toggle) = row.query_selector("[data-name=_direct] input")? else {
+                continue;
+            };
+            let direct = checked(&toggle)?;
+            for (name, hidden) in [("DirectInterface", !direct), ("Interface", direct)] {
+                child(&row, &format!("[data-name={name}]"))?
+                    .class_list()
+                    .toggle_with_force("hidden", hidden)?;
+            }
+        }
+        return Ok(());
+    }
     let Some(toggle) = view.query_selector("[data-name=enabled] input")? else {
         return Ok(());
     };
@@ -68,16 +82,30 @@ fn dependencies(view: &Element) -> Result<(), JsValue> {
     Ok(())
 }
 
+fn fields(row: &Element) -> Result<JsValue, JsValue> {
+    let data = Object::new();
+    if let Some(id) = row.get_attribute("data-section-id") {
+        Reflect::set(&data, &"id".into(), &id.into())?;
+    }
+    for field in items(row, ".cbi-value[data-name]")? {
+        let name = attr(&field, "data-name")?;
+        if name != "_systime" {
+            Reflect::set(&data, &name.into(), &field_value(&field)?)?;
+        }
+    }
+    Ok(data.into())
+}
+
 impl Editor {
     pub(super) fn values(&self) -> Result<Value, JsValue> {
-        let data = Object::new();
-        for field in items(&self.view, ".cbi-value[data-name]")? {
-            let name = attr(&field, "data-name")?;
-            if name != "_systime" {
-                Reflect::set(&data, &name.into(), &field_value(&field)?)?;
+        if self.view.has_attribute("data-access") {
+            let rows = Array::new();
+            for row in items(&self.view, ".cbi-section-node[data-section-id]")? {
+                rows.push(&fields(&row)?);
             }
+            return Ok(Value(rows.into()));
         }
-        Ok(Value(data.into()))
+        Ok(Value(fields(&self.view)?))
     }
 
     fn mark(&self, input: &Element) -> Result<Option<String>, JsValue> {
@@ -107,8 +135,17 @@ impl Editor {
         Ok(None)
     }
 
-    pub(super) fn validate(&self) -> Result<Option<String>, JsValue> {
+    pub(super) fn validate(&self, remove: Option<&str>) -> Result<Option<String>, JsValue> {
         for input in items(&self.view, ".cbi-input-text")? {
+            if let Some(id) = remove
+                && input
+                    .closest("[data-section-id]")?
+                    .and_then(|e| e.get_attribute("data-section-id"))
+                    .as_deref()
+                    == Some(id)
+            {
+                continue;
+            }
             if let Some(message) = self.mark(&input)? {
                 return Ok(Some(message));
             }
@@ -142,6 +179,51 @@ impl Editor {
     }
 }
 
+fn select_network(menu: &Element, entry: &Element) -> Result<(), JsValue> {
+    if let Some(old) = menu.query_selector("li[selected]")? {
+        old.remove_attribute("selected")?;
+        old.remove_attribute("display")?;
+    }
+    entry.set_attribute("selected", "")?;
+    entry.set_attribute("display", "0")?;
+    let value = attr(entry, "data-value")?;
+    child(menu, "input")?.set_attribute("value", &value)?;
+    Reflect::set(menu, &"value".into(), &value.into())?;
+    Ok(())
+}
+
+// LuCI resets the map, not the whole page. Keep scroll, the selected
+// apply mode and the session journal. Hidden menu inputs have no browser
+// defaultValue separate from their current value, unlike text and flags.
+pub(super) fn reset_access(view: &Element) -> Result<(), JsValue> {
+    for input in items(view, ".cbi-map input:not([type=hidden])")? {
+        let (name, initial) = if input.get_attribute("type").as_deref() == Some("checkbox") {
+            ("checked", "defaultChecked")
+        } else {
+            ("value", "defaultValue")
+        };
+        Reflect::set(
+            &input,
+            &name.into(),
+            &Reflect::get(&input, &initial.into())?,
+        )?;
+        input.class_list().remove_1("cbi-input-invalid")?;
+        input.remove_attribute("data-tooltip")?;
+        input.remove_attribute("data-tooltip-style")?;
+    }
+    for menu in items(view, ".cbi-map .cbi-dropdown")? {
+        let initial = attr(&menu, "data-initial")?;
+        for choice in items(&menu, "li[data-value]")? {
+            if attr(&choice, "data-value")? == initial {
+                select_network(&menu, &choice)?;
+                break;
+            }
+        }
+        menu.class_list().remove_1("focus")?;
+    }
+    dependencies(view)
+}
+
 pub(super) fn network(menu: &Element, el: &Element) -> Result<(), JsValue> {
     if !menu.has_attribute("open") {
         return changes::open_dropdown(menu);
@@ -149,15 +231,7 @@ pub(super) fn network(menu: &Element, el: &Element) -> Result<(), JsValue> {
     let selection = el.closest("ul.dropdown li[data-value]")?;
     changes::fold(menu)?;
     if let Some(entry) = selection {
-        if let Some(old) = menu.query_selector("li[selected]")? {
-            old.remove_attribute("selected")?;
-            old.remove_attribute("display")?;
-        }
-        entry.set_attribute("selected", "")?;
-        entry.set_attribute("display", "0")?;
-        let value = attr(&entry, "data-value")?;
-        child(menu, "input")?.set_attribute("value", &value)?;
-        Reflect::set(menu, &"value".into(), &value.into())?;
+        select_network(menu, &entry)?;
         menu.class_list().add_1("focus")?;
     }
     Ok(())
@@ -295,6 +369,9 @@ pub(super) fn attach(editor: &Rc<Editor>) -> Result<(), JsValue> {
     let view = &editor.view;
     for menu in items(view, ".cbi-dropdown")? {
         let selected = value(&child(&menu, "input")?)?;
+        if view.has_attribute("data-access") {
+            menu.set_attribute("data-initial", &selected)?;
+        }
         Reflect::set(&menu, &"value".into(), &selected.into())?;
     }
     for name in ["keyup", "focusout"] {

@@ -9,6 +9,14 @@ use std::{
 const MAX_CONTENT: usize = 100 * 1024; // luci.http.HTTP_MAX_CONTENT
 pub const ROOT: &str = "/cgi-bin/luci";
 
+/// Fail fast rather than race another native edit. This lock belongs to
+/// one CGI executable inode; external UCI/file writers do not participate.
+pub fn edit_lock() -> Result<std::fs::File, Status> {
+    let guard = std::fs::File::open("/proc/self/exe").map_err(|_| Status::Unavailable)?;
+    guard.try_lock().map_err(|_| Status::Unavailable)?;
+    Ok(guard)
+}
+
 pub(crate) struct Request {
     pub method: String,
     pub path: String,

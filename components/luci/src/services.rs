@@ -115,8 +115,7 @@ impl Editor {
         let text = normalize(input)?;
         // Only serializes saves from this CGI. External changes, plugin
         // failures and a write with a lost reply are not atomic operations.
-        let guard = std::fs::File::open("/proc/self/exe").map_err(|_| Status::Unavailable)?;
-        guard.try_lock().map_err(|_| Status::Unavailable)?;
+        let _guard = crate::cgi::edit_lock()?;
         if self.revision(self.read(bus, session)?.as_deref()) != rev {
             return Err(Status::Bad);
         }

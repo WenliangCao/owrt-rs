@@ -13,37 +13,7 @@ use crate::{
 };
 use owrt_ubus::json::Json;
 
-#[derive(Default)]
-struct Delta {
-    remove: Vec<Json>,
-    set: Vec<(String, Json)>,
-}
-impl Delta {
-    fn change(&mut self, key: &str, old: Option<&Json>, value: Option<Json>) {
-        if value.as_ref() == old {
-            return;
-        }
-        match value {
-            Some(v) => self.set.push((key.to_owned(), v)),
-            None => self.remove.push(string(key)),
-        }
-    }
-}
-
-struct Target<'a> {
-    config: &'static str,
-    section: &'a str,
-    delta: Delta,
-}
-impl<'a> Target<'a> {
-    fn new(config: &'static str, section: &'a str) -> Self {
-        Self {
-            config,
-            section,
-            delta: Delta::default(),
-        }
-    }
-}
+use super::patch::Target;
 
 pub(super) struct Plan<'a> {
     core: Target<'a>,
@@ -175,23 +145,7 @@ impl Plan<'_> {
             rc(bus, s, "enable")?;
         }
         for target in &mut targets {
-            if target.delta.remove.is_empty() {
-                continue;
-            }
-            s.invoke(
-                bus,
-                "uci",
-                "delete",
-                [
-                    ("config", string(target.config)),
-                    ("section", string(target.section)),
-                    (
-                        "options",
-                        Json::Array(std::mem::take(&mut target.delta.remove)),
-                    ),
-                ],
-            )
-            .map_err(Status::Ubus)?;
+            target.delete_options(bus, s)?;
         }
         if self.create {
             let answer = s
@@ -215,20 +169,7 @@ impl Plan<'_> {
             }
         }
         for target in targets {
-            if target.delta.set.is_empty() {
-                continue;
-            }
-            s.invoke(
-                bus,
-                "uci",
-                "set",
-                [
-                    ("config", string(target.config)),
-                    ("section", string(target.section)),
-                    ("values", Json::Object(target.delta.set)),
-                ],
-            )
-            .map_err(Status::Ubus)?;
+            target.update(bus, s)?;
         }
         Ok(())
     }

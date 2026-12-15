@@ -146,8 +146,7 @@ pub fn reserve(
     // Two CGI processes can race after a double submission in separate
     // tabs. Lock our already-mapped immutable executable, not a path named
     // after the session or a persistent lockfile. A busy edit is not retried.
-    let guard = std::fs::File::open("/proc/self/exe").map_err(|_| Status::Unavailable)?;
-    guard.try_lock().map_err(|_| Status::Unavailable)?;
+    let _guard = crate::cgi::edit_lock()?;
     let cfg = s
         .invoke(bus, "uci", "get", [("config", string("dhcp"))])
         .map_err(Status::Ubus)?;

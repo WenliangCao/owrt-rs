@@ -78,6 +78,10 @@ impl Editor {
             return Ok(());
         }
         let token = attr(&self.view, "data-token")?;
+        let path = web_sys::window()
+            .ok_or(JsValue::NULL)?
+            .location()
+            .pathname()?;
         self.view.set_attribute("data-pending", "")?;
         button.set_attribute("disabled", "")?;
         button.class_list().add_1("spinning")?;
@@ -93,7 +97,7 @@ impl Editor {
             labels: self.labels.clone(),
         };
         let result = post(
-            PATH,
+            &path,
             &format!("token={token}&{body}"),
             30_000,
             move |code, reply| {
@@ -110,14 +114,22 @@ impl Editor {
     }
 
     fn save(&self, button: &Element, apply: Option<Action>) -> Result<(), JsValue> {
-        if let Some(problem) = self.validate()? {
+        let remove = button.get_attribute("data-remove");
+        if let Some(problem) = self.validate(remove.as_deref())? {
             return self.error(&problem);
         }
+        let action = if let Some(id) = remove {
+            format!("remove&section={}", String::from(encode_uri_component(&id)))
+        } else if button.has_attribute("data-add") {
+            "add".to_owned()
+        } else {
+            "save".to_owned()
+        };
         let before = String::from(encode_uri_component(&attr(&self.view, "data-before")?));
         let values = String::from(encode_uri_component(&self.values()?.compact()));
         self.request(
             button,
-            &format!("action=save&before={before}&values={values}"),
+            &format!("action={action}&before={before}&values={values}"),
             move |reply| changes::saved(&reply, apply),
         )
     }
@@ -143,9 +155,16 @@ impl Editor {
             if let Some(action) = changes::combo(&menu, el)? {
                 self.save(&menu, Some(action))?;
             }
-        } else if el.class_list().contains("cbi-button-save") {
+        } else if el.class_list().contains("cbi-button-save")
+            || el.has_attribute("data-add")
+            || el.has_attribute("data-remove")
+        {
             self.save(el, None)?;
         } else if el.class_list().contains("cbi-button-reset") {
+            if self.view.has_attribute("data-access") {
+                let _ = el.dyn_ref::<HtmlElement>().map(HtmlElement::blur);
+                return widgets::reset_access(&self.view);
+            }
             web_sys::window()
                 .ok_or(JsValue::NULL)?
                 .location()
@@ -204,6 +223,28 @@ fn tick(poll: &Rc<Poll>, view: &Element, input: &Element) -> Result<(), JsValue>
     result
 }
 
+fn bind(view: &Element) -> Result<Rc<Editor>, JsValue> {
+    let page = Rc::new(Editor {
+        view: view.clone(),
+        labels: Value(js_sys::JSON::parse(&attr(view, "data-messages")?)?),
+    });
+    let editor = page.clone();
+    listen(view, "click", move |e| {
+        if let Some(el) = target(&e) {
+            let _ = editor.click(&el);
+        }
+    })?;
+    widgets::attach(&page)?;
+    Ok(page)
+}
+
+pub(super) fn access(doc: &web_sys::Document) -> Result<(), JsValue> {
+    if let Some(view) = doc.query_selector("#view[data-access]")? {
+        bind(&view)?;
+    }
+    Ok(())
+}
+
 pub(super) fn attach(
     window: &Window,
     view: &Element,
@@ -216,17 +257,7 @@ pub(super) fn attach(
         .parse::<f64>()
         .map_err(|_| JsValue::NULL)?;
     let _ = show_time(&input, t);
-    let page = Rc::new(Editor {
-        view: view.clone(),
-        labels: Value(js_sys::JSON::parse(&attr(view, "data-messages")?)?),
-    });
-    let editor = page.clone();
-    listen(view, "click", move |e| {
-        if let Some(el) = target(&e) {
-            let _ = editor.click(&el);
-        }
-    })?;
-    widgets::attach(&page)?;
+    let page = bind(view)?;
     status::schedule(window, refresh, poll.clone(), 5000, move |_| {
         let _ = tick(&poll, &page.view, &input);
     })

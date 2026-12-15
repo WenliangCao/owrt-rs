@@ -46,7 +46,7 @@ pub fn invalid(name: &str, s: &str) -> Option<&'static str> {
     match name {
         "hostname" if !hostname(s) => Some("valid hostname"),
         "log_ip" | "server" if !host(s) => Some("valid hostname or IP address"),
-        "log_port" if !unsigned(s) || s.parse::<i32>().map_or(true, |n| n > 65535) => {
+        "log_port" | "Port" if !unsigned(s) || s.parse::<i32>().map_or(true, |n| n > 65535) => {
             Some("valid port value")
         }
         "log_size" | "zram_size_mb" if !unsigned(s) => Some("positive integer value"),

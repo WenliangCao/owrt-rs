@@ -391,6 +391,9 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     el.insert_before(&preview, list.next_sibling().as_ref())?;
     let rect = el.get_bounding_client_rect();
     el.set_attribute("open", "")?;
+    if let Some(field) = el.closest(".cbi-value-field")? {
+        field.class_list().add_1("cbi-dropdown-open")?;
+    }
     list.set_class_name("dropdown");
     let style = list.style();
     let viewport = window()?;
@@ -446,6 +449,9 @@ pub(super) fn fold(el: &Element) -> Result<(), JsValue> {
         end.remove_attribute("tabindex")?;
     }
     el.remove_attribute("open")?;
+    if let Some(field) = el.closest(".cbi-value-field")? {
+        field.class_list().remove_1("cbi-dropdown-open")?;
+    }
     el.dyn_ref::<HtmlElement>().ok_or(JsValue::NULL)?.focus()
 }
 

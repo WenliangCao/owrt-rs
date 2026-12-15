@@ -156,47 +156,55 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         }
         return Ok(Response::empty(Status::Ok).body(changes.indicator + &changes.dialog));
     }
-    if route.path == system::PATH {
-        if req.method == "POST" {
+    let access = system::access::Access::route(&route.path);
+    if req.method == "POST" && (route.path == system::PATH || access.is_some()) {
+        let response = if let Some(access) = access {
+            access.submit(req, &mut bus, &session, route.writable)?
+        } else {
             let response = system::submit(req, &mut bus, &session, route.writable)?;
             if req.posted("action") != Some("save") {
                 return Ok(response);
             }
-            let changes = changes::Review::checked(&page, &mut bus, &session, &settings)
-                .ok_or(Status::Unavailable)?;
-            return Ok(response.body(changes.indicator + &changes.dialog));
-        }
-        if req.value("clock") == Some("1") {
-            return system::time(&mut bus, &session);
-        }
+            response
+        };
+        let changes = changes::Review::checked(&page, &mut bus, &session, &settings)
+            .ok_or(Status::Unavailable)?;
+        return Ok(response.body(changes.indicator + &changes.dialog));
+    }
+    if route.path == system::PATH && req.value("clock") == Some("1") {
+        return system::time(&mut bus, &session);
     }
     if route.path == "admin/logout" {
         return session
             .logout(&mut bus, req)
             .map_err(|_| Status::Unavailable);
     }
-    let content = match route.path.as_str() {
-        system::PATH => system::view(&page, &mut bus, &session, route.writable)?,
-        channel::PATH => channel::view(&page, &mut bus, &session),
-        firewall::legacy::STANDALONE | firewall::legacy::COMPANION => {
-            firewall::legacy::view(&page, &mut bus, &session)
+    let content = if let Some(access) = access {
+        access.view(&page, &mut bus, &session, route.writable)?
+    } else {
+        match route.path.as_str() {
+            system::PATH => system::view(&page, &mut bus, &session, route.writable)?,
+            channel::PATH => channel::view(&page, &mut bus, &session),
+            firewall::legacy::STANDALONE | firewall::legacy::COMPANION => {
+                firewall::legacy::view(&page, &mut bus, &session)
+            }
+            firewall::NFT => firewall::view(&page, &session),
+            graph::LOAD | graph::BANDWIDTH | graph::WIRELESS | graph::CONNECTIONS => {
+                graph::render(&page, &route.path, &mut bus, &session)
+            }
+            "admin/status/routes" => routes::view(&page, &mut bus, &session, routes::Format::Text),
+            "admin/status/routesj" => routes::view(&page, &mut bus, &session, routes::Format::Json),
+            "admin/status/processes" => processes::view(&page, &mut bus, &session)?,
+            "admin/status/overview" => {
+                let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
+                overview::render(&page, &mut bus, &session, &board, &version, route.writable)
+            }
+            _ => match (editor, log) {
+                (Some(editor), _) => editor.view(&page, &mut bus, &session, route.writable)?,
+                (_, Some(log)) => log.view(&page, &mut bus, &session),
+                _ => return Err(Status::Unsupported),
+            },
         }
-        firewall::NFT => firewall::view(&page, &session),
-        graph::LOAD | graph::BANDWIDTH | graph::WIRELESS | graph::CONNECTIONS => {
-            graph::render(&page, &route.path, &mut bus, &session)
-        }
-        "admin/status/routes" => routes::view(&page, &mut bus, &session, routes::Format::Text),
-        "admin/status/routesj" => routes::view(&page, &mut bus, &session, routes::Format::Json),
-        "admin/status/processes" => processes::view(&page, &mut bus, &session)?,
-        "admin/status/overview" => {
-            let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
-            overview::render(&page, &mut bus, &session, &board, &version, route.writable)
-        }
-        _ => match (editor, log) {
-            (Some(editor), _) => editor.view(&page, &mut bus, &session, route.writable)?,
-            (_, Some(log)) => log.view(&page, &mut bus, &session),
-            _ => return Err(Status::Unsupported),
-        },
     };
     if req.method == "GET" && req.value("poll") == Some("1") {
         return Ok(Response::empty(Status::Ok).body(content));

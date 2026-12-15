@@ -104,7 +104,7 @@ impl Snapshot {
 
 /// Numeric runs are compared as arbitrary-length integers; a long interface
 /// suffix cannot wrap into an unrelated sort key.
-pub(super) fn natural(mut a: &str, mut b: &str) -> Ordering {
+pub(crate) fn natural(mut a: &str, mut b: &str) -> Ordering {
     while !a.is_empty() && !b.is_empty() {
         let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
         let (na, nb) = (digits(a), digits(b));

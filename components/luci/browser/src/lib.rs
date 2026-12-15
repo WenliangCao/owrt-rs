@@ -140,6 +140,7 @@ pub fn start() -> Result<(), JsValue> {
     tooltip::activate(&doc)?;
     processes::activate(&doc)?;
     services::activate(&window, &doc)?;
+    system::access(&doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {
         tabs::attach(&window, route)?;

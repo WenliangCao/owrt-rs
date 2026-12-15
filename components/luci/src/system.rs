@@ -1,7 +1,11 @@
 //! System Properties. Keep the two UCI packages in the caller's rpcd
 //! session. Rendering, validation and staging share one set of fields.
+pub mod access;
+mod bindings;
+use bindings::Bindings;
 mod check;
 mod edit;
+mod patch;
 mod render;
 mod schema;
 
@@ -21,7 +25,7 @@ struct Source {
     luci: Json,
     features: Json,
     zones: Json,
-    networks: Option<crate::overview::Network>,
+    networks: Option<Bindings>,
     daemon: Option<bool>,
 }
 
@@ -41,20 +45,29 @@ fn flag(object: &Json, key: &str) -> bool {
     matches!(object.get(key), Some(Json::Bool(true) | Json::Int(1)))
 }
 
+fn package(bus: &mut impl Call, s: &Session, name: &str) -> Result<Json, Status> {
+    let reply = s
+        .invoke(bus, "uci", "get", [("config", string(name))])
+        .map_err(Status::Ubus)?;
+    let Json::Object(parts) = reply else {
+        return Err(Status::Unavailable);
+    };
+    parts
+        .into_iter()
+        .find_map(|(k, v)| (k == "values" && matches!(v, Json::Object(_))).then_some(v))
+        .ok_or(Status::Unavailable)
+}
+
+fn input(req: &Request, name: &str) -> Result<Json, Status> {
+    req.posted(name)
+        .and_then(|v| owrt_ubus::json::parse_unique(v.as_bytes()).ok())
+        .ok_or(Status::Bad)
+}
+
 impl Source {
     fn read(bus: &mut impl Call, s: &Session) -> Result<Self, Status> {
-        let mut package = |name: &str| {
-            let reply = s
-                .invoke(bus, "uci", "get", [("config", string(name))])
-                .map_err(Status::Ubus)?;
-            reply
-                .get("values")
-                .filter(|x| matches!(x, Json::Object(_)))
-                .cloned()
-                .ok_or(Status::Unavailable)
-        };
-        let system = package("system")?;
-        let luci = package("luci")?;
+        let system = package(bus, s, "system")?;
+        let luci = package(bus, s, "luci")?;
         // The getFeatures permission is a separate ACL. A read-only
         // system profile can lack it; do not invent optional sections.
         let features = match s.invoke(bus, "luci", "getFeatures", []) {
@@ -69,7 +82,7 @@ impl Source {
             .invoke(bus, "rc", "list", [("name", string("sysntpd"))])
             .map_err(Status::Ubus)?;
         let daemon = rc.get("sysntpd").map(|item| flag(item, "enabled"));
-        let networks = flag(&features, "sysntpd").then(|| crate::overview::Network::links(bus, s));
+        let networks = flag(&features, "sysntpd").then(|| Bindings::read(bus, s));
         Ok(Self {
             system,
             luci,
@@ -157,16 +170,10 @@ pub fn submit(
             if !s.has(bus, "uci", "system", "write") || !s.has(bus, "uci", "luci", "write") {
                 return Err(Status::Forbidden);
             }
-            let supplied = |k: &str| {
-                req.posted(k)
-                    .and_then(|v| owrt_ubus::json::parse_unique(v.as_bytes()).ok())
-                    .ok_or(Status::Bad)
-            };
-            let before = supplied("before")?;
-            let values = supplied("values")?;
+            let before = input(req, "before")?;
+            let values = input(req, "values")?;
             // Do not race another native editor or retry ambiguous writes.
-            let guard = std::fs::File::open("/proc/self/exe").map_err(|_| Status::Unavailable)?;
-            guard.try_lock().map_err(|_| Status::Unavailable)?;
+            let _guard = crate::cgi::edit_lock()?;
             let source = Source::read(bus, s)?;
             let form = Form::new(&source)?;
             let edits = edit::plan(&form, &before, &values)?;
