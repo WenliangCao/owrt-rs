@@ -1,0 +1,44 @@
+# WED 停机、错误恢复与 DMA 回收
+
+Oracle 上 1,087 条 C/Rust 轨迹通过。它们验证[停机和复位代码](../../../packaging/kernel/wed/reset.rs)在给定反馈下发出的操作、顺序、等待参数和缓冲区处理。AX3000T 的真实复位完成时间、硬件写回边界和故障恢复率仍待测量。
+
+## 我现在的模型
+
+`恢复总时间 ≈ WLAN 停队列 + 固件握手 + 各 DMA 引擎停机与复位 + 重建队列 + WLAN 恢复`。Linux 6.12.112 中每次 WED 忙位轮询的间隔上限是 15 ms，超时为 1.5 s。WDMA 忙位最多等 10 ms，自清零复位位最多等 1 ms，卸载时 WO 状态每 100 µs 轮询、超时为 2 s。这些是传给 Linux 轮询函数的参数，实际挂钟时间还受调度和最后一次读取影响。不能拿单项超时推断恢复总耗时。
+
+* 以太网 `mtk_wed_fe_reset` 逐个等待 `wlan.reset`。mt7915 在 `mt7915_mmio_wed_reset` 发起 L1 恢复、暂时释放 RTNL 并等待 `wed_reset`，预算为 20 s。工作线程在 `mt7915_dma_reset` 调用 WED 的 `reset_dma`，随后关闭 WLAN DMA。`mt76_wed_dma_reset` 发出 `wed_reset`，等待以太网侧 `wed_reset_complete`，预算为 3 s。WED 恢复路径不能再等以太网调用者持有的注册锁。
+* `mt7915_mac_reset_work` 的局部恢复会先停 WED。完整重启经 `mt7915_mac_restart` 直接进入 `mt7915_dma_reset`。两个入口都禁用工作线程与 NAPI，但这两个动作本身不能证明总线主设备已停止。`stop` 只禁用 DMA 和中断，保留池与队列。`running` 清零用于表示未运行，不能单独授权回收。
+* TX 方向依次处理 WED TX、外部 WDMA RX、TX token 和缓冲区管理器、WPDMA。RX 方向需要 WO 的 `SER_RESET` 应答，然后处理 WPDMA RX、RRO 与路由队列、外部 WDMA TX、WED RX 和 RX 缓冲区管理器。v1 没有 RX 加速，v2 有 RX，v3 由 `hw_rro` 决定。AX3000T 的 MT7981 走 v2。v3 的预取和写回引擎跨方向共享，两个方向都须关闭并轮询，清 FIFO 时只操作请求的方向。
+
+### 与 C 的故意差异
+
+| 调用点 | C 参考 | Rust 采用的回收条件 |
+| --- | --- | --- |
+| `reset_dma` 的 TX 描述符 | 在 DMA 关闭前写描述符 | 等 TX 路径停机及必要的块复位完成后再写。期间任一步缺少确认都不重写 TX 描述符 |
+| `reset_dma` 的 RX 缓冲区 | 多处忙位超时只记日志。WO 状态命令失败时内层返回，外层 `void` 忽略结果 | 继续尝试关闭其余引擎。仅在所有必要确认和 WO `ENABLE` 应答成功后重置 RX 描述符和回收池。内部返回负 errno |
+| v3 `hw_rro` 页 | `mtk_wed_free_rx_buffer` 内部释放页，`mtk_wed_rx_reset` 随后还调用一次页释放 | 仅由 `free_rx_buffer` 释放，按同一持有关系回收一次 |
+| 卸载时 WO 禁用消息提交失败 | 跳过 CPU 复位 | 仍执行 CPU 停机。消息失败或没有 `DISABLE_DONE` 记告警。只有 CPU 复位读回成功，并且 WDMA 和 WED 都已确认，才向调用者报告成功 |
+
+索引复位和块复位的选择沿用原寄存器顺序。若忙位有明确的对应块复位且复位获确认，可继续。独立的外部 WDMA、v3 预取或写回、RRO 页和指示命令、WDMA 中断代理或被采样的 WPDMA 状态，均不能由另一个复位域的成功覆盖。一个可重放反例是 v3 的 WDMA RX 引擎空闲、首个预取轮询超时。若用一个布尔值同时决定寄存器分支和释放资格，就会让 WED 选择错误的块复位。`WdmaIdle` 保留引擎和流水线两项观察，前者决定分支，两者共同决定回收。
+
+边界在 `mtk_wed_ops`。`reset_dma` 与 `start` 对 mt76 是 `void`。mt7915 在 WED 回调之前已开始清理其队列，之后仍会走 FE 完成通知、队列重建和启用。WED 驱动必须拒绝在未确认停机的环上重新配置 DMA。即使 WED 保留自己的页，这个局部性质也不足以证明 mt76 对外部页与 TX-free 队列的处理安全。若真实故障中存在迟到写回，需同时修改调用方的失败协议，禁止部署该版本。
+
+## 重放
+
+在 Oracle 或 CI 的仓库根目录执行。`LINUX` 指向应用 OpenWrt 25.12.6 补丁后的原始 `linux-6.12.112`，在替换 WED 前保留该输入。
+
+```sh
+python3 packaging/kernel/wed/tests/reset/run.py "$LINUX"
+```
+
+[测试脚本](../../../packaging/kernel/wed/tests/reset/run.py)校验参考文件 SHA-256，直接提取 C 函数，用 GCC 15.2.0 和 UBSan 编译。Rust 侧直接使用生产 `reset.rs`，在 Oracle 上用 rustc 1.100.1、`-Dwarnings`、`panic=abort` 运行。夹具记录 WED、WDMA 和 mirror 操作，对 C 轮询谓词逐位扰动得到掩码，比较期望值、延时、超时、WO 指令和资源转移。测试显式处理上表的差异，其他轨迹必须逐项相同。
+
+覆盖 v1、v2、v3 有无硬件 RRO，普通停机、去初始化、单独 WDMA RX 复位、系统错误恢复、WO 卸载。对正常路径每个轮询注入超时，在实际走到的后继路径上再枚举一个超时，另有全超时、两条 WDMA RX 环存在性组合、token FIFO 读至第 100 次、WO 消息失败与 CPU 停机失败。MMIO 读写和 WO 应答由主机提供。测试没有模拟总线时序、IRQ 竞争、页池和固件执行。
+
+## 下一轮要裁决什么
+
+按照[台架验收流程](qualification.md)另行取得设备操作授权并核实救援路径后，依次测 C、Rust 等容量和 Rust 实验容量。每轮同时记录恢复时间、WO 错误、DMA 告警、RX 池与 token 归还、PPE 和 WED 计数恢复。保留同一固件的 A/A 以估计波动。
+
+1. 在持续双向流量下分别触发 L1、完整 WLAN 重启和 FE 恢复，记录两个 completion 的时间戳，以及首个成功包、首个硬件转发包的时间。检查 RTNL 与注册锁等待、超过 20 s 或 3 s 的事件，以及跨次残留的 completion。
+2. 在带 DMA API 检查和内存诊断的试验内核中，逐个延迟 WDMA 写回、WO 应答和自清零位。确认失败后没有新环地址发布、旧页释放或继续启动，检查 mt76 的 `rx_token`、TX-free 与 `page_pool` 是否仍含在途页。记录被隔离字节数和再附着结果，隔离成本计入峰值。
+3. 反复执行停启、恢复、卸载与重新附着，监测重复释放、页引用、描述符泄漏、迟到任务和硬件回退。若内存未回到 A/A 噪声范围，先按分配来源核对持有者，再继续降低容量。v3 独有的页管理还需对应平台验证。
