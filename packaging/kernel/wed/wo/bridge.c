@@ -164,7 +164,7 @@ static_assert(PAGE_SIZE / FRAG_BYTES >= 2 && PAGE_SIZE / FRAG_BYTES <= 255);
 
 u8 *wed_wo_page(bool large, u8 *slots)
 {
-	gfp_t gfp = GFP_KERNEL | GFP_DMA32 | __GFP_ZERO;
+	gfp_t gfp = GFP_KERNEL | GFP_DMA32;
 	struct page *page = NULL;
 
 	/* Match Linux's page fragment allocator: speculative high order,

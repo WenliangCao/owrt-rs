@@ -267,7 +267,7 @@ impl Fragments {
     fn map<const RX: bool>(&mut self, bus: &Bus, remaining: usize) -> Result<(*mut u8, u32), i32> {
         let new = self.next.is_null();
         if new {
-            // SAFETY: Linux returns a zeroed page and the number of disjoint
+            // SAFETY: the page allocator returns the number of disjoint
             // aligned STRIDE-byte ranges it can hold. Exclusive access here.
             self.next = unsafe { wed_wo_page(remaining >= 16, &mut self.left) };
             if self.next.is_null() {

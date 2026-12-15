@@ -333,7 +333,10 @@ static void *frag(size_t len)
 	assert(len == (rust ? 1536 : 1504));
 	if (++allocations == fail_at)
 		return NULL;
-	return calloc(1, len);
+	u8 *data = malloc(len);
+	assert(data);
+	memset(data, 0xa5, len);
+	return data;
 }
 #define page_frag_alloc(c,len,f) frag(len)
 #define page_frag_alloc_align(c,len,f,a) frag(len)
@@ -356,8 +359,9 @@ static struct page *alloc_pages(gfp_t flags, unsigned int order)
 		p->refs = 1;
 		page_refs++;
 		p->size = PAGE_SIZE << order;
-		p->data = calloc(1, p->size);
+		p->data = malloc(p->size);
 		assert(p->data);
+		memset(p->data, 0xa5, p->size);
 		return p;
 	}
 	abort();

@@ -127,6 +127,7 @@ static struct page *take_page(gfp_t gfp, unsigned int order)
 	page = alloc_pages(gfp, order);
 
 	if (page) {
+		memset(page_address(page), 0xa5, page_size(page));
 		allocated_pages += 1UL << compound_order(page);
 		page_refs++;
 	}
