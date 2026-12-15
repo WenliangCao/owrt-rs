@@ -1,0 +1,129 @@
+--- a/include/linux/soc/mediatek/mtk_wed.h
++++ b/include/linux/soc/mediatek/mtk_wed.h
+@@ -11,6 +11,9 @@
+ #define MTK_WED_TX_QUEUES		2
+ #define MTK_WED_RX_QUEUES		2
+ #define MTK_WED_RX_PAGE_QUEUES		3
++
++#include <linux/soc/mediatek/wed_profile.h>
++extern bool mtk_wed_ax3000t_profile(u32 ring, u32 npkt);
+ 
+ #define WED_WO_STA_REC			0x6
+ 
+@@ -95,6 +98,7 @@
+ 	/* used by wlan driver */
+ 	u32 rev_id;
+ 
++	int last_error;
+ 	struct mtk_wed_ring tx_ring[MTK_WED_TX_QUEUES];
+ 	struct mtk_wed_ring rx_ring[MTK_WED_RX_QUEUES];
+ 	struct mtk_wed_ring txfree_ring;
+@@ -106,7 +110,7 @@
+ 
+ 	struct {
+ 		int size;
+-		struct mtk_wed_buf *pages;
++		struct page *first;
+ 		struct mtk_wdma_desc *desc;
+ 		dma_addr_t desc_phys;
+ 	} tx_buf_ring;
+@@ -125,7 +129,7 @@
+ 
+ 	struct {
+ 		int size;
+-		struct mtk_wed_buf *pages;
++		struct page *first;
+ 		struct mtk_wed_bm_desc *desc;
+ 		dma_addr_t desc_phys;
+ 	} hw_rro;
+@@ -157,6 +161,7 @@
+ 		bool hif2;
+ 
+ 		u16 token_start;
++		u16 ax_rx_ring_size;
+ 		unsigned int nbuf;
+ 		unsigned int rx_nbuf;
+ 		unsigned int rx_npkt;
+@@ -247,6 +252,15 @@
+ #endif
+ 
+ 	return ret;
++}
++
++static inline int mtk_wed_device_error(struct mtk_wed_device *dev)
++{
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	return READ_ONCE(dev->last_error);
++#else
++	return 0;
++#endif
+ }
+ 
+ static inline bool mtk_wed_get_rx_capa(struct mtk_wed_device *dev)
+--- a/drivers/net/ethernet/mediatek/mtk_wed.h
++++ b/drivers/net/ethernet/mediatek/mtk_wed.h
+@@ -185,6 +185,8 @@
+ void mtk_wed_exit(void);
+ int mtk_wed_flow_add(int index);
+ void mtk_wed_flow_remove(int index);
++void mtk_wed_bind_lock(void);
++void mtk_wed_bind_unlock(void);
+ void mtk_wed_fe_reset(void);
+ void mtk_wed_fe_reset_complete(void);
+ #else
+@@ -206,6 +208,8 @@
+ {
+ }
+ 
++static inline void mtk_wed_bind_lock(void) {}
++static inline void mtk_wed_bind_unlock(void) {}
+ static inline void mtk_wed_fe_reset(void)
+ {
+ }
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.c
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
+@@ -4710,6 +4710,7 @@
+ 	u32 val;
+ 	int i;
+ 
++	mtk_wed_bind_lock();
+ 	rtnl_lock();
+ 	set_bit(MTK_RESETTING, &eth->state);
+ 
+@@ -4768,6 +4769,7 @@
+ 	mtk_wed_fe_reset_complete();
+ 
+ 	rtnl_unlock();
++	mtk_wed_bind_unlock();
+ }
+ 
+ static int mtk_free_dev(struct mtk_eth *eth)
+--- a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
+@@ -489,8 +489,10 @@
+ 		return err;
+ 
+ 	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
+-	if (!entry)
+-		return -ENOMEM;
++	if (!entry) {
++		err = -ENOMEM;
++		goto free;
++	}
+ 
+ 	entry->cookie = f->cookie;
+ 	memcpy(&entry->data, &foe, sizeof(entry->data));
+--- a/drivers/net/ethernet/mediatek/Makefile
++++ b/drivers/net/ethernet/mediatek/Makefile
+@@ -5,9 +5,8 @@
+ 
+ obj-$(CONFIG_NET_MEDIATEK_SOC) += mtk_eth.o
+ mtk_eth-y := mtk_eth_soc.o mtk_eth_path.o mtk_ppe.o mtk_ppe_debugfs.o mtk_ppe_offload.o
+-mtk_eth-$(CONFIG_NET_MEDIATEK_SOC_WED) += mtk_wed.o mtk_wed_mcu.o mtk_wed_wo.o
+-ifdef CONFIG_DEBUG_FS
+-mtk_eth-$(CONFIG_NET_MEDIATEK_SOC_WED) += mtk_wed_debugfs.o
++ifdef CONFIG_NET_MEDIATEK_SOC_WED
++include $(src)/wed_rs/wed.mk
+ endif
+ obj-$(CONFIG_NET_MEDIATEK_SOC_WED) += mtk_wed_ops.o
+ obj-$(CONFIG_NET_MEDIATEK_STAR_EMAC) += mtk_star_emac.o
