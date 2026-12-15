@@ -30,6 +30,7 @@
 | [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段；另见 [0044](0044-native-ujail.md) 独立原生 ujail（默认关闭） | 有效 |
 | [0025](0025-set-password-needs-both-arguments.md) | `luci.setPassword` 缺参数时拒绝执行 | 有效 |
 | [0054](0054-rpcd-luci-exec.md) | LuCI RPC 直接传 argv，挂载探测失败保留配置 | 候选 |
+| [0056](0056-rpcd-luci-data.md) | LuCI 版本和时区导出为独立数据；按类型解析 UCI | 候选 |
 | [0026](0026-readded-radio-starts-again.md) | 拆除期间重新加回的 radio 自动启动 | 有效 |
 | [0027](0027-changed-route-is-not-deleted.md) | 增减选项后不再误删静态路由 | 有效 |
 | [0031](0031-resource-admission.md) | 后台工作与同步回复的资源准入及过载错误 | 有效 |

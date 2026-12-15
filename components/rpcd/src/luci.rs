@@ -482,7 +482,8 @@ fn process_list() -> Vec<Json> {
 
 // ----------------------------------------------------------- methods
 
-fn get_version() -> Json {
+#[cfg(not(feature = "native-luci-data"))]
+fn get_version() -> Result<Json, i32> {
     let text = readfile("/usr/share/ucode/luci/version.uc").unwrap_or_default();
     let grab = |key: &str| -> Json {
         let Some(i) = text.find(&format!("{key} = '")) else {
@@ -491,10 +492,10 @@ fn get_version() -> Json {
         let rest = &text[i + key.len() + 4..];
         rest.find('\'').map(|e| s(&rest[..e])).unwrap_or(Json::Null)
     };
-    obj(vec![
+    Ok(obj(vec![
         ("revision", grab("revision")),
         ("branch", grab("branch")),
-    ])
+    ]))
 }
 
 fn get_init_list(args: &Json) -> Json {
@@ -585,36 +586,62 @@ fn set_localtime(args: &Json) -> Json {
     result(provided.map(Json::Int).unwrap_or(Json::Null))
 }
 
-fn get_timezones() -> Json {
-    let _tz = readfile("/etc/TZ");
-    let zn = Command::new("uci")
-        .args(["-q", "get", "system.@system[0].zonename"])
-        .output()
-        .ok()
-        .map(|o| trim(&String::from_utf8_lossy(&o.stdout)).to_owned())
-        .filter(|z| !z.is_empty());
-    let text = readfile("/usr/share/ucode/luci/zoneinfo.uc").unwrap_or_default();
-    let mut out: Vec<(String, Json)> = Vec::new();
-    for line in text.lines() {
-        let t = trim(line);
-        let Some(rest) = t.strip_prefix('\'') else {
-            continue;
-        };
-        let Some(q) = rest.find('\'') else { continue };
-        let zone = &rest[..q];
-        let after = &rest[q + 1..];
-        let Some(vs) = after.find('\'') else { continue };
-        let val = &after[vs + 1..];
-        let Some(ve) = val.find('\'') else { continue };
-        let tzstring = &val[..ve];
-        let mut o = vec![("tzstring", s(tzstring))];
-        if zn.as_deref() == Some(zone) {
-            o.push(("active", Json::Bool(true)));
-        }
-        out.push((zone.to_owned(), obj(o)));
+/// Like cursor().get("system", "@system[0]", "zonename"), including
+/// saved deltas. The CLI would flatten lists and strip significant bytes.
+fn zone_name(package: &owrt_uci::Package) -> Option<&[u8]> {
+    let section = package
+        .sections
+        .iter()
+        .find(|section| section.ty == "system")?;
+    match &section.options[section.find_option("zonename")?].value {
+        owrt_uci::OptionValue::Str(value) => Some(value),
+        owrt_uci::OptionValue::List(_) => None,
     }
-    Json::Object(out)
 }
+
+fn timezones(zones: impl Iterator<Item = (String, Json)>) -> Result<Json, i32> {
+    let mut ctx = owrt_uci::Context::new();
+    let active = owrt_uci::file::load(&mut ctx, "system")
+        .ok()
+        .and_then(|index| zone_name(&ctx.root[index]));
+    zone_rows(zones, active)
+}
+
+fn zone_rows(
+    zones: impl Iterator<Item = (String, Json)>,
+    active: Option<&[u8]>,
+) -> Result<Json, i32> {
+    zones
+        .map(|(name, tz)| {
+            if name.is_empty() || tz.as_str().is_none_or(str::is_empty) {
+                return Err(status::NO_DATA);
+            }
+            let mut fields = vec![("tzstring", tz)];
+            if active == Some(name.as_bytes()) {
+                fields.push(("active", Json::Bool(true)));
+            }
+            Ok((name, obj(fields)))
+        })
+        .collect::<Result<_, _>>()
+        .map(Json::Object)
+}
+
+#[cfg(not(feature = "native-luci-data"))]
+fn get_timezones() -> Result<Json, i32> {
+    let text = readfile("/usr/share/ucode/luci/zoneinfo.uc").unwrap_or_default();
+    timezones(text.lines().filter_map(|line| {
+        let (name, rest) = trim(line).strip_prefix('\'')?.split_once('\'')?;
+        let (_, rest) = rest.split_once('\'')?;
+        let (tz, _) = rest.split_once('\'')?;
+        Some((name.to_owned(), s(tz)))
+    }))
+}
+
+#[cfg(feature = "native-luci-data")]
+#[path = "luci_data.rs"]
+mod data;
+#[cfg(feature = "native-luci-data")]
+use data::{get_timezones, get_version};
 
 fn lsdir(path: &str) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(path)
@@ -1323,12 +1350,12 @@ pub fn call(ctx: &Ctx, method: &str, raw: &[u8]) -> Result<Option<Json>, i32> {
     validate(method, raw)?;
     let args = fields_to_json(raw).map_err(|_| status::INVALID_ARGUMENT)?;
     let out = match method {
-        "getVersion" => get_version(),
+        "getVersion" => get_version()?,
         "getInitList" => get_init_list(&args),
         "setInitAction" => set_init_action(&args),
         "getUnixtime" => result(Json::Int(now())),
         "setLocaltime" => set_localtime(&args),
-        "getTimezones" => get_timezones(),
+        "getTimezones" => get_timezones()?,
         "getLEDs" => get_leds(),
         "getUSBDevices" => get_usb_devices(),
         "getConntrackHelpers" => get_conntrack_helpers(),
@@ -1498,5 +1525,41 @@ mod tests {
             }
         }
         assert_eq!(validate("not-a-method", &[]), Err(status::METHOD_NOT_FOUND));
+    }
+}
+
+#[cfg(test)]
+mod timezone_tests {
+    use super::*;
+
+    #[test]
+    fn no_trim_or_stringification_of_config_values() {
+        let rows = || {
+            [
+                ("Europe/London".to_owned(), s("GMT0BST,M3.5.0/1,M10.5.0")),
+                ("Europe/Berlin".to_owned(), s("CET-1CEST,M3.5.0,M10.5.0/3")),
+            ]
+            .into_iter()
+        };
+        for zone in [
+            None,
+            Some(b" Europe/Berlin ".as_slice()),
+            Some(b"Europe/Berlin\xff"),
+        ] {
+            let result = zone_rows(rows(), zone).unwrap();
+            assert!(result.get("Europe/Berlin").unwrap().get("active").is_none());
+        }
+        let result = zone_rows(rows(), Some(b"Europe/Berlin")).unwrap();
+        assert_eq!(
+            result.get("Europe/Berlin").unwrap().get("active"),
+            Some(&Json::Bool(true))
+        );
+        assert!(result.get("Europe/London").unwrap().get("active").is_none());
+        for bad in [Json::Null, Json::Bool(true), s("")] {
+            assert_eq!(
+                zone_rows(rows().chain([("bad".to_owned(), bad)]), None),
+                Err(status::NO_DATA)
+            );
+        }
     }
 }
