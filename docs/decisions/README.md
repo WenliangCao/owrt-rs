@@ -62,3 +62,4 @@
 | [0074](0074-luci-leds.md) | LuCI LED 配置、会话与驱动边界 | 仅隔离验证 |
 | [0075](0075-luci-mounts.md) | LuCI 挂载点、即时操作与配置日志 | 仅隔离验证 |
 | [0076](0076-luci-flash.md) | LuCI 备份、更新文件与一次性审查 | 仅隔离验证 |
+| [0077](0077-luci-attended-config.md) | LuCI 值守式升级配置、分组字段及会话日志 | 仅隔离验证 |

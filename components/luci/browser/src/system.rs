@@ -164,9 +164,9 @@ impl Editor {
         {
             self.save(el, None)?;
         } else if el.class_list().contains("cbi-button-reset") {
-            if self.view.has_attribute("data-access") {
+            if self.view.has_attribute("data-sections") {
                 let _ = el.dyn_ref::<HtmlElement>().map(HtmlElement::blur);
-                return widgets::reset_access(&self.view);
+                return widgets::reset_sections(&self.view);
             }
             web_sys::window()
                 .ok_or(JsValue::NULL)?
@@ -238,8 +238,8 @@ fn bind(view: &Element) -> Result<Rc<Editor>, JsValue> {
     Ok(page)
 }
 
-pub(super) fn access(doc: &web_sys::Document) -> Result<(), JsValue> {
-    if let Some(view) = doc.query_selector("#view[data-access]")? {
+pub(super) fn sections(doc: &web_sys::Document) -> Result<(), JsValue> {
+    if let Some(view) = doc.query_selector("#view[data-sections]")? {
         bind(&view)?;
     } else if let Some(view) = doc.query_selector("#view[data-leds],#view[data-mounts]")? {
         dialog::attach(doc, &view)?;

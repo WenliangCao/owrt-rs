@@ -50,7 +50,7 @@ fn field_value(field: &Element) -> Result<JsValue, JsValue> {
 }
 
 fn dependencies(view: &Element) -> Result<(), JsValue> {
-    if view.has_attribute("data-access") {
+    if view.has_attribute("data-sections") {
         for row in items(view, "[data-section-id]")? {
             let Some(toggle) = row.query_selector("[data-name=_direct] input")? else {
                 continue;
@@ -98,7 +98,7 @@ fn fields(row: &Element) -> Result<JsValue, JsValue> {
 
 impl Editor {
     pub(super) fn values(&self) -> Result<Value, JsValue> {
-        if self.view.has_attribute("data-access") {
+        if self.view.has_attribute("data-sections") {
             let rows = Array::new();
             for row in items(&self.view, ".cbi-section-node[data-section-id]")? {
                 rows.push(&fields(&row)?);
@@ -195,7 +195,7 @@ fn select_network(menu: &Element, entry: &Element) -> Result<(), JsValue> {
 // LuCI resets the map, not the whole page. Keep scroll, the selected
 // apply mode and the session journal. Hidden menu inputs have no browser
 // defaultValue separate from their current value, unlike text and flags.
-pub(super) fn reset_access(view: &Element) -> Result<(), JsValue> {
+pub(super) fn reset_sections(view: &Element) -> Result<(), JsValue> {
     for input in items(view, ".cbi-map input:not([type=hidden])")? {
         let (name, initial) = if input.get_attribute("type").as_deref() == Some("checkbox") {
             ("checked", "defaultChecked")
@@ -365,11 +365,22 @@ fn drag(list: &Element, event: &Event) -> Result<(), JsValue> {
     Ok(())
 }
 
+// Restore nodes rather than reparsing user-supplied list text as HTML.
+// Keep the live list itself: all its event handlers are delegated there.
+fn restore_list(list: &Element, saved: &web_sys::Node) -> Result<(), JsValue> {
+    let source = saved.clone_node_with_deep(true)?;
+    list.set_text_content(None);
+    while let Some(item) = source.first_child() {
+        list.append_child(&item)?;
+    }
+    Ok(())
+}
+
 pub(super) fn attach(editor: &Rc<Editor>) -> Result<(), JsValue> {
     let view = &editor.view;
     for menu in items(view, ".cbi-dropdown")? {
         let selected = value(&child(&menu, "input")?)?;
-        if view.has_attribute("data-access") {
+        if view.has_attribute("data-sections") {
             menu.set_attribute("data-initial", &selected)?;
         }
         Reflect::set(&menu, &"value".into(), &selected.into())?;
@@ -397,7 +408,17 @@ pub(super) fn attach(editor: &Rc<Editor>) -> Result<(), JsValue> {
             let _ = keyboard(&page, key, &el);
         }
     })?;
-    if let Some(list) = view.query_selector(".cbi-dynlist:not([disabled])")? {
+    for list in items(view, ".cbi-dynlist:not([disabled])")? {
+        if view.has_attribute("data-sections") {
+            let reset = child(view, ".cbi-button-reset")?;
+            let restore = list.clone();
+            let initial = list.clone_node_with_deep(true)?;
+            listen(&reset, "click", move |_| {
+                if matches!(restore.closest("[data-pending]"), Ok(None)) {
+                    let _ = restore_list(&restore, &initial);
+                }
+            })?;
+        }
         listen(&list, "click", move |e| {
             if let Some(el) = target(&e)
                 && let Ok(Some(item)) = el.closest(".item")

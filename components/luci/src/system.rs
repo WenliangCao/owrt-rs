@@ -1,10 +1,10 @@
 //! System Properties. Keep the two UCI packages in the caller's rpcd
 //! session. Rendering, validation and staging share one set of fields.
-pub mod access;
 mod bindings;
 pub mod leds;
 pub mod mounts;
 mod rows;
+pub mod sections;
 use bindings::Bindings;
 mod check;
 mod edit;

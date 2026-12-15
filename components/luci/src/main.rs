@@ -199,12 +199,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         }
         return Ok(Response::empty(Status::Ok).body(changes.indicator + &changes.dialog));
     }
-    let access = system::access::Access::route(&route.path);
+    let sections = system::sections::Editor::route(&route.path);
     if req.method == "POST"
         && (matches!(
             route.path.as_str(),
             system::PATH | system::leds::PATH | system::mounts::PATH
-        ) || access.is_some())
+        ) || sections.is_some())
     {
         let response = if route.path == system::mounts::PATH {
             match system::mounts::submit(req, &mut bus, &session, route.writable)? {
@@ -213,8 +213,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             }
         } else if route.path == system::leds::PATH {
             system::leds::submit(req, &mut bus, &session, route.writable)?
-        } else if let Some(access) = access {
-            access.submit(req, &mut bus, &session, route.writable)?
+        } else if let Some(sections) = sections {
+            sections.submit(req, &mut bus, &session, route.writable)?
         } else {
             let response = system::submit(req, &mut bus, &session, route.writable)?;
             if req.posted("action") != Some("save") {
@@ -234,8 +234,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             .logout(&mut bus, req)
             .map_err(|_| Status::Unavailable);
     }
-    let content = if let Some(access) = access {
-        access.view(&page, &mut bus, &session, route.writable)?
+    let content = if let Some(sections) = sections {
+        sections.view(&page, &mut bus, &session, route.writable)?
     } else {
         match route.path.as_str() {
             flash::PATH => flash::view(&page, &mut bus, &session, route.writable)?,

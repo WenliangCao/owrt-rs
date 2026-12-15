@@ -38,6 +38,30 @@ pub(super) fn description(mut input: &str) -> String {
     out
 }
 
+pub(super) fn dynlist(out: &mut String, id: &str, disabled: &str, value: Option<&Json>) {
+    let _ = write!(out, r#"<div id="{id}" class="cbi-dynlist"{disabled}>"#);
+    if let Some(value) = value {
+        let items = value
+            .as_array()
+            .unwrap_or_else(|| std::slice::from_ref(value));
+        for s in items
+            .iter()
+            .filter_map(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .map(escape)
+        {
+            let _ = write!(
+                out,
+                r#"<div class="item" tabindex="0" draggable="true"><span>{s}</span><input type="hidden" value="{s}"></div>"#
+            );
+        }
+    }
+    let _ = write!(
+        out,
+        r#"<div class="add-item control-group"><input id="widget.{id}" type="text" class="cbi-input-text"{disabled}><div class="btn cbi-button cbi-button-add">+</div></div></div>"#
+    );
+}
+
 struct Render<'a> {
     page: &'a Page<'a>,
     form: &'a Form<'a>,
@@ -86,23 +110,6 @@ impl Render<'_> {
         }
         out.push_str("</span>")
     }
-    fn servers(&self, out: &mut String, id: &str) {
-        let disabled = self.disabled;
-        let _ = write!(out, r#"<div id="{id}" class="cbi-dynlist"{disabled}>"#);
-        if let Some(items) = self.values.get("server").and_then(Json::as_array) {
-            for s in items.iter().filter_map(Json::as_str).map(escape) {
-                let _ = write!(
-                    out,
-                    r#"<div class="item" tabindex="0" draggable="true"><span>{s}</span><input type="hidden" value="{s}"></div>"#
-                );
-            }
-        }
-        let _ = write!(
-            out,
-            r#"<div class="add-item control-group"><input id="widget.{id}" type="text" class="cbi-input-text"{disabled}><div class="btn cbi-button cbi-button-add">+</div></div></div>"#
-        );
-    }
-
     fn control(&self, out: &mut String, f: &Field<'_>, id: &str) {
         let disabled = self.disabled;
         let current = text(&self.values, f.name).unwrap_or("");
@@ -161,7 +168,7 @@ impl Render<'_> {
                 id,
                 current,
             ),
-            Widget::Servers => self.servers(out, id),
+            Widget::Servers => dynlist(out, id, disabled, self.values.get("server")),
         }
     }
     fn field(&self, out: &mut String, f: &Field<'_>, index: usize) {

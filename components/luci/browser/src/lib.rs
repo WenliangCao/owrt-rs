@@ -178,7 +178,7 @@ pub fn start() -> Result<(), JsValue> {
     tooltip::activate(&doc)?;
     processes::activate(&doc)?;
     services::activate(&window, &doc)?;
-    system::access(&doc)?;
+    system::sections(&doc)?;
     sshkeys::activate(&doc)?;
     repokeys::activate(&doc)?;
     reboot::activate(&doc)?;

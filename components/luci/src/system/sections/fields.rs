@@ -22,6 +22,8 @@ pub(super) enum Kind {
         direct: bool,
     },
     Port,
+    Address,
+    Rebuilders,
 }
 const fn flag(default: bool, keep: bool) -> Kind {
     Kind::Flag {
@@ -97,7 +99,60 @@ pub(super) const SSH: &[Field] = &[
     },
 ];
 
+pub(super) const SERVER: &[Field] = &[
+    Field {
+        name: "url",
+        title: "Address",
+        help: "Address of the sysupgrade server",
+        kind: Kind::Address,
+    },
+    Field {
+        name: "rebuilder",
+        title: "Rebuilders",
+        help: "Other ASU server instances that rebuild a requested image. Allows to compare checksums and verify that the results are the same.",
+        kind: Kind::Rebuilders,
+    },
+];
+pub(super) const CLIENT: &[Field] = &[
+    Field {
+        name: "login_check_for_upgrades",
+        title: "Check for upgrades",
+        help: "Check for upgrades whenever the Status -> Overview page is loaded.",
+        kind: flag(false, true),
+    },
+    Field {
+        name: "auto_search",
+        title: "Search on opening",
+        help: "Search for upgrades when opening the Attended Sysupgrade tab",
+        kind: flag(true, true),
+    },
+    Field {
+        name: "advanced_mode",
+        title: "Advanced Mode",
+        help: "Show advanced options like package list modification",
+        kind: flag(false, true),
+    },
+];
+
+// Configuration edits only. These strings are never interpreted as URLs,
+// shell commands or markup here. Network policy belongs at the requester.
+fn line(s: &str) -> bool {
+    !s.chars().any(char::is_control)
+}
+fn entries(v: &[Json]) -> bool {
+    v.iter()
+        .all(|item| item.as_str().is_some_and(|s| !s.is_empty() && line(s)))
+}
+
 impl Field {
+    pub fn accepts(&self, raw: &Json) -> bool {
+        match (self.kind, raw) {
+            (Kind::Rebuilders, Json::Array(v)) => entries(v),
+            (Kind::Address | Kind::Rebuilders, Json::Str(s)) => line(s),
+            (_, Json::Str(_)) => true,
+            _ => false,
+        }
+    }
     pub fn active(&self, row: &Json) -> bool {
         match self.kind {
             Kind::Network { direct } => direct == (text(row, "_direct") == Some("1")),
@@ -110,9 +165,15 @@ impl Field {
         input: &Json,
         links: Option<&Bindings>,
     ) -> Result<Option<Json>, Status> {
-        let value = text(input, self.name)
-            .filter(|s| !s.contains('\0'))
-            .ok_or(Status::Bad)?;
+        let raw = input.get(self.name).ok_or(Status::Bad)?;
+        if !self.accepts(raw) {
+            return Err(Status::Bad);
+        }
+        let scalar = || {
+            raw.as_str()
+                .filter(|s| !s.contains('\0'))
+                .ok_or(Status::Bad)
+        };
         let previous = text(row, self.name);
         let next = match self.kind {
             Kind::Flag {
@@ -121,7 +182,7 @@ impl Field {
                 default,
                 keep,
             } => {
-                let set = match value {
+                let set = match scalar()? {
                     "1" => true,
                     "0" => false,
                     _ => return Err(Status::Bad),
@@ -129,6 +190,7 @@ impl Field {
                 (keep || set != default).then_some(if set { on } else { off })
             }
             Kind::Network { .. } => {
+                let value = scalar()?;
                 if !value.is_empty()
                     && previous != Some(value)
                     && !links
@@ -140,7 +202,14 @@ impl Field {
                 }
                 (self.active(input) && !value.is_empty()).then_some(value)
             }
-            Kind::Port => {
+            Kind::Rebuilders => {
+                // DynamicList renders a scalar source as a single item, but
+                // its submitted value is always an array, even on a no-op.
+                let list = raw.as_array().ok_or(Status::Bad)?;
+                return Ok((!list.is_empty()).then(|| raw.clone()));
+            }
+            Kind::Address | Kind::Port => {
+                let value = scalar()?;
                 if check::invalid(self.name, value).is_some() {
                     return Err(Status::Bad);
                 }
