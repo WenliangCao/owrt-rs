@@ -5,6 +5,7 @@
 #include <linux/firmware.h>
 #include <linux/interrupt.h>
 #include <linux/mfd/syscon.h>
+#include <linux/mm.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/of_reserved_mem.h>
@@ -186,9 +187,15 @@ void wed_wo_free_fragment(void *ptr)
 	page_frag_free(ptr);
 }
 
-void wed_wo_drain(struct wo_linux *c)
+bool wed_wo_same_page(const u8 *a, const u8 *b)
 {
-	page_frag_cache_drain(&c->cache);
+	return a && b && virt_to_head_page(a) == virt_to_head_page(b);
+}
+
+void wed_wo_drain(struct wo_linux *c, const u8 *retained)
+{
+	if (!wed_wo_same_page(c->cache.va, retained))
+		page_frag_cache_drain(&c->cache);
 }
 
 void wed_wo_sync(struct wo_linux *c, bool rx, u64 addr, bool cpu)

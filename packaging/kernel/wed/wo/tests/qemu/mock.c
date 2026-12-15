@@ -537,6 +537,34 @@ static int action(const char *text, const struct kernel_param *kp)
 	} else if (sysfs_streq(text, "settle")) {
 		WARN_ON(command());
 		WARN_ON(fragments != 260 || fragment_pages() != idle_pages || cached_pages());
+	} else if (sysfs_streq(text, "sweep")) {
+		unsigned int n;
+		size_t max_pages = 0, over = 0;
+
+		/* After each possible stalled burst, release the queue and
+		 * immediately saturate it before the guard can be retired. */
+		for (n = 1; n < 256; n++) {
+			size_t pages;
+
+			full = true;
+			for (i = 0; i < n; i++)
+				WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
+			regs[0x3c / 4] = regs[0x28 / 4];
+			for (i = 0; i < 255; i++)
+				WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
+			pages = fragment_pages() + cached_pages();
+			max_pages = max(pages, max_pages);
+			if (pages > reference_pages)
+				over++;
+			WARN_ON(fragments != 512 || wed_wo_tx_count(&hw) != 256);
+			full = false;
+			regs[0x3c / 4] = regs[0x28 / 4];
+			WARN_ON(command() || command());
+			WARN_ON(fragments != 260 || fragment_pages() != idle_pages || cached_pages());
+			cond_resched();
+		}
+		pr_info("WED WO sweep 255 lengths, max pages %zu, above reference %zu\n",
+			max_pages, over);
 	} else if (sysfs_streq(text, "failed-stop")) {
 		failed_stop();
 	} else if (sysfs_streq(text, "detach")) {
@@ -586,7 +614,7 @@ fail:
 
 static void __exit uninstall(void)
 {
-	WARN_ON(!debug_locks || hw.wed_wo || irqs != 1036);
+	WARN_ON(!debug_locks || hw.wed_wo || irqs != 1036 + (coherent ? 510 : 0));
 	irq_free_descs(irq, 1);
 	root_device_unregister(hw.dev);
 }

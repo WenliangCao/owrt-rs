@@ -40,7 +40,8 @@ unsafe extern "C" {
     fn wed_wo_fragment(c: Handle, rx: bool, ptr: *mut *mut u8, addr: *mut u64) -> i32;
     fn wed_wo_unmap(c: Handle, rx: bool, addr: u64);
     fn wed_wo_free_fragment(ptr: *mut u8);
-    fn wed_wo_drain(c: Handle);
+    fn wed_wo_same_page(a: *const u8, b: *const u8) -> bool;
+    fn wed_wo_drain(c: Handle, retained: *const u8);
     fn wed_wo_sync(c: Handle, rx: bool, addr: u64, cpu: bool);
     fn wed_wo_tx_lock(c: Handle);
     fn wed_wo_tx_unlock(c: Handle);
@@ -194,11 +195,6 @@ impl Bus {
     pub fn publish(&self) {
         // SAFETY: Linux write barrier, no pointer arguments.
         unsafe { wed_wo_wmb() };
-    }
-    pub fn drain_cache(&self) {
-        // SAFETY: TX mutex excludes any allocator. This drops only the page
-        // fragment cache bias, never the references owned by live mappings.
-        unsafe { wed_wo_drain(self.0) };
     }
     pub fn consume(&self) {
         // SAFETY: Linux coherent DMA read barrier.
@@ -354,6 +350,29 @@ impl<const RX: bool> Ring<RX> {
 }
 
 impl TxRing {
+    pub fn shares_page(&self, a: u8, b: u8) -> bool {
+        // SAFETY: the TX owner holds references to both direct-map pages.
+        // Linux compares the page metadata without accessing either frame.
+        unsafe {
+            wed_wo_same_page(
+                self.fragments[usize::from(a)],
+                self.fragments[usize::from(b)],
+            )
+        }
+    }
+
+    pub fn trim_cache(&mut self, bus: &Bus, guard: Option<u8>) {
+        let retained = guard.map_or(null(), |i| self.fragments[usize::from(i)]);
+        // SAFETY: the TX mutex pins all three pages. Any pointer may be
+        // null. A retained guard is mapped. Pending has never been posted.
+        unsafe {
+            if !wed_wo_same_page(retained, self.pending) {
+                self.discard_pending();
+            }
+            wed_wo_drain(bus.0, retained);
+        }
+    }
+
     pub fn swap(&mut self, from: u8, to: u8) {
         self.fragments.swap(usize::from(from), usize::from(to));
         self.addresses.swap(usize::from(from), usize::from(to));
@@ -509,8 +528,7 @@ impl State {
         unsafe {
             wed_wo_tx_lock(self.bus.0);
             self.stopping.store(true, Ordering::Release);
-            (*self.tx.get()).ring.discard_pending();
-            self.bus.drain_cache();
+            (*self.tx.get()).ring.trim_cache(&self.bus, None);
             wed_wo_tx_unlock(self.bus.0);
         }
     }
@@ -542,7 +560,7 @@ impl State {
         unsafe {
             (*self.tx.get()).ring.destroy(&self.bus);
             (*self.rx.get()).ring.destroy(&self.bus);
-            wed_wo_drain(self.bus.0);
+            wed_wo_drain(self.bus.0, null());
         }
         true
     }

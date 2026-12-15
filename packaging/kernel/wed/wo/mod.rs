@@ -203,8 +203,9 @@ impl Tx {
     fn trim(&mut self, bus: &Bus, next: u8) {
         // Move the initial fragments to the front of the free pool,
         // except when one already guards the device's current descriptor.
-        // The first submission after a burst can still have one extra mapping
-        // guarding that slot. The following completion retires it.
+        // An extra page may remain pinned by the guard until the following
+        // completion. Preserve its other mappings and unused cache space to
+        // avoid stranding a page on immediate resaturation.
         let mut keep = 0;
         for i in 0..self.initial.len() {
             let slot = self.initial[i];
@@ -213,12 +214,18 @@ impl Tx {
                 keep += 1;
             }
         }
+        let extra = (keep == BASE_TX).then_some(self.tail);
         for i in keep..self.depth {
-            self.ring.release(bus, next.wrapping_add(i));
+            let slot = next.wrapping_add(i);
+            if extra.is_some() && self.ring.shares_page(self.tail, slot) {
+                self.swap(slot, next.wrapping_add(keep));
+                keep += 1;
+            } else {
+                self.ring.release(bus, slot);
+            }
         }
         self.depth = keep;
-        self.ring.discard_pending();
-        bus.drain_cache();
+        self.ring.trim_cache(bus, extra);
     }
 
     fn reserve(&mut self, bus: &Bus) -> Result<u8, i32> {

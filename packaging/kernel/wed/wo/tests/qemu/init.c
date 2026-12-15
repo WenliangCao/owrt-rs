@@ -31,13 +31,18 @@ static unsigned int mappings(void)
 	return value("nr_total_entries") - value("num_free_entries");
 }
 
-static void action(const char *text)
+static void put(const char *name, const char *text)
 {
-	int fd = open("/sys/module/wed_wo_test/parameters/action", O_WRONLY);
+	int fd = open(name, O_WRONLY);
 
 	CHECK(fd >= 0);
 	CHECK(write(fd, text, strlen(text)) == (ssize_t)strlen(text));
 	CHECK(!close(fd));
+}
+
+static void action(const char *text)
+{
+	put("/sys/module/wed_wo_test/parameters/action", text);
 }
 
 static void test(unsigned int coherent)
@@ -70,16 +75,20 @@ static void test(unsigned int coherent)
 				}
 			}
 			action("recover");
-			CHECK(mappings() == baseline + 263);
+			CHECK(mappings() >= baseline + 263 && mappings() <= baseline + 283);
 			action("settle");
 			CHECK(mappings() == baseline + 262);
 		}
 		action("retry");
 		CHECK(mappings() == baseline + 514);
 		action("recover");
-		CHECK(mappings() == baseline + 263);
+		CHECK(mappings() >= baseline + 263 && mappings() <= baseline + 283);
 		action("settle");
 		CHECK(mappings() == baseline + 262);
+		if (!cycle && coherent) {
+			action("sweep");
+			CHECK(mappings() == baseline + 262);
+		}
 		action("pending");
 		CHECK(mappings() == baseline + 262);
 		if (cycle) {
@@ -91,7 +100,7 @@ static void test(unsigned int coherent)
 	}
 	CHECK(!syscall(SYS_delete_module, "wed_wo_test", O_NONBLOCK));
 	CHECK(mappings() == baseline);
-	printf("WED WO coherent=%u two cycles with normal and failed TX growth, mapping deltas 0 -> 262 -> (514 -> 263 -> 262)x3 -> 0\n", coherent);
+	printf("WED WO coherent=%u two cycles with normal and failed TX growth, mapping deltas 0 -> 262 -> (514 -> 263..283 -> 262)x3 -> 0\n", coherent);
 }
 
 int main(void)
@@ -109,6 +118,17 @@ int main(void)
 	CHECK(value("nr_total_entries") > 514);
 	test(0);
 	test(1);
+	if (!access("/debug/fail_page_alloc/min-order", F_OK)) {
+		puts("WED WO forcing order-0 fallback for page fragments");
+		put("/debug/fail_page_alloc/min-order", "3");
+		put("/debug/fail_page_alloc/verbose", "0");
+		put("/debug/fail_page_alloc/times", "-1");
+		put("/debug/fail_page_alloc/probability", "100");
+		test(0);
+		test(1);
+		put("/debug/fail_page_alloc/probability", "0");
+		puts("WED-WO-FALLBACK-PASS");
+	}
 	puts("WED-WO-PASS");
 	reboot(RB_POWER_OFF);
 	return 0;

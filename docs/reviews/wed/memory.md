@@ -65,7 +65,7 @@ IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 
 
 设备树 `mt7981b.dtsi` 的 `wo-emi` 256 KiB 和 `wo-data` 2,304 KiB 合计 2.5 MiB，开机已 `no-map` 保留。WMCPU 的 1 MiB 属于无线固件。`request_firmware` 临时持有 2,454,304 B 的 AX3000T WO 文件，启动后释放引用。二者不能作为同一个常驻分配重复相加。
 
-[WO 评审](wo.md)的控制队列使用 4 KiB 基础页，正常 order-3 复合页为 32 KiB。原版每向 256 个片段，两份 24 B 软件项表共 12,288 B。Rust 首填 4 个 TX 和 256 个 RX，`State` 含队列表和应答等共 7,720 B，`wo_linux` 另计。ARM64 QEMU 原版分配方式为 208 个基础页即 832 KiB，Rust 空闲 104 页即 416 KiB，连续突发仍可到 208 页。`wo_tx_mapped` 和 `wo_tx_peak` 记录映射数。归还片段不会自动回退页内游标，应同时测实际页数。
+[WO 评审](wo.md)的控制队列使用 4 KiB 基础页，正常 order-3 复合页为 32 KiB。原版每向 256 个片段，两份 24 B 软件项表共 12,288 B。Rust 首填 4 个 TX 和 256 个 RX，`State` 含队列表和应答等共 7,720 B，`wo_linux` 另计。ARM64 QEMU 中，正常分配按原版方式需 208 个基础页即 832 KiB，Rust 空闲 104 页即 416 KiB。遍历 1 到 255 条命令后紧接一次满载，Rust 峰值 200 页。强制 order-0 回退时，参考分配为 256 页，Rust 空闲 130 页、峰值 256 页。`wo_tx_mapped` 和 `wo_tx_peak` 记录映射数。归还片段不会自动回退页内游标，应同时测实际页数。
 
 `mtk_eth_soc.c` 的 `mt7981_data` 声明 2 个 PPE，`hash_offset=4` 并启用 accounting。`mtk_probe` 调用 `mtk_ppe_init`，在以太网初始化时已经申请以下资源。HFO 开关主要影响流量、动态流项和表的利用率。`struct mtk_flow_entry` 为 216 B，另有流表哈希对象和网络栈开销。
 

@@ -18,7 +18,7 @@ typedef uint32_t u32, __le32;
 typedef uint64_t u64, dma_addr_t, phys_addr_t;
 typedef int irqreturn_t;
 typedef int spinlock_t, wait_queue_head_t;
-struct page_frag_cache { int dummy; };
+struct page_frag_cache { void *va; };
 struct completion { bool done; };
 struct mutex { pthread_mutex_t lock; };
 struct tasklet_struct { void (*fn)(struct tasklet_struct *); };
@@ -330,6 +330,8 @@ static void *frag(size_t len)
 #define page_frag_free(ptr) free(ptr)
 #define skb_free_frag(ptr) free(ptr)
 #define page_frag_cache_drain(c) ((void)(c))
+/* Mock fragments are independent allocations. QEMU checks shared pages. */
+#define virt_to_head_page(ptr) (ptr)
 #define SKB_WITH_OVERHEAD(n) ((n)-320)
 static u64 dma_map_single(struct device *device, void *buf, size_t len, enum dma_data_direction dir)
 {
