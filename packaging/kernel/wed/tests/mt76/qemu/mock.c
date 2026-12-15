@@ -168,34 +168,53 @@ static int post(bool refill)
 	return pools(!refill);
 }
 
+/* Hardware may complete a buffer from either queue or the BM, independently
+ * of the token originally posted at this descriptor slot.
+ */
+static int complete_one(struct mt76_queue *q, unsigned int token, bool second)
+{
+	struct mt76_desc *d = &q->desc[q->tail];
+	void *p, *entry = idr_find(&dev.rx_token, token);
+	bool more, drop;
+	int len;
+
+	CHECK(entry);
+	d->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, token));
+	d->ctrl = cpu_to_le32(MT_DMA_CTL_LAST_SEC0 | MT_DMA_CTL_DMA_DONE |
+			      FIELD_PREP(MT_DMA_CTL_SD_LEN0, 64));
+	p = mt76_dma_dequeue(&dev, q, false, &len, NULL, &more, &drop);
+	CHECK(p && !more && !drop && len == 64 && !idr_find(&dev.rx_token, token));
+	if (DIRECT_RX)
+		CHECK(p == xa_untag_pointer(entry));
+	if (second)
+		CHECK(offset_in_page(p) == 2048);
+	mt76_put_page_pool_buf(p, false);
+	CHECK(mt76_dma_rx_fill(&dev, q, false) == 1);
+	CHECK(idr_find(&dev.rx_token, token));
+	return 0;
+}
+
 static int complete_and_refill(void)
 {
 	unsigned int i;
 
-	for (i = 0; i < 4 * ring; i++) {
-		struct mt76_queue *q = &dev.q_rx[qid[i & 1]];
-		struct mt76_desc *d = &q->desc[q->tail];
-		u32 token = dev.rx_token_size - 3 - i;
-		void *p, *entry = idr_find(&dev.rx_token, token);
-		bool more, drop;
-		int len;
-
-		/* Simulate a WO completion from the opposite queue or BM,
-		 * independent of the token originally posted at this slot.
-		 */
-		CHECK(entry);
-		d->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, token));
-		d->ctrl = cpu_to_le32(MT_DMA_CTL_LAST_SEC0 | MT_DMA_CTL_DMA_DONE |
-				      FIELD_PREP(MT_DMA_CTL_SD_LEN0, 64));
-		p = mt76_dma_dequeue(&dev, q, false, &len, NULL, &more, &drop);
-		CHECK(p && !more && !drop && len == 64 && !idr_find(&dev.rx_token, token));
-		if (DIRECT_RX)
-			CHECK(p == xa_untag_pointer(entry));
-		mt76_put_page_pool_buf(p, false);
-		CHECK(mt76_dma_rx_fill(&dev, q, false) == 1);
-		CHECK(idr_find(&dev.rx_token, token));
-	}
+	for (i = 0; i < 4 * ring; i++)
+		CHECK(!complete_one(&dev.q_rx[qid[i & 1]], dev.rx_token_size - 3 - i, false));
 	return pools(false);
+}
+
+/* Both pools have one half-filled page after the odd-sized data fill.
+ * Complete only upper fragments via BAND1. The lower halves remain live
+ * while replacement buffers come from new pages. Repeat on replacements.
+ */
+static int split(unsigned int step)
+{
+	struct mt76_queue *q = &dev.q_rx[MT_RXQ_BAND1];
+	unsigned int i;
+
+	for (i = 0; i < npkt; i += step)
+		CHECK(!complete_one(q, (ring - 1) * 2 + i, true));
+	return 0;
 }
 
 #if WED_CLEANUP
@@ -288,6 +307,17 @@ static int control(const char *text, const struct kernel_param *kp)
 		return post(sysfs_streq(text, "repost"));
 	if (sysfs_streq(text, "run"))
 		return complete_and_refill();
+	if (sysfs_streq(text, "split")) {
+		CHECK(!split(2));
+		return pools(false);
+	}
+	if (sysfs_streq(text, "repeat")) {
+		unsigned int step;
+
+		for (step = 4; npkt % step == 0 && (npkt / step) >= 2; step *= 2)
+			CHECK(!split(step));
+		return pools(false);
+	}
 #if WED_CLEANUP
 	if (sysfs_streq(text, "exhaust"))
 		return exhaust();

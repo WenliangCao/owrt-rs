@@ -37,7 +37,7 @@ static void action(const char *text)
 	CHECK(!close(fd));
 }
 
-static void test(unsigned int ring, unsigned int n, int coherent)
+static void test(unsigned int ring, unsigned int n, int coherent, int split)
 {
 	unsigned int baseline = mappings();
 	unsigned int pages = ring + n / 2;
@@ -66,10 +66,19 @@ static void test(unsigned int ring, unsigned int n, int coherent)
 	}
 	/* Two WFDMA rings, one BM array and the two page pools. */
 	CHECK(mappings() == baseline + 3 + pages);
-	action("run");
+	if (split) {
+		action("split");
+		CHECK(mappings() == baseline + 3 + pages + n / 4);
+		action("repeat");
+		CHECK(mappings() == baseline + 3 + pages + n / 2);
+		printf("WED RX R=%u N=%u split pages %u -> %u -> %u\n",
+		       ring, n, pages, pages + n / 4, pages + n / 2);
+	} else {
+		action("run");
+	}
 	action("reset");
 	CHECK(mappings() >= baseline + 3 && mappings() <= baseline + 3 + 2 * 321);
-	if (patched) {
+	if (patched && !split) {
 		unsigned int held;
 
 		action("exhaust");
@@ -102,11 +111,13 @@ int main(void)
 	CHECK(!mount("sysfs", "/sys", "sysfs", 0, NULL));
 	CHECK(!mount("debugfs", "/debug", "debugfs", 0, NULL));
 	CHECK(!chdir("/debug/dma-api"));
-	CHECK(value("nr_total_entries") > 7683);
+	CHECK(value("nr_total_entries") > 13827);
 	for (int i = 0; i < 2; i++) {
-		test(1536, 0, i);
-		test(1536, 12288, i);
-		test(512, 4096, i);
+		test(1536, 0, i, 0);
+		for (int split = 0; split < 2; split++) {
+			test(1536, 12288, i, split);
+			test(512, 4096, i, split);
+		}
 	}
 	puts("WED-MT76-PASS");
 	reboot(RB_POWER_OFF);
