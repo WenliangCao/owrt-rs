@@ -112,28 +112,11 @@ impl Lights {
     }
 }
 
-fn identifier(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-}
-
-struct Grid {
-    sections: Vec<(String, Json)>,
-}
-
+struct Grid(super::rows::Rows);
 impl Grid {
     fn new(package: Json) -> Result<Self, Status> {
-        let Json::Object(mut sections) = package else {
-            return Err(Status::Unavailable);
-        };
-        let mut indices = BTreeSet::new();
-        for (id, row) in &sections {
-            if !identifier(id) || text(row, ".name") != Some(id) || text(row, ".type").is_none() {
-                return Err(Status::Unavailable);
-            }
-            match row.get(".index") {
-                Some(Json::Int(n)) if *n >= 0 && indices.insert(*n) => {}
-                _ => return Err(Status::Unavailable),
-            }
+        let rows = super::rows::Rows::new(package)?;
+        for (_, row) in rows.iter() {
             if text(row, ".type") != Some("led") {
                 continue;
             }
@@ -149,17 +132,12 @@ impl Grid {
                 }
             }
         }
-        sections.sort_unstable_by_key(|(_, row)| match row.get(".index") {
-            Some(Json::Int(n)) => *n,
-            _ => 0,
-        });
-        Ok(Self { sections })
+        Ok(Self(rows))
     }
     fn leds(&self) -> impl Iterator<Item = (&str, &Json)> {
-        self.sections
+        self.0
             .iter()
             .filter(|(_, r)| text(r, ".type") == Some("led"))
-            .map(|(k, v)| (k.as_str(), v))
     }
     fn find(&self, id: &str) -> Result<(&str, &Json), Status> {
         self.leds().find(|(k, _)| *k == id).ok_or(Status::Bad)

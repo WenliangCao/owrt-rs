@@ -192,9 +192,17 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     }
     let access = system::access::Access::route(&route.path);
     if req.method == "POST"
-        && (matches!(route.path.as_str(), system::PATH | system::leds::PATH) || access.is_some())
+        && (matches!(
+            route.path.as_str(),
+            system::PATH | system::leds::PATH | system::mounts::PATH
+        ) || access.is_some())
     {
-        let response = if route.path == system::leds::PATH {
+        let response = if route.path == system::mounts::PATH {
+            match system::mounts::submit(req, &mut bus, &session, route.writable)? {
+                system::mounts::Outcome::Journal => Response::empty(Status::Ok),
+                system::mounts::Outcome::Immediate(reply) => return Ok(reply),
+            }
+        } else if route.path == system::leds::PATH {
             system::leds::submit(req, &mut bus, &session, route.writable)?
         } else if let Some(access) = access {
             access.submit(req, &mut bus, &session, route.writable)?
@@ -224,6 +232,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             repokeys::PATH => repokeys::view(&page, &mut bus, &session, route.writable)?,
             sshkeys::PATH => sshkeys::view(&page, &mut bus, &session, route.writable)?,
             identity::PATH => identity::view(&page, &session, route.writable),
+            system::mounts::PATH => {
+                system::mounts::view(&page, &mut bus, &session, route.writable)?
+            }
             system::leds::PATH => system::leds::view(&page, &mut bus, &session, route.writable)?,
             system::PATH => system::view(&page, &mut bus, &session, route.writable)?,
             channel::PATH => channel::view(&page, &mut bus, &session),

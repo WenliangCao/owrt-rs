@@ -52,7 +52,7 @@ fn feature(features: &Json, key: &str) -> bool {
     matches!(features.get(key), Some(Json::Bool(true) | Json::Object(_)))
 }
 
-fn num(data: &Json, key: &str) -> Option<i64> {
+pub(crate) fn num(data: &Json, key: &str) -> Option<i64> {
     match data.get(key) {
         Some(Json::Int(n)) => Some(*n),
         _ => None,
@@ -72,7 +72,7 @@ fn uptime(n: i64) -> String {
     format!("{days}{}h {}m {}s", (n / 3600) % 24, (n / 60) % 60, n % 60)
 }
 
-fn size(n: i64) -> String {
+pub(crate) fn size(n: i64) -> String {
     units(n, 2, false)
 }
 

@@ -395,6 +395,32 @@ pub(super) fn highlight(drop: &Element, next: &Element) -> Result<(), JsValue> {
     next.dyn_ref::<HtmlElement>().ok_or(JsValue::NULL)?.focus()
 }
 
+// A touch dropdown occupies the lower half of the viewport. Animate the
+// overlay itself: changing the scroll position of the page underneath would
+// lose the user's place. Its scroll range can grow after a field is selected.
+fn center_in_dialog(
+    dialog: Element,
+    menu: Element,
+    start: f64,
+    distance: f64,
+    began: Option<f64>,
+) -> Result<(), JsValue> {
+    let next = Closure::<dyn FnMut(f64)>::once(move |now| {
+        if !dialog.contains(Some(&menu)) {
+            return;
+        }
+        let first = began.unwrap_or(now);
+        let phase = ((now - first) / 100.).clamp(0., 1.);
+        dialog.set_scroll_top((start + distance * phase).round() as i32);
+        if phase < 1. {
+            let _ = center_in_dialog(dialog, menu, start, distance, Some(first));
+        }
+    });
+    window()?.request_animation_frame(next.as_ref().unchecked_ref())?;
+    let _ = next.into_js_value();
+    Ok(())
+}
+
 pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     let list = child(el, "ul")?.dyn_into::<HtmlElement>()?;
     let preview = list.clone_node_with_deep(true)?.dyn_into::<Element>()?;
@@ -412,12 +438,17 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     let below = (height - rect.bottom()).max(0.);
     let top = rect.top().max(0.);
     let size = format!("{}px", rect.height());
-    if Reflect::has(&viewport, &"ontouchstart".into())? {
+    let touch = Reflect::has(&viewport, &"ontouchstart".into())?;
+    if touch {
         let width = viewport.inner_width()?.as_f64().unwrap_or_default();
         style.set_property("top", &size)?;
         style.set_property("left", &format!("{}px", -rect.left()))?;
         style.set_property("right", &format!("{}px", rect.right() - width))?;
         style.set_property("max-height", &format!("{}px", height * 0.5))?;
+        if let Some(dialog) = el.closest("#modal_overlay")? {
+            let start = f64::from(dialog.scroll_top());
+            center_in_dialog(dialog, el.clone(), start, rect.top() - height * 0.5, None)?;
+        }
     } else {
         let down = f64::from(list.scroll_height()) <= below || below >= top;
         style.set_property(if down { "top" } else { "bottom" }, &size)?;
@@ -440,10 +471,13 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
         .or(list.first_element_child())
         && let Ok(selected) = selected.dyn_into::<HtmlElement>()
     {
-        if !Reflect::has(&viewport, &"ontouchstart".into())? {
+        if touch {
+            list.set_scroll_top((selected.offset_top() - selected.offset_height()).max(0));
+            list.focus()?;
+        } else {
             selected.class_list().add_1("focus")?;
+            selected.focus()?;
         }
-        selected.focus()?;
     }
     Ok(())
 }

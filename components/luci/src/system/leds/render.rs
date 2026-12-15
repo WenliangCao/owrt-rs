@@ -262,14 +262,7 @@ impl Render<'_> {
                 }
                 out.push_str("</td>");
             }
-            let edit = page.t("Edit");
-            let delete = page.t("Delete");
-            let _ = write!(
-                out,
-                r#"<td class="td cbi-section-table-cell nowrap cbi-section-actions"><div><button title="{}" class="cbi-button drag-handle center" style="cursor:move;user-select:none;-webkit-user-select:none;display:inline-block" draggable="true">☰</button><button title="{edit}" class="btn cbi-button cbi-button-edit">{edit}</button><button title="{delete}" class="btn cbi-button cbi-button-remove"{}>{delete}</button></div></td></tr>"#,
-                page.t("Drag to reorder"),
-                self.disabled
-            );
+            super::super::render::row_actions(page, self.disabled, out);
         }
         let add = page.t("Add LED action");
         let disabled = if self.lights.names.is_empty() || self.lights.triggers.is_empty() {

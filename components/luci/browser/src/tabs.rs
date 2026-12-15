@@ -3,7 +3,7 @@ use crate::{listen, sort};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{CustomEvent, CustomEventInit, Element, Storage, Window};
 
-fn select(view: &Element, name: &str, initial: bool) -> Result<(), JsValue> {
+pub(super) fn select(view: &Element, name: &str, initial: bool) -> Result<(), JsValue> {
     let tabs = view.query_selector_all(".cbi-tabmenu li[data-tab]")?;
     let panels =
         view.query_selector_all(".cbi-section[data-tab], div[data-initialized] > div[data-tab]")?;

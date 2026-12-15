@@ -3,6 +3,8 @@
 pub mod access;
 mod bindings;
 pub mod leds;
+pub mod mounts;
+mod rows;
 use bindings::Bindings;
 mod check;
 mod edit;

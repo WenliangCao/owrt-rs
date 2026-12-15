@@ -2,8 +2,8 @@
 //! two LED rows, never an index into the surrounding system package.
 use super::super::patch::{Delta, Target};
 use super::{
-    COLUMNS, CONDITIONAL, Call, Grid, Json, Lights, MODES, Session, Status, Trigger, identifier,
-    members, string, text,
+    COLUMNS, CONDITIONAL, Call, Grid, Json, Lights, MODES, Session, Status, Trigger, members,
+    string, text,
 };
 
 pub(super) enum Edit<'a> {
@@ -135,45 +135,13 @@ impl Lights {
 }
 
 impl Grid {
-    fn reorder(&self, moves: &Json) -> Result<Vec<&str>, Status> {
-        let steps = moves.as_array().ok_or(Status::Bad)?;
-        if steps.is_empty() {
-            return Ok(vec![]);
-        }
-        let mut order: Vec<_> = self.sections.iter().map(|(id, _)| id.as_str()).collect();
-        for step in steps {
-            let [Json::Str(from), Json::Str(to), Json::Bool(after)] =
-                step.as_array().ok_or(Status::Bad)?
-            else {
-                return Err(Status::Bad);
-            };
-            if from == to {
-                return Err(Status::Bad);
-            }
-            let (from, _) = self.find(from)?;
-            let (to, _) = self.find(to)?;
-            let pos = order.iter().position(|id| *id == from).ok_or(Status::Bad)?;
-            order.remove(pos);
-            let pos = order.iter().position(|id| *id == to).ok_or(Status::Bad)?;
-            order.insert(pos + usize::from(*after), from);
-        }
-        if order
-            .iter()
-            .copied()
-            .eq(self.sections.iter().map(|(id, _)| id.as_str()))
-        {
-            order.clear();
-        }
-        Ok(order)
-    }
-
     pub(super) fn plan(
         &self,
         command: &Json,
         moves: &Json,
         lights: impl FnOnce() -> Result<Lights, Status>,
     ) -> Result<Plan<'_>, Status> {
-        let mut order = self.reorder(moves)?;
+        let mut order = self.0.reorder(moves, &["led"])?;
         let edit = match command.as_array().ok_or(Status::Bad)? {
             [Json::Str(op)] if op == "save" => Edit::Save,
             [Json::Str(op), Json::Str(id)] if op == "remove" => {
@@ -199,76 +167,13 @@ impl Grid {
 
 impl Plan<'_> {
     pub(super) fn stage(self, bus: &mut impl Call, s: &Session) -> Result<(), Status> {
-        let (add, delete, set) = match &self.edit {
-            Edit::Save => (false, false, false),
-            Edit::Add(_) => (true, false, false),
-            Edit::Delete(_) => (false, true, false),
-            Edit::Update(t) => (false, !t.delta.remove.is_empty(), !t.delta.set.is_empty()),
-        };
-        for (needed, method) in [
-            (delete, "delete"),
-            (add, "add"),
-            (set, "set"),
-            (!self.order.is_empty(), "order"),
-        ] {
-            if needed && !s.permits(bus, "uci", method) {
-                return Err(Status::Forbidden);
-            }
-        }
-        let mut order: Vec<_> = self.order.iter().map(|id| string(*id)).collect();
+        let mut journal = super::super::rows::Journal::new("system", self.order);
         match self.edit {
             Edit::Save => {}
-            Edit::Delete(id) => {
-                s.invoke(
-                    bus,
-                    "uci",
-                    "delete",
-                    [("config", string("system")), ("section", string(id))],
-                )
-                .map_err(Status::Ubus)?;
-            }
-            Edit::Add(values) => {
-                let reply = s
-                    .invoke(
-                        bus,
-                        "uci",
-                        "add",
-                        [
-                            ("config", string("system")),
-                            ("type", string("led")),
-                            ("values", values),
-                        ],
-                    )
-                    .map_err(Status::Ubus)?;
-                let id = text(&reply, "section")
-                    .filter(|id| identifier(id))
-                    .ok_or(Status::Unavailable)?;
-                if !order.is_empty() {
-                    if self.order.contains(&id) {
-                        return Err(Status::Unavailable);
-                    }
-                    order.push(string(id));
-                }
-            }
-            Edit::Update(mut target) => {
-                target.delete_options(bus, s)?;
-                target.update(bus, s)?;
-            }
+            Edit::Delete(id) => journal.remove = Some(id),
+            Edit::Add(values) => journal.add.push(("led", values)),
+            Edit::Update(target) => journal.updates.push(target),
         }
-        // Each call stages only the requesting user's journal. A later
-        // failure does not imply rollback, and must not trigger Apply.
-        if !order.is_empty() {
-            s.invoke(
-                bus,
-                "uci",
-                "order",
-                [
-                    ("config", string("system")),
-                    ("sections", Json::Array(order)),
-                ],
-            )
-            .map_err(Status::Ubus)?;
-        }
-        Ok(())
+        journal.stage(bus, s)
     }
 }

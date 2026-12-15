@@ -1,7 +1,10 @@
-//! Network device and ordered multi-select fields. The hidden preview
+//! Custom values, network devices and ordered multi-select fields. The hidden preview
 //! added while a dropdown is open never contributes a second selection.
-use super::{Element, JsValue, Value, attr, changes, child, items, set, value};
+use super::{attr, child, dialog::set, value, widgets::items};
+use crate::{changes, value::Value};
 use js_sys::Array;
+use wasm_bindgen::JsValue;
+use web_sys::Element;
 
 fn entries(menu: &Element) -> Result<Vec<Element>, JsValue> {
     items(menu, ":scope > ul:not(.preview) > li:not([unselectable])")
@@ -11,24 +14,28 @@ fn insert_device(menu: &Element, id: &str, missing: bool) -> Result<(), JsValue>
     let doc = menu.owner_document().ok_or(JsValue::NULL)?;
     let node = doc.create_element("li")?;
     node.set_attribute("data-value", id)?;
-    let image = doc.create_element("img")?;
-    let label = attr(
-        menu,
-        if missing {
-            "data-absent"
-        } else {
-            "data-custom"
-        },
-    )?;
-    let description = format!("{label}: \"{id}\"");
-    image.set_attribute("title", if missing { &label } else { &description })?;
-    image.set_attribute("src", "/luci-static/resources/icons/ethernet_disabled.svg")?;
-    node.append_child(&image)?;
-    for (class, text) in [("hide-open", id), ("hide-close", description.as_str())] {
-        let span = doc.create_element("span")?;
-        span.set_class_name(class);
-        span.set_text_content(Some(text));
-        node.append_child(&span)?;
+    if menu.has_attribute("data-absent") {
+        let image = doc.create_element("img")?;
+        let label = attr(
+            menu,
+            if missing {
+                "data-absent"
+            } else {
+                "data-custom"
+            },
+        )?;
+        let description = format!("{label}: \"{id}\"");
+        image.set_attribute("title", if missing { &label } else { &description })?;
+        image.set_attribute("src", "/luci-static/resources/icons/ethernet_disabled.svg")?;
+        node.append_child(&image)?;
+        for (class, text) in [("hide-open", id), ("hide-close", description.as_str())] {
+            let span = doc.create_element("span")?;
+            span.set_class_name(class);
+            span.set_text_content(Some(text));
+            node.append_child(&span)?;
+        }
+    } else {
+        node.set_text_content(Some(id));
     }
     let list = child(menu, "ul:not(.preview)")?;
     let custom = child(&list, "li[unselectable]")?;
@@ -49,7 +56,7 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
     }
     let mut chosen = Vec::new();
     for entry in entries(menu)? {
-        let key = attr(&entry, "data-value")?;
+        let key = entry.get_attribute("data-value").unwrap_or_default();
         let selected = values.contains(&key);
         if selected {
             entry.set_attribute("selected", "")?;
@@ -130,7 +137,7 @@ pub(super) fn click(menu: &Element, node: &Element) -> Result<(), JsValue> {
         return Ok(());
     }
     if let Some(entry) = node.closest("ul.dropdown > li")? {
-        let key = attr(&entry, "data-value")?;
+        let key = entry.get_attribute("data-value").unwrap_or_default();
         if menu.has_attribute("multiple") {
             let mut chosen = Vec::new();
             for option in entries(menu)? {

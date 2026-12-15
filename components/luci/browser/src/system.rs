@@ -1,7 +1,10 @@
 //! Browser ownership ends at the form. Only the native CGI resolves
 //! section identities, installed choices, timezones and write permissions.
+mod choices;
+mod dialog;
 mod grid;
 mod leds;
+mod mounts;
 mod widgets;
 use crate::{
     changes::{self, Action},
@@ -238,8 +241,8 @@ fn bind(view: &Element) -> Result<Rc<Editor>, JsValue> {
 pub(super) fn access(doc: &web_sys::Document) -> Result<(), JsValue> {
     if let Some(view) = doc.query_selector("#view[data-access]")? {
         bind(&view)?;
-    } else if let Some(view) = doc.query_selector("#view[data-leds]")? {
-        leds::attach(doc, &view)?;
+    } else if let Some(view) = doc.query_selector("#view[data-leds],#view[data-mounts]")? {
+        dialog::attach(doc, &view)?;
     }
     Ok(())
 }

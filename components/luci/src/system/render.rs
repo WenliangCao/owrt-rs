@@ -12,7 +12,7 @@ use owrt_ubus::json::Json;
 use std::fmt::Write as _;
 
 // Translations contain localized abbreviation titles. Only restore
-// the two inline elements used by these fixed descriptions.
+// the inline elements used by these fixed descriptions.
 pub(super) fn description(mut input: &str) -> String {
     let mut out = String::new();
     while let Some((plain, rest)) = input.split_once('<') {
@@ -22,7 +22,7 @@ pub(super) fn description(mut input: &str) -> String {
             input = rest;
             break;
         };
-        if matches!(tag, "/abbr" | "em" | "/em") {
+        if matches!(tag, "/abbr" | "em" | "/em" | "code" | "/code") {
             let _ = write!(out, "<{tag}>");
         } else if let Some(title) = tag
             .strip_prefix("abbr title=\"")
@@ -326,4 +326,15 @@ pub(super) fn view(
     actions(page, r.disabled, &mut out);
     out.push_str("</div>");
     out
+}
+
+pub(super) fn row_actions(page: &Page, disabled: &str, out: &mut String) {
+    let edit = page.t("Edit");
+    let delete = page.t("Delete");
+    let _ = write!(
+        out,
+        r#"<td class="td cbi-section-table-cell nowrap cbi-section-actions"><div><button title="{}" class="cbi-button drag-handle center" style="cursor:move;user-select:none;-webkit-user-select:none;display:inline-block" draggable="true">☰</button><button title="{edit}" class="btn cbi-button cbi-button-edit">{edit}</button><button title="{delete}" class="btn cbi-button cbi-button-remove"{}>{delete}</button></div></td></tr>"#,
+        page.t("Drag to reorder"),
+        disabled
+    );
 }
