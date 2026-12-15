@@ -1,0 +1,251 @@
+"""Synthetic NETSYS v2 fixtures and a local iperf3 smoke test. Never run SSH."""
+
+import asyncio
+from ipaddress import ip_address
+import json
+from pathlib import Path
+import shlex
+import shutil
+import socket
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import bench
+from evidence import compare, ppe_row, sample, summarize
+
+
+CLIENT = "192.0.2.77:45678"
+NAT = "203.0.113.15:49221"
+SERVER = "198.51.100.2:5201"
+UP = f"000ab IPv4 orig={CLIENT}->{SERVER} new={NAT}->{SERVER} ib1=20400005 ib2=00f08203"
+DOWN = f"000ff IPv4 orig={SERVER}->{NAT} new={SERVER}->{CLIENT} ib1=20400006 ib2=00fa910c"
+
+
+def synthetic(kib=100000, boot="a"):
+    def row(t):
+        ticks = [t * 10, t * 2, t * 3, t * 76, t, t * 3, t * 5, 0]
+        return dict(cpu=[2 * v for v in ticks], cpu0=ticks, cpu1=ticks, MemTotal=250000,
+                    MemAvailable=250000 - kib, uptime=t + 100, ppe=[], memory={})
+
+    load = [row(t + 2) for t in range(9)]
+    ids = {}
+
+    def name(value):
+        return ids.setdefault(value, len(ids))
+
+    for t in (2, 4, 6):
+        load[t].update(sample(f"""{UP} packets={t} bytes={t * 100}
+{DOWN} packets={t} bytes={t * 1024}
+WED_WDMA_RX_MIB(0) {t:08x}
+WED_WDMA_RX_MIB(1) 00000000
+WED_RTQM_Q2B_MIB {10*t:08x}
+WED_RX_BM_ERR_STS 00000000
+memory running 1
+memory rx_bm_head 4095
+""", name))
+    meta = dict(boot=boot * 64, kernel="6.12.112", alerts="0", first="[0.000000]", wed="Y", hfo="1", taint="0")
+    return dict(before=meta, after=dict(meta), image="f" * 64,
+                plan=dict(protocol="tcp", mode="up", streams=1, idle=2, seconds=8, cool=2),
+                load=load, idle=[row(t) for t in range(3)], cool=[row(11), row(12)],
+                connect_ms=list(range(1, 61)), max_probe_lag_ms=0,
+                traffic=dict(version="iperf 3.20", sockets=[dict(flow=[0, 1], mode="both")],
+                             stats=dict(up=dict(seconds=8, bytes=2**30, retransmits=0))))
+
+
+class Replay(unittest.TestCase):
+    def test_ipv4_nat_and_cpu(self):
+        result = summarize(synthetic())
+        self.assertFalse(result["issues"])
+        metrics = result["metrics"]
+        self.assertEqual(metrics["ppe_growing_streams"], 1)
+        self.assertEqual(metrics["wed_up_mib_delta"], 40)
+        self.assertEqual(metrics["connect_p95_ms"], 57)
+        self.assertEqual(metrics["connect_p99_ms"], 60)
+        self.assertEqual(metrics["load_cpu_pct"], 23)
+        self.assertEqual(metrics["cpu_s_per_gib"], 3.68)
+        self.assertEqual(metrics["up_mbps"], 1073.741824)
+
+    def test_ipv6(self):
+        peer = "2001:0db8:0001:0000:0000:0000:0000:0001:5201"
+        client = "2001:0db8:0002:0000:0000:0000:0000:0001:57678"
+        row = ppe_row(f"00abc IPv6 orig={peer}->{client} ib1=62d00006 ib2=00fa910c packets=9 bytes=8100", lambda x: x)
+        self.assertEqual(row["orig"][0], (ip_address("2001:db8:1::1"), 5201))
+        self.assertEqual(row["new"], row["orig"])
+        self.assertTrue(row["udp"])
+
+    def test_reject_false_bidirectional_pairs(self):
+        for change in (
+            lambda rows: rows.pop(),
+            lambda rows: rows.append(dict(rows[0])),
+            lambda rows: rows.__setitem__(1, dict(rows[0], slot=543)),
+            lambda rows: rows[0].update(slot=543),
+            lambda rows: rows[0].update(udp=True),
+            lambda rows: rows[1].update(ib2=0x1000),  # WDMA0 without WINFO
+            lambda rows: rows[1].update(orig=[1, 44]),  # wrong NAT address or port
+            lambda rows: rows[1].update(new=[1, 99]),  # other station
+            lambda rows: rows[1].update(bytes=2),
+            lambda rows: rows[1].update(packets=6),
+        ):
+            with self.subTest(change=change):
+                run = synthetic()
+                change(run["load"][4]["ppe"])
+                result = summarize(run)
+                self.assertTrue(result["issues"])
+                self.assertEqual(result["metrics"]["ppe_growing_streams"], 0)
+
+    def test_udp_down_only(self):
+        run = synthetic()
+        run["plan"].update(protocol="udp", mode="down")
+        for t in (2, 4, 6):
+            run["load"][t]["ppe"].pop(0)
+            run["load"][t]["ppe"][0]["udp"] = True
+            run["load"][t]["WED_RTQM_Q2B_MIB"] = 0
+        run["traffic"]["sockets"][0]["mode"] = "down"
+        run["traffic"]["stats"] = dict(down=dict(seconds=8, bytes=12000, packets=100, lost_packets=3, jitter_ms=8))
+        result = summarize(run)
+        self.assertFalse(result["issues"])
+        self.assertEqual(result["metrics"]["down_loss_pct"], 3)
+
+    def test_transient_stall_and_reset(self):
+        for key in ("WED_WDMA_RX_MIB(0)", "WED_RTQM_Q2B_MIB", "WED_RX_BM_ERR_STS"):
+            run = synthetic()
+            run["load"][4][key] = 1
+            self.assertTrue(summarize(run)["issues"])
+        for key in ("alerts", "first", "taint", "boot", "wed", "hfo"):
+            run = synthetic()
+            run["after"][key] = "changed"
+            self.assertTrue(summarize(run)["issues"])
+        run = synthetic()
+        run["connect_ms"][1] = None
+        self.assertTrue(summarize(run)["issues"])
+
+    def test_bad_windows(self):
+        run = synthetic()
+        run["load"].pop()
+        with self.assertRaises(ValueError):
+            summarize(run)
+        run = synthetic()
+        run["traffic"]["sockets"] = []
+        with self.assertRaises(ValueError):
+            summarize(run)
+        run = synthetic()
+        run["load"][4].pop("WED_WDMA_RX_MIB(1)")
+        with self.assertRaises(KeyError):
+            summarize(run)
+
+    def test_abba(self):
+        runs = [synthetic(kib, boot) for kib, boot in zip([100000, 96000, 97000, 100001], "abcd")]
+        metrics = compare(runs)["metrics"]
+        self.assertEqual(metrics["load_used_kib"]["b_minus_a"], [-4000, -3001])
+        self.assertEqual(metrics["load_used_kib"]["max_repeat_gap"], 1000)
+        self.assertFalse(metrics["load_used_kib"]["unresolved"])
+        self.assertTrue(metrics["up_mbps"]["unresolved"])
+        with self.assertRaises(ValueError):
+            compare([runs[0]] * 4)
+        runs[0]["plan"]["mode"] = "both"
+        with self.assertRaises(ValueError):
+            compare(runs)
+
+    def test_accidental_fallback(self):
+        runs = [synthetic(boot=boot) for boot in "abcd"]
+        for run in runs[1:3]:
+            run["before"]["hfo"] = run["after"]["hfo"] = "0"
+            for t in (2, 4, 6):
+                run["load"][t]["ppe"].clear()
+        with self.assertRaises(ValueError):
+            compare(runs)
+        self.assertFalse(any(compare(runs, controls=True)["issues"]))
+        runs[1]["load"][4]["ppe"].append(runs[0]["load"][4]["ppe"][0])
+        self.assertTrue(any(compare(runs, controls=True)["issues"]))
+
+
+def fixture(root, script, active):
+    for file, data in {
+        "sys/module/mt7915e/parameters/wed_enable": "Y" if active else "N",
+        "sys/kernel/debug/wed0/txinfo": "WED_WDMA_RX_MIB(0)     000000a1\nWED_RING_TX(0) BASE 45abcdef" if active else "",
+        "sys/kernel/debug/wed0/rxinfo": ("WED_RTQM_Q2B_MIB       00aabbcc\n"
+                                       "WED_RING_RX_DATA(0) CNT 00000600\n"
+                                       "WPDMA_RX1 DIDX          000000ef") if active else "",
+        "sys/kernel/debug/wed0/memory": "running 1\nrx_init_tail 4096" if active else "",
+        "sys/kernel/debug/ppe0/bind": "\n".join(
+            line.replace(" IPv4 ", " BND IPv4 5T ").replace(" ib1=", " eth=PRIVATE etype=0800 vlan=0,0 ib1=")
+            + " packets=17 bytes=1492" for line in (UP, DOWN, UP.replace(SERVER, "192.0.2.1:5201"))
+        ) if active else "",
+    }.items():
+        path = root / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data + "\n")
+    script = script.replace("/sys/kernel/debug/", f"{root}/sys/kernel/debug/").replace("/sys/module/", f"{root}/sys/module/")
+    flags = "flags offload;" if active else ""
+    return ("awk() { busybox awk \"$@\"; }\n"
+            f"nft() {{ printf 'flowtable ft {{\\n{flags}\\n}}\\n'; }}\n"
+            "dmesg() { echo '[    0.000000] boot'; }\n" + script)
+
+
+@unittest.skipUnless(shutil.which("busybox"), "requires BusyBox")
+class Observer(unittest.TestCase):
+    def test_busybox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = fixture(Path(tmp), Path(__file__).with_name("read.sh").read_text(), True)
+            result = subprocess.run(["busybox", "ash", "-c", script, "sh", SERVER], input="metadata\nflows\n",
+                                    text=True, capture_output=True, check=True)
+            meta, flows, _ = result.stdout.split("END\n")
+            self.assertEqual(bench.metadata(meta)["hfo"], "1")
+            values = sample(flows, lambda v: v)
+            self.assertEqual(len(values["ppe"]), 2)
+            self.assertEqual(values["memory"]["rx_init_tail"], 4096)
+            self.assertEqual(values["WED_WDMA_RX_MIB(0)"], 161)
+            self.assertEqual(values["WED_RING_RX_DATA(0)_CNT"], 1536)
+            self.assertEqual(values["WPDMA_RX1_DIDX"], 239)
+            self.assertNotIn("PRIVATE", result.stdout)
+            self.assertNotIn("45abcdef", result.stdout)
+            self.assertNotIn("192.0.2.1:", result.stdout)
+
+    @unittest.skipUnless(shutil.which("iperf3"), "requires iperf3 3.20")
+    def test_local_transport(self):
+        asyncio.run(self.exercise())
+
+    async def exercise(self):
+        # No SSH subprocess, no target device. Keep loopback-only endpoints.
+        peer = "127.0.0.1"
+        listener = await asyncio.start_server(lambda _, writer: writer.close(), peer, 0)
+        async with listener:
+            for protocol in ("tcp", "udp"):
+                for mode in ("up", "down", "both"):
+                    with self.subTest(protocol=protocol, mode=mode), tempfile.TemporaryDirectory() as tmp:
+                        with socket.socket() as s:
+                            s.bind((peer, 0))
+                            port = s.getsockname()[1]
+                        server = await asyncio.create_subprocess_exec("iperf3", "-s", "-1", "-B", peer, "-p", str(port),
+                                                                      stdout=subprocess.DEVNULL)
+                        args = SimpleNamespace(router="fixture", peer=ip_address(peer), port=port,
+                                               probe_port=listener.sockets[0].getsockname()[1], image="a" * 64,
+                                               bed="loopback", protocol=protocol, mode=mode, streams=2,
+                                               seconds=8, idle=1, cool=1, mbps=2, datagram=1200)
+                        spawn = asyncio.create_subprocess_exec
+
+                        async def local(*cmd, **opts):
+                            if cmd[0] == "ssh":
+                                sh, flag, script, arg0, target = shlex.split(cmd[-1])
+                                return await spawn("busybox", "ash", flag, fixture(Path(tmp), script, False),
+                                                   arg0, target, **opts)
+                            self.assertEqual(cmd[0], "iperf3")
+                            return await spawn(*cmd, **opts)
+
+                        try:
+                            with patch.object(asyncio, "create_subprocess_exec", local):
+                                run = await bench.record(args)
+                            self.assertNotIn(peer, json.dumps(run))
+                            self.assertFalse(summarize(run)["issues"])
+                            self.assertEqual(await asyncio.wait_for(server.wait(), 3), 0)
+                        finally:
+                            if server.returncode is None:
+                                server.kill()
+                                await server.wait()
+
+
+if __name__ == "__main__":
+    unittest.main()

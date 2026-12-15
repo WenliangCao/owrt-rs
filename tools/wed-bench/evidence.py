@@ -1,0 +1,295 @@
+"""Replay AX3000T counters and iperf3 endpoint measurements without network access."""
+
+from ipaddress import ip_address
+from math import ceil, isfinite
+import re
+from statistics import median
+
+CAPACITY = ("tx_tokens", "rx_bm_slots", "rx_init_tail", "rx0_slots", "rx1_slots")
+BUILD_IDS = ("notes", "mt76.ko", "mt7915e.ko")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def endpoint(text, family):
+    address, port = text.rsplit(":", 1)  # %pI6 plus an unbracketed port
+    ip = ip_address(address)
+    require(ip.version == family and 0 < int(port) < 65536, "invalid PPE endpoint")
+    return ip, int(port)
+
+
+def ppe_row(line, name):
+    """Decode the BND 5T projection of mtk_ppe_debugfs.c on NETSYS v2."""
+    slot, version, *pairs = line.split()
+    fields = dict(pair.split("=", 1) for pair in pairs)
+    family = {"IPv4": 4, "IPv6": 6}[version]
+    expected = {"orig", "ib1", "ib2", "packets", "bytes"}
+    if family == 4:
+        expected.add("new")
+    require(set(fields) == expected and len(fields) == len(pairs), "PPE field mismatch")
+    ib1, ib2 = (int(fields[key], 16) for key in ("ib1", "ib2"))
+    require((ib1 >> 28) & 3 == 2 and (ib1 >> 23) & 31 == (0 if family == 4 else 5),
+            "PPE state/type changed mid-read")
+
+    def flow(key):
+        addresses = fields[key].split("->")
+        require(len(addresses) == 2, "invalid PPE tuple")
+        return [name(endpoint(address, family)) for address in addresses]
+
+    return dict(slot=int(slot, 16), udp=bool(ib1 & (1 << 30)), ib2=ib2,
+                orig=flow("orig"), new=flow("new" if family == 4 else "orig"),
+                packets=int(fields["packets"]), bytes=int(fields["bytes"]))
+
+
+def sample(text, name):
+    result = {"ppe": [], "memory": {}}
+    for line in text.splitlines():
+        key, *values = line.split()
+        if re.fullmatch("[0-9a-f]{5}", key):
+            result["ppe"].append(ppe_row(line, name))
+        elif key == "memory":
+            result[key][values[0]] = int(values[1])
+        elif key.startswith("cpu"):
+            result[key] = list(map(int, values[:8]))  # guest already counted in user/nice
+        elif key == "uptime":
+            result[key] = float(values[0])
+        elif key.startswith(("WED_", "WPDMA_")):
+            require(key not in result and re.fullmatch("[0-9a-f]{8}", values[0]), "bad WED MIB")
+            result[key] = int(values[0], 16)
+        else:
+            result[key.removesuffix(":")] = int(values[0])
+    return result
+
+
+def traffic(data, args, name):
+    """Keep only the test sockets and receiver statistics. Exclude the control socket."""
+    start, end = data["start"], data["end"]
+    test = start["test_start"]
+    require(test["protocol"].lower() == args.protocol and test["duration"] == args.seconds
+            and test["num_streams"] == args.streams and test["reverse"] == (args.mode == "down")
+            and test["bidir"] == (args.mode == "both") and test["tos"] == 0
+            and test["target_bitrate"] == args.mbps * 1_000_000,
+            "unexpected iperf3 workload")
+    directions = ["up", "down"] if args.mode == "both" else [args.mode]
+    udp = args.protocol == "udp"
+    if udp:
+        require(test["blksize"] == args.datagram, "wrong UDP datagram size")
+        senders = {s["udp"]["socket"]: s["udp"]["sender"] for s in end["streams"]}
+    sockets = []
+    for conn in start["connected"]:
+        peer = (ip_address(conn["remote_host"]), conn["remote_port"])
+        require(peer == (args.peer, args.port), "wrong peer")
+        client = (ip_address(conn["local_host"]), conn["local_port"])
+        sockets.append(dict(flow=[name(client), name(peer)],
+                            mode=("up" if senders[conn["socket"]] else "down") if udp else "both"))
+    stats = {}
+    for index, direction in enumerate(directions):
+        suffix = "_bidir_reverse" if index else ""
+        received = end["sum_received" + suffix]
+        stats[direction] = dict(seconds=received["seconds"], bytes=received["bytes"])
+        if udp:
+            for field in ("packets", "lost_packets", "jitter_ms"):
+                stats[direction][field] = received[field]
+        else:
+            stats[direction]["retransmits"] = end["sum_sent" + suffix]["retransmits"]
+    return dict(sockets=sockets, stats=stats, version=start["version"])
+
+
+def matched(row, flow, direction, udp):
+    if row["udp"] != udp:
+        return False
+    if direction == "up":
+        return row["orig"] == flow and row["new"][1] == flow[1]
+    return row["new"] == flow[::-1] and row["orig"][0] == flow[1]
+
+
+def path(rows, flow, direction, udp):
+    matches = [r for r in rows if matched(r, flow, direction, udp)]
+    if len(matches) != 1:
+        return None
+    row = matches[0]
+    # MTK_FOE_IB2_DEST_PORT_V2 bits 12:9, WDMA_WINFO_V2 bit 19.
+    port = (row["ib2"] >> 9) & 15
+    if (direction == "up" and port == 1) or (direction == "down" and port == 8 and row["ib2"] & (1 << 19)):
+        return row
+    return None
+
+
+def forwarding(run, windows, issues):
+    """Count only complete, growing paths, including the ACK direction for TCP."""
+    plan = run["plan"]
+    udp = plan["protocol"] == "udp"
+    needed = set()
+    total = {"up": 0, "down": 0}
+    verified = 0
+    enabled = run["before"]["wed"] == "Y" and run["before"]["hfo"] == "1"
+    for stream in run["traffic"]["sockets"]:
+        flow = stream["flow"]
+        directions = ["up", "down"] if stream["mode"] == "both" else [stream["mode"]]
+        needed.update(directions)
+        paths = {d: [path(w["ppe"], flow, d, udp) for w in windows] for d in directions}
+        if not all(all(rows) for rows in paths.values()):
+            continue
+        if len(directions) == 2 and any(
+            up["slot"] == down["slot"] or up["new"] != down["orig"][::-1]
+            for up, down in zip(paths["up"], paths["down"])
+        ):
+            continue
+        if not all(a["slot"] == b["slot"] and a["ib2"] == b["ib2"]
+                   and a["orig"] == b["orig"] and a["new"] == b["new"]
+                   and a["packets"] < b["packets"] and a["bytes"] < b["bytes"]
+                   for rows in paths.values() for a, b in zip(rows, rows[1:])):
+            continue
+        verified += 1
+        for direction, rows in paths.items():
+            total[direction] += rows[-1]["bytes"] - rows[0]["bytes"]
+    if enabled and verified != len(run["traffic"]["sockets"]):
+        issues.append("PPE missing, ambiguous, reused, misrouted or stalled on test flows")
+    if not enabled and any(
+        matched(row, stream["flow"], direction, udp)
+        for w in windows for row in w["ppe"] for stream in run["traffic"]["sockets"]
+        for direction in ("up", "down")
+    ):
+        issues.append("unexpected PPE binding in control")
+    seconds = windows[-1]["uptime"] - windows[0]["uptime"]
+    result = {"ppe_growing_streams": verified}
+    for direction in sorted(needed):
+        result[f"ppe_{direction}_mbps"] = total[direction] * 8 / seconds / 1e6
+    if run["before"]["wed"] == "Y":
+        for direction, keys in [("up", ["WED_RTQM_Q2B_MIB"]),
+                                ("down", ["WED_WDMA_RX_MIB(0)", "WED_WDMA_RX_MIB(1)"])]:
+            deltas = []
+            for a, b in zip(windows, windows[1:]):
+                diff = [b[k] - a[k] for k in keys]
+                if min(diff) < 0 or enabled and direction in needed and sum(diff) == 0:
+                    issues.append(f"WED {direction} MIB decreased or stalled")
+                deltas.append(sum(diff))
+            result[f"wed_{direction}_mib_delta"] = sum(deltas)
+        if any(w["WED_RX_BM_ERR_STS"] or w["memory"].get("running", 1) != 1 for w in windows):
+            issues.append("RX BM error or WED stopped")
+        for key in CAPACITY:
+            if len({w["memory"].get(key) for w in windows}) > 1:
+                issues.append(f"WED capacity changed: {key}")
+    elif any("WED_RTQM_Q2B_MIB" in w or w["memory"].get("running") for w in windows):
+        issues.append("WED observer still active in control")
+    return result
+
+
+def cpu(a, b, key):
+    ticks = [y - x for x, y in zip(a[key], b[key], strict=True)]
+    require(len(ticks) == 8 and min(ticks) >= 0 and sum(ticks) > 0, "invalid CPU counters")
+    busy = sum(ticks) - ticks[3] - ticks[4]
+    return busy / 100, 100 * busy / sum(ticks)  # USER_HZ=100 on the target
+
+
+def summarize(run):
+    plan = run["plan"]
+    before, after = run["before"], run["after"]
+    issues = []
+    for key in ("boot", "kernel", "wed", "hfo", "first", "alerts", "taint"):
+        if before[key] != after[key]:
+            issues.append(f"{key} changed during capture")
+    if any(before.get(key) != after.get(key) for key in BUILD_IDS):
+        issues.append("kernel or installed module identity changed")
+    require(before["wed"] in ("Y", "N") and before["hfo"] in ("0", "1"), "unknown offload state")
+    idle, load, cool = run["idle"], run["load"], run["cool"]
+    require(len(idle) == plan["idle"] + 1 and len(load) == plan["seconds"] + 1
+            and len(cool) == plan["cool"], "incomplete sampling window")
+    require(idle[-1] == load[0], "misaligned CPU sampling boundaries")
+    for group in (idle, load, [load[-1]] + cool):
+        if any(not 0.5 <= b["uptime"] - a["uptime"] <= 1.5 for a, b in zip(group, group[1:])):
+            issues.append("missed sample or stalled observer")
+    values = {"total_kib": idle[0]["MemTotal"]}
+    for phase, rows in (("idle", idle), ("load", load), ("cool", cool)):
+        require(all(0 < r["MemAvailable"] <= r["MemTotal"] == idle[0]["MemTotal"] for r in rows),
+                "invalid memory counters")
+        used = [r["MemTotal"] - r["MemAvailable"] for r in rows]
+        values[phase + "_used_kib"] = median(used)
+        values[phase + "_peak_kib"] = max(used)
+        values[phase + "_available_kib"] = median(r["MemAvailable"] for r in rows)
+        values[phase + "_min_available_kib"] = min(r["MemAvailable"] for r in rows)
+    values["recovered_used_kib"] = cool[-1]["MemTotal"] - cool[-1]["MemAvailable"]
+    for key in ("cpu", "cpu0", "cpu1"):
+        values["idle_" + key + "_pct"] = cpu(idle[0], idle[-1], key)[1]
+        values["load_" + key + "_pct"] = cpu(load[0], load[-1], key)[1]
+    sockets = run["traffic"]["sockets"]
+    expected = plan["streams"] * (2 if plan["mode"] == "both" else 1)
+    require(len(sockets) == len({tuple(s["flow"]) for s in sockets}) == expected,
+            "missing or duplicate iperf3 data stream")
+    directions = {"up", "down"} if plan["mode"] == "both" else {plan["mode"]}
+    stats = run["traffic"]["stats"]
+    require(set(stats) == directions, "missing receiver")
+    for direction, row in stats.items():
+        require(row["bytes"] > 0 and abs(row["seconds"] - plan["seconds"]) < 1,
+                "missing or truncated traffic")
+        values[direction + "_mbps"] = row["bytes"] * 8 / row["seconds"] / 1e6
+        if plan["protocol"] == "udp":
+            require(sum(s["mode"] == direction for s in sockets) == plan["streams"], "wrong UDP direction")
+            require(0 <= row["lost_packets"] <= row["packets"] > 0, "invalid UDP counters")
+            values[direction + "_loss_pct"] = row["lost_packets"] * 100 / row["packets"]
+            values[direction + "_jitter_ms"] = row["jitter_ms"]
+        else:
+            require(all(s["mode"] == "both" for s in sockets), "TCP needs both paths")
+            values[direction + "_retransmits"] = row["retransmits"]
+    values["cpu_s_per_gib"] = cpu(load[0], load[-1], "cpu")[0] * 2**30 / sum(s["bytes"] for s in stats.values())
+    latencies = run["connect_ms"]
+    times = sorted(ms for ms in latencies if ms is not None)
+    require(len(latencies) == (plan["seconds"] - 2) * 10 and times and times[0] > 0,
+            "missing TCP latency samples")
+    for p in (50, 95, 99, 100):
+        values[f"connect_p{p}_ms"] = times[ceil(len(times) * p / 100) - 1]
+    values["connect_errors"] = len(latencies) - len(times)
+    values["max_probe_lag_ms"] = run["max_probe_lag_ms"]
+    if values["max_probe_lag_ms"] >= 100:
+        issues.append("probe delayed by a full period")
+    if values["connect_errors"]:
+        issues.append("failed or timed out TCP probes")
+    values.update(forwarding(run, [load[i] for i in flow_times(plan["seconds"])], issues))
+    for direction in directions:
+        values[f"{direction}_ppe_to_payload_rate_ratio"] = (
+            values[f"ppe_{direction}_mbps"] / values[f"{direction}_mbps"]
+        )
+    require(all(isfinite(value) for value in values.values()), "nonfinite measurement")
+    return dict(wed=before["wed"], hfo=before["hfo"], metrics=values, issues=sorted(set(issues)))
+
+
+def flow_times(seconds):
+    return (seconds // 4, seconds // 2, 3 * seconds // 4)
+
+
+def compare(runs, controls=False):
+    """ABBA, preserving both orientations and reporting within-arm spread."""
+    require(runs and len(runs) % 4 == 0, "expected complete ABBA blocks")
+    require(all(r["plan"] == runs[0]["plan"] and r["traffic"]["version"] == runs[0]["traffic"]["version"]
+                for r in runs), "mixed test plans or iperf3 versions")
+    identities, ends, results = {}, {}, []
+    for index, run in enumerate(runs):
+        arm = "ABBA"[index % 4]
+        before = run["before"]
+        require(controls or before["wed"] == "Y" and before["hfo"] == "1", "HFO+WED required for driver comparison")
+        memory = run["load"][flow_times(run["plan"]["seconds"])[0]]["memory"]
+        image = dict(sha256=run["image"], kernel=before["kernel"], wed=before["wed"], hfo=before["hfo"],
+                     files={k: before.get(k) for k in BUILD_IDS}, capacity={k: memory.get(k) for k in CAPACITY})
+        require(identities.setdefault(arm, image) == image, "mixed images or switches within arm")
+        boot = before["boot"]
+        require(run["idle"][0]["uptime"] > ends.get(boot, -1), "overlapping or reordered runs")
+        ends[boot] = run["cool"][-1]["uptime"]
+        results.append(summarize(run))
+    metrics = [r["metrics"] for r in results]
+    output = {}
+    for key in sorted(set.intersection(*(set(m) for m in metrics))):
+        a, b = [], []
+        for index in range(0, len(metrics), 4):
+            x, y, z, w = (m[key] for m in metrics[index:index + 4])
+            a.extend([x, w])
+            b.extend([y, z])
+        deltas = [y - x for x, y in zip(a, b)]
+        spread = max(abs(t[i] - t[i + 1]) for t in (a, b) for i in range(0, len(t), 2))
+        output[key] = dict(a=median(a), b=median(b), b_minus_a=deltas,
+                           median_delta=median(deltas), max_repeat_gap=spread,
+                           unresolved=min(deltas) <= spread and max(deltas) >= -spread)
+    return dict(plan=runs[0]["plan"], arms=identities, metrics=output,
+                issues=[r["issues"] for r in results])

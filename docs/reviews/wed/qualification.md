@@ -1,0 +1,71 @@
+# AX3000T 上的 WED 对照实验
+
+**待实机验收**。未在路由器上运行本工具。Oracle 上的回放和回环只验证测量工具。设备的固件、配置、模块和开关改变须单独授权并核实恢复路径，见[发布流程](../../RELEASE.md)和[救援手册](../../RUNBOOK_AX3000T_RECOVERY.md)。原厂 U-Boot 不保证自动回退。只在隔离台架和已验证的恢复条件下进行危险测试。
+
+## 我现在的模型
+
+`Δ(总内存 − 可用内存) ≈ ΔWED/mt76 常驻资源 + ΔHFO/流表 + Δ在途页、缓存及背景任务`。
+[同机观察](../ax3000t-field/RESULTS.md)曾见关 WED 多出约 35 MB、负载后短暂少 4 MB 和约 ±3 MB 自然波动。HFO 独立成本待测。先假设相同容量下切换语言不会节省数十 MiB。按[静态账本](memory.md)，12,288 个 2,048 B RX 片段加 4,096 个 2,048 B TX 缓冲共 32 MiB，未计描述符和索引。每少 1,024 个常驻 RX 片段预计回收约 2 MiB。若实测偏差超过一倍先核对页共享、池中滞留和关联组件。
+
+## 下一轮要裁决什么
+
+1. 同一镜像和配置跑 A/A，约 14 分钟起。估计仪器和无线背景噪声。若要分辨 4 MiB，先争取重测波动不高于 1.33 MiB。做不到时增加隔离或拉大容量档距。
+2. 固定 EDCA、A-MSDU 补丁和软件 flowtable，独立改变 WED/HFO，四格各约 4 分钟起。拆分常驻成本和硬件转发对队列的影响。保留开关读回与真实计数。`owrt-s4 on/off` 同时改变多个因素，无法独立归因。
+3. C 默认容量、Rust 等容量、Rust 实验容量依次成对测，先做 1 流与多流的双向和单向负载。单个 ABBA 块约 14 分钟外加部署时间。容量收益须能在稳定的吞吐、时延和硬件路径下重现。
+
+## 台架和身份
+
+使用同一台 MT7981B + AN8855、同一 STA、同一 WAN 直连有线 Linux 对端。控制地址与流量端点分离。管理端有独立有线救援通道。先做有线对照，排除端点吞吐、对端 CPU 或端口速率瓶颈。不要把 iperf3 终结在路由器，流量必须经过路由、flowtable 和 PPE。IPv4 允许 SNAT，IPv6 用无 NAT 原生路由。对端使用隔离网接口，限制测试端口只向 STA 开放。
+
+* A 组同时保留发布版 v0.4.1 和与候选同源、同配置、同工具链重建的 C 对照，分开比较。保存镜像、内核、DTB、mt76、mt7915e、WO 固件和配置的 SHA-256，记录启动身份及实际加载的模块。`--image` 是操作者核对后的镜像 SHA-256。额外核对 `/sys/kernel/notes` 与已安装模块文件的哈希（如可读），文件身份无法单独证明正在使用哪份模块。
+* `--bed` 用不含私人信息的实验编号，绑定台架清单。锁定机型、内核配置、无线驱动补丁、P1l/EDCA、WMM、频段、信道/宽度、距离、RSSI 范围、关联站数、MTU、方向、pps、两端软件版本和环境温度范围。记录异常重连、MCS 漂移与干扰，不直接合并不同环境。清单和原始窗口保留在 `private/`。发布时仅提交脱敏统计。
+* 检查目标机已提供 `nft -s list flowtable inet fw4 ft`、`/sys/kernel/debug/{ppe0/bind,wed0/txinfo,wed0/rxinfo}`、`/proc/{stat,meminfo,buddyinfo}` 和带时间戳的 `dmesg`。使用 Python 3.11+、OpenSSH 和 iperf3 3.20，两端同版。采样器在一个 SSH 会话中读取状态，不落盘、不写开关、不加载驱动。不要在采样期间切换模块或重置设备。读取 PPE MIB 会触发内核读取硬件并累计计数，整个观察过程有 CPU 和内存开销。各组保持相同采样频率，并补跑无采样器的吞吐对照。
+
+## 执行
+
+在有线对端的两个终端启动服务。`PEER` 是有线接口的数字地址。第二个服务只接受 TCP 连接并立即关闭。
+
+```sh
+iperf3 -s -B "$PEER" -p 5201
+python3 tools/wed-bench/bench.py sink "$PEER" --port 5202
+```
+
+在 Linux 无线 STA 上，用 `ROUTER` 指向已配置的 SSH 别名，`IMAGE` 为已核对的 64 个字符的小写十六进制摘要，`RUN` 为本次唯一的窗口名。每个窗口一条命令，默认采空闲 30 秒、施压 120 秒、冷却 60 秒。运行前按实验计划独立核对开关和镜像。工具先独占创建私有输出文件，遇到中断保留痕迹并拒绝复用文件名。
+
+```sh
+mkdir -p private/wed
+python3 tools/wed-bench/bench.py record "$ROUTER" "$PEER" "private/wed/$RUN.json" \
+    --image "$IMAGE" --bed ax-lab-5g80 --mode both --protocol tcp --streams 4
+```
+
+对同一负载依次保存 A1、B1、B2、A2。用多组 ABBA 交错控制次序效应，追加每组的 4 个文件即可。先看单窗，再做成对对比。
+
+```sh
+python3 tools/wed-bench/bench.py show private/wed/A1.json
+python3 tools/wed-bench/bench.py compare private/wed/{A1,B1,B2,A2}.json
+```
+
+* `--mode up|down|both` 分别测上行、下行和同时双向。TCP 每向做 1、4、32 流，分别看无速率上限和同吞吐 CPU。`--mbps` 指每流的目标 Mbit/s。UDP 用 `--protocol udp --datagram 1200 --streams 4 --mbps 50` 起步，再用 64、256、1,200 和路径允许的最大无分片载荷，阶梯增加到 C 版失包拐点及其上下两档。包率和限速以实测接收端核对。分别做 2.4/5 GHz、IPv4/IPv6、近场/弱信号、单 STA/多 STA。多 STA 用独立端口对和各自的 `--port`、`--probe-port`，同步启动，整机 CPU 与内存只算一份，并另存各 STA 的吞吐合计。多 STA 的 MIB 为全局数。
+* `compare` 默认要求两组都开启 HFO+WED。只有有意测开关对照时使用 `compare --controls`。以 `M(W,H)` 表示各格空闲内存，依次报告 `M(1,0)−M(0,0)`、`M(0,1)−M(0,0)` 和交互项 `M(1,1)−M(1,0)−M(0,1)+M(0,0)`。冷启动已保留的 WO 区域和 PPE 表需另记，不能由开关差分推出。可先固定 RX ring，只动 RX token 容量，再反过来做。保留 C 默认 TX 容量，[过往缩 TX 池](../../platform/mt7981b/README.md)曾引发死锁和吞吐骤降。
+
+## 如何解释输出
+
+* 用 `*_available_kib` 和 `*_min_available_kib` 分别核对整机可用内存中位数和最低值。保留 `total_kib` 以识别内核代码和保留区差异。`*_used_kib` 是各段 `MemTotal − MemAvailable` 的中位数，`*_peak_kib` 是 1 Hz 采样的最大值，只给瞬间峰值的下界。`recovered_used_kib` 是冷却末值。同步保存 MemFree、Slab、SUnreclaim、Cached、AnonPages、Shmem、VmallocUsed、页表、内核栈和窗口两端 buddy 各阶数。全局差额需与驱动分配账本交叉核实。保留两个 WPDMA RX 环、WED WPDMA RX 数据环和 WED RX 数据环的 CNT/CIDX/DIDX，若有 `wed0/memory` 则另存十进制快照。`rx_bm_head/tail` 的瞬时差和 `tx_token_fifo_depth` 均不能直接解释为占用中的 token 数。启动时填充量与负载中使用量分开。
+* `/proc/stat` 前八列去掉 idle、iowait，按[实测 USER_HZ=100](../ax3000t-field/RESULTS.md)算整机 CPU 秒与每核 busy。`cpu_s_per_gib` 分母为 iperf3 接收端载荷字节之和，包含反向流，分子含观测和后台成本。负载起点为客户端启动 iperf3 前的最后一次采样，有握手和进程启动边界误差。只比较实际接收吞吐重合的窗口。`*_mbps` 为每向接收吞吐。TCP 报重传数，UDP 报接收端丢包率和 jitter。无标记 TCP 每秒 10 个新连接，跳过首尾各一秒，按 nearest-rank 报成功连接的 p50/p95/p99/最大毫秒数。失败和 2 秒超时另记，不得从尾延迟结论中抹去。`max_probe_lag_ms` 揭示负载端调度停顿。
+* [PPE 输出](https://github.com/gregkh/linux/blob/v6.12.112/drivers/net/ethernet/mediatek/mtk_ppe_debugfs.c)在[目标补丁](https://github.com/openwrt/openwrt/blob/64900e756efa667774214f9c6b17c113222e01f7/target/linux/generic/pending-6.12/736-04-net-ethernet-mediatek-fix-ppe-flow-accounting-for-L2.patch)下仍提供五元组和累计包/字节数。按 iperf3 数据套接字筛选，采样后用同窗编号替换端点。`ib1[30]` 区分 TCP/UDP。每条 TCP 流要求上传出口 GDM1、下载 WDMA0 且 WINFO 置位、转换前后元组互逆。UDP 仅要求实际发送方向。负载的 1/4、1/2、3/4 三个采样点要求槽位、元组和 ib2 稳定且包数和字节数每段都增加。`ppe_growing_streams` 计完整流数，`ppe_*_mbps` 为这些流在中间半窗的 PPE 字节速率。`*_ppe_to_payload_rate_ratio` 用该速率除以整窗端点载荷速率。
+* 同时看 [WED 寄存器输出](https://github.com/gregkh/linux/blob/v6.12.112/drivers/net/ethernet/mediatek/mtk_wed_debugfs.c)，下载看 `WED_WDMA_RX_MIB(0/1)` 之和，上传看 `WED_RTQM_Q2B_MIB`。方向性 MIB 佐证整体活跃，无法把每一帧归给某条流。计数倒退含回绕或复位，保守标为待查。三点间歇性回退、同槽同元组快速重建仍可能漏掉。把 PPE 速率与同向接收吞吐、CPU 成本、驱动错误及开关负对照联看，包头、重传和窗口不同会产生偏差。完整流数低、增长比例骤降或 CPU 逼近软件组均应调查，不能据此给出精确回退百分比。
+* `issues` 有内容则非零退出，包含硬件证据不足、采样间断、连接失败、taint 变化、内核日志告警数或首条时间变化等。日志过滤可能漏报，须复核完整私有日志。零退出只表示已实现的证据检查通过。`b_minus_a` 保存所有 B−A 差值，`max_repeat_gap` 取每块 A/A、B/B 的最大绝对差。差值异号或有任一未超过该噪声时标 `unresolved`。这是保守的筛选，不给统计置信度。正式验收前预注册最小可分辨差、重复数和等效边界，至少覆盖两种次序、跨启动重复、整块重采样的单侧区间。若不能排除退化，结论保留未决。吞吐、P99、丢包、CPU 和复位逐项判断，不能用内存收益抵消。
+
+## 故障和长期运行单列
+
+|场景|执行与保留的证据|拒绝放行的迹象|
+|---|---|---|
+|正常生命周期|冷启动、关联、并发双频、漫游、STA 省电/唤醒、信道切换与再关联。核对 DHCP、DNS、IPv4/IPv6、首包、短连接、A-MSDU、MTU 和各方向卸载|丢首包、控制面不可达、已关联却无流量、卸载不恢复|
+|压力与回收|两种容量各做同样的流量阶梯。高 PPS、小包、突发、慢 STA 与其他 STA 并存。每阶保存上面窗口和 `wed0/memory`，停止流量后比较最后 60 秒、5 分钟的资源和 buddy 分布|环停滞、BM 错误、反压拖死其他端口、无负载后常驻页持续增加|
+|故障注入|先在隔离测试内核对第 N 次页分配、DMA 映射、WO 固件请求、消息应答超时逐个注入失败。每次记录 errno、资源取得/归还、IRQ/工作队列和 DMA 停止顺序。解除后重试 attach、起流、停流、detach。打开 DMA API 调试、lockdep 和内存错误检测的诊断构建单独跑，不与正式性能组混用|重复释放、释放前仍有 DMA、未撤销回调、回退异常、超时失去上界、重试失败|
+|复位与卸载|只在单独获准且具备外部恢复的隔离台上做，先退出采样器。分别在空闲、双向负载和关联切换期间走已有 SER 恢复及驱动卸载/装载路径。每轮重新开一个窗口，核对 boot、日志、双频、转发、PPE 和冷却内存。硬件锁死立即停止，按救援手册处理|非预期重启、卡住、比 C 多的告警、吞吐或转发无法恢复|
+|长稳|A/B 各自同负载连续 24 h，再扩到 72 h。每 10 分钟保存一次单独命名的窗口，交替 UDP 小包、TCP 双向、冷却。另做连续饱和流，期间保留外部连通探针和日志。按启动分组报告总时长、传输量、最大停顿、复位、掉线、告警和相同冷却末值的 KiB/h 斜率|错误累积、吞吐阶跃下降或内存单调流失。可用内存低于历史 70 MB 观察点时先保全现场，勿用重启抹掉证据|
+
+## 离线核验
+
+在 Oracle 上使用 `python3 -m unittest discover -s tools/wed-bench -v`。需要 BusyBox 和 iperf3 3.20 才能运行全部测试。另跑 `shellcheck tools/wed-bench/read.sh` 和 `python3 -m pyflakes tools/wed-bench/*.py`。合成测试包括 NAT、IPv6、同向冒充双向、丢失反向、槽复用、计数停滞/倒退、WINFO 缺失、混入别的协议、开关错误、缺失采样和 ABBA 重放。回环测试替换 SSH、nft、dmesg 和设备文件，使用真实 BusyBox、`/proc`、本地 iperf3 与 TCP 服务，覆盖两流 TCP/UDP 各自上行、下行和双向。无路由器访问。

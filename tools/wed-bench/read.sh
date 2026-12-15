@@ -1,0 +1,65 @@
+#!/bin/sh
+# Read-only OpenWrt 25.12.6 observer. Run over one SSH connection.
+set -eu
+peer=$1
+wed=/sys/kernel/debug/wed0
+
+metadata() {
+    table=$(nft -s list flowtable inet fw4 ft)
+    printf '%s\n' "$table" | awk '
+        /flowtable ft/ {found=1}
+        /^[[:space:]]*flags[[:space:]]+offload;?[[:space:]]*$/ {hw=1}
+        END {if (!found) exit 1; print "hfo", hw+0}'
+    printf 'wed '; cat /sys/module/mt7915e/parameters/wed_enable
+    printf 'kernel '; uname -r
+    printf 'taint '; cat /proc/sys/kernel/tainted
+    printf 'boot '; sha256sum /proc/sys/kernel/random/boot_id | cut -d ' ' -f1
+    for component in /sys/kernel/notes /lib/modules/"$(uname -r)"/mt76.ko /lib/modules/"$(uname -r)"/mt7915e.ko; do
+        if [ -r "$component" ]; then
+            hash=$(sha256sum "$component")
+            printf '%s %s\n' "${component##*/}" "${hash%% *}"
+        fi
+    done
+    dmesg | awk '
+        NR == 1 && match($0, /\[[ ]*[0-9.]+\]/) {first=substr($0,RSTART,RLENGTH); gsub(/ /,"",first)}
+        /WARNING:|BUG:|Oops:|NETDEV WATCHDOG|page allocation failure|Out of memory|oom-kill|DMA-API:/ ||
+        (tolower($0) ~ /mt79|mtk|wed|wdma/ && tolower($0) ~ /reset|timeout|hang|crash|failed|error/) {n++}
+        END {if (!NR || first !~ /^\[[0-9.]+\]$/) exit 1; print "first", first; print "alerts", n+0}'
+    cat /proc/buddyinfo
+}
+
+sample() {
+    read -r up rest < /proc/uptime
+    printf 'uptime %s\n' "$up"
+    awk '/^cpu[01]? / {print}' /proc/stat
+    awk '/^(MemTotal|MemAvailable|MemFree|Slab|SUnreclaim|Cached|AnonPages|Shmem|VmallocUsed|KernelStack|PageTables):/ {print $1, $2}' /proc/meminfo
+}
+
+flows() {
+    sample
+    # No MAC addresses, unrelated destinations or DMA addresses on stdout.
+    awk -v peer="$peer" '
+        $2=="BND" && $4=="5T" && (index($5, "orig=" peer "->")==1 || substr($5,length($5)-length(peer)-1)=="->" peer) {
+            printf "%s %s %s", $1,$3,$5
+            for(i=6;i<=NF;i++) if ($i ~ /^(new|ib1|ib2|packets|bytes)=/) printf " %s",$i
+            print ""
+        }' /sys/kernel/debug/ppe0/bind
+    awk '
+        /^WED_(WDMA_RX_MIB\([01]\)|RTQM_Q2B_MIB|RX_BM_PTR|RX_BM_ERR_STS) / {print $1,$2}
+        FILENAME ~ /rxinfo$/ && /^(WPDMA_RX[01]|WED_(WPDMA_)?RING_RX_DATA\([01]\)) (CNT|CIDX|DIDX) / {
+            print $1 "_" $2,$3
+        }' "$wed/txinfo" "$wed/rxinfo"
+    if [ -r "$wed/memory" ]; then
+        awk 'NF == 2 && $1 ~ /^[a-z0-9_]+$/ && $2 ~ /^[0-9]+$/ {print "memory",$1,$2}' "$wed/memory"
+    fi
+}
+
+while read -r action; do
+    case "$action" in
+        metadata) metadata ;;
+        sample) sample ;;
+        flows) flows ;;
+        *) exit 2 ;;
+    esac
+    echo END
+done
