@@ -20,18 +20,33 @@ pub enum Unit {
     System,
     Log,
     Gpio,
-    Led,
+    Once(Operation),
     Track,
     Steering,
     Ntp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Led,
+    Sysctl,
+    Sysfixtime,
+    Umount,
+}
+
+// Stop-only scripts have no start link. In particular, 00 is a real
+// priority, not a sentinel for "not started".
+#[derive(Clone, Copy)]
+enum Schedule {
+    Start(u8, Option<u8>),
+    Shutdown(u8),
 }
 
 #[derive(Clone, Copy)]
 pub struct Spec {
     pub unit: Unit,
     pub name: &'static str,
-    pub start: u8,
-    pub stop: Option<u8>,
+    schedule: Schedule,
 }
 
 impl Spec {
@@ -39,8 +54,7 @@ impl Spec {
         Self {
             unit,
             name,
-            start,
-            stop,
+            schedule: Schedule::Start(start, stop),
         }
     }
 
@@ -48,31 +62,47 @@ impl Spec {
         format!("/etc/init.d/{}", self.name)
     }
 
-    pub fn descriptor(self) -> String {
-        let mut record = format!("#!{PROGRAM}\nSTART={:02}\n", self.start);
-        if let Some(stop) = self.stop {
-            let _ = writeln!(record, "STOP={stop:02}");
+    fn priorities(self) -> (Option<u8>, Option<u8>) {
+        match self.schedule {
+            Schedule::Start(n, stop) => (Some(n), stop),
+            Schedule::Shutdown(n) => (None, Some(n)),
         }
-        if self.unit != Unit::Led {
+    }
+
+    pub fn descriptor(self) -> String {
+        let (start, stop) = self.priorities();
+        let mut record = format!("#!{PROGRAM}\n");
+        if let Some(n) = start {
+            let _ = writeln!(record, "START={n:02}");
+        }
+        if let Some(n) = stop {
+            let _ = writeln!(record, "STOP={n:02}");
+        }
+        if !matches!(self.unit, Unit::Once(_)) {
             record.push_str("USE_PROCD=1\n");
         }
         record
     }
 
     pub fn links(self) -> impl Iterator<Item = String> {
-        std::iter::once(format!("S{:02}{}", self.start, self.name))
-            .chain(self.stop.map(|n| format!("K{n:02}{}", self.name)))
+        let (start, stop) = self.priorities();
+        start
+            .map(|n| format!("S{n:02}{}", self.name))
+            .into_iter()
+            .chain(stop.map(|n| format!("K{n:02}{}", self.name)))
     }
 }
 
 pub const UNITS: &[Spec] = &[
+    Spec::new(Unit::Once(Operation::Sysfixtime), "sysfixtime", 0, Some(90)),
     Spec::new(Unit::Urngd, "urngd", 0, None),
     Spec::new(Unit::System, "system", 10, None),
+    Spec::new(Unit::Once(Operation::Sysctl), "sysctl", 11, None),
     Spec::new(Unit::Log, "log", 12, Some(89)),
     Spec::new(Unit::Steering, "packet_steering", 25, None),
     Spec::new(Unit::Track, "ucitrack", 80, None),
     Spec::new(Unit::Gpio, "gpio_switch", 94, Some(10)),
-    Spec::new(Unit::Led, "led", 96, None),
+    Spec::new(Unit::Once(Operation::Led), "led", 96, None),
     Spec::new(Unit::Ntp, "sysntpd", 98, None),
     Spec::new(Unit::Rpcd, "rpcd", 12, None),
     Spec::new(Unit::Wpad, "wpad", 19, Some(21)),
@@ -80,5 +110,10 @@ pub const UNITS: &[Spec] = &[
     Spec::new(Unit::Odhcpd, "odhcpd", 35, Some(85)),
     Spec::new(Unit::Cron, "cron", 50, None),
     Spec::new(Unit::Seed, "urandom_seed", 99, None),
+    Spec {
+        unit: Unit::Once(Operation::Umount),
+        name: "umount",
+        schedule: Schedule::Shutdown(90),
+    },
     Spec::new(Unit::UbiHealth, "ubihealthd", 99, None),
 ];

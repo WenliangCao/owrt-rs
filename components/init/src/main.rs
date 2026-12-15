@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod boot;
 mod catalog;
 mod config;
 mod led;
@@ -15,7 +16,7 @@ mod track;
 mod units;
 mod wire;
 
-use catalog::{Spec, UNITS, Unit};
+use catalog::{Operation, Spec, UNITS, Unit};
 use owrt_ubus::json::Json;
 use rustix::fs::{Mode, OFlags, open};
 use std::fs::{self, File};
@@ -154,12 +155,14 @@ fn query(spec: Spec, action: &str, which: Option<&str>) -> io::Result<u8> {
 
 fn help(script: &str, unit: Unit) {
     println!("Syntax: {script} [command]\n\nAvailable commands:");
-    let extra: &[(&str, &str)] = if unit == Unit::Led {
+    let extra: &[(&str, &str)] = if unit == Unit::Once(Operation::Led) {
         &[
             ("turnon", "Put the LEDs into their default state"),
             ("turnoff", "Turn all LEDs off"),
             ("blink", "Blink all LEDs"),
         ]
+    } else if matches!(unit, Unit::Once(_)) {
+        &[]
     } else {
         &[
             ("running", "Check if service is running"),
@@ -237,9 +240,9 @@ fn run() -> io::Result<u8> {
     if offline.is_some() {
         return Err(Error::other("offline roots only support link operations"));
     }
-    if spec.unit == Unit::Led {
-        let _guard = lock(spec)?;
-        return led::run(&script, action, which);
+    if let Unit::Once(task) = spec.unit {
+        let _guard = (task == Operation::Led).then(|| lock(spec)).transpose()?;
+        return boot::run(task, &script, action, which);
     }
     match action {
         "info" | "status" | "running" => return query(spec, action, which),

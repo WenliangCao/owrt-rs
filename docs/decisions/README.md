@@ -33,6 +33,7 @@
 | [0027](0027-changed-route-is-not-deleted.md) | 增减选项后不再误删静态路由 | 有效 |
 | [0031](0031-resource-admission.md) | 后台工作与同步回复的资源准入及过载错误 | 有效 |
 | [0059](0059-native-led.md) | LED 一次性设备操作、触发器和状态恢复 | 仅隔离候选 |
+| [0060](0060-native-boot-units.md) | S00/K90 时钟、S11 内核参数及只关机入口 | 仅隔离候选 |
 | [0033](0033-recovery-after-partial-publication.md) | 局部写入失败后的恢复与通知；启动存储与重置事务见 [0046](0046-native-fstools.md) | 有效 |
 | [0034](0034-netifd-encodable-prefix-offsets.md) | netifd 子网偏移必须可编码 | 有效 |
 

@@ -8,7 +8,7 @@ mod tests;
 mod trigger;
 
 use crate::config::{get, load};
-use crate::{Unit, help};
+use crate::{Operation, Unit, help};
 use owrt_uci::Section;
 use rustix::fs::{Mode, OFlags, open};
 use state::Snapshot;
@@ -146,7 +146,7 @@ pub fn run(script: &str, action: &str, which: Option<&str>) -> io::Result<u8> {
         }
         "turnoff" => for_all(root, false)?,
         "blink" => for_all(root, true)?,
-        _ => help(script, Unit::Led),
+        _ => help(script, Unit::Once(Operation::Led)),
     }
     Ok(0)
 }
