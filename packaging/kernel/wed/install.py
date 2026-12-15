@@ -2,21 +2,58 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Install into disposable, OpenWrt-patched Linux and mt76 source trees."""
 import argparse
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 DRIVERS = 'drivers/net/ethernet/mediatek'
 
 
-def apply(tree, patch):
-    args = ['patch', '-p1', '--batch', '--fuzz=0', '-i', str(patch)]
-    if subprocess.run(args + ['--dry-run', '-R', '-f'], cwd=tree,
-                      stdout=subprocess.DEVNULL).returncode == 0:
-        return
-    subprocess.run(args + ['--dry-run', '--forward'], cwd=tree, check=True)
-    subprocess.run(args + ['--forward'], cwd=tree, check=True)
+def patched(tree, name, series, optional=(), compact=False):
+    """Validate the entire series on a copy before writing either source tree.
+
+    A later patch can edit an earlier patch's context. Undo in reverse
+    order and accept only the exact release inputs, even on a second run.
+    """
+    hashes = {}
+    for line in (ROOT / f'{name}.sha256').read_text().splitlines():
+        digest, path = line.split()
+        hashes[path] = digest
+
+    def matches(base):
+        return all(hashlib.sha256((base / path).read_bytes()).hexdigest() == digest
+                   for path, digest in hashes.items())
+
+    def patch(stage, files, reverse=False):
+        for file in files:
+            args = ['patch', '-p1', '--quiet', '--force', '--fuzz=0', '-i', str(file)]
+            if reverse:
+                args.append('--reverse')
+            if subprocess.run(args, cwd=stage, stdout=subprocess.PIPE).returncode:
+                return False
+        return True
+
+    with tempfile.TemporaryDirectory(prefix='wed-') as tmp:
+        stage = Path(tmp)
+        for path in hashes:
+            write(stage / path, (tree / path).read_bytes())
+        if not matches(stage):
+            # Try the optional series on its own copy, so a failed reverse
+            # patch cannot leave a partially reverted source in the staging area.
+            if optional:
+                trial = stage / 'trial'
+                for path in hashes:
+                    write(trial / path, (stage / path).read_bytes())
+                if patch(trial, reversed(optional), reverse=True):
+                    stage = trial
+            if not patch(stage, reversed(series), reverse=True) or not matches(stage):
+                sys.exit(f'{tree}: expected pristine 25.12.6 inputs or this exact WED overlay')
+        if not patch(stage, series) or (compact and not patch(stage, optional)):
+            sys.exit(f'{tree}: cannot apply WED series')
+        return {tree / path: (stage / path).read_bytes() for path in hashes}
 
 
 def write(path, data):
@@ -25,11 +62,16 @@ def write(path, data):
         path.write_bytes(data)
 
 
-def install(linux, ring, npkt):
+def install(linux, ring, npkt, mt76, compact):
     src = linux / DRIVERS
     dest = src / 'wed_rs'
     regs = subprocess.check_output([sys.executable, ROOT / 'regs.py', src / 'mtk_wed_regs.h'])
-    apply(linux, ROOT / 'kernel.patch')
+    changes = patched(linux, 'linux', [ROOT / 'kernel.patch'])
+    if mt76:
+        changes.update(patched(mt76, 'mt76', sorted((ROOT / 'mt76').glob('*.patch')),
+                               sorted((ROOT / 'mt76/optional').glob('*.patch')), compact))
+    for path, data in changes.items():
+        write(path, data)
     for path in ROOT.glob('**/*'):
         rel = path.relative_to(ROOT)
         if 'tests' in rel.parts or 'mt76' in rel.parts:
@@ -53,13 +95,7 @@ def main():
     args = parser.parse_args()
     if args.compact and not args.mt76:
         parser.error('--compact requires --mt76')
-    install(args.linux, args.ring, args.npkt)
-    if args.mt76:
-        for patch in sorted((ROOT / 'mt76').glob('*.patch')):
-            apply(args.mt76, patch)
-        if args.compact:
-            for patch in sorted((ROOT / 'mt76/optional').glob('*.patch')):
-                apply(args.mt76, patch)
+    install(args.linux, args.ring, args.npkt, args.mt76, args.compact)
 
 
 if __name__ == '__main__':
