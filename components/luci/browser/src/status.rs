@@ -250,9 +250,14 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         return Ok(());
     };
     let state = Rc::new(Poll::default());
+    if view.has_attribute("data-load") {
+        let mut tick = crate::graph::attach(doc, &view, state.clone())?;
+        tick();
+        return install(window, refresh, state, 3000, tick);
+    }
     if let Some(log) = doc.get_element_by_id("content_syslog") {
         let tick = crate::logs::attach(doc, log, state.clone())?;
-        return install(window, refresh, state, tick);
+        return install(window, refresh, state, 5000, tick);
     }
     let store = window.local_storage().ok().flatten();
     refresh_dom(&view, store.as_ref())?;
@@ -273,7 +278,7 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         let _ = toggle(&ev, storage.as_ref());
     })?;
     let timer = state.clone();
-    install(window, refresh, state, move || {
+    install(window, refresh, state, 5000, move || {
         let _ = poll(&timer, &view, store.as_ref());
     })
 }
@@ -281,17 +286,32 @@ fn install(
     window: &Window,
     refresh: Element,
     state: Rc<Poll>,
+    interval: i32,
     tick: impl FnMut() + 'static,
 ) -> Result<(), JsValue> {
-    let tick = Closure::<dyn FnMut()>::new(tick);
-    window.set_interval_with_callback_and_timeout_and_arguments_0(
-        tick.as_ref().unchecked_ref(),
-        5000,
-    )?;
-    let _ = tick.into_js_value();
+    let tick: Function = Closure::<dyn FnMut()>::new(tick)
+        .into_js_value()
+        .unchecked_into();
+    let clock = window.clone();
+    let start = move |clock: &Window, tick: &Function| {
+        clock.set_interval_with_callback_and_timeout_and_arguments_0(tick, interval)
+    };
+    let mut timer = start(&clock, &tick)?;
     let label = refresh.clone();
     listen(&refresh, "click", move |_| {
         let pause = state.toggle();
+        if pause {
+            clock.clear_interval_with_handle(timer);
+        } else {
+            // LuCI starts a fresh period at tick zero. Leaving an old
+            // interval armed can put the next result a full period late.
+            let Ok(next) = start(&clock, &tick) else {
+                state.toggle();
+                return;
+            };
+            timer = next;
+            let _ = tick.call0(&JsValue::UNDEFINED);
+        }
         let text = label.get_attribute(if pause { "data-off" } else { "data-on" });
         label.set_text_content(text.as_deref());
         let _ = label.set_attribute("data-style", if pause { "inactive" } else { "active" });

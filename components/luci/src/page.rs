@@ -241,7 +241,11 @@ impl Page<'_> {
             }
         }
         out.push_str(r#"</ul><div id="indicators" class="pull-right">"#);
-        if route.path == "admin/status/overview" || crate::logs::Log::route(&route.path).is_some() {
+        if matches!(
+            route.path.as_str(),
+            "admin/status/overview" | crate::graph::LOAD
+        ) || crate::logs::Log::route(&route.path).is_some()
+        {
             let _ = write!(
                 out,
                 r#"<span id="refresh" data-indicator="poll-status" data-clickable="true" data-style="active" data-on="{}" data-off="{}">{}</span>"#,

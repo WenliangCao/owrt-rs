@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod changes;
+mod graph;
 mod logs;
 mod processes;
 mod routes;
@@ -21,10 +22,26 @@ fn post(
     timeout: u32,
     done: impl FnOnce(u16, String) + 'static,
 ) -> Result<(), JsValue> {
+    post_as(
+        path,
+        "application/x-www-form-urlencoded",
+        body,
+        timeout,
+        done,
+    )
+}
+
+fn post_as(
+    path: &str,
+    content_type: &str,
+    body: &str,
+    timeout: u32,
+    done: impl FnOnce(u16, String) + 'static,
+) -> Result<(), JsValue> {
     let xhr = XmlHttpRequest::new()?;
     xhr.open("POST", path)?;
     xhr.set_timeout(timeout);
-    xhr.set_request_header("Content-Type", "application/x-www-form-urlencoded")?;
+    xhr.set_request_header("Content-Type", content_type)?;
     let request = xhr.clone();
     let end = Closure::<dyn FnMut(Event)>::once(move |_| {
         done(
