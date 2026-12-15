@@ -1,0 +1,54 @@
+//! Notifications shared by the process table and both service editors.
+//! Their messages, including service names, must be DOM text.
+use crate::listen;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::Element;
+
+pub(super) fn show(view: &Element, message_text: &str, info: bool) -> Result<(), JsValue> {
+    let doc = view.owner_document().ok_or(JsValue::NULL)?;
+    let main = doc.get_element_by_id("maincontent").ok_or(JsValue::NULL)?;
+    let message = doc.create_element("div")?;
+    message.set_class_name(if info {
+        "alert-message fade-in info"
+    } else {
+        "alert-message fade-in"
+    });
+    message.set_attribute("style", "display:flex")?;
+    let text = doc.create_element("div")?;
+    text.set_attribute("style", "flex:10")?;
+    let p = doc.create_element("p")?;
+    p.set_text_content(Some(message_text));
+    text.append_child(&p)?;
+    message.append_child(&text)?;
+    let actions = doc.create_element("div")?;
+    actions.set_attribute("style", "flex:1 1 auto; display:flex")?;
+    let dismiss = doc.create_element("button")?;
+    dismiss.set_class_name("btn");
+    dismiss.set_attribute("data-dismiss-notice", "")?;
+    dismiss.set_attribute("style", "margin-left:auto; margin-top:auto")?;
+    dismiss.set_text_content(view.get_attribute("data-dismiss").as_deref());
+    actions.append_child(&dismiss)?;
+    message.append_child(&actions)?;
+    main.insert_before(&message, main.first_child().as_ref())?;
+    Ok(())
+}
+
+pub(super) fn attach(main: &Element) -> Result<(), JsValue> {
+    listen(main, "animationend", move |event| {
+        if let Some(e) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
+            && e.class_list().contains("fade-out")
+        {
+            e.remove();
+        }
+    })?;
+    listen(main, "click", move |event| {
+        let Some(node) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+            return;
+        };
+        if node.has_attribute("data-dismiss-notice")
+            && let Ok(Some(message)) = node.closest(".alert-message")
+        {
+            let _ = message.class_list().add_1("fade-out");
+        }
+    })
+}

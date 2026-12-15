@@ -24,6 +24,7 @@ mod overview;
 mod page;
 mod processes;
 mod routes;
+mod services;
 mod session;
 mod system;
 
@@ -127,6 +128,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if route.path == firewall::NFT && req.method == "POST" {
         return firewall::read(&mut bus, &session, req);
     }
+    let editor = services::Editor::route(&route.path);
+    if let Some(editor) = editor
+        && req.method == "POST"
+    {
+        return editor.submit(req, &mut bus, &session, route.writable);
+    }
     let log = logs::Log::route(&route.path);
     if let Some(log) = log
         && req.method == "POST"
@@ -185,9 +192,11 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
             overview::render(&page, &mut bus, &session, &board, &version, route.writable)
         }
-        _ => log
-            .ok_or(Status::Unsupported)?
-            .view(&page, &mut bus, &session),
+        _ => match (editor, log) {
+            (Some(editor), _) => editor.view(&page, &mut bus, &session, route.writable)?,
+            (_, Some(log)) => log.view(&page, &mut bus, &session),
+            _ => return Err(Status::Unsupported),
+        },
     };
     if req.method == "GET" && req.value("poll") == Some("1") {
         return Ok(Response::empty(Status::Ok).body(content));

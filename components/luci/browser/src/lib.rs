@@ -15,7 +15,9 @@ mod html;
 #[path = "../../src/key.rs"]
 mod key;
 mod logs;
+mod notice;
 mod processes;
+mod services;
 mod sort;
 mod status;
 mod system;
@@ -137,6 +139,7 @@ pub fn start() -> Result<(), JsValue> {
     changes::activate(&doc)?;
     tooltip::activate(&doc)?;
     processes::activate(&doc)?;
+    services::activate(&window, &doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {
         tabs::attach(&window, route)?;

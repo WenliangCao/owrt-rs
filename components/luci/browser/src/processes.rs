@@ -9,33 +9,12 @@ fn target(event: &Event) -> Option<Element> {
 }
 
 fn notice(view: &Element, code: u16) -> Result<(), JsValue> {
-    let doc = view.owner_document().ok_or(JsValue::NULL)?;
-    let main = doc.get_element_by_id("maincontent").ok_or(JsValue::NULL)?;
-    let message = doc.create_element("div")?;
-    message.set_class_name("alert-message fade-in");
-    message.set_attribute("style", "display:flex")?;
-    let text = doc.create_element("div")?;
-    text.set_attribute("style", "flex:10")?;
-    let p = doc.create_element("p")?;
     let key = match code {
         403 => "data-denied",
         504 => "data-timeout",
         _ => "data-error",
     };
-    p.set_text_content(view.get_attribute(key).as_deref());
-    text.append_child(&p)?;
-    message.append_child(&text)?;
-    let actions = doc.create_element("div")?;
-    actions.set_attribute("style", "flex:1 1 auto; display:flex")?;
-    let dismiss = doc.create_element("button")?;
-    dismiss.set_class_name("btn");
-    dismiss.set_attribute("data-dismiss-signal", "")?;
-    dismiss.set_attribute("style", "margin-left:auto; margin-top:auto")?;
-    dismiss.set_text_content(view.get_attribute("data-dismiss").as_deref());
-    actions.append_child(&dismiss)?;
-    message.append_child(&actions)?;
-    main.insert_before(&message, main.first_child().as_ref())?;
-    Ok(())
+    crate::notice::show(view, &view.get_attribute(key).unwrap_or_default(), false)
 }
 
 fn node(root: &Element, selector: &str) -> Result<Element, JsValue> {
@@ -138,20 +117,10 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     update(&view, &initial.text_content().ok_or(JsValue::NULL)?)?;
     initial.remove();
     let main = doc.get_element_by_id("maincontent").ok_or(JsValue::NULL)?;
-    listen(&main, "animationend", move |event| {
-        if let Some(e) = target(&event)
-            && e.class_list().contains("fade-out")
-        {
-            e.remove();
-        }
-    })?;
+    crate::notice::attach(&main)?;
     listen(&main, "click", move |event| {
         let Some(node) = target(&event) else { return };
-        if node.has_attribute("data-dismiss-signal") {
-            if let Ok(Some(message)) = node.closest(".alert-message") {
-                let _ = message.class_list().add_1("fade-out");
-            }
-        } else if let Ok(Some(header)) = node.closest("#processes th[data-sortable-row]") {
+        if let Ok(Some(header)) = node.closest("#processes th[data-sortable-row]") {
             let _ = sort::clicked(&header);
         } else if node.has_attribute("data-signal")
             && !view.has_attribute("aria-busy")
