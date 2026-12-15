@@ -1021,10 +1021,13 @@ diff --git a/mt7915/mcu.c b/mt7915/mcu.c
 diff --git a/mt7915/init.c b/mt7915/init.c
 --- a/mt7915/init.c
 +++ b/mt7915/init.c
-@@ -1209,10 +1209,24 @@
- 	ieee80211_free_hw(mphy->hw);
- }
+@@ -1206,13 +1206,26 @@
  
+ 	mt7915_unregister_thermal(phy);
+ 	mt76_unregister_phy(mphy);
+-	ieee80211_free_hw(mphy->hw);
++}
++
 +static void mt7915_cancel_recovery(struct mt7915_dev *dev)
 +{
 +	if (!mtk_wed_device_active(&dev->mt76.mmio.wed) ||
@@ -1034,8 +1037,8 @@ diff --git a/mt7915/init.c b/mt7915/init.c
 +	disable_work_sync(&dev->dump_work);
 +	disable_work_sync(&dev->reset_work);
 +	cancel_work_sync(&dev->init_work);
-+}
-+
+ }
+ 
  static void mt7915_stop_hardware(struct mt7915_dev *dev)
  {
 -	mt7915_mcu_exit(dev);
@@ -1048,7 +1051,7 @@ diff --git a/mt7915/init.c b/mt7915/init.c
  	mt7915_dma_cleanup(dev);
  	tasklet_disable(&dev->mt76.irq_tasklet);
  
-@@ -1245,8 +1259,11 @@
+@@ -1245,8 +1258,11 @@
  		return PTR_ERR(phy2);
  
  	ret = mt7915_init_hardware(dev, phy2);
@@ -1061,7 +1064,7 @@ diff --git a/mt7915/init.c b/mt7915/init.c
  
  	mt7915_init_wiphy(&dev->phy);
  
-@@ -1271,8 +1288,6 @@
+@@ -1271,8 +1287,6 @@
  
  	ieee80211_queue_work(mt76_hw(dev), &dev->init_work);
  
@@ -1070,7 +1073,7 @@ diff --git a/mt7915/init.c b/mt7915/init.c
  	ret = mt7915_init_debugfs(&dev->phy);
  	if (ret)
  		goto unreg_ext_phy;
-@@ -1281,9 +1296,11 @@
+@@ -1281,12 +1295,13 @@
  	if (ret)
  		goto unreg_ext_phy;
  
@@ -1081,12 +1084,18 @@ diff --git a/mt7915/init.c b/mt7915/init.c
 +	mt7915_cancel_recovery(dev);
  	if (phy2) {
  		mt7915_unregister_ext_phy(dev);
- 		phy2 = NULL;
-@@ -1302,7 +1319,10 @@
+-		phy2 = NULL;
+ 	}
+ unreg_thermal:
+ 	mt7915_unregister_thermal(&dev->phy);
+@@ -1302,12 +1317,23 @@
  
  void mt7915_unregister_device(struct mt7915_dev *dev)
  {
 -	cancel_work_sync(&dev->dump_work);
++	struct mt76_phy *ext_phy = dev->mt76.phys[MT_BAND1];
++
++	
 +	if (mtk_wed_device_active(&dev->mt76.mmio.wed))
 +		mt7915_cancel_recovery(dev);
 +	else
@@ -1094,6 +1103,16 @@ diff --git a/mt7915/init.c b/mt7915/init.c
  	mt7915_unregister_ext_phy(dev);
  	mt7915_coredump_unregister(dev);
  	mt7915_unregister_thermal(&dev->phy);
+ 	mt76_unregister_device(&dev->mt76);
+ 	mt7915_stop_hardware(dev);
++	/* RX NAPI may still consume band-1 frames until WPDMA stops and
++	 * mt76 joins every poll callback.
++	 */
++	if (ext_phy)
++		ieee80211_free_hw(ext_phy->hw);
+ 
+ 	mt76_free_device(&dev->mt76);
+ }
 diff --git a/mt7915/soc.c b/mt7915/soc.c
 --- a/mt7915/soc.c
 +++ b/mt7915/soc.c

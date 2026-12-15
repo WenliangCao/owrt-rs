@@ -54,6 +54,12 @@ with output.open('w') as f:
     f.write(function(dma, 'int mt7915_dma_start('))
     f.write(function(dma, 'int mt7915_dma_reset('))
     f.write(function(dma, 'void mt7915_dma_cleanup('))
+    init = (mt / 'mt7915/init.c').read_text()
+    f.write(function(init, 'static void mt7915_unregister_ext_phy('))
+    if 'static void mt7915_cancel_recovery(' in init:
+        f.write(function(init, 'static void mt7915_cancel_recovery('))
+    f.write(function(init, 'static void mt7915_stop_hardware('))
+    f.write(function(init, 'void mt7915_unregister_device('))
     f.write(function(mac, 'static int\nmt7915_mac_restart('))
     f.write(function(mac, 'static void\nmt7915_mac_full_reset('))
     f.write(function(mac, 'void mt7915_mac_reset_work('))

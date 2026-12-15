@@ -109,7 +109,7 @@ struct mt76_dev {
 };
 struct mt7915_phy { struct mt76_phy *mt76; int omac_mask; };
 struct mt7915_dev {
-	struct work_struct reset_work;
+	struct work_struct reset_work, dump_work, init_work;
 	struct list_head sta_rc_list, twt_list;
 	union { struct mt76_dev mt76; struct mt76_phy mphy; };
 	struct mt7915_phy phy;
@@ -120,6 +120,8 @@ struct mt7915_dev {
 		int fe_status, state, wa_reset_count, wm_reset_count;
 	} recovery;
 };
+
+static void noop_work(struct work_struct *work) { }
 
 static struct mt7915_dev radio;
 static struct mt76_mmio *const mmio = &radio.mt76.mmio;
@@ -170,7 +172,7 @@ enum failure { NONE, BUSY, WED_RESET, TX_SETUP, RX_SETUP, REFILL,
 	       WO_STATS, WED_START, DETACH, FAULTS };
 static enum failure fault;
 static struct {
-	int stopped, disabled, reset, unsafe_drain, cleanup, reconfigured;
+	int stopped, disabled, reset, unsafe_drain, cleanup, reconfigured, napi_joined;
 	int irq_on, irq_removed, napi_off, tokens, start, freed, pinned;
 	int napi_on, parked, unparked, resumed, restarted, firmware, txfree;
 } actions;
@@ -274,7 +276,26 @@ static u32 hif1_ofs __maybe_unused;
 #define mt76_queue_rx_reset(d, i) setup_rx(i)
 #define mt76_tx_status_check(...) ((void)0)
 #define mt76_dma_cleanup(m) ((void)actions.freed++)
+#define disable_work_sync(w) cancel_work_sync(w)
+#define mt7915_ext_phy(d) ((d)->mt76.phys[MT_BAND1] ? \
+	(struct mt7915_phy *)(d)->mt76.phys[MT_BAND1]->priv : NULL)
+#define mt76_unregister_phy(p) do { \
+	((struct mt76_phy *)(p))->dev->phys[(p)->band_idx] = NULL; \
+} while (0)
+#define mt7915_unregister_thermal(p) ((void)0)
+#define mt7915_mcu_exit(d) ((void)0)
+#define mt7986_wmac_disable(d) ((void)0)
+#define mt7915_coredump_unregister(d) ((void)0)
+#define mt76_unregister_device(d) ((void)0)
+#define mt76_free_device(d) ((void)0)
+#define mt7915_mcu_exit(d) ((void)0)
+#define mt7986_wmac_disable(d) ((void)0)
+#define ieee80211_free_hw(hw) do { \
+	if (!actions.napi_joined) actions.unsafe_drain++; \
+	actions.reconfigured++; \
+} while (0)
 #define mt76_wed_dma_cleanup(m, idle) do { \
+	actions.napi_joined++; \
 	if (idle) actions.freed++; else actions.pinned++; } while (0)
 #define mt76_worker_disable(w) ((void)actions.parked++)
 static bool real_poll, drained;
@@ -396,6 +417,9 @@ static void setup(enum failure injection)
 	/* Presence marker for the queue-count tests, never dereferenced. */
 	radio.mt76.tx_napi.dev = (void *)&radio;
 	tasklet_setup(&radio.mt76.irq_tasklet, irq_tasklet);
+	INIT_WORK(&radio.reset_work, noop_work);
+	INIT_WORK(&radio.dump_work, noop_work);
+	INIT_WORK(&radio.init_work, noop_work);
 	wed->active = true;
 	fault = injection;
 	mt76_for_each_q_rx(&radio.mt76, i) {
@@ -729,6 +753,22 @@ static int change_channel(struct mt76_phy *phy)
 	return test_bit(MT76_MCU_RESET, &radio.mphy.state) ? -EIO : 0;
 }
 
+static int unregister_phy_lifetime(void)
+{
+	struct mt76_phy ext = { .dev = &radio.mt76, .band_idx = MT_BAND1 };
+	struct mt7915_phy priv = { .mt76 = &ext };
+
+	setup(NONE);
+	ext.priv = &priv;
+	radio.mt76.phys[MT_BAND1] = &ext;
+	mt7915_unregister_device(&radio);
+	CHECK(!radio.mt76.phys[MT_BAND1]);
+	CHECK(actions.reconfigured == 1 && actions.napi_joined == CANDIDATE);
+	CHECK(actions.unsafe_drain == !CANDIDATE);
+	pr_info("WED secondary PHY freed after NAPI join candidate=%d\n", CANDIDATE);
+	return 0;
+}
+
 static int channel(void)
 {
 	static const struct mt76_driver_ops drv = { .set_channel = change_channel };
@@ -880,6 +920,7 @@ static int __init start(void)
 	CHECK(!txfree());
 	CHECK(!concurrent_send());
 	CHECK(!channel());
+	CHECK(!unregister_phy_lifetime());
 #if CANDIDATE
 	CHECK(cpu_online(1) && !work_on_cpu(0, poll_teardown, NULL));
 #endif
