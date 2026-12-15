@@ -8,10 +8,10 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Element, Event, HtmlElement, KeyboardEvent};
 
-fn checked(e: &Element) -> Result<bool, JsValue> {
+pub(super) fn checked(e: &Element) -> Result<bool, JsValue> {
     Ok(Reflect::get(e, &"checked".into())?.is_truthy())
 }
-fn items(el: &Element, selector: &str) -> Result<Vec<Element>, JsValue> {
+pub(super) fn items(el: &Element, selector: &str) -> Result<Vec<Element>, JsValue> {
     let nodes = el.query_selector_all(selector)?;
     (0..nodes.length())
         .map(|n| {

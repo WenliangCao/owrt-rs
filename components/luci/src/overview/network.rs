@@ -40,6 +40,13 @@ impl Snapshot {
             })
     }
 
+    pub fn physical_names(&self) -> impl Iterator<Item = &str> {
+        members(&self.devices)
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .filter(|name| !name.starts_with('@') && !matches!(self.device(name), Json::Null))
+    }
+
     pub fn device(&self, name: &str) -> &Json {
         if name == "lo"
             || [

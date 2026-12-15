@@ -191,8 +191,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         return Ok(Response::empty(Status::Ok).body(changes.indicator + &changes.dialog));
     }
     let access = system::access::Access::route(&route.path);
-    if req.method == "POST" && (route.path == system::PATH || access.is_some()) {
-        let response = if let Some(access) = access {
+    if req.method == "POST"
+        && (matches!(route.path.as_str(), system::PATH | system::leds::PATH) || access.is_some())
+    {
+        let response = if route.path == system::leds::PATH {
+            system::leds::submit(req, &mut bus, &session, route.writable)?
+        } else if let Some(access) = access {
             access.submit(req, &mut bus, &session, route.writable)?
         } else {
             let response = system::submit(req, &mut bus, &session, route.writable)?;
@@ -220,6 +224,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             repokeys::PATH => repokeys::view(&page, &mut bus, &session, route.writable)?,
             sshkeys::PATH => sshkeys::view(&page, &mut bus, &session, route.writable)?,
             identity::PATH => identity::view(&page, &session, route.writable),
+            system::leds::PATH => system::leds::view(&page, &mut bus, &session, route.writable)?,
             system::PATH => system::view(&page, &mut bus, &session, route.writable)?,
             channel::PATH => channel::view(&page, &mut bus, &session),
             firewall::legacy::STANDALONE | firewall::legacy::COMPANION => {

@@ -59,3 +59,4 @@
 | [0071](0071-luci-sshkeys.md) | LuCI SSH 公钥、原始文件保留和按行操作 | 仅隔离验证 |
 | [0072](0072-luci-repokeys.md) | LuCI 软件源公钥、目录选择与文件操作权限 | 仅隔离验证 |
 | [0073](0073-luci-reboot.md) | LuCI 重启请求、确认边界和重连 | 仅隔离验证 |
+| [0074](0074-luci-leds.md) | LuCI LED 配置、会话与驱动边界 | 仅隔离验证 |

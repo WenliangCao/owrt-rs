@@ -7,32 +7,7 @@ use super::{
 use crate::page::{Page, escape};
 use std::fmt::Write as _;
 
-// Translations contain localized abbreviation titles. Only restore
-// the two inline elements used by these fixed descriptions.
-pub(super) fn description(mut input: &str) -> String {
-    let mut out = String::new();
-    while let Some((plain, rest)) = input.split_once('<') {
-        out.push_str(&escape(plain));
-        let Some((tag, tail)) = rest.split_once('>') else {
-            out.push_str("&lt;");
-            input = rest;
-            break;
-        };
-        if matches!(tag, "/abbr" | "em" | "/em") {
-            let _ = write!(out, "<{tag}>");
-        } else if let Some(title) = tag
-            .strip_prefix("abbr title=\"")
-            .and_then(|s| s.strip_suffix('"'))
-        {
-            let _ = write!(out, r#"<abbr title="{}">"#, escape(title));
-        } else {
-            let _ = write!(out, "&lt;{}&gt;", escape(tag));
-        }
-        input = tail;
-    }
-    out.push_str(&escape(input));
-    out
-}
+pub(super) use super::super::render::description;
 
 struct Render<'a> {
     page: &'a Page<'a>,

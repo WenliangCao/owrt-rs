@@ -2,6 +2,7 @@
 //! session. Rendering, validation and staging share one set of fields.
 pub mod access;
 mod bindings;
+pub mod leds;
 use bindings::Bindings;
 mod check;
 mod edit;

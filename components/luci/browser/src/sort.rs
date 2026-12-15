@@ -25,7 +25,7 @@ fn ipv4(addr: Ipv4Addr) -> String {
     format!("{a:03}{b:03}{c:03}{d:03}")
 }
 
-fn key(text: &str) -> String {
+pub(super) fn key(text: &str) -> String {
     let text = text.trim();
     let (addr, mask) = text
         .split_once('/')

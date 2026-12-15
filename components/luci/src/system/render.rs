@@ -11,6 +11,33 @@ use crate::{
 use owrt_ubus::json::Json;
 use std::fmt::Write as _;
 
+// Translations contain localized abbreviation titles. Only restore
+// the two inline elements used by these fixed descriptions.
+pub(super) fn description(mut input: &str) -> String {
+    let mut out = String::new();
+    while let Some((plain, rest)) = input.split_once('<') {
+        out.push_str(&escape(plain));
+        let Some((tag, tail)) = rest.split_once('>') else {
+            out.push_str("&lt;");
+            input = rest;
+            break;
+        };
+        if matches!(tag, "/abbr" | "em" | "/em") {
+            let _ = write!(out, "<{tag}>");
+        } else if let Some(title) = tag
+            .strip_prefix("abbr title=\"")
+            .and_then(|s| s.strip_suffix('"'))
+        {
+            let _ = write!(out, r#"<abbr title="{}">"#, escape(title));
+        } else {
+            let _ = write!(out, "&lt;{}&gt;", escape(tag));
+        }
+        input = tail;
+    }
+    out.push_str(&escape(input));
+    out
+}
+
 struct Render<'a> {
     page: &'a Page<'a>,
     form: &'a Form<'a>,
@@ -32,7 +59,7 @@ fn item(out: &mut String, value: &str, current: &str, html: &str) {
     );
 }
 
-fn dropdown_end(out: &mut String, value: &str) {
+pub(super) fn dropdown_end(out: &mut String, value: &str) {
     let _ = write!(
         out,
         r#"</ul><span class="more" tabindex="-1">···</span><span class="open" tabindex="-1">▾</span><div><input type="hidden" value="{}"></div></div>"#,

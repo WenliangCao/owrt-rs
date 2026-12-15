@@ -1,5 +1,7 @@
 //! Browser ownership ends at the form. Only the native CGI resolves
 //! section identities, installed choices, timezones and write permissions.
+mod grid;
+mod leds;
 mod widgets;
 use crate::{
     changes::{self, Action},
@@ -39,6 +41,12 @@ struct Editor {
 }
 
 impl Editor {
+    fn new(view: &Element) -> Result<Self, JsValue> {
+        Ok(Self {
+            view: view.clone(),
+            labels: Value(js_sys::JSON::parse(&attr(view, "data-messages")?)?),
+        })
+    }
     fn tr(&self, key: &str) -> String {
         self.labels.get(key).raw()
     }
@@ -216,10 +224,7 @@ fn tick(poll: &Rc<Poll>, view: &Element, input: &Element) -> Result<(), JsValue>
 }
 
 fn bind(view: &Element) -> Result<Rc<Editor>, JsValue> {
-    let page = Rc::new(Editor {
-        view: view.clone(),
-        labels: Value(js_sys::JSON::parse(&attr(view, "data-messages")?)?),
-    });
+    let page = Rc::new(Editor::new(view)?);
     let editor = page.clone();
     listen(view, "click", move |e| {
         if let Some(el) = target(&e) {
@@ -233,6 +238,8 @@ fn bind(view: &Element) -> Result<Rc<Editor>, JsValue> {
 pub(super) fn access(doc: &web_sys::Document) -> Result<(), JsValue> {
     if let Some(view) = doc.query_selector("#view[data-access]")? {
         bind(&view)?;
+    } else if let Some(view) = doc.query_selector("#view[data-leds]")? {
+        leds::attach(doc, &view)?;
     }
     Ok(())
 }

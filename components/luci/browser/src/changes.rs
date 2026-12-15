@@ -435,7 +435,11 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     if let Some(end) = el.query_selector(":scope > div")? {
         end.set_attribute("tabindex", "0")?;
     }
-    if let Ok(selected) = child(&list, "li[selected]")?.dyn_into::<HtmlElement>() {
+    if let Some(selected) = list
+        .query_selector("li[selected]")?
+        .or(list.first_element_child())
+        && let Ok(selected) = selected.dyn_into::<HtmlElement>()
+    {
         if !Reflect::has(&viewport, &"ontouchstart".into())? {
             selected.class_list().add_1("focus")?;
         }
