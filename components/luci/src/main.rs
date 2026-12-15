@@ -17,6 +17,7 @@ mod menu;
 mod overview;
 mod page;
 mod processes;
+mod routes;
 mod session;
 
 use bus::{Bus, Call, object};
@@ -137,6 +138,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             .map_err(|_| Status::Unavailable);
     }
     let content = match route.path.as_str() {
+        "admin/status/routes" => routes::view(&page, &mut bus, &session, routes::Format::Text),
+        "admin/status/routesj" => routes::view(&page, &mut bus, &session, routes::Format::Json),
         "admin/status/processes" => processes::view(&page, &mut bus, &session)?,
         "admin/status/overview" => {
             let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
