@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* PID 1 for the disposable two-CPU ARM64 guest. */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#define CHECK(test) do { if (!(test)) { \
+	printf("WED-FAIL line %d %s errno=%d\n", __LINE__, #test, errno); \
+	_exit(1); } } while (0)
+
+static unsigned int value(const char *name)
+{
+	FILE *file = fopen(name, "r");
+	unsigned int count;
+
+	CHECK(file && fscanf(file, "%u", &count) == 1);
+	CHECK(!fclose(file));
+	return count;
+}
+
+static unsigned int mappings(void)
+{
+	CHECK(!value("error_count"));
+	return value("nr_total_entries") - value("num_free_entries");
+}
+
+static void action(const char *text)
+{
+	int fd = open("/sys/module/wed_wo_test/parameters/action", O_WRONLY);
+
+	CHECK(fd >= 0);
+	CHECK(write(fd, text, strlen(text)) == (ssize_t)strlen(text));
+	CHECK(!close(fd));
+}
+
+static void test(unsigned int coherent)
+{
+	unsigned int baseline = mappings();
+	char args[32];
+	int fd = open("/wed_wo_test.ko", O_RDONLY);
+
+	snprintf(args, sizeof(args), "coherent=%u", coherent);
+	CHECK(fd >= 0 && !syscall(SYS_finit_module, fd, args, 0));
+	CHECK(!close(fd));
+	action("reference");
+	CHECK(mappings() == baseline);
+	action("failures");
+	CHECK(mappings() == baseline);
+	for (int cycle = 0; cycle < 2; cycle++) {
+		action("attach");
+		CHECK(mappings() == baseline + 259);
+		action("request");
+		CHECK(mappings() == baseline + 259);
+		action("fill");
+		CHECK(mappings() == baseline + 513);
+		action("recover");
+		CHECK(mappings() == baseline + 259);
+		action("detach");
+		CHECK(mappings() == baseline);
+	}
+	CHECK(!syscall(SYS_delete_module, "wed_wo_test", O_NONBLOCK));
+	CHECK(mappings() == baseline);
+	printf("WED WO coherent=%u mapping deltas 0 -> 259 -> 513 -> 259 -> 0 twice\n", coherent);
+}
+
+int main(void)
+{
+	if (getpid() != 1)
+		return 1;
+	setbuf(stdout, NULL);
+	CHECK(!mount("sysfs", "/sys", "sysfs", 0, NULL));
+	CHECK(!mount("debugfs", "/debug", "debugfs", 0, NULL));
+	CHECK(!chdir("/debug/dma-api"));
+	CHECK(value("nr_total_entries") > 513);
+	test(0);
+	test(1);
+	puts("WED-WO-PASS");
+	reboot(RB_POWER_OFF);
+	return 0;
+}
