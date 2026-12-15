@@ -1,0 +1,565 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Execute the extracted mt7915 recovery callers using actual Linux work,
+ * completions, RTNL and IRQ spinlocks. Only the radio, queue operations
+ * and timeout injection are synthetic. No WED device is required.
+ */
+#include <linux/bitfield.h>
+#include <linux/completion.h>
+#include <linux/debug_locks.h>
+#include <linux/delay.h>
+#include <linux/idr.h>
+#include <linux/module.h>
+#include <linux/rtnetlink.h>
+#include <linux/workqueue.h>
+
+#ifndef CONFIG_PROVE_LOCKING
+#error Use the diagnostic guest kernel
+#endif
+
+MODULE_LICENSE("GPL");
+
+#define CHECK(expr) do { if (!(expr)) { \
+	pr_err("WED-FAIL %d %s\n", __LINE__, #expr); return -EINVAL; } } while (0)
+
+enum { MT76_RESET, MT76_REMOVED, MT76_STATE_INITIALIZED, MT76_STATE_WED_RESET,
+       MT76_STATE_RUNNING, MT76_STATE_MCU_RUNNING, MT76_MCU_RESET };
+enum { MT_BAND1 = 1, MT_BAND2, __MT_MAX_BAND, MT_TXQ_PSD, __MT_TXQ_MAX = 2, __MT_MCUQ_MAX = 2 };
+enum { MT_INT_RX_DONE_MCU = 1, MT_INT_TX_DONE_MCU = 2, MT_INT_MCU_CMD = 4,
+       MT_INT_BAND0_RX_DONE = 8, MT_INT_BAND1_RX_DONE = 16,
+       MT_INT_TX_DONE_BAND0 = 32, MT_INT_TX_DONE_BAND1 = 64 };
+enum { MT_MCU_CMD_WA_WDT = 1, MT_MCU_CMD_STOP_DMA, MT_MCU_CMD_RESET_DONE,
+       MT_MCU_CMD_RECOVERY_DONE, MT_MCU_CMD_NORMAL_STATE };
+enum { MT76_WED_Q_TX, MT76_WED_Q_TXFREE, MT76_WED_Q_RX, MT76_WED_RRO_Q_DATA,
+       MT76_WED_RRO_Q_MSDU_PG, MT76_WED_RRO_Q_IND };
+#define MT_QFLAG_WED BIT(15)
+#define MT_QFLAG_WED_RING GENMASK(3,0)
+#define MT_QFLAG_WED_TYPE GENMASK(7,4)
+struct mtk_wed_device {
+	struct { int reg_base; } tx_ring[2], rx_ring[2], txfree_ring;
+	int last_error;
+	bool active;
+	struct { u16 token_start; } wlan;
+};
+struct mt76_queue {
+	bool data, txfree, blocked;
+	int ndesc, queued, wed_regs, head;
+	u16 flags;
+	struct mtk_wed_device *wed;
+};
+struct mt76_txwi_cache { u8 qid, phy_idx; };
+struct mt76_mmio {
+	struct mtk_wed_device wed;
+	struct completion wed_reset, wed_reset_complete;
+	spinlock_t irq_lock;
+	struct mt76_queue *wed_queues;
+};
+struct mt76_phy {
+	unsigned long state;
+	void *priv;
+	u8 band_idx;
+	atomic_t mgmt_tx_pending;
+	struct mt76_queue *q_tx[__MT_TXQ_MAX];
+};
+struct mt76_dev {
+	struct mt76_phy phy;
+	struct mutex mutex;
+	struct { wait_queue_head_t wait; } mcu;
+	struct { int idx; } global_wcid;
+	struct mt76_mmio mmio;
+	struct mt76_phy *phys[__MT_MAX_BAND];
+	struct mt76_queue q_rx[4], *q_mcu[__MT_MCUQ_MAX];
+	struct { bool dev; } tx_napi;
+	struct device *dev;
+	struct idr token;
+	spinlock_t token_lock;
+	u16 token_start, token_size, token_count, wed_token_count;
+	wait_queue_head_t tx_wait;
+};
+struct mt7915_phy { struct mt76_phy *mt76; int omac_mask; };
+struct mt7915_dev {
+	struct work_struct reset_work;
+	struct list_head sta_rc_list, twt_list;
+	union { struct mt76_dev mt76; struct mt76_phy mphy; };
+	struct mt7915_phy phy;
+	bool hif2, dbdc_support;
+	struct {
+		bool hw_init_done, wed_stalled, hw_full_reset, restart;
+		u8 fe_state;
+		int fe_status, state, wa_reset_count, wm_reset_count;
+	} recovery;
+};
+
+static struct mt7915_dev radio;
+static struct mt76_mmio *const mmio = &radio.mt76.mmio;
+static struct mtk_wed_device *const wed = &radio.mt76.mmio.wed;
+static struct work_struct worker;
+static DECLARE_COMPLETION(entered_wait);
+static bool fail_ser, timeout_fe, timeout_wlan, stale;
+static int wlan_result, injected_status __maybe_unused;
+
+static int trigger_ser(struct mt7915_dev *dev, u8 band)
+{
+	ASSERT_RTNL();
+	if (fail_ser)
+		return -EIO;
+	if (!timeout_fe)
+		schedule_work(&worker);
+	return 0;
+}
+
+/* Keep the wait as an opaque call, as in production. GCC 15 otherwise
+ * specializes on one completion in this single translation unit.
+ */
+static __noipa unsigned long handshake_wait(struct completion *c, unsigned long budget)
+{
+	if (c == &mmio->wed_reset) {
+		WARN_ON(budget != 20 * HZ || rtnl_is_locked());
+		if (timeout_fe)
+			return 0;
+	} else {
+		WARN_ON(c != &mmio->wed_reset_complete || budget != 3 * HZ);
+		/* FE cannot issue the new completion until this observation. */
+		stale = completion_done(c);
+		complete(&entered_wait);
+		if (timeout_wlan)
+			return 0;
+	}
+	return wait_for_completion_timeout(c, budget);
+}
+
+#define wait_for_completion_timeout handshake_wait
+#define mt7915_mcu_set_ser(dev, action, level, band) trigger_ser(dev, band)
+#define mt76_wed_to_dev(w) container_of(w, struct mt76_dev, mmio.wed)
+
+/* Record each queue owner's actions. An RX data ID can be transferred
+ * to a different slot or band. All posted IDs become invalid together.
+ */
+enum failure { NONE, BUSY, WED_RESET, TX_SETUP, RX_SETUP, REFILL,
+	       WO_STATS, WED_START, DETACH, FAULTS };
+static enum failure fault;
+static struct {
+	int stopped, disabled, reset, unsafe_drain, cleanup, reconfigured;
+	int irq_on, irq_removed, napi_off, tokens, start, freed, pinned;
+	int napi_on, parked, unparked, resumed, restarted, firmware, txfree;
+} actions;
+
+static int __maybe_unused wait_idle(unsigned int budget)
+{
+	WARN_ON(budget != 1000 || !actions.disabled || !actions.stopped);
+	return fault != BUSY;
+}
+
+static void reset_wed(void)
+{
+	actions.reset++;
+	if (fault == WED_RESET)
+		wed->last_error = -ETIMEDOUT;
+}
+
+static void cleanup_queue(struct mt76_queue *q)
+{
+	if (wed->active && (!actions.stopped || !actions.reset || !actions.disabled ||
+			    wed->last_error || (q && q->data && q->queued)))
+		actions.unsafe_drain++;
+	actions.cleanup++;
+}
+
+static int setup_rx(int i)
+{
+	struct mt76_queue *q = &radio.mt76.q_rx[i];
+
+	actions.reconfigured++;
+	if (fault == RX_SETUP && i == 1)
+		return -EINVAL;
+	q->queued = q->ndesc - 1 - (fault == REFILL && i == 1);
+	return 0;
+}
+
+static int setup_tx(void)
+{
+	actions.reconfigured++;
+	return fault == TX_SETUP ? -ENODEV : 0;
+}
+
+static void start_wed(u32 mask)
+{
+	WARN_ON(mask != 127);
+	actions.start++;
+	if (fault == WED_START)
+		wed->last_error = -ENOMEM;
+}
+
+static void __maybe_unused detach_wed(void)
+{
+	WARN_ON(!actions.irq_removed || !actions.disabled || !actions.stopped);
+	wed->active = false;
+	if (wed->last_error != -EHWPOISON)
+		wed->last_error = fault == DETACH ? -ETIMEDOUT : 0;
+}
+
+#define mt76_for_each_q_rx(m, i) for (i = 0; i < ARRAY_SIZE((m)->q_rx); i++)
+#define is_mt7915(m) ((m)->mmio.wed.active && false)
+#define is_mt798x(m) true
+#define MT_WFDMA0_PCIE1(n) (n)
+#define MT_WFDMA0(n) (n)
+static u32 hif1_ofs __maybe_unused;
+#define mt76_set(...) ((void)hif1_ofs)
+#define mt76_wr(...) ((void)0)
+#define mt76_rmw(...) ((void)0)
+#define mt76_poll(dev, reg, mask, val, budget) wait_idle(budget)
+#define mt7915_mcu_wed_enable_rx_stats(dev) (fault == WO_STATS ? -EIO : 0)
+#define mt7915_irq_enable(dev, mask) do { actions.irq_on = (mask); } while (0)
+#define mt7915_irq_disable(dev, mask) do { actions.irq_on &= ~(mask); } while (0)
+#define mt7915_dma_enable(dev, reset) mt7915_dma_start(dev, reset, true)
+#define mt7915_dma_disable(dev, force) ((void)actions.disabled++)
+#define mt7915_wfsys_reset(dev) ((void)0)
+#define mtk_wed_device_active(w) ((w)->active)
+#define mtk_wed_device_error(w) READ_ONCE((w)->last_error)
+#define mtk_wed_device_stop(w) ((void)actions.stopped++)
+#define mtk_wed_device_start(w, mask) start_wed(mask)
+#define mtk_wed_device_dma_reset(w) reset_wed()
+#define mtk_wed_device_detach(w) detach_wed()
+#define mt76_worker_schedule(worker) ((void)0)
+#define mt76_dev_phy(m, n) (&(m)->phy)
+#define mt76_connac2_txwi_free(m, t, sta, list) ((void)actions.tokens++)
+#define mt76_queue_tx_cleanup(d, q, flush) cleanup_queue(q)
+#define mt76_queue_rx_cleanup(d, q) cleanup_queue(q)
+#define mt76_queue_is_wed_rx(q) ((q)->data)
+#define mt76_queue_is_wed_tx_free(q) ((q)->txfree)
+#define mt76_queue_reset(...) ((void)actions.reconfigured++)
+#define mt76_dma_reset_tx_queue(m, q) setup_tx()
+#define mt76_queue_rx_reset(d, i) setup_rx(i)
+#define mt76_tx_status_check(...) ((void)0)
+#define mt76_dma_cleanup(m) ((void)actions.freed++)
+#define mt76_wed_dma_cleanup(m, idle) do { \
+	if (idle) actions.freed++; else actions.pinned++; } while (0)
+#define mt76_worker_disable(w) ((void)actions.parked++)
+#define napi_disable(n) ((void)actions.napi_off++)
+#define tasklet_kill(t) ((void)0)
+#define devm_free_irq(dev, irq, data) ((void)actions.irq_removed++)
+/* Full firmware restart, partial recovery and TX-free publication. */
+static int fail_firmware, fail_state;
+static bool short_fill, txbf_error;
+
+#define mt76_clear(...) ((void)0)
+#define dev_is_pci(d) false
+#define mt76_txq_schedule_all(...) ((void)0)
+#define napi_enable(n) ((void)actions.napi_on++)
+#define napi_schedule(n) ((void)0)
+#define mt7915_mcu_init_firmware(d) (++actions.firmware <= fail_firmware ? -ENOENT : 0)
+#define mt7915_mcu_set_eeprom(d) 0
+#define mt7915_mac_init(d) ((void)0)
+#define mt7915_init_txpower(p) ((void)0)
+#define mt7915_txbf_init(d) (txbf_error ? -EIO : 0)
+#define mt7915_run(hw) 0
+#define mt76_worker_enable(w) ((void)actions.unparked++)
+#define ieee80211_stop_queues(hw) ((void)0)
+#define ieee80211_restart_hw(hw) ((void)actions.restarted++)
+#define ieee80211_wake_queues(hw) ((void)actions.resumed++)
+#define ieee80211_queue_delayed_work(...) ((void)0)
+#define cancel_delayed_work_sync(w) ((void)0)
+#define mt76_abort_scan(d) ((void)0)
+#define mt76_reset_device(d) ((void)0)
+#define mt76_wcid_alloc(...) 0
+#define mt7915_update_beacons(d) ((void)0)
+static bool mt7915_wait_reset_state(struct mt7915_dev *d, int state)
+{
+	return fail_state != state;
+}
+#define tasklet_schedule(t) ((void)0)
+#define mt76_dma_queue_reset(...) ((void)0)
+#define mt76_dma_rx_fill(m, q, direct) ((q)->queued = (q)->ndesc - 1 - short_fill)
+#define mtk_wed_device_txfree_ring_setup(...) ((void)actions.txfree++, 0)
+#define mtk_wed_device_tx_ring_setup(...) 0
+#define mtk_wed_device_rx_ring_setup(...) 0
+#define mtk_wed_device_rro_rx_ring_setup(...) ((void)0)
+#define mtk_wed_device_msdu_pg_rx_ring_setup(...) ((void)0)
+#define mtk_wed_device_ind_rx_ring_setup(...) ((void)0)
+#include "callers.h"
+#undef wait_for_completion_timeout
+
+static void setup(enum failure injection)
+{
+	unsigned int i;
+
+	memset(&radio, 0, sizeof(radio));
+	memset(&actions, 0, sizeof(actions));
+	init_completion(&mmio->wed_reset);
+	init_completion(&mmio->wed_reset_complete);
+	spin_lock_init(&mmio->irq_lock);
+	spin_lock_init(&radio.mt76.token_lock);
+	mutex_init(&radio.mt76.mutex);
+	init_waitqueue_head(&radio.mt76.mcu.wait);
+	idr_init(&radio.mt76.token);
+	init_waitqueue_head(&radio.mt76.tx_wait);
+	radio.mt76.phy.q_tx[0] = &radio.mt76.q_rx[3];
+	mmio->wed_queues = radio.mt76.q_rx;
+	wed->wlan.token_start = MT7915_TOKEN_SIZE - MT7915_HW_TOKEN_SIZE;
+	radio.mt76.token_size = MT7915_TOKEN_SIZE;
+	radio.recovery.hw_init_done = true;
+	radio.phy.mt76 = &radio.mphy;
+	radio.dbdc_support = true;
+	radio.mt76.tx_napi.dev = true;
+	wed->active = true;
+	fault = injection;
+	mt76_for_each_q_rx(&radio.mt76, i) {
+		struct mt76_queue *q = &radio.mt76.q_rx[i];
+
+		q->data = i < 2;
+		q->txfree = i == 2;
+		q->ndesc = 512;
+		q->queued = 511;
+	}
+}
+
+static void wlan_worker(struct work_struct *work)
+{
+#if CANDIDATE
+	wlan_result = mt7915_wed_sync(&radio, injected_status);
+#else
+	mt76_wed_dma_reset(&radio.mt76);
+	wlan_result = 0;
+#endif
+}
+
+static int request(void)
+{
+	int ret;
+
+	reinit_completion(&entered_wait);
+	stale = false;
+	rtnl_lock();
+	ret = mt7915_mmio_wed_reset(wed);
+	ASSERT_RTNL();
+	if (!fail_ser && !timeout_fe && ret != -EBUSY)
+		WARN_ON(!wait_for_completion_timeout(&entered_wait, HZ));
+	if (timeout_wlan)
+		flush_work(&worker);
+	fe_done(wed);
+	rtnl_unlock();
+	flush_work(&worker);
+	return ret;
+}
+
+static int handshake(void)
+{
+	int i;
+
+	setup(NONE);
+	for (i = 0; i < 128; i++) {
+		fail_ser = true;
+		CHECK(request() == -EIO);
+		fail_ser = false;
+		CHECK(!request() && !wlan_result);
+		/* Original reset_complete unconditionally primes the next call. */
+		CHECK(stale == !CANDIDATE);
+	}
+	pr_info("WED recovery candidate=%d stale completions=%u/128\n",
+		CANDIDATE, stale ? 128 : 0);
+#if CANDIDATE
+	injected_status = -EIO;
+	CHECK(request() == -EIO && wlan_result == -EIO);
+	injected_status = 0;
+	timeout_wlan = true;
+	request();
+	CHECK(wlan_result == -ETIMEDOUT);
+	timeout_wlan = false;
+	CHECK(!request() && !wlan_result && !stale);
+	timeout_fe = true;
+	CHECK(request() == -ETIMEDOUT);
+	CHECK(mt7915_wed_sync(&radio, 0) == -ETIMEDOUT);
+	CHECK(request() == -EBUSY);
+	timeout_fe = false;
+	setup(NONE);
+	set_bit(MT76_REMOVED, &radio.mphy.state);
+	CHECK(request() == -EBUSY);
+	clear_bit(MT76_REMOVED, &radio.mphy.state);
+	set_bit(MT76_RESET, &radio.mphy.state);
+	CHECK(request() == -EBUSY);
+	clear_bit(MT76_RESET, &radio.mphy.state);
+	radio.recovery.hw_init_done = false;
+	CHECK(request() == -EBUSY);
+#endif
+	return 0;
+}
+
+static int flow_result;
+static void new_flow(struct work_struct *w)
+{
+	flow_result = mt76_wed_offload_enable(wed);
+}
+
+static int tx_purge(void)
+{
+	struct mt76_txwi_cache token = {}, *ptr = &token;
+	struct mt76_dev *m = &radio.mt76;
+	const int count = MT7915_TOKEN_SIZE - MT76_TOKEN_FREE_THR;
+	struct work_struct flow;
+	int i;
+
+	setup(NONE);
+	/* Distinct IDs all use the same inert payload. No TXWI or skb is DMA mapped. */
+	for (i = 0; i < count; i++)
+		CHECK(mt76_token_consume(m, &ptr) == i);
+	CHECK(m->token_count == count && m->phy.q_tx[0]->blocked);
+	CHECK(m->wed_token_count == count - wed->wlan.token_start);
+	INIT_WORK_ONSTACK(&flow, new_flow);
+	schedule_work(&flow);
+	/* Observe the actual offload waiter under the waitqueue lock. */
+	for (i = 0; i < 500; i++) {
+		bool waiting;
+
+		spin_lock_irq(&m->tx_wait.lock);
+		waiting = waitqueue_active(&m->tx_wait);
+		spin_unlock_irq(&m->tx_wait.lock);
+		if (waiting)
+			break;
+		usleep_range(200, 500);
+	}
+	mt76_connac2_tx_token_put(m);
+	flush_work(&flow);
+	destroy_work_on_stack(&flow);
+	CHECK(i < 500 && !m->token_count && idr_is_empty(&m->token));
+	CHECK(actions.tokens == count && m->token_size == wed->wlan.token_start);
+	CHECK(flow_result == !CANDIDATE && m->phy.q_tx[0]->blocked == !CANDIDATE);
+	CHECK(m->wed_token_count == (CANDIDATE ? 0 : count - wed->wlan.token_start));
+	pr_info("WED bulk TX purge candidate=%d remaining=%u blocked=%d flow timeout=%d\n",
+		CANDIDATE, m->wed_token_count, m->phy.q_tx[0]->blocked, flow_result);
+	return 0;
+}
+
+static int recovery(void)
+{
+	const int errors[] = { 0, -EHWPOISON, -ETIMEDOUT, -ENODEV, -EINVAL,
+			       -ENOMEM, -EIO, -ENOMEM, 0 };
+	int force, failure, i;
+	struct mt76_txwi_cache token = {}, *ptr = &token;
+
+	for (force = 0; force < 2; force++) {
+		for (failure = 0; failure < FAULTS; failure++) {
+			int ret;
+
+			setup(failure);
+			CHECK(!mt76_token_consume(&radio.mt76, &ptr));
+			ret = mt7915_dma_reset(&radio, force);
+			CHECK(ret == (CANDIDATE ? errors[failure] : 0));
+			if (CANDIDATE) {
+				CHECK(!actions.unsafe_drain);
+				CHECK(!ret == !!actions.irq_on);
+				if (failure == BUSY || failure == WED_RESET)
+					CHECK(!actions.cleanup && !actions.reconfigured && !actions.tokens);
+				if (failure == BUSY)
+					CHECK(!actions.reset);
+				if (ret && failure != WED_START)
+					CHECK(!actions.start);
+			} else {
+				CHECK(actions.unsafe_drain && actions.reconfigured);
+				idr_destroy(&radio.mt76.token);
+			}
+			if (!ret && !failure) {
+				CHECK(actions.irq_on == (force ? 31 : MT_INT_MCU_CMD));
+				for (i = 0; i < 2; i++)
+					CHECK(radio.mt76.q_rx[i].queued == 511);
+			}
+#if CANDIDATE
+			if (ret)
+				mt7915_wed_stall(&radio, ret);
+#endif
+			memset(&actions, 0, sizeof(actions));
+			mt7915_dma_cleanup(&radio);
+			if (CANDIDATE) {
+				bool pin = failure == BUSY || failure == DETACH;
+
+				CHECK(actions.irq_removed && !wed->active);
+				CHECK(actions.napi_off == (ret ? 0 : 5));
+				CHECK(actions.pinned == pin && actions.freed == !pin);
+				CHECK(actions.tokens == (!pin &&
+					(!force || failure == WED_RESET)));
+				if (pin)
+					idr_destroy(&radio.mt76.token);
+			}
+		}
+	}
+	pr_info("WED recovery candidate=%d checked %u reset and detach cases\n",
+		CANDIDATE, 2 * FAULTS);
+	return 0;
+}
+
+static int restart(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < 12; i++) {
+		bool stalled = CANDIDATE && i >= 10;
+		int attempts = i < 10 ? i + 1 : 10;
+
+		setup(NONE);
+		fail_firmware = i == 11 ? 0 : i;
+		txbf_error = i == 11;
+		set_bit(MT76_STATE_RUNNING, &radio.mphy.state);
+		radio.recovery.restart = true;
+		mt7915_mac_reset_work(&radio.reset_work);
+		if (!CANDIDATE && txbf_error)
+			attempts = 1; /* original run() overwrites the error */
+		CHECK(actions.firmware == attempts);
+		CHECK(!mutex_is_locked(&radio.mt76.mutex));
+		CHECK(radio.recovery.wed_stalled == stalled);
+		CHECK(actions.restarted == !stalled && !!actions.irq_on == !stalled);
+		CHECK(actions.napi_off - actions.napi_on == (stalled ? 5 : 0));
+		CHECK(actions.parked - actions.unparked == stalled);
+		if (stalled)
+			CHECK(wed->last_error == (txbf_error ? -EIO : -ENOENT));
+	}
+	txbf_error = false;
+	fail_firmware = 0;
+	for (i = MT_MCU_CMD_RESET_DONE; i <= MT_MCU_CMD_NORMAL_STATE; i++) {
+		setup(NONE);
+		fail_state = i;
+		radio.recovery.state = MT_MCU_CMD_STOP_DMA;
+		mt7915_mac_reset_work(&radio.reset_work);
+		CHECK(!mutex_is_locked(&radio.mt76.mutex));
+		CHECK(radio.recovery.wed_stalled == CANDIDATE);
+		CHECK(actions.resumed == !CANDIDATE && !!actions.irq_on == !CANDIDATE);
+		CHECK(actions.napi_off - actions.napi_on == (CANDIDATE ? 5 : 0));
+		CHECK(actions.parked - actions.unparked == CANDIDATE);
+	}
+	fail_state = 0;
+	pr_info("WED worker candidate=%d checked 12 firmware and 3 MCU cases\n", CANDIDATE);
+	return 0;
+}
+
+static int txfree(void)
+{
+	struct mt76_queue *q = &radio.mt76.q_rx[2];
+	u16 flags = MT_QFLAG_WED | FIELD_PREP(MT_QFLAG_WED_TYPE, MT76_WED_Q_TXFREE);
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		bool reject;
+
+		setup(NONE);
+		q->wed = wed;
+		q->flags = flags;
+		short_fill = i & 1;
+		reject = CANDIDATE && short_fill;
+		CHECK(mt76_wed_dma_setup(&radio.mt76, q, i & 2) == (reject ? -ENOMEM : 0));
+		CHECK(q->flags == flags && actions.txfree == !reject);
+	}
+	pr_info("WED TX-free candidate=%d checked 4 publication cases\n", CANDIDATE);
+	return 0;
+}
+
+static int __init start(void)
+{
+	INIT_WORK(&worker, wlan_worker);
+	CHECK(!handshake());
+	CHECK(!tx_purge());
+	CHECK(!recovery());
+	CHECK(!restart());
+	CHECK(!txfree());
+	CHECK(debug_locks);
+	return 0;
+}
+static void __exit stop(void) {}
+module_init(start);
+module_exit(stop);

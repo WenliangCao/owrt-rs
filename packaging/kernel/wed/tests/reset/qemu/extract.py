@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Select real callers from the release and the candidate mt76 trees."""
+from pathlib import Path
+import sys
+
+
+mt, output = map(Path, sys.argv[1:])
+mac = (mt / 'mt7915/mac.c').read_text()
+mmio = (mt / 'mt7915/mmio.c').read_text()
+dma = (mt / 'mt7915/dma.c').read_text()
+wed = (mt / 'wed.c').read_text()
+tx = (mt / 'tx.c').read_text()
+connac = (mt / 'mt76_connac_mac.c').read_text()
+
+
+def function(src, start):
+    offset = src.index(start)
+    body = src[offset:src.index('\n}', offset) + 2]
+    if not body.startswith('static '):
+        body = 'static ' + body
+    return body + '\n'
+
+
+with output.open('w') as f:
+    for path, names in [('mt76.h', ('MT76_TOKEN_FREE_THR',)),
+                        ('mt7915/mt7915.h', ('MT7915_TOKEN_SIZE', 'MT7915_HW_TOKEN_SIZE'))]:
+        for line in (mt / path).read_text().splitlines():
+            if line.startswith('#define ') and line.split()[1] in names:
+                f.write(line + '\n')
+    f.write(function(tx, 'void __mt76_set_tx_blocked('))
+    f.write(function(tx, 'int mt76_token_consume('))
+    f.write(function(connac, 'void mt76_connac2_tx_token_put('))
+    f.write(function(wed, 'int mt76_wed_offload_enable('))
+    if 'mt7915_wed_sync(' in mmio:
+        f.write('#define CANDIDATE 1\n')
+        start = mmio.index('enum {\n\tFE_IDLE,')
+        f.write(mmio[start:mmio.index('\n};', start) + 3] + '\n')
+        f.write(function(mmio, 'static void mt7915_mmio_wed_reset_complete('))
+        f.write(function(mmio, 'int mt7915_wed_sync('))
+        f.write(function(dma, 'static int mt7915_wed_quiesce('))
+        f.write(function(dma, 'void mt7915_wed_stall('))
+        f.write('#define fe_done mt7915_mmio_wed_reset_complete\n')
+    else:
+        f.write('#define CANDIDATE 0\n')
+        f.write(function(wed, 'void mt76_wed_reset_complete('))
+        f.write(function(wed, 'void mt76_wed_dma_reset('))
+        f.write('#define fe_done mt76_wed_reset_complete\n')
+    f.write(function(mmio, 'static int mt7915_mmio_wed_reset('))
+    f.write(function(dma, 'int mt7915_dma_start('))
+    f.write(function(dma, 'int mt7915_dma_reset('))
+    f.write(function(dma, 'void mt7915_dma_cleanup('))
+    f.write(function(mac, 'static int\nmt7915_mac_restart('))
+    f.write(function(mac, 'static void\nmt7915_mac_full_reset('))
+    f.write(function(mac, 'void mt7915_mac_reset_work('))
+    f.write(function(wed, 'int mt76_wed_dma_setup('))
