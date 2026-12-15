@@ -105,7 +105,9 @@ pub(crate) fn rx_buffer_alloc(d: &Device<'_>) -> Result<(), i32> {
     }
     Pending::allocate(d, Slot::RxBuffer, c.rx_nbuf)?.publish()?;
     if let Err(err) = platform::init_rx(d, c.rx_npkt) {
-        // The mt76 callback has unwound its own tokens.
+        // This BM has not reached hardware. Only its descriptors are
+        // ours. mt7915 keeps the partial fill with live queue tokens
+        // until both engines stop, then drains the shared IDR.
         Slot::RxBuffer.release(d);
         return Err(err);
     }

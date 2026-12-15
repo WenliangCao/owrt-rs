@@ -426,7 +426,7 @@ pub(super) fn init_rx(d: &Device<'_>, count: u32) -> Result<(), i32> {
         return Err(EINVAL);
     }
     // SAFETY: mt76 owns the RX token IDR and has an array with `count` free
-    // records. Its callback releases acquired tokens on failure.
+    // records. mt76 retains responsibility for partial fills on failure.
     status(unsafe { wed_dma_init_rx(d.raw(), count) })
 }
 

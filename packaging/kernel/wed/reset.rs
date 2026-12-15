@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Stop, detach and system error recovery (SER). All polling occurs in
 //! process context. FE waits for mt76 to finish `reset_dma` while holding
-//! the registry mutex, so none of these paths may take that mutex.
+//! the binding mutex. The registry is unlocked during the WLAN callback.
 #![forbid(unsafe_code)]
 
 use crate::{Device, dma, hw, regs::*};
