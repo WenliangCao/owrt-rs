@@ -50,7 +50,7 @@ struct bank {
 };
 static struct bank ref, dut;
 static int line;
-static u32 mask, polls;
+static u32 mask, polls, fail_after;
 static struct napi_struct napi;
 static bool napi_trial;
 static DEFINE_SPINLOCK(irq_lock);
@@ -61,6 +61,11 @@ static void record(struct bank *b, u32 reg, u32 value, bool write)
 	CHECK(b->used < ARRAY_SIZE(b->events));
 	CHECK(b->used < 3 ? in_hardirq() : in_serving_softirq());
 	b->events[b->used++] = (struct sample){ reg, value, write };
+	/* Force the error publication after the tasklet's first status check,
+	 * while the rearm is in flight. Do not enter regmap recursively.
+	 */
+	if (b == &dut && b->used == fail_after)
+		wed_linux_set_error(&dut.dev, -EIO);
 }
 
 static int mem_read(void *context, u32 reg, u32 *value)
@@ -129,6 +134,8 @@ static void bottom_half(struct tasklet_struct *t)
 	/* A failed start or reset blocks rearming even when mt76 requests it. */
 	mtk_wed_irq_set_mask(&ref.dev, dut.dev.last_error ? 0 : restore);
 	wed_rs_irq_set_mask(&dut.dev, restore);
+	if (fail_after)
+		mtk_wed_irq_set_mask(&ref.dev, 0);
 	spin_unlock_irqrestore(&irq_lock, flags);
 	if (napi_trial && (ref.pending & MAIN_RX))
 		napi_schedule(&napi);
@@ -173,6 +180,7 @@ static void exercise(u32 version, u32 flows, u32 requested, int error, bool mmio
 {
 	u32 status = napi_trial ? MAIN_RX : 0xa5c34b6d & ~LATE;
 	u32 ext = MTK_WED_EXT_INT_STATUS_WPDMA_MID_RDY;
+	bool blocked = error || fail_after;
 
 	if (!flows || (!requested && version == 2))
 		ext |= MTK_WED_EXT_INT_STATUS_TKID_WO_PYLD;
@@ -189,6 +197,7 @@ static void exercise(u32 version, u32 flows, u32 requested, int error, bool mmio
 	CHECK(irq_work_queue(&work));
 	CHECK(wait_for_completion_timeout(&done, 5 * HZ));
 	irq_work_sync(&work);
+	CHECK(dut.dev.last_error == (fail_after ? -EIO : error));
 	CHECK(!memcmp(ref.words, dut.words, sizeof(ref.words)));
 	CHECK(dut.pending == (napi_trial ? 0 : status & requested));
 	if (mmio) {
@@ -196,16 +205,17 @@ static void exercise(u32 version, u32 flows, u32 requested, int error, bool mmio
 		CHECK(REG(dut, MTK_WED_INT_STATUS) == dut.pending);
 		CHECK(REG(dut, MTK_WED_EXT_INT_STATUS) == ext);
 	} else {
-		CHECK(ref.used == (napi_trial ? 33 : 13) && ref.used == dut.used);
+		CHECK(ref.used == (napi_trial ? 33 : (fail_after ? 16 : 13)));
+		CHECK(ref.used == dut.used);
 		CHECK(!memcmp(ref.events, dut.events, ref.used * sizeof(*ref.events)));
 		CHECK(REG(dut, MTK_WED_INT_STATUS) == ((status & ~requested) | LATE));
 		CHECK(REG(dut, MTK_WED_EXT_INT_STATUS) == (napi_trial ? 0 : LATE));
 	}
 	CHECK(polls == (napi_trial ? 3 : 0));
-	CHECK(!!REG(dut, MTK_WED_INT_MASK) == !error);
-	CHECK(!!REG(dut, MTK_WED_EXT_INT_MASK) == !error);
+	CHECK(!!REG(dut, MTK_WED_INT_MASK) == !blocked);
+	CHECK(!!REG(dut, MTK_WED_EXT_INT_MASK) == !blocked);
 	CHECK(!!(REG(dut, MTK_WED_EXT_INT_MASK) & MTK_WED_EXT_INT_STATUS_TKID_WO_PYLD)
-	      == (flows && !error));
+	      == (flows && !blocked));
 }
 
 static void exercise_bank(bool mmio)
@@ -230,6 +240,14 @@ static void exercise_bank(bool mmio)
 			exercise(v, flows, U32_MAX, 0, mmio);
 			exercise(v, flows, U32_MAX, -EIO, mmio);
 			exercise(v, flows, U32_MAX, -EHWPOISON, mmio);
+			if (mmio)
+				continue;
+			/* Rearm operations 11..13 write and read back EXT_INT_MASK,
+			 * then write INT_MASK. Force the race at each step.
+			 */
+			for (fail_after = 11; fail_after <= 13; fail_after++)
+				exercise(v, flows, U32_MAX, 0, false);
+			fail_after = 0;
 		}
 	}
 	if (!mmio) {
@@ -335,7 +353,7 @@ static int __init install(void)
 	free_netdev(ndev);
 	check_windows();
 	CHECK(debug_locks);
-	pr_info("WED IRQ matched 408 traces, 24 blocked rearms, 2 NAPI budget tests\n");
+	pr_info("WED IRQ matched 408 cases, 24 blocked and 18 revoked rearms, 2 NAPI tests\n");
 	return 0;
 }
 
