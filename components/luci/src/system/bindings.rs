@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 pub(super) struct Bindings {
     pub links: Network,
     inactive: Vec<String>,
+    loopback: bool,
 }
 
 impl Bindings {
@@ -31,11 +32,31 @@ impl Bindings {
             .and_then(|c| c.get("values"))
             .map(|rows| missing(rows, links.bindings().map(|(name, _)| name)))
             .unwrap_or_default();
-        Self { links, inactive }
+        Self {
+            links,
+            inactive,
+            loopback: false,
+        }
+    }
+
+    pub fn routing(bus: &mut impl Call, s: &Session, rows: &super::rows::Rows) -> Self {
+        let links = Network::links(bus, s);
+        let active: BTreeSet<_> = links.interfaces().map(|(name, _)| name).collect();
+        let inactive = rows
+            .iter()
+            .filter(|(id, row)| text(row, ".type") == Some("interface") && !active.contains(*id))
+            .map(|(id, _)| id.to_owned())
+            .collect();
+        Self {
+            links,
+            inactive,
+            loopback: true,
+        }
     }
     pub fn bindings(&self) -> impl Iterator<Item = (&str, &str)> {
         self.links
-            .bindings()
+            .interfaces()
+            .filter(|(name, _)| self.loopback || *name != "loopback")
             .chain(self.inactive.iter().map(|name| (name.as_str(), "")))
     }
 }

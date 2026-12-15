@@ -1,6 +1,8 @@
 //! Validation shared by the server and the browser. These are LuCI form
 //! rules (including the accepted port zero), not DNS resolver policy.
 use std::net::Ipv6Addr;
+#[path = "check/routing.rs"]
+pub mod routing;
 
 fn hostname(s: &str) -> bool {
     let a = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
@@ -25,12 +27,20 @@ fn host(s: &str) -> bool {
     if hostname(s) || s.parse::<Ipv6Addr>().is_ok() {
         return true;
     }
+    ipv4(s).is_some()
+}
+
+pub(super) fn ipv4(s: &str) -> Option<[u8; 4]> {
+    let mut octets = [0; 4];
     let mut parts = s.split('.');
-    (0..4).all(|_| {
-        parts.next().is_some_and(|c| {
-            c.len() <= 3 && c.bytes().all(|b| b.is_ascii_digit()) && c.parse::<u8>().is_ok()
-        })
-    }) && parts.next().is_none()
+    for octet in &mut octets {
+        let part = parts.next()?;
+        if part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *octet = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(octets)
 }
 
 fn unsigned(s: &str) -> bool {

@@ -45,7 +45,9 @@ pub(super) fn sort_by(header: &Element, moves: &Array) -> Result<(), JsValue> {
     let mut records = Vec::new();
     for row in items(&body, "tr[data-sid]")? {
         let cell = child(&row, &format!("td[data-name={index}]"))?;
-        let key = if cell.query_selector("em")?.is_some() {
+        let key = if let Some(raw) = cell.get_attribute("data-raw") {
+            raw
+        } else if cell.query_selector("em")?.is_some() {
             "null".to_owned()
         } else {
             cell.text_content().unwrap_or_default()

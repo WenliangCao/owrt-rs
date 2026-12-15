@@ -70,7 +70,7 @@ struct Render<'a> {
     now: i64,
 }
 
-fn item(out: &mut String, value: &str, current: &str, html: &str) {
+pub(super) fn item(out: &mut String, value: &str, current: &str, html: &str) {
     let state = if value == current {
         r#" selected="" display="0""#
     } else {
@@ -202,6 +202,27 @@ impl Render<'_> {
     }
 }
 
+pub(super) fn badge(
+    page: &Page,
+    networks: Option<&super::Bindings>,
+    name: &str,
+    device: &str,
+) -> String {
+    let label = if let Some(net) = networks.filter(|_| !device.is_empty()) {
+        let (icon, title) = net.links.badge(page, device, true);
+        format!(r#"<img title="{title}" src="/luci-static/resources/icons/{icon}.svg">"#)
+    } else {
+        format!(
+            r#"<em class="hide-close">{}</em><em class="hide-open">-</em>"#,
+            page.t("(no interfaces attached)")
+        )
+    };
+
+    format!(
+        r#"<span class="ifacebadge">{}: {label}</span>"#,
+        escape(name)
+    )
+}
 pub(super) fn network(
     page: &Page,
     disabled: &str,
@@ -231,24 +252,7 @@ pub(super) fn network(
     }
     interfaces.sort_by(|a, b| overview::natural(a.0, b.0));
     for (name, device) in interfaces {
-        let label = if let Some(net) = networks.filter(|_| !device.is_empty()) {
-            let (icon, title) = net.links.badge(page, device, true);
-            format!(r#"<img title="{title}" src="/luci-static/resources/icons/{icon}.svg">"#)
-        } else {
-            format!(
-                r#"<em class="hide-close">{}</em><em class="hide-open">-</em>"#,
-                page.t("(no interfaces attached)")
-            )
-        };
-        item(
-            out,
-            name,
-            current,
-            &format!(
-                r#"<span class="ifacebadge">{}: {label}</span>"#,
-                escape(name)
-            ),
-        );
+        item(out, name, current, &badge(page, networks, name, device));
     }
     dropdown_end(out, current);
 }
@@ -268,6 +272,9 @@ pub(super) fn actions(page: &Page, disabled: &str, out: &mut String) {
     );
 }
 pub(super) fn messages(page: &Page) -> String {
+    message_set(page, &[])
+}
+pub(super) fn message_set(page: &Page, extra: &[&str]) -> String {
     let messages = Json::Object(
         [
             "Save error",
@@ -283,6 +290,7 @@ pub(super) fn messages(page: &Page) -> String {
             "Request failed",
         ]
         .into_iter()
+        .chain(extra.iter().copied())
         .map(|name| (name.to_owned(), crate::bus::string(page.lang.tr(name))))
         .collect(),
     );
@@ -336,11 +344,22 @@ pub(super) fn view(
 }
 
 pub(super) fn row_actions(page: &Page, disabled: &str, out: &mut String) {
+    edit_actions(page, disabled, out, false);
+}
+pub(super) fn edit_actions(page: &Page, disabled: &str, out: &mut String, cloneable: bool) {
+    let copy = if cloneable {
+        let title = page.t("Clone");
+        format!(
+            r#"<button title="{title}" class="btn cbi-button cbi-button-neutral"{disabled}>{title}</button>"#
+        )
+    } else {
+        String::new()
+    };
     let edit = page.t("Edit");
     let delete = page.t("Delete");
     let _ = write!(
         out,
-        r#"<td class="td cbi-section-table-cell nowrap cbi-section-actions"><div><button title="{}" class="cbi-button drag-handle center" style="cursor:move;user-select:none;-webkit-user-select:none;display:inline-block" draggable="true">☰</button><button title="{edit}" class="btn cbi-button cbi-button-edit">{edit}</button><button title="{delete}" class="btn cbi-button cbi-button-remove"{}>{delete}</button></div></td></tr>"#,
+        r#"<td class="td cbi-section-table-cell nowrap cbi-section-actions"><div><button title="{}" class="cbi-button drag-handle center" style="cursor:move;user-select:none;-webkit-user-select:none;display:inline-block" draggable="true">☰</button><button title="{edit}" class="btn cbi-button cbi-button-edit">{edit}</button>{copy}<button title="{delete}" class="btn cbi-button cbi-button-remove"{}>{delete}</button></div></td></tr>"#,
         page.t("Drag to reorder"),
         disabled
     );

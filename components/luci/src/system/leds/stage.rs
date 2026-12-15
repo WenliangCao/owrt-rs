@@ -171,7 +171,7 @@ impl Plan<'_> {
         match self.edit {
             Edit::Save => {}
             Edit::Delete(id) => journal.remove = Some(id),
-            Edit::Add(values) => journal.add.push(("led", values)),
+            Edit::Add(values) => journal.append("led", values),
             Edit::Update(target) => journal.updates.push(target),
         }
         journal.stage(bus, s)

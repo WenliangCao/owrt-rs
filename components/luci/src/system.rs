@@ -4,6 +4,7 @@ pub mod attended;
 mod bindings;
 pub mod leds;
 pub mod mounts;
+pub mod routing;
 mod rows;
 pub mod sections;
 use bindings::Bindings;

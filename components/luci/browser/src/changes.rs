@@ -458,12 +458,22 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
             center_in_dialog(dialog, el.clone(), start, rect.top() - height * 0.5, None)?;
         }
     } else {
-        let down = f64::from(list.scroll_height()) <= below || below >= top;
+        let full = f64::from(list.scroll_height());
+        let down = full <= below || below >= top;
+        let mut available = if down { below } else { top };
+        // If neither side fits, end the viewport at a complete option.
+        // The last entry may be the taller custom-value input.
+        let items = list.children();
+        if full > available
+            && let Some(row) = items.item(items.length().saturating_sub(2))
+        {
+            let step = row.get_bounding_client_rect().height();
+            if step > 0. && available >= step {
+                available -= available % step;
+            }
+        }
         style.set_property(if down { "top" } else { "bottom" }, &size)?;
-        style.set_property(
-            "max-height",
-            &format!("{}px", if down { below } else { top }),
-        )?;
+        style.set_property("max-height", &format!("{available}px"))?;
     }
     let entries = list.children();
     for i in 0..entries.length() {

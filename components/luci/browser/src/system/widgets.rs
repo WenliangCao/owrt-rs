@@ -111,7 +111,7 @@ impl Editor {
         Ok(Value(fields(&self.view)?))
     }
 
-    fn mark(&self, input: &Element) -> Result<Option<String>, JsValue> {
+    pub(super) fn mark(&self, input: &Element) -> Result<Option<String>, JsValue> {
         let Some(field) = input.closest(".cbi-value[data-name]")? else {
             return Ok(None);
         };
@@ -119,8 +119,22 @@ impl Editor {
             return Ok(None);
         }
         let name = attr(&field, "data-name")?;
-        if let Some(problem) = check::invalid(&name, &value(input)?) {
-            let reason = self.tr("Expecting: %s").replace("%s", &self.tr(problem));
+        let raw = value(input)?;
+        let issue = if self.view.has_attribute("data-routes") {
+            let dialog = field.closest("[data-kind]")?.ok_or(JsValue::NULL)?;
+            check::routing::invalid(&name, attr(&dialog, "data-kind")?.ends_with('6'), &raw)
+        } else {
+            check::invalid(&name, &raw)
+        };
+        if let Some(problem) = issue {
+            let mut expected = self.tr(problem);
+            if let Some((lo, hi)) = check::routing::limits(&name) {
+                expected =
+                    expected
+                        .replacen("%f", &lo.to_string(), 1)
+                        .replacen("%f", &hi.to_string(), 1);
+            }
+            let reason = self.tr("Expecting: %s").replace("%s", &expected);
             input.class_list().add_1("cbi-input-invalid")?;
             input.set_attribute("data-tooltip", &reason)?;
             input.set_attribute("data-tooltip-style", "error")?;

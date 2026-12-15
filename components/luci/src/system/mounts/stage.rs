@@ -118,7 +118,7 @@ impl Config {
                     .change(key, row.get(key), Some(flag(values, key)?));
             }
             if id.is_empty() {
-                plan.add.push(("global", Json::Object(target.delta.set)));
+                plan.append("global", Json::Object(target.delta.set));
             } else {
                 plan.updates.push(target);
             }
@@ -132,7 +132,7 @@ impl Config {
             [Json::Str(op), Json::Str(kind), values] if op == "add" => {
                 let kind = Kind::parse(kind)?;
                 let delta = detail(kind, &Json::Null, values, types)?;
-                plan.add.push((kind.name(), Json::Object(delta.set)));
+                plan.append(kind.name(), Json::Object(delta.set));
             }
             [Json::Str(op), Json::Str(id), values] if op == "edit" => {
                 let (id, kind, old) = self.editor(id)?;

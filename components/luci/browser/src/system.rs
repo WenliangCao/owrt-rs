@@ -5,6 +5,7 @@ mod dialog;
 mod grid;
 mod leds;
 mod mounts;
+mod routing;
 mod widgets;
 use crate::{
     changes::{self, Action},
@@ -252,7 +253,9 @@ pub(super) fn packages(panel: &Element) -> Result<Vec<String>, JsValue> {
 pub(super) fn sections(doc: &web_sys::Document) -> Result<(), JsValue> {
     if let Some(view) = doc.query_selector("#view[data-sections]")? {
         bind(&view)?;
-    } else if let Some(view) = doc.query_selector("#view[data-leds],#view[data-mounts]")? {
+    } else if let Some(view) =
+        doc.query_selector("#view[data-leds],#view[data-mounts],#view[data-routes]")?
+    {
         dialog::attach(doc, &view)?;
     }
     Ok(())

@@ -232,7 +232,7 @@ impl Form {
             return Err(Status::Bad);
         }
         if action == Action::Add {
-            journal.add.push(("dropbear", Json::Object(Vec::new())));
+            journal.append("dropbear", Json::Object(Vec::new()));
         }
         Ok(journal)
     }

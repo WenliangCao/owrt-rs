@@ -32,11 +32,15 @@ impl Snapshot {
     }
 
     pub fn bindings(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.interfaces().filter(|(name, _)| *name != "loopback")
+    }
+
+    pub fn interfaces(&self) -> impl Iterator<Item = (&str, &str)> {
         rows(&self.interfaces, "interface")
             .iter()
             .filter_map(|row| {
                 let name = field(row, "interface");
-                (!name.is_empty() && name != "loopback").then_some((name, field(row, "l3_device")))
+                (!name.is_empty()).then_some((name, field(row, "l3_device")))
             })
     }
 

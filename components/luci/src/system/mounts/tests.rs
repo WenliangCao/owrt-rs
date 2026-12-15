@@ -40,7 +40,7 @@ fn a_new_global_is_virtual_and_selector_changes_retire_only_inactive_keys() {
         )
         .unwrap();
     assert_eq!(plan.add.len(), 1);
-    assert_eq!(plan.add[0].0, "global");
+    assert_eq!(plan.add[0].kind, "global");
     let change = &plan.updates[0].delta;
     assert_eq!(change.remove, vec![string("uuid")]);
     let set = Json::Object(change.set.clone());

@@ -38,8 +38,8 @@ fn insert_device(menu: &Element, id: &str, missing: bool) -> Result<(), JsValue>
         node.set_text_content(Some(id));
     }
     let list = child(menu, "ul:not(.preview)")?;
-    let custom = child(&list, "li[unselectable]")?;
-    list.insert_before(&node, Some(&custom))?;
+    let custom = list.query_selector("li[unselectable]")?;
+    list.insert_before(&node, custom.as_deref())?;
     Ok(())
 }
 

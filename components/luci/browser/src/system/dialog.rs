@@ -1,6 +1,9 @@
 //! One delegated editor per page. Opening an Add doesn't allocate a section.
-//! Reuse the same drag, keyboard, modal and Save & Apply paths for both grids.
-use super::{Editor, attr, child, choices, grid, leds, mounts, target, widgets::items};
+//! Reuse the same drag, keyboard, modal and Save & Apply paths for the UCI grids.
+use super::{
+    Editor, attr, child, choices, grid, leds, mounts, routing, target,
+    widgets::{checked, items},
+};
 use crate::{
     changes::{self, Action},
     listen,
@@ -19,10 +22,42 @@ pub(super) fn encode(v: &JsValue) -> Result<String, JsValue> {
     Ok(encode_uri_component(&String::from(JSON::stringify(v)?)).into())
 }
 
+fn tab_state(panel: &Element) -> Option<(web_sys::Storage, String)> {
+    let storage = web_sys::window()?.session_storage().ok()??;
+    let id = panel.get_attribute("data-edit")?;
+    let kind = panel.get_attribute("data-kind")?;
+    Some((storage, format!("luci-rs.tabs.{kind}.{id}")))
+}
+
+fn select(panel: &Element, tab: &str) -> Result<(), JsValue> {
+    crate::tabs::select(panel, tab, false)?;
+    if let Some((storage, key)) = tab_state(panel) {
+        let _ = storage.set_item(&key, tab);
+    }
+    Ok(())
+}
+
+pub(super) fn inline(view: &Element) -> Result<JsValue, JsValue> {
+    let enabled = Array::new();
+    for row in items(view, "tr[data-sid]")? {
+        let on = checked(&child(&row, "input[type=checkbox]")?)?;
+        enabled.push(&Array::of2(&attr(&row, "data-sid")?.into(), &on.into()));
+    }
+
+    Ok(Object::from_entries(&enabled)?.into())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grid {
+    Led,
+    Mount,
+    Routing,
+}
+
 struct Page {
     form: Editor,
     values: Value,
-    mounts: bool,
+    grid: Grid,
     moves: Array,
     overlay: Element,
     panel: Element,
@@ -30,7 +65,7 @@ struct Page {
 
 impl Page {
     fn open(&self, button: &Element, sid: Option<String>) -> Result<(), JsValue> {
-        let name = if self.mounts {
+        let name = if self.grid != Grid::Led {
             attr(
                 &button.closest("[data-grid]")?.ok_or(JsValue::NULL)?,
                 "data-grid",
@@ -44,7 +79,7 @@ impl Page {
         let values = match sid.as_deref() {
             Some(id) => {
                 self.panel.set_attribute("data-edit", id)?;
-                if self.mounts {
+                if self.grid != Grid::Led {
                     self.values.get(id)
                 } else {
                     self.values
@@ -60,10 +95,17 @@ impl Page {
             }
         };
         let id = sid.as_deref().unwrap_or("new");
-        if self.mounts {
-            mounts::fill(&self.panel, button, &name, id, &values)?;
-        } else {
-            leds::fill(&self.panel, id, &values)?;
+        match self.grid {
+            Grid::Mount => mounts::fill(&self.panel, button, &name, id, &values)?,
+            Grid::Led => leds::fill(&self.panel, id, &values)?,
+            Grid::Routing => routing::fill(&self.form, &self.panel, id, &values)?,
+        }
+        if name != "led"
+            && name != "swap"
+            && let Some((storage, key)) = tab_state(&self.panel)
+            && storage.get_item(&key).ok().flatten().as_deref() == Some("advanced")
+        {
+            crate::tabs::select(&self.panel, "advanced", false)?;
         }
         changes::present(&self.overlay, ".cbi-modal")
     }
@@ -77,15 +119,20 @@ impl Page {
 
     fn submit(&self, button: &Element, cmd: Array, apply: Option<Action>) -> Result<(), JsValue> {
         let before = String::from(encode_uri_component(&attr(&self.form.view, "data-before")?));
-        let body = if self.mounts {
-            let packed = mounts::pack(&self.form.view, &self.moves, &cmd)?;
-            format!("before={before}&command={}", encode(&packed)?)
-        } else {
-            format!(
+        let body = match self.grid {
+            Grid::Led => format!(
                 "before={before}&moves={}&command={}",
                 encode(&self.moves)?,
                 encode(&cmd)?
-            )
+            ),
+            Grid::Mount | Grid::Routing => {
+                let packed = if self.grid == Grid::Mount {
+                    mounts::pack(&self.form.view, &self.moves, &cmd)?
+                } else {
+                    routing::pack(&self.form.view, &self.moves, &cmd)?
+                };
+                format!("before={before}&command={}", encode(&packed)?)
+            }
         };
         self.form
             .request(button, &body, move |reply| changes::saved(&reply, apply))
@@ -108,20 +155,23 @@ impl Page {
         if self.panel.contains(Some(el)) {
             if let Some(menu) = el.closest(".cbi-dropdown")? {
                 choices::click(&menu, el)?;
-                if self.mounts {
+                if self.grid == Grid::Mount {
                     mounts::dependencies(&self.panel)?;
                 }
                 return Ok(());
             }
             if el.class_list().contains("cbi-button-positive") {
-                let input = if self.mounts {
-                    mounts::read(&self.panel)?
-                } else {
-                    leds::read(&self.panel)?
+                let input = match self.grid {
+                    Grid::Led => leds::read(&self.panel)?,
+                    Grid::Mount => mounts::read(&self.panel)?,
+                    Grid::Routing => match routing::read(&self.form, &self.panel)? {
+                        Some(v) => v,
+                        None => return Ok(()),
+                    },
                 };
                 let cmd = match self.panel.get_attribute("data-edit") {
                     Some(id) => Array::of3(&"edit".into(), &id.into(), &input),
-                    None if self.mounts => Array::of3(
+                    None if self.grid != Grid::Led => Array::of3(
                         &"add".into(),
                         &attr(&self.panel, "data-kind")?.into(),
                         &input,
@@ -138,13 +188,16 @@ impl Page {
         if !self.form.view.contains(Some(el)) {
             return Ok(());
         }
-        if self.mounts && el.has_attribute("data-run") {
+        if self.grid == Grid::Mount && el.has_attribute("data-run") {
             return mounts::run(&self.form, el);
         }
         if let Some(row) = el.closest("tr[data-sid]")? {
             let id = attr(&row, "data-sid")?;
             if el.class_list().contains("cbi-button-edit") {
                 return self.open(el, Some(id));
+            }
+            if self.grid == Grid::Routing && el.class_list().contains("cbi-button-neutral") {
+                return self.submit(el, Array::of2(&"clone".into(), &id.into()), None);
             }
             if el.class_list().contains("cbi-button-remove") {
                 return self.submit(el, Array::of2(&"remove".into(), &id.into()), None);
@@ -181,7 +234,7 @@ impl Page {
             if key == "Enter" && el.class_list().contains("create-item-input") {
                 ev.prevent_default();
                 choices::create(&menu, el)?;
-                if self.mounts {
+                if self.grid == Grid::Mount {
                     mounts::dependencies(&self.panel)?;
                 }
                 return Ok(());
@@ -213,13 +266,23 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     panel.set_attribute("aria-modal", "true")?;
     panel.set_attribute("hidden", "")?;
     overlay.append_child(&panel)?;
-    let mounts = view.has_attribute("data-mounts");
+    let grid = if view.has_attribute("data-mounts") {
+        Grid::Mount
+    } else if view.has_attribute("data-routes") {
+        Grid::Routing
+    } else {
+        Grid::Led
+    };
     let page = Rc::new(Page {
         form: Editor::new(view)?,
-        mounts,
+        grid,
         values: Value(JSON::parse(&attr(
             view,
-            if mounts { "data-values" } else { "data-before" },
+            if grid == Grid::Led {
+                "data-before"
+            } else {
+                "data-values"
+            },
         )?)?),
         moves: Array::new(),
         overlay,
@@ -242,7 +305,7 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             {
                 ev.prevent_default();
                 if let Some(name) = tab.get_attribute("data-tab") {
-                    let _ = mounts::select(&ui.panel, &name);
+                    let _ = select(&ui.panel, &name);
                 }
             } else if ui.click(&el).is_err() {
                 let _ = ui.form.error(&ui.form.tr("Request failed"));
@@ -259,7 +322,19 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             let _ = leds::dependencies(&dialog, true);
         }
     })?;
-    if mounts {
+    if grid == Grid::Routing {
+        for event in ["input", "change", "focusout"] {
+            let ui = page.clone();
+            listen(&page.panel, event, move |ev| {
+                if let Some(input) = target(&ev)
+                    && input.class_list().contains("cbi-input-text")
+                {
+                    let _ = ui.form.mark(&input);
+                }
+            })?;
+        }
+    }
+    if grid != Grid::Led {
         for (event, on) in [("focusin", true), ("focusout", false)] {
             listen(&page.panel, event, move |ev| {
                 if let Some(node) = target(&ev)

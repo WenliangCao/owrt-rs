@@ -1,0 +1,61 @@
+root,lang,kind,option,value,invalid,tooltip,same_validity,same_tooltip
+stock,en,route,target,192.0.2.0/33,1,Expecting: valid IPv4 CIDR,1,1
+stock,en,route,target,192.0.2.0/24,0,,1,1
+stock,en,route,target,,1,Expecting: non-empty value,1,1
+stock,en,route,target,0.0.0.0/0,0,,1,1
+stock,en,route,gateway,192.0.2.1/32,1,Expecting: valid IPv4 address,1,1
+stock,en,route,gateway,192.0.2.1,0,,1,1
+stock,en,route,source,::1,1,Expecting: valid IPv4 address or network,1,1
+stock,en,route,source,192.0.2.0/24,0,,1,1
+stock,en,route,metric,-4,1,Expecting: positive integer value,1,1
+stock,en,route,metric,0,0,,1,1
+stock,en,route,mtu,63,1,Expecting: value between 64 and 9000,1,1
+stock,en,route,mtu,9000,0,,1,1
+stock,en,rule6,src,2001:db8::1,1,Expecting: valid IPv6 CIDR,1,1
+stock,en,rule6,src,2001:db8::/64,0,,1,1
+stock,en,rule6,priority,-1,1,Expecting: positive integer value,1,1
+stock,en,rule6,priority,1,0,,1,1
+stock,en,rule6,sport,2-1,1,Expecting: valid port or port range (port1-port2),1,1
+stock,en,rule6,sport,1-2,0,,1,1
+stock,en,rule6,suppress_prefixlength,129,1,Expecting: valid IPv6 prefix value (0-128),1,1
+stock,en,rule6,suppress_prefixlength,128,0,,1,1
+v041,en,route,target,192.0.2.0/33,1,Expecting: valid IPv4 CIDR,1,1
+v041,en,route,target,192.0.2.0/24,0,,1,1
+v041,en,route,target,,1,Expecting: non-empty value,1,1
+v041,en,route,target,0.0.0.0/0,0,,1,1
+v041,en,route,gateway,192.0.2.1/32,1,Expecting: valid IPv4 address,1,1
+v041,en,route,gateway,192.0.2.1,0,,1,1
+v041,en,route,source,::1,1,Expecting: valid IPv4 address or network,1,1
+v041,en,route,source,192.0.2.0/24,0,,1,1
+v041,en,route,metric,-4,1,Expecting: positive integer value,1,1
+v041,en,route,metric,0,0,,1,1
+v041,en,route,mtu,63,1,Expecting: value between 64 and 9000,1,1
+v041,en,route,mtu,9000,0,,1,1
+v041,en,rule6,src,2001:db8::1,1,Expecting: valid IPv6 CIDR,1,1
+v041,en,rule6,src,2001:db8::/64,0,,1,1
+v041,en,rule6,priority,-1,1,Expecting: positive integer value,1,1
+v041,en,rule6,priority,1,0,,1,1
+v041,en,rule6,sport,2-1,1,Expecting: valid port or port range (port1-port2),1,1
+v041,en,rule6,sport,1-2,0,,1,1
+v041,en,rule6,suppress_prefixlength,129,1,Expecting: valid IPv6 prefix value (0-128),1,1
+v041,en,rule6,suppress_prefixlength,128,0,,1,1
+v041,zh,route,target,192.0.2.0/33,1,请输入：有效 IPv4 CIDR,1,1
+v041,zh,route,target,192.0.2.0/24,0,,1,1
+v041,zh,route,target,,1,请输入：不能为空,1,1
+v041,zh,route,target,0.0.0.0/0,0,,1,1
+v041,zh,route,gateway,192.0.2.1/32,1,请输入：有效 IPv4 地址,1,1
+v041,zh,route,gateway,192.0.2.1,0,,1,1
+v041,zh,route,source,::1,1,请输入：有效 IPv4 地址或网络,1,1
+v041,zh,route,source,192.0.2.0/24,0,,1,1
+v041,zh,route,metric,-4,1,请输入：正整数值,1,1
+v041,zh,route,metric,0,0,,1,1
+v041,zh,route,mtu,63,1,请输入：64 ~ 9000 之间的值,1,1
+v041,zh,route,mtu,9000,0,,1,1
+v041,zh,rule6,src,2001:db8::1,1,请输入：有效 IPv6 CIDR,1,1
+v041,zh,rule6,src,2001:db8::/64,0,,1,1
+v041,zh,rule6,priority,-1,1,请输入：正整数值,1,1
+v041,zh,rule6,priority,1,0,,1,1
+v041,zh,rule6,sport,2-1,1,请输入：有效端口或端口范围（port1-port2）,1,1
+v041,zh,rule6,sport,1-2,0,,1,1
+v041,zh,rule6,suppress_prefixlength,129,1,请输入：有效 IPv6 前缀值（0-128）,1,1
+v041,zh,rule6,suppress_prefixlength,128,0,,1,1

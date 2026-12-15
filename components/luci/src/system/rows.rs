@@ -82,12 +82,18 @@ impl Rows {
     }
 }
 
+pub(super) struct Addition<'a> {
+    pub kind: &'static str,
+    pub values: Json,
+    pub after: Option<&'a str>,
+}
+
 // Validate the whole request before entering this RPC boundary. A later
 // provider failure may leave a partial session journal; never apply here.
 pub(super) struct Journal<'a> {
     config: &'static str,
     pub remove: Option<&'a str>,
-    pub add: Vec<(&'static str, Json)>,
+    pub add: Vec<Addition<'a>>,
     pub updates: Vec<Target<'a>>,
     order: Vec<&'a str>,
 }
@@ -102,6 +108,30 @@ impl<'a> Journal<'a> {
             order,
         }
     }
+    pub(super) fn append(&mut self, kind: &'static str, values: Json) {
+        self.add.push(Addition {
+            kind,
+            values,
+            after: None,
+        });
+    }
+    pub(super) fn insert_after(
+        &mut self,
+        rows: &'a Rows,
+        source: &'a str,
+        kind: &'static str,
+        values: Json,
+    ) {
+        if self.order.is_empty() {
+            self.order = rows.iter().map(|(id, _)| id).collect()
+        }
+        self.add.push(Addition {
+            kind,
+            values,
+            after: Some(source),
+        });
+    }
+
     pub(super) fn stage(self, bus: &mut impl Call, s: &Session) -> Result<(), Status> {
         let Self {
             config,
@@ -110,6 +140,13 @@ impl<'a> Journal<'a> {
             mut updates,
             order,
         } = self;
+        if add
+            .iter()
+            .filter_map(|item| item.after)
+            .any(|source| remove == Some(source) || !order.contains(&source))
+        {
+            return Err(Status::Bad);
+        }
         let delete = remove.is_some() || updates.iter().any(|t| !t.delta.remove.is_empty());
         let set = updates.iter().any(|t| !t.delta.set.is_empty());
         for (needed, method) in [
@@ -139,7 +176,12 @@ impl<'a> Journal<'a> {
         for target in &mut updates {
             target.delete_options(bus, s)?;
         }
-        for (kind, values) in add {
+        for Addition {
+            kind,
+            values,
+            after,
+        } in add
+        {
             let reply = s
                 .invoke(
                     bus,
@@ -160,7 +202,15 @@ impl<'a> Journal<'a> {
                 if order.contains(&id) {
                     return Err(Status::Unavailable);
                 }
-                order.push(id);
+                if let Some(source) = after {
+                    let pos = order
+                        .iter()
+                        .position(|x| x.as_str() == Some(source))
+                        .ok_or(Status::Unavailable)?;
+                    order.insert(pos + 1, id);
+                } else {
+                    order.push(id);
+                }
             }
         }
         for target in updates {

@@ -68,7 +68,11 @@ pub(super) fn attach(window: &Window, view: Element) -> Result<(), JsValue> {
     }
     select(&view, &active, true)?;
     remember(storage.as_ref(), &key, &active);
-    sort::restore(&view)?;
+    // Editable grids sort the underlying UCI rows, not just displayed text.
+    let grid = view.has_attribute("data-routes");
+    if !grid {
+        sort::restore(&view)?;
+    }
     let container = view.clone();
     listen(&view, "click", move |event| {
         let Some(target) = event
@@ -77,7 +81,7 @@ pub(super) fn attach(window: &Window, view: Element) -> Result<(), JsValue> {
         else {
             return;
         };
-        if let Ok(Some(th)) = target.closest("th[data-sortable-row]") {
+        if !grid && let Ok(Some(th)) = target.closest("th[data-sortable-row]") {
             let _ = sort::clicked(&th);
         } else if let Ok(Some(tab)) = target.closest(".cbi-tabmenu li[data-tab]") {
             event.prevent_default();

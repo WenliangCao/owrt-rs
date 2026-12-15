@@ -28,6 +28,8 @@ fn show(tip: &HtmlElement, target: &Element) -> Result<(), JsValue> {
         .set_property("left", &format!("{}px", rect.left() + window.scroll_x()?))?;
     tip.style()
         .set_property("top", &format!("{}px", y + window.scroll_y()?))?;
+    // A transient validation message must never obscure a clickable button.
+    tip.style().set_property("pointer-events", "none")?;
     tip.style().set_property("opacity", "1")
 }
 
@@ -60,8 +62,9 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     }
     for name in ["mouseout", "focusout"] {
         let tip = tip.clone();
-        listen(doc, name, move |e| {
-            if target(&e).is_some() {
+        listen(doc, name, move |_| {
+            // Validation may already have removed data-tooltip on input.
+            if tip.has_attribute("style") {
                 let _ = tip.style().set_property("opacity", "0");
             }
         })?;

@@ -191,7 +191,7 @@ pub fn start() -> Result<(), JsValue> {
     attended::activate(&doc)?;
     diagnostics::activate(&doc)?;
     firewall::activate(&doc)?;
-    if let Some(route) = doc.query_selector("[data-routing]")? {
+    if let Some(route) = doc.query_selector("[data-routing],#view[data-routes]")? {
         tabs::attach(&window, route)?;
     }
     status::activate(&window, &doc)

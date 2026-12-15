@@ -31,20 +31,6 @@ pub(super) fn dependencies(panel: &Element) -> Result<(), JsValue> {
     Ok(())
 }
 
-fn tab_state(panel: &Element) -> Option<(web_sys::Storage, String)> {
-    let storage = web_sys::window()?.session_storage().ok()??;
-    let id = panel.get_attribute("data-edit")?;
-    Some((storage, format!("luci-rs.tabs.mounts.{id}")))
-}
-
-pub(super) fn select(panel: &Element, tab: &str) -> Result<(), JsValue> {
-    crate::tabs::select(panel, tab, false)?;
-    if let Some((storage, key)) = tab_state(panel) {
-        let _ = storage.set_item(&key, tab);
-    }
-    Ok(())
-}
-
 pub(super) fn fill(
     panel: &Element,
     button: &Element,
@@ -54,11 +40,6 @@ pub(super) fn fill(
 ) -> Result<(), JsValue> {
     if kind == "mount" {
         child(panel, ".cbi-section-node")?.set_attribute("data-initialized", "true")?;
-        if let Some((storage, key)) = tab_state(panel)
-            && storage.get_item(&key).ok().flatten().as_deref() == Some("advanced")
-        {
-            crate::tabs::select(panel, "advanced", false)?;
-        }
     }
     for field in items(panel, ".cbi-value")? {
         let key = attr(&field, "data-name")?;
@@ -145,15 +126,10 @@ pub(super) fn pack(view: &Element, moves: &Array, edit: &Array) -> Result<Array,
         }
         globals.push(&Array::of2(&attr(&section, "data-global")?.into(), &flags));
     }
-    let enabled = Array::new();
-    for row in items(view, "tr[data-sid]")? {
-        let on = checked(&child(&row, "input[type=checkbox]")?)?;
-        enabled.push(&Array::of2(&attr(&row, "data-sid")?.into(), &on.into()));
-    }
     let cmd = Array::of3(
         &"save".into(),
         &Object::from_entries(&globals)?.into(),
-        &Object::from_entries(&enabled)?.into(),
+        &super::dialog::inline(view)?,
     );
     cmd.push(moves);
     if edit.get(0).as_string().as_deref() == Some("save") {
