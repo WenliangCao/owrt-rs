@@ -107,6 +107,128 @@
  }
  
  static int mtk_free_dev(struct mtk_eth *eth)
+@@ -4823,8 +4825,6 @@
+ 	mtk_sgmii_destroy(eth);
+ 	mtk_unreg_dev(eth);
+ 	mtk_free_dev(eth);
+-	cancel_work_sync(&eth->pending_work);
+-	cancel_delayed_work_sync(&eth->reset.monitor_work);
+ 
+ 	return 0;
+ }
+@@ -5589,30 +5589,9 @@
+ 		}
+ 	}
+ 
+-	if (eth->soc->offload_version) {
+-		for (i = 0;; i++) {
+-			struct device_node *np;
+-			phys_addr_t wdma_phy;
+-			u32 wdma_base;
+-
+-			if (i >= ARRAY_SIZE(eth->soc->reg_map->wdma_base))
+-				break;
+-
+-			np = of_parse_phandle(pdev->dev.of_node,
+-					      "mediatek,wed", i);
+-			if (!np)
+-				break;
+-
+-			wdma_base = eth->soc->reg_map->wdma_base[i];
+-			wdma_phy = res ? res->start + wdma_base : 0;
+-			mtk_wed_add_hw(np, eth, eth->base + wdma_base,
+-				       wdma_phy, i);
+-		}
+-	}
+-
+ 	err = mtk_get_irqs(pdev, eth);
+ 	if (err)
+-		goto err_wed_exit;
++		goto err_destroy_sgmii;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(eth->clks); i++) {
+ 		eth->clks[i] = devm_clk_get(eth->dev,
+@@ -5620,13 +5599,13 @@
+ 		if (IS_ERR(eth->clks[i])) {
+ 			if (PTR_ERR(eth->clks[i]) == -EPROBE_DEFER) {
+ 				err = -EPROBE_DEFER;
+-				goto err_wed_exit;
++				goto err_destroy_sgmii;
+ 			}
+ 			if (eth->soc->required_clks & BIT(i)) {
+ 				dev_err(&pdev->dev, "clock %s not found\n",
+ 					mtk_clks_source_name[i]);
+ 				err = -EINVAL;
+-				goto err_wed_exit;
++				goto err_destroy_sgmii;
+ 			}
+ 			eth->clks[i] = NULL;
+ 		}
+@@ -5637,7 +5616,7 @@
+ 
+ 	err = mtk_hw_init(eth, false);
+ 	if (err)
+-		goto err_wed_exit;
++		goto err_destroy_sgmii;
+ 
+ 	eth->hwlro = MTK_HAS_CAPS(eth->soc->caps, MTK_HWLRO);
+ 
+@@ -5749,12 +5728,35 @@
+ 	netif_napi_add(eth->dummy_dev, &eth->rx_napi, mtk_napi_rx);
+ 
+ 	platform_set_drvdata(pdev, eth);
++	/* Only expose the provider after the last fallible probe step. */
++	if (eth->soc->offload_version) {
++		for (i = 0;; i++) {
++			struct device_node *np;
++			phys_addr_t wdma_phy;
++			u32 wdma_base;
++
++			if (i >= ARRAY_SIZE(eth->soc->reg_map->wdma_base))
++				break;
++
++			np = of_parse_phandle(pdev->dev.of_node,
++					      "mediatek,wed", i);
++			if (!np)
++				break;
++
++			wdma_base = eth->soc->reg_map->wdma_base[i];
++			wdma_phy = res ? res->start + wdma_base : 0;
++			mtk_wed_add_hw(np, eth, eth->base + wdma_base,
++				       wdma_phy, i);
++		}
++	}
++
+ 	schedule_delayed_work(&eth->reset.monitor_work,
+ 			      MTK_DMA_MONITOR_TIMEOUT);
+ 
+ 	return 0;
+ 
+ err_unreg_netdev:
++	disable_work_sync(&eth->pending_work);
+ 	mtk_unreg_dev(eth);
+ err_deinit_ppe:
+ 	mtk_ppe_deinit(eth);
+@@ -5763,8 +5765,6 @@
+ 	mtk_free_dev(eth);
+ err_deinit_hw:
+ 	mtk_hw_deinit(eth);
+-err_wed_exit:
+-	mtk_wed_exit();
+ err_destroy_sgmii:
+ 	mtk_sgmii_destroy(eth);
+ 
+@@ -5776,6 +5776,10 @@
+ 	struct mtk_eth *eth = platform_get_drvdata(pdev);
+ 	struct mtk_mac *mac;
+ 	int i;
++
++	/* No FE resets after we start dismantling the supplier. */
++	disable_delayed_work_sync(&eth->reset.monitor_work);
++	disable_work_sync(&eth->pending_work);
+ 
+ 	/* stop all devices to make sure that dma is properly shut down */
+ 	for (i = 0; i < MTK_MAX_DEVS; i++) {
 --- a/drivers/net/ethernet/mediatek/mtk_ppe.h
 +++ b/drivers/net/ethernet/mediatek/mtk_ppe.h
 @@ -297,8 +297,8 @@

@@ -35,10 +35,73 @@ void mtk_eth_set_dma_device(struct mtk_eth *e, struct device *dev)
 
 int mtk_flow_offload_cmd(struct mtk_eth *e, struct flow_cls_offload *f, int i)
 {
-	return -EOPNOTSUPP;
+	CHECK(e == &eth && i == 0);
+	return -ENOSPC;
 }
 
-void __mtk_ppe_check_skb(struct mtk_ppe *ppe, struct sk_buff *skb, u16 hash) { }
+static struct mtk_ppe ppe;
+static int hits;
+
+void __mtk_ppe_check_skb(struct mtk_ppe *engine, struct sk_buff *skb, u16 hash)
+{
+	CHECK(engine == &ppe && hash == MTK_PPE_HASH_MASK);
+	CHECK(skb->protocol == htons(ETH_P_IP) && skb_mac_header(skb) == skb->data);
+	hits++;
+}
+
+static void test_flow(void)
+{
+	static const struct mtk_soc_data chip = { .offload_version = 2 };
+	static struct net_device port;
+	struct flow_block block = { .cb_list = LIST_HEAD_INIT(block.cb_list) };
+	struct flow_block_offload cmd = {
+		.command = FLOW_BLOCK_BIND,
+		.binder_type = FLOW_BLOCK_BINDER_TYPE_CLSACT_EGRESS,
+		.block = &block, .cb_list = LIST_HEAD_INIT(cmd.cb_list),
+	};
+	const u32 reason = MTK_PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED;
+	struct flow_block_cb *cb;
+	struct sk_buff *skb = alloc_skb(ETH_HLEN, GFP_KERNEL);
+
+	eth.soc = &chip;
+	eth.ppe[0] = &ppe;
+	CHECK(skb);
+	mtk_wed_device_ppe_check(&d, NULL, reason, 0);
+	skb_put_zero(skb, ETH_HLEN - 1);
+	mtk_wed_device_ppe_check(&d, skb, reason, 0);
+	skb_put_zero(skb, 1);
+	((struct ethhdr *)skb->data)->h_proto = htons(ETH_P_IP);
+	mtk_wed_device_ppe_check(&d, skb, 0, 0);
+	mtk_wed_device_ppe_check(&d, skb, reason, 65536);
+	CHECK(!hits && !skb->protocol);
+	ppe.foe_check_time[MTK_PPE_HASH_MASK] = (u16)(jiffies - HZ);
+	mtk_wed_device_ppe_check(&d, skb, reason, MTK_PPE_HASH_MASK);
+	CHECK(hits == 1);
+	kfree_skb(skb);
+
+	rtnl_lock();
+	CHECK(mtk_wed_device_setup_tc(&d, &port, TC_SETUP_FT, &cmd) == -EOPNOTSUPP);
+	cmd.binder_type = FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS;
+	CHECK(!mtk_wed_device_setup_tc(&d, &port, TC_SETUP_FT, &cmd));
+	list_splice_init(&cmd.cb_list, &block.cb_list);
+	cb = list_first_entry(&block.cb_list, struct flow_block_cb, list);
+	CHECK(!mtk_wed_device_setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd));
+	CHECK(cb->refcnt == 2 && list_empty(&cmd.cb_list));
+	CHECK(cb->cb(TC_SETUP_CLSFLOWER, NULL, cb->cb_priv) == -EOPNOTSUPP);
+	port.features = NETIF_F_HW_TC;
+	CHECK(cb->cb(TC_SETUP_FT, NULL, cb->cb_priv) == -EOPNOTSUPP);
+	CHECK(cb->cb(TC_SETUP_CLSFLOWER, NULL, cb->cb_priv) == -ENOSPC);
+	cmd.command = FLOW_BLOCK_UNBIND;
+	CHECK(!mtk_wed_device_setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd));
+	CHECK(cb->refcnt == 1 && list_empty(&cmd.cb_list));
+	CHECK(!mtk_wed_device_setup_tc(&d, &port, TC_SETUP_FT, &cmd));
+	CHECK(!cb->refcnt && list_empty(&block.cb_list) && list_empty(cmd.driver_block_list));
+	list_del(&cb->list);
+	flow_block_cb_free(cb);
+	CHECK(mtk_wed_device_setup_tc(&d, &port, TC_SETUP_FT, &cmd) == -ENOENT);
+	rtnl_unlock();
+	pr_info("WED TC shared bind, CLSFLOWER, unbind and PPE skb checks passed\n");
+}
 
 int __wrap_wed_dma_dlm(struct mtk_wed_device *dev, u64 *start, u64 *bytes);
 int __wrap_wed_dma_dlm(struct mtk_wed_device *dev, u64 *start, u64 *bytes)
@@ -189,6 +252,9 @@ static void run(void)
 	struct task_struct *worker;
 
 	prepare();
+	hw.dev->links.status = DL_DEV_UNBINDING;
+	CHECK(mtk_wed_device_attach(&d) == -ENODEV && !hw.wed_dev);
+	hw.dev->links.status = DL_DEV_DRIVER_BOUND;
 	d.wlan.ax_rx_ring_size++;
 	CHECK(mtk_wed_device_attach(&d) == -EINVAL && !hw.wed_dev);
 	for (fail = 1; fail <= 2; fail++) {
@@ -223,6 +289,7 @@ static void run(void)
 	}
 	mtk_wed_device_start(&d, 123);
 	CHECK(d.running && rx && !d.last_error);
+	test_flow();
 	CHECK(mtk_wed_flow_add(0) == -ETIMEDOUT && !offload && !hw.num_flows);
 	fail = 6;
 	CHECK(mtk_wed_flow_add(0) == -EIO && !offload && !hw.num_flows);
@@ -286,6 +353,7 @@ static int __init install(void)
 	CHECK(!dma_coerce_mask_and_coherent(hw.dev, DMA_BIT_MASK(32)));
 	hw.regs = regmap_init(hw.dev, NULL, NULL, &config);
 	CHECK(!IS_ERR(hw.regs));
+	hw.dev->links.status = DL_DEV_DRIVER_BOUND;
 	hw.version = 2;
 	hw.soc = &soc[2];
 	hw.wdma = (void *)wdma;

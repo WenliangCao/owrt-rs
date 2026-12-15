@@ -128,6 +128,11 @@ found:
 	/* Supplier removal must unbind WLAN before Ethernet loses MMIO. */
 	if (!device_link_add(wlan, hw->eth->dev, DL_FLAG_AUTOREMOVE_CONSUMER))
 		return -ENODEV;
+	/* If device_links_busy() ran first, the new link cannot make
+	 * supplier removal wait for this consumer. Otherwise the link is
+	 * already visible and the core waits for consumer probe/unbind. */
+	if (READ_ONCE(hw->eth->dev->links.status) == DL_DEV_UNBINDING)
+		return -ENODEV;
 	/* A delayed PPE destroy from an old binding must not release a new
 	 * binding's final flow. Never recycle an ID within this boot. */
 	if (generation == INT_MAX >> 2)
