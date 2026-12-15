@@ -78,7 +78,10 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             }
         })?;
     }
-    if doc.query_selector("#view[data-zones]")?.is_some() {
+    if doc
+        .query_selector("#view[data-zones],#view[data-dns]")?
+        .is_some()
+    {
         // A validation result can change while focus remains on the
         // text input. Reposition the existing tooltip; don't steal focus.
         let current = tip.clone();

@@ -235,6 +235,7 @@ fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(),
             && let Ok(parser) = DomParser::new()
             && let Ok(doc) = parser.parse_from_string(&body, SupportedType::TextHtml)
             && let Some(incoming) = doc.get_element_by_id("view")
+            && incoming.has_attribute("data-overview")
         {
             let _ = refresh_dom(&incoming, storage.as_ref());
             target.replace_children_with_node(&Array::from(&incoming.child_nodes()));
@@ -277,6 +278,11 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     if let Some(log) = doc.get_element_by_id("content_syslog") {
         let tick = crate::logs::attach(doc, log, state.clone())?;
         return install(window, refresh, state, 5000, tick);
+    }
+    // Only an overview may poll and replace its entire body. A refresh
+    // indicator on another page must never discard an edit in progress.
+    if !view.has_attribute("data-overview") {
+        return Ok(());
     }
     let store = window.local_storage().ok().flatten();
     refresh_dom(&view, store.as_ref())?;

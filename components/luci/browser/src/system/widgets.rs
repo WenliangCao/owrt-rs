@@ -118,7 +118,8 @@ impl Editor {
     }
 
     pub(super) fn mark(&self, input: &Element) -> Result<Option<String>, JsValue> {
-        let Some(field) = input.closest(".cbi-value[data-name]")? else {
+        let Some(field) = input.closest(".cbi-value[data-name],[data-inline] td[data-name]")?
+        else {
             return Ok(None);
         };
         if field.class_list().contains("hidden") {
@@ -126,7 +127,19 @@ impl Editor {
         }
         let name = attr(&field, "data-name")?;
         let raw = value(input)?;
-        let issue = if self.view.has_attribute("data-zones") {
+        let issue = if self.view.has_attribute("data-dns") {
+            let group = field.closest("[data-kind]")?.ok_or(JsValue::NULL)?;
+            let required = input.closest("[data-required]")?.is_some();
+            let empty = match field.query_selector(".cbi-dynlist")? {
+                Some(list) => names(&list)?.is_empty(),
+                None => true,
+            };
+            if required && raw.is_empty() && empty {
+                Some("non-empty value")
+            } else {
+                check::dns::invalid(&attr(&group, "data-kind")?, &name, &raw)
+            }
+        } else if self.view.has_attribute("data-zones") {
             check::fw::zone_problem(&name, &raw)
         } else if self.view.has_attribute("data-policy") {
             if name == "src_mac" && input.closest("[data-kind=rule]")?.is_some() {
@@ -186,8 +199,15 @@ impl Editor {
             input.class_list().add_1("cbi-input-invalid")?;
             input.set_attribute("data-tooltip", &reason)?;
             input.set_attribute("data-tooltip-style", "error")?;
-            let title = child(&field, ".cbi-value-title")?
-                .text_content()
+            let title = field
+                .get_attribute("data-title")
+                .or_else(|| {
+                    field
+                        .query_selector(".cbi-value-title")
+                        .ok()
+                        .flatten()?
+                        .text_content()
+                })
                 .unwrap_or_default();
             let hint = self
                 .tr("Option \"%s\" contains an invalid input value.")
@@ -379,7 +399,7 @@ pub(super) fn keyboard(editor: &Editor, ev: &KeyboardEvent, el: &Element) -> Res
             item.remove();
             ev.prevent_default();
         } else if ev.key() == "Enter" {
-            if !editor.view.has_attribute("data-zones")
+            if !(editor.view.has_attribute("data-zones") || editor.view.has_attribute("data-dns"))
                 || !el.class_list().contains("cbi-input-invalid")
             {
                 editor.add(&list)?;

@@ -105,6 +105,7 @@ pub(super) struct Addition<'a> {
     pub kind: &'static str,
     pub values: Json,
     pub after: Option<&'a str>,
+    name: Option<String>,
 }
 
 // Validate the whole request before entering this RPC boundary. A later
@@ -132,7 +133,33 @@ impl<'a> Journal<'a> {
             kind,
             values,
             after: None,
+            name: None,
         });
+    }
+    // A named instance must not replace a section of another type, or
+    // silently become anonymous when the provider rejects its name.
+    pub(super) fn named(
+        &mut self,
+        rows: &Rows,
+        kind: &'static str,
+        name: &str,
+    ) -> Result<(), Status> {
+        if !identifier(name)
+            || rows.find(name).is_ok()
+            || self
+                .add
+                .iter()
+                .any(|item| item.name.as_deref() == Some(name))
+        {
+            return Err(Status::Bad);
+        }
+        self.add.push(Addition {
+            kind,
+            values: Json::Object(Vec::new()),
+            after: None,
+            name: Some(name.to_owned()),
+        });
+        Ok(())
     }
     pub(super) fn insert_after(
         &mut self,
@@ -148,6 +175,7 @@ impl<'a> Journal<'a> {
             kind,
             values,
             after: Some(source),
+            name: None,
         });
     }
 
@@ -229,22 +257,21 @@ impl Prepared<'_> {
             kind,
             values,
             after,
+            name,
         } in add
         {
-            let reply = s
-                .invoke(
-                    bus,
-                    "uci",
-                    "add",
-                    [
-                        ("config", string(config)),
-                        ("type", string(kind)),
-                        ("values", values),
-                    ],
-                )
-                .map_err(Status::Ubus)?;
+            let a = ("config", string(config));
+            let b = ("type", string(kind));
+            let c = ("values", values);
+            let reply = match name.as_deref() {
+                Some(id) => s.invoke(bus, "uci", "add", [a, b, c, ("name", string(id))]),
+                None => s.invoke(bus, "uci", "add", [a, b, c]),
+            }
+            .map_err(Status::Ubus)?;
             let id = text(&reply, "section")
-                .filter(|id| identifier(id))
+                .filter(|id| {
+                    identifier(id) && name.as_deref().is_none_or(|expected| expected == *id)
+                })
                 .ok_or(Status::Unavailable)?;
             if !order.is_empty() {
                 let id = string(id);

@@ -17,6 +17,7 @@
 | 区域与默认策略 | [详细记录](../luci-zones/README.md) | [0088](../../decisions/0088-luci-zones.md) |
 | 旧版自定义规则 | [详细记录](../luci-custom/README.md) | [0089](../../decisions/0089-luci-custom.md) |
 | 交换机 | [详细记录](../luci-switch/README.md) | [0090](../../decisions/0090-luci-switch.md) |
+| DNS | [详细记录](../luci-dns/README.md) | [0091](../../decisions/0091-luci-dns.md) |
 
 ## 原有验收索引
 

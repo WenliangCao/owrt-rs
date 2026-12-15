@@ -181,7 +181,7 @@ pub fn render(
     writable: bool,
 ) -> String {
     let mut out = format!(
-        r#"<h2 name="content">{}</h2><div id="view">"#,
+        r#"<h2 name="content">{}</h2><div id="view" data-overview>"#,
         page.t("Status")
     );
     let info = fetch(bus, session, "system", "info");

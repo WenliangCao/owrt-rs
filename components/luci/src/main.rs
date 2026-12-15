@@ -153,7 +153,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if (firewall_settings.is_some()
         || matches!(
             route.path.as_str(),
-            system::routing::PATH | system::ipset::PATH | system::switch::PATH
+            system::routing::PATH | system::ipset::PATH | system::switch::PATH | system::dns::PATH
         ))
         && !matches!(req.method.as_str(), "GET" | "POST")
     {
@@ -251,6 +251,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             system::PATH
                 | system::leds::PATH
                 | system::mounts::PATH
+                | system::dns::PATH
                 | system::routing::PATH
                 | system::switch::PATH
                 | system::ipset::PATH
@@ -265,6 +266,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             }
         } else if let Some(screen) = firewall_settings {
             screen.submit(req, &mut bus, &session, route.writable)?
+        } else if route.path == system::dns::PATH {
+            system::dns::submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::ipset::PATH {
             system::ipset::submit(req, &mut bus, &session, route.writable)?
         } else if route.path == system::switch::PATH {
@@ -337,6 +340,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             system::mounts::PATH => {
                 system::mounts::view(&page, &mut bus, &session, route.writable)?
             }
+            system::dns::PATH => system::dns::view(&page, &mut bus, &session, route.writable)?,
             system::ipset::PATH => system::ipset::view(&page, &mut bus, &session, route.writable)?,
             system::switch::PATH => {
                 system::switch::view(&page, &mut bus, &session, route.writable, &[])?

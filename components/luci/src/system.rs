@@ -2,6 +2,7 @@
 //! session. Rendering, validation and staging share one set of fields.
 pub mod attended;
 mod bindings;
+pub mod dns;
 mod files;
 pub mod fw;
 pub mod ipset;

@@ -105,6 +105,7 @@ fn select(menu: &Element, values: &[String], missing: bool) -> Result<(), JsValu
     }
     if multi
         && (menu.has_attribute("data-absent")
+            || menu.has_attribute("data-free-text")
             || (!missing && menu.has_attribute("data-new-network")))
     {
         for id in values {

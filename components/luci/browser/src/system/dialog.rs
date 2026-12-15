@@ -1,7 +1,7 @@
 //! One delegated editor per page. Opening an Add doesn't allocate a section.
 //! Reuse the same drag, keyboard, modal and Save & Apply paths for the UCI grids.
 use super::{
-    Editor, attr, child, choices, fw, grid, ipset, leds, mounts, routing, target,
+    Editor, attr, child, choices, dns, fw, grid, ipset, leds, mounts, routing, target,
     widgets::{checked, items},
 };
 use crate::{
@@ -54,6 +54,7 @@ enum Grid {
     Routing,
     Ipset,
     Policy,
+    Dns,
 }
 
 struct Page {
@@ -102,6 +103,7 @@ impl Page {
         };
         let id = sid.as_deref().unwrap_or("new");
         match self.grid {
+            Grid::Dns => dns::fill(&self.panel, id, &values)?,
             Grid::Mount => mounts::fill(&self.panel, button, &name, id, &values)?,
             Grid::Led => leds::fill(&self.panel, id, &values)?,
             Grid::Ipset => ipset::fill(&self.form, &self.panel, id, &values)?,
@@ -191,13 +193,24 @@ impl Page {
                 encode(&self.moves)?,
                 encode(&cmd)?
             ),
-            Grid::Mount | Grid::Routing | Grid::Ipset | Grid::Policy => {
+            Grid::Mount | Grid::Routing | Grid::Ipset | Grid::Policy | Grid::Dns => {
                 let packed = if self.grid == Grid::Mount {
                     mounts::pack(&self.form.view, &self.moves, &cmd)?
                 } else {
                     // Editing a modal must not also commit unsaved table checkboxes.
                     let flags = match cmd.get(0).as_string().as_deref() {
                         Some("edit" | "add") => JsValue::NULL,
+                        _ if self.grid == Grid::Dns => {
+                            let remove = if cmd.get(0).as_string().as_deref() == Some("remove") {
+                                cmd.get(1).as_string()
+                            } else {
+                                None
+                            };
+                            if let Some(problem) = self.form.validate(remove.as_deref())? {
+                                return self.form.error(&problem);
+                            }
+                            dns::inline(&self.form.view, remove.as_deref())?
+                        }
                         _ if self.form.view.has_attribute("data-zones") => {
                             fw::inline(&self.form.view)?
                         }
@@ -249,7 +262,7 @@ impl Page {
             {
                 return super::files::click(&self.form, &field, el);
             }
-            if matches!(self.grid, Grid::Ipset | Grid::Policy)
+            if matches!(self.grid, Grid::Ipset | Grid::Policy | Grid::Dns)
                 && super::widgets::click_list(&self.form, el)?
             {
                 return Ok(());
@@ -267,6 +280,10 @@ impl Page {
                 let input = match self.grid {
                     Grid::Led => leds::read(&self.panel)?,
                     Grid::Mount => mounts::read(&self.panel)?,
+                    Grid::Dns => match dns::read(&self.form, &self.panel)? {
+                        Some(v) => v,
+                        None => return Ok(()),
+                    },
                     Grid::Ipset => match ipset::read(&self.form, &self.panel)? {
                         Some(v) => v,
                         None => return Ok(()),
@@ -298,6 +315,30 @@ impl Page {
         }
         if !self.form.view.contains(Some(el)) {
             return Ok(());
+        }
+        if self.grid == Grid::Dns {
+            if super::widgets::click_list(&self.form, el)? {
+                return Ok(());
+            }
+            if let Some(menu) = el.closest("[data-choice]")? {
+                return choices::click(&menu, el);
+            }
+            if el.has_attribute("data-new-instance") {
+                let name = super::value(&child(&self.form.view, ".cbi-section-create-name")?)?;
+                return self.submit(el, Array::of2(&"instance".into(), &name.into()), None);
+            }
+            if let Some(id) = el.get_attribute("data-remove-instance") {
+                return self.submit(el, Array::of2(&"remove".into(), &id.into()), None);
+            }
+            if el.class_list().contains("cbi-button-add")
+                && let Some(table) = el.closest("[data-inline]")?
+            {
+                return self.submit(
+                    el,
+                    Array::of2(&"append".into(), &attr(&table, "data-grid")?.into()),
+                    None,
+                );
+            }
         }
         if self.grid == Grid::Mount && el.has_attribute("data-run") {
             return mounts::run(&self.form, el);
@@ -345,7 +386,8 @@ impl Page {
             return Ok(());
         }
         let key = ev.key();
-        if matches!(self.grid, Grid::Ipset | Grid::Policy) && el.closest(".cbi-dynlist")?.is_some()
+        if matches!(self.grid, Grid::Ipset | Grid::Policy | Grid::Dns)
+            && el.closest(".cbi-dynlist")?.is_some()
         {
             if el.closest(".cbi-dropdown")?.is_none() {
                 return super::widgets::keyboard(&self.form, ev, el);
@@ -414,7 +456,9 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     panel.set_attribute("aria-modal", "true")?;
     panel.set_attribute("hidden", "")?;
     overlay.append_child(&panel)?;
-    let grid = if view.has_attribute("data-mounts") {
+    let grid = if view.has_attribute("data-dns") {
+        Grid::Dns
+    } else if view.has_attribute("data-mounts") {
         Grid::Mount
     } else if view.has_attribute("data-policy") {
         Grid::Policy
@@ -443,6 +487,9 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
     let writable = !child(view, ".cbi-button-save")?.has_attribute("disabled");
     for table in items(view, "table.cbi-section-table")? {
         grid::attach(table, &page.moves, writable)?;
+    }
+    if grid == Grid::Dns {
+        dns::attach(&page.form, &page.panel)?
     }
     set(
         &child(view, ".cbi-page-actions .cbi-dropdown")?,
@@ -508,7 +555,7 @@ pub(super) fn attach(doc: &Document, view: &Element) -> Result<(), JsValue> {
             })?;
         }
     }
-    if matches!(grid, Grid::Ipset | Grid::Policy) {
+    if matches!(grid, Grid::Ipset | Grid::Policy | Grid::Dns) {
         super::widgets::lists(&page.panel)?;
     }
     if grid == Grid::Ipset {

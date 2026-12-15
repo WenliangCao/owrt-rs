@@ -2,6 +2,7 @@
 //! section identities, installed choices, timezones and write permissions.
 mod choices;
 mod dialog;
+mod dns;
 mod files;
 mod fw;
 mod grid;
@@ -276,7 +277,7 @@ pub(super) fn sections(doc: &web_sys::Document) -> Result<(), JsValue> {
     } else if let Some(view) = doc.query_selector("#view[data-sections]")? {
         bind(&view)?;
     } else if let Some(view) = doc.query_selector(
-        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets],#view[data-policy]",
+        "#view[data-leds],#view[data-mounts],#view[data-routes],#view[data-ipsets],#view[data-policy],#view[data-dns]",
     )? {
         dialog::attach(doc, &view)?;
     }

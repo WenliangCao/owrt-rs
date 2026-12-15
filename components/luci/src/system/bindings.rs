@@ -18,6 +18,12 @@ pub(super) struct Bindings {
 
 impl Bindings {
     pub fn read(bus: &mut impl Call, s: &Session) -> Self {
+        Self::configured(bus, s, false)
+    }
+    pub fn with_loopback(bus: &mut impl Call, s: &Session) -> Self {
+        Self::configured(bus, s, true)
+    }
+    fn configured(bus: &mut impl Call, s: &Session, loopback: bool) -> Self {
         let links = Network::links(bus, s);
         let configured = s
             .invoke(
@@ -30,12 +36,12 @@ impl Bindings {
         let inactive = configured
             .as_ref()
             .and_then(|c| c.get("values"))
-            .map(|rows| missing(rows, links.bindings().map(|(name, _)| name)))
+            .map(|rows| missing(rows, links.interfaces().map(|(name, _)| name), loopback))
             .unwrap_or_default();
         Self {
             links,
             inactive,
-            loopback: false,
+            loopback,
         }
     }
 
@@ -61,13 +67,13 @@ impl Bindings {
     }
 }
 
-fn missing<'a>(config: &Json, live: impl Iterator<Item = &'a str>) -> Vec<String> {
+fn missing<'a>(config: &Json, live: impl Iterator<Item = &'a str>, loopback: bool) -> Vec<String> {
     let active: BTreeSet<_> = live.collect();
     members(config)
         .iter()
         .filter(|(id, row)| {
             !id.is_empty()
-                && id != "loopback"
+                && (loopback || id != "loopback")
                 && text(row, ".type") == Some("interface")
                 && !active.contains(id.as_str())
         })
@@ -81,6 +87,13 @@ mod tests {
     #[test]
     fn only_pending_interface_names_supplement_active_links() {
         let config=owrt_ubus::json::parse(r#"{"lan":{".type":"interface"},"guest":{".type":"interface","other":"private"},"loopback":{".type":"interface"},"option":{".type":"device"}}"#).unwrap();
-        assert_eq!(missing(&config, ["lan", "dynamic"].into_iter()), ["guest"]);
+        assert_eq!(
+            missing(&config, ["lan", "dynamic"].into_iter(), false),
+            ["guest"]
+        );
+        assert_eq!(
+            missing(&config, ["lan"].into_iter(), true),
+            ["guest", "loopback"]
+        );
     }
 }

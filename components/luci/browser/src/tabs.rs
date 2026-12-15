@@ -7,6 +7,15 @@ pub(super) fn select(view: &Element, name: &str, initial: bool) -> Result<(), Js
     let tabs = view.query_selector_all(".cbi-tabmenu li[data-tab]")?;
     let panels =
         view.query_selector_all(".cbi-section[data-tab], div[data-initialized] > div[data-tab]")?;
+    select_pairs(tabs, panels, name, initial)
+}
+
+pub(super) fn select_pairs(
+    tabs: web_sys::NodeList,
+    panels: web_sys::NodeList,
+    name: &str,
+    initial: bool,
+) -> Result<(), JsValue> {
     for index in 0..tabs.length() {
         let tab = tabs
             .item(index)

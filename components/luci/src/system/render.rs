@@ -46,6 +46,20 @@ pub(super) fn description(mut input: &str) -> String {
 }
 
 pub(super) fn dynlist(out: &mut String, id: &str, disabled: &str, value: Option<&Json>) {
+    dynlist_with_hint(out, id, disabled, value, "");
+}
+pub(super) fn dynlist_with_hint(
+    out: &mut String,
+    id: &str,
+    disabled: &str,
+    value: Option<&Json>,
+    placeholder: &str,
+) {
+    let hint = if placeholder.is_empty() {
+        String::new()
+    } else {
+        format!(r#" placeholder="{}""#, escape(placeholder))
+    };
     let _ = write!(out, r#"<div id="{id}" class="cbi-dynlist"{disabled}>"#);
     if let Some(value) = value {
         let items = value
@@ -65,7 +79,7 @@ pub(super) fn dynlist(out: &mut String, id: &str, disabled: &str, value: Option<
     }
     let _ = write!(
         out,
-        r#"<div class="add-item control-group"><input id="widget.{id}" type="text" class="cbi-input-text"{disabled}><div class="btn cbi-button cbi-button-add">+</div></div></div>"#
+        r#"<div class="add-item control-group"><input id="widget.{id}" type="text" class="cbi-input-text"{hint}{disabled}><div class="btn cbi-button cbi-button-add">+</div></div></div>"#
     );
 }
 
@@ -420,7 +434,11 @@ pub(super) fn row_actions(page: &Page, disabled: &str, out: &mut String) {
     edit_actions(page, disabled, out, false);
 }
 pub(super) fn edit_actions(page: &Page, disabled: &str, out: &mut String, cloneable: bool) {
-    let copy = if cloneable {
+    table_actions(page, disabled, out, Some(cloneable));
+}
+
+pub(super) fn table_actions(page: &Page, disabled: &str, out: &mut String, editable: Option<bool>) {
+    let copy = if editable == Some(true) {
         let title = page.t("Clone");
         format!(
             r#"<button title="{title}" class="btn cbi-button cbi-button-neutral"{disabled}>{title}</button>"#
@@ -428,11 +446,18 @@ pub(super) fn edit_actions(page: &Page, disabled: &str, out: &mut String, clonea
     } else {
         String::new()
     };
-    let edit = page.t("Edit");
+    let edit = if editable.is_some() {
+        let label = page.t("Edit");
+        format!(
+            r#"<button title="{label}" class="btn cbi-button cbi-button-edit">{label}</button>"#
+        )
+    } else {
+        String::new()
+    };
     let delete = page.t("Delete");
     let _ = write!(
         out,
-        r#"<td class="td cbi-section-table-cell nowrap cbi-section-actions"><div><button title="{}" class="cbi-button drag-handle center" style="cursor:move;user-select:none;-webkit-user-select:none;display:inline-block" draggable="true">☰</button><button title="{edit}" class="btn cbi-button cbi-button-edit">{edit}</button>{copy}<button title="{delete}" class="btn cbi-button cbi-button-remove"{}>{delete}</button></div></td></tr>"#,
+        r#"<td class="td cbi-section-table-cell nowrap cbi-section-actions"><div><button title="{}" class="cbi-button drag-handle center" style="cursor:move;user-select:none;-webkit-user-select:none;display:inline-block" draggable="true">☰</button>{edit}{copy}<button title="{delete}" class="btn cbi-button cbi-button-remove"{}>{delete}</button></div></td></tr>"#,
         page.t("Drag to reorder"),
         disabled
     );
