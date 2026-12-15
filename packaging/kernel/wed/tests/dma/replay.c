@@ -41,6 +41,7 @@ typedef uint8_t u8;
 #include "mtk_wed_regs.h"
 #include "types.inc"
 #include "bridge.h"
+#include "fixture.h"
 
 /* Guard each allocation, including pages touched only from uninstrumented
  * Rust. A successful transition changes both resource counts and live bytes. */
@@ -297,9 +298,6 @@ static void init(struct fixture *x, u32 version)
 	f->d.wlan.release_rx_buf = release_rx;
 }
 
-enum task { TX_POOL, AMSDU_POOL, RRO_RING, RX_POOL, IDLE, TX_SETUP, RX_SETUP,
-	    FREE_SETUP, RESET, DROP_RX, DROP_ALL, HAS_RX };
-extern int exercise(struct mtk_wed_device *, u32, u32, void *, bool);
 static int run(enum task op, u32 i, bool reset)
 {
 	return exercise(&f->d, op, i, f->window, reset);
