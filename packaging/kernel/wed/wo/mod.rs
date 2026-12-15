@@ -157,26 +157,61 @@ fn stop_cpu(state: &State) -> bool {
 }
 
 /// TX and RX counters are u8 so the ring cannot be indexed out of range.
-/// Slots starting at tail+1 hold the outstanding commands followed by any
-/// spare mappings. Recycle the whole set until WO catches up. Freeing partial
-/// batches can strand one live fragment per compound page and grow far beyond
-/// the size of the ring. Keep the first fragment, packed with RX, across idle.
+/// Slot `tail` is a guard. The device may report its currently consumed index,
+/// so only a later advance proves that a guard's mapping can be reused. The
+/// following `depth` slots hold outstanding commands and reusable mappings.
+/// Rotate the retired guard to the end of that pool. Freeing partial batches
+/// can strand one live fragment per compound page and grow far beyond the ring.
 struct Tx {
     ring: TxRing,
     head: u8,
     tail: u8,
-    allocated: u8,
-    first: u8,
+    /// Mappings after the guarded slot, including outstanding descriptors.
+    depth: u8,
+    /// Keep the two initial fragments packed with RX across later bursts.
+    initial: [u8; 2],
     seq: Sequence,
     fault: bool,
 }
 
 impl Tx {
     fn prime(&mut self, bus: &Bus) -> Result<(), i32> {
+        self.ring.ensure(bus, 0)?;
         self.ring.ensure(bus, 1)?;
-        self.first = 1;
-        self.allocated = 1;
+        self.initial = [0, 1];
+        self.depth = 1;
         Ok(())
+    }
+
+    fn swap(&mut self, from: u8, to: u8) {
+        self.ring.swap(from, to);
+        for slot in &mut self.initial {
+            if *slot == from {
+                *slot = to;
+            } else if *slot == to {
+                *slot = from;
+            }
+        }
+    }
+
+    fn trim(&mut self, bus: &Bus, next: u8) {
+        // Move the two initial fragments to the front of the free pool,
+        // except when one already guards the device's current descriptor.
+        // The first submission after a burst can still have a third mapping
+        // guarding that slot. The following completion retires it.
+        let mut keep = 0;
+        for i in 0..2 {
+            let slot = self.initial[i];
+            if slot != self.tail {
+                self.swap(slot, next.wrapping_add(keep));
+                keep += 1;
+            }
+        }
+        for i in keep..self.depth {
+            self.ring.release(bus, next.wrapping_add(i));
+        }
+        self.depth = keep;
+        bus.drain_cache();
     }
 
     fn reserve(&mut self, bus: &Bus) -> Result<u8, i32> {
@@ -193,28 +228,22 @@ impl Tx {
         }
         bus.consume();
         while self.tail != tail {
+            let retired = self.tail;
             self.tail = self.tail.wrapping_add(1);
-            // One slot is always empty. The next position after our pool
-            // therefore cannot hold an in-flight or a spare mapping.
-            let spare = self.tail.wrapping_add(self.allocated);
-            self.ring.swap(self.tail, spare);
-            if self.first == self.tail {
-                self.first = spare;
-            }
+            // Keep the device's newly reported index untouched. Its mapping
+            // can be in use until a later index advance. The preceding guard
+            // is now safe to rotate to the end of the outstanding pool.
+            let spare = self.tail.wrapping_add(self.depth);
+            self.swap(retired, spare);
         }
-        if tail == self.head && self.allocated > 1 {
-            self.ring.swap(self.first, next);
-            self.first = next;
-            for i in 1..self.allocated {
-                self.ring.release(bus, next.wrapping_add(i));
-            }
-            self.allocated = 1;
-            bus.drain_cache();
+        if tail == self.head && self.depth > 1 {
+            self.trim(bus, next);
         }
-        if self.head.wrapping_sub(tail) == self.allocated {
+        if self.head.wrapping_sub(tail) == self.depth {
             self.ring.ensure(bus, next)?;
-            // Full (255 outstanding) was rejected above.
-            self.allocated += 1;
+            // At most 255 descriptors can be outstanding. The full condition
+            // above therefore keeps this count within the u8 range.
+            self.depth += 1;
         }
         Ok(next)
     }
@@ -230,10 +259,10 @@ impl Tx {
         let bus = state.bus();
         let seq = self.seq.issue(wait);
         let size = data.len() + HEADER;
-        let old = self.allocated;
+        let old = self.depth;
         let next = self.reserve(bus)?;
-        if old != self.allocated {
-            state.record_capacity(self.allocated);
+        if old != self.depth {
+            state.record_capacity(u16::from(self.depth) + 1);
         }
         let header = protocol::header(id, cmd as u8, seq, size as u16);
         self.ring.fill_tx(bus, next, &header, data)?;

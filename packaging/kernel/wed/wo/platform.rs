@@ -13,7 +13,7 @@ use core::{
     marker::PhantomData,
     ptr::{self, null, null_mut},
     slice,
-    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering},
 };
 use protocol::{Reply, Window};
 
@@ -411,8 +411,8 @@ pub(super) struct State {
     rx: UnsafeCell<Rx>,       // tasklet after IRQ registration
     reply: UnsafeCell<Reply>, // shared only under spin_lock_bh
     // Sole writer is attach or the TX mutex owner. Readers never wait for WO.
-    tx_count: AtomicU8,
-    tx_peak: AtomicU8,
+    tx_count: AtomicU16,
+    tx_peak: AtomicU16,
     active: AtomicBool,
     registered: AtomicBool,
     stopping: AtomicBool,
@@ -445,8 +445,8 @@ impl State {
         // Reserve the first command before boot. With one command pending,
         // the TX path then has no allocation dependency under memory pressure.
         tx.prime(&self.bus)?;
-        *self.tx_count.get_mut() = tx.allocated;
-        *self.tx_peak.get_mut() = tx.allocated;
+        *self.tx_count.get_mut() = u16::from(tx.depth) + 1;
+        *self.tx_peak.get_mut() = u16::from(tx.depth) + 1;
         for i in 0..=u8::MAX {
             rx.ring.ensure(&self.bus, i)?;
             rx.ring.post_rx(i);
@@ -476,7 +476,7 @@ impl State {
         }
     }
 
-    pub fn record_capacity(&self, count: u8) {
+    pub fn record_capacity(&self, count: u16) {
         if count > self.tx_peak.load(Ordering::Relaxed) {
             self.tx_peak.store(count, Ordering::Relaxed);
         }

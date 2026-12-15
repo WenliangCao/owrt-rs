@@ -415,7 +415,7 @@ static void failed_stop(void)
 	hw.wed_dev = NULL;
 	mtk_wed_wo_deinit(&hw);
 	WARN_ON(!hw.wed_wo || !ring[0] || !ring[1]);
-	WARN_ON(wed_wo_tx_count(&hw) != 1 || wed_wo_tx_peak(&hw) != 255);
+	WARN_ON(wed_wo_tx_count(&hw) != 2 || wed_wo_tx_peak(&hw) != 256);
 	WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, NULL, 0, false) != -ENODEV);
 	WRITE_ONCE(hold_rx, false);
 	fail_reset = false;
@@ -431,7 +431,7 @@ static int action(const char *text, const struct kernel_param *kp)
 	if (sysfs_streq(text, "reference"))
 		return reference();
 	if (sysfs_streq(text, "failures")) {
-		unsigned int failures[] = { 1, 2, 128, 257 };
+		unsigned int failures[] = { 1, 2, 128, 257, 258 };
 
 		for (i = 0; i < ARRAY_SIZE(failures); i++) {
 			maps = 0;
@@ -446,7 +446,7 @@ static int action(const char *text, const struct kernel_param *kp)
 		tail = 0;
 		hw.wed_dev = &dev;
 		WARN_ON(mtk_wed_wo_init(&hw));
-		WARN_ON(wed_wo_tx_count(&hw) != 1 || wed_wo_tx_peak(&hw) != 1);
+		WARN_ON(wed_wo_tx_count(&hw) != 2 || wed_wo_tx_peak(&hw) != 2);
 		idle_pages = fragment_pages();
 	} else if (sysfs_streq(text, "request")) {
 		for (i = 0; i < 512; i++)
@@ -456,7 +456,7 @@ static int action(const char *text, const struct kernel_param *kp)
 		for (i = 0; i < 255; i++)
 			WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
 		WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false) != -ENOMEM);
-		WARN_ON(wed_wo_tx_count(&hw) != 255 || wed_wo_tx_peak(&hw) != 255);
+		WARN_ON(wed_wo_tx_count(&hw) != 256 || wed_wo_tx_peak(&hw) != 256);
 		peak_pages = fragment_pages();
 	} else if (sysfs_streq(text, "scatter")) {
 		/* A 32 KiB backing page fits 21 frames. Leave one fragment of
@@ -476,6 +476,9 @@ static int action(const char *text, const struct kernel_param *kp)
 	} else if (sysfs_streq(text, "recover")) {
 		full = false;
 		regs[0x3c / 4] = regs[0x28 / 4];
+		WARN_ON(command());
+		WARN_ON(fragment_pages() > idle_pages + 8 || cached_pages());
+	} else if (sysfs_streq(text, "settle")) {
 		WARN_ON(command());
 		WARN_ON(fragment_pages() != idle_pages || cached_pages());
 	} else if (sysfs_streq(text, "failed-stop")) {
@@ -526,7 +529,7 @@ fail:
 
 static void __exit uninstall(void)
 {
-	WARN_ON(!debug_locks || hw.wed_wo || irqs != 1028);
+	WARN_ON(!debug_locks || hw.wed_wo || irqs != 1032);
 	irq_free_descs(irq, 1);
 	root_device_unregister(hw.dev);
 }

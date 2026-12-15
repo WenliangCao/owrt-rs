@@ -554,7 +554,7 @@ static void differential(void)
 	prepare();
 	compare = true;
 	assert(!(rust ? mtk_wed_wo_init : orig_init)(&hw));
-	assert(downloads == 3 && !images && live == (rust ? 257 : 512));
+	assert(downloads == 3 && !images && live == (rust ? 258 : 512));
 	assert(ccif.regs[0x24 / 4] == 256 && ccif.regs[0x54 / 4] == 256);
 	u8 msg[1472];
 	memset(msg, 0x81, sizeof(msg));
@@ -566,7 +566,7 @@ static void differential(void)
 		assert(!send_msg(cmd, msg, len, i % 4 != 1));
 	}
 	emit_on_kick = stale_response = false;
-	assert(live == (rust ? 257 : 512));
+	assert(live == (rust ? 258 : 512));
 	assert(stats_calls && stats_value == 789);
 	post(1, 0, 0, 45, 0x00636261);
 	post(2, 0, 0, 48, 0x12345678);
@@ -580,11 +580,13 @@ static void differential(void)
 	for (int n = 0; n < 255; n++)
 		assert(!send_msg(5, msg, 1, false));
 	assert(send_msg(5, msg, 1, false) == -ENOMEM);
-	assert(live == (rust ? 511 : 512));
+	assert(live == 512);
 	busy = false;
 	ccif.regs[0x3c / 4] = ccif.regs[0x28 / 4];
 	assert(!send_msg(0, NULL, 0, true));
-	assert(live == (rust ? 257 : 512));
+	assert(live == (rust ? 259 : 512));
+	assert(!send_msg(0, NULL, 0, true));
+	assert(live == (rust ? 258 : 512));
 	emit_irq(0x80);
 	assert(ccif.regs[0x18 / 4] == 2);
 	compare = false;
@@ -596,7 +598,7 @@ static void differential(void)
 		expected = events;
 	}
 	printf("WO %s mappings idle=%d saturated=%zu, slots per direction=256\n",
-	       rust ? "Rust" : "C", rust ? 257 : 512, peak);
+	       rust ? "Rust" : "C", rust ? 258 : 512, peak);
 	detach();
 }
 /* Independent model of the peer's outstanding queue. Vary batch sizes,
@@ -604,11 +606,12 @@ static void differential(void)
  * descriptors may name the same mapping or have modified payloads. */
 static void tx_batches(void)
 {
-	struct { u32 addr, value; } pending[256];
+	struct { u32 addr, value; } pending[256] = {};
+	u32 guard = 0, guard_payload = 0;
 	bool in_use[ARRAY_SIZE(mapping)] = {};
 	u32 seed = 0x829a3a2e;
 	u8 head = 0, tail = 0;
-	size_t high_water = 1;
+	bool guard_live = false;
 
 	prepare();
 	assert(!mtk_wed_wo_init(&hw));
@@ -635,24 +638,38 @@ static void tx_batches(void)
 				assert(ring[0][tail].buf0 == addr && in_use[addr / 2048]);
 				memcpy(&value, m->buf + 32, sizeof(value));
 				assert(!m->cpu && value == pending[tail].value);
-				in_use[addr / 2048] = false;
+				if (guard_live) {
+					assert(guard != addr && in_use[guard / 2048]);
+					in_use[guard / 2048] = false;
+				}
+				guard = addr;
+				guard_payload = value;
+				guard_live = true;
 			}
 			ccif.regs[0x3c / 4] = tail;
 		}
 		n = head - tail;
-		if (!n)
-			high_water = 1;
-		if (n == high_water) {
+		size_t tx_maps = live - 256;
+		size_t depth = tx_maps - 1;
+		if (n == depth) {
 			fail_at = allocations + 1;
 			assert(send_msg(14, &i, sizeof(i), false) == -ENOMEM);
 			assert(ccif.regs[0x28 / 4] == head);
 			fail_at = 0;
-			high_water++;
 		}
 		assert(!send_msg(14, &i, sizeof(i), false));
 		head++;
 		u32 addr = ring[0][head].buf0;
-		assert(!in_use[addr / 2048] && live == 256 + high_water);
+		assert(!in_use[addr / 2048]);
+		n = head - tail;
+		tx_maps = live - 256;
+		assert(tx_maps <= 256 && tx_maps >= (size_t)n + 1);
+		if (guard_live) {
+			u32 value;
+			struct map *m = resolve(guard, false);
+			memcpy(&value, m->buf + 32, sizeof(value));
+			assert(!m->cpu && ring[0][tail].buf0 == guard && value == guard_payload);
+		}
 		in_use[addr / 2048] = true;
 		pending[head].addr = addr;
 		pending[head].value = i;
@@ -660,7 +677,9 @@ static void tx_batches(void)
 	busy = false;
 	ccif.regs[0x3c / 4] = head;
 	assert(!send_msg(0, NULL, 0, true));
-	assert(live == 257 && peak == 511);
+	assert(live == 258 || live == 259);
+	assert(!send_msg(0, NULL, 0, true));
+	assert(live == 258 && peak == 512);
 	detach();
 	puts("WO 100000 batched TX commands, in-flight descriptor and payload ownership OK");
 }
@@ -690,12 +709,12 @@ static void *sender(void *arg)
 }
 static void failure_and_recovery(void)
 {
-	for (fail_at = 1; fail_at <= 261; fail_at++) {
+	for (fail_at = 1; fail_at <= 262; fail_at++) {
 		prepare();
 		assert(mtk_wed_wo_init(&hw) == -ENOMEM);
 	}
 	fail_at = 0;
-	for (high_at = 3; high_at <= 261; high_at++) {
+	for (high_at = 3; high_at <= 262; high_at++) {
 		prepare();
 		assert(mtk_wed_wo_init(&hw) == -EINVAL);
 	}
@@ -714,10 +733,10 @@ static void failure_and_recovery(void)
 	bad_reset = true;
 	prepare();
 	assert(mtk_wed_wo_init(&hw) == -EHWPOISON);
-	assert(hw.wed_wo && !irq_fn && !scheduled && live == 257);
+	assert(hw.wed_wo && !irq_fn && !scheduled && live == 258);
 	mtk_wed_wo_deinit(&hw);
-	assert(hw.wed_wo && live == 257);
-	assert(wed_wo_tx_count(&hw) == 1 && wed_wo_tx_peak(&hw) == 1);
+	assert(hw.wed_wo && live == 258);
+	assert(wed_wo_tx_count(&hw) == 2 && wed_wo_tx_peak(&hw) == 2);
 	bad_reset = bad_boot = false;
 	detach();
 	v3 = true;
@@ -754,17 +773,17 @@ static void failure_and_recovery(void)
 	for (size_t i = 0; i < 4; i++)
 		assert(!pthread_create(&workers[i], NULL, sender, NULL));
 	for (size_t i = 0; i < 16384; i++)
-		assert(wed_wo_tx_count(&hw) == 1 && wed_wo_tx_peak(&hw) == 1);
+		assert(wed_wo_tx_count(&hw) == 2 && wed_wo_tx_peak(&hw) == 2);
 	for (size_t i = 0; i < 4; i++)
 		assert(!pthread_join(workers[i], NULL));
-	assert(requests == 1 + 4*4096 && live == 257);
+	assert(requests == 1 + 4*4096 && live == 258);
 	fail_notify = true;
 	assert(send_msg(1, NULL, 0, true) == -EIO);
 	fail_notify = false;
 	assert(send_msg(1, NULL, 0, false) == -EIO);
 	bad_reset = true;
 	assert(!mtk_wed_wo_stop_cpu(hw.wed_wo));
-	assert(!irq_fn && !scheduled && live == 257);
+	assert(!irq_fn && !scheduled && live == 258);
 	assert(send_msg(1, NULL, 0, false) == -ENODEV);
 	bad_reset = false;
 	detach();
