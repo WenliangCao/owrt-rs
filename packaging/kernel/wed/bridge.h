@@ -45,6 +45,6 @@ void wed_linux_wo_deinit(struct mtk_wed_device *d);
 void wed_linux_disable_offload(struct mtk_wed_device *d);
 void wed_linux_revision(struct mtk_wed_device *d, u32 value);
 void wed_linux_syscon(struct mtk_wed_device *d, bool active);
-void wed_linux_fe_reset(struct mtk_wed_device *d, bool complete);
+int wed_linux_fe_reset(struct mtk_wed_device *d, bool complete);
 int wed_linux_prepare(struct mtk_wed_device *d);
 #endif

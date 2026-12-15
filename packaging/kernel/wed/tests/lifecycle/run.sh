@@ -10,6 +10,9 @@ trap 'rm -rf -- "$out"' EXIT
 mtk=$linux/drivers/net/ethernet/mediatek
 cp "$mtk"/*.h "$mtk/mtk_wed_ops.c" mock.c "$out/"
 cp -R "$mtk/wed_rs" "$out/"
+# The tiny virt kernel has no pin controller or device::pins.
+sed -n '/^static void mtk_pending_work(/,/^}/p' "$mtk/mtk_eth_soc.c" |
+    sed '/if (eth->dev->pins)/,/default_state);/d' > "$out/worker.h"
 mkdir -p "$out/linux/soc/mediatek"
 cp "$linux"/include/linux/soc/mediatek/*wed*.h "$out/linux/soc/mediatek/"
 cat >"$out/Makefile" <<'RULES'

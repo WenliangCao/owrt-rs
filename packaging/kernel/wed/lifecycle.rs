@@ -138,20 +138,26 @@ unsafe extern "C" fn wed_rs_detach(raw: Raw) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn mtk_wed_fe_reset() {
-    fe_reset(false);
+extern "C" fn mtk_wed_fe_reset() -> i32 {
+    fe_reset(false)
 }
 #[unsafe(no_mangle)]
 extern "C" fn mtk_wed_fe_reset_complete() {
     fe_reset(true);
 }
-fn fe_reset(complete: bool) {
+fn fe_reset(complete: bool) -> i32 {
     let registry = Registry::lock();
     for index in 0..3 {
         if let Some(d) = registry.attached(index) {
-            d.fe_reset(complete);
+            let status = d.fe_reset(complete);
+            if status != 0 {
+                // The caller still sends completion to release any peers
+                // already waiting for the Ethernet reset to finish.
+                return status;
+            }
         }
     }
+    0
 }
 
 // The WLAN token wait can overlap a failing SER. An abort masks the

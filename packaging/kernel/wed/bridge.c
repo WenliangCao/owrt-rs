@@ -196,9 +196,9 @@ void wed_linux_eth_dma(struct mtk_wed_device *d, bool active)
 	transition = NULL;
 }
 
-void wed_linux_fe_reset(struct mtk_wed_device *d, bool complete)
+int wed_linux_fe_reset(struct mtk_wed_device *d, bool complete)
 {
-	int err;
+	int err = 0;
 
 	lockdep_assert_held(&binding);
 	mutex_unlock(&hw_lock);
@@ -211,6 +211,7 @@ void wed_linux_fe_reset(struct mtk_wed_device *d, bool complete)
 			dev_err(d->dev, "wlan reset failed: %d\n", err);
 	}
 	mutex_lock(&hw_lock);
+	return err;
 }
 
 static void ppe_check(struct mtk_wed_device *d, struct sk_buff *skb, u32 reason, u32 hash)

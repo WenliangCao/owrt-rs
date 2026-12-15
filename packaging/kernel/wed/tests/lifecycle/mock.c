@@ -211,10 +211,46 @@ static int reset_radio(struct mtk_wed_device *dev)
 	CHECK(mtk_wed_flow_add(0) == hw.flow_id);
 	mtk_wed_flow_remove(hw.flow_id);
 	rtnl_lock();
-	return 0;
+	return fail == 7 ? -ETIMEDOUT : 0;
 }
 
 static void complete_radio(struct mtk_wed_device *dev) { CHECK(!--fe); }
+
+/* Execute the patched Ethernet worker itself. No netdevs are running.
+ * Every side effect after the handshake must be absent on failure. */
+static int prepared, restarted, linked;
+static void mtk_prepare_for_reset(struct mtk_eth *e)
+{
+	ASSERT_RTNL();
+	CHECK(e == &eth && fe && test_bit(MTK_RESETTING, &e->state));
+	prepared++;
+}
+#define mtk_hw_dump(e) do {} while (0)
+#define mtk_stop(dev) WARN_ON_ONCE(1)
+#define mtk_open(dev) WARN_ON_ONCE(1)
+#define mtk_hw_init(e, reset) do { CHECK(prepared == 1 && (reset)); restarted++; } while (0)
+#define mtk_r32(e, reg) 0U
+#define mtk_w32(e, val, reg) do { CHECK(restarted == 1 && !(val)); linked++; } while (0)
+#include "worker.h"
+#undef mtk_hw_dump
+#undef mtk_stop
+#undef mtk_open
+#undef mtk_hw_init
+#undef mtk_r32
+#undef mtk_w32
+
+static void test_worker(void)
+{
+	fail = 7;
+	mtk_pending_work(&eth.pending_work);
+	CHECK(!prepared && !restarted && !linked && !fe);
+	CHECK(!test_bit(MTK_RESETTING, &eth.state));
+	fail = 0;
+	mtk_pending_work(&eth.pending_work);
+	CHECK(prepared == 1 && restarted == 1 && linked == 1 && !fe);
+	CHECK(!test_bit(MTK_RESETTING, &eth.state));
+	pr_info("WED FE timeout skipped hardware reset, retry completed\n");
+}
 
 static void prepare(void)
 {
@@ -302,14 +338,7 @@ static void run(void)
 	mtk_wed_flow_remove(hw.flow_id);
 	mtk_wed_flow_remove(hw.flow_id);
 	CHECK(!offload && !hw.num_flows);
-	mtk_wed_bind_lock();
-	rtnl_lock();
-	mtk_wed_fe_reset();
-	CHECK(fe == 1);
-	mtk_wed_fe_reset_complete();
-	rtnl_unlock();
-	mtk_wed_bind_unlock();
-	CHECK(!fe);
+	test_worker();
 	stuck = true;
 	mtk_wed_device_dma_reset(&d);
 	CHECK(d.last_error == -ETIMEDOUT && rx);
@@ -322,7 +351,7 @@ static void run(void)
 	old = hw.flow_id;
 	mtk_wed_bind_lock();
 	rtnl_lock();
-	mtk_wed_fe_reset();
+	CHECK(!mtk_wed_fe_reset());
 	worker = kthread_run(concurrent_detach, NULL, "wed-release");
 	CHECK(!IS_ERR(worker));
 	CHECK(wait_for_completion_timeout(&attempt, 5 * HZ));

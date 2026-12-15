@@ -80,27 +80,34 @@
  	u8 version;
  	char dirname[5];
  	int irq;
-@@ -185,6 +186,8 @@
+@@ -185,7 +186,9 @@
  void mtk_wed_exit(void);
  int mtk_wed_flow_add(int index);
  void mtk_wed_flow_remove(int index);
+-void mtk_wed_fe_reset(void);
 +void mtk_wed_bind_lock(void);
 +void mtk_wed_bind_unlock(void);
- void mtk_wed_fe_reset(void);
++int mtk_wed_fe_reset(void);
  void mtk_wed_fe_reset_complete(void);
  #else
-@@ -206,6 +209,8 @@
+ static inline void
+@@ -206,8 +209,11 @@
  {
  }
  
+-static inline void mtk_wed_fe_reset(void)
+-{
 +static inline void mtk_wed_bind_lock(void) {}
 +static inline void mtk_wed_bind_unlock(void) {}
- static inline void mtk_wed_fe_reset(void)
- {
++static inline int mtk_wed_fe_reset(void)
++{
++	return 0;
  }
+ 
+ static inline void mtk_wed_fe_reset_complete(void)
 --- a/drivers/net/ethernet/mediatek/mtk_eth_soc.c
 +++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
-@@ -4710,6 +4710,7 @@
+@@ -4710,16 +4710,17 @@
  	u32 val;
  	int i;
  
@@ -108,7 +115,27 @@
  	rtnl_lock();
  	set_bit(MTK_RESETTING, &eth->state);
  
-@@ -4768,6 +4769,7 @@
+ 	mtk_hw_dump(eth);
+ 
+-	mtk_prepare_for_reset(eth);
+-	mtk_wed_fe_reset();
+-	/* Run again reset preliminary configuration in order to avoid any
+-	 * possible race during FE reset since it can run releasing RTNL lock.
++	/* WLAN may drop RTNL. Do not change PPE, GMAC or interrupt state
++	 * until the radios have stopped DMA and RTNL has been reacquired.
+ 	 */
++	if (mtk_wed_fe_reset())
++		goto complete;
+ 	mtk_prepare_for_reset(eth);
+ 
+ 	/* stop all devices to make sure that dma is properly shut down */
+@@ -4763,11 +4764,13 @@
+ 		mtk_w32(eth, val, MTK_FE_GLO_CFG(i));
+ 	}
+ 
++complete:
+ 	clear_bit(MTK_RESETTING, &eth->state);
+ 
  	mtk_wed_fe_reset_complete();
  
  	rtnl_unlock();
@@ -116,7 +143,7 @@
  }
  
  static int mtk_free_dev(struct mtk_eth *eth)
-@@ -4823,8 +4825,6 @@
+@@ -4823,8 +4826,6 @@
  	mtk_sgmii_destroy(eth);
  	mtk_unreg_dev(eth);
  	mtk_free_dev(eth);
@@ -125,7 +152,7 @@
  
  	return 0;
  }
-@@ -5589,30 +5589,9 @@
+@@ -5589,30 +5590,9 @@
  		}
  	}
  
@@ -157,7 +184,7 @@
  
  	for (i = 0; i < ARRAY_SIZE(eth->clks); i++) {
  		eth->clks[i] = devm_clk_get(eth->dev,
-@@ -5620,13 +5599,13 @@
+@@ -5620,13 +5600,13 @@
  		if (IS_ERR(eth->clks[i])) {
  			if (PTR_ERR(eth->clks[i]) == -EPROBE_DEFER) {
  				err = -EPROBE_DEFER;
@@ -173,7 +200,7 @@
  			}
  			eth->clks[i] = NULL;
  		}
-@@ -5637,7 +5616,7 @@
+@@ -5637,7 +5617,7 @@
  
  	err = mtk_hw_init(eth, false);
  	if (err)
@@ -182,7 +209,7 @@
  
  	eth->hwlro = MTK_HAS_CAPS(eth->soc->caps, MTK_HWLRO);
  
-@@ -5749,12 +5728,35 @@
+@@ -5749,12 +5729,35 @@
  	netif_napi_add(eth->dummy_dev, &eth->rx_napi, mtk_napi_rx);
  
  	platform_set_drvdata(pdev, eth);
@@ -218,7 +245,7 @@
  	mtk_unreg_dev(eth);
  err_deinit_ppe:
  	mtk_ppe_deinit(eth);
-@@ -5763,8 +5765,6 @@
+@@ -5763,8 +5766,6 @@
  	mtk_free_dev(eth);
  err_deinit_hw:
  	mtk_hw_deinit(eth);
@@ -227,7 +254,7 @@
  err_destroy_sgmii:
  	mtk_sgmii_destroy(eth);
  
-@@ -5776,6 +5776,10 @@
+@@ -5776,6 +5777,10 @@
  	struct mtk_eth *eth = platform_get_drvdata(pdev);
  	struct mtk_mac *mac;
  	int i;

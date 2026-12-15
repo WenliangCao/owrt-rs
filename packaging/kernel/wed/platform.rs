@@ -54,7 +54,7 @@ impl Device<'_> {
         can_offload() -> bool;
         enable_offload() -> i32;
         disable_offload();
-        fe_reset(complete:bool);
+        fe_reset(complete:bool) -> i32;
     }
     pub(crate) fn raw(&self) -> Raw {
         self.0
