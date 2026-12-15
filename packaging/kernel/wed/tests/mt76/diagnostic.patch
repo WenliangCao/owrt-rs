@@ -1,0 +1,121 @@
+--- a/debugfs.c
++++ b/debugfs.c
+@@ -3,6 +3,9 @@
+  * Copyright (C) 2016 Felix Fietkau <nbd@nbd.name>
+  */
+ #include "mt76.h"
++#include "dma.h"
++#include <linux/slab.h>
++#include <linux/xarray.h>
+ 
+ static int
+ mt76_reg_set(void *data, u64 val)
+@@ -71,6 +74,99 @@
+ }
+ EXPORT_SYMBOL_GPL(mt76_queues_read);
+ 
++/* mt76 RX memory snapshot.
++ * Diagnostic-only page and token snapshot for controlled, one-shot sampling.
++ * Walking IDR under rx_token_lock is O(active RX tokens). Do not poll during
++ * packet latency measurements or concurrent reset/teardown.
++ */
++static unsigned int mt76_page_pool_dma_pages(struct page_pool *pool)
++{
++	unsigned long index;
++	struct page *page;
++	unsigned int count = 0;
++
++	rcu_read_lock();
++	xa_for_each(&pool->dma_mapped, index, page)
++		count++;
++	rcu_read_unlock();
++
++	return count;
++}
++
++static void mt76_rx_memory_tokens(struct mt76_dev *dev, unsigned int *rxwi,
++				  unsigned int *direct, size_t *rxwi_bytes)
++{
++	struct mt76_txwi_cache *t;
++	void *entry;
++	int id;
++
++	*rxwi = 0;
++	*direct = 0;
++	*rxwi_bytes = 0;
++	spin_lock_bh(&dev->rx_token_lock);
++	idr_for_each_entry(&dev->rx_token, entry, id) {
++		if (xa_pointer_tag(entry)) {
++			(*direct)++;
++			continue;
++		}
++		t = entry;
++		(*rxwi)++;
++		*rxwi_bytes += ksize(t);
++	}
++	spin_unlock_bh(&dev->rx_token_lock);
++}
++
++static int mt76_rx_memory_read(struct seq_file *s, void *data)
++{
++	struct mt76_dev *dev = dev_get_drvdata(s->private);
++	unsigned int rxwi_tokens, direct_tokens, cached_rxwi = 0;
++	size_t rxwi_bytes, cached_rxwi_bytes = 0;
++	struct mt76_txwi_cache *t;
++	int i;
++
++	mt76_rx_memory_tokens(dev, &rxwi_tokens, &direct_tokens, &rxwi_bytes);
++	spin_lock_bh(&dev->wed_lock);
++	list_for_each_entry(t, &dev->rxwi_cache, list) {
++		cached_rxwi++;
++		cached_rxwi_bytes += ksize(t);
++	}
++	spin_unlock_bh(&dev->wed_lock);
++
++	seq_printf(s, "rx_token_limit %u\n", dev->rx_token_size);
++	seq_printf(s, "rx_token_rxwi_count %u\n", rxwi_tokens);
++	seq_printf(s, "rx_token_rxwi_bytes %zu\n", rxwi_bytes);
++	seq_printf(s, "rx_token_direct_count %u\n", direct_tokens);
++	seq_printf(s, "rxwi_cache_count %u\n", cached_rxwi);
++	seq_printf(s, "rxwi_cache_bytes %zu\n", cached_rxwi_bytes);
++
++	for (i = 0; i < 2; i++) {
++		struct mt76_queue *q = &dev->q_rx[i ? MT_RXQ_BAND1 : MT_RXQ_MAIN];
++		struct page_pool *pool = READ_ONCE(q->page_pool);
++		u32 held, released, inflight;
++		unsigned int mapped = 0;
++
++		if (!q->ndesc || !pool)
++			continue;
++		held = READ_ONCE(pool->pages_state_hold_cnt);
++		released = atomic_read(&pool->pages_state_release_cnt);
++		inflight = held - released;
++		mapped = mt76_page_pool_dma_pages(pool);
++
++		seq_printf(s, "rx%u_ring_slots %d\n", i, q->ndesc);
++		seq_printf(s, "rx%u_queued %d\n", i, READ_ONCE(q->queued));
++		seq_printf(s, "rx%u_desc_bytes %zu\n", i,
++			   (size_t)q->ndesc * sizeof(*q->desc));
++		seq_printf(s, "rx%u_entry_alloc_bytes %zu\n", i,
++			   q->entry ? ksize(q->entry) : 0);
++		seq_printf(s, "rx%u_page_pool_size %u\n", i, pool->p.pool_size);
++		seq_printf(s, "rx%u_page_pool_inflight %u\n", i, inflight);
++		seq_printf(s, "rx%u_page_pool_dma_pages %u\n", i, mapped);
++		seq_printf(s, "rx%u_page_pool_alloc_cache %u\n", i,
++			   READ_ONCE(pool->alloc.count));
++	}
++	return 0;
++}
++
+ static int mt76_rx_queues_read(struct seq_file *s, void *data)
+ {
+ 	struct mt76_dev *dev = dev_get_drvdata(s->private);
+@@ -120,6 +216,8 @@
+ 		debugfs_create_blob("otp", 0400, dir, &dev->otp);
+ 	debugfs_create_devm_seqfile(dev->dev, "rx-queues", dir,
+ 				    mt76_rx_queues_read);
++	debugfs_create_devm_seqfile(dev->dev, "rx-memory", dir,
++				    mt76_rx_memory_read);
+ 
+ 	return dir;
+ }
