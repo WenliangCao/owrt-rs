@@ -9,6 +9,7 @@ const HEIGHT: usize = 298;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
+    Conntrack,
     Load,
     Interface,
     Wireless,
@@ -48,7 +49,7 @@ impl History {
             self.since = time;
             self.fill = (self.fill + 1).min(self.rows.len());
             let values = match mode {
-                Mode::Load => [x, y, z],
+                Mode::Load | Mode::Conntrack => [x, y, z],
                 // The counters use their *adjacent source* row, even if
                 // that row is below the watermark. A gap in the response
                 // has no predecessor; don't invent one across requests.

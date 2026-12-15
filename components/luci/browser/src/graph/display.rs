@@ -64,7 +64,7 @@ fn fixed(n: f64) -> String {
 
 // The unit boundary is strict (>1024, not >=). The bit value is based
 // on the rounded bytes, not on a second rounding of the original input.
-fn binary(mut value: f64) -> String {
+pub(super) fn binary(mut value: f64) -> String {
     let mut prefix = None;
     for unit in ['K', 'M', 'G', 'T', 'P', 'E'] {
         if value <= 1024.0 {
@@ -89,6 +89,7 @@ fn rate(n: f64) -> (String, String) {
 
 #[derive(Clone, Copy)]
 enum Scale<'a> {
+    Count,
     Load,
     Traffic,
     Signal(&'a str),
@@ -98,6 +99,7 @@ enum Scale<'a> {
 impl Scale<'_> {
     fn label(self, n: f64) -> String {
         match self {
+            Self::Count => n.floor().to_string(),
             Self::Load => fixed(n / 100.0),
             Self::Traffic => {
                 let (bits, bytes) = rate(n);
@@ -113,6 +115,7 @@ impl Scale<'_> {
 
     fn cell(self, target: &Element, n: f64, missing: bool) -> Result<(), JsValue> {
         let text = match self {
+            Self::Count => n.floor().to_string(),
             Self::Load => fixed(n / 100.0),
             Self::Traffic => {
                 let (bits, bytes) = rate(n);
@@ -147,7 +150,8 @@ pub(super) fn draw(root: &Element, mode: Mode, series: &History) -> Result<(), J
         for &(i, id) in lines {
             find(&svg, &format!("#{id}"))?.set_attribute("points", &series.points(i, ceiling))?;
             for (key, value) in ["cur", "avg", "peak"].into_iter().zip(info[i]) {
-                let cell = if mode == Mode::Load {
+                let cell = if matches!(mode, Mode::Load | Mode::Conntrack) {
+                    let id = if id == "other" { "otr" } else { id };
                     format!("#lb_{id}_{key}")
                 } else {
                     format!("#{id}_bw_{key}")
@@ -171,6 +175,7 @@ pub(super) fn draw(root: &Element, mode: Mode, series: &History) -> Result<(), J
             Scale::Load,
             &[(0, "load01"), (1, "load05"), (2, "load15")],
         ),
+        Mode::Conntrack => plot(0, Scale::Count, &[(0, "udp"), (1, "tcp"), (2, "other")]),
         Mode::Interface => plot(0, Scale::Traffic, &[(0, "rx"), (1, "tx")]),
         Mode::Wireless => {
             let view = root.closest("#view")?.ok_or(JsValue::NULL)?;

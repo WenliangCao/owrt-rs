@@ -187,6 +187,11 @@ impl Poll {
         matches!(next, Paused | PausedWaiting)
     }
 
+    // A multi-step reader must not start the next RPC after pause.
+    pub(super) fn receiving(&self) -> bool {
+        self.phase.get() == Phase::Waiting
+    }
+
     pub(super) fn finish(&self) -> bool {
         use Phase::*;
         let before = self.phase.get();

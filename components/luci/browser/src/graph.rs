@@ -1,5 +1,6 @@
 //! One sample cursor per displayed interface. Wireless signal and bitrate
 //! are projections of the same call. No radio credentials cross this API.
+mod connections;
 mod display;
 mod window;
 
@@ -18,7 +19,7 @@ fn find(scope: &Element, selector: &str) -> Result<Element, JsValue> {
 }
 
 fn panels(doc: &Document, view: &Element, mode: Mode) -> Result<Vec<Element>, JsValue> {
-    if mode == Mode::Load {
+    if matches!(mode, Mode::Load | Mode::Conntrack) {
         return Ok(vec![view.clone()]);
     }
     let Some(menu) = view.query_selector(".cbi-tabmenu")? else {
@@ -61,12 +62,13 @@ fn panels(doc: &Document, view: &Element, mode: Mode) -> Result<Vec<Element>, Js
 fn requests(mode: Mode, panels: &[Element]) -> Result<Vec<String>, JsValue> {
     let method = match mode {
         Mode::Load => "load",
+        Mode::Conntrack => "conntrack",
         Mode::Interface => "interface",
         Mode::Wireless => "wireless",
     };
     let mut calls = Vec::new();
     for (i, panel) in panels.iter().enumerate() {
-        let device = if mode == Mode::Load {
+        let device = if matches!(mode, Mode::Load | Mode::Conntrack) {
             String::new()
         } else {
             let name = panel.get_attribute("data-tab").ok_or(JsValue::NULL)?;
@@ -77,6 +79,9 @@ fn requests(mode: Mode, panels: &[Element]) -> Result<Vec<String>, JsValue> {
         };
         let id = i + 1;
         calls.push(format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"call","params":["00000000000000000000000000000000","luci","getRealtimeStats",{{"mode":"{method}"{device}}}]}}"#));
+    }
+    if mode == Mode::Conntrack {
+        calls.push(r#"{"jsonrpc":"2.0","id":2,"method":"call","params":["00000000000000000000000000000000","luci","getConntrackList",{}]}"#.into());
     }
     // The gateway caps requests at 128 entries and replies at 4 MiB.
     if mode == Mode::Load {
@@ -121,16 +126,33 @@ struct Screen {
     mode: Mode,
     poll: Rc<Poll>,
     bodies: Vec<String>,
+    connections: Option<Rc<connections::Table>>,
     plots: RefCell<Vec<(Element, History)>>,
 }
 
 impl Screen {
+    fn finish(&self, data: &[Option<Array>]) {
+        if !self.poll.finish() {
+            return;
+        }
+        for ((root, series), rows) in self.plots.borrow_mut().iter_mut().zip(data) {
+            if let Some(rows) = rows {
+                series.ingest(self.mode, rows.iter().filter_map(numbers));
+            }
+            let _ = display::draw(root, self.mode, series);
+        }
+    }
+
     fn tick(self: &Rc<Self>) {
         if self.bodies.is_empty() || !self.poll.request(false) {
             return;
         }
         let remaining = Cell::new(self.bodies.len());
-        let responses = RefCell::new(vec![None; self.plots.borrow().len()]);
+        let responses = RefCell::new(vec![
+            None;
+            self.plots.borrow().len()
+                + usize::from(self.connections.is_some())
+        ]);
         let screen = self.clone();
         let accept = Rc::new(move |code: u16, text: String| {
             let mut data = responses.borrow_mut();
@@ -149,13 +171,13 @@ impl Screen {
                 }
             }
             remaining.set(remaining.get() - 1);
-            if remaining.get() == 0 && screen.poll.finish() {
-                for ((root, series), rows) in screen.plots.borrow_mut().iter_mut().zip(data.iter())
+            if remaining.get() == 0 {
+                if let Some(table) = &screen.connections
+                    && screen.poll.receiving()
                 {
-                    if let Some(rows) = rows {
-                        series.ingest(screen.mode, rows.iter().filter_map(numbers));
-                    }
-                    let _ = display::draw(root, screen.mode, series);
+                    table.refresh(screen.clone(), data[0].take(), data[1].take());
+                } else {
+                    screen.finish(&data);
                 }
             }
         });
@@ -183,6 +205,7 @@ pub(super) fn attach(
 ) -> Result<impl FnMut() + use<>, JsValue> {
     let mode = match view.get_attribute("data-graph").as_deref() {
         Some("load") => Mode::Load,
+        Some("conntrack") => Mode::Conntrack,
         Some("interface") => Mode::Interface,
         Some("wireless") => Mode::Wireless,
         _ => return Err(JsValue::NULL),
@@ -205,7 +228,11 @@ pub(super) fn attach(
         display::initialize(doc, &root, width, &caption)?;
         plots.push((root, History::new(width)));
     }
+    let connections = (mode == Mode::Conntrack)
+        .then(|| connections::Table::attach(view))
+        .transpose()?;
     let screen = Rc::new(Screen {
+        connections,
         mode,
         poll,
         bodies,

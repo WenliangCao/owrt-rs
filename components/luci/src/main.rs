@@ -139,7 +139,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             .map_err(|_| Status::Unavailable);
     }
     let content = match route.path.as_str() {
-        graph::LOAD | graph::BANDWIDTH | graph::WIRELESS => {
+        graph::LOAD | graph::BANDWIDTH | graph::WIRELESS | graph::CONNECTIONS => {
             graph::render(&page, &route.path, &mut bus, &session)
         }
         "admin/status/routes" => routes::view(&page, &mut bus, &session, routes::Format::Text),

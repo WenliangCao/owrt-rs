@@ -247,6 +247,7 @@ impl Page<'_> {
                 | crate::graph::LOAD
                 | crate::graph::BANDWIDTH
                 | crate::graph::WIRELESS
+                | crate::graph::CONNECTIONS
         ) || crate::logs::Log::route(&route.path).is_some()
         {
             let _ = write!(

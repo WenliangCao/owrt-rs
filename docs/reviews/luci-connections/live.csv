@@ -1,0 +1,7 @@
+profile,side,tx_bytes,rx_bytes,tx_packets,rx_packets,rpc_bytes,rpc_packets,transfer,before,names,after,samples,polls,reverse
+stock,57,643,768,11,10,1411,21,1.38 KiB (21 Pkts.),192.0.2.8:80,workstation:WWW,192.0.2.8:80,17,4,0
+stock,native,643,768,11,10,1411,21,1.38 KiB (21 Pkts.),192.0.2.8:80,workstation:WWW,192.0.2.8:80,16,4,0
+stock,ref,643,768,11,10,1411,21,1.38 KiB (21 Pkts.),192.0.2.8:80,workstation:WWW,192.0.2.8:80,21,4,0
+v041,57,279,404,4,3,683,7,683 B (7 Pkts.),192.0.2.8:80,workstation:WWW,192.0.2.8:80,17,4,0
+v041,native,279,404,4,3,683,7,683 B (7 Pkts.),192.0.2.8:80,workstation:WWW,192.0.2.8:80,16,4,0
+v041,ref,279,404,4,3,683,7,683 B (7 Pkts.),192.0.2.8:80,workstation:WWW,192.0.2.8:80,21,4,0

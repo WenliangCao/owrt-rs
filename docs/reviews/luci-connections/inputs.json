@@ -1,0 +1,18 @@
+{
+  "flows": [
+    {"layer3":"ipv4","layer4":"udp","src":"192.0.2.60","dst":"198.51.100.18","sport":3202,"dport":53,"bytes":512,"packets":7},
+    {"layer3":"ipv4","layer4":"tcp","src":"127.0.0.1","dst":"127.0.0.1","sport":4200,"dport":9000,"bytes":90000,"packets":7},
+    {"layer3":"ipv6","layer4":"tcp","src":"::1","dst":"::1","sport":4201,"dport":9000,"bytes":100000,"packets":7},
+    {"layer3":"ipv4","layer4":"tcp","src":"192.0.2.8","dst":"203.0.113.9","sport":55432,"dport":443,"bytes":1048576,"packets":918},
+    {"layer3":"ipv6","layer4":"tcp","src":"2001:db8::9","dst":"2001:db8:1::10","sport":50443,"dport":443,"bytes":1024,"packets":18},
+    {"layer3":"ipv4","layer4":"icmp","src":"192.0.2.5","dst":"203.0.113.1","sport":null,"dport":null,"bytes":4096,"packets":7},
+    {"layer3":"ipv4","layer4":"tcp","src":"192.0.2.60","dst":"203.0.113.9","sport":1111,"dport":80,"bytes":1024,"packets":2},
+    {"layer3":"ipv6","layer4":"udp","src":"2001:db8:2::3","dst":"2001:db8::1","sport":53,"dport":5353,"bytes":0,"packets":0}
+  ],
+  "services": "# ignored\nprinter 53/tcp\ndomain 53/udp\nhttps 443/tcp\nhttp 80/tcp\nmdns 5353/udp\n",
+  "leases": {"dhcp_leases":[{"ipaddr":"192.0.2.8","hostname":"alpha"}],"dhcp6_leases":[{"ip6addr":"2001:db8::9","hostname":"beta"}]},
+  "dns": {"203.0.113.9":"secure.example","2001:db8:1::10":"v6.example","203.0.113.1":"misc.example","198.51.100.18":"resolver.example","2001:db8:2::3":"mdns.example"},
+  "hints": {"02:00:00:00:00:dd":{"name":"gateway","ipaddrs":["192.0.2.5"],"ip6addrs":[]},"02:00:00:00:00:ee":{"name":"client","ipaddrs":["192.0.2.60"]}},
+  "netdevs": {"lan2":{"mac":"02:00:00:00:00:dd","ipaddrs":[],"ip6addrs":[{"address":"2001:db8::1"}]}},
+  "stats": {"root":[[100,0,17,2],[101,5,18,7],[102,9,12,2]],"empty":[],"single":[[100,34,31,17,99]],"zero":[[99,0,0,0,0],[100,0,0,0,0],[101,0,0,0,0]]}
+}

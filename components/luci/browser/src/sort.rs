@@ -94,6 +94,9 @@ fn apply(table: &Element, col: u32, desc: bool) -> Result<(), JsValue> {
         }
     }
     let nodes = table.query_selector_all("tr:not(.table-titles):not(.placeholder)")?;
+    // UITable sorts tuple-valued cells as String([raw, label]).
+    // Equal byte counts therefore still compare their packet counts.
+    let pairs = table.has_attribute("data-sort-pairs");
     let mut data = Vec::new();
     for i in 0..nodes.length() {
         if let Some(row) = nodes.item(i).and_then(|r| r.dyn_into::<Element>().ok()) {
@@ -101,9 +104,10 @@ fn apply(table: &Element, col: u32, desc: bool) -> Result<(), JsValue> {
                 .children()
                 .item(col)
                 .and_then(|cell| cell.dyn_into::<HtmlElement>().ok())
-                .map(|v| {
-                    v.get_attribute("data-value")
-                        .unwrap_or_else(|| v.inner_text())
+                .map(|v| match v.get_attribute("data-value") {
+                    Some(n) if pairs => format!("{n},{}", v.text_content().unwrap_or_default()),
+                    Some(n) => n,
+                    None => v.inner_text(),
                 })
                 .unwrap_or_default();
             data.push((JsValue::from_str(&key(&value)), row));
