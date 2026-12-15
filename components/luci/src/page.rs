@@ -11,23 +11,7 @@ use crate::menu::{Node, Route};
 use std::fmt::Write as _;
 use std::io::Read as _;
 
-pub fn escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
-        out.push_str(match c {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            '\'' => "&#39;",
-            _ => {
-                out.push(c);
-                continue;
-            }
-        });
-    }
-    out
-}
+pub use crate::html::escape;
 
 pub struct Page<'a> {
     pub requested_path: &'a str,

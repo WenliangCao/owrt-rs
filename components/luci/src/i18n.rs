@@ -125,7 +125,9 @@ impl Catalog {
     }
 
     pub fn tr<'a>(&'a self, text: &'a str) -> &'a str {
-        let id = key(text);
+        // The LuCI browser hashes a trimmed msgid but keeps the original
+        // text on a miss (notably the verdict map separator " or ").
+        let id = key(text.trim());
         self.tables
             .iter()
             .find_map(|table| table.lookup(id))
@@ -143,12 +145,26 @@ impl Catalog {
     /// Match the installed en and zh-cn catalogues without evaluating
     /// their plural expressions as code.
     pub fn plural<'a>(&'a self, count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+        self.plural_context(count, singular, plural, "")
+    }
+
+    pub fn plural_context<'a>(
+        &'a self,
+        count: usize,
+        singular: &'a str,
+        plural: &'a str,
+        context: &str,
+    ) -> &'a str {
         let one_form = self
             .tables
             .iter()
             .any(|t| t.lookup(0) == Some("nplurals=1; plural=0;"));
         let index = usize::from(!one_form && count != 1);
-        let id = key(&format!("{singular}\u{2}{index}"));
+        let id = if context.is_empty() {
+            key(&format!("{singular}\u{2}{index}"))
+        } else {
+            key(&format!("{context}\u{1}{singular}\u{2}{index}"))
+        };
         self.tables
             .iter()
             .find_map(|table| table.lookup(id))

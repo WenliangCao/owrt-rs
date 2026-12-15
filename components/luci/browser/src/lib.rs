@@ -5,7 +5,10 @@
 #![forbid(unsafe_code)]
 
 mod changes;
+mod firewall;
 mod graph;
+#[path = "../../src/html.rs"]
+mod html;
 mod logs;
 mod processes;
 mod sort;
@@ -127,6 +130,7 @@ pub fn start() -> Result<(), JsValue> {
     changes::activate(&doc)?;
     tooltip::activate(&doc)?;
     processes::activate(&doc)?;
+    firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {
         tabs::attach(&window, route)?;
     }

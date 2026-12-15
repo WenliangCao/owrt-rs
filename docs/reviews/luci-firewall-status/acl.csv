@@ -1,0 +1,7 @@
+root,mode,login,view,unknown_source,nft_status,cgi_exit,ruleset
+stock,allowed,302,200,400,200,0,present
+stock,deny-entry,302,200,400,403,255,absent
+stock,deny-command,302,200,400,403,255,absent
+v041,allowed,302,200,400,200,0,present
+v041,deny-entry,302,200,400,403,255,absent
+v041,deny-command,302,200,400,403,255,absent

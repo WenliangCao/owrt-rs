@@ -4,39 +4,10 @@
 use super::{FACILITIES, LEVELS, Log};
 use crate::bus::{Call, string};
 use crate::cgi::{Request, Response, Status};
+use crate::direct::Read;
+pub(super) use crate::direct::WRAPPER;
 use crate::session::Session;
 use owrt_ubus::json::Json;
-use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
-use std::process::Command;
-
-pub(super) const WRAPPER: &str = "/usr/libexec/syslog-wrapper";
-const KERNEL: &str = "/bin/dmesg%20-r";
-
-fn stream(session: &Session, log: Log) -> Result<Response, Status> {
-    let command = match log {
-        Log::Kernel => KERNEL,
-        Log::System => WRAPPER,
-    };
-    // One fixed record smaller than PIPE_BUF. The session never appears
-    // in argv, browser markup, a filesystem object, or the environment.
-    let form = format!("sessionid={}&command={command}&stderr=0", session.id);
-    let (reader, mut writer) = io::pipe().map_err(|_| Status::Unavailable)?;
-    writer
-        .write_all(form.as_bytes())
-        .map_err(|_| Status::Unavailable)?;
-    drop(writer);
-    let _ = Command::new("/www/cgi-bin/cgi-exec")
-        .env_clear()
-        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-        .env("SCRIPT_NAME", "/cgi-bin/cgi-exec")
-        .env("REQUEST_METHOD", "POST")
-        .env("CONTENT_TYPE", "application/x-www-form-urlencoded")
-        .env("CONTENT_LENGTH", form.len().to_string())
-        .stdin(reader)
-        .exec();
-    Err(Status::Unavailable)
-}
 
 // Ship only timestamp and display text. Even log messages containing HTML
 // are JSON strings here and become a textarea value in the browser.
@@ -109,9 +80,9 @@ impl Log {
                 if stat.get("path").and_then(Json::as_str) != Some(WRAPPER) {
                     return Err(Status::Unavailable);
                 }
-                stream(session, self)
+                Read::SystemLog.stream(session)
             }
-            (Log::Kernel, Some("kernel")) => stream(session, self),
+            (Log::Kernel, Some("kernel")) => Read::KernelLog.stream(session),
             _ => Err(Status::Bad),
         }
     }

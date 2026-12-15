@@ -10,8 +10,11 @@ mod bus;
 mod cgi;
 mod changes;
 mod config;
+mod direct;
+mod firewall;
 mod gateway;
 mod graph;
+mod html;
 mod i18n;
 mod logs;
 mod menu;
@@ -111,6 +114,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if !route.allowed {
         return Err(Status::Forbidden);
     }
+    if route.path == firewall::NFT && req.method == "POST" {
+        return firewall::read(&mut bus, &session, req);
+    }
     let log = logs::Log::route(&route.path);
     if let Some(log) = log
         && req.method == "POST"
@@ -139,6 +145,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             .map_err(|_| Status::Unavailable);
     }
     let content = match route.path.as_str() {
+        firewall::NFT => firewall::view(&page, &session),
         graph::LOAD | graph::BANDWIDTH | graph::WIRELESS | graph::CONNECTIONS => {
             graph::render(&page, &route.path, &mut bus, &session)
         }

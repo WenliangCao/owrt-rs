@@ -1,0 +1,101 @@
+//! A closed set of cgi-io reads. Never accept an executable, path,
+//! command suffix or session ID from a form. Exec rather than spawn so
+//! uhttpd still owns the timeout and a single streaming response.
+use crate::{
+    cgi::{Response, Status},
+    session::Session,
+};
+use std::io::{self, Write};
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+
+pub const WRAPPER: &str = "/usr/libexec/syslog-wrapper";
+#[derive(Clone, Copy)]
+pub enum Stack {
+    V4,
+    V6,
+}
+#[derive(Clone, Copy)]
+pub enum Save {
+    Standard,
+    Legacy,
+}
+#[derive(Clone, Copy)]
+pub enum Read {
+    SystemLog,
+    KernelLog,
+    Ruleset,
+    Save(Stack, Save),
+}
+impl Stack {
+    pub fn legacy_path(self) -> &'static str {
+        match self {
+            Self::V4 => "/usr/sbin/iptables-legacy-save",
+            Self::V6 => "/usr/sbin/ip6tables-legacy-save",
+        }
+    }
+}
+impl Read {
+    fn encoded(self) -> &'static str {
+        match self {
+            Self::SystemLog => WRAPPER,
+            Self::KernelLog => "/bin/dmesg%20-r",
+            Self::Ruleset => "/usr/sbin/nft%20--terse%20--json%20list%20ruleset",
+            Self::Save(family, Save::Legacy) => family.legacy_path(),
+            Self::Save(Stack::V4, Save::Standard) => "/usr/sbin/iptables-save",
+            Self::Save(Stack::V6, Save::Standard) => "/usr/sbin/ip6tables-save",
+        }
+    }
+    pub fn stream(self, session: &Session) -> Result<Response, Status> {
+        let command = self.encoded();
+        // One fixed record smaller than PIPE_BUF. The session never appears
+        // in argv, browser markup, a filesystem object, or the environment.
+        let form = format!("sessionid={}&command={command}&stderr=0", session.id);
+        let (reader, mut writer) = io::pipe().map_err(|_| Status::Unavailable)?;
+        writer
+            .write_all(form.as_bytes())
+            .map_err(|_| Status::Unavailable)?;
+        drop(writer);
+        let _ = Command::new("/www/cgi-bin/cgi-exec")
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("SCRIPT_NAME", "/cgi-bin/cgi-exec")
+            .env("REQUEST_METHOD", "POST")
+            .env("CONTENT_TYPE", "application/x-www-form-urlencoded")
+            .env("CONTENT_LENGTH", form.len().to_string())
+            .stdin(reader)
+            .exec();
+        Err(Status::Unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn commands_do_not_use_form_values_as_argv() {
+        for (source, cmd) in [
+            (Read::SystemLog, "/usr/libexec/syslog-wrapper"),
+            (Read::KernelLog, "/bin/dmesg -r"),
+            (Read::Ruleset, "/usr/sbin/nft --terse --json list ruleset"),
+            (
+                Read::Save(Stack::V4, Save::Standard),
+                "/usr/sbin/iptables-save",
+            ),
+            (
+                Read::Save(Stack::V6, Save::Standard),
+                "/usr/sbin/ip6tables-save",
+            ),
+            (
+                Read::Save(Stack::V4, Save::Legacy),
+                "/usr/sbin/iptables-legacy-save",
+            ),
+            (
+                Read::Save(Stack::V6, Save::Legacy),
+                "/usr/sbin/ip6tables-legacy-save",
+            ),
+        ] {
+            assert_eq!(source.encoded(), cmd.replace(' ', "%20"));
+        }
+    }
+}
