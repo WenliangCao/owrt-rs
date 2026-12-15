@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* PID 1 for the disposable two-CPU ARM64 guest. */
+#define _GNU_SOURCE
+#include <sched.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -64,6 +66,10 @@ static void test(unsigned int coherent)
 			action("recover");
 			CHECK(mappings() == baseline + 259);
 		}
+		if (cycle) {
+			action("failed-stop");
+			CHECK(mappings() == baseline + 259);
+		}
 		action("detach");
 		CHECK(mappings() == baseline);
 	}
@@ -77,6 +83,10 @@ int main(void)
 	if (getpid() != 1)
 		return 1;
 	setbuf(stdout, NULL);
+	cpu_set_t cpus;
+	CPU_ZERO(&cpus);
+	CPU_SET(0, &cpus);
+	CHECK(!sched_setaffinity(0, sizeof(cpus), &cpus));
 	CHECK(!mount("sysfs", "/sys", "sysfs", 0, NULL));
 	CHECK(!mount("debugfs", "/debug", "debugfs", 0, NULL));
 	CHECK(!chdir("/debug/dma-api"));

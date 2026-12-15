@@ -8,6 +8,8 @@
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/irq_work.h>
+#include <linux/ktime.h>
+#include <linux/smp.h>
 #include <linux/mfd/syscon.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -39,6 +41,8 @@ static bool full;
 static unsigned int received, sent, callbacks, irqs, tail, maps, fail_map;
 static size_t idle_pages, peak_pages;
 static DECLARE_COMPLETION(idle);
+static DECLARE_COMPLETION(in_tasklet);
+static bool fail_reset, stopping_irq, hold_rx, race_callback;
 static struct {
 	void *buf;
 	dma_addr_t dma;
@@ -177,13 +181,34 @@ static void inject_irq(struct irq_work *work)
 
 /* In this fixture the CPU stands in for hardware. Bracket this access with
  * the DMA API, including in the non-coherent configuration. */
+static void deliver(struct mtk_wed_mcu_hdr hdr)
+{
+	struct mtk_wed_wo_queue_desc *desc;
+	dma_addr_t dma;
+	u32 payload[] = { 1, 123, 456, 789, 123, 1 };
+	u8 *ptr;
+	const size_t len = ALIGN(MTK_WED_WO_CMD_LEN, ARCH_DMA_MINALIGN);
+
+	tail = (tail + 1) & 255;
+	desc = &ring[1][tail];
+	WARN_ON(le32_to_cpu(desc->ctrl) != (0x40000000 | (1504U << 16)));
+	dma = le32_to_cpu(desc->buf0);
+	ptr = lookup(dma, DMA_FROM_DEVICE);
+	hdr.length = cpu_to_le16(sizeof(hdr) + sizeof(payload));
+	dma_sync_single_for_cpu(hw.dev, dma, len, DMA_FROM_DEVICE);
+	memcpy(ptr, &hdr, sizeof(hdr));
+	memcpy(ptr + sizeof(hdr), payload, sizeof(payload));
+	dma_sync_single_for_device(hw.dev, dma, len, DMA_FROM_DEVICE);
+	WRITE_ONCE(desc->ctrl, cpu_to_le32(0xc0000000 | (56U << 16)));
+	regs[0x10 / 4] = 2;
+}
+
 static void transmit(void)
 {
 	struct mtk_wed_wo_queue_desc *desc;
 	struct mtk_wed_mcu_hdr hdr;
 	dma_addr_t dma;
 	u32 index = regs[0x28 / 4];
-	u32 payload[] = { 1, 123, 456, 789, 123, 1 };
 	u8 *ptr;
 	const size_t len = ALIGN(MTK_WED_WO_CMD_LEN, ARCH_DMA_MINALIGN);
 
@@ -203,20 +228,9 @@ static void transmit(void)
 	if (!(le16_to_cpu(hdr.flag) & MTK_WED_WARP_CMD_FLAG_NEED_RSP))
 		return;
 	WARN_ON(!hdr.seq || !(regs[0x18 / 4] & 2));
-	tail = (tail + 1) & 255;
-	desc = &ring[1][tail];
-	WARN_ON(le32_to_cpu(desc->ctrl) != (0x40000000 | (1504U << 16)));
-	dma = le32_to_cpu(desc->buf0);
-	ptr = lookup(dma, DMA_FROM_DEVICE);
-	hdr.length = cpu_to_le16(sizeof(hdr) + sizeof(payload));
 	hdr.flag = cpu_to_le16(MTK_WED_WARP_CMD_FLAG_RSP);
-	dma_sync_single_for_cpu(hw.dev, dma, len, DMA_FROM_DEVICE);
-	memcpy(ptr, &hdr, sizeof(hdr));
-	memcpy(ptr + sizeof(hdr), payload, sizeof(payload));
-	dma_sync_single_for_device(hw.dev, dma, len, DMA_FROM_DEVICE);
-	WRITE_ONCE(desc->ctrl, cpu_to_le32(0xc0000000 | (56U << 16)));
+	deliver(hdr);
 	received++;
-	regs[0x10 / 4] = 2;
 	WARN_ON(!irq_work_queue(&kick));
 }
 
@@ -226,6 +240,8 @@ static int reg_write(struct regmap *r, u32 reg, u32 value)
 
 	if (r == hw.regs)
 		return 0;
+	if (base == cpu && reg == 0x50 && !(value & 32) && fail_reset)
+		return -EIO;
 	WARN_ON(reg >= sizeof(regs));
 	WRITE_ONCE(base[reg / 4], value);
 	if (base != regs)
@@ -248,6 +264,17 @@ static int reg_read(struct regmap *r, u32 reg, u32 *value)
 		return 0;
 	}
 	WARN_ON(reg >= sizeof(regs));
+	if (base == regs && reg == 0x10 && READ_ONCE(hold_rx)) {
+		ktime_t limit = ktime_add_ms(ktime_get(), 1000);
+
+		WARN_ON(!in_serving_softirq() || raw_smp_processor_id() != 1);
+		complete(&in_tasklet);
+		while (!smp_load_acquire(&stopping_irq)) {
+			if (WARN_ON(ktime_after(ktime_get(), limit)))
+				break;
+			cpu_relax();
+		}
+	}
 	*value = READ_ONCE(base[reg / 4]);
 	return 0;
 }
@@ -255,7 +282,12 @@ static int reg_read(struct regmap *r, u32 reg, u32 *value)
 static void update(struct mtk_wed_device *d, struct mtk_wed_wo_rx_stats *report)
 {
 	WARN_ON(d != &dev || le32_to_cpu(report->rx_byte_cnt) != 789);
-	callbacks++;
+	if (READ_ONCE(hold_rx)) {
+		WARN_ON(!in_serving_softirq() || !READ_ONCE(stopping_irq));
+		WRITE_ONCE(race_callback, true);
+	} else {
+		callbacks++;
+	}
 }
 
 static struct device_node nodes[4];
@@ -316,7 +348,11 @@ static int get_fw(const struct firmware **out, const char *name, struct device *
 #define iounmap(p) ((void)(p))
 #define memcpy_toio(dst,src,len) ((void)(src))
 #define request_irq(num,fn,flags,name,ctx) request_irq(num,fn,flags,name,owner = (ctx))
-#define free_irq(num,ctx) do { free_irq(num,ctx); owner = NULL; } while (0)
+#define free_irq(num,ctx) do { \
+	smp_store_release(&stopping_irq, true); \
+	free_irq(num,ctx); \
+	owner = NULL; \
+} while (0)
 #define request_firmware get_fw
 #define release_firmware(fw) ((void)(fw))
 #include "wed_rs/wo/bridge.c"
@@ -349,6 +385,42 @@ static int command(void)
 	return 0;
 }
 
+static void interrupt_peer(void *unused)
+{
+	WARN_ON(!in_hardirq() || raw_smp_processor_id() != 1);
+	WARN_ON(generic_handle_irq(irq));
+}
+
+static void failed_stop(void)
+{
+	struct wo_linux *held = owner;
+	struct mtk_wed_mcu_hdr event = { .cmd = MTK_WED_WO_EVT_RXCNT_INFO };
+
+	WARN_ON(!irq_has_action(irq));
+	irq_work_sync(&kick);
+	fail_reset = true;
+	stopping_irq = false;
+	race_callback = false;
+	WRITE_ONCE(hold_rx, true);
+	reinit_completion(&in_tasklet);
+	deliver(event);
+	WARN_ON(smp_call_function_single(1, interrupt_peer, NULL, false));
+	WARN_ON(!wait_for_completion_timeout(&in_tasklet, HZ));
+	/* CPU1 is in the tasklet, before it can call into mt76. Let it finish
+	 * only when CPU0 enters free_irq. tasklet_kill must drain the callback
+	 * before stop can return, even though the reset did not take effect. */
+	WARN_ON(mtk_wed_wo_stop_cpu(hw.wed_wo));
+	WARN_ON(!READ_ONCE(race_callback) || irq_has_action(irq));
+	WARN_ON(held->tasklet.state || owner || regs[0x18 / 4]);
+	hw.wed_dev = NULL;
+	mtk_wed_wo_deinit(&hw);
+	WARN_ON(!hw.wed_wo || !ring[0] || !ring[1]);
+	WARN_ON(wed_wo_tx_count(&hw) != 1 || wed_wo_tx_peak(&hw) != 255);
+	WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, NULL, 0, false) != -ENODEV);
+	WRITE_ONCE(hold_rx, false);
+	fail_reset = false;
+}
+
 static int action(const char *text, const struct kernel_param *kp)
 {
 	unsigned int i;
@@ -372,7 +444,9 @@ static int action(const char *text, const struct kernel_param *kp)
 		memset(regs, 0, sizeof(regs));
 		reinit_completion(&idle);
 		tail = 0;
+		hw.wed_dev = &dev;
 		WARN_ON(mtk_wed_wo_init(&hw));
+		WARN_ON(wed_wo_tx_count(&hw) != 1 || wed_wo_tx_peak(&hw) != 1);
 		idle_pages = fragment_pages();
 	} else if (sysfs_streq(text, "request")) {
 		for (i = 0; i < 512; i++)
@@ -382,6 +456,7 @@ static int action(const char *text, const struct kernel_param *kp)
 		for (i = 0; i < 255; i++)
 			WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
 		WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false) != -ENOMEM);
+		WARN_ON(wed_wo_tx_count(&hw) != 255 || wed_wo_tx_peak(&hw) != 255);
 		peak_pages = fragment_pages();
 	} else if (sysfs_streq(text, "scatter")) {
 		/* A 32 KiB backing page fits 21 frames. Leave one fragment of
@@ -403,10 +478,13 @@ static int action(const char *text, const struct kernel_param *kp)
 		regs[0x3c / 4] = regs[0x28 / 4];
 		WARN_ON(command());
 		WARN_ON(fragment_pages() != idle_pages || cached_pages());
+	} else if (sysfs_streq(text, "failed-stop")) {
+		failed_stop();
 	} else if (sysfs_streq(text, "detach")) {
 		irq_work_sync(&kick);
 		WARN_ON(!mtk_wed_wo_stop_cpu(hw.wed_wo));
 		mtk_wed_wo_deinit(&hw);
+		WARN_ON(wed_wo_tx_count(&hw) || wed_wo_tx_peak(&hw));
 		WARN_ON(fragment_pages() || hw.wed_wo || ring[0] || ring[1]);
 	} else {
 		return -EINVAL;
