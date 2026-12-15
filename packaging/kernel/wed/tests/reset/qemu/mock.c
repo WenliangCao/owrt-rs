@@ -8,6 +8,7 @@
 #include <linux/debug_locks.h>
 #include <linux/delay.h>
 #include <linux/idr.h>
+#include <linux/skbuff.h>
 #include <linux/module.h>
 #include <linux/rtnetlink.h>
 #include <linux/workqueue.h>
@@ -23,7 +24,7 @@ MODULE_LICENSE("GPL");
 
 enum { MT76_RESET, MT76_REMOVED, MT76_STATE_INITIALIZED, MT76_STATE_WED_RESET,
        MT76_STATE_RUNNING, MT76_STATE_MCU_RUNNING, MT76_MCU_RESET };
-enum { MT_BAND1 = 1, MT_BAND2, __MT_MAX_BAND, MT_TXQ_PSD, __MT_TXQ_MAX = 2, __MT_MCUQ_MAX = 2 };
+enum { MT_BAND1 = 1, MT_BAND2, __MT_MAX_BAND, MT_TXQ_PSD, __MT_TXQ_MAX = 2, __MT_MCUQ_MAX = 3 };
 enum { MT_INT_RX_DONE_MCU = 1, MT_INT_TX_DONE_MCU = 2, MT_INT_MCU_CMD = 4,
        MT_INT_BAND0_RX_DONE = 8, MT_INT_BAND1_RX_DONE = 16,
        MT_INT_TX_DONE_BAND0 = 32, MT_INT_TX_DONE_BAND1 = 64 };
@@ -40,7 +41,10 @@ struct mtk_wed_device {
 	bool active;
 	struct { u16 token_start; } wlan;
 };
+struct mt76_queue_buf { dma_addr_t addr; int len; };
+struct mt76_dev;
 struct mt76_queue {
+	spinlock_t lock;
 	bool data, txfree, blocked;
 	int ndesc, queued, wed_regs, head;
 	u16 flags;
@@ -63,7 +67,19 @@ struct mt76_phy {
 struct mt76_dev {
 	struct mt76_phy phy;
 	struct mutex mutex;
-	struct { wait_queue_head_t wait; } mcu;
+	struct {
+		wait_queue_head_t wait;
+		struct sk_buff_head res_q;
+		struct mutex mutex;
+		int timeout;
+	} mcu;
+	const struct mt76_mcu_ops {
+		int (*mcu_skb_prepare_msg)(struct mt76_dev *, struct sk_buff *, int, int *);
+		int (*mcu_skb_send_msg)(struct mt76_dev *, struct sk_buff *, int, int *);
+		int (*mcu_parse_response)(struct mt76_dev *, int, struct sk_buff *, int);
+		int max_retry;
+	} *mcu_ops;
+	atomic_t bus_hung;
 	struct { int idx; } global_wcid;
 	struct mt76_mmio mmio;
 	struct mt76_phy *phys[__MT_MAX_BAND];
@@ -143,6 +159,16 @@ static struct {
 	int napi_on, parked, unparked, resumed, restarted, firmware, txfree;
 } actions;
 
+/* Capture the first stop or queue cleanup independently of the fake radio. */
+static atomic_t stop_seen, tx_posted;
+static struct work_struct overlap;
+static int join_mcu(void);
+
+static void first_stop(void)
+{
+	atomic_set(&stop_seen, 1);
+}
+
 static int __maybe_unused wait_idle(unsigned int budget)
 {
 	WARN_ON(budget != 1000 || !actions.disabled || !actions.stopped);
@@ -158,6 +184,7 @@ static void reset_wed(void)
 
 static void cleanup_queue(struct mt76_queue *q)
 {
+	first_stop();
 	if (wed->active && (!actions.stopped || !actions.reset || !actions.disabled ||
 			    wed->last_error || (q && q->data && q->queued)))
 		actions.unsafe_drain++;
@@ -211,11 +238,11 @@ static u32 hif1_ofs __maybe_unused;
 #define mt7915_irq_enable(dev, mask) do { actions.irq_on = (mask); } while (0)
 #define mt7915_irq_disable(dev, mask) do { actions.irq_on &= ~(mask); } while (0)
 #define mt7915_dma_enable(dev, reset) mt7915_dma_start(dev, reset, true)
-#define mt7915_dma_disable(dev, force) ((void)actions.disabled++)
-#define mt7915_wfsys_reset(dev) ((void)0)
+#define mt7915_dma_disable(dev, force) (first_stop(), (void)actions.disabled++)
+#define mt7915_wfsys_reset(dev) first_stop()
 #define mtk_wed_device_active(w) ((w)->active)
 #define mtk_wed_device_error(w) READ_ONCE((w)->last_error)
-#define mtk_wed_device_stop(w) ((void)actions.stopped++)
+#define mtk_wed_device_stop(w) (first_stop(), (void)actions.stopped++)
 #define mtk_wed_device_start(w, mask) start_wed(mask)
 #define mtk_wed_device_dma_reset(w) reset_wed()
 #define mtk_wed_device_detach(w) detach_wed()
@@ -275,6 +302,24 @@ static bool mt7915_wait_reset_state(struct mt7915_dev *d, int state)
 #define mtk_wed_device_rro_rx_ring_setup(...) ((void)0)
 #define mtk_wed_device_msdu_pg_rx_ring_setup(...) ((void)0)
 #define mtk_wed_device_ind_rx_ring_setup(...) ((void)0)
+enum mt76_mcuq_id { MT_MCUQ_WM, MT_MCUQ_WA, MT_MCUQ_FWDL };
+#define MCU_CMD(name) 1
+#define mt76_is_mmio(m) true
+#define mt76_is_sdio(m) false
+#define mt7915_mcu_set_timeout(...) ((void)0)
+#define mt76_tx_queue_skb_raw(d, ...) mt76_dma_tx_queue_skb_raw(&(d)->mt76, __VA_ARGS__)
+#undef dma_map_single
+#define dma_map_single(...) join_mcu()
+#define dma_mapping_error(d, addr) ((addr) == 0)
+#define mt76_dma_add_buf(d, q, b, n, info, skb, t) record_tx((b), (skb))
+#define mt76_dma_kick_queue(d, q) ((void)0)
+static int record_tx(struct mt76_queue_buf *buf, struct sk_buff *skb)
+{
+	WARN_ON(buf->addr != 1);
+	consume_skb(skb);
+	atomic_inc(&tx_posted);
+	return 0;
+}
 #include "callers.h"
 #undef wait_for_completion_timeout
 
@@ -289,6 +334,8 @@ static void setup(enum failure injection)
 	spin_lock_init(&mmio->irq_lock);
 	spin_lock_init(&radio.mt76.token_lock);
 	mutex_init(&radio.mt76.mutex);
+	mutex_init(&radio.mt76.mcu.mutex);
+	skb_queue_head_init(&radio.mt76.mcu.res_q);
 	init_waitqueue_head(&radio.mt76.mcu.wait);
 	idr_init(&radio.mt76.token);
 	init_waitqueue_head(&radio.mt76.tx_wait);
@@ -343,7 +390,7 @@ static int request(void)
 
 static int handshake(void)
 {
-	int i;
+	int stale_count = 0, i;
 
 	setup(NONE);
 	for (i = 0; i < 128; i++) {
@@ -353,9 +400,10 @@ static int handshake(void)
 		CHECK(!request() && !wlan_result);
 		/* Original reset_complete unconditionally primes the next call. */
 		CHECK(stale == !CANDIDATE);
+		stale_count += stale;
 	}
-	pr_info("WED recovery candidate=%d stale completions=%u/128\n",
-		CANDIDATE, stale ? 128 : 0);
+	pr_info("WED recovery candidate=%d stale completions=%d/128\n",
+		CANDIDATE, stale_count);
 #if CANDIDATE
 	injected_status = -EIO;
 	CHECK(request() == -EIO && wlan_result == -EIO);
@@ -549,6 +597,83 @@ static int txfree(void)
 	return 0;
 }
 
+/* Pause the real raw MCU send just after the RESET check. A competing
+ * reset must either join this sender or start touching the old queues.
+ * The diagnostic 6.12 guest is non-RT. Inspect its actual mutex waiters
+ * under wait_lock, so the ordering proof doesn't depend on sleep duration.
+ */
+static int overlap_case;
+static bool waited;
+
+static void race_reset(struct work_struct *work)
+{
+	if (overlap_case == 2)
+		mt7915_dma_cleanup(&radio);
+	else
+		mt7915_mac_reset_work(&radio.reset_work);
+}
+
+static int join_mcu(void)
+{
+	struct mutex *lock = &radio.mt76.mcu.mutex;
+	int i;
+
+	lockdep_assert_held(lock);
+	schedule_work(&overlap);
+	for (i = 0; i < 2000; i++) {
+		raw_spin_lock_irq(&lock->wait_lock);
+		waited = !list_empty(&lock->wait_list);
+		raw_spin_unlock_irq(&lock->wait_lock);
+		if (waited || atomic_read(&stop_seen))
+			break;
+		usleep_range(200, 500);
+	}
+	WARN_ON(i == 2000 || waited != CANDIDATE ||
+		atomic_read(&stop_seen) != !CANDIDATE);
+	return 1;
+}
+
+static int concurrent_send(void)
+{
+	static const struct mt76_mcu_ops ops = {
+		.mcu_skb_send_msg = mt7915_mcu_send_message,
+	};
+	unsigned int joined = 0;
+	struct mt76_dev *m = &radio.mt76;
+	struct mt76_queue *q = &m->q_rx[3];
+
+	INIT_WORK(&overlap, race_reset);
+	for (overlap_case = 0; overlap_case < 3; overlap_case++) {
+		struct sk_buff *skb = alloc_skb(128, GFP_KERNEL);
+
+		CHECK(skb);
+		skb_put_zero(skb, 64);
+		setup(NONE);
+		m->mcu_ops = &ops;
+		m->q_mcu[MT_MCUQ_WM] = q;
+		q->queued = 0;
+		spin_lock_init(&q->lock);
+		radio.recovery.state = MT_MCU_CMD_STOP_DMA;
+		radio.recovery.restart = overlap_case == 1;
+		atomic_set(&tx_posted, 0);
+		atomic_set(&stop_seen, 0);
+		CHECK(!mt76_mcu_skb_send_and_get_msg(m, skb, 0, false, NULL));
+		flush_work(&overlap);
+		CHECK(atomic_read(&tx_posted) == 1 && atomic_read(&stop_seen));
+		CHECK(waited == CANDIDATE);
+		joined += waited;
+		if (CANDIDATE && overlap_case == 2) {
+			skb = alloc_skb(128, GFP_KERNEL);
+			CHECK(skb);
+			CHECK(mt76_mcu_skb_send_and_get_msg(m, skb, 0, false, NULL) == -ENOMEM);
+			CHECK(atomic_read(&tx_posted) == 1);
+		}
+	}
+	pr_info("WED MCU joined before stop candidate=%d count=%u/3\n",
+		CANDIDATE, joined);
+	return 0;
+}
+
 static int __init start(void)
 {
 	INIT_WORK(&worker, wlan_worker);
@@ -557,6 +682,7 @@ static int __init start(void)
 	CHECK(!recovery());
 	CHECK(!restart());
 	CHECK(!txfree());
+	CHECK(!concurrent_send());
 	CHECK(debug_locks);
 	return 0;
 }

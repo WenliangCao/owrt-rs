@@ -4,6 +4,7 @@ set -eu
 linux=$(realpath "${1:?ARM64 debug guest kernel from tests/qemu/kernel.sh}")
 mt=$(realpath "${2:?OpenWrt-patched mt76 before WED overlays}")
 cd "$(dirname "$0")"
+(cd "$mt" && sha256sum --quiet --check -) < ../../../mt76.sha256
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cc -O2 -static -Wall -Werror init.c -o "$out/init"

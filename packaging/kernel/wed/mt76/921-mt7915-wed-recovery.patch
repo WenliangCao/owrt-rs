@@ -305,7 +305,28 @@ diff --git a/mt7915/mt7915.h b/mt7915/mt7915.h
  	} recovery;
  
  	/* protects coredump data */
-@@ -460,6 +464,8 @@
+@@ -397,6 +401,20 @@
+ 	return phy->priv;
+ }
+ 
++/* Sleepable reset/removal callers only. The raw MCU DMA path tests
++ * MT76_MCU_RESET before mapping the skb. Join any send that passed that
++ * test before the reset bit was set, including FE-triggered SER.
++ */
++static inline void mt7915_block_mcu(struct mt7915_dev *dev)
++{
++	set_bit(MT76_MCU_RESET, &dev->mphy.state);
++	wake_up(&dev->mt76.mcu.wait);
++	if (mtk_wed_device_active(&dev->mt76.mmio.wed)) {
++		mutex_lock(&dev->mt76.mcu.mutex);
++		mutex_unlock(&dev->mt76.mcu.mutex);
++	}
++}
++
+ /* without dbdc, the chainmask is stored unshifted, even if the phy is
+  * bound to band 1
+  */
+@@ -460,6 +478,8 @@
  				   u8 chain_idx);
  s8 mt7915_eeprom_get_power_delta(struct mt7915_dev *dev, int band);
  bool mt7915_eeprom_has_background_radar(struct mt7915_dev *dev);
@@ -622,7 +643,7 @@ diff --git a/mt7915/dma.c b/mt7915/dma.c
  	}
  
  	for (i = 0; i < __MT_MCUQ_MAX; i++)
-@@ -642,21 +723,56 @@
+@@ -642,21 +723,57 @@
  
  	mt76_tx_status_check(&dev->mt76, true);
  
@@ -667,6 +688,7 @@ diff --git a/mt7915/dma.c b/mt7915/dma.c
 +	}
 +
 +	set_bit(MT76_REMOVED, &dev->mphy.state);
++	mt7915_block_mcu(dev);
 +	clear_bit(MT76_STATE_INITIALIZED, &dev->mphy.state);
 +	mt7915_irq_disable(dev, ~0);
 +#ifdef CONFIG_NET_MEDIATEK_SOC_WED
@@ -714,7 +736,17 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  {
  	struct mt7915_phy *phy2;
  	struct mt76_phy *ext_phy;
-@@ -1331,11 +1336,17 @@
+@@ -1313,8 +1318,7 @@
+ 	}
+ 
+ 	set_bit(MT76_RESET, &dev->mphy.state);
+-	set_bit(MT76_MCU_RESET, &dev->mphy.state);
+-	wake_up(&dev->mt76.mcu.wait);
++	mt7915_block_mcu(dev);
+ 	if (ext_phy)
+ 		set_bit(MT76_RESET, &ext_phy->state);
+ 
+@@ -1331,11 +1335,17 @@
  	}
  	napi_disable(&dev->mt76.tx_napi);
  
@@ -737,7 +769,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  
  	mt76_for_each_q_rx(mdev, i) {
  		if (mdev->q_rx[i].ndesc) {
-@@ -1386,6 +1397,8 @@
+@@ -1386,6 +1396,8 @@
  	mt7915_init_txpower(&dev->phy);
  	mt7915_init_txpower(phy2);
  	ret = mt7915_txbf_init(dev);
@@ -746,7 +778,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  
  	if (test_bit(MT76_STATE_RUNNING, &dev->mphy.state)) {
  		ret = mt7915_run(dev->mphy.hw);
-@@ -1400,6 +1413,17 @@
+@@ -1400,6 +1412,17 @@
  	}
  
  out:
@@ -754,7 +786,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
 +	 * must park it again and keep TX and the worker disabled.
 +	 */
 +	if (ret && last && mtk_wed_device_active(&mdev->mmio.wed)) {
-+		set_bit(MT76_MCU_RESET, &dev->mphy.state);
++		mt7915_block_mcu(dev);
 +		mt76_for_each_q_rx(mdev, i)
 +			napi_disable(&mdev->napi[i]);
 +		mt7915_wed_stall(dev, ret);
@@ -764,7 +796,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  	/* reset done */
  	clear_bit(MT76_RESET, &dev->mphy.state);
  	if (phy2)
-@@ -1419,6 +1443,7 @@
+@@ -1419,6 +1442,7 @@
  static void
  mt7915_mac_full_reset(struct mt7915_dev *dev)
  {
@@ -772,7 +804,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  	struct mt76_phy *ext_phy;
  	struct mt7915_phy *phy2;
  	int i;
-@@ -1441,12 +1466,16 @@
+@@ -1441,12 +1465,16 @@
  	mt76_abort_scan(&dev->mt76);
  
  	mutex_lock(&dev->mt76.mutex);
@@ -794,7 +826,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  		dev_err(dev->mt76.dev, "chip full reset failed\n");
  
  	dev->phy.omac_mask = 0;
-@@ -1475,9 +1504,15 @@
+@@ -1475,9 +1503,15 @@
  	struct mt7915_phy *phy2;
  	struct mt76_phy *ext_phy;
  	struct mt7915_dev *dev;
@@ -811,7 +843,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  	ext_phy = dev->mt76.phys[MT_BAND1];
  	phy2 = ext_phy ? ext_phy->priv : NULL;
  
-@@ -1493,6 +1528,8 @@
+@@ -1493,6 +1527,8 @@
  			dev->recovery.wm_reset_count++;
  
  		mt7915_mac_full_reset(dev);
@@ -820,7 +852,17 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  
  		/* enable mcu irq */
  		mt7915_irq_enable(dev, MT_INT_MCU_CMD);
-@@ -1530,27 +1567,35 @@
+@@ -1515,8 +1551,7 @@
+ 		ieee80211_stop_queues(ext_phy->hw);
+ 
+ 	set_bit(MT76_RESET, &dev->mphy.state);
+-	set_bit(MT76_MCU_RESET, &dev->mphy.state);
+-	wake_up(&dev->mt76.mcu.wait);
++	mt7915_block_mcu(dev);
+ 	cancel_delayed_work_sync(&dev->mphy.mac_work);
+ 	if (phy2) {
+ 		set_bit(MT76_RESET, &phy2->mt76->state);
+@@ -1530,27 +1565,35 @@
  		napi_disable(&dev->mt76.napi[i]);
  	napi_disable(&dev->mt76.tx_napi);
  
@@ -862,7 +904,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  
  	clear_bit(MT76_MCU_RESET, &dev->mphy.state);
  	clear_bit(MT76_RESET, &dev->mphy.state);
-@@ -1590,6 +1635,11 @@
+@@ -1590,6 +1633,11 @@
  		ieee80211_queue_delayed_work(ext_phy->hw,
  					     &phy2->mt76->mac_work,
  					     MT7915_WATCHDOG_TIME);
@@ -874,7 +916,7 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
  }
  
  /* firmware coredump */
-@@ -1664,8 +1714,13 @@
+@@ -1664,8 +1712,13 @@
  
  void mt7915_reset(struct mt7915_dev *dev)
  {

@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Select real callers from the release and the candidate mt76 trees."""
 from pathlib import Path
+import hashlib
 import sys
 
 
 mt, output = map(Path, sys.argv[1:])
+if hashlib.sha256((mt / 'mcu.c').read_bytes()).hexdigest() != (
+        'e0c3fc3323c0482afbd3a943676e5091e5832da4a1e2f711303183f886f4c79a'):
+    sys.exit('Unknown mt76 MCU source')
 mac = (mt / 'mt7915/mac.c').read_text()
 mmio = (mt / 'mt7915/mmio.c').read_text()
 dma = (mt / 'mt7915/dma.c').read_text()
@@ -33,6 +37,7 @@ with output.open('w') as f:
     f.write(function(wed, 'int mt76_wed_offload_enable('))
     if 'mt7915_wed_sync(' in mmio:
         f.write('#define CANDIDATE 1\n')
+        f.write(function((mt / 'mt7915/mt7915.h').read_text(), 'static inline void mt7915_block_mcu('))
         start = mmio.index('enum {\n\tFE_IDLE,')
         f.write(mmio[start:mmio.index('\n};', start) + 3] + '\n')
         f.write(function(mmio, 'static void mt7915_mmio_wed_reset_complete('))
@@ -53,3 +58,8 @@ with output.open('w') as f:
     f.write(function(mac, 'static void\nmt7915_mac_full_reset('))
     f.write(function(mac, 'void mt7915_mac_reset_work('))
     f.write(function(wed, 'int mt76_wed_dma_setup('))
+    f.write(function((mt / 'dma.c').read_text(), 'static int\nmt76_dma_tx_queue_skb_raw('))
+    f.write(function((mt / 'mt7915/mcu.c').read_text(), 'static int\nmt7915_mcu_send_message('))
+    mcu = (mt / 'mcu.c').read_text()
+    f.write(function(mcu, 'struct sk_buff *mt76_mcu_get_response('))
+    f.write(function(mcu, 'int mt76_mcu_skb_send_and_get_msg('))
