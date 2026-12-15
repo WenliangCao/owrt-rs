@@ -255,6 +255,11 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         return Ok(());
     };
     let state = Rc::new(Poll::default());
+    if view.has_attribute("data-legacy") {
+        let mut tick = crate::firewall::legacy::attach(window, &view, state.clone())?;
+        tick();
+        return install(window, refresh, state, 5000, tick);
+    }
     if view.has_attribute("data-graph") {
         let mut tick = crate::graph::attach(doc, &view, state.clone())?;
         tick();

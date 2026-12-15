@@ -114,6 +114,13 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if !route.allowed {
         return Err(Status::Forbidden);
     }
+    if matches!(
+        route.path.as_str(),
+        firewall::legacy::STANDALONE | firewall::legacy::COMPANION
+    ) && req.method == "POST"
+    {
+        return firewall::legacy::submit(&mut bus, &session, req, route.writable);
+    }
     if route.path == firewall::NFT && req.method == "POST" {
         return firewall::read(&mut bus, &session, req);
     }
@@ -145,6 +152,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             .map_err(|_| Status::Unavailable);
     }
     let content = match route.path.as_str() {
+        firewall::legacy::STANDALONE | firewall::legacy::COMPANION => {
+            firewall::legacy::view(&page, &mut bus, &session)
+        }
         firewall::NFT => firewall::view(&page, &session),
         graph::LOAD | graph::BANDWIDTH | graph::WIRELESS | graph::CONNECTIONS => {
             graph::render(&page, &route.path, &mut bus, &session)

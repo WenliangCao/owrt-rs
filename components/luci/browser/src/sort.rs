@@ -72,8 +72,11 @@ fn store() -> Option<Storage> {
     web_sys::window()?.session_storage().ok()?
 }
 
-fn id(table: &Element) -> String {
-    format!("luci-rs.sort.{}", table.id())
+fn id(table: &Element) -> Option<String> {
+    let name = table
+        .get_attribute("id")
+        .or_else(|| table.get_attribute("data-sort-key"))?;
+    (!name.is_empty()).then(|| format!("luci-rs.sort.{name}"))
 }
 
 fn apply(table: &Element, col: u32, desc: bool) -> Result<(), JsValue> {
@@ -145,9 +148,9 @@ pub(super) fn clicked(header: &Element) -> Result<(), JsValue> {
     let desc = header.get_attribute("data-sort-direction").as_deref() == Some("asc");
     apply(&table, col, desc)?;
     if let Some(store) = store()
-        && !table.id().is_empty()
+        && let Some(key) = id(&table)
     {
-        let _ = store.set_item(&id(&table), &format!("{col}:{desc}"));
+        let _ = store.set_item(&key, &format!("{col}:{desc}"));
     }
     Ok(())
 }
@@ -156,10 +159,11 @@ pub(super) fn restore(view: &Element) -> Result<(), JsValue> {
     let Some(storage) = store() else {
         return Ok(());
     };
-    let tables = view.query_selector_all("table[id]")?;
+    let tables = view.query_selector_all("table[id],table[data-sort-key]")?;
     for i in 0..tables.length() {
         if let Some(table) = tables.item(i).and_then(|v| v.dyn_into::<Element>().ok())
-            && let Ok(Some(entry)) = storage.get_item(&id(&table))
+            && let Some(key) = id(&table)
+            && let Ok(Some(entry)) = storage.get_item(&key)
             && let Some((a, b)) = entry.split_once(':')
             && let (Ok(col), Ok(desc)) = (a.parse(), b.parse())
         {

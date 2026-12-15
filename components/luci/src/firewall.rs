@@ -1,10 +1,11 @@
 //! Firewall status is a read-only projection. The authenticated route
 //! selects the operation; cgi-io retains the entry and full command ACLs.
 mod labels;
+pub mod legacy;
 use crate::{
     bus::{Call, string},
     cgi::{Request, Response, Status},
-    direct::{Read, Save, Stack},
+    direct::{Operation, Save, Stack},
     page::{Page, escape},
     session::Session,
 };
@@ -12,9 +13,9 @@ use owrt_ubus::json::Json;
 
 pub const NFT: &str = "admin/status/nftables";
 
-fn source(bus: &mut impl Call, session: &Session, name: &str) -> Result<Read, Status> {
+fn source(bus: &mut impl Call, session: &Session, name: &str) -> Result<Operation, Status> {
     let stack = match name {
-        "ruleset" => return Ok(Read::Ruleset),
+        "ruleset" => return Ok(Operation::Ruleset),
         "v4" => Stack::V4,
         "v6" => Stack::V6,
         _ => return Err(Status::Bad),
@@ -29,7 +30,7 @@ fn source(bus: &mut impl Call, session: &Session, name: &str) -> Result<Read, St
     } else {
         Save::Standard
     };
-    Ok(Read::Save(stack, kind))
+    Ok(Operation::Save(stack, kind))
 }
 
 pub fn read(bus: &mut impl Call, session: &Session, request: &Request) -> Result<Response, Status> {
@@ -102,12 +103,12 @@ mod tests {
         }
         assert!(matches!(
             source(&mut probe, &session, "ruleset"),
-            Ok(Read::Ruleset)
+            Ok(Operation::Ruleset)
         ));
         assert!(!probe.0);
         assert!(matches!(
             source(&mut probe, &session, "v6"),
-            Ok(Read::Save(Stack::V6, Save::Standard))
+            Ok(Operation::Save(Stack::V6, Save::Standard))
         ));
         assert!(probe.0);
     }

@@ -4,7 +4,7 @@
 use super::{FACILITIES, LEVELS, Log};
 use crate::bus::{Call, string};
 use crate::cgi::{Request, Response, Status};
-use crate::direct::Read;
+use crate::direct::Operation;
 pub(super) use crate::direct::WRAPPER;
 use crate::session::Session;
 use owrt_ubus::json::Json;
@@ -80,9 +80,9 @@ impl Log {
                 if stat.get("path").and_then(Json::as_str) != Some(WRAPPER) {
                     return Err(Status::Unavailable);
                 }
-                Read::SystemLog.stream(session)
+                Operation::SystemLog.stream(session)
             }
-            (Log::Kernel, Some("kernel")) => Read::KernelLog.stream(session),
+            (Log::Kernel, Some("kernel")) => Operation::KernelLog.stream(session),
             _ => Err(Status::Bad),
         }
     }

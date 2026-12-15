@@ -30,14 +30,18 @@ impl Page<'_> {
         let media = format!("/luci-static/{theme}");
         let lang = &self.lang.lang;
         let host = escape(self.host);
-        let title = self.t(title);
+        let title = if title.is_empty() {
+            host
+        } else {
+            format!("{host} | {}", self.t(title))
+        };
         let path = escape(&path.replace('/', "-"));
         format!(
             r#"<!DOCTYPE html>
 <html lang="{lang}"{dark}>
 <head>
 <meta charset="utf-8">
-<title>{host} | {title}</title>
+<title>{title}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="darkreader-lock">
 <link rel="stylesheet" href="{media}/cascade.css?v={VERSION}">
@@ -228,6 +232,8 @@ impl Page<'_> {
         if matches!(
             route.path.as_str(),
             "admin/status/overview"
+                | crate::firewall::legacy::STANDALONE
+                | crate::firewall::legacy::COMPANION
                 | crate::graph::LOAD
                 | crate::graph::BANDWIDTH
                 | crate::graph::WIRELESS

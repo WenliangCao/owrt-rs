@@ -5,7 +5,8 @@ use web_sys::{CustomEvent, CustomEventInit, Element, Storage, Window};
 
 fn select(view: &Element, name: &str, initial: bool) -> Result<(), JsValue> {
     let tabs = view.query_selector_all(".cbi-tabmenu li[data-tab]")?;
-    let panels = view.query_selector_all(".cbi-section[data-tab]")?;
+    let panels =
+        view.query_selector_all(".cbi-section[data-tab], div[data-initialized] > div[data-tab]")?;
     for index in 0..tabs.length() {
         let tab = tabs
             .item(index)

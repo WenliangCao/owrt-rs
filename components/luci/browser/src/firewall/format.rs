@@ -76,7 +76,10 @@ fn expand(mut template: &str, values: &[&str]) -> String {
 
 // LuCI's %.1024m and %.1000m specify *precision*, not field width.
 // Both divide by 1000 and render one decimal after crossing the unit.
-pub(super) fn quantity(mut value: f64) -> String {
+pub(super) fn quantity(value: f64) -> String {
+    scaled(value, 1)
+}
+pub(super) fn scaled(mut value: f64, precision: usize) -> String {
     let mut unit = "";
     for suffix in ["K", "M", "G", "T", "P", "E"] {
         if value <= 1000.0 {
@@ -88,12 +91,17 @@ pub(super) fn quantity(mut value: f64) -> String {
     if unit.is_empty() {
         return format!("{value} ");
     }
-    // toFixed rounds positive half-way cases up; Rust formatting uses
-    // ties-to-even. Only .25 lies exactly halfway with an even lower tenth.
-    if value.fract() == 0.25 {
+    // toFixed rounds positive halfway cases up. Rust formatting uses
+    // ties-to-even. Only these binary fractions lie exactly halfway
+    // between the relevant decimals, with an even lower digit.
+    if match precision {
+        1 => value.fract() == 0.25,
+        2 => matches!(value.fract(), 0.125 | 0.625),
+        _ => false,
+    } {
         value = value.next_up()
     }
-    format!("{value:.1} {unit}")
+    format!("{value:.precision$} {unit}")
 }
 
 #[cfg(test)]

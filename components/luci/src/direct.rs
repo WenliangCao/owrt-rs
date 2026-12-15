@@ -1,10 +1,11 @@
-//! A closed set of cgi-io reads. Never accept an executable, path,
+//! A closed set of cgi-io operations. Never accept an executable, path,
 //! command suffix or session ID from a form. Exec rather than spawn so
 //! uhttpd still owns the timeout and a single streaming response.
 use crate::{
     cgi::{Response, Status},
     session::Session,
 };
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -21,13 +22,39 @@ pub enum Save {
     Legacy,
 }
 #[derive(Clone, Copy)]
-pub enum Read {
+pub enum Table {
+    Filter,
+    Nat,
+    Mangle,
+    Raw,
+}
+impl Table {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Filter => "filter",
+            Self::Nat => "nat",
+            Self::Mangle => "mangle",
+            Self::Raw => "raw",
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub enum Operation {
     SystemLog,
     KernelLog,
     Ruleset,
     Save(Stack, Save),
+    List(Stack, Table),
+    Restart,
 }
 impl Stack {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::V4 => "/usr/sbin/iptables",
+            Self::V6 => "/usr/sbin/ip6tables",
+        }
+    }
+
     pub fn legacy_path(self) -> &'static str {
         match self {
             Self::V4 => "/usr/sbin/iptables-legacy-save",
@@ -35,16 +62,24 @@ impl Stack {
         }
     }
 }
-impl Read {
-    fn encoded(self) -> &'static str {
-        match self {
+impl Operation {
+    fn encoded(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
+            Self::Restart => "/etc/init.d/firewall%20restart",
+            Self::List(stack, table) => {
+                return Cow::Owned(format!(
+                    "{}%20--line-numbers%20-w%20-nvxL%20-t%20{}",
+                    stack.program(),
+                    table.name()
+                ));
+            }
             Self::SystemLog => WRAPPER,
             Self::KernelLog => "/bin/dmesg%20-r",
             Self::Ruleset => "/usr/sbin/nft%20--terse%20--json%20list%20ruleset",
             Self::Save(family, Save::Legacy) => family.legacy_path(),
             Self::Save(Stack::V4, Save::Standard) => "/usr/sbin/iptables-save",
             Self::Save(Stack::V6, Save::Standard) => "/usr/sbin/ip6tables-save",
-        }
+        })
     }
     pub fn stream(self, session: &Session) -> Result<Response, Status> {
         let command = self.encoded();
@@ -75,23 +110,35 @@ mod tests {
     #[test]
     fn commands_do_not_use_form_values_as_argv() {
         for (source, cmd) in [
-            (Read::SystemLog, "/usr/libexec/syslog-wrapper"),
-            (Read::KernelLog, "/bin/dmesg -r"),
-            (Read::Ruleset, "/usr/sbin/nft --terse --json list ruleset"),
             (
-                Read::Save(Stack::V4, Save::Standard),
+                Operation::List(Stack::V4, Table::Filter),
+                "/usr/sbin/iptables --line-numbers -w -nvxL -t filter",
+            ),
+            (
+                Operation::List(Stack::V6, Table::Raw),
+                "/usr/sbin/ip6tables --line-numbers -w -nvxL -t raw",
+            ),
+            (Operation::Restart, "/etc/init.d/firewall restart"),
+            (Operation::SystemLog, "/usr/libexec/syslog-wrapper"),
+            (Operation::KernelLog, "/bin/dmesg -r"),
+            (
+                Operation::Ruleset,
+                "/usr/sbin/nft --terse --json list ruleset",
+            ),
+            (
+                Operation::Save(Stack::V4, Save::Standard),
                 "/usr/sbin/iptables-save",
             ),
             (
-                Read::Save(Stack::V6, Save::Standard),
+                Operation::Save(Stack::V6, Save::Standard),
                 "/usr/sbin/ip6tables-save",
             ),
             (
-                Read::Save(Stack::V4, Save::Legacy),
+                Operation::Save(Stack::V4, Save::Legacy),
                 "/usr/sbin/iptables-legacy-save",
             ),
             (
-                Read::Save(Stack::V6, Save::Legacy),
+                Operation::Save(Stack::V6, Save::Legacy),
                 "/usr/sbin/ip6tables-legacy-save",
             ),
         ] {

@@ -2,6 +2,7 @@
 //! invalidate the native ruleset, and request completion order is immaterial.
 mod expression;
 mod format;
+pub(super) mod legacy;
 mod table;
 mod value;
 
@@ -11,8 +12,20 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element};
+
+// Read the node from the click instead of capturing it. Otherwise a
+// dismissed notice remains reachable through its own Wasm callback.
+fn dismiss_notice(event: web_sys::Event) {
+    if let Some(button) = event
+        .current_target()
+        .and_then(|v| v.dyn_into::<Element>().ok())
+        && let Ok(Some(notice)) = button.closest(".alert-message")
+    {
+        notice.remove();
+    }
+}
 
 struct Snapshot {
     view: Element,
@@ -60,7 +73,7 @@ impl Snapshot {
             }
         })?;
         root.insert_before(&notice, root.first_child().as_ref())?;
-        listen(&dismiss, "click", move |_| notice.remove())
+        listen(&dismiss, "click", dismiss_notice)
     }
 }
 
@@ -68,22 +81,7 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     let Some(view) = doc.query_selector("#view[data-firewall]")? else {
         return Ok(());
     };
-    let token = view.get_attribute("data-token").ok_or(JsValue::NULL)?;
-    let dict = Value(js_sys::JSON::parse(
-        &view.get_attribute("data-firewall").ok_or(JsValue::NULL)?,
-    )?);
-    let labels = Labels(
-        js_sys::Object::keys(&js_sys::Object::from(dict.0.clone()))
-            .iter()
-            .filter_map(|key| {
-                let name = key.as_string()?;
-                let value = dict.get(&name).0.as_string()?;
-                Some((name, value))
-            })
-            .collect(),
-    );
-    view.remove_attribute("data-firewall")?;
-    view.remove_attribute("data-token")?;
+    let (token, labels) = settings(&view, "data-firewall")?;
     let sources = ["ruleset", "v4", "v6"];
     let page = Rc::new(Snapshot {
         view,
@@ -107,4 +105,24 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
         }
     }
     Ok(())
+}
+
+fn settings(view: &Element, attribute: &str) -> Result<(String, Labels), JsValue> {
+    let token = view.get_attribute("data-token").ok_or(JsValue::NULL)?;
+    let dict = Value(js_sys::JSON::parse(
+        &view.get_attribute(attribute).ok_or(JsValue::NULL)?,
+    )?);
+    let labels = Labels(
+        js_sys::Object::keys(&js_sys::Object::from(dict.0.clone()))
+            .iter()
+            .filter_map(|key| {
+                let name = key.as_string()?;
+                let value = dict.get(&name).0.as_string()?;
+                Some((name, value))
+            })
+            .collect(),
+    );
+    view.remove_attribute(attribute)?;
+    view.remove_attribute("data-token")?;
+    Ok((token, labels))
 }
