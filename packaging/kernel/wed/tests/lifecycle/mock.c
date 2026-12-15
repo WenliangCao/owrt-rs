@@ -5,6 +5,9 @@
 #include <linux/dma-mapping.h>
 #include <linux/kthread.h>
 #include <linux/rtnetlink.h>
+/* This guest has no PCI host. The consumer supplies its domain as bus number. */
+#undef pci_domain_nr
+#define pci_domain_nr(b) ((int)(b)->number)
 #include "wed_rs/bridge.c"
 #include "wed_rs/dma/bridge.h"
 
@@ -12,12 +15,14 @@ MODULE_DESCRIPTION("WED registry and recovery tests");
 MODULE_LICENSE("GPL");
 #define CHECK(x) WARN_ON_ONCE(!(x))
 static struct mtk_wed_device d;
-static struct mtk_wed_hw hw;
+static struct mtk_wed_hw hw, extra[2];
 static struct mtk_eth eth;
 static struct platform_device *wifi;
 static u32 wdma[1024], regs[4096], windows[5][4];
 static int rx, tx, offload, fe, fail, stopped;
-static bool stuck, quarantine;
+static bool stuck, quarantine, split, fail_attach;
+module_param(split, bool, 0);
+module_param(fail_attach, bool, 0);
 module_param(quarantine, bool, 0);
 
 void mtk_eth_set_dma_device(struct mtk_eth *e, struct device *dev)
@@ -48,7 +53,11 @@ int __wrap_wed_linux_wo_init(struct mtk_wed_device *dev)
 {
 	if (fail == 2)
 		return -EIO;
-	hw.wed_wo = (void *)&hw;
+	if (fail_attach) {
+		fail_attach = false;
+		return -EHWPOISON;
+	}
+	dev->hw->wed_wo = (void *)dev->hw;
 	return 0;
 }
 
@@ -64,14 +73,20 @@ void __wrap_wed_linux_wo_deinit(struct mtk_wed_device *dev)
 {
 	CHECK(stopped == 1);
 	stopped = 0;
-	hw.wed_wo = NULL;
+	dev->hw->wed_wo = NULL;
 }
 
 int __wrap_wed_linux_send(struct mtk_wed_device *dev, u32 cmd, const void *data, int len, bool wait);
 int __wrap_wed_linux_send(struct mtk_wed_device *dev, u32 cmd, const void *data, int len, bool wait)
 {
-	CHECK(hw.wed_wo && data && len > 0);
+	CHECK(dev->hw->wed_wo && data && len > 0);
 	return fail == 4 ? -EIO : 0;
+}
+
+bool __wrap_wed_rs_hw_enable_pcie(struct mtk_wed_device *dev, u32 mask);
+bool __wrap_wed_rs_hw_enable_pcie(struct mtk_wed_device *dev, u32 mask)
+{
+	return true;
 }
 
 static int read_reg(void *ctx, unsigned int reg, unsigned int *v)
@@ -278,7 +293,16 @@ static int __init install(void)
 	eth.dma_dev = eth.dev = hw.dev;
 	slots[0] = &hw;
 	rcu_assign_pointer(mtk_soc_wed_ops, &ops);
-	if (!quarantine) {
+	if (split) {
+		int i;
+
+		/* Sequential tests only. All three slots share one synthetic BAR. */
+		for (i = 1; i < ARRAY_SIZE(slots); i++) {
+			extra[i - 1] = hw;
+			extra[i - 1].index = i;
+			slots[i] = &extra[i - 1];
+		}
+	} else if (!quarantine) {
 		run();
 	} else {
 		prepare();
@@ -290,7 +314,9 @@ static int __init install(void)
 		CHECK(mtk_wed_device_error(&d) == -ETIMEDOUT);
 		CHECK(!d.ops && !hw.wed_dev && isolated == BIT(0) && rx && stopped);
 		prepare();
-		CHECK(mtk_wed_device_attach(&d) == -ENODEV && !hw.wed_dev);
+		CHECK(mtk_wed_radio_isolated(-1) && !mtk_wed_radio_isolated(0));
+		CHECK(mtk_wed_device_attach(&d) == -EHWPOISON && !hw.wed_dev);
+		CHECK(mtk_wed_device_error(&d) == -EHWPOISON);
 		CHECK(mtk_wed_flow_add(0) == -ENODEV && debug_locks);
 	}
 	return 0;

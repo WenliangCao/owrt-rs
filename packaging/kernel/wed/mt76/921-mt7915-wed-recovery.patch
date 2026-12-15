@@ -1,0 +1,977 @@
+Subject: [PATCH] wifi: mt76: honor WED stop errors across mt7915 queue ownership
+
+Pair with the Rust WED kernel header. Report start/reset errors before
+publishing or recycling queues. Retain DMA mappings after unsignalled
+shutdown, and quiesce both sides before draining shared RX tokens.
+Scope the new FE rendezvous and descriptor ownership to mt7915.
+
+diff --git a/mt76.h b/mt76.h
+--- a/mt76.h
++++ b/mt76.h
+@@ -250,7 +250,10 @@
+ 	spinlock_t lock;
+ 	spinlock_t cleanup_lock;
+ 	struct mt76_queue_entry *entry;
+-	struct mt76_rro_desc *rro_desc;
++	union {
++		struct mt76_rro_desc *rro_desc;
++		struct mt76_queue *wed_next; /* mt7915, no HW RRO */
++	};
+ 	struct mt76_desc *desc;
+ 
+ 	u16 first;
+@@ -319,7 +322,7 @@
+ 	void *(*dequeue)(struct mt76_dev *dev, struct mt76_queue *q, bool flush,
+ 			 int *len, u32 *info, bool *more);
+ 
+-	void (*rx_reset)(struct mt76_dev *dev, enum mt76_rxq_id qid);
++	int (*rx_reset)(struct mt76_dev *dev, enum mt76_rxq_id qid);
+ 
+ 	void (*tx_cleanup)(struct mt76_dev *dev, struct mt76_queue *q,
+ 			   bool flush);
+@@ -732,6 +735,7 @@
+ 	struct mtk_wed_device wed_hif2;
+ 	struct completion wed_reset;
+ 	struct completion wed_reset_complete;
++	struct mt76_queue *wed_queues;
+ 
+ 	struct airoha_ppe_dev __rcu *ppe_dev;
+ 	struct airoha_npu __rcu *npu;
+diff --git a/dma.h b/dma.h
+--- a/dma.h
++++ b/dma.h
+@@ -166,19 +166,22 @@
+ int mt76_dma_rx_poll(struct napi_struct *napi, int budget);
+ void mt76_dma_attach(struct mt76_dev *dev);
+ void mt76_dma_cleanup(struct mt76_dev *dev);
++void mt76_wed_dma_cleanup(struct mt76_dev *dev, bool idle);
+ int mt76_dma_rx_fill(struct mt76_dev *dev, struct mt76_queue *q,
+ 		     bool allow_direct);
+ void mt76_dma_queue_reset(struct mt76_dev *dev, struct mt76_queue *q,
+ 			  bool reset_idx);
+ 
+-static inline void
++static inline int
+ mt76_dma_reset_tx_queue(struct mt76_dev *dev, struct mt76_queue *q)
+ {
+ 	bool reset_idx = q && !mt76_queue_is_npu_tx(q);
+ 
+ 	dev->queue_ops->reset_q(dev, q, reset_idx);
+-	if (mtk_wed_device_active(&dev->mmio.wed))
+-		mt76_wed_dma_setup(dev, q, true);
++	if (q && q->ndesc && mtk_wed_device_active(&dev->mmio.wed))
++		return mt76_wed_dma_setup(dev, q, true);
++
++	return 0;
+ }
+ 
+ static inline void
+diff --git a/dma.c b/dma.c
+--- a/dma.c
++++ b/dma.c
+@@ -449,7 +449,7 @@
+ 	}
+ 	spin_unlock_bh(&q->cleanup_lock);
+ 
+-	if (flush) {
++	if (flush && !(dev->mmio.wed_queues && test_bit(MT76_REMOVED, &dev->phy.state))) {
+ 		spin_lock_bh(&q->lock);
+ 		mt76_dma_sync_idx(dev, q);
+ 		mt76_dma_kick_queue(dev, q);
+@@ -825,6 +825,30 @@
+ 	return frames;
+ }
+ 
++/* WED uses a different DMA device from the radio. Its devres survives
++ * radio removal, so keep each mt7915 allocation exactly once, including
++ * the second PHY, aliased TX queues and partially constructed queues.
++ */
++static void *
++mt76_dma_alloc_desc(struct mt76_dev *dev, struct mt76_queue *q, size_t bytes)
++{
++	void *desc;
++
++	if (!mtk_wed_device_active(&dev->mmio.wed) ||
++	    !(is_mt798x(dev) || is_mt7915(dev) || is_mt7916(dev)))
++		return dmam_alloc_coherent(dev->dma_dev, bytes, &q->desc_dma,
++					   GFP_KERNEL);
++
++	if (WARN_ON_ONCE(bytes != q->ndesc * sizeof(*q->desc)))
++		return NULL;
++	desc = dma_alloc_coherent(dev->dma_dev, bytes, &q->desc_dma, GFP_KERNEL);
++	if (desc) {
++		q->wed_next = dev->mmio.wed_queues;
++		dev->mmio.wed_queues = q;
++	}
++	return desc;
++}
++
+ static int
+ mt76_dma_alloc_queue(struct mt76_dev *dev, struct mt76_queue *q,
+ 		     int idx, int n_desc, int bufsize,
+@@ -850,8 +874,7 @@
+ 	else
+ 		size = sizeof(struct mt76_desc);
+ 
+-	q->desc = dmam_alloc_coherent(dev->dma_dev, q->ndesc * size,
+-				      &q->desc_dma, GFP_KERNEL);
++	q->desc = mt76_dma_alloc_desc(dev, q, q->ndesc * size);
+ 	if (!q->desc)
+ 		return -ENOMEM;
+ 
+@@ -928,13 +951,14 @@
+ 	spin_unlock_bh(&q->lock);
+ }
+ 
+-static void
++static int
+ mt76_dma_rx_reset(struct mt76_dev *dev, enum mt76_rxq_id qid)
+ {
+ 	struct mt76_queue *q = &dev->q_rx[qid];
++	int ret;
+ 
+ 	if (!q->ndesc)
+-		return;
++		return 0;
+ 
+ 	if (!mt76_queue_is_wed_rro_ind(q) &&
+ 	    !mt76_queue_is_wed_rro_rxdmad_c(q) && !mt76_queue_is_npu(q)) {
+@@ -947,27 +971,31 @@
+ 	mt76_dma_rx_cleanup(dev, q);
+ 
+ 	/* reset WED rx queues */
+-	mt76_wed_dma_setup(dev, q, true);
++	ret = mt76_wed_dma_setup(dev, q, true);
++	if (ret && dev->mmio.wed_queues)
++		return ret;
+ 
+ 	if (mt76_queue_is_wed_tx_free(q))
+-		return;
++		return 0;
+ 
+ 	if (mtk_wed_device_active(&dev->mmio.wed) &&
+ 	    mt76_queue_is_wed_rro(q))
+-		return;
++		return 0;
+ 
+ 	if (mt76_npu_device_active(dev) &&
+ 	    mt76_queue_is_wed_rro(q))
+-		return;
++		return 0;
+ 
+ 	if (mt76_queue_is_npu_txfree(q))
+-		return;
++		return 0;
+ 
+ 	mt76_dma_sync_idx(dev, q);
+ 	if (mt76_queue_is_npu(q))
+ 		mt76_npu_fill_rx_queue(dev, q);
+ 	else
+ 		mt76_dma_rx_fill(dev, q, false);
++
++	return 0;
+ }
+ 
+ static void
+@@ -1235,3 +1263,58 @@
+ 	free_netdev(dev->tx_napi_dev);
+ }
+ EXPORT_SYMBOL_GPL(mt76_dma_cleanup);
++
++/* Called by mt7915 after blocking IRQ/NAPI and detaching WED. On a failed
++ * stop a quarantined engine may still own every mapping. Remove the NAPI
++ * pointers from the retained pools, never revoke those mappings.
++ */
++void mt76_wed_dma_cleanup(struct mt76_dev *dev, bool idle)
++{
++	struct mt76_queue *q;
++	int i;
++
++	if (dev->tx_napi.dev) {
++		netif_napi_del(&dev->tx_napi);
++		mt76_for_each_q_rx(dev, i)
++			netif_napi_del(&dev->napi[i]);
++		free_netdev(dev->tx_napi_dev);
++		free_netdev(dev->napi_dev);
++	}
++
++	if (!idle) {
++		mt76_for_each_q_rx(dev, i) {
++			q = &dev->q_rx[i];
++			if (q->page_pool)
++				page_pool_disable_direct_recycling(q->page_pool);
++		}
++		return;
++	}
++
++	/* A start failure can leave RXQ tokens without an RX BM. Drain the
++	 * shared IDR before freeing either band, even in that case.
++	 */
++	if (!idr_is_empty(&dev->rx_token))
++		mt76_wed_release_rx_buf(&dev->mmio.wed);
++	mt76_for_each_q_rx(dev, i) {
++		q = &dev->q_rx[i];
++		if (!q->page_pool)
++			continue;
++		if (mt76_queue_is_wed_rx(q))
++			q->queued = 0;
++		mt76_dma_rx_cleanup(dev, q);
++	}
++	mt76_for_each_q_rx(dev, i)
++		page_pool_destroy(dev->q_rx[i].page_pool);
++
++	while (dev->mmio.wed_queues) {
++		q = dev->mmio.wed_queues;
++		if (!mt76_queue_is_rx(dev, q) && q->queued)
++			mt76_dma_tx_cleanup(dev, q, true);
++		dev->mmio.wed_queues = q->wed_next;
++		dma_free_coherent(dev->dma_dev, q->ndesc * sizeof(*q->desc),
++				  q->desc, q->desc_dma);
++	}
++	mt76_free_pending_txwi(dev);
++	mt76_free_pending_rxwi(dev);
++}
++EXPORT_SYMBOL_GPL(mt76_wed_dma_cleanup);
+diff --git a/wed.c b/wed.c
+--- a/wed.c
++++ b/wed.c
+@@ -36,6 +36,10 @@
+ 	struct mt76_queue *q = &dev->q_rx[MT_RXQ_MAIN];
+ 	struct mt76_txwi_cache *t = NULL;
+ 	int i;
++
++	/* Single-ADIE MT7986 can use band 1 as the only data RXQ. */
++	if (!q->ndesc && dev->mmio.wed_queues)
++		q = &dev->q_rx[MT_RXQ_BAND1];
+ 
+ 	for (i = 0; i < size; i++) {
+ 		dma_addr_t addr;
+@@ -72,7 +76,11 @@
+ unmap:
+ 	if (t)
+ 		mt76_put_rxwi(dev, t);
+-	mt76_wed_release_rx_buf(wed);
++	/* mt7915 RX data queues already hold IDs in this table. The
++	 * caller drains all IDs only after stopping both DMA engines.
++	 */
++	if (!dev->mmio.wed_queues)
++		mt76_wed_release_rx_buf(wed);
+ 
+ 	return -ENOMEM;
+ }
+diff --git a/mt76_connac_mac.c b/mt76_connac_mac.c
+--- a/mt76_connac_mac.c
++++ b/mt76_connac_mac.c
+@@ -1207,6 +1207,14 @@
+ 		mt76_connac2_txwi_free(dev, txwi, NULL, NULL);
+ 		dev->token_count--;
+ 	}
++	/* A bulk purge also releases the high token range that a new
++	 * PPE flow is waiting for. Data queues are parked during reset.
++	 */
++	if (dev->mmio.wed_queues && mtk_wed_device_active(&dev->mmio.wed)) {
++		dev->wed_token_count = 0;
++		__mt76_set_tx_blocked(dev, false);
++		wake_up(&dev->tx_wait);
++	}
+ 	spin_unlock_bh(&dev->token_lock);
+ 	idr_destroy(&dev->token);
+ 
+diff --git a/mt7915/mt7915.h b/mt7915/mt7915.h
+--- a/mt7915/mt7915.h
++++ b/mt7915/mt7915.h
+@@ -278,8 +278,12 @@
+ 		u32 wa_reset_count;
+ 		u32 wm_reset_count;
+ 		bool hw_full_reset:1;
+-		bool hw_init_done:1;
++		bool hw_init_done;
+ 		bool restart:1;
++		bool wed_stalled;
++		/* Protected by mmio.irq_lock. FE callbacks are serialized. */
++		u8 fe_state;
++		int fe_status;
+ 	} recovery;
+ 
+ 	/* protects coredump data */
+@@ -460,6 +464,8 @@
+ 				   u8 chain_idx);
+ s8 mt7915_eeprom_get_power_delta(struct mt7915_dev *dev, int band);
+ bool mt7915_eeprom_has_background_radar(struct mt7915_dev *dev);
++int mt7915_wed_sync(struct mt7915_dev *dev, int status);
++void mt7915_wed_stall(struct mt7915_dev *dev, int error);
+ int mt7915_dma_init(struct mt7915_dev *dev, struct mt7915_phy *phy2);
+ void mt7915_dma_prefetch(struct mt7915_dev *dev);
+ void mt7915_dma_cleanup(struct mt7915_dev *dev);
+diff --git a/mt7915/mmio.c b/mt7915/mmio.c
+--- a/mt7915/mmio.c
++++ b/mt7915/mmio.c
+@@ -600,35 +600,104 @@
+ 	rcu_read_unlock();
+ }
+ 
++/* FE's binding mutex pins the radio across reset and reset_complete. A
++ * completion belongs only to its own request. In particular, a failed
++ * SER command, a late worker or a timed-out FE must not prime the next
++ * handshake. A timeout before any WLAN ack bars new requests until
++ * removal. A late worker stalls instead of reusing the completion.
++ */
++enum {
++	FE_IDLE,
++	FE_WAIT_WLAN,
++	FE_WAIT_DONE,
++	FE_DONE,
++	FE_EXPIRED,
++};
++
++static void mt7915_mmio_wed_reset_complete(struct mtk_wed_device *wed)
++{
++	struct mt7915_dev *dev = container_of(wed, struct mt7915_dev, mt76.mmio.wed);
++	struct mt76_mmio *mmio = &dev->mt76.mmio;
++	unsigned long flags;
++
++	spin_lock_irqsave(&mmio->irq_lock, flags);
++	if (dev->recovery.fe_state == FE_WAIT_DONE) {
++		dev->recovery.fe_state = FE_DONE;
++		complete(&mmio->wed_reset_complete);
++	}
++	spin_unlock_irqrestore(&mmio->irq_lock, flags);
++}
++
+ static int mt7915_mmio_wed_reset(struct mtk_wed_device *wed)
+ {
+-	struct mt76_dev *mdev = container_of(wed, struct mt76_dev, mmio.wed);
+-	struct mt7915_dev *dev = container_of(mdev, struct mt7915_dev, mt76);
++	struct mt7915_dev *dev = container_of(wed, struct mt7915_dev, mt76.mmio.wed);
++	struct mt76_mmio *mmio = &dev->mt76.mmio;
+ 	struct mt76_phy *mphy = &dev->mphy;
++	unsigned long flags;
+ 	int ret;
+ 
+ 	ASSERT_RTNL();
+-
+-	if (test_and_set_bit(MT76_STATE_WED_RESET, &mphy->state))
++	spin_lock_irqsave(&mmio->irq_lock, flags);
++	if (!READ_ONCE(dev->recovery.hw_init_done) || dev->recovery.fe_state != FE_IDLE ||
++	    test_bit(MT76_REMOVED, &mphy->state) || test_bit(MT76_RESET, &mphy->state)) {
++		spin_unlock_irqrestore(&mmio->irq_lock, flags);
+ 		return -EBUSY;
++	}
++	reinit_completion(&mmio->wed_reset);
++	reinit_completion(&mmio->wed_reset_complete);
++	dev->recovery.fe_state = FE_WAIT_WLAN;
++	spin_unlock_irqrestore(&mmio->irq_lock, flags);
+ 
+ 	ret = mt7915_mcu_set_ser(dev, SER_RECOVER, SER_SET_RECOVER_L1,
+ 				 mphy->band_idx);
+-	if (ret)
++	if (!ret) {
++		rtnl_unlock();
++		if (!wait_for_completion_timeout(&mmio->wed_reset, 20 * HZ))
++			ret = -ETIMEDOUT;
++		rtnl_lock();
++	}
++
++	spin_lock_irqsave(&mmio->irq_lock, flags);
++	if (dev->recovery.fe_state == FE_WAIT_WLAN)
++		dev->recovery.fe_state = ret == -ETIMEDOUT ? FE_EXPIRED : FE_IDLE;
++	else if (!ret)
++		ret = dev->recovery.fe_status;
++	spin_unlock_irqrestore(&mmio->irq_lock, flags);
++	return ret;
++}
++#endif
++
++int mt7915_wed_sync(struct mt7915_dev *dev, int status)
++{
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	struct mt76_mmio *mmio = &dev->mt76.mmio;
++	unsigned long flags;
++
++	spin_lock_irqsave(&mmio->irq_lock, flags);
++	if (dev->recovery.fe_state == FE_EXPIRED) {
++		status = status ?: -ETIMEDOUT;
+ 		goto out;
+-
+-	rtnl_unlock();
+-	if (!wait_for_completion_timeout(&mdev->mmio.wed_reset, 20 * HZ)) {
+-		dev_err(mdev->dev, "wed reset timeout\n");
+-		ret = -ETIMEDOUT;
+-	}
+-	rtnl_lock();
++	}
++	if (dev->recovery.fe_state != FE_WAIT_WLAN)
++		goto out;
++
++	dev->recovery.fe_state = FE_WAIT_DONE;
++	dev->recovery.fe_status = status;
++	complete(&mmio->wed_reset);
++	spin_unlock_irqrestore(&mmio->irq_lock, flags);
++
++	wait_for_completion_timeout(&mmio->wed_reset_complete, 3 * HZ);
++	spin_lock_irqsave(&mmio->irq_lock, flags);
++	if (dev->recovery.fe_state != FE_DONE) {
++		status = status ?: -ETIMEDOUT;
++		dev->recovery.fe_status = status;
++	}
++	dev->recovery.fe_state = FE_IDLE;
+ out:
+-	clear_bit(MT76_STATE_WED_RESET, &mphy->state);
+-
+-	return ret;
+-}
++	spin_unlock_irqrestore(&mmio->irq_lock, flags);
+ #endif
++	return status;
++}
+ 
+ int mt7915_mmio_wed_init(struct mt7915_dev *dev, void *pdev_ptr,
+ 			 bool pci, int *irq)
+@@ -637,6 +706,11 @@
+ 	struct mtk_wed_device *wed = &dev->mt76.mmio.wed;
+ 	int ret;
+ 
++	/* A failed stop survives module removal, including a subsequent
++	 * probe with wed_enable=0 or an incompatible profile.
++	 */
++	if (mtk_wed_radio_isolated(pci ? pci_domain_nr(((struct pci_dev *)pdev_ptr)->bus) : -1))
++		return -EHWPOISON;
+ 	if (!wed_enable)
+ 		return 0;
+ 
+@@ -732,12 +806,12 @@
+ 	wed->wlan.release_rx_buf = mt76_wed_release_rx_buf;
+ 	wed->wlan.update_wo_rx_stats = mt7915_mmio_wed_update_rx_stats;
+ 	wed->wlan.reset = mt7915_mmio_wed_reset;
+-	wed->wlan.reset_complete = mt76_wed_reset_complete;
++	wed->wlan.reset_complete = mt7915_mmio_wed_reset_complete;
+ 
+ 	dev->mt76.rx_token_size = wed->wlan.rx_npkt;
+ 
+ 	if (mtk_wed_device_attach(wed))
+-		return 0;
++		return mtk_wed_device_error(wed);
+ 
+ 	*irq = wed->irq;
+ 	dev->mt76.dma_dev = wed->dev;
+diff --git a/mt7915/dma.c b/mt7915/dma.c
+--- a/mt7915/dma.c
++++ b/mt7915/dma.c
+@@ -321,6 +321,9 @@
+ 			return ret;
+ 
+ 		mtk_wed_device_start(&dev->mt76.mmio.wed, wed_irq_mask);
++		ret = mtk_wed_device_error(&mdev->mmio.wed);
++		if (ret)
++			return ret;
+ 	}
+ 
+ 	irq_mask = reset ? MT_INT_MCU_CMD : irq_mask;
+@@ -399,8 +402,10 @@
+ 				 MT_WFDMA1_PCIE1_BUSY_ENA_RX_FIFO);
+ 	}
+ 
+-	mt76_poll(dev, MT_WFDMA_EXT_CSR_HIF_MISC,
+-		  MT_WFDMA_EXT_CSR_HIF_MISC_BUSY, 0, 1000);
++	if (!mt76_poll(dev, MT_WFDMA_EXT_CSR_HIF_MISC,
++		       MT_WFDMA_EXT_CSR_HIF_MISC_BUSY, 0, 1000) &&
++	    mtk_wed_device_active(&mdev->mmio.wed))
++		return -ETIMEDOUT;
+ 
+ 	return mt7915_dma_start(dev, reset, true);
+ }
+@@ -589,16 +594,91 @@
+ 			  mt7915_poll_tx);
+ 	napi_enable(&dev->mt76.tx_napi);
+ 
+-	mt7915_dma_enable(dev, false);
+-
+-	return 0;
++	/* A short initial refill cannot satisfy the WED head contract. */
++	if (wed_rx) {
++		int i;
++
++		mt76_for_each_q_rx(mdev, i) {
++			struct mt76_queue *q = &mdev->q_rx[i];
++
++			if (mt76_queue_is_wed_rx(q) && q->queued != q->ndesc - 1)
++				return -ENOMEM;
++		}
++	}
++	return mt7915_dma_enable(dev, false);
++}
++
++/* The WPDMA side owns buffers too. Disable it and use the same HIF
++ * idle budget as dma_enable before WED can return the shared RX tokens.
++ */
++static int mt7915_wed_quiesce(struct mt7915_dev *dev, bool force)
++{
++	struct mtk_wed_device *wed = &dev->mt76.mmio.wed;
++
++	mtk_wed_device_stop(wed);
++	mt7915_dma_disable(dev, force);
++	if (mt76_poll(dev, MT_WFDMA_EXT_CSR_HIF_MISC,
++		      MT_WFDMA_EXT_CSR_HIF_MISC_BUSY, 0, 1000))
++		return mtk_wed_device_error(wed) == -EHWPOISON ? -EHWPOISON : 0;
++
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	WRITE_ONCE(wed->last_error, -EHWPOISON);
++#endif
++	return -EHWPOISON;
++}
++
++/* The caller already stopped software queues, workers and NAPI. Keep
++ * them stopped through removal, including the full-reset retry path.
++ */
++void mt7915_wed_stall(struct mt7915_dev *dev, int error)
++{
++	dev->recovery.wed_stalled = true;
++	/* A firmware wait can fail after a successful WED start. Keep
++	 * concurrent PPE and IRQ paths from reopening the stalled device.
++	 */
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	if (!mtk_wed_device_error(&dev->mt76.mmio.wed))
++		WRITE_ONCE(dev->mt76.mmio.wed.last_error, error);
++#endif
++	clear_bit(MT76_STATE_INITIALIZED, &dev->mphy.state);
++	mt7915_irq_disable(dev, ~0);
++	mt7915_wed_quiesce(dev, false);
++	dev_err(dev->mt76.dev, "WED recovery failed (%d), radio stopped\n", error);
+ }
+ 
+ int mt7915_dma_reset(struct mt7915_dev *dev, bool force)
+ {
+ 	struct mt76_phy *mphy_ext = dev->mt76.phys[MT_BAND1];
+ 	struct mtk_wed_device *wed = &dev->mt76.mmio.wed;
+-	int i;
++	bool active = mtk_wed_device_active(wed);
++	int i, ret;
++
++	if (active) {
++		if (force)
++			mt7915_wfsys_reset(dev);
++		ret = mt7915_wed_quiesce(dev, force);
++		if (!ret) {
++			mtk_wed_device_dma_reset(wed);
++			ret = mtk_wed_device_error(wed);
++		}
++		ret = mt7915_wed_sync(dev, ret);
++		if (ret)
++			return ret;
++
++		/* WED released every data token. No descriptor is a
++		 * second owner, even if its stale token now names a new page.
++		 */
++		mt76_for_each_q_rx(&dev->mt76, i) {
++			struct mt76_queue *q = &dev->mt76.q_rx[i];
++
++			if (mt76_queue_is_wed_rx(q))
++				q->queued = 0;
++		}
++		if (force) {
++			mt76_connac2_tx_token_put(&dev->mt76);
++			idr_init(&dev->mt76.token);
++		}
++	}
+ 
+ 	/* clean up hw queues */
+ 	for (i = 0; i < ARRAY_SIZE(dev->mt76.phy.q_tx); i++) {
+@@ -613,21 +693,22 @@
+ 	mt76_for_each_q_rx(&dev->mt76, i)
+ 		mt76_queue_rx_cleanup(dev, &dev->mt76.q_rx[i]);
+ 
+-	/* reset wfsys */
+-	if (force)
+-		mt7915_wfsys_reset(dev);
+-
+-	if (mtk_wed_device_active(wed))
+-		mtk_wed_device_dma_reset(wed);
+-
+-	mt7915_dma_disable(dev, force);
+-	mt76_wed_dma_reset(&dev->mt76);
++	if (!active) {
++		if (force)
++			mt7915_wfsys_reset(dev);
++		mt7915_dma_disable(dev, force);
++	}
+ 
+ 	/* reset hw queues */
+ 	for (i = 0; i < __MT_TXQ_MAX; i++) {
+-		mt76_dma_reset_tx_queue(&dev->mt76, dev->mphy.q_tx[i]);
+-		if (mphy_ext)
+-			mt76_dma_reset_tx_queue(&dev->mt76, mphy_ext->q_tx[i]);
++		ret = mt76_dma_reset_tx_queue(&dev->mt76, dev->mphy.q_tx[i]);
++		if (ret)
++			return ret;
++		if (mphy_ext) {
++			ret = mt76_dma_reset_tx_queue(&dev->mt76, mphy_ext->q_tx[i]);
++			if (ret)
++				return ret;
++		}
+ 	}
+ 
+ 	for (i = 0; i < __MT_MCUQ_MAX; i++)
+@@ -642,21 +723,56 @@
+ 
+ 	mt76_tx_status_check(&dev->mt76, true);
+ 
+-	mt76_for_each_q_rx(&dev->mt76, i)
+-		mt76_queue_rx_reset(dev, i);
++	mt76_for_each_q_rx(&dev->mt76, i) {
++		struct mt76_queue *q = &dev->mt76.q_rx[i];
++
++		ret = mt76_queue_rx_reset(dev, i);
++		if (ret)
++			return ret;
++		if (active && mt76_queue_is_wed_rx(q) && q->queued != q->ndesc - 1)
++			return -ENOMEM;
++	}
+ 
+ 	if (mtk_wed_device_active(wed) && is_mt7915(&dev->mt76))
+ 		mt76_rmw(dev, MT_WFDMA0_EXT0_CFG, MT_WFDMA0_EXT0_RXWB_KEEP,
+ 			 MT_WFDMA0_EXT0_RXWB_KEEP);
+ 
+-	mt7915_dma_enable(dev, !force);
+-
+-	return 0;
++	return mt7915_dma_enable(dev, !force);
+ }
+ 
+ void mt7915_dma_cleanup(struct mt7915_dev *dev)
+ {
+-	mt7915_dma_disable(dev, true);
+-
+-	mt76_dma_cleanup(&dev->mt76);
+-}
++	struct mt76_dev *mdev = &dev->mt76;
++	struct mtk_wed_device *wed = &mdev->mmio.wed;
++	bool idle;
++	int i;
++
++	if (!mtk_wed_device_active(wed)) {
++		mt76_connac2_tx_token_put(mdev);
++		mt7915_dma_disable(dev, true);
++		mt76_dma_cleanup(mdev);
++		return;
++	}
++
++	set_bit(MT76_REMOVED, &dev->mphy.state);
++	clear_bit(MT76_STATE_INITIALIZED, &dev->mphy.state);
++	mt7915_irq_disable(dev, ~0);
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	devm_free_irq(mdev->dev, wed->irq, dev);
++#endif
++	if (!dev->recovery.wed_stalled && mdev->tx_napi.dev) {
++		mt76_worker_disable(&mdev->tx_worker);
++		mt76_for_each_q_rx(mdev, i)
++			napi_disable(&mdev->napi[i]);
++		napi_disable(&mdev->tx_napi);
++	}
++	tasklet_kill(&mdev->irq_tasklet);
++	idle = !mt7915_wed_quiesce(dev, true);
++	mtk_wed_device_detach(wed);
++	idle &= !mtk_wed_device_error(wed);
++	if (idle)
++		mt76_connac2_tx_token_put(mdev);
++	else
++		dev_err(mdev->dev, "WED still owns DMA mappings, reboot required\n");
++	mt76_wed_dma_cleanup(mdev, idle);
++}
+diff --git a/mt7915/mac.c b/mt7915/mac.c
+--- a/mt7915/mac.c
++++ b/mt7915/mac.c
+@@ -1248,7 +1248,12 @@
+ 				 (READ_ONCE(dev->recovery.state) & state),
+ 				 MT7915_RESET_TIMEOUT);
+ 
+-	WARN(!ret, "Timeout waiting for MCU reset state %x\n", state);
++	if (mtk_wed_device_active(&dev->mt76.mmio.wed)) {
++		if (!ret)
++			dev_err(dev->mt76.dev, "Timeout waiting for MCU reset state %x\n", state);
++	} else {
++		WARN(!ret, "Timeout waiting for MCU reset state %x\n", state);
++	}
+ 	return ret;
+ }
+ 
+@@ -1331,11 +1336,17 @@
+ 	}
+ 	napi_disable(&dev->mt76.tx_napi);
+ 
+-	/* token reinit */
+-	mt76_connac2_tx_token_put(&dev->mt76);
+-	idr_init(&dev->mt76.token);
+-
+-	mt7915_dma_reset(dev, true);
++	/* WED tokens must remain mapped until both engines stop. */
++	if (!mtk_wed_device_active(&mdev->mmio.wed)) {
++		mt76_connac2_tx_token_put(mdev);
++		idr_init(&mdev->token);
++	}
++
++	ret = mt7915_dma_reset(dev, true);
++	if (ret) {
++		mt7915_wed_stall(dev, ret);
++		return ret;
++	}
+ 
+ 	mt76_for_each_q_rx(mdev, i) {
+ 		if (mdev->q_rx[i].ndesc) {
+@@ -1444,6 +1455,10 @@
+ 	for (i = 0; i < 10; i++) {
+ 		if (!mt7915_mac_restart(dev))
+ 			break;
++		if (dev->recovery.wed_stalled) {
++			mutex_unlock(&dev->mt76.mutex);
++			return;
++		}
+ 	}
+ 
+ 	if (i == 10)
+@@ -1475,9 +1490,15 @@
+ 	struct mt7915_phy *phy2;
+ 	struct mt76_phy *ext_phy;
+ 	struct mt7915_dev *dev;
+-	int i;
++	bool wed_active;
++	int i, ret = -ETIMEDOUT;
+ 
+ 	dev = container_of(work, struct mt7915_dev, reset_work);
++	if (dev->recovery.wed_stalled || test_bit(MT76_REMOVED, &dev->mphy.state) ||
++	    (mtk_wed_device_active(&dev->mt76.mmio.wed) &&
++	     !READ_ONCE(dev->recovery.hw_init_done)))
++		return;
++	wed_active = mtk_wed_device_active(&dev->mt76.mmio.wed);
+ 	ext_phy = dev->mt76.phys[MT_BAND1];
+ 	phy2 = ext_phy ? ext_phy->priv : NULL;
+ 
+@@ -1493,6 +1514,8 @@
+ 			dev->recovery.wm_reset_count++;
+ 
+ 		mt7915_mac_full_reset(dev);
++		if (dev->recovery.wed_stalled)
++			return;
+ 
+ 		/* enable mcu irq */
+ 		mt7915_irq_enable(dev, MT_INT_MCU_CMD);
+@@ -1530,27 +1553,35 @@
+ 		napi_disable(&dev->mt76.napi[i]);
+ 	napi_disable(&dev->mt76.tx_napi);
+ 
+-
+-	if (mtk_wed_device_active(&dev->mt76.mmio.wed))
++	if (wed_active)
+ 		mtk_wed_device_stop(&dev->mt76.mmio.wed);
+ 
+ 	mt76_wr(dev, MT_MCU_INT_EVENT, MT_MCU_INT_EVENT_DMA_STOPPED);
+ 
+ 	if (mt7915_wait_reset_state(dev, MT_MCU_CMD_RESET_DONE)) {
+-		mt7915_dma_reset(dev, false);
++		ret = mt7915_dma_reset(dev, false);
++		if (ret)
++			goto stalled;
+ 
+ 		mt76_connac2_tx_token_put(&dev->mt76);
+ 		idr_init(&dev->mt76.token);
+ 
+ 		mt76_wr(dev, MT_MCU_INT_EVENT, MT_MCU_INT_EVENT_DMA_INIT);
+-		mt7915_wait_reset_state(dev, MT_MCU_CMD_RECOVERY_DONE);
++		ret = -ETIMEDOUT;
++		if (!mt7915_wait_reset_state(dev, MT_MCU_CMD_RECOVERY_DONE) && wed_active)
++			goto stalled;
++	} else if (wed_active) {
++		goto stalled;
+ 	}
+ 
+ 	mt76_wr(dev, MT_MCU_INT_EVENT, MT_MCU_INT_EVENT_RESET_DONE);
+-	mt7915_wait_reset_state(dev, MT_MCU_CMD_NORMAL_STATE);
++	if (!mt7915_wait_reset_state(dev, MT_MCU_CMD_NORMAL_STATE) && wed_active)
++		goto stalled;
+ 
+ 	/* enable DMA Tx/Rx and interrupt */
+-	mt7915_dma_start(dev, false, false);
++	ret = mt7915_dma_start(dev, false, false);
++	if (ret)
++		goto stalled;
+ 
+ 	clear_bit(MT76_MCU_RESET, &dev->mphy.state);
+ 	clear_bit(MT76_RESET, &dev->mphy.state);
+@@ -1590,6 +1621,11 @@
+ 		ieee80211_queue_delayed_work(ext_phy->hw,
+ 					     &phy2->mt76->mac_work,
+ 					     MT7915_WATCHDOG_TIME);
++	return;
++
++stalled:
++	mt7915_wed_stall(dev, ret);
++	mutex_unlock(&dev->mt76.mutex);
+ }
+ 
+ /* firmware coredump */
+@@ -1664,8 +1700,13 @@
+ 
+ void mt7915_reset(struct mt7915_dev *dev)
+ {
+-	if (!dev->recovery.hw_init_done)
++	if (!READ_ONCE(dev->recovery.hw_init_done))
+ 		return;
++	if (test_bit(MT76_REMOVED, &dev->mphy.state)) {
++		/* A worker being joined may need this MCU notification. */
++		wake_up(&dev->reset_wait);
++		return;
++	}
+ 
+ 	if (dev->recovery.hw_full_reset)
+ 		return;
+diff --git a/mt7915/main.c b/mt7915/main.c
+--- a/mt7915/main.c
++++ b/mt7915/main.c
+@@ -102,7 +102,7 @@
+ 	flush_work(&dev->init_work);
+ 
+ 	mutex_lock(&dev->mt76.mutex);
+-	ret = mt7915_run(hw);
++	ret = dev->recovery.wed_stalled ? -EIO : mt7915_run(hw);
+ 	mutex_unlock(&dev->mt76.mutex);
+ 
+ 	return ret;
+diff --git a/mt7915/mcu.c b/mt7915/mcu.c
+--- a/mt7915/mcu.c
++++ b/mt7915/mcu.c
+@@ -741,6 +741,9 @@
+ 	struct mt7915_sta *msta = (struct mt7915_sta *)params->sta->drv_priv;
+ 	struct mt7915_vif *mvif = msta->vif;
+ 	int ret;
++
++	if (dev->recovery.wed_stalled)
++		return -EIO;
+ 
+ 	mt76_worker_disable(&dev->mt76.tx_worker);
+ 	if (enable && !params->amsdu)
+diff --git a/mt7915/init.c b/mt7915/init.c
+--- a/mt7915/init.c
++++ b/mt7915/init.c
+@@ -1209,10 +1209,24 @@
+ 	ieee80211_free_hw(mphy->hw);
+ }
+ 
++static void mt7915_cancel_recovery(struct mt7915_dev *dev)
++{
++	if (!mtk_wed_device_active(&dev->mt76.mmio.wed) ||
++	    test_and_set_bit(MT76_REMOVED, &dev->mphy.state))
++		return;
++
++	disable_work_sync(&dev->dump_work);
++	disable_work_sync(&dev->reset_work);
++	cancel_work_sync(&dev->init_work);
++}
++
+ static void mt7915_stop_hardware(struct mt7915_dev *dev)
+ {
+-	mt7915_mcu_exit(dev);
+-	mt76_connac2_tx_token_put(&dev->mt76);
++	mt7915_cancel_recovery(dev);
++	if (dev->mt76.mcu_ops && !dev->recovery.wed_stalled)
++		mt7915_mcu_exit(dev);
++	else
++		skb_queue_purge(&dev->mt76.mcu.res_q);
+ 	mt7915_dma_cleanup(dev);
+ 	tasklet_disable(&dev->mt76.irq_tasklet);
+ 
+@@ -1245,8 +1259,11 @@
+ 		return PTR_ERR(phy2);
+ 
+ 	ret = mt7915_init_hardware(dev, phy2);
+-	if (ret)
++	if (ret) {
++		if (mtk_wed_device_active(&dev->mt76.mmio.wed))
++			goto stop_hw;
+ 		goto free_phy2;
++	}
+ 
+ 	mt7915_init_wiphy(&dev->phy);
+ 
+@@ -1271,8 +1288,6 @@
+ 
+ 	ieee80211_queue_work(mt76_hw(dev), &dev->init_work);
+ 
+-	dev->recovery.hw_init_done = true;
+-
+ 	ret = mt7915_init_debugfs(&dev->phy);
+ 	if (ret)
+ 		goto unreg_ext_phy;
+@@ -1281,9 +1296,11 @@
+ 	if (ret)
+ 		goto unreg_ext_phy;
+ 
++	WRITE_ONCE(dev->recovery.hw_init_done, true);
+ 	return 0;
+ 
+ unreg_ext_phy:
++	mt7915_cancel_recovery(dev);
+ 	if (phy2) {
+ 		mt7915_unregister_ext_phy(dev);
+ 		phy2 = NULL;
+@@ -1302,7 +1319,10 @@
+ 
+ void mt7915_unregister_device(struct mt7915_dev *dev)
+ {
+-	cancel_work_sync(&dev->dump_work);
++	if (mtk_wed_device_active(&dev->mt76.mmio.wed))
++		mt7915_cancel_recovery(dev);
++	else
++		cancel_work_sync(&dev->dump_work);
+ 	mt7915_unregister_ext_phy(dev);
+ 	mt7915_coredump_unregister(dev);
+ 	mt7915_unregister_thermal(&dev->phy);
+diff --git a/mt7915/soc.c b/mt7915/soc.c
+--- a/mt7915/soc.c
++++ b/mt7915/soc.c
+@@ -1274,7 +1274,8 @@
+ 	return 0;
+ 
+ free_irq:
+-	devm_free_irq(mdev->dev, irq, dev);
++	if (!test_bit(MT76_REMOVED, &mdev->phy.state))
++		devm_free_irq(mdev->dev, irq, dev);
+ free_device:
+ 	if (mtk_wed_device_active(&mdev->mmio.wed))
+ 		mtk_wed_device_detach(&mdev->mmio.wed);
+diff --git a/mt7915/pci.c b/mt7915/pci.c
+--- a/mt7915/pci.c
++++ b/mt7915/pci.c
+@@ -109,6 +109,11 @@
+ 	int irq;
+ 	int ret;
+ 
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	/* Reject a quarantined PCI radio before enabling bus mastering. */
++	if (mtk_wed_radio_isolated(pci_domain_nr(pdev->bus)))
++		return -EHWPOISON;
++#endif
+ 	ret = pcim_enable_device(pdev);
+ 	if (ret)
+ 		return ret;
+@@ -137,8 +142,11 @@
+ 	mt7915_wfsys_reset(dev);
+ 
+ 	ret = mt7915_mmio_wed_init(dev, pdev, true, &irq);
+-	if (ret < 0)
+-		goto free_wed_or_irq_vector;
++	if (ret < 0) {
++		if (mtk_wed_device_active(&mdev->mmio.wed))
++			mtk_wed_device_detach(&mdev->mmio.wed);
++		goto free_device;
++	}
+ 
+ 	if (!ret) {
+ 		hif2 = mt7915_pci_init_hif2(pdev);
+@@ -186,6 +194,8 @@
+ 	return 0;
+ 
+ free_hif2_irq:
++	if (test_bit(MT76_REMOVED, &mdev->phy.state))
++		goto free_device;
+ 	if (dev->hif2)
+ 		devm_free_irq(mdev->dev, dev->hif2->irq, dev);
+ free_hif2:

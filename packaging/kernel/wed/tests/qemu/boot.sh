@@ -9,6 +9,7 @@ marker=${4:?success marker emitted by init}
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cp "$module" "$init" "$out/"
+if [ "$#" -ge 5 ]; then cp "$5" "$out/"; fi
 cd "$out"
 cat > contents <<CONTENTS
 dir /dev 0755 0 0
@@ -19,6 +20,9 @@ dir /debug 0755 0 0
 file /init ${init##*/} 0755 0 0
 file /${module##*/} ${module##*/} 0600 0 0
 CONTENTS
+if [ "$#" -ge 5 ]; then
+    printf 'file /%s %s 0600 0 0\n' "${5##*/}" "${5##*/}" >> contents
+fi
 "$linux/usr/gen_init_cpio" contents > root.cpio
 status=0
 timeout 120 qemu-system-aarch64 -machine virt -cpu cortex-a53 -smp 2 -m 512M \

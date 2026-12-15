@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <fcntl.h>
+#include <errno.h>
 #include <stdio.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
@@ -43,6 +44,8 @@ int main(void)
 	CHECK(fd >= 0 && !syscall(SYS_finit_module, fd, "quarantine=1", 0));
 	CHECK(!close(fd));
 	CHECK(mapped() >= before + 2048);
+	CHECK(syscall(SYS_delete_module, "wed_life", O_NONBLOCK) < 0 &&
+	      errno == EWOULDBLOCK);
 	printf("WED pinned on failure %u mappings\n", mapped() - before);
 	puts("WED-LIFE-PASS");
 	reboot(RB_POWER_OFF);

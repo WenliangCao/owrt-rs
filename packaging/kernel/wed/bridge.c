@@ -18,6 +18,7 @@ static DEFINE_MUTEX(binding);
 static DEFINE_MUTEX(hw_lock);
 static struct mtk_wed_hw *slots[3];
 static unsigned long isolated;
+static unsigned long isolated_radios;
 static int generation;
 static struct mtk_wed_device *transition;
 
@@ -31,6 +32,17 @@ bool mtk_wed_ax3000t_profile(u32 ring, u32 npkt)
 	return ring == MTK_WED_AX3000T_RX_RING_SIZE && npkt == MTK_WED_AX3000T_RX_NPKT;
 }
 EXPORT_SYMBOL_GPL(mtk_wed_ax3000t_profile);
+
+/* WED v2 may attach the same radio to another free slot. Keep the AXI
+ * radio (bit 0) and PCI domains 0 and 1 (bits 1 and 2) independent of
+ * slot selection. A subsequent probe may have WED disabled entirely.
+ */
+bool mtk_wed_radio_isolated(int domain)
+{
+	return domain >= -1 && domain <= 1 &&
+	       test_bit(domain + 1, &isolated_radios);
+}
+EXPORT_SYMBOL_GPL(mtk_wed_radio_isolated);
 
 static int attach(struct mtk_wed_device *d) __releases(RCU)
 {
@@ -85,6 +97,8 @@ int wed_linux_claim(struct mtk_wed_device *d)
 	if (d->wlan.bus_type == MTK_WED_BUS_PCIE) {
 		wlan = &d->wlan.pci_dev->dev;
 		i = pci_domain_nr(d->wlan.pci_dev->bus);
+		if (mtk_wed_radio_isolated(i))
+			goto poisoned;
 		if ((unsigned int)i > 1 || !slots[i])
 			return -ENODEV;
 		if (available(i))
@@ -92,6 +106,8 @@ int wed_linux_claim(struct mtk_wed_device *d)
 		if (mtk_wed_is_v1(slots[i]))
 			return -ENODEV;
 	} else if (d->wlan.bus_type == MTK_WED_BUS_AXI) {
+		if (mtk_wed_radio_isolated(-1))
+			goto poisoned;
 		wlan = &d->wlan.platform_dev->dev;
 	} else {
 		return -EINVAL;
@@ -127,6 +143,9 @@ found:
 	hw->pcie_base = mtk_wed_get_pcie_base(d);
 	dev_info(wlan, "attaching wed device %d version %d\n", i, d->version);
 	return 0;
+poisoned:
+	WRITE_ONCE(d->last_error, -EHWPOISON);
+	return -EHWPOISON;
 }
 
 void wed_linux_unclaim(struct mtk_wed_device *d, int error)
@@ -134,6 +153,13 @@ void wed_linux_unclaim(struct mtk_wed_device *d, int error)
 	struct mtk_wed_hw *hw = d->hw;
 
 	if (error) {
+		int domain = d->wlan.bus_type == MTK_WED_BUS_AXI ? -1 :
+			pci_domain_nr(d->wlan.pci_dev->bus);
+
+		/* attach already holds the provider. Preserve isolation across
+		 * WLAN unload and reload, even if Ethernet is also modular. */
+		if (!test_and_set_bit(domain + 1, &isolated_radios))
+			__module_get(THIS_MODULE);
 		isolated |= BIT(hw->index);
 		dev_err(d->dev, "WED %d isolated until reboot (%d)\n", hw->index, error);
 	}
