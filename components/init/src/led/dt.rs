@@ -6,8 +6,21 @@ use std::io::{self, Error, ErrorKind};
 use std::path::{Component, Path};
 
 const COLORS: &[&str] = &[
-    "white", "red", "green", "blue", "amber", "violet", "yellow", "ir", "multicolor", "rgb",
-    "purple", "orange", "pink", "cyan", "lime",
+    "white",
+    "red",
+    "green",
+    "blue",
+    "amber",
+    "violet",
+    "yellow",
+    "ir",
+    "multicolor",
+    "rgb",
+    "purple",
+    "orange",
+    "pink",
+    "cyan",
+    "lime",
 ];
 
 fn text(path: &Path) -> io::Result<Option<String>> {

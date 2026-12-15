@@ -119,7 +119,9 @@ fn start(root: &Path, which: Option<&str>) -> io::Result<()> {
         let trigger = name(get(Some(s), "trigger", "none"))?;
         let plugin = Path::new("/usr/libexec/led-trigger").join(trigger);
         if plugin.try_exists()? {
-            return Err(Error::other("external LED trigger requires its own provider"));
+            return Err(Error::other(
+                "external LED trigger requires its own provider",
+            ));
         }
     }
     let directory = fs::metadata("/var/run")?;
