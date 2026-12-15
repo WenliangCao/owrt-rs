@@ -131,6 +131,18 @@ impl Request {
         self.value(key)
     }
 
+    /// Single-field actions: one body value plus a request token. Do not
+    /// accept query parameters, duplicates or alternate target selectors.
+    pub fn submission(&self, token: &str, key: &str) -> Result<&str, Status> {
+        if self.posted("token") != Some(token) {
+            return Err(Status::Forbidden);
+        }
+        if self.query_count != 0 || self.form.len() != 2 {
+            return Err(Status::Bad);
+        }
+        self.posted(key).ok_or(Status::Bad)
+    }
+
     pub fn cookie(&self, name: &str) -> Option<&str> {
         let mut values = self
             .cookie

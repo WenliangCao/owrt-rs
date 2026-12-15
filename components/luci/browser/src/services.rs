@@ -70,7 +70,7 @@ impl Operation {
                     Reflect::set(&input, &"value".into(), &saved.into())?;
                 }
                 view.set_attribute("data-revision", &version)?;
-                notice::show(view, &tr(view, "saved"), true)?;
+                notice::show(view, &tr(view, "saved"), crate::notice::Kind::Info)?;
                 if !reloaded {
                     failure(view, "cron", "reload", &tr(view, "command"))?;
                 }
@@ -99,9 +99,11 @@ impl Operation {
             },
         );
         match self {
-            Self::Save(_) => {
-                notice::show(view, &tr(view, "error").replacen("%s", &reason, 1), false)
-            }
+            Self::Save(_) => notice::show(
+                view,
+                &tr(view, "error").replacen("%s", &reason, 1),
+                crate::notice::Kind::Plain,
+            ),
             Self::Act { name, action } => failure(view, name, action, &reason),
         }
     }
@@ -115,7 +117,7 @@ fn failure(view: &Element, name: &str, action: &str, reason: &str) -> Result<(),
         message.push_str(value);
         message.push_str(part);
     }
-    notice::show(view, &message, false)
+    notice::show(view, &message, crate::notice::Kind::Plain)
 }
 
 fn submit(view: &Element, button: &Element, path: &str) -> Result<(), JsValue> {
@@ -151,7 +153,7 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
             && !button.has_attribute("disabled")
             && submit(&owner, &button, &path).is_err()
         {
-            let _ = notice::show(&owner, &tr(&owner, "command"), false);
+            let _ = notice::show(&owner, &tr(&owner, "command"), crate::notice::Kind::Plain);
         }
     })
 }

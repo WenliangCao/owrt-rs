@@ -332,7 +332,11 @@ impl Node {
                 None => return None,
             }
         }
-        if node.action("type") == Some("firstchild") {
+        // An explicit, existing but forbidden parent is a 403 even if none
+        // of its children is accessible. Keep unrelated unknown paths 404.
+        if node.action("type") == Some("firstchild")
+            && (!logged_in || trail.iter().all(|n| n.visible()))
+        {
             trail.extend(node.first(logged_in)?);
         }
         let node = *trail.last()?;
@@ -424,6 +428,30 @@ mod tests {
         root.insert("admin/a", alias("admin/b"), &mut cache, None);
         root.insert("admin/b", alias("admin/a"), &mut cache, None);
         assert!(root.resolve("admin/a", true).is_none());
+    }
+
+    #[test]
+    fn inaccessible_firstchild_is_still_an_explicit_acl_denial() {
+        let mut root = Node::new("");
+        let mut cache = Packages::new();
+        let locked = |action: &str| {
+            object([
+                (
+                    "depends",
+                    object([("acl", Json::Array(vec![string("operator")]))]),
+                ),
+                ("title", string("Administration")),
+                ("action", object([("type", string(action))])),
+            ])
+        };
+        root.insert("admin/service", locked("firstchild"), &mut cache, None);
+        root.insert("admin/service/form", locked("view"), &mut cache, None);
+        assert!(!root.resolve("admin/service", true).unwrap().allowed);
+        assert_eq!(
+            root.resolve("admin/service", false).unwrap().path,
+            "admin/service/form"
+        );
+        assert!(root.resolve("admin/service/unknown", true).is_none());
     }
 
     #[test]

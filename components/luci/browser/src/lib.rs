@@ -1,6 +1,6 @@
-//! Browser-only enhancement. The browser owns password entry, autofill,
-//! submit, redirects and cookies. WASM never receives credentials.
-//! Handlers live for this document; server-rendered forms work without WASM.
+//! The browser owns login, autofill, redirects and cookies. The separate
+//! password editor uses JS string handles and the browser's form encoder;
+//! the complete passwords are never converted to Rust strings here.
 
 #![forbid(unsafe_code)]
 
@@ -12,6 +12,7 @@ mod firewall;
 mod graph;
 #[path = "../../src/html.rs"]
 mod html;
+mod identity;
 #[path = "../../src/key.rs"]
 mod key;
 mod logs;
@@ -50,10 +51,21 @@ fn post_as(
     timeout: u32,
     done: impl FnOnce(u16, String) + 'static,
 ) -> Result<(), JsValue> {
+    request(path, timeout, done, |xhr| {
+        xhr.set_request_header("Content-Type", content_type)?;
+        xhr.send_with_opt_str(Some(body))
+    })
+}
+
+fn request(
+    path: &str,
+    timeout: u32,
+    done: impl FnOnce(u16, String) + 'static,
+    send: impl FnOnce(&XmlHttpRequest) -> Result<(), JsValue>,
+) -> Result<(), JsValue> {
     let xhr = XmlHttpRequest::new()?;
     xhr.open("POST", path)?;
     xhr.set_timeout(timeout);
-    xhr.set_request_header("Content-Type", content_type)?;
     let request = xhr.clone();
     let end = Closure::<dyn FnMut(Event)>::once(move |_| {
         done(
@@ -62,7 +74,7 @@ fn post_as(
         );
     });
     xhr.set_onloadend(Some(end.as_ref().unchecked_ref()));
-    xhr.send_with_opt_str(Some(body))?;
+    send(&xhr)?;
     let _ = end.into_js_value();
     Ok(())
 }
@@ -136,6 +148,7 @@ pub fn start() -> Result<(), JsValue> {
         follow_theme(&window, root)?;
     }
     login(&doc)?;
+    identity::activate(&doc)?;
     changes::activate(&doc)?;
     tooltip::activate(&doc)?;
     processes::activate(&doc)?;

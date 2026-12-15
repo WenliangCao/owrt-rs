@@ -14,7 +14,11 @@ fn notice(view: &Element, code: u16) -> Result<(), JsValue> {
         504 => "data-timeout",
         _ => "data-error",
     };
-    crate::notice::show(view, &view.get_attribute(key).unwrap_or_default(), false)
+    crate::notice::show(
+        view,
+        &view.get_attribute(key).unwrap_or_default(),
+        crate::notice::Kind::Plain,
+    )
 }
 
 fn node(root: &Element, selector: &str) -> Result<Element, JsValue> {

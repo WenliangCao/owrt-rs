@@ -3,7 +3,7 @@ name = "owrt-luci-browser"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
-description = "LuCI browser-side event handlers; no authority or transport of secrets"
+description = "LuCI browser-side event handlers; no authority; browser-owned password inputs and transport"
 license = "Apache-2.0"
 publish = false
 
@@ -17,7 +17,7 @@ web-sys = { version = "=0.3.107", features = [
   "CustomEvent", "CustomEventInit", "Document", "Element", "Event", "EventTarget", "HtmlElement", "MediaQueryList",
   "Node", "Window", "HtmlCollection", "CssStyleDeclaration",
   "Storage", "NodeList", "Location", "XmlHttpRequest", "XmlHttpRequestEventTarget",
-  "HtmlTemplateElement", "DocumentFragment", "DomParser", "SupportedType", "DomTokenList", "KeyboardEvent", "DomRect",
+  "HtmlTemplateElement", "DocumentFragment", "DomParser", "SupportedType", "DomTokenList", "KeyboardEvent", "DomRect", "UrlSearchParams",
 ] }
 
 [profile.release]

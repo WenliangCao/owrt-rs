@@ -55,3 +55,4 @@
 | [0069](0069-luci-settings.md) | LuCI HTTP(S) 与 SSH 实例、绑定和 UCI 暂存 | 仅隔离验证 |
 | [0040](0040-native-config-validation.md) | 可选的 UCI 配置验证、原生注册和独立恢复 | 默认关闭 |
 | [0042](0042-native-kmodloader.md) | 六个内核模块入口、ubox 所有权、独立回退与挂载前边界 | 可选，默认关闭 |
+| [0070](0070-luci-identity.md) | LuCI 路由器密码、表单边界和一次性请求 | 仅隔离验证 |

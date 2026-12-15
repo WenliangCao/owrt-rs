@@ -1,0 +1,13 @@
+root,side,role,observations,mutations,shadow,stub,class_exception,uci_get_denied
+stock,ref,root,5,2,unchanged,accepted;refused,1,1
+stock,ref,reader,1,0,unchanged,none,0,1
+stock,native,root,5,2,unchanged,accepted;refused,0,0
+stock,native,reader,1,0,unchanged,none,0,0
+stock,native57,root,5,2,unchanged,accepted;refused,0,0
+stock,native57,reader,1,0,unchanged,none,0,0
+v041,ref,root,5,2,unchanged,accepted;refused,1,1
+v041,ref,reader,1,0,unchanged,none,0,1
+v041,native,root,5,2,unchanged,accepted;refused,0,0
+v041,native,reader,1,0,unchanged,none,0,0
+v041,native57,root,5,2,unchanged,accepted;refused,0,0
+v041,native57,reader,1,0,unchanged,none,0,0

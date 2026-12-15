@@ -17,6 +17,7 @@ mod gateway;
 mod graph;
 mod html;
 mod i18n;
+mod identity;
 mod key;
 mod logs;
 mod menu;
@@ -128,6 +129,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if route.path == firewall::NFT && req.method == "POST" {
         return firewall::read(&mut bus, &session, req);
     }
+    if route.path == identity::PATH && req.method == "POST" {
+        return identity::submit(req, &mut bus, &session, route.writable);
+    }
     let editor = services::Editor::route(&route.path);
     if let Some(editor) = editor
         && req.method == "POST"
@@ -183,6 +187,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         access.view(&page, &mut bus, &session, route.writable)?
     } else {
         match route.path.as_str() {
+            identity::PATH => identity::view(&page, &session, route.writable),
             system::PATH => system::view(&page, &mut bus, &session, route.writable)?,
             channel::PATH => channel::view(&page, &mut bus, &session),
             firewall::legacy::STANDALONE | firewall::legacy::COMPANION => {
