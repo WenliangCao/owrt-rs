@@ -10,7 +10,7 @@ use owrt_ubus::{status, BlobBuf, Connection};
 use owrt_uci::model::{LOOKUP_COMPLETE, LOOKUP_EXTENDED};
 use owrt_uci::{delta, file, ops, Cmd, Context, Error, OptionValue, Ptr};
 use std::fs;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::time::{Duration, Instant};
 
 pub const RUN_DIR: &str = crate::session::RUN_DIR;
@@ -1158,52 +1158,8 @@ fn apply_config(rctx: &Ctx, ctx: &mut Context, conn: Option<&mut Connection>, co
 fn restore_file(src: &str, target: &str, file: &str) -> std::io::Result<()> {
     let mut input = fs::File::open(format!("{src}{file}"))?;
     let path = format!("{target}{file}");
-    let destination = match fs::canonicalize(&path) {
-        Ok(path) => path,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            match fs::symlink_metadata(&path) {
-                // An existing dangling link is not a missing destination. Keep
-                // it and the snapshot so a later retry can restore its target.
-                Ok(_) => return Err(error),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => path.into(),
-                Err(error) => return Err(error),
-            }
-        }
-        Err(error) => return Err(error),
-    };
-    let metadata = match fs::metadata(&destination) {
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    let permissions = match &metadata {
-        Some(metadata) => metadata.permissions(),
-        None => input.metadata()?.permissions(),
-    };
-    let parent = destination
-        .parent()
-        .ok_or_else(|| std::io::Error::other("rollback destination has no parent"))?;
-    let template = parent.join(".rpcd-rollback-XXXXXX");
-    let (mut output, temporary) = owrt_uci::sys::mkstemp(&template.to_string_lossy())?;
-    let result = (|| {
-        std::io::copy(&mut input, &mut output)?;
-        if let Some(metadata) = &metadata {
-            rustix::fs::fchown(
-                &output,
-                Some(rustix::process::Uid::from_raw(metadata.uid())),
-                Some(rustix::process::Gid::from_raw(metadata.gid())),
-            )?;
-        }
-        // chown may clear set-id bits, so restore the mode afterwards.
-        output.set_permissions(permissions)?;
-        output.sync_all()?;
-        fs::rename(&temporary, &destination)?;
-        fs::File::open(parent)?.sync_all()
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    let absent = input.metadata()?.permissions();
+    crate::util::install_config(&path, &mut input, absent)
 }
 
 /// A partial rollback snapshot must never become authoritative.
