@@ -52,6 +52,16 @@ struct mtk_wed_hw {
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define ALIGN(n,a) (((n)+(a)-1)&~((a)-1))
 #define ARCH_DMA_MINALIGN 128
+#define PAGE_SIZE 4096
+#define GFP_KERNEL 0
+#define GFP_DMA32 0
+#define __GFP_ZERO 0
+#define __GFP_DIRECT_RECLAIM 0
+#define __GFP_COMP 0
+#define __GFP_NOWARN 0
+#define __GFP_NORETRY 0
+#define __GFP_NOMEMALLOC 0
+typedef unsigned int gfp_t;
 #define cpu_to_le16(x) (x)
 #define le16_to_cpu(x) (x)
 #define cpu_to_le32(x) (x)
@@ -330,11 +340,66 @@ static void *frag(size_t len)
 #define page_frag_free(ptr) free(ptr)
 #define skb_free_frag(ptr) free(ptr)
 #define page_frag_cache_drain(c) ((void)(c))
-/* Mock fragments are independent allocations. QEMU checks shared pages. */
-#define virt_to_head_page(ptr) (ptr)
+/* Each mock page owns an independent byte range with a reference count. */
+struct page { u8 *data; size_t size; unsigned int refs; };
+static struct page pool[260];
+static size_t page_allocations, fail_page_at, page_refs;
+static bool small_pages, no_pages;
+static struct page *alloc_pages(gfp_t flags, unsigned int order)
+{
+	if (no_pages || (small_pages && order) || ++page_allocations == fail_page_at)
+		return NULL;
+	for (unsigned int i = 0; i < ARRAY_SIZE(pool); i++) {
+		struct page *p = &pool[i];
+		if (p->refs)
+			continue;
+		p->refs = 1;
+		page_refs++;
+		p->size = PAGE_SIZE << order;
+		p->data = calloc(1, p->size);
+		assert(p->data);
+		return p;
+	}
+	abort();
+}
+static struct page *virt_to_head_page(const u8 *ptr)
+{
+	uintptr_t addr = (uintptr_t)ptr;
+	for (unsigned int i = 0; i < ARRAY_SIZE(pool); i++) {
+		struct page *p = &pool[i];
+		if (p->refs && addr - (uintptr_t)p->data <= p->size - 1536)
+			return p;
+	}
+	abort();
+}
+static void get_page(struct page *page)
+{
+	assert(page->refs);
+	page->refs++;
+	page_refs++;
+}
+static void put_page(struct page *page)
+{
+	assert(page->refs && page_refs);
+	if (!--page->refs)
+		free(page->data);
+	page_refs--;
+}
+#define get_order(n) 3
+#define page_address(p) (p)->data
+#define page_size(p) (p)->size
 #define SKB_WITH_OVERHEAD(n) ((n)-320)
 static u64 dma_map_single(struct device *device, void *buf, size_t len, enum dma_data_direction dir)
 {
+	if (rust) {
+		if (++allocations == fail_at)
+			return UINT64_MAX;
+		assert(len == 1536 && virt_to_head_page(buf));
+		for (unsigned int i = 1; i < ARRAY_SIZE(mapping); i++) {
+			uintptr_t a = (uintptr_t)mapping[i].buf, b = (uintptr_t)buf;
+			assert(!a || a + len <= b || b + len <= a);
+		}
+	}
 	for (unsigned int i = 1; i < ARRAY_SIZE(mapping); i++) {
 		if (mapping[i].buf)
 			continue;
@@ -346,7 +411,7 @@ static u64 dma_map_single(struct device *device, void *buf, size_t len, enum dma
 	}
 	abort();
 }
-#define dma_mapping_error(d,addr) false
+#define dma_mapping_error(d,addr) ((addr) == UINT64_MAX)
 static void dma_unmap_single(struct device *device, u64 addr, size_t len, enum dma_data_direction dir)
 {
 	struct map *m = resolve((u32)addr, dir == DMA_FROM_DEVICE);
@@ -517,7 +582,8 @@ static void respond(void)
 static void prepare(void)
 {
 	assert(!live && !irq_fn && !scheduled && !ring[0] && !ring[1]);
-	assert(!images && !allocated && !hw.wed_wo);
+	assert(!page_refs && !images && !allocated && !hw.wed_wo);
+	page_allocations = 0;
 	ccif = boot = wed = (struct regmap){};
 	hw = (struct mtk_wed_hw){ .wed_dev = &dev, .regs = &wed, .version = v3 ? 3 : 2 };
 	dev = (struct mtk_wed_device){ .hw = &hw, .wlan.update_wo_rx_stats = stats };
@@ -552,6 +618,7 @@ static void detach(void)
 		hw.wed_wo = NULL;
 	}
 	assert(!irq_fn && !scheduled && !live && !allocated && !images && !hw.wed_wo);
+	assert(!page_refs);
 }
 static int send_msg(int cmd, const void *bytes, int len, bool wait)
 {
@@ -592,7 +659,7 @@ static void differential(void)
 	busy = false;
 	ccif.regs[0x3c / 4] = ccif.regs[0x28 / 4];
 	assert(!send_msg(0, NULL, 0, true));
-	assert(live == (rust ? 261 : 512));
+	assert(live == (rust ? 281 : 512));
 	assert(!send_msg(0, NULL, 0, true));
 	assert(live == (rust ? 260 : 512));
 	emit_irq(0x80);
@@ -685,7 +752,7 @@ static void tx_batches(void)
 	busy = false;
 	ccif.regs[0x3c / 4] = head;
 	assert(!send_msg(0, NULL, 0, true));
-	assert(live == 260 || live == 261);
+	assert(live >= 260 && live <= 281);
 	assert(!send_msg(0, NULL, 0, true));
 	assert(live == 260 && peak == 512);
 	detach();
@@ -715,8 +782,50 @@ static void *sender(void *arg)
 		assert(!send_msg(6, &i, sizeof(i), true));
 	return NULL;
 }
+/* Saturate the base queue, deny all new pages, then let the peer retire
+ * only one command. Reuse must work before allocation can succeed again. */
+static void memory_pressure(void)
+{
+	prepare();
+	assert(!mtk_wed_wo_init(&hw));
+	no_pages = busy = true;
+	for (int i = 0; i < 3; i++)
+		assert(!send_msg(5, NULL, 0, false));
+	assert(send_msg(5, NULL, 0, false) == -ENOMEM);
+	assert(live == 260 && page_refs == 260 && ccif.regs[0x28 / 4] == 3);
+	ccif.regs[0x3c / 4] = 1;
+	assert(!send_msg(5, NULL, 0, false));
+	assert(send_msg(5, NULL, 0, false) == -ENOMEM);
+	assert(live == 260 && page_refs == 260 && ccif.regs[0x28 / 4] == 4);
+	no_pages = false;
+	high_at = allocations + 1;
+	assert(send_msg(5, NULL, 0, false) == -EINVAL);
+	assert(live == 260 && page_refs == 260 && ccif.regs[0x28 / 4] == 4);
+	high_at = 0;
+	assert(!send_msg(5, NULL, 0, false));
+	assert(live == 261 && page_refs == 262 && ccif.regs[0x28 / 4] == 5);
+	high_at = allocations + 1;
+	assert(send_msg(5, NULL, 0, false) == -EINVAL);
+	assert(live == 261 && page_refs == 262 && ccif.regs[0x28 / 4] == 5);
+	high_at = 0;
+	assert(!send_msg(5, NULL, 0, false));
+	busy = false;
+	ccif.regs[0x3c / 4] = 6;
+	assert(!send_msg(0, NULL, 0, true));
+	assert(!send_msg(0, NULL, 0, true));
+	assert(live == 260 && page_refs == 260);
+	detach();
+}
+
 static void failure_and_recovery(void)
 {
+	small_pages = true;
+	for (fail_page_at = 1; fail_page_at <= 130; fail_page_at++) {
+		prepare();
+		assert(mtk_wed_wo_init(&hw) == -ENOMEM);
+	}
+	fail_page_at = 0;
+	small_pages = false;
 	for (fail_at = 1; fail_at <= 264; fail_at++) {
 		prepare();
 		assert(mtk_wed_wo_init(&hw) == -ENOMEM);
@@ -877,7 +986,12 @@ int main(int argc, char **argv)
 	differential();
 	ack_race();
 	failure_and_recovery();
+	memory_pressure();
 	tx_batches();
+	small_pages = true;
+	memory_pressure();
+	tx_batches();
+	assert(!page_refs);
 	printf("WO %zu fixtures, Rust state %zu bytes, 4x4096 concurrent command submissions\n",
 	       checks, last_state_size);
 	return 0;

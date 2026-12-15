@@ -11,7 +11,7 @@ use core::{
     ffi::CStr,
     sync::atomic::{AtomicU32, Ordering},
 };
-use platform::{Bus, Payload, RxRing, State, TxRing};
+use platform::{Bus, Fragments, Payload, RxRing, State, TxRing};
 use protocol::{Event, FRAME, HEADER, Image, MODULE_WO, Sequence};
 
 const EIO: i32 = -5;
@@ -169,6 +169,7 @@ fn stop_cpu(state: &State) -> bool {
 /// can strand one live fragment per compound page and grow far beyond the ring.
 struct Tx {
     ring: TxRing,
+    cache: Fragments,
     head: u8,
     tail: u8,
     /// Mappings after the guarded slot, including outstanding descriptors.
@@ -182,7 +183,7 @@ struct Tx {
 impl Tx {
     fn prime(&mut self, bus: &Bus) -> Result<(), i32> {
         for i in 0..BASE_TX {
-            self.ring.ensure(bus, i)?;
+            self.ring.ensure(bus, &mut self.cache, i, SLOTS)?;
             self.initial[usize::from(i)] = i;
         }
         self.depth = BASE_TX - 1;
@@ -214,8 +215,9 @@ impl Tx {
                 keep += 1;
             }
         }
-        let extra = (keep == BASE_TX).then_some(self.tail);
-        for i in keep..self.depth {
+        let initial = keep;
+        let extra = (initial == BASE_TX).then_some(self.tail);
+        for i in initial..self.depth {
             let slot = next.wrapping_add(i);
             if extra.is_some() && self.ring.shares_page(self.tail, slot) {
                 self.swap(slot, next.wrapping_add(keep));
@@ -225,7 +227,7 @@ impl Tx {
             }
         }
         self.depth = keep;
-        self.ring.trim_cache(bus, extra);
+        self.ring.trim_cache(&mut self.cache, extra);
     }
 
     fn reserve(&mut self, bus: &Bus) -> Result<u8, i32> {
@@ -250,11 +252,16 @@ impl Tx {
             let spare = self.tail.wrapping_add(self.depth);
             self.swap(retired, spare);
         }
-        if tail == self.head && (self.depth >= BASE_TX || self.ring.has_pending()) {
+        if tail == self.head && self.depth >= BASE_TX {
             self.trim(bus, next);
         }
         if self.head.wrapping_sub(tail) == self.depth {
-            self.ring.ensure(bus, next)?;
+            self.ring.ensure(
+                bus,
+                &mut self.cache,
+                next,
+                usize::from(u8::MAX - self.depth),
+            )?;
             // At most 255 descriptors can be outstanding. The full condition
             // above therefore keeps this count within the u8 range.
             self.depth += 1;

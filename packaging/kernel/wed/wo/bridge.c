@@ -31,8 +31,6 @@ struct wo_linux {
 	struct mtk_wed_hw *hw;
 	struct mtk_wed_wo *wo;
 	struct regmap *ccif, *boot;
-	/* Only attach and the process-context TX owner allocate fragments. */
-	struct page_frag_cache cache;
 	struct tasklet_struct tasklet;
 	struct mutex tx;
 	spinlock_t reply;
@@ -159,32 +157,33 @@ void wed_wo_free_coherent(struct wo_linux *c, void *ptr, u64 addr)
 	dma_free_coherent(c->hw->dev, RING_BYTES, ptr, addr);
 }
 
-/* On failure *ptr remains unmapped and belongs to the caller. */
-int wed_wo_fragment(struct wo_linux *c, bool rx, u8 **ptr, u64 *addr)
-{
-	struct device *dev = c->hw->dev;
+/* Rust advances by this exact stride and requests a large allocation only
+ * with room for at least sixteen 1,536-byte frames in the queue. */
+static_assert(FRAG_BYTES == 1536);
+static_assert(PAGE_SIZE / FRAG_BYTES >= 2 && PAGE_SIZE / FRAG_BYTES <= 255);
 
-	if (!*ptr) {
-		*ptr = page_frag_alloc_align(&c->cache, FRAG_BYTES,
-					     GFP_KERNEL | GFP_DMA32, ARCH_DMA_MINALIGN);
-		if (!*ptr)
-			return -ENOMEM;
-		memset(*ptr, 0, FRAG_BYTES);
-	}
-	*addr = dma_map_single(dev, *ptr, FRAG_BYTES,
-			       rx ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
-	return dma_mapping_error(dev, *addr) ? -ENOMEM : 0;
+u8 *wed_wo_page(bool large, u8 *slots)
+{
+	gfp_t gfp = GFP_KERNEL | GFP_DMA32 | __GFP_ZERO;
+	struct page *page = NULL;
+
+	/* Match Linux's page fragment allocator: speculative high order,
+	 * no direct reclaim or emergency reserves, then a single base page. */
+	if (large && PAGE_SIZE < 32768)
+		page = alloc_pages((gfp & ~__GFP_DIRECT_RECLAIM) | __GFP_COMP |
+				   __GFP_NOWARN | __GFP_NORETRY | __GFP_NOMEMALLOC,
+				   get_order(32768));
+	if (!page)
+		page = alloc_pages(gfp, 0);
+	if (!page)
+		return NULL;
+	*slots = page_size(page) / FRAG_BYTES;
+	return page_address(page);
 }
 
-void wed_wo_unmap(struct wo_linux *c, bool rx, u64 addr)
+void wed_wo_put(const u8 *ptr)
 {
-	dma_unmap_single(c->hw->dev, addr, FRAG_BYTES,
-			 rx ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
-}
-
-void wed_wo_free_fragment(void *ptr)
-{
-	page_frag_free(ptr);
+	put_page(virt_to_head_page(ptr));
 }
 
 bool wed_wo_same_page(const u8 *a, const u8 *b)
@@ -192,10 +191,23 @@ bool wed_wo_same_page(const u8 *a, const u8 *b)
 	return a && b && virt_to_head_page(a) == virt_to_head_page(b);
 }
 
-void wed_wo_drain(struct wo_linux *c, const u8 *retained)
+int wed_wo_map(struct wo_linux *c, bool rx, u8 *ptr, u64 *addr)
 {
-	if (!wed_wo_same_page(c->cache.va, retained))
-		page_frag_cache_drain(&c->cache);
+	struct device *dev = c->hw->dev;
+
+	*addr = dma_map_single(dev, ptr, FRAG_BYTES,
+			       rx ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
+	if (dma_mapping_error(dev, *addr))
+		return -ENOMEM;
+	get_page(virt_to_head_page(ptr));
+	return 0;
+}
+
+void wed_wo_unmap(struct wo_linux *c, bool rx, u8 *ptr, u64 addr)
+{
+	dma_unmap_single(c->hw->dev, addr, FRAG_BYTES,
+			 rx ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
+	wed_wo_put(ptr);
 }
 
 void wed_wo_sync(struct wo_linux *c, bool rx, u64 addr, bool cpu)

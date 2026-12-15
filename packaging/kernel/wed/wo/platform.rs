@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! WO's Linux boundary. The hardware owner publishes one pinned State. Linux
-//! owns the mutex, completion, BH spin lock, tasklet, IRQ and fragment cache.
+//! owns the mutex, completion, BH spin lock, tasklet, and IRQ.
 //! Rust owns the command, mappings, and descriptor lifetime up to reset.
 
 use super::{
@@ -37,11 +37,11 @@ unsafe extern "C" {
     fn wed_wo_rmb();
     fn wed_wo_coherent(c: Handle, addr: *mut u64) -> *mut u32;
     fn wed_wo_free_coherent(c: Handle, ptr: *mut u32, addr: u64);
-    fn wed_wo_fragment(c: Handle, rx: bool, ptr: *mut *mut u8, addr: *mut u64) -> i32;
-    fn wed_wo_unmap(c: Handle, rx: bool, addr: u64);
-    fn wed_wo_free_fragment(ptr: *mut u8);
+    fn wed_wo_page(large: bool, slots: *mut u8) -> *mut u8;
+    fn wed_wo_put(ptr: *const u8);
     fn wed_wo_same_page(a: *const u8, b: *const u8) -> bool;
-    fn wed_wo_drain(c: Handle, retained: *const u8);
+    fn wed_wo_map(c: Handle, rx: bool, ptr: *mut u8, addr: *mut u64) -> i32;
+    fn wed_wo_unmap(c: Handle, rx: bool, ptr: *mut u8, addr: u64);
     fn wed_wo_sync(c: Handle, rx: bool, addr: u64, cpu: bool);
     fn wed_wo_tx_lock(c: Handle);
     fn wed_wo_tx_unlock(c: Handle);
@@ -245,15 +245,72 @@ impl Payload<'_> {
 pub(super) type TxRing = Ring<false>;
 pub(super) type RxRing = Ring<true>;
 
+// 32 KiB compound pages hold 21 cache-line-aligned frames on arm64. With
+// 16 or more free slots, eight 4 KiB pages cannot use less memory. A mapping owns
+// one extra page reference, independent of this cursor's reference.
+const STRIDE: usize = 1536;
+pub(super) struct Fragments {
+    next: *mut u8,
+    left: u8,
+}
+
+impl Fragments {
+    fn clear(&mut self) {
+        if !self.next.is_null() {
+            // SAFETY: next points into the cache's own direct-mapped page.
+            unsafe { wed_wo_put(self.next) };
+            self.next = null_mut();
+            self.left = 0;
+        }
+    }
+
+    fn map<const RX: bool>(&mut self, bus: &Bus, remaining: usize) -> Result<(*mut u8, u32), i32> {
+        let new = self.next.is_null();
+        if new {
+            // SAFETY: Linux returns a zeroed page and the number of disjoint
+            // aligned STRIDE-byte ranges it can hold. Exclusive access here.
+            self.next = unsafe { wed_wo_page(remaining >= 16, &mut self.left) };
+            if self.next.is_null() {
+                return Err(ENOMEM);
+            }
+        }
+        let ptr = self.next;
+        let mut addr = 0;
+        // SAFETY: this range has not been used. One page reference for the
+        // mapping is taken only on success. Failed maps consume no slots.
+        let result = status(unsafe { wed_wo_map(bus.0, RX, ptr, &mut addr) });
+        let error = match result {
+            Err(error) => Some(error),
+            Ok(()) if addr > (1u64 << 32) - STRIDE as u64 => {
+                // SAFETY: not published, same direction, pointer and full address.
+                unsafe { wed_wo_unmap(bus.0, RX, ptr, addr) };
+                Some(EINVAL)
+            }
+            Ok(()) => None,
+        };
+        if let Some(error) = error {
+            if new {
+                self.clear();
+            }
+            return Err(error);
+        }
+        if self.left > 1 {
+            // SAFETY: one whole stride remains in this allocation. Advance
+            // only after the kernel accepted the previous range for DMA.
+            self.next = unsafe { ptr.add(STRIDE) };
+            self.left -= 1;
+        } else {
+            self.clear();
+        }
+        Ok((ptr, addr as u32))
+    }
+}
+
 /// Parallel arrays avoid per-slot padding. A non-null pointer owns one mapped
 /// fragment. DMA addresses are checked on allocation before narrowing to u32.
 pub(super) struct Ring<const RX: bool> {
     desc: *mut u32,
     bus: u32,
-    // At most one CPU-owned fragment awaiting a successful map. Returning
-    // the fragment would not rewind the page_frag_cache cursor. Repeated
-    // mapping failures could strand a compound page per successful slot.
-    pending: *mut u8,
     fragments: [*mut u8; SLOTS],
     addresses: [u32; SLOTS],
 }
@@ -276,21 +333,16 @@ impl<const RX: bool> Ring<RX> {
         Ok(())
     }
 
-    pub(super) fn ensure(&mut self, bus: &Bus, slot: u8) -> Result<(), i32> {
+    pub(super) fn ensure(
+        &mut self,
+        bus: &Bus,
+        cache: &mut Fragments,
+        slot: u8,
+        remaining: usize,
+    ) -> Result<(), i32> {
         let i = usize::from(slot);
         if self.fragments[i].is_null() {
-            let mut addr = 0;
-            // SAFETY: attach or the TX mutex owner has exclusive access. A
-            // failed map leaves pending CPU-owned. Success transfers exactly
-            // one initialized fragment to the DMA domain of this ring.
-            status(unsafe { wed_wo_fragment(bus.0, RX, &mut self.pending, &mut addr) })?;
-            if addr > (1u64 << 32) - FRAME as u64 {
-                // SAFETY: private mapping with its original full-width handle.
-                unsafe { wed_wo_unmap(bus.0, RX, addr) };
-                return Err(EINVAL);
-            }
-            self.fragments[i] = core::mem::replace(&mut self.pending, null_mut());
-            self.addresses[i] = addr as u32;
+            (self.fragments[i], self.addresses[i]) = cache.map::<RX>(bus, remaining)?;
         }
         Ok(())
     }
@@ -302,27 +354,13 @@ impl<const RX: bool> Ring<RX> {
             // SAFETY: TX completion or a verified stop transferred ownership
             // back to Linux. The original direction and length are preserved.
             unsafe {
-                wed_wo_unmap(bus.0, RX, u64::from(self.addresses[i]));
-                wed_wo_free_fragment(ptr);
+                wed_wo_unmap(bus.0, RX, ptr, u64::from(self.addresses[i]));
             }
             self.fragments[i] = null_mut();
         }
     }
 
-    pub fn has_pending(&self) -> bool {
-        !self.pending.is_null()
-    }
-
-    pub fn discard_pending(&mut self) {
-        if self.has_pending() {
-            // SAFETY: a retained fragment is CPU-owned and was never posted.
-            unsafe { wed_wo_free_fragment(self.pending) };
-            self.pending = null_mut();
-        }
-    }
-
     fn destroy(&mut self, bus: &Bus) {
-        self.discard_pending();
         if self.desc.is_null() {
             return;
         }
@@ -361,15 +399,11 @@ impl TxRing {
         }
     }
 
-    pub fn trim_cache(&mut self, bus: &Bus, guard: Option<u8>) {
+    pub fn trim_cache(&self, cache: &mut Fragments, guard: Option<u8>) {
         let retained = guard.map_or(null(), |i| self.fragments[usize::from(i)]);
-        // SAFETY: the TX mutex pins all three pages. Any pointer may be
-        // null. A retained guard is mapped. Pending has never been posted.
-        unsafe {
-            if !wed_wo_same_page(retained, self.pending) {
-                self.discard_pending();
-            }
-            wed_wo_drain(bus.0, retained);
+        // SAFETY: the TX mutex pins both pages. Either pointer may be null.
+        if !unsafe { wed_wo_same_page(retained, cache.next) } {
+            cache.clear();
         }
     }
 
@@ -486,9 +520,11 @@ impl State {
         *self.tx_count.get_mut() = u16::from(tx.depth) + 1;
         *self.tx_peak.get_mut() = u16::from(tx.depth) + 1;
         for i in 0..=u8::MAX {
-            rx.ring.ensure(&self.bus, i)?;
+            rx.ring
+                .ensure(&self.bus, &mut tx.cache, i, SLOTS - usize::from(i))?;
             rx.ring.post_rx(i);
         }
+        tx.cache.clear();
         rx.mask = ALL_INT;
         self.active.store(true, Ordering::Release);
         self.bus.publish();
@@ -528,7 +564,7 @@ impl State {
         unsafe {
             wed_wo_tx_lock(self.bus.0);
             self.stopping.store(true, Ordering::Release);
-            (*self.tx.get()).ring.trim_cache(&self.bus, None);
+            (*self.tx.get()).cache.clear();
             wed_wo_tx_unlock(self.bus.0);
         }
     }
@@ -560,7 +596,7 @@ impl State {
         unsafe {
             (*self.tx.get()).ring.destroy(&self.bus);
             (*self.rx.get()).ring.destroy(&self.bus);
-            wed_wo_drain(self.bus.0, null());
+            (*self.tx.get()).cache.clear();
         }
         true
     }

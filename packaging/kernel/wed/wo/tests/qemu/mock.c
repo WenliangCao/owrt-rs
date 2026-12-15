@@ -114,22 +114,39 @@ static void drop_ring(struct device *d, size_t size, void *ptr, dma_addr_t dma)
 	ring[n] = NULL;
 }
 
-/* Account for unmapped fragments independently of DMA API debug. */
-static void *take_fragment(struct page_frag_cache *cache, unsigned int size,
-			   gfp_t flags, unsigned int align)
-{
-	void *ptr = page_frag_alloc_align(cache, size, flags, align);
+/* Independent page accounting, including a page under construction. */
+static size_t allocated_pages, page_refs;
+static bool deny_pages;
 
-	if (ptr)
-		fragments++;
-	return ptr;
+static struct page *take_page(gfp_t gfp, unsigned int order)
+{
+	struct page *page;
+
+	if (deny_pages)
+		return NULL;
+	page = alloc_pages(gfp, order);
+
+	if (page) {
+		allocated_pages += 1UL << compound_order(page);
+		page_refs++;
+	}
+	return page;
 }
 
-static void drop_fragment(void *ptr)
+static void hold_page(struct page *page)
 {
-	WARN_ON(!fragments);
-	fragments--;
-	page_frag_free(ptr);
+	get_page(page);
+	page_refs++;
+	fragments++;
+}
+
+static void drop_page(struct page *page)
+{
+	WARN_ON(!page_refs);
+	page_refs--;
+	if (page_ref_count(page) == 1)
+		allocated_pages -= 1UL << compound_order(page);
+	put_page(page);
 }
 
 static dma_addr_t take_buffer(struct device *d, void *buf, size_t size,
@@ -166,6 +183,8 @@ static void drop_buffer(struct device *d, dma_addr_t dma, size_t size,
 		WARN_ON(buffers[i].dir != dir);
 		dma_unmap_single(d, dma, size, dir);
 		buffers[i].buf = NULL;
+		WARN_ON(!fragments);
+		fragments--;
 		return;
 	}
 	WARN_ON(1);
@@ -349,8 +368,10 @@ static int get_fw(const struct firmware **out, const char *name, struct device *
 #undef ioremap
 #undef iounmap
 #undef memcpy_toio
-#define page_frag_alloc_align take_fragment
-#define page_frag_free drop_fragment
+#undef alloc_pages
+#define alloc_pages take_page
+#define get_page hold_page
+#define put_page drop_page
 #define dma_map_single take_buffer
 #define dma_unmap_single drop_buffer
 #define dma_alloc_coherent take_ring
@@ -378,20 +399,10 @@ static int get_fw(const struct firmware **out, const char *name, struct device *
 #define release_firmware(fw) ((void)(fw))
 #include "wed_rs/wo/bridge.c"
 
-/* A page can stay pinned by the fragment cache after its last DMA mapping
- * has been released. Use the Linux context passed to the real IRQ handler. */
 static size_t cached_pages(void)
 {
-	struct page *head;
-	unsigned int i;
-
-	if (!owner || !owner->cache.va)
-		return 0;
-	head = virt_to_head_page(owner->cache.va);
-	for (i = 0; i < ARRAY_SIZE(buffers); i++)
-		if (buffers[i].buf && virt_to_head_page(buffers[i].buf) == head)
-			return 0;
-	return 1UL << compound_order(head);
+	WARN_ON(page_refs < fragments || page_refs > fragments + 1);
+	return allocated_pages - fragment_pages();
 }
 
 static int command(void)
@@ -458,7 +469,8 @@ static int action(const char *text, const struct kernel_param *kp)
 			maps = 0;
 			fail_map = failures[i];
 			WARN_ON(mtk_wed_wo_init(&hw) != -ENOMEM);
-			WARN_ON(fragments || fragment_pages() || hw.wed_wo || ring[0] || ring[1]);
+			WARN_ON(fragments || fragment_pages() || allocated_pages || page_refs);
+			WARN_ON(hw.wed_wo || ring[0] || ring[1]);
 		}
 		fail_map = 0;
 	} else if (sysfs_streq(text, "attach")) {
@@ -470,7 +482,22 @@ static int action(const char *text, const struct kernel_param *kp)
 		WARN_ON(mtk_wed_wo_init(&hw));
 		WARN_ON(wed_wo_tx_count(&hw) != 4 || wed_wo_tx_peak(&hw) != 4);
 		idle_pages = fragment_pages();
-		WARN_ON(fragments != 260);
+		WARN_ON(fragments != 260 || page_refs != 260);
+		WARN_ON(idle_pages != (reference_pages == 208 ? 100 : 130));
+	} else if (sysfs_streq(text, "oom")) {
+		/* The fourth outstanding message needs a new page. A single
+		 * retirement must permit progress even if reclaim cannot help. */
+		deny_pages = full = true;
+		for (i = 0; i < 3; i++)
+			WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
+		WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false) != -ENOMEM);
+		WARN_ON(regs[0x28 / 4] != 3);
+		regs[0x3c / 4] = 1;
+		WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
+		WARN_ON(regs[0x28 / 4] != 4 || fragments != 260 || page_refs != 260);
+		WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false) != -ENOMEM);
+		regs[0x3c / 4] = 4;
+		deny_pages = full = false;
 	} else if (sysfs_streq(text, "request")) {
 		for (i = 0; i < 512; i++)
 			WARN_ON(command());
@@ -488,8 +515,7 @@ static int action(const char *text, const struct kernel_param *kp)
 		peak_pages = fragment_pages();
 		WARN_ON(peak_pages > reference_pages || cached_pages());
 	} else if (sysfs_streq(text, "retry") || sysfs_streq(text, "pending")) {
-		/* Without reuse, 20 failed map attempts would strand an entire
-		 * compound page per live slot. Also stop with one retry pending. */
+		/* Failed maps cannot consume a slot. Also stop mid-retry. */
 		bool pending = sysfs_streq(text, "pending");
 		unsigned int idx, j;
 
@@ -503,7 +529,7 @@ static int action(const char *text, const struct kernel_param *kp)
 					fail_map = maps + 1;
 					ret = mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false);
 					WARN_ON(ret != -ENOMEM || regs[0x28 / 4] != idx);
-					WARN_ON(fragments != 258 + i);
+					WARN_ON(fragments != 257 + i);
 				}
 				fail_map = 0;
 				if (pending)
@@ -512,8 +538,9 @@ static int action(const char *text, const struct kernel_param *kp)
 			WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
 		}
 		WARN_ON(wed_wo_tx_count(&hw) != (pending ? 4 : 256) || wed_wo_tx_peak(&hw) != 256);
-		WARN_ON(fragments != (pending ? 261 : 512));
-		WARN_ON(fragment_pages() + cached_pages() > reference_pages);
+		WARN_ON(fragments != (pending ? 260 : 512));
+		WARN_ON(allocated_pages > reference_pages || page_refs != fragments);
+		WARN_ON(pending && allocated_pages != idle_pages);
 	} else if (sysfs_streq(text, "scatter")) {
 		/* A 32 KiB backing page fits 21 frames. Leave one fragment of
 		 * each in flight, then refill before the next idle interval. */
@@ -537,6 +564,19 @@ static int action(const char *text, const struct kernel_param *kp)
 	} else if (sysfs_streq(text, "settle")) {
 		WARN_ON(command());
 		WARN_ON(fragments != 260 || fragment_pages() != idle_pages || cached_pages());
+	} else if (sysfs_streq(text, "switch") || sysfs_streq(text, "partial") ||
+		   sysfs_streq(text, "finish")) {
+		unsigned int n = sysfs_streq(text, "switch") ? 255 :
+				 sysfs_streq(text, "partial") ? 253 : 2;
+
+		full = true;
+		for (i = 0; i < n; i++)
+			WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
+		WARN_ON(fragments != (n == 253 ? 510 : 512) || cached_pages());
+		if (n == 255)
+			WARN_ON(allocated_pages != 226);
+		if (n == 2)
+			WARN_ON(allocated_pages != (reference_pages == 208 ? 196 : 256));
 	} else if (sysfs_streq(text, "sweep")) {
 		unsigned int n;
 		size_t max_pages = 0, over = 0;
@@ -549,10 +589,18 @@ static int action(const char *text, const struct kernel_param *kp)
 			full = true;
 			for (i = 0; i < n; i++)
 				WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
+			if (n >= 3 && n < 255) {
+				/* Force failure both within a page and at a refill. */
+				fail_map = maps + 1;
+				WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false) != -ENOMEM);
+				fail_map = 0;
+				WARN_ON(fragments != n + 257);
+			}
 			regs[0x3c / 4] = regs[0x28 / 4];
 			for (i = 0; i < 255; i++)
 				WARN_ON(mtk_wed_mcu_send_msg(hw.wed_wo, 1, 14, &payload, 1, false));
-			pages = fragment_pages() + cached_pages();
+			pages = fragment_pages();
+			WARN_ON(pages != allocated_pages || page_refs != fragments);
 			max_pages = max(pages, max_pages);
 			if (pages > reference_pages)
 				over++;
@@ -565,6 +613,7 @@ static int action(const char *text, const struct kernel_param *kp)
 		}
 		pr_info("WED WO sweep 255 lengths, max pages %zu, above reference %zu\n",
 			max_pages, over);
+		WARN_ON(over || max_pages != (reference_pages == 208 ? 196 : 256));
 	} else if (sysfs_streq(text, "failed-stop")) {
 		failed_stop();
 	} else if (sysfs_streq(text, "detach")) {
@@ -572,7 +621,8 @@ static int action(const char *text, const struct kernel_param *kp)
 		WARN_ON(!mtk_wed_wo_stop_cpu(hw.wed_wo));
 		mtk_wed_wo_deinit(&hw);
 		WARN_ON(wed_wo_tx_count(&hw) || wed_wo_tx_peak(&hw));
-		WARN_ON(fragments || fragment_pages() || hw.wed_wo || ring[0] || ring[1]);
+		WARN_ON(fragments || fragment_pages() || allocated_pages || page_refs);
+		WARN_ON(hw.wed_wo || ring[0] || ring[1]);
 	} else {
 		return -EINVAL;
 	}
@@ -614,7 +664,7 @@ fail:
 
 static void __exit uninstall(void)
 {
-	WARN_ON(!debug_locks || hw.wed_wo || irqs != 1036 + (coherent ? 510 : 0));
+	WARN_ON(!debug_locks || hw.wed_wo || irqs != 1036 + (coherent ? 510 : 4));
 	irq_free_descs(irq, 1);
 	root_device_unregister(hw.dev);
 }
