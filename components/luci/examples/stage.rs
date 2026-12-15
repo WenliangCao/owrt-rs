@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "../src/assets.rs"]
+mod assets;
 use std::fs;
 use std::io::{self, Error};
 use std::os::unix::fs::PermissionsExt;
@@ -23,6 +25,24 @@ fn auto_colors(css: &str) -> io::Result<String> {
     Ok(format!(":root:not([data-darkmode]){{{colors}}}\n"))
 }
 
+fn matches_assets(packages: &str) -> bool {
+    let mut base = packages
+        .split("\n\n")
+        .filter(|record| record.lines().any(|line| line == "P:luci-base"));
+    let Some(record) = base.next() else {
+        return false;
+    };
+    base.next().is_none()
+        && record
+            .lines()
+            .filter_map(|line| line.strip_prefix("P:"))
+            .eq(["luci-base"])
+        && record
+            .lines()
+            .filter_map(|line| line.strip_prefix("V:"))
+            .eq([assets::VERSION])
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [rom, exe, bindings, out] = args.as_slice() else {
@@ -35,6 +55,14 @@ fn main() -> io::Result<()> {
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
+    }
+    let packages = fs::read_to_string(Path::new(rom).join("lib/apk/db/installed"))?;
+    if !matches_assets(&packages) {
+        return Err(Error::other(format!(
+            "expected {} ({})",
+            assets::BRANCH,
+            assets::VERSION
+        )));
     }
     let css = fs::read_to_string(Path::new(rom).join("www/luci-static/bootstrap/cascade.css"))?;
     let colors = auto_colors(&css)?;
@@ -63,6 +91,17 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exactly_one_matching_asset_release() {
+        let record = format!("P:luci-base\nV:{}\n", assets::VERSION);
+        assert!(matches_assets(&format!("P:other\nV:x\n\n{record}")));
+        assert!(!matches_assets(&format!("{record}\n{record}")));
+        assert!(!matches_assets(&format!("{record}V:x\n")));
+        assert!(!matches_assets(&format!("{record}P:other\n")));
+        assert!(!matches_assets("P:luci-base\nV:x\n"));
+        assert!(!matches_assets("P:luci-base\n\nV:x\n"));
+    }
+
     #[test]
     fn only_declarations_go_into_the_fallback() {
         let css =

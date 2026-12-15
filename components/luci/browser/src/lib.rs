@@ -6,6 +6,7 @@
 
 mod changes;
 mod logs;
+mod processes;
 mod sort;
 mod status;
 mod tooltip;
@@ -107,5 +108,6 @@ pub fn start() -> Result<(), JsValue> {
     login(&doc)?;
     changes::activate(&doc)?;
     tooltip::activate(&doc)?;
+    processes::activate(&doc)?;
     status::activate(&window, &doc)
 }

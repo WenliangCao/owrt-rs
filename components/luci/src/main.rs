@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod apply;
+mod assets;
 mod bus;
 mod cgi;
 mod changes;
@@ -15,6 +16,7 @@ mod logs;
 mod menu;
 mod overview;
 mod page;
+mod processes;
 mod session;
 
 use bus::{Bus, Call, object};
@@ -113,6 +115,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     {
         return log.read(&mut bus, &session, req);
     }
+    if route.path == "admin/status/processes" && req.method == "POST" {
+        processes::signal(&mut bus, &session, req, route.writable)?;
+        return Ok(Response::json(
+            processes::snapshot(&mut bus, &session)?.to_bytes(),
+        ));
+    }
     if route.path == "admin/status/overview" && req.method == "POST" {
         overview::reserve(&mut bus, &session, req, route.writable)?;
         // Render the actual journal, not guessed edits. A transport failure
@@ -128,9 +136,10 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             .logout(&mut bus, req)
             .map_err(|_| Status::Unavailable);
     }
-    let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
     let content = match route.path.as_str() {
+        "admin/status/processes" => processes::view(&page, &mut bus, &session)?,
         "admin/status/overview" => {
+            let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
             overview::render(&page, &mut bus, &session, &board, &version, route.writable)
         }
         _ => log
@@ -140,14 +149,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if req.method == "GET" && req.value("poll") == Some("1") {
         return Ok(Response::empty(Status::Ok).body(content));
     }
-    let system = if session.permits(&mut bus, "system", "board") {
-        board.get("release").unwrap_or(&Json::Null)
-    } else {
-        &Json::Null
-    };
     let changes = changes::Review::read(&page, &mut bus, &session, &settings);
-    Ok(Response::empty(Status::Ok)
-        .body(page.frame(&menu, &route, &content, &version, system, &changes)))
+    Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &content, &changes)))
 }
 
 fn main() -> io::Result<()> {

@@ -3,15 +3,13 @@
 //! Based on the LuCI Bootstrap templates, copyright Steven Barth, David
 //! Menting and Jo-Philipp Wich, Apache-2.0.
 
+use crate::assets::{BRANCH, VERSION};
 use crate::cgi::ROOT;
 use crate::config::Theme;
 use crate::i18n::Catalog;
 use crate::menu::{Node, Route};
-use owrt_ubus::json::Json;
 use std::fmt::Write as _;
 use std::io::Read as _;
-
-const VERSION: &str = "26.288.56989~75a306d";
 
 pub fn escape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -173,18 +171,29 @@ impl Page<'_> {
         menu: &Node,
         route: &Route<'_>,
         content: &str,
-        version: &Json,
-        system: &Json,
         changes: &crate::changes::Review,
     ) -> String {
         let mut out = self.head(route.node.title(), self.requested_path, "");
-        let text =
-            |obj: &Json, key: &str| escape(obj.get(key).and_then(Json::as_str).unwrap_or("?"));
-        let branch = text(version, "branch");
-        let revision = text(version, "revision");
-        let name = text(system, "distribution");
-        let release = text(system, "version");
-        let build = text(system, "revision");
+        // Same public release data as the Bootstrap footer. A read-only
+        // account need not have the separate status-overview RPC grant.
+        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let value = |name: &str| {
+            os.lines()
+                .filter_map(|line| line.split_once('='))
+                .filter(|(key, _)| *key == name)
+                .map(|(_, v)| v.trim_matches([' ', '\'', '"']))
+                .next_back()
+                .unwrap_or("?")
+        };
+        let branch = BRANCH;
+        let revision = VERSION;
+        let name = escape(value("NAME"));
+        let release = escape(value("VERSION"));
+        let build = escape(value("BUILD_ID"));
+        let url = match value("HOME_URL") {
+            url if url.starts_with("https://") || url.starts_with("http://") => escape(url),
+            _ => "#".to_owned(),
+        };
         let _ = write!(
             out,
             r#"<header><a class="brand" href="/">{}</a><ul class="nav" id="topmenu">"#,
@@ -253,7 +262,7 @@ impl Page<'_> {
         let _ = write!(
             out,
             r#"{tabs}{content}</div>
-<footer><span>Powered by <a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{branch} ({revision})</a> / <a href="https://openwrt.org/" target="_blank" rel="noreferrer">{name} {release} ({build})</a></span><ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul></footer>{}</body></html>"#,
+<footer><span>Powered by <a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{branch} ({revision})</a> / <a href="{url}" target="_blank" rel="noreferrer">{name} {release} ({build})</a></span><ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul></footer>{}</body></html>"#,
             changes.dialog
         );
         out
