@@ -1,0 +1,13 @@
+rootfs,provider,role,tabs,timezones,staged_changes,journal_sha256_without_terminal_newline,after_revert,apply_rollback,confirm,final_hostname,final_tablefilters,inert_actions
+stock,ref,root,4,446,22,cfb2a80b085ba9ef6f8a4aace87ecb14f3f7162550903b9d419c43c90063790b,Atlas,200,200,Boreal,1,restart+enable+enable
+stock,ref,reader,4,446,-,-,-,-,-,Atlas,unset,none
+stock,native,root,4,446,22,cfb2a80b085ba9ef6f8a4aace87ecb14f3f7162550903b9d419c43c90063790b,Atlas,200,200,Boreal,1,restart+enable+enable
+stock,native,reader,4,446,-,-,-,-,-,Atlas,unset,none
+stock,native57,root,4,446,22,cfb2a80b085ba9ef6f8a4aace87ecb14f3f7162550903b9d419c43c90063790b,Atlas,200,200,Boreal,1,restart+enable+enable
+stock,native57,reader,4,446,-,-,-,-,-,Atlas,unset,none
+v041,ref,root,4,446,22,cfb2a80b085ba9ef6f8a4aace87ecb14f3f7162550903b9d419c43c90063790b,Atlas,200,200,Boreal,1,restart+enable+enable
+v041,ref,reader,4,446,-,-,-,-,-,Atlas,unset,none
+v041,native,root,4,446,22,cfb2a80b085ba9ef6f8a4aace87ecb14f3f7162550903b9d419c43c90063790b,Atlas,200,200,Boreal,1,restart+enable+enable
+v041,native,reader,4,446,-,-,-,-,-,Atlas,unset,none
+v041,native57,root,4,446,22,cfb2a80b085ba9ef6f8a4aace87ecb14f3f7162550903b9d419c43c90063790b,Atlas,200,200,Boreal,1,restart+enable+enable
+v041,native57,reader,4,446,-,-,-,-,-,Atlas,unset,none

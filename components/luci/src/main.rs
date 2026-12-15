@@ -25,6 +25,7 @@ mod page;
 mod processes;
 mod routes;
 mod session;
+mod system;
 
 use bus::{Bus, Call, object};
 use cgi::{Request, Response, Status};
@@ -148,12 +149,27 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         }
         return Ok(Response::empty(Status::Ok).body(changes.indicator + &changes.dialog));
     }
+    if route.path == system::PATH {
+        if req.method == "POST" {
+            let response = system::submit(req, &mut bus, &session, route.writable)?;
+            if req.posted("action") != Some("save") {
+                return Ok(response);
+            }
+            let changes = changes::Review::checked(&page, &mut bus, &session, &settings)
+                .ok_or(Status::Unavailable)?;
+            return Ok(response.body(changes.indicator + &changes.dialog));
+        }
+        if req.value("clock") == Some("1") {
+            return system::time(&mut bus, &session);
+        }
+    }
     if route.path == "admin/logout" {
         return session
             .logout(&mut bus, req)
             .map_err(|_| Status::Unavailable);
     }
     let content = match route.path.as_str() {
+        system::PATH => system::view(&page, &mut bus, &session, route.writable)?,
         channel::PATH => channel::view(&page, &mut bus, &session),
         firewall::legacy::STANDALONE | firewall::legacy::COMPANION => {
             firewall::legacy::view(&page, &mut bus, &session)

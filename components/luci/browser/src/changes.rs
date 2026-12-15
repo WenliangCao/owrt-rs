@@ -38,7 +38,7 @@ fn review(doc: &Document) -> Result<Element, JsValue> {
     doc.get_element_by_id("modal_overlay").ok_or(JsValue::NULL)
 }
 
-fn present(dialog: &Element, selector: &str) -> Result<(), JsValue> {
+pub(super) fn present(dialog: &Element, selector: &str) -> Result<(), JsValue> {
     let panel = child(dialog, selector)?;
     let nodes = dialog.children();
     for i in 0..nodes.length() {
@@ -73,7 +73,7 @@ fn close(dialog: &Element) -> Result<(), JsValue> {
     Ok(())
 }
 
-fn replace_review(body: &str) -> Result<(), JsValue> {
+fn install_review(body: &str) -> Result<Element, JsValue> {
     let parsed = DomParser::new()?.parse_from_string(body, SupportedType::TextHtml)?;
     let dialog = review(&parsed)?;
     let indicator = parsed
@@ -90,7 +90,25 @@ fn replace_review(body: &str) -> Result<(), JsValue> {
         .ok_or(JsValue::NULL)?
         .append_child(&indicator)?;
     doc.body().ok_or(JsValue::NULL)?.append_child(&dialog)?;
-    present(&dialog, ".uci-dialog")
+    Ok(dialog)
+}
+
+fn replace_review(body: &str) -> Result<(), JsValue> {
+    present(&install_review(body)?, ".uci-dialog")
+}
+
+// Never submit an apply until the just-staged journal was read back.
+// Plain Save reloads the session projection, not a guessed local delta.
+pub(super) fn saved(body: &str, action: Option<Action>) -> Result<(), JsValue> {
+    let Some(action) = action.filter(|_| !body.is_empty()) else {
+        return window()?.location().reload();
+    };
+    let dialog = install_review(body)?;
+    if action == Action::Checked && dialog.query_selector("#connectivity")?.is_some() {
+        present(&dialog, "#connectivity")
+    } else {
+        submit(dialog, action)
+    }
 }
 
 pub(super) fn reserve(button: &Element, finished: impl FnOnce() + 'static) -> Result<(), JsValue> {
@@ -125,7 +143,7 @@ pub(super) fn reserve(button: &Element, finished: impl FnOnce() + 'static) -> Re
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Action {
+pub(super) enum Action {
     Checked,
     Unchecked,
     Revert,
@@ -358,7 +376,15 @@ fn start_confirmation(dialog: Element, token: Option<String>) -> Result<(), JsVa
     })
 }
 
-fn open_dropdown(el: &Element) -> Result<(), JsValue> {
+pub(super) fn highlight(drop: &Element, next: &Element) -> Result<(), JsValue> {
+    if let Some(old) = drop.query_selector("ul.dropdown li.focus")? {
+        old.class_list().remove_1("focus")?;
+    }
+    next.class_list().add_1("focus")?;
+    next.dyn_ref::<HtmlElement>().ok_or(JsValue::NULL)?.focus()
+}
+
+pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
     let list = child(el, "ul")?.dyn_into::<HtmlElement>()?;
     let preview = list.clone_node_with_deep(true)?.dyn_into::<Element>()?;
     preview.set_class_name("preview");
@@ -392,13 +418,19 @@ fn open_dropdown(el: &Element) -> Result<(), JsValue> {
             entry.set_attribute("tabindex", "0")?;
         }
     }
+    if let Some(end) = el.query_selector(":scope > div")? {
+        end.set_attribute("tabindex", "0")?;
+    }
     if let Ok(selected) = child(&list, "li[selected]")?.dyn_into::<HtmlElement>() {
+        if !Reflect::has(&viewport, &"ontouchstart".into())? {
+            selected.class_list().add_1("focus")?;
+        }
         selected.focus()?;
     }
     Ok(())
 }
 
-fn fold(el: &Element) -> Result<(), JsValue> {
+pub(super) fn fold(el: &Element) -> Result<(), JsValue> {
     let list = child(el, "ul.dropdown")?;
     child(el, "ul.preview")?.remove();
     list.remove_attribute("style")?;
@@ -407,13 +439,17 @@ fn fold(el: &Element) -> Result<(), JsValue> {
     for i in 0..entries.length() {
         if let Some(entry) = entries.item(i) {
             entry.remove_attribute("tabindex")?;
+            entry.class_list().remove_1("focus")?;
         }
+    }
+    if let Some(end) = el.query_selector(":scope > div")? {
+        end.remove_attribute("tabindex")?;
     }
     el.remove_attribute("open")?;
     el.dyn_ref::<HtmlElement>().ok_or(JsValue::NULL)?.focus()
 }
 
-fn combo(el: &Element, target: &Element) -> Result<Option<Action>, JsValue> {
+pub(super) fn combo(el: &Element, target: &Element) -> Result<Option<Action>, JsValue> {
     if el.has_attribute("open") {
         let selected = target.closest("ul.dropdown li[data-value]")?;
         fold(el)?;
@@ -424,6 +460,10 @@ fn combo(el: &Element, target: &Element) -> Result<Option<Action>, JsValue> {
             old.remove_attribute("display")?;
             choice.set_attribute("selected", "")?;
             choice.set_attribute("display", "0")?;
+            if let Some(input) = el.query_selector("input[type=hidden]")? {
+                input.set_attribute("value", &selection)?;
+                Reflect::set(el, &"value".into(), &JsValue::from_str(&selection))?;
+            }
             let style = if selection == "1" {
                 "negative"
             } else {
@@ -480,6 +520,19 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     if doc.get_element_by_id("indicators").is_none() {
         return Ok(());
     }
+    // Tab past the last entry folds the list and returns focus to its
+    // owner. The next Tab leaves the control, as in LuCI's desktop menu.
+    listen(doc, "focusin", move |event| {
+        if let Some(el) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
+            && el.tag_name() == "DIV"
+            && el.has_attribute("tabindex")
+            && let Some(drop) = el.parent_element()
+            && drop.class_list().contains("cbi-dropdown")
+            && drop.has_attribute("open")
+        {
+            let _ = fold(&drop);
+        }
+    })?;
     let page = doc.clone();
     listen(doc, "click", move |ev| {
         if let Some(target) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) {
@@ -491,6 +544,9 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
         let Some(key) = ev.dyn_ref::<KeyboardEvent>() else {
             return;
         };
+        if key.default_prevented() {
+            return;
+        }
         let Ok(dialog) = review(&page) else {
             return;
         };
@@ -505,9 +561,8 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
                     let index = if key.key() == "ArrowUp" { 1 } else { 2 };
                     if let Ok(entry) =
                         child(&dropdown, &format!("ul.dropdown li:nth-child({index})"))
-                        && let Some(item) = entry.dyn_ref::<HtmlElement>()
                     {
-                        let _ = item.focus();
+                        let _ = highlight(&dropdown, &entry);
                     }
                 }
                 " " | "Enter" => {

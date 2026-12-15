@@ -6,6 +6,7 @@ mod leases;
 mod network;
 mod ports;
 pub use leases::reserve;
+pub(crate) use network::Snapshot as Network;
 
 use crate::bus::{Call, string};
 use crate::page::{Page, escape};
@@ -152,6 +153,10 @@ pub fn clock_attributes(bus: &mut impl Call, session: &Session, default_zone: &s
             .map(|(_, s)| s),
         _ => None,
     };
+    time_options(core, default_zone)
+}
+
+pub fn time_options(core: Option<&Json>, default_zone: &str) -> String {
     let option = |name| core.and_then(|s| s.get(name)).and_then(Json::as_str);
     let zone = escape(&option("zonename").unwrap_or(default_zone).replace(' ', "_"));
     let style = if option("clock_timestyle").unwrap_or("0") == "0" {

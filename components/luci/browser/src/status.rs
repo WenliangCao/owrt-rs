@@ -255,6 +255,9 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         return Ok(());
     };
     let state = Rc::new(Poll::default());
+    if view.has_attribute("data-system") {
+        return crate::system::attach(window, &view, refresh, state);
+    }
     if view.has_attribute("data-channel") {
         return crate::channel::attach(window, &view, refresh, state);
     }

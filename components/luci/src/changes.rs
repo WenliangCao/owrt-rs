@@ -67,19 +67,26 @@ fn affected(package: &str, edit: &[Json]) -> bool {
 
 impl Review {
     pub fn read(page: &Page<'_>, bus: &mut impl Call, s: &Session, cfg: &Settings) -> Self {
+        Self::checked(page, bus, s, cfg).unwrap_or_default()
+    }
+    // A failed journal read after Save is not an empty change set.
+    pub fn checked(
+        page: &Page<'_>,
+        bus: &mut impl Call,
+        s: &Session,
+        cfg: &Settings,
+    ) -> Option<Self> {
         let Ok(data) = s.invoke(bus, "uci", "changes", []) else {
-            return Self::default();
+            return None;
         };
         let Some(Json::Object(packages)) = data.get("changes") else {
-            return Self::default();
+            return None;
         };
         let mut count = 0;
         let mut list = String::new();
         let mut warning = None;
         for (name, changes) in packages {
-            let Some(entries) = changes.as_array() else {
-                return Self::default();
-            };
+            let entries = changes.as_array()?;
             if entries.is_empty() {
                 continue;
             }
@@ -91,7 +98,7 @@ impl Review {
                 let Some(markup) = line(&package, edit, added) else {
                     // An unknown operation must not be silently hidden from
                     // a user deciding whether to commit the entire journal.
-                    return Self::default();
+                    return None;
                 };
                 list.push_str(&markup);
                 if edit.first().and_then(Json::as_str) == Some("add") {
@@ -107,7 +114,7 @@ impl Review {
             }
         }
         if count == 0 {
-            return Self::default();
+            return Some(Self::default());
         }
         let indicator = format!(
             r#"<span data-indicator="uci-changes" data-clickable="true" data-style="active">{}: {count}</span>"#,
@@ -188,7 +195,7 @@ impl Review {
             page.t("Revert changes"),
             page.t("Apply unchecked")
         );
-        Self { indicator, dialog }
+        Some(Self { indicator, dialog })
     }
 }
 

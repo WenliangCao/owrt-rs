@@ -8,7 +8,7 @@ use super::{
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
     pub config: Json,
     devices: Json,
     interfaces: Json,
@@ -18,9 +18,26 @@ impl Snapshot {
     pub fn read(bus: &mut impl Call, s: &Session) -> Self {
         Self {
             config: config(bus, s, "network"),
+            ..Self::links(bus, s)
+        }
+    }
+
+    // A binding selector needs interface and link status, not WAN credentials.
+    pub fn links(bus: &mut impl Call, s: &Session) -> Self {
+        Self {
+            config: Json::Null,
             devices: fetch(bus, s, "luci-rpc", "getNetworkDevices"),
             interfaces: fetch(bus, s, "network.interface", "dump"),
         }
+    }
+
+    pub fn bindings(&self) -> impl Iterator<Item = (&str, &str)> {
+        rows(&self.interfaces, "interface")
+            .iter()
+            .filter_map(|row| {
+                let name = field(row, "interface");
+                (!name.is_empty() && name != "loopback").then_some((name, field(row, "l3_device")))
+            })
     }
 
     pub fn device(&self, name: &str) -> &Json {

@@ -6,6 +6,8 @@
 
 mod changes;
 mod channel;
+#[path = "../../src/system/check.rs"]
+mod check;
 mod firewall;
 mod graph;
 #[path = "../../src/html.rs"]
@@ -16,6 +18,7 @@ mod logs;
 mod processes;
 mod sort;
 mod status;
+mod system;
 mod tabs;
 mod tooltip;
 mod value;
