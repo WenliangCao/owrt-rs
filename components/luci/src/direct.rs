@@ -82,18 +82,29 @@ impl Operation {
         })
     }
     pub fn stream(self, session: &Session) -> Result<Response, Status> {
-        invoke(session, &self.encoded())
+        exec(session, &self.encoded(), false)
     }
 }
 
 pub fn package(session: &Session, cmd: crate::software::Invocation) -> Result<Response, Status> {
-    invoke(session, &cmd.encoded())
+    exec(session, &cmd.encoded(), false)
 }
 
-fn invoke(session: &Session, command: &str) -> Result<Response, Status> {
+pub fn diagnostic(
+    session: &Session,
+    cmd: crate::diagnostics::Diagnostic,
+) -> Result<Response, Status> {
+    exec(session, cmd.encoded(), true)
+}
+
+fn exec(session: &Session, command: &str, stderr: bool) -> Result<Response, Status> {
     // One bounded record smaller than PIPE_BUF. The session never appears
     // in argv, browser markup, a filesystem object, or the environment.
-    let form = format!("sessionid={}&command={command}&stderr=0", session.id);
+    let form = format!(
+        "sessionid={}&command={command}&stderr={}",
+        session.id,
+        u8::from(stderr)
+    );
     stream("cgi-exec", form)
 }
 

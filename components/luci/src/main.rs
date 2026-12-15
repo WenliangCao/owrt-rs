@@ -12,6 +12,7 @@ mod cgi;
 mod changes;
 mod channel;
 mod config;
+mod diagnostics;
 mod direct;
 mod firewall;
 mod flash;
@@ -142,6 +143,13 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if route.path == system::attended::PATH && req.method != "GET" {
         return Err(Status::Method);
     }
+    if route.path == diagnostics::PATH {
+        match req.method.as_str() {
+            "POST" => return diagnostics::submit(req, &session),
+            "GET" => {}
+            _ => return Err(Status::Method),
+        }
+    }
     if route.path == software::PATH {
         match req.method.as_str() {
             "POST" => return software::submit(req, &mut bus, &session, route.writable),
@@ -260,6 +268,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             system::attended::PATH => {
                 system::attended::view(&page, &mut bus, &session, route.writable)?
             }
+            diagnostics::PATH => diagnostics::view(&page, &mut bus, &session)?,
             software::PATH => software::view(&page, &session, route.writable),
             flash::PATH => flash::view(&page, &mut bus, &session, route.writable)?,
             repokeys::PATH => repokeys::view(&page, &mut bus, &session, route.writable)?,

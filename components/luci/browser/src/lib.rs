@@ -11,6 +11,7 @@ mod changes;
 mod channel;
 #[path = "../../src/system/check.rs"]
 mod check;
+mod diagnostics;
 mod firewall;
 mod flash;
 mod graph;
@@ -188,6 +189,7 @@ pub fn start() -> Result<(), JsValue> {
     flash::activate(&window, &doc)?;
     software::activate(&doc)?;
     attended::activate(&doc)?;
+    diagnostics::activate(&doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing]")? {
         tabs::attach(&window, route)?;

@@ -512,7 +512,13 @@ pub(super) fn fold(el: &Element) -> Result<(), JsValue> {
     el.dyn_ref::<HtmlElement>().ok_or(JsValue::NULL)?.focus()
 }
 
-pub(super) fn combo(el: &Element, target: &Element) -> Result<Option<Action>, JsValue> {
+pub(super) enum Choice {
+    Toggle,
+    Select(String),
+    Run(String),
+}
+
+pub(super) fn choose(el: &Element, target: &Element) -> Result<Choice, JsValue> {
     if el.has_attribute("open") {
         let selected = target.closest("ul.dropdown li[data-value]")?;
         fold(el)?;
@@ -527,6 +533,22 @@ pub(super) fn combo(el: &Element, target: &Element) -> Result<Option<Action>, Js
                 input.set_attribute("value", &selection)?;
                 Reflect::set(el, &"value".into(), &JsValue::from_str(&selection))?;
             }
+            return Ok(Choice::Select(selection));
+        }
+        return Ok(Choice::Toggle);
+    }
+    if target.class_list().contains("open") {
+        open_dropdown(el)?;
+        return Ok(Choice::Toggle);
+    }
+    let selected = child(el, "li[selected]")?;
+    attribute(&selected, "data-value").map(Choice::Run)
+}
+
+pub(super) fn combo(el: &Element, target: &Element) -> Result<Option<Action>, JsValue> {
+    match choose(el, target)? {
+        Choice::Toggle => {}
+        Choice::Select(selection) => {
             let style = if selection == "1" {
                 "negative"
             } else {
@@ -536,18 +558,15 @@ pub(super) fn combo(el: &Element, target: &Element) -> Result<Option<Action>, Js
                 "cbi-dropdown btn cbi-button cbi-button-{style} important"
             ));
         }
-        return Ok(None);
+        Choice::Run(value) => {
+            return Ok(Some(if value == "1" {
+                Action::Unchecked
+            } else {
+                Action::Checked
+            }));
+        }
     }
-    if target.class_list().contains("open") {
-        open_dropdown(el)?;
-        return Ok(None);
-    }
-    let selected = child(el, "li[selected]")?;
-    Ok(Some(if attribute(&selected, "data-value")? == "1" {
-        Action::Unchecked
-    } else {
-        Action::Checked
-    }))
+    Ok(None)
 }
 
 fn click(doc: &Document, target: &Element) -> Result<(), JsValue> {

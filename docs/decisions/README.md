@@ -67,3 +67,4 @@
 | [0079](0079-luci-upgrade-notice.md) | LuCI 状态首页升级通知、偏好与一次性检查 | 仅隔离验证 |
 | [0080](0080-luci-package-call.md) | LuCI 软件包查询、写入代理与并发锁 | 仅隔离验证 |
 | [0081](0081-luci-software.md) | LuCI 软件页、源配置、上传确认及队列复验 | 仅隔离验证 |
+| [0082](0082-luci-diagnostics.md) | LuCI 网络诊断、双权限检查与增量输出 | 仅隔离验证 |
