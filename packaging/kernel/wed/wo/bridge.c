@@ -158,28 +158,31 @@ void wed_wo_free_coherent(struct wo_linux *c, void *ptr, u64 addr)
 	dma_free_coherent(c->hw->dev, RING_BYTES, ptr, addr);
 }
 
-void *wed_wo_fragment(struct wo_linux *c, bool rx, u64 *addr)
+/* On failure *ptr remains unmapped and belongs to the caller. */
+int wed_wo_fragment(struct wo_linux *c, bool rx, u8 **ptr, u64 *addr)
 {
 	struct device *dev = c->hw->dev;
-	void *buf = page_frag_alloc_align(&c->cache, FRAG_BYTES,
-					 GFP_KERNEL | GFP_DMA32, ARCH_DMA_MINALIGN);
 
-	if (!buf)
-		return NULL;
-	memset(buf, 0, FRAG_BYTES);
-	*addr = dma_map_single(dev, buf, FRAG_BYTES,
-			       rx ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
-	if (dma_mapping_error(dev, *addr)) {
-		page_frag_free(buf);
-		return NULL;
+	if (!*ptr) {
+		*ptr = page_frag_alloc_align(&c->cache, FRAG_BYTES,
+					     GFP_KERNEL | GFP_DMA32, ARCH_DMA_MINALIGN);
+		if (!*ptr)
+			return -ENOMEM;
+		memset(*ptr, 0, FRAG_BYTES);
 	}
-	return buf;
+	*addr = dma_map_single(dev, *ptr, FRAG_BYTES,
+			       rx ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
+	return dma_mapping_error(dev, *addr) ? -ENOMEM : 0;
 }
 
-void wed_wo_free_fragment(struct wo_linux *c, bool rx, void *ptr, u64 addr)
+void wed_wo_unmap(struct wo_linux *c, bool rx, u64 addr)
 {
 	dma_unmap_single(c->hw->dev, addr, FRAG_BYTES,
 			 rx ? DMA_FROM_DEVICE : DMA_TO_DEVICE);
+}
+
+void wed_wo_free_fragment(void *ptr)
+{
 	page_frag_free(ptr);
 }
 

@@ -37,8 +37,9 @@ unsafe extern "C" {
     fn wed_wo_rmb();
     fn wed_wo_coherent(c: Handle, addr: *mut u64) -> *mut u32;
     fn wed_wo_free_coherent(c: Handle, ptr: *mut u32, addr: u64);
-    fn wed_wo_fragment(c: Handle, rx: bool, addr: *mut u64) -> *mut u8;
-    fn wed_wo_free_fragment(c: Handle, rx: bool, ptr: *mut u8, addr: u64);
+    fn wed_wo_fragment(c: Handle, rx: bool, ptr: *mut *mut u8, addr: *mut u64) -> i32;
+    fn wed_wo_unmap(c: Handle, rx: bool, addr: u64);
+    fn wed_wo_free_fragment(ptr: *mut u8);
     fn wed_wo_drain(c: Handle);
     fn wed_wo_sync(c: Handle, rx: bool, addr: u64, cpu: bool);
     fn wed_wo_tx_lock(c: Handle);
@@ -253,6 +254,10 @@ pub(super) type RxRing = Ring<true>;
 pub(super) struct Ring<const RX: bool> {
     desc: *mut u32,
     bus: u32,
+    // At most one CPU-owned fragment awaiting a successful map. Returning
+    // the fragment would not rewind the page_frag_cache cursor. Repeated
+    // mapping failures could strand a compound page per successful slot.
+    pending: *mut u8,
     fragments: [*mut u8; SLOTS],
     addresses: [u32; SLOTS],
 }
@@ -279,18 +284,16 @@ impl<const RX: bool> Ring<RX> {
         let i = usize::from(slot);
         if self.fragments[i].is_null() {
             let mut addr = 0;
-            // SAFETY: attach and the TX mutex owner exclusively allocate.
-            // They share a cache and never share an individual cache line.
-            let buf = unsafe { wed_wo_fragment(bus.0, RX, &mut addr) };
-            if buf.is_null() {
-                return Err(ENOMEM);
-            }
+            // SAFETY: attach or the TX mutex owner has exclusive access. A
+            // failed map leaves pending CPU-owned. Success transfers exactly
+            // one initialized fragment to the DMA domain of this ring.
+            status(unsafe { wed_wo_fragment(bus.0, RX, &mut self.pending, &mut addr) })?;
             if addr > (1u64 << 32) - FRAME as u64 {
-                // SAFETY: the mapping is private and still uses its full handle.
-                unsafe { wed_wo_free_fragment(bus.0, RX, buf, addr) };
+                // SAFETY: private mapping with its original full-width handle.
+                unsafe { wed_wo_unmap(bus.0, RX, addr) };
                 return Err(EINVAL);
             }
-            self.fragments[i] = buf;
+            self.fragments[i] = core::mem::replace(&mut self.pending, null_mut());
             self.addresses[i] = addr as u32;
         }
         Ok(())
@@ -302,12 +305,28 @@ impl<const RX: bool> Ring<RX> {
         if !ptr.is_null() {
             // SAFETY: TX completion or a verified stop transferred ownership
             // back to Linux. The original direction and length are preserved.
-            unsafe { wed_wo_free_fragment(bus.0, RX, ptr, u64::from(self.addresses[i])) };
+            unsafe {
+                wed_wo_unmap(bus.0, RX, u64::from(self.addresses[i]));
+                wed_wo_free_fragment(ptr);
+            }
             self.fragments[i] = null_mut();
         }
     }
 
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_null()
+    }
+
+    pub fn discard_pending(&mut self) {
+        if self.has_pending() {
+            // SAFETY: a retained fragment is CPU-owned and was never posted.
+            unsafe { wed_wo_free_fragment(self.pending) };
+            self.pending = null_mut();
+        }
+    }
+
     fn destroy(&mut self, bus: &Bus) {
+        self.discard_pending();
         if self.desc.is_null() {
             return;
         }
@@ -490,6 +509,8 @@ impl State {
         unsafe {
             wed_wo_tx_lock(self.bus.0);
             self.stopping.store(true, Ordering::Release);
+            (*self.tx.get()).ring.discard_pending();
+            self.bus.drain_cache();
             wed_wo_tx_unlock(self.bus.0);
         }
     }

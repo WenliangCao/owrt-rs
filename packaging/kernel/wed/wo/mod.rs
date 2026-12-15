@@ -217,6 +217,7 @@ impl Tx {
             self.ring.release(bus, next.wrapping_add(i));
         }
         self.depth = keep;
+        self.ring.discard_pending();
         bus.drain_cache();
     }
 
@@ -242,7 +243,7 @@ impl Tx {
             let spare = self.tail.wrapping_add(self.depth);
             self.swap(retired, spare);
         }
-        if tail == self.head && self.depth >= BASE_TX {
+        if tail == self.head && (self.depth >= BASE_TX || self.ring.has_pending()) {
             self.trim(bus, next);
         }
         if self.head.wrapping_sub(tail) == self.depth {

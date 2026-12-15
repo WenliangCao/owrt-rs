@@ -74,6 +74,14 @@ static void test(unsigned int coherent)
 			action("settle");
 			CHECK(mappings() == baseline + 262);
 		}
+		action("retry");
+		CHECK(mappings() == baseline + 514);
+		action("recover");
+		CHECK(mappings() == baseline + 263);
+		action("settle");
+		CHECK(mappings() == baseline + 262);
+		action("pending");
+		CHECK(mappings() == baseline + 262);
 		if (cycle) {
 			action("failed-stop");
 			CHECK(mappings() == baseline + 262);
@@ -83,7 +91,7 @@ static void test(unsigned int coherent)
 	}
 	CHECK(!syscall(SYS_delete_module, "wed_wo_test", O_NONBLOCK));
 	CHECK(mappings() == baseline);
-	printf("WED WO coherent=%u two cycles with two bursts each, mapping deltas 0 -> 262 -> 514 -> 263 -> 262 -> 514 -> 263 -> 262 -> 0\n", coherent);
+	printf("WED WO coherent=%u two cycles with normal and failed TX growth, mapping deltas 0 -> 262 -> (514 -> 263 -> 262)x3 -> 0\n", coherent);
 }
 
 int main(void)
