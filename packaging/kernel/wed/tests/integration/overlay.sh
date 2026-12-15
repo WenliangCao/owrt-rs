@@ -9,7 +9,6 @@ cd "$work"
 for src in linux mt76; do
     mkdir "$src"
     awk '{print $2}' "$root/$src.sha256" > "$src.list"
-    if [[ $src == linux ]]; then echo drivers/net/ethernet/mediatek/mtk_wed_regs.h >> linux.list; fi
     tar -C "$pair/$src" -cf - -T "$src.list" | tar -C "$src" -xf -
 done
 overlay() { python3 "$root/install.py" --linux linux --mt76 mt76 "$@"; }

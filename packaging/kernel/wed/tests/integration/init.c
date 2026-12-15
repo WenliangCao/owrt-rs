@@ -10,6 +10,29 @@
 
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); _exit(1); } } while (0)
 
+static void load(const char *name, int expected)
+{
+	int fd = open(name, O_RDONLY);
+	int result;
+
+	printf("load %s\n", name);
+	CHECK(fd >= 0);
+	result = syscall(SYS_finit_module, fd, "", 0);
+	CHECK(expected ? result == -1 && errno == expected : !result);
+	CHECK(!close(fd));
+}
+
+static void unload(const char *name)
+{
+	int retries = 100;
+
+	printf("unload %s\n", name);
+	while (syscall(SYS_delete_module, name, O_NONBLOCK)) {
+		CHECK(errno == EAGAIN && retries-- > 0);
+		usleep(10000);
+	}
+}
+
 int main(void)
 {
 	static const char * const modules[] = {
@@ -25,21 +48,26 @@ int main(void)
 	CHECK(fallback >= 0 && write(fallback, "1", 1) == 1 && !close(fallback));
 	for (round = 0; round < 3; round++) {
 		for (i = 0; i < sizeof(modules) / sizeof(modules[0]); i++) {
-			int fd = open(modules[i], O_RDONLY);
-
-			printf("load %s\n", modules[i]);
-			CHECK(fd >= 0 && !syscall(SYS_finit_module, fd, "", 0));
-			CHECK(!close(fd));
-		}
-		while (i--) {
-			int retries = 100;
-
-			printf("unload %s\n", modules[i]);
-			while (syscall(SYS_delete_module, modules[i], O_NONBLOCK)) {
-				CHECK(errno == EAGAIN && retries-- > 0);
-				usleep(10000);
+			if (!round && i == 3) {
+				/* A matching stack from the other build must fail
+				 * at the kernel ops import, even with stripped modules. */
+				puts("WED-ABI-BEGIN");
+				load("other_core", 0);
+				load("other_connac", 0);
+				load("other_frontend", ENOENT);
+				unload("mt76_connac_lib");
+				unload("mt76");
+				puts("WED-ABI-END");
 			}
+			if (!round && i == 4) {
+				puts("WED-ABI-BEGIN");
+				load("other_connac", ENOENT);
+				puts("WED-ABI-END");
+			}
+			load(modules[i], 0);
 		}
+		while (i--)
+			unload(modules[i]);
 	}
 	puts("WED-MODULES-PASS");
 	reboot(RB_POWER_OFF);

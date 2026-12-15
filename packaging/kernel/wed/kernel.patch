@@ -45,7 +45,16 @@
  		unsigned int nbuf;
  		unsigned int rx_nbuf;
  		unsigned int rx_npkt;
-@@ -247,6 +253,15 @@
+@@ -227,6 +233,8 @@
+ 				 void __iomem *regs);
+ };
+ 
++/* Reject stock modules built for the old embedded device layout. */
++#define mtk_soc_wed_ops mtk_soc_wed_rs_ops_v1
+ extern const struct mtk_wed_ops __rcu *mtk_soc_wed_ops;
+ 
+ static inline int
+@@ -247,6 +255,15 @@
  #endif
  
  	return ret;
