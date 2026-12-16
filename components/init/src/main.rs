@@ -231,6 +231,10 @@ fn run() -> io::Result<u8> {
         .ok_or_else(|| Error::other("missing descriptor"))?;
     if script == network_device::ACTION {
         use std::os::unix::ffi::OsStrExt as _;
+        let field = argv
+            .next()
+            .and_then(|token| network_device::Field::parse(token.as_bytes()))
+            .ok_or_else(|| Error::other("unknown network snapshot field"))?;
         let interface = argv
             .next()
             .ok_or_else(|| Error::other("missing interface selector"))?;
@@ -241,6 +245,7 @@ fn run() -> io::Result<u8> {
         return network_device::run(
             cache.as_bytes(),
             interface.as_bytes(),
+            field,
             std::io::stdout().lock(),
         );
     }

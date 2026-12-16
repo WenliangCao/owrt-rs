@@ -2,7 +2,33 @@
 use owrt_ubus::json::{self, Json};
 use std::io::{self, Write};
 
-pub const ACTION: &str = "--network-device-query";
+pub const ACTION: &str = "--network-field-query";
+
+#[derive(Clone, Copy)]
+pub enum Field {
+    L3Device,
+    Device,
+    Protocol,
+}
+
+impl Field {
+    pub fn parse(token: &[u8]) -> Option<Self> {
+        match token {
+            b"l3_device" => Some(Self::L3Device),
+            b"device" => Some(Self::Device),
+            b"proto" => Some(Self::Protocol),
+            _ => None,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::L3Device => "l3_device",
+            Self::Device => "device",
+            Self::Protocol => "proto",
+        }
+    }
+}
 
 fn append_value(out: &mut Vec<u8>, value: &Json) {
     match value {
@@ -34,13 +60,13 @@ fn append_value(out: &mut Vec<u8>, value: &Json) {
     }
 }
 
-fn lookup(snapshot: &[u8], interface: &[u8]) -> Result<Option<Vec<u8>>, String> {
+fn lookup(snapshot: &[u8], interface: &[u8], field: Field) -> Result<Option<Vec<u8>>, String> {
     let root = json::parse_bytes(if snapshot.is_empty() { b"{}" } else { snapshot })?;
     let Some(statuses) = root.get("interface") else {
         return Ok(None);
     };
     if interface.is_empty() {
-        return Ok(statuses.get("l3_device").map(|device| {
+        return Ok(statuses.get(field.key()).map(|device| {
             let mut out = Vec::new();
             append_value(&mut out, device);
             out
@@ -54,7 +80,7 @@ fn lookup(snapshot: &[u8], interface: &[u8]) -> Result<Option<Vec<u8>>, String> 
         if status.get("interface").and_then(Json::as_bytes) != Some(interface) {
             continue;
         }
-        let Some(device) = status.get("l3_device") else {
+        let Some(device) = status.get(field.key()) else {
             continue;
         };
         if let Some(out) = &mut result {
@@ -65,8 +91,13 @@ fn lookup(snapshot: &[u8], interface: &[u8]) -> Result<Option<Vec<u8>>, String> 
     Ok(result)
 }
 
-pub fn run(snapshot: &[u8], interface: &[u8], mut stdout: impl Write) -> io::Result<u8> {
-    let Some(value) = lookup(snapshot, interface).map_err(io::Error::other)? else {
+pub fn run(
+    snapshot: &[u8],
+    interface: &[u8],
+    field: Field,
+    mut stdout: impl Write,
+) -> io::Result<u8> {
+    let Some(value) = lookup(snapshot, interface, field).map_err(io::Error::other)? else {
         return Ok(1);
     };
     stdout.write_all(&value)?;
@@ -105,15 +136,55 @@ mod tests {
         ] {
             let mut out = Vec::new();
             assert_eq!(
-                run(snapshot, selector.as_bytes(), &mut out).unwrap(),
+                run(snapshot, selector.as_bytes(), Field::L3Device, &mut out).unwrap(),
                 u8::from(expected.is_none())
             );
             assert_eq!(out, expected.unwrap_or_default().as_bytes());
         }
         assert_eq!(
-            lookup(br#"{"interface":{"l3_device":"plain"}}"#, b"").unwrap(),
+            lookup(
+                br#"{"interface":{"l3_device":"plain"}}"#,
+                b"",
+                Field::L3Device
+            )
+            .unwrap(),
             Some(b"plain".to_vec())
         );
-        assert!(lookup(b"{oops", b"wan").is_err());
+        assert!(lookup(b"{oops", b"wan", Field::L3Device).is_err());
+    }
+
+    #[test]
+    fn fixed_fields_share_the_exact_snapshot_semantics_without_cross_fallback() {
+        let snapshot = br#"{"interface":[
+{"interface":"wan","device":"eth0","l3_device":"pppoe-wan","proto":"dhcp"},
+{"interface":"dup","device":"eth1","proto":""},
+{"interface":"dup","device":"eth2","proto":"static"},
+{"interface":"empty","device":"","proto":""},
+{"interface":"missing","l3_device":"no-fallback"},
+{"interface":"odd","device":["a","b"],"proto":{"a":1,"b":2}},
+{"interface":"nil","device":null,"proto":null},
+{"interface":"space","device":"e1 e2\n","proto":"p q\n"}
+]}"#;
+        for (selector, device, proto) in [
+            ("wan", Some("eth0"), Some("dhcp")),
+            ("dup", Some("eth1 eth2"), Some(" static")),
+            ("empty", Some(""), Some("")),
+            ("missing", None, None),
+            ("absent", None, None),
+            ("odd", Some("0 1"), Some("a b")),
+            ("nil", Some(""), Some("")),
+            ("space", Some("e1 e2\n"), Some("p q\n")),
+            ("", None, None),
+        ] {
+            for (field, expected) in [(Field::Device, device), (Field::Protocol, proto)] {
+                let mut out = Vec::new();
+                assert_eq!(
+                    run(snapshot, selector.as_bytes(), field, &mut out).unwrap(),
+                    u8::from(expected.is_none())
+                );
+                assert_eq!(out, expected.unwrap_or_default().as_bytes());
+            }
+        }
+        assert!(Field::parse(b"interface[0]").is_none());
     }
 }
