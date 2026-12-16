@@ -114,6 +114,14 @@ AX3000T 原厂布局 + AN8855 研究树。C、Rust 共享设备树策略、mt76 
 驱动，也不为满足隐藏依赖而引入无关硬件。该选择进入 `.config.set`；
 校验 mt7915e 实际导入的 WED 与诊断接口。没有触发、读取或收集设备转储。
 
+同一个 C 内核换构建目录以后，两个 GNU Build ID 和 FIT 都变了。
+OpenWrt `REPRODUCIBLE_DEBUG_INFO` 通过 `iremap` 让 KCFLAGS 从
+`-fmacro-prefix-map` 改用 [GCC 的文件路径映射](https://gcc.gnu.org/onlinedocs/gcc-14.3.0/gcc/Overall-Options.html)，
+但内核的预处理汇编另走 KAFLAGS。只在生成的两棵树应用相同映射，保留调试信息；
+不删除、覆盖或在比较前抹去 [GNU Build ID](https://sourceware.org/binutils/docs/ld/Options.html)。
+复验分别读 ARM64 vDSO 中 C 和汇编对象的 DWARF 编译目录，
+再比较两个不同目录的完整同臂构建物。这个约束不依赖选择哪套 PPE。
+
 OpenWrt 的 `.vermagic` 默认只反映配置项。同配置替换内建实现时，仍可能让
 包管理器误把两侧的模块视为同一套。每轮 Rust configure 都从刚生成的配置值
 和源清单生成独立包标识；不改 Linux uname 或模块内的 vermagic 字符串。

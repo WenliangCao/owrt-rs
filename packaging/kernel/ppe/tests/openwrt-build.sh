@@ -4,8 +4,8 @@
 set -euo pipefail
 export LC_ALL=C XZ_DEFAULTS=-T1
 here=$(cd "$(dirname "$0")" && pwd)
-if [[ $# != 3 || ($3 != rust && $3 != c) ]]; then
-    echo "usage: $0 ARCHIVE_DIR NEW_TREE c|rust" >&2
+if [[ $# != 3 || ($3 != rust && $3 != c && $3 != --firmware) ]]; then
+    echo "usage: $0 ARCHIVE_DIR NEW_TREE c|rust|--firmware" >&2
     exit 2
 fi
 if [[ $3 == rust ]]; then
@@ -22,9 +22,15 @@ cross=$sdk/staging_dir/$tc/bin/aarch64-openwrt-linux-musl-
 jobs=${JOBS:-2}
 [[ $jobs =~ ^[1-9][0-9]*$ ]]
 
-# In this release mac80211's broadcom.mk declares both downloads even
-# though neither Broadcom driver is selected for the AX3000T.
-archives=$(cat <<'SHA'
+# The stock WO and crypto firmware packages are independent of either
+# kernel. Keep the large linux-firmware unpack out of the kernel lanes.
+profile=$3
+if [[ $3 == --firmware ]]; then
+    profile=c
+    archives="bd19acc4c1a02548e09d3df67f987fe6e378df735bab138c1d9e917962056d94  linux-firmware-20260221.tar.xz"
+else
+    # mac80211 declares both Broadcom downloads even when unused.
+    archives=$(cat <<'SHA'
 164dc9d1f6c93c61a15e1f071c48379b467f2b17c469cce7223471968208ed03  linux-6.12.112.tar.xz
 ca3666d1b89a0399747fb9b9fd7b0a4d0a1568548198d800acaf7ca0e8659979  backports-6.18.55.tar.zst
 7a9f8ea21eee5324e6638ace627dd305b3650ae6ca86109317d9ee83702140eb  mt76-2026.03.19~39c960c3.tar.zst
@@ -33,8 +39,9 @@ a9f4e276a4d8d3a1cd0f2eb87080ae89b77f0a7140f06d4e9e2135fc44fdd533  broadcom-wl-4.
 f1e7067aac5b62b67b8b6e4c517990277804339ac16065eb13c731ff909ae46f  broadcom-wl-5.100.138.tar.bz2
 SHA
 )
+fi
 (cd "$inputs" && sha256sum --strict -c - <<<"$archives")
-"$here/../openwrt/prepare.sh" "$inputs/openwrt-981c978e.tar.gz" "$2" "$3"
+"$here/../openwrt/prepare.sh" "$inputs/openwrt-981c978e.tar.gz" "$2" "$profile"
 tree=$(realpath "$2")
 unset SDK IB ARCH CROSS_COMPILE STAGING_DIR
 export SOURCE_DATE_EPOCH=1792273538
@@ -51,6 +58,19 @@ for tool in bison flex m4; do
     ln -s "$(command -v "$tool")" "$tree/staging_dir/host/bin/$tool"
 done
 ln -s "${BISON_PKGDATADIR:-/usr/share/bison}" "$tree/staging_dir/host/share/bison"
+
+pkg_make() {
+    local dir=$1
+    shift
+    PATH="$tree/staging_dir/host/bin:$host/bin:$PATH" \
+        make -C "$tree/$dir" TOPDIR="$tree" OPENWRT_BUILD=1 STAGING_DIR_HOST="$host" "$@"
+}
+
+if [[ $3 == --firmware ]]; then
+    pkg_make package/firmware/linux-firmware compile
+    SDK="$sdk" python3 -B "$here/openwrt-check.py" "$tree" "$3"
+    exit 0
+fi
 
 # Drive the original board rules, rather than recreating the patch order or
 # passing OWRT_PPE ourselves. .modules builds Image, DTs and in-tree modules.
@@ -74,12 +94,6 @@ cmp "$tree/first.vermagic" "$linux/.vermagic"
 board_make CONFIG_TARGET_ROOTFS_INITRAMFS= "$linux/.image"
 cmp "$tree/first.vermagic" "$linux/.vermagic"
 
-pkg_make() {
-    local dir=$1
-    shift
-    PATH="$tree/staging_dir/host/bin:$host/bin:$PATH" \
-        make -C "$tree/$dir" TOPDIR="$tree" OPENWRT_BUILD=1 STAGING_DIR_HOST="$host" "$@"
-}
 pkg_make "$board/image" CONFIG_TARGET_ROOTFS_INITRAMFS= "$kdir/xiaomi_mi-router-ax3000t-kernel.bin"
 pkg_make package/kernel/linux compile
 pkg_make package/kernel/gpio-button-hotplug compile

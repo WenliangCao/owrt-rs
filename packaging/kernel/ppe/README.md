@@ -37,6 +37,8 @@ cmp "$work/A/.config" "$work/B/.config"
 # "$work/B/make-ax3000t" -j2 target/linux/compile V=s
 # 单独复验回退，不复用 B 的 build_dir、模块、包目录或 ABI。
 "$P/openwrt/prepare.sh" "$src" "$work/rollback" c
+cmp "$work/A/.config" "$work/rollback/.config"
+test ! -e "$work/rollback/target/linux/mediatek/owrt-ppe"
 cmp "$work/A/target/linux/mediatek/Makefile" "$work/rollback/target/linux/mediatek/Makefile"
 ```
 
@@ -44,6 +46,8 @@ cmp "$work/A/target/linux/mediatek/Makefile" "$work/rollback/target/linux/mediat
 补丁、外置 mt7915e 的 Kconfig 依赖和设备树两项变更。只有 B 在标准 Linux 补丁后自动 stage、在各次
 Kbuild 中选择 Rust，并将输入清单纳入内核包依赖版本。不能跨树混装 kmod。
 树内入口会隔离 SDK 环境变量；首次 defconfig 后逐项核实卸载与无线依赖。
+两树都打开 OpenWrt 的可复现调试信息并把 C 的路径映射同步给汇编器，保留
+DWARF 和原生 GNU Build ID。调试源码时按构建目录映射到本地工作副本。
 [构建证据、剩余交付关卡和恢复](../../../docs/reviews/ppe/release.md)。
 
 ### 离线复验：完整 Image、内核 FIT 与配套 kmod
@@ -55,8 +59,9 @@ A/B 源码目录里重跑。此入口直接调用同一个 `prepare.sh`。准备
   副本，按官方清单核对 SHA256；另备官方 25.12.6 和仓库 v0.4.1
   的原厂布局 AX3000T sysupgrade 作为只读对照。校验值见脚本和[基线](../../../docs/reviews/ppe/README.md)。
 - 将 [OpenWrt 981c978e](https://codeload.github.com/openwrt/openwrt/tar.gz/981c978eff636fc7d81f0ed17b00e2a6317c949a)
-  存成 `openwrt-981c978e.tar.gz`。同目录准备脚本内 `archives` 列出的
-  Linux、backports、mt76、libnl-tiny 和两份 broadcom-wl 源归档。
+  存成 `openwrt-981c978e.tar.gz`。同目录准备内核模式所需的
+  Linux、backports、mt76、libnl-tiny 和两份 broadcom-wl 源归档；文件名与
+  SHA256 见脚本的 `archives`。
   后两份是上游 mac80211 的下载前置条件，不选装 Broadcom 驱动。
 - 普通 OpenWrt 构建依赖，另需 GNU binutils、Python 3.10+、dtc、
   fdtget、dumpimage、unsquashfs、xz、zstd。保留 SDK 的 staging_dir 相对布局。
@@ -86,9 +91,40 @@ test "$(awk '/^kernel=/{print $1}' "$work/c.check")" != \
 两边均须出现 `PPE-OPENWRT-PASS`。比较三份配置、DTB、APK 元数据和两套
 模块集合的摘要；内核包版本必须不同。先逐包验证版本，再对元数据中的内核
 版本归一、去掉包自身散列，保留全部载荷散列。工具只核对源码、符号、打包输入、APK 元数据
-与公开镜像，不安装 APK，也不更改签名策略。独立的 `mt7981-wo-firmware`
-保留上游包；未在此重编。此处未组装用户态、工厂 initramfs、根文件系统
-或完整 sysupgrade。选择驱动仍用上述 `c` / `rust`，不得混装或热切换。
+与公开镜像，不安装 APK，也不更改签名策略。此处未组装用户态、工厂
+initramfs、根文件系统或完整 sysupgrade。不得跨树混装或热切换。
+
+### 独立配套包与跨目录复建
+
+`--firmware` 不是驱动模式，不编译内核。除 OpenWrt 归档外只需另备
+[linux-firmware-20260221.tar.xz](https://cdn.kernel.org/pub/linux/kernel/firmware/linux-firmware-20260221.tar.xz)
+（约 583 MiB，解包约 1,762 MiB），用独立源码目录调用上游配方。两个内核
+模式均不解包该归档。WO 与 EIP197 是既有固件，不是从固件内部源码重编。
+
+```sh
+"$P/tests/openwrt-build.sh" /inputs "$work/fw" --firmware
+"$P/tests/openwrt-build.sh" /inputs "$work/second-fw" --firmware
+diff -qr "$work/fw/bin" "$work/second-fw/bin"
+
+# 在上面的 c、rust 首轮目录之外，为每臂再建一棵不同路径长度的新树。
+kd=build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic
+for arm in c rust; do
+    a="$work/$arm"
+    b="$work/longer-path-$arm"
+    "$P/tests/openwrt-build.sh" /inputs "$b" "$arm"
+    cmp "$a/$kd/xiaomi_mi-router-ax3000t-kernel.bin" "$b/$kd/xiaomi_mi-router-ax3000t-kernel.bin"
+    cmp "$a/.config" "$b/.config"
+    cmp "$a/$kd/image-mt7981b-xiaomi-mi-router-ax3000t.dtb" "$b/$kd/image-mt7981b-xiaomi-mi-router-ax3000t.dtb"
+    for f in .config .config.set .vermagic arch/arm64/boot/Image vmlinux \
+             arch/arm64/kernel/vdso/vdso.so.dbg System.map Module.symvers; do
+        cmp "$a/$kd/linux-6.12.112/$f" "$b/$kd/linux-6.12.112/$f"
+    done
+    diff -qr "$a/bin" "$b/bin"
+done
+```
+
+同臂跨目录要比较未改写的完整文件，不用上一节的归一化元数据代替。
+若磁盘不足，先保存第一个目录的文件摘要，随后在新目录按相对路径逐项校验。
 
 ## 仅做 Linux 对象实验的手工入口
 

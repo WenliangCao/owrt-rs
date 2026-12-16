@@ -23,7 +23,7 @@ MT7531 实装机、ubootmod 或其他 Filogic 板。
   的模拟边界。识别隧道描述符不等于新增硬件卸载；保留软件路径。
   现阶段没有找到整项未实现的原版接口，不据此宣称兼容性或性能已达标。
 
-## 同配置的两棵干净源码树
+## 同一配置，C 与 Rust 各两棵干净源码树
 
 [命令与输入](../../../packaging/kernel/ppe/README.md)：
 `tests/openwrt-build.sh ARCHIVE_DIR NEW_TREE c|rust`，主机 x86-64 Linux，
@@ -36,23 +36,45 @@ modules、image、Filogic FIT 和 package 规则。未修改发行流程，无�
 | 检查 | 原 C | Rust 候选 |
 |---|---:|---:|
 | Linux Image，B | 13,137,928 | 13,137,928 |
-| FIT，B | 4,296,748 | 4,301,944 |
+| FIT，B | 4,296,324 | 4,302,628 |
 | vmlinux text / data / bss，B | 10,197,388 / 2,680,296 / 305,456 | 10,205,364 / 2,680,328 / 305,456 |
 | `kernel` APK 版本中的 32 位十六进制串 | `2276c6ea0cfd6d5e597cea5b467fdc77` | `27ff1e189b6d0fa44eac6c9a9f17e502` |
 | 驱动入口 | `mtk_foe_entry_commit` | `owrt_ppe_command` |
 
 Rust 相对 C，vmlinux text 增加 7,976 B，data 增加 32 B，bss 不变。
-Image 长度相同但内容不同，压缩后 FIT 增加 5,196 B。
+Image 长度相同但内容不同，压缩后 FIT 增加 6,304 B。
 这些是成品大小，不是运行内存、CPU、延迟或卸载收益。
+
+为何 Image 等长：这份 ARM64 Linux 的 `arch/arm64/include/asm/memory.h` 把
+`SEGMENT_ALIGN` 设为 64 KiB，`arch/arm64/kernel/vmlinux.lds.S` 在 `.text` 后对齐
+再定义 `_etext`。相对 `_text`，两侧 `_stext` 都在 `0x10000`，`_etext` 和
+`.rodata` 都在 `0x940000`；`.text` 节 9,625,600 → 9,633,792 B，
+尾端对齐空隙 8,192 → 0 B。`_edata` 仍在 `0xc87808`。
+按上表 GNU `size` 分类，text 的差额是 `.text` +8,192 B 和
+`.altinstructions` −216 B；data 则是 `.data` +64 B 和 `__bug_table` −32 B。
+FIT 内的 LZMA 数据 4,267,017 → 4,273,321 B；DTB 均为 27,891 B，
+其余开销均为 1,416 B。可在各次构建的完整目录复核：
+
+```sh
+# 在 tests/openwrt-build.sh 输出的新源码树根目录执行
+d=build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic
+k=$d/linux-6.12.112
+readelf -W -S "$k/vmlinux" | grep -E ' (\.(text|rodata|altinstructions|data)|__bug_table) '
+awk '$3 ~ /^(_text|_stext|_etext|_edata)$/' "$k/System.map"
+dumpimage -l "$d/xiaomi_mi-router-ax3000t-kernel.bin" | grep 'Data Size'
+```
 
 两臂的 OpenWrt 配置、Linux `.config.set` 与 `.config`、原始 DTB、
 `Module.symvers` 均逐字节一致。编译时启用的 20 项 Rust 输入清单与初版相同。
-两侧的内建 Ethernet 还分别有 119,654 / 127,646 B 的 text（复链对象测量，
+实际读两边 `drivers/net/ethernet/mediatek/built-in.a` 的成员：
+Rust 臂不再链接 `mtk_ppe.o`、`mtk_ppe_offload.o`、`mtk_ppe_debugfs.o`，
+改为 Rust `core.o` 和 Linux ABI 适配 `bridge.o`、`tc.o`、`debug.o`；
+两侧都保留原 WED。不是无 C 的内核。两侧的内建 Ethernet 还分别有 119,654 / 127,646 B 的 text（复链对象测量，
 不是最后链接后的 vmlinux 差额，不能与上表相加）。
 
 * H（官方 25.12.6）、V（仓库 v0.4.1）的 Image 均为 13,271,048 B，FIT 分别为 4,351,800 / 4,351,864 B。
   两个源码构建均不是分发版的全部可选 kmod 配置，不能把对 H/V 的差额
-  归于 PPE。四个 FIT 的启动选择、AArch64 类型、加载地址/入口
+  归于 PPE。四种 FIT 的启动选择、AArch64 类型、加载地址/入口
   `0x48000000`、压缩方式与两段 CRC32 / SHA1 均核对。源码 FIT 解压
   等于自身完整 Image；设备树排序后与 V 一致。不是签名验证。
 * 预装选择 53/53 对齐 H 及 V；另外 22 个 kmod 仅构建。每臂实际构建
@@ -67,8 +89,8 @@ Image 长度相同但内容不同，压缩后 FIT 增加 5,196 B。
   按包名比较后 76/76 一致。两套 122 个模块和 3 个固件另做原始文件比较。
 * 已装包对照包括 55 个模块的 name / vermagic / depends、53 个清单、
   42 个 modules.d 文件、6 个 modules-boot.d 链接、1 个 sysctl 文件和
-  3 个 MT7981 固件文件。另核 H、V 的 WO 固件、对应包清单与源码选择，
-  不声称已重建 linux-firmware。另核 5 个直接非内核依赖的选择及包存在：
+  3 个 MT7981 固件文件。WO 与 EIP197 另按原生配方打包（见下文）。
+  另核 5 个直接非内核依赖的选择及包存在：
   eip197-mini-firmware、hostapd-common、iw、wifi-scripts、wireless-regdb。
   不代表用户态全依赖或服务验收。
 * 两臂的预装 55 个 .ko 均逐字节一致，共 2,973,304 B、1,240 个不同的全局
@@ -83,19 +105,77 @@ Image 长度相同但内容不同，压缩后 FIT 增加 5,196 B。
 包元数据口径见[复验工具](../../../packaging/kernel/ppe/tests/openwrt-check.py)。
 
 ```
-909ddd3a12031b7bee44bad669fae1b39cdbb13932d5365e018079c3e72aee18  OpenWrt .config
+63aca5451dfc74d9fdca2bcd0e75ad8fa28dff67823191f737b835799cd72ad1  OpenWrt .config
 4773447dc52d2acb98d3a6651f1d81e6a03ba340be3b5d9f6d3ce1e3d4db2755  Linux .config.set
 685936c30d19f32d819ddacc170e6d3a095208fd4554b88ef659bae3348755e4  Linux .config
 21237c9db54d12bda6dbb9b0d1718bf08aa7d0651168fe7d1109b95f490e2a8e  raw source DTB
 973ade17827824be2789c3fc7fd5679ed7acaa1e7ae6dc14ed56c76951003a39  Linux Module.symvers
-0f5587f7be3951fc4aa3f63c47190e0b08fc9ea0a3b8769c29ed45336251d57e  C Image
-b94d5a9ce04050fa2ad2b547a863f9e0ba3cc4d0f5157ced885a66b963e1accf  Rust Image
-daa339c97536c1b9706ffba4bbc177f5d40f029d9b18d7c7b4688cfba48e1b0b  C FIT
-b029e12665cedc74e0280a8015204432f0f6a7fba99a9c0ffcd92f4e1efe0083  Rust FIT
+43db56d9f7aaf4795fff49440b8037b99786ea77751e1aade475ecb8d51a4a44  C Image
+2088c36dcedd90b45232841a1bae87bb17df9f2766842e272f29d61d8e1944f5  Rust Image
+45a4cb4682f1c47b0c6ad01a3f7cd6dd050421d40b66def2222fbc77033b3b96  C FIT
+2fe0068c87ff93a76048624eb72ea2ea9276d84998d4320059a7d5829309eebe  Rust FIT
 59d97c1a50797998e5d0d3a24fa419e15f64f87ef3902219f176a11647e75053  55 modules
 b960bb52ca7072b10986bca54fc0477104a195476fc3f2303c66fa4aedc62f91  122 modules
 c40ddcf11700afd688808f1e59c7a2d3ac20bb8a44fb58aef3cf2eb342af3c85  normalized APK metadata
 ```
+
+## 从换目录重建发现的偏差
+
+[2a6f7452](https://github.com/WenliangCao/owrt-rs/commit/2a6f74522be0534d77bbabdbdb6026a263bd08c6)
+首对 FIT 为 C 4,296,748 B、Rust 4,301,944 B。当时的 +5,196 B 混入了构建目录
+差别。新目录第二次构建 C，FIT 变成 4,296,008 B；这 740 B 不是驱动优化。
+两次 C 的 76 个原始 APK、模块、System.map、Module.symvers 及三份配置都相同。
+
+1. 逐字节对两份同长 Image，13,137,888 B 相同，仅偏移 `0x9462e0` 和
+   `0xb04b0c` 起各 20 B 不同；对应 vDSO 和 vmlinux 的 GNU Build ID。
+   Linux 在 strip 之前链接 ARM64 vDSO；旧的 `vgettimeofday.o` 和
+   `sigreturn.o` 均把构建树绝对路径写入 DWARF。固定构建用户与时间不够。
+2. SDK GCC 14.3.0 用两个不同长度的路径分别编译同一小段 C 与预处理汇编，
+   只映射宏两对都不同，映射文件名后两对均一致。[选择依据](../../decisions/0106-ppe-flow-ownership.md)。
+   最终检查实编 C 与汇编对象的 `DW_AT_comp_dir`，均为相对的
+   `target-aarch64_cortex-a53_musl/linux-mediatek_filogic/linux-6.12.112`。
+3. 修正后每臂在两个路径长度不同的新目录从零构建内核。分别比较完整 Image、
+   FIT、System.map、Module.symvers、配置、全部 76 个未改写 APK 及 122 个模块。
+   每臂的两轮都逐字节相同；带调试段的 vmlinux、vdso.so.dbg 亦逐文件
+   校验 SHA256 相同。两臂 vDSO 的 GNU Build ID 相同，vmlinux 的不同。
+   每臂与修正前比，除了这两段标识，裸 Image 其余字节与全部 APK 不变。
+   第二次 Rust 在完成 FIT 和 70 个包后构建环境断开，剩下 6 个包在原目录
+   继续执行相同 mac80211、mt76 配方，再做全量比较。未借用前次的包。
+4. 依次构建 C、Rust、C、Rust。第一次 Rust 后重新用 `c` 建树，
+   不含 `owrt-ppe` 目录，板级 Makefile 与上游相同，最终成品回到第一份 C。
+   仅验证构建回退，不是设备恢复演练。
+
+启动前仍应对正式构建物重新校验；未声称跨 SDK、编译器、主机或系统镜像
+可复现。两轮的未剥离文件 SHA256：
+
+```
+3021ac2bb57331d28f0fad443a5a7025ca1238c138646e05f2529d03109cc142  C vmlinux
+89e8b7bb21ee16fabbf938bbf9673031873147c82111bfa33aaeca2479da67a6  Rust vmlinux
+1ee14658cd76be4f8911896ae4aeda1dd69e087bca0d34b78c016e989a2164a5  shared vdso.so.dbg
+```
+
+## 单独构建的固件包
+
+同一 OpenWrt 配置、同一 SDK、两棵新目录，使用
+[上游归档](https://cdn.kernel.org/pub/linux/kernel/firmware/linux-firmware-20260221.tar.xz)
+执行 `package/firmware/linux-firmware` 的 compile 规则。核对完整归档
+SHA256 后正常解包，不从 H/V 取载荷重打包。两个独立 APK 版本均为
+`20260221-r1`，两次重建的两个包逐字节相同。检查每个 APK 里的文件摘要和
+预装清单，3 份固件及 2 份清单与 H、V 均逐字节相同。
+
+| 上游包 | APK，B | 实际载荷，B |
+|---|---:|---|
+| mt7981-wo-firmware | 53,580 | mt7981_wo.bin 2,454,304 |
+| eip197-mini-firmware | 1,029 | ifpp.bin 100，ipue.bin 108 |
+
+```
+52f6edbc33f9bbdf18fc167c51505301f60e87c3b225d3ebd896a1f38372fd80  EIP197 APK
+f5f4f07d8f1c16aed4ae487f863f9817e20b03926a7b0fbbf87349b95bcd3a4c  WO APK
+2d69d4cb56d4808727e8ab1bf9a9abfc61657f9803c284bf39017f1872af9dd1  mt7981_wo.bin
+```
+
+这两个包与内核模式无关，不包含在上述 76 个包中。只验证构建、清单和内容，
+不是重新实现固件、上板加载、启动成功或 WED 协作的证据。
 
 ## 为什么要补齐单板配置
 

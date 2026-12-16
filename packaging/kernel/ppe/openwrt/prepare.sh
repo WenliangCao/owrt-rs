@@ -25,6 +25,14 @@ cp "$here/ax3000t.config" "$tmp/.config"
 cp "$patch" "$tmp/package/kernel/mt76/patches/"
 board=$tmp/target/linux/mediatek
 
+# OpenWrt remaps KCFLAGS, not KAFLAGS. ARM64 links assembler DWARF
+# into its vDSO before stripping; an absolute directory changes both
+# GNU build IDs and the final compressed FIT, even in a clean C rebuild.
+cat >> "$tmp/include/kernel.mk" <<'MAKE'
+
+KERNEL_MAKE_FLAGS += KAFLAGS="$(call iremap,$(BUILD_DIR),$(notdir $(BUILD_DIR)))"
+MAKE
+
 # The external mt7915e recipe bypasses mt7915/Kconfig. Keep its actual
 # in-tree dependency in both builds without enabling a second Wi-Fi driver.
 cp "$here/997-mt7915e-external.patch" "$board/patches-6.12/"

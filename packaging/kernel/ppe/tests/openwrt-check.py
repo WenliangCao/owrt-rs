@@ -66,7 +66,8 @@ def reference(tmp, var, digest):
             (dest / member).write_bytes(src.read())
     output("unsquashfs", "-processors", "1", "-no-xattrs", "-d", dest / "fs", dest / "root",
            "lib/apk/packages/*.list",
-           "lib/firmware/mediatek/mt7981*.bin", "lib/modules/6.12.112",
+           "lib/firmware/mediatek/mt7981*.bin", "lib/firmware/inside-secure/eip197_minifw",
+           "lib/modules/6.12.112",
            "etc/modules-boot.d", "etc/modules.d", "etc/sysctl.d")
     return dest
 
@@ -91,6 +92,17 @@ def config(linux):
 
 def kernel(tree, mode, linux):
     config(linux)
+    vdso = linux / "arch/arm64/kernel/vdso"
+    # Keep DWARF and native linker IDs; do not compare stripped copies.
+    mapped = str(linux.relative_to(tree / "build_dir"))
+    for path in (vdso / "vgettimeofday.o", vdso / "sigreturn.o"):
+        info = output("readelf", "--debug-dump=info", path)
+        require(any("DW_AT_comp_dir" in line and line.endswith(": " + mapped)
+                    for line in info.splitlines()), path.name + " reproducible debug directory")
+    for path in (vdso / "vdso.so", linux / "vmlinux"):
+        build_id = re.search(r"Build ID: ([0-9a-f]{40})\b", output("readelf", "-n", path))
+        require(build_id, path.name + " native GNU build ID")
+        print(path.name, "build_id", build_id[1])
     names = {line.split()[-1] for line in (linux / "System.map").read_text().splitlines()}
     require({"mtk_ppe_init", "mtk_eth_setup_tc", "mtk_flow_offload_cmd",
              "mtk_wed_flow_add", "mtk_soc_wed_ops"} <= names, "missing Ethernet/WED entry")
@@ -218,8 +230,32 @@ def packaged_files(stage, directories):
     return paths
 
 
-def packages(tree, linux, h, v, version):
+def read_apk(path):
     apk = Path(os.environ["SDK"]).resolve() / "staging_dir/host/bin/apk"
+    return json.loads(output(apk, "adbdump", "--format", "json", path))
+
+
+def firmware(tree, h, v):
+    selected = (tree / ".config").read_text().splitlines()
+    stage = tree / "build_dir/target-aarch64_cortex-a53_musl/linux-firmware-20260221/ipkg-aarch64_cortex-a53"
+    expected = {"mt7981-wo-firmware", "eip197-mini-firmware"}
+    for path in sorted((tree / "bin").rglob("*.apk")):
+        data = read_apk(path)
+        info = data["info"]
+        name = info["name"]
+        require(name in expected and "CONFIG_PACKAGE_" + name + "=y" in selected, name)
+        expected.remove(name)
+        require(info["version"] == "20260221-r1", name + " version")
+        for rel in packaged_files(stage / name, data["paths"]):
+            source = stage / name / rel
+            compare_file(source, h / rel, v / rel)
+            if rel.suffix == ".bin":
+                print(rel.name, source.stat().st_size, sha(source))
+        print(path.name, path.stat().st_size, sha(path))
+    require(not expected, "missing firmware packages: " + repr(expected))
+
+
+def packages(tree, linux, h, v, version):
     config = (tree / ".config").read_text()
     choices = dict(re.findall(r"^CONFIG_PACKAGE_(kmod-[^=]+)=([ym])$", config, re.M))
     installed = {name for name, mode in choices.items() if mode == "y"}
@@ -236,7 +272,7 @@ def packages(tree, linux, h, v, version):
     kernel_dep = "kernel=" + version
     metadata, modules, optional = {}, [], []
     for path in sorted((tree / "bin").rglob("*.apk")):
-        data = json.loads(output(apk, "adbdump", "--format", "json", path))
+        data = read_apk(path)
         info = data["info"]
         name = info["name"]
         require(name not in metadata, "duplicate APK " + name)
@@ -287,12 +323,16 @@ def packages(tree, linux, h, v, version):
 
 
 def check(tree, mode, tmp):
-    require(mode in ("c", "rust"), "expected c or rust")
+    require(mode in ("c", "rust", "--firmware"), "expected c, rust or --firmware")
+    h = reference(tmp, "PPE_IMAGE", "286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043")
+    v = reference(tmp, "PPE_V_IMAGE", "e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38")
+    if mode == "--firmware":
+        firmware(tree, h / "fs", v / "fs")
+        print("PPE-OPENWRT-PASS firmware")
+        return
     kdir = tree / "build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic"
     linux = kdir / "linux-6.12.112"
     version = kernel(tree, mode, linux)
-    h = reference(tmp, "PPE_IMAGE", "286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043")
-    v = reference(tmp, "PPE_V_IMAGE", "e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38")
     h_kernel, _ = unpack_fit(h / "kernel", tmp / "official")
     v_kernel, v_tree = unpack_fit(v / "kernel", tmp / "v041")
     require(sha(h_kernel) == sha(v_kernel), "different public kernel payloads")
@@ -310,6 +350,8 @@ def check(tree, mode, tmp):
 
 
 if __name__ == "__main__":
+    # The standalone checker parses readelf labels too, outside the build shell.
+    os.environ["LC_ALL"] = "C"
     if sys.argv[1] == "--config":
         config(Path(sys.argv[2]))
     else:
