@@ -20,8 +20,10 @@ fn migrate(ctx: &mut Context<'_>) -> owrt_uci::Result<bool> {
     };
     let value = &ctx.root[package].sections[section].options[option].value;
     let legacy = match value {
-        OptionValue::Str(value) => value == OLD,
-        OptionValue::List(values) => matches!(values.as_slice(), [value] if value == OLD),
+        OptionValue::Str(value) => value.as_slice() == OLD,
+        OptionValue::List(values) => {
+            matches!(values.as_slice(), [value] if value.as_slice() == OLD)
+        }
     };
     if !legacy {
         return Ok(false);
@@ -103,7 +105,7 @@ mod tests {
             ops::lookup_ptr(&mut ctx, &mut ptr, Some(tuple), true).ok()?;
             let value = &ctx.root[ptr.p?].sections[ptr.s?].options[ptr.o?].value;
             if let OptionValue::Str(value) = value {
-                Some(value.clone())
+                Some(value.as_slice().to_vec())
             } else {
                 None
             }
