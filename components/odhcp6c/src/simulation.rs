@@ -401,6 +401,37 @@ fn strict_7550_vs_access_network_workaround() {
         );
     }
 }
+#[test]
+fn access_network_workaround_keeps_the_transaction() {
+    // A server that delegates a prefix but offers no address, as on a SLAAC
+    // uplink. Keep the real initial delay, which config() removes.
+    let mut c = config("-P56");
+    c.dhcp.retry[Exchange::Solicit as usize].delay = 1;
+    let mut io = Fake::default();
+    let mut d = new(&c, &mut io);
+    run(&mut d, &mut io, 1);
+    assert_eq!(sent(&io), [1]);
+    let mut advert = reply(&io, 9, 0);
+    ia(&mut advert, 1, true, 100);
+    io.dhcp.push_back(advert);
+    run(&mut d, &mut io, 1);
+    assert_eq!(sent(&io), [1], "other servers may still answer");
+    // The collection window ends: ask again without IA_NA, undelayed.
+    run(&mut d, &mut io, 3);
+    assert_eq!(sent(&io), [1, 1]);
+    assert_eq!(io.sent[0][..4], io.sent[1][..4], "same transaction ID");
+    let o = Options::parse(&io.sent[1][4..]).unwrap();
+    assert!(o.first(3).is_none() && o.first(25).is_some());
+    // Elapsed time counts from the first Solicit, in hundredths.
+    let elapsed = o.first(8).unwrap();
+    assert_eq!(u16::from_be_bytes([elapsed[0], elapsed[1]]), 200);
+    // The first answer to a repeated Solicit is used without waiting.
+    let mut advert = reply(&io, 9, 0);
+    ia(&mut advert, 1, true, 100);
+    io.dhcp.push_back(advert);
+    run(&mut d, &mut io, 3);
+    assert_eq!(sent(&io), [1, 1, 3]);
+}
 
 fn authenticated(io: &Fake, kind: u8) -> Vec<u8> {
     let mut p = reply(io, 9, 0);
