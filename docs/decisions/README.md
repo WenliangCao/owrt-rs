@@ -41,3 +41,4 @@
 | [0038](0038-udhcpc-native.md) | 可选原生 udhcpc 的租约归属、时钟与退出 | 仅显式选择 |
 | [0040](0040-native-config-validation.md) | 可选的 UCI 配置验证、原生注册和独立恢复 | 默认关闭 |
 | [0042](0042-native-kmodloader.md) | 六个内核模块入口、ubox 所有权、独立回退与挂载前边界 | 可选，默认关闭 |
+| [0048](0048-wed-rust-candidate-and-failure-boundary.md) | WED Rust 候选及 DMA 故障边界 | 仅适用于 PR #84 候选，未完成真机资格验收 |

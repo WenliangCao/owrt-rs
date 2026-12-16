@@ -1,0 +1,29 @@
+# 0048：WED Rust 候选及 DMA 故障边界（2026-12-16）
+
+## 状态
+
+适用于 PR #84 的 OpenWrt 25.12.6、AX3000T 候选。主机差分、ARM64 编译和 QEMU 证据见 [`docs/reviews/wed/`](../reviews/wed/)。MT7981 实机内存、吞吐、延迟、复位和长稳结果尚未取得，本决策不代表设备资格验收。
+
+## 决策
+
+Linux 6.12.112 与 OpenWrt 25.12.6 C 驱动的外部行为作为合同。WED v1、v2、v3 的数据路径、启动、DMA、WO、RRO、中断、诊断和生命周期由单个 `no_std` Rust 对象实现。Linux MMIO、DMA API、IRQ、设备注册和 mt76 回调仍由 C 边界提供。
+
+AX3000T 候选默认保持原版 1,536 个 RX 环槽和 12,288 个 BM 首填包。512 个槽和 4,096 个包只作为单独缩容实验。TX Token 与发送缓冲容量保持原值。
+
+## 有意的行为差异
+
+| 调用方和边界 | C 行为 | Rust 候选行为 | 回归证据 |
+| --- | --- | --- | --- |
+| Ethernet FE reset worker、mt7915 WLAN reset 回调 | WLAN 停机握手失败后仍可能继续修改 PPE、GMAC 和中断状态，并继续硬复位 | 先等待无线侧确认 DMA 停止。失败时保持 FE、PPE 和 GMAC 状态，返回错误，并仍发送 completion 释放等待者 | [`reset.md`](../reviews/wed/reset.md) 中的握手失败、等待者释放和重试回放 |
+| WED DMA reset、detach，以及 `mt76_wed_dma_cleanup` | 个别路径在 DMA/WO 未确认停止时仍可能清 Token 或释放页 | 继续尝试停止其余引擎。仅在所有相关总线主设备都确认停止后释放 DMA 所有权。无法确认时保留资源、屏蔽中断并隔离绑定 | [`reset.md`](../reviews/wed/reset.md) 的超时注入和 QEMU 卸载测试；[`memory.md`](../reviews/wed/memory.md) 的跨页池 skb 回收测试 |
+| WO 消息解析，调用者为固件响应与诊断回调 | 原版先清页，再按消息头处理有效数据 | 不清描述符未报告的页尾，所有解析都限制在经过校验的有效长度内 | [`wo.md`](../reviews/wed/wo.md) 的毒化数据、截断、空消息和越界测试，含 ASan 固件回放 |
+| mt76 WED RX Token，调用者为 `mt76_dma_rx_process`、BM 初始化和释放回调 | 为 RXWI 与直接片段分别保留软件对象 | 对可复用的 2 KiB WED 片段使用 IDR 低位标记，保持 IDR 锁和既有回调合同，省去每片段 RXWI 与软件槽对象 | [`memory.md`](../reviews/wed/memory.md) 的 Token 差分、乱序完成、重复 Token、DMA 故障及 RX 页池 QEMU 测试 |
+| PPE flow 生命周期，调用者为流建立与删除回调 | 每次 WED flow 只保留 WED slot 索引 | 用本启动期间不复用的 flow ID 区分迟到删除与重新绑定，并在回调中验证 ID | [`debug.md`](../reviews/wed/debug.md) 与 [`reset.md`](../reviews/wed/reset.md) 的 flow ID 和重复绑定测试 |
+
+DMA 停止失败时，隔离会保留内存并使该绑定不可继续使用。这个代价用于避免 DMA 设备访问已归还的页。放宽回收条件前，必须新增覆盖相应调用方的反例测试，并重新审查设备写回协议。
+
+## 验收条件
+
+等容量候选用于分离实现与容量影响。页池初始填充量不能作为最大在途页数。静态申请量差异、QEMU 页映射量和 ARM64 目标编译都不能替代设备上的 `MemAvailable`、性能或长稳结果。
+
+按 [`qualification.md`](../reviews/wed/qualification.md) 在具备独立恢复路径的设备台架上比较发布 C 版、同源 C 版、等容量 Rust 版和独立缩容档。若无法排除吞吐、尾延迟、丢包、硬件卸载、复位或长稳退化，保留结论未决。
