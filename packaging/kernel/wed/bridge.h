@@ -22,6 +22,25 @@ void wed_rs_rro_rx_ring_setup(struct mtk_wed_device *dev, int i, void __iomem *r
 void wed_rs_msdu_pg_rx_ring_setup(struct mtk_wed_device *dev, int i, void __iomem *regs);
 int wed_rs_ind_rx_ring_setup(struct mtk_wed_device *dev, void __iomem *regs);
 
+enum tc_setup_type;
+struct net_device;
+struct sk_buff;
+struct flow_block_cb;
+struct flow_block_offload;
+struct flow_cls_offload;
+struct tc_binding;
+void wed_rs_ppe_check(struct mtk_wed_device *d, struct sk_buff *skb, u32 reason, u32 hash);
+int wed_rs_setup_tc(struct mtk_wed_device *d, struct net_device *dev, enum tc_setup_type type, void *data);
+int wed_rs_tc_command(enum tc_setup_type type, void *data, void *priv);
+void wed_linux_ppe_rx(struct mtk_wed_device *d, struct sk_buff *skb, u16 hash);
+int wed_linux_tc_lookup(struct mtk_wed_device *d, struct net_device *dev,
+                        struct flow_block_offload *f, struct flow_block_cb **cb);
+int wed_linux_tc_publish(struct mtk_wed_device *d, struct net_device *dev, struct flow_block_offload *f);
+int wed_linux_tc_get(struct flow_block_cb *cb);
+u32 wed_linux_tc_put(struct flow_block_cb *cb);
+void wed_linux_tc_remove(struct flow_block_cb *cb, struct flow_block_offload *f);
+int wed_linux_tc_flower(struct tc_binding *b, struct flow_cls_offload *data);
+
 void wed_rs_hw_lock(void);
 void wed_rs_hw_unlock(void);
 int wed_linux_claim(struct mtk_wed_device *d);

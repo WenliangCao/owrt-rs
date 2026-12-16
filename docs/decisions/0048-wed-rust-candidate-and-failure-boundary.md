@@ -21,6 +21,7 @@ AX3000T 候选默认保持原版 1,536 个 RX 环槽和 12,288 个 BM 首填包�
 | mt76 WED RX Token，调用者为 `mt76_dma_rx_process`、BM 初始化和释放回调 | 为 RXWI 与直接片段分别保留软件对象 | 对可复用的 2 KiB WED 片段使用 IDR 低位标记，保持 IDR 锁和既有回调合同，省去每片段 RXWI 与软件槽对象 | [`memory.md`](../reviews/wed/memory.md) 的 Token 差分、乱序完成、重复 Token、DMA 故障及 RX 页池 QEMU 测试 |
 | `mt76_register_device` 的所有 mt76 调用方 | 创建 TX worker 失败时触发 `WARN_ON`，仍把注册报告为成功并继续调度空 task | 返回创建错误，并撤销已公开的 mac80211 设备，按既有次序清理 LED、TX status 和 WCID。失败的 `mt76_register_phy` 也清理其 MT76 LED 类设备 | [`reset.md`](../reviews/wed/reset.md) 的 ARM64 双核 QEMU 注册失败和重复撤销用例 |
 | mt7915 双频注销的副 PHY | 在停止接收 NAPI 前释放副 `ieee80211_hw` | 将释放推迟到 WED DMA 清理已 join 接收 NAPI 后 | [`reset.md`](../reviews/wed/reset.md) 的 ARM64 双核 QEMU NAPI 迟到回调与副 PHY 生命周期用例 |
+| mt76 的 `setup_tc` 和 `ppe_check` | 重复绑定增加引用，最后解绑清空私有指针。绑定回放失败时缺少清理回调。接收提示假设线性以太网头和 15 位索引 | 保留引用和解绑回放语义，新增绑定失败清理和引用溢出拒绝。短包或超过 `u16` 的非法输入不转发。真实 15 位索引超过 FOE 表或 PPE 缺失时仍更新 skb 协议 | [原函数与候选的内核回放](../../packaging/kernel/wed/tests/lifecycle/mock.c)，两档普通与 KASAN 内核 |
 | PPE flow 生命周期，调用者为流建立与删除回调 | 每次 WED flow 只保留 WED slot 索引 | 用本启动期间不复用的 flow ID 区分迟到删除与重新绑定，并在回调中验证 ID | [`debug.md`](../reviews/wed/debug.md) 与 [`reset.md`](../reviews/wed/reset.md) 的 flow ID 和重复绑定测试 |
 
 DMA 停止失败时，隔离会保留内存并使该绑定不可继续使用。这个代价用于避免 DMA 设备访问已归还的页。放宽回收条件前，必须新增覆盖相应调用方的反例测试，并重新审查设备写回协议。

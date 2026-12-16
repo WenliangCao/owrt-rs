@@ -41,3 +41,11 @@ packaging/kernel/wed/tests/hw/run.sh "$LINUX"
 1. 在已授权且恢复条件核实的台架上，比较 C、Rust 同容量、单独缩环、单独缩池、两项同时缩小。每次冷启动和 SER 后核对两条 RX 队列的有效容量、CPU 和 DMA 索引、WO 应答、首次收发、首个 PPE 绑定和双向计数增长。特别保留仅一条环未填满的证据。
 2. 用小包双向高 PPS 和多 STA 突发负载检查中断计数、NAPI 预算耗尽、PPE 命中、BM 告警、丢包、CPU 与长尾延迟。记录软件回退及重新启用时刻。若发现只在缩容组出现的停滞，先恢复一项容量再复测，区分在途排队和 token 短缺。
 3. 分别延迟 WO 应答和路由复位，核查超时后中断和 DMA 是否关闭、所有权是否保留，以及确认复位后的重启与资源回收。v1 PCIe 和 v3 专属路径需要对应硬件单独复测。
+
+### TC 和 PPE 的调用边界
+
+`mt76_wed_net_setup_tc` 传递 `TC_SETUP_FT` 或 `TC_SETUP_BLOCK`。`offload.rs` 处理命令类型、首次绑定、重复引用和最后解绑。Linux 负责按 netdev 查找、链表和对象分配。`nf_flow_table_offload_cmd` 的 `flow_block_lock` 写侧排除同时分发。`tcf_block_unbind` 在驱动移除回调后仍能回放删除命令，私有指针已清空时应返回 `-EOPNOTSUPP`。若 `tcf_block_bind` 在发布前失败，内核直接调用 `flow_block_cb_free`，此时由 release 回调回收私有对象。
+
+`mt7915_wed_check_ppe` 和 mt7996 对应调用点从描述符提取 15 位索引。原版在 `mtk_ppe_check_skb` 检查 16,384 项表的边界之前已设置 MAC 头和协议。候选在两个边界用例中也更新协议，包括索引 16,384 和空 PPE。`pskb_may_pull` 保护短包。
+
+[ARM64 测试](../../../packaging/kernel/wed/tests/lifecycle/run.sh)核对原版 `mtk_wed.c` 摘要并提取四个回调，在同一内核依次执行原版和 Rust。两个容量各验证 v1、egress 和不支持的类型被拒绝，重复绑定只发布一次，首次解绑后仍可分发，最后一次解绑后拒绝回放。另测候选的短包、超宽索引、溢出和绑定回滚。测试使用真实的 skb 和 Linux block API，替代最终的 PPE 操作。台架仍须观察真实 flowtable 建立、撤销、计数增长和软件回退。

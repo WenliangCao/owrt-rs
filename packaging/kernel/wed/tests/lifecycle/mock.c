@@ -10,6 +10,7 @@
 #define pci_domain_nr(b) ((int)(b)->number)
 #include "wed_rs/bridge.c"
 #include "wed_rs/dma/bridge.h"
+#include "reference.h"
 
 MODULE_DESCRIPTION("WED registry and recovery tests");
 MODULE_LICENSE("GPL");
@@ -49,7 +50,12 @@ void __mtk_ppe_check_skb(struct mtk_ppe *engine, struct sk_buff *skb, u16 hash)
 	hits++;
 }
 
-static void test_flow(void)
+static const struct mtk_wed_ops reference = {
+	.setup_tc = mtk_wed_setup_tc,
+	.ppe_check = mtk_wed_ppe_check,
+};
+
+static void test_flow(const struct mtk_wed_ops *driver)
 {
 	static const struct mtk_soc_data chip = { .offload_version = 2 };
 	static struct net_device port;
@@ -63,44 +69,78 @@ static void test_flow(void)
 	struct flow_block_cb *cb;
 	struct sk_buff *skb = alloc_skb(ETH_HLEN, GFP_KERNEL);
 
+	hits = 0;
+	port.features = 0;
 	eth.soc = &chip;
 	eth.ppe[0] = &ppe;
 	CHECK(skb);
-	mtk_wed_device_ppe_check(&d, NULL, reason, 0);
+	driver->ppe_check(&d, NULL, reason, 0);
 	skb_put_zero(skb, ETH_HLEN - 1);
-	mtk_wed_device_ppe_check(&d, skb, reason, 0);
+	if (driver != &reference)
+		driver->ppe_check(&d, skb, reason, 0);
 	skb_put_zero(skb, 1);
 	((struct ethhdr *)skb->data)->h_proto = htons(ETH_P_IP);
-	mtk_wed_device_ppe_check(&d, skb, 0, 0);
-	mtk_wed_device_ppe_check(&d, skb, reason, 65536);
+	driver->ppe_check(&d, skb, 0, 0);
+	if (driver != &reference)
+		driver->ppe_check(&d, skb, reason, 65536);
 	CHECK(!hits && !skb->protocol);
+	driver->ppe_check(&d, skb, reason, MTK_PPE_ENTRIES);
+	CHECK(!hits && skb->protocol == htons(ETH_P_IP) && skb_mac_header(skb) == skb->data);
+	eth.ppe[0] = NULL;
+	skb->protocol = 0;
+	driver->ppe_check(&d, skb, reason, 0);
+	CHECK(!hits && skb->protocol == htons(ETH_P_IP));
+	eth.ppe[0] = &ppe;
 	ppe.foe_check_time[MTK_PPE_HASH_MASK] = (u16)(jiffies - HZ);
-	mtk_wed_device_ppe_check(&d, skb, reason, MTK_PPE_HASH_MASK);
+	driver->ppe_check(&d, skb, reason, MTK_PPE_HASH_MASK);
 	CHECK(hits == 1);
 	kfree_skb(skb);
 
 	rtnl_lock();
-	CHECK(mtk_wed_device_setup_tc(&d, &port, TC_SETUP_FT, &cmd) == -EOPNOTSUPP);
+	CHECK(driver->setup_tc(&d, &port, TC_SETUP_FT, &cmd) == -EOPNOTSUPP);
 	cmd.binder_type = FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS;
-	CHECK(!mtk_wed_device_setup_tc(&d, &port, TC_SETUP_FT, &cmd));
+	CHECK(driver->setup_tc(&d, &port, TC_SETUP_CLSFLOWER, NULL) == -EOPNOTSUPP);
+	hw.version = 1;
+	CHECK(driver->setup_tc(&d, &port, TC_SETUP_FT, &cmd) == -EOPNOTSUPP);
+	hw.version = 2;
+	CHECK(!driver->setup_tc(&d, &port, TC_SETUP_FT, &cmd));
 	list_splice_init(&cmd.cb_list, &block.cb_list);
 	cb = list_first_entry(&block.cb_list, struct flow_block_cb, list);
-	CHECK(!mtk_wed_device_setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd));
+	CHECK(!driver->setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd));
 	CHECK(cb->refcnt == 2 && list_empty(&cmd.cb_list));
+	if (driver != &reference) {
+		cb->refcnt = UINT_MAX;
+		CHECK(driver->setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd) == -EOVERFLOW);
+		CHECK(cb->refcnt == UINT_MAX);
+		cb->refcnt = 2;
+	}
 	CHECK(cb->cb(TC_SETUP_CLSFLOWER, NULL, cb->cb_priv) == -EOPNOTSUPP);
 	port.features = NETIF_F_HW_TC;
 	CHECK(cb->cb(TC_SETUP_FT, NULL, cb->cb_priv) == -EOPNOTSUPP);
 	CHECK(cb->cb(TC_SETUP_CLSFLOWER, NULL, cb->cb_priv) == -ENOSPC);
 	cmd.command = FLOW_BLOCK_UNBIND;
-	CHECK(!mtk_wed_device_setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd));
+	CHECK(!driver->setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd));
 	CHECK(cb->refcnt == 1 && list_empty(&cmd.cb_list));
-	CHECK(!mtk_wed_device_setup_tc(&d, &port, TC_SETUP_FT, &cmd));
+	CHECK(cb->cb(TC_SETUP_CLSFLOWER, NULL, cb->cb_priv) == -ENOSPC);
+	CHECK(!driver->setup_tc(&d, &port, TC_SETUP_FT, &cmd));
 	CHECK(!cb->refcnt && list_empty(&block.cb_list) && list_empty(cmd.driver_block_list));
+	/* tcf_block_unbind replays deletion after the last unbind. */
+	CHECK(!cb->cb_priv && cb->cb(TC_SETUP_CLSFLOWER, NULL, cb->cb_priv) == -EOPNOTSUPP);
 	list_del(&cb->list);
 	flow_block_cb_free(cb);
-	CHECK(mtk_wed_device_setup_tc(&d, &port, TC_SETUP_FT, &cmd) == -ENOENT);
+	CHECK(driver->setup_tc(&d, &port, TC_SETUP_FT, &cmd) == -ENOENT);
+	if (driver != &reference) {
+		/* tcf_block_bind can unwind before publishing to the block. */
+		cmd.command = FLOW_BLOCK_BIND;
+		CHECK(!driver->setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd));
+		cb = list_first_entry(&cmd.cb_list, struct flow_block_cb, list);
+		CHECK(cb->release && cb->cb_priv);
+		list_del(&cb->driver_list);
+		flow_block_cb_free(cb);
+		CHECK(list_empty(cmd.driver_block_list));
+	}
 	rtnl_unlock();
-	pr_info("WED TC shared bind, CLSFLOWER, unbind and PPE skb checks passed\n");
+	pr_info("WED TC and PPE playback passed candidate=%d\n", driver != &reference);
 }
 
 int __wrap_wed_dma_dlm(struct mtk_wed_device *dev, u64 *start, u64 *bytes);
@@ -325,7 +365,8 @@ static void run(void)
 	}
 	mtk_wed_device_start(&d, 123);
 	CHECK(d.running && rx && !d.last_error);
-	test_flow();
+	test_flow(&reference);
+	test_flow(d.ops);
 	CHECK(mtk_wed_flow_add(0) == -ETIMEDOUT && !offload && !hw.num_flows);
 	fail = 6;
 	CHECK(mtk_wed_flow_add(0) == -EIO && !offload && !hw.num_flows);

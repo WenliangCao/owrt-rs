@@ -10,6 +10,7 @@ mod debug;
 mod dma;
 mod hw;
 mod lifecycle;
+mod offload;
 mod platform;
 #[allow(non_snake_case, dead_code)]
 mod regs;

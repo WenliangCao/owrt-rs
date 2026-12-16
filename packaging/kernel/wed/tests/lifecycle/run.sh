@@ -10,6 +10,18 @@ trap 'rm -rf -- "$out"' EXIT
 mtk=$linux/drivers/net/ethernet/mediatek
 cp "$mtk"/*.h "$mtk/mtk_wed_ops.c" mock.c "$out/"
 cp -R "$mtk/wed_rs" "$out/"
+# Use the guest's unmodified OpenWrt reference, never the candidate.
+ref=$guest/drivers/net/ethernet/mediatek/mtk_wed.c
+echo "54e78000e22ef94cfa0ff213d87679761cebf6e2905cf7f725e2ae77fe38680b  $ref" | sha256sum -c -
+{
+    sed -n '/^struct mtk_wed_flow_block_priv {/,/^};/p' "$ref"
+    echo 'static void'
+    sed -n '/^mtk_wed_ppe_check(/,/^}/p' "$ref"
+    for name in setup_tc_block_cb setup_tc_block setup_tc; do
+        echo 'static int'
+        sed -n "/^mtk_wed_$name(/,/^}/p" "$ref"
+    done
+} > "$out/reference.h"
 # The tiny virt kernel has no pin controller or device::pins.
 sed -n '/^static void mtk_pending_work(/,/^}/p' "$mtk/mtk_eth_soc.c" |
     sed '/if (eth->dev->pins)/,/default_state);/d' > "$out/worker.h"

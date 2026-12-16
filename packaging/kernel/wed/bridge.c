@@ -208,19 +208,19 @@ int wed_linux_fe_reset(struct mtk_wed_device *d, bool complete)
 	return err;
 }
 
-static void ppe_check(struct mtk_wed_device *d, struct sk_buff *skb, u32 reason, u32 hash)
-{
-	struct mtk_ppe *ppe;
+/* ABI constants used in offload.rs. */
+static_assert(sizeof(enum tc_setup_type) == sizeof(u32));
+static_assert(TC_SETUP_CLSFLOWER == 3 && TC_SETUP_BLOCK == 6 && TC_SETUP_FT == 15);
+static_assert(FLOW_BLOCK_BIND == 0 && FLOW_BLOCK_UNBIND == 1);
+static_assert(MTK_PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED == 0x0f);
 
-	if (reason != MTK_PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED || !skb ||
-	    hash >= MTK_PPE_ENTRIES || !pskb_may_pull(skb, ETH_HLEN))
-		return;
-	ppe = d->hw->eth->ppe[d->hw->index];
-	if (!ppe)
+void wed_linux_ppe_rx(struct mtk_wed_device *d, struct sk_buff *skb, u16 hash)
+{
+	if (!pskb_may_pull(skb, ETH_HLEN))
 		return;
 	skb_reset_mac_header(skb);
 	skb->protocol = eth_hdr(skb)->h_proto;
-	mtk_ppe_check_skb(ppe, skb, hash);
+	mtk_ppe_check_skb(d->hw->eth->ppe[d->hw->index], skb, hash);
 }
 
 struct tc_binding {
@@ -228,11 +228,9 @@ struct tc_binding {
 	struct net_device *dev;
 };
 
-static int tc_command(enum tc_setup_type type, void *data, void *priv)
+int wed_linux_tc_flower(struct tc_binding *b, struct flow_cls_offload *data)
 {
-	struct tc_binding *b = priv;
-
-	if (type != TC_SETUP_CLSFLOWER || !tc_can_offload(b->dev))
+	if (!tc_can_offload(b->dev))
 		return -EOPNOTSUPP;
 	return mtk_flow_offload_cmd(b->hw->eth, data, b->hw->index);
 }
@@ -242,47 +240,61 @@ static void tc_release(void *priv)
 	kfree(priv);
 }
 
-static int setup_tc(struct mtk_wed_device *d, struct net_device *dev,
-		    enum tc_setup_type type, void *data)
+int wed_linux_tc_lookup(struct mtk_wed_device *d, struct net_device *dev,
+			struct flow_block_offload *f, struct flow_block_cb **cb)
 {
 	static LIST_HEAD(blocks);
-	struct flow_block_offload *f = data;
-	struct flow_block_cb *cb;
-	struct tc_binding *b;
 
-	if ((type != TC_SETUP_BLOCK && type != TC_SETUP_FT) || d->version == 1 ||
-	    !d->hw->eth->soc->offload_version ||
+	if (mtk_wed_is_v1(d->hw) || !d->hw->eth->soc->offload_version ||
 	    f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
 		return -EOPNOTSUPP;
 	f->driver_block_list = &blocks;
-	cb = flow_block_cb_lookup(f->block, tc_command, dev);
-	if (f->command == FLOW_BLOCK_UNBIND) {
-		if (!cb)
-			return -ENOENT;
-		if (!flow_block_cb_decref(cb)) {
-			flow_block_cb_remove(cb, f);
-			list_del(&cb->driver_list);
-		}
-		return 0;
-	}
-	if (f->command != FLOW_BLOCK_BIND)
-		return -EOPNOTSUPP;
-	if (!cb) {
-		b = kmalloc(sizeof(*b), GFP_KERNEL);
-		if (!b)
-			return -ENOMEM;
-		b->hw = d->hw;
-		b->dev = dev;
-		cb = flow_block_cb_alloc(tc_command, dev, b, tc_release);
-		if (IS_ERR(cb)) {
-			kfree(b);
-			return PTR_ERR(cb);
-		}
-		flow_block_cb_add(cb, f);
-		list_add_tail(&cb->driver_list, &blocks);
+	*cb = flow_block_cb_lookup(f->block, wed_rs_tc_command, dev);
+	return f->command;
+}
+
+int wed_linux_tc_publish(struct mtk_wed_device *d, struct net_device *dev,
+			 struct flow_block_offload *f)
+{
+	struct tc_binding *b = kmalloc(sizeof(*b), GFP_KERNEL);
+	struct flow_block_cb *cb;
+
+	if (!b)
+		return -ENOMEM;
+	b->hw = d->hw;
+	b->dev = dev;
+	cb = flow_block_cb_alloc(wed_rs_tc_command, dev, b, tc_release);
+	if (IS_ERR(cb)) {
+		kfree(b);
+		return PTR_ERR(cb);
 	}
 	flow_block_cb_incref(cb);
+	flow_block_cb_add(cb, f);
+	list_add_tail(&cb->driver_list, f->driver_block_list);
 	return 0;
+}
+
+int wed_linux_tc_get(struct flow_block_cb *cb)
+{
+	if (cb->refcnt == UINT_MAX)
+		return -EOVERFLOW;
+	flow_block_cb_incref(cb);
+	return 0;
+}
+
+u32 wed_linux_tc_put(struct flow_block_cb *cb)
+{
+	return flow_block_cb_decref(cb);
+}
+
+void wed_linux_tc_remove(struct flow_block_cb *cb, struct flow_block_offload *f)
+{
+	flow_block_cb_remove(cb, f);
+	list_del(&cb->driver_list);
+	/* The core may still invoke the callback during unbind playback.
+	 * On failed bind playback, the core calls tc_release directly. */
+	tc_release(cb->cb_priv);
+	cb->cb_priv = NULL;
 }
 
 static const struct mtk_wed_ops ops = {
@@ -299,8 +311,8 @@ static const struct mtk_wed_ops ops = {
 	.reg_write = wed_linux_write,
 	.irq_get = wed_rs_irq_get,
 	.irq_set_mask = wed_rs_irq_set_mask,
-	.ppe_check = ppe_check,
-	.setup_tc = setup_tc,
+	.ppe_check = wed_rs_ppe_check,
+	.setup_tc = wed_rs_setup_tc,
 	.start_hw_rro = wed_rs_start_hw_rro,
 	.rro_rx_ring_setup = wed_rs_rro_rx_ring_setup,
 	.msdu_pg_rx_ring_setup = wed_rs_msdu_pg_rx_ring_setup,
