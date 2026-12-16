@@ -90,7 +90,7 @@ def main(tree, out, ops):
     (out / 'packages').write_text('\n'.join(s for s in manifest if not s.startswith('kernel - ')))
     root = out / 'fs'
     subprocess.run([host / 'unsquashfs4', '-no-progress', '-d', root, out / 'root',
-                    'lib', 'usr/lib', 'usr/sbin/nft', 'etc/modules.d/mt7915e'], check=True)
+                    'bin/busybox', 'lib', 'usr/lib', 'usr/sbin/nft', 'etc/modules.d/mt7915e'], check=True)
     check((root / 'etc/modules.d/mt7915e').read_text().strip(), 'mt7915e', 'autoload')
     for name in ('wo', 'wm', 'wa', 'rom_patch'):
         path = f'lib/firmware/mediatek/mt7981_{name}.bin'
@@ -101,6 +101,15 @@ def main(tree, out, ops):
     for file in [image, out / 'Image', out / 'fdt-1', root / 'usr/sbin/nft',
                  *sorted(root.glob('lib/firmware/mediatek/mt7981_*.bin'))]:
         print(digest(file), file.name)
+    # Same bytes exposed by Linux ksysfs.c via /sys/kernel/notes.
+    notes = out / 'notes'
+    subprocess.run([objcopy, '-j', '.notes', '-O', 'binary', elf, notes], check=True)
+    if not notes.stat().st_size:
+        raise SystemExit('missing kernel notes')
+    modules = root / 'lib/modules/6.12.112'
+    files = [notes, *(modules / name for name in ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko'))]
+    identity = dict(image=digest(image), kernel='6.12.112', files={f.name: digest(f) for f in files})
+    (out / 'identity.json').write_text(json.dumps(identity, indent=2) + '\n')
     print('WED-IMAGE-PASS', ops)
 
 

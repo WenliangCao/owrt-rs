@@ -106,6 +106,25 @@ static void parallel_tables(void)
 	}
 }
 
+/* Run the actual observer on the packaged tools and kernel. The guest has
+ * no radio. The N/Y setting and flowtable flags alone cannot prove offload. */
+static void observe(void)
+{
+	int status;
+	pid_t child = fork();
+
+	CHECK(child >= 0);
+	if (!child) {
+		int fd = open("/request", O_RDONLY);
+
+		CHECK(fd >= 0 && dup2(fd, 0) == 0);
+		execle("/bin/busybox", "busybox", "ash", "/read.sh", "", (char *)NULL,
+		       (char *[]){ "PATH=/bin:/", NULL });
+		_exit(127);
+	}
+	CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+}
+
 static void flowtables(void)
 {
 	for (int hw = SOFTWARE; hw <= OFFLOAD; hw++) {
@@ -114,6 +133,9 @@ static void flowtables(void)
 		nft("add chain inet fw4 forward { type filter hook forward priority 0; }"
 		    "; add rule inet fw4 forward meta l4proto tcp flow add @ft", ACCEPT);
 		nft("list flowtable inet fw4 ft", hw);
+		puts("WED-OBSERVE-BEGIN");
+		observe();
+		puts("WED-OBSERVE-END");
 		nft("delete table inet fw4", ACCEPT);
 	}
 	/* Compare C and Rust in the same bind. Reverse teardown for the
@@ -186,6 +208,9 @@ int main(void)
 	setbuf(stdout, NULL);
 	/* No regulatory.db or userspace firmware helper in this guest. */
 	CHECK(!mount("proc", "/proc", "proc", 0, NULL));
+#ifdef WED_PRODUCT
+	CHECK(!mount("sysfs", "/sys", "sysfs", 0, NULL));
+#endif
 	int fallback = open("/proc/sys/kernel/firmware_config/ignore_sysfs_fallback", O_WRONLY);
 	CHECK(fallback >= 0 && write(fallback, "1", 1) == 1 && !close(fallback));
 	for (round = 0; round < 3; round++) {

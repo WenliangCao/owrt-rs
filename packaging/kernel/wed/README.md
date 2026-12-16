@@ -30,10 +30,10 @@ echo "$work"
 
 [镜像检查](tests/integration/image.py)核对板型、版本、FIT、DTB、压缩文件系统、四个无线固件和内核 ABI。`target/install` 可能用 initramfs 覆盖 Linux 构建目录的 `Image`。测试从 `sysupgrade` 解出普通内核，要求它与 OpenWrt 保存的 `Image` 和从 `vmlinux.debug` 生成的裸二进制一致。对照组之间核对配置、包版本（单列 kernel ABI）、设备树、固件及选定的用户空间文件。每组的 16 个测试模块都与打包目录和 APK 哈希比对。
 
-已有三组构建时可独立复验。每组分别拒绝另外两组的无线前端与 Connac 模块，共六个方向。每次启动要求一次 `WED-MODULES-PASS` 和各三次 `WED-FLOWTABLE-PASS`、`WED-TC-PASS`、`WED-NETNS-PASS`，覆盖软件及请求卸载的流表、多端口绑定回滚、注销与跨命名空间并发。最终应输出 `WED-IMAGE-BOOT-PASS`。
+已有三组构建时可独立复验。每组分别拒绝另外两组的无线前端与 Connac 模块，共六个方向。每次启动要求一次 `WED-MODULES-PASS` 和各三次 `WED-FLOWTABLE-PASS`、`WED-TC-PASS`、`WED-NETNS-PASS`，覆盖软件及请求卸载的流表、多端口绑定回滚、注销与跨命名空间并发。每次启动在六个流表窗口运行镜像内的 BusyBox 和台架采样脚本，要求内核 notes 和三个模块的摘要匹配本组、拒绝另一组。最终应输出 `WED-IMAGE-BOOT-PASS`。`cross.sh` 将三个清单写入 `$work/products/identities/`。独立运行时可指定新的输出目录。
 
 ```bash
-"$wed/tests/integration/product-boot.sh" "$work/products"/{c,rust,compact}
+WED_IDENTITIES="$work/replay-identities" "$wed/tests/integration/product-boot.sh" "$work/products"/{c,rust,compact}
 ```
 
 测试使用 QEMU virt 设备树和临时 initramfs，内核、模块、`nft` 及运行库来自对应镜像。不会运行板级引导器、启动 OpenWrt 服务或挂载真实闪存。

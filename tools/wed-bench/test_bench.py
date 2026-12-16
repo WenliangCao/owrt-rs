@@ -1,6 +1,7 @@
 """Synthetic NETSYS v2 fixtures and a local iperf3 smoke test. Never run SSH."""
 
 import asyncio
+from hashlib import sha256
 from ipaddress import ip_address
 import json
 from pathlib import Path
@@ -15,7 +16,7 @@ from unittest.mock import patch
 
 import bench
 import snapshot
-from evidence import RX_RING_REGS, compare, factors, ppe_row, sample, soak, summarize
+from evidence import BUILD_IDS, RX_RING_REGS, compare, factors, ppe_row, sample, soak, summarize
 
 
 CLIENT = "192.0.2.77:45678"
@@ -23,6 +24,11 @@ NAT = "203.0.113.15:49221"
 SERVER = "198.51.100.2:5201"
 UP = f"000ab IPv4 orig={CLIENT}->{SERVER} new={NAT}->{SERVER} ib1=20400005 ib2=00f08203"
 DOWN = f"000ff IPv4 orig={SERVER}->{NAT} new={SERVER}->{CLIENT} ib1=20400006 ib2=00fa910c"
+
+
+def identity():
+    return dict(image="f" * 64, kernel="6.12.112",
+                files={name: sha256((name + "\n").encode()).hexdigest() for name in BUILD_IDS})
 
 
 def synthetic(kib=100000, boot="a"):
@@ -59,7 +65,9 @@ WED_RING_RX_DATA(0)_CNT 00000600
 WED_RING_RX_DATA(1)_CNT 00000600
 """, name))
     meta = dict(boot=boot * 64, kernel="6.12.112", alerts="0", first="[0.000000]", wed="Y", hfo="1", taint="0")
-    return dict(before=meta, after=dict(meta), image="f" * 64,
+    build = identity()
+    meta.update(build["files"])
+    return dict(before=meta, after=dict(meta), image=build["image"], identity=build,
                 plan=dict(protocol="tcp", mode="up", streams=1, idle=2, seconds=8, cool=2),
                 load=load, idle=[row(t) for t in range(3)], cool=[row(11), row(12)],
                 connect_ms=list(range(1, 61)), max_probe_lag_ms=0,
@@ -68,6 +76,35 @@ WED_RING_RX_DATA(1)_CNT 00000600
 
 
 class Replay(unittest.TestCase):
+    def test_capture_rejects_foreign_build_before_traffic(self):
+        args = SimpleNamespace(peer=ip_address("192.0.2.2"), bed="fixture", protocol="tcp", mode="both",
+                               streams=1, seconds=8, idle=1, cool=1, mbps=0, datagram=1200, port=5201,
+                               probe_port=5202, image="f" * 64, identity=identity())
+
+        async def request(action):
+            self.assertEqual(action, "metadata")
+            return "boot " + "a" * 64 + "\nkernel 6.12.112\nnotes " + "b" * 64
+
+        with self.assertRaisesRegex(ValueError, "mismatched notes"):
+            asyncio.run(bench.capture(args, request))
+
+    def test_replay_requires_matching_build_at_both_ends(self):
+        for stage in ("before", "after"):
+            for field in BUILD_IDS:
+                run = synthetic()
+                del run[stage][field]
+                with self.assertRaisesRegex(ValueError, "missing or mismatched"):
+                    summarize(run)
+                run[stage][field] = "a" * 64
+                with self.assertRaisesRegex(ValueError, "missing or mismatched"):
+                    summarize(run)
+        with self.assertRaisesRegex(ValueError, "duplicate metadata"):
+            bench.metadata("notes A\nnotes B")
+        run = synthetic()
+        run["image"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "wrong sysupgrade"):
+            summarize(run)
+
     def test_meminfo_breakdown(self):
         run = synthetic()
         for index, row in enumerate(run["load"]):
@@ -88,7 +125,7 @@ class Replay(unittest.TestCase):
                 row["uptime"] += index * 20
         self.assertFalse(any(compare(runs)["issues"]))
         for run in runs[1:3]:
-            run["image"] = "d" * 64
+            run["identity"]["image"] = run["image"] = "d" * 64
         with self.assertRaisesRegex(ValueError, "different images within one boot"):
             compare(runs)
 
@@ -304,10 +341,10 @@ class Replay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate WED/HFO"):
             factors(runs)
         runs[0], runs[4] = runs[4], runs[0]
-        runs[0]["image"] = "3" * 64
+        runs[0]["identity"]["image"] = runs[0]["image"] = "3" * 64
         with self.assertRaisesRegex(ValueError, "mixed builds"):
             factors(runs[:4])
-        runs[0]["image"] = runs[1]["image"]
+        runs[0]["identity"]["image"] = runs[0]["image"] = runs[1]["image"]
         for t in (2, 4, 6):
             runs[2]["load"][t]["memory"]["rx_init_tail"] = 8192
         with self.assertRaisesRegex(ValueError, "capacity changed"):
@@ -328,6 +365,8 @@ class Replay(unittest.TestCase):
 
 def fixture(root, script, active):
     for file, data in {
+        "sys/kernel/notes": "notes",
+        **{f"lib/modules/6.12.112/{name}": name for name in BUILD_IDS if name.endswith(".ko")},
         "sys/module/mt7915e/parameters/wed_enable": "Y" if active else "N",
         "sys/kernel/debug/wed0/txinfo": "WED_WDMA_RX_MIB(0)     000000a1\nWED_RING_TX(0) BASE 45abcdef" if active else "",
         "sys/kernel/debug/wed0/rxinfo": ("WED_RTQM_Q2B_MIB       00aabbcc\n"
@@ -347,8 +386,10 @@ def fixture(root, script, active):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data + "\n")
     script = script.replace("/sys/kernel/debug/", f"{root}/sys/kernel/debug/").replace("/sys/module/", f"{root}/sys/module/")
+    script = script.replace("/sys/kernel/notes", f"{root}/sys/kernel/notes").replace("/lib/modules/", f"{root}/lib/modules/")
     flags = "flags offload;" if active else ""
-    return ("awk() { busybox awk \"$@\"; }\n"
+    return ("uname() { echo 6.12.112; }\n"
+            "awk() { busybox awk \"$@\"; }\n"
             f"nft() {{ printf 'flowtable ft {{\\n{flags}\\n}}\\n'; }}\n"
             "dmesg() { echo '[    0.000000] boot'; }\n" + script)
 
@@ -457,7 +498,7 @@ class Observer(unittest.TestCase):
                         server = await asyncio.create_subprocess_exec("iperf3", "-s", "-1", "-B", peer, "-p", str(port),
                                                                       stdout=subprocess.DEVNULL)
                         args = SimpleNamespace(router="fixture", peer=ip_address(peer), port=port,
-                                               probe_port=listener.sockets[0].getsockname()[1], image="a" * 64,
+                                               probe_port=listener.sockets[0].getsockname()[1], image="f" * 64, identity=identity(),
                                                bed="loopback", protocol=protocol, mode=mode, streams=2,
                                                seconds=8, idle=1, cool=1, mbps=2, datagram=1200)
                         spawn = asyncio.create_subprocess_exec

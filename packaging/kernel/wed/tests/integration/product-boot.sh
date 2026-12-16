@@ -3,6 +3,9 @@
 # Boot the actual OpenWrt Image and stripped package modules. No virtual radio.
 set -euo pipefail
 here=$(realpath "$(dirname "$0")")
+observer=$(realpath "$here/../../../../../tools/wed-bench")
+identities=${WED_IDENTITIES:-}
+if [[ -n $identities ]]; then identities=$(realpath -m "$identities"); fi
 trees=("$(realpath "$1")" "$(realpath "$2")" "$(realpath "$3")")
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
@@ -32,13 +35,27 @@ run_pair() {
     cat >list <<END
 dir /dev 0755 0 0
 dir /proc 0755 0 0
+dir /sys 0755 0 0
+dir /bin 0755 0 0
+file /bin/busybox $fs/bin/busybox 0755 0 0
+file /read.sh $observer/read.sh 0400 0 0
+file /request request 0400 0 0
+nod /dev/null 0666 0 0 c 1 3
 nod /dev/kmsg 0600 0 0 c 1 11
 file /init init 0755 0 0
+file /nft $fs/usr/sbin/nft 0755 0 0
+dir /lib 0755 0 0
+dir /lib/modules 0755 0 0
+dir /lib/modules/6.12.112 0755 0 0
 file /wed_tc tc-$mode/wed_tc.ko 0600 0 0
 END
-    # Only run the packaged nft inside the isolated guest.
-    echo "file /nft $fs/usr/sbin/nft 0755 0 0" >>list
-    echo 'dir /lib 0755 0 0' >>list
+    echo metadata >request
+    for name in awk cat dmesg sha256sum uname; do
+        echo "slink /bin/$name busybox 0777 0 0" >>list
+    done
+    for name in mt76 mt76-connac-lib mt7915e; do
+        echo "slink /lib/modules/6.12.112/$name.ko /${name//-/_} 0777 0 0" >>list
+    done
     for name in lib/ld-musl-aarch64.so.1 lib/libgcc_s.so.1 usr/lib/lib{nftables.so.1,nftnl.so.11,mnl.so.0,jansson.so.4}; do
         echo "file /lib/${name##*/} $fs/$name 0755 0 0" >>list
     done
@@ -59,13 +76,15 @@ END
         -append 'rdinit=/init printk.devkmsg=on panic_on_warn=1 panic=1 loglevel=8'
     dd if=ram bs=1M skip=254 count=1 status=none | strings >messages
     echo "kernel=$mode rejected=$other"
-    if ! grep -F 'WED-MODULES-PASS' messages || ! grep -F 'reboot: Power down' messages ||
+    if [[ $(grep -Fc WED-MODULES-PASS messages) != 1 ]] || ! grep -F 'reboot: Power down' messages ||
         ! grep -F "Unknown symbol $ops (err -2)" messages || ! grep -F "Unknown symbol $tx (err -2)" messages ||
         grep -E 'WARNING:|BUG:|Oops:|Kernel panic' messages ||
         sed '/WED-ABI-BEGIN/,/WED-ABI-END/d' messages | grep -F 'Unknown symbol'; then
         tail -60 messages >&2
         exit 1
     fi
+    grep -F WED-MODULES-PASS messages
+    python3 -B "$here/check-identity.py" "images/$mode/identity.json" "images/$other/identity.json" messages || { tail -90 messages >&2; exit 1; }
     [[ $(grep -Fc WED-FLOWTABLE-PASS messages) == 3 ]]
     [[ $(grep -Fc WED-TC-PASS messages) == 3 ]]
     [[ $(grep -Fc WED-NETNS-PASS messages) == 3 ]]
@@ -83,4 +102,8 @@ for i in "${!modes[@]}"; do
         if [[ $mode != "$other" ]]; then run_pair "$mode" "$other" "$linux"; fi
     done
 done
+if [[ -n $identities ]]; then
+    mkdir -m 700 "$identities"
+    for mode in "${modes[@]}"; do cp "images/$mode/identity.json" "$identities/$mode.json"; done
+fi
 echo WED-IMAGE-BOOT-PASS

@@ -6,7 +6,7 @@ import re
 from statistics import linear_regression, median
 
 CAPACITY = ("tx_tokens", "rx_bm_slots", "rx_init_tail", "rx0_slots", "rx1_slots")
-BUILD_IDS = ("notes", "mt76.ko", "mt7915e.ko")
+BUILD_IDS = ("notes", "mt76.ko", "mt76-connac-lib.ko", "mt7915e.ko")
 MEMINFO = ("MemFree", "Slab", "SUnreclaim", "Cached", "AnonPages", "Shmem",
            "VmallocUsed", "KernelStack", "PageTables")
 RX_RING_REGS = ("WPDMA_RX0_CNT", "WPDMA_RX1_CNT",
@@ -17,6 +17,16 @@ RX_RING_REGS = ("WPDMA_RX0_CNT", "WPDMA_RX1_CNT",
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def verify_build(expected, image, observed):
+    """Bind the operator's image hash to running kernel notes and installed files."""
+    require(expected["image"] == image and re.fullmatch("[0-9a-f]{64}", image), "wrong sysupgrade image")
+    require(expected["kernel"] == observed["kernel"], "wrong kernel release")
+    for key in BUILD_IDS:
+        digest = expected["files"][key]
+        require(re.fullmatch("[0-9a-f]{64}", digest) and digest == observed.get(key),
+                f"missing or mismatched {key}")
 
 
 def endpoint(text, family):
@@ -221,12 +231,12 @@ def cpu(a, b, key):
 def summarize(run):
     plan = run["plan"]
     before, after = run["before"], run["after"]
+    for observed in (before, after):
+        verify_build(run["identity"], run["image"], observed)
     issues = []
-    for key in ("boot", "kernel", "wed", "hfo", "first", "alerts", "taint"):
+    for key in ("boot", "wed", "hfo", "first", "alerts", "taint"):
         if before[key] != after[key]:
             issues.append(f"{key} changed during capture")
-    if any(before.get(key) != after.get(key) for key in BUILD_IDS):
-        issues.append("kernel or installed module identity changed")
     require(before["wed"] in ("Y", "N") and before["hfo"] in ("0", "1"), "unknown offload state")
     idle, load, cool = run["idle"], run["load"], run["cool"]
     require(len(idle) == plan["idle"] + 1 and len(load) == plan["seconds"] + 1

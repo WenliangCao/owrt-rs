@@ -21,7 +21,7 @@
 
 使用同一台 MT7981B + AN8855、同一 STA、同一 WAN 直连有线 Linux 对端。控制地址与流量端点分离。管理端有独立有线救援通道。先做有线对照，排除端点吞吐、对端 CPU 或端口速率瓶颈。不要把 iperf3 终结在路由器，流量必须经过路由、flowtable 和 PPE。IPv4 允许 SNAT，IPv6 用无 NAT 原生路由。对端使用隔离网接口，限制测试端口只向 STA 开放。
 
-* A 组同时保留发布版 v0.4.1 和与候选同源、同配置、同工具链重建的 C 对照，分开比较。保存镜像、内核、DTB、mt76、mt7915e、WO 固件和配置的 SHA-256，记录启动身份及实际加载的模块。`--image` 是操作者核对后的镜像 SHA-256。额外核对 `/sys/kernel/notes` 与已安装模块文件的哈希（如可读），文件身份无法单独证明正在使用哪份模块。
+* A 组同时保留发布版 v0.4.1 和与候选同源、同配置、同工具链重建的 C 对照，分开比较。保存镜像、内核、DTB、mt76、mt7915e、WO 固件和配置的 SHA-256，记录启动身份及实际加载的模块。`--image` 是操作者核对后的镜像 SHA-256。`--identity` 指向独立构建清单。发流前和回放时核对镜像摘要、内核版本、`/sys/kernel/notes` 与已安装的 mt76、Connac、mt7915e 文件摘要，缺失或不一致时停止。清单随窗口保存，回放同时检查采样结束时的值。文件身份无法单独证明正在使用哪份模块，也无法识别采样之间短暂替换再恢复的文件。
 * `--bed` 用不含私人信息的实验编号，绑定台架清单。锁定机型、内核配置、无线驱动补丁、P1l/EDCA、WMM、频段、信道/宽度、距离、RSSI 范围、关联站数、MTU、方向、pps、两端软件版本和环境温度范围。记录异常重连、MCS 漂移与干扰，不直接合并不同环境。清单和原始窗口保留在 `private/`。发布时仅提交脱敏统计。
 * 检查目标机已提供 `nft -s list flowtable inet fw4 ft`、`/sys/kernel/debug/{ppe0/bind,wed0/txinfo,wed0/rxinfo}`、`/proc/{stat,meminfo,buddyinfo}` 和带时间戳的 `dmesg`。使用 Python 3.11+、OpenSSH 和 iperf3 3.20，两端同版。采样器在一个 SSH 会话中读取状态，不落盘、不写开关、不加载驱动。不要在采样期间切换模块或重置设备。读取 PPE MIB 会触发内核读取硬件并累计计数，整个观察过程有 CPU 和内存开销。各组保持相同采样频率，并补跑无采样器的吞吐对照。
 
@@ -34,12 +34,12 @@ iperf3 -s -B "$PEER" -p 5201
 python3 tools/wed-bench/bench.py sink "$PEER" --port 5202
 ```
 
-在 Linux 无线 STA 上，用 `ROUTER` 指向已配置的 SSH 别名，`IMAGE` 为已核对的 64 个字符的小写十六进制摘要，`RUN` 为本次唯一的窗口名。每个窗口一条命令，默认采空闲 30 秒、施压 120 秒、冷却 60 秒。运行前按实验计划独立核对开关和镜像。工具先独占创建私有输出文件，遇到中断保留痕迹并拒绝复用文件名。
+在 Linux 无线 STA 上，用 `ROUTER` 指向已配置的 SSH 别名，`IMAGE` 为已核对的 64 个字符的小写十六进制摘要，`IDENTITY` 指向对应的 JSON 清单，`RUN` 为本次唯一的窗口名。每个窗口一条命令，默认采空闲 30 秒、施压 120 秒、冷却 60 秒。运行前按实验计划独立核对开关和镜像。工具先独占创建私有输出文件，遇到中断保留痕迹并拒绝复用文件名。
 
 ```sh
 mkdir -p private/wed
 python3 tools/wed-bench/bench.py record "$ROUTER" "$PEER" "private/wed/$RUN.json" \
-    --image "$IMAGE" --bed ax-lab-5g80 --mode both --protocol tcp --streams 4
+    --image "$IMAGE" --identity "$IDENTITY" --bed ax-lab-5g80 --mode both --protocol tcp --streams 4
 ```
 
 对同一负载依次保存 A1、B1、B2、A2。用多组 ABBA 交错控制次序效应，追加每组的 4 个文件即可。先看单窗，再做成对对比。
@@ -67,7 +67,7 @@ python3 tools/wed-bench/bench.py factors private/wed/{00,10,11,01}.json
 在 C 和候选的私有诊断构建中都应用[只读补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)，详见[页池账本](memory.md)。分别在首填稳定后、停流冷却后取快照，使用不同的 `RUN`。采样时保持双频启用，不并发复位、卸载或切换配置。IDR 遍历持有自旋锁，严禁在计时窗口内轮询。
 
 ```sh
-python3 tools/wed-bench/snapshot.py "$ROUTER" "private/wed/$RUN-rx.json" --image "$IMAGE"
+python3 tools/wed-bench/snapshot.py "$ROUTER" "private/wed/$RUN-rx.json" --image "$IMAGE" --identity "$IDENTITY"
 ```
 
 AX3000T 两个 PHY 共用一个 mt76 设备，仅读一次 `rx-memory` 即包含两个池。`mapped_data_kib` 按每个 DMA 映射页 4 KiB 计，含尚未回收的半页和缓存页。`live_tokens` 统计仍由 IDR 持有的 2 KiB 片段，不能再加到页数上。`single_token_pages` 和 `paired_token_pages` 分别统计含一个和两个活跃 Token 的页，二者之和为 `token_pages`。`cached_pages` 合并回收环和分配缓存。余下的 `unattributed_pages` 可能来自分片游标、在途 skb 或软件接收队列，无法据此判断泄漏。`rxwi_allocated_bytes` 为活跃和缓存 RXWI 的 `ksize` 之和，`entry_requested_bytes` 为软件槽表请求量。页计数与映射不同时，保留失败记录，待静止后重取。只有随负载增长的硬件计数和匹配的流表项才能证明实际转发路径。

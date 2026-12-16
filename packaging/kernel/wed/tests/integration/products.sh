@@ -77,7 +77,7 @@ for mode in c rust compact; do
         if [[ $mode != c ]]; then
             cmp "$images/c/packages" "$images/$mode/packages"
             cmp "$images/c/fdt-1" "$images/$mode/fdt-1"
-            for path in lib/firmware/mediatek usr/lib usr/sbin/nft lib/libc.so lib/libgcc_s.so.1; do
+            for path in bin/busybox lib/firmware/mediatek usr/lib usr/sbin/nft lib/libc.so lib/libgcc_s.so.1; do
                 diff -qr --no-dereference "$images/c/fs/$path" "$images/$mode/fs/$path"
             done
         fi

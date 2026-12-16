@@ -36,4 +36,4 @@ for mode in c rust compact; do
     done
 done
 verify
-"$here/product-boot.sh" c rust compact
+WED_IDENTITIES="$work/identities" "$here/product-boot.sh" c rust compact

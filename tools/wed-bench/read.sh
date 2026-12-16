@@ -10,11 +10,16 @@ metadata() {
         /flowtable ft/ {found=1}
         /^[[:space:]]*flags[[:space:]]+offload;?[[:space:]]*$/ {hw=1}
         END {if (!found) exit 1; print "hfo", hw+0}'
-    printf 'wed '; cat /sys/module/mt7915e/parameters/wed_enable
-    printf 'kernel '; uname -r
-    printf 'taint '; cat /proc/sys/kernel/tainted
-    printf 'boot '; sha256sum /proc/sys/kernel/random/boot_id | cut -d ' ' -f1
-    for component in /sys/kernel/notes /lib/modules/"$(uname -r)"/mt76.ko /lib/modules/"$(uname -r)"/mt7915e.ko; do
+    enabled=$(cat /sys/module/mt7915e/parameters/wed_enable)
+    release=$(uname -r)
+    taint=$(cat /proc/sys/kernel/tainted)
+    boot=$(sha256sum /proc/sys/kernel/random/boot_id)
+    echo "wed $enabled"
+    echo "kernel $release"
+    echo "taint $taint"
+    echo "boot ${boot%% *}"
+    modules=/lib/modules/$release
+    for component in /sys/kernel/notes "$modules/mt76.ko" "$modules/mt76-connac-lib.ko" "$modules/mt7915e.ko"; do
         if [ -r "$component" ]; then
             hash=$(sha256sum "$component")
             printf '%s %s\n' "${component##*/}" "${hash%% *}"

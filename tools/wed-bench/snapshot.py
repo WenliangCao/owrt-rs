@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from bench import metadata
-from evidence import BUILD_IDS, require, sample
+from evidence import BUILD_IDS, require, sample, verify_build
 
 
 def analyze(text):
@@ -82,7 +82,9 @@ def main():
     parser.add_argument("router", help="SSH alias of an isolated diagnostic device")
     parser.add_argument("output", type=Path)
     parser.add_argument("--image", required=True, help="installed image SHA-256")
+    parser.add_argument("--identity", type=Path, required=True, help="offline build identity JSON")
     args = parser.parse_args()
+    identity = json.loads(args.identity.read_text())
     require(re.fullmatch("[0-9a-f]{64}", args.image), "invalid image SHA-256")
     script = Path(__file__).with_name("read.sh").read_text()
     command = shlex.join(["sh", "-c", script, "sh", ""])
@@ -92,7 +94,8 @@ def main():
                                         args.router, command], text=True, timeout=30,
                                        input="metadata\nsnapshot\nmetadata\n")
         report = analyze(text)
-        report["image"] = args.image
+        verify_build(identity, args.image, report["before"])
+        report.update(image=args.image, identity=identity)
         json.dump(report, out, allow_nan=False, indent=2)
     print(report["live_tokens"], "live tokens,", report["mapped_data_kib"], "KiB mapped RX data")
 

@@ -13,7 +13,7 @@ import shlex
 import sys
 from time import monotonic
 
-from evidence import compare, factors, flow_times, require, sample, soak, summarize, traffic
+from evidence import compare, factors, flow_times, require, sample, soak, summarize, traffic, verify_build
 
 
 def metadata(text):
@@ -23,6 +23,7 @@ def metadata(text):
         if key == "Node":
             result["buddy"].append(value)
         else:
+            require(key not in result, f"duplicate metadata field {key}")
             result[key] = value
     require(re.fullmatch("[a-f0-9]{64}", result["boot"]), "missing boot identity")
     return result
@@ -86,6 +87,7 @@ async def capture(args, request):
                                         "cool", "mbps", "datagram", "port", "probe_port")}
     plan["ip"] = args.peer.version
     before = metadata(await request("metadata"))
+    verify_build(args.identity, args.image, before)
     idle = await samples(args.idle, monotonic())
     started = asyncio.Event()
     async with asyncio.TaskGroup() as tasks:
@@ -98,7 +100,7 @@ async def capture(args, request):
     times, lag = zip(*(p.result() for p in probes))
     cool = await samples(args.cool - 1, start + args.seconds + 1)
     after = metadata(await request("metadata"))
-    return dict(plan=plan, image=args.image, before=before, after=after,
+    return dict(plan=plan, image=args.image, identity=args.identity, before=before, after=after,
                 idle=idle, load=load, cool=cool, connect_ms=times, max_probe_lag_ms=max(lag),
                 traffic=traffic(measured.result(), args, name))
 
@@ -145,6 +147,7 @@ def main():
     capture_cmd.add_argument("peer", type=ip_address)
     capture_cmd.add_argument("output", type=Path)
     capture_cmd.add_argument("--image", required=True, help="SHA-256 of the installed image")
+    capture_cmd.add_argument("--identity", type=Path, required=True, help="offline build identity JSON")
     capture_cmd.add_argument("--bed", required=True, help="lab setup ID, no personal data")
     capture_cmd.add_argument("--mode", choices=["up", "down", "both"], default="both")
     capture_cmd.add_argument("--protocol", choices=["tcp", "udp"], default="tcp")
@@ -176,6 +179,7 @@ def main():
         require(args.mbps >= 0 and (args.protocol == "tcp" or args.mbps and 64 <= args.datagram <= 1452),
                 "UDP needs --mbps per stream and a 64..1452 byte payload")
         require(re.fullmatch("[0-9a-f]{64}", args.image), "expected lowercase image SHA-256")
+        args.identity = json.loads(args.identity.read_text())
         os.umask(0o077)
         # Reserve a fresh output before sending any traffic. Incomplete files cannot be replayed.
         with args.output.open("x") as out:
