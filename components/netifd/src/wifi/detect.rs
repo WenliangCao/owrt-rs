@@ -491,7 +491,7 @@ pub(super) fn configure() -> Result<()> {
     if board != old {
         let mut bytes = board.to_bytes();
         bytes.push(b'\n');
-        replace(Path::new("/etc/board.json"), &bytes, false, 0o644)?;
+        replace(Path::new("/etc/board.json"), &bytes, false, 0o644, None)?;
     }
     let mut ctx = Context::new();
     let idx = file::load(&mut ctx, "wireless").map_err(|_| invalid())?;
