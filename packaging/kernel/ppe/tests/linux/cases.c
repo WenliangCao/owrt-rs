@@ -766,10 +766,10 @@ static int faults(void)
 	locks = l->locks;
 	l->rx(0, skb, id, 0xfffc);
 	*p &= ~MTK_FOE_IB1_STATIC;
-	l->rx(0, skb, id, 3);
+	l->rx(0, skb, id, (u16)(0xfffc + HZ / 10 - 1));
 	REQUIRE(r->reads == reads && l->locks - locks == 1);
 	r->hold = true;
-	l->rx(0, skb, id, 6);
+	l->rx(0, skb, id, (u16)(0xfffc + HZ / 10));
 	REQUIRE(r->reads == reads + 1);
 	for (i = 0; i < 64; i++)
 		l->rx(0, skb, id, 0);

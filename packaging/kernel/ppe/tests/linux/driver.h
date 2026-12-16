@@ -211,7 +211,17 @@ void *ppe_os_lock(void *p)
 #undef kmemdup
 #else
 #include "mtk_ppe.c"
+#ifdef PPE_RCU_ORACLE
+/* The original TC path uses bare rhashtable_lookup() under a mutex.
+ * Keep lockdep active: give just the lookup its required RCU read side
+ * in the diagnostic oracle. The mutex still protects the returned entry.
+ * Stock, SDK, profile and full-image oracles keep the original calls. */
+#define rhashtable_lookup(t, key, params) rhashtable_lookup_fast(t, key, params)
+#endif
 #include "mtk_ppe_offload.c"
+#ifdef PPE_RCU_ORACLE
+#undef rhashtable_lookup
+#endif
 #include "mtk_ppe_debugfs.c"
 #endif
 #undef debugfs_create_dir

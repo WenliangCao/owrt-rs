@@ -103,3 +103,27 @@ cp -r "$P/tests/linux/." "$old/packaging/kernel/ppe/tests/linux/"
 两次使用同版测试，但生产代码分别来自当前树和 c398c97f。仅认可输出
 PPE-LAB-SCREEN-PASS 且包含 13 × 8 个完整配对的数据；保留控制噪声
 超标的组，不补跑到达标。详见[结果和限制](../../../docs/reviews/ppe/README.md)。
+
+## 仅供离线 QEMU 的内存、锁和 DMA 诊断
+
+另外准备[官方 rust-src-1.100.1](https://static.rust-lang.org/dist/2026-11-27/rust-src-1.100.1.tar.xz)，
+归档 SHA256 `7fa2b6310c255785f6567c5745b38a7c75070703f777d0c8c53a867019b31128`，
+编译依赖和 full.sh 相同。用独立、可执行且可清理的 TMPDIR：
+
+```sh
+packaging/kernel/ppe/tests/linux/diagnostic.sh /inputs/linux-6.12.112.tar.xz \
+    /inputs/openwrt-981c978e.tar.gz /inputs/rust-src-1.100.1.tar.xz
+```
+
+这次另建 tinyconfig+诊断内核，非 Filogic 发布配置。KASAN 同时覆盖 C
+与 Rust：仅 [instrument.sh](tests/linux/instrument.sh) 的三个隔离 rustc
+子进程启用实验参数，重建临时 core、compiler_builtins 和测试对象。
+不使用产品对象或系统 sysroot 的预编译 core，不把诊断对象交给产品 Kbuild。
+检查 768 MiB 双核来宾中 KASAN、lockdep、DMA-API 实际启动，遇到告警、
+断言不符、未卸载或未关机直接失败，成功标志 PPE-DIAGNOSTIC-PASS。
+
+特殊对照：原版 mtk_ppe_offload.c 在锁诊断下会触发 RCU 读侧告警。
+该诊断专用 oracle 只把这三个查询改用 rhashtable_lookup_fast，**不是**
+未改原版差分的替代。负对照在上述命令前加 `PPE_DIAG_BARE=1`，预期因
+`WARNING: suspicious RCU usage` 和原版 original_tc 调用链而失败。
+普通 SDK、内建及工作量筛查始终使用原版调用，不受此开关影响。

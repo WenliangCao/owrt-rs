@@ -289,3 +289,36 @@ L2 桥、DSA、WDMA、边界及故障输入。
 随机加、取高位可将空闲统计降至 1.166，但对等距 ID 的某些乘数会出现
 异常长的链，且需要引入另一套散列契约。故三者均未提交到生产路径。
 这些探索结果不作为性能承诺。
+
+## 第七轮：让 Kbuild 失败，给 Rust 自身加内核诊断
+
+* 新增 [对象门禁](../../../packaging/kernel/ppe/tests/linux/audit.sh)：
+  对真正的 Kbuild ARM64 目标检查 ELF、可装入段、未解析符号、FP/SIMD、
+  明显的 trap 及 Linux checkstack.pl。原 WED 和 #84 对接树均通过，
+  Rust 最大单函数帧 720 B，SDK 的 CONFIG_FRAME_WARN 为 2,048 B。
+  反汇编筛查，不是整条调用栈的上界，也不是运行时峰值。
+* 对两个独立临时树分别注入不存在的 sysroot（E0463）、无效链接脚本、
+  新未授权外部符号，共 6/6 次都拒绝。每次原 core.o 和 .core.o.cmd
+  的 SHA256 均未变；恢复正常输入后的 2 次 Kbuild 均重新运行 PPE-RS
+  且回到同一份字节。原 SDK 差分、v0.4.1 kernel 和 #84 配套适配复跑均过。
+* 从相同 637 补丁来源另建 tinyconfig+诊断用内核，
+  .config SHA256 `181fe196511aca100b6813865cfcc02caab5cc8038042924ee9e863ed9cf238c`，
+  Image `f7180f1f1eee578d0a81555a46cb237236c79fe136f430c12389f96e721214ec`。
+  与官方配置不同，打开 KASAN generic/outline、vmalloc 和 stack、
+  PROVE_LOCKING、DEBUG_ATOMIC_SLEEP、DMA_API_DEBUG、DEBUG_PAGEALLOC
+  和 C UBSAN_BOUNDS。逐一检查 Rust 目标的 __asan_load/store{1,2,4,8}_noabort
+  引用，不能仅给 C 编译单元加检查便称覆盖 Rust。
+* **发现后保留的失败**：旧测试拿间隔 10 tick 写死，在 HZ=250 而非
+  SDK 的 HZ=100 下把本该受限的 RX 误算成成功，改为检查 16 位回绕后
+  距 HZ/10 差一及正好达到的两个边界。另外原 C 的 original_tc →
+  mtk_flow_offload_replace → rhashtable_lookup 在仅持 TC mutex 时触发
+  `WARNING: suspicious RCU usage`。TC 互斥量约束条目所有者，不是
+  rhashtable 内部扩缩容的读侧保护。**不据告警声称已经发生内存损坏**。
+  保留 PPE_DIAG_BARE=1 负对照，不过滤告警。正式差分和生产基线保持原样。
+* 仅在 [诊断对照](../../../packaging/kernel/ppe/tests/linux/driver.h)
+  给原版的三处 TC 查询加 rhashtable_lookup_fast 的读侧，候选不改。
+  复测 4,338 FOE、8,643 统计、293 调试及 3 处有意差异、1,931 设备写、
+  33 拒绝、16K 满表、并发 4,096 次增删/16 次复位/64 次调试和
+  nf_flow_table 40/80/26，直至卸载和关机。未再触发上述告警或诊断报告。
+  这只是这批来宾交错的动态检查，不是所有并发路径的证明、泄漏检测、
+  真实 IOMMU 或硅片时序验证。复现按[单独步骤](../../../packaging/kernel/ppe/README.md)。

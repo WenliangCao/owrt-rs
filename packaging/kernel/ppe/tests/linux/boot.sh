@@ -9,7 +9,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 if [[ -n ${2:-} ]]; then
-    # Called by full.sh only, for a freshly linked local kernel.
+    # Only for isolated, freshly linked local kernels.
     cp "$image" Image
 else
 case $(sha256sum "$image" | cut -d' ' -f1) in
@@ -32,7 +32,7 @@ sha256sum Image "$module"
 cp "$module" ppe_lab.ko
 "${CROSS_COMPILE:?Filogic SDK compiler prefix}gcc" -O2 -Wall -Werror -static "$here/init.c" -o init
 printf 'init\nppe_lab.ko\n' | cpio --quiet --create -H newc --owner=0:0 > root.cpio
-q=(qemu-system-aarch64 -cpu cortex-a53 -m 256M -nographic -no-reboot -nodefaults -nic none)
+q=(qemu-system-aarch64 -cpu cortex-a53 -nographic -no-reboot -nodefaults -nic none)
 if [[ ${PPE_SCREEN:-0} == 1 ]]; then
     [[ -z ${2:-} ]] || exit 1
     marker=PPE-LAB-SCREEN-PASS
@@ -41,6 +41,22 @@ else
     marker=PPE-LAB-PASS
     q+=(-smp 2)
 fi
+if [[ ${3:-} == diagnostic ]]; then
+    # The diagnostic kernel has a real PL011 console and a larger shadow.
+    timeout 420 "${q[@]}" -m 768M -machine virt -serial stdio -kernel Image -initrd root.cpio \
+        -append 'console=ttyAMA0 rdinit=/init printk.devkmsg=on panic_on_warn=1 panic=1 loglevel=8 kasan.fault=panic' \
+        >messages 2>&1 || { tail -100 messages >&2; exit 1; }
+    grep -F 'kasan: KernelAddressSanitizer initialized (generic)' messages
+    grep -F 'RCU lockdep checking is enabled.' messages
+    grep -F 'Lock dependency validator:' messages
+    grep -F 'DMA-API: debugging enabled by kernel config' messages
+    if grep -E 'KASAN:|UBSAN:|BUG:|WARNING:|possible (circular|recursive)|turning off the locking|debug_locks_off|DMA-API:.*(error|disabled)' messages; then
+        grep -E 'suspicious rcu_dereference|rhashtable_lookup|original_tc|owrt_ppe_command' messages >&2 || :
+        tail -100 messages >&2
+        exit 1
+    fi
+else
+q+=(-m 256M)
 "${q[@]}" -machine virt,dumpdtb=virt.dtb
 # Filogic kernels lack a PL011 console; retain logs in virt RAM instead.
 node=/reserved-memory/ramoops@4fe00000
@@ -58,6 +74,7 @@ timeout 180 "${q[@]}" -machine virt,memory-backend=mem \
     -dtb virt.dtb -kernel Image -initrd root.cpio \
     -append 'rdinit=/init printk.devkmsg=on panic_on_warn=1 panic=1 loglevel=8'
 dd if=ram bs=1M skip=254 count=1 status=none | strings >messages
+fi
 if [[ $(grep -Fc "$marker" messages) != 1 ]] || ! grep -Fq PPE-LAB-UNLOADED messages ||
     ! grep -Fq 'reboot: Power down' messages ||
     grep -Eq 'WARNING:|BUG:|Oops:|Kernel panic|Unknown symbol|PPE-LAB FAIL' messages; then
@@ -67,7 +84,7 @@ fi
 if [[ $marker == PPE-LAB-PASS ]]; then
     [[ $(grep -Fc 'PPE-LAB nf-bidirectional=40 nf-foe=80 nf-rejected=26' messages) == 1 ]] || exit 1
 fi
-if [[ -n ${3:-} ]]; then
+if [[ -n ${3:-} && $3 != diagnostic ]]; then
     grep -F "PPE-DIRECT $3 rc=0 reads=3" messages || { grep -F PPE-DIRECT messages || :; exit 1; }
 fi
 grep -E 'PPE-LAB|reboot: Power down' messages

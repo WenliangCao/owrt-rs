@@ -21,5 +21,13 @@ cp "$here"/{Kbuild,driver.h,lab.h,profile.h,oracle.c,candidate.c,cases.c} "$work
 if [[ ${PPE_SCREEN:-0} != 1 ]]; then
     "$here/netfilter.sh" "$src" "$work/$path" "$linux"
 fi
+if [[ -n ${2:-} ]]; then
+    [[ ${PPE_SCREEN:-0} != 1 && ! -d $src/$path/wed_rs ]] || exit 1
+    "$here/instrument.sh" "$linux" "$work/$path" "$(realpath "$2")"
+fi
 make -C "$linux" M="$work/$path" ARCH=arm64 -j"${JOBS:-2}" modules
-"$here/boot.sh" "$work/$path/ppe_lab.ko"
+if [[ -n ${2:-} ]]; then
+    "$here/boot.sh" "$work/$path/ppe_lab.ko" "$linux/arch/arm64/boot/Image" diagnostic
+else
+    "$here/boot.sh" "$work/$path/ppe_lab.ko"
+fi

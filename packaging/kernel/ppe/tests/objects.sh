@@ -54,11 +54,7 @@ for mode in c rust; do
         grep -q ' T owrt_ppe_command$' "$tree/exports"
         if grep -q ' T mtk_foe_entry_commit$' "$tree/exports"; then exit 1; fi
         "${cross}size" "$m"/ppe_rs/*.o
-        "${cross}objdump" -d "$m/ppe_rs/core.o" >"$tree/disassembly"
-        if grep -E '([[:space:],])(q|d|s|v|h|b)[0-9]+([.,}]|$)' "$tree/disassembly"; then
-            echo "unexpected SIMD/FP register in kernel code" >&2
-            exit 1
-        fi
+        "$here/linux/audit.sh" "$linux" "$m" "$tree"
     fi
 done
 echo PPE-OBJECTS-PASS
