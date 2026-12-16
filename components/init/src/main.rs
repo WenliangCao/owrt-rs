@@ -21,6 +21,9 @@ mod network_device;
 mod network_device_stage;
 mod network_id_defaults;
 mod ntp;
+mod ppp_unnumbered;
+#[cfg(test)]
+mod ppp_unnumbered_stage;
 mod rpcd_default;
 mod steering;
 mod system;
@@ -246,6 +249,21 @@ fn run() -> io::Result<u8> {
             cache.as_bytes(),
             interface.as_bytes(),
             field,
+            std::io::stdout().lock(),
+        );
+    }
+    if script == ppp_unnumbered::ACTION {
+        use std::os::unix::ffi::OsStrExt as _;
+        let interface = argv
+            .next()
+            .ok_or_else(|| Error::other("missing PPP interface selector"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected PPP address query argument"));
+        }
+        let cache = std::env::var_os("__NETWORK_CACHE").unwrap_or_default();
+        return ppp_unnumbered::run(
+            cache.as_bytes(),
+            interface.as_bytes(),
             std::io::stdout().lock(),
         );
     }

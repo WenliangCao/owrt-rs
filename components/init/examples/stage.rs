@@ -40,6 +40,7 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
     check("etc/uci-defaults/11_network-migrate-bridges")?;
     check("lib/functions/network.sh")?;
+    check("lib/netifd/proto/ppp.sh")?;
     check("etc/uci-defaults/12_network-generate-ula")?;
     check("etc/uci-defaults/14_network-generate-duid")?;
     // init_switch and wifi down source all *.sh files in these directories.
@@ -118,6 +119,8 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
 mod iaid_stage;
 #[path = "../src/network_device_stage.rs"]
 mod network_device_stage;
+#[path = "../src/ppp_unnumbered_stage.rs"]
+mod ppp_unnumbered_stage;
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -129,6 +132,9 @@ fn main() -> io::Result<()> {
         Path::new(rom).join("lib/functions/network.sh"),
     )?)?;
     let network = network_device_stage::patch(&network)?;
+    let ppp = ppp_unnumbered_stage::patch(&fs::read_to_string(
+        Path::new(rom).join("lib/netifd/proto/ppp.sh"),
+    )?)?;
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
@@ -148,6 +154,8 @@ fn main() -> io::Result<()> {
     let network_path = out.join("lib/functions/network.sh");
     fs::write(&network_path, network)?;
     fs::set_permissions(network_path, fs::Permissions::from_mode(0o644))?;
+    fs::create_dir_all(out.join("lib/netifd/proto"))?;
+    emit("/lib/netifd/proto/ppp.sh", ppp.as_bytes())?;
     fs::create_dir_all(out.join("etc/uci-defaults"))?;
     for (name, action) in [
         ("11_network-migrate-bridges", "--bridge-default"),
