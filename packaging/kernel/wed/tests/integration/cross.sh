@@ -27,7 +27,7 @@ done
 if [[ ${3:-} == --stage-only ]]; then exit 0; fi
 for mode in c rust compact; do
     tree=$(realpath "$mode")
-    for goal in tools/install toolchain/install target/linux/compile package/kernel/mt76/compile; do
+    for goal in tools/install toolchain/install target/linux/compile package/kernel/mt76/compile package/compile package/install target/install; do
         verify
         make -C "$tree" -j"${JOBS:-3}" "$goal" V=s >"$mode-${goal//\//-}.log" 2>&1 || {
             tail -60 "$mode-${goal//\//-}.log" >&2
@@ -35,7 +35,5 @@ for mode in c rust compact; do
         }
     done
 done
-if [[ ${3:-} != --stage-only ]]; then
-    verify
-    "$here/product-boot.sh" c rust compact
-fi
+verify
+"$here/product-boot.sh" c rust compact

@@ -95,6 +95,14 @@ IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 
 
 同配置 OpenWrt 25.12.6 的 C、等容量 Rust、缩容 Rust 三个 `vmlinux` 的 `size` 合计依次为 14,004,493、14,024,639、14,024,637 B。两档 Rust 的 `core.o` 均为 44,640 B text 和 4 B BSS，独立重编与 Kbuild 的 SHA-256 均为 `1ae2fa95ab8d3b1343697172a88dbe05518f5adc21aaad6c709b7549740f1400`。`checkstack.pl` 识别到的最大单帧是 `wed_debug_memory` 的 320 B。容量差异经 C 边界传入，两个 Rust 对象相同。以上记录对应 `3793c1653` 的驱动源码。移除 TC 全局链表后，两档内核的静态段合计比 `e20cbb715` 各减少 64 B。
 
+[解包复验](../../../packaging/kernel/wed/tests/integration/image.py)使用相同的 OpenWrt 配置和普通内核配置。2026-12-16 的构建记录如下。包大小包含填充与压缩，不能折算为运行时内存。三份镜像的设备树与四份 MT7981 固件逐字节相同。QEMU 从各自 FIT 中的内核启动，未使用板级设备树。重新构建时请使用当次的摘要。
+
+| 组别 | sysupgrade 字节 | sysupgrade SHA-256 |
+| --- | ---: | --- |
+| C | 9,062,688 | `ce5507b6674cbe5a79a8ec20a71d191019c8dc3881057e5b9d4a81d0ab93a57c` |
+| Rust 等容量 | 9,072,928 | `77e6aef6250cac93f40f7f67cc3054ca9ff5b1cc1dd4635d8ea3bf8b1e15ed9e` |
+| Rust 缩容和直接片段 | 9,072,928 | `095c131d7a106e26bd463deb71f64ca2c24988070ed50242bfa148121d685955` |
+
 ### WO 与 HFO 单列
 
 设备树 `mt7981b.dtsi` 的 `wo-emi` 256 KiB 和 `wo-data` 2,304 KiB 合计 2.5 MiB，开机已 `no-map` 保留。WMCPU 的 1 MiB 属于无线固件。`request_firmware` 临时持有 2,454,304 B 的 AX3000T WO 文件，启动后释放引用。二者不能作为同一个常驻分配重复相加。

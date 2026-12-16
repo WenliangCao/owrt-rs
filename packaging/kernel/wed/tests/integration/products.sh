@@ -7,6 +7,8 @@ export LC_ALL=C
 root=$(realpath "$(dirname "$0")/../..")
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+images=${WED_IMAGES:-$tmp/images}
+mkdir "$images"
 for mode in c rust compact; do
     tree=$(realpath "$1")
     shift
@@ -21,13 +23,13 @@ for mode in c rust compact; do
         echo "$mode $magic"
         if [[ $mode == c ]]; then
             cp .config "$tmp/openwrt"
-            cp "$linux/.config" "$tmp/linux"
+            cp "$linux/.config.modules.save" "$tmp/linux"
         else
             cmp .config "$tmp/openwrt"
-            cmp "$linux/.config" "$tmp/linux"
+            cmp "$linux/.config.modules.save" "$tmp/linux"
         fi
         for option in NET_MEDIATEK_SOC_WED NET_MEDIATEK_SOC MODULE_STRIPPED ARM64_4K_PAGES DEBUG_FS NET_NS; do
-            grep -Fxq "CONFIG_$option=y" "$linux/.config"
+            grep -Fxq "CONFIG_$option=y" "$linux/.config.modules.save"
         done
         # Regenerate only the touched files from the C product. Reject stale
         # staging inputs even if the profile and exported names still match.
@@ -71,6 +73,14 @@ for mode in c rust compact; do
             if grep -Fq "/$file.o" "$tmp/objects"; then [[ $mode == c ]]; else [[ $mode != c ]]; fi
         done
         grep -wq "$ops" "$linux/Module.symvers"
+        python3 "$root/tests/integration/image.py" "$tree" "$images/$mode" "$ops"
+        if [[ $mode != c ]]; then
+            cmp "$images/c/packages" "$images/$mode/packages"
+            cmp "$images/c/fdt-1" "$images/$mode/fdt-1"
+            for path in lib/firmware/mediatek usr/lib usr/sbin/nft lib/libc.so lib/libgcc_s.so.1; do
+                diff -qr --no-dereference "$images/c/fs/$path" "$images/$mode/fs/$path"
+            done
+        fi
         loaded=0
         for ko in "$dir"/{mt76-*,mac80211-regular/backports-*,packages}/ipkg-*/kmod-*/lib/modules/6.12.112/*.ko; do
             case ${ko##*/} in
@@ -79,6 +89,7 @@ for mode in c rust compact; do
                 nf_tables.ko|nf_flow_table.ko|nf_flow_table_inet.ko|nft_flow_offload.ko) ;;
                 *) continue ;;
             esac
+            cmp "$ko" "$images/$mode/fs/lib/modules/6.12.112/${ko##*/}"
             pkg=${ko%/lib/modules/*}
             pkg=${pkg##*/kmod-}
             staging_dir/host/bin/apk adbdump bin/targets/mediatek/filogic/packages/kmod-"$pkg"-*.apk > "$tmp/meta"
@@ -101,7 +112,7 @@ for mode in c rust compact; do
             grep -q " U $symbol$suffix$" "$tmp/mt7915e"
         done
         grep -q " U mt76_tx$suffix$" "$tmp/mt76-connac"
-        size "$linux/vmlinux" "$mt"/{mt76,mt76-connac-lib,mt7915/mt7915e}.ko
+        size "$dir/vmlinux.debug" "$mt"/{mt76,mt76-connac-lib,mt7915/mt7915e}.ko
     )
 done
 [[ $(sort -u "$tmp/abis" | wc -l) == 3 ]]
