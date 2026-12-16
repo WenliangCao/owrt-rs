@@ -4,7 +4,7 @@ use std::io::{self, Error};
 
 const OPEN: &str = "__network_ifstatus() {\n\tlocal __tmp\n\n";
 const AFTER_CACHE: &str = "\n\n\t__tmp=\"$(jsonfilter ";
-const QUERIES: [(&str, &str); 8] = [
+const QUERIES: [(&str, &str); 9] = [
     ("network_get_device", "l3_device"),
     ("network_get_physdev", "device"),
     ("network_get_protocol", "proto"),
@@ -13,6 +13,7 @@ const QUERIES: [(&str, &str); 8] = [
     ("network_get_ipaddr", "ipv4-address"),
     ("network_get_subnet", "ipv4-subnet"),
     ("network_get_ipaddrs", "ipv4-addresses"),
+    ("network_get_subnets", "ipv4-subnets"),
 ];
 const UP_ORIGINAL: &str = r#"network_is_up()
 {
@@ -87,6 +88,26 @@ const PREFIX_AND_SEARCH: [(&str, &str); 7] = [
 ];
 const INACTIVE_SEARCH: &str = r#"__network_ifstatus "$1" "$2" ".inactive['dns-search'][*]""#;
 
+// Keep independent attempts, positional pairing and subnet preference
+// in the existing Shell functions; only extract each fixed token stream.
+const IPV6_SUBNET_FIELDS: [(&str, &str, &str); 3] = [
+    (
+        r#"__network_ifstatus "__addr" "$2" "['ipv6-address'][*]['address','mask']" "/ ""#,
+        "__addr",
+        "ipv6-subnets",
+    ),
+    (
+        r#"__network_ifstatus "__addr" "$2" "['ipv6-prefix-assignment'][*]['local-address'].address" &&"#,
+        "__addr",
+        "delegated-ipv6-addresses",
+    ),
+    (
+        r#"__network_ifstatus "__mask" "$2" "['ipv6-prefix-assignment'][*].mask""#,
+        "__mask",
+        "delegated-ipv6-masks",
+    ),
+];
+
 const GATEWAY4: &str = r#".route[@.target='0.0.0.0' && !@.table].nexthop"#;
 const GATEWAY6: &str = r#".route[@.target='::' && !@.table].nexthop"#;
 
@@ -130,6 +151,9 @@ fn old(name: &str, field: &str) -> String {
     let body = match field {
         "ipv4-address" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0].address";"#,
         "ipv4-addresses" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][*].address""#,
+        "ipv4-subnets" => {
+            r#"__network_ifstatus "$1" "$2" "['ipv4-address'][*]['address','mask']" "/ ""#
+        }
         "ipv4-subnet" => {
             r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0]['address','mask']" "/""#
         }
@@ -143,9 +167,12 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
         return Err(Error::other("unexpected network.sh device query"));
     }
     let (before, tail) = original.split_once(OPEN).unwrap();
-    let (cache, after) = tail.split_once(AFTER_CACHE).unwrap();
+    let (cache, legacy) = tail.split_once(AFTER_CACHE).unwrap();
+    let (_, after) = legacy
+        .split_once("\n}\n\n")
+        .ok_or_else(|| Error::other("missing end of legacy network query"))?;
     let mut shell = format!(
-        "{before}__network_load_cache() {{\n\tlocal __tmp\n\n{cache}\n\treturn 0\n}}\n\n{NATIVE}\n\n{OPEN}\t__network_load_cache{AFTER_CACHE}{after}"
+        "{before}__network_load_cache() {{\n\tlocal __tmp\n\n{cache}\n\treturn 0\n}}\n\n{NATIVE}\n\n{after}"
     );
     for (name, field) in QUERIES {
         let previous = old(name, field);
@@ -175,6 +202,14 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
         let wrapper = format!(r#"__network_read_field "$1" "$2" "{field}""#);
         shell = shell.replacen(old, &wrapper, 1);
     }
+    for (old, var, field) in IPV6_SUBNET_FIELDS {
+        let suffix = if old.ends_with(" &&") { " &&" } else { "" };
+        let native = format!(r#"__network_read_field "{var}" "$2" "{field}"{suffix}"#);
+        if shell.matches(old).count() != 1 {
+            return Err(Error::other(format!("unexpected network.sh {field} query")));
+        }
+        shell = shell.replacen(old, &native, 1);
+    }
     for (selector, active, inactive) in [
         (GATEWAY4, "gateway4", "inactive-gateway4"),
         (GATEWAY6, "gateway6", "inactive-gateway6"),
@@ -198,9 +233,13 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
     if shell.matches(UP_ORIGINAL).count() != 1 {
         return Err(Error::other("unexpected network.sh interface state query"));
     }
-    Ok(shell
+    let shell = shell
         .replacen(DNS_ORIGINAL, DNS_NATIVE, 1)
-        .replacen(UP_ORIGINAL, UP_NATIVE, 1))
+        .replacen(UP_ORIGINAL, UP_NATIVE, 1);
+    if shell.contains("__network_ifstatus") {
+        return Err(Error::other("unmigrated private network query caller"));
+    }
+    Ok(shell)
 }
 
 #[cfg(test)]
@@ -212,6 +251,7 @@ mod tests {
         let cache = "\t# fetch once";
         let originals = QUERIES.map(|(name, field)| old(name, field)).join("\n");
         let additional = PREFIX_AND_SEARCH.map(|(old, _)| old).join("\n");
+        let subnets = IPV6_SUBNET_FIELDS.map(|(old, _, _)| old).join("\n");
         let gateway = [GATEWAY4, GATEWAY6]
             .into_iter()
             .flat_map(|selector| {
@@ -222,11 +262,13 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let input = format!(
-            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\n{gateway}\n{WAN_ORIGINAL}\nafter\n"
+            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\n{gateway}\n{subnets}\n{WAN_ORIGINAL}\nafter\n"
         );
         let output = patch(&input).unwrap();
         assert_eq!(output.matches(cache).count(), 1);
-        assert!(output.contains(&format!("{OPEN}\t__network_load_cache{AFTER_CACHE}old)")));
+        assert!(!output.contains("__network_ifstatus"));
+        assert!(!output.contains("jsonfilter"));
+        assert!(patch(&format!("{input}__network_ifstatus additional")).is_err());
         assert_eq!(output.matches(NATIVE).count(), 1);
         assert!(
             output
@@ -252,6 +294,10 @@ mod tests {
         assert!(output.contains(DNS_NATIVE));
         assert!(output.contains(UP_NATIVE));
         assert!(output.contains(WAN_NATIVE));
+        for (old, var, field) in IPV6_SUBNET_FIELDS {
+            assert!(!output.contains(old));
+            assert!(output.contains(&format!(r#"__network_read_field "{var}" "$2" "{field}""#)));
+        }
         assert!(!output.contains(WAN_ORIGINAL));
         for name in [
             "gateway4",

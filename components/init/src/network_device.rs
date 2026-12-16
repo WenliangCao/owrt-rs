@@ -14,6 +14,9 @@ pub enum Field {
     Metric,
     Ipv4Address,
     Ipv4Subnet,
+    Ipv4Subnets,
+    Ipv6Subnets,
+    DelegatedIpv6Masks,
     DnsServers,
     InactiveDnsServers,
     DnsSearch,
@@ -96,6 +99,9 @@ impl Field {
             b"metric" => Some(Self::Metric),
             b"ipv4-address" => Some(Self::Ipv4Address),
             b"ipv4-subnet" => Some(Self::Ipv4Subnet),
+            b"ipv4-subnets" => Some(Self::Ipv4Subnets),
+            b"ipv6-subnets" => Some(Self::Ipv6Subnets),
+            b"delegated-ipv6-masks" => Some(Self::DelegatedIpv6Masks),
             b"dns-server" => Some(Self::DnsServers),
             b"inactive-dns-server" => Some(Self::InactiveDnsServers),
             b"dns-search" => Some(Self::DnsSearch),
@@ -149,7 +155,10 @@ impl Field {
                 });
                 return;
             }
-            Self::Ipv4Addresses | Self::Ipv6Addresses | Self::DelegatedIpv6Addresses => {
+            Self::Ipv4Addresses
+            | Self::Ipv6Addresses
+            | Self::DelegatedIpv6Addresses
+            | Self::DelegatedIpv6Masks => {
                 let key = match self {
                     Self::Ipv4Addresses => "ipv4-address",
                     Self::Ipv6Addresses => "ipv6-address",
@@ -161,8 +170,13 @@ impl Field {
                     } else {
                         Some(record)
                     };
-                    if let Some(address) = owner.and_then(|owner| owner.get("address")) {
-                        output.value(address);
+                    let key = if matches!(self, Self::DelegatedIpv6Masks) {
+                        "mask"
+                    } else {
+                        "address"
+                    };
+                    if let Some(value) = owner.and_then(|owner| owner.get(key)) {
+                        output.value(value);
                     }
                 });
                 return;
@@ -183,17 +197,26 @@ impl Field {
                 return;
             }
             Self::Ipv4Subnet
+            | Self::Ipv4Subnets
+            | Self::Ipv6Subnets
             | Self::Ipv6Prefix
             | Self::Ipv6AssignedPrefix
             | Self::Ipv6Prefixes
             | Self::Ipv6AssignedPrefixes => {
                 let key = match self {
-                    Self::Ipv4Subnet => "ipv4-address",
+                    Self::Ipv4Subnet | Self::Ipv4Subnets => "ipv4-address",
+                    Self::Ipv6Subnets => "ipv6-address",
                     Self::Ipv6Prefix | Self::Ipv6Prefixes => "ipv6-prefix",
                     _ => "ipv6-prefix-assignment",
                 };
                 let records = status.get(key);
-                if matches!(self, Self::Ipv6Prefixes | Self::Ipv6AssignedPrefixes) {
+                if matches!(
+                    self,
+                    Self::Ipv4Subnets
+                        | Self::Ipv6Subnets
+                        | Self::Ipv6Prefixes
+                        | Self::Ipv6AssignedPrefixes
+                ) {
                     wildcard(records, |record| output.prefix(record));
                 } else if let Some(record) = first(records) {
                     output.prefix(record);
@@ -287,7 +310,10 @@ fn lookup(snapshot: &[u8], interface: &[u8], field: Field) -> Result<Option<Vec<
         separators: match field {
             Field::Ipv4Subnet | Field::Ipv6Prefix | Field::Ipv6AssignedPrefix => b"/",
             // jsonfilter cycles separators over flattened hits, not records.
-            Field::Ipv6Prefixes | Field::Ipv6AssignedPrefixes => b"/ ",
+            Field::Ipv4Subnets
+            | Field::Ipv6Subnets
+            | Field::Ipv6Prefixes
+            | Field::Ipv6AssignedPrefixes => b"/ ",
             _ => b" ",
         },
         matched: false,
@@ -570,6 +596,52 @@ mod tests {
         let object_route = br#"{"interface":[{"interface":"a","route":{"entry":{"target":"0.0.0.0","netmask":24,"nexthop":"192.0.2.9"}}}]}"#.as_slice();
         route(object_route, b"gateway4", Some("192.0.2.9"));
         route(object_route, b"wan4", Some("a"));
+    }
+
+    #[test]
+    fn captured_subnet_tokens_keep_flattening_and_parallel_delegation_fields() {
+        let snapshot = br#"{"interface":[
+{"interface":"normal","ipv4-address":[{"address":"192.0.2.9","mask":24},{"address":"192.0.2.10","mask":32}],
+ "ipv6-address":[{"address":"fe80::1","mask":64},{"address":"fd11::1","mask":64},{"address":"2001:db8::1","mask":64}],
+ "ipv6-prefix-assignment":[{"mask":56,"local-address":{"address":"2001:db8:20::1"}}]},
+{"interface":"sparse","ipv4-address":[{"mask":24},{"address":"192.0.2.9"},{"mask":32}],
+ "ipv6-address":[{"mask":48},{"address":"2001:db8::1"},{"mask":64}],
+ "ipv6-prefix-assignment":[{"mask":56},{"mask":57,"local-address":{"address":"2001:db8:20::1"}},
+ {"local-address":{"address":"2001:db8:30::1"}},{"local-address":{"address":"2001:db8:40::1"}}]},
+{"interface":"null","ipv4-address":[{"address":null,"mask":null},{"address":"","mask":0}],"ipv6-address":[{"address":null,"mask":null},{"address":"","mask":0}]},
+{"interface":"object","ipv4-address":{"x":{"address":"192.0.2.9","mask":24}},"ipv6-prefix-assignment":{"x":{"mask":56}}}
+]}"#;
+        for (selector, field, expected) in [
+            (
+                "normal",
+                Field::Ipv4Subnets,
+                Some("192.0.2.9/24 192.0.2.10/32"),
+            ),
+            (
+                "normal",
+                Field::Ipv6Subnets,
+                Some("fe80::1/64 fd11::1/64 2001:db8::1/64"),
+            ),
+            ("normal", Field::DelegatedIpv6Masks, Some("56")),
+            ("sparse", Field::Ipv4Subnets, Some("24/192.0.2.9 32")),
+            ("sparse", Field::Ipv6Subnets, Some("48/2001:db8::1 64")),
+            (
+                "sparse",
+                Field::DelegatedIpv6Addresses,
+                Some("2001:db8:20::1 2001:db8:30::1 2001:db8:40::1"),
+            ),
+            ("sparse", Field::DelegatedIpv6Masks, Some("56 57")),
+            ("null", Field::Ipv4Subnets, Some("/0")),
+            ("null", Field::Ipv6Subnets, Some("/0")),
+            ("object", Field::Ipv4Subnets, Some("192.0.2.9/24")),
+            ("object", Field::DelegatedIpv6Masks, Some("56")),
+            ("missing", Field::Ipv6Subnets, None),
+        ] {
+            assert_eq!(
+                lookup(snapshot, selector.as_bytes(), field).unwrap(),
+                expected.map(|value| value.as_bytes().to_vec())
+            );
+        }
     }
 
     #[test]
