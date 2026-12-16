@@ -21,6 +21,9 @@ mod network_device;
 mod network_device_stage;
 mod network_id_defaults;
 mod ntp;
+mod ppp_teardown;
+#[cfg(test)]
+mod ppp_teardown_stage;
 mod ppp_unnumbered;
 #[cfg(test)]
 mod ppp_unnumbered_stage;
@@ -251,6 +254,9 @@ fn run() -> io::Result<u8> {
             field,
             std::io::stdout().lock(),
         );
+    }
+    if script == ppp_teardown::ACTION {
+        return ppp_teardown::run(argv);
     }
     if script == ppp_unnumbered::ACTION {
         use std::os::unix::ffi::OsStrExt as _;
