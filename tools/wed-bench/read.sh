@@ -49,6 +49,10 @@ flows() {
         FILENAME ~ /rxinfo$/ && /^(WPDMA_RX[01]|WED_(WPDMA_)?RING_RX_DATA\([01]\)) (CNT|CIDX|DIDX) / {
             print $1 "_" $2,$3
         }' "$wed/txinfo" "$wed/rxinfo"
+    capacity
+}
+
+capacity() {
     if [ -r "$wed/memory" ]; then
         awk 'NF == 2 && $1 ~ /^[a-z0-9_]+$/ && $2 ~ /^[0-9]+$/ {print "memory",$1,$2}' "$wed/memory"
     fi
@@ -59,6 +63,14 @@ while read -r action; do
         metadata) metadata ;;
         sample) sample ;;
         flows) flows ;;
+        snapshot)
+            # Both PHYs present the same device-wide IDR and both pools.
+            set -- /sys/kernel/debug/ieee80211/phy*/mt76/rx-memory
+            [ -r "$1" ] || exit 1
+            sample
+            capacity
+            echo END
+            cat "$1" ;;
         *) exit 2 ;;
     esac
     echo END

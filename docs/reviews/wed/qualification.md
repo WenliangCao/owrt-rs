@@ -48,6 +48,16 @@ python3 tools/wed-bench/bench.py compare private/wed/{A1,B1,B2,A2}.json
 * `--mode up|down|both` 分别测上行、下行和同时双向。TCP 每向做 1、4、32 流，分别看无速率上限和同吞吐 CPU。`--mbps` 指每流的目标 Mbit/s。UDP 用 `--protocol udp --datagram 1200 --streams 4 --mbps 50` 起步，再用 64、256、1,200 和路径允许的最大无分片载荷，阶梯增加到 C 版失包拐点及其上下两档。包率和限速以实测接收端核对。分别做 2.4/5 GHz、IPv4/IPv6、近场/弱信号、单 STA/多 STA。多 STA 用独立端口对和各自的 `--port`、`--probe-port`，同步启动，整机 CPU 与内存只算一份，并另存各 STA 的吞吐合计。多 STA 的 MIB 为全局数。
 * `compare` 默认要求两组都开启 HFO+WED。只有有意测开关对照时使用 `compare --controls`。同一次启动内的镜像、内核与内核 notes 身份必须一致。同镜像重复可用于 A/A。以 `M(W,H)` 表示各格空闲内存，依次报告 `M(1,0)−M(0,0)`、`M(0,1)−M(0,0)` 和交互项 `M(1,1)−M(1,0)−M(0,1)+M(0,0)`。冷启动已保留的 WO 区域和 PPE 表需另记，不能由开关差分推出。可先固定 RX ring，只动 RX token 容量，再反过来做。保留 C 默认 TX 容量，[过往缩 TX 池](../../platform/mt7981b/README.md)曾引发死锁和吞吐骤降。
 
+## 停流时核对页池和 Token
+
+在 C 和候选的私有诊断构建中都应用[只读补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)，详见[页池账本](memory.md)。分别在首填稳定后、停流冷却后取快照，使用不同的 `RUN`。采样时保持双频启用，不并发复位、卸载或切换配置。IDR 遍历持有自旋锁，严禁在计时窗口内轮询。
+
+```sh
+python3 tools/wed-bench/snapshot.py "$ROUTER" "private/wed/$RUN-rx.json" --image "$IMAGE"
+```
+
+AX3000T 两个 PHY 共用一个 mt76 设备，仅读一次 `rx-memory` 即包含两个池。`mapped_data_kib` 按每个 DMA 映射页 4 KiB 计，含尚未回收的半页和缓存页。`live_tokens` 统计仍由 IDR 持有的 2 KiB 片段，不能再加到页数上。`rxwi_allocated_bytes` 为活跃和缓存 RXWI 的 `ksize` 之和，`entry_requested_bytes` 为软件槽表请求量。页计数与映射不同时，保留失败记录，待静止后重取。只有随负载增长的硬件计数和匹配的流表项才能证明实际转发路径。
+
 ## 如何解释输出
 
 * 用 `*_available_kib` 和 `*_min_available_kib` 分别核对整机可用内存中位数和最低值。保留 `total_kib` 以识别内核代码和保留区差异。`*_used_kib` 是各段 `MemTotal − MemAvailable` 的中位数，`*_peak_kib` 是 1 Hz 采样的最大值，只给瞬间峰值的下界。`recovered_used_kib` 是冷却末值。同步保存 MemFree、Slab、SUnreclaim、Cached、AnonPages、Shmem、VmallocUsed、页表、内核栈和窗口两端 buddy 各阶数。例如 `load_Slab_kib` 和 `load_Slab_peak_kib` 分别给出负载期中位数与采样最大值。`SUnreclaim` 已包含于 `Slab`，不能将这些分项与整机用量求和。全局差额需与驱动分配账本交叉核实。保留两个 WPDMA RX 环、WED WPDMA RX 数据环和 WED RX 数据环的 CNT/CIDX/DIDX，若有 `wed0/memory` 则另存十进制快照。`rx_bm_head/tail` 的瞬时差和 `tx_token_fifo_depth` 均不能直接解释为占用中的 token 数。启动时填充量与负载中使用量分开。

@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import bench
+import snapshot
 from evidence import RX_RING_REGS, compare, ppe_row, sample, summarize
 
 
@@ -263,6 +264,50 @@ def fixture(root, script, active):
 
 @unittest.skipUnless(shutil.which("busybox"), "requires BusyBox")
 class Observer(unittest.TestCase):
+    def test_quiescent_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = fixture(root, Path(__file__).with_name("read.sh").read_text(), True)
+            debug = root / "sys/kernel/debug"
+            capacity = "running 1\nrx_init_tail 4096\nrx0_slots 512\nrx1_slots 512\ntx_tokens 4096\nrx_bm_slots 65536\n"
+            (debug / "wed0/memory").write_text(capacity)
+            data = ("rx_token_limit 5120\nrx_token_rxwi_count 0\nrx_token_rxwi_bytes 0\n"
+                    "rx_token_direct_count 5118\nrxwi_cache_count 0\nrxwi_cache_bytes 0\n")
+            for index, pages in enumerate((2304, 256)):
+                for key, value in dict(ring_slots=512, queued=511, desc_bytes=8192, entry_requested_bytes=0,
+                                       page_pool_size=256, page_pool_hold=pages - 1, page_pool_release=2**32 - 1,
+                                       page_pool_inflight=pages, page_pool_dma_pages=pages,
+                                       page_pool_alloc_cache=0).items():
+                    data += f"rx{index}_{key} {value}\n"
+            for phy in ("phy0", "phy1"):
+                path = debug / "ieee80211" / phy / "mt76/rx-memory"
+                path.parent.mkdir(parents=True)
+                path.write_text(data)
+            text = subprocess.check_output(["busybox", "ash", "-c", script, "sh", ""],
+                                           input="metadata\nsnapshot\nmetadata\n", text=True)
+            report = snapshot.analyze(text)
+            self.assertEqual(report["live_tokens"], 5118)
+            self.assertEqual(report["mapped_data_kib"], 10240)
+            self.assertEqual(report["descriptor_bytes"], 16384)
+            for field in ("rx0_page_pool_dma_pages 2304", "rx_token_limit 5120", "rx1_ring_slots 512",
+                          "memory tx_tokens 4096", "rx0_desc_bytes 8192"):
+                with self.assertRaises(ValueError):
+                    snapshot.analyze(text.replace(field, field + "0"))
+
+            for bad in (text.replace("wed Y", "wed N"), text.replace("direct_count 5118", "direct_count 0"),
+                        text.replace("memory ", ""), text.replace("hfo 1", "hfo 0", 1)):
+                with self.assertRaises(ValueError):
+                    snapshot.analyze(bad)
+            stock = text.replace("".join(f"memory {line}\n" for line in capacity.splitlines()), "")
+            stock = (stock.replace("slots 512", "slots 1536").replace("limit 5120", "limit 15360")
+                     .replace("desc_bytes 8192", "desc_bytes 24576").replace("entry_requested_bytes 0", "entry_requested_bytes 61440")
+                     .replace("direct_count 5118", "direct_count 0").replace("rxwi_count 0", "rxwi_count 5000")
+                     .replace("rxwi_bytes 0", "rxwi_bytes 320000"))
+            self.assertEqual(snapshot.analyze(stock)["rxwi_allocated_bytes"], 320000)
+            control = (stock.replace("wed Y", "wed N").replace("rxwi_count 5000", "rxwi_count 0")
+                       .replace("rxwi_bytes 320000", "rxwi_bytes 0").replace("limit 15360", "limit 0"))
+            self.assertEqual(snapshot.analyze(control)["live_tokens"], 0)
+
     def test_busybox(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = fixture(Path(tmp), Path(__file__).with_name("read.sh").read_text(), True)
