@@ -161,7 +161,30 @@ impl Page<'_> {
         content: &str,
         changes: &crate::changes::Review,
     ) -> String {
-        let mut out = self.head(route.node.title(), self.requested_path, "");
+        self.layout(menu, Some(route), content, changes)
+    }
+
+    pub fn not_found(&self, menu: &Node) -> String {
+        let path = escape(self.requested_path);
+        let content = format!(
+            "<h2 name=\"content\">404 {}</h2>\n<p>{}</p>\n<p>No page is registered at '/{path}'.\nIf this url belongs to an extension, make sure it is properly installed.</p>\n<tt>{}: {ROOT}/{path}</tt>",
+            self.t("Not Found"),
+            self.t("Sorry, the object you requested was not found."),
+            self.t("Unable to dispatch"),
+        );
+        self.layout(menu, None, &content, &Default::default())
+    }
+
+    fn layout(
+        &self,
+        menu: &Node,
+        route: Option<&Route<'_>>,
+        content: &str,
+        changes: &crate::changes::Review,
+    ) -> String {
+        let title = route.map_or("", |route| route.node.title());
+        let path = route.map_or("", |route| route.path.as_str());
+        let mut out = self.head(title, self.requested_path, "");
         // Same public release data as the Bootstrap footer. A read-only
         // account need not have the separate status-overview RPC grant.
         let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
@@ -230,12 +253,12 @@ impl Page<'_> {
         }
         out.push_str(r#"</ul><div id="indicators" class="pull-right">"#);
         let deferred = matches!(
-            route.path.as_str(),
+            path,
             crate::reboot::PATH | crate::flash::PATH | crate::system::attended::PATH
         );
         if deferred
             || matches!(
-                route.path.as_str(),
+                path,
                 "admin/status/overview"
                     | crate::firewall::legacy::STANDALONE
                     | crate::firewall::legacy::COMPANION
@@ -250,7 +273,7 @@ impl Page<'_> {
                     | crate::graph::WIRELESS
                     | crate::graph::CONNECTIONS
             )
-            || crate::logs::Log::route(&route.path).is_some()
+            || crate::logs::Log::route(path).is_some()
         {
             if deferred {
                 out.push_str(r#"<template id="reconnect-status">"#);
@@ -268,13 +291,26 @@ impl Page<'_> {
         }
         out.push_str(&changes.indicator);
         out.push_str(r#"</div></header><div id="maincontent" class="container">"#);
-        if root_password_unset() {
+        if route.is_some() && root_password_unset() {
             self.warning(&mut out,"No password set!","There is no password set on this router. Please configure a root password to protect the web interface.","admin/system/admin","Go to password configuration...");
         }
-        if self.recovery {
+        if route.is_some() && self.recovery {
             self.warning(&mut out,"System running in recovery (initramfs) mode.","No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade","admin/system/flash","Go to firmware upgrade...");
         }
-        let tabs = self.tabs(menu, route);
+        if route.is_none() {
+            let _ = write!(
+                out,
+                r#"<noscript><div class="alert-message warning"><h4>{}</h4><p>{}</p></div></noscript>"#,
+                self.t("JavaScript required!"),
+                self.t(
+                    "You must enable JavaScript in your browser or LuCI will not work properly."
+                )
+            );
+        }
+        let tabs = route.map_or_else(
+            || r#"<div id="tabmenu" style="display:none"></div>"#.to_owned(),
+            |route| self.tabs(menu, route),
+        );
         let _ = write!(
             out,
             r#"{tabs}{content}</div>

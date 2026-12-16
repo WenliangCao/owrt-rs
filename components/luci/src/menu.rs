@@ -380,6 +380,80 @@ pub struct Route<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unresolved_document_retains_404_chrome_without_exposing_denied_menu_items() {
+        let mut menu = Node::new("");
+        let mut packages = Packages::new();
+        menu.insert(
+            "admin/status/overview",
+            json::parse(
+                r#"{"title":"Public fixture","action":{"type":"view","path":"status/overview"}}"#,
+            )
+            .unwrap(),
+            &mut packages,
+            None,
+        );
+        menu.insert(
+            "admin/status/admin-only",
+            json::parse(r#"{"title":"Hidden fixture","action":{"type":"view","path":"status/example"},"depends":{"acl":["restricted-fixture"]}}"#).unwrap(),
+            &mut packages,
+            None,
+        );
+        menu.insert(
+            "admin/status",
+            json::parse(r#"{"title":"Status","action":{"type":"firstchild"}}"#).unwrap(),
+            &mut packages,
+            None,
+        );
+        assert!(menu.resolve("admin/status/obsolete", true).is_none());
+        let forbidden = menu.resolve("admin/status/admin-only", true).unwrap();
+        assert!(!forbidden.allowed);
+        let lang = crate::i18n::Catalog::read(String::new());
+        let page = crate::page::Page {
+            requested_path: "admin/status/obsolete",
+            lang: &lang,
+            theme: crate::config::Theme::Auto,
+            host: "Synthetic",
+            recovery: true,
+        };
+        let text = page.not_found(&menu);
+        for feature in [
+            "<h2 name=\"content\">404 Not Found</h2>",
+            "<p>Sorry, the object you requested was not found.</p>",
+            "No page is registered at '/admin/status/obsolete'.",
+            "<tt>Unable to dispatch: /cgi-bin/luci/admin/status/obsolete</tt>",
+            "Public fixture",
+            "JavaScript required!",
+            "id=\"tabmenu\" style=\"display:none\"",
+            "</body></html>",
+        ] {
+            assert!(text.contains(feature), "missing {feature}");
+        }
+        for detail in [
+            "Hidden fixture",
+            "No password set!",
+            "install a firmware upgrade",
+            "/tmp/luci-indexcache",
+        ] {
+            assert!(!text.contains(detail), "unexpected {detail}");
+        }
+        let escaped = crate::page::Page {
+            requested_path: "admin/notes&draft",
+            ..page
+        }
+        .not_found(&menu);
+        assert!(escaped.contains("/cgi-bin/luci/admin/notes&amp;draft"));
+        assert!(!escaped.contains("admin/notes&draft"));
+        let mut wire = Vec::new();
+        crate::cgi::Response::empty(crate::cgi::Status::NotFound)
+            .body(text)
+            .send(&mut wire)
+            .unwrap();
+        let http = String::from_utf8(wire).unwrap();
+        assert!(http.starts_with("Status: 404 Not Found\r\n"));
+        assert!(http.contains("content-type: text/html; charset=UTF-8\r\n"));
+    }
+
     use super::*;
     #[test]
     fn all_groups_required_even_if_one_has_write_access() {

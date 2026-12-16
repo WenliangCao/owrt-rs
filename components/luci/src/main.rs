@@ -54,14 +54,37 @@ use session::Session;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+fn page_for<'a>(
+    path: &'a str,
+    lang: &'a Catalog,
+    settings: &Settings,
+    board: &'a Json,
+) -> Page<'a> {
+    Page {
+        requested_path: path,
+        lang,
+        theme: settings.theme(),
+        host: board.get("hostname").and_then(Json::as_str).unwrap_or("?"),
+        recovery: board.get("rootfs_type").and_then(Json::as_str) == Some("initramfs"),
+    }
+}
+
 fn dispatch(req: &Request) -> Result<Response, Status> {
     let settings = Settings::read();
     let mut bus = Bus::connect().map_err(|_| Status::Unavailable)?;
     let session = Session::restore(&mut bus, req);
     let menu = Node::read(session.as_ref().map(|s| &s.acl)).map_err(|_| Status::Unavailable)?;
-    let route = menu
-        .resolve(&req.path, session.is_some())
-        .ok_or(Status::NotFound)?;
+    let Some(route) = menu.resolve(&req.path, session.is_some()) else {
+        if session.is_none() || req.method != "GET" {
+            return Err(Status::NotFound);
+        }
+        let catalog = Catalog::read(settings.language(&req.accept_language));
+        let board = bus
+            .call("system", "board", object([]))
+            .unwrap_or(Json::Null);
+        let page = page_for(&req.path, &catalog, &settings, &board);
+        return Ok(Response::empty(Status::NotFound).body(page.not_found(&menu)));
+    };
     if route.cors && req.method == "OPTIONS" {
         return Ok(Response::empty(Status::Ok)
             .header(
@@ -107,17 +130,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     let board = bus
         .call("system", "board", object([]))
         .unwrap_or(Json::Null);
-    let page = Page {
-        requested_path: if route.aliased {
-            &route.path
-        } else {
-            &req.path
-        },
-        lang: &catalog,
-        theme: settings.theme(),
-        host: board.get("hostname").and_then(Json::as_str).unwrap_or("?"),
-        recovery: board.get("rootfs_type").and_then(Json::as_str) == Some("initramfs"),
+    let path = if route.aliased {
+        &route.path
+    } else {
+        &req.path
     };
+    let page = page_for(path, &catalog, &settings, &board);
 
     let Some(session) = session else {
         let mut invalid = false;
