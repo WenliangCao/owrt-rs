@@ -995,3 +995,96 @@ fn renew_during_bound_does_not_replay_teardown() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[test]
+fn router_refresh_keeps_an_undelivered_withdrawal() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    // The peer ends NA and PD, then a route-only RA arrives before a callback
+    // has applied that. The stock script ignores an empty ra-updated.
+    // Block either the first setup or the withdrawal itself.
+    for blocked in ["bound", "updated"] {
+        let root =
+            std::env::temp_dir().join(format!("odhcp6c-ended-{blocked}-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let script = root.join("callback");
+        // Record only completed callbacks. TERM ends the blocked one early.
+        fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+if [ "$2" = {blocked} ] && [ ! -e "$0.ready" ]; then
+    exec 3< "$0.wait"
+    : > "$0.ready"
+    read -r resume <&3
+fi
+printf '%s|%s|%s|%s\n' "$2" "$ADDRESSES" "$PREFIXES" "$RA_ROUTES" >> "$0.out"
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        let gate = block_bound(&root.join("callback.wait"));
+        let mut c = config("-P56:23");
+        c.script = Some(script.to_str().unwrap().to_owned());
+        let mut io = Fake::default();
+        let mut d = bind(&c, &mut io);
+        d.service_hooks(Time(12_000));
+        if blocked == "bound" {
+            wait_for_bound(&root.join("callback.ready"));
+        } else {
+            d.hooks.finish_test_child();
+        }
+        let renew = Signals {
+            renew: true,
+            ..Default::default()
+        };
+        assert!(tick(&mut d, &mut io, 13, renew));
+        let mut response = reply(&io, 9, 0);
+        ia(&mut response, d.client.identity.iaid.0, false, 0);
+        ia(&mut response, 0x23, true, 0);
+        io.dhcp.push_back(response);
+        run(&mut d, &mut io, 14);
+        assert!(!d.client.is_bound());
+        if blocked == "updated" {
+            wait_for_bound(&root.join("callback.ready"));
+        }
+        // Two refreshes before the grace period ends. Keep the latest route.
+        let mut ra = first_connect_ra(false);
+        ra.truncate(16);
+        for (now, flags) in [(14_500, 0xc0), (14_600, 0xc8)] {
+            ra[5] = flags;
+            io.ra.push_back(ra.clone());
+            let ready = Ready {
+                ra: true,
+                ..Default::default()
+            };
+            assert!(
+                d.turn(&mut io, Time(now), ready, Signals::default())
+                    .unwrap()
+            );
+        }
+        d.hooks.finish_test_child();
+        d.service_hooks(Time(15_000));
+        d.hooks.finish_test_child();
+        drop(gate);
+        let events = fs::read_to_string(root.join("callback.out")).unwrap();
+        let mut seen = events.lines();
+        if blocked == "updated" {
+            assert!(seen.next().unwrap().starts_with("bound|2001:db8::23/128,"));
+        }
+        let mut last = None;
+        for line in seen {
+            assert!(
+                line.starts_with("updated||2001:db8:3400::/56,0,0,"),
+                "{events}"
+            );
+            last = Some(line);
+        }
+        let route = last.unwrap().rsplit('|').next().unwrap();
+        assert!(
+            route.starts_with("::/0,fe80::1,") && route.ends_with(",384"),
+            "{events}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}

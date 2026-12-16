@@ -181,8 +181,17 @@ Renew Reply 会再次执行 `bound`。原 C 调度器也能产生这个顺序。
   的等待窗口。脚本启动不保证已成功发布，仍给第一次设置留下完成机会。
 - 若更新中出现零寿命地址或前缀，直接进入原有 TERM 宽限期，不额外等待。
   `unbound`、`stopped`、`rebound`、ubus 通知以及协议计时保持原有行为。
+- 服务器撤回全部地址和前缀后，客户端立即忘掉旧租约。此时只带路由的 RA 若替换了
+  还没执行或没执行完的回调，单靠新快照会得到空的 `ra-updated`。原脚本和原生 WAN
+  回调都忽略它，旧配置会留到下次更新或到期。现在 RA 接替未完成的撤回时仍发
+  `updated`，带上零寿命的 `PREFIXES` 和最新路由。`bound`、`rebound`、`unbound`、
+  `stopped` 会整体替换配置，不需要补发。撤回前已执行完的回调不重放。
 
 `renew_during_bound_does_not_replay_teardown` 通过真实子进程和 FIFO
 控制第一次回调的退出时机，检查尚未启动、已退出、仍运行、忽略 TERM、
 全部撤销和仅撤销前缀六种情况，并核对传出的地址与寿命。它验证调度顺序，
 实际链路可用性仍需用真实回调和客户端测量。
+
+`router_refresh_keeps_an_undelivered_withdrawal` 分别让首次 `bound` 和撤回自身的
+`updated` 停在执行途中，再送入两次仅含路由的 RA，核对收到的动作、`PREFIXES`
+和最后一条路由。后一种情况在 `4e099f8d` 上也会丢失撤回。

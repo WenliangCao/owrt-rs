@@ -7,6 +7,7 @@ use std::process::{Child, Command};
 
 use crate::client::Action;
 use crate::event::{Snapshot, View};
+use crate::lease::Bindings;
 use crate::wire::Time;
 
 const SYNC: u64 = 10000;
@@ -50,10 +51,13 @@ impl Plan {
 struct Waiting {
     plan: Plan,
     snapshot: Snapshot,
+    withdrawn: Option<Bindings>,
     retries: u8,
 }
 struct Running {
     plan: Plan,
+    /// Withdrawal this child has been given but not yet finished applying.
+    withdrawn: Option<Bindings>,
     child: Child,
     stop: Stop,
 }
@@ -71,7 +75,7 @@ impl Running {
         self.stop = Stop::Grace(now.later(GRACE));
     }
 
-    fn supersede(&mut self, now: Time, next: Action, view: View<'_>) -> Option<Plan> {
+    fn supersede(&mut self, now: Time, next: Action, withdrawal: bool) -> Option<Plan> {
         if matches!(self.stop, Stop::None | Stop::Drain(_)) {
             if self.plan.action == Action::Bound
                 && matches!(
@@ -82,7 +86,7 @@ impl Running {
                 // A launched bound may already have published the address.
                 // A refresh must not inherit its teardown. Allow one shared
                 // drain window for setup, but never delay a lease withdrawal.
-                if next != Action::Router && view.has_withdrawal(now) {
+                if next != Action::Router && withdrawal {
                     self.terminate(now);
                 } else if matches!(self.stop, Stop::None) {
                     self.stop = Stop::Drain(now.later(ACCUMULATE));
@@ -104,6 +108,7 @@ fn launch(
     device: &str,
     plan: Plan,
     view: View<'_>,
+    withdrawn: Option<&Bindings>,
     now: Time,
 ) -> io::Result<Running> {
     // execv semantics: a relative hook is relative to the process directory,
@@ -119,6 +124,7 @@ fn launch(
     }
     Ok(Running {
         plan,
+        withdrawn: withdrawn.cloned(),
         child: command.spawn()?,
         stop: Stop::None,
     })
@@ -166,14 +172,30 @@ impl Hooks {
         device: &str,
     ) -> io::Result<()> {
         self.reap(now)?;
+        let pending = self.pending.take();
+        // An RA says nothing about the DHCP lease. If it replaces a callback
+        // that still owes a withdrawal, the replacement has to deliver it.
+        // Scripts ignore an empty ra-updated and would keep the old lease.
+        let withdrawn = if action == Action::Router {
+            pending
+                .as_ref()
+                .and_then(|q| q.withdrawn.clone())
+                .or_else(|| self.active.as_ref().and_then(|r| r.withdrawn.clone()))
+        } else {
+            view.withdrawn(now)
+        };
         let running = self
             .active
             .as_mut()
-            .and_then(|r| r.supersede(now, action, view));
-        let old = self.pending.take().map(|q| q.plan).or(running);
-        let plan = Plan::new(now, action, timing, old);
+            .and_then(|r| r.supersede(now, action, withdrawn.is_some()));
+        let old = pending.map(|q| q.plan).or(running);
+        let mut plan = Plan::new(now, action, timing, old);
+        if plan.action == Action::Router && withdrawn.is_some() {
+            plan.action = Action::Updated;
+        }
+        let view = view.or_withdrawn(withdrawn.as_ref());
         if self.active.is_none() && plan.due <= now {
-            match launch(script, device, plan, view, now) {
+            match launch(script, device, plan, view, withdrawn.as_ref(), now) {
                 Ok(child) => {
                     self.active = Some(child);
                     return Ok(());
@@ -185,6 +207,7 @@ impl Hooks {
                             ..plan
                         },
                         snapshot: view.snapshot(),
+                        withdrawn,
                         retries: 1,
                     });
                     return Err(e);
@@ -194,6 +217,7 @@ impl Hooks {
         self.pending = Some(Waiting {
             plan,
             snapshot: view.snapshot(),
+            withdrawn,
             retries: 0,
         });
         Ok(())
@@ -204,7 +228,14 @@ impl Hooks {
             return Ok(());
         }
         if let Some(mut pending) = self.pending.take() {
-            match launch(script, device, pending.plan, pending.snapshot.view(), now) {
+            match launch(
+                script,
+                device,
+                pending.plan,
+                pending.snapshot.view(),
+                pending.withdrawn.as_ref(),
+                now,
+            ) {
                 Ok(child) => self.active = Some(child),
                 Err(e) => {
                     if pending.retries < 2 {
