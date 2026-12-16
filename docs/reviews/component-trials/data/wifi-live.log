@@ -1,0 +1,84 @@
+# guard
+fine
+# S = stock, N = native (PR #133 a8f14da51)
+6940.39 before ap=2 clients=1,4, wan=1 dns=3 netifd=e3c57715 VmRSS: 1276 kB RssAnon: 228 kB Threads: 1 
+6945.03 S1 network start to both access points: 2260ms, cpu_us=19067191
+udhcpc: started, v1.37.0
+udhcpc: broadcasting discover
+udhcpc: no lease, failing
+6963.61 S1 ap=2 clients=2,2, wan=1 dns=3 netifd=e3c57715 VmRSS: 1256 kB RssAnon: 204 kB Threads: 1 
+6966.90 S1 reload, nothing changed returned_ms=30 network_us=21975 wpad_us=25088 interfaces_kept=yes
+6969.95 S1 reload, nothing changed returned_ms=20 network_us=21521 wpad_us=23155 interfaces_kept=yes
+6973.01 S1 reload, nothing changed returned_ms=20 network_us=21990 wpad_us=23702 interfaces_kept=yes
+6976.08 S1 wifi reconf returned_ms=50 network_us=330522 wpad_us=42559 interfaces_kept=yes
+6980.33 S1 wifi up returned_ms=60 up_ms=3230 network_us=815054 wpad_us=236168
+6984.27 S1 wifi up returned_ms=60 up_ms=2910 network_us=736343 wpad_us=288059
+6988.52 S1 guest ap=3 network_us=301654 clients=2,0,2,
+6993.04 S1 guest-key ap=3 network_us=359614 clients=1,0,3,
+6997.54 S1 guest-sae-11r ap=3 network_us=344234 clients=1,0,3,
+7001.96 S1 channel ap=2 network_us=304592 clients=1,3,
+7006.91 S1 width ap=2 network_us=554092 clients=4,0,
+7011.52 S1 radio0-off ap=1 network_us=464573 clients=2,
+7028.84 TIMEOUT: access points up=3, wanted 2
+7031.02 S1 bad-key ap=3 network_us=332503 clients=1,0,2,
+7035.43 S1 back ap=2 network_us=207606 clients=1,2,
+7039.09 S1 wpad restart returned_ms=160 up_ms=2400 network_us=781193 wpad_us=376510
+7042.29 S1 after wpad restart ap=2 clients=1,2, wan=1 dns=3 netifd=e3c57715 VmRSS: 1288 kB RssAnon: 236 kB Threads: 1 
+7046.23 S1 hostapd killed returned_ms=10 up_ms=2900 network_us=741347 wpad_us=284052
+7049.44 S1 after kill ap=2 clients=1,2, wan=1 dns=3 netifd=e3c57715 VmRSS: 1284 kB RssAnon: 232 kB Threads: 1 
+7054.16 N2 network start to both access points: 2030ms, cpu_us=27331254
+udhcpc: started, v1.37.0
+udhcpc: broadcasting discover
+udhcpc: no lease, failing
+7088.20 N2 ap=2 clients=1,2, wan=1 dns=3 netifd=4f86583e VmRSS: 1804 kB RssAnon: 364 kB Threads: 1 
+7091.49 N2 reload, nothing changed returned_ms=20 network_us=21755 wpad_us=20676 interfaces_kept=yes
+7094.54 N2 reload, nothing changed returned_ms=30 network_us=20889 wpad_us=18908 interfaces_kept=yes
+7097.59 N2 reload, nothing changed returned_ms=30 network_us=21422 wpad_us=21398 interfaces_kept=yes
+7100.65 N2 wifi reconf returned_ms=30 network_us=123233 wpad_us=36715 interfaces_kept=yes
+7104.47 N2 wifi up returned_ms=30 up_ms=2790 network_us=368520 wpad_us=254715
+7107.77 N2 wifi up returned_ms=30 up_ms=2280 network_us=364439 wpad_us=221551
+7112.00 N2 guest ap=3 network_us=175717 clients=2,0,0,
+7116.50 N2 guest-key ap=3 network_us=245105 clients=2,0,1,
+7120.98 N2 guest-sae-11r ap=3 network_us=223026 clients=2,0,0,
+7125.40 N2 channel ap=2 network_us=204415 clients=1,0,
+7129.80 N2 width ap=2 network_us=317663 clients=1,0,
+7134.15 N2 radio0-off ap=1 network_us=198675 clients=0,
+7151.44 TIMEOUT: access points up=1, wanted 2
+7153.50 N2 bad-key ap=1 network_us=157248 clients=0,
+7157.88 N2 back ap=2 network_us=122012 clients=2,0,
+7162.05 N2 wpad restart returned_ms=160 up_ms=2910 network_us=334916 wpad_us=319659
+7165.25 N2 after wpad restart ap=2 clients=1,0, wan=1 dns=3 netifd=4f86583e VmRSS: 1844 kB RssAnon: 404 kB Threads: 1 
+7169.35 N2 hostapd killed returned_ms=0 up_ms=3060 network_us=349526 wpad_us=272424
+7172.54 N2 after kill ap=2 clients=1,0, wan=1 dns=3 netifd=4f86583e VmRSS: 1860 kB RssAnon: 420 kB Threads: 1 
+N2.back same (346 lines)
+N2.bad-key DIFFERS
+   + 		"up": false,
+   + 		"retry_setup_failed": true,
+   - ## phy0
+   - supported_rates=60 90 120 180 240 360 480 540
+   - basic_rates=60 120 240
+   - hw_mode=g
+   - channel=6
+   - ht_capab=[LDPC][SHORT-GI-20][SHORT-GI-40][TX-STBC][MAX-AMSDU-7935][RX-STBC1]
+   - # Setup interface: phy0-ap0
+   - interface=phy0-ap0
+   - bssid=<hidden>
+   - sae_password_file=<hidden>
+   - wpa_psk_file=<hidden>
+   - vlan_file=/var/run/hostapd-phy0-ap0.vlan
+N2.channel same (312 lines)
+N2.end same (346 lines)
+N2.guest same (411 lines)
+N2.guest-key same (411 lines)
+N2.guest-sae-11r same (430 lines)
+N2.plain same (343 lines)
+N2.radio0-off same (200 lines)
+N2.width same (347 lines)
+config back
+udhcpc: started, v1.37.0
+udhcpc: broadcasting discover
+udhcpc: no lease, failing
+7195.56 end ap=2 clients=2,2, wan=1 dns=3 netifd=e3c57715 VmRSS: 1260 kB RssAnon: 208 kB Threads: 1 
+stock /sbin/netifd
+stock /sbin/wifi
+mounts left: 0
