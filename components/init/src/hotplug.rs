@@ -4,9 +4,12 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub const NETSTATE: &str = "/etc/hotplug.d/iface/00-netstate";
 
 const PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -60,13 +63,23 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             result = 1;
             continue;
         }
-        // Only this constant is shell syntax. The selected filename is an
-        // argv operand to dot, never interpolated into shell input.
-        let status = Command::new("/bin/sh")
-            .arg("-c")
-            .arg("script=$1; shift; . /lib/functions.sh; . \"$script\"")
-            .arg("/sbin/hotplug-call")
-            .arg(script)
+        let mut command = if script == Path::new(NETSTATE)
+            && fs::metadata(crate::catalog::PROGRAM)
+                .and_then(|exe| fs::metadata(&script).map(|file| (exe, file)))
+                .is_ok_and(|(exe, file)| (exe.dev(), exe.ino()) == (file.dev(), file.ino()))
+        {
+            Command::new(script)
+        } else {
+            // Preserve source semantics for externally installed hooks.
+            let mut legacy = Command::new("/bin/sh");
+            legacy
+                .arg("-c")
+                .arg("script=$1; shift; . /lib/functions.sh; . \"$script\"")
+                .arg("/sbin/hotplug-call")
+                .arg(script);
+            legacy
+        };
+        let status = command
             .args(&args)
             .env("HOTPLUG_TYPE", category)
             .env("PATH", PATH)

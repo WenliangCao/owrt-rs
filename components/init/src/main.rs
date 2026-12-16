@@ -12,6 +12,7 @@ mod hotplug;
 mod led;
 mod links;
 mod log;
+mod netstate;
 mod network;
 mod ntp;
 mod steering;
@@ -200,6 +201,9 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if Path::new(&program) == Path::new(hotplug::NETSTATE) {
+        return Ok(netstate::run());
+    }
     if Path::new(&program)
         .file_name()
         .is_some_and(|s| s == "hotplug-call")
