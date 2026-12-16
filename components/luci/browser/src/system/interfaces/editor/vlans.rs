@@ -53,10 +53,11 @@ fn head(grid: &Element, name: &str, status: Option<&Value>) -> Result<(), JsValu
         };
         child(&badge, "img")?
             .set_attribute("src", &format!("/luci-static/resources/icons/{image}.svg"))?;
-        badge.insert_adjacent_text(
-            "beforeend",
-            &format!("\n{}", if index == 0 { name } else { &state }),
-        )?;
+        // The separator is its own text run in the original badge. Joining
+        // it to the label changes desktop glyph shaping even though both
+        // textContent and serialized markup are identical.
+        badge.insert_adjacent_text("beforeend", "\n")?;
+        badge.insert_adjacent_text("beforeend", if index == 0 { name } else { &state })?;
     }
     Ok(())
 }
