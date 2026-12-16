@@ -202,6 +202,9 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if Path::new(&program) == Path::new(hotplug::NET_SYSCTL) {
+        return boot::sysctl::apply_interface();
+    }
     if Path::new(&program) == Path::new(hotplug::WIFI_DETECT) {
         return Ok(wifi_notice::run());
     }

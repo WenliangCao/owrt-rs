@@ -2,7 +2,7 @@
 //! shutdown-only unit is not a service with a low start priority.
 
 mod clock;
-mod sysctl;
+pub(crate) mod sysctl;
 
 use crate::{Operation, Unit, help, led};
 use std::io;

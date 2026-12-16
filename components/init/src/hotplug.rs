@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const WIFI_DETECT: &str = "/etc/hotplug.d/ieee80211/10-wifi-detect";
+pub const NET_SYSCTL: &str = "/etc/hotplug.d/net/00-sysctl";
 pub const NETSTATE: &str = "/etc/hotplug.d/iface/00-netstate";
 
 const PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
@@ -64,7 +65,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             result = 1;
             continue;
         }
-        let mut command = if matches!(script.to_str(), Some(NETSTATE | WIFI_DETECT))
+        let mut command = if matches!(script.to_str(), Some(NETSTATE | WIFI_DETECT | NET_SYSCTL))
             && fs::metadata(crate::catalog::PROGRAM)
                 .and_then(|exe| fs::metadata(&script).map(|file| (exe, file)))
                 .is_ok_and(|(exe, file)| (exe.dev(), exe.ino()) == (file.dev(), file.ino()))
