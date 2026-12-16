@@ -37,6 +37,7 @@ module_param(coherent, bool, 0);
 static const int qid[] = { MT_RXQ_MAIN, MT_RXQ_BAND1 };
 static struct mt76_dev dev;
 static u32 regs[16];
+static struct sk_buff *packet;
 static atomic_t destroyed = ATOMIC_INIT(0);
 static DECLARE_WAIT_QUEUE_HEAD(done);
 
@@ -118,7 +119,7 @@ static int post(bool refill)
 		if (refill) {
 			CHECK(!q->queued);
 			CHECK(!mt76_dma_rx_reset(&dev, qid[i]));
-			CHECK(q->queued == ring - 1);
+			CHECK(q->queued == ring - 1 && !q->rx_head);
 		} else
 #endif
 		{
@@ -157,6 +158,10 @@ static int post(bool refill)
 
 			addr = le32_to_cpu(d->buf0);
 			token = le32_to_cpu(d->token);
+		}
+		if (packet) {
+			CHECK(p != packet->head);
+			CHECK(p != skb_frag_address(&skb_shinfo(packet)->frags[0]));
 		}
 		page = virt_to_head_page(p);
 		CHECK(page_pool_get_dma_addr(page) + offset_in_page(p) == addr);
@@ -279,6 +284,62 @@ static int exhaust(void)
 }
 #endif
 
+/* Hold a cloned packet spanning the two page pools beyond reset and
+ * teardown. No synthetic payload is written to a live DMA mapping.
+ */
+static void receive(void *m, int idx, struct sk_buff *skb, u32 *info)
+{
+	WARN_ON(m != &dev || idx != MT_RXQ_BAND1 || packet);
+	packet = skb;
+}
+
+static int retain_packet(void)
+{
+	static typeof(*dev.drv) drv = { .rx_skb = receive };
+	struct mt76_queue *q = &dev.q_rx[MT_RXQ_BAND1];
+	struct sk_buff *clone;
+	void *parts[2];
+	int i, count;
+
+	dev.drv = &drv;
+	for (i = 0; i < 2; i++) {
+		u32 token = i * (ring - 1);
+		struct mt76_desc *d;
+		void *entry = idr_find(&dev.rx_token, token);
+
+		CHECK(entry);
+		parts[i] = DIRECT_RX ? xa_untag_pointer(entry) :
+			((struct mt76_txwi_cache *)entry)->ptr;
+		CHECK(virt_to_head_page(parts[i])->pp == dev.q_rx[qid[i]].page_pool);
+		d = &q->desc[(q->tail + i) % ring];
+		d->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, token));
+		d->ctrl = cpu_to_le32(MT_DMA_CTL_DMA_DONE | (i ? MT_DMA_CTL_LAST_SEC0 : 0) |
+				      FIELD_PREP(MT_DMA_CTL_SD_LEN0, 128));
+	}
+	local_bh_disable();
+	count = mt76_dma_rx_process(&dev, q, NAPI_POLL_WEIGHT);
+	local_bh_enable();
+	CHECK(count == 1 && !q->rx_head && q->queued == ring - 1);
+	CHECK(packet && packet->pp_recycle && packet->head == parts[0] && packet->len == 256);
+	CHECK(skb_shinfo(packet)->nr_frags == 1 && packet->data_len == 128);
+	CHECK(skb_frag_address(&skb_shinfo(packet)->frags[0]) == parts[1]);
+	clone = skb_clone(packet, GFP_KERNEL);
+	CHECK(clone && clone->pp_recycle);
+	consume_skb(packet);
+	packet = clone;
+#if WED_CLEANUP
+	/* Leave an unfinished packet in the driver at reset too. */
+	q->desc[q->tail].buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, 1));
+	q->desc[q->tail].ctrl = cpu_to_le32(MT_DMA_CTL_DMA_DONE |
+					    FIELD_PREP(MT_DMA_CTL_SD_LEN0, 128));
+	local_bh_disable();
+	count = mt76_dma_rx_process(&dev, q, NAPI_POLL_WEIGHT);
+	local_bh_enable();
+	CHECK(count == 1 && q->rx_head && q->rx_head->pp_recycle);
+#endif
+	return 0;
+}
+
 static int detach(void)
 {
 	struct mt76_queue *q = &dev.q_rx[MT_RXQ_BAND1];
@@ -325,6 +386,17 @@ static int detach(void)
 	CHECK(!idr_is_empty(&dev.rx_token));
 	mt76_wed_release_rx_buf(w);
 #endif
+	if (packet) {
+		/* Stop unmaps all DMA, including pages with live skb users.
+		 * Only their last reference lets both pools finally disconnect.
+		 */
+		CHECK(!atomic_read(&destroyed));
+		CHECK(xa_empty(&dev.q_rx[MT_RXQ_MAIN].page_pool->dma_mapped));
+		CHECK(xa_empty(&dev.q_rx[MT_RXQ_BAND1].page_pool->dma_mapped));
+		consume_skb(packet);
+		packet = NULL;
+		pr_info("WED RX released a cross-pool skb clone after stop and DMA unmap\n");
+	}
 	CHECK(wait_event_timeout(done, atomic_read(&destroyed) == 2, 5 * HZ));
 	return 0;
 }
@@ -342,6 +414,8 @@ static int control(const char *text, const struct kernel_param *kp)
 		return post(sysfs_streq(text, "repost"));
 	if (sysfs_streq(text, "run"))
 		return complete_and_refill();
+	if (sysfs_streq(text, "retain"))
+		return retain_packet();
 	if (sysfs_streq(text, "split")) {
 		CHECK(!split(2));
 		return pools(false);

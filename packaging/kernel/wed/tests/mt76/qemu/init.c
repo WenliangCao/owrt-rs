@@ -101,6 +101,11 @@ static void test(unsigned int ring, unsigned int n, int coherent, int split)
 		action("reset");
 	}
 	action("repost");
+	if (!split) {
+		action("retain");
+		action("reset");
+		action("repost");
+	}
 	if (patched) {
 		unsigned int before = mappings();
 
