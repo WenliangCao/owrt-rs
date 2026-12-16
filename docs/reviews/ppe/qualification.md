@@ -10,7 +10,9 @@
 ## 固定变量和顺序
 
 1. H=官方 25.12.6、V=现用 v0.4.1 只用作可用性对照；A/B 从同一
-   OpenWrt `981c978e` 及候选提交分别选择 `OWRT_PPE=c` 和 `OWRT_PPE=rust`。
+   OpenWrt `981c978e` 及候选提交按[源码构建入口](../../../packaging/kernel/ppe/README.md)
+   在独立新树选 `c` 与 `rust`。`OWRT_PPE` 是 Kbuild 内部选择，不是
+   ImageBuilder 或运行期开关。先核对[配套包与发行版差异](release.md)。
    编译前记录代码、补丁、.config、Image、DTB、根文件系统与模块 SHA，
    对照符号表中 `mtk_foe_entry_commit` 与 `owrt_ppe_command` 的互斥。
    原 WED 先测；联合 #84 必须单独成对，两边都用同一 WED SHA、相同 ring、

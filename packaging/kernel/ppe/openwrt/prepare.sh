@@ -25,6 +25,13 @@ cp "$here/ax3000t.config" "$tmp/.config"
 cp "$patch" "$tmp/package/kernel/mt76/patches/"
 board=$tmp/target/linux/mediatek
 
+# The external mt7915e recipe bypasses mt7915/Kconfig. Keep its actual
+# in-tree dependency in both builds without enabling a second Wi-Fi driver.
+cp "$here/997-mt7915e-external.patch" "$board/patches-6.12/"
+mt76=$tmp/package/kernel/mt76/Makefile
+sed -i '/^  TITLE:=MediaTek MT7915e wireless driver$/a\  KCONFIG+=CONFIG_MT7915E_EXTERNAL=y' "$mt76"
+grep -qxF '  KCONFIG+=CONFIG_MT7915E_EXTERNAL=y' "$mt76"
+
 # Same AN8855 stock-layout inputs on both arms as the repository's
 # ImageBuilder transform. The populated AN8855 at mdio address 1 stays on.
 cat >> "$board/dts/mt7981b-xiaomi-mi-router-ax3000t.dts" <<'DTS'

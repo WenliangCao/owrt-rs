@@ -104,6 +104,16 @@ AX3000T 原厂布局 + AN8855 研究树。C、Rust 共享设备树策略、mt76 
 [构建规则](../../packaging/kernel/ppe/openwrt/filogic.mk)。不能只把一个 make
 变量交给使用预编译内核的 ImageBuilder，也不能把内建驱动当作可替换 APK。
 
+单板不能只按已安装的 kmod 名称还原。发布配置还编译大量 `m` 包，有些会
+选中内核内建能力。两侧共同恢复 TC ingress / Flower、连接跟踪事件、标签、
+桥、netdev 和 XFRM 的配套包，只编译不预装。外置 mt7915e 的
+`mt7915/Kconfig` 原本会选择 `WANT_DEV_COREDUMP`，上游包却直接传
+`CONFIG_MT7915E=m` 给外部 Kbuild，没有走该选择。单板树通过
+[显式依赖](../../packaging/kernel/ppe/openwrt/997-mt7915e-external.patch)
+让这个包选择相同接口；继续遵守 `ALLOW_DEV_COREDUMP`，不构建第二份无线
+驱动，也不为满足隐藏依赖而引入无关硬件。该选择进入 `.config.set`；
+校验 mt7915e 实际导入的 WED 与诊断接口。没有触发、读取或收集设备转储。
+
 OpenWrt 的 `.vermagic` 默认只反映配置项。同配置替换内建实现时，仍可能让
 包管理器误把两侧的模块视为同一套。每轮 Rust configure 都从刚生成的配置值
 和源清单生成独立包标识；不改 Linux uname 或模块内的 vermagic 字符串。

@@ -41,10 +41,54 @@ cmp "$work/A/target/linux/mediatek/Makefile" "$work/rollback/target/linux/mediat
 ```
 
 两侧共同采用 [AX3000T 选择](openwrt/ax3000t.config)、仓库现用的 mt76 910
-补丁和设备树两项变更。只有 B 在标准 Linux 补丁后自动 stage、在各次
+补丁、外置 mt7915e 的 Kconfig 依赖和设备树两项变更。只有 B 在标准 Linux 补丁后自动 stage、在各次
 Kbuild 中选择 Rust，并将输入清单纳入内核包依赖版本。不能跨树混装 kmod。
 树内入口会隔离 SDK 环境变量；首次 defconfig 后逐项核实卸载与无线依赖。
 [构建证据、剩余交付关卡和恢复](../../../docs/reviews/ppe/release.md)。
+
+### 离线复验：完整 Image、内核 FIT 与配套 kmod
+
+只在全新目录运行 [openwrt-build.sh](tests/openwrt-build.sh)，不在上面的
+A/B 源码目录里重跑。此入口直接调用同一个 `prepare.sh`。准备：
+
+- 同一台 x86-64 Linux 构建机的可丢弃 [Filogic SDK](https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/)
+  副本，按官方清单核对 SHA256；另备官方 25.12.6 和仓库 v0.4.1
+  的原厂布局 AX3000T sysupgrade 作为只读对照。校验值见脚本和[基线](../../../docs/reviews/ppe/README.md)。
+- 将 [OpenWrt 981c978e](https://codeload.github.com/openwrt/openwrt/tar.gz/981c978eff636fc7d81f0ed17b00e2a6317c949a)
+  存成 `openwrt-981c978e.tar.gz`。同目录准备脚本内 `archives` 列出的
+  Linux、backports、mt76、libnl-tiny 和两份 broadcom-wl 源归档。
+  后两份是上游 mac80211 的下载前置条件，不选装 Broadcom 驱动。
+- 普通 OpenWrt 构建依赖，另需 GNU binutils、Python 3.10+、dtc、
+  fdtget、dumpimage、unsquashfs、xz、zstd。保留 SDK 的 staging_dir 相对布局。
+  若软浮点目标独立解包，设置同版本的 `PPE_SYSROOT`。每臂预留 ≥4 GiB
+  可用空间，并为链接另留内存，资源紧张可用 `JOBS=1`。
+
+```sh
+export SDK=/inputs/filogic-sdk-private
+export PPE_IMAGE=/inputs/openwrt-25.12.6-ax3000t-sysupgrade.bin
+export PPE_V_IMAGE=/inputs/v0.4.1-ax3000t-sysupgrade.bin
+P="$PWD/packaging/kernel/ppe"
+work=$(mktemp -d)
+set -eu
+for arm in c rust; do
+    "$P/tests/openwrt-build.sh" /inputs "$work/$arm" "$arm"
+    # 下列检查可对保留的完整源码树单独复跑，不需要重编。
+    python3 -B "$P/tests/openwrt-check.py" "$work/$arm" "$arm" > "$work/$arm.check"
+    grep -x "PPE-OPENWRT-PASS $arm" "$work/$arm.check"
+    grep -E '^(\.config(\.set)? |Linux \.config |built\.dtb |apk_metadata |modules=)' \
+        "$work/$arm.check" > "$work/$arm.common"
+done
+cmp "$work/c.common" "$work/rust.common"
+test "$(awk '/^kernel=/{print $1}' "$work/c.check")" != \
+     "$(awk '/^kernel=/{print $1}' "$work/rust.check")"
+```
+
+两边均须出现 `PPE-OPENWRT-PASS`。比较三份配置、DTB、APK 元数据和两套
+模块集合的摘要；内核包版本必须不同。先逐包验证版本，再对元数据中的内核
+版本归一、去掉包自身散列，保留全部载荷散列。工具只核对源码、符号、打包输入、APK 元数据
+与公开镜像，不安装 APK，也不更改签名策略。独立的 `mt7981-wo-firmware`
+保留上游包；未在此重编。此处未组装用户态、工厂 initramfs、根文件系统
+或完整 sysupgrade。选择驱动仍用上述 `c` / `rust`，不得混装或热切换。
 
 ## 仅做 Linux 对象实验的手工入口
 
