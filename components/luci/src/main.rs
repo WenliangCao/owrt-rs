@@ -30,6 +30,7 @@ mod overview;
 mod packages;
 mod page;
 mod peer;
+mod plural;
 mod processes;
 mod reboot;
 mod repokeys;

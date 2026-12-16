@@ -1,7 +1,7 @@
 //! LuCI LMO data compatibility. Read the big-endian index in place and never
 //! execute the embedded plural expression. Catalogues are data, not Lua.
 
-use crate::config::valid_language;
+use crate::{config::valid_language, plural::Rule};
 use owrt_ubus::json::Json;
 use std::{borrow::Cow, fs, io::Read, path::Path};
 
@@ -70,6 +70,7 @@ impl Lmo {
 pub struct Catalog {
     pub lang: String,
     tables: Vec<Lmo>,
+    plural_rule: Option<Rule>,
 }
 
 impl Catalog {
@@ -116,7 +117,20 @@ impl Catalog {
             // This order affects lookup precedence and the browser's stream.
             tables.reverse();
         }
-        Self { lang, tables }
+        Self::from_tables(lang, tables)
+    }
+
+    fn from_tables(lang: String, tables: Vec<Lmo>) -> Self {
+        // The first archive carrying a rule wins, even if its rule is invalid.
+        let plural_rule = tables
+            .iter()
+            .find_map(|table| table.lookup(0))
+            .and_then(Rule::parse);
+        Self {
+            lang,
+            tables,
+            plural_rule,
+        }
     }
 
     pub fn tr<'a>(&'a self, text: &'a str) -> &'a str {
@@ -141,8 +155,8 @@ impl Catalog {
             .unwrap_or(text)
     }
 
-    /// Match the installed en and zh-cn catalogues without evaluating
-    /// their plural expressions as code.
+    /// Use the installed rule only for lookup. On a miss LuCI falls back
+    /// to the original English singular/plural independently of locale.
     pub fn plural<'a>(&'a self, count: usize, singular: &'a str, plural: &'a str) -> &'a str {
         self.plural_context(count, singular, plural, "")
     }
@@ -154,11 +168,11 @@ impl Catalog {
         plural: &'a str,
         context: &str,
     ) -> &'a str {
-        let one_form = self
-            .tables
-            .iter()
-            .any(|t| t.lookup(0) == Some("nplurals=1; plural=0;"));
-        let index = usize::from(!one_form && count != 1);
+        let index = self
+            .plural_rule
+            .as_ref()
+            .and_then(|rule| rule.index(count))
+            .unwrap_or(u8::from(count != 1));
         let id = if context.is_empty() {
             key(&format!("{}\u{2}{index}", msgid(singular)))
         } else {
@@ -171,7 +185,7 @@ impl Catalog {
         self.tables
             .iter()
             .find_map(|table| table.lookup(id))
-            .unwrap_or(if index == 0 { singular } else { plural })
+            .unwrap_or(if count == 1 { singular } else { plural })
     }
 
     pub fn translations(&self) -> String {
@@ -211,14 +225,56 @@ mod tests {
         for n in [0, 1, 0, length, length] {
             bytes.extend_from_slice(&n.to_be_bytes());
         }
-        let catalog = Catalog {
-            lang: "zh-cn".to_owned(),
-            tables: vec![Lmo::parse(bytes).unwrap()],
-        };
+        let catalog = Catalog::from_tables("zh-cn".to_owned(), vec![Lmo::parse(bytes).unwrap()]);
         assert_eq!(catalog.tr(""), "");
         assert_eq!(catalog.tr(" \t "), " \t ");
-        assert_eq!(catalog.plural(2, "one", "many"), "one");
+        assert_eq!(catalog.plural(2, "one", "many"), "many");
     }
+    #[test]
+    fn plural_lookup_uses_first_rule_and_source_fallback_uses_english_count() {
+        fn table(mut records: Vec<(u32, &str)>) -> Lmo {
+            records.sort_unstable_by_key(|row| row.0);
+            let mut payload = Vec::new();
+            let mut index = Vec::new();
+            for (id, value) in records {
+                for field in [id, 1, payload.len() as u32, value.len() as u32] {
+                    index.extend_from_slice(&field.to_be_bytes());
+                }
+                payload.extend_from_slice(value.as_bytes());
+            }
+            index.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            payload.extend(index);
+            Lmo::parse(payload).unwrap()
+        }
+        let first = table(vec![
+            (0, "nplurals=2; plural=n > 1;"),
+            (key("item\u{2}0"), "French zero or one"),
+            (key("item\u{2}1"), "French plural"),
+            (key("ui\u{1}item\u{2}0"), "French context zero or one"),
+        ]);
+        let next = table(vec![(0, "nplurals=1; plural=0;")]);
+        let catalog = Catalog::from_tables("fr".into(), vec![first, next]);
+        assert_eq!(catalog.plural(0, "item", "items"), "French zero or one");
+        assert_eq!(catalog.plural(2, "item", "items"), "French plural");
+        assert_eq!(
+            catalog.plural_context(0, "item", "items", "ui"),
+            "French context zero or one"
+        );
+        assert_eq!(
+            catalog.plural_context(0, "item", "items", "missing"),
+            "items"
+        );
+        assert_eq!(catalog.plural(1, "other item", "other items"), "other item");
+
+        let bad = table(vec![(0, "nplurals=3; plural=;")]);
+        let second = table(vec![
+            (0, "nplurals=1; plural=0;"),
+            (key("item\u{2}1"), "English fallback index"),
+        ]);
+        let catalog = Catalog::from_tables("fr".into(), vec![bad, second]);
+        assert_eq!(catalog.plural(2, "item", "items"), "English fallback index");
+    }
+
     #[test]
     fn original_catalogue_precedes_in_reverse_directory_order() {
         let mut dir = std::env::temp_dir();
