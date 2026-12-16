@@ -93,7 +93,7 @@ IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 
 
 [产品测试](../../../packaging/kernel/wed/tests/integration/product-boot.sh)在 ARM64 virt 上用实际 Filogic 内核和剥离后的模块读取 `/proc/modules`。C 的 `mt7915e` 为 143,360 B，两个 Rust 档均为 147,456 B，多一页。其余五个无线模块大小一致。六种有向配对分别验证错误组合的导入拒绝，正常组合连续三轮加载和卸载。这里没有模拟无线设备，未发生无线设备 probe。`vmlinux` 与 `core.o` 的 `size` 另列在脚本输出，Rust 对象已包含在内核，不能将两者相加。静态段字节数也不能直接折算成启动后可用页数。
 
-同配置 OpenWrt 25.12.6 的 C、等容量 Rust、缩容 Rust 三个 `vmlinux` 的 `size` 合计依次为 14,004,493、14,024,703、14,024,701 B。两档 Rust 的 `core.o` 均为 44,640 B text 和 4 B BSS，独立重编与 Kbuild 的 SHA-256 均为 `1ae2fa95ab8d3b1343697172a88dbe05518f5adc21aaad6c709b7549740f1400`。`checkstack.pl` 识别到的最大单帧是 `wed_debug_memory` 的 320 B。容量差异经 C 边界传入，两个 Rust 对象相同。以上记录对应 `e20cbb715` 的驱动源码。
+同配置 OpenWrt 25.12.6 的 C、等容量 Rust、缩容 Rust 三个 `vmlinux` 的 `size` 合计依次为 14,004,493、14,024,639、14,024,637 B。两档 Rust 的 `core.o` 均为 44,640 B text 和 4 B BSS，独立重编与 Kbuild 的 SHA-256 均为 `1ae2fa95ab8d3b1343697172a88dbe05518f5adc21aaad6c709b7549740f1400`。`checkstack.pl` 识别到的最大单帧是 `wed_debug_memory` 的 320 B。容量差异经 C 边界传入，两个 Rust 对象相同。以上记录对应 `3793c1653` 的驱动源码。移除 TC 全局链表后，两档内核的静态段合计比 `e20cbb715` 各减少 64 B。
 
 ### WO 与 HFO 单列
 

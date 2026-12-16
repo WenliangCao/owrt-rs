@@ -4,6 +4,7 @@
 #include <linux/etherdevice.h>
 #include <linux/module.h>
 #include <net/pkt_cls.h>
+#include <net/netns/generic.h>
 #include "mtk_eth_soc.h"
 #include "mtk_wed.h"
 #include "bridge.h"
@@ -24,6 +25,33 @@ int mtk_flow_offload_cmd(struct mtk_eth *e, struct flow_cls_offload *data, int i
 	return -EOPNOTSUPP;
 }
 
+/* Force both namespace-specific flow_block locks to be held together.
+ * One add and delete per namespace, with no dependency on userspace timing. */
+static DECLARE_WAIT_QUEUE_HEAD(peers);
+static atomic_t arrivals[2] = { ATOMIC_INIT(0), ATOMIC_INIT(0) };
+
+static int parallel_setup(struct net_device *dev, struct flow_block_offload *f)
+{
+	atomic_t *count = &arrivals[f->command == FLOW_BLOCK_UNBIND];
+	struct flow_block_cb *cb;
+	int err;
+
+	atomic_inc(count);
+	wake_up_all(&peers);
+	if (WARN_ON(!wait_event_timeout(peers, atomic_read(count) == 2, 5 * HZ)))
+		return -ETIMEDOUT;
+	err = wed_rs_setup_tc(&wed, dev, TC_SETUP_FT, f);
+	if (WARN_ON(err || !list_is_singular(&f->cb_list)))
+		return err ?: -EINVAL;
+	cb = list_first_entry(&f->cb_list, struct flow_block_cb, list);
+	WARN_ON(cb->cb_ident != dev);
+	if (f->command == FLOW_BLOCK_BIND)
+		WARN_ON(!list_empty(&cb->driver_list) || !cb->cb_priv || cb->refcnt != 1);
+	else
+		WARN_ON(cb->cb_priv || cb->refcnt);
+	return 0;
+}
+
 static int setup(struct net_device *dev, enum tc_setup_type type, void *data)
 {
 	struct flow_block_offload *f = data;
@@ -32,6 +60,8 @@ static int setup(struct net_device *dev, enum tc_setup_type type, void *data)
 
 	if (type != TC_SETUP_FT)
 		return -EOPNOTSUPP;
+	if (!net_eq(dev_net(dev), &init_net))
+		return parallel_setup(dev, f);
 	/* nft may reorder the device set. For the first transaction, use
 	 * arrival order for dispatch and remember it through rollback. */
 	if (!rejected && binds[0] && binds[1]) {
@@ -76,6 +106,49 @@ static const struct net_device_ops ops = {
 	.ndo_start_xmit = drop,
 };
 
+static unsigned int net_id;
+
+static int ns_init(struct net *net)
+{
+	struct net_device **slot, *dev;
+	int err;
+
+	if (net_eq(net, &init_net))
+		return 0;
+	slot = net_generic(net, net_id);
+	dev = alloc_etherdev(0);
+	if (!dev)
+		return -ENOMEM;
+	dev_net_set(dev, net);
+	strscpy(dev->name, "wedpeer");
+	dev->netdev_ops = &ops;
+	eth_hw_addr_random(dev);
+	dev->features |= NETIF_F_HW_TC;
+	err = register_netdev(dev);
+	if (err)
+		free_netdev(dev);
+	else
+		*slot = dev;
+	return err;
+}
+
+static void ns_exit(struct net *net)
+{
+	struct net_device **slot = net_generic(net, net_id);
+
+	if (*slot) {
+		unregister_netdev(*slot);
+		free_netdev(*slot);
+	}
+}
+
+static struct pernet_operations test_ns = {
+	.init = ns_init,
+	.exit = ns_exit,
+	.id = &net_id,
+	.size = sizeof(struct net_device *),
+};
+
 static void remove_ports(unsigned int count)
 {
 	while (count) {
@@ -108,7 +181,9 @@ static int __init tc_init(void)
 			goto fail;
 		}
 	}
-	return 0;
+	err = register_pernet_device(&test_ns);
+	if (!err)
+		return 0;
 fail:
 	remove_ports(i);
 	return err;
@@ -116,6 +191,9 @@ fail:
 
 static void __exit tc_exit(void)
 {
+	unregister_pernet_device(&test_ns);
+	if (!WARN_ON(atomic_read(&arrivals[0]) != 2 || atomic_read(&arrivals[1]) != 2))
+		pr_info("WED-NETNS-PASS\n");
 	remove_ports(ARRAY_SIZE(ports));
 	if (!WARN_ON(!rejected || binds[0] != 3 || binds[1] != 3 ||
 		     unbinds[0] != 3 || unbinds[1] != 3))

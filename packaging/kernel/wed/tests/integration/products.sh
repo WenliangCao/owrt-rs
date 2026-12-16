@@ -26,7 +26,7 @@ for mode in c rust compact; do
             cmp .config "$tmp/openwrt"
             cmp "$linux/.config" "$tmp/linux"
         fi
-        for option in NET_MEDIATEK_SOC_WED NET_MEDIATEK_SOC MODULE_STRIPPED ARM64_4K_PAGES DEBUG_FS; do
+        for option in NET_MEDIATEK_SOC_WED NET_MEDIATEK_SOC MODULE_STRIPPED ARM64_4K_PAGES DEBUG_FS NET_NS; do
             grep -Fxq "CONFIG_$option=y" "$linux/.config"
         done
         # Regenerate only the touched files from the C product. Reject stale

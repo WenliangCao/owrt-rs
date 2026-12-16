@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/mount.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/reboot.h>
@@ -83,6 +84,28 @@ static void nft(const char *command, enum nft_result expected)
 	}
 }
 
+static void parallel_tables(void)
+{
+	pid_t children[2];
+	int status;
+
+	for (int i = 0; i < 2; i++) {
+		children[i] = fork();
+		CHECK(children[i] >= 0);
+		if (!children[i]) {
+			CHECK(!unshare(CLONE_NEWNET));
+			nft("add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; "
+			    "devices = { wedpeer }; flags offload; }", ACCEPT);
+			nft("delete table inet fw4", ACCEPT);
+			_exit(0);
+		}
+	}
+	for (int i = 0; i < 2; i++) {
+		CHECK(waitpid(children[i], &status, 0) == children[i]);
+		CHECK(WIFEXITED(status) && !WEXITSTATUS(status));
+	}
+}
+
 static void flowtables(void)
 {
 	for (int hw = SOFTWARE; hw <= OFFLOAD; hw++) {
@@ -104,6 +127,7 @@ static void flowtables(void)
 	nft("add table inet second; add flowtable inet second ft2 { hook ingress priority 1; "
 	    "devices = { wedtest0, wedtest1 }; flags offload; }", ACCEPT);
 	nft("delete table inet fw4", ACCEPT);
+	parallel_tables();
 	unload("wed_tc");
 	nft("delete table inet second", ACCEPT);
 	puts("WED-FLOWTABLE-PASS");

@@ -84,7 +84,8 @@ END
     fi
     [[ $(grep -Fc WED-FLOWTABLE-PASS messages) == 3 ]]
     [[ $(grep -Fc WED-TC-PASS messages) == 3 ]]
-    grep -E 'WED-(module-bytes|FLOWTABLE-PASS|TC-PASS)' messages
+    [[ $(grep -Fc WED-NETNS-PASS messages) == 3 ]]
+    grep -E 'WED-(module-bytes|FLOWTABLE-PASS|TC-PASS|NETNS-PASS)' messages
 }
 # Exercise every directed cross-profile pairing, including the two Rust builds.
 for tree in "$stock" "$rust" "$compact"; do
