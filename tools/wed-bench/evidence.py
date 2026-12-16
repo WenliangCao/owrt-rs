@@ -21,10 +21,30 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def profile(build):
+    """Expected active geometry from the packaged mt7915e WED import."""
+    if build["ops"] == "mtk_soc_wed_ops":
+        return 1536, 12288, False, False
+    match = re.fullmatch(r"mtk_soc_wed_ops_wed_rs_v2_(512|1024|1536)_(4096|8192|12288)_([01])", build["ops"])
+    require(match, "unknown WED ABI")
+    ring, tail, direct = match.groups()
+    return int(ring), int(tail), direct == "1", True
+
+
+def matches_capacity(build, slots, memory):
+    ring, tail, _, rust = profile(build)
+    if slots != ring or bool(memory) != rust:
+        return False
+    return not rust or (memory.get("rx0_slots") == memory.get("rx1_slots") == ring
+                        and memory.get("rx_init_tail") == tail and memory.get("rx_bm_slots") == 65536
+                        and memory.get("tx_tokens") == 4096 and memory.get("running") == 1)
+
+
 def verify_build(expected, image, observed):
     """Bind the operator's image hash to running kernel notes and installed files."""
     require(expected["image"] == image and re.fullmatch("[0-9a-f]{64}", image), "wrong sysupgrade image")
     require(expected["kernel"] == observed["kernel"], "wrong kernel release")
+    profile(expected)
     for key in BUILD_IDS:
         digest = expected["files"][key]
         require(re.fullmatch("[0-9a-f]{64}", digest) and digest == observed.get(key),
@@ -191,17 +211,8 @@ def forwarding(run, windows, issues):
         if any(len(set(row)) != 1 for row in snapshots):
             issues.append("RX ring capacity differs across WLAN, WED mirror or data ring")
         for row, window in zip(snapshots, windows):
-            memory = window["memory"]
-            if memory:
-                # All AX3000T candidates publish the negotiated geometry. The
-                # stock driver lacks this file and only programs 1536 slots.
-                if (row[0] not in (512, 1024, 1536) or memory.get("rx0_slots") != row[0]
-                        or memory.get("rx1_slots") != row[0] or memory.get("rx_bm_slots") != 65536
-                        or memory.get("rx_init_tail") not in (4096, 8192, 12288)
-                        or memory.get("tx_tokens") != 4096 or memory.get("running") != 1):
-                    issues.append("AX3000T allocation and programmed capacity mismatch")
-            elif row[0] != 1536:
-                issues.append("nonstandard RX ring without WED capacity report")
+            if not matches_capacity(run["identity"], row[0], window["memory"]):
+                issues.append("AX3000T allocation and programmed capacity mismatch")
         if len({tuple(row) for row in snapshots}) != 1:
             issues.append("RX ring capacity changed during capture")
         for direction, keys in [("up", ["WED_RTQM_Q2B_MIB"]),
@@ -324,7 +335,7 @@ def identity(run):
     before = run["before"]
     snapshot = run["load"][flow_times(run["plan"]["seconds"])[0]]
     memory = snapshot["memory"]
-    return dict(sha256=run["image"], kernel=before["kernel"], wed=before["wed"], hfo=before["hfo"],
+    return dict(sha256=run["image"], ops=run["identity"]["ops"], kernel=before["kernel"], wed=before["wed"], hfo=before["hfo"],
                 files={k: before.get(k) for k in BUILD_IDS}, rx_cnt=snapshot.get(RX_RING_REGS[0]),
                 capacity={k: memory.get(k) for k in CAPACITY})
 
@@ -333,7 +344,7 @@ def windows(runs, controls, factorial=False):
     require(runs and len(runs) % 4 == 0, "expected complete four-window blocks")
     require(all(r["plan"] == runs[0]["plan"] and r["traffic"]["version"] == runs[0]["traffic"]["version"]
                 for r in runs), "mixed test plans or iperf3 versions")
-    identities, boots, ends, results = {}, {}, {}, []
+    identities, builds, boots, ends, results = {}, {}, {}, {}, []
     for index, run in enumerate(runs):
         before = run["before"]
         arm = "ABBA"[index % 4]
@@ -343,7 +354,8 @@ def windows(runs, controls, factorial=False):
         image = identity(run)
         require(identities.setdefault(arm, image) == image, "mixed images or switches within arm")
         boot = before["boot"]
-        installed = (run["image"], before["kernel"], before.get("notes"))
+        require(builds.setdefault(run["image"], run["identity"]) == run["identity"], "different manifests for one image")
+        installed = run["image"]
         require(boots.setdefault(boot, installed) == installed, "different images within one boot")
         require(run["idle"][0]["uptime"] > ends.get(boot, -1), "overlapping or reordered runs")
         ends[boot] = run["cool"][-1]["uptime"]
@@ -355,7 +367,7 @@ def factors(runs):
     """Within-image WED/HFO contrasts. Each block has one window per cell."""
     cells, results = windows(runs, controls=True, factorial=True)
     require(set(cells) == {"00", "01", "10", "11"}, "missing WED/HFO cell")
-    for key in ("sha256", "kernel", "files"):
+    for key in ("sha256", "ops", "kernel", "files"):
         require(all(cell[key] == cells["00"][key] for cell in cells.values()), "mixed builds in switch experiment")
     for key in ("rx_cnt", "capacity"):
         require(cells["10"][key] == cells["11"][key], "WED capacity changed with HFO")

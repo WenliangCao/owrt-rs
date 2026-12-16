@@ -11,13 +11,14 @@ import subprocess
 import sys
 
 from bench import metadata
-from evidence import BUILD_IDS, require, sample, verify_build
+from evidence import BUILD_IDS, matches_capacity, profile, require, sample, verify_build
 
 
-def analyze(text):
+def analyze(text, identity, image):
     before, system, raw, after, end = text.split("END\n")
     require(not end, "unexpected observer output")
     start, stop = metadata(before), metadata(after)
+    verify_build(identity, image, start)
     for key in ("boot", "kernel", "wed", "hfo", "first", "alerts", "taint", *BUILD_IDS):
         require(start.get(key) == stop.get(key), f"{key} changed during snapshot")
     require(start["wed"] in ("Y", "N") and start["hfo"] in ("0", "1"), "unknown offload state")
@@ -60,15 +61,13 @@ def analyze(text):
     capacity = counters["memory"]
     if start["wed"] == "N":
         require(not live and not capacity and slots == 3072, "unexpected WED state in software control")
-    elif not capacity:
-        require(live and slots == 3072 and rx["rx_token_limit"] == 15360 and not rx["rx_token_direct_count"],
-                "missing WED capacity or inactive stock RX")
     else:
-        require(live and capacity["running"] == 1 and capacity["tx_tokens"] == 4096
-                and capacity["rx_bm_slots"] == 65536 and capacity["rx_init_tail"] in (4096, 8192, 12288)
-                and capacity["rx_init_tail"] + slots == rx["rx_token_limit"]
-                and capacity["rx0_slots"] == capacity["rx1_slots"] == slots // 2,
-                "mt76 and WED capacity disagree")
+        _, tail, direct, _ = profile(identity)
+        require(live and matches_capacity(identity, slots // 2, capacity)
+                and tail + slots == rx["rx_token_limit"], "mt76 and WED capacity disagree")
+        require((direct and rx["rx_token_direct_count"] == live and not entries)
+                or (not direct and not rx["rx_token_direct_count"] and entries == slots * 40),
+                "unexpected WED token or slot layout")
     return dict(before=start, after=stop, system=counters, rx=rx, live_tokens=live,
                 mapped_data_kib=pages * 4, token_pages=token_pages, cached_pages=cached,
                 single_token_pages=2 * token_pages - live, paired_token_pages=live - token_pages,
@@ -93,8 +92,7 @@ def main():
         text = subprocess.check_output(["ssh", "-T", "-oBatchMode=yes", "-oConnectTimeout=10", "--",
                                         args.router, command], text=True, timeout=30,
                                        input="metadata\nsnapshot\nmetadata\n")
-        report = analyze(text)
-        verify_build(identity, args.image, report["before"])
+        report = analyze(text, identity, args.image)
         report.update(image=args.image, identity=identity)
         json.dump(report, out, allow_nan=False, indent=2)
     print(report["live_tokens"], "live tokens,", report["mapped_data_kib"], "KiB mapped RX data")

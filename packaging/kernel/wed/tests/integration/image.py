@@ -81,7 +81,7 @@ def unpack(host, image, out):
         print(digest(file), file.name)
 
 
-def write_identity(image, out, notes):
+def write_identity(image, out, notes, ops):
     modules = out / 'fs/lib/modules/6.12.112'
     files = {'notes': notes}
     for name in ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko'):
@@ -100,7 +100,9 @@ def write_identity(image, out, notes):
         file = board / key
         file.write_bytes(bytes(int(x, 16) for x in raw.split()))
         files[key] = digest(file)
-    identity = dict(image=digest(image), kernel='6.12.112', files=files)
+    imports = subprocess.check_output(['nm', '-u', modules / 'mt7915e.ko'], text=True).splitlines()
+    check([s.split()[-1] for s in imports if ' mtk_soc_wed_ops' in s], [ops], 'mt7915e WED import')
+    identity = dict(image=digest(image), ops=ops, kernel='6.12.112', files=files)
     (out / 'identity.json').write_text(json.dumps(identity, indent=2) + '\n')
 
 
@@ -110,7 +112,7 @@ def main(tree, out, ops, release=None):
         image = Path(release)
         check(digest(image), RELEASE, 'v0.4.1')
         unpack(host, image, out)
-        write_identity(image, out, RELEASE_NOTES)
+        write_identity(image, out, RELEASE_NOTES, 'mtk_soc_wed_ops')
         return
     prefix = tree / 'bin/targets/mediatek/filogic' / f'openwrt-mediatek-filogic-{BOARD}'
     image = Path(f'{prefix}-squashfs-sysupgrade.bin')
@@ -146,7 +148,7 @@ def main(tree, out, ops, release=None):
     subprocess.run([objcopy, '-j', '.notes', '-O', 'binary', elf, notes], check=True)
     if not notes.stat().st_size:
         raise SystemExit('missing kernel notes')
-    write_identity(image, out, digest(notes))
+    write_identity(image, out, digest(notes), ops)
     print('WED-IMAGE-PASS', ops)
 
 

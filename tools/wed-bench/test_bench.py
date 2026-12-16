@@ -26,8 +26,12 @@ UP = f"000ab IPv4 orig={CLIENT}->{SERVER} new={NAT}->{SERVER} ib1=20400005 ib2=0
 DOWN = f"000ff IPv4 orig={SERVER}->{NAT} new={SERVER}->{CLIENT} ib1=20400006 ib2=00fa910c"
 
 
-def identity():
-    return dict(image="f" * 64, kernel="6.12.112",
+STOCK = "mtk_soc_wed_ops"
+COMPACT = "mtk_soc_wed_ops_wed_rs_v2_512_4096_1"
+
+
+def identity(ops="mtk_soc_wed_ops_wed_rs_v2_1536_12288_0"):
+    return dict(image="f" * 64, ops=ops, kernel="6.12.112",
                 files={name: sha256((name + "\n").encode()).hexdigest() for name in BUILD_IDS})
 
 
@@ -243,17 +247,38 @@ class Replay(unittest.TestCase):
         self.assertTrue(summarize(run)["issues"])
         for index in (2, 4, 6):
             run["load"][index]["memory"].update(rx0_slots=512, rx1_slots=512, rx_init_tail=4096)
+        self.assertTrue(summarize(run)["issues"])
+        run["identity"] = identity(COMPACT)
         self.assertFalse(summarize(run)["issues"])
         for index in (2, 4, 6):
             run["load"][index]["memory"].clear()
         self.assertTrue(summarize(run)["issues"])
         for index in (2, 4, 6):
             run["load"][index].update(dict.fromkeys(RX_RING_REGS, 1536))
+        self.assertTrue(summarize(run)["issues"])
+        run["identity"] = identity(STOCK)
         self.assertFalse(summarize(run)["issues"])
         run = synthetic()
         run["load"][4].pop("WPDMA_RX1_CNT")
         with self.assertRaises(KeyError):
             summarize(run)
+
+    def test_reject_foreign_layout_and_missing_rust_capacity(self):
+        run = synthetic()
+        run["identity"] = identity("mtk_soc_wed_ops_wed_rs_v2_1536_8192_0")
+        self.assertTrue(summarize(run)["issues"])
+        run["identity"] = identity()
+        for t in (2, 4, 6):
+            run["load"][t]["memory"].clear()
+        self.assertTrue(summarize(run)["issues"])
+        run["identity"] = identity("unknown")
+        with self.assertRaisesRegex(ValueError, "unknown WED ABI"):
+            summarize(run)
+        runs = [synthetic(boot=boot) for boot in "abcd"]
+        for r in runs[1:3]:
+            r["identity"] = identity("mtk_soc_wed_ops_wed_rs_v2_1536_12288_1")
+        with self.assertRaisesRegex(ValueError, "different manifests"):
+            compare(runs)
 
     def test_setup_boundary(self):
         run = synthetic()
@@ -422,7 +447,12 @@ class Observer(unittest.TestCase):
                 path.write_text(data)
             text = subprocess.check_output(["busybox", "ash", "-c", script, "sh", ""],
                                            input="metadata\nsnapshot\nmetadata\n", text=True)
-            report = snapshot.analyze(text)
+            def analyze(raw, ops=COMPACT):
+                return snapshot.analyze(raw, identity(ops), "f" * 64)
+
+            with self.assertRaisesRegex(ValueError, "slot layout"):
+                analyze(text, COMPACT[:-1] + "0")
+            report = analyze(text)
             self.assertEqual(report["live_tokens"], 5118)
             self.assertEqual(report["mapped_data_kib"], 10240)
             self.assertEqual(report["descriptor_bytes"], 16384)
@@ -435,7 +465,7 @@ class Observer(unittest.TestCase):
                       .replace("rx1_page_pool_recycled 0", "rx1_page_pool_recycled 15")
                       .replace("rx1_page_pool_alloc_cache 0", "rx1_page_pool_alloc_cache 16")
                       .replace("rx_token_pages 2560", "rx_token_pages 3584"))
-            report = snapshot.analyze(spread)
+            report = analyze(spread)
             self.assertEqual(report["single_token_pages"], 2050)
             self.assertEqual(report["paired_token_pages"], 1534)
             self.assertEqual(report["cached_pages"], 31)
@@ -444,26 +474,26 @@ class Observer(unittest.TestCase):
                         text.replace("rx0_page_pool_recycled 0", "rx0_page_pool_recycled 1"),
                         spread.replace("rx1_page_pool_size 256", "rx1_page_pool_size 14")):
                 with self.assertRaises(ValueError):
-                    snapshot.analyze(bad)
+                    analyze(bad)
             for field in ("rx0_page_pool_dma_pages 2304", "rx_token_limit 5120", "rx1_ring_slots 512",
                           "memory tx_tokens 4096", "rx0_desc_bytes 8192"):
                 with self.assertRaises(ValueError):
-                    snapshot.analyze(text.replace(field, field + "0"))
+                    analyze(text.replace(field, field + "0"))
 
             for bad in (text.replace("wed Y", "wed N"), text.replace("direct_count 5118", "direct_count 0"),
                         text.replace("memory ", ""), text.replace("hfo 1", "hfo 0", 1)):
                 with self.assertRaises(ValueError):
-                    snapshot.analyze(bad)
+                    analyze(bad)
             stock = text.replace("".join(f"memory {line}\n" for line in capacity.splitlines()), "")
             stock = (stock.replace("slots 512", "slots 1536").replace("limit 5120", "limit 15360")
                      .replace("desc_bytes 8192", "desc_bytes 24576").replace("entry_requested_bytes 0", "entry_requested_bytes 61440")
                      .replace("direct_count 5118", "direct_count 0").replace("rxwi_count 0", "rxwi_count 5000")
                      .replace("rxwi_bytes 0", "rxwi_bytes 320000"))
-            self.assertEqual(snapshot.analyze(stock)["rxwi_allocated_bytes"], 320000)
+            self.assertEqual(analyze(stock, STOCK)["rxwi_allocated_bytes"], 320000)
             control = (stock.replace("wed Y", "wed N").replace("rxwi_count 5000", "rxwi_count 0")
                        .replace("rxwi_bytes 320000", "rxwi_bytes 0").replace("limit 15360", "limit 0")
                        .replace("rx_token_pages 2560", "rx_token_pages 0"))
-            self.assertEqual(snapshot.analyze(control)["live_tokens"], 0)
+            self.assertEqual(analyze(control, STOCK)["live_tokens"], 0)
 
     def test_busybox(self):
         with tempfile.TemporaryDirectory() as tmp:
