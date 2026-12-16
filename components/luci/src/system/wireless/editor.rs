@@ -167,9 +167,11 @@ impl Dialog<'_> {
                 );
             }
         }
+        // Preserve all three text runs preceding the power value. Joining
+        // the translated label and separators shifts the italic unknown marker.
         let _ = write!(
             out,
-            r#"</select><span> - {}: <span>{power}</span>{extra}</span></div><div class="cbi-value-description">{}</div></div></div>"#,
+            r#"</select><span> - <!---->{}<!---->: <span>{power}</span>{extra}</span></div><div class="cbi-value-description">{}</div></div></div>"#,
             p.t("Current power"),
             f.help
         );

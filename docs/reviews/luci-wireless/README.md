@@ -1,5 +1,7 @@
 # 网络 → 无线
 
+[复验：离线编辑、二维码、逐帧差异和剥离组 42 个入口](verification/README.md)
+
 [决策](../../decisions/0095-luci-wireless.md) · [页面](screens.csv) ·
 [会话读回](journal.csv) · [请求](http.csv) · [直接重放](direct.csv) ·
 [权限](boundary.csv) · [菜单](menu.csv) · [体积](size.csv) · [产物](assets.csv)

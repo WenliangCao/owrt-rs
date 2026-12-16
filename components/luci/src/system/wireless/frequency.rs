@@ -250,6 +250,30 @@ mod tests {
     use super::*;
     use crate::bus::object;
     #[test]
+    fn an_unavailable_radio_neither_resets_nor_accepts_a_channel() {
+        let spectrum = Spectrum::new(&Json::Null, &Json::Null, &[]);
+        let row = object([
+            ("band", string("5g")),
+            ("channel", string("40")),
+            ("htmode", string("HE80")),
+        ]);
+        for (band, chan, width, ok) in [
+            ("", "", "", true),
+            ("", "40", "", false),
+            ("5g", "40", "HE80", false),
+        ] {
+            let values = object([
+                ("_mode", string("")),
+                ("band", string(band)),
+                ("channel", string(chan)),
+                ("htmode", string(width)),
+            ]);
+            let mut delta = Delta::default();
+            assert_eq!(spectrum.plan(&row, &values, &mut delta).is_ok(), ok);
+            assert!(delta.set.is_empty() && delta.remove.is_empty());
+        }
+    }
+    #[test]
     fn channels_are_validated_in_the_chosen_mode_and_band() {
         let hw = object([
             ("hwmodes", Json::Array(vec![string("g"), string("ax")])),

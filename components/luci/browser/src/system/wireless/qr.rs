@@ -53,13 +53,19 @@ pub(super) fn icon(panel: &Element) -> Result<(), JsValue> {
 pub(super) fn draw(panel: &Element) -> Result<(), JsValue> {
     let code = child(panel, ".qr-code-display .qr-code")?;
     let ecc = value(&child(panel, "[data-name=ecc] select")?)?;
-    if code.get_attribute("data-ecc").as_deref() == Some(ecc.as_str()) {
+    let previous = code.get_attribute("data-ecc");
+    if previous.as_deref() == Some(ecc.as_str()) {
         return Ok(());
     }
     let level = Level::parse(&ecc).ok_or(JsValue::NULL)?;
     let text = child(panel, ".wifi-qr-code-content")?;
     let content = text.text_content().ok_or(JsValue::NULL)?;
     code.set_inner_html(&svg(&content, level, 4).ok_or(JsValue::NULL)?);
+    // The first SVG has intrinsic dimensions; the handler scales each
+    // newly rendered code to the available width after an ECC change.
+    if previous.is_some() {
+        child(&code, "svg")?.set_attribute("style", "width: 100%; height: auto;")?;
+    }
     // Only a new QR render invalidates the previous text selection.
     text.set_text_content(Some(&content));
     code.set_attribute("data-ecc", &ecc)

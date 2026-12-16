@@ -21,7 +21,7 @@
 | DHCP | [详细记录](../luci-dhcp/README.md) | [0092](../../decisions/0092-luci-dhcp.md) |
 | 管理连接 | [详细记录](../luci-peer/README.md) | [0093](../../decisions/0093-luci-peer.md) |
 | 网络接口 | [详细记录](../luci-interfaces/README.md) | [0094](../../decisions/0094-luci-interfaces.md) |
-| 无线网络 | [详细记录](../luci-wireless/README.md) | [0095](../../decisions/0095-luci-wireless.md) |
+| 无线网络 | [首批](../luci-wireless/README.md) · [复验和 42 个入口](../luci-wireless/verification/README.md) | [0095](../../decisions/0095-luci-wireless.md) |
 
 ## 原有验收索引
 

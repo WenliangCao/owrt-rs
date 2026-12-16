@@ -110,6 +110,8 @@ impl<'a> Input<'a> {
                     delta.change("wds", row.get("wds"), wd.map(|_| string("1")));
                     value = Some(string(wd.unwrap_or(raw)));
                 }
+                // Disabled means absent, not an explicit option with value "0".
+                "time_advertisement" if raw == "0" => value = None,
                 "ieee80211w" if raw == protected_default(self.get("encryption").unwrap_or("")) => {
                     value = None
                 }
@@ -366,6 +368,55 @@ mod tests {
     use owrt_ubus::json::parse;
     fn json(raw: &str) -> Json {
         parse(raw).unwrap()
+    }
+    #[test]
+    fn disabling_time_advertisement_removes_it_without_creating_a_default() {
+        use crate::system::control::field;
+        let key = "time_advertisement";
+        let tab = Tab {
+            name: "roaming",
+            title: "Roaming",
+            fields: vec![field(
+                key,
+                key,
+                Control::Select(vec![
+                    ("0".into(), "Disabled".into()),
+                    ("2".into(), "Enabled".into()),
+                ]),
+            )],
+        };
+        let absent = json("{}");
+        let enabled = object([(key, string("2"))]);
+        for (row, raw, set, remove) in [
+            (&absent, "0", false, false),
+            (&enabled, "0", false, true),
+            (&enabled, "2", false, false),
+            (&absent, "2", true, false),
+            (&absent, "1", false, false),
+        ] {
+            let body = Json::Array(vec![absent.clone(), object([(key, string(raw))])]);
+            let mut delta = Delta::default();
+            let result = Input::read(&body).unwrap().parse(
+                std::slice::from_ref(&tab),
+                false,
+                row,
+                &mut delta,
+                |_, _| Err(Status::Bad),
+            );
+            assert_eq!(result.is_ok(), raw != "1");
+            assert_eq!(
+                delta.set,
+                if set {
+                    vec![(key.into(), string("2"))]
+                } else {
+                    vec![]
+                }
+            );
+            assert_eq!(
+                delta.remove,
+                if remove { vec![string(key)] } else { vec![] }
+            );
+        }
     }
     #[test]
     fn cipher_and_key_are_owned_by_one_setting() {

@@ -358,7 +358,7 @@ field("country","Country Code",if countries.is_empty(){Text}else{Select(countrie
 ]};
         let radio_advanced=Tab{name:"advanced",title:"Advanced Settings",fields:vec![
 field("cell_density","Coverage cell density",Select(r.options(&[("0","Disabled"),("1","Normal"),("2","High"),("3","Very High")]))).help(r.tr("Configures data rates based on the coverage cell density. Normal configures basic rates to 6, 12, 24 Mbps if legacy 802.11b rates are not used else to 5.5, 11 Mbps. High configures basic rates to 12, 24 Mbps if legacy 802.11b rates are not used else to the 11 Mbps rate. Very High configures 24 Mbps as the basic rate. Supported rates lower than the minimum basic rate are not offered.")),
-field("distance","Distance Optimization",Text).help(r.tr("Distance to farthest network member in meters. Set only for distances above one kilometer; otherwise it is harmful.")).hint(p.lang.tr("auto")),
+field("distance","Distance Optimization",Text).help(r.tr("Distance to farthest network member in meters. Set only for distances above one kilometer; otherwise it is harmful.")).hint("auto"),
 field("frag","Fragmentation Threshold",Text).hint(p.lang.tr("off")),
 field("rts","RTS/CTS Threshold",Text).hint(p.lang.tr("off")),
 field("noscan","Force 40MHz mode",Flag).help(r.tr("Always use 40MHz channels even if the secondary channel overlaps. Using this option does not comply with IEEE 802.11n-2009!")),

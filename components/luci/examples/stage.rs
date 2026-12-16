@@ -8,7 +8,7 @@
 mod assets;
 use std::fs;
 use std::io::{self, Error};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
 fn auto_colors(css: &str) -> io::Result<String> {
@@ -71,21 +71,39 @@ fn main() -> io::Result<()> {
     if !wasm.starts_with(b"\0asm\x01\0\0\0") || !js.contains("luci_bg.wasm") {
         return Err(Error::other("expected wasm-bindgen --target web output"));
     }
-    fs::create_dir(output)?;
+    stage(output, &elf, colors.as_bytes(), js.as_bytes(), &wasm)
+}
+
+// The staging container is private. Its children are the installed paths:
+// uHTTPd checks the other-read bit even when it can read a file itself.
+// Do not let the CI user's umask determine whether a browser can start.
+fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::Result<()> {
+    fs::DirBuilder::new().mode(0o700).create(output)?;
     fs::set_permissions(output, fs::Permissions::from_mode(0o700))?;
-    let cgi = output.join("www/cgi-bin");
-    let assets = output.join("www/luci-static/rs");
-    fs::create_dir_all(&cgi)?;
-    fs::create_dir_all(&assets)?;
-    fs::write(assets.join("auto.css"), colors)?;
-    fs::write(assets.join("luci.js"), js)?;
-    fs::write(assets.join("luci_bg.wasm"), wasm)?;
-    fs::write(cgi.join("luci"), elf)?;
-    fs::set_permissions(cgi.join("luci"), fs::Permissions::from_mode(0o755))?;
+    for dir in [
+        "www",
+        "www/cgi-bin",
+        "www/luci-static",
+        "www/luci-static/rs",
+        "usr",
+        "usr/libexec",
+    ] {
+        let path = output.join(dir);
+        fs::create_dir(&path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    let cgi = output.join("www/cgi-bin/luci");
+    fs::write(&cgi, elf)?;
+    fs::set_permissions(&cgi, fs::Permissions::from_mode(0o755))?;
     let helpers = output.join("usr/libexec");
-    fs::create_dir_all(&helpers)?;
     for name in ["syslog-wrapper", "package-manager-call", "luci-peeraddr"] {
-        fs::hard_link(cgi.join("luci"), helpers.join(name))?;
+        fs::hard_link(&cgi, helpers.join(name))?;
+    }
+    let assets = output.join("www/luci-static/rs");
+    for (name, contents) in [("auto.css", css), ("luci.js", js), ("luci_bg.wasm", wasm)] {
+        let path = assets.join(name);
+        fs::write(&path, contents)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
     }
     Ok(())
 }
@@ -93,6 +111,42 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_install_tree_is_public_and_assets_are_not_executable() -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+
+        let output = std::env::temp_dir().join(format!("owrt-luci-stage-{}", std::process::id()));
+        stage(&output, b"cgi", b"css", b"js", b"wasm")?;
+        let mode = |path: &str| -> io::Result<u32> {
+            Ok(output.join(path).symlink_metadata()?.mode() & 0o7777)
+        };
+        assert_eq!(mode("")?, 0o700);
+        for dir in [
+            "www",
+            "www/cgi-bin",
+            "www/luci-static",
+            "www/luci-static/rs",
+            "usr",
+            "usr/libexec",
+        ] {
+            assert_eq!(mode(dir)?, 0o755, "{dir}");
+        }
+        let entry = "www/cgi-bin/luci";
+        assert_eq!(mode(entry)?, 0o755);
+        assert_eq!(fs::metadata(output.join(entry))?.nlink(), 4);
+        for file in ["auto.css", "luci.js", "luci_bg.wasm"] {
+            assert_eq!(
+                mode(&format!("www/luci-static/rs/{file}"))?,
+                0o644,
+                "{file}"
+            );
+        }
+        let err = stage(&output, b"", b"", b"", b"").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(output.join(entry))?, b"cgi");
+        fs::remove_dir_all(output)
+    }
+
     #[test]
     fn exactly_one_matching_asset_release() {
         let record = format!("P:luci-base\nV:{}\n", assets::VERSION);

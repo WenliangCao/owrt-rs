@@ -19,7 +19,7 @@ pub(super) fn template(p: &Page, out: &mut String) {
         out,
         r#"<template id="wireless-scan"><div role="dialog" aria-modal="true" class="modal wireless-scan" style="max-width:90%;max-height:none"><h4>{}</h4><table class="table" data-empty="{}"><tbody><tr class="tr table-titles">"#,
         p.t("Join Network: Wireless Scan"),
-        p.t("No data")
+        escape(p.lang.context("No data", "empty table placeholder"))
     );
     for (class, title) in [
         ("col-2 middle center", "Signal"),

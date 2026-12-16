@@ -152,11 +152,10 @@ impl View<'_> {
                 r#"</tbody></table></div></div><div class="cbi-section"><h3>{}</h3><table class="table assoclist" id="wifi_assoclist_table">{stations}</table></div>"#,
                 p.t("Associated Stations")
             );
-            save_actions(p, disabled(self.write), &mut out);
             super::scan::template(p, &mut out);
-            out += "</div>";
         }
-        out += "</div>";
+        save_actions(p, disabled(self.write), &mut out);
+        out += "</div></div>";
         out
     }
 }
