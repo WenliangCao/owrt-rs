@@ -57,7 +57,8 @@ static unsigned int field(FILE *file, const char *expected)
 	return n;
 }
 
-static void snapshot(unsigned int ring, unsigned int n, unsigned int pages)
+static void snapshot(unsigned int ring, unsigned int n, unsigned int pages,
+		     unsigned int extra_pages)
 {
 	unsigned int live = n ? n + 2 * ring - 2 : 0;
 	int direct = n && enabled("/sys/module/wed_rx_test/parameters/direct");
@@ -70,6 +71,7 @@ static void snapshot(unsigned int ring, unsigned int n, unsigned int pages)
 	CHECK(field(file, "rx_token_rxwi_count") == (direct ? 0 : live));
 	CHECK(field(file, "rx_token_rxwi_bytes") == (direct ? 0 : live * 64));
 	CHECK(field(file, "rx_token_direct_count") == (direct ? live : 0));
+	CHECK(field(file, "rx_token_pages") == (n ? pages : 0));
 	CHECK(!field(file, "rxwi_cache_count"));
 	CHECK(!field(file, "rxwi_cache_bytes"));
 	for (int i = 0; i < 2; i++) {
@@ -84,8 +86,10 @@ static void snapshot(unsigned int ring, unsigned int n, unsigned int pages)
 		released = RX("page_pool_release");
 		CHECK(RX("page_pool_inflight") == held - released);
 		mapped = RX("page_pool_dma_pages");
-		CHECK(mapped == held - released && mapped == (ring + (i ? 0 : n)) / 2);
-		CHECK(RX("page_pool_alloc_cache") <= mapped);
+		CHECK(mapped == held - released);
+		CHECK(mapped == (ring + (i ? 0 : n)) / 2 + (i ? extra_pages : 0));
+		CHECK(!RX("page_pool_alloc_cache"));
+		CHECK(!RX("page_pool_recycled"));
 		total += mapped;
 #undef RX
 	}
@@ -109,7 +113,7 @@ static void test(unsigned int ring, unsigned int n, int coherent, enum workload 
 	CHECK(!close(fd));
 	patched = enabled("/sys/module/wed_rx_test/parameters/cleanup");
 	action("post");
-	snapshot(ring, n, mappings() - baseline - (n ? 3 : 2));
+	snapshot(ring, n, mappings() - baseline - (n ? 3 : 2), 0);
 	if (!n) {
 		CHECK(mappings() == baseline + 2 + pages);
 		action("detach");
@@ -126,13 +130,14 @@ static void test(unsigned int ring, unsigned int n, int coherent, enum workload 
 		unsigned int held, drained;
 
 		action("deliver");
+		snapshot(ring, n, pages + n / 4, n / 4);
 		CHECK(mappings() == baseline + 3 + pages + n / 4);
 		action("reset");
 		held = mappings() - baseline - 3;
 		CHECK(held >= n / 2 && held <= n / 2 + 2 * 321);
 		action("drain");
 		drained = mappings() - baseline - 3;
-		CHECK(drained <= 2 * 321);
+		CHECK(drained == 2 * (256 + 1));
 		printf("WED RX held skbs=%u pages %u -> %u -> %u -> %u\n",
 		       n / 2, pages, pages + n / 4, held, drained);
 	} else if (mode == DROP) {
@@ -140,6 +145,7 @@ static void test(unsigned int ring, unsigned int n, int coherent, enum workload 
 		unsigned int first, last;
 
 		action("split");
+		snapshot(ring, n, pages + (repost ? 0 : n / 4), repost ? 0 : n / 4);
 		first = mappings() - baseline - 3;
 		CHECK(first == pages + (repost ? 0 : n / 4));
 		action("repeat");

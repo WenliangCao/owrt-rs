@@ -31,7 +31,7 @@ def analyze(text):
         rx[key] = int(value)
     live = rx["rx_token_rxwi_count"] + rx["rx_token_direct_count"]
     require(live <= rx["rx_token_limit"], "token count exceeds ID space")
-    pages = slots = desc = entries = 0
+    pages = slots = desc = entries = cached = 0
     for index in range(2):
         prefix = f"rx{index}_"
         ring = rx[prefix + "ring_slots"]
@@ -47,10 +47,16 @@ def analyze(text):
         balance = (rx[pool + "hold"] - rx[pool + "release"]) % 2**32
         require(balance == rx[pool + "inflight"] == mapped and rx[pool + "alloc_cache"] <= mapped,
                 "page counters disagree, retry after traffic stops")
+        recycled = rx[pool + "recycled"]
+        available = recycled + rx[pool + "alloc_cache"]
+        require(recycled <= rx[pool + "size"] and available <= mapped, "impossible pool cache size")
+        cached += available
         pages += mapped
     require(rx["rx0_ring_slots"] == rx["rx1_ring_slots"],
             "inconsistent RX geometry")
-    require(live <= pages * 2, "more live 2 KiB fragments than mapped space")
+    token_pages = rx["rx_token_pages"]
+    require(token_pages <= live <= 2 * token_pages and token_pages + cached <= pages,
+            "live fragments and caches do not fit the mapped pages")
     capacity = counters["memory"]
     if start["wed"] == "N":
         require(not live and not capacity and slots == 3072, "unexpected WED state in software control")
@@ -64,7 +70,10 @@ def analyze(text):
                 and capacity["rx0_slots"] == capacity["rx1_slots"] == slots // 2,
                 "mt76 and WED capacity disagree")
     return dict(before=start, after=stop, system=counters, rx=rx, live_tokens=live,
-                mapped_data_kib=pages * 4, descriptor_bytes=desc, entry_requested_bytes=entries,
+                mapped_data_kib=pages * 4, token_pages=token_pages, cached_pages=cached,
+                single_token_pages=2 * token_pages - live, paired_token_pages=live - token_pages,
+                unattributed_pages=pages - token_pages - cached,
+                descriptor_bytes=desc, entry_requested_bytes=entries,
                 rxwi_allocated_bytes=rx["rx_token_rxwi_bytes"] + rx["rxwi_cache_bytes"])
 
 

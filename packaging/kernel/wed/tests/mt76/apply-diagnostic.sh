@@ -10,6 +10,8 @@ check() {
     tree=$(cd "$1" && pwd)
     source=$tree/debugfs.c
     if [ -r "$source" ] && grep -q 'mt76 RX memory snapshot' "$source"; then
+        # Reject stale readers, including versions missing occupancy fields.
+        patch --quiet --batch --dry-run --reverse --force --fuzz=0 -d "$tree" -p1 < "$patch_file"
         return
     fi
     [ -r "$source" ] || { echo "missing mt76 source: $source" >&2; exit 1; }

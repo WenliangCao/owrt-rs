@@ -309,12 +309,12 @@ class Observer(unittest.TestCase):
             capacity = "running 1\nrx_init_tail 4096\nrx0_slots 512\nrx1_slots 512\ntx_tokens 4096\nrx_bm_slots 65536\n"
             (debug / "wed0/memory").write_text(capacity)
             data = ("rx_token_limit 5120\nrx_token_rxwi_count 0\nrx_token_rxwi_bytes 0\n"
-                    "rx_token_direct_count 5118\nrxwi_cache_count 0\nrxwi_cache_bytes 0\n")
+                    "rx_token_direct_count 5118\nrx_token_pages 2560\nrxwi_cache_count 0\nrxwi_cache_bytes 0\n")
             for index, pages in enumerate((2304, 256)):
                 for key, value in dict(ring_slots=512, queued=511, desc_bytes=8192, entry_requested_bytes=0,
                                        page_pool_size=256, page_pool_hold=pages - 1, page_pool_release=2**32 - 1,
                                        page_pool_inflight=pages, page_pool_dma_pages=pages,
-                                       page_pool_alloc_cache=0).items():
+                                       page_pool_alloc_cache=0, page_pool_recycled=0).items():
                     data += f"rx{index}_{key} {value}\n"
             for phy in ("phy0", "phy1"):
                 path = debug / "ieee80211" / phy / "mt76/rx-memory"
@@ -326,6 +326,25 @@ class Observer(unittest.TestCase):
             self.assertEqual(report["live_tokens"], 5118)
             self.assertEqual(report["mapped_data_kib"], 10240)
             self.assertEqual(report["descriptor_bytes"], 16384)
+            self.assertEqual(report["paired_token_pages"], 2558)
+            self.assertEqual(report["single_token_pages"], 2)
+            self.assertEqual(report["unattributed_pages"], 0)
+            spread = (text.replace("rx1_page_pool_dma_pages 256", "rx1_page_pool_dma_pages 1312")
+                      .replace("rx1_page_pool_inflight 256", "rx1_page_pool_inflight 1312")
+                      .replace("rx1_page_pool_hold 255", "rx1_page_pool_hold 1311")
+                      .replace("rx1_page_pool_recycled 0", "rx1_page_pool_recycled 15")
+                      .replace("rx1_page_pool_alloc_cache 0", "rx1_page_pool_alloc_cache 16")
+                      .replace("rx_token_pages 2560", "rx_token_pages 3584"))
+            report = snapshot.analyze(spread)
+            self.assertEqual(report["single_token_pages"], 2050)
+            self.assertEqual(report["paired_token_pages"], 1534)
+            self.assertEqual(report["cached_pages"], 31)
+            self.assertEqual(report["unattributed_pages"], 1)
+            for bad in (text.replace("rx_token_pages 2560", "rx_token_pages 2558"),
+                        text.replace("rx0_page_pool_recycled 0", "rx0_page_pool_recycled 1"),
+                        spread.replace("rx1_page_pool_size 256", "rx1_page_pool_size 14")):
+                with self.assertRaises(ValueError):
+                    snapshot.analyze(bad)
             for field in ("rx0_page_pool_dma_pages 2304", "rx_token_limit 5120", "rx1_ring_slots 512",
                           "memory tx_tokens 4096", "rx0_desc_bytes 8192"):
                 with self.assertRaises(ValueError):
@@ -342,7 +361,8 @@ class Observer(unittest.TestCase):
                      .replace("rxwi_bytes 0", "rxwi_bytes 320000"))
             self.assertEqual(snapshot.analyze(stock)["rxwi_allocated_bytes"], 320000)
             control = (stock.replace("wed Y", "wed N").replace("rxwi_count 5000", "rxwi_count 0")
-                       .replace("rxwi_bytes 320000", "rxwi_bytes 0").replace("limit 15360", "limit 0"))
+                       .replace("rxwi_bytes 320000", "rxwi_bytes 0").replace("limit 15360", "limit 0")
+                       .replace("rx_token_pages 2560", "rx_token_pages 0"))
             self.assertEqual(snapshot.analyze(control)["live_tokens"], 0)
 
     def test_busybox(self):

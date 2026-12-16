@@ -66,7 +66,7 @@ python3 tools/wed-bench/bench.py factors private/wed/{00,10,11,01}.json
 python3 tools/wed-bench/snapshot.py "$ROUTER" "private/wed/$RUN-rx.json" --image "$IMAGE"
 ```
 
-AX3000T 两个 PHY 共用一个 mt76 设备，仅读一次 `rx-memory` 即包含两个池。`mapped_data_kib` 按每个 DMA 映射页 4 KiB 计，含尚未回收的半页和缓存页。`live_tokens` 统计仍由 IDR 持有的 2 KiB 片段，不能再加到页数上。`rxwi_allocated_bytes` 为活跃和缓存 RXWI 的 `ksize` 之和，`entry_requested_bytes` 为软件槽表请求量。页计数与映射不同时，保留失败记录，待静止后重取。只有随负载增长的硬件计数和匹配的流表项才能证明实际转发路径。
+AX3000T 两个 PHY 共用一个 mt76 设备，仅读一次 `rx-memory` 即包含两个池。`mapped_data_kib` 按每个 DMA 映射页 4 KiB 计，含尚未回收的半页和缓存页。`live_tokens` 统计仍由 IDR 持有的 2 KiB 片段，不能再加到页数上。`single_token_pages` 和 `paired_token_pages` 分别统计含一个和两个活跃 Token 的页，二者之和为 `token_pages`。`cached_pages` 合并回收环和分配缓存。余下的 `unattributed_pages` 可能来自分片游标、在途 skb 或软件接收队列，无法据此判断泄漏。`rxwi_allocated_bytes` 为活跃和缓存 RXWI 的 `ksize` 之和，`entry_requested_bytes` 为软件槽表请求量。页计数与映射不同时，保留失败记录，待静止后重取。只有随负载增长的硬件计数和匹配的流表项才能证明实际转发路径。
 
 ## 如何解释输出
 

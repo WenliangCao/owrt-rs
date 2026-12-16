@@ -13,6 +13,7 @@
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
 #include <linux/slab.h>
+#include <linux/sort.h>
 #include <net/page_pool/helpers.h>
 #include "fixture.h"
 
@@ -549,6 +550,15 @@ static int control(const char *text, const struct kernel_param *kp)
 	if (sysfs_streq(text, "drain")) {
 		CHECK(idr_is_empty(&dev.rx_token) && skb_queue_len(&retained) == npkt / 2);
 		skb_queue_purge(&retained);
+		for (int i = 0; i < 2; i++) {
+			struct page_pool *pool = dev.q_rx[qid[i]].page_pool;
+			struct page *frag = netmem_to_page(pool->frag_page);
+
+			CHECK(!pool->alloc.count && frag && frag->pp == pool);
+			CHECK(mt76_rx_recycled(&pool->ring) == 256);
+			CHECK(pool->pages_state_hold_cnt -
+			      atomic_read(&pool->pages_state_release_cnt) == 257);
+		}
 		return pools(false);
 	}
 	if (sysfs_streq(text, "split")) {
