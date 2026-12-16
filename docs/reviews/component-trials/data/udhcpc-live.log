@@ -1,0 +1,50 @@
+269882.67 down: addr=0 routes=0 cpu_us=0 callback_us=28183
+269883.31 C1 reconnect up_ms=610 reach_ms=630
+269888.34 C1 start exe=aeeda860 cpu_us=5724 callback_us=111021 VmRSS: 1000 kB RssAnon: 44 kB voluntary_ctxt_switches: 12 nonvoluntary_ctxt_switches: 1  callbacks=2
+270012.42 C1 after 125s exe=aeeda860 cpu_us=14493 callback_us=324442 VmRSS: 1000 kB RssAnon: 44 kB voluntary_ctxt_switches: 28 nonvoluntary_ctxt_switches: 1  callbacks=6
+270012.42 C1 125 packets transmitted, 125 packets received, 0% packet loss round-trip min/avg/max = 2.726/3.040/6.446 ms 
+270016.47 C1 after forced renew exe=aeeda860 cpu_us=16683 callback_us=377510 VmRSS: 1004 kB RssAnon: 48 kB voluntary_ctxt_switches: 32 nonvoluntary_ctxt_switches: 1  callbacks=7
+270016.50 C1 state after renew: same
+270017.53 C1 killed with KILL, back after 1030ms, client=30226
+270025.31 C1 link down 3s, back after 7770ms
+270032.38 down: addr=0 routes=0 cpu_us=34024 callback_us=600446
+270032.78 R2 reconnect up_ms=360 reach_ms=380
+270037.81 R2 start exe=117883fe cpu_us=39594 callback_us=682734 VmRSS: 496 kB RssAnon: 32 kB voluntary_ctxt_switches: 9 nonvoluntary_ctxt_switches: 1  callbacks=2
+270162.89 R2 after 125s exe=117883fe cpu_us=48629 callback_us=896100 VmRSS: 496 kB RssAnon: 32 kB voluntary_ctxt_switches: 25 nonvoluntary_ctxt_switches: 1  callbacks=6
+270162.89 R2 125 packets transmitted, 124 packets received, 0% packet loss round-trip min/avg/max = 2.738/3.268/12.604 ms 
+270166.94 R2 after forced renew exe=117883fe cpu_us=50880 callback_us=949261 VmRSS: 500 kB RssAnon: 36 kB voluntary_ctxt_switches: 29 nonvoluntary_ctxt_switches: 2  callbacks=7
+270166.96 R2 state after renew: same
+270168.00 R2 killed with KILL, back after 1040ms, client=31785
+270175.53 R2 link down 3s, back after 7510ms
+270182.61 down: addr=0 routes=0 cpu_us=65742 callback_us=1175340
+270183.22 C3 reconnect up_ms=590 reach_ms=610
+270188.25 C3 start exe=aeeda860 cpu_us=71557 callback_us=1256741 VmRSS: 992 kB RssAnon: 44 kB voluntary_ctxt_switches: 12 nonvoluntary_ctxt_switches: 1  callbacks=2
+270312.33 C3 after 125s exe=aeeda860 cpu_us=80239 callback_us=1470603 VmRSS: 992 kB RssAnon: 44 kB voluntary_ctxt_switches: 28 nonvoluntary_ctxt_switches: 1  callbacks=6
+270312.33 C3 125 packets transmitted, 125 packets received, 0% packet loss round-trip min/avg/max = 2.741/3.019/5.468 ms 
+270316.37 C3 after forced renew exe=aeeda860 cpu_us=82364 callback_us=1526153 VmRSS: 996 kB RssAnon: 48 kB voluntary_ctxt_switches: 32 nonvoluntary_ctxt_switches: 1  callbacks=7
+270316.40 C3 state after renew: same
+270318.44 down: addr=0 routes=0 cpu_us=84638 callback_us=1554854
+270318.84 R4 reconnect up_ms=370 reach_ms=390
+270323.88 R4 start exe=117883fe cpu_us=89727 callback_us=1637168 VmRSS: 496 kB RssAnon: 32 kB voluntary_ctxt_switches: 9 nonvoluntary_ctxt_switches: 2  callbacks=2
+270447.96 R4 after 125s exe=117883fe cpu_us=98692 callback_us=1850454 VmRSS: 496 kB RssAnon: 32 kB voluntary_ctxt_switches: 25 nonvoluntary_ctxt_switches: 2  callbacks=6
+270447.96 R4 125 packets transmitted, 125 packets received, 0% packet loss round-trip min/avg/max = 2.698/3.339/29.242 ms 
+270452.01 R4 after forced renew exe=117883fe cpu_us=100986 callback_us=1904402 VmRSS: 496 kB RssAnon: 32 kB voluntary_ctxt_switches: 29 nonvoluntary_ctxt_switches: 2  callbacks=7
+270452.03 R4 state after renew: same
+umount: can't unmount /lib/netifd/proto/dhcp.sh: Resource busy
+270464.28 restored: true exe=117883fe
+snap.udhcpc.C1 = C1
+snap.udhcpc.C1.link = C1
+snap.udhcpc.C1.renew = C1
+snap.udhcpc.C3 = C1
+snap.udhcpc.C3.renew = C1
+snap.udhcpc.R2 = C1
+snap.udhcpc.R2.link differs from C1
+   +     inet6 <slaac>/64 scope global tentative dynamic noprefixroute 
+   -     inet6 <slaac>/64 scope global dynamic noprefixroute 
+snap.udhcpc.R2.renew = C1
+snap.udhcpc.R4 = C1
+snap.udhcpc.R4.renew = C1
+/lib/netifd/proto/dhcp.sh /rom/lib/netifd/proto/dhcp.sh differ: char 3560, line 118
+0
+rmdir: '/sys/fs/cgroup/trial/client': Resource busy
+rmdir: '/sys/fs/cgroup/trial': Resource busy

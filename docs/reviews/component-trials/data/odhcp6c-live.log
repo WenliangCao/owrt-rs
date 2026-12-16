@@ -1,0 +1,70 @@
+270526.78 down: addr=0 routes=1 cpu_us=0 callback_us=34252
+270528.81 C1 reconnect up_ms=2020 reach_ms=2030
+270533.84 C1 start exe=efab1718 cpu_us=8753 callback_us=136567 VmRSS: 888 kB RssAnon: 76 kB voluntary_ctxt_switches: 14 nonvoluntary_ctxt_switches: 2  callbacks=2
+270688.92 C1 after 155s exe=efab1718 cpu_us=11427 callback_us=195238 VmRSS: 888 kB RssAnon: 76 kB voluntary_ctxt_switches: 21 nonvoluntary_ctxt_switches: 2  callbacks=3
+270688.92 C1 155 packets transmitted, 154 packets received, 0% packet loss round-trip min/avg/max = 2.680/3.004/7.325 ms 
+270692.95 C1 after forced renew exe=efab1718 cpu_us=14182 callback_us=254875 VmRSS: 888 kB RssAnon: 76 kB voluntary_ctxt_switches: 24 nonvoluntary_ctxt_switches: 2  callbacks=4
+270692.98 C1 state after renew: same
+270694.56 C1 killed with KILL, back after 1570ms, client=3337
+270705.17 C1 link down 3s, back after 10600ms
+270712.23 down: addr=0 routes=1 cpu_us=40298 callback_us=506472
+270714.03 R2 reconnect up_ms=370 reach_ms=1800
+270719.07 R2 start exe=9e1ee904 cpu_us=47193 callback_us=572057 VmRSS: 520 kB RssAnon: 56 kB voluntary_ctxt_switches: 16 nonvoluntary_ctxt_switches: 3  callbacks=2
+270873.16 R2 after 155s exe=9e1ee904 cpu_us=49639 callback_us=641351 VmRSS: 520 kB RssAnon: 56 kB voluntary_ctxt_switches: 19 nonvoluntary_ctxt_switches: 3  callbacks=3
+270873.16 R2 155 packets transmitted, 155 packets received, 0% packet loss round-trip min/avg/max = 2.653/3.005/6.183 ms 
+270877.20 R2 after forced renew exe=9e1ee904 cpu_us=54645 callback_us=759367 VmRSS: 524 kB RssAnon: 60 kB voluntary_ctxt_switches: 27 nonvoluntary_ctxt_switches: 3  callbacks=5
+270877.23 R2 state after renew: changed
+270880.98 R2 killed with KILL, back after 3740ms, client=5538
+270891.56 R2 link down 3s, back after 10580ms
+270898.63 down: addr=0 routes=1 cpu_us=80529 callback_us=1031835
+270900.32 C3 reconnect up_ms=370 reach_ms=1690
+270905.35 C3 start exe=efab1718 cpu_us=86805 callback_us=1097936 VmRSS: 908 kB RssAnon: 76 kB voluntary_ctxt_switches: 14 nonvoluntary_ctxt_switches: 4  callbacks=2
+271060.43 C3 after 155s exe=efab1718 cpu_us=89066 callback_us=1166367 VmRSS: 908 kB RssAnon: 76 kB voluntary_ctxt_switches: 20 nonvoluntary_ctxt_switches: 4  callbacks=3
+271060.43 C3 155 packets transmitted, 154 packets received, 0% packet loss round-trip min/avg/max = 2.653/3.266/22.631 ms 
+271064.46 C3 after forced renew exe=efab1718 cpu_us=91682 callback_us=1227098 VmRSS: 908 kB RssAnon: 76 kB voluntary_ctxt_switches: 23 nonvoluntary_ctxt_switches: 4  callbacks=4
+271064.49 C3 state after renew: changed
+271066.53 down: addr=0 routes=1 cpu_us=95584 callback_us=1259550
+271068.88 R4 reconnect up_ms=380 reach_ms=2350
+271073.92 R4 start exe=9e1ee904 cpu_us=102927 callback_us=1325847 VmRSS: 520 kB RssAnon: 56 kB voluntary_ctxt_switches: 16 nonvoluntary_ctxt_switches: 2  callbacks=2
+ping: sendto: Network unreachable
+271080.01 R4 after 155s exe=9e1ee904 cpu_us=105150 callback_us=1390667 VmRSS: 520 kB RssAnon: 56 kB voluntary_ctxt_switches: 18 nonvoluntary_ctxt_switches: 2  callbacks=3
+271080.02 R4 64 bytes from 2606:4700:4700::1111: seq=4 ttl=59 time=2.717 ms 64 bytes from 2606:4700:4700::1111: seq=5 ttl=59 time=3.273 ms 
+271084.06 R4 after forced renew exe=9e1ee904 cpu_us=107966 callback_us=1456147 VmRSS: 524 kB RssAnon: 60 kB voluntary_ctxt_switches: 23 nonvoluntary_ctxt_switches: 2  callbacks=4
+271084.09 R4 state after renew: changed
+271098.24 restored: true exe=efab1718
+snap.odhcp6c.C1 = C1
+snap.odhcp6c.C1.link = C1
+snap.odhcp6c.C1.renew = C1
+snap.odhcp6c.C3 differs from C1
+   + [ { "target": "<slaac>", "mask": 64, "nexthop": "::", "metric": 256, "valid": N, "source": "::\/0" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<slaac>\/64" } ]
+   + { }
+   - [ { "address": "<pd>", "mask": 64, "preferred": N, "valid": N, "class": "wan6", "assigned": { "lan": { "address": "<pd>", "mask": 64 } } } ]
+   - [ { "target": "<slaac>", "mask": 64, "nexthop": "::", "metric": 256, "valid": N, "source": "::\/0" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<slaac>\/64" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<pd>\/64" } ]
+   - [ "<domain>" ]
+   - { "passthru": "<opaque>" }
+   - default from <pd>/64 via <router> dev wan  metric 512 
+   - search <domain>
+snap.odhcp6c.C3.renew = C1
+snap.odhcp6c.R2 differs from C1
+   + [ { "target": "<slaac>", "mask": 64, "nexthop": "::", "metric": 256, "valid": N, "source": "::\/0" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<slaac>\/64" } ]
+   + { }
+   - [ { "address": "<pd>", "mask": 64, "preferred": N, "valid": N, "class": "wan6", "assigned": { "lan": { "address": "<pd>", "mask": 64 } } } ]
+   - [ { "target": "<slaac>", "mask": 64, "nexthop": "::", "metric": 256, "valid": N, "source": "::\/0" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<slaac>\/64" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<pd>\/64" } ]
+   - [ "<domain>" ]
+   - { "passthru": "<opaque>" }
+   - default from <pd>/64 via <router> dev wan  metric 512 
+   - search <domain>
+snap.odhcp6c.R2.link = C1
+snap.odhcp6c.R2.renew = C1
+snap.odhcp6c.R4 differs from C1
+   + [ { "target": "<slaac>", "mask": 64, "nexthop": "::", "metric": 256, "valid": N, "source": "::\/0" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<slaac>\/64" } ]
+   + { }
+   - [ { "address": "<pd>", "mask": 64, "preferred": N, "valid": N, "class": "wan6", "assigned": { "lan": { "address": "<pd>", "mask": 64 } } } ]
+   - [ { "target": "<slaac>", "mask": 64, "nexthop": "::", "metric": 256, "valid": N, "source": "::\/0" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<slaac>\/64" }, { "target": "::", "mask": 0, "nexthop": "<router>", "metric": 512, "valid": N, "source": "<pd>\/64" } ]
+   - [ "<domain>" ]
+   - { "passthru": "<opaque>" }
+   - default from <pd>/64 via <router> dev wan  metric 512 
+   - search <domain>
+snap.odhcp6c.R4.renew = C1
+stock files back
+mounts left: 0

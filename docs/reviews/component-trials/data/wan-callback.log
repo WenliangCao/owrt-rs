@@ -1,0 +1,45 @@
+271958.83 C1 down v4_us=0 v6_us=0 notify=0
+271962.46 C1 v4 reach_ms=3630
+271966.86 C1 v6 reach_ms=4390
+271972.88 C1 connected v4_us=65181 v6_us=92369 notify=33
+272097.97 C1 after 125s v4_us=235644 v6_us=147324 notify=52
+272097.97 C1 125 packets transmitted, 124 packets received, 0% packet loss round-trip min/avg/max = 2.745/3.117/6.625 ms 
+272100.99 C1 one v4 renew us=42453
+272104.01 C1 one v6 renew us=53884
+272107.12 N2 down v4_us=300646 v6_us=228949 notify=0
+272110.84 N2 v4 reach_ms=3720
+272115.21 N2 v6 reach_ms=4370
+272121.24 N2 connected v4_us=306866 v6_us=238963 notify=33
+272246.33 N2 after 125s v4_us=315845 v6_us=239132 notify=49
+272246.34 N2 125 packets transmitted, 124 packets received, 0% packet loss round-trip min/avg/max = 2.718/3.757/9.318 ms 
+272249.36 N2 one v4 renew us=2501
+272252.38 N2 one v6 renew us=2999
+272255.49 C3 down v4_us=321015 v6_us=247298 notify=0
+272259.09 C3 v4 reach_ms=3600
+272263.47 C3 v6 reach_ms=4370
+272269.50 C3 connected v4_us=385858 v6_us=339213 notify=33
+272393.59 C3 after 125s v4_us=556254 v6_us=394824 notify=52
+272393.59 C3 125 packets transmitted, 125 packets received, 0% packet loss round-trip min/avg/max = 2.721/3.096/7.662 ms 
+272396.61 C3 one v4 renew us=42516
+272399.63 C3 one v6 renew us=54136
+272402.75 N4 down v4_us=621192 v6_us=477029 notify=0
+272406.37 N4 v4 reach_ms=3620
+272410.75 N4 v6 reach_ms=4370
+272416.77 N4 connected v4_us=627128 v6_us=487325 notify=33
+272540.87 N4 after 125s v4_us=635645 v6_us=487653 notify=49
+272540.87 N4 125 packets transmitted, 125 packets received, 0% packet loss round-trip min/avg/max = 2.708/2.941/6.333 ms 
+272543.89 N4 one v4 renew us=2148
+272546.91 N4 one v6 renew us=2987
+snap.cb.C1 = C1
+snap.cb.C1.renew = C1
+snap.cb.C3 = C1
+snap.cb.C3.renew = C1
+snap.cb.N2 = C1
+snap.cb.N2.renew = C1
+snap.cb.N4 = C1
+snap.cb.N4.renew = C1
+stock /lib/netifd/proto/dhcp.sh
+stock /lib/netifd/proto/dhcpv6.sh
+stock /lib/netifd/dhcp.script
+stock /lib/netifd/dhcpv6.script
+mounts left: 0

@@ -1,0 +1,38 @@
+272609.25 C1 down v4_us=0 v6_us=0 notify=0
+272612.66 C1 v4 reach_ms=3400
+272617.06 C1 v6 reach_ms=4390
+272623.08 C1 connected v4_us=63551 v6_us=90883 notify=33
+272687.17 C1 after 65s v4_us=150476 v6_us=90883 notify=43
+272687.17 C1 65 packets transmitted, 65 packets received, 0% packet loss round-trip min/avg/max = 2.727/2.921/3.356 ms 
+272690.19 C1 one v4 renew us=42795
+272693.21 C1 one v6 renew us=53772
+272696.33 N2 down v4_us=216085 v6_us=176373 notify=0
+272699.73 N2 v4 reach_ms=3390
+272704.11 N2 v6 reach_ms=4380
+272710.14 N2 connected v4_us=221223 v6_us=184429 notify=33
+272774.23 N2 after 65s v4_us=225795 v6_us=184429 notify=43
+272774.23 N2 65 packets transmitted, 65 packets received, 0% packet loss round-trip min/avg/max = 2.736/2.963/4.499 ms 
+272777.25 N2 one v4 renew us=2260
+272780.27 N2 one v6 renew us=2879
+272783.38 H3 down v4_us=230654 v6_us=191511 notify=0
+272786.89 H3 v4 reach_ms=3490
+272791.26 H3 v6 reach_ms=4370
+272797.28 H3 connected v4_us=299294 v6_us=200262 notify=33
+272861.37 H3 after 65s v4_us=388766 v6_us=200262 notify=43
+272861.37 H3 65 packets transmitted, 65 packets received, 0% packet loss round-trip min/avg/max = 2.760/3.067/6.621 ms 
+272864.38 H3 one v4 renew us=44463
+272867.41 H3 one v6 renew us=3019
+snap.cb.C1 = C1
+snap.cb.C1.renew = C1
+snap.cb.H3 = C1
+snap.cb.H3.renew = C1
+snap.cb.N2 = C1
+snap.cb.N2.renew = C1
+stock /lib/netifd/proto/dhcp.sh
+stock /lib/netifd/proto/dhcpv6.sh
+stock /lib/netifd/dhcp.script
+stock /lib/netifd/dhcpv6.script
+mounts left: 0
+      1 bound wan proto_init_update is a function
+      2 deconfig wan proto_init_update is a function
+      3 renew wan proto_init_update is a function

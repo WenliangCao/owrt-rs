@@ -1,0 +1,51 @@
+# callbacks per reconnect, seconds after 'started'; a bound after an early ra-updated includes the clients' own 10 s delay
+## before #132
+C1 started@0.00 bound@1.99 stopped@18.25
+C4 started@0.00 bound@2.02 stopped@18.25
+C5 started@0.00 ra-updated@0.02 bound@11.58 unbound@17.45 stopped@17.45
+C8 started@0.00 ra-updated@0.03 bound@12.09 stopped@17.90 unbound@17.90
+C9 started@0.00 ra-updated@0.02 bound@11.77 stopped@17.34 unbound@17.34
+C12 started@0.00 bound@1.96 stopped@18.27
+R2 started@0.00 ra-updated@0.03 bound@13.52 stopped@17.38
+R3 started@0.00 bound@3.50 stopped@19.77
+R6 started@0.00 bound@3.68 stopped@19.91
+R7 started@0.00 ra-updated@0.04 bound@13.53 stopped@18.25
+R10 started@0.00 ra-updated@0.03 bound@12.93 stopped@17.67
+R11 started@0.00 bound@3.08 stopped@19.31
+271158.23 C1 reconnect up_ms=2360 reach_ms=2380
+271177.77 R2 reconnect up_ms=370 reach_ms=1470
+271199.74 R3 reconnect up_ms=3870 reach_ms=3890
+271220.22 C4 reconnect up_ms=2380 reach_ms=2400
+271239.87 C5 reconnect up_ms=370 reach_ms=1580
+271261.96 R6 reconnect up_ms=4010 reach_ms=4020
+271282.39 R7 reconnect up_ms=370 reach_ms=2340
+271302.49 C8 reconnect up_ms=370 reach_ms=2010
+271322.02 C9 reconnect up_ms=370 reach_ms=1470
+271341.89 R10 reconnect up_ms=380 reach_ms=1800
+271363.39 R11 reconnect up_ms=3410 reach_ms=3420
+271383.84 C12 reconnect up_ms=2360 reach_ms=2370
+## after #132
+C1 started@0.00 ra-updated@0.02 bound@12.05 stopped@17.37
+C4 started@0.00 ra-updated@0.03 bound@11.74 unbound@17.58 stopped@17.58
+C5 started@0.00 ra-updated@0.03 bound@11.59 stopped@17.77
+C8 started@0.00 ra-updated@0.02 bound@11.30 stopped@17.87
+C9 started@0.00 ra-updated@0.02 bound@11.82 stopped@17.78
+C12 started@0.00 ra-updated@0.02 bound@11.22 stopped@17.86
+R2 started@0.00 ra-updated@0.01 bound@11.24 stopped@18.13
+R3 started@0.00 ra-updated@0.01 bound@11.76 stopped@18.02
+R6 started@0.00 ra-updated@0.01 bound@12.12 stopped@18.03
+R7 started@0.00 ra-updated@0.01 bound@12.06 stopped@17.36
+R10 started@0.00 ra-updated@0.02 bound@11.81 stopped@17.25
+R11 started@0.00 ra-updated@0.03 bound@11.97 stopped@17.89
+271627.20 C1 reconnect up_ms=380 reach_ms=1470
+271647.50 R2 reconnect up_ms=390 reach_ms=2240
+271667.71 R3 reconnect up_ms=380 reach_ms=2130
+271687.49 C4 reconnect up_ms=370 reach_ms=1690
+271707.47 C5 reconnect up_ms=370 reach_ms=1900
+271727.67 R6 reconnect up_ms=370 reach_ms=2120
+271747.23 R7 reconnect up_ms=380 reach_ms=1480
+271767.33 C8 reconnect up_ms=380 reach_ms=2020
+271787.31 C9 reconnect up_ms=380 reach_ms=1920
+271806.74 R10 reconnect up_ms=370 reach_ms=1350
+271826.83 R11 reconnect up_ms=370 reach_ms=2010
+271846.92 C12 reconnect up_ms=370 reach_ms=2010
