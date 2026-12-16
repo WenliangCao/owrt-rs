@@ -125,18 +125,6 @@ pub fn view(p: &Page, bus: &mut impl Call, s: &Session, writable: bool) -> Resul
     Ok(render::view(p, &rows, &values, &s.token, write))
 }
 
-pub fn file_action(
-    req: &Request,
-    bus: &mut impl Call,
-    s: &Session,
-    writable: bool,
-) -> Result<Response, Status> {
-    if !writable || !s.has(bus, "uci", CONFIG, "write") {
-        return Err(Status::Forbidden);
-    }
-    files::action(req, bus, s)
-}
-
 pub fn submit(
     req: &Request,
     bus: &mut impl Call,

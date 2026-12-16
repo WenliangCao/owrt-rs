@@ -24,10 +24,17 @@ impl Snapshot {
 
     // A binding selector needs interface and link status, not WAN credentials.
     pub fn links(bus: &mut impl Call, s: &Session) -> Self {
+        Self::devices_only(bus, s).with_interfaces(bus, s)
+    }
+    pub fn with_interfaces(mut self, bus: &mut impl Call, s: &Session) -> Self {
+        self.interfaces = fetch(bus, s, "network.interface", "dump");
+        self
+    }
+    pub fn devices_only(bus: &mut impl Call, s: &Session) -> Self {
         Self {
             config: Json::Null,
             devices: fetch(bus, s, "luci-rpc", "getNetworkDevices"),
-            interfaces: fetch(bus, s, "network.interface", "dump"),
+            interfaces: Json::Null,
         }
     }
 

@@ -343,7 +343,7 @@ pub(super) fn device_menu(
     dropdown_end(out, "");
 }
 
-pub(super) fn actions(page: &Page, disabled: &str, out: &mut String) {
+pub(super) fn save_actions(page: &Page, disabled: &str, out: &mut String) {
     let _ = write!(
         out,
         r#"<div class="cbi-page-actions"><div class="cbi-dropdown btn cbi-button cbi-button-apply important"{disabled} tabindex="0"><ul tabindex="-1">"#
@@ -353,8 +353,15 @@ pub(super) fn actions(page: &Page, disabled: &str, out: &mut String) {
     dropdown_end(out, "0");
     let _ = write!(
         out,
-        r#" <button class="cbi-button cbi-button-save"{disabled}>{}</button> <button class="cbi-button cbi-button-reset"{disabled}>{}</button></div>"#,
+        r#" <button class="cbi-button cbi-button-save"{disabled}>{}</button> "#,
         page.t("Save"),
+    );
+}
+pub(super) fn actions(page: &Page, disabled: &str, out: &mut String) {
+    save_actions(page, disabled, out);
+    let _ = write!(
+        out,
+        r#"<button class="cbi-button cbi-button-reset"{disabled}>{}</button></div>"#,
         page.t("Reset")
     );
 }

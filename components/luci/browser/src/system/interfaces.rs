@@ -11,7 +11,7 @@ use crate::{check::interfaces::global_problem, status};
 use js_sys::{Array, Object};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{DomParser, Element, HtmlElement, KeyboardEvent, SupportedType, Window};
+use web_sys::{Element, HtmlElement, KeyboardEvent, Window};
 
 fn globals(view: &Element) -> Result<JsValue, JsValue> {
     let sections = Array::new();
@@ -92,37 +92,12 @@ fn initialize(view: &Element) -> Result<(), JsValue> {
 }
 
 fn refresh(view: &Element, reply: &str, apply: Option<Action>) -> Result<(), JsValue> {
-    let parsed = DomParser::new()?.parse_from_string(reply, SupportedType::TextHtml)?;
-    let fresh = parsed
-        .query_selector("#view[data-interfaces]")?
-        .ok_or(JsValue::NULL)?;
-    if attr(view, "data-token")? != attr(&fresh, "data-token")? {
-        return Err(JsValue::NULL);
-    }
-    if parsed
-        .query_selector("[data-indicator=uci-changes]")?
-        .is_some()
-    {
-        if apply.is_some() {
-            return changes::saved(reply, apply);
-        }
-        changes::install_parsed_review(&parsed)?;
-    } else if view.owner_document().is_some_and(|doc| {
-        doc.query_selector("[data-indicator=uci-changes]")
-            .ok()
-            .flatten()
-            .is_some()
-    }) {
-        return changes::saved("", None);
-    }
     let active = view
         .query_selector(".cbi-tabmenu li.cbi-tab")?
         .and_then(|tab| tab.get_attribute("data-tab"))
         .unwrap_or_else(|| "interface".into());
-    view.set_attribute("data-before", &attr(&fresh, "data-before")?)?;
-    view.set_text_content(None);
-    while let Some(node) = fresh.first_child() {
-        view.append_child(&node)?;
+    if !super::update_form(view, "#view[data-interfaces]", reply, apply)? {
+        return Ok(());
     }
     tabs::select(view, &active, true)?;
     initialize(view)

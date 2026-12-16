@@ -17,6 +17,8 @@ pub mod ipset;
 pub mod routing;
 #[path = "check/switch.rs"]
 pub mod switch;
+#[path = "check/wireless.rs"]
+pub mod wireless;
 
 fn hostname(s: &str) -> bool {
     let a = |b: u8| b.is_ascii_alphanumeric() || b == b'_';

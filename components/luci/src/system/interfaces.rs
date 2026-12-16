@@ -17,7 +17,7 @@ mod state;
 mod tests;
 mod vlan_table;
 mod vlans;
-mod zone;
+pub(super) mod zone;
 
 use super::{
     Call, Json, Page, Request, Response, Session, Status, flag, input, package, rows::Rows, text,
@@ -33,10 +33,7 @@ use std::collections::BTreeMap;
 
 pub const PATH: &str = "admin/network/network";
 
-pub enum Outcome {
-    Link,
-    Journal,
-}
+use super::Outcome;
 
 fn multipath(bus: &mut impl Call, s: &Session) -> bool {
     s.invoke(bus, "luci", "getFeatures", [])

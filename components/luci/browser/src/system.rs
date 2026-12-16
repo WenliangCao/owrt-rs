@@ -14,6 +14,7 @@ mod mounts;
 mod routing;
 pub(super) mod switch;
 mod widgets;
+pub(super) mod wireless;
 use crate::{
     changes::{self, Action},
     listen, post,
@@ -126,6 +127,9 @@ impl Editor {
         if self.view.has_attribute("data-interfaces") {
             return interfaces::save(self, button, apply);
         }
+        if self.view.has_attribute("data-wireless") {
+            return wireless::save(self, button, apply);
+        }
         if self.view.has_attribute("data-switches") {
             return switch::submit(self, button, apply);
         }
@@ -204,6 +208,46 @@ fn show_time(input: &Element, seconds: f64) -> Result<(), JsValue> {
         &render.call1(&JsValue::UNDEFINED, &date)?,
     )?;
     Ok(())
+}
+
+// A partial reply may replace a form only after the route and session
+// are both verified. Checked apply owns the displayed review until it ends.
+fn update_form(
+    view: &Element,
+    selector: &str,
+    reply: &str,
+    apply: Option<Action>,
+) -> Result<bool, JsValue> {
+    use web_sys::{DomParser, SupportedType};
+    let parsed = DomParser::new()?.parse_from_string(reply, SupportedType::TextHtml)?;
+    let fresh = parsed.query_selector(selector)?.ok_or(JsValue::NULL)?;
+    if attr(view, "data-token")? != attr(&fresh, "data-token")? {
+        return Err(JsValue::NULL);
+    }
+    if parsed
+        .query_selector("[data-indicator=uci-changes]")?
+        .is_some()
+    {
+        if apply.is_some() {
+            changes::saved(reply, apply)?;
+            return Ok(false);
+        }
+        changes::install_parsed_review(&parsed)?;
+    } else if view.owner_document().is_some_and(|doc| {
+        doc.query_selector("[data-indicator=uci-changes]")
+            .ok()
+            .flatten()
+            .is_some()
+    }) {
+        changes::saved("", None)?;
+        return Ok(false);
+    }
+    view.set_attribute("data-before", &attr(&fresh, "data-before")?)?;
+    view.set_text_content(None);
+    while let Some(node) = fresh.first_child() {
+        view.append_child(&node)?;
+    }
+    Ok(true)
 }
 
 fn poll_text(

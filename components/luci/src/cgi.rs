@@ -93,7 +93,10 @@ impl Request {
         // the upload kinds; the next 32 bytes contain the CSRF token.
         let streaming = matches!(
             path.as_str(),
-            crate::flash::PATH | crate::software::PATH | crate::system::ipset::PATH
+            crate::flash::PATH
+                | crate::software::PATH
+                | crate::system::ipset::PATH
+                | crate::system::wireless::PATH
         ) && method == "POST"
             && content.eq_ignore_ascii_case("application/octet-stream");
         if streaming && (length <= 33 || !var("QUERY_STRING").is_empty()) {

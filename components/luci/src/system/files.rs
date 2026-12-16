@@ -8,6 +8,28 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::fd::{AsRawFd, OwnedFd};
 
+pub(super) const LABELS: &[&str] = &[
+    "Select file…",
+    "File not accessible",
+    "File",
+    "Directory",
+    "No entries in this directory",
+    "Loading directory contents…",
+    "Deselect",
+    "Delete",
+    "Do you really want to delete \"%s\" ?",
+    "Do you really want to delete the \"%s\" directory recursively?",
+    "Upload file…",
+    "Browse…",
+    "Filename",
+    "Upload file",
+    "Cancel",
+    "A directory with the same name already exists.",
+    "Overwrite existing file \"%s\" ?",
+    "Upload request failed: %s",
+    "Delete request failed: %s",
+];
+
 const ROOT: &str = "/etc/luci-uploads";
 const DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)

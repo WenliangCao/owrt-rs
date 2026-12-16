@@ -434,7 +434,18 @@ pub(super) fn modal(f: &Form, id: &str) -> Result<String, Status> {
     ];
     if f.available.has("firewall") {
         let mut zone = String::new();
-        f.render_field(&mut zone, id, &Json::Null, &super::zone::choice(f, id));
+        f.render_field(
+            &mut zone,
+            id,
+            &Json::Null,
+            &super::zone::choice(
+                &f.renderer(),
+                &f.live.links,
+                &f.cfg.firewall,
+                "_zone",
+                Some(id),
+            ),
+        );
         tabs.push(("firewall", "Firewall Settings", zone));
     }
     if super::pools::available(f) {
@@ -620,8 +631,8 @@ pub(super) fn plan<'a>(
     if f.available.has("firewall") {
         expected += 1;
         super::zone::assign(
-            f.cfg,
-            &mut edit,
+            &f.cfg.firewall,
+            &mut edit.firewall,
             id,
             text(data, "_zone").ok_or(Status::Bad)?,
         )?;

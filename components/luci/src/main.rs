@@ -138,17 +138,42 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         }
         return direct::Operation::Peer.stream(&session);
     }
-    if route.path == system::interfaces::PATH {
-        use system::interfaces::{self, Outcome};
+    if matches!(
+        route.path.as_str(),
+        system::ipset::PATH | system::wireless::PATH
+    ) && req.method == "POST"
+        && (req.upload.is_some() || req.value("file").is_some())
+    {
+        return system::file_action(req, &mut bus, &session, route.writable, &route.path);
+    }
+    if matches!(
+        route.path.as_str(),
+        system::interfaces::PATH | system::wireless::PATH
+    ) {
+        use system::{Outcome, interfaces, wireless};
+        let wifi = route.path == wireless::PATH;
+        let writes = route.writable;
         let submit = match req.method.as_str() {
             "GET" if req.value("live") == Some("1") => {
-                return interfaces::poll(&page, &mut bus, &session, route.writable);
+                return if wifi {
+                    wireless::poll(&page, &mut bus, &session, writes)
+                } else {
+                    interfaces::poll(&page, &mut bus, &session, writes)
+                };
             }
             "GET" => false,
             "POST" if req.posted("inspect").is_some() => {
-                return interfaces::inspect(&page, req, &mut bus, &session, route.writable);
+                return if wifi {
+                    wireless::inspect(&page, req, &mut bus, &session, writes)
+                } else {
+                    interfaces::inspect(&page, req, &mut bus, &session, writes)
+                };
             }
-            "POST" => match interfaces::submit(&page, req, &mut bus, &session, route.writable)? {
+            "POST" => match if wifi {
+                wireless::submit(&page, req, &mut bus, &session, writes)
+            } else {
+                interfaces::submit(&page, req, &mut bus, &session, writes)
+            }? {
                 Outcome::Link => return Ok(Response::empty(Status::Ok)),
                 Outcome::Journal => true,
             },
@@ -157,7 +182,10 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         let mut counts = std::collections::BTreeMap::new();
         let review =
             changes::Review::checked_with(&page, &mut bus, &session, &settings, |package, id| {
-                if matches!(package, "network" | "dhcp") {
+                if matches!(
+                    (wifi, package),
+                    (true, "wireless") | (false, "network" | "dhcp")
+                ) {
                     *counts.entry(id.to_owned()).or_default() += 1
                 }
             });
@@ -167,7 +195,11 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             None if submit => return Err(Status::Unavailable),
             None => Default::default(),
         };
-        let content = interfaces::view(&page, &mut bus, &session, route.writable, &counts)?;
+        let content = if wifi {
+            wireless::view(&page, &mut bus, &session, writes, &counts)
+        } else {
+            interfaces::view(&page, &mut bus, &session, writes, &counts)
+        }?;
         return Ok(response.body(if submit {
             changes.indicator + &changes.dialog + &content
         } else {
@@ -186,12 +218,6 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     }
     if route.path == system::attended::PATH && req.method != "GET" {
         return Err(Status::Method);
-    }
-    if route.path == system::ipset::PATH
-        && req.method == "POST"
-        && (req.upload.is_some() || req.value("file").is_some())
-    {
-        return system::ipset::file_action(req, &mut bus, &session, route.writable);
     }
     let firewall_settings = system::fw::Screen::route(&route.path);
     if (firewall_settings.is_some()

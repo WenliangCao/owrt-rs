@@ -136,6 +136,22 @@ fn apply(table: &Element, col: u32, desc: bool) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// A transient table (e.g. a scan dialog) owns its order only as long
+/// as its headers exist. Do not create a session-storage preference.
+pub(super) fn refresh_rows(table: &Element) -> Result<(), JsValue> {
+    let headers = table.query_selector_all("th")?;
+    for col in 0..headers.length() {
+        if let Some(cell) = headers
+            .item(col)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+            && let Some(direction) = cell.get_attribute("data-sort-direction")
+        {
+            return apply(table, col, direction == "desc");
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn clicked(header: &Element) -> Result<(), JsValue> {
     let Some(table) = header.closest("table")? else {
         return Ok(());

@@ -62,12 +62,29 @@ fn sections<'a>(config: &'a Json, kind: &str) -> Vec<(&'a str, &'a Json)> {
     records
 }
 
-fn radio_setting<'a>(runtime: &'a Json, section: &'a Json, key: &str) -> &'a str {
+pub(crate) fn radio_setting<'a>(runtime: &'a Json, section: &'a Json, key: &str) -> &'a str {
     runtime
         .get("config")
         .map(|v| field(v, key))
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| field(section, key))
+}
+
+/// netifd's physical name and LuCI's logical network id are not
+/// interchangeable. Count disabled siblings too when assigning the id.
+pub(crate) fn wifi_ifname<'a>(
+    net: &'a Json,
+    radio: &str,
+    ordinal: usize,
+) -> std::borrow::Cow<'a, str> {
+    let mut name = field(net, "ifname");
+    if name.is_empty() {
+        name = net.get("iwinfo").map_or("", |v| field(v, "ifname"));
+    }
+    if name.is_empty() || numbered(name, &["wifi", "radio"]) {
+        return format!("{radio}.network{ordinal}").into();
+    }
+    name.into()
 }
 
 fn project(
@@ -122,15 +139,8 @@ fn project(
                         || (flag(section, ".anonymous") && name == format!("@wifi-iface[{index}]"))
                 })
                 .unwrap_or(&Json::Null);
-            let mut name = field(net, "ifname");
-            if name.is_empty() {
-                name = net.get("iwinfo").map_or("", |v| field(v, "ifname"))
-            }
-            let netid;
-            if name.is_empty() || numbered(name, &["wifi", "radio"]) {
-                netid = format!("{id}.network{count}");
-                name = &netid;
-            }
+            let endpoint = wifi_ifname(net, id, count);
+            let name = endpoint.as_ref();
             if view == View::Bandwidth && !devices.get(name).is_some_and(up) {
                 continue;
             }

@@ -299,17 +299,7 @@ fn show(editor: &Editor, body: &str) -> Result<(), JsValue> {
     }
     overlay.insert_adjacent_html("beforeend", body)?;
     let modal = child(&overlay, ".interface-modal")?;
-    for menu in items(&modal, ".cbi-dropdown")? {
-        if menu.closest(".cbi-dynlist")?.is_some() {
-            continue;
-        }
-        let initial = if menu.has_attribute("multiple") {
-            choices::read(&menu)?
-        } else {
-            value(&child(&menu, ":scope > div > input[type=hidden]")?)?.into()
-        };
-        choices::fill(&menu, &Value(initial))?;
-    }
+    choices::initialize(&modal)?;
     if attr(&modal, "data-kind")? == "device" {
         vlans::initialize(&modal)?;
     } else {

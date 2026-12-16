@@ -15,8 +15,33 @@ pub mod routing;
 mod rows;
 pub mod sections;
 pub mod switch;
+pub mod wireless;
+
+pub fn file_action(
+    req: &Request,
+    bus: &mut impl Call,
+    s: &Session,
+    writable: bool,
+    path: &str,
+) -> Result<Response, Status> {
+    let config = match path {
+        ipset::PATH => "firewall",
+        wireless::PATH => "wireless",
+        _ => return Err(Status::Bad),
+    };
+    if !writable || !s.has(bus, "uci", config, "write") {
+        return Err(Status::Forbidden);
+    }
+    files::action(req, bus, s)
+}
+
+pub enum Outcome {
+    Link,
+    Journal,
+}
 use bindings::Bindings;
 mod check;
+mod control;
 mod edit;
 mod patch;
 mod render;
@@ -208,4 +233,34 @@ pub fn submit(
 
 pub fn time(bus: &mut impl Call, s: &Session) -> Result<Response, Status> {
     Ok(Response::json(Json::Int(epoch(bus, s)?).to_bytes()))
+}
+
+/// Only for a fixed device action with server-derived argv. Both file
+/// path permission and generic rpcd method permission are mandatory.
+/// Never retry: loss of the reply does not imply the operation failed.
+fn device_action(
+    bus: &mut impl Call,
+    s: &Session,
+    command: &'static str,
+    params: Vec<Json>,
+) -> Result<(), Status> {
+    if !s.has(bus, "file", command, "exec") {
+        return Err(Status::Forbidden);
+    }
+    let data = s
+        .invoke(
+            bus,
+            "file",
+            "exec",
+            [
+                ("command", string(command)),
+                ("params", Json::Array(params)),
+            ],
+        )
+        .map_err(Status::Ubus)?;
+    if data.get("code") == Some(&Json::Int(0)) {
+        Ok(())
+    } else {
+        Err(Status::Unavailable)
+    }
 }

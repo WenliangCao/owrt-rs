@@ -1,26 +1,32 @@
 //! Membership changes are scoped to the old zone and the destination.
 //! A custom zone inherits each default policy separately; no service is
 //! restarted and no packet filter is installed by this editor.
-use super::super::{check::interfaces::identifier, patch::Target, values};
-use super::{
-    Edit, Json, Packages, Status, escape,
-    form::{Control, Field, Form, field},
-    string, text,
+use super::super::{
+    check::interfaces::identifier,
+    control::{Control, Field, Renderer, field},
+    patch::Target,
+    rows::{Journal, Rows},
+    values,
 };
-use crate::overview::{natural, zone_style};
+use super::{Json, Status, escape, string, text};
+use crate::overview::{Network, natural, zone_style};
 use std::fmt::Write as _;
 
-fn zones(cfg: &Packages) -> impl Iterator<Item = (&str, &Json)> {
-    cfg.firewall
-        .iter()
-        .filter(|(_, r)| text(r, ".type") == Some("zone"))
+fn zones(cfg: &Rows) -> impl Iterator<Item = (&str, &Json)> {
+    cfg.iter().filter(|(_, r)| text(r, ".type") == Some("zone"))
 }
 
-fn current<'a>(cfg: &'a Packages, network: &str) -> Option<(&'a str, &'a Json)> {
+fn current<'a>(cfg: &'a Rows, network: &str) -> Option<(&'a str, &'a Json)> {
     zones(cfg).find(|(_, r)| values(r, "network").contains(&network))
 }
 
-pub(super) fn choice(f: &Form, id: &str) -> Field {
+pub(in crate::system) fn choice(
+    f: &Renderer,
+    links: &Network,
+    cfg: &Rows,
+    key: &'static str,
+    network: Option<&str>,
+) -> Field {
     let mut options = vec![(
         String::new(),
         format!(
@@ -29,7 +35,7 @@ pub(super) fn choice(f: &Form, id: &str) -> Field {
             f.tr("unspecified")
         ),
     )];
-    let mut available = zones(f.cfg)
+    let mut available = zones(cfg)
         .filter_map(|(_, row)| Some((text(row, "name")?, row)))
         .collect::<Vec<_>>();
     available.sort_by(|a, b| natural(a.0, b.0));
@@ -46,13 +52,11 @@ pub(super) fn choice(f: &Form, id: &str) -> Field {
         for name in names {
             let _ = write!(label, r#"<span class="ifacebadge">{}: "#, escape(name));
             let mut empty = true;
-            for (_, dev) in f
-                .live
-                .links
+            for (_, dev) in links
                 .interfaces()
                 .filter(|(n, d)| *n == name && !d.is_empty())
             {
-                let (icon, title) = f.live.links.badge(f.page, dev, true);
+                let (icon, title) = links.badge(f.page, dev, true);
                 let _ = write!(
                     label,
                     r#"<img title="{title}" src="/luci-static/resources/icons/{icon}.svg">"#
@@ -67,14 +71,15 @@ pub(super) fn choice(f: &Form, id: &str) -> Field {
         label.push_str("</span>");
         options.push((zone.into(), label));
     }
-    let old = current(f.cfg, id)
+    let old = network
+        .and_then(|id| current(cfg, id))
         .and_then(|(_, r)| text(r, "name"))
         .unwrap_or_default();
-    field("_zone","Create / Assign firewall-zone",Control::Combo(options)).default(old)
+    field(key,"Create / Assign firewall-zone",Control::Combo(options)).default(old)
         .help(f.tr("Choose the firewall zone you want to assign to this interface. Select <em>unspecified</em> to remove the interface from the associated zone or fill out the <em>custom</em> field to define a new zone and attach the interface to it."))
 }
 
-fn membership<'a>(edit: &mut Edit<'a>, id: &'a str, row: &Json, network: &str, add: bool) {
+fn membership<'a>(edit: &mut Journal<'a>, id: &'a str, row: &Json, network: &str, add: bool) {
     let mut members = values(row, "network");
     if add {
         if members.contains(&network) {
@@ -88,12 +93,12 @@ fn membership<'a>(edit: &mut Edit<'a>, id: &'a str, row: &Json, network: &str, a
         (!members.is_empty()).then(|| Json::Array(members.into_iter().map(string).collect()));
     let mut target = Target::new("firewall", id);
     target.delta.change("network", row.get("network"), list);
-    edit.firewall.updates.push(target);
+    edit.updates.push(target);
 }
 
-pub(super) fn assign<'a>(
-    cfg: &'a Packages,
-    edit: &mut Edit<'a>,
+pub(in crate::system) fn assign<'a>(
+    cfg: &'a Rows,
+    edit: &mut Journal<'a>,
     network: &str,
     destination: &str,
 ) -> Result<(), Status> {
@@ -113,7 +118,6 @@ pub(super) fn assign<'a>(
         membership(edit, id, row, network, true);
     } else {
         let defaults = cfg
-            .firewall
             .iter()
             .find(|(_, r)| text(r, ".type") == Some("defaults"))
             .map(|(_, r)| r);
@@ -130,7 +134,7 @@ pub(super) fn assign<'a>(
             fields.push((key.into(), string(policy)));
         }
         fields.push(("network".into(), Json::Array(vec![string(network)])));
-        edit.firewall.append("zone", Json::Object(fields));
+        edit.append("zone", Json::Object(fields));
     }
     Ok(())
 }

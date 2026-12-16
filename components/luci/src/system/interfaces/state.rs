@@ -1,7 +1,7 @@
 //! The configured interface and its running incarnation can disagree. A
 //! pending deletion, a dynamically assigned network, and a stopped interface
 //! have different valid actions even when all three have no L3 device.
-use super::super::{flag, values};
+use super::super::{device_action, flag, values};
 use super::{Packages, Rows, text};
 use crate::{
     bus::{Call, string},
@@ -225,25 +225,7 @@ impl LinkAction {
         }
         // No retries: a lost reply is ambiguous.
         let command = self.command();
-        if !s.has(bus, "file", command, "exec") {
-            return Err(Status::Forbidden);
-        }
-        let data = s
-            .invoke(
-                bus,
-                "file",
-                "exec",
-                [
-                    ("command", string(command)),
-                    ("params", Json::Array(vec![string(id)])),
-                ],
-            )
-            .map_err(Status::Ubus)?;
-        if data.get("code") == Some(&Json::Int(0)) {
-            Ok(())
-        } else {
-            Err(Status::Unavailable)
-        }
+        device_action(bus, s, command, vec![string(id)])
     }
 }
 

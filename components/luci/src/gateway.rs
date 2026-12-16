@@ -66,7 +66,7 @@ fn invoke(bus: &mut impl Call, id: &Json, params: &[Json], session: Option<&Sess
     answer(id, "result", Json::Array(values))
 }
 
-fn signature(raw: &[u8]) -> Option<Json> {
+pub(crate) fn signature(raw: &[u8]) -> Option<Json> {
     let Json::Object(mut methods) = convert::fields_to_json(raw).ok()? else {
         return None;
     };

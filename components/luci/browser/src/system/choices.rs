@@ -299,3 +299,19 @@ pub(super) fn click(menu: &Element, node: &Element) -> Result<(), JsValue> {
     }
     changes::fold(menu)
 }
+
+// Hydrate a CGI-rendered form without treating list pickers as fields.
+pub(super) fn initialize(panel: &Element) -> Result<(), JsValue> {
+    for menu in items(panel, ".cbi-dropdown")? {
+        if menu.closest(".cbi-dynlist")?.is_some() {
+            continue;
+        }
+        let initial = if menu.has_attribute("multiple") {
+            read(&menu)?
+        } else {
+            value(&child(&menu, ":scope > div > input[type=hidden]")?)?.into()
+        };
+        fill(&menu, &Value(initial))?;
+    }
+    Ok(())
+}
