@@ -1,0 +1,31 @@
+# AX3000T 的 Rust WED 候选
+
+针对 OpenWrt 25.12.6、Linux 6.12.112、mt76 `39c960c3` 和发布版 910 补丁。此目录不改变默认发布构建。板上吞吐、时延、丢包、内存和恢复仍待[同机验收](../../../docs/reviews/wed/qualification.md)。禁止在未单独授权、未验证恢复路径的路由器上部署。
+
+## 从调用方读起
+
+* [内核补丁](kernel.patch)和 [Kbuild](wed.mk)将一个 `no_std` ARM64 软浮点对象和 Linux 绑定链接进 `mtk_eth`，替换四个 WED C 对象。原版保留在对照树中。mt76 和 Ethernet/PPE 继续由 Linux 驱动提供。所有引用公开结构的模块必须与内核一起重建。
+* 从 [ops](bridge.c) 进入 [Rust 回调](lib.rs)。[注册表](lifecycle.rs)保护绑定和 PPE 流。启动、重排序和中断在 [hw](hw/mod.rs)，[DMA](dma/mod.rs)负责描述符与缓冲所有权，[WO](wo/mod.rs)管理固件和消息。设备可能仍持有 DMA 地址时，[复位](reset.rs)和解绑路径保留资源并隔离绑定，见[决策 0048](../../../docs/decisions/0048-wed-rust-candidate-and-failure-boundary.md)。
+* [mt76 补丁](mt76/)协调两个无线 RX 环的长度、BM 首填和停机次序。默认每环 1,536 槽，BM 首填 12,288。`--compact` 仅切换直接片段布局，`--ring` 和 `--npkt` 分别改变环和首填量。三个因素可以单独测试。TX 保持 4,096。成本及反例见[内存账本](../../../docs/reviews/wed/memory.md)。
+
+## 复现
+
+在 Oracle 或 ARM64 CI 的仓库根目录运行。需要仓库指定的 Cargo、Rust 1.100.1 与 `aarch64-unknown-none-softfloat` 标准库目标，另需 OpenWrt 构建依赖、静态 libc、ASan、UBSan、liburcu-dev、dtc、QEMU ARM64、Python 3、curl 和 zstd。给三套独立工具链、源码和诊断内核预留足够空间。使用无空格的私有空目录，保留日志与产物。
+
+```bash
+set -euo pipefail
+export RUSTUP_TOOLCHAIN=1.100.1
+cargo -V | grep -F huacnlee/cargo
+rustc -V | grep -F 'rustc 1.100.1 '
+wed=$PWD/packaging/kernel/wed
+work=$(mktemp -d "$HOME/wed.XXXXXXXX")
+echo "$work"
+"$wed/tests/integration/prepare.sh" "$work/pair"
+"$wed/tests/qemu/kernel.sh" "$work/pair/linux" "$work/guest"
+"$wed/tests/check.sh" "$work/pair" "$work/guest" |& tee "$work/check.log"
+"$wed/tests/integration/cross.sh" "$work/pair" "$work/products" |& tee "$work/cross.log"
+```
+
+`WED-CHECK-PASS` 覆盖源码身份、设备树、C 差分及 20 次诊断内核启动。两项需要原始固件的 WO 测试另用[固件回放](wo/tests/firmware.sh)。`cross.sh` 各自编译 C、等容量 Rust 和直接片段加 512/4,096 三组内核及无线包，检查配置、源码、ABI 和 APK 中的模块哈希，再用 QEMU 启动每组内核。每组应有 `WED-MODULES-PASS`，并拒绝错配的 C/Rust 无线模块。该流程不生成可直接刷写的完整系统镜像。
+
+QEMU 使用虚拟 CPU 和 Linux 内存管理。硬件寄存器、无线收发和固件应答由夹具提供，产品内核启动时没有无线设备。分别查看[启动与 IRQ](../../../docs/reviews/wed/hw.md)、[DMA](../../../docs/reviews/wed/dma.md)、[WO](../../../docs/reviews/wed/wo.md)、[恢复](../../../docs/reviews/wed/reset.md)及[诊断](../../../docs/reviews/wed/debug.md)的观测范围。

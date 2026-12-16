@@ -21,6 +21,7 @@
 #error Use the diagnostic guest kernel
 #endif
 
+MODULE_DESCRIPTION("mt7915 WED recovery and teardown regression tests");
 MODULE_LICENSE("GPL");
 
 #define CHECK(expr) do { if (!(expr)) { \
