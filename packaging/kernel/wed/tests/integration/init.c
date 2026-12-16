@@ -41,6 +41,12 @@ int main(void)
 	int i, round;
 
 	CHECK(getpid() == 1);
+	/* The unmodified Filogic kernel has no PL011 console. */
+	if (!access("/dev/kmsg", F_OK)) {
+		int log = open("/dev/kmsg", O_WRONLY);
+
+		CHECK(log >= 0 && dup2(log, 1) == 1 && dup2(log, 2) == 2);
+	}
 	setbuf(stdout, NULL);
 	/* No regulatory.db or userspace firmware helper in this guest. */
 	CHECK(!mount("proc", "/proc", "proc", 0, NULL));

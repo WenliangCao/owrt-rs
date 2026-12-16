@@ -1,0 +1,69 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Boot the actual OpenWrt Image and stripped package modules. No virtual radio.
+set -euo pipefail
+here=$(realpath "$(dirname "$0")")
+"$here/products.sh" "$@"
+stock=$(realpath "$1")
+rust=$(realpath "$2")
+compact=$(realpath "$3")
+out=$(mktemp -d)
+trap 'rm -rf -- "$out"' EXIT
+cd "$out"
+cc -Wall -Werror -O2 -static "$here/init.c" -o init
+qemu=(qemu-system-aarch64 -cpu cortex-a53 -smp 2 -m 256M -nographic -no-reboot -nodefaults -nic none)
+# Preserve the product config. Collect the console in the last 2 MiB of virt RAM.
+"${qemu[@]}" -machine virt,dumpdtb=virt.dtb
+node=/reserved-memory/ramoops@4fe00000
+fdtput -cp virt.dtb "$node"
+fdtput -t i virt.dtb /reserved-memory '#address-cells' 2
+fdtput -t i virt.dtb /reserved-memory '#size-cells' 2
+fdtput virt.dtb /reserved-memory ranges
+fdtput -t s virt.dtb "$node" compatible ramoops
+fdtput -tx virt.dtb "$node" reg 0 4fe00000 0 100000
+fdtput -tx virt.dtb "$node" console-size 80000
+fdtput -tx virt.dtb "$node" record-size 80000
+module() {
+    local files=("$1"/build_dir/target-*/linux-mediatek_filogic/"$2"*/ipkg-*/kmod-*/lib/modules/6.12.112/"$3.ko")
+    [[ ${#files[@]} == 1 && -f ${files[0]} ]]
+    echo "file /$4 ${files[0]} 0600 0 0" >>list
+}
+for tree in "$stock" "$rust" "$compact"; do
+    k=$(realpath "$tree"/build_dir/target-*/linux-mediatek_filogic/linux-6.12.112)
+    if [[ $tree == "$stock" ]]; then
+        other=$rust ops=mtk_soc_wed_rs_ops_v1 tx=mt76_tx_wed_rs_v1
+    else
+        other=$stock ops=mtk_soc_wed_ops tx=mt76_tx
+    fi
+    cat >list <<END
+dir /dev 0755 0 0
+dir /proc 0755 0 0
+nod /dev/kmsg 0600 0 0 c 1 11
+file /init init 0755 0 0
+END
+    for name in compat cfg80211 mac80211; do
+        module "$tree" mac80211-regular/backports- "$name" "$name"
+    done
+    for name in mt76 mt76-connac-lib mt7915e; do
+        module "$tree" mt76- "$name" "${name//-/_}"
+    done
+    module "$other" mt76- mt76 other_core
+    module "$other" mt76- mt76-connac-lib other_connac
+    module "$other" mt76- mt7915e other_frontend
+    "$k/usr/gen_init_cpio" list >root.cpio
+    : >ram
+    truncate -s 256M ram
+    timeout 120 "${qemu[@]}" -machine virt,memory-backend=mem \
+        -object memory-backend-file,id=mem,size=256M,mem-path=ram,share=on \
+        -dtb virt.dtb -kernel "$k/arch/arm64/boot/Image" -initrd root.cpio \
+        -append 'rdinit=/init printk.devkmsg=on panic_on_warn=1 panic=1 loglevel=8'
+    dd if=ram bs=1M skip=254 count=1 status=none | strings >messages
+    echo "$tree"
+    if ! grep -F 'WED-MODULES-PASS' messages || ! grep -F 'reboot: Power down' messages ||
+        ! grep -F "Unknown symbol $ops (err -2)" messages || ! grep -F "Unknown symbol $tx (err -2)" messages ||
+        grep -E 'WARNING:|BUG:|Oops:|Kernel panic' messages ||
+        sed '/WED-ABI-BEGIN/,/WED-ABI-END/d' messages | grep -F 'Unknown symbol'; then
+        tail -60 messages >&2
+        exit 1
+    fi
+done
