@@ -964,19 +964,66 @@ diff --git a/mt7915/mac.c b/mt7915/mac.c
 diff --git a/mac80211.c b/mac80211.c
 --- a/mac80211.c
 +++ b/mac80211.c
-@@ -1044,6 +1044,12 @@
+@@ -587,8 +587,11 @@
+ 
+ 	if ((void *)phy == phy->hw->priv) {
+ 		ret = ieee80211_register_hw(phy->hw);
+-		if (ret)
++		if (ret) {
++			if (IS_ENABLED(CONFIG_MT76_LEDS))
++				mt76_led_cleanup(phy);
+ 			return ret;
++		}
+ 	}
+ 
+ 	set_bit(MT76_STATE_REGISTERED, &phy->state);
+@@ -786,11 +789,21 @@
+ 	}
+ 
+ 	ret = ieee80211_register_hw(hw);
+-	if (ret)
++	if (ret) {
++		if (IS_ENABLED(CONFIG_MT76_LEDS))
++			mt76_led_cleanup(phy);
+ 		return ret;
+-
+-	WARN_ON(mt76_worker_setup(hw, &dev->tx_worker, NULL, "tx"));
++	}
++
++	/* mac80211 now owns the radio. Undo registration, including any
++	 * queued TX status, if the worker cannot be created.
++	 */
+ 	set_bit(MT76_STATE_REGISTERED, &phy->state);
++	ret = mt76_worker_setup(hw, &dev->tx_worker, NULL, "tx");
++	if (ret) {
++		mt76_unregister_device(dev);
++		return ret;
++	}
+ 	sched_set_fifo_low(dev->tx_worker.task);
+ 
+ 	return 0;
+@@ -801,7 +814,7 @@
+ {
+ 	struct ieee80211_hw *hw = dev->hw;
+ 
+-	if (!test_bit(MT76_STATE_REGISTERED, &dev->phy.state))
++	if (!test_and_clear_bit(MT76_STATE_REGISTERED, &dev->phy.state))
+ 		return;
+ 
+ 	if (IS_ENABLED(CONFIG_MT76_LEDS))
+@@ -1043,6 +1056,12 @@
+ 	struct mt76_dev *dev = phy->dev;
  	int timeout = HZ / 5;
  	int ret;
- 
++
 +	/* A failed WED recovery parks both radios until removal. A
 +	 * channel change must not clear RESET or unpark the worker.
 +	 */
 +	if (test_bit(MT76_STATE_WED_STALLED, &dev->phy.state))
 +		return -EIO;
-+
+ 
  	mt76_worker_disable(&dev->tx_worker);
  	mt76_txq_schedule_pending(phy);
- 
 diff --git a/testmode.c b/testmode.c
 --- a/testmode.c
 +++ b/testmode.c

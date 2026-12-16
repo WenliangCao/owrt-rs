@@ -18,6 +18,8 @@ AX3000T 候选默认保持原版 1,536 个 RX 环槽和 12,288 个 BM 首填包�
 | WED DMA reset、detach，以及 `mt76_wed_dma_cleanup` | 个别路径在 DMA/WO 未确认停止时仍可能清 Token 或释放页 | 继续尝试停止其余引擎。仅在所有相关总线主设备都确认停止后释放 DMA 所有权。无法确认时保留资源、屏蔽中断并隔离绑定 | [`reset.md`](../reviews/wed/reset.md) 的超时注入和 QEMU 卸载测试；[`memory.md`](../reviews/wed/memory.md) 的跨页池 skb 回收测试 |
 | WO 消息解析，调用者为固件响应与诊断回调 | 原版先清页，再按消息头处理有效数据 | 不清描述符未报告的页尾，所有解析都限制在经过校验的有效长度内 | [`wo.md`](../reviews/wed/wo.md) 的毒化数据、截断、空消息和越界测试，含 ASan 固件回放 |
 | mt76 WED RX Token，调用者为 `mt76_dma_rx_process`、BM 初始化和释放回调 | 为 RXWI 与直接片段分别保留软件对象 | 对可复用的 2 KiB WED 片段使用 IDR 低位标记，保持 IDR 锁和既有回调合同，省去每片段 RXWI 与软件槽对象 | [`memory.md`](../reviews/wed/memory.md) 的 Token 差分、乱序完成、重复 Token、DMA 故障及 RX 页池 QEMU 测试 |
+| `mt76_register_device` 的所有 mt76 调用方 | 创建 TX worker 失败时触发 `WARN_ON`，仍把注册报告为成功并继续调度空 task | 返回创建错误，并撤销已公开的 mac80211 设备，按既有次序清理 LED、TX status 和 WCID。失败的 `mt76_register_phy` 也清理其 MT76 LED 类设备 | [`reset.md`](../reviews/wed/reset.md) 的 ARM64 双核 QEMU 注册失败和重复撤销用例 |
+| mt7915 双频注销的副 PHY | 在停止接收 NAPI 前释放副 `ieee80211_hw` | 将释放推迟到 WED DMA 清理已 join 接收 NAPI 后 | [`reset.md`](../reviews/wed/reset.md) 的 ARM64 双核 QEMU NAPI 迟到回调与副 PHY 生命周期用例 |
 | PPE flow 生命周期，调用者为流建立与删除回调 | 每次 WED flow 只保留 WED slot 索引 | 用本启动期间不复用的 flow ID 区分迟到删除与重新绑定，并在回调中验证 ID | [`debug.md`](../reviews/wed/debug.md) 与 [`reset.md`](../reviews/wed/reset.md) 的 flow ID 和重复绑定测试 |
 
 DMA 停止失败时，隔离会保留内存并使该绑定不可继续使用。这个代价用于避免 DMA 设备访问已归还的页。放宽回收条件前，必须新增覆盖相应调用方的反例测试，并重新审查设备写回协议。

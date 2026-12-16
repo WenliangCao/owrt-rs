@@ -35,6 +35,10 @@ python3 packaging/kernel/wed/tests/reset/run.py "$LINUX"
 
 覆盖 v1、v2、v3 有无硬件 RRO，普通停机、去初始化、单独 WDMA RX 复位、系统错误恢复、WO 卸载。对正常路径每个轮询注入超时，在实际走到的后继路径上再枚举一个超时，另有全超时、两条 WDMA RX 环存在性组合、token FIFO 读至第 100 次、WO 消息失败与 CPU 停机失败。MMIO 读写和 WO 应答由主机提供。测试没有模拟总线时序、IRQ 竞争、页池和固件执行。
 
+mt76 调用方也有单独的 ARM64 双核 QEMU 回归。运行 `packaging/kernel/wed/tests/reset/qemu/run.sh "$GUEST" "$MT76"`，其中 `GUEST` 是启用 lockdep 和 DMA API 检查的 6.12.112 ARM64 虚拟机内核，`MT76` 是应用 OpenWrt 包补丁、尚未应用 WED overlay 的 mt76 源码。脚本校验输入散列，对基线与候选用 `W=1` 编译，并在不连接外设的 `virt` 机型运行。
+
+这组调用方用例实际提取并执行 `mt76_register_phy`、`mt76_register_device`、两种注销函数和 mt7915 停机路径。它检查主 PHY 的 hw 注册失败、TX worker 创建返回 `-ENOMEM`、副 PHY 正常发布后撤销、双频拆除的 LED/TX status/hw 注销顺序，以及副 PHY 的 `ieee80211_hw` 释放晚于 NAPI 回调 join。基线在注入 worker 分配失败时由 `WARN_ON` 接受空 task 并返回成功；候选返回 `-ENOMEM`，撤销 mac80211 注册并清理 LED、TX status 与 WCID，注销后的重复清理保持静默。候选和基线均通过其预期轨迹。虚拟机测试验证 Linux API 和调用顺序，不覆盖真实 LED 设备、无线流量、DMA 写回或 MT7981 硬件稳定性。
+
 ## 下一轮要裁决什么
 
 按照[台架验收流程](qualification.md)另行取得设备操作授权并核实救援路径后，依次测 C、Rust 等容量和 Rust 实验容量。每轮同时记录恢复时间、WO 错误、DMA 告警、RX 池与 token 归还、PPE 和 WED 计数恢复。保留同一固件的 A/A 以估计波动。

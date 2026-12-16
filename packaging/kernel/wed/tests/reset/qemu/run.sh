@@ -21,8 +21,8 @@ for mode in baseline candidate; do
     python3 extract.py "$src" "$dir/callers.h"
     cat > "$dir/Makefile" <<'RULES'
 obj-m := wed_recovery.o
-ccflags-y += -DCONFIG_NET_MEDIATEK_SOC_WED=1 -Werror
+ccflags-y += -DCONFIG_NET_MEDIATEK_SOC_WED=1 -DCONFIG_MT76_LEDS=1 -Werror
 RULES
-    make -s -C "$linux" ARCH=arm64 M="$dir" modules
+    make -s -C "$linux" ARCH=arm64 W=1 M="$dir" modules
     ../../qemu/boot.sh "$linux" "$dir/wed_recovery.ko" "$out/init" WED-RECOVERY-PASS
 done

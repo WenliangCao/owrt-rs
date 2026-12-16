@@ -14,6 +14,7 @@
 #include <linux/module.h>
 #include <linux/rtnetlink.h>
 #include <linux/workqueue.h>
+#include <net/mac80211.h>
 #include <net/cfg80211.h>
 
 #ifndef CONFIG_PROVE_LOCKING
@@ -26,8 +27,8 @@ MODULE_LICENSE("GPL");
 	pr_err("WED-FAIL %d %s\n", __LINE__, #expr); return -EINVAL; } } while (0)
 
 enum { MT76_RESET, MT76_REMOVED, MT76_STATE_INITIALIZED, MT76_STATE_WED_RESET,
-       MT76_STATE_RUNNING, MT76_STATE_MCU_RUNNING, MT76_MCU_RESET, MT76_STATE_WED_STALLED };
-enum { MT_BAND1 = 1, MT_BAND2, __MT_MAX_BAND, MT_TXQ_PSD, __MT_TXQ_MAX = 2, __MT_MCUQ_MAX = 3 };
+       MT76_STATE_RUNNING, MT76_STATE_MCU_RUNNING, MT76_MCU_RESET, MT76_STATE_WED_STALLED, MT76_STATE_REGISTERED };
+enum { MT_BAND0, MT_BAND1, MT_BAND2, __MT_MAX_BAND, MT_TXQ_PSD, __MT_TXQ_MAX = 2, __MT_MCUQ_MAX = 3 };
 enum { MT_INT_RX_DONE_MCU = 1, MT_INT_TX_DONE_MCU = 2, MT_INT_MCU_CMD = 4,
        MT_INT_BAND0_RX_DONE = 8, MT_INT_BAND1_RX_DONE = 16,
        MT_INT_TX_DONE_BAND0 = 32, MT_INT_TX_DONE_BAND1 = 64 };
@@ -60,16 +61,27 @@ struct mt76_mmio {
 	spinlock_t irq_lock;
 	struct mt76_queue *wed_queues;
 };
+struct mt76_sband { struct ieee80211_supported_band sband; };
+struct mt76_worker {
+	struct task_struct *task;
+	void (*fn)(struct mt76_worker *);
+	unsigned long state;
+};
 struct mt76_testmode_data {
 	int tx_pending, tx_done, tx_queued;
 	struct sk_buff *tx_skb;
 };
 struct mt76_phy {
 	struct mt76_dev *dev;
+	struct ieee80211_hw *hw;
+	struct {
+		bool has_2ghz, has_5ghz, has_6ghz;
+	} cap;
+	struct mt76_sband sband_2g, sband_5g, sband_6g;
 	struct mt76_testmode_data test;
 	struct cfg80211_chan_def chandef, main_chandef;
 	int *chan_state, dfs_state;
-	bool offchannel;
+	bool offchannel, led_enabled;
 	unsigned long state;
 	void *priv;
 	u8 band_idx;
@@ -78,6 +90,8 @@ struct mt76_phy {
 };
 struct mt76_dev {
 	struct mt76_phy phy;
+	struct ieee80211_hw *hw;
+	struct mt76_worker tx_worker;
 	const struct mt76_driver_ops {
 		int (*set_channel)(struct mt76_phy *);
 	} *drv;
@@ -174,6 +188,9 @@ static enum failure fault;
 static struct {
 	int stopped, disabled, reset, unsafe_drain, cleanup, reconfigured, napi_joined;
 	int irq_on, irq_removed, napi_off, tokens, start, freed, pinned;
+	int hw_registered, hw_unregistered, worker_setup, scheduler, sched_null, warnings, led_cleaned;
+	int status_flushed, wcid_cleaned, cleanup_order, led_order, status_order, wcid_order, hw_order;
+	int registered_during_cleanup, napi_join_order, free_hw_order;
 	int napi_on, parked, unparked, resumed, restarted, firmware, txfree;
 } actions;
 
@@ -274,28 +291,35 @@ static u32 hif1_ofs __maybe_unused;
 #define mt76_queue_reset(...) ((void)actions.reconfigured++)
 #define mt76_dma_reset_tx_queue(m, q) setup_tx()
 #define mt76_queue_rx_reset(d, i) setup_rx(i)
-#define mt76_tx_status_check(...) ((void)0)
+#define mt76_tx_status_check(dev, flush) do { \
+	WARN_ON(!(flush)); \
+	actions.status_flushed++; \
+	actions.status_order = ++actions.cleanup_order; \
+} while (0)
+#define mt76_wcid_cleanup(dev, wcid) do { \
+	actions.wcid_cleaned++; \
+	actions.wcid_order = ++actions.cleanup_order; \
+} while (0)
 #define mt76_dma_cleanup(m) ((void)actions.freed++)
 #define disable_work_sync(w) cancel_work_sync(w)
 #define mt7915_ext_phy(d) ((d)->mt76.phys[MT_BAND1] ? \
 	(struct mt7915_phy *)(d)->mt76.phys[MT_BAND1]->priv : NULL)
-#define mt76_unregister_phy(p) do { \
-	((struct mt76_phy *)(p))->dev->phys[(p)->band_idx] = NULL; \
-} while (0)
 #define mt7915_unregister_thermal(p) ((void)0)
 #define mt7915_mcu_exit(d) ((void)0)
 #define mt7986_wmac_disable(d) ((void)0)
 #define mt7915_coredump_unregister(d) ((void)0)
-#define mt76_unregister_device(d) ((void)0)
 #define mt76_free_device(d) ((void)0)
 #define mt7915_mcu_exit(d) ((void)0)
 #define mt7986_wmac_disable(d) ((void)0)
 #define ieee80211_free_hw(hw) do { \
+	(void)(hw); \
 	if (!actions.napi_joined) actions.unsafe_drain++; \
 	actions.reconfigured++; \
+	actions.free_hw_order = ++actions.cleanup_order; \
 } while (0)
 #define mt76_wed_dma_cleanup(m, idle) do { \
 	actions.napi_joined++; \
+	actions.napi_join_order = ++actions.cleanup_order; \
 	if (idle) actions.freed++; else actions.pinned++; } while (0)
 #define mt76_worker_disable(w) ((void)actions.parked++)
 static bool real_poll, drained;
@@ -383,6 +407,49 @@ static int record_tx(struct mt76_queue_buf *buf, struct sk_buff *skb)
 #define mt76_has_tx_pending(phy) false
 #define mt76_update_survey(phy) ((void)0)
 #define mt76_channel_state(phy, c) (&(phy)->dfs_state)
+static bool registration_test;
+static int fail_worker, fail_register_hw, fail_led;
+static struct task_struct worker_task;
+
+#define mt76_wcid_init(wcid, band) ((void)0)
+#define mt76_phy_init(phy, hw) 0
+#define mt76_init_sband_2g(phy, rates, n) 0
+#define mt76_init_sband_5g(phy, rates, n, vht) 0
+#define mt76_init_sband_6g(phy, rates, n) 0
+#define wiphy_read_of_freq_limits(wiphy) ((void)0)
+#define mt76_check_sband(phy, band, idx) ((void)0)
+#define mt76_led_init(phy) (fail_led ? -ENOMEM : 0)
+#define mt76_led_cleanup(phy) do { \
+	if ((phy)->led_enabled) { \
+		actions.led_cleaned++; \
+		actions.registered_during_cleanup += test_bit(MT76_STATE_REGISTERED, &(phy)->state); \
+		actions.led_order = ++actions.cleanup_order; \
+	} \
+} while (0)
+#define ieee80211_register_hw(hw) (++actions.hw_registered, fail_register_hw ? -EIO : 0)
+#define ieee80211_unregister_hw(hw) do { \
+	(void)(hw); \
+	actions.hw_unregistered++; \
+	actions.hw_order = ++actions.cleanup_order; \
+} while (0)
+#define sched_set_fifo_low(task) do { \
+	if (task) actions.scheduler++; else actions.sched_null++; \
+} while (0)
+static struct task_struct *fake_kthread_run(int (*threadfn)(void *),
+					     void *data, const char *name, ...)
+{
+	actions.worker_setup++;
+	if (fail_worker)
+		return ERR_PTR(-ENOMEM);
+	return &worker_task;
+}
+#undef kthread_run
+#define kthread_run(...) fake_kthread_run(__VA_ARGS__)
+#define wiphy_name(wiphy) "mt76-test"
+
+#undef WARN_ON
+#define WARN_ON(expr) ({ bool __warn = !!(expr); if (__warn) { \
+	if (registration_test) actions.warnings++; else WARN_ON_ONCE(__warn); } __warn; })
 #include "callers.h"
 #undef wait_for_completion_timeout
 #undef napi_disable
@@ -753,19 +820,213 @@ static int change_channel(struct mt76_phy *phy)
 	return test_bit(MT76_MCU_RESET, &radio.mphy.state) ? -EIO : 0;
 }
 
+static struct mt76_dev registration_dev;
+static struct ieee80211_hw registration_hw, registration_ext_hw;
+static struct ieee80211_rate registration_rates[8];
+static struct device registration_device;
+static struct wiphy registration_wiphy, registration_ext_wiphy;
+
+static int primary_phy_registration_case(void)
+{
+	struct mt76_dev *dev = &registration_dev;
+	struct mt76_phy *phy = &dev->phy;
+	struct ieee80211_hw *hw = &registration_hw;
+	int ret;
+
+	memset(&actions, 0, sizeof(actions));
+	memset(dev, 0, sizeof(*dev));
+	memset(hw, 0, sizeof(*hw));
+	memset(&registration_device, 0, sizeof(registration_device));
+	memset(&registration_wiphy, 0, sizeof(registration_wiphy));
+	memset(registration_rates, 0, sizeof(registration_rates));
+	dev->hw = hw;
+	dev->dev = &registration_device;
+	hw->wiphy = &registration_wiphy;
+	hw->priv = phy;
+	phy->hw = hw;
+	phy->dev = dev;
+	phy->led_enabled = true;
+	dev->phys[MT_BAND0] = phy;
+	fail_worker = 0;
+	fail_led = 0;
+	fail_register_hw = 1;
+	registration_test = true;
+	ret = mt76_register_phy(phy, true, registration_rates,
+				ARRAY_SIZE(registration_rates));
+	registration_test = false;
+	CHECK(ret == -EIO && actions.hw_registered == 1);
+#if CANDIDATE
+	CHECK(actions.led_cleaned == 1 && !actions.registered_during_cleanup);
+#else
+	CHECK(actions.led_cleaned == 0);
+#endif
+	CHECK(!test_bit(MT76_STATE_REGISTERED, &phy->state));
+	CHECK(dev->phys[MT_BAND0] == phy);
+	mt76_unregister_phy(phy);
+#if CANDIDATE
+	CHECK(actions.led_cleaned == 1 && actions.hw_unregistered == 0);
+#else
+	CHECK(actions.led_cleaned == 0 && actions.hw_unregistered == 0);
+#endif
+	fail_register_hw = 0;
+	pr_info("WED primary PHY registration candidate=%d led cleanup=%d hw unregister=%d\n",
+		CANDIDATE, actions.led_cleaned, actions.hw_unregistered);
+	return 0;
+}
+
+static int secondary_phy_registration_case(void)
+{
+	struct mt76_dev *dev = &registration_dev;
+	struct mt76_phy ext = {
+		.dev = dev, .hw = &registration_ext_hw,
+		.band_idx = MT_BAND1, .led_enabled = true,
+	};
+	struct ieee80211_hw *hw = &registration_ext_hw;
+	int ret;
+
+	memset(&actions, 0, sizeof(actions));
+	memset(dev, 0, sizeof(*dev));
+	memset(&registration_hw, 0, sizeof(registration_hw));
+	memset(hw, 0, sizeof(*hw));
+	memset(&registration_device, 0, sizeof(registration_device));
+	memset(&registration_wiphy, 0, sizeof(registration_wiphy));
+	memset(&registration_ext_wiphy, 0, sizeof(registration_ext_wiphy));
+	memset(registration_rates, 0, sizeof(registration_rates));
+	dev->hw = &registration_hw;
+	dev->dev = &registration_device;
+	registration_hw.wiphy = &registration_wiphy;
+	dev->phy.hw = &registration_hw;
+	dev->phy.dev = dev;
+	dev->phys[MT_BAND0] = &dev->phy;
+	hw->priv = &ext;
+	hw->wiphy = &registration_ext_wiphy;
+	fail_led = 0;
+	fail_register_hw = 0;
+	registration_test = true;
+	ret = mt76_register_phy(&ext, true, registration_rates,
+				ARRAY_SIZE(registration_rates));
+	registration_test = false;
+	CHECK(!ret && actions.hw_registered == 1);
+	CHECK(test_bit(MT76_STATE_REGISTERED, &ext.state));
+	CHECK(dev->phys[MT_BAND0] == &dev->phy && dev->phys[MT_BAND1] == &ext);
+	mt76_unregister_phy(&ext);
+	CHECK(actions.led_cleaned == 1 && actions.status_flushed == 1 &&
+	      actions.hw_unregistered == 1);
+	CHECK(actions.led_order < actions.status_order &&
+	      actions.status_order < actions.hw_order);
+	CHECK(!dev->phys[MT_BAND1] && dev->phys[MT_BAND0] == &dev->phy);
+	pr_info("WED secondary PHY registration candidate=%d published then removed\n",
+		CANDIDATE);
+	return 0;
+}
+
+static int registration_case(int failure)
+{
+	struct mt76_dev *dev = &registration_dev;
+	struct ieee80211_hw *hw = &registration_hw;
+	int ret;
+
+	memset(&actions, 0, sizeof(actions));
+	memset(dev, 0, sizeof(*dev));
+	memset(hw, 0, sizeof(*hw));
+	memset(&registration_device, 0, sizeof(registration_device));
+	memset(&registration_wiphy, 0, sizeof(registration_wiphy));
+	memset(registration_rates, 0, sizeof(registration_rates));
+	dev->hw = hw;
+	dev->dev = &registration_device;
+	hw->wiphy = &registration_wiphy;
+	dev->phy.hw = hw;
+	dev->phy.dev = dev;
+	dev->phy.led_enabled = true;
+	fail_worker = failure == 1;
+	fail_register_hw = failure == 2;
+	registration_test = true;
+	ret = mt76_register_device(dev, true, registration_rates,
+				   ARRAY_SIZE(registration_rates));
+	registration_test = false;
+	CHECK(actions.hw_registered == 1);
+#if CANDIDATE
+	if (failure == 1) {
+		CHECK(ret == -ENOMEM && actions.worker_setup == 1);
+		CHECK(actions.hw_unregistered == 1 && actions.led_cleaned == 1);
+		CHECK(actions.status_flushed == 1 && actions.wcid_cleaned == 1);
+		CHECK(actions.led_order < actions.status_order &&
+		      actions.status_order < actions.wcid_order &&
+		      actions.wcid_order < actions.hw_order);
+		CHECK(!actions.registered_during_cleanup);
+		CHECK(!test_bit(MT76_STATE_REGISTERED, &dev->phy.state));
+		CHECK(!actions.scheduler && !actions.sched_null && actions.warnings == 0);
+		mt76_unregister_device(dev);
+		CHECK(actions.led_cleaned == 1 && actions.status_flushed == 1 &&
+		      actions.wcid_cleaned == 1 && actions.hw_unregistered == 1);
+	} else if (failure == 2) {
+		CHECK(ret == -EIO && actions.worker_setup == 0);
+		CHECK(!actions.hw_unregistered && actions.led_cleaned == 1);
+		CHECK(!actions.registered_during_cleanup);
+		CHECK(!test_bit(MT76_STATE_REGISTERED, &dev->phy.state));
+	} else {
+		CHECK(!ret && actions.worker_setup == 1);
+		CHECK(!actions.hw_unregistered && !actions.led_cleaned);
+		CHECK(test_bit(MT76_STATE_REGISTERED, &dev->phy.state));
+		CHECK(actions.scheduler == 1 && !actions.sched_null);
+		CHECK(dev->tx_worker.task == &worker_task);
+	}
+#else
+	if (failure == 1) {
+		CHECK(!ret && actions.worker_setup == 1);
+		CHECK(!actions.hw_unregistered && !actions.led_cleaned);
+		CHECK(test_bit(MT76_STATE_REGISTERED, &dev->phy.state));
+		CHECK(!actions.scheduler && actions.sched_null == 1 && actions.warnings == 1);
+	} else if (failure == 2) {
+		CHECK(ret == -EIO && actions.worker_setup == 0);
+		CHECK(!actions.hw_unregistered && !actions.led_cleaned);
+		CHECK(!test_bit(MT76_STATE_REGISTERED, &dev->phy.state));
+	} else {
+		CHECK(!ret && actions.worker_setup == 1);
+		CHECK(!actions.hw_unregistered && !actions.led_cleaned);
+		CHECK(test_bit(MT76_STATE_REGISTERED, &dev->phy.state));
+		CHECK(actions.scheduler == 1 && !actions.sched_null);
+		CHECK(dev->tx_worker.task == &worker_task);
+	}
+#endif
+	fail_worker = 0;
+	fail_register_hw = 0;
+	pr_info("WED mt76 register candidate=%d injected=%d ret=%d led cleanup=%d hw unregister=%d scheduler=%d NULL scheduler=%d\n",
+		CANDIDATE, failure, ret, actions.led_cleaned,
+		actions.hw_unregistered, actions.scheduler, actions.sched_null);
+	return 0;
+}
+
 static int unregister_phy_lifetime(void)
 {
-	struct mt76_phy ext = { .dev = &radio.mt76, .band_idx = MT_BAND1 };
+	struct mt76_phy ext = {
+		.dev = &radio.mt76, .hw = &registration_hw,
+		.band_idx = MT_BAND1, .led_enabled = true,
+	};
 	struct mt7915_phy priv = { .mt76 = &ext };
 
 	setup(NONE);
+	memset(&actions, 0, sizeof(actions));
+	memset(&registration_hw, 0, sizeof(registration_hw));
+	memset(&registration_wiphy, 0, sizeof(registration_wiphy));
+	registration_hw.wiphy = &registration_wiphy;
+	set_bit(MT76_STATE_REGISTERED, &ext.state);
 	ext.priv = &priv;
 	radio.mt76.phys[MT_BAND1] = &ext;
 	mt7915_unregister_device(&radio);
 	CHECK(!radio.mt76.phys[MT_BAND1]);
 	CHECK(actions.reconfigured == 1 && actions.napi_joined == CANDIDATE);
+	CHECK(actions.led_cleaned == 1 && actions.status_flushed == 1 &&
+	      actions.hw_unregistered == 1);
 	CHECK(actions.unsafe_drain == !CANDIDATE);
-	pr_info("WED secondary PHY freed after NAPI join candidate=%d\n", CANDIDATE);
+#if CANDIDATE
+	CHECK(actions.napi_join_order &&
+	      actions.napi_join_order < actions.free_hw_order);
+#else
+	CHECK(!actions.napi_join_order && actions.free_hw_order);
+#endif
+	pr_info("WED secondary PHY freed after NAPI join candidate=%d led=%d hw unregister=%d\n",
+		CANDIDATE, actions.led_cleaned, actions.hw_unregistered);
 	return 0;
 }
 
@@ -921,6 +1182,11 @@ static int __init start(void)
 	CHECK(!concurrent_send());
 	CHECK(!channel());
 	CHECK(!unregister_phy_lifetime());
+	CHECK(!primary_phy_registration_case());
+	CHECK(!secondary_phy_registration_case());
+	CHECK(!registration_case(1));
+	CHECK(!registration_case(2));
+	CHECK(!registration_case(0));
 #if CANDIDATE
 	CHECK(cpu_online(1) && !work_on_cpu(0, poll_teardown, NULL));
 #endif
