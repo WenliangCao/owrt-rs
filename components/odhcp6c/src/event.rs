@@ -47,6 +47,19 @@ impl<'a> View<'a> {
             ra,
         }
     }
+    /// Leases the peer ended with a zero lifetime, if there are any.
+    pub fn withdrawn(self, now: Time) -> Option<Bindings> {
+        let mut ended = self.leases?.clone();
+        ended.addresses.retain(|a| a.lifetime.valid.at() <= now);
+        ended.delegated.retain(|p| p.lifetime.valid.at() <= now);
+        (ended.count() > 0).then_some(ended)
+    }
+    /// The client forgets a fully withdrawn lease at once. Show it again to
+    /// a callback that has not been told, but never over a current lease.
+    pub fn or_withdrawn(mut self, ended: Option<&'a Bindings>) -> Self {
+        self.leases = self.leases.or(ended);
+        self
+    }
     pub fn snapshot(self) -> Snapshot {
         Snapshot {
             source: self.source,
