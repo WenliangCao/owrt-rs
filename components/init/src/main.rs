@@ -12,6 +12,7 @@ mod led;
 mod links;
 mod log;
 mod network;
+mod network_id_defaults;
 mod ntp;
 mod rpcd_default;
 mod steering;
@@ -221,6 +222,12 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == network_id_defaults::ULA_ACTION {
+        return network_id_defaults::run(network_id_defaults::Kind::Ula);
+    }
+    if script == network_id_defaults::DUID_ACTION {
+        return network_id_defaults::run(network_id_defaults::Kind::Duid);
+    }
     if script == rpcd_default::ACTION {
         return rpcd_default::run();
     }
