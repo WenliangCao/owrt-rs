@@ -71,8 +71,16 @@ for mode in c rust compact; do
             if grep -Fq "/$file.o" "$tmp/objects"; then [[ $mode == c ]]; else [[ $mode != c ]]; fi
         done
         grep -wq "$ops" "$linux/Module.symvers"
-        for pkg in mt76-core mt76-connac mt7915e; do
-            ko=$(realpath "$mt"/ipkg-*/kmod-"$pkg"/lib/modules/6.12.112/*.ko)
+        loaded=0
+        for ko in "$dir"/{mt76-*,mac80211-regular/backports-*,packages}/ipkg-*/kmod-*/lib/modules/6.12.112/*.ko; do
+            case ${ko##*/} in
+                compat.ko|cfg80211.ko|mac80211.ko|mt76.ko|mt76-connac-lib.ko|mt7915e.ko|\
+                libcrc32c.ko|nfnetlink.ko|nf_defrag_ipv[46].ko|nf_conntrack.ko|nf_nat.ko|\
+                nf_tables.ko|nf_flow_table.ko|nf_flow_table_inet.ko|nft_flow_offload.ko) ;;
+                *) continue ;;
+            esac
+            pkg=${ko%/lib/modules/*}
+            pkg=${pkg##*/kmod-}
             staging_dir/host/bin/apk adbdump bin/targets/mediatek/filogic/packages/kmod-"$pkg"-*.apk > "$tmp/meta"
             grep -Fxq "    - kernel=6.12.112~$magic-r1" "$tmp/meta"
             hash=$(sha256sum "$ko" | cut -d' ' -f1)
@@ -80,9 +88,13 @@ for mode in c rust compact; do
                 $2 == "name:" { found = ($3 == name) }
                 found && $1 == "hash:" && $2 == hash { ok++ }
                 END { exit ok != 1 }' "$tmp/meta"
-            nm "$ko" > "$tmp/$pkg"
+            case $pkg in
+                mt76-core|mt76-connac|mt7915e) nm "$ko" > "$tmp/$pkg" ;;
+            esac
+            ((++loaded))
             echo "$hash ${ko##*/}"
         done
+        [[ $loaded == 16 ]]
         grep -q " U $ops$" "$tmp/mt7915e"
         for symbol in mt76_tx mt76_alloc_device; do
             grep -q " [tT] $symbol$suffix$" "$tmp/mt76-core"

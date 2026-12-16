@@ -13,6 +13,8 @@
 2. 固定 EDCA、A-MSDU 补丁和软件 flowtable，独立改变 WED/HFO，四格各约 4 分钟起。拆分常驻成本和硬件转发对队列的影响。保留开关读回与真实计数。`owrt-s4 on/off` 同时改变多个因素，无法独立归因。
 3. C 默认容量、Rust 等容量、Rust 实验容量依次成对测，先做 1 流与多流的双向和单向负载。单个 ABBA 块约 14 分钟外加部署时间。容量收益须能在稳定的吞吐、时延和硬件路径下重现。
 
+[产品客体测试](../../../packaging/kernel/wed/tests/integration/init.c)给出一个阴性对照。六次 ARM64 启动，每次三轮，每轮在仅有 `lo` 的客体中依次建立软件与请求硬件卸载的 `inet fw4 ft`，添加 TCP `flow add @ft` 转发规则，再读回流表并删除整张表。两种配置都成功，读回标志跟随请求。Linux 6.12.112 的 `nft_register_flowtable_net_hooks` 允许驱动绑定返回 `-EOPNOTSUPP`。即使没有 PPE，`flags offload` 也可以出现。实机必须独立确认数据流的绑定及硬件计数增量。
+
 ## 台架和身份
 
 使用同一台 MT7981B + AN8855、同一 STA、同一 WAN 直连有线 Linux 对端。控制地址与流量端点分离。管理端有独立有线救援通道。先做有线对照，排除端点吞吐、对端 CPU 或端口速率瓶颈。不要把 iperf3 终结在路由器，流量必须经过路由、flowtable 和 PPE。IPv4 允许 SNAT，IPv6 用无 NAT 原生路由。对端使用隔离网接口，限制测试端口只向 STA 开放。

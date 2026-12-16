@@ -10,7 +10,7 @@ compact=$(realpath "$3")
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cd "$out"
-cc -Wall -Werror -O2 -static "$here/init.c" -o init
+cc -DWED_PRODUCT -Wall -Werror -O2 -static "$here/init.c" -o init
 qemu=(qemu-system-aarch64 -cpu cortex-a53 -smp 2 -m 256M -nographic -no-reboot -nodefaults -nic none)
 # Preserve the product config. Collect the console in the last 2 MiB of virt RAM.
 "${qemu[@]}" -machine virt,dumpdtb=virt.dtb
@@ -28,6 +28,16 @@ module() {
     [[ ${#files[@]} == 1 && -f ${files[0]} ]]
     echo "file /$4 ${files[0]} 0600 0 0" >>list
 }
+# Only run nft inside the network-isolated guest. Bundle the host tool and
+# its dynamic libraries next to the test PID 1, outside the product tree.
+nft=$(command -v nft)
+{
+    echo "file /nft $nft 0755 0 0"
+    echo 'dir /lib 0755 0 0'
+    ldd "$nft" | awk '
+        $2 == "=>" && $3 ~ /^\// {print "file /lib/" $1, $3, "0755 0 0"}
+        $1 ~ /^\/lib\/ld-/ {print "file", $1, $1, "0755 0 0"}'
+} >nft.list
 run_pair() {
     local tree=$1 other=$2 k suffix ops tx name
     k=$(realpath "$tree"/build_dir/target-*/linux-mediatek_filogic/linux-6.12.112)
@@ -41,6 +51,11 @@ dir /proc 0755 0 0
 nod /dev/kmsg 0600 0 0 c 1 11
 file /init init 0755 0 0
 END
+    cat nft.list >>list
+    for name in libcrc32c nfnetlink nf_defrag_ipv4 nf_defrag_ipv6 nf_conntrack nf_nat \
+        nf_tables nf_flow_table nf_flow_table_inet nft_flow_offload; do
+        module "$tree" packages "$name" "$name"
+    done
     for name in compat cfg80211 mac80211; do
         module "$tree" mac80211-regular/backports- "$name" "$name"
     done
@@ -66,7 +81,8 @@ END
         tail -60 messages >&2
         exit 1
     fi
-    grep -F WED-module-bytes messages
+    [[ $(grep -Fc WED-FLOWTABLE-PASS messages) == 3 ]]
+    grep -E 'WED-(module-bytes|FLOWTABLE-PASS)' messages
 }
 # Exercise every directed cross-profile pairing, including the two Rust builds.
 for tree in "$stock" "$rust" "$compact"; do

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* PID 1 of the isolated virt guest. No radios or firmware are present. */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/mount.h>
@@ -7,6 +8,7 @@
 #include <string.h>
 #include <sys/reboot.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); _exit(1); } } while (0)
@@ -34,8 +36,66 @@ static void unload(const char *name)
 	}
 }
 
+#ifdef WED_PRODUCT
+/* The guest has only lo. Linux accepts an unsupported offload hook here,
+ * so flags offload alone is deliberately insufficient for qualification. */
+static void nft(const char *command, int expected)
+{
+	int channel[2], status;
+	char output[2048];
+	size_t len = 0;
+	pid_t child;
+
+	CHECK(!pipe2(channel, O_CLOEXEC));
+	child = fork();
+	CHECK(child >= 0);
+	if (!child) {
+		close(channel[0]);
+		CHECK(dup2(channel[1], 1) == 1);
+		execl("/nft", "nft", "-s", command, (char *)NULL);
+		perror("nft");
+		_exit(127);
+	}
+	close(channel[1]);
+	for (;;) {
+		ssize_t n = read(channel[0], output + len, sizeof(output) - 1 - len);
+
+		CHECK(n >= 0);
+		if (!n)
+			break;
+		len += n;
+		CHECK(len < sizeof(output) - 1);
+	}
+	close(channel[0]);
+	CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+	output[len] = 0;
+	if (expected >= 0) {
+		CHECK(strstr(output, "flowtable ft") && strstr(output, "hook ingress"));
+		CHECK(strstr(output, "{ lo }") || strstr(output, "{ \"lo\" }"));
+		CHECK(!!strstr(output, "flags offload") == expected);
+	}
+}
+
+static void flowtables(void)
+{
+	for (int hw = 0; hw <= 1; hw++) {
+		nft(hw ? "add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; devices = { lo }; flags offload; }" :
+			 "add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; devices = { lo }; }", -1);
+		nft("add chain inet fw4 forward { type filter hook forward priority 0; }"
+		    "; add rule inet fw4 forward meta l4proto tcp flow add @ft", -1);
+		nft("list flowtable inet fw4 ft", hw);
+		nft("delete table inet fw4", -1);
+	}
+	puts("WED-FLOWTABLE-PASS");
+}
+#endif
+
 static const char * const modules[] = {
-	"compat", "cfg80211", "mac80211", "mt76", "mt76_connac_lib", "mt7915e"
+	"compat", "cfg80211", "mac80211", "mt76", "mt76_connac_lib", "mt7915e",
+#ifdef WED_PRODUCT
+	"libcrc32c", "nfnetlink", "nf_defrag_ipv4", "nf_defrag_ipv6", "nf_conntrack",
+	"nf_nat", "nf_tables", "nf_flow_table", "nf_flow_table_inet", "nft_flow_offload"
+#endif
 };
 #define COUNT (sizeof(modules) / sizeof(modules[0]))
 
@@ -105,6 +165,9 @@ int main(void)
 			load(modules[i], 0);
 		}
 		check_modules(round, 1);
+#ifdef WED_PRODUCT
+		flowtables();
+#endif
 		while (i--)
 			unload(modules[i]);
 		check_modules(round, 0);

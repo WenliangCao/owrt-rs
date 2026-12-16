@@ -91,7 +91,7 @@ IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 
 
 ### 链接和模块装载成本
 
-[产品测试](../../../packaging/kernel/wed/tests/integration/product-boot.sh)在 ARM64 virt 上用实际 Filogic 内核和剥离后的模块读取 `/proc/modules`。C 的 `mt7915e` 为 143,360 B，两个 Rust 档均为 147,456 B，多一页。其余五个模块大小一致。六种有向配对分别验证错误组合的导入拒绝，正常组合连续三轮加载和卸载。这里没有模拟无线设备，未发生无线设备 probe。`vmlinux` 与 `core.o` 的 `size` 另列在脚本输出，Rust 对象已包含在内核，不能将两者相加。静态段字节数也不能直接折算成启动后可用页数。
+[产品测试](../../../packaging/kernel/wed/tests/integration/product-boot.sh)在 ARM64 virt 上用实际 Filogic 内核和剥离后的模块读取 `/proc/modules`。C 的 `mt7915e` 为 143,360 B，两个 Rust 档均为 147,456 B，多一页。其余五个无线模块大小一致。六种有向配对分别验证错误组合的导入拒绝，正常组合连续三轮加载和卸载。这里没有模拟无线设备，未发生无线设备 probe。`vmlinux` 与 `core.o` 的 `size` 另列在脚本输出，Rust 对象已包含在内核，不能将两者相加。静态段字节数也不能直接折算成启动后可用页数。
 
 同配置 OpenWrt 25.12.6 的 C、等容量 Rust、缩容 Rust 三个 `vmlinux` 的 `size` 合计依次为 14,004,493、14,024,703、14,024,701 B。两档 Rust 的 `core.o` 均为 44,640 B text 和 4 B BSS，独立重编与 Kbuild 的 SHA-256 均为 `1ae2fa95ab8d3b1343697172a88dbe05518f5adc21aaad6c709b7549740f1400`。`checkstack.pl` 识别到的最大单帧是 `wed_debug_memory` 的 320 B。容量差异经 C 边界传入，两个 Rust 对象相同。以上记录对应 `e20cbb715` 的驱动源码。
 
@@ -100,6 +100,8 @@ IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 
 设备树 `mt7981b.dtsi` 的 `wo-emi` 256 KiB 和 `wo-data` 2,304 KiB 合计 2.5 MiB，开机已 `no-map` 保留。WMCPU 的 1 MiB 属于无线固件。`request_firmware` 临时持有 2,454,304 B 的 AX3000T WO 文件，启动后释放引用。二者不能作为同一个常驻分配重复相加。
 
 [WO 评审](wo.md)的控制队列使用 4 KiB 基础页，正常 order-3 复合页为 32 KiB。原版每向 256 个片段，两份 24 B 软件项表共 12,288 B。Rust 首填 4 个 TX 和 256 个 RX，`State` 含队列表和应答等共 7,720 B，`wo_linux` 另计。ARM64 QEMU 中，正常分配按原版方式需 208 个基础页即 832 KiB，Rust 合并首填并按剩余槽数选择页阶，空闲 100 页即 400 KiB。遍历 1 到 255 条命令后紧接一次满载，Rust 峰值 196 页。强制 order-0 回退时，参考分配为 256 页，Rust 空闲 130 页、峰值 256 页。`wo_tx_mapped` 和 `wo_tx_peak` 记录映射数。同样的映射数在不同内存压力下占用不同页数，应同时测实际页数。
+
+产品客体每轮另装卸 10 个模块。`nf_flow_table`、`nf_flow_table_inet`、`nft_flow_offload` 分别为 32、12、12 KiB，其余 368 KiB 来自 `libcrc32c`、`nfnetlink`、IPv4/IPv6 defrag、conntrack、NAT 与 `nf_tables`。三套构建合计均为 424 KiB。模块文件逐一核对 APK 哈希。前 56 KiB 同时供软件 flowtable 使用，剩余依赖也供防火墙等功能共用。打开 `flags offload` 不能再把这些模块计作新增分配。模块大小不含流表和连接跟踪动态对象。
 
 `mtk_eth_soc.c` 的 `mt7981_data` 声明 2 个 PPE，`hash_offset=4` 并启用 accounting。`mtk_probe` 调用 `mtk_ppe_init`，在以太网初始化时已经申请以下资源。HFO 开关主要影响流量、动态流项和表的利用率。`struct mtk_flow_entry` 为 216 B，另有流表哈希对象和网络栈开销。
 
