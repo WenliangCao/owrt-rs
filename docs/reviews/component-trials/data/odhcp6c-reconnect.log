@@ -49,3 +49,20 @@ R11 started@0.00 ra-updated@0.03 bound@11.97 stopped@17.89
 271806.74 R10 reconnect up_ms=370 reach_ms=1350
 271826.83 R11 reconnect up_ms=370 reach_ms=2010
 271846.92 C12 reconnect up_ms=370 reach_ms=2010
+## after 7e7058dab
+C1 started@0.00 bound@1.49 stopped@17.79
+C4 started@0.00 ra-updated@0.03 bound@12.03 unbound@18.10 stopped@18.10
+C5 started@0.00 ra-updated@0.01 bound@11.26 unbound@17.35 stopped@17.35
+C8 started@0.00 ra-updated@0.03 bound@11.19 stopped@18.21
+R2 started@0.00 ra-updated@0.01 bound@11.51 stopped@17.81
+R3 started@0.00 ra-updated@0.02 bound@11.14 stopped@17.36
+R6 started@0.00 ra-updated@0.01 bound@11.81 stopped@18.23
+R7 started@0.00 ra-updated@0.02 bound@12.03 stopped@18.04
+273847.95 C1 reconnect up_ms=1910 reach_ms=1920
+273867.91 R2 reconnect up_ms=370 reach_ms=1890
+273887.47 R3 reconnect up_ms=380 reach_ms=1470
+273907.78 C4 reconnect up_ms=370 reach_ms=2220
+273927.32 C5 reconnect up_ms=370 reach_ms=1470
+273947.74 R6 reconnect up_ms=390 reach_ms=2350
+273967.95 R7 reconnect up_ms=370 reach_ms=2120
+273988.37 C8 reconnect up_ms=360 reach_ms=2330
