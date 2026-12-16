@@ -1,0 +1,27 @@
+== type matrix: same=1476 diff=0 accepted=292
+== real configuration: same=13 diff=0 accepted=13
+== init script reload: same=12 diff=0 accepted=12
+== broken configuration: same=26 diff=0 accepted=10
+== live switch
+C service-state=81c8c17ec1416def pids=2,1,2
+R service-state=81c8c17ec1416def pids=2,1,2
+restored stock
+C service-state=81c8c17ec1416def pids=2,1,2
+== uci from the same ELF against the running one
+uci same=20 diff=0
+== cost: 100 real dropbear validations, alternating
+/rom/sbin/validate_data elapsed=0m 0.27s user=0.20 sys=0.06
+/tmp/trial/bin/validate_data elapsed=0m 0.16s user=0.11 sys=0.05
+/rom/sbin/validate_data elapsed=0m 0.27s user=0.20 sys=0.06
+/tmp/trial/bin/validate_data elapsed=0m 0.16s user=0.10 sys=0.06
+/rom/sbin/validate_data elapsed=0m 0.27s user=0.20 sys=0.06
+/tmp/trial/bin/validate_data elapsed=0m 0.17s user=0.14 sys=0.02
+/rom/sbin/validate_data elapsed=0m 0.27s user=0.21 sys=0.06
+/tmp/trial/bin/validate_data elapsed=0m 0.16s user=0.10 sys=0.06
+/rom/sbin/validate_data elapsed=0m 0.27s user=0.21 sys=0.05
+/tmp/trial/bin/validate_data elapsed=0m 0.16s user=0.11 sys=0.04
+	Maximum resident set size (kbytes): 712
+	Maximum resident set size (kbytes): 820
+0
+Usage: /sbin/uci [<options>] <command> [<arguments>]
+

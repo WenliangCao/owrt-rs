@@ -1,0 +1,83 @@
+== requests
+https-stdout same rc=0/0 bytes=261240/261240 stderr=same
+https-named same rc=0/0 bytes=261240/261240 stderr=same
+https-v4 same rc=0/0 bytes=18/18 stderr=same
+https-v6 same rc=0/0 bytes=18/18 stderr=same
+dir-option same rc=0/0 bytes=18/18 stderr=same
+spider same rc=0/0 bytes=0/0 stderr=same
+spider-404 same rc=8/8 bytes=0/0 stderr=same
+https-404 same rc=8/8 bytes=0/0 stderr=same
+https-404-quiet same rc=8/8 bytes=0/0 stderr=same
+redirect-https same rc=0/0 bytes=30190/30190 stderr=same
+head same rc=0/0 bytes=0/0 stderr=same
+two-urls same rc=0/0 bytes=505/505 stderr=same
+user-agent same rc=0/0 bytes=119/119 stderr=same
+resume same rc=0/0 bytes=18/18 stderr=same
+== failures
+dns-missing same rc=4/4 bytes=0/0 stderr=DIFF
+    C: Downloading 'https://no-such-host.invalid/'
+    C: Failed to send request: Operation not permitted
+    R: Downloading 'https://no-such-host.invalid/'
+    R: Connection error: Connection failed
+refused same rc=4/4 bytes=0/0 stderr=DIFF
+    C: Downloading 'http://127.0.0.1:9/'
+    C: Failed to send request: Operation not permitted
+    R: Downloading 'http://127.0.0.1:9/'
+    R: Connection error: Connection failed
+timeout same rc=4/4 bytes=0/0 stderr=DIFF
+    C: Downloading 'http://192.0.2.1/'
+    C: Failed to send request: Operation not permitted
+    R: Downloading 'http://192.0.2.1/'
+    R: Connection error: Connection timed out
+expired same rc=5/5 bytes=0/0 stderr=DIFF
+    C: Connecting to 104.154.89.105:443
+    C: SSL verify error: certificate has expired
+    C: Connection error: Invalid SSL certificate
+    R: Downloading 'https://expired.badssl.com/'
+    R: Connecting to 104.154.89.105:443
+    R: Connection error: Invalid SSL certificate
+wrong-host same rc=5/5 bytes=0/0 stderr=DIFF
+    C: Downloading 'https://wrong.host.badssl.com/'
+    C: Connecting to 104.154.89.105:443
+    C: Connection error: Server hostname does not match SSL certificate
+    R: Downloading 'https://wrong.host.badssl.com/'
+    R: Connecting to 104.154.89.105:443
+    R: Connection error: Invalid SSL certificate
+self-signed same rc=5/5 bytes=0/0 stderr=DIFF
+    C: Connecting to 104.154.89.105:443
+    C: SSL verify error: certificate is self-signed or not signed by a trusted CA
+    C: Connection error: Invalid SSL certificate
+    R: Downloading 'https://self-signed.badssl.com/'
+    R: Connecting to 104.154.89.105:443
+    R: Connection error: Invalid SSL certificate
+untrusted-root same rc=5/5 bytes=0/0 stderr=DIFF
+    C: Connecting to 104.154.89.105:443
+    C: SSL verify error: certificate is self-signed or not signed by a trusted CA
+    C: Connection error: Invalid SSL certificate
+    R: Downloading 'https://untrusted-root.badssl.com/'
+    R: Connecting to 104.154.89.105:443
+    R: Connection error: Invalid SSL certificate
+router-selfsign same rc=5/5 bytes=0/0 stderr=DIFF
+    C: Connecting to 127.0.0.1:443
+    C: SSL verify error: certificate is self-signed or not signed by a trusted CA
+    C: Connection error: Invalid SSL certificate
+    R: Downloading 'https://127.0.0.1/'
+    R: Connecting to 127.0.0.1:443
+    R: Connection error: Invalid SSL certificate
+insecure-flag same rc=0/0 bytes=502/502 stderr=same
+tls12-only same rc=0/0 bytes=502/502 stderr=same
+tls10-only same rc=4/4 bytes=0/0 stderr=DIFF
+    C: Connecting to 104.154.89.105:1010
+    C: SSL error: SSL - Handshake protocol not within min/max boundaries
+    C: Connection error: Connection failed
+    R: Downloading 'https://tls-v1-0.badssl.com:1010/'
+    R: Connecting to 104.154.89.105:1010
+    R: Connection error: Connection failed
+bad-scheme same rc=1/1 bytes=0/0 stderr=DIFF
+    C: Downloading 'ftp://downloads.openwrt.org/'
+    C: Failed to allocate uclient context
+    R: Failed to allocate uclient context
+bad-option same rc=1/1 bytes=0/0 stderr=same
+no-args same rc=1/1 bytes=0/0 stderr=same
+== summary same=28 diff=0
+56

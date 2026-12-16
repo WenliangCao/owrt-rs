@@ -1,0 +1,43 @@
+== command matrix
+meta-extract rc=same(0) files=same stderr=same
+meta-quiet rc=same(0) files=same stderr=same
+meta-stdout rc=same(0) files=same stderr=same
+sig-missing rc=same(1) files=same stderr=same
+sig-quiet rc=same(1) files=same stderr=same
+strip-stream rc=same(1) files=same stderr=same
+strip-meta rc=same(0) files=same stderr=same
+truncate rc=same(0) files=same stderr=same
+append-meta rc=same(0) files=same stderr=same
+append-sig rc=same(0) files=same stderr=same
+append-second rc=same(0) files=same stderr=same
+no-trailer rc=same(1) files=same stderr=same
+no-trailer-q rc=same(1) files=same stderr=same
+corrupt rc=same(1) files=same stderr=same
+empty-image rc=same(1) files=same stderr=same
+tiny-image rc=same(1) files=same stderr=same
+missing-file rc=same(1) files=DIFF:got stderr=same
+no-args rc=same(1) files=same stderr=same
+bad-option rc=same(1) files=same stderr=same
+== full image
+/rom/usr/bin/fwtool meta_rc=0 meta=7ff7fdee77e36ba0 strip=e2d6dc818809a4b5 pipe=efa67422a70b5cb2
+/tmp/trial/native meta_rc=0 meta=7ff7fdee77e36ba0 strip=e2d6dc818809a4b5 pipe=efa67422a70b5cb2
+== real caller: sysupgrade -T and validate_firmware_image
+C img.bin vfi=0/4e0f6c43281f2efe/9f856673bcb019d3 sysupgrade=0/9f856673bcb019d3 meta=7ff7fdee77e36ba0
+C cut vfi=0/520a196ad69e72ee/6f63e33257d47546 sysupgrade=1/1a46e03a64e2a5d4 meta=e3b0c44298fc1c14
+C bad vfi=0/520a196ad69e72ee/6f63e33257d47546 sysupgrade=1/1a46e03a64e2a5d4 meta=e3b0c44298fc1c14
+R img.bin vfi=0/4e0f6c43281f2efe/9f856673bcb019d3 sysupgrade=0/9f856673bcb019d3 meta=7ff7fdee77e36ba0
+R cut vfi=0/520a196ad69e72ee/6f63e33257d47546 sysupgrade=1/1a46e03a64e2a5d4 meta=e3b0c44298fc1c14
+R bad vfi=0/520a196ad69e72ee/6f63e33257d47546 sysupgrade=1/1a46e03a64e2a5d4 meta=e3b0c44298fc1c14
+restored stock
+== cost: 5 alternating rounds on the full image
+/rom/usr/bin/fwtool elapsed=0m 0.14s user=0.12 sys=0.00 rss_kb=828
+/tmp/trial/native elapsed=0m 0.05s user=0.04 sys=0.01 rss_kb=716
+/rom/usr/bin/fwtool elapsed=0m 0.14s user=0.11 sys=0.01 rss_kb=732
+/tmp/trial/native elapsed=0m 0.05s user=0.05 sys=0.00 rss_kb=720
+/rom/usr/bin/fwtool elapsed=0m 0.14s user=0.13 sys=0.00 rss_kb=824
+/tmp/trial/native elapsed=0m 0.05s user=0.02 sys=0.03 rss_kb=828
+/rom/usr/bin/fwtool elapsed=0m 0.14s user=0.11 sys=0.01 rss_kb=820
+/tmp/trial/native elapsed=0m 0.05s user=0.03 sys=0.02 rss_kb=732
+/rom/usr/bin/fwtool elapsed=0m 0.14s user=0.13 sys=0.00 rss_kb=824
+/tmp/trial/native elapsed=0m 0.05s user=0.04 sys=0.01 rss_kb=824
+== summary same=18 diff=1

@@ -1,0 +1,94 @@
+7cd54cbcf029bf2dbd6e7b412df65b5a5e8cdc997f653dc9effe82f74b7e0e3f  /tmp/trial/native
+== requests
+https-stdout same rc=0/0 bytes=261240/261240 stderr=same
+https-named same rc=0/0 bytes=261240/261240 stderr=same
+https-v4 same rc=0/0 bytes=18/18 stderr=same
+https-v6 same rc=0/0 bytes=18/18 stderr=same
+dir-option same rc=0/0 bytes=18/18 stderr=same
+spider same rc=0/0 bytes=0/0 stderr=same
+spider-404 same rc=8/8 bytes=0/0 stderr=same
+https-404 same rc=8/8 bytes=0/0 stderr=same
+https-404-quiet same rc=8/8 bytes=0/0 stderr=same
+redirect-https same rc=0/0 bytes=30190/30190 stderr=same
+head same rc=0/0 bytes=0/0 stderr=same
+two-urls same rc=0/0 bytes=505/505 stderr=same
+user-agent same rc=0/0 bytes=119/119 stderr=same
+resume same rc=0/0 bytes=18/18 stderr=same
+== failures
+dns-missing same rc=4/4 bytes=0/0 stderr=DIFF
+    C: Downloading 'https://no-such-host.invalid/'
+    C: Failed to send request: Operation not permitted
+    R: Downloading 'https://no-such-host.invalid/'
+    R: Connection error: Connection failed
+refused same rc=4/4 bytes=0/0 stderr=DIFF
+    C: Downloading 'http://127.0.0.1:9/'
+    C: Failed to send request: Operation not permitted
+    R: Downloading 'http://127.0.0.1:9/'
+    R: Connection error: Connection failed
+timeout same rc=4/4 bytes=0/0 stderr=DIFF
+    C: Downloading 'http://192.0.2.1/'
+    C: Failed to send request: Operation not permitted
+    R: Downloading 'http://192.0.2.1/'
+    R: Connection error: Connection timed out
+expired same rc=5/5 bytes=0/0 stderr=same
+wrong-host same rc=5/5 bytes=0/0 stderr=same
+self-signed same rc=5/5 bytes=0/0 stderr=same
+untrusted-root same rc=5/5 bytes=0/0 stderr=same
+router-selfsign same rc=5/5 bytes=0/0 stderr=same
+insecure-flag same rc=0/0 bytes=502/502 stderr=same
+tls12-only same rc=0/0 bytes=502/502 stderr=same
+tls10-only same rc=4/4 bytes=0/0 stderr=DIFF
+    C: Connecting to 104.154.89.105:1010
+    C: SSL error: SSL - Handshake protocol not within min/max boundaries
+    C: Connection error: Connection failed
+    R: Downloading 'https://tls-v1-0.badssl.com:1010/'
+    R: Connecting to 104.154.89.105:1010
+    R: Connection error: Connection failed
+bad-scheme same rc=1/1 bytes=0/0 stderr=DIFF
+    C: Downloading 'ftp://downloads.openwrt.org/'
+    C: Failed to allocate uclient context
+    R: Failed to allocate uclient context
+bad-option same rc=1/1 bytes=0/0 stderr=same
+no-args same rc=1/1 bytes=0/0 stderr=same
+== real callers
+C apk-update rc=0 errors=0 OK: 11076 distinct packages available sec=1.5
+C apk-fetch rc=0 64f8be76652103c0
+C sysupgrade-url rc=1 got=5bbb3d08b757a960
+r33311-981c978eff
+C wget-name rc=0
+R apk-update rc=0 errors=0 OK: 11076 distinct packages available sec=1.2
+R apk-fetch rc=0 64f8be76652103c0
+R sysupgrade-url rc=1 got=5bbb3d08b757a960
+r33311-981c978eff
+R wget-name rc=0
+restored stock
+== cost: alternating rounds
+uclient-fetch https://speed.cloudflare.com/__dow elapsed=0m 1.51s user=0.48 sys=0.19 rss_kb=2088 rc=0
+native https://speed.cloudflare.com/__dow elapsed=0m 0.71s user=0.06 sys=0.12 rss_kb=1436 rc=0
+uclient-fetch https://speed.cloudflare.com/__dow elapsed=0m 1.22s user=0.44 sys=0.20 rss_kb=2048 rc=0
+native https://speed.cloudflare.com/__dow elapsed=0m 1.22s user=0.05 sys=0.11 rss_kb=1436 rc=0
+uclient-fetch https://speed.cloudflare.com/__dow elapsed=0m 1.06s user=0.43 sys=0.23 rss_kb=2008 rc=0
+native https://speed.cloudflare.com/__dow elapsed=0m 0.86s user=0.08 sys=0.11 rss_kb=1308 rc=0
+uclient-fetch https://speed.cloudflare.com/__dow elapsed=0m 1.21s user=0.42 sys=0.24 rss_kb=2048 rc=0
+native https://speed.cloudflare.com/__dow elapsed=0m 0.98s user=0.05 sys=0.13 rss_kb=1308 rc=0
+uclient-fetch https://speed.cloudflare.com/__dow elapsed=0m 0.90s user=0.50 sys=0.17 rss_kb=2056 rc=0
+native https://speed.cloudflare.com/__dow elapsed=0m 0.88s user=0.06 sys=0.13 rss_kb=1436 rc=0
+uclient-fetch https://downloads.openwrt.org/rele elapsed=0m 0.09s user=0.05 sys=0.00 rss_kb=2080 rc=0
+native https://downloads.openwrt.org/rele elapsed=0m 0.05s user=0.01 sys=0.00 rss_kb=1308 rc=0
+uclient-fetch https://downloads.openwrt.org/rele elapsed=0m 0.09s user=0.05 sys=0.00 rss_kb=2100 rc=0
+native https://downloads.openwrt.org/rele elapsed=0m 0.05s user=0.01 sys=0.00 rss_kb=1308 rc=0
+uclient-fetch https://downloads.openwrt.org/rele elapsed=0m 0.09s user=0.04 sys=0.00 rss_kb=1996 rc=0
+native https://downloads.openwrt.org/rele elapsed=0m 0.05s user=0.01 sys=0.00 rss_kb=1308 rc=0
+uclient-fetch https://downloads.openwrt.org/rele elapsed=0m 0.09s user=0.04 sys=0.00 rss_kb=2048 rc=0
+native https://downloads.openwrt.org/rele elapsed=0m 0.05s user=0.00 sys=0.00 rss_kb=1308 rc=0
+uclient-fetch https://downloads.openwrt.org/rele elapsed=0m 0.10s user=0.05 sys=0.00 rss_kb=1940 rc=0
+native https://downloads.openwrt.org/rele elapsed=0m 0.30s user=0.01 sys=0.00 rss_kb=1308 rc=0
+== summary same=28 diff=0
+-- -q expired
+SSL verify error: certificate has expired
+rc=5
+-- -q wrong.host
+rc=5
+-- -q self-signed
+SSL verify error: certificate is self-signed or not signed by a trusted CA
+rc=5
