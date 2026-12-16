@@ -14,6 +14,7 @@ mod links;
 mod log;
 mod network;
 mod ntp;
+mod ppp_events;
 mod steering;
 mod system;
 mod track;
@@ -200,6 +201,12 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if let Some(event) = Path::new(&program)
+        .file_name()
+        .and_then(ppp_events::Event::from_applet)
+    {
+        return ppp_events::run(event, argv);
+    }
     if Path::new(&program)
         .file_name()
         .is_some_and(|name| name == "dhcp-script.sh")

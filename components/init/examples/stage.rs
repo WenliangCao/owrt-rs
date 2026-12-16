@@ -38,6 +38,9 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
     check("usr/lib/dnsmasq/dhcp-script.sh")?;
+    for name in ["ppp-up", "ppp6-up", "ppp-down"] {
+        check(&format!("lib/netifd/{name}"))?;
+    }
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -131,6 +134,13 @@ fn main() -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     emit(PROGRAM, &elf)?;
+    fs::create_dir_all(out.join("lib/netifd"))?;
+    for name in ["ppp-up", "ppp6-up", "ppp-down"] {
+        fs::hard_link(
+            out.join(PROGRAM.trim_start_matches('/')),
+            out.join("lib/netifd").join(name),
+        )?;
+    }
     fs::create_dir_all(out.join("usr/lib/dnsmasq"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
