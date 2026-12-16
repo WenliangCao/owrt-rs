@@ -195,3 +195,19 @@ Renew Reply 会再次执行 `bound`。原 C 调度器也能产生这个顺序。
 `router_refresh_keeps_an_undelivered_withdrawal` 分别让首次 `bound` 和撤回自身的
 `updated` 停在执行途中，再送入两次仅含路由的 RA，核对收到的动作、`PREFIXES`
 和最后一条路由。后一种情况在 `4e099f8d` 上也会丢失撤回。
+
+## 只给前缀的服务器：在同一轮 Solicit 里重发
+
+服务器的 Advertise 没有地址（或没有前缀），而对应模式是 `try` 时，客户端要去掉这一项再发一次
+Solicit。原版沿用同一事务：保留 XID 和起始时间，立即重发，重发后的第一份 Advertise 直接采用。
+初版 Rust 新开一轮，重新抽取最多 1 秒的初始延迟，再等 1 秒以上的收集窗口。
+
+在只下发前缀、地址靠 SLAAC 的上行链路上，每次连接都会走到这里。AX3000T 上从 `started`
+到取得租约，原版为 1.6–2.1 秒，初版 Rust 为 2.9–3.7 秒。现在与原版一致；
+所有 IA 都被去掉时仍转为 Information-request，从 Request 阶段的备选服务器退回时仍新开一轮。
+原有调度测试把初始延迟设为 0，也只用了 preference 255，因此没有发现。
+
+补发尚未发出时，不接受对上一份 Solicit 的应答。否则同一批读到的第二份 Advertise 会让客户端
+跳过补发、直接 Request。C 先发送再读下一份，所以不会跳过。补发之后才读到的旧应答 XID 相同，两版都会采用。
+回归：`access_network_workaround_keeps_the_transaction`、
+`access_network_workaround_is_not_skipped_by_queued_offers`。

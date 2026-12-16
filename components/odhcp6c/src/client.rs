@@ -409,15 +409,24 @@ impl Client {
                 retry = true
             }
         }
-        self.phase = if retry {
-            Phase::discover(d, now)
-        } else {
-            Phase::Request {
+        if !retry {
+            self.phase = Phase::Request {
                 tx: Transaction::new(now),
                 selected: best,
                 alternates: std::mem::take(offers),
+            };
+            return;
+        }
+        match &mut self.phase {
+            // Like upstream, repeat the Solicit at once in the same
+            // transaction. A new one would draw another initial delay and
+            // wait out a second collection window on every connect.
+            Phase::Solicit { tx, offers } if d.na != Mode::None || d.pd != Mode::None => {
+                *offers = Candidates::default();
+                tx.repeat(now);
             }
-        };
+            phase => *phase = Phase::discover(d, now),
+        }
     }
     fn packet(
         &self,
