@@ -40,4 +40,5 @@ CONTENTS
         tail -50 "$mode/boot.log" >&2
         exit 1
     fi
+    grep -F WED-module-bytes "$mode/normal.log"
 done

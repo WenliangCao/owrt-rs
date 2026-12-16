@@ -66,4 +66,5 @@ END
         tail -60 messages >&2
         exit 1
     fi
+    grep -F WED-module-bytes messages
 done

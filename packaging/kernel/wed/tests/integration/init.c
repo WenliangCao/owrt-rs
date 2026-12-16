@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <sys/mount.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/reboot.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -33,11 +34,42 @@ static void unload(const char *name)
 	}
 }
 
+static const char * const modules[] = {
+	"compat", "cfg80211", "mac80211", "mt76", "mt76_connac_lib", "mt7915e"
+};
+#define COUNT (sizeof(modules) / sizeof(modules[0]))
+
+/* module_total_size() after successful init excludes the freed init sections. */
+static void check_modules(int round, int loaded)
+{
+	static unsigned int bytes[COUNT];
+	unsigned int seen[COUNT] = {};
+	char line[512], name[64];
+	FILE *fp = fopen("/proc/modules", "r");
+	unsigned int size, i;
+
+	CHECK(fp);
+	while (fgets(line, sizeof(line), fp)) {
+		CHECK(sscanf(line, "%63s %u", name, &size) == 2);
+		for (i = 0; i < COUNT; i++) {
+			if (strcmp(name, modules[i]))
+				continue;
+			CHECK(loaded && !seen[i] && size && strstr(line, " Live "));
+			if (!round) {
+				bytes[i] = size;
+				printf("WED-module-bytes %s %u\n", name, size);
+			}
+			CHECK(bytes[i] == size);
+			seen[i] = 1;
+		}
+	}
+	CHECK(feof(fp) && !ferror(fp) && !fclose(fp));
+	for (i = 0; i < COUNT; i++)
+		CHECK(seen[i] == loaded);
+}
+
 int main(void)
 {
-	static const char * const modules[] = {
-		"compat", "cfg80211", "mac80211", "mt76", "mt76_connac_lib", "mt7915e"
-	};
 	int i, round;
 
 	CHECK(getpid() == 1);
@@ -53,7 +85,7 @@ int main(void)
 	int fallback = open("/proc/sys/kernel/firmware_config/ignore_sysfs_fallback", O_WRONLY);
 	CHECK(fallback >= 0 && write(fallback, "1", 1) == 1 && !close(fallback));
 	for (round = 0; round < 3; round++) {
-		for (i = 0; i < sizeof(modules) / sizeof(modules[0]); i++) {
+		for (i = 0; i < COUNT; i++) {
 			if (!round && i == 3) {
 				/* A matching stack from the other build must fail
 				 * at the kernel ops import, even with stripped modules. */
@@ -72,8 +104,10 @@ int main(void)
 			}
 			load(modules[i], 0);
 		}
+		check_modules(round, 1);
 		while (i--)
 			unload(modules[i]);
+		check_modules(round, 0);
 	}
 	puts("WED-MODULES-PASS");
 	reboot(RB_POWER_OFF);
