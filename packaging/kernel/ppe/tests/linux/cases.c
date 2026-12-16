@@ -457,6 +457,11 @@ static int collisions(void)
 	REQUIRE(used == MTK_PPE_ENTRIES);
 	REQUIRE(!stream_table());
 	REQUIRE(rust_lab.reclaim - rows == used && rust_lab.atomic == children);
+	/* Saturated hardware must not impose a new software admission cap. */
+	for (i = 1; i <= 64; i++)
+		REQUIRE(!both(0, used + i, FLOW_CLS_REPLACE, 0, 0));
+	for (i = 1; i <= 64; i++)
+		REQUIRE(!both(0, used + i, FLOW_CLS_DESTROY, 0, 0));
 	for (i = 0; i < used; i++) {
 		REQUIRE(!both(0, i + 1, FLOW_CLS_DESTROY, 0, 0));
 		REQUIRE(!(*slot(&rust_lab, 0, i) & MTK_FOE_IB1_STATE));
@@ -494,6 +499,41 @@ static int stale_counter(void)
 	REQUIRE(a.bytes == 1234 && b.bytes == 0);
 	REQUIRE(!both(0, 19, FLOW_CLS_DESTROY, 1, 0));
 	pr_info("PPE-LAB repeated-expiry delta C=%llu Rust=%llu\n", a.bytes, b.bytes);
+	return 0;
+}
+
+/* Distinct cookies can carry the same tuple. Removing the oldest first
+ * exposes quadratic walks that a random-key load test would conceal. */
+static int duplicates(void)
+{
+	const u32 total = 1024;
+	u32 i, id, *a, *b, before, loads;
+
+	build(0x56781234, 4, false, 0);
+	id = c_lab.hash(&learned);
+	a = slot(&c_lab, 0, id);
+	b = slot(&rust_lab, 0, id);
+	for (i = 1; i <= total; i++)
+		REQUIRE(!both(0, i, FLOW_CLS_REPLACE, i & 1, 0));
+	memcpy(a, &learned, stride);
+	memcpy(b, &learned, stride);
+	c_lab.rx(0, skb, id, 0);
+	rust_lab.rx(0, skb, id, 0);
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *a) == MTK_FOE_STATE_BIND);
+	REQUIRE(!memcmp(a, b, stride));
+	before = rust_lab.loads;
+	for (i = 1; i < total; i++)
+		REQUIRE(!both(0, i, FLOW_CLS_DESTROY, i & 1, 0));
+	loads = rust_lab.loads - before;
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *a) == MTK_FOE_STATE_BIND);
+	REQUIRE(!memcmp(a, b, stride));
+	c_lab.regs[0].values[0] = rust_lab.regs[0].values[0] = 123;
+	REQUIRE(!sample(0, total, 123, 0));
+	REQUIRE(!both(0, total, FLOW_CLS_DESTROY, 0, 0));
+	REQUIRE(!(*a & MTK_FOE_IB1_STATE) && !memcmp(a, b, stride));
+	pr_info("PPE-LAB duplicates=%u oldest-first-loads=%u software-rules=16448\n",
+		total, loads);
+	REQUIRE(loads < 16 * total);
 	return 0;
 }
 
@@ -837,6 +877,7 @@ static int run(void)
 	if (version == 2) {
 		REQUIRE(!empty_table());
 		REQUIRE(!collisions());
+		REQUIRE(!duplicates());
 		REQUIRE(!stale_counter());
 		REQUIRE(!bridge_children());
 		REQUIRE(!faults());

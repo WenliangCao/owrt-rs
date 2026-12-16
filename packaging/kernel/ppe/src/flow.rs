@@ -58,12 +58,29 @@ pub struct Row {
     image: Template,
     wed: i32,
     next_cookie: u32,
-    next_pending: u32,
+    pending: Links,
     active: u16, // slot + 1 for L4, first child + 1 for a bridge
     stamp: u16,
     since_tc: Counters,
     slot_total: Counters,
 }
+/// Equal tuples under different cookies are legal and all hash to the
+/// same bucket. A predecessor makes even oldest-first teardown O(1)
+/// after cookie resolution. Self as predecessor denotes detached.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct Links {
+    prev: u32,
+    next: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Cookie {
+    id: u32,
+    prev: u32,
+    bucket: usize,
+}
+
 #[repr(C)]
 pub struct Child {
     key: Key,
@@ -112,12 +129,16 @@ impl Device<'_> {
                     if id == 0 {
                         return None;
                     }
-                    l.unlink(id)
+                    l.unlink(Cookie {
+                        id,
+                        prev: 0,
+                        bucket,
+                    })
                 });
-                let Some(row) = row else {
+                let Some(wed) = row else {
                     break;
                 };
-                Wed::release(row.wed);
+                Wed::release(wed);
             }
         }
     }
@@ -136,14 +157,16 @@ impl Locked<'_> {
     fn pending_bucket(&self, k: &Key) -> usize {
         bucket(self.hw.key_hash(k))
     }
-    fn cookie(&self, cookie: u64) -> Option<u32> {
-        let mut i = self.state.cookies[self.cookie_bucket(cookie)];
-        while i != 0 {
-            let r = self.rows.at(i)?;
-            if r.cookie == cookie {
-                return Some(i);
+    fn cookie(&self, cookie: u64) -> Option<Cookie> {
+        let bucket = self.cookie_bucket(cookie);
+        let mut id = self.state.cookies[bucket];
+        let mut prev = 0;
+        while let Some(row) = self.rows.at(id) {
+            if row.cookie == cookie {
+                return Some(Cookie { id, prev, bucket });
             }
-            i = r.next_cookie;
+            prev = id;
+            id = row.next_cookie;
         }
         None
     }
@@ -154,83 +177,72 @@ impl Locked<'_> {
             if r.image.matches(self.hw.soc(), k) {
                 return Some(i);
             }
-            i = r.next_pending;
+            i = r.pending.next;
         }
         None
     }
-    fn unindex(&mut self, bucket: usize, id: u32, cookie: bool) {
-        let heads = if cookie {
-            &mut self.state.cookies
-        } else {
-            &mut self.state.pending
-        };
-        let Some(head) = heads.get_mut(bucket) else {
+    fn unindex(&mut self, id: u32, links: Links, key: &Key) {
+        if links.prev == id {
             return;
-        };
-        let mut cur = *head;
-        let mut prev = 0;
-        while cur != 0 {
-            let Some(r) = self.rows.at(cur) else {
-                return;
-            };
-            let next = if cookie {
-                r.next_cookie
-            } else {
-                r.next_pending
-            };
-            if id == cur {
-                if prev == 0 {
-                    *head = next;
-                } else if let Some(p) = self.rows.at_mut(prev) {
-                    if cookie {
-                        p.next_cookie = next;
-                    } else {
-                        p.next_pending = next;
-                    }
-                }
-                return;
-            }
-            prev = cur;
-            cur = next;
+        }
+        if links.prev == 0 {
+            self.state.pending[self.pending_bucket(key)] = links.next;
+        } else if let Some(r) = self.rows.at_mut(links.prev) {
+            r.pending.next = links.next;
+        }
+        if let Some(r) = self.rows.at_mut(links.next) {
+            r.pending.prev = links.prev;
         }
     }
-    fn unlink(&mut self, id: u32) -> Option<Row> {
-        let r = self.rows.at(id)?;
-        let bucket = self.cookie_bucket(r.cookie);
-        let key = r.image.key(self.hw.soc())?;
-        let pending = self.pending_bucket(&key);
-        let bridge = r.image.bridge(self.hw.soc());
-        self.unindex(bucket, id, true);
-        self.unindex(pending, id, false);
-        if bridge {
-            self.state.bridges = self.state.bridges.saturating_sub(1);
+    fn detach(&mut self, id: u32, key: &Key) {
+        if let Some(r) = self.rows.at_mut(id) {
+            let links = core::mem::replace(&mut r.pending, Links { prev: id, next: 0 });
+            self.unindex(id, links, key);
         }
-        self.rows.take(id)
     }
-    fn admit(&mut self, id: u32, key: &Key) -> Result<()> {
+    fn unlink(&mut self, cookie: Cookie) -> Option<i32> {
+        // The TC mutex pins both the predecessor and the victim. RX
+        // cannot publish or remove a software rule.
+        let id = cookie.id;
+        let row = self.rows.take(id)?;
+        let key = row.image.key(self.hw.soc())?;
+        if cookie.prev == 0 {
+            *self.state.cookies.get_mut(cookie.bucket)? = row.next_cookie;
+        } else {
+            self.rows.at_mut(cookie.prev)?.next_cookie = row.next_cookie;
+        }
+        self.unindex(id, row.pending, &key);
+        if row.image.bridge(self.hw.soc()) {
+            self.state.bridges -= 1;
+        }
+        Some(row.wed)
+    }
+    fn admit(&mut self, id: u32, cookie: u64, key: &Key) -> Result<()> {
         if self.state.phase == Phase::Removed {
             return Err(ENODEV);
         }
         if self.state.phase == Phase::Stuck {
             return Err(EBUSY);
         }
-        let row = self.rows.at(id).ok_or(ENOENT)?;
-        let bridge = row.image.bridge(self.hw.soc());
+        let bridge = self.hw.soc().kind(key.0[0]) == Some(Kind::Bridge);
         let b = self.pending_bucket(key);
-        let c = self.cookie_bucket(row.cookie);
+        let c = self.cookie_bucket(cookie);
         // Only a bridge uses replace-by-key. Destroying the old cookie
         // must not remove the replacement or resurrect it after destroy.
         let old = if bridge { self.lookup(key) } else { None };
         let row = self.rows.at_mut(id).ok_or(ENOENT)?;
         row.next_cookie = self.state.cookies[c];
-        row.next_pending = self.state.pending[b];
+        row.pending.next = self.state.pending[b];
+        if let Some(next) = self.rows.at_mut(self.state.pending[b]) {
+            next.pending.prev = id;
+        }
         self.state.cookies[c] = id;
         self.state.pending[b] = id;
         if bridge {
             self.state.bridges += 1;
         }
         if let Some(old) = old {
-            self.unindex(b, old, false);
+            self.detach(old, key);
             self.revoke(old);
         }
         Ok(())
@@ -528,12 +540,13 @@ pub fn command(req: &Request<'_>, cmd: u32, cookie: u64, fallback: i32) -> Resul
             continue;
         };
         let found = dev.with(|l| {
-            let id = l.cookie(cookie)?;
+            let cursor = l.cookie(cookie)?;
+            let id = cursor.id;
             Some(match cmd {
                 0 => Err(EEXIST),
                 1 => {
                     l.revoke(id);
-                    l.unlink(id).map(|row| (row.wed, None)).ok_or(ENOENT)
+                    l.unlink(cursor).map(|wed| (wed, None)).ok_or(ENOENT)
                 }
                 _ => l.stats(id).map(|stats| (-1, Some(stats))),
             })
@@ -559,7 +572,7 @@ pub fn command(req: &Request<'_>, cmd: u32, cookie: u64, fallback: i32) -> Resul
         image: plan.image,
         wed: lease.id(),
         next_cookie: 0,
-        next_pending: 0,
+        pending: Links::default(),
         active: 0,
         stamp: 0,
         since_tc: Counters::default(),
@@ -567,7 +580,7 @@ pub fn command(req: &Request<'_>, cmd: u32, cookie: u64, fallback: i32) -> Resul
     };
     let id = req.prepare(&mut device, &row)?;
     device.with(|l| {
-        let result = l.admit(id, &key);
+        let result = l.admit(id, cookie, &key);
         if result.is_err() {
             l.rows.take(id);
         }

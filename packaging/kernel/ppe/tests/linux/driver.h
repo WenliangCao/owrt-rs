@@ -154,8 +154,17 @@ static struct dentry *root_directory(void)
 #undef vzalloc
 #define vzalloc(bytes) observe_state(bytes)
 #define ppe_os_lock count_lock
+#define ppe_os_load count_load
 #include "ppe_rs/bridge.c"
+#undef ppe_os_load
 #undef ppe_os_lock
+void *ppe_os_load(void *p, u32 child, u32 id);
+void *ppe_os_load(void *p, u32 child, u32 id)
+{
+	lab_state.loads++;
+	return count_load(p, child, id);
+}
+
 void *ppe_os_lock(void *p);
 void *ppe_os_lock(void *p)
 {

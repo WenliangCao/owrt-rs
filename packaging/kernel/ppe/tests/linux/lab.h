@@ -28,7 +28,7 @@ struct lab {
 	struct registers regs[3];
 	void *foe[3];
 	struct net_device *dev[3];
-	u32 now, reclaim, atomic, locks, generation, stale;
+	u32 now, reclaim, atomic, locks, loads, generation, stale;
 	int wifi, dsa, acquired[3], fault;
 	u8 queue, bss, amsdu;
 	u16 wcid;

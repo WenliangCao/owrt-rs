@@ -139,14 +139,14 @@ pub struct Image(pub [u32; 32]);
 
 /// TC rules do not need a full DMA image. Keep the 10-word comparison
 /// prefix (including the translated tuple in unused IPv4 lanes), IB2
-/// and 7 words of L2 actions. v2 winfo and v3 w3info are mutually
+/// and 6 words of L2 actions. v2 winfo and v3 w3info are mutually
 /// exclusive. A learnt bridge child keeps its own reserved hardware words.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Template {
     prefix: [u32; 10],
     ib2: u32,
-    l2: [u32; 7],
+    l2: [u32; 6],
 }
 
 fn be32(a: &[u8; 6]) -> u32 {
@@ -319,8 +319,9 @@ impl Template {
             self.ib2 &= !(1 << 7);
             self.ib2 |= (ring << 17) | (1 << 19) | (port << 9);
             if s.version == 3 {
-                self.l2[5] = id | (bss << 16);
-                self.l2[6] = u32::from(wd.amsdu != 0) << 24;
+                // WCID and BSS are 16 and 8 bits. Pack the single AMSDU
+                // flag here, not in an additional, otherwise empty word.
+                self.l2[5] = id | (bss << 16) | (u32::from(wd.amsdu != 0) << 24);
             } else {
                 self.l2[5] = (((id & 1023) << 6) | (bss & 63)) << 16;
             }
@@ -337,8 +338,16 @@ impl Template {
         let l2 = out.0.get_mut(pos..pos + 8)?;
         l2[..5].copy_from_slice(&self.l2[..5]);
         l2[5] = if s.version == 3 { 0 } else { self.l2[5] };
-        l2[6] = if s.version == 3 { self.l2[5] } else { 0 };
-        l2[7] = self.l2[6];
+        l2[6] = if s.version == 3 {
+            self.l2[5] & 0x00ff_ffff
+        } else {
+            0
+        };
+        l2[7] = if s.version == 3 {
+            self.l2[5] & (1 << 24)
+        } else {
+            0
+        };
         Some(())
     }
     pub fn image(&self, s: Soc) -> Option<Image> {
