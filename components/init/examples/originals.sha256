@@ -29,3 +29,4 @@ ba7de0b5df5aeafc74f13d6cb005b873e0400c0525850e1b661f1345c0b5bfd7  sbin/ifup
 6649018dc746c571c558685b06ec7a2b3bfab721b96d46a40e0ff54865e81b7e  etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh
 417f4a86d125e1c0814da711f6f7217b3dd450e275b5d03da20db5dbdc242cd5  etc/uci-defaults/12_network-generate-ula
 47d93886f6828678fd5c5ff9963842468e20cc80ec9d64f99cdd7a093abdc928  etc/uci-defaults/14_network-generate-duid
+4b1630f0e50dd5c036a34eba0da519c466debddc0b4ff467470546ed23db37b4  etc/uci-defaults/11_network-migrate-bridges

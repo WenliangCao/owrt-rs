@@ -38,6 +38,7 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
     check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
+    check("etc/uci-defaults/11_network-migrate-bridges")?;
     check("etc/uci-defaults/12_network-generate-ula")?;
     check("etc/uci-defaults/14_network-generate-duid")?;
     // init_switch and wifi down source all *.sh files in these directories.
@@ -135,6 +136,7 @@ fn main() -> io::Result<()> {
     emit(PROGRAM, &elf)?;
     fs::create_dir_all(out.join("etc/uci-defaults"))?;
     for (name, action) in [
+        ("11_network-migrate-bridges", "--bridge-default"),
         ("12_network-generate-ula", "--network-ula-default"),
         ("14_network-generate-duid", "--network-duid-default"),
     ] {
