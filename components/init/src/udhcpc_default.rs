@@ -109,10 +109,15 @@ fn run_tool(path: &str, args: &[&str]) {
     }
 }
 
-fn configure(device: &str, get: impl Fn(&str) -> String) {
+fn configure(
+    device: &str,
+    get: impl Fn(&str) -> String,
+    mut emit: impl FnMut(&str, &[&str]),
+    read_routes: impl FnOnce() -> Option<String>,
+) {
     if let Some((address, broadcast)) = address(&get) {
         println!("udhcpc: ip addr add {address} broadcast {broadcast} dev {device}");
-        run_tool(
+        emit(
             IP,
             &[
                 "addr",
@@ -132,21 +137,14 @@ fn configure(device: &str, get: impl Fn(&str) -> String) {
     if !routers.is_empty() {
         println!("udhcpc: setting default routers: {}", get("router"));
         for gateway in &routers {
-            run_tool(
+            emit(
                 ROUTE,
                 &["add", "default", "gw", &gateway.to_string(), "dev", device],
             );
         }
-        let table = Command::new(ROUTE).arg("-n").output();
-        // Some BusyBox builds or wrappers can emit a complete table with a
-        // failure status. Do not treat it as sufficient to authorize a delete.
-        if let Ok(table) = table
-            && table.status.success()
-        {
-            for gateway in
-                obsolete_defaults(&String::from_utf8_lossy(&table.stdout), device, &routers)
-            {
-                run_tool(
+        if let Some(table) = read_routes() {
+            for gateway in obsolete_defaults(&table, device, &routers) {
+                emit(
                     ROUTE,
                     &[
                         "del",
@@ -166,7 +164,7 @@ fn configure(device: &str, get: impl Fn(&str) -> String) {
             let kind = if route.width == 32 { "host" } else { "net" };
             let target = format!("{}/{}", route.target, route.width);
             println!("udhcpc: adding route for {kind} {target} via {}", route.via);
-            run_tool(
+            emit(
                 ROUTE,
                 &[
                     "add",
@@ -182,6 +180,15 @@ fn configure(device: &str, get: impl Fn(&str) -> String) {
     }
 }
 
+fn read_routes() -> Option<String> {
+    let table = Command::new(ROUTE).arg("-n").output().ok()?;
+    // A table emitted with an error is not authority to delete routes.
+    table
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&table.stdout).into_owned())
+}
+
 pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
     let args: Vec<_> = args.collect();
     let Some(event) = args.first().filter(|event| !event.is_empty()) else {
@@ -192,7 +199,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
     if let Some(device) = interface(&get("interface")) {
         match event.as_encoded_bytes() {
             b"deconfig" => run_tool(IP, &["-4", "addr", "flush", "dev", device]),
-            b"renew" | b"bound" => configure(device, get),
+            b"renew" | b"bound" => configure(device, get, run_tool, read_routes),
             _ => {}
         }
     }
@@ -210,6 +217,53 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captured_bound_order_and_failed_table_read_are_replayed_without_operations() {
+        use std::cell::RefCell;
+        let get = |key: &str| {
+            match key {
+                "ip" => "192.0.2.50",
+                "router" => "192.0.2.1 192.0.2.2",
+                "staticroutes" => "203.0.113.8/32 192.0.2.1 198.51.100.0/24 192.0.2.2 dangling",
+                _ => "",
+            }
+            .to_owned()
+        };
+        for read_ok in [true, false] {
+            let tape = RefCell::new(Vec::new());
+            configure(
+                "eth0",
+                get,
+                |path, args| tape.borrow_mut().push(format!("{path}|{}", args.join("|"))),
+                || {
+                    tape.borrow_mut().push("/sbin/route|-n".into());
+                    read_ok.then(|| {
+                        concat!(
+                            "0.0.0.0 192.0.2.1 0.0.0.0 UG 0 0 0 eth0\n",
+                            "0.0.0.0 192.0.2.99 0.0.0.0 UG 0 0 0 eth0\n",
+                            "0.0.0.0 192.0.2.77 0.0.0.0 UG 0 0 0 eth1\n",
+                        )
+                        .to_owned()
+                    })
+                },
+            );
+            let mut expected = vec![
+                "/sbin/ip|addr|add|192.0.2.50/255.255.255.0|broadcast|+|dev|eth0",
+                "/sbin/route|add|default|gw|192.0.2.1|dev|eth0",
+                "/sbin/route|add|default|gw|192.0.2.2|dev|eth0",
+                "/sbin/route|-n",
+            ];
+            if read_ok {
+                expected.push("/sbin/route|del|-net|0.0.0.0|gw|192.0.2.99|dev|eth0");
+            }
+            expected.extend([
+                "/sbin/route|add|-host|203.0.113.8/32|gw|192.0.2.1|dev|eth0",
+                "/sbin/route|add|-net|198.51.100.0/24|gw|192.0.2.2|dev|eth0",
+            ]);
+            assert_eq!(tape.into_inner(), expected);
+        }
+    }
 
     #[test]
     fn only_a_confirmed_replacement_allows_device_scoped_cleanup() {
