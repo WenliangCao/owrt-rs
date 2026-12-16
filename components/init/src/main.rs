@@ -35,6 +35,7 @@ mod network_device;
 #[cfg(test)]
 mod network_device_stage;
 mod network_id_defaults;
+mod network_state;
 mod ntp;
 mod ppp_setup;
 #[cfg(test)]
@@ -260,6 +261,9 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == network_state::ACTION {
+        return network_state::run(argv);
+    }
     if script == network_device::ACTION {
         use std::os::unix::ffi::OsStrExt as _;
         let field = argv

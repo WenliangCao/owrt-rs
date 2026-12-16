@@ -147,6 +147,31 @@ network_find_wan6() {
 	[ "$2" = 1 -o "$2" = true ] && __network_read_field "$1" "" inactive-wan6
 }"#;
 
+const DEVICE_TRANSITIONS: &str = r#"network_defer_device()
+{
+	ubus call network.device set_state \
+		"$(printf '{ "name": "%s", "defer": true }' "$1")" 2>/dev/null
+}
+
+# continue netifd actions on the given linux network device
+# 1: device name
+network_ready_device()
+{
+	ubus call network.device set_state \
+		"$(printf '{ "name": "%s", "defer": false }' "$1")" 2>/dev/null
+}"#;
+const DEVICE_NATIVE: &str = r#"network_defer_device()
+{
+	/usr/libexec/owrt-init --network-device-transition defer "$1"
+}
+
+# continue netifd actions on the given logical interface
+# 1: device name
+network_ready_device()
+{
+	/usr/libexec/owrt-init --network-device-transition ready "$1"
+}"#;
+
 fn old(name: &str, field: &str) -> String {
     let body = match field {
         "ipv4-address" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0].address";"#,
@@ -233,7 +258,11 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
     if shell.matches(UP_ORIGINAL).count() != 1 {
         return Err(Error::other("unexpected network.sh interface state query"));
     }
+    if shell.matches(DEVICE_TRANSITIONS).count() != 1 {
+        return Err(Error::other("unexpected network.sh device transitions"));
+    }
     let shell = shell
+        .replacen(DEVICE_TRANSITIONS, DEVICE_NATIVE, 1)
         .replacen(DNS_ORIGINAL, DNS_NATIVE, 1)
         .replacen(UP_ORIGINAL, UP_NATIVE, 1);
     if shell.contains("__network_ifstatus") {
@@ -262,7 +291,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let input = format!(
-            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\n{gateway}\n{subnets}\n{WAN_ORIGINAL}\nafter\n"
+            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\n{gateway}\n{subnets}\n{WAN_ORIGINAL}\n{DEVICE_TRANSITIONS}\nafter\n"
         );
         let output = patch(&input).unwrap();
         assert_eq!(output.matches(cache).count(), 1);
@@ -294,6 +323,8 @@ mod tests {
         assert!(output.contains(DNS_NATIVE));
         assert!(output.contains(UP_NATIVE));
         assert!(output.contains(WAN_NATIVE));
+        assert!(output.contains(DEVICE_NATIVE));
+        assert!(!output.contains(DEVICE_TRANSITIONS));
         for (old, var, field) in IPV6_SUBNET_FIELDS {
             assert!(!output.contains(old));
             assert!(output.contains(&format!(r#"__network_read_field "{var}" "$2" "{field}""#)));

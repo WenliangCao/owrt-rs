@@ -17,21 +17,14 @@ pub(super) fn lifecycle(interface: &[u8], signal: Option<Signal>) -> BlobBuf {
     body
 }
 
-pub(super) fn send(protocol: &str, body: &BlobBuf) -> u8 {
+fn call(object: &str, method: &str, body: &BlobBuf) -> Option<i32> {
     const LIMIT: Duration = Duration::from_secs(30);
     let deadline = Instant::now() + LIMIT;
-    let mut bus = match Connection::connect_timeout(None, LIMIT) {
-        Ok(bus) => bus,
-        Err(_) => {
-            eprintln!("Failed to connect to ubus");
-            // ubus CLI returns -1 on connection failure.
-            return 255;
-        }
-    };
+    let mut bus = Connection::connect_timeout(None, LIMIT).ok()?;
     let result = bus
-        .lookup_id_until("network.interface", deadline)
-        .and_then(|id| bus.invoke_status_until(id, "notify_proto", body.payload(), deadline));
-    let code = result.unwrap_or_else(|error| {
+        .lookup_id_until(object, deadline)
+        .and_then(|id| bus.invoke_status_until(id, method, body.payload(), deadline));
+    Some(result.unwrap_or_else(|error| {
         conn::error_status(&error).unwrap_or({
             if error.kind() == io::ErrorKind::TimedOut {
                 status::TIMEOUT
@@ -39,11 +32,23 @@ pub(super) fn send(protocol: &str, body: &BlobBuf) -> u8 {
                 status::UNKNOWN_ERROR
             }
         })
-    });
+    }))
+}
+
+pub(super) fn send(protocol: &str, body: &BlobBuf) -> u8 {
+    let Some(code) = call("network.interface", "notify_proto", body) else {
+        eprintln!("Failed to connect to ubus");
+        // ubus CLI returns -1 on connection failure.
+        return 255;
+    };
     if code != status::OK {
         eprintln!("{protocol} notify_proto: {}", status::name(code));
     }
     u8::try_from(code).unwrap_or(1)
+}
+
+pub(super) fn set_device_state(body: &BlobBuf) -> u8 {
+    call("network.device", "set_state", body).map_or(255, |code| u8::try_from(code).unwrap_or(1))
 }
 
 pub(super) fn launch(
