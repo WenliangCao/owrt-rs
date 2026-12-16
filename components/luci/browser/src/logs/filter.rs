@@ -2,6 +2,21 @@
 //! System facility/level tests are substring searches over the whole display
 //! line. Kernel thresholds use the numeric comparison, not the label's prose.
 
+/// The original numeric input uses Number.parseInt on its DOM value.
+pub(super) fn row_limit(value: &str) -> Option<i32> {
+    let value = value.trim_start();
+    let digits = value.strip_prefix(['-', '+']).unwrap_or(value);
+    let len = digits.bytes().take_while(u8::is_ascii_digit).count();
+    if len == 0 {
+        return None;
+    }
+    value[..value.len() - digits.len() + len]
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .map(|n| n as i32)
+}
+
 #[derive(Default)]
 pub(super) struct Text {
     pub needle: String,
@@ -93,6 +108,24 @@ impl Kernel {
 mod tests {
     use super::*;
     const INPUT: &str = "<0>[  0] start\n<7>[  1.1] debug\n<c>more\n<1>untimed\n<3>[  2] text\n<2>[  2.] incomplete\nnot tagged";
+    #[test]
+    fn row_limit_uses_the_original_decimal_prefix() {
+        for (input, expected) in [
+            ("", None),
+            ("0", Some(0)),
+            ("15", Some(15)),
+            ("1000", Some(1000)),
+            ("-3", Some(-3)),
+            ("7.8", Some(7)),
+            ("1e3", Some(1)),
+            ("1E-3", Some(1)),
+            (".5", None),
+            ("2147483648", Some(i32::MAX)),
+        ] {
+            assert_eq!(row_limit(input), expected);
+        }
+    }
+
     #[test]
     fn default_time_filter_differs_from_explicitly_cleared_time_fields() {
         let mut f = Kernel {

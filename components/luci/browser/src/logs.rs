@@ -186,11 +186,7 @@ impl Reader {
             Source::File => "source=file".to_owned(),
             Source::Ring => {
                 let lines = if self.changed.get() {
-                    self.value("logMaxRows")
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|v| v.is_finite())
-                        .map(|v| v as i32)
+                    filter::row_limit(&self.value("logMaxRows"))
                 } else {
                     Some(1000)
                 };

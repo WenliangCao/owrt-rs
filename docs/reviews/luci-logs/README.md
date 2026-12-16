@@ -132,3 +132,14 @@ CPU/RSS on the same board. Stop on disclosure, missing markers, stalled
 UI or service loss. Delete synthetic inputs and restore the original
 image/configuration; budget 30–45 minutes excluding recovery. No hardware
 speedup or default-change recommendation follows from emulation.
+
+## System log row limit input parity
+
+The two original `tools/views.js` files were evaluated with a synthetic
+number input and an inert LogRead RPC recorder. Each made 10 calls: initial
+1000, then the input strings empty, 0, 15, 1000, -3, 7.8, 1e3, 1E-3 and .5.
+The originals pass 1 for both exponent forms and a null count after
+JSON serialization of NaN for empty and .5. The Rust client preserves the
+decimal prefix and the existing signed 32-bit RPC bound, rather than
+interpreting the exponent or sending an explicit zero for .5. No log
+daemon or physical device was used.
