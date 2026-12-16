@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
+unset PPE_SCREEN
 here=$(cd "$(dirname "$0")" && pwd)
 sh "$here/../../../../tools/toolchain_identity.sh"
 rustfmt --edition=2024 --check "$here/../src/lib.rs"

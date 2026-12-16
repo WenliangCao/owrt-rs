@@ -177,6 +177,13 @@ impl Image {
     pub fn key(&self, s: Soc) -> Option<Key> {
         Key::from_words(s, &self.0)
     }
+    pub fn matches(&self, s: Soc, words: &[u32; 10]) -> bool {
+        let Some(k) = s.kind(words[0]) else {
+            return false;
+        };
+        let n = k.key_words();
+        (self.0[0] ^ words[0]) & s.identity() == 0 && self.0.get(1..n) == words.get(1..n)
+    }
     /// Inherit the bridge action only. Keep the learnt transport key.
     pub fn bridge_child(mut self, s: Soc, parent: &Template) -> Option<Self> {
         let k = s.kind(self.0[0])?;
@@ -358,6 +365,9 @@ impl Template {
     }
     pub fn key(&self, s: Soc) -> Option<Key> {
         Key::from_words(s, &self.prefix)
+    }
+    pub fn words(&self) -> &[u32; 10] {
+        &self.prefix
     }
     pub fn bridge(&self, s: Soc) -> bool {
         s.kind(self.prefix[0]) == Some(Kind::Bridge)

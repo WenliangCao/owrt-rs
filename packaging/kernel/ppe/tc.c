@@ -18,7 +18,7 @@
 DEFINE_MUTEX(ppe_tc_lock);
 static LIST_HEAD(ppe_blocks);
 
-void *ppe_os_device(void *object, u8 index)
+void *ppe_os_device(void *object, u8 index, u32 populated)
 {
 	struct mtk_eth *eth = object;
 	struct mtk_ppe *p;
@@ -27,7 +27,11 @@ void *ppe_os_device(void *object, u8 index)
 	if (index >= ARRAY_SIZE(eth->ppe))
 		return NULL;
 	p = eth->ppe[index];
-	return p && !os(p)->closed ? p : NULL;
+	if (!p || os(p)->closed)
+		return NULL;
+	/* Only TC publishes/removes rules; empty cannot race admission
+	 * while holding its mutex. RX only manages the child XArray. */
+	return populated && xa_empty(&os(p)->rules) ? NULL : p;
 }
 
 static int ingress_index(struct mtk_eth *eth, int ifindex)

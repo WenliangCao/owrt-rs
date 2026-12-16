@@ -19,6 +19,7 @@ struct ppe_soc {
 };
 struct ppe_counts { u64 bytes, packets; };
 struct ppe_stats { struct ppe_counts delta; u32 idle, reserved; };
+struct ppe_check { u32 before, after, equal; };
 struct ppe_image { u32 word[32]; };
 struct ppe_match {
 	u32 flags, count, src[4], dst[4], ports;
@@ -52,7 +53,6 @@ enum ppe_action_op {
 int owrt_ppe_probe(void *p);
 int owrt_ppe_lifecycle(void *p, u32 op, int mtu);
 int owrt_ppe_command(void *eth, void *cls, u32 cmd, u64 cookie, int index);
-void owrt_ppe_rx(void *p, void *skb, u16 slot, u16 tick, u16 interval);
 u16 owrt_ppe_next(void *p, u16 start, u32 bound, struct ppe_line *line);
 
 int ppe_os_alloc(void *p, size_t state_size, size_t foe, size_t mib);
@@ -74,10 +74,12 @@ void ppe_os_fence(void);
 void ppe_os_clear(void *p);
 void ppe_os_header(void *p, u16 slot, u32 value);
 u32 ppe_os_ib1(void *p, u16 slot);
-u32 ppe_os_body(void *p, u16 slot, struct ppe_image *out, u32 words);
+u16 ppe_os_find(void *p, u16 start, u16 end, u32 mask);
+struct ppe_check ppe_os_compare(void *p, u16 slot, const u32 *key, u32 words);
+u32 ppe_os_body(void *p, u16 slot, u32 *out, u32 words);
 void ppe_os_publish(void *p, u16 slot, const struct ppe_image *img);
 int ppe_os_mac(void *skb, struct ppe_frame *out);
-void *ppe_os_device(void *eth, u8 index);
+void *ppe_os_device(void *eth, u8 index, u32 populated);
 int ppe_os_match(void *eth, void *cls, struct ppe_match *out);
 int ppe_os_action(void *cls, u32 index, struct ppe_action *out);
 int ppe_os_path(void *eth, void *cls, u32 index, const u8 *dst, struct ppe_output *out);

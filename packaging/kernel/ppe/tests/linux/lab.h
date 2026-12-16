@@ -32,6 +32,8 @@ struct lab {
 	int wifi, dsa, acquired[3], fault;
 	u8 queue, bss, amsdu;
 	u16 wcid;
+	unsigned int pause_after;
+	void (*between)(void);
 	int (*init)(unsigned int version);
 	void (*exit)(void);
 	int (*life)(int n, enum operation op, int mtu);
@@ -39,6 +41,7 @@ struct lab {
 	int (*block)(void);
 	int (*dump)(int n, struct seq_file *m, bool bound);
 	int (*open_bind)(struct inode *inode, struct file *file);
+	void (*check)(struct sk_buff *skb, u16 slot);
 	void (*rx)(int n, struct sk_buff *skb, u16 slot, u16 tick);
 	unsigned int (*hash)(void *entry);
 	void (*usage)(int n);

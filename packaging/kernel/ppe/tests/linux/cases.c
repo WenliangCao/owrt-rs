@@ -537,6 +537,124 @@ static int duplicates(void)
 	return 0;
 }
 
+/* These are learned bridge children, NOT new tunnel TC actions. Exercise
+ * all supported hardware decoders with nonzero reserved words. */
+static int learned_types(void)
+{
+	static const u8 types[] = {
+		MTK_PPE_PKT_TYPE_IPV4_HNAPT, MTK_PPE_PKT_TYPE_IPV4_ROUTE,
+		MTK_PPE_PKT_TYPE_IPV4_DSLITE, MTK_PPE_PKT_TYPE_IPV6_ROUTE_3T,
+		MTK_PPE_PKT_TYPE_IPV6_ROUTE_5T, MTK_PPE_PKT_TYPE_IPV6_6RD,
+	};
+	unsigned int shift = version == 1 ? 25 : 23;
+	int i, j;
+
+	c_lab.wifi = rust_lab.wifi = c_lab.dsa = rust_lab.dsa = -1;
+	for (i = 0; i < ARRAY_SIZE(types); i++) {
+		u32 *a = slot(&c_lab, 0, 123), *b = slot(&rust_lab, 0, 123);
+		u32 *words = (u32 *)&learned;
+
+		build(0x77990011 + i, 0, types[i] >= 4, i % 4);
+		words[0] = (words[0] & ~GENMASK(27, shift)) | (types[i] << shift);
+		for (j = types[i] >= 4 ? 10 : 4; j < stride / 4; j++)
+			words[j] = 0xa53aff00 + j;
+		REQUIRE(!both(0, 68, FLOW_CLS_REPLACE, 0, 0));
+		memcpy(a, &learned, stride);
+		memcpy(b, &learned, stride);
+		c_lab.rx(0, skb, 123, 0);
+		rust_lab.rx(0, skb, 123, 0);
+		REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *a) == MTK_FOE_STATE_BIND);
+		REQUIRE(!memcmp(a, b, stride));
+		REQUIRE(!dump(0, true));
+		REQUIRE(!both(0, 68, FLOW_CLS_DESTROY, 0, 0));
+		REQUIRE(!(*a & MTK_FOE_IB1_STATE) && !memcmp(a, b, stride));
+		count++;
+	}
+	return 0;
+}
+
+static int late_reuse(void)
+{
+	struct lab *l = &rust_lab;
+	int family, f;
+
+	for (family = 0; family <= 4; family += 4) {
+		u32 id, *p;
+
+		build(0x798123, family, false, 1);
+		id = c_lab.hash(&learned);
+		p = slot(l, 0, id);
+		REQUIRE(!command(l, 0, 69, FLOW_CLS_REPLACE, 0, NULL));
+		for (f = 3; f <= 5; f++) {
+			memcpy(p, &learned, stride);
+			l->fault = f;
+			l->rx(0, skb, id, 0);
+			REQUIRE(!l->fault);
+			REQUIRE(*p == (f == 5 ? 0 : learned.ib1 | (f == 4 ? MTK_FOE_IB1_STATIC : 0)));
+			REQUIRE(p[1] == (learned.ipv4.orig.src_ip ^ (f == 3 ? 0x80000000 : 0)));
+		}
+		/* A failed revalidation cannot leave a provisional child behind. */
+		memcpy(p, &learned, stride);
+		l->rx(0, skb, id, 0);
+		REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_BIND);
+		REQUIRE(!command(l, 0, 69, FLOW_CLS_DESTROY, 0, NULL));
+		REQUIRE(!(*p & MTK_FOE_IB1_STATE));
+	}
+	pr_info("PPE-LAB late-reuse=6 retry=2\n");
+	return 0;
+}
+
+/* Reuse one physical slot between two revoke batches, first during
+ * replacement and then during destruction. Neither test sleeps in RX. */
+static void reuse_tail(void)
+{
+	struct lab *l = &rust_lab;
+	u32 *p = slot(l, 0, 0);
+
+	learned.ipv4.orig.src_ip++;
+	memcpy(p, &learned, stride);
+	l->rx(0, skb, 0, 0);
+}
+
+static int bridge_interleave(void)
+{
+	struct lab *l = &rust_lab;
+	u32 *p = slot(l, 0, 0);
+	u32 i;
+	struct flow_stats delta;
+
+	build(0x77990011, 0, false, 0);
+	REQUIRE(!command(l, 0, 88, FLOW_CLS_REPLACE, 0, NULL));
+	l->between = reuse_tail;
+	for (i = 0; i < 128; i++) {
+		learned.ipv4.orig.src_ip++;
+		memcpy(slot(l, 0, i), &learned, stride);
+		l->rx(0, skb, i, 0);
+	}
+	l->pause_after = 2; /* existence check, admit + first revoke */
+	REQUIRE(!command(l, 0, 89, FLOW_CLS_REPLACE, 1, NULL));
+	REQUIRE(!l->pause_after && FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_BIND);
+	for (i = 1; i < 128; i++)
+		REQUIRE(!(*slot(l, 0, i) & MTK_FOE_IB1_STATE));
+	REQUIRE(!command(l, 0, 88, FLOW_CLS_DESTROY, 0, NULL));
+	l->regs[0].values[0] = 196;
+	REQUIRE(!command(l, 0, 89, FLOW_CLS_STATS, 1, &delta) && delta.bytes == 196);
+	for (i = 1; i < 128; i++) {
+		learned.ipv4.orig.src_ip++;
+		memcpy(slot(l, 0, i), &learned, stride);
+		l->rx(0, skb, i, 0);
+	}
+	l->pause_after = 1;
+	REQUIRE(!command(l, 0, 89, FLOW_CLS_DESTROY, 1, NULL));
+	REQUIRE(!l->pause_after && *p == learned.ib1);
+	for (i = 1; i < 128; i++)
+		REQUIRE(!(*slot(l, 0, i) & MTK_FOE_IB1_STATE));
+	*p = 0;
+	l->between = NULL;
+	pr_info("PPE-LAB bridge-reuse replace-owned=196 destroy-fallback=1\n");
+	return 0;
+}
+
 static int bridge_children(void)
 {
 	struct flow_stats delta;
@@ -544,7 +662,7 @@ static int bridge_children(void)
 	u32 *p;
 	struct lab *l = &rust_lab;
 
-	u32 rows = l->reclaim, children = l->atomic;
+	u32 rows = l->reclaim, children = l->atomic, locks;
 
 	build(0x1234, 0, false, 0); /* tag with nonzero PCP and VID */
 	REQUIRE(!command(l, 0, 51, FLOW_CLS_REPLACE, 0, NULL));
@@ -561,13 +679,16 @@ static int bridge_children(void)
 	*slot(l, 0, 2047) = 0; /* head */
 	*slot(l, 0, 1024) = 0; /* middle */
 	*slot(l, 0, 0) = 0;    /* tail */
+	locks = l->locks;
 	l->regs[0].values[0] = 612;
 	REQUIRE(!command(l, 0, 51, FLOW_CLS_STATS, 0, &delta));
-	REQUIRE(delta.bytes == 612);
+	REQUIRE(delta.bytes == 612 && l->locks - locks == 128);
 	REQUIRE(!command(l, 0, 51, FLOW_CLS_STATS, 0, &delta));
 	REQUIRE(!delta.bytes);
 	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *slot(l, 0, 3)) == MTK_FOE_STATE_BIND);
+	locks = l->locks;
 	REQUIRE(!command(l, 0, 52, FLOW_CLS_REPLACE, 1, NULL));
+	REQUIRE(l->locks - locks == 33); /* cookie check + 32 revoke batches */
 	for (i = 0; i < 2048; i++)
 		REQUIRE(!(*slot(l, 0, i) & MTK_FOE_IB1_STATE));
 	REQUIRE(!command(l, 0, 51, FLOW_CLS_DESTROY, 0, NULL));
@@ -582,7 +703,7 @@ static int bridge_children(void)
 	REQUIRE(!command(l, 0, 52, FLOW_CLS_DESTROY, 1, NULL));
 	REQUIRE(!(*p & MTK_FOE_IB1_STATE));
 	skb_pull(skb, ETH_HLEN);
-	pr_info("PPE-LAB bridge-children=2048 expired=3 replaced=1 retry=1\n");
+	pr_info("PPE-LAB bridge-children=2048 expired=3 replaced=1 retry=1 stats-batches=128 revoke-batches=32\n");
 	return 0;
 }
 
@@ -618,7 +739,7 @@ static int faults(void)
 {
 	struct lab *l = &rust_lab;
 	struct registers *r = &l->regs[0];
-	u32 id, *p, reads;
+	u32 id, *p, reads, locks;
 	int i;
 
 	build(12345, 4, false, 1);
@@ -642,10 +763,11 @@ static int faults(void)
 	l->rx(0, skb, 0xffff, 0);
 	l->rx(0, skb, 0x4000, 0);
 	*p |= MTK_FOE_IB1_STATIC;
+	locks = l->locks;
 	l->rx(0, skb, id, 0xfffc);
 	*p &= ~MTK_FOE_IB1_STATIC;
 	l->rx(0, skb, id, 3);
-	REQUIRE(r->reads == reads);
+	REQUIRE(r->reads == reads && l->locks - locks == 1);
 	r->hold = true;
 	l->rx(0, skb, id, 6);
 	REQUIRE(r->reads == reads + 1);
@@ -867,6 +989,7 @@ static int run(void)
 			REQUIRE(!lifecycle(n, MTU, 68 + 73 * i));
 	}
 	REQUIRE(!negative());
+	REQUIRE(!learned_types());
 	for (i = 0; i < 1440; i++) {
 		serial++;
 		seed = seed * 1664525u + 1013904223u;
@@ -880,6 +1003,8 @@ static int run(void)
 		REQUIRE(!duplicates());
 		REQUIRE(!stale_counter());
 		REQUIRE(!bridge_children());
+		REQUIRE(!bridge_interleave());
+		REQUIRE(!late_reuse());
 		REQUIRE(!faults());
 #if PPE_WED_GENERATION_ID
 		REQUIRE(!generations());
@@ -896,6 +1021,8 @@ static int run(void)
 	return 0;
 }
 
+#include "profile.h"
+
 static int __init test(void)
 {
 	int err = -ENOMEM;
@@ -910,12 +1037,14 @@ static int __init test(void)
 	skb_reset_mac_header(skb);
 	skb_pull(skb, ETH_HLEN);
 	for (version = 1; version <= 3; version++) {
+		if (IS_ENABLED(PPE_SCREEN) && version != 2)
+			continue;
 		err = c_lab.init(version);
 		if (err)
 			break;
 		err = rust_lab.init(version);
 		if (!err) {
-			err = run();
+			err = IS_ENABLED(PPE_SCREEN) ? screen() : run();
 			if (version == 2) {
 				c_lab.usage(0);
 				rust_lab.usage(0);
@@ -929,7 +1058,9 @@ static int __init test(void)
 	kfree_skb(skb);
 out:
 	kfree(rule);
-	if (!err)
+	if (!err && IS_ENABLED(PPE_SCREEN))
+		pr_info("PPE-LAB-SCREEN-PASS\n");
+	else if (!err)
 		pr_info("PPE-LAB-PASS FOE=%u stats=%u debug=%u register_writes=%u rejected=%u stale_unbound_corrected=%u\n",
 			count, stats, lines, writes, failures, recycled);
 	return err;

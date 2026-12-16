@@ -4,12 +4,23 @@
 use crate::classifier::{Action, Match, Output};
 use crate::debug::Line;
 use crate::engine::{self, Reg};
-use crate::flow::{self, Child, Row, Slot, State, Stats};
-use crate::wire::{BOUND, DOT1Q, FIN, Image, Key, STATE, Soc};
+use crate::flow::{self, Child, Pace, Row, Slot, State, Stats};
+use crate::wire::{BOUND, DOT1Q, FIN, Image, Key, Kind, STATE, STATIC, Soc, UNBOUND};
 use crate::{EINVAL, ENOMEM, ENTRIES, Result};
 use core::{ffi::c_void, marker::PhantomData};
 
 type Raw = *mut c_void;
+#[repr(C)]
+struct Check {
+    before: u32,
+    after: u32,
+    equal: u32,
+}
+pub enum Observation {
+    Changed,
+    Stale,
+    Live(u32),
+}
 unsafe extern "C" {
     fn ppe_os_alloc(p: Raw, size: usize, foe: usize, mib: usize) -> i32;
     fn ppe_os_lock(p: Raw) -> Raw;
@@ -30,10 +41,12 @@ unsafe extern "C" {
     fn ppe_os_clear(p: Raw);
     fn ppe_os_header(p: Raw, slot: u16, value: u32);
     fn ppe_os_ib1(p: Raw, slot: u16) -> u32;
-    fn ppe_os_body(p: Raw, slot: u16, out: *mut Image, words: u32) -> u32;
+    fn ppe_os_find(p: Raw, start: u16, end: u16, mask: u32) -> u16;
+    fn ppe_os_compare(p: Raw, slot: u16, key: *const u32, words: u32) -> Check;
+    fn ppe_os_body(p: Raw, slot: u16, out: *mut u32, words: u32) -> u32;
     fn ppe_os_publish(p: Raw, slot: u16, img: *const Image);
     fn ppe_os_mac(skb: Raw, frame: *mut Frame) -> i32;
-    fn ppe_os_device(eth: Raw, id: u8) -> Raw;
+    fn ppe_os_device(eth: Raw, id: u8, populated: u32) -> Raw;
     fn ppe_os_match(eth: Raw, cls: Raw, m: *mut Match) -> i32;
     fn ppe_os_action(cls: Raw, index: u32, out: *mut Action) -> i32;
     fn ppe_os_path(eth: Raw, cls: Raw, index: u32, dst: *const u8, out: *mut Output) -> i32;
@@ -109,7 +122,16 @@ impl Arena<'_, Child> {
     }
 }
 
+// The pacing words are accessed concurrently. Never borrow Storage as
+// a whole: only the disjoint directory field is exclusive under the lock.
+#[repr(C)]
+struct Storage {
+    pace: Pace,
+    state: State,
+}
+
 pub struct Locked<'a> {
+    pub pace: &'a Pace,
     pub state: &'a mut State,
     pub rows: Arena<'a, Row>,
     pub children: Arena<'a, Child>,
@@ -141,9 +163,13 @@ impl<'d> Device<'d> {
         // SAFETY: successful probe allocated zero-valid State with page
         // alignment. Linux pins the allocation until all users are drained;
         // spin_lock_bh excludes competing callbacks, including on this CPU.
-        let state = unsafe { &mut *ppe_os_lock(self.p).cast::<State>() };
+        let storage = unsafe { ppe_os_lock(self.p).cast::<Storage>() };
+        // SAFETY: the atomic-only pacing field and the locked state have
+        // disjoint ranges. Neither borrow escapes the lock callback.
+        let (pace, state) = unsafe { (&(*storage).pace, &mut (*storage).state) };
         let _guard = Guard(self.p);
         f(&mut Locked {
+            pace,
             state,
             hw,
             rows: Arena {
@@ -226,34 +252,82 @@ impl Hw<'_> {
             unsafe { ppe_os_header(self.p, idx, value) }
         }
     }
-    pub fn snapshot(&self, slot: Slot, all: bool) -> Option<Image> {
+    fn ib1(&self, slot: Slot) -> u32 {
         // SAFETY: Slot checks the way. C reads a coherent word with READ_ONCE.
-        let first = unsafe { ppe_os_ib1(self.p, slot.raw()) };
+        unsafe { ppe_os_ib1(self.p, slot.raw()) }
+    }
+    pub fn unbound(&self, slot: Slot) -> Option<Key> {
+        let first = self.ib1(slot);
+        if first & (STATE | STATIC) != UNBOUND << 28 {
+            return None;
+        }
+        let kind = self.soc.kind(first)?;
+        let n = kind.key_words();
+        let mut key = Key::default();
+        if kind == Kind::Bridge || !(1..=key.0.len()).contains(&n) {
+            return None;
+        }
+        key.0[0] = first & self.soc.identity();
+        // SAFETY: n is no larger than the initialized key or any stride.
+        // Linux copies only words 1..n across DMA barriers and rechecks IB1.
+        let after = unsafe { ppe_os_body(self.p, slot.raw(), key.0.as_mut_ptr(), n as u32) };
+        (after == first).then_some(key)
+    }
+    fn stable(&self, first: u32, second: u32) -> bool {
+        // The FE updates timestamps and can move a live TCP entry to FIN.
+        // Do not lose its owner if this happens across a teardown sample.
+        first == second
+            || (matches!((first & STATE) >> 28, BOUND | FIN)
+                && matches!((second & STATE) >> 28, BOUND | FIN)
+                && (first ^ second) & !(self.soc.ts() | STATE) == 0)
+    }
+    fn check(&self, slot: Slot, key: &[u32; 10]) -> Observation {
+        let Some(k) = self.soc.kind(key[0]) else {
+            return Observation::Stale;
+        };
+        let n = k.key_words();
+        if !(1..=key.len()).contains(&n) {
+            return Observation::Stale;
+        }
+        // SAFETY: n is bounded by the initialized key and the smallest
+        // supported DMA stride. The checked slot and both allocations are
+        // live during this call. Linux returns words, never a borrow.
+        let check = unsafe { ppe_os_compare(self.p, slot.raw(), key.as_ptr(), n as u32) };
+        if !self.stable(check.before, check.after) {
+            Observation::Changed
+        } else if check.equal == 0 || (check.after ^ key[0]) & self.soc.identity() != 0 {
+            Observation::Stale
+        } else {
+            Observation::Live(check.after)
+        }
+    }
+    pub fn compare(&self, slot: Slot, key: &[u32; 10]) -> Observation {
+        match self.check(slot, key) {
+            Observation::Live(ib1) if !matches!((ib1 & STATE) >> 28, BOUND | FIN) => {
+                Observation::Stale
+            }
+            other => other,
+        }
+    }
+    pub fn revalidate(&self, slot: Slot, key: &Key) -> bool {
+        matches!(self.check(slot, &key.0), Observation::Live(ib1) if ib1 & (STATE | STATIC) == UNBOUND << 28)
+    }
+    pub fn snapshot(&self, slot: Slot) -> Option<Image> {
+        let first = self.ib1(slot);
         let mut img = Image::default();
         img.0[0] = first;
         if first & STATE == 0 {
             return Some(img);
         }
-        let words = if all {
-            usize::from(self.soc.stride) / 4
-        } else {
-            self.soc.kind(first)?.key_words()
-        };
+        let words = usize::from(self.soc.stride) / 4;
         if !(1..=32).contains(&words) {
             return None;
         }
         // SAFETY: bounded by validated hardware stride and Image's 32 words.
         // Copies into a private image across DMA barriers; no references to
         // DMA memory escape. A changing header makes the sample unusable.
-        let second = unsafe { ppe_os_body(self.p, slot.raw(), &mut img, words as u32) };
-        // The FE updates timestamps in place. A live TCP flow may be
-        // sampled across a tick even during teardown. Losing its owner
-        // here would leave a forwarding rule after TC destroyed it.
-        if first != second
-            && (!matches!(img.state(), BOUND | FIN)
-                || !matches!((second & STATE) >> 28, BOUND | FIN)
-                || (first ^ second) & !(self.soc.ts() | STATE) != 0)
-        {
+        let second = unsafe { ppe_os_body(self.p, slot.raw(), img.0.as_mut_ptr(), words as u32) };
+        if !self.stable(first, second) {
             return None;
         }
         img.0[0] = second;
@@ -312,16 +386,16 @@ impl<'d> Request<'d> {
         if id == 0 { Err(ENOMEM) } else { Ok(id) }
     }
 
-    pub fn device(&self, id: u8) -> Option<Device<'d>> {
+    pub fn device(&self, id: u8, populated: bool) -> Option<Device<'d>> {
         // SAFETY: lookup validates id and returns NULL or a pinned engine.
-        let p = unsafe { ppe_os_device(self.eth, id) };
+        let p = unsafe { ppe_os_device(self.eth, id, u32::from(populated)) };
         (!p.is_null()).then_some(Device {
             p,
             _live: PhantomData,
         })
     }
     pub fn soc(&self) -> Result<Soc> {
-        Ok(self.device(0).ok_or(crate::ENODEV)?.hw().soc)
+        Ok(self.device(0, false).ok_or(crate::ENODEV)?.hw().soc)
     }
     pub fn keys(&self) -> Result<Match> {
         let mut out = Match::default();
@@ -397,10 +471,11 @@ unsafe extern "C" fn owrt_ppe_probe(p: Raw) -> i32 {
         Err(e) => return e,
     };
     const {
-        assert!(align_of::<State>() <= 8);
+        assert!(align_of::<Storage>() <= 8);
+        assert!(size_of::<Storage>() <= 128 * 1024);
     }
     // SAFETY: validated size, no externally published callbacks yet.
-    unsafe { ppe_os_alloc(p, size_of::<State>(), a, b) }
+    unsafe { ppe_os_alloc(p, size_of::<Storage>(), a, b) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn owrt_ppe_lifecycle(p: Raw, op: u32, mtu: i32) -> i32 {
@@ -443,25 +518,38 @@ unsafe extern "C" fn owrt_ppe_command(
     ))
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn owrt_ppe_rx(p: Raw, skb: Raw, idx: u16, tick: u16, interval: u16) {
+unsafe extern "C" fn owrt_ppe_receive(
+    p: Raw,
+    skb: Raw,
+    idx: u16,
+    tick: u16,
+    interval: u16,
+    storage: Raw,
+) {
+    // Don't spill a slow-path frame just to reject a rate-limited packet.
+    #[inline(never)]
+    fn inspect(mut dev: Device<'_>, slot: Slot, pkt: Packet<'_>) {
+        dev.with(|l| l.rx(slot, &pkt));
+    }
     let Some(slot) = Slot::new(idx) else {
         return;
     };
-    let mut dev = Device {
-        p,
-        _live: PhantomData,
-    };
-    dev.with(|l| {
-        l.rx(
+    // SAFETY: Linux passes p's immutable storage pointer, live until RX
+    // drains. Borrow only Pace; its zero-valid words are atomic.
+    let pace = unsafe { &(*storage.cast::<Storage>()).pace };
+    if pace.admit(slot, tick, interval) {
+        inspect(
+            Device {
+                p,
+                _live: PhantomData,
+            },
             slot,
-            &Packet {
+            Packet {
                 skb,
                 _live: PhantomData,
             },
-            tick,
-            interval,
-        )
-    });
+        );
+    }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn owrt_ppe_next(p: Raw, start: u16, bound: u32, line: *mut Line) -> u16 {
@@ -470,15 +558,33 @@ unsafe extern "C" fn owrt_ppe_next(p: Raw, start: u16, bound: u32, line: *mut Li
         _live: PhantomData,
     };
     let soc = dev.hw().soc;
-    let mut scan = start..ENTRIES as u16;
-    while !scan.is_empty() {
+    // FIN may pass the coarse BIND filter. debug() revalidates the
+    // complete header with DMA barriers before returning any record.
+    let mask = if bound != 0 { BOUND << 28 } else { STATE };
+    let mut scan = start;
+    while scan < ENTRIES as u16 {
+        let end = (scan + 64).min(ENTRIES as u16);
         // At most 64 headers or one counter sample with BH disabled.
         // Lock even for an empty scan: reset may be zeroing the DMA table.
         let sample = dev.with(|l| {
-            scan.by_ref().take(64).find_map(|i| {
-                let (img, counts) = l.debug(Slot::new(i)?, bound != 0)?;
-                Some((i, img, counts))
-            })
+            if l.state.phase != engine::Phase::Running {
+                scan = ENTRIES as u16;
+                return None;
+            }
+            while scan < end {
+                // SAFETY: scan..end is a checked, nonempty subrange of
+                // the mapped FOE table. No DMA pointer leaves Linux.
+                let i = unsafe { ppe_os_find(p, scan, end, mask) };
+                if i >= end {
+                    scan = end;
+                    break;
+                }
+                scan = i + 1;
+                if let Some((img, counts)) = l.debug(Slot::new(i)?, bound != 0) {
+                    return Some((i, img, counts));
+                }
+            }
+            None
         });
         if let Some((i, img, counts)) = sample {
             // SAFETY: C supplies an exclusive, aligned ppe_line in the
@@ -493,6 +599,7 @@ unsafe extern "C" fn owrt_ppe_next(p: Raw, start: u16, bound: u32, line: *mut Li
 const _: () = {
     assert!(align_of::<Row>() <= 8 && !core::mem::needs_drop::<Row>());
     assert!(align_of::<Child>() <= 8 && !core::mem::needs_drop::<Child>());
+    assert!(size_of::<Check>() == 12);
     assert!(size_of::<Frame>() == 16);
     assert!(size_of::<Stats>() == 24);
     assert!(size_of::<Soc>() == 8);

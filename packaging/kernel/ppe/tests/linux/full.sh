@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Rebuild two complete Linux Images. Do not put direct.c in any package.
 set -euo pipefail
+unset PPE_SCREEN
 export LC_ALL=C ARCH=arm64
 export KBUILD_BUILD_TIMESTAMP='Sun Dec 06 00:00:00 UTC 2026' KBUILD_BUILD_USER=ci
 export KBUILD_BUILD_HOST=owrt KBUILD_BUILD_VERSION=1
@@ -43,7 +44,7 @@ cp -a "$m/." fixture/"$path/"
 mkdir -p fixture/include/linux/soc/mediatek
 cp "$sdk/include/linux/soc/mediatek/mtk_wed.h" fixture/include/linux/soc/mediatek/
 "$here/../../stage.sh" fixture
-cp "$here"/{Kbuild,driver.h,lab.h,oracle.c,candidate.c,cases.c} fixture/"$path/"
+cp "$here"/{Kbuild,driver.h,lab.h,profile.h,oracle.c,candidate.c,cases.c} fixture/"$path/"
 make -C "$sdk" M="$work/fixture/$path" -j"${JOBS:-3}" modules
 ko=$work/fixture/$path/ppe_lab.ko
 "$here/../../stage.sh" "$k"

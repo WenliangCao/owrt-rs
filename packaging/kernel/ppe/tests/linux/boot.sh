@@ -32,7 +32,15 @@ sha256sum Image "$module"
 cp "$module" ppe_lab.ko
 "${CROSS_COMPILE:?Filogic SDK compiler prefix}gcc" -O2 -Wall -Werror -static "$here/init.c" -o init
 printf 'init\nppe_lab.ko\n' | cpio --quiet --create -H newc --owner=0:0 > root.cpio
-q=(qemu-system-aarch64 -cpu cortex-a53 -smp 2 -m 256M -nographic -no-reboot -nodefaults -nic none)
+q=(qemu-system-aarch64 -cpu cortex-a53 -m 256M -nographic -no-reboot -nodefaults -nic none)
+if [[ ${PPE_SCREEN:-0} == 1 ]]; then
+    [[ -z ${2:-} ]] || exit 1
+    marker=PPE-LAB-SCREEN-PASS
+    q+=(-smp 1 -accel tcg,thread=single -icount shift=0,align=off,sleep=off)
+else
+    marker=PPE-LAB-PASS
+    q+=(-smp 2)
+fi
 "${q[@]}" -machine virt,dumpdtb=virt.dtb
 # Filogic kernels lack a PL011 console; retain logs in virt RAM instead.
 node=/reserved-memory/ramoops@4fe00000
@@ -50,7 +58,7 @@ timeout 180 "${q[@]}" -machine virt,memory-backend=mem \
     -dtb virt.dtb -kernel Image -initrd root.cpio \
     -append 'rdinit=/init printk.devkmsg=on panic_on_warn=1 panic=1 loglevel=8'
 dd if=ram bs=1M skip=254 count=1 status=none | strings >messages
-if [[ $(grep -Fc PPE-LAB-PASS messages) != 1 ]] || ! grep -Fq PPE-LAB-UNLOADED messages ||
+if [[ $(grep -Fc "$marker" messages) != 1 ]] || ! grep -Fq PPE-LAB-UNLOADED messages ||
     ! grep -Fq 'reboot: Power down' messages ||
     grep -Eq 'WARNING:|BUG:|Oops:|Kernel panic|Unknown symbol|PPE-LAB FAIL' messages; then
     tail -100 messages >&2

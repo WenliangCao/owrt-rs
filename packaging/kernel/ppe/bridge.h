@@ -11,12 +11,13 @@
 struct ppe_linux {
 	struct mtk_ppe ppe;
 	spinlock_t lock;
+	bool closed;
+	struct ppe_soc soc;
 	struct xarray rules, children;
 	void *state;
 	dma_addr_t foe_dma, mib_dma;
-	siphash_key_t salt;
+	hsiphash_key_t salt;
 	struct dentry *debug;
-	bool closed, running;
 };
 
 static inline struct ppe_linux *os(void *ppe)

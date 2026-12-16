@@ -78,3 +78,21 @@ packaging/kernel/ppe/tests/linux/full.sh /inputs/linux-6.12.112.tar.xz /inputs/o
 直接调用两侧内建驱动。后两种镜像有测试代码，不能做大小对照或用于发布。
 四次都必须正常卸载、关机，最终标志 PPE-IMAGE-PAIR-PASS。
 没有生成 sysupgrade、签名、模块集合、根文件系统或物理设备启动证据。
+
+## 只在单核虚机筛查指令工作量
+
+这是独立的性能反例测试，不会代替双核差分或真机实验。沿用上面的
+SDK、PPE_IMAGE 和未 stage 的原版 K，在仓库顶层执行：
+
+```sh
+P="$PWD/packaging/kernel/ppe"
+"$P/tests/linux/profile.sh" "$K"
+old=$(mktemp -d)
+git archive c398c97ff2f59a3c06861041aadac39824a1d6c7 packaging/kernel/ppe | tar xf - -C "$old"
+cp -r "$P/tests/linux/." "$old/packaging/kernel/ppe/tests/linux/"
+"$old/packaging/kernel/ppe/tests/linux/profile.sh" "$K"
+```
+
+两次使用同版测试，但生产代码分别来自当前树和 c398c97f。仅认可输出
+PPE-LAB-SCREEN-PASS 且包含 13 × 8 个完整配对的数据；保留控制噪声
+超标的组，不补跑到达标。详见[结果和限制](../../../docs/reviews/ppe/README.md)。

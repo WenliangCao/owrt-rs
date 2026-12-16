@@ -17,6 +17,6 @@ if [[ -d $src/$path/wed_rs ]]; then
     (cd "$src/$path"; tar cf - --exclude='*.o' --exclude='*.cmd' wed_rs) | tar xf - -C "$work/$path"
 fi
 "$here"/../../stage.sh "$work"
-cp "$here"/{Kbuild,driver.h,lab.h,oracle.c,candidate.c,cases.c} "$work/$path/"
+cp "$here"/{Kbuild,driver.h,lab.h,profile.h,oracle.c,candidate.c,cases.c} "$work/$path/"
 make -C "$linux" M="$work/$path" ARCH=arm64 -j"${JOBS:-2}" modules
 "$here/boot.sh" "$work/$path/ppe_lab.ko"

@@ -8,6 +8,7 @@
 #include "../mtk_ppe_regs.h"
 
 static_assert(sizeof(struct ppe_soc) == 8);
+static_assert(sizeof(struct ppe_check) == 12);
 static_assert(sizeof(struct ppe_image) == 128);
 static_assert(sizeof(struct ppe_frame) == 16);
 static_assert(sizeof(struct ppe_match) == 64);
@@ -29,7 +30,11 @@ static_assert(offsetof(struct mtk_foe_entry, ipv6.l2.amsdu) == 88);
 
 struct ppe_soc ppe_os_soc(void *p)
 {
-	const struct mtk_soc_data *s = os(p)->ppe.eth->soc;
+	return os(p)->soc;
+}
+
+static struct ppe_soc describe(const struct mtk_soc_data *s)
+{
 
 	return (struct ppe_soc) {
 		.version = s->version, .offload = s->offload_version,
@@ -44,6 +49,7 @@ static void close_ppe(struct ppe_linux *l)
 	mutex_lock(&ppe_tc_lock);
 	if (!l->closed) {
 		WRITE_ONCE(l->closed, true);
+		smp_store_release(&l->ppe.rx, NULL);
 		debugfs_remove_recursive(l->debug);
 		owrt_ppe_lifecycle(&l->ppe, PPE_REMOVE, 0);
 	}
@@ -84,7 +90,9 @@ int ppe_os_alloc(void *p, size_t state_size, size_t foe, size_t mib)
 	l->state = vzalloc(state_size);
 	if (!l->state)
 		return -ENOMEM;
-	xa_init_flags(&l->rules, XA_FLAGS_ALLOC1);
+	/* Internal XArray index zero fits directly in xa_head. The Rust
+	 * directory still uses one-based IDs, with zero meaning absent. */
+	xa_init_flags(&l->rules, XA_FLAGS_ALLOC);
 	xa_init(&l->children);
 	spin_lock_init(&l->lock);
 	get_random_bytes(&l->salt, sizeof(l->salt));
@@ -112,7 +120,7 @@ static struct xarray *map(void *p, u32 child)
 
 void *ppe_os_load(void *p, u32 child, u32 id)
 {
-	return xa_load(map(p, child), id);
+	return xa_load(map(p, child), id - 1);
 }
 
 /* slot == 0: a completely initialized rule, not yet reachable from the
@@ -123,7 +131,7 @@ u32 ppe_os_insert(void *p, u32 slot, const void *value, size_t size)
 {
 	struct ppe_linux *l = os(p);
 	gfp_t flags = slot ? GFP_ATOMIC : GFP_KERNEL;
-	u32 id = slot;
+	u32 index;
 	void *mem;
 	int err;
 
@@ -137,19 +145,19 @@ u32 ppe_os_insert(void *p, u32 slot, const void *value, size_t size)
 	if (!mem)
 		return 0;
 	if (slot)
-		err = xa_insert(&l->children, id, mem, flags);
+		err = xa_insert(&l->children, slot - 1, mem, flags);
 	else
-		err = xa_alloc(&l->rules, &id, mem, XA_LIMIT(1, U32_MAX), flags);
+		err = xa_alloc(&l->rules, &index, mem, XA_LIMIT(0, U32_MAX - 1), flags);
 	if (err) {
 		kfree(mem);
 		return 0;
 	}
-	return id;
+	return slot ?: index + 1;
 }
 
 void *ppe_os_take(void *p, u32 child, u32 id)
 {
-	return xa_erase(map(p, child), id);
+	return xa_erase(map(p, child), id - 1);
 }
 
 void ppe_os_free(void *mem)
@@ -159,7 +167,16 @@ void ppe_os_free(void *mem)
 
 u32 ppe_os_hash(void *p, const u8 *data, size_t len)
 {
-	return siphash(data, len, &os(p)->salt);
+	/* ARM64 hsiphash is SipHash-1-3. Internal hash table only: this
+	 * value is neither an externally visible identifier nor a FOE key. */
+	const hsiphash_key_t *salt = &os(p)->salt;
+
+	if (len == 8)
+		return hsiphash_2u32(get_unaligned_le32(data), get_unaligned_le32(data + 4), salt);
+	if (len == 16)
+		return hsiphash_4u32(get_unaligned_le32(data), get_unaligned_le32(data + 4),
+				    get_unaligned_le32(data + 8), get_unaligned_le32(data + 12), salt);
+	return hsiphash(data, len, salt);
 }
 
 u32 ppe_os_read(void *p, u32 reg)
@@ -226,12 +243,41 @@ u32 ppe_os_ib1(void *p, u16 slot)
 	return READ_ONCE(mtk_foe_get_entry(p, slot)->ib1);
 }
 
-u32 ppe_os_body(void *p, u16 slot, struct ppe_image *out, u32 words)
+/* Scan a bounded strided window of coherent headers. Only Rust chooses
+ * the state mask and interprets the returned slot. No pointer escapes. */
+u16 ppe_os_find(void *p, u16 start, u16 end, u32 mask)
+{
+	struct mtk_ppe *ppe = p;
+	size_t stride = ppe->eth->soc->foe_entry_size;
+	void *cursor = ppe->foe_table + start * stride;
+
+	for (; start < end; start++, cursor += stride)
+		if (READ_ONCE(*(u32 *)cursor) & mask)
+			break;
+	return start;
+}
+
+/* Compare in place between the same DMA barriers used by the full
+ * snapshot. The CPU never aliases the coherent allocation from Rust. */
+struct ppe_check ppe_os_compare(void *p, u16 slot, const u32 *key, u32 words)
+{
+	struct mtk_foe_entry *e = mtk_foe_get_entry(p, slot);
+	struct ppe_check check;
+
+	check.before = READ_ONCE(e->ib1);
+	dma_rmb();
+	check.equal = !memcmp(&e->data, key + 1, (words - 1) * sizeof(u32));
+	dma_rmb();
+	check.after = READ_ONCE(e->ib1);
+	return check;
+}
+
+u32 ppe_os_body(void *p, u16 slot, u32 *out, u32 words)
 {
 	struct mtk_foe_entry *e = mtk_foe_get_entry(p, slot);
 
 	dma_rmb();
-	memcpy(&out->word[1], &e->data, (words - 1) * sizeof(u32));
+	memcpy(out + 1, &e->data, (words - 1) * sizeof(u32));
 	dma_rmb();
 	return READ_ONCE(e->ib1);
 }
@@ -256,6 +302,7 @@ struct mtk_ppe *mtk_ppe_init(struct mtk_eth *eth, void __iomem *base, int index)
 	l->ppe.eth = eth;
 	l->ppe.dev = eth->dev;
 	l->ppe.base = base;
+	l->soc = describe(eth->soc);
 	if (owrt_ppe_probe(&l->ppe))
 		return NULL;
 	ppe_linux_debug(&l->ppe, index);
@@ -279,20 +326,23 @@ void mtk_ppe_update_mtu(struct mtk_ppe *p, int mtu)
 
 void mtk_ppe_start(struct mtk_ppe *p)
 {
-	if (p && !READ_ONCE(os(p)->closed))
-		WRITE_ONCE(os(p)->running, !owrt_ppe_lifecycle(p, PPE_START, 0));
+	if (p && !READ_ONCE(os(p)->closed)) {
+		int err = owrt_ppe_lifecycle(p, PPE_START, 0);
+
+		smp_store_release(&p->rx, err ? NULL : os(p)->state);
+	}
 }
 
 bool mtk_ppe_running(struct mtk_ppe *p)
 {
-	return p && READ_ONCE(os(p)->running) && !READ_ONCE(os(p)->closed);
+	return p && smp_load_acquire(&p->rx);
 }
 
 int mtk_ppe_stop(struct mtk_ppe *p)
 {
 	if (!p || READ_ONCE(os(p)->closed))
 		return 0;
-	WRITE_ONCE(os(p)->running, false);
+	smp_store_release(&p->rx, NULL);
 	return owrt_ppe_lifecycle(p, PPE_STOP, 0);
 }
 
@@ -300,12 +350,11 @@ int mtk_ppe_prepare_reset(struct mtk_ppe *p)
 {
 	if (!p || READ_ONCE(os(p)->closed))
 		return -EINVAL;
-	WRITE_ONCE(os(p)->running, false);
+	smp_store_release(&p->rx, NULL);
 	return owrt_ppe_lifecycle(p, PPE_RESET, 0);
 }
 
 void __mtk_ppe_check_skb(struct mtk_ppe *p, struct sk_buff *skb, u16 slot)
 {
-	if (skb && mtk_ppe_running(p))
-		owrt_ppe_rx(p, skb, slot, (u16)jiffies, HZ / 10);
+	mtk_ppe_check_skb(p, skb, slot);
 }

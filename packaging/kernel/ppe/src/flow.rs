@@ -4,13 +4,27 @@
 //! All links are ids, never retained pointers into the Linux XArrays.
 #![forbid(unsafe_code)]
 use crate::engine::{Counters, Phase, Serial};
-use crate::platform::{Device, Locked, Packet, Request, Wed};
-use crate::wire::{BOUND, FIN, Image, Key, Kind, STATE, STATIC, Template, UNBOUND};
+use crate::platform::{Arena, Device, Hw, Locked, Observation, Packet, Request, Wed};
+use crate::wire::{BOUND, FIN, Image, Key, STATE, Template, UNBOUND};
 use crate::{EBUSY, EEXIST, EINVAL, ENODEV, ENOENT, ENTRIES, EOPNOTSUPP, Result, classifier};
+use core::sync::atomic::{AtomicU16, Ordering::Relaxed};
 
 // Leave 16 bytes for header fields rather than touching a 33rd 4 KiB
-// page. Multiply-high maps a 32-bit SipHash result to [0, HEADS).
-const HEADS: usize = 4096 - 2;
+// page. Multiply-high maps a 32-bit keyed hash to [0, HEADS).
+const REGIONS: usize = ENTRIES / 16;
+const HEADS: usize = 4096 - REGIONS - 2;
+
+// A group of 16 slots contains complete 2-, 4- or 8-way sets. The xor
+// recovers the only live ID in O(1), including after removal. Collisions
+// always fall back to a keyed full-tuple comparison, not a physical list.
+#[derive(Clone, Copy)]
+struct Region {
+    count: u32,
+    ids: u32,
+}
+fn region(slot: u16) -> usize {
+    usize::from(slot >> 4) & (REGIONS - 1)
+}
 fn bucket(hash: u32) -> usize {
     ((u64::from(hash) * HEADS as u64) >> 32) as usize
 }
@@ -39,12 +53,28 @@ impl Slot {
     }
 }
 
+/// Admission is not ownership. A relaxed clock only decides whether an
+/// RX attempt should take the engine lock. No DMA or directory access is
+/// permitted based on it. A competing winner makes this attempt redundant.
+pub struct Pace([AtomicU16; ENTRIES]);
+impl Pace {
+    pub fn admit(&self, slot: Slot, tick: u16, interval: u16) -> bool {
+        let clock = &self.0[slot.i()];
+        let last = clock.load(Relaxed);
+        tick.wrapping_sub(last) >= interval
+            && clock.compare_exchange(last, tick, Relaxed, Relaxed).is_ok()
+    }
+    fn clear(&self, slot: Slot) {
+        self.0[slot.i()].store(0, Relaxed);
+    }
+}
+
 /// All-zero bits form the initial, down, empty directory. XArray IDs
 /// start at 1. Software admission is independent of hardware occupancy.
 #[repr(C)]
 pub struct State {
     owner: [u32; ENTRIES],
-    checked: [u16; ENTRIES],
+    routes: [Region; REGIONS],
     pending: [u32; HEADS],
     cookies: [u32; HEADS],
     bridges: u32,
@@ -90,7 +120,6 @@ pub struct Child {
 }
 
 const _: () = {
-    assert!(size_of::<State>() <= 128 * 1024);
     assert!(size_of::<Row>() <= 128);
     assert!(size_of::<Child>() <= 64);
 };
@@ -114,7 +143,7 @@ impl Device<'_> {
                     if l.state.owner[slot.i()] != 0 {
                         l.forget(slot);
                     }
-                    l.state.checked[slot.i()] = 0;
+                    l.pace.clear(slot);
                 }
             });
         }
@@ -144,7 +173,178 @@ impl Device<'_> {
     }
 }
 
-impl Locked<'_> {
+/// Resolve each stable row only once per batch under the engine lock.
+struct Binding<'a, 'lock> {
+    id: u32,
+    row: &'a mut Row,
+    children: &'a mut Arena<'lock, Child>,
+    state: &'a mut State,
+    hw: &'a Hw<'lock>,
+}
+enum Read<'a> {
+    Port,
+    Debug(&'a Image),
+    Late(Counters),
+}
+enum Reply {
+    Destroyed(i32),
+    Drain(Cookie),
+    Report(Stats),
+    More { id: u32, next: Slot, left: u16 },
+}
+impl Binding<'_, '_> {
+    fn forget(&mut self, slot: Slot) {
+        self.state.serial.cancel(slot);
+        self.state.owner[slot.i()] = 0;
+        if !self.row.image.bridge(self.hw.soc()) {
+            self.row.active = 0;
+            self.row.slot_total = Counters::default();
+            return;
+        }
+        let Some(child) = self.children.take(u32::from(slot.link())) else {
+            return;
+        };
+        if child.prev == 0 {
+            self.row.active = child.next;
+        } else if let Some(p) = self.children.at_mut(u32::from(child.prev)) {
+            p.next = child.next;
+        }
+        if let Some(n) = self.children.at_mut(u32::from(child.next)) {
+            n.prev = child.prev;
+        }
+    }
+    fn invalidate(&mut self, slot: Slot) -> bool {
+        if self.state.owner[slot.i()] != self.id {
+            return false;
+        }
+        let mut dirty = false;
+        if self.state.phase == Phase::Running {
+            let key = if self.row.image.bridge(self.hw.soc()) {
+                self.children.at(u32::from(slot.link())).map(|c| &c.key.0)
+            } else {
+                (self.row.active == slot.link()).then(|| self.row.image.words())
+            };
+            if let Some(key) = key
+                && let Observation::Live(ib1) = self.hw.compare(slot, key)
+            {
+                self.hw.header(slot.raw(), ib1 & !STATE);
+                dirty = true;
+            }
+        }
+        self.forget(slot);
+        dirty
+    }
+
+    /// The debug cursor and flower delta share one destructive port.
+    /// A matching completion contributes to both exactly once. Return
+    /// the next link even when expiring a child or skipping a torn read.
+    fn account(&mut self, slot: Slot, read: Read<'_>) -> (Counters, u16) {
+        if self.state.owner[slot.i()] != self.id {
+            return (Counters::default(), 0);
+        }
+        let s = self.hw.soc();
+        let child = if self.row.image.bridge(s) {
+            let Some(c) = self.children.at_mut(u32::from(slot.link())) else {
+                return (Counters::default(), 0);
+            };
+            Some(c)
+        } else {
+            None
+        };
+        let next = child.as_ref().map_or(0, |c| c.next);
+        let key = child
+            .as_ref()
+            .map_or_else(|| self.row.image.words(), |c| &c.key.0);
+        let observation = match read {
+            Read::Debug(img) if matches!(img.state(), BOUND | FIN) && img.matches(s, key) => {
+                Observation::Live(img.0[0])
+            }
+            Read::Debug(_) => Observation::Stale,
+            _ => self.hw.compare(slot, key),
+        };
+        let ib1 = match observation {
+            Observation::Changed => return (Counters::default(), next),
+            Observation::Stale => {
+                self.forget(slot);
+                return (Counters::default(), next);
+            }
+            Observation::Live(ib1) => ib1,
+        };
+        let delta = match read {
+            Read::Late(counts) => counts,
+            _ => self
+                .state
+                .serial
+                .read(self.hw, slot, true)
+                .unwrap_or_default(),
+        };
+        self.row.since_tc.add(delta);
+        let stamp = (ib1 & s.ts()) as u16;
+        let total = if let Some(c) = child {
+            let now = self.hw.now();
+            if s.age(now, u32::from(stamp)) < s.age(now, u32::from(self.row.stamp)) {
+                self.row.stamp = stamp;
+            }
+            &mut c.total
+        } else {
+            self.row.stamp = stamp;
+            &mut self.row.slot_total
+        };
+        total.add(delta);
+        (*total, next)
+    }
+    fn stats(&mut self, from: Option<Slot>, mut left: u16) -> Reply {
+        let mut cursor = from.or_else(|| Slot::from_link(self.row.active));
+        let running = self.state.phase == Phase::Running;
+        if running {
+            // Release BH between batches. RX can expire/reuse a link;
+            // account() checks ownership. Even a reinserted same-slot
+            // child cannot extend this pass beyond a full table.
+            for _ in 0..16 {
+                let Some(slot) = cursor else {
+                    break;
+                };
+                if left == 0 || self.state.serial.pending() {
+                    break;
+                }
+                cursor = Slot::from_link(self.account(slot, Read::Port).1);
+                left -= 1;
+            }
+            if left != 0
+                && !self.state.serial.pending()
+                && let Some(next) = cursor
+            {
+                return Reply::More {
+                    id: self.id,
+                    next,
+                    left,
+                };
+            }
+        }
+        let idle = if running {
+            self.hw.soc().age(self.hw.now(), u32::from(self.row.stamp))
+        } else {
+            0
+        };
+        Reply::Report(Stats {
+            delta: core::mem::take(&mut self.row.since_tc),
+            idle,
+            reserved: 0,
+        })
+    }
+}
+
+impl<'lock> Locked<'lock> {
+    fn binding(&mut self, id: u32) -> Option<Binding<'_, 'lock>> {
+        Some(Binding {
+            id,
+            row: self.rows.at_mut(id)?,
+            children: &mut self.children,
+            state: self.state,
+            hw: &self.hw,
+        })
+    }
+
     pub fn quiesce(&mut self) -> Result<Phase> {
         if self.state.phase == Phase::Removed {
             return Err(ENODEV);
@@ -157,25 +357,39 @@ impl Locked<'_> {
     fn pending_bucket(&self, k: &Key) -> usize {
         bucket(self.hw.key_hash(k))
     }
-    fn cookie(&self, cookie: u64) -> Option<Cookie> {
+    fn dispatch(&mut self, cmd: u32, cookie: u64) -> Option<Result<Reply>> {
+        if cmd == 2 {
+            self.settle();
+        }
         let bucket = self.cookie_bucket(cookie);
         let mut id = self.state.cookies[bucket];
         let mut prev = 0;
-        while let Some(row) = self.rows.at(id) {
-            if row.cookie == cookie {
-                return Some(Cookie { id, prev, bucket });
+        while let Some(row) = self.rows.at_mut(id) {
+            if row.cookie != cookie {
+                prev = id;
+                id = row.next_cookie;
+                continue;
             }
-            prev = id;
-            id = row.next_cookie;
+            return Some(match cmd {
+                0 => Err(EEXIST),
+                1 => self.destroy(Cookie { id, prev, bucket }, true),
+                _ => Ok(Binding {
+                    id,
+                    row,
+                    state: self.state,
+                    children: &mut self.children,
+                    hw: &self.hw,
+                }
+                .stats(None, ENTRIES as u16)),
+            });
         }
         None
     }
-    fn lookup(&self, k: &Key) -> Option<u32> {
+    fn lookup(&self, k: &Key) -> Option<(u32, &Row)> {
         let mut i = self.state.pending[self.pending_bucket(k)];
-        while i != 0 {
-            let r = self.rows.at(i)?;
+        while let Some(r) = self.rows.at(i) {
             if r.image.matches(self.hw.soc(), k) {
-                return Some(i);
+                return Some((i, r));
             }
             i = r.pending.next;
         }
@@ -212,228 +426,160 @@ impl Locked<'_> {
             self.rows.at_mut(cookie.prev)?.next_cookie = row.next_cookie;
         }
         self.unindex(id, row.pending, &key);
-        if row.image.bridge(self.hw.soc()) {
+        if let Some(base) = self.hw.soc().bucket(&key) {
+            let group = &mut self.state.routes[region(base)];
+            group.count -= 1;
+            group.ids ^= id;
+        } else {
             self.state.bridges -= 1;
         }
         Some(row.wed)
     }
-    fn admit(&mut self, id: u32, cookie: u64, key: &Key) -> Result<()> {
+    fn index(&mut self, id: u32, key: &Key) -> Result<()> {
+        let b = self.pending_bucket(key);
+        let head = self.state.pending[b];
+        let row = self.rows.at_mut(id).ok_or(ENOENT)?;
+        row.pending = Links {
+            prev: 0,
+            next: head,
+        };
+        if let Some(next) = self.rows.at_mut(head) {
+            next.pending.prev = id;
+        }
+        self.state.pending[b] = id;
+        Ok(())
+    }
+    fn admit(&mut self, id: u32, cookie: u64, key: &Key) -> Result<Option<u32>> {
         if self.state.phase == Phase::Removed {
             return Err(ENODEV);
         }
         if self.state.phase == Phase::Stuck {
             return Err(EBUSY);
         }
-        let bridge = self.hw.soc().kind(key.0[0]) == Some(Kind::Bridge);
-        let b = self.pending_bucket(key);
+        let base = self.hw.soc().bucket(key);
         let c = self.cookie_bucket(cookie);
-        // Only a bridge uses replace-by-key. Destroying the old cookie
-        // must not remove the replacement or resurrect it after destroy.
-        let old = if bridge { self.lookup(key) } else { None };
+        // No keyed list for the first route in an empty region. Promote
+        // it once on collision. A sole survivor after deletion can stay
+        // in the keyed index: its direct ID is still the region XOR.
+        let (old, index) = if let Some(base) = base {
+            let group = self.state.routes[region(base)];
+            if group.count == 1 {
+                let r = self.rows.at(group.ids).ok_or(ENOENT)?;
+                if r.pending.prev == group.ids {
+                    let k = r.image.key(self.hw.soc()).ok_or(EINVAL)?;
+                    self.index(group.ids, &k)?;
+                }
+            }
+            (None, group.count != 0)
+        } else {
+            // Only bridges replace by key. Destroying the old cookie
+            // must not remove or resurrect the replacement.
+            (self.lookup(key).map(|(id, _)| id), true)
+        };
         let row = self.rows.at_mut(id).ok_or(ENOENT)?;
         row.next_cookie = self.state.cookies[c];
-        row.pending.next = self.state.pending[b];
-        if let Some(next) = self.rows.at_mut(self.state.pending[b]) {
-            next.pending.prev = id;
+        if index {
+            self.index(id, key)?;
+        } else {
+            row.pending.prev = id;
         }
         self.state.cookies[c] = id;
-        self.state.pending[b] = id;
-        if bridge {
+        if let Some(base) = base {
+            let group = &mut self.state.routes[region(base)];
+            group.count += 1;
+            group.ids ^= id;
+        } else {
             self.state.bridges += 1;
         }
         if let Some(old) = old {
             self.detach(old, key);
-            self.revoke(old);
+            return Ok(self.revoke(old).then_some(old));
         }
-        Ok(())
+        Ok(None)
+    }
+    fn forget(&mut self, slot: Slot) {
+        if let Some(mut owner) = self.binding(self.state.owner[slot.i()]) {
+            owner.forget(slot);
+        }
     }
 
-    /// Remove ownership of exactly this way. Already-accounted deltas live
-    /// on the rule, not here, so repeated expiry cannot charge them again.
-    fn forget(&mut self, slot: Slot) {
-        self.state.serial.cancel(slot);
-        let id = core::mem::take(&mut self.state.owner[slot.i()]);
-        if id == 0 {
-            return;
-        }
-        let Some(row) = self.rows.at_mut(id) else {
-            return;
-        };
-        if !row.image.bridge(self.hw.soc()) {
-            row.active = 0;
-            row.slot_total = Counters::default();
-            return;
-        }
-        let Some(child) = self.children.take(u32::from(slot.link())) else {
-            return;
-        };
-        if child.prev == 0 {
-            row.active = child.next;
-        } else if let Some(p) = self.children.at_mut(u32::from(child.prev)) {
-            p.next = child.next;
-        }
-        if let Some(n) = self.children.at_mut(u32::from(child.next)) {
-            n.prev = child.prev;
-        }
-    }
-    fn owns(&self, id: u32, slot: Slot, img: &Image) -> bool {
-        if id == 0 || self.state.owner[slot.i()] != id {
-            return false;
-        }
-        let Some(row) = self.rows.at(id) else {
+    // A TC mutex pins each rule across batches. Once its pending link
+    // has been cut RX can only *shrink* the old owner's child list. Keep
+    // the WED lease until the last batch has invalidated and flushed.
+    fn revoke(&mut self, id: u32) -> bool {
+        let Some(mut owner) = self.binding(id) else {
             return false;
         };
-        let Some(key) = img.key(self.hw.soc()) else {
-            return false;
-        };
-        if row.image.bridge(self.hw.soc()) {
-            self.children
-                .at(u32::from(slot.link()))
-                .is_some_and(|c| c.key == key)
-        } else {
-            row.active == slot.link() && row.image.matches(self.hw.soc(), &key)
-        }
-    }
-    fn invalidate(&mut self, id: u32, slot: Slot) -> bool {
-        if self.state.owner[slot.i()] != id {
-            return false;
-        }
         let mut dirty = false;
-        if self.state.phase == Phase::Running
-            && let Some(img) = self.hw.snapshot(slot, false)
-            && matches!(img.state(), BOUND | FIN)
-            && self.owns(id, slot, &img)
-        {
-            self.hw.header(slot.raw(), img.0[0] & !STATE);
-            dirty = true;
-        }
-        self.forget(slot);
-        dirty
-    }
-    fn revoke(&mut self, id: u32) {
-        let mut dirty = false;
-        while let Some(slot) = self.rows.at(id).and_then(|r| Slot::from_link(r.active)) {
-            if self.state.owner[slot.i()] != id {
+        for _ in 0..64 {
+            let Some(slot) = Slot::from_link(owner.row.active) else {
+                break;
+            };
+            if owner.state.owner[slot.i()] != id {
                 break;
             }
-            dirty |= self.invalidate(id, slot);
+            dirty |= owner.invalidate(slot);
         }
         if dirty {
-            self.hw.fence();
-            self.hw.flush();
+            owner.hw.fence();
+            owner.hw.flush();
         }
-    }
-    fn read_mib(&mut self, slot: Slot, track: bool) -> Result<Counters> {
-        if let Some((old, delta)) = self.state.serial.finish(&self.hw)? {
-            // forget() disarms a timed-out request before software can
-            // reuse its slot. Also defend against hardware expiry/reuse.
-            let id = self.state.owner[old.i()];
-            if let Some(img) = self.hw.snapshot(old, false)
-                && matches!(img.state(), BOUND | FIN)
-                && self.owns(id, old, &img)
-            {
-                self.credit(old, id, &img, delta);
-            }
-        }
-        self.state.serial.read(&self.hw, slot, track)
+        owner.row.active != 0
     }
 
-    /// Debugfs and flower share one destructive port, but not one cursor.
-    /// Each successful sample contributes to *both* cursors exactly once.
-    fn account(&mut self, slot: Slot, img: &Image) -> Counters {
-        let id = self.state.owner[slot.i()];
-        if id == 0 {
-            return Counters::default();
-        }
-        if !matches!(img.state(), BOUND | FIN) || !self.owns(id, slot, img) {
-            self.forget(slot);
-            return Counters::default();
-        }
-        let delta = self.read_mib(slot, true).unwrap_or_default();
-        self.credit(slot, id, img, delta)
-    }
-    fn credit(&mut self, slot: Slot, id: u32, img: &Image, delta: Counters) -> Counters {
-        let s = self.hw.soc();
-        let Some(row) = self.rows.at_mut(id) else {
-            return Counters::default();
-        };
-        row.since_tc.add(delta);
-        let stamp = (img.0[0] & s.ts()) as u16;
-        if row.image.bridge(s) {
-            let now = self.hw.now();
-            if s.age(now, u32::from(stamp)) < s.age(now, u32::from(row.stamp)) {
-                row.stamp = stamp;
+    fn destroy(&mut self, cookie: Cookie, first: bool) -> Result<Reply> {
+        let id = cookie.id;
+        if self.revoke(id) {
+            if first {
+                let row = self.rows.at(id).ok_or(ENOENT)?;
+                let k = row.image.key(self.hw.soc()).ok_or(EINVAL)?;
+                self.detach(id, &k);
             }
-            if let Some(child) = self.children.at_mut(u32::from(slot.link())) {
-                child.total.add(delta);
-                return child.total;
-            }
+            Ok(Reply::Drain(cookie))
         } else {
-            row.stamp = stamp;
-            row.slot_total.add(delta);
+            self.unlink(cookie).map(Reply::Destroyed).ok_or(ENOENT)
         }
-        row.slot_total
     }
-    fn stats(&mut self, id: u32) -> Result<Stats> {
-        let row = self.rows.at(id).ok_or(ENOENT)?;
-        let mut cur = row.active;
-        let bridge = row.image.bridge(self.hw.soc());
-        if self.state.phase == Phase::Running {
-            while let Some(slot) = Slot::from_link(cur) {
-                cur = if bridge {
-                    self.children.at(u32::from(cur)).map_or(0, |c| c.next)
-                } else {
-                    0
-                };
-                if let Some(img) = self.hw.snapshot(slot, false) {
-                    self.account(slot, &img);
-                }
+    fn settle(&mut self) {
+        if !self.state.serial.pending() || self.state.phase != Phase::Running {
+            return;
+        }
+        if let Ok(Some((slot, delta))) = self.state.serial.finish(&self.hw) {
+            // Any software reuse disarms pending work in forget(). Check
+            // the actual hardware key too, before crediting a late result.
+            if let Some(mut owner) = self.binding(self.state.owner[slot.i()]) {
+                owner.account(slot, Read::Late(delta));
             }
         }
-        let row = self.rows.at_mut(id).ok_or(ENOENT)?;
-        let idle = if self.state.phase == Phase::Running {
-            self.hw.soc().age(self.hw.now(), u32::from(row.stamp))
-        } else {
-            0
-        };
-        Ok(Stats {
-            delta: core::mem::take(&mut row.since_tc),
-            idle,
-            reserved: 0,
-        })
+    }
+    fn stats(&mut self, id: u32, next: Slot, left: u16) -> Result<Reply> {
+        self.settle();
+        Ok(self.binding(id).ok_or(ENOENT)?.stats(Some(next), left))
     }
 
-    pub fn rx(&mut self, slot: Slot, pkt: &Packet<'_>, tick: u16, interval: u16) {
-        if self.state.phase != Phase::Running {
+    pub fn rx(&mut self, slot: Slot, pkt: &Packet<'_>) {
+        let group = self.state.routes[region(slot.raw())];
+        if self.state.phase != Phase::Running || (group.count == 0 && self.state.bridges == 0) {
             return;
         }
-        let last = &mut self.state.checked[slot.i()];
-        if tick.wrapping_sub(*last) < interval {
-            return;
-        }
-        *last = tick;
         let s = self.hw.soc();
-        let Some(head) = self.hw.snapshot(slot, false) else {
+        let Some(key) = self.hw.unbound(slot) else {
             return;
         };
-        if head.state() != UNBOUND || head.0[0] & STATIC != 0 {
-            return;
-        }
         self.forget(slot);
-        let Some(key) = head.key(s) else {
-            return;
-        };
-        if s.kind(key.0[0]) == Some(Kind::Bridge) {
-            return;
-        }
         let routed = s
             .bucket(&key)
             .filter(|base| slot.raw() >= *base && slot.raw() < *base + u16::from(s.ways))
-            .and_then(|_| self.lookup(&key));
-        let (id, mut image, child) = if let Some(id) = routed {
-            let Some(r) = self.rows.at(id) else {
-                return;
-            };
+            .and_then(|_| match group.count {
+                0 => None,
+                1 => self
+                    .rows
+                    .at(group.ids)
+                    .filter(|r| r.image.matches(s, &key))
+                    .map(|r| (group.ids, r)),
+                _ => self.lookup(&key),
+            });
+        let (id, mut image, child) = if let Some((id, r)) = routed {
             let Some(image) = r.image.image(s) else {
                 return;
             };
@@ -445,13 +591,10 @@ impl Locked<'_> {
             let Some(mac) = pkt.key(s) else {
                 return;
             };
-            let Some(id) = self.lookup(&mac) else {
+            let Some((id, parent)) = self.lookup(&mac) else {
                 return;
             };
-            let Some(parent) = self.rows.at(id) else {
-                return;
-            };
-            let Some(learned) = self.hw.snapshot(slot, true) else {
+            let Some(learned) = self.hw.snapshot(slot) else {
                 return;
             };
             if learned.key(s) != Some(key) || learned.state() != UNBOUND {
@@ -468,19 +611,15 @@ impl Locked<'_> {
         }
         // Drain a previous generation before publishing the BIND bit.
         // On timeout leave software forwarding active for this packet.
-        if self.read_mib(slot, false).is_err() {
+        self.settle();
+        if self.state.serial.read(&self.hw, slot, false).is_err() {
             return;
         }
-        let Some(check) = self.hw.snapshot(slot, false) else {
+        let Some(mut owner) = self.binding(id) else {
             return;
         };
-        if check.state() != UNBOUND || check.key(s) != Some(key) || check.0[0] & STATIC != 0 {
-            return;
-        }
-        let Some(row) = self.rows.at(id) else {
-            return;
-        };
-        let first = row.active;
+        let first = owner.row.active;
+        let mut invalidated = false;
         if child {
             let info = Child {
                 key,
@@ -488,30 +627,38 @@ impl Locked<'_> {
                 next: first,
                 total: Counters::default(),
             };
-            if self.children.insert_at(slot, &info).is_err() {
+            if owner.children.insert_at(slot, &info).is_err() {
                 return;
-            }
-            if let Some(next) = self.children.at_mut(u32::from(first)) {
-                next.prev = slot.link();
             }
         } else if let Some(previous) = Slot::from_link(first) {
             // Moving one tuple to another way must not leave the old rule
             // live, even when both ways are in the same four-way set.
-            if let Some(old) = self.hw.snapshot(previous, false) {
-                self.account(previous, &old);
-            }
-            if self.invalidate(id, previous) {
-                self.hw.fence();
+            owner.account(previous, Read::Port);
+            invalidated = owner.invalidate(previous);
+            if invalidated {
+                owner.hw.fence();
             }
         }
-        let Some(row) = self.rows.at_mut(id) else {
+        // Check the complete key *after* allocation and any serial wait.
+        // Never publish over a different, STATIC or torn hardware entry.
+        if !owner.hw.revalidate(slot, &key) {
+            if child {
+                owner.children.take(u32::from(slot.link()));
+            }
+            if invalidated {
+                owner.hw.flush();
+            }
             return;
-        };
-        row.active = slot.link();
-        if !child {
-            row.stamp = (now & s.ts()) as u16;
         }
-        self.state.owner[slot.i()] = id;
+        if child {
+            if let Some(next) = owner.children.at_mut(u32::from(first)) {
+                next.prev = slot.link();
+            }
+        } else {
+            owner.row.stamp = (now & s.ts()) as u16;
+        }
+        owner.row.active = slot.link();
+        owner.state.owner[slot.i()] = id;
         self.hw.publish(slot, &image);
         self.hw.flush();
     }
@@ -519,11 +666,15 @@ impl Locked<'_> {
         if self.state.phase != Phase::Running {
             return None;
         }
-        let img = self.hw.snapshot(slot, true)?;
+        let img = self.hw.snapshot(slot)?;
         if img.state() == crate::wire::INVALID || (only_bound && img.state() != BOUND) {
             return None;
         }
-        let counts = self.account(slot, &img);
+        self.settle();
+        let counts = self
+            .binding(self.state.owner[slot.i()])
+            .map(|mut owner| owner.account(slot, Read::Debug(&img)).0)
+            .unwrap_or_default();
         Some((img, counts))
     }
 }
@@ -534,37 +685,41 @@ pub fn command(req: &Request<'_>, cmd: u32, cookie: u64, fallback: i32) -> Resul
     if !matches!(cmd, 0..=2) {
         return Err(EOPNOTSUPP);
     }
-    let s = req.soc()?;
-    for i in 0..s.engines {
-        let Some(mut dev) = req.device(i) else {
+    // A cookie is global to all three possible engines. Linux discards
+    // absent/empty engines before taking a BH lock or hashing a cookie.
+    for i in 0..3 {
+        let Some(mut dev) = req.device(i, true) else {
             continue;
         };
-        let found = dev.with(|l| {
-            let cursor = l.cookie(cookie)?;
-            let id = cursor.id;
-            Some(match cmd {
-                0 => Err(EEXIST),
-                1 => {
-                    l.revoke(id);
-                    l.unlink(cursor).map(|wed| (wed, None)).ok_or(ENOENT)
-                }
-                _ => l.stats(id).map(|stats| (-1, Some(stats))),
-            })
-        });
+        let found = dev.with(|l| l.dispatch(cmd, cookie));
         if let Some(result) = found {
-            let (wed, stats) = result?;
-            Wed::release(wed);
-            if let Some(stats) = stats {
-                req.report(stats);
+            let mut reply = result?;
+            loop {
+                match reply {
+                    Reply::Drain(cursor) => {
+                        reply = dev.with(|l| l.destroy(cursor, false))?;
+                    }
+                    Reply::Destroyed(wed) => {
+                        Wed::release(wed);
+                        return Ok(());
+                    }
+                    Reply::Report(stats) => {
+                        req.report(stats);
+                        return Ok(());
+                    }
+                    Reply::More { id, next, left } => {
+                        reply = dev.with(|l| l.stats(id, next, left))?;
+                    }
+                }
             }
-            return Ok(());
         }
     }
     if cmd != 0 {
         return Err(ENOENT);
     }
+    let s = req.soc()?;
     let plan = classifier::compile(req, s, fallback)?;
-    let mut device = req.device(plan.engine).ok_or(ENODEV)?;
+    let mut device = req.device(plan.engine, false).ok_or(ENODEV)?;
     let key = plan.image.key(s).ok_or(EINVAL)?;
     let lease = Wed::reserve(plan.wed)?;
     let row = Row {
@@ -579,7 +734,7 @@ pub fn command(req: &Request<'_>, cmd: u32, cookie: u64, fallback: i32) -> Resul
         slot_total: Counters::default(),
     };
     let id = req.prepare(&mut device, &row)?;
-    device.with(|l| {
+    let old = device.with(|l| {
         let result = l.admit(id, cookie, &key);
         if result.is_err() {
             l.rows.take(id);
@@ -587,5 +742,8 @@ pub fn command(req: &Request<'_>, cmd: u32, cookie: u64, fallback: i32) -> Resul
         result
     })?;
     lease.commit();
+    if let Some(old) = old {
+        while device.with(|l| l.revoke(old)) {}
+    }
     Ok(())
 }

@@ -105,6 +105,20 @@ static void reg_write(u32 value, void __iomem *where)
 	r->writes++;
 	if (reg == MTK_PPE_MIB_SER_CR) {
 		r->reads++;
+#if defined(OWRT_RUST_PPE) && !defined(PPE_SCREEN)
+		/* Simulate the FE reusing a way during a serial wait. */
+		if (lab_state.fault >= 3 && lab_state.fault <= 5) {
+			u32 id = value & MTK_PPE_HASH_MASK;
+			u32 *e = lab_state.foe[r - lab_state.regs] + soc.foe_entry_size * id;
+
+			switch (lab_state.fault) {
+			case 3: e[1] ^= 0x80000000; break;
+			case 4: *e |= MTK_FOE_IB1_STATIC; break;
+			case 5: *e = 0; break;
+			}
+			lab_state.fault = 0;
+		}
+#endif
 		if (!r->hold) {
 			memcpy(&r->words[MTK_PPE_MIB_SER_R0 / 4], r->values, sizeof(r->values));
 			memset(r->values, 0, sizeof(r->values));
@@ -122,6 +136,7 @@ static void *observe_state(size_t bytes)
 	return vzalloc(bytes);
 }
 
+#ifndef PPE_SCREEN
 static void *faultable_alloc(const void *src, size_t bytes, gfp_t flags)
 {
 	if (lab_state.fault == 2)
@@ -132,6 +147,7 @@ static void *faultable_alloc(const void *src, size_t bytes, gfp_t flags)
 		lab_state.atomic++;
 	return kmemdup(src, bytes, flags);
 }
+#endif
 #endif
 
 #define dev_fill_forward_path simulated_path
@@ -149,15 +165,30 @@ static struct dentry *root_directory(void)
 #define readl reg_read
 #define writel reg_write
 #ifdef OWRT_RUST_PPE
-#undef kmemdup
-#define kmemdup(src, bytes, flags) faultable_alloc(src, bytes, flags)
 #undef vzalloc
 #define vzalloc(bytes) observe_state(bytes)
+#ifdef PPE_SCREEN
+#include "ppe_rs/bridge.c"
+#else
+#undef kmemdup
+#define kmemdup(src, bytes, flags) faultable_alloc(src, bytes, flags)
 #define ppe_os_lock count_lock
+#define ppe_os_unlock unlock_real
 #define ppe_os_load count_load
 #include "ppe_rs/bridge.c"
 #undef ppe_os_load
 #undef ppe_os_lock
+#undef ppe_os_unlock
+void ppe_os_unlock(void *p);
+void ppe_os_unlock(void *p)
+{
+	unlock_real(p);
+	/* TC has dropped the engine lock, but still holds its own mutex.
+	 * Run RX right here, without relying on a lucky preemption. */
+	if (lab_state.pause_after && !--lab_state.pause_after)
+		lab_state.between();
+}
+
 void *ppe_os_load(void *p, u32 child, u32 id);
 void *ppe_os_load(void *p, u32 child, u32 id)
 {
@@ -173,6 +204,7 @@ void *ppe_os_lock(void *p)
 	lab_state.locks++;
 	return state;
 }
+#endif
 #undef vzalloc
 #include "ppe_rs/tc.c"
 #include "ppe_rs/debug.c"
@@ -326,6 +358,11 @@ static void receive(int n, struct sk_buff *skb, u16 slot, u16 tick)
 #endif
 }
 
+static void limited_rx(struct sk_buff *skb, u16 slot)
+{
+	mtk_ppe_check_skb(hw.ppe[0], skb, slot);
+}
+
 static int open_bind(struct inode *inode, struct file *file)
 {
 	inode->i_private = hw.ppe[0];
@@ -423,7 +460,8 @@ static void usage(int n)
 
 struct lab lab_state = {
 	.init = probe, .exit = teardown, .life = lifecycle, .tc = flower,
-	.block = bind_block, .rx = receive, .dump = dump, .open_bind = open_bind, .usage = usage,
+	.block = bind_block, .rx = receive, .check = limited_rx,
+	.dump = dump, .open_bind = open_bind, .usage = usage,
 #ifndef OWRT_RUST_PPE
 	.hash = original_hash,
 #endif

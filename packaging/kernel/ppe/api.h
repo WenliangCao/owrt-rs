@@ -10,6 +10,7 @@ struct mtk_ppe {
 	struct device *dev;
 	void __iomem *base;
 	void *foe_table;
+	void *rx; /* Published only while the engine is running. */
 };
 
 struct mtk_ppe *mtk_ppe_init(struct mtk_eth *eth, void __iomem *base, int index);
@@ -21,9 +22,22 @@ int mtk_ppe_prepare_reset(struct mtk_ppe *p);
 bool mtk_ppe_running(struct mtk_ppe *p);
 void __mtk_ppe_check_skb(struct mtk_ppe *p, struct sk_buff *skb, u16 hash);
 
+void owrt_ppe_receive(void *p, void *skb, u16 slot, u16 tick, u16 interval, void *storage);
+
+static inline void owrt_ppe_rx(struct mtk_ppe *p, struct sk_buff *skb, u16 slot,
+			       u16 tick, u16 interval)
+{
+	void *storage;
+
+	if (!p || !skb)
+		return;
+	storage = smp_load_acquire(&p->rx);
+	if (storage)
+		owrt_ppe_receive(p, skb, slot, tick, interval, storage);
+}
+
 static inline void mtk_ppe_check_skb(struct mtk_ppe *p, struct sk_buff *skb, u16 hash)
 {
-	if (p && hash < MTK_PPE_ENTRIES)
-		__mtk_ppe_check_skb(p, skb, hash);
+	owrt_ppe_rx(p, skb, hash, (u16)jiffies, HZ / 10);
 }
 #endif
