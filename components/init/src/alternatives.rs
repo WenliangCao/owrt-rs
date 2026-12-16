@@ -353,6 +353,43 @@ mod tests {
     }
 
     #[test]
+    fn four_pinned_manifests_install_and_restore_all_reference_links() {
+        let f = Fixture::new();
+        // Both frozen images ship these four identical manifests.
+        let manifests = [
+            (
+                "dropbear",
+                "100:/usr/bin/ssh-keygen:/usr/sbin/dropbear 100:/usr/bin/scp:/usr/sbin/dropbear 100:/usr/bin/ssh:/usr/sbin/dropbear",
+            ),
+            ("logd", "200:/sbin/logread:/usr/libexec/logread-ubox"),
+            (
+                "ubox",
+                "100:/sbin/rmmod:/sbin/kmodloader 100:/sbin/insmod:/sbin/kmodloader 100:/sbin/lsmod:/sbin/kmodloader 100:/sbin/modinfo:/sbin/kmodloader 100:/sbin/modprobe:/sbin/kmodloader",
+            ),
+            ("uclient-fetch", "200:/usr/bin/wget:/bin/uclient-fetch"),
+        ];
+        for (name, data) in manifests {
+            f.manifest(name, data);
+        }
+        for change in [Change::Install, Change::Remove] {
+            for (name, data) in manifests {
+                let (code, out, err) = f.apply(change, name).unwrap();
+                assert_eq!(code, 0);
+                assert!(err.is_empty());
+                let records = parse(data).unwrap();
+                assert_eq!(out.lines().count(), records.len());
+                for row in records {
+                    let source = match change {
+                        Change::Install => row.source,
+                        Change::Remove => DEFAULT_SOURCE,
+                    };
+                    assert_eq!(f.target(row.target).unwrap(), Path::new(source));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unrelated_missing_path_cannot_skip_competitors_for_later_targets() {
         let f = Fixture::new();
         f.manifest(
