@@ -14,15 +14,36 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{OsStr, OsString};
+use std::io;
 use std::os::fd::OwnedFd;
 use std::process::{Command, Stdio};
 
 use owrt_ubus::blob::{Field, MsgType};
 
 pub const BASEDIR: &str = "/etc/hotplug.d";
+// The exact versioned path is the opt-in ABI, not merely the existence of
+// an older owrt-init. No descriptor read is added to PID 1's event loop.
+const NATIVE_LAUNCHER: &str = "/usr/libexec/owrt-hotplug-dispatch-v1";
 const PREFIX: &str = "hotplug.";
 /// The gap between two scripts of one call (`uloop_timeout_set(.., 50)`).
 const STEP_MS: i64 = 50;
+
+fn spawn_hook<T>(script: &str, mut attempt: impl FnMut(Command) -> io::Result<T>) -> io::Result<T> {
+    let mut native = Command::new(NATIVE_LAUNCHER);
+    native.arg(script);
+    attempt(native).or_else(|error| {
+        if error.kind() != io::ErrorKind::NotFound {
+            return Err(error);
+        }
+        let mut legacy = Command::new("/bin/sh");
+        legacy
+            .arg("-c")
+            .arg("script=$1; shift; . /lib/functions.sh; . \"$script\"")
+            .arg("/bin/sh")
+            .arg(script);
+        attempt(legacy)
+    })
+}
 
 pub const HOTPLUG_METHODS: &[(&str, &[(&str, MsgType)])] = &[("call", &[("env", MsgType::Array)])];
 
@@ -341,18 +362,20 @@ impl Dispatch {
             }
             let script = &j.scripts[j.next];
             j.next += 1;
-            let body = format!(". /lib/functions.sh\n. {script}\n");
-            let mut c = Command::new("/bin/sh");
-            c.arg("-c").arg(body);
-            c.env_clear();
-            for (k, v) in &j.envp {
-                c.env(k, v);
-            }
-            c.stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            crate::proc::inherit_ignored_sigpipe(&mut c);
-            match c.spawn() {
+            let launch = |mut command: Command| {
+                command.env_clear();
+                for (key, value) in &j.envp {
+                    command.env(key, value);
+                }
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                crate::proc::inherit_ignored_sigpipe(&mut command);
+                command.spawn()
+            };
+            let result = spawn_hook(script, launch);
+            match result {
                 Ok(child) => {
                     j.child = Some(child.id() as i32);
                     drop(child);
@@ -415,6 +438,41 @@ impl Dispatch {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_hook_launcher_falls_back_only_if_absent() {
+        let path = "/etc/hotplug.d/iface/00-netstate";
+        for (error, expected) in [
+            (None, 1),
+            (Some(std::io::ErrorKind::NotFound), 2),
+            (Some(std::io::ErrorKind::PermissionDenied), 1),
+        ] {
+            let mut n = 0;
+            let result = super::spawn_hook(path, |command| {
+                n += 1;
+                assert_eq!(
+                    command.get_program(),
+                    if n == 1 {
+                        super::NATIVE_LAUNCHER
+                    } else {
+                        "/bin/sh"
+                    },
+                );
+                assert_eq!(command.get_args().last(), Some(std::ffi::OsStr::new(path)));
+                if n == 1
+                    && let Some(error) = error
+                {
+                    return Err(error.into());
+                }
+                Ok(())
+            });
+            assert_eq!(n, expected);
+            assert_eq!(
+                result.is_err(),
+                error == Some(std::io::ErrorKind::PermissionDenied)
+            );
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -528,7 +586,7 @@ mod tests {
         use owrt_ubus::{
             blob::BlobBuf,
             conn::Connection,
-            msg::{attr, ty, Header},
+            msg::{Header, attr, ty},
         };
         use std::io::{Read, Write};
         use std::os::unix::{

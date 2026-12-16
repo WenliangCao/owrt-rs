@@ -8,7 +8,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::catalog::{FIREWALL_NOTICE, LED_NOTICE, NET_SYSCTL, NETSTATE, WIFI_DETECT};
+use crate::catalog::{
+    DNSSEC_NOTICE, FIREWALL_NOTICE, LED_NOTICE, NET_SYSCTL, NETSTATE, WIFI_DETECT,
+};
 use crate::catalog::{HOTPLUG, HOTPLUG_HANDLERS, HOTPLUG_SWITCH, hotplug_descriptor};
 
 const PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
@@ -51,6 +53,34 @@ fn device_name(devpath: &OsStr) -> &OsStr {
     )
 }
 
+fn native_descriptor(script: &Path) -> bool {
+    script.to_str().is_some_and(|path| {
+        if !HOTPLUG_HANDLERS.contains(&path) || !script.is_file() {
+            return false;
+        }
+        let expected = hotplug_descriptor(path);
+        let mut got = Vec::new();
+        fs::File::open(script)
+            .and_then(|file| file.take(expected.len() as u64 + 1).read_to_end(&mut got))
+            .is_ok_and(|_| got == expected.as_bytes())
+    })
+}
+
+// Entry invoked by procd's ubus worker; keep its sanitized environment and
+// lifetime. Legacy children replace this launcher rather than adding a waiter.
+pub fn run_one(path: &OsStr) -> io::Result<u8> {
+    use std::os::unix::process::CommandExt;
+    if native_descriptor(Path::new(path)) {
+        return handler(path);
+    }
+    Err(Command::new("/bin/sh")
+        .arg("-c")
+        .arg("script=$1; shift; . /lib/functions.sh; . \"$script\"")
+        .arg("/bin/sh")
+        .arg(path)
+        .exec())
+}
+
 pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
     let args: Vec<_> = args.collect();
     let Some(category) = args.first() else {
@@ -63,16 +93,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             result = 1;
             continue;
         }
-        let mut command = if script.to_str().is_some_and(|path| {
-            if !HOTPLUG_HANDLERS.contains(&path) {
-                return false;
-            }
-            let expected = hotplug_descriptor(path);
-            let mut got = Vec::new();
-            fs::File::open(&script)
-                .and_then(|file| file.take(expected.len() as u64 + 1).read_to_end(&mut got))
-                .is_ok_and(|_| got == expected.as_bytes())
-        }) {
+        let mut command = if native_descriptor(&script) {
             let mut native = Command::new(crate::catalog::PROGRAM);
             native.arg(HOTPLUG_SWITCH).arg(script);
             native
@@ -108,6 +129,7 @@ pub fn handler(path: &OsStr) -> io::Result<u8> {
         Some(NET_SYSCTL) => crate::boot::sysctl::apply_interface(),
         Some(FIREWALL_NOTICE) => crate::firewall_notice::run(),
         Some(LED_NOTICE) => led_notice(),
+        Some(DNSSEC_NOTICE) => crate::dnssec_notice::run(),
         _ => Err(io::Error::other("unknown native hotplug handler")),
     }
 }

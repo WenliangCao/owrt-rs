@@ -6,6 +6,7 @@
 mod boot;
 mod catalog;
 mod config;
+mod dnssec_notice;
 mod dropbear;
 mod firewall;
 mod firewall_notice;
@@ -203,6 +204,15 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "owrt-hotplug-dispatch-v1")
+    {
+        let path = argv
+            .next()
+            .ok_or_else(|| Error::other("missing hotplug path"))?;
+        return hotplug::run_one(&path);
+    }
     if Path::new(&program)
         .file_name()
         .is_some_and(|s| s == "hotplug-call")

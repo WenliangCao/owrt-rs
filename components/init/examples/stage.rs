@@ -134,6 +134,10 @@ fn main() -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     emit(PROGRAM, &elf)?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join("usr/libexec/owrt-hotplug-dispatch-v1"),
+    )?;
     fs::create_dir_all(out.join("sbin"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
