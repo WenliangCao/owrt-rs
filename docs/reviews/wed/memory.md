@@ -32,11 +32,11 @@
 
 ### 可选的运行时内存快照
 
-[诊断补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)在 `mt76` debugfs 目录增加只读 `rx-memory`。它使用 C/Rust 两套相同的 `mt76` 源码接口，读取 RX token 上限、IDR 中 RXWI 与直接片段的数量和 `ksize`、RXWI cache，以及 MAIN/BAND1 两个数据环的槽表、描述符、page-pool inflight、DMA 映射页和分配缓存。补丁默认不应用，也没有安装器或配置开关。`apply-diagnostic.sh` 只接受两个私有 source root，因此不会修改板端树。
+[诊断补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)在 `mt76` debugfs 目录增加只读 `rx-memory`。它使用 C/Rust 两套相同的 `mt76` 源码接口，读取 RX token 上限、IDR 中 RXWI 与直接片段的数量和 RXWI `ksize`、RXWI cache，以及 MAIN/BAND1 两个数据环的槽表、描述符、page-pool inflight、DMA 映射页、分配缓存和软件槽表的请求字节数。后者根据队列长度与元素大小计算，因为 `q->entry` 是 `devm_kzalloc` 返回的内部地址，不能传给 `ksize`。补丁默认不应用，也没有安装器或配置开关。`apply-diagnostic.sh` 只接受两个私有 source root，因此不会修改板端树。
 
 读取会在 `rx_token_lock` 下遍历活跃 ID，并在 `page_pool->dma_mapped` 的 RCU 读侧计数，时间复杂度随令牌数和映射页数增长。它只能在停止流量且没有 reset、detach 或 teardown 并发时读取一次，不能用于延迟、PPS 或吞吐采样。输出是分配账本的观测值，不等于整机可用内存。该接口依赖 Linux 6.12 的 `struct page_pool` 计数与 `dma_mapped` XArray、mt76 的 `rx_token_lock`、`rx_token`、`rxwi_cache` 和两个固定 RX 队列。改动这些字段布局或锁协议的 backport 必须重新编译和审查，不能把输出 ABI 视作稳定内核接口。
 
-在 Oracle 的 OpenWrt 25.12.6 配置 pair 中，补丁分别在 C `mt76/debugfs.o` 和 Rust `radio/debugfs.o` 的 ARM64 内核构建上下文通过实际编译。该结果只证明源代码和头文件兼容，尚未证明 AX3000T 上 debugfs 输出、锁争用或计数与设备硬件占用一致。真机验收需在原版和 Rust 等容量、同一停止窗口各读一次 `ieee80211/phy*/mt76/rx-memory`，把 RX token、两页池映射页和 `MemAvailable` 与 `/proc/buddyinfo`、`wed0/memory` 同时保存，并在卸载后确认页池与映射回到基线。
+Oracle 上的 [ARM64 QEMU 测试](../../../packaging/kernel/wed/tests/mt76/qemu/run.sh)从补丁提取同一读取函数，在调试内核注册 `wed-rx/rx-memory`，由 PID 1 打开并逐项核对。8 次启动共 40 次首填快照。8 次无 WED 对照为 1,536 页，其余按两档与两种元数据布局各取 8 次。两个池的映射合计分别为 7,680 和 2,560 页，与 DMA API debug 扣除描述符后的计数相同。IDR 中分别有 15,358 和 5,118 项，直接片段布局中 RXWI 与软件槽表均为零。测试没有 MT7981 硬件，也未测锁争用。真机验收需在原版和 Rust 等容量、同一停止窗口各读一次 `ieee80211/phy*/mt76/rx-memory`，把 RX token、两页池映射页和 `MemAvailable` 与 `/proc/buddyinfo`、`wed0/memory` 同时保存，并在卸载后确认页池与映射回到基线。
 
 [补丁 923](../../../packaging/kernel/wed/mt76/923-mt76-wed-rx-ordering.patch)先用 `READ_ONCE` 确认完成位，再以 `dma_rmb()` 排序 WED 数据和 TXFREE 环上后续的 token 与状态读取。v2 只检查 `DMA_DONE`，v3 TXFREE 还须看到 `M_DONE`。停止后清环无须等硬件。原有 IDR 锁和包数据同步都在读取 token 之后。主机测试把新 token 和状态延迟到屏障才发布，原版拿到旧值，候选版拿到新值。ARM64 两种候选布局的 `mt76_dma_rx_poll` 都生成 `dmb oshld`。这些结果仅验证控制流和指令。设备须先写完整描述符再交还所有权，屏障无法修复不遵守该顺序的设备，实机也需测量增加屏障的代价。
 

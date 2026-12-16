@@ -9,6 +9,12 @@ cd "$(dirname "$0")"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 grep -qx CONFIG_PAGE_POOL=y "$linux/.config"
+# Build the exact optional reader against the same queues as the test.
+cp "$mt/debugfs.c" "$out/"
+../apply-diagnostic.sh "$out" "$out"
+sed -n '/^static unsigned int mt76_page_pool_dma_pages/,/^static int mt76_rx_queues_read/{
+    /^static int mt76_rx_queues_read/!p
+}' "$out/debugfs.c" > "$out/snapshot.h"
 cp -R "$mt" "$out/candidate"
 for patch in ../../../mt76/*.patch; do
     patch --quiet --batch -d "$out/candidate" --fuzz=0 -p1 < "$patch"
@@ -30,7 +36,7 @@ for mode in baseline candidate direct repost; do
     if [ "$mode" != baseline ]; then src=$out/$mode; fi
     dir=$out/module-$mode
     mkdir "$dir"
-    cp ../fixture.h "$dir/"
+    cp ../fixture.h "$out/snapshot.h" "$dir/"
     cp mock.c "$dir/wed_rx_test.c"
     python3 ../extract.py "$linux" "$mt" "$src" "$dir"
     cat > "$dir/Makefile" <<'RULES'

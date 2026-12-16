@@ -48,6 +48,52 @@ static int enabled(const char *path)
 	return c == 'Y';
 }
 
+static unsigned int field(FILE *file, const char *expected)
+{
+	char name[64];
+	unsigned int n;
+
+	CHECK(fscanf(file, "%63s %u", name, &n) == 2 && !strcmp(name, expected));
+	return n;
+}
+
+static void snapshot(unsigned int ring, unsigned int n, unsigned int pages)
+{
+	unsigned int live = n ? n + 2 * ring - 2 : 0;
+	int direct = n && enabled("/sys/module/wed_rx_test/parameters/direct");
+	FILE *file = fopen("/debug/wed-rx/rx-memory", "r");
+	unsigned int total = 0;
+	char extra;
+
+	CHECK(file);
+	CHECK(field(file, "rx_token_limit") == (n ? live + 2 : 0));
+	CHECK(field(file, "rx_token_rxwi_count") == (direct ? 0 : live));
+	CHECK(field(file, "rx_token_rxwi_bytes") == (direct ? 0 : live * 64));
+	CHECK(field(file, "rx_token_direct_count") == (direct ? live : 0));
+	CHECK(!field(file, "rxwi_cache_count"));
+	CHECK(!field(file, "rxwi_cache_bytes"));
+	for (int i = 0; i < 2; i++) {
+		unsigned int held, released, mapped;
+#define RX(key) field(file, i ? "rx1_" key : "rx0_" key)
+		CHECK(RX("ring_slots") == ring);
+		CHECK(RX("queued") == ring - 1);
+		CHECK(RX("desc_bytes") == ring * 16);
+		CHECK(RX("entry_requested_bytes") == (direct ? 0 : ring * 40));
+		CHECK(RX("page_pool_size") == 256);
+		held = RX("page_pool_hold");
+		released = RX("page_pool_release");
+		CHECK(RX("page_pool_inflight") == held - released);
+		mapped = RX("page_pool_dma_pages");
+		CHECK(mapped == held - released && mapped == (ring + (i ? 0 : n)) / 2);
+		CHECK(RX("page_pool_alloc_cache") <= mapped);
+		total += mapped;
+#undef RX
+	}
+	CHECK(fscanf(file, " %c", &extra) == EOF && !ferror(file) && !fclose(file));
+	CHECK(total == pages);
+	printf("WED snapshot direct=%d live=%u mapped=%u\n", direct, live, total);
+}
+
 static void test(unsigned int ring, unsigned int n, int coherent, int split)
 {
 	unsigned int baseline = mappings();
@@ -61,6 +107,7 @@ static void test(unsigned int ring, unsigned int n, int coherent, int split)
 	CHECK(!close(fd));
 	patched = enabled("/sys/module/wed_rx_test/parameters/cleanup");
 	action("post");
+	snapshot(ring, n, mappings() - baseline - (n ? 3 : 2));
 	if (!n) {
 		CHECK(mappings() == baseline + 2 + pages);
 		action("detach");

@@ -4,6 +4,8 @@
  */
 #include <linux/bitfield.h>
 #include <linux/debug_locks.h>
+#include <linux/debugfs.h>
+#include <linux/seq_file.h>
 #include <linux/dma-mapping.h>
 #include <linux/idr.h>
 #include <linux/module.h>
@@ -22,6 +24,11 @@
 #define mt76_npu_device_active(dev) false
 #define mt76_npu_queue_cleanup(dev, q) ((void)0)
 #include "rx.h"
+#include "snapshot.h"
+
+static struct dentry *debug_dir;
+static bool direct = DIRECT_RX;
+module_param(direct, bool, 0400);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("mt76 WED RX token lifetime and Linux page pool checks");
@@ -404,8 +411,10 @@ static int detach(void)
 static int control(const char *text, const struct kernel_param *kp)
 {
 	CHECK(debug_locks && dev.dma_dev && !atomic_read(&destroyed));
-	if (sysfs_streq(text, "detach"))
+	if (sysfs_streq(text, "detach")) {
+		debugfs_remove(debug_dir);
 		return detach();
+	}
 	if (!npkt) {
 		CHECK(sysfs_streq(text, "post"));
 		return software();
@@ -487,6 +496,10 @@ static int __init install(void)
 		CHECK(!q->page_pool->disconnect);
 		q->page_pool->disconnect = disconnected;
 	}
+	dev_set_drvdata(dev.dev, &dev);
+	debug_dir = debugfs_create_dir("wed-rx", NULL);
+	CHECK(!IS_ERR_OR_NULL(debug_dir));
+	debugfs_create_devm_seqfile(dev.dev, "rx-memory", debug_dir, mt76_rx_memory_read);
 	return 0;
 }
 

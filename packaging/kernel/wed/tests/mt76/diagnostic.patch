@@ -96,8 +96,8 @@
 +		seq_printf(s, "rx%u_queued %d\n", i, READ_ONCE(q->queued));
 +		seq_printf(s, "rx%u_desc_bytes %zu\n", i,
 +			   (size_t)q->ndesc * sizeof(*q->desc));
-+		seq_printf(s, "rx%u_entry_alloc_bytes %zu\n", i,
-+			   q->entry ? ksize(q->entry) : 0);
++		seq_printf(s, "rx%u_entry_requested_bytes %zu\n", i,
++			   q->entry ? (size_t)q->ndesc * sizeof(*q->entry) : 0);
 +		seq_printf(s, "rx%u_page_pool_size %u\n", i, pool->p.pool_size);
 +		seq_printf(s, "rx%u_page_pool_hold %u\n", i, held);
 +		seq_printf(s, "rx%u_page_pool_release %u\n", i, released);
