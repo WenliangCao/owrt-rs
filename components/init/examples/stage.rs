@@ -39,6 +39,7 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("usr/sbin/ntpd-hotplug")?;
     check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
     check("etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh")?;
+    check("etc/uci-defaults/50-dnsmasq-migrate-ipset.sh")?;
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -133,6 +134,10 @@ fn main() -> io::Result<()> {
     };
     emit(PROGRAM, &elf)?;
     fs::create_dir_all(out.join("etc/uci-defaults"))?;
+    emit(
+        "/etc/uci-defaults/50-dnsmasq-migrate-ipset.sh",
+        format!("#!/bin/sh\nexec {PROGRAM} --dnsmasq-ipset-default\n").as_bytes(),
+    )?;
     emit(
         "/etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh",
         format!("#!/bin/sh\nexec {PROGRAM} --dnsmasq-resolver-default\n").as_bytes(),

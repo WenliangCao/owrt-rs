@@ -6,6 +6,7 @@
 mod boot;
 mod catalog;
 mod config;
+mod dnsmasq_ipset_default;
 mod dnsmasq_resolver_default;
 mod dropbear;
 mod firewall;
@@ -223,6 +224,9 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == dnsmasq_ipset_default::ACTION {
+        return dnsmasq_ipset_default::run();
+    }
     if script == dnsmasq_resolver_default::ACTION {
         return dnsmasq_resolver_default::run();
     }
