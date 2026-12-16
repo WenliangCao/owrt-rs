@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 pub const ACTION: &str = "--dhcp-iaid";
 
-fn hex(input: &[u8]) -> [u8; 8] {
+pub(super) fn hex(input: &[u8]) -> [u8; 8] {
     let digest = owrt_ubus::digest::md5(input);
     let mut result = [0; 8];
     let alphabet = b"0123456789abcdef";

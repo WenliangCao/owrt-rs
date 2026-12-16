@@ -7,6 +7,9 @@ mod boot;
 mod bridge_default;
 mod catalog;
 mod config;
+mod dhcp_client_id;
+#[cfg(test)]
+mod dhcp_client_id_stage;
 mod dhcp_hex;
 #[cfg(test)]
 mod dhcp_hex_stage;
@@ -275,6 +278,9 @@ fn run() -> io::Result<u8> {
             interface.as_bytes(),
             std::io::stdout().lock(),
         );
+    }
+    if script == dhcp_client_id::ACTION {
+        return dhcp_client_id::run(argv);
     }
     if script == dhcp_hex::ACTION {
         use std::os::unix::ffi::OsStrExt as _;

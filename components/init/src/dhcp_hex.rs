@@ -8,7 +8,7 @@ fn blank(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
 
-fn normalize(input: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn normalize(input: &[u8]) -> Option<Vec<u8>> {
     let start = input.iter().position(|byte| !blank(*byte))?;
     let end = input.iter().rposition(|byte| !blank(*byte))? + 1;
     let mut remaining = &input[start..end];
