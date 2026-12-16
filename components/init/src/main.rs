@@ -6,6 +6,7 @@
 mod boot;
 mod catalog;
 mod config;
+mod dhcp_release_default;
 mod dropbear;
 mod firewall;
 mod led;
@@ -223,6 +224,9 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == dhcp_release_default::ACTION {
+        return dhcp_release_default::run();
+    }
     if script == zonename_default::ACTION {
         return zonename_default::run();
     }
