@@ -7,7 +7,8 @@ fn hex(input: &[u8]) -> [u8; 8] {
     let digest = owrt_ubus::digest::md5(input);
     let mut result = [0; 8];
     let alphabet = b"0123456789abcdef";
-    for (pair, byte) in result.chunks_exact_mut(2).zip(digest) {
+    let (pairs, _) = result.as_chunks_mut::<2>();
+    for (pair, byte) in pairs.iter_mut().zip(digest) {
         pair.copy_from_slice(&[
             alphabet[usize::from(byte >> 4)],
             alphabet[usize::from(byte & 15)],
