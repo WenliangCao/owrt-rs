@@ -5,6 +5,9 @@
 
 use core::{ffi::c_void, marker::PhantomData};
 
+#[path = "../../assignment.rs"]
+mod assignment;
+
 #[path = "../../hw/mod.rs"]
 mod hw;
 

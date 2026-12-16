@@ -42,6 +42,8 @@ check_wfdma_rx_fill bus_init set_wpdma hw_init_early rro_cfg rro_hw_init
 route_qm_hw_init hw_init configure_irq dma_enable start_hw_rro rro_rx_ring_setup
 msdu_pg_rx_ring_setup ind_rx_ring_setup start irq_get irq_set_mask'''.split()
 with (out / 'reference.h').open('w') as dest:
+    print(section(source, 'static struct mtk_wed_hw *\nmtk_wed_assign(',
+                  'static int\nmtk_wed_amsdu_buffer_alloc('), file=dest)
     print(section(source, 'static void\nwdma_m32', 'static void\nwdma_clr'), file=dest)
     for name in names:
         pattern = rf'^static (?:int|void|u32)\nmtk_wed_{name}\(.*?^}}'

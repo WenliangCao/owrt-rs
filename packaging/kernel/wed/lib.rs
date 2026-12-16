@@ -4,6 +4,7 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod assignment;
 #[cfg(wed_debugfs)]
 mod debug;
 mod dma;

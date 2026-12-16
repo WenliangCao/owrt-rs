@@ -3,6 +3,10 @@
 #define MTK_WED_RS_BRIDGE_H
 
 /* Linux calls into Rust via the original typed ops table. */
+struct wed_slots {
+	u8 version[3], unavailable;
+};
+int wed_rs_assign(struct wed_slots slots, int domain, u32 generation);
 int wed_rs_attach(struct mtk_wed_device *dev);
 void wed_rs_detach(struct mtk_wed_device *dev);
 void wed_rs_start(struct mtk_wed_device *dev, u32 mask);

@@ -13,6 +13,12 @@ MT7981B 的设备树把 `wed@15010000` 同时标为 `mediatek,mt7981-wed` 和 `m
 * [中断](../../../packaging/kernel/wed/hw/irq.rs)由 `mt7915_irq_handler` 和 tasklet 关闭，再由 tasklet 读取、调度 NAPI，完成回调恢复掩码。先写并读回外部掩码，再写常规掩码。外部状态全部写一清零，按版本与活跃流数筛选诊断。常规状态只确认请求掩码中的位。硬中断路径不申请内存、不获取注册互斥锁、不睡眠。
 * [ABI](../../../packaging/kernel/wed/hw/abi.rs)让 `Window` 的有效期受本次 `Device` 借用约束。C 按真实数组长度选择嵌入环。Rust 只读 base、count、CPU index 三个固定偏移，写完 WED 的 base 和 count 后才发布环。`unsafe` 的前提是 mt76 在回调期间保证映射有效，串行化重配与释放。不能靠 Rust 生命周期证明外部硬件已停止写回。[复位审查](reset.md)另列回收条件。
 
+### 槽位与流标识
+
+[分配函数](../../../packaging/kernel/wed/assignment.rs)只接收三个版本号、不可用位图、总线域和当前代数。`binding` 和 `hw_lock` 保护快照与提交。AXI 取第一个空位。PCIe 需要本域存在槽位，v1 占用时失败，v2/v3 才能借用其他槽位。隔离的槽位按占用处理。被隔离的无线设备在选槽前单独拒绝，避免借槽绕过隔离。Linux 绑定在确认配置及设备链接后才提交代数。流标识低两位存槽号，高 29 位存代数，耗尽返回 `-EOVERFLOW`，避免迟到删除命中新绑定。
+
+Oracle 上直接提取 `mtk_wed_assign` 作对照。每槽有缺席、三种版本各空闲或占用共七种状态，三槽乘以 AXI 和两个 PCIe 域共 1,029 组，选槽结果全部一致。对每种可分配状态另测最后一个合法代数和耗尽，域 −2 和 2 均被拒绝。原版没有代数，这部分按[决策 0048](../../decisions/0048-wed-rust-candidate-and-failure-boundary.md)检查。
+
 ## 如何重放
 
 在 Oracle 或 CI 的仓库根目录执行。`LINUX` 指向打完 OpenWrt 25.12.6 补丁、尚未安装 Rust 覆盖层的 `linux-6.12.112`。

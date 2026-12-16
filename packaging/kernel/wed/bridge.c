@@ -19,7 +19,7 @@ static DEFINE_MUTEX(hw_lock);
 static struct mtk_wed_hw *slots[3];
 static unsigned long isolated;
 static unsigned long isolated_radios;
-static int generation;
+static u32 generation;
 static struct mtk_wed_device *transition;
 
 void mtk_wed_bind_lock(void) { mutex_lock(&binding); }
@@ -79,44 +79,44 @@ struct mtk_wed_device *wed_linux_attached(int index)
 	return hw && hw->wed_dev != transition ? hw->wed_dev : NULL;
 }
 
-static bool available(unsigned int i)
-{
-	return slots[i] && !slots[i]->wed_dev && !(isolated & BIT(i));
-}
-
 int wed_linux_claim(struct mtk_wed_device *d)
 {
+	struct wed_slots snapshot = { .unavailable = isolated };
 	struct mtk_wed_hw *hw;
 	struct device *wlan;
-	int i;
+	int domain, id, i;
 
+	static_assert(ARRAY_SIZE(slots) == ARRAY_SIZE(snapshot.version));
 	lockdep_assert_held(&binding);
 	lockdep_assert_held(&hw_lock);
 	if (!d->wlan.init_buf || !d->wlan.platform_dev)
 		return -EINVAL;
 	if (d->wlan.bus_type == MTK_WED_BUS_PCIE) {
 		wlan = &d->wlan.pci_dev->dev;
-		i = pci_domain_nr(d->wlan.pci_dev->bus);
-		if (mtk_wed_radio_isolated(i))
-			goto poisoned;
-		if ((unsigned int)i > 1 || !slots[i])
-			return -ENODEV;
-		if (available(i))
-			goto found;
-		if (mtk_wed_is_v1(slots[i]))
+		domain = pci_domain_nr(d->wlan.pci_dev->bus);
+		if (domain < 0)
 			return -ENODEV;
 	} else if (d->wlan.bus_type == MTK_WED_BUS_AXI) {
-		if (mtk_wed_radio_isolated(-1))
-			goto poisoned;
 		wlan = &d->wlan.platform_dev->dev;
+		domain = -1;
 	} else {
 		return -EINVAL;
 	}
-	for (i = 0; i < ARRAY_SIZE(slots); i++)
-		if (available(i))
-			goto found;
-	return -ENODEV;
-found:
+	if (mtk_wed_radio_isolated(domain)) {
+		WRITE_ONCE(d->last_error, -EHWPOISON);
+		return -EHWPOISON;
+	}
+	for (i = 0; i < ARRAY_SIZE(slots); i++) {
+		if (!slots[i])
+			continue;
+		snapshot.version[i] = slots[i]->version;
+		if (slots[i]->wed_dev)
+			snapshot.unavailable |= BIT(i);
+	}
+	id = wed_rs_assign(snapshot, domain, generation);
+	if (id < 0)
+		return id;
+	i = id & 3;
 	hw = slots[i];
 	if (d->wlan.ax_rx_ring_size &&
 	    (hw->version != 2 || d->wlan.bus_type != MTK_WED_BUS_AXI ||
@@ -133,11 +133,8 @@ found:
 	 * already visible and the core waits for consumer probe/unbind. */
 	if (READ_ONCE(hw->eth->dev->links.status) == DL_DEV_UNBINDING)
 		return -ENODEV;
-	/* A delayed PPE destroy from an old binding must not release a new
-	 * binding's final flow. Never recycle an ID within this boot. */
-	if (generation == INT_MAX >> 2)
-		return -EOVERFLOW;
-	hw->flow_id = (++generation << 2) | i;
+	generation = id >> 2;
+	hw->flow_id = id;
 	hw->wed_dev = d;
 	d->hw = hw;
 	d->dev = hw->dev;
@@ -148,9 +145,6 @@ found:
 	hw->pcie_base = mtk_wed_get_pcie_base(d);
 	dev_info(wlan, "attaching wed device %d version %d\n", i, d->version);
 	return 0;
-poisoned:
-	WRITE_ONCE(d->last_error, -EHWPOISON);
-	return -EHWPOISON;
 }
 
 void wed_linux_unclaim(struct mtk_wed_device *d, int error)

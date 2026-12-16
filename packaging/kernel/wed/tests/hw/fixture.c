@@ -181,7 +181,7 @@ static int mtk_wed_mcu_send_msg(struct mtk_wed_wo *wo, u32 id, u32 cmd,
 		record('o', i, bytes[i], 0);
 	return f.trial == NO_WO ? -ETIMEDOUT : 0;
 }
-int wed_linux_send(Device *d, u32 cmd, const u8 *data, int len, bool wait)
+int wed_linux_send(Device *d, u32 cmd, const void *data, int len, bool wait)
 {
 	return mtk_wed_mcu_send_msg(NULL, 1, cmd, data, len, wait);
 }
@@ -247,7 +247,55 @@ static int regmap_read(struct regmap *map, u32 reg, u32 *result)
 #define mtk_wed_poll_busy mock_poll_busy
 #define mtk_wed_rx_buffer_alloc mock_rx_buffer_alloc
 #include "bridge.h"
+struct pci_dev { int bus; };
+#define pci_domain_nr(bus) (bus)
+static struct mtk_wed_hw *hw_list[3];
 #include "reference.h"
+#include "../../bridge.h"
+
+static void assignment(void)
+{
+	struct mtk_wed_hw hw[3] = {};
+	struct pci_dev pci = {};
+	Device d = { .wlan.pci_dev = &pci }, busy = {};
+	struct wed_slots slots = {};
+	int cases = 0;
+
+	/* Each slot is absent, or v1/v2/v3 and independently free or busy. */
+	for (int domain = -1; domain <= 1; domain++) {
+		pci.bus = domain;
+		d.wlan.bus_type = domain < 0 ? MTK_WED_BUS_AXI : MTK_WED_BUS_PCIE;
+		for (int state = 0; state < 343; state++) {
+			int value = state;
+
+			slots.unavailable = 0;
+			for (int i = 0; i < 3; i++, value /= 7) {
+				int v = value % 7;
+
+				hw_list[i] = v ? &hw[i] : NULL;
+				slots.version[i] = hw[i].version = (v + 1) / 2;
+				hw[i].wed_dev = v && !(v & 1) ? &busy : NULL;
+				if (hw[i].wed_dev)
+					slots.unavailable |= BIT(i);
+			}
+			struct mtk_wed_hw *selected = mtk_wed_assign(&d);
+			int id = wed_rs_assign(slots, domain, 0);
+
+			assert(id == (selected ? 4 + (selected - hw) : -ENODEV));
+			if (selected) {
+				u32 last = INT32_MAX >> 2;
+
+				assert(wed_rs_assign(slots, domain, last - 1) == (last << 2 | (id & 3)));
+				assert(wed_rs_assign(slots, domain, last) == -EOVERFLOW);
+			}
+			cases++;
+		}
+	}
+	slots = (struct wed_slots){ .version = {2, 2, 2} };
+	assert(wed_rs_assign(slots, 2, 0) == -ENODEV);
+	assert(wed_rs_assign(slots, -2, 0) == -ENODEV);
+	printf("WED slot assignment: %d C differential cases\n", cases);
+}
 
 extern int rust_hw(Device *d, u32 op, u32 arg, void *regs);
 
@@ -396,6 +444,7 @@ static void exercise(u32 v, u32 mode, enum trial trial, bool rust, u32 capacity,
 
 int main(void)
 {
+	assignment();
 	for (u32 version = 1; version <= 3; version++)
 		for (u32 variant = 0; variant < 8; variant++)
 			for (enum trial trial = OK; trial <= RESTART; trial++) {
