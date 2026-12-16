@@ -35,6 +35,7 @@ pub fn define(spec: Spec, script: &str, trace: bool, boot: bool) -> io::Result<B
         Unit::UbiHealth => ubi(&mut reg, &load("ubihealthd")?)?,
         Unit::Cron => cron(&mut reg, &load("system")?)?,
         Unit::Wpad => wpad(&mut reg)?,
+        Unit::Dropbear => crate::dropbear::register(&mut reg, boot)?,
         Unit::Network => crate::network::register(
             &mut reg,
             &load("system")?,

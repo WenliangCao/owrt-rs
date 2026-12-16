@@ -6,6 +6,7 @@
 mod boot;
 mod catalog;
 mod config;
+mod dropbear;
 mod firewall;
 mod led;
 mod links;
@@ -185,7 +186,11 @@ fn help(script: &str, unit: Unit) {
         ("disable", "Disable service autostart"),
         ("enabled", "Check if service is started on boot"),
     ];
-    for (name, description) in common.iter().chain(extra) {
+    let clients = (unit == Unit::Dropbear).then_some((
+        "killclients",
+        "Kill dropbear processes except servers and yourself",
+    ));
+    for (name, description) in common.iter().chain(&clients).chain(extra) {
         println!("\t{name:<16}{description}");
     }
     println!();
@@ -232,12 +237,13 @@ fn run() -> io::Result<u8> {
     let offline = std::env::var_os("IPKG_INSTROOT").filter(|s| !s.is_empty());
     let root = offline.as_deref().map_or_else(|| Path::new("/"), Path::new);
     let spec = identify(&script, root)?;
-    // These two rc.common scripts acquire the same lock when sourced,
+    // These rc.common scripts acquire the same lock when sourced,
     // before status probes as well as mutations. An offline image must
     // never take locks in the running system.
-    let early = (offline.is_none() && matches!(spec.unit, Unit::Network | Unit::Firewall))
-        .then(|| lock(spec))
-        .transpose()?;
+    let early = (offline.is_none()
+        && matches!(spec.unit, Unit::Network | Unit::Firewall | Unit::Dropbear))
+    .then(|| lock(spec))
+    .transpose()?;
     if matches!(action, "enable" | "disable" | "enabled") {
         return Ok(u8::from(!links::change(
             &root.join("etc/rc.d"),
@@ -255,6 +261,7 @@ fn run() -> io::Result<u8> {
     match action {
         "info" | "status" | "running" => return query(spec, action, which),
         "depends" => return Ok(0),
+        "killclients" if spec.unit == Unit::Dropbear => return dropbear::kill_clients(&script),
         "boot" | "start" | "stop" | "shutdown" | "restart" | "reload" | "trace" => {}
         _ => {
             help(&script, spec.unit);
@@ -267,6 +274,7 @@ fn run() -> io::Result<u8> {
     };
     // Firewall restart is not stop plus start.
     match (spec.unit, action) {
+        (Unit::Dropbear, "shutdown") => return dropbear::shutdown(),
         (Unit::Firewall, "restart") => return Ok(firewall::Action::Restart.run()),
         (Unit::Firewall, "reload") => return Ok(firewall::Action::Reload.run()),
         (Unit::Network, "reload") => return network::reload(),
