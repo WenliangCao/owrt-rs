@@ -7,6 +7,8 @@ mod boot;
 mod catalog;
 mod config;
 mod dnsmasq_events;
+#[cfg(test)]
+mod dnsmasq_stage;
 mod dropbear;
 mod firewall;
 mod led;
@@ -234,9 +236,6 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
-    if script == dnsmasq_events::PUBLISH {
-        return dnsmasq_events::publish(argv);
-    }
     let action = argv
         .next()
         .and_then(|s| s.into_string().ok())

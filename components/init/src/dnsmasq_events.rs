@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 const ENTRY: &str = "/usr/lib/dnsmasq/dhcp-script.sh";
-pub const PUBLISH: &str = "--dnsmasq-publish";
+const PUBLISH: &str = "--dnsmasq-publish";
 
 fn field(out: &mut BlobBuf, key: &[u8], value: &OsStr) {
     let mut row = Vec::with_capacity(key.len() + 1 + value.as_encoded_bytes().len());
@@ -72,7 +72,7 @@ fn packet(
     Some((object, out))
 }
 
-pub fn publish(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
+fn publish(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
     let args: Vec<_> = args.collect();
     let Some((object, args)) = packet(&args, std::env::vars_os()) else {
         return Ok(1);
@@ -105,13 +105,18 @@ pub fn publish(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
     Ok(u8::try_from(reply.status).unwrap_or(1))
 }
 
-pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
+pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<u8> {
+    let first = args.next();
+    if first.as_deref() == Some(OsStr::new(PUBLISH)) {
+        return publish(args);
+    }
+    let args = first.into_iter().chain(args);
     if std::env::var_os("USER_DHCPSCRIPT").is_some_and(|p| Path::new(&p).is_file()) {
         // argv and environment changes made in the sourced hook reach the
         // publisher. An explicit exit prevents the publisher as before.
         return Err(Command::new("/bin/sh")
             .arg("-c")
-            .arg(". \"$USER_DHCPSCRIPT\" \"$@\"; exec /usr/libexec/owrt-init --dnsmasq-publish \"$@\"")
+            .arg(". \"$USER_DHCPSCRIPT\" \"$@\"; exec /usr/lib/dnsmasq/dhcp-script.sh --dnsmasq-publish \"$@\"")
             .arg(ENTRY)
             .args(args)
             .exec());
