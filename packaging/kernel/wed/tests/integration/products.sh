@@ -48,6 +48,7 @@ for mode in c rust compact; do
         else
             ops=mtk_soc_wed_rs_ops_v1 suffix=_wed_rs_v1
             grep -q '/wed_rs/core.o$' "$tmp/objects"
+            "$root/tests/integration/object.sh" "$linux" "$linux/drivers/net/ethernet/mediatek/wed_rs/core.o"
             for fn in attach start reset_dma; do grep -q " T wed_rs_$fn$" "$linux/System.map"; done
             options=()
             if [[ $mode == compact ]]; then
