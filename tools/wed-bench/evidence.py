@@ -7,6 +7,8 @@ from statistics import median
 
 CAPACITY = ("tx_tokens", "rx_bm_slots", "rx_init_tail", "rx0_slots", "rx1_slots")
 BUILD_IDS = ("notes", "mt76.ko", "mt7915e.ko")
+MEMINFO = ("MemFree", "Slab", "SUnreclaim", "Cached", "AnonPages", "Shmem",
+           "VmallocUsed", "KernelStack", "PageTables")
 RX_RING_REGS = ("WPDMA_RX0_CNT", "WPDMA_RX1_CNT",
                 "WED_WPDMA_RING_RX_DATA(0)_CNT", "WED_WPDMA_RING_RX_DATA(1)_CNT",
                 "WED_RING_RX_DATA(0)_CNT", "WED_RING_RX_DATA(1)_CNT")
@@ -238,6 +240,14 @@ def summarize(run):
         values[phase + "_peak_kib"] = max(used)
         values[phase + "_available_kib"] = median(r["MemAvailable"] for r in rows)
         values[phase + "_min_available_kib"] = min(r["MemAvailable"] for r in rows)
+        # Some of these counters overlap, e.g. Slab includes SUnreclaim.
+        # Retain their individual distributions without adding them to used.
+        for key in MEMINFO:
+            counters = [r[key] for r in rows if key in r]
+            if counters:
+                require(len(counters) == len(rows) and min(counters) >= 0, f"invalid {key} window")
+                values[f"{phase}_{key}_kib"] = median(counters)
+                values[f"{phase}_{key}_peak_kib"] = max(counters)
     values["recovered_used_kib"] = cool[-1]["MemTotal"] - cool[-1]["MemAvailable"]
     for key in ("cpu", "cpu0", "cpu1"):
         values["idle_" + key + "_pct"] = cpu(idle[0], idle[-1], key)[1]
@@ -292,7 +302,7 @@ def compare(runs, controls=False):
     require(runs and len(runs) % 4 == 0, "expected complete ABBA blocks")
     require(all(r["plan"] == runs[0]["plan"] and r["traffic"]["version"] == runs[0]["traffic"]["version"]
                 for r in runs), "mixed test plans or iperf3 versions")
-    identities, ends, results = {}, {}, []
+    identities, boots, ends, results = {}, {}, {}, []
     for index, run in enumerate(runs):
         arm = "ABBA"[index % 4]
         before = run["before"]
@@ -304,6 +314,8 @@ def compare(runs, controls=False):
                      capacity={k: memory.get(k) for k in CAPACITY})
         require(identities.setdefault(arm, image) == image, "mixed images or switches within arm")
         boot = before["boot"]
+        installed = (run["image"], before["kernel"], before.get("notes"))
+        require(boots.setdefault(boot, installed) == installed, "different images within one boot")
         require(run["idle"][0]["uptime"] > ends.get(boot, -1), "overlapping or reordered runs")
         ends[boot] = run["cool"][-1]["uptime"]
         results.append(summarize(run))

@@ -67,6 +67,30 @@ WED_RING_RX_DATA(1)_CNT 00000600
 
 
 class Replay(unittest.TestCase):
+    def test_meminfo_breakdown(self):
+        run = synthetic()
+        for index, row in enumerate(run["load"]):
+            row.update(Slab=1000 + index, SUnreclaim=900)
+        metrics = summarize(run)["metrics"]
+        self.assertEqual(metrics["load_Slab_kib"], 1004)
+        self.assertEqual(metrics["load_Slab_peak_kib"], 1008)
+        self.assertEqual(metrics["load_SUnreclaim_kib"], 900)
+        self.assertEqual(metrics["load_used_kib"], 100000)
+        run["load"][4].pop("Slab")
+        with self.assertRaisesRegex(ValueError, "invalid Slab window"):
+            summarize(run)
+
+    def test_image_cannot_change_across_windows_in_one_boot(self):
+        runs = [synthetic() for _ in range(4)]
+        for index, run in enumerate(runs):
+            for row in run["idle"] + run["load"] + run["cool"]:
+                row["uptime"] += index * 20
+        self.assertFalse(any(compare(runs)["issues"]))
+        for run in runs[1:3]:
+            run["image"] = "d" * 64
+        with self.assertRaisesRegex(ValueError, "different images within one boot"):
+            compare(runs)
+
     def test_ipv4_nat_and_cpu(self):
         result = summarize(synthetic())
         self.assertFalse(result["issues"])
