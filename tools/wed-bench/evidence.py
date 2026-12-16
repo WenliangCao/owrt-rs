@@ -167,9 +167,20 @@ def forwarding(run, windows, issues):
         # Require all three views so an absent or stale ring cannot pass merely
         # because the traffic counters elsewhere happen to move.
         snapshots = [[w[key] for key in RX_RING_REGS] for w in windows]
-        if any(len(set(row)) != 1 for row in snapshots) or \
-                any(any(value != row[0] for value in row) for row in snapshots):
+        if any(len(set(row)) != 1 for row in snapshots):
             issues.append("RX ring capacity differs across WLAN, WED mirror or data ring")
+        for row, window in zip(snapshots, windows):
+            memory = window["memory"]
+            if memory:
+                # All AX3000T candidates publish the negotiated geometry. The
+                # stock driver lacks this file and only programs 1536 slots.
+                if (row[0] not in (512, 1024, 1536) or memory.get("rx0_slots") != row[0]
+                        or memory.get("rx1_slots") != row[0] or memory.get("rx_bm_slots") != 65536
+                        or memory.get("rx_init_tail") not in (4096, 8192, 12288)
+                        or memory.get("tx_tokens") != 4096 or memory.get("running") != 1):
+                    issues.append("AX3000T allocation and programmed capacity mismatch")
+            elif row[0] != 1536:
+                issues.append("nonstandard RX ring without WED capacity report")
         if len({tuple(row) for row in snapshots}) != 1:
             issues.append("RX ring capacity changed during capture")
         for direction, keys in [("up", ["WED_RTQM_Q2B_MIB"]),
@@ -286,9 +297,11 @@ def compare(runs, controls=False):
         arm = "ABBA"[index % 4]
         before = run["before"]
         require(controls or before["wed"] == "Y" and before["hfo"] == "1", "HFO+WED required for driver comparison")
-        memory = run["load"][flow_times(run["plan"]["seconds"])[0]]["memory"]
+        snapshot = run["load"][flow_times(run["plan"]["seconds"])[0]]
+        memory = snapshot["memory"]
         image = dict(sha256=run["image"], kernel=before["kernel"], wed=before["wed"], hfo=before["hfo"],
-                     files={k: before.get(k) for k in BUILD_IDS}, capacity={k: memory.get(k) for k in CAPACITY})
+                     files={k: before.get(k) for k in BUILD_IDS}, rx_cnt=snapshot.get(RX_RING_REGS[0]),
+                     capacity={k: memory.get(k) for k in CAPACITY})
         require(identities.setdefault(arm, image) == image, "mixed images or switches within arm")
         boot = before["boot"]
         require(run["idle"][0]["uptime"] > ends.get(boot, -1), "overlapping or reordered runs")

@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import bench
-from evidence import compare, ppe_row, sample, summarize
+from evidence import RX_RING_REGS, compare, ppe_row, sample, summarize
 
 
 CLIENT = "192.0.2.77:45678"
@@ -45,6 +45,11 @@ WED_RTQM_Q2B_MIB {10*t:08x}
 WED_RX_BM_ERR_STS 00000000
 memory running 1
 memory rx_bm_head 4095
+memory tx_tokens 4096
+memory rx_bm_slots 65536
+memory rx_init_tail 12288
+memory rx0_slots 1536
+memory rx1_slots 1536
 WPDMA_RX0_CNT 00000600
 WPDMA_RX1_CNT 00000600
 WED_WPDMA_RING_RX_DATA(0)_CNT 00000600
@@ -148,6 +153,22 @@ class Replay(unittest.TestCase):
         run["load"][4]["WED_RING_RX_DATA(1)_CNT"] = 512
         self.assertIn("RX ring capacity differs across WLAN, WED mirror or data ring",
                       summarize(run)["issues"])
+        run = synthetic()
+        for index in (2, 4, 6):
+            run["load"][index].update(dict.fromkeys(RX_RING_REGS, 0))
+        self.assertIn("AX3000T allocation and programmed capacity mismatch", summarize(run)["issues"])
+        for index in (2, 4, 6):
+            run["load"][index].update(dict.fromkeys(RX_RING_REGS, 512))
+        self.assertTrue(summarize(run)["issues"])
+        for index in (2, 4, 6):
+            run["load"][index]["memory"].update(rx0_slots=512, rx1_slots=512, rx_init_tail=4096)
+        self.assertFalse(summarize(run)["issues"])
+        for index in (2, 4, 6):
+            run["load"][index]["memory"].clear()
+        self.assertTrue(summarize(run)["issues"])
+        for index in (2, 4, 6):
+            run["load"][index].update(dict.fromkeys(RX_RING_REGS, 1536))
+        self.assertFalse(summarize(run)["issues"])
         run = synthetic()
         run["load"][4].pop("WPDMA_RX1_CNT")
         with self.assertRaises(KeyError):
