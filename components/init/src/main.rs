@@ -7,6 +7,8 @@ mod boot;
 mod catalog;
 mod config;
 mod dnsmasq_events;
+#[cfg(test)]
+mod dnsmasq_stage;
 mod dropbear;
 mod firewall;
 mod led;

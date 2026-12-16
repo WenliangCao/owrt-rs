@@ -4,6 +4,8 @@
 
 #[path = "../src/catalog.rs"]
 mod catalog;
+#[path = "../src/dnsmasq_stage.rs"]
+mod dnsmasq_stage;
 
 use catalog::{PROGRAM, UNITS};
 use std::fs;
@@ -111,27 +113,6 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
 }
 
 const DNSMASQ_INIT: &str = "etc/init.d/dnsmasq";
-const DNSMASQ_DEPS: &str =
-    "DHCPSCRIPT_DEPENDS=\"/usr/share/libubox/jshn.sh /usr/bin/jshn /bin/ubus /usr/bin/env\"";
-
-fn dnsmasq_shell_dependency(original: &str) -> io::Result<String> {
-    if original
-        .lines()
-        .filter(|line| *line == DNSMASQ_DEPS)
-        .count()
-        != 1
-    {
-        return Err(Error::other(
-            "unexpected dnsmasq jail dependency declaration",
-        ));
-    }
-    Ok(original.replacen(
-        DNSMASQ_DEPS,
-        &format!("{} /bin/sh\"", DNSMASQ_DEPS.trim_end_matches('"')),
-        1,
-    ))
-}
-
 fn dnsmasq_init(rom: &Path) -> io::Result<String> {
     let path = rom.join(DNSMASQ_INIT);
     if !fs::symlink_metadata(&path)?.is_file() {
@@ -160,7 +141,7 @@ fn dnsmasq_init(rom: &Path) -> io::Result<String> {
     {
         return Err(Error::other("unrecognized dnsmasq init source"));
     }
-    dnsmasq_shell_dependency(&original)
+    dnsmasq_stage::dnsmasq_shell_dependency(&original)
 }
 
 fn main() -> io::Result<()> {
@@ -208,17 +189,4 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_pinned_jail_declaration_gains_the_shell_path() {
-        let input = format!("#!/bin/sh\n{DNSMASQ_DEPS}\nexit 0\n");
-        let output = dnsmasq_shell_dependency(&input).unwrap();
-        assert_eq!(output.replace(" /bin/sh\"\n", "\"\n"), input);
-        assert!(dnsmasq_shell_dependency("unknown").is_err());
-        assert!(dnsmasq_shell_dependency(&format!("{input}{DNSMASQ_DEPS}\n")).is_err());
-    }
 }
