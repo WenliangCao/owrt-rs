@@ -331,6 +331,7 @@ pub(super) fn render(
     s: &Session,
     features: &Json,
     writable: bool,
+    hints: &mut Option<Json>,
 ) -> String {
     let data = fetch(bus, s, "luci-rpc", "getDHCPLeases");
     let v4 = rows(&data, "dhcp_leases");
@@ -339,7 +340,7 @@ pub(super) fn render(
         return format!("<em>{}</em>", page.t("No active leases found"));
     }
     let hosts = super::config(bus, s, "dhcp");
-    let hints = fetch(bus, s, "luci-rpc", "getHostHints");
+    let hints = hints.get_or_insert_with(|| fetch(bus, s, "luci-rpc", "getHostHints"));
     let vendors = if feature(features, "ufpd") {
         fetch(bus, s, "fingerprint", "fingerprint")
     } else {
@@ -349,7 +350,7 @@ pub(super) fn render(
         .then_some(s.token.as_str());
     let model = Leases {
         hosts: &hosts,
-        hints: &hints,
+        hints,
         vendors: &vendors,
         features,
         token,

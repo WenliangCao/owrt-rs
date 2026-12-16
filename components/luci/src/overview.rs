@@ -2,6 +2,7 @@
 //! The browser owns presentation and events, not privileged device I/O.
 
 pub(crate) mod devices;
+mod dsl;
 mod leases;
 mod network;
 mod ports;
@@ -105,7 +106,7 @@ fn progress(used: Option<i64>, total: Option<i64>) -> String {
     )
 }
 
-fn item(out: &mut String, label: &str, html: &str) {
+pub(crate) fn item(out: &mut String, label: &str, html: &str) {
     let _ = write!(
         out,
         r#"<span class="nowrap"><strong>{label}: </strong>{html}</span>"#
@@ -167,7 +168,7 @@ pub fn time_options(core: Option<&Json>, default_zone: &str) -> String {
 
 pub fn render(
     page: &Page<'_>,
-    bus: &mut impl Call,
+    bus: &mut crate::bus::Bus,
     session: &Session,
     board: &Json,
     version: &Json,
@@ -294,9 +295,16 @@ pub fn render(
     }
     let body = network::render(page, bus, session, &net);
     section(page, &mut out, "Network", &body);
+    let mut hints = None;
     if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
-        let body = leases::render(page, bus, session, &features, writable);
+        let body = leases::render(page, bus, session, &features, writable, &mut hints);
         section(page, &mut out, "DHCP Leases", &body);
+    }
+    dsl::append(page, &mut out, bus, session);
+    if let Some(body) =
+        crate::system::wireless::overview::render(page, bus, session, &features, net, hints)
+    {
+        section(page, &mut out, "Wireless", &body);
     }
     out.push_str("</div>");
     out

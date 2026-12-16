@@ -40,17 +40,23 @@ pub(super) struct Network<'a> {
 
 impl State {
     pub fn read(bus: &mut impl Call, s: &Session) -> Self {
+        let devices = crate::overview::Network::devices_only(bus, s);
+        Self::with_devices(bus, s, devices)
+    }
+    pub fn with_devices(
+        bus: &mut impl Call,
+        s: &Session,
+        devices: crate::overview::Network,
+    ) -> Self {
         Self {
             radios: fetch(bus, s, "luci-rpc", "getWirelessDevices"),
-            devices: crate::overview::Network::devices_only(bus, s),
+            devices,
         }
     }
 
     pub fn for_editor(bus: &mut impl Call, s: &Session) -> Self {
-        Self {
-            radios: fetch(bus, s, "luci-rpc", "getWirelessDevices"),
-            devices: crate::overview::Network::links(bus, s),
-        }
+        let devices = crate::overview::Network::links(bus, s);
+        Self::with_devices(bus, s, devices)
     }
     pub fn radios<'a>(&'a self, wifi: &'a Rows) -> Vec<Radio<'a>> {
         let mut radios = Vec::new();
@@ -166,6 +172,9 @@ impl Network<'_> {
             "ssid"
         };
         value(child(self.live, "config"), key).or_else(|| text(self.cfg, key))
+    }
+    pub fn active_ssid(&self) -> &str {
+        value(self.info(), "ssid").unwrap_or_else(|| self.setting("ssid"))
     }
     pub fn bssid(&self) -> &str {
         value(self.info(), "bssid").unwrap_or_else(|| self.setting("bssid"))

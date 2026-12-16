@@ -83,3 +83,4 @@
 | [0093](0093-luci-peer.md) | LuCI 管理连接回程与应用配置前的连通性提示 | 仅隔离验证 |
 | [0094](0094-luci-interfaces.md) | LuCI 网络接口、设备、桥 VLAN 与地址池 | 仅隔离验证 |
 | [0095](0095-luci-wireless.md) | LuCI 无线网络、扫描、加入和关联站 | 仅隔离验证 |
+| [0097](0097-luci-overview-radios.md) | LuCI 首页的 DSL、无线、站点与会话写入 | 仅隔离候选 |

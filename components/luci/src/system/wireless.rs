@@ -6,6 +6,7 @@ mod display;
 mod editor;
 mod frequency;
 mod options;
+pub(crate) mod overview;
 mod render;
 mod scan;
 mod state;

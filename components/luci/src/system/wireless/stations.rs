@@ -116,7 +116,7 @@ fn vlan_badge(v: &Json, firewall: &Rows) -> String {
 
 use super::super::check::wireless::mac as unicast;
 
-fn object(net: &Network) -> Option<String> {
+pub(super) fn object(net: &Network) -> Option<String> {
     let device = net.ifname.as_ref();
     if !net.up
         || device.is_empty()
@@ -140,16 +140,20 @@ fn supported(bus: &mut Bus, object: &str) -> bool {
     })
 }
 
-fn associated(bus: &mut Bus, s: &Session, net: &Network) -> Vec<(Json, Option<Json>)> {
+// A station owns its reply row, not another copy of the entire VLAN
+// descriptor. Drop each reply envelope as soon as its rows have moved.
+fn associated<'a>(bus: &mut Bus, s: &Session, net: &'a Network) -> Vec<(Json, Option<&'a Json>)> {
     let mut found = vec![];
-    let mut query = |device: &str, vlan: Option<&Json>| {
-        if let Ok(reply) = s.invoke(bus, "iwinfo", "assoclist", [("device", string(device))])
-            && let Some(list) = reply.get("results").and_then(Json::as_array)
+    let mut query = |device: &str, vlan: Option<&'a Json>| {
+        if let Ok(Json::Object(reply)) =
+            s.invoke(bus, "iwinfo", "assoclist", [("device", string(device))])
+            && let Some((_, Json::Array(list))) =
+                reply.into_iter().find(|(key, _)| key == "results")
         {
             found.extend(
-                list.iter()
+                list.into_iter()
                     .filter(|r| text(r, "mac").is_some_and(unicast))
-                    .map(|r| (r.clone(), vlan.cloned())),
+                    .map(|r| (r, vlan)),
             );
         }
     };
@@ -194,6 +198,217 @@ pub(super) fn disconnect(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum View<'a> {
+    Configure(bool),
+    Overview(Option<&'a str>),
+}
+
+// Feed badge counts and station rows from the same association snapshot.
+// The configuration editor and the status page share host/VLAN/rate
+// formatting but deliberately differ in actions, icons and tooltips.
+pub(super) struct List<'a> {
+    page: &'a Page<'a>,
+    firewall: Option<&'a Rows>,
+    view: View<'a>,
+    headings: [String; 5],
+    body: String,
+    ordinal: usize,
+    actions: bool,
+    hints: Option<Json>,
+}
+
+impl<'a> List<'a> {
+    pub fn new(
+        p: &'a Page<'a>,
+        firewall: Option<&'a Rows>,
+        view: View<'a>,
+        hints: Option<Json>,
+    ) -> Self {
+        let mut headings = [
+            "Network",
+            "MAC address",
+            "Host",
+            "Signal / Noise",
+            "RX Rate / TX Rate",
+        ]
+        .map(|key| p.t(key));
+        if matches!(view, View::Overview(_)) {
+            headings[3] = format!("{} / {}", p.t("Signal"), p.t("Noise"));
+            headings[4] = format!("{} / {}", p.t("RX Rate"), p.t("TX Rate"));
+        }
+        Self {
+            page: p,
+            firewall,
+            view,
+            headings,
+            body: String::new(),
+            ordinal: 0,
+            actions: false,
+            hints,
+        }
+    }
+    pub fn add(&mut self, bus: &mut Bus, s: &Session, radio: &Radio, net: &Network) -> usize {
+        if !net.up {
+            return 0;
+        }
+        let entries = associated(bus, s, net);
+        let count = entries.len();
+        if count == 0 {
+            return 0;
+        }
+        if self.hints.is_none() {
+            self.hints = Some(fetch(bus, s, "luci-rpc", "getHostHints"));
+        }
+        let can_disconnect = !matches!(self.view, View::Overview(None))
+            && object(net).is_some_and(|o| supported(bus, &o));
+        self.append(s, radio, net, entries, can_disconnect);
+        count
+    }
+    fn append(
+        &mut self,
+        s: &Session,
+        radio: &Radio,
+        net: &Network,
+        entries: Vec<(Json, Option<&Json>)>,
+        can_disconnect: bool,
+    ) {
+        let p = self.page;
+        let names = self.hints.as_ref().unwrap_or(&Json::Null);
+        if can_disconnect
+            && !self.actions
+            && matches!(self.view, View::Overview(_))
+            && !self.body.is_empty()
+        {
+            // cbi_update_table takes its width from all stations, not
+            // just the first one. Earlier read-only rows need a blank
+            // action cell when a later interface supports disconnect.
+            self.body = self
+                .body
+                .replace("</tr>", r#"<td class="td cbi-section-actions">-</td></tr>"#);
+        }
+        self.actions |= can_disconnect;
+        let [network, address, hostname, levels, rate_label] = &self.headings;
+        let iface = escape(&net.ifname);
+        let mode = p.t(net.display_mode());
+        let short = match net.active_ssid() {
+            "" => net.bssid(),
+            value => value,
+        };
+        let short = escape(short);
+        for (row, vlan) in entries {
+            let mac = text(&row, "mac").unwrap_or_default();
+            let rx = num(&row, "signal").unwrap_or(0);
+            let noise = num(&row, "noise").unwrap_or(0);
+            let quality = ((rx as f64 + 110.) / 70. * 100.).min(100.);
+            let tag = vlan
+                .zip(self.firewall)
+                .map(|(v, f)| vlan_badge(v, f))
+                .unwrap_or_default();
+            let mut action = "-".to_string();
+            let (badge, meter, cell) = match self.view {
+                View::Configure(write) => {
+                    if can_disconnect {
+                        let disabled = if write { "" } else { " disabled" };
+                        action = format!(
+                            r#"<button class="cbi-button cbi-button-remove" data-op="disconnect" data-sid="{}" data-address="{mac}"{disabled}>{}</button>"#,
+                            escape(net.id),
+                            p.t("Disconnect")
+                        );
+                    }
+                    let title = escape(&format!(
+                        "{} Wireless Controller ({})",
+                        radio.title(),
+                        radio.id
+                    ));
+                    let ssid = escape(net.ssid().unwrap_or(""));
+                    let badge = format!(
+                        r#"<span class="ifacebadge" data-ifname="{iface}" data-ssid="{ssid}">{tag}<img src="/luci-static/resources/icons/wifi.svg" title="{title}"><span> {mode} "{short}" <small>({iface})</small></span></span>"#
+                    );
+                    (
+                        badge,
+                        display::signal(p, quality.floor() as i64, rx, noise, "", false),
+                        "",
+                    )
+                }
+                View::Overview(revision) => {
+                    if let Some(revision) = revision.filter(|_| can_disconnect) {
+                        action = super::overview::station_action(p, s, revision, net, mac);
+                    }
+                    let title = p.t("Wireless Network");
+                    let ssid = escape(net.active_ssid());
+                    let badge = format!(
+                        r#"<span class="ifacebadge" title="{title}: {mode} &quot;{short}&quot; ({iface})" data-ifname="{iface}" data-ssid="{ssid}">{tag}<img src="/luci-static/resources/icons/wifi.svg" style="width:32px;height:32px"><span> <!---->{mode} "{short}"<small> ({iface})</small></span></span>"#
+                    );
+                    (
+                        badge,
+                        super::overview::level(p, quality, rx, noise),
+                        if self.actions {
+                            " cbi-section-actions"
+                        } else {
+                            ""
+                        },
+                    )
+                }
+            };
+            let rates = |key| rate(p, row.get(key).unwrap_or(&Json::Null));
+            let style = 1 + self.ordinal % 2;
+            self.ordinal += 1;
+            let _ = write!(
+                self.body,
+                r#"<tr class="tr cbi-rowstyle-{style}"><td class="td nowrap" data-title="{network}">{badge}</td><td class="td hide-xs" data-title="{address}">{mac}</td><td class="td" data-title="{hostname}">{}</td><td class="td" data-title="{levels}">{meter}</td><td class="td" data-title="{rate_label}"><span><span>{}</span><br><span>{}</span></span></td>"#,
+                host(names, mac),
+                rates("rx"),
+                rates("tx")
+            );
+            if self.actions || matches!(self.view, View::Configure(_)) {
+                let _ = write!(self.body, r#"<td class="td{cell}">{action}</td>"#);
+            }
+            self.body += "</tr>";
+        }
+    }
+    pub fn finish(self) -> String {
+        let Self {
+            body,
+            page: p,
+            actions,
+            headings,
+            view,
+            ..
+        } = self;
+        let mut table = String::from(r#"<tr class="tr table-titles">"#);
+        let sortable = if body.is_empty() {
+            ""
+        } else {
+            r#" data-sortable-row="true""#
+        };
+        for (title, class) in headings
+            .into_iter()
+            .zip([" nowrap", " hide-xs", "", "", ""])
+        {
+            let _ = write!(table, r#"<th class="th{class}"{sortable}>{title}</th>"#);
+        }
+        if actions {
+            let extra = if matches!(view, View::Configure(_)) {
+                sortable
+            } else {
+                ""
+            };
+            let _ = write!(table, r#"<th class="th cbi-section-actions"{extra}></th>"#);
+        }
+        table += "</tr>";
+        if body.is_empty() {
+            let _ = write!(
+                table,
+                r#"<tr class="tr placeholder"><td class="td nowrap"><em>{}</em></td></tr>"#,
+                p.t("No information available")
+            );
+        } else {
+            table += &body
+        }
+        table
+    }
+}
 pub(super) fn table(
     p: &Page,
     bus: &mut Bus,
@@ -202,120 +417,65 @@ pub(super) fn table(
     firewall: &Rows,
     write: bool,
 ) -> String {
-    let mut body = String::new();
-    let headings = [
-        "Network",
-        "MAC address",
-        "Host",
-        "Signal / Noise",
-        "RX Rate / TX Rate",
-    ]
-    .map(|key| p.t(key));
-    let [network, address, hostname, levels, rate_label] = &headings;
-    let mut ordinal = 0;
-    let mut actions = false;
-    let mut hints = None;
+    let mut list = List::new(p, Some(firewall), View::Configure(write), None);
     for radio in radios {
         for net in &radio.nets {
-            if !net.up {
-                continue;
-            }
-            let stations = associated(bus, s, net);
-            if stations.is_empty() {
-                continue;
-            }
-            let names = hints.get_or_insert_with(|| fetch(bus, s, "luci-rpc", "getHostHints"));
-            let can_disconnect = object(net).is_some_and(|o| supported(bus, &o));
-            actions |= can_disconnect;
-            for (row, vlan) in stations {
-                let mac = text(&row, "mac").unwrap_or_default();
-                let read = |k| num(&row, k).unwrap_or(0);
-                let rx = read("signal");
-                let meter = display::signal(
-                    p,
-                    ((rx as f64 + 110.0) / 70.0 * 100.0).min(100.0).floor() as i64,
-                    rx,
-                    read("noise"),
-                    "",
-                    false,
-                );
-                let tag = vlan
-                    .as_ref()
-                    .map(|v| vlan_badge(v, firewall))
-                    .unwrap_or_default();
-                let iface = escape(&net.ifname);
-                let ssid = escape(net.ssid().unwrap_or(""));
-                let title = escape(&format!(
-                    "{} Wireless Controller ({})",
-                    radio.title(),
-                    radio.id
-                ));
-                let short = text(net.info(), "ssid")
-                    .filter(|v| !v.is_empty())
-                    .or_else(|| text(net.cfg, "ssid"))
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or_else(|| net.bssid());
-                let badge = format!(
-                    r#"<span class="ifacebadge" data-ifname="{iface}" data-ssid="{ssid}">{tag}<img src="/luci-static/resources/icons/wifi.svg" title="{title}"><span> {} "{}" <small>({iface})</small></span></span>"#,
-                    p.t(net.display_mode()),
-                    escape(short)
-                );
-                let mut action = "-".to_owned();
-                if can_disconnect {
-                    let disabled = if write { "" } else { " disabled" };
-                    action = format!(
-                        r#"<button class="cbi-button cbi-button-remove" data-op="disconnect" data-sid="{}" data-address="{mac}"{disabled}>{}</button>"#,
-                        escape(net.id),
-                        p.t("Disconnect")
-                    );
-                }
-                let rates = |key| rate(p, row.get(key).unwrap_or(&Json::Null));
-                let style = 1 + ordinal % 2;
-                ordinal += 1;
-                let _ = write!(
-                    body,
-                    r#"<tr class="tr cbi-rowstyle-{style}"><td class="td nowrap" data-title="{network}">{badge}</td><td class="td hide-xs" data-title="{address}">{mac}</td><td class="td" data-title="{hostname}">{}</td><td class="td" data-title="{levels}">{meter}</td><td class="td" data-title="{rate_label}"><span><span>{}</span><br><span>{}</span></span></td><td class="td">{action}</td></tr>"#,
-                    host(names, mac),
-                    rates("rx"),
-                    rates("tx")
-                );
-            }
+            list.add(bus, s, radio, net);
         }
     }
-    let mut table = String::from(r#"<tr class="tr table-titles">"#);
-    let sortable = if body.is_empty() {
-        ""
-    } else {
-        r#" data-sortable-row="true""#
-    };
-    for (title, class) in headings
-        .into_iter()
-        .zip([" nowrap", " hide-xs", "", "", ""])
-    {
-        let _ = write!(table, r#"<th class="th{class}"{sortable}>{title}</th>"#);
-    }
-    if actions {
-        let _ = write!(
-            table,
-            r#"<th class="th cbi-section-actions"{sortable}></th>"#
-        );
-    }
-    table += "</tr>";
-    if body.is_empty() {
-        let _ = write!(
-            table,
-            r#"<tr class="tr placeholder"><td class="td nowrap"><em>{}</em></td></tr>"#,
-            p.t("No information available")
-        );
-    } else {
-        table += &body
-    }
-    table
+    list.finish()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn station_actions_follow_the_whole_table_not_the_first_row() {
+        use crate::{config::Theme, i18n::Catalog};
+        use owrt_ubus::json::parse;
+        let catalog = Catalog::read("en".into());
+        let page = Page {
+            requested_path: "admin/status/overview",
+            lang: &catalog,
+            theme: Theme::Auto,
+            host: "Atlas",
+            recovery: false,
+        };
+        let session = Session {
+            id: String::new(),
+            token: "fixture".into(),
+            acl: Json::Null,
+        };
+        let radio = Radio {
+            id: "radio0",
+            cfg: &Json::Null,
+            live: &Json::Null,
+            nets: vec![],
+        };
+        let cfg = parse(r#"{"mode":"ap","ssid":"safe </tr> label","macfilter":"deny"}"#).unwrap();
+        let net = radio.preview("test", &cfg);
+        for order in [[false, false], [true, false], [false, true], [true, true]] {
+            let mut table = List::new(
+                &page,
+                None,
+                View::Overview(order.contains(&true).then_some("version")),
+                None,
+            );
+            for can_drop in order {
+                let row = parse(r#"{"mac":"02:00:00:00:00:30","signal":-67,"noise":-99}"#).unwrap();
+                table.append(&session, &radio, &net, vec![(row, None)], can_drop);
+            }
+            let html = table.finish();
+            let width = if order.contains(&true) { 6 } else { 5 };
+            assert_eq!(html.matches("<th ").count(), width);
+            assert_eq!(html.matches("<td ").count(), 2 * width);
+            assert_eq!(html.matches("</tr>").count(), 3);
+            assert_eq!(
+                html.matches("data-radio=").count(),
+                order.into_iter().filter(|x| *x).count()
+            );
+        }
+    }
     #[test]
     fn literal_individual_addresses_only() {
         for good in ["02:00:00:00:00:09", "a2:01:02:03:04:05"] {

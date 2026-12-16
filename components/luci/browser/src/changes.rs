@@ -127,6 +127,23 @@ pub(super) fn edit_status(
 ) -> Result<(), JsValue> {
     let (field, raw) = if let Some(value) = button.get_attribute("data-upgrades") {
         ("upgrades", value)
+    } else if let Some(value) = button.get_attribute("data-radio") {
+        let list = button
+            .query_selector("li[selected][data-value=addlist]")?
+            .is_some();
+        if let Some(row) = button.closest("tr")?
+            && let Some(row) = row.dyn_ref::<HtmlElement>()
+        {
+            row.style().set_property("opacity", "0.5")?;
+        }
+        (
+            "radio",
+            if list {
+                attribute(button, "data-addlist")?
+            } else {
+                value
+            },
+        )
     } else {
         ("reservation", attribute(button, "data-reserve")?)
     };
@@ -143,7 +160,9 @@ pub(super) fn edit_status(
         move |code, body| {
             finished();
             let _ = control.class_list().remove_1("spinning");
-            if code == 200 && replace_review(&body).is_ok() {
+            if code == 200
+                && ((field == "radio" && body.is_empty()) || replace_review(&body).is_ok())
+            {
                 return;
             }
             // Never retry an ambiguous edit. Refresh the journal and eligibility
@@ -531,6 +550,13 @@ fn center_in_dialog(
 }
 
 pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
+    if el.has_attribute("data-radio") {
+        // The source combo uses the scroll owner's full bounds. A
+        // scrolled document can have room below the last table row
+        // even when the current viewport would flip it upwards.
+        let body = document()?.body().ok_or(JsValue::NULL)?;
+        return open_dropdown_in(el, Some(body.as_ref()));
+    }
     open_dropdown_in(el, None)
 }
 

@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 const SPACE: &str = " <!---->";
 
-fn signal_icon(q: i64) -> &'static str {
+pub(super) fn signal_icon(q: i64) -> &'static str {
     match q {
         ..0 => "none",
         0 => "000-000",

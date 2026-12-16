@@ -300,8 +300,22 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     // The upgrade include lives outside #view so polling cannot
     // recreate a dismissed prompt or repeat a network request.
     listen(doc, "click", move |ev| {
-        if let Some(button) = ev.target().and_then(|node| node.dyn_into::<Element>().ok())
-            && (button.has_attribute("data-reserve") || button.has_attribute("data-upgrades"))
+        let Some(target) = ev.target().and_then(|node| node.dyn_into::<Element>().ok()) else {
+            return;
+        };
+        if let Some(open) = target
+            .owner_document()
+            .and_then(|d| d.query_selector("[data-radio][open]").ok().flatten())
+            && !open.contains(Some(&target))
+        {
+            let _ = changes::fold(&open);
+        }
+        if let Ok(Some(button)) = target.closest("[data-reserve],[data-upgrades],[data-radio]")
+            && (!button.has_attribute("data-addlist")
+                || matches!(
+                    changes::choose(&button, &target),
+                    Ok(changes::Choice::Run(_))
+                ))
             && !button.has_attribute("disabled")
             && editor.begin_edit()
         {

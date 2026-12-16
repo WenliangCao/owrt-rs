@@ -1,0 +1,23 @@
+root,actor,case,http,claims,recorder,delta,session_changes
+stock,settings,open,200,0,-,0,no
+stock,root,open,200,4,-,0,no
+stock,root,bad-token,403,-,-,0,no
+stock,root,duplicate,400,-,-,0,no
+stock,root,extra,400,-,-,0,no
+stock,root,query,400,-,-,0,no
+stock,settings,read-only-wps,403,-,-,0,no
+stock,settings,read-only-disconnect,403,-,-,0,no
+stock,settings,read-only-list,403,-,-,0,no
+stock,root,stale-config,400,-,-,0,no
+stock,root,client-as-section,400,-,-,0,no
+stock,root,unknown,400,-,-,0,no
+stock,root,unknown-mac,400,-,-,0,no
+stock,root,nonclient,400,-,-,0,no
+stock,root,wps-start,200,-,start,1,no
+stock,root,stale-wps,400,-,-,0,no
+stock,root,wps-cancel,200,-,cancel,1,no
+stock,root,disconnect,200,-,recorded,1,no
+stock,root,add-list,200,-,recorded,1,only session
+stock,root,stale-list,400,-,-,0,no
+stock,root,duplicate-current,400,-,-,0,no
+stock,settings,readback,200,0,-,0,no

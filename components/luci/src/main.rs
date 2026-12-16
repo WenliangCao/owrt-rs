@@ -305,7 +305,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     }
     if route.path == "admin/status/overview" && req.method == "POST" {
         req.action(&session.token, 1)?;
-        if let Some(choice) = req.posted("upgrades") {
+        if req.posted("radio").is_some() {
+            if let system::Outcome::Link = system::wireless::overview::act(&mut bus, &session, req)?
+            {
+                return Ok(Response::empty(Status::Ok));
+            }
+        } else if let Some(choice) = req.posted("upgrades") {
             overview::upgrades::update(&mut bus, &session, choice, route.writable)?;
         } else {
             overview::reserve(&mut bus, &session, req, route.writable)?;
