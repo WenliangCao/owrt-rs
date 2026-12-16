@@ -13,6 +13,9 @@ mod dhcp_client_id_stage;
 mod dhcp_hex;
 #[cfg(test)]
 mod dhcp_hex_stage;
+mod dhcp_prefix;
+#[cfg(test)]
+mod dhcp_prefix_stage;
 mod dropbear;
 mod firewall;
 mod iaid;
@@ -281,6 +284,26 @@ fn run() -> io::Result<u8> {
     }
     if script == dhcp_client_id::ACTION {
         return dhcp_client_id::run(argv);
+    }
+    if script == dhcp_prefix::ACTION {
+        use std::os::unix::ffi::OsStrExt as _;
+        let interface = argv
+            .next()
+            .ok_or_else(|| Error::other("missing DHCPv6 interface"))?;
+        let requested = argv
+            .next()
+            .ok_or_else(|| Error::other("missing DHCPv6 prefix hint"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected DHCPv6 prefix hint argument"));
+        }
+        return dhcp_prefix::run(
+            interface.as_bytes(),
+            requested.as_bytes(),
+            std::io::stdout().lock(),
+            || {
+                dhcp_prefix::warning(interface.as_bytes());
+            },
+        );
     }
     if script == dhcp_hex::ACTION {
         use std::os::unix::ffi::OsStrExt as _;

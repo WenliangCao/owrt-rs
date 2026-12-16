@@ -105,12 +105,16 @@ fn configured_duid() -> Option<Vec<u8>> {
     global(&mut ctx)
 }
 
-fn warning(version: Version, iface: &[u8], warning: Warning) {
-    let message = OsString::from_vec([iface, warning.text()].concat());
+pub(super) fn log_warning(tag: &str, iface: &[u8], message: &[u8]) {
+    let message = OsString::from_vec([iface, message].concat());
     let _ = Command::new("/usr/bin/logger")
-        .args(["-p", "warn", "-t", version.tag(), "--"])
+        .args(["-p", "warn", "-t", tag, "--"])
         .arg(message)
         .status();
+}
+
+fn warning(version: Version, iface: &[u8], warning: Warning) {
+    log_warning(version.tag(), iface, warning.text());
 }
 
 fn write_choice(
