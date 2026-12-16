@@ -153,24 +153,32 @@ wireless_clean() {
 	'
 }
 
+# Module and firewall as saved, without private changes. hw_offload_enabled
+# treats a failed read as off, so it cannot confirm that off was written.
+offload_off_saved() {
+	local shown value
+	[ "$(cat "$MOD_FILE")" = mt7915e ] || return 1
+	shown=$(uci -q show 'firewall.@defaults[0]') || return 1
+	case "$shown" in
+		*".flow_offloading_hw="*)
+			value=$(uci -q get 'firewall.@defaults[0].flow_offloading_hw') || return 1
+			case "$value" in 0|off|false|no) ;; *) return 1 ;; esac ;;
+	esac
+	no_pending_changes firewall
+}
+
 # Both defaults and an explicit off need a persistent result. A plain UCI
 # read also sees staged changes, including an unpublished list.
 verify_defaults() {
-	local rad="$1" shown value
+	local rad="$1"
 	if [ "$ENABLED" = "1" ]; then
 		[ "$(cat "$MOD_FILE")" = 'mt7915e wed_enable=1' ] || return 1
 		value_is 'firewall.@defaults[0].flow_offloading' 1 || return 1
 		value_is 'firewall.@defaults[0].flow_offloading_hw' 1 || return 1
+		no_pending_changes firewall || return 1
 	else
-		[ "$(cat "$MOD_FILE")" = mt7915e ] || return 1
-		shown=$(uci -q show 'firewall.@defaults[0]') || return 1
-		case "$shown" in
-			*".flow_offloading_hw="*)
-				value=$(uci -q get 'firewall.@defaults[0].flow_offloading_hw') || return 1
-				case "$value" in 0|off|false|no) ;; *) return 1 ;; esac ;;
-		esac
+		offload_off_saved || return 1
 	fi
-	no_pending_changes firewall || return 1
 	# A staged band or section change can hide an on-disk radio.
 	# Even "no 5 GHz" cannot retire this hook on that volatile view.
 	if [ -z "$rad" ]; then
@@ -195,6 +203,11 @@ sync_disabled() {
 	if hw_offload_enabled; then
 		uci "$@" set firewall.@defaults[0].flow_offloading_hw='0' || return 1
 		uci "$@" commit firewall || return 1
+	fi
+	# Our wireless commit changes the digest that lets a retry write again.
+	# Finish the other files first, or a transient error here becomes final.
+	if [ -n "$OFF_PENDING" ]; then
+		offload_off_saved || return 1
 	fi
 	if [ -n "$rad" ]; then
 		strip_txq_hostapd_opts "$rad" "$@" || return 1
@@ -410,6 +423,12 @@ on() {
 			*) echo "Usage: $0 on [p1l|stock] [--no-apply]" >&2; return 2 ;;
 		esac
 	done
+	# Turning S4 on commits both packages. An unfinished off may be waiting
+	# on someone else's staged edits, which must not be published with it.
+	if [ -n "$OFF_PENDING" ] && ! off_view_ready; then
+		echo "S4 off pending. Resolve staged or overridden UCI changes before on." >&2
+		return 1
+	fi
 	ENABLED=1
 	OFF_PENDING=
 	write_conf || return 1

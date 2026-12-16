@@ -51,6 +51,7 @@ tail = tail.replace('\tlocal rad5 cur_wed hfo_live conf_5g\n\tload_conf\n',
 current_tail = new[new.index('find_active_5g_conf()'):]
 current_tail = re.sub(r'\tsync_config_files \|\| \{\n\t\techo "S4 off incomplete.*?" >&2\n\t\treturn 1\n\t\}',
                       '\tsync_config_files || return 1', current_tail)
+current_tail = re.sub(r"\t# Turning S4 on commits both packages\..*?\n\tfi\n", '', current_tail, flags=re.S)
 assert current_tail == tail
 conf = (root / 'etc/owrt-s4.conf').read_text()
 lite = "\nconfig wifi-device 'radio0'\n\toption band '2g'\n\n"

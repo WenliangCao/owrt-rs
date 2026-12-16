@@ -52,7 +52,10 @@ case "$FAULT:$args" in
     "firewall:commit firewall"|"burst:set wireless.r.tx_queue_data2_burst=0"|\
     "delta:add_list wireless.r.hostapd_options=tx_queue_data2_cwmin=31")
         : >"$U/injected"; exit 1 ;;
-    "off-unpublished:commit wireless"|\
+    "off-fw-read:-q get firewall.@defaults[0].flow_offloading_hw")
+        # Fail once only. Later reads in the same run succeed.
+        [ -e "$U/injected" ] || { : >"$U/injected"; exit 1; } ;;
+    "off-unpublished:commit wireless"|"off-fw-unpublished:commit firewall"|\
     "silent:add_list wireless.r.hostapd_options=tx_queue_data2_cwmin=31"|"pending:commit wireless")
         : >"$U/injected"; exit 0 ;;
 esac
@@ -184,7 +187,7 @@ for tag in C V M; do
     # copies of the successful defaults case, with no live radio or module.
     for fault in off-delete off-band off-read off-burst off-commit off-unpublished off-changes \
                  off-override off-conflict off-committed off-other off-cancel off-clean off-absent off-no5g \
-                 off-fw-staged off-concurrent off-custom off-retry; do
+                 off-fw-staged off-fw-read off-fw-unpublished off-concurrent off-custom off-retry; do
         echo "testing $tag $fault"
         U="$lab/$tag-$fault"
         cp -R "$lab/$tag-ok" "$U"
@@ -231,6 +234,14 @@ for tag in C V M; do
             *)
                 [ "$rc" = 1 ] && grep -q '^OFF_PENDING=.' "$U/conf" || exit 1
                 cmp "$U/before" "$radio"
+                case "$fault" in off-fw-staged|off-override|off-cancel)
+                    # on must not publish or hide the edits that blocked off.
+                    cp -R "$U/delta" "$U/held"; cp "$U/conf" "$U/held.conf"
+                    cp "$U/config/firewall" "$U/held.fw"
+                    if s4_entry on --no-apply; then exit 1; fi
+                    diff -r "$U/held" "$U/delta"; cmp "$U/held.conf" "$U/conf"
+                    cmp "$U/before" "$radio"; cmp "$U/held.fw" "$U/config/firewall" ;;
+                esac
                 case "$fault" in
                     off-fw-staged)
                         [ "$(edit get 'firewall.@defaults[0].extra')" = keep ]
