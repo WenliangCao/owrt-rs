@@ -39,6 +39,7 @@ mod software;
 mod sshkeys;
 mod staging;
 mod system;
+mod theme_default;
 
 use bus::{Bus, Call, object};
 use cgi::{Request, Response, Status};
@@ -506,6 +507,10 @@ fn main() -> io::Result<ExitCode> {
     }
     if name == packages::ENTRY {
         return packages::run(args);
+    }
+    if name == theme_default::ENTRY {
+        theme_default::run()?;
+        return Ok(ExitCode::SUCCESS);
     }
     let reply = Request::read()
         .and_then(|req| dispatch(&req))

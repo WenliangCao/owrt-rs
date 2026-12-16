@@ -81,6 +81,8 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
     fs::DirBuilder::new().mode(0o700).create(output)?;
     fs::set_permissions(output, fs::Permissions::from_mode(0o700))?;
     for dir in [
+        "etc",
+        "etc/uci-defaults",
         "www",
         "www/cgi-bin",
         "www/luci-static",
@@ -99,6 +101,13 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
     for name in ["syslog-wrapper", "package-manager-call", "luci-peeraddr"] {
         fs::hard_link(&cgi, helpers.join(name))?;
     }
+    fs::hard_link(&cgi, helpers.join("luci-bootstrap-default"))?;
+    let defaults = output.join("etc/uci-defaults/30_luci-theme-bootstrap");
+    fs::write(
+        &defaults,
+        b"#!/bin/sh\nexec /usr/libexec/luci-bootstrap-default\n",
+    )?;
+    fs::set_permissions(defaults, fs::Permissions::from_mode(0o755))?;
     let assets = output.join("www/luci-static/rs");
     for (name, contents) in [("auto.css", css), ("luci.js", js), ("luci_bg.wasm", wasm)] {
         let path = assets.join(name);
@@ -122,6 +131,8 @@ mod tests {
         };
         assert_eq!(mode("")?, 0o700);
         for dir in [
+            "etc",
+            "etc/uci-defaults",
             "www",
             "www/cgi-bin",
             "www/luci-static",
@@ -133,7 +144,13 @@ mod tests {
         }
         let entry = "www/cgi-bin/luci";
         assert_eq!(mode(entry)?, 0o755);
-        assert_eq!(fs::metadata(output.join(entry))?.nlink(), 4);
+        assert_eq!(fs::metadata(output.join(entry))?.nlink(), 5);
+        let defaults = "etc/uci-defaults/30_luci-theme-bootstrap";
+        assert_eq!(mode(defaults)?, 0o755);
+        assert_eq!(
+            fs::read(output.join(defaults))?,
+            b"#!/bin/sh\nexec /usr/libexec/luci-bootstrap-default\n"
+        );
         for file in ["auto.css", "luci.js", "luci_bg.wasm"] {
             assert_eq!(
                 mode(&format!("www/luci-static/rs/{file}"))?,
