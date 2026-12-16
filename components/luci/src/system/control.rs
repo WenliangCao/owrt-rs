@@ -184,7 +184,7 @@ impl Renderer<'_> {
                 };
                 let _ = write!(
                     out,
-                    r#"<div id="{id}" class="cbi-checkbox"><input type="checkbox" id="cb-{package}-{sid}-{key}" value="{on}" data-widget-id="widget.{id}"{d}{check}{configured}><label for="cb-{package}-{sid}-{key}"></label></div>"#
+                    r#"<div id="{id}" class="cbi-checkbox"><input type="checkbox" id="widget.{id}" value="{on}"{d}{check}{configured}><label for="widget.{id}"></label></div>"#
                 );
             }
             Control::List => dynlist_with_hint(out, &id, d, raw, &f.hint),
@@ -474,5 +474,59 @@ impl Field {
             return Err(Bad);
         }
         Ok((!raw.is_empty()).then(|| string(raw)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkbox_captions_share_unique_native_targets() {
+        use crate::{config::Theme, i18n::Catalog};
+        let page = Page {
+            requested_path: "admin/network/network",
+            lang: &Catalog::read(String::new()),
+            theme: Theme::Auto,
+            host: "router",
+            recovery: false,
+        };
+        let mut html = String::new();
+        let renderer = Renderer {
+            page: &page,
+            disabled: " disabled",
+        };
+        let row = owrt_ubus::json::parse(r#"{"auto":"1"}"#).unwrap();
+        renderer.render_option(
+            &mut html,
+            "network",
+            "lab",
+            &row,
+            &field("auto", "Bring up on boot", Control::Flag),
+        );
+        renderer.render_option(
+            &mut html,
+            "wireless",
+            "wifi",
+            &row,
+            &field("wmm", "WMM", Control::OnFlag),
+        );
+        for (id, value, checked) in [
+            ("widget.cbid.network.lab.auto", "1", true),
+            ("widget.cbid.wireless.wifi.wmm", "on", false),
+        ] {
+            let attr = format!(r#"id="{id}""#);
+            assert_eq!(html.matches(&attr).count(), 1);
+            assert_eq!(html.matches(&format!(r#"for="{id}""#)).count(), 2);
+            let input = html
+                .split('<')
+                .find(|tag| tag.starts_with("input ") && tag.contains(&attr))
+                .unwrap();
+            assert!(input.contains(r#"type="checkbox""#) && input.contains(" disabled"));
+            assert_eq!(input.contains(" checked"), checked);
+            assert!(input.contains(&format!(r#"value="{value}""#)));
+            assert_eq!(input.contains(" data-configured"), checked);
+        }
+        assert!(!html.contains("data-widget-id"));
     }
 }

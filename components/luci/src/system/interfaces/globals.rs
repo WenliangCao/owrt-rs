@@ -117,7 +117,7 @@ pub(super) fn render(out: &mut String, page: &Page, rows: &Rows, multipath: bool
                     let checked = if val == "1" { " checked" } else { "" };
                     let _ = write!(
                         out,
-                        r#"<div id="{id}" class="cbi-checkbox"><input id="cb-{sid}-{key}" type="checkbox" value="1" data-widget-id="widget.{id}"{disabled}{checked}><label for="cb-{sid}-{key}"></label></div>"#
+                        r#"<div id="{id}" class="cbi-checkbox"><input id="widget.{id}" type="checkbox" value="1"{disabled}{checked}><label for="widget.{id}"></label></div>"#
                     );
                 }
                 Control::Steering => {
@@ -241,5 +241,35 @@ mod tests {
         ] {
             assert!(submit(&bad, false).is_err());
         }
+    }
+
+    #[test]
+    fn checkbox_captions_share_unique_native_targets() {
+        use crate::{config::Theme, i18n::Catalog};
+        let page = Page {
+            requested_path: "admin/network/network",
+            lang: &Catalog::read(String::new()),
+            theme: Theme::Auto,
+            host: "router",
+            recovery: false,
+        };
+        let mut html = String::new();
+        let rows =
+            Rows::new(parse(r#"{"g":{".type":"globals",".index":0,"tcp_l3mdev":"1"}}"#).unwrap())
+                .unwrap();
+        render(&mut html, &page, &rows, false, " disabled");
+        for (key, checked) in [("tcp_l3mdev", true), ("udp_l3mdev", false)] {
+            let id = format!("widget.cbid.network.g.{key}");
+            let attr = format!(r#"id="{id}""#);
+            assert_eq!(html.matches(&attr).count(), 1);
+            assert_eq!(html.matches(&format!(r#"for="{id}""#)).count(), 2);
+            let input = html
+                .split('<')
+                .find(|tag| tag.starts_with("input ") && tag.contains(&attr))
+                .unwrap();
+            assert!(input.contains(r#"type="checkbox""#) && input.contains(" disabled"));
+            assert_eq!(input.contains(" checked"), checked);
+        }
+        assert!(!html.contains("data-widget-id"));
     }
 }
