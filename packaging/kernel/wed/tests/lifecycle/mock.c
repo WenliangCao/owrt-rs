@@ -123,7 +123,9 @@ static void test_flow(const struct mtk_wed_ops *driver)
 	CHECK(cb->refcnt == 1 && list_empty(&cmd.cb_list));
 	CHECK(cb->cb(TC_SETUP_CLSFLOWER, NULL, cb->cb_priv) == -ENOSPC);
 	CHECK(!driver->setup_tc(&d, &port, TC_SETUP_FT, &cmd));
-	CHECK(!cb->refcnt && list_empty(&block.cb_list) && list_empty(cmd.driver_block_list));
+	CHECK(!cb->refcnt && list_empty(&block.cb_list));
+	if (driver == &reference)
+		CHECK(list_empty(cmd.driver_block_list));
 	/* tcf_block_unbind replays deletion after the last unbind. */
 	CHECK(!cb->cb_priv && cb->cb(TC_SETUP_CLSFLOWER, NULL, cb->cb_priv) == -EOPNOTSUPP);
 	list_del(&cb->list);
@@ -134,10 +136,10 @@ static void test_flow(const struct mtk_wed_ops *driver)
 		cmd.command = FLOW_BLOCK_BIND;
 		CHECK(!driver->setup_tc(&d, &port, TC_SETUP_BLOCK, &cmd));
 		cb = list_first_entry(&cmd.cb_list, struct flow_block_cb, list);
-		CHECK(cb->release && cb->cb_priv);
+		CHECK(cb->release && cb->cb_priv && list_empty(&cb->driver_list));
+		list_del(&cb->list);
 		list_del(&cb->driver_list);
 		flow_block_cb_free(cb);
-		CHECK(list_empty(cmd.driver_block_list));
 	}
 	rtnl_unlock();
 	pr_info("WED TC and PPE playback passed candidate=%d\n", driver != &reference);

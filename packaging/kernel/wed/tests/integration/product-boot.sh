@@ -50,6 +50,7 @@ dir /dev 0755 0 0
 dir /proc 0755 0 0
 nod /dev/kmsg 0600 0 0 c 1 11
 file /init init 0755 0 0
+file /wed_tc tc-${tree##*/}/wed_tc.ko 0600 0 0
 END
     cat nft.list >>list
     for name in libcrc32c nfnetlink nf_defrag_ipv4 nf_defrag_ipv6 nf_conntrack nf_nat \
@@ -82,10 +83,13 @@ END
         exit 1
     fi
     [[ $(grep -Fc WED-FLOWTABLE-PASS messages) == 3 ]]
-    grep -E 'WED-(module-bytes|FLOWTABLE-PASS)' messages
+    [[ $(grep -Fc WED-TC-PASS messages) == 3 ]]
+    grep -E 'WED-(module-bytes|FLOWTABLE-PASS|TC-PASS)' messages
 }
 # Exercise every directed cross-profile pairing, including the two Rust builds.
 for tree in "$stock" "$rust" "$compact"; do
+    mkdir "tc-${tree##*/}"
+    "$here/tc.sh" "$tree" "$out/tc-${tree##*/}"
     for other in "$stock" "$rust" "$compact"; do
         if [[ $tree != "$other" ]]; then run_pair "$tree" "$other"; fi
     done

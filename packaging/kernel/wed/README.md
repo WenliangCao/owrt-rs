@@ -26,7 +26,7 @@ echo "$work"
 "$wed/tests/integration/cross.sh" "$work/pair" "$work/products" |& tee "$work/cross.log"
 ```
 
-`WED-CHECK-PASS` 覆盖源码身份、设备树、C 差分及 28 次诊断内核启动。两项需要原始固件的 WO 测试另用[固件回放](wo/tests/firmware.sh)。`cross.sh` 各自编译 C、等容量 Rust 和直接片段加 512/4,096 三组内核及无线包，检查配置、源码、ABI 和 APK 中的模块哈希，再用 QEMU 启动每组内核。每组应有 `WED-MODULES-PASS`，并逐一拒绝另外两组的无线前端与 Connac 模块，共六个方向。每次启动还应输出三次 `WED-FLOWTABLE-PASS`，分别验证软件和请求硬件卸载的 flowtable 能与转发规则一起添加、读回和删除。该流程不生成可直接刷写的完整系统镜像。
+`WED-CHECK-PASS` 覆盖源码身份、设备树、C 差分及 28 次诊断内核启动。两项需要原始固件的 WO 测试另用[固件回放](wo/tests/firmware.sh)。`cross.sh` 各自编译 C、等容量 Rust 和直接片段加 512/4,096 三组内核及无线包，检查配置、源码、ABI 和 APK 中的模块哈希，再用 QEMU 启动每组内核。每组应有 `WED-MODULES-PASS`，并逐一拒绝另外两组的无线前端与 Connac 模块，共六个方向。每次启动还应输出三次 `WED-FLOWTABLE-PASS`，分别验证软件和请求硬件卸载的 flowtable 能与转发规则一起添加、读回和删除。每次还应输出三次 `WED-TC-PASS`，验证多端口绑定回滚、两张表并存、删表和注销端口。该流程不生成可直接刷写的完整系统镜像。
 
 QEMU 使用虚拟 CPU 和 Linux 内存管理。硬件寄存器、无线收发和固件应答由夹具提供，产品内核启动时没有无线设备。分别查看[启动与 IRQ](../../../docs/reviews/wed/hw.md)、[DMA](../../../docs/reviews/wed/dma.md)、[WO](../../../docs/reviews/wed/wo.md)、[恢复](../../../docs/reviews/wed/reset.md)及[诊断](../../../docs/reviews/wed/debug.md)的观测范围。
 

@@ -243,12 +243,9 @@ static void tc_release(void *priv)
 int wed_linux_tc_lookup(struct mtk_wed_device *d, struct net_device *dev,
 			struct flow_block_offload *f, struct flow_block_cb **cb)
 {
-	static LIST_HEAD(blocks);
-
 	if (mtk_wed_is_v1(d->hw) || !d->hw->eth->soc->offload_version ||
 	    f->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
 		return -EOPNOTSUPP;
-	f->driver_block_list = &blocks;
 	*cb = flow_block_cb_lookup(f->block, wed_rs_tc_command, dev);
 	return f->command;
 }
@@ -269,8 +266,11 @@ int wed_linux_tc_publish(struct mtk_wed_device *d, struct net_device *dev,
 		return PTR_ERR(cb);
 	}
 	flow_block_cb_incref(cb);
+	/* Only f->block is locked. Independent namespaces can bind at once.
+	 * Lookup uses the block's cb_list, never a driver-wide list. Give
+	 * tcf_block_bind() a private, deletable node for playback rollback. */
+	INIT_LIST_HEAD(&cb->driver_list);
 	flow_block_cb_add(cb, f);
-	list_add_tail(&cb->driver_list, f->driver_block_list);
 	return 0;
 }
 

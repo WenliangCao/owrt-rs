@@ -39,7 +39,9 @@ static void unload(const char *name)
 #ifdef WED_PRODUCT
 /* The guest has only lo. Linux accepts an unsupported offload hook here,
  * so flags offload alone is deliberately insufficient for qualification. */
-static void nft(const char *command, int expected)
+enum nft_result { REJECT = -2, ACCEPT = -1, SOFTWARE = 0, OFFLOAD = 1 };
+
+static void nft(const char *command, enum nft_result expected)
 {
 	int channel[2], status;
 	char output[2048];
@@ -67,7 +69,12 @@ static void nft(const char *command, int expected)
 		CHECK(len < sizeof(output) - 1);
 	}
 	close(channel[0]);
-	CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+	CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status));
+	if (expected == REJECT) {
+		CHECK(WEXITSTATUS(status) == 1);
+		return;
+	}
+	CHECK(!WEXITSTATUS(status));
 	output[len] = 0;
 	if (expected >= 0) {
 		CHECK(strstr(output, "flowtable ft") && strstr(output, "hook ingress"));
@@ -78,14 +85,27 @@ static void nft(const char *command, int expected)
 
 static void flowtables(void)
 {
-	for (int hw = 0; hw <= 1; hw++) {
+	for (int hw = SOFTWARE; hw <= OFFLOAD; hw++) {
 		nft(hw ? "add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; devices = { lo }; flags offload; }" :
-			 "add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; devices = { lo }; }", -1);
+			 "add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; devices = { lo }; }", ACCEPT);
 		nft("add chain inet fw4 forward { type filter hook forward priority 0; }"
-		    "; add rule inet fw4 forward meta l4proto tcp flow add @ft", -1);
+		    "; add rule inet fw4 forward meta l4proto tcp flow add @ft", ACCEPT);
 		nft("list flowtable inet fw4 ft", hw);
-		nft("delete table inet fw4", -1);
+		nft("delete table inet fw4", ACCEPT);
 	}
+	/* Compare C and Rust in the same bind. Reverse teardown for the
+	 * second table, so NETDEV_UNREGISTER must unbind each callback. */
+	load("wed_tc", 0);
+	/* Force the last port to reject the bind, then retry identical names. */
+	nft("add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; "
+	    "devices = { wedtest0, wedtest1, wedtest2 }; flags offload; }", REJECT);
+	nft("add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; "
+	    "devices = { wedtest0, wedtest1 }; flags offload; }", ACCEPT);
+	nft("add table inet second; add flowtable inet second ft2 { hook ingress priority 1; "
+	    "devices = { wedtest0, wedtest1 }; flags offload; }", ACCEPT);
+	nft("delete table inet fw4", ACCEPT);
+	unload("wed_tc");
+	nft("delete table inet second", ACCEPT);
 	puts("WED-FLOWTABLE-PASS");
 }
 #endif

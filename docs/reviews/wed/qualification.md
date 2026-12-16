@@ -15,6 +15,8 @@
 
 [产品客体测试](../../../packaging/kernel/wed/tests/integration/init.c)给出一个阴性对照。六次 ARM64 启动，每次三轮，每轮在仅有 `lo` 的客体中依次建立软件与请求硬件卸载的 `inet fw4 ft`，添加 TCP `flow add @ft` 转发规则，再读回流表并删除整张表。两种配置都成功，读回标志跟随请求。Linux 6.12.112 的 `nft_register_flowtable_net_hooks` 允许驱动绑定返回 `-EOPNOTSUPP`。即使没有 PPE，`flags offload` 也可以出现。实机必须独立确认数据流的绑定及硬件计数增量。
 
+[TC 测试模块](../../../packaging/kernel/wed/tests/integration/tc.sh)把固定 C 源码和候选的绑定函数同时编入隔离客体的外部模块，注册三个临时端口。设备列表顺序可能随 `nft` 改变。按首次回调顺序分别接入 C、Rust，第三次返回 `-ENOSPC`，验证已有两次绑定均在重试前撤销。随后以同名建表，另建第二张表，共享两个端口。先删第一张表，再注销端口，最后删除第二张表。每轮每个实现必须各绑定和解绑三次。该用例覆盖 Linux 实际调用顺序和回调链表，未向端口发包，也没有模拟 PPE 命中。`tcf_block_bind` 自身回放失败时的链表摘除另由[生命周期测试](../../../packaging/kernel/wed/tests/lifecycle/mock.c)直接执行。
+
 ## 台架和身份
 
 使用同一台 MT7981B + AN8855、同一 STA、同一 WAN 直连有线 Linux 对端。控制地址与流量端点分离。管理端有独立有线救援通道。先做有线对照，排除端点吞吐、对端 CPU 或端口速率瓶颈。不要把 iperf3 终结在路由器，流量必须经过路由、flowtable 和 PPE。IPv4 允许 SNAT，IPv6 用无 NAT 原生路由。对端使用隔离网接口，限制测试端口只向 STA 开放。
