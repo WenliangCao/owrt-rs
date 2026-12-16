@@ -8,6 +8,7 @@ mod catalog;
 mod config;
 mod dropbear;
 mod firewall;
+mod firewall_notice;
 mod hotplug;
 mod led;
 mod links;
@@ -202,15 +203,6 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
-    if Path::new(&program) == Path::new(hotplug::NET_SYSCTL) {
-        return boot::sysctl::apply_interface();
-    }
-    if Path::new(&program) == Path::new(hotplug::WIFI_DETECT) {
-        return Ok(wifi_notice::run());
-    }
-    if Path::new(&program) == Path::new(hotplug::NETSTATE) {
-        return Ok(netstate::run());
-    }
     if Path::new(&program)
         .file_name()
         .is_some_and(|s| s == "hotplug-call")
@@ -238,6 +230,10 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == catalog::HOTPLUG_SWITCH {
+        let path = argv.next().unwrap_or_default();
+        return hotplug::handler(&path);
+    }
     let action = argv
         .next()
         .and_then(|s| s.into_string().ok())

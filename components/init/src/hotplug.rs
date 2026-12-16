@@ -2,16 +2,14 @@
 //! environment until their own packages migrate them.
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const WIFI_DETECT: &str = "/etc/hotplug.d/ieee80211/10-wifi-detect";
-pub const NET_SYSCTL: &str = "/etc/hotplug.d/net/00-sysctl";
-pub const NETSTATE: &str = "/etc/hotplug.d/iface/00-netstate";
+use crate::catalog::{FIREWALL_NOTICE, LED_NOTICE, NET_SYSCTL, NETSTATE, WIFI_DETECT};
+use crate::catalog::{HOTPLUG, HOTPLUG_HANDLERS, HOTPLUG_SWITCH, hotplug_descriptor};
 
 const PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -65,19 +63,26 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             result = 1;
             continue;
         }
-        let mut command = if matches!(script.to_str(), Some(NETSTATE | WIFI_DETECT | NET_SYSCTL))
-            && fs::metadata(crate::catalog::PROGRAM)
-                .and_then(|exe| fs::metadata(&script).map(|file| (exe, file)))
-                .is_ok_and(|(exe, file)| (exe.dev(), exe.ino()) == (file.dev(), file.ino()))
-        {
-            Command::new(script)
+        let mut command = if script.to_str().is_some_and(|path| {
+            if !HOTPLUG_HANDLERS.contains(&path) {
+                return false;
+            }
+            let expected = hotplug_descriptor(path);
+            let mut got = Vec::new();
+            fs::File::open(&script)
+                .and_then(|file| file.take(expected.len() as u64 + 1).read_to_end(&mut got))
+                .is_ok_and(|_| got == expected.as_bytes())
+        }) {
+            let mut native = Command::new(crate::catalog::PROGRAM);
+            native.arg(HOTPLUG_SWITCH).arg(script);
+            native
         } else {
             // Preserve source semantics for externally installed hooks.
             let mut legacy = Command::new("/bin/sh");
             legacy
                 .arg("-c")
                 .arg("script=$1; shift; . /lib/functions.sh; . \"$script\"")
-                .arg("/sbin/hotplug-call")
+                .arg(HOTPLUG)
                 .arg(script);
             legacy
         };
@@ -94,6 +99,28 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8;
     }
     Ok(result)
+}
+
+pub fn handler(path: &OsStr) -> io::Result<u8> {
+    match path.to_str() {
+        Some(NETSTATE) => Ok(crate::netstate::run()),
+        Some(WIFI_DETECT) => Ok(crate::wifi_notice::run()),
+        Some(NET_SYSCTL) => crate::boot::sysctl::apply_interface(),
+        Some(FIREWALL_NOTICE) => crate::firewall_notice::run(),
+        Some(LED_NOTICE) => led_notice(),
+        _ => Err(io::Error::other("unknown native hotplug handler")),
+    }
+}
+
+pub fn led_notice() -> io::Result<u8> {
+    if std::env::var_os("ACTION").as_deref() != Some(OsStr::new("add")) {
+        return Ok(1);
+    }
+    crate::boot::status(
+        Command::new("/etc/init.d/led")
+            .arg("start")
+            .arg(std::env::var_os("DEVICENAME").unwrap_or_default()),
+    )
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 #[path = "../src/catalog.rs"]
 mod catalog;
 
-use catalog::{PROGRAM, UNITS};
+use catalog::{HOTPLUG, HOTPLUG_HANDLERS, PROGRAM, UNITS, hotplug_descriptor};
 use std::fs;
 use std::io::{self, Error, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -37,10 +37,10 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     }
     check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
-    check("sbin/hotplug-call")?;
-    check("etc/hotplug.d/iface/00-netstate")?;
-    check("etc/hotplug.d/ieee80211/10-wifi-detect")?;
-    check("etc/hotplug.d/net/00-sysctl")?;
+    check(HOTPLUG)?;
+    for path in HOTPLUG_HANDLERS {
+        check(path)?;
+    }
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -134,26 +134,18 @@ fn main() -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     emit(PROGRAM, &elf)?;
-    fs::create_dir_all(out.join("etc/hotplug.d/net"))?;
-    fs::hard_link(
-        out.join(PROGRAM.trim_start_matches('/')),
-        out.join("etc/hotplug.d/net/00-sysctl"),
-    )?;
-    fs::create_dir_all(out.join("etc/hotplug.d/ieee80211"))?;
-    fs::hard_link(
-        out.join(PROGRAM.trim_start_matches('/')),
-        out.join("etc/hotplug.d/ieee80211/10-wifi-detect"),
-    )?;
-    fs::create_dir_all(out.join("etc/hotplug.d/iface"))?;
-    fs::hard_link(
-        out.join(PROGRAM.trim_start_matches('/')),
-        out.join("etc/hotplug.d/iface/00-netstate"),
-    )?;
     fs::create_dir_all(out.join("sbin"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
-        out.join("sbin/hotplug-call"),
+        out.join(HOTPLUG.trim_start_matches('/')),
     )?;
+    for path in HOTPLUG_HANDLERS {
+        let parent = Path::new(path)
+            .parent()
+            .ok_or_else(|| Error::other("missing hook parent"))?;
+        fs::create_dir_all(out.join(parent.strip_prefix("/").map_err(Error::other)?))?;
+        emit(path, hotplug_descriptor(path).as_bytes())?;
+    }
     fs::create_dir_all(out.join("usr/sbin"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
