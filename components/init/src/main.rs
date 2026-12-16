@@ -6,6 +6,7 @@
 mod boot;
 mod catalog;
 mod config;
+mod dnsmasq_events;
 mod dropbear;
 mod firewall;
 mod led;
@@ -201,6 +202,12 @@ fn run() -> io::Result<u8> {
     let program = argv.next().unwrap_or_default();
     if Path::new(&program)
         .file_name()
+        .is_some_and(|name| name == "dhcp-script.sh")
+    {
+        return dnsmasq_events::run(argv);
+    }
+    if Path::new(&program)
+        .file_name()
         .is_some_and(|s| s == "ntpd-hotplug")
     {
         let action = argv
@@ -220,6 +227,9 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == dnsmasq_events::PUBLISH {
+        return dnsmasq_events::publish(argv);
+    }
     let action = argv
         .next()
         .and_then(|s| s.into_string().ok())

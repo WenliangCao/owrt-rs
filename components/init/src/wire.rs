@@ -17,7 +17,7 @@ pub fn strings(out: &mut BlobBuf, key: &str, values: &[&str]) {
     out.msg_close(a);
 }
 
-pub fn request(object: &str, method: &str, args: &BlobBuf) -> io::Result<Json> {
+pub fn raw_request(object: &str, method: &str, args: &BlobBuf) -> io::Result<owrt_ubus::Reply> {
     if args.payload().len() >= MAX_MSGLEN {
         return Err(Error::other("request exceeds ubus limit"));
     }
@@ -31,7 +31,11 @@ pub fn request(object: &str, method: &str, args: &BlobBuf) -> io::Result<Json> {
     if left == 0 {
         return Err(io::ErrorKind::TimedOut.into());
     }
-    let reply = bus.invoke_status(id, method, args.payload(), left as i32)?;
+    bus.invoke_status(id, method, args.payload(), left as i32)
+}
+
+pub fn request(object: &str, method: &str, args: &BlobBuf) -> io::Result<Json> {
+    let reply = raw_request(object, method, args)?;
     if reply.status == owrt_ubus::status::NOT_FOUND {
         return Err(io::ErrorKind::NotFound.into());
     }
