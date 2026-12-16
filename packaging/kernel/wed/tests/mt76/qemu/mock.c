@@ -8,6 +8,7 @@
 #include <linux/seq_file.h>
 #include <linux/dma-mapping.h>
 #include <linux/idr.h>
+#include <linux/kthread.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
@@ -212,6 +213,93 @@ static int complete_and_refill(void)
 
 	for (i = 0; i < 4 * ring; i++)
 		CHECK(!complete_one(&dev.q_rx[qid[i & 1]], dev.rx_token_size - 3 - i));
+	return pools(false);
+}
+
+/* Each CPU owns one queue, but adjacent BM fragments share a DMA page
+ * and both pollers allocate from the same IDR. A refill may reuse the
+ * other CPU's just-released token. Only check the full ID set at join.
+ */
+struct poller {
+	struct completion ready, done;
+	struct completion *start;
+	unsigned int band;
+	int result;
+};
+
+static int drain_bm(unsigned int band)
+{
+	struct mt76_queue *q = &dev.q_rx[qid[band]];
+	unsigned int i;
+
+	for (i = band; i < npkt; i += 2) {
+		struct mt76_desc *d = &q->desc[q->tail];
+		u32 token = 2 * (ring - 1) + i;
+		void *expected, *buf, *entry;
+		bool more, drop = false;
+		int len;
+
+		/* Neither poller has yet consumed this ID. Sample its fragment
+		 * before returning the RXWI, which can be reused immediately.
+		 */
+		spin_lock_bh(&dev.rx_token_lock);
+		entry = idr_find(&dev.rx_token, token);
+		spin_unlock_bh(&dev.rx_token_lock);
+		CHECK(entry);
+		expected = DIRECT_RX ? xa_untag_pointer(entry) :
+			((struct mt76_txwi_cache *)entry)->ptr;
+		d->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, token));
+		d->ctrl = cpu_to_le32(MT_DMA_CTL_LAST_SEC0 | MT_DMA_CTL_DMA_DONE |
+				      FIELD_PREP(MT_DMA_CTL_SD_LEN0, 64));
+		buf = mt76_dma_dequeue(&dev, q, false, &len, NULL, &more, &drop);
+		CHECK(buf && buf == expected && !more && !drop && len == 64);
+		mt76_put_page_pool_buf(buf, false);
+		CHECK(mt76_dma_rx_fill(&dev, q, false) == 1);
+		cond_resched();
+	}
+	CHECK(q->queued == ring - 1);
+	return 0;
+}
+
+static int poll_band(void *data)
+{
+	struct poller *p = data;
+
+	complete(&p->ready);
+	wait_for_completion(p->start);
+	p->result = drain_bm(p->band);
+	kthread_complete_and_exit(&p->done, 0);
+}
+
+static int concurrent_refill(void)
+{
+	DECLARE_COMPLETION_ONSTACK(start);
+	struct poller p[2];
+	unsigned int i, created;
+
+	CHECK(cpu_online(0) && cpu_online(1));
+	for (created = 0; created < ARRAY_SIZE(p); created++) {
+		struct poller *worker = &p[created];
+		struct task_struct *task;
+
+		worker->band = created;
+		worker->start = &start;
+		init_completion(&worker->ready);
+		init_completion(&worker->done);
+		task = kthread_create(poll_band, worker, "wed-rx/%u", created);
+		if (IS_ERR(task))
+			break;
+		kthread_bind(task, created);
+		wake_up_process(task);
+		wait_for_completion(&worker->ready);
+	}
+	complete_all(&start);
+	for (i = 0; i < created; i++)
+		wait_for_completion(&p[i].done);
+	CHECK(created == ARRAY_SIZE(p) && !p[0].result && !p[1].result);
+	for (i = 0; i < dev.rx_token_size; i++)
+		CHECK(!!idr_find(&dev.rx_token, i) == (i < dev.rx_token_size - 2));
+	pr_info("WED dual CPU RX direct=%d completed %u shared BM tokens\n", DIRECT_RX, npkt);
 	return pools(false);
 }
 
@@ -423,6 +511,8 @@ static int control(const char *text, const struct kernel_param *kp)
 		return post(sysfs_streq(text, "repost"));
 	if (sysfs_streq(text, "run"))
 		return complete_and_refill();
+	if (sysfs_streq(text, "concurrent"))
+		return concurrent_refill();
 	if (sysfs_streq(text, "retain"))
 		return retain_packet();
 	if (sysfs_streq(text, "split")) {

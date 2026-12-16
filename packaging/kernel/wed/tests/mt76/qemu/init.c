@@ -133,6 +133,7 @@ static void test(unsigned int ring, unsigned int n, int coherent, int split)
 		printf("WED RX R=%u N=%u repost=%d split pages %u -> %u -> %u\n",
 		       ring, n, repost, pages, first, last);
 	} else {
+		action("concurrent");
 		action("run");
 	}
 	action("reset");
