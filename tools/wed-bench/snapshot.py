@@ -11,14 +11,14 @@ import subprocess
 import sys
 
 from bench import metadata
-from evidence import BUILD_IDS, matches_capacity, profile, require, sample, verify_build
+from evidence import BUILD_IDS, matches_capacity, profile, require, sample, verify_build, verify_manifest
 
 
 def analyze(text, identity, image):
     before, system, raw, after, end = text.split("END\n")
     require(not end, "unexpected observer output")
     start, stop = metadata(before), metadata(after)
-    verify_build(identity, image, start)
+    verify_build(identity, image, start, diagnostic=True)
     for key in ("boot", "kernel", "wed", "hfo", "first", "alerts", "taint", *BUILD_IDS):
         require(start.get(key) == stop.get(key), f"{key} changed during snapshot")
     require(start["wed"] in ("Y", "N") and start["hfo"] in ("0", "1"), "unknown offload state")
@@ -85,6 +85,7 @@ def main():
     args = parser.parse_args()
     identity = json.loads(args.identity.read_text())
     require(re.fullmatch("[0-9a-f]{64}", args.image), "invalid image SHA-256")
+    verify_manifest(identity, args.image, diagnostic=True)
     script = Path(__file__).with_name("read.sh").read_text()
     command = shlex.join(["sh", "-c", script, "sh", ""])
     os.umask(0o077)

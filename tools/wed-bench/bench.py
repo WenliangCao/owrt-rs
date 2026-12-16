@@ -13,7 +13,7 @@ import shlex
 import sys
 from time import monotonic
 
-from evidence import compare, factors, flow_times, require, sample, soak, summarize, traffic, verify_build
+from evidence import compare, factors, flow_times, require, sample, soak, summarize, traffic, verify_build, verify_manifest, verify_pair
 
 
 def metadata(text):
@@ -159,6 +159,9 @@ def main():
     capture_cmd.add_argument("--seconds", type=int, default=120)
     capture_cmd.add_argument("--idle", type=int, default=30)
     capture_cmd.add_argument("--cool", type=int, default=60)
+    pair = commands.add_parser("pair", help="verify matched performance and RX snapshot manifests")
+    pair.add_argument("normal", type=Path)
+    pair.add_argument("diagnostic", type=Path)
     commands.add_parser("show").add_argument("file", type=Path)
     compare_cmd = commands.add_parser("compare", help="A B B A, repeatable")
     compare_cmd.add_argument("files", nargs="+", type=Path)
@@ -168,6 +171,11 @@ def main():
     commands.add_parser("soak", help="ordered windows, per-boot coverage and cooldown trends").add_argument(
         "files", nargs="+", type=Path)
     args = parser.parse_args()
+    if args.cmd == "pair":
+        normal, diagnostic = (json.loads(path.read_text()) for path in (args.normal, args.diagnostic))
+        verify_pair(normal, diagnostic)
+        print("WED-PAIR-PASS", normal["ops"], normal["image"], diagnostic["image"])
+        return 0
     if args.cmd == "sink":
         return asyncio.run(sink(args))
     if args.cmd == "record":
@@ -180,6 +188,7 @@ def main():
                 "UDP needs --mbps per stream and a 64..1452 byte payload")
         require(re.fullmatch("[0-9a-f]{64}", args.image), "expected lowercase image SHA-256")
         args.identity = json.loads(args.identity.read_text())
+        verify_manifest(args.identity, args.image)
         os.umask(0o077)
         # Reserve a fresh output before sending any traffic. Incomplete files cannot be replayed.
         with args.output.open("x") as out:

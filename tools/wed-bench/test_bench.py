@@ -31,7 +31,7 @@ COMPACT = "mtk_soc_wed_ops_wed_rs_v2_512_4096_1"
 
 
 def identity(ops="mtk_soc_wed_ops_wed_rs_v2_1536_12288_0"):
-    return dict(image="f" * 64, ops=ops, kernel="6.12.112",
+    return dict(image="f" * 64, ops=ops, diagnostic=False, kernel="6.12.112",
                 files={name: sha256((name + "\n").encode()).hexdigest() for name in BUILD_IDS})
 
 
@@ -280,6 +280,25 @@ class Replay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different manifests"):
             compare(runs)
 
+    def test_diagnostic_pair(self):
+        normal = identity()
+        files = {**normal["files"], "mt76.ko": "a" * 64}
+        diag = dict(normal, image="b" * 64, diagnostic=True, files=files)
+        bench.verify_pair(normal, diag)
+        for bad in (dict(diag, ops=COMPACT), dict(diag, kernel="other"),
+                    dict(diag, image=normal["image"]), dict(diag, diagnostic=1),
+                    dict(diag, files=normal["files"]), dict(diag, files=dict(files, notes="c" * 64)),
+                    dict(diag, files={k: v for k, v in files.items() if k != "mt76.ko"})):
+            with self.assertRaises(ValueError):
+                bench.verify_pair(normal, bad)
+
+    def test_reject_diagnostic_or_ambiguous_traffic(self):
+        run = synthetic()
+        for flag in (None, True, 0, "false"):
+            run["identity"]["diagnostic"] = flag
+            with self.assertRaisesRegex(ValueError, "diagnostic profile"):
+                summarize(run)
+
     def test_setup_boundary(self):
         run = synthetic()
         for row in run["load"] + run["cool"]:
@@ -448,10 +467,12 @@ class Observer(unittest.TestCase):
             text = subprocess.check_output(["busybox", "ash", "-c", script, "sh", ""],
                                            input="metadata\nsnapshot\nmetadata\n", text=True)
             def analyze(raw, ops=COMPACT):
-                return snapshot.analyze(raw, identity(ops), "f" * 64)
+                return snapshot.analyze(raw, dict(identity(ops), diagnostic=True), "f" * 64)
 
             with self.assertRaisesRegex(ValueError, "slot layout"):
                 analyze(text, COMPACT[:-1] + "0")
+            with self.assertRaisesRegex(ValueError, "diagnostic profile"):
+                snapshot.analyze(text, identity(COMPACT), "f" * 64)
             report = analyze(text)
             self.assertEqual(report["live_tokens"], 5118)
             self.assertEqual(report["mapped_data_kib"], 10240)

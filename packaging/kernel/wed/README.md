@@ -42,7 +42,20 @@ WED_IDENTITIES="$work/replay-identities" "$wed/tests/integration/product-boot.sh
 
 QEMU 使用虚拟 CPU 和 Linux 内存管理。硬件寄存器、无线收发和固件应答由夹具提供，产品内核启动时没有无线设备。分别查看[启动与 IRQ](../../../docs/reviews/wed/hw.md)、[DMA](../../../docs/reviews/wed/dma.md)、[WO](../../../docs/reviews/wed/wo.md)、[恢复](../../../docs/reviews/wed/reset.md)及[诊断](../../../docs/reviews/wed/debug.md)的观测范围。
 
-## 诊断构建
+## 带 RX 快照的产品镜像
+
+`--diagnostic` 只在三组的 mt76 包中追加 `924-wed-rx-memory.patch`。使用同一源码、构建时间戳和工具链，另建输出目录。`products.sh` 校验 `debugfs.c`，镜像检查从实际打包的 `mt76.ko` 识别读取接口和计数项。独立复验这三组时给 `product-boot.sh` 设置 `WED_DIAGNOSTIC=1`。
+
+```bash
+"$wed/tests/integration/cross.sh" "$work/pair" "$work/diagnostic" --diagnostic |& tee "$work/diagnostic.log"
+for mode in c rust compact; do
+    python3 tools/wed-bench/bench.py pair "$work/products/identities/$mode.json" "$work/diagnostic/identities/$mode.json"
+done
+```
+
+每档应有一个 `WED-PAIR-PASS`。它要求镜像摘要不同，WED 导入、内核版本一致，清单内只有 `mt76.ko` 文件摘要改变。它不比较清单以外的文件。实机计时使用性能组，停流快照使用诊断组，详见[台架流程](../../../docs/reviews/wed/qualification.md)。
+
+## KASAN 诊断内核
 
 需要同版本的 `rust-src` 组件。在上面的 `prepare.sh` 之后执行，使用全新的目录。仅在诊断子进程允许 rustc 的实验选项。`kernel.sh` 用与测试对象相同的内核地址检查 ABI 编译独立 `core` 和内建库，保留产品工具链与标准库原样。
 

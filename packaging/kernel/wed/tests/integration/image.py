@@ -4,6 +4,7 @@
 import hashlib
 import json
 import lzma
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -102,7 +103,11 @@ def write_identity(image, out, notes, ops):
         files[key] = digest(file)
     imports = subprocess.check_output(['nm', '-u', modules / 'mt7915e.ko'], text=True).splitlines()
     check([s.split()[-1] for s in imports if ' mtk_soc_wed_ops' in s], [ops], 'mt7915e WED import')
-    identity = dict(image=digest(image), ops=ops, kernel='6.12.112', files=files)
+    module = (modules / 'mt76.ko').read_bytes()
+    reader = b'rx-memory\0' in module
+    check(b'rx_token_direct_count %u\n\0' in module, reader, 'mt76 reader counters')
+    check(reader, digest(image) != RELEASE and os.getenv('WED_DIAGNOSTIC', '0') == '1', 'mt76 diagnostic build')
+    identity = dict(image=digest(image), ops=ops, diagnostic=reader, kernel='6.12.112', files=files)
     (out / 'identity.json').write_text(json.dumps(identity, indent=2) + '\n')
 
 

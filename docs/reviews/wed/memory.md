@@ -34,13 +34,21 @@
 
 ### 可选的运行时内存快照
 
-[诊断补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)在 `mt76` debugfs 目录增加只读 `rx-memory`。它使用 C/Rust 两套相同的 `mt76` 源码接口，读取 RX token 上限、IDR 中 RXWI 与直接片段的数量和 RXWI `ksize`、RXWI cache，以及 MAIN/BAND1 两个数据环的槽表、描述符、page-pool inflight、DMA 映射页、分配缓存和软件槽表的请求字节数。后者根据队列长度与元素大小计算，因为 `q->entry` 是 `devm_kzalloc` 返回的内部地址，不能传给 `ksize`。补丁默认不应用，也没有安装器或配置开关。`apply-diagnostic.sh` 只接受两个私有 source root，因此不会修改板端树。
+[诊断补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)在 `mt76` debugfs 目录增加只读 `rx-memory`。它使用 C/Rust 两套相同的 `mt76` 源码接口，读取 RX token 上限、IDR 中 RXWI 与直接片段的数量和 RXWI `ksize`、RXWI cache，以及 MAIN/BAND1 两个数据环的槽表、描述符、page-pool inflight、DMA 映射页、分配缓存和软件槽表的请求字节数。后者根据队列长度与元素大小计算，因为 `q->entry` 是 `devm_kzalloc` 返回的内部地址，不能传给 `ksize`。只有 `cross.sh --diagnostic` 显式选择此补丁。`apply-diagnostic.sh` 只接受两个私有 source root，因此不会修改板端树。
 
-[产品头文件复验](../../../packaging/kernel/wed/tests/mt76/product-reader.sh)在每组独立目录先编译原模块，再就地打诊断补丁重编。在本次三组 OpenWrt 工具链和配置下，`mt76.ko` 的 `size` 所报 text 分别为 69,027 → 71,067 B、70,131 → 72,171 B 和 71,151 → 73,191 B。增量都是 2,040 B，data 和 BSS 不变。导出符号、许可与命名空间均与各自产品一致。三个诊断模块仅作构建检查，未装入性能镜像。复现时在完成 `cross.sh` 后运行以下命令。
+[产品头文件复验](../../../packaging/kernel/wed/tests/mt76/product-reader.sh)在每组独立目录先编译原模块，再就地打诊断补丁重编。在本次三组 OpenWrt 工具链和配置下，`mt76.ko` 的 `size` 所报 text 分别为 69,027 → 71,067 B、70,131 → 72,171 B 和 71,151 → 73,191 B。增量都是 2,040 B，data 和 BSS 不变。导出符号、许可与命名空间均与各自产品一致。性能镜像保持无读取接口。复现时在完成 `cross.sh` 后运行以下命令。
 
 ```bash
 packaging/kernel/wed/tests/mt76/product-reader.sh "$work/products"/{c,rust,compact}
 ```
+
+2026-12-16 另在独立目录复用各自性能组的内核、工具链和未改动模块，重建诊断模块、APK、SquashFS 和 sysupgrade，三组各启动两次 ARM64 virt。`cross.sh --diagnostic` 验证了三组 staging，受构建机空间限制，本轮使用增量重打包，未从空目录跑完三套诊断工具链。每档[配对检查](../../../packaging/kernel/wed/README.md#带-rx-快照的产品镜像)均通过。六次启动的 `mt76` 装载量均为 86,016 B，与各自性能组相同。此结果不包括读取时分配的内存，也未在产品客体中探测无线设备。
+
+| 诊断组 | sysupgrade 字节 | sysupgrade SHA-256 |
+| --- | ---: | --- |
+| 同源 C | 9,062,688 | `3f7ca4685c607d19cce9fd7262cbaa50541aa1b51a99da96c138230b1ad128a7` |
+| Rust 等容量 | 9,072,928 | `10a065f12ce40df542970c4ce786e3b9f27467023490a6fc46a5cf2cf2769c4d` |
+| Rust 缩容和直接片段 | 9,072,928 | `1423f9eb301f0bc365134ac31a124589906cd4b5fb0fe5285e3e89c22794104f` |
 
 读取前临时申请 `8 × rx_token_limit` 字节，原容量为 120 KiB，缩容为 40 KiB。持 `rx_token_lock` 复制活跃 ID 的片段地址，解锁后排序去重，拒绝重复片段和非 2 KiB 对齐地址。只输出页数，释放临时表。`rx_token_pages` 统计至少有一个片段仍在 IDR 的页，另一半可能已交给 skb。`page_pool->dma_mapped` 在 RCU 读侧计数。`page_pool_recycled` 用生产者与消费者的游标差和满环判定，逐槽统计非空指针会把延迟清零的旧槽算进去。各读数没有共同的锁。它只能在停止流量且没有 reset、detach 或 teardown 并发时读取一次，不能用于延迟、PPS 或吞吐采样。输出是分配账本的观测值，不等于整机可用内存。该接口依赖 Linux 6.12 的 `struct page_pool` 计数与 `dma_mapped` XArray、mt76 的 `rx_token_lock`、`rx_token`、`rxwi_cache` 和两个固定 RX 队列。改动这些字段布局或锁协议的 backport 必须重新编译和审查，不能把输出 ABI 视作稳定内核接口。
 

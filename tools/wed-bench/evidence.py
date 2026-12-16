@@ -40,15 +40,33 @@ def matches_capacity(build, slots, memory):
                         and memory.get("tx_tokens") == 4096 and memory.get("running") == 1)
 
 
-def verify_build(expected, image, observed):
-    """Bind the operator's image hash to running kernel notes and installed files."""
+def verify_manifest(expected, image, *, diagnostic=False):
     require(expected["image"] == image and re.fullmatch("[0-9a-f]{64}", image), "wrong sysupgrade image")
-    require(expected["kernel"] == observed["kernel"], "wrong kernel release")
+    require(expected.get("diagnostic") is diagnostic, "wrong or missing diagnostic profile")
     profile(expected)
     for key in BUILD_IDS:
-        digest = expected["files"][key]
-        require(re.fullmatch("[0-9a-f]{64}", digest) and digest == observed.get(key),
+        require(re.fullmatch("[0-9a-f]{64}", expected["files"].get(key, "")), f"invalid digest for {key}")
+
+
+def verify_build(expected, image, observed, *, diagnostic=False):
+    """Bind the operator's image hash to running kernel notes and installed files."""
+    verify_manifest(expected, image, diagnostic=diagnostic)
+    require(expected["kernel"] == observed["kernel"], "wrong kernel release")
+    for key in BUILD_IDS:
+        require(expected["files"][key] == observed.get(key),
                 f"missing or mismatched {key}")
+
+
+def verify_pair(normal, diagnostic):
+    """Compare the identities extracted from two builds of the same profile."""
+    verify_manifest(normal, normal["image"])
+    verify_manifest(diagnostic, diagnostic["image"], diagnostic=True)
+    require(normal["ops"] == diagnostic["ops"], "different WED profiles")
+    require(normal["kernel"] == diagnostic["kernel"], "different kernels")
+    require(normal["image"] != diagnostic["image"], "identical sysupgrade image")
+    a, b = normal["files"], diagnostic["files"]
+    changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+    require(changed == ["mt76.ko"], f"expected only mt76.ko to differ, found {changed}")
 
 
 def endpoint(text, family):

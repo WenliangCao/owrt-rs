@@ -12,6 +12,16 @@ verify() {
     rustc -V | grep -F 'rustc 1.100.1 '
 }
 verify
+shift 2
+stage_only=0
+export WED_DIAGNOSTIC=0
+for option in "$@"; do
+    case $option in
+        --stage-only) stage_only=1 ;;
+        --diagnostic) WED_DIAGNOSTIC=1 ;;
+        *) echo "unknown build option $option" >&2; exit 2 ;;
+    esac
+done
 mkdir -m 700 "$work"
 cd "$work"
 mkdir dl
@@ -23,8 +33,12 @@ for mode in c rust compact; do
     options=("$mode")
     if [[ $mode == compact ]]; then options=(rust --compact --ring 512 --npkt 4096); fi
     "$here/../../openwrt.sh" "$mode" "$pair" "${options[@]}"
+    # This debugfs-only change has no effect on the kernel or mt76 ABI.
+    if (( WED_DIAGNOSTIC )); then
+        cp "$here/../mt76/diagnostic.patch" "$mode/package/kernel/mt76/patches/924-wed-rx-memory.patch"
+    fi
 done
-if [[ ${3:-} == --stage-only ]]; then exit 0; fi
+if (( stage_only )); then exit 0; fi
 for mode in c rust compact; do
     tree=$(realpath "$mode")
     for goal in tools/install toolchain/install target/linux/compile package/kernel/mt76/compile package/compile package/install target/install; do

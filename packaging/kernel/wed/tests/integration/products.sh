@@ -9,6 +9,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 images=${WED_IMAGES:-$tmp/images}
 mkdir "$images"
+[[ ${WED_DIAGNOSTIC:-0} =~ ^[01]$ ]]
+reader=$tmp/reader
+mkdir "$reader"
 for mode in c rust compact; do
     tree=$(realpath "$1")
     shift
@@ -43,6 +46,17 @@ for mode in c rust compact; do
                     tar -C "$tmp/c/$kind" -xf -
             fi
         done
+        if [[ $mode == c ]]; then
+            cp "$mt/debugfs.c" "$reader/debugfs.c"
+            if [[ ${WED_DIAGNOSTIC:-0} == 1 ]]; then
+                patch --batch --reverse --force --fuzz=0 -d "$reader" -p1 < "$root/tests/mt76/diagnostic.patch"
+            fi
+            (cd "$reader" && echo '4052f573cd8d193d2be0acabfd71dd2de5e40ffa90ec9eb6bebdbab9765b5d10  debugfs.c' | sha256sum -c -)
+            if [[ ${WED_DIAGNOSTIC:-0} == 1 ]]; then
+                "$root/tests/mt76/apply-diagnostic.sh" "$reader" "$reader"
+            fi
+        fi
+        cmp "$mt/debugfs.c" "$reader/debugfs.c"
         ar t "$linux/drivers/net/ethernet/mediatek/built-in.a" > "$tmp/objects"
         ops=mtk_soc_wed_ops suffix=
         if [[ $mode == c ]]; then

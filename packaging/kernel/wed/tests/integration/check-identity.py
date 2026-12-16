@@ -20,9 +20,9 @@ def main(own, other, messages):
         observed = metadata(record.strip())
         boots.add(observed['boot'])
         require(observed['hfo'] == str(index % 2) and observed['wed'] == 'N', 'incorrect switches')
-        verify_build(expected, expected['image'], observed)
+        verify_build(expected, expected['image'], observed, diagnostic=expected['diagnostic'])
         try:
-            verify_build(wrong, wrong['image'], observed)
+            verify_build(wrong, wrong['image'], observed, diagnostic=wrong['diagnostic'])
         except ValueError as error:
             require(str(error) == 'missing or mismatched notes', 'wrong cross-image failure')
         else:
