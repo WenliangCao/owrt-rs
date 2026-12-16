@@ -84,3 +84,32 @@ rhashtable、未加两侧 slab 元数据、临时 resize/RCU、devres、页表�
 72 B，可使规则进入 128 B 档，16K 条再省 1 MiB 规则空间。若打包/解包令
 FOE 或延迟回退就撤回。其次要检查每次查空表时获取所有 BH 锁的成本和挂起
 MIB 读对尾延迟的影响。不能用 TCG 时间外推 Cortex-A53。
+
+## 第二轮：动作模板和内建内核
+
+第一版仅为最后写入 FOE 保留了 128 B 完整镜像。改为保留至多 10 个键字、
+一个 IB2 和 7 个输出字：IPv4 重用闲置前缀存 NAT 后的元组，NETSYS v2 的
+winfo 与 v3 的 w3info 互斥。绑定时按 SoC 展开，桥子流仍从学习项继承
+未定义为动作的字节。不是减小硬件表或截断可卸载的字段。
+
+同一客体和输入，重新核对每个字节、撤销、MIB 和调试输出。2/4/8/16 K
+项 ksize 和依次 262,144 / 524,288 / 1,048,576 / **2,097,152 B**，
+XArray 空间与第一轮相同；单桥加 2,048 子流为 131,200 B。
+此处的优化量仅限规则分配档位；展开成本的板上延迟仍未知。
+
+[full.sh](../../../packaging/kernel/ppe/tests/linux/full.sh) 另把 C/Rust
+分别真正内建到 Linux Image，而不是将测试模块当作集成构建。两个无测试
+钩子的 Image 均启动并通过首轮差分；两个带独立 late initcall 的 Image 再
+直接检验 TC 在 PPE1 安装、RX 第四个 way、IPv4 SNAT、三次串行读（先清、
+4,096 B/4 包、空增量）、从 PPE0 查询/删除、失效和停止回收。两侧均为
+PPE-DIRECT rc=0 reads=3。这里使用真实 DMA 申请、编译出的 readl/writel、
+Linux 路径和锁，但寄存器是 RAM，另一 vCPU 代为完成串行请求。
+未模拟 FE 算法、DMA 一致性、射频、硬件中断或整机业务。
+
+第二轮干净复建（C / Rust，固定编译时间、主机名、用户名和版本号，KCFLAGS=-g0）
+得到的 vmlinux GNU size text 为 10,358,761 / 10,366,737 B，data
+2,700,576 / 2,700,552 B，bss 均 317,072 B。未压缩 Image 恰好都为
+13,336,584 B，SHA256 分别为
+`ae280509c694dc96dcb9b071b27bf37437d40f2f416f640965cda262f4c67644`、
+`4ac5cc9ebaf3fea22cfda5ea232700be659f3e62f33a19d8b4d28b73304f3e45`。
+对齐掩盖了可执行段开销，不能由相同长度断定 Flash 不变。

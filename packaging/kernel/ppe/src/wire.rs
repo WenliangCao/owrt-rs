@@ -136,16 +136,15 @@ pub struct Key(pub [u32; 10]);
 #[derive(Clone, Copy, Default)]
 pub struct Image(pub [u32; 32]);
 
-/// Last meaningful word of a software-generated v3 entry is AMSDU at 88.
-/// Never truncate an entry copied from the device to this representation.
-#[derive(Clone, Copy)]
-pub struct Template(pub [u32; 23]);
-
+/// TC rules do not need a full DMA image. Keep the 10-word comparison
+/// prefix (including the translated tuple in unused IPv4 lanes), IB2
+/// and 7 words of L2 actions. v2 winfo and v3 w3info are mutually
+/// exclusive. A learnt bridge child keeps its own reserved hardware words.
 #[derive(Clone, Copy, Default)]
-pub struct Tuple {
-    pub src: [u32; 4],
-    pub dst: [u32; 4],
-    pub ports: u32,
+pub struct Template {
+    prefix: [u32; 10],
+    ib2: u32,
+    l2: [u32; 7],
 }
 
 fn be32(a: &[u8; 6]) -> u32 {
@@ -154,10 +153,6 @@ fn be32(a: &[u8; 6]) -> u32 {
 fn be16(a: &[u8; 6]) -> u32 {
     u16::from_be_bytes([a[4], a[5]]) as u32
 }
-fn le32(a: &[u8; 6]) -> u32 {
-    u32::from_le_bytes([a[0], a[1], a[2], a[3]])
-}
-
 impl Key {
     pub fn bridge(s: Soc, mac: &[u8; 12], vid: u16) -> Self {
         let mut k = Self::default();
@@ -178,174 +173,7 @@ impl Image {
         (self.0[0] & STATE) >> 28
     }
     pub fn key(&self, s: Soc) -> Option<Key> {
-        let kind = s.kind(self.0[0])?;
-        let mut key = Key::default();
-        key.0[0] = self.0[0] & s.identity();
-        let n = kind.key_words();
-        key.0.get_mut(1..n)?.copy_from_slice(self.0.get(1..n)?);
-        if kind == Kind::Bridge {
-            key.0[0] &= !UDP;
-            key.0[4] &= 0xffff;
-        }
-        Some(key)
-    }
-    pub fn template(&self) -> Template {
-        let mut words = [0; 23];
-        words.copy_from_slice(&self.0[..23]);
-        Template(words)
-    }
-    pub fn prepare(s: Soc, kind: Kind, proto: u8, dst: [u8; 6], src: [u8; 6]) -> Self {
-        let mut out = Self::default();
-        let w = &mut out.0;
-        let l = kind.mac();
-        w[0] = (BOUND << 28) | ((kind as u32) << s.shift()) | if proto == 17 { UDP } else { 0 };
-        w[0] |= if s.modern() {
-            (1 << 20) | (1 << 22)
-        } else {
-            (1 << 22) | (1 << 24)
-        };
-        let mut ib2 = if s.modern() {
-            15 << 20
-        } else {
-            (31 << 18) | if s.offload > 1 { 0 } else { 63 << 12 }
-        };
-        if dst[0] & 1 != 0 {
-            ib2 |= if s.modern() { 1 << 13 } else { 1 << 8 };
-        }
-        let pad = 0xa5a5_a500 | u32::from(proto);
-        match kind {
-            Kind::Route4 => w[3] = pad,
-            Kind::Route6 => w[9] = pad,
-            Kind::Bridge => {
-                w[1] = le32(&dst);
-                w[2] = u32::from_le_bytes([dst[4], dst[5], src[0], src[1]]);
-                w[3] = u32::from_le_bytes([src[2], src[3], src[4], src[5]]);
-            }
-            _ => {}
-        }
-        w[kind.ib2()] = ib2;
-        w[l] = u32::from(if kind as u8 >= 4 { ETH_IPV6 } else { ETH_IP }) << 16;
-        w[l + 1] = be32(&dst);
-        w[l + 2] = be16(&dst) << 16;
-        w[l + 3] = be32(&src);
-        w[l + 4] = be16(&src) << 16;
-        out
-    }
-    pub fn tuple4(&mut self, kind: Kind, t: &Tuple, egress: bool) -> Result<()> {
-        let w = &mut self.0;
-        let i = match kind {
-            Kind::Napt if egress => 5,
-            Kind::Napt | Kind::Route4 | Kind::Dslite => 1,
-            Kind::Sixrd => 10,
-            _ => return Err(EINVAL),
-        };
-        w[i] = t.src[0];
-        w[i + 1] = t.dst[0];
-        if matches!(kind, Kind::Napt | Kind::Dslite) {
-            w[i + 2] = t.ports;
-        }
-        Ok(())
-    }
-    pub fn tuple6(&mut self, kind: Kind, t: &Tuple) -> Result<()> {
-        let w = &mut self.0;
-        match kind {
-            Kind::Dslite => {
-                w[4..8].copy_from_slice(&t.src);
-                w[8..12].copy_from_slice(&t.dst);
-            }
-            Kind::Route6 | Kind::Five6 | Kind::Sixrd => {
-                w[1..5].copy_from_slice(&t.src);
-                w[5..9].copy_from_slice(&t.dst);
-                if kind != Kind::Route6 {
-                    w[9] = t.ports;
-                }
-            }
-            _ => return Err(EINVAL),
-        }
-        Ok(())
-    }
-    pub fn vlan(&mut self, s: Soc, k: Kind, vid: u16) -> Result<()> {
-        let l = k.mac();
-        let layer = 1 << s.layer();
-        let tag = layer << 4;
-        let w = &mut self.0;
-        match (w[0] >> s.layer()) & 7 {
-            0 => {
-                w[0] |= layer | tag;
-                w[l] = (w[l] & 0xffff_0000) | u32::from(vid);
-            }
-            1 if w[0] & tag == 0 => {
-                w[l] = (w[l] & 0xffff_0000) | (1 << 24) | u32::from(vid);
-            }
-            1 => {
-                w[0] += layer;
-                w[l + 2] = (w[l + 2] & 0xffff_0000) | u32::from(vid);
-            }
-            _ => return Err(ENOSPC),
-        }
-        Ok(())
-    }
-    pub fn pppoe(&mut self, s: Soc, k: Kind, sid: u16) {
-        let l = k.mac();
-        let w = &mut self.0;
-        if w[0] & (7 << s.layer()) == 0 || w[0] & (16 << s.layer()) != 0 {
-            w[l] = (w[l] & 65535) | (u32::from(PPP_SES) << 16);
-        }
-        w[0] |= 8 << s.layer();
-        w[l + 4] = (w[l + 4] & 0xffff_0000) | u32::from(sid);
-    }
-    pub fn ethernet(&mut self, s: Soc, k: Kind, port: u8, dsa: Option<u8>) -> Result<()> {
-        let l = k.mac();
-        let w = &mut self.0;
-        let queue = if let Some(dp) = dsa {
-            if dp >= 8 {
-                return Err(EINVAL);
-            }
-            let layer = 1 << s.layer();
-            let tag = if w[0] & (7 * layer) == 0 {
-                w[0] |= layer;
-                0
-            } else {
-                256
-            };
-            w[0] &= !(layer << 4);
-            w[l] = (w[l] & 65535) | ((tag | (1 << dp)) << 16);
-            3 + dp
-        } else {
-            port.checked_sub(1).ok_or(EINVAL)?
-        };
-        w[k.ib2()] |=
-            (u32::from(port) << s.port()) | u32::from(queue) | if s.modern() { 256 } else { 16 };
-        Ok(())
-    }
-    pub fn wireless(&mut self, s: Soc, k: Kind, wd: &crate::classifier::Output) -> Result<()> {
-        let l = k.mac();
-        let ib = k.ib2();
-        let w = &mut self.0;
-        let port = match wd.index {
-            0 => 8,
-            1 => 9,
-            2 => 13,
-            _ => return Err(EINVAL),
-        };
-        let ring = u32::from(wd.queue) & 3;
-        let id = u32::from(wd.wcid);
-        let bss = u32::from(wd.bss);
-        if s.modern() {
-            w[ib] &= !(1 << 7);
-            w[ib] |= (ring << 17) | (1 << 19) | (port << 9);
-            if s.version == 3 {
-                w[l + 6] = id | (bss << 16);
-                w[l + 7] = u32::from(wd.amsdu != 0) << 24;
-            } else {
-                w[l + 5] = (((id & 1023) << 6) | (bss & 63)) << 16;
-            }
-        } else {
-            w[ib] &= !(63 << 12);
-            w[ib] |= (1 << 17) | (u32::from(wd.index != 0) << 16) | (3 << 5);
-            w[l + 2] = (w[l + 2] & 0xffff_0000) | (bss & 63) | ((id & 255) << 6) | (ring << 14);
-        }
-        Ok(())
+        Key::from_words(s, &self.0)
     }
     /// Inherit the bridge action only. Keep the learnt transport key.
     pub fn bridge_child(mut self, s: Soc, parent: &Template) -> Option<Self> {
@@ -354,13 +182,9 @@ impl Image {
             return None;
         }
         let l = k.mac();
-        let p = Kind::Bridge.mac();
         let mask = s.identity();
-        self.0[0] = (self.0[0] & mask) | (parent.0[0] & !mask);
-        self.0
-            .get_mut(l..l + 8)?
-            .copy_from_slice(parent.0.get(p..p + 8)?);
-        self.0[k.ib2()] = parent.0[Kind::Bridge.ib2()];
+        self.0[0] = (self.0[0] & mask) | (parent.prefix[0] & !mask);
+        parent.output(&mut self, s, k)?;
         if k == Kind::Napt {
             self.0.copy_within(1..4, 5);
         }
@@ -378,14 +202,154 @@ impl Image {
         Some(())
     }
 }
+impl Key {
+    fn from_words(s: Soc, words: &[u32]) -> Option<Self> {
+        let header = *words.first()?;
+        let kind = s.kind(header)?;
+        let mut key = Self::default();
+        key.0[0] = header & s.identity();
+        let n = kind.key_words();
+        key.0.get_mut(1..n)?.copy_from_slice(words.get(1..n)?);
+        if kind == Kind::Bridge {
+            key.0[0] &= !UDP;
+            key.0[4] &= 0xffff;
+        }
+        Some(key)
+    }
+}
 impl Template {
-    pub fn image(&self) -> Image {
+    pub fn compile(
+        s: Soc,
+        k: Kind,
+        m: &crate::classifier::Match,
+        dst: [u8; 6],
+        src: [u8; 6],
+        translated: [u32; 3],
+    ) -> Result<Self> {
+        let mut t = Self::default();
+        match k {
+            Kind::Napt => {
+                t.prefix[1..4].copy_from_slice(&[m.src[0], m.dst[0], m.ports]);
+                t.prefix[5..8].copy_from_slice(&translated);
+            }
+            Kind::Five6 => {
+                t.prefix[1..5].copy_from_slice(&m.src);
+                t.prefix[5..9].copy_from_slice(&m.dst);
+                t.prefix[9] = m.ports;
+            }
+            Kind::Bridge => t.prefix = Key::bridge(s, &m.mac, m.vid).0,
+            _ => return Err(EINVAL),
+        }
+        t.prefix[0] =
+            (BOUND << 28) | ((k as u32) << s.shift()) | if m.proto == 17 { UDP } else { 0 };
+        t.prefix[0] |= if s.modern() {
+            (1 << 20) | (1 << 22)
+        } else {
+            (1 << 22) | (1 << 24)
+        };
+        // The classifier has already rejected multicast/invalid MACs.
+        t.ib2 = if s.modern() {
+            15 << 20
+        } else {
+            (31 << 18) | if s.offload > 1 { 0 } else { 63 << 12 }
+        };
+        t.l2[0] = u32::from(if k == Kind::Five6 { ETH_IPV6 } else { ETH_IP }) << 16;
+        t.l2[1] = be32(&dst);
+        t.l2[2] = be16(&dst) << 16;
+        t.l2[3] = be32(&src);
+        t.l2[4] = be16(&src) << 16;
+        Ok(t)
+    }
+    pub fn vlan(&mut self, s: Soc, vid: u16) -> Result<()> {
+        let layer = 1 << s.layer();
+        // DSA is resolved after pushes. No special DSA-before-VLAN path.
+        match (self.prefix[0] >> s.layer()) & 7 {
+            0 => {
+                self.prefix[0] |= layer | (layer << 4);
+                self.l2[0] |= u32::from(vid);
+            }
+            1 => {
+                self.prefix[0] += layer;
+                self.l2[2] |= u32::from(vid);
+            }
+            _ => return Err(ENOSPC),
+        }
+        Ok(())
+    }
+    pub fn pppoe(&mut self, s: Soc, sid: u16) {
+        self.l2[0] = (self.l2[0] & 65535) | (u32::from(PPP_SES) << 16);
+        self.prefix[0] |= 8 << s.layer();
+        self.l2[4] |= u32::from(sid);
+    }
+    pub fn ethernet(&mut self, s: Soc, port: u8, dsa: Option<u8>) -> Result<()> {
+        let queue = if let Some(dp) = dsa {
+            if dp >= 8 {
+                return Err(EINVAL);
+            }
+            let layer = 1 << s.layer();
+            let tag = if self.prefix[0] & (7 * layer) == 0 {
+                self.prefix[0] |= layer;
+                0
+            } else {
+                256
+            };
+            self.prefix[0] &= !(layer << 4);
+            self.l2[0] = (self.l2[0] & 65535) | ((tag | (1 << dp)) << 16);
+            3 + dp
+        } else {
+            port.checked_sub(1).ok_or(EINVAL)?
+        };
+        self.ib2 |=
+            (u32::from(port) << s.port()) | u32::from(queue) | if s.modern() { 256 } else { 16 };
+        Ok(())
+    }
+    pub fn wireless(&mut self, s: Soc, wd: &crate::classifier::Output) -> Result<()> {
+        let port = match wd.index {
+            0 => 8,
+            1 => 9,
+            2 => 13,
+            _ => return Err(EINVAL),
+        };
+        let ring = u32::from(wd.queue) & 3;
+        let id = u32::from(wd.wcid);
+        let bss = u32::from(wd.bss);
+        if s.modern() {
+            self.ib2 &= !(1 << 7);
+            self.ib2 |= (ring << 17) | (1 << 19) | (port << 9);
+            if s.version == 3 {
+                self.l2[5] = id | (bss << 16);
+                self.l2[6] = u32::from(wd.amsdu != 0) << 24;
+            } else {
+                self.l2[5] = (((id & 1023) << 6) | (bss & 63)) << 16;
+            }
+        } else {
+            self.ib2 &= !(63 << 12);
+            self.ib2 |= (1 << 17) | (u32::from(wd.index != 0) << 16) | (3 << 5);
+            self.l2[2] = (self.l2[2] & 0xffff_0000) | (bss & 63) | ((id & 255) << 6) | (ring << 14);
+        }
+        Ok(())
+    }
+    fn output(&self, out: &mut Image, s: Soc, k: Kind) -> Option<()> {
+        out.0[k.ib2()] = self.ib2;
+        let pos = k.mac();
+        let l2 = out.0.get_mut(pos..pos + 8)?;
+        l2[..5].copy_from_slice(&self.l2[..5]);
+        l2[5] = if s.version == 3 { 0 } else { self.l2[5] };
+        l2[6] = if s.version == 3 { self.l2[5] } else { 0 };
+        l2[7] = self.l2[6];
+        Some(())
+    }
+    pub fn image(&self, s: Soc) -> Option<Image> {
         let mut out = Image::default();
-        out.0[..23].copy_from_slice(&self.0);
-        out
+        out.0[..10].copy_from_slice(&self.prefix);
+        self.output(&mut out, s, s.kind(self.prefix[0])?)?;
+        Some(out)
+    }
+    pub fn key(&self, s: Soc) -> Option<Key> {
+        Key::from_words(s, &self.prefix)
     }
     pub fn bridge(&self, s: Soc) -> bool {
-        s.kind(self.0[0]) == Some(Kind::Bridge)
+        s.kind(self.prefix[0]) == Some(Kind::Bridge)
     }
     pub fn matches(&self, s: Soc, key: &Key) -> bool {
         let mask = if self.bridge(s) {
@@ -393,10 +357,10 @@ impl Template {
         } else {
             s.identity()
         };
-        if (self.0[0] ^ key.0[0]) & mask != 0 {
+        if (self.prefix[0] ^ key.0[0]) & mask != 0 {
             return false;
         }
         let n = key.len(s);
-        self.0.get(1..n) == key.0.get(1..n)
+        self.prefix.get(1..n) == key.0.get(1..n)
     }
 }

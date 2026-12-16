@@ -3,7 +3,7 @@
 //! until match, rewrites, egress and engine have all been validated.
 #![forbid(unsafe_code)]
 use crate::platform::Request;
-use crate::wire::{DOT1Q, Image, Kind, Soc, Template, Tuple};
+use crate::wire::{DOT1Q, Kind, Soc, Template};
 use crate::{EINVAL, EOPNOTSUPP, Result};
 
 /// Linux delivers host-order keys and untouched mangle bytes. Layout is
@@ -120,12 +120,7 @@ pub fn compile(req: &Request<'_>, s: Soc, fallback: i32) -> Result<Plan> {
     let mut n = 0usize;
     let mut pppoe = None;
     let mut redirect = None;
-    let original = Tuple {
-        src: m.src,
-        dst: m.dst,
-        ports: m.ports,
-    };
-    let mut translated = original;
+    let mut translated = [m.src[0], m.dst[0], m.ports];
     for i in 0..m.count {
         let a = req.action(i)?;
         match a.op {
@@ -134,8 +129,8 @@ pub fn compile(req: &Request<'_>, s: Soc, fallback: i32) -> Result<Plan> {
             IPV4 if k == Kind::Napt && a.mask == 0 => {
                 let value = u32::from_be(a.value);
                 match a.offset {
-                    12 => translated.src[0] = value,
-                    16 => translated.dst[0] = value,
+                    12 => translated[0] = value,
+                    16 => translated[1] = value,
                     _ => return Err(EINVAL),
                 }
             }
@@ -143,10 +138,10 @@ pub fn compile(req: &Request<'_>, s: Soc, fallback: i32) -> Result<Plan> {
                 let value = u32::from_be(a.value);
                 match (a.offset, a.mask) {
                     (0, 0xffff) | (2, _) => {
-                        translated.ports = (translated.ports & 0xffff_0000) | (value & 65535)
+                        translated[2] = (translated[2] & 0xffff_0000) | (value & 65535)
                     }
                     (0, 0xffff_0000 | 0) => {
-                        translated.ports = (translated.ports & 65535) | (value & 0xffff_0000)
+                        translated[2] = (translated[2] & 65535) | (value & 0xffff_0000)
                     }
                     (0, _) => return Err(EOPNOTSUPP),
                     _ => return Err(EINVAL),
@@ -170,29 +165,16 @@ pub fn compile(req: &Request<'_>, s: Soc, fallback: i32) -> Result<Plan> {
     if (m.flags & PORTS != 0) == bridge {
         return Err(EOPNOTSUPP);
     }
-    let mut img = Image::prepare(s, k, m.proto, dst, src);
-    match k {
-        Kind::Napt => {
-            img.tuple4(k, &original, false)?;
-            img.tuple4(k, &translated, true)?;
-        }
-        Kind::Five6 => img.tuple6(k, &original)?,
-        Kind::Bridge => {
-            if m.flags & VLAN != 0 {
-                img.0[4] = u32::from(m.vid);
-            }
-        }
-        _ => return Err(EOPNOTSUPP),
-    }
+    let mut img = Template::compile(s, k, &m, dst, src, translated)?;
     for vid in vlans.into_iter().take(n) {
-        img.vlan(s, k, vid)?;
+        img.vlan(s, vid)?;
     }
     if let Some(sid) = pppoe {
-        img.pppoe(s, k, sid);
+        img.pppoe(s, sid);
     }
     let out = req.output(redirect.ok_or(EOPNOTSUPP)?, &dst)?;
     let wed = if out.wireless != 0 {
-        img.wireless(s, k, &out)?;
+        img.wireless(s, &out)?;
         Some(out.index)
     } else {
         let port = match out.index {
@@ -201,11 +183,11 @@ pub fn compile(req: &Request<'_>, s: Soc, fallback: i32) -> Result<Plan> {
             2 if s.modern() => 15,
             _ => return Err(EOPNOTSUPP),
         };
-        img.ethernet(s, k, port, u8::try_from(out.dsa).ok())?;
+        img.ethernet(s, port, u8::try_from(out.dsa).ok())?;
         None
     };
     Ok(Plan {
-        image: img.template(),
+        image: img,
         engine: chosen as u8,
         wed,
     })

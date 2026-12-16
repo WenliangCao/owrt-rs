@@ -3,11 +3,15 @@
 # Run only in diskless, NIC-less QEMU. Never load a module into the host.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-image=$(realpath "${PPE_IMAGE:?path to the pinned AX3000T sysupgrade file}")
+image=$(realpath "${2:-${PPE_IMAGE:?path to the pinned AX3000T sysupgrade file}}")
 module=$(realpath "${1:?path to PPE test .ko}")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
+if [[ -n ${2:-} ]]; then
+    # Called by full.sh only, for a freshly linked local kernel.
+    cp "$image" Image
+else
 case $(sha256sum "$image" | cut -d' ' -f1) in
     286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043) echo OpenWrt-25.12.6 ;;
     e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38) echo owrt-rs-v0.4.1 ;;
@@ -23,6 +27,7 @@ while chunk := sys.stdin.buffer.read(65536):
     sys.stdout.buffer.write(bytes(int(x, 16) for x in data.split()))
 sys.stdout.buffer.write(bytes(int(x, 16) for x in carry.split()))
 ' | xz --format=lzma -dc > Image
+fi
 sha256sum Image "$module"
 cp "$module" ppe_lab.ko
 "${CROSS_COMPILE:?Filogic SDK compiler prefix}gcc" -O2 -Wall -Werror -static "$here/init.c" -o init
@@ -50,5 +55,8 @@ if [[ $(grep -Fc PPE-LAB-PASS messages) != 1 ]] || ! grep -Fq PPE-LAB-UNLOADED m
     grep -Eq 'WARNING:|BUG:|Oops:|Kernel panic|Unknown symbol|PPE-LAB FAIL' messages; then
     tail -100 messages >&2
     exit 1
+fi
+if [[ -n ${3:-} ]]; then
+    grep -F "PPE-DIRECT $3 rc=0 reads=3" messages || { grep -F PPE-DIRECT messages || :; exit 1; }
 fi
 grep -E 'PPE-LAB|reboot: Power down' messages

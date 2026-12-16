@@ -66,6 +66,11 @@ pub struct Child {
     total: Counters,
 }
 
+const _: () = {
+    assert!(size_of::<Row>() <= 128);
+    assert!(size_of::<Child>() <= 64);
+};
+
 #[derive(Default)]
 #[repr(C)]
 pub struct Stats {
@@ -182,7 +187,7 @@ impl Locked<'_> {
     fn unlink(&mut self, id: u32) -> Option<Row> {
         let r = self.rows.at(id)?;
         let bucket = self.cookie_bucket(r.cookie);
-        let key = r.image.image().key(self.hw.soc())?;
+        let key = r.image.key(self.hw.soc())?;
         let pending = self.pending_bucket(&key);
         let bridge = r.image.bridge(self.hw.soc());
         self.unindex(bucket, id, true);
@@ -200,7 +205,7 @@ impl Locked<'_> {
             return Err(EBUSY);
         }
         let s = self.hw.soc();
-        let key = image.image().key(s).ok_or(EINVAL)?;
+        let key = image.key(s).ok_or(EINVAL)?;
         let b = self.pending_bucket(&key);
         let c = self.cookie_bucket(cookie);
         // Only a bridge uses replace-by-key. Destroying the old cookie
@@ -405,7 +410,10 @@ impl Locked<'_> {
             let Some(r) = self.rows.at(id) else {
                 return;
             };
-            (id, r.image.image(), false)
+            let Some(image) = r.image.image(s) else {
+                return;
+            };
+            (id, image, false)
         } else {
             if self.state.bridges == 0 {
                 return;

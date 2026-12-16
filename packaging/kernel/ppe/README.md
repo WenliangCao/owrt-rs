@@ -60,3 +60,20 @@ AX3000T 发布内核运行；不是给主机执行的 `insmod`。可再将 `PPE_
 改为仓库 v0.4.1 对照。要核对 WED 组合，给 `tests/objects.sh` 传入
 #84 已安装、PPE 尚未 stage 的全新树，并设置相应的 `PPE_LINUX`。
 普通 PR host-tests 不运行这些内核测试。
+
+## 内建 Image 和直接调用
+
+可另外运行（还需要 flex、bison、bc、OpenSSL 开发头和库，以及约 3 GiB
+独立可执行临时目录；JOBS 默认 3）：
+
+```sh
+packaging/kernel/ppe/tests/linux/full.sh /inputs/linux-6.12.112.tar.xz /inputs/openwrt-981c978e.tar.gz
+```
+
+该命令从校验过的上游归档还原所有相关 overlay 和 637 个补丁，以官方 SDK
+配置做 olddefconfig，拒绝 rustc 探测项之外的配置漂移。先构建两种实际的
+内建内核，检查符号，分别启动及运行外部差分模块。随后在**临时副本**单独
+增加只供 QEMU 使用的 [late initcall](tests/linux/direct.c)，重新构建、启动两次，
+直接调用两侧内建驱动。后两种镜像有测试代码，不能做大小对照或用于发布。
+四次都必须正常卸载、关机，最终标志 PPE-IMAGE-PAIR-PASS。
+没有生成 sysupgrade、签名、模块集合、根文件系统或物理设备启动证据。
