@@ -10,20 +10,35 @@ use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 
-type Packages = BTreeMap<String, Option<Package>>;
+#[derive(Default)]
+struct Dependencies {
+    packages: BTreeMap<String, Option<Package>>,
+    paths: BTreeMap<String, io::Result<fs::Metadata>>,
+    directories: BTreeMap<String, bool>,
+}
 
-fn filesystem(path: &str, kind: &Json) -> bool {
-    let path = std::path::Path::new(path);
-    match kind.as_str() {
-        Some("file") => path.is_file(),
-        Some("directory") => path
-            .read_dir()
-            .is_ok_and(|mut d| matches!(d.next(), Some(Ok(_)))),
-        Some("absent") => matches!(path.try_exists(), Ok(false)),
-        Some("executable") => path
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o100 != 0),
-        _ => false,
+impl Dependencies {
+    fn filesystem(&mut self, path: &str, kind: &Json) -> bool {
+        let kind = kind.as_str();
+        if kind == Some("directory") {
+            return *self.directories.entry(path.into()).or_insert_with(|| {
+                fs::read_dir(path).is_ok_and(|mut d| matches!(d.next(), Some(Ok(_))))
+            });
+        }
+        let stat = || fs::metadata(path);
+        match kind {
+            Some("file" | "executable" | "absent") => {
+                match (kind, self.paths.entry(path.into()).or_insert_with(stat)) {
+                    (Some("file"), Ok(m)) => m.is_file(),
+                    (Some("executable"), Ok(m)) => {
+                        m.is_file() && m.permissions().mode() & 0o100 != 0
+                    }
+                    (Some("absent"), Err(e)) => e.kind() == io::ErrorKind::NotFound,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
     }
 }
 
@@ -46,7 +61,7 @@ fn section(s: &Section, opts: &Json) -> bool {
     }
 }
 
-fn uci(cache: &mut Packages, name: &str, query: &Json) -> bool {
+fn uci(cache: &mut BTreeMap<String, Option<Package>>, name: &str, query: &Json) -> bool {
     let Some(package) = cache
         .entry(name.to_owned())
         .or_insert_with(|| config::load(name))
@@ -134,7 +149,7 @@ impl Node {
             access: Access::Write,
         }
     }
-    fn insert(&mut self, path: &str, spec: Json, cache: &mut Packages, acl: Option<&Json>) {
+    fn insert(&mut self, path: &str, spec: Json, cache: &mut Dependencies, acl: Option<&Json>) {
         if path.split('/').count() > 32 {
             return;
         }
@@ -155,8 +170,8 @@ impl Node {
             node = &mut node.children[i];
         }
         let deps = |key| spec.get("depends").and_then(|d| d.get(key));
-        node.ready = alternatives(deps("fs"), filesystem)
-            && alternatives(deps("uci"), |k, v| uci(cache, k, v));
+        node.ready = alternatives(deps("fs"), |k, v| cache.filesystem(k, v))
+            && alternatives(deps("uci"), |k, v| uci(&mut cache.packages, k, v));
         node.access = access(deps("acl"), acl);
         let Json::Object(mut fields) = spec else {
             node.ready = false;
@@ -186,7 +201,7 @@ impl Node {
             .map(|f| f.map(|f| f.path()))
             .collect::<io::Result<Vec<_>>>()?;
         names.sort();
-        let mut cache = Packages::new();
+        let mut cache = Dependencies::default();
         let mut remaining = 1 << 20;
         for name in names
             .into_iter()
@@ -383,7 +398,7 @@ mod tests {
     #[test]
     fn unresolved_document_retains_404_chrome_without_exposing_denied_menu_items() {
         let mut menu = Node::new("");
-        let mut packages = Packages::new();
+        let mut packages = Dependencies::default();
         menu.insert(
             "admin/status/overview",
             json::parse(
@@ -456,6 +471,38 @@ mod tests {
 
     use super::*;
     #[test]
+    fn filesystem_dependencies_share_stat_not_directory_contents() {
+        let root = std::env::temp_dir().join(format!("owrt-luci-menu-deps-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let executable = root.join("tool");
+        let alias = root.join("alias");
+        fs::write(&executable, []).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o100)).unwrap();
+        std::os::unix::fs::symlink(&executable, &alias).unwrap();
+        let tool = executable.to_str().unwrap();
+        let link = alias.to_str().unwrap();
+        let dir = root.to_str().unwrap();
+        let mut deps = Dependencies::default();
+        for path in [tool, link] {
+            assert!(deps.filesystem(path, &string("file")));
+            assert!(deps.filesystem(path, &string("executable")));
+            assert!(!deps.filesystem(path, &string("absent")));
+        }
+        assert!(deps.filesystem(dir, &string("directory")));
+        assert!(!deps.filesystem(dir, &string("executable")));
+        assert_eq!(deps.paths.len(), 3);
+        assert_eq!(deps.directories.len(), 1);
+        fs::remove_file(executable).unwrap();
+        // Changes are visible on the next menu build, never fed into ACLs.
+        assert!(!deps.filesystem(link, &string("absent")));
+        let mut fresh = Dependencies::default();
+        assert!(fresh.filesystem(link, &string("absent")));
+        assert!(!fresh.filesystem(link, &string("executable")));
+        assert_eq!(fresh.paths.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn all_groups_required_even_if_one_has_write_access() {
         let req = Json::Array(vec![string("a"), string("b")]);
         let acl = |right: &str| {
@@ -480,7 +527,7 @@ mod tests {
     #[test]
     fn aliases_keep_both_access_checks_and_never_loop() {
         let mut root = Node::new("");
-        let mut cache = Packages::new();
+        let mut cache = Dependencies::default();
         let alias = |target: &str| {
             object([(
                 "action",
@@ -518,7 +565,7 @@ mod tests {
     #[test]
     fn only_a_declared_unavailable_tab_falls_back_to_its_parent_alias() {
         let mut root = Node::new("");
-        let mut cache = Packages::new();
+        let mut cache = Dependencies::default();
         let alias = object([(
             "action",
             object([("type", string("alias")), ("path", string("fw/zones"))]),
@@ -537,7 +584,7 @@ mod tests {
         };
         root.insert("fw/custom", tab(false), &mut cache, None);
         root.insert("fw/restricted", tab(true), &mut cache, None);
-        cache.insert("wireless".to_owned(), None);
+        cache.packages.insert("wireless".to_owned(), None);
         root.insert(
             "fw/radio",
             object([
@@ -572,7 +619,7 @@ mod tests {
     #[test]
     fn inaccessible_firstchild_is_still_an_explicit_acl_denial() {
         let mut root = Node::new("");
-        let mut cache = Packages::new();
+        let mut cache = Dependencies::default();
         let locked = |action: &str| {
             object([
                 (
@@ -596,7 +643,7 @@ mod tests {
     #[test]
     fn an_explicit_child_cannot_bypass_the_parent() {
         let mut root = Node::new("");
-        let mut cache = Packages::new();
+        let mut cache = Dependencies::default();
         root.insert(
             "admin",
             object([(
