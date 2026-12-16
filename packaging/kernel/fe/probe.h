@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+int fe_os_allocate(struct platform_device *pdev, struct mtk_eth **out, u64 *phys);
+int fe_os_sram(struct mtk_eth *eth, u64 phys, bool dedicated);
+int fe_os_set_dma_masks(struct mtk_eth *eth);
+int fe_os_syscon(struct mtk_eth *eth, u32 id);
+int fe_os_irq_resource(struct mtk_eth *eth, u32 id, bool named);
+void fe_os_irq_number(struct mtk_eth *eth, u32 id, int irq);
+int fe_os_clock_acquire(struct mtk_eth *eth, u32 id, bool required);
+struct device_node *fe_os_next_mac(struct mtk_eth *eth, struct device_node *prev);
+int fe_os_napi_alloc(struct mtk_eth *eth);
+void fe_os_napi_free(struct mtk_eth *eth);
+int fe_os_irq_claim(struct mtk_eth *eth, u32 id);
+void fe_os_irq_drop(struct mtk_eth *eth, u32 id);
+bool fe_os_bind_ppe(struct mtk_eth *eth, u32 id, u32 offset);
+bool fe_os_ppe_owns_table(void);
+bool fe_os_has_table(struct mtk_eth *eth, u32 id);
+void fe_os_table_drop(struct mtk_eth *eth);
+int fe_os_publish(struct mtk_eth *eth, struct net_device *dev);
+void fe_os_driver_data(struct platform_device *pdev, struct mtk_eth *eth);
+struct mtk_eth *fe_os_bound(struct platform_device *pdev);
+bool fe_os_offer_wed(struct mtk_eth *eth, u32 id, u32 offset, u64 phys);
+void fe_os_withdraw_wed(struct mtk_eth *eth);
+void fe_os_stop_work(struct mtk_eth *eth);
+void fe_os_unpublish(struct net_device *dev, bool notifier);
+void fe_os_forget_mac(struct mtk_eth *eth, u32 id);

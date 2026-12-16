@@ -1,0 +1,1048 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Shared TX descriptor publication/reclaim for QDMA and PDMA.
+use crate::Ptr;
+use core::{
+    ffi::c_void,
+    mem::MaybeUninit,
+    ptr::{null_mut, read_volatile, write_volatile},
+};
+
+const GSO: u32 = 1;
+const FRAGLIST: u32 = 2;
+const TCP4: u32 = 4;
+const TCP: u32 = 12;
+const CSUM: u32 = 16;
+const VLAN: u32 = 32;
+const ENCAP: u32 = 64;
+const LS0: u32 = 1 << 30;
+const LS1: u32 = 1 << 14;
+const OWN_CPU: u32 = 1 << 31;
+const DUMMY: Ptr = 0xffff_ffffusize as Ptr;
+const NOMEM: i32 = -12;
+const BUSY: i32 = -16;
+
+#[repr(C)]
+struct Ring {
+    base: Ptr,
+    pdma: Ptr,
+    physical: u64,
+    size: u32,
+    shift: u32,
+    max_len: u32,
+    len_shift: u32,
+    version: u32,
+    qdma: u32,
+    address64: u32,
+    ctx: u32,
+    crx: u32,
+    drx: u32,
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Packet {
+    next: Ptr,
+    children: Ptr,
+    head: u32,
+    count: u32,
+    queue: u32,
+    flags: u32,
+    vlan: u32,
+    len: u32,
+}
+
+#[repr(C)]
+struct Slot {
+    data: Ptr,
+    kind: u32,
+    mac: u32,
+}
+
+#[repr(C, align(8))]
+struct Bulk([MaybeUninit<u8>; 256]);
+
+unsafe extern "C" {
+    fn mtk_r32(eth: Ptr, reg: u32) -> u32;
+    fn mtk_w32(eth: Ptr, value: u32, reg: u32);
+    fn fe_os_tx_ring(eth: Ptr, ring: *mut Ring);
+    fn fe_os_tx_packet(skb: Ptr, packet: *mut Packet);
+    fn fe_os_tx_dev(dev: Ptr, eth: *mut Ptr, id: *mut u32, dsa: *mut u32, queues: *mut u32);
+    fn fe_os_tx_frag_size(skb: Ptr, i: u32) -> u32;
+    fn fe_os_tx_lock(eth: Ptr);
+    fn fe_os_tx_unlock(eth: Ptr);
+    fn fe_os_tx_active(eth: Ptr, mac: u32) -> bool;
+    fn fe_os_tx_space(eth: Ptr) -> u32;
+    fn fe_os_tx_threshold(eth: Ptr) -> u32;
+    fn fe_os_tx_stop(dev: Ptr);
+    fn fe_os_tx_vlan_needs_push(skb: Ptr) -> bool;
+    fn fe_os_tx_vlan_push(skb: Ptr) -> Ptr;
+    fn fe_os_tx_drop(dev: Ptr, skb: Ptr);
+    fn fe_os_tx_tcp_headers(skb: Ptr) -> u32;
+    fn fe_os_tx_page_len(skb: Ptr) -> u32;
+    fn fe_os_tx_gso_size(skb: Ptr) -> u32;
+    fn fe_os_tx_mss(skb: Ptr) -> bool;
+    fn fe_os_tx_segment(dev: Ptr, skb: *mut Ptr) -> bool;
+    fn fe_os_tx_linearize(skb: Ptr) -> bool;
+    fn fe_os_tx_unlink(skb: Ptr);
+    fn fe_os_tx_queue(skb: Ptr) -> u32;
+    fn fe_os_tx_full_log(eth: Ptr, dev: Ptr);
+    fn fe_os_tx_gso_log(eth: Ptr, dev: Ptr);
+    fn fe_os_tx_next(eth: Ptr) -> Ptr;
+    fn fe_os_tx_last(eth: Ptr) -> Ptr;
+    fn fe_os_tx_buf(eth: Ptr, idx: u32) -> Ptr;
+    fn fe_os_tx_clear(buf: Ptr);
+    fn fe_os_tx_dma_rmb();
+    fn fe_os_tx_record(buf: Ptr, addr: u64, len: u32, second: bool);
+    fn fe_os_tx_mark(buf: Ptr, data: Ptr, kind: u32, mac: u32);
+    fn fe_os_tx_slot(buf: Ptr, slot: *mut Slot);
+    fn fe_os_tx_release_map(eth: Ptr, buf: Ptr, second: bool);
+    fn fe_os_tx_return_skb(skb: Ptr, napi: bool);
+    fn fe_os_tx_return_xdp(frame: Ptr, bulk: Ptr);
+    fn fe_os_tx_map_skb(
+        eth: Ptr,
+        skb: Ptr,
+        frag: i32,
+        offset: i32,
+        len: u32,
+        addr: *mut u64,
+    ) -> bool;
+    fn fe_os_tx_publish(eth: Ptr, next: Ptr, count: u32);
+    fn fe_os_tx_sent(dev: Ptr, skb: Ptr, queue: u32, len: u32) -> bool;
+    fn fe_os_tx_rewrite_head(skb: Ptr, curr: Ptr, header: u32, v4: bool) -> bool;
+    fn fe_os_tx_rewrite_length(skb: Ptr, v4: bool);
+    fn fe_os_tx_xdp_count(f: Ptr) -> u32;
+    fn fe_os_tx_xdp_size(f: Ptr, frag: i32) -> u32;
+    fn fe_os_tx_map_xdp(
+        eth: Ptr,
+        f: Ptr,
+        frag: i32,
+        len: u32,
+        new_map: bool,
+        addr: *mut u64,
+    ) -> bool;
+    fn fe_os_tx_xdp_stats(dev: Ptr, done: i32, failed: i32);
+    fn fe_os_tx_bulk_init(b: Ptr);
+    fn fe_os_tx_bulk_flush(b: Ptr);
+    fn fe_os_tx_cursor(eth: Ptr, qdma: bool) -> u32;
+    fn fe_os_tx_set_cursor(eth: Ptr, qdma: bool, value: u32);
+    fn fe_os_tx_reclaim(eth: Ptr, desc: Ptr);
+    fn fe_os_tx_complete(eth: Ptr, skb: Ptr, mac: u32, bytes: *mut u32) -> Ptr;
+    fn fe_os_tx_bql(q: Ptr, count: u32, bytes: u32);
+    fn fe_os_tx_dim(eth: Ptr);
+    fn fe_os_tx_netdev(eth: Ptr, index: u32) -> Ptr;
+    fn fe_os_tx_stopped(dev: Ptr) -> bool;
+    fn fe_os_tx_wake(dev: Ptr);
+}
+
+/// An index always addresses an entry within the software TX ring.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Index(u32);
+
+impl Ring {
+    fn index(&self, offset: usize) -> Option<Index> {
+        let n = offset >> self.shift;
+        if offset & ((1 << self.shift) - 1) != 0 || n >= self.size as usize {
+            return None;
+        }
+        Some(Index(n as u32))
+    }
+    fn at(&self, idx: Index) -> Ptr {
+        self.base.wrapping_byte_add((idx.0 as usize) << self.shift)
+    }
+    fn physical_index(&self, addr: u32) -> Option<Index> {
+        self.index(addr.wrapping_sub(self.physical as u32) as usize)
+    }
+    fn pointer_index(&self, p: Ptr) -> Option<Index> {
+        self.index((p as usize).wrapping_sub(self.base as usize))
+    }
+    fn advance(&self, idx: Index) -> Index {
+        Index(if idx.0 + 1 == self.size { 0 } else { idx.0 + 1 })
+    }
+    // SAFETY: base/index identify a live coherent descriptor; w is a word in its stride.
+    unsafe fn read(&self, idx: Index, w: usize) -> u32 {
+        unsafe { read_volatile(self.at(idx).cast::<u32>().add(w)) }
+    }
+    // SAFETY: caller owns this slot, which has not been published to DMA.
+    unsafe fn write(&self, idx: Index, w: usize, v: u32) {
+        unsafe { write_volatile(self.at(idx).cast::<u32>().add(w), v) }
+    }
+    // SAFETY: the PDMA shadow ring has 16-byte entries and exists only when qdma == 0.
+    unsafe fn pdma_word(&self, idx: Index, w: usize) -> *mut u32 {
+        unsafe { self.pdma.cast::<u32>().add(idx.0 as usize * 4 + w) }
+    }
+}
+
+fn descriptor(
+    ring: &Ring,
+    mac: u32,
+    dsa: bool,
+    queue: u32,
+    addr: u64,
+    len: u32,
+    flags: u32,
+    last: bool,
+) -> [u32; 6] {
+    let count = (len & ring.max_len) << ring.len_shift;
+    let end = if last { LS0 } else { 0 };
+    if ring.version <= 1 {
+        return [
+            count | end | 1 << 14 | (queue & 15),
+            ((mac + 1) << 25)
+                | if flags & GSO != 0 { 1 << 28 } else { 0 }
+                | if flags & CSUM != 0 { 7 << 29 } else { 0 }
+                | if flags & VLAN != 0 {
+                    (1 << 16) | (flags >> 16)
+                } else {
+                    0
+                },
+            0,
+            0,
+            0,
+            0,
+        ];
+    }
+    let port = if mac == 2 { 15 } else { mac + 1 };
+    [
+        count
+            | end
+            | if ring.address64 != 0 {
+                (addr >> 32) as u32 & 15
+            } else {
+                0
+            },
+        (port << 8) | (1 << 30) | ((queue & 63) << 16),
+        (if flags & GSO != 0 { 1 << 31 } else { 0 })
+            | if flags & CSUM != 0 { 7 << 28 } else { 0 }
+            | if dsa && ring.version > 2 && flags & 128 != 0 {
+                1 << 27
+            } else {
+                0
+            },
+        if flags & VLAN != 0 {
+            (1 << 16) | (flags >> 16)
+        } else {
+            0
+        },
+        0,
+        0,
+    ]
+}
+
+struct Dev {
+    eth: Ptr,
+    mac: u32,
+    dsa: bool,
+    queues: u32,
+}
+impl Dev {
+    // SAFETY: dev is a live net_device registered by this driver.
+    unsafe fn from(dev: Ptr) -> Self {
+        let (mut eth, mut mac, mut dsa, mut queues) = (null_mut(), 0, 0, 0);
+        unsafe { fe_os_tx_dev(dev, &mut eth, &mut mac, &mut dsa, &mut queues) };
+        Self {
+            eth,
+            mac,
+            dsa: dsa != 0,
+            queues,
+        }
+    }
+}
+
+unsafe fn ring(eth: Ptr) -> Ring {
+    let mut r = MaybeUninit::uninit();
+    // SAFETY: the C snapshot fully initializes r for the live Ethernet device.
+    unsafe {
+        fe_os_tx_ring(eth, r.as_mut_ptr());
+        r.assume_init()
+    }
+}
+unsafe fn packet(skb: Ptr) -> Packet {
+    let mut p = MaybeUninit::uninit();
+    // SAFETY: the C snapshot fully initializes p from a live skb.
+    unsafe {
+        fe_os_tx_packet(skb, p.as_mut_ptr());
+        p.assume_init()
+    }
+}
+unsafe fn slot(buf: Ptr) -> Slot {
+    let mut s = MaybeUninit::uninit();
+    // SAFETY: caller acquired this metadata slot from the running ring.
+    unsafe {
+        fe_os_tx_slot(buf, s.as_mut_ptr());
+        s.assume_init()
+    }
+}
+
+struct Lock(Ptr);
+impl Lock {
+    unsafe fn acquire(eth: Ptr) -> Self {
+        // SAFETY: eth is live and no caller already holds page_lock.
+        unsafe { fe_os_tx_lock(eth) };
+        Self(eth)
+    }
+}
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // SAFETY: exactly balances acquire on the same thread.
+        unsafe { fe_os_tx_unlock(self.0) };
+    }
+}
+
+struct Transaction<'a> {
+    eth: Ptr,
+    r: &'a Ring,
+    start: Index,
+    tail: Index,
+    buf: Ptr,
+    descriptors: u32,
+    part: u8,
+    committed: bool,
+}
+impl<'a> Transaction<'a> {
+    // SAFETY: TX lock held and ring initialized; no descriptor is published until commit.
+    unsafe fn new(eth: Ptr, r: &'a Ring) -> Option<Self> {
+        unsafe {
+            let start = r.pointer_index(fe_os_tx_next(eth))?;
+            if r.at(start) == fe_os_tx_last(eth) {
+                return None;
+            }
+            let buf = fe_os_tx_buf(eth, start.0);
+            fe_os_tx_clear(buf);
+            Some(Self {
+                eth,
+                r,
+                start,
+                tail: start,
+                buf,
+                descriptors: 1,
+                part: 0,
+                committed: false,
+            })
+        }
+    }
+
+    // Reserve the destination before mapping so any failed reservation owns no new DMA map.
+    unsafe fn reserve(&mut self) -> Option<()> {
+        if self.part < if self.r.qdma != 0 { 1 } else { 2 } {
+            return Some(());
+        }
+        unsafe {
+            let next = self.r.physical_index(self.r.read(self.tail, 1))?;
+            if self.r.at(next) == fe_os_tx_last(self.eth) || self.descriptors >= self.r.size - 1 {
+                return None;
+            }
+            self.tail = next;
+            self.buf = fe_os_tx_buf(self.eth, next.0);
+            fe_os_tx_clear(self.buf);
+            self.descriptors += 1;
+            self.part = 0;
+            Some(())
+        }
+    }
+
+    unsafe fn add(
+        &mut self,
+        dev: &Dev,
+        queue: u32,
+        addr: u64,
+        len: u32,
+        flags: u32,
+        last: bool,
+        mapped: bool,
+    ) {
+        // SAFETY: reserve gave this transaction exclusive ownership of the tail.
+        unsafe {
+            self.r.write(self.tail, 0, addr as u32);
+            let d = descriptor(self.r, dev.mac, dev.dsa, queue, addr, len, flags, last);
+            let words = if self.r.version > 1 { &d[..] } else { &d[..2] };
+            for (i, &word) in words.iter().enumerate() {
+                self.r.write(self.tail, 2 + i, word);
+            }
+            if self.r.qdma == 0 {
+                let w = self.r.pdma_word(self.tail, 1);
+                if self.part == 0 {
+                    write_volatile(self.r.pdma_word(self.tail, 0), addr as u32);
+                    write_volatile(
+                        w,
+                        ((len & self.r.max_len) << self.r.len_shift) | if last { LS0 } else { 0 },
+                    );
+                } else {
+                    write_volatile(self.r.pdma_word(self.tail, 2), addr as u32);
+                    write_volatile(
+                        w,
+                        read_volatile(w) | (len & self.r.max_len) | if last { LS1 } else { 0 },
+                    );
+                }
+            }
+            if mapped {
+                fe_os_tx_record(self.buf, addr, len, self.part != 0);
+            }
+            fe_os_tx_mark(self.buf, DUMMY, 0, dev.mac);
+            self.part += 1;
+            if last && self.r.qdma == 0 {
+                self.part = 2;
+            }
+        }
+    }
+
+    // The packet/frame changes owners only after we have validated the next head.
+    unsafe fn commit(
+        &mut self,
+        dev: &Dev,
+        ndev: Ptr,
+        data: Ptr,
+        kind: u32,
+        q: u32,
+        bytes: u32,
+    ) -> Option<()> {
+        unsafe {
+            let next_phys = self.r.read(self.tail, 1);
+            let next = self.r.physical_index(next_phys)?;
+            if self.part == 0 {
+                return None;
+            }
+            fe_os_tx_mark(self.buf, data, kind, dev.mac);
+            let kick = kind != 0 || fe_os_tx_sent(ndev, data, q, bytes);
+            fe_os_tx_publish(self.eth, self.r.at(next), self.descriptors);
+            self.committed = true;
+            if self.r.qdma == 0 {
+                mtk_w32(self.eth, self.r.advance(self.tail).0, self.r.ctx);
+            } else if kick {
+                mtk_w32(self.eth, next_phys, self.r.ctx);
+            }
+            Some(())
+        }
+    }
+}
+
+impl Drop for Transaction<'_> {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let mut i = self.start;
+        // SAFETY: these slots were acquired and never published. Include failing tail.
+        unsafe {
+            for _ in 0..self.descriptors {
+                mtk_tx_unmap(self.eth, fe_os_tx_buf(self.eth, i.0), null_mut(), false);
+                self.r.write(i, 2, LS0 | OWN_CPU);
+                if self.r.qdma == 0 {
+                    write_volatile(self.r.pdma_word(i, 1), LS0 | OWN_CPU);
+                }
+                if i == self.tail {
+                    break;
+                }
+                let Some(next) = self.r.physical_index(self.r.read(i, 1)) else {
+                    break;
+                };
+                i = next;
+            }
+        }
+    }
+}
+
+// Linux bounds frags by MAX_SKB_FRAGS. Bound recursion separately so a rare
+// nested frag_list cannot exhaust the kernel stack during admission.
+unsafe fn inspect(skb: Ptr, r: &Ring, depth: u8, inspect_frag_sizes: bool) -> Option<(u32, bool)> {
+    if depth == 8 {
+        return None;
+    }
+    unsafe {
+        let p = packet(skb);
+        let mut count = 1u32;
+        let mut small = p.head < 16;
+        if inspect_frag_sizes || p.flags & GSO != 0 {
+            for i in 0..p.count {
+                let size = fe_os_tx_frag_size(skb, i);
+                small |= size < 16;
+                count = count.checked_add(if p.flags & GSO != 0 {
+                    size.div_ceil(core::num::NonZeroU32::new(r.max_len)?.get())
+                } else {
+                    1
+                })?;
+            }
+        } else {
+            count += p.count;
+        }
+        let mut child = p.children;
+        while !child.is_null() {
+            let (n, has_small) = inspect(child, r, depth + 1, inspect_frag_sizes)?;
+            count = count.checked_add(n + 1)?;
+            if count > r.size {
+                return None;
+            }
+            small |= has_small;
+            child = packet(child).next;
+        }
+        Some((count, small))
+    }
+}
+
+// SAFETY: owns skb, holds page_lock, valid initialized ring. On failure
+// Transaction returns every successful mapping without consuming the skb.
+unsafe fn submit_skb(
+    skb: Ptr,
+    ndev: Ptr,
+    dev: &Dev,
+    r: &Ring,
+    tso: bool,
+    header: u32,
+) -> Option<()> {
+    unsafe {
+        let top = packet(skb);
+        let fraglist = top.flags & FRAGLIST != 0;
+        let v4 = top.flags & TCP4 != 0;
+        let mut current = skb;
+        let mut child = top.children;
+        let mut t = Transaction::new(dev.eth, r)?;
+        let mut p = top;
+        loop {
+            let mut size = p.head;
+            let mut offset = 0i32;
+            let mut flags = 0;
+            if current == skb || fraglist {
+                flags = 128 | (p.flags & CSUM) | (top.flags & VLAN) | (top.vlan << 16);
+                if tso {
+                    flags |= GSO | CSUM;
+                }
+                if current != skb {
+                    if !fe_os_tx_rewrite_head(skb, current, header, v4) {
+                        return None;
+                    }
+                    offset = -(header as i32);
+                    size = size.checked_add(header)?;
+                } else if !child.is_null() && fraglist {
+                    fe_os_tx_rewrite_length(skb, v4);
+                }
+            }
+
+            for frag in -1..p.count as i32 {
+                if frag >= 0 {
+                    size = fe_os_tx_frag_size(current, frag as u32);
+                    offset = 0;
+                    flags = 0;
+                }
+                while size != 0 {
+                    t.reserve()?;
+                    let len = size.min(r.max_len);
+                    let mut addr = 0;
+                    if !fe_os_tx_map_skb(dev.eth, current, frag, offset, len, &mut addr) {
+                        return None;
+                    }
+                    size -= len;
+                    offset += len as i32;
+                    let last =
+                        size == 0 && frag + 1 == p.count as i32 && (fraglist || child.is_null());
+                    t.add(dev, top.queue, addr, len, flags, last, true);
+                }
+            }
+
+            if child.is_null() {
+                break;
+            }
+            current = child;
+            p = packet(child);
+            child = p.next;
+        }
+        t.commit(dev, ndev, skb, 0, top.queue, top.len)
+    }
+}
+
+/// # Safety
+/// Linux supplies a live skb and registered netdev; successful return consumes skb,
+/// while NETDEV_TX_BUSY leaves the original skb owned by the networking stack.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mtk_start_xmit(mut skb: Ptr, ndev: Ptr) -> i32 {
+    unsafe {
+        let dev = Dev::from(ndev);
+        let guard = Lock::acquire(dev.eth);
+        if !fe_os_tx_active(dev.eth, dev.mac) {
+            drop(guard);
+            fe_os_tx_drop(ndev, skb);
+            return 0;
+        }
+        let r = ring(dev.eth);
+        if r.size < 2 || r.max_len == 0 {
+            drop(guard);
+            fe_os_tx_drop(ndev, skb);
+            return 0;
+        }
+        let Some((required, _)) = inspect(skb, &r, 0, false) else {
+            drop(guard);
+            fe_os_tx_drop(ndev, skb);
+            return 0;
+        };
+        if fe_os_tx_space(dev.eth) <= required {
+            fe_os_tx_stop(ndev);
+            fe_os_tx_full_log(dev.eth, ndev);
+            return 16;
+        }
+        if packet(skb).flags & VLAN != 0 && fe_os_tx_vlan_needs_push(skb) {
+            skb = fe_os_tx_vlan_push(skb);
+            if skb.is_null() {
+                fe_os_tx_drop(ndev, skb);
+                return 0;
+            }
+        }
+        let p = packet(skb);
+        let mut tso = false;
+        let mut header = 0;
+        if p.flags & GSO != 0 {
+            header = fe_os_tx_tcp_headers(skb);
+            let small = r.version == 1 && inspect(skb, &r, 0, true).is_none_or(|(_, s)| s);
+            let invalid_fraglist = p.flags & FRAGLIST != 0
+                && (p.flags & ENCAP != 0
+                    || fe_os_tx_page_len(skb).checked_sub(header) != Some(fe_os_tx_gso_size(skb))
+                    || p.head <= header);
+            if small || invalid_fraglist {
+                if !fe_os_tx_segment(ndev, &mut skb) {
+                    drop(guard);
+                    fe_os_tx_drop(ndev, skb);
+                    return 0;
+                }
+            } else if p.flags & FRAGLIST == 0 && p.flags & TCP != 0 {
+                tso = true;
+                if !fe_os_tx_mss(skb) {
+                    fe_os_tx_gso_log(dev.eth, ndev);
+                    drop(guard);
+                    fe_os_tx_drop(ndev, skb);
+                    return 0;
+                }
+            }
+        }
+        while !skb.is_null() {
+            let next = packet(skb).next;
+            fe_os_tx_unlink(skb);
+            let need_linear =
+                r.version == 1 && inspect(skb, &r, 0, true).is_none_or(|(_, small)| small);
+            if (need_linear && !fe_os_tx_linearize(skb))
+                || submit_skb(skb, ndev, &dev, &r, tso, header).is_none()
+            {
+                fe_os_tx_drop(ndev, skb);
+            }
+            skb = next;
+        }
+        if fe_os_tx_space(dev.eth) <= fe_os_tx_threshold(dev.eth) {
+            fe_os_tx_stop(ndev);
+        }
+        0
+    }
+}
+
+/// # Safety
+/// Linux supplies a registered device and a live, borrowed skb.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mtk_select_queue(ndev: Ptr, skb: Ptr, _sub: Ptr) -> u16 {
+    unsafe {
+        let dev = Dev::from(ndev);
+        let q = if dev.dsa {
+            fe_os_tx_queue(skb) + 3
+        } else {
+            dev.mac
+        };
+        if q < dev.queues { q as u16 } else { 0 }
+    }
+}
+
+/// # Safety
+/// Frame remains live until ownership transfers. RX callers must supply frames
+/// whose pages belong to this device's bidirectionally mapped page pool.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mtk_xdp_submit_frame(
+    eth: Ptr,
+    frame: Ptr,
+    ndev: Ptr,
+    mapped: bool,
+) -> i32 {
+    unsafe {
+        let dev = Dev::from(ndev);
+        let count = fe_os_tx_xdp_count(frame);
+        let _guard = Lock::acquire(eth);
+        if !fe_os_tx_active(eth, dev.mac) {
+            return BUSY;
+        }
+        let r = ring(eth);
+        if r.size < 2 || fe_os_tx_space(eth) <= 1 + count {
+            return BUSY;
+        }
+        let Some(mut t) = Transaction::new(eth, &r) else {
+            return NOMEM;
+        };
+        for frag in -1..count as i32 {
+            if t.reserve().is_none() {
+                return NOMEM;
+            }
+            let len = fe_os_tx_xdp_size(frame, frag);
+            let mut addr = 0;
+            if len > r.max_len || !fe_os_tx_map_xdp(eth, frame, frag, len, mapped, &mut addr) {
+                return NOMEM;
+            }
+            t.add(
+                &dev,
+                dev.mac,
+                addr,
+                len,
+                if frag < 0 { 128 } else { 0 },
+                frag + 1 == count as i32,
+                mapped,
+            );
+        }
+        if t.commit(&dev, ndev, frame, if mapped { 2 } else { 1 }, dev.mac, 0)
+            .is_some()
+        {
+            0
+        } else {
+            NOMEM
+        }
+    }
+}
+
+/// # Safety
+/// Linux provides num valid frame pointers in frames. Only the returned prefix
+/// transfers to the driver.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mtk_xdp_xmit(
+    ndev: Ptr,
+    num: i32,
+    frames: *const Ptr,
+    flags: u32,
+) -> i32 {
+    if flags & !1 != 0 || num < 0 {
+        return -22;
+    }
+    unsafe {
+        let dev = Dev::from(ndev);
+        let mut done = 0;
+        while done < num {
+            if mtk_xdp_submit_frame(dev.eth, *frames.add(done as usize), ndev, true) != 0 {
+                break;
+            }
+            done += 1;
+        }
+        fe_os_tx_xdp_stats(ndev, done, num - done);
+        done
+    }
+}
+
+/// # Safety
+/// Slot is exclusively owned by caller: unpublished, reclaimed by TX NAPI, or
+/// drained with DMA stopped. Bulk must be initialized whenever non-null.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mtk_tx_unmap(eth: Ptr, buf: Ptr, bulk: Ptr, napi: bool) {
+    unsafe {
+        fe_os_tx_release_map(eth, buf, false);
+        fe_os_tx_release_map(eth, buf, true);
+        let s = slot(buf);
+        if !s.data.is_null() && s.data != DUMMY {
+            if s.kind == 0 {
+                fe_os_tx_return_skb(s.data, napi);
+            } else {
+                // TX NAPI is not the page pool's RX NAPI. The generic
+                // bulk API checks locality before lockless recycling.
+                fe_os_tx_return_xdp(s.data, bulk);
+            }
+        }
+        fe_os_tx_mark(buf, null_mut(), 0, 0);
+    }
+}
+
+struct Completions {
+    queue: Ptr,
+    packets: u32,
+    bytes: u32,
+    total_skb: i32,
+}
+impl Completions {
+    unsafe fn push(&mut self, eth: Ptr, skb: Ptr, mac: u32) {
+        unsafe {
+            let mut bytes = 0;
+            let q = fe_os_tx_complete(eth, skb, mac, &mut bytes);
+            self.total_skb += 1;
+            if q.is_null() {
+                return;
+            }
+            if self.queue != q {
+                self.flush();
+                self.queue = q;
+                self.packets = 0;
+                self.bytes = 0;
+            }
+            self.packets += 1;
+            self.bytes = self.bytes.wrapping_add(bytes);
+        }
+    }
+
+    unsafe fn flush(&self) {
+        if !self.queue.is_null() {
+            // SAFETY: queue belongs to the live skb netdev and remains stable through the poll.
+            unsafe { fe_os_tx_bql(self.queue, self.packets, self.bytes) };
+        }
+    }
+}
+
+/// # Safety
+/// Only the TX NAPI poller can reclaim a running ring; it shares descriptor
+/// publication with the producer via device ownership and free-count ordering.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mtk_poll_tx(eth: Ptr, mut budget: i32) -> i32 {
+    unsafe {
+        let r = ring(eth);
+        let qdma = r.qdma != 0;
+        let producer = mtk_r32(eth, r.drx);
+        let mut cursor = fe_os_tx_cursor(eth, qdma);
+        let mut completion = Completions {
+            queue: null_mut(),
+            packets: 0,
+            bytes: 0,
+            total_skb: 0,
+        };
+        let mut bulk = Bulk([MaybeUninit::uninit(); 256]);
+        let bulk_ptr = (&mut bulk as *mut Bulk).cast::<c_void>();
+        fe_os_tx_bulk_init(bulk_ptr);
+        // Bound processed slots even if hardware reports an invalid/cyclic pointer.
+        for _ in 0..r.size {
+            if cursor == producer || budget <= 0 {
+                break;
+            }
+            let (idx, next);
+            if qdma {
+                let Some(prev) = r.physical_index(cursor) else {
+                    break;
+                };
+                next = r.read(prev, 1);
+                let Some(i) = r.physical_index(next) else {
+                    break;
+                };
+                idx = i;
+                if r.read(idx, 2) & OWN_CPU == 0 {
+                    break;
+                }
+            } else {
+                if cursor >= r.size {
+                    break;
+                }
+                idx = Index(cursor);
+                next = r.advance(idx).0;
+            }
+            // The DMA producer cursor / descriptor ownership must be
+            // observed before reading the CPU-owned slot. This complements
+            // wmb() before the transmit doorbell.
+            fe_os_tx_dma_rmb();
+            let b = fe_os_tx_buf(eth, idx.0);
+            let s = slot(b);
+            if s.data.is_null() {
+                break;
+            }
+            if s.data != DUMMY {
+                if s.kind == 0 {
+                    completion.push(eth, s.data, if qdma { s.mac } else { 0 });
+                }
+                budget -= 1;
+            }
+            mtk_tx_unmap(eth, b, bulk_ptr, true);
+            fe_os_tx_reclaim(eth, r.at(idx));
+            cursor = next;
+        }
+        fe_os_tx_bulk_flush(bulk_ptr);
+        fe_os_tx_set_cursor(eth, qdma, cursor);
+        if qdma {
+            mtk_w32(eth, cursor, r.crx);
+        }
+        completion.flush();
+        fe_os_tx_dim(eth);
+        if fe_os_tx_space(eth) > fe_os_tx_threshold(eth) {
+            let devs = [
+                fe_os_tx_netdev(eth, 0),
+                fe_os_tx_netdev(eth, 1),
+                fe_os_tx_netdev(eth, 2),
+            ];
+            if devs
+                .iter()
+                .copied()
+                .any(|d| !d.is_null() && fe_os_tx_stopped(d))
+            {
+                for d in devs.into_iter().filter(|d| !d.is_null()) {
+                    fe_os_tx_wake(d);
+                }
+            }
+        }
+        completion.total_skb
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ring_fixture(version: u32, qdma: bool) -> Ring {
+        Ring {
+            base: null_mut(),
+            pdma: null_mut(),
+            physical: 0xffff_ffc0,
+            size: 8,
+            shift: if version > 1 { 5 } else { 4 },
+            max_len: if version > 1 { 0xffff } else { 0x3fff },
+            len_shift: if version > 1 { 8 } else { 16 },
+            version,
+            qdma: qdma as u32,
+            address64: (version > 2) as u32,
+            ctx: 0,
+            crx: 0,
+            drx: 0,
+        }
+    }
+
+    #[test]
+    fn address_validation_checks_width_alignment_and_index() {
+        let r = ring_fixture(2, true);
+        assert!(r.physical_index(0xffff_ffc0) == Some(Index(0)));
+        assert!(r.physical_index(0xffff_ffdf).is_none());
+        assert!(r.physical_index(0xffff_ffa0).is_none());
+        assert!(r.physical_index(0) == Some(Index(2)));
+        assert!(r.physical_index(0xc0).is_none());
+        assert!(r.advance(Index(7)) == Index(0));
+    }
+
+    #[test]
+    fn v1_descriptor_known_words() {
+        let r = ring_fixture(1, false);
+        assert_eq!(
+            descriptor(
+                &r,
+                1,
+                true,
+                17,
+                0xdeadbeef,
+                1500,
+                GSO | CSUM | VLAN | (0x1234 << 16),
+                true
+            ),
+            [0x45dc4001, 0xf4011234, 0, 0, 0, 0],
+        );
+    }
+
+    #[test]
+    fn v2_and_v3_descriptor_known_words() {
+        let r = ring_fixture(2, true);
+        assert_eq!(
+            descriptor(
+                &r,
+                0,
+                true,
+                18,
+                0xdeadbeef,
+                1500,
+                128 | CSUM | VLAN | (0x321 << 16),
+                false
+            ),
+            [0x0005dc00, 0x40120100, 0x70000000, 0x10321, 0, 0],
+        );
+        let r = ring_fixture(3, true);
+        assert_eq!(
+            descriptor(
+                &r,
+                2,
+                true,
+                63,
+                0x000b_dead_beef,
+                65535,
+                128 | GSO | CSUM,
+                true
+            ),
+            [0x40ffff0b, 0x403f0f00, 0xf8000000, 0, 0, 0],
+        );
+        assert_eq!(
+            descriptor(&r, 2, true, 63, 0x000b_dead_beef, 1, 0, true),
+            [0x4000010b, 0x403f0f00, 0, 0, 0, 0],
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/tx-ownership.rs"]
+mod ownership;
+
+#[cfg(all(test, fe_tx_reference))]
+mod reference {
+    use super::*;
+    unsafe extern "C" {
+        fn tx_reference(
+            out: *mut u32,
+            version: u32,
+            max_len: u32,
+            len_shift: u32,
+            address64: u32,
+            mac: u32,
+            dsa: u32,
+            qid: u32,
+            addr: u64,
+            len: u32,
+            flags: u32,
+            last: u32,
+        );
+    }
+
+    #[test]
+    fn exact_stock_descriptor_encoders() {
+        let mut random = 0x7d36_a98e_10c6_40a1u64;
+        for version in 1..=3 {
+            for _ in 0..8192 {
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let mac = ((random >> 60) % 3) as u32;
+                let dsa = random >> 59 & 1 != 0;
+                let qid = (random >> 52 & 63) as u32;
+                let addr = random & 0x000f_ffff_ffff;
+                let len = (random >> 16 & 0xffff) as u32;
+                let flags = (random >> 32) as u32;
+                let last = flags & 2 != 0;
+                let flags = if flags & 128 != 0 {
+                    flags
+                } else {
+                    flags & !(GSO | CSUM | VLAN)
+                };
+                let (max_len, len_shift) = if version == 1 {
+                    (0x3fff, 16)
+                } else {
+                    (0xffff, 8)
+                };
+                let r = Ring {
+                    base: null_mut(),
+                    pdma: null_mut(),
+                    physical: 0,
+                    size: 0,
+                    shift: 0,
+                    max_len,
+                    len_shift,
+                    version,
+                    qdma: 1,
+                    address64: (version == 3) as u32,
+                    ctx: 0,
+                    crx: 0,
+                    drx: 0,
+                };
+                let mut expected = [0; 6];
+                // SAFETY: reference writes exactly six initialized words into expected.
+                unsafe {
+                    tx_reference(
+                        expected.as_mut_ptr(),
+                        version,
+                        max_len,
+                        len_shift,
+                        r.address64,
+                        mac,
+                        dsa as u32,
+                        qid,
+                        addr,
+                        len,
+                        flags,
+                        last as u32,
+                    );
+                }
+                assert_eq!(
+                    descriptor(&r, mac, dsa, qid, addr, len, flags, last),
+                    expected
+                );
+            }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+72a2f272773dddf62f89b1ca698fb0345c0160373d8d8a9ab2b3eaa5ec7a7ba9  Makefile
+e8c8c1f2467bdba1e9b341d954a976af9f525d2b02e5c720d33f0aafed6282ac  mtk_eth_soc.c
+eeaa8f71d1a5c639d95b338aec189955b7dd5326df01398d6b24c331b7a88dde  mtk_eth_soc.h
+63f5fa449af805f30e1b9241805560d282b89d3fb378960dfb568e86cab58abc  mtk_eth_path.c
+acf006cf58f99336272f6be629c099c109c5fb5d41cd637a59c0704452ac7d0c  mtk_wed.h
+0846e38eb6bcb0acdbc7ffe42545ea1d1ca5edea448478a856ed103394b84892  mtk_ppe.h
+44b52493811dd7a2039191e8b7467ecb57d836933ba3905984d7e1cfcf849c02  ../../../../include/linux/soc/mediatek/mtk_wed.h
+f960a7bd15dfdc335931febc11eaa25a1d0657dd2ed8ae1b9c61bbda3e38c36b  wed_rs/wed.mk
+e680feb74c334c33b4bd98d321803eb77ec1cb10d2bad47edf8a6d4d079b635d  ../../../../include/linux/soc/mediatek/wed_profile.h
+1623e2c7eb9ea4d21a85409c53f3b1aedd648962acd42b26772acb7e02f18bf1  ppe_rs/ppe.mk
+a1134d8db383beb3d51e33ddcebf152dcb8cc9faa4bcf4d453fb29b0b15cf261  ppe_rs/api.h
