@@ -7,6 +7,9 @@ from statistics import median
 
 CAPACITY = ("tx_tokens", "rx_bm_slots", "rx_init_tail", "rx0_slots", "rx1_slots")
 BUILD_IDS = ("notes", "mt76.ko", "mt7915e.ko")
+RX_RING_REGS = ("WPDMA_RX0_CNT", "WPDMA_RX1_CNT",
+                "WED_WPDMA_RING_RX_DATA(0)_CNT", "WED_WPDMA_RING_RX_DATA(1)_CNT",
+                "WED_RING_RX_DATA(0)_CNT", "WED_RING_RX_DATA(1)_CNT")
 
 
 def require(condition, message):
@@ -159,6 +162,16 @@ def forwarding(run, windows, issues):
     for direction in sorted(needed):
         result[f"ppe_{direction}_mbps"] = total[direction] * 8 / seconds / 1e6
     if run["before"]["wed"] == "Y":
+        # Each queue is programmed through WLAN, WED's WPDMA mirror, and
+        # WED's receive ring. A fixed queue length is invariant across a run.
+        # Require all three views so an absent or stale ring cannot pass merely
+        # because the traffic counters elsewhere happen to move.
+        snapshots = [[w[key] for key in RX_RING_REGS] for w in windows]
+        if any(len(set(row)) != 1 for row in snapshots) or \
+                any(any(value != row[0] for value in row) for row in snapshots):
+            issues.append("RX ring capacity differs across WLAN, WED mirror or data ring")
+        if len({tuple(row) for row in snapshots}) != 1:
+            issues.append("RX ring capacity changed during capture")
         for direction, keys in [("up", ["WED_RTQM_Q2B_MIB"]),
                                 ("down", ["WED_WDMA_RX_MIB(0)", "WED_WDMA_RX_MIB(1)"])]:
             deltas = []

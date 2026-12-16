@@ -45,6 +45,12 @@ WED_RTQM_Q2B_MIB {10*t:08x}
 WED_RX_BM_ERR_STS 00000000
 memory running 1
 memory rx_bm_head 4095
+WPDMA_RX0_CNT 00000600
+WPDMA_RX1_CNT 00000600
+WED_WPDMA_RING_RX_DATA(0)_CNT 00000600
+WED_WPDMA_RING_RX_DATA(1)_CNT 00000600
+WED_RING_RX_DATA(0)_CNT 00000600
+WED_RING_RX_DATA(1)_CNT 00000600
 """, name))
     meta = dict(boot=boot * 64, kernel="6.12.112", alerts="0", first="[0.000000]", wed="Y", hfo="1", taint="0")
     return dict(before=meta, after=dict(meta), image="f" * 64,
@@ -136,6 +142,17 @@ class Replay(unittest.TestCase):
         with self.assertRaises(KeyError):
             summarize(run)
 
+    def test_reject_mismatched_or_missing_rx_ring_capacity(self):
+        run = synthetic()
+        self.assertFalse(summarize(run)["issues"])
+        run["load"][4]["WED_RING_RX_DATA(1)_CNT"] = 512
+        self.assertIn("RX ring capacity differs across WLAN, WED mirror or data ring",
+                      summarize(run)["issues"])
+        run = synthetic()
+        run["load"][4].pop("WPDMA_RX1_CNT")
+        with self.assertRaises(KeyError):
+            summarize(run)
+
     def test_setup_boundary(self):
         run = synthetic()
         for row in run["load"] + run["cool"]:
@@ -178,6 +195,10 @@ def fixture(root, script, active):
         "sys/kernel/debug/wed0/txinfo": "WED_WDMA_RX_MIB(0)     000000a1\nWED_RING_TX(0) BASE 45abcdef" if active else "",
         "sys/kernel/debug/wed0/rxinfo": ("WED_RTQM_Q2B_MIB       00aabbcc\n"
                                        "WED_RING_RX_DATA(0) CNT 00000600\n"
+                                       "WED_RING_RX_DATA(1) CNT 00000600\n"
+                                       "WED_WPDMA_RING_RX_DATA(0) CNT 00000600\n"
+                                       "WED_WPDMA_RING_RX_DATA(1) CNT 00000600\n"
+                                       "WPDMA_RX0 CNT              00000600\n"
                                        "WPDMA_RX1 DIDX          000000ef") if active else "",
         "sys/kernel/debug/wed0/memory": "running 1\nrx_init_tail 4096" if active else "",
         "sys/kernel/debug/ppe0/bind": "\n".join(
@@ -209,6 +230,8 @@ class Observer(unittest.TestCase):
             self.assertEqual(values["memory"]["rx_init_tail"], 4096)
             self.assertEqual(values["WED_WDMA_RX_MIB(0)"], 161)
             self.assertEqual(values["WED_RING_RX_DATA(0)_CNT"], 1536)
+            self.assertEqual(values["WED_WPDMA_RING_RX_DATA(1)_CNT"], 1536)
+            self.assertEqual(values["WPDMA_RX0_CNT"], 1536)
             self.assertEqual(values["WPDMA_RX1_DIDX"], 239)
             self.assertNotIn("PRIVATE", result.stdout)
             self.assertNotIn("45abcdef", result.stdout)
