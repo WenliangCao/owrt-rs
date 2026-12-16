@@ -82,14 +82,18 @@ def traffic(data, args, name):
     udp = args.protocol == "udp"
     if udp:
         require(test["blksize"] == args.datagram, "wrong UDP datagram size")
-        senders = {s["udp"]["socket"]: s["udp"]["sender"] for s in end["streams"]}
+    results = [s["udp" if udp else "receiver"] for s in end["streams"]]
+    senders = {s["socket"]: s["sender"] for s in results}
+    require(len(senders) == len(results) and all(type(value) is bool for value in senders.values()),
+            "ambiguous iperf3 socket results")
     sockets = []
     for conn in start["connected"]:
         peer = (ip_address(conn["remote_host"]), conn["remote_port"])
         require(peer == (args.peer, args.port), "wrong peer")
         client = (ip_address(conn["local_host"]), conn["local_port"])
         sockets.append(dict(flow=[name(client), name(peer)],
-                            mode=("up" if senders[conn["socket"]] else "down") if udp else "both"))
+                            mode="up" if senders.pop(conn["socket"]) else "down"))
+    require(not senders, "unmatched iperf3 socket results")
     stats = {}
     for index, direction in enumerate(directions):
         suffix = "_bidir_reverse" if index else ""
@@ -133,7 +137,7 @@ def forwarding(run, windows, issues):
     enabled = run["before"]["wed"] == "Y" and run["before"]["hfo"] == "1"
     for stream in run["traffic"]["sockets"]:
         flow = stream["flow"]
-        directions = ["up", "down"] if stream["mode"] == "both" else [stream["mode"]]
+        directions = [stream["mode"]] if udp else ["up", "down"]
         needed.update(directions)
         paths = {d: [path(w["ppe"], flow, d, udp) for w in windows] for d in directions}
         if not all(all(rows) for rows in paths.values()):
@@ -149,8 +153,11 @@ def forwarding(run, windows, issues):
                    for rows in paths.values() for a, b in zip(rows, rows[1:])):
             continue
         verified += 1
-        for direction, rows in paths.items():
-            total[direction] += rows[-1]["bytes"] - rows[0]["bytes"]
+        # TCP requires growing reverse ACKs as evidence. Only the sending
+        # direction belongs in this socket's PPE-to-payload comparison.
+        direction = stream["mode"]
+        rows = paths[direction]
+        total[direction] += rows[-1]["bytes"] - rows[0]["bytes"]
     if enabled and verified != len(run["traffic"]["sockets"]):
         issues.append("PPE missing, ambiguous, reused, misrouted or stalled on test flows")
     if not enabled and any(
@@ -263,13 +270,13 @@ def summarize(run):
         require(row["bytes"] > 0 and abs(row["seconds"] - plan["seconds"]) < 1,
                 "missing or truncated traffic")
         values[direction + "_mbps"] = row["bytes"] * 8 / row["seconds"] / 1e6
+        require(sum(s["mode"] == direction for s in sockets) == plan["streams"],
+                "missing or ambiguous sender direction, recapture the window")
         if plan["protocol"] == "udp":
-            require(sum(s["mode"] == direction for s in sockets) == plan["streams"], "wrong UDP direction")
             require(0 <= row["lost_packets"] <= row["packets"] > 0, "invalid UDP counters")
             values[direction + "_loss_pct"] = row["lost_packets"] * 100 / row["packets"]
             values[direction + "_jitter_ms"] = row["jitter_ms"]
         else:
-            require(all(s["mode"] == "both" for s in sockets), "TCP needs both paths")
             values[direction + "_retransmits"] = row["retransmits"]
     values["cpu_s_per_gib"] = cpu(load[0], load[-1], "cpu")[0] * 2**30 / sum(s["bytes"] for s in stats.values())
     latencies = run["connect_ms"]

@@ -63,7 +63,7 @@ WED_RING_RX_DATA(1)_CNT 00000600
                 plan=dict(protocol="tcp", mode="up", streams=1, idle=2, seconds=8, cool=2),
                 load=load, idle=[row(t) for t in range(3)], cool=[row(11), row(12)],
                 connect_ms=list(range(1, 61)), max_probe_lag_ms=0,
-                traffic=dict(version="iperf 3.20", sockets=[dict(flow=[0, 1], mode="both")],
+                traffic=dict(version="iperf 3.20", sockets=[dict(flow=[0, 1], mode="up")],
                              stats=dict(up=dict(seconds=8, bytes=2**30, retransmits=0))))
 
 
@@ -131,6 +131,25 @@ class Replay(unittest.TestCase):
                 result = summarize(run)
                 self.assertTrue(result["issues"])
                 self.assertEqual(result["metrics"]["ppe_growing_streams"], 0)
+
+    def test_tcp_ack_growth_is_required_but_excluded_from_data_rate(self):
+        run = synthetic()
+        run["plan"]["mode"] = "both"
+        run["traffic"]["sockets"].append(dict(flow=[3, 1], mode="down"))
+        run["traffic"]["stats"]["down"] = dict(seconds=8, bytes=2**30, retransmits=0)
+        for t in (2, 4, 6):
+            rows = run["load"][t]["ppe"]
+            rows.extend([dict(rows[0], slot=3, orig=[3, 1], new=[4, 1], bytes=t * 500),
+                         dict(rows[1], slot=4, orig=[1, 4], new=[1, 3], bytes=t * 2000)])
+        result = summarize(run)
+        self.assertFalse(result["issues"])
+        self.assertEqual(result["metrics"]["ppe_up_mbps"], 100 * 8 / 1e6)
+        self.assertEqual(result["metrics"]["ppe_down_mbps"], 2000 * 8 / 1e6)
+        run["load"][4]["ppe"][2]["bytes"] = 1000
+        self.assertEqual(summarize(run)["metrics"]["ppe_growing_streams"], 1)
+        run["traffic"]["sockets"][0]["mode"] = "both"
+        with self.assertRaisesRegex(ValueError, "sender direction"):
+            summarize(run)
 
     def test_udp_down_only(self):
         run = synthetic()
