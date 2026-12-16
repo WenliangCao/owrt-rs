@@ -12,9 +12,20 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+const LOG_DEFAULT: &str = "etc/uci-defaults/06-owrt-log-settings";
+
+fn source_has_log_default(root: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(root.join(LOG_DEFAULT)) {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => Err(Error::other("expected an ordinary logging default source")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 // Trusted, public, extracted roots only. Pin the actual bodies, not just
 // START and STOP: different scripts can share all their metadata.
-fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
+fn verify(rom: &Path, log_default: bool) -> io::Result<Vec<catalog::Spec>> {
     let source = include_str!("originals.sha256");
     let mut files = String::new();
     let mut check = |path: &str| -> io::Result<()> {
@@ -38,6 +49,9 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
     check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
+    if log_default {
+        check(LOG_DEFAULT)?;
+    }
     check("etc/uci-defaults/11_network-migrate-bridges")?;
     check("lib/functions/network.sh")?;
     check("lib/functions.sh")?;
@@ -138,7 +152,8 @@ fn main() -> io::Result<()> {
     let [rom, exe, out] = args.as_slice() else {
         return Err(Error::other("usage: stage PUBLIC_ROOT AARCH64_ELF NEW_DIR"));
     };
-    let units = verify(Path::new(rom))?;
+    let log_default = source_has_log_default(Path::new(rom))?;
+    let units = verify(Path::new(rom), log_default)?;
     let network = iaid_stage::native_iaid(&fs::read_to_string(
         Path::new(rom).join("lib/functions/network.sh"),
     )?)?;
@@ -184,6 +199,12 @@ fn main() -> io::Result<()> {
         emit(
             &format!("/etc/uci-defaults/{name}"),
             format!("#!/bin/sh\nexec {PROGRAM} {action}\n").as_bytes(),
+        )?;
+    }
+    if log_default {
+        emit(
+            LOG_DEFAULT,
+            format!("#!/bin/sh\nexec {PROGRAM} --log-settings-default\n").as_bytes(),
         )?;
     }
     emit(

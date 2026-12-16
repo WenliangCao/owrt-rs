@@ -29,6 +29,7 @@ mod iaid_stage;
 mod led;
 mod links;
 mod log;
+mod log_defaults;
 mod network;
 mod network_device;
 #[cfg(test)]
@@ -329,6 +330,9 @@ fn run() -> io::Result<u8> {
     }
     if script == network_id_defaults::DUID_ACTION {
         return network_id_defaults::run(network_id_defaults::Kind::Duid);
+    }
+    if script == log_defaults::ACTION {
+        return log_defaults::run();
     }
     if script == rpcd_default::ACTION {
         return rpcd_default::run();

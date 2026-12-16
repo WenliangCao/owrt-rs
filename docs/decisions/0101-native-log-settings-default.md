@@ -1,0 +1,9 @@
+# 0101: Opt-in native one-shot log settings
+
+Scope: the existing v0.4.1 `06-owrt-log-settings` default, not sysupgrade or log service control. The isolated stage emits a candidate only if the trusted input has the exact pinned file; stock OpenWrt does not have this hook. The release image and recovery stay unchanged.
+
+The first UCI `system` section's missing/empty/128 log size and missing/empty/8 console level receive 2048 and 4 respectively. Custom values and other sections are preserved. When the marker does not exist, commit the system package even when both choices already are custom, just as the original did. Preserve any pre-existing marker and do not touch config in that case.
+
+The candidate syncs the selected config file and its containing directory rather than syncing all filesystems. It writes the unchanged `complete\n` marker through a unique 0600 temporary regular file, syncs it, renames without replacing an existing marker, and syncs its parent directory. A pre-publication failure leaves the migration pending; the candidate removes its own staging file instead of leaving `.new`. If publication already succeeded and its final sync reports failure, the retry sees the published marker and does no more work. This ordering is exercised with injected failure paths; the hardware power-loss result is not established by them.
+
+The frozen v0.4.1 hook is identical to `packaging/image/06-owrt-log-settings`. The same source exercises 12 inert cases per AArch64 guest: stored values, absence of the stock hook as a packaging fact, previously completed migration, missing section, and failure before/after marker publication. The stock guest is a second UCI/environment check, not an installed stock hook. Neither simulation runs upgrade/restore or a logger. No performance claim.
