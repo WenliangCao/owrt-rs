@@ -1011,6 +1011,7 @@ static int run(void)
 #endif
 		REQUIRE(!serial_port());
 		REQUIRE(!churn());
+		REQUIRE(!ppe_test_netfilter(skb));
 	}
 	for (n = 0; n < version; n++) {
 		REQUIRE(!lifecycle(n, RESET, 0));

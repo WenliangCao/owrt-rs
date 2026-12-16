@@ -64,6 +64,9 @@ if [[ $(grep -Fc "$marker" messages) != 1 ]] || ! grep -Fq PPE-LAB-UNLOADED mess
     tail -100 messages >&2
     exit 1
 fi
+if [[ $marker == PPE-LAB-PASS ]]; then
+    [[ $(grep -Fc 'PPE-LAB nf-bidirectional=40 nf-foe=80 nf-rejected=26' messages) == 1 ]] || exit 1
+fi
 if [[ -n ${3:-} ]]; then
     grep -F "PPE-DIRECT $3 rc=0 reads=3" messages || { grep -F PPE-DIRECT messages || :; exit 1; }
 fi

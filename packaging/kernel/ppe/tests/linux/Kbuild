@@ -3,8 +3,11 @@
 include $(src)/ppe_rs/ppe.mk
 ifeq ($(PPE_SCREEN),1)
 ccflags-y += -DPPE_SCREEN=1
+else
+nf_producer := nf.o
 endif
 CFLAGS_REMOVE_oracle.o := -DOWRT_RUST_PPE
 CFLAGS_REMOVE_cases.o := -DOWRT_RUST_PPE
+CFLAGS_REMOVE_nf.o := -DOWRT_RUST_PPE
 obj-m := ppe_lab.o
-ppe_lab-y := cases.o oracle.o candidate.o ppe_rs/core.o
+ppe_lab-y := cases.o oracle.o candidate.o ppe_rs/core.o $(nf_producer)

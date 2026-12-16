@@ -13,7 +13,8 @@ mkdir "$out"
 cd "$out"
 path=drivers/net/ethernet/mediatek
 xz -T1 -dc "$kernel" | tar -xf - --strip-components=1 \
-    linux-6.12.112/"$path" linux-6.12.112/include/linux/soc/mediatek
+    linux-6.12.112/"$path" linux-6.12.112/include/linux/soc/mediatek \
+    linux-6.12.112/net/netfilter/nf_flow_table_offload.c
 python3 - "$archive" <<'PY'
 import re
 import subprocess
@@ -30,7 +31,7 @@ with tarfile.open(sys.argv[1]) as archive:
                 continue
             data = archive.extractfile(path).read()
             for hunk in re.split(br'(?=^--- (?:a/|/dev/null))', data, flags=re.M):
-                if re.match(br'^--- (?:a/[^\n]+|/dev/null)\n\+\+\+ b/(?:drivers/net/ethernet/mediatek/|include/linux/soc/mediatek/)', hunk):
+                if re.match(br'^--- (?:a/[^\n]+|/dev/null)\n\+\+\+ b/(?:drivers/net/ethernet/mediatek/|include/linux/soc/mediatek/|net/netfilter/nf_flow_table_offload\.c)', hunk):
                     subprocess.run(['patch', '-fs', '--fuzz=0', '-p1'], input=hunk, check=True)
 PY
 cd "$path"

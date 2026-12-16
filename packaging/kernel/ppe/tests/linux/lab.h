@@ -39,6 +39,7 @@ struct lab {
 	int (*life)(int n, enum operation op, int mtu);
 	int (*tc)(struct flow_cls_offload *f, int n);
 	int (*block)(void);
+	int (*setup)(struct net_device *dev, enum tc_setup_type type, void *data);
 	int (*dump)(int n, struct seq_file *m, bool bound);
 	int (*open_bind)(struct inode *inode, struct file *file);
 	void (*check)(struct sk_buff *skb, u16 slot);
@@ -47,4 +48,5 @@ struct lab {
 	void (*usage)(int n);
 };
 extern struct lab c_lab, rust_lab;
+int ppe_test_netfilter(struct sk_buff *skb);
 #endif

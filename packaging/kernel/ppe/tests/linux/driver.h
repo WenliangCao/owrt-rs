@@ -460,7 +460,7 @@ static void usage(int n)
 
 struct lab lab_state = {
 	.init = probe, .exit = teardown, .life = lifecycle, .tc = flower,
-	.block = bind_block, .rx = receive, .check = limited_rx,
+	.setup = mtk_eth_setup_tc, .block = bind_block, .rx = receive, .check = limited_rx,
 	.dump = dump, .open_bind = open_bind, .usage = usage,
 #ifndef OWRT_RUST_PPE
 	.hash = original_hash,

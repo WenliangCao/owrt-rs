@@ -62,6 +62,13 @@ AX3000T 发布内核运行；不是给主机执行的 `insmod`。可再将 `PPE_
 #84 已安装、PPE 尚未 stage 的全新树，并设置相应的 `PPE_LINUX`。
 普通 PR host-tests 不运行这些内核测试。
 
+双核模式还会校验并从相同内核源码暂取 nf_flow_table_offload.c 中的
+直接设备绑定和规则生成/分派函数，测试两张注册设备的双向 Flower。
+因此 tests/linux/run.sh 的输入必须含 net/netfilter/nf_flow_table_offload.c，
+旧的最小子集请用本版 tests/reference.sh 在新目录重建。实际判断取决于
+PPE-LAB-PASS 和 PPE-LAB nf-bidirectional=40 nf-foe=80 nf-rejected=26。
+该源文件不会被安装到候选，也不会进入性能筛查。
+
 ## 内建 Image 和直接调用
 
 可另外运行（还需要 flex、bison、bc、OpenSSL 开发头和库，以及约 3 GiB

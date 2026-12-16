@@ -45,6 +45,7 @@ mkdir -p fixture/include/linux/soc/mediatek
 cp "$sdk/include/linux/soc/mediatek/mtk_wed.h" fixture/include/linux/soc/mediatek/
 "$here/../../stage.sh" fixture
 cp "$here"/{Kbuild,driver.h,lab.h,profile.h,oracle.c,candidate.c,cases.c} fixture/"$path/"
+"$here/netfilter.sh" "$k" "$work/fixture/$path" "$sdk"
 make -C "$sdk" M="$work/fixture/$path" -j"${JOBS:-3}" modules
 ko=$work/fixture/$path/ppe_lab.ko
 "$here/../../stage.sh" "$k"
