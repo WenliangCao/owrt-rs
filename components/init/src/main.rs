@@ -15,8 +15,6 @@ mod dhcp_lifecycle;
 mod dhcp_oro;
 mod dhcp_prefix;
 mod dhcp_provider;
-#[cfg(test)]
-mod dhcp_provider_stage;
 mod dhcp_setup;
 mod dhcp_v4_setup;
 mod dhcp_v6_setup;
@@ -30,6 +28,8 @@ mod led;
 mod links;
 mod log;
 mod log_defaults;
+#[cfg(test)]
+mod netifd_provider_stage;
 mod network;
 mod network_device;
 #[cfg(test)]
@@ -37,15 +37,10 @@ mod network_device_stage;
 mod network_id_defaults;
 mod network_state;
 mod ntp;
+mod ppp_provider;
 mod ppp_setup;
-#[cfg(test)]
-mod ppp_setup_stage;
 mod ppp_teardown;
-#[cfg(test)]
-mod ppp_teardown_stage;
 mod ppp_unnumbered;
-#[cfg(test)]
-mod ppp_unnumbered_stage;
 mod proto_notify;
 mod rpcd_default;
 mod steering;
@@ -242,6 +237,12 @@ fn run() -> io::Result<u8> {
     }
     if Path::new(&program)
         .file_name()
+        .is_some_and(|s| s == "ppp.sh")
+    {
+        return ppp_provider::run(argv);
+    }
+    if Path::new(&program)
+        .file_name()
         .is_some_and(|s| s == "ntpd-hotplug")
     {
         let action = argv
@@ -284,28 +285,6 @@ fn run() -> io::Result<u8> {
             std::io::stdout().lock(),
         );
     }
-    if script == ppp_setup::ACTION {
-        return ppp_setup::run(argv);
-    }
-    if script == ppp_teardown::ACTION {
-        return ppp_teardown::run(argv);
-    }
-    if script == ppp_unnumbered::ACTION {
-        use std::os::unix::ffi::OsStrExt as _;
-        let interface = argv
-            .next()
-            .ok_or_else(|| Error::other("missing PPP interface selector"))?;
-        if argv.next().is_some() {
-            return Err(Error::other("unexpected PPP address query argument"));
-        }
-        let cache = std::env::var_os("__NETWORK_CACHE").unwrap_or_default();
-        return ppp_unnumbered::run(
-            cache.as_bytes(),
-            interface.as_bytes(),
-            std::io::stdout().lock(),
-        );
-    }
-
     if script == dhcp_hex::ACTION {
         use std::os::unix::ffi::OsStrExt as _;
         let input = argv

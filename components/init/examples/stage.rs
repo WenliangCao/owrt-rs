@@ -134,18 +134,12 @@ fn verify(rom: &Path, log_default: bool) -> io::Result<Vec<catalog::Spec>> {
 
 #[path = "../src/dhcp_hex_stage.rs"]
 mod dhcp_hex_stage;
-#[path = "../src/dhcp_provider_stage.rs"]
-mod dhcp_provider_stage;
 #[path = "../src/iaid_stage.rs"]
 mod iaid_stage;
+#[path = "../src/netifd_provider_stage.rs"]
+mod netifd_provider_stage;
 #[path = "../src/network_device_stage.rs"]
 mod network_device_stage;
-#[path = "../src/ppp_setup_stage.rs"]
-mod ppp_setup_stage;
-#[path = "../src/ppp_teardown_stage.rs"]
-mod ppp_teardown_stage;
-#[path = "../src/ppp_unnumbered_stage.rs"]
-mod ppp_unnumbered_stage;
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -158,11 +152,6 @@ fn main() -> io::Result<()> {
         Path::new(rom).join("lib/functions/network.sh"),
     )?)?;
     let network = network_device_stage::patch(&network)?;
-    let ppp = ppp_unnumbered_stage::patch(&fs::read_to_string(
-        Path::new(rom).join("lib/netifd/proto/ppp.sh"),
-    )?)?;
-    let ppp = ppp_teardown_stage::patch(&ppp)?;
-    let ppp = ppp_setup_stage::patch(&ppp)?;
     let functions = dhcp_hex_stage::patch(&fs::read_to_string(
         Path::new(rom).join("lib/functions.sh"),
     )?)?;
@@ -188,8 +177,7 @@ fn main() -> io::Result<()> {
     let functions_path = out.join("lib/functions.sh");
     fs::write(&functions_path, functions)?;
     fs::set_permissions(functions_path, fs::Permissions::from_mode(0o644))?;
-    dhcp_provider_stage::link(out, &out.join(PROGRAM.trim_start_matches('/')))?;
-    emit("/lib/netifd/proto/ppp.sh", ppp.as_bytes())?;
+    netifd_provider_stage::link(out, &out.join(PROGRAM.trim_start_matches('/')))?;
     fs::create_dir_all(out.join("etc/uci-defaults"))?;
     for (name, action) in [
         ("11_network-migrate-bridges", "--bridge-default"),

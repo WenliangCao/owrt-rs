@@ -1,10 +1,7 @@
 //! Choose a local IPv4 endpoint directly from the cached netifd snapshot.
 //! Do not turn addresses and prefix lengths into a positional string first.
-use owrt_ubus::json::{self, Json};
-use std::io::{self, Write};
+use owrt_ubus::json::Json;
 use std::net::Ipv4Addr;
-
-pub const ACTION: &str = "--ppp-unnumbered-ip";
 
 #[derive(Clone, Copy)]
 struct Candidate {
@@ -35,11 +32,8 @@ impl Candidate {
     }
 }
 
-fn select(snapshot: &[u8], interface: &[u8]) -> Result<Option<Ipv4Addr>, String> {
-    let root = json::parse_bytes(if snapshot.is_empty() { b"{}" } else { snapshot })?;
-    let Some(statuses) = root.get("interface").and_then(Json::as_array) else {
-        return Ok(None);
-    };
+pub(super) fn select(root: &Json, interface: &[u8]) -> Option<Ipv4Addr> {
+    let statuses = root.get("interface").and_then(Json::as_array)?;
     let mut best: Option<Candidate> = None;
     for status in statuses {
         if status.get("interface").and_then(Json::as_bytes) != Some(interface) {
@@ -54,21 +48,16 @@ fn select(snapshot: &[u8], interface: &[u8]) -> Result<Option<Ipv4Addr>, String>
             }
         }
     }
-    Ok(best.map(|candidate| candidate.address))
-}
-
-pub fn run(snapshot: &[u8], interface: &[u8], mut stdout: impl Write) -> io::Result<u8> {
-    let Some(address) = select(snapshot, interface).map_err(io::Error::other)? else {
-        return Ok(1);
-    };
-    writeln!(stdout, "{address}")?;
-    stdout.flush()?;
-    Ok(0)
+    best.map(|candidate| candidate.address)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn select_bytes(snapshot: &[u8], interface: &[u8]) -> Result<Option<Ipv4Addr>, String> {
+        owrt_ubus::json::parse_bytes(if snapshot.is_empty() { b"{}" } else { snapshot })
+            .map(|value| select(&value, interface))
+    }
 
     #[test]
     fn all_prefix_pairs_choose_first_tie_or_longest_non_host_prefix() {
@@ -80,7 +69,7 @@ mod tests {
                 let pick_second = b != 32 && (a == 32 || b > a);
                 let octet = if pick_second { 2 } else { 1 };
                 assert_eq!(
-                    select(snapshot.as_bytes(), b"wan").unwrap(),
+                    select_bytes(snapshot.as_bytes(), b"wan").unwrap(),
                     Some(Ipv4Addr::new(192, 0, 2, octet)),
                     "{a} vs {b}"
                 );
@@ -99,19 +88,18 @@ mod tests {
 {"interface":"wan","ipv4-address":[{"mask":26,"address":"192.0.2.8"}]},
 {"interface":"invalid","ipv4-address":[{"address":"192.0.2.1","mask":null}]}
 ]}"#;
-        let mut output = Vec::new();
-        assert_eq!(run(snapshot, b"wan", &mut output).unwrap(), 0);
-        assert_eq!(output, b"192.0.2.7\n");
+        assert_eq!(
+            select_bytes(snapshot, b"wan").unwrap(),
+            Some(Ipv4Addr::new(192, 0, 2, 7))
+        );
         for (input, name) in [
             (snapshot.as_slice(), b"invalid".as_slice()),
             (snapshot, b"absent"),
             (b"", b"wan"),
             (br#"{"interface":[{"interface":"wan","ipv4-address":{"unrelated":{"address":"192.0.2.1","mask":24}}}]}"#, b"wan"),
         ] {
-            output.clear();
-            assert_eq!(run(input, name, &mut output).unwrap(), 1);
-            assert!(output.is_empty());
+            assert_eq!(select_bytes(input, name).unwrap(), None);
         }
-        assert!(run(b"{oops", b"wan", &mut output).is_err());
+        assert!(select_bytes(b"{oops", b"wan").is_err());
     }
 }

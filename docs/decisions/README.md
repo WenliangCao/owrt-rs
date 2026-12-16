@@ -48,3 +48,4 @@
 | [0100](0100-native-ppp-generic-setup.md) | PPP 通用启动通知和有序参数 | 仅隔离候选 |
 | [0101](0101-native-log-settings-default.md) | 一次性日志配置默认值与完成标记 | 仅隔离候选 |
 | [0102](0102-native-ipv6-subnet-selection.md) | 同一快照内聚合 IPv6 子网并选择优先地址 | 仅隔离候选 |
+| [0103](0103-native-ppp-provider.md) | PPP provider 外层、注册及四类协议启动编排 | 仅隔离候选 |

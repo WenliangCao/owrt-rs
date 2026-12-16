@@ -4,32 +4,25 @@ use owrt_ubus::{
     BlobBuf,
     json::{self, Json},
 };
-use std::{
-    ffi::OsString,
-    io::{self, Read as _},
-    os::unix::ffi::OsStrExt as _,
-    path::Path,
-};
+use std::io;
 
-pub(super) const ACTION: &str = "--ppp-setup";
-
-struct Context<'a> {
-    interface: &'a [u8],
-    protocol: &'a [u8],
-    local_ip: &'a [u8],
-    autoipv6: &'a [u8],
-    mtu: &'a [u8],
-    connect: &'a [u8],
-    disconnect: &'a [u8],
-    wrapper_args: &'a [Vec<u8>],
-    has_ipv6: bool,
+pub(super) struct Context<'a> {
+    pub(super) interface: &'a [u8],
+    pub(super) protocol: &'a [u8],
+    pub(super) local_ip: &'a [u8],
+    pub(super) autoipv6: &'a [u8],
+    pub(super) mtu: &'a [u8],
+    pub(super) connect: &'a [u8],
+    pub(super) disconnect: &'a [u8],
+    pub(super) wrapper_args: &'a [Vec<u8>],
+    pub(super) has_ipv6: bool,
 }
 
 fn number(bytes: &[u8]) -> Option<i64> {
     std::str::from_utf8(bytes).ok()?.trim().parse().ok()
 }
 
-fn words(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(super) fn words(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     bytes
         .split(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
         .filter(|word| !word.is_empty())
@@ -43,14 +36,20 @@ fn choose<'a>(override_value: &'a [u8], configured: &'a [u8]) -> &'a [u8] {
     }
 }
 
-fn dispatch(ctx: &Context<'_>, raw: &[u8], notify: impl FnOnce(&BlobBuf) -> u8) -> io::Result<u8> {
+pub(super) fn parse_config(raw: &[u8]) -> io::Result<Json> {
     let conf =
         json::parse_bytes(if raw.is_empty() { b"{}" } else { raw }).map_err(io::Error::other)?;
     if !matches!(conf, Json::Object(_)) {
-        return Err(io::Error::other(
-            "PPP setup configuration must be an object",
-        ));
+        return Err(io::Error::other("PPP configuration must be an object"));
     }
+    Ok(conf)
+}
+
+pub(super) fn dispatch(
+    ctx: &Context<'_>,
+    conf: &Json,
+    notify: impl FnOnce(&BlobBuf) -> u8,
+) -> io::Result<u8> {
     let get = |key| scalar(conf.get(key));
     let name = get("pppname");
     let default_name = [choose(ctx.protocol, b"ppp"), b"-", ctx.interface].concat();
@@ -191,57 +190,6 @@ fn dispatch(ctx: &Context<'_>, raw: &[u8], notify: impl FnOnce(&BlobBuf) -> u8) 
     Ok(notify(&proto_notify::launch(ctx.interface, &argv, None)?))
 }
 
-pub(super) fn run(args: impl IntoIterator<Item = OsString>) -> io::Result<u8> {
-    let mut args = args.into_iter();
-    let (
-        Some(interface),
-        Some(protocol),
-        Some(local_ip),
-        Some(autoipv6),
-        Some(mtu),
-        Some(connect),
-        Some(disconnect),
-    ) = (
-        args.next(),
-        args.next(),
-        args.next(),
-        args.next(),
-        args.next(),
-        args.next(),
-        args.next(),
-    )
-    else {
-        return Err(io::Error::other("incomplete PPP setup invocation"));
-    };
-    let mut raw = Vec::new();
-    let limit = owrt_ubus::msg::MAX_MSGLEN;
-    io::stdin()
-        .lock()
-        .take(limit as u64 + 1)
-        .read_to_end(&mut raw)?;
-    if raw.len() > limit {
-        return Err(io::Error::other(
-            "PPP setup configuration exceeds ubus limit",
-        ));
-    }
-    let wrapper_args = args.map(OsString::into_encoded_bytes).collect::<Vec<_>>();
-    dispatch(
-        &Context {
-            interface: interface.as_bytes(),
-            protocol: protocol.as_bytes(),
-            local_ip: local_ip.as_bytes(),
-            autoipv6: autoipv6.as_bytes(),
-            mtu: mtu.as_bytes(),
-            connect: connect.as_bytes(),
-            disconnect: disconnect.as_bytes(),
-            wrapper_args: &wrapper_args,
-            has_ipv6: Path::new("/proc/sys/net/ipv6").exists(),
-        },
-        &raw,
-        |body| proto_notify::send("PPP", body),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,7 +227,7 @@ mod tests {
             ("interface".into(), Json::Str("synthetic".into())),
         ]);
         assert_eq!(
-            dispatch(ctx, raw, |body| {
+            dispatch(ctx, &parse_config(raw).unwrap(), |body| {
                 assert_eq!(convert::fields_to_json(body.payload()).unwrap(), expected);
                 status
             })
@@ -334,18 +282,25 @@ mod tests {
             b"null",
             br#"{"username":"fixture\u0000name"}"#,
         ] {
-            assert!(dispatch(&ctx, raw, |_| panic!("unexpected notification")).is_err());
+            assert!(
+                parse_config(raw)
+                    .and_then(|config| dispatch(&ctx, &config, |_| panic!(
+                        "unexpected notification"
+                    )))
+                    .is_err()
+            );
         }
         let oversized = format!(
             r#"{{"username":"{}"}}"#,
             "x".repeat(owrt_ubus::msg::MAX_MSGLEN)
         );
         assert!(
-            dispatch(&ctx, oversized.as_bytes(), |_| panic!(
-                "oversized notification"
-            ))
+            dispatch(
+                &ctx,
+                &parse_config(oversized.as_bytes()).unwrap(),
+                |_| panic!("oversized notification")
+            )
             .is_err()
         );
-        assert!(run(Vec::new()).is_err());
     }
 }

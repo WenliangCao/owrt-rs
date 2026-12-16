@@ -2,9 +2,6 @@
 //! directly. Each notification uses its own request/connection as ubus CLI did.
 use crate::proto_notify;
 use owrt_ubus::BlobBuf;
-use std::io;
-
-pub const ACTION: &str = "--ppp-teardown";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Notify {
@@ -83,21 +80,17 @@ fn teardown(error: &[u8], authfail: bool, mut send: impl FnMut(Notify) -> u8) ->
     send(Notify::End)
 }
 
-pub fn run(argv: impl IntoIterator<Item = std::ffi::OsString>) -> io::Result<u8> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let mut argv = argv.into_iter();
-    let (Some(interface), Some(error), Some(authfail), None) =
-        (argv.next(), argv.next(), argv.next(), argv.next())
-    else {
-        return Err(io::Error::other("expected INTERFACE ERROR AUTHFAIL"));
-    };
-    let authfail = authfail
-        .to_str()
+pub(super) fn dispatch(
+    interface: &[u8],
+    error: &[u8],
+    authfail: &[u8],
+    mut send: impl FnMut(&BlobBuf) -> u8,
+) -> u8 {
+    let authfail = std::str::from_utf8(authfail)
+        .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
         .is_some_and(|number| number > 0);
-    Ok(teardown(error.as_bytes(), authfail, |command| {
-        proto_notify::send("PPP", &command.body(interface.as_bytes()))
-    }))
+    teardown(error, authfail, |command| send(&command.body(interface)))
 }
 
 #[cfg(test)]
