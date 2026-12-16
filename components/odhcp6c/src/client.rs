@@ -423,7 +423,7 @@ impl Client {
             // wait out a second collection window on every connect.
             Phase::Solicit { tx, offers } if d.na != Mode::None || d.pd != Mode::None => {
                 *offers = Candidates::default();
-                tx.next = now;
+                tx.repeat(now);
             }
             phase => *phase = Phase::discover(d, now),
         }

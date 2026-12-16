@@ -432,6 +432,31 @@ fn access_network_workaround_keeps_the_transaction() {
     run(&mut d, &mut io, 3);
     assert_eq!(sent(&io), [1, 1, 3]);
 }
+#[test]
+fn access_network_workaround_is_not_skipped_by_queued_offers() {
+    // The second Advertise answers the first Solicit but is read in the same
+    // batch, before the repeated Solicit leaves. It must not cause a Request.
+    for (server, preference) in [(8, 0), (8, 255), (9, 255)] {
+        let c = config("-P56");
+        let mut io = Fake::default();
+        let mut d = new(&c, &mut io);
+        for (server, preference) in [(9, 255), (server, preference)] {
+            let mut advert = reply(&io, server, preference);
+            ia(&mut advert, 1, true, 100);
+            io.dhcp.push_back(advert);
+        }
+        run(&mut d, &mut io, 1);
+        run(&mut d, &mut io, 1);
+        assert_eq!(sent(&io), [1, 1], "server {server} preference {preference}");
+        let o = Options::parse(&io.sent[1][4..]).unwrap();
+        assert!(o.first(3).is_none() && o.first(25).is_some());
+        let mut advert = reply(&io, 9, 0);
+        ia(&mut advert, 1, true, 100);
+        io.dhcp.push_back(advert);
+        run(&mut d, &mut io, 1);
+        assert_eq!(sent(&io), [1, 1, 3]);
+    }
+}
 
 fn authenticated(io: &Fake, kind: u8) -> Vec<u8> {
     let mut p = reply(io, 9, 0);
