@@ -13,7 +13,7 @@ import shlex
 import sys
 from time import monotonic
 
-from evidence import compare, factors, flow_times, require, sample, summarize, traffic
+from evidence import compare, factors, flow_times, require, sample, soak, summarize, traffic
 
 
 def metadata(text):
@@ -162,6 +162,8 @@ def main():
     compare_cmd.add_argument("--controls", action="store_true", help="allow intentional WED or HFO off")
     commands.add_parser("factors", help="same-image WED × HFO memory differences, four windows per block").add_argument(
         "files", nargs="+", type=Path)
+    commands.add_parser("soak", help="ordered windows, per-boot coverage and cooldown trends").add_argument(
+        "files", nargs="+", type=Path)
     args = parser.parse_args()
     if args.cmd == "sink":
         return asyncio.run(sink(args))
@@ -182,6 +184,8 @@ def main():
         report = summarize(run)
     elif args.cmd == "show":
         report = summarize(json.loads(args.file.read_text()))
+    elif args.cmd == "soak":
+        report = soak(json.loads(file.read_text()) for file in args.files)
     else:
         runs = [json.loads(file.read_text()) for file in args.files]
         report = factors(runs) if args.cmd == "factors" else compare(runs, controls=args.controls)

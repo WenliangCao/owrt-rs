@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import bench
 import snapshot
-from evidence import RX_RING_REGS, compare, factors, ppe_row, sample, summarize
+from evidence import RX_RING_REGS, compare, factors, ppe_row, sample, soak, summarize
 
 
 CLIENT = "192.0.2.77:45678"
@@ -227,6 +227,41 @@ class Replay(unittest.TestCase):
         self.assertFalse(report["issues"])
         run["load"][-1]["uptime"] += 0.7
         self.assertIn("CPU sampling duration differs from workload", summarize(run)["issues"])
+
+    def test_soak_tracks_gaps_and_separates_boots_and_workloads(self):
+        runs = [synthetic(100000 + i * 10) for i in range(5)]
+        for i, run in enumerate(runs):
+            for row in run["idle"] + run["load"] + run["cool"]:
+                row["uptime"] += i * 600
+        for run in runs[1::2]:
+            run["plan"]["mbps"] = 100
+            run["cool"][-1]["MemAvailable"] -= 5000
+        result = soak(iter(runs))
+        self.assertFalse(result["issues"])
+        group, = result["boots"]
+        self.assertEqual(group["span_s"], 2412)
+        self.assertEqual(group["sampled_s"], 60)
+        self.assertEqual(group["load_s"], 40)
+        self.assertEqual(group["max_gap_s"], 588)
+        self.assertEqual(group["received_bytes"], 5 * 2**30)
+        self.assertEqual(len(group["workloads"]), 2)
+        for series in group["workloads"]:
+            self.assertAlmostEqual(series["recovered_kib_per_hour"], 60)
+        runs[2]["connect_ms"][0] = None
+        for meta in ("before", "after"):
+            runs[3][meta]["alerts"] = "1"
+        result = soak(runs + [synthetic(boot="b")])
+        self.assertEqual(result["boots"][0]["probe_errors"], 1)
+        self.assertIn("window 4: alerts changed between captures", result["issues"])
+        self.assertIn("window 6: boot changed", result["issues"])
+        self.assertIsNone(result["boots"][1]["workloads"][0]["recovered_kib_per_hour"])
+        with self.assertRaisesRegex(ValueError, "order"):
+            soak([runs[1], runs[0]])
+        with self.assertRaisesRegex(ValueError, "boot sequence"):
+            soak([runs[0], synthetic(boot="b"), runs[1]])
+        runs[-1]["image"] = "5" * 64
+        with self.assertRaisesRegex(ValueError, "image"):
+            soak(runs)
 
     def test_abba(self):
         runs = [synthetic(kib, boot) for kib, boot in zip([100000, 96000, 97000, 100001], "abcd")]

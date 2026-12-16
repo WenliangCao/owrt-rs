@@ -3,7 +3,7 @@
 from ipaddress import ip_address
 from math import ceil, isfinite
 import re
-from statistics import median
+from statistics import linear_regression, median
 
 CAPACITY = ("tx_tokens", "rx_bm_slots", "rx_init_tail", "rx0_slots", "rx1_slots")
 BUILD_IDS = ("notes", "mt76.ko", "mt7915e.ko")
@@ -308,6 +308,15 @@ def cell(wed, hfo):
     return ("1" if wed == "Y" else "0") + hfo
 
 
+def identity(run):
+    before = run["before"]
+    snapshot = run["load"][flow_times(run["plan"]["seconds"])[0]]
+    memory = snapshot["memory"]
+    return dict(sha256=run["image"], kernel=before["kernel"], wed=before["wed"], hfo=before["hfo"],
+                files={k: before.get(k) for k in BUILD_IDS}, rx_cnt=snapshot.get(RX_RING_REGS[0]),
+                capacity={k: memory.get(k) for k in CAPACITY})
+
+
 def windows(runs, controls, factorial=False):
     require(runs and len(runs) % 4 == 0, "expected complete four-window blocks")
     require(all(r["plan"] == runs[0]["plan"] and r["traffic"]["version"] == runs[0]["traffic"]["version"]
@@ -319,11 +328,7 @@ def windows(runs, controls, factorial=False):
         if factorial:
             arm = cell(before["wed"], before["hfo"])
         require(controls or before["wed"] == "Y" and before["hfo"] == "1", "HFO+WED required for driver comparison")
-        snapshot = run["load"][flow_times(run["plan"]["seconds"])[0]]
-        memory = snapshot["memory"]
-        image = dict(sha256=run["image"], kernel=before["kernel"], wed=before["wed"], hfo=before["hfo"],
-                     files={k: before.get(k) for k in BUILD_IDS}, rx_cnt=snapshot.get(RX_RING_REGS[0]),
-                     capacity={k: memory.get(k) for k in CAPACITY})
+        image = identity(run)
         require(identities.setdefault(arm, image) == image, "mixed images or switches within arm")
         boot = before["boot"]
         installed = (run["image"], before["kernel"], before.get("notes"))
@@ -379,3 +384,61 @@ def compare(runs, controls=False):
                            unresolved=min(deltas) <= spread and max(deltas) >= -spread)
     return dict(plan=runs[0]["plan"], arms=identities, metrics=output,
                 issues=[r["issues"] for r in results])
+
+
+def soak(runs):
+    """Reduce ordered captures as they arrive. Never fit across boots or workloads."""
+    issues, boots, history = [], [], set()
+    previous = None
+    for index, run in enumerate(runs, 1):
+        summary = summarize(run)
+        metrics = summary["metrics"]
+        before = run["before"]
+        boot = before["boot"]
+        require(boot == run["after"]["boot"], "capture crosses a reboot")
+        start, end = run["idle"][0]["uptime"], run["cool"][-1]["uptime"]
+        require(isfinite(start) and isfinite(end) and end > start, "invalid capture interval")
+        profile = identity(run)
+        if not previous or boot != previous["boot"]:
+            require(boot not in history, "out-of-order boot sequence")
+            if previous:
+                issues.append(f"window {index}: boot changed")
+            history.add(boot)
+            group = dict(first_window=index, image=profile, total_kib=metrics["total_kib"],
+                         first_s=start, last_s=start, sampled_s=0, load_s=0, max_gap_s=0,
+                         received_bytes=0, probe_errors=0, max_connect_ms=0, workloads=[])
+            boots.append(group)
+        else:
+            require(group["image"] == profile and group["total_kib"] == metrics["total_kib"],
+                    "image, switches or capacity changed during soak")
+            require(start > group["last_s"], "overlapping or reordered runs")
+            group["max_gap_s"] = max(group["max_gap_s"], start - group["last_s"])
+            for key in ("first", "alerts", "taint"):
+                if previous[key] != before[key]:
+                    issues.append(f"window {index}: {key} changed between captures")
+        previous = run["after"]
+        issues.extend(f"window {index}: {msg}" for msg in summary["issues"])
+        group["last_s"] = end
+        group["sampled_s"] += end - start
+        group["load_s"] += run["load"][-1]["uptime"] - run["load"][0]["uptime"]
+        group["received_bytes"] += sum(row["bytes"] for row in run["traffic"]["stats"].values())
+        group["probe_errors"] += metrics["connect_errors"]
+        group["max_connect_ms"] = max(group["max_connect_ms"], metrics["connect_p100_ms"])
+        plan = dict(run["plan"], iperf=run["traffic"]["version"])
+        series = next((s for s in group["workloads"] if s["plan"] == plan), None)
+        if series is None:
+            series = dict(plan=plan, points=[])
+            group["workloads"].append(series)
+        series["points"].append((index, end, metrics["recovered_used_kib"]))
+
+    require(boots, "empty soak")
+    for group in boots:
+        group["span_s"] = group["last_s"] - group["first_s"]
+        for series in group["workloads"]:
+            points = series["points"]
+            # Keep failed windows visible. A trend in an invalid series cannot qualify a build.
+            series["recovered_kib_per_hour"] = None
+            if len(points) >= 2:
+                _, times, used = zip(*points)
+                series["recovered_kib_per_hour"] = 3600 * linear_regression(times, used).slope
+    return dict(boots=boots, issues=issues)
