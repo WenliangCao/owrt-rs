@@ -122,6 +122,8 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
 mod dhcp_client_id_stage;
 #[path = "../src/dhcp_hex_stage.rs"]
 mod dhcp_hex_stage;
+#[path = "../src/dhcp_oro_stage.rs"]
+mod dhcp_oro_stage;
 #[path = "../src/dhcp_prefix_stage.rs"]
 mod dhcp_prefix_stage;
 #[path = "../src/iaid_stage.rs"]
@@ -158,7 +160,7 @@ fn main() -> io::Result<()> {
         let source = fs::read_to_string(Path::new(rom).join(path))?;
         let identities = dhcp_client_id_stage::patch(&source, version)?;
         let body = if version == "v6" {
-            dhcp_prefix_stage::patch(&identities)?
+            dhcp_oro_stage::patch(&dhcp_prefix_stage::patch(&identities)?)?
         } else {
             identities
         };

@@ -13,6 +13,9 @@ mod dhcp_client_id_stage;
 mod dhcp_hex;
 #[cfg(test)]
 mod dhcp_hex_stage;
+mod dhcp_oro;
+#[cfg(test)]
+mod dhcp_oro_stage;
 mod dhcp_prefix;
 #[cfg(test)]
 mod dhcp_prefix_stage;
@@ -284,6 +287,16 @@ fn run() -> io::Result<u8> {
     }
     if script == dhcp_client_id::ACTION {
         return dhcp_client_id::run(argv);
+    }
+    if script == dhcp_oro::ACTION {
+        use std::os::unix::ffi::OsStrExt as _;
+        let explicit = argv
+            .next()
+            .ok_or_else(|| Error::other("missing DHCPv6 request options"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected DHCPv6 request argument"));
+        }
+        return dhcp_oro::run(explicit.as_bytes(), std::io::stdout().lock());
     }
     if script == dhcp_prefix::ACTION {
         use std::os::unix::ffi::OsStrExt as _;
