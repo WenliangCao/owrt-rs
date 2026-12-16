@@ -9,6 +9,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/idr.h>
 #include <linux/kthread.h>
+#include <linux/jhash.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
@@ -25,7 +26,18 @@
 #define mt76_is_mmio(dev) true
 #define mt76_npu_device_active(dev) false
 #define mt76_npu_queue_cleanup(dev, q) ((void)0)
+static bool fail_copy;
+static unsigned int attempts;
+
+static __maybe_unused struct sk_buff *test_alloc_skb(unsigned int len, gfp_t flags)
+{
+	attempts++;
+	return fail_copy ? NULL : alloc_skb(len, flags);
+}
+
+#define alloc_skb test_alloc_skb
 #include "rx.h"
+#undef alloc_skb
 #include "snapshot.h"
 
 static struct dentry *debug_dir;
@@ -304,14 +316,27 @@ static int concurrent_refill(void)
 	return pools(false);
 }
 
-/* Hold each delivered buffer through refill and reset. No networking
- * stack, synthetic payload inspection or hardware access is required.
+/* A fixture RX check runs after DMA sync and before skb construction.
+ * Inspect the same bytes again after refill. Do not write to DMA memory.
  */
+static unsigned int received_bytes, frame_len = 64;
+static u32 payload_hash;
+static bool copy_small;
+
+static bool inspect_data(void *m, void *data, int len)
+{
+	WARN_ON(m != &dev || len != frame_len);
+	payload_hash = jhash(data, len, payload_hash);
+	received_bytes += len;
+	return true;
+}
+
 static struct sk_buff_head retained;
 
 static void queue_packet(void *m, int idx, struct sk_buff *skb, u32 *info)
 {
-	WARN_ON(m != &dev || idx != MT_RXQ_BAND1 || !skb->pp_recycle || skb->len != 64);
+	WARN_ON(m != &dev || idx != MT_RXQ_BAND1 || skb->pp_recycle == copy_small ||
+		skb->len != frame_len || *(u32 *)skb->cb != *info);
 	__skb_queue_tail(&retained, skb);
 }
 
@@ -341,7 +366,7 @@ static int split(unsigned int step, bool deliver)
 			d->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, token) |
 					      (deliver ? 0 : MT_DMA_CTL_WO_DROP));
 			d->ctrl = cpu_to_le32(MT_DMA_CTL_LAST_SEC0 | MT_DMA_CTL_DMA_DONE |
-					      FIELD_PREP(MT_DMA_CTL_SD_LEN0, 64));
+					      FIELD_PREP(MT_DMA_CTL_SD_LEN0, frame_len));
 		}
 		/* Dropped frames consume no budget. Check the refill index
 		 * and every reposted descriptor after the batch.
@@ -410,6 +435,7 @@ static int retain_packet(void)
 	struct mt76_queue *q = &dev.q_rx[MT_RXQ_BAND1];
 	struct sk_buff *clone;
 	void *parts[2];
+	unsigned int before = attempts, len = copy_small ? 64 : 128;
 	int i, count;
 
 	dev.drv = &drv;
@@ -425,14 +451,15 @@ static int retain_packet(void)
 		d = &q->desc[(q->tail + i) % ring];
 		d->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, token));
 		d->ctrl = cpu_to_le32(MT_DMA_CTL_DMA_DONE | (i ? MT_DMA_CTL_LAST_SEC0 : 0) |
-				      FIELD_PREP(MT_DMA_CTL_SD_LEN0, 128));
+				      FIELD_PREP(MT_DMA_CTL_SD_LEN0, len));
 	}
 	local_bh_disable();
 	count = mt76_dma_rx_process(&dev, q, NAPI_POLL_WEIGHT);
 	local_bh_enable();
+	CHECK(attempts == before);
 	CHECK(count == 1 && !q->rx_head && q->queued == ring - 1);
-	CHECK(packet && packet->pp_recycle && packet->head == parts[0] && packet->len == 256);
-	CHECK(skb_shinfo(packet)->nr_frags == 1 && packet->data_len == 128);
+	CHECK(packet && packet->pp_recycle && packet->head == parts[0] && packet->len == 2 * len);
+	CHECK(skb_shinfo(packet)->nr_frags == 1 && packet->data_len == len);
 	CHECK(skb_frag_address(&skb_shinfo(packet)->frags[0]) == parts[1]);
 	clone = skb_clone(packet, GFP_KERNEL);
 	CHECK(clone && clone->pp_recycle);
@@ -442,10 +469,11 @@ static int retain_packet(void)
 	/* Leave an unfinished packet in the driver at reset too. */
 	q->desc[q->tail].buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, 1));
 	q->desc[q->tail].ctrl = cpu_to_le32(MT_DMA_CTL_DMA_DONE |
-					    FIELD_PREP(MT_DMA_CTL_SD_LEN0, 128));
+					    FIELD_PREP(MT_DMA_CTL_SD_LEN0, len));
 	local_bh_disable();
 	count = mt76_dma_rx_process(&dev, q, NAPI_POLL_WEIGHT);
 	local_bh_enable();
+	CHECK(attempts == before);
 	CHECK(count == 1 && q->rx_head && q->rx_head->pp_recycle);
 #endif
 	return 0;
@@ -531,10 +559,19 @@ static int control(const char *text, const struct kernel_param *kp)
 		return concurrent_refill();
 	if (sysfs_streq(text, "retain"))
 		return retain_packet();
-	if (sysfs_streq(text, "deliver")) {
-		static typeof(*dev.drv) drv = { .rx_skb = queue_packet };
+	if (sysfs_streq(text, "deliver") || sysfs_streq(text, "copy") ||
+	    sysfs_streq(text, "fallback") || sysfs_streq(text, "limit") ||
+	    sysfs_streq(text, "over")) {
+		static typeof(*dev.drv) drv = { .rx_skb = queue_packet, .rx_check = inspect_data };
+		u32 hash = 0, head_bytes = 0, truesize = 0;
 		struct sk_buff *skb;
 
+		if (sysfs_streq(text, "limit"))
+			frame_len = 192;
+		if (sysfs_streq(text, "over"))
+			frame_len = 193;
+		copy_small = sysfs_streq(text, "copy") || sysfs_streq(text, "limit");
+		fail_copy = sysfs_streq(text, "fallback");
 		dev.drv = &drv;
 		skb_queue_head_init(&retained);
 		CHECK(!split(2, true));
@@ -542,9 +579,20 @@ static int control(const char *text, const struct kernel_param *kp)
 		skb_queue_walk(&retained, skb) {
 			struct page *page = virt_to_head_page(skb->head);
 
+			hash = jhash(skb->data, skb->len, hash);
+			truesize += skb->truesize;
+			if (copy_small) {
+				CHECK(!skb->head_frag && !skb->pp_recycle);
+				head_bytes += ksize(skb->head);
+				continue;
+			}
 			CHECK(page->pp == dev.q_rx[MT_RXQ_MAIN].page_pool);
 			CHECK(offset_in_page(skb->head) == 2048);
 		}
+		CHECK(hash == payload_hash && received_bytes == npkt / 2 * frame_len);
+		CHECK(attempts == (copy_small || fail_copy ? npkt / 2 : 0));
+		pr_info("WED RX copy=%d failed=%d attempts=%u len=%u bytes=%u head_bytes=%u truesize=%u\n",
+			copy_small, fail_copy, attempts, frame_len, received_bytes, head_bytes, truesize);
 		return pools(false);
 	}
 	if (sysfs_streq(text, "drain")) {
@@ -553,11 +601,12 @@ static int control(const char *text, const struct kernel_param *kp)
 		for (int i = 0; i < 2; i++) {
 			struct page_pool *pool = dev.q_rx[qid[i]].page_pool;
 			struct page *frag = netmem_to_page(pool->frag_page);
+			unsigned int recycled = copy_small && i == 1 && ring == 512 ? 255 : 256;
 
 			CHECK(!pool->alloc.count && frag && frag->pp == pool);
-			CHECK(mt76_rx_recycled(&pool->ring) == 256);
+			CHECK(mt76_rx_recycled(&pool->ring) == recycled);
 			CHECK(pool->pages_state_hold_cnt -
-			      atomic_read(&pool->pages_state_release_cnt) == 257);
+			      atomic_read(&pool->pages_state_release_cnt) == recycled + 1);
 		}
 		return pools(false);
 	}

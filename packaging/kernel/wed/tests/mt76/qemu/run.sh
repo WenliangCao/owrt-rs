@@ -26,12 +26,14 @@ done
 # Keep this research variant out of both install.py profiles.
 cp -R "$out/direct" "$out/repost"
 patch --quiet --batch -d "$out/repost" --fuzz=0 -p1 < repost.patch
+cp -R "$out/repost" "$out/copybreak"
+patch --quiet --batch -d "$out/copybreak" --fuzz=0 -p1 < copybreak.patch
 # Bound each boot to five module lifecycles even under host contention.
 for coherent in 0 1; do
     mkdir "$out/$coherent"
     cc -O2 -static -Wall -Werror -DCOHERENT=$coherent init.c -o "$out/$coherent/init"
 done
-for mode in baseline candidate direct repost; do
+for mode in baseline candidate direct repost copybreak; do
     src=$mt
     if [ "$mode" != baseline ]; then src=$out/$mode; fi
     dir=$out/module-$mode
@@ -45,6 +47,11 @@ ccflags-y += -DCONFIG_NET_MEDIATEK_SOC_WED=1 -Werror
 RULES
     make -s -C "$linux" ARCH=arm64 M="$dir" modules
     for coherent in 0 1; do
+        if [ "$mode" = copybreak ]; then
+            WED_INIT_ARG=copybreak ../../qemu/boot.sh "$linux" "$dir/wed_rx_test.ko" "$out/$coherent/init" WED-COPY-PASS
+            WED_INIT_ARG=boundary ../../qemu/boot.sh "$linux" "$dir/wed_rx_test.ko" "$out/$coherent/init" WED-BOUNDARY-PASS
+            continue
+        fi
         ../../qemu/boot.sh "$linux" "$dir/wed_rx_test.ko" "$out/$coherent/init" WED-MT76-PASS
         if [ "$mode" = baseline ] || [ "$mode" = repost ]; then
             WED_INIT_ARG=held ../../qemu/boot.sh "$linux" "$dir/wed_rx_test.ko" "$out/$coherent/init" WED-HELD-PASS
