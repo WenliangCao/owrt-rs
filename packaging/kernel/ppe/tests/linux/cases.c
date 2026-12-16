@@ -1,0 +1,588 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Differential replay of the exact selected C and Rust callers. We test
+ * bytes, returned deltas and ordering, not a checksum over a second model. */
+#include "lab.h"
+#include "mtk_eth_soc.h"
+#include "mtk_ppe_regs.h"
+
+#define REQUIRE(condition) do { if (!(condition)) { \
+	pr_err("PPE-LAB FAIL v%u case=%u line=%d: %s\n", version, serial, \
+	       __LINE__, #condition); return -EINVAL; } } while (0)
+#define KEY(field, id) do { \
+	dissector.used_keys |= BIT_ULL(FLOW_DISSECTOR_KEY_##id); \
+	dissector.offset[FLOW_DISSECTOR_KEY_##id] = offsetof(struct keys, field); \
+} while (0)
+
+struct keys {
+	struct flow_dissector_key_control ctrl;
+	struct flow_dissector_key_meta meta;
+	struct flow_dissector_key_basic basic;
+	struct flow_dissector_key_eth_addrs eth;
+	struct flow_dissector_key_ipv4_addrs v4;
+	struct flow_dissector_key_ipv6_addrs v6;
+	struct flow_dissector_key_ports ports;
+	struct flow_dissector_key_vlan vlan;
+};
+
+#define ACTIONS 14
+static struct keys key, mask;
+static struct flow_dissector dissector;
+static struct flow_rule *rule;
+static struct mtk_foe_entry learned;
+static struct sk_buff *skb;
+static unsigned int serial, version, stride, count, lines, writes, stats, failures, recycled;
+static const u8 mac[12] = { 2, 1, 2, 3, 4, 5, 6, 6, 7, 8, 9, 10 };
+static char a_buf[2048], b_buf[2048];
+
+static void build(u32 seed, int family, bool ipv6, int tags)
+{
+	struct flow_action_entry *a = rule->action.entries;
+	bool udp = seed & 1;
+	u32 type = ipv6 ? MTK_PPE_PKT_TYPE_IPV6_ROUTE_5T : MTK_PPE_PKT_TYPE_IPV4_HNAPT;
+	u8 *frame;
+	int i, n = 0;
+	u16 vid = 1 + seed % 4094;
+
+	memset(&key, 0, sizeof(key));
+	memset(&mask, 0, sizeof(mask));
+	memset(&dissector, 0, sizeof(dissector));
+	memset(&learned, 0, sizeof(learned));
+	rule->match = (struct flow_match) { .dissector = &dissector, .key = &key, .mask = &mask };
+	rule->action.num_entries = ACTIONS;
+	memset(a, 0, sizeof(*a) * ACTIONS);
+	KEY(ctrl, CONTROL);
+	KEY(meta, META);
+	KEY(basic, BASIC);
+	key.basic.ip_proto = udp ? IPPROTO_UDP : IPPROTO_TCP;
+	key.ports.src = htons(1000 + (seed % 61000));
+	key.ports.dst = htons(443 + (seed & 31));
+	key.v4.src = htonl(0x0a000000 | (seed & 0x00ffffff));
+	key.v4.dst = htonl(0xc0000201 + (seed >> 24));
+	for (i = 0; i < 4; i++) {
+		key.v6.src.s6_addr32[i] = htonl(0x20010db8 + seed + i * 0x420f0013u);
+		key.v6.dst.s6_addr32[i] = htonl(0x20010000 - seed + i * 0xc018a901u);
+	}
+	if (!family) {
+		KEY(eth, ETH_ADDRS);
+		memcpy(key.eth.dst, mac, ETH_ALEN);
+		memcpy(key.eth.src, mac + ETH_ALEN, ETH_ALEN);
+		if (seed & 4) {
+			KEY(vlan, VLAN);
+			key.vlan.vlan_tpid = htons(ETH_P_8021Q);
+			key.vlan.vlan_id = vid;
+		}
+	} else {
+		KEY(ports, PORTS);
+		if (family == 4) {
+			key.ctrl.addr_type = FLOW_DISSECTOR_KEY_IPV4_ADDRS;
+			KEY(v4, IPV4_ADDRS);
+		} else {
+			key.ctrl.addr_type = FLOW_DISSECTOR_KEY_IPV6_ADDRS;
+			KEY(v6, IPV6_ADDRS);
+		}
+		for (i = 0; i < 3; i++) {
+			a[n].id = FLOW_ACTION_MANGLE;
+			a[n].mangle.htype = FLOW_ACT_MANGLE_HDR_TYPE_ETH;
+			a[n].mangle.offset = i * 4;
+			memcpy(&a[n++].mangle.val, mac + i * 4, 4);
+		}
+		if (family == 4) {
+			a[n].id = FLOW_ACTION_MANGLE;
+			a[n].mangle.htype = FLOW_ACT_MANGLE_HDR_TYPE_IP4;
+			a[n].mangle.offset = seed & 8 ? 12 : 16;
+			a[n++].mangle.val = htonl(0xc6336407 + seed);
+			a[n].id = FLOW_ACTION_MANGLE;
+			a[n].mangle.htype = udp ? FLOW_ACT_MANGLE_HDR_TYPE_UDP : FLOW_ACT_MANGLE_HDR_TYPE_TCP;
+			a[n].mangle.mask = seed & 8 ? 0xffff0000 : 0xffff;
+			a[n].mangle.offset = (seed & 24) == 16 ? 2 : 0;
+			a[n++].mangle.val = htonl(0x333301bb ^ seed);
+			a[n++].id = FLOW_ACTION_CSUM;
+		}
+	}
+	a[n++].id = FLOW_ACTION_VLAN_POP;
+	if (tags & 1) {
+		a[n].id = FLOW_ACTION_PPPOE_PUSH;
+		a[n++].pppoe.sid = (u16)(seed | 1);
+	}
+	for (i = 0; i < (tags >> 1); i++) {
+		a[n].id = FLOW_ACTION_VLAN_PUSH;
+		a[n].vlan.proto = htons(ETH_P_8021Q);
+		a[n++].vlan.vid = 1 + (vid + i) % 4094;
+	}
+	a[n++].id = FLOW_ACTION_REDIRECT;
+	BUG_ON(n > ACTIONS);
+	rule->action.num_entries = n;
+	learned.ib1 = BIT(28) | (udp ? BIT(30) : 0) |
+		(type << (version == 1 ? 25 : 23)) | (seed & 0x0000ffff);
+	if (ipv6) {
+		for (i = 0; i < 4; i++) {
+			learned.ipv6.src_ip[i] = ntohl(key.v6.src.s6_addr32[i]);
+			learned.ipv6.dest_ip[i] = ntohl(key.v6.dst.s6_addr32[i]);
+		}
+		learned.ipv6.src_port = ntohs(key.ports.src);
+		learned.ipv6.dest_port = ntohs(key.ports.dst);
+	} else {
+		learned.ipv4.orig.src_ip = ntohl(key.v4.src);
+		learned.ipv4.orig.dest_ip = ntohl(key.v4.dst);
+		learned.ipv4.orig.src_port = ntohs(key.ports.src);
+		learned.ipv4.orig.dest_port = ntohs(key.ports.dst);
+	}
+	frame = skb_mac_header(skb);
+	memcpy(frame, mac, sizeof(mac));
+	skb->protocol = key.vlan.vlan_tpid ?: htons(ipv6 ? ETH_P_IPV6 : ETH_P_IP);
+	put_unaligned_be16(ntohs(skb->protocol), frame + 12);
+	put_unaligned_be16(0xa000 | vid, frame + 14);
+}
+
+static int command(struct lab *l, int n, u64 cookie, int op, int out,
+		   struct flow_stats *delta)
+{
+	struct flow_cls_offload f = { .command = op, .cookie = cookie, .rule = rule };
+	int rc;
+
+	rule->action.entries[rule->action.num_entries - 1].dev = l->dev[out];
+	rc = l->tc(&f, n);
+	if (delta)
+		*delta = f.stats;
+	return rc;
+}
+
+static int both(int n, u64 cookie, int op, int out, int expected)
+{
+	int a = command(&c_lab, n, cookie, op, out, NULL);
+	int b = command(&rust_lab, n, cookie, op, out, NULL);
+
+	if (a != b || a != expected)
+		pr_err("PPE-LAB command %d: C=%d Rust=%d expected=%d\n", op, a, b, expected);
+	REQUIRE(a == b && a == expected);
+	return 0;
+}
+
+static int sample(int n, u64 cookie, u64 bytes, u64 packets)
+{
+	struct flow_stats a, b;
+	unsigned long before = jiffies;
+	int err;
+
+	err = command(&c_lab, n, cookie, FLOW_CLS_STATS, 0, &a);
+	REQUIRE(!err);
+	err = command(&rust_lab, n, cookie, FLOW_CLS_STATS, 0, &b);
+	REQUIRE(!err);
+	if (a.bytes != b.bytes || a.pkts != b.pkts || a.bytes != bytes || a.pkts != packets)
+		pr_err("PPE-LAB count C=%llu/%llu Rust=%llu/%llu expected=%llu/%llu\n",
+		       a.bytes, a.pkts, b.bytes, b.pkts, bytes, packets);
+	REQUIRE(a.bytes == b.bytes && a.pkts == b.pkts && a.bytes == bytes && a.pkts == packets);
+	REQUIRE(b.lastused - a.lastused <= jiffies - before);
+	stats++;
+	return 0;
+}
+
+static int dump(int n, bool bound)
+{
+	struct seq_file a = { .buf = a_buf, .size = sizeof(a_buf) };
+	struct seq_file b = { .buf = b_buf, .size = sizeof(b_buf) };
+
+	REQUIRE(!c_lab.dump(n, &a, bound));
+	REQUIRE(!rust_lab.dump(n, &b, bound));
+	REQUIRE(a.count && a.count < a.size && b.count < b.size);
+	/* C carries the previous owner's slot counters into a subsequent
+	 * UNB debug line. These must not be attributed to an unowned way. */
+	if (!bound && (a.count != b.count || memcmp(a.buf, b.buf, a.count))) {
+		const char *suffix = " packets=0 bytes=0\n";
+		char *end;
+
+		a.buf[a.count] = b.buf[b.count] = 0;
+		end = strstr(a.buf, " packets=");
+		REQUIRE(end && strstr(a.buf, " UNB ") && strstr(b.buf, " UNB "));
+		REQUIRE(!memcmp(a.buf, b.buf, end - a.buf));
+		REQUIRE(!strcmp(b.buf + (end - a.buf), suffix));
+		recycled++;
+		return 0;
+	}
+	if (a.count != b.count || memcmp(a.buf, b.buf, a.count))
+		pr_err("PPE-LAB debug C=%.*s Rust=%.*s", (int)a.count, a.buf, (int)b.count, b.buf);
+	REQUIRE(a.count == b.count && !memcmp(a.buf, b.buf, a.count));
+	lines++;
+	return 0;
+}
+
+static int lifecycle(int n, enum operation op, int mtu)
+{
+	struct registers *a = &c_lab.regs[n], *b = &rust_lab.regs[n];
+	int i;
+
+	a->writes = b->writes = 0;
+	REQUIRE(!c_lab.life(n, op, mtu));
+	REQUIRE(!rust_lab.life(n, op, mtu));
+	REQUIRE(a->writes && a->writes <= ARRAY_SIZE(a->log) && a->writes == b->writes);
+	for (i = 0; i < a->writes; i++) {
+		if (memcmp(&a->log[i], &b->log[i], sizeof(a->log[i])))
+			pr_err("PPE-LAB op=%u write=%d C=%x:%08x Rust=%x:%08x\n",
+			       op, i, a->log[i].offset, a->log[i].data,
+			       b->log[i].offset, b->log[i].data);
+		REQUIRE(a->log[i].offset == b->log[i].offset && a->log[i].data == b->log[i].data);
+	}
+	writes += a->writes;
+	return 0;
+}
+
+static u32 *slot(struct lab *l, int n, unsigned int id)
+{
+	return l->foe[n] + id * stride;
+}
+
+static int exercise(u32 seed, int n, int family, bool v6, int tags, int path)
+{
+	unsigned int index, i;
+	u32 *a, *b;
+	u64 cookie = 0xa5a5a5a500000000ULL | seed;
+	int out = (seed >> 10) % (version == 1 ? 2 : 3);
+	bool debug = !(serial % 31);
+
+	build(seed, family, v6, tags);
+	c_lab.now = rust_lab.now = seed;
+	c_lab.wifi = rust_lab.wifi = path == 1 ? (seed >> 2) % (version == 1 ? 2 : 3) : -1;
+	c_lab.dsa = rust_lab.dsa = path == 2 ? seed % 6 : -1;
+	c_lab.wcid = rust_lab.wcid = seed;
+	c_lab.queue = rust_lab.queue = seed >> 7;
+	c_lab.bss = rust_lab.bss = seed >> 12;
+	c_lab.amsdu = rust_lab.amsdu = seed & 1;
+	REQUIRE(!both(n, cookie, FLOW_CLS_REPLACE, out, 0));
+	REQUIRE(!both(0, cookie, FLOW_CLS_REPLACE, out, -EEXIST));
+	index = c_lab.hash(&learned) + (seed & (version == 1 ? 1 : 3));
+	a = slot(&c_lab, n, index);
+	b = slot(&rust_lab, n, index);
+	memcpy(a, &learned, stride);
+	memcpy(b, &learned, stride);
+	if (debug)
+		REQUIRE(!dump(n, false));
+	c_lab.rx(n, skb, index, 0);
+	rust_lab.rx(n, skb, index, 0);
+	if (FIELD_GET(MTK_FOE_IB1_STATE, *a) != MTK_FOE_STATE_BIND || memcmp(a, b, stride)) {
+		pr_err("PPE-LAB kind=%d v6=%d tags=%d path=%d slot=%u seed=%x\n",
+		       family, v6, tags, path, index, seed);
+		for (i = 0; i < stride / 4; i++)
+			if (a[i] != b[i])
+				pr_err("PPE-LAB word=%u C=%08x Rust=%08x\n", i, a[i], b[i]);
+	}
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *a) == MTK_FOE_STATE_BIND);
+	REQUIRE(!memcmp(a, b, stride));
+	c_lab.regs[n].values[0] = rust_lab.regs[n].values[0] = seed;
+	c_lab.regs[n].values[1] = rust_lab.regs[n].values[1] = 0x00aa1234;
+	c_lab.regs[n].values[2] = rust_lab.regs[n].values[2] = 0x00010203;
+	c_lab.regs[n].values[3] = rust_lab.regs[n].values[3] = 0x76543210;
+	if (debug)
+		REQUIRE(!dump(n, true));
+	c_lab.now = rust_lab.now = seed + 3;
+	REQUIRE(!sample(n, cookie, (version == 3 ? 0x00aa123400000000ULL :
+				    0x123400000000ULL) | seed, version == 3 ?
+				    0x7654321000010203ULL : 0x1020300aaULL));
+	REQUIRE(!sample(n, cookie, 0, 0));
+	REQUIRE(!both(0, cookie, FLOW_CLS_DESTROY, out, 0));
+	REQUIRE(!both(0, cookie, FLOW_CLS_DESTROY, out, -ENOENT));
+	REQUIRE(!both(0, cookie, FLOW_CLS_STATS, out, -ENOENT));
+	REQUIRE(!memcmp(a, b, stride));
+	REQUIRE(!(*a & MTK_FOE_IB1_STATE));
+	for (i = 0; i < 3; i++)
+		REQUIRE(!c_lab.acquired[i] && !rust_lab.acquired[i]);
+	count++;
+	return 0;
+}
+
+static int negative(void)
+{
+	int i;
+
+	for (i = 0; i < 11; i++) {
+		int expected = -EOPNOTSUPP;
+
+		build(23, i == 8 ? 0 : 4, false, i == 9 ? 5 : 0);
+		c_lab.wifi = rust_lab.wifi = -1;
+		c_lab.dsa = rust_lab.dsa = -1;
+		switch (i) {
+		case 0: dissector.used_keys &= ~BIT_ULL(FLOW_DISSECTOR_KEY_META); break;
+		case 1: dissector.used_keys &= ~BIT_ULL(FLOW_DISSECTOR_KEY_CONTROL); break;
+		case 2: dissector.used_keys &= ~BIT_ULL(FLOW_DISSECTOR_KEY_BASIC); break;
+		case 3: dissector.used_keys &= ~BIT_ULL(FLOW_DISSECTOR_KEY_PORTS); break;
+		case 4: key.ctrl.addr_type = 0x7fff; break;
+		case 5: rule->action.entries[0].id = FLOW_ACTION_DROP; break;
+		case 6: rule->action.entries[3].mangle.offset = 15; expected = -EINVAL; break;
+		case 7: rule->action.entries[4].mangle.offset = 3; expected = -EINVAL; break;
+		case 8: key.vlan.vlan_tpid = htons(ETH_P_8021AD); break;
+		case 9: break; /* 2 VLAN pushes plus PPPoE */
+		case 10:
+			c_lab.wifi = rust_lab.wifi = 1;
+			c_lab.fault = rust_lab.fault = 1;
+			expected = -ENODEV;
+			break;
+		}
+		REQUIRE(!both(0, 1, FLOW_CLS_REPLACE, 0, expected));
+		REQUIRE(!both(0, 1, FLOW_CLS_DESTROY, 0, -ENOENT));
+		c_lab.fault = rust_lab.fault = 0;
+		failures++;
+	}
+	return 0;
+}
+
+/* A peer in a four-way set is not a stale child. Use C's own hash to
+ * find a real population of the complete table, then destroy all cookies.
+ * The fake hardware does not age or overwrite a way behind either driver. */
+static u8 population[MTK_PPE_ENTRIES / 4];
+static int collisions(void)
+{
+	u32 seed = 0x7981cafe, tries, i, used = 0, left = 0;
+
+	c_lab.wifi = rust_lab.wifi = c_lab.dsa = rust_lab.dsa = -1;
+	memset(population, 0, sizeof(population));
+	for (tries = 0; used != MTK_PPE_ENTRIES && tries < 500000; tries++) {
+		u32 *a, *b;
+		u16 base, id;
+
+		seed = seed * 1664525u + 1013904223u;
+		build(seed, 4, false, 0);
+		base = c_lab.hash(&learned);
+		REQUIRE(!(base & 3));
+		if (population[base / 4] == 4)
+			continue;
+		id = base + population[base / 4]++;
+		a = slot(&c_lab, 0, id);
+		b = slot(&rust_lab, 0, id);
+		REQUIRE(!both(0, id + 1, FLOW_CLS_REPLACE, 0, 0));
+		memcpy(a, &learned, stride);
+		memcpy(b, &learned, stride);
+		c_lab.rx(0, skb, id, 0);
+		rust_lab.rx(0, skb, id, 0);
+		REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *a) == MTK_FOE_STATE_BIND);
+		REQUIRE(!memcmp(a, b, stride));
+		used++;
+		if (is_power_of_2(used) && used >= 1024) {
+			c_lab.usage(0);
+			rust_lab.usage(0);
+		}
+		if (!(used & 63))
+			cond_resched();
+	}
+	REQUIRE(used == MTK_PPE_ENTRIES);
+	for (i = 0; i < used; i++) {
+		REQUIRE(!both(0, i + 1, FLOW_CLS_DESTROY, 0, 0));
+		REQUIRE(!(*slot(&rust_lab, 0, i) & MTK_FOE_IB1_STATE));
+		if (*slot(&c_lab, 0, i) & MTK_FOE_IB1_STATE)
+			left++;
+		if (!(i & 63))
+			cond_resched();
+	}
+	REQUIRE(left == 3 * used / 4);
+	pr_info("PPE-LAB ways=%u tries=%u after-destroy C=%u Rust=0\n", used, tries, left);
+	REQUIRE(!lifecycle(0, STOP, 0) && !lifecycle(0, START, 0));
+	return 0;
+}
+
+static int stale_counter(void)
+{
+	struct flow_stats a, b;
+	u32 id, *p, *q;
+
+	build(0x65101234, 4, false, 0);
+	id = c_lab.hash(&learned);
+	p = slot(&c_lab, 0, id);
+	q = slot(&rust_lab, 0, id);
+	memcpy(p, &learned, stride);
+	memcpy(q, &learned, stride);
+	REQUIRE(!both(0, 19, FLOW_CLS_REPLACE, 1, 0));
+	c_lab.rx(0, skb, id, 0);
+	rust_lab.rx(0, skb, id, 0);
+	c_lab.regs[0].values[0] = rust_lab.regs[0].values[0] = 1234;
+	REQUIRE(!sample(0, 19, 1234, 0));
+	*p = *q = 0;
+	REQUIRE(!sample(0, 19, 0, 0));
+	REQUIRE(!command(&c_lab, 0, 19, FLOW_CLS_STATS, 0, &a));
+	REQUIRE(!command(&rust_lab, 0, 19, FLOW_CLS_STATS, 0, &b));
+	REQUIRE(a.bytes == 1234 && b.bytes == 0);
+	REQUIRE(!both(0, 19, FLOW_CLS_DESTROY, 1, 0));
+	pr_info("PPE-LAB repeated-expiry delta C=%llu Rust=%llu\n", a.bytes, b.bytes);
+	return 0;
+}
+
+static int bridge_children(void)
+{
+	struct flow_stats delta;
+	int i;
+	u32 *p;
+	struct lab *l = &rust_lab;
+
+	build(0x1234, 0, false, 0); /* tag with nonzero PCP and VID */
+	REQUIRE(!command(l, 0, 51, FLOW_CLS_REPLACE, 0, NULL));
+	skb_push(skb, ETH_HLEN); /* WED: MAC header is at data */
+	for (i = 0; i < 2048; i++) {
+		learned.ipv4.orig.src_ip++;
+		p = slot(l, 0, i);
+		memcpy(p, &learned, stride);
+		l->rx(0, skb, i, 0);
+		REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_BIND);
+	}
+	l->usage(0);
+	*slot(l, 0, 2047) = 0; /* head */
+	*slot(l, 0, 1024) = 0; /* middle */
+	*slot(l, 0, 0) = 0;    /* tail */
+	l->regs[0].values[0] = 612;
+	REQUIRE(!command(l, 0, 51, FLOW_CLS_STATS, 0, &delta));
+	REQUIRE(delta.bytes == 612);
+	REQUIRE(!command(l, 0, 51, FLOW_CLS_STATS, 0, &delta));
+	REQUIRE(!delta.bytes);
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *slot(l, 0, 3)) == MTK_FOE_STATE_BIND);
+	REQUIRE(!command(l, 0, 52, FLOW_CLS_REPLACE, 1, NULL));
+	for (i = 0; i < 2048; i++)
+		REQUIRE(!(*slot(l, 0, i) & MTK_FOE_IB1_STATE));
+	REQUIRE(!command(l, 0, 51, FLOW_CLS_DESTROY, 0, NULL));
+	p = slot(l, 0, 0);
+	memcpy(p, &learned, stride);
+	l->fault = 2;
+	l->rx(0, skb, 0, 0);
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_UNBIND);
+	l->fault = 0;
+	l->rx(0, skb, 0, 0);
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_BIND);
+	REQUIRE(!command(l, 0, 52, FLOW_CLS_DESTROY, 1, NULL));
+	REQUIRE(!(*p & MTK_FOE_IB1_STATE));
+	skb_pull(skb, ETH_HLEN);
+	pr_info("PPE-LAB bridge-children=2048 expired=3 replaced=1 retry=1\n");
+	return 0;
+}
+
+static int faults(void)
+{
+	struct lab *l = &rust_lab;
+	struct registers *r = &l->regs[0];
+	u32 id, *p, reads;
+	int i;
+
+	build(12345, 4, false, 1);
+	for (i = 0; i < 3; i++) {
+		l->wifi = i;
+		l->fault = 2; /* allocation fails after acquisition */
+		REQUIRE(command(l, 0, 100, FLOW_CLS_REPLACE, 0, NULL) == -ENOMEM);
+		REQUIRE(!l->acquired[i]);
+		l->fault = 0;
+		REQUIRE(!command(l, 0, 100, FLOW_CLS_REPLACE, 0, NULL));
+		REQUIRE(l->acquired[i] == 1);
+		REQUIRE(!command(l, 1, 100, FLOW_CLS_DESTROY, 0, NULL));
+		REQUIRE(!l->acquired[i]);
+	}
+	l->wifi = -1;
+	REQUIRE(!command(l, 0, 100, FLOW_CLS_REPLACE, 1, NULL));
+	id = c_lab.hash(&learned);
+	p = slot(l, 0, id);
+	memcpy(p, &learned, stride);
+	reads = r->reads;
+	l->rx(0, skb, 0xffff, 0);
+	l->rx(0, skb, 0x4000, 0);
+	*p |= MTK_FOE_IB1_STATIC;
+	l->rx(0, skb, id, 0xfffc);
+	*p &= ~MTK_FOE_IB1_STATIC;
+	l->rx(0, skb, id, 3);
+	REQUIRE(r->reads == reads);
+	r->hold = true;
+	l->rx(0, skb, id, 6);
+	REQUIRE(r->reads == reads + 1);
+	for (i = 0; i < 64; i++)
+		l->rx(0, skb, id, 0);
+	REQUIRE(r->reads == reads + 1 && *p == learned.ib1);
+	r->hold = false;
+	r->words[MTK_PPE_MIB_SER_CR / 4] = 0;
+	l->rx(0, skb, id, 0);
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_BIND);
+	/* A different generation has reused our slot; do not invalidate it. */
+	p[1] ^= 0x80000000;
+	REQUIRE(!command(l, 0, 100, FLOW_CLS_DESTROY, 1, NULL));
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_BIND);
+	r->busy = true;
+	REQUIRE(l->life(0, STOP, 0) == -ETIMEDOUT);
+	REQUIRE(command(l, 0, 100, FLOW_CLS_REPLACE, 1, NULL) == -EBUSY);
+	*p = 0x40000000;
+	REQUIRE(l->life(0, START, 0) == -ETIMEDOUT);
+	REQUIRE(*p == 0x40000000);
+	r->busy = false;
+	REQUIRE(!l->life(0, START, 0) && !*p);
+	pr_info("PPE-LAB leases=3 rollback=3 serial-backpressure=64 busy-recovery=1\n");
+	return 0;
+}
+
+static int run(void)
+{
+	u32 seed = 0x79810012;
+	unsigned int i;
+	int n;
+
+	stride = version == 1 ? 80 : version == 2 ? 96 : 128;
+	REQUIRE(!c_lab.block() && !rust_lab.block());
+	for (n = 0; n < version; n++) {
+		REQUIRE(!lifecycle(n, START, 0));
+		for (i = 0; i < 128; i++)
+			REQUIRE(!lifecycle(n, MTU, 68 + 73 * i));
+	}
+	REQUIRE(!negative());
+	for (i = 0; i < 1440; i++) {
+		serial++;
+		seed = seed * 1664525u + 1013904223u;
+		REQUIRE(!exercise(i < 720 ? seed : rol32(seed, 13), (i / 60) % version, i % 4 < 2 ? 0 : i % 4 == 2 ? 4 : 6,
+				i % 2, (i / 4) % 5, (i / 20) % 3));
+		cond_resched();
+	}
+	if (version == 2) {
+		REQUIRE(!collisions());
+		REQUIRE(!stale_counter());
+		REQUIRE(!bridge_children());
+		REQUIRE(!faults());
+	}
+	for (n = 0; n < version; n++) {
+		REQUIRE(!lifecycle(n, RESET, 0));
+		REQUIRE(!lifecycle(n, STOP, 0));
+		REQUIRE(!lifecycle(n, START, 0));
+		REQUIRE(!lifecycle(n, STOP, 0));
+	}
+	return 0;
+}
+
+static int __init test(void)
+{
+	int err = -ENOMEM;
+
+	rule = flow_rule_alloc(ACTIONS);
+	if (!rule)
+		return err;
+	skb = alloc_skb(128, GFP_KERNEL);
+	if (!skb)
+		goto out;
+	skb_put_zero(skb, 32);
+	skb_reset_mac_header(skb);
+	skb_pull(skb, ETH_HLEN);
+	for (version = 1; version <= 3; version++) {
+		err = c_lab.init(version);
+		if (err)
+			break;
+		err = rust_lab.init(version);
+		if (!err) {
+			err = run();
+			if (version == 2) {
+				c_lab.usage(0);
+				rust_lab.usage(0);
+			}
+			rust_lab.exit();
+		}
+		c_lab.exit();
+		if (err)
+			break;
+	}
+	kfree_skb(skb);
+out:
+	kfree(rule);
+	if (!err)
+		pr_info("PPE-LAB-PASS FOE=%u stats=%u debug=%u register_writes=%u rejected=%u stale_unbound_corrected=%u\n",
+			count, stats, lines, writes, failures, recycled);
+	return err;
+}
+
+static void __exit done(void) {}
+module_init(test);
+module_exit(done);
+MODULE_LICENSE("GPL");

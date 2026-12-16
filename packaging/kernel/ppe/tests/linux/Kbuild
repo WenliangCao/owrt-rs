@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# External fixture only: never part of a firmware image.
+include $(src)/ppe_rs/ppe.mk
+CFLAGS_REMOVE_oracle.o := -DOWRT_RUST_PPE
+CFLAGS_REMOVE_cases.o := -DOWRT_RUST_PPE
+obj-m := ppe_lab.o
+ppe_lab-y := cases.o oracle.o candidate.o ppe_rs/core.o

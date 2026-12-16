@@ -1,0 +1,58 @@
+# 0106：PPE 流归属与内核边界
+
+**适用范围**：只约束 [ARM64 PPE 候选](../../packaging/kernel/ppe/README.md)，默认关闭。
+不改变 WED 配置、系统发布或同板验收规则。[板上既有测量](../platform/mt7981b/hardware-engines-and-datapath.md)
+指出约 4.16 MiB 双 PPE 表相关开销和 HFO+WED 下的排队风险。空闲时一次观察到
+ppe1 没有条目，不足以证明其不可达；两个引擎、每引擎 16,384 个槽位及 MIB
+均保留。候选不凭空给 WDMA 加 QDMA 调度，不把 WED 或空口积压归功于 PPE。
+
+## 责任与选择
+
+* `mtk_eth_soc.c` 管 FE 供电、DMA 启停、GMAC/NAPI、MTU 和重置时序；
+  `mtk_ppe.h` 为原 Ethernet 与 WED 保留调用面。被选中时，`mtk_ppe.c`、
+  `mtk_ppe_offload.c` 与 `mtk_ppe_debugfs.c` 的对象全部退出链接。
+  原 C 则独立进入测试 oracle，不作为运行时回退，也不存二份表。
+* `bridge.c`、`tc.c`、`debug.c` 是固定版本 Linux ABI 适配：devres、
+  coherent DMA、单词读写、屏障、XArray、锁、flow_block、dissector、
+  net_device 路径和 seq_file。无寄存器策略或 FOE 编码。Rust 仅
+  `platform.rs` 跨 unsafe 边界。业务层拒绝 unsafe，不能持有 skb、DMA
+  表或 net_device 的引用。无自制内存分配器与可睡眠 RX 调用。
+* TC 的 cookie 在整个 Ethernet 设备内唯一；软件规则与物理流不是一回事。
+  `classifier` 一趟编译匹配和动作。仅原版接受的 L2、IPv4 NAPT、
+  IPv6 5T 规则可安装；识别其余硅片类型是为了解码、调试和派生桥子流。
+  不能把 DS-Lite、6RD 的调试或模板支持说成新增 TC 隧道卸载。
+* 旧实现以同一个硬件哈希组追踪多个正等待绑定的规则；这里硬件哈希只确定
+  合法组，单独用带密钥的软件索引定位完整键。cookie 索引和待绑定键指向
+  XArray 的非零 ID，父桥用槽号双向挂接独立子流。无两份所有权、无持久裸
+  指针。没有静态限制软件规则数到 FOE 容量。高压分配失败时保留软件路径。
+* 每个引擎一把 BH 锁。TC 互斥量 → 引擎锁；不持两个引擎锁，不在引擎锁内
+  调 WED、seq_printf 或睡眠。硬件学习位与计数器由设备修改；
+  [DMA 一致性不代表顺序](https://docs.kernel.org/6.12/core-api/dma-api-howto.html)。
+  双读 IB1，DMA 读屏障，提交前重验 UNBIND 键，体部含 MIB 位，wmb 后
+  单写 BIND、dma_wmb、刷新缓存。硬件不是锁参加者；最后重验和发布之间
+  仍需板上验证，不声称凭双读获得原子事务。
+* 规则先验证再借 WED，失败按 RAII 归还；原 WED 返回零代表成功，归还
+  原来的索引。#84 返回带代际的非负 ID，原样归还。debugfs 与 TC 共享
+  一个破坏性串行读端口，但累计显示和上次 TC 后新增量分开。一次超时后
+  端口未恢复前不发第二次读；结果归属不确定时不能跨代记账。
+* `Down → Running → Quiescing → Down / Stuck`；停机保留仍由 TC 持有
+  的规则，清掉硬件归属。卡死时不得覆盖活跃 DMA，重启先确认 idle，
+  GMAC 失败转 PDMA。移除时先停监控/重置工作、停止接口、关闭入口、
+  等待 debugfs、回收规则和 WED，再释放 devres。不得视作热切换方案。
+
+## 有意差异与反例
+
+以 [真实内核中的离线夹具](../../packaging/kernel/ppe/tests/linux/cases.c) 为证，
+并区分原版没有保证、但候选必须安全处理的输入：
+
+| 调用方 | 差异与保守选择 | 回归入口 |
+|---|---|---|
+| RX / FLOW_CLS_DESTROY | 同组新匹配不丢另一个 way 的 cookie。仅当前身份匹配时才无效化；拒绝无效状态、静态位和越界槽。 | collisions、faults |
+| TC stats / debugfs | 过期流不重复报增量；新 UNB 槽不继承旧流统计，旧版文本其余字段仍比对。 | stale_counter、dump |
+| L2 / WED RX | VLAN 从实际 MAC 偏移取，WED 未 pull 与 GMAC 已 pull 都能读。过期子流只拆自己；同键替换先撤旧绑定，删旧 cookie 不影响新规则。 | bridge_children、exercise |
+| WED / TC | 分配失败也归还 WED。未知动作、不可安全解释的掩码、缺失 key、无 redirect、越界输出等不发布错误的卸载。 | negative、faults |
+| FE / MIB | 先清旧代 MIB 再发布；忙时不强行绑定。序列完成未知时允许遗漏该错误区间，不向下一个所有者计费。 | lifecycle、faults |
+
+上线前仍须通过 [故障与同板门槛](../reviews/ppe/qualification.md)。
+尤其需确认 MIB/缓存时序、重置后的 WED 指向、debugfs 读取成本与并发卸载；
+虚机不模拟 MediaTek 硅片。

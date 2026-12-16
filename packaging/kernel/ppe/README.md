@@ -1,0 +1,62 @@
+# MT7981 PPE：显式选择的 ARM64 内核实现
+
+**默认仍是 C，不是可装载的替换包。** 这是接入 Linux 内建
+`mtk_eth` 的候选。源码、接口、已知差异和验证边界分别见
+[决策](../../../docs/decisions/0106-ppe-flow-ownership.md)、
+[实验](../../../docs/reviews/ppe/README.md)、
+[同板门槛](../../../docs/reviews/ppe/qualification.md)。
+不改默认镜像、工作流、设备树、WED 或队列容量。不要将测试模块装进主机或路由器。
+
+## 构建边界
+
+仅在 CI/Oracle 上，使用项目 [Rust 指南](../../../docs/RUST_GUIDELINES.md)
+要求的 `huacnlee/cargo` 和 rustc 1.100.1，官方带校验的
+`aarch64-unknown-none-softfloat` 目标（不使用用户态 musl ABI 编译驱动）。
+GCC 14.3.0、ARM64 LE、6.12.112、OpenWrt 25.12.6 Filogic。未验证的
+CFI、shadow call stack、BTI、指针认证组合直接拒绝。Linux 6.12 的
+`CONFIG_RUST`、bindgen、用户态堆、标准库和另一个模块加载器均不需要。
+Kbuild 强制审计核心的未解析符号；tests/objects.sh 复查复合对象及 FP/SIMD。
+
+在**全新且可丢弃**的 OpenWrt 工作树 `target/linux/prepare` 完成后，
+首次编译前，令 `K` 指向实际 Linux 源码目录：
+
+```sh
+P="$PWD/packaging/kernel/ppe"
+sh tools/toolchain_identity.sh
+"$P/stage.sh" "$K"
+make -C "$K" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" OWRT_PPE=rust Image
+```
+
+OpenWrt 顶层后续重建必须同样显式传入 `OWRT_PPE=rust`；选择器为空或
+`c` 时链接原始三对象。在不同的树、相同的配置下做 C 对照；同一批不要
+混用生成物，重新 prepare 后重新 stage。若已有独立 WED 变体，**先**应用
+[#84](https://github.com/WenliangCao/owrt-rs/pull/84)
+`856e95dea629f2be720e46fd08db15ccdbd59032`，再 stage PPE；其
+`include/linux/soc/mediatek` 与驱动必须配套。上游/补丁哈希不符或二次
+stage 时停止，不能手工删除校验。恢复用已验证的对应 C 镜像，不热切换
+DMA、模块或内核。此处没有写设备或发布命令。
+
+## 一条命令复验
+
+准备已解包的官方 SDK；保留原始各目录相对位置（SDK 的 fixdep、modpost
+用到 `staging_dir/host`）。主机还需 GNU make、patch、xz、tar、Python 3、
+cpio、dtc 的 fdtget/fdtput、QEMU system ARM64（验证用 10.0.13）。
+工具和输入只从调用环境读取，无网络、无 sudo。构建脚本不部署进路由器。
+
+```sh
+export STAGING_DIR="$SDK/staging_dir"
+export CROSS_COMPILE="$(echo "$STAGING_DIR"/toolchain-*)/bin/aarch64-openwrt-linux-musl-"
+export PPE_LINUX="$(echo "$SDK"/build_dir/target-*/linux-mediatek_filogic/linux-6.12.112)"
+export PPE_IMAGE=/inputs/openwrt-25.12.6-ax3000t-sysupgrade.bin
+# 若 softfloat 不在 rustc 的原始 sysroot，仅指向独立且同版本的官方 rust-std 前缀：
+# export PPE_SYSROOT=/inputs/softfloat
+packaging/kernel/ppe/tests/check.sh /inputs/linux-6.12.112.tar.xz /inputs/openwrt-981c978e.tar.gz
+```
+
+若有上游已经 prepare 的原始内核源码，直接执行
+`tests/objects.sh "$K"` 和 `tests/linux/run.sh "$K"`。后者从原 C 和
+Rust 源码自行构建同一独立测试模块，在无磁盘、无网卡的 virt 来宾用真实
+AX3000T 发布内核运行；不是给主机执行的 `insmod`。可再将 `PPE_IMAGE`
+改为仓库 v0.4.1 对照。要核对 WED 组合，给 `tests/objects.sh` 传入
+#84 已安装、PPE 尚未 stage 的全新树，并设置相应的 `PPE_LINUX`。
+普通 PR host-tests 不运行这些内核测试。
