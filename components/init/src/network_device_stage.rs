@@ -4,14 +4,26 @@ use std::io::{self, Error};
 
 const OPEN: &str = "__network_ifstatus() {\n\tlocal __tmp\n\n";
 const AFTER_CACHE: &str = "\n\n\t__tmp=\"$(jsonfilter ";
-const QUERIES: [(&str, &str); 6] = [
+const QUERIES: [(&str, &str); 8] = [
     ("network_get_device", "l3_device"),
     ("network_get_physdev", "device"),
     ("network_get_protocol", "proto"),
+    ("network_get_uptime", "uptime"),
+    ("network_get_metric", "metric"),
     ("network_get_ipaddr", "ipv4-address"),
     ("network_get_subnet", "ipv4-subnet"),
     ("network_get_ipaddrs", "ipv4-addresses"),
 ];
+const UP_ORIGINAL: &str = r#"network_is_up()
+{
+	local __up
+	__network_ifstatus "__up" "$1" ".up" && [ "$__up" = 1 ]
+}"#;
+const UP_NATIVE: &str = r#"network_is_up()
+{
+	local __up
+	__network_read_field "__up" "$1" "up" && [ "$__up" = 1 ]
+}"#;
 const NATIVE: &str = r#"__network_read_field() {
 	local __network_field_result
 	__network_load_cache
@@ -85,7 +97,12 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
     if shell.matches(DNS_ORIGINAL).count() != 1 {
         return Err(Error::other("unexpected network.sh DNS server query"));
     }
-    Ok(shell.replacen(DNS_ORIGINAL, DNS_NATIVE, 1))
+    if shell.matches(UP_ORIGINAL).count() != 1 {
+        return Err(Error::other("unexpected network.sh interface state query"));
+    }
+    Ok(shell
+        .replacen(DNS_ORIGINAL, DNS_NATIVE, 1)
+        .replacen(UP_ORIGINAL, UP_NATIVE, 1))
 }
 
 #[cfg(test)]
@@ -97,7 +114,7 @@ mod tests {
         let cache = "\t# fetch once";
         let originals = QUERIES.map(|(name, field)| old(name, field)).join("\n");
         let input = format!(
-            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\nafter\n"
+            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\nafter\n"
         );
         let output = patch(&input).unwrap();
         assert_eq!(output.matches(cache).count(), 1);
@@ -125,6 +142,16 @@ mod tests {
             )
         );
         assert!(output.contains(DNS_NATIVE));
+        assert!(output.contains(UP_NATIVE));
+        assert!(!output.contains(UP_ORIGINAL));
+        for (name, field) in [
+            ("network_get_uptime", "uptime"),
+            ("network_get_metric", "metric"),
+        ] {
+            assert!(output.contains(&format!(
+                r#"{name}() {{ __network_read_field "$1" "$2" "{field}"; }}"#
+            )));
+        }
         assert!(output.contains(
             r#"network_get_ipaddrs() { __network_read_field "$1" "$2" "ipv4-addresses"; }"#
         ));

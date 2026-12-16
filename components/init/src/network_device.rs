@@ -9,6 +9,9 @@ pub enum Field {
     L3Device,
     Device,
     Protocol,
+    Up,
+    Uptime,
+    Metric,
     Ipv4Address,
     Ipv4Subnet,
     DnsServers,
@@ -24,6 +27,9 @@ impl Field {
             b"l3_device" => Some(Self::L3Device),
             b"device" => Some(Self::Device),
             b"proto" => Some(Self::Protocol),
+            b"up" => Some(Self::Up),
+            b"uptime" => Some(Self::Uptime),
+            b"metric" => Some(Self::Metric),
             b"ipv4-address" => Some(Self::Ipv4Address),
             b"ipv4-subnet" => Some(Self::Ipv4Subnet),
             b"dns-server" => Some(Self::DnsServers),
@@ -40,6 +46,9 @@ impl Field {
             Self::L3Device => "l3_device",
             Self::Device => "device",
             Self::Protocol => "proto",
+            Self::Up => "up",
+            Self::Uptime => "uptime",
+            Self::Metric => "metric",
             Self::DnsServers | Self::InactiveDnsServers => {
                 let owner = if matches!(self, Self::InactiveDnsServers) {
                     status.get("inactive")
@@ -271,6 +280,42 @@ mod tests {
             }
         }
         assert!(Field::parse(b"interface[0]").is_none());
+    }
+
+    #[test]
+    fn captured_interface_state_uptime_and_metric_scalar_semantics() {
+        let snapshot = br#"{"interface":[
+{"interface":"normal","up":true,"uptime":20,"metric":0},
+{"interface":"off","up":false,"uptime":0,"metric":123},
+{"interface":"integer","up":1,"uptime":-1,"metric":null},
+{"interface":"string","up":"1","uptime":"3 4","metric":""},
+{"interface":"float","up":1.0,"uptime":1.5,"metric":true},
+{"interface":"dup","up":true,"metric":5},{"interface":"dup","up":true,"metric":7},
+{"interface":"container","up":["a","b"],"uptime":{"key":9},"metric":[4,5]}
+]}"#;
+        for (selector, up, uptime, metric) in [
+            ("normal", Some("1"), Some("20"), Some("0")),
+            ("off", Some("0"), Some("0"), Some("123")),
+            ("integer", Some("1"), Some("-1"), Some("")),
+            ("string", Some("1"), Some("3 4"), Some("")),
+            ("float", Some("1.000000"), Some("1.500000"), Some("1")),
+            ("dup", Some("1 1"), None, Some("5 7")),
+            ("container", Some("0 1"), Some("key"), Some("0 1")),
+            ("missing", None, None, None),
+            ("", None, None, None),
+        ] {
+            for (field, expected) in [
+                (Field::Up, up),
+                (Field::Uptime, uptime),
+                (Field::Metric, metric),
+            ] {
+                assert_eq!(
+                    lookup(snapshot, selector.as_bytes(), field).unwrap(),
+                    expected.map(|value| value.as_bytes().to_vec())
+                );
+            }
+        }
+        assert!(lookup(b"{", b"normal", Field::Up).is_err());
     }
 
     #[test]
