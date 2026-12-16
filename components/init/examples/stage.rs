@@ -39,6 +39,7 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("usr/sbin/ntpd-hotplug")?;
     check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
     check("etc/uci-defaults/11_network-migrate-bridges")?;
+    check("lib/functions/network.sh")?;
     check("etc/uci-defaults/12_network-generate-ula")?;
     check("etc/uci-defaults/14_network-generate-duid")?;
     // init_switch and wifi down source all *.sh files in these directories.
@@ -113,12 +114,25 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     Ok(units)
 }
 
+const IAID_ORIGINAL: &str = r#"__iaid=$(printf '%s' "$2" | md5sum | cut -c 1-8)"#;
+const IAID_NATIVE: &str = r#"__iaid=$(/usr/libexec/owrt-init --dhcp-iaid "$2") || return"#;
+
+fn native_iaid(original: &str) -> io::Result<String> {
+    if original.matches(IAID_ORIGINAL).count() != 1 {
+        return Err(Error::other("unexpected IAID implementation"));
+    }
+    Ok(original.replacen(IAID_ORIGINAL, IAID_NATIVE, 1))
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [rom, exe, out] = args.as_slice() else {
         return Err(Error::other("usage: stage PUBLIC_ROOT AARCH64_ELF NEW_DIR"));
     };
     let units = verify(Path::new(rom))?;
+    let network = native_iaid(&fs::read_to_string(
+        Path::new(rom).join("lib/functions/network.sh"),
+    )?)?;
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
@@ -134,6 +148,10 @@ fn main() -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     emit(PROGRAM, &elf)?;
+    fs::create_dir_all(out.join("lib/functions"))?;
+    let network_path = out.join("lib/functions/network.sh");
+    fs::write(&network_path, network)?;
+    fs::set_permissions(network_path, fs::Permissions::from_mode(0o644))?;
     fs::create_dir_all(out.join("etc/uci-defaults"))?;
     for (name, action) in [
         ("11_network-migrate-bridges", "--bridge-default"),
@@ -166,4 +184,21 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod iaid_stage_test {
+    use super::*;
+
+    #[test]
+    fn only_the_pinned_query_body_changes() -> io::Result<()> {
+        let input = format!("before\n\t{IAID_ORIGINAL}\n\n\texport \"$1=$__iaid\"\nafter\n");
+        assert_eq!(
+            native_iaid(&input)?.replace(IAID_NATIVE, IAID_ORIGINAL),
+            input
+        );
+        assert!(native_iaid("missing").is_err());
+        assert!(native_iaid(&format!("{input}{input}")).is_err());
+        Ok(())
+    }
 }

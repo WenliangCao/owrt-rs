@@ -9,6 +9,7 @@ mod catalog;
 mod config;
 mod dropbear;
 mod firewall;
+mod iaid;
 mod led;
 mod links;
 mod log;
@@ -223,6 +224,16 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == iaid::ACTION {
+        let name = argv
+            .next()
+            .ok_or_else(|| Error::other("missing IAID interface"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected IAID argument"));
+        }
+        use std::os::unix::ffi::OsStrExt as _;
+        return iaid::run(name.as_bytes(), std::io::stdout().lock());
+    }
     if script == bridge_default::ACTION {
         return bridge_default::run();
     }
