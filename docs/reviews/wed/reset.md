@@ -6,7 +6,7 @@ Oracle 上 1,087 条 C/Rust 轨迹通过。它们验证[停机和复位代码](.
 
 `恢复总时间 ≈ WLAN 停队列 + 固件握手 + 各 DMA 引擎停机与复位 + 重建队列 + WLAN 恢复`。Linux 6.12.112 中每次 WED 忙位轮询的间隔上限是 15 ms，超时为 1.5 s。WDMA 忙位最多等 10 ms，自清零复位位最多等 1 ms，卸载时 WO 状态每 100 µs 轮询、超时为 2 s。这些是传给 Linux 轮询函数的参数，实际挂钟时间还受调度和最后一次读取影响。不能拿单项超时推断恢复总耗时。
 
-* 以太网 `mtk_wed_fe_reset` 逐个等待 `wlan.reset`。mt7915 在 `mt7915_mmio_wed_reset` 发起 L1 恢复、暂时释放 RTNL 并等待 `wed_reset`，预算为 20 s。工作线程在 `mt7915_dma_reset` 调用 WED 的 `reset_dma`，随后关闭 WLAN DMA。`mt76_wed_dma_reset` 发出 `wed_reset`，等待以太网侧 `wed_reset_complete`，预算为 3 s。WED 恢复路径不能再等以太网调用者持有的注册锁。
+* 以太网 `mtk_wed_fe_reset` 逐个等待 `wlan.reset`。mt7915 在 `mt7915_mmio_wed_reset` 发起 L1 恢复、暂时释放 RTNL 并等待 `wed_reset`，预算为 20 s。[补丁 921](../../../packaging/kernel/wed/mt76/921-mt7915-wed-recovery.patch) 让 `mt7915_dma_reset` 先调用 `mt7915_wed_quiesce`，成功后才请求 WED 的 `reset_dma` 并读回错误。`mt7915_wed_sync` 将停机结果随 `wed_reset` 交给 FE 线程，等待以太网侧 `wed_reset_complete`，预算为 3 s。WED 恢复路径不能再等以太网调用者持有的注册锁。
 * `mt7915_mac_reset_work` 的局部恢复会先停 WED。完整重启经 `mt7915_mac_restart` 直接进入 `mt7915_dma_reset`。两个入口都禁用工作线程与 NAPI，但这两个动作本身不能证明总线主设备已停止。`stop` 只禁用 DMA 和中断，保留池与队列。`running` 清零用于表示未运行，不能单独授权回收。
 * TX 方向依次处理 WED TX、外部 WDMA RX、TX token 和缓冲区管理器、WPDMA。RX 方向需要 WO 的 `SER_RESET` 应答，然后处理 WPDMA RX、RRO 与路由队列、外部 WDMA TX、WED RX 和 RX 缓冲区管理器。v1 没有 RX 加速，v2 有 RX，v3 由 `hw_rro` 决定。AX3000T 的 MT7981 走 v2。v3 的预取和写回引擎跨方向共享，两个方向都须关闭并轮询，清 FIFO 时只操作请求的方向。
 
@@ -21,7 +21,7 @@ Oracle 上 1,087 条 C/Rust 轨迹通过。它们验证[停机和复位代码](.
 
 索引复位和块复位的选择沿用原寄存器顺序。若 `regmap_write` 拒绝自清零复位请求，Rust 不再轮询旧值，直接报告失败。`reject` 回归用例验证写入失败后不接受零回读。若忙位有明确的对应块复位且复位获确认，可继续。独立的外部 WDMA、v3 预取或写回、RRO 页和指示命令、WDMA 中断代理或被采样的 WPDMA 状态，均不能由另一个复位域的成功覆盖。一个可重放反例是 v3 的 WDMA RX 引擎空闲、首个预取轮询超时。若用一个布尔值同时决定寄存器分支和释放资格，就会让 WED 选择错误的块复位。`WdmaIdle` 保留引擎和流水线两项观察，前者决定分支，两者共同决定回收。
 
-边界在 `mtk_wed_ops`。`reset_dma` 与 `start` 对 mt76 是 `void`。mt7915 在 WED 回调之前已开始清理其队列，之后仍会走 FE 完成通知、队列重建和启用。WED 驱动必须拒绝在未确认停机的环上重新配置 DMA。即使 WED 保留自己的页，这个局部性质也不足以证明 mt76 对外部页与 TX-free 队列的处理安全。若真实故障中存在迟到写回，需同时修改调用方的失败协议，禁止部署该版本。
+边界在 `mtk_wed_ops`。`reset_dma` 与 `start` 对 mt76 是 `void`。原版 mt7915 在 WED 回调前已经开始清队列。候选的 mt7915 在停机或 FE 握手失败时提前返回，跳过队列清理、重建和启用。卸载时 `mt76_wed_dma_cleanup` 还需 WLAN 停机和 WED 解绑均成功才回收映射。实机需检查外部页和 TX-free 队列有无迟到写回，若仍有写回就禁止部署。
 
 ## 重放
 
@@ -49,7 +49,7 @@ mt76 调用方也有单独的 ARM64 双核 QEMU 回归。运行 `packaging/kerne
 
 ## 模块和 RX 容量错配
 
-OpenWrt 的 APK 内核依赖包含本次 overlay 的散列。C 和 Rust 的 `mtk_wed_device` 布局不同，内核和 mt76 之间、mt76 和无线模块之间另用不同的导入符号。两个 Rust 档使用相同的布局和导入符号，不能靠加载器验证容量。AXI 探测在设置 WED 环长、令牌数量、DMA 设备和 IRQ 前调用 `mtk_wed_ax3000t_profile`，不一致时允许软件路径。验收工具仍须检查硬件计数。
+OpenWrt 的 APK 内核依赖包含本次 overlay 的散列。C 和 Rust 的 `mtk_wed_device` 布局不同，内核和 mt76 之间、mt76 和无线模块之间另用不同的导入符号。两个 Rust 档的导入符号由[安装脚本](../../../packaging/kernel/wed/install.py)加入环长、BM 首填量和直接片段标志。产品客体的[六向混装测试](../../../packaging/kernel/wed/tests/integration/product-boot.sh)覆盖 C 与 Rust 以及两档 Rust 之间的加载拒绝。同档构建还要核对镜像清单。独立于符号检查，AXI 探测在设置 WED 环长、令牌数量、DMA 设备和 IRQ 前调用 `mtk_wed_ax3000t_profile`，不一致时允许软件路径。验收工具仍须检查硬件计数。
 
 [独立无线模块测试](../../../packaging/kernel/wed/tests/lifecycle/radio.c)在消费者传参时替换环长、BM 首填量或两者，保留生产端比较函数。Oracle ARM64 普通诊断和 Rust KASAN 客体分别在两档运行，12 次错配均返回 0 且未绑定、未改变 IRQ 或 DMA 设备，映射数量回到基线。前一次停机失败时，重试收到 `-EHWPOISON`，即使关闭 WED 或换用另一档也不再映射寄存器。此处的设备由夹具提供，未执行实机软件转发。
 
