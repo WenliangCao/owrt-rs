@@ -57,6 +57,9 @@ int main(void)
 	load("/wed_life.ko", "split=1");
 	radio("wed_enable=0 expected=0");
 	radio("mismatch=1 expected=0");
+	radio("mismatch=2 expected=0");
+	radio("mismatch=3 expected=0");
+	CHECK(mappings() == before);
 	radio("");
 	radio("domain=0");
 	radio("domain=1 slot=1");

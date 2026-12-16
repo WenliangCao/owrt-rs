@@ -9,13 +9,14 @@
 MODULE_DESCRIPTION("WED guest WLAN consumer");
 MODULE_LICENSE("GPL");
 static int domain = -1, expected = 1, slot, mapped;
-static bool wed_enable = true, poison, mismatch, retry;
+static bool wed_enable = true, poison, retry;
+static unsigned int mismatch;
 module_param(domain, int, 0);
 module_param(expected, int, 0);
 module_param(slot, int, 0);
 module_param(wed_enable, bool, 0);
 module_param(poison, bool, 0);
-module_param(mismatch, bool, 0);
+module_param(mismatch, uint, 0);
 module_param(retry, bool, 0);
 static struct mt7915_dev {
 	struct {
@@ -36,7 +37,18 @@ static const struct resource bar = DEFINE_RES_MEM(0x100000, sizeof(regs));
 #define is_mt7981(m) (domain < 0)
 #define is_mt798x(m) (domain < 0)
 #define is_mt7915(m) false
-#define mtk_wed_ax3000t_profile(r, n) (!mismatch && (mtk_wed_ax3000t_profile)(r, n))
+/* Keep the real provider and probe, including the compile-time ID bound.
+ * Substitute the other product's values at the consumer boundary only.
+ */
+static bool negotiate(u32 ring, u32 npkt)
+{
+	if (mismatch & BIT(0))
+		ring = ring == 512 ? 1536 : 512;
+	if (mismatch & BIT(1))
+		npkt = npkt == 4096 ? 12288 : 4096;
+	return mtk_wed_ax3000t_profile(ring, npkt);
+}
+#define mtk_wed_ax3000t_profile negotiate
 enum { MT_INT_WED_SOURCE_CSR = 4, MT_INT_WED_MASK_CSR = 8,
        MT_WFDMA_EXT_CSR_BASE = 12, MT_TXQ_WED_RING_BASE = 16,
        MT_RXQ_WED_RING_BASE = 20, MT_WPDMA_GLO_CFG = 24,
@@ -67,10 +79,13 @@ static void check_probe(void)
 		WARN_ON(!wed->ops || wed->wdma_idx != slot || irq != wed->irq);
 	} else {
 		WARN_ON(wed->ops || irq != -1);
+		if (mismatch && !retry)
+			WARN_ON(mapped != 1 || wed->wlan.ax_rx_ring_size ||
+				radio.mt76.rx_token_size || radio.mt76.dma_dev);
 		if (!wed_enable || retry)
 			WARN_ON(mapped);
 	}
-	pr_info("WED consumer domain=%d enable=%d mismatch=%d retry=%d result=%d mapped=%d\n",
+	pr_info("WED consumer domain=%d enable=%d mismatch=%u retry=%d result=%d mapped=%d\n",
 		domain, wed_enable, mismatch, retry, ret, mapped);
 }
 
