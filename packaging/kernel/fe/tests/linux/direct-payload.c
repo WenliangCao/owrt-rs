@@ -64,7 +64,17 @@ static void payload_fill(void *buf, const struct net_device *dev, u32 len)
 		p[i] = i ^ 0xa5;
 }
 
-static void payload_rx_complete(struct mtk_eth *eth, u32 index, size_t len)
+static void payload_attach(struct mtk_eth *eth, struct mtk_mac *mac,
+			   struct bpf_prog *prog)
+{
+#ifdef OWRT_RUST_FE
+	rcu_assign_pointer(mac->fe_prog, prog);
+#else
+	rcu_assign_pointer(eth->prog, prog);
+#endif
+}
+
+static void payload_rx_complete_port(struct mtk_eth *eth, u32 index, size_t len, u32 mac)
 {
 	struct mtk_rx_ring *ring = &eth->rx_ring[0];
 	struct mtk_rx_dma *desc = ring->dma + index * sizeof(*desc);
@@ -77,11 +87,16 @@ static void payload_rx_complete(struct mtk_eth *eth, u32 index, size_t len)
 	 * the coherent guest buffer, then return it and mark it complete.
 	 */
 	dma_sync_single_for_cpu(eth->dma_dev, desc->rxd1, len, direction);
-	payload_fill(ring->data[index] + offset, eth->netdev[0], len);
+	payload_fill(ring->data[index] + offset, eth->netdev[mac], len);
 	dma_sync_single_for_device(eth->dma_dev, desc->rxd1, len, direction);
-	desc->rxd4 = BIT(19) | RX_DMA_L4_VALID_V2 | MTK_RXD4_FOE_ENTRY;
+	desc->rxd4 = ((mac + 1) << 19) | RX_DMA_L4_VALID_V2 | MTK_RXD4_FOE_ENTRY;
 	dma_wmb();
 	WRITE_ONCE(desc->rxd2, RX_DMA_DONE | (len << 16));
+}
+
+static inline void payload_rx_complete(struct mtk_eth *eth, u32 index, size_t len)
+{
+	payload_rx_complete_port(eth, index, len, 0);
 }
 
 static int __init payload_trial(struct device *dma, unsigned int generation,
@@ -200,7 +215,7 @@ static int __init payload_trial(struct device *dma, unsigned int generation,
 		prog = bpf_prog_alloc(bpf_prog_size(1), GFP_KERNEL);
 		NEED(prog);
 		prog->bpf_func = payload_xdp_drop;
-		rcu_assign_pointer(eth->prog, prog);
+		payload_attach(eth, mac, prog);
 		payload_rx_complete(eth, 1, ETH_HLEN + DIRECT_PAYLOAD_SIZE);
 		local_bh_disable();
 		n = fe_direct_rx(eth, 1);
@@ -219,7 +234,7 @@ stop:
 	}
 	eth->rx_napi.rx_count = 0;
 	if (prog) {
-		RCU_INIT_POINTER(eth->prog, NULL);
+		payload_attach(eth, mac, NULL);
 		synchronize_rcu();
 		bpf_prog_free(prog);
 	}
@@ -247,11 +262,15 @@ out:
 #include "fe_direct_bench.h"
 #endif
 
+#ifdef FE_DIRECT_XDP
+#include "fe_direct_xdp.h"
+#endif
+
 static int __init fe_payload_init(void)
 {
 	struct device *dma;
 	u32 digest = 0;
-	int result1, result2, err;
+	int result1, result2, err, xdp_result = 0;
 
 	dma = root_device_register("fe-payload-test");
 	if (IS_ERR(dma))
@@ -272,7 +291,10 @@ static int __init fe_payload_init(void)
 	if (!result1 && !result2 && fe_bench_enabled)
 		fe_bench(dma);
 #endif
+#ifdef FE_DIRECT_XDP
+	xdp_result = fe_xdp_direct(dma);
+#endif
 	root_device_unregister(dma);
-	return result1 ? result1 : result2;
+	return result1 ? result1 : result2 ? result2 : xdp_result;
 }
 late_initcall(fe_payload_init);

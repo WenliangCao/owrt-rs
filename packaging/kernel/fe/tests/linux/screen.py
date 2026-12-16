@@ -24,6 +24,14 @@ for i, arm in enumerate(arms):
     print(f"run={i + 1} arm={arm}", log, sep="\n", flush=True)
     markers = tuple(re.findall(r"fe-(?:direct|payload|qdma): [^\n]+", log))
     require(len(markers) == 3 and digests.setdefault("markers", markers) == markers, "callback mismatch")
+    # Expected behavioral correction: the old shared attachment acts on
+    # MAC1, the candidate does not. The common PASS/DROP payloads must match.
+    xdp = re.search(r"fe-xdp-direct: status=0 pass=2 drop=3 other_delivered=(\d) "
+                    r"other_drops=(\d) malformed=(\d) digest=([a-f0-9]{8})", log)
+    require(xdp is not None, "missing direct XDP marker")
+    expected = ("0", "1", "0") if arm == "C" else ("1", "0", "2")
+    require(xdp.groups()[:3] == expected, "XDP owner/invalid-frame handling")
+    require(digests.setdefault("xdp", xdp[4]) == xdp[4], "XDP common payload mismatch")
     seen = set()
     for line in log.splitlines():
         if "fe-softbench: bytes_per_frame" not in line:

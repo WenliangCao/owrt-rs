@@ -28,6 +28,18 @@ void fe_os_retain(struct mtk_eth *eth, bool retain)
 		dev_err_ratelimited(eth->dev, "DMA still busy; retaining all ring mappings\n");
 }
 
+bool fe_os_ppe_pending(struct mtk_eth *eth)
+{
+	return eth->fe_ppe_pending;
+}
+
+void fe_os_ppe_pending_set(struct mtk_eth *eth, bool pending)
+{
+	eth->fe_ppe_pending = pending;
+	if (pending)
+		dev_err_ratelimited(eth->dev, "PPE did not stop; blocking table reuse\n");
+}
+
 void fe_os_control_reset(struct mtk_eth *eth)
 {
 	if (!test_bit(MTK_RESETTING, &eth->state))
@@ -114,12 +126,19 @@ void fe_os_queues(struct net_device *dev, bool start)
 
 bool fe_os_xdp_attached(struct mtk_eth *eth)
 {
-	return rcu_access_pointer(eth->prog) != NULL;
+	return fe_has_xdp(eth);
 }
 
-struct bpf_prog *fe_os_xdp_exchange(struct mtk_eth *eth, struct bpf_prog *program)
+bool fe_os_xdp_ready(struct mtk_eth *eth)
 {
-	return rcu_replace_pointer(eth->prog, program, lockdep_rtnl_is_held());
+	struct page_pool *pool = eth->rx_ring[0].page_pool;
+
+	return pool && page_pool_get_dma_dir(pool) == DMA_BIDIRECTIONAL;
+}
+
+struct bpf_prog *fe_os_xdp_exchange(struct mtk_mac *mac, struct bpf_prog *program)
+{
+	return rcu_replace_pointer(mac->fe_prog, program, lockdep_rtnl_is_held());
 }
 
 bool fe_os_xdp_request(struct netdev_bpf *bpf, struct bpf_prog **prog)
@@ -206,8 +225,11 @@ void fe_os_domain_commit(struct mtk_eth *eth)
 
 void fe_os_domain_put(struct mtk_eth *eth, bool idle)
 {
-	if (idle || eth->fe_retired_domain)
+	if (eth->fe_ppe_pending)
+		fe_quarantine_tables(eth->dev);
+	/* A pending PPE stop is independent of ring ownership. */
+	if (idle || !eth->fe_retained || eth->fe_retired_domain)
 		put_device(eth->dma_dev);
-	if (idle)
+	if (!eth->fe_retained)
 		fe_os_domain_commit(eth);
 }

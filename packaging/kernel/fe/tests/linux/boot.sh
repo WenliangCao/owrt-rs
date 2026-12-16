@@ -43,11 +43,12 @@ require 'FE-GUEST-READY'
 require 'reboot: Power down'
 if grep -Eq 'WARNING:|BUG:|Oops:|Kernel panic|Unknown symbol|Call trace:|invariant failed|failed line|fail line' messages; then fail; fi
 if [[ $kind == plain ]]; then
-    if grep -Eq 'fe-(direct|payload|qdma|softbench):' messages; then fail; fi
+    if grep -Eq 'fe-(direct|payload|qdma|softbench|xdp-direct):' messages; then fail; fi
 else
     require 'fe-direct: pass=[1-9][0-9]* fail=0 digest=[a-f0-9]{8}'
     require 'fe-payload: streaming-txrx=0 pool-xdp=0 digest=[a-f0-9]{8}'
     require 'fe-qdma: result=0 digest=[a-f0-9]{8}'
+    require 'fe-xdp-direct: status=0 pass=2 drop=3 .* digest=[a-f0-9]{8}'
 fi
 if [[ $kind == screen ]]; then
     for length in 64 1500; do
@@ -55,4 +56,4 @@ if [[ $kind == screen ]]; then
     done
     require 'fe-softbench: status=0'
 fi
-grep -E 'fe-(direct|payload|qdma|softbench):|FE-GUEST-READY|reboot: Power down' messages
+grep -E 'fe-(direct|payload|qdma|softbench|xdp-direct):|FE-GUEST-READY|reboot: Power down' messages

@@ -1,0 +1,85 @@
+After wed-consumer.patch; input SHA-256: b0f3e13471fe46ce7a94d027824d8ada18d0c27df94008d7e00242a2f4c03e12
+
+--- a/mtk_wed_fe.c
++++ b/mtk_wed_fe.c
+@@ -57,0 +58,32 @@
++/* Lock order: binding -> RTNL or hw_lock, never hw_lock -> RTNL.
++ * Hold binding across callbacks that drop hw_lock while preserving the
++ * attachment, and take it before RTNL on the FE reset path.
++ */
++static DEFINE_MUTEX(fe_wed_binding);
++static struct mtk_wed_hw *fe_wed_transition;
++
++void fe_wed_bind_lock(void);
++void fe_wed_bind_unlock(void);
++
++void fe_wed_bind_lock(void)
++{
++	mutex_lock(&fe_wed_binding);
++}
++
++void fe_wed_bind_unlock(void)
++{
++	mutex_unlock(&fe_wed_binding);
++}
++
++static void
++fe_wed_set_dma_device(struct mtk_wed_hw *hw, struct device *device)
++{
++	lockdep_assert_held(&fe_wed_binding);
++	lockdep_assert_held(&hw_lock);
++	fe_wed_transition = hw;
++	mutex_unlock(&hw_lock);
++	mtk_eth_set_dma_device(hw->eth, device);
++	mutex_lock(&hw_lock);
++	fe_wed_transition = NULL;
++}
++
+@@ -452,0 +485 @@
++	lockdep_assert_held(&fe_wed_binding);
+@@ -467 +500,4 @@
+-		/* reset callback blocks until WLAN reset is completed */
++		/* mt7915 drops and reacquires RTNL while waiting for SER.
++		 * binding pins hw and dev; RTNL-held flow work can use hw_lock.
++		 */
++		mutex_unlock(&hw_lock);
+@@ -470,0 +507 @@
++		mutex_lock(&hw_lock);
+@@ -479,0 +517 @@
++	lockdep_assert_held(&fe_wed_binding);
+@@ -492,0 +531 @@
++		mutex_unlock(&hw_lock);
+@@ -493,0 +533 @@
++		mutex_lock(&hw_lock);
+@@ -1163 +1203 @@
+-		mtk_eth_set_dma_device(hw->eth, hw->eth->dev);
++		fe_wed_set_dma_device(hw, hw->eth->dev);
+@@ -1173,0 +1214 @@
++	fe_wed_bind_lock();
+@@ -1176,0 +1218 @@
++	fe_wed_bind_unlock();
+@@ -2442,0 +2485 @@
++	fe_wed_bind_lock();
+@@ -2481 +2524 @@
+-		mtk_eth_set_dma_device(hw->eth, hw->dev);
++		fe_wed_set_dma_device(hw, hw->dev);
+@@ -2511,0 +2555 @@
++	fe_wed_bind_unlock();
+@@ -2515,0 +2560 @@
++	fe_wed_bind_unlock();
+@@ -2683 +2728 @@
+-	if (!hw || !hw->wed_dev) {
++	if (!hw || hw == fe_wed_transition || !hw->wed_dev) {
+@@ -2716 +2761 @@
+-	if (!hw || !hw->wed_dev)
++	if (!hw || hw == fe_wed_transition || !hw->wed_dev)
+@@ -2872,0 +2918 @@
++	fe_wed_bind_lock();
+@@ -2926,0 +2973 @@
++	fe_wed_bind_unlock();
+@@ -2931,0 +2979 @@
++	fe_wed_bind_unlock();
+@@ -2946,0 +2995 @@
++	fe_wed_bind_lock();
+@@ -2970,0 +3020 @@
++	fe_wed_bind_unlock();

@@ -164,15 +164,15 @@ fn unwind(e: &Engine<'_>, own: Acquired) {
         for i in (SHARED..=RX).rev() {
             if own.irqs & (1 << i) != 0 { fe_os_irq_drop(e.raw, i); }
         }
+        if own.mdio { link::mtk_mdio_cleanup(e.raw); }
+        // Both the FE and PPE stop witnesses must be obtained while the
+        // PPE still accepts stop requests. A failed reset or retry is a
+        // quarantine, not permission for devres to recycle live tables.
+        let idle = control::reap(e) || (hw::cold_reset(e).is_ok() && control::reap(e));
         // #127 may still need the WED provider to return a flow reservation.
         if e.ppes().next().is_some() { mtk_ppe_deinit(e.raw); }
         if own.supplier { fe_os_withdraw_wed(e.raw); }
         if own.table { fe_os_table_drop(e.raw); }
-        if own.mdio { link::mtk_mdio_cleanup(e.raw); }
-
-        // Stop failure is not proof of idle. Reset is the last recovery
-        // attempt; a second failure quarantines mappings and the owner ref.
-        let idle = control::reap(e) || (hw::cold_reset(e).is_ok() && control::reap(e));
         if own.napi { fe_os_napi_free(e.raw); }
         for (i, dev) in e.ports() {
             fe_os_forget_mac(e.raw, i);

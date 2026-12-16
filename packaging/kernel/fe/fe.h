@@ -47,6 +47,22 @@ static inline struct device *fe_dma_device(struct mtk_eth *eth)
 	return eth->fe_retired_domain ?: eth->dma_dev;
 }
 
+/* DMA direction is shared, but Linux attaches programs to individual
+ * netdevs. Derive the aggregate only on the control/allocation path; the
+ * packet path uses the selected MAC's single RCU pointer directly.
+ */
+static inline bool fe_has_xdp(struct mtk_eth *eth)
+{
+	unsigned int i;
+
+	for (i = 0; i < MTK_MAX_DEVS; i++)
+		if (eth->mac[i] && rcu_access_pointer(eth->mac[i]->fe_prog))
+			return true;
+	return false;
+}
+
+void fe_quarantine_tables(struct device *dev);
+
 extern int mtk_msg_level;
 extern const struct net_device_ops mtk_netdev_ops;
 extern const struct ethtool_ops mtk_ethtool_ops;

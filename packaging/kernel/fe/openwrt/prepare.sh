@@ -58,7 +58,7 @@ if [[ $3 == rust ]]; then
     # The candidate, including its source approval files, is copied only
     # once. No reference driver, build products, fixtures or logs travel.
     shopt -s nullglob
-    payload=("$here"/../*.{h,c,mk,sha256,lds,awk} "$here"/../stage.sh "$here"/../src/*.rs)
+    payload=("$here"/../*.{h,c,mk,sha256,lds,awk,patch} "$here"/../stage.sh "$here"/../src/*.rs)
     for f in "${payload[@]}"; do
         [[ -f $f && ! -L $f ]] || exit 1
         if [[ $f == */src/* ]]; then
@@ -69,7 +69,7 @@ if [[ $3 == rust ]]; then
     done
     [[ -x $fe/stage.sh && -s $fe/src/lib.rs ]]
     cp "$here/filogic.mk" "$fe/build.inc"
-    (cd "$fe" && sha256sum *.{h,c,mk,sha256,lds,awk} stage.sh src/*.rs build.inc > MANIFEST)
+    (cd "$fe" && sha256sum *.{h,c,mk,sha256,lds,awk,patch} stage.sh src/*.rs build.inc > MANIFEST)
     sed -i '/^$(eval $(call BuildTarget))$/i include $(TOPDIR)/target/linux/mediatek/owrt-fe/build.inc' "$board/Makefile"
     grep -qxF 'include $(TOPDIR)/target/linux/mediatek/owrt-fe/build.inc' "$board/Makefile"
 fi

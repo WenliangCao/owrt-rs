@@ -89,9 +89,14 @@ for mode in c rust; do
         if grep -Eq ' T (fe_os_|owrt_fe_)' "$tree/exports"; then exit 1; fi
     else
         [[ ! -e $m/mtk_eth_soc.o ]]
-        for part in core ops control hw irq probe tx rx dma link stats; do
+        for part in core ops control hw irq probe tx rx dma link stats table; do
             [[ -s $m/fe_rs/$part.o ]]
         done
+        provider=$m/mtk_ppe.o
+        if [[ -d $m/ppe_rs ]]; then provider=$m/ppe_rs/bridge.o; fi
+        "${cross}nm" -u "$provider" >"$tree/table-imports"
+        grep -q ' U fe_ppe_table_alloc$' "$tree/table-imports"
+        if grep -q ' U dmam_alloc_attrs$' "$tree/table-imports"; then exit 1; fi
         "$here/audit.sh" "$linux" "$m" "$tree"
         # Save an exact object+command checkpoint. A blocked Rust compiler,
         # relocatable link or import gate must not replace either artifact.

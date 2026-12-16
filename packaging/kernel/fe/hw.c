@@ -16,15 +16,20 @@ bool fe_os_init_bit(struct mtk_eth *eth, bool set)
 		     test_and_clear_bit(MTK_HW_INIT, &eth->state);
 }
 
-void fe_os_pm(struct mtk_eth *eth, bool on)
+int fe_os_pm(struct mtk_eth *eth, bool on)
 {
-	if (on) {
-		pm_runtime_enable(eth->dev);
-		pm_runtime_get_sync(eth->dev);
-	} else {
+	int err;
+
+	if (!on) {
 		pm_runtime_put_sync(eth->dev);
 		pm_runtime_disable(eth->dev);
+		return 0;
 	}
+	pm_runtime_enable(eth->dev);
+	err = pm_runtime_resume_and_get(eth->dev);
+	if (err < 0)
+		pm_runtime_disable(eth->dev);
+	return err;
 }
 
 int fe_os_clock(struct mtk_eth *eth, u32 index, bool on)
@@ -158,10 +163,17 @@ void fe_os_hang_write(struct mtk_eth *eth, u32 idx, const u8 *counts)
 	eth->reset.adma_hang_count = counts[2];
 }
 
+#if !defined(FE_WED_HANDSHAKE) && IS_ENABLED(CONFIG_NET_MEDIATEK_SOC_WED)
+void fe_wed_bind_lock(void);
+void fe_wed_bind_unlock(void);
+#endif
+
 void fe_os_wed_lock(void)
 {
 #ifdef FE_WED_HANDSHAKE
 	mtk_wed_bind_lock();
+#elif IS_ENABLED(CONFIG_NET_MEDIATEK_SOC_WED)
+	fe_wed_bind_lock();
 #endif
 }
 
@@ -169,6 +181,8 @@ void fe_os_wed_unlock(void)
 {
 #ifdef FE_WED_HANDSHAKE
 	mtk_wed_bind_unlock();
+#elif IS_ENABLED(CONFIG_NET_MEDIATEK_SOC_WED)
+	fe_wed_bind_unlock();
 #endif
 }
 

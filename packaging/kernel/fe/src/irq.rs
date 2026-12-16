@@ -16,7 +16,7 @@ unsafe extern "C" {
     fn fe_os_irq_poll_enter();
     fn fe_os_irq_poll_exit();
     fn fe_os_irq_drain();
-    fn fe_os_irq_cancel_dim(eth: Ptr, tx: bool);
+    fn fe_os_irq_flush_dim(eth: Ptr, tx: bool);
     fn fe_os_irq_dim_owner(work: Ptr, tx: bool) -> Ptr;
     fn fe_os_irq_moderation(eth: Ptr, tx: bool, usec: &mut u32, packets: &mut u32);
     fn fe_os_irq_dim_lock(eth: Ptr);
@@ -99,7 +99,7 @@ pub(crate) fn stop(e: &Engine<'_>) {
         for d in [Tx, Rx] { Line::new(e, d).set(e, false); }
         for tx in [true, false] { napi_disable(fe_os_irq_napi(e.raw, tx)); }
         fe_os_irq_drain();
-        for tx in [false, true] { fe_os_irq_cancel_dim(e.raw, tx); }
+        for tx in [false, true] { fe_os_irq_flush_dim(e.raw, tx); }
     }
 }
 
@@ -165,7 +165,8 @@ unsafe fn poll(napi: Ptr, budget: i32, direction: Direction) -> i32 {
             if total >= budget { return budget; }
             if !line.pending(&e) { break; }
             // Recheck RX while making progress. A sticky status with no
-            // completed descriptor must not monopolize the CPU indefinitely.
+            // completed descriptor yields to the next NAPI turn instead
+            // of spinning indefinitely inside this callback.
             if direction == Tx || n == 0 { return budget; }
         }
         fe_os_irq_poll_enter();

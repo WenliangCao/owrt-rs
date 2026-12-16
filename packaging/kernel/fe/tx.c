@@ -16,12 +16,12 @@ void fe_os_tx_ring(struct mtk_eth *eth, struct fe_tx_ring *out)
 	bool qdma = MTK_HAS_CAPS(soc->caps, MTK_QDMA);
 
 	*out = (struct fe_tx_ring){
-		ring->dma, ring->dma_pdma, ring->phys, ring->dma_size,
+		ring->dma, ring->dma_pdma, ring->buf, ring->phys, ring->dma_size,
 		soc->tx.desc_shift, soc->tx.dma_max_len, soc->tx.dma_len_offset,
 		soc->version, qdma, MTK_HAS_CAPS(soc->caps, MTK_36BIT_DMA),
 		qdma ? soc->reg_map->qdma.ctx_ptr : MT7628_TX_CTX_IDX0,
 		soc->reg_map->qdma.crx_ptr,
-		qdma ? soc->reg_map->qdma.drx_ptr : MT7628_TX_DTX_IDX0,
+		qdma ? soc->reg_map->qdma.drx_ptr : MT7628_TX_DTX_IDX0, ring->thresh,
 	};
 }
 
@@ -69,7 +69,6 @@ bool fe_os_tx_active(struct mtk_eth *eth, u32 mac)
 	       !test_bit(MTK_RESETTING, &eth->state);
 }
 u32 fe_os_tx_space(struct mtk_eth *eth) { return atomic_read(&eth->tx_ring.free_count); }
-u32 fe_os_tx_threshold(struct mtk_eth *eth) { return eth->tx_ring.thresh; }
 void fe_os_tx_stop(struct net_device *dev) { netif_tx_stop_all_queues(dev); }
 
 bool fe_os_tx_vlan_needs_push(struct sk_buff *skb)
@@ -127,43 +126,9 @@ void fe_os_tx_gso_log(struct mtk_eth *eth, struct net_device *dev)
 
 void *fe_os_tx_next(struct mtk_eth *eth) { return eth->tx_ring.next_free; }
 void *fe_os_tx_last(struct mtk_eth *eth) { return smp_load_acquire(&eth->tx_ring.last_free); }
-void *fe_os_tx_buf(struct mtk_eth *eth, u32 index) { return &eth->tx_ring.buf[index]; }
-void fe_os_tx_clear(void *buf) { memset(buf, 0, sizeof(struct mtk_tx_buf)); }
-void fe_os_tx_dma_rmb(void) { dma_rmb(); }
-
-void fe_os_tx_record(struct mtk_tx_buf *buf, u64 addr, u32 length, bool second)
+void fe_os_tx_release_map(struct mtk_eth *eth, u64 address, u32 length)
 {
-	if (second) {
-		dma_unmap_addr_set(buf, dma_addr1, addr);
-		dma_unmap_len_set(buf, dma_len1, length);
-	} else {
-		dma_unmap_addr_set(buf, dma_addr0, addr);
-		dma_unmap_len_set(buf, dma_len0, length);
-	}
-}
-
-void fe_os_tx_mark(struct mtk_tx_buf *buf, void *data, u32 kind, u32 mac)
-{
-	buf->type = kind;
-	buf->mac_id = mac;
-	WRITE_ONCE(buf->data, data);
-}
-
-void fe_os_tx_slot(struct mtk_tx_buf *buf, struct fe_tx_slot *s)
-{
-	s->data = READ_ONCE(buf->data);
-	s->kind = buf->type;
-	s->mac = buf->mac_id;
-}
-
-void fe_os_tx_release_map(struct mtk_eth *eth, struct mtk_tx_buf *buf, bool second)
-{
-	u32 len = second ? dma_unmap_len(buf, dma_len1) : dma_unmap_len(buf, dma_len0);
-	dma_addr_t addr = second ? dma_unmap_addr(buf, dma_addr1) : dma_unmap_addr(buf, dma_addr0);
-
-	if (len)
-		dma_unmap_page(fe_dma_device(eth), addr, len, DMA_TO_DEVICE);
-	fe_os_tx_record(buf, 0, 0, second);
+	dma_unmap_page(fe_dma_device(eth), address, length, DMA_TO_DEVICE);
 }
 
 void fe_os_tx_return_skb(struct sk_buff *skb, bool napi)
@@ -374,6 +339,18 @@ bool fe_os_tx_stopped(struct net_device *dev) { return netif_queue_stopped(dev);
 void fe_os_tx_wake(struct net_device *dev) { netif_tx_wake_all_queues(dev); }
 
 static_assert(MTK_MAX_DEVS == 3);
-static_assert(sizeof(struct fe_tx_ring) == 64);
+static_assert(sizeof(struct fe_tx_ring) == 80);
 static_assert(sizeof(struct fe_tx_packet) == 40);
-static_assert(sizeof(struct fe_tx_slot) == 16);
+/* Shared CPU-side TX metadata layout. Never compile with a different
+ * dma_addr_t or CONFIG_NEED_DMA_MAP_STATE layout.
+ */
+static_assert(sizeof(struct mtk_tx_buf) == 40);
+static_assert(__alignof__(struct mtk_tx_buf) == 8);
+static_assert(offsetof(struct mtk_tx_buf, type) == 0);
+static_assert(sizeof_field(struct mtk_tx_buf, type) == 4);
+static_assert(offsetof(struct mtk_tx_buf, mac_id) == 4);
+static_assert(offsetof(struct mtk_tx_buf, data) == 8);
+static_assert(offsetof(struct mtk_tx_buf, dma_addr0) == 16);
+static_assert(offsetof(struct mtk_tx_buf, dma_addr1) == 24);
+static_assert(offsetof(struct mtk_tx_buf, dma_len0) == 32);
+static_assert(offsetof(struct mtk_tx_buf, dma_len1) == 36);

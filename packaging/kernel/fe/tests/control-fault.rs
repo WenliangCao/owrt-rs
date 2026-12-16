@@ -57,11 +57,15 @@ struct State {
     domain: usize,
     retired: Option<usize>,
     mapped_domain: usize,
-    xdp: usize,
+    xdp: [usize; 2],
+    bidirectional: bool,
     request: usize,
     hwlro: bool,
     qbusy: bool,
     pbusy: bool,
+    ppe_pending: bool,
+    ppe_busy: u8,
+    stops: [usize; 2],
     mtus: [u32; 2],
     failures: VecDeque<(Event, i32)>,
     trace: Vec<Event>,
@@ -81,11 +85,15 @@ impl Default for State {
             domain: OLD,
             retired: None,
             mapped_domain: 0,
-            xdp: 0,
+            xdp: [0; 2],
+            bidirectional: false,
             request: PROG,
             hwlro: false,
             qbusy: false,
             pbusy: false,
+            ppe_pending: false,
+            ppe_busy: 0,
+            stops: [0; 2],
             mtus: [1500; 2],
             failures: VecDeque::new(),
             trace: Vec::new(),
@@ -219,14 +227,17 @@ mod irq {
 
 mod dma {
     use super::*;
+    pub unsafe fn mtk_page_pool_enabled(_: Ptr) -> bool { true }
     pub unsafe fn mtk_start_dma(_: Ptr) -> i32 {
         state(|s| {
             assert!(!s.allocated && !s.retained && s.retired.is_none() && s.active == 0);
-            let e = Event::DmaStart(s.domain, s.xdp);
+            let prog = s.xdp[0].max(s.xdp[1]);
+            let e = Event::DmaStart(s.domain, prog);
             let rc = event(s, e);
             if rc == 0 {
                 s.allocated = true;
                 s.mapped_domain = s.domain;
+                s.bidirectional = prog != 0;
             }
             rc
         })
@@ -301,11 +312,12 @@ abi!(fe_os_phy_connect(dev: Ptr, _: Ptr) -> i32 {
 });
 abi!(fe_os_link_handle(mac: Ptr) -> Ptr { mac });
 abi!(fe_os_queues(dev: Ptr, start: bool) { record(Event::Queues(port(dev), start)); });
-abi!(fe_os_xdp_attached(_: Ptr) -> bool { state(|s| s.xdp != 0) });
-abi!(fe_os_xdp_exchange(_: Ptr, prog: Ptr) -> Ptr {
+abi!(fe_os_xdp_attached(_: Ptr) -> bool { state(|s| s.xdp != [0, 0]) });
+abi!(fe_os_xdp_ready(_: Ptr) -> bool { state(|s| s.allocated && s.bidirectional) });
+abi!(fe_os_xdp_exchange(mac: Ptr, prog: Ptr) -> Ptr {
     let p = prog as usize;
     record(Event::Xdp(p));
-    ptr(state(|s| std::mem::replace(&mut s.xdp, p)))
+    ptr(state(|s| std::mem::replace(&mut s.xdp[port(mac)], p)))
 });
 abi!(fe_os_xdp_request(_: Ptr, prog: &mut Ptr) -> bool {
     *prog = ptr(state(|s| s.request)); true
@@ -352,7 +364,15 @@ abi!(phylink_disconnect_phy(pl: Ptr) {
 abi!(bpf_prog_put(prog: Ptr) { record(Event::ProgPut(prog as usize)); });
 abi!(mtk_ppe_update_mtu(_: Ptr, _: i32) {});
 abi!(mtk_ppe_start(_: Ptr) {});
-abi!(mtk_ppe_stop(_: Ptr) -> i32 { 0 });
+abi!(fe_os_ppe_pending(_: Ptr) -> bool { state(|s| s.ppe_pending) });
+abi!(fe_os_ppe_pending_set(_: Ptr, pending: bool) { state(|s| s.ppe_pending = pending); });
+abi!(mtk_ppe_stop(p: Ptr) -> i32 {
+    let n = p as usize - 30;
+    state(|s| {
+        s.stops[n] += 1;
+        if s.ppe_busy & (1 << n) != 0 { -110 } else { 0 }
+    })
+});
 abi!(rtnl_lock() { state(|s| { assert!(!s.locked); s.locked = true; }); record(Event::Lock(true)); });
 abi!(rtnl_unlock() { state(|s| { assert!(s.locked); s.locked = false; }); record(Event::Lock(false)); });
 abi!(dev_close(dev: Ptr) {
@@ -467,6 +487,29 @@ fn busy_engine_retained_and_reap_is_required_before_open() {
 }
 
 #[test]
+fn busy_ppe_blocks_start_even_with_both_ring_engines_idle() {
+    for busy in 1..=3 {
+        scenario();
+        assert_eq!(open(0), 0);
+        state(|s| s.ppe_busy = busy);
+        close(0);
+        state(|s| {
+            assert!(!s.retained && !s.allocated && s.ppe_pending);
+            assert_eq!(s.stops, [1, 1]);
+        });
+        assert_eq!(count(&trace(), Event::Reset), 1);
+        assert_eq!(open(1), -16);
+        state(|s| {
+            assert_eq!(s.stops, [2, 2]);
+            assert_eq!((s.active, s.powered), (0, 0));
+            s.ppe_busy = 0;
+        });
+        assert_eq!(open(1), 0);
+        state(|s| assert_eq!((s.stops, s.ppe_pending), ([3, 3], false)));
+    }
+}
+
+#[test]
 fn xdp_direction_switch_failure_restores_old_program_and_all_open_ports() {
     for failed in [Event::DmaStart(OLD, PROG), Event::Connect(1)] {
         scenario();
@@ -476,7 +519,7 @@ fn xdp_direction_switch_failure_restores_old_program_and_all_open_ports() {
         state(|s| s.failures.push_back((failed, -12)));
         let rc = unsafe { control::mtk_xdp(ptr(MAC0), ptr(41)) };
         assert_eq!(rc, -12);
-        state(|s| assert_eq!((s.active, s.up, s.xdp, s.allocated), (3, 3, 0, true)));
+        state(|s| assert_eq!((s.active, s.up, s.xdp, s.allocated), (3, 3, [0, 0], true)));
         let t = trace();
         ordered(
             &t,
@@ -510,16 +553,44 @@ fn xdp_replacement_keeps_dma_direction_and_puts_old_program_once() {
     assert_eq!(trace(), [Event::Xdp(PROG + 1), Event::ProgPut(PROG)]);
     state(|s| s.request = 0);
     assert_eq!(unsafe { control::mtk_xdp(ptr(MAC0), ptr(41)) }, 0);
-    ordered(
-        &trace(),
-        &[
-            Event::Free(OLD),
-            Event::Xdp(0),
-            Event::DmaStart(OLD, 0),
-            Event::Active(3),
-            Event::ProgPut(PROG + 1),
-        ],
-    );
+    assert_eq!(trace(), [Event::Xdp(0), Event::ProgPut(PROG + 1)]);
+    state(|s| assert!(s.bidirectional));
+    close(0);
+    close(1);
+    assert_eq!(open(0), 0);
+    state(|s| assert!(!s.bidirectional));
+}
+
+#[test]
+fn xdp_owner_unregister_cannot_orphan_a_program_or_restart_a_sibling() {
+    scenario();
+    assert_eq!(open(0), 0);
+    assert_eq!(open(1), 0);
+    let set = |port: usize, program: usize| {
+        state(|s| s.request = program);
+        // SAFETY: both MAC tokens and this request are owned by the fixture.
+        unsafe { control::mtk_xdp(ptr(MAC0 + port), ptr(41)) }
+    };
+    assert_eq!(set(0, PROG), 0);
+    trace();
+    assert_eq!(set(1, PROG + 1), 0);
+    assert_eq!(trace(), [Event::Xdp(PROG + 1)]);
+    state(|s| assert_eq!(s.xdp, [PROG, PROG + 1]));
+    close(0);
+    trace();
+    assert_eq!(set(0, 0), 0);
+    assert_eq!(trace(), [Event::Xdp(0), Event::ProgPut(PROG)]);
+    state(|s| assert_eq!(s.xdp, [0, PROG + 1]));
+    // Even a forced next allocation failure cannot prevent last detach.
+    state(|s| s.failures.push_back((Event::DmaStart(OLD, 0), -12)));
+    assert_eq!(set(1, 0), 0);
+    assert_eq!(trace(), [Event::Xdp(0), Event::ProgPut(PROG + 1)]);
+    state(|s| {
+        assert_eq!(s.failures.len(), 1);
+        assert_eq!((s.active, s.up, s.xdp, s.bidirectional), (2, 2, [0, 0], true));
+    });
+    assert_eq!(set(1, PROG + 2), 0);
+    assert_eq!(trace(), [Event::Xdp(PROG + 2)]);
 }
 
 #[test]

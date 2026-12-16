@@ -2,20 +2,15 @@
 #ifndef OWRT_FE_TX_H
 #define OWRT_FE_TX_H
 struct fe_tx_ring {
-	void *base, *pdma;
+	void *base, *pdma, *buffers;
 	u64 physical;
 	u32 size, shift, max_len, len_shift, version;
-	u32 qdma, address64, ctx, crx, drx;
+	u32 qdma, address64, ctx, crx, drx, threshold;
 };
 
 struct fe_tx_packet {
 	void *next, *children;
 	u32 head, count, queue, flags, vlan, len;
-};
-
-struct fe_tx_slot {
-	void *data;
-	u32 kind, mac;
 };
 
 enum {
@@ -34,7 +29,6 @@ void fe_os_tx_lock(struct mtk_eth *eth);
 void fe_os_tx_unlock(struct mtk_eth *eth);
 bool fe_os_tx_active(struct mtk_eth *eth, u32 mac);
 u32 fe_os_tx_space(struct mtk_eth *eth);
-u32 fe_os_tx_threshold(struct mtk_eth *eth);
 void fe_os_tx_stop(struct net_device *dev);
 bool fe_os_tx_vlan_needs_push(struct sk_buff *skb);
 struct sk_buff *fe_os_tx_vlan_push(struct sk_buff *skb);
@@ -51,13 +45,7 @@ void fe_os_tx_full_log(struct mtk_eth *eth, struct net_device *dev);
 void fe_os_tx_gso_log(struct mtk_eth *eth, struct net_device *dev);
 void *fe_os_tx_next(struct mtk_eth *eth);
 void *fe_os_tx_last(struct mtk_eth *eth);
-void *fe_os_tx_buf(struct mtk_eth *eth, u32 index);
-void fe_os_tx_clear(void *buf);
-void fe_os_tx_dma_rmb(void);
-void fe_os_tx_record(struct mtk_tx_buf *buf, u64 addr, u32 length, bool second);
-void fe_os_tx_mark(struct mtk_tx_buf *buf, void *data, u32 kind, u32 mac);
-void fe_os_tx_slot(struct mtk_tx_buf *buf, struct fe_tx_slot *s);
-void fe_os_tx_release_map(struct mtk_eth *eth, struct mtk_tx_buf *buf, bool second);
+void fe_os_tx_release_map(struct mtk_eth *eth, u64 address, u32 length);
 void fe_os_tx_return_skb(struct sk_buff *skb, bool napi);
 void fe_os_tx_return_xdp(struct xdp_frame *frame, struct xdp_frame_bulk *bq);
 bool fe_os_tx_map_skb(struct mtk_eth *eth, struct sk_buff *skb, int frag,

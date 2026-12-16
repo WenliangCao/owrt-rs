@@ -19,6 +19,7 @@ int fe_os_publish(struct mtk_eth *eth, struct net_device *dev);
 void fe_os_driver_data(struct platform_device *pdev, struct mtk_eth *eth);
 struct mtk_eth *fe_os_bound(struct platform_device *pdev);
 bool fe_os_offer_wed(struct mtk_eth *eth, u32 id, u32 offset, u64 phys);
+bool fe_os_wed_owner(struct mtk_eth *eth);
 void fe_os_withdraw_wed(struct mtk_eth *eth);
 void fe_os_stop_work(struct mtk_eth *eth);
 void fe_os_unpublish(struct net_device *dev, bool notifier);

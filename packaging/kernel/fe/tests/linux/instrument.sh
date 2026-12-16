@@ -9,8 +9,9 @@ cd "${1:?disposable MediaTek driver directory}"
 cp "$here/direct.h" fe_direct.h
 cp "$here/oracle-tail.h" fe_oracle_tail.h
 cp "$here/direct-bench.h" fe_direct_bench.h
+cp "$here/direct-xdp.h" fe_direct_xdp.h
 for name in direct direct-payload direct-qdma; do
     cp "$here/$name.c" "fe_${name//-/_}.c"
 done
 printf '\n#include "fe_oracle_tail.h"\n' >> mtk_eth_soc.c
-printf '\nobj-y += fe_direct.o fe_direct_payload.o fe_direct_qdma.o\nccflags-y += -DFE_DIRECT_TEST -DFE_SOFTBENCH\n' >> Makefile
+printf '\nobj-y += fe_direct.o fe_direct_payload.o fe_direct_qdma.o\nccflags-y += -DFE_DIRECT_TEST -DFE_SOFTBENCH -DFE_DIRECT_XDP\n' >> Makefile

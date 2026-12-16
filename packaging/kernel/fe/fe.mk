@@ -9,10 +9,19 @@ endif
 ccflags-y += -DOWRT_RUST_FE
 ifneq ($(wildcard $(src)/wed_rs/wed.mk),)
 ccflags-y += -DFE_WED_HANDSHAKE=1
+else
+mtk_eth-y := $(patsubst mtk_wed.o,mtk_wed_fe.o,$(mtk_eth-y))
 endif
+# Only the two hash-locked table allocation translation units see this
+# override, and exactly one is linked. FE, WED and other Linux allocations
+# are untouched. The object test checks the import in the selected provider.
+fe_table_flags := -DFE_PPE_TABLE_OWNER -include $(src)/fe_rs/table.h
+CFLAGS_mtk_ppe.o += $(fe_table_flags)
+CFLAGS_ppe_rs/bridge.o += $(fe_table_flags)
+mtk_eth-y := $(patsubst mtk_ppe_debugfs.o,mtk_ppe_debugfs_fe.o,$(mtk_eth-y))
 mtk_eth-y := $(filter-out mtk_eth_soc.o,$(mtk_eth-y))
 mtk_eth-y += fe_rs/core.o fe_rs/ops.o fe_rs/probe.o fe_rs/control.o fe_rs/irq.o fe_rs/hw.o \
-	fe_rs/link.o fe_rs/stats.o fe_rs/tx.o fe_rs/rx.o fe_rs/dma.o
+	fe_rs/link.o fe_rs/stats.o fe_rs/tx.o fe_rs/rx.o fe_rs/dma.o fe_rs/table.o
 
 fe_src := $(src)/fe_rs
 fe_deps := $(wildcard $(fe_src)/src/*.rs) $(fe_src)/sections.lds $(fe_src)/imports.awk $(fe_src)/fe.mk

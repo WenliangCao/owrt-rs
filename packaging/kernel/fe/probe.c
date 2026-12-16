@@ -4,6 +4,7 @@
  */
 #include "fe.h"
 #include "probe.h"
+#include <linux/debugfs.h>
 
 static_assert(MTK_FE_IRQ_SHARED == 0 && MTK_FE_IRQ_TX == 1 && MTK_FE_IRQ_RX == 2);
 static_assert(MTK_FE_IRQ_NUM == 3 && MTK_ETH_SRAM_OFFSET == 0x40000);
@@ -44,20 +45,37 @@ int fe_os_allocate(struct platform_device *pdev, struct mtk_eth **out, u64 *phys
 
 int fe_os_sram(struct mtk_eth *eth, u64 phys, bool dedicated)
 {
-	struct resource *res;
+	struct platform_device *pdev = to_platform_device(eth->dev);
+	const struct mtk_soc_data *soc = eth->soc;
+	const bool qdma = MTK_HAS_CAPS(soc->caps, MTK_QDMA);
+	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, dedicated ? 1 : 0);
+	u64 offset = dedicated ? 0 : MTK_ETH_SRAM_OFFSET;
+	u64 tx_count = qdma ? MTK_QDMA_RING_SIZE : soc->tx.dma_size;
+	u64 bytes, size;
 	void __iomem *sram;
 
-	/* The descriptor SRAM supports ordinary aligned memory accesses. */
+	/* Match the stock SRAM layout and dma.rs init_fq/init_tx/init_rx:
+	 * QDMA free queue, TX ring, then normal PDMA RX ring. QDMA RX
+	 * and HWLRO RX rings use separate coherent allocations.
+	 */
+	bytes = (((u64)soc->tx.fq_dma_size + tx_count) << soc->tx.desc_shift) +
+		((u64)soc->rx.dma_size << soc->rx.desc_shift);
+	if (!res || res->end < res->start)
+		return dev_err_probe(eth->dev, -EINVAL, "missing descriptor SRAM resource\n");
+	size = resource_size(res);
+	if (offset > size || bytes > size - offset)
+		return dev_err_probe(eth->dev, -EINVAL, "descriptor SRAM resource too small\n");
+
+	/* Publish neither pointer nor DMA address until the layout fits. */
 	if (dedicated) {
-		sram = devm_platform_get_and_ioremap_resource(to_platform_device(eth->dev),
-							       1, &res);
+		sram = devm_ioremap_resource(eth->dev, res);
 		if (IS_ERR(sram))
 			return PTR_ERR(sram);
 		eth->sram_base = (void __force *)sram;
 		eth->phy_scratch_ring = res->start;
 	} else {
-		eth->sram_base = (void __force *)eth->base + MTK_ETH_SRAM_OFFSET;
-		eth->phy_scratch_ring = phys + MTK_ETH_SRAM_OFFSET;
+		eth->sram_base = (void __force *)eth->base + offset;
+		eth->phy_scratch_ring = phys + offset;
 	}
 	return 0;
 }
@@ -232,9 +250,14 @@ bool fe_os_offer_wed(struct mtk_eth *eth, u32 id, u32 offset, u64 phys)
 	return true;
 }
 
+bool fe_os_wed_owner(struct mtk_eth *eth)
+{
+	return READ_ONCE(fe_wed_supplier) == eth;
+}
+
 void fe_os_withdraw_wed(struct mtk_eth *eth)
 {
-	if (READ_ONCE(fe_wed_supplier) != eth)
+	if (!fe_os_wed_owner(eth))
 		return;
 	mtk_wed_exit();
 	xchg(&fe_wed_supplier, NULL);
@@ -244,6 +267,13 @@ void fe_os_stop_work(struct mtk_eth *eth)
 {
 	disable_delayed_work_sync(&eth->reset.monitor_work);
 	disable_work_sync(&eth->pending_work);
+#if !defined(OWRT_RUST_PPE) && defined(CONFIG_DEBUG_FS)
+	/* Join readers of FOE/MIB before hardware stop or device teardown. */
+	for (unsigned int i = 0; i < ARRAY_SIZE(eth->fe_ppe_debug); i++) {
+		debugfs_remove_recursive(eth->fe_ppe_debug[i]);
+		eth->fe_ppe_debug[i] = NULL;
+	}
+#endif
 }
 
 void fe_os_unpublish(struct net_device *dev, bool notifier)

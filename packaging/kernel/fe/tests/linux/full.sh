@@ -50,9 +50,15 @@ cmp untouched plain-c
 "$here/instrument.sh" "$m"
 for mode in c rust; do
     build "$mode" direct
+    expected='other_delivered=0 other_drops=1 malformed=0'
+    if [[ $mode == rust ]]; then expected='other_delivered=1 other_drops=0 malformed=2'; fi
+    grep -F "$expected" "direct-$mode.log"
+    sed -nE 's/^.*fe-xdp-direct: .* digest=([0-9a-f]{8})$/\1/p' "direct-$mode.log" >"xdp-$mode"
+    [[ $(wc -l <"xdp-$mode") == 1 ]]
     sed -nE 's/^.*(fe-(direct|payload|qdma): .*)$/\1/p' "direct-$mode.log" >"paired-$mode"
 done
 diff -u paired-c paired-rust
+diff -u xdp-c xdp-rust
 if [[ ${FE_SCREEN:-0} == 1 ]]; then
     python3 "$here/screen.py" "$work/direct-c" "$work/direct-rust"
 fi

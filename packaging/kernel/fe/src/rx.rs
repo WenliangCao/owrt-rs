@@ -4,28 +4,43 @@
 //! to exactly one of the stack, page pool, XDP TX, redirect, or the allocator.
 
 use crate::Ptr;
-use core::ptr;
+use core::{
+    mem::MaybeUninit,
+    ptr,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+#[repr(C)]
+struct Ring {
+    ring: Ptr,
+    desc: *mut u32,
+    data: *mut Ptr,
+    pool: Ptr,
+    cursor: *mut u16,
+    mask: u32,
+    capacity: u32,
+    frag_size: u32,
+    arm: u32,
+}
 
 #[repr(C)]
 struct Config {
+    state: *mut usize,
+    dev: [Ptr; 3],
     rings: u32,
-    max_macs: u32,
     schema: u32,
+    stride_words: u32,
+    length_mask: u32,
+    length_shift: u32,
+    csum_mask: u32,
+    addr_mask: u32,
+    pool_limit: u32,
+    ring: [MaybeUninit<Ring>; 4],
 }
 
-#[derive(Default)]
 #[repr(C)]
-struct Slot {
-    data: Ptr,
-    pool: Ptr,
-    dma: u64,
-    idx: u32,
-    length: u32,
-    capacity: u32,
-    frag_size: u32,
-    source: u32,
+struct Packet {
     foe: u32,
-    dsa_port: u32,
     flags: u32,
 }
 
@@ -37,29 +52,39 @@ struct Buffer {
 }
 
 unsafe extern "C" {
-    fn fe_os_rx_config(eth: Ptr) -> Config;
-    fn fe_os_rx_ring(eth: Ptr, ring: u32) -> Ptr;
-    fn fe_os_rx_acquire(eth: Ptr, ring: Ptr, slot: &mut Slot) -> bool;
-    fn fe_os_rx_dev(eth: Ptr, mac: u32) -> Ptr;
-    fn fe_os_rx_pool_alloc(pool: Ptr, buffer: &mut Buffer) -> bool;
+    fn fe_os_rx_config(eth: Ptr, out: *mut Config);
+    fn fe_os_rx_pool_alloc(pool: Ptr) -> Buffer;
     fn fe_os_rx_frag_alloc(size: u32) -> Ptr;
     fn fe_os_rx_map(eth: Ptr, data: Ptr, len: u32, dma: &mut u64) -> bool;
     fn fe_os_rx_unmap(eth: Ptr, dma: u64, len: u32);
     fn fe_os_rx_frag_free(data: Ptr);
     fn fe_os_rx_drop(dev: Ptr);
-    fn fe_os_rx_pool_ingest(eth: Ptr, ring: Ptr, slot: &Slot, dev: Ptr, redirect: &mut bool)
-    -> Ptr;
+    fn fe_os_rx_pool_ingest(
+        eth: Ptr,
+        ring: Ptr,
+        data: Ptr,
+        length: u32,
+        dev: Ptr,
+        redirect: &mut bool,
+    ) -> Ptr;
     fn fe_os_rx_skb(data: Ptr, size: u32, len: u32) -> Ptr;
-    fn fe_os_rx_deliver(napi: Ptr, eth: Ptr, skb: Ptr, dev: Ptr, mac: u32, slot: &Slot) -> u32;
-    fn fe_os_rx_commit(eth: Ptr, ring: Ptr, slot: &Slot, replacement: *const Buffer);
-    fn fe_os_rx_publish(eth: Ptr, dirty: u32);
-    fn fe_os_rx_finish(eth: Ptr, done: u32, bytes: u32, redirect: bool);
+    fn fe_os_rx_deliver(napi: Ptr, eth: Ptr, skb: Ptr, dev: Ptr, mac: u32, packet: Packet) -> u32;
+    fn fe_os_rx_complete(eth: Ptr, dirty: u32, done: u32, bytes: u32, redirect: bool);
     fn fe_os_rx_redirect(dev: Ptr, xdp: Ptr, prog: Ptr) -> i32;
     fn fe_os_rx_frame(xdp: Ptr) -> Ptr;
     fn mtk_xdp_submit_frame(eth: Ptr, frame: Ptr, dev: Ptr, dma_map: bool) -> i32;
     fn fe_os_rx_bad_action(dev: Ptr, prog: Ptr, act: u32);
     fn fe_os_rx_exception(dev: Ptr, prog: Ptr, act: u32);
 }
+
+const DONE: u32 = 1 << 31;
+const SPECIAL: u32 = 1 << 22;
+const VLAN: u32 = 1 << 15;
+const RESETTING: usize = 1 << 1;
+const HAS_FOE: u32 = 1;
+const CSUM: u32 = 2;
+const LEARN: u32 = 4;
+const DSA_VLAN: u32 = 8;
 
 const ABORTED: u32 = 0;
 const DROP: u32 = 1;
@@ -107,32 +132,49 @@ pub(crate) unsafe extern "C" fn fe_rx_xdp_action(
     }
 }
 
-fn mac_index(schema: u32, source: u32) -> u32 {
+fn mac_index(schema: u32, word: u32) -> u32 {
     if schema == 3 {
-        match source {
+        match (word >> 26) & 15 {
             2 => 1,
-            3 => 2,
+            15 => 2,
             _ => 0,
         }
+    } else if schema == 0 || word & SPECIAL != 0 {
+        0
     } else {
-        source.wrapping_sub(1)
+        ((word >> 19) & 7).wrapping_sub(1)
     }
+}
+
+/// NETSYS descriptor ownership uses Linux dma_rmb() (ARM64 dmb oshld).
+/// Keep the compiler memory clobber: descriptor words and array reads
+/// must follow the DONE observation as well as being ordered on the bus.
+#[inline(always)]
+fn dma_read_barrier() {
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: barrier does not access memory or alter the stack/flags.
+    unsafe {
+        core::arch::asm!("dmb oshld", options(nostack, preserves_flags))
+    }
+    #[cfg(all(not(target_arch = "aarch64"), test))]
+    core::sync::atomic::compiler_fence(Ordering::Acquire);
 }
 
 /// Reserve replacement before consuming the completed buffer. A null result
 /// leaves the original descriptor and its mapping intact.
-unsafe fn replacement(eth: Ptr, slot: &Slot) -> Option<Buffer> {
+unsafe fn replacement<const FAST: bool>(eth: Ptr, ring: &Ring) -> Option<Buffer> {
     let mut buffer = Buffer::default();
-    // SAFETY: acquired slot binds its geometry and pool to the live engine.
+    // SAFETY: NAPI owns the ring; the snapshot binds geometry and pool.
     unsafe {
-        if !slot.pool.is_null() {
-            return fe_os_rx_pool_alloc(slot.pool, &mut buffer).then_some(buffer);
+        if FAST || !ring.pool.is_null() {
+            let buf = fe_os_rx_pool_alloc(ring.pool);
+            return (!buf.data.is_null()).then_some(buf);
         }
-        buffer.data = fe_os_rx_frag_alloc(slot.frag_size);
+        buffer.data = fe_os_rx_frag_alloc(ring.frag_size);
         if buffer.data.is_null() {
             return None;
         }
-        if !fe_os_rx_map(eth, buffer.data, slot.capacity, &mut buffer.dma) {
+        if !fe_os_rx_map(eth, buffer.data, ring.capacity, &mut buffer.dma) {
             fe_os_rx_frag_free(buffer.data);
             return None;
         }
@@ -140,76 +182,158 @@ unsafe fn replacement(eth: Ptr, slot: &Slot) -> Option<Buffer> {
     Some(buffer)
 }
 
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mtk_poll_rx(napi: Ptr, budget: i32, eth: Ptr) -> i32 {
+/// NAPI holds every snapshot lease for the complete invocation. FAST is
+/// selected only for an ordinary, 32-bit NETSYS v2 pool on a single ring.
+unsafe fn receive<const FAST: bool>(napi: Ptr, budget: i32, eth: Ptr, cfg: &Config) -> i32 {
     let mut done = 0;
     let mut bytes = 0u32;
     let mut dirty = 0u32;
     let mut redirects = false;
-    // SAFETY: NAPI uniquely owns consumer cursors and slots; ring storage,
-    // device pointers, and DMA device remain live until napi_disable drains
-    // this poll. C observes descriptor DONE before reading hardware fields.
+    // SAFETY: caller provides live ring, C state, and unique cursor access.
     unsafe {
-        let config = fe_os_rx_config(eth);
+        let state = AtomicUsize::from_ptr(cfg.state);
+        let rings = cfg.ring.get_unchecked(..cfg.rings as usize);
+        let stride = cfg.stride_words as usize;
+        let first = rings.get_unchecked(0).assume_init_ref();
+        let mut cursor = *first.cursor as u32;
+        let fast_limit = first.capacity.min(cfg.pool_limit);
         'poll: while done < budget {
-            let mut slot = Slot::default();
             let mut n = 0;
-            let ring = loop {
-                if n >= config.rings {
-                    break 'poll;
+            let (ring, idx, desc, ctrl) = if FAST {
+                let idx = ((cursor + 1) & first.mask) as usize;
+                let desc = first.desc.add(idx * stride);
+                let ctrl = desc.add(1).read_volatile();
+                if ctrl & DONE == 0 {
+                    break;
                 }
-                let candidate = fe_os_rx_ring(eth, n);
-                if fe_os_rx_acquire(eth, candidate, &mut slot) {
-                    break candidate;
+                (first, idx, desc, ctrl)
+            } else {
+                loop {
+                    if n >= rings.len() {
+                        break 'poll;
+                    }
+                    let ring = rings.get_unchecked(n).assume_init_ref();
+                    let idx = ((*ring.cursor as u32 + 1) & ring.mask) as usize;
+                    let desc = ring.desc.add(idx * stride);
+                    let ctrl = desc.add(1).read_volatile();
+                    if ctrl & DONE != 0 {
+                        break (ring, idx, desc, ctrl);
+                    }
+                    n += 1;
                 }
-                n += 1;
             };
-            let mac = mac_index(config.schema, slot.source);
-            let dev = if mac < config.max_macs {
-                fe_os_rx_dev(eth, mac)
+            dma_read_barrier();
+            let mut addr_hi = if FAST { 0 } else { ctrl & cfg.addr_mask };
+            let v3 = !FAST && cfg.schema == 3;
+            let word = desc.add(if v3 { 4 } else { 3 }).read_volatile();
+            let mac = mac_index(if FAST { 2 } else { cfg.schema }, word);
+            let dev = if mac < cfg.dev.len() as u32 {
+                *cfg.dev.get_unchecked(mac as usize)
             } else {
                 ptr::null_mut()
             };
-            let mut swapped = None;
-            if !dev.is_null() {
-                // All descriptor lengths are untrusted (including error frames).
-                if slot.length > slot.capacity || slot.length < 14 {
+            if !dev.is_null() && state.load(Ordering::Relaxed) & RESETTING == 0 {
+                let length = (ctrl >> cfg.length_shift) & cfg.length_mask;
+                let max = if FAST {
+                    fast_limit
+                } else if ring.pool.is_null() {
+                    ring.capacity
+                } else {
+                    ring.capacity.min(cfg.pool_limit)
+                };
+                if length > max || length < 14 {
                     fe_os_rx_drop(dev);
-                } else if let Some(buffer) = replacement(eth, &slot) {
-                    let skb = if !slot.pool.is_null() {
-                        let mut redirect = false;
-                        let skb = fe_os_rx_pool_ingest(eth, ring, &slot, dev, &mut redirect);
-                        redirects |= redirect;
-                        skb
+                } else if let Some(buffer) = replacement::<FAST>(eth, ring) {
+                    let data = *ring.data.add(idx);
+                    let skb = if FAST || !ring.pool.is_null() {
+                        fe_os_rx_pool_ingest(eth, ring.ring, data, length, dev, &mut redirects)
                     } else {
-                        fe_os_rx_unmap(eth, slot.dma, slot.capacity);
-                        let skb = fe_os_rx_skb(slot.data, slot.frag_size, slot.length);
+                        let dma = ((addr_hi as u64) << 32) | desc.read_volatile() as u64;
+                        fe_os_rx_unmap(eth, dma, ring.capacity);
+                        let skb = fe_os_rx_skb(data, ring.frag_size, length);
                         if skb.is_null() {
-                            fe_os_rx_frag_free(slot.data);
+                            fe_os_rx_frag_free(data);
                             fe_os_rx_drop(dev);
                         }
                         skb
                     };
-                    if !skb.is_null() {
-                        bytes =
-                            bytes.wrapping_add(fe_os_rx_deliver(napi, eth, skb, dev, mac, &slot));
+
+                    *ring.data.add(idx) = buffer.data;
+                    desc.write_volatile(buffer.dma as u32);
+                    if !FAST {
+                        addr_hi = ((buffer.dma >> 32) as u32) & cfg.addr_mask;
                     }
-                    swapped = Some(buffer);
+                    if !skb.is_null() {
+                        let csum = if v3 {
+                            desc.add(2).read_volatile()
+                        } else {
+                            word
+                        };
+                        let (foe_mask, reason_shift) = if v3 { (0x7fff, 18) } else { (0x3fff, 14) };
+                        let foe = word & foe_mask;
+                        let dsa = !FAST && cfg.schema <= 1 && ctrl & VLAN != 0;
+                        let dsa_port = if dsa {
+                            (desc.add(2).read_volatile() >> 16) & 7
+                        } else {
+                            0
+                        };
+                        let flags = (u32::from(foe != foe_mask) * HAS_FOE)
+                            | (u32::from(csum & cfg.csum_mask != 0) * CSUM)
+                            | (u32::from((word >> reason_shift) & 0x1f == 0xf) * LEARN)
+                            | (u32::from(dsa) * DSA_VLAN)
+                            | (dsa_port << 8);
+                        let packet = Packet { foe, flags };
+                        bytes =
+                            bytes.wrapping_add(fe_os_rx_deliver(napi, eth, skb, dev, mac, packet));
+                    }
                 } else {
                     fe_os_rx_drop(dev);
                 }
             }
-            let buffer = swapped.as_ref().map_or(ptr::null(), ptr::from_ref);
-            fe_os_rx_commit(eth, ring, &slot, buffer);
-            dirty |= 1 << n;
+            // The MMIO doorbell is the producer handoff. No device
+            // observes the returned slot until publish's store barrier.
+            desc.add(1).write_volatile(ring.arm | addr_hi);
+            if FAST {
+                cursor = idx as u32;
+            } else {
+                *ring.cursor = idx as u16;
+                dirty |= 1 << n;
+            }
             done += 1;
         }
-        if dirty != 0 {
-            fe_os_rx_publish(eth, dirty);
+        if FAST && done != 0 {
+            *first.cursor = cursor as u16;
+            dirty = 1;
         }
-        fe_os_rx_finish(eth, done as u32, bytes, redirects);
+        fe_os_rx_complete(eth, dirty, done as u32, bytes, redirects);
     }
     done
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mtk_poll_rx(napi: Ptr, budget: i32, eth: Ptr) -> i32 {
+    // SAFETY: RX NAPI owns consumer cursors and slots; ring storage,
+    // device pointers, and DMA device remain live until napi_disable drains
+    // this poll. The kernel supplies ring sizes, descriptor stride and
+    // aligned pointers, initializing cfg.rings views before return.
+    unsafe {
+        if budget <= 0 {
+            fe_os_rx_complete(eth, 0, 0, 0, false);
+            return 0;
+        }
+        let mut cfg = MaybeUninit::uninit();
+        fe_os_rx_config(eth, cfg.as_mut_ptr());
+        let cfg = cfg.assume_init_ref();
+        if cfg.rings == 1
+            && cfg.schema == 2
+            && cfg.addr_mask == 0
+            && !cfg.ring.get_unchecked(0).assume_init_ref().pool.is_null()
+        {
+            receive::<true>(napi, budget, eth, cfg)
+        } else {
+            receive::<false>(napi, budget, eth, cfg)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -219,16 +343,26 @@ mod tests {
     #[test]
     fn source_decoding_matches_legacy_and_v3_tables() {
         for source in 0u32..=15 {
-            assert_eq!(mac_index(1, source), source.wrapping_sub(1));
-            assert_eq!(mac_index(2, source), source.wrapping_sub(1));
             assert_eq!(
-                mac_index(3, source),
-                [0, 0, 1, 2][if source < 4 { source as usize } else { 0 }]
+                mac_index(1, (source & 7) << 19),
+                (source & 7).wrapping_sub(1)
+            );
+            assert_eq!(
+                mac_index(2, (source & 7) << 19),
+                (source & 7).wrapping_sub(1)
+            );
+            assert_eq!(
+                mac_index(3, source << 26),
+                match source {
+                    2 => 1,
+                    15 => 2,
+                    _ => 0,
+                }
             );
         }
     }
 }
 
 #[cfg(test)]
-#[path = "rx_fixture.rs"]
+#[path = "../tests/rx-fixture.rs"]
 mod fixture;

@@ -327,7 +327,7 @@ int fe_os_dma_rx_pool_create(struct mtk_eth *eth, u32 ring, bool qdma, u32 count
 		.order = 0, .flags = PP_FLAG_DMA_MAP | PP_FLAG_DMA_SYNC_DEV,
 		.pool_size = count, .nid = NUMA_NO_NODE, .dev = eth->dma_dev,
 		.offset = MTK_PP_HEADROOM, .max_len = MTK_PP_MAX_BUF_SIZE,
-		.dma_dir = rcu_access_pointer(eth->prog) ? DMA_BIDIRECTIONAL : DMA_FROM_DEVICE,
+		.dma_dir = fe_has_xdp(eth) ? DMA_BIDIRECTIONAL : DMA_FROM_DEVICE,
 	};
 	struct page_pool *pp = page_pool_create(&params);
 

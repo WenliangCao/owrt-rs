@@ -3,26 +3,17 @@
 //! against a single-threaded host ring with controllable mapping failures.
 use super::*;
 
-struct Cell {
-    data: Ptr,
-    length: [u32; 2],
-    map: [u64; 2],
-}
-const EMPTY: Cell = Cell {
-    data: null_mut(),
-    length: [0; 2],
-    map: [0; 2],
-};
-
 struct Fake {
     desc: [u32; 64],
     pdma: [[u32; 4]; 8],
-    buf: [Cell; 8],
+    buf: [Slot; 8],
     next: Ptr,
     last: Ptr,
     unmaps: Vec<u64>,
     doorbells: Vec<(u32, u32)>,
     published: u32,
+    maps: u32,
+    fail_map: bool,
 }
 const BASE: u32 = 0x4000;
 const FRAME: Ptr = 0x7000usize as Ptr;
@@ -32,12 +23,14 @@ impl Fake {
         let mut f = Box::new(Self {
             desc: [0; 64],
             pdma: [[0; 4]; 8],
-            buf: [EMPTY; 8],
+            buf: core::array::from_fn(|_| Slot::EMPTY),
             next: null_mut(),
             last: null_mut(),
             unmaps: vec![],
             doorbells: vec![],
             published: 0,
+            maps: 0,
+            fail_map: false,
         });
         let shift = if qdma { 5 } else { 4 };
         let base: Ptr = f.desc.as_mut_ptr().cast();
@@ -49,6 +42,7 @@ impl Fake {
         let ring = Ring {
             base,
             pdma: f.pdma.as_mut_ptr().cast(),
+            buffers: f.buf.as_mut_ptr(),
             physical: BASE as u64,
             size: 8,
             shift,
@@ -60,6 +54,7 @@ impl Fake {
             ctx: 0x11,
             crx: 0x12,
             drx: 0x13,
+            threshold: 4,
         };
         (f, ring)
     }
@@ -73,9 +68,6 @@ impl Fake {
 unsafe fn fake<'a>(eth: Ptr) -> &'a mut Fake {
     unsafe { &mut *eth.cast::<Fake>() }
 }
-unsafe fn cell<'a>(slot: Ptr) -> &'a mut Cell {
-    unsafe { &mut *slot.cast::<Cell>() }
-}
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fe_os_tx_next(eth: Ptr) -> Ptr {
     unsafe { fake(eth).next }
@@ -85,46 +77,10 @@ unsafe extern "C" fn fe_os_tx_last(eth: Ptr) -> Ptr {
     unsafe { fake(eth).last }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fe_os_tx_buf(eth: Ptr, idx: u32) -> Ptr {
-    unsafe { (&raw mut fake(eth).buf[idx as usize]).cast() }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fe_os_tx_clear(slot: Ptr) {
+unsafe extern "C" fn fe_os_tx_release_map(eth: Ptr, addr: u64, len: u32) {
+    assert_ne!(len, 0);
     unsafe {
-        *cell(slot) = EMPTY;
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fe_os_tx_record(slot: Ptr, addr: u64, len: u32, second: bool) {
-    let c = unsafe { cell(slot) };
-    c.map[second as usize] = addr;
-    c.length[second as usize] = len;
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fe_os_tx_mark(slot: Ptr, data: Ptr, _: u32, _: u32) {
-    unsafe {
-        cell(slot).data = data;
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fe_os_tx_slot(slot: Ptr, out: *mut Slot) {
-    unsafe {
-        out.write(Slot {
-            data: cell(slot).data,
-            kind: 0,
-            mac: 0,
-        });
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn fe_os_tx_release_map(eth: Ptr, slot: Ptr, second: bool) {
-    let c = unsafe { cell(slot) };
-    let i = second as usize;
-    if c.length[i] != 0 {
-        unsafe {
-            fake(eth).unmaps.push(c.map[i]);
-        }
-        c.length[i] = 0;
+        fake(eth).unmaps.push(addr);
     }
 }
 #[unsafe(no_mangle)]
@@ -140,8 +96,29 @@ unsafe extern "C" fn mtk_w32(eth: Ptr, value: u32, reg: u32) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fe_os_tx_sent(_: Ptr, _: Ptr, _: u32, _: u32) -> bool {
-    std::process::abort()
+unsafe extern "C" fn fe_os_tx_sent(ndev: Ptr, skb: Ptr, queue: u32, len: u32) -> bool {
+    assert!(!ndev.is_null() && skb == FRAME && queue == 1 && len == 64);
+    true
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fe_os_tx_map_skb(
+    eth: Ptr,
+    skb: Ptr,
+    frag: i32,
+    offset: i32,
+    len: u32,
+    addr: *mut u64,
+) -> bool {
+    assert!(skb == FRAME && frag == -1 && offset == 0 && len == 64);
+    let f = unsafe { fake(eth) };
+    f.maps += 1;
+    if f.fail_map {
+        return false;
+    }
+    unsafe {
+        addr.write(0x8000);
+    }
+    true
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fe_os_tx_return_skb(_: Ptr, _: bool) {
@@ -232,4 +209,89 @@ fn multi_desc_xdp_owns_frame_only_at_tail() {
     assert!(f.buf.iter().all(|b| b.length == [0; 2]));
     assert_eq!(f.published, 2);
     assert_eq!(f.doorbells, [(BASE + 64, 0x11)]);
+}
+
+#[test]
+fn single_linear_publish_has_no_partial_dma_state() {
+    for mode in 0..4 {
+        let (mut f, ring) = Fake::build(true);
+        let eth = f.ptr();
+        let dev = Dev {
+            eth,
+            mac: 0,
+            dsa: false,
+            queues: 4,
+        };
+        let p = Packet {
+            next: null_mut(),
+            children: null_mut(),
+            head: 64,
+            count: 0,
+            queue: 1,
+            flags: CSUM,
+            vlan: 0,
+            len: 64,
+        };
+        match mode {
+            0 => f.desc[1] = BASE + 1,
+            1 => f.desc[1] = BASE,
+            2 => f.fail_map = true,
+            _ => (),
+        }
+        let before = f.desc;
+        // SAFETY: exactly one live fake skb and an exclusively borrowed initialized ring.
+        let result = unsafe { submit_linear(FRAME, eth, &dev, &ring, p) };
+        if mode < 3 {
+            assert!(result.is_none());
+            assert_eq!(f.maps, u32::from(mode == 2));
+            assert_eq!(f.published, 0);
+            assert!(f.doorbells.is_empty() && f.unmaps.is_empty());
+            assert_eq!(f.desc, before);
+            assert!(f.buf.iter().all(|b| b.data.is_null() && b.length == [0; 2]));
+        } else {
+            assert_eq!(result, Some(()));
+            assert_eq!(f.maps, 1);
+            assert_eq!(f.published, 1);
+            assert_eq!(f.buf[0].data, FRAME);
+            assert_eq!(f.buf[0].length, [64, 0]);
+            assert_eq!(f.doorbells, [(BASE + 32, 0x11)]);
+        }
+    }
+}
+
+#[test]
+fn only_single_linear_qdma_packet_uses_specialization() {
+    let (_, mut ring) = Fake::build(true);
+    let p = Packet {
+        next: null_mut(),
+        children: null_mut(),
+        head: 64,
+        count: 0,
+        queue: 1,
+        flags: CSUM,
+        vlan: 0,
+        len: 64,
+    };
+    assert!(linear_eligible(p, &ring));
+    for complex in [
+        Packet { next: FRAME, ..p },
+        Packet {
+            children: FRAME,
+            ..p
+        },
+        Packet { count: 1, ..p },
+        Packet { flags: GSO, ..p },
+        Packet { head: 0, ..p },
+        Packet {
+            head: ring.max_len + 1,
+            ..p
+        },
+    ] {
+        assert!(!linear_eligible(complex, &ring));
+    }
+    ring.version = 1;
+    assert!(!linear_eligible(Packet { head: 15, ..p }, &ring));
+    assert!(linear_eligible(Packet { head: 16, ..p }, &ring));
+    ring.qdma = 0;
+    assert!(!linear_eligible(p, &ring));
 }

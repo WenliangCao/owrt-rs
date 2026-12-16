@@ -13,6 +13,8 @@ unsafe extern "C" {
     fn fe_os_retained(eth: Ptr) -> bool;
     fn fe_os_retain(eth: Ptr, retain: bool);
     fn fe_os_control_reset(eth: Ptr);
+    fn fe_os_ppe_pending(eth: Ptr) -> bool;
+    fn fe_os_ppe_pending_set(eth: Ptr, pending: bool);
     fn fe_os_mac_id(mac: Ptr) -> u32;
     fn fe_os_set_ppe(dev: Ptr, index: u8);
     fn fe_os_can_forward(eth: Ptr, index: u32) -> bool;
@@ -24,7 +26,8 @@ unsafe extern "C" {
     fn fe_os_link_handle(mac: Ptr) -> Ptr;
     fn fe_os_queues(dev: Ptr, start: bool);
     fn fe_os_xdp_attached(eth: Ptr) -> bool;
-    fn fe_os_xdp_exchange(eth: Ptr, prog: Ptr) -> Ptr;
+    fn fe_os_xdp_ready(eth: Ptr) -> bool;
+    fn fe_os_xdp_exchange(mac: Ptr, prog: Ptr) -> Ptr;
     fn fe_os_xdp_request(bpf: Ptr, prog: &mut Ptr) -> bool;
     fn fe_os_xdp_limit() -> u32;
     fn fe_os_hwlro(eth: Ptr) -> bool;
@@ -115,9 +118,25 @@ fn quiesce(e: &Engine<'_>) -> bool {
     }
 }
 
+fn stop_offload(e: &Engine<'_>) -> bool {
+    let mut idle = true;
+    // SAFETY: last close or exclusive recovery, every PPE is still live.
+    // Do not short-circuit: even a failed PPE0 must not leave PPE1 running.
+    unsafe {
+        for ppe in e.ppes() { idle &= mtk_ppe_stop(ppe) == 0; }
+        fe_os_ppe_pending_set(e.raw, !idle);
+    }
+    idle
+}
+
 pub(crate) fn reap(e: &Engine<'_>) -> bool {
-    // SAFETY: called only while the shared engine is stopped under RTNL.
-    !unsafe { fe_os_retained(e.raw) } || quiesce(e)
+    // SAFETY: no CPU producer is admitted. The DMA-idle and PPE-idle
+    // witnesses are independent, including when a hardware reset failed.
+    unsafe {
+        let rings = !fe_os_retained(e.raw) || quiesce(e);
+        let tables = !fe_os_ppe_pending(e.raw) || stop_offload(e);
+        rings && tables
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -186,8 +205,9 @@ pub(crate) unsafe extern "C" fn mtk_stop(dev: Ptr) -> i32 {
         if remaining == 0 {
             for id in 0..PORTS { program_gdm(&e, id, 0x7777, false); }
             irq::stop(&e);
-            if !quiesce(&e) { fe_os_control_reset(e.raw); }
-            for ppe in e.ppes() { mtk_ppe_stop(ppe); }
+            let rings = quiesce(&e);
+            let tables = stop_offload(&e);
+            if !rings || !tables { fe_os_control_reset(e.raw); }
         }
         fe_os_phy_power(mac, false);
     }
@@ -199,7 +219,10 @@ pub(crate) unsafe extern "C" fn mtk_uninit(dev: Ptr) {
     // SAFETY: unregister is serialized by RTNL. Do not mask an active sibling.
     unsafe {
         let e = Engine::borrow(fe_os_hw(dev));
-        phylink_disconnect_phy(fe_os_link_handle(fe_os_mac(dev)));
+        // ndo_stop paired every successful PHY connection. A failed
+        // open disconnected its own PHY. Never disconnect twice.
+        let old = fe_os_xdp_exchange(fe_os_mac(dev), null_mut());
+        if !old.is_null() { bpf_prog_put(old); }
         if fe_os_active(e.raw) == 0 { irq::mask_all(&e); }
     }
 }
@@ -255,20 +278,34 @@ pub(crate) unsafe extern "C" fn mtk_xdp(dev: Ptr, request: Ptr) -> i32 {
         let e = Engine::borrow(fe_os_hw(dev));
         let mut next = null_mut();
         if !fe_os_xdp_request(request, &mut next) { return -22; }
+        let mac = fe_os_mac(dev);
+        if next.is_null() {
+            // dev_xdp_uninstall() and bpf_xdp_link_release() can discard
+            // their bookkeeping even after an error. Detach must not be
+            // fallible. BIDIRECTIONAL is valid for an RX-only pool; keep
+            // using its recorded direction until its ordinary last close.
+            let old = fe_os_xdp_exchange(mac, null_mut());
+            if !old.is_null() { bpf_prog_put(old); }
+            return 0;
+        }
         let lro = fe_os_hwlro(e.raw);
         if lro || max_mtu(&e) + ETH_OVERHEAD > fe_os_xdp_limit() {
             fe_os_xdp_reject(request, lro);
             return -95;
         }
-        let change = fe_os_xdp_attached(e.raw) == next.is_null();
-        let restart = if change { pause(&e) } else { 0 };
-        let old = fe_os_xdp_exchange(e.raw, next);
+        if !dma::mtk_page_pool_enabled(e.raw) { return -95; }
+        // Only published traffic on a FROM_DEVICE pool requires remapping.
+        // An existing XDP owner or a prior detach may have done it already.
+        let restart = if fe_os_active(e.raw) != 0 && !fe_os_xdp_ready(e.raw) {
+            pause(&e)
+        } else { 0 };
+        let old = fe_os_xdp_exchange(mac, next);
         for (id, target) in e.ports() {
             if restart & (1 << id) == 0 { continue; }
             let rc = mtk_open(target);
             if rc != 0 {
                 pause(&e);
-                fe_os_xdp_exchange(e.raw, old);
+                fe_os_xdp_exchange(mac, old);
                 resume(&e, restart, false);
                 return rc;
             }

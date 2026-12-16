@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 bool fe_os_init_bit(struct mtk_eth *eth, bool set);
-void fe_os_pm(struct mtk_eth *eth, bool on);
+int fe_os_pm(struct mtk_eth *eth, bool on);
 int fe_os_clock(struct mtk_eth *eth, u32 index, bool on);
 bool fe_os_coherent(struct mtk_eth *eth);
 struct regmap *fe_os_ethsys(struct mtk_eth *eth);

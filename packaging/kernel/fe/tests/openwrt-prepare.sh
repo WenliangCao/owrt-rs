@@ -17,7 +17,7 @@ if [[ ${2:-} == --stub-stage ]]; then
     cp -R "$here/../openwrt" "$tmp/fixture/fe/openwrt"
     cp "$here"/../../mt76/patches/910-* "$tmp/fixture/mt76/patches/"
     # Test-only fixtures. This option never stages or builds a Linux tree.
-    for f in fe.c fe.h fe.mk fe.sha256 fe.lds imports.awk src/lib.rs; do
+    for f in fe.c fe.h fe.mk fe.sha256 fe.lds imports.awk wed-consumer.patch wed-order.patch src/lib.rs; do
         printf 'fixture for %s\n' "$f" > "$tmp/fixture/fe/$f"
     done
     printf '#!/bin/sh\nexit 88\n' > "$tmp/fixture/fe/stage.sh"

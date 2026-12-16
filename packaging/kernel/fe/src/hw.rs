@@ -10,7 +10,7 @@ use core::ffi::{CStr, c_char};
 
 unsafe extern "C" {
     fn fe_os_init_bit(eth: Ptr, set: bool) -> bool;
-    fn fe_os_pm(eth: Ptr, enabled: bool);
+    fn fe_os_pm(eth: Ptr, enabled: bool) -> i32;
     fn fe_os_clock(eth: Ptr, index: u32, enabled: bool) -> i32;
     pub(crate) fn fe_os_coherent(eth: Ptr) -> bool;
     fn fe_os_ethsys(eth: Ptr) -> Ptr;
@@ -37,7 +37,10 @@ unsafe extern "C" {
     fn fe_os_dump_line(address: u32, a: u32, b: u32, c: u32, d: u32);
     fn fe_os_hang_read(eth: Ptr, index: &mut u32, counters: *mut u8);
     fn fe_os_hang_write(eth: Ptr, index: u32, counters: *const u8);
+    fn fe_os_wed_owner(eth: Ptr) -> bool;
     fn fe_os_wed_lock();
+    fn fe_os_link_page_lock(eth: Ptr);
+    fn fe_os_link_page_unlock(eth: Ptr);
     fn fe_os_wed_unlock();
     fn fe_os_wed_handshake() -> bool;
     fn fe_os_wed_reset() -> i32;
@@ -78,16 +81,23 @@ pub(crate) fn cold_reset(e: &Engine<'_>) -> Result<(), i32> {
     unsafe {
         let map = fe_os_ethsys(e.raw);
         if e.soc.version >= 2 { checked(regmap_write(map, IDLE_CHECK, 0))?; }
+        // A successful regmap write is not evidence that every requested
+        // engine entered reset. Still release the lines and restore the
+        // idle monitor on a failed assertion or readback.
+        let mut val = 0;
         let assert = fe_os_update(map, RESET, mask, mask);
         fe_os_usleep(1000, 1100);
+        let asserted = regmap_read(map, RESET, &mut val) == 0 && val & mask == mask;
         let release = fe_os_update(map, RESET, mask, !mask);
         fe_os_delay_ms(10);
+        let released = regmap_read(map, RESET, &mut val) == 0 && val & mask == 0;
         if e.soc.version >= 2 {
             let enabled = if e.soc.version >= 3 { 0x6f8ff } else { 0x03ff_ffff };
             checked(regmap_write(map, IDLE_CHECK, enabled))?;
         }
         checked(assert)?;
-        checked(release)
+        checked(release)?;
+        if asserted && released { Ok(()) } else { Err(-5) }
     }
 }
 
@@ -102,7 +112,7 @@ fn warm_reset(e: &Engine<'_>) -> Result<(), i32> {
         let mut val = 0;
         let stage0 = fe_os_update(map, RESET, mask, mask);
         fe_os_delay_us(1);
-        let failed = stage0 != 0 || regmap_read(map, RESET, &mut val) != 0 || val & mask == 0;
+        let failed = stage0 != 0 || regmap_read(map, RESET, &mut val) != 0 || val & mask != mask;
         if failed { fe_os_reset_failed(e.raw, 0, val, mask); }
         let all = mask | FE;
         let stage1 = fe_os_update(map, RESET, all, !all);
@@ -138,7 +148,10 @@ pub(crate) fn activate(e: &Engine<'_>) -> Result<(), i32> {
     // be rolled back. shutdown() is also valid after this returns an error.
     unsafe {
         if fe_os_init_bit(e.raw, true) { return Ok(()); }
-        fe_os_pm(e.raw, true);
+        if let Err(rc) = checked(fe_os_pm(e.raw, true)) {
+            fe_os_init_bit(e.raw, false); // no PM reference was acquired
+            return Err(rc);
+        }
         for i in 0..CLOCKS {
             let rc = fe_os_clock(e.raw, i, true);
             if rc != 0 {
@@ -155,11 +168,16 @@ fn configure(e: &Engine<'_>, reset: bool) -> Result<(), i32> {
     // function runs only at probe or while restarting a stopped device.
     unsafe {
         let sys = fe_os_ethsys(e.raw);
-        if !sys.is_null() {
-            checked(fe_os_update(sys, 0x408, 7, if fe_os_coherent(e.raw) { 7 } else { 0 }))?;
-        }
+        let coherence = || {
+            if sys.is_null() { return Ok(()); }
+            checked(fe_os_update(sys, 0x408, 7, if fe_os_coherent(e.raw) { 7 } else { 0 }))
+        };
+        // At boot the interconnect is set up before releasing the FE. On
+        // recovery an old DMA domain can still own the descriptor mappings.
+        if !reset { coherence()?; }
         if e.soc.legacy() {
             cold_reset(e)?;
+            if reset && !control::reap(e) { return Err(-16); }
             irq::initialize(e);
             return Ok(());
         }
@@ -170,6 +188,8 @@ fn configure(e: &Engine<'_>, reset: bool) -> Result<(), i32> {
                 link::mtk_mdio_config(e.raw);
                 Ok::<(), i32>(())
             })?;
+            if !control::reap(e) { return Err(-16); }
+            coherence()?;
         } else {
             cold_reset(e)?;
         }
@@ -368,7 +388,13 @@ fn prepare(e: &Engine<'_>) {
         unsafe { mtk_ppe_prepare_reset(ppe); }
     }
     e.write(0x0c, 0);
-    for reg in [0x10100, 0x10200] { e.update(reg, 1, 0); }
+    // SAFETY: the phylink workers can run outside RTNL. Serialize MCR
+    // writes with MAC link callbacks until phylink_stop joins them.
+    unsafe {
+        fe_os_link_page_lock(e.raw);
+        for reg in [0x10100, 0x10200] { e.update(reg, 1, 0); }
+        fe_os_link_page_unlock(e.raw);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -379,24 +405,25 @@ pub(crate) unsafe extern "C" fn mtk_pending_work(work: Ptr) {
     unsafe {
         let e = Engine::borrow(fe_os_reset_owner(work));
         fe_os_monitor_pause(e.raw);
-        fe_os_wed_lock();
+        let supplier = fe_os_wed_owner(e.raw);
+        if supplier { fe_os_wed_lock(); }
         control::rtnl_lock();
         fe_os_reset_bit(e.raw, true);
         dump(&e);
-        if !fe_os_wed_handshake() { prepare(&e); }
-        if fe_os_wed_reset() == 0 {
+        if supplier && !fe_os_wed_handshake() { prepare(&e); }
+        if !supplier || fe_os_wed_reset() == 0 {
             prepare(&e);
             let restart = control::pause(&e);
             fe_os_usleep(15000, 16000);
             fe_os_restore_pins(e.raw);
-            let ready = configure(&e, true).is_ok() && control::reap(&e);
+            let ready = configure(&e, true).is_ok();
             control::resume(&e, restart, !ready);
             if ready { ppe_link(&e, true); }
         }
         fe_os_reset_bit(e.raw, false);
-        fe_os_wed_complete();
+        if supplier { fe_os_wed_complete(); }
         control::rtnl_unlock();
-        fe_os_wed_unlock();
+        if supplier { fe_os_wed_unlock(); }
         fe_os_monitor_start(e.raw);
     }
 }

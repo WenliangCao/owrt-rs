@@ -28,7 +28,11 @@ void fe_os_irq_event(struct mtk_eth *eth, bool tx)
 
 void fe_os_irq_mask(struct mtk_eth *eth, bool tx, u32 offset, u32 bits, bool enable)
 {
-	spinlock_t *lock = tx ? &eth->tx_irq_lock : &eth->rx_irq_lock;
+	/* MT7628 puts both halves in the same word. Serialize by address,
+	 * not by direction, so a concurrent RMW cannot lose the other half.
+	 */
+	spinlock_t *lock = tx || offset == eth->soc->reg_map->tx_irq_mask ?
+			   &eth->tx_irq_lock : &eth->rx_irq_lock;
 	unsigned long flags;
 
 	spin_lock_irqsave(lock, flags);
@@ -61,9 +65,16 @@ void fe_os_irq_poll_enter(void) { rcu_read_lock(); }
 void fe_os_irq_poll_exit(void) { rcu_read_unlock(); }
 void fe_os_irq_drain(void) { synchronize_net(); }
 
-void fe_os_irq_cancel_dim(struct mtk_eth *eth, bool tx)
+void fe_os_irq_flush_dim(struct mtk_eth *eth, bool tx)
 {
-	cancel_work_sync(tx ? &eth->tx_dim.work : &eth->rx_dim.work);
+	struct dim *dim = tx ? &eth->tx_dim : &eth->rx_dim;
+
+	/* No more samples after napi_disable. Flush instead of abandoning
+	 * DIM_APPLY_NEW_PROFILE with the NIC still on the previous profile.
+	 * An ordinary reopen does not reinitialize the hardware.
+	 */
+	flush_work(&dim->work);
+	WRITE_ONCE(dim->state, DIM_START_MEASURE);
 }
 
 struct mtk_eth *fe_os_irq_dim_owner(struct work_struct *work, bool tx)

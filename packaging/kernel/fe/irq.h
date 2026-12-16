@@ -9,7 +9,7 @@ bool fe_os_irq_complete(struct napi_struct *napi, int done);
 void fe_os_irq_poll_enter(void);
 void fe_os_irq_poll_exit(void);
 void fe_os_irq_drain(void);
-void fe_os_irq_cancel_dim(struct mtk_eth *eth, bool tx);
+void fe_os_irq_flush_dim(struct mtk_eth *eth, bool tx);
 struct mtk_eth *fe_os_irq_dim_owner(struct work_struct *work, bool tx);
 void fe_os_irq_moderation(struct mtk_eth *eth, bool tx, u32 *usec, u32 *packets);
 void fe_os_irq_dim_lock(struct mtk_eth *eth);

@@ -100,6 +100,7 @@ pub(crate) struct Engine<'a> {
     pub raw: Ptr,
     pub soc: &'a Board,
     pub regs: &'a Registers,
+    _private: (),
 }
 
 impl<'a> Engine<'a> {
@@ -111,7 +112,7 @@ impl<'a> Engine<'a> {
         // SAFETY: immutable through unbind; repr(C) checked by ops.c.
         unsafe {
             let soc = &*fe_os_soc(raw);
-            Self { raw, soc, regs: &*soc.map }
+            Self { raw, soc, regs: &*soc.map, _private: () }
         }
     }
 
