@@ -58,15 +58,15 @@ pub fn run() -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use owrt_uci::delta;
     use std::{fs, path::PathBuf, time::SystemTime};
 
-    struct Fixture(PathBuf);
+    pub(crate) struct Fixture(PathBuf);
 
     impl Fixture {
-        fn new(body: &str) -> Self {
+        pub(crate) fn new(body: &str) -> Self {
             let time = SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .unwrap()
@@ -80,7 +80,11 @@ mod tests {
             fixture
         }
 
-        fn context(&self) -> Context<'static> {
+        pub(crate) fn committed(&self) -> String {
+            fs::read_to_string(self.0.join("luci")).unwrap()
+        }
+
+        pub(crate) fn context(&self) -> Context<'static> {
             let mut ctx = Context::new();
             ctx.set_confdir(self.0.to_str().unwrap());
             ctx.set_conf2dir("");
@@ -149,7 +153,7 @@ mod tests {
                 );
             }
             if body.contains("/one") {
-                let saved = fs::read_to_string(fixture.0.join("luci")).unwrap();
+                let saved = fixture.committed();
                 assert!(
                     saved.contains("list Bootstrap '/one'")
                         && saved.contains("list Bootstrap '/two'")
@@ -172,7 +176,7 @@ mod tests {
             ops::set(&mut context, &mut ptr, false).unwrap();
             delta::save(&mut context, ptr.p.unwrap()).unwrap();
             configure(&mut fixture.context(), false).unwrap();
-            let saved = fs::read_to_string(fixture.0.join("luci")).unwrap();
+            let saved = fixture.committed();
             assert!(saved.contains("probe 'first'"));
             assert!(!saved.contains("probe 'second'"));
             let pending = fs::read(fixture.0.join("pending/luci")).unwrap_or_default();

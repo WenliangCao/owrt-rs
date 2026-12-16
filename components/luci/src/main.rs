@@ -12,6 +12,7 @@ mod cgi;
 mod changes;
 mod channel;
 mod config;
+mod diagnostic_default;
 mod diagnostics;
 mod direct;
 mod firewall;
@@ -507,6 +508,10 @@ fn main() -> io::Result<ExitCode> {
     }
     if name == packages::ENTRY {
         return packages::run(args);
+    }
+    if name == diagnostic_default::ENTRY {
+        diagnostic_default::run()?;
+        return Ok(ExitCode::SUCCESS);
     }
     if name == theme_default::ENTRY {
         theme_default::run()?;
