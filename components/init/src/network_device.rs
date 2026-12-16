@@ -16,6 +16,14 @@ pub enum Field {
     Ipv4Subnet,
     DnsServers,
     InactiveDnsServers,
+    DnsSearch,
+    InactiveDnsSearch,
+    Ipv6Address,
+    DelegatedIpv6Address,
+    Ipv6Prefix,
+    Ipv6AssignedPrefix,
+    Ipv6Prefixes,
+    Ipv6AssignedPrefixes,
     Ipv4Addresses,
     Ipv6Addresses,
     DelegatedIpv6Addresses,
@@ -34,6 +42,14 @@ impl Field {
             b"ipv4-subnet" => Some(Self::Ipv4Subnet),
             b"dns-server" => Some(Self::DnsServers),
             b"inactive-dns-server" => Some(Self::InactiveDnsServers),
+            b"dns-search" => Some(Self::DnsSearch),
+            b"inactive-dns-search" => Some(Self::InactiveDnsSearch),
+            b"ipv6-address" => Some(Self::Ipv6Address),
+            b"delegated-ipv6-address" => Some(Self::DelegatedIpv6Address),
+            b"ipv6-prefix" => Some(Self::Ipv6Prefix),
+            b"ipv6-assigned-prefix" => Some(Self::Ipv6AssignedPrefix),
+            b"ipv6-prefixes" => Some(Self::Ipv6Prefixes),
+            b"ipv6-assigned-prefixes" => Some(Self::Ipv6AssignedPrefixes),
             b"ipv4-addresses" => Some(Self::Ipv4Addresses),
             b"ipv6-addresses" => Some(Self::Ipv6Addresses),
             b"delegated-ipv6-addresses" => Some(Self::DelegatedIpv6Addresses),
@@ -49,13 +65,21 @@ impl Field {
             Self::Up => "up",
             Self::Uptime => "uptime",
             Self::Metric => "metric",
-            Self::DnsServers | Self::InactiveDnsServers => {
-                let owner = if matches!(self, Self::InactiveDnsServers) {
+            Self::DnsServers
+            | Self::InactiveDnsServers
+            | Self::DnsSearch
+            | Self::InactiveDnsSearch => {
+                let owner = if matches!(self, Self::InactiveDnsServers | Self::InactiveDnsSearch) {
                     status.get("inactive")
                 } else {
                     Some(status)
                 };
-                wildcard(owner.and_then(|owner| owner.get("dns-server")), |value| {
+                let key = if matches!(self, Self::DnsServers | Self::InactiveDnsServers) {
+                    "dns-server"
+                } else {
+                    "dns-search"
+                };
+                wildcard(owner.and_then(|owner| owner.get(key)), |value| {
                     output.value(value);
                 });
                 return;
@@ -78,26 +102,36 @@ impl Field {
                 });
                 return;
             }
-            Self::Ipv4Address | Self::Ipv4Subnet => {
-                let Some(first) = status
-                    .get("ipv4-address")
-                    .and_then(Json::as_array)
-                    .and_then(|values| values.first())
-                else {
-                    return;
+            Self::Ipv4Address | Self::Ipv6Address | Self::DelegatedIpv6Address => {
+                let key = match self {
+                    Self::Ipv4Address => "ipv4-address",
+                    Self::Ipv6Address => "ipv6-address",
+                    _ => "ipv6-prefix-assignment",
                 };
-                if matches!(self, Self::Ipv4Address) {
-                    if let Some(address) = first.get("address") {
-                        output.value(address);
-                    }
-                } else if let Json::Object(members) = first {
-                    // jsonfilter visits matched members in snapshot order,
-                    // not the listed order of the field selector.
-                    for (key, value) in members {
-                        if matches!(key.as_str(), "address" | "mask") {
-                            output.value(value);
-                        }
-                    }
+                let mut record = first(status.get(key));
+                if matches!(self, Self::DelegatedIpv6Address) {
+                    record = record.and_then(|record| record.get("local-address"));
+                }
+                if let Some(address) = record.and_then(|record| record.get("address")) {
+                    output.value(address);
+                }
+                return;
+            }
+            Self::Ipv4Subnet
+            | Self::Ipv6Prefix
+            | Self::Ipv6AssignedPrefix
+            | Self::Ipv6Prefixes
+            | Self::Ipv6AssignedPrefixes => {
+                let key = match self {
+                    Self::Ipv4Subnet => "ipv4-address",
+                    Self::Ipv6Prefix | Self::Ipv6Prefixes => "ipv6-prefix",
+                    _ => "ipv6-prefix-assignment",
+                };
+                let records = status.get(key);
+                if matches!(self, Self::Ipv6Prefixes | Self::Ipv6AssignedPrefixes) {
+                    wildcard(records, |record| output.prefix(record));
+                } else if let Some(record) = first(records) {
+                    output.prefix(record);
                 }
                 return;
             }
@@ -106,6 +140,10 @@ impl Field {
             output.value(value);
         }
     }
+}
+
+fn first(records: Option<&Json>) -> Option<&Json> {
+    records?.as_array()?.first()
 }
 
 fn wildcard(value: Option<&Json>, mut emit: impl FnMut(&Json)) {
@@ -117,19 +155,31 @@ fn wildcard(value: Option<&Json>, mut emit: impl FnMut(&Json)) {
 }
 
 struct Output {
-    separator: u8,
+    separators: &'static [u8],
     matched: bool,
-    has_token: bool,
+    tokens: usize,
     bytes: Vec<u8>,
 }
 
 impl Output {
     fn token(&mut self, value: impl AsRef<[u8]>) {
-        if self.has_token {
-            self.bytes.push(self.separator);
+        if self.tokens != 0 {
+            self.bytes
+                .push(self.separators[(self.tokens - 1) % self.separators.len()]);
         }
-        self.has_token = true;
+        self.tokens += 1;
         self.bytes.extend_from_slice(value.as_ref());
+    }
+
+    fn prefix(&mut self, record: &Json) {
+        if let Json::Object(members) = record {
+            // jsonfilter visits matched members in snapshot order.
+            for (key, value) in members {
+                if matches!(key.as_str(), "address" | "mask") {
+                    self.value(value);
+                }
+            }
+        }
     }
 
     fn value(&mut self, value: &Json) {
@@ -164,13 +214,14 @@ fn lookup(snapshot: &[u8], interface: &[u8], field: Field) -> Result<Option<Vec<
         return Ok(None);
     };
     let mut output = Output {
-        separator: if matches!(field, Field::Ipv4Subnet) {
-            b'/'
-        } else {
-            b' '
+        separators: match field {
+            Field::Ipv4Subnet | Field::Ipv6Prefix | Field::Ipv6AssignedPrefix => b"/",
+            // jsonfilter cycles separators over flattened hits, not records.
+            Field::Ipv6Prefixes | Field::Ipv6AssignedPrefixes => b"/ ",
+            _ => b" ",
         },
         matched: false,
-        has_token: false,
+        tokens: 0,
         bytes: Vec::new(),
     };
     if interface.is_empty() {
@@ -356,6 +407,69 @@ mod tests {
             lookup(snapshot, b"null", Field::L3Device).unwrap(),
             Some(b"x".to_vec())
         );
+    }
+
+    #[test]
+    fn captured_ipv6_prefix_order_and_alternating_separators() {
+        let snapshot = br#"{"interface":[
+{"interface":"normal","ipv6-address":[{"address":"2001:db8::5","mask":64}],
+ "ipv6-prefix":[{"address":"2001:db8:20::","mask":56},{"address":"2001:db8:30::","mask":60}],
+ "ipv6-prefix-assignment":[{"address":"2001:db8:20:f::","mask":64,"local-address":{"address":"2001:db8:20:f::1"}}]},
+{"interface":"reordered","ipv6-prefix":[{"mask":56,"address":"2001:db8:20::"},{"address":"2001:db8:30::","mask":60}]},
+{"interface":"partial","ipv6-prefix":[{"mask":56},{"address":"2001:db8:20::"},{"mask":60}]},
+{"interface":"second","ipv6-address":[{},{"address":"2001:db8::9"}],"ipv6-prefix":[{},{"address":"2001:db8:20::","mask":56}]},
+{"interface":"object","ipv6-prefix":{"x":{"address":"2001:db8:20::","mask":56}}},
+{"interface":"empty","ipv6-address":[{"address":""}],"ipv6-prefix-assignment":[{"local-address":{"address":"2001:db8:20::1"}}]},
+{"interface":"null","ipv6-address":[{"address":null}],"ipv6-prefix-assignment":[{"local-address":{"address":"2001:db8:20::1"}}]},
+{"interface":"search","dns-search":["single.test","suffix.test"],"inactive":{"dns-search":["inactive.test"]}},
+{"interface":"search-empty","dns-search":[""],"inactive":{"dns-search":["inactive.test"]}}
+]}"#;
+        for (selector, field, expected) in [
+            ("normal", Field::Ipv6Address, Some("2001:db8::5")),
+            (
+                "normal",
+                Field::DelegatedIpv6Address,
+                Some("2001:db8:20:f::1"),
+            ),
+            ("normal", Field::Ipv6Prefix, Some("2001:db8:20::/56")),
+            (
+                "normal",
+                Field::Ipv6AssignedPrefix,
+                Some("2001:db8:20:f::/64"),
+            ),
+            (
+                "normal",
+                Field::Ipv6AssignedPrefixes,
+                Some("2001:db8:20:f::/64"),
+            ),
+            (
+                "normal",
+                Field::Ipv6Prefixes,
+                Some("2001:db8:20::/56 2001:db8:30::/60"),
+            ),
+            (
+                "reordered",
+                Field::Ipv6Prefixes,
+                Some("56/2001:db8:20:: 2001:db8:30::/60"),
+            ),
+            ("partial", Field::Ipv6Prefix, Some("56")),
+            ("partial", Field::Ipv6Prefixes, Some("56/2001:db8:20:: 60")),
+            ("second", Field::Ipv6Address, None),
+            ("second", Field::Ipv6Prefix, None),
+            ("second", Field::Ipv6Prefixes, Some("2001:db8:20::/56")),
+            ("object", Field::Ipv6Prefix, None),
+            ("object", Field::Ipv6Prefixes, Some("2001:db8:20::/56")),
+            ("empty", Field::Ipv6Address, Some("")),
+            ("null", Field::Ipv6Address, Some("")),
+            ("search", Field::DnsSearch, Some("single.test suffix.test")),
+            ("search", Field::InactiveDnsSearch, Some("inactive.test")),
+            ("search-empty", Field::DnsSearch, Some("")),
+        ] {
+            assert_eq!(
+                lookup(snapshot, selector.as_bytes(), field).unwrap(),
+                expected.map(|value| value.as_bytes().to_vec())
+            );
+        }
     }
 
     #[test]

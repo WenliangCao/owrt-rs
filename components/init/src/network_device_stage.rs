@@ -55,6 +55,38 @@ const DNS_NATIVE: &str = r#"network_get_dnsserver() {
 const IPV6_DIRECT: &str = r#"__network_ifstatus "__addr" "$2" "['ipv6-address'][*].address"; then"#;
 const IPV6_PREFIX: &str = r#"__network_ifstatus "__addr" "$2" "['ipv6-prefix-assignment'][*]['local-address'].address"; then"#;
 
+const PREFIX_AND_SEARCH: [(&str, &str); 7] = [
+    (
+        r#"__network_ifstatus "$1" "$2" "['ipv6-address'][0].address""#,
+        "ipv6-address",
+    ),
+    (
+        r#"__network_ifstatus "$1" "$2" "['ipv6-prefix-assignment'][0]['local-address'].address""#,
+        "delegated-ipv6-address",
+    ),
+    (
+        r#"__network_ifstatus "$1" "$2" "['ipv6-prefix'][0]['address','mask']" "/""#,
+        "ipv6-prefix",
+    ),
+    (
+        r#"__network_ifstatus "$1" "$2" "['ipv6-prefix-assignment'][0]['address','mask']" "/""#,
+        "ipv6-assigned-prefix",
+    ),
+    (
+        r#"__network_ifstatus "$1" "$2" "['ipv6-prefix'][*]['address','mask']" "/ ""#,
+        "ipv6-prefixes",
+    ),
+    (
+        r#"__network_ifstatus "$1" "$2" "['ipv6-prefix-assignment'][*]['address','mask']" "/ ""#,
+        "ipv6-assigned-prefixes",
+    ),
+    (
+        r#"__network_ifstatus "$1" "$2" "['dns-search'][*]""#,
+        "dns-search",
+    ),
+];
+const INACTIVE_SEARCH: &str = r#"__network_ifstatus "$1" "$2" ".inactive['dns-search'][*]""#;
+
 fn old(name: &str, field: &str) -> String {
     let body = match field {
         "ipv4-address" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0].address";"#,
@@ -94,6 +126,16 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
         let wrapper = format!(r#"__network_read_field "__addr" "$2" "{field}"; then"#);
         shell = shell.replacen(previous, &wrapper, 1);
     }
+    for (old, field) in PREFIX_AND_SEARCH
+        .into_iter()
+        .chain([(INACTIVE_SEARCH, "inactive-dns-search")])
+    {
+        if shell.matches(old).count() != 1 {
+            return Err(Error::other(format!("unexpected network.sh {field} query")));
+        }
+        let wrapper = format!(r#"__network_read_field "$1" "$2" "{field}""#);
+        shell = shell.replacen(old, &wrapper, 1);
+    }
     if shell.matches(DNS_ORIGINAL).count() != 1 {
         return Err(Error::other("unexpected network.sh DNS server query"));
     }
@@ -113,8 +155,9 @@ mod tests {
     fn cache_is_shared_without_changing_legacy_fetch_or_other_queries() {
         let cache = "\t# fetch once";
         let originals = QUERIES.map(|(name, field)| old(name, field)).join("\n");
+        let additional = PREFIX_AND_SEARCH.map(|(old, _)| old).join("\n");
         let input = format!(
-            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\nafter\n"
+            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\nafter\n"
         );
         let output = patch(&input).unwrap();
         assert_eq!(output.matches(cache).count(), 1);
@@ -143,6 +186,13 @@ mod tests {
         );
         assert!(output.contains(DNS_NATIVE));
         assert!(output.contains(UP_NATIVE));
+        for (old, field) in PREFIX_AND_SEARCH
+            .into_iter()
+            .chain([(INACTIVE_SEARCH, "inactive-dns-search")])
+        {
+            assert!(!output.contains(old));
+            assert!(output.contains(&format!(r#"__network_read_field "$1" "$2" "{field}""#)));
+        }
         assert!(!output.contains(UP_ORIGINAL));
         for (name, field) in [
             ("network_get_uptime", "uptime"),
