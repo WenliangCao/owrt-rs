@@ -10,6 +10,8 @@ mod config;
 mod dropbear;
 mod firewall;
 mod iaid;
+#[cfg(test)]
+mod iaid_stage;
 mod led;
 mod links;
 mod log;
