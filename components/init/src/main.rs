@@ -20,6 +20,7 @@ mod track;
 mod uhttpd_default;
 mod units;
 mod wire;
+mod zonename_default;
 
 use catalog::{Operation, Spec, UNITS, Unit};
 use owrt_ubus::json::Json;
@@ -222,6 +223,9 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == zonename_default::ACTION {
+        return zonename_default::run();
+    }
     if script == uhttpd_default::ACTION {
         return uhttpd_default::run();
     }

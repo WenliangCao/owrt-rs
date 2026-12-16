@@ -28,3 +28,4 @@ ba7de0b5df5aeafc74f13d6cb005b873e0400c0525850e1b661f1345c0b5bfd7  sbin/ifup
 2bed21dcd3c6324c1ebfb75cf3c76952c0d258f33feacc675aec200e64a63ab1  etc/init.d/dropbear
 6649018dc746c571c558685b06ec7a2b3bfab721b96d46a40e0ff54865e81b7e  etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh
 4cae1c943a1efc41449c377db3e2b5338b36cbcb815f388fea6d86c972b3927d  etc/uci-defaults/00_uhttpd_ubus
+b9369763cd23660ba04bd632ebc689bd2cf60d54eb0a2c7ea18b5c9f174df8c1  etc/uci-defaults/15_migrate-time-zonename
