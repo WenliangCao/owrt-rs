@@ -36,6 +36,12 @@
 
 [诊断补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)在 `mt76` debugfs 目录增加只读 `rx-memory`。它使用 C/Rust 两套相同的 `mt76` 源码接口，读取 RX token 上限、IDR 中 RXWI 与直接片段的数量和 RXWI `ksize`、RXWI cache，以及 MAIN/BAND1 两个数据环的槽表、描述符、page-pool inflight、DMA 映射页、分配缓存和软件槽表的请求字节数。后者根据队列长度与元素大小计算，因为 `q->entry` 是 `devm_kzalloc` 返回的内部地址，不能传给 `ksize`。补丁默认不应用，也没有安装器或配置开关。`apply-diagnostic.sh` 只接受两个私有 source root，因此不会修改板端树。
 
+[产品头文件复验](../../../packaging/kernel/wed/tests/mt76/product-reader.sh)在每组独立目录先编译原模块，再就地打诊断补丁重编。在本次三组 OpenWrt 工具链和配置下，`mt76.ko` 的 `size` 所报 text 分别为 69,027 → 71,067 B、70,131 → 72,171 B 和 71,151 → 73,191 B。增量都是 2,040 B，data 和 BSS 不变。导出符号、许可与命名空间均与各自产品一致。三个诊断模块仅作构建检查，未装入性能镜像。复现时在完成 `cross.sh` 后运行以下命令。
+
+```bash
+packaging/kernel/wed/tests/mt76/product-reader.sh "$work/products"/{c,rust,compact}
+```
+
 读取前临时申请 `8 × rx_token_limit` 字节，原容量为 120 KiB，缩容为 40 KiB。持 `rx_token_lock` 复制活跃 ID 的片段地址，解锁后排序去重，拒绝重复片段和非 2 KiB 对齐地址。只输出页数，释放临时表。`rx_token_pages` 统计至少有一个片段仍在 IDR 的页，另一半可能已交给 skb。`page_pool->dma_mapped` 在 RCU 读侧计数。`page_pool_recycled` 用生产者与消费者的游标差和满环判定，逐槽统计非空指针会把延迟清零的旧槽算进去。各读数没有共同的锁。它只能在停止流量且没有 reset、detach 或 teardown 并发时读取一次，不能用于延迟、PPS 或吞吐采样。输出是分配账本的观测值，不等于整机可用内存。该接口依赖 Linux 6.12 的 `struct page_pool` 计数与 `dma_mapped` XArray、mt76 的 `rx_token_lock`、`rx_token`、`rxwi_cache` 和两个固定 RX 队列。改动这些字段布局或锁协议的 backport 必须重新编译和审查，不能把输出 ABI 视作稳定内核接口。
 
 Oracle 上的 [ARM64 QEMU 测试](../../../packaging/kernel/wed/tests/mt76/qemu/run.sh)从补丁提取同一读取函数，在调试内核注册 `wed-rx/rx-memory`，由 PID 1 打开并逐项核对。常规组 8 次启动共 40 次首填快照。8 次无 WED 对照为 1,536 页，其余按两档与两种元数据布局各取 8 次。两个池的映射合计分别为 7,680 和 2,560 页，与 DMA API debug 扣除描述符后的计数相同。IDR 中分别有 15,358 和 5,118 项，直接片段布局中 RXWI 与软件槽表均为零。另有 2 次单变量、4 次持包和 4 次小包复制启动。原容量首填和持包后的活跃 ID 均为 15,358 个，分别分布在 7,680 和 10,752 页，即只有一个活跃 ID 的页从 2 页增至 6,146 页。测试没有 MT7981 硬件，也未测锁争用。真机验收需在原版和 Rust 等容量、同一停止窗口各读一次 `ieee80211/phy*/mt76/rx-memory`，把 RX token、两页池映射页和 `MemAvailable` 与 `/proc/buddyinfo`、`wed0/memory` 同时保存，并在卸载后确认页池与映射回到基线。
