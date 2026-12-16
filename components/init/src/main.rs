@@ -6,6 +6,7 @@
 mod boot;
 mod catalog;
 mod config;
+mod dnsmasq_resolver_default;
 mod dropbear;
 mod firewall;
 mod led;
@@ -17,6 +18,7 @@ mod rpcd_default;
 mod steering;
 mod system;
 mod track;
+mod uci_defaults;
 mod units;
 mod wire;
 
@@ -221,6 +223,9 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == dnsmasq_resolver_default::ACTION {
+        return dnsmasq_resolver_default::run();
+    }
     if script == rpcd_default::ACTION {
         return rpcd_default::run();
     }

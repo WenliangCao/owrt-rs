@@ -1,6 +1,6 @@
 //! One fixed first-boot UCI migration. Socket lookup stays independent of
 //! process state; neither an existing rpcd instance nor ubus is contacted.
-use owrt_uci::{Context, Error, OptionValue, Ptr, file, ops};
+use owrt_uci::Context;
 use std::io;
 
 pub const ACTION: &str = "--rpcd-socket-default";
@@ -9,32 +9,7 @@ const OLD: &[u8] = b"/var/run/ubus.sock";
 const NEW: &[u8] = b"/var/run/ubus/ubus.sock";
 
 fn migrate(ctx: &mut Context<'_>) -> owrt_uci::Result<bool> {
-    let mut ptr = Ptr::default();
-    match ops::lookup_ptr(ctx, &mut ptr, Some(KEY), true) {
-        Ok(()) => {}
-        Err(Error::NotFound) => return Ok(false),
-        Err(error) => return Err(error),
-    }
-    let (Some(package), Some(section), Some(option)) = (ptr.p, ptr.s, ptr.o) else {
-        return Ok(false);
-    };
-    let value = &ctx.root[package].sections[section].options[option].value;
-    let legacy = match value {
-        OptionValue::Str(value) => value.as_slice() == OLD,
-        OptionValue::List(values) => {
-            matches!(values.as_slice(), [value] if value.as_slice() == OLD)
-        }
-    };
-    if !legacy {
-        return Ok(false);
-    }
-    ptr.value = Some(NEW.to_vec());
-    ops::set(ctx, &mut ptr, false)?;
-    // Saving and replaying the standard pending package is part of the old
-    // hook's contract. Neither invent a private committed snapshot nor flush
-    // unrelated pending values on an already migrated/custom configuration.
-    file::commit(ctx, package, false)?;
-    Ok(true)
+    crate::uci_defaults::commit_legacy(ctx, KEY, OLD, NEW)
 }
 
 pub fn run() -> io::Result<u8> {
@@ -46,7 +21,7 @@ pub fn run() -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owrt_uci::delta;
+    use owrt_uci::{OptionValue, Ptr, delta, ops};
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
