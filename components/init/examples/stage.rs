@@ -126,6 +126,8 @@ mod dhcp_hex_stage;
 mod dhcp_oro_stage;
 #[path = "../src/dhcp_prefix_stage.rs"]
 mod dhcp_prefix_stage;
+#[path = "../src/dhcp_vendor_stage.rs"]
+mod dhcp_vendor_stage;
 #[path = "../src/iaid_stage.rs"]
 mod iaid_stage;
 #[path = "../src/network_device_stage.rs"]
@@ -162,7 +164,7 @@ fn main() -> io::Result<()> {
         let body = if version == "v6" {
             dhcp_oro_stage::patch(&dhcp_prefix_stage::patch(&identities)?)?
         } else {
-            identities
+            dhcp_vendor_stage::patch(&identities)?
         };
         Ok::<_, io::Error>((path, body))
     });
