@@ -13,6 +13,9 @@ pub enum Field {
     Ipv4Subnet,
     DnsServers,
     InactiveDnsServers,
+    Ipv4Addresses,
+    Ipv6Addresses,
+    DelegatedIpv6Addresses,
 }
 
 impl Field {
@@ -25,6 +28,9 @@ impl Field {
             b"ipv4-subnet" => Some(Self::Ipv4Subnet),
             b"dns-server" => Some(Self::DnsServers),
             b"inactive-dns-server" => Some(Self::InactiveDnsServers),
+            b"ipv4-addresses" => Some(Self::Ipv4Addresses),
+            b"ipv6-addresses" => Some(Self::Ipv6Addresses),
+            b"delegated-ipv6-addresses" => Some(Self::DelegatedIpv6Addresses),
             _ => None,
         }
     }
@@ -40,19 +46,27 @@ impl Field {
                 } else {
                     Some(status)
                 };
-                match owner.and_then(|owner| owner.get("dns-server")) {
-                    Some(Json::Array(values)) => {
-                        for value in values {
-                            output.value(value);
-                        }
+                wildcard(owner.and_then(|owner| owner.get("dns-server")), |value| {
+                    output.value(value);
+                });
+                return;
+            }
+            Self::Ipv4Addresses | Self::Ipv6Addresses | Self::DelegatedIpv6Addresses => {
+                let key = match self {
+                    Self::Ipv4Addresses => "ipv4-address",
+                    Self::Ipv6Addresses => "ipv6-address",
+                    _ => "ipv6-prefix-assignment",
+                };
+                wildcard(status.get(key), |record| {
+                    let owner = if matches!(self, Self::DelegatedIpv6Addresses) {
+                        record.get("local-address")
+                    } else {
+                        Some(record)
+                    };
+                    if let Some(address) = owner.and_then(|owner| owner.get("address")) {
+                        output.value(address);
                     }
-                    Some(Json::Object(values)) => {
-                        for (_, value) in values {
-                            output.value(value);
-                        }
-                    }
-                    _ => {}
-                }
+                });
                 return;
             }
             Self::Ipv4Address | Self::Ipv4Subnet => {
@@ -82,6 +96,14 @@ impl Field {
         if let Some(value) = status.get(key) {
             output.value(value);
         }
+    }
+}
+
+fn wildcard(value: Option<&Json>, mut emit: impl FnMut(&Json)) {
+    match value {
+        Some(Json::Array(values)) => values.iter().for_each(emit),
+        Some(Json::Object(values)) => values.iter().for_each(|(_, value)| emit(value)),
+        _ => {}
     }
 }
 
@@ -315,6 +337,42 @@ mod tests {
             for (field, expected) in [
                 (Field::DnsServers, active),
                 (Field::InactiveDnsServers, inactive),
+            ] {
+                assert_eq!(
+                    lookup(snapshot, selector.as_bytes(), field).unwrap(),
+                    expected.map(|value| value.as_bytes().to_vec())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn address_lists_preserve_duplicates_and_keep_prefix_assignments_separate() {
+        let snapshot = br#"{"interface":[
+{"interface":"wan","ipv4-address":[{"address":"192.0.2.1"},{"address":"192.0.2.2"}],
+"ipv6-address":[{"address":"2001:db8::1"},{"address":"fe80::1"}],
+"ipv6-prefix-assignment":[{"local-address":{"address":"2001:db8:2::1"}},{"local-address":{"address":"fe80::1"}}]},
+{"interface":"duplicate","ipv6-address":[{"address":"a"}],"ipv6-prefix-assignment":[{"local-address":{"address":"x"}}]},
+{"interface":"duplicate","ipv6-address":[{"address":"b"}],"ipv6-prefix-assignment":[{"local-address":{"address":"y"}}]},
+{"interface":"empty","ipv4-address":[{"address":""}],"ipv6-address":[{}],"ipv6-prefix-assignment":[{"address":"not-local"}]},
+{"interface":"space","ipv4-address":[{"address":"a b\n"}],"ipv6-address":[{"address":"a b\n\t  c"}],"ipv6-prefix-assignment":[{"local-address":{"address":"x  y"}}]}
+]}"#;
+        for (selector, v4, v6, delegated) in [
+            (
+                "wan",
+                Some("192.0.2.1 192.0.2.2"),
+                Some("2001:db8::1 fe80::1"),
+                Some("2001:db8:2::1 fe80::1"),
+            ),
+            ("duplicate", None, Some("a b"), Some("x y")),
+            ("empty", Some(""), None, None),
+            ("space", Some("a b\n"), Some("a b\n\t  c"), Some("x  y")),
+            ("absent", None, None, None),
+        ] {
+            for (field, expected) in [
+                (Field::Ipv4Addresses, v4),
+                (Field::Ipv6Addresses, v6),
+                (Field::DelegatedIpv6Addresses, delegated),
             ] {
                 assert_eq!(
                     lookup(snapshot, selector.as_bytes(), field).unwrap(),

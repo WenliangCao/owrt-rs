@@ -4,12 +4,13 @@ use std::io::{self, Error};
 
 const OPEN: &str = "__network_ifstatus() {\n\tlocal __tmp\n\n";
 const AFTER_CACHE: &str = "\n\n\t__tmp=\"$(jsonfilter ";
-const QUERIES: [(&str, &str); 5] = [
+const QUERIES: [(&str, &str); 6] = [
     ("network_get_device", "l3_device"),
     ("network_get_physdev", "device"),
     ("network_get_protocol", "proto"),
     ("network_get_ipaddr", "ipv4-address"),
     ("network_get_subnet", "ipv4-subnet"),
+    ("network_get_ipaddrs", "ipv4-addresses"),
 ];
 const NATIVE: &str = r#"__network_read_field() {
 	local __network_field_result
@@ -37,9 +38,15 @@ const DNS_NATIVE: &str = r#"network_get_dnsserver() {
 		__network_read_field "$1" "$2" "inactive-dns-server"
 }"#;
 
+// Keep the public IPv6 list assembly intact: its two legacy attempts
+// intentionally share the cache but separately retry a failed lookup.
+const IPV6_DIRECT: &str = r#"__network_ifstatus "__addr" "$2" "['ipv6-address'][*].address"; then"#;
+const IPV6_PREFIX: &str = r#"__network_ifstatus "__addr" "$2" "['ipv6-prefix-assignment'][*]['local-address'].address"; then"#;
+
 fn old(name: &str, field: &str) -> String {
     let body = match field {
         "ipv4-address" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0].address";"#,
+        "ipv4-addresses" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][*].address""#,
         "ipv4-subnet" => {
             r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0]['address','mask']" "/""#
         }
@@ -65,6 +72,16 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
         let wrapper = format!(r#"{name}() {{ __network_read_field "$1" "$2" "{field}"; }}"#);
         shell = shell.replacen(&previous, &wrapper, 1);
     }
+    for (previous, field) in [
+        (IPV6_DIRECT, "ipv6-addresses"),
+        (IPV6_PREFIX, "delegated-ipv6-addresses"),
+    ] {
+        if shell.matches(previous).count() != 1 {
+            return Err(Error::other(format!("unexpected network.sh {field} query")));
+        }
+        let wrapper = format!(r#"__network_read_field "__addr" "$2" "{field}"; then"#);
+        shell = shell.replacen(previous, &wrapper, 1);
+    }
     if shell.matches(DNS_ORIGINAL).count() != 1 {
         return Err(Error::other("unexpected network.sh DNS server query"));
     }
@@ -80,7 +97,7 @@ mod tests {
         let cache = "\t# fetch once";
         let originals = QUERIES.map(|(name, field)| old(name, field)).join("\n");
         let input = format!(
-            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\nafter\n"
+            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\nafter\n"
         );
         let output = patch(&input).unwrap();
         assert_eq!(output.matches(cache).count(), 1);
@@ -108,6 +125,13 @@ mod tests {
             )
         );
         assert!(output.contains(DNS_NATIVE));
+        assert!(output.contains(
+            r#"network_get_ipaddrs() { __network_read_field "$1" "$2" "ipv4-addresses"; }"#
+        ));
+        assert!(output.contains(r#"__network_read_field "__addr" "$2" "ipv6-addresses""#));
+        assert!(
+            output.contains(r#"__network_read_field "__addr" "$2" "delegated-ipv6-addresses""#)
+        );
         assert!(output.starts_with("before\n"));
         assert!(output.ends_with("after\n"));
         assert!(patch(&format!("{input}{input}")).is_err());
