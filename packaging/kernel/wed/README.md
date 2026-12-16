@@ -47,3 +47,5 @@ QEMU 使用虚拟 CPU 和 Linux 内存管理。硬件寄存器、无线收发和
 检查每个客体 Rust 驱动对象的 `__asan_*_noabort` 引用，避免只观察到 C 侧插桩。KASAN 检查 CPU 访存，UBSAN 的边界检查针对内核 C 代码。DMA 写入仍依赖设备模型与映射账本核对。`integration/kbuild.sh` 用已存在的正常目标文件和故意失败的编译、链接命令检查增量构建，要求两次失败都向上传递且不更新命令缓存。
 
 产品检查还会对链接进 `mtk_eth` 的 Rust 对象运行 [object.sh](tests/integration/object.sh)，按目标内核的 `CONFIG_FRAME_WARN` 核对 `checkstack.pl` 识别到的单个栈帧。它检查 ARM64 ELF 段、外部引用、反汇编中的浮点与向量寄存器以及陷阱指令。此检查无法给出包含中断、内核及跨语言回调的整条调用链的最大栈深。
+
+[rebuild.sh](tests/integration/rebuild.sh) 从 C 对照源码重新生成的 overlay 独立编译，在临时目录使用相同的相对输入路径、Rust 工具链与 OpenWrt 链接器，再与 Kbuild 的 `core.o` 逐字节比较。该检查可发现沿用旧版本对象的增量构建。内核、无线模块和 APK 仍须分别核对。

@@ -57,6 +57,7 @@ for mode in c rust compact; do
             elif grep -q mt76_wed_direct_rx "$mt/mt76.h"; then exit 1; fi
             cp -R "$tmp/c" "$tmp/$mode"
             python3 "$root/install.py" --linux "$tmp/$mode/linux" --mt76 "$tmp/$mode/mt76" "${options[@]}"
+            "$root/tests/integration/rebuild.sh" "$tmp/$mode/linux" "$tree"
             for kind in linux mt76; do
                 src=$linux
                 if [[ $kind == mt76 ]]; then src=$mt; fi
