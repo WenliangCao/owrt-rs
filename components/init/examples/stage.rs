@@ -124,10 +124,8 @@ mod dhcp_client_id_stage;
 mod dhcp_hex_stage;
 #[path = "../src/dhcp_lifecycle_stage.rs"]
 mod dhcp_lifecycle_stage;
-#[path = "../src/dhcp_oro_stage.rs"]
-mod dhcp_oro_stage;
-#[path = "../src/dhcp_prefix_stage.rs"]
-mod dhcp_prefix_stage;
+#[path = "../src/dhcp_v6_setup_stage.rs"]
+mod dhcp_v6_setup_stage;
 #[path = "../src/dhcp_vendor_stage.rs"]
 mod dhcp_vendor_stage;
 #[path = "../src/iaid_stage.rs"]
@@ -162,11 +160,10 @@ fn main() -> io::Result<()> {
     ];
     let dhcp_scripts = dhcp_paths.map(|(path, version)| {
         let source = fs::read_to_string(Path::new(rom).join(path))?;
-        let identities = dhcp_client_id_stage::patch(&source, version)?;
         let body = if version == "v6" {
-            dhcp_oro_stage::patch(&dhcp_prefix_stage::patch(&identities)?)?
+            dhcp_v6_setup_stage::patch(&source)?
         } else {
-            dhcp_vendor_stage::patch(&identities)?
+            dhcp_vendor_stage::patch(&dhcp_client_id_stage::patch(&source)?)?
         };
         let provider = if version == "v6" { "dhcpv6" } else { "dhcp" };
         Ok::<_, io::Error>((path, dhcp_lifecycle_stage::patch(&body, provider)?))

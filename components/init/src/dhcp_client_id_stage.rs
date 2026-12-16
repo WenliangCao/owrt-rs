@@ -3,12 +3,8 @@ use std::io::{self, Error};
 const CASE: &str = "\tcase \"$sendclientid\" in\n";
 const END: &str = "\n\tesac\n";
 
-pub(super) fn patch(source: &str, version: &str) -> io::Result<String> {
-    let helper = match version {
-        "v4" => "proto_dhcp_get_default_clientid",
-        "v6" => "proto_dhcpv6_get_default_duid",
-        _ => return Err(Error::other("unknown DHCP provider version")),
-    };
+pub(super) fn patch(source: &str) -> io::Result<String> {
+    let helper = "proto_dhcp_get_default_clientid";
     if source.matches(CASE).count() != 1 || source.matches(helper).count() != 3 {
         return Err(Error::other("unexpected DHCP identity source"));
     }
@@ -25,7 +21,7 @@ pub(super) fn patch(source: &str, version: &str) -> io::Result<String> {
         .split_once(END)
         .ok_or_else(|| Error::other("missing end of DHCP identity mode case"))?;
     Ok(format!(
-        r#"{before}{before_case}	clientid=$(/usr/libexec/owrt-init --dhcp-select-id {version} "$iface" "${{sendclientid-}}" "${{clientid-}}")
+        r#"{before}{before_case}	clientid=$(/usr/libexec/owrt-init --dhcp-select-id v4 "$iface" "${{sendclientid-}}" "${{clientid-}}")
 {after_case}"#
     ))
 }
@@ -36,19 +32,15 @@ mod tests {
 
     #[test]
     fn leaves_flag_assembly_and_launch_wrapper_unchanged() {
-        for (version, helper, flag) in [
-            ("v4", "proto_dhcp_get_default_clientid", "v4-options"),
-            ("v6", "proto_dhcpv6_get_default_duid", "v6-options"),
-        ] {
-            let input = format!(
-                "head\n{helper}() {{\n\tlegacy\n}}\n\nother\n{CASE}{helper}\n{helper}{END}{flag}\nproto_run_command\n"
-            );
-            let cooked = patch(&input, version).unwrap();
-            assert!(cooked.starts_with("head\nother\n"));
-            assert!(cooked.ends_with(&format!("{flag}\nproto_run_command\n")));
-            assert!(cooked.contains(&format!("--dhcp-select-id {version}")));
-            assert!(!cooked.contains(helper));
-            assert!(patch(&format!("{input}{input}"), version).is_err());
-        }
+        let helper = "proto_dhcp_get_default_clientid";
+        let input = format!(
+            "head\n{helper}() {{\n\tlegacy\n}}\n\nother\n{CASE}{helper}\n{helper}{END}v4-options\nproto_run_command\n"
+        );
+        let cooked = patch(&input).unwrap();
+        assert!(cooked.starts_with("head\nother\n"));
+        assert!(cooked.ends_with("v4-options\nproto_run_command\n"));
+        assert!(cooked.contains("--dhcp-select-id v4"));
+        assert!(!cooked.contains(helper));
+        assert!(patch(&format!("{input}{input}")).is_err());
     }
 }

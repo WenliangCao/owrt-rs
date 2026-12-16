@@ -1,9 +1,6 @@
 //! Construct one odhcp6c prefix hint. Never start the process or assign a prefix.
-use crate::{dhcp_client_id, iaid};
-use std::io::{self, Write};
+use crate::iaid;
 use std::net::Ipv6Addr;
-
-pub const ACTION: &str = "--dhcpv6-prefix-hint";
 
 fn length(value: &[u8]) -> bool {
     std::str::from_utf8(value)
@@ -21,7 +18,7 @@ fn network(value: &[u8]) -> bool {
         && std::str::from_utf8(address).is_ok_and(|address| address.parse::<Ipv6Addr>().is_ok())
 }
 
-fn choose(interface: &[u8], requested: &[u8]) -> Option<(Vec<u8>, bool)> {
+pub(super) fn choose(interface: &[u8], requested: &[u8]) -> Option<(Vec<u8>, bool)> {
     if requested == b"no" {
         return None;
     }
@@ -58,26 +55,6 @@ fn choose(interface: &[u8], requested: &[u8]) -> Option<(Vec<u8>, bool)> {
     Some(([hint, b":", id].concat(), warned))
 }
 
-pub fn run(
-    interface: &[u8],
-    requested: &[u8],
-    mut stdout: impl Write,
-    warn: impl FnOnce(),
-) -> io::Result<u8> {
-    if let Some((hint, warned)) = choose(interface, requested) {
-        if warned {
-            warn();
-        }
-        stdout.write_all(&hint)?;
-        stdout.flush()?;
-    }
-    Ok(0)
-}
-
-pub fn warning(interface: &[u8]) {
-    dhcp_client_id::log_warning("dhcpv6", interface, b": ignoring invalid prefix hint");
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,14 +87,9 @@ mod tests {
             ("18446744073709551616", "0:0c93fa56", true),
         ];
         for (requested, expected, warning) in cases {
-            let mut out = Vec::new();
-            let mut warnings = 0;
-            assert_eq!(
-                run(b"eth0.35", requested.as_bytes(), &mut out, || warnings += 1).unwrap(),
-                0
-            );
+            let (out, warned) = choose(b"eth0.35", requested.as_bytes()).unwrap_or_default();
             assert_eq!(out.as_slice(), expected.as_bytes(), "{requested}");
-            assert_eq!(warnings, u8::from(warning), "{requested}");
+            assert_eq!(warned, warning, "{requested}");
         }
     }
 

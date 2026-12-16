@@ -1,9 +1,9 @@
 //! Construct the DHCPv6 option-request arguments before the existing launch.
 use crate::wire;
 use owrt_ubus::{BlobBuf, json::Json};
-use std::io::{self, Write};
-
-pub const ACTION: &str = "--dhcpv6-oro";
+use std::io;
+#[cfg(test)]
+use std::io::Write;
 
 fn present(snapshot: &Json, name: &str) -> bool {
     match snapshot.get(name) {
@@ -16,19 +16,13 @@ fn present(snapshot: &Json, name: &str) -> bool {
     }
 }
 
-fn append(out: &mut Vec<u8>, code: &str) {
-    if !out.is_empty() {
-        out.push(b' ');
-    }
-    out.extend_from_slice(b"-r");
-    out.extend_from_slice(code.as_bytes());
-}
-
-fn write_options(
+pub(super) fn options(
     explicit: &[u8],
     handlers: impl FnOnce() -> io::Result<Json>,
-    mut stdout: impl Write,
-) -> io::Result<u8> {
+) -> io::Result<Vec<Vec<u8>>> {
+    fn append(out: &mut Vec<Vec<u8>>, code: &str) {
+        out.push([b"-r", code.as_bytes()].concat());
+    }
     let explicit = std::str::from_utf8(explicit)
         .map_err(|_| io::Error::other("invalid DHCPv6 request options"))?;
     let mut out = Vec::new();
@@ -56,17 +50,22 @@ fn write_options(
         }
     }
 
-    stdout.write_all(&out)?;
-    stdout.flush()?;
-    Ok(0)
+    Ok(out)
 }
 
-pub fn run(explicit: &[u8], stdout: impl Write) -> io::Result<u8> {
-    write_options(
-        explicit,
-        || wire::request("network", "get_proto_handlers", &BlobBuf::new()),
-        stdout,
-    )
+pub(super) fn handlers() -> io::Result<Json> {
+    wire::request("network", "get_proto_handlers", &BlobBuf::new())
+}
+
+#[cfg(test)]
+fn write_options(
+    explicit: &[u8],
+    handlers: impl FnOnce() -> io::Result<Json>,
+    mut stdout: impl Write,
+) -> io::Result<u8> {
+    stdout.write_all(&options(explicit, handlers)?.join(&b' '))?;
+    stdout.flush()?;
+    Ok(0)
 }
 
 #[cfg(test)]

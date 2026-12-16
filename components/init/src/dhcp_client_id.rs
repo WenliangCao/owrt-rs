@@ -10,7 +10,7 @@ pub const ACTION: &str = "--dhcp-select-id";
 const DEFAULT: &[u8] = b"network.@globals[0].dhcp_default_duid";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Version {
+pub(super) enum Version {
     V4,
     V6,
 }
@@ -25,13 +25,13 @@ impl Version {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Warning {
+pub(super) enum Warning {
     Client,
     Default,
 }
 
 impl Warning {
-    fn text(self) -> &'static [u8] {
+    pub(super) fn text(self) -> &'static [u8] {
         match self {
             Self::Client => b": ignoring invalid clientid value",
             Self::Default => b": ignoring invalid dhcp_default_duid value",
@@ -39,7 +39,7 @@ impl Warning {
     }
 }
 
-fn choose(
+pub(super) fn choose(
     version: Version,
     interface: &[u8],
     mode: &[u8],
@@ -94,7 +94,7 @@ fn global(ctx: &mut Context<'_>) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn configured_duid() -> Option<Vec<u8>> {
+pub(super) fn configured_duid() -> Option<Vec<u8>> {
     let mut ctx = Context::new();
     if let Some(directory) = std::env::var("UCI_CONFIG_DIR")
         .ok()

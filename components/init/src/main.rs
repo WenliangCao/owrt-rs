@@ -17,11 +17,10 @@ mod dhcp_lifecycle;
 #[cfg(test)]
 mod dhcp_lifecycle_stage;
 mod dhcp_oro;
-#[cfg(test)]
-mod dhcp_oro_stage;
 mod dhcp_prefix;
+mod dhcp_v6_setup;
 #[cfg(test)]
-mod dhcp_prefix_stage;
+mod dhcp_v6_setup_stage;
 mod dhcp_vendor;
 #[cfg(test)]
 mod dhcp_vendor_stage;
@@ -315,35 +314,8 @@ fn run() -> io::Result<u8> {
             std::io::stdout().lock(),
         );
     }
-    if script == dhcp_oro::ACTION {
-        use std::os::unix::ffi::OsStrExt as _;
-        let explicit = argv
-            .next()
-            .ok_or_else(|| Error::other("missing DHCPv6 request options"))?;
-        if argv.next().is_some() {
-            return Err(Error::other("unexpected DHCPv6 request argument"));
-        }
-        return dhcp_oro::run(explicit.as_bytes(), std::io::stdout().lock());
-    }
-    if script == dhcp_prefix::ACTION {
-        use std::os::unix::ffi::OsStrExt as _;
-        let interface = argv
-            .next()
-            .ok_or_else(|| Error::other("missing DHCPv6 interface"))?;
-        let requested = argv
-            .next()
-            .ok_or_else(|| Error::other("missing DHCPv6 prefix hint"))?;
-        if argv.next().is_some() {
-            return Err(Error::other("unexpected DHCPv6 prefix hint argument"));
-        }
-        return dhcp_prefix::run(
-            interface.as_bytes(),
-            requested.as_bytes(),
-            std::io::stdout().lock(),
-            || {
-                dhcp_prefix::warning(interface.as_bytes());
-            },
-        );
+    if script == dhcp_v6_setup::ACTION {
+        return dhcp_v6_setup::run(argv);
     }
     if script == dhcp_hex::ACTION {
         use std::os::unix::ffi::OsStrExt as _;
