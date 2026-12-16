@@ -1,0 +1,72 @@
+fine
+72.25 before ap=2 clients=0,0, wan=1 dns=3 netifd=e3c57715 VmRSS: 1244 kB RssAnon: 200 kB Threads: 1 
+96.08 S1 network start to both access points: 17930ms, cpu_us=26534355
+117.19 S1 ap=2 clients=0,0, wan=1 dns=3 netifd=e3c57715 VmRSS: 1256 kB RssAnon: 204 kB Threads: 1 
+121.35 S1 reload, nothing changed returned_ms=290 network_us=221053 wpad_us=15927 interfaces_kept=yes
+124.92 S1 reload, nothing changed returned_ms=280 network_us=212778 wpad_us=12058 interfaces_kept=yes
+128.49 S1 reload, nothing changed returned_ms=280 network_us=214723 wpad_us=20366 interfaces_kept=yes
+132.27 S1 wifi reconf returned_ms=480 network_us=2979347 wpad_us=116129 interfaces_kept=yes
+142.21 S1 wifi up returned_ms=580 up_ms=8580 network_us=7110126 wpad_us=999921
+152.38 S1 wifi up returned_ms=590 up_ms=8770 network_us=7170503 wpad_us=998309
+159.10 S1 guest ap=3 network_us=3506696 clients=0,0,0,
+166.74 S1 guest-key ap=3 network_us=4120545 clients=0,0,0,
+175.25 S1 guest-sae-11r ap=3 network_us=4162037 clients=0,0,0,
+182.36 S1 channel ap=2 network_us=3573719 clients=0,0,
+191.64 S1 width ap=2 network_us=6205547 clients=0,0,
+199.15 S1 radio0-off ap=1 network_us=4305934 clients=0,
+206.35 S1 bad-key ap=3 network_us=3721395 clients=0,0,0,
+213.00 S1 back ap=2 network_us=2252807 clients=0,0,
+224.56 S1 wpad restart returned_ms=1380 up_ms=9540 network_us=7207608 wpad_us=1737931
+229.17 S1 after wpad restart ap=2 clients=0,0, wan=1 dns=3 netifd=e3c57715 VmRSS: 1272 kB RssAnon: 220 kB Threads: 1 
+239.49 S1 hostapd killed returned_ms=40 up_ms=8750 network_us=7345221 wpad_us=1410118
+244.12 S1 after kill ap=2 clients=0,0, wan=1 dns=3 netifd=e3c57715 VmRSS: 1272 kB RssAnon: 220 kB Threads: 1 
+262.72 N2 network start to both access points: 12090ms, cpu_us=102031957
+286.31 N2 ap=2 clients=0,0, wan=1 dns=3 netifd=4f86583e VmRSS: 1796 kB RssAnon: 356 kB Threads: 1 
+290.49 N2 reload, nothing changed returned_ms=290 network_us=225683 wpad_us=13326 interfaces_kept=yes
+294.07 N2 reload, nothing changed returned_ms=280 network_us=216687 wpad_us=14852 interfaces_kept=yes
+297.65 N2 reload, nothing changed returned_ms=280 network_us=214676 wpad_us=12602 interfaces_kept=yes
+301.27 N2 wifi reconf returned_ms=300 network_us=1538802 wpad_us=117641 interfaces_kept=yes
+307.32 N2 wifi up returned_ms=1610 up_ms=4650 network_us=3440765 wpad_us=957256
+313.15 N2 wifi up returned_ms=1440 up_ms=4420 network_us=3615792 wpad_us=944572
+319.70 N2 guest ap=3 network_us=3423405 clients=0,0,0,
+326.85 N2 guest-key ap=3 network_us=3042402 clients=0,0,0,
+334.08 N2 guest-sae-11r ap=3 network_us=3084185 clients=0,0,0,
+340.71 N2 channel ap=2 network_us=2820016 clients=0,0,
+348.32 N2 width ap=2 network_us=3783301 clients=0,0,
+354.58 N2 radio0-off ap=1 network_us=2705247 clients=0,
+372.70 TIMEOUT: access points up=1, wanted 2
+375.39 N2 bad-key ap=1 network_us=452274 clients=0,
+381.49 N2 back ap=2 network_us=1580795 clients=0,0,
+389.82 N2 wpad restart returned_ms=1430 up_ms=6300 network_us=3602093 wpad_us=1751054
+394.45 N2 after wpad restart ap=2 clients=0,0, wan=1 dns=3 netifd=4f86583e VmRSS: 1844 kB RssAnon: 404 kB Threads: 1 
+401.46 N2 hostapd killed returned_ms=50 up_ms=5470 network_us=3454685 wpad_us=1365895
+406.03 N2 after kill ap=2 clients=0,0, wan=1 dns=3 netifd=4f86583e VmRSS: 1836 kB RssAnon: 396 kB Threads: 1 
+N2.back same (340 lines)
+N2.bad-key DIFFERS
+   + 		"up": false,
+   + 		"retry_setup_failed": true,
+   - ## phy0
+   - supported_rates=60 90 120 180 240 360 480 540
+   - basic_rates=60 120 240
+   - hw_mode=g
+   - channel=6
+   - ht_capab=[SHORT-GI-20][SHORT-GI-40][DSSS_CCK-40]
+   - # Setup interface: phy0-ap0
+   - interface=phy0-ap0
+   - bssid=<hidden>
+   - ssid2=<hidden>
+   - sae_password_file=<hidden>
+   - wpa_psk_file=<hidden>
+N2.channel same (306 lines)
+N2.end same (340 lines)
+N2.guest same (405 lines)
+N2.guest-key same (405 lines)
+N2.guest-sae-11r same (424 lines)
+N2.plain same (337 lines)
+N2.radio0-off same (200 lines)
+N2.width same (341 lines)
+config back
+446.68 end ap=2 clients=0,0, wan=1 dns=3 netifd=e3c57715 VmRSS: 1252 kB RssAnon: 200 kB Threads: 1 
+stock /sbin/netifd
+stock /sbin/wifi
+mounts left: 0

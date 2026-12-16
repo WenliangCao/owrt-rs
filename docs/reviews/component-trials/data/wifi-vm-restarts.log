@@ -1,0 +1,4 @@
+S1 dns: ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=0 ap=2 dns=3  | jail errors 2 crash loops 7 | fine
+N1 dns: ap=2 dns=0 ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=3  | jail errors 2 crash loops 6 | fine
+S2 dns: ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=0 ap=2 dns=0  | jail errors 2 crash loops 6 | fine
+N2 dns: ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=3 ap=2 dns=3  | jail errors 0 crash loops 4 | fine
