@@ -22,6 +22,21 @@ const NATIVE: &str = r#"__network_read_field() {
 	export "$1=${__network_field_result%.}"
 }"#;
 
+// Keep the fallback decision in the caller: a failed first fetch may
+// legitimately cause the existing optional second cache load to try again.
+const DNS_ORIGINAL: &str = r#"network_get_dnsserver() {
+	__network_ifstatus "$1" "$2" "['dns-server'][*]" && return 0
+
+	[ "$3" = 1 -o "$3" = "true" ] && \
+		__network_ifstatus "$1" "$2" ".inactive['dns-server'][*]"
+}"#;
+const DNS_NATIVE: &str = r#"network_get_dnsserver() {
+	__network_read_field "$1" "$2" "dns-server" && return 0
+
+	[ "$3" = 1 -o "$3" = "true" ] && \
+		__network_read_field "$1" "$2" "inactive-dns-server"
+}"#;
+
 fn old(name: &str, field: &str) -> String {
     let body = match field {
         "ipv4-address" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0].address";"#,
@@ -50,7 +65,10 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
         let wrapper = format!(r#"{name}() {{ __network_read_field "$1" "$2" "{field}"; }}"#);
         shell = shell.replacen(&previous, &wrapper, 1);
     }
-    Ok(shell)
+    if shell.matches(DNS_ORIGINAL).count() != 1 {
+        return Err(Error::other("unexpected network.sh DNS server query"));
+    }
+    Ok(shell.replacen(DNS_ORIGINAL, DNS_NATIVE, 1))
 }
 
 #[cfg(test)]
@@ -61,7 +79,9 @@ mod tests {
     fn cache_is_shared_without_changing_legacy_fetch_or_other_queries() {
         let cache = "\t# fetch once";
         let originals = QUERIES.map(|(name, field)| old(name, field)).join("\n");
-        let input = format!("before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\nafter\n");
+        let input = format!(
+            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\nafter\n"
+        );
         let output = patch(&input).unwrap();
         assert_eq!(output.matches(cache).count(), 1);
         assert!(output.contains(&format!("{OPEN}\t__network_load_cache{AFTER_CACHE}old)")));
@@ -87,6 +107,7 @@ mod tests {
                 r#"network_get_subnet() { __network_read_field "$1" "$2" "ipv4-subnet"; }"#
             )
         );
+        assert!(output.contains(DNS_NATIVE));
         assert!(output.starts_with("before\n"));
         assert!(output.ends_with("after\n"));
         assert!(patch(&format!("{input}{input}")).is_err());

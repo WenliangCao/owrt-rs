@@ -11,6 +11,8 @@ pub enum Field {
     Protocol,
     Ipv4Address,
     Ipv4Subnet,
+    DnsServers,
+    InactiveDnsServers,
 }
 
 impl Field {
@@ -21,6 +23,8 @@ impl Field {
             b"proto" => Some(Self::Protocol),
             b"ipv4-address" => Some(Self::Ipv4Address),
             b"ipv4-subnet" => Some(Self::Ipv4Subnet),
+            b"dns-server" => Some(Self::DnsServers),
+            b"inactive-dns-server" => Some(Self::InactiveDnsServers),
             _ => None,
         }
     }
@@ -30,6 +34,27 @@ impl Field {
             Self::L3Device => "l3_device",
             Self::Device => "device",
             Self::Protocol => "proto",
+            Self::DnsServers | Self::InactiveDnsServers => {
+                let owner = if matches!(self, Self::InactiveDnsServers) {
+                    status.get("inactive")
+                } else {
+                    Some(status)
+                };
+                match owner.and_then(|owner| owner.get("dns-server")) {
+                    Some(Json::Array(values)) => {
+                        for value in values {
+                            output.value(value);
+                        }
+                    }
+                    Some(Json::Object(values)) => {
+                        for (_, value) in values {
+                            output.value(value);
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
             Self::Ipv4Address | Self::Ipv4Subnet => {
                 let Some(first) = status
                     .get("ipv4-address")
@@ -264,5 +289,38 @@ mod tests {
             lookup(snapshot, b"null", Field::L3Device).unwrap(),
             Some(b"x".to_vec())
         );
+    }
+
+    #[test]
+    fn dns_arrays_and_objects_emit_values_and_keep_inactive_separate() {
+        let snapshot = br#"{"interface":[
+{"interface":"wan","dns-server":["192.0.2.1","2001:db8::1"],"inactive":{"dns-server":["192.0.2.2"]}},
+{"interface":"empty","dns-server":[],"inactive":{"dns-server":["192.0.2.2"]}},
+{"interface":"literalempty","dns-server":[""],"inactive":{"dns-server":["192.0.2.2"]}},
+{"interface":"null","dns-server":[null],"inactive":{"dns-server":["192.0.2.2"]}},
+{"interface":"object","dns-server":{"a":"192.0.2.6","b":"192.0.2.7"}},
+{"interface":"scalar","dns-server":"192.0.2.8"},
+{"interface":"dup","dns-server":["2001:db8::1","192.0.2.1"]},
+{"interface":"dup","dns-server":["192.0.2.1"]}
+]}"#;
+        for (selector, active, inactive) in [
+            ("wan", Some("192.0.2.1 2001:db8::1"), Some("192.0.2.2")),
+            ("empty", None, Some("192.0.2.2")),
+            ("literalempty", Some(""), Some("192.0.2.2")),
+            ("null", Some(""), Some("192.0.2.2")),
+            ("object", Some("192.0.2.6 192.0.2.7"), None),
+            ("scalar", None, None),
+            ("dup", Some("2001:db8::1 192.0.2.1 192.0.2.1"), None),
+        ] {
+            for (field, expected) in [
+                (Field::DnsServers, active),
+                (Field::InactiveDnsServers, inactive),
+            ] {
+                assert_eq!(
+                    lookup(snapshot, selector.as_bytes(), field).unwrap(),
+                    expected.map(|value| value.as_bytes().to_vec())
+                );
+            }
+        }
     }
 }
