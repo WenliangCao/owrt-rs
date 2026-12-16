@@ -56,7 +56,31 @@ fn clock(node: &Element) -> Result<(), JsValue> {
     Ok(())
 }
 
-fn show(section: &Element, hidden: bool) -> Result<(), JsValue> {
+// A folded header may be expanded while a poll which omitted its
+// content is still on the wire. A missing body is not a fresh snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Folded,
+    Collecting,
+    Current,
+}
+
+impl Section {
+    fn resolve(folded_now: bool, missing: bool) -> Self {
+        match (folded_now, missing) {
+            (true, _) => Self::Folded,
+            (false, true) => Self::Collecting,
+            (false, false) => Self::Current,
+        }
+    }
+}
+
+fn show(section: &Element, state: Section) -> Result<(), JsValue> {
+    let hidden = match state {
+        Section::Current => return Ok(()),
+        Section::Folded => true,
+        Section::Collecting => false,
+    };
     let Some(button) = section.query_selector("[data-hide]")? else {
         return Ok(());
     };
@@ -96,16 +120,11 @@ fn refresh_dom(view: &Element, hidden: impl Fn(&str) -> bool) -> Result<(), JsVa
         if let Some(section) = sections.item(i).and_then(|n| n.dyn_into::<Element>().ok())
             && let Some(key) = section.get_attribute("data-section")
         {
-            if hidden(&key) {
-                show(&section, true)?;
-            } else if section.has_attribute("data-panel")
+            let skipped = section.has_attribute("data-panel")
                 && section
                     .last_element_child()
-                    .is_some_and(|body| !body.has_child_nodes())
-            {
-                // The user expanded during a poll which skipped this body.
-                show(&section, false)?;
-            }
+                    .is_some_and(|body| !body.has_child_nodes());
+            show(&section, Section::resolve(hidden(&key), skipped))?;
         }
     }
     Ok(())
@@ -128,7 +147,8 @@ fn toggle(event: &Event, store: Option<&Storage>) -> Result<(), JsValue> {
         return Ok(());
     };
     let hidden = button.get_attribute("data-style").as_deref() != Some("active");
-    show(&section, hidden)?;
+    // A click alone never brings new data.
+    show(&section, Section::resolve(hidden, true))?;
     if let Some(key) = section.get_attribute("data-section")
         && let Some(store) = store
     {
@@ -477,6 +497,28 @@ pub(super) fn schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reopen_between_request_and_reply_never_shows_a_skipped_snapshot() {
+        for (dsl, wifi, suffix) in [
+            (false, false, ""),
+            (false, true, "&skip=wifi"),
+            (true, false, "&skip=dsl"),
+            (true, true, "&skip=both"),
+        ] {
+            let path = "/cgi-bin/luci/admin/status/overview?poll=1";
+            assert_eq!(overview_url(dsl, wifi), format!("{path}{suffix}"));
+            for skipped in [dsl, wifi] {
+                assert_eq!(Section::resolve(true, skipped), Section::Folded);
+                let open = Section::resolve(false, skipped);
+                if skipped {
+                    assert_eq!(open, Section::Collecting);
+                } else {
+                    assert_eq!(open, Section::Current);
+                }
+            }
+        }
+    }
+
     #[test]
     fn manual_filter_during_pause_does_not_resume_timer() {
         let poll = Poll::default();

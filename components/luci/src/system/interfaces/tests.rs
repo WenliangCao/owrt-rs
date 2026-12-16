@@ -230,10 +230,22 @@ fn poll_projects_only_consumed_fragments_and_keeps_authorization() {
             let response = poll(&page, &mut Fixture { write }, &s, writable, mode).unwrap();
             let text = std::str::from_utf8(&response.body).unwrap();
             assert!(!text.contains("not-for-refresh") && !text.contains("ifacebox-head"));
-            parse(text).unwrap()
+            let json = parse(text).unwrap();
+            assert_eq!(json.to_bytes(), response.body);
+            (json, response.body.len())
         };
-        let short = snapshot(Projection::Table);
-        let full = snapshot(Projection::WithEditor);
+        let (short, table_bytes) = snapshot(Projection::Table);
+        let (full, editor_bytes) = snapshot(Projection::WithEditor);
+
+        // The old summary added the unzoned heading inside the very
+        // same JSON string. Count its escaped bytes, not the HTML length
+        // or an extra pair of JSON quotes. No timing inference.
+        let prefix = Json::Str(display::heading(&page, "lab", None));
+        let previous_bytes = editor_bytes + prefix.to_bytes().len() - 2;
+        assert!(table_bytes < editor_bytes && editor_bytes < previous_bytes);
+        println!(
+            "writable={writable} write={write}: old_model_B={previous_bytes} editor_B={editor_bytes} table_B={table_bytes}"
+        );
         let table = short.get("lab").unwrap();
         let open = full.get("lab").unwrap();
         assert!(table.get("modal").is_none());

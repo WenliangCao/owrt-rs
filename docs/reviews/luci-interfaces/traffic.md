@@ -100,3 +100,18 @@ H 英文明色桌面 1366×768、V 简中暗色触屏 390×844，在完整和投
 正文长度、模态框内外更新、重开和关窗时跨越响应、只读权限及相邻页签
 切换后草稿未变。分别记录冷缓存、热缓存、界面可交互时间和常驻空闲
 轮询；这批未连设备，硬件方法及还原条件见原报告。
+
+### 可复核的合成单行口径
+
+仅在项目允许的 CI、验证 `huacnlee/cargo` 后，从仓库根运行：
+
+```sh
+sh tools/cargo.sh test --locked --manifest-path components/luci/Cargo.toml --bin luci-rs poll_projects_only_consumed_fragments_and_keeps_authorization -- --nocapture
+```
+
+检查会话授权、菜单只读、UCI 不可写三组。每组调用实际 poll 构造两个
+JSON，逐字节核对解析再序列化是否一致；打印 `editor_B`、`table_B`
+两个正文字节数。旧路径在同一 summary 字符串前加无分区的标题，
+`old_model_B` 按同一编码器生成的 JSON 字符串长度扣首尾引号再加回。
+旧值是模型，不是旧程序运行值；不含 uHTTPd、浏览器和硬件开销，也绝不将
+单行长度外推到上面两组实测。这条命令便于对同一合成探针做回归检查。
