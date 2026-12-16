@@ -1,6 +1,6 @@
 //! The stock include is conditional on a typed modem in getBoardJSON.
 //! A menu entry or a successful but empty metrics response is not a line.
-use super::{Call, Json, Page, Session, escape, fetch, field, item, num, section, uptime};
+use super::{Call, Json, Page, Session, escape, fetch, field, item, num, uptime};
 use std::fmt::Write as _;
 
 fn rate(n: f64) -> String {
@@ -32,19 +32,19 @@ fn pair(dsl: &Json, key: &str, format: impl Fn(f64) -> String) -> String {
     format!("{} / {}", side("downstream"), side("upstream"))
 }
 
-pub(super) fn append(p: &Page, out: &mut String, bus: &mut impl Call, s: &Session) {
+pub(super) fn render(p: &Page, bus: &mut impl Call, s: &Session) -> Option<String> {
     let board = fetch(bus, s, "luci-rpc", "getBoardJSON");
     if !board
         .get("dsl")
         .and_then(|dsl| dsl.get("modem"))
         .is_some_and(|v| !field(v, "type").is_empty())
     {
-        return;
+        return None;
     }
     let line = fetch(bus, s, "dsl", "metrics");
     let state = field(&line, "state");
     if state.is_empty() {
-        return;
+        return None;
     }
     let active = if matches!(line.get("up"), Some(Json::Bool(true) | Json::Int(1))) {
         "active"
@@ -84,7 +84,7 @@ pub(super) fn append(p: &Page, out: &mut String, bus: &mut impl Call, s: &Sessio
         &pair(&line, "snr", |v| format!("{v:.1} dB")),
     );
     body += "</span></div></div></div>";
-    section(p, out, "DSL", &body)
+    Some(body)
 }
 
 #[cfg(test)]

@@ -172,3 +172,96 @@ fn chromium_bridge_table_two_columns_three_rows() {
         "c994c71fae04f5361e34f336b545e82f3389fab0ac1f7c58ae5c7ce41e0422e2"
     );
 }
+
+#[test]
+fn poll_projects_only_consumed_fragments_and_keeps_authorization() {
+    use super::{Call, Json, Page, Projection, Session, display, poll};
+    use crate::{
+        bus::{Rpc, object},
+        config::Theme,
+        i18n::Catalog,
+    };
+    use owrt_ubus::json::parse;
+
+    struct Fixture {
+        write: bool,
+    }
+    impl Call for Fixture {
+        fn call(&mut self, name: &str, method: &str, args: Json) -> Rpc<Json> {
+            assert_eq!(
+                args.get("ubus_rpc_session").and_then(Json::as_str),
+                Some("fixture")
+            );
+            let body = match (name, method) {
+                ("session", "access") => {
+                    let write = args.get("function").and_then(Json::as_str) == Some("write");
+                    return Ok(object([("access", Json::Bool(!write || self.write))]));
+                }
+                ("uci", "get") => {
+                    assert_eq!(args.get("config").and_then(Json::as_str), Some("network"));
+                    r#"{"values":{"lab":{".name":"lab",".index":0,".type":"interface","proto":"static","comment":"not-for-refresh"}}}"#
+                }
+                ("luci-rpc", "getNetworkDevices") => "{}",
+                ("network", "get_proto_handlers") => r#"{"static":{}}"#,
+                ("network.interface", "dump") => {
+                    r#"{"interface":[{"interface":"lab","up":true,"uptime":9,"ipv4-address":[{"address":"192.0.2.7","mask":24}]}]}"#
+                }
+                _ => panic!("unexpected status source"),
+            };
+            Ok(parse(body).unwrap())
+        }
+    }
+    let s = Session {
+        id: "fixture".into(),
+        token: String::new(),
+        acl: Json::Null,
+    };
+    let page = Page {
+        requested_path: super::PATH,
+        lang: &Catalog::read(String::new()),
+        theme: Theme::Auto,
+        host: "router",
+        recovery: false,
+    };
+    let heading = display::heading(&page, "lab", Some("left&right"));
+    assert!(heading.contains("left&amp;right") && heading.contains("<strong>lab</strong>"));
+    for (writable, write) in [(true, true), (true, false), (false, true)] {
+        let snapshot = |mode| {
+            let response = poll(&page, &mut Fixture { write }, &s, writable, mode).unwrap();
+            let text = std::str::from_utf8(&response.body).unwrap();
+            assert!(!text.contains("not-for-refresh") && !text.contains("ifacebox-head"));
+            parse(text).unwrap()
+        };
+        let short = snapshot(Projection::Table);
+        let full = snapshot(Projection::WithEditor);
+        let table = short.get("lab").unwrap();
+        let open = full.get("lab").unwrap();
+        assert!(table.get("modal").is_none());
+        assert!(
+            open.get("modal")
+                .and_then(Json::as_str)
+                .unwrap()
+                .contains("192.0.2.7/24")
+        );
+        assert!(
+            table
+                .get("summary")
+                .and_then(Json::as_str)
+                .unwrap()
+                .starts_with(r#"<div class="ifacebox-body""#)
+        );
+        assert!(
+            table
+                .get("info")
+                .and_then(Json::as_str)
+                .unwrap()
+                .contains("192.0.2.7/24")
+        );
+        for key in ["summary", "info", "restart", "stop"] {
+            assert_eq!(table.get(key), open.get(key));
+        }
+        for action in ["restart", "stop"] {
+            assert_eq!(table.get(action), Some(&Json::Bool(writable && write)));
+        }
+    }
+}

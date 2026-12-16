@@ -186,7 +186,12 @@ pub(super) fn tick(form: &Editor, poll: &Rc<Poll>, path: &str) -> Result<(), JsV
     }
     let current = view.clone();
     let revision = attr(view, "data-before")?;
-    poll_text(poll, view, &format!("{path}?live=1"), move |body| {
+    // Dismissing an editor hides the overlay without necessarily
+    // detaching its DOM. A device editor has no live interface badge.
+    let doc = view.owner_document().ok_or(JsValue::NULL)?;
+    let open = doc.query_selector(".modal-overlay-active #modal_overlay .interface-modal[data-kind=interface]:not([hidden])")?.is_some();
+    let query = if open { "live=1" } else { "live=1&modal=0" };
+    poll_text(poll, view, &format!("{path}?{query}"), move |body| {
         if !current.has_attribute("data-pending")
             && current.get_attribute("data-before").as_deref() == Some(&revision)
         {

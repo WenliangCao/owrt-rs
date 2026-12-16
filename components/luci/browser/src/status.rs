@@ -71,11 +71,22 @@ fn show(section: &Element, hidden: bool) -> Result<(), JsValue> {
         content
             .style()
             .set_property("display", if hidden { "none" } else { "block" })?;
+        if !hidden {
+            // Reopening an include is not a fresh snapshot. Do not leave
+            // the old station actions available while waiting for a poll.
+            let text = section
+                .closest("[data-overview]")?
+                .and_then(|root| root.get_attribute("data-collecting"));
+            content.set_inner_html(r#"<p><em class="spinning"></em></p>"#);
+            if let Some(spinner) = content.query_selector("em")? {
+                spinner.set_text_content(text.as_deref());
+            }
+        }
     }
     Ok(())
 }
 
-fn refresh_dom(view: &Element, store: Option<&Storage>) -> Result<(), JsValue> {
+fn refresh_dom(view: &Element, hidden: impl Fn(&str) -> bool) -> Result<(), JsValue> {
     if let Some(time) = view.query_selector("[data-clock]")? {
         let _ = clock(&time);
     }
@@ -84,12 +95,17 @@ fn refresh_dom(view: &Element, store: Option<&Storage>) -> Result<(), JsValue> {
     for i in 0..sections.length() {
         if let Some(section) = sections.item(i).and_then(|n| n.dyn_into::<Element>().ok())
             && let Some(key) = section.get_attribute("data-section")
-            && store
-                .and_then(|s| s.get_item(&key).ok().flatten())
-                .as_deref()
-                == Some("hide")
         {
-            show(&section, true)?;
+            if hidden(&key) {
+                show(&section, true)?;
+            } else if section.has_attribute("data-panel")
+                && section
+                    .last_element_child()
+                    .is_some_and(|body| !body.has_child_nodes())
+            {
+                // The user expanded during a poll which skipped this body.
+                show(&section, false)?;
+            }
         }
     }
     Ok(())
@@ -209,17 +225,52 @@ pub(super) fn applying(view: &Element) -> bool {
         .is_some_and(|e| e.has_attribute("data-busy"))
 }
 
-fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(), JsValue> {
+fn overview_url(dsl_hidden: bool, wifi_hidden: bool) -> &'static str {
+    match (dsl_hidden, wifi_hidden) {
+        (false, false) => "/cgi-bin/luci/admin/status/overview?poll=1",
+        (true, false) => "/cgi-bin/luci/admin/status/overview?poll=1&skip=dsl",
+        (false, true) => "/cgi-bin/luci/admin/status/overview?poll=1&skip=wifi",
+        (true, true) => "/cgi-bin/luci/admin/status/overview?poll=1&skip=both",
+    }
+}
+
+// Read the live headers when the response arrives, not a captured copy
+// or a potentially unavailable Storage implementation. A fold made in
+// flight must survive replacement and is not a reason to lose other rows.
+fn install_overview(target: &Element, incoming: &Element) -> Result<(), JsValue> {
+    let mut hidden = Vec::new();
+    let folded = target.query_selector_all("[data-hide][data-style=active]")?;
+    for i in 0..folded.length() {
+        if let Some(button) = folded
+            .item(i)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+            && let Some(section) = button.closest("[data-section]")?
+            && let Some(title) = section.get_attribute("data-section")
+        {
+            hidden.push(title);
+        }
+    }
+    refresh_dom(incoming, |key| hidden.iter().any(|title| title == key))?;
+    target.replace_children_with_node(&Array::from(&incoming.child_nodes()));
+    Ok(())
+}
+
+fn poll(state: &Rc<Poll>, view: &Element) -> Result<(), JsValue> {
     if !state.ready() || applying(view) {
         return Ok(());
     }
     let req = XmlHttpRequest::new()?;
-    req.open("GET", "/cgi-bin/luci/admin/status/overview?poll=1")?;
+    let url = overview_url(
+        view.query_selector("[data-panel=dsl] [data-hide][data-style=active]")?
+            .is_some(),
+        view.query_selector("[data-panel=wifi] [data-hide][data-style=active]")?
+            .is_some(),
+    );
+    req.open("GET", url)?;
     req.set_timeout(10_000);
     let xhr = req.clone();
     let task = state.clone();
     let target = view.clone();
-    let storage = store.cloned();
     let end = Closure::<dyn FnMut(Event)>::once(move |_| {
         if !task.finish() || applying(&target) {
             return;
@@ -237,8 +288,7 @@ fn poll(state: &Rc<Poll>, view: &Element, store: Option<&Storage>) -> Result<(),
             && let Some(incoming) = doc.get_element_by_id("view")
             && incoming.has_attribute("data-overview")
         {
-            let _ = refresh_dom(&incoming, storage.as_ref());
-            target.replace_children_with_node(&Array::from(&incoming.child_nodes()));
+            let _ = install_overview(&target, &incoming);
         }
     });
     req.set_onloadend(Some(end.as_ref().unchecked_ref()));
@@ -294,9 +344,14 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         return Ok(());
     }
     let store = window.local_storage().ok().flatten();
-    refresh_dom(&view, store.as_ref())?;
+    refresh_dom(&view, |key| {
+        store
+            .as_ref()
+            .and_then(|s| s.get_item(key).ok().flatten())
+            .as_deref()
+            == Some("hide")
+    })?;
     let editor = state.clone();
-    let storage = store.clone();
     // The upgrade include lives outside #view so polling cannot
     // recreate a dismissed prompt or repeat a network request.
     listen(doc, "click", move |ev| {
@@ -325,11 +380,11 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
             }
             return;
         }
-        let _ = toggle(&ev, storage.as_ref());
+        let _ = toggle(&ev, store.as_ref());
     })?;
     let timer = state.clone();
     install(window, refresh, state, 5000, move || {
-        let _ = poll(&timer, &view, store.as_ref());
+        let _ = poll(&timer, &view);
     })
 }
 pub(super) fn install(

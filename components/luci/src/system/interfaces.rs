@@ -103,6 +103,14 @@ pub fn view(
     Ok(body.render(&s.token))
 }
 
+// No interface identifiers or input values in the URL. The original
+// live=1 request includes editor summaries. A closed editor can opt out.
+#[derive(Clone, Copy)]
+pub enum Projection {
+    Table,
+    WithEditor,
+}
+
 // Poll neither reads the wireless keys nor rebuilds forms. Send only the
 // changing device and status fragments; pending edits remain page-owned.
 pub fn poll(
@@ -110,23 +118,26 @@ pub fn poll(
     bus: &mut impl Call,
     s: &Session,
     writable: bool,
+    mode: Projection,
 ) -> Result<Response, Status> {
     let rows = Rows::new(package(bus, s, "network")?)?;
     let live = Live::read(bus, s)?;
     let allowed = writable && s.has(bus, "uci", "network", "write");
     let mut reports = Vec::new();
     for network in live.interfaces(&rows) {
-        let (summary, info) = display::summary(p, &live, &rows, &network, 0, None);
-        reports.push((
-            network.name.to_owned(),
-            object([
-                ("summary", string(summary)),
-                ("info", string(info)),
-                ("modal", string(display::modal(p, &live, &rows, &network))),
-                ("restart", Json::Bool(allowed && network.state.restart())),
-                ("stop", Json::Bool(allowed && network.state.stop())),
-            ]),
-        ));
+        let (summary, info) = display::summary(p, &live, &rows, &network, 0);
+        let summary = ("summary", string(summary));
+        let info = ("info", string(info));
+        let restart = ("restart", Json::Bool(allowed && network.state.restart()));
+        let stop = ("stop", Json::Bool(allowed && network.state.stop()));
+        let report = match mode {
+            Projection::Table => object([summary, info, restart, stop]),
+            Projection::WithEditor => {
+                let modal = ("modal", string(display::modal(p, &live, &rows, &network)));
+                object([summary, info, modal, restart, stop])
+            }
+        };
+        reports.push((network.name.to_owned(), report));
     }
     Ok(Response::json(Json::Object(reports).to_bytes()))
 }

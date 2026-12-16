@@ -158,7 +158,12 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                 return if wifi {
                     wireless::poll(&page, &mut bus, &session, writes)
                 } else {
-                    interfaces::poll(&page, &mut bus, &session, writes)
+                    let mode = if req.value("modal") == Some("0") {
+                        interfaces::Projection::Table
+                    } else {
+                        interfaces::Projection::WithEditor
+                    };
+                    interfaces::poll(&page, &mut bus, &session, writes, mode)
                 };
             }
             "GET" => false,
@@ -449,7 +454,20 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             "admin/status/processes" => processes::view(&page, &mut bus, &session)?,
             "admin/status/overview" => {
                 let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
-                overview::render(&page, &mut bus, &session, &board, &version, route.writable)
+                let skip = if req.method == "GET" && req.value("poll") == Some("1") {
+                    req.value("skip")
+                } else {
+                    None
+                };
+                overview::render(
+                    &page,
+                    &mut bus,
+                    &session,
+                    &board,
+                    &version,
+                    route.writable,
+                    skip,
+                )
             }
             _ => match (editor, log) {
                 (Some(editor), _) => editor.view(&page, &mut bus, &session, route.writable)?,

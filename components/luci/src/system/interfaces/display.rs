@@ -345,25 +345,30 @@ pub(super) fn modal(p: &Page, live: &Live, cfg: &Rows, ifc: &Interface) -> Strin
     )
 }
 
+// The zone and name are properties of the session projection. Only
+// initial rendering and a successful form readback replace them.
+pub(super) fn heading(p: &Page, name: &str, zone: Option<&str>) -> String {
+    let id = escape(name);
+    let title = zone.map_or_else(
+        || p.t("No zone assigned"),
+        |zone| p.t("Part of zone %q").replace("%q", &escape(zone)),
+    );
+    let style = zone_style(zone.unwrap_or_default());
+    format!(
+        r#"<div class="ifacebox-head" style="{style}" title="{title}"><strong>{id}</strong></div>"#
+    )
+}
+
 pub(super) fn summary(
     p: &Page,
     live: &Live,
     cfg: &Rows,
     ifc: &Interface,
     count: usize,
-    zone: Option<&str>,
 ) -> (String, String) {
-    let mut out = String::new();
     let id = escape(ifc.name);
-    let title = zone.map_or_else(
-        || p.t("No zone assigned"),
-        |zone| p.t("Part of zone %q").replace("%q", &escape(zone)),
-    );
-    let style = zone_style(zone.unwrap_or_default());
-    let _ = write!(
-        out,
-        r#"<div class="ifacebox-head" style="{style}" title="{title}"><strong>{id}</strong></div><div class="ifacebox-body" id="{id}-ifc-devices" data-network="{id}">"#
-    );
+    let mut out =
+        format!(r#"<div class="ifacebox-body" id="{id}-ifc-devices" data-network="{id}">"#);
     let name = ifc.device();
     let alias = ifc.alias();
     icon(

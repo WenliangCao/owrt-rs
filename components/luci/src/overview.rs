@@ -114,13 +114,48 @@ pub(crate) fn item(out: &mut String, label: &str, html: &str) {
 }
 
 fn section(page: &Page<'_>, out: &mut String, title: &str, body: &str) {
+    heading(page, out, title, "", body);
+}
+
+fn heading(page: &Page<'_>, out: &mut String, title: &str, marker: &'static str, body: &str) {
     let title = page.t(title);
     let hide = page.t("Hide");
     let show = page.t("Show");
     let _ = write!(
         out,
-        r#"<div class="cbi-section fade-in" data-section="{title}"><div class="cbi-title"><h3 style="display: flex; justify-content: space-between">{title}<span class="label" style="display: flex; align-items: center; justify-content: center; min-width: 4em" data-style="inactive" data-indicator="poll-status" data-clickable="true" data-hide="{hide}" data-show="{show}">{hide}</span></h3></div><div>{body}</div></div>"#
+        r#"<div class="cbi-section fade-in" data-section="{title}"{marker}><div class="cbi-title"><h3 style="display: flex; justify-content: space-between">{title}<span class="label" style="display: flex; align-items: center; justify-content: center; min-width: 4em" data-style="inactive" data-indicator="poll-status" data-clickable="true" data-hide="{hide}" data-show="{show}">{hide}</span></h3></div><div>{body}</div></div>"#
     );
+}
+
+// The initial load determines whether an optional include exists, even
+// when localStorage says it is folded. Later polls may skip its loader.
+// The translated title remains the upstream preference key, not a URL.
+#[derive(Clone, Copy)]
+enum Include {
+    Dsl,
+    Wireless,
+}
+
+impl Include {
+    fn append(
+        self,
+        page: &Page,
+        out: &mut String,
+        skip: Option<&str>,
+        load: impl FnOnce() -> Option<String>,
+    ) {
+        let (key, title, marker) = match self {
+            Self::Dsl => ("dsl", "DSL", r#" data-panel="dsl""#),
+            Self::Wireless => ("wifi", "Wireless", r#" data-panel="wifi""#),
+        };
+        if skip == Some(key) || skip == Some("both") {
+            // Preserve the header and position; the user can expand it
+            // while the request is in flight. Never return a stale body.
+            heading(page, out, title, marker, "");
+        } else if let Some(body) = load() {
+            heading(page, out, title, marker, &body);
+        }
+    }
 }
 
 fn table(page: &Page<'_>, rows: &[(&str, String)]) -> String {
@@ -173,10 +208,12 @@ pub fn render(
     board: &Json,
     version: &Json,
     writable: bool,
+    skip: Option<&str>,
 ) -> String {
     let mut out = format!(
-        r#"<h2 name="content">{}</h2><div id="view" data-overview>"#,
-        page.t("Status")
+        r#"<h2 name="content">{}</h2><div id="view" data-overview data-collecting="{}">"#,
+        page.t("Status"),
+        page.t("Collecting data...")
     );
     let info = fetch(bus, session, "system", "info");
 
@@ -300,12 +337,10 @@ pub fn render(
         let body = leases::render(page, bus, session, &features, writable, &mut hints);
         section(page, &mut out, "DHCP Leases", &body);
     }
-    dsl::append(page, &mut out, bus, session);
-    if let Some(body) =
+    Include::Dsl.append(page, &mut out, skip, || dsl::render(page, bus, session));
+    Include::Wireless.append(page, &mut out, skip, || {
         crate::system::wireless::overview::render(page, bus, session, &features, net, hints)
-    {
-        section(page, &mut out, "Wireless", &body);
-    }
+    });
     out.push_str("</div>");
     out
 }
@@ -313,6 +348,46 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folded_includes_retain_the_header_without_reading_the_device() {
+        let page = Page {
+            requested_path: "admin/status/overview",
+            lang: &crate::i18n::Catalog::read(String::new()),
+            theme: crate::config::Theme::Auto,
+            host: "router",
+            recovery: false,
+        };
+        for (skip, expected) in [
+            (None, ["line", "station"].as_slice()),
+            (Some("dsl"), &["station"]),
+            (Some("wifi"), &["line"]),
+            (Some("both"), &[]),
+            (Some("unrecognized"), &["line", "station"]),
+        ] {
+            let mut html = String::new();
+            let mut calls = Vec::new();
+            for (panel, source) in [(Include::Dsl, "line"), (Include::Wireless, "station")] {
+                panel.append(&page, &mut html, skip, || {
+                    calls.push(source);
+                    Some(format!("<b>{source}</b>"))
+                });
+            }
+            assert_eq!(calls, expected);
+            assert!(html.contains(r#"data-section="DSL" data-panel="dsl""#));
+            assert!(html.contains(r#"data-section="Wireless" data-panel="wifi""#));
+            for name in ["line", "station"] {
+                assert_eq!(
+                    html.contains(&format!("<b>{name}</b>")),
+                    expected.contains(&name)
+                );
+            }
+        }
+        let mut absent = String::new();
+        Include::Dsl.append(&page, &mut absent, None, || None);
+        Include::Wireless.append(&page, &mut absent, None, || None);
+        assert!(absent.is_empty());
+    }
+
     #[test]
     fn exact_power_units_and_day_boundary() {
         assert_eq!(size(1024), "1024 B");

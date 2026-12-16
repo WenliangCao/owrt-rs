@@ -55,13 +55,13 @@ impl View<'_> {
                 })
                 .and_then(|(_, z)| text(z, "name"));
             let count = self.counts.get(net.name).copied().unwrap_or(0);
-            let (tile, summary) =
-                display::summary(p, self.live, &self.cfg.network, &net, count, zone);
+            let heading = display::heading(p, net.name, zone);
+            let (tile, summary) = display::summary(p, self.live, &self.cfg.network, &net, count);
             let id = escape(net.name);
             let pending = if count > 0 { " data-edited" } else { "" };
             let _ = write!(
                 out,
-                r#"<tr id="cbi-network-{id}" class="tr cbi-section-table-row" data-sid="{id}" data-section-id="{id}"{pending}><td class="td cbi-value-field" data-name="_ifacebox" data-widget="CBI.DummyValue"><div class="ifacebox">{tile}</div></td><td class="td cbi-value-field" data-name="_ifacestat" data-widget="CBI.DummyValue"><div id="{id}-ifc-description">{summary}</div></td><td class="td cbi-section-table-cell nowrap cbi-section-actions"><div>"#
+                r#"<tr id="cbi-network-{id}" class="tr cbi-section-table-row" data-sid="{id}" data-section-id="{id}"{pending}><td class="td cbi-value-field" data-name="_ifacebox" data-widget="CBI.DummyValue"><div class="ifacebox">{heading}{tile}</div></td><td class="td cbi-value-field" data-name="_ifacestat" data-widget="CBI.DummyValue"><div id="{id}-ifc-description">{summary}</div></td><td class="td cbi-section-table-cell nowrap cbi-section-actions"><div>"#
             );
             for (op, style, title, label, enabled) in [
                 (
