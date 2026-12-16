@@ -47,7 +47,7 @@ static void radio(const char *args)
 
 int main(void)
 {
-	unsigned int before, after;
+	unsigned int before, after, i;
 
 	CHECK(getpid() == 1);
 	setbuf(stdout, NULL);
@@ -61,8 +61,11 @@ int main(void)
 	radio("mismatch=3 expected=0");
 	CHECK(mappings() == before);
 	radio("");
-	radio("domain=0");
-	radio("domain=1 slot=1");
+	for (i = 0; i < 8; i++) {
+		radio("domain=0");
+		radio("domain=1 slot=1");
+		CHECK(mappings() == before);
+	}
 	CHECK(!syscall(SYS_delete_module, "wed_life", O_NONBLOCK));
 	CHECK(mappings() == before);
 	load("/wed_life.ko", "split=1 fail_attach=1");

@@ -52,3 +52,7 @@ mt76 调用方也有单独的 ARM64 双核 QEMU 回归。运行 `packaging/kerne
 OpenWrt 的 APK 内核依赖包含本次 overlay 的散列。C 和 Rust 的 `mtk_wed_device` 布局不同，内核和 mt76 之间、mt76 和无线模块之间另用不同的导入符号。两个 Rust 档使用相同的布局和导入符号，不能靠加载器验证容量。AXI 探测在设置 WED 环长、令牌数量、DMA 设备和 IRQ 前调用 `mtk_wed_ax3000t_profile`，不一致时允许软件路径。验收工具仍须检查硬件计数。
 
 [独立无线模块测试](../../../packaging/kernel/wed/tests/lifecycle/radio.c)在消费者传参时替换环长、BM 首填量或两者，保留生产端比较函数。Oracle ARM64 普通诊断和 Rust KASAN 客体分别在两档运行，12 次错配均返回 0 且未绑定、未改变 IRQ 或 DMA 设备，映射数量回到基线。前一次停机失败时，重试收到 `-EHWPOISON`，即使关闭 WED 或换用另一档也不再映射寄存器。此处的设备由夹具提供，未执行实机软件转发。
+
+### 模拟 PCI 设备的延迟释放
+
+双核 QEMU 重载中曾在 `device_link_release_fn → put_device → device_release` 遇到取指异常。`wed_radio` 退出后，`device_link_wq` 才释放最后一个消费者引用。即使 PID 1 打印 `WED-RELOAD-PASS`，控制台的 Oops 也会使整轮失败。测试模块同时拥有模拟 `pci_dev` 的静态存储和 `release` 函数，卸载前必须等待 `device_link_wait_removal()` 并确认释放回调已执行。两个容量各交替装卸 PCI0、PCI1 八轮，每轮核对 DMA 映射归零差。真实 mt7915 的 PCI 设备由 PCI 核心提供，未向产品卸载路径添加全局工作队列等待。

@@ -64,7 +64,13 @@ static void mt76_wed_release_rx_buf(struct mtk_wed_device *d) {}
 #define mt7915_mmio_wed_reset_complete NULL
 #include "probe.h"
 
-static void release_pci(struct device *dev) {}
+static bool pci_released;
+
+static void release_pci(struct device *dev)
+{
+	WARN_ON(dev != &pci.dev || pci_released);
+	pci_released = true;
+}
 
 static void check_probe(void)
 {
@@ -129,8 +135,15 @@ static void __exit unload(void)
 	}
 	if (domain < 0)
 		platform_device_unregister(axi);
-	else
+	else {
 		device_unregister(&pci.dev);
+		/* Unlike a real PCI device, both the synthetic device and its
+		 * release callback live in this unloadable module. A managed link
+		 * drops its consumer reference on device_link_wq after unregister.
+		 */
+		device_link_wait_removal();
+		WARN_ON(!pci_released);
+	}
 }
 module_init(load);
 module_exit(unload);
