@@ -233,6 +233,12 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "led.sh")
+    {
+        return led::command::run(argv);
+    }
     if let Some(provider) = Path::new(&program)
         .file_name()
         .and_then(dhcp_provider::Provider::from_applet)

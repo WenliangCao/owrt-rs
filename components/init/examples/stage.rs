@@ -66,6 +66,7 @@ fn verify(rom: &Path, defaults: &[Hook]) -> io::Result<Vec<catalog::Spec>> {
     }
     check("lib/network/config.sh")?;
     check("sbin/wifi")?;
+    check("sbin/led.sh")?;
     check("sbin/ifup")?;
     if fs::read_link(rom.join("sbin/ifdown"))? != Path::new("ifup") {
         return Err(Error::other("unexpected ifdown handler"));
@@ -161,6 +162,11 @@ fn main() -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     emit(PROGRAM, &elf)?;
+    fs::create_dir_all(out.join("sbin"))?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join("sbin/led.sh"),
+    )?;
     fs::create_dir_all(out.join("lib/functions"))?;
     let network_path = out.join("lib/functions/network.sh");
     fs::write(&network_path, network)?;

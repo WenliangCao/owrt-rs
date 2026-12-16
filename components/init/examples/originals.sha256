@@ -36,3 +36,4 @@ ba7de0b5df5aeafc74f13d6cb005b873e0400c0525850e1b661f1345c0b5bfd7  sbin/ifup
 34fe54e96fddddd1f4edc4f5fd41572f3950dbe284ec72d7e5d66c1872db5b3a  lib/netifd/proto/dhcp.sh
 b7b508de01b16d4c148c794e425fe6564b4334e81a5f9ae8a1bdf1622aac3bf5  lib/netifd/proto/dhcpv6.sh
 2aab0ad7c9628afcc905c00566eec5212b202cd140c86f0d521ef0ce1c9eba88  etc/uci-defaults/06-owrt-log-settings
+285fdf8391d36d7dad1e2b008d3e71ab464ffe839fc830428cffa1677065f4d0  sbin/led.sh
