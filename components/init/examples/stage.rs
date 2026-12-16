@@ -37,6 +37,28 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     }
     check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
+    // init_switch and wifi down source all *.sh files in these directories.
+    // None of the supported scripts provides a target-specific setup hook.
+    for dir in ["lib/network", "lib/wifi"] {
+        let path = rom.join(dir);
+        if !fs::symlink_metadata(&path)?.is_dir() {
+            return Err(Error::other("invalid hook directory"));
+        }
+        for entry in fs::read_dir(path)? {
+            let name = entry?.file_name();
+            if name.as_encoded_bytes().ends_with(b".sh")
+                && !(dir == "lib/network" && name == "config.sh")
+            {
+                return Err(Error::other("unverified network setup hook"));
+            }
+        }
+    }
+    check("lib/network/config.sh")?;
+    check("sbin/wifi")?;
+    check("sbin/ifup")?;
+    if fs::read_link(rom.join("sbin/ifdown"))? != Path::new("ifup") {
+        return Err(Error::other("unexpected ifdown handler"));
+    }
     check("etc/diag.sh")?;
     check("lib/functions/leds.sh")?;
     match fs::read_dir(rom.join("usr/libexec/led-trigger")) {

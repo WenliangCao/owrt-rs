@@ -9,6 +9,8 @@ pub const PROGRAM: &str = "/usr/libexec/owrt-init";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
+    Network,
+    Firewall,
     Rpcd,
     Odhcpd,
     Urngd,
@@ -99,6 +101,8 @@ pub const UNITS: &[Spec] = &[
     Spec::new(Unit::System, "system", 10, None),
     Spec::new(Unit::Once(Operation::Sysctl), "sysctl", 11, None),
     Spec::new(Unit::Log, "log", 12, Some(89)),
+    Spec::new(Unit::Firewall, "firewall", 19, None),
+    Spec::new(Unit::Network, "network", 20, Some(90)),
     Spec::new(Unit::Steering, "packet_steering", 25, None),
     Spec::new(Unit::Track, "ucitrack", 80, None),
     Spec::new(Unit::Gpio, "gpio_switch", 94, Some(10)),

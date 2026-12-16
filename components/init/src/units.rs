@@ -35,6 +35,20 @@ pub fn define(spec: Spec, script: &str, trace: bool, boot: bool) -> io::Result<B
         Unit::UbiHealth => ubi(&mut reg, &load("ubihealthd")?)?,
         Unit::Cron => cron(&mut reg, &load("system")?)?,
         Unit::Wpad => wpad(&mut reg)?,
+        Unit::Network => crate::network::register(
+            &mut reg,
+            &load("system")?,
+            Path::new("/proc/sys/net/ipv6").exists(),
+            Path::new("/proc/sys/kernel/core_pattern").exists(),
+        )?,
+        Unit::Firewall => {
+            reg.reload(&["firewall"]);
+            reg.trigger(
+                "service.data.update",
+                Some(("name", "firewall")),
+                vec![spec.path(), "reload".into()],
+            );
+        }
         Unit::System => crate::system::system(&mut reg)?,
         Unit::Log => crate::log::register(&mut reg, boot)?,
         Unit::Gpio => crate::system::gpio(&mut reg)?,

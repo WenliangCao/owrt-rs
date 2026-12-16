@@ -6,9 +6,11 @@
 mod boot;
 mod catalog;
 mod config;
+mod firewall;
 mod led;
 mod links;
 mod log;
+mod network;
 mod ntp;
 mod steering;
 mod system;
@@ -230,6 +232,12 @@ fn run() -> io::Result<u8> {
     let offline = std::env::var_os("IPKG_INSTROOT").filter(|s| !s.is_empty());
     let root = offline.as_deref().map_or_else(|| Path::new("/"), Path::new);
     let spec = identify(&script, root)?;
+    // These two rc.common scripts acquire the same lock when sourced,
+    // before status probes as well as mutations. An offline image must
+    // never take locks in the running system.
+    let early = (offline.is_none() && matches!(spec.unit, Unit::Network | Unit::Firewall))
+        .then(|| lock(spec))
+        .transpose()?;
     if matches!(action, "enable" | "disable" | "enabled") {
         return Ok(u8::from(!links::change(
             &root.join("etc/rc.d"),
@@ -253,8 +261,31 @@ fn run() -> io::Result<u8> {
             return Ok(0);
         }
     }
-    let _guard = lock(spec)?;
+    let _guard = match early {
+        Some(file) => file,
+        None => lock(spec)?,
+    };
+    // Firewall restart is not stop plus start.
+    match (spec.unit, action) {
+        (Unit::Firewall, "restart") => return Ok(firewall::Action::Restart.run()),
+        (Unit::Firewall, "reload") => return Ok(firewall::Action::Reload.run()),
+        (Unit::Network, "reload") => return network::reload(),
+        (Unit::Network, "shutdown") => {
+            network::drain(network::Drain::Shutdown);
+            return Ok(0);
+        }
+        _ => {}
+    }
     if matches!(action, "stop" | "shutdown" | "restart") {
+        match spec.unit {
+            Unit::Network => network::drain(network::Drain::Stop),
+            Unit::Firewall => {
+                // The script removes the trigger subscription even if
+                // flush reported an error; fw4 owns its diagnostics.
+                firewall::Action::Flush.run();
+            }
+            _ => {}
+        }
         let args = service_args(spec.name, which.filter(|_| action != "shutdown"));
         let deleted = request("service", "delete", &args);
         match deleted {
@@ -282,7 +313,8 @@ fn run() -> io::Result<u8> {
         };
         request("service", "signal", &service_args(target, None))?;
     } else {
-        let method = if which.is_some() && action != "reload" {
+        let quiet = spec.unit == Unit::Firewall && action == "boot";
+        let method = if which.is_some() && action != "reload" && !quiet {
             "add"
         } else {
             "set"
@@ -290,6 +322,16 @@ fn run() -> io::Result<u8> {
         let trace =
             action == "trace" || std::env::var_os("TRACE_SYSCALLS").is_some_and(|s| !s.is_empty());
         let registration = units::define(spec, &script, trace, action == "boot")?;
+        if spec.unit == Unit::Firewall {
+            // An early hotplug may already have started the firewall.
+            // Register both repair triggers even on a nonzero fw4 exit.
+            let cmd = if quiet {
+                firewall::Action::Boot
+            } else {
+                firewall::Action::Start
+            };
+            cmd.run();
+        }
         // A transient sysfs failure must not discard the triggers that can
         // repair it on the next interface event.
         let result = if spec.unit == Unit::Steering {
