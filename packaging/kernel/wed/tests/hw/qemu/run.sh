@@ -34,6 +34,11 @@ RULES
 version=$(cargo -V)
 printf '%s\n' "$version"
 case $version in *huacnlee/cargo*) ;; *) exit 1 ;; esac
+# shellcheck source=/dev/null
+. ../../qemu/rust.sh
+flags=$(wed_guest_flags "$linux")
+printf 'wed_rustc += %s\n' "$flags" >> "$module/Makefile"
 make -C "$linux" ARCH=arm64 W=1 M="$module" modules
+wed_check_rust_object "$linux" "$module/wed_rs/core.o"
 cc -O2 -static -Wall -Werror init.c -o "$out/init"
 ../../qemu/boot.sh "$linux" "$module/wed_irq_test.ko" "$out/init" WED-IRQ-PASS

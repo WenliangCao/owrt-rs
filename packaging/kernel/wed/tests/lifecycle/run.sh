@@ -37,7 +37,12 @@ fi
 version=$(cargo -V)
 printf '%s\n' "$version"
 case $version in *huacnlee/cargo*) ;; *) exit 1 ;; esac
+# shellcheck source=/dev/null
+. ../qemu/rust.sh
+flags=$(wed_guest_flags "$guest")
+printf 'wed_rustc += %s\n' "$flags" >> "$out/Makefile"
 make -C "$guest" ARCH=arm64 W=1 M="$out" modules
+wed_check_rust_object "$guest" "$out/wed_rs/core.o"
 cc -O2 -Wall -Werror -static init.c -o "$out/init"
 ../qemu/boot.sh "$guest" "$out/wed_life.ko" "$out/init" WED-LIFE-PASS
 if [ "$#" -ge 3 ]; then

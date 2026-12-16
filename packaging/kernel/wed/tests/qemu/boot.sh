@@ -25,14 +25,16 @@ if [ "$#" -ge 5 ]; then
 fi
 "$linux/usr/gen_init_cpio" contents > root.cpio
 status=0
-timeout 120 qemu-system-aarch64 -machine virt -cpu cortex-a53 -smp 2 -m 512M \
+limit=120
+if grep -qx CONFIG_KASAN=y "$linux/.config"; then limit=480; fi
+timeout "$limit" qemu-system-aarch64 -machine virt -cpu cortex-a53 -smp 2 -m 512M \
     -nographic -no-reboot -nodefaults -serial stdio -nic none \
     -kernel "$linux/arch/arm64/boot/Image" -initrd root.cpio \
     -append "console=ttyAMA0 rdinit=/init panic_on_warn=1 panic=-1 ${WED_INIT_ARG:+-- $WED_INIT_ARG}" > console 2>&1 || status=$?
 tr -d '\r' < console > log
 if [ "$status" -ne 0 ] || ! grep -Fxq -- "$marker" log || \
         ! grep -q 'Lock dependency validator' log || \
-        grep -Eq 'WED-FAIL|WARNING:|BUG:|Oops:|Kernel panic|lockdep is turned off|DMA-API: .*disabled' log; then
+        grep -Eq 'WED-FAIL|UBSAN:|KASAN:|WARNING:|BUG:|Oops:|Kernel panic|lockdep is turned off|DMA-API: .*disabled' log; then
     cat log
     exit 1
 fi

@@ -28,9 +28,14 @@ RULES
 version=$(cargo -V)
 printf '%s\n' "$version"
 case $version in *huacnlee/cargo*) ;; *) exit 1 ;; esac
-rustc --edition=2024 --crate-type=lib --emit=obj --target aarch64-unknown-none-softfloat \
+# shellcheck source=/dev/null
+. ../../qemu/rust.sh
+flags=$(wed_guest_flags "$linux")
+# shellcheck disable=SC2086 # Space-separated flags from the pinned guest configuration.
+rustc $flags --edition=2024 --crate-type=lib --emit=obj --target aarch64-unknown-none-softfloat \
     -Dwarnings -C panic=abort -C opt-level=2 -C force-frame-pointers=yes -C force-unwind-tables=no \
     -C no-redzone=yes -C relocation-model=static "$out/driver.rs" -o "$out/debug_rust.o_shipped"
+wed_check_rust_object "$linux" "$out/debug_rust.o_shipped"
 make -C "$linux" ARCH=arm64 W=1 M="$out" modules
 size "$out/mtk_wed_debugfs.o" "$out/debug_rust.o" "$out/wed_rs/debug/bridge.o"
 cc -O2 -static -Wall -Werror init.c -o "$out/init"

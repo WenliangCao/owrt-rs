@@ -22,10 +22,15 @@ verify_cargo() {
     case $version in *huacnlee/cargo*) ;; *) exit 1 ;; esac
 }
 verify_cargo
-rustc --edition=2024 --crate-type=lib --emit=obj --target aarch64-unknown-none-softfloat \
+# shellcheck source=/dev/null
+. ../../../tests/qemu/rust.sh
+flags=$(wed_guest_flags "$linux")
+# shellcheck disable=SC2086 # Space-separated flags from the pinned guest configuration.
+rustc $flags --edition=2024 --crate-type=lib --emit=obj --target aarch64-unknown-none-softfloat \
     -Dwarnings -C panic=abort -C opt-level=2 -C force-frame-pointers=yes \
     -C force-unwind-tables=no -C no-redzone=yes -C relocation-model=static \
     "$out/wed_rs/wo/tests/wrapper.rs" -o "$out/rust.o_shipped"
+wed_check_rust_object "$linux" "$out/rust.o_shipped"
 make -C "$linux" ARCH=arm64 W=1 M="$out" modules
 cc -O2 -static -Wall -Werror init.c -o "$out/init"
 verify_cargo

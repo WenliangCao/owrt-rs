@@ -29,3 +29,19 @@ echo "$work"
 `WED-CHECK-PASS` 覆盖源码身份、设备树、C 差分及 20 次诊断内核启动。两项需要原始固件的 WO 测试另用[固件回放](wo/tests/firmware.sh)。`cross.sh` 各自编译 C、等容量 Rust 和直接片段加 512/4,096 三组内核及无线包，检查配置、源码、ABI 和 APK 中的模块哈希，再用 QEMU 启动每组内核。每组应有 `WED-MODULES-PASS`，并拒绝错配的 C/Rust 无线模块。该流程不生成可直接刷写的完整系统镜像。
 
 QEMU 使用虚拟 CPU 和 Linux 内存管理。硬件寄存器、无线收发和固件应答由夹具提供，产品内核启动时没有无线设备。分别查看[启动与 IRQ](../../../docs/reviews/wed/hw.md)、[DMA](../../../docs/reviews/wed/dma.md)、[WO](../../../docs/reviews/wed/wo.md)、[恢复](../../../docs/reviews/wed/reset.md)及[诊断](../../../docs/reviews/wed/debug.md)的观测范围。
+
+## 诊断构建
+
+需要同版本的 `rust-src` 组件。在上面的 `prepare.sh` 之后执行，使用全新的目录。仅在诊断子进程允许 rustc 的实验选项。`kernel.sh` 用与测试对象相同的内核地址检查 ABI 编译独立 `core` 和内建库，保留产品工具链与标准库原样。
+
+```bash
+(
+    set -euo pipefail
+    export RUSTC_BOOTSTRAP=1
+    cargo -V | grep -F huacnlee/cargo
+    "$wed/tests/qemu/kernel.sh" "$work/pair/linux" "$work/kasan" --kasan
+    "$wed/tests/check.sh" "$work/pair" "$work/kasan" |& tee "$work/kasan.log"
+)
+```
+
+检查每个客体 Rust 驱动对象的 `__asan_*_noabort` 引用，避免只观察到 C 侧插桩。KASAN 检查 CPU 访存，UBSAN 的边界检查针对内核 C 代码。DMA 写入仍依赖设备模型与映射账本核对。`integration/kbuild.sh` 用已存在的正常目标文件和故意失败的编译、链接命令检查增量构建，要求两次失败都向上传递且不更新命令缓存。
