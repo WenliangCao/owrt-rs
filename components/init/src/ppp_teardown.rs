@@ -1,8 +1,8 @@
 //! Preserve the external netifd teardown protocol; never signal a process
 //! directly. Each notification uses its own request/connection as ubus CLI did.
-use owrt_ubus::{BlobBuf, Connection, conn, msg::status};
+use crate::proto_notify;
+use owrt_ubus::BlobBuf;
 use std::io;
-use std::time::{Duration, Instant};
 
 pub const ACTION: &str = "--ppp-teardown";
 
@@ -15,16 +15,14 @@ enum Notify {
 
 impl Notify {
     fn body(self, interface: &[u8]) -> BlobBuf {
+        let (action, error) = match self {
+            Self::Error(message) => (3, Some(message)),
+            Self::BlockRestart => (4, None),
+            Self::End => return proto_notify::lifecycle(interface, None),
+        };
         let mut out = BlobBuf::new();
-        out.msg_u32(
-            "action",
-            match self {
-                Self::Error(_) => 3,
-                Self::BlockRestart => 4,
-                Self::End => 2,
-            },
-        );
-        if let Self::Error(message) = self {
+        out.msg_u32("action", action);
+        if let Some(message) = error {
             let array = out.msg_open_array("error");
             out.msg_string("", message);
             out.msg_close(array);
@@ -85,36 +83,6 @@ fn teardown(error: &[u8], authfail: bool, mut send: impl FnMut(Notify) -> u8) ->
     send(Notify::End)
 }
 
-fn request(interface: &[u8], command: Notify) -> u8 {
-    const LIMIT: Duration = Duration::from_secs(30);
-    let deadline = Instant::now() + LIMIT;
-    let mut bus = match Connection::connect_timeout(None, LIMIT) {
-        Ok(bus) => bus,
-        Err(_) => {
-            eprintln!("Failed to connect to ubus");
-            // ubus CLI returns -1 on connection failure.
-            return 255;
-        }
-    };
-    let body = command.body(interface);
-    let result = bus
-        .lookup_id_until("network.interface", deadline)
-        .and_then(|id| bus.invoke_status_until(id, "notify_proto", body.payload(), deadline));
-    let code = result.unwrap_or_else(|error| {
-        conn::error_status(&error).unwrap_or({
-            if error.kind() == io::ErrorKind::TimedOut {
-                status::TIMEOUT
-            } else {
-                status::UNKNOWN_ERROR
-            }
-        })
-    });
-    if code != status::OK {
-        eprintln!("PPP notify_proto: {}", status::name(code));
-    }
-    u8::try_from(code).unwrap_or(1)
-}
-
 pub fn run(argv: impl IntoIterator<Item = std::ffi::OsString>) -> io::Result<u8> {
     use std::os::unix::ffi::OsStrExt as _;
     let mut argv = argv.into_iter();
@@ -128,7 +96,7 @@ pub fn run(argv: impl IntoIterator<Item = std::ffi::OsString>) -> io::Result<u8>
         .and_then(|value| value.trim().parse::<i64>().ok())
         .is_some_and(|number| number > 0);
     Ok(teardown(error.as_bytes(), authfail, |command| {
-        request(interface.as_bytes(), command)
+        proto_notify::send("PPP", &command.body(interface.as_bytes()))
     }))
 }
 

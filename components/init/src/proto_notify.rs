@@ -1,0 +1,44 @@
+//! One bounded netifd provider notification. Never signal a process here.
+use owrt_ubus::{BlobBuf, Connection, conn, msg::status};
+use rustix::process::Signal;
+use std::io;
+use std::time::{Duration, Instant};
+
+pub(super) fn lifecycle(interface: &[u8], signal: Option<Signal>) -> BlobBuf {
+    let mut body = BlobBuf::new();
+    body.msg_u32("action", 2);
+    if let Some(signal) = signal {
+        body.msg_u32("signal", signal.as_raw() as u32);
+    }
+    body.msg_string_bytes("interface", interface);
+    body
+}
+
+pub(super) fn send(protocol: &str, body: &BlobBuf) -> u8 {
+    const LIMIT: Duration = Duration::from_secs(30);
+    let deadline = Instant::now() + LIMIT;
+    let mut bus = match Connection::connect_timeout(None, LIMIT) {
+        Ok(bus) => bus,
+        Err(_) => {
+            eprintln!("Failed to connect to ubus");
+            // ubus CLI returns -1 on connection failure.
+            return 255;
+        }
+    };
+    let result = bus
+        .lookup_id_until("network.interface", deadline)
+        .and_then(|id| bus.invoke_status_until(id, "notify_proto", body.payload(), deadline));
+    let code = result.unwrap_or_else(|error| {
+        conn::error_status(&error).unwrap_or({
+            if error.kind() == io::ErrorKind::TimedOut {
+                status::TIMEOUT
+            } else {
+                status::UNKNOWN_ERROR
+            }
+        })
+    });
+    if code != status::OK {
+        eprintln!("{protocol} notify_proto: {}", status::name(code));
+    }
+    u8::try_from(code).unwrap_or(1)
+}

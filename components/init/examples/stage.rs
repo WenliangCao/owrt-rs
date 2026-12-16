@@ -122,6 +122,8 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
 mod dhcp_client_id_stage;
 #[path = "../src/dhcp_hex_stage.rs"]
 mod dhcp_hex_stage;
+#[path = "../src/dhcp_lifecycle_stage.rs"]
+mod dhcp_lifecycle_stage;
 #[path = "../src/dhcp_oro_stage.rs"]
 mod dhcp_oro_stage;
 #[path = "../src/dhcp_prefix_stage.rs"]
@@ -166,7 +168,8 @@ fn main() -> io::Result<()> {
         } else {
             dhcp_vendor_stage::patch(&identities)?
         };
-        Ok::<_, io::Error>((path, body))
+        let provider = if version == "v6" { "dhcpv6" } else { "dhcp" };
+        Ok::<_, io::Error>((path, dhcp_lifecycle_stage::patch(&body, provider)?))
     });
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {

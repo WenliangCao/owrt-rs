@@ -13,6 +13,9 @@ mod dhcp_client_id_stage;
 mod dhcp_hex;
 #[cfg(test)]
 mod dhcp_hex_stage;
+mod dhcp_lifecycle;
+#[cfg(test)]
+mod dhcp_lifecycle_stage;
 mod dhcp_oro;
 #[cfg(test)]
 mod dhcp_oro_stage;
@@ -42,6 +45,7 @@ mod ppp_teardown_stage;
 mod ppp_unnumbered;
 #[cfg(test)]
 mod ppp_unnumbered_stage;
+mod proto_notify;
 mod rpcd_default;
 mod steering;
 mod system;
@@ -290,6 +294,9 @@ fn run() -> io::Result<u8> {
     }
     if script == dhcp_client_id::ACTION {
         return dhcp_client_id::run(argv);
+    }
+    if script == dhcp_lifecycle::ACTION {
+        return dhcp_lifecycle::run(argv);
     }
     if script == dhcp_vendor::ACTION {
         use std::os::unix::ffi::OsStrExt as _;
