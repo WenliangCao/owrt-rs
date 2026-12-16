@@ -55,3 +55,10 @@ above. Stock uhttpd did not attach `application/wasm`; bindgen's
 non-streaming fallback was observed and succeeded. This is one browser
 flow on the unmodified product source SHA, not full LuCI coverage,
 hardware acceptance or a size/performance comparison.
+
+A second Chromium run on the same binaries opened a second tab before the
+first save. After the first tab succeeded, the still-open second tab's
+Save returned 400. Refreshing both tabs displayed the first saved text,
+the guest bytes were unchanged, and the reload recorder still held
+exactly one record. This is a browser check of the optimistic revision,
+not serialization against other processes that modify the crontab.
