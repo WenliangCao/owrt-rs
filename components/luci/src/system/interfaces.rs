@@ -20,7 +20,8 @@ mod vlans;
 pub(super) mod zone;
 
 use super::{
-    Call, Json, Page, Request, Response, Session, Status, flag, input, package, rows::Rows, text,
+    Call, Delivery, Json, Page, Request, Response, Session, Status, flag, input, package,
+    rows::Rows, text,
 };
 use crate::{
     bus::{object, string},
@@ -88,6 +89,7 @@ pub fn view(
     s: &Session,
     writable: bool,
     counts: &BTreeMap<String, usize>,
+    delivery: Delivery,
 ) -> Result<String, Status> {
     let cfg = Packages::read(bus, s)?;
     let can_write = writable && s.has(bus, "uci", "network", "write");
@@ -100,7 +102,7 @@ pub fn view(
         counts,
         multipath: multipath(bus, s),
     };
-    Ok(body.render(&s.token))
+    Ok(body.render(&s.token, delivery))
 }
 
 // No interface identifiers or input values in the URL. The original

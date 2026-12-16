@@ -35,6 +35,14 @@ pub fn file_action(
     files::action(req, bus, s)
 }
 
+// A document starts a new editor. A readback updates the mounted
+// editor and must include the journal if the change was staged.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Delivery {
+    Document,
+    Readback,
+}
+
 pub enum Outcome {
     Link,
     Journal,

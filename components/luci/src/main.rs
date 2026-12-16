@@ -150,10 +150,10 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         route.path.as_str(),
         system::interfaces::PATH | system::wireless::PATH
     ) {
-        use system::{Outcome, interfaces, wireless};
+        use system::{Delivery, Outcome, interfaces, wireless};
         let wifi = route.path == wireless::PATH;
         let writes = route.writable;
-        let submit = match req.method.as_str() {
+        let delivery = match req.method.as_str() {
             "GET" if req.value("live") == Some("1") => {
                 return if wifi {
                     wireless::poll(&page, &mut bus, &session, writes)
@@ -166,7 +166,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                     interfaces::poll(&page, &mut bus, &session, writes, mode)
                 };
             }
-            "GET" => false,
+            "GET" => Delivery::Document,
             "POST" if req.posted("inspect").is_some() => {
                 return if wifi {
                     wireless::inspect(&page, req, &mut bus, &session, writes)
@@ -180,7 +180,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                 interfaces::submit(&page, req, &mut bus, &session, writes)
             }? {
                 Outcome::Link => return Ok(Response::empty(Status::Ok)),
-                Outcome::Journal => true,
+                Outcome::Journal => Delivery::Readback,
             },
             _ => return Err(Status::Method),
         };
@@ -197,15 +197,15 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         let response = Response::empty(Status::Ok);
         let changes = match review {
             Some(changes) => changes,
-            None if submit => return Err(Status::Unavailable),
+            None if delivery == Delivery::Readback => return Err(Status::Unavailable),
             None => Default::default(),
         };
         let content = if wifi {
             wireless::view(&page, &mut bus, &session, writes, &counts)
         } else {
-            interfaces::view(&page, &mut bus, &session, writes, &counts)
+            interfaces::view(&page, &mut bus, &session, writes, &counts, delivery)
         }?;
-        return Ok(response.body(if submit {
+        return Ok(response.body(if delivery == Delivery::Readback {
             changes.indicator + &changes.dialog + &content
         } else {
             page.frame(&menu, &route, &content, &changes)

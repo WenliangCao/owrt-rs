@@ -2,7 +2,7 @@ use super::super::{
     render::{actions, message_set},
     values,
 };
-use super::{Live, Migration, Packages, Page, devices, display, escape, globals, text};
+use super::{Delivery, Live, Migration, Packages, Page, devices, display, escape, globals, text};
 use std::{collections::BTreeMap, fmt::Write as _};
 
 fn disabled(enabled: bool) -> &'static str {
@@ -135,8 +135,18 @@ impl View<'_> {
             p.t(title),p.t("The existing network configuration needs to be changed for LuCI to function properly."),p.t(warning),disabled(self.can_write),p.t("Continue"));
     }
 
-    pub fn render(&self, token: &str) -> String {
-        let p = self.page;
+    fn opening(p: &Page, token: &str, revision: &str, delivery: Delivery) -> String {
+        let mut out = format!(
+            r#"<div id="view" data-interfaces data-token="{}" data-before="{}""#,
+            escape(token),
+            escape(revision)
+        );
+        // update_form validates the token, copies data-before and moves
+        // the children. The editor and its original labels stay mounted.
+        if delivery == Delivery::Readback {
+            out.push('>');
+            return out;
+        }
         let messages = message_set(
             p,
             &[
@@ -171,11 +181,13 @@ impl View<'_> {
                 "The gateway address must not be a local IP address",
             ],
         );
-        let mut out = format!(
-            r#"<div id="view" data-interfaces data-token="{}" data-before="{}" data-messages="{messages}">"#,
-            escape(token),
-            self.cfg.revision()
-        );
+        let _ = write!(out, r#" data-messages="{messages}">"#);
+        out
+    }
+
+    pub fn render(&self, token: &str, delivery: Delivery) -> String {
+        let p = self.page;
+        let mut out = Self::opening(p, token, &self.cfg.revision(), delivery);
         if let Some(kind) = Migration::required(&self.cfg.network) {
             self.migration(&mut out, kind);
         } else {
@@ -232,5 +244,34 @@ impl View<'_> {
         actions(p, disabled(self.can_write), &mut out);
         out.push_str("</div>");
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::Theme, i18n::Catalog};
+
+    #[test]
+    fn only_editor_activation_pays_for_the_message_table() {
+        let page = Page {
+            requested_path: super::super::PATH,
+            lang: &Catalog::read(String::new()),
+            theme: Theme::Auto,
+            host: "router",
+            recovery: false,
+        };
+        let initial = View::opening(&page, "left&right", "1<2", Delivery::Document);
+        let update = View::opening(&page, "left&right", "1<2", Delivery::Readback);
+        assert_eq!(
+            update,
+            r#"<div id="view" data-interfaces data-token="left&amp;right" data-before="1&lt;2">"#
+        );
+        let (prefix, messages) = initial.split_once(" data-messages=\"").unwrap();
+        assert_eq!(prefix, update.strip_suffix('>').unwrap());
+        assert!(messages.ends_with("\">"));
+        assert!(messages.contains("Save error") && messages.contains("valid IPv6 CIDR"));
+        // Frozen English attribute, including separator and quotes.
+        assert_eq!(initial.len() - update.len(), 3130);
     }
 }
