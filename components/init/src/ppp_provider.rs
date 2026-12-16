@@ -158,7 +158,7 @@ impl Protocol {
                 args.extend(ppp_setup::words(&address).map(<[u8]>::to_vec));
                 args.push(
                     if matches!(get("encaps").as_ref(), b"1" | b"vc") {
-                        b"vc-encaps"
+                        b"vc-encaps".as_slice()
                     } else {
                         b"llc-encaps"
                     }
