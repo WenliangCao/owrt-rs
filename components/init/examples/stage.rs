@@ -37,6 +37,7 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     }
     check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
+    check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -130,6 +131,11 @@ fn main() -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     emit(PROGRAM, &elf)?;
+    fs::create_dir_all(out.join("etc/uci-defaults"))?;
+    emit(
+        "/etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh",
+        format!("#!/bin/sh\nexec {PROGRAM} --rpcd-socket-default\n").as_bytes(),
+    )?;
     fs::create_dir_all(out.join("usr/sbin"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),

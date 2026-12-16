@@ -13,6 +13,7 @@ mod links;
 mod log;
 mod network;
 mod ntp;
+mod rpcd_default;
 mod steering;
 mod system;
 mod track;
@@ -220,6 +221,9 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == rpcd_default::ACTION {
+        return rpcd_default::run();
+    }
     let action = argv
         .next()
         .and_then(|s| s.into_string().ok())
