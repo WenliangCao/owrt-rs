@@ -12,6 +12,7 @@ linux=$pair/linux
 mt=$pair/mt76
 ./integration/overlay.sh "$pair"
 ./integration/dtb.sh "$pair"
+./integration/kbuild.sh "$guest"
 ./hw/run.sh "$linux"
 ./dma/run.sh "$linux"
 python3 reset/run.py "$linux"

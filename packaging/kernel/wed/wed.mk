@@ -12,8 +12,11 @@ wed_rustc := rustc --edition=2024 --crate-name=mtk_wed_rs --crate-type=lib \
 	-Cforce-unwind-tables=no -Cno-redzone=yes -Crelocation-model=static \
 	$(if $(CONFIG_DEBUG_FS),--cfg wed_debugfs)
 quiet_cmd_wed = WED-RS  $@
-      cmd_wed = cargo -V | grep -Fq huacnlee/cargo && $(wed_rustc) $< -o $@.tmp && \
-	$(LD) -r -T $(src)/wed_rs/sections.lds $@.tmp -o $@ && rm -f $@.tmp
+# if_changed appends a command-cache write under set -e. Keep each step a
+# separate command so an intermediate failure cannot publish a stale object.
+      cmd_wed = cargo -V | grep -Fq huacnlee/cargo; $(wed_rustc) $< -o $@.tmp; \
+	$(LD) -r -T $(src)/wed_rs/sections.lds $@.tmp -o $@.new; \
+	rm -f $@.tmp; mv -f $@.new $@
 
 targets += wed_rs/core.o
 $(obj)/wed_rs/core.o: $(src)/wed_rs/lib.rs $(wed_sources) $(src)/wed_rs/sections.lds FORCE
