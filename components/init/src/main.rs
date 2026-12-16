@@ -8,6 +8,7 @@ mod catalog;
 mod config;
 mod dropbear;
 mod firewall;
+mod lease_notice;
 mod led;
 mod links;
 mod log;
@@ -199,6 +200,13 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "odhcpd-update")
+    {
+        lease_notice::run();
+        return Ok(0);
+    }
     if Path::new(&program)
         .file_name()
         .is_some_and(|s| s == "ntpd-hotplug")
