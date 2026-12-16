@@ -32,7 +32,7 @@ impl Failure {
             Self::Request(Error::Url | Error::Ciphers) => 1,
             Self::Write(_) => 2,
             Self::Open(_) => 3,
-            Self::Request(Error::Certificate) => 5,
+            Self::Request(Error::Certificate(_)) => 5,
             Self::Http(_)
             | Self::Resume
             | Self::Request(Error::Redirect | Error::Authentication) => 8,
@@ -267,6 +267,13 @@ pub fn run(args: Vec<Vec<u8>>) -> i32 {
             Err(error) => Err(error.into()),
         };
         if let Err(failure) = result {
+            // As in C, the reason survives -q: apk and scripts run quietly,
+            // and a wrong clock is otherwise indistinguishable from an attack.
+            if let Failure::Request(Error::Certificate(distrust)) = &failure
+                && let Some(reason) = distrust.reason()
+            {
+                let _ = writeln!(io::stderr(), "SSL verify error: {reason}");
+            }
             if !options.quiet {
                 let _ = failure.print();
             }
