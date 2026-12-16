@@ -174,6 +174,21 @@ fn call(object: &str, method: &str, data: &BlobBuf) -> io::Result<u8> {
     Ok(u8::try_from(reply.status).unwrap_or(1))
 }
 
+fn run_hook(
+    path: &Path,
+    args: &[OsString],
+    mut status: impl FnMut(&mut Command) -> io::Result<u8>,
+) -> io::Result<u8> {
+    status(Command::new(path).args(args)).or_else(|error| {
+        if error.raw_os_error() != Some(rustix::io::Errno::NOEXEC.raw_os_error()) {
+            return Err(error);
+        }
+        // BusyBox ash accepts executable text without a shebang. Only retry
+        // a rejected exec, never an exit status from a child that already ran.
+        status(Command::new("/bin/sh").arg(path).args(args))
+    })
+}
+
 fn run_hooks(dir: &Path, args: &[OsString]) -> io::Result<u8> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -199,7 +214,7 @@ fn run_hooks(dir: &Path, args: &[OsString]) -> io::Result<u8> {
             .metadata()
             .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         {
-            match crate::boot::status(Command::new(path).args(args)) {
+            match run_hook(&path, args, crate::boot::status) {
                 Ok(code) => code,
                 Err(error) => {
                     eprintln!("ppp hook: {error}");
@@ -261,6 +276,36 @@ mod tests {
         let actual = fields_to_json(got.payload()).unwrap();
         let wanted = parse(want).unwrap();
         assert_eq!(actual, wanted);
+    }
+
+    #[test]
+    fn only_a_rejected_exec_uses_the_package_hook_shell() {
+        let path = Path::new("/etc/ppp/ip-up.d/01 plain");
+        let args = ["ppp dev", ""].map(OsString::from);
+        for emulate_enoexec in [false, true] {
+            let mut observed = Vec::new();
+            let status = run_hook(path, &args, |command| {
+                observed.push(command.get_program().to_owned());
+                let found: Vec<_> = command.get_args().collect();
+                if observed.len() == 1 {
+                    assert_eq!(found, [args[0].as_os_str(), args[1].as_os_str()]);
+                    if emulate_enoexec {
+                        return Err(io::Error::from_raw_os_error(
+                            rustix::io::Errno::NOEXEC.raw_os_error(),
+                        ));
+                    }
+                    return Ok(8);
+                }
+                assert_eq!(
+                    found,
+                    [path.as_os_str(), args[0].as_os_str(), args[1].as_os_str()]
+                );
+                Ok(23)
+            })
+            .unwrap();
+            assert_eq!(observed.len(), if emulate_enoexec { 2 } else { 1 });
+            assert_eq!(status, if emulate_enoexec { 23 } else { 8 });
+        }
     }
 
     #[test]
