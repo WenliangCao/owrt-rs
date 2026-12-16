@@ -10,8 +10,6 @@ use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
-pub const ACTION: &str = "--dhcpv4-setup";
-
 fn pair(argv: &mut Vec<Vec<u8>>, option: &[u8], value: &[u8]) {
     append(argv, option);
     append(argv, value);

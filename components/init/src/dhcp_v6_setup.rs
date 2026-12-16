@@ -7,8 +7,6 @@ use std::ffi::OsString;
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 
-pub const ACTION: &str = "--dhcpv6-setup";
-
 fn dispatch(
     [interface, device, raw, ext_encaplimit]: [&[u8]; 4],
     duid: impl FnOnce() -> Option<Vec<u8>>,

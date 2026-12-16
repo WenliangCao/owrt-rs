@@ -6,8 +6,6 @@ use std::ffi::OsString;
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 
-pub const ACTION: &str = "--dhcp-lifecycle";
-
 fn dispatch(mode: &[u8], interface: &[u8], notify: impl FnOnce(&BlobBuf) -> u8) -> io::Result<u8> {
     let signal = match mode {
         b"renew" => Some(Signal::USR1),

@@ -12,17 +12,14 @@ mod dhcp_hex;
 #[cfg(test)]
 mod dhcp_hex_stage;
 mod dhcp_lifecycle;
-#[cfg(test)]
-mod dhcp_lifecycle_stage;
 mod dhcp_oro;
 mod dhcp_prefix;
+mod dhcp_provider;
+#[cfg(test)]
+mod dhcp_provider_stage;
 mod dhcp_setup;
 mod dhcp_v4_setup;
-#[cfg(test)]
-mod dhcp_v4_setup_stage;
 mod dhcp_v6_setup;
-#[cfg(test)]
-mod dhcp_v6_setup_stage;
 mod dhcp_vendor;
 mod dropbear;
 mod firewall;
@@ -232,6 +229,12 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if let Some(provider) = Path::new(&program)
+        .file_name()
+        .and_then(dhcp_provider::Provider::from_applet)
+    {
+        return dhcp_provider::run(provider, argv);
+    }
     if Path::new(&program)
         .file_name()
         .is_some_and(|s| s == "ntpd-hotplug")
@@ -292,16 +295,6 @@ fn run() -> io::Result<u8> {
         );
     }
 
-    if script == dhcp_lifecycle::ACTION {
-        return dhcp_lifecycle::run(argv);
-    }
-
-    if script == dhcp_v4_setup::ACTION {
-        return dhcp_v4_setup::run(argv);
-    }
-    if script == dhcp_v6_setup::ACTION {
-        return dhcp_v6_setup::run(argv);
-    }
     if script == dhcp_hex::ACTION {
         use std::os::unix::ffi::OsStrExt as _;
         let input = argv

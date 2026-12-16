@@ -120,12 +120,8 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
 
 #[path = "../src/dhcp_hex_stage.rs"]
 mod dhcp_hex_stage;
-#[path = "../src/dhcp_lifecycle_stage.rs"]
-mod dhcp_lifecycle_stage;
-#[path = "../src/dhcp_v4_setup_stage.rs"]
-mod dhcp_v4_setup_stage;
-#[path = "../src/dhcp_v6_setup_stage.rs"]
-mod dhcp_v6_setup_stage;
+#[path = "../src/dhcp_provider_stage.rs"]
+mod dhcp_provider_stage;
 #[path = "../src/iaid_stage.rs"]
 mod iaid_stage;
 #[path = "../src/network_device_stage.rs"]
@@ -152,20 +148,6 @@ fn main() -> io::Result<()> {
     let functions = dhcp_hex_stage::patch(&fs::read_to_string(
         Path::new(rom).join("lib/functions.sh"),
     )?)?;
-    let dhcp_paths = [
-        ("lib/netifd/proto/dhcp.sh", "v4"),
-        ("lib/netifd/proto/dhcpv6.sh", "v6"),
-    ];
-    let dhcp_scripts = dhcp_paths.map(|(path, version)| {
-        let source = fs::read_to_string(Path::new(rom).join(path))?;
-        let body = if version == "v6" {
-            dhcp_v6_setup_stage::patch(&source)?
-        } else {
-            dhcp_v4_setup_stage::patch(&source)?
-        };
-        let provider = if version == "v6" { "dhcpv6" } else { "dhcp" };
-        Ok::<_, io::Error>((path, dhcp_lifecycle_stage::patch(&body, provider)?))
-    });
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
@@ -188,12 +170,8 @@ fn main() -> io::Result<()> {
     let functions_path = out.join("lib/functions.sh");
     fs::write(&functions_path, functions)?;
     fs::set_permissions(functions_path, fs::Permissions::from_mode(0o644))?;
-    fs::create_dir_all(out.join("lib/netifd/proto"))?;
+    dhcp_provider_stage::link(out, &out.join(PROGRAM.trim_start_matches('/')))?;
     emit("/lib/netifd/proto/ppp.sh", ppp.as_bytes())?;
-    for script in dhcp_scripts {
-        let (path, body) = script?;
-        emit(path, body.as_bytes())?;
-    }
     fs::create_dir_all(out.join("etc/uci-defaults"))?;
     for (name, action) in [
         ("11_network-migrate-bridges", "--bridge-default"),
