@@ -87,6 +87,45 @@ const PREFIX_AND_SEARCH: [(&str, &str); 7] = [
 ];
 const INACTIVE_SEARCH: &str = r#"__network_ifstatus "$1" "$2" ".inactive['dns-search'][*]""#;
 
+const GATEWAY4: &str = r#".route[@.target='0.0.0.0' && !@.table].nexthop"#;
+const GATEWAY6: &str = r#".route[@.target='::' && !@.table].nexthop"#;
+
+const WAN_ORIGINAL: &str = r#"__network_wan()
+{
+	__network_ifstatus "$1" "" \
+		"[@.route[@.target='$2' && !@.table]].interface" "" 1 && \
+			return 0
+
+	[ "$3" = 1 -o "$3" = "true" ] && \
+		__network_ifstatus "$1" "" \
+			"[@.inactive.route[@.target='$2' && !@.table]].interface" "" 1
+}
+
+# find the logical interface which holds the current IPv4 default route
+# 1: destination variable
+# 2: consider inactive default routes if "true" (optional)
+network_find_wan() { __network_wan "$1" "0.0.0.0" "$2"; }
+
+# find the logical interface which holds the current IPv6 default route
+# 1: destination variable
+# 2: consider inactive default routes if "true" (optional)
+network_find_wan6() { __network_wan "$1" "::" "$2"; }"#;
+const WAN_NATIVE: &str = r#"# find the logical interface which holds the current IPv4 default route
+# 1: destination variable
+# 2: consider inactive default routes if "true" (optional)
+network_find_wan() {
+	__network_read_field "$1" "" wan4 && return 0
+	[ "$2" = 1 -o "$2" = true ] && __network_read_field "$1" "" inactive-wan4
+}
+
+# find the logical interface which holds the current IPv6 default route
+# 1: destination variable
+# 2: consider inactive default routes if "true" (optional)
+network_find_wan6() {
+	__network_read_field "$1" "" wan6 && return 0
+	[ "$2" = 1 -o "$2" = true ] && __network_read_field "$1" "" inactive-wan6
+}"#;
+
 fn old(name: &str, field: &str) -> String {
     let body = match field {
         "ipv4-address" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0].address";"#,
@@ -136,6 +175,23 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
         let wrapper = format!(r#"__network_read_field "$1" "$2" "{field}""#);
         shell = shell.replacen(old, &wrapper, 1);
     }
+    for (selector, active, inactive) in [
+        (GATEWAY4, "gateway4", "inactive-gateway4"),
+        (GATEWAY6, "gateway6", "inactive-gateway6"),
+    ] {
+        for (prefix, field) in [("", active), (".inactive", inactive)] {
+            let previous = format!(r#"__network_ifstatus "$1" "$2" "{prefix}{selector}" "" 1"#);
+            let native = format!(r#"__network_read_field "$1" "$2" "{field}""#);
+            if shell.matches(&previous).count() != 1 {
+                return Err(Error::other(format!("unexpected network.sh {field} query")));
+            }
+            shell = shell.replacen(&previous, &native, 1);
+        }
+    }
+    if shell.matches(WAN_ORIGINAL).count() != 1 {
+        return Err(Error::other("unexpected network.sh WAN selection"));
+    }
+    shell = shell.replacen(WAN_ORIGINAL, WAN_NATIVE, 1);
     if shell.matches(DNS_ORIGINAL).count() != 1 {
         return Err(Error::other("unexpected network.sh DNS server query"));
     }
@@ -156,8 +212,17 @@ mod tests {
         let cache = "\t# fetch once";
         let originals = QUERIES.map(|(name, field)| old(name, field)).join("\n");
         let additional = PREFIX_AND_SEARCH.map(|(old, _)| old).join("\n");
+        let gateway = [GATEWAY4, GATEWAY6]
+            .into_iter()
+            .flat_map(|selector| {
+                ["", ".inactive"].map(|prefix| {
+                    format!(r#"__network_ifstatus "$1" "$2" "{prefix}{selector}" "" 1"#)
+                })
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         let input = format!(
-            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\nafter\n"
+            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\n{gateway}\n{WAN_ORIGINAL}\nafter\n"
         );
         let output = patch(&input).unwrap();
         assert_eq!(output.matches(cache).count(), 1);
@@ -186,6 +251,16 @@ mod tests {
         );
         assert!(output.contains(DNS_NATIVE));
         assert!(output.contains(UP_NATIVE));
+        assert!(output.contains(WAN_NATIVE));
+        assert!(!output.contains(WAN_ORIGINAL));
+        for name in [
+            "gateway4",
+            "gateway6",
+            "inactive-gateway4",
+            "inactive-gateway6",
+        ] {
+            assert!(output.contains(&format!(r#"__network_read_field "$1" "$2" "{name}""#)));
+        }
         for (old, field) in PREFIX_AND_SEARCH
             .into_iter()
             .chain([(INACTIVE_SEARCH, "inactive-dns-search")])

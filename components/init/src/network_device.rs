@@ -27,6 +27,62 @@ pub enum Field {
     Ipv4Addresses,
     Ipv6Addresses,
     DelegatedIpv6Addresses,
+    Route(RouteQuery),
+}
+
+#[derive(Clone, Copy)]
+pub struct RouteQuery {
+    // All four public helpers have fixed target and scope; user input is
+    // never formatted into a route condition.
+    target: &'static [u8],
+    inactive: bool,
+    kind: RouteResult,
+}
+
+#[derive(Clone, Copy)]
+enum RouteResult {
+    Gateway,
+    Interface,
+}
+
+impl RouteQuery {
+    fn field(ipv6: bool, inactive: bool, kind: RouteResult) -> Field {
+        let target = if ipv6 { b"::".as_slice() } else { b"0.0.0.0" };
+        Field::Route(Self {
+            target,
+            inactive,
+            kind,
+        })
+    }
+
+    fn routes(self, status: &Json) -> impl Iterator<Item = &Json> {
+        let owner = if self.inactive {
+            status.get("inactive")
+        } else {
+            Some(status)
+        };
+        nodes(owner.and_then(|owner| owner.get("route"))).filter(move |route| {
+            route.get("target").and_then(Json::as_bytes) == Some(self.target)
+                && matches!(route.get("table"), None | Some(Json::Null))
+        })
+    }
+
+    fn lookup<'a>(self, statuses: &'a Json, interface: &[u8]) -> Option<&'a Json> {
+        match self.kind {
+            RouteResult::Gateway if interface.is_empty() => {
+                self.routes(statuses).find_map(|route| route.get("nexthop"))
+            }
+            RouteResult::Gateway => nodes(Some(statuses))
+                .filter(|status| {
+                    status.get("interface").and_then(Json::as_bytes) == Some(interface)
+                })
+                .find_map(|status| self.routes(status).find_map(|route| route.get("nexthop"))),
+            RouteResult::Interface => nodes(Some(statuses)).find_map(|status| {
+                self.routes(status).next()?;
+                status.get("interface")
+            }),
+        }
+    }
 }
 
 impl Field {
@@ -53,6 +109,14 @@ impl Field {
             b"ipv4-addresses" => Some(Self::Ipv4Addresses),
             b"ipv6-addresses" => Some(Self::Ipv6Addresses),
             b"delegated-ipv6-addresses" => Some(Self::DelegatedIpv6Addresses),
+            b"gateway4" => Some(RouteQuery::field(false, false, RouteResult::Gateway)),
+            b"inactive-gateway4" => Some(RouteQuery::field(false, true, RouteResult::Gateway)),
+            b"gateway6" => Some(RouteQuery::field(true, false, RouteResult::Gateway)),
+            b"inactive-gateway6" => Some(RouteQuery::field(true, true, RouteResult::Gateway)),
+            b"wan4" => Some(RouteQuery::field(false, false, RouteResult::Interface)),
+            b"inactive-wan4" => Some(RouteQuery::field(false, true, RouteResult::Interface)),
+            b"wan6" => Some(RouteQuery::field(true, false, RouteResult::Interface)),
+            b"inactive-wan6" => Some(RouteQuery::field(true, true, RouteResult::Interface)),
             _ => None,
         }
     }
@@ -65,6 +129,7 @@ impl Field {
             Self::Up => "up",
             Self::Uptime => "uptime",
             Self::Metric => "metric",
+            Self::Route(_) => unreachable!("route queries traverse the snapshot"),
             Self::DnsServers
             | Self::InactiveDnsServers
             | Self::DnsSearch
@@ -146,12 +211,17 @@ fn first(records: Option<&Json>) -> Option<&Json> {
     records?.as_array()?.first()
 }
 
-fn wildcard(value: Option<&Json>, mut emit: impl FnMut(&Json)) {
-    match value {
-        Some(Json::Array(values)) => values.iter().for_each(emit),
-        Some(Json::Object(values)) => values.iter().for_each(|(_, value)| emit(value)),
-        _ => {}
-    }
+fn nodes(value: Option<&Json>) -> impl Iterator<Item = &Json> {
+    let (array, object) = match value {
+        Some(Json::Array(values)) => (values.as_slice(), [].as_slice()),
+        Some(Json::Object(values)) => ([].as_slice(), values.as_slice()),
+        _ => ([].as_slice(), [].as_slice()),
+    };
+    array.iter().chain(object.iter().map(|(_, value)| value))
+}
+
+fn wildcard(value: Option<&Json>, emit: impl FnMut(&Json)) {
+    nodes(value).for_each(emit);
 }
 
 struct Output {
@@ -224,7 +294,11 @@ fn lookup(snapshot: &[u8], interface: &[u8], field: Field) -> Result<Option<Vec<
         tokens: 0,
         bytes: Vec::new(),
     };
-    if interface.is_empty() {
+    if let Field::Route(query) = field {
+        if let Some(value) = query.lookup(statuses, interface) {
+            output.value(value);
+        }
+    } else if interface.is_empty() {
         field.emit(statuses, &mut output);
     } else if let Some(statuses) = statuses.as_array() {
         for status in statuses {
@@ -470,6 +544,32 @@ mod tests {
                 expected.map(|value| value.as_bytes().to_vec())
             );
         }
+    }
+
+    #[test]
+    fn captured_route_predicates_first_match_and_inactive_scopes() {
+        let route = |row, key: &[u8], expected: Option<&str>| {
+            assert_eq!(
+                lookup(row, b"a", Field::parse(key).unwrap()).unwrap(),
+                expected.map(|value| value.as_bytes().to_vec())
+            );
+        };
+        let no_routes = br#"{"interface":[{"interface":"a","route":[{"target":"0.0.0.0","table":false,"nexthop":"skip"},{"target":"0.0.0.0","table":0,"nexthop":"skip"},{"target":"0.0.0.0","table":"","nexthop":"skip"},{"target":"0.0.0.0","table":[],"nexthop":"skip"},{"target":"0.0.0.0","table":{},"nexthop":"skip"}],"inactive":{"route":[{"target":"0.0.0.0","nexthop":"192.0.2.1"}]}},{"interface":"b","route":[{"target":"::","nexthop":"fe80::1"}]}]}"#.as_slice();
+        route(no_routes, b"gateway4", None);
+        route(no_routes, b"inactive-gateway4", Some("192.0.2.1"));
+        route(no_routes, b"gateway6", None);
+        route(no_routes, b"wan4", None);
+        route(no_routes, b"inactive-wan4", Some("a"));
+        route(no_routes, b"wan6", Some("b"));
+        let named = br#"{"interface":[{"interface":"a","route":[{"target":"0.0.0.0"},{"target":"0.0.0.0","table":null,"nexthop":""},{"target":"0.0.0.0","nexthop":"too-late"},{"target":"::","nexthop":null},{"target":"::","nexthop":"too-late"}]},{"interface":"a","route":[{"target":"0.0.0.0","nexthop":"duplicate"}]}]}"#.as_slice();
+        route(named, b"gateway4", Some(""));
+        route(named, b"gateway6", Some(""));
+        let without_hop = br#"{"interface":[{"interface":"a","route":[{"target":"0.0.0.0"}]},{"interface":"b","route":[{"target":"0.0.0.0","nexthop":"192.0.2.1"}]}]}"#.as_slice();
+        route(without_hop, b"gateway4", None);
+        route(without_hop, b"wan4", Some("a"));
+        let object_route = br#"{"interface":[{"interface":"a","route":{"entry":{"target":"0.0.0.0","netmask":24,"nexthop":"192.0.2.9"}}}]}"#.as_slice();
+        route(object_route, b"gateway4", Some("192.0.2.9"));
+        route(object_route, b"wan4", Some("a"));
     }
 
     #[test]
