@@ -19,7 +19,11 @@ metadata() {
     echo "taint $taint"
     echo "boot ${boot%% *}"
     modules=/lib/modules/$release
-    for component in /sys/kernel/notes "$modules/mt76.ko" "$modules/mt76-connac-lib.ko" "$modules/mt7915e.ko"; do
+    dt=/sys/firmware/devicetree/base
+    set -- "$dt/model" "$dt/chosen/bootargs-append" "$dt"/soc/*/mdio-bus/switch@1f/status
+    for component in /sys/kernel/notes "$modules/mt76.ko" "$modules/mt76-connac-lib.ko" "$modules/mt7915e.ko" \
+        /lib/firmware/mediatek/mt7981_wo.bin /lib/firmware/mediatek/mt7981_wa.bin \
+        /lib/firmware/mediatek/mt7981_wm.bin /lib/firmware/mediatek/mt7981_rom_patch.bin "$@"; do
         if [ -r "$component" ]; then
             hash=$(sha256sum "$component")
             printf '%s %s\n' "${component##*/}" "${hash%% *}"

@@ -11,6 +11,11 @@ import tarfile
 import zlib
 
 BOARD = 'xiaomi_mi-router-ax3000t'
+# v0.4.1 stock-layout AN8855, pinned in docs/RUNBOOK_AX3000T_RECOVERY.md.
+RELEASE = 'e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38'
+RELEASE_DTB = '5ebbe0671eabe9b16f08573a6bc26192d7552e7447aadbc4c8a090c5b2ee1f3f'
+# SHA-256 of /sys/kernel/notes for this exact release. Checked on every guest boot.
+RELEASE_NOTES = 'acc467d62f660d85139c8980c7cc4010de94d9d2b29d56e962bd635e5afd28a5'
 COMPATIBLE = BOARD.replace('_', ',')
 
 
@@ -50,14 +55,12 @@ def unpack_fit(out):
     for prop in ('load', 'entry'):
         check(get(fit, '/images/kernel-1', prop, 'x'), '48000000', prop)
     check(get(out / 'fdt-1', '/', 'compatible').split()[0], COMPATIBLE, 'DTB')
+    check(digest(out / 'fdt-1'), RELEASE_DTB, 'AN8855 DTB')
     (out / 'Image').write_bytes(lzma.decompress((out / 'kernel-1').read_bytes(), format=lzma.FORMAT_ALONE))
 
 
-def main(tree, out, ops):
+def unpack(host, image, out):
     out.mkdir()
-    host = tree / 'staging_dir/host/bin'
-    prefix = tree / 'bin/targets/mediatek/filogic' / f'openwrt-mediatek-filogic-{BOARD}'
-    image = Path(f'{prefix}-squashfs-sysupgrade.bin')
     meta = json.loads(subprocess.check_output([host / 'fwtool', '-i', '/dev/stdout', image]))
     check(meta['supported_devices'], [COMPATIBLE], 'supported devices')
     for key, value in [('version', '25.12.6'), ('target', 'mediatek/filogic'), ('board', BOARD)]:
@@ -69,6 +72,49 @@ def main(tree, out, ops):
         for part in ('kernel', 'root'):
             (out / part).write_bytes(tar.extractfile(f'{base}/{part}').read())
     unpack_fit(out)
+    root = out / 'fs'
+    subprocess.run([host / 'unsquashfs4', '-no-progress', '-d', root, out / 'root',
+                    'bin/busybox', 'lib', 'usr/lib', 'usr/sbin/nft', 'etc/modules.d/mt7915e'], check=True)
+    check((root / 'etc/modules.d/mt7915e').read_text().strip(), 'mt7915e', 'autoload')
+    for file in [image, out / 'Image', out / 'fdt-1', root / 'usr/sbin/nft',
+                 *sorted(root.glob('lib/firmware/mediatek/mt7981_*.bin'))]:
+        print(digest(file), file.name)
+
+
+def write_identity(image, out, notes):
+    modules = out / 'fs/lib/modules/6.12.112'
+    files = {'notes': notes}
+    for name in ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko'):
+        files[name] = digest(modules / name)
+    for name in ('wo', 'wm', 'wa', 'rom_patch'):
+        file = out / 'fs/lib/firmware/mediatek' / f'mt7981_{name}.bin'
+        files[file.name] = digest(file)
+    # Compare selected raw properties including the trailing NUL. Bootloader
+    # edits to e.g. memory and chosen/bootargs preclude hashing a live DTB.
+    dtb = out / 'fdt-1'
+    switch = get(dtb, '/__symbols__', 'switch')
+    board = out / 'board'
+    board.mkdir()
+    for node, key in [('/', 'model'), ('/chosen', 'bootargs-append'), (switch, 'status')]:
+        raw = get(dtb, node, key, 'bx')
+        file = board / key
+        file.write_bytes(bytes(int(x, 16) for x in raw.split()))
+        files[key] = digest(file)
+    identity = dict(image=digest(image), kernel='6.12.112', files=files)
+    (out / 'identity.json').write_text(json.dumps(identity, indent=2) + '\n')
+
+
+def main(tree, out, ops, release=None):
+    host = tree / 'staging_dir/host/bin'
+    if ops == 'release':
+        image = Path(release)
+        check(digest(image), RELEASE, 'v0.4.1')
+        unpack(host, image, out)
+        write_identity(image, out, RELEASE_NOTES)
+        return
+    prefix = tree / 'bin/targets/mediatek/filogic' / f'openwrt-mediatek-filogic-{BOARD}'
+    image = Path(f'{prefix}-squashfs-sysupgrade.bin')
+    unpack(host, image, out)
     build, = tree.glob('build_dir/target-*/linux-mediatek_filogic')
     elf = build / 'vmlinux.debug'
     objcopy, = tree.glob('staging_dir/toolchain-*/bin/aarch64-openwrt-linux-musl-objcopy')
@@ -89,29 +135,20 @@ def main(tree, out, ops):
     check([s for s in manifest if s.startswith('kernel - ')], [f'kernel - 6.12.112~{abi}-r1'], 'ABI')
     (out / 'packages').write_text('\n'.join(s for s in manifest if not s.startswith('kernel - ')))
     root = out / 'fs'
-    subprocess.run([host / 'unsquashfs4', '-no-progress', '-d', root, out / 'root',
-                    'bin/busybox', 'lib', 'usr/lib', 'usr/sbin/nft', 'etc/modules.d/mt7915e'], check=True)
-    check((root / 'etc/modules.d/mt7915e').read_text().strip(), 'mt7915e', 'autoload')
     for name in ('wo', 'wm', 'wa', 'rom_patch'):
         path = f'lib/firmware/mediatek/mt7981_{name}.bin'
         pattern = 'linux-firmware-*/ipkg-*/mt7981-wo-firmware' if name == 'wo' else \
                   'linux-mediatek_filogic/mt76-*/ipkg-*/kmod-mt7981-firmware'
         source, = build.parent.glob(f'{pattern}/{path}')
         check(digest(root / path), digest(source), path)
-    for file in [image, out / 'Image', out / 'fdt-1', root / 'usr/sbin/nft',
-                 *sorted(root.glob('lib/firmware/mediatek/mt7981_*.bin'))]:
-        print(digest(file), file.name)
     # Same bytes exposed by Linux ksysfs.c via /sys/kernel/notes.
     notes = out / 'notes'
     subprocess.run([objcopy, '-j', '.notes', '-O', 'binary', elf, notes], check=True)
     if not notes.stat().st_size:
         raise SystemExit('missing kernel notes')
-    modules = root / 'lib/modules/6.12.112'
-    files = [notes, *(modules / name for name in ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko'))]
-    identity = dict(image=digest(image), kernel='6.12.112', files={f.name: digest(f) for f in files})
-    (out / 'identity.json').write_text(json.dumps(identity, indent=2) + '\n')
+    write_identity(image, out, digest(notes))
     print('WED-IMAGE-PASS', ops)
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    main(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])

@@ -6,7 +6,9 @@ import re
 from statistics import linear_regression, median
 
 CAPACITY = ("tx_tokens", "rx_bm_slots", "rx_init_tail", "rx0_slots", "rx1_slots")
-BUILD_IDS = ("notes", "mt76.ko", "mt76-connac-lib.ko", "mt7915e.ko")
+BUILD_IDS = ("notes", "mt76.ko", "mt76-connac-lib.ko", "mt7915e.ko",
+             "mt7981_wo.bin", "mt7981_wa.bin", "mt7981_wm.bin", "mt7981_rom_patch.bin",
+             "model", "bootargs-append", "status")
 MEMINFO = ("MemFree", "Slab", "SUnreclaim", "Cached", "AnonPages", "Shmem",
            "VmallocUsed", "KernelStack", "PageTables")
 RX_RING_REGS = ("WPDMA_RX0_CNT", "WPDMA_RX1_CNT",

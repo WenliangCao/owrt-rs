@@ -62,5 +62,7 @@ case $mode in
         ;;
     *) exit 2 ;;
 esac
+# Apply the release AN8855 and console changes before OpenWrt builds the FIT.
+patch --batch -F0 -p1 < "$root/board.patch"
 cp "$stage"/patches/*.patch "$radio/"
 echo "Staged AX3000T $mode"

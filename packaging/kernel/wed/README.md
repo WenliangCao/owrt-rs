@@ -10,7 +10,7 @@
 
 ## 复现
 
-在 Oracle 或 ARM64 CI 的仓库根目录运行。需要仓库指定的 Cargo、Rust 1.100.1 与 `aarch64-unknown-none-softfloat` 标准库目标，另需 OpenWrt 构建依赖、静态 libc、ASan、UBSan、liburcu-dev、dtc、QEMU ARM64、Python 3、curl 和 zstd。产品测试需要 `dumpimage`（u-boot-tools），使用镜像自带的 `nft` 和 musl。给三套独立工具链、源码和诊断内核预留足够空间。使用无空格的私有空目录，保留日志与产物。
+在 Oracle 或 ARM64 CI 的仓库根目录运行。需要仓库指定的 Cargo、Rust 1.100.1 与 `aarch64-unknown-none-softfloat` 标准库目标，另需 OpenWrt 构建依赖、静态 libc、ASan、UBSan、liburcu-dev、dtc（含 fdtput 与 fdtget）、QEMU ARM64、Python 3、curl 和 zstd。产品测试需要 `dumpimage`（u-boot-tools），使用镜像自带的 `nft` 和 musl。给三套独立工具链、源码和诊断内核预留足够空间。使用无空格的私有空目录，保留日志与产物。
 
 ```bash
 set -euo pipefail
@@ -30,13 +30,15 @@ echo "$work"
 
 [镜像检查](tests/integration/image.py)核对板型、版本、FIT、DTB、压缩文件系统、四个无线固件和内核 ABI。`target/install` 可能用 initramfs 覆盖 Linux 构建目录的 `Image`。测试从 `sysupgrade` 解出普通内核，要求它与 OpenWrt 保存的 `Image` 和从 `vmlinux.debug` 生成的裸二进制一致。对照组之间核对配置、包版本（单列 kernel ABI）、设备树、固件及选定的用户空间文件。每组的 16 个测试模块都与打包目录和 APK 哈希比对。
 
-已有三组构建时可独立复验。每组分别拒绝另外两组的无线前端与 Connac 模块，共六个方向。每次启动要求一次 `WED-MODULES-PASS` 和各三次 `WED-FLOWTABLE-PASS`、`WED-TC-PASS`、`WED-NETNS-PASS`，覆盖软件及请求卸载的流表、多端口绑定回滚、注销与跨命名空间并发。每次启动在六个流表窗口运行镜像内的 BusyBox 和台架采样脚本，要求内核 notes 和三个模块的摘要匹配本组、拒绝另一组。最终应输出 `WED-IMAGE-BOOT-PASS`。`cross.sh` 将三个清单写入 `$work/products/identities/`。独立运行时可指定新的输出目录。
+已有三组构建时可独立复验。每组分别拒绝另外两组的无线前端与 Connac 模块，共六个方向。每次启动要求一次 `WED-MODULES-PASS` 和各三次 `WED-FLOWTABLE-PASS`、`WED-TC-PASS`、`WED-NETNS-PASS`，覆盖软件及请求卸载的流表、多端口绑定回滚、注销与跨命名空间并发。每次启动在六个流表窗口运行镜像内的 BusyBox 和台架采样脚本，要求内核 notes、三个模块、四份无线固件和三项设备树属性的摘要匹配本组、拒绝另一组。最终应输出 `WED-IMAGE-BOOT-PASS`。`cross.sh` 将三个清单写入 `$work/products/identities/`。独立运行时可指定新的输出目录。
 
 ```bash
 WED_IDENTITIES="$work/replay-identities" "$wed/tests/integration/product-boot.sh" "$work/products"/{c,rust,compact}
 ```
 
-测试使用 QEMU virt 设备树和临时 initramfs，内核、模块、`nft` 及运行库来自对应镜像。不会运行板级引导器、启动 OpenWrt 服务或挂载真实闪存。
+如需同时复验发布基线，给上面的命令添加 `WED_RELEASE="$RELEASE_BIN"`，指向[救援手册](../../../docs/RUNBOOK_AX3000T_RECOVERY.md)所列 v0.4.1 原厂布局 AN8855 镜像的绝对路径。额外启动一次发布版，只加载原包模块，运行三轮装卸与六次流表采样，写出 `release.json`。发布版不加载 TC 测试模块，也不做模块混装。三组重建镜像均校验与发布版相同的 DTB 摘要。提供发布镜像时另逐一比对无线固件。
+
+测试使用 QEMU virt 设备树和临时 initramfs。`model`、`bootargs-append` 和交换机 `status` 来自 FIT，放在单独的 `/board` 目录供采样脚本读取。此步骤只验证属性字节和解析。内核、模块、`nft` 及运行库来自对应镜像。不会运行板级引导器、启动 OpenWrt 服务或挂载真实闪存。
 
 QEMU 使用虚拟 CPU 和 Linux 内存管理。硬件寄存器、无线收发和固件应答由夹具提供，产品内核启动时没有无线设备。分别查看[启动与 IRQ](../../../docs/reviews/wed/hw.md)、[DMA](../../../docs/reviews/wed/dma.md)、[WO](../../../docs/reviews/wed/wo.md)、[恢复](../../../docs/reviews/wed/reset.md)及[诊断](../../../docs/reviews/wed/debug.md)的观测范围。
 

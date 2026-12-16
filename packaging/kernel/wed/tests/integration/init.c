@@ -125,7 +125,7 @@ static void observe(void)
 	CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
 }
 
-static void flowtables(void)
+static void flowtables(int release)
 {
 	for (int hw = SOFTWARE; hw <= OFFLOAD; hw++) {
 		nft(hw ? "add table inet fw4; add flowtable inet fw4 ft { hook ingress priority 0; devices = { lo }; flags offload; }" :
@@ -137,6 +137,10 @@ static void flowtables(void)
 		observe();
 		puts("WED-OBSERVE-END");
 		nft("delete table inet fw4", ACCEPT);
+	}
+	if (release) {
+		puts("WED-FLOWTABLE-PASS");
+		return;
 	}
 	/* Compare C and Rust in the same bind. Reverse teardown for the
 	 * second table, so NETDEV_UNREGISTER must unbind each callback. */
@@ -197,6 +201,7 @@ static void check_modules(int round, int loaded)
 int main(void)
 {
 	int i, round;
+	int release = !access("/release", F_OK);
 
 	CHECK(getpid() == 1);
 	/* The unmodified Filogic kernel has no PL011 console. */
@@ -215,7 +220,7 @@ int main(void)
 	CHECK(fallback >= 0 && write(fallback, "1", 1) == 1 && !close(fallback));
 	for (round = 0; round < 3; round++) {
 		for (i = 0; i < COUNT; i++) {
-			if (!round && i == 3) {
+			if (!release && !round && i == 3) {
 				/* A matching stack from the other build must fail
 				 * at the kernel ops import, even with stripped modules. */
 				puts("WED-ABI-BEGIN");
@@ -226,7 +231,7 @@ int main(void)
 				unload("mt76");
 				puts("WED-ABI-END");
 			}
-			if (!round && i == 4) {
+			if (!release && !round && i == 4) {
 				puts("WED-ABI-BEGIN");
 				load("other_connac", ENOENT);
 				puts("WED-ABI-END");
@@ -235,7 +240,7 @@ int main(void)
 		}
 		check_modules(round, 1);
 #ifdef WED_PRODUCT
-		flowtables();
+		flowtables(release);
 #endif
 		while (i--)
 			unload(modules[i]);

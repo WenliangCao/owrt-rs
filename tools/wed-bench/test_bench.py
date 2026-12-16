@@ -366,6 +366,10 @@ class Replay(unittest.TestCase):
 def fixture(root, script, active):
     for file, data in {
         "sys/kernel/notes": "notes",
+        "dt/model": "model",
+        "dt/chosen/bootargs-append": "bootargs-append",
+        "dt/soc/fixture/mdio-bus/switch@1f/status": "status",
+        **{f"lib/firmware/mediatek/{name}": name for name in BUILD_IDS if name.endswith(".bin")},
         **{f"lib/modules/6.12.112/{name}": name for name in BUILD_IDS if name.endswith(".ko")},
         "sys/module/mt7915e/parameters/wed_enable": "Y" if active else "N",
         "sys/kernel/debug/wed0/txinfo": "WED_WDMA_RX_MIB(0)     000000a1\nWED_RING_TX(0) BASE 45abcdef" if active else "",
@@ -387,6 +391,7 @@ def fixture(root, script, active):
         path.write_text(data + "\n")
     script = script.replace("/sys/kernel/debug/", f"{root}/sys/kernel/debug/").replace("/sys/module/", f"{root}/sys/module/")
     script = script.replace("/sys/kernel/notes", f"{root}/sys/kernel/notes").replace("/lib/modules/", f"{root}/lib/modules/")
+    script = script.replace("/sys/firmware/devicetree/base", f"{root}/dt").replace("/lib/firmware/", f"{root}/lib/firmware/")
     flags = "flags offload;" if active else ""
     return ("uname() { echo 6.12.112; }\n"
             "awk() { busybox awk \"$@\"; }\n"

@@ -13,7 +13,7 @@
 2. 固定 EDCA、A-MSDU 补丁和软件 flowtable，独立改变 WED/HFO，四格各约 4 分钟起。拆分常驻成本和硬件转发对队列的影响。保留开关读回与真实计数。`owrt-s4 on/off` 同时改变多个因素，无法独立归因。
 3. C 默认容量、Rust 等容量、Rust 实验容量依次成对测，先做 1 流与多流的双向和单向负载。单个 ABBA 块约 14 分钟外加部署时间。容量收益须能在稳定的吞吐、时延和硬件路径下重现。
 
-[产品客体测试](../../../packaging/kernel/wed/tests/integration/init.c)给出一个阴性对照。六次 ARM64 启动，每次三轮，每轮在仅有 `lo` 的客体中依次建立软件与请求硬件卸载的 `inet fw4 ft`，添加 TCP `flow add @ft` 转发规则，再读回流表并删除整张表。两种配置都成功，读回标志跟随请求。Linux 6.12.112 的 `nft_register_flowtable_net_hooks` 允许驱动绑定返回 `-EOPNOTSUPP`。即使没有 PPE，`flags offload` 也可以出现。实机必须独立确认数据流的绑定及硬件计数增量。
+[产品客体测试](../../../packaging/kernel/wed/tests/integration/init.c)给出一个阴性对照。三组重建内核共六次 ARM64 启动，另一次为 v0.4.1 发布内核。每次三轮，每轮在仅有 `lo` 的客体中依次建立软件与请求硬件卸载的 `inet fw4 ft`，添加 TCP `flow add @ft` 转发规则，再读回流表并删除整张表。两种配置都成功，读回标志跟随请求。Linux 6.12.112 的 `nft_register_flowtable_net_hooks` 允许驱动绑定返回 `-EOPNOTSUPP`。即使没有 PPE，`flags offload` 也可以出现。实机必须独立确认数据流的绑定及硬件计数增量。
 
 [TC 测试模块](../../../packaging/kernel/wed/tests/integration/tc.sh)把固定 C 源码和候选的绑定函数同时编入隔离客体的外部模块，注册三个临时端口。设备列表顺序可能随 `nft` 改变。按首次回调顺序分别接入 C、Rust，第三次返回 `-ENOSPC`，验证已有两次绑定均在重试前撤销。随后以同名建表，另建第二张表，共享两个端口。先删第一张表，再注销端口，最后删除第二张表。初始命名空间每轮每个实现必须各绑定和解绑三次。另建两个独立网络命名空间，分别在同名端口、同名表内调用 Rust 候选。绑定和解绑各用一个等待队列条件，要求两个命名空间同时进入 `ndo_setup_tc` 才放行，5 秒未到齐则失败。`WED-NETNS-PASS` 标记两个阶段均各到达两次。该用例覆盖 Linux 实际调用顺序和回调链表，未向端口发包，也没有模拟 PPE 命中。`tcf_block_bind` 自身回放失败时的链表摘除另由[生命周期测试](../../../packaging/kernel/wed/tests/lifecycle/mock.c)直接执行。
 
@@ -21,7 +21,7 @@
 
 使用同一台 MT7981B + AN8855、同一 STA、同一 WAN 直连有线 Linux 对端。控制地址与流量端点分离。管理端有独立有线救援通道。先做有线对照，排除端点吞吐、对端 CPU 或端口速率瓶颈。不要把 iperf3 终结在路由器，流量必须经过路由、flowtable 和 PPE。IPv4 允许 SNAT，IPv6 用无 NAT 原生路由。对端使用隔离网接口，限制测试端口只向 STA 开放。
 
-* A 组同时保留发布版 v0.4.1 和与候选同源、同配置、同工具链重建的 C 对照，分开比较。保存镜像、内核、DTB、mt76、mt7915e、WO 固件和配置的 SHA-256，记录启动身份及实际加载的模块。`--image` 是操作者核对后的镜像 SHA-256。`--identity` 指向独立构建清单。发流前和回放时核对镜像摘要、内核版本、`/sys/kernel/notes` 与已安装的 mt76、Connac、mt7915e 文件摘要，缺失或不一致时停止。清单随窗口保存，回放同时检查采样结束时的值。文件身份无法单独证明正在使用哪份模块，也无法识别采样之间短暂替换再恢复的文件。
+* A 组同时保留发布版 v0.4.1 和与候选同源、同配置、同工具链重建的 C 对照，分开比较。保存镜像、内核、DTB、mt76、mt7915e、WO 固件和配置的 SHA-256，记录启动身份及实际加载的模块。`--image` 是操作者核对后的镜像 SHA-256。`--identity` 指向独立构建清单。发流前和回放时核对镜像摘要、内核版本、`/sys/kernel/notes`、已安装的 mt76、Connac、mt7915e 和四份 MT7981 固件的文件摘要，并检查实时设备树中的机型、`chosen/bootargs-append` 和 MDIO `switch@1f/status`，缺失或不一致时停止。清单随窗口保存，回放同时检查采样结束时的值。文件身份无法单独证明正在使用哪份模块，也无法识别采样之间短暂替换再恢复的文件。
 * `--bed` 用不含私人信息的实验编号，绑定台架清单。锁定机型、内核配置、无线驱动补丁、P1l/EDCA、WMM、频段、信道/宽度、距离、RSSI 范围、关联站数、MTU、方向、pps、两端软件版本和环境温度范围。记录异常重连、MCS 漂移与干扰，不直接合并不同环境。清单和原始窗口保留在 `private/`。发布时仅提交脱敏统计。
 * 检查目标机已提供 `nft -s list flowtable inet fw4 ft`、`/sys/kernel/debug/{ppe0/bind,wed0/txinfo,wed0/rxinfo}`、`/proc/{stat,meminfo,buddyinfo}` 和带时间戳的 `dmesg`。使用 Python 3.11+、OpenSSH 和 iperf3 3.20，两端同版。采样器在一个 SSH 会话中读取状态，不落盘、不写开关、不加载驱动。不要在采样期间切换模块或重置设备。读取 PPE MIB 会触发内核读取硬件并累计计数，整个观察过程有 CPU 和内存开销。各组保持相同采样频率，并补跑无采样器的吞吐对照。
 

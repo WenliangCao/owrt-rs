@@ -95,59 +95,18 @@ IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 
 
 同配置 OpenWrt 25.12.6 的 C、等容量 Rust、缩容 Rust 三个 `vmlinux` 的 `size` 合计依次为 14,004,493、14,024,639、14,024,637 B。两档 Rust 的 `core.o` 均为 44,640 B text 和 4 B BSS，独立重编与 Kbuild 的 SHA-256 均为 `1ae2fa95ab8d3b1343697172a88dbe05518f5adc21aaad6c709b7549740f1400`。`checkstack.pl` 识别到的最大单帧是 `wed_debug_memory` 的 320 B。容量差异经 C 边界传入，两个 Rust 对象相同。以上记录对应 `3793c1653` 的驱动源码。移除 TC 全局链表后，两档内核的静态段合计比 `e20cbb715` 各减少 64 B。
 
-[解包复验](../../../packaging/kernel/wed/tests/integration/image.py)使用相同的 OpenWrt 配置和普通内核配置。2026-12-16 的构建记录如下。包大小包含填充与压缩，不能折算为运行时内存。三份镜像的设备树与四份 MT7981 固件逐字节相同。QEMU 从各自 FIT 中的内核启动，未使用板级设备树。重新构建时请使用当次的摘要。
+[解包复验](../../../packaging/kernel/wed/tests/integration/image.py)使用相同的 OpenWrt 配置和普通内核配置。2026-12-16 的构建记录如下。包大小包含填充与压缩，不能折算为运行时内存。三个重建组与 v0.4.1 的板级设备树和四份 MT7981 固件逐字节相同。打包时[仅对该板](../../../packaging/kernel/wed/board.patch)禁用额外的 MT7531 并追加 ` loglevel=4`，保留 `.upstream` 副本。解包后独立校验 DTB SHA-256 `5ebbe0671eabe9b16f08573a6bc26192d7552e7447aadbc4c8a090c5b2ee1f3f`。QEMU 从各自 FIT 中的内核启动，使用 virt 设备树。重新构建时请使用当次的镜像摘要。
 
 | 组别 | sysupgrade 字节 | sysupgrade SHA-256 |
 | --- | ---: | --- |
-| C | 9,062,688 | `ce5507b6674cbe5a79a8ec20a71d191019c8dc3881057e5b9d4a81d0ab93a57c` |
-| Rust 等容量 | 9,072,928 | `77e6aef6250cac93f40f7f67cc3054ca9ff5b1cc1dd4635d8ea3bf8b1e15ed9e` |
-| Rust 缩容和直接片段 | 9,072,928 | `095c131d7a106e26bd463deb71f64ca2c24988070ed50242bfa148121d685955` |
+| v0.4.1 发布版 | 14,571,808 | `e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38` |
+| 同源 C | 9,062,688 | `c1d84771a6f5ff382514161688be97f9550bd40aca1e2e1e2eb79707b45daf58` |
+| Rust 等容量 | 9,072,928 | `c12266efc99210f63430adaae50c1be7fbddf9d7249eef04d93944e2118a3863` |
+| Rust 缩容和直接片段 | 9,072,928 | `fa10b07cb761260e31f1ad689c82f023aa6e383d61b962bd0ada597ecf2d9ba4` |
 
-### WO 与 HFO 单列
+发布版保留原有内核配置和用户空间。其 `mt76`、`mt76_connac_lib`、`mt7915e` 装载后分别为 80、48、136 KiB。同源 C 是 84、52、140 KiB，共多 12 KiB。`mac80211` 和 `cfg80211` 也分别相差 36、16 KiB。发布版用于比较整机结果。隔离驱动差异时，以同源 C 为基准。
 
-设备树 `mt7981b.dtsi` 的 `wo-emi` 256 KiB 和 `wo-data` 2,304 KiB 合计 2.5 MiB，开机已 `no-map` 保留。WMCPU 的 1 MiB 属于无线固件。`request_firmware` 临时持有 2,454,304 B 的 AX3000T WO 文件，启动后释放引用。二者不能作为同一个常驻分配重复相加。
-
-[WO 评审](wo.md)的控制队列使用 4 KiB 基础页，正常 order-3 复合页为 32 KiB。原版每向 256 个片段，两份 24 B 软件项表共 12,288 B。Rust 首填 4 个 TX 和 256 个 RX，`State` 含队列表和应答等共 7,720 B，`wo_linux` 另计。ARM64 QEMU 中，正常分配按原版方式需 208 个基础页即 832 KiB，Rust 合并首填并按剩余槽数选择页阶，空闲 100 页即 400 KiB。遍历 1 到 255 条命令后紧接一次满载，Rust 峰值 196 页。强制 order-0 回退时，参考分配为 256 页，Rust 空闲 130 页、峰值 256 页。`wo_tx_mapped` 和 `wo_tx_peak` 记录映射数。同样的映射数在不同内存压力下占用不同页数，应同时测实际页数。
-
-产品客体每轮另装卸 10 个模块。`nf_flow_table`、`nf_flow_table_inet`、`nft_flow_offload` 分别为 32、12、12 KiB，其余 368 KiB 来自 `libcrc32c`、`nfnetlink`、IPv4/IPv6 defrag、conntrack、NAT 与 `nf_tables`。三套构建合计均为 424 KiB。模块文件逐一核对 APK 哈希。前 56 KiB 同时供软件 flowtable 使用，剩余依赖也供防火墙等功能共用。打开 `flags offload` 不能再把这些模块计作新增分配。模块大小不含流表和连接跟踪动态对象。
-
-`mtk_eth_soc.c` 的 `mt7981_data` 声明 2 个 PPE，`hash_offset=4` 并启用 accounting。`mtk_probe` 调用 `mtk_ppe_init`，在以太网初始化时已经申请以下资源。HFO 开关主要影响流量、动态流项和表的利用率。`struct mtk_flow_entry` 为 216 B，另有流表哈希对象和网络栈开销。
-
-| PPE 资源 | 单实例 | 两实例 |
-| --- | ---: | ---: |
-| FOE 表，16,384 × 96 B | 1,572,864 B | 3 MiB |
-| 硬件 MIB，16,384 × 16 B | 262,144 B | 512 KiB |
-| 软件 accounting，16,384 × 16 B | 262,144 B | 512 KiB |
-| 哈希链头，4,096 × 8 B | 32,768 B | 64 KiB |
-| `struct mtk_ppe`，含 `foe_check_time` | 32,992 B | 65,984 B |
-| 上述申请合计 | 2,162,912 B | 4,325,824 B，约 4.13 MiB |
-
-## 复现
-
-在 Oracle ARM64 的仓库根目录运行。`PAIR` 是 `tests/integration/prepare.sh`、`build.sh` 已完成的对照目录。`GUEST` 是源码树外的新目录，已有同配置测试内核可省去创建步骤。主机差分需要 `liburcu-dev`、ASan 与 UBSan，虚拟机需要 QEMU ARM64。两个夹具都校验原始输入文件 SHA-256。
-
-```sh
-wed=packaging/kernel/wed
-"$wed/tests/mt76/layout.sh" "$PAIR"
-"$wed/tests/mt76/run.sh" "$PAIR/linux" "$PAIR/mt76"
-"$wed/tests/qemu/kernel.sh" "$PAIR/linux" "$GUEST"
-"$wed/tests/mt76/qemu/run.sh" "$GUEST" "$PAIR/mt76"
-```
-
-[主机差分](../../../packaging/kernel/wed/tests/mt76/run.sh)用 Linux 自带的 IDR 测试构建，模拟页池和 DMA，比较三个实现的 BM 与两条无线数据环的描述符字节。`R ∈ {512,1024,1536}` 与 `N ∈ {4096,8192,12288}` 九组都通过，另测 128 种队列协商组合、混合回收、页和 IDR 分配失败及并发出队。[虚拟机测试](../../../packaging/kernel/wed/tests/mt76/qemu/run.sh)覆盖上表两档、单变量组合和关闭基线，启用 lockdep、DEBUG_VM、DEBUG_PAGEALLOC 与 DMA_API_DEBUG。两个测试都不模拟空口、PPE、实际 WFDMA 写入或 WO 到达时序。
-
-新增的虚拟机单变量测试使用同一生产 mt76 函数，只改变 `R` 或 `N`。保持 `N=12,288` 时，`R=1,536/1,024/512` 分别映射 7,680/7,168/6,656 个数据页。保持 `R=1,536` 时，`N=12,288/8,192/4,096` 分别映射 7,680/5,632/3,584 页。每项同时测试 coherent 与 non-coherent DMA，页池 `hold−release` 与 DMA debug 页映射数量一致。固定页尺寸 4 KiB 的页数差分别对应 `R` 的 2/4 MiB 和 `N` 的 8/16 MiB。双项缩容组合映射 2,560 页，相比基线少 5,120 页，即 20 MiB。页映射测量不覆盖设备吞吐、尾延迟、空口丢包和整机内存压力。
-
-从发布版源码和本地 overlay 复建三套产品并启动真实 OpenWrt 内核与打包模块的入口是 [integration/cross.sh](../../../packaging/kernel/wed/tests/integration/cross.sh)。它要求 ARM64 Oracle/CI、仓库要求的 Cargo、Rust 1.100.1、已由 `prepare.sh` 准备的 OpenWrt/Linux/mt76 对照树，以及有足够空间的独立输出目录。`--stage-only` 只验证生成的配置和补丁，无需执行编译。完整运行会分别构建 C 基线、等容量 Rust、512/4096 Rust 包，然后由 QEMU 检查实际内核启动、模块依赖与模块装卸。QEMU 没有 MT7981/WED 设备，这仍不是硬件替代验收。
-
-## 下一轮要裁决什么
-
-按[实机流程](qualification.md)单独取得授权并核实恢复路径后，先固定 HFO、EDCA、频段与负载，比较原版和等容量 Rust。接着只开 `--compact`，再分别改变 `--ring` 与 `--npkt`。`--ring 512 --npkt 4096` 是试验档。先看每档是否仍有 WED 与 PPE 双向增长、软件回退、尾时延或失包变化，再比较冷启动、负载、冷却与重复恢复。用诊断构建的分配追踪与 `wed0/memory` 交叉核对，避免把 BM 头尾差或 FIFO 水位当作在用令牌数。
-
-[既有实验](../../platform/mt7981b/optimization-opportunities.md#L528)曾在 2,048 个 TX 缓冲时降至约 86 Mbps，在 512 时死锁，因此保留 TX。若低 `N` 在高 PPS、弱信号、突发和多站时触及硬件反压，应独立加回 `N` 后复测。页池缓存的约 1 MiB 变化与等容量元数据节省都低于既有整机波动，需要先降低噪声或联合测量。没有等价实机结果前，不能把任一档称作下限。
-
-### 两条数据队列并发归还同一页的不同片段
-
-[ARM64 回归](../../../packaging/kernel/wed/tests/mt76/qemu/mock.c)用两个固定在不同 vCPU 的内核线程分别处理偶数和奇数 BM 项，让同一物理页的片段可经不同队列归还。每次完成前按 ID 查出预期指针，完成后检查返回值并立即补充队列。另一个队列可以抢先复用刚刚释放的 ID，因此只在两个线程都退出后检查整张 IDR。
-
-Oracle 双核 QEMU 的原版、修正版、直接片段版和丢弃片段复用实验版均通过。每版分别跑两种 DMA 一致性设置和 12,288、4,096 两档 BM，共 16 组、131,072 次并发完成。每条队列恢复到 `R−1` 项，ID 集合与首填相同，正常装卸后 DMA API 调试计数回到开始值。完成由夹具写入描述符，覆盖 Linux 页池与软件同步，无法证明硬件写回顺序。
+035d9729592d73ba38` |
+| 同源 C | 9,062,688 | `c1d84771a6f5ff382514161688be97f9550bd40aca1e2e1e2eb79707b45daf58` |
+| Rust 等容量 | 9,072,928 | `c12266efc99210f63430adaae50c1be7fbddf9d7249eef04d93944e2118a3863` |
+| Rust 缩容和直接片段 | 9,072,928 | `fa10b07cb761260e31f1ad689c82f023aa6e383d61b962bd0ada597ecf2d9ba4` |
