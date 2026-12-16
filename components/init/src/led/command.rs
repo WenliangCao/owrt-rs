@@ -47,21 +47,31 @@ pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<u8> {
     if std::env::var_os("IPKG_INSTROOT").is_some_and(|v| !v.is_empty()) {
         return Ok(1);
     }
+    let dir = std::env::var("UCI_CONFIG_DIR").ok();
+    let sections = load_system(dir.as_deref(), "/var/state")?;
+    set_brightness(
+        Path::new("/sys/class/leds"),
+        &sections,
+        &selector,
+        brightness,
+    )
+    .map(|found| u8::from(!found))
+}
+
+fn load_system(dir: Option<&str>, state: &str) -> io::Result<Vec<Section>> {
     let cancelled = AtomicBool::new(false);
     let mut ctx = Context::new();
     ctx.flags &= !FLAG_STRICT;
     ctx.set_io_budget(Duration::from_secs(5), &cancelled);
-    if let Ok(dir) = std::env::var("UCI_CONFIG_DIR")
-        && !dir.is_empty()
-    {
-        ctx.set_confdir(&dir);
+    if let Some(dir) = dir.filter(|s| !s.is_empty()) {
+        ctx.set_confdir(dir);
     }
-    if std::env::var_os("LOAD_STATE").is_some_and(|v| !v.is_empty()) {
-        delta::set_savedir(&mut ctx, "/var/state");
-    }
+    // functions.sh sets LOAD_STATE=1 when sourced, irrespective of the
+    // caller's environment. Keep the saved UCI state overlay after base.
+    delta::set_savedir(&mut ctx, state);
     let index = match file::load(&mut ctx, "system") {
         Ok(index) => index,
-        Err(owrt_uci::Error::NotFound) => return Ok(1),
+        Err(owrt_uci::Error::NotFound) => return Ok(Vec::new()),
         Err(e) => {
             return Err(Error::other(format!(
                 "unable to load system: {}",
@@ -69,14 +79,7 @@ pub(crate) fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             )));
         }
     };
-    let sections = &ctx.root[index].sections;
-    set_brightness(
-        Path::new("/sys/class/leds"),
-        sections,
-        &selector,
-        brightness,
-    )
-    .map(|found| u8::from(!found))
+    Ok(ctx.root.remove(index).sections)
 }
 
 #[cfg(test)]
@@ -84,6 +87,23 @@ mod tests {
     use super::*;
     use owrt_uci::{Opt, OptionValue};
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn alternate_configuration_still_loads_saved_state() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("owrt-led-uci-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let state = root.join("state");
+        fs::create_dir(&state)?;
+        fs::write(
+            root.join("system"),
+            "config led 'fixture'\n option sysfs 'front'\n",
+        )?;
+        fs::write(state.join("system"), "system.fixture.sysfs='rear'\n")?;
+        let sections = load_system(root.to_str(), state.to_str().unwrap())?;
+        assert_eq!(crate::config::get(sections.first(), "sysfs", ""), "rear");
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     #[test]
     fn only_first_matching_led_is_written() -> io::Result<()> {

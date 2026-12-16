@@ -20,7 +20,12 @@ brightness attribute. Existing attribute symlinks are rejected; normal
 sysfs LED class directory links are still allowed. No real LED, device
 tree, trigger, daemon or startup operation was exercised.
 
-The hosted Rust test uses ordinary files to check exact bytes, first
+A second baseline used the real functions.sh configuration loader and ARM
+UCI binaries with synthetic system files, checking five further calls per
+image for duplicate labels, direct id, non-LED section, and misses.
+functions.sh always enables the saved /var/state overlay.
+
+The hosted Rust tests use ordinary files to check exact bytes, first
 match, both selectors, untouched trigger/neighbour and fail-closed writes
 to a missing or symbolic-link attribute. Candidate staging does not
 change any default package or image. Actual target checks of the sysfs
