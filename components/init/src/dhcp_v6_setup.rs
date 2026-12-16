@@ -1,6 +1,6 @@
 //! Assemble each provider argument and environment assignment as one byte
 //! string. Only netifd may decide to start a client; this module never does.
-use crate::dhcp_setup::{self, add, append, each_string, scalar, serialize};
+use crate::dhcp_setup::{self, add, append, each_string, scalar};
 use crate::{dhcp_client_id, dhcp_oro, dhcp_prefix, proto_notify};
 use owrt_ubus::{BlobBuf, json::Json};
 use std::ffi::OsString;
@@ -142,7 +142,7 @@ fn dispatch(
         },
     );
     add(&mut env, b"INTERFACE=", interface);
-    Ok(notify(&serialize(interface, &argv, &env)?))
+    Ok(notify(&proto_notify::launch(interface, &argv, Some(&env))?))
 }
 
 pub fn run(argv: impl IntoIterator<Item = OsString>) -> io::Result<u8> {

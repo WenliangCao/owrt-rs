@@ -1,7 +1,7 @@
 //! Send structured DHCPv4 launch arguments through netifd; do not start a child.
 use crate::{
     dhcp_client_id,
-    dhcp_setup::{self, add, append, each_string, scalar, serialize},
+    dhcp_setup::{self, add, append, each_string, scalar},
     dhcp_vendor, proto_notify,
 };
 use owrt_ubus::BlobBuf;
@@ -147,7 +147,7 @@ fn dispatch(
         append(&mut env, b"IFACE6RD_DELEGATE=0");
     }
     add(&mut env, b"INTERFACE=", interface);
-    Ok(notify(&serialize(interface, &argv, &env)?))
+    Ok(notify(&proto_notify::launch(interface, &argv, Some(&env))?))
 }
 
 pub fn run(argv: impl IntoIterator<Item = OsString>) -> io::Result<u8> {

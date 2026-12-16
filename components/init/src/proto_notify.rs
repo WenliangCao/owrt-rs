@@ -1,5 +1,8 @@
 //! One bounded netifd provider notification. Never signal a process here.
-use owrt_ubus::{BlobBuf, Connection, conn, msg::status};
+use owrt_ubus::{
+    BlobBuf, Connection, conn,
+    msg::{MAX_MSGLEN, status},
+};
 use rustix::process::Signal;
 use std::io;
 use std::time::{Duration, Instant};
@@ -41,4 +44,36 @@ pub(super) fn send(protocol: &str, body: &BlobBuf) -> u8 {
         eprintln!("{protocol} notify_proto: {}", status::name(code));
     }
     u8::try_from(code).unwrap_or(1)
+}
+
+pub(super) fn launch(
+    interface: &[u8],
+    argv: &[Vec<u8>],
+    env: Option<&[Vec<u8>]>,
+) -> io::Result<BlobBuf> {
+    if interface.contains(&0) {
+        return Err(io::Error::other("NUL in provider interface"));
+    }
+    let mut body = BlobBuf::new();
+    body.msg_u32("action", 1);
+    for (name, values) in [Some(("command", argv)), env.map(|values| ("env", values))]
+        .into_iter()
+        .flatten()
+    {
+        let array = body.msg_open_array(name);
+        for value in values {
+            if value.contains(&0) {
+                return Err(io::Error::other("NUL in provider command or environment"));
+            }
+            body.msg_string_bytes("", value);
+        }
+        body.msg_close(array);
+    }
+    body.msg_string_bytes("interface", interface);
+    if body.payload().len() >= MAX_MSGLEN {
+        return Err(io::Error::other(
+            "provider launch request exceeds ubus limit",
+        ));
+    }
+    Ok(body)
 }

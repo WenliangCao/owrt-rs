@@ -1,9 +1,5 @@
 //! Value and wire helpers shared by DHCP external provider setup.
-use owrt_ubus::{
-    BlobBuf,
-    json::{self, Json},
-    msg::MAX_MSGLEN,
-};
+use owrt_ubus::json::{self, Json};
 use std::borrow::Cow;
 use std::io;
 
@@ -51,28 +47,4 @@ pub(super) fn add(values: &mut Vec<Vec<u8>>, prefix: &[u8], value: &[u8]) {
 
 pub(super) fn append(values: &mut Vec<Vec<u8>>, value: &[u8]) {
     values.push(value.to_vec());
-}
-
-pub(super) fn serialize(
-    interface: &[u8],
-    argv: &[Vec<u8>],
-    env: &[Vec<u8>],
-) -> io::Result<BlobBuf> {
-    let mut body = BlobBuf::new();
-    body.msg_u32("action", 1);
-    for (name, values) in [("command", argv), ("env", env)] {
-        let array = body.msg_open_array(name);
-        for value in values {
-            if value.contains(&0) {
-                return Err(io::Error::other("NUL in DHCPv6 command or environment"));
-            }
-            body.msg_string_bytes("", value);
-        }
-        body.msg_close(array);
-    }
-    body.msg_string_bytes("interface", interface);
-    if body.payload().len() >= MAX_MSGLEN {
-        return Err(io::Error::other("DHCPv6 setup request exceeds ubus limit"));
-    }
-    Ok(body)
 }

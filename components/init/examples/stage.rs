@@ -126,6 +126,8 @@ mod dhcp_provider_stage;
 mod iaid_stage;
 #[path = "../src/network_device_stage.rs"]
 mod network_device_stage;
+#[path = "../src/ppp_setup_stage.rs"]
+mod ppp_setup_stage;
 #[path = "../src/ppp_teardown_stage.rs"]
 mod ppp_teardown_stage;
 #[path = "../src/ppp_unnumbered_stage.rs"]
@@ -145,6 +147,7 @@ fn main() -> io::Result<()> {
         Path::new(rom).join("lib/netifd/proto/ppp.sh"),
     )?)?;
     let ppp = ppp_teardown_stage::patch(&ppp)?;
+    let ppp = ppp_setup_stage::patch(&ppp)?;
     let functions = dhcp_hex_stage::patch(&fs::read_to_string(
         Path::new(rom).join("lib/functions.sh"),
     )?)?;

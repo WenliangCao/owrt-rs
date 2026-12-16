@@ -35,6 +35,9 @@ mod network_device;
 mod network_device_stage;
 mod network_id_defaults;
 mod ntp;
+mod ppp_setup;
+#[cfg(test)]
+mod ppp_setup_stage;
 mod ppp_teardown;
 #[cfg(test)]
 mod ppp_teardown_stage;
@@ -275,6 +278,9 @@ fn run() -> io::Result<u8> {
             field,
             std::io::stdout().lock(),
         );
+    }
+    if script == ppp_setup::ACTION {
+        return ppp_setup::run(argv);
     }
     if script == ppp_teardown::ACTION {
         return ppp_teardown::run(argv);
