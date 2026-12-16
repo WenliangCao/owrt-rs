@@ -254,9 +254,10 @@ mod tests {
             recovery: false,
         };
         let mut html = String::new();
-        let rows =
-            Rows::new(parse(r#"{"g":{".type":"globals",".index":0,"tcp_l3mdev":"1"}}"#).unwrap())
-                .unwrap();
+        let rows = Rows::new(
+            parse(r#"{"g":{".type":"globals",".name":"g",".index":0,"tcp_l3mdev":"1"}}"#).unwrap(),
+        )
+        .unwrap();
         render(&mut html, &page, &rows, false, " disabled");
         for (key, checked) in [("tcp_l3mdev", true), ("udp_l3mdev", false)] {
             let id = format!("widget.cbid.network.g.{key}");
