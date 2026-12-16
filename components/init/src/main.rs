@@ -7,6 +7,9 @@ mod boot;
 mod bridge_default;
 mod catalog;
 mod config;
+mod dhcp_hex;
+#[cfg(test)]
+mod dhcp_hex_stage;
 mod dropbear;
 mod firewall;
 mod iaid;
@@ -272,6 +275,16 @@ fn run() -> io::Result<u8> {
             interface.as_bytes(),
             std::io::stdout().lock(),
         );
+    }
+    if script == dhcp_hex::ACTION {
+        use std::os::unix::ffi::OsStrExt as _;
+        let input = argv
+            .next()
+            .ok_or_else(|| Error::other("missing hexadecimal text"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected hexadecimal text argument"));
+        }
+        return dhcp_hex::run(input.as_bytes(), std::io::stdout().lock());
     }
     if script == iaid::ACTION {
         let name = argv

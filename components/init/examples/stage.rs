@@ -40,6 +40,7 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
     check("etc/uci-defaults/11_network-migrate-bridges")?;
     check("lib/functions/network.sh")?;
+    check("lib/functions.sh")?;
     check("lib/netifd/proto/ppp.sh")?;
     check("etc/uci-defaults/12_network-generate-ula")?;
     check("etc/uci-defaults/14_network-generate-duid")?;
@@ -115,6 +116,8 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     Ok(units)
 }
 
+#[path = "../src/dhcp_hex_stage.rs"]
+mod dhcp_hex_stage;
 #[path = "../src/iaid_stage.rs"]
 mod iaid_stage;
 #[path = "../src/network_device_stage.rs"]
@@ -138,6 +141,9 @@ fn main() -> io::Result<()> {
         Path::new(rom).join("lib/netifd/proto/ppp.sh"),
     )?)?;
     let ppp = ppp_teardown_stage::patch(&ppp)?;
+    let functions = dhcp_hex_stage::patch(&fs::read_to_string(
+        Path::new(rom).join("lib/functions.sh"),
+    )?)?;
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
@@ -157,6 +163,9 @@ fn main() -> io::Result<()> {
     let network_path = out.join("lib/functions/network.sh");
     fs::write(&network_path, network)?;
     fs::set_permissions(network_path, fs::Permissions::from_mode(0o644))?;
+    let functions_path = out.join("lib/functions.sh");
+    fs::write(&functions_path, functions)?;
+    fs::set_permissions(functions_path, fs::Permissions::from_mode(0o644))?;
     fs::create_dir_all(out.join("lib/netifd/proto"))?;
     emit("/lib/netifd/proto/ppp.sh", ppp.as_bytes())?;
     fs::create_dir_all(out.join("etc/uci-defaults"))?;
