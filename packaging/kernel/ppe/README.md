@@ -57,7 +57,8 @@ packaging/kernel/ppe/tests/check.sh /inputs/linux-6.12.112.tar.xz /inputs/openwr
 `tests/objects.sh "$K"` 和 `tests/linux/run.sh "$K"`。后者从原 C 和
 Rust 源码自行构建同一独立测试模块，在无磁盘、无网卡的 virt 来宾用真实
 AX3000T 发布内核运行；不是给主机执行的 `insmod`。可再将 `PPE_IMAGE`
-改为仓库 v0.4.1 对照。要核对 WED 组合，给 `tests/objects.sh` 传入
+改为仓库 v0.4.1 对照。要核对 WED 组合，给 `tests/objects.sh` 和
+`tests/linux/run.sh` 分别传入
 #84 已安装、PPE 尚未 stage 的全新树，并设置相应的 `PPE_LINUX`。
 普通 PR host-tests 不运行这些内核测试。
 

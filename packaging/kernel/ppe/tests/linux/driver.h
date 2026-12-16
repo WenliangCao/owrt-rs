@@ -51,11 +51,22 @@ static int lease(int i)
 	if (i < 0 || i >= 3 || lab_state.fault == 1)
 		return -ENODEV;
 	lab_state.acquired[i]++;
+#if PPE_WED_GENERATION_ID
+	return lab_state.generation << 2 | i;
+#else
 	return 0;
+#endif
 }
 
 static void unlease(int i)
 {
+#if PPE_WED_GENERATION_ID
+	if ((unsigned int)i >> 2 != lab_state.generation) {
+		lab_state.stale = i;
+		return;
+	}
+	i &= 3;
+#endif
 	if (!WARN_ON(i < 0 || i >= 3))
 		lab_state.acquired[i]--;
 }
@@ -111,11 +122,15 @@ static void *observe_state(size_t bytes)
 	return vzalloc(bytes);
 }
 
-static void *faultable_alloc(size_t bytes, gfp_t flags)
+static void *faultable_alloc(const void *src, size_t bytes, gfp_t flags)
 {
 	if (lab_state.fault == 2)
 		return NULL;
-	return kmalloc(bytes, flags);
+	if (flags & __GFP_DIRECT_RECLAIM)
+		lab_state.reclaim++;
+	else
+		lab_state.atomic++;
+	return kmemdup(src, bytes, flags);
 }
 #endif
 
@@ -134,15 +149,25 @@ static struct dentry *root_directory(void)
 #define readl reg_read
 #define writel reg_write
 #ifdef OWRT_RUST_PPE
-#undef kmalloc
-#define kmalloc(bytes, flags) faultable_alloc(bytes, flags)
+#undef kmemdup
+#define kmemdup(src, bytes, flags) faultable_alloc(src, bytes, flags)
 #undef vzalloc
 #define vzalloc(bytes) observe_state(bytes)
+#define ppe_os_lock count_lock
 #include "ppe_rs/bridge.c"
+#undef ppe_os_lock
+void *ppe_os_lock(void *p);
+void *ppe_os_lock(void *p)
+{
+	void *state = count_lock(p);
+
+	lab_state.locks++;
+	return state;
+}
 #undef vzalloc
 #include "ppe_rs/tc.c"
 #include "ppe_rs/debug.c"
-#undef kmalloc
+#undef kmemdup
 #else
 #include "mtk_ppe.c"
 #include "mtk_ppe_offload.c"
@@ -173,6 +198,7 @@ static int probe(unsigned int version)
 
 	memset(&hw, 0, sizeof(hw));
 	memset(&lab_state, 0, offsetof(struct lab, init));
+	lab_state.generation = 0x123456;
 	lab_state.dsa = -1;
 	lab_state.wifi = -1;
 	soc = (struct mtk_soc_data){
@@ -291,11 +317,35 @@ static void receive(int n, struct sk_buff *skb, u16 slot, u16 tick)
 #endif
 }
 
+static int open_bind(struct inode *inode, struct file *file)
+{
+	inode->i_private = hw.ppe[0];
+	file->f_inode = inode;
+#ifdef OWRT_RUST_PPE
+	file->f_op = &bind_fops;
+#else
+	file->f_op = &mtk_ppe_debugfs_foe_bind_fops;
+#endif
+	return file->f_op->open(inode, file);
+}
+
 static int dump(int n, struct seq_file *m, bool bound)
 {
 	m->private = hw.ppe[n];
 #ifdef OWRT_RUST_PPE
-	return bound ? bind_show(m, NULL) : entries_show(m, NULL);
+	struct ppe_view view = { .ppe = hw.ppe[n], .bound = bound };
+	loff_t pos = 0;
+	void *cursor;
+
+	m->private = &view;
+	for (cursor = view_start(m, &pos); cursor; cursor = view_next(m, cursor, &pos)) {
+		view_show(m, cursor);
+		if (seq_has_overflowed(m))
+			break;
+	}
+	view_stop(m, cursor);
+	m->private = NULL;
+	return 0;
 #else
 	return mtk_ppe_debugfs_foe_show(m, NULL, bound);
 #endif
@@ -364,7 +414,7 @@ static void usage(int n)
 
 struct lab lab_state = {
 	.init = probe, .exit = teardown, .life = lifecycle, .tc = flower,
-	.block = bind_block, .rx = receive, .dump = dump, .usage = usage,
+	.block = bind_block, .rx = receive, .dump = dump, .open_bind = open_bind, .usage = usage,
 #ifndef OWRT_RUST_PPE
 	.hash = original_hash,
 #endif

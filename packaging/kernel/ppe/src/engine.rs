@@ -2,6 +2,7 @@
 //! Register sequencing and lifetime transitions. Slow waits are outside
 //! the bottom-half lock. The only serial MIB reader runs under that lock.
 #![forbid(unsafe_code)]
+use crate::flow::Slot;
 use crate::platform::{Device, Hw};
 use crate::wire::Soc;
 use crate::{EINVAL, ENTRIES, ETIMEDOUT, Result};
@@ -84,26 +85,53 @@ impl Counters {
 /// A timed-out read can still complete. Do not start a later read over
 /// it or attribute its destructive result to another owner.
 #[derive(Default)]
-pub struct Serial {
-    outstanding: bool,
+#[repr(u8)]
+pub enum Serial {
+    #[default]
+    Idle = 0,
+    Drain,
+    Pending(Slot),
 }
 impl Serial {
-    pub fn read(&mut self, hw: &Hw<'_>, slot: u16) -> Result<Counters> {
+    pub fn pending(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+    pub fn cancel(&mut self, slot: Slot) {
+        if matches!(self, Self::Pending(s) if *s == slot) {
+            *self = Self::Drain;
+        }
+    }
+    pub fn finish(&mut self, hw: &Hw<'_>) -> Result<Option<(Slot, Counters)>> {
+        if !self.pending() {
+            return Ok(None);
+        }
+        if hw.read(Control) & SERIAL_GO != 0 {
+            return Err(ETIMEDOUT);
+        }
+        Ok(match core::mem::take(self) {
+            Self::Pending(old) => Some((old, Self::result(hw))),
+            _ => None,
+        })
+    }
+    pub fn read(&mut self, hw: &Hw<'_>, slot: Slot, track: bool) -> Result<Counters> {
         if hw.soc().accounting == 0 {
             return Ok(Counters::default());
         }
-        if self.outstanding {
-            if hw.read(Reg::Control) & SERIAL_GO != 0 {
-                return Err(ETIMEDOUT);
-            }
-            // The old interval is indeterminate. Never add it to a new slot.
-            self.outstanding = false;
-        }
-        hw.write(Reg::Control, SERIAL_GO | u32::from(slot));
-        if !hw.poll_mib() {
-            self.outstanding = true;
+        if self.pending() {
             return Err(ETIMEDOUT);
         }
+        hw.write(Control, SERIAL_GO | u32::from(slot.raw()));
+        if !hw.poll_mib() {
+            *self = if track {
+                Self::Pending(slot)
+            } else {
+                Self::Drain
+            };
+            return Err(ETIMEDOUT);
+        }
+        Ok(Self::result(hw))
+    }
+    fn result(hw: &Hw<'_>) -> Counters {
         let lo = hw.read(R0);
         let mid = hw.read(R1);
         let hi = hw.read(R2);
@@ -112,7 +140,7 @@ impl Serial {
         } else {
             0
         };
-        Ok(Counters::decode(hw.soc(), lo, mid, hi, last))
+        Counters::decode(hw.soc(), lo, mid, hi, last)
     }
 }
 
@@ -139,11 +167,11 @@ impl Hw<'_> {
 
 pub fn start(dev: &mut Device<'_>) -> Result<()> {
     let hw = dev.hw();
-    let old = dev.with(|l| l.quiesce())?;
-    if old != Phase::Down {
+    let (old, pending) = dev.with(|l| l.quiesce().map(|old| (old, l.state.serial.pending())))?;
+    if old != Phase::Down || pending {
         // A stop timeout isn't permission to zero active DMA storage.
         // Called after FE reset as well as an ordinary close/open.
-        if !hw.poll_idle() {
+        if !hw.poll_idle() || (pending && hw.read(Control) & SERIAL_GO != 0) {
             dev.with(|l| l.state.phase = Phase::Stuck);
             return Err(ETIMEDOUT);
         }

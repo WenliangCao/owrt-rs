@@ -28,7 +28,7 @@ struct lab {
 	struct registers regs[3];
 	void *foe[3];
 	struct net_device *dev[3];
-	u32 now;
+	u32 now, reclaim, atomic, locks, generation, stale;
 	int wifi, dsa, acquired[3], fault;
 	u8 queue, bss, amsdu;
 	u16 wcid;
@@ -38,6 +38,7 @@ struct lab {
 	int (*tc)(struct flow_cls_offload *f, int n);
 	int (*block)(void);
 	int (*dump)(int n, struct seq_file *m, bool bound);
+	int (*open_bind)(struct inode *inode, struct file *file);
 	void (*rx)(int n, struct sk_buff *skb, u16 slot, u16 tick);
 	unsigned int (*hash)(void *entry);
 	void (*usage)(int n);

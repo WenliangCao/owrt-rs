@@ -5,7 +5,7 @@ use crate::classifier::{Action, Match, Output};
 use crate::debug::Line;
 use crate::engine::{self, Reg};
 use crate::flow::{self, Child, Row, Slot, State, Stats};
-use crate::wire::{DOT1Q, Image, Key, Soc};
+use crate::wire::{BOUND, DOT1Q, FIN, Image, Key, STATE, Soc};
 use crate::{EINVAL, ENOMEM, ENTRIES, Result};
 use core::{ffi::c_void, marker::PhantomData};
 
@@ -15,14 +15,14 @@ unsafe extern "C" {
     fn ppe_os_lock(p: Raw) -> Raw;
     fn ppe_os_unlock(p: Raw);
     fn ppe_os_load(p: Raw, children: u32, id: u32) -> Raw;
-    fn ppe_os_new(p: Raw, children: u32, id: u32, size: usize, allocated: *mut u32) -> Raw;
+    fn ppe_os_insert(p: Raw, slot: u32, value: *const c_void, size: usize) -> u32;
     fn ppe_os_take(p: Raw, children: u32, id: u32) -> Raw;
     fn ppe_os_free(mem: Raw);
     fn ppe_os_hash(p: Raw, bytes: *const u8, len: usize) -> u32;
     fn ppe_os_soc(p: Raw) -> Soc;
     fn ppe_os_read(p: Raw, reg: u32) -> u32;
     fn ppe_os_write(p: Raw, reg: u32, value: u32);
-    fn ppe_os_poll(p: Raw, serial: u32) -> i32;
+    fn ppe_os_poll(p: Raw, serial_us: u32) -> i32;
     fn ppe_os_sleep();
     fn ppe_os_now(p: Raw) -> u32;
     fn ppe_os_dma(p: Raw, mib: u32) -> u32;
@@ -40,7 +40,6 @@ unsafe extern "C" {
     fn ppe_os_report(cls: Raw, stats: *const Stats);
     fn ppe_os_acquire(index: u8) -> i32;
     fn ppe_os_release(lease: i32);
-    fn ppe_os_line(file: Raw, slot: u16, line: *const Line) -> i32;
 }
 
 fn status(v: i32) -> Result<()> {
@@ -63,7 +62,7 @@ impl<T> Arena<'_, T> {
             return None;
         }
         // SAFETY: the C map only contains aligned T allocations initialized
-        // in put(). The borrow prevents any remove or write until released.
+        // before insertion. No remove or write can overlap the borrow.
         unsafe { ppe_os_load(self.p, self.kind, id).cast::<T>().as_ref() }
     }
     pub fn at_mut(&mut self, id: u32) -> Option<&mut T> {
@@ -73,23 +72,6 @@ impl<T> Arena<'_, T> {
         // SAFETY: same invariant as at; exclusive Arena borrow and engine
         // lock exclude all other readers, including debugfs and teardown.
         unsafe { ppe_os_load(self.p, self.kind, id).cast::<T>().as_mut() }
-    }
-    fn put(&mut self, id: u32, value: T) -> Result<u32> {
-        const {
-            assert!(align_of::<T>() <= 8 && size_of::<T>() > 0 && !core::mem::needs_drop::<T>());
-        }
-        let mut assigned = 0;
-        // SAFETY: Linux allocates at least size_of::<T>() aligned bytes or
-        // returns NULL without publishing. No observers until lock release.
-        let mem = unsafe { ppe_os_new(self.p, self.kind, id, size_of::<T>(), &mut assigned) };
-        if mem.is_null() {
-            return Err(ENOMEM);
-        }
-        // SAFETY: above allocation is fresh, exclusive and precisely T-sized.
-        unsafe {
-            mem.cast::<T>().write(value);
-        }
-        Ok(assigned)
     }
     pub fn take(&mut self, id: u32) -> Option<T> {
         if id == 0 {
@@ -103,21 +85,27 @@ impl<T> Arena<'_, T> {
         }
         // SAFETY: p is an initialized T and not reachable by other readers.
         let v = unsafe { p.cast::<T>().read() };
-        // SAFETY: p was allocated by ppe_os_new, moved out exactly once.
+        // SAFETY: p was allocated by ppe_os_insert, moved out exactly once.
         unsafe {
             ppe_os_free(p);
         }
         Some(v)
     }
 }
-impl Arena<'_, Row> {
-    pub fn insert(&mut self, r: Row) -> Result<u32> {
-        self.put(0, r)
-    }
-}
 impl Arena<'_, Child> {
-    pub fn insert_at(&mut self, id: u32, c: Child) -> Result<()> {
-        self.put(id, c).map(|_| ())
+    pub fn insert_at(&mut self, slot: Slot, value: &Child) -> Result<()> {
+        let index = 1 + u32::from(slot.raw());
+        // SAFETY: index cannot be zero. Under the engine lock Linux copies
+        // the complete POD child and never replaces an occupied slot.
+        let id = unsafe {
+            ppe_os_insert(
+                self.p,
+                index,
+                core::ptr::from_ref(value).cast(),
+                size_of::<Child>(),
+            )
+        };
+        if id == 0 { Err(ENOMEM) } else { Ok(()) }
     }
 }
 
@@ -198,8 +186,11 @@ impl Hw<'_> {
         unsafe { ppe_os_write(self.p, reg as u32, value) }
     }
     pub fn poll_mib(&self) -> bool {
-        // SAFETY: p is live. Mode 1 never sleeps under the BH lock.
-        unsafe { ppe_os_poll(self.p, 1) == 0 }
+        // 50 nominal 20 us delays, not the FE's one-second idle wait.
+        // On expiry the caller remembers the outstanding read-clear.
+        const ATOMIC_BUDGET_US: u32 = 1_000;
+        // SAFETY: p is live. A nonzero budget selects only the atomic poll.
+        unsafe { ppe_os_poll(self.p, ATOMIC_BUDGET_US) == 0 }
     }
     pub fn poll_idle(&self) -> bool {
         // SAFETY: device lifecycle callback, outside spin_lock_bh.
@@ -240,7 +231,7 @@ impl Hw<'_> {
         let first = unsafe { ppe_os_ib1(self.p, slot.raw()) };
         let mut img = Image::default();
         img.0[0] = first;
-        if first & crate::wire::STATE == 0 {
+        if first & STATE == 0 {
             return Some(img);
         }
         let words = if all {
@@ -259,7 +250,9 @@ impl Hw<'_> {
         // sampled across a tick even during teardown. Losing its owner
         // here would leave a forwarding rule after TC destroyed it.
         if first != second
-            && (img.state() != crate::wire::BOUND || (first ^ second) & !self.soc.ts() != 0)
+            && (!matches!(img.state(), BOUND | FIN)
+                || !matches!((second & STATE) >> 28, BOUND | FIN)
+                || (first ^ second) & !(self.soc.ts() | STATE) != 0)
         {
             return None;
         }
@@ -304,6 +297,21 @@ pub struct Request<'d> {
     _live: PhantomData<&'d mut c_void>,
 }
 impl<'d> Request<'d> {
+    pub fn prepare(&self, device: &mut Device<'d>, value: &Row) -> Result<u32> {
+        // SAFETY: a Request exists only under the TC mutex. Linux copies
+        // POD Row into a fresh, aligned allocation before xa_alloc makes
+        // it visible. No engine directory references this new ID yet.
+        let id = unsafe {
+            ppe_os_insert(
+                device.p,
+                0,
+                core::ptr::from_ref(value).cast(),
+                size_of::<Row>(),
+            )
+        };
+        if id == 0 { Err(ENOMEM) } else { Ok(id) }
+    }
+
     pub fn device(&self, id: u8) -> Option<Device<'d>> {
         // SAFETY: lookup validates id and returns NULL or a pinned engine.
         let p = unsafe { ppe_os_device(self.eth, id) };
@@ -456,30 +464,35 @@ unsafe extern "C" fn owrt_ppe_rx(p: Raw, skb: Raw, idx: u16, tick: u16, interval
     });
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn owrt_ppe_dump(p: Raw, file: Raw, bound: u32) -> i32 {
+unsafe extern "C" fn owrt_ppe_next(p: Raw, start: u16, bound: u32, line: *mut Line) -> u16 {
     let mut dev = Device {
         p,
         _live: PhantomData,
     };
     let soc = dev.hw().soc;
-    for idx in 0..ENTRIES as u16 {
-        let Some(slot) = Slot::new(idx) else {
-            break;
-        };
-        let Some((img, acct)) = dev.with(|l| l.debug(slot, bound != 0)) else {
-            continue;
-        };
-        let line = Line::from_snapshot(soc, &img, acct);
-        // SAFETY: stable snapshot; seq_file is borrowed only here, after
-        // unlocking. On overflow seq_file will retry with a larger buffer.
-        if unsafe { ppe_os_line(file, idx, &line) } != 0 {
-            break;
+    let mut scan = start..ENTRIES as u16;
+    while !scan.is_empty() {
+        // At most 64 headers or one counter sample with BH disabled.
+        // Lock even for an empty scan: reset may be zeroing the DMA table.
+        let sample = dev.with(|l| {
+            scan.by_ref().take(64).find_map(|i| {
+                let (img, counts) = l.debug(Slot::new(i)?, bound != 0)?;
+                Some((i, img, counts))
+            })
+        });
+        if let Some((i, img, counts)) = sample {
+            // SAFETY: C supplies an exclusive, aligned ppe_line in the
+            // open seq_file. No reference survives the callback.
+            unsafe { line.write(Line::from_snapshot(soc, &img, counts)) };
+            return i;
         }
     }
-    0
+    ENTRIES as u16
 }
 
 const _: () = {
+    assert!(align_of::<Row>() <= 8 && !core::mem::needs_drop::<Row>());
+    assert!(align_of::<Child>() <= 8 && !core::mem::needs_drop::<Child>());
     assert!(size_of::<Frame>() == 16);
     assert!(size_of::<Stats>() == 24);
     assert!(size_of::<Soc>() == 8);

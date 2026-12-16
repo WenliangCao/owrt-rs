@@ -115,24 +115,36 @@ void *ppe_os_load(void *p, u32 child, u32 id)
 	return xa_load(map(p, child), id);
 }
 
-void *ppe_os_new(void *p, u32 child, u32 id, size_t size, u32 *assigned)
+/* slot == 0: a completely initialized rule, not yet reachable from the
+ * engine directory. Allocate with reclaim under the TC mutex. Nonzero:
+ * a bridge child in RX, which cannot sleep or replace a live slot.
+ */
+u32 ppe_os_insert(void *p, u32 slot, const void *value, size_t size)
 {
-	struct xarray *xa = map(p, child);
-	void *mem = kmalloc(size, GFP_ATOMIC);
+	struct ppe_linux *l = os(p);
+	gfp_t flags = slot ? GFP_ATOMIC : GFP_KERNEL;
+	u32 id = slot;
+	void *mem;
 	int err;
 
+	if (!slot) {
+		lockdep_assert_held(&ppe_tc_lock);
+		lockdep_assert_not_held(&l->lock);
+	} else {
+		lockdep_assert_held(&l->lock);
+	}
+	mem = kmemdup(value, size, flags);
 	if (!mem)
-		return NULL;
-	*assigned = id;
-	if (child)
-		err = xa_insert(xa, id, mem, GFP_ATOMIC);
+		return 0;
+	if (slot)
+		err = xa_insert(&l->children, id, mem, flags);
 	else
-		err = xa_alloc(xa, assigned, mem, XA_LIMIT(1, U32_MAX), GFP_ATOMIC);
+		err = xa_alloc(&l->rules, &id, mem, XA_LIMIT(1, U32_MAX), flags);
 	if (err) {
 		kfree(mem);
-		return NULL;
+		return 0;
 	}
-	return mem;
+	return id;
 }
 
 void *ppe_os_take(void *p, u32 child, u32 id)
@@ -160,20 +172,20 @@ void ppe_os_write(void *p, u32 reg, u32 val)
 	writel(val, os(p)->ppe.base + reg);
 }
 
-int ppe_os_poll(void *p, u32 serial)
+int ppe_os_poll(void *p, u32 serial_us)
 {
 	struct mtk_ppe *ppe = p;
 	u32 val;
 	int err;
 
-	if (serial)
+	if (serial_us)
 		err = readl_poll_timeout_atomic(ppe->base + MTK_PPE_MIB_SER_CR, val,
-				!(val & MTK_PPE_MIB_SER_CR_ST), 20, MTK_PPE_WAIT_TIMEOUT_US);
+				!(val & MTK_PPE_MIB_SER_CR_ST), 20, serial_us);
 	else
 		err = readl_poll_timeout(ppe->base + MTK_PPE_GLO_CFG, val,
 				!(val & MTK_PPE_GLO_CFG_BUSY), 20, MTK_PPE_WAIT_TIMEOUT_US);
 	if (err)
-		dev_err_ratelimited(ppe->dev, "%s table busy\n", serial ? "MIB" : "PPE");
+		dev_err_ratelimited(ppe->dev, "%s table busy\n", serial_us ? "MIB" : "PPE");
 	return err;
 }
 
@@ -288,6 +300,7 @@ int mtk_ppe_prepare_reset(struct mtk_ppe *p)
 {
 	if (!p || READ_ONCE(os(p)->closed))
 		return -EINVAL;
+	WRITE_ONCE(os(p)->running, false);
 	return owrt_ppe_lifecycle(p, PPE_RESET, 0);
 }
 

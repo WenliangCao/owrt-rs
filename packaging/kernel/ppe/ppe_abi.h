@@ -53,20 +53,20 @@ int owrt_ppe_probe(void *p);
 int owrt_ppe_lifecycle(void *p, u32 op, int mtu);
 int owrt_ppe_command(void *eth, void *cls, u32 cmd, u64 cookie, int index);
 void owrt_ppe_rx(void *p, void *skb, u16 slot, u16 tick, u16 interval);
-int owrt_ppe_dump(void *p, void *file, u32 bound);
+u16 owrt_ppe_next(void *p, u16 start, u32 bound, struct ppe_line *line);
 
 int ppe_os_alloc(void *p, size_t state_size, size_t foe, size_t mib);
 void *ppe_os_lock(void *p);
 void ppe_os_unlock(void *p);
 void *ppe_os_load(void *p, u32 children, u32 id);
-void *ppe_os_new(void *p, u32 children, u32 id, size_t size, u32 *assigned);
+u32 ppe_os_insert(void *p, u32 slot, const void *value, size_t size);
 void *ppe_os_take(void *p, u32 children, u32 id);
 void ppe_os_free(void *mem);
 u32 ppe_os_hash(void *p, const u8 *bytes, size_t len);
 struct ppe_soc ppe_os_soc(void *p);
 u32 ppe_os_read(void *p, u32 reg);
 void ppe_os_write(void *p, u32 reg, u32 value);
-int ppe_os_poll(void *p, u32 serial);
+int ppe_os_poll(void *p, u32 serial_us);
 void ppe_os_sleep(void);
 u32 ppe_os_now(void *p);
 u32 ppe_os_dma(void *p, u32 mib);
@@ -84,5 +84,4 @@ int ppe_os_path(void *eth, void *cls, u32 index, const u8 *dst, struct ppe_outpu
 void ppe_os_report(void *cls, const struct ppe_stats *stats);
 int ppe_os_acquire(u8 index);
 void ppe_os_release(int lease);
-int ppe_os_line(void *file, u16 slot, const struct ppe_line *line);
 #endif

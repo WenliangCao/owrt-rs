@@ -5,11 +5,15 @@
 #![forbid(unsafe_code)]
 use crate::engine::{Counters, Phase, Serial};
 use crate::platform::{Device, Locked, Packet, Request, Wed};
-use crate::wire::{BOUND, Image, Key, Kind, STATE, STATIC, Template, UNBOUND};
+use crate::wire::{BOUND, FIN, Image, Key, Kind, STATE, STATIC, Template, UNBOUND};
 use crate::{EBUSY, EEXIST, EINVAL, ENODEV, ENOENT, ENTRIES, EOPNOTSUPP, Result, classifier};
 
-const HEADS: usize = 4096;
-const MASK: usize = HEADS - 1;
+// Leave 16 bytes for header fields rather than touching a 33rd 4 KiB
+// page. Multiply-high maps a 32-bit SipHash result to [0, HEADS).
+const HEADS: usize = 4096 - 2;
+fn bucket(hash: u32) -> usize {
+    ((u64::from(hash) * HEADS as u64) >> 32) as usize
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Slot(u16);
@@ -48,6 +52,7 @@ pub struct State {
     pub serial: Serial,
 }
 
+#[repr(C)]
 pub struct Row {
     cookie: u64,
     image: Template,
@@ -59,6 +64,7 @@ pub struct Row {
     since_tc: Counters,
     slot_total: Counters,
 }
+#[repr(C)]
 pub struct Child {
     key: Key,
     prev: u16,
@@ -67,6 +73,7 @@ pub struct Child {
 }
 
 const _: () = {
+    assert!(size_of::<State>() <= 128 * 1024);
     assert!(size_of::<Row>() <= 128);
     assert!(size_of::<Child>() <= 64);
 };
@@ -124,10 +131,10 @@ impl Locked<'_> {
         Ok(core::mem::replace(&mut self.state.phase, Phase::Quiescing))
     }
     fn cookie_bucket(&self, cookie: u64) -> usize {
-        self.hw.cookie_hash(cookie) as usize & MASK
+        bucket(self.hw.cookie_hash(cookie))
     }
     fn pending_bucket(&self, k: &Key) -> usize {
-        self.hw.key_hash(k) as usize & MASK
+        bucket(self.hw.key_hash(k))
     }
     fn cookie(&self, cookie: u64) -> Option<u32> {
         let mut i = self.state.cookies[self.cookie_bucket(cookie)];
@@ -152,10 +159,13 @@ impl Locked<'_> {
         None
     }
     fn unindex(&mut self, bucket: usize, id: u32, cookie: bool) {
-        let head = if cookie {
-            &mut self.state.cookies[bucket & MASK]
+        let heads = if cookie {
+            &mut self.state.cookies
         } else {
-            &mut self.state.pending[bucket & MASK]
+            &mut self.state.pending
+        };
+        let Some(head) = heads.get_mut(bucket) else {
+            return;
         };
         let mut cur = *head;
         let mut prev = 0;
@@ -197,39 +207,26 @@ impl Locked<'_> {
         }
         self.rows.take(id)
     }
-    fn admit(&mut self, cookie: u64, image: Template, wed: i32) -> Result<()> {
+    fn admit(&mut self, id: u32, key: &Key) -> Result<()> {
         if self.state.phase == Phase::Removed {
             return Err(ENODEV);
         }
         if self.state.phase == Phase::Stuck {
             return Err(EBUSY);
         }
-        let s = self.hw.soc();
-        let key = image.key(s).ok_or(EINVAL)?;
-        let b = self.pending_bucket(&key);
-        let c = self.cookie_bucket(cookie);
+        let row = self.rows.at(id).ok_or(ENOENT)?;
+        let bridge = row.image.bridge(self.hw.soc());
+        let b = self.pending_bucket(key);
+        let c = self.cookie_bucket(row.cookie);
         // Only a bridge uses replace-by-key. Destroying the old cookie
         // must not remove the replacement or resurrect it after destroy.
-        let old = if image.bridge(s) {
-            self.lookup(&key)
-        } else {
-            None
-        };
-        let row = Row {
-            cookie,
-            image,
-            wed,
-            next_cookie: self.state.cookies[c],
-            next_pending: self.state.pending[b],
-            active: 0,
-            stamp: 0,
-            since_tc: Counters::default(),
-            slot_total: Counters::default(),
-        };
-        let id = self.rows.insert(row)?;
+        let old = if bridge { self.lookup(key) } else { None };
+        let row = self.rows.at_mut(id).ok_or(ENOENT)?;
+        row.next_cookie = self.state.cookies[c];
+        row.next_pending = self.state.pending[b];
         self.state.cookies[c] = id;
         self.state.pending[b] = id;
-        if image.bridge(s) {
+        if bridge {
             self.state.bridges += 1;
         }
         if let Some(old) = old {
@@ -242,6 +239,7 @@ impl Locked<'_> {
     /// Remove ownership of exactly this way. Already-accounted deltas live
     /// on the rule, not here, so repeated expiry cannot charge them again.
     fn forget(&mut self, slot: Slot) {
+        self.state.serial.cancel(slot);
         let id = core::mem::take(&mut self.state.owner[slot.i()]);
         if id == 0 {
             return;
@@ -291,7 +289,7 @@ impl Locked<'_> {
         let mut dirty = false;
         if self.state.phase == Phase::Running
             && let Some(img) = self.hw.snapshot(slot, false)
-            && matches!(img.state(), BOUND | 3)
+            && matches!(img.state(), BOUND | FIN)
             && self.owns(id, slot, &img)
         {
             self.hw.header(slot.raw(), img.0[0] & !STATE);
@@ -313,6 +311,21 @@ impl Locked<'_> {
             self.hw.flush();
         }
     }
+    fn read_mib(&mut self, slot: Slot, track: bool) -> Result<Counters> {
+        if let Some((old, delta)) = self.state.serial.finish(&self.hw)? {
+            // forget() disarms a timed-out request before software can
+            // reuse its slot. Also defend against hardware expiry/reuse.
+            let id = self.state.owner[old.i()];
+            if let Some(img) = self.hw.snapshot(old, false)
+                && matches!(img.state(), BOUND | FIN)
+                && self.owns(id, old, &img)
+            {
+                self.credit(old, id, &img, delta);
+            }
+        }
+        self.state.serial.read(&self.hw, slot, track)
+    }
+
     /// Debugfs and flower share one destructive port, but not one cursor.
     /// Each successful sample contributes to *both* cursors exactly once.
     fn account(&mut self, slot: Slot, img: &Image) -> Counters {
@@ -320,23 +333,22 @@ impl Locked<'_> {
         if id == 0 {
             return Counters::default();
         }
-        if img.state() != BOUND || !self.owns(id, slot, img) {
+        if !matches!(img.state(), BOUND | FIN) || !self.owns(id, slot, img) {
             self.forget(slot);
             return Counters::default();
         }
+        let delta = self.read_mib(slot, true).unwrap_or_default();
+        self.credit(slot, id, img, delta)
+    }
+    fn credit(&mut self, slot: Slot, id: u32, img: &Image, delta: Counters) -> Counters {
         let s = self.hw.soc();
-        let now = self.hw.now();
-        let delta = self
-            .state
-            .serial
-            .read(&self.hw, slot.raw())
-            .unwrap_or_default();
         let Some(row) = self.rows.at_mut(id) else {
             return Counters::default();
         };
         row.since_tc.add(delta);
         let stamp = (img.0[0] & s.ts()) as u16;
         if row.image.bridge(s) {
+            let now = self.hw.now();
             if s.age(now, u32::from(stamp)) < s.age(now, u32::from(row.stamp)) {
                 row.stamp = stamp;
             }
@@ -444,7 +456,7 @@ impl Locked<'_> {
         }
         // Drain a previous generation before publishing the BIND bit.
         // On timeout leave software forwarding active for this packet.
-        if self.state.serial.read(&self.hw, slot.raw()).is_err() {
+        if self.read_mib(slot, false).is_err() {
             return;
         }
         let Some(check) = self.hw.snapshot(slot, false) else {
@@ -464,11 +476,7 @@ impl Locked<'_> {
                 next: first,
                 total: Counters::default(),
             };
-            if self
-                .children
-                .insert_at(u32::from(slot.link()), info)
-                .is_err()
-            {
+            if self.children.insert_at(slot, &info).is_err() {
                 return;
             }
             if let Some(next) = self.children.at_mut(u32::from(first)) {
@@ -544,8 +552,27 @@ pub fn command(req: &Request<'_>, cmd: u32, cookie: u64, fallback: i32) -> Resul
     }
     let plan = classifier::compile(req, s, fallback)?;
     let mut device = req.device(plan.engine).ok_or(ENODEV)?;
+    let key = plan.image.key(s).ok_or(EINVAL)?;
     let lease = Wed::reserve(plan.wed)?;
-    device.with(|l| l.admit(cookie, plan.image, lease.id()))?;
+    let row = Row {
+        cookie,
+        image: plan.image,
+        wed: lease.id(),
+        next_cookie: 0,
+        next_pending: 0,
+        active: 0,
+        stamp: 0,
+        since_tc: Counters::default(),
+        slot_total: Counters::default(),
+    };
+    let id = req.prepare(&mut device, &row)?;
+    device.with(|l| {
+        let result = l.admit(id, &key);
+        if result.is_err() {
+            l.rows.take(id);
+        }
+        result
+    })?;
     lease.commit();
     Ok(())
 }

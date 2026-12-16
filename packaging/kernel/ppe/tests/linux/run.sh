@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Input is the original (stock WED), patched Linux tree, not the SDK headers.
+# Input: original OpenWrt-patched tree (stock WED or the pinned WED branch).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 linux=$(realpath "${PPE_LINUX:?prepared Filogic SDK Linux directory}")
@@ -12,6 +12,10 @@ mkdir -p "$work/$path" "$work/include/linux/soc/mediatek"
 cmp "$linux/include/linux/soc/mediatek/mtk_wed.h" "$src/include/linux/soc/mediatek/mtk_wed.h"
 cp "$src/include/linux/soc/mediatek/mtk_wed.h" "$work/include/linux/soc/mediatek/"
 cp "$src/$path"/*.{c,h} "$src/$path/Makefile" "$work/$path/"
+if [[ -d $src/$path/wed_rs ]]; then
+    cmp "$linux/include/linux/soc/mediatek/wed_profile.h" "$src/include/linux/soc/mediatek/wed_profile.h"
+    (cd "$src/$path"; tar cf - --exclude='*.o' --exclude='*.cmd' wed_rs) | tar xf - -C "$work/$path"
+fi
 "$here"/../../stage.sh "$work"
 cp "$here"/{Kbuild,driver.h,lab.h,oracle.c,candidate.c,cases.c} "$work/$path/"
 make -C "$linux" M="$work/$path" ARCH=arm64 -j"${JOBS:-2}" modules

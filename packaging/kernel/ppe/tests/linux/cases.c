@@ -2,6 +2,9 @@
 /* Differential replay of the exact selected C and Rust callers. We test
  * bytes, returned deltas and ordering, not a checksum over a second model. */
 #include "lab.h"
+#include <linux/uio.h>
+#include <linux/kthread.h>
+#include <linux/vmalloc.h>
 #include "mtk_eth_soc.h"
 #include "mtk_ppe_regs.h"
 
@@ -324,6 +327,94 @@ static int negative(void)
 	return 0;
 }
 
+/* Real Linux seq_file buffer growth, cursor restarts and short reads.
+ * Only inode->i_private and the file handles are fixtures. */
+static ssize_t stream_read(struct file *f, char *buf, size_t count)
+{
+	struct kvec vec = { .iov_base = buf, .iov_len = count };
+	struct iov_iter iter;
+	struct kiocb io;
+	ssize_t ret;
+
+	init_sync_kiocb(&io, f);
+	io.ki_pos = f->f_pos;
+	iov_iter_kvec(&iter, ITER_DEST, &vec, 1, count);
+	ret = seq_read_iter(&io, &iter);
+	f->f_pos = io.ki_pos;
+	return ret;
+}
+
+static int stream_table(void)
+{
+	struct handle { struct inode inode; struct file file; };
+	struct handle *h = kcalloc(2, sizeof(*h), GFP_KERNEL);
+	const size_t cap = 384 * MTK_PPE_ENTRIES;
+	char *expected = vmalloc(cap), *buf = kmalloc(PAGE_SIZE, GFP_KERNEL);
+	struct lab *sides[] = { &c_lab, &rust_lab };
+	size_t bytes = 0, sizes[2] = {};
+	unsigned int reads[2] = {};
+	int rc = -ENOMEM, i;
+
+	if (!h || !expected || !buf)
+		goto out;
+	for (i = 0; i < 2; i++) {
+		struct file *f = &h[i].file;
+		struct lab *l = sides[i];
+		size_t pos = 0;
+		ssize_t n;
+
+		rc = l->open_bind(&h[i].inode, f);
+		if (rc)
+			goto out;
+		rc = -EINVAL;
+		reads[i] = l->regs[0].reads;
+		while ((n = stream_read(f, buf, PAGE_SIZE - 3)) > 0) {
+			if (n > cap - pos)
+				goto close;
+			if (!i)
+				memcpy(expected + pos, buf, n);
+			else if (n > bytes - pos || memcmp(expected + pos, buf, n))
+				goto close;
+			pos += n;
+			cond_resched();
+		}
+		if (n || (i && pos != bytes) || pos < 128 * MTK_PPE_ENTRIES)
+			goto close;
+		bytes = pos;
+		reads[i] = l->regs[0].reads - reads[i];
+		sizes[i] = ((struct seq_file *)f->private_data)->size;
+		if (seq_lseek(f, 0, SEEK_SET) || stream_read(f, buf, 127) != 127 ||
+		    memcmp(expected, buf, 127))
+			goto close;
+		rc = 0;
+close:
+		f->f_op->release(&h[i].inode, f);
+		if (rc)
+			goto out;
+	}
+	pr_info("PPE-LAB seq bytes=%zu buffer-C=%zu buffer-Rust=%zu MIB-C=%u MIB-Rust=%u\n",
+		bytes, sizes[0], sizes[1], reads[0], reads[1]);
+	if (sizes[1] > PAGE_SIZE || reads[1] != MTK_PPE_ENTRIES)
+		rc = -EINVAL;
+out:
+	kfree(buf);
+	vfree(expected);
+	kfree(h);
+	return rc;
+}
+
+static int empty_table(void)
+{
+	struct lab *l = &rust_lab;
+	struct seq_file m = { .buf = b_buf, .size = sizeof(b_buf) };
+	u32 locks = l->locks;
+
+	REQUIRE(!l->dump(0, &m, false) && !m.count);
+	REQUIRE(l->locks - locks == MTK_PPE_ENTRIES / 64);
+	pr_info("PPE-LAB empty-scan-locks=%u\n", l->locks - locks);
+	return 0;
+}
+
 /* A peer in a four-way set is not a stale child. Use C's own hash to
  * find a real population of the complete table, then destroy all cookies.
  * The fake hardware does not age or overwrite a way behind either driver. */
@@ -331,6 +422,7 @@ static u8 population[MTK_PPE_ENTRIES / 4];
 static int collisions(void)
 {
 	u32 seed = 0x7981cafe, tries, i, used = 0, left = 0;
+	u32 rows = rust_lab.reclaim, children = rust_lab.atomic;
 
 	c_lab.wifi = rust_lab.wifi = c_lab.dsa = rust_lab.dsa = -1;
 	memset(population, 0, sizeof(population));
@@ -363,6 +455,8 @@ static int collisions(void)
 			cond_resched();
 	}
 	REQUIRE(used == MTK_PPE_ENTRIES);
+	REQUIRE(!stream_table());
+	REQUIRE(rust_lab.reclaim - rows == used && rust_lab.atomic == children);
 	for (i = 0; i < used; i++) {
 		REQUIRE(!both(0, i + 1, FLOW_CLS_DESTROY, 0, 0));
 		REQUIRE(!(*slot(&rust_lab, 0, i) & MTK_FOE_IB1_STATE));
@@ -410,6 +504,8 @@ static int bridge_children(void)
 	u32 *p;
 	struct lab *l = &rust_lab;
 
+	u32 rows = l->reclaim, children = l->atomic;
+
 	build(0x1234, 0, false, 0); /* tag with nonzero PCP and VID */
 	REQUIRE(!command(l, 0, 51, FLOW_CLS_REPLACE, 0, NULL));
 	skb_push(skb, ETH_HLEN); /* WED: MAC header is at data */
@@ -421,6 +517,7 @@ static int bridge_children(void)
 		REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_BIND);
 	}
 	l->usage(0);
+	REQUIRE(l->reclaim - rows == 1 && l->atomic - children == 2048);
 	*slot(l, 0, 2047) = 0; /* head */
 	*slot(l, 0, 1024) = 0; /* middle */
 	*slot(l, 0, 0) = 0;    /* tail */
@@ -448,6 +545,34 @@ static int bridge_children(void)
 	pr_info("PPE-LAB bridge-children=2048 expired=3 replaced=1 retry=1\n");
 	return 0;
 }
+
+#if PPE_WED_GENERATION_ID
+static int generations(void)
+{
+	struct lab *sides[] = { &c_lab, &rust_lab };
+	int i;
+
+	build(0x798123, 4, false, 1);
+	for (i = 0; i < 2; i++) {
+		struct lab *l = sides[i];
+		u32 old = l->generation << 2 | 2;
+
+		l->wifi = 2;
+		REQUIRE(!command(l, 0, 111, FLOW_CLS_REPLACE, 0, NULL));
+		REQUIRE(l->acquired[2] == 1);
+		l->acquired[2] = 0; /* simulated WED detach/reattach */
+		l->generation++;
+		REQUIRE(!command(l, 0, 112, FLOW_CLS_REPLACE, 0, NULL));
+		REQUIRE(!command(l, 1, 111, FLOW_CLS_DESTROY, 0, NULL));
+		REQUIRE(l->stale == old && l->acquired[2] == 1);
+		REQUIRE(!command(l, 1, 112, FLOW_CLS_DESTROY, 0, NULL));
+		REQUIRE(!l->acquired[2]);
+		l->wifi = -1;
+	}
+	pr_info("PPE-LAB wed-generation=2 stale-id-preserved=2\n");
+	return 0;
+}
+#endif
 
 static int faults(void)
 {
@@ -507,6 +632,187 @@ static int faults(void)
 	return 0;
 }
 
+static void complete_late(struct registers *r, u32 bytes)
+{
+	memset(&r->words[MTK_PPE_MIB_SER_R0 / 4], 0, sizeof(r->values));
+	r->words[MTK_PPE_MIB_SER_R0 / 4] = bytes;
+	r->words[MTK_PPE_MIB_SER_CR / 4] = 0;
+	r->hold = false;
+}
+
+static int serial_port(void)
+{
+	struct lab *l = &rust_lab;
+	struct registers *r = &l->regs[0];
+	struct flow_stats stats;
+	unsigned int i, reads;
+	u32 id, other, *p, *q;
+	u64 a, b;
+
+	build(0x43f57892, 4, false, 0);
+	id = c_lab.hash(&learned);
+	p = slot(l, 0, id);
+	q = slot(&c_lab, 0, id);
+	memcpy(p, &learned, stride);
+	memcpy(q, &learned, stride);
+	REQUIRE(!both(0, 301, FLOW_CLS_REPLACE, 0, 0));
+	c_lab.rx(0, skb, id, 0);
+	l->rx(0, skb, id, 0);
+	REQUIRE(!memcmp(p, q, stride) && FIELD_GET(MTK_FOE_IB1_STATE, *p) == MTK_FOE_STATE_BIND);
+	c_lab.regs[0].hold = true;
+	a = ktime_get_ns();
+	REQUIRE(!command(&c_lab, 0, 301, FLOW_CLS_STATS, 0, &stats));
+	a = ktime_get_ns() - a;
+	complete_late(&c_lab.regs[0], 0);
+	REQUIRE(!command(&c_lab, 0, 301, FLOW_CLS_DESTROY, 0, NULL));
+
+	build(0x67187095, 4, false, 0);
+	other = c_lab.hash(&learned);
+	REQUIRE(id != other);
+	q = slot(l, 0, other);
+	memcpy(q, &learned, stride);
+	REQUIRE(!command(l, 0, 302, FLOW_CLS_REPLACE, 1, NULL));
+	l->rx(0, skb, other, 0);
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *q) == MTK_FOE_STATE_BIND);
+	reads = r->reads;
+	r->hold = true;
+	b = ktime_get_ns();
+	REQUIRE(!command(l, 0, 301, FLOW_CLS_STATS, 0, &stats) && !stats.bytes);
+	b = ktime_get_ns() - b;
+	for (i = 0; i < 64; i++)
+		REQUIRE(!command(l, 0, 302, FLOW_CLS_STATS, 0, &stats) && !stats.bytes);
+	REQUIRE(r->reads == reads + 1);
+	complete_late(r, 777);
+	r->values[0] = 333;
+	REQUIRE(!command(l, 0, 302, FLOW_CLS_STATS, 0, &stats) && stats.bytes == 333);
+	REQUIRE(!command(l, 0, 301, FLOW_CLS_STATS, 0, &stats) && stats.bytes == 777);
+	REQUIRE(!command(l, 0, 301, FLOW_CLS_STATS, 0, &stats) && !stats.bytes);
+
+	/* Old completion arrives after software ID, tuple and slot reuse. */
+	r->hold = true;
+	REQUIRE(!command(l, 0, 302, FLOW_CLS_STATS, 0, &stats));
+	REQUIRE(!command(l, 0, 302, FLOW_CLS_DESTROY, 0, NULL));
+	REQUIRE(!command(l, 0, 303, FLOW_CLS_REPLACE, 1, NULL));
+	memcpy(q, &learned, stride);
+	complete_late(r, 999);
+	l->rx(0, skb, other, 0);
+	REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *q) == MTK_FOE_STATE_BIND);
+	REQUIRE(!command(l, 0, 303, FLOW_CLS_STATS, 0, &stats) && !stats.bytes);
+	*q = (*q & ~MTK_FOE_IB1_STATE) | FIELD_PREP(MTK_FOE_IB1_STATE, MTK_FOE_STATE_FIN);
+	REQUIRE(!command(l, 0, 303, FLOW_CLS_STATS, 0, &stats));
+	REQUIRE(!command(l, 0, 303, FLOW_CLS_DESTROY, 0, NULL));
+	REQUIRE(!(*q & MTK_FOE_IB1_STATE));
+
+	r->hold = true;
+	REQUIRE(!command(l, 0, 301, FLOW_CLS_STATS, 0, &stats));
+	REQUIRE(!l->life(0, STOP, 0));
+	REQUIRE(l->life(0, START, 0) == -ETIMEDOUT);
+	complete_late(r, 555);
+	REQUIRE(!l->life(0, START, 0));
+	REQUIRE(!command(l, 0, 301, FLOW_CLS_STATS, 0, &stats) && !stats.bytes);
+	REQUIRE(!command(l, 0, 301, FLOW_CLS_DESTROY, 0, NULL));
+	pr_info("PPE-LAB late=777+333 reuse-discard=999 restart-discard=555 timeout-ns C=%llu Rust=%llu\n", a, b);
+	return 0;
+}
+
+struct contest {
+	struct completion hot, cold;
+	u16 index;
+	u32 hits, misses;
+};
+
+static int observe(void *arg)
+{
+	struct contest *race = arg;
+	struct lab *l = &rust_lab;
+	int rc = 0;
+
+	while (!kthread_should_stop()) {
+		struct flow_cls_offload req = { .command = FLOW_CLS_STATS, .cookie = 200 };
+
+		l->rx(0, skb, race->index, 0);
+		rc = l->tc(&req, 1);
+		if (!rc) {
+			if (!race->hits++)
+				complete(&race->hot);
+		} else if (rc == -ENOENT) {
+			if (!race->misses++)
+				complete(&race->cold);
+		} else {
+			while (!kthread_should_stop())
+				schedule_timeout_interruptible(1);
+			return rc;
+		}
+		cond_resched();
+	}
+	return 0;
+}
+
+/* On one CPU the TC owner cycles a single cookie, including stop/start.
+ * The other independently receives an skb and reads stats. Only the
+ * learner's header changes between iterations, never the active tuple. */
+static int churn(void)
+{
+	struct contest race = {};
+	struct lab *l = &rust_lab;
+	struct task_struct *worker;
+	u32 *p;
+	int i, rc = -EINVAL;
+
+	REQUIRE(num_online_cpus() == 2);
+	build(0x65101234, 4, false, 0);
+	race.index = c_lab.hash(&learned);
+	p = slot(l, 0, race.index);
+	memcpy(p, &learned, stride);
+	REQUIRE(!command(l, 0, 200, FLOW_CLS_REPLACE, 0, NULL));
+	init_completion(&race.hot);
+	init_completion(&race.cold);
+	worker = kthread_create(observe, &race, "ppe-observe");
+	REQUIRE(!IS_ERR(worker));
+	migrate_disable();
+	kthread_bind(worker, smp_processor_id() ^ 1);
+	wake_up_process(worker);
+	if (!wait_for_completion_timeout(&race.hot, 10 * HZ) ||
+	    FIELD_GET(MTK_FOE_IB1_STATE, READ_ONCE(*p)) != MTK_FOE_STATE_BIND ||
+	    command(l, 0, 200, FLOW_CLS_DESTROY, 0, NULL) ||
+	    !wait_for_completion_timeout(&race.cold, 10 * HZ))
+		goto stop;
+	for (i = 1; i <= 4096; i++) {
+		if (command(l, 0, 200, FLOW_CLS_REPLACE, 0, NULL))
+			goto stop;
+		if (!(i % 256)) {
+			if (l->life(0, RESET, 0) || l->life(0, STOP, 0) || l->life(0, START, 0))
+				goto stop;
+			/* The reset slot is INVALID; publish its header last. */
+			memcpy(p + 1, &learned.data, stride - sizeof(*p));
+			smp_wmb();
+		}
+		WRITE_ONCE(*p, learned.ib1);
+		l->rx(0, skb, race.index, 0);
+		if (FIELD_GET(MTK_FOE_IB1_STATE, READ_ONCE(*p)) != MTK_FOE_STATE_BIND)
+			goto stop;
+		if (!(i % 64)) {
+			struct seq_file m = { .buf = b_buf, .size = sizeof(b_buf) };
+
+			if (l->dump(0, &m, true) || !m.count || m.count >= m.size)
+				goto stop;
+			cond_resched();
+		}
+		if (command(l, 0, 200, FLOW_CLS_DESTROY, 0, NULL) ||
+		    (READ_ONCE(*p) & MTK_FOE_IB1_STATE))
+			goto stop;
+	}
+	rc = 0;
+stop:
+	rc |= kthread_stop(worker);
+	migrate_enable();
+	REQUIRE(!rc && race.hits && race.misses);
+	REQUIRE(command(l, 0, 200, FLOW_CLS_STATS, 1, NULL) == -ENOENT);
+	pr_info("PPE-LAB churn=4096 resets=16 dumps=64 reader-hit=%u reader-miss=%u\n",
+		race.hits, race.misses);
+	return 0;
+}
+
 static int run(void)
 {
 	u32 seed = 0x79810012;
@@ -529,10 +835,16 @@ static int run(void)
 		cond_resched();
 	}
 	if (version == 2) {
+		REQUIRE(!empty_table());
 		REQUIRE(!collisions());
 		REQUIRE(!stale_counter());
 		REQUIRE(!bridge_children());
 		REQUIRE(!faults());
+#if PPE_WED_GENERATION_ID
+		REQUIRE(!generations());
+#endif
+		REQUIRE(!serial_port());
+		REQUIRE(!churn());
 	}
 	for (n = 0; n < version; n++) {
 		REQUIRE(!lifecycle(n, RESET, 0));

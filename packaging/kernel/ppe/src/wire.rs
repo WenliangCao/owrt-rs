@@ -8,6 +8,7 @@ use crate::{EINVAL, ENOSPC, ENTRIES, Result};
 pub const INVALID: u32 = 0;
 pub const UNBOUND: u32 = 1;
 pub const BOUND: u32 = 2;
+pub const FIN: u32 = 3;
 pub const STATE: u32 = 3 << 28;
 pub const UDP: u32 = 1 << 30;
 pub const STATIC: u32 = 1 << 31;
@@ -141,6 +142,7 @@ pub struct Image(pub [u32; 32]);
 /// and 7 words of L2 actions. v2 winfo and v3 w3info are mutually
 /// exclusive. A learnt bridge child keeps its own reserved hardware words.
 #[derive(Clone, Copy, Default)]
+#[repr(C)]
 pub struct Template {
     prefix: [u32; 10],
     ib2: u32,

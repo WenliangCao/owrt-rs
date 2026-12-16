@@ -63,7 +63,8 @@ static int complete_serial(void *ptr)
 			writel(n == 2 ? 4 << 16 : 0, base + MTK_PPE_MIB_SER_R1);
 			writel(v & ~MTK_PPE_MIB_SER_CR_ST, base + MTK_PPE_MIB_SER_CR);
 		}
-		usleep_range(20, 40);
+		cpu_relax();
+		cond_resched();
 	}
 	return 0;
 }
