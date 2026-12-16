@@ -1,0 +1,19 @@
+C http://127.0.0.1/ f68138db6165
+C https://127.0.0.1/ f68138db6165
+C https://127.0.0.1/cgi-bin/luci/ e3b0c44298fc
+C https://127.0.0.1/luci-static/resources/ui.js 00c1708f28fc
+C denied  exe=d0c902307886 VmRSS: 1684 kB RssAnon: 176 kB 
+R http://127.0.0.1/ f68138db6165
+R https://127.0.0.1/ f68138db6165
+R https://127.0.0.1/cgi-bin/luci/ e3b0c44298fc
+R https://127.0.0.1/luci-static/resources/ui.js 00c1708f28fc
+R denied  exe=0995eca1fad5 VmRSS: 1756 kB RssAnon: 180 kB 
+R device page: 
+C http://127.0.0.1/ f68138db6165
+C https://127.0.0.1/ f68138db6165
+C https://127.0.0.1/cgi-bin/luci/ e3b0c44298fc
+C https://127.0.0.1/luci-static/resources/ui.js 00c1708f28fc
+C denied  exe=d0c902307886 VmRSS: 1684 kB RssAnon: 176 kB 
+0
+restored
+d0c902307886

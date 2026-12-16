@@ -1,0 +1,76 @@
+== upload
+     upload-small: C=200 259B
+     upload-overwrite-mode: C=200 259B
+     upload-empty: C=200 193B
+DIFF upload-boundary-like [R]
+    C: 200 {'content-type': 'text/plain'} 259B b'{\n\t"size": 1,\n\t"checksum": "0cc175b9c0f1b6a831c399e269772661",\n\t"sha256sum": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"\n}\n|ca978112ca1bb'
+    R: 200 {'content-type': 'text/plain'} 262B b'{\n\t"size": 2450,\n\t"checksum": "e7eeebd7e4a3d14f94052936e1e5c3ff",\n\t"sha256sum": "d8ff0d749b87e3e6f4821d96be1d229d4d95c1e6dcfb6014abcbf4860dc068ca"\n}\n|d8ff0d749b'
+     upload-boundary-like: C=200 259B
+     upload-put-method: C=200 259B
+     upload-1MB: C=200 265B
+     upload-firmware: C=200 266B
+     upload-no-mode: C=200 259B
+DIFF upload-denied-path [R]
+    C: 200 {'content-type': 'text/plain'} 203B b'{\n\t"message": "Access to path denied by ACL",\n\t"failure": [ 0, "No error information" ]\n}\n|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881-rw--'
+    R: 200 {'content-type': 'text/plain'} 206B b'{\n\t"message": "Access to path denied by ACL",\n\t"failure": [ 1, "Operation not permitted" ]\n}\n|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881-r'
+     upload-denied-path: C=200 203B
+     upload-wrong-session: C=200 202B
+DIFF upload-no-session [R]
+    C: 200 {'content-type': 'text/plain'} 200B b'{\n\t"message": "File data without session",\n\t"failure": [ 0, "No error information" ]\n}\n|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881-rw-----'
+    R: 200 {'content-type': 'text/plain'} 197B b'{\n\t"message": "File data without session",\n\t"failure": [ 22, "Invalid argument" ]\n}\n|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881-rw------- '
+     upload-no-session: C=200 200B
+DIFF upload-no-filename [R]
+    C: 200 {'content-type': 'text/plain'} 197B b'{\n\t"message": "File data without name",\n\t"failure": [ 0, "No error information" ]\n}\n|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881-rw------- '
+    R: 200 {'content-type': 'text/plain'} 194B b'{\n\t"message": "File data without name",\n\t"failure": [ 22, "Invalid argument" ]\n}\n|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881-rw-------    '
+     upload-no-filename: C=200 197B
+     upload-missing-dir: C=200 206B
+DIFF upload-traversal [R]
+    C: 200 {'content-type': 'text/plain'} 203B b'{\n\t"message": "Access to path denied by ACL",\n\t"failure": [ 0, "No error information" ]\n}\n|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881-rw--'
+    R: 200 {'content-type': 'text/plain'} 206B b'{\n\t"message": "Access to path denied by ACL",\n\t"failure": [ 1, "Operation not permitted" ]\n}\n|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881-r'
+     upload-traversal: C=200 203B
+     upload-flash: C=200 146B
+     upload-interrupted: C=cut 112B
+== download
+     download-firmware: C=200 14571808B
+     download-named: C=400 31B
+     download-plain: C=200 226B
+     download-spaced: C=200 226B
+     download-block-device: C=200 1048576B
+     download-directory: C=403 53B
+     download-missing: C=404 57B
+     download-denied: C=403 29B
+     download-no-path: C=403 29B
+     download-procfs: C=200 803B
+     download-wrong-session: C=403 27B
+     download-get: C=400 18B
+== exec and backup
+     exec /bin/cat /etc/openwrt_release: C=200 226B
+     exec /bin/dmesg -r: C=200 42253B
+     exec /bin/ls /nope: C=200 0B
+     exec /usr/libexec/package-manager-call list-installed: C=200 191428B
+     exec /usr/sbin/nft --terse --json list ruleset: C=200 17799B
+     exec /bin/nope: C=404 21B
+     exec /bin/id: C=404 21B
+     exec : C=400 26B
+     exec-stderr: C=200 37B
+     exec-filename: C=200 226B
+     backup: C=200 75B
+     backup-wrong-session: C=403 25B
+== the server itself
+     GET /: C=200 664B
+     GET /cgi-bin/luci/: C=403 2810B
+     GET /luci-static/resources/ui.js: C=200 85412B
+     GET /nope: C=404 71B
+     GET /cgi-bin/nope: C=404 79B
+     GET /%2e%2e/etc/passwd: C=404 84B
+     ubus: C=200 74B
+== cost: router CPU ms per request (server, CGI and its children), wall ms
+upload 14.6 MB: C cpu=1112.5 wall=1229  R cpu=351.2 wall=406  M cpu=1113.8 wall=1197
+download 14.6 MB: C cpu=40.0 wall=274  R cpu=41.2 wall=275  M cpu=38.8 wall=281
+upload 1 KB: C cpu=7.0 wall=17  R cpu=2.7 wall=12  M cpu=7.0 wall=17
+exec cat: C cpu=6.0 wall=13  R cpu=4.7 wall=12  M cpu=6.7 wall=13
+backup: C cpu=1265.0 wall=1249  R cpu=1266.2 wall=1257  M cpu=1266.2 wall=1249
+memory C: VmHWM: 1776 kB VmRSS: 1708 kB RssAnon: 200 kB
+memory R: VmHWM: 1312 kB VmRSS: 1220 kB RssAnon: 92 kB
+memory M: VmHWM: 1320 kB VmRSS: 1240 kB RssAnon: 112 kB
+== summary same=42 diff=5

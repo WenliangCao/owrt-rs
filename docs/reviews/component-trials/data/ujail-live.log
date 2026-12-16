@@ -1,0 +1,64 @@
+# Wi-Fi included (privilege listing unavailable in this run)
+268642.51 C ap=2 clients=2,4, dns=3,3 leases=6 jails=4 hostapd=2 avail=119352
+268642.51 switch to native
+268650.99 access points up=2 after 2s
+268666.15 R ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=115392
+268686.29 R ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=114976
+268706.43 R ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=120504
+268726.57 R ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=119224
+268746.71 R ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=119092
+268766.85 R ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=120096
+268786.99 R ap=2 clients=2,4, dns=3,3 leases=6 jails=4 hostapd=2 avail=119872
+268807.13 R ap=2 clients=2,4, dns=3,3 leases=6 jails=4 hostapd=2 avail=118984
+268827.27 R ap=2 clients=2,4, dns=3,3 leases=6 jails=4 hostapd=2 avail=119624
+268855.30 R ntpd killed with KILL, respawned: 25963 25961
+268857.37 R after stop: ntpd= jails=3
+268857.57 switch to stock
+268866.23 access points up=2 after 2s
+268876.40 S ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=117304
+# ntpd and dnsmasq only, with the privilege listing
+C dnsmasq supervisor exe=b141627f VmRSS: 1068 kB RssAnon: 112 kB 
+C ntpd supervisor exe=b141627f VmRSS: 1052 kB RssAnon: 112 kB 
+268899.11 C ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=113984
+268899.11 switch to native
+R dnsmasq supervisor exe=ce8cc04a VmRSS: 756 kB RssAnon: 32 kB 
+R ntpd supervisor exe=ce8cc04a VmRSS: 756 kB RssAnon: 32 kB 
+268921.11 R ap=2 clients=2,3, dns=3,3 leases=6 jails=4 hostapd=2 avail=119140
+268949.14 R ntpd killed with KILL, respawned: 27287 27285
+268951.21 R after stop: ntpd= jails=3
+E ntpd supervisor exe=ce8cc04a VmRSS: 756 kB RssAnon: 32 kB 
+E dnsmasq supervisor exe=ce8cc04a VmRSS: 756 kB RssAnon: 32 kB 
+268951.60 switch to stock
+S dnsmasq supervisor exe=b141627f VmRSS: 1076 kB RssAnon: 112 kB 
+S ntpd supervisor exe=b141627f VmRSS: 1076 kB RssAnon: 112 kB 
+268968.95 S ap=2 clients=2,4, dns=3,3 leases=6 jails=4 hostapd=2 avail=114984
+ntpd C/R DIFF
+    C: /resolv.conf//deleted /etc/resolv.conf ro,noatime
+    C: /run/ubus/ubus.sock /var/run/ubus/ubus.sock rw,noatime
+    R: /resolv.conf//deleted /etc/resolv.conf ro,nosuid,nodev,noatime
+    R: /run/ubus/ubus.sock /var/run/ubus/ubus.sock rw,nosuid,nodev,noatime
+ntpd C=S same (58 lines)
+dnsmasq C/R DIFF
+    C: /TZ /etc/TZ ro,noatime
+    C: /dhcp.leases /tmp/dhcp.leases rw,noatime
+    C: /dnsmasq.cfg01411c.d /tmp/dnsmasq.cfg01411c.d ro,noatime
+    C: /etc/dnsmasq.conf.cfg01411c /var/etc/dnsmasq.conf.cfg01411c ro,noatime
+    C: /hosts /tmp/hosts ro,noatime
+    C: /log /dev/log rw,noatime
+    C: /resolv.conf /etc/resolv.conf ro,noatime
+    C: /resolv.conf.d /tmp/resolv.conf.d ro,noatime
+    C: /run/dnsmasq /var/run/dnsmasq rw,noatime
+    C: /run/ubus /var/run/ubus ro,noatime
+    R: /TZ /etc/TZ ro,nosuid,nodev,noatime
+    R: /dhcp.leases /tmp/dhcp.leases rw,nosuid,nodev,noatime
+    R: /dnsmasq.cfg01411c.d /tmp/dnsmasq.cfg01411c.d ro,nosuid,nodev,noatime
+    R: /etc/dnsmasq.conf.cfg01411c /var/etc/dnsmasq.conf.cfg01411c ro,nosuid,nodev,noatime
+    R: /hosts /tmp/hosts ro,nosuid,nodev,noatime
+    R: /log /dev/log rw,nosuid,noexec,noatime
+    R: /resolv.conf /etc/resolv.conf ro,nosuid,nodev,noatime
+    R: /resolv.conf.d /tmp/resolv.conf.d ro,nosuid,nodev,noatime
+    R: /run/dnsmasq /var/run/dnsmasq rw,nosuid,nodev,noatime
+    R: /run/ubus /var/run/ubus ro,nosuid,nodev,noatime
+dnsmasq C=S same (72 lines)
+stock file back
+      4 b141627f

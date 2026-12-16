@@ -1,0 +1,92 @@
+== real service arguments
+same hostapd rc=0 lines=609
+same hostapd exit status rc=7 lines=0
+same hostapd killed rc=9 lines=0
+same wpa_supplicant rc=0 lines=609
+    C err: hostname: applet not found
+    R err: hostname: applet not found
+    R err: sort: standard output: Broken pipe
+same wpa_supplicant exit status rc=7 lines=0
+same wpa_supplicant killed rc=9 lines=0
+DIFF ntpd rc=0/0 lines=79/78
+    C: writable /dev
+same ntpd exit status rc=7 lines=0
+same ntpd killed rc=3 lines=0
+same dnsmasq rc=0 lines=106
+same dnsmasq exit status rc=7 lines=0
+same dnsmasq killed rc=3 lines=0
+== options
+DIFF namespaces rc=0/0 lines=79/79
+    C: / /dev rw,nosuid,noexec,noatime - tmpfs none rw,size=1024k
+    C: / /dev/pts rw,nosuid,noexec,noatime - devpts none rw,gid=5,mode=620,ptmxmode=666
+    C: / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw
+    C: /resolv.conf /etc/resolv.conf ro,noatime - tmpfs tmpfs rw
+    C: /sys /proc/sys ro,noatime - proc proc rw
+    R: / /dev rw,nosuid,noexec,noatime - tmpfs tmpfs rw,size=1024k,mode=755
+    R: / /dev/pts rw,nosuid,noexec,noatime - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+    R: / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw
+    R: /resolv.conf /etc/resolv.conf ro,nosuid,nodev,noatime - tmpfs tmpfs rw
+    R: /sys /proc/sys ro,nosuid,nodev,noexec,noatime - proc proc rw
+same readwrite rc=0 lines=3
+same missing-optional rc=1 lines=0
+same environment rc=0 lines=2
+same missing-program rc=255 lines=0
+    C err: jail: failed to load dependencies
+    R err: jail: pin /no/such/program: No such file or directory (os error 2)
+same unknown-user rc=1 lines=0
+    C err: jail: failed to get uid/gid for user nosuchuser: 2 (No such file or directory)
+    R err: jail: setup: unknown user
+    R err: jail: worker stopped before x: failed to fill whole buffer
+same bad-capabilities rc=255 lines=0
+    C err: jail: failed to load /no/such.json
+    C err: jail: failed to read capabilities from file /no/such.json
+    R err: jail: No such file or directory (os error 2)
+same no-policy rc=1 lines=0
+    C err: jail: Not using namespaces, capabilities or seccomp !!!
+    C err: 
+    C err: ujail <options> -- <binary> <params ...>
+    R err: jail: ujail <options> -- <binary> <params ...>
+    R err:   -d NUM debug level    -n NAME jail name   -e VAR import environment
+    R err:   -C FILE capabilities  -S FILE seccomp    -c no new privileges
+same bad-option rc=1 lines=0
+    C err: /rom/sbin/ujail: unrecognized option: Z
+    C err: ujail <options> -- <binary> <params ...>
+    C err:   -d <num>	show debug log (increase num to increase verbosity)
+    R err: jail: unknown option -Z
+== supervision
+same TERM reaches the payload rc=5 lines=1
+same KILL after -t rc=9 lines=1
+DIFF supervisor killed with KILL rc=137/137 lines=1/1
+    C: payload survivors: 1
+    R: payload survivors: 0
+== cost: 50 launches of a trivial payload per round
+hostapd O elapsed=0m 0.34s user=0.22 sys=0.10
+hostapd N elapsed=0m 0.23s user=0.18 sys=0.04
+hostapd O elapsed=0m 0.34s user=0.25 sys=0.07
+hostapd N elapsed=0m 0.23s user=0.19 sys=0.02
+hostapd O elapsed=0m 0.34s user=0.22 sys=0.09
+hostapd N elapsed=0m 0.24s user=0.17 sys=0.05
+wpa_supplicant O elapsed=0m 0.34s user=0.24 sys=0.08
+wpa_supplicant N elapsed=0m 0.24s user=0.17 sys=0.05
+wpa_supplicant O elapsed=0m 0.34s user=0.23 sys=0.08
+wpa_supplicant N elapsed=0m 0.24s user=0.16 sys=0.06
+wpa_supplicant O elapsed=0m 0.34s user=0.24 sys=0.07
+wpa_supplicant N elapsed=0m 0.24s user=0.16 sys=0.06
+ntpd O elapsed=0m 0.53s user=0.32 sys=0.17
+ntpd N elapsed=0m 0.49s user=0.28 sys=0.18
+ntpd O elapsed=0m 0.53s user=0.33 sys=0.16
+ntpd N elapsed=0m 0.49s user=0.27 sys=0.18
+ntpd O elapsed=0m 0.53s user=0.29 sys=0.20
+ntpd N elapsed=0m 0.49s user=0.28 sys=0.17
+dnsmasq O elapsed=0m 0.57s user=0.30 sys=0.22
+dnsmasq N elapsed=0m 0.56s user=0.29 sys=0.23
+dnsmasq O elapsed=0m 0.57s user=0.31 sys=0.21
+dnsmasq N elapsed=0m 0.56s user=0.30 sys=0.22
+dnsmasq O elapsed=0m 0.56s user=0.29 sys=0.23
+dnsmasq N elapsed=0m 0.56s user=0.32 sys=0.20
+jail: exec-ing /bin/busybox
+supervisor O VmRSS: 1068 kB RssAnon: 112 kB Threads: 1  fds=7
+jail: jail (24932) exited with exit: 0
+supervisor N VmRSS: 760 kB RssAnon: 36 kB Threads: 1  fds=5
+== summary same=21 diff=3
+3289 2840 1693 1692
