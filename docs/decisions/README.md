@@ -50,3 +50,4 @@
 | [0102](0102-native-ipv6-subnet-selection.md) | 同一快照内聚合 IPv6 子网并选择优先地址 | 仅隔离候选 |
 | [0103](0103-native-ppp-provider.md) | PPP provider 外层、注册及四类协议启动编排 | 仅隔离候选 |
 | [0104](0104-native-apk-alternatives.md) | 已安装系统的 APK alternatives 优先级与链接发布 | 仅隔离候选 |
+| [0105](0105-native-defaults-registry.md) | 已迁移首启钩子的单一验签、生成和分发登记 | 仅隔离候选 |

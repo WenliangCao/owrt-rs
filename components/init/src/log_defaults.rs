@@ -6,7 +6,6 @@ use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-pub(super) const ACTION: &str = "--log-settings-default";
 const MARKER: &str = "/etc/owrt-log-settings-v1";
 
 fn changes(value: Option<&OptionValue>, legacy: &[u8]) -> bool {

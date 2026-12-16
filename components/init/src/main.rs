@@ -10,6 +10,7 @@ mod boot;
 mod bridge_default;
 mod catalog;
 mod config;
+pub mod defaults_registry;
 mod dhcp_client_id;
 mod dhcp_hex;
 #[cfg(test)]
@@ -311,20 +312,15 @@ fn run() -> io::Result<u8> {
         use std::os::unix::ffi::OsStrExt as _;
         return iaid::run(name.as_bytes(), std::io::stdout().lock());
     }
-    if script == bridge_default::ACTION {
-        return bridge_default::run();
-    }
-    if script == network_id_defaults::ULA_ACTION {
-        return network_id_defaults::run(network_id_defaults::Kind::Ula);
-    }
-    if script == network_id_defaults::DUID_ACTION {
-        return network_id_defaults::run(network_id_defaults::Kind::Duid);
-    }
-    if script == log_defaults::ACTION {
-        return log_defaults::run();
-    }
-    if script == rpcd_default::ACTION {
-        return rpcd_default::run();
+    if let Some(hook) = defaults_registry::Hook::from_action(&script) {
+        use defaults_registry::Hook;
+        return match hook {
+            Hook::Bridges => bridge_default::run(),
+            Hook::Ula => network_id_defaults::run(network_id_defaults::Kind::Ula),
+            Hook::Duid => network_id_defaults::run(network_id_defaults::Kind::Duid),
+            Hook::LogSettings => log_defaults::run(),
+            Hook::RpcdSocket => rpcd_default::run(),
+        };
     }
     let action = argv
         .next()

@@ -3,8 +3,6 @@
 use owrt_uci::{Context, Error, OptionValue, Ptr, Section, delta, ops};
 use std::io;
 
-pub const ACTION: &str = "--bridge-default";
-
 fn has_scalar(section: &Section, key: &str, expected: &[u8]) -> bool {
     matches!(option(section, key), Some(OptionValue::Str(value)) if value.as_slice() == expected)
 }

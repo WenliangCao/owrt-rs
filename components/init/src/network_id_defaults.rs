@@ -4,9 +4,6 @@ use owrt_uci::{Context, Error, OptionValue, Ptr, file, ops};
 use std::fs::File;
 use std::io::{self, Read};
 
-pub const ULA_ACTION: &str = "--network-ula-default";
-pub const DUID_ACTION: &str = "--network-duid-default";
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Ula,
