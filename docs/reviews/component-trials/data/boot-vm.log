@@ -1,0 +1,290 @@
+# kmod-order.sh on the v0.4.1 root with the router's lists
+modules-boot.d: same order and parameters, 2 loads
+modules.d: same order and parameters, 55 loads
+# boot 1, stock -> native
+11a12
+> urngd: native mix only; no entropy credit
+62,67c63,68
+< 90a5e687  /sbin/kmodloader
+< 57c339bc  /sbin/urngd
+< 91c097d2  /sbin/urandom_seed
+< 023699e2  /usr/bin/getrandom
+< b399c9ba  /lib/preinit/81_urandom_seed
+< urngd running 57c339bc  
+---
+> 8df62b11  /sbin/kmodloader
+> 75ac8997  /sbin/urngd
+> 75ac8997  /sbin/urandom_seed
+> 75ac8997  /usr/bin/getrandom
+> 01c5faf0  /lib/preinit/81_urandom_seed
+> urngd running 75ac8997  
+# boot 2, stock -> native
+10a11
+> urngd: native mix only; no entropy credit
+61,66c62,67
+< 90a5e687  /sbin/kmodloader
+< 57c339bc  /sbin/urngd
+< 91c097d2  /sbin/urandom_seed
+< 023699e2  /usr/bin/getrandom
+< b399c9ba  /lib/preinit/81_urandom_seed
+< urngd running 57c339bc  
+---
+> 8df62b11  /sbin/kmodloader
+> 75ac8997  /sbin/urngd
+> 75ac8997  /sbin/urandom_seed
+> 75ac8997  /usr/bin/getrandom
+> 01c5faf0  /lib/preinit/81_urandom_seed
+> urngd running 75ac8997  
+# boot 1, stock+faults -> native+faults
+2a3
+> kmodloader: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+9a11,12
+> urngd: native mix only; no entropy credit
+> kmodloader: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+12,17c15,20
+< 90a5e687  /sbin/kmodloader
+< 57c339bc  /sbin/urngd
+< 91c097d2  /sbin/urandom_seed
+< 023699e2  /usr/bin/getrandom
+< b399c9ba  /lib/preinit/81_urandom_seed
+< urngd running 57c339bc  
+---
+> 8df62b11  /sbin/kmodloader
+> 75ac8997  /sbin/urngd
+> 75ac8997  /sbin/urandom_seed
+> 75ac8997  /usr/bin/getrandom
+> 01c5faf0  /lib/preinit/81_urandom_seed
+> urngd running 75ac8997  
+44a48
+>      14 daemon.err modprobe: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+57a62,63
+>       1 user.err kernel: kmodloader: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+>       1 user.err kernel: kmodloader: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+# boot 2, stock+faults -> native+faults
+2a3
+> kmodloader: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+8a10,11
+> urngd: native mix only; no entropy credit
+> kmodloader: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+11,16c14,19
+< 90a5e687  /sbin/kmodloader
+< 57c339bc  /sbin/urngd
+< 91c097d2  /sbin/urandom_seed
+< 023699e2  /usr/bin/getrandom
+< b399c9ba  /lib/preinit/81_urandom_seed
+< urngd running 57c339bc  
+---
+> 8df62b11  /sbin/kmodloader
+> 75ac8997  /sbin/urngd
+> 75ac8997  /sbin/urandom_seed
+> 75ac8997  /usr/bin/getrandom
+> 01c5faf0  /lib/preinit/81_urandom_seed
+> urngd running 75ac8997  
+43a47
+>      14 daemon.err modprobe: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+55a60,61
+>       1 user.err kernel: kmodloader: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+>       1 user.err kernel: kmodloader: failed to load the .modinfo section from /lib/modules/6.12.112/cut.ko
+# boot 1, stock+missing -> native+missing
+11a12
+> urngd: native mix only; no entropy credit
+14,17d14
+< kmodloader: failed to find dependency slhc
+< kmodloader: failed to find dependency slhc
+< kmodloader: failed to find dependency slhc
+< kmodloader: failed to find dependency slhc
+71,76c68,73
+< 90a5e687  /sbin/kmodloader
+< 57c339bc  /sbin/urngd
+< 91c097d2  /sbin/urandom_seed
+< 023699e2  /usr/bin/getrandom
+< b399c9ba  /lib/preinit/81_urandom_seed
+< urngd running 57c339bc  
+---
+> 8df62b11  /sbin/kmodloader
+> 75ac8997  /sbin/urngd
+> 75ac8997  /sbin/urandom_seed
+> 75ac8997  /usr/bin/getrandom
+> 01c5faf0  /lib/preinit/81_urandom_seed
+> urngd running 75ac8997  
+112,115d108
+<       1 user.err kernel: kmodloader: failed to find dependency slhc
+<       1 user.err kernel: kmodloader: failed to find dependency slhc
+<       1 user.err kernel: kmodloader: failed to find dependency slhc
+<       1 user.err kernel: kmodloader: failed to find dependency slhc
+# boot 2, stock+missing -> native+missing
+10a11
+> urngd: native mix only; no entropy credit
+13,16d13
+< kmodloader: failed to find dependency slhc
+< kmodloader: failed to find dependency slhc
+< kmodloader: failed to find dependency slhc
+< kmodloader: failed to find dependency slhc
+70,75c67,72
+< 90a5e687  /sbin/kmodloader
+< 57c339bc  /sbin/urngd
+< 91c097d2  /sbin/urandom_seed
+< 023699e2  /usr/bin/getrandom
+< b399c9ba  /lib/preinit/81_urandom_seed
+< urngd running 57c339bc  
+---
+> 8df62b11  /sbin/kmodloader
+> 75ac8997  /sbin/urngd
+> 75ac8997  /sbin/urandom_seed
+> 75ac8997  /usr/bin/getrandom
+> 01c5faf0  /lib/preinit/81_urandom_seed
+> urngd running 75ac8997  
+110,113d106
+<       1 user.err kernel: kmodloader: failed to find dependency slhc
+<       1 user.err kernel: kmodloader: failed to find dependency slhc
+<       1 user.err kernel: kmodloader: failed to find dependency slhc
+<       1 user.err kernel: kmodloader: failed to find dependency slhc
+# trial-good
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   19.047763] Loading modules backported from Linux version v6.18.55-
+[  137.444435] reboot: Restarting system
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   11.813880] trial: native programs for this boot only
+[   15.520284] Loading modules backported from Linux version v6.18.55-
+[   94.223799] reboot: Restarting system
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   14.276341] Loading modules backported from Linux version v6.18.55-
+boot 1: 90a5e687  /sbin/kmodloader 57c339bc  /sbin/urngd wan true ap up up  nft lines 136 
+boot 2: 8df62b11  /sbin/kmodloader 75ac8997  /sbin/urngd wan true ap up up  nft lines 136 
+boot 3: 90a5e687  /sbin/kmodloader 57c339bc  /sbin/urngd wan true ap up up  nft lines 136 
+# trial-bad
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   19.345225] Loading modules backported from Linux version v6.18.55-
+[  133.817740] reboot: Restarting system
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   11.260814] trial: native programs for this boot only
+[  165.200409] reboot: Restarting system
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   14.347482] Loading modules backported from Linux version v6.18.55-
+[  105.831663] reboot: Restarting system
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   14.443105] Loading modules backported from Linux version v6.18.55-
+boot 1: 90a5e687  /sbin/kmodloader 57c339bc  /sbin/urngd wan true ap up up  nft lines 136 
+boot 2: 90a5e687  /sbin/kmodloader 57c339bc  /sbin/urngd wan true ap up up  nft lines 136 
+boot 3: 90a5e687  /sbin/kmodloader 57c339bc  /sbin/urngd wan true ap up up  nft lines 136 
+# trial-hang
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   19.727219] Loading modules backported from Linux version v6.18.55-
+[  137.684391] reboot: Restarting system
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   12.123800] trial: native programs for this boot only
+[  151.867766] trial: unhealthy after 150s, restarting into stock
+[  174.998151] reboot: Restarting system
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   15.684033] Loading modules backported from Linux version v6.18.55-
+[  106.806078] reboot: Restarting system
+[    0.000000] Linux version 6.12.112 (builder@buildhost) (aarch64-ope
+[   14.624713] Loading modules backported from Linux version v6.18.55-
+boot 1: 90a5e687  /sbin/kmodloader 57c339bc  /sbin/urngd wan true ap up up  nft lines 136 
+boot 2: 90a5e687  /sbin/kmodloader 57c339bc  /sbin/urngd wan true ap up up  nft lines 136 
+boot 3: 90a5e687  /sbin/kmodloader 57c339bc  /sbin/urngd wan true ap up up  nft lines 136 
+# full state, native, boot 1
+## kmsg
+[    0.000000] random: crng init done
+[    2.192914] kmodloader: loading kernel modules from /etc/modules-boot.d/*
+[    2.265636] kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+[    8.761652] mount_root: overlay filesystem has not been fully initialized yet
+[    8.793809] mount_root: switching to ext4 overlay
+[    8.960580] urandom-seed: Seed file not found (/etc/urandom.seed)
+[   12.222258] procd: - early -
+[   13.049663] procd: - ubus -
+[   13.360975] procd: - init -
+[   16.035018] urngd: v1.0.2 started.
+[   16.036824] urngd: native mix only; no entropy credit
+[   16.284781] kmodloader: loading kernel modules from /etc/modules.d/*
+[   16.839934] kmodloader: done loading kernel modules from /etc/modules.d/*
+## load-order
+fat 1 vfat,
+vfat 0 -
+nls_cp437 0 -
+nls_iso8859_1 0 -
+nls_utf8 0 -
+compat 3 mac80211_hwsim,mac80211,cfg80211,
+cfg80211 2 mac80211_hwsim,mac80211,
+mac80211 1 mac80211_hwsim,
+mac80211_hwsim 0 -
+crc_ccitt 1 ppp_async,
+libcrc32c 1 nf_tables,
+nf_defrag_ipv4 1 nf_conntrack,
+nf_defrag_ipv6 1 nf_conntrack,
+nf_log_syslog 0 -
+nf_reject_ipv4 2 nft_reject_ipv4,nft_reject_inet,
+nf_reject_ipv6 2 nft_reject_ipv6,nft_reject_inet,
+nfnetlink 1 nf_tables,
+slhc 1 ppp_generic,
+nf_conntrack 7 nft_redir,nft_nat,nft_masq,nft_flow_offload,nft_ct,nf_nat,nf_flow_table,
+nf_flow_table 2 nf_flow_table_inet,nft_flow_offload,
+nf_nat 4 nft_redir,nft_nat,nft_masq,nft_chain_nat,
+nf_tables 210 nft_fib_inet,nf_flow_table_inet,nft_reject_ipv6,nft_reject_ipv4,nft_reject_inet,nft_reject,nft_redir,nft_quota,nft_numgen,nft_nat,nft_masq,nft_log,nft_limit,nft_hash,nft_flow_offload,nft_fib_ipv6,nft_fib_ipv4,nft_fib,nft_ct,nft_chain_nat,
+nft_chain_nat 2 -
+nft_ct 4 -
+nft_fib 3 nft_fib_inet,nft_fib_ipv6,nft_fib_ipv4,
+nft_fib_ipv4 1 nft_fib_inet,
+nft_fib_ipv6 1 nft_fib_inet,
+nft_flow_offload 1 -
+nft_hash 0 -
+nft_limit 5 -
+nft_log 0 -
+nft_masq 1 -
+nft_nat 0 -
+nft_numgen 0 -
+nft_quota 0 -
+nft_redir 0 -
+nft_reject 3 nft_reject_ipv6,nft_reject_ipv4,nft_reject_inet,
+nft_reject_inet 2 -
+nft_reject_ipv4 0 -
+nft_reject_ipv6 0 -
+ppp_generic 3 pppoe,ppp_async,pppox,
+pppox 1 pppoe,
+nf_flow_table_inet 1 -
+nft_fib_inet 0 -
+ppp_async 0 -
+pppoe 0 -
+## programs
+8df62b11  /sbin/kmodloader
+75ac8997  /sbin/urngd
+75ac8997  /sbin/urandom_seed
+75ac8997  /usr/bin/getrandom
+01c5faf0  /lib/preinit/81_urandom_seed
+urngd running 75ac8997 VmRSS: 284 kB ticks 93 11
+## services
+dnsmasq cfg01411c true -
+dropbear instance1 true -
+log logd true -
+network instance1 true -
+odhcpd instance1 true -
+rpcd instance1 true -
+sysntpd instance1 true -
+ubus instance1 true -
+uhttpd instance1 true -
+urandom_seed urandom_seed false 0
+urngd instance1 true -
+wpad hostapd true -
+wpad supplicant true -
+## network
+lan true
+wan true
+ap up up 
+nft lines 136
+dns 3
+## storage
+/dev/root /rom squashfs
+/dev/loop0 /overlay ext4
+overlayfs:/overlay / overlay
+-rw-------    1 root     root           
+seed id b20d92e8
+## log
+      1 daemon.info urandom_seed[3382]: Seed saved (/etc/urandom.seed)
+      2 daemon.notice netifd: radio0 (2309): command failed: Not supported (-95)
+      2 daemon.notice netifd: radio1 (2567): command failed: Not supported (-95)
+      1 daemon.warn dnsmasq[1]: no servers found in /tmp/resolv.conf.d/resolv.conf.auto, will retry
+      1 kern.info kernel: [    0.942707] sdhci: Copyright(c) Pierre Ossman
+      1 kern.warn kernel: [    0.700949] pci-host-generic 4010000000.pcie: Memory resource size exceeds max for 32 bits
+      1 kern.warn kernel: [    8.832573] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+      1 kern.warn kernel: [   16.336453] compat: loading out-of-tree module taints kernel.
+      1 user.warn kernel: [    8.960580] urandom-seed: Seed file not found (/etc/urandom.seed)

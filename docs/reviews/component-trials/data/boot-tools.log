@@ -1,0 +1,37 @@
+# read-only comparison on the AX3000T, C = stock, R = native
+lsmod same (55 lines)
+modinfo 55 files, 0 differ, last rc 0/0, 6 lines
+modinfo 'nosuch' same rc 255/255
+modinfo '' same rc 255/255
+modinfo 'crc-ccitt' same rc 0/0
+modinfo 'crc_ccitt' same rc 0/0
+modinfo 'ipv6' same rc 0/0
+lsmod C cpu_us/run 2814
+lsmod R cpu_us/run 1886
+modinfo C cpu_us/run 46249
+modinfo R cpu_us/run 6254
+getrandom512 C cpu_us/run 2167
+getrandom512 R cpu_us/run 1133
+lsmod C cpu_us/run 2786
+lsmod R cpu_us/run 1898
+modinfo C cpu_us/run 46195
+modinfo R cpu_us/run 6212
+getrandom512 C cpu_us/run 1753
+getrandom512 R cpu_us/run 1137
+lsmod C cpu_us/run 2830
+lsmod R cpu_us/run 1915
+modinfo C cpu_us/run 46201
+modinfo R cpu_us/run 6176
+getrandom512 C cpu_us/run 1778
+getrandom512 R cpu_us/run 1131
+getrandom 1: 1 1
+getrandom 24: 24 24
+getrandom 512: 512 512
+getrandom 65536: 65536 65536
+native urngd: urngd: v1.0.2 started.|urngd: native mix only; no entropy credit| ticks 43 0 VmRSS: 348 kB
+native urngd: urngd: v1.0.2 started.|urngd: native mix only; no entropy credit| ticks 42 0 VmRSS: 348 kB
+native urngd: urngd: v1.0.2 started.|urngd: native mix only; no entropy credit| ticks 42 0 VmRSS: 348 kB
+native urngd: urngd: v1.0.2 started.|urngd: native mix only; no entropy credit| ticks 43 1 VmRSS: 352 kB
+native urngd: urngd: v1.0.2 started.|urngd: native mix only; no entropy credit| ticks 43 0 VmRSS: 352 kB
+stock urngd ticks 64 0 VmRSS: 748 kB exe 57c339bc
+module list unchanged
