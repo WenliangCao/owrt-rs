@@ -75,12 +75,16 @@ fn fields(data: &str) -> Option<Vec<(String, String)>> {
         .collect()
 }
 
-fn var(name: &str) -> String {
-    env::var(name).unwrap_or_default()
-}
-
 impl Request {
     pub fn read() -> Result<Self, Status> {
+        Self::read_from(|name| env::var(name).ok(), io::stdin().lock())
+    }
+
+    pub(crate) fn read_from(
+        metadata: impl Fn(&str) -> Option<String>,
+        mut input: impl Read,
+    ) -> Result<Self, Status> {
+        let var = |name| metadata(name).unwrap_or_default();
         let path = path(&var("PATH_INFO")).ok_or(Status::Bad)?;
         let method = var("REQUEST_METHOD");
         let length = match var("CONTENT_LENGTH").as_str() {
@@ -106,7 +110,7 @@ impl Request {
             return Err(Status::TooLarge);
         }
         let mut body = vec![0; if streaming { 33 } else { length }];
-        io::stdin().read_exact(&mut body).map_err(|_| Status::Bad)?;
+        input.read_exact(&mut body).map_err(|_| Status::Bad)?;
         let mut form = fields(&var("QUERY_STRING")).ok_or(Status::Bad)?;
         let query_count = form.len();
         let upload = if streaming {
@@ -130,9 +134,7 @@ impl Request {
             path,
             secure: var("HTTPS") == "on",
             accept_language: var("HTTP_ACCEPT_LANGUAGE"),
-            origin: env::var("HTTP_ORIGIN")
-                .ok()
-                .filter(|x| !x.bytes().any(|b| b.is_ascii_control())),
+            origin: metadata("HTTP_ORIGIN").filter(|x| !x.bytes().any(|b| b.is_ascii_control())),
             cookie: var("HTTP_COOKIE"),
             body,
             form,

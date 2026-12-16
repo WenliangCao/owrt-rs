@@ -218,4 +218,112 @@ fn a_saved_file_and_a_reloaded_service_are_not_the_same_event() {
             assert_eq!(b.log, calls[..if deny.is_empty() { 4 } else { 3 }]);
         }
     }
+    schedule_page_posts_the_rendered_revision();
+}
+
+fn schedule_page_posts_the_rendered_revision() {
+    // Shares the test above so both real edit-lock users run serially.
+    let route = "admin/system/crontab";
+    let editor = Editor::route(route).unwrap();
+    let session = session();
+    let catalog = crate::i18n::Catalog::read("en".into());
+    let page = Page {
+        requested_path: route,
+        lang: &catalog,
+        theme: crate::config::Theme::Auto,
+        host: "fixture",
+        recovery: false,
+    };
+    let mut bus = Recorder {
+        stored: Some("# previous\n".into()),
+        ..Default::default()
+    };
+    let rendered =
+        |bus: &mut Recorder, writable| editor.view(&page, bus, &session, writable).unwrap();
+    let attr = |html: &str, name: &str| {
+        html.split_once(&format!("{name}=\""))
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0
+            .to_owned()
+    };
+    let initial = rendered(&mut bus, true);
+    assert!(initial.contains("# previous\n"));
+    let token = attr(&initial, "data-token");
+    let revision = attr(&initial, "data-revision");
+
+    let post = |rev: &str, query: &str| {
+        let body =
+            format!("token={token}&action=save&revision={rev}&text=%20%23+A%0D%0A%23+%26+B%09");
+        let path = format!("/{route}");
+        let length = body.len().to_string();
+        Request::read_from(
+            |name| {
+                Some(
+                    match name {
+                        "PATH_INFO" => &path,
+                        "REQUEST_METHOD" => "POST",
+                        "CONTENT_TYPE" => "application/x-www-form-urlencoded; charset=UTF-8",
+                        "CONTENT_LENGTH" => &length,
+                        "QUERY_STRING" => query,
+                        _ => return None,
+                    }
+                    .to_owned(),
+                )
+            },
+            body.as_bytes(),
+        )
+        .ok()
+        .unwrap()
+    };
+
+    let readonly = rendered(&mut bus, false);
+    assert!(readonly.contains("rows=\"25\" disabled"));
+    bus.log.clear();
+    let request = post(&revision, "");
+    assert_eq!(request.path, route);
+    assert!(matches!(
+        editor.submit(&request, &mut bus, &session, false),
+        Err(Status::Forbidden)
+    ));
+    assert!(matches!(
+        editor.submit(&post(&revision, "action=save"), &mut bus, &session, true),
+        Err(Status::Bad)
+    ));
+    assert!(bus.log.is_empty());
+
+    bus.failure = "exec";
+    let response = editor.submit(&request, &mut bus, &session, true).unwrap();
+    let answer = parse(std::str::from_utf8(&response.body).unwrap()).unwrap();
+    assert_eq!(answer.get("text"), Some(&string("# A\n# & B\n")));
+    assert_eq!(answer.get("reloaded"), Some(&Json::Bool(false)));
+    assert_eq!(
+        bus.log,
+        ["file.read", "file.write", "file.read", "file.exec"]
+    );
+    let after = rendered(&mut bus, true);
+    let next = attr(&after, "data-revision");
+    assert_ne!(next, revision);
+    assert_eq!(answer.get("revision"), Some(&string(&next)));
+    assert!(after.contains("# &amp; B\n"));
+
+    bus.log.clear();
+    assert!(matches!(
+        editor.submit(&request, &mut bus, &session, true),
+        Err(Status::Bad)
+    ));
+    assert_eq!(bus.log, ["file.read"]);
+    bus.log.clear();
+    bus.failure = "";
+    let response = editor
+        .submit(&post(&next, ""), &mut bus, &session, true)
+        .unwrap();
+    let answer = parse(std::str::from_utf8(&response.body).unwrap()).unwrap();
+    assert_eq!(answer.get("reloaded"), Some(&Json::Bool(true)));
+    assert_eq!(
+        bus.log,
+        ["file.read", "file.write", "file.read", "file.exec"]
+    );
 }
