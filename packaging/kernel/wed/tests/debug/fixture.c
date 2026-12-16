@@ -225,6 +225,22 @@ static void interleave(struct mtk_wed_hw *h, struct entry entry, u32 final_read)
 	interleavings++;
 }
 
+/* Export one synthetic v2 sample only when the observer test supplies a
+ * private working directory. Never expose real register or network data. */
+static bool export_views;
+
+static void save_view(const char *driver, const char *name, const struct seq_file *s)
+{
+	char path[64];
+	int n = snprintf(path, sizeof(path), "%s-%s", driver, name);
+	FILE *out;
+
+	assert(n > 0 && n < sizeof(path));
+	out = fopen(path, "wx");
+	assert(out && fwrite(s->text, 1, s->size, out) == s->size);
+	assert(!fclose(out));
+}
+
 static void compare(struct mtk_wed_hw *h, struct entry c, struct entry r)
 {
 	struct seq_file orig = { .private = h }, candidate = { .private = h };
@@ -247,8 +263,13 @@ static void compare(struct mtk_wed_hw *h, struct entry c, struct entry r)
 	reads += trace.count;
 	bytes += candidate.size;
 	if (h->wed_dev && h->wed_dev->tx_ring[0].wpdma && h->wed_dev->tx_ring[1].wpdma &&
-	    h->wed_dev->rx_ring[0].wpdma && h->wed_dev->rx_ring[1].wpdma)
+	    h->wed_dev->rx_ring[0].wpdma && h->wed_dev->rx_ring[1].wpdma) {
+		if (export_views && h->version == 2) {
+			save_view("c", c.name, &orig);
+			save_view("rust", r.name, &candidate);
+		}
 		interleave(h, r, trace.count);
+	}
 	/* Inject each regmap failure, including the last one. */
 	for (u32 i = 0; i < expected.count; ++i) {
 		if (expected.words[i] >= 0x10000)
@@ -309,6 +330,8 @@ static void memory(struct mtk_wed_hw *h, const struct entry *m)
 		} else {
 			assert(trace.count == 2 && trace.words[0] == MTK_WED_TX_TKID_INTF);
 			assert(trace.words[1] == MTK_WED_RX_BM_PTR);
+			if (export_views && h->version == 2)
+				save_view("rust", "memory", &s);
 			assert(strstr(s.text, "tx_token_fifo_depth 853\nrx_bm_head 48879\nrx_bm_tail 4660\n"));
 		}
 		if (!run)
@@ -356,8 +379,10 @@ static void unavailable(struct mtk_wed_hw *h, const struct dentry *candidate)
 	published = h;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	assert(argc == 1 || (argc == 2 && !strcmp(argv[1], "--export-views")));
+	export_views = argc == 2;
 	struct regmap map = {};
 	u32 mmio[0x208 / 4], wifi[4][4];
 	const struct mtk_wed_soc_data soc = { .tx_ring_desc_size = 16 };

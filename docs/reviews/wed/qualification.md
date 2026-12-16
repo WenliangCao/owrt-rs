@@ -101,3 +101,11 @@ python3 tools/wed-bench/bench.py soak private/wed/A/run-[0-9][0-9][0-9][0-9].jso
 ## 离线核验
 
 在 Oracle 上使用 `python3 -m unittest discover -s tools/wed-bench -v`。需要 BusyBox 和 iperf3 3.20 才能运行全部测试。另跑 `shellcheck tools/wed-bench/read.sh` 和 `python3 -m pyflakes tools/wed-bench/*.py`。合成测试包括四格差分、镜像及容量错配、NAT、IPv6、同向冒充双向、丢失反向、槽复用、计数停滞/倒退、WINFO 缺失、混入别的协议、开关错误、采样边界、缺失采样和 ABBA 重放。回环测试替换 SSH、nft、dmesg 和设备文件，使用真实 BusyBox、`/proc`、本地 iperf3 与 TCP 服务，覆盖 IPv4/IPv6 两流 TCP/UDP 各自上行、下行和双向。无路由器访问。
+
+用固定版本 Linux 对照树验证采样器和驱动之间的格式合同。在 Oracle 上将 `LINUX` 指向 `prepare.sh` 生成的 `pair/linux`，从仓库根目录执行。
+
+```sh
+RUSTUP_TOOLCHAIN=1.100.1 packaging/kernel/wed/tests/debug/run.sh "$LINUX" --observer "$PWD/tools/wed-bench"
+```
+
+该命令把 C 与 Rust 的 v2 `seq_file` 输出送给 BusyBox `ash` 和 `awk`，两侧各核对 23 个十六进制字段，Rust 侧另核对 34 个十进制内存字段。临时改错 `RTQM_Q2B_MIB` 名称时测试失败。输入寄存器值由夹具提供，PPE 表为空，这一步只验证采集格式。
