@@ -198,6 +198,7 @@ impl Plugin {
 }
 
 struct Installed {
+    pppd: bool,
     plugins: [Plugin; 3],
     ipv6: bool,
 }
@@ -296,6 +297,11 @@ fn action(interface: &[u8], number: u32, dependency: Option<(&[u8], &[u8])>) -> 
     body
 }
 
+enum SetupStatus {
+    Returned(u8),
+    ResolutionFailed,
+}
+
 fn setup(
     protocol: Protocol,
     interface: &[u8],
@@ -304,7 +310,7 @@ fn setup(
     ipv6: bool,
     rt: &mut impl Runtime,
     mut out: impl io::Write,
-) -> io::Result<(u8, bool)> {
+) -> io::Result<SetupStatus> {
     let get = |key| scalar(config.get(key));
     if protocol == Protocol::Pptp {
         let server = get("server");
@@ -314,17 +320,18 @@ fn setup(
             rt.resolve(&server)
         };
         let binding = get("interface");
+        let binding = ppp_setup::words(&binding).next().unwrap_or_default();
         let mut found = false;
         for host in ppp_setup::words(&answer) {
             found = true;
-            rt.notify(&action(interface, 6, Some((host, &binding))));
+            rt.notify(&action(interface, 6, Some((host, binding))));
         }
         if !found {
             writeln!(out, "Could not resolve server address")?;
             rt.wait(5);
             rt.notify(&action(interface, 7, None));
             // Unlike returning from generic setup, this was an explicit exit.
-            return Ok((1, true));
+            return Ok(SetupStatus::ResolutionFailed);
         }
     }
     if !protocol.modules().is_empty() {
@@ -343,7 +350,9 @@ fn setup(
             .snapshot()
             .and_then(|value| ppp_unnumbered::select(&value, &unnumbered))
         else {
-            return Ok((rt.notify(&action(interface, 4, None)), false));
+            return Ok(SetupStatus::Returned(
+                rt.notify(&action(interface, 4, None)),
+            ));
         };
         address.to_string()
     };
@@ -372,7 +381,7 @@ fn setup(
         wrapper_args: &args,
         has_ipv6: ipv6,
     };
-    ppp_setup::dispatch(&ctx, config, |body| rt.notify(body)).map(|code| (code, false))
+    ppp_setup::dispatch(&ctx, config, |body| rt.notify(body)).map(SetupStatus::Returned)
 }
 
 fn dispatch(
@@ -382,6 +391,9 @@ fn dispatch(
     mut out: impl io::Write,
     mut err: impl io::Write,
 ) -> io::Result<u8> {
+    if !installed.pppd {
+        return Ok(0);
+    }
     let mut args = args.into_iter();
     let protocol = args.next().unwrap_or_default();
     let mode = args.next().unwrap_or_default();
@@ -424,20 +436,20 @@ fn dispatch(
             });
         return Ok(installed.outer_status(Some(protocol), inner));
     }
-    let (inner, explicit) = setup(
-        protocol,
-        interface.as_bytes(),
-        device.as_bytes(),
-        &config,
-        installed.ipv6,
-        rt,
-        out,
-    )?;
-    Ok(if explicit {
-        inner
-    } else {
-        installed.outer_status(Some(protocol), inner)
-    })
+    Ok(
+        match setup(
+            protocol,
+            interface.as_bytes(),
+            device.as_bytes(),
+            &config,
+            installed.ipv6,
+            rt,
+            out,
+        )? {
+            SetupStatus::Returned(inner) => installed.outer_status(Some(protocol), inner),
+            SetupStatus::ResolutionFailed => 1,
+        },
+    )
 }
 
 fn plugin(root: &Path, name: &str) -> Plugin {
@@ -465,13 +477,16 @@ fn plugin(root: &Path, name: &str) -> Plugin {
 }
 
 pub(super) fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
-    if rustix::fs::access("/usr/sbin/pppd", rustix::fs::Access::EXEC_OK).is_err() {
-        return Ok(0);
-    }
+    let pppd = rustix::fs::access("/usr/sbin/pppd", rustix::fs::Access::EXEC_OK).is_ok();
     let installed = Installed {
-        plugins: ["pppoe.so", "pppoatm.so", "pptp.so"]
-            .map(|name| plugin(Path::new("/usr/lib/pppd"), name)),
-        ipv6: Path::new("/proc/sys/net/ipv6").exists(),
+        pppd,
+        plugins: if pppd {
+            ["pppoe.so", "pppoatm.so", "pptp.so"]
+                .map(|name| plugin(Path::new("/usr/lib/pppd"), name))
+        } else {
+            [Plugin::Missing; 3]
+        },
+        ipv6: pppd && Path::new("/proc/sys/net/ipv6").exists(),
     };
     dispatch(
         &installed,
@@ -538,10 +553,12 @@ mod tests {
     }
 
     const STOCK: Installed = Installed {
+        pppd: true,
         plugins: [Plugin::Present, Plugin::Missing, Plugin::Missing],
         ipv6: true,
     };
     const ALL: Installed = Installed {
+        pppd: true,
         plugins: [Plugin::Present; 3],
         ipv6: true,
     };
@@ -607,6 +624,41 @@ mod tests {
             assert_eq!(dump.lines().count(), 2);
             assert!(err.is_empty() && rt.events.is_empty());
         }
+    }
+
+    #[test]
+    fn registration_gates_pppd_absence_and_single_regular_plugin_file() {
+        let missing_binary = Installed { pppd: false, ..ALL };
+        let mut rt = Inert::default();
+        for argv in [
+            vec!["", "dump"],
+            vec!["pppoe", "setup", "synthetic", "{}", "fake"],
+        ] {
+            assert_eq!(
+                execute(&missing_binary, &argv, &mut rt),
+                (0, String::new(), String::new())
+            );
+            assert!(rt.events.is_empty());
+        }
+
+        let template = std::env::temp_dir().join("owrt-ppp-provider-XXXXXX");
+        let (file, path) = owrt_uci::sys::mkstemp(template.to_str().unwrap()).unwrap();
+        drop(file);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let root = Path::new(&path);
+        fs::create_dir(root.join("a")).unwrap();
+        fs::create_dir(root.join(".hidden")).unwrap();
+        fs::write(root.join(".hidden/pptp.so"), b"inert").unwrap();
+        assert_eq!(plugin(root, "pptp.so"), Plugin::Missing);
+        fs::write(root.join("a/pptp.so"), b"inert").unwrap();
+        assert_eq!(plugin(root, "pptp.so"), Plugin::Present);
+        fs::create_dir(root.join("b")).unwrap();
+        std::os::unix::fs::symlink("missing", root.join("b/pptp.so")).unwrap();
+        assert_eq!(plugin(root, "pptp.so"), Plugin::Ambiguous);
+        fs::remove_file(root.join("a/pptp.so")).unwrap();
+        assert_eq!(plugin(root, "pptp.so"), Plugin::Missing);
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn assert_launch(event: &Event, last: &[&str], local: Option<&str>, mtu: Option<&str>) {
