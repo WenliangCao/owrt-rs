@@ -28,3 +28,4 @@ ba7de0b5df5aeafc74f13d6cb005b873e0400c0525850e1b661f1345c0b5bfd7  sbin/ifup
 2bed21dcd3c6324c1ebfb75cf3c76952c0d258f33feacc675aec200e64a63ab1  etc/init.d/dropbear
 6b4fb51c5f8c555a0448c85fe41077d781eca3c635cb9ffec36169c135e27860  sbin/hotplug-call
 5bfefe4e0f70a0c57d715995c96c68505c41ea27dcf32f70b209b7fb548f67fb  etc/hotplug.d/iface/00-netstate
+0f8f0830ce3f7708505596b6b933e6ec6bc1156af26ae890ba4b69ae015abdfb  etc/hotplug.d/ieee80211/10-wifi-detect

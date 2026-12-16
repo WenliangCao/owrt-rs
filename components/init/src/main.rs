@@ -19,6 +19,7 @@ mod steering;
 mod system;
 mod track;
 mod units;
+mod wifi_notice;
 mod wire;
 
 use catalog::{Operation, Spec, UNITS, Unit};
@@ -201,6 +202,9 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if Path::new(&program) == Path::new(hotplug::WIFI_DETECT) {
+        return Ok(wifi_notice::run());
+    }
     if Path::new(&program) == Path::new(hotplug::NETSTATE) {
         return Ok(netstate::run());
     }

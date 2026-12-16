@@ -9,6 +9,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub const WIFI_DETECT: &str = "/etc/hotplug.d/ieee80211/10-wifi-detect";
 pub const NETSTATE: &str = "/etc/hotplug.d/iface/00-netstate";
 
 const PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
@@ -63,7 +64,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             result = 1;
             continue;
         }
-        let mut command = if script == Path::new(NETSTATE)
+        let mut command = if matches!(script.to_str(), Some(NETSTATE | WIFI_DETECT))
             && fs::metadata(crate::catalog::PROGRAM)
                 .and_then(|exe| fs::metadata(&script).map(|file| (exe, file)))
                 .is_ok_and(|(exe, file)| (exe.dev(), exe.ino()) == (file.dev(), file.ino()))
