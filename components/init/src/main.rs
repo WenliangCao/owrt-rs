@@ -16,6 +16,7 @@ mod ntp;
 mod steering;
 mod system;
 mod track;
+mod udhcpc_default;
 mod units;
 mod wire;
 
@@ -199,6 +200,12 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|name| name == "default.script")
+    {
+        return udhcpc_default::run(argv);
+    }
     if Path::new(&program)
         .file_name()
         .is_some_and(|s| s == "ntpd-hotplug")
