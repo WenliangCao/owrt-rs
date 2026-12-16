@@ -1,8 +1,53 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Narrow Linux bindings. MMIO ordering, polling and sleeping use the kernel's
 //! own accessors. Keep the two register banks' update semantics distinct.
-use super::{Device, Raw};
-use core::ffi::{CStr, c_char};
+use super::Raw;
+use core::{
+    ffi::{CStr, c_char, c_void},
+    marker::PhantomData,
+    ptr::NonNull,
+};
+
+/// Opaque attachment, pinned either by an ops callback or a registry guard.
+/// Never create a reference to Linux's concurrently accessed device struct.
+pub(crate) struct Device<'a>(NonNull<c_void>, PhantomData<&'a ()>);
+
+impl<'a> Device<'a> {
+    /// # Safety
+    /// The caller owns a live attachment until the end of the borrowed
+    /// callback argument. The operation must obey the mt76 locking contract.
+    pub(crate) unsafe fn callback(raw: &'a Raw) -> Self {
+        // SAFETY: an attached device cannot be null.
+        Self(unsafe { NonNull::new_unchecked(*raw) }, PhantomData)
+    }
+}
+
+unsafe extern "C" {
+    fn wed_rs_hw_lock();
+    fn wed_rs_hw_unlock();
+    fn wed_linux_attached(index: i32) -> Raw;
+}
+
+/// Process-context lock. Keep the guard on the acquiring kernel task.
+pub(crate) struct Registry(PhantomData<*mut ()>);
+impl Registry {
+    pub(crate) fn lock() -> Self {
+        // SAFETY: called from sleepable Linux contexts without this mutex held.
+        unsafe { wed_rs_hw_lock() };
+        Self(PhantomData)
+    }
+    pub(crate) fn attached(&self, index: i32) -> Option<Device<'_>> {
+        // SAFETY: the registry mutex pins the attachment until the guard drops.
+        let raw = unsafe { wed_linux_attached(index) };
+        NonNull::new(raw).map(|ptr| Device(ptr, PhantomData))
+    }
+}
+impl Drop for Registry {
+    fn drop(&mut self) {
+        // SAFETY: one mutex acquire per guard, on the same kernel task.
+        unsafe { wed_rs_hw_unlock() };
+    }
+}
 
 macro_rules! accessors {
     ($($name:ident($($arg:ident: $ty:ty),*) $(-> $result:ty)?;)+) => {$(
@@ -13,7 +58,7 @@ macro_rules! accessors {
             }
             // SAFETY: the callback pins dev and its parent. Inputs are scalar
             // offsets and values from the SoC table or validated WLAN config.
-            unsafe { call(self.0, $($arg),*) }
+            unsafe { call(self.raw(), $($arg),*) }
         }
     )+};
 }
@@ -57,7 +102,7 @@ impl Device<'_> {
         fe_reset(complete:bool) -> i32;
     }
     pub(crate) fn raw(&self) -> Raw {
-        self.0
+        self.0.as_ptr()
     }
     pub(crate) fn set(&self, reg: u32, mask: u32) {
         self.update(reg, 0, mask)

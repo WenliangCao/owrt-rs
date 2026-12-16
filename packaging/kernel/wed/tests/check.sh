@@ -10,6 +10,7 @@ cd "$(dirname "$0")"
 cargo -V | grep -F huacnlee/cargo
 linux=$pair/linux
 mt=$pair/mt76
+./integration/borrow.sh
 ./integration/overlay.sh "$pair"
 ./integration/dtb.sh "$pair"
 ./integration/kbuild.sh "$guest"

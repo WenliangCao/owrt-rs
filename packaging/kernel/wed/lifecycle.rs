@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Attachment and flow ownership under the Linux hardware registry mutex.
-use super::{Device, Raw, dma, hw, regs::*, reset};
-use core::marker::PhantomData;
+use super::{Device, Raw, dma, hw, platform::Registry, regs::*, reset};
 
 const ENODEV: i32 = -19;
 const EOVERFLOW: i32 = -75;
@@ -9,33 +8,10 @@ const ETIMEDOUT: i32 = -110;
 pub(crate) const EHWPOISON: i32 = -133;
 
 unsafe extern "C" {
-    fn wed_rs_hw_lock();
-    fn wed_rs_hw_unlock();
     fn wed_linux_flow_id(dev: Raw) -> i32;
     fn wed_linux_claim(dev: Raw) -> i32;
     fn wed_linux_unclaim(dev: Raw, error: i32);
-    fn wed_linux_attached(index: i32) -> Raw;
     fn wed_linux_eth_dma(dev: Raw, active: bool);
-}
-
-struct Registry;
-impl Registry {
-    fn lock() -> Self {
-        // SAFETY: called from sleepable Linux contexts without this mutex held.
-        unsafe { wed_rs_hw_lock() };
-        Self
-    }
-    fn attached(&self, index: i32) -> Option<Device<'_>> {
-        // SAFETY: the registry mutex pins the attachment until the guard drops.
-        let raw = unsafe { wed_linux_attached(index) };
-        (!raw.is_null()).then_some(Device(raw, PhantomData))
-    }
-}
-impl Drop for Registry {
-    fn drop(&mut self) {
-        // SAFETY: one mutex acquire per guard, on the same kernel task.
-        unsafe { wed_rs_hw_unlock() };
-    }
 }
 
 fn release(d: &Device<'_>, programmed: bool) -> i32 {
@@ -82,7 +58,8 @@ unsafe extern "C" fn wed_rs_attach(raw: Raw) -> i32 {
     if claim != 0 {
         return claim;
     }
-    let d = &Device(raw, PhantomData);
+    // SAFETY: binding and registry exclude unclaim until this callback releases it.
+    let d = &unsafe { Device::callback(&raw) };
     let mut programmed = false;
     let result = (|| {
         let status = d.prepare();
@@ -131,7 +108,8 @@ unsafe extern "C" fn wed_rs_attach(raw: Raw) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn wed_rs_detach(raw: Raw) {
     let _registry = Registry::lock();
-    let d = &Device(raw, PhantomData);
+    // SAFETY: binding and registry exclude unclaim until this callback releases it.
+    let d = &unsafe { Device::callback(&raw) };
     let error = release(d, true);
     // SAFETY: a valid attachment owns one claim, held through this callback.
     unsafe { wed_linux_unclaim(raw, error) };
@@ -196,7 +174,9 @@ extern "C" fn mtk_wed_flow_add(index: i32) -> i32 {
         }
     }
     d.set_flows(next);
-    if flows == 0 && let Err(error) = refresh_irq(&d) {
+    if flows == 0
+        && let Err(error) = refresh_irq(&d)
+    {
         d.set_flows(0);
         d.disable_offload();
         return error;

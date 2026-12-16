@@ -3,7 +3,8 @@
 //! this test entry point synchronously while that storage is live.
 #![no_std]
 
-use core::{ffi::c_void, marker::PhantomData};
+use core::ffi::c_void;
+use platform::Device;
 
 #[path = "../../assignment.rs"]
 mod assignment;
@@ -28,7 +29,6 @@ fn field(mask: u32, value: u32) -> u32 {
 }
 
 type Raw = *mut c_void;
-struct Device<'a>(Raw, PhantomData<&'a ()>);
 
 unsafe extern "C" {
     fn mock_deinit(d: Raw);
@@ -79,7 +79,8 @@ mod reset {
 // a complete register window within its static fixture bank (or a null probe).
 #[unsafe(no_mangle)]
 unsafe extern "C" fn rust_hw(raw: Raw, op: u32, arg: u32, regs: Raw) -> i32 {
-    let d = &Device(raw, PhantomData);
+    // SAFETY: the fixture lends the device for this invocation only.
+    let d = &unsafe { Device::callback(&raw) };
     match op {
         0 => return hw::init_early(d).err().unwrap_or(0),
         1 => return hw::start(d, arg).err().unwrap_or(0),

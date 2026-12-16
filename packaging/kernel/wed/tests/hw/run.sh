@@ -15,5 +15,5 @@ case $version in *huacnlee/cargo*) ;; *) exit 1 ;; esac
 WED_FIXTURE=$out rustc --edition=2024 --crate-type=lib --emit=obj -C panic=abort \
     -C opt-level=2 -D warnings driver.rs -o "$out/driver.o"
 cc -std=gnu11 -O2 -Wall -Werror -I"$mtk" -I"$out" -fsanitize=address,undefined \
-    -fno-sanitize-recover=all -fno-omit-frame-pointer fixture.c "$out/driver.o" -o "$out/test"
+    -fno-sanitize-recover=all -fno-omit-frame-pointer -Wl,--gc-sections fixture.c "$out/driver.o" -o "$out/test"
 "$out/test"

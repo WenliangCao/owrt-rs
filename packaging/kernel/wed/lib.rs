@@ -16,9 +16,9 @@ mod regs;
 mod reset;
 mod wo;
 
-use core::{ffi::c_void, marker::PhantomData};
+use core::ffi::c_void;
+use platform::Device;
 type Raw = *mut c_void;
-struct Device<'a>(Raw, PhantomData<&'a ()>);
 
 fn field(mask: u32, value: u32) -> u32 {
     value.wrapping_shl(mask.trailing_zeros()) & mask
@@ -73,7 +73,8 @@ macro_rules! callback {
     ($name:ident($d:ident $(, $arg:ident: $ty:ty)*) $(-> $result:ty)? $body:block) => {
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $name(raw: Raw, $($arg:$ty),*) $(-> $result)? {
-            let $d = &Device(raw, PhantomData);
+            // SAFETY: the ops table lends an attached device through this callback.
+            let $d = &unsafe { Device::callback(&raw) };
             $body
         }
     };
