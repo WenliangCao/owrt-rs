@@ -13,6 +13,7 @@ mod links;
 mod log;
 mod network;
 mod ntp;
+mod service_command;
 mod steering;
 mod system;
 mod track;
@@ -199,6 +200,12 @@ fn help(script: &str, unit: Unit) {
 fn run() -> io::Result<u8> {
     let mut argv = std::env::args_os();
     let program = argv.next().unwrap_or_default();
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "service")
+    {
+        return service_command::run(argv);
+    }
     if Path::new(&program)
         .file_name()
         .is_some_and(|s| s == "ntpd-hotplug")
