@@ -458,12 +458,10 @@ mod tests {
                     },
                 );
                 assert_eq!(command.get_args().last(), Some(std::ffi::OsStr::new(path)));
-                if n == 1
-                    && let Some(error) = error
-                {
-                    return Err(error.into());
+                match (n, error) {
+                    (1, Some(error)) => Err(error.into()),
+                    _ => Ok(()),
                 }
-                Ok(())
             });
             assert_eq!(n, expected);
             assert_eq!(
@@ -586,7 +584,7 @@ mod tests {
         use owrt_ubus::{
             blob::BlobBuf,
             conn::Connection,
-            msg::{Header, attr, ty},
+            msg::{attr, ty, Header},
         };
         use std::io::{Read, Write};
         use std::os::unix::{
