@@ -80,6 +80,7 @@ def install(linux, ring, npkt, mt76, compact):
             write(dest / rel, path.read_bytes())
     write(dest / 'regs.rs', regs)
     write(linux / 'include/linux/soc/mediatek/wed_profile.h', f'''/* SPDX-License-Identifier: GPL-2.0-only */
+#define MTK_WED_ABI(name) name##_wed_rs_v2_{ring}_{npkt}_{int(compact)}
 #define MTK_WED_AX3000T_RX_RING_SIZE {ring}
 #define MTK_WED_AX3000T_RX_NPKT {npkt}
 '''.encode())

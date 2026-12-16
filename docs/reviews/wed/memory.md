@@ -76,6 +76,10 @@ IDR 节点按需创建。`CONFIG_BASE_SMALL=n` 时每层 64 路，连续 15,358 
 
 [AArch64 布局导出](../../../packaging/kernel/wed/tests/mt76/layout.c)显示 `mtk_wed_device` 各 9,192 B，`mt76_queue` 各 128 B，`page_pool` 各 1,728 B。对照构建 `mt76_dev` 43,080 → 43,088 B，外层 `mt7915_dev` 54,656 → 54,672 B，已经含嵌入的设备结构，不能再把内层相加。固件、在途 skb、站点与重排状态、NAPI 工作线程和流量下的缓存水位需在实机另测。
 
+### 链接和模块装载成本
+
+[产品测试](../../../packaging/kernel/wed/tests/integration/product-boot.sh)在 ARM64 virt 上用实际 Filogic 内核和剥离后的模块读取 `/proc/modules`。C 的 `mt7915e` 为 143,360 B，两个 Rust 档均为 147,456 B，多一页。其余五个模块大小一致。六种有向配对分别验证错误组合的导入拒绝，正常组合连续三轮加载和卸载。这里没有模拟无线设备，未发生无线设备 probe。`vmlinux` 与 `core.o` 的 `size` 另列在脚本输出，Rust 对象已包含在内核，不能将两者相加。静态段字节数也不能直接折算成启动后可用页数。
+
 ### WO 与 HFO 单列
 
 设备树 `mt7981b.dtsi` 的 `wo-emi` 256 KiB 和 `wo-data` 2,304 KiB 合计 2.5 MiB，开机已 `no-map` 保留。WMCPU 的 1 MiB 属于无线固件。`request_firmware` 临时持有 2,454,304 B 的 AX3000T WO 文件，启动后释放引用。二者不能作为同一个常驻分配重复相加。

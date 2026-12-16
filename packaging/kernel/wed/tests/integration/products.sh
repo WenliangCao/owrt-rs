@@ -46,7 +46,9 @@ for mode in c rust compact; do
         if [[ $mode == c ]]; then
             ! grep -q '/wed_rs/' "$tmp/objects" || exit 1
         else
-            ops=mtk_soc_wed_rs_ops_v1 suffix=_wed_rs_v1
+            suffix=_wed_rs_v2_1536_12288_0
+            if [[ $mode == compact ]]; then suffix=_wed_rs_v2_512_4096_1; fi
+            ops=mtk_soc_wed_ops$suffix
             grep -q '/wed_rs/core.o$' "$tmp/objects"
             "$root/tests/integration/object.sh" "$linux" "$linux/drivers/net/ethernet/mediatek/wed_rs/core.o"
             for fn in attach start reset_dma; do grep -q " T wed_rs_$fn$" "$linux/System.map"; done

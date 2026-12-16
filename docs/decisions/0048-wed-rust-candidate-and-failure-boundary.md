@@ -14,6 +14,7 @@ AX3000T 候选默认保持原版 1,536 个 RX 环槽和 12,288 个 BM 首填包�
 
 | 调用方和边界 | C 行为 | Rust 候选行为 | 回归证据 |
 | --- | --- | --- | --- |
+| OpenWrt 模块加载器及 mt76 消费者 | `MODULE_STRIPPED` 下同名导入不能区分容量和布局 | APK 依赖计入完整 overlay 哈希。内核 WED ops、mt76 TX 和设备分配符号加入 ABI 版本、环长、BM 首填和布局，手工混装也在探测前失败。直接加载同档旧构建仍须核对文件哈希 | [18 种配置](../../packaging/kernel/wed/tests/integration/overlay.sh)与[六个方向的跨档装卸](../../packaging/kernel/wed/tests/integration/product-boot.sh) |
 | Ethernet FE reset worker、mt7915 WLAN reset 回调 | WLAN 停机握手失败后仍可能继续修改 PPE、GMAC 和中断状态，并继续硬复位 | 先等待无线侧确认 DMA 停止。失败时保持 FE、PPE 和 GMAC 状态，返回错误，并仍发送 completion 释放等待者 | [`reset.md`](../reviews/wed/reset.md) 中的握手失败、等待者释放和重试回放 |
 | WED DMA reset、detach，以及 `mt76_wed_dma_cleanup` | 个别路径在 DMA/WO 未确认停止时仍可能清 Token 或释放页 | 继续尝试停止其余引擎。仅在所有相关总线主设备都确认停止后释放 DMA 所有权。无法确认时保留资源、屏蔽中断并隔离绑定 | [`reset.md`](../reviews/wed/reset.md) 的超时注入和 QEMU 卸载测试；[`memory.md`](../reviews/wed/memory.md) 的跨页池 skb 回收测试 |
 | WO 消息解析，调用者为固件响应与诊断回调 | 原版先清页，再按消息头处理有效数据 | 不清描述符未报告的页尾，所有解析都限制在经过校验的有效长度内 | [`wo.md`](../reviews/wed/wo.md) 的毒化数据、截断、空消息和越界测试，含 ASan 固件回放 |

@@ -50,7 +50,7 @@
  };
  
 +/* Reject stock modules built for the old embedded device layout. */
-+#define mtk_soc_wed_ops mtk_soc_wed_rs_ops_v1
++#define mtk_soc_wed_ops MTK_WED_ABI(mtk_soc_wed_ops)
  extern const struct mtk_wed_ops __rcu *mtk_soc_wed_ops;
  
  static inline int

@@ -28,13 +28,13 @@ module() {
     [[ ${#files[@]} == 1 && -f ${files[0]} ]]
     echo "file /$4 ${files[0]} 0600 0 0" >>list
 }
-for tree in "$stock" "$rust" "$compact"; do
+run_pair() {
+    local tree=$1 other=$2 k suffix ops tx name
     k=$(realpath "$tree"/build_dir/target-*/linux-mediatek_filogic/linux-6.12.112)
-    if [[ $tree == "$stock" ]]; then
-        other=$rust ops=mtk_soc_wed_rs_ops_v1 tx=mt76_tx_wed_rs_v1
-    else
-        other=$stock ops=mtk_soc_wed_ops tx=mt76_tx
-    fi
+    suffix=
+    if [[ $other == "$rust" ]]; then suffix=_wed_rs_v2_1536_12288_0; fi
+    if [[ $other == "$compact" ]]; then suffix=_wed_rs_v2_512_4096_1; fi
+    ops=mtk_soc_wed_ops$suffix tx=mt76_tx$suffix
     cat >list <<END
 dir /dev 0755 0 0
 dir /proc 0755 0 0
@@ -58,7 +58,7 @@ END
         -dtb virt.dtb -kernel "$k/arch/arm64/boot/Image" -initrd root.cpio \
         -append 'rdinit=/init printk.devkmsg=on panic_on_warn=1 panic=1 loglevel=8'
     dd if=ram bs=1M skip=254 count=1 status=none | strings >messages
-    echo "$tree"
+    echo "kernel=$tree rejected=$other"
     if ! grep -F 'WED-MODULES-PASS' messages || ! grep -F 'reboot: Power down' messages ||
         ! grep -F "Unknown symbol $ops (err -2)" messages || ! grep -F "Unknown symbol $tx (err -2)" messages ||
         grep -E 'WARNING:|BUG:|Oops:|Kernel panic' messages ||
@@ -67,4 +67,10 @@ END
         exit 1
     fi
     grep -F WED-module-bytes messages
+}
+# Exercise every directed cross-profile pairing, including the two Rust builds.
+for tree in "$stock" "$rust" "$compact"; do
+    for other in "$stock" "$rust" "$compact"; do
+        if [[ $tree != "$other" ]]; then run_pair "$tree" "$other"; fi
+    done
 done

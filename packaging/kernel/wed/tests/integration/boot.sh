@@ -6,7 +6,10 @@ cd "${1:?prepared directory}"
 cc -O2 -Wall -Werror -static "$here/init.c" -o init
 for mode in ${2:-c rust}; do
     case "$mode" in
-        c) bp=backports mt=mt76 other=radio ops=mtk_soc_wed_rs_ops_v1 tx=mt76_tx_wed_rs_v1 ;;
+        c) bp=backports mt=mt76 other=radio
+            suffix=$(sed -n 's/^#define MTK_WED_ABI(name) name##//p' candidate/include/linux/soc/mediatek/wed_profile.h)
+            [[ $suffix =~ ^_wed_rs_v2_[0-9]+_[0-9]+_[01]$ ]]
+            ops=mtk_soc_wed_ops$suffix tx=mt76_tx$suffix ;;
         rust) bp=wireless mt=radio other=mt76 ops=mtk_soc_wed_ops tx=mt76_tx ;;
         *) exit 2 ;;
     esac
