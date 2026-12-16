@@ -16,6 +16,9 @@ mod led;
 mod links;
 mod log;
 mod network;
+mod network_device;
+#[cfg(test)]
+mod network_device_stage;
 mod network_id_defaults;
 mod ntp;
 mod rpcd_default;
@@ -226,6 +229,21 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == network_device::ACTION {
+        use std::os::unix::ffi::OsStrExt as _;
+        let interface = argv
+            .next()
+            .ok_or_else(|| Error::other("missing interface selector"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected device query argument"));
+        }
+        let cache = std::env::var_os("__NETWORK_CACHE").unwrap_or_else(|| "{}".into());
+        return network_device::run(
+            cache.as_bytes(),
+            interface.as_bytes(),
+            std::io::stdout().lock(),
+        );
+    }
     if script == iaid::ACTION {
         let name = argv
             .next()

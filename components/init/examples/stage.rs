@@ -116,6 +116,8 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
 
 #[path = "../src/iaid_stage.rs"]
 mod iaid_stage;
+#[path = "../src/network_device_stage.rs"]
+mod network_device_stage;
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -126,6 +128,7 @@ fn main() -> io::Result<()> {
     let network = iaid_stage::native_iaid(&fs::read_to_string(
         Path::new(rom).join("lib/functions/network.sh"),
     )?)?;
+    let network = network_device_stage::patch(&network)?;
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
