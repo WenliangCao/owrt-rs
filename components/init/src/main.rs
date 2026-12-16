@@ -3,6 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+mod alternatives;
+#[cfg(test)]
+mod alternatives_stage;
 mod boot;
 mod bridge_default;
 mod catalog;
@@ -262,6 +265,9 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == alternatives::ACTION {
+        return alternatives::run(argv);
+    }
     if script == network_state::ACTION {
         return network_state::run(argv);
     }

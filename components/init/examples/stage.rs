@@ -132,6 +132,8 @@ fn verify(rom: &Path, log_default: bool) -> io::Result<Vec<catalog::Spec>> {
     Ok(units)
 }
 
+#[path = "../src/alternatives_stage.rs"]
+mod alternatives_stage;
 #[path = "../src/dhcp_hex_stage.rs"]
 mod dhcp_hex_stage;
 #[path = "../src/iaid_stage.rs"]
@@ -155,6 +157,7 @@ fn main() -> io::Result<()> {
     let functions = dhcp_hex_stage::patch(&fs::read_to_string(
         Path::new(rom).join("lib/functions.sh"),
     )?)?;
+    let functions = alternatives_stage::patch(&functions)?;
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
