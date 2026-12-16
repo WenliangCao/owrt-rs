@@ -110,12 +110,66 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     Ok(units)
 }
 
+const DNSMASQ_INIT: &str = "etc/init.d/dnsmasq";
+const DNSMASQ_DEPS: &str =
+    "DHCPSCRIPT_DEPENDS=\"/usr/share/libubox/jshn.sh /usr/bin/jshn /bin/ubus /usr/bin/env\"";
+
+fn dnsmasq_shell_dependency(original: &str) -> io::Result<String> {
+    if original
+        .lines()
+        .filter(|line| *line == DNSMASQ_DEPS)
+        .count()
+        != 1
+    {
+        return Err(Error::other(
+            "unexpected dnsmasq jail dependency declaration",
+        ));
+    }
+    Ok(original.replacen(
+        DNSMASQ_DEPS,
+        &format!("{} /bin/sh\"", DNSMASQ_DEPS.trim_end_matches('"')),
+        1,
+    ))
+}
+
+fn dnsmasq_init(rom: &Path) -> io::Result<String> {
+    let path = rom.join(DNSMASQ_INIT);
+    if !fs::symlink_metadata(&path)?.is_file() {
+        return Err(Error::other("expected an ordinary dnsmasq init file"));
+    }
+    let original = fs::read_to_string(path)?;
+    let mut child = Command::new("sha256sum")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let sent = child
+        .stdin
+        .take()
+        .ok_or_else(|| Error::other("missing checksum pipe"))?
+        .write_all(original.as_bytes());
+    let checksum = child.wait_with_output()?;
+    sent?;
+    let pins: &[&[u8]] = &[
+        b"610f043921f86083ef8e28f34acc2f853145469c6ae4f2994670916bb4062a7f",
+        b"70fb3c6bd057c6981503138b91292182f07c9a0d5aa1aaf0454c34af4ca746f0",
+    ];
+    if !checksum.status.success()
+        || !pins
+            .iter()
+            .any(|pin| checksum.stdout.get(..64) == Some(*pin))
+    {
+        return Err(Error::other("unrecognized dnsmasq init source"));
+    }
+    dnsmasq_shell_dependency(&original)
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [rom, exe, out] = args.as_slice() else {
         return Err(Error::other("usage: stage PUBLIC_ROOT AARCH64_ELF NEW_DIR"));
     };
     let units = verify(Path::new(rom))?;
+    let dnsmasq = dnsmasq_init(Path::new(rom))?;
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
@@ -131,6 +185,7 @@ fn main() -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     emit(PROGRAM, &elf)?;
+    emit(DNSMASQ_INIT, dnsmasq.as_bytes())?;
     fs::create_dir_all(out.join("usr/lib/dnsmasq"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
@@ -153,4 +208,17 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_pinned_jail_declaration_gains_the_shell_path() {
+        let input = format!("#!/bin/sh\n{DNSMASQ_DEPS}\nexit 0\n");
+        let output = dnsmasq_shell_dependency(&input).unwrap();
+        assert_eq!(output.replace(" /bin/sh\"\n", "\"\n"), input);
+        assert!(dnsmasq_shell_dependency("unknown").is_err());
+        assert!(dnsmasq_shell_dependency(&format!("{input}{DNSMASQ_DEPS}\n")).is_err());
+    }
 }
