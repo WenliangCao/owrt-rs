@@ -48,6 +48,16 @@ python3 tools/wed-bench/bench.py compare private/wed/{A1,B1,B2,A2}.json
 * `--mode up|down|both` 分别测上行、下行和同时双向。TCP 每向做 1、4、32 流，分别看无速率上限和同吞吐 CPU。`--mbps` 指每流的目标 Mbit/s。UDP 用 `--protocol udp --datagram 1200 --streams 4 --mbps 50` 起步，再用 64、256、1,200 和路径允许的最大无分片载荷，阶梯增加到 C 版失包拐点及其上下两档。包率和限速以实测接收端核对。分别做 2.4/5 GHz、IPv4/IPv6、近场/弱信号、单 STA/多 STA。多 STA 用独立端口对和各自的 `--port`、`--probe-port`，同步启动，整机 CPU 与内存只算一份，并另存各 STA 的吞吐合计。多 STA 的 MIB 为全局数。
 * `compare` 默认要求两组都开启 HFO+WED。只有有意测开关对照时使用 `compare --controls`。同一次启动内的镜像、内核与内核 notes 身份必须一致。同镜像重复可用于 A/A。以 `M(W,H)` 表示各格空闲内存，依次报告 `M(1,0)−M(0,0)`、`M(0,1)−M(0,0)` 和交互项 `M(1,1)−M(1,0)−M(0,1)+M(0,0)`。冷启动已保留的 WO 区域和 PPE 表需另记，不能由开关差分推出。可先固定 RX ring，只动 RX token 容量，再反过来做。保留 C 默认 TX 容量，[过往缩 TX 池](../../platform/mt7981b/README.md)曾引发死锁和吞吐骤降。
 
+### 拆分 HFO 与 WED
+
+四个窗口使用同一镜像、同一无线包与同一工作负载。文件名中第一位表示 WED，第二位表示 HFO。工具按采样到的开关分组，每四个连续窗口必须覆盖四格。重复时可按相反顺序追加完整块。
+
+```sh
+python3 tools/wed-bench/bench.py factors private/wed/{00,10,11,01}.json
+```
+
+输出按块计算 `wed_only`、`hfo_only`、`interaction`、`combined` 四个差值，单位 KiB。正数表示占用增加。分别看空闲中位数、负载中位数、负载采样峰值和冷却末值。`interaction` 保留两种开关共同作用的剩余差值，可能包含测量噪声。每块要核对 `issues`，并与 A/A 噪声比较。仅开 HFO 时这条无线测试路径不要求硬件命中，若发现匹配的 PPE 绑定，工具会标记供复核。此实验测到的是开关组合对整机的影响，预留区和其他流的硬件加速需要分开核算。
+
 ## 停流时核对页池和 Token
 
 在 C 和候选的私有诊断构建中都应用[只读补丁](../../../packaging/kernel/wed/tests/mt76/diagnostic.patch)，详见[页池账本](memory.md)。分别在首填稳定后、停流冷却后取快照，使用不同的 `RUN`。采样时保持双频启用，不并发复位、卸载或切换配置。IDR 遍历持有自旋锁，严禁在计时窗口内轮询。
@@ -78,4 +88,4 @@ AX3000T 两个 PHY 共用一个 mt76 设备，仅读一次 `rx-memory` 即包含
 
 ## 离线核验
 
-在 Oracle 上使用 `python3 -m unittest discover -s tools/wed-bench -v`。需要 BusyBox 和 iperf3 3.20 才能运行全部测试。另跑 `shellcheck tools/wed-bench/read.sh` 和 `python3 -m pyflakes tools/wed-bench/*.py`。合成测试包括 NAT、IPv6、同向冒充双向、丢失反向、槽复用、计数停滞/倒退、WINFO 缺失、混入别的协议、开关错误、采样边界、缺失采样和 ABBA 重放。回环测试替换 SSH、nft、dmesg 和设备文件，使用真实 BusyBox、`/proc`、本地 iperf3 与 TCP 服务，覆盖 IPv4/IPv6 两流 TCP/UDP 各自上行、下行和双向。无路由器访问。
+在 Oracle 上使用 `python3 -m unittest discover -s tools/wed-bench -v`。需要 BusyBox 和 iperf3 3.20 才能运行全部测试。另跑 `shellcheck tools/wed-bench/read.sh` 和 `python3 -m pyflakes tools/wed-bench/*.py`。合成测试包括四格差分、镜像及容量错配、NAT、IPv6、同向冒充双向、丢失反向、槽复用、计数停滞/倒退、WINFO 缺失、混入别的协议、开关错误、采样边界、缺失采样和 ABBA 重放。回环测试替换 SSH、nft、dmesg 和设备文件，使用真实 BusyBox、`/proc`、本地 iperf3 与 TCP 服务，覆盖 IPv4/IPv6 两流 TCP/UDP 各自上行、下行和双向。无路由器访问。

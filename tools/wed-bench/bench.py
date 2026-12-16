@@ -13,7 +13,7 @@ import shlex
 import sys
 from time import monotonic
 
-from evidence import compare, flow_times, require, sample, summarize, traffic
+from evidence import compare, factors, flow_times, require, sample, summarize, traffic
 
 
 def metadata(text):
@@ -160,6 +160,8 @@ def main():
     compare_cmd = commands.add_parser("compare", help="A B B A, repeatable")
     compare_cmd.add_argument("files", nargs="+", type=Path)
     compare_cmd.add_argument("--controls", action="store_true", help="allow intentional WED or HFO off")
+    commands.add_parser("factors", help="same-image WED × HFO memory differences, four windows per block").add_argument(
+        "files", nargs="+", type=Path)
     args = parser.parse_args()
     if args.cmd == "sink":
         return asyncio.run(sink(args))
@@ -181,7 +183,8 @@ def main():
     elif args.cmd == "show":
         report = summarize(json.loads(args.file.read_text()))
     else:
-        report = compare([json.loads(file.read_text()) for file in args.files], controls=args.controls)
+        runs = [json.loads(file.read_text()) for file in args.files]
+        report = factors(runs) if args.cmd == "factors" else compare(runs, controls=args.controls)
     print(json.dumps(report, allow_nan=False, indent=2))
     return int(any(report["issues"]))
 

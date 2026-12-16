@@ -297,15 +297,20 @@ def flow_times(seconds):
     return (seconds // 4, seconds // 2, 3 * seconds // 4)
 
 
-def compare(runs, controls=False):
-    """ABBA, preserving both orientations and reporting within-arm spread."""
-    require(runs and len(runs) % 4 == 0, "expected complete ABBA blocks")
+def cell(wed, hfo):
+    return ("1" if wed == "Y" else "0") + hfo
+
+
+def windows(runs, controls, factorial=False):
+    require(runs and len(runs) % 4 == 0, "expected complete four-window blocks")
     require(all(r["plan"] == runs[0]["plan"] and r["traffic"]["version"] == runs[0]["traffic"]["version"]
                 for r in runs), "mixed test plans or iperf3 versions")
     identities, boots, ends, results = {}, {}, {}, []
     for index, run in enumerate(runs):
-        arm = "ABBA"[index % 4]
         before = run["before"]
+        arm = "ABBA"[index % 4]
+        if factorial:
+            arm = cell(before["wed"], before["hfo"])
         require(controls or before["wed"] == "Y" and before["hfo"] == "1", "HFO+WED required for driver comparison")
         snapshot = run["load"][flow_times(run["plan"]["seconds"])[0]]
         memory = snapshot["memory"]
@@ -319,6 +324,39 @@ def compare(runs, controls=False):
         require(run["idle"][0]["uptime"] > ends.get(boot, -1), "overlapping or reordered runs")
         ends[boot] = run["cool"][-1]["uptime"]
         results.append(summarize(run))
+    return identities, results
+
+
+def factors(runs):
+    """Within-image WED/HFO contrasts. Each block has one window per cell."""
+    cells, results = windows(runs, controls=True, factorial=True)
+    require(set(cells) == {"00", "01", "10", "11"}, "missing WED/HFO cell")
+    for key in ("sha256", "kernel", "files"):
+        require(all(cell[key] == cells["00"][key] for cell in cells.values()), "mixed builds in switch experiment")
+    for key in ("rx_cnt", "capacity"):
+        require(cells["10"][key] == cells["11"][key], "WED capacity changed with HFO")
+    blocks = []
+    for i in range(0, len(results), 4):
+        block = {cell(r["wed"], r["hfo"]): r["metrics"] for r in results[i:i + 4]}
+        require(len(block) == 4, "duplicate WED/HFO cell in block")
+        require(len({m["total_kib"] for m in block.values()}) == 1, "MemTotal changed within block")
+        blocks.append(block)
+    metrics = {}
+    for key in ("idle_used_kib", "load_used_kib", "load_peak_kib", "recovered_used_kib"):
+        series = {name: [] for name in ("wed_only", "hfo_only", "interaction", "combined")}
+        for block in blocks:
+            base, wed, hfo, both = (block[cell][key] for cell in ("00", "10", "01", "11"))
+            series["wed_only"].append(wed - base)
+            series["hfo_only"].append(hfo - base)
+            series["interaction"].append(both - wed - hfo + base)
+            series["combined"].append(both - base)
+        metrics[key] = {name: dict(deltas=values, median_delta=median(values)) for name, values in series.items()}
+    return dict(plan=runs[0]["plan"], cells=cells, metrics=metrics, issues=[r["issues"] for r in results])
+
+
+def compare(runs, controls=False):
+    """ABBA, preserving both orientations and reporting within-arm spread."""
+    identities, results = windows(runs, controls)
     metrics = [r["metrics"] for r in results]
     output = {}
     for key in sorted(set.intersection(*(set(m) for m in metrics))):

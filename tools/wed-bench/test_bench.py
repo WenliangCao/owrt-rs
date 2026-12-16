@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import bench
 import snapshot
-from evidence import RX_RING_REGS, compare, ppe_row, sample, summarize
+from evidence import RX_RING_REGS, compare, factors, ppe_row, sample, summarize
 
 
 CLIENT = "192.0.2.77:45678"
@@ -221,6 +221,43 @@ class Replay(unittest.TestCase):
         runs[0]["plan"]["mode"] = "both"
         with self.assertRaises(ValueError):
             compare(runs)
+
+    def test_switch_contrasts(self):
+        runs = []
+        for i, kib in enumerate((100000, 101000, 130000, 130800, 130900, 130000, 101000, 100000)):
+            run = synthetic(kib, "abcdefgh"[i])
+            wed, hfo = (("N", "0"), ("N", "1"), ("Y", "0"), ("Y", "1"))[min(i, 7 - i)]
+            for meta in (run["before"], run["after"]):
+                meta.update(wed=wed, hfo=hfo)
+            for t in (2, 4, 6):
+                row = run["load"][t]
+                if wed == "N":
+                    row["memory"].clear()
+                    for key in list(row):
+                        if key.startswith(("WED_", "WPDMA_")):
+                            del row[key]
+                if wed == "N" or hfo == "0":
+                    row["ppe"].clear()
+            runs.append(run)
+        result = factors(runs)
+        self.assertFalse(any(result["issues"]))
+        for values in result["metrics"].values():
+            self.assertEqual(values["wed_only"]["median_delta"], 30000)
+            self.assertEqual(values["hfo_only"]["median_delta"], 1000)
+            self.assertEqual(values["interaction"]["deltas"], [-200, -100])
+            self.assertEqual(values["combined"]["median_delta"], 30850)
+        runs[0], runs[4] = runs[4], runs[0]
+        with self.assertRaisesRegex(ValueError, "duplicate WED/HFO"):
+            factors(runs)
+        runs[0], runs[4] = runs[4], runs[0]
+        runs[0]["image"] = "3" * 64
+        with self.assertRaisesRegex(ValueError, "mixed builds"):
+            factors(runs[:4])
+        runs[0]["image"] = runs[1]["image"]
+        for t in (2, 4, 6):
+            runs[2]["load"][t]["memory"]["rx_init_tail"] = 8192
+        with self.assertRaisesRegex(ValueError, "capacity changed"):
+            factors(runs[:4])
 
     def test_accidental_fallback(self):
         runs = [synthetic(boot=boot) for boot in "abcd"]
