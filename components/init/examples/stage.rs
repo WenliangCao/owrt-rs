@@ -118,16 +118,14 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     Ok(units)
 }
 
-#[path = "../src/dhcp_client_id_stage.rs"]
-mod dhcp_client_id_stage;
 #[path = "../src/dhcp_hex_stage.rs"]
 mod dhcp_hex_stage;
 #[path = "../src/dhcp_lifecycle_stage.rs"]
 mod dhcp_lifecycle_stage;
+#[path = "../src/dhcp_v4_setup_stage.rs"]
+mod dhcp_v4_setup_stage;
 #[path = "../src/dhcp_v6_setup_stage.rs"]
 mod dhcp_v6_setup_stage;
-#[path = "../src/dhcp_vendor_stage.rs"]
-mod dhcp_vendor_stage;
 #[path = "../src/iaid_stage.rs"]
 mod iaid_stage;
 #[path = "../src/network_device_stage.rs"]
@@ -163,7 +161,7 @@ fn main() -> io::Result<()> {
         let body = if version == "v6" {
             dhcp_v6_setup_stage::patch(&source)?
         } else {
-            dhcp_vendor_stage::patch(&dhcp_client_id_stage::patch(&source)?)?
+            dhcp_v4_setup_stage::patch(&source)?
         };
         let provider = if version == "v6" { "dhcpv6" } else { "dhcp" };
         Ok::<_, io::Error>((path, dhcp_lifecycle_stage::patch(&body, provider)?))

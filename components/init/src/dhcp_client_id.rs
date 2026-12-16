@@ -2,11 +2,13 @@
 use crate::{dhcp_hex, iaid};
 use owrt_uci::{Context, Ptr, ops, show::Show};
 use std::ffi::OsString;
+#[cfg(test)]
 use std::io::{self, Write};
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+#[cfg(test)]
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::ffi::OsStringExt as _;
 use std::process::Command;
 
-pub const ACTION: &str = "--dhcp-select-id";
 const DEFAULT: &[u8] = b"network.@globals[0].dhcp_default_duid";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,7 +18,7 @@ pub(super) enum Version {
 }
 
 impl Version {
-    fn tag(self) -> &'static str {
+    pub(super) fn tag(self) -> &'static str {
         match self {
             Self::V4 => "dhcp",
             Self::V6 => "dhcpv6",
@@ -113,10 +115,7 @@ pub(super) fn log_warning(tag: &str, iface: &[u8], message: &[u8]) {
         .status();
 }
 
-fn warning(version: Version, iface: &[u8], warning: Warning) {
-    log_warning(version.tag(), iface, warning.text());
-}
-
+#[cfg(test)]
 fn write_choice(
     args: [OsString; 4],
     mut stdout: impl Write,
@@ -144,15 +143,6 @@ fn write_choice(
     stdout.write_all(&identity)?;
     stdout.flush()?;
     Ok(0)
-}
-
-pub fn run(argv: impl IntoIterator<Item = OsString>) -> io::Result<u8> {
-    let args: [OsString; 4] = argv
-        .into_iter()
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| io::Error::other("expected VERSION INTERFACE MODE CLIENT_ID"))?;
-    write_choice(args, io::stdout().lock(), configured_duid, warning)
 }
 
 #[cfg(test)]

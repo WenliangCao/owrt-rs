@@ -8,8 +8,6 @@ mod bridge_default;
 mod catalog;
 mod config;
 mod dhcp_client_id;
-#[cfg(test)]
-mod dhcp_client_id_stage;
 mod dhcp_hex;
 #[cfg(test)]
 mod dhcp_hex_stage;
@@ -18,12 +16,14 @@ mod dhcp_lifecycle;
 mod dhcp_lifecycle_stage;
 mod dhcp_oro;
 mod dhcp_prefix;
+mod dhcp_setup;
+mod dhcp_v4_setup;
+#[cfg(test)]
+mod dhcp_v4_setup_stage;
 mod dhcp_v6_setup;
 #[cfg(test)]
 mod dhcp_v6_setup_stage;
 mod dhcp_vendor;
-#[cfg(test)]
-mod dhcp_vendor_stage;
 mod dropbear;
 mod firewall;
 mod iaid;
@@ -291,28 +291,13 @@ fn run() -> io::Result<u8> {
             std::io::stdout().lock(),
         );
     }
-    if script == dhcp_client_id::ACTION {
-        return dhcp_client_id::run(argv);
-    }
+
     if script == dhcp_lifecycle::ACTION {
         return dhcp_lifecycle::run(argv);
     }
-    if script == dhcp_vendor::ACTION {
-        use std::os::unix::ffi::OsStrExt as _;
-        let vendor = argv
-            .next()
-            .ok_or_else(|| Error::other("missing vendor text"))?;
-        let options = argv
-            .next()
-            .ok_or_else(|| Error::other("missing DHCPv4 options"))?;
-        if argv.next().is_some() {
-            return Err(Error::other("unexpected DHCPv4 vendor argument"));
-        }
-        return dhcp_vendor::run(
-            vendor.as_bytes(),
-            options.as_bytes(),
-            std::io::stdout().lock(),
-        );
+
+    if script == dhcp_v4_setup::ACTION {
+        return dhcp_v4_setup::run(argv);
     }
     if script == dhcp_v6_setup::ACTION {
         return dhcp_v6_setup::run(argv);

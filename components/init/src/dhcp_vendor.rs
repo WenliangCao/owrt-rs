@@ -1,11 +1,12 @@
 //! Encode the configured vendor class and detect an explicit Option 60
 //! argument, without shell glob matching across unrelated arguments.
+#[cfg(test)]
 use std::io::{self, Write};
 
-pub const ACTION: &str = "--dhcpv4-vendor";
-
-fn vendor_option(argument: &[u8]) -> bool {
-    let Some(end) = argument.iter().position(|byte| matches!(byte, b':' | b'=')) else {
+pub(super) fn vendor_option(argument: &[u8]) -> bool {
+    let delim = |byte: &u8| matches!(byte, b':' | b'=' | b' ' | b'\t');
+    let argument = argument.trim_ascii_start();
+    let Some(end) = argument.iter().position(delim) else {
         return false;
     };
     let name = &argument[..end];
@@ -23,6 +24,7 @@ fn vendor_option(argument: &[u8]) -> bool {
         == Some(60)
 }
 
+#[cfg(test)]
 fn has_override(options: &[u8]) -> bool {
     let mut args = options
         .split(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
@@ -39,15 +41,20 @@ fn has_override(options: &[u8]) -> bool {
     false
 }
 
-pub fn run(vendor: &[u8], options: &[u8], mut stdout: impl Write) -> io::Result<u8> {
-    let omit_default = !vendor.is_empty() || has_override(options);
-    let mut out = Vec::new();
-    out.extend(if omit_default { b"1:" } else { b"0:" });
+pub(super) fn encode(vendor: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(vendor.len().saturating_mul(2));
     let ascii = b"0123456789abcdef";
     for byte in vendor {
         out.extend([ascii[usize::from(byte >> 4)], ascii[usize::from(byte & 15)]]);
     }
-    stdout.write_all(&out)?;
+    out
+}
+
+#[cfg(test)]
+fn run(vendor: &[u8], options: &[u8], mut stdout: impl Write) -> io::Result<u8> {
+    let omit_default = !vendor.is_empty() || has_override(options);
+    stdout.write_all(if omit_default { b"1:" } else { b"0:" })?;
+    stdout.write_all(&encode(vendor))?;
     stdout.flush()?;
     Ok(0)
 }

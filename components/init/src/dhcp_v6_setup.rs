@@ -1,72 +1,13 @@
 //! Assemble each provider argument and environment assignment as one byte
 //! string. Only netifd may decide to start a client; this module never does.
+use crate::dhcp_setup::{self, add, append, each_string, scalar, serialize};
 use crate::{dhcp_client_id, dhcp_oro, dhcp_prefix, proto_notify};
-use owrt_ubus::{
-    BlobBuf,
-    json::{self, Json},
-    msg::MAX_MSGLEN,
-};
-use std::borrow::Cow;
+use owrt_ubus::{BlobBuf, json::Json};
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 
 pub const ACTION: &str = "--dhcpv6-setup";
-
-fn scalar(value: Option<&Json>) -> Cow<'_, [u8]> {
-    match value {
-        Some(Json::Str(value)) => Cow::Borrowed(value.as_bytes()),
-        Some(Json::Bytes(value)) => Cow::Borrowed(value),
-        Some(Json::Bool(value)) => Cow::Borrowed(if *value { b"1" } else { b"0" }),
-        Some(Json::Int(value)) => Cow::Owned(value.to_string().into_bytes()),
-        Some(Json::Float(value)) => Cow::Owned(format!("{value:.6}").into_bytes()),
-        _ => Cow::Borrowed(b""),
-    }
-}
-
-fn each_string(input: Option<&Json>, mut emit: impl FnMut(&[u8])) {
-    let mut visit = |value| {
-        let bytes = scalar(value);
-        if !bytes.is_empty() {
-            emit(&bytes);
-        }
-    };
-    match input {
-        Some(Json::Array(values)) => values.iter().for_each(|value| visit(Some(value))),
-        Some(Json::Object(values)) => values.iter().for_each(|(_, value)| visit(Some(value))),
-        _ => visit(input),
-    }
-}
-
-fn add(values: &mut Vec<Vec<u8>>, prefix: &[u8], value: &[u8]) {
-    if !value.is_empty() {
-        values.push([prefix, value].concat());
-    }
-}
-
-fn append(values: &mut Vec<Vec<u8>>, value: &[u8]) {
-    values.push(value.to_vec());
-}
-
-fn serialize(interface: &[u8], argv: &[Vec<u8>], env: &[Vec<u8>]) -> io::Result<BlobBuf> {
-    let mut body = BlobBuf::new();
-    body.msg_u32("action", 1);
-    for (name, values) in [("command", argv), ("env", env)] {
-        let array = body.msg_open_array(name);
-        for value in values {
-            if value.contains(&0) {
-                return Err(io::Error::other("NUL in DHCPv6 command or environment"));
-            }
-            body.msg_string_bytes("", value);
-        }
-        body.msg_close(array);
-    }
-    body.msg_string_bytes("interface", interface);
-    if body.payload().len() >= MAX_MSGLEN {
-        return Err(io::Error::other("DHCPv6 setup request exceeds ubus limit"));
-    }
-    Ok(body)
-}
 
 fn dispatch(
     [interface, device, raw, ext_encaplimit]: [&[u8]; 4],
@@ -78,11 +19,7 @@ fn dispatch(
     if interface.is_empty() || interface.contains(&0) {
         return Err(io::Error::other("missing or invalid DHCPv6 interface"));
     }
-    let configuration =
-        json::parse_bytes(if raw.is_empty() { b"{}" } else { raw }).map_err(io::Error::other)?;
-    if !matches!(configuration, Json::Object(_)) {
-        return Err(io::Error::other("DHCPv6 configuration must be an object"));
-    }
+    let configuration = dhcp_setup::settings(raw)?;
     let get = |key| scalar(configuration.get(key));
     let equals = |key, value: &[u8]| get(key).as_ref() == value;
     let mut argv: Vec<_> = [b"odhcp6c".as_slice(), b"-s", b"/lib/netifd/dhcpv6.script"]
@@ -233,7 +170,7 @@ pub fn run(argv: impl IntoIterator<Item = OsString>) -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owrt_ubus::convert;
+    use owrt_ubus::{convert, json};
 
     fn recorded(
         settings: &[u8],
