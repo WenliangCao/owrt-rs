@@ -3,7 +3,7 @@
 
 use crate::config::valid_language;
 use owrt_ubus::json::Json;
-use std::{borrow::Cow, fs, io::Read};
+use std::{borrow::Cow, fs, io::Read, path::Path};
 
 pub(crate) use crate::key::key;
 
@@ -74,20 +74,31 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn read(lang: String) -> Self {
+        Self::read_from(lang, Path::new("/usr/lib/lua/luci/i18n"))
+    }
+
+    fn read_from(lang: String, directory: &Path) -> Self {
+        let paths = fs::read_dir(directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path());
+        Self::read_paths(lang, paths)
+    }
+
+    fn read_paths(lang: String, files: impl IntoIterator<Item = std::path::PathBuf>) -> Self {
         let mut tables = Vec::new();
-        if valid_language(&lang)
-            && let Ok(files) = fs::read_dir("/usr/lib/lua/luci/i18n")
-        {
+        if valid_language(&lang) {
             let suffix = format!(".{lang}.lmo");
-            let mut names = files
-                .flatten()
-                .filter(|f| f.file_name().to_string_lossy().ends_with(&suffix))
-                .map(|f| f.path())
-                .collect::<Vec<_>>();
-            names.sort();
             let mut remaining = 1 << 20;
-            for name in names {
-                let Ok(input) = fs::File::open(name) else {
+            for path in files {
+                if !path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().ends_with(&suffix))
+                {
+                    continue;
+                }
+                let Ok(input) = fs::File::open(path) else {
                     continue;
                 };
                 let mut bytes = Vec::new();
@@ -101,6 +112,9 @@ impl Catalog {
                     tables.push(table);
                 }
             }
+            // LuCI's loader prepends each archive as it reads the directory.
+            // This order affects lookup precedence and the browser's stream.
+            tables.reverse();
         }
         Self { lang, tables }
     }
@@ -204,6 +218,51 @@ mod tests {
         assert_eq!(catalog.tr(""), "");
         assert_eq!(catalog.tr(" \t "), " \t ");
         assert_eq!(catalog.plural(2, "one", "many"), "one");
+    }
+    #[test]
+    fn original_catalogue_precedes_in_reverse_directory_order() {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!(
+            "owrt-luci-i18n-order-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let id = key("Ordinary menu fixture");
+        for name in ["z", "a", "m"] {
+            let mut payload = name.as_bytes().to_vec();
+            for number in [id, 1, 0, 1, 1] {
+                payload.extend_from_slice(&number.to_be_bytes());
+            }
+            fs::write(dir.join(format!("{name}.zh-cn.lmo")), payload).unwrap();
+        }
+        fs::write(dir.join("ignore.en.lmo"), [0; 4]).unwrap();
+        let scan = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter_map(|name| name.strip_suffix(".zh-cn.lmo").map(str::to_owned))
+            .collect::<Vec<_>>();
+        let catalog = Catalog::read_from("zh-cn".to_owned(), &dir);
+        // A test filesystem can happen to enumerate in reverse alphabetical
+        // order. Also pin a stream where alphabetic sorting selects wrong.
+        let explicit = Catalog::read_paths(
+            "zh-cn".to_owned(),
+            ["a", "m", "z"].map(|name| dir.join(format!("{name}.zh-cn.lmo"))),
+        );
+        assert_eq!(explicit.tr("Ordinary menu fixture"), "z");
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(scan.len(), 3);
+        assert_eq!(catalog.tr("Ordinary menu fixture"), scan.last().unwrap());
+        let mut expected = String::from("window.TR={");
+        use std::fmt::Write as _;
+        for label in scan.iter().rev() {
+            write!(expected, "\"{id:08x}\":\"{label}\",").unwrap();
+        }
+        expected.push_str("};");
+        assert_eq!(catalog.translations(), expected);
     }
     #[test]
     fn index_cannot_expose_trailer_or_another_entry() {
