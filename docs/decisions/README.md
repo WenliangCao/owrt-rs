@@ -47,3 +47,4 @@
 | [0042](0042-native-kmodloader.md) | 六个内核模块入口、ubox 所有权、独立回退与挂载前边界 | 可选，默认关闭 |
 | [0100](0100-native-ppp-generic-setup.md) | PPP 通用启动通知和有序参数 | 仅隔离候选 |
 | [0101](0101-native-log-settings-default.md) | 一次性日志配置默认值与完成标记 | 仅隔离候选 |
+| [0102](0102-native-ipv6-subnet-selection.md) | 同一快照内聚合 IPv6 子网并选择优先地址 | 仅隔离候选 |

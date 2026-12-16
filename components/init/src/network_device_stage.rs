@@ -88,25 +88,77 @@ const PREFIX_AND_SEARCH: [(&str, &str); 7] = [
 ];
 const INACTIVE_SEARCH: &str = r#"__network_ifstatus "$1" "$2" ".inactive['dns-search'][*]""#;
 
-// Keep independent attempts, positional pairing and subnet preference
-// in the existing Shell functions; only extract each fixed token stream.
-const IPV6_SUBNET_FIELDS: [(&str, &str, &str); 3] = [
-    (
-        r#"__network_ifstatus "__addr" "$2" "['ipv6-address'][*]['address','mask']" "/ ""#,
-        "__addr",
-        "ipv6-subnets",
-    ),
-    (
-        r#"__network_ifstatus "__addr" "$2" "['ipv6-prefix-assignment'][*]['local-address'].address" &&"#,
-        "__addr",
-        "delegated-ipv6-addresses",
-    ),
-    (
-        r#"__network_ifstatus "__mask" "$2" "['ipv6-prefix-assignment'][*].mask""#,
-        "__mask",
-        "delegated-ipv6-masks",
-    ),
-];
+const SUBNET_FIRST_ORIGINAL: &str = r#"network_get_subnet6() {
+	local __nets __addr
+
+	if network_get_subnets6 __nets "$2"; then
+		# Attempt to return first non-fe80::/10, non-fc::/7 range
+		for __addr in $__nets; do
+			case "$__addr" in fe[8ab]?:*|f[cd]??:*)
+				continue
+			esac
+			export "$1=$__addr"
+			return 0
+		done
+
+		# Attempt to return first non-fe80::/10 range
+		for __addr in $__nets; do
+			case "$__addr" in fe[8ab]?:*)
+				continue
+			esac
+			export "$1=$__addr"
+			return 0
+		done
+
+		# Return first item
+		for __addr in $__nets; do
+			export "$1=$__addr"
+			return 0
+		done
+	fi
+
+	unset "$1"
+	return 1
+}"#;
+const SUBNET_LIST_ORIGINAL: &str = r#"network_get_subnets6() {
+	local __addr __mask
+	local __list=""
+
+	if __network_ifstatus "__addr" "$2" "['ipv6-address'][*]['address','mask']" "/ "; then
+		for __addr in $__addr; do
+			__list="${__list:+$__list }${__addr}"
+		done
+	fi
+
+	if __network_ifstatus "__addr" "$2" "['ipv6-prefix-assignment'][*]['local-address'].address" && \
+	   __network_ifstatus "__mask" "$2" "['ipv6-prefix-assignment'][*].mask"; then
+		for __addr in $__addr; do
+			__list="${__list:+$__list }${__addr}/${__mask%% *}"
+			__mask="${__mask#* }"
+		done
+	fi
+
+	if [ -n "$__list" ]; then
+		export "$1=$__list"
+		return 0
+	fi
+
+	unset "$1"
+	return 1
+}"#;
+const SUBNET_FIRST_NATIVE: &str = r#"__network_subnet6() {
+	local scope=both
+	__network_load_cache
+	[ -n "${__NETWORK_CACHE-}" ] || scope=delegated
+	__network_read_field "$1" "$2" "$scope-$3"
+}
+
+network_get_subnet6() {
+	__network_subnet6 "$1" "$2" subnet6
+}"#;
+const SUBNET_LIST_NATIVE: &str = r#"network_get_subnets6() {
+	__network_subnet6 "$1" "$2" subnets6
+}"#;
 
 const GATEWAY4: &str = r#".route[@.target='0.0.0.0' && !@.table].nexthop"#;
 const GATEWAY6: &str = r#".route[@.target='::' && !@.table].nexthop"#;
@@ -227,13 +279,14 @@ pub(super) fn patch(original: &str) -> io::Result<String> {
         let wrapper = format!(r#"__network_read_field "$1" "$2" "{field}""#);
         shell = shell.replacen(old, &wrapper, 1);
     }
-    for (old, var, field) in IPV6_SUBNET_FIELDS {
-        let suffix = if old.ends_with(" &&") { " &&" } else { "" };
-        let native = format!(r#"__network_read_field "{var}" "$2" "{field}"{suffix}"#);
+    for (old, native) in [
+        (SUBNET_FIRST_ORIGINAL, SUBNET_FIRST_NATIVE),
+        (SUBNET_LIST_ORIGINAL, SUBNET_LIST_NATIVE),
+    ] {
         if shell.matches(old).count() != 1 {
-            return Err(Error::other(format!("unexpected network.sh {field} query")));
+            return Err(Error::other("unexpected network.sh IPv6 subnet helper"));
         }
-        shell = shell.replacen(old, &native, 1);
+        shell = shell.replacen(old, native, 1);
     }
     for (selector, active, inactive) in [
         (GATEWAY4, "gateway4", "inactive-gateway4"),
@@ -280,7 +333,6 @@ mod tests {
         let cache = "\t# fetch once";
         let originals = QUERIES.map(|(name, field)| old(name, field)).join("\n");
         let additional = PREFIX_AND_SEARCH.map(|(old, _)| old).join("\n");
-        let subnets = IPV6_SUBNET_FIELDS.map(|(old, _, _)| old).join("\n");
         let gateway = [GATEWAY4, GATEWAY6]
             .into_iter()
             .flat_map(|selector| {
@@ -291,7 +343,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let input = format!(
-            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\n{gateway}\n{subnets}\n{WAN_ORIGINAL}\n{DEVICE_TRANSITIONS}\nafter\n"
+            "before\n{OPEN}{cache}{AFTER_CACHE}old)\n}}\n\n{originals}\n{DNS_ORIGINAL}\n{IPV6_DIRECT}\n{IPV6_PREFIX}\n{UP_ORIGINAL}\n{additional}\n{INACTIVE_SEARCH}\n{gateway}\n{SUBNET_FIRST_ORIGINAL}\n{SUBNET_LIST_ORIGINAL}\n{WAN_ORIGINAL}\n{DEVICE_TRANSITIONS}\nafter\n"
         );
         let output = patch(&input).unwrap();
         assert_eq!(output.matches(cache).count(), 1);
@@ -325,10 +377,8 @@ mod tests {
         assert!(output.contains(WAN_NATIVE));
         assert!(output.contains(DEVICE_NATIVE));
         assert!(!output.contains(DEVICE_TRANSITIONS));
-        for (old, var, field) in IPV6_SUBNET_FIELDS {
-            assert!(!output.contains(old));
-            assert!(output.contains(&format!(r#"__network_read_field "{var}" "$2" "{field}""#)));
-        }
+        assert!(output.contains(SUBNET_FIRST_NATIVE));
+        assert!(output.contains(SUBNET_LIST_NATIVE));
         assert!(!output.contains(WAN_ORIGINAL));
         for name in [
             "gateway4",

@@ -31,6 +31,7 @@ pub enum Field {
     Ipv6Addresses,
     DelegatedIpv6Addresses,
     Route(RouteQuery),
+    Subnets6(SubnetQuery),
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +89,69 @@ impl RouteQuery {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct SubnetQuery {
+    include_direct: bool,
+    first: bool,
+}
+
+impl SubnetQuery {
+    fn lookup(self, statuses: &Json, interface: &[u8]) -> Option<Vec<u8>> {
+        let field = |field| lookup_statuses(statuses, interface, field);
+        let mut subnets = Vec::new();
+        if self.include_direct
+            && let Some(direct) = field(Field::Ipv6Subnets)
+        {
+            subnets.extend(shell_words(&direct).map(<[u8]>::to_vec));
+        }
+        if let (Some(delegated), Some(masks)) = (
+            field(Field::DelegatedIpv6Addresses),
+            field(Field::DelegatedIpv6Masks),
+        ) {
+            let mut masks = masks.as_slice();
+            for addr in shell_words(&delegated) {
+                let (mask, remaining) = match masks.iter().position(|&byte| byte == b' ') {
+                    Some(index) => (&masks[..index], &masks[index + 1..]),
+                    // ${__mask#* } keeps the last item when there are fewer
+                    // masks than addresses in the snapshot.
+                    None => (masks, masks),
+                };
+                subnets.push([addr, b"/", mask].concat());
+                masks = remaining;
+            }
+        }
+        if subnets.is_empty() {
+            return None;
+        }
+        if self.first {
+            let index = subnets
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, value)| subnet_preference(value))
+                .map_or(0, |(index, _)| index);
+            Some(subnets.swap_remove(index))
+        } else {
+            Some(subnets.join(&b' '))
+        }
+    }
+}
+
+fn shell_words(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .split(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
+        .filter(|word| !word.is_empty())
+}
+
+fn subnet_preference(address: &[u8]) -> u8 {
+    // Preserve the installed case-sensitive pattern (including its fe90
+    // and uppercase behavior), not a new binary CIDR classification.
+    match address {
+        [b'f', b'e', b'8' | b'a' | b'b', _, b':', ..] => 2,
+        [b'f', b'c' | b'd', _, _, b':', ..] => 1,
+        _ => 0,
+    }
+}
+
 impl Field {
     pub fn parse(token: &[u8]) -> Option<Self> {
         match token {
@@ -100,8 +164,22 @@ impl Field {
             b"ipv4-address" => Some(Self::Ipv4Address),
             b"ipv4-subnet" => Some(Self::Ipv4Subnet),
             b"ipv4-subnets" => Some(Self::Ipv4Subnets),
-            b"ipv6-subnets" => Some(Self::Ipv6Subnets),
-            b"delegated-ipv6-masks" => Some(Self::DelegatedIpv6Masks),
+            b"both-subnets6" => Some(Self::Subnets6(SubnetQuery {
+                include_direct: true,
+                first: false,
+            })),
+            b"both-subnet6" => Some(Self::Subnets6(SubnetQuery {
+                include_direct: true,
+                first: true,
+            })),
+            b"delegated-subnets6" => Some(Self::Subnets6(SubnetQuery {
+                include_direct: false,
+                first: false,
+            })),
+            b"delegated-subnet6" => Some(Self::Subnets6(SubnetQuery {
+                include_direct: false,
+                first: true,
+            })),
             b"dns-server" => Some(Self::DnsServers),
             b"inactive-dns-server" => Some(Self::InactiveDnsServers),
             b"dns-search" => Some(Self::DnsSearch),
@@ -135,7 +213,9 @@ impl Field {
             Self::Up => "up",
             Self::Uptime => "uptime",
             Self::Metric => "metric",
-            Self::Route(_) => unreachable!("route queries traverse the snapshot"),
+            Self::Route(_) | Self::Subnets6(_) => {
+                unreachable!("aggregate queries traverse the snapshot")
+            }
             Self::DnsServers
             | Self::InactiveDnsServers
             | Self::DnsSearch
@@ -303,9 +383,15 @@ impl Output {
 
 fn lookup(snapshot: &[u8], interface: &[u8], field: Field) -> Result<Option<Vec<u8>>, String> {
     let root = json::parse_bytes(if snapshot.is_empty() { b"{}" } else { snapshot })?;
-    let Some(statuses) = root.get("interface") else {
-        return Ok(None);
-    };
+    Ok(root
+        .get("interface")
+        .and_then(|statuses| lookup_statuses(statuses, interface, field)))
+}
+
+fn lookup_statuses(statuses: &Json, interface: &[u8], field: Field) -> Option<Vec<u8>> {
+    if let Field::Subnets6(query) = field {
+        return query.lookup(statuses, interface);
+    }
     let mut output = Output {
         separators: match field {
             Field::Ipv4Subnet | Field::Ipv6Prefix | Field::Ipv6AssignedPrefix => b"/",
@@ -333,7 +419,7 @@ fn lookup(snapshot: &[u8], interface: &[u8], field: Field) -> Result<Option<Vec<
             }
         }
     }
-    Ok(output.matched.then_some(output.bytes))
+    output.matched.then_some(output.bytes)
 }
 
 pub fn run(
@@ -639,6 +725,48 @@ mod tests {
         ] {
             assert_eq!(
                 lookup(snapshot, selector.as_bytes(), field).unwrap(),
+                expected.map(|value| value.as_bytes().to_vec())
+            );
+        }
+    }
+
+    #[test]
+    fn captured_ipv6_subnet_assembly_and_preference_use_one_snapshot() {
+        let snapshot = br#"{"interface":[
+{"interface":"normal","ipv6-address":[{"address":"fe80::1","mask":64},{"address":"fd11::1","mask":64},{"address":"2001:db8::1","mask":64}],
+ "ipv6-prefix-assignment":[{"mask":56,"local-address":{"address":"2001:db8:20::1"}}]},
+{"interface":"sparse","ipv6-address":[{"mask":48},{"address":"2001:db8::1"},{"mask":64}],
+ "ipv6-prefix-assignment":[{"mask":56},{"mask":57,"local-address":{"address":"2001:db8:20::1"}},
+ {"local-address":{"address":"2001:db8:30::1"}},{"local-address":{"address":"2001:db8:40::1"}}]},
+{"interface":"link","ipv6-address":[{"address":"fe80::1","mask":64},{"address":"fe80::2","mask":64}]},
+{"interface":"local","ipv6-address":[{"address":"fe80::1","mask":64},{"address":"fd11::1","mask":64},{"address":"fd11::2","mask":64}]},
+{"interface":"pattern","ipv6-address":[{"address":"fe90::1","mask":64},{"address":"FD11::1","mask":64},{"address":"2001:db8::1","mask":64}]},
+{"interface":"no-mask","ipv6-prefix-assignment":[{"local-address":{"address":"2001:db8:20::1"}}]},
+{"interface":"null-mask","ipv6-prefix-assignment":[{"mask":null,"local-address":{"address":"2001:db8:20::1"}}]}
+]}"#;
+        for (selector, field, expected) in [
+            (
+                "normal",
+                b"both-subnets6".as_slice(),
+                Some("fe80::1/64 fd11::1/64 2001:db8::1/64 2001:db8:20::1/56"),
+            ),
+            ("normal", b"both-subnet6", Some("2001:db8::1/64")),
+            ("normal", b"delegated-subnet6", Some("2001:db8:20::1/56")),
+            ("sparse", b"both-subnet6", Some("48/2001:db8::1")),
+            (
+                "sparse",
+                b"delegated-subnets6",
+                Some("2001:db8:20::1/56 2001:db8:30::1/57 2001:db8:40::1/57"),
+            ),
+            ("link", b"both-subnet6", Some("fe80::1/64")),
+            ("local", b"both-subnet6", Some("fd11::1/64")),
+            ("pattern", b"both-subnet6", Some("fe90::1/64")),
+            ("no-mask", b"both-subnet6", None),
+            ("null-mask", b"both-subnet6", Some("2001:db8:20::1/")),
+            ("absent", b"both-subnet6", None),
+        ] {
+            assert_eq!(
+                lookup(snapshot, selector.as_bytes(), Field::parse(field).unwrap()).unwrap(),
                 expected.map(|value| value.as_bytes().to_vec())
             );
         }
