@@ -1,13 +1,15 @@
 //! Keep one shared cache in the existing Shell ABI while moving extraction
-//! and output encoding for three fixed snapshot fields to Rust.
+//! and output encoding for fixed snapshot fields to Rust.
 use std::io::{self, Error};
 
 const OPEN: &str = "__network_ifstatus() {\n\tlocal __tmp\n\n";
 const AFTER_CACHE: &str = "\n\n\t__tmp=\"$(jsonfilter ";
-const QUERIES: [(&str, &str); 3] = [
+const QUERIES: [(&str, &str); 5] = [
     ("network_get_device", "l3_device"),
     ("network_get_physdev", "device"),
     ("network_get_protocol", "proto"),
+    ("network_get_ipaddr", "ipv4-address"),
+    ("network_get_subnet", "ipv4-subnet"),
 ];
 const NATIVE: &str = r#"__network_read_field() {
 	local __network_field_result
@@ -21,7 +23,14 @@ const NATIVE: &str = r#"__network_read_field() {
 }"#;
 
 fn old(name: &str, field: &str) -> String {
-    format!(r#"{name}() {{ __network_ifstatus "$1" "$2" ".{field}"; }}"#)
+    let body = match field {
+        "ipv4-address" => r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0].address";"#,
+        "ipv4-subnet" => {
+            r#"__network_ifstatus "$1" "$2" "['ipv4-address'][0]['address','mask']" "/""#
+        }
+        _ => return format!(r#"{name}() {{ __network_ifstatus "$1" "$2" ".{field}"; }}"#),
+    };
+    format!("{name}() {{\n\t{body}\n}}")
 }
 
 pub(super) fn patch(original: &str) -> io::Result<String> {
@@ -68,6 +77,14 @@ mod tests {
         assert!(
             output.contains(
                 r#"network_get_device() { __network_read_field "$1" "$2" "l3_device"; }"#
+            )
+        );
+        assert!(output.contains(
+            r#"network_get_ipaddr() { __network_read_field "$1" "$2" "ipv4-address"; }"#
+        ));
+        assert!(
+            output.contains(
+                r#"network_get_subnet() { __network_read_field "$1" "$2" "ipv4-subnet"; }"#
             )
         );
         assert!(output.starts_with("before\n"));

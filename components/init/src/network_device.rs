@@ -9,6 +9,8 @@ pub enum Field {
     L3Device,
     Device,
     Protocol,
+    Ipv4Address,
+    Ipv4Subnet,
 }
 
 impl Field {
@@ -17,44 +19,84 @@ impl Field {
             b"l3_device" => Some(Self::L3Device),
             b"device" => Some(Self::Device),
             b"proto" => Some(Self::Protocol),
+            b"ipv4-address" => Some(Self::Ipv4Address),
+            b"ipv4-subnet" => Some(Self::Ipv4Subnet),
             _ => None,
         }
     }
 
-    fn key(self) -> &'static str {
-        match self {
+    fn emit(self, status: &Json, output: &mut Output) {
+        let key = match self {
             Self::L3Device => "l3_device",
             Self::Device => "device",
             Self::Protocol => "proto",
+            Self::Ipv4Address | Self::Ipv4Subnet => {
+                let Some(first) = status
+                    .get("ipv4-address")
+                    .and_then(Json::as_array)
+                    .and_then(|values| values.first())
+                else {
+                    return;
+                };
+                if matches!(self, Self::Ipv4Address) {
+                    if let Some(address) = first.get("address") {
+                        output.value(address);
+                    }
+                } else if let Json::Object(members) = first {
+                    // jsonfilter visits matched members in snapshot order,
+                    // not the listed order of the field selector.
+                    for (key, value) in members {
+                        if matches!(key.as_str(), "address" | "mask") {
+                            output.value(value);
+                        }
+                    }
+                }
+                return;
+            }
+        };
+        if let Some(value) = status.get(key) {
+            output.value(value);
         }
     }
 }
 
-fn append_value(out: &mut Vec<u8>, value: &Json) {
-    match value {
-        Json::Null => {}
-        Json::Bool(value) => out.push(if *value { b'1' } else { b'0' }),
-        Json::Int(value) => out.extend(value.to_string().bytes()),
-        Json::Float(value) => out.extend(format!("{value:.6}").bytes()),
-        Json::Str(_) | Json::Bytes(_) => {
-            if let Some(value) = value.as_bytes() {
-                out.extend(value.split(|byte| *byte == 0).next().unwrap_or_default());
-            }
+struct Output {
+    separator: u8,
+    matched: bool,
+    has_token: bool,
+    bytes: Vec<u8>,
+}
+
+impl Output {
+    fn token(&mut self, value: impl AsRef<[u8]>) {
+        if self.has_token {
+            self.bytes.push(self.separator);
         }
-        Json::Array(values) => {
-            for index in 0..values.len() {
-                if index > 0 {
-                    out.push(b' ');
+        self.has_token = true;
+        self.bytes.extend_from_slice(value.as_ref());
+    }
+
+    fn value(&mut self, value: &Json) {
+        self.matched = true;
+        match value {
+            Json::Null => {}
+            Json::Bool(value) => self.token(if *value { b"1" } else { b"0" }),
+            Json::Int(value) => self.token(value.to_string()),
+            Json::Float(value) => self.token(format!("{value:.6}")),
+            Json::Str(_) | Json::Bytes(_) => {
+                if let Some(value) = value.as_bytes() {
+                    self.token(value.split(|byte| *byte == 0).next().unwrap_or_default());
                 }
-                out.extend(index.to_string().bytes());
             }
-        }
-        Json::Object(values) => {
-            for (index, (key, _)) in values.iter().enumerate() {
-                if index > 0 {
-                    out.push(b' ');
+            Json::Array(values) => {
+                for index in 0..values.len() {
+                    self.token(index.to_string());
                 }
-                out.extend(key.as_bytes());
+            }
+            Json::Object(values) => {
+                for (key, _) in values {
+                    self.token(key);
+                }
             }
         }
     }
@@ -65,30 +107,26 @@ fn lookup(snapshot: &[u8], interface: &[u8], field: Field) -> Result<Option<Vec<
     let Some(statuses) = root.get("interface") else {
         return Ok(None);
     };
-    if interface.is_empty() {
-        return Ok(statuses.get(field.key()).map(|device| {
-            let mut out = Vec::new();
-            append_value(&mut out, device);
-            out
-        }));
-    }
-    let Some(statuses) = statuses.as_array() else {
-        return Ok(None);
+    let mut output = Output {
+        separator: if matches!(field, Field::Ipv4Subnet) {
+            b'/'
+        } else {
+            b' '
+        },
+        matched: false,
+        has_token: false,
+        bytes: Vec::new(),
     };
-    let mut result = None::<Vec<u8>>;
-    for status in statuses {
-        if status.get("interface").and_then(Json::as_bytes) != Some(interface) {
-            continue;
+    if interface.is_empty() {
+        field.emit(statuses, &mut output);
+    } else if let Some(statuses) = statuses.as_array() {
+        for status in statuses {
+            if status.get("interface").and_then(Json::as_bytes) == Some(interface) {
+                field.emit(status, &mut output);
+            }
         }
-        let Some(device) = status.get(field.key()) else {
-            continue;
-        };
-        if let Some(out) = &mut result {
-            out.push(b' ');
-        }
-        append_value(result.get_or_insert_with(Vec::new), device);
     }
-    Ok(result)
+    Ok(output.matched.then_some(output.bytes))
 }
 
 pub fn run(
@@ -186,5 +224,45 @@ mod tests {
             }
         }
         assert!(Field::parse(b"interface[0]").is_none());
+    }
+
+    #[test]
+    fn ipv4_first_address_subnet_and_match_output_follow_original_order() {
+        let snapshot = br#"{"interface":[
+{"interface":"wan","ipv4-address":[{"address":"192.0.2.1","mask":24},{"address":"192.0.2.2","mask":25}]},
+{"interface":"dup","ipv4-address":[{"mask":26,"address":"192.0.2.3"}]},
+{"interface":"dup","ipv4-address":[{"address":"192.0.2.4","mask":27}]},
+{"interface":"maskonly","ipv4-address":[{"mask":24}]},
+{"interface":"null","ipv4-address":[{"address":null,"mask":null}],"l3_device":null},
+{"interface":"null","l3_device":"x"},
+{"interface":"null","l3_device":[]},
+{"interface":"empty","ipv4-address":[{"address":"","mask":0}]},
+{"interface":"notarr","ipv4-address":{"0":{"address":"192.0.2.6"}}},
+{"interface":"odd","ipv4-address":[{"address":["a","b"],"mask":{"a":1,"b":2}}]}
+]}"#;
+        for (selector, addr, subnet) in [
+            ("wan", Some("192.0.2.1"), Some("192.0.2.1/24")),
+            (
+                "dup",
+                Some("192.0.2.3 192.0.2.4"),
+                Some("26/192.0.2.3/192.0.2.4/27"),
+            ),
+            ("maskonly", None, Some("24")),
+            ("null", Some(""), Some("")),
+            ("empty", Some(""), Some("/0")),
+            ("notarr", None, None),
+            ("odd", Some("0 1"), Some("0/1/a/b")),
+        ] {
+            for (field, expected) in [(Field::Ipv4Address, addr), (Field::Ipv4Subnet, subnet)] {
+                assert_eq!(
+                    lookup(snapshot, selector.as_bytes(), field).unwrap(),
+                    expected.map(|value| value.as_bytes().to_vec())
+                );
+            }
+        }
+        assert_eq!(
+            lookup(snapshot, b"null", Field::L3Device).unwrap(),
+            Some(b"x".to_vec())
+        );
     }
 }
