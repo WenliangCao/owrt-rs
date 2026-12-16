@@ -303,17 +303,29 @@ static int concurrent_refill(void)
 	return pools(false);
 }
 
+/* Hold each delivered buffer through refill and reset. No networking
+ * stack, synthetic payload inspection or hardware access is required.
+ */
+static struct sk_buff_head retained;
+
+static void queue_packet(void *m, int idx, struct sk_buff *skb, u32 *info)
+{
+	WARN_ON(m != &dev || idx != MT_RXQ_BAND1 || !skb->pp_recycle || skb->len != 64);
+	__skb_queue_tail(&retained, skb);
+}
+
 /* Both pools have one half-filled page after the odd-sized data fill.
  * Complete only upper fragments via BAND1. The lower halves remain live
  * while replacement buffers come from new pages. Repeat on replacements.
  */
-static int split(unsigned int step)
+static int split(unsigned int step, bool deliver)
 {
 	struct mt76_queue *q = &dev.q_rx[MT_RXQ_BAND1];
 	unsigned int i = 0;
 
 	while (i < npkt) {
 		unsigned int n, start = i, first = q->head, j;
+		int received;
 
 		for (n = 0; i < npkt && n < NAPI_POLL_WEIGHT; i += step, n++) {
 			struct mt76_desc *d = &q->desc[(q->tail + n) % ring];
@@ -326,14 +338,17 @@ static int split(unsigned int step)
 				((struct mt76_txwi_cache *)entry)->ptr;
 			CHECK(offset_in_page(buf) == 2048);
 			d->buf1 = cpu_to_le32(FIELD_PREP(MT_DMA_CTL_TOKEN, token) |
-					      MT_DMA_CTL_WO_DROP);
+					      (deliver ? 0 : MT_DMA_CTL_WO_DROP));
 			d->ctrl = cpu_to_le32(MT_DMA_CTL_LAST_SEC0 | MT_DMA_CTL_DMA_DONE |
 					      FIELD_PREP(MT_DMA_CTL_SD_LEN0, 64));
 		}
 		/* Dropped frames consume no budget. Check the refill index
 		 * and every reposted descriptor after the batch.
 		 */
-		CHECK(!mt76_dma_rx_process(&dev, q, NAPI_POLL_WEIGHT));
+		local_bh_disable();
+		received = mt76_dma_rx_process(&dev, q, NAPI_POLL_WEIGHT);
+		local_bh_enable();
+		CHECK(received == (deliver ? n : 0));
 		CHECK(q->queued == ring - 1 && q->head == (first + n) % ring);
 		for (j = 0; j < n; j++) {
 			u32 token = 2 * (ring - 1) + start + j * step;
@@ -515,15 +530,36 @@ static int control(const char *text, const struct kernel_param *kp)
 		return concurrent_refill();
 	if (sysfs_streq(text, "retain"))
 		return retain_packet();
+	if (sysfs_streq(text, "deliver")) {
+		static typeof(*dev.drv) drv = { .rx_skb = queue_packet };
+		struct sk_buff *skb;
+
+		dev.drv = &drv;
+		skb_queue_head_init(&retained);
+		CHECK(!split(2, true));
+		CHECK(skb_queue_len(&retained) == npkt / 2);
+		skb_queue_walk(&retained, skb) {
+			struct page *page = virt_to_head_page(skb->head);
+
+			CHECK(page->pp == dev.q_rx[MT_RXQ_MAIN].page_pool);
+			CHECK(offset_in_page(skb->head) == 2048);
+		}
+		return pools(false);
+	}
+	if (sysfs_streq(text, "drain")) {
+		CHECK(idr_is_empty(&dev.rx_token) && skb_queue_len(&retained) == npkt / 2);
+		skb_queue_purge(&retained);
+		return pools(false);
+	}
 	if (sysfs_streq(text, "split")) {
-		CHECK(!split(2));
+		CHECK(!split(2, false));
 		return pools(false);
 	}
 	if (sysfs_streq(text, "repeat")) {
 		unsigned int step;
 
 		for (step = 4; npkt % step == 0 && (npkt / step) >= 2; step *= 2)
-			CHECK(!split(step));
+			CHECK(!split(step, false));
 		return pools(false);
 	}
 #if WED_CLEANUP

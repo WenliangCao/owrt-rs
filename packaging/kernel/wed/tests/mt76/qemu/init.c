@@ -94,7 +94,9 @@ static void snapshot(unsigned int ring, unsigned int n, unsigned int pages)
 	printf("WED snapshot direct=%d live=%u mapped=%u\n", direct, live, total);
 }
 
-static void test(unsigned int ring, unsigned int n, int coherent, int split)
+enum workload { REFILL, DROP, DELIVER };
+
+static void test(unsigned int ring, unsigned int n, int coherent, enum workload mode)
 {
 	unsigned int baseline = mappings();
 	unsigned int pages = ring + n / 2;
@@ -120,7 +122,20 @@ static void test(unsigned int ring, unsigned int n, int coherent, int split)
 	}
 	/* Two WFDMA rings, one BM array and the two page pools. */
 	CHECK(mappings() == baseline + 3 + pages);
-	if (split) {
+	if (mode == DELIVER) {
+		unsigned int held, drained;
+
+		action("deliver");
+		CHECK(mappings() == baseline + 3 + pages + n / 4);
+		action("reset");
+		held = mappings() - baseline - 3;
+		CHECK(held >= n / 2 && held <= n / 2 + 2 * 321);
+		action("drain");
+		drained = mappings() - baseline - 3;
+		CHECK(drained <= 2 * 321);
+		printf("WED RX held skbs=%u pages %u -> %u -> %u -> %u\n",
+		       n / 2, pages, pages + n / 4, held, drained);
+	} else if (mode == DROP) {
 		int repost = enabled("/sys/module/wed_rx_test/parameters/repost");
 		unsigned int first, last;
 
@@ -136,9 +151,10 @@ static void test(unsigned int ring, unsigned int n, int coherent, int split)
 		action("concurrent");
 		action("run");
 	}
-	action("reset");
+	if (mode != DELIVER)
+		action("reset");
 	CHECK(mappings() >= baseline + 3 && mappings() <= baseline + 3 + 2 * 321);
-	if (patched && !split) {
+	if (patched && mode == REFILL) {
 		unsigned int held;
 
 		action("exhaust");
@@ -149,7 +165,7 @@ static void test(unsigned int ring, unsigned int n, int coherent, int split)
 		action("reset");
 	}
 	action("repost");
-	if (!split) {
+	if (mode == REFILL) {
 		action("retain");
 		action("reset");
 		action("repost");
@@ -180,18 +196,25 @@ int main(int argc, char **argv)
 	if (argc == 2 && !strcmp(argv[1], "factors")) {
 		/* Vary only one capacity from the full 1536/12288 reference. */
 		for (unsigned int r = 512; r <= 1024; r += 512)
-			test(r, 12288, COHERENT, 1);
+			test(r, 12288, COHERENT, DROP);
 		for (unsigned int n = 4096; n <= 8192; n += 4096)
-			test(1536, n, COHERENT, 1);
+			test(1536, n, COHERENT, DROP);
 		puts("WED-FACTORS-PASS");
 		reboot(RB_POWER_OFF);
 		return 0;
 	}
+	if (argc == 2 && !strcmp(argv[1], "held")) {
+		test(1536, 12288, COHERENT, DELIVER);
+		test(512, 4096, COHERENT, DELIVER);
+		puts("WED-HELD-PASS");
+		reboot(RB_POWER_OFF);
+		return 0;
+	}
 	CHECK(argc == 1);
-	test(1536, 0, COHERENT, 0);
-	for (int split = 0; split < 2; split++) {
-		test(1536, 12288, COHERENT, split);
-		test(512, 4096, COHERENT, split);
+	test(1536, 0, COHERENT, REFILL);
+	for (enum workload mode = REFILL; mode <= DROP; mode++) {
+		test(1536, 12288, COHERENT, mode);
+		test(512, 4096, COHERENT, mode);
 	}
 	puts("WED-MT76-PASS");
 	reboot(RB_POWER_OFF);
