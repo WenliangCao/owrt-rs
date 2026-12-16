@@ -86,15 +86,13 @@ mod tests {
         }
 
         fn pending(&self) {
+            self.stage(b"rpcd.a.label=tracked-pending");
+        }
+
+        fn stage(&self, assignment: &[u8]) {
             let mut ctx = self.context();
             let mut ptr = Ptr::default();
-            ops::lookup_ptr(
-                &mut ctx,
-                &mut ptr,
-                Some(b"rpcd.a.label=tracked-pending"),
-                false,
-            )
-            .unwrap();
+            ops::lookup_ptr(&mut ctx, &mut ptr, Some(assignment), false).unwrap();
             ops::set(&mut ctx, &mut ptr, false).unwrap();
             delta::save(&mut ctx, ptr.p.unwrap()).unwrap();
         }
@@ -148,6 +146,30 @@ mod tests {
                 assert_eq!(fs::read_to_string(p).unwrap(), body);
             }
         }
+    }
+
+    #[test]
+    fn staged_socket_controls_the_guard_not_just_the_base_file() {
+        let custom = "/var/run/user-ubus.sock";
+        let f = Fixture::new();
+        f.seed(Some("/var/run/ubus.sock"));
+        f.stage(b"rpcd.a.socket=/var/run/user-ubus.sock");
+        let p = f.0.join("conf/rpcd");
+        let before = fs::read(&p).unwrap();
+        assert!(!migrate(&mut f.context()).unwrap());
+        assert_eq!(fs::read(&p).unwrap(), before);
+        assert_eq!(f.read(b"rpcd.a.socket").as_deref(), Some(custom.as_bytes()));
+
+        let f = Fixture::new();
+        f.seed(Some(custom));
+        f.stage(b"rpcd.a.socket=/var/run/ubus.sock");
+        assert!(migrate(&mut f.context()).unwrap());
+        assert_eq!(f.read(b"rpcd.a.socket").as_deref(), Some(NEW));
+        assert!(
+            fs::read_to_string(f.0.join("conf/rpcd"))
+                .unwrap()
+                .contains("/var/run/ubus/ubus.sock")
+        );
     }
 
     #[test]
