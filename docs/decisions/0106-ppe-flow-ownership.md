@@ -95,3 +95,17 @@ serial_port、faults、churn。预算属于保守的实验参数，并非硅片�
 4. 绑定的早期读只够挑选动作；临时子流分配、MIB 等待或旧槽拆除后，
    重新在 DMA 屏障间比较键与 UNBOUND 状态，失败撤销临时分配。
    这仍不保证硬件在最后检查和写入之间不会复用同槽，必须同板验证。
+
+## 源码构建边界
+
+[显式入口](../../packaging/kernel/ppe/openwrt/prepare.sh) 只创建新的
+AX3000T 原厂布局 + AN8855 研究树。C、Rust 共享设备树策略、mt76 910 与
+同一配置；只有后者在目标的 `BuildTarget` 展开之前引入
+[构建规则](../../packaging/kernel/ppe/openwrt/filogic.mk)。不能只把一个 make
+变量交给使用预编译内核的 ImageBuilder，也不能把内建驱动当作可替换 APK。
+
+OpenWrt 的 `.vermagic` 默认只反映配置项。同配置替换内建实现时，仍可能让
+包管理器误把两侧的模块视为同一套。每轮 Rust configure 都从刚生成的配置值
+和源清单生成独立包标识；不改 Linux uname 或模块内的 vermagic 字符串。
+这是包依赖隔离，不是签名或内核运行时保护。仅在匹配的树里重编所有模块。
+[实测与未验收项](../reviews/ppe/release.md)。

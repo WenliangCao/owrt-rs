@@ -5,7 +5,7 @@
 [决策](../../../docs/decisions/0106-ppe-flow-ownership.md)、
 [实验](../../../docs/reviews/ppe/README.md)、
 [同板门槛](../../../docs/reviews/ppe/qualification.md)。
-不改默认镜像、工作流、设备树、WED 或队列容量。不要将测试模块装进主机或路由器。
+不改默认镜像、工作流、现有设备树、WED 或队列容量。不要将测试模块装进主机或路由器。
 
 ## 构建边界
 
@@ -16,6 +16,37 @@ GCC 14.3.0、ARM64 LE、6.12.112、OpenWrt 25.12.6 Filogic。未验证的
 CFI、shadow call stack、BTI、指针认证组合直接拒绝。Linux 6.12 的
 `CONFIG_RUST`、bindgen、用户态堆、标准库和另一个模块加载器均不需要。
 Kbuild 强制审计核心的未解析符号；tests/objects.sh 复查复合对象及 FP/SIMD。
+
+## 成对的 OpenWrt 源码树（首选，原 WED）
+
+正式 ImageBuilder 使用固定内核；传入 `OWRT_PPE=rust` 不会使它重编。
+这里仅生成两个独立的研究构建树，限原厂分区 + AN8855 的 AX3000T。
+需 Linux 主机满足 OpenWrt 的普通 defconfig 前置条件。用以下入口，
+不要在产品树或已构建目录内切换。输出路径必须不存在且不含空格。
+
+```sh
+P="$PWD/packaging/kernel/ppe"
+src=/inputs/openwrt-981c978e.tar.gz
+work=$(mktemp -d)
+"$P/openwrt/prepare.sh" "$src" "$work/A" c
+"$P/openwrt/prepare.sh" "$src" "$work/B" rust
+cmp "$work/A/.config" "$work/B/.config"
+(cd "$work/B/target/linux/mediatek/owrt-ppe" && sha256sum --strict -c MANIFEST)
+# 在同一台已准备好源码构建依赖的 CI 主机上，以树内 make-ax3000t 代替 make：
+# "$work/B/make-ax3000t" -j2 target/linux/prepare V=s
+# "$work/B/make-ax3000t" -j2 target/linux/compile V=s
+# 单独复验回退，不复用 B 的 build_dir、模块、包目录或 ABI。
+"$P/openwrt/prepare.sh" "$src" "$work/rollback" c
+cmp "$work/A/target/linux/mediatek/Makefile" "$work/rollback/target/linux/mediatek/Makefile"
+```
+
+两侧共同采用 [AX3000T 选择](openwrt/ax3000t.config)、仓库现用的 mt76 910
+补丁和设备树两项变更。只有 B 在标准 Linux 补丁后自动 stage、在各次
+Kbuild 中选择 Rust，并将输入清单纳入内核包依赖版本。不能跨树混装 kmod。
+树内入口会隔离 SDK 环境变量；首次 defconfig 后逐项核实卸载与无线依赖。
+[构建证据、剩余交付关卡和恢复](../../../docs/reviews/ppe/release.md)。
+
+## 仅做 Linux 对象实验的手工入口
 
 在**全新且可丢弃**的 OpenWrt 工作树 `target/linux/prepare` 完成后，
 首次编译前，令 `K` 指向实际 Linux 源码目录：
