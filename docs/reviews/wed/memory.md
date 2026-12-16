@@ -1,6 +1,6 @@
 # AX3000T 的 WED、mt76 与 HFO 内存账本
 
-**ARM64 QEMU 中，双频 RX 首填数据页从 30 MiB 降至 10 MiB。关闭 WED 仍需 6 MiB，因此 WED 相对软件路径的首填增量分别为 24 MiB 和 4 MiB。** 等容量下，可选的 mt76 补丁 922 在原容量省去 1,105,792 B 的 RXWI 和软件槽申请。两项可以独立测试。保留 4,096 个 TX 缓冲和默认 RX 容量，直到台架验证较小的 RX 容量无退化。
+**ARM64 QEMU 中，双频 RX 首填数据页从 30 MiB 降至 10 MiB。关闭 WED 仍需 6 MiB，因此 WED 相对软件路径的首填增量分别为 24 MiB 和 4 MiB。** 等容量下，可选的 mt76 补丁 922 在原容量省去 1,105,792 B 的 RXWI 和软件槽申请。容量单变量实验把 RX 环首填从 1,536 缩到 512 时少映射 4 MiB，把 BM 首填从 12,288 缩到 4,096 时少映射 16 MiB。这些页数由虚拟机实测，不代表路由器的整机可用内存变化。两项可以独立测试。保留 4,096 个 TX 缓冲和默认 RX 容量，直到台架验证较小的 RX 容量无退化。
 
 ## 我现在的模型
 
@@ -103,6 +103,10 @@ wed=packaging/kernel/wed
 ```
 
 [主机差分](../../../packaging/kernel/wed/tests/mt76/run.sh)用 Linux 自带的 IDR 测试构建，模拟页池和 DMA，比较三个实现的 BM 与两条无线数据环的描述符字节。`R ∈ {512,1024,1536}` 与 `N ∈ {4096,8192,12288}` 九组都通过，另测 128 种队列协商组合、混合回收、页和 IDR 分配失败及并发出队。[虚拟机测试](../../../packaging/kernel/wed/tests/mt76/qemu/run.sh)只跑上表两档和关闭基线，启用 lockdep、DEBUG_VM、DEBUG_PAGEALLOC 与 DMA_API_DEBUG。两个测试都不模拟空口、PPE、实际 WFDMA 写入或 WO 到达时序。
+
+新增的虚拟机单变量测试使用同一生产 mt76 函数，只改变 `R` 或 `N`。保持 `N=12,288` 时，`R=1,536/1,024/512` 分别映射 7,680/7,168/6,656 个数据页。保持 `R=1,536` 时，`N=12,288/8,192/4,096` 分别映射 7,680/5,632/3,584 页。每项同时测试 coherent 与 non-coherent DMA，页池 `hold−release` 与 DMA debug 页映射数量一致。固定页尺寸 4 KiB 的页数差分别对应 `R` 的 2/4 MiB 和 `N` 的 8/16 MiB。双项缩容组合映射 2,560 页，相比基线少 5,120 页，即 20 MiB。页映射测量不覆盖设备吞吐、尾延迟、空口丢包和整机内存压力。
+
+从发布版源码和本地 overlay 复建三套产品并启动真实 OpenWrt 内核与打包模块的入口是 [integration/cross.sh](../../../packaging/kernel/wed/tests/integration/cross.sh)。它要求 ARM64 Oracle/CI、仓库要求的 Cargo、Rust 1.100.1、已由 `prepare.sh` 准备的 OpenWrt/Linux/mt76 对照树，以及有足够空间的独立输出目录。`--stage-only` 只验证生成的配置和补丁，无需执行编译。完整运行会分别构建 C 基线、等容量 Rust、512/4096 Rust 包，然后由 QEMU 检查实际内核启动、模块依赖与模块装卸。QEMU 没有 MT7981/WED 设备，这仍不是硬件替代验收。
 
 ## 下一轮要裁决什么
 

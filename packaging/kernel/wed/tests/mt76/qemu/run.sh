@@ -46,5 +46,8 @@ RULES
     make -s -C "$linux" ARCH=arm64 M="$dir" modules
     for coherent in 0 1; do
         ../../qemu/boot.sh "$linux" "$dir/wed_rx_test.ko" "$out/$coherent/init" WED-MT76-PASS
+        if [ "$mode" = direct ]; then
+            WED_INIT_ARG=factors ../../qemu/boot.sh "$linux" "$dir/wed_rx_test.ko" "$out/$coherent/init" WED-FACTORS-PASS
+        fi
     done
 done

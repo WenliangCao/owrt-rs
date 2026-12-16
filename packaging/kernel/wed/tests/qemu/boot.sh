@@ -28,7 +28,7 @@ status=0
 timeout 120 qemu-system-aarch64 -machine virt -cpu cortex-a53 -smp 2 -m 512M \
     -nographic -no-reboot -nodefaults -serial stdio -nic none \
     -kernel "$linux/arch/arm64/boot/Image" -initrd root.cpio \
-    -append 'console=ttyAMA0 rdinit=/init panic_on_warn=1 panic=-1' > console 2>&1 || status=$?
+    -append "console=ttyAMA0 rdinit=/init panic_on_warn=1 panic=-1 ${WED_INIT_ARG:+-- $WED_INIT_ARG}" > console 2>&1 || status=$?
 tr -d '\r' < console > log
 if [ "$status" -ne 0 ] || ! grep -Fxq -- "$marker" log || \
         ! grep -q 'Lock dependency validator' log || \

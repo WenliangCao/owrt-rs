@@ -465,7 +465,8 @@ static int __init install(void)
 	dma_addr_t dma;
 	int i;
 
-	CHECK((ring == 1536 && (!npkt || npkt == 12288)) || (ring == 512 && npkt == 4096));
+	CHECK(ring == 512 || ring == 1024 || ring == 1536);
+	CHECK((!npkt && ring == 1536) || npkt == 4096 || npkt == 8192 || npkt == 12288);
 	dev.dev = dev.dma_dev = root_device_register("wed-rx");
 	CHECK(!IS_ERR(dev.dev));
 	dev.dev->dma_coherent = coherent;

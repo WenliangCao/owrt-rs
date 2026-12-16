@@ -167,7 +167,7 @@ static void test(unsigned int ring, unsigned int n, int coherent, int split)
 	       coherent, pages + 3);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	if (getpid() != 1)
 		return 1;
@@ -176,6 +176,17 @@ int main(void)
 	CHECK(!mount("debugfs", "/debug", "debugfs", 0, NULL));
 	CHECK(!chdir("/debug/dma-api"));
 	CHECK(value("nr_total_entries") > 13827);
+	if (argc == 2 && !strcmp(argv[1], "factors")) {
+		/* Vary only one capacity from the full 1536/12288 reference. */
+		for (unsigned int r = 512; r <= 1024; r += 512)
+			test(r, 12288, COHERENT, 1);
+		for (unsigned int n = 4096; n <= 8192; n += 4096)
+			test(1536, n, COHERENT, 1);
+		puts("WED-FACTORS-PASS");
+		reboot(RB_POWER_OFF);
+		return 0;
+	}
+	CHECK(argc == 1);
 	test(1536, 0, COHERENT, 0);
 	for (int split = 0; split < 2; split++) {
 		test(1536, 12288, COHERENT, split);
