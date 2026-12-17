@@ -4,10 +4,10 @@
 
 #[path = "../src/catalog.rs"]
 mod catalog;
-#[path = "../src/dnsmasq_stage.rs"]
-mod dnsmasq_stage;
 #[path = "../src/defaults_registry.rs"]
 pub mod defaults_registry;
+#[path = "../src/dnsmasq_stage.rs"]
+mod dnsmasq_stage;
 
 use catalog::{HOTPLUG, HOTPLUG_HANDLERS, PROGRAM, UNITS, hotplug_descriptor};
 use defaults_registry::Hook;
