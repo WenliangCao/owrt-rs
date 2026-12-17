@@ -1,0 +1,80 @@
+# WED trial build, 2026-12-17
+## source: feat/ax3000t-wed-rust 856e95dea, OpenWrt 64900e75 (v25.12.6), config.buildinfo bb656ba8
+2026-12-17T16:41:26Z tools/install
+2026-12-17T18:04:51Z toolchain/install
+2026-12-17T18:28:32Z target/linux/compile
+2026-12-17T18:50:19Z package/kernel/mt76/compile
+2026-12-17T19:02:06Z package/compile
+2026-12-17T19:19:01Z package/install
+2026-12-17T19:19:09Z target/install
+2026-12-17T19:30:32Z done
+## kernel .config vs release SDK (< release, > trial)
+12d11
+< CONFIG_AF_KCM=m
+1756d1754
+< CONFIG_NF_CONNTRACK_OVS=y
+1785d1782
+< CONFIG_NF_NAT_OVS=y
+1861,1864d1857
+< CONFIG_OPENVSWITCH=m
+< CONFIG_OPENVSWITCH_GENEVE=m
+< CONFIG_OPENVSWITCH_GRE=m
+< CONFIG_OPENVSWITCH_VXLAN=m
+2074c2067,2069
+< CONFIG_RUSTC_LLVM_VERSION=0
+---
+> CONFIG_RUSTC_HAS_SUSPICIOUS_RUNTIME_SYMBOL_DEFINITIONS=y
+> CONFIG_RUSTC_HAS_UNNECESSARY_TRANSMUTES=y
+> CONFIG_RUSTC_LLVM_VERSION=230105
+2076c2071
+< CONFIG_RUSTC_VERSION=0
+---
+> CONFIG_RUSTC_VERSION=110001
+## vermagic hash (OpenWrt) 28cae2bf41d435242dc100215b18af2b
+## assembly
+cand.dtb: OK
+DTB: identical to v0.4.1
+FIT kernel: the tree's Image
+System.map: Rust WED present
+kernel: 4361396 B (v0.4.1 4351864 B)
+modules: release 55, tree 55; extra in tree: 
+non-module files from the tree: ./modules.builtin ./modules.builtin.modinfo 
+vermagic:      55 6.12.112 SMP mod_unload aarch64
+lib/firmware: tree and root identical
+etc/modules.d: tree and root identical
+etc/modules-boot.d: tree and root identical
+root paths changed vs LuCI trial: 7
+only modules and the two LuCI fixes changed
+crw------- 0/0                   5,  1 2026-12-06 15:25 squashfs-root/dev/console
+CONTROL as release, kernel as tree
+metadata: as release
+tar members, modes, owners: identical
+17357088 wed-trial.bin
+7bcbcb10b2d094f51cb83b9c23d2198eb2b7095859080fe9a2800c807a63af57  root.sq
+bac9276d0fa6b2e19180922053f806666f24291bb532aa90b82361428f1f1b51  wed-trial.bin
+## root changes vs LuCI trial
+>fcsT...... lib/modules/6.12.112/mt76-connac-lib.ko
+>fcsT...... lib/modules/6.12.112/mt76.ko
+>fcsT...... lib/modules/6.12.112/mt7915e.ko
+>fcsT...... lib/modules/6.12.112/nf_conntrack.ko
+>fcsT...... lib/modules/6.12.112/nf_nat.ko
+>fc.T...... www/cgi-bin/luci
+>fcsT...... www/luci-static/rs/luci_bg.wasm
+## QEMU boot, LuCI trial (C WED kernel)
+[    1.569277] WED-BOOT-START 6.12.112
+[    2.120770] WED-BOOT-LSMOD authenc authencesn cfg80211 compat crypto_safexcel des_generic geniv gpio_button_hotplug leds_gpio libcrc32c libdes mac80211 md5 mt76 mt76_connac_lib mt7915e nf_conntrack nf_defrag_ipv4 nf_defrag_ipv6 nf_flow_table nf_flow_table_inet nf_log_syslog nf_nat nf_reject_ipv4 nf_reject_ipv6 nf_tables nfnetlink nft_chain_nat nft_ct nft_fib nft_fib_inet nft_fib_ipv4 nft_fib_ipv6 nft_flow_offload nft_hash nft_limit nft_log nft_masq nft_nat nft_numgen nft_quota nft_redir nft_reject nft_reject_inet nft_reject_ipv4 nft_reject_ipv6 ppp_async ppp_generic pppoe pppox seqiv sha1_ce sha1_generic sha512_arm64 slhc 
+[    2.141782] WED-BOOT-WEDPARAM N
+[    2.162578] WED-BOOT-TAINT 4096
+[    2.198275] WED-BOOT-MEM MemTotal: 242436 kB
+[    2.198868] WED-BOOT-MEM MemAvailable: 179540 kB
+[    2.198868] WED-BOOT-MEM Unevictable: 0 kB
+[    2.202751] WED-BOOT-END
+## QEMU boot, WED trial
+[    1.547362] WED-BOOT-START 6.12.112
+[    2.107059] WED-BOOT-LSMOD authenc authencesn cfg80211 compat crypto_safexcel des_generic geniv gpio_button_hotplug leds_gpio libcrc32c libdes mac80211 md5 mt76 mt76_connac_lib mt7915e nf_conntrack nf_defrag_ipv4 nf_defrag_ipv6 nf_flow_table nf_flow_table_inet nf_log_syslog nf_nat nf_reject_ipv4 nf_reject_ipv6 nf_tables nfnetlink nft_chain_nat nft_ct nft_fib nft_fib_inet nft_fib_ipv4 nft_fib_ipv6 nft_flow_offload nft_hash nft_limit nft_log nft_masq nft_nat nft_numgen nft_quota nft_redir nft_reject nft_reject_inet nft_reject_ipv4 nft_reject_ipv6 ppp_async ppp_generic pppoe pppox seqiv sha1_ce sha1_generic sha512_arm64 slhc 
+[    2.126602] WED-BOOT-WEDPARAM N
+[    2.145143] WED-BOOT-TAINT 4096
+[    2.180256] WED-BOOT-MEM MemTotal: 242372 kB
+[    2.181187] WED-BOOT-MEM MemAvailable: 178652 kB
+[    2.181187] WED-BOOT-MEM Unevictable: 0 kB
+[    2.184670] WED-BOOT-END
