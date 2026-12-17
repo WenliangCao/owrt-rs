@@ -1,4 +1,4 @@
-# fstools 实机刷机方案（待批准，未执行）
+# fstools 实机刷机方案（候选镜像已构建，刷机待批准）
 
 2026-12-17 起草。只在用户另行明确同意后执行。依据：[发布流程](../../RELEASE.md)第 4–5 步、
 [救援手册](../../RUNBOOK_AX3000T_RECOVERY.md)、[fstools 镜像说明](../../../packaging/fstools/README.md)、
@@ -17,12 +17,22 @@
 
 - **基础**：v0.4.1 发布镜像（SHA-256 `e2d6dc81…a38`），内核原样不动。
 - **唯一改动**：按 `fstools_profile.py fallback` 换掉 fstools。`/sbin/mount_root`、`/sbin/factoryreset` 是新版
-  的两个硬链接，`jffs2reset`、`jffs2mark` 仍是链接；C 原件和 `libfstools.so` 放在 `/usr/libexec/owrt-stock/sbin/`，
-  不在 PATH 里，也不会自动切回去。
-- **新版程序**：main `47aef844`（含 #135）在 oracle 上的构建，记录哈希。
-- **构建**：在 oracle 上用固定 SDK 的 apk、mksquashfs 参数重新打根文件系统（`tools/fstools/profiles.py` 的做法），
-  沿用 v0.4.1 的内核和镜像元数据，生成 sysupgrade 镜像。不发布、不打标签。
-- **离线检查**：解包后与 v0.4.1 逐文件比较，只允许 fstools 的文件和 apk 数据库不同；镜像结构和元数据与 v0.4.1 一致。
+  的两个硬链接，`jffs2reset`、`jffs2mark` 仍是链接；C 原件复制到 `/usr/libexec/owrt-stock/sbin/`，
+  `libfstools.so` 留在原处；原件不在 PATH 里，也不会自动切回去。
+- **新版程序**：main `47aef844`（含 #135）在 oracle 上的构建，`7cb21cbc…f517`，508,072 B。
+- **构建**：[`fstools-image.sh`](../../../tools/component-trials/fstools-image.sh)，2026-12-17 已完成。
+  用固定的 25.12.6 Filogic SDK（`1c04ac47…`）生成 fstools 包（`f792b41b…`，289,508 B），离线装进 v0.4.1 的根文件系统，
+  再用 SDK 的 mksquashfs、v0.4.1 镜像同样的参数重打，并沿用 v0.4.1 的内核和镜像元数据。
+  oracle 上没有注册 x86_64 转译，所以这份 SDK 的启动脚本改成显式调用 `qemu-x86_64`，SDK 程序本身没动。
+- **候选镜像**：`86b9dac1d33c6c8fae39c469c978b5cc30e895e0973dec4658fde11697ec161d`，14,776,608 B，
+  存在 `private/images/fstools-trial/`（不进 Git）。不发布、不打标签。
+- **离线检查（全部通过）**：
+  - 与 v0.4.1 相比只改了 10 个路径：`mount_root`、`factoryreset`，`/usr/libexec/owrt-stock/sbin/` 里的 4 份 C 原件，
+    以及 apk 的 4 个记录文件（`world`、`installed`、`scripts.tar.gz`、`fstools.list`）。作者的包检查（归属、钩子、别名、硬链接、165 个包）通过。
+  - 重打的根文件系统解开后与安装结果逐字节相同；`/dev/console` 节点的权限和设备号与 v0.4.1 相同。
+  - 内核、`CONTROL`、镜像元数据与 v0.4.1 逐字节相同；tar 成员、权限、属主相同。v0.4.1 本身没有签名，候选也没有。
+  - 用这个确切的程序（不是第 6 轮那份同源构建）在虚拟机里复跑正常开机、升级保留配置、复位键恢复出厂，三项通过。
+    [构建与复跑输出](data/fstools-flash-build.log)
 
 ## 3. 前提条件（缺一项就不刷）
 
@@ -67,5 +77,5 @@
 ## 6. 尚未验证的
 
 - 新版在真实 NAND/UBI 上只有作者用 Debian 内核加 block2mtd 做的隔离测试，没有完整开机过。
-- 镜像重打包的流程还没跑过；第 2 节的离线检查不过就不刷。
+- 路由器上的 `sysupgrade -T` 要到刷机当天才能跑；不过就不刷。
 - failsafe 和 TFTP 救援从未在这台路由器上演练。

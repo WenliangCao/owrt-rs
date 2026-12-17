@@ -1,0 +1,110 @@
+# fstools trial image build and VM recheck, 2026-12-17 (tools/component-trials/fstools-image.sh, fstools-vm.sh)
+
+######## image build
+v0.4.1: no signature
+changed paths: 10
+etc/apk/world
+lib/apk/db/installed
+lib/apk/db/scripts.tar.gz
+lib/apk/packages/fstools.list
+sbin/factoryreset
+sbin/mount_root
+usr/libexec/owrt-stock/sbin/factoryreset
+usr/libexec/owrt-stock/sbin/jffs2mark
+usr/libexec/owrt-stock/sbin/jffs2reset
+usr/libexec/owrt-stock/sbin/mount_root
+repacked root: identical to the installed tree
+crw------- 0/0                   5,  1 2026-12-06 15:25 squashfs-root/dev/console
+crw------- 0/0                   5,  1 2026-10-17 21:45 squashfs-root/dev/console
+kernel and CONTROL: identical
+metadata: identical
+tar members, modes, owners: identical
+mount_root 7cb21cbc946064e0 links 2
+factoryreset 7cb21cbc946064e0 links 2
+jffs2reset -> factoryreset
+jffs2mark -> factoryreset
+-rwxr-xr-x 8155 factoryreset  
+-rwxr-xr-x 2965 fw4  
+lrwxrwxrwx 12 jffs2mark -> factoryreset
+lrwxrwxrwx 12 jffs2reset -> factoryreset
+-rwxr-xr-x 16905 logd  
+-rwxr-xr-x 8155 mount_root  
+-rwxr-xr-x 232827 netifd  
+-rwxr-xr-x 97697 procd  
+-rwxr-xr-x 591 reload_config  
+-rwxr-xr-x 62043 rpcd  
+-rwxr-xr-x 32962 ubusd  
+-rwxr-xr-x 16395 uci  
+14776608 out/fstools-trial.bin
+14571808 v041.bin
+7cb21cbc946064e07c9f24eb2736c2771c131ca7b6071d42a69b8dd7e33bf517  release/fstools-rs
+f792b41bcc30bad1efc5bbf18ffe6c2f5d9b81403d4f91c78fd972703e77ca49  pkg/fstools-2026.05.23~16718b6e-r940.apk
+86b9dac1d33c6c8fae39c469c978b5cc30e895e0973dec4658fde11697ec161d  out/fstools-trial.bin
+
+######## changes.json
+{
+ "changed": 10,
+ "paths": [
+  "etc/apk/world",
+  "lib/apk/db/installed",
+  "lib/apk/db/scripts.tar.gz",
+  "lib/apk/packages/fstools.list",
+  "sbin/factoryreset",
+  "sbin/mount_root",
+  "usr/libexec/owrt-stock/sbin/factoryreset",
+  "usr/libexec/owrt-stock/sbin/jffs2mark",
+  "usr/libexec/owrt-stock/sbin/jffs2reset",
+  "usr/libexec/owrt-stock/sbin/mount_root"
+ ],
+ "check_squashfs": {
+  "bytes": 10416716,
+  "sha256": "312f3f1ef3f1275cf1f4d94db5b0904df211c3eae292bdfa4839ee0fde2df573"
+ }
+}
+######## VM, exact flashed ELF: normal
+[10:37:42] case normal on flash
+[10:37:42] power on with flash image
+[10:38:56] up after 74 s
+[10:39:00] state 1: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[10:39:01] wrote hostname, /root/keep, two hidden files
+[10:39:01] command: sync; reboot
+[10:40:29] up after 88 s
+[10:40:33] state 2: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[10:40:33] command: reboot
+[10:42:01] up after 88 s
+[10:42:07] state 3: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[10:42:40] power on with flash image
+[10:43:28] up after 48 s
+[10:43:31] state 4: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[10:43:53] done
+
+######## VM, exact flashed ELF: upgrade
+[10:37:42] case upgrade on flash
+[10:37:42] power on with flash image
+[10:38:56] up after 74 s
+[10:38:58] wrote hostname, /root/keep, two hidden files
+Thu Dec 17 10:39:07 GMT 2026 upgrade: Saving config files...
+[10:39:42] fresh data volume with sysupgrade.tgz (9518 B)
+[10:39:42] power on with flash image
+[10:40:56] up after 73 s
+[10:41:00] state 1: fs_state 1;hostname trialhost;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz present; root=overlayfs:/overlay
+[10:41:00] command: reboot
+[10:42:28] up after 88 s
+[10:42:32] state 2: fs_state 2;hostname trialhost;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[10:42:56] done
+
+######## VM, exact flashed ELF: button
+[10:37:42] case button on flash
+[10:37:42] power on with flash image
+[10:38:59] up after 77 s
+[10:39:00] wrote hostname, /root/keep, two hidden files
+[10:39:00] command: sync; reboot
+[10:40:28] up after 88 s
+[10:40:34] state 1: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[10:40:34] command: factoryreset -y && reboot
+[10:42:18] up after 104 s
+[10:42:24] state 2: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[10:42:24] command: reboot
+[10:43:38] up after 74 s
+[10:43:41] state 3: fs_state 2;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[10:44:03] done
