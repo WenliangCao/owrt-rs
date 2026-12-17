@@ -313,6 +313,19 @@ pub fn notice_readiness(pid: i32, number: i32) -> Notice {
     }
 }
 
+/// As `notice_readiness`, but with the caller's own measure of how long the
+/// program has had to install a handler (ujail forks its payload long before
+/// exec, so the process age overstates it). `None` means not started: hold.
+pub fn notice_readiness_after(pid: i32, number: i32, age_ms: Option<u64>) -> Notice {
+    let Some(age_ms) = age_ms else {
+        return Notice::Hold;
+    };
+    match probe_notice_target(pid, number) {
+        Ok((pre_exec, handled, _)) => decide_notice(pre_exec, handled, age_ms),
+        Err(_) => Notice::Gone,
+    }
+}
+
 /// The pure policy behind `notice_readiness`.
 pub fn decide_notice(pre_exec: bool, handled: bool, age_ms: u64) -> Notice {
     if age_ms >= NOTICE_GRACE_MS || (handled && !pre_exec) {

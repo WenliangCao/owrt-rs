@@ -2,7 +2,7 @@
 //! shell snippets. Close over only their own argv/env and phase-local status.
 use crate::{Result, bad, policy::Object};
 use owrt_platform::procd::jail::{self, Child, Signals};
-use owrt_platform::procd::process::send_signal;
+use owrt_platform::procd::process::{is_notice, send_signal};
 use owrt_ubus::json::Json;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -96,7 +96,11 @@ pub fn parse(input: &Json) -> Result<(ParentHooks, ChildHooks)> {
 }
 
 impl Hooks {
-    pub fn run(self, signals: &Signals, peer: Option<&Child>) -> Result<()> {
+    /// Run each hook to completion. Signals go to the hook's process group,
+    /// as upstream forwards them to a running hook. Only SIGTERM cancels; a
+    /// notice for the payload is held for the supervisor (`held`), never
+    /// sent to a worker that may not have exec'd or installed its handler.
+    pub fn run(self, signals: &Signals, peer: Option<&Child>, held: &mut Vec<i32>) -> Result<()> {
         for h in self.0 {
             let mut cmd = Command::new(&h.path);
             if let Some((first, args)) = h.args.split_first() {
@@ -121,9 +125,13 @@ impl Hooks {
                         if number != 17 {
                             let _ = send_signal(-id, number);
                             if let Some(worker) = peer {
-                                let _ = worker.signal(number);
+                                if is_notice(number) {
+                                    crate::supervisor::hold(held, number);
+                                } else {
+                                    let _ = worker.signal(number);
+                                }
                             }
-                            if matches!(number, 1 | 2 | 3 | 15) {
+                            if crate::supervisor::cancels_setup(number) {
                                 return Err(io::ErrorKind::Interrupted.into());
                             }
                         }

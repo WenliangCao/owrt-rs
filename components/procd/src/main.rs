@@ -2832,6 +2832,7 @@ fn run_inner(startup: startup::Startup) -> io::Result<()> {
             p.pump_logs();
             p.reap();
             p.fire_timeouts();
+            p.pump_held_signals();
             p.pump_triggers();
             // Reconnect backoff has no poll set. Keep checking inotify on
             // these maintenance ticks, as before.

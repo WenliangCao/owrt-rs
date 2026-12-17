@@ -9,7 +9,7 @@ use crate::{
     wait,
 };
 use owrt_platform::procd::jail::{Child, Launcher, Signals};
-use owrt_platform::procd::process::{Notice, is_notice, notice_readiness};
+use owrt_platform::procd::process::{Notice, is_notice, notice_readiness_after};
 use owrt_ubus::{BlobBuf, Connection, Incoming, MsgType, Request, blob, status};
 use rustix::event::{PollFd, PollFlags};
 use rustix::fs::{AtFlags, Mode, OFlags, linkat, open, openat, statat, unlinkat};
@@ -187,6 +187,9 @@ pub struct Runtime {
     /// Notices that arrived before the payload could take them, in order.
     /// They are forwarded once it runs and handles them; see `forward`.
     held: Vec<i32>,
+    /// When the payload was exec'd: its grace for installing handlers
+    /// starts here, not at the fork that preceded the jail setup.
+    running_since: Option<Instant>,
 }
 impl Runtime {
     pub fn new(
@@ -213,6 +216,7 @@ impl Runtime {
             poststart: std::mem::take(&mut parent.hooks.poststart),
             poststop: std::mem::take(&mut parent.hooks.poststop),
             held: Vec::new(),
+            running_since: None,
         })
     }
     fn signal(&mut self, child: &Child, number: i32) -> Result<()> {
@@ -235,7 +239,10 @@ impl Runtime {
         self.signal(child, number)
     }
     fn can_take(&self, child: &Child, number: i32) -> bool {
-        matches!(self.phase, Phase::Running) && notice_readiness(child.id(), number) != Notice::Hold
+        let age = self
+            .running_since
+            .map(|t| t.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
+        notice_readiness_after(child.id(), number, age) != Notice::Hold
     }
     /// Forward held notices, in order, as soon as the payload can take each.
     fn release_held(&mut self, child: &Child) -> Result<()> {
@@ -262,7 +269,8 @@ impl Runtime {
         Self::expect(&mut gate, signals, 0, &mut self.held)?;
         drop(gate);
         self.phase = Phase::Running;
-        std::mem::take(&mut self.poststart).run(signals, Some(child))
+        self.running_since = Some(Instant::now());
+        std::mem::take(&mut self.poststart).run(signals, Some(child), &mut self.held)
     }
     fn dispatch(&mut self, child: &Child, req: &Request) -> Result<bool> {
         let mut start = false;
@@ -386,7 +394,10 @@ impl Runtime {
         if let Some(name) = args.pidfile.take() {
             self.pidfile = Some(PidFile::create(name, pid)?);
         }
-        parent.hooks.create_runtime.run(signals, Some(&child))?;
+        parent
+            .hooks
+            .create_runtime
+            .run(signals, Some(&child), &mut self.held)?;
         gate.write_all(b"O")?;
         Self::expect(&mut gate, signals, b'r', &mut self.held)?;
         self.phase = Phase::Created(gate);
@@ -407,7 +418,9 @@ impl Runtime {
             let mut timeout = self
                 .escalation
                 .map(|end| end.saturating_duration_since(Instant::now()));
-            if !self.held.is_empty() {
+            // Before `start` the payload cannot take anything; poll only
+            // once it runs, or a created-but-never-started container spins.
+            if !self.held.is_empty() && self.running_since.is_some() {
                 timeout = Some(timeout.map_or(HELD_POLL, |t| t.min(HELD_POLL)));
             }
             if !(active && self.host.has_pending()) {
@@ -461,7 +474,7 @@ impl Runtime {
         if let Some(network) = &mut self.network {
             network.stop(&mut self.host);
         }
-        if let Err(e) = self.poststop.run(launcher.signals(), None) {
+        if let Err(e) = self.poststop.run(launcher.signals(), None, &mut Vec::new()) {
             eprintln!("jail: poststop: {e}");
         }
         result
