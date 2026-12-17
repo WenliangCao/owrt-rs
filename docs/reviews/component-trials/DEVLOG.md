@@ -19,6 +19,7 @@ v0.4.1 之后合入 main 的 12 个可选组件，逐个在日常使用的 AX300
 |5|kmodloader（#35）|虚拟机完整开机、实机只读对比、实机真正开机一次，均通过|无|
 |5|entropy（#41）|同上；熵源健康检查在实机时钟上通过；开机前的种子钩子未覆盖|无|
 |6|fstools（#42）|虚拟机：块设备尾区上开机完成和恢复出厂全部失效，已修。**实机刷机测试通过**：UBI 上挂载、升级后配置恢复、两次重启、一次拔电，已刷回 v0.4.1|[#135](https://github.com/WenliangCao/owrt-rs/pull/135)，已合并|
+|7|去 Shell 集成（51 个 PR → #136）|虚拟机整机对比通过：首次开机、重启、断电、保留配置升级与原版功能一致，差别均为有意或时序；未上实机|集成时修了 3 处合并错误，见 #136|
 
 “通过”指下面列出的用例与原版一致，不等于可以默认开启。
 
@@ -445,6 +446,48 @@ procd 完整开机，可写层是根盘尾部的 ext4。原版、新版各跑 7 
 **没覆盖到。** 实机恢复出厂（按方案不做，虚拟机已测）；新旧版本混用；首次空卷建 UBIFS（`sysupgrade -n`）。
 
 **结论：fstools 在这台路由器上通过实机测试。** 12 个组件这一轮全部测完。
+
+## 2026-12-17：去 Shell 集成（#136）——整机虚拟机对比
+
+51 个去 Shell 候选 PR（#45 和 #48 整棵树）合成 [#136](https://github.com/WenliangCao/owrt-rs/pull/136)，
+在虚拟机里和原版做整机对比，还没上路由器。
+
+**怎么比**：[`shell-vm.sh`](../../../tools/component-trials/shell-vm.sh)。v0.4.1 公开镜像的用户态、
+同版本 armsr 内核、真实 procd 开机，SquashFS 加 ext4 可写层，WAN 走 QEMU 的 DHCP，LAN 网桥，
+两个模拟无线，防火墙和 nft 模块都开。原版是镜像原样；Rust 版在同一个根上叠 `stage` 的输出、
+system-rs 的 6 个命令名和这次构建的 procd。两边同时开机，三组场景：
+
+- 首次开机 → 操作 → 重启 → 操作 → 断电冷启
+- 保留配置升级
+- 首次开机 25 s、40 s 两次断电 → 开机 → 操作 → 重启
+
+每次开机后对比：启用和运行的服务、进程、接口、地址、路由、防火墙、DNS、无线、日志里的错误。
+操作包括 `service`、init.d 的启停和重载、`ipcalc.sh`、`ifstatus`、`devstatus`、全部 `network_get_*`、
+dnsmasq 回调、`odhcpd-update`、WAN 续租、`ifdown`/`ifup`、LAN 口拔插。
+
+**结果**：三组场景两边功能一致。保留配置升级后主机名和标记文件都在，两次断电后都能正常开机。
+剩下的差别：
+
+| 差别 | 判断 |
+|---|---|
+| dnsmasq 的 jail 多挂了 `/bin/sh` | 有意为之（`dnsmasq_stage`）：回调换成原生程序后，`hotplug.d/dhcp` 的脚本仍要用 sh |
+| ntpd 的 jail 少挂了 `ubus`、`jshn` 等 4 个文件 | 有意为之（#48）：`ntpd-hotplug` 换成原生程序后不再需要 |
+| ucitrack 的触发器改成 `owrt-init notify 包名`，不再打 “Setting up … reload dependency” 日志 | 有意为之（#48），触发的配置包一一对应 |
+| 防火墙规则只有 flowtable 设备列表不同（原版少一个 `phy1-ap0`） | 时序：原版重载防火墙时第二个无线还没起来；规则其余部分逐行相同 |
+| 偶发一次 `jail: can't write to parent`（Rust 版）、`jail: Connection to ubus failed`（原版） | 两边都有一次性的 jail 噪音，不能复现 |
+| Rust 版升级后一次 `wan6: Failed to send RS` | 时序：开机更快，比链路本地地址早发了一次请求；wan6 照常起来 |
+
+开机到 WAN 加两个无线都起来：Rust 版 38–52 s，原版 57–73 s（各 8 次）。这是纯软件模拟 ARM 的数，
+少 fork Shell 在模拟器里会被放大，只说明没有变慢，不算性能结论。
+
+**途中的两处测试失误**（都已修，结果以修后为准）：第一次把 `stage` 输出连属主（普通用户）一起复制进根，
+owrt-init 拒绝执行不属于 root 的服务描述，Rust 版只起了 ubusd。第二次 `cp -a` 把 `/etc` 改成了组可写，
+原生 dropbear 和 uhttpd 的入口拒绝在可写目录里放密钥和证书，SSH 和 LuCI 没起来。两次都是安全检查
+按设计生效，正式安装时目录属 root、权限 755，不会出现。
+
+证据：[data/shell-vm.log](data/shell-vm.log)（构建哈希、每次开机的时间、全部差异、探测输出）。
+
+**下一步**：独立审查开机关键路径；上路由器要另做刷机测试，需要你在场。WED 继续关。
 
 ## 踩过的坑
 

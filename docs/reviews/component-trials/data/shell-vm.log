@@ -1,0 +1,703 @@
+# shell-vm.sh: v0.4.1 stock vs PR 136 native shell integration, 2026-12-17
+## build
+576d127ca0cfa9f72f3fc700f28c3e64e873067b
+7467ffe69a18c25eb4a07acf6069bec576d200da4c0eec702d6b3ed91c495fb0  components/init/target/aarch64-unknown-linux-musl/release/owrt-init
+ccecde5f0328c4c9f11133e429ca44a7e455f400a51834ad637029f29bb5045e  components/system/target/aarch64-unknown-linux-musl/release/system-rs
+99c7de02629e9cd2aadff276b402d1666b6049eda924ee59acbe623932b20a01  components/procd/target/aarch64-unknown-linux-musl/release/procd-rs
+stage: 57 files, 29 rc.d links checked
+stock 10543104 B
+native 11132928 B
+## log stock-boot
+[12:41:02] case boot on stock
+[12:41:02] power on with stock
+[12:42:15] up after 73 s
+[12:43:01] state 1: 171 lines, 17 log problem kinds
+[12:43:56] ops 1: 22 commands rc=0, 2 non-zero
+[12:43:56] set hostname, /root/keep
+[12:43:56] command: sync; reboot
+[12:45:05] up after 69 s
+[12:45:53] state 2: 171 lines, 17 log problem kinds
+[12:46:47] ops 2: 22 commands rc=0, 2 non-zero
+[12:47:00] power on with stock
+[12:47:57] up after 57 s
+[12:48:44] state 3: 171 lines, 17 log problem kinds
+[12:49:00] done
+## log native-boot
+[12:41:02] case boot on native
+[12:41:02] power on with native
+[12:41:50] up after 48 s
+[12:42:20] state 1: 171 lines, 17 log problem kinds
+[12:42:58] ops 1: 22 commands rc=0, 2 non-zero
+[12:42:58] set hostname, /root/keep
+[12:42:58] command: sync; reboot
+[12:43:48] up after 50 s
+[12:44:17] state 2: 173 lines, 19 log problem kinds
+[12:44:55] ops 2: 22 commands rc=0, 2 non-zero
+[12:45:07] power on with native
+[12:45:45] up after 38 s
+[12:46:14] state 3: 171 lines, 17 log problem kinds
+[12:46:24] done
+## log stock-upgrade
+[12:49:00] case upgrade on stock
+[12:49:00] power on with stock
+[12:50:06] up after 66 s
+[12:50:06] set hostname, /root/keep
+[12:50:40] power on with stock
+[12:51:45] up after 65 s
+[12:52:31] state 1: 171 lines, 17 log problem kinds
+[12:53:24] ops 1: 22 commands rc=0, 2 non-zero
+[12:53:36] done
+## log native-upgrade
+[12:49:00] case upgrade on native
+[12:49:00] power on with native
+[12:49:52] up after 52 s
+[12:49:52] set hostname, /root/keep
+[12:50:09] power on with native
+[12:50:54] up after 45 s
+[12:51:23] state 1: 172 lines, 18 log problem kinds
+[12:52:01] ops 1: 22 commands rc=0, 2 non-zero
+[12:52:13] done
+## log stock-powercut
+[12:53:36] case powercut on stock
+[12:53:36] power on with stock
+[12:54:01] power cut
+[12:54:02] power on with stock
+[12:54:42] power cut
+[12:54:44] power on with stock
+[12:55:53] up after 69 s
+[12:56:40] state 1: 171 lines, 17 log problem kinds
+[12:57:35] ops 1: 22 commands rc=0, 2 non-zero
+[12:57:35] command: reboot
+[12:58:40] up after 65 s
+[12:59:26] state 2: 172 lines, 18 log problem kinds
+[12:59:43] done
+## log native-powercut
+[12:53:36] case powercut on native
+[12:53:36] power on with native
+[12:54:01] power cut
+[12:54:02] power on with native
+[12:54:42] power cut
+[12:54:44] power on with native
+[12:55:24] up after 40 s
+[12:55:54] state 1: 171 lines, 17 log problem kinds
+[12:56:32] ops 1: 22 commands rc=0, 2 non-zero
+[12:56:32] command: reboot
+[12:57:20] up after 48 s
+[12:57:50] state 2: 172 lines, 18 log problem kinds
+[12:58:00] done
+## log stock-probe
+[12:59:44] case probe on stock
+[12:59:45] power on with stock
+[13:00:53] up after 68 s
+[13:01:27] done
+## log native-probe
+[12:59:44] case probe on native
+[12:59:45] power on with native
+[13:00:33] up after 48 s
+[13:01:05] done
+## diff boot 1.state (stock <, native >)
+126c126
+< {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /
+---
+> {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/
+128c128
+< {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /bin/ubus -r /usr/b
+---
+> {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotp
+160c160
+< 2f71ad76
+---
+> ef1020ba
+## diff boot 2.state (stock <, native >)
+126c126
+< {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /
+---
+> {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/
+128c128
+< {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /bin/ubus -r /usr/b
+---
+> {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotp
+160c160
+< e1df1a99
+---
+> 0a4fc353
+179a180,181
+>       1  user.err : jail: can't write to parent
+>       1  user.err : jail: can't read from child
+## diff boot 3.state (stock <, native >)
+126c126
+< {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /
+---
+> {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/
+128c128
+< {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /bin/ubus -r /usr/b
+---
+> {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotp
+160c160
+< ddcb182d
+---
+> 52fc2e8f
+## diff boot ops.1 (stock <, native >)
+435a436
+>  user.notice firewall: Reloading firewall due to ifup of lan (br-lan)
+440d440
+<  user.notice firewall: Reloading firewall due to ifup of lan (br-lan)
+449c449
+<  daemon.notice netifd: Interface 'wan6' is now up
+---
+>  user.notice firewall: Reloading firewall due to ifup of wan (eth0)
+452d451
+<  user.notice firewall: Reloading firewall due to ifup of wan (eth0)
+454,456d452
+<  user.notice ucitrack: Setting up /etc/config/luci-splash reload dependency on /etc/config/firewall
+<  user.notice ucitrack: Setting up /etc/config/qos reload dependency on /etc/config/firewall
+<  user.notice ucitrack: Setting up /etc/config/miniupnpd reload dependency on /etc/config/firewall
+459,461d454
+<  user.notice ucitrack: Setting up /etc/config/odhcpd reload dependency on /etc/config/dhcp
+<  user.notice firewall: Reloading firewall due to ifup of wan6 (eth0)
+<  user.notice ucitrack: Setting up /etc/config/dhcp reload dependency on /etc/config/network
+466,468c459,460
+<  daemon.info dnsmasq: read /tmp/hosts/dhcp.cfg01411c.2893 - 0 names
+<  user.notice ucitrack: Setting up /etc/config/dhcp reload dependency on /etc/config/system
+<  daemon.info dnsmasq: read /tmp/hosts/dhcp.cfg01411c - 4 names
+---
+>  daemon.notice netifd: Interface 'wan6' is now up
+>  user.notice firewall: Reloading firewall due to ifup of wan6 (eth0)
+## diff boot ops.2 (stock <, native >)
+435a436
+>  user.notice firewall: Reloading firewall due to ifup of lan (br-lan)
+440d440
+<  user.notice firewall: Reloading firewall due to ifup of lan (br-lan)
+449c449
+<  daemon.notice netifd: Interface 'wan6' is now up
+---
+>  user.notice firewall: Reloading firewall due to ifup of wan (eth0)
+452,455d451
+<  user.notice firewall: Reloading firewall due to ifup of wan (eth0)
+<  user.notice ucitrack: Setting up /etc/config/luci-splash reload dependency on /etc/config/firewall
+<  user.notice ucitrack: Setting up /etc/config/qos reload dependency on /etc/config/firewall
+<  user.notice ucitrack: Setting up /etc/config/miniupnpd reload dependency on /etc/config/firewall
+459,461d454
+<  user.notice ucitrack: Setting up /etc/config/odhcpd reload dependency on /etc/config/dhcp
+<  user.notice ucitrack: Setting up /etc/config/dhcp reload dependency on /etc/config/network
+<  user.notice firewall: Reloading firewall due to ifup of wan6 (eth0)
+466,467d458
+<  daemon.info dnsmasq: read /tmp/hosts/dhcp.cfg01411c.2646 - 0 names
+<  user.notice ucitrack: Setting up /etc/config/dhcp reload dependency on /etc/config/system
+468a460,461
+>  daemon.notice netifd: Interface 'wan6' is now up
+>  user.notice firewall: Reloading firewall due to ifup of wan6 (eth0)
+## diff upgrade 1.state (stock <, native >)
+126c126
+< {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /
+---
+> {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/
+128c128
+< {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /bin/ubus -r /usr/b
+---
+> {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotp
+160c160
+< 88eb461f
+---
+> dfe9f1c8
+185a186
+>       1  daemon.notice netifd: wan6 (PID): Failed to send RS (Address not available)
+## diff upgrade ops.1 (stock <, native >)
+435a436
+>  user.notice firewall: Reloading firewall due to ifup of lan (br-lan)
+440d440
+<  user.notice firewall: Reloading firewall due to ifup of lan (br-lan)
+442c442
+<  daemon.notice netifd: radio0 (PID): wifi-scripts: Starting
+---
+>  daemon.notice netifd: wan6 (PID): Failed to send RS (Address not available)
+443a444
+>  daemon.notice netifd: radio0 (PID): wifi-scripts: Starting
+449c450
+<  daemon.notice netifd: Interface 'wan6' is now up
+---
+>  user.notice firewall: Reloading firewall due to ifup of wan (eth0)
+452,455d452
+<  user.notice ucitrack: Setting up /etc/config/luci-splash reload dependency on /etc/config/firewall
+<  user.notice ucitrack: Setting up /etc/config/qos reload dependency on /etc/config/firewall
+<  user.notice firewall: Reloading firewall due to ifup of wan (eth0)
+<  user.notice ucitrack: Setting up /etc/config/miniupnpd reload dependency on /etc/config/firewall
+459,461d455
+<  user.notice ucitrack: Setting up /etc/config/odhcpd reload dependency on /etc/config/dhcp
+<  user.notice ucitrack: Setting up /etc/config/dhcp reload dependency on /etc/config/network
+<  user.notice firewall: Reloading firewall due to ifup of wan6 (eth0)
+466,468c460,461
+<  daemon.info dnsmasq: read /tmp/hosts/dhcp.cfg01411c.2951 - 0 names
+<  user.notice ucitrack: Setting up /etc/config/dhcp reload dependency on /etc/config/system
+<  daemon.info dnsmasq: read /tmp/hosts/dhcp.cfg01411c - 4 names
+---
+>  daemon.notice netifd: Interface 'wan6' is now up
+>  user.notice firewall: Reloading firewall due to ifup of wan6 (eth0)
+## diff powercut 1.state (stock <, native >)
+126c126
+< {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /
+---
+> {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/
+128c128
+< {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /bin/ubus -r /usr/b
+---
+> {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotp
+160c160
+< 6824a991
+---
+> f89fb750
+## diff powercut 2.state (stock <, native >)
+126c126
+< {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /
+---
+> {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/
+128c128
+< {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /bin/ubus -r /usr/b
+---
+> {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotp
+160c160
+< d8a4c1cc
+---
+> e86ecd55
+180d179
+<       1  user.err : jail: Connection to ubus failed
+185a185
+>       1  daemon.warn odhcpd-rs: ubus disconnected; retaining protocol state
+## diff powercut ops.1 (stock <, native >)
+435a436
+>  user.notice firewall: Reloading firewall due to ifup of lan (br-lan)
+440d440
+<  user.notice firewall: Reloading firewall due to ifup of lan (br-lan)
+446d445
+<  daemon.notice netifd: Interface 'wan' is now up
+449c448,449
+<  daemon.notice netifd: Interface 'wan6' is now up
+---
+>  daemon.notice netifd: Interface 'wan' is now up
+>  user.notice firewall: Reloading firewall due to ifup of wan (eth0)
+452d451
+<  user.notice firewall: Reloading firewall due to ifup of wan (eth0)
+454,456d452
+<  user.notice ucitrack: Setting up /etc/config/luci-splash reload dependency on /etc/config/firewall
+<  user.notice ucitrack: Setting up /etc/config/qos reload dependency on /etc/config/firewall
+<  user.notice ucitrack: Setting up /etc/config/miniupnpd reload dependency on /etc/config/firewall
+459,461d454
+<  user.notice ucitrack: Setting up /etc/config/odhcpd reload dependency on /etc/config/dhcp
+<  user.notice firewall: Reloading firewall due to ifup of wan6 (eth0)
+<  user.notice ucitrack: Setting up /etc/config/dhcp reload dependency on /etc/config/network
+466,467d458
+<  daemon.info dnsmasq: read /tmp/hosts/dhcp.cfg01411c.2926 - 0 names
+<  user.notice ucitrack: Setting up /etc/config/dhcp reload dependency on /etc/config/system
+468a460,461
+>  daemon.notice netifd: Interface 'wan6' is now up
+>  user.notice firewall: Reloading firewall due to ifup of wan6 (eth0)
+## diff probe (stock <, native >)
+60c60
+< 		devices = { "eth0", "eth1", "phy0-ap0" }
+---
+> 		devices = { "eth0", "eth1", "phy0-ap0", "phy1-ap0" }
+222c222
+< /sbin/ujail -t 5 -n dnsmasq -l -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /etc/group -r /etc/hosts -r /etc/owrt-dnsmasq-resilience.conf -r /etc/passwd -w /tmp/dhcp.leases -r /tmp/dnsmasq.cfg01411c.d -r /tmp/hosts -r /tmp/resolv.conf.d -r /usr/bin/env -r /usr/bin/jshn -r /usr/lib/dnsmasq/dhcp-script.sh -r /usr/share/dnsmasq/dhcpbogushostname.conf -r /usr/share/dnsmasq/rfc6761.conf -r /usr/share/dnsmasq/trust-anchors.conf -r /usr/share/libubox/jshn.sh -r /var/etc/dnsmasq.conf.cfg01411c -w /var/run/dnsmasq/ -r /var/run/ubus -- /usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c -k -x /var/run/dnsmasq/dnsmasq.cfg01411c.pid 
+---
+> /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /etc/group -r /etc/hosts -r /etc/owrt-dnsmasq-resilience.conf -r /etc/passwd -w /tmp/dhcp.leases -r /tmp/dnsmasq.cfg01411c.d -r /tmp/hosts -r /tmp/resolv.conf.d -r /usr/bin/env -r /usr/bin/jshn -r /usr/lib/dnsmasq/dhcp-script.sh -r /usr/share/dnsmasq/dhcpbogushostname.conf -r /usr/share/dnsmasq/rfc6761.conf -r /usr/share/dnsmasq/trust-anchors.conf -r /usr/share/libubox/jshn.sh -r /var/etc/dnsmasq.conf.cfg01411c -w /var/run/dnsmasq/ -r /var/run/ubus -- /usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c -k -x /var/run/dnsmasq/dnsmasq.cfg01411c.pid 
+224c224
+< /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /bin/ubus -r /usr/bin/env -r /usr/bin/jshn -r /usr/sbin/ntpd-hotplug -r /usr/share/libubox/jshn.sh -- /usr/sbin/ntpd -n -N -S /usr/sbin/ntpd-hotplug -p 0.openwrt.pool.ntp.org -p 1.openwrt.pool.ntp.org -p 2.openwrt.pool.ntp.org -p 3.openwrt.pool.ntp.org 
+---
+> /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotplug -- /usr/sbin/ntpd -n -N -S /usr/sbin/ntpd-hotplug -p 0.openwrt.pool.ntp.org -p 1.openwrt.pool.ntp.org -p 2.openwrt.pool.ntp.org -p 3.openwrt.pool.ntp.org 
+241,245c241,243
+< 						"ubus",
+< 						"call",
+< 						"service",
+< 						"event",
+< 						"{\"type\":\"config.change\",\"data\":{\"package\":\"luci-splash\"}}"
+---
+> 						"/usr/libexec/owrt-init",
+> 						"notify",
+> 						"luci-splash"
+261,265c259,261
+< 						"ubus",
+< 						"call",
+< 						"service",
+< 						"event",
+< 						"{\"type\":\"config.change\",\"data\":{\"package\":\"qos\"}}"
+---
+> 						"/usr/libexec/owrt-init",
+> 						"notify",
+> 						"qos"
+281,285c277,279
+< 						"ubus",
+< 						"call",
+< 						"service",
+< 						"event",
+< 						"{\"type\":\"config.change\",\"data\":{\"package\":\"miniupnpd\"}}"
+---
+> 						"/usr/libexec/owrt-init",
+> 						"notify",
+> 						"miniupnpd"
+301,305c295,297
+< 						"ubus",
+< 						"call",
+< 						"service",
+< 						"event",
+< 						"{\"type\":\"config.change\",\"data\":{\"package\":\"odhcpd\"}}"
+---
+> 						"/usr/libexec/owrt-init",
+> 						"notify",
+> 						"odhcpd"
+321,325c313,315
+< 						"ubus",
+< 						"call",
+< 						"service",
+< 						"event",
+< 						"{\"type\":\"config.change\",\"data\":{\"package\":\"dhcp\"}}"
+---
+> 						"/usr/libexec/owrt-init",
+> 						"notify",
+> 						"dhcp"
+341,345c331,333
+< 						"ubus",
+< 						"call",
+< 						"service",
+< 						"event",
+< 						"{\"type\":\"config.change\",\"data\":{\"package\":\"network\"}}"
+---
+> 						"/usr/libexec/owrt-init",
+> 						"notify",
+> 						"network"
+395,399c383,385
+< 						"ubus",
+< 						"call",
+< 						"service",
+< 						"event",
+< 						"{\"type\":\"config.change\",\"data\":{\"package\":\"luci_statistics\"}}"
+---
+> 						"/usr/libexec/owrt-init",
+> 						"notify",
+> 						"luci_statistics"
+415,419c401,403
+< 						"ubus",
+< 						"call",
+< 						"service",
+< 						"event",
+< 						"{\"type\":\"config.change\",\"data\":{\"package\":\"dhcp\"}}"
+---
+> 						"/usr/libexec/owrt-init",
+> 						"notify",
+> 						"dhcp"
+502a487
+> 					"/bin/sh": "0",
+628,632c613
+< 					"/bin/ubus": "0",
+< 					"/usr/bin/env": "0",
+< 					"/usr/bin/jshn": "0",
+< 					"/usr/sbin/ntpd-hotplug": "0",
+< 					"/usr/share/libubox/jshn.sh": "0"
+---
+> 					"/usr/sbin/ntpd-hotplug": "0"
+## native-boot 1.state
+## mounts
+/dev/root /rom squashfs
+/dev/loop0 /overlay ext4
+overlayfs:/overlay / overlay
+## uci-defaults left
+## config
+/etc/config/attendedsysupgrade e75bde45
+/etc/config/dhcp 91505d4e
+/etc/config/dropbear fc86cec0
+/etc/config/firewall e0808e51
+/etc/config/luci 8b8a4c2e
+/etc/config/network 25230b26
+/etc/config/radius 5113c706
+/etc/config/rpcd 25ff46e4
+/etc/config/system 11967191
+/etc/config/ubootenv 31d2f298
+/etc/config/uhttpd 9ae7e05f
+/etc/config/wireless f6c5f019
+## uci changes from first boot
+network.globals=globals
+network.globals.ula_prefix='ULA::/48'
+network.globals.dhcp_default_duid='DUID'
+system.cfg01e48a=system
+system.cfg01e48a.hostname='OpenWrt'
+system.cfg01e48a.timezone='GMT0'
+system.cfg01e48a.zonename='UTC'
+system.cfg01e48a.ttylogin='0'
+system.cfg01e48a.log_size='2048'
+system.cfg01e48a.urandom_seed='0'
+system.cfg01e48a.conloglevel='4'
+uhttpd.main.ubus_prefix='/ubus'
+rpcd.@rpcd[0]=rpcd
+rpcd.@rpcd[0].socket='/var/run/ubus/ubus.sock'
+rpcd.@rpcd[0].timeout='30'
+rpcd.@login[0]=login
+rpcd.@login[0].username='root'
+rpcd.@login[0].password='$p$root'
+rpcd.@login[0].read='*'
+rpcd.@login[0].write='*'
+dhcp.cfg01411c=dnsmasq
+dhcp.cfg01411c.domainneeded='1'
+dhcp.cfg01411c.boguspriv='1'
+dhcp.cfg01411c.filterwin2k='0'
+dhcp.cfg01411c.localise_queries='1'
+dhcp.cfg01411c.rebind_protection='1'
+dhcp.cfg01411c.rebind_localhost='1'
+dhcp.cfg01411c.local='/lan/'
+dhcp.cfg01411c.domain='lan'
+dhcp.cfg01411c.expandhosts='1'
+dhcp.cfg01411c.nonegcache='0'
+dhcp.cfg01411c.cachesize='1000'
+dhcp.cfg01411c.authoritative='1'
+dhcp.cfg01411c.readethers='1'
+dhcp.cfg01411c.leasefile='/tmp/dhcp.leases'
+dhcp.cfg01411c.resolvfile='/tmp/resolv.conf.d/resolv.conf.auto'
+dhcp.cfg01411c.nonwildcard='1'
+dhcp.cfg01411c.localservice='1'
+dhcp.cfg01411c.ednspacket_max='1232'
+dhcp.cfg01411c.filter_aaaa='0'
+dhcp.cfg01411c.filter_a='0'
+dhcp.cfg01411c.addnmount='/etc/owrt-dnsmasq-resilience.conf'
+## rc
+boot on 
+bootcount on 
+cron on false
+dnsmasq on true
+done on 
+dropbear on true
+firewall on false
+gpio_switch on false
+led on 
+log on true
+mt7981b-datapath-tune off 
+network on true
+odhcpd on true
+owrt-s4 off 
+packet_steering on false
+radius off false
+rpcd on true
+sysctl on 
+sysfixtime on 
+sysntpd on true
+system on false
+ubihealthd off false
+ucitrack on false
+uhttpd on true
+umount on 
+urandom_seed on false
+urngd on true
+wpad on true
+## service list
+cron 
+dnsmasq true 
+dropbear true 
+firewall 
+gpio_switch 
+log true 
+network true 
+odhcpd true 
+packet_steering 
+rpcd true 
+sysntpd true 
+system 
+ubus true 
+ucitrack 
+uhttpd true 
+urandom_seed false 
+urngd true 
+wpad true true 
+## processes
+/sbin/askfirst /usr/libexec/login.sh
+/sbin/logd -S 2048
+/sbin/netifd
+/sbin/procd
+/sbin/rpcd -s /var/run/ubus/ubus.sock -t 30
+/sbin/ubusd
+/sbin/urngd
+/usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c -k -x /var/run/dnsmasq/dnsmasq.cfg01411c.pid
+/usr/sbin/hostapd -s -g /var/run/hostapd/global
+/usr/sbin/ntpd -n -N -S /usr/sbin/ntpd-hotplug -p 0.openwrt.pool.ntp.org -p 1.openwrt.pool.ntp.org -p 2.o
+/usr/sbin/odhcpd
+/usr/sbin/uhttpd -f -h /www -r OpenWrt -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.0.
+/usr/sbin/wpa_supplicant -n -s -g /var/run/wpa_supplicant/global
+odhcp6c -s /lib/netifd/dhcpv6.script -P0:a1a5b3d2 -cDUID -t120 eth0
+udhcpc -p /var/run/udhcpc-eth0.pid -s /lib/netifd/dhcp.script -f -t 0 -i eth0 -x hostname:OpenWrt -x 0x3d
+{dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/
+{hostapd} /sbin/ujail -t 5 -n hostapd -U network -G network -C /etc/capabilities/wpad.json -c -- /usr/sbi
+{ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotp
+{wpa_supplicant} /sbin/ujail -t 5 -n wpa_supplicant -U network -G network -C /etc/capabilities/wpad.json
+## interfaces
+lan true false static br-lan 192.168.77.1 ULA:: 
+wan true false dhcp eth0 10.0.2.15 10.0.2.3 
+wan6 true false dhcpv6 eth0 fec0::5054:ff:fe12:3456 
+loopback true false static lo 127.0.0.1 
+## addresses
+lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN qlen 1000
+    inet 127.0.0.1/8 scope host lo
+eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP qlen 1000
+    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0
+br-lan: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP qlen 1000
+    inet 192.168.77.1/24 brd 192.168.77.255 scope global br-lan
+lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN qlen 1000
+    inet6 ::1/128 scope host 
+eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP qlen 1000
+    inet6 fec0::5054:ff:fe12:3456/64 scope site dynamic noprefixroute 
+    inet6 fe80::5054:ff:fe12:3456/64 scope link 
+br-lan: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP qlen 1000
+    inet6 ULA::1/60 scope global noprefixroute 
+    inet6 fe80::5054:ff:fe12:3457/64 scope link 
+## routes
+default via 10.0.2.2 dev eth0  src 10.0.2.15 
+10.0.2.0/24 dev eth0 scope link  src 10.0.2.15 
+192.168.77.0/24 dev br-lan scope link  src 192.168.77.1 
+default from fec0::/64 via fe80::2 dev eth0  metric 512 
+ULA::/64 dev br-lan  metric 1024 
+unreachable ULA::/48 dev lo  metric 2147483647 
+fec0::/64 dev eth0  metric 256 
+unreachable fec0::/64 dev lo  metric 2147483647 
+## firewall
+ef1020ba
+84
+## dnsmasq
+# Interface wan
+nameserver 10.0.2.3
+/var/etc: dnsmasq.conf.cfg01411c uhttpd 
+## wifi
+up up 
+## log problems
+      4  daemon.info dnsmasq: using only locally-known addresses for invalid
+      2  daemon.notice netifd: radio1 (PID): command failed: Not supported (-95)
+      2  daemon.notice netifd: radio0 (PID): command failed: Not supported (-95)
+      1  user.warn kernel: [    ] urandom-seed: Seed file not found (/etc/urandom.seed)
+      1  user.err kernel: [   ] kmodloader: missing dependency asn1_decoder
+      1  user.err kernel: [   ] kmodloader: failed to find dependency asn1_decoder
+      1  user.err kernel: [   ] kmodloader: dependency not loaded nf_conntrack_amanda
+      1  user.err kernel: [   ] kmodloader: 3 modules could not be probed
+      1  user.err kernel: [   ] kmodloader: - nf_nat_snmp_basic - 1
+      1  user.err kernel: [   ] kmodloader: - nf_nat_amanda - 1
+      1  user.err kernel: [   ] kmodloader: - nf_conntrack_amanda - 0
+      1  kern.warn kernel: [   ] nf_nat_rtsp v0.7 loading
+      1  kern.warn kernel: [   ] nf_conntrack_rtsp v0.7 loading
+      1  kern.warn kernel: [   ] compat: loading out-of-tree module taints kernel.
+      1  kern.warn kernel: [    ] pci-host-generic 4010000000.pcie: Memory resource size exceeds max for 32 bits
+      1  kern.warn kernel: [    ] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+      1  daemon.warn dnsmasq: no servers found in /tmp/resolv.conf.d/resolv.conf.auto, will retry
+## native-boot ops.1 (head)
+$ service
+Usage: service <service> [command]
+/etc/init.d/boot              	   enabled	   stopped
+/etc/init.d/bootcount         	   enabled	   stopped
+/etc/init.d/cron              	   enabled	   stopped
+/etc/init.d/dnsmasq           	   enabled	   running
+/etc/init.d/done              	   enabled	   stopped
+/etc/init.d/dropbear          	   enabled	   running
+/etc/init.d/firewall          	   enabled	   stopped
+/etc/init.d/gpio_switch       	   enabled	   stopped
+/etc/init.d/led               	   enabled	   stopped
+/etc/init.d/log               	   enabled	   running
+/etc/init.d/mt7981b-datapath-tune	  disabled	   stopped
+/etc/init.d/network           	   enabled	   running
+/etc/init.d/odhcpd            	   enabled	   running
+/etc/init.d/owrt-s4           	  disabled	   stopped
+/etc/init.d/packet_steering   	   enabled	   stopped
+/etc/init.d/radius            	  disabled	   stopped
+/etc/init.d/rpcd              	   enabled	   running
+/etc/init.d/sysctl            	   enabled	   stopped
+/etc/init.d/sysfixtime        	   enabled	   stopped
+/etc/init.d/sysntpd           	   enabled	   running
+/etc/init.d/system            	   enabled	   stopped
+/etc/init.d/ubihealthd        	  disabled	   stopped
+/etc/init.d/ucitrack          	   enabled	   stopped
+/etc/init.d/uhttpd            	   enabled	   running
+/etc/init.d/umount            	   enabled	   stopped
+/etc/init.d/urandom_seed      	   enabled	   stopped
+/etc/init.d/urngd             	   enabled	   running
+/etc/init.d/wpad              	   enabled	   running
+rc=0
+$ service dnsmasq running
+rc=0
+$ service cron restart
+rc=0
+$ service odhcpd reload
+rc=0
+$ service nosuch start
+Service "nosuch" not found:
+rc=1
+$ /etc/init.d/network reload
+rc=0
+$ /etc/init.d/firewall restart
+rc=0
+$ /etc/init.d/uhttpd status
+running
+rc=0
+$ /etc/init.d/dropbear running
+rc=0
+$ ipcalc.sh 192.168.77.1 255.255.255.0 100 150
+IP=192.168.77.1
+NETMASK=255.255.255.0
+BROADCAST=192.168.77.255
+NETWORK=192.168.77.0
+PREFIX=24
+COUNT=256
+START=192.168.77.100
+END=192.168.77.249
+rc=0
+$ ipcalc.sh 10.0.2.15/24
+IP=10.0.2.15
+NETMASK=255.255.255.0
+BROADCAST=10.0.2.255
+NETWORK=10.0.2.0
+PREFIX=24
+COUNT=256
+rc=0
+$ ifstatus wan6
+{
+	"up": true,
+	"pending": false,
+	"available": true,
+	"autostart": true,
+	"dynamic": false,
+	"uptime": N,
+	"l3_device": "eth0",
+	"proto": "dhcpv6",
+	"device": "eth0",
+	"updated": [
+		"addresses",
+		"routes"
+	],
+	"metric": 0,
+	"dns_metric": 0,
+	"delegation": true,
+	"ipv4-address": [
+		
+	],
+	"ipv6-address": [
+		{
+			"address": "fec0::5054:ff:fe12:3456",
+			"mask": 64,
+			"preferred": N,
+			"valid": N
+		}
+	],
+	"ipv6-prefix": [
+		
+	],
+	"ipv6-prefix-assignment": [
+		
+	],
+	"route": [
+		{
+			"target": "fec0::",
+			"mask": 64,
+			"nexthop": "::",
+			"metric": 256,
+			"valid": N,
+			"source": "::/0"
+		},
+		{
+			"target": "::",
+			"mask": 0,
+			"nexthop": "fe80::2",
+			"metric": 512,
+			"valid": N,
+			"source": "fec0::5054:ff:fe12:3456/64"
+		}
+	],
