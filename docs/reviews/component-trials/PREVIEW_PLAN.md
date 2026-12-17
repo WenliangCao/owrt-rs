@@ -114,11 +114,12 @@ armsr 内核 + 模拟无线，预览版的根文件系统盖在虚拟机原版�
 
 原因（2026-12-17 查明）：dnsmasq 的 `reload` 先让 procd 重启沙箱，紧接着发 SIGHUP。这个 HUP 常常落到**新**沙箱还在启动的那一刻；
 Rust ujail 在启动阶段收到任何信号都当作“取消”，以 1 退出，procd 当它崩溃，按 5 秒重拉间隔再起。
-上游 C ujail 在启动阶段收到信号只是丢弃。v0.4.1 的 Rust ujail 没有上机（v0.4.1 用 C 版），所以实机上 v0.4.1 没有这个问题。
+上游 C ujail 在启动阶段收到信号只是丢弃，但程序一启动就转发；若程序还没装好 HUP 处理，同样会被杀死。
+所以 C ujail 也有一个更窄的窗口：v0.4.1（C ujail）实机这次没撞上，虚拟机里 v0.4.1 开机却也断了 6 秒。
 
 - 实机：临时测试服务“重启后立即发信号”，1 秒后 3/3 次都是未运行、退出码 1。
-- 虚拟机：换 C ujail 后同样的探测大多立即重启；用 v0.4.1 的 Rust procd 或 C procd 都能触发，只是 C procd 慢一些、更少撞上。
+- 虚拟机：测试服务的子进程是 shell，C ujail 下也常被转发的 HUP 杀死；用 v0.4.1 的 Rust procd 或 C procd 都能触发，C procd 撞上得少些。
 - 修复 [#137](https://github.com/WenliangCao/owrt-rs/pull/137)：启动阶段只有 SIGTERM 取消，其余信号丢弃，与上游一致。
   虚拟机里测试服务 0/10 → 10/10 立即在运行；dnsmasq 每次 reload 的断档 5～6 秒 → 0～1 秒；开机那次 10 秒 → 0 秒。
-  复现脚本 `tools/ujail/restart-signal-probe.sh`。尚未上实机。
+  复现脚本 `tools/ujail/restart-signal-probe.sh`。尚未上实机。程序启动后、装好信号处理前的那一瞬仍与上游一样有窗口。
 - 同样受影响的还有其它带沙箱、重载时会发信号的服务（hostapd、wpa_supplicant、ntpd 也在沙箱里）。
