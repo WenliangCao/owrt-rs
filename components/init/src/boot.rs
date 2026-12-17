@@ -2,14 +2,14 @@
 //! shutdown-only unit is not a service with a low start priority.
 
 mod clock;
-mod sysctl;
+pub(crate) mod sysctl;
 
 use crate::{Operation, Unit, help, led};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 
-fn status(command: &mut Command) -> io::Result<u8> {
+pub(crate) fn status(command: &mut Command) -> io::Result<u8> {
     let result = command.status()?;
     Ok(result
         .code()

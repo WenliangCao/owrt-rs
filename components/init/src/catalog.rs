@@ -7,6 +7,29 @@ use std::fmt::Write as _;
 
 pub const PROGRAM: &str = "/usr/libexec/owrt-init";
 
+pub const HOTPLUG: &str = "/sbin/hotplug-call";
+pub const WIFI_DETECT: &str = "/etc/hotplug.d/ieee80211/10-wifi-detect";
+pub const NET_SYSCTL: &str = "/etc/hotplug.d/net/00-sysctl";
+pub const FIREWALL_NOTICE: &str = "/etc/hotplug.d/iface/20-firewall";
+pub const LED_NOTICE: &str = "/etc/hotplug.d/leds/00-init";
+pub const DNSSEC_NOTICE: &str = "/etc/hotplug.d/ntp/25-dnsmasqsec";
+pub const NETSTATE: &str = "/etc/hotplug.d/iface/00-netstate";
+
+pub const HOTPLUG_HANDLERS: &[&str] = &[
+    NETSTATE,
+    WIFI_DETECT,
+    NET_SYSCTL,
+    FIREWALL_NOTICE,
+    LED_NOTICE,
+    DNSSEC_NOTICE,
+];
+
+pub const HOTPLUG_SWITCH: &str = "--owrt-hotplug-handler";
+
+pub fn hotplug_descriptor(path: &str) -> String {
+    format!("#!/bin/sh\nexec {PROGRAM} {HOTPLUG_SWITCH} {path}\n")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
     Dropbear,

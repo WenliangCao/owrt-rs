@@ -123,9 +123,91 @@ pub(super) fn apply() -> io::Result<u8> {
     apply_file(Path::new("/etc/sysctl.conf"))
 }
 
+// Select the interface component literally, leaving sysctl grammar and
+// device-specific key translation with the installed BusyBox applet.
+fn interface_lines(data: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut matched = Vec::new();
+    if name.is_empty() || name.contains(&b'/') || name.iter().any(u8::is_ascii_whitespace) {
+        return matched;
+    }
+    let mut needle = Vec::with_capacity(name.len() + 2);
+    needle.push(b'.');
+    needle.extend_from_slice(name);
+    needle.push(b'.');
+    for line in data.split_inclusive(|c| *c == b'\n') {
+        let start = line.trim_ascii_start();
+        let Some(key) = start.strip_prefix(b"net.") else {
+            continue;
+        };
+        let key = key
+            .split(|c| *c == b'=')
+            .next()
+            .unwrap_or_default()
+            .trim_ascii_end();
+        if key.windows(needle.len()).any(|part| part == needle) {
+            matched.extend_from_slice(line);
+            if !line.ends_with(b"\n") {
+                matched.push(b'\n');
+            }
+        }
+    }
+    matched
+}
+
+fn apply_interface_file(lines: &[u8]) -> io::Result<u8> {
+    let mut sysctl = Command::new("/sbin/sysctl")
+        .args(["-e", "-p", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let Some(output) = sysctl.stdout.take() else {
+        let _ = sysctl.wait();
+        return Err(io::Error::other("missing sysctl stdout"));
+    };
+    let logger = Command::new("/usr/bin/logger")
+        .args(["-t", "sysctl"])
+        .stdin(output)
+        .spawn();
+    if let Some(mut input) = sysctl.stdin.take() {
+        let _ = input.write_all(lines);
+    }
+    // The original pipeline uses logger's status, not sysctl's.
+    let _ = sysctl.wait();
+    let result = logger?.wait()?;
+    Ok(result.code().unwrap_or(1) as u8)
+}
+
+pub(crate) fn apply_interface() -> io::Result<u8> {
+    if std::env::var_os("ACTION").as_deref() != Some(std::ffi::OsStr::new("add")) {
+        return Ok(1);
+    }
+    let name = std::env::var_os("DEVICENAME").unwrap_or_default();
+    if name.is_empty() {
+        return Ok(0);
+    }
+    let mut files = sorted(Path::new("/etc/sysctl.d"))?;
+    files.retain(|entry| entry.extension().is_some_and(|ext| ext == "conf"));
+    files.push(PathBuf::from("/etc/sysctl.conf"));
+    let mut result = 0;
+    for path in files.into_iter().filter(|path| path.is_file()) {
+        result = apply_interface_file(&interface_lines(&fs::read(path)?, name.as_bytes()))?;
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selects_only_the_literal_device_in_kernel_keys() {
+        let input = b"  net.ipv6.conf.eth0.3.accept_ra=0\nnet.ipv6.conf.eth0x3.accept_ra=1\nvm.example=net.x.eth0.3.value\nnet.ipv4.conf.all.foo=net.x.eth0.3.value";
+        assert_eq!(
+            interface_lines(input, b"eth0.3"),
+            b"  net.ipv6.conf.eth0.3.accept_ra=0\n"
+        );
+        assert!(interface_lines(input, b"").is_empty());
+    }
 
     #[test]
     fn strict_memory_thresholds() {

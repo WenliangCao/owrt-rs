@@ -5,7 +5,7 @@
 #[path = "../src/catalog.rs"]
 mod catalog;
 
-use catalog::{PROGRAM, UNITS};
+use catalog::{HOTPLUG, HOTPLUG_HANDLERS, PROGRAM, UNITS, hotplug_descriptor};
 use std::fs;
 use std::io::{self, Error, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -39,6 +39,10 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("usr/sbin/ntpd-hotplug")?;
     check("sbin/service")?;
     check("usr/sbin/odhcpd-update")?;
+    check(HOTPLUG)?;
+    for path in HOTPLUG_HANDLERS {
+        check(path)?;
+    }
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -137,6 +141,22 @@ fn main() -> io::Result<()> {
         out.join(PROGRAM.trim_start_matches('/')),
         out.join("sbin/service"),
     )?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join("usr/libexec/owrt-hotplug-dispatch-v1"),
+    )?;
+    fs::create_dir_all(out.join("sbin"))?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join(HOTPLUG.trim_start_matches('/')),
+    )?;
+    for path in HOTPLUG_HANDLERS {
+        let parent = Path::new(path)
+            .parent()
+            .ok_or_else(|| Error::other("missing hook parent"))?;
+        fs::create_dir_all(out.join(parent.strip_prefix("/").map_err(Error::other)?))?;
+        emit(path, hotplug_descriptor(path).as_bytes())?;
+    }
     fs::create_dir_all(out.join("usr/sbin"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),

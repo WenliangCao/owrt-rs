@@ -6,12 +6,16 @@
 mod boot;
 mod catalog;
 mod config;
+mod dnssec_notice;
 mod dropbear;
 mod firewall;
 mod lease_notice;
+mod firewall_notice;
+mod hotplug;
 mod led;
 mod links;
 mod log;
+mod netstate;
 mod network;
 mod ntp;
 mod service_command;
@@ -20,6 +24,7 @@ mod system;
 mod track;
 mod uhttpd;
 mod units;
+mod wifi_notice;
 mod wire;
 
 use catalog::{Operation, Spec, UNITS, Unit};
@@ -217,6 +222,21 @@ fn run() -> io::Result<u8> {
     }
     if Path::new(&program)
         .file_name()
+        .is_some_and(|s| s == "owrt-hotplug-dispatch-v1")
+    {
+        let path = argv
+            .next()
+            .ok_or_else(|| Error::other("missing hotplug path"))?;
+        return hotplug::run_one(&path);
+    }
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "hotplug-call")
+    {
+        return hotplug::run(argv);
+    }
+    if Path::new(&program)
+        .file_name()
         .is_some_and(|s| s == "ntpd-hotplug")
     {
         let action = argv
@@ -236,6 +256,10 @@ fn run() -> io::Result<u8> {
         .next()
         .and_then(|s| s.into_string().ok())
         .ok_or_else(|| Error::other("missing descriptor"))?;
+    if script == catalog::HOTPLUG_SWITCH {
+        let path = argv.next().unwrap_or_default();
+        return hotplug::handler(&path);
+    }
     let action = argv
         .next()
         .and_then(|s| s.into_string().ok())
