@@ -1,0 +1,318 @@
+//! procd service entry, not PID 1. The kernel supplies the descriptor path
+//! as argv[1]; no text from that file is evaluated.
+
+#![forbid(unsafe_code)]
+
+mod catalog;
+mod config;
+mod links;
+mod log;
+mod ntp;
+mod steering;
+mod system;
+mod track;
+mod uhttpd;
+mod units;
+mod wire;
+
+use catalog::{Spec, UNITS, Unit};
+use owrt_ubus::json::Json;
+use rustix::fs::{Mode, OFlags, open};
+use std::fs::{self, File};
+use std::io::{self, Error, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::process::ExitCode;
+use wire::{request, service_args};
+
+fn identify(path: &str, root: &Path) -> io::Result<Spec> {
+    let source = Path::new(path);
+    let canonical = fs::canonicalize(source)?;
+    let dir = root.join("etc/init.d");
+    let Some(spec) = UNITS.iter().find(|s| canonical == dir.join(s.name)) else {
+        return Err(Error::other("unknown service descriptor"));
+    };
+    if source != canonical
+        && !spec
+            .links()
+            .any(|name| source == root.join("etc/rc.d").join(name))
+    {
+        return Err(Error::other("unregistered service alias"));
+    }
+    let meta = fs::symlink_metadata(&canonical)?;
+    let record = spec.descriptor();
+    if !meta.is_file()
+        || meta.uid() != 0
+        || meta.mode() & 0o122 != 0o100
+        || meta.len() != record.len() as u64
+        || fs::read(canonical)? != record.as_bytes()
+    {
+        return Err(Error::other("untrusted or mismatched service descriptor"));
+    }
+    Ok(*spec)
+}
+
+fn lock(spec: Spec) -> io::Result<File> {
+    // S00urngd can precede S10boot's creation of /var/lock.
+    // Pin the trusted directory by fd before opening its sticky entry.
+    match fs::create_dir("/var/lock") {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let dir = File::from(open(
+        "/var/lock",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )?);
+    let parent = dir.metadata()?;
+    if parent.uid() != 0 || parent.mode() & 0o022 != 0 && parent.mode() & 0o1000 == 0 {
+        return Err(Error::other("untrusted procd lock directory"));
+    }
+    let file = File::from(rustix::fs::openat(
+        &dir,
+        format!("procd_{}.lock", spec.name),
+        OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.nlink() != 1 || meta.mode() & 0o022 != 0 {
+        return Err(Error::other("untrusted procd lock"));
+    }
+    file.lock()?;
+    Ok(file)
+}
+
+fn states(data: &Json, which: Option<&str>) -> impl Iterator<Item = bool> {
+    let list = match data.get("instances") {
+        Some(Json::Object(list)) => list.as_slice(),
+        _ => &[],
+    };
+    list.iter()
+        .filter(move |(name, _)| which.is_none_or(|s| name == s))
+        .filter_map(|(_, item)| match item.get("running") {
+            Some(Json::Bool(v)) => Some(*v),
+            _ => None,
+        })
+}
+
+fn describe(entry: Option<&Json>, which: Option<&str>) -> (u8, String) {
+    let Some(data) = entry else {
+        return (3, "inactive".into());
+    };
+    if data.get("instances").is_none() && which.is_none() {
+        return (0, "active with no instances".into());
+    }
+    let mut total = 0;
+    let active = states(data, which)
+        .inspect(|_| total += 1)
+        .filter(|v| *v)
+        .count();
+    match (active, total) {
+        (0, 0) => (
+            4,
+            format!(
+                "unknown instance {}",
+                which.map_or_else(|| "*".to_string(), |v| format!("\"{v}\""))
+            ),
+        ),
+        (0, _) => (5, "not running".into()),
+        _ if active == total => (0, "running".into()),
+        _ => (0, format!("running ({active}/{total})")),
+    }
+}
+
+fn query(spec: Spec, action: &str, which: Option<&str>) -> io::Result<u8> {
+    let mut args = service_args(spec.name, None);
+    if action == "info" {
+        args.msg_bool("verbose", true);
+    }
+    let result = request("service", "list", &args)?;
+    let entry = result.get(spec.name);
+    match action {
+        "info" => {
+            let mut out = io::stdout().lock();
+            out.write_all(&result.to_bytes())?;
+            writeln!(out)?;
+            Ok(0)
+        }
+        "running" => {
+            // The upstream running probe asks for the first matching state,
+            // not the aggregate reported by status.
+            let up = entry
+                .and_then(|data| states(data, which.filter(|s| *s != "*")).next())
+                .unwrap_or(false);
+            Ok(u8::from(!up))
+        }
+        _ => {
+            let (code, message) = describe(entry, which);
+            println!("{message}");
+            Ok(code)
+        }
+    }
+}
+
+fn help(script: &str) {
+    println!("Syntax: {script} [command]\n\nAvailable commands:");
+    for (name, description) in [
+        ("start", "Start the service"),
+        ("stop", "Stop the service"),
+        ("restart", "Restart the service"),
+        (
+            "reload",
+            "Reload configuration files (or restart if service does not implement reload)",
+        ),
+        ("enable", "Enable service autostart"),
+        ("disable", "Disable service autostart"),
+        ("enabled", "Check if service is started on boot"),
+        ("running", "Check if service is running"),
+        ("status", "Service status"),
+        ("trace", "Start with syscall trace"),
+        ("info", "Dump procd service info"),
+    ] {
+        println!("\t{name:<16}{description}");
+    }
+    println!();
+}
+
+fn run() -> io::Result<u8> {
+    let mut argv = std::env::args_os();
+    let program = argv.next().unwrap_or_default();
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "ntpd-hotplug")
+    {
+        let action = argv
+            .next()
+            .and_then(|s| s.into_string().ok())
+            .unwrap_or_default();
+        ntp::hotplug(&action)?;
+        return Ok(0);
+    }
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "packet-steering.uc")
+    {
+        return steering::applet(argv.map(|v| v.to_string_lossy().into_owned())).map(|()| 0);
+    }
+    let script = argv
+        .next()
+        .and_then(|s| s.into_string().ok())
+        .ok_or_else(|| Error::other("missing descriptor"))?;
+    let action = argv
+        .next()
+        .and_then(|s| s.into_string().ok())
+        .unwrap_or_default();
+    if script == "notify" && argv.len() == 0 {
+        track::notify(&action)?;
+        return Ok(0);
+    }
+    let action = action.as_str();
+    let instance = argv
+        .next()
+        .and_then(|s| s.into_string().ok())
+        .filter(|s| !s.is_empty());
+    let which = instance.as_deref();
+    let offline = std::env::var_os("IPKG_INSTROOT").filter(|s| !s.is_empty());
+    let root = offline.as_deref().map_or_else(|| Path::new("/"), Path::new);
+    let spec = identify(&script, root)?;
+    if matches!(action, "enable" | "disable" | "enabled") {
+        return Ok(u8::from(!links::change(
+            &root.join("etc/rc.d"),
+            spec,
+            action,
+        )?));
+    }
+    if offline.is_some() {
+        return Err(Error::other("offline roots only support link operations"));
+    }
+    match action {
+        "info" | "status" | "running" => return query(spec, action, which),
+        "depends" => return Ok(0),
+        "boot" | "start" | "stop" | "shutdown" | "restart" | "reload" | "trace" => {}
+        _ => {
+            help(&script);
+            return Ok(0);
+        }
+    }
+    let _guard = lock(spec)?;
+    if matches!(action, "stop" | "shutdown" | "restart") {
+        let args = service_args(spec.name, which.filter(|_| action != "shutdown"));
+        let deleted = request("service", "delete", &args);
+        match deleted {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => eprintln!("Command failed: Not found"),
+            Err(e) => return Err(e),
+        }
+        if action != "restart" {
+            return Ok(0);
+        }
+    }
+    if action == "reload" && spec.unit == Unit::Steering {
+        steering::reload()?;
+        return Ok(0);
+    }
+    if action == "reload" && spec.unit == Unit::System {
+        system::apply()?;
+        return Ok(0);
+    }
+    if action == "reload" && matches!(spec.unit, Unit::Rpcd | Unit::Odhcpd | Unit::Urngd) {
+        let target = if spec.unit == Unit::Urngd {
+            "/sbin/urngd"
+        } else {
+            spec.name
+        };
+        request("service", "signal", &service_args(target, None))?;
+    } else {
+        let method = if which.is_some() && action != "reload" {
+            "add"
+        } else {
+            "set"
+        };
+        let trace =
+            action == "trace" || std::env::var_os("TRACE_SYSCALLS").is_some_and(|s| !s.is_empty());
+        let registration = units::define(spec, &script, trace, action == "boot")?;
+        // A transient sysfs failure must not discard the triggers that can
+        // repair it on the next interface event.
+        let result = if spec.unit == Unit::Steering {
+            steering::reload()
+        } else {
+            Ok(())
+        };
+        request("service", method, &registration)?;
+        result?;
+    }
+    Ok(0)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("owrt-init: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owrt_ubus::json::parse;
+    #[test]
+    fn status_is_not_the_first_running_probe() {
+        let data = parse(r#"{"instances":{"a":{"running":false},"b":{"running":true}}}"#).unwrap();
+        assert_eq!(states(&data, None).next(), Some(false));
+        assert_eq!(describe(Some(&data), None), (0, "running (1/2)".into()));
+        assert_eq!(describe(Some(&data), Some("a")), (5, "not running".into()));
+        assert_eq!(
+            describe(Some(&data), Some("missing")),
+            (4, "unknown instance \"missing\"".into())
+        );
+        assert_eq!(describe(None, None), (3, "inactive".into()));
+        assert_eq!(
+            describe(Some(&Json::Object(vec![])), None),
+            (0, "active with no instances".into())
+        );
+    }
+}
