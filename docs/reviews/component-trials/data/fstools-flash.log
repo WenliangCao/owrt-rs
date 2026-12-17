@@ -1,0 +1,366 @@
+# fstools field test on the AX3000T, 2026-12-17. Image 86b9dac1… (v0.4.1 + fstools fallback, mount_root 7cb21cbc…).
+# Collected with the check script below each boot; UBIFS UUID removed. Config backup: 47 files, 46 identical after the first boot,
+# the 47th (/etc/uci-defaults/10_disable_services) is a one-shot script that deletes itself, as on stock.
+
+######## first boot after sysupgrade (keep settings)
+## identity
+ 12:19:16 up 3 min,  load average: 0.04, 0.09, 0.04
+0.4.1-r1
+7cb21cbc9460 /sbin/mount_root
+7cb21cbc9460 /sbin/factoryreset
+bd437ba9883c /lib/libfstools.so
+/sbin/jffs2mark -> factoryreset
+/sbin/jffs2reset -> factoryreset
+## mounts
+/dev/root /rom squashfs ro,relatime,errors=continue
+/dev/ubi0_1 /overlay ubifs rw,noatime,assert=read-only,ubi=0,vol=1
+overlayfs:/overlay / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work,uuid=on,xino=off
+fs_state 2
+. .. .fs_state upper work 
+. .. bin dev etc lib lib64 mnt overlay proc rom root run sbin sys tmp usr var www 
+## config
+wireless 2c4785251b81
+network 1afcba6674a6
+dhcp 2ae1d245ecc6
+firewall 0d3b5899f485
+system d5575be5175c
+dropbear e49125271542
+60
+conf: ENABLED=0 EDCA_MODE=p1l (P1l: aifs=4 cw=31/255 burst=0)
+## network
+lan true uptime_at 14.6
+wan true uptime_at 15.7
+wan6 true uptime_at 18.7
+ap up up 
+phy0-ap0 stations 2
+phy1-ap0 stations 2
+dns ok
+round-trip min/avg/max = 3.119/3.947/4.775 ms
+ipv6 ok
+## boot
+[    0.143408] random: crng init done
+[    2.226473] kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+[    6.874602] UBIFS (ubi0:1): Mounting in unauthenticated mode
+[    6.874718] UBIFS (ubi0:1): background thread "ubifs_bgt0_1" started, PID 798
+[    6.929143] UBIFS (ubi0:1): UBIFS: mounted UBI device 0, volume 1, name "rootfs_data"
+[    6.929164] UBIFS (ubi0:1): LEB size: 126976 bytes (124 KiB), min./max. I/O unit sizes: 2048 bytes/2048 bytes
+[    6.929174] UBIFS (ubi0:1): FS size: 64249856 bytes (61 MiB, 506 LEBs), max 516 LEBs, journal size 3174400 bytes (3 MiB, 25 LEBs)
+[    6.929184] UBIFS (ubi0:1): reserved for root: 3034678 bytes (2963 KiB)
+[    6.929190] UBIFS (ubi0:1): media format: w5/r0 (latest is w5/r0), UUID (removed), small LPT model
+[    6.934503] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+[    7.812149] procd: - early -
+[    8.577284] procd: - init -
+[   10.284981] kmodloader: done loading kernel modules from /etc/modules.d/*
+[   15.042721] br-lan: port 4(phy0-ap0) entered forwarding state
+[   15.416592] br-lan: port 4(phy0-ap0) entered forwarding state
+[   15.906838] br-lan: port 5(phy1-ap0) entered forwarding state
+[   16.742445] br-lan: port 5(phy1-ap0) entered forwarding state
+## log
+      8 daemon.notice netifd: wan6 (2315): wan: error connecting LLA socket
+      1 user.info kernel: [    2.233387] init: - preinit -
+      1 kern.warn kernel: [    6.934503] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+      1 kern.warn kernel: [    0.366743] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    0.221700] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.notice kernel: [    0.156093] 0x000000180000-0x000000380000 : "Factory"
+      1 kern.info kernel: [    0.050172] jffs2: version 2.2 (NAND) (SUMMARY) (LZMA) (RTIME) (CMODE_PRIORITY) (c) 2001-2006 Red Hat, Inc.
+      1 kern.info kernel: [    0.019134] /soc/interrupt-controller@c000000: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+      1 daemon.notice netifd: wan6 (2315): Failed to send RS (Address not available)
+      1 cron.err crond[2248]: time disparity of 210 minutes detected
+      1 cron.err crond[2248]: crond (busybox 1.37.0) started, log level 7
+## mem
+Mem:         239024       63248      138280         340       37496      132284
+
+######## reboot 1
+## identity
+ 12:32:54 up 13 min,  load average: 0.09, 0.04, 0.00
+0.4.1-r1
+7cb21cbc9460 /sbin/mount_root
+7cb21cbc9460 /sbin/factoryreset
+bd437ba9883c /lib/libfstools.so
+/sbin/jffs2mark -> factoryreset
+/sbin/jffs2reset -> factoryreset
+## mounts
+/dev/root /rom squashfs ro,relatime,errors=continue
+/dev/ubi0_1 /overlay ubifs rw,noatime,assert=read-only,ubi=0,vol=1
+overlayfs:/overlay / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work,xino=off
+fs_state 2
+. .. .fs_state upper work 
+. .. bin dev etc lib lib64 mnt overlay proc rom root run sbin sys tmp usr var www 
+## config
+wireless 2c4785251b81
+network 1afcba6674a6
+dhcp 2ae1d245ecc6
+firewall 0d3b5899f485
+system 011fc9d011f2
+dropbear e49125271542
+60
+conf: ENABLED=0 EDCA_MODE=p1l (P1l: aifs=4 cw=31/255 burst=0)
+Thu Dec 17 12:19:34 CET 2026
+## network
+lan true uptime_at 13.7
+wan true uptime_at 14.8
+wan6 true uptime_at 17.8
+ap up up 
+phy0-ap0 stations 2
+phy1-ap0 stations 2
+dns ok
+round-trip min/avg/max = 3.101/3.182/3.264 ms
+ipv6 ok
+## boot
+[    0.143278] random: crng init done
+[    2.205779] kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+[    6.844955] UBIFS (ubi0:1): Mounting in unauthenticated mode
+[    6.845068] UBIFS (ubi0:1): background thread "ubifs_bgt0_1" started, PID 797
+[    6.866764] UBIFS (ubi0:1): recovery needed
+[    6.925801] UBIFS (ubi0:1): recovery completed
+[    6.925888] UBIFS (ubi0:1): UBIFS: mounted UBI device 0, volume 1, name "rootfs_data"
+[    6.925898] UBIFS (ubi0:1): LEB size: 126976 bytes (124 KiB), min./max. I/O unit sizes: 2048 bytes/2048 bytes
+[    6.925907] UBIFS (ubi0:1): FS size: 64249856 bytes (61 MiB, 506 LEBs), max 516 LEBs, journal size 3174400 bytes (3 MiB, 25 LEBs)
+[    6.925918] UBIFS (ubi0:1): reserved for root: 3034678 bytes (2963 KiB)
+[    6.925924] UBIFS (ubi0:1): media format: w5/r0 (latest is w5/r0), UUID (removed), small LPT model
+[    6.935881] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+[    7.029639] procd: - early -
+[    7.787113] procd: - init -
+[    9.576886] kmodloader: done loading kernel modules from /etc/modules.d/*
+[   14.094317] br-lan: port 4(phy0-ap0) entered forwarding state
+[   14.473481] br-lan: port 4(phy0-ap0) entered forwarding state
+[   14.901486] br-lan: port 5(phy1-ap0) entered forwarding state
+[   15.721785] br-lan: port 5(phy1-ap0) entered forwarding state
+## log
+     13 daemon.notice netifd: wan6 (2099): wan: error connecting LLA socket
+      1 user.info kernel: [    2.212971] init: - preinit -
+      1 kern.warn kernel: [    6.935881] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+      1 kern.warn kernel: [    0.367051] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    0.220710] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.notice kernel: [    0.156165] 0x000000180000-0x000000380000 : "Factory"
+      1 kern.info kernel: [    0.050383] jffs2: version 2.2 (NAND) (SUMMARY) (LZMA) (RTIME) (CMODE_PRIORITY) (c) 2001-2006 Red Hat, Inc.
+      1 kern.info kernel: [    0.019127] /soc/interrupt-controller@c000000: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+      1 daemon.notice netifd: wan6 (2099): Failed to send SOLICIT message to ff02::1:2 (Address not available)
+      1 daemon.notice netifd: wan6 (2099): Failed to send RS (Address not available)
+      1 cron.err crond[1984]: crond (busybox 1.37.0) started, log level 7
+## mem
+Mem:         239024       63164      139232         108       36628      132920
+
+######## reboot 2
+## identity
+ 12:33:54 up 0 min,  load average: 0.77, 0.21, 0.07
+0.4.1-r1
+7cb21cbc9460 /sbin/mount_root
+7cb21cbc9460 /sbin/factoryreset
+bd437ba9883c /lib/libfstools.so
+/sbin/jffs2mark -> factoryreset
+/sbin/jffs2reset -> factoryreset
+## mounts
+/dev/root /rom squashfs ro,relatime,errors=continue
+/dev/ubi0_1 /overlay ubifs rw,noatime,assert=read-only,ubi=0,vol=1
+overlayfs:/overlay / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work,xino=off
+fs_state 2
+. .. .fs_state upper work 
+. .. bin dev etc lib lib64 mnt overlay proc rom root run sbin sys tmp usr var www 
+## config
+wireless 2c4785251b81
+network 1afcba6674a6
+dhcp 2ae1d245ecc6
+firewall 0d3b5899f485
+system 011fc9d011f2
+dropbear e49125271542
+60
+conf: ENABLED=0 EDCA_MODE=p1l (P1l: aifs=4 cw=31/255 burst=0)
+Thu Dec 17 12:19:34 CET 2026
+## network
+lan true uptime_at 13.3
+wan true uptime_at 14.3
+wan6 true uptime_at 18.3
+ap up up 
+phy0-ap0 stations 1
+phy1-ap0 stations 3
+dns ok
+round-trip min/avg/max = 2.787/2.930/3.073 ms
+ipv6 ok
+## boot
+[    0.143352] random: crng init done
+[    2.206579] kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+[    6.854703] UBIFS (ubi0:1): Mounting in unauthenticated mode
+[    6.854811] UBIFS (ubi0:1): background thread "ubifs_bgt0_1" started, PID 797
+[    6.876267] UBIFS (ubi0:1): recovery needed
+[    6.937764] UBIFS (ubi0:1): recovery completed
+[    6.937845] UBIFS (ubi0:1): UBIFS: mounted UBI device 0, volume 1, name "rootfs_data"
+[    6.937854] UBIFS (ubi0:1): LEB size: 126976 bytes (124 KiB), min./max. I/O unit sizes: 2048 bytes/2048 bytes
+[    6.937863] UBIFS (ubi0:1): FS size: 64249856 bytes (61 MiB, 506 LEBs), max 516 LEBs, journal size 3174400 bytes (3 MiB, 25 LEBs)
+[    6.937873] UBIFS (ubi0:1): reserved for root: 3034678 bytes (2963 KiB)
+[    6.937880] UBIFS (ubi0:1): media format: w5/r0 (latest is w5/r0), UUID (removed), small LPT model
+[    6.946414] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+[    7.040480] procd: - early -
+[    7.797590] procd: - init -
+[    9.787897] kmodloader: done loading kernel modules from /etc/modules.d/*
+[   14.502859] br-lan: port 4(phy0-ap0) entered forwarding state
+[   15.014851] br-lan: port 5(phy1-ap0) entered forwarding state
+[   15.944609] br-lan: port 5(phy1-ap0) entered forwarding state
+## log
+      7 daemon.notice netifd: wan6 (2056): wan: error connecting LLA socket
+      1 user.info kernel: [    2.213121] init: - preinit -
+      1 kern.warn kernel: [    6.946414] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+      1 kern.warn kernel: [    0.366403] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    0.222075] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.notice kernel: [    0.156225] 0x000000180000-0x000000380000 : "Factory"
+      1 kern.info kernel: [    0.050362] jffs2: version 2.2 (NAND) (SUMMARY) (LZMA) (RTIME) (CMODE_PRIORITY) (c) 2001-2006 Red Hat, Inc.
+      1 kern.info kernel: [    0.019109] /soc/interrupt-controller@c000000: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+      1 daemon.notice netifd: wan6 (2056): Failed to send SOLICIT message to ff02::1:2 (Address not available)
+      1 daemon.notice netifd: wan6 (2056): Failed to send RS (Address not available)
+      1 cron.err crond[2014]: crond (busybox 1.37.0) started, log level 7
+## mem
+Mem:         239024       59436      142972         104       36616      136652
+
+######## power pulled by hand, ~10 s
+## identity
+ 12:35:21 up 0 min,  load average: 0.85, 0.23, 0.07
+0.4.1-r1
+7cb21cbc9460 /sbin/mount_root
+7cb21cbc9460 /sbin/factoryreset
+bd437ba9883c /lib/libfstools.so
+/sbin/jffs2mark -> factoryreset
+/sbin/jffs2reset -> factoryreset
+## mounts
+/dev/root /rom squashfs ro,relatime,errors=continue
+/dev/ubi0_1 /overlay ubifs rw,noatime,assert=read-only,ubi=0,vol=1
+overlayfs:/overlay / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work,xino=off
+fs_state 2
+. .. .fs_state upper work 
+. .. bin dev etc lib lib64 mnt overlay proc rom root run sbin sys tmp usr var www 
+## config
+wireless 2c4785251b81
+network 1afcba6674a6
+dhcp 2ae1d245ecc6
+firewall 0d3b5899f485
+system 011fc9d011f2
+dropbear e49125271542
+60
+conf: ENABLED=0 EDCA_MODE=p1l (P1l: aifs=4 cw=31/255 burst=0)
+Thu Dec 17 12:19:34 CET 2026
+## network
+lan true uptime_at 13.5
+wan true uptime_at 14.5
+wan6 true uptime_at 17.5
+ap up up 
+phy0-ap0 stations 1
+phy1-ap0 stations 3
+dns ok
+round-trip min/avg/max = 3.050/3.132/3.214 ms
+ipv6 ok
+## boot
+[    0.143122] random: crng init done
+[    2.228100] kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+[    6.874381] UBIFS (ubi0:1): Mounting in unauthenticated mode
+[    6.874487] UBIFS (ubi0:1): background thread "ubifs_bgt0_1" started, PID 797
+[    6.895968] UBIFS (ubi0:1): recovery needed
+[    6.960467] UBIFS (ubi0:1): recovery completed
+[    6.960558] UBIFS (ubi0:1): UBIFS: mounted UBI device 0, volume 1, name "rootfs_data"
+[    6.960567] UBIFS (ubi0:1): LEB size: 126976 bytes (124 KiB), min./max. I/O unit sizes: 2048 bytes/2048 bytes
+[    6.960576] UBIFS (ubi0:1): FS size: 64249856 bytes (61 MiB, 506 LEBs), max 516 LEBs, journal size 3174400 bytes (3 MiB, 25 LEBs)
+[    6.960587] UBIFS (ubi0:1): reserved for root: 3034678 bytes (2963 KiB)
+[    6.960593] UBIFS (ubi0:1): media format: w5/r0 (latest is w5/r0), UUID (removed), small LPT model
+[    6.969180] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+[    7.062858] procd: - early -
+[    7.817415] procd: - init -
+[    9.740217] kmodloader: done loading kernel modules from /etc/modules.d/*
+[   14.197024] br-lan: port 4(phy0-ap0) entered forwarding state
+[   14.470895] br-lan: port 4(phy0-ap0) entered forwarding state
+[   15.020224] br-lan: port 5(phy1-ap0) entered forwarding state
+[   15.909664] br-lan: port 5(phy1-ap0) entered forwarding state
+## log
+     23 daemon.notice netifd: wan6 (2055): wan: error connecting LLA socket
+      1 user.info kernel: [    2.234567] init: - preinit -
+      1 kern.warn kernel: [    6.969180] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+      1 kern.warn kernel: [    0.366847] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    0.219764] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.notice kernel: [    0.155807] 0x000000180000-0x000000380000 : "Factory"
+      1 kern.info kernel: [    0.050209] jffs2: version 2.2 (NAND) (SUMMARY) (LZMA) (RTIME) (CMODE_PRIORITY) (c) 2001-2006 Red Hat, Inc.
+      1 kern.info kernel: [    0.019145] /soc/interrupt-controller@c000000: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+      1 daemon.notice netifd: wan6 (2055): Failed to send SOLICIT message to ff02::1:2 (Address not available)
+      1 daemon.notice netifd: wan6 (2055): Failed to send RS (Address not available)
+      1 cron.err crond[2016]: crond (busybox 1.37.0) started, log level 7
+## mem
+Mem:         239024       61972      140432         100       36620      134116
+
+######## sysupgrade back to v0.4.1 (keep settings)
+## identity
+ 12:36:56 up 0 min,  load average: 0.47, 0.12, 0.04
+0.4.1-r1
+cfd8e3104617 /sbin/mount_root
+ce453678d18c /sbin/factoryreset
+bd437ba9883c /lib/libfstools.so
+/sbin/jffs2mark -> factoryreset
+/sbin/jffs2reset -> factoryreset
+## mounts
+/dev/root /rom squashfs ro,relatime,errors=continue
+/dev/ubi0_1 /overlay ubifs rw,noatime,assert=read-only,ubi=0,vol=1
+overlayfs:/overlay / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work,uuid=on,xino=off
+fs_state 2
+. .. .fs_state upper work 
+. .. bin dev etc lib lib64 mnt overlay proc rom root run sbin sys tmp usr var www 
+## config
+wireless 2c4785251b81
+network 1afcba6674a6
+dhcp 2ae1d245ecc6
+firewall 0d3b5899f485
+system d5575be5175c
+dropbear e49125271542
+60
+conf: ENABLED=0 EDCA_MODE=p1l (P1l: aifs=4 cw=31/255 burst=0)
+## network
+lan true uptime_at 14.4
+wan true uptime_at 15.4
+wan6 true uptime_at 18.4
+ap up up 
+phy0-ap0 stations 1
+phy1-ap0 stations 3
+dns ok
+round-trip min/avg/max = 3.104/3.122/3.141 ms
+ipv6 ok
+## boot
+[    0.143508] random: crng init done
+[    2.248577] kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+[    6.929147] UBIFS (ubi0:1): Mounting in unauthenticated mode
+[    6.929258] UBIFS (ubi0:1): background thread "ubifs_bgt0_1" started, PID 797
+[    6.984346] UBIFS (ubi0:1): UBIFS: mounted UBI device 0, volume 1, name "rootfs_data"
+[    6.984367] UBIFS (ubi0:1): LEB size: 126976 bytes (124 KiB), min./max. I/O unit sizes: 2048 bytes/2048 bytes
+[    6.984376] UBIFS (ubi0:1): FS size: 64503808 bytes (61 MiB, 508 LEBs), max 518 LEBs, journal size 3174400 bytes (3 MiB, 25 LEBs)
+[    6.984386] UBIFS (ubi0:1): reserved for root: 3046673 bytes (2975 KiB)
+[    6.984393] UBIFS (ubi0:1): media format: w5/r0 (latest is w5/r0), UUID (removed), small LPT model
+[    6.985321] mount_root: overlay filesystem has not been fully initialized yet
+[    6.986151] mount_root: switching to ubifs overlay
+[    6.989301] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+[    7.895181] procd: - early -
+[    8.658643] procd: - init -
+[   10.292988] kmodloader: done loading kernel modules from /etc/modules.d/*
+[   15.254194] br-lan: port 4(phy0-ap0) entered forwarding state
+[   15.541024] br-lan: port 4(phy0-ap0) entered forwarding state
+[   16.045980] br-lan: port 5(phy1-ap0) entered forwarding state
+[   16.890295] br-lan: port 5(phy1-ap0) entered forwarding state
+## log
+     13 daemon.notice netifd: wan6 (2283): wan: error connecting LLA socket
+      1 user.info kernel: [    6.986151] mount_root: switching to ubifs overlay
+      1 user.info kernel: [    6.985321] mount_root: overlay filesystem has not been fully initialized yet
+      1 user.info kernel: [    2.255305] init: - preinit -
+      1 kern.warn kernel: [    6.989301] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+      1 kern.warn kernel: [    0.367049] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    0.219665] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.notice kernel: [    0.155904] 0x000000180000-0x000000380000 : "Factory"
+      1 kern.info kernel: [    0.050383] jffs2: version 2.2 (NAND) (SUMMARY) (LZMA) (RTIME) (CMODE_PRIORITY) (c) 2001-2006 Red Hat, Inc.
+      1 kern.info kernel: [    0.019134] /soc/interrupt-controller@c000000: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+      1 daemon.notice netifd: wan6 (2283): Failed to send SOLICIT message to ff02::1:2 (Address not available)
+      1 daemon.notice netifd: wan6 (2283): Failed to send RS (Address not available)
+      1 cron.err crond[2267]: crond (busybox 1.37.0) started, log level 7
+## mem
+Mem:         239024       60268      141828         344       36928      135548
+
+######## check script
+echo "## identity"; uptime; jsonfilter -i /usr/share/owrt-control-plane/release.json -e @.version
+for f in /sbin/mount_root /sbin/factoryreset /lib/libfstools.so; do echo "$(sha256sum $f | cut -c1-12) $f"; done; ls -l /sbin/jffs2reset /sbin/jffs2mark | awk '{print $9,$10,$11}'
+echo "## mounts"; grep -E ' (/|/rom|/overlay) ' /proc/mounts | cut -d' ' -f1-4; echo "fs_state $(readlink /overlay/.fs_state)"; ls -a /overlay | tr '\n' ' '; echo; ls -a / | tr '\n' ' '; echo
+echo "## config"; echo "wireless $(sha256sum /etc/config/wireless | cut -c1-12)"; for c in network dhcp firewall system dropbear; do echo "$c $(uci show $c | sha256sum | cut -c1-12)"; done; uci -q get network.wan6.ra_holdoff; /etc/init.d/owrt-s4 status | head -1; cat /etc/owrt-fstools-trial 2>/dev/null
+echo "## network"; for i in lan wan wan6; do echo "$i $(ifstatus $i | jsonfilter -e @.up) uptime_at $(awk -v u=$(cut -d' ' -f1 /proc/uptime) -v t=$(ifstatus $i | jsonfilter -e @.uptime) 'BEGIN{printf "%.1f", u-t}')"; done; echo "ap $(cat /sys/class/net/phy*-ap0/operstate | tr '\n' ' ')"; for d in phy0-ap0 phy1-ap0; do echo "$d stations $(iw dev $d station dump | grep -c ^Station)"; done
+nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && echo "dns ok"; ping -c2 -W2 1.1.1.1 | tail -n 1 | cut -c1-60; ping -6 -c2 -W2 2606:4700:4700::1111 >/dev/null 2>&1 && echo "ipv6 ok" || echo "ipv6 fail"
+echo "## boot"; dmesg | grep -E 'procd: - (early|init) -|mount_root|fstools|UBIFS \(ubi0:1\)|overlay|crng init|kmodloader: done|entered forwarding' | sed -E 's/(phy[0-9]-ap0|lan[0-9]|wan)[^)]*\)/\1)/' | cut -c1-150
+echo "## log"; logread | grep -iE 'mount_root|fstools|jffs2|factory|overlay|preinit|config restore|err|fail' | sed -E 's/^.{25}//' | cut -c1-150 | sort | uniq -c | sort -rn | head -n 25
+echo "## mem"; free | sed -n 2p

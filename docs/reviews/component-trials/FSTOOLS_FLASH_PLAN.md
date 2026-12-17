@@ -1,4 +1,4 @@
-# fstools 实机刷机方案（候选镜像已构建，刷机待批准）
+# fstools 实机刷机方案（2026-12-17 已执行，结果见实机日志）
 
 2026-12-17 起草。只在用户另行明确同意后执行。依据：[发布流程](../../RELEASE.md)第 4–5 步、
 [救援手册](../../RUNBOOK_AX3000T_RECOVERY.md)、[fstools 镜像说明](../../../packaging/fstools/README.md)、
