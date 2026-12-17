@@ -5,7 +5,7 @@
 ## 从调用方读起
 
 * [内核补丁](kernel.patch)和 [Kbuild](wed.mk)将一个 `no_std` ARM64 软浮点对象和 Linux 绑定链接进 `mtk_eth`，替换四个 WED C 对象。原版保留在对照树中。mt76 和 Ethernet/PPE 继续由 Linux 驱动提供。所有引用公开结构的模块必须与内核一起重建。
-* 从 [ops](bridge.c) 进入 [Rust 回调](lib.rs)。[注册表](lifecycle.rs)保护绑定和 PPE 流。[offload](offload.rs) 处理 TC 绑定和 PPE 接收提示。启动、重排序和中断在 [hw](hw/mod.rs)，[DMA](dma/mod.rs)负责描述符与缓冲所有权，[WO](wo/mod.rs)管理固件和消息。设备可能仍持有 DMA 地址时，[复位](reset.rs)和解绑路径保留资源并隔离绑定，见[决策 0048](../../../docs/decisions/0048-wed-rust-candidate-and-failure-boundary.md)。
+* 从 [ops](bridge.c) 进入 [Rust 回调](lib.rs)。[注册表](lifecycle.rs)保护绑定和 PPE 流。[offload](offload.rs) 处理 TC 绑定和 PPE 接收提示。启动、重排序和中断在 [hw](hw/mod.rs)，[DMA](dma/mod.rs)负责描述符与缓冲所有权，[WO](wo/mod.rs)管理固件和消息。设备可能仍持有 DMA 地址时，[复位](reset.rs)和解绑路径保留资源并隔离绑定，见[决策 0106](../../../docs/decisions/0106-wed-rust-candidate-and-failure-boundary.md)。
 * [mt76 补丁](mt76/)协调两个无线 RX 环的长度、BM 首填和停机次序。默认每环 1,536 槽，BM 首填 12,288。`--compact` 仅切换直接片段布局，`--ring` 和 `--npkt` 分别改变环和首填量。三个因素可以单独测试。TX 保持 4,096。成本及反例见[内存账本](../../../docs/reviews/wed/memory.md)。
 
 ## 复现

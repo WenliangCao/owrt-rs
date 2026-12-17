@@ -1,0 +1,5 @@
+phase,editor_B,fields,options,auth_modes,sha256
+absent,65969,91,4,psk2 psk-mixed psk none,a3d728f6962d0032725def67cd2223f65e7609766e755793e7380cf5ac189003
+restored,81592,113,13,wpa3-192 psk2 wpa2 wpa3 wpa3-mixed sae sae-mixed sae-compat psk-mixed wpa psk owe none,bc993cf6c1a74d1d38894f094b99258e15d7a97f4ebe8b137ba96848e5002dfd
+withdrawn,65969,91,4,psk2 psk-mixed psk none,a3d728f6962d0032725def67cd2223f65e7609766e755793e7380cf5ac189003
+regular,81592,113,13,wpa3-192 psk2 wpa2 wpa3 wpa3-mixed sae sae-mixed sae-compat psk-mixed wpa psk owe none,bc993cf6c1a74d1d38894f094b99258e15d7a97f4ebe8b137ba96848e5002dfd

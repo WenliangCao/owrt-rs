@@ -1,0 +1,6 @@
+fixture,ref_wasm,bbox,max_delta,ref_ref,bbox_control,max_delta_control,wasm_ref_repeat
+v041-radios-multi-en-1-0,1,"(312, 6, 313, 7)",10,1,"(312, 6, 313, 7)",10,0
+v041-radios-one-en-1-0,1,"(312, 6, 313, 7)",10,0,,0,1
+v041-radios-multi-zh-1-1,1,"(312, 5, 313, 6)",8,1,"(312, 5, 313, 6)",8,0
+v041-radios-one-zh-1-0,1,"(312, 5, 313, 6)",10,0,,0,1
+v041-radios-empty-zh-1-0,1,"(312, 5, 313, 6)",10,1,"(312, 5, 313, 6)",10,0

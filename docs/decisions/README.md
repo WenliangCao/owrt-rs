@@ -27,11 +27,17 @@
 | [0021](0021-mt7915-obss-beacon-duty-cycle-filter.md) | 2.4 GHz 邻区信标过滤 | 补丁有效，未接入镜像 |
 | [0022](0022-current-engineering-rules.md) | 清理旧规定 | 有效 |
 | [0023](0023-odhcpd-observable-differences.md) | odhcpd-rs 与 C 的已接受差异 | 有效 |
-| [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段；另见 [0044](0044-native-ujail.md) 独立原生 ujail（默认关闭） | 有效 |
+| [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段；另见 [0044](0044-native-ujail.md) 独立原生 ujail（默认关闭）；[0050](0050-native-init.md) 服务入口与声明、[0051](0051-native-steering.md) 数据包转向、[0058](0058-native-uhttpd.md) uhttpd 启动与证书发布（仅隔离候选） | 有效 |
 | [0025](0025-set-password-needs-both-arguments.md) | `luci.setPassword` 缺参数时拒绝执行 | 有效 |
+| [0054](0054-rpcd-luci-exec.md) | LuCI RPC 直接传 argv，挂载探测失败保留配置 | 候选 |
+| [0056](0056-rpcd-luci-data.md) | LuCI 版本和时区导出为独立数据；按类型解析 UCI | 候选 |
 | [0026](0026-readded-radio-starts-again.md) | 拆除期间重新加回的 radio 自动启动 | 有效 |
 | [0027](0027-changed-route-is-not-deleted.md) | 增减选项后不再误删静态路由 | 有效 |
 | [0031](0031-resource-admission.md) | 后台工作与同步回复的资源准入及过载错误 | 有效 |
+| [0059](0059-native-led.md) | LED 一次性设备操作、触发器和状态恢复 | 仅隔离候选 |
+| [0060](0060-native-boot-units.md) | S00/K90 时钟、S11 内核参数及只关机入口 | 仅隔离候选 |
+| [0096](0096-native-network-init.md) | S19 防火墙与 S20 网络注册、重载、停止和关机 | 仅隔离候选 |
+| [0098](0098-native-dropbear-init.md) | S19/K50 Dropbear 声明、身份与会话操作 | 仅隔离候选 |
 | [0033](0033-recovery-after-partial-publication.md) | 局部写入失败后的恢复与通知；启动存储与重置事务见 [0046](0046-native-fstools.md) | 有效 |
 | [0034](0034-netifd-encodable-prefix-offsets.md) | netifd 子网偏移必须可编码 | 有效 |
 
@@ -39,6 +45,54 @@
 | [0036](0036-wan-dhcp-events.md) | WAN DHCP 回调的独立解释器入口、回退和成对恢复；同一 netifd 的原生无线控制面、回退与共享边界见 [0039](0039-native-wireless.md) | 可选，默认关闭 |
 | [0037](0037-native-odhcp6c.md) | 选装原生 odhcp6c：RA 偏好、事件合同与独立恢复 | 可选，默认关闭 |
 | [0038](0038-udhcpc-native.md) | 可选原生 udhcpc 的租约归属、时钟与退出 | 仅显式选择 |
+| [0049](0049-native-luci.md) | LuCI 原生 CGI、Rust 浏览器交互和视觉差分，尚未覆盖所有页面 | 仅隔离验证 |
+| [0052](0052-luci-status.md) | LuCI 概览、会话内预订、变更审核与应用 | 仅隔离验证 |
+| [0053](0053-luci-logs.md) | LuCI 系统与内核日志、无 Shell 的回退入口和原有授权边界 | 仅隔离验证 |
+| [0055](0055-luci-processes.md) | LuCI 进程表、单次操作及会话授权 | 仅隔离验证 |
+| [0057](0057-luci-routes.md) | LuCI 文本及 JSON 路由、邻居和策略表 | 仅隔离验证 |
+| [0061](0061-luci-realtime.md) | LuCI 实时负载图、窗口去重和暂停恢复 | 仅隔离验证 |
+| [0062](0062-luci-interface-graphs.md) | LuCI 实时带宽、无线信号与 PHY 速率 | 仅隔离验证 |
+| [0063](0063-luci-connections.md) | LuCI 活动连接、过滤、服务名与可选反查 | 仅隔离验证 |
+| [0064](0064-luci-firewall-status.md) | LuCI nftables 状态、命令权限与表达式展示 | 仅隔离验证 |
+| [0065](0065-luci-legacy-status.md) | LuCI 旧表状态、双栈检查和按动作分权 | 仅隔离验证 |
+| [0066](0066-luci-channel-analysis.md) | LuCI 信道分析、按频段的观测与刷新 | 仅隔离验证 |
+| [0067](0067-luci-system.md) | LuCI 系统属性、分包暂存与时区数据的所有权 | 仅隔离验证 |
+| [0068](0068-luci-services.md) | LuCI 启动项、开机脚本与计划任务的权限和回读 | 仅隔离验证 |
+| [0069](0069-luci-settings.md) | LuCI HTTP(S) 与 SSH 实例、绑定和 UCI 暂存 | 仅隔离验证 |
 | [0040](0040-native-config-validation.md) | 可选的 UCI 配置验证、原生注册和独立恢复 | 默认关闭 |
 | [0042](0042-native-kmodloader.md) | 六个内核模块入口、ubox 所有权、独立回退与挂载前边界 | 可选，默认关闭 |
-| [0048](0048-wed-rust-candidate-and-failure-boundary.md) | WED Rust 候选及 DMA 故障边界 | 仅适用于 PR #84 候选，未完成真机资格验收 |
+| [0070](0070-luci-identity.md) | LuCI 路由器密码、表单边界和一次性请求 | 仅隔离验证 |
+| [0071](0071-luci-sshkeys.md) | LuCI SSH 公钥、原始文件保留和按行操作 | 仅隔离验证 |
+| [0072](0072-luci-repokeys.md) | LuCI 软件源公钥、目录选择与文件操作权限 | 仅隔离验证 |
+| [0073](0073-luci-reboot.md) | LuCI 重启请求、确认边界和重连 | 仅隔离验证 |
+| [0074](0074-luci-leds.md) | LuCI LED 配置、会话与驱动边界 | 仅隔离验证 |
+| [0075](0075-luci-mounts.md) | LuCI 挂载点、即时操作与配置日志 | 仅隔离验证 |
+| [0076](0076-luci-flash.md) | LuCI 备份、更新文件与一次性审查 | 仅隔离验证 |
+| [0077](0077-luci-attended-config.md) | LuCI 值守式升级配置、分组字段及会话日志 | 仅隔离验证 |
+| [0078](0078-luci-attended-overview.md) | LuCI 值守式升级概览、构建与本地票据边界 | 仅隔离验证 |
+| [0079](0079-luci-upgrade-notice.md) | LuCI 状态首页升级通知、偏好与一次性检查 | 仅隔离验证 |
+| [0080](0080-luci-package-call.md) | LuCI 软件包查询、写入代理与并发锁 | 仅隔离验证 |
+| [0081](0081-luci-software.md) | LuCI 软件页、源配置、上传确认及队列复验 | 仅隔离验证 |
+| [0082](0082-luci-diagnostics.md) | LuCI 网络诊断、双权限检查与增量输出 | 仅隔离验证 |
+| [0083](0083-luci-static-routing.md) | LuCI 静态路由与策略规则的会话编辑和有序复制 | 仅隔离验证 |
+| [0084](0084-luci-ipsets.md) | LuCI 防火墙 IP 集、文件操作及表格复制顺序 | 仅隔离验证 |
+| [0085](0085-luci-snat.md) | LuCI 源 NAT、旧 SNAT 转换及共享目录占位符 | 仅隔离验证 |
+| [0086](0086-luci-forwards.md) | LuCI 端口转发、反射区与共享 NAT 表单 | 仅隔离验证 |
+| [0087](0087-luci-traffic.md) | LuCI 通信规则、可见行边界与目标切换 | 仅隔离验证 |
+| [0088](0088-luci-zones.md) | LuCI 区域、默认策略与双配置包编辑 | 仅隔离验证 |
+| [0089](0089-luci-custom.md) | LuCI 旧防火墙自定义规则与固定文件编辑 | 仅隔离验证 |
+| [0090](0090-luci-switch.md) | LuCI 旧交换机端口、VLAN 与会话内绑定迁移 | 仅隔离验证 |
+| [0091](0091-luci-dns.md) | LuCI 多实例 DNS 与资源记录编辑 | 仅隔离验证 |
+| [0092](0092-luci-dhcp.md) | LuCI DHCP 租约、服务实例与网络启动 | 仅隔离验证 |
+| [0093](0093-luci-peer.md) | LuCI 管理连接回程与应用配置前的连通性提示 | 仅隔离验证 |
+| [0094](0094-luci-interfaces.md) | LuCI 网络接口、设备、桥 VLAN 与地址池 | 仅隔离验证 |
+| [0095](0095-luci-wireless.md) | LuCI 无线网络、扫描、加入和关联站 | 仅隔离验证 |
+| [0097](0097-luci-overview-radios.md) | LuCI 首页的 DSL、无线、站点与会话写入 | 仅隔离候选 |
+| [0048](0048-native-system.md) | 独立原生系统入口：IPv4 与 netifd 命令 | 仅离线候选 |
+| [0100](0100-native-ppp-generic-setup.md) | PPP 通用启动通知和有序参数 | 仅隔离候选 |
+| [0101](0101-native-log-settings-default.md) | 一次性日志配置默认值与完成标记 | 仅隔离候选 |
+| [0102](0102-native-ipv6-subnet-selection.md) | 同一快照内聚合 IPv6 子网并选择优先地址 | 仅隔离候选 |
+| [0103](0103-native-ppp-provider.md) | PPP provider 外层、注册及四类协议启动编排 | 仅隔离候选 |
+| [0104](0104-native-apk-alternatives.md) | 已安装系统的 APK alternatives 优先级与链接发布 | 仅隔离候选 |
+| [0105](0105-native-defaults-registry.md) | 已迁移首启钩子的单一验签、生成和分发登记 | 仅隔离候选 |
+| [0106](0106-wed-rust-candidate-and-failure-boundary.md) | WED Rust 候选及 DMA 故障边界 | 2026-12-17 实机手机级对照通过，未完成台架资格验收 |

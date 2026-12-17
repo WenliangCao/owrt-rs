@@ -1,0 +1,5 @@
+root,side,confirm,disk,initial_brightness,explicit_start,red:status/trigger,red:status/delay_on,red:status/delay_off,blue:lan-1/trigger,blue:lan-1/device_name,blue:lan-1/link,blue:lan-1/link_1000,blue:lan-1/tx,blue:lan-1/rx,blue:lan-1/interval,usb/delay_on,usb/delay_off,green/brightness
+stock,ref,200,persist timer 301 795 link link_1000 tx,before 12 12,explicit 0,timer,301,795,netdev,lo,1,1,1,0,50,25,100,255
+stock,native,200,persist timer 301 795 link link_1000 tx,before 12 12,explicit 0,timer,301,795,netdev,lo,1,1,1,0,50,25,100,255
+v041,ref,200,persist timer 301 795 link link_1000 tx,before 12 12,explicit 0,timer,301,795,netdev,lo,1,1,1,0,50,25,100,255
+v041,native,200,persist timer 301 795 link link_1000 tx,before 12 12,explicit 0,timer,301,795,netdev,lo,1,1,1,0,50,25,100,255

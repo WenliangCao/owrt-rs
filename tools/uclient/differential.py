@@ -102,6 +102,14 @@ def digest(value, target):
     require(params[b"response"] == expected, "independent RFC 2617 digest check")
 
 
+ISSUER = b"certificate is self-signed or not signed by a trusted CA"
+
+
+def distrust(reason):
+    """The mbedTLS backend's wording, which -q does not silence."""
+    return b"SSL verify error: " + reason + b"\n"
+
+
 def early_c_stderr(name, guest):
     # Both C backends may finish verification inside init_request before
     # uloop dispatches UCLIENT_ERROR_SSL_INVALID_CERT. uclient-fetch.c:950-957
@@ -162,6 +170,7 @@ class Matrix:
         written=None,
         control_written=None,
         same_err=False,
+        native_err=None,
         native=False,
         verify=None,
         private=(),
@@ -196,6 +205,8 @@ class Matrix:
                     f"{tag}: expected {status}, got {proc.returncode}: {proc.stderr[:250]!r}",
                 )
                 require(proc.stdout == out, f"{tag}: wrong output ({len(proc.stdout)} B)")
+                if native_err is not None and label == "native":
+                    require(proc.stderr == native_err, f"{tag}: stderr: {proc.stderr[:220]!r}")
                 for secret in private:
                     require(secret not in proc.stderr, f"{tag}: private value in diagnostics")
                 if same_err and label == "native" and previous is not None:
@@ -532,6 +543,7 @@ class Matrix:
                     status=code,
                     count=0 if code else 1,
                     out=b"" if code else SMALL,
+                    native_err=distrust(ISSUER) if code else b"",
                 )
             # Negative identity controls require that the new client send
             # no application bytes, not just return a nonzero exit code.
@@ -618,7 +630,10 @@ class Matrix:
                 count=0,
                 native=True,
             )
-        for name, tls in [("expired", expired), ("missing-intermediate", missing)]:
+        for name, tls, reason in [
+            ("expired", expired, b"certificate has expired"),
+            ("missing-intermediate", missing, ISSUER),
+        ]:
             with serve(route, tls=tls) as srv:
                 self.case(
                     "tls-" + name,
@@ -626,6 +641,7 @@ class Matrix:
                     peers=[srv],
                     status=5,
                     count=0,
+                    native_err=distrust(reason),
                 )
 
     def resume_redirects(self):

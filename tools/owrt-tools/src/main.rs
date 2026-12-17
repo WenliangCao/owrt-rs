@@ -12,10 +12,12 @@ mod dnsmasq_ci;
 mod dnsmasq_package;
 mod generate;
 mod history;
+mod luci_data;
 mod native_check;
 mod native_image;
 mod native_release;
 mod pgo_wrappers;
+mod rom_lab;
 mod rust_check;
 mod util;
 mod warnings;
@@ -26,6 +28,7 @@ use std::path::Path;
 const USAGE: &str = "usage: owrt-tools <command> [args]
 
 commands:
+  rom-lab KERNEL PUBLIC_ROOT...    diskless system applet differential (CI)
   rust-check                       workspace fmt/clippy/test gates
   warnings OUTPUT LOG...           strict compiler-warning scan
   dnsmasq-build-package            SDK package build and audit
@@ -37,6 +40,7 @@ commands:
   core-manifest OUT COMMIT VERSION STAGING BINARY...  core binary identity record
   gen-ethtool-modes MODES_H ETHTOOL_H  netifd ethtool_modes.rs
   gen-netdev-types IF_ARP_H        netifd netdev_types.rs
+  luci-data PUBLIC_ROM NEW_DIR     stage pinned native LuCI metadata, offline only
   native-image ACTION WORK SPEC APK fetch|prepare|substitute|verify the native image
   native-image-check ROOTFS OUT    offline migration/recovery/reinstall checks
   native-package-reinstall-selftest ROOTFS APKS OUT
@@ -79,6 +83,7 @@ fn dispatch(program: &str, args: &[String]) -> util::Result<i32> {
         return Ok(2);
     };
     match command.as_str() {
+        "rom-lab" => rom_lab::main(rest),
         "rust-check" => rust_check::main(rest),
         "warnings" => warnings::main(rest),
         "dnsmasq-build-package" => dnsmasq_package::main(rest),
@@ -90,6 +95,7 @@ fn dispatch(program: &str, args: &[String]) -> util::Result<i32> {
         "core-manifest" => core_manifest::main(rest),
         "gen-ethtool-modes" => generate::ethtool_main(rest),
         "gen-netdev-types" => generate::netdev_main(rest),
+        "luci-data" => luci_data::main(rest),
         "native-image" => native_image::main(rest),
         "native-image-check" => native_check::check_main(rest),
         "native-package-reinstall-selftest" => native_check::reinstall_selftest_main(rest),

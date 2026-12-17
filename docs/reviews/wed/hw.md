@@ -17,7 +17,7 @@ MT7981B 的设备树把 `wed@15010000` 同时标为 `mediatek,mt7981-wed` 和 `m
 
 [分配函数](../../../packaging/kernel/wed/assignment.rs)只接收三个版本号、不可用位图、总线域和当前代数。`binding` 和 `hw_lock` 保护快照与提交。AXI 取第一个空位。PCIe 需要本域存在槽位，v1 占用时失败，v2/v3 才能借用其他槽位。隔离的槽位按占用处理。被隔离的无线设备在选槽前单独拒绝，避免借槽绕过隔离。Linux 绑定在确认配置及设备链接后才提交代数。流标识低两位存槽号，高 29 位存代数，耗尽返回 `-EOVERFLOW`，避免迟到删除命中新绑定。
 
-Oracle 上直接提取 `mtk_wed_assign` 作对照。每槽有缺席、三种版本各空闲或占用共七种状态，三槽乘以 AXI 和两个 PCIe 域共 1,029 组，选槽结果全部一致。对每种可分配状态另测最后一个合法代数和耗尽，域 −2 和 2 均被拒绝。原版没有代数，这部分按[决策 0048](../../decisions/0048-wed-rust-candidate-and-failure-boundary.md)检查。
+Oracle 上直接提取 `mtk_wed_assign` 作对照。每槽有缺席、三种版本各空闲或占用共七种状态，三槽乘以 AXI 和两个 PCIe 域共 1,029 组，选槽结果全部一致。对每种可分配状态另测最后一个合法代数和耗尽，域 −2 和 2 均被拒绝。原版没有代数，这部分按[决策 0106](../../decisions/0106-wed-rust-candidate-and-failure-boundary.md)检查。
 
 ## 如何重放
 

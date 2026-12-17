@@ -1,0 +1,16 @@
+case,original_pixels,original_channel,native_pixels,native_channel,settled_pixels,settled_channel
+stock-en-0-0-root-base-extra,47,17,29,33,0,0
+stock-en-0-1-root-base-extra,8,11,25,12,0,0
+stock-en-1-0-root-base-extra,28,33,24,33,0,0
+stock-en-1-0-root-base-invalid,0,0,10,2,3,1
+stock-en-1-1-root-base-choices,0,0,10,20,0,0
+stock-en-1-1-root-base-extra,27,22,0,0,0,0
+v041-en-0-0-root-base-extra,32,33,17,33,7,17
+v041-en-0-1-root-base-extra,34,22,18,22,12,11
+v041-en-1-0-root-base-extra,28,33,16,33,0,0
+v041-en-1-1-root-base-extra,27,22,23,22,0,0
+v041-zh-0-0-root-base-choices,3,12,0,0,4,1
+v041-zh-0-0-root-base-extra,28,33,24,33,4,1
+v041-zh-0-0-root-empty-invalid,4,1,2,1,5,1
+v041-zh-0-1-root-base-extra,30,22,18,22,15,11
+v041-zh-1-0-root-base-extra,9,17,24,33,0,0

@@ -1,7 +1,9 @@
 # reload-config-rs
 
 配置变更检测与分发，即镜像中的 `/sbin/reload_config`。行为边界由
-[C1-01](../../docs/contracts/config-change-dispatch.md) 定义。
+[C1-01](../../docs/contracts/config-change-dispatch.md) 定义。与 Rust rpcd 联用时，
+已提交或回滚的旧包会在下一次扫描时收到一次通知，即使已经改回扫描前的值。
+带记录的包投递失败后，后续扫描可再次通知，见[决策 0033 的配置交接部分](../../docs/decisions/0033-recovery-after-partial-publication.md#rpc-与配置扫描的交接)。
 
 规范化复用共享 UCI 实现；运行时行为是：
 

@@ -11,6 +11,10 @@ publish = false
 name = "rpcd-rs"
 path = "src/main.rs"
 
+[features]
+# Pair this isolated profile with the typed data produced by owrt-tools luci-data.
+native-luci-data = []
+
 [dependencies]
 owrt-platform = { path = "../platform" }
 rustix = { version = "=1.1.6", features = ["event", "fs", "net", "pipe", "process", "system", "time"] }

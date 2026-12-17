@@ -1,0 +1,7 @@
+profile,arm,rows_first,rows_second,rows_third,last_1min,last_5min,last_15min,displayed_1min,displayed_5min,displayed_15min
+stock,ref,0,5,7,37,9,3,0.37,0.09,0.03
+stock,native,0,5,8,36,8,3,0.36,0.08,0.03
+stock,57,0,5,7,7,2,0,0.07,0.02,0.00
+v041,ref,0,4,7,66,16,5,0.66,0.16,0.05
+v041,native,0,5,7,29,6,2,0.29,0.06,0.02
+v041,57,0,5,7,14,3,1,0.14,0.03,0.01

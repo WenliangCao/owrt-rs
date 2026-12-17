@@ -1,0 +1,13 @@
+rootfs,side,principal,reads,ssh_disk,daemon_calls,web_disk,redirect,trace,journal_sha256
+stock,ref,root,7,same-dropbear,stub-ok,changed-web,redirect=1,revert:200;revert:200;apply_rollback:200;confirm:200,22bbc82850904d15f72c8321db3c8b003f1f60764eef1858cac96ebee339f4c0
+stock,ref,reader,2,same-dropbear,stub-ok,same-web,redirect=0,,
+stock,native,root,7,same-dropbear,stub-ok,changed-web,redirect=1,revert:200;revert:200;apply_rollback:200;confirm:200,22bbc82850904d15f72c8321db3c8b003f1f60764eef1858cac96ebee339f4c0
+stock,native,reader,2,same-dropbear,stub-ok,same-web,redirect=0,,
+stock,native57,root,7,same-dropbear,stub-ok,changed-web,redirect=1,revert:200;revert:200;apply_rollback:200;confirm:200,22bbc82850904d15f72c8321db3c8b003f1f60764eef1858cac96ebee339f4c0
+stock,native57,reader,2,same-dropbear,stub-ok,same-web,redirect=0,,
+v041,ref,root,7,same-dropbear,stub-ok,changed-web,redirect=1,revert:200;revert:200;apply_rollback:200;confirm:200,22bbc82850904d15f72c8321db3c8b003f1f60764eef1858cac96ebee339f4c0
+v041,ref,reader,2,same-dropbear,stub-ok,same-web,redirect=0,,
+v041,native,root,7,same-dropbear,stub-ok,changed-web,redirect=1,revert:200;revert:200;apply_rollback:200;confirm:200,22bbc82850904d15f72c8321db3c8b003f1f60764eef1858cac96ebee339f4c0
+v041,native,reader,2,same-dropbear,stub-ok,same-web,redirect=0,,
+v041,native57,root,7,same-dropbear,stub-ok,changed-web,redirect=1,revert:200;revert:200;apply_rollback:200;confirm:200,22bbc82850904d15f72c8321db3c8b003f1f60764eef1858cac96ebee339f4c0
+v041,native57,reader,2,same-dropbear,stub-ok,same-web,redirect=0,,

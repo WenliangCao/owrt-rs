@@ -654,22 +654,35 @@ fn atomic_files_are_private_replayable_and_do_not_consume_stale_staging() {
     let prev = dir.join("config.prev");
     let abandoned = dir.join(format!("config.owrt-{}-0", std::process::id()));
     fs::write(&abandoned, "interrupted").unwrap();
-    runtime::replace(&path, b"first", true, 0o600).unwrap();
+    runtime::replace(&path, b"first", true, 0o600, None).unwrap();
     assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
     assert!(!prev.exists());
-    runtime::replace(&path, b"new", true, 0o600).unwrap();
+    runtime::replace(&path, b"new", true, 0o600, None).unwrap();
     assert_eq!(fs::read(&prev).unwrap(), b"first");
-    runtime::replace(&path, b"new", true, 0o600).unwrap();
+    runtime::replace(&path, b"new", true, 0o600, None).unwrap();
     let inode = fs::metadata(&path).unwrap().ino();
-    runtime::replace(&path, b"new", true, 0o600).unwrap();
+    runtime::replace(&path, b"new", true, 0o600, None).unwrap();
     assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(fs::read(&prev).unwrap(), b"new");
     assert_eq!(fs::read(&abandoned).unwrap(), b"interrupted");
+    // Unreadable to the daemon's group: identical bytes must not keep it.
+    let group = fs::metadata(&dir).unwrap().gid();
+    runtime::replace(&path, b"new", true, 0o640, Some(group)).unwrap();
+    let meta = fs::metadata(&path).unwrap();
+    assert_eq!((meta.mode() & 0o777, meta.gid()), (0o640, group));
     let link = dir.join("not-generated");
     symlink(&path, &link).unwrap();
-    assert!(runtime::replace(&link, b"skip", false, 0o600).is_err());
+    assert!(runtime::replace(&link, b"skip", false, 0o600, None).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"new");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn daemon_group_comes_from_the_system_database() {
+    let groups = "root:x:0:\nnetworks:x:7:\nnetwork:x:101:network\nbad:x:\n";
+    assert_eq!(runtime::gid(groups, "network"), Some(101));
+    assert_eq!(runtime::gid(groups, "bad"), None);
+    assert_eq!(runtime::gid(groups, "absent"), None);
 }
 
 #[test]

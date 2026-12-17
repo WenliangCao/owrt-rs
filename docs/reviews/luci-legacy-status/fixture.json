@@ -1,0 +1,10 @@
+{
+  "v4-filter": "Chain INPUT (policy ACCEPT 112 packets, 125000 bytes)\nnum    pkts   bytes target    prot opt in    out    source       destination\n1  10923  156789  permitted  tcp  --  br-lan  *  0.0.0.0/0  0.0.0.0/0  tcp dpt:443 /* !fw3: allowed */\n2  500  1024  ACCEPT  udp  --  *  *  0.0.0.0/0  0.0.0.0/0  udp dpt:123\n3  0  0  RETURN  all  --  *  *  0.0.0.0/0  0.0.0.0/0  /* plain & plain */\nChain FORWARD (policy DROP 0 packets, 0 bytes)\nChain permitted (1 references)\n1  923  4096  ACCEPT  tcp  --  *  *  0.0.0.0/0  0.0.0.0/0  /* !fw3 */\n",
+  "v4-nat": "Chain POSTROUTING (policy ACCEPT 3 packets, 3500 bytes)\nChain Empty (0 references)\n",
+  "v4-mangle": "Chain PREROUTING (policy ACCEPT 0 packets, 0 bytes)\n",
+  "v4-raw": "",
+  "v6-filter": "Chain INPUT (policy ACCEPT 112 packets, 125000 bytes)\nnum    pkts   bytes target    prot opt in    out    source       destination\n1  10923  156789  permitted  tcp  --  br-lan  *  ::/0  ::/0  tcp dpt:443 /* !fw3: allowed */\n2  500  1024  ACCEPT  udp  --  *  *  ::/0  ::/0  udp dpt:123\n3  0  0  RETURN  all  --  *  *  ::/0  ::/0  /* plain & plain */\nChain FORWARD (policy DROP 0 packets, 0 bytes)\nChain permitted (1 references)\n1  923  4096  ACCEPT  tcp  --  *  *  ::/0  ::/0  /* !fw3 */\n",
+  "v6-nat": "Chain POSTROUTING (policy ACCEPT 3 packets, 3500 bytes)\nChain Empty (0 references)\n",
+  "v6-mangle": "Chain PREROUTING (policy ACCEPT 0 packets, 0 bytes)\n",
+  "v6-raw": ""
+}

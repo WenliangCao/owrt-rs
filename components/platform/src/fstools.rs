@@ -1,6 +1,6 @@
-//! Two Linux storage calls without safe rustix equivalents. No raw erase,
+//! Three Linux storage calls without safe rustix equivalents. No raw erase,
 //! flash writes, attachment of host paths or persistent loop reservations.
-use rustix::ioctl::{ioctl, Ioctl, IoctlOutput, Opcode, Setter};
+use rustix::ioctl::{ioctl, Getter, Ioctl, IoctlOutput, Opcode, Setter};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io;
@@ -109,4 +109,64 @@ pub fn loop_tail(slot: &File, disk: &File, offset: u64) -> io::Result<()> {
     // holds its own reference to the backing block device.
     unsafe { ioctl(slot, Setter::<0x4c0a, LoopConfig>::new(config)) }?;
     Ok(())
+}
+
+// linux/loop.h loop_info64 (232 B), which LOOP_GET_STATUS64 fills completely.
+#[repr(C)]
+struct LoopInfo {
+    device: u64,
+    inode: u64,
+    rdevice: u64,
+    offset: u64,
+    size_limit: u64,
+    number_type_key_size_flags: [u32; 4],
+    names_and_key: [u8; 160],
+    init: [u64; 2],
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<LoopInfo>() == 232);
+    assert!(std::mem::offset_of!(LoopInfo, rdevice) == 16);
+    assert!(std::mem::offset_of!(LoopInfo, offset) == 24);
+};
+
+/// The backing block device (major, minor) and byte offset of a bound loop
+/// device, as the kernel records them. The sysfs `backing_file` text is a
+/// path relative to whatever mount the binder saw: after the preinit pivot a
+/// slot bound through `/dev/vda` reads back as `/vda`, so it is no identity.
+/// An unbound slot fails with ENXIO.
+pub fn loop_backing(slot: &File) -> io::Result<(u32, u32, u64)> {
+    let meta = slot.metadata()?;
+    if !meta.file_type().is_block_device() || rustix::fs::major(meta.rdev()) != 7 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // SAFETY: LOOP_GET_STATUS64 writes one complete loop_info64 (layout
+    // above, every bit pattern valid) into the getter's own buffer; the
+    // File is borrowed for the synchronous call.
+    let info = unsafe { ioctl(slot, Getter::<0x4c05, LoopInfo>::new()) }?;
+    let (major, minor) = huge_decode(info.rdevice);
+    Ok((major, minor, info.offset))
+}
+
+/// Inverse of Linux huge_encode_dev: minor bits 0-7, a 12-bit major, then
+/// the rest of the minor. Not the libc dev_t layout for large numbers.
+fn huge_decode(dev: u64) -> (u32, u32) {
+    let major = (dev >> 8) & 0xfff;
+    let minor = (dev & 0xff) | ((dev >> 12) & 0xf_ff00);
+    (major as u32, minor as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::huge_decode;
+
+    #[test]
+    fn decodes_the_kernel_device_encoding() {
+        // new_encode_dev(major, minor) = (minor & 0xff) | (major << 8) | ((minor & !0xff) << 12)
+        for (major, minor) in [(7u32, 0u32), (254, 0), (259, 300), (4095, 0xf_ffff)] {
+            let encoded =
+                u64::from(minor & 0xff) | u64::from(major) << 8 | u64::from(minor & !0xff) << 12;
+            assert_eq!(huge_decode(encoded), (major, minor));
+        }
+    }
 }

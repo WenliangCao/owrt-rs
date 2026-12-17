@@ -434,7 +434,7 @@ pub(super) fn reconcile(io: &mut System, target: &Target, want: Desired<'_>) -> 
     }
     if !start.is_empty() {
         let staged = Json::Object(changes.create.iter().map(|e| e.pair()).collect()).to_compact();
-        runtime::replace(&intent, staged.as_bytes(), false, 0o600)?;
+        runtime::replace(&intent, staged.as_bytes(), false, 0o600, None)?;
     }
     for (entry, mac, mesh) in start {
         let link = kernel.add(entry, id.index, target.radio, mac.as_ref())?;
@@ -451,7 +451,7 @@ pub(super) fn reconcile(io: &mut System, target: &Target, want: Desired<'_>) -> 
             kernel.send(msg, &mut |_| {})?;
         }
     }
-    runtime::replace(state, state_text.as_bytes(), false, 0o600)?;
+    runtime::replace(state, state_text.as_bytes(), false, 0o600, None)?;
     match std::fs::remove_file(intent) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),

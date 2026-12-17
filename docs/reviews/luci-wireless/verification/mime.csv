@@ -1,0 +1,7 @@
+root,path,mime,bytes,sha256,overview_init,fallback_warnings,page_errors,missing_assets
+stock,/luci-static/rs/auto.css,text/css,685,d8d8b853eb3be5aeb7860fa8178f26d5ce6d638b70547d3e8737fb357c3bdb12,1,1,0,0
+stock,/luci-static/rs/luci.js,text/javascript,79551,e3894a3f1a35ce727e5c31e34c58fa2ef8e32a4ece32b5f600754993762c9f98,1,1,0,0
+stock,/luci-static/rs/luci_bg.wasm,application/octet-stream,2038421,0f1b2ba356a964f65c959a56182b55ff80fed3dc54958c725116c50c2ff97a66,1,1,0,0
+v041,/luci-static/rs/auto.css,text/css,685,d8d8b853eb3be5aeb7860fa8178f26d5ce6d638b70547d3e8737fb357c3bdb12,1,1,0,0
+v041,/luci-static/rs/luci.js,text/javascript,79551,e3894a3f1a35ce727e5c31e34c58fa2ef8e32a4ece32b5f600754993762c9f98,1,1,0,0
+v041,/luci-static/rs/luci_bg.wasm,application/octet-stream,2038421,0f1b2ba356a964f65c959a56182b55ff80fed3dc54958c725116c50c2ff97a66,1,1,0,0

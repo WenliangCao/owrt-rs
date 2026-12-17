@@ -13,7 +13,7 @@ use owrt_ubus::{convert, json::Json, Connection};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::{
-    fs::{OpenOptionsExt, PermissionsExt},
+    fs::{fchown, MetadataExt, OpenOptionsExt, PermissionsExt},
     net::UnixStream,
 };
 use std::path::Path;
@@ -303,7 +303,13 @@ impl Effects for System {
     }
     fn publish(&mut self, path: &str, data: &str, rotate: bool) -> Result<()> {
         remaining(self.deadline)?;
-        replace(Path::new(path), data.as_bytes(), rotate, 0o600)
+        // wpad runs as network:network and opens these files itself. Keep the
+        // keys from other users, but never from the daemon that needs them.
+        let group = read(Path::new("/etc/group"))
+            .ok()
+            .and_then(|s| gid(&s, "network"));
+        let mode = if group.is_some() { 0o640 } else { 0o600 };
+        replace(Path::new(path), data.as_bytes(), rotate, mode, group)
     }
     fn wdev(&mut self, target: &Target, desired: wdev::Desired<'_>) -> Result<()> {
         wdev::reconcile(self, target, desired)
@@ -326,15 +332,29 @@ impl Effects for System {
     }
 }
 
+pub(super) fn gid(groups: &str, name: &str) -> Option<u32> {
+    groups.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        (fields.next() == Some(name)).then(|| fields.nth(1)?.parse().ok())?
+    })
+}
+
 /// Identical bytes skip writes, not side effects. Keep .prev coherent
 /// with the running generation, including when hostapd has just restarted.
-pub(super) fn replace(path: &Path, data: &[u8], rotate: bool, mode: u32) -> Result<()> {
+pub(super) fn replace(
+    path: &Path,
+    data: &[u8],
+    rotate: bool,
+    mode: u32,
+    group: Option<u32>,
+) -> Result<()> {
     let old = fs::symlink_metadata(path);
     if let Ok(ref meta) = old {
         if !meta.is_file() {
             return Err(invalid());
         }
         if meta.permissions().mode() & 0o777 == mode
+            && group.is_none_or(|g| g == meta.gid())
             && meta.len() == data.len() as u64
             && read(path).is_ok_and(|s| s.as_bytes() == data)
         {
@@ -371,6 +391,11 @@ pub(super) fn replace(path: &Path, data: &[u8], rotate: bool, mode: u32) -> Resu
     }
     let (tmp, mut file) = created.ok_or(io::ErrorKind::AlreadyExists)?;
     let result = (|| {
+        if group.is_some() {
+            fchown(&file, None, group)?;
+            // The inherited umask may have removed the group's access.
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
         file.write_all(data)?;
         drop(file);
         if rotate && old.is_ok() {

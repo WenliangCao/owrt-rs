@@ -1,0 +1,9 @@
+rootfs,sample,list,entries,visible,sample_running_invocations
+stock,1,ordinary,26,25,1
+stock,2,skip,26,25,0
+stock,3,ordinary,26,25,1
+stock,4,skip,26,25,0
+v041,1,ordinary,29,28,1
+v041,2,skip,29,28,0
+v041,3,ordinary,29,28,1
+v041,4,skip,29,28,0

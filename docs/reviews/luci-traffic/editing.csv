@@ -1,0 +1,13 @@
+root,locale,phase,original_value,original_invalid,original_draft_invalid,original_draft,candidate_value,candidate_invalid,candidate_draft_invalid,candidate_draft
+stock,en,badclass,0x40,True,True,,0x40,True,True,
+stock,en,value,0x40,True,False,0x3f,0x40,True,False,0x3f
+stock,en,retry,0x3f,False,False,,0x3f,False,False,
+stock,en,list,"02:00:00:00:00:11,!02:00:00:00:00:12,02:00:00:00:00:33,02:00:00:00:00:34",False,False,,"02:00:00:00:00:11,!02:00:00:00:00:12,02:00:00:00:00:33,02:00:00:00:00:34",False,False,
+v041,en,badclass,0x40,True,True,,0x40,True,True,
+v041,en,value,0x40,True,False,0x3f,0x40,True,False,0x3f
+v041,en,retry,0x3f,False,False,,0x3f,False,False,
+v041,en,list,"02:00:00:00:00:11,!02:00:00:00:00:12,02:00:00:00:00:33,02:00:00:00:00:34",False,False,,"02:00:00:00:00:11,!02:00:00:00:00:12,02:00:00:00:00:33,02:00:00:00:00:34",False,False,
+v041,zh,badclass,0x40,True,True,,0x40,True,True,
+v041,zh,value,0x40,True,False,0x3f,0x40,True,False,0x3f
+v041,zh,retry,0x3f,False,False,,0x3f,False,False,
+v041,zh,list,"02:00:00:00:00:11,!02:00:00:00:00:12,02:00:00:00:00:33,02:00:00:00:00:34",False,False,,"02:00:00:00:00:11,!02:00:00:00:00:12,02:00:00:00:00:33,02:00:00:00:00:34",False,False,

@@ -1,0 +1,7 @@
+root,language,step,full_fragment_B,projected_B,view_retained,children_replaced,messages_retained,revision_changed,visible_nodes,same_text,same_bounds,same_controls,pixels,pixel_diff,max_delta
+stock,en,received,22160,19030,1,1,1,1,62,1,1,1,1049088,9,16
+stock,en,invalid,22160,19030,1,1,1,1,62,1,1,1,1049088,9,16
+stock,en,error,22160,19030,1,1,1,1,66,1,1,1,1049088,0,0
+v041,zh,received,22237,19206,1,1,1,1,62,1,1,1,329160,0,0
+v041,zh,invalid,22237,19206,1,1,1,1,62,1,1,1,329160,0,0
+v041,zh,error,22237,19206,1,1,1,1,66,1,1,1,329160,0,0

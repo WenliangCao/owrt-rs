@@ -1,6 +1,6 @@
 //! Use the same rustls/ring provider as httpd. The client verifier and
 //! per-client trust cache are independent of any listener's key material.
-use super::Error;
+use super::{Distrust, Error};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{self, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime, pem::PemObject};
@@ -28,35 +28,33 @@ impl Trust {
     fn add(&mut self, path: &Path) -> Result<(), Error> {
         self.files += 1;
         if self.files > ROOT_FILES {
-            return Err(Error::Certificate);
+            return Err(Error::Certificate(Distrust::Other));
         }
-        let file = File::open(path).map_err(|_| Error::Certificate)?;
+        let file = File::open(path).map_err(unusable)?;
         if !file.metadata().is_ok_and(|m| m.is_file()) {
-            return Err(Error::Certificate);
+            return Err(Error::Certificate(Distrust::Other));
         }
         let limit = ROOT_BYTES - self.bytes + 1;
         let mut bounded = file.take(limit);
         {
             let mut reader = BufReader::new(&mut bounded);
-            if reader.fill_buf().map_err(|_| Error::Certificate)?.first() == Some(&0x30) {
+            if reader.fill_buf().map_err(unusable)?.first() == Some(&0x30) {
                 let mut der = Vec::new();
-                reader
-                    .read_to_end(&mut der)
-                    .map_err(|_| Error::Certificate)?;
+                reader.read_to_end(&mut der).map_err(unusable)?;
                 self.roots
                     .add(CertificateDer::from(der))
-                    .map_err(|_| Error::Certificate)?;
+                    .map_err(unusable)?;
             } else {
                 // A bundle may include obsolete algorithms; rustls ignores
                 // unusable anchors rather than weakening verification.
                 for cert in CertificateDer::pem_reader_iter(reader) {
-                    let _ = self.roots.add(cert.map_err(|_| Error::Certificate)?);
+                    let _ = self.roots.add(cert.map_err(unusable)?);
                 }
             }
         }
         self.bytes += limit - bounded.limit();
         if self.bytes > ROOT_BYTES {
-            return Err(Error::Certificate);
+            return Err(Error::Certificate(Distrust::Other));
         }
         Ok(())
     }
@@ -68,8 +66,8 @@ impl Trust {
             bytes: 0,
         };
         if custom.is_empty() {
-            for entry in read_dir("/etc/ssl/certs").map_err(|_| Error::Certificate)? {
-                let path = entry.map_err(|_| Error::Certificate)?.path();
+            for entry in read_dir("/etc/ssl/certs").map_err(unusable)? {
+                let path = entry.map_err(unusable)?.path();
                 if path.extension().is_some_and(|ext| ext == "crt") {
                     trust.add(&path)?;
                 }
@@ -80,10 +78,33 @@ impl Trust {
             }
         }
         if trust.roots.is_empty() {
-            return Err(Error::Certificate);
+            return Err(Error::Certificate(Distrust::Other));
         }
         Ok(trust.roots)
     }
+}
+
+fn unusable<E>(_: E) -> Error {
+    Error::Certificate(Distrust::Other)
+}
+
+/// The certificate failure behind a handshake error, if it was one.
+pub(crate) fn distrust(error: &rustls::Error) -> Option<Distrust> {
+    use rustls::CertificateError as C;
+    Some(match error {
+        rustls::Error::InvalidCertificate(reason) => match reason {
+            C::Expired | C::ExpiredContext { .. } => Distrust::Expired,
+            C::NotValidYet | C::NotValidYetContext { .. } => Distrust::NotYetValid,
+            C::Revoked => Distrust::Revoked,
+            C::UnknownIssuer => Distrust::Issuer,
+            C::NotValidForName | C::NotValidForNameContext { .. } => Distrust::Hostname,
+            _ => Distrust::Other,
+        },
+        rustls::Error::NoCertificatesPresented | rustls::Error::UnsupportedNameType => {
+            Distrust::Other
+        }
+        _ => return None,
+    })
 }
 
 /// Lazy HTTP client TLS configuration. A fresh value uses OpenWrt's
@@ -102,7 +123,7 @@ impl Tls {
     /// use. Loaded at the next HTTPS request, never on a plain HTTP launch.
     pub fn add_ca_file(&mut self, file: impl Into<PathBuf>) -> Result<(), Error> {
         if self.files.len() >= ROOT_FILES {
-            return Err(Error::Certificate);
+            return Err(Error::Certificate(Distrust::Other));
         }
         self.files.push(file.into());
         self.verified = None;
@@ -189,7 +210,7 @@ impl Tls {
                 config
             }
         };
-        let name = ServerName::try_from(host.to_owned()).map_err(|_| Error::Certificate)?;
+        let name = ServerName::try_from(host.to_owned()).map_err(unusable)?;
         ClientConnection::new(config, name).map_err(|_| Error::Ciphers)
     }
 }
@@ -231,5 +252,30 @@ impl ServerCertVerifier for ExplicitOptOut {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.0.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Distrust, distrust};
+    use rustls::{CertificateError as C, Error};
+
+    #[test]
+    fn refusals_name_the_failed_check() {
+        let reason = |why| distrust(&Error::InvalidCertificate(why));
+        for (why, expected) in [
+            (C::Expired, Distrust::Expired),
+            (C::NotValidYet, Distrust::NotYetValid),
+            (C::Revoked, Distrust::Revoked),
+            (C::UnknownIssuer, Distrust::Issuer),
+            (C::NotValidForName, Distrust::Hostname),
+            (C::BadEncoding, Distrust::Other),
+        ] {
+            assert_eq!(reason(why), Some(expected));
+        }
+        // A protocol failure must keep its network status, not become 5.
+        assert_eq!(distrust(&Error::DecryptError), None);
+        assert!(Distrust::NotYetValid.reason().unwrap().contains("time"));
+        assert_eq!(Distrust::Other.reason(), None);
     }
 }

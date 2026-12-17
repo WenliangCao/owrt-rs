@@ -1,0 +1,157 @@
+root,arm,case,step,patterns,firmware,archive,calls,requests,prelogin_denied
+stock,ref,edit,guard,orig,0,0,,0,0
+stock,ref,edit,login,orig,0,0,,16,1
+stock,ref,edit,backup,orig,0,0,sysupgrade --create-backup -,17,1
+stock,ref,edit,block,orig,0,0,,18,1
+stock,ref,edit,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,20,1
+stock,ref,edit,archive-cancel,orig,0,0,,21,1
+stock,ref,edit,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,24,1
+stock,ref,edit,image-cancel,orig,0,0,,25,1
+stock,ref,edit,list,orig,0,0,sysupgrade --list-backup,26,1
+stock,ref,edit,save-one,/tmp/test-one,0,0,,28,1
+stock,ref,edit,save-two,/tmp/test-two,0,0,,30,1
+stock,ref,flash,guard,orig,0,0,,0,0
+stock,ref,flash,login,orig,0,0,,16,1
+stock,ref,flash,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,19,1
+stock,ref,flash,flash,orig,1,0,sysupgrade -u -k /tmp/firmware.bin,20,1
+stock,ref,reader,guard,orig,0,0,,0,0
+stock,ref,reader,login,orig,0,0,,16,1
+stock,ref,reader,readonly,orig,0,0,,16,1
+stock,ref,reset,guard,orig,0,0,,0,0
+stock,ref,reset,login,orig,0,0,,16,1
+stock,ref,reset,decline,orig,0,0,,16,1
+stock,ref,reset,reset,orig,0,0,firstboot -r -y,17,1
+stock,ref,restore,guard,orig,0,0,,0,0
+stock,ref,restore,login,orig,0,0,,16,1
+stock,ref,restore,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,18,1
+stock,ref,restore,restore,orig,0,1,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,20,1
+v041,ref,edit,guard,orig,0,0,,0,0
+v041,ref,edit,login,orig,0,0,,16,1
+v041,ref,edit,backup,orig,0,0,sysupgrade --create-backup -,17,1
+v041,ref,edit,block,orig,0,0,,18,1
+v041,ref,edit,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,20,1
+v041,ref,edit,archive-cancel,orig,0,0,,21,1
+v041,ref,edit,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,24,1
+v041,ref,edit,image-cancel,orig,0,0,,25,1
+v041,ref,edit,list,orig,0,0,sysupgrade --list-backup,26,1
+v041,ref,edit,save-one,/tmp/test-one,0,0,,28,1
+v041,ref,edit,save-two,/tmp/test-two,0,0,,30,1
+v041,ref,flash,guard,orig,0,0,,0,0
+v041,ref,flash,login,orig,0,0,,16,1
+v041,ref,flash,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,19,1
+v041,ref,flash,flash,orig,1,0,sysupgrade -u -k /tmp/firmware.bin,20,1
+v041,ref,reader,guard,orig,0,0,,0,0
+v041,ref,reader,login,orig,0,0,,16,1
+v041,ref,reader,readonly,orig,0,0,,16,1
+v041,ref,reset,guard,orig,0,0,,0,0
+v041,ref,reset,login,orig,0,0,,16,1
+v041,ref,reset,decline,orig,0,0,,16,1
+v041,ref,reset,reset,orig,0,0,firstboot -r -y,17,1
+v041,ref,restore,guard,orig,0,0,,0,0
+v041,ref,restore,login,orig,0,0,,16,1
+v041,ref,restore,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,18,1
+v041,ref,restore,restore,orig,0,1,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,20,1
+stock,native,edit,guard,orig,0,0,,0,0
+stock,native,edit,login,orig,0,0,,3,0
+stock,native,edit,backup,orig,0,0,sysupgrade --create-backup -,4,0
+stock,native,edit,block,orig,0,0,,5,0
+stock,native,edit,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,6,0
+stock,native,edit,archive-cancel,orig,0,0,,7,0
+stock,native,edit,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,8,0
+stock,native,edit,image-cancel,orig,0,0,,9,0
+stock,native,edit,list,orig,0,0,sysupgrade --list-backup,10,0
+stock,native,edit,save-one,/tmp/test-one,0,0,,11,0
+stock,native,edit,save-two,/tmp/test-two,0,0,,12,0
+stock,native,flash,guard,orig,0,0,,0,0
+stock,native,flash,login,orig,0,0,,3,0
+stock,native,flash,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,4,0
+stock,native,flash,flash,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -u -k /tmp/firmware.bin,5,0
+stock,native,reader,guard,orig,0,0,,0,0
+stock,native,reader,login,orig,0,0,,3,0
+stock,native,reader,readonly,orig,0,0,,3,0
+stock,native,reset,guard,orig,0,0,,0,0
+stock,native,reset,login,orig,0,0,,3,0
+stock,native,reset,decline,orig,0,0,,3,0
+stock,native,reset,reset,orig,0,0,firstboot -r -y,4,0
+stock,native,restore,guard,orig,0,0,,0,0
+stock,native,restore,login,orig,0,0,,3,0
+stock,native,restore,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,4,0
+stock,native,restore,restore,orig,0,1,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,5,0
+stock,native57,edit,guard,orig,0,0,,0,0
+stock,native57,edit,login,orig,0,0,,3,0
+stock,native57,edit,backup,orig,0,0,sysupgrade --create-backup -,4,0
+stock,native57,edit,block,orig,0,0,,5,0
+stock,native57,edit,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,6,0
+stock,native57,edit,archive-cancel,orig,0,0,,7,0
+stock,native57,edit,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,8,0
+stock,native57,edit,image-cancel,orig,0,0,,9,0
+stock,native57,edit,list,orig,0,0,sysupgrade --list-backup,10,0
+stock,native57,edit,save-one,/tmp/test-one,0,0,,11,0
+stock,native57,edit,save-two,/tmp/test-two,0,0,,12,0
+stock,native57,flash,guard,orig,0,0,,0,0
+stock,native57,flash,login,orig,0,0,,3,0
+stock,native57,flash,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,4,0
+stock,native57,flash,flash,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -u -k /tmp/firmware.bin,5,0
+stock,native57,reader,guard,orig,0,0,,0,0
+stock,native57,reader,login,orig,0,0,,3,0
+stock,native57,reader,readonly,orig,0,0,,3,0
+stock,native57,reset,guard,orig,0,0,,0,0
+stock,native57,reset,login,orig,0,0,,3,0
+stock,native57,reset,decline,orig,0,0,,3,0
+stock,native57,reset,reset,orig,0,0,firstboot -r -y,4,0
+stock,native57,restore,guard,orig,0,0,,0,0
+stock,native57,restore,login,orig,0,0,,3,0
+stock,native57,restore,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,4,0
+stock,native57,restore,restore,orig,0,1,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,5,0
+v041,native,edit,guard,orig,0,0,,0,0
+v041,native,edit,login,orig,0,0,,3,0
+v041,native,edit,backup,orig,0,0,sysupgrade --create-backup -,4,0
+v041,native,edit,block,orig,0,0,,5,0
+v041,native,edit,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,6,0
+v041,native,edit,archive-cancel,orig,0,0,,7,0
+v041,native,edit,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,8,0
+v041,native,edit,image-cancel,orig,0,0,,9,0
+v041,native,edit,list,orig,0,0,sysupgrade --list-backup,10,0
+v041,native,edit,save-one,/tmp/test-one,0,0,,11,0
+v041,native,edit,save-two,/tmp/test-two,0,0,,12,0
+v041,native,flash,guard,orig,0,0,,0,0
+v041,native,flash,login,orig,0,0,,3,0
+v041,native,flash,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,4,0
+v041,native,flash,flash,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -u -k /tmp/firmware.bin,5,0
+v041,native,reader,guard,orig,0,0,,0,0
+v041,native,reader,login,orig,0,0,,3,0
+v041,native,reader,readonly,orig,0,0,,3,0
+v041,native,reset,guard,orig,0,0,,0,0
+v041,native,reset,login,orig,0,0,,3,0
+v041,native,reset,decline,orig,0,0,,3,0
+v041,native,reset,reset,orig,0,0,firstboot -r -y,4,0
+v041,native,restore,guard,orig,0,0,,0,0
+v041,native,restore,login,orig,0,0,,3,0
+v041,native,restore,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,4,0
+v041,native,restore,restore,orig,0,1,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,5,0
+v041,native57,edit,guard,orig,0,0,,0,0
+v041,native57,edit,login,orig,0,0,,3,0
+v041,native57,edit,backup,orig,0,0,sysupgrade --create-backup -,4,0
+v041,native57,edit,block,orig,0,0,,5,0
+v041,native57,edit,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,6,0
+v041,native57,edit,archive-cancel,orig,0,0,,7,0
+v041,native57,edit,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,8,0
+v041,native57,edit,image-cancel,orig,0,0,,9,0
+v041,native57,edit,list,orig,0,0,sysupgrade --list-backup,10,0
+v041,native57,edit,save-one,/tmp/test-one,0,0,,11,0
+v041,native57,edit,save-two,/tmp/test-two,0,0,,12,0
+v041,native57,flash,guard,orig,0,0,,0,0
+v041,native57,flash,login,orig,0,0,,3,0
+v041,native57,flash,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,4,0
+v041,native57,flash,flash,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -u -k /tmp/firmware.bin,5,0
+v041,native57,reader,guard,orig,0,0,,0,0
+v041,native57,reader,login,orig,0,0,,3,0
+v041,native57,reader,readonly,orig,0,0,,3,0
+v041,native57,reset,guard,orig,0,0,,0,0
+v041,native57,reset,login,orig,0,0,,3,0
+v041,native57,reset,decline,orig,0,0,,3,0
+v041,native57,reset,reset,orig,0,0,firstboot -r -y,4,0
+v041,native57,restore,guard,orig,0,0,,0,0
+v041,native57,restore,login,orig,0,0,,3,0
+v041,native57,restore,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,4,0
+v041,native57,restore,restore,orig,0,1,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,5,0

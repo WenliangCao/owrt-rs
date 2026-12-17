@@ -289,19 +289,11 @@ impl Wire {
         connection.set_buffer_limit(Some(2 * WINDOW));
         while connection.is_handshaking() {
             if let Err(err) = connection.complete_io(&mut self) {
-                return Err(
-                    match err
-                        .get_ref()
-                        .and_then(|e| e.downcast_ref::<rustls::Error>())
-                    {
-                        Some(
-                            rustls::Error::InvalidCertificate(_)
-                            | rustls::Error::NoCertificatesPresented
-                            | rustls::Error::UnsupportedNameType,
-                        ) => Error::Certificate,
-                        _ => err.into(),
-                    },
-                );
+                let refused = err
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<rustls::Error>())
+                    .and_then(super::tls::distrust);
+                return Err(refused.map_or_else(|| err.into(), Error::Certificate));
             }
         }
         Ok(Self::Secure(Box::new(rustls::StreamOwned::new(

@@ -1,0 +1,17 @@
+profile,view,data,locale,mobile,dark,family,width,height,pixels,changed_pixels,rects,rect_diffs,text_diffs,title_diff,states,state_diffs
+stock,routes,root,en,0,0,4,1366,1028,1404248,0,158,0,0,0,53,0
+stock,routes,root,en,0,0,6,1366,868,1185688,0,158,0,0,0,0,0
+stock,routes,empty,en,0,0,4,1366,768,1049088,0,66,0,0,0,2,0
+stock,routes,empty,en,0,0,6,1366,768,1049088,0,66,0,0,0,0,0
+stock,routesj,root,en,0,0,4,1366,910,1243060,0,215,0,0,0,93,0
+stock,routesj,root,en,0,0,6,1366,901,1230766,0,215,0,0,0,0,0
+stock,routesj,empty,en,0,0,4,1366,768,1049088,0,84,0,0,0,2,0
+stock,routesj,empty,en,0,0,6,1366,768,1049088,0,84,0,0,0,0,0
+v041,routes,root,en,0,0,4,1366,1028,1404248,0,158,0,0,0,53,0
+v041,routes,root,en,0,0,6,1366,868,1185688,0,158,0,0,0,0,0
+v041,routes,empty,en,0,0,4,1366,768,1049088,0,66,0,0,0,2,0
+v041,routes,empty,en,0,0,6,1366,768,1049088,0,66,0,0,0,0,0
+v041,routesj,root,en,0,0,4,1366,910,1243060,0,215,0,0,0,93,0
+v041,routesj,root,en,0,0,6,1366,901,1230766,0,215,0,0,0,0,0
+v041,routesj,empty,en,0,0,4,1366,768,1049088,0,84,0,0,0,2,0
+v041,routesj,empty,en,0,0,6,1366,768,1049088,0,84,0,0,0,0,0
