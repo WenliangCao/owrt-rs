@@ -1,0 +1,15 @@
+root,step,native_rc,sibling,records
+H,corrupt,1,12,wifiX1 timer invalid;
+H,loose,1,12,wifiX1 timer 33;
+H,repaired,0,33,empty
+H,vanished,0,absent,empty
+H,missing,1,71,wifiX1 timer 33;
+H,after,0,33,empty
+H,off,0,0,empty
+V,corrupt,1,12,wifiX1 timer invalid;
+V,loose,1,12,wifiX1 timer 33;
+V,repaired,0,33,empty
+V,vanished,0,absent,empty
+V,missing,1,71,wifiX1 timer 33;
+V,after,0,33,empty
+V,off,0,0,empty

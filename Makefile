@@ -5,6 +5,7 @@ COMPONENTS := platform ubus uci reload-config udhcpc logd httpd fw4 rpcd ubusd n
 COMPONENTS += fwtool
 VERSION ?= 25.12.6
 COMPONENTS += uclient uclient/shared fstools
+COMPONENTS += init
 
 .PHONY: check-netlink-consts check-rlimit-consts test check-rust check-target fmt-check check-tools check-benchmark check-toolchain check-toolchain-negative check-abi build apk image ci-image
 
@@ -12,7 +13,7 @@ COMPONENTS += uclient uclient/shared fstools
 # tools/owrt-tools crate; tools/owrt-tools.sh builds it and runs a subcommand.
 # Its own tests run as part of `make test`.
 OWRT_TOOLS := sh tools/owrt-tools.sh
-COMPONENTS += entropy
+COMPONENTS += entropy system
 
 test:
 	@$(OWRT_TOOLS) rust-check test
