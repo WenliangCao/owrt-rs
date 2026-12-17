@@ -3,9 +3,11 @@
 # native shell integration (PR 136) staged over the same root. Same kernel,
 # disk layout and network as fstools-vm.sh (SquashFS + ext4 tail, WAN by
 # QEMU DHCP, LAN bridge, two hwsim radios); firewall and nft modules are on.
-#   shell-vm.sh build WORK SRC   SRC = checkout of the integration branch;
-#                                builds owrt-init, system-rs and procd there
-#   shell-vm.sh run WORK VER CASE   VER stock|native, CASE boot|upgrade|powercut
+#   shell-vm.sh build WORK SRC [NAME]   SRC = checkout of the integration
+#                                branch; builds owrt-init, system-rs and procd
+#                                there into WORK/NAME.sq (default native)
+#   shell-vm.sh run WORK VER CASE   VER stock or a built NAME,
+#                                CASE boot|upgrade|powercut|probe|hookenv
 # Results in WORK/sh/VER-CASE/{log,console.N,N.state,ops.N}.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); cmd=$1 W=$(realpath -m "$2"); shift 2
@@ -19,7 +21,7 @@ elf() { # SRC COMPONENT BIN
 }
 
 build() {
-	local src=$1 b=https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8 f r v
+	local src=$1 name=${2:-native} b=https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8 f r v
 	mkdir -p "$W/km"; cd "$W"
 	curl -sfLo rel.bin https://github.com/WenliangCao/owrt-rs/releases/download/v0.4.1/openwrt-25.12.6-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin
 	curl -sfLo kernel "$b/openwrt-25.12.6-armsr-armv8-generic-kernel.bin"
@@ -76,9 +78,9 @@ build() {
 	 option proto dhcpv6
 	X
 	for f in "0 2g 6 HE20" "1 5g 44 HE80"; do set -- $f; printf 'config wifi-device radio%s\n option type mac80211\n option path virtual/mac80211_hwsim/hwsim%s\n option band %s\n option channel %s\n option htmode %s\n option country DE\nconfig wifi-iface default_radio%s\n option device radio%s\n option network lan\n option mode ap\n option ssid simulated-%s\n option encryption sae-mixed\n option key simulated-key\n' $1 $1 $2 $3 $4 $1 $1 $2; done | sudo tee root/etc/config/wireless > /dev/null
-	for v in stock native; do
+	for v in stock $name; do
 		r=$W/sq-$v; sudo rm -rf "$r"; sudo cp -a root "$r"
-		if [ $v = native ]; then
+		if [ $v != stock ]; then
 			sudo tar -C overlay -c . | sudo tar -C "$r" -x --no-overwrite-dir
 			sudo find "$r" -xdev \( -perm -g+w -o -perm -o+w \) -type d ! -perm -1000 -printf 'writable dir %p\n' | head
 			sudo install -m755 "$sys" "$r/usr/libexec/system-rs"
@@ -183,6 +185,18 @@ run() {
 		echo "## jail log"; logread | grep -a -B3 -A3 'jail:' | sed -E 's/^.{24}//'
 		X
 		off ;;
+	hookenv) # a caller's script= entry must reach an ordinary hook (C procd body)
+		boot $ver; up; sleep 20
+		vi 'sh -s' <<-'X' > "$D/hookenv" 2>&1
+		mkdir -p /etc/hotplug.d/tftp
+		echo 'echo "script=$script argc=$# foo=$FOO type=$HOTPLUG_TYPE" >> /tmp/hookenv' > /etc/hotplug.d/tftp/50-probe
+		call() { rm -f /tmp/hookenv; ubus call hotplug.tftp call '{"env":["script=requested-job","FOO=bar"]}'; echo "ubus rc=$?"; sleep 3; echo "$1: $(cat /tmp/hookenv 2>&1)"; }
+		sleep 3; call "procd call"
+		if [ -e /usr/libexec/owrt-hotplug-dispatch-v1 ]; then rm /usr/libexec/owrt-hotplug-dispatch-v1; call "procd call, launcher removed"; fi
+		rm -f /tmp/hookenv; script=requested-job FOO=bar /sbin/hotplug-call tftp; echo "hotplug-call: $(cat /tmp/hookenv 2>&1)"
+		grep -n script /rom/sbin/hotplug-call 2>/dev/null | head -3
+		X
+		cat "$D/hookenv" | tee -a "$D/log"; off ;;
 	*) exit 2 ;;
 	esac
 	log done

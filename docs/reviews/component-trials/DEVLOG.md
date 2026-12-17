@@ -487,7 +487,12 @@ owrt-init 拒绝执行不属于 root 的服务描述，Rust 版只起了 ubusd�
 
 证据：[data/shell-vm.log](data/shell-vm.log)（构建哈希、每次开机的时间、全部差异、探测输出）。
 
-**下一步**：独立审查开机关键路径；上路由器要另做刷机测试，需要你在场。WED 继续关。
+**云端审查的 P2（已修）**：procd 和 owrt-init 给旧式 hotplug 钩子的回退命令先执行 `script=$1`，
+覆盖了调用方通过 `hotplug.*.call` 传进来的 `script` 变量。虚拟机复现：原版和修复后钩子都收到
+`requested-job`，修复前收到钩子自己的路径；有、无原生 launcher 两种情况都一样。`/sbin/hotplug-call`
+不受影响，原版脚本自己的循环变量就叫 `script`。证据：[data/shell-vm-hookenv.log](data/shell-vm-hookenv.log)。
+
+**下一步**：等云端重审；上路由器要另做刷机测试，需要你在场。WED 继续关。
 
 ## 踩过的坑
 

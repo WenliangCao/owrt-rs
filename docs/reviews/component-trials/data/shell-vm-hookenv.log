@@ -1,0 +1,39 @@
+# shell-vm.sh hookenv: caller script= entry through procd hotplug.*.call (PR 136 review P2), 2026-12-17
+## images: stock = v0.4.1 as published; old = PR 136 head 576d127ca; native = fix dc1907829 (pushed as 1e81cf495, which changes only the two tests). native build hashes at the end.
+## stock
+[13:10:40] case hookenv on stock
+[13:10:40] power on with stock
+[13:12:04] up after 84 s
+ubus rc=0
+procd call: script=requested-job argc=0 foo=bar type=
+hotplug-call: script=/etc/hotplug.d/tftp/50-probe argc=1 foo=bar type=tftp
+[13:12:42] done
+## old
+[13:10:40] case hookenv on old
+[13:10:40] power on with old
+[13:11:42] up after 62 s
+ubus rc=0
+procd call: script=/etc/hotplug.d/tftp/50-probe argc=0 foo=bar type=
+ubus rc=0
+procd call, launcher removed: script=/etc/hotplug.d/tftp/50-probe argc=0 foo=bar type=
+hotplug-call: script=/etc/hotplug.d/tftp/50-probe argc=1 foo=bar type=tftp
+[13:12:21] done
+## native
+[13:10:40] case hookenv on native
+[13:10:40] power on with native
+[13:11:41] up after 61 s
+ubus rc=0
+procd call: script=requested-job argc=0 foo=bar type=
+ubus rc=0
+procd call, launcher removed: script=requested-job argc=0 foo=bar type=
+hotplug-call: script=/etc/hotplug.d/tftp/50-probe argc=1 foo=bar type=tftp
+[13:12:20] done
+## host tests (oracle, make fmt-check test check-rust on 1e81cf495)
+Rust check: passed (25 crates)
+rc=0
+test dispatch::tests::legacy_hook_keeps_the_callers_script_variable ... ok
+test hotplug::tests::procd_hook_fallback_keeps_the_callers_script_variable ... ok
+dc19078296d5bd5900a2d1b9dc3623a455e4dbed
+d3ba5107ae232cb6061389cbbac694ab2f15ab5c6b310f944a5b34c4118ecffe  components/init/target/aarch64-unknown-linux-musl/release/owrt-init
+56f46fb6bb89fe1301bc3a858d2603c43c04fa4cc53c83e3052126aceab77d27  components/system/target/aarch64-unknown-linux-musl/release/system-rs
+48c9472afabc9e1b2e30bcd6285f93406a5f9ecd60fa1ad05474e2f3d6cd4003  components/procd/target/aarch64-unknown-linux-musl/release/procd-rs
