@@ -1,0 +1,243 @@
+# LuCI + native-shell trial image build and VM recheck, 2026-12-17 (tools/component-trials/luci-image.sh, shell-vm.sh)
+
+######## build.txt (shell-vm.sh build)
+d397b28a8ab79eb34cad6f8f096df51cbc49ba33
+9974fa34f2c7323f2f4761ba92844ffec8dc1247f09b29af6c3da13c1bd29782  components/init/target/aarch64-unknown-linux-musl/release/owrt-init
+ac547ab8185c055ba3ff37939d3d663ad894d672aba21630663f88661dad6e73  components/system/target/aarch64-unknown-linux-musl/release/system-rs
+e51630edfa17a024098f8c7edda612002e7beb3e01f7239fcca75a37ee8e5a62  components/procd/target/aarch64-unknown-linux-musl/release/procd-rs
+stage: 57 files, 29 rc.d links checked
+bf6c4f56dc601f3efc029a69bb600e708d2c9b647cc01bffba4c0dad074032d5  components/luci/target/aarch64-unknown-linux-musl/release/luci-rs
+48ce588f4cf4d984bf8973ac6b33edbd8b1ffdf7c1f4eab6d96be63cb6925ab7  components/rpcd/target/aarch64-unknown-linux-musl/release/rpcd-rs
+d79c4335f43e2a933714f1d618b767020df8dabe60f17e6008ae128765d636d4  components/luci/browser/target/wasm32-unknown-unknown/release/owrt_luci_browser.wasm
+06fe6b728823a4f67918a061e0dd4d1dcf298c743eb9dbb486755fc9d2363875  bindings/luci.js
+02a19cbf7ef688da09b21e6ae1b2a3eca8b4871e19eb56c296bd929baa130e08  bindings/luci_bg.wasm
+luci stage: 11 files
+stock 10543104 B
+native 12439552 B
+
+######## image build
+v0.4.1: no signature
+vs VM root: 228 differing paths
+vs VM root: only VM adaptations differ
+release paths changed: 77
+repacked root: identical to the installed tree
+crw------- 0/0                   5,  1 2026-12-06 15:25 squashfs-root/dev/console
+crw------- 0/0                   5,  1 2026-10-17 21:45 squashfs-root/dev/console
+11804+1 records in
+11805+0 records out
+12088320 bytes (12 MB, 12 MiB) copied, 0.0179166 s, 711 MB/s
+tar: Option --mtime: Treating date '@1796570753' as 2026-12-06 15:25:53
+kernel and CONTROL: identical
+metadata: identical
+tar members, modes, owners: identical
+16445728 out/luci-trial.bin
+14571808 rel.bin
+23aaa58f63ecc21bbccdb023d692da279a54b481f3b3b91da393d92a388a1bd3  stage/root.sq
+7e4515eee04428ca91a546c245777612ae91a891a1ce4e82e5183a1b0a4fab44  out/luci-trial.bin
+
+######## paths changed against v0.4.1
+cL+++++++++ bin/ipcalc.sh
+>fcsTp..... etc/hotplug.d/ieee80211/10-wifi-detect
+>fcsTp..... etc/hotplug.d/iface/00-netstate
+>fcsTp..... etc/hotplug.d/iface/20-firewall
+>fcsTp..... etc/hotplug.d/leds/00-init
+>fcsTp..... etc/hotplug.d/net/00-sysctl
+>fcsTp..... etc/hotplug.d/ntp/25-dnsmasqsec
+>fcsT...... etc/init.d/cron
+>fcsT...... etc/init.d/dnsmasq
+>fcsT...... etc/init.d/dropbear
+>fcsT...... etc/init.d/firewall
+>fcsT...... etc/init.d/gpio_switch
+>fcsT...... etc/init.d/led
+>fcsT...... etc/init.d/log
+>fcsT...... etc/init.d/network
+>fcsT...... etc/init.d/odhcpd
+>fcsT...... etc/init.d/packet_steering
+>fcsT...... etc/init.d/radius
+>fcsT...... etc/init.d/rpcd
+>fcsT...... etc/init.d/sysctl
+>fcsT...... etc/init.d/sysfixtime
+>fcsT...... etc/init.d/sysntpd
+>fcsT...... etc/init.d/system
+>fcsT...... etc/init.d/ubihealthd
+>fcsT...... etc/init.d/ucitrack
+>fcsT...... etc/init.d/uhttpd
+>fcsT...... etc/init.d/umount
+>fcsT...... etc/init.d/urandom_seed
+>fcsT...... etc/init.d/urngd
+>fcsT...... etc/init.d/wpad
+>fcsTp..... etc/uci-defaults/00_uhttpd_ubus
+>fcsT...... etc/uci-defaults/06-owrt-log-settings
+>fcsTp..... etc/uci-defaults/11_network-migrate-bridges
+>fcsTp..... etc/uci-defaults/12_network-generate-ula
+>fcsTp..... etc/uci-defaults/14_migrate-dhcp-release
+>fcsTp..... etc/uci-defaults/14_network-generate-duid
+>fcsTp..... etc/uci-defaults/15_migrate-time-zonename
+>fcsT...... etc/uci-defaults/30_luci-theme-bootstrap
+>fcsT...... etc/uci-defaults/50-dnsmasq-migrate-ipset.sh
+>fcsT...... etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh
+>fcsT...... etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh
+>fcsT...... etc/uci-defaults/50_luci-mod-admin-full
+>fcsT...... lib/functions.sh
+>fcsT...... lib/functions/network.sh
+cL+++++++++ lib/netifd/dhcp-get-server.sh
+>fcsT...... lib/netifd/ppp-down
+>fcsT...... lib/netifd/ppp-up
+>fcsT...... lib/netifd/ppp6-up
+>fcsT...... lib/netifd/proto/dhcp.sh
+>fcsT...... lib/netifd/proto/dhcpv6.sh
+>fcsT...... lib/netifd/proto/ppp.sh
+cL+++++++++ sbin/devstatus
+>fcsT...... sbin/hotplug-call
+cL+++++++++ sbin/ifstatus
+cL+++++++++ sbin/ifup
+>fcsT...... sbin/led.sh
+>fcsT...... sbin/procd
+>fcsT...... sbin/rpcd
+>fcsT...... sbin/service
+>fcsT...... usr/lib/dnsmasq/dhcp-script.sh
+>f+++++++++ usr/libexec/luci-bootstrap-default
+>f+++++++++ usr/libexec/luci-diagnostic-default
+>fcsT...... usr/libexec/luci-peeraddr
+>f+++++++++ usr/libexec/owrt-hotplug-dispatch-v1
+>f+++++++++ usr/libexec/owrt-init
+>fcsT...... usr/libexec/package-manager-call
+>fcsT...... usr/libexec/syslog-wrapper
+>f+++++++++ usr/libexec/system-rs
+>fcsT...... usr/libexec/network/packet-steering.uc
+>fcsT...... usr/sbin/ntpd-hotplug
+>fcsT...... usr/sbin/odhcpd-update
+>fcsT...... usr/share/udhcpc/default.script
+>fcsT...... www/cgi-bin/luci
+cd+++++++++ www/luci-static/rs/
+>f+++++++++ www/luci-static/rs/auto.css
+>f+++++++++ www/luci-static/rs/luci.js
+>f+++++++++ www/luci-static/rs/luci_bg.wasm
+
+######## VM case cross
+[14:48:51] case cross on native
+[14:48:51] power on with stock
+[14:49:57] up after 66 s
+[14:49:57] set hostname, /root/keep
+[14:50:43] state 1: 171 lines, 17 log problem kinds
+[14:51:08] power on with native
+[14:51:52] up after 44 s
+[14:52:21] state 2: 171 lines, 17 log problem kinds
+[14:52:59] ops 1: 22 commands rc=0, 2 non-zero
+[14:52:59] web: login page HTTP 403, 8 marker lines
+[14:52:59] web: empty password login: 2 of 2 (302, sysauth cookie)
+[14:52:59] web: wrong password HTTP 302
+[14:53:15] power on with stock
+[14:54:18] up after 62 s
+[14:55:03] state 3: 171 lines, 17 log problem kinds
+[14:55:04] web: login page HTTP 403, 9 marker lines
+[14:55:05] web: empty password login: 2 of 2 (302, sysauth cookie)
+[14:55:05] web: wrong password HTTP 302
+[14:55:22] done
+
+######## VM case boot
+[14:39:09] case boot on native
+[14:39:09] power on with native
+[14:39:57] up after 48 s
+[14:40:27] state 1: 171 lines, 17 log problem kinds
+[14:41:05] ops 1: 22 commands rc=0, 2 non-zero
+[14:41:05] set hostname, /root/keep
+[14:41:05] command: sync; reboot
+[14:41:53] up after 48 s
+[14:42:22] state 2: 171 lines, 17 log problem kinds
+[14:43:01] ops 2: 22 commands rc=0, 2 non-zero
+[14:43:11] power on with native
+[14:43:49] up after 38 s
+[14:44:19] state 3: 173 lines, 19 log problem kinds
+[14:44:26] done
+
+######## VM case upgrade
+[14:43:28] case upgrade on native
+[14:43:28] power on with native
+[14:44:16] up after 48 s
+[14:44:17] set hostname, /root/keep
+[14:44:33] power on with native
+[14:45:19] up after 46 s
+[14:45:49] state 1: 171 lines, 17 log problem kinds
+[14:46:27] ops 1: 22 commands rc=0, 2 non-zero
+[14:46:35] done
+
+######## VM case powercut
+[14:44:26] case powercut on native
+[14:44:26] power on with native
+[14:44:51] power cut
+[14:44:53] power on with native
+[14:45:33] power cut
+[14:45:34] power on with native
+[14:46:15] up after 41 s
+[14:46:44] state 1: 171 lines, 17 log problem kinds
+[14:47:22] ops 1: 22 commands rc=0, 2 non-zero
+[14:47:22] command: reboot
+[14:48:06] up after 44 s
+[14:48:35] state 2: 171 lines, 17 log problem kinds
+[14:48:45] done
+
+######## cross: stock (state 1) vs candidate (state 2)
+122c122
+< /usr/sbin/uhttpd -f -h /www -r OpenWrt -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.0.
+---
+> /usr/sbin/uhttpd -f -h /www -r trialhost -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.
+125,126c125,126
+< udhcpc -p /var/run/udhcpc-eth0.pid -s /lib/netifd/dhcp.script -f -t 0 -i eth0 -x hostname:OpenWrt -x 0x3d
+< {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/ethers -r /
+---
+> udhcpc -p /var/run/udhcpc-eth0.pid -s /lib/netifd/dhcp.script -f -t 0 -i eth0 -x hostname:trialhost -x 0x
+> {dnsmasq} /sbin/ujail -t 5 -n dnsmasq -l -r /bin/sh -r /bin/ubus -r /etc/TZ -r /etc/dnsmasq.conf -r /etc/
+128c128
+< {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /bin/ubus -r /usr/b
+---
+> {ntpd} /sbin/ujail -t 5 -n ntpd -U ntp -G ntp -C /etc/capabilities/ntpd.json -c -u -r /usr/sbin/ntpd-hotp
+160c160
+< 0cac9534
+---
+> dfe9f1c8
+172c172
+<       1  user.warn kernel: [    ] urandom-seed: Seed file not found (/etc/urandom.seed)
+---
+>       1  user.warn kernel: [   ] urandom-seed: Seed file not found (/etc/urandom.seed)
+
+######## cross: stock before (1) vs back on stock (3)
+122c122
+< /usr/sbin/uhttpd -f -h /www -r OpenWrt -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.0.
+---
+> /usr/sbin/uhttpd -f -h /www -r trialhost -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.
+125c125
+< udhcpc -p /var/run/udhcpc-eth0.pid -s /lib/netifd/dhcp.script -f -t 0 -i eth0 -x hostname:OpenWrt -x 0x3d
+---
+> udhcpc -p /var/run/udhcpc-eth0.pid -s /lib/netifd/dhcp.script -f -t 0 -i eth0 -x hostname:trialhost -x 0x
+160c160
+< 0cac9534
+---
+> 092fd91b
+172c172
+<       1  user.warn kernel: [    ] urandom-seed: Seed file not found (/etc/urandom.seed)
+---
+>       1  user.warn kernel: [   ] urandom-seed: Seed file not found (/etc/urandom.seed)
+
+######## first cross run (web check was wrong: uclient-fetch treats the 403 login page as failure)
+[14:36:52] case cross on native
+[14:36:52] power on with stock
+[14:37:58] up after 66 s
+[14:37:58] set hostname, /root/keep
+[14:38:44] state 1: 171 lines, 17 log problem kinds
+[14:39:15] power on with native
+[14:40:00] up after 45 s
+[14:40:29] state 2: 173 lines, 19 log problem kinds
+[14:41:07] ops 1: 22 commands rc=0, 2 non-zero
+web: login page 0
+web: login rc=8 (a refused login is HTTP 403)
+web: wrong password rc=8
+web: rpcd session 33
+[14:41:22] power on with stock
+[14:42:28] up after 66 s
+[14:43:14] state 3: 171 lines, 17 log problem kinds
+web: login page 0
+web: login rc=8 (a refused login is HTTP 403)
+web: wrong password rc=8
+web: rpcd session 33
+[14:43:27] done

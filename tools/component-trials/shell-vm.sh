@@ -8,7 +8,7 @@
 #                                if SRC has components/luci, LuCI and rpcd-rs
 #                                there into WORK/NAME.sq (default native)
 #   shell-vm.sh run WORK VER CASE   VER stock or a built NAME,
-#                                CASE boot|upgrade|powercut|probe|hookenv|web
+#                                CASE boot|upgrade|powercut|probe|hookenv|web|cross
 # Results in WORK/sh/VER-CASE/{log,console.N,N.state,ops.N}.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); cmd=$1 W=$(realpath -m "$2"); shift 2
@@ -178,6 +178,17 @@ ops() { # what the integrated programs are called for, with their output
 	X
 	log "ops $NO: $(grep -c '^rc=0' "$D/ops.$NO") commands rc=0, $(grep -cE '^rc=[1-9]' "$D/ops.$NO") non-zero"
 }
+seed() { newtail; sudo mkdir -p "$D/mnt"; sudo mount -o loop "$D/tail" "$D/mnt"; sudo cp "$1" "$D/mnt/sysupgrade.tgz"; sync; sudo umount "$D/mnt"; }
+web() { # LuCI from the LAN side, as a browser: login page (LuCI sends it with 403),
+	# then the empty root password (302 + sysauth cookie) and a wrong one (403)
+	local u=http://127.0.0.1:$((P + 1000))/cgi-bin/luci/ c
+	c=$(curl -s -m 30 -o "$D/login.html" -w '%{http_code}' "$u") || :
+	log "web: login page HTTP $c, $(grep -ciE 'luci_password|luci-static' "$D/login.html") marker lines"
+	c=$(curl -s -m 30 -o /dev/null -D - --data 'luci_username=root&luci_password=' "$u" | grep -ciE '^(HTTP/1.1 302|set-cookie: sysauth)') || :
+	log "web: empty password login: $c of 2 (302, sysauth cookie)"
+	c=$(curl -s -m 30 -o /dev/null -w '%{http_code}' --data 'luci_username=root&luci_password=wrong' "$u") || :
+	log "web: wrong password HTTP $c"
+}
 mark() { v 'uci set system.@system[0].hostname=trialhost; uci commit system; echo 1 > /root/keep; sync'; log "set hostname, /root/keep"; }
 
 run() {
@@ -194,6 +205,11 @@ run() {
 	powercut) # power lost 25 s and 40 s after power-on of the first boots, then a clean boot
 		boot $ver; sleep 25; log "power cut"; pcut; boot $ver; sleep 40; log "power cut"; pcut
 		boot $ver; up; sleep 20; st; ops; re reboot; up; sleep 20; st; off ;;
+	cross) # the field flash: stock with settings, to VER keeping them, back to stock keeping VER's
+		boot stock; up; mark; sleep 20; st; v 'sysupgrade -b /tmp/b.tgz' && v 'cat /tmp/b.tgz' > "$D/b1.tgz"; off
+		seed "$D/b1.tgz"; boot $ver; up; sleep 20; st; ops; web
+		v 'sysupgrade -b /tmp/b.tgz' && v 'cat /tmp/b.tgz' > "$D/b2.tgz"; off
+		seed "$D/b2.tgz"; boot stock; up; sleep 20; st; web; off ;;
 	probe) # full firewall, jail arguments, triggers and jail errors for the diff
 		boot $ver; up; sleep 20
 		vi 'sh -s' <<-'X' 2>&1 | sed -E "$NORM" > "$D/probe"
