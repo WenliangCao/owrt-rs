@@ -1,13 +1,17 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Build the #84 Rust WED tree for a router trial. This is the PR's own
-# tests/integration/cross.sh limited to the default `rust` profile, with every
-# kmod that the v0.4.1 root carries enabled so that the whole /lib/modules of
-# the trial image comes from one kernel ABI.
-# Usage: wed-build.sh SRC WORK   (SRC = checkout of feat/ax3000t-wed-rust)
+# tests/integration/cross.sh limited to the default `rust` profile, on the
+# release's own build config, so the kernel differs from v0.4.1 only by WED
+# and the whole /lib/modules of the trial image comes from one kernel ABI.
+# Usage: wed-build.sh SRC WORK CONFIG
+#   SRC = checkout of feat/ax3000t-wed-rust, CONFIG = the release's
+#   config.buildinfo (downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/)
+#   DL = optional existing download directory to reuse
 set -euo pipefail
 src=$(realpath "${1:?checkout of the WED branch}")
 work=$(realpath -m "${2:?new work directory}")
+cfg=$(realpath "${3:?config.buildinfo}")
 here=$src/packaging/kernel/wed/tests/integration
 export LC_ALL=C RUSTUP_TOOLCHAIN=1.100.1
 [[ $(uname -m) == aarch64 ]]
@@ -17,14 +21,21 @@ verify() {
 }
 verify
 mkdir -m 700 "$work"
-"$here/prepare.sh" "$work/pair"
+WED_DOWNLOADS=${DL:+$(realpath "$DL")} "$here/prepare.sh" "$work/pair"
 cd "$work"
-mkdir dl
+if [ -n "${DL:-}" ]; then ln -s "$(realpath "$DL")" dl; else mkdir dl; fi
 tree=$work/rust
 cp -a --reflink=auto pair/owrt "$tree"
 ln -s "$work/dl" "$tree/dl"
-cp "$here/filogic.config" "$tree/.config"
-# Package set of v0.4.1 (lib/apk/db/installed) that ships kernel modules or firmware.
+# The official 25.12.6 filogic build config, so that the kernel .config is the
+# release's: ALL_KMODS decides which options are built in. Builder-only
+# options (SDK, ImageBuilder, all profiles, all non-shared packages) are left
+# out; they do not change the kernel. #84's openwrt.sh wants these packages =y.
+echo "bb656ba8f55bcf3337e51bb5bf67d737e193405bf6dbe45ec8142babac2f2ec3  $cfg" | sha256sum -c -
+grep -vE '^(# )?CONFIG_(TARGET_DEVICE_|TARGET_MULTI_PROFILE|TARGET_ALL_PROFILES|TARGET_PER_DEVICE_ROOTFS|ALL_NONSHARED|SDK|SDK_LLVM_BPF|IB|MAKE_TOOLCHAIN|COLLECT_KERNEL_DEBUG|AUTOREMOVE|JSON_CYCLONEDX_SBOM|PACKAGE_)' "$cfg" > "$tree/.config"
+cat "$here/filogic.config" >> "$tree/.config"
+# Install what v0.4.1 installs (lib/apk/db/installed), so the tree's root holds
+# every module the trial root needs.
 for p in cfg80211 crypto-aead crypto-authenc crypto-ccm crypto-cmac crypto-crc32c crypto-ctr \
     crypto-des crypto-gcm crypto-geniv crypto-gf128 crypto-ghash crypto-hash crypto-hmac \
     crypto-hw-safexcel crypto-manager crypto-md5 crypto-null crypto-rng crypto-seqiv crypto-sha1 \
