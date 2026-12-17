@@ -45,3 +45,5 @@ ef25c434f69211932e9bd2e4f5eed92ba2461a4b4d08e343f390ef08e274bba9  usr/share/udhc
 4cae1c943a1efc41449c377db3e2b5338b36cbcb815f388fea6d86c972b3927d  etc/uci-defaults/00_uhttpd_ubus
 b9369763cd23660ba04bd632ebc689bd2cf60d54eb0a2c7ea18b5c9f174df8c1  etc/uci-defaults/15_migrate-time-zonename
 214613d601d01ed5dd33124890a6b6ff645d59c5d07ce8f080c24dcf18098cd1  etc/uci-defaults/14_migrate-dhcp-release
+8e373e9c7f4e2684a694b1aa0443dc81e47eebb124d9040cb7c2fbd22fad71d4  etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh
+6affb223dd5a143f9d7f2a5b1284e16a851731d706b71e5dd016f2c010a702f2  etc/uci-defaults/50-dnsmasq-migrate-ipset.sh

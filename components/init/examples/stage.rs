@@ -54,6 +54,8 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check("etc/uci-defaults/00_uhttpd_ubus")?;
     check("etc/uci-defaults/15_migrate-time-zonename")?;
     check("etc/uci-defaults/14_migrate-dhcp-release")?;
+    check("etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh")?;
+    check("etc/uci-defaults/50-dnsmasq-migrate-ipset.sh")?;
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -231,6 +233,12 @@ fn main() -> io::Result<()> {
     emit(
         "/etc/uci-defaults/00_uhttpd_ubus",
         format!("#!/bin/sh\nexec {PROGRAM} --uhttpd-ubus-default\n").as_bytes(),
+        "/etc/uci-defaults/50-dnsmasq-migrate-ipset.sh",
+        format!("#!/bin/sh\nexec {PROGRAM} --dnsmasq-ipset-default\n").as_bytes(),
+    )?;
+    emit(
+        "/etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh",
+        format!("#!/bin/sh\nexec {PROGRAM} --dnsmasq-resolver-default\n").as_bytes(),
     )?;
     emit(
         "/etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh",

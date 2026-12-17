@@ -11,6 +11,8 @@ mod dnsmasq_events;
 #[cfg(test)]
 mod dnsmasq_stage;
 mod dhcp_release_default;
+mod dnsmasq_ipset_default;
+mod dnsmasq_resolver_default;
 mod dropbear;
 mod firewall;
 mod lease_notice;
@@ -31,6 +33,7 @@ mod track;
 mod uhttpd;
 mod udhcpc_default;
 mod uhttpd_default;
+mod uci_defaults;
 mod units;
 mod wifi_notice;
 mod wire;
@@ -295,6 +298,12 @@ fn run() -> io::Result<u8> {
     }
     if script == uhttpd_default::ACTION {
         return uhttpd_default::run();
+    }
+    if script == dnsmasq_ipset_default::ACTION {
+        return dnsmasq_ipset_default::run();
+    }
+    if script == dnsmasq_resolver_default::ACTION {
+        return dnsmasq_resolver_default::run();
     }
     if script == rpcd_default::ACTION {
         return rpcd_default::run();
