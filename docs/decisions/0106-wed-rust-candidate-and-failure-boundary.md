@@ -4,7 +4,7 @@
 
 适用于 PR #84 的 OpenWrt 25.12.6、AX3000T 候选。主机差分、ARM64 编译和 QEMU 证据见 [`docs/reviews/wed/`](../reviews/wed/)。MT7981 实机内存、吞吐、延迟、复位和长稳结果尚未取得，本决策不代表设备资格验收。
 
-2026-12-17 在 AX3000T 上做了手机级同机对照（[DEVLOG 第 9 轮](../reviews/component-trials/DEVLOG.md)）：默认档与发布 C 版的 WED 包计数、PPE 绑定、CPU 和内存同量级，无新增内核告警，在线撤销和重新接管正常。卸载已接管 WED 的 mt7915e 时 C 版有 6 条 `page_pool_disable_direct_recycling` 警告、候选为 0 条，原因待查。这不是台架资格验收。原编号 0048 与 `0048-native-system.md` 冲突，合并时改为 0106。
+2026-12-17 在 AX3000T 上做了手机级同机对照（`docs/component-trials` 分支的 DEVLOG 第 9 轮）：默认档与发布 C 版的 WED 包计数、PPE 绑定、CPU 和内存同量级，无新增内核告警，在线撤销和重新接管正常。卸载已接管 WED 的 mt7915e 时 C 版有 6 条 `page_pool_disable_direct_recycling` 警告、候选为 0 条，原因待查。这不是台架资格验收。原编号 0048 与 `0048-native-system.md` 冲突，合并时改为 0106。
 
 ## 决策
 
