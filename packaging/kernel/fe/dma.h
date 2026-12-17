@@ -48,7 +48,16 @@ void fe_os_dma_tx_destroy(struct mtk_eth *eth, bool sram, u32 bytes);
 void *fe_os_dma_netdev(struct mtk_eth *eth, u32 idx);
 void fe_os_dma_reset_queue(struct net_device *dev, u32 queue);
 void *fe_os_dma_lro_frag(gfp_t gfp);
-void *fe_os_dma_pool_get(struct page_pool *pp, dma_addr_t *dma_addr, gfp_t gfp);
+static inline void *fe_os_dma_pool_get(struct page_pool *pp, dma_addr_t *dma_addr, gfp_t gfp)
+{
+	struct page *page = page_pool_alloc_pages(pp, gfp | __GFP_NOWARN);
+
+	if (!page)
+		return NULL;
+	*dma_addr = page_pool_get_dma_addr(page) + MTK_PP_HEADROOM;
+	return page_address(page);
+}
+
 void fe_os_dma_pool_put(void *pool, void *data, bool napi);
 void fe_os_dma_frag_put(void *data);
 void *fe_os_dma_pool(struct mtk_rx_ring *ring);

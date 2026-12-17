@@ -26,6 +26,7 @@ unsafe extern "C" {
     fn fe_os_restore_pins(eth: Ptr);
     fn fe_os_monitor_owner(work: Ptr) -> Ptr;
     fn fe_os_reset_owner(work: Ptr) -> Ptr;
+    fn fe_os_recovery_result(eth: Ptr, status: i32);
     pub(crate) fn fe_os_monitor_start(eth: Ptr);
     fn fe_os_monitor_pause(eth: Ptr);
     fn fe_os_reset_request(eth: Ptr);
@@ -161,6 +162,16 @@ pub(crate) fn activate(e: &Engine<'_>) -> Result<(), i32> {
         }
     }
     configure(e, false)
+}
+
+// An idle DMA engine is necessary but not sufficient to reopen: the
+// post-reset coherence, pin, IRQ routing and PSE setup must also succeed.
+pub(crate) fn recover(e: &Engine<'_>) -> bool {
+    let result = configure(e, true);
+    // SAFETY: called only from the reset worker under RTNL, after pausing
+    // the monitor and every active MAC, before any resumption attempt.
+    unsafe { fe_os_recovery_result(e.raw, result.err().unwrap_or(0)); }
+    result.is_ok()
 }
 
 fn configure(e: &Engine<'_>, reset: bool) -> Result<(), i32> {
@@ -416,7 +427,7 @@ pub(crate) unsafe extern "C" fn mtk_pending_work(work: Ptr) {
             let restart = control::pause(&e);
             fe_os_usleep(15000, 16000);
             fe_os_restore_pins(e.raw);
-            let ready = configure(&e, true).is_ok();
+            let ready = recover(&e);
             control::resume(&e, restart, !ready);
             if ready { ppe_link(&e, true); }
         }

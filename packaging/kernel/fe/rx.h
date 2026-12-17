@@ -5,18 +5,6 @@
 /* Only NAPI owns these cursors. The snapshot borrows live storage
  * until RX NAPI is disabled; it does not copy descriptor or payload bytes.
  */
-struct fe_rx_ring_view {
-	struct mtk_rx_ring *ring;
-	u32 *desc;
-	u8 **data;
-	struct page_pool *pool;
-	u16 *cursor;
-	u32 mask;
-	u32 capacity;
-	u32 frag_size;
-	u32 arm;
-};
-
 struct fe_rx_config {
 	const unsigned long *state;
 	struct net_device *dev[MTK_MAX_DEVS];
@@ -28,7 +16,7 @@ struct fe_rx_config {
 	u32 csum_mask;
 	u32 addr_mask;
 	u32 pool_limit;
-	struct fe_rx_ring_view ring[MTK_MAX_RX_RING_NUM];
+	struct mtk_rx_ring *ring[MTK_MAX_RX_RING_NUM];
 };
 
 struct fe_rx_packet {

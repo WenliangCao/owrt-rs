@@ -60,6 +60,9 @@ for mode in c rust; do
         fi
     done
     "$here/../stage.sh" "$tree"
+    if [[ $mode == rust && -f $m/mtk_wed_fe.c ]]; then
+        python3 -B "$here/wed-lifetime.py" "$m/mtk_wed_fe.c"
+    fi
     build mtk_eth.o mtk_wed_ops.o
     "${cross}ld" -r "$m/mtk_eth.o" "$m/mtk_wed_ops.o" -o "$tree/eth.o"
     "${cross}nm" -u "$tree/eth.o" > "$tree/imports"

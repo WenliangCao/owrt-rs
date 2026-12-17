@@ -282,16 +282,6 @@ void *fe_os_dma_lro_frag(gfp_t gfp)
 					get_order(frag_size(MTK_MAX_LRO_RX_LENGTH)));
 }
 
-void *fe_os_dma_pool_get(struct page_pool *pp, dma_addr_t *dma_addr, gfp_t gfp)
-{
-	struct page *page = page_pool_alloc_pages(pp, gfp | __GFP_NOWARN);
-
-	if (!page)
-		return NULL;
-	*dma_addr = page_pool_get_dma_addr(page) + MTK_PP_HEADROOM;
-	return page_address(page);
-}
-
 void fe_os_dma_pool_put(void *pool, void *data, bool napi)
 {
 	page_pool_put_full_page(pool, virt_to_head_page(data), napi);

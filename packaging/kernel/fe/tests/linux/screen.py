@@ -32,6 +32,12 @@ for i, arm in enumerate(arms):
     expected = ("0", "1", "0") if arm == "C" else ("1", "0", "2")
     require(xdp.groups()[:3] == expected, "XDP owner/invalid-frame handling")
     require(digests.setdefault("xdp", xdp[4]) == xdp[4], "XDP common payload mismatch")
+    kick = ("0", "0") if arm == "C" else ("1", "5")
+    work = ("0", "0") if arm == "C" else ("2", "1")
+    require(re.findall(r"fe-qdma-liveness: stop-kick=(\d) completed=(\d) queued=5", log)
+            == [kick], "deferred QDMA doorbell")
+    require(re.findall(r"fe-qdma-liveness: xdp-budget=2 first-return=(\d) "
+                       r"still-complete=1 next-return=(\d)", log) == [work], "TX XDP budget")
     seen = set()
     for line in log.splitlines():
         if "fe-softbench: bytes_per_frame" not in line:

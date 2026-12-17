@@ -40,6 +40,12 @@ void fe_os_ppe_pending_set(struct mtk_eth *eth, bool pending)
 		dev_err_ratelimited(eth->dev, "PPE did not stop; blocking table reuse\n");
 }
 
+bool fe_os_recovery_failed(struct mtk_eth *eth)
+{
+	ASSERT_RTNL();
+	return eth->fe_recovery_failed;
+}
+
 void fe_os_control_reset(struct mtk_eth *eth)
 {
 	if (!test_bit(MTK_RESETTING, &eth->state))

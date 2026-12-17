@@ -1,0 +1,200 @@
+After wed-order.patch. Private WED consumer leases and debugfs lifetime.
+
+--- a/mtk_wed_fe.c
++++ b/mtk_wed_fe.c
+@@ -63,0 +64,21 @@
++/* Positive, non-recycled binding identity, low two bits are the slot.
++ * hw_lock serializes all claims and flow operations. Never reset the
++ * serial on provider withdrawal: old PPE rules can outlive a binding.
++ */
++static unsigned int fe_wed_serial;
++static int fe_wed_lease[ARRAY_SIZE(hw_list)];
++
++struct mtk_wed_device *fe_wed_debug_lock(struct mtk_wed_hw *hw);
++void fe_wed_debug_unlock(void);
++
++struct mtk_wed_device *fe_wed_debug_lock(struct mtk_wed_hw *hw)
++{
++	mutex_lock(&hw_lock);
++	return hw == fe_wed_transition || hw_list[hw->index] != hw ?
++	       NULL : hw->wed_dev;
++}
++
++void fe_wed_debug_unlock(void)
++{
++	mutex_unlock(&hw_lock);
++}
+@@ -1175,0 +1197,9 @@
++	/* Retire before dropping hw_lock for the FE domain handoff. Old
++	 * releases become no-ops; disable once while this client is live.
++	 */
++	fe_wed_lease[hw->index] = 0;
++	if (hw->num_flows) {
++		hw->num_flows = 0;
++		if (dev->wlan.offload_disable)
++			dev->wlan.offload_disable(dev);
++	}
+@@ -2490,0 +2521,5 @@
++	/* Fail closed at exhaustion rather than recycle a live PPE cookie. */
++	if (fe_wed_serial == INT_MAX >> 2) {
++		ret = -EOVERFLOW;
++		goto unpin;
++	}
+@@ -2507,0 +2543 @@
++	fe_wed_lease[hw->index] = ++fe_wed_serial * 4 + hw->index;
+@@ -2562 +2598 @@
+-	return -ENODEV;
++	return ret ?: -ENODEV;
+@@ -2721 +2757 @@
+-	int ret = 0;
++	int ret = -ENODEV;
+@@ -2724 +2760 @@
+-		return -ENODEV;
++		return ret;
+@@ -2727,3 +2763,2 @@
+-
+-	if (!hw || hw == fe_wed_transition || !hw->wed_dev) {
+-		ret = -ENODEV;
++	if (!hw || hw == fe_wed_transition || !hw->wed_dev ||
++	    !fe_wed_lease[index])
+@@ -2731,2 +2766,2 @@
+-	}
+-
++
++	ret = fe_wed_lease[index];
+@@ -2735,3 +2770,2 @@
+-
+-	if (hw->num_flows) {
+-		hw->num_flows++;
++	if (hw->num_flows == U32_MAX) {
++		ret = -EOVERFLOW;
+@@ -2740,6 +2774,10 @@
+-
+-	ret = hw->wed_dev->wlan.offload_enable(hw->wed_dev);
+-	if (!ret)
+-		hw->num_flows++;
+-	mtk_wed_set_ext_int(hw->wed_dev, true);
+-
++	if (!hw->num_flows) {
++		int err = hw->wed_dev->wlan.offload_enable(hw->wed_dev);
++
++		mtk_wed_set_ext_int(hw->wed_dev, true);
++		if (err) {
++			ret = err < 0 ? err : -ETIMEDOUT;
++			goto out;
++		}
++	}
++	hw->num_flows++;
+@@ -2748 +2785,0 @@
+-
+@@ -2752,2 +2789,3 @@
+-void mtk_wed_flow_remove(int index)
+-{
++void mtk_wed_flow_remove(int id)
++{
++	unsigned int index = id & 3;
+@@ -2756 +2794 @@
+-	if ((unsigned int)index >= ARRAY_SIZE(hw_list))
++	if (id <= 0 || index >= ARRAY_SIZE(hw_list))
+@@ -2760,2 +2798,2 @@
+-
+-	if (!hw || hw == fe_wed_transition || !hw->wed_dev)
++	if (!hw || fe_wed_lease[index] != id || !hw->wed_dev ||
++	    !hw->num_flows)
+@@ -2764,9 +2802,4 @@
+-	if (!hw->wed_dev->wlan.offload_disable)
+-		goto out;
+-
+-	if (--hw->num_flows)
+-		goto out;
+-
+-	hw->wed_dev->wlan.offload_disable(hw->wed_dev);
+-	mtk_wed_set_ext_int(hw->wed_dev, true);
+-
++	if (--hw->num_flows == 0 && hw->wed_dev->wlan.offload_disable) {
++		hw->wed_dev->wlan.offload_disable(hw->wed_dev);
++		mtk_wed_set_ext_int(hw->wed_dev, true);
++	}
+--- a/mtk_wed_debugfs_fe.c
++++ b/mtk_wed_debugfs_fe.c
+@@ -90,0 +91,7 @@
++/* Debugfs proxy pins hw. The registry pins the independently-detachable
++ * WLAN device while show() reads it. Never take the binding mutex here:
++ * provider exit holds it while joining debugfs readers.
++ */
++struct mtk_wed_device *fe_wed_debug_lock(struct mtk_wed_hw *hw);
++void fe_wed_debug_unlock(void);
++
+@@ -146 +153 @@
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+@@ -150,0 +158 @@
++	fe_wed_debug_unlock();
+@@ -261 +269 @@
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+@@ -272,0 +281 @@
++	fe_wed_debug_unlock();
+@@ -489 +498 @@
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+@@ -493,0 +503 @@
++	fe_wed_debug_unlock();
+@@ -539 +549 @@
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+@@ -543,0 +554 @@
++	fe_wed_debug_unlock();
+@@ -576 +587 @@
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+@@ -580,0 +592 @@
++	fe_wed_debug_unlock();
+@@ -624 +636 @@
+-	debugfs_create_file_unsafe("txinfo", 0400, dir, hw, &wed_txinfo_fops);
++	debugfs_create_file("txinfo", 0400, dir, hw, &wed_txinfo_fops);
+@@ -626 +638 @@
+-		debugfs_create_file_unsafe("rxinfo", 0400, dir, hw,
++		debugfs_create_file("rxinfo", 0400, dir, hw,
+@@ -629 +641 @@
+-			debugfs_create_file_unsafe("amsdu", 0400, dir, hw,
++			debugfs_create_file("amsdu", 0400, dir, hw,
+@@ -631 +643 @@
+-			debugfs_create_file_unsafe("rtqm", 0400, dir, hw,
++			debugfs_create_file("rtqm", 0400, dir, hw,
+@@ -633 +645 @@
+-			debugfs_create_file_unsafe("rro", 0400, dir, hw,
++			debugfs_create_file("rro", 0400, dir, hw,
+--- a/mtk_ppe_offload_fe.c
++++ b/mtk_ppe_offload_fe.c
+@@ -277 +277 @@
+-	int wed_index = -1;
++	int wed_index = -1, wed_flow_id = -1;
+@@ -488,2 +488,5 @@
+-	if (wed_index >= 0 && (err = mtk_wed_flow_add(wed_index)) < 0)
+-		return err;
++	if (wed_index >= 0) {
++		wed_flow_id = mtk_wed_flow_add(wed_index);
++		if (wed_flow_id < 0)
++			return wed_flow_id;
++	}
+@@ -492,2 +495,4 @@
+-	if (!entry)
+-		return -ENOMEM;
++	if (!entry) {
++		err = -ENOMEM;
++		goto free;
++	}
+@@ -497 +502 @@
+-	entry->wed_index = wed_index;
++	entry->wed_flow_id = wed_flow_id;
+@@ -515,2 +520,2 @@
+-	if (wed_index >= 0)
+-	    mtk_wed_flow_remove(wed_index);
++	if (wed_flow_id >= 0)
++		mtk_wed_flow_remove(wed_flow_id);
+@@ -533,2 +538,2 @@
+-	if (entry->wed_index >= 0)
+-		mtk_wed_flow_remove(entry->wed_index);
++	if (entry->wed_flow_id >= 0)
++		mtk_wed_flow_remove(entry->wed_flow_id);

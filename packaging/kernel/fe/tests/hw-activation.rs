@@ -23,6 +23,7 @@ enum E {
     WaitFe,
     Partial(u32),
     IrqInit,
+    Recovery(i32),
     LegacyReset,
 }
 
@@ -169,7 +170,7 @@ mod control {
         unreachable!()
     }
     pub fn reap(_: &Engine<'_>) -> bool {
-        unreachable!()
+        true
     }
     pub fn resume(_: &Engine<'_>, _: u8, _: bool) {
         unreachable!()
@@ -224,6 +225,7 @@ abi!(fe_os_clock(_: Ptr, i: u32, enabled: bool) -> i32 {
         0
     })
 });
+abi!(fe_os_recovery_result(_: Ptr, rc: i32) { note(E::Recovery(rc)); });
 abi!(fe_os_coherent(_: Ptr) -> bool { true });
 abi!(fe_os_ethsys(_: Ptr) -> Ptr { std::ptr::without_provenance_mut(1) });
 abi!(fe_os_pins(_: Ptr) -> Ptr { null_mut() });
@@ -249,6 +251,22 @@ abi!(regmap_read(_: Ptr, reg: u32, value: &mut u32) -> i32 {
         *value = val; ret
     })
 });
+
+#[test]
+fn failed_post_reset_coherence_is_latched_until_full_recovery() {
+    setup();
+    let e = board::Engine::new(false);
+    for fail in [true, false] {
+        state(|s| {
+            s.fail_config = fail;
+            s.reads = [(0, MASK), (0, 0)].into();
+        });
+        assert_eq!(hw::recover(&e), !fail);
+        let t = trace();
+        assert_eq!(t.contains(&E::IrqInit), !fail);
+        assert_eq!(t.last(), Some(&E::Recovery(if fail { -5 } else { 0 })));
+    }
+}
 
 #[test]
 fn pm_failure_never_enables_clock_or_executes_mmio() {

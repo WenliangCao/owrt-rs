@@ -15,6 +15,7 @@ void fe_os_usleep(u32 min, u32 max);
 void fe_os_restore_pins(struct mtk_eth *eth);
 struct mtk_eth *fe_os_monitor_owner(struct work_struct *work);
 struct mtk_eth *fe_os_reset_owner(struct work_struct *work);
+void fe_os_recovery_result(struct mtk_eth *eth, int status);
 void fe_os_monitor_start(struct mtk_eth *eth);
 void fe_os_monitor_pause(struct mtk_eth *eth);
 void fe_os_reset_request(struct mtk_eth *eth);

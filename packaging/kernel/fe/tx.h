@@ -65,12 +65,16 @@ void fe_os_tx_bulk_flush(struct xdp_frame_bulk *b);
 u32 fe_os_tx_cursor(struct mtk_eth *eth, bool qdma);
 void fe_os_tx_set_cursor(struct mtk_eth *eth, bool qdma, u32 value);
 void fe_os_tx_reclaim(struct mtk_eth *eth, void *desc);
-struct netdev_queue *fe_os_tx_complete(struct mtk_eth *eth, struct sk_buff *skb,
-				       u32 mac, u32 *bytes);
+struct fe_tx_completion {
+	struct netdev_queue *queue;
+	u32 bytes;
+};
+struct fe_tx_completion fe_os_tx_complete(struct mtk_eth *eth, struct sk_buff *skb,
+					 u32 mac);
 void fe_os_tx_bql(struct netdev_queue *q, u32 count, u32 bytes);
 void fe_os_tx_dim(struct mtk_eth *eth);
 struct net_device *fe_os_tx_netdev(struct mtk_eth *eth, u32 index);
-bool fe_os_tx_stopped(struct net_device *dev);
+u32 fe_os_tx_stopped_mask(struct mtk_eth *eth);
 void fe_os_tx_wake(struct net_device *dev);
 
 #endif

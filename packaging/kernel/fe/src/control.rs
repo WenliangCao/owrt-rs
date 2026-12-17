@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn fe_os_set_active(eth: Ptr, mask: u8);
     fn fe_os_retained(eth: Ptr) -> bool;
     fn fe_os_retain(eth: Ptr, retain: bool);
+    fn fe_os_recovery_failed(eth: Ptr) -> bool;
     fn fe_os_control_reset(eth: Ptr);
     fn fe_os_ppe_pending(eth: Ptr) -> bool;
     fn fe_os_ppe_pending_set(eth: Ptr, pending: bool);
@@ -150,6 +151,12 @@ pub(crate) unsafe extern "C" fn mtk_open(dev: Ptr) -> i32 {
         if id >= PORTS { return -22; }
         let active = fe_os_active(e.raw);
         if active & (1 << id) != 0 { return 0; }
+        if fe_os_recovery_failed(e.raw) {
+            // WED bind precedes RTNL. Queue a retry; never synchronously
+            // take the binding mutex or enable DMA from this open.
+            fe_os_control_reset(e.raw);
+            return -5;
+        }
         if active == 0 && !reap(&e) { return -16; }
         let metadata = e.soc.version == 1 && link::mtk_uses_dsa(dev) && !fe_os_xdp_attached(e.raw);
         if metadata {
@@ -198,10 +205,13 @@ pub(crate) unsafe extern "C" fn mtk_stop(dev: Ptr) -> i32 {
         if id >= PORTS || active & (1 << id) == 0 { return 0; }
         let pl = fe_os_link_handle(mac);
         phylink_stop(pl);
-        fe_os_queues(dev, false);
-        phylink_disconnect_phy(pl);
+        // Withdraw admission first. A concurrent wake must either finish
+        // under page_lock before this edge or skip this closing netdev.
+        // Never hold page_lock across netif_tx_disable's queue locks.
         let remaining = active & !(1 << id);
         fe_os_set_active(e.raw, remaining);
+        fe_os_queues(dev, false);
+        phylink_disconnect_phy(pl);
         if remaining == 0 {
             for id in 0..PORTS { program_gdm(&e, id, 0x7777, false); }
             irq::stop(&e);

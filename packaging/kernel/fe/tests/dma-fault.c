@@ -198,8 +198,7 @@ void fe_os_dma_lro_config(struct fe_lro_config *c)
 	};
 }
 bool fe_os_dma_has_pool(void *eth) { return f.mode_pool; }
-void *fe_os_dma_lro_frag(u32 gfp) { assert(false); return NULL; }
-void *fe_os_dma_pool_get(void *pp, u64 *dma_addr, u32 gfp) { assert(false); return NULL; }
+
 
 extern int mtk_start_dma(void *eth);
 extern bool mtk_stop_dma(void *eth, u32 reg);

@@ -15,6 +15,7 @@
 #include <linux/platform_device.h>
 #include <linux/vmalloc.h>
 #include <net/sch_generic.h>
+#include <net/xdp.h>
 #include "mtk_eth_soc.h"
 #include "fe_direct.h"
 
@@ -103,6 +104,37 @@ static u32 qdma_address(const struct mtk_tx_ring *ring, unsigned int i)
 	return ring->phys + i * sizeof(struct mtk_tx_dma_v2);
 }
 
+static void qdma_refill_bql(struct net_device *dev)
+{
+#ifdef CONFIG_BQL
+	int i;
+
+	for (i = 0; i < dev->num_tx_queues; i++) {
+		struct dql *dql = &netdev_get_tx_queue(dev, i)->dql;
+
+		dql_reset(dql);
+		dql->adj_limit = 4096;
+		dql->limit = 4096;
+	}
+#endif
+}
+
+static struct xdp_frame *qdma_xdp_frame(void)
+{
+	struct page *page = alloc_page(GFP_KERNEL | __GFP_ZERO);
+	struct xdp_frame *f;
+
+	if (!page)
+		return NULL;
+	f = page_address(page);
+	f->data = (u8 *)f + XDP_PACKET_HEADROOM;
+	f->headroom = XDP_PACKET_HEADROOM - sizeof(*f);
+	f->len = Q_HEAD;
+	f->frame_sz = PAGE_SIZE;
+	f->mem.type = MEM_TYPE_PAGE_ORDER0;
+	return f;
+}
+
 static int __init qdma_trial(struct device *dma, u32 *digest)
 {
 	const struct net_device_ops *ops = fe_direct_netdev_ops();
@@ -110,10 +142,14 @@ static int __init qdma_trial(struct device *dma, u32 *digest)
 	struct net_device *nd = alloc_etherdev_mqs(sizeof(struct mtk_mac), MTK_QDMA_NUM_QUEUES, 1);
 	void *mmio = vzalloc(0x10000);
 	struct sk_buff *skb = NULL;
+	struct xdp_frame *frame = NULL;
 	struct mtk_tx_dma_v2 *desc;
 	struct mtk_tx_ring *ring;
 	struct mtk_mac *mac;
-	int err = -ENOMEM, i;
+	struct mtk_hw_stats stats = {};
+	int err = -ENOMEM, i, first, leftover;
+	u32 initial, head, observed, released;
+	bool rust;
 	u32 partial, expected, stable = 0;
 
 #define NEED(expr) do { if (unlikely(!(expr))) { \
@@ -132,6 +168,8 @@ static int __init qdma_trial(struct device *dma, u32 *digest)
 	eth->mac[1] = mac = netdev_priv(nd);
 	mac->hw = eth;
 	mac->id = 1;
+	mac->hw_stats = &stats;
+	u64_stats_init(&stats.syncp);
 	spin_lock_init(&eth->page_lock);
 	INIT_WORK(&eth->rx_dim.work, qdma_work);
 	INIT_WORK(&eth->tx_dim.work, qdma_work);
@@ -258,8 +296,93 @@ static int __init qdma_trial(struct device *dma, u32 *digest)
 	NEED(atomic_read(&qdma_freed) == 4 && nd->stats.tx_dropped == 1);
 	NEED(mtk_r32(eth, Q_CTX) == qdma_address(ring, 2));
 	*digest = jhash_3words(partial, eth->tx_packets, eth->tx_bytes, stable);
+
+	/* The existing busy/reset fixture deliberately altered free_count.
+	 * Restore the empty ring and start a finite QDMA xmit_more burst
+	 * with BQL credit. No last xmit_more=false call will arrive because
+	 * the driver stops all queues at the low-water mark.
+	 */
+#ifdef OWRT_RUST_FE
+	rust = true;
+#else
+	rust = false;
+#endif
+	clear_bit(MTK_RESETTING, &eth->state);
+	ring->thresh = 1;
+	atomic_set(&ring->free_count, Q_SLOTS - 2);
+	netif_tx_start_all_queues(nd);
+	qdma_refill_bql(nd);
+	initial = qdma_address(ring, 2);
+	head = qdma_address(ring, 7);
+	for (i = 2; i < 7; i++) {
+		skb = qdma_skb(i % 3, false);
+		NEED(skb);
+		NEED(qdma_transmit(ops, nd, &skb, true) == NETDEV_TX_OK);
+		if (i < 6)
+			NEED(mtk_r32(eth, Q_CTX) == initial && !netif_queue_stopped(nd));
+	}
+	NEED(netif_queue_stopped(nd) && atomic_read(&ring->free_count) == 1);
+	NEED(ring->next_free == (void *)&desc[7]);
+	observed = mtk_r32(eth, Q_CTX);
+	NEED(observed == (rust ? head : initial));
+	/* Only the descriptors reached by the observed doorbell can complete. */
+	if (observed == head) {
+		for (i = 2; i < 7; i++)
+			desc[i].txd3 |= TX_DMA_OWNER_CPU;
+		mtk_w32(eth, qdma_address(ring, 6), Q_DRX);
+	}
+	released = qdma_poll(eth, 8);
+	NEED(released == (rust ? 5 : 0));
+	NEED(atomic_read(&ring->free_count) == (rust ? Q_SLOTS - 2 : 1));
+	pr_info("fe-qdma-liveness: stop-kick=%d completed=%u queued=5\n",
+		observed == head, released);
+	/* Supply the missing C doorbell to leave both rings equally empty
+	 * before independently exercising the completion-budget issue.
+	 */
+	if (!rust) {
+		mtk_w32(eth, head, Q_CTX);
+		for (i = 2; i < 7; i++)
+			desc[i].txd3 |= TX_DMA_OWNER_CPU;
+		mtk_w32(eth, qdma_address(ring, 6), Q_DRX);
+		NEED(qdma_poll(eth, 8) == 5);
+	}
+	NEED(atomic_read(&ring->free_count) == Q_SLOTS - 2);
+
+	/* Three ordinary ndo_xdp_xmit frames have already completed when
+	 * the single coalesced IRQ is serviced. A budget of 2 must signal
+	 * exhaustion to NAPI despite BQL and SKB counters staying untouched.
+	 * Poll directly, recording the pre-existing C return value separately.
+	 */
+	for (i = 0; i < 3; i++) {
+		int sent;
+
+		frame = qdma_xdp_frame();
+		NEED(frame);
+		local_bh_disable();
+		sent = ops->ndo_xdp_xmit(nd, 1, &frame, XDP_XMIT_FLUSH);
+		local_bh_enable();
+		if (sent == 1)
+			frame = NULL;
+		NEED(sent == 1);
+		desc[(i + 7) % Q_SLOTS].txd3 |= TX_DMA_OWNER_CPU;
+	}
+	NEED(mtk_r32(eth, Q_CTX) == qdma_address(ring, 2));
+	mtk_w32(eth, qdma_address(ring, 1), Q_DRX);
+	initial = eth->tx_packets;
+	first = qdma_poll(eth, 2);
+	NEED(first == (rust ? 2 : 0));
+	NEED(eth->tx_packets == initial && ring->last_free_ptr == qdma_address(ring, 0));
+	NEED(atomic_read(&ring->free_count) == Q_SLOTS - 3);
+	leftover = qdma_poll(eth, 2);
+	NEED(leftover == (rust ? 1 : 0) && eth->tx_packets == initial);
+	NEED(ring->last_free_ptr == qdma_address(ring, 1));
+	NEED(atomic_read(&ring->free_count) == Q_SLOTS - 2);
+	pr_info("fe-qdma-liveness: xdp-budget=2 first-return=%d still-complete=1 next-return=%d\n",
+		first, leftover);
 	err = 0;
 stop:
+	if (frame)
+		xdp_return_frame(frame);
 	kfree_skb(skb);
 	/* Synthetic DMA has no actual bus master, so teardown is quiescent
 	 * even on a failed assertion before all simulated releases.

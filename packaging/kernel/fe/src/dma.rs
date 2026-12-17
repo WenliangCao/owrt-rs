@@ -115,8 +115,6 @@ unsafe extern "C" {
     fn fe_os_dma_tx_destroy(eth: Ptr, sram: bool, bytes: u32);
     fn fe_os_dma_netdev(eth: Ptr, idx: u32) -> Ptr;
     fn fe_os_dma_reset_queue(dev: Ptr, queue: u32);
-    fn fe_os_dma_lro_frag(gfp: u32) -> Ptr;
-    fn fe_os_dma_pool_get(pp: Ptr, dma_addr: Ptr, gfp: u32) -> Ptr;
     fn fe_os_dma_pool_put(pool: Ptr, data: Ptr, napi: bool);
     fn fe_os_dma_frag_put(data: Ptr);
     fn fe_os_dma_pool(ring: Ptr) -> Ptr;
@@ -566,32 +564,6 @@ pub(crate) unsafe extern "C" fn mtk_dma_free(eth: Ptr) {
 pub(crate) unsafe extern "C" fn mtk_page_pool_enabled(eth: Ptr) -> bool {
     // SAFETY: valid FE and static SoC profile; helper does not mutate FE.
     unsafe { fe_os_dma_has_pool(eth) }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mtk_max_lro_buf_alloc(gfp: u32) -> Ptr {
-    // SAFETY: ownership of the returned page fragment is transferred to caller.
-    unsafe { fe_os_dma_lro_frag(gfp) }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mtk_page_pool_get_buff(pool: Ptr, addr: Ptr, gfp: u32) -> Ptr {
-    // SAFETY: pool live and allocation serialized by caller; addr points
-    // to aligned writable dma_addr_t.
-    unsafe { fe_os_dma_pool_get(pool, addr, gfp) }
-}
-
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mtk_rx_put_buff(ring: Ptr, p: Ptr, napi: bool) {
-    // SAFETY: caller exclusively owns the fragment from this live ring.
-    unsafe {
-        let pool = fe_os_dma_pool(ring);
-        if pool.is_null() {
-            fe_os_dma_frag_put(p);
-        } else {
-            fe_os_dma_pool_put(pool, p, napi);
-        }
-    }
 }
 
 unsafe extern "C" {

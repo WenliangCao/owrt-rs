@@ -98,9 +98,6 @@ void mtk_tx_unmap(struct mtk_eth *eth, struct mtk_tx_buf *buf, struct xdp_frame_
 int mtk_start_dma(struct mtk_eth *eth);
 bool mtk_stop_dma(struct mtk_eth *eth, u32 glo_cfg);
 void mtk_dma_free(struct mtk_eth *eth);
-void *mtk_max_lro_buf_alloc(gfp_t gfp_mask);
-void *mtk_page_pool_get_buff(struct page_pool *pp, dma_addr_t *dma_addr, gfp_t gfp_mask);
-void mtk_rx_put_buff(struct mtk_rx_ring *ring, void *data, bool napi);
 bool mtk_page_pool_enabled(struct mtk_eth *eth);
 
 const struct mtk_soc_data *fe_os_soc(struct mtk_eth *eth);

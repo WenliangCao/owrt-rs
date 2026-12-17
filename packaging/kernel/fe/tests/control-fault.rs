@@ -64,6 +64,7 @@ struct State {
     qbusy: bool,
     pbusy: bool,
     ppe_pending: bool,
+    recovery_failed: bool,
     ppe_busy: u8,
     stops: [usize; 2],
     mtus: [u32; 2],
@@ -92,6 +93,7 @@ impl Default for State {
             qbusy: false,
             pbusy: false,
             ppe_pending: false,
+            recovery_failed: false,
             ppe_busy: 0,
             stops: [0; 2],
             mtus: [1500; 2],
@@ -283,6 +285,7 @@ abi!(fe_os_active(_: Ptr) -> u8 { state(|s| s.active) });
 abi!(fe_os_set_active(_: Ptr, mask: u8) { state(|s| s.active = mask); record(Event::Active(mask)); });
 abi!(fe_os_retained(_: Ptr) -> bool { state(|s| s.retained) });
 abi!(fe_os_retain(_: Ptr, retain: bool) { state(|s| s.retained = retain); record(Event::Retain(retain)); });
+abi!(fe_os_recovery_failed(_: Ptr) -> bool { state(|s| s.recovery_failed) });
 abi!(fe_os_control_reset(_: Ptr) { record(Event::Reset); });
 abi!(fe_os_mac_id(mac: Ptr) -> u32 { port(mac) as u32 });
 abi!(fe_os_set_ppe(_: Ptr, _: u8) {});
@@ -396,6 +399,22 @@ fn close(n: usize) {
 }
 
 #[test]
+fn manual_open_does_not_bypass_failed_reset_with_no_outstanding_dma() {
+    scenario();
+    state(|s| s.recovery_failed = true);
+    for port in [0, 1] {
+        assert_eq!(open(port), -5);
+        state(|s| {
+            assert!(!s.allocated && !s.irqs && s.active == 0 && s.powered == 0);
+            assert_eq!(std::mem::take(&mut s.trace), vec![Event::Reset]);
+        });
+    }
+    state(|s| s.recovery_failed = false);
+    assert_eq!(open(1), 0);
+    close(1);
+}
+
+#[test]
 fn failed_open_does_not_spend_sibling_ownership() {
     for failed in [Event::Power(1, true), Event::Connect(1)] {
         scenario();
@@ -417,9 +436,9 @@ fn failed_open_does_not_spend_sibling_ownership() {
             &[
                 failed,
                 Event::Link(0, false),
+                Event::Active(0),
                 Event::Queues(0, false),
                 Event::Disconnect(0),
-                Event::Active(0),
                 Event::Irq(false),
                 Event::DmaStop(QDMA),
                 Event::DmaStop(PDMA),

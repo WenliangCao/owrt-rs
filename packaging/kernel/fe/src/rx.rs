@@ -10,7 +10,31 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+// The opaque suffix (notably xdp_rxq_info) remains wholly kernel-owned.
+// Neither this prefix nor padding is ever read wholesale. Only addresses
+// returned by the ABI shim are used; Linux chooses its own ring stride.
 #[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct Prefix {
+    desc: *mut u32,
+    data: *mut Ptr,
+    _physical: u64,
+    frag_size: u16,
+    buf_size: u16,
+    dma_size: u16,
+    _state: u16,
+    cursor: u16,
+    _reserved: [u16; 3],
+    pool: Ptr,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(Prefix, frag_size) == 24);
+    assert!(core::mem::offset_of!(Prefix, cursor) == 32);
+    assert!(core::mem::offset_of!(Prefix, pool) == 40);
+};
+
+#[derive(Clone, Copy)]
 struct Ring {
     ring: Ptr,
     desc: *mut u32,
@@ -35,7 +59,34 @@ struct Config {
     csum_mask: u32,
     addr_mask: u32,
     pool_limit: u32,
-    ring: [MaybeUninit<Ring>; 4],
+    ring: [*mut Prefix; 4],
+}
+
+impl Config {
+    #[inline]
+    unsafe fn view(&self, index: usize) -> Ring {
+        // SAFETY: each index below rings names an initialized RX queue
+        // until the NAPI owner exits. Only it can change the cursor.
+        unsafe {
+            let p = *self.ring.get_unchecked(index);
+            let capacity = (*p).buf_size as u32;
+            Ring {
+                ring: p.cast(),
+                desc: (*p).desc,
+                data: (*p).data,
+                pool: (*p).pool,
+                cursor: &raw mut (*p).cursor,
+                mask: u32::from((*p).dma_size).wrapping_sub(1),
+                capacity,
+                frag_size: (*p).frag_size as u32,
+                arm: if self.schema == 0 {
+                    1 << 30
+                } else {
+                    (capacity & self.length_mask) << self.length_shift
+                },
+            }
+        }
+    }
 }
 
 #[repr(C)]
@@ -192,9 +243,8 @@ unsafe fn receive<const FAST: bool>(napi: Ptr, budget: i32, eth: Ptr, cfg: &Conf
     // SAFETY: caller provides live ring, C state, and unique cursor access.
     unsafe {
         let state = AtomicUsize::from_ptr(cfg.state);
-        let rings = cfg.ring.get_unchecked(..cfg.rings as usize);
         let stride = cfg.stride_words as usize;
-        let first = rings.get_unchecked(0).assume_init_ref();
+        let first = cfg.view(0);
         let mut cursor = *first.cursor as u32;
         let fast_limit = first.capacity.min(cfg.pool_limit);
         'poll: while done < budget {
@@ -209,10 +259,10 @@ unsafe fn receive<const FAST: bool>(napi: Ptr, budget: i32, eth: Ptr, cfg: &Conf
                 (first, idx, desc, ctrl)
             } else {
                 loop {
-                    if n >= rings.len() {
+                    if n >= cfg.rings as usize {
                         break 'poll;
                     }
-                    let ring = rings.get_unchecked(n).assume_init_ref();
+                    let ring = cfg.view(n);
                     let idx = ((*ring.cursor as u32 + 1) & ring.mask) as usize;
                     let desc = ring.desc.add(idx * stride);
                     let ctrl = desc.add(1).read_volatile();
@@ -243,7 +293,7 @@ unsafe fn receive<const FAST: bool>(napi: Ptr, budget: i32, eth: Ptr, cfg: &Conf
                 };
                 if length > max || length < 14 {
                     fe_os_rx_drop(dev);
-                } else if let Some(buffer) = replacement::<FAST>(eth, ring) {
+                } else if let Some(buffer) = replacement::<FAST>(eth, &ring) {
                     let data = *ring.data.add(idx);
                     let skb = if FAST || !ring.pool.is_null() {
                         fe_os_rx_pool_ingest(eth, ring.ring, data, length, dev, &mut redirects)
@@ -327,7 +377,7 @@ pub(crate) unsafe extern "C" fn mtk_poll_rx(napi: Ptr, budget: i32, eth: Ptr) ->
         if cfg.rings == 1
             && cfg.schema == 2
             && cfg.addr_mask == 0
-            && !cfg.ring.get_unchecked(0).assume_init_ref().pool.is_null()
+            && !(*cfg.ring[0]).pool.is_null()
         {
             receive::<true>(napi, budget, eth, cfg)
         } else {

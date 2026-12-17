@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Linux ABI and hardware access for the Rust PDMA consumer. */
 #include "fe.h"
+#include "dma.h"
 #include "rx.h"
 #include <linux/bitfield.h>
 #include <linux/filter.h>
@@ -14,10 +15,20 @@ static_assert(XDP_ABORTED == 0 && XDP_DROP == 1 && XDP_PASS == 2 &&
 	      XDP_TX == 3 && XDP_REDIRECT == 4);
 static_assert(ETH_HLEN == 14);
 static_assert(MTK_MAX_RX_RING_NUM <= 32);
-static_assert(sizeof(struct fe_rx_config) == 288);
+static_assert(sizeof(struct fe_rx_config) == 96);
 static_assert(offsetof(struct fe_rx_config, ring) == 64);
 static_assert(sizeof(struct fe_rx_buffer) == 16);
-static_assert(sizeof(struct fe_rx_ring_view) == 56);
+/* Raw field reads only: do not copy the XDP queue or form an exclusive
+ * reference to a live ring. Keep in step with Prefix in src/rx.rs.
+ */
+static_assert(offsetof(struct mtk_rx_ring, dma) == 0);
+static_assert(offsetof(struct mtk_rx_ring, data) == 8);
+static_assert(offsetof(struct mtk_rx_ring, frag_size) == 24);
+static_assert(offsetof(struct mtk_rx_ring, buf_size) == 26);
+static_assert(offsetof(struct mtk_rx_ring, dma_size) == 28);
+static_assert(offsetof(struct mtk_rx_ring, calc_idx) == 32);
+static_assert(offsetof(struct mtk_rx_ring, page_pool) == 40);
+static_assert(RX_DMA_LSO == BIT(30));
 static_assert(sizeof(struct fe_rx_packet) == 8);
 
 /* The Rust decoder consumes these hardware words directly. Reject any
@@ -58,29 +69,14 @@ void fe_os_rx_config(struct mtk_eth *eth, struct fe_rx_config *cfg)
 	if (MTK_HAS_CAPS(eth->soc->caps, MTK_36BIT_DMA))
 		cfg->addr_mask = RX_DMA_ADDR64_MASK;
 #endif
-	for (i = 0; i < cfg->rings; ++i) {
-		struct mtk_rx_ring *r = &eth->rx_ring[i];
-		struct fe_rx_ring_view *out = &cfg->ring[i];
-
-		*out = (struct fe_rx_ring_view) {
-			.ring = r,
-			.desc = r->dma,
-			.data = r->data,
-			.pool = r->page_pool,
-			.cursor = &r->calc_idx,
-			.mask = r->dma_size - 1,
-			.capacity = r->buf_size,
-			.frag_size = r->frag_size,
-			.arm = cfg->schema == FE_RX_LEGACY ? RX_DMA_LSO :
-			       RX_DMA_PREP_PLEN0(r->buf_size),
-		};
-	}
+	for (i = 0; i < ARRAY_SIZE(cfg->ring); ++i)
+		cfg->ring[i] = &eth->rx_ring[i];
 }
 
 struct fe_rx_buffer fe_os_rx_pool_alloc(struct page_pool *pp)
 {
 	dma_addr_t dma;
-	void *data = mtk_page_pool_get_buff(pp, &dma, GFP_ATOMIC);
+	void *data = fe_os_dma_pool_get(pp, &dma, GFP_ATOMIC);
 
 	return (struct fe_rx_buffer) { data, data ? dma : 0 };
 }
@@ -88,7 +84,7 @@ struct fe_rx_buffer fe_os_rx_pool_alloc(struct page_pool *pp)
 void *fe_os_rx_frag_alloc(u32 size)
 {
 	return size <= PAGE_SIZE ? napi_alloc_frag(size) :
-				   mtk_max_lro_buf_alloc(GFP_ATOMIC);
+				   fe_os_dma_lro_frag(GFP_ATOMIC);
 }
 
 bool fe_os_rx_map(struct mtk_eth *eth, void *data, u32 len, u64 *out)

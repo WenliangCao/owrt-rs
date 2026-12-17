@@ -138,11 +138,11 @@ unsafe extern "C" {
     fn fe_os_tx_cursor(eth: Ptr, qdma: bool) -> u32;
     fn fe_os_tx_set_cursor(eth: Ptr, qdma: bool, value: u32);
     fn fe_os_tx_reclaim(eth: Ptr, desc: Ptr);
-    fn fe_os_tx_complete(eth: Ptr, skb: Ptr, mac: u32, bytes: *mut u32) -> Ptr;
+    fn fe_os_tx_complete(eth: Ptr, skb: Ptr, mac: u32) -> Completion;
     fn fe_os_tx_bql(q: Ptr, count: u32, bytes: u32);
     fn fe_os_tx_dim(eth: Ptr);
     fn fe_os_tx_netdev(eth: Ptr, index: u32) -> Ptr;
-    fn fe_os_tx_stopped(dev: Ptr) -> bool;
+    fn fe_os_tx_stopped_mask(eth: Ptr) -> u32;
     fn fe_os_tx_wake(dev: Ptr);
 }
 
@@ -625,6 +625,47 @@ unsafe fn submit_skb(
     }
 }
 
+// xmit_more only promises another attempt, not another successful map.
+// A stop, BUSY or failed last packet must publish any earlier deferrals.
+// SAFETY: the producer holds page_lock and next_free denotes the head
+// after the last *committed* packet. Every commit included its wmb().
+#[cold]
+unsafe fn drain(eth: Ptr, r: &Ring) {
+    unsafe {
+        if r.qdma != 0 {
+            if let Some(next) = r.pointer_index(fe_os_tx_next(eth)) {
+                mtk_w32(eth, (r.physical as u32).wrapping_add(next.0 << r.shift), r.ctx);
+            }
+        }
+    }
+}
+
+#[cold]
+unsafe fn drop_and_drain(eth: Ptr, ndev: Ptr, skb: Ptr, r: &Ring) {
+    // SAFETY: packet wasn't submitted. Transaction rollback completed
+    // before entry. Do not depend on another xmit to ring the doorbell.
+    unsafe {
+        drain(eth, r);
+        fe_os_tx_drop(ndev, skb);
+    }
+}
+
+#[cold]
+unsafe fn stop_and_recheck(eth: Ptr, ndev: Ptr, r: &Ring, watermark: u32) -> bool {
+    // SAFETY: page_lock excludes all other producers. Completion can
+    // return credits concurrently; the stop helper has a full barrier
+    // paired with completion's barrier before its stopped-bit test.
+    unsafe {
+        fe_os_tx_stop(ndev);
+        drain(eth, r);
+        if fe_os_tx_space(eth) > watermark {
+            fe_os_tx_wake(ndev);
+            return false;
+        }
+    }
+    true
+}
+
 // Keep protocol-specific GSO and scatter/gather processing out of the
 // common submit function's register allocation and stack frame.
 #[inline(never)]
@@ -642,14 +683,14 @@ unsafe fn submit_skb_list(mut skb: Ptr, ndev: Ptr, dev: &Dev, r: &Ring, p: Packe
                     || p.head <= header);
             if small || invalid_fraglist {
                 if !fe_os_tx_segment(ndev, &mut skb) {
-                    fe_os_tx_drop(ndev, skb);
+                    drop_and_drain(dev.eth, ndev, skb, r);
                     return;
                 }
             } else if p.flags & FRAGLIST == 0 && p.flags & TCP != 0 {
                 tso = true;
                 if !fe_os_tx_mss(skb) {
                     fe_os_tx_gso_log(dev.eth, ndev);
-                    fe_os_tx_drop(ndev, skb);
+                    drop_and_drain(dev.eth, ndev, skb, r);
                     return;
                 }
             }
@@ -662,7 +703,7 @@ unsafe fn submit_skb_list(mut skb: Ptr, ndev: Ptr, dev: &Dev, r: &Ring, p: Packe
             if (need_linear && !fe_os_tx_linearize(skb))
                 || submit_skb(skb, ndev, dev, r, tso, header).is_none()
             {
-                fe_os_tx_drop(ndev, skb);
+                drop_and_drain(dev.eth, ndev, skb, r);
             }
             skb = next;
         }
@@ -704,37 +745,34 @@ pub(crate) unsafe extern "C" fn mtk_start_xmit(mut skb: Ptr, ndev: Ptr) -> i32 {
             p.count + 1
         } else {
             let Some((required, _)) = inspect(skb, &r, 0, false) else {
-                drop(guard);
-                fe_os_tx_drop(ndev, skb);
+                drop_and_drain(dev.eth, ndev, skb, &r);
                 return 0;
             };
             required
         };
-        if fe_os_tx_space(dev.eth) <= required {
-            fe_os_tx_stop(ndev);
+        if fe_os_tx_space(dev.eth) <= required
+            && stop_and_recheck(dev.eth, ndev, &r, required)
+        {
             fe_os_tx_full_log(dev.eth, ndev);
             return 16;
         }
         if p.flags & VLAN != 0 && fe_os_tx_vlan_needs_push(skb) {
             skb = fe_os_tx_vlan_push(skb);
             if skb.is_null() {
-                fe_os_tx_drop(ndev, skb);
+                drop_and_drain(dev.eth, ndev, skb, &r);
                 return 0;
             }
             p = packet(skb);
         }
         if linear_eligible(p, &r) {
             if submit_linear(skb, ndev, &dev, &r, p).is_none() {
-                fe_os_tx_drop(ndev, skb);
+                drop_and_drain(dev.eth, ndev, skb, &r);
             }
-            if fe_os_tx_space(dev.eth) <= r.threshold {
-                fe_os_tx_stop(ndev);
-            }
-            return 0;
+        } else {
+            submit_skb_list(skb, ndev, &dev, &r, p);
         }
-        submit_skb_list(skb, ndev, &dev, &r, p);
         if fe_os_tx_space(dev.eth) <= r.threshold {
-            fe_os_tx_stop(ndev);
+            stop_and_recheck(dev.eth, ndev, &r, r.threshold);
         }
         0
     }
@@ -872,18 +910,21 @@ unsafe fn unmap(eth: Ptr, buf: *mut Slot, bulk: Ptr, napi: bool) {
     }
 }
 
+#[repr(C)]
+struct Completion {
+    queue: Ptr,
+    bytes: u32,
+}
+
 struct Completions {
     queue: Ptr,
     packets: u32,
     bytes: u32,
-    total_skb: i32,
 }
 impl Completions {
     unsafe fn push(&mut self, eth: Ptr, skb: Ptr, mac: u32) {
         unsafe {
-            let mut bytes = 0;
-            let q = fe_os_tx_complete(eth, skb, mac, &mut bytes);
-            self.total_skb += 1;
+            let Completion { queue: q, bytes } = fe_os_tx_complete(eth, skb, mac);
             if q.is_null() {
                 return;
             }
@@ -928,11 +969,11 @@ pub(crate) unsafe extern "C" fn mtk_poll_tx(eth: Ptr, mut budget: i32) -> i32 {
         let qdma = r.qdma != 0;
         let producer = mtk_r32(eth, r.drx);
         let mut cursor = fe_os_tx_cursor(eth, qdma);
+        let initial_budget = budget;
         let mut completion = Completions {
             queue: null_mut(),
             packets: 0,
             bytes: 0,
-            total_skb: 0,
         };
         let mut bulk = Bulk([MaybeUninit::uninit(); 256]);
         let bulk_ptr = (&mut bulk as *mut Bulk).cast::<c_void>();
@@ -996,22 +1037,24 @@ pub(crate) unsafe extern "C" fn mtk_poll_tx(eth: Ptr, mut budget: i32) -> i32 {
         completion.flush();
         fe_os_tx_dim(eth);
         if fe_os_tx_space(eth) > r.threshold {
-            let devs = [
-                fe_os_tx_netdev(eth, 0),
-                fe_os_tx_netdev(eth, 1),
-                fe_os_tx_netdev(eth, 2),
-            ];
-            if devs
-                .iter()
-                .copied()
-                .any(|d| !d.is_null() && fe_os_tx_stopped(d))
-            {
-                for d in devs.into_iter().filter(|d| !d.is_null()) {
-                    fe_os_tx_wake(d);
+            let halted = fe_os_tx_stopped_mask(eth);
+            if halted != 0 {
+                // Only contend with TX submission on the uncommon wake edge.
+                // Recheck admission under the same lock as the port close.
+                let _guard = Lock::acquire(eth);
+                if fe_os_tx_space(eth) > r.threshold {
+                    for i in 0..3 {
+                        if halted & (1 << i) != 0 && fe_os_tx_active(eth, i) {
+                            fe_os_tx_wake(fe_os_tx_netdev(eth, i));
+                        }
+                    }
                 }
             }
         }
-        completion.total_skb
+        // All logical packets consume this poll's budget, even when a
+        // burst contains *only* XDP frames. SKB-only BQL/DIM accounting
+        // must not accidentally complete NAPI with work left behind.
+        initial_budget - budget
     }
 }
 

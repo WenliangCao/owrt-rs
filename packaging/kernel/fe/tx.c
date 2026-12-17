@@ -69,7 +69,12 @@ bool fe_os_tx_active(struct mtk_eth *eth, u32 mac)
 	       !test_bit(MTK_RESETTING, &eth->state);
 }
 u32 fe_os_tx_space(struct mtk_eth *eth) { return atomic_read(&eth->tx_ring.free_count); }
-void fe_os_tx_stop(struct net_device *dev) { netif_tx_stop_all_queues(dev); }
+void fe_os_tx_stop(struct net_device *dev)
+{
+	netif_tx_stop_all_queues(dev);
+	/* Paired with the completion barrier before reading queue state. */
+	smp_mb();
+}
 
 bool fe_os_tx_vlan_needs_push(struct sk_buff *skb)
 {
@@ -311,14 +316,20 @@ void fe_os_tx_reclaim(struct mtk_eth *eth, void *desc)
 	atomic_inc(&eth->tx_ring.free_count);
 }
 
-struct netdev_queue *fe_os_tx_complete(struct mtk_eth *eth, struct sk_buff *skb,
-				       u32 mac, u32 *bytes)
+static_assert(sizeof(struct fe_tx_completion) == 16);
+
+struct fe_tx_completion fe_os_tx_complete(struct mtk_eth *eth, struct sk_buff *skb,
+					 u32 mac)
 {
 	struct net_device *dev = eth->netdev[mac];
-	*bytes = skb->len;
+	u32 bytes = skb->len;
+
 	eth->tx_packets++;
-	eth->tx_bytes += *bytes;
-	return dev ? netdev_get_tx_queue(dev, skb_get_queue_mapping(skb)) : NULL;
+	eth->tx_bytes += bytes;
+	return (struct fe_tx_completion) {
+		.queue = dev ? netdev_get_tx_queue(dev, skb_get_queue_mapping(skb)) : NULL,
+		.bytes = bytes,
+	};
 }
 void fe_os_tx_bql(struct netdev_queue *q, u32 count, u32 bytes)
 {
@@ -329,13 +340,24 @@ void fe_os_tx_dim(struct mtk_eth *eth)
 	struct dim_sample sample = {};
 	dim_update_sample(eth->tx_events, eth->tx_packets, eth->tx_bytes, &sample);
 	net_dim(&eth->tx_dim, sample);
+	/* Publish reclaimed credits before testing any stopped queue. */
+	smp_mb();
 }
 /* NULL until this MAC's net_device has been registered. */
 struct net_device *fe_os_tx_netdev(struct mtk_eth *eth, u32 index)
 {
 	return eth->netdev[index];
 }
-bool fe_os_tx_stopped(struct net_device *dev) { return netif_queue_stopped(dev); }
+u32 fe_os_tx_stopped_mask(struct mtk_eth *eth)
+{
+	u32 mask = 0, active = READ_ONCE(eth->fe_active);
+	int i;
+
+	for (i = 0; i < MTK_MAX_DEVS; i++)
+		if ((active & BIT(i)) && netif_queue_stopped(eth->netdev[i]))
+			mask |= BIT(i);
+	return mask;
+}
 void fe_os_tx_wake(struct net_device *dev) { netif_tx_wake_all_queues(dev); }
 
 static_assert(MTK_MAX_DEVS == 3);

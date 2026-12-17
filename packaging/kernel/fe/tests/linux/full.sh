@@ -39,6 +39,9 @@ build() {
     cp "$k/arch/arm64/boot/Image" "$kind-$mode"
     sha256sum "$kind-$mode"
     "$here/boot.sh" "$kind-$mode" "$kind" | tee "$kind-$mode.log"
+    if [[ $kind == direct && ${FE_PROFILE:-0} == 1 ]]; then
+        "$here/boot.sh" "$kind-$mode" profile "$k/vmlinux"
+    fi
 }
 
 build c plain

@@ -10,7 +10,11 @@ ccflags-y += -DOWRT_RUST_FE
 ifneq ($(wildcard $(src)/wed_rs/wed.mk),)
 ccflags-y += -DFE_WED_HANDSHAKE=1
 else
+ccflags-y += -DOWRT_FE_WED_LEASE
 mtk_eth-y := $(patsubst mtk_wed.o,mtk_wed_fe.o,$(mtk_eth-y))
+mtk_eth-y := $(patsubst mtk_wed_debugfs.o,mtk_wed_debugfs_fe.o,$(mtk_eth-y))
+mtk_eth-y := $(patsubst mtk_ppe_offload.o,mtk_ppe_offload_fe.o,$(mtk_eth-y))
+mtk_eth-y := $(patsubst ppe_rs/tc.o,ppe_rs/tc_fe.o,$(mtk_eth-y))
 endif
 # Only the two hash-locked table allocation translation units see this
 # override, and exactly one is linked. FE, WED and other Linux allocations

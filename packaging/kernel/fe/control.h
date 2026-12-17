@@ -5,6 +5,7 @@ bool fe_os_retained(struct mtk_eth *eth);
 void fe_os_retain(struct mtk_eth *eth, bool retain);
 bool fe_os_ppe_pending(struct mtk_eth *eth);
 void fe_os_ppe_pending_set(struct mtk_eth *eth, bool pending);
+bool fe_os_recovery_failed(struct mtk_eth *eth);
 void fe_os_control_reset(struct mtk_eth *eth);
 u32 fe_os_mac_id(struct mtk_mac *mac);
 void fe_os_set_ppe(struct net_device *dev, u8 index);

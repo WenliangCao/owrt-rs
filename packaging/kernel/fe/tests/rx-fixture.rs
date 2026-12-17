@@ -6,7 +6,7 @@ use super::*;
 struct Model {
     descriptors: [[u32; 64]; 4],
     data: [[Ptr; 8]; 4],
-    cursor: [u16; 4],
+    ring: [Prefix; 4],
     state: usize,
     schema: u32,
     stride: usize,
@@ -34,7 +34,13 @@ impl Default for Model {
         Self {
             descriptors: [[0; 64]; 4],
             data: [[ptr::null_mut(); 8]; 4],
-            cursor: [7; 4],
+            ring: [Prefix {
+                cursor: 7,
+                frag_size: 4096,
+                buf_size: 2048,
+                dma_size: 8,
+                ..Prefix::default()
+            }; 4],
             state: 0,
             schema: 2,
             stride: 4,
@@ -83,20 +89,11 @@ unsafe extern "C" fn config(eth: Ptr, out: *mut Config) {
     unsafe {
         let rings = (*m).rings;
         let ring = core::array::from_fn(|i| {
-            if i >= rings as usize {
-                return MaybeUninit::uninit();
-            }
-            MaybeUninit::new(Ring {
-                ring: eth,
-                desc: (&raw mut (*m).descriptors[i]).cast(),
-                data: (&raw mut (*m).data[i]).cast(),
-                pool: if (*m).streaming { ptr::null_mut() } else { eth },
-                cursor: &raw mut (*m).cursor[i],
-                mask: 7,
-                capacity: 2048,
-                frag_size: 4096,
-                arm: 2048 << 16,
-            })
+            let p = &raw mut (*m).ring[i];
+            (*p).desc = (&raw mut (*m).descriptors[i]).cast();
+            (*p).data = (&raw mut (*m).data[i]).cast();
+            (*p).pool = if (*m).streaming { ptr::null_mut() } else { eth };
+            p
         });
         out.write(Config {
             state: &raw mut (*m).state,
@@ -120,7 +117,7 @@ unsafe extern "C" fn alloc(pool: Ptr) -> Buffer {
     unsafe {
         for i in 0..(*m).rings as usize {
             for j in 0..8 {
-                let n = ((*m).cursor[i] as usize + 1 + j) & 7;
+                let n = ((*m).ring[i].cursor as usize + 1 + j) & 7;
                 let ctrl = (*m).descriptors[i][(*m).stride * n + 1];
                 if ctrl & DONE == 0 {
                     continue;
@@ -234,7 +231,7 @@ unsafe fn publish(eth: Ptr, dirty: u32) {
     unsafe {
         for i in 0..(*m).rings as usize {
             if dirty & (1 << i) != 0 {
-                let idx = (*m).cursor[i] as usize;
+                let idx = (*m).ring[i].cursor as usize;
                 assert_eq!((*m).descriptors[i][idx * (*m).stride + 1] & DONE, 0);
             }
         }
@@ -274,7 +271,7 @@ fn bounded_poll_consumes_real_descriptors_reuses_on_failure_and_batches_doorbell
         (m.dirty, m.drops, m.bytes, m.redirect),
         (0b0101, 3, 100, false)
     );
-    assert_eq!(m.cursor, [2, 7, 0, 7]);
+    assert_eq!(m.ring.map(|x| x.cursor), [2, 7, 0, 7]);
     assert_eq!(m.descriptors[0][1] & 15, 11);
     assert_eq!(m.descriptors[0][5] & 15, 2);
     assert_eq!(m.descriptors[0][9] & 15, 3);
@@ -284,7 +281,7 @@ fn bounded_poll_consumes_real_descriptors_reuses_on_failure_and_batches_doorbell
         (m.dirty, m.redirect, m.done, m.received, m.bytes),
         (0b1100, true, 6, 2, 433)
     );
-    assert_eq!(m.cursor, [2, 7, 1, 0]);
+    assert_eq!(m.ring.map(|x| x.cursor), [2, 7, 1, 0]);
 }
 
 #[test]
@@ -331,7 +328,7 @@ fn single_ring_specialization_carries_cursor_through_wrap_and_executes_xdp() {
         dma32: true,
         ..Model::default()
     };
-    m.cursor[0] = 6;
+    m.ring[0].cursor = 6;
     m.set(0, 7, 100, 0);
     m.set(0, 0, 222, 0);
     m.set(0, 1, 1500, 0);
@@ -340,7 +337,7 @@ fn single_ring_specialization_carries_cursor_through_wrap_and_executes_xdp() {
         (m.dirty, m.done, m.received, m.bytes, m.redirect),
         (1, 3, 2, 1600, true)
     );
-    assert_eq!(m.cursor[0], 1);
+    assert_eq!(m.ring[0].cursor, 1);
     assert_eq!(m.descriptors[0][31 - 2], 2048 << 16);
     assert_eq!(m.descriptors[0][1], 2048 << 16);
     assert_eq!(m.descriptors[0][5], 2048 << 16);

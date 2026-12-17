@@ -100,9 +100,21 @@ struct mtk_eth *fe_os_reset_owner(struct work_struct *work)
 	return container_of(work, struct mtk_eth, pending_work);
 }
 
+void fe_os_recovery_result(struct mtk_eth *eth, int status)
+{
+	ASSERT_RTNL();
+	eth->fe_recovery_failed = status != 0;
+	if (status)
+		dev_err_ratelimited(eth->dev, "FE reset failed (%d); DMA blocked until a successful reset\n", status);
+}
+
 void fe_os_monitor_start(struct mtk_eth *eth)
 {
-	schedule_delayed_work(&eth->reset.monitor_work, MTK_DMA_MONITOR_TIMEOUT);
+	/* cancel_delayed_work_sync joins the monitor before changing the
+	 * recovery latch. Don't poll a partially configured device.
+	 */
+	if (!eth->fe_recovery_failed)
+		schedule_delayed_work(&eth->reset.monitor_work, MTK_DMA_MONITOR_TIMEOUT);
 }
 
 void fe_os_monitor_pause(struct mtk_eth *eth)

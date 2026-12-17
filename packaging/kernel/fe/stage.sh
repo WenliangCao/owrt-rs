@@ -27,6 +27,37 @@ if [[ $profile == stock || $profile == ppe ]]; then
     printf '%s  %s\n' b0f3e13471fe46ce7a94d027824d8ada18d0c27df94008d7e00242a2f4c03e12 "$tmp/consumer.c" | sha256sum --strict -c -
     patch --fuzz=0 --batch -o "$tmp/mtk_wed_fe.c" "$tmp/consumer.c" <"$here/wed-order.patch"
     printf '%s  %s\n' 4b7a877402c89b78d9a52ed41ed5c8264e3fc1b72402455183381cc5126416ec "$tmp/mtk_wed_fe.c" | sha256sum --strict -c -
+    cp mtk_wed_debugfs.c "$tmp/mtk_wed_debugfs_fe.c"
+    cp mtk_ppe_offload.c "$tmp/mtk_ppe_offload_fe.c"
+    if [[ $profile == ppe ]]; then
+        cp ppe_rs/tc.c "$tmp/tc_fe.c"
+        patch --batch --fuzz=0 -d "$tmp" -p1 <"$here/wed-lifetime-ppe.patch"
+        printf '%s  %s\n' 80eeb7b6d4eb9affe94b8b3a1beb366cde27b7b95a2d3c5c52e12dfe2a41b71b "$tmp/tc_fe.c" | sha256sum --strict -c -
+    fi
+    patch --batch --fuzz=0 -d "$tmp" -p1 <"$here/wed-lifetime.patch"
+    (cd "$tmp" && sha256sum --strict -c -) <<'LEASE'
+af30cf85359765fd0bfba53776a59e3b104f5cf4d606c92d667f6fcacce41a2d  mtk_wed_fe.c
+8aba9dc8afd4e6307ef7db32dbd1cca1e60afce906f437920cd8c07ad125b208  mtk_wed_debugfs_fe.c
+22ca5bd885f3528cd1b03990464d074b02c6e71fc573dc330808938c98d9dbb8  mtk_ppe_offload_fe.c
+LEASE
+    # Keep the FOE payload offset and the original C consumer layout.
+    awk '
+    /^struct mtk_flow_entry {/ { flow=1 }
+    flow && /^\tu8 type;$/ { t=$0; flow=0; next }
+    t != "" {
+        if ($0 != "\ts8 wed_index;") exit 1
+        print "#ifdef OWRT_FE_WED_LEASE"
+        print "\ts32 wed_flow_id;"
+        print t
+        print "#else"
+        print t
+        print
+        print "#endif"
+        t=""; n++; next
+    }
+    { print }
+    END { if (n != 1 || t != "") exit 1 }
+    ' mtk_ppe.h >"$tmp/mtk_ppe.h"
 fi
 # Preserve the precise stock debugfs root we own. A later lookup by
 # "ppe0" cannot tell us which provider owns a name collision. The Rust PPE
@@ -66,6 +97,7 @@ awk '
     print "\tbool fe_retained; /* idle not witnessed: do not free or rebind */"
     print "\tbool fe_running; /* gates IRQ rearm during teardown */"
     print "\tbool fe_ppe_pending; /* independent stop witness */"
+    print "\tbool fe_recovery_failed; /* RTNL: no DMA before full reinit */"
     print "#if !defined(OWRT_RUST_PPE) && defined(CONFIG_DEBUG_FS)"
     print "\tstruct dentry *fe_ppe_debug[MTK_MAX_DEVS];"
     print "#endif"
@@ -93,7 +125,18 @@ endif
 endif
 MAKE
 } > "$tmp/Makefile"
-if [[ -f $tmp/mtk_wed_fe.c ]]; then mv -T "$tmp/mtk_wed_fe.c" mtk_wed_fe.c; fi
+if [[ -f $tmp/mtk_wed_fe.c ]]; then
+    for name in mtk_wed_fe.c mtk_wed_debugfs_fe.c mtk_ppe_offload_fe.c; do
+        [[ ! -e $name && ! -L $name ]]
+    done
+    if [[ -f $tmp/tc_fe.c ]]; then
+        [[ ! -e ppe_rs/tc_fe.c && ! -L ppe_rs/tc_fe.c ]]
+        mv -T "$tmp/tc_fe.c" ppe_rs/tc_fe.c
+    fi
+    for name in mtk_wed_fe.c mtk_wed_debugfs_fe.c mtk_ppe_offload_fe.c mtk_ppe.h; do
+        mv -T "$tmp/$name" "$name"
+    done
+fi
 mv -T "$tmp/mtk_ppe_debugfs_fe.c" mtk_ppe_debugfs_fe.c
 mv -T "$tmp/fe_rs" fe_rs
 mv -f "$tmp/mtk_eth_soc.h" mtk_eth_soc.h
