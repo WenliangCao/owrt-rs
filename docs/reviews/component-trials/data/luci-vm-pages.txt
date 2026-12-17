@@ -1,0 +1,74 @@
+# LuCI page text, stock 25.12.6 vs native (#83 7153d300c + d397b28a8), VM, digits and hex normalized
+== network-dhcp: same (194 lines)
+== network-diagnostics: same (40 lines)
+== network-dns: same (284 lines)
+== network-firewall: same (112 lines)
+== network-network: 18 differing lines
+43c43
+< 接收: #.# KB (# 个数据包)
+---
+> 接收: #.# MB (# 个数据包)
+50c50
+< 接收: #.# KB (# 个数据包)
+---
+> 接收: #.# MB (# 个数据包)
+57c57
+< 发送: # B (# 个数据包)
+---
+> 发送: #.# KB (# 个数据包)
+== network-routes: same (63 lines)
+== network-wireless: same (81 lines)
+== status-channel: 6 differing lines
+28c28
+< 已暂停
+---
+> 刷新
+61d60
+< Lo#l Int#r#
+65c64,65
+< -# #Bm	Lo#l Int#r#	#	# MHz	M#st#r	#:#:#:#:#:#
+---
+> 
+> 正在扫描无线网络…
+== status-logs: same (75 lines)
+== status-nftables: 4 differing lines
+171,172c171,172
+< #.# KB
+< 匹配规则的流量：# P#k#ts, #.# KByt#s
+---
+> # B
+> 匹配规则的流量：# P#k#ts, # Byt#s
+== status-overview: 1 differing lines
+185a186
+> 噪声: -#.# #Bm
+== status-processes: 49 differing lines
+76,80d75
+< #	root	[kwork#r/#:#-#v#]	#%	#%	
+< 挂起
+< 关闭
+< 强制关闭
+< 
+86c81
+< #	root	[kwork#r/u#:#-#v]	#%	#%	
+---
+> #	root	[kwork#r/#:#-#v#]	#%	#%	
+146c141
+< #	root	[kwork#r/#:#H-k#]	#%	#%	
+== status-realtime: 5 differing lines
+39a40,42
+> #.#
+> #.#
+> #.#
+43c46
+< -
+---
+> （最近 # 分钟信息，每 # 秒刷新）
+== status-routes: same (66 lines)
+== system-admin: same (44 lines)
+== system-asu: same (45 lines)
+== system-crontab: same (37 lines)
+== system-flash: same (55 lines)
+== system-packages: same (59 lines)
+== system-reboot: same (37 lines)
+== system-startup: same (232 lines)
+== system-system: same (547 lines)

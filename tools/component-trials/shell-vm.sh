@@ -4,10 +4,11 @@
 # disk layout and network as fstools-vm.sh (SquashFS + ext4 tail, WAN by
 # QEMU DHCP, LAN bridge, two hwsim radios); firewall and nft modules are on.
 #   shell-vm.sh build WORK SRC [NAME]   SRC = checkout of the integration
-#                                branch; builds owrt-init, system-rs and procd
+#                                branch; builds owrt-init, system-rs, procd and,
+#                                if SRC has components/luci, LuCI and rpcd-rs
 #                                there into WORK/NAME.sq (default native)
 #   shell-vm.sh run WORK VER CASE   VER stock or a built NAME,
-#                                CASE boot|upgrade|powercut|probe|hookenv
+#                                CASE boot|upgrade|powercut|probe|hookenv|web
 # Results in WORK/sh/VER-CASE/{log,console.N,N.state,ops.N}.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); cmd=$1 W=$(realpath -m "$2"); shift 2
@@ -40,6 +41,19 @@ build() {
 	# Installed files are root's; owrt-init refuses descriptors anyone else owns.
 	# Directories keep the image's own owner and mode (tar --no-overwrite-dir).
 	sudo chown -R 0:0 overlay; sudo chmod -R go-w overlay
+	# LuCI candidate (#83) when SRC has it: CGI + browser Wasm staged by its own
+	# example, and the rpcd that carries its RPC methods (default features).
+	local luci= rpcd= wasm
+	if [ -d "$src/components/luci" ]; then
+		luci=$(elf "$src" luci luci-rs); rpcd=$(elf "$src" rpcd rpcd-rs)
+		(cd "$src" && . ~/.cargo/env && export RUSTUP_TOOLCHAIN=1.100.1 && sh tools/cargo.sh build -q --locked --release --target wasm32-unknown-unknown --manifest-path components/luci/browser/Cargo.toml >&2)
+		wasm=$src/components/luci/browser/target/wasm32-unknown-unknown/release/owrt_luci_browser.wasm
+		rm -rf bindings; ~/tools/wasm-bindgen-0.2.130/bin/wasm-bindgen --target web --no-typescript --out-dir bindings --out-name luci "$wasm"
+		sudo rm -rf luci-overlay; (cd "$src" && . ~/.cargo/env && export RUSTUP_TOOLCHAIN=1.100.1 && sh tools/cargo.sh run -q --locked --manifest-path components/luci/Cargo.toml --example stage -- "$W/pristine" "$luci" "$W/bindings" "$W/luci-overlay")
+		sudo chown -R 0:0 luci-overlay; sudo chmod -R go-w luci-overlay
+		sha256sum "$luci" "$rpcd" "$wasm" | sed "s#$src/##" >> build.txt; sha256sum bindings/* >> build.txt
+		echo "luci stage: $(sudo find luci-overlay -type f | wc -l) files" >> build.txt
+	fi
 	# Shared VM root: armsr modules for what v0.4.1 loads (minus radio hardware) plus hwsim.
 	sudo rm -rf root; sudo cp -a pristine root; sudo mkdir -p root/km root/kx
 	local m=$b/kmods/6.12.112-1-67e205f26d0458c4d12f1fd315216398
@@ -86,6 +100,10 @@ build() {
 			sudo install -m755 "$sys" "$r/usr/libexec/system-rs"
 			for f in bin/ipcalc.sh lib/netifd/dhcp-get-server.sh sbin/ifstatus sbin/devstatus sbin/ifup; do sudo ln -sf /usr/libexec/system-rs "$r/$f"; done
 			sudo install -m755 "$procd" "$r/sbin/procd"
+			if [ -n "$luci" ]; then
+				sudo tar -C luci-overlay -c . | sudo tar -C "$r" -x --no-overwrite-dir
+				sudo install -m755 "$rpcd" "$r/sbin/rpcd"
+			fi
 		fi
 		sudo mksquashfs "$r" "$W/$v.sq" -comp xz -b 256k -noappend -no-progress -quiet > /dev/null; sudo chown "$(id -u)" "$W/$v.sq"; sudo rm -rf "$r"
 		echo "$v $(stat -c %s "$W/$v.sq") B" >> build.txt
@@ -103,7 +121,7 @@ boot() {
 	asm "$1"; log "power on with $1"
 	qemu-system-aarch64 -M virt -cpu cortex-a53,cntfrq=13000000 -accel tcg,thread=multi -smp 2 -m 512 -display none -serial "file:$D/console.$((++NB))" -daemonize -pidfile "$D/pid" \
 		-kernel "$W/kernel" -append "root=/dev/vda rootfstype=squashfs rootwait console=ttyAMA0" -drive "file=$D/disk,format=raw,if=none,id=d" -device virtio-blk-pci,drive=d \
-		-netdev user,id=w -device virtio-net-pci,netdev=w -netdev "user,id=l,net=192.168.77.0/24,host=192.168.77.2,hostfwd=tcp:127.0.0.1:$P-192.168.77.1:22" -device virtio-net-pci,netdev=l
+		-netdev user,id=w -device virtio-net-pci,netdev=w -netdev "user,id=l,net=192.168.77.0/24,host=192.168.77.2,hostfwd=tcp:127.0.0.1:$P-192.168.77.1:22,hostfwd=tcp:127.0.0.1:$((P + 1000))-192.168.77.1:80" -device virtio-net-pci,netdev=l
 	T0=$(date +%s)
 }
 up() { # new boot, WAN up and both radios up
@@ -197,6 +215,8 @@ run() {
 		grep -n script /rom/sbin/hotplug-call 2>/dev/null | head -3
 		X
 		cat "$D/hookenv" | tee -a "$D/log"; off ;;
+	web) # boot and keep running for an interactive browser session on port P+1000
+		boot $ver; up; sleep 20; log "web on 127.0.0.1:$((P + 1000)), ssh on $P; stop with: kill \$(cat $D/pid)"; trap - EXIT ;;
 	*) exit 2 ;;
 	esac
 	log done
