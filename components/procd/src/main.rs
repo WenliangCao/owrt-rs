@@ -294,7 +294,10 @@ impl Procd {
             return;
         };
         if inst.reload_signal != 0 {
-            proc::signal(pid.as_raw_pid(), inst.reload_signal);
+            let (pid, sig) = (pid.as_raw_pid(), inst.reload_signal);
+            if !self.hold_notice(svc, name, pid, sig) {
+                proc::signal(pid, sig);
+            }
             return;
         }
         inst.state = Run::Restarting(pid);
@@ -327,6 +330,7 @@ impl Procd {
         inst.log_out = None;
         inst.log_err = None;
         inst.watchdog_deadline = None;
+        inst.held_signals.clear();
 
         let mut event: Option<&'static str> = None;
 
@@ -449,9 +453,9 @@ impl Procd {
     /// descriptors. The C's uloop only wakes for armed timers.
     fn next_tick_ms(&self) -> i32 {
         let pending = self.services.values().any(|s| {
-            s.instances
-                .values()
-                .any(|i| i.deadline.is_some() || i.watchdog_deadline.is_some())
+            s.instances.values().any(|i| {
+                i.deadline.is_some() || i.watchdog_deadline.is_some() || !i.held_signals.is_empty()
+            })
         }) || !self.triggers.pending.is_empty()
             || !self.rc.jobs.is_empty()
             || !self.serial.jobs.is_empty()
@@ -1840,6 +1844,7 @@ impl Procd {
         self.pump_logs();
         self.reap();
         self.fire_timeouts();
+        self.pump_held_signals();
         self.pump_triggers();
         self.pump_pid1();
         self.rc.pump(self.now_ms());
@@ -2433,10 +2438,65 @@ impl Procd {
             .map(|(iname, i)| (iname.clone(), i.state.pid()))
             .collect();
         let mut rv = status::OK;
-        for (_, pid) in targets {
+        for (iname, pid) in targets {
+            if self.hold_notice(&name, &iname, pid, sig) {
+                // The process exists; it gets the signal once it can take it.
+                rv = status::OK;
+                continue;
+            }
             rv = proc::signal_status(pid, sig);
         }
         rv
+    }
+
+    /// Queue a notice for a child that cannot receive it yet (see
+    /// `notice_readiness`): it would otherwise die of the default action
+    /// right after a restart and come back only after the respawn delay.
+    /// Returns false when the signal should be sent now.
+    fn hold_notice(&mut self, svc: &str, name: &str, pid: i32, sig: i32) -> bool {
+        use owrt_platform::procd::process::{is_notice, notice_readiness, Notice};
+        if pid <= 0 || !is_notice(sig) || notice_readiness(pid, sig) != Notice::Hold {
+            return false;
+        }
+        let Some(inst) = self
+            .services
+            .get_mut(svc)
+            .and_then(|s| s.instances.get_mut(name))
+        else {
+            return false;
+        };
+        // Like pending kernel signals, one of each kind is enough.
+        if !inst.held_signals.contains(&(pid, sig)) {
+            inst.held_signals.push((pid, sig));
+        }
+        true
+    }
+
+    /// Deliver held notices whose child can now take them; drop those whose
+    /// child has gone or been replaced.
+    fn pump_held_signals(&mut self) {
+        use owrt_platform::procd::process::{notice_readiness, Notice};
+        for s in self.services.values_mut() {
+            for inst in s.instances.values_mut() {
+                if inst.held_signals.is_empty() {
+                    continue;
+                }
+                let current = inst.state.pid();
+                inst.held_signals.retain(|&(pid, sig)| {
+                    if pid != current {
+                        return false;
+                    }
+                    match notice_readiness(pid, sig) {
+                        Notice::Hold => true,
+                        Notice::Deliver => {
+                            proc::signal(pid, sig);
+                            false
+                        }
+                        Notice::Gone => false,
+                    }
+                });
+            }
+        }
     }
 }
 

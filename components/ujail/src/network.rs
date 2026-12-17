@@ -373,7 +373,13 @@ impl Network {
         b.msg_close(instances);
         b
     }
-    pub fn start(&mut self, host: &mut Connection, pid: i32, signals: &Signals) -> Result<()> {
+    pub fn start(
+        &mut self,
+        host: &mut Connection,
+        pid: i32,
+        signals: &Signals,
+        held: &mut Vec<i32>,
+    ) -> Result<()> {
         let subscriber = host.add_anonymous_object(3000)?;
         let service = host.lookup_id("service", 3000)?;
         host.subscribe(subscriber, service, 3000)?;
@@ -407,6 +413,7 @@ impl Network {
                         if signal == 17 || crate::supervisor::cancels_setup(signal) {
                             return Err(io::ErrorKind::Interrupted.into());
                         }
+                        crate::supervisor::hold(held, signal);
                     }
                 }
                 Err(e) => return Err(e),
