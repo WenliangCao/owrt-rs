@@ -1,0 +1,68 @@
+{
+  "H": {
+    "c": {
+      "fit_sha256": "45a4cb4682f1c47b0c6ad01a3f7cd6dd050421d40b66def2222fbc77033b3b96",
+      "rootfs": 5052906,
+      "rootfs_sha256": "4267a4b79e110aea85fb09646b22458e4e515cd4e41de0e512cab773dfc7ccd7",
+      "sysupgrade": 9359648,
+      "sysupgrade_sha256": "1a8065109806db1f3b22048d1efb33373557e41150f6258fb7ffc7d9688f2b3a"
+    },
+    "rust": {
+      "fit_sha256": "1aacda09c534b0bd6b81d39394b124186a9a0d84585f97d462b15ba28d4a1264",
+      "rootfs": 5052926,
+      "rootfs_sha256": "72f0c1743fe823162125dd4b60c077ecb85c2584d2b3046bf9eb36df4025aea1",
+      "sysupgrade": 9369888,
+      "sysupgrade_sha256": "ac3d6b3ac71094ff64e4e49b0de6b363bc3563c84a633dee1499ae1668316397"
+    },
+    "rust_minus_c_bytes": {
+      "rootfs": 20,
+      "sysupgrade": 10240
+    },
+    "same": {
+      "additional_script_records": 56,
+      "changed_payloads": 21,
+      "explicit": 39,
+      "installed": 159,
+      "lab_control_apk_sha256": null,
+      "mt76_owner": "kmod-mt76-core",
+      "owned_files": 168,
+      "payload_sha256": "b3bde89f2898846e966128f27e0bfe38b2421c2e9eca8525401db57d0f97229f",
+      "public_kmod_feed_matches": false,
+      "records": 1221,
+      "verified": 56
+    }
+  },
+  "V": {
+    "c": {
+      "fit_sha256": "45a4cb4682f1c47b0c6ad01a3f7cd6dd050421d40b66def2222fbc77033b3b96",
+      "rootfs": 10205884,
+      "rootfs_sha256": "76442d8c367a0aeea9a9dded4f153c33eca20785e1bbd2259cae5d209e408632",
+      "sysupgrade": 14510368,
+      "sysupgrade_sha256": "3cfd323c2685b259908dddd7e06422ed475d7623ea7c48fadc9f037f494970d3"
+    },
+    "rust": {
+      "fit_sha256": "1aacda09c534b0bd6b81d39394b124186a9a0d84585f97d462b15ba28d4a1264",
+      "rootfs": 10205940,
+      "rootfs_sha256": "41fb9f542db4edc38f3973e1c3d4e5b4f0210332041ca177d863fe5440402c20",
+      "sysupgrade": 14520608,
+      "sysupgrade_sha256": "9de7666d23dcec3bcb95059e4540f093d0628da8a6d1b02e3b1ea16459c0da63"
+    },
+    "rust_minus_c_bytes": {
+      "rootfs": 56,
+      "sysupgrade": 10240
+    },
+    "same": {
+      "additional_script_records": 56,
+      "changed_payloads": 21,
+      "explicit": 39,
+      "installed": 165,
+      "lab_control_apk_sha256": "018d4480875da34d5fdf67946ebf796b42a7b60a9882ab2cbd4e18f3e73819dd",
+      "mt76_owner": "kmod-mt76-core",
+      "owned_files": 168,
+      "payload_sha256": "ed947413cf440800cd8b76c598363d12bb28aa11313e5e72a2979788354aec7b",
+      "public_kmod_feed_matches": false,
+      "records": 1293,
+      "verified": 56
+    }
+  }
+}

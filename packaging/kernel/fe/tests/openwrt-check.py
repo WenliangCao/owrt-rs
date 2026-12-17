@@ -217,7 +217,9 @@ def compare_file(source, h, v):
         require(sha(source) == sha(h) == sha(v), str(source))
 
 
-def packaged_files(stage, directories):
+def packaged_files(stage, directories, name=None):
+    if name is None:
+        name = stage.name
     paths = []
     for directory in directories:
         for f in directory.get("files", []):
@@ -230,10 +232,10 @@ def packaged_files(stage, directories):
                 target = stat.S_IFLNK.to_bytes(2, "little") + os.fsencode(source.readlink())
                 require(f["target"] == target.hex(), str(source))
             paths.append(rel)
-    manifest = Path("lib/apk/packages") / (stage.name + ".list")
+    manifest = Path("lib/apk/packages") / (name + ".list")
     listed = (stage / manifest).read_text().splitlines()
     expected = [manifest] + [Path(p.removeprefix("/")) for p in listed]
-    require(sorted(paths) == sorted(expected), stage.name + " APK files vs manifest")
+    require(sorted(paths) == sorted(expected), name + " APK files vs manifest")
     return paths
 
 

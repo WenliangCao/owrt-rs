@@ -83,3 +83,57 @@ only the board firmware and license inputs, runs OpenWrt's unmodified
 package install rules and verifies the resulting two APKs. It checks all
 three firmware payloads against the extracted archive and each public
 image. It does not rebuild or load proprietary firmware.
+
+## Disposable offline image rehearsal (not a release)
+
+Run this **after** the paired builds and firmware lane above. The
+commands below assume both build trees are available. For sequential
+builds, run the firmware lane first, capture both the kernel and image
+records for one arm before retiring its tree and repeat for the other.
+Only the comparison steps need records from both arms.
+
+```sh
+set -eu
+python3 -B tests/openwrt-pair.py compare "$D/c-proof" "$D/rust-proof" >"$D/kernels.json"
+for mode in c rust; do
+    python3 -B tests/openwrt-image.py record "$mode" "$D/$mode" "$D/firmware" >"$D/$mode.json"
+done
+python3 -B tests/openwrt-image.py compare "$D/kernels.json" "$D/c.json" "$D/rust.json"
+```
+
+Each record starts separately from the hash-locked official (H) and
+v0.4.1 (V) public roots. Only the selected kmods, kernel marker and
+two firmware packages enter a temporary APK index. This index contains
+only our own verified, unsigned local products. The SDK resolver is
+offline with no configured repository, cache, hook or package script.
+It must satisfy the original explicit world, changing only the kernel
+version and (on V) the lab bundle pin described below. The test rechecks
+all installed package IDs and dependencies for those replacements,
+the stored package scripts and every owned file. No other package or
+path may disappear.
+
+V has a priority-100 `owrt-control-plane` replacement for `mt76.ko`.
+A new kmod package record alone does **not** make its bytes win. Both FE
+arms already build mt76 with the same 910 patch. In the temporary V
+copy only, first repackage the pinned control files at a distinct lab
+version without that redundant override, retaining the pinned kmod
+dependency, userspace and recovery material. Check the revised file list,
+manifest and world pin. Require the module to come from the matched
+`kmod-mt76-core`, its only final owner. No force-overwrite, release
+recipe change or handoff on a device is involved.
+
+The SDK compresses each resulting tree; OpenWrt's source scripts then
+assemble a temporary sysupgrade container. Read back the FIT, board marker,
+metadata and the complete filesystem (paths, types, modes, contents and
+symlink targets). The sole special file, dev/console, is represented with
+a SquashFS pseudo definition, never created on the host. The public
+images have all-root ownership and no hard links. Temporary images are
+discarded. The JSONs compare the two arms under the same public userspace;
+the common payload digest excludes only the APK database, script
+archive and world file. Those are checked separately against each
+arm’s actual package IDs. Timestamps are not a payload identity test.
+
+This is not a full userspace rebuild. Do not deploy the rehearsal:
+it retains the original public kmod feed (not this ABI), skips post-install
+scripts and intentionally performs no release signing or device checks.
+The private index is never published or written into the target.
