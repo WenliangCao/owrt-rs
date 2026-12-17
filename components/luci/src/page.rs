@@ -13,6 +13,23 @@ use std::io::Read as _;
 
 pub use crate::html::escape;
 
+/// The browser assets carry no version in their names and the server
+/// sends no cache headers, so a browser may keep running an old frontend
+/// after an upgrade. Their size and mtime change with every staged build.
+fn asset_version() -> String {
+    std::fs::metadata("/www/luci-static/rs/luci_bg.wasm")
+        .ok()
+        .and_then(|m| {
+            let secs = m
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            Some(format!("{:x}-{:x}", m.len(), secs.as_secs()))
+        })
+        .unwrap_or_else(|| VERSION.to_owned())
+}
+
 pub struct Page<'a> {
     pub requested_path: &'a str,
     pub lang: &'a Catalog,
@@ -36,6 +53,7 @@ impl Page<'_> {
             format!("{host} | {}", self.t(title))
         };
         let path = escape(&path.replace('/', "-"));
+        let asset = asset_version();
         format!(
             r#"<!DOCTYPE html>
 <html lang="{lang}"{dark}>
@@ -46,10 +64,10 @@ impl Page<'_> {
 <meta name="darkreader-lock">
 <link rel="stylesheet" href="{media}/cascade.css?v={VERSION}">
 <link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="{media}/mobile.css?v={VERSION}">
-<link rel="stylesheet" media="(prefers-color-scheme: dark)" href="/luci-static/rs/auto.css">
+<link rel="stylesheet" media="(prefers-color-scheme: dark)" href="/luci-static/rs/auto.css?v={asset}">
 <link rel="icon" href="{media}/logo_48.png" sizes="48x48">
 <link rel="icon" href="{media}/logo.svg" sizes="any">
-<script type="module">import boot from '/luci-static/rs/luci.js'; await boot();</script>
+<script type="module">import boot from '/luci-static/rs/luci.js?v={asset}'; await boot({{module_or_path: '/luci-static/rs/luci_bg.wasm?v={asset}'}});</script>
 </head>
 <body class="lang_{lang} {class}" data-page="{path}">"#
         )
