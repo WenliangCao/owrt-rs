@@ -271,6 +271,15 @@ fn install_overview(target: &Element, incoming: &Element) -> Result<(), JsValue>
         }
     }
     refresh_dom(incoming, |key| hidden.iter().any(|title| title == key))?;
+    // Upstream fades sections in once, on first render. A refresh that
+    // inserts new section nodes would replay the theme's fade-in on every
+    // poll and blink the whole page.
+    let fading = incoming.query_selector_all(".fade-in")?;
+    for i in 0..fading.length() {
+        if let Some(node) = fading.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+            node.class_list().remove_1("fade-in")?;
+        }
+    }
     target.replace_children_with_node(&Array::from(&incoming.child_nodes()));
     Ok(())
 }
