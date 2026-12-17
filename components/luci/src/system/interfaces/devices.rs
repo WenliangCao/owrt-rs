@@ -253,20 +253,66 @@ pub(super) fn table(out: &mut String, p: &Page, cfg: &Packages, live: &Live, can
     super::render::add(out, p, "device-add", "Add device configuration…", can_write);
 }
 
-pub(super) fn ports<'a>(cfg: &'a Rows, name: &str, live: &'a Json) -> Vec<&'a str> {
-    let mut members = values(live, "bridge");
-    for (_, row) in cfg.iter().filter(|(_, row)| {
-        text(row, ".type") == Some("bridge-vlan")
-            && text(row, "device") == Some(name)
-            && text(row, "local") != Some("0")
-    }) {
+/// LuCI `getPorts()` after `initNetworkState` and `getDevices`: a live
+/// device flagged `bridge` lists its members under `ports`, members that
+/// are ignored netdevs drop out, and local bridge VLAN ports join from UCI.
+/// Order is `deviceSort`: wireless after wired, then natural name order.
+pub(super) fn ports<'a>(cfg: &'a Rows, name: &str, live: &'a Live) -> Vec<&'a str> {
+    let links = &live.links;
+    let dev = links.device(name);
+    let mut members: Vec<&str> = if flag(dev, "bridge") {
+        values(dev, "ports")
+            .into_iter()
+            .filter(|port| !matches!(links.device(port), Json::Null))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for (_, row) in cfg
+        .iter()
+        .filter(|(_, row)| bridge_vlan(row) && text(row, "device") == Some(name))
+    {
         members.extend(
             values(row, "ports")
                 .into_iter()
                 .filter_map(|port| port.split(':').next().filter(|port| !port.is_empty())),
         );
     }
-    members.sort_by(|a, b| natural(a, b));
+    let wireless = |port: &str| text(links.device(port), "devtype") == Some("wlan");
+    members.sort_by(|a, b| wireless(a).cmp(&wireless(b)).then_with(|| natural(a, b)));
     members.dedup();
     members
+}
+
+/// A local bridge VLAN whose `+vlan` is a number in 0..=4095, as
+/// `getDevices` admits it (JS `+""` is 0; a missing option is NaN).
+fn bridge_vlan(row: &Json) -> bool {
+    let vid = text(row, "vlan").map(|vid| match vid.trim() {
+        "" => Some(0.0),
+        vid => vid.parse::<f64>().ok().filter(|vid| vid.is_finite()),
+    });
+    text(row, ".type") == Some("bridge-vlan")
+        && text(row, "local") != Some("0")
+        && matches!(vid, Some(Some(vid)) if (0.0..=4095.0).contains(&vid))
+}
+
+/// LuCI `isBridgePort(dev)`: a member of a live or bridge-VLAN bridge, or
+/// listed in the `ifname` of a legacy `type bridge` section.
+pub(super) fn bridge_port(cfg: &Rows, live: &Live, name: &str) -> bool {
+    let bases = live.links.device_names().chain(
+        cfg.iter()
+            .filter(|(_, row)| bridge_vlan(row))
+            .filter_map(|(_, row)| text(row, "device")),
+    );
+    let mut bases = bases.collect::<Vec<_>>();
+    bases.sort_unstable();
+    bases.dedup();
+    bases
+        .iter()
+        .any(|base| ports(cfg, base, live).contains(&name))
+        || cfg.iter().any(|(_, row)| {
+            matches!(text(row, ".type"), Some("interface" | "device"))
+                && text(row, "type") == Some("bridge")
+                && values(row, "ifname").contains(&name)
+        })
 }

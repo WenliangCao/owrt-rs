@@ -382,7 +382,7 @@ pub(super) fn summary(
     );
     let dev = name.as_deref().map(|n| Link::read(n, live, cfg));
     if let Some(d) = &dev {
-        let ports = super::devices::ports(cfg, d.name, d.data);
+        let ports = super::devices::ports(cfg, d.name, live);
         if !ports.is_empty() {
             out.push_str("<span> (");
             for port in ports {

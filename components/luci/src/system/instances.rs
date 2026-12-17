@@ -312,11 +312,18 @@ impl View<'_> {
                 }
             }
             Control::Addresses => {
+                // widgets.IPSelect renderIfaceBadge: address, then the
+                // device name with its type icon.
                 for (address, device) in self.networks.addresses() {
+                    let (icon, title) = self.networks.links.badge(p, device, true);
                     option(
                         out,
                         address,
-                        &format!("{} ({})", escape(address), escape(device)),
+                        &format!(
+                            r#"<div>{} <span class="ifacebadge">{}<img title="{title}" src="/luci-static/resources/icons/{icon}.svg"></span></div>"#,
+                            escape(address),
+                            escape(device)
+                        ),
                         true,
                     );
                 }

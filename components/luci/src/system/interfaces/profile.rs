@@ -50,9 +50,7 @@ impl<'a> Facts<'a> {
                     facts.flags.insert(key, flag(flags, key));
                 }
             }
-            facts.port = net
-                .physical_names()
-                .any(|dev| values(net.device(dev), "bridge").contains(&name));
+            facts.port = devices::bridge_port(&f.cfg.network, f.live, name);
             if let Some(mtu) = number(dev, "mtu").filter(|n| *n > 0) {
                 facts.mtu = mtu.to_string();
             }

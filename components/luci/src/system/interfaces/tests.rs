@@ -277,3 +277,69 @@ fn poll_projects_only_consumed_fragments_and_keeps_authorization() {
         }
     }
 }
+
+// luci-rpc reports a bridge as `"bridge": true` with its members under
+// `ports` (seen on a 25.12 image: br-lan over eth1 and two AP netdevs).
+// The interface box listed none of them while stock showed all three.
+#[test]
+fn bridge_members_come_from_luci_rpc_ports() {
+    use super::{Call, Json, Rows, Session, devices, state::Live};
+    use crate::bus::Rpc;
+    use owrt_ubus::json::parse;
+
+    struct Fixture;
+    impl Call for Fixture {
+        fn call(&mut self, name: &str, method: &str, _: Json) -> Rpc<Json> {
+            let body = match (name, method) {
+                ("luci-rpc", "getNetworkDevices") => {
+                    r#"{"br-lan":{"name":"br-lan","bridge":true,"ports":["phy1-ap0","eth1","phy0-ap0","hwsim0","gone"],"devtype":"bridge"},
+                        "eth1":{"name":"eth1","devtype":"ethernet"},
+                        "phy0-ap0":{"name":"phy0-ap0","devtype":"wlan","wireless":true},
+                        "phy1-ap0":{"name":"phy1-ap0","devtype":"wlan","wireless":true},
+                        "hwsim0":{"name":"hwsim0"},
+                        "eth9":{"name":"eth9","devtype":"ethernet"},
+                        "lan9":{"name":"lan9","devtype":"dsa"}}"#
+                }
+                ("session", "access") => r#"{"access":true}"#,
+                ("network", "get_proto_handlers") => r#"{"static":{}}"#,
+                ("network.interface", "dump") => r#"{"interface":[]}"#,
+                _ => panic!("unexpected {name}.{method}"),
+            };
+            Ok(parse(body).unwrap())
+        }
+    }
+    let s = Session {
+        id: "fixture".into(),
+        token: String::new(),
+        acl: Json::Null,
+    };
+    let live = Live::read(&mut Fixture, &s).unwrap();
+    let cfg = Rows::new(
+        parse(
+            r#"{"v":{".name":"v",".index":0,".type":"bridge-vlan","device":"br-vl","vlan":"7","ports":["lan9:t","eth1"]},
+                "off":{".name":"off",".index":1,".type":"bridge-vlan","device":"br-vl","vlan":"8","local":"0","ports":"eth8"},
+                "old":{".name":"old",".index":2,".type":"interface","type":"bridge","ifname":"eth7 eth6"}}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    // Wired before wireless, natural order; ignored and absent netdevs drop.
+    assert_eq!(
+        devices::ports(&cfg, "br-lan", &live),
+        ["eth1", "phy0-ap0", "phy1-ap0"]
+    );
+    assert_eq!(devices::ports(&cfg, "br-vl", &live), ["eth1", "lan9"]);
+    assert!(devices::ports(&cfg, "eth1", &live).is_empty());
+    for (name, port) in [
+        ("eth1", true),
+        ("phy1-ap0", true),
+        ("lan9", true),
+        ("eth7", true),
+        ("eth8", false),
+        ("eth9", false),
+        ("hwsim0", false),
+        ("br-lan", false),
+    ] {
+        assert_eq!(devices::bridge_port(&cfg, &live, name), port, "{name}");
+    }
+}
