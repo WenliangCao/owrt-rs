@@ -1,13 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Adapted from owrt-rs 8fdf0be15f53, packaging/kernel/ppe/tests;
-# independently stages and checks the FE arm, with C PPE/WED (FE consumer lifetime hooks on the Rust side).
+# Paired FE builds select the same PPE/WED providers in both arms.
 # Narrow, offline OpenWrt build. No rootfs, signing, flashing or running modules.
 set -euo pipefail
 export LC_ALL=C XZ_DEFAULTS=-T1
 here=$(cd "$(dirname "$0")" && pwd)
-if [[ ($# != 3 && ($# != 4 || $4 != --sdk-config)) || ($3 != rust && $3 != c) ]]; then
-    echo "usage: $0 ARCHIVE_DIR NEW_TREE c|rust [--sdk-config]" >&2
+if (( $# < 3 )); then
+    echo "usage: $0 ARCHIVE_DIR NEW_TREE c|rust [--sdk-config [--ppe|--wed|--stack PROVIDER_DIR]]" >&2
     exit 2
 fi
 if [[ $3 == rust || ${4:-} == --sdk-config ]]; then
@@ -98,5 +98,17 @@ local-headers: $(STAMP_INSTALLED)
 MAKE
 pkg_make package/kernel/mac80211 -j"$jobs" compile
 pkg_make package/kernel/mt76 -j"$jobs" compile
+if [[ -f $tree/$board/owrt-stack/wed/mt76.sha256 ]]; then
+    # Match the 17 radio inputs after the locked OpenWrt series, 910 and
+    # #84's four default patches; the optional 922 profile is not selected.
+    expected=bdf469b1b9fbe3f704a8a3f50cca608d8d6166360ba915fa5b31b43e4711a772
+    (
+        cd "$kdir/mt76-2026.03.19~39c960c3"
+        actual=$(awk '{print $2}' "$tree/$board/owrt-stack/wed/mt76.sha256" |
+            xargs sha256sum | sha256sum | cut -d' ' -f1)
+        [[ $actual == "$expected" ]] || { echo "unexpected mt76 source" >&2; exit 1; }
+        echo "companion mt76 $actual"
+    )
+fi
 "${cross}size" "$linux/vmlinux"
 SDK="$sdk" python3 -B "$here/openwrt-check.py" "$tree" "$3"

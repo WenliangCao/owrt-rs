@@ -4,8 +4,11 @@
 set -euo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
-if [[ ($# != 3 && ($# != 4 || $4 != --sdk-config)) || ($3 != rust && $3 != c) ]]; then
-    echo "usage: $0 openwrt-981c978e.tar.gz NEW_TREE c|rust [--sdk-config]" >&2
+if [[ ${3:-} != rust && ${3:-} != c ]] ||
+   ! { [[ $# == 3 ]] ||
+       [[ $# == 4 && $4 == --sdk-config ]] ||
+       [[ $# == 6 && $4 == --sdk-config && $5 =~ ^--(ppe|wed|stack)$ ]]; }; then
+    echo "usage: $0 openwrt-981c978e.tar.gz NEW_TREE c|rust [--sdk-config [--ppe|--wed|--stack PROVIDER_DIR]]" >&2
     exit 2
 fi
 input=$(realpath "$1")
@@ -102,6 +105,39 @@ if [[ $3 == rust ]]; then
     (cd "$fe" && sha256sum *.{h,c,mk,sha256,lds,awk,patch} stage.sh src/*.rs build.inc > MANIFEST)
     sed -i '/^$(eval $(call BuildTarget))$/i include $(TOPDIR)/target/linux/mediatek/owrt-fe/build.inc' "$board/Makefile"
     grep -qxF 'include $(TOPDIR)/target/linux/mediatek/owrt-fe/build.inc' "$board/Makefile"
+fi
+
+# Read only the pinned production inputs. No optional memory profiles,
+# test drivers, prebuilt modules or uncommitted inputs enter this pair.
+if [[ $# == 6 ]]; then
+    stack=$board/owrt-stack
+    mkdir "$stack"
+    (
+        cd "$6"
+        shopt -s nullglob
+        files=()
+        if [[ $5 != --wed ]]; then
+            files+=(ppe/*.{c,h,mk,lds,sha256} ppe/stage.sh ppe/src/*.rs)
+        fi
+        if [[ $5 != --ppe ]]; then
+            files+=(wed/*.{c,h,mk,lds,rs,sha256} wed/install.py wed/regs.py wed/kernel.patch \
+                wed/{debug,dma,hw,wo}/*.{c,h,rs} wed/mt76/*.patch)
+        fi
+        cp -p --parents "${files[@]}" "$stack"
+    )
+    cp "$here/companions.mk" "$stack/build.inc"
+    (
+        cd "$stack"
+        find */ -type f -print0 | sort -z | xargs -0 sha256sum > PROVIDERS
+        expected=$(awk -v mode="${5#--}" '$2 == mode {print $1}' "$here/companions.sha256")
+        check "$expected" PROVIDERS
+        sha256sum PROVIDERS build.inc > MANIFEST
+    )
+    if [[ $5 != --ppe ]]; then
+        cp "$stack"/wed/mt76/*.patch "$tmp/package/kernel/mt76/patches/"
+    fi
+    sed -i '/^$(eval $(call BuildTarget))$/i include $(TOPDIR)/target/linux/mediatek/owrt-stack/build.inc' "$board/Makefile"
+    grep -qxF 'include $(TOPDIR)/target/linux/mediatek/owrt-stack/build.inc' "$board/Makefile"
 fi
 
 # SDK/IB select incompatible modes; ARCH/CROSS_COMPILE/STAGING_DIR from the

@@ -14,9 +14,10 @@ The copies use the same device, stock partitions, AN8855 DTS, mt76
 patch and Kconfig. The C tree has no FE payload. The Rust tree selects
 FE at Kbuild time after the OpenWrt patch series, verifies the manifest
 before staging and requires global Rust `mtk_probe` and `mtk_napi_tx` in
-the final map. Both retain C PPE and WED algorithms; the Rust arm also
-changes FE consumer lifetime handling. Joint PPE/WED testing
-uses the Linux stage entry with separately pinned candidates.
+the final map. Without explicit companion options, both retain C PPE and
+WED algorithms; the Rust arm also changes FE consumer lifetime handling.
+The [optional joint build](#full-configuration-with-selectable-rust-ppe-and-wed)
+also builds the radio modules matching the selected WED layout.
 
 Both source builds use the wrapper `NEW_TREE/make-ax3000t` and the normal
 OpenWrt prerequisites. The Rust invocation needs the project Rust
@@ -179,3 +180,55 @@ and the PPTP helpers are optional, not preinstalled. Inspect the active
 netpoll callback slot even though netconsole is not in the temporary
 images. A matching export list does not prove a module is safe to load;
 the profile has no symbol version CRCs. Keep each arm's own packages.
+
+## Full configuration with selectable Rust PPE and WED
+
+Repeat the previous pair with the **same** Linux profile and firmware.
+Use `--stack` for both providers, `--ppe` or `--wed` for one; omitting
+these selectors retains the stock provider algorithms. The `c` or `rust`
+argument still selects only the FE.
+This requires local Git objects for the exact reviewed PPE and WED commits.
+Inspect the sources before building. Extract just the two provider directories;
+do not overlay another checkout on either Linux tree.
+
+```sh
+set -eu
+PPE=8fdf0be15f537d38784e5ac3a74c535dc2b56744
+WED=856e95dea629f2be720e46fd08db15ccdbd59032
+J=$(mktemp -d)
+mkdir "$J/providers"
+git -C ../../.. archive "$PPE" packaging/kernel/ppe | tar -xf - --strip-components=2 -C "$J/providers"
+git -C ../../.. archive "$WED" packaging/kernel/wed | tar -xf - --strip-components=2 -C "$J/providers"
+for profile in stack ppe wed; do
+    out="$J/$profile"
+    mkdir "$out"
+    for mode in c rust; do
+        tree="$out/$mode"
+        JOBS=4 tests/openwrt-build.sh "$ARCHIVES" "$tree" "$mode" \
+            --sdk-config "--$profile" "$J/providers"
+        python3 -B tests/openwrt-pair.py record "$mode" "$tree" "$tree-proof"
+        python3 -B tests/openwrt-image.py record "$mode" "$tree" "$S/firmware" >"$tree.json"
+    done
+    python3 -B tests/openwrt-pair.py compare "$out/c-proof" "$out/rust-proof" >"$out/kernels.json"
+    python3 -B tests/openwrt-image.py compare "$out/kernels.json" "$out/c.json" "$out/rust.json"
+done
+python3 -B tests/openwrt-pair.py matrix "$S/c-proof" "$S/rust-proof" \
+    "$J/stack/c-proof" "$J/stack/rust-proof" \
+    --ppe "$J/ppe/c-proof" "$J/ppe/rust-proof" \
+    --wed "$J/wed/c-proof" "$J/wed/rust-proof"
+```
+
+All trees use the project toolchain, including the C FE arms. If only
+checking the matched joint pair, use `stack` alone in the loop and omit
+the last two optional matrix arguments. To conserve space, archive each
+proof and image report before retiring its source tree. Do not mix package
+versions, even when individual files compare equal.
+
+WED supplies the shared
+layout and radio ABI, PPE supplies flows, FE supplies Ethernet. Use the
+default WED capacities, with the corresponding mt76 patches
+after 910. Do not select any optional radio profile. Check the exact
+provider source digest before staging and the actual patched radio
+sources after OpenWrt preparation. Each kernel's package identity includes
+the companion manifest and, if selected, the FE manifest. The ordinary
+two-arm build above stays independent of these other PRs.

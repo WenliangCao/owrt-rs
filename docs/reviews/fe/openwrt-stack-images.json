@@ -1,0 +1,82 @@
+{
+  "H": {
+    "c": {
+      "fit_sha256": "a25c4643b180786f18f3060fa18c96633146701e74a1794638055056b7e036ce",
+      "rootfs": 5056538,
+      "rootfs_sha256": "eeac775367c87475bc037f60336f443870790ff162066595e6e78e8dd229146f",
+      "sysupgrade": 9431328,
+      "sysupgrade_sha256": "0a922afcbf0f531cbbb716a987ff5001cf895a6589d10b1ddf6cb9220add3cbe"
+    },
+    "rust": {
+      "fit_sha256": "d30371fd5c7823506274960c0b206394a49745a17bccc61afc84683dee9179e8",
+      "rootfs": 5056526,
+      "rootfs_sha256": "12f04088ae352dd4b6bf2bcccfaab4cb6c3cde9ad5a4ad7f93c2cdc56fe65095",
+      "sysupgrade": 9441568,
+      "sysupgrade_sha256": "261f07476b86278262c5a6127eb7ce11cba880579096a42687e1e1346fb67c00"
+    },
+    "rust_minus_c_bytes": {
+      "rootfs": -12,
+      "sysupgrade": 10240
+    },
+    "same": {
+      "additional_script_records": 56,
+      "changed_payloads": 3,
+      "explicit": 39,
+      "installed": 159,
+      "lab_control_apk_sha256": null,
+      "mt76_owner": "kmod-mt76-core",
+      "optional": {
+        "additional_script_records": 72,
+        "explicit": 13,
+        "owned_files": 121,
+        "payload_sha256": "0b8842d0531df46b3051796a65e717f49a979453e07f1aaf4c5a259b71797ca5",
+        "verified": 24
+      },
+      "owned_files": 168,
+      "payload_sha256": "4c71de2f2fdceb982b51e77d916bed7040f939eafeee2c08226f93c1eeb7d46c",
+      "public_kmod_feed_matches": false,
+      "records": 1221,
+      "verified": 56
+    }
+  },
+  "V": {
+    "c": {
+      "fit_sha256": "a25c4643b180786f18f3060fa18c96633146701e74a1794638055056b7e036ce",
+      "rootfs": 10209508,
+      "rootfs_sha256": "f4157276cd3d16c7429df469ee9d7a02c472348dc45908a5d96b59da910bd0e6",
+      "sysupgrade": 14582048,
+      "sysupgrade_sha256": "94606b922aca37aeb2766ec97be5329cdef1071cb87cb9e76d244ca88424b817"
+    },
+    "rust": {
+      "fit_sha256": "d30371fd5c7823506274960c0b206394a49745a17bccc61afc84683dee9179e8",
+      "rootfs": 10209576,
+      "rootfs_sha256": "2ae7b8d0a3d76b11bcb795310ce2ac5a4c68a0031499b240eb7e0c4b12064a08",
+      "sysupgrade": 14592288,
+      "sysupgrade_sha256": "bcbb994b988d27151ebe1d998b201e9ac6e6de2520cbdd7f136e5ab40d02d1b5"
+    },
+    "rust_minus_c_bytes": {
+      "rootfs": 68,
+      "sysupgrade": 10240
+    },
+    "same": {
+      "additional_script_records": 56,
+      "changed_payloads": 3,
+      "explicit": 39,
+      "installed": 165,
+      "lab_control_apk_sha256": "018d4480875da34d5fdf67946ebf796b42a7b60a9882ab2cbd4e18f3e73819dd",
+      "mt76_owner": "kmod-mt76-core",
+      "optional": {
+        "additional_script_records": 72,
+        "explicit": 13,
+        "owned_files": 121,
+        "payload_sha256": "0b8842d0531df46b3051796a65e717f49a979453e07f1aaf4c5a259b71797ca5",
+        "verified": 24
+      },
+      "owned_files": 168,
+      "payload_sha256": "f5506197f7498b8139a15d183b0a4a1da94821f501f3acd0fab7aee1779cbe66",
+      "public_kmod_feed_matches": false,
+      "records": 1293,
+      "verified": 56
+    }
+  }
+}

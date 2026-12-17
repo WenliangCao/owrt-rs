@@ -124,11 +124,17 @@ def inspect(d, mode):
     require(module_lines[-1].startswith(f"modules={len(modules)} ") and
             module_lines[-1].endswith(" " + module_sha), "installed list vs module report")
     # OpenWrt's ABI version is a packaging discriminator, not a signature.
-    lines = (d / ".config.set").read_bytes().splitlines(keepends=True)
-    enabled = sorted(line for line in lines if re.search(rb"=[ym]", line))
-    epoch = hashlib.md5(b"".join(enabled), usedforsecurity=False).hexdigest()
+    joint = [s for s in result if s.startswith("companions ")]
+    manifests = b""
+    selection = None
+    if joint:
+        selection = joint[0].split()[1]
+        manifests = helpers["companion_manifest"](selection)
+        require(joint == ["companions " + selection + " " + hashlib.sha256(manifests).hexdigest()],
+                "provider fingerprint")
     if mode == "rust":
-        epoch = hashlib.md5((epoch + "\n").encode() + manifest(), usedforsecurity=False).hexdigest()
+        manifests += manifest()
+    epoch = helpers["package_id"](d / ".config.set", manifests)
     require((d / ".vermagic").read_text().strip() == epoch, mode + " package ID")
     choices = re.findall(r"^CONFIG_PACKAGE_kmod-[^=]+=([ym])$", (d / "openwrt.config").read_text(), re.M)
     require(f"kernel=6.12.112~{epoch}-r1 selected_kmods={choices.count('y')} "
@@ -171,6 +177,15 @@ def inspect(d, mode):
         # MODVERSIONS is off; match names, providers, visibility and
         # namespaces, not CRCs or runtime ABI compatibility.
         source = (d / "Module.symvers").read_bytes().splitlines(keepends=True)
+        if joint:
+            common.update(providers=selection, companions=joint[0].split()[2], exported_rows=len(source))
+        if selection in ("wed", "stack"):
+            # #84 changes the embedded layout and exports two additional
+            # queries. The other 13,966 SDK records must remain untouched.
+            old = helpers["WED_OPS"]
+            for name in (old + helpers["WED_TAG"], "mtk_wed_ax3000t_profile", "mtk_wed_radio_isolated"):
+                source.remove(f"0x00000000\t{name}\tvmlinux\tEXPORT_SYMBOL_GPL\t\n".encode())
+            source.append(f"0x00000000\t{old}\tvmlinux\tEXPORT_SYMBOL_GPL\t\n".encode())
         digest = hashlib.sha256(b"".join(sorted(source))).hexdigest()
         require(digest == "897e10430e15a20d5a305ab4be59621d6f98633a75ddf36f973124f48ddd3f7b",
                 "exports differ from SDK")
@@ -179,6 +194,58 @@ def inspect(d, mode):
                   installed_packages=choices.count("y"), optional_packages=choices.count("m"))
     return common, {"package_abi": epoch, "image_sha256": sha(d / "Image"),
                     "fit_sha256": sha(d / FIT), "bytes": measured}
+
+
+def compare(c_path, rust_path):
+    a, c = inspect(c_path, "c")
+    b, rust = inspect(rust_path, "rust")
+    require(a.keys() == b.keys(), "mismatched provider profile")
+    for key in a:
+        require(a[key] == b[key], "unmatched input or companion artifact: " + key)
+    require(c["package_abi"] != rust["package_abi"], "ambiguous package identity")
+    delta = {k: rust["bytes"][k] - n for k, n in c["bytes"].items()}
+    return {"same": a, "c": c, "rust": rust, "rust_minus_c_bytes": delta,
+            "rust_manifest_sha256": hashlib.sha256(manifest()).hexdigest()}
+
+
+def matrix(args):
+    """Compare complete FE pairs. Never add separate FIT deltas."""
+    inputs = {"CC": (args.ccc, args.rcc), "RR": (args.crr, args.rrr)}
+    if args.ppe:
+        inputs["RC"] = args.ppe
+    if args.wed:
+        inputs["CR"] = args.wed
+    selection = {"CC": None, "RR": "stack", "RC": "ppe", "CR": "wed"}
+    pairs = {tag: compare(*paths) for tag, paths in inputs.items()}
+    stock, arms = pairs["CC"]["same"], {}
+    for tag, pair in pairs.items():
+        a = pair["same"]
+        require(a.get("providers") == selection[tag], "wrong PPE or WED arm: " + tag)
+        for key in ("openwrt.config", ".config.set", ".config", "vdso.so", DTB, "callbacks",
+                    "installed_packages", "optional_packages", "sdk_config", "sdk_exports_sha256",
+                    "kbuild_modules", "kbuild_sha256", "public_kernel"):
+            require(a[key] == stock[key], "different matrix inputs or callbacks: " + key)
+        # Within each WED radio ABI, changing the flow provider must not
+        # change module, firmware, normalized package or export identities.
+        radio = pairs["RR" if tag[-1] == "R" else "CC"]["same"]
+        for key in ("installed", "normalized_apks", "Module.symvers"):
+            require(a[key] == radio[key], "different " + tag + " " + key)
+        arms["C" + tag], arms["R" + tag] = pair["c"], pair["rust"]
+
+    def products(d):
+        return {s[66:]: s[:64] for s in (d / "installed").read_text().splitlines()}
+
+    old, new = products(args.ccc), products(args.crr)
+    require(old.keys() == new.keys(), "different matrix module or firmware set")
+    changed = {Path(p).name: {"stock": old[p], "wed": new[p]} for p in old if old[p] != new[p]}
+    require(set(changed) == {"mt76.ko", "mt76-connac-lib.ko", "mt7915e.ko"}, "radio boundaries")
+    ids = {key: row["package_abi"] for key, row in arms.items()}
+    require(len(set(ids.values())) == len(arms), "ambiguous kernel package identity")
+    sizes = {key: row["bytes"] for key, row in arms.items()}
+    delta = {key: {k: v - sizes["CCC"][k] for k, v in row.items()} for key, row in sizes.items()}
+    return dict(order="FE/PPE/WED", package_abi=ids, bytes=sizes, delta_from_CCC=delta,
+                modules=sum(p.endswith(".ko") for p in old), changed=changed,
+                identical_firmware=sum(p.endswith(".bin") for p in old))
 
 
 def main():
@@ -192,20 +259,17 @@ def main():
     pair = commands.add_parser("compare")
     pair.add_argument("c", type=Path)
     pair.add_argument("rust", type=Path)
+    table = commands.add_parser("matrix")
+    for key in ("ccc", "rcc", "crr", "rrr"):
+        table.add_argument(key, type=Path)
+    table.add_argument("--ppe", nargs=2, type=Path, metavar=("CRC", "RRC"))
+    table.add_argument("--wed", nargs=2, type=Path, metavar=("CCR", "RCR"))
     args = arg.parse_args()
     if args.action == "record":
         record(args.tree.resolve(), args.mode, args.out)
         return
-    a, c = inspect(args.c, "c")
-    b, rust = inspect(args.rust, "rust")
-    require(a.keys() == b.keys(), "mismatched provider profile")
-    for key in a:
-        require(a[key] == b[key], "unmatched input or companion artifact: " + key)
-    require(c["package_abi"] != rust["package_abi"], "ambiguous package identity")
-    delta = {k: rust["bytes"][k] - n for k, n in c["bytes"].items()}
-    print(json.dumps({"same": a, "c": c, "rust": rust, "rust_minus_c_bytes": delta,
-                      "rust_manifest_sha256": hashlib.sha256(manifest()).hexdigest()},
-                     indent=2, sort_keys=True))
+    result = matrix(args) if args.action == "matrix" else compare(args.c, args.rust)
+    print(json.dumps(result, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ Linux 保留设备模型、phylink、NAPI、skb、同步原语和回调 ABI；�
 | 两个 MAC、ndo_open/stop 与 XDP | 只给成功打开的端口记账，最后一个关闭才停共享环。按 netdev 保存程序引用，不让一端的挂接或解除改变另一端的程序；共享 DMA 方向须覆盖全部使用者。 | [端口状态](../../packaging/kernel/fe/tests/control-fault.rs)、[独立接收入口](../../packaging/kernel/fe/tests/linux/direct-xdp.h) |
 | 内核批量发送、BQL、NAPI | 已发布但延迟通知的 TX 批次不能依赖下一次调用才前进。回收 XDP 帧也消耗轮询预算，不能用纯 skb 的 BQL 统计替代实际回收工作量。 | [QDMA](../../packaging/kernel/fe/tests/linux/direct-qdma.c)、[TX 所有权](../../packaging/kernel/fe/tests/tx-ownership.rs) |
 | 停队、复位、WED 绑定、PPE 退役 | 关中断并等轮询结束后仍要分别确认 DMA 和 PPE 已停。未确认时宁可保留资源、阻止重用或重开，也不把旧映射交给另一个设备。复位失败不能直接进入 DMA 启动。 | [控制路径](../../packaging/kernel/fe/src/control.rs)、[表归属](../../packaging/kernel/fe/tests/table-host.c)、[WED 边界](../../packaging/kernel/fe/tests/wed-lifetime.py) |
+| 配套提供者与模块接口 | 对照两侧显式选同一组提供者。WED 采用原容量，要求同步打包匹配的 mt76 栈；不得把 C 无线模块和新 WED 混用。对照的 C 指 FE 算法，启用配套提供者时还包括它们的必要接口改动。 | [组合输入](../../packaging/kernel/fe/openwrt/companions.sha256)、[构建顺序](../../packaging/kernel/fe/openwrt/companions.mk) |
 | 源码构建、模块和项目控制包 | 新内核与 kmod 同源成套；配置相同也不混装。V 的旧控制包不能继续覆盖源码构建中已应用 910 的模块。仅在临时组包中移交文件归属，正式迁移须另行审查。 | [源码配对](../../packaging/kernel/fe/tests/openwrt-pair.py)、[离线整包](../../packaging/kernel/fe/tests/openwrt-image.py) |
 
 上述选择不承诺更快。静态体积、分配请求、分配器实际开销和整机可用内存要分开报告。模拟软件开销仅用于筛选；[构建证据](../reviews/fe/README.md)与[同板验收](../reviews/fe/board.md)不能相互代替。默认分支仍按原 C 流程构建，回退是完整匹配的已知良好内核、模块和用户态，不热换单个模块。

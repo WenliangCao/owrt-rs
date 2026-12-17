@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Adapted from owrt-rs 8fdf0be15f53, packaging/kernel/ppe/tests;
-# independently stages and checks the FE arm, with C PPE/WED (FE consumer lifetime hooks on the Rust side).
+# Paired FE builds select the same PPE/WED providers in both arms.
 """Inspect source-built FIT/APKs and two hash-pinned public AX3000T images."""
 from collections import Counter
 from functools import cache
@@ -115,6 +115,29 @@ def config(linux):
     print("sdk_config", sha(sdk), "m=" + str(list(actual.values()).count("m")))
 
 
+WED_TAG = "_wed_rs_v2_1536_12288_0"
+WED_OPS = "mtk_soc_wed_ops"
+
+
+def companion_manifest(selection):
+    recipe = Path(__file__).resolve().parents[1] / "openwrt"
+    locks = (recipe / "companions.sha256").read_text().splitlines()
+    digest, = [line.split()[0] for line in locks if line.split()[1] == selection]
+    providers = (digest + "  PROVIDERS\n").encode()
+    return providers + (sha(recipe / "companions.mk") + "  build.inc\n").encode()
+
+
+def package_id(config_set, manifests):
+    # Reproduce OpenWrt's package ID, not a signature or module vermagic.
+    raw = config_set.read_bytes().splitlines(keepends=True)
+    enabled = sorted(line for line in raw if re.search(rb"=[ym]", line))
+    epoch = hashlib.md5(b"".join(enabled), usedforsecurity=False).hexdigest()
+    if manifests:
+        tagged = (epoch + "\n").encode() + manifests
+        epoch = hashlib.md5(tagged, usedforsecurity=False).hexdigest()
+    return epoch
+
+
 def kernel(tree, mode, linux):
     config(linux)
     if (tree / "target/linux/mediatek/fe-sdk.config").exists():
@@ -132,24 +155,35 @@ def kernel(tree, mode, linux):
         require(build_id, path.name + " native GNU build ID")
         print(path.name, "build_id", build_id[1])
     names = {line.split()[-1] for line in (linux / "System.map").read_text().splitlines()}
+    board = tree / "target/linux/mediatek"
+    stack = board / "owrt-stack"
+    ppe, wed = (stack / "ppe").is_dir(), (stack / "wed").is_dir()
+    ops = WED_OPS + (WED_TAG if wed else "")
     require({"mtk_ppe_init", "mtk_eth_setup_tc", "mtk_flow_offload_cmd",
-             "mtk_wed_flow_add", "mtk_soc_wed_ops"} <= names, "missing Ethernet/WED entry")
-    require("mtk_foe_entry_commit" in names and "owrt_ppe_command" not in names, "stock PPE")
+             "mtk_wed_flow_add", ops} <= names, "missing Ethernet/WED entry")
+    require(("mtk_foe_entry_commit" in names) != ppe and ("owrt_ppe_command" in names) == ppe,
+            "wrong PPE provider")
+    require((WED_OPS in names) != wed, "wrong WED provider")
     symbols = (linux / "System.map").read_text().splitlines()
     for entry in ("mtk_probe", "mtk_napi_tx"):
         kind = "T" if mode == "rust" else "t"
         require([line.split()[-2] for line in symbols if line.endswith(" " + entry)] == [kind],
                 entry + " FE selection")
     require(("fe_os_allocate" in names) == (mode == "rust"), "Rust FE platform binding")
-    raw = (linux / ".config.set").read_bytes().splitlines(keepends=True)
-    enabled = sorted(line for line in raw if re.search(rb"=[ym]", line))
-    # Reproduce OpenWrt's package ID, not a signature or kernel module vermagic.
-    epoch = hashlib.md5(b"".join(enabled), usedforsecurity=False).hexdigest()
+    manifests = b""
+    if stack.is_dir():
+        require((ppe or wed) and (board / "fe-sdk.config").exists(), "companion configuration")
+        selection = "stack" if ppe and wed else ("ppe" if ppe else "wed")
+        for file in ("MANIFEST", "PROVIDERS"):
+            sp.run(["sha256sum", "--quiet", "--strict", "-c", file], cwd=stack, check=True)
+        manifests = (stack / "MANIFEST").read_bytes()
+        require(manifests == companion_manifest(selection), "WED/PPE sources")
+        print("companions", selection, hashlib.sha256(manifests).hexdigest())
     if mode == "rust":
-        bundle = tree / "target/linux/mediatek/owrt-fe"
+        bundle = board / "owrt-fe"
         sp.run(["sha256sum", "--quiet", "--strict", "-c", "MANIFEST"], cwd=bundle, check=True)
-        tagged = (epoch + "\n").encode() + (bundle / "MANIFEST").read_bytes()
-        epoch = hashlib.md5(tagged, usedforsecurity=False).hexdigest()
+        manifests += (bundle / "MANIFEST").read_bytes()
+    epoch = package_id(linux / ".config.set", manifests)
     require((linux / ".vermagic").read_text().strip() == epoch, "package identity")
     return "6.12.112~" + epoch + "-r1"
 
@@ -175,11 +209,12 @@ def exported_symbols(path):
     return set(re.findall(r"\] +(\w+)$", table, re.M))
 
 
-def links(linux, files, owners, packages):
+def links(linux, files, owners, packages, wed):
     # Static name closure, not module-load, CRC, or runtime evidence.
     exports = {row[1]: "vmlinux" for line in (linux / "Module.symvers").read_text().splitlines()
                if (row := line.split())[2] == "vmlinux"}
-    require("mtk_soc_wed_ops" in exports, "missing WED export")
+    ops = WED_OPS + (WED_TAG if wed else "")
+    require(ops in exports and (WED_OPS in exports) != wed, "wrong WED export")
     modules, imports = {}, set()
     for path in files:
         info = modinfo(path)
@@ -190,8 +225,17 @@ def links(linux, files, owners, packages):
         exports.update(dict.fromkeys(provided, info["name"]))
         required = required_symbols(path)
         if path.name == "mt7915e.ko":
-            require({"mtk_soc_wed_ops", "dev_coredumpv"} <= required, "mt7915e kernel interfaces")
+            require({ops, "dev_coredumpv"} <= required, "mt7915e kernel interfaces")
+            if wed:
+                require({"mtk_wed_ax3000t_profile", "mtk_wed_radio_isolated",
+                         "mt76_tx" + WED_TAG, "mt76_alloc_device" + WED_TAG,
+                         "mt76_wed_dma_cleanup"} <= required, "mt7915e companion imports")
+        if wed and path.name == "mt76-connac-lib.ko":
+            require("mt76_tx" + WED_TAG in required, "Connac WED layout")
         imports.update(required)
+    if wed:
+        require(not {"mt76_tx", "mt76_alloc_device", WED_OPS} & (imports | exports.keys()),
+                "untagged companion interface")
     # The stock nf-flow autoload list also names nf_flow_table_hw. In
     # 6.12 the offload code lives in nf_flow_table itself; all three
     # address-family registrations reside in nf_flow_table_inet.
@@ -232,7 +276,26 @@ OPTIONAL = {
 }
 
 
-def compare_file(source, h, v, *, full=False):
+# Imports and exports that change with the pinned WED layout/mt76
+# integration. Check both directions; do not exempt entire radio modules.
+RADIO = {"mt76.ko", "mt76-connac-lib.ko", "mt7915e.ko"}
+WED_CHANGES = {
+    ("imports", "mt76.ko"): (
+        set(), {"dma_alloc_attrs", "dma_free_attrs", "page_pool_disable_direct_recycling"}),
+    ("exports", "mt76.ko"): (
+        {"mt76_alloc_device", "mt76_tx"},
+        {"mt76_alloc_device" + WED_TAG, "mt76_tx" + WED_TAG, "mt76_wed_dma_cleanup"}),
+    ("imports", "mt76-connac-lib.ko"): (
+        {"mt76_tx"}, {"__mt76_set_tx_blocked", "__wake_up", "mt76_tx" + WED_TAG}),
+    ("imports", "mt7915e.ko"): (
+        {"mt76_alloc_device", "mt76_tx", "mt76_wed_dma_reset", "mt76_wed_reset_complete", WED_OPS},
+        {"__netif_napi_del", "complete", "disable_work_sync", "mt76_alloc_device" + WED_TAG,
+         "mt76_tx" + WED_TAG, "mt76_wed_dma_cleanup", WED_OPS + WED_TAG, "mtk_wed_ax3000t_profile",
+         "mtk_wed_radio_isolated", "synchronize_net", "tasklet_kill"}),
+}
+
+
+def compare_file(source, h, v, *, full=False, wed=False):
     if source.is_symlink():
         require(source.readlink() == h.readlink() == v.readlink(), str(source))
     elif source.name in ("modules.builtin", "modules.builtin.modinfo"):
@@ -256,6 +319,11 @@ def compare_file(source, h, v, *, full=False):
     elif source.suffix == ".ko":
         require((sha(h) == sha(v)) == (source.name != "mt76.ko"), "H/V: " + source.name)
         require(modinfo(source) == modinfo(h) == modinfo(v), source.name + " modinfo")
+        if wed and source.name in RADIO:
+            # Keep all module parameters (including wed_enable:bool),
+            # licensing and dependency information, not only vermagic.
+            fields = {output("readelf", "-x", ".modinfo", p) for p in (source, h, v)}
+            require(len(fields) == 1, source.name + " radio metadata")
         for label, symbols in (("imports", required_symbols), ("exports", exported_symbols)):
             before, after = symbols(v), symbols(source)
             if source.name == "mt76.ko":
@@ -263,6 +331,10 @@ def compare_file(source, h, v, *, full=False):
             if before != after:
                 print(label, source.name, "removed", sorted(before - after),
                       "added", sorted(after - before))
+            if wed and source.name in RADIO:
+                expected = WED_CHANGES.get((label, source.name), (set(), set()))
+                require((before - after, after - before) == expected, source.name + " radio " + label)
+            elif before != after:
                 require(not full, "SDK module " + label + ": " + source.name)
                 require(after <= before and before - after <= OPTIONAL.get((label, source.name), set()),
                         source.name + " unexpected " + label)
@@ -300,6 +372,7 @@ def read_apk(path):
 def packages(tree, linux, h, v, version):
     config = (tree / ".config").read_text()
     full = (tree / "target/linux/mediatek/fe-sdk.config").exists()
+    wed = (tree / "target/linux/mediatek/owrt-stack/wed").is_dir()
     choices = dict(re.findall(r"^CONFIG_PACKAGE_(kmod-[^=]+)=([ym])$", config, re.M))
     installed = {name for name, mode in choices.items() if mode == "y"}
     for fs in h, v:
@@ -343,7 +416,7 @@ def packages(tree, linux, h, v, version):
         for rel in packaged_files(stages[name], data["paths"]):
             source = stages[name] / rel
             if name in installed or name == "kernel":
-                compare_file(source, h / rel, v / rel, full=full)
+                compare_file(source, h / rel, v / rel, full=full, wed=wed)
             if rel.suffix == ".ko":
                 owners[source] = name
                 (modules if name in installed else optional).append(source)
@@ -372,11 +445,13 @@ def packages(tree, linux, h, v, version):
             folder = root / "lib/modules/6.12.112"
             different = sorted(p.name for p in modules if sha(p) != sha(folder / p.name))
             expected = {"mt76.ko"} if label == "H" else set()
+            if wed:
+                expected = RADIO
             require(set(different) == expected, label + " module bytes: " + repr(different))
             public[label] = {"identical": len(modules) - len(different), "different": different}
         print("public_kmods", json.dumps(public, sort_keys=True))
-    links(linux, modules, owners, packages)
-    links(linux, modules + optional, owners, packages)
+    links(linux, modules, owners, packages, wed)
+    links(linux, modules + optional, owners, packages, wed)
 
 
 def references(tmp):

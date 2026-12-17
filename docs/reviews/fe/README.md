@@ -106,6 +106,31 @@ C 和 Rust 各在另一棵新源码树重新构建一遍，重算的 [内核与�
 
 **不能把 SDK 配置直接当成发布内核。** 从 H 解出的未压缩 Image 与 SDK 配置 C 版等长，但有 44,425 字节不同，其中只有 40 字节是两个 GNU Build ID。用 H 自带公钥核验 [官方模块索引](https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/kmods/6.12.112-1-f0a7348f9cb959e1bf4d0447669b031e/packages.adb)，从索引匹配的 kmod-ikconfig 提取原始配置（不加载模块）。SDK 只多了 `CONFIG_RD_XZ=y` 和 `CONFIG_DECOMPRESS_XZ=y`。前者改回未选、后者删除后，配置文件的 SHA-256 与原始发布版 `20fc0db04b4384d91bd3f8a608d7d8842f267f07a46d6ed0f20d94759ecaec45` 相同。仅此不能推定所有差异均已解释。
 
+## 完整 SDK 配置：同时选用 Rust PPE 和 WED
+
+[内核、模块和包](openwrt-stack-pair.json) · [离线回读](openwrt-stack-images.json) · [复验命令](../../../packaging/kernel/fe/openwrt/README.md#full-configuration-with-selectable-rust-ppe-and-wed)
+
+围绕两棵全新的 OpenWrt 源码树构建内核与模块，不复用早期 SDK 对象链接结果。两侧都选用 [PPE 8fdf0be1](https://github.com/WenliangCao/owrt-rs/commit/8fdf0be15f537d38784e5ac3a74c535dc2b56744) 和 [WED 856e95de](https://github.com/WenliangCao/owrt-rs/commit/856e95dea629f2be720e46fd08db15ccdbd59032)。表中的 C 仅指 FE 算法，含配套提供者必需的接口改动，不能当作全 C。单位为字节。
+
+| 产物或区段 | C FE | Rust FE | Rust − C |
+|---|---:|---:|---:|
+| vmlinux text（GNU size） | 10,370,551 | 10,395,115 | +24,564 |
+| data | 2,692,440 | 2,692,504 | +64 |
+| bss | 317,072 | 317,072 | 0 |
+| Image | 13,336,584 | 13,336,584 | 0 |
+| 内核 LZMA | 4,338,315 | 4,345,601 | +7,286 |
+| FIT（含 DTB） | 4,367,620 | 4,374,908 | +7,288 |
+| H SquashFS | 5,056,538 | 5,056,526 | −12 |
+| H 临时整包 | 9,431,328 | 9,441,568 | +10,240 |
+| V SquashFS | 10,209,508 | 10,209,576 | +68 |
+| V 临时整包 | 14,582,048 | 14,592,288 | +10,240 |
+
+- **只换 FE。** 两侧 `__start_rodata − _text` 都是 9,895,936，`_end − _text` 都是 13,762,560。虽然 `.text` 增加 24,576、`.altinstructions` 减少 12、`.data` 增加 64，未压缩 Image 同长。此前单独替换 FE 的 +65,536 是越过对齐边界，不能固定加到其他组合上。
+- **直接比较整组。** 同一 SDK 配置、DTS 和工具链下，全 C → 全 Rust，FIT 4,352,844 → 4,374,908（+22,064），Image +65,536。GNU text +56,886，data −8,208，bss 不变。data 含 `.rodata` −8,192、`.data` +64 和 `__bug_table` −80；不等于少用 8 KiB RAM。直接比产物，不把独立 PR 的压缩差额相加。
+- **内核。** 两侧仍各有 39 个非空回调，三个配置、DTB、vDSO、1,141 个树内模块也与全 C 同字节。13,969 行导出记录在本对内同字节。相对全 C，13,966 行不变，WED 操作表名带上 `_wed_rs_v2_1536_12288_0`，另加 `mtk_wed_ax3000t_profile` 和 `mtk_wed_radio_isolated` 两个接口。JSON 的 `exported_rows` 是原始行数；`sdk_exports` 是严格核对并还原三项预期变化后的对照行数。
+- **无线模块必须配套。** 维持 WED 原容量，不选 922。先核对 58 个提供者输入，再核对 910 和 919/920/921/923 打完后的 17 个无线源文件。相对全 C，126 个打包模块只变动 `mt76.ko`、`mt76-connac-lib.ko` 和 `mt7915e.ko`；三者合计多 7,088 字节。分别核对导入、导出增删清单，`.modinfo` 含 `wed_enable:bool` 与 H/V 相同。模块参数仍在不代表 WED 已启用。每个模块的提供者必须可从自身 APK 依赖到达。
+- **配套包。** 只换 FE 时，78 份归一化元数据、126 个打包模块和 3 份 mt76 固件同字节。每侧分别从 H 和 V 开始，两轮组包读回可复现；各核对 56 包和 168 条路径，归属载荷变化恰是上述 3 个无线模块。再从独立临时索引解算全部 24 个可选包。内核包 ID 均独立，不混装，不发布。
+
 ## 尚未证明
 
 只在私有临时目录使用原公开用户态组包，测试结束即销毁镜像。没有重新构建完整用户态，也没有提供匹配的新 kmod 源、签名或可发布镜像。没有在实体板上运行本批内核、测试模块加载或测量 HFO/WED、时延、掉包、CPU、内存和长稳。这里的差值只属于该构建配置，不能替代同板、同负载 C/Rust 对照。默认发布仍用 C，不部署。

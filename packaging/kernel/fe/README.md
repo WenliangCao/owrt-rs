@@ -37,8 +37,10 @@ devices.
   covers only the selected provider's device-managed tables. Stock WED
   gets FE-specific consumer lifetime handling in separately selected
   translation units. A separately staged Rust WED owns its own handshake.
-  Joint Linux staging order is WED, PPE, then FE; the paired OpenWrt
-  recipe here deliberately keeps the C PPE/WED algorithms.
+  Joint Linux staging order is WED, PPE, then FE. The default paired
+  OpenWrt recipe keeps the C PPE/WED algorithms. An explicit [combined
+  source build](openwrt/README.md#full-configuration-with-selectable-rust-ppe-and-wed)
+  can select either or both pinned providers in both arms.
 
 These are design boundaries, not proofs of physical DMA ordering. A
 linked object, boot in an emulated guest, and a complete board test
