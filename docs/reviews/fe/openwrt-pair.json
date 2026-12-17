@@ -1,0 +1,59 @@
+{
+  "c": {
+    "bytes": {
+      "bss": 305456,
+      "data": 2680296,
+      "end": 13500416,
+      "fit": 4296324,
+      "image": 13137928,
+      "lzma": 4267017,
+      "rodata_start": 9699328,
+      "text": 10197388
+    },
+    "fit_sha256": "45a4cb4682f1c47b0c6ad01a3f7cd6dd050421d40b66def2222fbc77033b3b96",
+    "image_sha256": "43db56d9f7aaf4795fff49440b8037b99786ea77751e1aade475ecb8d51a4a44",
+    "package_abi": "2276c6ea0cfd6d5e597cea5b467fdc77"
+  },
+  "rust": {
+    "bytes": {
+      "bss": 305520,
+      "data": 2680432,
+      "end": 13565952,
+      "fit": 4305608,
+      "image": 13203464,
+      "lzma": 4276302,
+      "rodata_start": 9764864,
+      "text": 10221952
+    },
+    "fit_sha256": "1aacda09c534b0bd6b81d39394b124186a9a0d84585f97d462b15ba28d4a1264",
+    "image_sha256": "ae635f86c2d51f6f98d92861312e13247574b7acd889ea8ec01c82c1a59ef2e2",
+    "package_abi": "1fa291e38a397bc745c5fc0f69dd65c6"
+  },
+  "rust_manifest_sha256": "443a65c607d84187366f12ceb838bf10ed1d437111842d8545071d53e2667d46",
+  "rust_minus_c_bytes": {
+    "bss": 64,
+    "data": 136,
+    "end": 65536,
+    "fit": 9284,
+    "image": 65536,
+    "lzma": 9285,
+    "rodata_start": 65536,
+    "text": 24564
+  },
+  "same": {
+    ".config": "685936c30d19f32d819ddacc170e6d3a095208fd4554b88ef659bae3348755e4",
+    ".config.set": "4773447dc52d2acb98d3a6651f1d81e6a03ba340be3b5d9f6d3ce1e3d4db2755",
+    "Module.symvers": "973ade17827824be2789c3fc7fd5679ed7acaa1e7ae6dc14ed56c76951003a39",
+    "image-mt7981b-xiaomi-mi-router-ax3000t.dtb": "21237c9db54d12bda6dbb9b0d1718bf08aa7d0651168fe7d1109b95f490e2a8e",
+    "installed": "b0f7dc6bf57579509ef282dc9a38e051845a94e3ac22e77ba257eb75354b8704",
+    "installed_packages": 53,
+    "module_sets": [
+      "modules=55 unique_imports=1240 bytes=2973304 59d97c1a50797998e5d0d3a24fa419e15f64f87ef3902219f176a11647e75053",
+      "modules=122 unique_imports=1599 bytes=3907664 b960bb52ca7072b10986bca54fc0477104a195476fc3f2303c66fa4aedc62f91"
+    ],
+    "normalized_apks": "apk_metadata 76 c40ddcf11700afd688808f1e59c7a2d3ac20bb8a44fb58aef3cf2eb342af3c85",
+    "openwrt.config": "63aca5451dfc74d9fdca2bcd0e75ad8fa28dff67823191f737b835799cd72ad1",
+    "optional_packages": 22,
+    "vdso.so": "3ad90e88213680b4ed59ccf06a72883508b42d9d1f64d47c6df1aa67fb57e925"
+  }
+}

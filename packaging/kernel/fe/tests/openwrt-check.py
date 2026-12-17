@@ -309,10 +309,51 @@ def packages(tree, linux, h, v, version):
     links(linux, modules + optional)
 
 
-def check(tree, mode, tmp):
-    require(mode in ("c", "rust"), "expected c or rust")
+def references(tmp):
     h = reference(tmp, "FE_IMAGE", "286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043")
     v = reference(tmp, "FE_V_IMAGE", "e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38")
+    return h, v
+
+
+def firmware(tree, tmp):
+    """Linux-firmware is independent of the FE selector and kernel package ID."""
+    h, v = references(tmp)
+    root = tree / "build_dir/target-aarch64_cortex-a53_musl/linux-firmware-20260221"
+    files = {
+        "mt7981-wo-firmware": {"mediatek/mt7981_wo.bin"},
+        "eip197-mini-firmware": {"inside-secure/eip197_minifw/ifpp.bin",
+                                "inside-secure/eip197_minifw/ipue.bin"},
+    }
+    selected = (tree / ".config").read_text().splitlines()
+    seen = set()
+    for path in sorted((tree / "bin").rglob("*.apk")):
+        data = read_apk(path)
+        info = data["info"]
+        name = info["name"]
+        require(name in files and name not in seen, "unexpected firmware package: " + name)
+        require("CONFIG_PACKAGE_" + name + "=y" in selected, name + " not selected")
+        require(info["version"] == "20260221-r1", name + " version")
+        require(info["arch"] in ("aarch64_cortex-a53", "all"), name + " architecture")
+        require(not any(dep.startswith(("kernel=", "kmod-")) for dep in info.get("depends", [])),
+                name + " unexpectedly kernel-dependent")
+        stage = root / "ipkg-aarch64_cortex-a53" / name
+        payload = set()
+        for rel in packaged_files(stage, data["paths"]):
+            compare_file(stage / rel, h / "fs" / rel, v / "fs" / rel)
+            if rel.suffix == ".bin":
+                member = rel.relative_to("lib/firmware")
+                require(sha(stage / rel) == sha(root / member), name + " archive payload")
+                payload.add(member.as_posix())
+                print(name, info["version"], member.name, (stage / rel).stat().st_size, sha(stage / rel))
+        require(payload == files[name], name + " unexpected firmware")
+        seen.add(name)
+    require(seen == set(files), "missing board firmware")
+    print("FE-OPENWRT-FIRMWARE-PASS packages=2 files=3")
+
+
+def check(tree, mode, tmp):
+    require(mode in ("c", "rust"), "expected c or rust")
+    h, v = references(tmp)
     kdir = tree / "build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic"
     linux = kdir / "linux-6.12.112"
     version = kernel(tree, mode, linux)
@@ -339,4 +380,7 @@ if __name__ == "__main__":
         config(Path(sys.argv[2]))
     else:
         with tempfile.TemporaryDirectory() as output_dir:
-            check(Path(sys.argv[1]).resolve(), sys.argv[2], Path(output_dir))
+            if sys.argv[1] == "--firmware":
+                firmware(Path(sys.argv[2]).resolve(), Path(output_dir))
+            else:
+                check(Path(sys.argv[1]).resolve(), sys.argv[2], Path(output_dir))

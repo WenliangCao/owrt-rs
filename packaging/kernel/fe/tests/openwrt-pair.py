@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Capture one normal OpenWrt FE build, then compare two private evidence sets."""
+import argparse
+import hashlib
+import json
+import lzma
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+CHECK = HERE / "openwrt-check.py"
+helpers = runpy.run_path(str(CHECK))
+sha, require = helpers["sha"], helpers["require"]
+FIT = "xiaomi_mi-router-ax3000t-kernel.bin"
+DTB = "image-mt7981b-xiaomi-mi-router-ax3000t.dtb"
+EQUAL = ("openwrt.config", ".config.set", ".config", "vdso.so", "Module.symvers", DTB, "installed")
+
+
+def manifest():
+    """Reconstruct prepare.sh's LC_ALL=C manifest from the checked-out FE."""
+    fe = HERE.parent
+    files = []
+    for ext in ("h", "c", "mk", "sha256", "lds", "awk", "patch"):
+        files.extend(sorted(fe.glob("*." + ext)))
+    files.append(fe / "stage.sh")
+    files.extend(sorted((fe / "src").glob("*.rs")))
+    lines = [sha(p) + "  " + p.relative_to(fe).as_posix() for p in files]
+    lines.append(sha(fe / "openwrt/filogic.mk") + "  build.inc")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def record(tree, mode, out):
+    """Preserve the checks, not a second extract of the whole kernel tree."""
+    require(not out.exists() and not out.is_symlink(), "expected a new record directory")
+    kdir = tree / "build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic"
+    linux = kdir / "linux-6.12.112"
+    if mode == "rust":
+        bundle = tree / "target/linux/mediatek/owrt-fe"
+        require((bundle / "MANIFEST").read_bytes() == manifest(), "Rust source revision")
+    result = sp.check_output([sys.executable, "-B", CHECK, tree, mode])
+    packages = list(kdir.glob("*/ipkg-aarch64_cortex-a53/*"))
+    paths = sorted(p.relative_to(kdir).as_posix() for pkg in packages for p in pkg.rglob("*")
+                   if not p.is_symlink() and p.is_file() and
+                   (p.suffix == ".ko" or p.match("mt7981*.bin")))
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        d = Path(tmp)
+        for name in (".config.set", ".config", ".vermagic", "System.map", "Module.symvers",
+                     "arch/arm64/boot/Image", "arch/arm64/kernel/vdso/vdso.so", "vmlinux"):
+            shutil.copyfile(linux / name, d / Path(name).name)
+        shutil.copyfile(tree / ".config", d / "openwrt.config")
+        for name in (DTB, FIT):
+            shutil.copyfile(kdir / name, d / name)
+        (d / "installed").write_text("".join(sha(kdir / p) + "  ./" + p + "\n" for p in paths))
+        (d / "result").write_bytes(result)
+        inspect(d, mode)
+        d.rename(out)
+    print("FE-EVIDENCE-PASS", mode)
+
+
+def inspect(d, mode):
+    result = (d / "result").read_text().splitlines()
+    require(result[-1] == "FE-OPENWRT-PASS " + mode, mode + " source check")
+    module_lines = [s for s in result if s.startswith("modules=")]
+    apk = [s for s in result if s.startswith("apk_metadata ")]
+    require(len(apk) == 1 and len(module_lines) == 2, "package evidence incomplete")
+    raw = (d / "installed").read_text().splitlines()
+    modules = sorted(s[:64] + "  " + Path(s[66:]).name + "\n" for s in raw if s.endswith(".ko"))
+    firmware = [s for s in raw if re.search(r"/mt7981[^/]*\.bin$", s)]
+    require(len(raw) == len(set(raw)) == len(modules) + len(firmware), "duplicate/unknown artifact")
+    require(len(firmware) == 3, "missing MT7981 image")
+    module_sha = hashlib.sha256("".join(sorted(modules, key=lambda s: s[66:])).encode()).hexdigest()
+    require(module_lines[-1].startswith(f"modules={len(modules)} ") and
+            module_lines[-1].endswith(" " + module_sha), "installed list vs module report")
+    # OpenWrt's ABI version is a packaging discriminator, not a signature.
+    lines = (d / ".config.set").read_bytes().splitlines(keepends=True)
+    enabled = sorted(line for line in lines if re.search(rb"=[ym]", line))
+    epoch = hashlib.md5(b"".join(enabled), usedforsecurity=False).hexdigest()
+    if mode == "rust":
+        epoch = hashlib.md5((epoch + "\n").encode() + manifest(), usedforsecurity=False).hexdigest()
+    require((d / ".vermagic").read_text().strip() == epoch, mode + " package ID")
+    choices = re.findall(r"^CONFIG_PACKAGE_kmod-[^=]+=([ym])$", (d / "openwrt.config").read_text(), re.M)
+    require(f"kernel=6.12.112~{epoch}-r1 selected_kmods={choices.count('y')} "
+            f"packaged_kmods={len(choices)}" in result and int(apk[0].split()[1]) == len(choices) + 1,
+            mode + " package version/count")
+    for label, name in ((".config", "openwrt.config"), (".config.set", ".config.set"),
+                        ("Linux .config", ".config"), ("Image", "Image"),
+                        ("built.dtb", DTB), (FIT, FIT)):
+        path = d / name
+        require(f"{label} {path.stat().st_size} {sha(path)}" in result, "source check vs " + label)
+    with tempfile.TemporaryDirectory() as work:
+        payload, dtb = helpers["unpack_fit"](d / FIT, Path(work) / "fit")
+        require(lzma.decompress(payload.read_bytes()) == (d / "Image").read_bytes(), "FIT Image")
+        require(dtb.read_bytes() == (d / DTB).read_bytes(), "FIT FDT")
+        compressed = payload.stat().st_size
+    symbols = {name: (int(addr, 16), kind) for line in (d / "System.map").read_text().splitlines()
+               if len(parts := line.split()) == 3 for addr, kind, name in [parts]}
+    for sym in ("mtk_probe", "mtk_napi_tx"):
+        require(symbols[sym][1] == ("T" if mode == "rust" else "t"), "unexpected FE entry")
+    require(("fe_os_allocate" in symbols) == (mode == "rust"), "unexpected platform owner")
+    require("fe_direct_init" not in symbols, "test objects in normal build")
+    sizes = sp.check_output([os.environ.get("CROSS_COMPILE", "") + "size", d / "vmlinux"],
+                            text=True).splitlines()[1].split()
+    image = (d / "Image").stat().st_size
+    require(symbols["_edata"][0] - symbols["_text"][0] == image, "arm64 Image span")
+    measured = dict(zip(("text", "data", "bss"), map(int, sizes[:3]), strict=True))
+    measured.update(image=image, lzma=compressed, fit=(d / FIT).stat().st_size,
+                    rodata_start=symbols["__start_rodata"][0] - symbols["_text"][0],
+                    end=symbols["_end"][0] - symbols["_text"][0])
+    common = {key: sha(d / key) for key in EQUAL}
+    common.update(normalized_apks=apk[0], module_sets=module_lines,
+                  installed_packages=choices.count("y"), optional_packages=choices.count("m"))
+    return common, {"package_abi": epoch, "image_sha256": sha(d / "Image"),
+                    "fit_sha256": sha(d / FIT), "bytes": measured}
+
+
+def main():
+    os.environ["LC_ALL"] = "C"
+    arg = argparse.ArgumentParser(description=__doc__)
+    commands = arg.add_subparsers(dest="action", required=True)
+    capture = commands.add_parser("record")
+    capture.add_argument("mode", choices=("c", "rust"))
+    capture.add_argument("tree", type=Path)
+    capture.add_argument("out", type=Path)
+    pair = commands.add_parser("compare")
+    pair.add_argument("c", type=Path)
+    pair.add_argument("rust", type=Path)
+    args = arg.parse_args()
+    if args.action == "record":
+        record(args.tree.resolve(), args.mode, args.out)
+        return
+    a, c = inspect(args.c, "c")
+    b, rust = inspect(args.rust, "rust")
+    for key in a:
+        require(a[key] == b[key], "unmatched input or companion artifact: " + key)
+    require(c["package_abi"] != rust["package_abi"], "ambiguous package identity")
+    delta = {k: rust["bytes"][k] - n for k, n in c["bytes"].items()}
+    print(json.dumps({"same": a, "c": c, "rust": rust, "rust_minus_c_bytes": delta,
+                      "rust_manifest_sha256": hashlib.sha256(manifest()).hexdigest()},
+                     indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
