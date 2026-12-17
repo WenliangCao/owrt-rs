@@ -1,0 +1,286 @@
+# Round 5 step 2, 2026-12-17: one real boot with native kmodloader+entropy, then a stock boot.
+# Collected by tools/component-trials/boot-state.sh plus a timing probe; seed id line dropped.
+# Mac ping gap (Wi-Fi rejoin included): native 56s  stock 81s  
+
+######## native boot
+## kmsg
+[    0.143561] random: crng init done
+[    2.202954] kmodloader: loading kernel modules from /etc/modules-boot.d/*
+[    2.228496] kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+[    6.903449] mount_root: switching to ubifs overlay
+[    6.912662] urandom-seed: Seeding with /etc/urandom.seed
+[    7.005956] procd: - early -
+[    7.006044] procd: - watchdog -
+[    7.611555] procd: - watchdog -
+[    7.612853] procd: - ubus -
+[    7.778817] procd: - init -
+[    7.964040] trial: native programs for this boot only
+[    8.518389] kmodloader: loading kernel modules from /etc/modules.d/*
+[    8.624722] urngd: v1.0.2 started.
+[    8.624874] urngd: native mix only; no entropy credit
+[    9.394491] kmodloader: done loading kernel modules from /etc/modules.d/*
+[   17.029764] trial: healthy
+## load-order
+gpio_button_hotplug 0 -
+leds_gpio 0 -
+authenc 2 crypto_safexcel,authencesn,
+authencesn 0 -
+libdes 2 crypto_safexcel,des_generic,
+des_generic 0 -
+geniv 1 seqiv,
+md5 1 crypto_safexcel,
+seqiv 0 -
+sha1_generic 2 crypto_safexcel,sha1_ce,
+sha1_ce 0 -
+sha512_arm64 0 -
+crypto_safexcel 0 -
+compat 2 mac80211,cfg80211,
+libcrc32c 1 nf_tables,
+nf_defrag_ipv4 1 nf_conntrack,
+nf_defrag_ipv6 1 nf_conntrack,
+nf_log_syslog 0 -
+nf_reject_ipv4 2 nft_reject_ipv4,nft_reject_inet,
+nf_reject_ipv6 2 nft_reject_ipv6,nft_reject_inet,
+nfnetlink 1 nf_tables,
+slhc 1 ppp_generic,
+cfg80211 4 mt7915e,mt76_connac_lib,mt76,mac80211,
+mac80211 3 mt7915e,mt76_connac_lib,mt76,
+mt76 2 mt7915e,mt76_connac_lib,
+mt76_connac_lib 1 mt7915e,
+mt7915e 0 -
+nf_conntrack 7 nft_redir,nft_nat,nft_masq,nft_flow_offload,nft_ct,nf_nat,nf_flow_table,
+nf_flow_table 2 nf_flow_table_inet,nft_flow_offload,
+nf_nat 4 nft_redir,nft_nat,nft_masq,nft_chain_nat,
+nf_tables 222 nft_fib_inet,nf_flow_table_inet,nft_reject_ipv6,nft_reject_ipv4,nft_reject_inet,nft_reject,nft_redir,nft_quota,nft_numgen,nft_nat,nft_masq,nft_log,nft_limit,nft_hash,nft_flow_offload,nft_fib_ipv6,nft_fib_ipv4,nft_fib,nft_ct,nft_chain_nat,
+nft_chain_nat 2 -
+nft_ct 4 -
+nft_fib 3 nft_fib_inet,nft_fib_ipv6,nft_fib_ipv4,
+nft_fib_ipv4 1 nft_fib_inet,
+nft_fib_ipv6 1 nft_fib_inet,
+nft_flow_offload 1 -
+nft_hash 0 -
+nft_limit 5 -
+nft_log 0 -
+nft_masq 1 -
+nft_nat 0 -
+nft_numgen 0 -
+nft_quota 0 -
+nft_redir 0 -
+nft_reject 3 nft_reject_ipv6,nft_reject_ipv4,nft_reject_inet,
+nft_reject_inet 2 -
+nft_reject_ipv4 0 -
+nft_reject_ipv6 0 -
+ppp_generic 3 pppoe,ppp_async,pppox,
+pppox 1 pppoe,
+nf_flow_table_inet 1 -
+nft_fib_inet 0 -
+ppp_async 0 -
+pppoe 0 -
+## programs
+8df62b11  /sbin/kmodloader
+75ac8997  /sbin/urngd
+75ac8997  /sbin/urandom_seed
+75ac8997  /usr/bin/getrandom
+b399c9ba  /lib/preinit/81_urandom_seed
+urngd running 75ac8997 VmRSS: 124 kB ticks 45 0
+## services
+cron instance1 true -
+dnsmasq cfg01411c true -
+dropbear instance1 true -
+log logd true -
+network instance1 true -
+odhcpd instance1 true -
+rpcd instance1 true -
+sysntpd instance1 true -
+ubihealthd instance1 true -
+ubus instance1 true -
+uhttpd instance1 true -
+urandom_seed urandom_seed false 0
+urngd instance1 true -
+wpad hostapd true -
+wpad supplicant true -
+## network
+lan true
+wan true
+ap up up 
+nft lines 139
+dns 3
+## storage
+/dev/root /rom squashfs
+/dev/ubi0_1 /overlay ubifs
+overlayfs:/overlay / overlay
+-rw-------    1 root     root           
+## log
+      1 cron.err crond[2040]: crond (busybox 1.37.0) started, log level 7
+      1 daemon.notice netifd: wan6 (2091): Failed to send RS (Address not available)
+     15 daemon.notice netifd: wan6 (2091): wan: error connecting LLA socket
+      1 daemon.warn dnsmasq[1]: no servers found in /tmp/resolv.conf.d/resolv.conf.auto, will retry
+      1 daemon.warn dnsmasq[1]: overflow: 13 log entries lost
+      1 kern.info kernel: [    0.017271] pstore: Using crash dump compression: deflate
+      1 kern.info kernel: [    0.019150] /soc/interrupt-controller@c000000: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+      1 kern.notice kernel: [    0.159705] 0x000000580000-0x0000005c0000 : "crash"
+      1 kern.notice kernel: [    0.160366] 0x0000005c0000-0x000000600000 : "crash_log"
+      1 kern.warn kernel: [    0.221222] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    0.366845] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    2.225138] gpio_button_hotplug: loading out-of-tree module taints kernel.
+      1 kern.warn kernel: [    6.907853] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+## timing (uptime 184.33)
+lan up_at 12.3
+wan up_at 13.3
+wan6 up_at 17.3
+0.143561 crng init done
+2.228496 kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+7.778817 procd: - init -
+7.964040 trial: native programs for this boot only
+9.394491 kmodloader: done loading kernel modules from /etc/modules.d/*
+13.811528 phy0-ap0) entered forwarding state
+14.063969 phy0-ap0) entered forwarding state
+14.371296 phy1-ap0) entered forwarding state
+15.197501 phy1-ap0) entered forwarding state
+17.029764 trial: healthy
+urngd VmRSS: 124 kB ticks 45 0
+modules 55
+## extra
+ 08:49:21 up 3 min,  load average: 0.17, 0.13, 0.05
+16
+phy0-ap0 stations 1
+phy1-ap0 stations 3
+dns-ext ok
+round-trip min/avg/max = 3.012/3.032/3.052 ms
+Mem:         239024       60200      141764         112       37060      135664
+0
+
+######## stock boot
+## kmsg
+[    0.143765] random: crng init done
+[    2.243985] kmodloader: loading kernel modules from /etc/modules-boot.d/*
+[    2.270112] kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+[    6.966991] mount_root: switching to ubifs overlay
+[    6.975628] urandom-seed: Seeding with /etc/urandom.seed
+[    7.068674] procd: - early -
+[    7.068764] procd: - watchdog -
+[    7.695565] procd: - watchdog -
+[    7.696932] procd: - ubus -
+[    7.858878] procd: - init -
+[    8.439029] urngd: v1.0.2 started.
+[    8.710024] kmodloader: loading kernel modules from /etc/modules.d/*
+[    9.588807] kmodloader: done loading kernel modules from /etc/modules.d/*
+## load-order
+gpio_button_hotplug 0 -
+leds_gpio 0 -
+authenc 2 crypto_safexcel,authencesn,
+authencesn 0 -
+libdes 2 crypto_safexcel,des_generic,
+des_generic 0 -
+geniv 1 seqiv,
+md5 1 crypto_safexcel,
+seqiv 0 -
+sha1_generic 2 crypto_safexcel,sha1_ce,
+sha1_ce 0 -
+sha512_arm64 0 -
+crypto_safexcel 0 -
+compat 2 mac80211,cfg80211,
+libcrc32c 1 nf_tables,
+nf_defrag_ipv4 1 nf_conntrack,
+nf_defrag_ipv6 1 nf_conntrack,
+nf_log_syslog 0 -
+nf_reject_ipv4 2 nft_reject_ipv4,nft_reject_inet,
+nf_reject_ipv6 2 nft_reject_ipv6,nft_reject_inet,
+nfnetlink 1 nf_tables,
+slhc 1 ppp_generic,
+cfg80211 4 mt7915e,mt76_connac_lib,mt76,mac80211,
+mac80211 3 mt7915e,mt76_connac_lib,mt76,
+mt76 2 mt7915e,mt76_connac_lib,
+mt76_connac_lib 1 mt7915e,
+mt7915e 0 -
+nf_conntrack 7 nft_redir,nft_nat,nft_masq,nft_flow_offload,nft_ct,nf_nat,nf_flow_table,
+nf_flow_table 2 nf_flow_table_inet,nft_flow_offload,
+nf_nat 4 nft_redir,nft_nat,nft_masq,nft_chain_nat,
+nf_tables 222 nft_fib_inet,nf_flow_table_inet,nft_reject_ipv6,nft_reject_ipv4,nft_reject_inet,nft_reject,nft_redir,nft_quota,nft_numgen,nft_nat,nft_masq,nft_log,nft_limit,nft_hash,nft_flow_offload,nft_fib_ipv6,nft_fib_ipv4,nft_fib,nft_ct,nft_chain_nat,
+nft_chain_nat 2 -
+nft_ct 4 -
+nft_fib 3 nft_fib_inet,nft_fib_ipv6,nft_fib_ipv4,
+nft_fib_ipv4 1 nft_fib_inet,
+nft_fib_ipv6 1 nft_fib_inet,
+nft_flow_offload 1 -
+nft_hash 0 -
+nft_limit 5 -
+nft_log 0 -
+nft_masq 1 -
+nft_nat 0 -
+nft_numgen 0 -
+nft_quota 0 -
+nft_redir 0 -
+nft_reject 3 nft_reject_ipv6,nft_reject_ipv4,nft_reject_inet,
+nft_reject_inet 2 -
+nft_reject_ipv4 0 -
+nft_reject_ipv6 0 -
+ppp_generic 3 pppoe,ppp_async,pppox,
+pppox 1 pppoe,
+nf_flow_table_inet 1 -
+nft_fib_inet 0 -
+ppp_async 0 -
+pppoe 0 -
+## programs
+90a5e687  /sbin/kmodloader
+57c339bc  /sbin/urngd
+91c097d2  /sbin/urandom_seed
+023699e2  /usr/bin/getrandom
+b399c9ba  /lib/preinit/81_urandom_seed
+urngd running 57c339bc VmRSS: 744 kB ticks 60 0
+## services
+cron instance1 true -
+dnsmasq cfg01411c true -
+dropbear instance1 true -
+log logd true -
+network instance1 true -
+odhcpd instance1 true -
+rpcd instance1 true -
+sysntpd instance1 true -
+ubihealthd instance1 true -
+ubus instance1 true -
+uhttpd instance1 true -
+urandom_seed urandom_seed false 0
+urngd instance1 true -
+wpad hostapd true -
+wpad supplicant true -
+## network
+lan true
+wan true
+ap up up 
+nft lines 139
+dns 3
+## storage
+/dev/root /rom squashfs
+/dev/ubi0_1 /overlay ubifs
+overlayfs:/overlay / overlay
+-rw-------    1 root     root           
+## log
+      1 cron.err crond[2025]: crond (busybox 1.37.0) started, log level 7
+      1 daemon.notice netifd: wan6 (2057): Failed to send RS (Address not available)
+     11 daemon.notice netifd: wan6 (2057): wan: error connecting LLA socket
+      1 daemon.warn dnsmasq[1]: no servers found in /tmp/resolv.conf.d/resolv.conf.auto, will retry
+      1 daemon.warn dnsmasq[1]: overflow: 1 log entries lost
+      1 daemon.warn dnsmasq[1]: overflow: 2 log entries lost
+      1 kern.info kernel: [    0.017286] pstore: Using crash dump compression: deflate
+      1 kern.info kernel: [    0.019146] /soc/interrupt-controller@c000000: Fixed dependency cycle(s) with /soc/interrupt-controller@c000000
+      1 kern.notice kernel: [    0.161434] 0x000000580000-0x0000005c0000 : "crash"
+      1 kern.notice kernel: [    0.162352] 0x0000005c0000-0x000000600000 : "crash_log"
+      1 kern.warn kernel: [    0.228801] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    0.367483] mtk_soc_eth 15100000.ethernet: legacy DT: missing interrupt-names.
+      1 kern.warn kernel: [    2.266317] gpio_button_hotplug: loading out-of-tree module taints kernel.
+      1 kern.warn kernel: [    6.970742] overlayfs: null uuid detected in lower fs '/', falling back to xino=off,index=off,nfs_export=off.
+## timing (uptime 186.29)
+lan up_at 13.3
+wan up_at 14.3
+wan6 up_at 17.3
+0.143765 crng init done
+2.270112 kmodloader: done loading kernel modules from /etc/modules-boot.d/*
+7.858878 procd: - init -
+9.588807 kmodloader: done loading kernel modules from /etc/modules.d/*
+14.054004 phy0-ap0) entered forwarding state
+14.366189 phy0-ap0) entered forwarding state
+14.814679 phy1-ap0) entered forwarding state
+15.647401 phy1-ap0) entered forwarding state
+urngd VmRSS: 744 kB ticks 60 0
+modules 55
