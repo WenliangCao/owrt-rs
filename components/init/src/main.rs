@@ -8,6 +8,7 @@ mod catalog;
 mod config;
 mod dropbear;
 mod firewall;
+mod lease_notice;
 mod led;
 mod links;
 mod log;
@@ -206,6 +207,13 @@ fn run() -> io::Result<u8> {
         .is_some_and(|s| s == "service")
     {
         return service_command::run(argv);
+    }
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "odhcpd-update")
+    {
+        lease_notice::run();
+        return Ok(0);
     }
     if Path::new(&program)
         .file_name()
