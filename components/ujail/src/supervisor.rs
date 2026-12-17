@@ -21,6 +21,19 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+/// Whether a signal that reaches the supervisor before the payload runs
+/// ends the setup. Only SIGTERM, procd's stop request, does. Upstream ujail
+/// never exits on a signal here: its handler forwards only to a running
+/// hook or payload, so anything earlier is dropped. procd forwards
+/// `service signal` to the jail, and dnsmasq's reload sends SIGHUP right
+/// after the restart it requested; cancelling on that HUP made the new jail
+/// exit 1 and procd respawned dnsmasq 5 s later, with no DNS or DHCP
+/// meanwhile. SIGCHLD is not a cancellation either: the gate reports the
+/// worker's death.
+pub(crate) fn cancels_setup(signal: i32) -> bool {
+    signal == 15
+}
+
 // Only a fully written, successfully linked file owns a public name. Hold
 // both pins through teardown, so neither directory changes nor inode reuse
 // can redirect the cleanup of a long-running service.
@@ -275,7 +288,7 @@ impl Runtime {
             wait::wait(&mut fds, None)?;
             let ready = !fds[1].revents().is_empty();
             while let Some(signal) = signals.next_signal()? {
-                if signal != 17 {
+                if cancels_setup(signal) {
                     return Err(io::ErrorKind::Interrupted.into());
                 }
             }
@@ -409,6 +422,16 @@ impl Runtime {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn only_sigterm_cancels_setup() {
+        // SIGHUP (a reload), SIGINT (the NTP notice), SIGUSR1/2 and SIGCHLD
+        // arriving before the payload runs leave the start going.
+        for signal in [1, 2, 3, 10, 12, 17] {
+            assert!(!cancels_setup(signal), "signal {signal}");
+        }
+        assert!(cancels_setup(15));
+    }
 
     #[test]
     fn pid_publication_is_all_or_nothing_and_retryable() {

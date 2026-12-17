@@ -402,8 +402,11 @@ impl Network {
                     ) =>
                 {
                     wait::pause(signals, Duration::from_millis(20))?;
-                    if signals.next_signal()?.is_some() {
-                        return Err(io::ErrorKind::Interrupted.into());
+                    while let Some(signal) = signals.next_signal()? {
+                        // A child exit still ends the wait for its netifd.
+                        if signal == 17 || crate::supervisor::cancels_setup(signal) {
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
                     }
                 }
                 Err(e) => return Err(e),
