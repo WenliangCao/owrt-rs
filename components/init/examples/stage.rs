@@ -50,6 +50,10 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
         check(&format!("lib/netifd/{name}"))?;
     }
     check("usr/share/udhcpc/default.script")?;
+    check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
+    check("etc/uci-defaults/00_uhttpd_ubus")?;
+    check("etc/uci-defaults/15_migrate-time-zonename")?;
+    check("etc/uci-defaults/14_migrate-dhcp-release")?;
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -214,6 +218,23 @@ fn main() -> io::Result<()> {
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
         out.join("usr/share/udhcpc/default.script"),
+    )?;
+    fs::create_dir_all(out.join("etc/uci-defaults"))?;
+    emit(
+        "/etc/uci-defaults/14_migrate-dhcp-release",
+        format!("#!/bin/sh\nexec {PROGRAM} --dhcp-release-default\n").as_bytes(),
+    )?;
+    emit(
+        "/etc/uci-defaults/15_migrate-time-zonename",
+        format!("#!/bin/sh\nexec {PROGRAM} --zonename-default\n").as_bytes(),
+    )?;
+    emit(
+        "/etc/uci-defaults/00_uhttpd_ubus",
+        format!("#!/bin/sh\nexec {PROGRAM} --uhttpd-ubus-default\n").as_bytes(),
+    )?;
+    emit(
+        "/etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh",
+        format!("#!/bin/sh\nexec {PROGRAM} --rpcd-socket-default\n").as_bytes(),
     )?;
     fs::create_dir_all(out.join("usr/sbin"))?;
     fs::hard_link(

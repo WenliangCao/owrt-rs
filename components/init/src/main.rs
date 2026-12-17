@@ -10,6 +10,7 @@ mod dnssec_notice;
 mod dnsmasq_events;
 #[cfg(test)]
 mod dnsmasq_stage;
+mod dhcp_release_default;
 mod dropbear;
 mod firewall;
 mod lease_notice;
@@ -23,14 +24,17 @@ mod network;
 mod ntp;
 mod service_command;
 mod ppp_events;
+mod rpcd_default;
 mod steering;
 mod system;
 mod track;
 mod uhttpd;
 mod udhcpc_default;
+mod uhttpd_default;
 mod units;
 mod wifi_notice;
 mod wire;
+mod zonename_default;
 
 use catalog::{Operation, Spec, UNITS, Unit};
 use owrt_ubus::json::Json;
@@ -282,6 +286,18 @@ fn run() -> io::Result<u8> {
     if script == catalog::HOTPLUG_SWITCH {
         let path = argv.next().unwrap_or_default();
         return hotplug::handler(&path);
+    }
+    if script == dhcp_release_default::ACTION {
+        return dhcp_release_default::run();
+    }
+    if script == zonename_default::ACTION {
+        return zonename_default::run();
+    }
+    if script == uhttpd_default::ACTION {
+        return uhttpd_default::run();
+    }
+    if script == rpcd_default::ACTION {
+        return rpcd_default::run();
     }
     let action = argv
         .next()
