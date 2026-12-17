@@ -12,6 +12,7 @@ set -euo pipefail
 src=$(realpath "${1:?checkout of the WED branch}")
 work=$(realpath -m "${2:?new work directory}")
 cfg=$(realpath "${3:?config.buildinfo}")
+dl=${DL:+$(realpath "$DL")}
 here=$src/packaging/kernel/wed/tests/integration
 export LC_ALL=C RUSTUP_TOOLCHAIN=1.100.1
 [[ $(uname -m) == aarch64 ]]
@@ -21,9 +22,9 @@ verify() {
 }
 verify
 mkdir -m 700 "$work"
-WED_DOWNLOADS=${DL:+$(realpath "$DL")} "$here/prepare.sh" "$work/pair"
+WED_DOWNLOADS=$dl "$here/prepare.sh" "$work/pair"
 cd "$work"
-if [ -n "${DL:-}" ]; then ln -s "$(realpath "$DL")" dl; else mkdir dl; fi
+if [ -n "$dl" ]; then ln -s "$dl" dl; else mkdir dl; fi
 tree=$work/rust
 cp -a --reflink=auto pair/owrt "$tree"
 ln -s "$work/dl" "$tree/dl"
