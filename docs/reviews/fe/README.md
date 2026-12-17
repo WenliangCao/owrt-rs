@@ -1,17 +1,17 @@
 # MT7981B Frame Engine：同配置 OpenWrt 源码对照
 
-本批实现固定在 [f874e0c2](https://github.com/WenliangCao/owrt-rs/commit/f874e0c28479e0346a453ad97d408856c4b15080)。[复跑入口](../../../packaging/kernel/fe/openwrt/README.md)；
+本批 FE 驱动实现固定在 [f874e0c2](https://github.com/WenliangCao/owrt-rs/commit/f874e0c28479e0346a453ad97d408856c4b15080)。[复跑入口](../../../packaging/kernel/fe/openwrt/README.md)；
 [内核与包对照](openwrt-pair.json)；[离线整包对照](openwrt-images.json)。这里只审计正常源码构建、配套制品与临时组包，不是完整发行构建或真机验收。
 
 [驱动边界与有意差异](../../decisions/0134-frame-engine.md)；[尚待执行的同板验收卡](board.md)。
 
-## 两个变体
+## 精简配置：两个变体
 
 - C 与 Rust 分别从 OpenWrt 25.12.6 `981c978e` 生成独立源码树。Linux 6.12.112、Filogic SDK GCC 14.3.0、AX3000T 原分区布局 + AN8855、mt76 `39c960c3` + 项目 910 补丁及配置相同。Rust 用仓库规定的 Cargo 和 rustc 1.100.1，目标为 `aarch64-unknown-none-softfloat`。Rust FE 的 46 项输入与该提交一致；C 树未注入 FE 包。
 - 构建走原板级打补丁、Kconfig、Kbuild、FIT 和 APK 规则。两侧保留 C PPE 和 C WED 算法；Rust FE 带其配套的消费者生命周期改动。比较的是这一整套替换，不是单独一个 .o，也不是同时换掉 PPE、WED 后的结果。
 - 检查最终 System.map 中 `mtk_probe`、`mtk_napi_tx` 的定义类型（C 局部、Rust 全局），仅 Rust 有 `fe_os_allocate`；两侧有 TC、PPE 和 WED 入口。核对 FIT 默认配置、入口和加载地址、CRC32 与 SHA-1 字段；解出的 LZMA 内容与该树的 Image、FDT 与该树的 DTB 逐字节相同。这不是发布签名验证。
 
-## 实测大小（字节）
+## 精简配置：实测大小（字节）
 
 | 产物或区段 | C | Rust | Rust − C |
 |---|---:|---:|---:|
@@ -72,9 +72,39 @@ C 和 Rust 各在另一棵新源码树重新构建一遍，重算的 [内核与�
 
 在回读后的临时副本上，再建一个只含 22 个可选 kmod 的独立索引，不放内核或预装包。仅请求 11 个不被其他可选包依赖的包，解算器自动带入另 11 个。H/V × C/Rust 四套均完整解析、装入并核对 113 个新归属路径和 66 条新增脚本记录。既有载荷不变；这批可选包未写入上述临时整包，也未执行脚本或加载模块。H/V 的 `mt76.ko` 本体不同，另核对两份原模块的 170 个全局导入和 126 个导出名集合一致。
 
-## 与 PPE 对照的交叉检查
+## 精简配置与 PPE 对照的交叉检查
 
 独立核对 [#127 的固定版本](https://github.com/WenliangCao/owrt-rs/blob/8fdf0be15f537d38784e5ac3a74c535dc2b56744/docs/reviews/ppe/release.md)。板级配置、997 补丁、源归档及 910 补丁锁一致。12 个 SHA-256 匹配：3 份配置、DTB、Module.symvers、C Image 与 C FIT、55 和 122 个模块的集合摘要、归一化的 76 包摘要，以及独立 WO 和 EIP197 两个 APK。C 的包版本标识也相同。这支持把该固定的 C 构建作为共同参照，不支持把两个候选的体积差值相加。更换 PPE、WED、mt76、内核配置或工具链仍要重新做相应的组合构建。
+
+## 完整 Filogic Linux 配置：C PPE + C WED
+
+[内核、模块和包](openwrt-sdk-pair.json) · [两套用户态离线回读](openwrt-sdk-images.json) · [构建命令](../../../packaging/kernel/fe/openwrt/README.md#full-filogic-linux-configuration)
+
+精简配置没启用 `NET_POLL_CONTROLLER`，还少了发行内核和可选模块的部分功能。追加一对全新源码树，用 SDK 仅提供已解析的 Linux 配置文本，不用它的内核或模块产物。在打过补丁的内核上重新跑 Kconfig。与 SDK 对照的 2,652 个赋值中，只有外置 MT7915E 选择器和四项固定的 rustc 探测值不同，没有打开 Linux 原生 `CONFIG_RUST`。首次编译 Btrfs 时 SDK 搜索的目标头文件目录不存在，现先按常规布局创建空目录。保留 Btrfs 和原有警告检查。
+
+| 产物或区段 | C FE | Rust FE | Rust − C |
+|---|---:|---:|---:|
+| vmlinux text（GNU size） | 10,338,229 | 10,362,793 | +24,564 |
+| data | 2,700,712 | 2,704,944 | +4,232 |
+| bss | 317,072 | 317,072 | 0 |
+| Image | 13,271,048 | 13,336,584 | +65,536 |
+| 内核 LZMA | 4,323,537 | 4,332,596 | +9,059 |
+| FIT（含 DTB） | 4,352,844 | 4,361,900 | +9,056 |
+| H SquashFS | 5,054,486 | 5,054,490 | +4 |
+| H 临时整包 | 9,421,088 | 9,431,328 | +10,240 |
+| V SquashFS | 10,207,400 | 10,207,456 | +56 |
+| V 临时整包 | 14,571,808 | 14,582,048 | +10,240 |
+
+单位为字节。三份配置、DTB、vDSO、Module.symvers 分别同字节。`__start_rodata − _text` 从 9,830,400 变为 9,895,936，`_end − _text` 从 13,697,024 变为 13,762,560。GNU `size` 的 data 差额 4,232 包含 `.rodata`（WA）4,096、`.data` 128 与 `__bug_table` 8，不能当作运行时分配量。不要把精简配置的大小或包版本号用于此处。
+
+- **内核。** 两侧保留全部 251 项内建记录，13,967 行 Module.symvers 都与官方 SDK 原文件同字节。内核未启用 MODVERSIONS，这不验证运行时 ABI。三张表共 39 个非空回调（17 + 16 + 6）逐槽匹配，包括这次随 netconsole 选择的 `mtk_poll_controller`。netconsole 是可选模块，不预装。
+- **编译与打包。** 逐个计算 1,141 个树内模块的 SHA-256，按 Kbuild 顺序汇总，两侧一致。这不是打包数量。每侧只打 1 个 kernel 标识 + 77 个 kmod APK；78 份归一化元数据一致。打包的 126 个模块（含树外模块）及 3 份 mt76 固件同字节；比精简配置多 netconsole、nf_conntrack_pptp、nf_nat_pptp 和 xt_CT。预选 53 包的 55 个模块有 1,242 个全局导入，全集有 1,623 个。逐个模块核对其提供者及 APK 依赖可达性。
+- **对照公开镜像。** 预装 55 个模块与 V 逐个同字节，与 H 仅差预期的 910 版 mt76.ko。此前 nf_conntrack、nf_nat 的导入导出差异不再存在。包 ID 仍按新构建计算，不能用旧模块源或跨臂混装。
+- **离线回读。** 每臂用前述新打的 56 个预选包在 H、V 的独立副本中组包两次，分别复现。H 和 V 的新包所管路径中，变动载荷分别为 1（mt76.ko）和 0；包数据库、脚本、world 及 V 的控制包归属调整另计。读回后，每套只请求 13 个可选包，带出全部 24 个，核对 121 条路径和 72 条额外脚本。没有运行脚本或加载模块。
+
+首批不是一次跑通：Rust 树建好上述目录后沿用原参数续编；C 树在编译期间本地构建脚本被编辑，模块编完后 shell 的下一段读取偏移错了。复核工具链、ABI 和后续打包段相同后，单独续跑该段和完整读回。两组离线读回重复不等于两次干净内核构建。
+
+**不能把 SDK 配置直接当成发布内核。** 从 H 解出的未压缩 Image 与 SDK 配置 C 版等长，但有 44,425 字节不同，其中只有 40 字节是两个 GNU Build ID。用 H 自带公钥核验 [官方模块索引](https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/kmods/6.12.112-1-f0a7348f9cb959e1bf4d0447669b031e/packages.adb)，从索引匹配的 kmod-ikconfig 提取原始配置（不加载模块）。SDK 只多了 `CONFIG_RD_XZ=y` 和 `CONFIG_DECOMPRESS_XZ=y`。前者改回未选、后者删除后，配置文件的 SHA-256 与原始发布版 `20fc0db04b4384d91bd3f8a608d7d8842f267f07a46d6ed0f20d94759ecaec45` 相同。仅此不能推定所有差异均已解释。
 
 ## 尚未证明
 
