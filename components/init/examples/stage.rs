@@ -4,6 +4,8 @@
 
 #[path = "../src/catalog.rs"]
 mod catalog;
+#[path = "../src/dnsmasq_stage.rs"]
+mod dnsmasq_stage;
 
 use catalog::{HOTPLUG, HOTPLUG_HANDLERS, PROGRAM, UNITS, hotplug_descriptor};
 use std::fs;
@@ -42,6 +44,10 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     check(HOTPLUG)?;
     for path in HOTPLUG_HANDLERS {
         check(path)?;
+    }
+    check("usr/lib/dnsmasq/dhcp-script.sh")?;
+    for name in ["ppp-up", "ppp6-up", "ppp-down"] {
+        check(&format!("lib/netifd/{name}"))?;
     }
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
@@ -115,12 +121,45 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     Ok(units)
 }
 
+const DNSMASQ_INIT: &str = "etc/init.d/dnsmasq";
+fn dnsmasq_init(rom: &Path) -> io::Result<String> {
+    let path = rom.join(DNSMASQ_INIT);
+    if !fs::symlink_metadata(&path)?.is_file() {
+        return Err(Error::other("expected an ordinary dnsmasq init file"));
+    }
+    let original = fs::read_to_string(path)?;
+    let mut child = Command::new("sha256sum")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let sent = child
+        .stdin
+        .take()
+        .ok_or_else(|| Error::other("missing checksum pipe"))?
+        .write_all(original.as_bytes());
+    let checksum = child.wait_with_output()?;
+    sent?;
+    let pins: &[&[u8]] = &[
+        b"610f043921f86083ef8e28f34acc2f853145469c6ae4f2994670916bb4062a7f",
+        b"70fb3c6bd057c6981503138b91292182f07c9a0d5aa1aaf0454c34af4ca746f0",
+    ];
+    if !checksum.status.success()
+        || !pins
+            .iter()
+            .any(|pin| checksum.stdout.get(..64) == Some(*pin))
+    {
+        return Err(Error::other("unrecognized dnsmasq init source"));
+    }
+    dnsmasq_stage::dnsmasq_shell_dependency(&original)
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [rom, exe, out] = args.as_slice() else {
         return Err(Error::other("usage: stage PUBLIC_ROOT AARCH64_ELF NEW_DIR"));
     };
     let units = verify(Path::new(rom))?;
+    let dnsmasq = dnsmasq_init(Path::new(rom))?;
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
@@ -157,6 +196,19 @@ fn main() -> io::Result<()> {
         fs::create_dir_all(out.join(parent.strip_prefix("/").map_err(Error::other)?))?;
         emit(path, hotplug_descriptor(path).as_bytes())?;
     }
+    fs::create_dir_all(out.join("lib/netifd"))?;
+    for name in ["ppp-up", "ppp6-up", "ppp-down"] {
+        fs::hard_link(
+            out.join(PROGRAM.trim_start_matches('/')),
+            out.join("lib/netifd").join(name),
+        )?;
+    }
+    emit(DNSMASQ_INIT, dnsmasq.as_bytes())?;
+    fs::create_dir_all(out.join("usr/lib/dnsmasq"))?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join("usr/lib/dnsmasq/dhcp-script.sh"),
+    )?;
     fs::create_dir_all(out.join("usr/sbin"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
