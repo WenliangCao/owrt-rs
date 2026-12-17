@@ -28,6 +28,13 @@ const PREFIX: &str = "hotplug.";
 /// The gap between two scripts of one call (`uloop_timeout_set(.., 50)`).
 const STEP_MS: i64 = 50;
 
+/// The C body: the hook sees no positional parameters and no variable of
+/// ours, so a caller's `script=` entry reaches it. The path is quoted
+/// rather than spliced in raw.
+fn legacy_body(functions: &str, script: &str) -> String {
+    format!(". {functions}\n. '{}'\n", script.replace('\'', "'\\''"))
+}
+
 fn spawn_hook<T>(script: &str, mut attempt: impl FnMut(Command) -> io::Result<T>) -> io::Result<T> {
     let mut native = Command::new(NATIVE_LAUNCHER);
     native.arg(script);
@@ -38,9 +45,7 @@ fn spawn_hook<T>(script: &str, mut attempt: impl FnMut(Command) -> io::Result<T>
         let mut legacy = Command::new("/bin/sh");
         legacy
             .arg("-c")
-            .arg("script=$1; shift; . /lib/functions.sh; . \"$script\"")
-            .arg("/bin/sh")
-            .arg(script);
+            .arg(legacy_body("/lib/functions.sh", script));
         attempt(legacy)
     })
 }
@@ -457,7 +462,15 @@ mod tests {
                         "/bin/sh"
                     },
                 );
-                assert_eq!(command.get_args().last(), Some(std::ffi::OsStr::new(path)));
+                let expected = if n == 1 {
+                    path.to_owned()
+                } else {
+                    super::legacy_body("/lib/functions.sh", path)
+                };
+                assert_eq!(
+                    command.get_args().last(),
+                    Some(std::ffi::OsStr::new(&expected))
+                );
                 match (n, error) {
                     (1, Some(error)) => Err(error.into()),
                     _ => Ok(()),
@@ -472,6 +485,40 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn legacy_hook_keeps_the_callers_script_variable() {
+        let dir = std::env::temp_dir().join(format!(
+            "procd-hook-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let functions = dir.join("functions.sh");
+        std::fs::write(&functions, "loaded=1\n").unwrap();
+        let hook = dir.join("it's a hook");
+        std::fs::write(
+            &hook,
+            "printf '%s|%s|%s|%s' \"$script\" \"$#\" \"$0\" \"$loaded\"\n",
+        )
+        .unwrap();
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(legacy_body(
+                functions.to_str().unwrap(),
+                hook.to_str().unwrap(),
+            ))
+            .env_clear()
+            .env("script", "requested-job")
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"requested-job|0|/bin/sh|1");
+    }
 
     #[test]
     fn hotplug_job_limits_preserve_order_and_release_after_reap() {

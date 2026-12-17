@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -66,6 +66,22 @@ fn native_descriptor(script: &Path) -> bool {
     })
 }
 
+// procd's C body for `hotplug.*.call`: no positional parameters and no
+// variable of ours, so a caller's `script=` entry reaches the hook. The
+// path is quoted rather than spliced in raw.
+fn legacy_body(functions: &str, script: &OsStr) -> OsString {
+    let mut body = format!(". {functions}\n. '").into_bytes();
+    for &b in script.as_bytes() {
+        if b == b'\'' {
+            body.extend_from_slice(b"'\\''");
+        } else {
+            body.push(b);
+        }
+    }
+    body.extend_from_slice(b"'\n");
+    OsString::from_vec(body)
+}
+
 // Entry invoked by procd's ubus worker; keep its sanitized environment and
 // lifetime. Legacy children replace this launcher rather than adding a waiter.
 pub fn run_one(path: &OsStr) -> io::Result<u8> {
@@ -75,9 +91,7 @@ pub fn run_one(path: &OsStr) -> io::Result<u8> {
     }
     Err(Command::new("/bin/sh")
         .arg("-c")
-        .arg("script=$1; shift; . /lib/functions.sh; . \"$script\"")
-        .arg("/bin/sh")
-        .arg(path)
+        .arg(legacy_body("/lib/functions.sh", path))
         .exec())
 }
 
@@ -98,7 +112,8 @@ pub fn run(args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             native.arg(HOTPLUG_SWITCH).arg(script);
             native
         } else {
-            // Preserve source semantics for externally installed hooks.
+            // Preserve source semantics for externally installed hooks. Stock
+            // hotplug-call's loop variable is `script`, so hooks see it set.
             let mut legacy = Command::new("/bin/sh");
             legacy
                 .arg("-c")
@@ -159,5 +174,36 @@ mod tests {
         }
         assert_eq!(device_name(OsStr::new("/dev/x")), "x");
         assert_eq!(device_name(OsStr::new("/dev/x/")), "");
+    }
+
+    #[test]
+    fn procd_hook_fallback_keeps_the_callers_script_variable() {
+        let dir = std::env::temp_dir().join(format!(
+            "init-hook-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let functions = dir.join("functions.sh");
+        fs::write(&functions, "loaded=1\n").unwrap();
+        let hook = dir.join("it's a hook");
+        fs::write(
+            &hook,
+            "printf '%s|%s|%s|%s' \"$script\" \"$#\" \"$0\" \"$loaded\"\n",
+        )
+        .unwrap();
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(legacy_body(functions.to_str().unwrap(), hook.as_os_str()))
+            .env_clear()
+            .env("script", "requested-job")
+            .output()
+            .unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"requested-job|0|/bin/sh|1");
     }
 }
