@@ -145,3 +145,37 @@ the resolver to satisfy every dependency from this index or the already
 installed base, without changing any existing payload. Neither index is
 published or written into the target. Optional packages never enter the
 measured images and their modules are not loaded.
+
+## Full Filogic Linux configuration
+
+Set the same environment and paths as above. Use a new directory, **not**
+either compact tree. This lane imports only the SDK's hash-pinned Linux
+`.config` as a feature baseline. It never imports any objects, module
+sets, kernel package identities or prebuilt kernel. Rerun Kconfig and
+check every enabled value, accounting for the external MT7915E selector
+and four host Rust compiler probes. Keep all normal Kbuild checks:
+the SDK cross compiler needs the standard target staging `usr/include`
+directory even before headers are installed (Btrfs checks missing dirs).
+
+```sh
+set -eu
+S=$(mktemp -d)
+tests/openwrt-firmware.sh "$ARCHIVES/openwrt-981c978e.tar.gz" \
+    "$ARCHIVES/linux-firmware-20260221.tar.xz" "$S/firmware" --sdk-config
+for mode in c rust; do
+    JOBS=4 tests/openwrt-build.sh "$ARCHIVES" "$S/$mode" "$mode" --sdk-config
+    python3 -B tests/openwrt-pair.py record "$mode" "$S/$mode" "$S/$mode-proof"
+    python3 -B tests/openwrt-image.py record "$mode" "$S/$mode" "$S/firmware" >"$S/$mode.json"
+done
+python3 -B tests/openwrt-pair.py compare "$S/c-proof" "$S/rust-proof" >"$S/kernels.json"
+python3 -B tests/openwrt-image.py compare "$S/kernels.json" "$S/c.json" "$S/rust.json"
+```
+
+This explicitly opts into **Linux** feature coverage, not an OpenWrt
+`world` build. Record the hashes of all in-tree modules in Kbuild order
+before retiring each tree. Separately compare the actual preselected
+and optional APKs (including external backports and mt76). Netconsole
+and the PPTP helpers are optional, not preinstalled. Inspect the active
+netpoll callback slot even though netconsole is not in the temporary
+images. A matching export list does not prove a module is safe to load;
+the profile has no symbol version CRCs. Keep each arm's own packages.

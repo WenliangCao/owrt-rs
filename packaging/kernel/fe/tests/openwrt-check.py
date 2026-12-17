@@ -3,6 +3,7 @@
 # independently stages and checks the FE arm, with C PPE/WED (FE consumer lifetime hooks on the Rust side).
 """Inspect source-built FIT/APKs and two hash-pinned public AX3000T images."""
 from collections import Counter
+from functools import cache
 import hashlib
 import json
 import lzma
@@ -90,10 +91,35 @@ def config(linux):
                     "BRIDGE_NETFILTER=m"):
         require("CONFIG_" + setting in conf, setting)
     require("# CONFIG_KALLSYMS is not set" in conf, "Filogic build profile")
+    # A full-SDK arm starts from a resolved Linux .config, not just
+    # OpenWrt package names. Compare all enabled values after olddefconfig.
+    sdk = linux.parents[3] / "target/linux/mediatek/fe-sdk.config"
+    if not sdk.exists():
+        return
+    require(sha(sdk) == "8ff48edf1af6d91767d3e12e92589bfa977b2df172be5480b3af737b6cb43484", "SDK Linux profile")
+
+    def options(lines):
+        return dict(line.split("=", 1) for line in lines if line.startswith("CONFIG_"))
+
+    expected = options(sdk.read_text().splitlines())
+    # Both arms have the project's pinned compiler; the official SDK was
+    # configured without rustc. Pin these probes too. Neither sets RUST=y.
+    expected.update(CONFIG_MT7915E_EXTERNAL="y", CONFIG_RUSTC_VERSION="110001",
+                    CONFIG_RUSTC_LLVM_VERSION="230105",
+                    CONFIG_RUSTC_HAS_UNNECESSARY_TRANSMUTES="y",
+                    CONFIG_RUSTC_HAS_SUSPICIOUS_RUNTIME_SYMBOL_DEFINITIONS="y")
+    actual = options(conf)
+    diff = {k: (expected.get(k), actual.get(k)) for k in expected.keys() | actual.keys()
+            if expected.get(k) != actual.get(k)}
+    require(not diff, "resolved Filogic profile: " + repr(diff))
+    print("sdk_config", sha(sdk), "m=" + str(list(actual.values()).count("m")))
 
 
 def kernel(tree, mode, linux):
     config(linux)
+    if (tree / "target/linux/mediatek/fe-sdk.config").exists():
+        require(sha(linux / "modules.builtin") ==
+                "0503ae9718924ebce39ff601342394d50d3d20bd3dc52ada991d6b39dff50898", "SDK builtin paths")
     vdso = linux / "arch/arm64/kernel/vdso"
     # Keep DWARF and native linker IDs; do not compare stripped copies.
     mapped = str(linux.relative_to(tree / "build_dir"))
@@ -128,16 +154,19 @@ def kernel(tree, mode, linux):
     return "6.12.112~" + epoch + "-r1"
 
 
+@cache
 def modinfo(path):
     info = output("readelf", "-p", ".modinfo", path)
     return dict(re.findall(r"\] +(name|vermagic|depends)=(.*)", info))
 
 
+@cache
 def required_symbols(path):
     symbols = output("readelf", "-W", "-s", path)
     return set(re.findall(r"\bGLOBAL\s+\S+\s+UND\s+(\S+)", symbols))
 
 
+@cache
 def exported_symbols(path):
     # KALLSYMS=n removes local __kstrtab_* labels, not the export strings.
     if "__ksymtab_strings" not in output("readelf", "-W", "-S", path):
@@ -146,26 +175,45 @@ def exported_symbols(path):
     return set(re.findall(r"\] +(\w+)$", table, re.M))
 
 
-def links(linux, files):
+def links(linux, files, owners, packages):
     # Static name closure, not module-load, CRC, or runtime evidence.
-    exports = {row[1] for line in (linux / "Module.symvers").read_text().splitlines()
+    exports = {row[1]: "vmlinux" for line in (linux / "Module.symvers").read_text().splitlines()
                if (row := line.split())[2] == "vmlinux"}
     require("mtk_soc_wed_ops" in exports, "missing WED export")
-    modules, deps, imports = set(), set(), set()
+    modules, imports = {}, set()
     for path in files:
         info = modinfo(path)
         require(len(info) == 3, path.name + " modinfo")
-        modules.add(info["name"])
-        deps.update(info["depends"].replace("-", "_").split(","))
-        exports.update(exported_symbols(path))
+        modules[info["name"]] = path
+        provided = exported_symbols(path)
+        require(provided.isdisjoint(exports), path.name + " duplicate exports")
+        exports.update(dict.fromkeys(provided, info["name"]))
         required = required_symbols(path)
         if path.name == "mt7915e.ko":
             require({"mtk_soc_wed_ops", "dev_coredumpv"} <= required, "mt7915e kernel interfaces")
         imports.update(required)
-    require("nf_flow_table_offload_setup" in exports, "nf_flow_table hardware callback")
-    require(deps - {""} <= modules, "missing modules: " + repr(deps - {""} - modules))
-    require(imports <= exports, "missing exports: " + repr(imports - exports))
+    # The stock nf-flow autoload list also names nf_flow_table_hw. In
+    # 6.12 the offload code lives in nf_flow_table itself; all three
+    # address-family registrations reside in nf_flow_table_inet.
+    setup = "nf_flow_table_offload_setup"
+    require(exports.get(setup) == "nf_flow_table", "nf_flow_table hardware callback")
+    registrations = output("readelf", "-Wr", modules["nf_flow_table_inet"])
+    require(len(re.findall(r"R_AARCH64_ABS64\s+0+\s+" + setup + r" \+ 0$", registrations, re.M)) == 3,
+            "IPv4, IPv6 and inet flow-table callback relocations")
+    require(imports <= exports.keys(), "missing exports: " + repr(imports - exports.keys()))
     require(len(modules) == len(files), "duplicate module name")
+    # A full set can resolve even when pulling a single leaf would omit
+    # a provider. Check every module against its own APK dependency graph.
+    for path in files:
+        providers = {exports[s] for s in required_symbols(path)} - {"vmlinux"}
+        declared = set(modinfo(path)["depends"].replace("-", "_").split(",")) - {""}
+        require(providers == declared, path.name + " dependencies: " + repr(providers ^ declared))
+        reachable, pending = set(), {owners[path]}
+        while pending:
+            reachable.update(pending)
+            pending = {dep for p in pending for dep in packages[p]} - reachable
+        missing = {owners[modules[n]] for n in providers} - reachable
+        require(not missing, path.name + " missing APK providers: " + repr(missing))
     log = "".join(f"{sha(p)}  {p.name}\n" for p in sorted(files, key=lambda p: p.name))
     print("modules=" + str(len(modules)), "unique_imports=" + str(len(imports)),
           "bytes=" + str(sum(p.stat().st_size for p in files)), hashlib.sha256(log.encode()).hexdigest())
@@ -184,7 +232,7 @@ OPTIONAL = {
 }
 
 
-def compare_file(source, h, v):
+def compare_file(source, h, v, *, full=False):
     if source.is_symlink():
         require(source.readlink() == h.readlink() == v.readlink(), str(source))
     elif source.name in ("modules.builtin", "modules.builtin.modinfo"):
@@ -192,12 +240,14 @@ def compare_file(source, h, v):
         if source.name == "modules.builtin":
             before, after = set(v.read_text().splitlines()), set(source.read_text().splitlines())
             print("builtins", len(after), "vs", len(before), "removed", sorted(before - after))
+            require(not full or before == after, "SDK builtins")
             require({"mtk_eth.ko", "an8855.ko"} <= after <= before and
                     before - after <= {"bsg.ko", "extcon-core.ko", "swconfig.ko"},
                     source.name + " changed")
         else:
             before = Counter(v.read_bytes().split(b"\0"))
             after = Counter(source.read_bytes().split(b"\0"))
+            require(not full or before == after, "SDK builtin metadata")
             # A second 8250_base license comes from the optional PCI library.
             omitted = Counter([b"bsg.license=GPL", b"extcon_core.license=GPL v2",
                                b"swconfig.license=GPL", b"8250_base.license=GPL"])
@@ -213,6 +263,7 @@ def compare_file(source, h, v):
             if before != after:
                 print(label, source.name, "removed", sorted(before - after),
                       "added", sorted(after - before))
+                require(not full, "SDK module " + label + ": " + source.name)
                 require(after <= before and before - after <= OPTIONAL.get((label, source.name), set()),
                         source.name + " unexpected " + label)
     else:
@@ -248,6 +299,7 @@ def read_apk(path):
 
 def packages(tree, linux, h, v, version):
     config = (tree / ".config").read_text()
+    full = (tree / "target/linux/mediatek/fe-sdk.config").exists()
     choices = dict(re.findall(r"^CONFIG_PACKAGE_(kmod-[^=]+)=([ym])$", config, re.M))
     installed = {name for name, mode in choices.items() if mode == "y"}
     for fs in h, v:
@@ -262,6 +314,7 @@ def packages(tree, linux, h, v, version):
     stages = {d.name: d for d in linux.parent.glob("*/ipkg-aarch64_cortex-a53/*") if d.is_dir()}
     kernel_dep = "kernel=" + version
     metadata, modules, optional = {}, [], []
+    owners, packages = {}, {}
     for path in sorted((tree / "bin").rglob("*.apk")):
         data = read_apk(path)
         info = data["info"]
@@ -278,6 +331,7 @@ def packages(tree, linux, h, v, version):
             if name in installed:
                 external.update(set(info["depends"]) - deps - {kernel_dep})
             require(deps <= allowed, name + " missing APK: " + repr(deps - allowed))
+            packages[name] = deps
             info["depends"][info["depends"].index(kernel_dep)] = "kernel=ABI"
         else:
             continue
@@ -289,8 +343,9 @@ def packages(tree, linux, h, v, version):
         for rel in packaged_files(stages[name], data["paths"]):
             source = stages[name] / rel
             if name in installed or name == "kernel":
-                compare_file(source, h / rel, v / rel)
+                compare_file(source, h / rel, v / rel, full=full)
             if rel.suffix == ".ko":
+                owners[source] = name
                 (modules if name in installed else optional).append(source)
     for dep in sorted(external):
         require("CONFIG_PACKAGE_" + dep + "=y" in config.splitlines(), "not selected: " + dep)
@@ -304,13 +359,24 @@ def packages(tree, linux, h, v, version):
                 "nf_conntrack_netlink", "nf_conntrack_bridge", "nft_meta_bridge",
                 "nft_reject_bridge", "xt_connlabel", "xfrm_user", "nf_dup_netdev",
                 "nft_dup_netdev", "nft_fwd_netdev"}
+    if full:
+        required.update(("netconsole", "nf_conntrack_pptp", "nf_nat_pptp", "xt_CT"))
     require(required <= {p.stem for p in optional}, "missing optional modules")
     print("kernel=" + version, "selected_kmods=" + str(len(installed)),
           "packaged_kmods=" + str(len(seen)))
     encoded = json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode()
     print("apk_metadata", len(metadata), hashlib.sha256(encoded).hexdigest())
-    links(linux, modules)
-    links(linux, modules + optional)
+    if full:
+        public = {}
+        for label, root in (("H", h), ("V", v)):
+            folder = root / "lib/modules/6.12.112"
+            different = sorted(p.name for p in modules if sha(p) != sha(folder / p.name))
+            expected = {"mt76.ko"} if label == "H" else set()
+            require(set(different) == expected, label + " module bytes: " + repr(different))
+            public[label] = {"identical": len(modules) - len(different), "different": different}
+        print("public_kmods", json.dumps(public, sort_keys=True))
+    links(linux, modules, owners, packages)
+    links(linux, modules + optional, owners, packages)
 
 
 def references(tmp):
@@ -364,6 +430,11 @@ def check(tree, mode, tmp):
     h_kernel, _ = unpack_fit(h / "kernel", tmp / "official")
     v_kernel, v_tree = unpack_fit(v / "kernel", tmp / "v041")
     require(sha(h_kernel) == sha(v_kernel), "different public kernel payloads")
+    if (tree / "target/linux/mediatek/fe-sdk.config").exists():
+        original = lzma.decompress(h_kernel.read_bytes())
+        print("public_kernel", json.dumps({"image": len(original), "lzma": h_kernel.stat().st_size,
+              "image_sha256": hashlib.sha256(original).hexdigest(),
+              "lzma_sha256": sha(h_kernel)}, sort_keys=True))
     fit = kdir / "xiaomi_mi-router-ax3000t-kernel.bin"
     image = linux / "arch/arm64/boot/Image"
     payload, dtb = unpack_fit(fit, tmp / "built")

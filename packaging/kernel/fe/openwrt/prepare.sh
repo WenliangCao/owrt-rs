@@ -4,8 +4,8 @@
 set -euo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
-if [[ $# != 3 || ($3 != c && $3 != rust) ]]; then
-    echo "usage: $0 openwrt-981c978e.tar.gz NEW_TREE c|rust" >&2
+if [[ ($# != 3 && ($# != 4 || $4 != --sdk-config)) || ($3 != rust && $3 != c) ]]; then
+    echo "usage: $0 openwrt-981c978e.tar.gz NEW_TREE c|rust [--sdk-config]" >&2
     exit 2
 fi
 input=$(realpath "$1")
@@ -39,6 +39,36 @@ cp "$here/997-mt7915e-external.patch" "$board/patches-6.12/"
 mt76=$tmp/package/kernel/mt76/Makefile
 sed -i '/^  TITLE:=MediaTek MT7915e wireless driver$/a\  KCONFIG+=CONFIG_MT7915E_EXTERNAL=y' "$mt76"
 grep -qxF '  KCONFIG+=CONFIG_MT7915E_EXTERNAL=y' "$mt76"
+
+# Rebuild the full, resolved SDK Linux feature set when requested. A
+# normal single-board defconfig omits transitive choices such as NETPOLL.
+# Import a pinned text configuration, never SDK objects, module lists or
+# its package ABI. Re-run olddefconfig in the patched source tree below.
+if [[ ${4:-} == --sdk-config ]]; then
+    sdk=$(realpath -e "${SDK:?point SDK at a disposable official Filogic SDK copy}")
+    base=$sdk/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic
+    profile=$base/linux-6.12.112/.config
+    check 8ff48edf1af6d91767d3e12e92589bfa977b2df172be5480b3af737b6cb43484 "$profile"
+    cp "$profile" "$board/fe-sdk.config"
+    cat >> "$tmp/.config" <<'CONFIG'
+CONFIG_PACKAGE_kmod-netconsole=m
+CONFIG_PACKAGE_kmod-nf-nathelper-pptp=m
+CONFIG
+    # Keep the external mt76 integration; the stock SDK did not have our
+    # explicit Kconfig selector. OpenWrt will compute .vermagic from this
+    # arm's own .config.set and, for Rust, the FE manifest.
+    defaults=$tmp/include/kernel-defaults.mk
+    awk '
+        /^\t\$\(call Kernel\/SetNoInitramfs\)$/ {
+            print "\tcp $(TOPDIR)/target/linux/mediatek/fe-sdk.config $(LINUX_DIR)/.config.set"
+            print "\techo CONFIG_MT7915E_EXTERNAL=y >> $(LINUX_DIR)/.config.set"
+            n++
+        }
+        { print }
+        END { if (n != 1) exit 1 }
+    ' "$defaults" > "$defaults.new"
+    mv "$defaults.new" "$defaults"
+fi
 
 # AN8855 on address 1; preserve the stock partition layout, not U-Boot mod.
 cat >> "$board/dts/mt7981b-xiaomi-mi-router-ax3000t.dts" <<'DTS'
@@ -97,6 +127,10 @@ chmod +x "$tmp/make-ax3000t"
 while IFS= read -r setting; do
     grep -qxF "$setting" "$tmp/.config" || { echo "missing $setting" >&2; exit 1; }
 done < "$here/ax3000t.config"
+if [[ ${4:-} == --sdk-config ]]; then
+    grep -qxF CONFIG_PACKAGE_kmod-netconsole=m "$tmp/.config"
+    grep -qxF CONFIG_PACKAGE_kmod-nf-nathelper-pptp=m "$tmp/.config"
+fi
 mv -Tn -- "$tmp" "$out"
 [[ ! -d $tmp ]]
 trap - EXIT

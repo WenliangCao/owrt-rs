@@ -6,11 +6,11 @@
 set -euo pipefail
 export LC_ALL=C XZ_DEFAULTS=-T1
 here=$(cd "$(dirname "$0")" && pwd)
-if [[ $# != 3 || ($3 != rust && $3 != c) ]]; then
-    echo "usage: $0 ARCHIVE_DIR NEW_TREE c|rust" >&2
+if [[ ($# != 3 && ($# != 4 || $4 != --sdk-config)) || ($3 != rust && $3 != c) ]]; then
+    echo "usage: $0 ARCHIVE_DIR NEW_TREE c|rust [--sdk-config]" >&2
     exit 2
 fi
-if [[ $3 == rust ]]; then
+if [[ $3 == rust || ${4:-} == --sdk-config ]]; then
     # Match the executables Kbuild actually finds, not an unrelated CARGO.
     CARGO=$(command -v cargo) RUSTC=$(command -v rustc) \
         sh "$here/../../../../tools/toolchain_identity.sh"
@@ -36,15 +36,18 @@ f1e7067aac5b62b67b8b6e4c517990277804339ac16065eb13c731ff909ae46f  broadcom-wl-5.
 SHA
 )
 (cd "$inputs" && sha256sum --strict -c - <<<"$archives")
-"$here/../openwrt/prepare.sh" "$inputs/openwrt-981c978e.tar.gz" "$2" "$profile"
+"$here/../openwrt/prepare.sh" "$inputs/openwrt-981c978e.tar.gz" "$2" "$profile" "${@:4}"
 tree=$(realpath "$2")
 unset SDK IB ARCH CROSS_COMPILE STAGING_DIR
 export SOURCE_DATE_EPOCH=1792273538
 board=target/linux/mediatek
 kdir=$tree/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic
 linux=$kdir/linux-6.12.112
+# OpenWrt's SDK compiler searches the target staging include directory.
+# Create the normal empty layout before Kbuild; Btrfs checks missing dirs.
 mkdir -p "$tree/dl" "$tree/staging_dir/host/share" \
-    "$tree/staging_dir/target-aarch64_cortex-a53_musl/stamp"
+    "$tree/staging_dir/target-aarch64_cortex-a53_musl/stamp" \
+    "$tree/staging_dir/target-aarch64_cortex-a53_musl/usr/include"
 while read -r _ filename; do
     ln -s "$inputs/$filename" "$tree/dl/"
 done <<<"$archives"

@@ -58,6 +58,14 @@ def record(tree, mode, out):
         for name in (DTB, FIT):
             shutil.copyfile(kdir / name, d / name)
         (d / "installed").write_text("".join(sha(kdir / p) + "  ./" + p + "\n" for p in paths))
+        if (tree / "target/linux/mediatek/fe-sdk.config").exists():
+            # Kbuild builds many more modules than the packages selected for
+            # this board. Keep the unstripped module evidence separate.
+            order = linux / "modules.order"
+            require(sha(order) == "e62342cc4e5b9aca4dec68c1d80e77a61fef8ce94d473e033b0a588df274e064",
+                    "Filogic kernel module selection")
+            modules = [Path(p).with_suffix(".ko") for p in order.read_text().splitlines()]
+            (d / "kbuild").write_text("".join(f"{sha(linux / p)}  {p}\n" for p in modules))
         (d / "result").write_bytes(result)
         inspect(d, mode)
         d.rename(out)
@@ -95,6 +103,7 @@ def callbacks(d):
     enabled = "CONFIG_NET_POLL_CONTROLLER=y" in (d / ".config").read_text().splitlines()
     require(set(result) == set(names), "missing callback table")
     require([len(result[name]) for name in names] == [16 + int(enabled), 16, 6], "callback count")
+    require("mtk_eth_setup_tc" in result["mtk_netdev_ops"].values(), "TC callback registration")
     require(("mtk_poll_controller" in result["mtk_netdev_ops"].values()) == enabled,
             "netpoll callback registration")
     return result
@@ -150,6 +159,22 @@ def inspect(d, mode):
                     rodata_start=symbols["__start_rodata"][0] - symbols["_text"][0],
                     end=symbols["_end"][0] - symbols["_text"][0])
     common = {key: sha(d / key) for key in EQUAL}
+    sdk = [s for s in result if s.startswith("sdk_config ")]
+    if sdk:
+        built = (d / "kbuild").read_text().splitlines()
+        require(len(built) == len({row[66:] for row in built}) == 1141, "Kbuild modules")
+        common.update(kbuild_modules=len(built), kbuild_sha256=sha(d / "kbuild"))
+        for name in ("public_kernel", "public_kmods"):
+            row, = [s for s in result if s.startswith(name + " ")]
+            common[name] = json.loads(row.split(" ", 1)[1])
+        # Official Filogic SDK Module.symvers, sorted bytewise by row.
+        # MODVERSIONS is off; match names, providers, visibility and
+        # namespaces, not CRCs or runtime ABI compatibility.
+        source = (d / "Module.symvers").read_bytes().splitlines(keepends=True)
+        digest = hashlib.sha256(b"".join(sorted(source))).hexdigest()
+        require(digest == "897e10430e15a20d5a305ab4be59621d6f98633a75ddf36f973124f48ddd3f7b",
+                "exports differ from SDK")
+        common.update(sdk_config=sdk[0], sdk_exports_sha256=digest, sdk_exports=len(source))
     common.update(callbacks=callbacks(d), normalized_apks=apk[0], module_sets=module_lines,
                   installed_packages=choices.count("y"), optional_packages=choices.count("m"))
     return common, {"package_abi": epoch, "image_sha256": sha(d / "Image"),
@@ -173,6 +198,7 @@ def main():
         return
     a, c = inspect(args.c, "c")
     b, rust = inspect(args.rust, "rust")
+    require(a.keys() == b.keys(), "mismatched provider profile")
     for key in a:
         require(a[key] == b[key], "unmatched input or companion artifact: " + key)
     require(c["package_abi"] != rust["package_abi"], "ambiguous package identity")

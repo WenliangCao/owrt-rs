@@ -3,6 +3,8 @@
 本批实现固定在 [f874e0c2](https://github.com/WenliangCao/owrt-rs/commit/f874e0c28479e0346a453ad97d408856c4b15080)。[复跑入口](../../../packaging/kernel/fe/openwrt/README.md)；
 [内核与包对照](openwrt-pair.json)；[离线整包对照](openwrt-images.json)。这里只审计正常源码构建、配套制品与临时组包，不是完整发行构建或真机验收。
 
+[驱动边界与有意差异](../../decisions/0134-frame-engine.md)；[尚待执行的同板验收卡](board.md)。
+
 ## 两个变体
 
 - C 与 Rust 分别从 OpenWrt 25.12.6 `981c978e` 生成独立源码树。Linux 6.12.112、Filogic SDK GCC 14.3.0、AX3000T 原分区布局 + AN8855、mt76 `39c960c3` + 项目 910 补丁及配置相同。Rust 用仓库规定的 Cargo 和 rustc 1.100.1，目标为 `aarch64-unknown-none-softfloat`。Rust FE 的 46 项输入与该提交一致；C 树未注入 FE 包。
@@ -32,6 +34,12 @@
 ## 已链接的回调表
 
 仅检查符号存在会漏掉“函数编进了内核、但没有注册”的情况。按各自 vmlinux 中的地址及长度，从最终 Image 读取三张回调表。用 `mtk_open` 排除 DSA 同名的局部表，把 phylink 的 6 个 Rust 适配入口映射到对应的 C 入口。按非空槽位与函数名对照：netdev 16/16，ethtool 16/16，phylink 6/6。精简配置未选择 `NET_POLL_CONTROLLER`，两侧都没有注册该回调。表项一致不证明执行行为一致。
+
+## 模块和卸载接线
+
+不只检查全套模块的导入是否能由某个文件满足。对每个 `.ko` 从 ELF 读取全局导入、导出与 `.modinfo`，找出实际提供模块，核对直接依赖，再从本包的 APK 依赖图检查逐项可达。先查预装，再连同可选包一起查；不能靠恰好装了别的包补齐依赖。这里只查静态声明，不会执行加载。
+
+两个公开镜像和配套包的 `etc/modules.d/nf-flow` 都列有 `nf_flow_table_hw`，但没有同名单独模块。锁定的 OpenWrt `package/kernel/linux/modules/netfilter.mk` 仍保留该名字；Linux 6.12.112 的 `net/netfilter/Makefile` 实际将 `nf_flow_table_offload.o` 编入 `nf_flow_table.ko`。故不能凭旧名单判定硬件卸载缺失。检查该模块提供 `nf_flow_table_offload_setup`，并核对 `nf_flow_table_inet.ko` 对它的 3 条 ARM64 指针重定位，分别对应 inet、IPv4、IPv6；另一端还要在最终 Image 的 netdev 表里看到 `mtk_eth_setup_tc`。没有修改上游自动加载清单，未验证实机加载顺序、流表命中或回退。
 
 ## Linux 固件包补充验证
 
