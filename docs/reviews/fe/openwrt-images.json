@@ -25,6 +25,13 @@
       "installed": 159,
       "lab_control_apk_sha256": null,
       "mt76_owner": "kmod-mt76-core",
+      "optional": {
+        "additional_script_records": 66,
+        "explicit": 11,
+        "owned_files": 113,
+        "payload_sha256": "ce3cd54b8a20c7d8389fded1efcbacba9c20d7b0a4064a65ef3edf85c72ebf28",
+        "verified": 22
+      },
       "owned_files": 168,
       "payload_sha256": "b3bde89f2898846e966128f27e0bfe38b2421c2e9eca8525401db57d0f97229f",
       "public_kmod_feed_matches": false,
@@ -58,6 +65,13 @@
       "installed": 165,
       "lab_control_apk_sha256": "018d4480875da34d5fdf67946ebf796b42a7b60a9882ab2cbd4e18f3e73819dd",
       "mt76_owner": "kmod-mt76-core",
+      "optional": {
+        "additional_script_records": 66,
+        "explicit": 11,
+        "owned_files": 113,
+        "payload_sha256": "ce3cd54b8a20c7d8389fded1efcbacba9c20d7b0a4064a65ef3edf85c72ebf28",
+        "verified": 22
+      },
       "owned_files": 168,
       "payload_sha256": "ed947413cf440800cd8b76c598363d12bb28aa11313e5e72a2979788354aec7b",
       "public_kmod_feed_matches": false,

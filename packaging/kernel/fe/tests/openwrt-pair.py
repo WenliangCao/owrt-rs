@@ -64,6 +64,42 @@ def record(tree, mode, out):
     print("FE-EVIDENCE-PASS", mode)
 
 
+def callbacks(d):
+    """Compare final function pointers, not just symbol presence or source text."""
+    names = ("mtk_netdev_ops", "mtk_ethtool_ops", "mtk_phylink_ops")
+    nm = os.environ.get("CROSS_COMPILE", "") + "nm"
+    symbols = [s.split() for s in sp.check_output(
+        [nm, "-S", "--defined-only", d / "vmlinux"], text=True).splitlines()]
+    base, = [int(s[0], 16) for s in symbols if s[-1] == "_text"]
+    functions = {int(s[0], 16): s[-1] for s in symbols if s[-2] in ("t", "T")}
+    image = (d / "Image").read_bytes()
+    aliases = dict(zip(("fe_link_select_pcs", "fe_link_mac_config", "fe_link_mac_prepare",
+                        "fe_link_mac_finish", "fe_link_mac_down", "fe_link_mac_up"),
+                       ("mtk_mac_select_pcs", "mtk_mac_config", "mtk_mac_prepare",
+                        "mtk_mac_finish", "mtk_mac_link_down", "mtk_mac_link_up"), strict=True))
+    result = {}
+    for symbol in symbols:
+        if symbol[-1] not in names:
+            continue
+        addr, size, _, name = symbol
+        offset, length = int(addr, 16) - base, int(size, 16)
+        data = image[offset:offset + length]
+        require(len(data) == length and length % 8 == 0, "table layout: " + name)
+        words = [int.from_bytes(data[i:i + 8], "little") for i in range(0, length, 8)]
+        labels = {i: functions.get(w) for i, w in enumerate(words) if w}
+        # DSA's tag_mtk also has a file-local object named mtk_netdev_ops.
+        if name == "mtk_netdev_ops" and "mtk_open" not in labels.values():
+            continue
+        require(name not in result and all(labels.values()), "unresolved or duplicate " + name)
+        result[name] = {i: aliases.get(fn, fn) for i, fn in labels.items()}
+    enabled = "CONFIG_NET_POLL_CONTROLLER=y" in (d / ".config").read_text().splitlines()
+    require(set(result) == set(names), "missing callback table")
+    require([len(result[name]) for name in names] == [16 + int(enabled), 16, 6], "callback count")
+    require(("mtk_poll_controller" in result["mtk_netdev_ops"].values()) == enabled,
+            "netpoll callback registration")
+    return result
+
+
 def inspect(d, mode):
     result = (d / "result").read_text().splitlines()
     require(result[-1] == "FE-OPENWRT-PASS " + mode, mode + " source check")
@@ -114,7 +150,7 @@ def inspect(d, mode):
                     rodata_start=symbols["__start_rodata"][0] - symbols["_text"][0],
                     end=symbols["_end"][0] - symbols["_text"][0])
     common = {key: sha(d / key) for key in EQUAL}
-    common.update(normalized_apks=apk[0], module_sets=module_lines,
+    common.update(callbacks=callbacks(d), normalized_apks=apk[0], module_sets=module_lines,
                   installed_packages=choices.count("y"), optional_packages=choices.count("m"))
     return common, {"package_abi": epoch, "image_sha256": sha(d / "Image"),
                     "fit_sha256": sha(d / FIT), "bytes": measured}

@@ -208,6 +208,8 @@ def compare_file(source, h, v):
         require(modinfo(source) == modinfo(h) == modinfo(v), source.name + " modinfo")
         for label, symbols in (("imports", required_symbols), ("exports", exported_symbols)):
             before, after = symbols(v), symbols(source)
+            if source.name == "mt76.ko":
+                require(symbols(h) == before, "H/V mt76 " + label)
             if before != after:
                 print(label, source.name, "removed", sorted(before - after),
                       "added", sorted(after - before))

@@ -66,7 +66,10 @@ comparison. The controller reads the SDK host's apk, not a system apk.
 
 The [results and limits](../../../../docs/reviews/fe/README.md) distinguish
 identical companion files from intentionally distinct kernel package IDs.
-Both variants must keep their own kmods and kernel together.
+Both variants must keep their own kmods and kernel together. The
+comparison also resolves the final netdev, ethtool and phylink callback
+slots from each Image using its vmlinux symbols. It checks which slots
+are populated and which functions they name, not runtime semantics.
 
 ## Board firmware outside the kernel package set
 
@@ -136,4 +139,9 @@ arm’s actual package IDs. Timestamps are not a payload identity test.
 This is not a full userspace rebuild. Do not deploy the rehearsal:
 it retains the original public kmod feed (not this ABI), skips post-install
 scripts and intentionally performs no release signing or device checks.
-The private index is never published or written into the target.
+A second independent, optional-kmods-only index tests later installation
+on the disposable readback copy. Request only the leaf packages. Require
+the resolver to satisfy every dependency from this index or the already
+installed base, without changing any existing payload. Neither index is
+published or written into the target. Optional packages never enter the
+measured images and their modules are not loaded.

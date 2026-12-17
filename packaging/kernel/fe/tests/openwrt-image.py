@@ -62,10 +62,12 @@ def unpack(rootfs, root):
            "-d", root, "-excludes", rootfs, "dev/console")
 
 
-def repo(tree, firmware, directory):
-    pattern = r"^CONFIG_PACKAGE_(kmod-[^=]+)=y$"
-    selected = set(re.findall(pattern, (tree / ".config").read_text(), re.M))
-    wanted = selected | FIRMWARE | {"kernel"}
+def repo(tree, firmware, directory, *, optional=False):
+    mode = "m" if optional else "y"
+    pattern = rf"^CONFIG_PACKAGE_(kmod-[^=]+)={mode}$"
+    wanted = set(re.findall(pattern, (tree / ".config").read_text(), re.M))
+    if not optional:
+        wanted.update(FIRMWARE | {"kernel"})
     source = {}
     for arm in tree, firmware:
         for path in sorted((arm / "bin").rglob("*.apk")):
@@ -100,14 +102,14 @@ def scripts(root):
 
 def verify_db(root, apk, before, entries, source, original_scripts):
     after = installed(apk)
-    require(before.keys() == after.keys(), "package set changed")
+    require(before.keys() | source.keys() == after.keys(), "package set changed")
     for p in before.keys() - source.keys():
         require(before[p] == after[p], "unrelated package changed: " + p)
     # The installed DB records a truncated package index hash, not the
     # info.hashes field in the unindexed individual .apk.
     records = re.findall(r"^C:Q1([^\n]+)\nP:([^\n]+)$", (root / DB).read_text(), re.M)
     hashes = {p: base64.b64decode(h, validate=True).hex() for h, p in records}
-    replaced = tuple(f"{name}-{before[name]['version']}.X1" for name in source)
+    replaced = tuple(f"{name}-{before[name]['version']}.X1" for name in source if name in before)
     wanted = {k: v for k, v in original_scripts.items() if not k.startswith(replaced)}
     files = set()
     for name, data in source.items():
@@ -189,11 +191,42 @@ def handoff(root, apk):
     return sha(package)
 
 
+def apk_root(root):
+    return [HOST / "apk", "--root", root, "--no-network", "--no-cache",
+            "--repositories-file", "/dev/null", "--no-logfile"]
+
+
+def extend(root, index, entries, source):
+    """Test future optional kmod installs on the readback copy, not the image."""
+    apk = apk_root(root)
+    before, initial, saved = installed(apk), inventory(root), scripts(root)
+    world = (root / WORLD).read_text().splitlines()
+    require(source.keys().isdisjoint(before), "optional kmod already installed")
+    # Ask for leaves only. The solver has the installed kernel and the
+    # optional packages, no replacement kernel or preinstalled kmods.
+    deps = {d for p in source.values() for d in p["info"]["depends"]}
+    leaves = source.keys() - deps
+    output(*apk, "--repository", index, "--no-scripts", "--no-commit-hooks",
+           "--allow-untrusted", "--no-root-tmpfs", "add", "--usermode", *sorted(leaves))
+    new_world = (root / WORLD).read_text().splitlines()
+    require(sorted(new_world) == sorted(world + list(leaves)), "optional world")
+    owned, extra = verify_db(root, apk, before, entries, source, saved)
+    final = inventory(root)
+    require(owned.isdisjoint(initial), "optional install changed ownership")
+    require(all(final.get(k) == v for k, v in initial.items() if k not in (DB, SCRIPTS, WORLD)),
+            "existing payload changed by optional install")
+    added = {k for k in final.keys() - initial.keys() if not stat.S_ISDIR(final[k][0])}
+    require(added == owned, "optional package files")
+    digest = hashlib.sha256(json.dumps({p: final[p] for p in owned}, sort_keys=True).encode()).hexdigest()
+    return dict(explicit=len(leaves), verified=len(source), owned_files=len(owned),
+                additional_script_records=extra, payload_sha256=digest)
+
+
 def replace(root, index, entries, source):
-    apk = [HOST / "apk", "--root", root, "--no-network", "--no-cache",
-           "--repositories-file", "/dev/null", "--no-logfile"]
+    apk = apk_root(root)
     initial = inventory(root)
     original, original_scripts = installed(apk), scripts(root)
+    require(source.keys() <= original.keys(), "preinstalled package missing")
     control = handoff(root, apk) if CONTROL in original else None
     world = (root / WORLD).read_text().splitlines()
     require(world.count(STOCK) == 1, "original kernel constraint")
@@ -236,7 +269,7 @@ def member(path, name):
         return archive.extractfile(f"sysupgrade-{BOARD}/{name}").read()
 
 
-def assemble(tree, fit, reference, work, packages):
+def assemble(tree, fit, reference, work, packages, optional):
     root, base = work / "root", work / "base.sq"
     base.write_bytes(member(reference, "root"))
     unpack(base, root)
@@ -263,7 +296,8 @@ def assemble(tree, fit, reference, work, packages):
     readback.write_bytes(payload)
     unpack(readback, work / "readback")
     require(inventory(work / "readback") == final, "SquashFS readback")
-    report.update(rootfs=sq.stat().st_size, rootfs_sha256=sha(sq), sysupgrade=image.stat().st_size,
+    report.update(optional=extend(work / "readback", *optional),
+                  rootfs=sq.stat().st_size, rootfs_sha256=sha(sq), sysupgrade=image.stat().st_size,
                   sysupgrade_sha256=sha(image), fit_sha256=sha(fit), records=len(final))
     return report
 
@@ -291,11 +325,13 @@ def record(args):
         CHECK["firmware"](firmware, Path(work))
     fit = tree / "build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic" / PAIR["FIT"]
     report = {}
-    with tempfile.TemporaryDirectory() as packages:
+    with tempfile.TemporaryDirectory() as packages, tempfile.TemporaryDirectory() as modules:
         local = repo(tree, firmware, Path(packages))
+        optional = repo(tree, firmware, Path(modules), optional=True)
         for key, var in (("H", "FE_IMAGE"), ("V", "FE_V_IMAGE")):
             with tempfile.TemporaryDirectory() as work:
-                report[key] = assemble(tree, fit, Path(os.environ[var]).resolve(), Path(work), local)
+                report[key] = assemble(tree, fit, Path(os.environ[var]).resolve(), Path(work),
+                                       local, optional)
     return {args.mode: report}
 
 
@@ -311,6 +347,8 @@ def compare(args):
         for mode, row in (("c", a), ("rust", b)):
             require(row["fit_sha256"] == kernels[mode]["fit_sha256"], key + " wrong FIT")
             require(row["verified"] == kernels["same"]["installed_packages"] + 3, "package count")
+            require(row["optional"]["verified"] == kernels["same"]["optional_packages"],
+                    "optional package count")
         require(a.keys() == b.keys(), key + " record mismatch")
         shared = a.keys() - artifacts
         require(all(a[p] == b[p] for p in shared), key + " rootfs payload mismatch")
