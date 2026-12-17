@@ -1,19 +1,31 @@
 #!/bin/sh
-# Device/VM check for the dnsmasq reload race: procd restarts a jailed
-# instance and, as dnsmasq's reload_service does, signals it right away.
-# Prints how many of N tries have the new instance running one second later.
-#   ssh router 'N=10 sh -s' < tools/ujail/restart-signal-probe.sh
-N=${N:-10}
-set_cmd() {
-	ubus call service set "{\"name\":\"ujail-probe\",\"instances\":{\"i\":{\"command\":[\"/bin/sh\",\"-c\",\"trap 'exit 0' TERM; while :; do sleep 1; done\",\"$1\"],\"jail\":{\"name\":\"ujail-probe\",\"log\":true},\"no_new_privs\":true,\"respawn\":[\"3600\",\"5\",\"5\"]}}}"
+# Device/VM check for the restart-then-notice race: procd restarts an
+# instance and, as dnsmasq's reload_service does, sends SIGHUP at once. The
+# payload installs its HUP handler 1 s after it starts, like a daemon that
+# reads its configuration first. Prints, for a plain and a jailed instance,
+# how many of N tries keep the new process running and see the HUP.
+#   ssh router 'N=5 sh -s' < tools/ujail/restart-signal-probe.sh
+N=${N:-5}
+mark=/tmp/ujail-probe.hup
+set_cmd() { # VERSION JAIL
+	ubus call service set "{\"name\":\"ujail-probe\",\"instances\":{\"i\":{\"command\":[\"/bin/sh\",\"-c\",\"sleep 1; trap 'echo hup > $mark' HUP; while :; do sleep 1; done\",\"$1\"],\"respawn\":[\"3600\",\"5\",\"5\"]$2}}}"
 }
-ok=0 i=0
-while [ "$i" -lt "$N" ]; do
-	set_cmd A; sleep 2; set_cmd B
-	ubus call service signal '{"name":"ujail-probe","signal":1}'
-	sleep 1
-	[ "$(ubus call service list '{"name":"ujail-probe"}' | jsonfilter -e '@["ujail-probe"].instances.i.running')" = true ] && ok=$((ok+1))
-	ubus call service delete '{"name":"ujail-probe"}'; sleep 1
-	i=$((i+1))
+for kind in plain jail; do
+	jail=
+	[ "$kind" = jail ] && jail=',"jail":{"name":"ujail-probe","log":true,"mount":{"/tmp":"1"}},"no_new_privs":true'
+	alive=0 seen=0 i=0
+	while [ "$i" -lt "$N" ]; do
+		rm -f "$mark"
+		set_cmd A "$jail"; sleep 2; set_cmd B "$jail"
+		ubus call service signal '{"name":"ujail-probe","signal":1}'
+		pid=$(ubus call service list '{"name":"ujail-probe"}' | jsonfilter -e '@["ujail-probe"].instances.i.pid')
+		sleep 3
+		now=$(ubus call service list '{"name":"ujail-probe"}' | jsonfilter -e '@["ujail-probe"].instances.i.pid')
+		[ -n "$now" ] && [ "$now" = "$pid" ] && alive=$((alive+1))
+		[ -s "$mark" ] && seen=$((seen+1))
+		ubus call service delete '{"name":"ujail-probe"}'; sleep 1
+		i=$((i+1))
+	done
+	echo "$kind: still running $alive/$N, HUP received $seen/$N"
 done
-echo "restart+signal: $ok/$N running after 1 s"
+rm -f "$mark"
