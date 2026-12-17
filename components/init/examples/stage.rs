@@ -49,6 +49,7 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     for name in ["ppp-up", "ppp6-up", "ppp-down"] {
         check(&format!("lib/netifd/{name}"))?;
     }
+    check("usr/share/udhcpc/default.script")?;
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -208,6 +209,11 @@ fn main() -> io::Result<()> {
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),
         out.join("usr/lib/dnsmasq/dhcp-script.sh"),
+    )?;
+    fs::create_dir_all(out.join("usr/share/udhcpc"))?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join("usr/share/udhcpc/default.script"),
     )?;
     fs::create_dir_all(out.join("usr/sbin"))?;
     fs::hard_link(

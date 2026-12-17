@@ -27,6 +27,7 @@ mod steering;
 mod system;
 mod track;
 mod uhttpd;
+mod udhcpc_default;
 mod units;
 mod wifi_notice;
 mod wire;
@@ -250,6 +251,12 @@ fn run() -> io::Result<u8> {
         .is_some_and(|s| s == "hotplug-call")
     {
         return hotplug::run(argv);
+    }
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|name| name == "default.script")
+    {
+        return udhcpc_default::run(argv);
     }
     if Path::new(&program)
         .file_name()
