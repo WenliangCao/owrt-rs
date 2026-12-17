@@ -1,0 +1,36 @@
+Subject: [PATCH] wifi: mt76: order WED completion before token and status loads
+
+Use READ_ONCE for DMA_DONE and the v3 TX-free M_DONE bit. Pair WED's
+ownership transfer with dma_rmb before decoding the completion. Reading
+an old token before confirming the new descriptor would consume an
+unrelated page from the shared IDR. The subsequent IDR lock and sync of
+packet data cannot order an already loaded token. Skip stopped flushes.
+
+--- a/dma.c
++++ b/dma.c
+@@ -611,7 +611,7 @@
+ 	} else {
+ 		if (flush)
+ 			q->desc[idx].ctrl |= cpu_to_le32(MT_DMA_CTL_DMA_DONE);
+-		else if (!(q->desc[idx].ctrl & cpu_to_le32(MT_DMA_CTL_DMA_DONE)))
++		else if (!(READ_ONCE(q->desc[idx].ctrl) & cpu_to_le32(MT_DMA_CTL_DMA_DONE)))
+ 			return NULL;
+ #ifdef CONFIG_NET_MEDIATEK_SOC_WED
+ 		/* on WED v3 the M_DONE bit signals that WED is done reading
+@@ -619,8 +619,15 @@
+ 		 */
+ 		else if (dev->mmio.wed.version > 2 &&
+ 			 mt76_queue_is_wed_tx_free(q) &&
+-			 !(q->desc[idx].ctrl & cpu_to_le32(MT_DMA_CTL_M_DONE)))
++			 !(READ_ONCE(q->desc[idx].ctrl) & cpu_to_le32(MT_DMA_CTL_M_DONE)))
+ 			return NULL;
++
++		/* Read the completed token and status only after observing
++		 * DMA_DONE (and M_DONE where applicable). Coherent DMA alone
++		 * does not order the device's descriptor writes on ARM64.
++		 */
++		if (!flush && (mt76_queue_is_wed_rx(q) || mt76_queue_is_wed_tx_free(q)))
++			dma_rmb();
+ #endif
+ 	}
+ done:

@@ -1,0 +1,10 @@
+--- a/include/image.mk
++++ b/include/image.mk
+@@ -245,2 +245,7 @@ define Image/BuildDTB
+ 	$(call Image/BuildDTB/sub,$(1),$(2),$(3),$(DTC_FLAGS) $(DEVICE_DTC_FLAGS) $(4))
++	$(if $(filter mt7981b-xiaomi-mi-router-ax3000t.dts,$(notdir $(1))),cp $(2) $(2).upstream && \
++		echo 'adcd474fcad52f62b210e87bcbc97b6f6486810d1807e7728fca6c247989faf0  $(2)' | sha256sum -c - && \
++		fdtput -t s $(2) "`fdtget $(2) /__symbols__ switch`" status disabled && \
++		fdtput -t s $(2) /chosen bootargs-append ' loglevel=4' && \
++		echo '5ebbe0671eabe9b16f08573a6bc26192d7552e7447aadbc4c8a090c5b2ee1f3f  $(2)' | sha256sum -c -)
+ endef

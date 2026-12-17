@@ -1,0 +1,69 @@
+Subject: [EXPERIMENT] wifi: mt76: repost dropped WED fragments at batch refill
+
+For ARM64 page_pool experiments only, on top of 922. Each descriptor
+released to an skb is excluded. The bounded scratch array adds 512 bytes
+to the poller's stack, and a nonempty batch adds a second lock. Measure
+real drop order, stack headroom and CPU cost before considering adoption.
+
+--- a/dma.c
++++ b/dma.c
+@@ -1050,9 +1050,40 @@
+ 		dev_kfree_skb(skb);
+ }
+ 
++/* A pre-skb discard remains an exclusively owned, DMA-mapped page_pool
++ * fragment. Repost at the usual refill boundary. Reusing any ID earlier
++ * would let a second completion in this batch consume the new posting.
++ * A different band may own the page pool, never recycle it directly.
++ */
++static void
++mt76_wed_repost(struct mt76_dev *dev, struct mt76_queue *q, void **data, int n)
++{
++	int i;
++
++	spin_lock_bh(&q->lock);
++	for (i = 0; i < n && q->queued < q->ndesc - 1; i++) {
++		void *buf = data[i];
++		struct mt76_queue_buf desc = {
++			.addr = page_pool_get_dma_addr(virt_to_head_page(buf)) +
++				offset_in_page(buf),
++			.len = SKB_WITH_OVERHEAD(q->buf_size),
++		};
++
++		dma_sync_single_for_device(dev->dma_dev, desc.addr, q->buf_size,
++					   page_pool_get_dma_dir(q->page_pool));
++		if (mt76_dma_add_rx_buf(dev, q, &desc, buf) < 0)
++			break;
++	}
++	spin_unlock_bh(&q->lock);
++	while (i < n)
++		mt76_put_page_pool_buf(data[i++], false);
++}
++
+ static int
+ mt76_dma_rx_process(struct mt76_dev *dev, struct mt76_queue *q, int budget)
+ {
++	void *repost[NAPI_POLL_WEIGHT];
++	int nr = 0;
+ 	int len, data_len, done = 0, dma_idx;
+ 	struct sk_buff *skb;
+ 	unsigned char *data;
+@@ -1144,9 +1175,15 @@
+ 		continue;
+ 
+ free_frag:
+-		mt76_put_page_pool_buf(data, allow_direct);
+-	}
+-
++		if (!q->entry && !q->buf_offset && mt76_queue_is_wed_rx(q) &&
++		    nr < ARRAY_SIZE(repost))
++			repost[nr++] = data;
++		else
++			mt76_put_page_pool_buf(data, allow_direct);
++	}
++
++	if (nr)
++		mt76_wed_repost(dev, q, repost, nr);
+ 	mt76_dma_rx_fill(dev, q, true);
+ 	return done;
+ }

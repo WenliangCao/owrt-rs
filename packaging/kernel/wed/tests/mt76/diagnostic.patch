@@ -1,0 +1,185 @@
+--- a/debugfs.c
++++ b/debugfs.c
+@@ -3,6 +3,10 @@
+  * Copyright (C) 2016 Felix Fietkau <nbd@nbd.name>
+  */
+ #include "mt76.h"
++#include "dma.h"
++#include <linux/slab.h>
++#include <linux/sort.h>
++#include <linux/xarray.h>
+ 
+ static int
+ mt76_reg_set(void *data, u64 val)
+@@ -71,6 +75,162 @@
+ }
+ EXPORT_SYMBOL_GPL(mt76_queues_read);
+ 
++/* mt76 RX memory snapshot.
++ * Diagnostic-only page and token snapshot for controlled, one-shot sampling.
++ * Walking IDR under rx_token_lock is O(active RX tokens). Do not poll during
++ * packet latency measurements or concurrent reset/teardown.
++ */
++static unsigned int mt76_page_pool_dma_pages(struct page_pool *pool)
++{
++	unsigned long index;
++	struct page *page;
++	unsigned int count = 0;
++
++	rcu_read_lock();
++	xa_for_each(&pool->dma_mapped, index, page)
++		count++;
++	rcu_read_unlock();
++
++	return count;
++}
++
++/* Count from the next readable slot to the producer. Counting non-NULL
++ * pointers includes consumed slots awaiting batched invalidation.
++ */
++static unsigned int mt76_rx_recycled(struct ptr_ring *ring)
++{
++	int head, count;
++
++	spin_lock_bh(&ring->producer_lock);
++	head = READ_ONCE(ring->consumer_head);
++	count = ring->producer - head;
++	if (count < 0 || (!count && ring->size && READ_ONCE(ring->queue[head])))
++		count += ring->size;
++	spin_unlock_bh(&ring->producer_lock);
++	return count;
++}
++
++static int mt76_rx_address_cmp(const void *lhs, const void *rhs)
++{
++	unsigned long a = *(const unsigned long *)lhs;
++	unsigned long b = *(const unsigned long *)rhs;
++
++	return (a > b) - (a < b);
++}
++
++static int mt76_rx_memory_tokens(struct seq_file *s, struct mt76_dev *dev)
++{
++	unsigned int limit = READ_ONCE(dev->rx_token_size);
++	unsigned int n = 0, pages = 0, direct = 0, i;
++	unsigned long *addresses;
++	size_t rxwi_bytes = 0;
++	void *entry;
++	int id, ret = 0;
++
++	addresses = kvmalloc_array(limit, sizeof(*addresses), GFP_KERNEL);
++	if (!addresses)
++		return -ENOMEM;
++	spin_lock_bh(&dev->rx_token_lock);
++	idr_for_each_entry(&dev->rx_token, entry, id) {
++		struct mt76_txwi_cache *t;
++
++		if (id >= limit || n >= limit) {
++			ret = -EAGAIN;
++			break;
++		}
++		if (xa_pointer_tag(entry) == 1) {
++			addresses[n++] = (unsigned long)xa_untag_pointer(entry);
++			direct++;
++		} else if (!xa_pointer_tag(entry)) {
++			t = entry;
++			addresses[n++] = (unsigned long)t->ptr;
++			rxwi_bytes += ksize(t);
++		} else {
++			ret = -EINVAL;
++			break;
++		}
++	}
++	spin_unlock_bh(&dev->rx_token_lock);
++	if (ret)
++		goto out;
++	/* AX3000T uses two naturally aligned 2 KiB buffers per 4 KiB page.
++	 * Never dereference or publish the sampled virtual addresses.
++	 */
++	sort(addresses, n, sizeof(*addresses), mt76_rx_address_cmp, NULL);
++	for (i = 0; i < n; i++) {
++		if (!addresses[i] || !IS_ALIGNED(addresses[i], 2048) ||
++		    (i && addresses[i] == addresses[i - 1])) {
++			ret = -EINVAL;
++			goto out;
++		}
++		if (!i || ((addresses[i] ^ addresses[i - 1]) & PAGE_MASK))
++			pages++;
++	}
++	seq_printf(s, "rx_token_limit %u\n", limit);
++	seq_printf(s, "rx_token_rxwi_count %u\n", n - direct);
++	seq_printf(s, "rx_token_rxwi_bytes %zu\n", rxwi_bytes);
++	seq_printf(s, "rx_token_direct_count %u\n", direct);
++	seq_printf(s, "rx_token_pages %u\n", pages);
++out:
++	kvfree(addresses);
++	return ret;
++}
++
++static int mt76_rx_memory_read(struct seq_file *s, void *data)
++{
++	struct mt76_dev *dev = dev_get_drvdata(s->private);
++	unsigned int cached_rxwi = 0;
++	size_t cached_rxwi_bytes = 0;
++	struct mt76_txwi_cache *t;
++	int i, ret;
++
++	if (PAGE_SIZE != 4096)
++		return -EOPNOTSUPP;
++	ret = mt76_rx_memory_tokens(s, dev);
++	if (ret)
++		return ret;
++	spin_lock_bh(&dev->wed_lock);
++	list_for_each_entry(t, &dev->rxwi_cache, list) {
++		cached_rxwi++;
++		cached_rxwi_bytes += ksize(t);
++	}
++	spin_unlock_bh(&dev->wed_lock);
++
++	seq_printf(s, "rxwi_cache_count %u\n", cached_rxwi);
++	seq_printf(s, "rxwi_cache_bytes %zu\n", cached_rxwi_bytes);
++
++	for (i = 0; i < 2; i++) {
++		struct mt76_queue *q = &dev->q_rx[i ? MT_RXQ_BAND1 : MT_RXQ_MAIN];
++		struct page_pool *pool = READ_ONCE(q->page_pool);
++		u32 held, released, inflight;
++		unsigned int mapped = 0;
++
++		if (!q->ndesc || !pool)
++			continue;
++		held = READ_ONCE(pool->pages_state_hold_cnt);
++		released = atomic_read(&pool->pages_state_release_cnt);
++		inflight = held - released;
++		mapped = mt76_page_pool_dma_pages(pool);
++
++		seq_printf(s, "rx%u_ring_slots %d\n", i, q->ndesc);
++		seq_printf(s, "rx%u_queued %d\n", i, READ_ONCE(q->queued));
++		seq_printf(s, "rx%u_desc_bytes %zu\n", i,
++			   (size_t)q->ndesc * sizeof(*q->desc));
++		seq_printf(s, "rx%u_entry_requested_bytes %zu\n", i,
++			   q->entry ? (size_t)q->ndesc * sizeof(*q->entry) : 0);
++		seq_printf(s, "rx%u_page_pool_size %u\n", i, pool->p.pool_size);
++		seq_printf(s, "rx%u_page_pool_hold %u\n", i, held);
++		seq_printf(s, "rx%u_page_pool_release %u\n", i, released);
++		seq_printf(s, "rx%u_page_pool_inflight %u\n", i, inflight);
++		seq_printf(s, "rx%u_page_pool_dma_pages %u\n", i, mapped);
++		seq_printf(s, "rx%u_page_pool_alloc_cache %u\n", i,
++			   READ_ONCE(pool->alloc.count));
++		seq_printf(s, "rx%u_page_pool_recycled %u\n", i,
++			   mt76_rx_recycled(&pool->ring));
++	}
++	return 0;
++}
++
+ static int mt76_rx_queues_read(struct seq_file *s, void *data)
+ {
+ 	struct mt76_dev *dev = dev_get_drvdata(s->private);
+@@ -120,6 +280,8 @@
+ 		debugfs_create_blob("otp", 0400, dir, &dev->otp);
+ 	debugfs_create_devm_seqfile(dev->dev, "rx-queues", dir,
+ 				    mt76_rx_queues_read);
++	debugfs_create_devm_seqfile(dev->dev, "rx-memory", dir,
++				    mt76_rx_memory_read);
+ 
+ 	return dir;
+ }

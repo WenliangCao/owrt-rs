@@ -1,0 +1,97 @@
+Subject: [PATCH] wifi: mt76: negotiate MT7981 WED RX capacity at attach
+
+Build with the AX3000T WED kernel header. Keep the full RX BM descriptor
+address space, change only its initial fill and the two data RXQs. Add
+each active queue to the RX token namespace once. Leave the original
+queues in place when WED is disabled, unavailable or rejected. TX, TXFREE,
+MCU queues and their firmware contracts are independent of this setting.
+
+diff --git a/mt7915/dma.c b/mt7915/dma.c
+--- a/mt7915/dma.c
++++ b/mt7915/dma.c
+@@ -408,6 +408,9 @@
+ int mt7915_dma_init(struct mt7915_dev *dev, struct mt7915_phy *phy2)
+ {
+ 	struct mt76_dev *mdev = &dev->mt76;
++	unsigned int rx_ring_size = MT7915_RX_RING_SIZE;
++	bool wed_rx = mtk_wed_device_active(&mdev->mmio.wed) &&
++		      mtk_wed_get_rx_capa(&mdev->mmio.wed);
+ 	u32 wa_rx_base, wa_rx_idx;
+ 	u32 hif1_ofs = 0;
+ 	int ret;
+@@ -506,19 +509,24 @@
+ 	if (ret)
+ 		return ret;
+ 
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	/* Only an attached MT7981 can negotiate a non-default size. */
++	if (wed_rx && mdev->mmio.wed.wlan.ax_rx_ring_size)
++		rx_ring_size = mdev->mmio.wed.wlan.ax_rx_ring_size;
++#endif
++
+ 	/* rx data queue for band0 */
+ 	if (!dev->phy.mt76->band_idx) {
+-		if (mtk_wed_device_active(&mdev->mmio.wed) &&
+-		    mtk_wed_get_rx_capa(&mdev->mmio.wed)) {
++		if (wed_rx) {
+ 			mdev->q_rx[MT_RXQ_MAIN].flags =
+ 				MT_WED_Q_RX(MT7915_RXQ_BAND0);
+-			dev->mt76.rx_token_size += MT7915_RX_RING_SIZE;
++			mdev->rx_token_size += rx_ring_size;
+ 			mdev->q_rx[MT_RXQ_MAIN].wed = &mdev->mmio.wed;
+ 		}
+ 
+ 		ret = mt76_queue_alloc(dev, &dev->mt76.q_rx[MT_RXQ_MAIN],
+ 				       MT_RXQ_ID(MT_RXQ_MAIN),
+-				       MT7915_RX_RING_SIZE,
++				       rx_ring_size,
+ 				       MT_RX_BUF_SIZE,
+ 				       MT_RXQ_RING_BASE(MT_RXQ_MAIN));
+ 		if (ret)
+@@ -547,18 +555,17 @@
+ 	}
+ 
+ 	if (dev->dbdc_support || dev->phy.mt76->band_idx) {
+-		if (mtk_wed_device_active(&mdev->mmio.wed) &&
+-		    mtk_wed_get_rx_capa(&mdev->mmio.wed)) {
++		if (wed_rx) {
+ 			mdev->q_rx[MT_RXQ_BAND1].flags =
+ 				MT_WED_Q_RX(MT7915_RXQ_BAND1);
+-			dev->mt76.rx_token_size += MT7915_RX_RING_SIZE;
++			mdev->rx_token_size += rx_ring_size;
+ 			mdev->q_rx[MT_RXQ_BAND1].wed = &mdev->mmio.wed;
+ 		}
+ 
+ 		/* rx data queue for band1 */
+ 		ret = mt76_queue_alloc(dev, &dev->mt76.q_rx[MT_RXQ_BAND1],
+ 				       MT_RXQ_ID(MT_RXQ_BAND1),
+-				       MT7915_RX_RING_SIZE,
++				       rx_ring_size,
+ 				       MT_RX_BUF_SIZE,
+ 				       MT_RXQ_RING_BASE(MT_RXQ_BAND1) + hif1_ofs);
+ 		if (ret)
+diff --git a/mt7915/mmio.c b/mt7915/mmio.c
+--- a/mt7915/mmio.c
++++ b/mt7915/mmio.c
+@@ -698,6 +698,21 @@
+ 
+ 	wed->wlan.rx_nbuf = 65536;
+ 	wed->wlan.rx_npkt = MT7915_WED_RX_TOKEN_SIZE;
++	if (!pci && is_mt7981(&dev->mt76)) {
++		const u32 ring = MTK_WED_AX3000T_RX_RING_SIZE;
++		const u32 npkt = MTK_WED_AX3000T_RX_NPKT;
++
++		/* One ID per BM buffer plus one per slot of each data RXQ. */
++		static_assert(MTK_WED_AX3000T_RX_NPKT + MTK_WED_RX_QUEUES *
++			      MTK_WED_AX3000T_RX_RING_SIZE <= U16_MAX);
++		if (!mtk_wed_ax3000t_profile(ring, npkt)) {
++			dev_warn(dev->mt76.dev,
++				 "WED RX profile mismatch, using software path\n");
++			return 0;
++		}
++		wed->wlan.ax_rx_ring_size = ring;
++		wed->wlan.rx_npkt = npkt;
++	}
+ 	wed->wlan.rx_size = SKB_WITH_OVERHEAD(MT_RX_BUF_SIZE);
+ 	if (is_mt7915(&dev->mt76)) {
+ 		wed->wlan.rx_tbit[0] = 16;
