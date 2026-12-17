@@ -18,10 +18,9 @@ for kind in plain jail; do
 		rm -f "$mark"
 		set_cmd A "$jail"; sleep 2; set_cmd B "$jail"
 		ubus call service signal '{"name":"ujail-probe","signal":1}'
-		pid=$(ubus call service list '{"name":"ujail-probe"}' | jsonfilter -e '@["ujail-probe"].instances.i.pid')
+		# A child killed by the HUP is not respawned before 5 s.
 		sleep 3
-		now=$(ubus call service list '{"name":"ujail-probe"}' | jsonfilter -e '@["ujail-probe"].instances.i.pid')
-		[ -n "$now" ] && [ "$now" = "$pid" ] && alive=$((alive+1))
+		[ "$(ubus call service list '{"name":"ujail-probe"}' | jsonfilter -e '@["ujail-probe"].instances.i.running')" = true ] && alive=$((alive+1))
 		[ -s "$mark" ] && seen=$((seen+1))
 		ubus call service delete '{"name":"ujail-probe"}'; sleep 1
 		i=$((i+1))
