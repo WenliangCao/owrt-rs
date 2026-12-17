@@ -1,0 +1,299 @@
+# Round 6 fstools, 2026-12-17. tools/component-trials/fstools-vm.sh on oracle (QEMU TCG, armsr 6.12.112 kernel, v0.4.1 userland, ext4 tail).
+# native = main e5640ce61 fstools-rs cf11afc5bdf8; fixed = + fix/fstools-loop-identity c22ec09cd9f3
+
+######## native probe (bug)
+[08:23:47] up after 52 s
+fstools: done rc=255
+tail not active
+1
+fstools: tail not active
+reset rc=255
+.
+..
+.fs_state
+lost+found
+upper
+work
+backing_file=/vda
+offset=10223616
+sizelimit=0
+ls: /dev/root: No such file or directory
+brw-------    1 root     root      254,   0 Dec 17 08:23 /dev/vda
+18 28 254:0 / /rom ro,relatime - squashfs /dev/root ro,errors=continue
+25 28 7:0 / /overlay rw,noatime - ext4 /dev/loop0 rw
+[08:24:12] done
+
+######## stock probe
+backing_file=/vda
+offset=10027008
+done rc=0
+reset rc=0
+
+######## run-native-normal
+[08:07:38] case normal on native
+[08:07:38] power on with native image
+[08:10:01] up after 143 s
+[08:10:10] state 1: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:10:12] wrote hostname, /root/keep, two hidden files
+[08:10:12] command: sync; reboot
+[08:13:18] up after 186 s
+[08:13:31] state 2: fs_state 1;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:13:31] command: reboot
+[08:15:43] up after 132 s
+[08:15:51] state 3: fs_state 1;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:16:24] power on with native image
+[08:17:46] up after 82 s
+[08:17:54] state 4: fs_state 1;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:18:26] done
+
+######## run-native-button
+[08:07:38] case button on native
+[08:07:38] power on with native image
+[08:10:07] up after 149 s
+[08:10:10] wrote hostname, /root/keep, two hidden files
+[08:10:10] command: sync; reboot
+[08:13:16] up after 186 s
+[08:13:26] state 1: fs_state 1;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:13:26] command: factoryreset -y && reboot
+[08:18:52] NOT UP after 326 s
+[08:18:53] state 2: fs_state 1;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:18:53] command: reboot
+[08:19:52] up after 59 s
+[08:19:56] state 3: fs_state 1;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:20:21] done
+
+######## run-stock-normal
+[08:31:46] case normal on stock
+[08:31:46] power on with stock image
+[08:33:23] up after 97 s
+[08:33:30] state 1: fs_state ;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:33:31] wrote hostname, /root/keep, two hidden files
+[08:33:31] command: sync; reboot
+[08:35:28] up after 117 s
+[08:35:34] state 2: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:35:34] command: reboot
+[08:37:28] up after 114 s
+[08:37:35] state 3: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:38:08] power on with stock image
+[08:39:21] up after 73 s
+[08:39:28] state 4: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:40:01] done
+
+######## run-fixed-normal
+[08:31:46] case normal on fixed
+[08:31:46] power on with fixed image
+[08:33:28] up after 102 s
+[08:33:34] state 1: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:33:35] wrote hostname, /root/keep, two hidden files
+[08:33:35] command: sync; reboot
+[08:35:32] up after 117 s
+[08:35:38] state 2: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:35:38] command: reboot
+[08:37:33] up after 115 s
+[08:37:40] state 3: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:38:12] power on with fixed image
+[08:39:25] up after 73 s
+[08:39:33] state 4: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:40:06] done
+
+######## run-stock-button
+[08:31:46] case button on stock
+[08:31:46] power on with stock image
+[08:33:23] up after 97 s
+[08:33:24] wrote hostname, /root/keep, two hidden files
+[08:33:24] command: sync; reboot
+[08:35:20] up after 116 s
+[08:35:28] state 1: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:35:28] command: factoryreset -y && reboot
+[08:37:39] up after 131 s
+[08:37:45] state 2: fs_state 2;hostname OpenWrt;/root/keep absent;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:37:45] command: reboot
+[08:39:38] up after 113 s
+[08:39:46] state 3: fs_state 2;hostname OpenWrt;/root/keep absent;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:40:16] done
+
+######## run-fixed-button
+[08:31:46] case button on fixed
+[08:31:46] power on with fixed image
+[08:33:23] up after 97 s
+[08:33:24] wrote hostname, /root/keep, two hidden files
+[08:33:24] command: sync; reboot
+[08:35:23] up after 119 s
+[08:35:31] state 1: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:35:31] command: factoryreset -y && reboot
+[08:37:46] up after 135 s
+[08:37:51] state 2: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:37:51] command: reboot
+[08:39:42] up after 111 s
+[08:39:49] state 3: fs_state 2;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:40:19] done
+
+######## run-stock-luci
+[08:40:19] case luci on stock
+[08:40:19] power on with stock image
+[08:41:48] up after 89 s
+[08:41:49] wrote hostname, /root/keep, two hidden files
+[08:41:49] command: sync; reboot
+[08:43:43] up after 114 s
+[08:43:50] state 1: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:43:50] command: /sbin/firstboot -r -y
+[08:45:33] up after 103 s
+[08:45:41] state 2: fs_state ;hostname OpenWrt;/root/keep absent;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:45:41] command: reboot
+[08:47:20] up after 99 s
+[08:47:23] state 3: fs_state 2;hostname OpenWrt;/root/keep absent;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:47:47] done
+
+######## run-fixed-luci
+[08:40:19] case luci on fixed
+[08:40:19] power on with fixed image
+[08:41:52] up after 93 s
+[08:41:54] wrote hostname, /root/keep, two hidden files
+[08:41:54] command: sync; reboot
+[08:43:48] up after 114 s
+[08:43:54] state 1: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:43:54] command: /sbin/firstboot -r -y
+[08:45:30] up after 96 s
+[08:45:37] state 2: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:45:37] command: reboot
+[08:47:17] up after 100 s
+[08:47:20] state 3: fs_state 2;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:47:43] done
+
+######## run-stock-upgrade
+[08:40:19] case upgrade on stock
+[08:40:19] power on with stock image
+[08:41:57] up after 98 s
+[08:41:58] wrote hostname, /root/keep, two hidden files
+Thu Dec 17 08:42:10 GMT 2026 upgrade: Saving config files...
+[08:42:53] fresh data volume with sysupgrade.tgz (9545 B)
+[08:42:53] power on with stock image
+[08:44:21] up after 88 s
+[08:44:27] state 1: fs_state ;hostname trialhost;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz present; root=overlayfs:/overlay
+[08:44:27] command: reboot
+[08:46:22] up after 115 s
+[08:46:27] state 2: fs_state 2;hostname trialhost;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:46:59] done
+
+######## run-fixed-upgrade
+[08:40:19] case upgrade on fixed
+[08:40:19] power on with fixed image
+[08:41:52] up after 93 s
+[08:41:54] wrote hostname, /root/keep, two hidden files
+Thu Dec 17 08:42:07 GMT 2026 upgrade: Saving config files...
+[08:42:50] fresh data volume with sysupgrade.tgz (9508 B)
+[08:42:50] power on with fixed image
+[08:44:17] up after 87 s
+[08:44:24] state 1: fs_state 1;hostname trialhost;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz present; root=overlayfs:/overlay
+[08:44:24] command: reboot
+[08:46:22] up after 118 s
+[08:46:27] state 2: fs_state 2;hostname trialhost;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:46:59] done
+
+######## run-stock-corrupt
+[08:47:47] case corrupt on stock
+[08:47:47] power on with stock image
+[08:49:21] up after 94 s
+[08:49:23] wrote hostname, /root/keep, two hidden files
+[08:49:56] zeroed the ext4 superblock
+[08:49:56] power on with stock image
+[08:51:30] up after 94 s
+[08:51:35] state 1: fs_state ;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/tmp/root
+[08:51:35] command: reboot
+[08:53:44] up after 129 s
+[08:53:50] state 2: fs_state ;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/tmp/root
+[08:54:22] after: data
+[08:54:23] done
+
+######## run-fixed-corrupt
+[08:47:47] case corrupt on fixed
+[08:47:47] power on with fixed image
+[08:49:27] up after 100 s
+[08:49:29] wrote hostname, /root/keep, two hidden files
+[08:50:01] zeroed the ext4 superblock
+[08:50:01] power on with fixed image
+[08:51:31] up after 89 s
+[08:51:36] state 1: fs_state ;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/tmp/root
+[08:51:36] command: reboot
+[08:53:43] up after 127 s
+[08:53:49] state 2: fs_state ;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/tmp/root
+[08:54:22] after: data
+[08:54:22] done
+
+######## run-stock-powercut
+[08:47:47] case powercut on stock
+[08:47:47] power on with stock image
+[08:49:22] up after 95 s
+[08:49:24] wrote hostname, /root/keep, two hidden files
+[08:49:24] command: sync; reboot
+[08:51:25] up after 121 s
+[08:51:25] command: factoryreset -y
+[08:51:28] power cut
+[08:51:30] power on with stock image
+[08:52:41] up after 71 s
+[08:52:48] state 1: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:52:49] wrote hostname, /root/keep, two hidden files
+[08:52:49] command: sync; reboot
+[08:54:33] up after 104 s
+[08:54:33] command: factoryreset -y && reboot
+[08:54:38] power cut 4 s after the reset reboot
+[08:54:39] power on with stock image
+[08:55:35] up after 56 s
+[08:55:39] state 2: fs_state ;hostname OpenWrt;/root/keep absent;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:55:39] command: reboot
+[08:56:49] up after 70 s
+[08:56:52] state 3: fs_state 2;hostname OpenWrt;/root/keep absent;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:57:15] done
+
+######## run-fixed-powercut
+[08:47:47] case powercut on fixed
+[08:47:47] power on with fixed image
+[08:49:21] up after 94 s
+[08:49:22] wrote hostname, /root/keep, two hidden files
+[08:49:22] command: sync; reboot
+[08:51:20] up after 118 s
+[08:51:21] command: factoryreset -y
+[08:51:25] power cut
+[08:51:26] power on with fixed image
+[08:53:03] up after 97 s
+[08:53:09] state 1: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:53:11] wrote hostname, /root/keep, two hidden files
+[08:53:11] command: sync; reboot
+[08:54:47] up after 96 s
+[08:54:47] command: factoryreset -y && reboot
+[08:54:52] power cut 4 s after the reset reboot
+[08:54:53] power on with fixed image
+[08:55:56] up after 63 s
+[08:55:59] state 2: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:55:59] command: reboot
+[08:57:10] up after 71 s
+[08:57:12] state 3: fs_state 2;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[08:57:34] done
+
+######## run-fixed-mixed
+[08:57:34] case mixed on fixed
+[08:57:34] power on with fixed image
+[08:58:30] up after 56 s
+[08:58:30] wrote hostname, /root/keep, two hidden files
+[08:58:30] command: sync; reboot
+[08:59:37] up after 67 s
+[08:59:37] command: factoryreset -y
+[09:00:02] power on with stock image
+[09:00:46] up after 44 s
+[09:00:50] state 1: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[09:00:50] command: reboot
+[09:01:56] up after 66 s
+[09:01:59] state 2: fs_state 2;hostname trialhost;/root/keep present;/root/.hid/f present;/.hidtop/f present;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[09:02:20] power on with fixed image
+[09:03:16] up after 56 s
+[09:03:18] state 3: fs_state 1;hostname OpenWrt;/root/keep absent;/root/.hid/f absent;/.hidtop/f absent;/sysupgrade.tgz absent; root=overlayfs:/overlay
+[09:03:40] done
+
+######## preinit end (procd: - early -), seconds, per boot
+stock-normal  16.208869 9.290767 8.866271 11.073007 
+fixed-normal  16.330908 9.733341 9.251769 10.775376 
+native-normal 20.915737 12.588881 11.312094 11.138030 
+stock-button  9.274092 12.591259 10.339912 
+fixed-button  9.421362 12.615512 10.526887 
+stock-luci    10.460151 16.818882 11.260730 
+fixed-luci    10.722765 16.261642 10.699011 
