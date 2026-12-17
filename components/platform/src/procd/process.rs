@@ -304,7 +304,8 @@ pub enum Notice {
 /// before it is able to receive one: still a pre-exec copy of the sender,
 /// or exec'd but without a handler yet. Delivering then kills it, and procd
 /// only starts it again after the respawn delay. Hold the notice until the
-/// program catches, ignores or blocks it, or has run for NOTICE_GRACE_MS.
+/// program catches or ignores it (or reads it from a signalfd), or has run
+/// for NOTICE_GRACE_MS.
 pub fn notice_readiness(pid: i32, number: i32) -> Notice {
     match probe_notice_target(pid, number) {
         Ok((pre_exec, handled, age_ms)) => decide_notice(pre_exec, handled, age_ms),
@@ -321,6 +322,28 @@ pub fn decide_notice(pre_exec: bool, handled: bool, age_ms: u64) -> Notice {
     }
 }
 
+/// Whether one of the process's signalfds includes `bit` in its mask.
+fn signalfd_reads(pid: i32, bit: u64) -> bool {
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return false;
+    };
+    fds.flatten().any(|fd| {
+        let is_signalfd = std::fs::read_link(fd.path())
+            .is_ok_and(|target| target.as_os_str() == "anon_inode:[signalfd]");
+        is_signalfd
+            && std::fs::read_to_string(format!(
+                "/proc/{pid}/fdinfo/{}",
+                fd.file_name().to_string_lossy()
+            ))
+            .is_ok_and(|info| {
+                info.lines()
+                    .find_map(|line| line.strip_prefix("sigmask:"))
+                    .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+                    .is_some_and(|mask| mask & bit != 0)
+            })
+    })
+}
+
 fn probe_notice_target(pid: i32, number: i32) -> io::Result<(bool, bool, u64)> {
     use std::os::unix::fs::MetadataExt;
     let target = std::fs::metadata(format!("/proc/{pid}/exe"))?;
@@ -328,15 +351,18 @@ fn probe_notice_target(pid: i32, number: i32) -> io::Result<(bool, bool, u64)> {
     let pre_exec = target.dev() == me.dev() && target.ino() == me.ino();
     let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
     let bit = 1u64 << (number - 1);
-    let mut handled = false;
-    for line in status.lines() {
-        for key in ["SigBlk:", "SigIgn:", "SigCgt:"] {
-            if let Some(hex) = line.strip_prefix(key) {
-                let mask = u64::from_str_radix(hex.trim(), 16).map_err(io::Error::other)?;
-                handled |= mask & bit != 0;
-            }
-        }
-    }
+    let mask = |key: &str| -> io::Result<u64> {
+        let hex = status
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .ok_or_else(|| io::Error::other("unreadable signal masks"))?;
+        u64::from_str_radix(hex.trim(), 16).map_err(io::Error::other)
+    };
+    // Blocked alone is not ready: a shell blocks everything around fork and
+    // then unblocks with the default action still in place. A signalfd that
+    // reads the blocked signal is, as in ujail.
+    let handled = (mask("SigCgt:")? | mask("SigIgn:")?) & bit != 0
+        || (mask("SigBlk:")? & bit != 0 && signalfd_reads(pid, bit));
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
     // Field 22, counted from after the parenthesised comm, which may itself
     // contain spaces or parentheses.
