@@ -61,7 +61,7 @@
    [控制面](../../components/odhcp6c/src/bus.rs)。
 4. 保留现有脚本路径、设备名和动作、继承环境及关键日志。延迟脚本改为
    有界快照，替换活动脚本一般先发 TERM，宽限一秒后才强制结束直接子进程
-   （纯 RA 遇到已启动的 `bound` 时先给一个合并窗口，见下文）；
+   （RA 或正常续租遇到已启动的 `bound` 时共享一个合并窗口，见下文）；
    其自建后代不由客户端接管。启动失败有限重试，非零退出不重放副作用。
    代价是重叠事件的精确时间、子进程数量、部分调试文本和错误计数
    可与上游不同。守护化使用重新执行与 setsid，避免 fork 后执行任意 Rust。
@@ -167,3 +167,47 @@ python3 -B tools/testsrc/odhcp6c/verify.py "$SOURCES" --target --stock "$V"
 消费者，对齐首次成功、之后的失败、持续可用、实际路由和回调时间轴；对端
 应答较慢、前缀或路由过期、DAD 和 netifd 执行均能改变端到端结果。
 不据此接受设备、切换默认客户端或部署。
+
+## 运行中的首次绑定遇到续租
+
+`4e099f8d` 中，首次 `bound` 已记录地址但子进程还没退出时，收到同地址的
+Renew Reply 会再次执行 `bound`。原 C 调度器也能产生这个顺序。原
+`dhcpv6.script` 和选装的原生 [WAN 回调](../contracts/wan-dhcp-events.md)
+收到 `bound` 都先撤销接口再设置，收到 `updated` 则直接更新。因此这里有意
+改变重叠时的脚本动作，自定义 `-s` 脚本也会观察到差异。
+
+- 尚未启动的首次绑定保留 `bound`，使用最新快照。已经启动后，续租和
+  Reconfigure 产生的 `updated` 保留其动作，和 RA 刷新共享同一个最长一秒
+  的等待窗口。脚本启动不保证已成功发布，仍给第一次设置留下完成机会。
+- 若更新中出现零寿命地址或前缀，直接进入原有 TERM 宽限期，不额外等待。
+  `unbound`、`stopped`、`rebound`、ubus 通知以及协议计时保持原有行为。
+- 服务器撤回全部地址和前缀后，客户端立即忘掉旧租约。此时只带路由的 RA 若替换了
+  还没执行或没执行完的回调，单靠新快照会得到空的 `ra-updated`。原脚本和原生 WAN
+  回调都忽略它，旧配置会留到下次更新或到期。现在 RA 接替未完成的撤回时仍发
+  `updated`，带上零寿命的 `PREFIXES` 和最新路由。`bound`、`rebound`、`unbound`、
+  `stopped` 会整体替换配置，不需要补发。撤回前已执行完的回调不重放。
+
+`renew_during_bound_does_not_replay_teardown` 通过真实子进程和 FIFO
+控制第一次回调的退出时机，检查尚未启动、已退出、仍运行、忽略 TERM、
+全部撤销和仅撤销前缀六种情况，并核对传出的地址与寿命。它验证调度顺序，
+实际链路可用性仍需用真实回调和客户端测量。
+
+`router_refresh_keeps_an_undelivered_withdrawal` 分别让首次 `bound` 和撤回自身的
+`updated` 停在执行途中，再送入两次仅含路由的 RA，核对收到的动作、`PREFIXES`
+和最后一条路由。后一种情况在 `4e099f8d` 上也会丢失撤回。
+
+## 只给前缀的服务器：在同一轮 Solicit 里重发
+
+服务器的 Advertise 没有地址（或没有前缀），而对应模式是 `try` 时，客户端要去掉这一项再发一次
+Solicit。原版沿用同一事务：保留 XID 和起始时间，立即重发，重发后的第一份 Advertise 直接采用。
+初版 Rust 新开一轮，重新抽取最多 1 秒的初始延迟，再等 1 秒以上的收集窗口。
+
+在只下发前缀、地址靠 SLAAC 的上行链路上，每次连接都会走到这里。AX3000T 上从 `started`
+到取得租约，原版为 1.6–2.1 秒，初版 Rust 为 2.9–3.7 秒。现在与原版一致；
+所有 IA 都被去掉时仍转为 Information-request，从 Request 阶段的备选服务器退回时仍新开一轮。
+原有调度测试把初始延迟设为 0，也只用了 preference 255，因此没有发现。
+
+补发尚未发出时，不接受对上一份 Solicit 的应答。否则同一批读到的第二份 Advertise 会让客户端
+跳过补发、直接 Request。C 先发送再读下一份，所以不会跳过。补发之后才读到的旧应答 XID 相同，两版都会采用。
+回归：`access_network_workaround_keeps_the_transaction`、
+`access_network_workaround_is_not_skipped_by_queued_offers`。

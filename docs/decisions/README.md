@@ -27,13 +27,17 @@
 | [0021](0021-mt7915-obss-beacon-duty-cycle-filter.md) | 2.4 GHz 邻区信标过滤 | 补丁有效，未接入镜像 |
 | [0022](0022-current-engineering-rules.md) | 清理旧规定 | 有效 |
 | [0023](0023-odhcpd-observable-differences.md) | odhcpd-rs 与 C 的已接受差异 | 有效 |
-| [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段；另见 [0044](0044-native-ujail.md) 独立原生 ujail（默认关闭） | 有效 |
+| [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段；另见 [0044](0044-native-ujail.md) 独立原生 ujail（默认关闭）；[0050](0050-native-init.md) 服务入口与声明、[0051](0051-native-steering.md) 数据包转向、[0058](0058-native-uhttpd.md) uhttpd 启动与证书发布（仅隔离候选） | 有效 |
 | [0025](0025-set-password-needs-both-arguments.md) | `luci.setPassword` 缺参数时拒绝执行 | 有效 |
 | [0054](0054-rpcd-luci-exec.md) | LuCI RPC 直接传 argv，挂载探测失败保留配置 | 候选 |
 | [0056](0056-rpcd-luci-data.md) | LuCI 版本和时区导出为独立数据；按类型解析 UCI | 候选 |
 | [0026](0026-readded-radio-starts-again.md) | 拆除期间重新加回的 radio 自动启动 | 有效 |
 | [0027](0027-changed-route-is-not-deleted.md) | 增减选项后不再误删静态路由 | 有效 |
 | [0031](0031-resource-admission.md) | 后台工作与同步回复的资源准入及过载错误 | 有效 |
+| [0059](0059-native-led.md) | LED 一次性设备操作、触发器和状态恢复 | 仅隔离候选 |
+| [0060](0060-native-boot-units.md) | S00/K90 时钟、S11 内核参数及只关机入口 | 仅隔离候选 |
+| [0096](0096-native-network-init.md) | S19 防火墙与 S20 网络注册、重载、停止和关机 | 仅隔离候选 |
+| [0098](0098-native-dropbear-init.md) | S19/K50 Dropbear 声明、身份与会话操作 | 仅隔离候选 |
 | [0033](0033-recovery-after-partial-publication.md) | 局部写入失败后的恢复与通知；启动存储与重置事务见 [0046](0046-native-fstools.md) | 有效 |
 | [0034](0034-netifd-encodable-prefix-offsets.md) | netifd 子网偏移必须可编码 | 有效 |
 
@@ -84,3 +88,10 @@
 | [0094](0094-luci-interfaces.md) | LuCI 网络接口、设备、桥 VLAN 与地址池 | 仅隔离验证 |
 | [0095](0095-luci-wireless.md) | LuCI 无线网络、扫描、加入和关联站 | 仅隔离验证 |
 | [0097](0097-luci-overview-radios.md) | LuCI 首页的 DSL、无线、站点与会话写入 | 仅隔离候选 |
+| [0048](0048-native-system.md) | 独立原生系统入口：IPv4 与 netifd 命令 | 仅离线候选 |
+| [0100](0100-native-ppp-generic-setup.md) | PPP 通用启动通知和有序参数 | 仅隔离候选 |
+| [0101](0101-native-log-settings-default.md) | 一次性日志配置默认值与完成标记 | 仅隔离候选 |
+| [0102](0102-native-ipv6-subnet-selection.md) | 同一快照内聚合 IPv6 子网并选择优先地址 | 仅隔离候选 |
+| [0103](0103-native-ppp-provider.md) | PPP provider 外层、注册及四类协议启动编排 | 仅隔离候选 |
+| [0104](0104-native-apk-alternatives.md) | 已安装系统的 APK alternatives 优先级与链接发布 | 仅隔离候选 |
+| [0105](0105-native-defaults-registry.md) | 已迁移首启钩子的单一验签、生成和分发登记 | 仅隔离候选 |

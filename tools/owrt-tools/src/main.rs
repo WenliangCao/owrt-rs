@@ -17,6 +17,7 @@ mod native_check;
 mod native_image;
 mod native_release;
 mod pgo_wrappers;
+mod rom_lab;
 mod rust_check;
 mod util;
 mod warnings;
@@ -27,6 +28,7 @@ use std::path::Path;
 const USAGE: &str = "usage: owrt-tools <command> [args]
 
 commands:
+  rom-lab KERNEL PUBLIC_ROOT...    diskless system applet differential (CI)
   rust-check                       workspace fmt/clippy/test gates
   warnings OUTPUT LOG...           strict compiler-warning scan
   dnsmasq-build-package            SDK package build and audit
@@ -81,6 +83,7 @@ fn dispatch(program: &str, args: &[String]) -> util::Result<i32> {
         return Ok(2);
     };
     match command.as_str() {
+        "rom-lab" => rom_lab::main(rest),
         "rust-check" => rust_check::main(rest),
         "warnings" => warnings::main(rest),
         "dnsmasq-build-package" => dnsmasq_package::main(rest),

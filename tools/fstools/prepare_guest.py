@@ -5,6 +5,7 @@ for signed Debian package indexes and the matching upstream source URL.
 """
 import hashlib
 from pathlib import Path
+import platform
 import shutil
 import subprocess as sp
 import sys
@@ -17,10 +18,16 @@ FILES = {
         "6e6637e1a67f50ff832900053ab25111bc971e18d630c9f60924d9dcbd59153f",
     "linux-headers-6.12.117+deb13-common_6.12.117-1_all.deb":
         "ac1203a8778a01e09c0ef94d87a3607672c0fc3d5369540c3f1580269b277611",
-    "linux-kbuild-6.12.117+deb13_6.12.117-1_amd64.deb":
-        "821ae105a5e2d04c68ddc1a446b8b3554cb4e4581bf009c4165f94612047e3eb",
     "block2mtd.c": "46604ad4906d19cb5536e816ed24862028784f22bb50f76d46d8539166b55c73",
 }
+
+
+if platform.machine() == "aarch64":
+    FILES["linux-kbuild-6.12.117+deb13_6.12.117-1_arm64.deb"] = (
+        "82e3390baabc27c129af55f3c0ee8a14f835a835a777082db1faaaf74af5d14c")
+else:
+    FILES["linux-kbuild-6.12.117+deb13_6.12.117-1_amd64.deb"] = (
+        "821ae105a5e2d04c68ddc1a446b8b3554cb4e4581bf009c4165f94612047e3eb")
 
 
 def main(inputs, output, cc):
@@ -29,7 +36,7 @@ def main(inputs, output, cc):
             if hashlib.file_digest(f, "sha256").hexdigest() != sha:
                 raise ValueError(f"unrecognized fixture: {name}")
     if not str(cc).endswith("-gcc"):
-        raise ValueError("use the Filogic SDK cross-compiler")
+        raise ValueError("use a qualified ARM64 compiler with an explicit prefix")
     output.mkdir()
     with tempfile.TemporaryDirectory(dir=output) as temp:
         work = Path(temp)

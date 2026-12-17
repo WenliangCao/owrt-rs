@@ -9,12 +9,16 @@ use std::io;
 enum Stage {
     New,
     Delayed,
-    Sent {
-        id: Xid,
-        started: Time,
-        count: u32,
-        interval: u64,
-    },
+    Sent(Attempt),
+    /// Due again at once. No answer is accepted until it has been sent.
+    Repeat(Attempt),
+}
+#[derive(Clone, Copy, Debug)]
+struct Attempt {
+    id: Xid,
+    started: Time,
+    count: u32,
+    interval: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -63,15 +67,23 @@ impl Transaction {
         }
     }
     pub fn count(self) -> u32 {
-        if let Stage::Sent { count, .. } = self.stage {
-            count
+        if let Stage::Sent(a) | Stage::Repeat(a) = self.stage {
+            a.count
         } else {
             0
         }
     }
+    /// Send the next message of this transaction now, with the options the
+    /// caller has changed. Until it leaves, xid() matches no answer.
+    pub fn repeat(&mut self, now: Time) {
+        if let Stage::Sent(a) = self.stage {
+            self.stage = Stage::Repeat(a);
+            self.next = now;
+        }
+    }
     pub fn xid(self) -> Option<Xid> {
-        if let Stage::Sent { id, .. } = self.stage {
-            Some(id)
+        if let Stage::Sent(a) = self.stage {
+            Some(a.id)
         } else {
             None
         }
@@ -105,12 +117,7 @@ impl Transaction {
         }
         let (id, started, count, prev) = match self.stage {
             Stage::New | Stage::Delayed => (Xid([bytes[0], bytes[1], bytes[2]]), now, 0, 0),
-            Stage::Sent {
-                id,
-                started,
-                count,
-                interval,
-            } => (id, started, count, interval),
+            Stage::Sent(a) | Stage::Repeat(a) => (a.id, a.started, a.count, a.interval),
         };
         let interval = interval(
             prev,
@@ -119,12 +126,12 @@ impl Transaction {
             config.random_factor,
             msg == Exchange::Solicit,
         );
-        self.stage = Stage::Sent {
+        self.stage = Stage::Sent(Attempt {
             id,
             started,
             count: count.saturating_add(1),
             interval,
-        };
+        });
         self.next = now.later(interval);
         Ok(Tick::Send(id, started))
     }

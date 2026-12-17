@@ -301,6 +301,10 @@ impl Store {
         store
     }
 
+    pub(crate) fn run_dir(&self) -> &str {
+        &self.run_dir
+    }
+
     #[cfg(test)]
     pub(crate) fn at(run_dir: &str) -> Store {
         Self::with_random(run_dir, Self::random_id)

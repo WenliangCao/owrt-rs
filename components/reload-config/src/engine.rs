@@ -96,7 +96,7 @@ pub fn run<W: Write>(
     trace: &mut Trace<W>,
 ) -> Result<RunOutcome, Error> {
     let run_dir = settings.path("/var/run");
-    fs::create_dir_all(run_dir).map_err(|error| Error::Io("create /var/run", error))?;
+    fs::create_dir_all(&run_dir).map_err(|error| Error::Io("create /var/run", error))?;
     let _lock = RunLock::acquire(&settings.path("/var/run/reload-config-rs.lock"), cancelled)?;
 
     // The shell writes each `uci show` into /var/run/config.check/<name> and
@@ -104,6 +104,10 @@ pub fn run<W: Write>(
     // there is no scratch directory here.  Only /var/run/config.md5 is a
     // contract output (C1-01 section 5).
     let names = scan_config_names(settings)?;
+    let handoff = run_dir.join("rpcd-rs");
+    // Claim before reading any package. A subsequent commit creates a new
+    // marker which this scan cannot consume, including during bus dispatch.
+    let mut pending = claim_pending(&handoff)?;
     // Current entries are unique and written in raw filename order on Unix.
     // The old baseline, in contrast, must retain line order and duplicates.
     let mut current = BTreeMap::new();
@@ -147,7 +151,7 @@ pub fn run<W: Write>(
 
     let baseline_path = settings.path("/var/run/config.md5");
     let previous = read_baseline(&baseline_path)?;
-    let changed = changed_entries(&previous, &current);
+    let changed = changed_entries(&previous, &current, &pending);
     trace
         .comparison(previous.len(), &changed, current.len())
         .map_err(|error| Error::Io("write comparison trace", error))?;
@@ -161,12 +165,14 @@ pub fn run<W: Write>(
                 .delivery(&name, "success", Some(code))
                 .map_err(|error| Error::Io("write delivery trace", error))?,
             Delivery::Exit(code) => {
+                pending.remove(package);
                 failures += 1;
                 trace
                     .delivery(&name, "exit_nonzero", Some(code))
                     .map_err(|error| Error::Io("write delivery trace", error))?;
             }
             Delivery::Timeout => {
+                pending.remove(package);
                 failures += 1;
                 trace
                     .delivery(&name, "timeout", None)
@@ -176,6 +182,12 @@ pub fn run<W: Write>(
     }
 
     write_baseline(&baseline_path, &current, cancelled)?;
+    // No baseline or no previous row retains the original first/new-package
+    // semantics. Interrupted rounds and failed marked deliveries stay claimed.
+    for name in pending {
+        fs::remove_file(handoff.join("reload-claimed").join(name))
+            .map_err(|e| Error::Io("retire pending event", e))?;
+    }
     trace
         .complete(true, failures)
         .map_err(|error| Error::Io("write completion trace", error))?;
@@ -414,13 +426,62 @@ fn read_baseline(path: &Path) -> Result<Vec<BaselineEntry>, Error> {
     Ok(entries)
 }
 
+/// Only the scanner touches reload-claimed. A concurrent rpcd can create a
+/// new pending marker even when a previous scan has not yet retired its own.
+fn claim_pending(dir: &Path) -> Result<BTreeSet<OsString>, Error> {
+    let pending = dir.join("reload-pending");
+    let claimed = dir.join("reload-claimed");
+    let mut names = BTreeSet::new();
+    for path in [&claimed, &pending] {
+        let entries = match fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(Error::Io("open pending events", e)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|e| Error::Io("read pending event", e))?;
+            let name = entry.file_name();
+            if !name
+                .to_str()
+                .is_some_and(|s| owrt_uci::ops::validate_str(s, true, true))
+                || !entry
+                    .file_type()
+                    .map_err(|e| Error::Io("stat pending event", e))?
+                    .is_file()
+            {
+                continue;
+            }
+            names.insert(name);
+            if names.len() > MAX_CONFIG_ENTRIES {
+                return Err(Error::InvalidInput(
+                    "too many pending configuration events".into(),
+                ));
+            }
+        }
+    }
+    if !names.is_empty() {
+        fs::create_dir_all(&claimed).map_err(|e| Error::Io("create event claims", e))?;
+    }
+    for name in &names {
+        if let Err(e) = fs::rename(pending.join(name), claimed.join(name)) {
+            if e.kind() != io::ErrorKind::NotFound {
+                return Err(Error::Io("claim pending event", e));
+            }
+        }
+    }
+    Ok(names)
+}
+
 fn changed_entries<'a>(
     previous: &'a [BaselineEntry],
     current: &BTreeMap<OsString, Checksum>,
+    pending: &BTreeSet<OsString>,
 ) -> Vec<&'a OsStr> {
     previous
         .iter()
-        .filter(|entry| current.get(&entry.name) != Some(&entry.digest))
+        .filter(|entry| {
+            pending.contains(&entry.name) || current.get(&entry.name) != Some(&entry.digest)
+        })
         .map(|entry| entry.name.as_os_str())
         .collect()
 }
@@ -529,10 +590,53 @@ mod tests {
             ("added".into(), b),
         ]);
         assert_eq!(
-            changed_entries(&previous, &current),
+            changed_entries(&previous, &current, &Default::default()),
             ["z", "gone", "a", "z", "lost"]
         );
-        assert!(changed_entries(&[], &current).is_empty());
+        assert!(changed_entries(&[], &current, &Default::default()).is_empty());
+    }
+
+    #[test]
+    fn direct_publications_survive_a_cancelled_scan_and_do_not_consume_newer_work() {
+        let root = std::env::temp_dir().join(format!("reload-claims-{}", std::process::id()));
+        let inbox = root.join("reload-pending");
+        let taken = root.join("reload-claimed");
+        assert!(super::claim_pending(&root).unwrap().is_empty());
+        fs::create_dir_all(&inbox).unwrap();
+        for name in ["net-one", "new", "bad.name"] {
+            File::create(inbox.join(name)).unwrap();
+        }
+        let first = super::claim_pending(&root).unwrap();
+        assert_eq!(
+            first,
+            [OsString::from("net-one"), OsString::from("new")].into()
+        );
+        assert_eq!(super::claim_pending(&root).unwrap(), first);
+        let a = Checksum::of(b"A");
+        let rows = ["z", "net-one", "untouched", "gone"].map(|name| BaselineEntry {
+            name: name.into(),
+            digest: a,
+        });
+        let current = BTreeMap::from([
+            ("z".into(), Checksum::of(b"B")),
+            ("net-one".into(), a),
+            ("untouched".into(), a),
+            ("new".into(), a),
+        ]);
+        assert!(changed_entries(&[], &current, &first).is_empty());
+        assert_eq!(
+            changed_entries(&rows, &current, &first),
+            ["z", "net-one", "gone"]
+        );
+        File::create(inbox.join("net-one")).unwrap();
+        for name in first {
+            fs::remove_file(taken.join(name)).unwrap();
+        }
+        assert_eq!(
+            super::claim_pending(&root).unwrap(),
+            [OsString::from("net-one")].into()
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -840,7 +944,7 @@ mod tests {
         let parsed = read_baseline(&path).unwrap();
         assert_eq!(parsed.len(), current.len());
         assert_eq!(parsed.last().unwrap().name, raw);
-        assert!(changed_entries(&parsed, &current).is_empty());
+        assert!(changed_entries(&parsed, &current, &Default::default()).is_empty());
         assert!(!root.join("baseline.reload-config-rs.tmp").exists());
         fs::remove_dir_all(root).unwrap();
     }

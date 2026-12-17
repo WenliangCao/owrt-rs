@@ -13,9 +13,11 @@ const COMPONENTS: &[&str] = &[
     "ubus",
     "uci",
     "reload-config",
+    "init",
     "fstools",
     "udhcpc",
     "entropy",
+    "system",
     "logd",
     "httpd",
     "luci",
@@ -47,6 +49,7 @@ const BUSINESS_ROOTS: &[&str] = &[
     "procd/src/main.rs",
     "ujail/src/lib.rs",
     "reload-config/src/main.rs",
+    "init/src/main.rs",
     "fstools/src/lib.rs",
     "fstools/src/main.rs",
     "rpcd/src/main.rs",
@@ -61,6 +64,7 @@ const BUSINESS_ROOTS: &[&str] = &[
     "netifd/src/main.rs",
     "odhcp6c/src/main.rs",
     "entropy/src/lib.rs",
+    "system/src/main.rs",
 ];
 // These require external inputs or measure timing. Everything else ignored by
 // dnsmasq must actually run in a private namespace, even after a module rename.
@@ -246,6 +250,9 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
             }
             if manifest.ends_with("benchmark/Cargo.toml") {
                 selections.push((strings(["--example", "netifd_renewal_cpu"]), "example"));
+            }
+            if manifest.ends_with("init/Cargo.toml") {
+                selections.push((strings(["--example", "monitor"]), "example"));
             }
             for (flags, label) in &feature_sets {
                 for (selection, step) in &selections {

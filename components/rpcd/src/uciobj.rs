@@ -1072,13 +1072,7 @@ fn revert_commit(rctx: &Ctx, conn: &mut Connection, raw: &[u8], commit: bool) ->
         return code(status::PERMISSION_DENIED);
     }
     if commit {
-        if let Ok(pidx) = tr!(ctx, file::load(&mut ctx, config)) {
-            let _ = tr!(ctx, file::commit(&mut ctx, pidx, false));
-            ctx.unload(pidx);
-            if ctx.err.is_none() {
-                trigger_event(rctx, Some(conn), config);
-            }
-        }
+        apply_config(rctx, &mut ctx, Some(conn), config);
     } else {
         let mut ptr = Ptr {
             package: Some(config.to_owned()),
@@ -1139,18 +1133,49 @@ pub fn purge_savedirs() {
     }
 }
 
-/// rpc_uci_apply_config (cursor state is whatever the caller set up)
-fn commit_config(ctx: &mut Context, config: &str) {
-    if let Ok(pidx) = tr!(ctx, file::load(ctx, config)) {
-        let _ = tr!(ctx, file::commit(ctx, pidx, false));
-        ctx.unload(pidx);
+/// A direct event can take a service from A to B without a scan. If the
+/// next CLI commit restores A, its hash alone cannot reveal that transition.
+/// Coalesce writes until the scanner claims the marker, never on bus retries.
+fn mark_for_scan(run: &str, config: &str) -> std::io::Result<()> {
+    if !verify_type(config) {
+        return Ok(());
     }
+    let dir = std::path::Path::new(run).join("reload-pending");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    fs::File::create_new(dir.join(config))
+        .map(|_| ())
+        .or_else(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })
+}
+
+fn published(rctx: &Ctx, conn: Option<&mut Connection>, config: &str, changed: bool) {
+    if changed {
+        if let Err(e) = mark_for_scan(rctx.sessions.borrow().run_dir(), config) {
+            // The commit is final. Do not suppress direct delivery or undo a
+            // successful rollback because the supplementary handoff failed.
+            eprintln!("rpcd-rs: cannot record pending configuration event: {e}");
+        }
+    }
+    trigger_event(rctx, conn, config);
 }
 
 fn apply_config(rctx: &Ctx, ctx: &mut Context, conn: Option<&mut Connection>, config: &str) {
-    commit_config(ctx, config);
-    if ctx.err.is_none() {
-        trigger_event(rctx, conn, config);
+    if let Ok(pidx) = tr!(ctx, file::load(ctx, config)) {
+        let committed = tr!(ctx, file::commit(ctx, pidx, false)).is_ok();
+        // commit reloads the locked file and replays only the actual draft.
+        let changed = committed && !ctx.root[pidx].saved_delta.is_empty();
+        ctx.unload(pidx);
+        if committed {
+            published(rctx, conn, config, changed);
+        }
     }
 }
 
@@ -1322,7 +1347,7 @@ fn do_rollback(
     // Restore every file before a procd event can wait for a reply. Manual
     // rollback retains its synchronous event attempts; a timer queues them.
     for config in &restored {
-        trigger_event(rctx, conn.as_deref_mut(), config);
+        published(rctx, conn.as_deref_mut(), config, true);
     }
     Ok(())
 }
@@ -1528,6 +1553,22 @@ mod reply_capacity_tests {
             uci_read_cache: Default::default(),
         };
         (fixture, rctx)
+    }
+
+    #[test]
+    fn markers_coalesce_and_a_later_publication_survives_a_claim() {
+        let (root, _) = fixture();
+        let run = root.0.to_str().unwrap();
+        let mark = |name| mark_for_scan(run, name).unwrap();
+        mark("demo-net");
+        mark("demo-net");
+        mark("../bad");
+        assert!(!root.0.join("bad").exists());
+        let dir = root.0.join("reload-pending");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::rename(dir.join("demo-net"), root.0.join("claimed")).unwrap();
+        mark("demo-net");
+        assert!(dir.join("demo-net").is_file() && root.0.join("claimed").is_file());
     }
 
     #[test]

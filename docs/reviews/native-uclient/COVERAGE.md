@@ -64,7 +64,11 @@ ustream-ssl 的两个后端及 apk、owut、sysupgrade 的下载调用边界。�
   加同一普通输出文件有歧义，拒绝。路径不展开 shell。仅显式、非续传的 `-O`
   允许按调用者指定的传统文件语义覆盖。隐式名拒绝跟随符号链接，空名、点和双点
   改为 index.html；文件名可能仍含查询，敏感请求应显式指定输出。参数隐藏不等于
-  抹去父进程、环境、文件名、URL 路径和所有内存。安静模式不承诺错误文案一致。
+  抹去父进程、环境、文件名、URL 路径和所有内存。安静模式不承诺错误文案一致，
+  唯一例外是证书被拒：与原版一样，`-q` 下仍输出 `SSL verify error: <原因>`，
+  过期、吊销、不受信任沿用 mbedTLS 后端文案；另加原版没有的“尚未生效”，
+  路由器时钟未同步时最常见。域名不符只在非安静模式说明。见 `tls-expired`、
+  `tls-chain` 和 `refusals_name_the_failed_check`。
 - URL 使用小写 http(s)://、ASCII DNS 主机或方括号 IPv6、有效端口及 UTF-8 目标；
   不做 IDNA、zone id、FTP、空格/反斜线容错。只解码 userinfo；fragment 不发出。
   保留 libuclient 的相对路径追加约定（双斜线仍是根路径），不声称通用浏览器 URL

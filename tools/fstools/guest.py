@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import lzma
 import os
+import platform
 from pathlib import Path
 import stat
 import sys
@@ -96,7 +97,7 @@ def new_gpt(work):
 
 
 def make_root(work, candidate=None, additions=None, *, entry=HERE / "guest-boot.sh",
-              link_same_source=False):
+              link_same_source=False, restore_scripts=None):
     root = work / "root"
     for d in "bin sbin etc tmp sys proc dev lib mnt rom overlay stage".split():
         (root / d).mkdir(parents=True)
@@ -130,8 +131,11 @@ def make_root(work, candidate=None, additions=None, *, entry=HERE / "guest-boot.
     (root / "etc/diag.sh").write_text('set_state() { [ "$1" = done ]; }\n')
     for path in ["lib/preinit/80_mount_root", "sbin/firstboot", "lib/functions.sh",
                  "lib/upgrade/common.sh", "lib/upgrade/nand.sh", "etc/init.d/done"]:
-        (root / path).write_bytes((STOCK / path).read_bytes())
-        (root / path).chmod(0o755)
+        if restore_scripts is not None and path in ("lib/preinit/80_mount_root", "etc/init.d/done"):
+            shutil.copy(restore_scripts / path, root / path)
+        else:
+            (root / path).write_bytes((STOCK / path).read_bytes())
+            (root / path).chmod(0o755)
     for name in ("passwd", "group", "shadow"):
         (root / "etc" / name).write_bytes(b"fixture:x:1:1:lab:/:/bin/false\n")
     sources = {}
@@ -193,7 +197,11 @@ def initramfs(rom, generic=False, profile=False, gpt=False, *, seed_contract=Fal
         subprocess.run([os.environ["CC_arm"].removesuffix("gcc") + "objcopy",
                         "--strip-debug", "--remove-section=.note.gnu.build-id",
                         os.environ["FSTOOLS_BLOCK2MTD"], driver], check=True)
-        if digest(driver) != "fa5b22e3ca1a2ad3f2a8d03e7f32a49d6448abbf1be90b3768b6bbd9e2528223":
+        # ARM64 lab uses Debian's arm64 kbuild and native GCC 15.2.
+        expected = ("1c1c67f7ba801deb93670d62f6e1435ffcdd70f65dcc3e103115e53deb5ccf36"
+                    if platform.machine() == "aarch64" else
+                    "fa5b22e3ca1a2ad3f2a8d03e7f32a49d6448abbf1be90b3768b6bbd9e2528223")
+        if digest(driver) != expected:
             raise ValueError("unrecognized block2mtd driver")
         c.put("modules/block2mtd.ko", driver.read_bytes())
     image = rom.read_bytes()
