@@ -1,6 +1,7 @@
 //! One-shot LED service. There is no managed process and no service.set:
 //! the observable state is the ordered sysfs writes and restoration file.
 
+pub(crate) mod command;
 mod dt;
 mod state;
 #[cfg(test)]

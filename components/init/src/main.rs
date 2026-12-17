@@ -3,7 +3,11 @@
 
 #![forbid(unsafe_code)]
 
+mod alternatives;
+#[cfg(test)]
+mod alternatives_stage;
 mod boot;
+mod bridge_default;
 mod catalog;
 mod config;
 mod dnssec_notice;
@@ -13,19 +17,48 @@ mod dnsmasq_stage;
 mod dhcp_release_default;
 mod dnsmasq_ipset_default;
 mod dnsmasq_resolver_default;
+pub mod defaults_registry;
+mod dhcp_client_id;
+mod dhcp_hex;
+#[cfg(test)]
+mod dhcp_hex_stage;
+mod dhcp_lifecycle;
+mod dhcp_oro;
+mod dhcp_prefix;
+mod dhcp_provider;
+mod dhcp_setup;
+mod dhcp_v4_setup;
+mod dhcp_v6_setup;
+mod dhcp_vendor;
 mod dropbear;
 mod firewall;
 mod lease_notice;
 mod firewall_notice;
 mod hotplug;
+mod iaid;
+#[cfg(test)]
+mod iaid_stage;
 mod led;
 mod links;
 mod log;
 mod netstate;
+mod log_defaults;
+#[cfg(test)]
+mod netifd_provider_stage;
 mod network;
+mod network_device;
+#[cfg(test)]
+mod network_device_stage;
+mod network_id_defaults;
+mod network_state;
 mod ntp;
 mod service_command;
 mod ppp_events;
+mod ppp_provider;
+mod ppp_setup;
+mod ppp_teardown;
+mod ppp_unnumbered;
+mod proto_notify;
 mod rpcd_default;
 mod steering;
 mod system;
@@ -267,6 +300,24 @@ fn run() -> io::Result<u8> {
     }
     if Path::new(&program)
         .file_name()
+        .is_some_and(|s| s == "led.sh")
+    {
+        return led::command::run(argv);
+    }
+    if let Some(provider) = Path::new(&program)
+        .file_name()
+        .and_then(dhcp_provider::Provider::from_applet)
+    {
+        return dhcp_provider::run(provider, argv);
+    }
+    if Path::new(&program)
+        .file_name()
+        .is_some_and(|s| s == "ppp.sh")
+    {
+        return ppp_provider::run(argv);
+    }
+    if Path::new(&program)
+        .file_name()
         .is_some_and(|s| s == "ntpd-hotplug")
     {
         let action = argv
@@ -305,8 +356,61 @@ fn run() -> io::Result<u8> {
     if script == dnsmasq_resolver_default::ACTION {
         return dnsmasq_resolver_default::run();
     }
-    if script == rpcd_default::ACTION {
-        return rpcd_default::run();
+    if script == alternatives::ACTION {
+        return alternatives::run(argv);
+    }
+    if script == network_state::ACTION {
+        return network_state::run(argv);
+    }
+    if script == network_device::ACTION {
+        use std::os::unix::ffi::OsStrExt as _;
+        let field = argv
+            .next()
+            .and_then(|token| network_device::Field::parse(token.as_bytes()))
+            .ok_or_else(|| Error::other("unknown network snapshot field"))?;
+        let interface = argv
+            .next()
+            .ok_or_else(|| Error::other("missing interface selector"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected device query argument"));
+        }
+        let cache = std::env::var_os("__NETWORK_CACHE").unwrap_or_else(|| "{}".into());
+        return network_device::run(
+            cache.as_bytes(),
+            interface.as_bytes(),
+            field,
+            std::io::stdout().lock(),
+        );
+    }
+    if script == dhcp_hex::ACTION {
+        use std::os::unix::ffi::OsStrExt as _;
+        let input = argv
+            .next()
+            .ok_or_else(|| Error::other("missing hexadecimal text"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected hexadecimal text argument"));
+        }
+        return dhcp_hex::run(input.as_bytes(), std::io::stdout().lock());
+    }
+    if script == iaid::ACTION {
+        let name = argv
+            .next()
+            .ok_or_else(|| Error::other("missing IAID interface"))?;
+        if argv.next().is_some() {
+            return Err(Error::other("unexpected IAID argument"));
+        }
+        use std::os::unix::ffi::OsStrExt as _;
+        return iaid::run(name.as_bytes(), std::io::stdout().lock());
+    }
+    if let Some(hook) = defaults_registry::Hook::from_action(&script) {
+        use defaults_registry::Hook;
+        return match hook {
+            Hook::Bridges => bridge_default::run(),
+            Hook::Ula => network_id_defaults::run(network_id_defaults::Kind::Ula),
+            Hook::Duid => network_id_defaults::run(network_id_defaults::Kind::Duid),
+            Hook::LogSettings => log_defaults::run(),
+            Hook::RpcdSocket => rpcd_default::run(),
+        };
     }
     let action = argv
         .next()

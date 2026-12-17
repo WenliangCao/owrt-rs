@@ -6,8 +6,11 @@
 mod catalog;
 #[path = "../src/dnsmasq_stage.rs"]
 mod dnsmasq_stage;
+#[path = "../src/defaults_registry.rs"]
+pub mod defaults_registry;
 
 use catalog::{HOTPLUG, HOTPLUG_HANDLERS, PROGRAM, UNITS, hotplug_descriptor};
+use defaults_registry::Hook;
 use std::fs;
 use std::io::{self, Error, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -16,7 +19,7 @@ use std::process::{Command, Stdio};
 
 // Trusted, public, extracted roots only. Pin the actual bodies, not just
 // START and STOP: different scripts can share all their metadata.
-fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
+fn verify(rom: &Path, defaults: &[Hook]) -> io::Result<Vec<catalog::Spec>> {
     let source = include_str!("originals.sha256");
     let mut files = String::new();
     let mut check = |path: &str| -> io::Result<()> {
@@ -50,12 +53,19 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
         check(&format!("lib/netifd/{name}"))?;
     }
     check("usr/share/udhcpc/default.script")?;
-    check("etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh")?;
+    for hook in defaults {
+        check(hook.spec().path)?;
+    }
     check("etc/uci-defaults/00_uhttpd_ubus")?;
     check("etc/uci-defaults/15_migrate-time-zonename")?;
     check("etc/uci-defaults/14_migrate-dhcp-release")?;
     check("etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh")?;
     check("etc/uci-defaults/50-dnsmasq-migrate-ipset.sh")?;
+    check("lib/functions/network.sh")?;
+    check("lib/functions.sh")?;
+    check("lib/netifd/proto/ppp.sh")?;
+    check("lib/netifd/proto/dhcp.sh")?;
+    check("lib/netifd/proto/dhcpv6.sh")?;
     // init_switch and wifi down source all *.sh files in these directories.
     // None of the supported scripts provides a target-specific setup hook.
     for dir in ["lib/network", "lib/wifi"] {
@@ -74,6 +84,7 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     }
     check("lib/network/config.sh")?;
     check("sbin/wifi")?;
+    check("sbin/led.sh")?;
     check("sbin/ifup")?;
     if fs::read_link(rom.join("sbin/ifdown"))? != Path::new("ifup") {
         return Err(Error::other("unexpected ifdown handler"));
@@ -159,14 +170,33 @@ fn dnsmasq_init(rom: &Path) -> io::Result<String> {
     }
     dnsmasq_stage::dnsmasq_shell_dependency(&original)
 }
+#[path = "../src/alternatives_stage.rs"]
+mod alternatives_stage;
+#[path = "../src/dhcp_hex_stage.rs"]
+mod dhcp_hex_stage;
+#[path = "../src/iaid_stage.rs"]
+mod iaid_stage;
+#[path = "../src/netifd_provider_stage.rs"]
+mod netifd_provider_stage;
+#[path = "../src/network_device_stage.rs"]
+mod network_device_stage;
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [rom, exe, out] = args.as_slice() else {
         return Err(Error::other("usage: stage PUBLIC_ROOT AARCH64_ELF NEW_DIR"));
     };
-    let units = verify(Path::new(rom))?;
+    let defaults = defaults_registry::present_defaults(Path::new(rom))?;
+    let units = verify(Path::new(rom), &defaults)?;
     let dnsmasq = dnsmasq_init(Path::new(rom))?;
+    let network = iaid_stage::native_iaid(&fs::read_to_string(
+        Path::new(rom).join("lib/functions/network.sh"),
+    )?)?;
+    let network = network_device_stage::patch(&network)?;
+    let functions = dhcp_hex_stage::patch(&fs::read_to_string(
+        Path::new(rom).join("lib/functions.sh"),
+    )?)?;
+    let functions = alternatives_stage::patch(&functions)?;
     let elf = fs::read(exe)?;
     if !elf.starts_with(b"\x7fELF\x02\x01") || elf.get(18..20) != Some(&[183, 0]) {
         return Err(Error::other("expected an AArch64 candidate"));
@@ -221,7 +251,23 @@ fn main() -> io::Result<()> {
         out.join(PROGRAM.trim_start_matches('/')),
         out.join("usr/share/udhcpc/default.script"),
     )?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join("sbin/led.sh"),
+    )?;
+    fs::create_dir_all(out.join("lib/functions"))?;
+    let network_path = out.join("lib/functions/network.sh");
+    fs::write(&network_path, network)?;
+    fs::set_permissions(network_path, fs::Permissions::from_mode(0o644))?;
+    let functions_path = out.join("lib/functions.sh");
+    fs::write(&functions_path, functions)?;
+    fs::set_permissions(functions_path, fs::Permissions::from_mode(0o644))?;
+    netifd_provider_stage::link(out, &out.join(PROGRAM.trim_start_matches('/')))?;
     fs::create_dir_all(out.join("etc/uci-defaults"))?;
+    for hook in defaults {
+        let spec = hook.spec();
+        emit(spec.path, spec.descriptor(PROGRAM).as_bytes())?;
+    }
     emit(
         "/etc/uci-defaults/14_migrate-dhcp-release",
         format!("#!/bin/sh\nexec {PROGRAM} --dhcp-release-default\n").as_bytes(),
@@ -233,16 +279,14 @@ fn main() -> io::Result<()> {
     emit(
         "/etc/uci-defaults/00_uhttpd_ubus",
         format!("#!/bin/sh\nexec {PROGRAM} --uhttpd-ubus-default\n").as_bytes(),
+    )?;
+    emit(
         "/etc/uci-defaults/50-dnsmasq-migrate-ipset.sh",
         format!("#!/bin/sh\nexec {PROGRAM} --dnsmasq-ipset-default\n").as_bytes(),
     )?;
     emit(
         "/etc/uci-defaults/50-dnsmasq-migrate-resolv-conf-auto.sh",
         format!("#!/bin/sh\nexec {PROGRAM} --dnsmasq-resolver-default\n").as_bytes(),
-    )?;
-    emit(
-        "/etc/uci-defaults/50-migrate-rpcd-ubus-sock.sh",
-        format!("#!/bin/sh\nexec {PROGRAM} --rpcd-socket-default\n").as_bytes(),
     )?;
     fs::create_dir_all(out.join("usr/sbin"))?;
     fs::hard_link(

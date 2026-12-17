@@ -3,7 +3,6 @@
 use owrt_uci::Context;
 use std::io;
 
-pub const ACTION: &str = "--rpcd-socket-default";
 const KEY: &[u8] = b"rpcd.@rpcd[0].socket";
 const OLD: &[u8] = b"/var/run/ubus.sock";
 const NEW: &[u8] = b"/var/run/ubus/ubus.sock";
