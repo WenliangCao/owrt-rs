@@ -1,0 +1,4 @@
+pass,window_count,invokes_per_root,selected_per_root,set_per_root,same_rc,same_events,same_text,same_provider,set_vector_sha256
+fixed,32,102,34,15,32,32,31,30,98dfde5f8e432fdda1abb2c607d7fca9561055aaeed8f17836af40f319663f91
+joined,14,47,16,6,14,14,14,14,3c8fb58ab26654115c2ee4444c794d9d06160c81c1fd4b0d0ec614b480565622
+edge,11,37,12,6,11,11,11,11,8fc5a34e4ba663698ea55d2bbb1114c9066c2c53fa09dda2a473e6c050dbfa42

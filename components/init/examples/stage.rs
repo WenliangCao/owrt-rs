@@ -37,6 +37,40 @@ fn verify(rom: &Path) -> io::Result<Vec<catalog::Spec>> {
     }
     check("usr/libexec/network/packet-steering.uc")?;
     check("usr/sbin/ntpd-hotplug")?;
+    check("sbin/service")?;
+    // init_switch and wifi down source all *.sh files in these directories.
+    // None of the supported scripts provides a target-specific setup hook.
+    for dir in ["lib/network", "lib/wifi"] {
+        let path = rom.join(dir);
+        if !fs::symlink_metadata(&path)?.is_dir() {
+            return Err(Error::other("invalid hook directory"));
+        }
+        for entry in fs::read_dir(path)? {
+            let name = entry?.file_name();
+            if name.as_encoded_bytes().ends_with(b".sh")
+                && !(dir == "lib/network" && name == "config.sh")
+            {
+                return Err(Error::other("unverified network setup hook"));
+            }
+        }
+    }
+    check("lib/network/config.sh")?;
+    check("sbin/wifi")?;
+    check("sbin/ifup")?;
+    if fs::read_link(rom.join("sbin/ifdown"))? != Path::new("ifup") {
+        return Err(Error::other("unexpected ifdown handler"));
+    }
+    check("etc/diag.sh")?;
+    check("lib/functions/leds.sh")?;
+    match fs::read_dir(rom.join("usr/libexec/led-trigger")) {
+        Ok(mut entries) => {
+            if entries.next().is_some() {
+                return Err(Error::other("external LED trigger requires a provider"));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     let mut units = vec![];
     for &spec in UNITS {
         let source = rom.join(spec.path().trim_start_matches('/'));
@@ -97,6 +131,11 @@ fn main() -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
     };
     emit(PROGRAM, &elf)?;
+    fs::create_dir_all(out.join("sbin"))?;
+    fs::hard_link(
+        out.join(PROGRAM.trim_start_matches('/')),
+        out.join("sbin/service"),
+    )?;
     fs::create_dir_all(out.join("usr/sbin"))?;
     fs::hard_link(
         out.join(PROGRAM.trim_start_matches('/')),

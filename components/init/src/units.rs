@@ -18,6 +18,7 @@ use std::path::Path;
 pub fn define(spec: Spec, script: &str, trace: bool, boot: bool) -> io::Result<BlobBuf> {
     let mut reg = Registration::new(spec, script, trace);
     match spec.unit {
+        Unit::Once(_) => return Err(Error::other("not a supervised service")),
         Unit::Urngd => reg.instance("", &["/sbin/urngd"], |_| {})?,
         Unit::Seed => reg.instance("urandom_seed", &["/sbin/urandom_seed"], redirect)?,
         Unit::Rpcd => rpcd(&mut reg, &load("rpcd")?, &load("system")?)?,
@@ -35,6 +36,21 @@ pub fn define(spec: Spec, script: &str, trace: bool, boot: bool) -> io::Result<B
         Unit::Cron => cron(&mut reg, &load("system")?)?,
         Unit::Wpad => wpad(&mut reg)?,
         Unit::Httpd => crate::uhttpd::register(&mut reg)?,
+        Unit::Dropbear => crate::dropbear::register(&mut reg, boot)?,
+        Unit::Network => crate::network::register(
+            &mut reg,
+            &load("system")?,
+            Path::new("/proc/sys/net/ipv6").exists(),
+            Path::new("/proc/sys/kernel/core_pattern").exists(),
+        )?,
+        Unit::Firewall => {
+            reg.reload(&["firewall"]);
+            reg.trigger(
+                "service.data.update",
+                Some(("name", "firewall")),
+                vec![spec.path(), "reload".into()],
+            );
+        }
         Unit::System => crate::system::system(&mut reg)?,
         Unit::Log => crate::log::register(&mut reg, boot)?,
         Unit::Gpio => crate::system::gpio(&mut reg)?,
