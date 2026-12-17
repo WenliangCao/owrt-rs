@@ -107,13 +107,21 @@ pub fn worker(mut input: Worker, channel: &mut UnixStream, signals: &Signals) ->
         .take()
         .map(|root| root.stage())
         .transpose()?;
-    input.process.hooks.create_container.run(signals, None)?;
+    input
+        .process
+        .hooks
+        .create_container
+        .run(signals, None, &mut Vec::new())?;
     if let Some(root) = staged {
         root.enter()?;
     }
     channel.write_all(b"r")?;
     expect(channel, b'!')?;
-    input.process.hooks.start_container.run(signals, None)?;
+    input
+        .process
+        .hooks
+        .start_container
+        .run(signals, None, &mut Vec::new())?;
     for (resource, limit) in input.process.limits {
         process::setrlimit(resource, limit)?;
     }
