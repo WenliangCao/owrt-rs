@@ -1,0 +1,121 @@
+root,locale,key,value,original,candidate
+stock,en,src_port,!-1,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,! 20-40,,
+stock,en,src_port,99-98,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,-0,,Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,65536,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,80,,
+stock,en,snat_port,!42,Expecting: valid port or port range (port1-port2),Expecting: valid port or port range (port1-port2)
+stock,en,snat_port,70000,Expecting: valid port or port range (port1-port2),Expecting: valid port or port range (port1-port2)
+stock,en,snat_port,10-9,Expecting: valid port or port range (port1-port2),Expecting: valid port or port range (port1-port2)
+stock,en,snat_port,0-65535,,
+stock,en,snat_ip,,A rewrite IP must be specified!,A rewrite IP must be specified!
+stock,en,snat_ip,192.0.2.1/32,Expecting: valid IP address,Expecting: valid IP address
+stock,en,snat_ip,192.0.2.1,,
+stock,en,snat_ip,2001:db8::1,"Address family, source address, destination address, rewrite IP address must match","Address family, source address, destination address, rewrite IP address must match"
+stock,en,snat_ip,bad,Expecting: valid IP address,Expecting: valid IP address
+stock,en,snat_ip,192.0.2.1,,
+stock,en,mark,!0x2/0xff,,
+stock,en,mark,0x,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,mark,0xffffFFFF,,
+stock,en,mark,4294967296,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,mark,1/0x100000000,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,mark,! 12,,
+stock,en,mark,! 0xf,,
+stock,en,limit_burst,-1,Expecting: positive integer value,Expecting: positive integer value
+stock,en,limit_burst,1.5,Expecting: positive integer value,Expecting: positive integer value
+stock,en,limit_burst,-0,,
+stock,en,limit_burst,0,,
+stock,en,limit_burst,10,,
+stock,en,limit_burst,4294967296,,
+stock,en,start_time,0:10:33,Expecting: valid time (HH:MM:SS),Expecting: valid time (HH:MM:SS)
+stock,en,start_time,24:20:30,Expecting: valid time (HH:MM:SS),Expecting: valid time (HH:MM:SS)
+stock,en,start_time,23:59:60,,
+stock,en,start_time,12:31:61,Expecting: valid time (HH:MM:SS),Expecting: valid time (HH:MM:SS)
+stock,en,stop_date,2026-02-29,Expecting: valid date (YYYY-MM-DD),Expecting: valid date (YYYY-MM-DD)
+stock,en,stop_date,2024-02-29,,
+stock,en,stop_date,2100-02-29,Expecting: valid date (YYYY-MM-DD),Expecting: valid date (YYYY-MM-DD)
+stock,en,stop_date,2400-02-29,,
+stock,en,stop_date,2014-12-31,Expecting: valid date (YYYY-MM-DD),Expecting: valid date (YYYY-MM-DD)
+stock,en,stop_date,2015-01-01,,
+stock,en,stop_date,2026-01-31x,,Expecting: valid date (YYYY-MM-DD)
+v041,en,src_port,!-1,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,! 20-40,,
+v041,en,src_port,99-98,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,-0,,Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,65536,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,80,,
+v041,en,snat_port,!42,Expecting: valid port or port range (port1-port2),Expecting: valid port or port range (port1-port2)
+v041,en,snat_port,70000,Expecting: valid port or port range (port1-port2),Expecting: valid port or port range (port1-port2)
+v041,en,snat_port,10-9,Expecting: valid port or port range (port1-port2),Expecting: valid port or port range (port1-port2)
+v041,en,snat_port,0-65535,,
+v041,en,snat_ip,,A rewrite IP must be specified!,A rewrite IP must be specified!
+v041,en,snat_ip,192.0.2.1/32,Expecting: valid IP address,Expecting: valid IP address
+v041,en,snat_ip,192.0.2.1,,
+v041,en,snat_ip,2001:db8::1,"Address family, source address, destination address, rewrite IP address must match","Address family, source address, destination address, rewrite IP address must match"
+v041,en,snat_ip,bad,Expecting: valid IP address,Expecting: valid IP address
+v041,en,snat_ip,192.0.2.1,,
+v041,en,mark,!0x2/0xff,,
+v041,en,mark,0x,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,mark,0xffffFFFF,,
+v041,en,mark,4294967296,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,mark,1/0x100000000,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,mark,! 12,,
+v041,en,mark,! 0xf,,
+v041,en,limit_burst,-1,Expecting: positive integer value,Expecting: positive integer value
+v041,en,limit_burst,1.5,Expecting: positive integer value,Expecting: positive integer value
+v041,en,limit_burst,-0,,
+v041,en,limit_burst,0,,
+v041,en,limit_burst,10,,
+v041,en,limit_burst,4294967296,,
+v041,en,start_time,0:10:33,Expecting: valid time (HH:MM:SS),Expecting: valid time (HH:MM:SS)
+v041,en,start_time,24:20:30,Expecting: valid time (HH:MM:SS),Expecting: valid time (HH:MM:SS)
+v041,en,start_time,23:59:60,,
+v041,en,start_time,12:31:61,Expecting: valid time (HH:MM:SS),Expecting: valid time (HH:MM:SS)
+v041,en,stop_date,2026-02-29,Expecting: valid date (YYYY-MM-DD),Expecting: valid date (YYYY-MM-DD)
+v041,en,stop_date,2024-02-29,,
+v041,en,stop_date,2100-02-29,Expecting: valid date (YYYY-MM-DD),Expecting: valid date (YYYY-MM-DD)
+v041,en,stop_date,2400-02-29,,
+v041,en,stop_date,2014-12-31,Expecting: valid date (YYYY-MM-DD),Expecting: valid date (YYYY-MM-DD)
+v041,en,stop_date,2015-01-01,,
+v041,en,stop_date,2026-01-31x,,Expecting: valid date (YYYY-MM-DD)
+v041,zh,src_port,!-1,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,! 20-40,,
+v041,zh,src_port,99-98,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,-0,,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,65536,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,80,,
+v041,zh,snat_port,!42,请输入：有效端口或端口范围（port1-port2）,请输入：有效端口或端口范围（port1-port2）
+v041,zh,snat_port,70000,请输入：有效端口或端口范围（port1-port2）,请输入：有效端口或端口范围（port1-port2）
+v041,zh,snat_port,10-9,请输入：有效端口或端口范围（port1-port2）,请输入：有效端口或端口范围（port1-port2）
+v041,zh,snat_port,0-65535,,
+v041,zh,snat_ip,,必须指定重写 IP！,必须指定重写 IP！
+v041,zh,snat_ip,192.0.2.1/32,请输入：有效 IP 地址,请输入：有效 IP 地址
+v041,zh,snat_ip,192.0.2.1,,
+v041,zh,snat_ip,2001:db8::1,地址族、源地址、目标地址、重写 IP 地址必须相匹配,地址族、源地址、目标地址、重写 IP 地址必须相匹配
+v041,zh,snat_ip,bad,请输入：有效 IP 地址,请输入：有效 IP 地址
+v041,zh,snat_ip,192.0.2.1,,
+v041,zh,mark,!0x2/0xff,,
+v041,zh,mark,0x,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,mark,0xffffFFFF,,
+v041,zh,mark,4294967296,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,mark,1/0x100000000,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,mark,! 12,,
+v041,zh,mark,! 0xf,,
+v041,zh,limit_burst,-1,请输入：正整数值,请输入：正整数值
+v041,zh,limit_burst,1.5,请输入：正整数值,请输入：正整数值
+v041,zh,limit_burst,-0,,
+v041,zh,limit_burst,0,,
+v041,zh,limit_burst,10,,
+v041,zh,limit_burst,4294967296,,
+v041,zh,start_time,0:10:33,请输入：有效时间（HH:MM:SS）,请输入：有效时间（HH:MM:SS）
+v041,zh,start_time,24:20:30,请输入：有效时间（HH:MM:SS）,请输入：有效时间（HH:MM:SS）
+v041,zh,start_time,23:59:60,,
+v041,zh,start_time,12:31:61,请输入：有效时间（HH:MM:SS）,请输入：有效时间（HH:MM:SS）
+v041,zh,stop_date,2026-02-29,请输入：有效日期（YYYY-MM-DD）,请输入：有效日期（YYYY-MM-DD）
+v041,zh,stop_date,2024-02-29,,
+v041,zh,stop_date,2100-02-29,请输入：有效日期（YYYY-MM-DD）,请输入：有效日期（YYYY-MM-DD）
+v041,zh,stop_date,2400-02-29,,
+v041,zh,stop_date,2014-12-31,请输入：有效日期（YYYY-MM-DD）,请输入：有效日期（YYYY-MM-DD）
+v041,zh,stop_date,2015-01-01,,
+v041,zh,stop_date,2026-01-31x,,请输入：有效日期（YYYY-MM-DD）

@@ -1,0 +1,7 @@
+root,mode,auth_redirect,nft_status,response_bytes,elements,save4_status,save6_status,chains,links,hash,scroll_y,missing_token,wrong_token
+stock,ref,302,200,7009,41,404,404,21,9,#fw4.input_lan,1278,n/a,n/a
+stock,native,302,200,7009,41,404,404,21,9,#fw4.input_lan,1278,403,403
+stock,native57,302,200,7009,41,404,404,21,9,#fw4.input_lan,1278,403,403
+v041,ref,302,200,7009,41,404,404,21,9,#fw4.input_lan,1278,n/a,n/a
+v041,native,302,200,7009,41,404,404,21,9,#fw4.input_lan,1278,403,403
+v041,native57,302,200,7009,41,404,404,21,9,#fw4.input_lan,1278,403,403

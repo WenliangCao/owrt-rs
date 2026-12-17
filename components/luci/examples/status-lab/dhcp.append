@@ -1,0 +1,4 @@
+
+config host 'booked'
+ option ip '192.0.2.31'
+ list mac '02:00:00:00:00:bb'

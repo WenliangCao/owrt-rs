@@ -1,0 +1,9 @@
+side,case,http_target,delivery
+ref,migrate,/cgi-bin/luci/admin/uci/apply_unchecked,blocked
+ref,modal-toggle,/cgi-bin/luci/admin/uci/apply_unchecked,blocked
+ref,new-toggle,/cgi-bin/luci/admin/uci/apply_unchecked,blocked
+ref,toggle,/cgi-bin/luci/admin/uci/apply_unchecked,blocked
+native,migrate,/cgi-bin/luci/admin/uci/apply_unchecked,blocked
+native,modal-toggle,/cgi-bin/luci/admin/uci/apply_unchecked,blocked
+native,new-toggle,/cgi-bin/luci/admin/uci/apply_unchecked,blocked
+native,toggle,/cgi-bin/luci/admin/uci/apply_unchecked,blocked

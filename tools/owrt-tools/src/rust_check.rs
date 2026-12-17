@@ -20,6 +20,8 @@ const COMPONENTS: &[&str] = &[
     "system",
     "logd",
     "httpd",
+    "luci",
+    "luci/browser",
     "uclient",
     "uclient/shared",
     "fw4",
@@ -40,6 +42,8 @@ const BUSINESS_ROOTS: &[&str] = &[
     "dnsmasq/src/lib.rs",
     "dnsmasq/src/main.rs",
     "fw4/src/lib.rs",
+    "luci/src/main.rs",
+    "luci/browser/src/lib.rs",
     "fwtool/src/lib.rs",
     "udhcpc/src/main.rs",
     "procd/src/main.rs",
@@ -238,6 +242,9 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
             // component's sources by path would repeat its tests. Select
             // examples with their own cases and compile all in check mode.
             let mut selections = vec![(strings(["--tests"]), "test")];
+            if manifest.ends_with("luci/Cargo.toml") {
+                selections.push((strings(["--example", "stage"]), "example"));
+            }
             if manifest.ends_with("ubusd/Cargo.toml") {
                 selections.push((strings(["--example", "fuzz"]), "example"));
             }

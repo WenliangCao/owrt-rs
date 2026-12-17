@@ -1,0 +1,25 @@
+# /etc/config/luci
+uci set luci.main.tablefilters='1'
+# /etc/config/system
+uci set system.core.hostname='Boreal'
+uci set system.core.description='A & B'
+uci set system.core.notes='One
+Two'
+uci set system.core.zonename='Europe/Berlin'
+uci set system.core.timezone='CET-1CEST,M3.5.0,M10.5.0/3'
+uci set system.core.clock_timestyle='1'
+uci set system.core.clock_hourcycle='h23'
+uci set system.core.log_size='256'
+uci set system.core.log_ip='192.0.2.8'
+uci set system.core.log_port='1514'
+uci set system.core.log_proto='tcp'
+uci set system.core.conloglevel='4'
+uci set system.ntp.enable_server='1'
+uci set system.ntp.interface='lan'
+uci set system.ntp.use_dhcp='0'
+uci del system.ntp.server
+uci add_list system.ntp.server='0.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='1.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='2.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='3.openwrt.pool.ntp.org'
+uci add_list system.ntp.server='extra.example.invalid'

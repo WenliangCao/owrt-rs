@@ -1,0 +1,688 @@
+{
+  "radio0": {
+    "freqlist": {
+      "results": [
+        {
+          "channel": 1,
+          "band": 2
+        },
+        {
+          "channel": 2,
+          "band": 2
+        },
+        {
+          "channel": 3,
+          "band": 2
+        },
+        {
+          "channel": 4,
+          "band": 2
+        },
+        {
+          "channel": 5,
+          "band": 2
+        },
+        {
+          "channel": 6,
+          "band": 2
+        },
+        {
+          "channel": 7,
+          "band": 2
+        },
+        {
+          "channel": 8,
+          "band": 2
+        },
+        {
+          "channel": 9,
+          "band": 2
+        },
+        {
+          "channel": 10,
+          "band": 2
+        },
+        {
+          "channel": 11,
+          "band": 2
+        },
+        {
+          "channel": 12,
+          "band": 2
+        },
+        {
+          "channel": 13,
+          "band": 2
+        }
+      ]
+    },
+    "info": {
+      "bssid": "02:00:00:00:01:65",
+      "channel": 1,
+      "htmode": "HT20",
+      "center_chan1": 1,
+      "center_chan2": 0,
+      "mode": "Master"
+    },
+    "scan": [
+      {
+        "results": [
+          {
+            "bssid": "02:00:00:00:01:01",
+            "channel": 1,
+            "band": 2,
+            "quality": 43,
+            "quality_max": 70,
+            "signal": -45,
+            "mode": "Master",
+            "ssid": "Atlas"
+          },
+          {
+            "bssid": "02:00:00:00:01:02",
+            "channel": 6,
+            "band": 2,
+            "quality": 60,
+            "quality_max": 70,
+            "signal": -30,
+            "mode": "Master",
+            "ht_operation": {
+              "secondary_channel_offset": "above"
+            },
+            "ssid": "Boreal & Sunny"
+          },
+          {
+            "bssid": "02:00:00:00:01:03",
+            "channel": 11,
+            "band": 2,
+            "quality": 12,
+            "quality_max": 70,
+            "signal": -80,
+            "mode": "Master",
+            "ht_operation": {
+              "secondary_channel_offset": "below"
+            }
+          },
+          {
+            "bssid": "02:00:00:00:01:04",
+            "channel": 3,
+            "band": 2,
+            "quality": 0,
+            "quality_max": 70,
+            "signal": -89,
+            "mode": "Master",
+            "ht_operation": {
+              "channel_width": 2040
+            },
+            "ssid": "First"
+          },
+          {
+            "bssid": "02:00:00:00:01:05",
+            "channel": 6,
+            "band": 2,
+            "quality": 31,
+            "quality_max": 70,
+            "signal": -70,
+            "mode": "Master",
+            "ssid": "Delta"
+          },
+          {
+            "bssid": "02:00:00:00:01:06",
+            "channel": 6,
+            "band": 2,
+            "quality": 29,
+            "quality_max": 70,
+            "signal": -68,
+            "mode": "Master",
+            "ssid": "Echo"
+          },
+          {
+            "bssid": "02:00:00:00:01:07",
+            "channel": 44,
+            "band": 5,
+            "quality": 32,
+            "quality_max": 70,
+            "signal": -64,
+            "mode": "Master",
+            "ssid": "Combo"
+          },
+          {
+            "bssid": "02:00:00:00:01:08",
+            "channel": 14,
+            "band": 2,
+            "quality": 60,
+            "quality_max": 70,
+            "signal": -35,
+            "mode": "Master",
+            "ssid": "Skip"
+          }
+        ]
+      },
+      {
+        "results": [
+          {
+            "bssid": "02:00:00:00:01:02",
+            "channel": 6,
+            "band": 2,
+            "quality": 33,
+            "quality_max": 70,
+            "signal": -66,
+            "mode": "Master",
+            "ssid": "Boreal 2"
+          },
+          {
+            "bssid": "02:00:00:00:01:11",
+            "channel": 1,
+            "band": 2,
+            "quality": 66,
+            "quality_max": 70,
+            "signal": -27,
+            "mode": "Master",
+            "ssid": "New"
+          }
+        ]
+      },
+      {
+        "results": []
+      }
+    ]
+  },
+  "radio1": {
+    "freqlist": {
+      "results": [
+        {
+          "channel": 36,
+          "band": 5
+        },
+        {
+          "channel": 40,
+          "band": 5
+        },
+        {
+          "channel": 44,
+          "band": 5
+        },
+        {
+          "channel": 48,
+          "band": 5
+        },
+        {
+          "channel": 52,
+          "band": 5
+        },
+        {
+          "channel": 56,
+          "band": 5
+        },
+        {
+          "channel": 60,
+          "band": 5
+        },
+        {
+          "channel": 64,
+          "band": 5
+        },
+        {
+          "channel": 100,
+          "band": 5
+        },
+        {
+          "channel": 104,
+          "band": 5
+        },
+        {
+          "channel": 108,
+          "band": 5
+        },
+        {
+          "channel": 112,
+          "band": 5
+        },
+        {
+          "channel": 116,
+          "band": 5
+        },
+        {
+          "channel": 120,
+          "band": 5
+        },
+        {
+          "channel": 124,
+          "band": 5
+        },
+        {
+          "channel": 128,
+          "band": 5
+        },
+        {
+          "channel": 132,
+          "band": 5
+        },
+        {
+          "channel": 136,
+          "band": 5
+        },
+        {
+          "channel": 140,
+          "band": 5
+        },
+        {
+          "channel": 144,
+          "band": 5
+        },
+        {
+          "channel": 149,
+          "band": 5
+        },
+        {
+          "channel": 153,
+          "band": 5
+        },
+        {
+          "channel": 157,
+          "band": 5
+        },
+        {
+          "channel": 161,
+          "band": 5
+        },
+        {
+          "channel": 165,
+          "band": 5
+        },
+        {
+          "channel": 1,
+          "band": 6
+        },
+        {
+          "channel": 5,
+          "band": 6
+        },
+        {
+          "channel": 9,
+          "band": 6
+        },
+        {
+          "channel": 13,
+          "band": 6
+        },
+        {
+          "channel": 17,
+          "band": 6
+        },
+        {
+          "channel": 21,
+          "band": 6
+        },
+        {
+          "channel": 25,
+          "band": 6
+        },
+        {
+          "channel": 29,
+          "band": 6
+        },
+        {
+          "channel": 33,
+          "band": 6
+        },
+        {
+          "channel": 37,
+          "band": 6
+        },
+        {
+          "channel": 41,
+          "band": 6
+        },
+        {
+          "channel": 45,
+          "band": 6
+        },
+        {
+          "channel": 49,
+          "band": 6
+        },
+        {
+          "channel": 53,
+          "band": 6
+        },
+        {
+          "channel": 57,
+          "band": 6
+        },
+        {
+          "channel": 61,
+          "band": 6
+        },
+        {
+          "channel": 65,
+          "band": 6
+        },
+        {
+          "channel": 69,
+          "band": 6
+        },
+        {
+          "channel": 73,
+          "band": 6
+        },
+        {
+          "channel": 77,
+          "band": 6
+        },
+        {
+          "channel": 81,
+          "band": 6
+        },
+        {
+          "channel": 85,
+          "band": 6
+        },
+        {
+          "channel": 89,
+          "band": 6
+        },
+        {
+          "channel": 93,
+          "band": 6
+        },
+        {
+          "channel": 97,
+          "band": 6
+        },
+        {
+          "channel": 101,
+          "band": 6
+        },
+        {
+          "channel": 105,
+          "band": 6
+        },
+        {
+          "channel": 109,
+          "band": 6
+        },
+        {
+          "channel": 113,
+          "band": 6
+        },
+        {
+          "channel": 117,
+          "band": 6
+        },
+        {
+          "channel": 121,
+          "band": 6
+        },
+        {
+          "channel": 125,
+          "band": 6
+        }
+      ]
+    },
+    "info": {
+      "bssid": "02:00:00:00:01:66",
+      "channel": 44,
+      "htmode": "HE80",
+      "center_chan1": 42,
+      "center_chan2": 0,
+      "mode": "Master"
+    },
+    "scan": [
+      {
+        "results": [
+          {
+            "bssid": "02:00:00:00:01:09",
+            "channel": 36,
+            "band": 5,
+            "quality": 51,
+            "quality_max": 70,
+            "signal": -50,
+            "mode": "Master",
+            "vht_operation": {
+              "channel_width": 80,
+              "center_freq_1": 42
+            },
+            "ssid": "Kyiv"
+          },
+          {
+            "bssid": "02:00:00:00:01:0A",
+            "channel": 52,
+            "band": 5,
+            "quality": 5,
+            "quality_max": 70,
+            "signal": -85,
+            "mode": "Master",
+            "vht_operation": {
+              "channel_width": 80,
+              "center_freq_1": 58,
+              "center_freq_2": 50
+            },
+            "ssid": "Violet"
+          },
+          {
+            "bssid": "02:00:00:00:01:0B",
+            "channel": 100,
+            "band": 5,
+            "quality": 60,
+            "quality_max": 70,
+            "signal": -35,
+            "mode": "Master",
+            "vht_operation": {
+              "channel_width": 8080,
+              "center_freq_1": 106,
+              "center_freq_2": 155
+            },
+            "ssid": "Orion"
+          },
+          {
+            "bssid": "02:00:00:00:01:0C",
+            "channel": 116,
+            "band": 5,
+            "quality": 38,
+            "quality_max": 70,
+            "signal": -57,
+            "mode": "Master",
+            "vht_operation": {
+              "channel_width": 160,
+              "center_freq_1": 114
+            },
+            "ssid": "Orange"
+          },
+          {
+            "bssid": "02:00:00:00:01:0D",
+            "channel": 149,
+            "band": 5,
+            "quality": 27,
+            "quality_max": 70,
+            "signal": -68,
+            "mode": "Master",
+            "he_operation": {
+              "channel_width": 40,
+              "center_freq_1": 151
+            },
+            "ssid": "Lime"
+          },
+          {
+            "bssid": "02:00:00:00:01:0E",
+            "channel": 157,
+            "band": 5,
+            "quality": 31,
+            "quality_max": 70,
+            "signal": -65,
+            "mode": "Master",
+            "he_operation": {
+              "channel_width": 80,
+              "center_freq_1": 155
+            },
+            "ssid": "Sage"
+          },
+          {
+            "bssid": "02:00:00:00:01:0F",
+            "channel": 1,
+            "band": 6,
+            "quality": 32,
+            "quality_max": 70,
+            "signal": -62,
+            "mode": "Master",
+            "he_operation": {
+              "channel_width": 160,
+              "center_freq_1": 7,
+              "center_freq_2": 15
+            },
+            "ssid": "Willow"
+          },
+          {
+            "bssid": "02:00:00:00:01:10",
+            "channel": 37,
+            "band": 6,
+            "quality": 44,
+            "quality_max": 70,
+            "signal": -49,
+            "mode": "Master",
+            "eht_operation": {
+              "channel_width": 320,
+              "center_freq_2": 63
+            },
+            "ssid": "Indigo"
+          }
+        ]
+      },
+      {
+        "results": [
+          {
+            "bssid": "02:00:00:00:01:09",
+            "channel": 36,
+            "band": 5,
+            "quality": 51,
+            "quality_max": 70,
+            "signal": -50,
+            "mode": "Master",
+            "vht_operation": {
+              "channel_width": 80,
+              "center_freq_1": 42
+            },
+            "ssid": "Kyiv"
+          },
+          {
+            "bssid": "02:00:00:00:01:0A",
+            "channel": 52,
+            "band": 5,
+            "quality": 5,
+            "quality_max": 70,
+            "signal": -85,
+            "mode": "Master",
+            "vht_operation": {
+              "channel_width": 80,
+              "center_freq_1": 58,
+              "center_freq_2": 50
+            },
+            "ssid": "Violet"
+          },
+          {
+            "bssid": "02:00:00:00:01:0B",
+            "channel": 100,
+            "band": 5,
+            "quality": 60,
+            "quality_max": 70,
+            "signal": -35,
+            "mode": "Master",
+            "vht_operation": {
+              "channel_width": 8080,
+              "center_freq_1": 106,
+              "center_freq_2": 155
+            },
+            "ssid": "Orion"
+          },
+          {
+            "bssid": "02:00:00:00:01:0C",
+            "channel": 116,
+            "band": 5,
+            "quality": 38,
+            "quality_max": 70,
+            "signal": -57,
+            "mode": "Master",
+            "vht_operation": {
+              "channel_width": 160,
+              "center_freq_1": 114
+            },
+            "ssid": "Orange"
+          },
+          {
+            "bssid": "02:00:00:00:01:0D",
+            "channel": 149,
+            "band": 5,
+            "quality": 27,
+            "quality_max": 70,
+            "signal": -68,
+            "mode": "Master",
+            "he_operation": {
+              "channel_width": 40,
+              "center_freq_1": 151
+            },
+            "ssid": "Lime"
+          },
+          {
+            "bssid": "02:00:00:00:01:0E",
+            "channel": 157,
+            "band": 5,
+            "quality": 31,
+            "quality_max": 70,
+            "signal": -65,
+            "mode": "Master",
+            "he_operation": {
+              "channel_width": 80,
+              "center_freq_1": 155
+            },
+            "ssid": "Sage"
+          },
+          {
+            "bssid": "02:00:00:00:01:0F",
+            "channel": 1,
+            "band": 6,
+            "quality": 32,
+            "quality_max": 70,
+            "signal": -62,
+            "mode": "Master",
+            "he_operation": {
+              "channel_width": 160,
+              "center_freq_1": 7,
+              "center_freq_2": 15
+            },
+            "ssid": "Willow"
+          },
+          {
+            "bssid": "02:00:00:00:01:10",
+            "channel": 37,
+            "band": 6,
+            "quality": 44,
+            "quality_max": 70,
+            "signal": -49,
+            "mode": "Master",
+            "eht_operation": {
+              "channel_width": 320,
+              "center_freq_2": 63
+            },
+            "ssid": "Indigo"
+          }
+        ]
+      },
+      {
+        "results": [
+          {
+            "bssid": "02:00:00:00:01:09",
+            "channel": 36,
+            "band": 5,
+            "quality": 52,
+            "quality_max": 70,
+            "signal": -51,
+            "mode": "Master",
+            "ssid": "Kyiv"
+          }
+        ]
+      },
+      {
+        "results": []
+      }
+    ]
+  }
+}

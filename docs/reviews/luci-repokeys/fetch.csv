@@ -1,0 +1,25 @@
+root,side,response,title,message,verified_no_credentials_or_referer
+stock,ref,empty,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,0
+stock,ref,short,Invalid or empty key file,Fetched content seems empty or too short.,0
+stock,ref,long,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,0
+stock,ref,huge,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,0
+stock,ref,missing,Failed to fetch key,HTTP error 404,0
+stock,ref,offline,Failed to fetch key,XHR request aborted by browser,0
+v041,ref,empty,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,0
+v041,ref,short,Invalid or empty key file,Fetched content seems empty or too short.,0
+v041,ref,long,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,0
+v041,ref,huge,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,0
+v041,ref,missing,Failed to fetch key,HTTP error 404,0
+v041,ref,offline,Failed to fetch key,XHR request aborted by browser,0
+stock,native,empty,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,1
+stock,native,short,Invalid or empty key file,Fetched content seems empty or too short.,1
+stock,native,long,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,1
+stock,native,huge,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,1
+stock,native,missing,Failed to fetch key,HTTP error 404,1
+stock,native,offline,Failed to fetch key,XHR request aborted by browser,1
+v041,native,empty,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,1
+v041,native,short,Invalid or empty key file,Fetched content seems empty or too short.,1
+v041,native,long,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,1
+v041,native,huge,Key file too large,Fetched content seems too long. Maximum 8192 bytes.,1
+v041,native,missing,Failed to fetch key,HTTP error 404,1
+v041,native,offline,Failed to fetch key,XHR request aborted by browser,1

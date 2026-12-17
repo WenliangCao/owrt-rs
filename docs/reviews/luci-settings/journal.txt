@@ -1,0 +1,11 @@
+# /etc/config/dropbear
+uci add dropbear dropbear # =cfg024dd4
+uci set dropbear.cfg014dd4.Port='3377'
+uci del dropbear.@dropbear[-1]
+uci del dropbear.cfg014dd4.Interface
+uci set dropbear.cfg014dd4._direct='1'
+uci set dropbear.cfg014dd4.DirectInterface='lan'
+uci set dropbear.cfg014dd4.Port='4433'
+
+# /etc/config/uhttpd
+uci set uhttpd.main.redirect_https='1'

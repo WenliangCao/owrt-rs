@@ -1,0 +1,6 @@
+root,locale,key,value,original,candidate
+stock,en,src_mac,wrong,Expecting: valid MAC address,Expecting: valid MAC address
+stock,en,src_mac,!02:00:00:00:00:33,Expecting: valid MAC address,Expecting: valid MAC address
+stock,en,src_mac,02:00:00:00:00:33,,
+stock,en,src_mac,03:00:00:00:00:01,Expecting: valid MAC address,Expecting: valid MAC address
+stock,en,src_mac,02:00:00:00:00:33 02:00:00:00:00:34,,

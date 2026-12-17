@@ -1,0 +1,33 @@
+root,case,remote,server,route_output,original_devices,original_interfaces,native_devices,native_interfaces,guard,relation
+stock,self,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,dev,,lo,loopback,loopback,different
+stock,neighbor,127.0.0.2,127.0.0.1,local 127.0.0.2 from 127.0.0.1 dev lo,dev,,lo,loopback,loopback,different
+stock,direct,192.0.2.2,192.0.2.1,local 192.0.2.2 from 192.0.2.1 dev lo,dev,,lo,loopback,loopback,different
+stock,gateway,198.51.100.1,192.0.2.1,198.51.100.1 from 192.0.2.1 dev lo,lo,loopback,lo,loopback,loopback,same
+stock,self6,::1,::1,local ::1 from ::1 dev lo table local  src ::1  metric 0,dev,,lo,loopback,loopback,different
+stock,direct6,2001:db8::2,2001:db8::1,2001:db8::2 from 2001:db8::1 dev lo  src 2001:db8::1  metric 256,lo,loopback,lo,loopback,loopback,same
+stock,sourceless,192.0.2.2,,local 192.0.2.2 dev lo  src 192.0.2.1,src,,lo,loopback,unknown,different
+stock,localonly,,127.0.0.1,,dev,,,,unknown,different
+stock,none,,,,src,,,,unknown,different
+stock,malformed,192.0.2.1/40,192.0.2.1,,,,,,unknown,same
+stock,wrongfamily,::1,127.0.0.1,local ::1 from :: dev lo table local  src ::1  metric 0,dev,,,,unknown,different
+stock,no_route,203.0.113.8,192.0.2.1,,,,,,unknown,same
+stock,numeric,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,dev,,lo,loopback,loopback,different
+stock,hostname,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,dev,,lo,loopback,loopback,different
+stock,missingpeer,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,dev,,lo,loopback,unknown,different
+stock,nosh,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,-,-,lo,loopback,unknown,not-run
+v041,self,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,dev,,lo,loopback,loopback,different
+v041,neighbor,127.0.0.2,127.0.0.1,local 127.0.0.2 from 127.0.0.1 dev lo,dev,,lo,loopback,loopback,different
+v041,direct,192.0.2.2,192.0.2.1,local 192.0.2.2 from 192.0.2.1 dev lo,dev,,lo,loopback,loopback,different
+v041,gateway,198.51.100.1,192.0.2.1,198.51.100.1 from 192.0.2.1 dev lo,lo,loopback,lo,loopback,loopback,same
+v041,self6,::1,::1,local ::1 from ::1 dev lo table local  src ::1  metric 0,dev,,lo,loopback,loopback,different
+v041,direct6,2001:db8::2,2001:db8::1,2001:db8::2 from 2001:db8::1 dev lo  src 2001:db8::1  metric 256,lo,loopback,lo,loopback,loopback,same
+v041,sourceless,192.0.2.2,,local 192.0.2.2 dev lo  src 192.0.2.1,src,,lo,loopback,unknown,different
+v041,localonly,,127.0.0.1,,dev,,,,unknown,different
+v041,none,,,,src,,,,unknown,different
+v041,malformed,192.0.2.1/40,192.0.2.1,,,,,,unknown,same
+v041,wrongfamily,::1,127.0.0.1,local ::1 from :: dev lo table local  src ::1  metric 0,dev,,,,unknown,different
+v041,no_route,203.0.113.8,192.0.2.1,,,,,,unknown,same
+v041,numeric,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,dev,,lo,loopback,loopback,different
+v041,hostname,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,dev,,lo,loopback,loopback,different
+v041,missingpeer,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,dev,,lo,loopback,unknown,different
+v041,nosh,127.0.0.1,127.0.0.1,local 127.0.0.1 from 127.0.0.1 dev lo,-,-,lo,loopback,unknown,not-run

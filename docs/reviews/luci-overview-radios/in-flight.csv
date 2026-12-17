@@ -1,0 +1,11 @@
+root,step,toggle,dsl_calls,assoc_calls,polls,new_page_errors,bad_routes,source,typeerror_null_via_index,before_dsl_hidden,before_dsl_saved,before_dsl_visible,before_dsl_loading,before_wifi_hidden,before_wifi_saved,before_wifi_visible,before_wifi_loading,clicked_dsl_hidden,clicked_dsl_saved,clicked_dsl_visible,clicked_dsl_loading,clicked_wifi_hidden,clicked_wifi_saved,clicked_wifi_visible,clicked_wifi_loading,received_dsl_hidden,received_dsl_saved,received_dsl_visible,received_dsl_loading,received_wifi_hidden,received_wifi_saved,received_wifi_visible,received_wifi_loading
+stock,0,DSL,1,2,0,0,0,none,0,0,0,1,0,0,0,1,0,1,1,0,0,0,0,1,0,1,1,0,0,0,0,1,0
+stock,1,DSL,0,2,0,1,0,50_dsl.js,1,1,1,0,0,0,0,1,0,0,0,0,1,0,0,1,0,0,0,0,1,0,0,1,0
+stock,2,Wireless,1,2,0,0,0,none,0,0,0,0,1,0,0,1,0,0,0,0,1,1,1,0,0,0,0,1,0,1,1,0,0
+stock,3,Wireless,1,0,0,1,0,60_wifi.js,1,0,0,1,0,1,1,0,0,0,0,1,0,0,0,0,1,0,0,1,0,0,0,0,1
+stock,4,none,1,2,0,0,0,none,0,0,0,1,0,0,0,0,1,0,0,1,0,0,0,0,1,0,0,1,0,0,0,1,0
+A,0,DSL,0,0,1,0,0,none,0,0,0,1,0,0,0,1,0,1,1,0,0,0,0,1,0,1,1,0,0,0,0,1,0
+A,1,DSL,0,0,1,0,0,none,0,1,1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0
+A,2,Wireless,0,0,1,0,0,none,0,0,0,1,0,0,0,1,0,0,0,1,0,1,1,0,0,0,0,1,0,1,1,0,0
+A,3,Wireless,0,0,1,0,0,none,0,0,0,1,0,1,1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0
+A,4,none,0,0,1,0,0,none,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0

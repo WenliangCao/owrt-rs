@@ -1,0 +1,9 @@
+root,test,result,executed
+stock,concurrent publish,503,0
+stock,queued,255,0
+stock,stale,255,0
+stock,current,0,1
+v041,concurrent publish,503,0
+v041,queued,255,0
+v041,stale,255,0
+v041,current,0,1

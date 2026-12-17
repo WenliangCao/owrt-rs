@@ -1,0 +1,211 @@
+root,locale,key,value,original,candidate
+stock,en,src_port,,,
+stock,en,src_port,!-1,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,! 20-40,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,99-98,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,-0,,
+stock,en,src_port,65536,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,80,,
+stock,en,src_port,0-65535,,
+stock,en,src_port,80 53 22,,
+stock,en,src_port,22-23 !53,,
+stock,en,src_port,"80,53",Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,  80   22,,
+stock,en,src_port,80	22,,
+stock,en,src_port,foo,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,53 ! 80,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,src_port,99999 22,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,,,
+stock,en,dest_port,!-1,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,! 20-40,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,99-98,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,-0,,
+stock,en,dest_port,65536,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,80,,
+stock,en,dest_port,0-65535,,
+stock,en,dest_port,80 53 22,,
+stock,en,dest_port,22-23 !53,,
+stock,en,dest_port,"80,53",Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,  80   22,,
+stock,en,dest_port,80	22,,
+stock,en,dest_port,foo,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,53 ! 80,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,99999 22,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+stock,en,dest_port,80,,
+stock,en,set_mark,,Valid firewall mark required,Valid firewall mark required
+stock,en,set_mark,!0x2/0xff,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_mark,0x,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_mark,0xffffFFFF,,
+stock,en,set_mark,4294967296,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_mark,1/0x100000000,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_mark,! 12,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_mark,! 0xf,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_mark,0,,
+stock,en,set_mark,65537/0x01,,
+stock,en,set_xmark,,Valid firewall mark required,Valid firewall mark required
+stock,en,set_xmark,!0x2/0xff,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_xmark,0x,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_xmark,0xffffFFFF,,
+stock,en,set_xmark,4294967296,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_xmark,1/0x100000000,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_xmark,! 12,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_xmark,! 0xf,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,set_xmark,0,,
+stock,en,set_xmark,65537/0x01,,
+stock,en,mark,!0x2/0xff,,
+stock,en,mark,0x,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,mark,0xffffFFFF,,
+stock,en,mark,4294967296,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,mark,1/0x100000000,Expecting: valid firewall mark,Expecting: valid firewall mark
+stock,en,mark,! 12,,
+stock,en,mark,! 0xf,,
+stock,en,limit_burst,-1,Expecting: positive integer value,Expecting: positive integer value
+stock,en,limit_burst,1.5,Expecting: positive integer value,Expecting: positive integer value
+stock,en,limit_burst,-0,,
+stock,en,limit_burst,0,,
+stock,en,limit_burst,10,,
+stock,en,limit_burst,4294967296,,
+stock,en,log_limit,invalid,,
+stock,en,log_limit,1,,
+stock,en,log_limit,-10,,
+stock,en,log_limit,10/minute,,
+v041,en,src_port,,,
+v041,en,src_port,!-1,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,! 20-40,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,99-98,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,-0,,
+v041,en,src_port,65536,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,80,,
+v041,en,src_port,0-65535,,
+v041,en,src_port,80 53 22,,
+v041,en,src_port,22-23 !53,,
+v041,en,src_port,"80,53",Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,  80   22,,
+v041,en,src_port,80	22,,
+v041,en,src_port,foo,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,53 ! 80,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,src_port,99999 22,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,,,
+v041,en,dest_port,!-1,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,! 20-40,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,99-98,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,-0,,
+v041,en,dest_port,65536,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,80,,
+v041,en,dest_port,0-65535,,
+v041,en,dest_port,80 53 22,,
+v041,en,dest_port,22-23 !53,,
+v041,en,dest_port,"80,53",Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,  80   22,,
+v041,en,dest_port,80	22,,
+v041,en,dest_port,foo,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,53 ! 80,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,99999 22,Expecting: Potential negation of: valid port or port range (port1-port2),Expecting: Potential negation of: valid port or port range (port1-port2)
+v041,en,dest_port,80,,
+v041,en,set_mark,,Valid firewall mark required,Valid firewall mark required
+v041,en,set_mark,!0x2/0xff,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_mark,0x,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_mark,0xffffFFFF,,
+v041,en,set_mark,4294967296,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_mark,1/0x100000000,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_mark,! 12,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_mark,! 0xf,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_mark,0,,
+v041,en,set_mark,65537/0x01,,
+v041,en,set_xmark,,Valid firewall mark required,Valid firewall mark required
+v041,en,set_xmark,!0x2/0xff,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_xmark,0x,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_xmark,0xffffFFFF,,
+v041,en,set_xmark,4294967296,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_xmark,1/0x100000000,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_xmark,! 12,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_xmark,! 0xf,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,set_xmark,0,,
+v041,en,set_xmark,65537/0x01,,
+v041,en,mark,!0x2/0xff,,
+v041,en,mark,0x,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,mark,0xffffFFFF,,
+v041,en,mark,4294967296,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,mark,1/0x100000000,Expecting: valid firewall mark,Expecting: valid firewall mark
+v041,en,mark,! 12,,
+v041,en,mark,! 0xf,,
+v041,en,limit_burst,-1,Expecting: positive integer value,Expecting: positive integer value
+v041,en,limit_burst,1.5,Expecting: positive integer value,Expecting: positive integer value
+v041,en,limit_burst,-0,,
+v041,en,limit_burst,0,,
+v041,en,limit_burst,10,,
+v041,en,limit_burst,4294967296,,
+v041,en,log_limit,invalid,,
+v041,en,log_limit,1,,
+v041,en,log_limit,-10,,
+v041,en,log_limit,10/minute,,
+v041,zh,src_port,,,
+v041,zh,src_port,!-1,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,! 20-40,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,99-98,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,-0,,
+v041,zh,src_port,65536,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,80,,
+v041,zh,src_port,0-65535,,
+v041,zh,src_port,80 53 22,,
+v041,zh,src_port,22-23 !53,,
+v041,zh,src_port,"80,53",请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,  80   22,,
+v041,zh,src_port,80	22,,
+v041,zh,src_port,foo,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,53 ! 80,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,src_port,99999 22,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,,,
+v041,zh,dest_port,!-1,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,! 20-40,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,99-98,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,-0,,
+v041,zh,dest_port,65536,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,80,,
+v041,zh,dest_port,0-65535,,
+v041,zh,dest_port,80 53 22,,
+v041,zh,dest_port,22-23 !53,,
+v041,zh,dest_port,"80,53",请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,  80   22,,
+v041,zh,dest_port,80	22,,
+v041,zh,dest_port,foo,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,53 ! 80,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,99999 22,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）,请输入：可能存在的冲突：有效端口或端口范围（port1-port2）
+v041,zh,dest_port,80,,
+v041,zh,set_mark,,需要有效的防火墙标记,需要有效的防火墙标记
+v041,zh,set_mark,!0x2/0xff,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_mark,0x,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_mark,0xffffFFFF,,
+v041,zh,set_mark,4294967296,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_mark,1/0x100000000,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_mark,! 12,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_mark,! 0xf,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_mark,0,,
+v041,zh,set_mark,65537/0x01,,
+v041,zh,set_xmark,,需要有效的防火墙标记,需要有效的防火墙标记
+v041,zh,set_xmark,!0x2/0xff,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_xmark,0x,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_xmark,0xffffFFFF,,
+v041,zh,set_xmark,4294967296,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_xmark,1/0x100000000,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_xmark,! 12,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_xmark,! 0xf,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,set_xmark,0,,
+v041,zh,set_xmark,65537/0x01,,
+v041,zh,mark,!0x2/0xff,,
+v041,zh,mark,0x,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,mark,0xffffFFFF,,
+v041,zh,mark,4294967296,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,mark,1/0x100000000,请输入：有效的防火墙标记,请输入：有效的防火墙标记
+v041,zh,mark,! 12,,
+v041,zh,mark,! 0xf,,
+v041,zh,limit_burst,-1,请输入：正整数值,请输入：正整数值
+v041,zh,limit_burst,1.5,请输入：正整数值,请输入：正整数值
+v041,zh,limit_burst,-0,,
+v041,zh,limit_burst,0,,
+v041,zh,limit_burst,10,,
+v041,zh,limit_burst,4294967296,,
+v041,zh,log_limit,invalid,,
+v041,zh,log_limit,1,,
+v041,zh,log_limit,-10,,
+v041,zh,log_limit,10/minute,,

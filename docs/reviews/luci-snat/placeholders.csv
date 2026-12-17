@@ -1,0 +1,208 @@
+case,field,original,earlier,candidate
+stock-en-0-0-root-base-advanced,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+stock-en-0-0-root-base-advanced,proto,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-advanced,src_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-advanced,dest_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-advanced,device,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-advanced,mark,,,
+stock-en-0-0-root-base-advanced,limit,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-advanced,start_time,,,
+stock-en-0-0-root-base-advanced,stop_time,,,
+stock-en-0-0-root-base-advanced,start_date,,,
+stock-en-0-0-root-base-advanced,stop_date,,,
+stock-en-0-0-root-base-general,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+stock-en-0-0-root-base-general,proto,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-general,src_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-general,dest_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-general,device,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-general,mark,,,
+stock-en-0-0-root-base-general,limit,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-general,start_time,,,
+stock-en-0-0-root-base-general,stop_time,,,
+stock-en-0-0-root-base-general,start_date,,,
+stock-en-0-0-root-base-general,stop_date,,,
+stock-en-0-0-root-base-timed,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+stock-en-0-0-root-base-timed,proto,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-timed,src_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-timed,dest_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-timed,device,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-timed,mark,,,
+stock-en-0-0-root-base-timed,limit,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-base-timed,start_time,,,
+stock-en-0-0-root-base-timed,stop_time,,,
+stock-en-0-0-root-base-timed,start_date,,,
+stock-en-0-0-root-base-timed,stop_date,,,
+stock-en-0-0-root-empty-advanced,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+stock-en-0-0-root-empty-advanced,proto,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-advanced,src_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-advanced,dest_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-advanced,snat_ip,,,
+stock-en-0-0-root-empty-advanced,device,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-advanced,mark,,,
+stock-en-0-0-root-empty-advanced,limit,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-advanced,start_time,,,
+stock-en-0-0-root-empty-advanced,stop_time,,,
+stock-en-0-0-root-empty-advanced,start_date,,,
+stock-en-0-0-root-empty-advanced,stop_date,,,
+stock-en-0-0-root-empty-general,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+stock-en-0-0-root-empty-general,proto,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-general,src_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-general,dest_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-general,snat_ip,,,
+stock-en-0-0-root-empty-general,device,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-general,mark,,,
+stock-en-0-0-root-empty-general,limit,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-general,start_time,,,
+stock-en-0-0-root-empty-general,stop_time,,,
+stock-en-0-0-root-empty-general,start_date,,,
+stock-en-0-0-root-empty-general,stop_date,,,
+stock-en-0-0-root-empty-timed,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+stock-en-0-0-root-empty-timed,proto,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-timed,src_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-timed,dest_ip,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-timed,snat_ip,,,
+stock-en-0-0-root-empty-timed,device,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-timed,mark,,,
+stock-en-0-0-root-empty-timed,limit,-- custom --,-- custom --,-- custom --
+stock-en-0-0-root-empty-timed,start_time,,,
+stock-en-0-0-root-empty-timed,stop_time,,,
+stock-en-0-0-root-empty-timed,start_date,,,
+stock-en-0-0-root-empty-timed,stop_date,,,
+v041-en-0-0-root-base-advanced,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+v041-en-0-0-root-base-advanced,proto,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-advanced,src_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-advanced,dest_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-advanced,device,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-advanced,mark,,,
+v041-en-0-0-root-base-advanced,limit,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-advanced,start_time,,,
+v041-en-0-0-root-base-advanced,stop_time,,,
+v041-en-0-0-root-base-advanced,start_date,,,
+v041-en-0-0-root-base-advanced,stop_date,,,
+v041-en-0-0-root-base-general,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+v041-en-0-0-root-base-general,proto,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-general,src_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-general,dest_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-general,device,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-general,mark,,,
+v041-en-0-0-root-base-general,limit,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-general,start_time,,,
+v041-en-0-0-root-base-general,stop_time,,,
+v041-en-0-0-root-base-general,start_date,,,
+v041-en-0-0-root-base-general,stop_date,,,
+v041-en-0-0-root-base-timed,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+v041-en-0-0-root-base-timed,proto,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-timed,src_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-timed,dest_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-timed,device,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-timed,mark,,,
+v041-en-0-0-root-base-timed,limit,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-base-timed,start_time,,,
+v041-en-0-0-root-base-timed,stop_time,,,
+v041-en-0-0-root-base-timed,start_date,,,
+v041-en-0-0-root-base-timed,stop_date,,,
+v041-en-0-0-root-empty-advanced,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+v041-en-0-0-root-empty-advanced,proto,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-advanced,src_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-advanced,dest_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-advanced,snat_ip,,,
+v041-en-0-0-root-empty-advanced,device,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-advanced,mark,,,
+v041-en-0-0-root-empty-advanced,limit,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-advanced,start_time,,,
+v041-en-0-0-root-empty-advanced,stop_time,,,
+v041-en-0-0-root-empty-advanced,start_date,,,
+v041-en-0-0-root-empty-advanced,stop_date,,,
+v041-en-0-0-root-empty-general,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+v041-en-0-0-root-empty-general,proto,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-general,src_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-general,dest_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-general,snat_ip,,,
+v041-en-0-0-root-empty-general,device,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-general,mark,,,
+v041-en-0-0-root-empty-general,limit,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-general,start_time,,,
+v041-en-0-0-root-empty-general,stop_time,,,
+v041-en-0-0-root-empty-general,start_date,,,
+v041-en-0-0-root-empty-general,stop_date,,,
+v041-en-0-0-root-empty-timed,name,Unnamed NAT,Unnamed NAT,Unnamed NAT
+v041-en-0-0-root-empty-timed,proto,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-timed,src_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-timed,dest_ip,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-timed,snat_ip,,,
+v041-en-0-0-root-empty-timed,device,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-timed,mark,,,
+v041-en-0-0-root-empty-timed,limit,-- custom --,-- custom --,-- custom --
+v041-en-0-0-root-empty-timed,start_time,,,
+v041-en-0-0-root-empty-timed,stop_time,,,
+v041-en-0-0-root-empty-timed,start_date,,,
+v041-en-0-0-root-empty-timed,stop_date,,,
+v041-zh-0-0-root-base-advanced,name,未命名 NAT,未命名 NAT,未命名 NAT
+v041-zh-0-0-root-base-advanced,proto,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-advanced,src_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-advanced,dest_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-advanced,device,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-advanced,mark,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-advanced,limit,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-advanced,start_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-advanced,stop_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-advanced,start_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-advanced,stop_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-general,name,未命名 NAT,未命名 NAT,未命名 NAT
+v041-zh-0-0-root-base-general,proto,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-general,src_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-general,dest_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-general,device,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-general,mark,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-general,limit,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-general,start_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-general,stop_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-general,start_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-general,stop_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-timed,name,未命名 NAT,未命名 NAT,未命名 NAT
+v041-zh-0-0-root-base-timed,proto,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-timed,src_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-timed,dest_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-timed,device,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-timed,mark,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-timed,limit,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-base-timed,start_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-timed,stop_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-timed,start_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-base-timed,stop_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-advanced,name,未命名 NAT,未命名 NAT,未命名 NAT
+v041-zh-0-0-root-empty-advanced,proto,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-advanced,src_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-advanced,dest_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-advanced,snat_ip,,,
+v041-zh-0-0-root-empty-advanced,device,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-advanced,mark,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-advanced,limit,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-advanced,start_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-advanced,stop_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-advanced,start_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-advanced,stop_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-general,name,未命名 NAT,未命名 NAT,未命名 NAT
+v041-zh-0-0-root-empty-general,proto,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-general,src_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-general,dest_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-general,snat_ip,,,
+v041-zh-0-0-root-empty-general,device,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-general,mark,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-general,limit,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-general,start_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-general,stop_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-general,start_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-general,stop_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-timed,name,未命名 NAT,未命名 NAT,未命名 NAT
+v041-zh-0-0-root-empty-timed,proto,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-timed,src_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-timed,dest_ip,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-timed,snat_ip,,,
+v041-zh-0-0-root-empty-timed,device,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-timed,mark,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-timed,limit,-- 自定义 --,-- 自定义 --,-- 自定义 --
+v041-zh-0-0-root-empty-timed,start_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-timed,stop_time,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-timed,start_date,,nplurals=1; plural=0;,
+v041-zh-0-0-root-empty-timed,stop_date,,nplurals=1; plural=0;,

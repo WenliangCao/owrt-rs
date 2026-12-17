@@ -1,0 +1,13 @@
+case,step,stock_dsl_calls,stock_assoc_calls,candidate_poll_responses
+desktop-active-root-en,hidden-tick,0,0,1
+desktop-active-root-en,hidden-reload,1,2,0
+desktop-active-root-en,next-tick,1,2,1
+mobile-active-root-en,hidden-tick,0,0,1
+mobile-active-root-en,hidden-reload,1,2,0
+mobile-active-root-en,next-tick,1,2,1
+desktop-localized-settings-zh,hidden-tick,0,0,1
+desktop-localized-settings-zh,hidden-reload,1,2,0
+desktop-localized-settings-zh,next-tick,1,2,1
+mobile-localized-settings-zh,hidden-tick,0,0,1
+mobile-localized-settings-zh,hidden-reload,1,2,0
+mobile-localized-settings-zh,next-tick,1,2,1
