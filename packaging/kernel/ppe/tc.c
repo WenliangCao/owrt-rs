@@ -29,8 +29,6 @@ void *ppe_os_device(void *object, u8 index, u32 populated)
 	p = eth->ppe[index];
 	if (!p || os(p)->closed)
 		return NULL;
-	/* Only TC publishes/removes rules; empty cannot race admission
-	 * while holding its mutex. RX only manages the child XArray. */
 	return populated && xa_empty(&os(p)->rules) ? NULL : p;
 }
 
@@ -39,6 +37,15 @@ static int ingress_index(struct mtk_eth *eth, int ifindex)
 	struct net_device *dev;
 	int i, id = -1;
 
+	if (!ifindex)
+		return -1;
+	for (i = 0; i < ARRAY_SIZE(eth->netdev); i++) {
+		if (eth->netdev[i] && eth->netdev[i]->ifindex == ifindex) {
+			struct mtk_mac *mac = netdev_priv(eth->netdev[i]);
+
+			return READ_ONCE(mac->ppe_idx);
+		}
+	}
 	rcu_read_lock();
 	dev = dev_get_by_index_rcu(&init_net, ifindex);
 	for (i = 0; dev && i < ARRAY_SIZE(eth->netdev); i++) {
@@ -53,7 +60,10 @@ static int ingress_index(struct mtk_eth *eth, int ifindex)
 	return id;
 }
 
-int ppe_os_match(void *object, void *data, struct ppe_match *out)
+static int decode_action(const struct flow_action_entry *a, struct ppe_action *out);
+
+int ppe_os_rule(void *object, void *data, struct ppe_match *out,
+		struct ppe_action *actions, u32 max)
 {
 	struct mtk_eth *eth = object;
 	struct flow_cls_offload *f = data;
@@ -62,6 +72,7 @@ int ppe_os_match(void *object, void *data, struct ppe_match *out)
 	struct flow_match_basic basic;
 	struct flow_match_meta meta;
 	int ingress = -1;
+	u32 i, n;
 
 	if (!r || !flow_rule_match_key(r, FLOW_DISSECTOR_KEY_META) ||
 	    !flow_rule_match_key(r, FLOW_DISSECTOR_KEY_CONTROL) ||
@@ -133,7 +144,14 @@ int ppe_os_match(void *object, void *data, struct ppe_match *out)
 		out->ports = (u32)be16_to_cpu(ports.key->src) << 16 |
 			     be16_to_cpu(ports.key->dst);
 	}
-	return 0;
+	n = min(out->count, max);
+	for (i = 0; i < n; i++) {
+		int err = decode_action(&r->action.entries[i], &actions[i]);
+
+		if (err)
+			return err;
+	}
+	return n;
 }
 
 static const struct flow_action_entry *action_at(void *data, u32 index)
@@ -145,12 +163,8 @@ static const struct flow_action_entry *action_at(void *data, u32 index)
 	return &rule->action.entries[index];
 }
 
-int ppe_os_action(void *data, u32 index, struct ppe_action *out)
+static inline int decode_action(const struct flow_action_entry *a, struct ppe_action *out)
 {
-	const struct flow_action_entry *a = action_at(data, index);
-
-	if (!a)
-		return -EINVAL;
 	switch (a->id) {
 	case FLOW_ACTION_MANGLE:
 		switch (a->mangle.htype) {
@@ -172,28 +186,66 @@ int ppe_os_action(void *data, u32 index, struct ppe_action *out)
 		out->value = a->mangle.val;
 		break;
 	case FLOW_ACTION_REDIRECT:
-		out->op = PPE_TO;
+		*out = (struct ppe_action){ .op = PPE_TO };
 		break;
 	case FLOW_ACTION_CSUM:
-		out->op = PPE_CSUM;
+		*out = (struct ppe_action){ .op = PPE_CSUM };
 		break;
 	case FLOW_ACTION_VLAN_PUSH:
-		out->op = PPE_PUSH;
-		out->offset = be16_to_cpu(a->vlan.proto);
-		out->value = a->vlan.vid;
+		*out = (struct ppe_action){
+			.op = PPE_PUSH,
+			.offset = be16_to_cpu(a->vlan.proto),
+			.value = a->vlan.vid,
+		};
 		break;
 	case FLOW_ACTION_VLAN_POP:
-		out->op = PPE_POP;
+		*out = (struct ppe_action){ .op = PPE_POP };
 		break;
 	case FLOW_ACTION_PPPOE_PUSH:
-		out->op = PPE_PPPOE;
-		out->value = a->pppoe.sid;
+		*out = (struct ppe_action){
+			.op = PPE_PPPOE,
+			.value = a->pppoe.sid,
+		};
 		break;
 	default:
 		return -EOPNOTSUPP;
 	}
 	return 0;
 }
+
+int ppe_os_action(void *data, u32 index, struct ppe_action *out)
+{
+	const struct flow_action_entry *a = action_at(data, index);
+
+	if (!a)
+		return -EINVAL;
+	return decode_action(a, out);
+}
+
+#if IS_ENABLED(CONFIG_NET_MEDIATEK_SOC_WED)
+static inline bool resolve_wed_path(struct net_device *dev, const u8 *dst,
+				    struct ppe_output *out)
+{
+	struct net_device_path_stack st;
+
+	st.num_paths = 0;
+	if (!dev_fill_forward_path(dev, dst, &st) && st.num_paths > 0 &&
+	    st.num_paths <= ARRAY_SIZE(st.path)) {
+		struct net_device_path *p = &st.path[st.num_paths - 1];
+
+		if (p->type == DEV_PATH_MTK_WDMA) {
+			out->wireless = 1;
+			out->index = p->mtk_wdma.wdma_idx;
+			out->queue = p->mtk_wdma.queue;
+			out->wcid = p->mtk_wdma.wcid;
+			out->bss = p->mtk_wdma.bss;
+			out->amsdu = p->mtk_wdma.amsdu;
+			return true;
+		}
+	}
+	return false;
+}
+#endif
 
 int ppe_os_path(void *object, void *data, u32 index, const u8 *dst,
 		struct ppe_output *out)
@@ -208,25 +260,12 @@ int ppe_os_path(void *object, void *data, u32 index, const u8 *dst,
 	dev = a->dev;
 	out->dsa = -1;
 	rcu_read_lock();
-	if (IS_ENABLED(CONFIG_NET_MEDIATEK_SOC_WED)) {
-		struct net_device_path_stack st = {};
-
-		if (!dev_fill_forward_path(dev, dst, &st) && st.num_paths > 0 &&
-		    st.num_paths <= ARRAY_SIZE(st.path)) {
-			struct net_device_path *p = &st.path[st.num_paths - 1];
-
-			if (p->type == DEV_PATH_MTK_WDMA) {
-				out->wireless = 1;
-				out->index = p->mtk_wdma.wdma_idx;
-				out->queue = p->mtk_wdma.queue;
-				out->wcid = p->mtk_wdma.wcid;
-				out->bss = p->mtk_wdma.bss;
-				out->amsdu = p->mtk_wdma.amsdu;
-				err = 0;
-				goto done;
-			}
-		}
+#if IS_ENABLED(CONFIG_NET_MEDIATEK_SOC_WED)
+	if (resolve_wed_path(dev, dst, out)) {
+		err = 0;
+		goto done;
 	}
+#endif
 #if IS_ENABLED(CONFIG_NET_DSA)
 	{
 		struct dsa_port *dp = dsa_port_from_netdev(dev);
@@ -292,15 +331,6 @@ int ppe_os_mac(void *packet, struct ppe_frame *out)
 	return 0;
 }
 
-void ppe_os_report(void *data, const struct ppe_stats *stats)
-{
-	struct flow_cls_offload *f = data;
-
-	f->stats.pkts += stats->delta.packets;
-	f->stats.bytes += stats->delta.bytes;
-	f->stats.lastused = jiffies - (unsigned long)stats->idle * HZ;
-}
-
 int ppe_os_acquire(u8 index)
 {
 	int ret;
@@ -334,8 +364,10 @@ int mtk_eth_offload_init(struct mtk_eth *eth, u8 id)
 
 int mtk_flow_offload_cmd(struct mtk_eth *eth, struct flow_cls_offload *f, int index)
 {
+	struct ppe_stats stats;
+	struct mtk_ppe *p0;
+	u32 cmd, flags = 0;
 	int rc;
-	u32 cmd;
 
 	switch (f->command) {
 	case FLOW_CLS_REPLACE:
@@ -351,7 +383,26 @@ int mtk_flow_offload_cmd(struct mtk_eth *eth, struct flow_cls_offload *f, int in
 		return -EOPNOTSUPP;
 	}
 	mutex_lock(&ppe_tc_lock);
-	rc = owrt_ppe_command(eth, f, cmd, f->cookie, index);
+	p0 = eth->ppe[0];
+	if (p0 && os(p0)->closed)
+		p0 = NULL;
+	if (p0 && !xa_empty(&os(p0)->rules))
+		flags |= 1u << 8;
+	if (cmd == PPE_REPLACE) {
+		struct mtk_ppe *p1 = ARRAY_SIZE(eth->ppe) > 1 ? eth->ppe[1] : NULL;
+		struct mtk_ppe *p2 = ARRAY_SIZE(eth->ppe) > 2 ? eth->ppe[2] : NULL;
+
+		if ((p1 && !os(p1)->closed && !xa_empty(&os(p1)->rules)) ||
+		    (p2 && !os(p2)->closed && !xa_empty(&os(p2)->rules)))
+			flags |= 1u << 9;
+	}
+	rc = owrt_ppe_command(eth, f, cmd | flags, f->cookie, index, p0,
+			      cmd == PPE_STATS ? &stats : NULL);
+	if (cmd == PPE_STATS && !rc) {
+		f->stats.pkts += stats.delta.packets;
+		f->stats.bytes += stats.delta.bytes;
+		f->stats.lastused = jiffies - (unsigned long)stats.idle * HZ;
+	}
 	mutex_unlock(&ppe_tc_lock);
 	return rc;
 }
