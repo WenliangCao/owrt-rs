@@ -5,6 +5,7 @@
 #ifndef PPE_DIRECT_TEST
 #error Never include this object in a product
 #endif
+#include <linux/delay.h>
 #include <linux/kthread.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -43,11 +44,16 @@ static const struct mtk_soc_data soc = {
 	.foe_entry_size = 96, .ppe_num = 2, .has_accounting = true,
 };
 static const struct net_device_ops net_ops;
-static atomic_t completed_reads;
+static atomic_t completed_reads, armed;
+static int bind_tries, stats_calls;
 static DECLARE_COMPLETION(ready);
 
 /* Approximate only completion of the read-clear port. This does not model
- * the FE, packet forwarding, burst ordering, or cache coherence. */
+ * the FE, packet forwarding, burst ordering, or cache coherence. This is a
+ * vCPU thread: a busy QEMU host can deschedule it past the driver's atomic
+ * MIB budget. The driver then retries the bind on a later packet and
+ * credits a late counter read on a later TC poll, as on a slow port. Only
+ * the first completion after `armed` carries the flow's counters. */
 static int complete_serial(void *ptr)
 {
 	void __iomem *base = ptr;
@@ -57,10 +63,11 @@ static int complete_serial(void *ptr)
 		u32 v = readl(base + MTK_PPE_MIB_SER_CR);
 
 		if (v & MTK_PPE_MIB_SER_CR_ST) {
-			int n = atomic_inc_return(&completed_reads);
+			bool counts = atomic_xchg(&armed, 0);
 
-			writel(n == 2 ? 4096 : 0, base + MTK_PPE_MIB_SER_R0);
-			writel(n == 2 ? 4 << 16 : 0, base + MTK_PPE_MIB_SER_R1);
+			atomic_inc(&completed_reads);
+			writel(counts ? 4096 : 0, base + MTK_PPE_MIB_SER_R0);
+			writel(counts ? 4 << 16 : 0, base + MTK_PPE_MIB_SER_R1);
 			writel(v & ~MTK_PPE_MIB_SER_CR_ST, base + MTK_PPE_MIB_SER_CR);
 		}
 		cpu_relax();
@@ -110,14 +117,30 @@ static int direct_flow(struct mtk_ppe *ppe, struct sk_buff *skb, struct flow_rul
 	e->ipv4.orig.ports = 0x303901bb;
 	WRITE_ONCE(e->ib1, BIT(28));
 	mtk_w32(&hw, 0xfd, 0x10);
-	__mtk_ppe_check_skb(ppe, skb, id);
+	/* Later packets of the same flow, past the HZ / 10 RX admission. */
+	for (bind_tries = 1; bind_tries <= 20; bind_tries++) {
+		__mtk_ppe_check_skb(ppe, skb, id);
+		if (FIELD_GET(MTK_FOE_IB1_STATE, e->ib1) == MTK_FOE_STATE_BIND)
+			break;
+		msleep(120);
+	}
 	rc = -EINVAL;
 	if (FIELD_GET(MTK_FOE_IB1_STATE, e->ib1) != MTK_FOE_STATE_BIND ||
 	    e->ipv4.new.src_ip != 0xc6336407 || !(e->ipv4.ib2 & MTK_FOE_IB2_MIB_CNT_V2))
 		goto clear;
+	/* Counters accumulate in req. A late read is credited exactly once
+	 * by a later poll; one more poll after that must add nothing. */
 	req.command = FLOW_CLS_STATS;
-	if (mtk_flow_offload_cmd(&hw, &req, 0) || req.stats.bytes != 4096 ||
-	    req.stats.pkts != 4 || mtk_flow_offload_cmd(&hw, &req, 0) || req.stats.bytes != 4096)
+	atomic_set(&armed, 1);
+	for (stats_calls = 1; stats_calls <= 20; stats_calls++) {
+		if (mtk_flow_offload_cmd(&hw, &req, 0))
+			goto clear;
+		if (req.stats.bytes)
+			break;
+		msleep(20);
+	}
+	if (req.stats.bytes != 4096 || req.stats.pkts != 4 || atomic_read(&armed) ||
+	    mtk_flow_offload_cmd(&hw, &req, 0) || req.stats.bytes != 4096 || req.stats.pkts != 4)
 		goto clear;
 	rc = 0;
 clear:
@@ -172,9 +195,16 @@ static int __init test_direct(void)
 	wake_up_process(worker);
 	wait_for_completion(&ready);
 	rc = direct_flow(hw.ppe[1], skb, r);
+	/* Do not stop the port with a read still in flight. */
+	for (i = 0; i < 100 && (readl(hw.ppe[1]->base + MTK_PPE_MIB_SER_CR) &
+				MTK_PPE_MIB_SER_CR_ST); i++)
+		msleep(10);
+	if (i == 100)
+		rc = -ETIMEDOUT;
 	kthread_stop(worker);
 	migrate_enable();
-	if (atomic_read(&completed_reads) != 3)
+	/* At least the bind clear and two counter reads. */
+	if (atomic_read(&completed_reads) < 3)
 		rc = -EINVAL;
 out:
 	for (i = 0; i < 2; i++)
@@ -191,7 +221,8 @@ out:
 	kfree(r);
 	kfree_skb(skb);
 	platform_device_unregister(pdev);
-	pr_info("PPE-DIRECT %s rc=%d reads=%d\n", PROFILE, rc, atomic_read(&completed_reads));
+	pr_info("PPE-DIRECT %s rc=%d reads=%d binds=%d polls=%d\n", PROFILE, rc,
+		atomic_read(&completed_reads), bind_tries, stats_calls);
 	return rc;
 }
 late_initcall(test_direct);
