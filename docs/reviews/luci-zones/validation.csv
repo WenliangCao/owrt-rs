@@ -1,0 +1,268 @@
+root,locale,key,value,original,candidate
+stock,en,name,,Expecting: non-empty value,Expecting: non-empty value
+stock,en,name,0,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,a,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,_,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,Ab,,
+stock,en,name,_a,,
+stock,en,name,0X,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,wan6,,
+stock,en,name,Lan_New,,
+stock,en,name,22zone,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,with-dash,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,foo.example,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,abc ,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,測試,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+stock,en,name,zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz,,
+stock,en,subnet,,,
+stock,en,subnet,lan,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,0,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,0/0,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,192.0.2.1,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,192.0.2.1/24,,
+stock,en,subnet,!192.0.2.0/32,,
+stock,en,subnet,! 192.0.2.1/0,,
+stock,en,subnet,!192.0.2.0/-24,,
+stock,en,subnet,192.0.2.0/33,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,192.0.2.0/255.255.255.0,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,192.0.2.1/,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,192.0.2.01/024,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,2001:db8::,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,::/0,,
+stock,en,subnet,::/128,,
+stock,en,subnet,::/129,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,::/-32,,
+stock,en,subnet,::/abc,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,!::/127,,
+stock,en,subnet,host-lan.example,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,192.0.2.0/24 ::/32,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+stock,en,subnet,,,
+stock,en,masq_src,,,
+stock,en,masq_src,lan,,
+stock,en,masq_src,0,,
+stock,en,masq_src,0/0,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,192.0.2.1,,
+stock,en,masq_src,192.0.2.1/24,,
+stock,en,masq_src,!192.0.2.0/32,,
+stock,en,masq_src,! 192.0.2.1/0,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,!192.0.2.0/-24,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,192.0.2.0/33,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,192.0.2.0/255.255.255.0,,
+stock,en,masq_src,192.0.2.1/,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,192.0.2.01/024,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,2001:db8::,,
+stock,en,masq_src,::/0,,
+stock,en,masq_src,::/128,,
+stock,en,masq_src,::/129,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,::/-32,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,::/abc,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,!::/127,,
+stock,en,masq_src,host-lan.example,,
+stock,en,masq_src,192.0.2.0/24 ::/32,,
+stock,en,masq_src,@lan,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,_,,
+stock,en,masq_src,-foo,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,foo.,,
+stock,en,masq_src,foo-,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,?,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,!ftp,,
+stock,en,masq_src,! 192.0.2.1,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,!!lan,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,lan !outside.example 192.0.2.1 2001:db8::/32,,
+stock,en,masq_src,1234,,
+stock,en,masq_src,1.2.3.400,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_src,,,
+stock,en,masq_dest,@lan,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_dest,_,,
+stock,en,masq_dest,-foo,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_dest,foo.,,
+stock,en,masq_dest,foo-,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_dest,?,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_dest,!ftp,,
+stock,en,masq_dest,! 192.0.2.1,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_dest,!!lan,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,masq_dest,lan !outside.example 192.0.2.1 2001:db8::/32,,
+stock,en,masq_dest,1234,,
+stock,en,masq_dest,1.2.3.400,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+stock,en,log_limit,invalid,,
+stock,en,log_limit,1,,
+stock,en,log_limit,-10,,
+stock,en,log_limit,10/minute,,
+v041,en,name,,Expecting: non-empty value,Expecting: non-empty value
+v041,en,name,0,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,a,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,_,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,Ab,,
+v041,en,name,_a,,
+v041,en,name,0X,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,wan6,,
+v041,en,name,Lan_New,,
+v041,en,name,22zone,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,with-dash,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,foo.example,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,abc ,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,測試,Expecting: valid fw4 zone name UCI identifier,Expecting: valid fw4 zone name UCI identifier
+v041,en,name,zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz,,
+v041,en,subnet,,,
+v041,en,subnet,lan,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,0,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,0/0,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,192.0.2.1,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,192.0.2.1/24,,
+v041,en,subnet,!192.0.2.0/32,,
+v041,en,subnet,! 192.0.2.1/0,,
+v041,en,subnet,!192.0.2.0/-24,,
+v041,en,subnet,192.0.2.0/33,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,192.0.2.0/255.255.255.0,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,192.0.2.1/,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,192.0.2.01/024,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,2001:db8::,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,::/0,,
+v041,en,subnet,::/128,,
+v041,en,subnet,::/129,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,::/-32,,
+v041,en,subnet,::/abc,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,!::/127,,
+v041,en,subnet,host-lan.example,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,192.0.2.0/24 ::/32,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR,Expecting: Potential negation of: valid IPv4 or IPv6 CIDR
+v041,en,subnet,,,
+v041,en,masq_src,,,
+v041,en,masq_src,lan,,
+v041,en,masq_src,0,,
+v041,en,masq_src,0/0,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,192.0.2.1,,
+v041,en,masq_src,192.0.2.1/24,,
+v041,en,masq_src,!192.0.2.0/32,,
+v041,en,masq_src,! 192.0.2.1/0,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,!192.0.2.0/-24,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,192.0.2.0/33,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,192.0.2.0/255.255.255.0,,
+v041,en,masq_src,192.0.2.1/,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,192.0.2.01/024,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,2001:db8::,,
+v041,en,masq_src,::/0,,
+v041,en,masq_src,::/128,,
+v041,en,masq_src,::/129,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,::/-32,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,::/abc,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,!::/127,,
+v041,en,masq_src,host-lan.example,,
+v041,en,masq_src,192.0.2.0/24 ::/32,,
+v041,en,masq_src,@lan,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,_,,
+v041,en,masq_src,-foo,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,foo.,,
+v041,en,masq_src,foo-,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,?,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,!ftp,,
+v041,en,masq_src,! 192.0.2.1,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,!!lan,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,lan !outside.example 192.0.2.1 2001:db8::/32,,
+v041,en,masq_src,1234,,
+v041,en,masq_src,1.2.3.400,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_src,,,
+v041,en,masq_dest,@lan,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_dest,_,,
+v041,en,masq_dest,-foo,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_dest,foo.,,
+v041,en,masq_dest,foo-,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_dest,?,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_dest,!ftp,,
+v041,en,masq_dest,! 192.0.2.1,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_dest,!!lan,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,masq_dest,lan !outside.example 192.0.2.1 2001:db8::/32,,
+v041,en,masq_dest,1234,,
+v041,en,masq_dest,1.2.3.400,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation,Expecting: Potential negation of: One of the following: \n - valid UCI identifier\n - valid hostname\n - valid network in address/netmask notation
+v041,en,log_limit,invalid,,
+v041,en,log_limit,1,,
+v041,en,log_limit,-10,,
+v041,en,log_limit,10/minute,,
+v041,zh,name,,请输入：不能为空,请输入：不能为空
+v041,zh,name,0,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,a,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,_,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,Ab,,
+v041,zh,name,_a,,
+v041,zh,name,0X,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,wan6,,
+v041,zh,name,Lan_New,,
+v041,zh,name,22zone,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,with-dash,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,foo.example,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,abc ,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,測試,请输入：有效的 fw4 区域名 UCI 标识符,请输入：有效的 fw4 区域名 UCI 标识符
+v041,zh,name,zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz,,
+v041,zh,subnet,,,
+v041,zh,subnet,lan,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,0,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,0/0,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,192.0.2.1,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,192.0.2.1/24,,
+v041,zh,subnet,!192.0.2.0/32,,
+v041,zh,subnet,! 192.0.2.1/0,,
+v041,zh,subnet,!192.0.2.0/-24,,
+v041,zh,subnet,192.0.2.0/33,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,192.0.2.0/255.255.255.0,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,192.0.2.1/,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,192.0.2.01/024,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,2001:db8::,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,::/0,,
+v041,zh,subnet,::/128,,
+v041,zh,subnet,::/129,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,::/-32,,
+v041,zh,subnet,::/abc,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,!::/127,,
+v041,zh,subnet,host-lan.example,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,192.0.2.0/24 ::/32,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR,请输入：可能存在的冲突：有效 IPv4 或 IPv6 CIDR
+v041,zh,subnet,,,
+v041,zh,masq_src,,,
+v041,zh,masq_src,lan,,
+v041,zh,masq_src,0,,
+v041,zh,masq_src,0/0,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,192.0.2.1,,
+v041,zh,masq_src,192.0.2.1/24,,
+v041,zh,masq_src,!192.0.2.0/32,,
+v041,zh,masq_src,! 192.0.2.1/0,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,!192.0.2.0/-24,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,192.0.2.0/33,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,192.0.2.0/255.255.255.0,,
+v041,zh,masq_src,192.0.2.1/,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,192.0.2.01/024,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,2001:db8::,,
+v041,zh,masq_src,::/0,,
+v041,zh,masq_src,::/128,,
+v041,zh,masq_src,::/129,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,::/-32,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,::/abc,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,!::/127,,
+v041,zh,masq_src,host-lan.example,,
+v041,zh,masq_src,192.0.2.0/24 ::/32,,
+v041,zh,masq_src,@lan,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,_,,
+v041,zh,masq_src,-foo,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,foo.,,
+v041,zh,masq_src,foo-,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,?,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,!ftp,,
+v041,zh,masq_src,! 192.0.2.1,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,!!lan,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,lan !outside.example 192.0.2.1 2001:db8::/32,,
+v041,zh,masq_src,1234,,
+v041,zh,masq_src,1.2.3.400,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_src,,,
+v041,zh,masq_dest,@lan,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_dest,_,,
+v041,zh,masq_dest,-foo,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_dest,foo.,,
+v041,zh,masq_dest,foo-,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_dest,?,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_dest,!ftp,,
+v041,zh,masq_dest,! 192.0.2.1,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_dest,!!lan,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,masq_dest,lan !outside.example 192.0.2.1 2001:db8::/32,,
+v041,zh,masq_dest,1234,,
+v041,zh,masq_dest,1.2.3.400,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络,请输入：可能存在的冲突：可选值：\n - 有效 UCI 标识符\n - 有效主机名\n - 地址/网络掩码表示法中的有效网络
+v041,zh,log_limit,invalid,,
+v041,zh,log_limit,1,,
+v041,zh,log_limit,-10,,
+v041,zh,log_limit,10/minute,,

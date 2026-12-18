@@ -1,0 +1,67 @@
+{
+  "-4 neigh show": [
+    "192.0.2.15 dev lo lladdr 02:00:00:00:01:be REACHABLE",
+    "192.0.2.20 dev lo FAILED",
+    "198.51.100.2 dev br-lab lladdr 02:00:00:00:02:ad STALE",
+    "192.0.2.4 dev lo lladdr 02:00:00:00:03:cd DELAY"
+  ],
+  "-4 route show table all": [
+    "default via 192.0.2.1 dev lo proto static src 192.0.2.10 metric 11",
+    "198.51.100.128/25 dev br-lab proto kernel src 198.51.100.130 table 88",
+    "192.0.2.0/24 dev lo proto kernel scope link src 192.0.2.10 metric 11",
+    "local 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1",
+    "unreachable 203.0.113.0/24 metric 99",
+    "192.0.2.42 dev lo"
+  ],
+  "-4 rule show": [
+    "0:  from all lookup local",
+    "1001:  from 192.0.2.10 lookup 88",
+    "32766:  from all lookup main",
+    "32767:  from all lookup default"
+  ],
+  "-6 neigh show": [
+    "fe80::1 dev lo lladdr 02:00:00:00:04:ab REACHABLE",
+    "2001:db8:1::2 dev lo lladdr 02:00:00:00:05:77 STALE",
+    "2001:db8:3::3 dev br-lab lladdr 02:00:00:00:06:66 REACHABLE"
+  ],
+  "-6 route show table all": [
+    "default via 2001:db8:1::1 dev lo proto static metric 11",
+    "2001:db8:1::/64 dev lo proto kernel metric 256",
+    "fe80::/64 dev lo proto kernel metric 256",
+    "ff00::/8 dev lo table local metric 256",
+    "unicast 2001:db8:2::/48 from 2001:db8:1::/64 dev br-lab table 88 metric 333",
+    "unreachable 2001:db8:3::/64 dev br-lab metric 42"
+  ],
+  "-6 rule show": ["0:  from all lookup local", "32766:  from all lookup main"],
+  "-4 -j neigh show": [
+    {"dst":"192.0.2.15","dev":"lo","lladdr":"02:00:00:00:01:be","state":["REACHABLE"],"nud":"reachable"},
+    {"dst":"192.0.2.20","dev":"lo","state":["FAILED"]},
+    {"dst":"198.51.100.2","dev":"br-lab","lladdr":"02:00:00:00:02:ad","state":["STALE"],"proxy":null,"nomaster":null,"vrf":"alpha"}
+  ],
+  "-4 -j route show table all": [
+    {"dst":"default","gateway":"192.0.2.1","dev":"lo","protocol":"static","metric":11},
+    {"dst":"192.0.2.0/24","dev":"lo","table":88,"protocol":"kernel","prefsrc":"192.0.2.10","metric":0},
+    {"type":"local","dst":"127.0.0.1","dev":"lo","table":"local","protocol":"kernel","scope":"host","prefsrc":"127.0.0.1"}
+  ],
+  "-4 -j rule show": [
+    {"priority":0,"src":"all","table":"local"},
+    {"priority":1001,"iif":"lo","src":"192.0.2.0","srclen":24,"sport":"1234","action":"lookup","ipproto":"ip-6","oif":"br-lab","dst":"198.51.100.0","dstlen":24,"dport":"443","table":88,"not":null,"fwmark":"0x3"},
+    {"priority":32766,"src":"all","table":"main"}
+  ],
+  "-6 -j neigh show": [
+    {"dst":"fe80::1","dev":"lo","lladdr":"02:00:00:00:04:ab","state":["REACHABLE"]},
+    {"dst":"2001:db8:1::2","dev":"lo","lladdr":"02:00:00:00:05:77","state":["STALE"]},
+    {"dst":"2001:db8:3::3","dev":"br-lab","state":["INCOMPLETE"]}
+  ],
+  "-6 -j route show table all": [
+    {"dst":"default","gateway":"2001:db8:1::1","dev":"lo","protocol":"static","metric":11},
+    {"dst":"2001:db8:1::/64","dev":"lo","protocol":"kernel","metric":256},
+    {"dst":"fe80::/64","dev":"lo","protocol":"kernel","metric":256},
+    {"dst":"ff00::/8","dev":"lo","table":"local","metric":256}
+  ],
+  "-6 -j rule show": [
+    {"priority":0,"src":"all","table":"local"},
+    {"priority":1234,"goto":8800,"nop":null,"l3mdev":null,"ipproto":"ip-58","tos":"3","dsfield":"0x2","uidrange":"0-32","to":"2001:db8::","from":"2001:db8:1::"},
+    {"priority":32766,"src":"all","table":"main"}
+  ]
+}

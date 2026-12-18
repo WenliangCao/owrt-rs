@@ -1,0 +1,10 @@
+build,after_action,current_default,new_zone
+zones-ref,add,DROP,REJECT
+zones-ref,rename,DROP,REJECT
+zones-ref,custom,DROP,REJECT
+4d327d8f0bf15fe50d02f64f2f24d01b5c16b195,add,DROP,DROP
+4d327d8f0bf15fe50d02f64f2f24d01b5c16b195,rename,DROP,DROP
+4d327d8f0bf15fe50d02f64f2f24d01b5c16b195,custom,DROP,DROP
+6fa0b2059c9f0e2e6a144e65768991835a6715d8,add,DROP,REJECT
+6fa0b2059c9f0e2e6a144e65768991835a6715d8,rename,DROP,REJECT
+6fa0b2059c9f0e2e6a144e65768991835a6715d8,custom,DROP,REJECT

@@ -373,7 +373,13 @@ impl Network {
         b.msg_close(instances);
         b
     }
-    pub fn start(&mut self, host: &mut Connection, pid: i32, signals: &Signals) -> Result<()> {
+    pub fn start(
+        &mut self,
+        host: &mut Connection,
+        pid: i32,
+        signals: &Signals,
+        held: &mut Vec<i32>,
+    ) -> Result<()> {
         let subscriber = host.add_anonymous_object(3000)?;
         let service = host.lookup_id("service", 3000)?;
         host.subscribe(subscriber, service, 3000)?;
@@ -402,8 +408,12 @@ impl Network {
                     ) =>
                 {
                     wait::pause(signals, Duration::from_millis(20))?;
-                    if signals.next_signal()?.is_some() {
-                        return Err(io::ErrorKind::Interrupted.into());
+                    while let Some(signal) = signals.next_signal()? {
+                        // A child exit still ends the wait for its netifd.
+                        if signal == 17 || crate::supervisor::cancels_setup(signal) {
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
+                        crate::supervisor::hold(held, signal);
                     }
                 }
                 Err(e) => return Err(e),

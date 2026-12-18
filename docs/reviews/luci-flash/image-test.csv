@@ -1,0 +1,3 @@
+root,payload,valid,forceable,allow_backup,fwtool_signature,fwtool_device_match,test_code,continue_after_review,pending_after_cancel
+stock,not an archive + LF,0,1,1,1,0,1,disabled,absent
+v041,not an archive + LF,0,1,1,1,0,1,disabled,absent

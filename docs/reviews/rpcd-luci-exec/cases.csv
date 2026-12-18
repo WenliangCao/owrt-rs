@@ -1,0 +1,36 @@
+index,method,comparison,H_status,H_original,H_main,H_new,V_release,V_main,V_new,V_main_no_sh,V_new_no_sh
+1,getVersion,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+2,getUnixtime,epoch,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+3,getTimezones,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+4,getLEDs,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+5,getUSBDevices,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+6,getConntrackHelpers,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+7,getFeatures,full,0,0:A,0:A,0:A,0:B,0:B,0:B,0:C,0:B
+8,getBlockDevices,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+9,getMountPoints,mounts and capacity order,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+10,getConntrackList,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+11,getProcessList,row types and rpcd,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+12,getBuiltinEthernetPorts,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+13,getOdhcp6cStats,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+14,getInitList,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+15,getInitList,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+16,setInitAction,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+17,setInitAction,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+18,setInitAction,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+19,setInitAction,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+20,setLocaltime,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+21,setLocaltime,full,2,2:A,2:A,2:A,2:A,2:A,2:A,2:A,2:A
+22,setPassword,full,2,2:A,2:A,2:A,2:A,2:A,2:A,2:A,2:A
+23,getSwconfigFeatures,full,0,0:A,0:B,0:A,0:B,0:B,0:A,0:C,0:A
+24,getSwconfigFeatures,full,0,0:A,0:B,0:A,0:B,0:B,0:A,0:C,0:A
+25,getSwconfigPortState,full,0,0:A,0:B,0:A,0:B,0:B,0:A,0:C,0:A
+26,getRealtimeStats,full,0,0:A,0:A,0:A,0:B,0:A,0:A,0:A,0:A
+27,getRealtimeStats,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+28,getRealtimeStats,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+29,getRealtimeStats,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+30,getRealtimeStats,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+31,getRealtimeStats,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A
+32,getRealtimeStats,full,2,2:A,2:A,2:A,2:A,2:A,2:A,2:A,2:A
+33,setBlockDetect,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:A,0:A
+34,setBlockDetect,full,0,0:A,0:A,0:B,0:A,0:A,0:B,0:B,0:B
+35,setBlockDetect,full,0,0:A,0:A,0:A,0:A,0:A,0:A,0:B,0:A

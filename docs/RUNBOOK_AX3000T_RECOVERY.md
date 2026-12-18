@@ -2,7 +2,8 @@
 
 适用：Xiaomi AX3000T（RD03，MT7981B，AN8855，原厂小米 bootloader），已刷入本项目的集成镜像
 （`/usr/share/owrt-control-plane/release.json` 的 `layout` 为 `native-eleven`）。
-当前发布版 **v0.4.1 / OpenWrt 25.12.6**，更新于 2026-12-13。
+当前发布版 **v0.5.0 / OpenWrt 25.12.6**，更新于 2026-12-18。
+v0.5 的 `owrt-recover-c` 拒绝 `native-full` 布局；回退方法是保留配置刷回 v0.4.1。
 
 写给断网时独自操作的人。每一级都比上一级更重，**先试轻的**。
 标有“未演练”的步骤由脚本源码和设备事实推出，没有在这台路由器上实际走过。
@@ -37,6 +38,11 @@ dmesg | tail -50
 | 只有 IPv6 异常，IPv4 正常 | `uci delete network.wan6.ra_holdoff`，`uci commit network`，`ubus call network reload` | 撤回 2026-12-13 加的 RA 限频，IPv6 断开几秒。多半是上游问题，先看[清单](UPSTREAM_KNOWN_ISSUES.md) |
 | 运行多日后可用内存低于 70 MB | 先别重启，按[排查步骤](reviews/ax3000t-field/RESULTS.md)记录后再处理 | 原因未查明；重启能恢复，但会清掉现场 |
 | 某个服务没起 | `/etc/init.d/<服务> restart`，服务名为 `log` `rpcd` `network` `uhttpd` `dnsmasq` `odhcpd` `firewall` | `network` 会断网；**不要在线重启 ubusd**，需要时重启整机 |
+
+在带有关闭重试的脚本上，若 `off` 返回非零或 `owrt-s4 status` 显示 `S4 off pending`，
+先暂停依赖这次关闭的升级或回退。检查 `uci changes wireless`、`uci changes firewall` 和
+`/var/run/uci/` 下对应的覆盖文件，保留其他人的修改。解决冲突并核实当前配置后重新执行
+`/etc/init.d/owrt-s4 off`，确认命令成功、待办提示消失，再检查现场状态。
 
 `owrt-s4 off` 以后，替换过的 `mt76.ko` 仍在，但补丁代码只在 WED 或 NPU 启用时才起作用。
 
@@ -81,8 +87,9 @@ SSH 或 failsafe 可用时，这是最干净的整体回退。镜像在电脑的
 
 | 版本 | 本地路径 | SHA-256 |
 |---|---|---|
-| v0.4.1（当前） | `v0.4.1/openwrt-25.12.6-native-eleven-v0.4.1-ax3000t-squashfs-sysupgrade.bin` | `e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38` |
-| v0.4.0（首选回退） | `v0.4.0/openwrt-25.12.6-native-eleven-v0.4.0-ax3000t-squashfs-sysupgrade.bin` | `ef7c173ee9b3e2cd76d769056124d7207366328809e6d1b4a81448a0066c77ef` |
+| v0.5.0（当前） | `v0.5.0/owrt-0.5.0-openwrt-25.12.6-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin` | `195d49a324d089919535373194193ebecec6b10ca2792f38075a144bf7615b9e` |
+| v0.4.1（首选回退） | `v0.4.1/openwrt-25.12.6-native-eleven-v0.4.1-ax3000t-squashfs-sysupgrade.bin` | `e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38` |
+| v0.4.0 | `v0.4.0/openwrt-25.12.6-native-eleven-v0.4.0-ax3000t-squashfs-sysupgrade.bin` | `ef7c173ee9b3e2cd76d769056124d7207366328809e6d1b4a81448a0066c77ef` |
 | v0.3.3（无内核改动） | `rollback-v0.3.3/openwrt-25.12.6-native-eleven-v0.3.3-ax3000t-squashfs-sysupgrade.bin` | `5b4e7511b228f97b477b875ebfca4c93117e84e450d5c0f5178725e8bab3b151` |
 
 ```sh
@@ -151,8 +158,8 @@ sudo dnsmasq --no-daemon --interface=<有线口名> --bind-dynamic \
 
 | 内容 | 位置 | 状态 |
 |---|---|---|
-| 路由器配置 | `private/router-config-latest/`，v0.4.1，2026-12-13，含 `ra_holdoff=60` | 有，哈希已核对 |
-| v0.4.1、v0.4.0、v0.3.3 镜像 | `private/images/` | 有，哈希已核对 |
+| 路由器配置 | `private/router-config-latest/`，v0.5.0，2026-12-18，含 `ra_holdoff=60`、WED 关 | 有，哈希已核对 |
+| v0.5.0、v0.4.1、v0.4.0、v0.3.3 镜像 | `private/images/` | 有，哈希已核对 |
 | 小米原厂固件 | `private/images/stock-rd03/` | 有，哈希已核对 |
 | **Factory 分区（无线校准）**及 BL2、Nvram、Bdata、FIP | `private/router-mtd-backup-20261213/` | 有，2026-12-13 只读转储，与设备上的哈希一致 |
 

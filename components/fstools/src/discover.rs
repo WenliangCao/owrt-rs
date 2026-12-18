@@ -166,6 +166,13 @@ fn bytes(dir: &str, key: &str) -> io::Result<u64> {
         .map_err(|_| invalid("invalid device size"))
 }
 
+/// Whether a loop device is bound to this block device at this offset,
+/// by the kernel's record of the backing device rather than its path text.
+fn backs(fd: &File, disk: u64, offset: u64) -> io::Result<bool> {
+    let (major, minor, at) = owrt_platform::fstools::loop_backing(fd)?;
+    Ok(major == fs::major(disk) && minor == fs::minor(disk) && at == offset)
+}
+
 fn unique<T>(items: &mut Option<T>, value: T) -> io::Result<()> {
     require(items.is_none(), "ambiguous overlay device")?;
     *items = Some(value);
@@ -178,7 +185,11 @@ enum Origin {
     Part,
     Fit,
     Mtd(u32),
-    Loop { backing: String, offset: u64 },
+    Loop {
+        backing: String,
+        disk: u64,
+        offset: u64,
+    },
 }
 
 struct Pinned {
@@ -262,11 +273,9 @@ impl Pinned {
                 attr(&format!("/sys/class/mtd/mtd{n}"), "name")? == label,
                 "MTD name changed",
             )?,
-            Origin::Loop { backing, offset } => require(
-                attr(&self.sysfs, "loop/backing_file")? == *backing
-                    && bytes(&self.sysfs, "loop/offset")? == *offset,
-                "loop backing changed",
-            )?,
+            Origin::Loop { disk, offset, .. } => {
+                require(backs(&self.fd, *disk, *offset)?, "loop backing changed")?;
+            }
             Origin::Fit => {}
         }
         Ok(())
@@ -441,15 +450,27 @@ fn tail(rom: Mount<'_>, activate: bool) -> io::Result<Option<Pinned>> {
     )?;
     let backing = format!("/dev/{name}");
     for slot in 0..8 {
-        let dir = format!("/sys/class/block/loop{slot}");
-        if Path::new(&format!("{dir}/loop")).try_exists()?
-            && attr(&dir, "loop/backing_file")? == backing
-            && bytes(&dir, "loop/offset")? == offset
-        {
-            return Ok(Some(Pinned::block(
-                &format!("loop{slot}"),
-                Origin::Loop { backing, offset },
-            )?));
+        let key = format!("loop{slot}");
+        if !Path::new(&format!("/sys/class/block/{key}/loop")).try_exists()? {
+            continue;
+        }
+        let fd = block_open(&key, false)?;
+        match backs(&fd, rom.dev, offset) {
+            Err(e) if e.raw_os_error() == Some(rustix::io::Errno::NXIO.raw_os_error()) => {}
+            Err(e) => return Err(e),
+            Ok(false) => {}
+            Ok(true) => {
+                return Ok(Some(Pinned::new(
+                    &key,
+                    format!("/sys/class/block/{key}"),
+                    Origin::Loop {
+                        backing,
+                        disk: rom.dev,
+                        offset,
+                    },
+                    fd,
+                )?));
+            }
         }
     }
     require(activate, "tail not active")?;
@@ -468,7 +489,11 @@ fn tail(rom: Mount<'_>, activate: bool) -> io::Result<Option<Pinned>> {
                 return Ok(Some(Pinned::new(
                     &key,
                     format!("/sys/class/block/{key}"),
-                    Origin::Loop { backing, offset },
+                    Origin::Loop {
+                        backing,
+                        disk: rom.dev,
+                        offset,
+                    },
                     dev,
                 )?));
             }
@@ -623,7 +648,9 @@ impl Volume {
             "filesystem changed",
         )?;
         let disk = match &self.pin.origin {
-            Origin::Loop { backing, offset } => format!("{backing}:{offset}"),
+            Origin::Loop {
+                backing, offset, ..
+            } => format!("{backing}:{offset}"),
             _ => self.path().to_owned(),
         };
         Ok(format!("{}:{}:{id:032x}", fs.kind.name(), disk))

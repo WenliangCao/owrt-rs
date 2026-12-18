@@ -1,0 +1,13 @@
+root,profile,login,view,invalid_source,invalid_token,read,reset,restart,read_recorder,reset_recorder,restart_recorder
+stock,allowed,302,200,400,403,200,200,200,1,1,1
+stock,deny-entry,302,200,400,403,403,200,403,0,1,0
+stock,deny-list,302,200,400,403,403,200,200,0,1,1
+stock,deny-exec,302,200,400,403,200,403,200,1,0,1
+stock,deny-reset,302,200,400,403,200,403,200,1,0,1
+stock,deny-restart,302,200,400,403,200,200,403,1,1,0
+v041,allowed,302,200,400,403,200,200,200,1,1,1
+v041,deny-entry,302,200,400,403,403,200,403,0,1,0
+v041,deny-list,302,200,400,403,403,200,200,0,1,1
+v041,deny-exec,302,200,400,403,200,403,200,1,0,1
+v041,deny-reset,302,200,400,403,200,403,200,1,0,1
+v041,deny-restart,302,200,400,403,200,200,403,1,1,0

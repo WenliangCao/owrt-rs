@@ -1,0 +1,87 @@
+root,case,code,state,trace,patterns,image,archive
+stock,reader-upload,403,,,orig,absent,absent
+stock,reader-list,403,,,orig,absent,absent
+stock,reader-reset,403,,,orig,absent,absent
+stock,reader-backup,403,,,orig,absent,absent
+stock,reader-block,403,,,orig,absent,absent
+stock,reader-save,403,,,orig,absent,absent
+stock,unknown,400,,,orig,absent,absent
+stock,block-missing,400,,,orig,absent,absent
+stock,block-ambiguous,400,,,orig,absent,absent
+stock,block,200,,,orig,absent,absent
+stock,list,200,list,sysupgrade --list-backup,orig,absent,absent
+stock,backup,200,,sysupgrade --create-backup -,orig,absent,absent
+stock,save,200,saved,,changed,absent,absent
+stock,stale,400,,,changed,absent,absent
+stock,reset,200,reset,firstboot -r -y,changed,absent,absent
+stock,csrf,403,,,changed,absent,absent
+stock,invalid-kind,400,,,changed,absent,absent
+stock,short,400,,,changed,absent,absent
+stock,restore-load,200,backup,tar -tzf /tmp/backup.tar.gz,changed,absent,131081
+stock,restore,200,restore,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,changed,absent,131081
+stock,restore-twice,400,,,changed,absent,131081
+stock,unreadable,200,error,tar -tzf /tmp/backup.tar.gz,changed,absent,absent
+stock,image-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+stock,image,200,flash,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -u -k /tmp/firmware.bin,changed,131081,absent
+stock,image-twice,400,,,changed,131081,absent
+stock,replace-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+stock,stale-cancel,400,,,changed,5,absent
+stock,stale-image,400,,,changed,5,absent
+stock,cancel-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+stock,cancel,200,cancel,,changed,absent,absent
+stock,blocked-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+stock,blocked,400,,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+stock,warn-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+stock,must-ack,400,,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+stock,wrong-keep,400,,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+stock,warn-ack,200,flash,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -n --force /tmp/firmware.bin,changed,131081,absent
+stock,fail-load,200,backup,tar -tzf /tmp/backup.tar.gz,changed,131081,131081
+stock,badrestore,200,error,sysupgrade --restore-backup /tmp/backup.tar.gz,changed,131081,131081
+stock,owner-load,200,backup,tar -tzf /tmp/backup.tar.gz,changed,131081,131081
+stock,wrong-owner,400,,,changed,131081,131081
+stock,owner-b,200,backup,tar -tzf /tmp/backup.tar.gz,changed,131081,131081
+stock,wrong-ticket,400,,,changed,131081,131081
+stock,cancel-b,200,cancel,,changed,131081,absent
+v041,reader-upload,403,,,orig,absent,absent
+v041,reader-list,403,,,orig,absent,absent
+v041,reader-reset,403,,,orig,absent,absent
+v041,reader-backup,403,,,orig,absent,absent
+v041,reader-block,403,,,orig,absent,absent
+v041,reader-save,403,,,orig,absent,absent
+v041,unknown,400,,,orig,absent,absent
+v041,block-missing,400,,,orig,absent,absent
+v041,block-ambiguous,400,,,orig,absent,absent
+v041,block,200,,,orig,absent,absent
+v041,list,200,list,sysupgrade --list-backup,orig,absent,absent
+v041,backup,200,,sysupgrade --create-backup -,orig,absent,absent
+v041,save,200,saved,,changed,absent,absent
+v041,stale,400,,,changed,absent,absent
+v041,reset,200,reset,firstboot -r -y,changed,absent,absent
+v041,csrf,403,,,changed,absent,absent
+v041,invalid-kind,400,,,changed,absent,absent
+v041,short,400,,,changed,absent,absent
+v041,restore-load,200,backup,tar -tzf /tmp/backup.tar.gz,changed,absent,131081
+v041,restore,200,restore,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,changed,absent,131081
+v041,restore-twice,400,,,changed,absent,131081
+v041,unreadable,200,error,tar -tzf /tmp/backup.tar.gz,changed,absent,absent
+v041,image-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+v041,image,200,flash,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -u -k /tmp/firmware.bin,changed,131081,absent
+v041,image-twice,400,,,changed,131081,absent
+v041,replace-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+v041,stale-cancel,400,,,changed,5,absent
+v041,stale-image,400,,,changed,5,absent
+v041,cancel-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+v041,cancel,200,cancel,,changed,absent,absent
+v041,blocked-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+v041,blocked,400,,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+v041,warn-load,200,image,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+v041,must-ack,400,,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+v041,wrong-keep,400,,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,changed,131081,absent
+v041,warn-ack,200,flash,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -n --force /tmp/firmware.bin,changed,131081,absent
+v041,fail-load,200,backup,tar -tzf /tmp/backup.tar.gz,changed,131081,131081
+v041,badrestore,200,error,sysupgrade --restore-backup /tmp/backup.tar.gz,changed,131081,131081
+v041,owner-load,200,backup,tar -tzf /tmp/backup.tar.gz,changed,131081,131081
+v041,wrong-owner,400,,,changed,131081,131081
+v041,owner-b,200,backup,tar -tzf /tmp/backup.tar.gz,changed,131081,131081
+v041,wrong-ticket,400,,,changed,131081,131081
+v041,cancel-b,200,cancel,,changed,131081,absent

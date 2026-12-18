@@ -1,0 +1,19 @@
+Subject: [PATCH] wifi: mt76: distinguish the WED layout across module boundaries
+
+The Filogic config strips module version checks. Both the Connac library
+and mt7915 import mt76_tx, and each WLAN frontend allocates mt76_dev.
+Give these imports distinct names so an older provider or consumer cannot
+silently use the changed layout. No additional calls on the packet path.
+
+--- a/mt76.h
++++ b/mt76.h
+@@ -21,6 +21,9 @@
+ #include <linux/soc/mediatek/mtk_wed.h>
+ #include <net/netlink.h>
+ #include <net/mac80211.h>
++#define mt76_tx MTK_WED_ABI(mt76_tx)
++#define mt76_alloc_device MTK_WED_ABI(mt76_alloc_device)
++
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6,6,0)
+ #include <net/page_pool.h>
+ #else

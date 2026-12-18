@@ -1,0 +1,13 @@
+rootfs,side,principal,units,order_sha256,local_file,cron_file,unit_link,trace
+stock,ref,root,25,e8f2014015d817dd829a1d099eb624a280459f0bfbab861d511409e2dfcba384,new-local,new-cron,disabled,sample enable;sample start;sample restart;sample reload;sample stop;sample disable;cron reload
+stock,ref,reader,25,e8f2014015d817dd829a1d099eb624a280459f0bfbab861d511409e2dfcba384,old-local,old-cron,disabled,
+stock,native,root,25,e8f2014015d817dd829a1d099eb624a280459f0bfbab861d511409e2dfcba384,new-local,new-cron,disabled,sample enable;sample start;sample restart;sample reload;sample stop;sample disable;cron reload
+stock,native,reader,25,e8f2014015d817dd829a1d099eb624a280459f0bfbab861d511409e2dfcba384,old-local,old-cron,disabled,
+stock,native57,root,25,e8f2014015d817dd829a1d099eb624a280459f0bfbab861d511409e2dfcba384,new-local,new-cron,disabled,sample enable;sample start;sample restart;sample reload;sample stop;sample disable;cron reload
+stock,native57,reader,25,e8f2014015d817dd829a1d099eb624a280459f0bfbab861d511409e2dfcba384,old-local,old-cron,disabled,
+v041,ref,root,28,d735abff2a744b727db7ab829794599b862727f7087a65848cdafe650b6c12c2,new-local,new-cron,disabled,sample enable;sample start;sample restart;sample reload;sample stop;sample disable;cron reload
+v041,ref,reader,28,d735abff2a744b727db7ab829794599b862727f7087a65848cdafe650b6c12c2,old-local,old-cron,disabled,
+v041,native,root,28,d735abff2a744b727db7ab829794599b862727f7087a65848cdafe650b6c12c2,new-local,new-cron,disabled,sample enable;sample start;sample restart;sample reload;sample stop;sample disable;cron reload
+v041,native,reader,28,d735abff2a744b727db7ab829794599b862727f7087a65848cdafe650b6c12c2,old-local,old-cron,disabled,
+v041,native57,root,28,d735abff2a744b727db7ab829794599b862727f7087a65848cdafe650b6c12c2,new-local,new-cron,disabled,sample enable;sample start;sample restart;sample reload;sample stop;sample disable;cron reload
+v041,native57,reader,28,d735abff2a744b727db7ab829794599b862727f7087a65848cdafe650b6c12c2,old-local,old-cron,disabled,

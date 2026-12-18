@@ -1,0 +1,17 @@
+arm,fixture,moment,poll,n,call_seconds_since_goto
+ref,multi,at 5.6s,inactive,4,radio0/freqlist:0.231 radio1/freqlist:0.231 radio0/scan:5.245 radio0/info:5.246
+ref,multi,at 10.75s,inactive,4,radio0/freqlist:0.231 radio1/freqlist:0.231 radio0/scan:5.245 radio0/info:5.246
+ref,multi,on change,inactive,6,radio0/freqlist:0.231 radio1/freqlist:0.231 radio0/scan:5.245 radio0/info:5.246 radio1/scan:11.194 radio1/info:11.198
+ref,multi,on resume/pause,inactive,10,radio0/freqlist:0.231 radio1/freqlist:0.231 radio0/scan:5.245 radio0/info:5.246 radio1/scan:11.194 radio1/info:11.198 radio1/scan:12.017 radio1/info:12.034 radio1/scan:17.019 radio1/info:17.02
+ref,one,at 5.6s,inactive,4,radio0/freqlist:0.143 radio1/freqlist:0.143 radio0/scan:5.159 radio0/info:5.16
+ref,one,at 10.75s,inactive,4,radio0/freqlist:0.143 radio1/freqlist:0.143 radio0/scan:5.159 radio0/info:5.16
+ref,none,at 5.6s,active,2,radio0/freqlist:0.171 radio1/freqlist:0.171
+ref,none,at 10.75s,active,2,radio0/freqlist:0.171 radio1/freqlist:0.171
+native,multi,at 5.6s,inactive,4,radio0/freqlist:0.316 radio1/freqlist:0.316 radio0/scan:5.38 radio0/info:5.38
+native,multi,at 10.75s,inactive,4,radio0/freqlist:0.316 radio1/freqlist:0.316 radio0/scan:5.38 radio0/info:5.38
+native,multi,on change,inactive,6,radio0/freqlist:0.316 radio1/freqlist:0.316 radio0/scan:5.38 radio0/info:5.38 radio1/scan:11.296 radio1/info:11.297
+native,multi,on resume/pause,inactive,10,radio0/freqlist:0.316 radio1/freqlist:0.316 radio0/scan:5.38 radio0/info:5.38 radio1/scan:11.296 radio1/info:11.297 radio1/scan:12.149 radio1/info:12.149 radio1/scan:17.206 radio1/info:17.206
+native,one,at 5.6s,inactive,4,radio0/freqlist:0.224 radio1/freqlist:0.224 radio0/scan:5.261 radio0/info:5.261
+native,one,at 10.75s,inactive,4,radio0/freqlist:0.224 radio1/freqlist:0.224 radio0/scan:5.261 radio0/info:5.261
+native,none,at 5.6s,active,2,radio0/freqlist:0.243 radio1/freqlist:0.243
+native,none,at 10.75s,active,2,radio0/freqlist:0.243 radio1/freqlist:0.243

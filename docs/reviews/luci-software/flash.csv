@@ -1,0 +1,17 @@
+root,arm,case,step,patterns,firmware,archive,calls,requests,prelogin_denied
+stock,native,restore,guard,orig,0,0,,0,0
+stock,native,restore,login,orig,0,0,,3,0
+stock,native,restore,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,4,0
+stock,native,restore,restore,orig,0,1,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,5,0
+stock,native,flash,guard,orig,0,0,,0,0
+stock,native,flash,login,orig,0,0,,3,0
+stock,native,flash,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,4,0
+stock,native,flash,flash,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -u -k /tmp/firmware.bin,5,0
+v041,native,restore,guard,orig,0,0,,0,0
+v041,native,restore,login,orig,0,0,,3,0
+v041,native,restore,archive,orig,0,1,tar -tzf /tmp/backup.tar.gz,4,0
+v041,native,restore,restore,orig,0,1,sysupgrade --restore-backup /tmp/backup.tar.gz;reboot,5,0
+v041,native,flash,guard,orig,0,0,,0,0
+v041,native,flash,login,orig,0,0,,3,0
+v041,native,flash,image,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin,4,0
+v041,native,flash,flash,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -u -k /tmp/firmware.bin,5,0

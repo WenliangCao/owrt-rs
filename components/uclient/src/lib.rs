@@ -35,6 +35,36 @@ const WINDOW: usize = 16 * 1024;
 /// Upper bound, in bytes, for one response head or outgoing field list.
 const HEAD: usize = 64 * 1024;
 
+/// Why a server identity was refused. Never carries peer-controlled names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Distrust {
+    /// Past its validity, according to the local clock.
+    Expired,
+    /// Before its validity; usually a router clock that has not synced yet.
+    NotYetValid,
+    /// Listed as revoked by its issuer.
+    Revoked,
+    /// Self-signed, or no chain to a trusted root.
+    Issuer,
+    /// Issued for a different name.
+    Hostname,
+    /// Unusable trust store, missing or malformed certificate.
+    Other,
+}
+
+impl Distrust {
+    /// Wording of libustream-mbedtls, which has none for the remaining cases.
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Expired => Some("certificate has expired"),
+            Self::NotYetValid => Some("certificate is not valid yet, check the system time"),
+            Self::Revoked => Some("certificate has been revoked"),
+            Self::Issuer => Some("certificate is self-signed or not signed by a trusted CA"),
+            Self::Hostname | Self::Other => None,
+        }
+    }
+}
+
 /// Failures before a final response. A peer HTTP error is still a response.
 /// Neither formatting path prints peer-controlled bytes or credentials.
 #[derive(Debug)]
@@ -46,7 +76,7 @@ pub enum Error {
     /// No supported cipher or unusable TLS configuration.
     Ciphers,
     /// Absent trust anchor, invalid certificate, hostname or chain.
-    Certificate,
+    Certificate(Distrust),
     /// Downgrade, untrusted redirect userinfo or invalid redirect location.
     Redirect,
     /// A CONNECT tunnel was not established.
@@ -69,7 +99,10 @@ impl std::fmt::Display for Error {
             Self::Url => "invalid URL",
             Self::Request => "invalid request",
             Self::Ciphers => "No recognized ciphers in cipher list",
-            Self::Certificate => "Invalid SSL certificate",
+            Self::Certificate(Distrust::Hostname) => {
+                "Server hostname does not match SSL certificate"
+            }
+            Self::Certificate(_) => "Invalid SSL certificate",
             Self::Redirect => "invalid or unsafe redirect",
             Self::Proxy => "proxy tunnel refused",
             Self::Authentication => "authentication failed",

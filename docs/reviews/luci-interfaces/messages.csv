@@ -1,0 +1,14 @@
+root,fixture,lang,role,original_open_B,attribute_B,retained_B,message_count,attribute_sha256_first16
+stock,bare,en,root,3286,3130,156,40,aaa423bf202b7357
+stock,base,en,settings,3286,3130,156,40,aaa423bf202b7357
+stock,base,en,root,3286,3130,156,40,aaa423bf202b7357
+stock,dial,en,root,3286,3130,156,40,aaa423bf202b7357
+stock,families,en,root,3286,3130,156,40,aaa423bf202b7357
+stock,ifname,en,root,3286,3130,156,40,aaa423bf202b7357
+stock,odd,en,root,3286,3130,156,40,aaa423bf202b7357
+stock,oldbridge,en,root,3286,3130,156,40,aaa423bf202b7357
+stock,secondary,en,root,3286,3130,156,40,aaa423bf202b7357
+v041,base,en,settings,3286,3130,156,40,aaa423bf202b7357
+v041,base,zh,settings,3187,3031,156,40,93fb6ac2b73609b9
+v041,base,en,root,3286,3130,156,40,aaa423bf202b7357
+v041,base,zh,root,3187,3031,156,40,93fb6ac2b73609b9

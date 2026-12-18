@@ -1,0 +1,4 @@
+ref change [7, 0, 0] inactive [('radio0', 'freqlist'), ('radio1', 'freqlist'), ('radio0', 'scan'), ('radio0', 'info')] warnings: []
+ref pause [7, 0, 0] inactive [('radio0', 'freqlist'), ('radio1', 'freqlist'), ('radio0', 'scan'), ('radio0', 'info')] warnings: []
+native change [7, 7, 0] inactive [('radio0', 'freqlist'), ('radio1', 'freqlist'), ('radio0', 'scan'), ('radio0', 'info'), ('radio1', 'scan'), ('radio1', 'info')] warnings: []
+native pause [0, 0, 0] inactive [('radio0', 'freqlist'), ('radio1', 'freqlist'), ('radio0', 'scan'), ('radio0', 'info')] warnings: []

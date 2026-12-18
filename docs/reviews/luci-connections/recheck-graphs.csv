@@ -1,0 +1,15 @@
+profile,view,data,locale,mobile,dark,width,height,pixels,changed_pixels,rects,rect_diffs,text_diffs,title_diff,states,state_diffs,plots,plot_diffs
+stock,load,root,en,0,0,1366,780,1065480,0,35,0,0,0,1,0,3,0
+v041,load,root,en,0,0,1366,780,1065480,0,35,0,0,0,1,0,3,0
+stock,bandwidth,root,en,0,0,1366,843,1151538,0,126,0,0,0,1,0,10,0
+stock,bandwidth,single,en,0,0,1366,843,1151538,0,30,0,0,0,1,0,2,0
+stock,bandwidth,empty,en,0,0,1366,768,1049088,0,5,0,0,0,1,0,0,0
+v041,bandwidth,root,en,0,0,1366,843,1151538,0,126,0,0,0,1,0,10,0
+v041,bandwidth,single,en,0,0,1366,843,1151538,0,30,0,0,0,1,0,2,0
+v041,bandwidth,empty,en,0,0,1366,768,1049088,0,5,0,0,0,1,0,0,0
+stock,wireless,root,en,0,0,1366,1217,1662422,0,84,0,0,0,1,0,6,0
+stock,wireless,single,en,0,0,1366,1217,1662422,0,45,0,0,0,1,0,3,0
+stock,wireless,empty,en,0,0,1366,768,1049088,0,5,0,0,0,1,0,0,0
+v041,wireless,root,en,0,0,1366,1217,1662422,0,84,0,0,0,1,0,6,0
+v041,wireless,single,en,0,0,1366,1217,1662422,0,45,0,0,0,1,0,3,0
+v041,wireless,empty,en,0,0,1366,768,1049088,0,5,0,0,0,1,0,0,0

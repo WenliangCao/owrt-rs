@@ -1,0 +1,8 @@
+response,requests,busy,fields,notice
+success,once,pending,clear,info
+refusal,once,pending,clear,danger
+invalid,once,pending,clear,danger
+empty,once,pending,clear,danger
+denied,once,pending,clear,danger
+timeout,once,pending,clear,danger
+drop,once,pending,clear,danger
