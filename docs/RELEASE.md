@@ -1,6 +1,8 @@
 # 发布与维护
 
-当前发布版：**[v0.4.1](releases/v0.4.1.md) / OpenWrt 25.12.6**（2026-12-06）。
+当前发布版：**[v0.5.0](releases/v0.5.0.md) / OpenWrt 25.12.6**（2026-12-18），由
+[`release-v05`](../.github/workflows/release-v05.yml) 构建，布局与流程见[决策 0108](decisions/0108-v05-native-full-release.md)。
+下文“镜像里有什么”和“构建”描述的是 v0.4.x 的 11 程序镜像（`release-image`，只响应 `v0.4.*` 标签）。
 适用范围固定为原厂 bootloader、AN8855 硬件版本的 Xiaomi AX3000T。
 恢复步骤见[救援手册](RUNBOOK_AX3000T_RECOVERY.md)，各版本内容见 [releases/](releases/)。
 v0.3.3 以前的逐版发布记录见 [ARCHIVE.md](ARCHIVE.md)。

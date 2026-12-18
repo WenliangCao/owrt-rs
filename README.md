@@ -1,7 +1,7 @@
 # owrt-rs
 
 用 Rust 替换 OpenWrt 的控制面程序，并针对 MT7981B 优化驱动和数据通路。当前正式版为
-[v0.4.1](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.4.1)，基于 **OpenWrt 25.12.6**。
+[v0.5.0](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.5.0)，基于 **OpenWrt 25.12.6**。
 
 适用设备：原厂 bootloader、AN8855 硬件版本的 Xiaomi Mi Router AX3000T。
 包含 procd、ubusd、netifd、rpcd、logd、httpd、fw4、uci、reload_config、dnsmasq、odhcpd 共 11 个 Rust 组件，
@@ -34,6 +34,11 @@ netifd 不支持 VLAN、策略路由和隧道。保留配置刷机前请先
 
 - 清理旧规定和过期文档：取消已失去依据的限制，重写救援手册，归档过程材料。
   [决策 0022](docs/decisions/0022-current-engineering-rules.md)
+
+## 2026-12-18
+
+- 发布并刷入 [v0.5.0](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.5.0)：主线全部组件进入镜像（原生 shell、LuCI、Rust WED 内核等），
+  dnsmasq 用主线源码重新 PGO，修复 dnsmasq 重载断服务 5 秒。[版本说明](docs/releases/v0.5.0.md)
 
 ## 2026-12-06
 
