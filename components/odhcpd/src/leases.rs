@@ -135,29 +135,46 @@ pub fn hostname_valid(name: &[u8]) -> bool {
         })
 }
 
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+fn write_hex(text: &mut String, bytes: &[u8]) {
+    text.reserve(bytes.len() * 2);
+    for &byte in bytes {
+        text.push(HEX[(byte >> 4) as usize] as char);
+        text.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+}
+
 pub fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
+    write_hex(&mut text, bytes);
     text
 }
 
-fn escaped_hostname(name: &[u8]) -> String {
-    let mut text = String::new();
-    for byte in name {
-        if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.') {
-            text.push(*byte as char);
+fn write_escaped_hostname(text: &mut String, name: &[u8]) {
+    text.reserve(name.len());
+    for &byte in name {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
+            text.push(byte as char);
         } else {
-            let _ = write!(text, "\\x{byte:02x}");
+            text.push_str("\\x");
+            text.push(HEX[(byte >> 4) as usize] as char);
+            text.push(HEX[(byte & 0x0f) as usize] as char);
         }
     }
+}
+
+#[cfg(test)]
+fn escaped_hostname(name: &[u8]) -> String {
+    let mut text = String::with_capacity(name.len());
+    write_escaped_hostname(&mut text, name);
     text
 }
 
 /// Packed blobmsg fields for `dhcp.ipv6leases`, including empty service devices.
 pub fn ubus_leases(leases: &[Lease], devices: &[String], clock: Clock) -> Vec<u8> {
-    let mut output = BlobBuf::new();
+    let mut output = BlobBuf::with_capacity(64 + leases.len().saturating_mul(256));
+    let mut scratch = String::with_capacity(64);
     let device = output.msg_open_table("device");
     let mut names: Vec<_> = devices
         .iter()
@@ -174,7 +191,9 @@ pub fn ubus_leases(leases: &[Lease], devices: &[String], clock: Clock) -> Vec<u8
             .filter(|lease| lease.device == name && lease.valid(clock.seconds()))
         {
             let entry = output.msg_open_table("");
-            output.msg_string("duid", &hex(&lease.duid));
+            scratch.clear();
+            write_hex(&mut scratch, &lease.duid);
+            output.msg_string("duid", &scratch);
             output.msg_u32("iaid", lease.iaid);
             output.msg_string_bytes("hostname", lease.hostname.as_deref().unwrap_or_default());
             output.msg_bool("accept-reconf", false);
@@ -201,7 +220,9 @@ pub fn ubus_leases(leases: &[Lease], devices: &[String], clock: Clock) -> Vec<u8
                     continue;
                 }
                 let item = output.msg_open_table("");
-                output.msg_string("address", &address.address.to_string());
+                scratch.clear();
+                let _ = write!(scratch, "{}", address.address);
+                output.msg_string("address", &scratch);
                 output.msg_u32(
                     "preferred-lifetime",
                     remaining(
@@ -233,7 +254,7 @@ pub fn ubus_leases(leases: &[Lease], devices: &[String], clock: Clock) -> Vec<u8
 }
 
 fn state_text(leases: &[Lease], clock: Clock) -> String {
-    let mut text = String::new();
+    let mut text = String::with_capacity(leases.len().saturating_mul(96));
     for lease in leases
         .iter()
         .filter(|lease| lease.bound && lease.valid(clock.seconds()))
@@ -248,23 +269,19 @@ fn state_text(leases: &[Lease], clock: Clock) -> String {
                     .min(i64::MAX as u64) as i64,
             )
         };
-        let name = escaped_hostname(lease.hostname.as_deref().unwrap_or(b"-"));
-        let broken = if lease.hostname.is_some() && !lease.hostname_valid {
-            "broken\\x20"
-        } else {
-            ""
-        };
+        text.push_str("# ");
+        text.push_str(&lease.device);
+        text.push(' ');
+        write_hex(&mut text, &lease.duid);
+        let _ = write!(text, " {:x} ", lease.iaid);
+        if lease.hostname.is_some() && !lease.hostname_valid {
+            text.push_str("broken\\x20");
+        }
+        write_escaped_hostname(&mut text, lease.hostname.as_deref().unwrap_or(b"-"));
         let _ = write!(
             text,
-            "# {} {} {:x} {}{} {} {:x} {}",
-            lease.device,
-            hex(&lease.duid),
-            lease.iaid,
-            broken,
-            name,
-            expiry,
-            lease.assigned,
-            lease.prefix_length
+            " {} {:x} {}",
+            expiry, lease.assigned, lease.prefix_length
         );
         for address in &lease.addresses {
             if remaining(address.valid_until, clock.seconds()) != 0 {
