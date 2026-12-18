@@ -97,6 +97,7 @@
 | [0105](0105-native-defaults-registry.md) | 已迁移首启钩子的单一验签、生成和分发登记 | 仅隔离候选 |
 | [0106](0106-wed-rust-candidate-and-failure-boundary.md) | WED Rust 候选及 DMA 故障边界 | 2026-12-17 实机手机级对照通过，未完成台架资格验收 |
 | [0107](0107-procd-ujail-notice-holding.md) | procd 与 ujail 暂存通知信号直到目标能接收 | 生效 |
-| [0108](0108-v05-native-full-release.md) | v0.5 全原生发布与 arm64 构建流水线 | 生效 |
+| [0108](0108-v05-native-full-release.md) | v0.5 全原生发布与 arm64 构建流水线 | 生效（内核一条由 0111 替代） |
 | [0109](0109-ppe-flow-ownership.md) | PPE 流归属与内核边界（`OWRT_PPE=rust` 显式选择，默认 C） | 2026-12-18 实机首测通过（Wi-Fi 流量走 WED + Rust PPE），未完成台架资格验收 |
 | [0110](0110-frame-engine.md) | MT7981B Frame Engine 的 Rust 归属和交付边界（显式选择，默认 C） | 2026-12-18 实机首测通过（与 Rust WED、PPE 同开），未完成台架资格验收 |
+| [0111](0111-release-rust-kernel-stack.md) | 发布内核改用 Rust WED + PPE + FE（v0.6.0 起；源码默认仍 C） | 生效 |
