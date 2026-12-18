@@ -429,6 +429,17 @@ impl Device {
         stats: Option<&[u64; 23]>,
         conduit: Option<&str>,
     ) {
+        self.dump_status_with_bridge_ports(b, e, stats, conduit, &[]);
+    }
+
+    pub fn dump_status_with_bridge_ports(
+        &self,
+        b: &mut BlobBuf,
+        e: Option<&Ethtool>,
+        stats: Option<&[u64; 23]>,
+        conduit: Option<&str>,
+        extra_bridge_ports: &[String],
+    ) {
         b.msg_bool("external", self.external);
         b.msg_bool("present", self.present);
         b.msg_string("type", &self.type_name);
@@ -443,7 +454,7 @@ impl Device {
             self.dump_info(b, e);
         }
         if let Some(br) = &self.bridge {
-            br.dump(b);
+            br.dump_with_extra(b, extra_bridge_ports);
         }
 
         if self.active {
@@ -659,11 +670,24 @@ impl BridgeState {
     /// The `bridge-members` array and `bridge-attributes` table, in the C's
     /// field order. `ageing_time` reports 0 when unset, because the C reports
     /// the memset default rather than omitting the field.
-    pub fn dump(&self, b: &mut BlobBuf) {
+    pub fn dump_with_extra(&self, b: &mut BlobBuf, extra_ports: &[String]) {
         let c = &self.config;
         let list = b.msg_open_array("bridge-members");
-        for m in &self.members {
-            b.msg_string("", m);
+        if extra_ports.is_empty() {
+            for m in &self.members {
+                b.msg_string("", m);
+            }
+        } else {
+            // bridge_dump_info lists registered members, including configured
+            // ports that have not appeared in the kernel yet, sorted & deduped.
+            let mut merged: Vec<&str> = Vec::with_capacity(self.members.len() + extra_ports.len());
+            merged.extend(self.members.iter().map(String::as_str));
+            merged.extend(extra_ports.iter().map(String::as_str));
+            merged.sort_unstable();
+            merged.dedup();
+            for m in merged {
+                b.msg_string("", m);
+            }
         }
         b.msg_close(list);
 

@@ -4950,21 +4950,17 @@ impl Netifd {
         stats: Option<&[u64; 23]>,
         conduit: Option<&str>,
     ) {
-        if device.bridge.is_none() {
-            device.dump_status_with_conduit(b, Some(&self.ethtool), stats, conduit);
-            return;
-        }
-        let mut snapshot = device.clone();
-        if let Some(bridge) = &mut snapshot.bridge {
-            // bridge_dump_info lists registered members, including configured
-            // ports that have not appeared in the kernel yet.
-            if let Some(config) = self.cfg.devices.iter().find(|d| d.name == device.ifname) {
-                bridge.members.extend(config.ports.iter().cloned());
-                bridge.members.sort();
-                bridge.members.dedup();
-            }
-        }
-        snapshot.dump_status_with_conduit(b, Some(&self.ethtool), stats, conduit);
+        let extra_ports = if device.bridge.is_some() {
+            self.cfg
+                .devices
+                .iter()
+                .find(|d| d.name == device.ifname)
+                .map(|d| d.ports.as_slice())
+                .unwrap_or(&[])
+        } else {
+            &[]
+        };
+        device.dump_status_with_bridge_ports(b, Some(&self.ethtool), stats, conduit, extra_ports);
     }
 
     fn handle(&mut self, req: Request) {

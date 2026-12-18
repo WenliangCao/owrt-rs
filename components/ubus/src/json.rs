@@ -56,19 +56,104 @@ impl Json {
 
     pub fn to_compact(&self) -> String {
         // For text-only consumers. Wire/file consumers must use to_bytes().
+        if !self.has_bytes() {
+            let mut out = String::with_capacity(self.estimated_len());
+            self.write_utf8(&mut out);
+            return out;
+        }
         String::from_utf8_lossy_owned(self.to_bytes())
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.estimated_len());
         self.write(&mut out);
         out
+    }
+
+    fn has_bytes(&self) -> bool {
+        match self {
+            Json::Bytes(_) => true,
+            Json::Array(items) => items.iter().any(Json::has_bytes),
+            Json::Object(items) => items.iter().any(|(_, v)| v.has_bytes()),
+            _ => false,
+        }
+    }
+
+    fn estimated_len(&self) -> usize {
+        match self {
+            Json::Null => 4,
+            Json::Bool(b) => {
+                if *b {
+                    4
+                } else {
+                    5
+                }
+            }
+            Json::Int(_) => 12,
+            Json::Float(_) => 24,
+            Json::Str(s) => s.len() + 2,
+            Json::Bytes(s) => s.len() + 2,
+            Json::Array(items) => {
+                2 + items.len().saturating_sub(1)
+                    + items.iter().map(Json::estimated_len).sum::<usize>()
+            }
+            Json::Object(items) => {
+                2 + items.len().saturating_sub(1)
+                    + items
+                        .iter()
+                        .map(|(k, v)| k.len() + 3 + v.estimated_len())
+                        .sum::<usize>()
+            }
+        }
     }
 
     /// Append compact wire JSON without allocating a separate output buffer.
     /// Byte strings and number formatting follow the same rules as to_bytes().
     pub fn append_to(&self, out: &mut Vec<u8>) {
         self.write(out);
+    }
+
+    fn write_utf8(&self, out: &mut String) {
+        match self {
+            Json::Null => out.push_str("null"),
+            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Int(i) => append_int_str(out, *i),
+            Json::Float(f) => {
+                let mut buf = Vec::with_capacity(32);
+                append_double(&mut buf, *f);
+                if let Ok(s) = std::str::from_utf8(&buf) {
+                    out.push_str(s);
+                }
+            }
+            Json::Str(s) => write_string_utf8(out, s),
+            Json::Bytes(s) => {
+                let mut buf = Vec::with_capacity(s.len() + 2);
+                write_string(&mut buf, s);
+                out.push_str(&String::from_utf8_lossy(&buf));
+            }
+            Json::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    item.write_utf8(out);
+                }
+                out.push(']');
+            }
+            Json::Object(items) => {
+                out.push('{');
+                for (i, (k, v)) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_string_utf8(out, k);
+                    out.push(':');
+                    v.write_utf8(out);
+                }
+                out.push('}');
+            }
+        }
     }
 
     fn write(&self, out: &mut Vec<u8>) {
@@ -105,11 +190,9 @@ impl Json {
     }
 }
 
-// Two decimal digits per step; 20 bytes also hold the sign of i64::MIN.
-// Keep formatting on the stack instead of allocating a String per field.
-pub(crate) fn append_int(out: &mut Vec<u8>, value: i64) {
+#[inline]
+fn format_int_stack(value: i64, bytes: &mut [u8; 20]) -> usize {
     const DIGITS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
-    let mut bytes = [0u8; 20];
     let mut end = bytes.len();
     let mut magnitude = value.unsigned_abs();
     while magnitude >= 100 {
@@ -130,7 +213,23 @@ pub(crate) fn append_int(out: &mut Vec<u8>, value: i64) {
         end -= 1;
         bytes[end] = b'-';
     }
+    end
+}
+
+// Two decimal digits per step; 20 bytes also hold the sign of i64::MIN.
+// Keep formatting on the stack instead of allocating a String per field.
+pub(crate) fn append_int(out: &mut Vec<u8>, value: i64) {
+    let mut bytes = [0u8; 20];
+    let end = format_int_stack(value, &mut bytes);
     out.extend_from_slice(&bytes[end..]);
+}
+
+#[inline]
+fn append_int_str(out: &mut String, value: i64) {
+    let mut bytes = [0u8; 20];
+    let end = format_int_stack(value, &mut bytes);
+    // ASCII digits and '-' are always valid UTF-8.
+    out.push_str(std::str::from_utf8(&bytes[end..]).unwrap());
 }
 
 struct StackFmt {
@@ -228,45 +327,156 @@ fn string_needs_escape(word: u64) -> bool {
     (below_space | quote | slash) != 0
 }
 
+#[inline]
+fn byte_needs_escape(c: u8) -> bool {
+    c < 0x20 || c == b'"' || c == b'\\'
+}
+
+#[inline]
+fn append_escaped_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    for &c in bytes {
+        match c {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            8 => out.extend_from_slice(b"\\b"),
+            c if c < 0x20 => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                out.extend_from_slice(&[
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    HEX[(c >> 4) as usize],
+                    HEX[(c & 15) as usize],
+                ]);
+            }
+            c => out.push(c),
+        }
+    }
+}
+
 pub(crate) fn write_string(out: &mut Vec<u8>, s: &[u8]) {
+    out.reserve(s.len() + 3);
     out.push(b'"');
     let mut start = 0;
-    for (block_index, block) in s.chunks(8).enumerate() {
-        if block.len() == 8 && !string_needs_escape(u64::from_ne_bytes(block.try_into().unwrap())) {
+    let mut i = 0;
+    let chunks_end = s.len() & !7;
+    while i < chunks_end {
+        let word = u64::from_ne_bytes(s[i..i + 8].try_into().unwrap());
+        if !string_needs_escape(word) {
+            i += 8;
             continue;
         }
-        let index = block_index * 8;
-        if index != start {
-            out.extend_from_slice(&s[start..index]);
+        if i != start {
+            out.extend_from_slice(&s[start..i]);
         }
-        // Escaped blocks keep the original scalar encoder. This avoids
-        // repeated empty-range copies for adjacent escape characters.
-        for &c in block {
-            match c {
-                b'"' => out.extend_from_slice(b"\\\""),
-                b'\\' => out.extend_from_slice(b"\\\\"),
-                b'\n' => out.extend_from_slice(b"\\n"),
-                b'\r' => out.extend_from_slice(b"\\r"),
-                b'\t' => out.extend_from_slice(b"\\t"),
-                8 => out.extend_from_slice(b"\\b"),
-                c if c < 0x20 => {
-                    const HEX: &[u8; 16] = b"0123456789abcdef";
-                    out.extend_from_slice(&[
-                        b'\\',
-                        b'u',
-                        b'0',
-                        b'0',
-                        HEX[(c >> 4) as usize],
-                        HEX[(c & 15) as usize],
-                    ]);
-                }
-                c => out.push(c),
-            }
-        }
-        start = index + block.len();
+        append_escaped_bytes(out, &s[i..i + 8]);
+        i += 8;
+        start = i;
     }
-    out.extend_from_slice(&s[start..]);
+    if i < s.len() && s[i..].iter().any(|&c| byte_needs_escape(c)) {
+        if i != start {
+            out.extend_from_slice(&s[start..i]);
+        }
+        append_escaped_bytes(out, &s[i..]);
+        start = s.len();
+    }
+    if start < s.len() {
+        out.extend_from_slice(&s[start..]);
+    }
     out.push(b'"');
+}
+
+fn append_escaped_utf8(out: &mut String, s: &str) {
+    let bytes = s.as_bytes();
+    let mut seg = 0;
+    for (idx, &c) in bytes.iter().enumerate() {
+        let esc = match c {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            8 => "\\b",
+            c if c < 0x20 => {
+                if idx != seg {
+                    out.push_str(&s[seg..idx]);
+                }
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let buf = [
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    HEX[(c >> 4) as usize],
+                    HEX[(c & 15) as usize],
+                ];
+                out.push_str(std::str::from_utf8(&buf).unwrap());
+                seg = idx + 1;
+                continue;
+            }
+            _ => continue,
+        };
+        if idx != seg {
+            out.push_str(&s[seg..idx]);
+        }
+        out.push_str(esc);
+        seg = idx + 1;
+    }
+    if seg < s.len() {
+        out.push_str(&s[seg..]);
+    }
+}
+
+fn write_string_utf8(out: &mut String, s: &str) {
+    let bytes = s.as_bytes();
+    out.reserve(bytes.len() + 3);
+    out.push('"');
+    let mut start = 0;
+    let mut i = 0;
+    while i + 8 <= bytes.len() {
+        let word = u64::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
+        if !string_needs_escape(word) {
+            i += 8;
+            continue;
+        }
+        // Only split at an ASCII escape byte so both sides are valid UTF-8 boundaries.
+        let mut j = i;
+        while j < i + 8 && !byte_needs_escape(bytes[j]) {
+            j += 1;
+        }
+        if j < i + 8 {
+            if j != start {
+                out.push_str(&s[start..j]);
+            }
+            let mut flush_end = i + 8;
+            while flush_end < bytes.len() && !s.is_char_boundary(flush_end) {
+                flush_end += 1;
+            }
+            append_escaped_utf8(out, &s[j..flush_end]);
+            i = flush_end;
+            start = flush_end;
+            continue;
+        }
+        i += 8;
+    }
+    if i < bytes.len() {
+        if let Some(rel) = bytes[i..].iter().position(|&c| byte_needs_escape(c)) {
+            let cut = i + rel;
+            if cut != start {
+                out.push_str(&s[start..cut]);
+            }
+            append_escaped_utf8(out, &s[cut..]);
+            start = bytes.len();
+        }
+    }
+    if start < bytes.len() {
+        out.push_str(&s[start..]);
+    }
+    out.push('"');
 }
 
 pub fn parse(input: &str) -> Result<Json, String> {
@@ -547,30 +757,40 @@ impl<'a> Parser<'a> {
     }
 
     fn string(&mut self) -> Result<Vec<u8>, String> {
-        self.pos += 1; // opening quote
-                       // A string without escapes needs one allocation and one copy.
-                       // Control bytes also stop the word scan; json-c still accepts
-                       // them here, so only quote and backslash stop the scalar tail.
-        let start = self.pos;
-        while let Some(block) = self.bytes[self.pos..].first_chunk::<8>() {
+        let bytes = self.bytes;
+        let mut pos = self.pos + 1; // opening quote
+                                    // A string without escapes needs one allocation and one copy.
+                                    // Control bytes also stop the word scan; json-c still accepts
+                                    // them here, so only quote and backslash stop the scalar tail.
+        let start = pos;
+        while let Some(block) = bytes[pos..].first_chunk::<8>() {
             if string_needs_escape(u64::from_ne_bytes(*block)) {
                 break;
             }
-            self.pos += 8;
+            pos += 8;
         }
-        self.pos += self.bytes[self.pos..]
+        pos += bytes[pos..]
             .iter()
             .position(|&b| matches!(b, b'"' | b'\\'))
             .ok_or("unterminated string")?;
-        let mut out = self.bytes[start..self.pos].to_vec();
-        loop {
-            let c = self.peek().ok_or("unterminated string")?;
-            self.pos += 1;
+        if bytes[pos] == b'"' {
+            let out = bytes[start..pos].to_vec();
+            self.pos = pos + 1;
+            return Ok(out);
+        }
+        let mut out = Vec::with_capacity((pos - start).saturating_add(64));
+        out.extend_from_slice(&bytes[start..pos]);
+        while pos < bytes.len() {
+            let c = bytes[pos];
+            pos += 1;
             match c {
-                b'"' => return Ok(out),
+                b'"' => {
+                    self.pos = pos;
+                    return Ok(out);
+                }
                 b'\\' => {
-                    let e = self.peek().ok_or("bad escape")?;
-                    self.pos += 1;
+                    let e = *bytes.get(pos).ok_or("bad escape")?;
+                    pos += 1;
                     match e {
                         b'"' => out.push(b'"'),
                         b'\\' => out.push(b'\\'),
@@ -581,9 +801,10 @@ impl<'a> Parser<'a> {
                         b'r' => out.push(b'\r'),
                         b't' => out.push(b'\t'),
                         b'u' => {
+                            self.pos = pos;
                             let mut code = self.hex4()?;
                             if (0xD800..0xDC00).contains(&code)
-                                && self.bytes[self.pos..].starts_with(b"\\u")
+                                && bytes[self.pos..].starts_with(b"\\u")
                             {
                                 self.pos += 2;
                                 let low = self.hex4()?;
@@ -591,11 +812,12 @@ impl<'a> Parser<'a> {
                                     code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
                                 }
                             }
-                            let mut bytes = [0; 4];
+                            pos = self.pos;
+                            let mut utf8 = [0; 4];
                             out.extend_from_slice(
                                 char::from_u32(code)
                                     .unwrap_or('\u{fffd}')
-                                    .encode_utf8(&mut bytes)
+                                    .encode_utf8(&mut utf8)
                                     .as_bytes(),
                             );
                         }
@@ -605,6 +827,7 @@ impl<'a> Parser<'a> {
                 _ => out.push(c),
             }
         }
+        Err("unterminated string".into())
     }
 
     fn hex4(&mut self) -> Result<u32, String> {
@@ -688,6 +911,23 @@ mod tests {
         for _ in 0..100_000 {
             random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
             check(random as i64);
+        }
+    }
+
+    #[test]
+    fn compact_utf8_matches_to_bytes_across_multibyte_escape_boundaries() {
+        for pad in 0..16 {
+            for tail in 0..12 {
+                let text = format!("{}\"\\中\n\x01é{}", "a".repeat(pad), "世".repeat(tail));
+                let val = Json::Object(vec![
+                    ("key\"é".into(), Json::Str(text)),
+                    ("n".into(), Json::Int(-42)),
+                    ("f".into(), Json::Float(0.1)),
+                    ("b".into(), Json::Bool(true)),
+                    ("z".into(), Json::Null),
+                ]);
+                assert_eq!(val.to_compact().as_bytes(), val.to_bytes().as_slice());
+            }
         }
     }
 
