@@ -14,6 +14,7 @@ use std::rc::Rc;
 /// Randomized 1-multiply hasher for ubus u32 IDs (clients, objects, types).
 /// Preserves per-map randomization while eliminating SipHash overhead on hot
 /// 4-byte integer lookups.
+/// Safe without SipHash because ubusd itself allocates all u32 IDs; peers cannot choose keys.
 #[derive(Clone, Copy)]
 pub struct FastU32BuildHasher {
     seed: u64,

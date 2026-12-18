@@ -9,10 +9,9 @@ use super::lease_names::{BlockerKind, ForwardPublication, PublicationCache};
 use super::wire::Name;
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
-use std::hash::{BuildHasher, Hasher};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 #[path = "cache_name_index.rs"]
 mod name_index;
@@ -287,65 +286,11 @@ impl ContentBlock {
     }
 }
 
-/// Per-process CSPRNG-seeded 64-bit fast hasher for cache name and reverse-IP
-/// indices. Avoids SipHash-1-3 overhead per DNS query while staying collision-
-/// resistant across runs.
-#[derive(Clone, Copy, Default)]
-struct FastBuildHasher;
-
-struct FastHasher(u64);
-
-fn fast_hash_seed() -> u64 {
-    static SEED: OnceLock<u64> = OnceLock::new();
-    *SEED.get_or_init(|| {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u64(0x9e37_79b9_7f4a_7c15);
-        h.finish() | 1
-    })
-}
-
-impl BuildHasher for FastBuildHasher {
-    type Hasher = FastHasher;
-
-    #[inline]
-    fn build_hasher(&self) -> Self::Hasher {
-        FastHasher(fast_hash_seed())
-    }
-}
-
-impl Hasher for FastHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        let mut h = self.0;
-        h ^= h >> 33;
-        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-        h ^= h >> 33;
-        h
-    }
-
-    #[inline]
-    fn write(&mut self, mut bytes: &[u8]) {
-        const K: u64 = 0x517c_c1b7_2722_0a95;
-        let mut h = self.0 ^ (bytes.len() as u64).wrapping_mul(K);
-        while bytes.len() >= 8 {
-            let chunk = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
-            h = (h.rotate_left(5) ^ chunk).wrapping_mul(K);
-            bytes = &bytes[8..];
-        }
-        if bytes.len() >= 4 {
-            let chunk = u64::from(u32::from_ne_bytes(bytes[..4].try_into().unwrap()));
-            h = (h.rotate_left(5) ^ chunk).wrapping_mul(K);
-            bytes = &bytes[4..];
-        }
-        for &b in bytes {
-            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
-        }
-        self.0 = h;
-    }
-}
-
-type NameIndex = HashMap<Arc<[u8]>, SlotIndices, FastBuildHasher>;
-type ReverseIpIndex = HashMap<IpAddr, SlotIndices, FastBuildHasher>;
+/// Cache name and reverse-IP indices use `std::collections::hash_map::RandomState`
+/// (per-table CSPRNG-seeded SipHash-1-3) because LAN clients choose queried wire
+/// names and binary label bytes.
+type NameIndex = HashMap<Arc<[u8]>, SlotIndices, RandomState>;
+type ReverseIpIndex = HashMap<IpAddr, SlotIndices, RandomState>;
 
 #[inline]
 fn canonical_wire_buf<'a>(name: &'a Name, buf: &'a mut [u8; 255]) -> &'a [u8] {
@@ -541,10 +486,10 @@ impl Cache {
                 .collect(),
             content,
             names: (0..NAME_SHARDS)
-                .map(|_| Arc::new(NameIndex::with_hasher(FastBuildHasher)))
+                .map(|_| Arc::new(NameIndex::default()))
                 .collect(),
             reverse_chain: Vec::new(),
-            reverse_by_ip: Arc::new(ReverseIpIndex::with_hasher(FastBuildHasher)),
+            reverse_by_ip: Arc::new(ReverseIpIndex::default()),
             head: (capacity > 0).then_some(0),
             tail: capacity.checked_sub(1),
             pending: Vec::new(),
@@ -603,13 +548,13 @@ impl Cache {
             // allocation boundary.
             let unused = Arc::get_mut(root).is_some_and(|names| names.capacity() == 0);
             if !unused {
-                *root = Arc::new(NameIndex::with_hasher(FastBuildHasher));
+                *root = Arc::new(NameIndex::default());
             }
         }
         let reverse_unused =
             Arc::get_mut(&mut self.reverse_by_ip).is_some_and(|index| index.capacity() == 0);
         if !reverse_unused {
-            self.reverse_by_ip = Arc::new(ReverseIpIndex::with_hasher(FastBuildHasher));
+            self.reverse_by_ip = Arc::new(ReverseIpIndex::default());
         }
         self.reverse_chain.clear();
         self.pending.clear();
@@ -2257,5 +2202,59 @@ mod prefetch_math_tests {
         assert!(cache.commit());
         assert!(!cache.entry_needs_prefetch(&name, 1, 102, 50, 30));
         assert!(cache.entry_needs_prefetch(&name, 28, 102, 50, 30));
+    }
+
+    #[test]
+    fn name_index_hasher_resists_fxhash_bit63_bit4_collision_pattern() {
+        use super::{canonical_wire_buf, NameIndex};
+        use std::collections::HashSet;
+        use std::hash::BuildHasher;
+
+        // Build 16 distinct valid 64-byte wire names (1 label of 62 bytes + root)
+        // by toggling (bit 63 of chunk 2k, bit 4 of chunk 2k+1) across k in 0..4.
+        // Under rotate-left-5 multiply-by-odd-K FxHash, all 16 names hash to the
+        // exact same state for every seed.
+        let mut canonical_names = Vec::with_capacity(16);
+        for mask in 0u8..16 {
+            let mut wire = [b'a'; 64];
+            wire[0] = 62;
+            wire[63] = 0;
+            for pair in 0..4 {
+                if (mask & (1 << pair)) != 0 {
+                    let c0 = 2 * pair;
+                    let c1 = c0 + 1;
+                    let mut w0 = u64::from_ne_bytes(wire[c0 * 8..c0 * 8 + 8].try_into().unwrap());
+                    let mut w1 = u64::from_ne_bytes(wire[c1 * 8..c1 * 8 + 8].try_into().unwrap());
+                    w0 ^= 1u64 << 63;
+                    w1 ^= 1u64 << 4;
+                    wire[c0 * 8..c0 * 8 + 8].copy_from_slice(&w0.to_ne_bytes());
+                    wire[c1 * 8..c1 * 8 + 8].copy_from_slice(&w1.to_ne_bytes());
+                }
+            }
+            let name =
+                Name::from_dotted_bytes(&wire[1..63]).expect("valid 64-byte binary wire name");
+            assert_eq!(name.as_wire(), &wire);
+            let mut buf = [0u8; 255];
+            let canon = canonical_wire_buf(&name, &mut buf).to_vec();
+            canonical_names.push(canon);
+        }
+        assert_eq!(
+            canonical_names.iter().collect::<HashSet<_>>().len(),
+            16,
+            "all 16 crafted wire names must remain distinct after canonicalization"
+        );
+
+        for _ in 0..3 {
+            let index = NameIndex::default();
+            let bh = index.hasher();
+            let hashes: HashSet<u64> = canonical_names
+                .iter()
+                .map(|key| bh.hash_one(key.as_slice()))
+                .collect();
+            assert!(
+                hashes.len() > 1,
+                "production NameIndex hasher collapsed all 16 crafted names onto one hash"
+            );
+        }
     }
 }
