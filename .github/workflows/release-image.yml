@@ -15,7 +15,7 @@ on:
         description: Committed candidate native spec (empty preserves the historical version spec)
         type: string
   push:
-    tags: ["v*"]
+    tags: ["v0.4.*"]
 
 permissions:
   contents: read

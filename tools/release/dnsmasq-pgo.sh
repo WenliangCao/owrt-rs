@@ -21,11 +21,14 @@ build)
 	case $mode in
 	plain) ;;
 	generate) mkdir -p "$prof"; flags="$flags -Cprofile-generate=$(realpath "$prof")" ;;
-	use) flags="$flags -Cprofile-use=$(realpath "$prof") -Cllvm-args=-pgo-warn-mismatch" ;;
+	use) flags="$flags -Cprofile-use=$(realpath "$prof")" ;;
 	*) echo "mode: plain, generate or use" >&2; exit 2 ;;
 	esac
 	mkdir -p "$out"
-	(cd "$src" && CC_aarch64_unknown_linux_musl=gcc RUSTFLAGS="$flags" sh tools/cargo.sh build -q --release --locked \
+	# v0.4.1's wrapper turns rustc's -static link into -static-pie.
+	(cd "$src" && CC_aarch64_unknown_linux_musl=gcc DNSMASQ_STATIC_PIE_CC=$(command -v gcc) \
+		CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$src/packaging/openwrt/owrt-dnsmasq/static-pie-linker.sh \
+		RUSTFLAGS="$flags" sh tools/cargo.sh build -q --release --locked \
 		--bin dnsmasq-rs --target aarch64-unknown-linux-musl --message-format=json-render-diagnostics \
 		--manifest-path components/dnsmasq/Cargo.toml) > "$out/cargo.json" 2> "$out/cargo.log" || { tail -30 "$out/cargo.log"; exit 1; }
 	exe=$(python3 -c 'import json, sys

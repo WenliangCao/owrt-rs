@@ -97,3 +97,4 @@
 | [0105](0105-native-defaults-registry.md) | 已迁移首启钩子的单一验签、生成和分发登记 | 仅隔离候选 |
 | [0106](0106-wed-rust-candidate-and-failure-boundary.md) | WED Rust 候选及 DMA 故障边界 | 2026-12-17 实机手机级对照通过，未完成台架资格验收 |
 | [0107](0107-procd-ujail-notice-holding.md) | procd 与 ujail 暂存通知信号直到目标能接收 | 生效 |
+| [0108](0108-v05-native-full-release.md) | v0.5 全原生发布与 arm64 构建流水线 | 生效 |
