@@ -99,3 +99,4 @@
 | [0107](0107-procd-ujail-notice-holding.md) | procd 与 ujail 暂存通知信号直到目标能接收 | 生效 |
 | [0108](0108-v05-native-full-release.md) | v0.5 全原生发布与 arm64 构建流水线 | 生效 |
 | [0109](0109-ppe-flow-ownership.md) | PPE 流归属与内核边界（`OWRT_PPE=rust` 显式选择，默认 C） | 2026-12-18 实机首测通过（Wi-Fi 流量走 WED + Rust PPE），未完成台架资格验收 |
+| [0110](0110-frame-engine.md) | MT7981B Frame Engine 的 Rust 归属和交付边界（显式选择，默认 C） | 2026-12-18 实机首测通过（与 Rust WED、PPE 同开），未完成台架资格验收 |

@@ -1,0 +1,138 @@
+{
+  "c": {
+    "bytes": {
+      "bss": 317072,
+      "data": 2692440,
+      "end": 13762560,
+      "fit": 4367620,
+      "image": 13336584,
+      "lzma": 4338315,
+      "rodata_start": 9895936,
+      "text": 10370551
+    },
+    "fit_sha256": "a25c4643b180786f18f3060fa18c96633146701e74a1794638055056b7e036ce",
+    "image_sha256": "dfe91f3105a73adbfdd6cf991e365e41459550a0d50e145013a9096c2309b4f0",
+    "package_abi": "a9437f0545a68315c61a2e4f39ac7c5c"
+  },
+  "rust": {
+    "bytes": {
+      "bss": 317072,
+      "data": 2692504,
+      "end": 13762560,
+      "fit": 4374908,
+      "image": 13336584,
+      "lzma": 4345601,
+      "rodata_start": 9895936,
+      "text": 10395115
+    },
+    "fit_sha256": "d30371fd5c7823506274960c0b206394a49745a17bccc61afc84683dee9179e8",
+    "image_sha256": "fb39d7a0a41183ae9b3846317d2196b030edbc6473ad30e711244b4d21668ef7",
+    "package_abi": "ae6a4ea6cfc68e6f5bf5231462088eca"
+  },
+  "rust_manifest_sha256": "443a65c607d84187366f12ceb838bf10ed1d437111842d8545071d53e2667d46",
+  "rust_minus_c_bytes": {
+    "bss": 0,
+    "data": 64,
+    "end": 0,
+    "fit": 7288,
+    "image": 0,
+    "lzma": 7286,
+    "rodata_start": 0,
+    "text": 24564
+  },
+  "same": {
+    ".config": "9957676a5928b9ad6291ceaa1296f0b54d9b6101c5b46dba03971c1902dc6a26",
+    ".config.set": "3b5dd169b74b5a6420a79da88d5cc8c100e11bc9ebcddbc84b2a4a3051659af2",
+    "Module.symvers": "0b9b9842b2d10fba555d3c58165b5ce056e71c221df1316dfc649fa275348080",
+    "callbacks": {
+      "mtk_ethtool_ops": {
+        "3": "mtk_get_drvinfo",
+        "8": "mtk_get_msglevel",
+        "9": "mtk_set_msglevel",
+        "10": "mtk_nway_reset",
+        "11": "ethtool_op_get_link",
+        "22": "mtk_get_pauseparam",
+        "23": "mtk_set_pauseparam",
+        "25": "mtk_get_strings",
+        "27": "mtk_get_ethtool_stats",
+        "32": "mtk_get_sset_count",
+        "33": "mtk_get_rxnfc",
+        "34": "mtk_set_rxnfc",
+        "55": "mtk_get_eee",
+        "56": "mtk_set_eee",
+        "61": "mtk_get_link_ksettings",
+        "62": "mtk_set_link_ksettings"
+      },
+      "mtk_netdev_ops": {
+        "1": "mtk_uninit",
+        "2": "mtk_open",
+        "3": "mtk_stop",
+        "4": "mtk_start_xmit",
+        "6": "mtk_select_queue",
+        "9": "mtk_set_mac_address",
+        "10": "eth_validate_addr",
+        "12": "mtk_do_ioctl",
+        "17": "mtk_change_mtu",
+        "19": "mtk_tx_timeout",
+        "20": "mtk_get_stats64",
+        "26": "mtk_poll_controller",
+        "42": "mtk_eth_setup_tc",
+        "48": "mtk_fix_features",
+        "49": "mtk_set_features",
+        "75": "mtk_xdp",
+        "76": "mtk_xdp_xmit"
+      },
+      "mtk_phylink_ops": {
+        "1": "mtk_mac_select_pcs",
+        "2": "mtk_mac_prepare",
+        "3": "mtk_mac_config",
+        "4": "mtk_mac_finish",
+        "5": "mtk_mac_link_down",
+        "6": "mtk_mac_link_up"
+      }
+    },
+    "companions": "23a7cea6221d16a062dc216296a9ecb491f7f35e222ff3a072dad5e9d4915d86",
+    "exported_rows": 13969,
+    "image-mt7981b-xiaomi-mi-router-ax3000t.dtb": "21237c9db54d12bda6dbb9b0d1718bf08aa7d0651168fe7d1109b95f490e2a8e",
+    "installed": "a160e41e5f9e843e4b92af503343051cfd592783b587c4737b42984d37d5d68d",
+    "installed_packages": 53,
+    "kbuild_modules": 1141,
+    "kbuild_sha256": "fe6a0ed1b45f502b7763af67d8bf26a8197fd24f78d2a6dfde3234adc72106d9",
+    "module_sets": [
+      "modules=55 unique_imports=1247 bytes=2989344 a3cb35f4641ba8a013d9eaa5de311a4d49d4245dbe6551367e32176ff16653ef",
+      "modules=126 unique_imports=1628 bytes=3966104 65ae20af54031b262dcdb340d7022fc81f9c8a8a8add7ce7fa489734bbc1c3f3"
+    ],
+    "normalized_apks": "apk_metadata 78 d2ec3b5d9704e6bf09f2ad6d7f47ce7ee5f0633c214dff63b471de0834c2d498",
+    "openwrt.config": "4d2fe1f3fee9acb88828cf96c192ab34e89c3fef97cc41dc61a63f7883713d37",
+    "optional_packages": 24,
+    "providers": "stack",
+    "public_kernel": {
+      "image": 13271048,
+      "image_sha256": "a283797697b02dde89c70260c1d0ac350edd1e6360e1c04e2b743a4228f5f0ba",
+      "lzma": 4322558,
+      "lzma_sha256": "cad571722df9e0cd7dbc9cc5432d5dd66f2e3268859aa74ba73ec8e6cf24ed34"
+    },
+    "public_kmods": {
+      "H": {
+        "different": [
+          "mt76-connac-lib.ko",
+          "mt76.ko",
+          "mt7915e.ko"
+        ],
+        "identical": 52
+      },
+      "V": {
+        "different": [
+          "mt76-connac-lib.ko",
+          "mt76.ko",
+          "mt7915e.ko"
+        ],
+        "identical": 52
+      }
+    },
+    "sdk_config": "sdk_config 8ff48edf1af6d91767d3e12e92589bfa977b2df172be5480b3af737b6cb43484 m=1141",
+    "sdk_exports": 13967,
+    "sdk_exports_sha256": "897e10430e15a20d5a305ab4be59621d6f98633a75ddf36f973124f48ddd3f7b",
+    "vdso.so": "3ad90e88213680b4ed59ccf06a72883508b42d9d1f64d47c6df1aa67fb57e925"
+  }
+}

@@ -1,0 +1,18 @@
+PPE #127 WED lease consumer; require the stock public WED ABI.
+
+--- a/tc_fe.c
++++ b/tc_fe.c
+@@ -14 +14 @@
+-#if defined(MTK_WED_ABI) != PPE_WED_GENERATION_ID
++#if defined(MTK_WED_ABI) || PPE_WED_GENERATION_ID || !defined(OWRT_FE_WED_LEASE)
+@@ -311 +310,0 @@
+-#if PPE_WED_GENERATION_ID
+@@ -313,3 +311,0 @@
+-#else
+-	return ret < 0 ? ret : index;
+-#endif
+@@ -320,4 +315,0 @@
+-#if !PPE_WED_GENERATION_ID
+-	if (WARN_ON_ONCE((unsigned int)id >= 3))
+-		return;
+-#endif

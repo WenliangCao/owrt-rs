@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+u64 fe_os_link_mdio_deadline(void);
+bool fe_os_link_mdio_expired(u64 deadline);
+void fe_os_link_resched(void);
+int fe_os_link_mdio_timeout(struct mtk_eth *eth);
+struct mtk_eth *fe_os_link_mdio_eth(struct mii_bus *bus);
+struct device_node *fe_os_link_mdio_node(struct mtk_eth *eth);
+struct mii_bus *fe_os_link_mdio_alloc(struct mtk_eth *eth, struct device_node *node);
+struct mii_bus *fe_os_link_mdio_take_bus(struct mtk_eth *eth);
+void fe_os_link_mdio_lock(struct mtk_eth *eth);
+void fe_os_link_mdio_unlock(struct mtk_eth *eth);
+u32 fe_os_link_mdio_frequency(struct device_node *node);
+int fe_os_link_mdio_bad_frequency(struct mtk_eth *eth);
+u32 fe_os_link_mdio_divider(struct mtk_eth *eth);
+void fe_os_link_mdio_set_divider(struct mtk_eth *eth, u32 divider);
+bool fe_os_link_is_v3(struct mtk_eth *eth);
+struct mtk_mac *fe_os_link_mac(struct net_device *dev);
+struct mtk_eth *fe_os_link_hw(struct mtk_mac *mac);
+bool fe_os_link_resetting(struct mtk_eth *eth);
+void fe_os_link_page_lock(struct mtk_eth *eth);
+void fe_os_link_page_unlock(struct mtk_eth *eth);
+const u8 *fe_os_link_dev_addr(struct net_device *dev);
+u32 fe_os_link_mac_addr_reg(struct mtk_mac *mac, bool high);
+int fe_os_link_mcr_reg(struct mtk_mac *mac);
+struct phylink *fe_os_link_phylink(struct mtk_mac *mac);
+int fe_os_link_dt_address(struct mtk_eth *eth, int index);
+void fe_os_link_random_address(struct mtk_eth *eth, int index);
+bool fe_os_link_is_mtk_dsa(struct net_device *dev);
+struct device_node *fe_os_link_sgmii_node(struct mtk_eth *eth, u32 index);
+void *fe_os_link_sgmii_regmap(struct device_node *node);
+bool fe_os_link_sgmii_swap(struct device_node *node);
+int fe_os_link_ptr_error(const void *p);
+int fe_os_link_sgmii_create(struct mtk_eth *eth, u32 index, struct regmap *map, bool swap);
+void fe_os_link_sgmii_release(struct mtk_eth *eth, u32 index);
+u32 fe_os_link_qtx_profile(struct mtk_eth *eth);
+u32 fe_os_link_qtx_register(struct mtk_eth *eth, u32 index);
+int fe_os_link_dsa_speed(struct notifier_block *n, unsigned long event, void *ptr,
+		       struct mtk_eth **hw, u32 *index, u32 *speed, u32 *mac_speed);
