@@ -27,6 +27,7 @@ pub fn signature() -> Vec<(&'static str, Vec<(&'static str, MsgType)>)> {
 
 /// readstr(): first 127 bytes of the file, trailing whitespace trimmed; ""
 /// when unreadable (a directory opens but fread fails -> "").
+#[allow(dead_code)]
 pub fn readstr(path: &str) -> String {
     let mut buf = [0u8; 127];
     let mut got = 0;
@@ -421,115 +422,286 @@ pub fn leases() -> Vec<Lease> {
 
 // ------------------------------------------------------------ network devices
 
+/// Read at most 127 bytes from a single-attribute sysfs file relative to an
+/// already-open directory fd, trimming trailing ASCII whitespace without heap
+/// allocations when UTF-8.
+fn readstr_at<'a>(
+    dir_fd: Option<rustix::fd::BorrowedFd<'_>>,
+    rel: &std::ffi::CStr,
+    buf: &'a mut [u8; 127],
+) -> std::borrow::Cow<'a, str> {
+    let Some(dir_fd) = dir_fd else {
+        return std::borrow::Cow::Borrowed("");
+    };
+    let Ok(fd) = rustix::fs::openat(
+        dir_fd,
+        rel,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    ) else {
+        return std::borrow::Cow::Borrowed("");
+    };
+    let mut got = loop {
+        match rustix::io::read(&fd, &mut buf[..]) {
+            Ok(n) => break n,
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => return std::borrow::Cow::Borrowed(""),
+        }
+    };
+    while got > 0 && buf[got - 1].is_ascii_whitespace() {
+        got -= 1;
+    }
+    String::from_utf8_lossy(&buf[..got])
+}
+
+fn format_bridge_id<'a>(raw: &[u8; 8], out: &'a mut [u8; 17]) -> &'a str {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out[0] = HEX[(raw[0] >> 4) as usize];
+    out[1] = HEX[(raw[0] & 0x0f) as usize];
+    out[2] = HEX[(raw[1] >> 4) as usize];
+    out[3] = HEX[(raw[1] & 0x0f) as usize];
+    out[4] = b'.';
+    for i in 0..6 {
+        let b = raw[2 + i];
+        out[5 + i * 2] = HEX[(b >> 4) as usize];
+        out[5 + i * 2 + 1] = HEX[(b & 0x0f) as usize];
+    }
+    std::str::from_utf8(&out[..17]).unwrap_or("")
+}
+
 /// rpc_luci_parse_network_device_sys
-fn network_device(b: &mut BlobBuf, name: &str, ifaddr: &[rtnl::IfAddr]) {
-    let sys = |f: &str| format!("/sys/class/net/{name}/{f}");
+fn network_device(
+    b: &mut BlobBuf,
+    net_fd: Option<rustix::fd::BorrowedFd<'_>>,
+    name: &str,
+    links: &[rtnl::LinkInfo],
+    addrs: &[rtnl::NetAddr],
+) {
+    let ll = links.iter().find(|l| l.name == name);
+    let is_loopback = ll.is_some_and(|l| l.hatype == 772);
+    let dev_fd = if is_loopback {
+        None
+    } else {
+        net_fd.and_then(|nfd| {
+            rustix::fs::openat(
+                nfd,
+                name,
+                rustix::fs::OFlags::RDONLY
+                    | rustix::fs::OFlags::DIRECTORY
+                    | rustix::fs::OFlags::CLOEXEC,
+                rustix::fs::Mode::empty(),
+            )
+            .ok()
+        })
+    };
+    let dfd = dev_fd.as_ref().map(rustix::fd::AsFd::as_fd);
+    let mut sbuf = [0u8; 127];
+
     let o = b.msg_open_table(name);
     b.msg_string("name", name);
-    if let Ok(rd) = fs::read_dir(sys("brif")) {
-        b.msg_bool("bridge", true);
-        let a = b.msg_open_array("ports");
-        for e in rd.flatten() {
-            b.msg_string("", &e.file_name().to_string_lossy());
-        }
-        b.msg_close(a);
-        b.msg_string("id", &readstr(&sys("bridge/bridge_id")));
-        b.msg_bool("stp", readstr(&sys("bridge/stp_state")) != "0");
-    }
-    if let Ok(link) = fs::read_link(sys("master")) {
-        let base = link
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        b.msg_string("master", &base);
-    }
-    b.msg_bool("wireless", !readstr(&sys("phy80211/index")).is_empty());
-    let op = readstr(&sys("operstate"));
-    b.msg_bool("up", op == "up" || op == "unknown");
-    let n = atoi(&readstr(&sys("mtu")));
-    if n > 0 {
-        b.msg_u32("mtu", n as u32);
-    }
-    let n = atoi(&readstr(&sys("tx_queue_len")));
-    if n > 0 {
-        b.msg_u32("qlen", n as u32);
-    }
-    // second "master" read via fopen() of the symlinked directory yields ""
-    let uevent = readstr(&sys("uevent"));
-    match uevent.find("DEVTYPE=") {
-        Some(pos) => {
-            let rest = &uevent[pos + 8..];
-            let end = rest.find('\n').unwrap_or(rest.len());
-            b.msg_string("devtype", &rest[..end]);
+
+    match ll {
+        Some(l) if l.kind == rtnl::LinkKind::Bridge => {
+            b.msg_bool("bridge", true);
+            let a = b.msg_open_array("ports");
+            for port in links.iter().filter(|p| p.master == Some(l.ifindex)) {
+                b.msg_string("", &port.name);
+            }
+            b.msg_close(a);
+            match &l.bridge_id {
+                Some(raw) => {
+                    let mut idbuf = [0u8; 17];
+                    b.msg_string("id", format_bridge_id(raw, &mut idbuf));
+                }
+                None => {
+                    let id = readstr_at(dfd, c"bridge/bridge_id", &mut sbuf);
+                    b.msg_string("id", &id);
+                }
+            }
+            let stp = match l.bridge_stp {
+                Some(v) => v != 0,
+                None => readstr_at(dfd, c"bridge/stp_state", &mut sbuf) != "0",
+            };
+            b.msg_bool("stp", stp);
         }
         None => {
+            if let Ok(rd) = fs::read_dir(format!("/sys/class/net/{name}/brif")) {
+                b.msg_bool("bridge", true);
+                let a = b.msg_open_array("ports");
+                for e in rd.flatten() {
+                    b.msg_string("", &e.file_name().to_string_lossy());
+                }
+                b.msg_close(a);
+                let id = readstr_at(dfd, c"bridge/bridge_id", &mut sbuf);
+                b.msg_string("id", &id);
+                let stp = readstr_at(dfd, c"bridge/stp_state", &mut sbuf);
+                b.msg_bool("stp", stp != "0");
+            }
+        }
+        _ => {}
+    }
+
+    match ll.and_then(|l| l.master) {
+        Some(master_idx) => {
+            if let Some(parent) = links.iter().find(|l| l.ifindex == master_idx) {
+                b.msg_string("master", &parent.name);
+            } else if let Ok(link) = fs::read_link(format!("/sys/class/net/{name}/master")) {
+                let base = link
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                b.msg_string("master", &base);
+            }
+        }
+        None if ll.is_none() => {
+            if let Ok(link) = fs::read_link(format!("/sys/class/net/{name}/master")) {
+                let base = link
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                b.msg_string("master", &base);
+            }
+        }
+        None => {}
+    }
+
+    let wireless = match ll {
+        Some(l) if is_loopback || l.kind != rtnl::LinkKind::Unknown => false,
+        _ => !readstr_at(dfd, c"phy80211/index", &mut sbuf).is_empty(),
+    };
+    b.msg_bool("wireless", wireless);
+
+    let up = match ll.and_then(|l| l.operstate) {
+        Some(op) => op == 6 || op == 0,
+        None => {
+            let op = readstr_at(dfd, c"operstate", &mut sbuf);
+            op == "up" || op == "unknown"
+        }
+    };
+    b.msg_bool("up", up);
+
+    let mtu = match ll.and_then(|l| l.mtu) {
+        Some(m) => m as i32,
+        None => atoi(&readstr_at(dfd, c"mtu", &mut sbuf)),
+    };
+    if mtu > 0 {
+        b.msg_u32("mtu", mtu as u32);
+    }
+
+    let qlen = match ll.and_then(|l| l.txqlen) {
+        Some(q) => q as i32,
+        None => atoi(&readstr_at(dfd, c"tx_queue_len", &mut sbuf)),
+    };
+    if qlen > 0 {
+        b.msg_u32("qlen", qlen as u32);
+    }
+
+    // second "master" read via fopen() of the symlinked directory yields ""
+    match ll.map(|l| l.kind) {
+        Some(rtnl::LinkKind::Bridge) => {
+            b.msg_string("devtype", "bridge");
+        }
+        Some(rtnl::LinkKind::Vlan) => {
+            b.msg_string("devtype", "vlan");
+        }
+        Some(rtnl::LinkKind::Veth) => {
             b.msg_string("devtype", "ethernet");
         }
+        _ if is_loopback => {
+            b.msg_string("devtype", "ethernet");
+        }
+        _ => {
+            let uevent = readstr_at(dfd, c"uevent", &mut sbuf);
+            match uevent.find("DEVTYPE=") {
+                Some(pos) => {
+                    let rest = &uevent[pos + 8..];
+                    let end = rest.find('\n').unwrap_or(rest.len());
+                    b.msg_string("devtype", &rest[..end]);
+                }
+                None => {
+                    b.msg_string("devtype", "ethernet");
+                }
+            }
+        }
     }
+
     let mut ifa_flags: u32 = 0;
+    let mut ipbuf = [0u8; 46];
     for af in [rtnl::AF_INET, rtnl::AF_INET6] {
         let a = b.msg_open_array(if af == rtnl::AF_INET {
             "ipaddrs"
         } else {
             "ip6addrs"
         });
-        for ifa in ifaddr.iter().filter(|i| i.family == af && i.name == name) {
+        for ifa in addrs.iter().filter(|i| i.family == af && i.name == name) {
             let t = b.msg_open_table("");
-            b.msg_string("address", &rtnl::ntop(af, &ifa.addr));
-            b.msg_string(
-                "netmask",
-                &ifa.netmask
-                    .as_deref()
-                    .map(|m| rtnl::ntop(af, m))
-                    .unwrap_or_default(),
-            );
+            let alen = ifa.addr_len as usize;
+            b.msg_string("address", rtnl::ntop_buf(af, &ifa.addr[..alen], &mut ipbuf));
+            let (mask, mlen) = rtnl::gen_netmask_buf(af, ifa.prefix);
+            b.msg_string("netmask", rtnl::ntop_buf(af, &mask[..mlen], &mut ipbuf));
             if let (Some(dst), true) = (&ifa.dst, ifa.flags & rtnl::IFF_POINTOPOINT != 0) {
-                b.msg_string("remote", &rtnl::ntop(af, dst));
+                b.msg_string("remote", rtnl::ntop_buf(af, &dst[..alen], &mut ipbuf));
             } else if let (Some(bc), true) = (&ifa.broadcast, ifa.flags & rtnl::IFF_BROADCAST != 0)
             {
-                b.msg_string("broadcast", &rtnl::ntop(af, bc));
+                b.msg_string("broadcast", rtnl::ntop_buf(af, &bc[..alen], &mut ipbuf));
             }
             b.msg_close(t);
             ifa_flags |= ifa.flags;
         }
         b.msg_close(a);
     }
-    if let Some(ll) = ifaddr
-        .iter()
-        .find(|i| i.family == rtnl::AF_PACKET && i.name == name)
-    {
+
+    if let Some(ll) = ll {
         if ll.hatype == 1 {
-            b.msg_string("mac", &rtnl::ea2str(&ll.addr));
+            let mut macbuf = [0u8; 17];
+            let mac = if ll.has_addr {
+                rtnl::ea2str_buf(&ll.addr, &mut macbuf)
+            } else {
+                rtnl::ea2str_buf(&[], &mut macbuf)
+            };
+            b.msg_string("mac", mac);
         }
         b.msg_u32("type", ll.hatype as u32);
         b.msg_u32("ifindex", ll.ifindex as u32);
         ifa_flags |= ll.flags;
-        let n = atoi(&readstr(&sys("iflink")));
-        if n != ll.ifindex {
-            if let Some(parent) = ifaddr
-                .iter()
-                .find(|i| i.family == rtnl::AF_PACKET && i.ifindex == n)
-            {
+        let iflink = ll.iflink.unwrap_or(ll.ifindex);
+        if iflink != ll.ifindex {
+            if let Some(parent) = links.iter().find(|l| l.ifindex == iflink) {
                 b.msg_string("parent", &parent.name);
             }
         }
     }
+
     let t = b.msg_open_table("stats");
-    for st in [
-        "rx_bytes",
-        "tx_bytes",
-        "tx_errors",
-        "rx_errors",
-        "tx_packets",
-        "rx_packets",
-        "multicast",
-        "collisions",
-        "rx_dropped",
-        "tx_dropped",
-    ] {
-        b.msg_u64(st, strtoull10(&readstr(&sys(&format!("statistics/{st}")))));
+    if let Some(st) = ll.and_then(|l| l.stats64) {
+        b.msg_u64("rx_bytes", st[2]);
+        b.msg_u64("tx_bytes", st[3]);
+        b.msg_u64("tx_errors", st[5]);
+        b.msg_u64("rx_errors", st[4]);
+        b.msg_u64("tx_packets", st[1]);
+        b.msg_u64("rx_packets", st[0]);
+        b.msg_u64("multicast", st[8]);
+        b.msg_u64("collisions", st[9]);
+        b.msg_u64("rx_dropped", st[6]);
+        b.msg_u64("tx_dropped", st[7]);
+    } else {
+        for (key, rel) in [
+            ("rx_bytes", c"statistics/rx_bytes"),
+            ("tx_bytes", c"statistics/tx_bytes"),
+            ("tx_errors", c"statistics/tx_errors"),
+            ("rx_errors", c"statistics/rx_errors"),
+            ("tx_packets", c"statistics/tx_packets"),
+            ("rx_packets", c"statistics/rx_packets"),
+            ("multicast", c"statistics/multicast"),
+            ("collisions", c"statistics/collisions"),
+            ("rx_dropped", c"statistics/rx_dropped"),
+            ("tx_dropped", c"statistics/tx_dropped"),
+        ] {
+            b.msg_u64(key, strtoull10(&readstr_at(dfd, rel, &mut sbuf)));
+        }
     }
     b.msg_close(t);
+
     let t = b.msg_open_table("flags");
     b.msg_bool("up", ifa_flags & rtnl::IFF_UP != 0);
     b.msg_bool("broadcast", ifa_flags & rtnl::IFF_BROADCAST != 0);
@@ -539,39 +711,66 @@ fn network_device(b: &mut BlobBuf, name: &str, ifaddr: &[rtnl::IfAddr]) {
     b.msg_bool("multicast", ifa_flags & rtnl::IFF_MULTICAST != 0);
     b.msg_bool("pointtopoint", ifa_flags & rtnl::IFF_POINTOPOINT != 0);
     b.msg_close(t);
+
     let t = b.msg_open_table("link");
-    let p = readstr(&sys("speed"));
-    if !p.is_empty() {
-        b.msg_u32("speed", atoi(&p) as u32);
+    if !is_loopback {
+        let p = readstr_at(dfd, c"speed", &mut sbuf);
+        if !p.is_empty() {
+            b.msg_u32("speed", atoi(&p) as u32);
+        }
+        let p = readstr_at(dfd, c"duplex", &mut sbuf);
+        if !p.is_empty() {
+            b.msg_string("duplex", &p);
+        }
     }
-    let p = readstr(&sys("duplex"));
-    if !p.is_empty() {
-        b.msg_string("duplex", &p);
-    }
-    b.msg_bool("carrier", atoi(&readstr(&sys("carrier"))) == 1);
-    b.msg_u32("changes", atoi(&readstr(&sys("carrier_changes"))) as u32);
-    b.msg_u32("up_count", atoi(&readstr(&sys("carrier_up_count"))) as u32);
-    b.msg_u32(
-        "down_count",
-        atoi(&readstr(&sys("carrier_down_count"))) as u32,
-    );
+    let carrier = match ll.and_then(|l| l.carrier.map(|c| (l.flags, c))) {
+        Some((flags, c)) => (flags & rtnl::IFF_UP != 0) && c == 1,
+        None => atoi(&readstr_at(dfd, c"carrier", &mut sbuf)) == 1,
+    };
+    b.msg_bool("carrier", carrier);
+    let changes = match ll.and_then(|l| l.carrier_changes) {
+        Some(v) => v,
+        None => atoi(&readstr_at(dfd, c"carrier_changes", &mut sbuf)) as u32,
+    };
+    b.msg_u32("changes", changes);
+    let up_count = match ll.and_then(|l| l.carrier_up_count) {
+        Some(v) => v,
+        None => atoi(&readstr_at(dfd, c"carrier_up_count", &mut sbuf)) as u32,
+    };
+    b.msg_u32("up_count", up_count);
+    let down_count = match ll.and_then(|l| l.carrier_down_count) {
+        Some(v) => v,
+        None => atoi(&readstr_at(dfd, c"carrier_down_count", &mut sbuf)) as u32,
+    };
+    b.msg_u32("down_count", down_count);
     b.msg_close(t);
     b.msg_close(o);
 }
 
 pub fn get_network_devices() -> Reply {
-    let mut b = BlobBuf::new();
-    if let Ok(rd) = fs::read_dir("/sys/class/net") {
-        let ifaddr = rtnl::getifaddrs().unwrap_or_default();
-        for e in rd.flatten() {
-            let ft = e.file_type().ok();
-            if ft.is_some_and(|t| t.is_dir() || t.is_file()) {
-                continue;
-            }
-            network_device(&mut b, &e.file_name().to_string_lossy(), &ifaddr);
+    let Ok(net_dir) = rustix::fs::open(
+        "/sys/class/net",
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    ) else {
+        return Reply::blob(0, BlobBuf::new());
+    };
+    let (links, addrs) = rtnl::get_network_state().unwrap_or_default();
+    let cap = links.len().saturating_mul(1152).max(1024);
+    let mut b = BlobBuf::with_capacity(cap);
+    let net_fd = rustix::fd::AsFd::as_fd(&net_dir);
+    let mut dirent_buf = [std::mem::MaybeUninit::uninit(); 4096];
+    let mut raw_dir = rustix::fs::RawDir::new(&net_dir, &mut dirent_buf);
+    while let Some(entry) = raw_dir.next() {
+        let Ok(entry) = entry else { continue };
+        let ft = entry.file_type();
+        if ft == rustix::fs::FileType::Directory || ft == rustix::fs::FileType::RegularFile {
+            continue;
         }
+        let name = String::from_utf8_lossy(entry.file_name().to_bytes());
+        network_device(&mut b, Some(net_fd), &name, &links, &addrs);
     }
-    Reply::one(0, b.into_payload())
+    Reply::blob(0, b)
 }
 
 // ------------------------------------------------------------ host hints
@@ -1126,5 +1325,95 @@ mod tests {
                 (10, [10, 0, 0, 1])
             ]
         );
+    }
+
+    #[test]
+    fn network_devices_match_sysfs_fields() {
+        let reply = get_network_devices();
+        assert_eq!(reply.code, 0);
+        let payload = reply.data.single().expect("single reply blob");
+        let mut seen = 0usize;
+        for dev in blob::fields(payload) {
+            let name = dev.name;
+            let sys = |f: &str| format!("/sys/class/net/{name}/{f}");
+            let mut got_up = None;
+            let mut got_mtu = None;
+            let mut got_qlen = None;
+            let mut got_devtype = None;
+            let mut got_bridge = false;
+            let mut got_id = None;
+            let mut got_stp = None;
+            let mut got_ports: Vec<String> = Vec::new();
+            let mut got_stats_count = 0usize;
+            for f in dev.children() {
+                match f.name {
+                    "up" => got_up = f.as_bool(),
+                    "mtu" => got_mtu = f.as_u32(),
+                    "qlen" => got_qlen = f.as_u32(),
+                    "devtype" => got_devtype = f.as_str().map(str::to_owned),
+                    "bridge" => got_bridge = f.as_bool().unwrap_or(false),
+                    "id" => got_id = f.as_str().map(str::to_owned),
+                    "stp" => got_stp = f.as_bool(),
+                    "ports" => {
+                        for p in f.children() {
+                            if let Some(s) = p.as_str() {
+                                got_ports.push(s.to_owned());
+                            }
+                        }
+                    }
+                    "stats" => got_stats_count = f.children().count(),
+                    _ => {}
+                }
+            }
+            let op = readstr(&sys("operstate"));
+            assert_eq!(got_up, Some(op == "up" || op == "unknown"), "up for {name}");
+            let mtu = atoi(&readstr(&sys("mtu")));
+            assert_eq!(got_mtu, (mtu > 0).then_some(mtu as u32), "mtu for {name}");
+            let qlen = atoi(&readstr(&sys("tx_queue_len")));
+            assert_eq!(
+                got_qlen,
+                (qlen > 0).then_some(qlen as u32),
+                "qlen for {name}"
+            );
+            let uevent = readstr(&sys("uevent"));
+            let exp_devtype = match uevent.find("DEVTYPE=") {
+                Some(pos) => {
+                    let rest = &uevent[pos + 8..];
+                    let end = rest.find('\n').unwrap_or(rest.len());
+                    rest[..end].to_owned()
+                }
+                None => "ethernet".to_owned(),
+            };
+            assert_eq!(
+                got_devtype.as_deref(),
+                Some(exp_devtype.as_str()),
+                "devtype for {name}"
+            );
+            if let Ok(rd) = fs::read_dir(sys("brif")) {
+                assert!(got_bridge, "bridge flag for {name}");
+                let mut exp_ports: Vec<String> = rd
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect();
+                exp_ports.sort();
+                got_ports.sort();
+                assert_eq!(got_ports, exp_ports, "ports for {name}");
+                assert_eq!(
+                    got_id.as_deref(),
+                    Some(readstr(&sys("bridge/bridge_id")).as_str()),
+                    "bridge_id for {name}"
+                );
+                assert_eq!(
+                    got_stp,
+                    Some(readstr(&sys("bridge/stp_state")) != "0"),
+                    "stp for {name}"
+                );
+            } else {
+                assert!(!got_bridge, "non-bridge {name}");
+            }
+            assert_eq!(got_stats_count, 10, "stats count for {name}");
+            seen += 1;
+        }
+        assert!(seen >= 1, "expected at least loopback interface");
     }
 }

@@ -44,8 +44,15 @@ impl std::fmt::Debug for RawField {
 pub struct Acl {
     pub object: Vec<u8>,
     pub function: String,
-    /// avl key: object up to the first `*?[` (uh_id_len)
-    pub key: Vec<u8>,
+    /// avl key length: prefix of `object` up to the first `*?[` or NUL (uh_id_len)
+    key_len: usize,
+}
+
+impl Acl {
+    #[inline]
+    pub fn key(&self) -> &[u8] {
+        &self.object[..self.key_len]
+    }
 }
 
 #[derive(Clone)]
@@ -118,26 +125,30 @@ impl Session {
             return status::INVALID_ARGUMENT;
         };
         // C stores the object as a C string, so the key ends at a NUL as well.
-        let end = object
+        let key_len = object
             .iter()
             .position(|c| matches!(c, b'*' | b'?' | b'[' | 0))
             .unwrap_or(object.len());
-        let key = object[..end].to_vec();
-        let list = self.acls.entry(scope.to_owned()).or_default();
-        if list
+        let key = &object[..key_len];
+        if !self.acls.contains_key(scope) {
+            self.acls.insert(scope.to_owned(), Vec::new());
+        }
+        let list = self.acls.get_mut(scope).unwrap();
+        let start = list.partition_point(|a| a.key() < key);
+        let end = start + list[start..].partition_point(|a| a.key() == key);
+        if list[start..end]
             .iter()
             .any(|a| a.object == object && a.function == function)
         {
             return 0;
         }
         // insert after the last entry whose key <= new key (avl dup order)
-        let pos = list.iter().rposition(|a| a.key <= key).map_or(0, |i| i + 1);
         list.insert(
-            pos,
+            end,
             Acl {
                 object: object.to_owned(),
                 function: function.to_owned(),
-                key,
+                key_len,
             },
         );
         0
@@ -158,7 +169,20 @@ impl Session {
             }
             (Some(object), function) => {
                 let function = function.unwrap_or("");
-                list.retain(|a| !(a.object == object && a.function == function));
+                let key_len = object
+                    .iter()
+                    .position(|c| matches!(c, b'*' | b'?' | b'[' | 0))
+                    .unwrap_or(object.len());
+                let key = &object[..key_len];
+                let start = list.partition_point(|a| a.key() < key);
+                let end = start + list[start..].partition_point(|a| a.key() == key);
+                let mut i = end;
+                while i > start {
+                    i -= 1;
+                    if list[i].object == object && list[i].function == function {
+                        list.remove(i);
+                    }
+                }
                 if list.is_empty() {
                     self.acls.remove(scope);
                 }
@@ -182,19 +206,20 @@ impl Session {
         // Small scopes benefit from a simple scan, including the usual single
         // wildcard grant. Larger scopes are already sorted by literal prefix.
         if list.len() <= 8 {
-            return list.iter().any(|a| obj.starts_with(&a.key) && matches(a));
+            return list.iter().any(|a| obj.starts_with(a.key()) && matches(a));
         }
         // A leading wildcard or first literal match was already cheap in the
         // forward scan. Preserve it before searching the remaining key ranges.
         let first = &list[0];
-        if obj.starts_with(&first.key) && matches(first) {
+        if obj.starts_with(first.key()) && matches(first) {
             return true;
         }
         let list = &list[1..];
-        let mut end = list.partition_point(|a| a.key.as_slice() <= obj);
+        let mut end = list.partition_point(|a| a.key() <= obj);
         while end != 0 {
             let acl = &list[end - 1];
-            if obj.starts_with(&acl.key) {
+            let akey = acl.key();
+            if obj.starts_with(akey) {
                 if matches(acl) {
                     return true;
                 }
@@ -204,8 +229,8 @@ impl Session {
                 // first differing byte: all longer prefixes sort after acl.
                 // Jump over that whole unrelated key range, keeping equal
                 // prefix keys (and the empty wildcard prefix) in consideration.
-                let common = acl.key.iter().zip(obj).take_while(|(a, b)| a == b).count();
-                end = list[..end - 1].partition_point(|a| a.key.as_slice() <= &obj[..common]);
+                let common = akey.iter().zip(obj).take_while(|(a, b)| a == b).count();
+                end = list[..end - 1].partition_point(|a| a.key() <= &obj[..common]);
             }
         }
         false
@@ -213,6 +238,12 @@ impl Session {
 
     /// rpc_session_set: same-named value is replaced; the value keeps its type.
     pub fn set(&mut self, f: &Field) {
+        if let Some(existing) = self.data.get_mut(f.name) {
+            existing.ty = f.ty;
+            existing.data.clear();
+            existing.data.extend_from_slice(f.data);
+            return;
+        }
         self.data.insert(
             f.name.to_owned(),
             RawField {
@@ -858,21 +889,21 @@ pub fn call(store: &mut Store, method: &str, raw: &[u8]) -> Reply {
             let Some(sid) = arg_sid(raw) else {
                 return err(status::INVALID_ARGUMENT);
             };
-            let scope = arg_str(raw, "scope").unwrap_or("ubus").to_owned();
-            let objects = arg(raw, "objects", MsgType::Array).map(|f| f.data.to_vec());
+            let scope = arg_str(raw, "scope").unwrap_or("ubus");
+            let objects = arg(raw, "objects", MsgType::Array).map(|f| f.data);
             let grant = method == "grant";
             let Some(ses) = store.get(sid) else {
                 return err(status::NOT_FOUND);
             };
             let Some(objects) = objects else {
                 let rc = if grant {
-                    ses.grant(&scope, None, None)
+                    ses.grant(scope, None, None)
                 } else {
-                    ses.revoke(&scope, None, None)
+                    ses.revoke(scope, None, None)
                 };
                 return err(rc);
             };
-            for pair in blob::fields(&objects) {
+            for pair in blob::fields(objects) {
                 if pair.ty != MsgType::Array as u32 {
                     continue;
                 }
@@ -884,9 +915,9 @@ pub fn call(store: &mut Store, method: &str, raw: &[u8]) -> Reply {
                 let function = strings.next().and_then(|s| s.as_str());
                 if let (Some(o), Some(f)) = (object, function) {
                     if grant {
-                        ses.grant_bytes(&scope, Some(o), Some(f));
+                        ses.grant_bytes(scope, Some(o), Some(f));
                     } else {
-                        ses.revoke_bytes(&scope, Some(o), Some(f));
+                        ses.revoke_bytes(scope, Some(o), Some(f));
                     }
                 }
             }
@@ -958,7 +989,17 @@ pub fn call(store: &mut Store, method: &str, raw: &[u8]) -> Reply {
             let Some(ses) = store.get(sid) else {
                 return err(status::NOT_FOUND);
             };
-            let mut b = BlobBuf::new();
+            let cap = match keys {
+                Some(k) => (k.len().saturating_mul(12)).clamp(256, 64 * 1024),
+                None => ses
+                    .data
+                    .iter()
+                    .map(|(k, v)| 16 + k.len() + v.data.len())
+                    .sum::<usize>()
+                    .saturating_add(32)
+                    .clamp(64, 64 * 1024),
+            };
+            let mut b = BlobBuf::with_capacity(cap);
             let c = b.msg_open_table("values");
             match keys {
                 Some(keys) => {
@@ -975,7 +1016,7 @@ pub fn call(store: &mut Store, method: &str, raw: &[u8]) -> Reply {
                 None => ses.dump_data(&mut b),
             }
             b.msg_close(c);
-            Reply::one(0, b.into_payload())
+            Reply::blob(0, b)
         }
         "unset" => {
             let Some(sid) = arg_sid(raw) else {
@@ -1403,7 +1444,7 @@ mod tests {
             let function = functions[next() % functions.len()];
             session.grant_bytes("ubus", Some(&object), Some(function));
             let list = &session.acls["ubus"];
-            assert!(list.windows(2).all(|a| a[0].key <= a[1].key));
+            assert!(list.windows(2).all(|a| a[0].key() <= a[1].key()));
             for _ in 0..128 {
                 let len = next() % 14;
                 let object: Vec<u8> = (0..len)
@@ -1411,7 +1452,7 @@ mod tests {
                     .collect();
                 let function = functions[next() % functions.len()];
                 let linear = list.iter().any(|a| {
-                    object.starts_with(&a.key)
+                    object.starts_with(a.key())
                         && fnmatch(&a.object, &object)
                         && fnmatch(a.function.as_bytes(), function.as_bytes())
                 });

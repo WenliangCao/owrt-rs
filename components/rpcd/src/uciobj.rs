@@ -7,7 +7,7 @@ use crate::session::{arg, arg_sid, arg_str, Reply};
 use crate::Ctx;
 use owrt_ubus::blob::{self, Field, MsgType};
 use owrt_ubus::{status, BlobBuf, Connection};
-use owrt_uci::model::{LOOKUP_COMPLETE, LOOKUP_EXTENDED};
+use owrt_uci::model::LOOKUP_EXTENDED;
 use owrt_uci::{delta, file, ops, Cmd, Context, Error, OptionValue, Ptr};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -199,6 +199,11 @@ fn uci_error(error: Option<Error>) -> i32 {
 
 /// rpc_uci_replace_savedir: drop every delta path, then uci_set_savedir(path).
 fn replace_savedir(ctx: &mut Context, path: Option<&str>) {
+    if let Some(p) = path {
+        if ctx.savedir == p && ctx.delta_path.len() == 1 && ctx.delta_path[0] == p {
+            return;
+        }
+    }
     ctx.delta_path.clear();
     if let Some(p) = path {
         delta::set_savedir(ctx, p);
@@ -409,57 +414,60 @@ fn get_common(rctx: &Ctx, raw: &[u8], use_state: bool) -> Reply {
         return code(status::INVALID_ARGUMENT);
     };
     let sid = arg_sid(raw);
-    let mut ctx = Context::new();
-    if !read_access(rctx, &mut ctx, sid, config) {
-        return code(status::PERMISSION_DENIED);
+    if let Some(sid) = sid {
+        if !rctx
+            .sessions
+            .borrow_mut()
+            .access(sid, "uci", config, "read")
+        {
+            return code(status::PERMISSION_DENIED);
+        }
     }
-    let mut ptr = Ptr {
-        package: Some(config.to_owned()),
-        ..Ptr::default()
-    };
+    let mut ctx = Context::new();
+    set_savedir(&mut ctx, &rctx.sessions.borrow(), sid);
     if use_state {
         delta::set_savedir(&mut ctx, "/var/state");
     }
-    let Ok(pidx) = tr!(
+    let section = arg_str(raw, "section");
+    let option = section.and_then(|_| arg_str(raw, "option"));
+    let Ok(mut result) = tr!(
         ctx,
-        file::load_cached(&mut ctx, config, &mut rctx.uci_read_cache.borrow_mut())
+        file::visit_cached(
+            &mut ctx,
+            config,
+            &mut rctx.uci_read_cache.borrow_mut(),
+            |p| {
+                let Ok(Some((sidx, oidx))) = ops::lookup_in_package(p, section, option) else {
+                    return Reply::empty(0);
+                };
+                let (ty, matches) = if sidx.is_none() {
+                    (
+                        arg_str(raw, "type"),
+                        field_data(raw, "match", MsgType::Table),
+                    )
+                } else {
+                    (None, None)
+                };
+                let capacity = if sidx.is_none() && ty.is_none() && matches.is_none() {
+                    package_reply_capacity(p)
+                } else {
+                    256
+                };
+                let mut b = BlobBuf::with_capacity(capacity);
+                match (sidx, oidx) {
+                    (None, _) => dump_package(&mut b, p, "values", ty, matches),
+                    (Some(s), None) => dump_section(&mut b, &p.sections[s], "values", -1),
+                    (Some(s), Some(o)) => {
+                        dump_option(&mut b, &p.sections[s].options[o].value, "value")
+                    }
+                }
+                Reply::blob(0, b)
+            },
+        )
     ) else {
         return code(uci_status(&ctx));
     };
-    if let Some(section) = arg_str(raw, "section") {
-        ptr.section = Some(section.to_owned());
-        if let Some(option) = arg_str(raw, "option") {
-            ptr.option = Some(option.to_owned());
-        }
-    }
-    let mut result = Reply::empty(0);
-    if lookup(&mut ctx, &mut ptr).is_ok() && ptr.flags & LOOKUP_COMPLETE != 0 {
-        let p = &ctx.root[pidx];
-        let (ty, matches) = if ptr.s.is_none() {
-            (
-                arg_str(raw, "type"),
-                field_data(raw, "match", MsgType::Table),
-            )
-        } else {
-            (None, None)
-        };
-        let capacity = if ptr.s.is_none() && ty.is_none() && matches.is_none() {
-            package_reply_capacity(p)
-        } else {
-            256
-        };
-        let mut b = BlobBuf::with_capacity(capacity);
-        match (ptr.s, ptr.o) {
-            (None, _) => dump_package(&mut b, p, "values", ty, matches),
-            (Some(s), None) => dump_section(&mut b, &p.sections[s], "values", -1),
-            (Some(s), Some(o)) => dump_option(&mut b, &p.sections[s].options[o].value, "value"),
-        }
-        result = Reply::blob(0, b);
-    }
     // out: uci_unload resets the cursor error before rpc_uci_status()
-    rctx.uci_read_cache
-        .borrow_mut()
-        .recycle(ctx.root.remove(pidx));
     ctx.err = None;
     result.code = uci_status(&ctx);
     result
