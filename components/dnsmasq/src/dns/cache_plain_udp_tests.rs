@@ -866,3 +866,211 @@ fn plain_local_rule_matching_preserves_boundaries_wildcards_and_binary_fallback(
         reject_unchanged(&mut cache, counters, &mut local, &query(&owner, 1), 101);
     }
 }
+
+fn fast_in_place_answer(
+    cache: &mut Cache,
+    query: &[u8],
+    local: &mut LocalDnsService,
+    now: i64,
+) -> Option<Vec<u8>> {
+    let mut packet = vec![0xa5; query.len().max(1232)];
+    packet[..query.len()].copy_from_slice(query);
+    let before = packet.clone();
+    let length =
+        CacheContext::try_fast_udp_in_place(cache, &mut packet, query.len(), local, now, None)
+            .map(|(len, _)| len);
+    match length {
+        Some(length) => {
+            assert!(packet[length..].iter().all(|&byte| byte == 0xa5));
+            packet.truncate(length);
+            Some(packet)
+        }
+        None => {
+            assert_eq!(packet, before, "fast fallback changed packet bytes");
+            None
+        }
+    }
+}
+
+fn edns_query(
+    owner: &Name,
+    rrtype: u16,
+    flags: u16,
+    udp_size: u16,
+    opt_ttl: u32,
+    rdata: &[u8],
+) -> Vec<u8> {
+    let mut writer = PacketWriter::new(0x4321, flags, 1232).unwrap();
+    writer.question(owner, rrtype, 1).unwrap();
+    let mut packet = writer.finish();
+    packet[10..12].copy_from_slice(&1u16.to_be_bytes());
+    packet.extend_from_slice(&[0, 0, 41]);
+    packet.extend_from_slice(&udp_size.to_be_bytes());
+    packet.extend_from_slice(&opt_ttl.to_be_bytes());
+    packet.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+    packet.extend_from_slice(rdata);
+    packet
+}
+
+#[test]
+fn fast_in_place_handles_edns0_ad_cd_cookie_and_multi_rrset_round_robin() {
+    let owner = name("Multi.Example");
+    for rrtype in [1u16, 28] {
+        for round_robin in [true, false] {
+            let mut reference = Cache::new(16, Policy::default());
+            let mut counters = CacheCounters::default();
+            reference.start_insert();
+            for last in 1..=4u8 {
+                reference
+                    .insert_counted(address(owner.clone(), rrtype, last), 100, 60, &mut counters)
+                    .unwrap();
+            }
+            reference
+                .insert_counted(
+                    address(owner.clone(), if rrtype == 1 { 28 } else { 1 }, 99),
+                    100,
+                    60,
+                    &mut counters,
+                )
+                .unwrap();
+            assert!(reference.commit_counted(&mut counters));
+            insert(
+                &mut reference,
+                &mut counters,
+                address(name("other.test"), 1, 5),
+            );
+            let mut actual = reference.snapshot();
+
+            let mut ref_local = LocalDnsService::new(DnsConfig::default(), Hosts::new(), 60, 1232);
+            Arc::make_mut(&mut ref_local.config).no_round_robin = !round_robin;
+            let mut act_local =
+                LocalDnsService::new((*ref_local.config).clone(), Hosts::new(), 60, 1232);
+
+            let cookie = [0, 10, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8];
+            let queries = [
+                query(&owner, rrtype),
+                edns_query(&owner, rrtype, 0x0100, 1232, 0, &[]),
+                edns_query(&owner, rrtype, 0x0120, 4096, 0, &[]),
+                edns_query(&owner, rrtype, 0x0110, 1232, 0, &cookie),
+                edns_query(&owner, rrtype, 0x0130, 512, 0, &cookie),
+            ];
+            for pkt in &queries {
+                let expected = general(&mut reference, &mut ref_local, pkt, 101).unwrap();
+                let got = fast_in_place_answer(&mut actual, pkt, &mut act_local, 101)
+                    .expect("eligible EDNS0/multi-RRset hit must use fast path");
+                assert_eq!(expected, QueryResult::Cached(got));
+                assert_eq!(entries(&actual), entries(&reference));
+                assert_eq!(
+                    eviction_trace(&actual, counters),
+                    eviction_trace(&reference, counters)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_in_place_rejects_do_bit_fit_boundary_and_local_rules_unchanged() {
+    let owner = name("hit.test");
+    let (mut cache, counters, mut local) = fixture(&owner, 1, Policy::default());
+    // DO=1 must fall back without mutating packet or cache.
+    let do_pkt = edns_query(&owner, 1, 0x0120, 1232, 0x8000, &[]);
+    let before = eviction_trace(&cache, counters);
+    assert!(fast_in_place_answer(&mut cache, &do_pkt, &mut local, 101).is_none());
+    assert_eq!(eviction_trace(&cache, counters), before);
+
+    // OPT fit boundary: answer_end + 15 > edns_packet_max must fall back.
+    local.edns_packet_max = 50;
+    let opt_pkt = edns_query(&owner, 1, 0x0100, 1232, 0, &[]);
+    assert!(fast_in_place_answer(&mut cache, &opt_pkt, &mut local, 101).is_none());
+    assert_eq!(eviction_trace(&cache, counters), before);
+}
+
+#[test]
+fn fast_in_place_handles_reverse_ptr_and_nxdomain_identically_to_general_path() {
+    let mut reference = Cache::new(32, Policy::default());
+    let mut counters = CacheCounters::default();
+    reference.start_insert();
+    reference
+        .insert_counted(
+            Record {
+                name: name("alpha.rev.test"),
+                kind: Kind::ReverseIpv4,
+                negative: false,
+                data: vec![192, 0, 2, 10],
+            },
+            100,
+            60,
+            &mut counters,
+        )
+        .unwrap();
+    reference
+        .insert_counted(
+            Record {
+                name: name("beta.rev.test"),
+                kind: Kind::ReverseIpv4,
+                negative: false,
+                data: vec![192, 0, 2, 10],
+            },
+            100,
+            60,
+            &mut counters,
+        )
+        .unwrap();
+    reference
+        .insert_counted(
+            Record {
+                name: name("missing.test"),
+                kind: Kind::NxDomain,
+                negative: true,
+                data: Vec::new(),
+            },
+            100,
+            60,
+            &mut counters,
+        )
+        .unwrap();
+    assert!(reference.commit_counted(&mut counters));
+    insert(
+        &mut reference,
+        &mut counters,
+        address(name("other.test"), 1, 9),
+    );
+    let mut actual = reference.snapshot();
+
+    let mut ref_local = LocalDnsService::new(DnsConfig::default(), Hosts::new(), 60, 1232);
+    let mut act_local = LocalDnsService::new(DnsConfig::default(), Hosts::new(), 60, 1232);
+
+    let ptr_name = name("10.2.0.192.in-addr.arpa");
+    let nx_name = name("missing.test");
+    let queries = [
+        query(&ptr_name, 12),
+        edns_query(&ptr_name, 12, 0x0120, 1232, 0, &[]),
+        query(&nx_name, 1),
+        edns_query(&nx_name, 28, 0x0120, 1232, 0, &[]),
+    ];
+    for pkt in &queries {
+        let expected = general(&mut reference, &mut ref_local, pkt, 101).unwrap();
+        let got = fast_in_place_answer(&mut actual, pkt, &mut act_local, 101)
+            .expect("eligible PTR/NXDOMAIN hit must use fast path");
+        assert_eq!(expected, QueryResult::Cached(got));
+        assert_eq!(entries(&actual), entries(&reference));
+        assert_eq!(
+            eviction_trace(&actual, counters),
+            eviction_trace(&reference, counters)
+        );
+    }
+
+    // Local hosts reverse entry must reject fast path without mutating cache.
+    let mut hosts = Hosts::new();
+    assert!(hosts.insert(
+        b"local.rev.test".to_vec(),
+        std::net::IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)),
+        60,
+        0,
+    ));
+    let mut local_with_host = LocalDnsService::new(DnsConfig::default(), hosts, 60, 1232);
+    let before = eviction_trace(&actual, counters);
+    assert!(fast_in_place_answer(&mut actual, &queries[0], &mut local_with_host, 101).is_none());
+    assert_eq!(eviction_trace(&actual, counters), before);
+}

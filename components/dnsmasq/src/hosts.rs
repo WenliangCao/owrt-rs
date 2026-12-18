@@ -1502,6 +1502,10 @@ impl Hosts {
         Ok(removed)
     }
 
+    pub(crate) fn is_empty_names(&self) -> bool {
+        self.records.forward.is_empty() && self.records.non_terminals.is_empty()
+    }
+
     pub fn name_exists(&self, name: &[u8]) -> bool {
         if self.records.forward.is_empty() && self.records.non_terminals.is_empty() {
             return false;

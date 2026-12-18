@@ -514,6 +514,10 @@ impl<R: Random> DnsDaemon<R> {
         self.upstream.pending_count()
     }
 
+    pub fn is_upstream_idle(&self) -> bool {
+        self.upstream.is_idle() && self.query_events.is_empty()
+    }
+
     /// Actual parent callers that overwrite C's shared packet clear the last
     /// UDP resend. Ordinary TCP child snapshots must not call this method.
     pub fn invalidate_udp_resend(&mut self) {
@@ -1091,32 +1095,31 @@ impl<R: Random> DnsDaemon<R> {
         query_len: usize,
         local: &mut LocalDnsService,
     ) -> Option<(usize, bool)> {
+        self.try_fast_udp_in_place_at(packet, query_len, local, unix_seconds())
+    }
+
+    /// Same zero-allocation in-place fast path using a caller-supplied wall
+    /// clock timestamp so a `recvmmsg` batch samples `unix_seconds()` once.
+    pub fn try_fast_udp_in_place_at(
+        &mut self,
+        packet: &mut [u8],
+        query_len: usize,
+        local: &mut LocalDnsService,
+        now: i64,
+    ) -> Option<(usize, bool)> {
         let resilience = self.resilience();
         let prefetch = (resilience.enabled && resilience.prefetch_threshold_pct > 0).then_some((
             resilience.prefetch_threshold_pct,
             resilience.prefetch_max_lead_secs,
         ));
-        let answer = if prefetch.is_some() {
-            CacheContext::try_plain_udp_in_place_checked(
-                self.cache.as_mut()?,
-                packet,
-                query_len,
-                local,
-                unix_seconds(),
-                &mut self.udp_name_buffer,
-                prefetch,
-            )
-        } else {
-            CacheContext::try_plain_udp_in_place(
-                self.cache.as_mut()?,
-                packet,
-                query_len,
-                local,
-                unix_seconds(),
-                &mut self.udp_name_buffer,
-            )
-            .map(|length| (length, false))
-        };
+        let answer = CacheContext::try_fast_udp_in_place(
+            self.cache.as_mut()?,
+            packet,
+            query_len,
+            local,
+            now,
+            prefetch,
+        );
         if answer.is_some() {
             // Deferred admission can follow a newer upstream resend save.
             self.invalidate_udp_resend();

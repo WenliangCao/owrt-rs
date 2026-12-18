@@ -310,6 +310,10 @@ impl LeaseNames {
     /// Test before Arc::make_mut so an ordinary live lookup does not clone a
     /// generation shared with a TCP child. Presence checks intentionally do
     /// not call this: cache_find_non_terminal does not remove expired data.
+    pub(crate) fn is_empty_names(&self) -> bool {
+        self.forward.is_empty() && self.non_terminals.is_empty()
+    }
+
     pub(crate) fn has_expired_name(&self, name: &[u8], now: i64) -> bool {
         let key = name_key(name);
         self.forward.get(key.as_ref()).is_some_and(|ids| {

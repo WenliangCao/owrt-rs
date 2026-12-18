@@ -2408,6 +2408,8 @@ struct SinglePoll {
     edns_max: u16,
     m6b: M6bDiagnostics,
     udp_buffer: Vec<u8>,
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    udp_batch_buffer: Vec<u8>,
     #[cfg(target_os = "linux")]
     signal_wake: Option<SignalWake>,
     #[cfg(target_os = "linux")]
@@ -3337,6 +3339,8 @@ impl SinglePoll {
             edns_max,
             m6b: M6bDiagnostics::new(listener_count),
             udp_buffer: vec![0; 65_535],
+            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+            udp_batch_buffer: Vec::new(),
             #[cfg(target_os = "linux")]
             signal_wake: None,
             #[cfg(target_os = "linux")]
@@ -5132,8 +5136,30 @@ impl SinglePoll {
     }
 
     fn step_udp_batch(&mut self, index: usize, budget: &mut usize) {
+        if *budget == 0 {
+            return;
+        }
+        let Some(udp) = self.listeners[index].udp.as_ref().map(Arc::clone) else {
+            if self.m6b.enabled() {
+                self.m6b.listener_mut(index).step_calls += 1;
+            }
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        if !self.fd_ready(udp.as_raw_fd(), dnsmasq_platform::poll::POLLIN) {
+            if self.m6b.enabled() {
+                self.m6b.listener_mut(index).step_calls += 1;
+            }
+            return;
+        }
+        let token = self.listeners[index].token;
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if self.udp_batch_eligible(&udp) {
+            self.step_udp_batch_mmsg(token, &udp, budget);
+            return;
+        }
         let mut batch = 0;
-        while *budget != 0 && self.step_udp(index) {
+        while *budget != 0 && self.step_udp_ready(index, token, &udp) {
             *budget -= 1;
             batch += 1;
         }
@@ -5144,6 +5170,262 @@ impl SinglePoll {
                 counters.budget_yields += 1;
             }
         }
+    }
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    fn udp_batch_eligible(&self, udp: &DnsSocket) -> bool {
+        !self.m6b.enabled()
+            && !self.interface_work_pending()
+            && !self.files_initializing()
+            && self.config.interface_records.rules.is_empty()
+            && !self.config.needs_domain_interfaces()
+            && (self.interfaces_enumerated
+                || self.config.bind_dynamic
+                || (self.config.interfaces.is_empty()
+                    && self.config.excluded_interfaces.is_empty()
+                    && self.config.listen_addresses.is_empty())
+                || (self.config.bind_interfaces && udp.is_bound_ipv4()))
+    }
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    fn step_udp_batch_mmsg(
+        &mut self,
+        token: SocketToken,
+        udp: &Arc<DnsSocket>,
+        budget: &mut usize,
+    ) {
+        use dnsmasq_platform::datagram::MAX_BATCH;
+        let stride = usize::from(self.edns_max.max(512)) + 1;
+        let needed = stride * MAX_BATCH;
+        if self.udp_batch_buffer.len() < needed {
+            self.udp_batch_buffer.resize(needed, 0);
+        }
+        let fast_cfg_ok = !self.query_logging.enabled
+            && !self.config.edns.active()
+            && !self.config.loop_detect
+            && !self.config.auth.has_interfaces()
+            && !self.dump.enabled(dnsmasq_rs::dump::QUERY)
+            && !self.dump.enabled(dnsmasq_rs::dump::REPLY);
+        let send_source = !self.config.bind_interfaces && !self.config.bind_dynamic;
+        let mut batch_buf = std::mem::take(&mut self.udp_batch_buffer);
+        while *budget != 0 {
+            let requested = (*budget).min(MAX_BATCH);
+            let mut metas = [None; MAX_BATCH];
+            let n = match udp.receive_batch(&mut batch_buf, stride, requested, &mut metas) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    break;
+                }
+                Err(_) => {
+                    self.invalidate_udp_resend();
+                    break;
+                }
+            };
+            let now = now_seconds();
+            type BatchOutSlot = (usize, usize, SocketAddr, Option<(IpAddr, u32)>);
+            let mut out_slots: [BatchOutSlot; MAX_BATCH] =
+                [(0, 0, SocketAddr::from(([0, 0, 0, 0], 0)), None); MAX_BATCH];
+            let mut out_count = 0usize;
+            let flush = |udp: &DnsSocket,
+                         buf: &[u8],
+                         out_slots: &[BatchOutSlot; MAX_BATCH],
+                         out_count: &mut usize| {
+                if *out_count == 0 {
+                    return;
+                }
+                let mut items: [dnsmasq_rs::net::BatchSendItem<'_>; MAX_BATCH] =
+                    [(&[], SocketAddr::from(([0, 0, 0, 0], 0)), None); MAX_BATCH];
+                for j in 0..*out_count {
+                    let (slot_idx, len, peer, source) = out_slots[j];
+                    let start = slot_idx * stride;
+                    items[j] = (&buf[start..start + len], peer, source);
+                }
+                let _ = udp.send_batch(&items[..*out_count]);
+                *out_count = 0;
+            };
+
+            let mut idx = 0usize;
+            while idx < n {
+                let mut pending_prefetch: Option<(usize, listeners::Incoming)> = None;
+                let mut fast_already_missed = false;
+                // Tight fast-path streak holding RefCell borrows once across
+                // consecutive cached UDP hits in this recvmmsg batch.
+                if fast_cfg_ok {
+                    if let (Ok(mut event), Ok(mut parent), Ok(interfaces)) = (
+                        self.parent_events.try_borrow_mut(),
+                        self.service.try_borrow_mut(),
+                        self.interfaces.try_borrow(),
+                    ) {
+                        let no_subs = !event
+                            .ubus
+                            .as_ref()
+                            .is_some_and(UbusService::dns_has_subscribers);
+                        if no_subs {
+                            let ParentDns {
+                                local,
+                                daemon,
+                                query_ids,
+                                ..
+                            } = &mut *parent;
+                            if let Some(daemon) = daemon.as_mut() {
+                                if daemon.is_upstream_idle() && !local.has_query_events() {
+                                    while idx < n {
+                                        let Some(incoming) = metas[idx] else {
+                                            daemon.invalidate_udp_resend();
+                                            idx += 1;
+                                            continue;
+                                        };
+                                        if incoming.len > usize::from(self.edns_max) {
+                                            daemon.invalidate_udp_resend();
+                                            idx += 1;
+                                            continue;
+                                        }
+                                        let start = idx * stride;
+                                        let pkt = &mut batch_buf[start..start + stride];
+                                        if incoming.len < 12 || pkt[2] & 0x80 != 0 {
+                                            daemon.invalidate_udp_resend();
+                                            *budget = budget.saturating_sub(1);
+                                            idx += 1;
+                                            continue;
+                                        }
+                                        if listeners::udp_needs_ingress_name(
+                                            &self.config,
+                                            incoming.destination,
+                                        ) {
+                                            break;
+                                        }
+                                        if !listeners::admit(
+                                            &self.config,
+                                            &interfaces,
+                                            incoming.peer.ip(),
+                                            incoming.destination,
+                                            incoming.interface,
+                                        ) {
+                                            daemon.invalidate_udp_resend();
+                                            *budget = budget.saturating_sub(1);
+                                            idx += 1;
+                                            continue;
+                                        }
+                                        let Some((reply_len, needs_prefetch)) = daemon
+                                            .try_fast_udp_in_place_at(
+                                                pkt,
+                                                incoming.len,
+                                                local,
+                                                now,
+                                            )
+                                        else {
+                                            fast_already_missed = true;
+                                            break;
+                                        };
+                                        let context = query_ids.next(false, Some(incoming.peer));
+                                        daemon.set_query_context(context);
+                                        let source = send_source
+                                            .then_some((incoming.destination, incoming.interface));
+                                        out_slots[out_count] =
+                                            (idx, reply_len, incoming.peer, source);
+                                        out_count += 1;
+                                        event.local_answered = event.local_answered.wrapping_add(1);
+                                        *budget = budget.saturating_sub(1);
+                                        let done_idx = idx;
+                                        idx += 1;
+                                        if needs_prefetch {
+                                            pending_prefetch = Some((done_idx, incoming));
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some((pf_idx, incoming)) = pending_prefetch {
+                    flush(udp, &batch_buf, &out_slots, &mut out_count);
+                    let start = pf_idx * stride;
+                    let pkt = &mut batch_buf[start..start + incoming.len];
+                    pkt[2..4].copy_from_slice(&0x0100u16.to_be_bytes());
+                    pkt[6..8].copy_from_slice(&0u16.to_be_bytes());
+                    if let Ok(mut parent) = self.service.try_borrow_mut() {
+                        if let Some(daemon) = parent.daemon.as_mut() {
+                            let _ = daemon.refresh_udp_on_listener(
+                                pkt,
+                                ClientRequest {
+                                    source: incoming.peer,
+                                    destination: incoming.destination,
+                                    interface: incoming.interface,
+                                },
+                                Some(token),
+                            );
+                        }
+                    }
+                    continue;
+                }
+                if idx >= n {
+                    break;
+                }
+                // Flush queued fast-path replies before handling a slow-path packet.
+                flush(udp, &batch_buf, &out_slots, &mut out_count);
+                let Some(incoming) = metas[idx] else {
+                    self.invalidate_udp_resend();
+                    idx += 1;
+                    continue;
+                };
+                self.invalidate_udp_resend();
+                if incoming.len > usize::from(self.edns_max) {
+                    idx += 1;
+                    continue;
+                }
+                let start = idx * stride;
+                let pkt = &mut batch_buf[start..start + stride];
+                if incoming.len < 12 || pkt[2] & 0x80 != 0 {
+                    *budget = budget.saturating_sub(1);
+                    idx += 1;
+                    continue;
+                }
+                if !fast_already_missed {
+                    match self.admit_udp(udp, incoming) {
+                        UdpAdmission::Reject => {
+                            *budget = budget.saturating_sub(1);
+                            idx += 1;
+                            continue;
+                        }
+                        UdpAdmission::Accept => {}
+                        UdpAdmission::PendingInterfaces { loopback } => {
+                            self.pending_udp_admission = Some(PendingUdpAdmission {
+                                token,
+                                udp: Arc::clone(udp),
+                                incoming,
+                                query: pkt[..incoming.len].to_vec(),
+                                loopback,
+                            });
+                            *budget = budget.saturating_sub(1);
+                            idx += 1;
+                            continue;
+                        }
+                    }
+                }
+                if fast_already_missed || !self.try_plain_udp_hit(token, udp, incoming, pkt) {
+                    let _ = self.process_admitted_udp(
+                        token,
+                        Arc::clone(udp),
+                        incoming,
+                        Cow::Borrowed(&pkt[..incoming.len]),
+                    );
+                }
+                *budget = budget.saturating_sub(1);
+                idx += 1;
+            }
+            flush(udp, &batch_buf, &out_slots, &mut out_count);
+            if n < requested {
+                break;
+            }
+        }
+        self.udp_batch_buffer = batch_buf;
     }
 
     fn step_after_udp(&mut self) {
@@ -5451,6 +5733,24 @@ impl SinglePoll {
     }
 
     fn step_udp(&mut self, index: usize) -> bool {
+        let Some(udp) = self.listeners[index].udp.as_ref().map(Arc::clone) else {
+            if self.m6b.enabled() {
+                self.m6b.listener_mut(index).step_calls += 1;
+            }
+            return false;
+        };
+        #[cfg(target_os = "linux")]
+        if !self.fd_ready(udp.as_raw_fd(), dnsmasq_platform::poll::POLLIN) {
+            if self.m6b.enabled() {
+                self.m6b.listener_mut(index).step_calls += 1;
+            }
+            return false;
+        }
+        let token = self.listeners[index].token;
+        self.step_udp_ready(index, token, &udp)
+    }
+
+    fn step_udp_ready(&mut self, index: usize, token: SocketToken, udp: &Arc<DnsSocket>) -> bool {
         if self.m6b.enabled() {
             self.m6b.listener_mut(index).step_calls += 1;
         }
@@ -5461,14 +5761,6 @@ impl SinglePoll {
         if self.files_initializing() {
             return false;
         }
-        let Some(udp) = self.listeners[index].udp.as_ref().map(Arc::clone) else {
-            return false;
-        };
-        #[cfg(target_os = "linux")]
-        if !self.fd_ready(udp.as_raw_fd(), dnsmasq_platform::poll::POLLIN) {
-            return false;
-        }
-        let token = self.listeners[index].token;
         if self.m6b.enabled() {
             let counters = self.m6b.listener_mut(index);
             counters.buffer_reuses += 1;
@@ -5523,14 +5815,14 @@ impl SinglePoll {
         if incoming.len < 12 || self.udp_buffer[2] & 0x80 != 0 {
             return true;
         }
-        match self.admit_udp(&udp, incoming) {
+        match self.admit_udp(udp, incoming) {
             UdpAdmission::Reject => return true,
             UdpAdmission::Accept => {}
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             UdpAdmission::PendingInterfaces { loopback } => {
                 self.pending_udp_admission = Some(PendingUdpAdmission {
                     token,
-                    udp,
+                    udp: Arc::clone(udp),
                     incoming,
                     query: self.udp_buffer[..incoming.len].to_vec(),
                     loopback,
@@ -5541,10 +5833,15 @@ impl SinglePoll {
         // The receive scratch is not used again until this synchronous owner
         // turn returns. Only a deferred interface/MAC lookup retains a copy.
         let mut buffer = std::mem::take(&mut self.udp_buffer);
-        let result = if self.try_plain_udp_hit(token, &udp, incoming, &mut buffer) {
+        let result = if self.try_plain_udp_hit(token, udp, incoming, &mut buffer) {
             true
         } else {
-            self.process_admitted_udp(token, udp, incoming, Cow::Borrowed(&buffer[..incoming.len]))
+            self.process_admitted_udp(
+                token,
+                Arc::clone(udp),
+                incoming,
+                Cow::Borrowed(&buffer[..incoming.len]),
+            )
         };
         self.udp_buffer = buffer;
         result
@@ -5600,16 +5897,21 @@ impl SinglePoll {
         };
         let context = query_ids.next(false, Some(incoming.peer));
         daemon.set_query_context(context);
-        if let Ok(interfaces) = self.interfaces.try_borrow_mut() {
-            local.local_network = listeners::local_network(&interfaces, incoming.destination);
-        }
-        // Keep the general path's upstream completion boundary before sending
-        // this answer, including timers, releases and already queued events.
-        let responses = daemon
-            .poll_with_local(Duration::ZERO, local)
-            .unwrap_or_default();
-        let _ = local.take_query_events();
-        let _ = daemon.take_query_events();
+        let responses = if daemon.is_upstream_idle() && !local.has_query_events() {
+            Vec::new()
+        } else {
+            if let Ok(interfaces) = self.interfaces.try_borrow_mut() {
+                local.local_network = listeners::local_network(&interfaces, incoming.destination);
+            }
+            // Keep the general path's upstream completion boundary before sending
+            // this answer, including timers, releases and already queued events.
+            let responses = daemon
+                .poll_with_local(Duration::ZERO, local)
+                .unwrap_or_default();
+            let _ = local.take_query_events();
+            let _ = daemon.take_query_events();
+            responses
+        };
         drop(parent);
         let _ = udp.send(
             &packet[..length],

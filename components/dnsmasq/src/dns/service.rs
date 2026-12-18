@@ -287,6 +287,10 @@ impl LocalDnsService {
         }
     }
 
+    pub fn has_query_events(&self) -> bool {
+        !self.query_events.is_empty()
+    }
+
     pub fn take_query_events(&mut self) -> Vec<crate::query_logging::QueryEvent> {
         std::mem::take(&mut self.query_events)
     }

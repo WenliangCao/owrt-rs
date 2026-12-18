@@ -1014,6 +1014,13 @@ impl<R: Random> UpstreamResolver<R> {
         self.clock_origin.elapsed().as_millis() as u32
     }
 
+    pub(crate) fn is_idle(&self) -> bool {
+        self.no_timer_or_socket_work()
+            && self.events.is_empty()
+            && self.query_events.is_empty()
+            && !self.dispatcher.has_released()
+    }
+
     fn no_timer_or_socket_work(&self) -> bool {
         self.transactions.is_empty()
             && self.sockets.is_empty()

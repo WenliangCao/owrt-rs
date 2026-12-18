@@ -130,8 +130,348 @@ impl CacheContext<'_> {
         )
     }
 
+    /// Zero-allocation in-place UDP cache fast path supporting plain queries,
+    /// EDNS0 queries (`DO == 0`, with or without options), `AD`/`CD` flags,
+    /// and single or multi-record (up to 16) fresh A/AAAA RRsets with exact
+    /// LRU promotion, round-robin rotation, and OPT fit-boundary semantics.
+    /// Returning `None` leaves `packet`, `cache`, and `local` untouched.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_fast_udp_in_place(
+        cache: &mut Cache,
+        packet: &mut [u8],
+        query_len: usize,
+        local: &mut LocalDnsService,
+        now: i64,
+        prefetch: Option<(u8, u32)>,
+    ) -> Option<(usize, bool)> {
+        if local.query_logging
+            || local.config.edns.active()
+            || query_len < 12
+            || query_len > usize::from(local.edns_packet_max.max(512))
+        {
+            return None;
+        }
+        let query = packet.get(..query_len)?;
+        let flags = u16::from_be_bytes([query[2], query[3]]);
+        if flags & !0x0030 != 0x0100 {
+            return None;
+        }
+        let questions = u16::from_be_bytes([query[4], query[5]]);
+        let answers = u16::from_be_bytes([query[6], query[7]]);
+        let authorities = u16::from_be_bytes([query[8], query[9]]);
+        let additionals = u16::from_be_bytes([query[10], query[11]]);
+        if questions != 1 || answers != 0 || authorities != 0 || additionals > 1 {
+            return None;
+        }
+        let mut pos = 12usize;
+        let mut has_upper = false;
+        loop {
+            let len = *query.get(pos)?;
+            if len == 0 {
+                pos += 1;
+                break;
+            }
+            if len > 63 {
+                return None;
+            }
+            let next = pos + 1 + usize::from(len);
+            if next >= query_len || next - 12 > 255 {
+                return None;
+            }
+            for &b in &query[pos + 1..next] {
+                if b == b'.' {
+                    return None;
+                }
+                if b.is_ascii_uppercase() {
+                    has_upper = true;
+                }
+            }
+            pos = next;
+        }
+        let qname_end = pos;
+        let q_end = qname_end.checked_add(4)?;
+        if q_end > query_len {
+            return None;
+        }
+        let qtype = u16::from_be_bytes([query[qname_end], query[qname_end + 1]]);
+        let qclass = u16::from_be_bytes([query[qname_end + 2], query[qname_end + 3]]);
+        if qclass != 1 || !matches!(qtype, 1 | 12 | 28) || local.config.filter_rr.contains(&qtype) {
+            return None;
+        }
+        let (has_edns, reply_limit) = if additionals == 0 {
+            if q_end != query_len {
+                return None;
+            }
+            (false, local.max_udp.min(512))
+        } else {
+            if query_len < q_end + 11 || query[q_end] != 0 {
+                return None;
+            }
+            let opt_type = u16::from_be_bytes([query[q_end + 1], query[q_end + 2]]);
+            if opt_type != 41 {
+                return None;
+            }
+            let client_udp = u16::from_be_bytes([query[q_end + 3], query[q_end + 4]]);
+            let opt_ttl = u32::from_be_bytes([
+                query[q_end + 5],
+                query[q_end + 6],
+                query[q_end + 7],
+                query[q_end + 8],
+            ]);
+            if opt_ttl & 0x8000 != 0 {
+                return None;
+            }
+            let rdlen = usize::from(u16::from_be_bytes([query[q_end + 9], query[q_end + 10]]));
+            if q_end + 11 + rdlen != query_len {
+                return None;
+            }
+            let configured = local.edns_packet_max;
+            let udp_size = if client_udp > configured {
+                configured
+            } else {
+                client_udp.max(512)
+            };
+            (true, local.max_udp.min(usize::from(udp_size)))
+        };
+
+        let mut canonical_buf = [0u8; 255];
+        let qname_len = qname_end - 12;
+        if has_upper {
+            for (dst, &src) in canonical_buf[..qname_len]
+                .iter_mut()
+                .zip(&query[12..qname_end])
+            {
+                *dst = src.to_ascii_lowercase();
+            }
+        } else {
+            canonical_buf[..qname_len].copy_from_slice(&query[12..qname_end]);
+        }
+        let canonical = &canonical_buf[..qname_len];
+
+        let mut slots = [0usize; 16];
+        if qtype == 12 {
+            let mut dotted_buf = [0u8; 253];
+            let dotted_len = super::local::canonical_wire_to_dotted(canonical, &mut dotted_buf)?;
+            let dotted = &dotted_buf[..dotted_len];
+            let address = super::local::arpa_address(dotted)?;
+            let count = cache.find_fresh_reverse_wire(canonical, address, now, &mut slots)?;
+            let mut answer_end = q_end;
+            for &slot in &slots[..count] {
+                let rdlen = cache.slot_entry(slot).record.name.as_wire().len();
+                answer_end = answer_end.checked_add(12 + rdlen)?;
+            }
+            let final_len = if has_edns {
+                if answer_end
+                    .checked_add(15)
+                    .is_none_or(|len| len > usize::from(local.edns_packet_max))
+                {
+                    return None;
+                }
+                answer_end + 11
+            } else {
+                answer_end
+            };
+            if answer_end > reply_limit || final_len > packet.len() {
+                return None;
+            }
+            let answerer = super::local::LocalAnswerer {
+                config: &local.config,
+                hosts: &mut local.hosts,
+                local_ttl: local.local_ttl,
+                max_packet: 512,
+            };
+            if !answerer.fast_cached_ptr_is_unclaimed_wire(
+                dotted,
+                address,
+                &local.leases,
+                now,
+                &local.interfaces,
+            ) {
+                return None;
+            }
+            cache.commit_fresh_slots_no_rotate(&slots[..count]);
+            let reply_flags = (flags & 0x0110) | 0x8080;
+            packet[2..4].copy_from_slice(&reply_flags.to_be_bytes());
+            packet[6..8].copy_from_slice(&(count as u16).to_be_bytes());
+            packet[10..12].copy_from_slice(&u16::from(has_edns).to_be_bytes());
+            let policy = cache.policy();
+            let mut write = q_end;
+            for &slot in slots[..count].iter().rev() {
+                let entry = cache.slot_entry(slot);
+                let ttl = entry.reply_ttl(now, policy);
+                let wire = entry.record.name.as_wire();
+                let rr_len = 12 + wire.len();
+                let rr = &mut packet[write..write + rr_len];
+                rr[..2].copy_from_slice(&[0xc0, 0x0c]);
+                rr[2..4].copy_from_slice(&12u16.to_be_bytes());
+                rr[4..6].copy_from_slice(&[0, 1]);
+                rr[6..10].copy_from_slice(&ttl.to_be_bytes());
+                rr[10..12].copy_from_slice(&(wire.len() as u16).to_be_bytes());
+                rr[12..].copy_from_slice(wire);
+                write += rr_len;
+            }
+            if has_edns {
+                let opt = &mut packet[answer_end..final_len];
+                let advertised = local.edns_packet_max.to_be_bytes();
+                opt.copy_from_slice(&[0, 0, 41, advertised[0], advertised[1], 0, 0, 0, 0, 0, 0]);
+            }
+            return Some((final_len, false));
+        }
+
+        let (kind, data_len) = match qtype {
+            1 => (Kind::Ipv4, 4usize),
+            28 => (Kind::Ipv6, 16usize),
+            _ => return None,
+        };
+        let hit = cache.find_fresh_addresses_wire(canonical, kind, now, &mut slots)?;
+        match hit {
+            super::cache::FastAddressHit::NxDomain(nx_slot) => {
+                let answer_end = q_end;
+                let final_len = if has_edns {
+                    if answer_end
+                        .checked_add(15)
+                        .is_none_or(|len| len > usize::from(local.edns_packet_max))
+                    {
+                        return None;
+                    }
+                    answer_end + 11
+                } else {
+                    answer_end
+                };
+                if answer_end > reply_limit || final_len > packet.len() {
+                    return None;
+                }
+                let answerer = super::local::LocalAnswerer {
+                    config: &local.config,
+                    hosts: &mut local.hosts,
+                    local_ttl: local.local_ttl,
+                    max_packet: 512,
+                };
+                if !answerer.fast_cached_address_is_unclaimed_wire(
+                    canonical,
+                    qtype,
+                    &local.leases,
+                    now,
+                    &local.interfaces,
+                ) {
+                    return None;
+                }
+                cache.commit_fresh_slots_no_rotate(&[nx_slot]);
+                let reply_flags = (flags & 0x0110) | 0x8083;
+                packet[2..4].copy_from_slice(&reply_flags.to_be_bytes());
+                packet[6..8].copy_from_slice(&0u16.to_be_bytes());
+                packet[10..12].copy_from_slice(&u16::from(has_edns).to_be_bytes());
+                if has_edns {
+                    let opt = &mut packet[answer_end..final_len];
+                    let advertised = local.edns_packet_max.to_be_bytes();
+                    opt.copy_from_slice(&[
+                        0,
+                        0,
+                        41,
+                        advertised[0],
+                        advertised[1],
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ]);
+                }
+                Some((final_len, false))
+            }
+            super::cache::FastAddressHit::Addresses(count) => {
+                let rr_len = 12 + data_len;
+                let answer_end = q_end.checked_add(count * rr_len)?;
+                let final_len = if has_edns {
+                    if answer_end
+                        .checked_add(15)
+                        .is_none_or(|len| len > usize::from(local.edns_packet_max))
+                    {
+                        return None;
+                    }
+                    answer_end + 11
+                } else {
+                    answer_end
+                };
+                if answer_end > reply_limit || final_len > packet.len() {
+                    return None;
+                }
+                let needs_prefetch = prefetch.is_some_and(|(threshold_pct, max_lead_secs)| {
+                    slots[..count].iter().any(|&slot| {
+                        cache
+                            .slot_entry(slot)
+                            .needs_prefetch(now, threshold_pct, max_lead_secs)
+                    })
+                });
+                if needs_prefetch && (has_edns || flags != 0x0100) {
+                    return None;
+                }
+                let answerer = super::local::LocalAnswerer {
+                    config: &local.config,
+                    hosts: &mut local.hosts,
+                    local_ttl: local.local_ttl,
+                    max_packet: 512,
+                };
+                if !answerer.fast_cached_address_is_unclaimed_wire(
+                    canonical,
+                    qtype,
+                    &local.leases,
+                    now,
+                    &local.interfaces,
+                ) {
+                    return None;
+                }
+
+                let round_robin = !local.config.no_round_robin;
+                cache.commit_fresh_addresses_wire(canonical, &slots[..count], round_robin);
+
+                let reply_flags = (flags & 0x0110) | 0x8080;
+                packet[2..4].copy_from_slice(&reply_flags.to_be_bytes());
+                packet[6..8].copy_from_slice(&(count as u16).to_be_bytes());
+                packet[10..12].copy_from_slice(&u16::from(has_edns).to_be_bytes());
+
+                let policy = cache.policy();
+                let qtype_be = qtype.to_be_bytes();
+                let rdlen_be = (data_len as u16).to_be_bytes();
+                let mut write = q_end;
+                for &slot in slots[..count].iter().rev() {
+                    let entry = cache.slot_entry(slot);
+                    let ttl = entry.reply_ttl(now, policy);
+                    let rr = &mut packet[write..write + rr_len];
+                    rr[..2].copy_from_slice(&[0xc0, 0x0c]);
+                    rr[2..4].copy_from_slice(&qtype_be);
+                    rr[4..6].copy_from_slice(&[0, 1]);
+                    rr[6..10].copy_from_slice(&ttl.to_be_bytes());
+                    rr[10..12].copy_from_slice(&rdlen_be);
+                    rr[12..].copy_from_slice(&entry.record.data);
+                    write += rr_len;
+                }
+                if has_edns {
+                    let opt = &mut packet[answer_end..final_len];
+                    let advertised = local.edns_packet_max.to_be_bytes();
+                    opt.copy_from_slice(&[
+                        0,
+                        0,
+                        41,
+                        advertised[0],
+                        advertised[1],
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ]);
+                }
+                Some((final_len, needs_prefetch))
+            }
+        }
+    }
+
     /// A plain fresh address answer can reuse the received packet. None leaves
     /// packet/cache/local state unchanged; no fallible work remains after LRU.
+    #[cfg(test)]
     pub(super) fn try_plain_udp_in_place(
         cache: &mut Cache,
         packet: &mut [u8],
@@ -144,6 +484,7 @@ impl CacheContext<'_> {
             .map(|(length, _)| length)
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn try_plain_udp_in_place_checked(
         cache: &mut Cache,

@@ -7,10 +7,12 @@
 
 use super::lease_names::{BlockerKind, ForwardPublication, PublicationCache};
 use super::wire::Name;
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::hash::{BuildHasher, Hasher};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[path = "cache_name_index.rs"]
 mod name_index;
@@ -118,6 +120,11 @@ impl Policy {
 
 /// Slot generation prevents an evicted CNAME target from becoming a new target
 /// when its storage is reused. IDs are valid only for the cache that created them.
+pub(super) enum FastAddressHit {
+    Addresses(usize),
+    NxDomain(usize),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntryId {
     slot: usize,
@@ -280,7 +287,134 @@ impl ContentBlock {
     }
 }
 
-type NameIndex = HashMap<Arc<[u8]>, SlotIndices>;
+/// Per-process CSPRNG-seeded 64-bit fast hasher for cache name and reverse-IP
+/// indices. Avoids SipHash-1-3 overhead per DNS query while staying collision-
+/// resistant across runs.
+#[derive(Clone, Copy, Default)]
+struct FastBuildHasher;
+
+struct FastHasher(u64);
+
+fn fast_hash_seed() -> u64 {
+    static SEED: OnceLock<u64> = OnceLock::new();
+    *SEED.get_or_init(|| {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u64(0x9e37_79b9_7f4a_7c15);
+        h.finish() | 1
+    })
+}
+
+impl BuildHasher for FastBuildHasher {
+    type Hasher = FastHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        FastHasher(fast_hash_seed())
+    }
+}
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        h
+    }
+
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0 ^ (bytes.len() as u64).wrapping_mul(K);
+        while bytes.len() >= 8 {
+            let chunk = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
+            h = (h.rotate_left(5) ^ chunk).wrapping_mul(K);
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            let chunk = u64::from(u32::from_ne_bytes(bytes[..4].try_into().unwrap()));
+            h = (h.rotate_left(5) ^ chunk).wrapping_mul(K);
+            bytes = &bytes[4..];
+        }
+        for &b in bytes {
+            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+}
+
+type NameIndex = HashMap<Arc<[u8]>, SlotIndices, FastBuildHasher>;
+type ReverseIpIndex = HashMap<IpAddr, SlotIndices, FastBuildHasher>;
+
+#[inline]
+fn canonical_wire_buf<'a>(name: &'a Name, buf: &'a mut [u8; 255]) -> &'a [u8] {
+    let wire = name.as_wire();
+    if wire.iter().any(u8::is_ascii_uppercase) {
+        let len = wire.len();
+        for (dst, &src) in buf[..len].iter_mut().zip(wire) {
+            *dst = src.to_ascii_lowercase();
+        }
+        &buf[..len]
+    } else {
+        wire
+    }
+}
+
+#[inline]
+fn copy_canonical_wire(name: &Name, buf: &mut [u8; 255]) -> usize {
+    let wire = name.as_wire();
+    let len = wire.len();
+    for (dst, &src) in buf[..len].iter_mut().zip(wire) {
+        *dst = src.to_ascii_lowercase();
+    }
+    len
+}
+
+#[inline]
+fn reverse_ip(record: &Record) -> Option<IpAddr> {
+    match record.kind {
+        Kind::ReverseIpv4 => <[u8; 4]>::try_from(record.data.as_slice())
+            .ok()
+            .map(|octets| IpAddr::V4(Ipv4Addr::from(octets))),
+        Kind::ReverseIpv6 => <[u8; 16]>::try_from(record.data.as_slice())
+            .ok()
+            .map(|octets| IpAddr::V6(Ipv6Addr::from(octets))),
+        _ => None,
+    }
+}
+
+#[inline]
+fn promote_slot_head(
+    slots: &mut [Slot],
+    head: &mut Option<usize>,
+    tail: &mut Option<usize>,
+    slot: usize,
+) {
+    if *head == Some(slot) {
+        return;
+    }
+    let prev = slot_index(slots[slot].prev);
+    let next = slot_index(slots[slot].next);
+    if let Some(prev) = prev {
+        slots[prev].next = next.map(slot_link);
+    } else {
+        *head = next;
+    }
+    if let Some(next) = next {
+        slots[next].prev = prev.map(slot_link);
+    } else {
+        *tail = prev;
+    }
+    slots[slot].next = head.map(slot_link);
+    slots[slot].prev = None;
+    if let Some(old_head) = *head {
+        slots[old_head].prev = Some(slot_link(slot));
+    } else {
+        *tail = Some(slot);
+    }
+    *head = Some(slot);
+}
 
 #[derive(Clone, Copy)]
 enum NameSelection {
@@ -314,15 +448,18 @@ pub struct Cache {
     content: Vec<Arc<ContentBlock>>,
     names: Vec<Arc<NameIndex>>,
     reverse_chain: Vec<usize>,
+    reverse_by_ip: Arc<ReverseIpIndex>,
     head: Option<usize>,
     tail: Option<usize>,
     pending: Vec<usize>,
     failed: bool,
     long_names: usize,
+    cname_count: usize,
     lease_generation: u64,
     name_revision: u64,
-    // Deletion may leave this early, but never later than a committed expiry.
+    // Deletion may leave these early, but never later than a committed expiry.
     expiry_lower_bound: i64,
+    reverse_expiry_lower_bound: i64,
 }
 
 impl Cache {
@@ -404,17 +541,20 @@ impl Cache {
                 .collect(),
             content,
             names: (0..NAME_SHARDS)
-                .map(|_| Arc::new(NameIndex::new()))
+                .map(|_| Arc::new(NameIndex::with_hasher(FastBuildHasher)))
                 .collect(),
             reverse_chain: Vec::new(),
+            reverse_by_ip: Arc::new(ReverseIpIndex::with_hasher(FastBuildHasher)),
             head: (capacity > 0).then_some(0),
             tail: capacity.checked_sub(1),
             pending: Vec::new(),
             failed: false,
             long_names: 0,
+            cname_count: 0,
             lease_generation: 0,
             name_revision: 0,
             expiry_lower_bound: i64::MAX,
+            reverse_expiry_lower_bound: i64::MAX,
         }
     }
 
@@ -439,6 +579,7 @@ impl Cache {
     pub fn clear(&mut self) {
         self.name_revision = self.name_revision.saturating_add(1);
         self.expiry_lower_bound = i64::MAX;
+        self.reverse_expiry_lower_bound = i64::MAX;
         let capacity = self.slots.len();
         for block in &mut self.content {
             if let Some(unique) = Arc::get_mut(block) {
@@ -462,13 +603,19 @@ impl Cache {
             // allocation boundary.
             let unused = Arc::get_mut(root).is_some_and(|names| names.capacity() == 0);
             if !unused {
-                *root = Arc::new(NameIndex::new());
+                *root = Arc::new(NameIndex::with_hasher(FastBuildHasher));
             }
+        }
+        let reverse_unused =
+            Arc::get_mut(&mut self.reverse_by_ip).is_some_and(|index| index.capacity() == 0);
+        if !reverse_unused {
+            self.reverse_by_ip = Arc::new(ReverseIpIndex::with_hasher(FastBuildHasher));
         }
         self.reverse_chain.clear();
         self.pending.clear();
         self.failed = false;
         self.long_names = 0;
+        self.cname_count = 0;
         self.head = (capacity > 0).then_some(0);
         self.tail = capacity.checked_sub(1);
     }
@@ -491,8 +638,9 @@ impl Cache {
     /// NXDOMAIN establishes existence, including NODATA and dynamic CNAMEs.
     /// Do not promote, rotate or remove records as a normal lookup would.
     pub fn contains_forward_name(&self, name: &Name, now: i64) -> bool {
-        let key = name.canonical_wire();
-        self.names_for(&key).is_some_and(|slots| {
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(name, &mut key_buf);
+        self.names_for(key).is_some_and(|slots| {
             slots.iter().any(|&slot| {
                 self.entry(slot).is_some_and(|entry| {
                     entry.record.kind != Kind::NxDomain && !entry.record.kind.is_reverse()
@@ -506,8 +654,9 @@ impl Cache {
     /// or NXDOMAIN marker is a candidate for every ordinary address query;
     /// generic requests match any cached generic RR at the name.
     pub fn has_forward_candidate(&self, name: &Name, rrtype: u16, now: i64) -> bool {
-        let key = name.canonical_wire();
-        let Some(slots) = self.names_for(&key) else {
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(name, &mut key_buf);
+        let Some(slots) = self.names_for(key) else {
             return false;
         };
         slots.iter().any(|&slot| {
@@ -533,13 +682,11 @@ impl Cache {
     /// A live CNAME changes the lookup name before configured RR processing.
     /// Leave promotion and expiry removal to the subsequent cache answer.
     pub fn has_cname(&self, name: &Name, now: i64) -> bool {
-        let canonical;
-        let key = if name.as_wire().iter().any(u8::is_ascii_uppercase) {
-            canonical = name.canonical_wire();
-            canonical.as_slice()
-        } else {
-            name.as_wire()
-        };
+        if self.cname_count == 0 {
+            return false;
+        }
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(name, &mut key_buf);
         self.names_for(key).is_some_and(|slots| {
             slots.iter().any(|&slot| {
                 self.entry(slot)
@@ -558,21 +705,17 @@ impl Cache {
         name: &'a Name,
         now: i64,
     ) -> (bool, Option<NameLookup<'a>>) {
-        let canonical;
-        let key = if name.as_wire().iter().any(u8::is_ascii_uppercase) {
-            canonical = name.canonical_wire();
-            canonical.as_slice()
-        } else {
-            name.as_wire()
-        };
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(name, &mut key_buf);
         let indices = self.names_for(key);
-        let cname = indices.is_some_and(|slots| {
-            slots.iter().any(|&slot| {
-                self.entry(slot)
-                    .is_some_and(|entry| entry.record.kind == Kind::Cname)
-                    && !self.invalid(slot, now)
-            })
-        });
+        let cname = self.cname_count != 0
+            && indices.is_some_and(|slots| {
+                slots.iter().any(|&slot| {
+                    self.entry(slot)
+                        .is_some_and(|entry| entry.record.kind == Kind::Cname)
+                        && !self.invalid(slot, now)
+                })
+            });
         if self.name_revision == u64::MAX {
             return (cname, None);
         }
@@ -745,12 +888,132 @@ impl Cache {
         }
     }
 
+    pub(super) fn slot_entry(&self, slot: usize) -> &Entry {
+        self.entry(slot).expect("validated live cache slot")
+    }
+
+    /// Single-lookup read-only selector for fresh A/AAAA RRsets (up to 16
+    /// records) or a single fresh no-SOA NXDOMAIN entry by canonical wire name.
+    /// Rejects without mutation if any record under this name is expired,
+    /// CNAME, stale, or otherwise requires the general fallback.
+    pub(super) fn find_fresh_addresses_wire(
+        &self,
+        canonical_wire: &[u8],
+        kind: Kind,
+        now: i64,
+        out: &mut [usize; 16],
+    ) -> Option<FastAddressHit> {
+        let expected_len = match kind {
+            Kind::Ipv4 => 4,
+            Kind::Ipv6 => 16,
+            _ => return None,
+        };
+        let indices = self.names_for(canonical_wire)?;
+        let no_expired =
+            !self.policy.expired(self.expiry_lower_bound, now) && self.cname_count == 0;
+        let mut count = 0usize;
+        let mut nx_slot = None;
+        for &slot in indices.iter() {
+            let entry = self.entry(slot)?;
+            if !no_expired && self.invalid(slot, now) {
+                return None;
+            }
+            if entry.record.kind == Kind::Cname {
+                return None;
+            }
+            if entry.record.kind == Kind::NxDomain {
+                if !entry.record.negative
+                    || entry.is_stale(now)
+                    || entry.authority_name.is_some()
+                    || nx_slot.is_some()
+                {
+                    return None;
+                }
+                nx_slot = Some(slot);
+                continue;
+            }
+            if entry.record.kind == kind {
+                if entry.record.negative
+                    || entry.record.data.len() != expected_len
+                    || entry.is_stale(now)
+                    || count == out.len()
+                {
+                    return None;
+                }
+                out[count] = slot;
+                count += 1;
+            }
+        }
+        if let Some(slot) = nx_slot {
+            // Only fast-path a pure NXDOMAIN with no typed answers under this name.
+            if count == 0 && indices.len() == 1 {
+                return Some(FastAddressHit::NxDomain(slot));
+            }
+            return None;
+        }
+        (count > 0).then_some(FastAddressHit::Addresses(count))
+    }
+
+    /// Read-only selector for fresh reverse PTR records when no forward entry
+    /// exists at the `.arpa` name and no cached reverse record is expired.
+    pub(super) fn find_fresh_reverse_wire(
+        &self,
+        canonical_wire: &[u8],
+        address: IpAddr,
+        now: i64,
+        out: &mut [usize; 16],
+    ) -> Option<usize> {
+        if self.reverse_chain.is_empty()
+            || self.policy.expired(self.reverse_expiry_lower_bound, now)
+            || self.names_for(canonical_wire).is_some()
+        {
+            return None;
+        }
+        let indices = self.reverse_by_ip.get(&address)?;
+        let mut count = 0usize;
+        for &slot in indices.iter() {
+            let entry = self.entry(slot)?;
+            if entry.is_stale(now) || count == out.len() {
+                return None;
+            }
+            out[count] = slot;
+            count += 1;
+        }
+        (count > 0).then_some(count)
+    }
+
+    /// Apply exact `lookup` LRU promotion and round-robin rotation after
+    /// `find_fresh_addresses_wire` and unclaimed checks have both succeeded.
+    pub(super) fn commit_fresh_addresses_wire(
+        &mut self,
+        canonical_wire: &[u8],
+        slots: &[usize],
+        round_robin: bool,
+    ) {
+        for &slot in slots {
+            promote_slot_head(&mut self.slots, &mut self.head, &mut self.tail, slot);
+        }
+        if round_robin && slots.len() > 1 {
+            self.names_for_mut(canonical_wire)
+                .unwrap()
+                .rotate_slots(slots);
+        }
+    }
+
+    /// Apply exact `lookup_reverse` / NXDOMAIN LRU promotion without rotation.
+    pub(super) fn commit_fresh_slots_no_rotate(&mut self, slots: &[usize]) {
+        for &slot in slots {
+            promote_slot_head(&mut self.slots, &mut self.head, &mut self.tail, slot);
+        }
+    }
+
     /// A generic NX marker is inspected before local interface/synthetic
     /// answers. Owners may defer an initial local answer into CacheContext so
     /// that marker's cached SOA is retained by the final authority footer.
     pub fn has_nxdomain(&self, name: &Name, now: i64) -> bool {
-        let key = name.canonical_wire();
-        self.names_for(&key).is_some_and(|slots| {
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(name, &mut key_buf);
+        self.names_for(key).is_some_and(|slots| {
             slots.iter().any(|&slot| {
                 self.entry(slot).is_some_and(|entry| {
                     entry.record.kind == Kind::NxDomain && entry.record.negative
@@ -763,20 +1026,19 @@ impl Cache {
     /// synthesis, and a CNAME changes the reverse cursor. Generic PTR/NX
     /// markers are a later forward-name tier and must not suppress synthesis.
     pub fn has_reverse_candidate(&self, address: IpAddr, now: i64) -> bool {
-        self.reverse_chain.iter().any(|&slot| {
-            !self.invalid(slot, now)
+        self.reverse_by_ip
+            .get(&address)
+            .is_some_and(|slots| slots.iter().any(|&slot| !self.invalid(slot, now)))
+            || (self.cname_count != 0
                 && self
-                    .entry(slot)
-                    .is_some_and(|entry| reverse_matches(&entry.record, address))
-        }) || self
-            .names_for(reverse_name(address, &mut [0; REVERSE_NAME_LEN]))
-            .is_some_and(|slots| {
-                slots.iter().any(|&slot| {
-                    self.entry(slot)
-                        .is_some_and(|entry| entry.record.kind == Kind::Cname)
-                        && !self.invalid(slot, now)
-                })
-            })
+                    .names_for(reverse_name(address, &mut [0; REVERSE_NAME_LEN]))
+                    .is_some_and(|slots| {
+                        slots.iter().any(|&slot| {
+                            self.entry(slot)
+                                .is_some_and(|entry| entry.record.kind == Kind::Cname)
+                                && !self.invalid(slot, now)
+                        })
+                    }))
     }
 
     /// Follow a live dynamic CNAME chain without promoting or removing any
@@ -784,8 +1046,12 @@ impl Cache {
     /// interface-record resolver may override before ordinary cached RDATA is
     /// emitted. A broken, expired, or cyclic chain is not a terminal.
     pub fn cname_terminal_name(&self, name: &Name, now: i64) -> Option<Name> {
-        let key = name.canonical_wire();
-        let mut ids = self.names_for(&key)?.iter().map(|&slot| self.id(slot));
+        if self.cname_count == 0 {
+            return None;
+        }
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(name, &mut key_buf);
+        let mut ids = self.names_for(key)?.iter().map(|&slot| self.id(slot));
         let mut id = ids.find(|id| {
             self.get(*id).is_some_and(|entry| {
                 entry.record.kind == Kind::Cname && !self.invalid(id.slot, now)
@@ -881,8 +1147,9 @@ impl Cache {
         threshold_pct: u8,
         max_lead_secs: u32,
     ) -> bool {
-        let key = name.canonical_wire();
-        self.names_for(&key).is_some_and(|slots| {
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(name, &mut key_buf);
+        self.names_for(key).is_some_and(|slots| {
             slots.iter().any(|&slot| {
                 self.entry(slot).is_some_and(|entry| {
                     let kind = entry.record.kind;
@@ -959,31 +1226,64 @@ impl Cache {
         if expires == now && self.policy.stale == StalePolicy::Disabled {
             return self.fail(InsertError::ZeroTtl);
         }
-        let key = record.name.canonical_wire();
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(&record.name, &mut key_buf);
         let mut preserved = None;
         if record.kind.is_reverse() {
             // Reverse insertion scans all dynamic hash buckets and removes
-            // this IP's old RRset. Forward names and other IPs are independent.
-            for slot in 0..self.slots.len() {
-                if self.entry(slot).is_some_and(|entry| {
-                    entry.committed
-                        && (self.policy.expired(entry.expires, now)
-                            || (entry.record.kind == record.kind
-                                && entry.record.data == record.data))
-                }) {
-                    self.remove(slot);
+            // this IP's old RRset. When the lower bound proves nothing is
+            // expired, only this IP's reverse slots can match.
+            if !self.policy.expired(self.expiry_lower_bound, now) {
+                if let Some(ip) = reverse_ip(&record) {
+                    match self.reverse_by_ip.get(&ip).cloned() {
+                        Some(SlotIndices::One(slot)) => self.remove(slot),
+                        Some(indices) => {
+                            for &slot in indices.iter() {
+                                self.remove(slot);
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            } else {
+                for slot in 0..self.slots.len() {
+                    if self.entry(slot).is_some_and(|entry| {
+                        entry.committed
+                            && (self.policy.expired(entry.expires, now)
+                                || (entry.record.kind == record.kind
+                                    && entry.record.data == record.data))
+                    }) {
+                        self.remove(slot);
+                    }
                 }
             }
-        } else if let Some(indices) = self.names_for(&key).cloned() {
-            for &slot in indices.iter() {
-                let entry = self.entry(slot).unwrap();
-                if record.kind.conflicts(entry.record.kind) {
-                    if entry.referenced {
-                        preserved = Some(self.id(slot));
+        } else {
+            match self.names_for(key) {
+                None | Some(SlotIndices::Empty) => {}
+                Some(&SlotIndices::One(slot)) => {
+                    let entry = self.entry(slot).unwrap();
+                    if record.kind.conflicts(entry.record.kind) {
+                        if entry.referenced {
+                            preserved = Some(self.id(slot));
+                        }
+                        self.remove(slot);
+                    } else if self.invalid(slot, now) {
+                        self.remove(slot);
                     }
-                    self.remove(slot);
-                } else if self.invalid(slot, now) {
-                    self.remove(slot);
+                }
+                Some(indices @ SlotIndices::Many(_)) => {
+                    let indices = indices.clone();
+                    for &slot in indices.iter() {
+                        let entry = self.entry(slot).unwrap();
+                        if record.kind.conflicts(entry.record.kind) {
+                            if entry.referenced {
+                                preserved = Some(self.id(slot));
+                            }
+                            self.remove(slot);
+                        } else if self.invalid(slot, now) {
+                            self.remove(slot);
+                        }
+                    }
                 }
             }
         }
@@ -1014,27 +1314,62 @@ impl Cache {
                 if now < entry.expires {
                     counters.live_freed = counters.live_freed.wrapping_add(1);
                 }
-                let victim_key = entry.record.name.canonical_wire();
                 let victim_kind = entry.record.kind;
-                let victim_address = entry.record.data.clone();
                 // C spills the conflicting name/type or reverse-IP RRset,
                 // not only its oldest member.
-                let victims = if victim_kind.is_reverse() {
-                    self.reverse_chain.clone()
+                if victim_kind.is_reverse() {
+                    if !self.policy.expired(self.reverse_expiry_lower_bound, now) {
+                        if let Some(ip) = reverse_ip(&entry.record) {
+                            match self.reverse_by_ip.get(&ip).cloned() {
+                                Some(SlotIndices::One(victim)) => self.remove(victim),
+                                Some(victims) => {
+                                    for &victim in victims.iter() {
+                                        self.remove(victim);
+                                    }
+                                }
+                                None => {}
+                            }
+                        } else {
+                            self.remove(slot);
+                        }
+                    } else {
+                        let victim_address = entry.record.data.clone();
+                        let victims = self.reverse_chain.clone();
+                        for victim in victims {
+                            let entry = self.entry(victim).unwrap();
+                            if (entry.record.kind == victim_kind
+                                && entry.record.data == victim_address)
+                                || victim_kind.conflicts(entry.record.kind)
+                                || self.invalid(victim, now)
+                            {
+                                self.remove(victim);
+                            }
+                        }
+                    }
                 } else {
-                    self.names_for(&victim_key)
-                        .map(|indices| indices.to_vec())
-                        .unwrap_or_default()
-                };
-                for victim in victims {
-                    let entry = self.entry(victim).unwrap();
-                    if (victim_kind.is_reverse()
-                        && entry.record.kind == victim_kind
-                        && entry.record.data == victim_address)
-                        || victim_kind.conflicts(entry.record.kind)
-                        || self.invalid(victim, now)
-                    {
-                        self.remove(victim);
+                    let mut victim_buf = [0u8; 255];
+                    let victim_key_len = copy_canonical_wire(&entry.record.name, &mut victim_buf);
+                    let victim_key = &victim_buf[..victim_key_len];
+                    match self.names_for(victim_key) {
+                        None | Some(SlotIndices::Empty) => {}
+                        Some(&SlotIndices::One(victim)) => {
+                            let entry = self.entry(victim).unwrap();
+                            if victim_kind.conflicts(entry.record.kind) || self.invalid(victim, now)
+                            {
+                                self.remove(victim);
+                            }
+                        }
+                        Some(victims @ SlotIndices::Many(_)) => {
+                            let victims = victims.clone();
+                            for &victim in victims.iter() {
+                                let entry = self.entry(victim).unwrap();
+                                if victim_kind.conflicts(entry.record.kind)
+                                    || self.invalid(victim, now)
+                                {
+                                    self.remove(victim);
+                                }
+                            }
+                        }
                     }
                 }
                 slot = self.tail.expect("spilling a committed entry frees a slot");
@@ -1212,25 +1547,35 @@ impl Cache {
                 continue;
             }
             let capacity = self.slots.len();
-            let (key, reverse_name, expires) = {
+            let mut key_buf = [0u8; 255];
+            let (key_len, reverse_info, is_cname, expires) = {
                 let entry = self.entry_mut(slot).as_mut().unwrap();
                 entry.committed = true;
+                let len = copy_canonical_wire(&entry.record.name, &mut key_buf);
                 (
-                    entry.record.name.canonical_wire(),
+                    len,
                     entry
                         .record
                         .kind
                         .is_reverse()
-                        .then(|| entry.record.name.clone()),
+                        .then(|| (entry.record.name.clone(), reverse_ip(&entry.record))),
+                    entry.record.kind == Kind::Cname,
                     entry.expires,
                 )
             };
+            let key = &key_buf[..key_len];
             self.expiry_lower_bound = self.expiry_lower_bound.min(expires);
-            self.names_shard_mut(&key)
-                .entry(Arc::from(key.into_boxed_slice()))
-                .or_default()
-                .push(slot);
-            if let Some(name) = reverse_name {
+            if is_cname {
+                self.cname_count += 1;
+            }
+            let shard = self.names_shard_mut(key);
+            if let Some(indices) = shard.get_mut(key) {
+                indices.push(slot);
+            } else {
+                shard.insert(Arc::from(key), SlotIndices::One(slot));
+            }
+            if let Some((name, ip)) = reverse_info {
+                self.reverse_expiry_lower_bound = self.reverse_expiry_lower_bound.min(expires);
                 let bucket = reverse_bucket(&name, capacity);
                 let mut at = self.reverse_chain.partition_point(|&old| {
                     reverse_bucket(&self.entry(old).unwrap().record.name, self.slots.len()) < bucket
@@ -1245,6 +1590,28 @@ impl Cache {
                     at += 1;
                 }
                 self.reverse_chain.insert(at, slot);
+                if let Some(ip) = ip {
+                    let pos = self.reverse_by_ip.get(&ip).map_or(0, |existing| {
+                        let slice: &[usize] = existing;
+                        let mut pos = slice.partition_point(|&old| {
+                            reverse_bucket(&self.entry(old).unwrap().record.name, capacity) < bucket
+                        });
+                        while pos < slice.len() {
+                            let old = self.entry(slice[pos]).unwrap();
+                            if reverse_bucket(&old.record.name, capacity) != bucket
+                                || !old.record.name.eq_ignore_ascii_case(&name)
+                            {
+                                break;
+                            }
+                            pos += 1;
+                        }
+                        pos
+                    });
+                    Arc::make_mut(&mut self.reverse_by_ip)
+                        .entry(ip)
+                        .or_default()
+                        .insert_at(pos, slot);
+                }
             }
             self.link_head(slot);
             counters.inserted = counters.inserted.wrapping_add(1);
@@ -1359,14 +1726,36 @@ impl Cache {
         now: i64,
         round_robin: bool,
     ) -> Vec<EntryId> {
-        let canonical;
-        let key = if name.as_wire().iter().any(u8::is_ascii_uppercase) {
-            canonical = name.canonical_wire();
-            canonical.as_slice()
-        } else {
-            name.as_wire()
-        };
+        let mut key_buf = [0u8; 255];
+        let key = canonical_wire_buf(name, &mut key_buf);
         let mut found = Vec::new();
+        if !self.policy.expired(self.expiry_lower_bound, now) && self.cname_count == 0 {
+            let shard = Self::key_shard(key);
+            if let Some(indices) = self.names[shard].get(key) {
+                for &slot in indices.iter() {
+                    let entry = self.content[slot / CONTENT_BLOCK_SLOTS].entries
+                        [slot % CONTENT_BLOCK_SLOTS]
+                        .as_ref()
+                        .unwrap();
+                    if kinds.iter().any(|kind| entry.record.kind.matches(*kind)) {
+                        promote_slot_head(&mut self.slots, &mut self.head, &mut self.tail, slot);
+                        found.push(EntryId {
+                            slot,
+                            generation: self.slots[slot].generation,
+                        });
+                    }
+                }
+            }
+            if round_robin && found.len() > 1 {
+                self.name_revision = self.name_revision.saturating_add(1);
+                Arc::make_mut(&mut self.names[shard])
+                    .get_mut(key)
+                    .unwrap()
+                    .rotate_matches(&found);
+            }
+            found.reverse();
+            return found;
+        }
         let indices = self.names_for(key).cloned().unwrap_or_default();
         for &slot in indices.iter() {
             if self.invalid(slot, now) {
@@ -1417,14 +1806,35 @@ impl Cache {
     /// reverse records, and promotes matches. It never applies round-robin.
     pub fn lookup_reverse(&mut self, address: IpAddr, now: i64) -> Vec<EntryId> {
         let mut found = Vec::new();
+        if self.reverse_chain.is_empty() {
+            return found;
+        }
+        if !self.policy.expired(self.reverse_expiry_lower_bound, now) {
+            if let Some(indices) = self.reverse_by_ip.get(&address) {
+                for &slot in indices.iter() {
+                    promote_slot_head(&mut self.slots, &mut self.head, &mut self.tail, slot);
+                    found.push(EntryId {
+                        slot,
+                        generation: self.slots[slot].generation,
+                    });
+                }
+                found.reverse();
+            }
+            return found;
+        }
+        self.reverse_expiry_lower_bound = i64::MAX;
         let mut i = 0;
         while let Some(&slot) = self.reverse_chain.get(i) {
-            let entry = self.entry(slot).unwrap();
-            if self.policy.expired(entry.expires, now) {
+            let (expires, matched) = {
+                let entry = self.entry(slot).unwrap();
+                (entry.expires, reverse_matches(&entry.record, address))
+            };
+            if self.policy.expired(expires, now) {
                 self.remove(slot);
                 continue; // removal shifted the next slot into this index
             }
-            if reverse_matches(&entry.record, address) {
+            self.reverse_expiry_lower_bound = self.reverse_expiry_lower_bound.min(expires);
+            if matched {
                 self.unlink(slot);
                 self.link_head(slot);
                 found.push(self.id(slot));
@@ -1461,15 +1871,41 @@ impl Cache {
     }
 
     fn remove(&mut self, slot: usize) {
-        let record = &self.entry(slot).unwrap().record;
-        let key = record.name.canonical_wire();
-        if record.kind.is_reverse() {
-            self.reverse_chain.retain(|&entry| entry != slot);
+        let mut key_buf = [0u8; 255];
+        let (key_len, is_reverse, is_cname, ip) = {
+            let record = &self.entry(slot).unwrap().record;
+            let len = copy_canonical_wire(&record.name, &mut key_buf);
+            (
+                len,
+                record.kind.is_reverse(),
+                record.kind == Kind::Cname,
+                reverse_ip(record),
+            )
+        };
+        let key = &key_buf[..key_len];
+        if is_cname {
+            self.cname_count -= 1;
         }
-        let indices = self.names_for_mut(&key).unwrap();
-        indices.remove(slot);
-        if indices.is_empty() {
-            self.names_shard_mut(&key).remove(key.as_slice());
+        if is_reverse {
+            self.reverse_chain.retain(|&entry| entry != slot);
+            if let Some(ip) = ip {
+                let rev = Arc::make_mut(&mut self.reverse_by_ip);
+                if let Some(indices) = rev.get_mut(&ip) {
+                    indices.remove(slot);
+                    if indices.is_empty() {
+                        rev.remove(&ip);
+                    }
+                }
+            }
+        }
+        let shard = self.names_shard_mut(key);
+        let empty = {
+            let indices = shard.get_mut(key).unwrap();
+            indices.remove(slot);
+            indices.is_empty()
+        };
+        if empty {
+            shard.remove(key);
         }
         self.unlink(slot);
         self.free(slot);
@@ -1687,10 +2123,7 @@ impl PublicationCache for Cache {
 
     fn reverse_owned(&mut self, address: std::net::Ipv4Addr) -> bool {
         // cache_add_dhcp_entry does not apply expiry at this ownership probe.
-        self.reverse_chain.iter().any(|&slot| {
-            let entry = self.entry(slot).unwrap();
-            reverse_matches(&entry.record, IpAddr::V4(address))
-        })
+        self.reverse_by_ip.contains_key(&IpAddr::V4(address))
     }
 }
 

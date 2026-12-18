@@ -679,6 +679,101 @@ impl<'a> LocalAnswerer<'a> {
         }))
     }
 
+    pub(super) fn fast_cached_address_is_unclaimed_wire(
+        &self,
+        canonical_wire: &[u8],
+        rrtype: u16,
+        leases: &LeaseNames,
+        now: i64,
+        interfaces: &super::interface_records::InterfaceRecords,
+    ) -> bool {
+        if !self.config.records.cnames.is_empty()
+            || self.config.records.has_raw_type(rrtype)
+            || !interfaces.is_empty()
+            || !self.config.interface_records.rules.is_empty()
+            || !self.config.synth_domains.domains.is_empty()
+            || !self.hosts.is_published()
+        {
+            return false;
+        }
+        let has_local_rules = self.config.rules.iter().any(|rule| {
+            matches!(
+                rule.target,
+                RuleTarget::Literal(_) | RuleTarget::ZeroAddresses | RuleTarget::LocalOnly
+            )
+        });
+        let has_hosts = !self.hosts.is_empty_names();
+        let has_leases = !leases.is_empty_names();
+        if !has_local_rules && !has_hosts && !has_leases {
+            return true;
+        }
+        let mut scratch = [0u8; 253];
+        let Some(length) = canonical_wire_to_dotted(canonical_wire, &mut scratch) else {
+            return false;
+        };
+        let name = &scratch[..length];
+        if has_leases && leases.has_expired_name(name, now) {
+            return false;
+        }
+        if has_local_rules {
+            let has_escape = name.contains(&0) || name.contains(&1);
+            for rule in &self.config.rules {
+                if matches!(
+                    rule.target,
+                    RuleTarget::Literal(_) | RuleTarget::ZeroAddresses | RuleTarget::LocalOnly
+                ) && (has_escape || matches_domain_bytes(name, &rule.domain))
+                {
+                    return false;
+                }
+            }
+        }
+        (!has_hosts || !self.hosts.name_exists(name))
+            && (!has_leases || leases.lookup(name, now).next().is_none())
+    }
+
+    pub(super) fn fast_cached_ptr_is_unclaimed_wire(
+        &self,
+        dotted_name: &[u8],
+        address: IpAddr,
+        leases: &LeaseNames,
+        now: i64,
+        interfaces: &super::interface_records::InterfaceRecords,
+    ) -> bool {
+        if !self.config.records.cnames.is_empty()
+            || !self.config.records.ptr.is_empty()
+            || self.config.records.has_raw_type(TYPE_PTR)
+            || !interfaces.is_empty()
+            || !self.config.interface_records.rules.is_empty()
+            || !self.config.synth_domains.domains.is_empty()
+            || !self.hosts.is_published()
+        {
+            return false;
+        }
+        if !self.hosts.is_empty_names() && self.hosts.reverse(address).is_some() {
+            return false;
+        }
+        if !leases.entries().is_empty() {
+            if leases.has_expired_reverse(now) || leases.has_expired_name(dotted_name, now) {
+                return false;
+            }
+            if matches!(address, IpAddr::V4(v4) if leases.reverse(v4, now).is_some()) {
+                return false;
+            }
+        }
+        let has_escape = dotted_name.contains(&0) || dotted_name.contains(&1);
+        for rule in &self.config.rules {
+            if matches!(
+                rule.target,
+                RuleTarget::Literal(_) | RuleTarget::ZeroAddresses | RuleTarget::LocalOnly
+            ) && (has_escape || matches_domain_bytes(dotted_name, &rule.domain))
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[cfg(test)]
     pub(super) fn plain_cached_address_is_unclaimed(
         &self,
         question: &super::forward::Question,
@@ -1114,6 +1209,39 @@ pub(super) fn wire_to_dotted(name: &Name) -> Option<Vec<u8>> {
     None
 }
 
+/// Query-scoped counterpart of wire_to_dotted for an already-canonical lowercase
+/// uncompressed wire name without allocating or re-lowercasing.
+pub(super) fn canonical_wire_to_dotted(wire: &[u8], out: &mut [u8; 253]) -> Option<usize> {
+    let mut pos = 0;
+    let mut written = 0;
+    while pos < wire.len() {
+        let len = usize::from(wire[pos]);
+        pos += 1;
+        if len == 0 {
+            return Some(written);
+        }
+        if len > 63 || pos.checked_add(len)? > wire.len() {
+            return None;
+        }
+        let label = &wire[pos..pos + len];
+        if label.contains(&b'.') {
+            return None;
+        }
+        let separator = usize::from(written != 0);
+        let end = written + separator + len;
+        if end > out.len() {
+            return None;
+        }
+        if separator != 0 {
+            out[written] = b'.';
+        }
+        out[written + separator..end].copy_from_slice(label);
+        written = end;
+        pos += len;
+    }
+    None
+}
+
 /// Query-scoped counterpart of wire_to_dotted. A valid 255-byte wire name
 /// needs at most 253 dotted bytes; no escaped-name expansion belongs here.
 fn query_dotted_name(name: &Name, out: &mut [u8; 253]) -> Option<usize> {
@@ -1179,8 +1307,16 @@ pub(super) fn arpa_address(name: &[u8]) -> Option<IpAddr> {
     if name.len() > 75 {
         return None;
     }
-    let labels: Vec<_> = name.split(|&byte| byte == b'.').collect();
-    let [prefix @ .., zone, suffix] = labels.as_slice() else {
+    let mut labels = [b"".as_slice(); 40];
+    let mut label_count = 0usize;
+    for part in name.split(|&byte| byte == b'.') {
+        if label_count == labels.len() {
+            return None;
+        }
+        labels[label_count] = part;
+        label_count += 1;
+    }
+    let [prefix @ .., zone, suffix] = &labels[..label_count] else {
         return None;
     };
     if prefix.is_empty() {
