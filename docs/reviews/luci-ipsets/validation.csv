@@ -1,0 +1,49 @@
+root,locale,key,value,original,candidate
+stock,en,name,2foo,Invalid set name,Invalid set name
+stock,en,name,a/b-c,,
+stock,en,name,.,,
+stock,en,name,_a,,
+stock,en,name,_b ,Invalid set name,Invalid set name
+stock,en,maxelem,65536,Expecting: valid port value,Expecting: valid port value
+stock,en,maxelem,-0,,
+stock,en,maxelem,65535,,
+stock,en,entry,192.0.2.0/33,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address
+stock,en,entry,192.0.2.1/255.255.255.0,,
+stock,en,entry,01:00:00:00:00:01,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address
+stock,en,entry,ff:ff:ff:ff:ff:ff,,
+stock,en,entry,2001:db8::/129,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address
+stock,en,entry,192.0.2.8,,
+stock,en,timeout,9999999,,
+stock,en,timeout,bad,,
+v041,en,name,2foo,Invalid set name,Invalid set name
+v041,en,name,a/b-c,,
+v041,en,name,.,,
+v041,en,name,_a,,
+v041,en,name,_b ,Invalid set name,Invalid set name
+v041,en,maxelem,65536,Expecting: valid port value,Expecting: valid port value
+v041,en,maxelem,-0,,
+v041,en,maxelem,65535,,
+v041,en,entry,192.0.2.0/33,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address
+v041,en,entry,192.0.2.1/255.255.255.0,,
+v041,en,entry,01:00:00:00:00:01,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address
+v041,en,entry,ff:ff:ff:ff:ff:ff,,
+v041,en,entry,2001:db8::/129,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address,Expecting: One of the following: \n - valid IP address or prefix\n - valid MAC address
+v041,en,entry,192.0.2.8,,
+v041,en,timeout,9999999,,
+v041,en,timeout,bad,,
+v041,zh,name,2foo,Invalid set name,Invalid set name
+v041,zh,name,a/b-c,,
+v041,zh,name,.,,
+v041,zh,name,_a,,
+v041,zh,name,_b ,Invalid set name,Invalid set name
+v041,zh,maxelem,65536,请输入：有效端口值,请输入：有效端口值
+v041,zh,maxelem,-0,,
+v041,zh,maxelem,65535,,
+v041,zh,entry,192.0.2.0/33,请输入：可选值：\n - 有效 IP 地址或前缀\n - 有效 MAC 地址,请输入：可选值：\n - 有效 IP 地址或前缀\n - 有效 MAC 地址
+v041,zh,entry,192.0.2.1/255.255.255.0,,
+v041,zh,entry,01:00:00:00:00:01,请输入：可选值：\n - 有效 IP 地址或前缀\n - 有效 MAC 地址,请输入：可选值：\n - 有效 IP 地址或前缀\n - 有效 MAC 地址
+v041,zh,entry,ff:ff:ff:ff:ff:ff,,
+v041,zh,entry,2001:db8::/129,请输入：可选值：\n - 有效 IP 地址或前缀\n - 有效 MAC 地址,请输入：可选值：\n - 有效 IP 地址或前缀\n - 有效 MAC 地址
+v041,zh,entry,192.0.2.8,,
+v041,zh,timeout,9999999,,
+v041,zh,timeout,bad,,

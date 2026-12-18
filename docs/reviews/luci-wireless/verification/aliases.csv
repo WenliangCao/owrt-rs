@@ -1,0 +1,3 @@
+group,menu,view,status,html_B,assets,binding,wasm,initialized,page_errors,missing_assets,other_blocked,external_blocked,headers,footers,descendants,view_descendants,png_sha256,fallback_warnings,resolved
+standard,admin/network/firewall/custom,firewall/custom,200,24418,5,1,1,1,0,0,0,0,1,1,86,68,d153d78dc125e2d41272b976bf611ce48ef82900cbbf297ecf7636f12a956f01,1,admin/network/firewall/zones
+standard,admin/status/realtime/wireless,status/wireless,200,6485,5,1,1,1,0,0,1,0,1,1,70,56,92424bae57fa2387f87f03129e9d66229ee820b804954b64d4668d4642d14921,1,admin/status/realtime/load

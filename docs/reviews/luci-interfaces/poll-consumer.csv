@@ -1,0 +1,9 @@
+root,language,phase,full_B,projected_B,stable_head,new_box,new_info,new_modal,visible_nodes,same_text,same_bounds,same_controls,pixels,pixel_diff,max_delta
+v041,zh,table,6100,4178,1,1,1,0,54,1,1,1,329160,0,0
+v041,zh,interface,6100,5423,1,1,1,1,129,1,1,1,329160,0,0
+v041,zh,dismissed,6100,4178,1,1,1,0,54,1,1,1,329160,0,0
+v041,zh,device,6100,4178,1,1,1,0,100,1,1,1,329160,0,0
+stock,en,table,5731,3933,1,1,1,0,54,1,1,1,1049088,0,0
+stock,en,interface,5731,5050,1,1,1,1,129,1,1,1,1049088,0,0
+stock,en,dismissed,5731,3933,1,1,1,0,54,1,1,1,1049088,0,0
+stock,en,device,5731,3933,1,1,1,0,98,1,1,1,1049088,0,0

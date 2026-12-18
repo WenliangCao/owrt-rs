@@ -1,0 +1,29 @@
+Subject: [EXPERIMENT] wifi: mt76: copy short single-buffer packets before repost
+
+Guest-only variant on top of repost.patch. Preserve the original path on
+allocation failure and for leading or trailing parts of multi-buffer packets.
+
+--- a/dma.c
++++ b/dma.c
+@@ -1163,6 +1163,21 @@
+ 		    !(dev->drv->rx_check(dev, data, len)))
+ 			goto free_frag;
+ 
++		if (!more && len > 0 && len <= 192 && !q->entry &&
++		    !q->buf_offset && mt76_queue_is_wed_rx(q) &&
++		    nr < ARRAY_SIZE(repost)) {
++			skb = alloc_skb(len, GFP_ATOMIC | __GFP_NOWARN);
++			if (skb) {
++				skb_put_data(skb, data, len);
++				*(u32 *)skb->cb = info;
++				repost[nr++] = data;
++				done++;
++				dev->drv->rx_skb(dev, q - dev->q_rx, skb, &info);
++				continue;
++			}
++		}
++
++		/* Fallback retains the fragment in the delivered skb. */
+ 		skb = napi_build_skb(data, q->buf_size);
+ 		if (!skb)
+ 			goto free_frag;

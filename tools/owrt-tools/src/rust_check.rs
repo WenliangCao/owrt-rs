@@ -13,11 +13,15 @@ const COMPONENTS: &[&str] = &[
     "ubus",
     "uci",
     "reload-config",
+    "init",
     "fstools",
     "udhcpc",
     "entropy",
+    "system",
     "logd",
     "httpd",
+    "luci",
+    "luci/browser",
     "uclient",
     "uclient/shared",
     "fw4",
@@ -38,11 +42,14 @@ const BUSINESS_ROOTS: &[&str] = &[
     "dnsmasq/src/lib.rs",
     "dnsmasq/src/main.rs",
     "fw4/src/lib.rs",
+    "luci/src/main.rs",
+    "luci/browser/src/lib.rs",
     "fwtool/src/lib.rs",
     "udhcpc/src/main.rs",
     "procd/src/main.rs",
     "ujail/src/lib.rs",
     "reload-config/src/main.rs",
+    "init/src/main.rs",
     "fstools/src/lib.rs",
     "fstools/src/main.rs",
     "rpcd/src/main.rs",
@@ -57,6 +64,7 @@ const BUSINESS_ROOTS: &[&str] = &[
     "netifd/src/main.rs",
     "odhcp6c/src/main.rs",
     "entropy/src/lib.rs",
+    "system/src/main.rs",
 ];
 // These require external inputs or measure timing. Everything else ignored by
 // dnsmasq must actually run in a private namespace, even after a module rename.
@@ -234,11 +242,17 @@ fn commands(mode: &str, manifest: &Path, host: &str) -> Result<Vec<(String, Vec<
             // component's sources by path would repeat its tests. Select
             // examples with their own cases and compile all in check mode.
             let mut selections = vec![(strings(["--tests"]), "test")];
+            if manifest.ends_with("luci/Cargo.toml") {
+                selections.push((strings(["--example", "stage"]), "example"));
+            }
             if manifest.ends_with("ubusd/Cargo.toml") {
                 selections.push((strings(["--example", "fuzz"]), "example"));
             }
             if manifest.ends_with("benchmark/Cargo.toml") {
                 selections.push((strings(["--example", "netifd_renewal_cpu"]), "example"));
+            }
+            if manifest.ends_with("init/Cargo.toml") {
+                selections.push((strings(["--example", "monitor"]), "example"));
             }
             for (flags, label) in &feature_sets {
                 for (selection, step) in &selections {

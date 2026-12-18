@@ -278,6 +278,120 @@ fn patch_standard(path: &CStr, target: i32, write: bool) {
     }
 }
 
+/// A signal callers send as a notice -- SIGHUP to reload, SIGUSR1/2, the
+/// NTP hook's SIGINT -- whose default action would still end a process that
+/// has not installed a handler yet. SIGTERM and SIGKILL ask a process to end
+/// and are never held back; signals whose default action is to ignore, stop
+/// or continue cannot end it.
+pub fn is_notice(number: i32) -> bool {
+    (1..=64).contains(&number) && !matches!(number, 9 | 15 | 17..=23 | 28)
+}
+
+/// How long a new process may take to install its handler before a held
+/// notice is delivered anyway, with whatever disposition it then has.
+pub const NOTICE_GRACE_MS: u64 = 3000;
+
+/// What to do with a notice for a process right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Deliver,
+    Hold,
+    Gone,
+}
+
+/// A restart followed at once by a notice (dnsmasq's `reload` sends SIGHUP
+/// straight after the restart it requested) can reach the new process
+/// before it is able to receive one: still a pre-exec copy of the sender,
+/// or exec'd but without a handler yet. Delivering then kills it, and procd
+/// only starts it again after the respawn delay. Hold the notice until the
+/// program catches or ignores it (or reads it from a signalfd), or has run
+/// for NOTICE_GRACE_MS.
+pub fn notice_readiness(pid: i32, number: i32) -> Notice {
+    match probe_notice_target(pid, number) {
+        Ok((pre_exec, handled, age_ms)) => decide_notice(pre_exec, handled, age_ms),
+        Err(_) => Notice::Gone,
+    }
+}
+
+/// As `notice_readiness`, but with the caller's own measure of how long the
+/// program has had to install a handler (ujail forks its payload long before
+/// exec, so the process age overstates it). `None` means not started: hold.
+pub fn notice_readiness_after(pid: i32, number: i32, age_ms: Option<u64>) -> Notice {
+    let Some(age_ms) = age_ms else {
+        return Notice::Hold;
+    };
+    match probe_notice_target(pid, number) {
+        Ok((pre_exec, handled, _)) => decide_notice(pre_exec, handled, age_ms),
+        Err(_) => Notice::Gone,
+    }
+}
+
+/// The pure policy behind `notice_readiness`.
+pub fn decide_notice(pre_exec: bool, handled: bool, age_ms: u64) -> Notice {
+    if age_ms >= NOTICE_GRACE_MS || (handled && !pre_exec) {
+        Notice::Deliver
+    } else {
+        Notice::Hold
+    }
+}
+
+/// Whether one of the process's signalfds includes `bit` in its mask.
+fn signalfd_reads(pid: i32, bit: u64) -> bool {
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return false;
+    };
+    fds.flatten().any(|fd| {
+        let is_signalfd = std::fs::read_link(fd.path())
+            .is_ok_and(|target| target.as_os_str() == "anon_inode:[signalfd]");
+        is_signalfd
+            && std::fs::read_to_string(format!(
+                "/proc/{pid}/fdinfo/{}",
+                fd.file_name().to_string_lossy()
+            ))
+            .is_ok_and(|info| {
+                info.lines()
+                    .find_map(|line| line.strip_prefix("sigmask:"))
+                    .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+                    .is_some_and(|mask| mask & bit != 0)
+            })
+    })
+}
+
+fn probe_notice_target(pid: i32, number: i32) -> io::Result<(bool, bool, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let target = std::fs::metadata(format!("/proc/{pid}/exe"))?;
+    let me = std::fs::metadata("/proc/self/exe")?;
+    let pre_exec = target.dev() == me.dev() && target.ino() == me.ino();
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
+    let bit = 1u64 << (number - 1);
+    let mask = |key: &str| -> io::Result<u64> {
+        let hex = status
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .ok_or_else(|| io::Error::other("unreadable signal masks"))?;
+        u64::from_str_radix(hex.trim(), 16).map_err(io::Error::other)
+    };
+    // Blocked alone is not ready: a shell blocks everything around fork and
+    // then unblocks with the default action still in place. A signalfd that
+    // reads the blocked signal is, as in ujail.
+    let handled = (mask("SigCgt:")? | mask("SigIgn:")?) & bit != 0
+        || (mask("SigBlk:")? & bit != 0 && signalfd_reads(pid, bit));
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    // Field 22, counted from after the parenthesised comm, which may itself
+    // contain spaces or parentheses.
+    let rest = stat.rsplit_once(") ").map(|(_, r)| r).unwrap_or("");
+    let start_ticks: u64 = rest
+        .split(' ')
+        .nth(19)
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| io::Error::other("unreadable starttime"))?;
+    let hz = rustix::param::clock_ticks_per_second().max(1);
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    let now_ms = now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1_000_000;
+    let age_ms = now_ms.saturating_sub(start_ticks * 1000 / hz);
+    Ok((pre_exec, handled, age_ms))
+}
+
 pub fn send_signal(pid: i32, number: i32) -> io::Result<()> {
     unsafe extern "C" {
         fn kill(pid: i32, signal: i32) -> i32;
@@ -333,4 +447,65 @@ pub fn reboot_cmd(command: i32) -> bool {
         _ => return false,
     };
     rustix::system::reboot(command).is_ok()
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn notices_exclude_stop_and_harmless_signals() {
+        for n in [1, 2, 3, 10, 12, 14, 34, 64] {
+            assert!(is_notice(n), "{n}");
+        }
+        for n in [0, 9, 15, 17, 18, 19, 20, 21, 22, 23, 28, 65] {
+            assert!(!is_notice(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn hold_until_the_program_handles_it_or_grace_ends() {
+        assert_eq!(decide_notice(true, true, 10), Notice::Hold);
+        assert_eq!(decide_notice(false, false, 10), Notice::Hold);
+        assert_eq!(decide_notice(false, true, 10), Notice::Deliver);
+        assert_eq!(decide_notice(true, false, NOTICE_GRACE_MS), Notice::Deliver);
+        assert_eq!(
+            decide_notice(false, false, NOTICE_GRACE_MS),
+            Notice::Deliver
+        );
+    }
+
+    fn settle(pid: i32, want: Notice) -> Notice {
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            let got = notice_readiness(pid, 1);
+            if got == want || Instant::now() >= end {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn live_processes() {
+        // No HUP handler: a young process is held.
+        let mut plain = Command::new("sleep").arg("5").spawn().unwrap();
+        let plain_pid = plain.id() as i32;
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(notice_readiness(plain_pid, 1), Notice::Hold);
+        // A program that ignores HUP is ready once it has done so.
+        let mut ignoring = Command::new("sh")
+            .args(["-c", "trap '' HUP; sleep 5"])
+            .spawn()
+            .unwrap();
+        let ignoring_pid = ignoring.id() as i32;
+        assert_eq!(settle(ignoring_pid, Notice::Deliver), Notice::Deliver);
+        for child in [&mut plain, &mut ignoring] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert_eq!(notice_readiness(plain_pid, 1), Notice::Gone);
+    }
 }

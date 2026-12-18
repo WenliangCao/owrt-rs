@@ -1,0 +1,13 @@
+profile,view,data,locale,mobile,dark,width,height,pixels,changed_pixels,rects,rect_diffs,text_diffs,title_diff,states,state_diffs,plots,plot_diffs
+stock,load,root,en,0,0,1366,780,1065480,0,35,0,0,0,5,0,15,0
+stock,load,root,en,0,1,1366,780,1065480,0,35,0,0,0,1,0,3,0
+stock,load,root,en,1,0,390,958,373620,0,33,0,0,0,1,0,3,0
+stock,load,root,en,1,1,390,958,373620,0,33,0,0,0,1,0,3,0
+v041,load,root,en,0,0,1366,780,1065480,0,35,0,0,0,5,0,15,0
+v041,load,root,en,0,1,1366,780,1065480,0,35,0,0,0,1,0,3,0
+v041,load,root,en,1,0,390,958,373620,0,33,0,0,0,1,0,3,0
+v041,load,root,en,1,1,390,958,373620,0,33,0,0,0,1,0,3,0
+v041,load,root,zh,0,0,1366,780,1065480,0,35,0,0,0,1,0,3,0
+v041,load,root,zh,0,1,1366,780,1065480,0,35,0,0,0,1,0,3,0
+v041,load,root,zh,1,0,390,922,359580,0,33,0,0,0,1,0,3,0
+v041,load,root,zh,1,1,390,922,359580,0,33,0,0,0,1,0,3,0

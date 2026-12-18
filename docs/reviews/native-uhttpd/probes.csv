@@ -1,0 +1,175 @@
+root,suite,step,action,original,native
+H,root,1,enabled,0,0
+H,root,2,boot,0,0
+H,root,3,running,yes,yes
+H,root,4,present,/etc/uhttpd.key -rw-------,/etc/uhttpd.key -rw-------
+H,root,5,present,/etc/uhttpd.crt -rw-r--r--,/etc/uhttpd.crt -rw-r--r--
+H,root,6,present,/var/etc/uhttpd/httpd.main.conf -rw-r--r--,/var/etc/uhttpd/httpd.main.conf -rw-------
+H,root,7,public,200 yes,200 yes
+H,root,8,unauth,401 no,401 no
+H,root,9,auth,200 yes,200 yes
+H,root,10,tls,0,0
+H,root,11,tls-body,yes,yes
+H,root,12,reload,0,0
+H,root,13,running,yes,yes
+H,root,14,old,200 yes,401 no
+H,root,15,new,401 no,200 yes
+H,root,16,preserved,yes,yes
+H,root,17,stop,0,0
+H,root,18,running,no,no
+H,root,19,again,0,0
+H,root,20,running,yes,yes
+H,root,21,newafter,200 yes,200 yes
+H,root,22,stopped,0,0
+H,repeat,1,enabled,0,0
+H,repeat,2,boot,0,0
+H,repeat,3,running,yes,yes
+H,repeat,4,present,/etc/uhttpd.key -rw-------,/etc/uhttpd.key -rw-------
+H,repeat,5,present,/etc/uhttpd.crt -rw-r--r--,/etc/uhttpd.crt -rw-r--r--
+H,repeat,6,present,/var/etc/uhttpd/httpd.main.conf -rw-r--r--,/var/etc/uhttpd/httpd.main.conf -rw-------
+H,repeat,7,public,200 yes,200 yes
+H,repeat,8,unauth,401 no,401 no
+H,repeat,9,auth,200 yes,200 yes
+H,repeat,10,tls,0,0
+H,repeat,11,tls-body,yes,yes
+H,repeat,12,reload,0,0
+H,repeat,13,running,yes,yes
+H,repeat,14,old,200 yes,401 no
+H,repeat,15,new,401 no,200 yes
+H,repeat,16,preserved,yes,yes
+H,repeat,17,cert-same,yes,yes
+H,repeat,18,samepid,yes,no
+H,repeat,19,unchanged,0,0
+H,repeat,20,stablepid,yes,yes
+H,repeat,21,sameold,200 yes,401 no
+H,repeat,22,samenew,401 no,200 yes
+H,repeat,23,tlsafter,0,0
+H,repeat,24,tls-body-after,yes,yes
+H,repeat,25,stop,0,0
+H,repeat,26,running,no,no
+H,repeat,27,again,0,0
+H,repeat,28,running,yes,yes
+H,repeat,29,newafter,200 yes,200 yes
+H,repeat,30,stopped,0,0
+H,events,1,initial,0,0
+H,events,2,running,yes,yes
+H,events,3,public,200 yes,200 yes
+H,events,4,tls,0,0
+H,events,5,tls-body,yes,yes
+H,events,6,initial-count,2,2
+H,events,7,wrong,0,0
+H,events,8,wrong-count,2,2
+H,events,9,known,0,0
+H,events,10,interface-count,4,4
+H,events,11,renew,0,0
+H,events,12,early-count,4,4
+H,events,13,late-count,6,6
+H,events,14,config,0,0
+H,events,15,config-count,8,8
+H,events,16,stop,0,0
+H,events,17,running,no,no
+H,negative,1,fail,0,1
+H,negative,2,state,partial absent,absent absent
+H,negative,3,running,yes,no
+H,negative,4,stop1,0,0
+H,negative,5,half,0,1
+H,negative,6,state,partial absent,existing absent
+H,negative,7,running,yes,no
+H,negative,8,stop2,0,0
+H,negative,9,zero,0,1
+H,negative,10,state,partial absent,absent absent
+H,negative,11,running,yes,no
+H,negative,12,stop3,0,0
+H,negative,13,repaired,0,0
+H,negative,14,state,other present,other present
+H,negative,15,running,yes,yes
+H,negative,16,tls,0,0
+H,negative,17,tls-body,yes,yes
+H,negative,18,stop4,0,0
+V,root,1,enabled,0,0
+V,root,2,boot,0,0
+V,root,3,running,yes,yes
+V,root,4,present,/etc/uhttpd.key -rw-------,/etc/uhttpd.key -rw-------
+V,root,5,present,/etc/uhttpd.crt -rw-r--r--,/etc/uhttpd.crt -rw-r--r--
+V,root,6,present,/var/etc/uhttpd/httpd.main.conf -rw-r--r--,/var/etc/uhttpd/httpd.main.conf -rw-------
+V,root,7,public,200 yes,200 yes
+V,root,8,unauth,401 no,401 no
+V,root,9,auth,200 yes,200 yes
+V,root,10,tls,0,0
+V,root,11,tls-body,yes,yes
+V,root,12,reload,0,0
+V,root,13,running,yes,yes
+V,root,14,old,200 yes,401 no
+V,root,15,new,401 no,200 yes
+V,root,16,preserved,yes,yes
+V,root,17,stop,0,0
+V,root,18,running,no,no
+V,root,19,again,0,0
+V,root,20,running,yes,yes
+V,root,21,newafter,200 yes,200 yes
+V,root,22,stopped,0,0
+V,repeat,1,enabled,0,0
+V,repeat,2,boot,0,0
+V,repeat,3,running,yes,yes
+V,repeat,4,present,/etc/uhttpd.key -rw-------,/etc/uhttpd.key -rw-------
+V,repeat,5,present,/etc/uhttpd.crt -rw-r--r--,/etc/uhttpd.crt -rw-r--r--
+V,repeat,6,present,/var/etc/uhttpd/httpd.main.conf -rw-r--r--,/var/etc/uhttpd/httpd.main.conf -rw-------
+V,repeat,7,public,200 yes,200 yes
+V,repeat,8,unauth,401 no,401 no
+V,repeat,9,auth,200 yes,200 yes
+V,repeat,10,tls,0,0
+V,repeat,11,tls-body,yes,yes
+V,repeat,12,reload,0,0
+V,repeat,13,running,yes,yes
+V,repeat,14,old,200 yes,401 no
+V,repeat,15,new,401 no,200 yes
+V,repeat,16,preserved,yes,yes
+V,repeat,17,cert-same,yes,yes
+V,repeat,18,samepid,yes,no
+V,repeat,19,unchanged,0,0
+V,repeat,20,stablepid,yes,yes
+V,repeat,21,sameold,200 yes,401 no
+V,repeat,22,samenew,401 no,200 yes
+V,repeat,23,tlsafter,0,0
+V,repeat,24,tls-body-after,yes,yes
+V,repeat,25,stop,0,0
+V,repeat,26,running,no,no
+V,repeat,27,again,0,0
+V,repeat,28,running,yes,yes
+V,repeat,29,newafter,200 yes,200 yes
+V,repeat,30,stopped,0,0
+V,events,1,initial,0,0
+V,events,2,running,yes,yes
+V,events,3,public,200 yes,200 yes
+V,events,4,tls,0,0
+V,events,5,tls-body,yes,yes
+V,events,6,initial-count,2,2
+V,events,7,wrong,0,0
+V,events,8,wrong-count,2,2
+V,events,9,known,0,0
+V,events,10,interface-count,4,4
+V,events,11,renew,0,0
+V,events,12,early-count,4,4
+V,events,13,late-count,6,6
+V,events,14,config,0,0
+V,events,15,config-count,8,8
+V,events,16,stop,0,0
+V,events,17,running,no,no
+V,negative,1,fail,0,1
+V,negative,2,state,partial absent,absent absent
+V,negative,3,running,yes,no
+V,negative,4,stop1,0,0
+V,negative,5,half,0,1
+V,negative,6,state,partial absent,existing absent
+V,negative,7,running,yes,no
+V,negative,8,stop2,0,0
+V,negative,9,zero,0,1
+V,negative,10,state,partial absent,absent absent
+V,negative,11,running,yes,no
+V,negative,12,stop3,0,0
+V,negative,13,repaired,0,0
+V,negative,14,state,other present,other present
+V,negative,15,running,yes,yes
+V,negative,16,tls,0,0
+V,negative,17,tls-body,yes,yes
+V,negative,18,stop4,0,0

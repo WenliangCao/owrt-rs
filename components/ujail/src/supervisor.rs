@@ -9,6 +9,7 @@ use crate::{
     wait,
 };
 use owrt_platform::procd::jail::{Child, Launcher, Signals};
+use owrt_platform::procd::process::{Notice, is_notice, notice_readiness_after};
 use owrt_ubus::{BlobBuf, Connection, Incoming, MsgType, Request, blob, status};
 use rustix::event::{PollFd, PollFlags};
 use rustix::fs::{AtFlags, Mode, OFlags, linkat, open, openat, statat, unlinkat};
@@ -20,6 +21,29 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// Whether a signal that reaches the supervisor before the payload runs
+/// ends the setup. Only SIGTERM, procd's stop request, does; notices are
+/// held for the payload (`hold`). procd forwards `service signal` to the
+/// jail, and dnsmasq's reload sends SIGHUP right after the restart it
+/// requested. Cancelling on that HUP made the new jail exit 1, and procd
+/// respawned dnsmasq 5 s later with no DNS or DHCP meanwhile. Upstream ujail
+/// drops such a signal instead, which loses the reload it asked for.
+pub(crate) fn cancels_setup(signal: i32) -> bool {
+    signal == 15
+}
+
+/// How often held notices are retried while the payload starts.
+const HELD_POLL: Duration = Duration::from_millis(20);
+
+/// Keep a notice that arrived during setup for the payload, once per kind
+/// like a pending kernel signal. Anything else (SIGCHLD) is dropped: the
+/// gate reports the worker's death.
+pub(crate) fn hold(held: &mut Vec<i32>, signal: i32) {
+    if is_notice(signal) && !held.contains(&signal) {
+        held.push(signal);
+    }
+}
 
 // Only a fully written, successfully linked file owns a public name. Hold
 // both pins through teardown, so neither directory changes nor inode reuse
@@ -160,6 +184,12 @@ pub struct Runtime {
     group: Option<cgroup::Group>,
     poststart: Hooks,
     poststop: Hooks,
+    /// Notices that arrived before the payload could take them, in order.
+    /// They are forwarded once it runs and handles them; see `forward`.
+    held: Vec<i32>,
+    /// When the payload was exec'd: its grace for installing handlers
+    /// starts here, not at the fork that preceded the jail setup.
+    running_since: Option<Instant>,
 }
 impl Runtime {
     pub fn new(
@@ -185,6 +215,8 @@ impl Runtime {
             group: None,
             poststart: std::mem::take(&mut parent.hooks.poststart),
             poststop: std::mem::take(&mut parent.hooks.poststop),
+            held: Vec::new(),
+            running_since: None,
         })
     }
     fn signal(&mut self, child: &Child, number: i32) -> Result<()> {
@@ -192,6 +224,34 @@ impl Runtime {
         if number == 15 {
             self.escalation
                 .get_or_insert_with(|| Instant::now() + self.timeout);
+        }
+        Ok(())
+    }
+    /// Forward a signal to the payload. A notice (SIGHUP, SIGUSR1, ...) that
+    /// the payload cannot take yet -- it has not been started or exec'd, or
+    /// has no handler yet -- is held rather than killing it with the default
+    /// action; see `notice_readiness`.
+    fn forward(&mut self, child: &Child, number: i32) -> Result<()> {
+        if is_notice(number) && (!self.held.is_empty() || !self.can_take(child, number)) {
+            hold(&mut self.held, number);
+            return Ok(());
+        }
+        self.signal(child, number)
+    }
+    fn can_take(&self, child: &Child, number: i32) -> bool {
+        let age = self
+            .running_since
+            .map(|t| t.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
+        notice_readiness_after(child.id(), number, age) != Notice::Hold
+    }
+    /// Forward held notices, in order, as soon as the payload can take each.
+    fn release_held(&mut self, child: &Child) -> Result<()> {
+        while let Some(&number) = self.held.first() {
+            if !self.can_take(child, number) {
+                break;
+            }
+            self.held.remove(0);
+            self.signal(child, number)?;
         }
         Ok(())
     }
@@ -203,13 +263,14 @@ impl Runtime {
             return Err(bad("container stopping"));
         }
         gate.write_all(b"!")?;
-        Self::expect(&mut gate, signals, b'x')?;
+        Self::expect(&mut gate, signals, b'x', &mut self.held)?;
         // A CLOEXEC close (or process death) terminates the protocol. Never
         // start a poststart hook after a reported exec/filter setup failure.
-        Self::expect(&mut gate, signals, 0)?;
+        Self::expect(&mut gate, signals, 0, &mut self.held)?;
         drop(gate);
         self.phase = Phase::Running;
-        std::mem::take(&mut self.poststart).run(signals, Some(child))
+        self.running_since = Some(Instant::now());
+        std::mem::take(&mut self.poststart).run(signals, Some(child), &mut self.held)
     }
     fn dispatch(&mut self, child: &Child, req: &Request) -> Result<bool> {
         let mut start = false;
@@ -264,7 +325,12 @@ impl Runtime {
         Ok(start)
     }
 
-    fn expect(gate: &mut UnixStream, signals: &Signals, token: u8) -> Result<()> {
+    fn expect(
+        gate: &mut UnixStream,
+        signals: &Signals,
+        token: u8,
+        held: &mut Vec<i32>,
+    ) -> Result<()> {
         // Hooks have their own timeouts. Parent cancellation never waits on a
         // blocked setup read; a closed launch socket is always an error.
         loop {
@@ -275,9 +341,10 @@ impl Runtime {
             wait::wait(&mut fds, None)?;
             let ready = !fds[1].revents().is_empty();
             while let Some(signal) = signals.next_signal()? {
-                if signal != 17 {
+                if cancels_setup(signal) {
                     return Err(io::ErrorKind::Interrupted.into());
                 }
+                hold(held, signal);
             }
             if ready {
                 let mut b = [0u8];
@@ -308,7 +375,7 @@ impl Runtime {
         mut args: Args,
         parent: Parent,
     ) -> Result<i32> {
-        Self::expect(&mut gate, signals, b'i')?;
+        Self::expect(&mut gate, signals, b'i', &mut self.held)?;
         let pid = child.id();
         if let Some(value) = parent.oom {
             task_file(pid, "oom_score_adj", &value.to_string())?;
@@ -322,14 +389,17 @@ impl Runtime {
             task_file(pid, "gid_map", &ids.gid)?;
         }
         if let Some(net) = &mut self.network {
-            net.start(&mut self.host, pid, signals)?;
+            net.start(&mut self.host, pid, signals, &mut self.held)?;
         }
         if let Some(name) = args.pidfile.take() {
             self.pidfile = Some(PidFile::create(name, pid)?);
         }
-        parent.hooks.create_runtime.run(signals, Some(&child))?;
+        parent
+            .hooks
+            .create_runtime
+            .run(signals, Some(&child), &mut self.held)?;
         gate.write_all(b"O")?;
-        Self::expect(&mut gate, signals, b'r')?;
+        Self::expect(&mut gate, signals, b'r', &mut self.held)?;
         self.phase = Phase::Created(gate);
         let immediate = self.object.is_none() || args.immediate;
         drop(args);
@@ -345,9 +415,14 @@ impl Runtime {
                 self.escalation = None;
             }
             let active = self.object.is_some() || self.network.is_some();
-            let timeout = self
+            let mut timeout = self
                 .escalation
                 .map(|end| end.saturating_duration_since(Instant::now()));
+            // Before `start` the payload cannot take anything; poll only
+            // once it runs, or a created-but-never-started container spins.
+            if !self.held.is_empty() && self.running_since.is_some() {
+                timeout = Some(timeout.map_or(HELD_POLL, |t| t.min(HELD_POLL)));
+            }
             if !(active && self.host.has_pending()) {
                 let mut fds = [
                     PollFd::new(signals, PollFlags::IN),
@@ -360,9 +435,10 @@ impl Runtime {
                     break;
                 };
                 if sig != 17 {
-                    self.signal(&child, sig)?;
+                    self.forward(&child, sig)?;
                 }
             }
+            self.release_held(&child)?;
             if active {
                 for _ in 0..16 {
                     let Some(msg) = self.host.incoming_if_complete()? else {
@@ -398,7 +474,7 @@ impl Runtime {
         if let Some(network) = &mut self.network {
             network.stop(&mut self.host);
         }
-        if let Err(e) = self.poststop.run(launcher.signals(), None) {
+        if let Err(e) = self.poststop.run(launcher.signals(), None, &mut Vec::new()) {
             eprintln!("jail: poststop: {e}");
         }
         result
@@ -409,6 +485,25 @@ impl Runtime {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn only_sigterm_cancels_setup() {
+        // SIGHUP (a reload), SIGINT (the NTP notice), SIGUSR1/2 and SIGCHLD
+        // arriving before the payload runs leave the start going.
+        for signal in [1, 2, 3, 10, 12, 17] {
+            assert!(!cancels_setup(signal), "signal {signal}");
+        }
+        assert!(cancels_setup(15));
+    }
+
+    #[test]
+    fn setup_holds_each_notice_once_and_drops_child_exits() {
+        let mut held = Vec::new();
+        for signal in [1, 17, 10, 1, 2] {
+            hold(&mut held, signal);
+        }
+        assert_eq!(held, [1, 10, 2]);
+    }
 
     #[test]
     fn pid_publication_is_all_or_nothing_and_retryable() {

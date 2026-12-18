@@ -1,0 +1,17 @@
+root,state,dropbear_sections,redirect_https,port,ntp_servers,disk
+stock,begin,1,0,22,[],unchanged
+stock,web-set,1,1,22,[],unchanged
+stock,web-revert,1,0,22,[],unchanged
+stock,ssh-ported,1,0,2222,[],unchanged
+stock,ssh-added,2,0,2222,[],unchanged
+stock,ssh-removed,1,0,2222,[],unchanged
+stock,ssh-revert,1,0,22,[],unchanged
+stock,timesync-reset,1,0,22,[],unchanged
+v041,begin,1,0,22,[],unchanged
+v041,web-set,1,1,22,[],unchanged
+v041,web-revert,1,0,22,[],unchanged
+v041,ssh-ported,1,0,2222,[],unchanged
+v041,ssh-added,2,0,2222,[],unchanged
+v041,ssh-removed,1,0,2222,[],unchanged
+v041,ssh-revert,1,0,22,[],unchanged
+v041,timesync-reset,1,0,22,[],unchanged

@@ -1,0 +1,13 @@
+root,provider,state,neighbour4,route4,rule4,neighbour6,route6,rule6,ref_sha256_16,rust_sha256_16
+stock,busybox,BEFORE,1,2,3,1,1,2,900325f87f747275,900325f87f747275
+stock,busybox,ORDER,1,2,3,1,1,2,900325f87f747275,900325f87f747275
+v041,busybox,BEFORE,1,2,3,1,1,2,900325f87f747275,900325f87f747275
+v041,busybox,ORDER,1,2,3,1,1,2,900325f87f747275,900325f87f747275
+stock,ip-full,BEFORE,1,8,3,1,3,2,82db671fab0162fd,82db671fab0162fd
+stock,ip-full,ORDER,1,8,3,1,3,2,6b5ae75faa05cf88,6b5ae75faa05cf88
+v041,ip-full,BEFORE,1,8,3,1,3,2,1b4c3ec168d18487,1b4c3ec168d18487
+v041,ip-full,ORDER,1,8,3,1,3,2,730754dc6e779da0,730754dc6e779da0
+stock,ip-tiny,BEFORE,1,8,3,1,3,2,82db671fab0162fd,82db671fab0162fd
+stock,ip-tiny,ORDER,1,8,3,1,3,2,6b5ae75faa05cf88,6b5ae75faa05cf88
+v041,ip-tiny,BEFORE,1,8,3,1,3,2,1b4c3ec168d18487,1b4c3ec168d18487
+v041,ip-tiny,ORDER,1,8,3,1,3,2,730754dc6e779da0,730754dc6e779da0

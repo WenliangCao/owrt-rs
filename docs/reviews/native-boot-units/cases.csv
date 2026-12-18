@@ -1,0 +1,104 @@
+suite,operation,original,native
+boot,sysfixtime-enabled,0 0 0,0 0 0
+boot,sysfixtime-depends,0 0 0,0 0 0
+boot,sysfixtime-help,0 401 0,0 401 0
+boot,sysfixtime-status,0 401 0,0 401 0
+boot,sysfixtime-disable,0 0 0,0 0 0
+boot,sysfixtime-enabled,1 0 0,1 0 0
+boot,sysfixtime-enable,0 0 0,0 0 0
+boot,sysfixtime-enabled,0 0 0,0 0 0
+boot,sysfixtime-links,/etc/rc.d/K90sysfixtime;/etc/rc.d/S00sysfixtime;,/etc/rc.d/K90sysfixtime;/etc/rc.d/S00sysfixtime;
+boot,sysctl-enabled,0 0 0,0 0 0
+boot,sysctl-depends,0 0 0,0 0 0
+boot,sysctl-help,0 397 0,0 397 0
+boot,sysctl-status,0 397 0,0 397 0
+boot,sysctl-disable,0 0 0,0 0 0
+boot,sysctl-enabled,1 0 0,1 0 0
+boot,sysctl-enable,0 0 0,0 0 0
+boot,sysctl-enabled,0 0 0,0 0 0
+boot,sysctl-links,/etc/rc.d/S11sysctl;,/etc/rc.d/S11sysctl;
+boot,umount-enabled,0 0 0,0 0 0
+boot,umount-depends,0 0 0,0 0 0
+boot,umount-help,0 397 0,0 397 0
+boot,umount-status,0 397 0,0 397 0
+boot,umount-disable,0 0 0,0 0 0
+boot,umount-enabled,1 0 0,1 0 0
+boot,umount-enable,0 0 0,0 0 0
+boot,umount-enabled,0 0 0,0 0 0
+boot,umount-links,/etc/rc.d/K90umount;,/etc/rc.d/K90umount;
+boot,umount-start,0 0 0,0 0 0
+boot,umount-boot,0 0 0,0 0 0
+boot,umount-stop,7 0 0 umount:-a -d -r;,7 0 0 umount:-a -d -r;
+boot,umount-shutdown,7 0 0 umount:-a -d -r;,7 0 0 umount:-a -d -r;
+boot,umount-restart,0 0 0,0 0 0
+boot,umount-reload,0 0 0,0 0 0
+boot,alias,7 0 0 umount:-a -d -r;,7 0 0 umount:-a -d -r;
+memory,32768,0 0 0,0 0 0
+memory,32768-values,1024:524288:393216:524288:393216:524288:393216:0:0:0:0:7:,1024:524288:393216:524288:393216:524288:393216:0:0:0:0:7:
+memory,32769,0 0 0,0 0 0
+memory,32769-values,8192:2:2:2:2:2:2:0:0:0:0:7:,8192:2:2:2:2:2:2:0:0:0:0:7:
+memory,65536,0 0 0,0 0 0
+memory,65536-values,8192:2:2:2:2:2:2:0:0:0:0:7:,8192:2:2:2:2:2:2:0:0:0:0:7:
+memory,65537,0 0 0,0 0 0
+memory,65537-values,16384:2:2:2:2:2:2:0:0:0:0:7:,16384:2:2:2:2:2:2:0:0:0:0:7:
+memory,131072,0 0 0,0 0 0
+memory,131072-values,16384:2:2:2:2:2:2:0:0:0:0:7:,16384:2:2:2:2:2:2:0:0:0:0:7:
+memory,no-last,1 0 0,1 0 0
+memory,no-last-value,9,9
+memory-bytes,32768-lengths,4:6:2,4:6:2
+memory-bytes,65537-lengths,5:2:2,5:2:2
+ipsettings,32768,vm/min_free_kbytes;net/ipv4/ipfrag_low_thresh;net/ipv4/ipfrag_high_thresh;net/ipv6/ip6frag_low_thresh;net/ipv6/ip6frag_high_thresh;net/netfilter/nf_conntrack_frag6_low_thresh;net/netfilter/nf_conntrack_frag6_high_thresh;net/ipv6/conf/default/accept_ra;net/ipv6/conf/all/accept_ra;net/ipv6/conf/default/accept_ra;net/ipv6/conf/lo/accept_ra;net/ipv6/conf/wan.2/accept_ra;kernel/panic;,vm/min_free_kbytes;net/ipv4/ipfrag_low_thresh;net/ipv4/ipfrag_high_thresh;net/ipv6/ip6frag_low_thresh;net/ipv6/ip6frag_high_thresh;net/netfilter/nf_conntrack_frag6_low_thresh;net/netfilter/nf_conntrack_frag6_high_thresh;net/ipv6/conf/default/accept_ra;net/ipv6/conf/all/accept_ra;net/ipv6/conf/default/accept_ra;net/ipv6/conf/lo/accept_ra;net/ipv6/conf/wan.2/accept_ra;kernel/panic;
+ipsettings,65537,vm/min_free_kbytes;net/ipv6/conf/default/accept_ra;net/ipv6/conf/all/accept_ra;net/ipv6/conf/default/accept_ra;net/ipv6/conf/lo/accept_ra;net/ipv6/conf/wan.2/accept_ra;kernel/panic;,vm/min_free_kbytes;net/ipv6/conf/default/accept_ra;net/ipv6/conf/all/accept_ra;net/ipv6/conf/default/accept_ra;net/ipv6/conf/lo/accept_ra;net/ipv6/conf/wan.2/accept_ra;kernel/panic;
+time,missing-start,1 0 0,1 0 0
+time,missing-stop,1 0 0,1 0 0
+time,missing-shutdown,1 0 0,1 0 0
+time,missing-restart,1 0 0,1 0 0
+time,missing-reload,1 0 0,1 0 0
+time,floor,1 29 0,1 29 0
+time,floored,2030-01-02_03:04,2030-01-02_03:04
+time,repeated,0 0 0,0 0 0
+time,stable,2030-01-02_03:04,2030-01-02_03:04
+time,rtc-start,0 0 0 rtc:-s -u -f /dev/rtc0;,0 0 0 rtc:-s -u -f /dev/rtc0;
+time,rtc-stop,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;
+time,rtc-shutdown,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;
+time,rtc-restart,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;rtc:-s -u -f /dev/rtc0;,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;rtc:-s -u -f /dev/rtc0;
+time,rtc-reload,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;rtc:-s -u -f /dev/rtc0;,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;rtc:-s -u -f /dev/rtc0;
+time,alias-save,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;,0 0 0 rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;
+time,failed-start,5 0 0 rtc:-s -u -f /dev/rtc0;,5 0 0 rtc:-s -u -f /dev/rtc0;
+time,failed-stop,5 0 0 rtc:-w -u -f /dev/rtc0;,5 0 0 rtc:-w -u -f /dev/rtc0;
+time,failed-restart,5 0 0 rtc:-w -u -f /dev/rtc0;rtc:-s -u -f /dev/rtc0;,5 0 0 rtc:-w -u -f /dev/rtc0;rtc:-s -u -f /dev/rtc0;
+time,failed-shutdown,5 0 0 rtc:-w -u -f /dev/rtc0;,5 0 0 rtc:-w -u -f /dev/rtc0;
+time,rtc-floor,0 29 0 rtc:-s -u -f /dev/rtc0;rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;,0 29 0 rtc:-s -u -f /dev/rtc0;rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;
+time,rtc-floored,2030-01-02_03:04,2030-01-02_03:04
+time,whitespace,0 0 95 rtc:-s -u -f /dev/rtc0;,0 29 0 rtc:-s -u -f /dev/rtc0;rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;
+time,whitespace-value,2030-01-02_03:04,2032-01-02_03:04
+time-fail,rejected,0 0 0 rtc:-s -u -f /dev/rtc0;set-failed;rtc:-w -u -f /dev/rtc0;logger:-t:sysfixtime;,7 0 0 rtc:-s -u -f /dev/rtc0;set-failed;
+time-fail,remaining,2005-01-01_00:00,2005-01-01_00:00
+rpc,list-sysfixtime-before,"{""sysfixtime"":{""index"":0,""stop"":90,""enabled"":true}}","{""sysfixtime"":{""index"":0,""stop"":90,""enabled"":true}}"
+rpc,rc-sysfixtime-before,"{""sysfixtime"":{""start"":0,""stop"":90,""enabled"":true}}","{""sysfixtime"":{""start"":0,""stop"":90,""enabled"":true}}"
+rpc,action-sysfixtime-disable,"{""result"":true}","{""result"":true}"
+rpc,list-sysfixtime-disable,"{""sysfixtime"":{""index"":0,""stop"":90,""enabled"":false}}","{""sysfixtime"":{""index"":0,""stop"":90,""enabled"":false}}"
+rpc,rc-sysfixtime-disable,"{""sysfixtime"":{""start"":0,""stop"":90,""enabled"":false}}","{""sysfixtime"":{""start"":0,""stop"":90,""enabled"":false}}"
+rpc,action-sysfixtime-enable,"{""result"":true}","{""result"":true}"
+rpc,list-sysfixtime-enable,"{""sysfixtime"":{""index"":0,""stop"":90,""enabled"":true}}","{""sysfixtime"":{""index"":0,""stop"":90,""enabled"":true}}"
+rpc,rc-sysfixtime-enable,"{""sysfixtime"":{""start"":0,""stop"":90,""enabled"":true}}","{""sysfixtime"":{""start"":0,""stop"":90,""enabled"":true}}"
+rpc,list-sysctl-before,"{""sysctl"":{""index"":11,""stop"":null,""enabled"":true}}","{""sysctl"":{""index"":11,""stop"":null,""enabled"":true}}"
+rpc,rc-sysctl-before,"{""sysctl"":{""start"":11,""enabled"":true}}","{""sysctl"":{""start"":11,""enabled"":true}}"
+rpc,action-sysctl-disable,"{""result"":true}","{""result"":true}"
+rpc,list-sysctl-disable,"{""sysctl"":{""index"":11,""stop"":null,""enabled"":false}}","{""sysctl"":{""index"":11,""stop"":null,""enabled"":false}}"
+rpc,rc-sysctl-disable,"{""sysctl"":{""start"":11,""enabled"":false}}","{""sysctl"":{""start"":11,""enabled"":false}}"
+rpc,action-sysctl-enable,"{""result"":true}","{""result"":true}"
+rpc,list-sysctl-enable,"{""sysctl"":{""index"":11,""stop"":null,""enabled"":true}}","{""sysctl"":{""index"":11,""stop"":null,""enabled"":true}}"
+rpc,rc-sysctl-enable,"{""sysctl"":{""start"":11,""enabled"":true}}","{""sysctl"":{""start"":11,""enabled"":true}}"
+rpc,list-umount-before,"{""umount"":{""index"":null,""stop"":90,""enabled"":true}}","{""umount"":{""index"":null,""stop"":90,""enabled"":true}}"
+rpc,rc-umount-before,"{""umount"":{""stop"":90,""enabled"":false}}","{""umount"":{""stop"":90,""enabled"":false}}"
+rpc,action-umount-disable,"{""result"":true}","{""result"":true}"
+rpc,list-umount-disable,"{""umount"":{""index"":null,""stop"":90,""enabled"":false}}","{""umount"":{""index"":null,""stop"":90,""enabled"":false}}"
+rpc,rc-umount-disable,"{""umount"":{""stop"":90,""enabled"":false}}","{""umount"":{""stop"":90,""enabled"":false}}"
+rpc,action-umount-enable,"{""result"":true}","{""result"":true}"
+rpc,list-umount-enable,"{""umount"":{""index"":null,""stop"":90,""enabled"":true}}","{""umount"":{""index"":null,""stop"":90,""enabled"":true}}"
+rpc,rc-umount-enable,"{""umount"":{""stop"":90,""enabled"":false}}","{""umount"":{""stop"":90,""enabled"":false}}"
+rpc,date,2026-11-30_21:12,2026-11-30_21:12
+rpc,time-actions,rtc:-w -u -f /dev/rtc0;rtc:-s -u -f /dev/rtc0;,rtc:-w -u -f /dev/rtc0;rtc:-s -u -f /dev/rtc0;
+rpc,restart,"{""result"":true}","{""result"":true}"
+rpc,calls,,

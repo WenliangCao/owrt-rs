@@ -1,0 +1,28 @@
+{
+  "hostname": "Atlas",
+  "description": "",
+  "notes": "",
+  "zonename": "UTC",
+  "clock_timestyle": "0",
+  "clock_hourcycle": "",
+  "log_size": "",
+  "log_ip": "",
+  "log_port": "",
+  "log_proto": "udp",
+  "log_file": "",
+  "conloglevel": "8",
+  "cronloglevel": "7",
+  "enabled": "1",
+  "enable_server": "0",
+  "interface": "",
+  "use_dhcp": "1",
+  "server": [
+    "0.openwrt.pool.ntp.org",
+    "1.openwrt.pool.ntp.org",
+    "2.openwrt.pool.ntp.org",
+    "3.openwrt.pool.ntp.org"
+  ],
+  "_lang": "auto",
+  "_mediaurlbase": "/luci-static/bootstrap",
+  "_tablefilters": "0"
+}

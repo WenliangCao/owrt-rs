@@ -1,0 +1,151 @@
+root,tag,scenario,state,config,firmware,archive,inert_calls,http_count,pre_login_denials,build_methods
+stock,ref,keep,guard,orig,0,0,,0,0,
+stock,ref,keep,login,orig,0,0,,16,1,
+stock,ref,keep,selection,orig,0,0,,17,1,
+stock,ref,keep,ready,orig,0,0,,17,1,POST
+stock,ref,keep,inert-install,orig,1,0,sysupgrade /tmp/firmware.bin,19,1,
+stock,ref,drop,guard,orig,0,0,,0,0,
+stock,ref,drop,login,orig,0,0,,16,1,
+stock,ref,drop,selection,orig,0,0,,17,1,
+stock,ref,drop,ready,orig,0,0,,17,1,POST
+stock,ref,drop,inert-install,orig,1,0,sysupgrade -n /tmp/firmware.bin,19,1,
+stock,ref,checksum,guard,orig,0,0,,0,0,
+stock,ref,checksum,login,orig,0,0,,16,1,
+stock,ref,checksum,selection,orig,0,0,,17,1,
+stock,ref,checksum,ready,orig,0,0,,17,1,POST
+stock,ref,checksum,checksum,orig,1,0,,18,1,
+stock,ref,reader,guard,orig,0,0,,0,0,
+stock,ref,reader,login,orig,0,0,,16,1,
+stock,ref,reader,selection,orig,0,0,,17,1,
+stock,ref,reader,ready,orig,0,0,,17,1,POST
+stock,ref,reader,cancel,orig,0,0,,17,1,
+stock,ref,queue,guard,orig,0,0,,0,0,
+stock,ref,queue,login,orig,0,0,,16,1,
+stock,ref,queue,selection,orig,0,0,,17,1,
+stock,ref,queue,ready,orig,0,0,,17,1,POST;GET;GET
+stock,ref,queue,inert-install,orig,1,0,sysupgrade /tmp/firmware.bin,19,1,
+stock,native,keep,guard,orig,0,0,,0,0,
+stock,native,keep,login,orig,0,0,,3,0,
+stock,native,keep,selection,orig,0,0,,3,0,
+stock,native,keep,ready,orig,0,0,,3,0,POST
+stock,native,keep,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade /tmp/firmware.bin,5,0,
+stock,native,drop,guard,orig,0,0,,0,0,
+stock,native,drop,login,orig,0,0,,3,0,
+stock,native,drop,selection,orig,0,0,,3,0,
+stock,native,drop,ready,orig,0,0,,3,0,POST
+stock,native,drop,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -n /tmp/firmware.bin,5,0,
+stock,native,checksum,guard,orig,0,0,,0,0,
+stock,native,checksum,login,orig,0,0,,3,0,
+stock,native,checksum,selection,orig,0,0,,3,0,
+stock,native,checksum,ready,orig,0,0,,3,0,POST
+stock,native,checksum,checksum,orig,0,0,,4,0,
+stock,native,reader,guard,orig,0,0,,0,0,
+stock,native,reader,login,orig,0,0,,3,0,
+stock,native,reader,selection,orig,0,0,,3,0,
+stock,native,reader,ready,orig,0,0,,3,0,POST
+stock,native,reader,cancel,orig,0,0,,3,0,
+stock,native,queue,guard,orig,0,0,,0,0,
+stock,native,queue,login,orig,0,0,,3,0,
+stock,native,queue,selection,orig,0,0,,3,0,
+stock,native,queue,ready,orig,0,0,,3,0,POST;GET;GET
+stock,native,queue,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade /tmp/firmware.bin,5,0,
+stock,native57,keep,guard,orig,0,0,,0,0,
+stock,native57,keep,login,orig,0,0,,3,0,
+stock,native57,keep,selection,orig,0,0,,3,0,
+stock,native57,keep,ready,orig,0,0,,3,0,POST
+stock,native57,keep,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade /tmp/firmware.bin,5,0,
+stock,native57,drop,guard,orig,0,0,,0,0,
+stock,native57,drop,login,orig,0,0,,3,0,
+stock,native57,drop,selection,orig,0,0,,3,0,
+stock,native57,drop,ready,orig,0,0,,3,0,POST
+stock,native57,drop,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -n /tmp/firmware.bin,5,0,
+stock,native57,checksum,guard,orig,0,0,,0,0,
+stock,native57,checksum,login,orig,0,0,,3,0,
+stock,native57,checksum,selection,orig,0,0,,3,0,
+stock,native57,checksum,ready,orig,0,0,,3,0,POST
+stock,native57,checksum,checksum,orig,0,0,,4,0,
+stock,native57,reader,guard,orig,0,0,,0,0,
+stock,native57,reader,login,orig,0,0,,3,0,
+stock,native57,reader,selection,orig,0,0,,3,0,
+stock,native57,reader,ready,orig,0,0,,3,0,POST
+stock,native57,reader,cancel,orig,0,0,,3,0,
+stock,native57,queue,guard,orig,0,0,,0,0,
+stock,native57,queue,login,orig,0,0,,3,0,
+stock,native57,queue,selection,orig,0,0,,3,0,
+stock,native57,queue,ready,orig,0,0,,3,0,POST;GET;GET
+stock,native57,queue,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade /tmp/firmware.bin,5,0,
+v041,ref,keep,guard,orig,0,0,,0,0,
+v041,ref,keep,login,orig,0,0,,16,1,
+v041,ref,keep,selection,orig,0,0,,17,1,
+v041,ref,keep,ready,orig,0,0,,17,1,POST
+v041,ref,keep,inert-install,orig,1,0,sysupgrade /tmp/firmware.bin,19,1,
+v041,ref,drop,guard,orig,0,0,,0,0,
+v041,ref,drop,login,orig,0,0,,16,1,
+v041,ref,drop,selection,orig,0,0,,17,1,
+v041,ref,drop,ready,orig,0,0,,17,1,POST
+v041,ref,drop,inert-install,orig,1,0,sysupgrade -n /tmp/firmware.bin,19,1,
+v041,ref,checksum,guard,orig,0,0,,0,0,
+v041,ref,checksum,login,orig,0,0,,16,1,
+v041,ref,checksum,selection,orig,0,0,,17,1,
+v041,ref,checksum,ready,orig,0,0,,17,1,POST
+v041,ref,checksum,checksum,orig,1,0,,18,1,
+v041,ref,reader,guard,orig,0,0,,0,0,
+v041,ref,reader,login,orig,0,0,,16,1,
+v041,ref,reader,selection,orig,0,0,,16,1,
+v041,ref,reader,ready,orig,0,0,,17,1,POST
+v041,ref,reader,cancel,orig,0,0,,17,1,
+v041,ref,queue,guard,orig,0,0,,0,0,
+v041,ref,queue,login,orig,0,0,,16,1,
+v041,ref,queue,selection,orig,0,0,,17,1,
+v041,ref,queue,ready,orig,0,0,,17,1,POST;GET;GET
+v041,ref,queue,inert-install,orig,1,0,sysupgrade /tmp/firmware.bin,19,1,
+v041,native,keep,guard,orig,0,0,,0,0,
+v041,native,keep,login,orig,0,0,,3,0,
+v041,native,keep,selection,orig,0,0,,3,0,
+v041,native,keep,ready,orig,0,0,,3,0,POST
+v041,native,keep,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade /tmp/firmware.bin,5,0,
+v041,native,drop,guard,orig,0,0,,0,0,
+v041,native,drop,login,orig,0,0,,3,0,
+v041,native,drop,selection,orig,0,0,,3,0,
+v041,native,drop,ready,orig,0,0,,3,0,POST
+v041,native,drop,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -n /tmp/firmware.bin,5,0,
+v041,native,checksum,guard,orig,0,0,,0,0,
+v041,native,checksum,login,orig,0,0,,3,0,
+v041,native,checksum,selection,orig,0,0,,3,0,
+v041,native,checksum,ready,orig,0,0,,3,0,POST
+v041,native,checksum,checksum,orig,0,0,,4,0,
+v041,native,reader,guard,orig,0,0,,0,0,
+v041,native,reader,login,orig,0,0,,3,0,
+v041,native,reader,selection,orig,0,0,,3,0,
+v041,native,reader,ready,orig,0,0,,3,0,POST
+v041,native,reader,cancel,orig,0,0,,3,0,
+v041,native,queue,guard,orig,0,0,,0,0,
+v041,native,queue,login,orig,0,0,,3,0,
+v041,native,queue,selection,orig,0,0,,3,0,
+v041,native,queue,ready,orig,0,0,,3,0,POST;GET;GET
+v041,native,queue,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade /tmp/firmware.bin,5,0,
+v041,native57,keep,guard,orig,0,0,,0,0,
+v041,native57,keep,login,orig,0,0,,3,0,
+v041,native57,keep,selection,orig,0,0,,3,0,
+v041,native57,keep,ready,orig,0,0,,3,0,POST
+v041,native57,keep,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade /tmp/firmware.bin,5,0,
+v041,native57,drop,guard,orig,0,0,,0,0,
+v041,native57,drop,login,orig,0,0,,3,0,
+v041,native57,drop,selection,orig,0,0,,3,0,
+v041,native57,drop,ready,orig,0,0,,3,0,POST
+v041,native57,drop,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade -n /tmp/firmware.bin,5,0,
+v041,native57,checksum,guard,orig,0,0,,0,0,
+v041,native57,checksum,login,orig,0,0,,3,0,
+v041,native57,checksum,selection,orig,0,0,,3,0,
+v041,native57,checksum,ready,orig,0,0,,3,0,POST
+v041,native57,checksum,checksum,orig,0,0,,4,0,
+v041,native57,reader,guard,orig,0,0,,0,0,
+v041,native57,reader,login,orig,0,0,,3,0,
+v041,native57,reader,selection,orig,0,0,,3,0,
+v041,native57,reader,ready,orig,0,0,,3,0,POST
+v041,native57,reader,cancel,orig,0,0,,3,0,
+v041,native57,queue,guard,orig,0,0,,0,0,
+v041,native57,queue,login,orig,0,0,,3,0,
+v041,native57,queue,selection,orig,0,0,,3,0,
+v041,native57,queue,ready,orig,0,0,,3,0,POST;GET;GET
+v041,native57,queue,inert-install,orig,1,0,validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;validate_firmware_image /tmp/firmware.bin;sysupgrade --test /tmp/firmware.bin;sysupgrade /tmp/firmware.bin,5,0,

@@ -1,0 +1,244 @@
+{
+  "uhttpd-save": [
+    [
+      "uci",
+      "set",
+      {
+        "config": "uhttpd",
+        "section": "main",
+        "values": {
+          "redirect_https": "1"
+        }
+      }
+    ]
+  ],
+  "uhttpd-edit": [
+    [
+      "uci",
+      "set",
+      {
+        "config": "uhttpd",
+        "section": "main",
+        "values": {
+          "redirect_https": "0"
+        }
+      }
+    ]
+  ],
+  "uhttpd-reset": [],
+  "dropbear-save": [
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "enable": "0",
+          "PasswordAuth": "off",
+          "RootPasswordAuth": "off"
+        }
+      }
+    ]
+  ],
+  "dropbear-edit": [
+    [
+      "uci",
+      "delete",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "options": [
+          "Interface"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "enable": "0",
+          "_direct": "1",
+          "Port": "3377",
+          "PasswordAuth": "on",
+          "RootPasswordAuth": "off",
+          "GatewayPorts": "on"
+        }
+      }
+    ]
+  ],
+  "dropbear-reset": [],
+  "dropbear-add": [
+    [
+      "uci",
+      "add",
+      {
+        "config": "dropbear",
+        "type": "dropbear",
+        "values": {}
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "enable": "0",
+          "Port": "3377",
+          "PasswordAuth": "off",
+          "RootPasswordAuth": "off"
+        }
+      }
+    ]
+  ],
+  "dropbear-remove": [
+    [
+      "uci",
+      "delete",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "options": null
+      }
+    ]
+  ],
+  "dropbear-none": [
+    [
+      "uci",
+      "delete",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "options": [
+          "Port"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "enable": "0",
+          "PasswordAuth": "off",
+          "RootPasswordAuth": "off"
+        }
+      }
+    ]
+  ],
+  "dropbear-invalid": [],
+  "dropbear-switch": [
+    [
+      "uci",
+      "delete",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "options": [
+          "enable",
+          "RootPasswordAuth"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "PasswordAuth": "off"
+        }
+      }
+    ]
+  ],
+  "dropbear-toggle-back": [
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "enable": "0",
+          "PasswordAuth": "off",
+          "RootPasswordAuth": "off"
+        }
+      }
+    ]
+  ],
+  "dropbear-empty": [],
+  "dropbear-legacy": [
+    [
+      "uci",
+      "delete",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "options": [
+          "Interface"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "enable": "0",
+          "PasswordAuth": "off",
+          "RootPasswordAuth": "off"
+        }
+      }
+    ]
+  ],
+  "dropbear-direct": [
+    [
+      "uci",
+      "delete",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "options": [
+          "Interface"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "enable": "0",
+          "_direct": "1",
+          "PasswordAuth": "off",
+          "RootPasswordAuth": "off"
+        }
+      }
+    ]
+  ],
+  "dropbear-defaults": [
+    [
+      "uci",
+      "set",
+      {
+        "config": "dropbear",
+        "section": "cfg014dd4",
+        "values": {
+          "PasswordAuth": "on"
+        }
+      }
+    ]
+  ]
+}

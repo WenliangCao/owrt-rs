@@ -1,0 +1,17 @@
+root,case,observation,result
+stock,split UTF-8 at one MiB and malformed stderr,manager exit 27,e790c9aa62a0aa23fd32b5190fba837e3ac3601f9c071776860c8251bedf54b6
+stock,parent exit while manager active,lock held,A done before C entered
+stock,symlink,not executed,255
+stock,hardlink,not executed,255
+stock,fifo,not executed,255
+stock,mode,not executed,255
+stock,named-streams,preserved,
+stock,late-option,refused,
+v041,split UTF-8 at one MiB and malformed stderr,manager exit 27,e790c9aa62a0aa23fd32b5190fba837e3ac3601f9c071776860c8251bedf54b6
+v041,parent exit while manager active,lock held,A done before C entered
+v041,symlink,not executed,255
+v041,hardlink,not executed,255
+v041,fifo,not executed,255
+v041,mode,not executed,255
+v041,named-streams,preserved,
+v041,late-option,refused,

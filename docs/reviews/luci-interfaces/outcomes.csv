@@ -1,0 +1,14 @@
+scenario,side,observation,result,count
+oldbridge,ref,blocked-before-apply,apply_unchecked,1
+ifname,ref,blocked-before-apply,apply_unchecked,1
+unsaved,ref,global-tab-value-after-modal,fd11:2233:4455::/48,-
+matched,ref,stop-confirmation,44ece827de31591cce91cfdef0184902e847a63fd7736b9cee0f9ed4a6445b3f,1
+other,ref,stop-confirmation,none,0
+uncertain,ref,stop-confirmation,none,0
+oldbridge,native,blocked-before-apply,apply_rollback,1
+ifname,native,blocked-before-apply,apply_rollback,1
+unsaved,native,global-tab-value-after-modal,fd11:2233:4455::/48,-
+matched,native,stop-confirmation,44ece827de31591cce91cfdef0184902e847a63fd7736b9cee0f9ed4a6445b3f,1
+other,native,stop-confirmation,none,0
+uncertain,native,stop-confirmation,44ece827de31591cce91cfdef0184902e847a63fd7736b9cee0f9ed4a6445b3f,1
+lost,native,command-post,success-discarded,1

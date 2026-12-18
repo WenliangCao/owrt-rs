@@ -1,0 +1,11 @@
+side,checkpoint,seconds_since_first_observation,remote_calls,alerts
+ref,shown,0.0,2,1
+ref,6,6.01,2,1
+ref,34,34.02,2,1
+ref,57,57.01,2,1
+ref,61,61.0,2,0
+native,shown,0.0,2,1
+native,6,6.0,2,1
+native,34,34.01,2,1
+native,57,57.0,2,1
+native,61,61.0,2,0

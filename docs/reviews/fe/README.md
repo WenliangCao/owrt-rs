@@ -3,7 +3,7 @@
 本批 FE 驱动实现固定在 [f874e0c2](https://github.com/WenliangCao/owrt-rs/commit/f874e0c28479e0346a453ad97d408856c4b15080)。[复跑入口](../../../packaging/kernel/fe/openwrt/README.md)；
 [内核与包对照](openwrt-pair.json)；[离线整包对照](openwrt-images.json)。这里只审计正常源码构建、配套制品与临时组包，不是完整发行构建或真机验收。
 
-[驱动边界与有意差异](../../decisions/0134-frame-engine.md)；[尚待执行的同板验收卡](board.md)。
+[驱动边界与有意差异](../../decisions/0110-frame-engine.md)；[尚待执行的同板验收卡](board.md)。
 
 ## 精简配置：两个变体
 

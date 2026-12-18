@@ -1,0 +1,6 @@
+root,side,phase,events,session_rows,maclist_count,disk_sha256,dynamic_requests_so_far,dynamic_body_B_so_far
+stock,ref,open,-,0,1,6ce1080a40e1e5ce509a6b20f781dacbb67e373776a467c6d92d946df1026f0d,22,55904
+stock,ref,started,start,0,1,6ce1080a40e1e5ce509a6b20f781dacbb67e373776a467c6d92d946df1026f0d,27,66227
+stock,ref,cancelled,"start,cancel",0,1,6ce1080a40e1e5ce509a6b20f781dacbb67e373776a467c6d92d946df1026f0d,32,76577
+stock,ref,disconnect,"start,cancel,recorded",0,1,6ce1080a40e1e5ce509a6b20f781dacbb67e373776a467c6d92d946df1026f0d,33,76618
+stock,ref,list,"start,cancel,recorded,recorded",3,2,6ce1080a40e1e5ce509a6b20f781dacbb67e373776a467c6d92d946df1026f0d,40,88322

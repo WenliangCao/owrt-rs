@@ -267,6 +267,10 @@ pub struct Instance {
     /// `deadline`, which is the stop/respawn timer -- the C keeps two
     /// uloop_timeouts and both can be armed at once.
     pub watchdog_deadline: Option<i64>,
+    /// Notices (`proc::is_notice`) asked for while the child could not yet
+    /// receive them, as (pid, signal). They go to that pid once it can, and
+    /// are dropped if it exits first; see `notice_readiness`.
+    pub held_signals: Vec<(i32, i32)>,
     /// The vlist version bit `update_start` sets and a re-add clears.
     /// `update_complete` stops whatever is still marked -- that is what
     /// vlist_update/vlist_flush do across a multi-call update.
@@ -336,6 +340,7 @@ impl Instance {
             deadline: None,
             stale: false,
             watchdog_deadline: None,
+            held_signals: Vec::new(),
             log_out: None,
             log_err: None,
         }
@@ -410,7 +415,10 @@ impl Instance {
         // ends on every `set` -- including a reload whose config had not
         // changed -- and the child's next line was an EPIPE. (R81 F21.)
         let (log_out, log_err) = (self.log_out.take(), self.log_err.take());
+        let held_signals = std::mem::take(&mut self.held_signals);
         *self = new;
+        // Held notices belong to the running child, like its pipes.
+        self.held_signals = held_signals;
         self.log_out = log_out;
         self.log_err = log_err;
         self.state = state;

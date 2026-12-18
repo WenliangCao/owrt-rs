@@ -42,6 +42,11 @@ ucode.so：未知参数或类型不符 → INVALID_ARGUMENT，`ubus_rpc_session`
 `setPassword` 例外，缺用户名或密码时直接返回 `{ result: false }`，见
 [决策 0025](../decisions/0025-set-password-needs-both-arguments.md)。
 
+LuCI 方法只传结构化 argv，不重新解释参数。setBlockDetect 仅在探测成功且有输出时
+安装完整的新 fstab；缺少工具、非零退出或零字节输出返回 `{ result: false }` 并保留
+旧文件。目录同步失败可能晚于改名。与原版重定向的有意差异和适用范围见
+[决策 0054](../decisions/0054-rpcd-luci-exec.md)。
+
 ## 3. 验证
 
 1. 离线：在精确 rootfs 副本中，同一组请求（每方法至少一例，含错误路径）对原 rpcd（file.so、ucode.so）

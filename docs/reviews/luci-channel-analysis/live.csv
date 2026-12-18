@@ -1,0 +1,9 @@
+root,fixture,arm,tabs,groups,n,calls_status_count
+stock,fake,ref,3,16,8,radio0/freqlist:0:13 radio1/freqlist:0:57 radio0/scan:0:8 radio0/info:0:0 radio1/scan:0:8 radio1/info:0:0 radio1/scan:0:8 radio1/info:0:0
+stock,none,ref,0,0,2,radio0/freqlist:4:0 radio1/freqlist:4:0
+v041,none,ref,0,0,2,radio0/freqlist:4:0 radio1/freqlist:4:0
+stock,fake,native,3,16,8,radio0/freqlist:0:13 radio1/freqlist:0:57 radio0/scan:0:8 radio0/info:0:0 radio1/scan:0:8 radio1/info:0:0 radio1/scan:0:8 radio1/info:0:0
+stock,none,native,0,0,2,radio0/freqlist:4:0 radio1/freqlist:4:0
+v041,none,native,0,0,2,radio0/freqlist:4:0 radio1/freqlist:4:0
+stock,none,native57,0,0,2,radio0/freqlist:4:0 radio1/freqlist:4:0
+v041,none,native57,0,0,2,radio0/freqlist:4:0 radio1/freqlist:4:0

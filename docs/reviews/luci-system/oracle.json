@@ -1,0 +1,356 @@
+{
+  "untouched": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "log_proto": "udp"
+        }
+      }
+    ]
+  ],
+  "all": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "hostname": "Boreal",
+          "description": "Brief & partner",
+          "notes": "First\nSecond",
+          "zonename": "Europe/Berlin",
+          "timezone": "CET-1CEST,M3.5.0,M10.5.0/3",
+          "clock_timestyle": "1",
+          "clock_hourcycle": "h23",
+          "log_size": "256",
+          "log_ip": "192.0.2.8",
+          "log_port": "1514",
+          "log_proto": "tcp",
+          "log_file": "/tmp/lab.log",
+          "conloglevel": "4",
+          "cronloglevel": "9"
+        }
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "ntp",
+        "values": {
+          "enable_server": "1",
+          "use_dhcp": "0",
+          "server": [
+            "0.openwrt.pool.ntp.org",
+            "1.openwrt.pool.ntp.org",
+            "2.openwrt.pool.ntp.org",
+            "3.openwrt.pool.ntp.org",
+            "clock.example.invalid"
+          ]
+        }
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "luci",
+        "section": "main",
+        "values": {
+          "lang": "zh_cn",
+          "mediaurlbase": "/luci-static/bootstrap-dark",
+          "tablefilters": "1"
+        }
+      }
+    ]
+  ],
+  "sync": [
+    [
+      "luci",
+      "setLocaltime",
+      {
+        "localtime": "<integer wall clock>"
+      }
+    ],
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "restart"
+      }
+    ]
+  ],
+  "off": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "delete",
+      {
+        "config": "system",
+        "section": "ntp",
+        "options": [
+          "server"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "log_proto": "udp"
+        }
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "ntp",
+        "values": {
+          "enabled": 0
+        }
+      }
+    ]
+  ],
+  "missing": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "add",
+      {
+        "config": "system",
+        "type": "timeserver",
+        "name": "ntp",
+        "values": {}
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "log_proto": "udp"
+        }
+      }
+    ]
+  ],
+  "disabled": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "delete",
+      {
+        "config": "system",
+        "section": "ntp",
+        "options": [
+          "enabled"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "log_proto": "udp"
+        }
+      }
+    ]
+  ],
+  "inactive": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "log_proto": "udp"
+        }
+      }
+    ]
+  ],
+  "changed": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "delete",
+      {
+        "config": "system",
+        "section": "ntp",
+        "options": [
+          "enable_server",
+          "interface",
+          "use_dhcp",
+          "server"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "clock_timestyle": "1",
+          "log_proto": "udp"
+        }
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "ntp",
+        "values": {
+          "enabled": 0
+        }
+      }
+    ]
+  ],
+  "no-rc": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "delete",
+      {
+        "config": "system",
+        "section": "ntp",
+        "options": [
+          "server"
+        ]
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "log_proto": "udp"
+        }
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "ntp",
+        "values": {
+          "enabled": 0
+        }
+      }
+    ]
+  ],
+  "zram": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ],
+    [
+      "uci",
+      "set",
+      {
+        "config": "system",
+        "section": "core",
+        "values": {
+          "log_proto": "udp",
+          "zram_comp_algo": "lzo"
+        }
+      }
+    ]
+  ],
+  "reset": [],
+  "invalid": [
+    [
+      "rc",
+      "init",
+      {
+        "name": "sysntpd",
+        "action": "enable"
+      }
+    ]
+  ]
+}
