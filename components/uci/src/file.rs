@@ -23,6 +23,40 @@ pub fn open_stream(
     write: bool,
     create: bool,
 ) -> Result<File> {
+    open_stream_with_len(ctx, filename, seek_end, write, create).map(|(f, _)| f)
+}
+
+fn map_read_open_err(filename: &str, err: std::io::Error) -> Error {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => Error::NotFound,
+        std::io::ErrorKind::PermissionDenied => {
+            if fs::metadata(filename).is_ok() {
+                Error::Io
+            } else {
+                Error::NotFound
+            }
+        }
+        _ => match err.raw_os_error() {
+            Some(code)
+                if code == rustix::io::Errno::NOTDIR.raw_os_error()
+                    || code == rustix::io::Errno::LOOP.raw_os_error()
+                    || code == rustix::io::Errno::NAMETOOLONG.raw_os_error()
+                    || code == rustix::io::Errno::NXIO.raw_os_error() =>
+            {
+                Error::NotFound
+            }
+            _ => Error::Io,
+        },
+    }
+}
+
+pub(crate) fn open_stream_with_len(
+    ctx: &Context,
+    filename: &str,
+    seek_end: bool,
+    write: bool,
+    create: bool,
+) -> Result<(File, u64)> {
     ctx.check_io_budget()?;
     let mut mode = FILEMODE;
     if create {
@@ -31,44 +65,60 @@ pub fn open_stream(
             mode = md.mode();
         }
     }
-    if !write {
-        match fs::metadata(filename) {
-            Ok(md) if md.file_type().is_file() => {}
-            _ => return Err(Error::NotFound),
-        }
-    }
     let mut oo = OpenOptions::new();
     oo.read(true);
     if write {
         oo.write(true);
+    } else {
+        // Avoid blocking on FIFOs when skipping the redundant pre-open stat.
+        oo.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
     }
     if create {
         oo.create(true).mode(mode & 0o7777);
     }
-    let mut f = lock_current(ctx, filename, write, || oo.open(filename))?;
+    let (mut f, len) = lock_current_with_len(ctx, filename, write, || oo.open(filename))?;
     // a freshly opened descriptor is already at offset 0
     if seek_end && f.seek(SeekFrom::End(0)).is_err() {
         sys::unlock(&f);
         return Err(Error::Io);
     }
-    Ok(f)
+    Ok((f, len))
+}
+
+#[cfg(test)]
+fn lock_current(
+    ctx: &Context,
+    filename: &str,
+    write: bool,
+    open: impl FnMut() -> std::io::Result<File>,
+) -> Result<File> {
+    lock_current_with_len(ctx, filename, write, open).map(|(f, _)| f)
 }
 
 // flock follows the open file description, not the pathname. If another
 // commit renamed a replacement while we were opening or blocked on the old
 // lock, that inode must not become the next baseline. Keep the existing
 // lock protocol. Allow one handoff, not an unbounded retry under churn.
-fn lock_current(
+fn lock_current_with_len(
     ctx: &Context,
     filename: &str,
     write: bool,
     mut open: impl FnMut() -> std::io::Result<File>,
-) -> Result<File> {
+) -> Result<(File, u64)> {
     for _ in 0..2 {
         ctx.check_io_budget()?;
-        let file = open().map_err(|_| Error::Io)?;
+        let file = open().map_err(|err| {
+            if !write {
+                map_read_open_err(filename, err)
+            } else {
+                Error::Io
+            }
+        })?;
         ctx.lock_file(&file, if write { sys::LOCK_EX } else { sys::LOCK_SH })?;
         let held = file.metadata().map_err(|_| Error::Io)?;
+        if !write && !held.file_type().is_file() {
+            return Err(Error::NotFound);
+        }
         let current = fs::metadata(filename).map_err(|error| {
             if !write && error.kind() == std::io::ErrorKind::NotFound {
                 Error::NotFound
@@ -77,7 +127,7 @@ fn lock_current(
             }
         })?;
         if (held.dev(), held.ino()) == (current.dev(), current.ino()) {
-            return Ok(file);
+            return Ok((file, held.len()));
         }
         // Close before reopening: never hold two generations' locks.
     }
@@ -89,6 +139,10 @@ fn lock_current(
 pub(crate) fn read_whole(ctx: &Context, mut f: &File) -> Result<Vec<u8>> {
     let hint = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
     read_all(ctx, &mut f, hint)
+}
+
+pub(crate) fn read_into_new(ctx: &Context, mut f: &File, hint: usize) -> Result<Vec<u8>> {
+    read_into(ctx, &mut f, hint, Vec::new())
 }
 
 fn read_all(ctx: &Context, reader: impl Read, hint: usize) -> Result<Vec<u8>> {
@@ -261,6 +315,14 @@ mod read_tests {
     }
 }
 
+pub(crate) fn join_path(dir: &str, name: &str) -> String {
+    let mut s = String::with_capacity(dir.len() + 1 + name.len());
+    s.push_str(dir);
+    s.push('/');
+    s.push_str(name);
+    s
+}
+
 /// uci_config_path: None when the (conf2) directory is disabled.
 fn config_path(ctx: &Context, name: &str, conf2: bool) -> Result<Option<String>> {
     if !crate::ops::validate_package(name) {
@@ -271,7 +333,7 @@ fn config_path(ctx: &Context, name: &str, conf2: bool) -> Result<Option<String>>
     } else {
         Some(ctx.confdir.as_str())
     };
-    Ok(dir.map(|d| format!("{d}/{name}")))
+    Ok(dir.map(|d| join_path(d, name)))
 }
 
 /// uci_file_load: returns the index of the loaded package in ctx.root.
@@ -285,16 +347,61 @@ pub fn load_cached(ctx: &mut Context, name: &str, cache: &mut crate::ReadCache) 
     load_impl(ctx, name, Some(cache))
 }
 
-fn load_impl(
+/// Read and lock current files as usual, lending a validated base package
+/// directly to `f` without cloning whenever no delta files exist. If any delta
+/// exists, materializes a working copy, replays the current deltas, visits it,
+/// and recycles the working allocation back to `cache`.
+pub fn visit_cached<R>(
     ctx: &mut Context,
     name: &str,
-    mut cache: Option<&mut crate::ReadCache>,
-) -> Result<usize> {
-    let (filename, pkgname, confdir, conf2) = match name.as_bytes().first() {
-        Some(b'.') if name.as_bytes().get(1) != Some(&b'/') => return Err(Error::NotFound),
+    cache: &mut crate::ReadCache,
+    f: impl FnOnce(&crate::Package) -> R,
+) -> Result<R> {
+    let (filename, pkgname, confdir, conf2) = resolve_load_target(ctx, name)?;
+    let (file, len) = open_stream_with_len(ctx, &filename, false, false, false)?;
+    ctx.err = None;
+    let data = read_into(ctx, &file, len as usize, cache.take_buffer())?;
+    let deltas = if confdir {
+        delta::read_deltas_if_any(ctx, pkgname)?
+    } else {
+        None
+    };
+    // Closing the sole owned file descriptor releases the flock atomically.
+    drop(file);
+    let Some(delta_files) = deltas else {
+        return match cache.visit_import(ctx, data, pkgname, f)? {
+            Some(out) => Ok(out),
+            None => Err(Error::NotFound),
+        };
+    };
+    let pidx = match cache.import(ctx, data, pkgname)? {
+        Some(i) => i,
+        None => return Err(Error::NotFound),
+    };
+    {
+        let p = &mut ctx.root[pidx];
+        p.uses_conf2 = conf2;
+        p.path = Some(filename);
+        p.has_delta = confdir;
+    }
+    for buf in delta_files {
+        let mut reader: &[u8] = &buf;
+        if let Err(e) = delta::parse_delta(ctx, &mut reader, pidx) {
+            ctx.root.remove(pidx);
+            return Err(e);
+        }
+    }
+    let out = f(&ctx.root[pidx]);
+    cache.recycle(ctx.root.remove(pidx));
+    Ok(out)
+}
+
+fn resolve_load_target<'a>(ctx: &Context, name: &'a str) -> Result<(String, &'a str, bool, bool)> {
+    match name.as_bytes().first() {
+        Some(b'.') if name.as_bytes().get(1) != Some(&b'/') => Err(Error::NotFound),
         Some(b'.') | Some(b'/') => {
-            let base = name.rsplit('/').next().unwrap_or(name).to_owned();
-            (name.to_owned(), base, false, false)
+            let base = name.rsplit('/').next().unwrap_or(name);
+            Ok((name.to_owned(), base, false, false))
         }
         _ => {
             let mut conf2 = true;
@@ -303,40 +410,33 @@ fn load_impl(
                 conf2 = false;
                 filename = config_path(ctx, name, false)?;
             }
-            (filename.unwrap_or_default(), name.to_owned(), true, conf2)
+            Ok((filename.unwrap_or_default(), name, true, conf2))
         }
-    };
-    let file = open_stream(ctx, &filename, false, false, false)?;
+    }
+}
+
+fn load_impl(
+    ctx: &mut Context,
+    name: &str,
+    mut cache: Option<&mut crate::ReadCache>,
+) -> Result<usize> {
+    let (filename, pkgname, confdir, conf2) = resolve_load_target(ctx, name)?;
+    let (file, len) = open_stream_with_len(ctx, &filename, false, false, false)?;
     ctx.err = None;
     // The owner keeps the shared lock alive while the whole file is read once.
     let read_result = match cache.as_deref_mut() {
-        Some(cache) => {
-            let hint = file.metadata().map(|m| m.len() as usize).unwrap_or(0);
-            read_into(ctx, &file, hint, cache.take_buffer())
-        }
-        None => read_whole(ctx, &file),
+        Some(cache) => read_into(ctx, &file, len as usize, cache.take_buffer()),
+        None => read_into(ctx, &file, len as usize, Vec::new()),
     };
-    let data = match read_result {
-        Ok(d) => d,
-        Err(e) => {
-            sys::unlock(&file);
-            return Err(e);
-        }
-    };
+    let data = read_result?;
     let result = match cache {
-        Some(cache) => cache.import(ctx, data, &pkgname),
-        None => parse::import(ctx, &mut data.as_slice(), Some(&pkgname), None, true),
+        Some(cache) => cache.import(ctx, data, pkgname),
+        None => parse::import(ctx, &mut data.as_slice(), Some(pkgname), None, true),
     };
     let pidx = match result {
         Ok(Some(i)) => i,
-        Ok(None) => {
-            sys::unlock(&file);
-            return Err(Error::NotFound);
-        }
-        Err(e) => {
-            sys::unlock(&file);
-            return Err(e);
-        }
+        Ok(None) => return Err(Error::NotFound),
+        Err(e) => return Err(e),
     };
     {
         let p = &mut ctx.root[pidx];
@@ -345,7 +445,7 @@ fn load_impl(
         p.has_delta = confdir;
     }
     let r = delta::load_delta(ctx, pidx, false);
-    sys::unlock(&file);
+    drop(file);
     if let Err(error @ (Error::TimedOut | Error::Cancelled)) = r {
         // A timed-out delta load is not a successfully cached base package.
         ctx.root.remove(pidx);
