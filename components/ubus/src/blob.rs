@@ -11,6 +11,7 @@ pub const EXTENDED: u32 = 0x8000_0000;
 const ID_MASK: u32 = 0x7f00_0000;
 const LEN_MASK: u32 = 0x00ff_ffff;
 
+#[inline]
 pub fn pad4(len: usize) -> usize {
     (len + 3) & !3
 }
@@ -236,8 +237,11 @@ impl Default for BlobBuf {
 
 impl BlobBuf {
     /// Head attr with id 0 and (for now) empty payload.
+    /// Lazily allocates the 4-byte head on first write so empty/reset buffers
+    /// avoid a tiny 4-byte malloc + realloc cycle.
+    #[inline]
     pub fn new() -> Self {
-        Self::with_capacity(4)
+        Self { data: Vec::new() }
     }
 
     /// Reserve storage for a known common reply size; larger values still grow.
@@ -247,14 +251,33 @@ impl BlobBuf {
         Self { data }
     }
 
+    #[inline]
+    fn ensure_head(&mut self) {
+        if self.data.is_empty() {
+            self.data.extend_from_slice(&[0, 0, 0, 4]);
+        }
+    }
+
+    /// Reserve backing capacity for an upcoming multi-field reply to avoid
+    /// repeated reallocations when the caller can bound the output size.
+    #[inline]
+    pub fn reserve(&mut self, additional: usize) {
+        let extra = if self.data.is_empty() { 4 } else { 0 };
+        self.data.reserve(additional.saturating_add(extra));
+    }
+
     /// blob_buf_init(): drop everything but the empty head, keeping the allocation.
+    #[inline]
     pub fn reset(&mut self) {
         self.data.clear();
-        self.data.extend_from_slice(&[0, 0, 0, 4]);
+        if self.data.capacity() >= 4 {
+            self.data.extend_from_slice(&[0, 0, 0, 4]);
+        }
     }
 
     /// Reset, discarding backing storage that exceeds `limit` bytes.
     /// A large one-off reply must not set a daemon's permanent footprint.
+    #[inline]
     pub fn reset_bounded(&mut self, limit: usize) {
         if self.data.capacity() > limit {
             *self = Self::new();
@@ -272,6 +295,7 @@ impl BlobBuf {
 
     #[inline]
     fn open(&mut self, id: u32) -> usize {
+        self.ensure_head();
         let offset = self.data.len();
         let id_len = (id << 24) & ID_MASK;
         self.data.extend_from_slice(&(id_len | 4).to_be_bytes());
@@ -283,10 +307,13 @@ impl BlobBuf {
         let raw_len = self.data.len() - offset;
         self.set_raw_len(offset, raw_len);
         let padded = pad4(self.data.len());
-        self.data.resize(padded, 0);
+        if padded != self.data.len() {
+            self.data.resize(padded, 0);
+        }
     }
 
     pub fn put(&mut self, id: u32, payload: &[u8]) -> &mut Self {
+        self.ensure_head();
         let raw_len = 4 + payload.len();
         let padded = pad4(raw_len);
         let id_len = ((id << 24) & ID_MASK) | (raw_len as u32 & LEN_MASK);
@@ -300,7 +327,9 @@ impl BlobBuf {
         self
     }
 
+    #[inline]
     pub fn put_u32(&mut self, id: u32, value: u32) -> &mut Self {
+        self.ensure_head();
         let id_len = ((id << 24) & ID_MASK) | 8;
         let mut buf = [0u8; 8];
         buf[..4].copy_from_slice(&id_len.to_be_bytes());
@@ -309,7 +338,9 @@ impl BlobBuf {
         self
     }
 
+    #[inline]
     pub fn put_u8(&mut self, id: u32, value: u8) -> &mut Self {
+        self.ensure_head();
         let id_len = ((id << 24) & ID_MASK) | 5;
         let mut buf = [0u8; 8];
         buf[..4].copy_from_slice(&id_len.to_be_bytes());
@@ -318,6 +349,7 @@ impl BlobBuf {
         self
     }
 
+    #[inline]
     pub fn put_string(&mut self, id: u32, value: &str) -> &mut Self {
         self.put_string_bytes(id, value.as_bytes())
     }
@@ -325,6 +357,7 @@ impl BlobBuf {
     /// Append the supplied bytes and a terminating NUL, without a temporary
     /// allocation or UTF-8 conversion. Callers choose their C-string length.
     pub fn put_string_bytes(&mut self, id: u32, value: &[u8]) -> &mut Self {
+        self.ensure_head();
         let raw_len = 4 + value.len() + 1;
         let padded = pad4(raw_len);
         let id_len = ((id << 24) & ID_MASK) | (raw_len as u32 & LEN_MASK);
@@ -348,11 +381,21 @@ impl BlobBuf {
 
     #[inline]
     fn append_field(&mut self, ty: u32, name: &[u8], data: &[u8], nul: bool) -> usize {
+        self.ensure_head();
         let header = 4 + pad4(2 + name.len() + 1);
         let raw_len = header + data.len() + usize::from(nul);
         let padded = pad4(raw_len);
         let tag = EXTENDED | ((ty << 24) & ID_MASK) | (raw_len as u32 & LEN_MASK);
         let offset = self.data.len();
+        if padded <= 32 {
+            let mut buf = [0u8; 32];
+            buf[..4].copy_from_slice(&tag.to_be_bytes());
+            buf[4..6].copy_from_slice(&(name.len() as u16).to_be_bytes());
+            buf[6..6 + name.len()].copy_from_slice(name);
+            buf[header..header + data.len()].copy_from_slice(data);
+            self.data.extend_from_slice(&buf[..padded]);
+            return offset;
+        }
         if padded <= 64 {
             let mut buf = [0u8; 64];
             buf[..4].copy_from_slice(&tag.to_be_bytes());
@@ -377,42 +420,51 @@ impl BlobBuf {
         offset
     }
 
+    #[inline]
     pub fn msg_string(&mut self, name: &str, value: &str) -> &mut Self {
         self.msg_string_bytes(name, value.as_bytes())
     }
 
+    #[inline]
     pub fn msg_string_bytes(&mut self, name: &str, value: &[u8]) -> &mut Self {
         let value = CStr::from_bytes_until_nul(value).map_or(value, CStr::to_bytes);
         self.append_field(MsgType::String as u32, name.as_bytes(), value, true);
         self
     }
 
+    #[inline]
     pub fn msg_u32(&mut self, name: &str, value: u32) -> &mut Self {
         self.msg_field(MsgType::Int32 as u32, name, &value.to_be_bytes())
     }
 
+    #[inline]
     pub fn msg_u16(&mut self, name: &str, value: u16) -> &mut Self {
         self.msg_field(MsgType::Int16 as u32, name, &value.to_be_bytes())
     }
 
+    #[inline]
     pub fn msg_u64(&mut self, name: &str, value: u64) -> &mut Self {
         self.msg_field(MsgType::Int64 as u32, name, &value.to_be_bytes())
     }
 
+    #[inline]
     pub fn msg_i64(&mut self, name: &str, value: i64) -> &mut Self {
         self.msg_field(MsgType::Int64 as u32, name, &value.to_be_bytes())
     }
 
+    #[inline]
     pub fn msg_double(&mut self, name: &str, value: f64) -> &mut Self {
         self.msg_field(MsgType::Double as u32, name, &value.to_be_bytes())
     }
 
     /// Null field (BLOBMSG_TYPE_UNSPEC, empty payload), as libubox emits for
     /// JSON null.
+    #[inline]
     pub fn msg_null(&mut self, name: &str) -> &mut Self {
         self.msg_field(MsgType::Unspec as u32, name, &[])
     }
 
+    #[inline]
     pub fn msg_bool(&mut self, name: &str, value: bool) -> &mut Self {
         self.msg_field(MsgType::Int8 as u32, name, &[u8::from(value)])
     }
@@ -427,35 +479,47 @@ impl BlobBuf {
     }
 
     /// Start a blobmsg table. Finish with [`Self::msg_close`].
+    #[inline]
     pub fn msg_open_table(&mut self, name: &str) -> MsgCookie {
         MsgCookie(self.append_field(MsgType::Table as u32, name.as_bytes(), &[], false))
     }
 
     /// Start a blobmsg array. Finish with [`Self::msg_close`].
+    #[inline]
     pub fn msg_open_array(&mut self, name: &str) -> MsgCookie {
         MsgCookie(self.append_field(MsgType::Array as u32, name.as_bytes(), &[], false))
     }
 
     /// Session ACLs use filesystem paths as object keys, including byte paths.
+    #[inline]
     pub fn msg_open_array_bytes(&mut self, name: &[u8]) -> MsgCookie {
         MsgCookie(self.append_field(MsgType::Array as u32, name, &[], false))
     }
 
     /// Finalize the innermost blobmsg table or array opened on this buffer.
+    #[inline]
     pub fn msg_close(&mut self, cookie: MsgCookie) {
         self.close(cookie.0);
     }
 
     /// Append already-encoded attrs/fields verbatim.
+    #[inline]
     pub fn put_raw_fields(&mut self, encoded: &[u8]) -> &mut Self {
+        if encoded.is_empty() {
+            return self;
+        }
+        self.ensure_head();
         self.data.extend_from_slice(encoded);
         let padded = pad4(self.data.len());
-        self.data.resize(padded, 0);
+        if padded != self.data.len() {
+            self.data.resize(padded, 0);
+        }
         self
     }
 
     /// Whole head attr (header + payload), length patched.
     pub fn as_bytes(&mut self) -> &[u8] {
+        self.ensure_head();
         let raw_len = self.data.len();
         self.set_raw_len(0, raw_len);
         &self.data
@@ -468,11 +532,19 @@ impl BlobBuf {
     }
 
     /// Payload of the head attr: the packed attrs/fields only.
+    #[inline]
     pub fn payload(&self) -> &[u8] {
-        &self.data[4..]
+        if self.data.len() <= 4 {
+            &[]
+        } else {
+            &self.data[4..]
+        }
     }
 
     pub fn into_payload(mut self) -> Vec<u8> {
+        if self.data.len() <= 4 {
+            return Vec::new();
+        }
         self.data.drain(..4);
         self.data
     }

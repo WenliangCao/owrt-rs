@@ -172,24 +172,58 @@ fn open_sysctl(path: &CStr) -> io::Result<std::fs::File> {
     }
 }
 
-fn sysctl(prefix: &str, ifname: &str, file: &str) -> Option<String> {
-    let path = CString::new(format!("/proc/sys/net/{prefix}/{ifname}/{file}")).ok()?;
+fn sysctl_u32(prefix: &str, ifname: &str, file: &str) -> Option<u32> {
+    let mut path_buf = [0u8; 160];
+    let base = b"/proc/sys/net/";
+    let total = base.len() + prefix.len() + 1 + ifname.len() + 1 + file.len() + 1;
+    let heap_path: CString;
+    let cpath: &CStr = if total <= path_buf.len()
+        && !prefix.as_bytes().contains(&0)
+        && !ifname.as_bytes().contains(&0)
+        && !file.as_bytes().contains(&0)
+    {
+        let mut n = 0;
+        path_buf[n..n + base.len()].copy_from_slice(base);
+        n += base.len();
+        path_buf[n..n + prefix.len()].copy_from_slice(prefix.as_bytes());
+        n += prefix.len();
+        path_buf[n] = b'/';
+        n += 1;
+        path_buf[n..n + ifname.len()].copy_from_slice(ifname.as_bytes());
+        n += ifname.len();
+        path_buf[n] = b'/';
+        n += 1;
+        path_buf[n..n + file.len()].copy_from_slice(file.as_bytes());
+        n += file.len();
+        path_buf[n] = 0;
+        CStr::from_bytes_with_nul(&path_buf[..n + 1]).ok()?
+    } else {
+        heap_path = CString::new(format!("/proc/sys/net/{prefix}/{ifname}/{file}")).ok()?;
+        &heap_path
+    };
     // musl open adds a redundant F_SETFD on this Linux target; openat
     // preserves atomic CLOEXEC without that compatibility syscall.
-    let mut file = open_sysctl(&path).ok()?;
-    // These proc files are small. Avoid File::read_to_end's size/flag
-    // probes, while preserving complete reads and the same text handling.
-    let mut bytes = Vec::with_capacity(32);
+    let mut file = open_sysctl(cpath).ok()?;
+    // Numeric procfs sysctls fit easily in 64 bytes; read directly onto the
+    // stack to avoid 3 heap allocations per knob across 22 knobs per device.
     let mut chunk = [0u8; 64];
+    let mut len = 0usize;
     loop {
-        match file.read(&mut chunk) {
+        if len == chunk.len() {
+            let mut bytes = chunk.to_vec();
+            if file.read_to_end(&mut bytes).is_err() {
+                return None;
+            }
+            return std::str::from_utf8(&bytes).ok().map(strtoul);
+        }
+        match file.read(&mut chunk[len..]) {
             Ok(0) => break,
-            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+            Ok(n) => len += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return None,
         }
     }
-    String::from_utf8(bytes).ok().map(|s| s.trim().to_string())
+    std::str::from_utf8(&chunk[..len]).ok().map(strtoul)
 }
 
 /// `strtoul(buf, NULL, 0)`: a leading number in any base, 0 when there is none.
@@ -204,14 +238,14 @@ fn strtoul(s: &str) -> u32 {
 
 macro_rules! from_sysctl {
     ($s:expr, $prefix:literal, $ifname:expr, $file:literal, $field:ident, $flag:expr) => {
-        if let Some(v) = sysctl($prefix, $ifname, $file) {
-            $s.$field = strtoul(&v);
+        if let Some(v) = sysctl_u32($prefix, $ifname, $file) {
+            $s.$field = v;
             $s.flags |= $flag;
         }
     };
     (bool $s:expr, $prefix:literal, $ifname:expr, $file:literal, $field:ident, $flag:expr) => {
-        if let Some(v) = sysctl($prefix, $ifname, $file) {
-            $s.$field = strtoul(&v) != 0;
+        if let Some(v) = sysctl_u32($prefix, $ifname, $file) {
+            $s.$field = v != 0;
             $s.flags |= $flag;
         }
     };
@@ -227,8 +261,7 @@ pub fn read_settings(ifname: &str, e: &Ethtool, ifc: &sys::IfIoctl) -> Settings 
         s.flags |= opt::MTU;
     }
     // mtu6 is the IPv6 sysctl, not an ioctl; 0 means "unset", not "present"
-    if let Some(v) = sysctl("ipv6/conf", ifname, "mtu") {
-        let mtu6 = strtoul(&v);
+    if let Some(mtu6) = sysctl_u32("ipv6/conf", ifname, "mtu") {
         if mtu6 > 0 {
             s.mtu6 = mtu6;
             s.flags |= opt::MTU6;
@@ -243,8 +276,8 @@ pub fn read_settings(ifname: &str, e: &Ethtool, ifc: &sys::IfIoctl) -> Settings 
         s.flags |= opt::MACADDR;
     }
     // disable_ipv6 is inverted into `ipv6`
-    if let Some(v) = sysctl("ipv6/conf", ifname, "disable_ipv6") {
-        s.ipv6 = strtoul(&v) == 0;
+    if let Some(v) = sysctl_u32("ipv6/conf", ifname, "disable_ipv6") {
+        s.ipv6 = v == 0;
         s.flags |= opt::IPV6;
     }
     from_sysctl!(bool s, "ipv6/conf", ifname, "seg6_enabled", ip6segmentrouting, opt::IP6SEGMENTROUTING);
@@ -384,7 +417,18 @@ impl Device {
     ///
     /// `stats` are the link counters from an RTM_GETLINK reply when the caller
     /// has them; otherwise the sysfs statistics files are read as the C does.
+    #[allow(dead_code)] // Used by the library crate, tests, and profile example.
     pub fn dump_status(&self, b: &mut BlobBuf, e: Option<&Ethtool>, stats: Option<&[u64; 23]>) {
+        self.dump_status_with_conduit(b, e, stats, None);
+    }
+
+    pub fn dump_status_with_conduit(
+        &self,
+        b: &mut BlobBuf,
+        e: Option<&Ethtool>,
+        stats: Option<&[u64; 23]>,
+        conduit: Option<&str>,
+    ) {
         b.msg_bool("external", self.external);
         b.msg_bool("present", self.present);
         b.msg_string("type", &self.type_name);
@@ -405,7 +449,9 @@ impl Device {
         if self.active {
             let st = merge_settings(&self.settings, &self.orig_settings);
             if st.has(opt::MASTER) {
-                if let Some(name) = if_indextoname(st.master_ifindex) {
+                if let Some(name) = conduit {
+                    b.msg_string("conduit", name);
+                } else if let Some(name) = if_indextoname(st.master_ifindex) {
                     b.msg_string("conduit", &name);
                 }
             }
@@ -416,7 +462,7 @@ impl Device {
                 b.msg_u32("mtu6", st.mtu6);
             }
             if st.has(opt::MACADDR) {
-                b.msg_string("macaddr", &format_macaddr(&st.macaddr));
+                b.msg_string_bytes("macaddr", &mac_bytes(&st.macaddr));
             }
             if st.has(opt::TXQUEUELEN) {
                 b.msg_u32("txqueuelen", st.txqueuelen);
@@ -657,6 +703,7 @@ pub(crate) fn mac_bytes(m: &[u8; 6]) -> [u8; 17] {
 }
 
 /// `format_macaddr`: lowercase, colon-separated.
+#[allow(dead_code)] // Public library helper exercised by unit tests and examples.
 pub fn format_macaddr(m: &[u8; 6]) -> String {
     std::str::from_utf8(&mac_bytes(m))
         .expect("hex and colons are ASCII")
@@ -688,11 +735,24 @@ impl Devices {
     }
 
     pub fn get(&self, ifname: &str) -> Option<&Device> {
-        self.devices.iter().find(|d| d.ifname == ifname)
+        if self.devices.len() <= 2 {
+            return self.devices.iter().find(|d| d.ifname == ifname);
+        }
+        self.devices
+            .binary_search_by(|d| d.ifname.as_str().cmp(ifname))
+            .ok()
+            .map(|i| &self.devices[i])
     }
 
     pub fn get_mut(&mut self, ifname: &str) -> Option<&mut Device> {
-        self.devices.iter_mut().find(|d| d.ifname == ifname)
+        if self.devices.len() <= 2 {
+            return self.devices.iter_mut().find(|d| d.ifname == ifname);
+        }
+        let i = self
+            .devices
+            .binary_search_by(|d| d.ifname.as_str().cmp(ifname))
+            .ok()?;
+        Some(&mut self.devices[i])
     }
 
     /// Insert or replace, keeping the vector sorted by name.
@@ -704,7 +764,10 @@ impl Devices {
     }
 
     pub fn remove(&mut self, ifname: &str) -> Option<Device> {
-        let i = self.devices.iter().position(|d| d.ifname == ifname)?;
+        let i = self
+            .devices
+            .binary_search_by(|d| d.ifname.as_str().cmp(ifname))
+            .ok()?;
         Some(self.devices.remove(i))
     }
 
@@ -763,7 +826,7 @@ mod tests {
 
     #[test]
     fn sysctl_rejects_interior_nul_without_opening_a_prefix_path() {
-        assert!(sysctl("ipv4/conf", "lo\0ignored", "rp_filter").is_none());
+        assert!(sysctl_u32("ipv4/conf", "lo\0ignored", "rp_filter").is_none());
     }
 
     #[test]

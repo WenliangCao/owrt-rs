@@ -185,10 +185,14 @@ impl Meminfo {
     fn read(&mut self) -> Option<&[u8]> {
         use std::os::unix::fs::FileExt;
         if let Some(file) = &self.file {
-            self.buf.resize(Self::ROOM, 0);
+            if self.buf.len() < Self::ROOM {
+                self.buf.resize(Self::ROOM, 0);
+            }
             if let Ok(mut got) = file.read_at(&mut self.buf, 0) {
                 // A procfs read returns the whole report when it fits; only
-                // a full buffer needs more reads to reach EOF.
+                // a full buffer needs more reads to reach EOF. Keep the
+                // initialized scratch capacity across calls to avoid zeroing
+                // ~6.7 KiB on every system.info poll.
                 while got == self.buf.len() {
                     self.buf.resize(got + Self::ROOM, 0);
                     match file.read_at(&mut self.buf[got..], got as u64) {
@@ -197,8 +201,7 @@ impl Meminfo {
                         Err(_) => return None,
                     }
                 }
-                self.buf.truncate(got);
-                return Some(&self.buf);
+                return Some(&self.buf[..got]);
             }
         }
         self.buf.clear();
@@ -208,41 +211,104 @@ impl Meminfo {
     }
 }
 
+/// Parse leading ASCII decimal digits as `atoi_u32` does, without scanning
+/// or UTF-8 validating the rest of the line.
+#[inline]
+fn parse_leading_u32(bytes: &[u8]) -> u32 {
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let mut negative = false;
+    if i < bytes.len() {
+        if bytes[i] == b'-' {
+            negative = true;
+            i += 1;
+        } else if bytes[i] == b'+' {
+            i += 1;
+        }
+    }
+    let mut val: i64 = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        val = val.wrapping_mul(10).wrapping_add((bytes[i] - b'0') as i64);
+        i += 1;
+    }
+    let signed = if negative { val.wrapping_neg() } else { val };
+    signed as i32 as u32
+}
+
+/// SWAR newline finder: scans 8 bytes per step instead of 1 byte at a time.
+#[inline]
+fn find_newline(bytes: &[u8]) -> Option<usize> {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    const NL: u64 = ONES * (b'\n' as u64);
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let x = u64::from_le_bytes(*chunk) ^ NL;
+        let hit = x.wrapping_sub(ONES) & !x & HIGH;
+        if hit != 0 {
+            return Some(idx * 8 + (hit.trailing_zeros() as usize >> 3));
+        }
+    }
+    let base = chunks.len() * 8;
+    for (i, &b) in rem.iter().enumerate() {
+        if b == b'\n' {
+            return Some(base + i);
+        }
+    }
+    None
+}
+
 /// The MemAvailable and Cached values (bytes) as the C parses them:
 /// `strtok(line, " :")` for the key, `strtok(NULL, " ")` for the value,
 /// `strcasecmp` on the key, and a line without both parts is skipped.
 pub(crate) fn scan_meminfo(text: &[u8]) -> (u64, u64) {
     let mut available: u64 = 0;
     let mut cached: u64 = 0;
-    for line in text.split(|&b| b == b'\n') {
-        let start = match line.iter().position(|&b| b != b' ' && b != b':') {
-            Some(start) => start,
-            None => continue,
-        };
-        let line = &line[start..];
-        // Compare only the two complete keys we consume. The boundary check
-        // preserves strtok's space/colon delimiter and last occurrence wins.
-        let (target, key_end) = if line.len() > 12
-            && matches!(line[12], b' ' | b':')
-            && line[..12].eq_ignore_ascii_case(b"MemAvailable")
-        {
-            (&mut available, 12)
-        } else if line.len() > 6
-            && matches!(line[6], b' ' | b':')
-            && line[..6].eq_ignore_ascii_case(b"Cached")
-        {
-            (&mut cached, 6)
-        } else {
+    let mut pos = 0;
+    while pos < text.len() {
+        let rem = &text[pos..];
+        let line_len = find_newline(rem).unwrap_or(rem.len());
+        let line = &rem[..line_len];
+        pos += line_len + usize::from(line_len < rem.len());
+        if line.is_empty() {
             continue;
+        }
+        let line = if line[0] != b' ' && line[0] != b':' {
+            line
+        } else {
+            let Some(start) = line.iter().position(|&b| b != b' ' && b != b':') else {
+                continue;
+            };
+            &line[start..]
+        };
+        // First-byte case-folded reject skips ~90% of /proc/meminfo lines in
+        // one instruction while preserving last-occurrence-wins semantics.
+        let (target, key_end) = match line[0] | 0x20 {
+            b'm' if line.len() > 12
+                && matches!(line[12], b' ' | b':')
+                && line[..12].eq_ignore_ascii_case(b"MemAvailable") =>
+            {
+                (&mut available, 12)
+            }
+            b'c' if line.len() > 6
+                && matches!(line[6], b' ' | b':')
+                && line[..6].eq_ignore_ascii_case(b"Cached") =>
+            {
+                (&mut cached, 6)
+            }
+            _ => continue,
         };
         let rest = &line[key_end + 1..];
         let Some(val_start) = rest.iter().position(|&b| b != b' ') else {
             continue;
         };
-        let Ok(val) = std::str::from_utf8(&rest[val_start..]) else {
+        let val_bytes = &rest[val_start..];
+        if std::str::from_utf8(val_bytes).is_err() {
             continue;
-        };
-        *target = 1024 * crate::sys::atoi_u32(val) as u64;
+        }
+        *target = 1024 * parse_leading_u32(val_bytes) as u64;
     }
     (available, cached)
 }

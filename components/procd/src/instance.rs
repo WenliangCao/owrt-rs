@@ -463,6 +463,48 @@ impl Instance {
         1
     }
 
+    /// O(1) upper-bound byte estimate of `self.dump(b, verbose)` using only
+    /// collection lengths (no nested tree traversal) so multi-service dumps
+    /// reserve once without double-walking every map.
+    #[inline]
+    pub fn estimated_dump_bytes(&self, verbose: bool) -> usize {
+        if !self.valid {
+            return 0;
+        }
+        let mut bytes = 128
+            + self.name.len()
+            + self.command.len() * 28
+            + self.errors.len() * 32
+            + self.env.len() * 48
+            + self.data.len() * 40
+            + self.limits.len() * 36
+            + self.netdev.len() * 20;
+        if self.respawn.active().is_some() {
+            bytes += 76;
+        }
+        if self.pidfile.is_some() {
+            bytes += 40;
+        }
+        if self.user.is_some() {
+            bytes += 28;
+        }
+        if self.group.is_some() {
+            bytes += 28;
+        }
+        if self.has_jail {
+            bytes += 256 + self.jail.mount.len() * 48 + self.jail.setns_raw.len() * 48;
+        }
+        if verbose {
+            if let Some(t) = &self.triggers {
+                bytes += 20 + t.len();
+            }
+        }
+        if self.watchdog_mode != 0 {
+            bytes += 56;
+        }
+        bytes
+    }
+
     /// `instance_dump()`, in its field order. An invalid instance emits
     /// nothing at all, not an empty table.
     pub fn dump(&self, b: &mut BlobBuf, verbose: bool) {
