@@ -1,0 +1,176 @@
+name: release-v05
+# The v0.5 image (decision 0108): v0.4.1's sysupgrade image with every Rust
+# program at the path it replaces, the native shell, LuCI, the Rust WED kernel
+# and a profile-guided dnsmasq, built natively on arm64 by tools/release/.
+# The WED OpenWrt tree (~3 h) and the dnsmasq profile are cached by the hash
+# of their inputs, so a rebuild of an unchanged tree reuses them and two runs
+# of one commit produce the same image. Nothing is flashed; with publish_tag
+# the image becomes a GitHub prerelease.
+on:
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: Publish the image as this release tag (empty = build only)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-v05-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 345
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (pinned SHA)
+        with:
+          toolchain: "1.100.1"
+          targets: aarch64-unknown-linux-musl,aarch64-unknown-none-softfloat,wasm32-unknown-unknown
+          components: llvm-tools
+      - name: install verified huacnlee/cargo
+        run: sh tools/install_cargo.sh
+
+      - name: host packages for the OpenWrt buildroot
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::Retries=2 install -y build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev python3-setuptools python3-dev rsync unzip zlib1g-dev file wget zstd swig
+
+      - name: cache keys
+        id: keys
+        run: |
+          echo "wed=wed-tree-25.12.6-${{ hashFiles('packaging/kernel/wed/**', 'packaging/kernel/mt76/patches/**', 'tools/release/wed-tree.sh', 'rust-toolchain.toml') }}" >> "$GITHUB_OUTPUT"
+          echo "pgo=dnsmasq-pgo-${{ hashFiles('components/dnsmasq/**', 'components/ubus/**', 'components/platform/**', 'tools/dnsmasq/m6a_loadgen.c', 'tools/dnsmasq/m6a_upstream.c', 'tools/dnsmasq/device_perf_lifecycle.c', 'tools/release/dnsmasq-pgo.sh', 'packaging/openwrt/owrt-dnsmasq/static-pie-linker.sh', 'rust-toolchain.toml', 'tools/cargo.sh') }}" >> "$GITHUB_OUTPUT"
+          mkdir -p ~/v05cache
+
+      - name: restore the WED tree bundle
+        id: wed
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/v05cache/wed-bundle.tar.zst
+          key: ${{ steps.keys.outputs.wed }}
+      - name: build the WED OpenWrt tree
+        if: steps.wed.outputs.cache-hit != 'true'
+        run: |
+          curl -fLsS --retry 3 -o ~/config.buildinfo \
+            https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/config.buildinfo
+          JOBS=$(( $(nproc) + 1 )) bash tools/release/wed-tree.sh "$GITHUB_WORKSPACE" ~/wed ~/config.buildinfo
+          mv ~/wed/wed-bundle.tar.zst ~/v05cache/
+      - name: save the WED tree bundle
+        if: steps.wed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/v05cache/wed-bundle.tar.zst
+          key: ${{ steps.keys.outputs.wed }}
+      - name: unpack the WED tree bundle
+        run: |
+          sudo rm -rf ~/wed
+          mkdir ~/tree && zstd -dc ~/v05cache/wed-bundle.tar.zst | tar -C ~/tree -x
+          ls -l ~/tree/bin/targets/mediatek/filogic/
+          df -h ~
+
+      - name: restore the dnsmasq profile
+        id: pgo
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/v05cache/dnsmasq.profdata
+          key: ${{ steps.keys.outputs.pgo }}
+      - name: train the dnsmasq profile
+        if: steps.pgo.outputs.cache-hit != 'true'
+        run: |
+          bash tools/release/dnsmasq-pgo.sh build generate "$GITHUB_WORKSPACE" ~/pgo-gen ~/pgo-raw
+          rm -rf ~/pgo-raw
+          sudo env PATH="$PATH" bash tools/release/dnsmasq-pgo.sh train "$GITHUB_WORKSPACE" ~/pgo-gen/dnsmasq-rs ~/pgo-raw
+          sudo chown -R "$(id -u):$(id -g)" ~/pgo-raw
+          bash tools/release/dnsmasq-pgo.sh merge ~/pgo-raw ~/v05cache/dnsmasq.profdata
+      - name: save the dnsmasq profile
+        if: steps.pgo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/v05cache/dnsmasq.profdata
+          key: ${{ steps.keys.outputs.pgo }}
+
+      - name: build every program
+        run: |
+          TOOLCHAIN=$(ls -d ~/tree/staging_dir/toolchain-aarch64_*_musl) bash tools/release/programs.sh "$GITHUB_WORKSPACE" ~/programs
+          bash tools/release/dnsmasq-pgo.sh build use "$GITHUB_WORKSPACE" ~/dnsmasq ~/v05cache/dnsmasq.profdata
+          install -m 755 ~/dnsmasq/dnsmasq-rs ~/programs/elf/dnsmasq-rs
+          echo "$(sha256sum ~/programs/elf/dnsmasq-rs | cut -c1-64)  dnsmasq-rs  dnsmasq  pgo:$(sha256sum ~/v05cache/dnsmasq.profdata | cut -c1-64)" >> ~/programs/build.txt
+          cat ~/programs/build.txt
+
+      - name: wasm-bindgen 0.2.130
+        id: wb
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/wb
+          key: wasm-bindgen-cli-0.2.130-arm64
+      - name: install wasm-bindgen 0.2.130
+        if: steps.wb.outputs.cache-hit != 'true'
+        run: cargo install -q wasm-bindgen-cli --version 0.2.130 --locked --root ~/wb
+
+      - name: assemble over v0.4.1
+        run: |
+          gh release download v0.4.1 --repo "$GITHUB_REPOSITORY" -D ~/base \
+            -p 'openwrt-25.12.6-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin'
+          WASM_BINDGEN=~/wb/bin/wasm-bindgen bash tools/release/assemble.sh \
+            ~/base/openwrt-25.12.6-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin \
+            "$GITHUB_WORKSPACE" ~/programs ~/tree ~/assembly
+          mkdir ~/out
+          cp ~/assembly/owrt-*-sysupgrade.bin ~/assembly/changes.txt ~/programs/build.txt ~/out/
+          cp ~/tree/bin/targets/mediatek/filogic/*.manifest ~/out/wed-tree.manifest
+          (cd ~/out && sha256sum * > SHA256SUMS && cat SHA256SUMS) | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: owrt-v05-${{ github.sha }}
+          path: ~/out/*
+          if-no-files-found: error
+          retention-days: 90
+      - name: preserve failed build logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: owrt-v05-failed-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            ~/wed/*.log
+            ~/wed/pair/*.log
+            ~/programs/*.log
+            ~/dnsmasq/cargo.log
+            ~/pgo-gen/cargo.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  publish:
+    if: inputs.publish_tag != ''
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: owrt-v05-${{ github.sha }}
+          path: release-assets
+      - name: verify checksums
+        working-directory: release-assets
+        run: sha256sum -c SHA256SUMS
+      - name: github release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.publish_tag }}
+        run: |
+          notes=docs/releases/$TAG.md
+          [ -f "$notes" ] || { echo "missing $notes" >&2; exit 1; }
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG (OpenWrt 25.12.6)" --prerelease --notes-file "$notes" release-assets/*
