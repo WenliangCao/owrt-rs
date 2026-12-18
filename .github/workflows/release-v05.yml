@@ -1,6 +1,7 @@
 name: release-v05
 # The v0.5 image (decision 0108): v0.4.1's sysupgrade image with every Rust
-# program at the path it replaces, the native shell, LuCI, the Rust WED kernel
+# program at the path it replaces, the native shell, LuCI, the Rust WED + PPE +
+# FE kernel (decision 0111)
 # and a profile-guided dnsmasq, built natively on arm64 by tools/release/.
 # The WED OpenWrt tree (~3 h) and the dnsmasq profile are cached by the hash
 # of their inputs, so a rebuild of an unchanged tree reuses them and two runs
@@ -48,7 +49,7 @@ jobs:
       - name: cache keys
         id: keys
         run: |
-          echo "wed=wed-tree-25.12.6-${{ hashFiles('packaging/kernel/wed/**', 'packaging/kernel/mt76/patches/**', 'tools/release/wed-tree.sh', 'rust-toolchain.toml') }}" >> "$GITHUB_OUTPUT"
+          echo "wed=wed-tree-25.12.6-${{ hashFiles('packaging/kernel/wed/**', 'packaging/kernel/ppe/**', 'packaging/kernel/fe/**', 'packaging/kernel/mt76/patches/**', 'tools/release/wed-tree.sh', 'tools/release/stack.mk', 'rust-toolchain.toml') }}" >> "$GITHUB_OUTPUT"
           echo "pgo=dnsmasq-pgo-${{ hashFiles('components/dnsmasq/**', 'components/ubus/**', 'components/platform/**', 'tools/dnsmasq/m6a_loadgen.c', 'tools/dnsmasq/m6a_upstream.c', 'tools/dnsmasq/device_perf_lifecycle.c', 'tools/release/dnsmasq-pgo.sh', 'packaging/openwrt/owrt-dnsmasq/static-pie-linker.sh', 'rust-toolchain.toml', 'tools/cargo.sh') }}" >> "$GITHUB_OUTPUT"
           mkdir -p ~/v05cache
 
@@ -170,6 +171,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.publish_tag }}
         run: |
+          ls release-assets/owrt-"${TAG#v}"-openwrt-*-sysupgrade.bin
           notes=docs/releases/$TAG.md
           [ -f "$notes" ] || { echo "missing $notes" >&2; exit 1; }
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

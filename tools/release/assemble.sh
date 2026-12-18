@@ -1,7 +1,8 @@
 #!/bin/bash
 # v0.5 image: v0.4.1 plus everything merged on main, each component in the
 # state the field trials tested (the Rust program at the path it replaces),
-# the native shell (#136), LuCI (#83), the Rust WED kernel (#84, WED off by
+# the native shell (#136), LuCI (#83), the Rust WED + PPE + FE kernel (#84,
+# #127, #134; decision 0111; WED and hardware flow offload off by
 # default) and a profile-guided dnsmasq from the same source. C originals
 # that the image no longer runs are kept under /usr/libexec/owrt-stock-preview.
 # This is the 0.5.0-preview.1 recipe (docs/component-trials) with the host
@@ -13,11 +14,11 @@
 #     T    wed-tree.sh tree or its unpacked bundle: kernel FIT, modules, host tools
 #     OUT  new output directory
 #   WASM_BINDGEN  wasm-bindgen 0.2.130 CLI (default: on PATH)
-#   VERSION       release version (default 0.5.0)
+#   VERSION       release version (default 0.6.0)
 set -euo pipefail; umask 022
 R=$(realpath "$1") S=$(realpath "$2") E=$(realpath "$3") T=$(realpath "$4") O=$(realpath -m "$5")
 B=sysupgrade-xiaomi_mi-router-ax3000t K=lib/modules/6.12.112 H=$T/staging_dir/host
-V=${VERSION:-0.5.0} WB=${WASM_BINDGEN:-wasm-bindgen}
+V=${VERSION:-0.6.0} WB=${WASM_BINDGEN:-wasm-bindgen}
 echo "e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38  $R" | sha256sum -c --quiet
 "$WB" --version | grep -qF 'wasm-bindgen 0.2.130'
 [ "$(git -C "$S" rev-parse HEAD)" = "$(head -n 1 "$E/build.txt")" ] || { echo "SRC is not the built commit"; exit 1; }
@@ -121,7 +122,7 @@ json.dump(d, open(p, "w"), indent=1, sort_keys=True); open(p, "a").write("\n")
 PY
 sudo find $r -xdev ! -uid 0 -printf 'not root-owned %p\n' | head
 
-# 7. Rust WED kernel and its modules (as wed-image.sh).
+# 7. Rust WED + PPE + FE kernel and its modules (as wed-image.sh).
 img=$(ls "$T"/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin)
 mkdir cand; tar -xf "$img" -C cand
 fit=cand/$B/kernel

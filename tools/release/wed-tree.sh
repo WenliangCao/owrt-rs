@@ -1,10 +1,12 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Build the Rust WED OpenWrt tree that the v0.5 image takes its kernel,
+# Build the Rust kernel OpenWrt tree that the release image takes its kernel,
 # modules, host tools and target toolchain from. This is
 # packaging/kernel/wed/tests/integration/cross.sh limited to the default
-# `rust` profile, on the release's own build config, so the kernel differs
-# from v0.4.1 only by WED and /lib/modules comes from one kernel ABI.
+# `rust` profile, on the release's own build config, plus the Rust PPE and
+# Rust FE staged after WED (decision 0111, tools/release/stack.mk). The kernel
+# differs from v0.4.1 only by WED, PPE and FE, and /lib/modules comes from one
+# kernel ABI.
 # Usage: wed-tree.sh SRC WORK CONFIG
 #   SRC = this repository, CONFIG = the release's config.buildinfo
 #   (downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/)
@@ -53,6 +55,23 @@ done
 echo CONFIG_PACKAGE_eip197-mini-firmware=y >>"$tree/.config"
 make -C "$tree" defconfig >defconfig.log
 "$src/packaging/kernel/wed/openwrt.sh" "$tree" "$work/pair" rust
+# Rust PPE and FE (#127, #134) as the fe-test2 device trial built them: each in
+# its own directory with a MANIFEST that Kernel/Prepare checks, and stack.mk,
+# included last, staging WED -> PPE -> FE.
+board=$tree/target/linux/mediatek
+ppe=$src/packaging/kernel/ppe fe=$src/packaging/kernel/fe
+mkdir -p "$board/owrt-ppe/src" "$board/owrt-fe/src"
+cp -p "$ppe"/src/*.rs "$board/owrt-ppe/src/"
+cp -p "$ppe"/*.h "$ppe"/*.c "$ppe"/*.mk "$ppe"/*.lds "$ppe"/*.sha256 "$ppe/stage.sh" "$board/owrt-ppe/"
+cp -p "$ppe/openwrt/filogic.mk" "$board/owrt-ppe/build.inc"
+(cd "$board/owrt-ppe" && sha256sum *.h *.c *.mk *.lds *.sha256 src/*.rs stage.sh build.inc > MANIFEST)
+cp -p "$fe"/src/*.rs "$board/owrt-fe/src/"
+cp -p "$fe"/*.h "$fe"/*.c "$fe"/*.mk "$fe"/*.sha256 "$fe"/*.lds "$fe"/*.awk "$fe"/*.patch "$fe/stage.sh" "$board/owrt-fe/"
+cp -p "$fe/openwrt/filogic.mk" "$board/owrt-fe/build.inc"
+(cd "$board/owrt-fe" && sha256sum *.h *.c *.mk *.sha256 *.lds *.awk *.patch stage.sh src/*.rs build.inc > MANIFEST)
+cp -p "$src/tools/release/stack.mk" "$board/owrt-stack.inc"
+sed -i '/^$(eval $(call BuildTarget))$/i include $(TOPDIR)/target/linux/mediatek/owrt-ppe/build.inc\ninclude $(TOPDIR)/target/linux/mediatek/owrt-fe/build.inc\ninclude $(TOPDIR)/target/linux/mediatek/owrt-stack.inc' "$board/Makefile"
+[ "$(grep -c '^include $(TOPDIR)/target/linux/mediatek/owrt-' "$board/Makefile")" = 3 ]
 for goal in tools/install toolchain/install target/linux/compile package/kernel/mt76/compile \
         package/compile package/install target/install; do
     verify
