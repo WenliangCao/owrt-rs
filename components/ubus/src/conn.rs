@@ -975,6 +975,43 @@ impl Connection {
         Ok(reply)
     }
 
+    /// Invoke and stream each DATA frame's top-level attributes slice (with the
+    /// 4-byte root blob header stripped) without allocating a `Reply` vector.
+    pub fn invoke_with_data(
+        &mut self,
+        objid: u32,
+        method: &str,
+        args: &[u8],
+        timeout_ms: i32,
+        mut on_data: impl FnMut(&[u8]),
+    ) -> io::Result<i32> {
+        let deadline = request_deadline(timeout_ms);
+        let result = self.request_call_until(objid, method, args, None, deadline, &mut |blob| {
+            on_data(&blob[4..]);
+        });
+        self.relative_result(result).map(|reply| reply.status)
+    }
+
+    /// Like `invoke_status`, appending all `attr::DATA` blobmsg field bytes
+    /// straight into `fields_out` to reuse caller storage across calls.
+    pub fn invoke_status_into(
+        &mut self,
+        objid: u32,
+        method: &str,
+        args: &[u8],
+        timeout_ms: i32,
+        fields_out: &mut Vec<u8>,
+    ) -> io::Result<i32> {
+        fields_out.clear();
+        self.invoke_with_data(objid, method, args, timeout_ms, |attrs| {
+            for a in blob::iter(attrs) {
+                if a.id == attr::DATA && !a.payload.is_empty() {
+                    fields_out.extend_from_slice(a.payload);
+                }
+            }
+        })
+    }
+
     /// Invoke within the same absolute budget used for connect and lookup.
     /// Waits for the final matching STATUS; DATA is consumed without retaining
     /// it. Local timeout/cancellation closes the transport and is never retried.
