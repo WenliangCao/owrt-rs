@@ -64,7 +64,26 @@ fn append_container(
             t if t == MsgType::String as u32 => {
                 crate::json::write_string(out, field.as_bytes().unwrap_or(b""))
             }
-            _ => field_to_json_at(&field, depth)?.append_to(out),
+            t if t == MsgType::Int8 as u32 => {
+                out.extend_from_slice(if field.as_bool().unwrap_or(false) {
+                    b"true"
+                } else {
+                    b"false"
+                });
+            }
+            t if t == MsgType::Int16 as u32 => {
+                crate::json::append_int(out, field.as_u32().unwrap_or(0) as u16 as i16 as i64);
+            }
+            t if t == MsgType::Int32 as u32 => {
+                crate::json::append_int(out, field.as_u32().unwrap_or(0) as i32 as i64);
+            }
+            t if t == MsgType::Int64 as u32 => {
+                crate::json::append_int(out, field.as_u64().unwrap_or(0) as i64);
+            }
+            t if t == MsgType::Double as u32 => {
+                crate::json::append_double(out, field.as_f64().unwrap_or(0.0));
+            }
+            _ => out.extend_from_slice(b"null"),
         }
     }
     out.push(if object { b'}' } else { b']' });

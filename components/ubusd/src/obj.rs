@@ -8,7 +8,64 @@
 
 use std::collections::BTreeMap;
 use std::collections::{hash_map::Entry, HashMap};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
+
+/// Randomized 1-multiply hasher for ubus u32 IDs (clients, objects, types).
+/// Preserves per-map randomization while eliminating SipHash overhead on hot
+/// 4-byte integer lookups.
+#[derive(Clone, Copy)]
+pub struct FastU32BuildHasher {
+    seed: u64,
+}
+
+impl Default for FastU32BuildHasher {
+    fn default() -> Self {
+        let seed = RandomState::new().hash_one(0x9e37_79b9_7f4a_7c15u64) | 1;
+        Self { seed }
+    }
+}
+
+pub struct FastU32Hasher {
+    seed: u64,
+    state: u64,
+}
+
+impl BuildHasher for FastU32BuildHasher {
+    type Hasher = FastU32Hasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        FastU32Hasher {
+            seed: self.seed,
+            state: self.seed,
+        }
+    }
+}
+
+impl Hasher for FastU32Hasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.state
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.state;
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        self.state = h ^ (h >> 32);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        let x = (u64::from(i) ^ self.seed).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.state = x ^ (x >> 32);
+    }
+}
+
+pub type IdMap<V> = HashMap<u32, V, FastU32BuildHasher>;
 
 /// Ids below this are reserved for the built-in system objects.
 pub const SYSTEM_OBJECT_MAX: u32 = 1024;
@@ -95,6 +152,7 @@ pub struct Object {
     subscribers: Vec<u32>,
     targets: Vec<u32>,
     pub invoke_seq: u16,
+    pub has_patterns: bool,
     pub event_seen: u32,
 }
 
@@ -107,12 +165,17 @@ impl Object {
             subscribers: Vec::new(),
             targets: Vec::new(),
             invoke_seq: 0,
+            has_patterns: false,
             event_seen: 0,
         }
     }
 
     pub fn subscribers(&self) -> impl Iterator<Item = u32> + '_ {
         self.subscribers.iter().rev().copied()
+    }
+
+    pub fn subscriber_count(&self) -> usize {
+        self.subscribers.len()
     }
 
     pub fn newest_target(&self) -> Option<u32> {
@@ -122,8 +185,8 @@ impl Object {
 
 #[derive(Default)]
 pub struct Registry {
-    pub objects: HashMap<u32, Object>,
-    pub types: HashMap<u32, ObjType>,
+    pub objects: IdMap<Object>,
+    pub types: IdMap<ObjType>,
     /// path -> object id, ordered by strcmp so lookup can walk prefixes.
     pub paths: BTreeMap<Rc<[u8]>, u32>,
 }
@@ -142,7 +205,7 @@ impl Registry {
         }
     }
 
-    fn new_type(types: &mut HashMap<u32, ObjType>, methods: Vec<Method>) -> u32 {
+    fn new_type(types: &mut IdMap<ObjType>, methods: Vec<Method>) -> u32 {
         loop {
             let id = crate::sys::random_id(SYSTEM_OBJECT_MAX);
             if let Entry::Vacant(slot) = types.entry(id) {

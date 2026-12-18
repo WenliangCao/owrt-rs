@@ -287,18 +287,35 @@ impl BlobBuf {
     }
 
     pub fn put(&mut self, id: u32, payload: &[u8]) -> &mut Self {
-        let offset = self.open(id);
+        let raw_len = 4 + payload.len();
+        let padded = pad4(raw_len);
+        let id_len = ((id << 24) & ID_MASK) | (raw_len as u32 & LEN_MASK);
+        let pad = padded - raw_len;
+        self.data.reserve(padded);
+        self.data.extend_from_slice(&id_len.to_be_bytes());
         self.data.extend_from_slice(payload);
-        self.close(offset);
+        if pad != 0 {
+            self.data.extend_from_slice(&[0u8; 4][..pad]);
+        }
         self
     }
 
     pub fn put_u32(&mut self, id: u32, value: u32) -> &mut Self {
-        self.put(id, &value.to_be_bytes())
+        let id_len = ((id << 24) & ID_MASK) | 8;
+        let mut buf = [0u8; 8];
+        buf[..4].copy_from_slice(&id_len.to_be_bytes());
+        buf[4..8].copy_from_slice(&value.to_be_bytes());
+        self.data.extend_from_slice(&buf);
+        self
     }
 
     pub fn put_u8(&mut self, id: u32, value: u8) -> &mut Self {
-        self.put(id, &[value])
+        let id_len = ((id << 24) & ID_MASK) | 5;
+        let mut buf = [0u8; 8];
+        buf[..4].copy_from_slice(&id_len.to_be_bytes());
+        buf[4] = value;
+        self.data.extend_from_slice(&buf);
+        self
     }
 
     pub fn put_string(&mut self, id: u32, value: &str) -> &mut Self {
@@ -308,10 +325,14 @@ impl BlobBuf {
     /// Append the supplied bytes and a terminating NUL, without a temporary
     /// allocation or UTF-8 conversion. Callers choose their C-string length.
     pub fn put_string_bytes(&mut self, id: u32, value: &[u8]) -> &mut Self {
-        let offset = self.open(id);
+        let raw_len = 4 + value.len() + 1;
+        let padded = pad4(raw_len);
+        let id_len = ((id << 24) & ID_MASK) | (raw_len as u32 & LEN_MASK);
+        let pad = padded - (4 + value.len());
+        self.data.reserve(padded);
+        self.data.extend_from_slice(&id_len.to_be_bytes());
         self.data.extend_from_slice(value);
-        self.data.push(0);
-        self.close(offset);
+        self.data.extend_from_slice(&[0u8; 4][..pad]);
         self
     }
 
@@ -327,21 +348,32 @@ impl BlobBuf {
 
     #[inline]
     fn append_field(&mut self, ty: u32, name: &[u8], data: &[u8], nul: bool) -> usize {
-        // Only nested containers need a later length patch. For leaves,
-        // reserve once; the two resizes supply terminators and padding.
         let header = 4 + pad4(2 + name.len() + 1);
         let raw_len = header + data.len() + usize::from(nul);
         let padded = pad4(raw_len);
         let tag = EXTENDED | ((ty << 24) & ID_MASK) | (raw_len as u32 & LEN_MASK);
         let offset = self.data.len();
+        if padded <= 64 {
+            let mut buf = [0u8; 64];
+            buf[..4].copy_from_slice(&tag.to_be_bytes());
+            buf[4..6].copy_from_slice(&(name.len() as u16).to_be_bytes());
+            buf[6..6 + name.len()].copy_from_slice(name);
+            buf[header..header + data.len()].copy_from_slice(data);
+            self.data.extend_from_slice(&buf[..padded]);
+            return offset;
+        }
+        let hdr_pad = header - (6 + name.len());
+        let tail_pad = padded - (header + data.len());
         self.data.reserve(padded);
         self.data.extend_from_slice(&tag.to_be_bytes());
         self.data
             .extend_from_slice(&(name.len() as u16).to_be_bytes());
         self.data.extend_from_slice(name);
-        self.data.resize(offset + header, 0);
+        self.data.extend_from_slice(&[0u8; 4][..hdr_pad]);
         self.data.extend_from_slice(data);
-        self.data.resize(offset + padded, 0);
+        if tail_pad != 0 {
+            self.data.extend_from_slice(&[0u8; 4][..tail_pad]);
+        }
         offset
     }
 

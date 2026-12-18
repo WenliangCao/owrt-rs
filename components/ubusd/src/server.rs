@@ -5,13 +5,12 @@
 use crate::acl::{Acl, AclType, Cred};
 use crate::client::{Client, InMsg, PendingCmd};
 use crate::obj::{
-    self, Registry, SYSTEM_OBJECT_ACL, SYSTEM_OBJECT_EVENT, SYSTEM_OBJECT_MAX,
+    self, IdMap, Registry, SYSTEM_OBJECT_ACL, SYSTEM_OBJECT_EVENT, SYSTEM_OBJECT_MAX,
     SYSTEM_OBJECT_MONITOR,
 };
 use owrt_ubus::blob::{self, BlobBuf, MsgType};
 use owrt_ubus::msg::{attr, status, ty, Header};
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::ops::Bound::{Included, Unbounded};
 use std::os::fd::OwnedFd;
 
@@ -47,7 +46,7 @@ fn credentials(client: &Client) -> Cred<'_> {
 
 pub struct Server {
     pub reg: Registry,
-    pub clients: HashMap<u32, Box<Client>>,
+    pub clients: IdMap<Box<Client>>,
     pub acl: Acl,
     pub acl_dir: String,
     /// Event patterns, sorted by key; equal keys keep registration order.
@@ -61,6 +60,8 @@ pub struct Server {
     /// grow repeatedly for a multi-kilobyte object signature; keeping one
     /// around means that growth happens once.
     scratch: BlobBuf,
+    /// Lazily allocated reusable assembly buffer for `ubus monitor` frames.
+    monitor_scratch: Option<BlobBuf>,
     /// A short prefix query is submitted together. Capacity is acquired only
     /// on first use and bounded to 16 KiB; larger queries keep the old path.
     lookup_batch: Vec<u8>,
@@ -85,7 +86,7 @@ impl Server {
         }
         Ok(Server {
             reg,
-            clients: HashMap::new(),
+            clients: IdMap::default(),
             acl: Acl::default(),
             acl_dir,
             patterns: Vec::new(),
@@ -93,6 +94,7 @@ impl Server {
             obj_event_seq: 0,
             monitors: Vec::new(),
             scratch: BlobBuf::new(),
+            monitor_scratch: None,
             lookup_batch: Vec::new(),
             touched: Vec::new(),
             event_batch: Vec::new(),
@@ -150,7 +152,7 @@ impl Server {
         // Detach once: free_object can still send to this client, but
         // does not repeatedly scan and compact the whole ownership list.
         for obj in std::mem::take(&mut client.objects).into_iter().rev() {
-            self.free_object(obj);
+            self.free_object_inner(obj, false);
         }
         self.clients.remove(&id);
     }
@@ -167,6 +169,7 @@ impl Server {
         Self::route(
             &mut self.clients,
             &mut self.monitors,
+            &mut self.monitor_scratch,
             &mut self.touched,
             client,
             header,
@@ -179,6 +182,7 @@ impl Server {
         Self::route(
             &mut self.clients,
             &mut self.monitors,
+            &mut self.monitor_scratch,
             &mut self.touched,
             client,
             header,
@@ -189,9 +193,11 @@ impl Server {
 
     /// The registry and scratch may stay borrowed throughout a fanout.
     /// Always mirror before delivering or queueing the destination frame.
+    #[allow(clippy::too_many_arguments)]
     fn route(
-        clients: &mut HashMap<u32, Box<Client>>,
+        clients: &mut IdMap<Box<Client>>,
         monitors: &mut [(u32, u16)],
+        monitor_scratch: &mut Option<BlobBuf>,
         touched: &mut Vec<u32>,
         client: u32,
         header: Header,
@@ -199,11 +205,22 @@ impl Server {
         fd: Option<OwnedFd>,
     ) {
         if header.ty != ty::MONITOR {
-            Self::mirror(clients, monitors, touched, client, &header, &blob, true);
+            Self::mirror(
+                clients,
+                monitors,
+                monitor_scratch,
+                touched,
+                client,
+                &header,
+                &blob,
+                true,
+            );
         }
         if let Some(c) = clients.get_mut(&client) {
             c.send_frame(header, blob, fd);
-            touched.push(client);
+            if c.event_needs_sync() {
+                touched.push(client);
+            }
         }
     }
 
@@ -236,7 +253,9 @@ impl Server {
         if request.header.ty == ty::ADD_OBJECT && self.monitors.is_empty() {
             if let Some(c) = self.clients.get_mut(&client) {
                 c.send_data_status_reply(header, &blob[..len]);
-                self.touched.push(client);
+                if c.event_needs_sync() {
+                    self.touched.push(client);
+                }
             }
             return Outcome::NoStatus;
         }
@@ -251,6 +270,7 @@ impl Server {
         Self::mirror(
             &mut self.clients,
             &mut self.monitors,
+            &mut self.monitor_scratch,
             &mut self.touched,
             client,
             &msg.header,
@@ -381,8 +401,13 @@ impl Server {
     /// Tear an object down: unsubscribe both directions (telling every
     /// subscriber first), drop its event patterns and announce its removal.
     fn free_object(&mut self, id: u32) {
+        self.free_object_inner(id, true);
+    }
+
+    fn free_object_inner(&mut self, id: u32, detach_owner: bool) {
         let Some(o) = self.reg.get(id) else { return };
         let owner = o.client;
+        let has_patterns = o.has_patterns;
         // The newest adjacent edge is at the end of our vector. Each
         // removal pops that edge without cloning or shifting the full list.
         while let Some(t) = self.reg.get(id).and_then(obj::Object::newest_target) {
@@ -403,14 +428,18 @@ impl Server {
                 self.notify_subscription(id);
             }
         }
-        self.patterns.retain(|p| p.obj != id);
+        if has_patterns {
+            self.patterns.retain(|p| p.obj != id);
+        }
 
-        if self.reg.get(id).and_then(|o| o.path.as_ref()).is_some() {
+        if !self.patterns.is_empty() && self.reg.get(id).and_then(|o| o.path.as_ref()).is_some() {
             self.send_obj_event(id, false);
         }
-        if let Some(owner) = owner {
-            if let Some(c) = self.clients.get_mut(&owner) {
-                c.objects.retain(|&o| o != id);
+        if detach_owner {
+            if let Some(owner) = owner {
+                if let Some(c) = self.clients.get_mut(&owner) {
+                    c.objects.retain(|&o| o != id);
+                }
             }
         }
         self.reg.destroy(id);
@@ -511,7 +540,9 @@ impl Server {
                     };
                     if let Some(c) = self.clients.get_mut(&client) {
                         c.send_data_status_reply(header, self.scratch.as_bytes());
-                        self.touched.push(client);
+                        if c.event_needs_sync() {
+                            self.touched.push(client);
+                        }
                     }
                     return Ok(Outcome::NoStatus);
                 }
@@ -555,57 +586,77 @@ impl Server {
             seq: msg.header.seq,
             peer: msg.header.peer,
         };
-        // Retain the existing 16 KiB eligibility bound and one-write policy.
-        // Stop the sizing walk immediately when the bound is exceeded.
-        let bytes = if self.monitors.is_empty() && !(all && resumed) {
-            paths
-                .clone()
-                .try_fold(Header::LEN + 12, |mut bytes, (_, &id)| {
-                    if let Some(o) = self.reg.get(id) {
-                        if let (Some(path), Some(t)) = (
-                            o.path.as_deref(),
-                            o.type_id.and_then(|id| self.reg.types.get(&id)),
-                        ) {
-                            bytes += Header::LEN + 4 + blob::pad4(4 + path.len() + 1) + 8 + 8 + 4;
-                            bytes += t
-                                .methods
-                                .iter()
-                                .map(|m| blob::pad4(m.as_bytes().len()))
-                                .sum::<usize>();
-                        }
-                    }
-                    (bytes <= 16 * 1024).then_some(bytes)
-                })
-        } else {
-            None
-        };
-        if let Some(bytes) = bytes {
+        const BATCH_LIMIT: usize = 16 * 1024;
+        const STATUS_FRAME_LEN: usize = Header::LEN + 12;
+        if self.monitors.is_empty() {
             self.lookup_batch.clear();
-            self.lookup_batch.reserve_exact(bytes);
-            let cred = self.clients.get(&client).map(|c| credentials(c));
-            for (_, &id) in paths {
-                if Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch) {
-                    self.lookup_batch.extend_from_slice(&header.encode());
-                    self.lookup_batch.extend_from_slice(self.scratch.as_bytes());
+            let header_bytes = header.encode();
+            let mut tx_busy = self.clients.get(&client).is_some_and(|c| !c.tx_empty());
+            let mut cred_client = self.clients.get(&client);
+            for (path, &id) in paths {
+                if tx_busy {
+                    debug_assert!(self.lookup_batch.is_empty());
+                    return Err(Some(path.to_vec()));
+                }
+                let cred = cred_client.map(|c| credentials(c));
+                if !Self::encode_obj(&self.reg, &self.acl, cred.as_ref(), id, &mut self.scratch) {
+                    continue;
+                }
+                let blob = self.scratch.as_bytes();
+                let frame_len = Header::LEN + blob.len();
+                if !self.lookup_batch.is_empty()
+                    && self.lookup_batch.len() + frame_len + STATUS_FRAME_LEN > BATCH_LIMIT
+                {
+                    if let Some(c) = self.clients.get_mut(&client) {
+                        c.send_borrowed_batch(&self.lookup_batch);
+                        if c.event_needs_sync() {
+                            self.touched.push(client);
+                        }
+                        tx_busy = !c.tx_empty();
+                    }
+                    self.lookup_batch.clear();
+                    cred_client = self.clients.get(&client);
+                    if tx_busy {
+                        return Err(Some(path.to_vec()));
+                    }
+                }
+                if frame_len + STATUS_FRAME_LEN > BATCH_LIMIT {
+                    if let Some(c) = self.clients.get_mut(&client) {
+                        c.send_borrowed(header, blob, None);
+                        if c.event_needs_sync() {
+                            self.touched.push(client);
+                        }
+                        tx_busy = !c.tx_empty();
+                    }
+                    cred_client = self.clients.get(&client);
+                } else {
+                    if self.lookup_batch.is_empty() && self.lookup_batch.capacity() < frame_len {
+                        self.lookup_batch
+                            .reserve((frame_len + STATUS_FRAME_LEN).clamp(2048, BATCH_LIMIT));
+                    }
+                    self.lookup_batch.extend_from_slice(&header_bytes);
+                    self.lookup_batch.extend_from_slice(blob);
                 }
             }
-            self.scratch.reset();
-            self.scratch.put_u32(attr::STATUS, status::OK as u32);
-            self.lookup_batch.extend_from_slice(
-                &Header {
+            if !self.lookup_batch.is_empty() && !tx_busy {
+                let status_header = Header {
                     ty: ty::STATUS,
                     ..header
                 }
-                .encode(),
-            );
-            self.lookup_batch.extend_from_slice(self.scratch.as_bytes());
-            debug_assert!(self.lookup_batch.len() <= bytes);
-            if let Some(c) = self.clients.get_mut(&client) {
-                c.send_borrowed_batch(&self.lookup_batch);
-                self.touched.push(client);
+                .encode();
+                let status_blob: [u8; 12] = [0, 0, 0, 12, attr::STATUS as u8, 0, 0, 8, 0, 0, 0, 0];
+                self.lookup_batch.extend_from_slice(&status_header);
+                self.lookup_batch.extend_from_slice(&status_blob);
+                if let Some(c) = self.clients.get_mut(&client) {
+                    c.send_borrowed_batch(&self.lookup_batch);
+                    if c.event_needs_sync() {
+                        self.touched.push(client);
+                    }
+                }
+                self.lookup_batch.clear();
+                return Ok(Outcome::NoStatus);
             }
-            self.lookup_batch.clear();
-            return Ok(Outcome::NoStatus);
+            return Ok(Outcome::Status(status::OK));
         }
         for (path, &id) in paths {
             if self.clients.get(&client).is_some_and(|c| !c.tx_empty()) {
@@ -616,6 +667,7 @@ impl Server {
                 Self::route(
                     &mut self.clients,
                     &mut self.monitors,
+                    &mut self.monitor_scratch,
                     &mut self.touched,
                     client,
                     header,
@@ -668,15 +720,23 @@ impl Server {
         b.put_u32(attr::OBJID, id);
         b.put_u32(attr::OBJTYPE, type_id);
         let s = b.nest_start(attr::SIGNATURE);
-        let mut all = 0usize;
-        let mut visible = 0usize;
-        for m in &t.methods {
-            all += 1;
-            if acl.check(cred, Some(path), AclType::Access(m.name())) {
+        let all = t.methods.len();
+        let matcher = acl.access_matcher(cred, path);
+        let visible = if matcher.allow_all() {
+            for m in &t.methods {
                 b.put_raw_fields(m.as_bytes());
-                visible += 1;
             }
-        }
+            all
+        } else {
+            let mut visible = 0usize;
+            for m in &t.methods {
+                if matcher.allow_method(m.name()) {
+                    b.put_raw_fields(m.as_bytes());
+                    visible += 1;
+                }
+            }
+            visible
+        };
         b.nest_end(s);
         visible > 0 || all == 0
     }
@@ -857,6 +917,7 @@ impl Server {
             Self::route(
                 &mut self.clients,
                 &mut self.monitors,
+                &mut self.monitor_scratch,
                 &mut self.touched,
                 client,
                 Header {
@@ -880,20 +941,61 @@ impl Server {
                 .map(|c| (c.user.as_str(), c.group.as_str()));
             let id_slot = build_forward_blob(&mut self.scratch, 0, method, who, data, no_reply);
             let frame = self.scratch.as_mut_bytes();
-            for subscriber in o.subscribers() {
-                let Some(owner) = self.reg.get(subscriber).and_then(|o| o.client) else {
-                    continue;
-                };
-                frame[id_slot.clone()].copy_from_slice(&subscriber.to_be_bytes());
-                Self::route(
+            let batch_notify = self.monitors.is_empty();
+            let frame_len = Header::LEN + frame.len();
+            if batch_notify && o.subscriber_count() > 1 && frame_len <= MAX_EVENT_BATCH {
+                let header_bytes = header.encode();
+                self.event_batch.clear();
+                let mut batch_owner = None;
+                for subscriber in o.subscribers() {
+                    let Some(owner) = self.reg.get(subscriber).and_then(|o| o.client) else {
+                        continue;
+                    };
+                    frame[id_slot.clone()].copy_from_slice(&subscriber.to_be_bytes());
+                    if batch_owner == Some(owner)
+                        && self.event_batch.len().saturating_add(frame_len) <= MAX_EVENT_BATCH
+                    {
+                        self.event_batch.extend_from_slice(&header_bytes);
+                        self.event_batch.extend_from_slice(frame);
+                        continue;
+                    }
+                    if batch_owner.is_some() {
+                        Self::flush_event_batch_to(
+                            &mut self.clients,
+                            &mut self.touched,
+                            &mut self.event_batch,
+                            batch_owner.take(),
+                        );
+                    }
+                    if self.clients.contains_key(&owner) {
+                        self.event_batch.extend_from_slice(&header_bytes);
+                        self.event_batch.extend_from_slice(frame);
+                        batch_owner = Some(owner);
+                    }
+                }
+                Self::flush_event_batch_to(
                     &mut self.clients,
-                    &mut self.monitors,
                     &mut self.touched,
-                    owner,
-                    header,
-                    Cow::Borrowed(frame),
-                    None,
+                    &mut self.event_batch,
+                    batch_owner,
                 );
+            } else {
+                for subscriber in o.subscribers() {
+                    let Some(owner) = self.reg.get(subscriber).and_then(|o| o.client) else {
+                        continue;
+                    };
+                    frame[id_slot.clone()].copy_from_slice(&subscriber.to_be_bytes());
+                    Self::route(
+                        &mut self.clients,
+                        &mut self.monitors,
+                        &mut self.monitor_scratch,
+                        &mut self.touched,
+                        owner,
+                        header,
+                        Cow::Borrowed(frame),
+                        None,
+                    );
+                }
             }
         }
         // A single large notification must not permanently grow the
@@ -1046,6 +1148,9 @@ impl Server {
                 obj: object,
             },
         );
+        if let Some(o) = self.reg.get_mut(object) {
+            o.has_patterns = true;
+        }
         status::OK
     }
 
@@ -1087,6 +1192,9 @@ impl Server {
     }
 
     fn send_obj_event(&mut self, id: u32, add: bool) {
+        if self.patterns.is_empty() {
+            return;
+        }
         let name: &[u8] = if add {
             b"ubus.object.add"
         } else {
@@ -1117,6 +1225,9 @@ impl Server {
             }
             self.obj_event_seq = 1;
         }
+        if self.patterns.is_empty() {
+            return;
+        }
         let round = self.obj_event_seq;
 
         let mut match_len = 0usize;
@@ -1127,11 +1238,24 @@ impl Server {
         let batch_events = self.monitors.is_empty();
         self.event_batch.clear();
         let mut batch_owner = None;
+        let empty_end = self.patterns.partition_point(|p| p.key.is_empty());
+        let tail_range = match id.first() {
+            Some(&first) => {
+                let rest = &self.patterns[empty_end..];
+                let start = rest.partition_point(|p| p.key[0] < first);
+                let end = start + rest[start..].partition_point(|p| p.key[0] == first);
+                empty_end + start..empty_end + end
+            }
+            None => empty_end..empty_end,
+        };
         // Sending only changes client queues/monitors. Patterns and object
         // ownership cannot change until this single-threaded handler returns,
         // so neither a target snapshot nor a payload copy per receiver is
         // needed. send_borrowed owns any bytes that have to wait in a queue.
-        for p in &self.patterns {
+        for p in self.patterns[..empty_end]
+            .iter()
+            .chain(self.patterns[tail_range].iter())
+        {
             let (full, cur) = obj::strmatch_len(id, &p.key);
             if cur < match_len {
                 break;
@@ -1188,6 +1312,7 @@ impl Server {
                 Self::mirror(
                     &mut self.clients,
                     &mut self.monitors,
+                    &mut self.monitor_scratch,
                     &mut self.touched,
                     owner,
                     &header,
@@ -1214,7 +1339,7 @@ impl Server {
     /// Submit the pending same-owner frames as one stream write. The client
     /// helper restores individual queue entries if the write is partial.
     fn flush_event_batch_to(
-        clients: &mut HashMap<u32, Box<Client>>,
+        clients: &mut IdMap<Box<Client>>,
         touched: &mut Vec<u32>,
         event_batch: &mut Vec<u8>,
         owner: Option<u32>,
@@ -1267,9 +1392,11 @@ impl Server {
 
     // -------------------------------------------------------------- monitor
 
+    #[allow(clippy::too_many_arguments)]
     fn mirror(
-        clients: &mut HashMap<u32, Box<Client>>,
+        clients: &mut IdMap<Box<Client>>,
         monitors: &mut [(u32, u16)],
+        monitor_scratch: &mut Option<BlobBuf>,
         touched: &mut Vec<u32>,
         client: u32,
         header: &Header,
@@ -1283,7 +1410,9 @@ impl Server {
         // SEQ, TYPE, SEND, DATA
         let data = blob.get(4..).unwrap_or_default();
         // One root, five padded scalar attributes and one DATA header.
-        let mut b = BlobBuf::with_capacity(4 + 5 * 8 + 4 + blob::pad4(data.len()));
+        let needed = 4 + 5 * 8 + 4 + blob::pad4(data.len());
+        let b = monitor_scratch.get_or_insert_with(|| BlobBuf::with_capacity(needed));
+        b.reset();
         b.put_u32(0, client); // UBUS_MONITOR_CLIENT
         b.put_u32(1, header.peer); // UBUS_MONITOR_PEER
         b.put_u32(3, header.seq as u32); // UBUS_MONITOR_SEQ
@@ -1305,9 +1434,12 @@ impl Server {
                     payload,
                     None,
                 );
-                touched.push(*id);
+                if client.event_needs_sync() {
+                    touched.push(*id);
+                }
             }
         }
+        b.reset_bounded(MAX_EVENT_BATCH);
     }
 }
 

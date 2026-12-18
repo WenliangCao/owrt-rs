@@ -76,11 +76,7 @@ impl Json {
             Json::Null => out.extend_from_slice(b"null"),
             Json::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
             Json::Int(i) => append_int(out, *i),
-            Json::Float(f) => {
-                let mut text = String::new();
-                write_double(&mut text, *f);
-                out.extend_from_slice(text.as_bytes());
-            }
+            Json::Float(f) => append_double(out, *f),
             Json::Str(s) => write_string(out, s.as_bytes()),
             Json::Bytes(s) => write_string(out, s),
             Json::Array(items) => {
@@ -111,7 +107,7 @@ impl Json {
 
 // Two decimal digits per step; 20 bytes also hold the sign of i64::MIN.
 // Keep formatting on the stack instead of allocating a String per field.
-fn append_int(out: &mut Vec<u8>, value: i64) {
+pub(crate) fn append_int(out: &mut Vec<u8>, value: i64) {
     const DIGITS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
     let mut bytes = [0u8; 20];
     let mut end = bytes.len();
@@ -137,33 +133,74 @@ fn append_int(out: &mut Vec<u8>, value: i64) {
     out.extend_from_slice(&bytes[end..]);
 }
 
+struct StackFmt {
+    buf: [u8; 64],
+    len: usize,
+}
+
+impl StackFmt {
+    fn new() -> Self {
+        Self {
+            buf: [0u8; 64],
+            len: 0,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+}
+
+impl std::fmt::Write for StackFmt {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        let end = self.len.checked_add(bytes.len()).ok_or(std::fmt::Error)?;
+        if end > self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+}
+
 /// `printf("%.17g", d)` -- what libubox blobmsg_format_json emits for a DOUBLE
 /// (blobmsg_json.c: `snprintf(buf, sizeof(buf), "%.17g", ...)`). Not the
 /// shortest round-trip form: 0.1 prints as 0.10000000000000001.
-fn write_double(out: &mut String, f: f64) {
+pub(crate) fn append_double(out: &mut Vec<u8>, f: f64) {
+    use std::fmt::Write as _;
     if !f.is_finite() {
         // glibc and musl print the sign bit, then inf/nan (invalid JSON, but
         // it is what the C library puts on the wire)
         if f.is_sign_negative() {
-            out.push('-');
+            out.push(b'-');
         }
-        out.push_str(if f.is_nan() { "nan" } else { "inf" });
+        out.extend_from_slice(if f.is_nan() { b"nan" } else { b"inf" });
         return;
     }
     const PRECISION: i32 = 17;
     // %g: round to PRECISION significant digits, then pick %e or %f style
     // from the resulting decimal exponent X: %e when X < -4 or X >= P.
-    let sci = format!("{:.*e}", (PRECISION - 1) as usize, f);
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let mut sci = StackFmt::new();
+    let _ = write!(sci, "{:.*e}", (PRECISION - 1) as usize, f);
+    let sci_str = sci.as_str();
+    let (mantissa, exp) = sci_str.split_once('e').unwrap_or((sci_str, "0"));
     let x: i32 = exp.parse().unwrap_or(0);
     if !(-4..PRECISION).contains(&x) {
-        out.push_str(trim_fraction(mantissa));
-        out.push('e');
-        out.push(if x < 0 { '-' } else { '+' });
-        out.push_str(&format!("{:02}", x.abs()));
+        out.extend_from_slice(trim_fraction(mantissa).as_bytes());
+        out.push(b'e');
+        out.push(if x < 0 { b'-' } else { b'+' });
+        let abs_x = x.abs();
+        if abs_x < 100 {
+            out.push(b'0' + (abs_x / 10) as u8);
+            out.push(b'0' + (abs_x % 10) as u8);
+        } else {
+            append_int(out, i64::from(abs_x));
+        }
     } else {
-        let fixed = format!("{:.*}", (PRECISION - 1 - x) as usize, f);
-        out.push_str(trim_fraction(&fixed));
+        let mut fixed = StackFmt::new();
+        let _ = write!(fixed, "{:.*}", (PRECISION - 1 - x) as usize, f);
+        out.extend_from_slice(trim_fraction(fixed.as_str()).as_bytes());
     }
 }
 

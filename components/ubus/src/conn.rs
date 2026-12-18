@@ -222,11 +222,44 @@ fn request_deadline(timeout_ms: i32) -> Option<Instant> {
 }
 
 fn call_body(objid: u32, method: &str, fields: &[u8]) -> BlobBuf {
-    let mut b = BlobBuf::new();
+    let cap = 4 + 8 + 4 + blob::pad4(method.len() + 1) + 4 + blob::pad4(fields.len()) + 8;
+    let mut b = BlobBuf::with_capacity(cap);
     b.put_u32(attr::OBJID, objid)
         .put_string(attr::METHOD, method)
         .put(attr::DATA, fields);
     b
+}
+
+const CALL_STACK_METHOD_LIMIT: usize = 112;
+const CALL_PREFIX_CAP: usize = 8 + 4 + 8 + 4 + CALL_STACK_METHOD_LIMIT + 4 + 4;
+const NO_REPLY_ATTR: [u8; 8] = [attr::NO_REPLY as u8, 0, 0, 5, 1, 0, 0, 0];
+
+fn encode_call_prefix(
+    header: Header,
+    objid: u32,
+    method: &[u8],
+    fields_len: usize,
+    extra_len: usize,
+    out: &mut [u8; CALL_PREFIX_CAP],
+) -> Option<usize> {
+    let method_raw = 4 + method.len() + 1;
+    let method_pad = blob::pad4(method_raw);
+    let body_len = 4 + 8 + method_pad + 4 + fields_len + extra_len;
+    if body_len > MAX_MSGLEN {
+        return None;
+    }
+    let prefix_len = 8 + 4 + 8 + method_pad + 4;
+    out[..prefix_len].fill(0);
+    out[..8].copy_from_slice(&header.encode());
+    out[8..12].copy_from_slice(&(body_len as u32).to_be_bytes());
+    out[12..16].copy_from_slice(&((attr::OBJID << 24) | 8).to_be_bytes());
+    out[16..20].copy_from_slice(&objid.to_be_bytes());
+    out[20..24].copy_from_slice(&((attr::METHOD << 24) | method_raw as u32).to_be_bytes());
+    out[24..24 + method.len()].copy_from_slice(method);
+    let data_ofs = 20 + method_pad;
+    out[data_ofs..data_ofs + 4]
+        .copy_from_slice(&((attr::DATA << 24) | (4 + fields_len) as u32).to_be_bytes());
+    Some(prefix_len)
 }
 
 impl AsFd for Connection {
@@ -609,6 +642,7 @@ impl Connection {
     }
 
     /// Send a request and collect DATA replies until the matching STATUS.
+    #[cfg(test)]
     fn request(
         &mut self,
         cmd: u8,
@@ -667,22 +701,45 @@ impl Connection {
         deadline: Option<Instant>,
         on_data: &mut dyn FnMut(Cow<'_, [u8]>),
     ) -> io::Result<Reply> {
-        if blob.as_bytes().len() > MAX_MSGLEN {
+        let body = blob.as_bytes();
+        if body.len() > MAX_MSGLEN {
             return Err(ubus_error(status::INVALID_ARGUMENT));
         }
+        let seq = self.next_seq();
+        let header = Header { ty: cmd, seq, peer }.encode();
+        self.request_sent_until(
+            seq,
+            peer,
+            [header.as_slice(), body],
+            send_fd,
+            deadline,
+            on_data,
+        )
+    }
+
+    fn request_sent_until<const N: usize>(
+        &mut self,
+        seq: u16,
+        peer: u32,
+        parts: [&[u8]; N],
+        send_fd: Option<BorrowedFd<'_>>,
+        deadline: Option<Instant>,
+        on_data: &mut dyn FnMut(Cow<'_, [u8]>),
+    ) -> io::Result<Reply> {
         let mut pending = self.pending_budget();
         let mut data = FrameBudget::DATA;
-        let seq = self.next_seq();
         sys::send_parts_until_cancelled(
             self.as_raw_fd(),
-            [&Header { ty: cmd, seq, peer }.encode(), blob.as_bytes()],
+            parts,
             send_fd.map(|fd| fd.as_raw_fd()),
             deadline.into(),
             self.cancelled,
         )?;
         loop {
             sys::check_cancelled(self.cancelled)?;
-            sys::check_deadline(deadline)?;
+            if self.rx_start == self.rx_end {
+                sys::check_deadline(deadline)?;
+            }
             let (header, fd, body) = self
                 .take_frame(false, deadline)?
                 .expect("a waiting frame read yields a frame");
@@ -731,6 +788,94 @@ impl Connection {
         }
     }
 
+    fn request_call_until(
+        &mut self,
+        objid: u32,
+        method: &str,
+        args: &[u8],
+        send_fd: Option<BorrowedFd<'_>>,
+        deadline: Option<Instant>,
+        on_data: &mut dyn FnMut(Cow<'_, [u8]>),
+    ) -> io::Result<Reply> {
+        if method.len() <= CALL_STACK_METHOD_LIMIT && args.len().is_multiple_of(4) {
+            let mut prefix = [0u8; CALL_PREFIX_CAP];
+            let Some(plen) = encode_call_prefix(
+                Header {
+                    ty: ty::INVOKE,
+                    seq: 0,
+                    peer: objid,
+                },
+                objid,
+                method.as_bytes(),
+                args.len(),
+                0,
+                &mut prefix,
+            ) else {
+                return Err(ubus_error(status::INVALID_ARGUMENT));
+            };
+            let seq = self.next_seq();
+            prefix[2..4].copy_from_slice(&seq.to_be_bytes());
+            return self.request_sent_until(
+                seq,
+                objid,
+                [&prefix[..plen], args],
+                send_fd,
+                deadline,
+                on_data,
+            );
+        }
+        let mut b = call_body(objid, method, args);
+        self.request_until(ty::INVOKE, objid, &mut b, send_fd, deadline, on_data)
+    }
+
+    fn lookup_request_until(
+        &mut self,
+        path: Option<&str>,
+        deadline: Option<Instant>,
+        on_data: &mut dyn FnMut(Cow<'_, [u8]>),
+    ) -> io::Result<Reply> {
+        match path {
+            None => {
+                let seq = self.next_seq();
+                let mut frame = [0u8; 12];
+                frame[..8].copy_from_slice(
+                    &Header {
+                        ty: ty::LOOKUP,
+                        seq,
+                        peer: 0,
+                    }
+                    .encode(),
+                );
+                frame[8..12].copy_from_slice(&4u32.to_be_bytes());
+                self.request_sent_until(seq, 0, [&frame[..]], None, deadline, on_data)
+            }
+            Some(path) if path.len() <= 232 => {
+                let seq = self.next_seq();
+                let raw = 4 + path.len() + 1;
+                let padded = blob::pad4(raw);
+                let total = 8 + 4 + padded;
+                let mut frame = [0u8; 256];
+                frame[..8].copy_from_slice(
+                    &Header {
+                        ty: ty::LOOKUP,
+                        seq,
+                        peer: 0,
+                    }
+                    .encode(),
+                );
+                frame[8..12].copy_from_slice(&((4 + padded) as u32).to_be_bytes());
+                frame[12..16].copy_from_slice(&((attr::OBJPATH << 24) | raw as u32).to_be_bytes());
+                frame[16..16 + path.len()].copy_from_slice(path.as_bytes());
+                self.request_sent_until(seq, 0, [&frame[..total]], None, deadline, on_data)
+            }
+            Some(path) => {
+                let mut b = BlobBuf::with_capacity(8 + blob::pad4(path.len() + 1));
+                b.put_string(attr::OBJPATH, path);
+                self.request_until(ty::LOOKUP, 0, &mut b, None, deadline, on_data)
+            }
+        }
+    }
+
     /// Resolve an object path to its id.
     pub fn lookup_id(&mut self, path: &str, timeout_ms: i32) -> io::Result<u32> {
         let deadline = request_deadline(timeout_ms);
@@ -760,10 +905,8 @@ impl Connection {
     }
 
     fn lookup_id_deadline(&mut self, path: &str, deadline: Option<Instant>) -> io::Result<u32> {
-        let mut b = BlobBuf::new();
-        b.put_string(attr::OBJPATH, path);
         let mut found = None;
-        let reply = self.request_until(ty::LOOKUP, 0, &mut b, None, deadline, &mut |blob| {
+        let reply = self.lookup_request_until(Some(path), deadline, &mut |blob| {
             // Keep the first usable matching DATA frame, as the collected path did.
             if found.is_some() {
                 return;
@@ -787,12 +930,9 @@ impl Connection {
 
     /// List objects (all when `path` is None) with id and raw signature fields.
     pub fn lookup(&mut self, path: Option<&str>, timeout_ms: i32) -> io::Result<Vec<LookupEntry>> {
-        let mut b = BlobBuf::new();
-        if let Some(path) = path {
-            b.put_string(attr::OBJPATH, path);
-        }
         let mut out = Vec::new();
-        let reply = self.request_with_data(ty::LOOKUP, 0, &mut b, timeout_ms, |blob| {
+        let deadline = request_deadline(timeout_ms);
+        let result = self.lookup_request_until(path, deadline, &mut |blob| {
             // Last attribute wins. Skip nameless rows before copying the
             // signature, which is often the largest field in a lookup reply.
             let attrs = Message::attrs_from(&blob);
@@ -811,7 +951,8 @@ impl Connection {
                     .map(|a| a.payload.to_vec())
                     .unwrap_or_default(),
             });
-        })?;
+        });
+        let reply = self.relative_result(result)?;
         reply.into_success()?;
         Ok(out)
     }
@@ -824,8 +965,14 @@ impl Connection {
         args: &[u8],
         timeout_ms: i32,
     ) -> io::Result<Reply> {
-        let mut b = call_body(objid, method, args);
-        self.request(ty::INVOKE, objid, &mut b, timeout_ms)
+        let mut data = Vec::new();
+        let deadline = request_deadline(timeout_ms);
+        let result = self.request_call_until(objid, method, args, None, deadline, &mut |blob| {
+            data.push(reply_payload(blob))
+        });
+        let mut reply = self.relative_result(result)?;
+        reply.data = data;
+        Ok(reply)
     }
 
     /// Invoke within the same absolute budget used for connect and lookup.
@@ -838,9 +985,8 @@ impl Connection {
         args: &[u8],
         deadline: Instant,
     ) -> io::Result<i32> {
-        let mut b = call_body(objid, method, args);
         let result = self
-            .request_until(ty::INVOKE, objid, &mut b, None, Some(deadline), &mut |_| {})
+            .request_call_until(objid, method, args, None, Some(deadline), &mut |_| {})
             .map(|reply| reply.status);
         self.absolute_result(result)
     }
@@ -856,16 +1002,8 @@ impl Connection {
         fd: BorrowedFd<'_>,
         deadline: Instant,
     ) -> io::Result<i32> {
-        let mut b = call_body(objid, method, args);
         let result = self
-            .request_until(
-                ty::INVOKE,
-                objid,
-                &mut b,
-                Some(fd),
-                Some(deadline),
-                &mut |_| {},
-            )
+            .request_call_until(objid, method, args, Some(fd), Some(deadline), &mut |_| {})
             .map(|reply| reply.status);
         self.absolute_result(result)
     }
@@ -886,10 +1024,22 @@ impl Connection {
     /// config section goes away: leaving the object registered would keep
     /// answering for something that no longer exists.
     pub fn remove_object(&mut self, id: u32, timeout_ms: i32) -> io::Result<()> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, id);
-        let reply = self.request_with_data(ty::REMOVE_OBJECT, 0, &mut b, timeout_ms, |_| {})?;
-        reply.into_success().map(drop)
+        let seq = self.next_seq();
+        let mut frame = [0u8; 20];
+        frame[..8].copy_from_slice(
+            &Header {
+                ty: ty::REMOVE_OBJECT,
+                seq,
+                peer: 0,
+            }
+            .encode(),
+        );
+        frame[8..12].copy_from_slice(&12u32.to_be_bytes());
+        frame[12..16].copy_from_slice(&((attr::OBJID << 24) | 8).to_be_bytes());
+        frame[16..20].copy_from_slice(&id.to_be_bytes());
+        let deadline = request_deadline(timeout_ms);
+        let result = self.request_sent_until(seq, 0, [&frame[..]], None, deadline, &mut |_| {});
+        self.relative_result(result)?.into_success().map(drop)
     }
 
     /// Register an object. `methods` lists (name, [(arg name, arg type)]).
@@ -1033,24 +1183,63 @@ impl Connection {
     /// `objid`, with the notification type in the method field -- which is
     /// why a subscriber needs no methods of its own.
     pub fn subscribe(&mut self, objid: u32, target: u32, timeout_ms: i32) -> io::Result<()> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid);
-        b.put_u32(attr::TARGET, target);
-        let reply = self.request_with_data(ty::SUBSCRIBE, 0, &mut b, timeout_ms, |_| {})?;
-        reply.into_success().map(drop)
+        self.watch_request(ty::SUBSCRIBE, objid, target, timeout_ms)
     }
 
     /// Ask ubusd to stop sending `target`'s notifications to `objid`.
     pub fn unsubscribe(&mut self, objid: u32, target: u32, timeout_ms: i32) -> io::Result<()> {
-        let mut b = BlobBuf::new();
-        b.put_u32(attr::OBJID, objid);
-        b.put_u32(attr::TARGET, target);
-        let reply = self.request_with_data(ty::UNSUBSCRIBE, 0, &mut b, timeout_ms, |_| {})?;
-        reply.into_success().map(drop)
+        self.watch_request(ty::UNSUBSCRIBE, objid, target, timeout_ms)
+    }
+
+    fn watch_request(
+        &mut self,
+        cmd: u8,
+        objid: u32,
+        target: u32,
+        timeout_ms: i32,
+    ) -> io::Result<()> {
+        let seq = self.next_seq();
+        let mut frame = [0u8; 28];
+        frame[..8].copy_from_slice(
+            &Header {
+                ty: cmd,
+                seq,
+                peer: 0,
+            }
+            .encode(),
+        );
+        frame[8..12].copy_from_slice(&20u32.to_be_bytes());
+        frame[12..16].copy_from_slice(&((attr::OBJID << 24) | 8).to_be_bytes());
+        frame[16..20].copy_from_slice(&objid.to_be_bytes());
+        frame[20..24].copy_from_slice(&((attr::TARGET << 24) | 8).to_be_bytes());
+        frame[24..28].copy_from_slice(&target.to_be_bytes());
+        let deadline = request_deadline(timeout_ms);
+        let result = self.request_sent_until(seq, 0, [&frame[..]], None, deadline, &mut |_| {});
+        self.relative_result(result)?.into_success().map(drop)
     }
 
     /// Send a notification to subscribers of our object (no reply requested).
     pub fn notify(&mut self, objid: u32, kind: &str, fields: &[u8]) -> io::Result<()> {
+        if kind.len() <= CALL_STACK_METHOD_LIMIT && fields.len().is_multiple_of(4) {
+            let mut prefix = [0u8; CALL_PREFIX_CAP];
+            let Some(plen) = encode_call_prefix(
+                Header {
+                    ty: ty::NOTIFY,
+                    seq: 0,
+                    peer: objid,
+                },
+                objid,
+                kind.as_bytes(),
+                fields.len(),
+                NO_REPLY_ATTR.len(),
+                &mut prefix,
+            ) else {
+                return Err(ubus_error(status::INVALID_ARGUMENT));
+            };
+            let seq = self.next_seq();
+            prefix[2..4].copy_from_slice(&seq.to_be_bytes());
+            return self.send_server_parts([&prefix[..plen], fields, &NO_REPLY_ATTR], None);
+        }
         let mut b = call_body(objid, kind, fields);
         b.put_u8(attr::NO_REPLY, 1);
         let seq = self.next_seq();
@@ -1108,26 +1297,54 @@ impl Connection {
         deadline: Instant,
         on_data: &mut impl FnMut(&[u8]),
     ) -> io::Result<bool> {
-        let mut b = call_body(objid, kind, fields);
-        if b.as_bytes().len() > MAX_MSGLEN {
-            return Err(ubus_error(status::INVALID_ARGUMENT));
-        }
-        let seq = self.next_seq();
-        sys::send_parts_until_cancelled(
-            self.as_raw_fd(),
-            [
-                &Header {
+        let seq;
+        if kind.len() <= CALL_STACK_METHOD_LIMIT && fields.len().is_multiple_of(4) {
+            let mut prefix = [0u8; CALL_PREFIX_CAP];
+            let Some(plen) = encode_call_prefix(
+                Header {
                     ty: ty::NOTIFY,
-                    seq,
+                    seq: 0,
                     peer: objid,
-                }
-                .encode(),
-                b.as_bytes(),
-            ],
-            None,
-            Some(deadline).into(),
-            self.cancelled,
-        )?;
+                },
+                objid,
+                kind.as_bytes(),
+                fields.len(),
+                0,
+                &mut prefix,
+            ) else {
+                return Err(ubus_error(status::INVALID_ARGUMENT));
+            };
+            seq = self.next_seq();
+            prefix[2..4].copy_from_slice(&seq.to_be_bytes());
+            sys::send_parts_until_cancelled(
+                self.as_raw_fd(),
+                [&prefix[..plen], fields],
+                None,
+                Some(deadline).into(),
+                self.cancelled,
+            )?;
+        } else {
+            let mut b = call_body(objid, kind, fields);
+            if b.as_bytes().len() > MAX_MSGLEN {
+                return Err(ubus_error(status::INVALID_ARGUMENT));
+            }
+            seq = self.next_seq();
+            sys::send_parts_until_cancelled(
+                self.as_raw_fd(),
+                [
+                    &Header {
+                        ty: ty::NOTIFY,
+                        seq,
+                        peer: objid,
+                    }
+                    .encode(),
+                    b.as_bytes(),
+                ],
+                None,
+                Some(deadline).into(),
+                self.cancelled,
+            )?;
+        }
         // Exact libubus UBUS_MAX_NOTIFY_PEERS, plus the broker/object slot.
         let mut peers = [0u32; 17];
         peers[0] = objid;
@@ -1135,7 +1352,9 @@ impl Connection {
         let mut budget = self.pending_budget();
         while pending != 0 {
             sys::check_cancelled(self.cancelled)?;
-            sys::check_deadline(Some(deadline))?;
+            if self.rx_start == self.rx_end {
+                sys::check_deadline(Some(deadline))?;
+            }
             let (header, fd, body) = self
                 .take_frame(false, Some(deadline))?
                 .expect("a waiting frame read yields a frame");
