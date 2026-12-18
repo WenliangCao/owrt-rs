@@ -100,6 +100,10 @@ for f in mount_root factoryreset jffs2mark jffs2reset; do sudo cp -a pristine/sb
 put "$(e fstools-rs)" /sbin/mount_root
 link /sbin/mount_root /sbin/factoryreset
 
+# 5b. The S4 offload switch as on main (fixes since v0.4.1; same START/STOP).
+sudo install -m 755 -o 0 -g 0 "$S/packaging/image/mt7981b/owrt-s4.init" $r/etc/init.d/owrt-s4
+sudo install -m 755 -o 0 -g 0 "$S/packaging/image/mt7981b/07-owrt-s4" $r/etc/uci-defaults/07-owrt-s4
+
 # 6. Identity. Layout "native-full" makes owrt-recover-c refuse: its C set
 #    no longer matches the native shell; recovery is a v0.4.1 sysupgrade.
 sudo python3 - "$r" "$E/build.txt" "$V" <<'PY'
