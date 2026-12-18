@@ -2,7 +2,7 @@
 
 **默认仍是 C，不是可装载的替换包。** 这是接入 Linux 内建
 `mtk_eth` 的候选。源码、接口、已知差异和验证边界分别见
-[决策](../../../docs/decisions/0106-ppe-flow-ownership.md)、
+[决策](../../../docs/decisions/0109-ppe-flow-ownership.md)、
 [实验](../../../docs/reviews/ppe/README.md)、
 [同板门槛](../../../docs/reviews/ppe/qualification.md)。
 不改默认镜像、工作流、现有设备树、WED 或队列容量。不要将测试模块装进主机或路由器。

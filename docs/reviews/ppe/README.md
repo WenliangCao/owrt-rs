@@ -1,6 +1,6 @@
 # PPE 实验：已执行和不能推断的部分
 
-[最初模型](plan.md) · [决策](../../decisions/0106-ppe-flow-ownership.md) ·
+[最初模型](plan.md) · [决策](../../decisions/0109-ppe-flow-ownership.md) ·
 [复现](../../../packaging/kernel/ppe/README.md) · [源码构建与回退](release.md) · [同板门槛](qualification.md)
 
 ## 基准与方法

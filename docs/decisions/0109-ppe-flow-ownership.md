@@ -1,4 +1,4 @@
-# 0106：PPE 流归属与内核边界
+# 0109：PPE 流归属与内核边界
 
 **适用范围**：只约束 [ARM64 PPE 候选](../../packaging/kernel/ppe/README.md)，默认关闭。
 不改变 WED 配置、系统发布或同板验收规则。[板上既有测量](../platform/mt7981b/hardware-engines-and-datapath.md)

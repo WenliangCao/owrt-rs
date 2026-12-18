@@ -17,7 +17,7 @@ MT7531 实装机、ubootmod 或其他 Filogic 板。
   `Kernel/Prepare` → `KERNEL_MAKE_FLAGS` → `Kernel/Configure` 和最终
   `System.map` 检查。源码通过哈希固定为 OpenWrt `981c978e`，Linux
   `6.12.112`。两侧均含 mt76 `39c960c3` + 项目 910 补丁与外置包 Kconfig 依赖；不含 #84。
-  所有运行时和对象级候选的区别见 [0106](../../decisions/0106-ppe-flow-ownership.md)。
+  所有运行时和对象级候选的区别见 [0109](../../decisions/0109-ppe-flow-ownership.md)。
 * 原版三对象对应的 TC、RX、流归属、桥、各协议、DSA/WDMA、统计、
   debugfs、启动/MTU/复位/停止均有候选实现。[既有证据](README.md) 有明确
   的模拟边界。识别隧道描述符不等于新增硬件卸载；保留软件路径。
@@ -131,7 +131,7 @@ c40ddcf11700afd688808f1e59c7a2d3ac20bb8a44fb58aef3cf2eb342af3c85  normalized APK
    Linux 在 strip 之前链接 ARM64 vDSO；旧的 `vgettimeofday.o` 和
    `sigreturn.o` 均把构建树绝对路径写入 DWARF。固定构建用户与时间不够。
 2. SDK GCC 14.3.0 用两个不同长度的路径分别编译同一小段 C 与预处理汇编，
-   只映射宏两对都不同，映射文件名后两对均一致。[选择依据](../../decisions/0106-ppe-flow-ownership.md)。
+   只映射宏两对都不同，映射文件名后两对均一致。[选择依据](../../decisions/0109-ppe-flow-ownership.md)。
    最终检查实编 C 与汇编对象的 `DW_AT_comp_dir`，均为相对的
    `target-aarch64_cortex-a53_musl/linux-mediatek_filogic/linux-6.12.112`。
 3. 修正后每臂在两个路径长度不同的新目录从零构建内核。分别比较完整 Image、
@@ -194,7 +194,7 @@ f5f4f07d8f1c16aed4ae487f863f9817e20b03926a7b0fbbf87349b95bcd3a4c  WO APK
   生成器会静默去掉这一项。补为可选包，并在编译前检查最终 Kconfig。
   即使包标成 `m` 仍可引入内建代码，不能按“没有预装”推断成本为零。两臂均按
   `builder@buildhost` 和发布版 KALLSYMS 设置构建，保留 DEBUG_FS。
-* 还原外置 mt7915e 自己声明的内核依赖，见 [0106](../../decisions/0106-ppe-flow-ownership.md)。
+* 还原外置 mt7915e 自己声明的内核依赖，见 [0109](../../decisions/0109-ppe-flow-ownership.md)。
   只给隐藏的 `WANT_DEV_COREDUMP` 赋值会被 Linux 配置生成器丢弃。
   新增板级补丁只表达外置包的选择关系，原 WED、mt76 代码不变。
 * H、V 的 `etc/modules.d/nf-flow` 都含旧名 `nf_flow_table_hw`，两者都没有

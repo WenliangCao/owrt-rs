@@ -24,7 +24,7 @@
 | [0018](0018-canonical-build-host-ci.md) | 正式产物由 CI 构建；另见 [0045](0045-native-fwtool.md) 可选原生 fwtool（默认关闭） | 有效 |
 | [0019](0019-full-wpad-for-80211v.md) | 完整 wpad | 有效 |
 | [0020](0020-frozen-dnsmasq-stock-cargo.md) | 冻结产品由 spec 声明 Cargo 种类 | 有效 |
-| [0021](0021-mt7915-obss-beacon-duty-cycle-filter.md) | 2.4 GHz 邻区信标过滤；另见 [0106](0106-ppe-flow-ownership.md) PPE 流归属与内核边界（仅候选） | 补丁有效，未接入镜像 |
+| [0021](0021-mt7915-obss-beacon-duty-cycle-filter.md) | 2.4 GHz 邻区信标过滤 | 补丁有效，未接入镜像 |
 | [0022](0022-current-engineering-rules.md) | 清理旧规定 | 有效 |
 | [0023](0023-odhcpd-observable-differences.md) | odhcpd-rs 与 C 的已接受差异 | 有效 |
 | [0024](0024-procd-service-list-respawn-fields.md) | `service list` 多两个重启状态字段；另见 [0044](0044-native-ujail.md) 独立原生 ujail（默认关闭）；[0050](0050-native-init.md) 服务入口与声明、[0051](0051-native-steering.md) 数据包转向、[0058](0058-native-uhttpd.md) uhttpd 启动与证书发布（仅隔离候选） | 有效 |
@@ -98,3 +98,4 @@
 | [0106](0106-wed-rust-candidate-and-failure-boundary.md) | WED Rust 候选及 DMA 故障边界 | 2026-12-17 实机手机级对照通过，未完成台架资格验收 |
 | [0107](0107-procd-ujail-notice-holding.md) | procd 与 ujail 暂存通知信号直到目标能接收 | 生效 |
 | [0108](0108-v05-native-full-release.md) | v0.5 全原生发布与 arm64 构建流水线 | 生效 |
+| [0109](0109-ppe-flow-ownership.md) | PPE 流归属与内核边界（`OWRT_PPE=rust` 显式选择，默认 C） | 仅候选，未上真机 |
