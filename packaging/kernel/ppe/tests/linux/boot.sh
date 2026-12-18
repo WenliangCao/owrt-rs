@@ -86,5 +86,9 @@ if [[ $marker == PPE-LAB-PASS ]]; then
 fi
 if [[ -n ${3:-} && $3 != diagnostic ]]; then
     grep -E "PPE-DIRECT $3 rc=0 reads=[0-9]+ binds=[0-9]+ polls=[0-9]+$" messages || { grep -F PPE-DIRECT messages || :; exit 1; }
+    # A retried bind or a late counter read is only correct after a timeout.
+    if ! grep -Eq "PPE-DIRECT $3 rc=0 reads=[0-9]+ binds=1 polls=1$" messages; then
+        grep -Fq 'MIB table busy' messages || { echo "retry without a MIB timeout" >&2; exit 1; }
+    fi
 fi
 grep -E 'PPE-LAB|reboot: Power down' messages
