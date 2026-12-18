@@ -1,0 +1,14 @@
+The pinned external mt76 selects WANT_DEV_COREDUMP in mt7915/Kconfig.
+OpenWrt builds it via PKG_MAKE_FLAGS, without evaluating that select.
+Mirror only this missing kernel dependency; OpenWrt already selects RELAY.
+
+--- a/drivers/net/wireless/mediatek/Kconfig
++++ b/drivers/net/wireless/mediatek/Kconfig
+@@ -1,2 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0-only
++config MT7915E_EXTERNAL
++	bool "MediaTek MT7915E built out of tree"
++	depends on ARCH_MEDIATEK && !MT7915E
++	select WANT_DEV_COREDUMP
++
+ config WLAN_VENDOR_MEDIATEK

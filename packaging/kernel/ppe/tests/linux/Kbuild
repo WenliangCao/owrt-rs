@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# External fixture only: never part of a firmware image.
+ifeq ($(CONFIG_KASAN),y)
+# Special test object from instrument.sh. Never use ordinary release core
+# in a KASAN run and never stage this input into the production Kbuild.
+ifeq ($(wildcard $(src)/instrumented.o_shipped),)
+$(error missing KASAN Rust module input)
+endif
+ccflags-y += -DOWRT_RUST_PPE -DPPE_WED_GENERATION_ID=0
+ppe_object := instrumented.o
+ifneq ($(PPE_DIAG_BARE),1)
+CFLAGS_oracle.o += -DPPE_RCU_ORACLE
+endif
+else
+include $(src)/ppe_rs/ppe.mk
+ppe_object := ppe_rs/core.o
+endif
+ifeq ($(PPE_SCREEN),1)
+ccflags-y += -DPPE_SCREEN=1
+else
+nf_producer := nf.o
+endif
+CFLAGS_REMOVE_oracle.o := -DOWRT_RUST_PPE
+CFLAGS_REMOVE_cases.o := -DOWRT_RUST_PPE
+CFLAGS_REMOVE_nf.o := -DOWRT_RUST_PPE
+obj-m := ppe_lab.o
+ppe_lab-y := cases.o oracle.o candidate.o $(ppe_object) $(nf_producer)
