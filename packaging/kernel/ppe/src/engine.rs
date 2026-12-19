@@ -42,6 +42,7 @@ const AGE: u32 = 0x1f << 7; // non-L4, unbound, TCP, UDP, FIN
 const SCAN: u32 = 3 << 16;
 const KEEP: u32 = 3 << 12;
 const NON_TCP_KEEP: u32 = 255 << 16;
+const CACHE_CLEAR: u32 = 1 << 9;
 const SERIAL_GO: u32 = 1 << 16;
 const MIB_RD_CLEAR: u32 = 2;
 
@@ -66,7 +67,7 @@ impl Counters {
         self.bytes = self.bytes.wrapping_add(other.bytes);
         self.packets = self.packets.wrapping_add(other.packets);
     }
-    pub fn decode(s: Soc, lo: u32, mid: u32, high: u32, last: u32) -> Self {
+    fn decode(s: Soc, lo: u32, mid: u32, high: u32, last: u32) -> Self {
         if s.version >= 3 {
             Self {
                 bytes: (u64::from(mid) << 32) | u64::from(lo),
@@ -113,32 +114,22 @@ impl Serial {
         })
     }
     pub fn read(&mut self, hw: &Hw<'_>, slot: Slot, track: bool) -> Result<Counters> {
-        let soc = hw.soc();
-        if soc.accounting == 0 {
+        if hw.soc().accounting == 0 {
             return Ok(Counters::default());
         }
         if self.pending() {
             return Err(ETIMEDOUT);
         }
-        let read_words = if !track {
-            0
-        } else if soc.version == 3 {
-            4
-        } else {
-            3
-        };
-        match hw.mib(slot, read_words) {
-            Ok(w) if track => Ok(Counters::decode(soc, w[0], w[1], w[2], w[3])),
-            Ok(_) => Ok(Counters::default()),
-            Err(err) => {
-                *self = if track {
-                    Self::Pending(slot)
-                } else {
-                    Self::Drain
-                };
-                Err(err)
-            }
+        hw.write(Control, SERIAL_GO | u32::from(slot.raw()));
+        if !hw.poll_mib() {
+            *self = if track {
+                Self::Pending(slot)
+            } else {
+                Self::Drain
+            };
+            return Err(ETIMEDOUT);
         }
+        Ok(Self::result(hw))
     }
     fn result(hw: &Hw<'_>) -> Counters {
         let lo = hw.read(R0);
@@ -158,7 +149,8 @@ impl Hw<'_> {
         self.write(reg, (self.read(reg) & !mask) | value);
     }
     pub fn flush(&self) {
-        self.flush_cache();
+        self.modify(Cache, 0, CACHE_CLEAR);
+        self.modify(Cache, CACHE_CLEAR, 0);
     }
     fn cache(&self, enabled: bool) {
         self.flush();

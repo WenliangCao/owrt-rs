@@ -6,11 +6,11 @@
  * lifetime, per-way counters, software hash tables or rate-limit array.
  */
 struct mtk_ppe {
-	void *rx; /* Published only while the engine is running. */
 	struct mtk_eth *eth;
 	struct device *dev;
 	void __iomem *base;
 	void *foe_table;
+	void *rx; /* Published only while the engine is running. */
 };
 
 struct mtk_ppe *mtk_ppe_init(struct mtk_eth *eth, void __iomem *base, int index);
@@ -27,31 +27,17 @@ void owrt_ppe_receive(void *p, void *skb, u16 slot, u16 tick, u16 interval, void
 static inline void owrt_ppe_rx(struct mtk_ppe *p, struct sk_buff *skb, u16 slot,
 			       u16 tick, u16 interval)
 {
-	const u16 *pace;
+	void *storage;
 
-	if (unlikely(!p || slot >= 16384))
+	if (!p || !skb)
 		return;
-	pace = smp_load_acquire(&p->rx);
-	if (unlikely(!pace))
-		return;
-	if (interval && likely((u16)(tick - READ_ONCE(pace[slot])) < interval))
-		return;
-	owrt_ppe_receive(p, skb, slot, tick, interval, (void *)pace);
+	storage = smp_load_acquire(&p->rx);
+	if (storage)
+		owrt_ppe_receive(p, skb, slot, tick, interval, storage);
 }
 
 static inline void mtk_ppe_check_skb(struct mtk_ppe *p, struct sk_buff *skb, u16 hash)
 {
-	const u16 *pace;
-	unsigned long now;
-
-	if (unlikely(!p || hash >= 16384))
-		return;
-	pace = smp_load_acquire(&p->rx);
-	if (unlikely(!pace))
-		return;
-	now = jiffies;
-	if (likely((u16)((u32)now - READ_ONCE(pace[hash])) < HZ / 10))
-		return;
-	owrt_ppe_receive(p, skb, hash, (u16)now, HZ / 10, (void *)pace);
+	owrt_ppe_rx(p, skb, hash, (u16)jiffies, HZ / 10);
 }
 #endif

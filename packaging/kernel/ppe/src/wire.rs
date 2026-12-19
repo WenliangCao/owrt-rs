@@ -94,7 +94,7 @@ impl Soc {
     pub const fn age(self, now: u32, ib1: u32) -> u32 {
         now.wrapping_sub(ib1) & self.ts()
     }
-    pub const fn shift(self) -> u32 {
+    const fn shift(self) -> u32 {
         if self.modern() { 23 } else { 25 }
     }
     const fn layer(self) -> u32 {
@@ -109,13 +109,12 @@ impl Soc {
     pub const fn code(self, ib1: u32) -> u8 {
         ((ib1 & 0x0fff_ffff) >> self.shift()) as u8
     }
-    #[inline(always)]
     pub fn kind(self, ib1: u32) -> Option<Kind> {
         Kind::from_code(self.code(ib1))
     }
-    #[inline(always)]
-    pub fn bucket_kind(self, k: Kind, w: &[u32; 10]) -> Option<u16> {
-        let (a, b, c) = match k {
+    pub fn bucket(self, key: &Key) -> Option<u16> {
+        let w = &key.0;
+        let (a, b, c) = match self.kind(w[0])? {
             Kind::Napt | Kind::Route4 => (w[3], w[2], w[1]),
             Kind::Route6 | Kind::Five6 => {
                 (w[4] ^ w[8] ^ w[9], w[3] ^ w[7] ^ w[5], w[2] ^ w[6] ^ w[1])
@@ -124,10 +123,6 @@ impl Soc {
         };
         let x = ((a & b) | (!a & c)).rotate_left(8) ^ a ^ b ^ c;
         Some((x ^ (x >> 16)).wrapping_mul(self.ways as u32) as u16 & (ENTRIES as u16 - 1))
-    }
-    #[inline(always)]
-    pub fn bucket_words(self, w: &[u32; 10]) -> Option<u16> {
-        self.bucket_kind(self.kind(w[0])?, w)
     }
 }
 
@@ -169,6 +164,9 @@ impl Key {
         k.0[3] = u32::from_le_bytes([mac[8], mac[9], mac[10], mac[11]]);
         k.0[4] = u32::from(vid);
         k
+    }
+    pub fn len(&self, s: Soc) -> usize {
+        s.kind(self.0[0]).map_or(10, Kind::key_words)
     }
 }
 
@@ -229,58 +227,47 @@ impl Key {
     }
 }
 impl Template {
-    #[inline(always)]
-    pub fn compile_into(
-        &mut self,
+    pub fn compile(
         s: Soc,
         k: Kind,
         m: &crate::classifier::Match,
         dst: [u8; 6],
         src: [u8; 6],
         translated: [u32; 3],
-    ) -> Result<()> {
+    ) -> Result<Self> {
+        let mut t = Self::default();
         match k {
             Kind::Napt => {
-                self.prefix[1] = m.src[0];
-                self.prefix[2] = m.dst[0];
-                self.prefix[3] = m.ports;
-                self.prefix[4] = 0;
-                self.prefix[5] = translated[0];
-                self.prefix[6] = translated[1];
-                self.prefix[7] = translated[2];
-                self.prefix[8] = 0;
-                self.prefix[9] = 0;
+                t.prefix[1..4].copy_from_slice(&[m.src[0], m.dst[0], m.ports]);
+                t.prefix[5..8].copy_from_slice(&translated);
             }
             Kind::Five6 => {
-                self.prefix[1..5].copy_from_slice(&m.src);
-                self.prefix[5..9].copy_from_slice(&m.dst);
-                self.prefix[9] = m.ports;
+                t.prefix[1..5].copy_from_slice(&m.src);
+                t.prefix[5..9].copy_from_slice(&m.dst);
+                t.prefix[9] = m.ports;
             }
-            Kind::Bridge => self.prefix = Key::bridge(s, &m.mac, m.vid).0,
+            Kind::Bridge => t.prefix = Key::bridge(s, &m.mac, m.vid).0,
             _ => return Err(EINVAL),
         }
-        self.prefix[0] =
+        t.prefix[0] =
             (BOUND << 28) | ((k as u32) << s.shift()) | if m.proto == 17 { UDP } else { 0 };
-        self.prefix[0] |= if s.modern() {
+        t.prefix[0] |= if s.modern() {
             (1 << 20) | (1 << 22)
         } else {
             (1 << 22) | (1 << 24)
         };
         // The classifier has already rejected multicast/invalid MACs.
-        self.ib2 = if s.modern() {
-            (15 << 20) | if s.accounting != 0 { 1 << 15 } else { 0 }
+        t.ib2 = if s.modern() {
+            15 << 20
         } else {
-            (31 << 18)
-                | if s.offload > 1 { 0 } else { 63 << 12 }
-                | if s.accounting != 0 { 1 << 10 } else { 0 }
+            (31 << 18) | if s.offload > 1 { 0 } else { 63 << 12 }
         };
-        self.l2[0] = u32::from(if k == Kind::Five6 { ETH_IPV6 } else { ETH_IP }) << 16;
-        self.l2[1] = be32(&dst);
-        self.l2[2] = be16(&dst) << 16;
-        self.l2[3] = be32(&src);
-        self.l2[4] = be16(&src) << 16;
-        self.l2[5] = 0;
-        Ok(())
+        t.l2[0] = u32::from(if k == Kind::Five6 { ETH_IPV6 } else { ETH_IP }) << 16;
+        t.l2[1] = be32(&dst);
+        t.l2[2] = be16(&dst) << 16;
+        t.l2[3] = be32(&src);
+        t.l2[4] = be16(&src) << 16;
+        Ok(t)
     }
     pub fn vlan(&mut self, s: Soc, vid: u16) -> Result<()> {
         let layer = 1 << s.layer();
@@ -370,56 +357,31 @@ impl Template {
         };
         Some(())
     }
-    #[inline(always)]
-    pub fn build_v2_napt(&self, s: Soc, now: u32) -> [u32; 24] {
-        let ib1 = (self.prefix[0] & !s.ts()) | (now & s.ts());
-        let p = &self.prefix;
-        let l = &self.l2;
-        [
-            ib1, p[1], p[2], p[3], self.ib2, p[5], p[6], p[7], p[8], p[9], 0, l[0], l[1], l[2],
-            l[3], l[4], l[5], 0, 0, 0, 0, 0, 0, 0,
-        ]
-    }
-    #[inline(never)]
-    #[cold]
-    pub fn build_image_kind(&self, s: Soc, k: Kind, now: u32) -> Option<Image> {
-        let ib1 = (self.prefix[0] & !s.ts()) | (now & s.ts());
+    pub fn image(&self, s: Soc) -> Option<Image> {
         let mut out = Image::default();
         out.0[..10].copy_from_slice(&self.prefix);
-        self.output(&mut out, s, k)?;
-        out.0[0] = ib1;
+        self.output(&mut out, s, s.kind(self.prefix[0])?)?;
         Some(out)
     }
-    #[inline(always)]
+    pub fn key(&self, s: Soc) -> Option<Key> {
+        Key::from_words(s, &self.prefix)
+    }
     pub fn words(&self) -> &[u32; 10] {
         &self.prefix
     }
-    #[inline(always)]
     pub fn bridge(&self, s: Soc) -> bool {
         s.kind(self.prefix[0]) == Some(Kind::Bridge)
     }
-    #[inline(always)]
-    pub fn matches_kind(&self, s: Soc, k: Kind, w: &[u32; 10]) -> bool {
-        let mask = if k == Kind::Bridge {
+    pub fn matches(&self, s: Soc, key: &Key) -> bool {
+        let mask = if self.bridge(s) {
             s.identity() & !UDP
         } else {
             s.identity()
         };
-        if (self.prefix[0] ^ w[0]) & mask != 0 {
+        if (self.prefix[0] ^ key.0[0]) & mask != 0 {
             return false;
         }
-        let p = &self.prefix;
-        match k.key_words() {
-            4 => p[1] == w[1] && p[2] == w[2] && p[3] == w[3],
-            5 => p[1] == w[1] && p[2] == w[2] && p[3] == w[3] && p[4] == w[4],
-            _ => p[1..10] == w[1..10],
-        }
-    }
-    #[inline(always)]
-    pub fn matches_words(&self, s: Soc, w: &[u32; 10]) -> bool {
-        let Some(k) = s.kind(self.prefix[0]) else {
-            return false;
-        };
-        self.matches_kind(s, k, w)
+        let n = key.len(s);
+        self.prefix.get(1..n) == key.0.get(1..n)
     }
 }
