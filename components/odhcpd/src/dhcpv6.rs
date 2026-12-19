@@ -46,6 +46,22 @@ pub struct Dhcpv6 {
     // instead of allocating and freeing a full copy of the lease table.
     saved_leases: Vec<Lease>,
     saved_routes: Vec<Route>,
+    // C's PD border per pool: how many subnet IDs it delegates from. C sets
+    // it only when it sets up the interface or its address list changes, so
+    // a prefix that merely deprecates leaves it, and the leases, alone.
+    borders: Vec<(String, Option<u64>)>,
+}
+
+/// The kernel events after which C recomputes the PD border.
+#[derive(Default)]
+pub struct InterfaceEvents {
+    /// Startup, a configuration reload or a resynchronisation: every pool.
+    pub all: bool,
+    /// Link events (`reload_services`).
+    pub links: Vec<u32>,
+    /// Address-list changes (`handle_addrlist_change`), which also move the
+    /// prefixes now outside the border.
+    pub addresses: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -302,6 +318,20 @@ fn pd_border(link: &Link, pool: &PoolConfig, now: u64) -> Option<u64> {
         .map(|length| 1u64 << (64 - length))
 }
 
+/// The border C would use now: the one its last setup or address change
+/// computed. A pool not set up yet (only in tests) uses the live value.
+fn stored_border(
+    borders: &[(String, Option<u64>)],
+    pool: &PoolConfig,
+    link: &Link,
+    now: u64,
+) -> Option<u64> {
+    borders
+        .iter()
+        .find(|(name, _)| *name == pool.name)
+        .map_or_else(|| pd_border(link, pool, now), |(_, border)| *border)
+}
+
 /// First fit for one prefix of `length` below `border`, trying `hint` first.
 /// `occupied` holds the other leases' (subnet ID, span), in ID order.
 fn place_pd(occupied: &[(u64, u64)], border: u64, length: u8, hint: u64) -> Option<u64> {
@@ -503,7 +533,6 @@ impl Dhcpv6 {
             lease.addresses = addresses_for(lease, link, pool, now, false);
             true
         });
-        self.rehome_prefixes(config, kernel, now);
         for index in 0..self.leases.len() {
             let lease = self.leases[index].clone();
             if let Err(error) = self.install_routes(&lease, apply) {
@@ -530,6 +559,40 @@ impl Dhcpv6 {
         first_error.map_or(Ok(()), Err)
     }
 
+    /// Record what C's interface events change: the PD border of each pool
+    /// set up again or whose address list changed, then, for an address
+    /// change, the prefixes that fell outside it.
+    pub fn interface_events(
+        &mut self,
+        config: &Config,
+        kernel: &KernelState,
+        now: u64,
+        events: &InterfaceEvents,
+    ) {
+        self.borders
+            .retain(|(name, _)| config.pools.iter().any(|pool| pool.name == *name));
+        for pool in config.pools.iter().filter(|pool| pool.dhcpv6) {
+            let device = pool.ifname.as_deref().unwrap_or(&pool.name);
+            let Some(link) = kernel.link(device) else {
+                continue;
+            };
+            if !(events.all
+                || events.links.contains(&link.index)
+                || events.addresses.contains(&link.index))
+            {
+                continue;
+            }
+            let border = pd_border(link, pool, now);
+            match self.borders.iter_mut().find(|(name, _)| *name == pool.name) {
+                Some(entry) => entry.1 = border,
+                None => self.borders.push((pool.name.clone(), border)),
+            }
+        }
+        if !events.addresses.is_empty() {
+            self.rehome_prefixes(config, kernel, now, &events.addresses);
+        }
+    }
+
     /// The subnet IDs the pool's prefix leases hold, in ID order.
     fn occupied_prefixes(&self, pool: &str, now: u64) -> Vec<(u64, u64)> {
         let mut occupied: Vec<_> = self
@@ -545,14 +608,24 @@ impl Dhcpv6 {
     /// `handle_addrlist_change`: a smaller delegation from upstream shrinks the
     /// pool. A lease whose subnet ID fell outside it would now name someone
     /// else's prefix, so it moves to a free ID, or is dropped if none is left
-    /// and the client's next Renew gets NoBinding.
-    fn rehome_prefixes(&mut self, config: &Config, kernel: &KernelState, now: u64) {
+    /// and the client's next Renew gets NoBinding. Only leases on `changed`
+    /// links are checked.
+    fn rehome_prefixes(
+        &mut self,
+        config: &Config,
+        kernel: &KernelState,
+        now: u64,
+        changed: &[u32],
+    ) {
         let mut outside = Vec::new();
+        let borders = &self.borders;
         self.leases.retain(|lease| {
             let fits = lease.kind != LeaseKind::Pd
-                || pool_and_link(lease, config, kernel)
-                    .and_then(|(pool, link)| pd_border(link, pool, now))
-                    .is_some_and(|border| lease.assigned < border);
+                || pool_and_link(lease, config, kernel).is_none_or(|(pool, link)| {
+                    !changed.contains(&link.index)
+                        || stored_border(borders, pool, link, now)
+                            .is_some_and(|border| lease.assigned < border)
+                });
             if !fits {
                 outside.push(lease.clone());
             }
@@ -567,7 +640,7 @@ impl Dhcpv6 {
                 continue;
             };
             let occupied = self.occupied_prefixes(&lease.pool, now);
-            let Some(assigned) = pd_border(link, pool, now)
+            let Some(assigned) = stored_border(&self.borders, pool, link, now)
                 .and_then(|border| place_pd(&occupied, border, lease.prefix_length, 0))
             else {
                 continue;
@@ -641,7 +714,7 @@ impl Dhcpv6 {
         hint: u32,
     ) -> Option<(u64, u8)> {
         let now = context.clock.seconds();
-        let border = pd_border(context.link, context.pool, now)?;
+        let border = stored_border(&self.borders, context.pool, context.link, now)?;
         let occupied = self.occupied_prefixes(&context.pool.name, now);
         (requested.max(context.pool.pd_min_len).clamp(33, 64)..=64).find_map(|length| {
             place_pd(&occupied, border, length, u64::from(hint)).map(|id| (id, length))
@@ -937,23 +1010,15 @@ impl Dhcpv6 {
                             context.clock.seconds(),
                             true,
                         );
-                        if kind == LeaseKind::Pd && lease.addresses.is_empty() {
-                            if let Some((assigned, length)) =
-                                self.allocate_pd(&context, lease.prefix_length, 0)
-                            {
-                                lease.assigned = assigned;
-                                lease.prefix_length = length;
-                                lease.addresses = addresses_for(
-                                    lease,
-                                    context.link,
-                                    context.pool,
-                                    context.clock.seconds(),
-                                    true,
-                                );
-                            }
-                        }
-                        if lease.addresses.is_empty()
-                            && !(existing.is_some() && matches!(message, 5 | 6))
+                        // C fails an IA only when nothing was assigned or the
+                        // interface has no global address. An assignment whose
+                        // prefixes are all deprecated succeeds with no address.
+                        if !(existing.is_some() && matches!(message, 5 | 6))
+                            && !context
+                                .link
+                                .addresses
+                                .iter()
+                                .any(|address| address.scope == 0)
                         {
                             status = if kind == LeaseKind::Na { 2 } else { 6 };
                         } else {
@@ -1815,6 +1880,11 @@ mod tests {
             routes: engine.pending_routes().to_vec(),
             links: vec![link.clone()],
         };
+        let events = InterfaceEvents {
+            addresses: vec![link.index],
+            ..InterfaceEvents::default()
+        };
+        engine.interface_events(&config, &kernel, 101, &events);
         engine
             .reconcile(
                 &config,
@@ -1848,6 +1918,94 @@ mod tests {
             .reply
             .unwrap();
         assert_eq!(ia_status(&reply, IA_PD), 3);
+    }
+
+    /// `tools/odhcpd_baseline.py --case deprecated` on the exact C: once every
+    /// prefix has aged past its preferred lifetime, C still knows the PD
+    /// binding and answers Renew with the prefix at 0/0 and T1/T2 from the
+    /// lease time, and a new Solicit gets NA and PD assignments without
+    /// addresses. Only an address-list change recomputes the border and drops
+    /// the prefix.
+    #[test]
+    fn deprecated_prefixes_keep_bindings_until_the_address_list_changes() {
+        let (config, mut link) = fixture();
+        let mut engine = Dhcpv6::default();
+        let kernel = |link: &Link| KernelState {
+            links: vec![link.clone()],
+            routes: Vec::new(),
+        };
+        let all = InterfaceEvents {
+            all: true,
+            ..InterfaceEvents::default()
+        };
+        engine.interface_events(&config, &kernel(&link), 100, &all);
+        engine
+            .handle(
+                &packet(3, IA_PD, 1, None),
+                context(&config, &link),
+                &mut |_, _| Ok(()),
+            )
+            .reply
+            .unwrap();
+        let old = engine.leases()[0].addresses[0].clone();
+        for address in &mut link.addresses {
+            address.preferred_until = 50;
+            address.flags |= 0x20;
+        }
+        let exchange = |engine: &mut Dhcpv6, link: &Link, message, kind, iaid, old| {
+            let reply = engine
+                .handle(
+                    &packet(message, kind, iaid, old),
+                    context(&config, link),
+                    &mut |_, _| Ok(()),
+                )
+                .reply
+                .unwrap();
+            let parsed = options(&reply[4..]).unwrap();
+            let ia = parsed
+                .iter()
+                .find(|option| option.code == kind)
+                .unwrap()
+                .value;
+            let items: Vec<_> = options(&ia[12..])
+                .unwrap()
+                .iter()
+                .map(|option| (option.code, option.value.to_vec()))
+                .collect();
+            (ia[4..12].to_vec(), items)
+        };
+        let timers = [1350u32.to_be_bytes(), 2160u32.to_be_bytes()].concat();
+        let mut zero = vec![0; 8];
+        zero.push(old.length);
+        zero.extend_from_slice(&old.address.octets());
+        assert_eq!(
+            exchange(&mut engine, &link, 5, IA_PD, 1, Some(old.clone())),
+            (timers.clone(), vec![(IA_PREFIX, zero)])
+        );
+        for (kind, iaid) in [(IA_NA, 2), (IA_PD, 3)] {
+            assert_eq!(
+                exchange(&mut engine, &link, 1, kind, iaid, None),
+                (timers.clone(), Vec::new())
+            );
+        }
+        let changed = InterfaceEvents {
+            addresses: vec![link.index],
+            ..InterfaceEvents::default()
+        };
+        engine.interface_events(&config, &kernel(&link), 100, &changed);
+        let status = |code: u16| (STATUS, code.to_be_bytes().to_vec());
+        assert_eq!(
+            exchange(&mut engine, &link, 5, IA_PD, 1, Some(old)),
+            (vec![0; 8], vec![status(3)])
+        );
+        assert_eq!(
+            exchange(&mut engine, &link, 1, IA_PD, 3, None),
+            (vec![0; 8], vec![status(6)])
+        );
+        assert_eq!(
+            exchange(&mut engine, &link, 1, IA_NA, 2, None),
+            (timers, Vec::new())
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 use owrt_odhcpd::config::{self, Config, HostConfig, NetworkInterface, PoolConfig};
 use owrt_odhcpd::control::{Bus, Call, Event};
-use owrt_odhcpd::dhcpv6::{Dhcpv6, RequestContext};
+use owrt_odhcpd::dhcpv6::{Dhcpv6, InterfaceEvents, RequestContext};
 use owrt_odhcpd::kernel::{Changes, Kernel};
 use owrt_odhcpd::leases::{self, StateFiles};
 use owrt_odhcpd::model::{Clock, KernelState, Link};
@@ -277,6 +277,10 @@ struct App {
     generation: u64,
     kernel: Kernel,
     state: KernelState,
+    // Each link's addresses as C last read them: on interface setup and on an
+    // address event for that link, never on our other kernel snapshots. C
+    // tests an address-list change against this copy.
+    address_view: Vec<Link>,
     kernel_dirty: bool,
     kernel_retry_at: Option<u64>,
     route_retry_at: Option<u64>,
@@ -323,6 +327,7 @@ impl App {
             generation: 0,
             kernel,
             state,
+            address_view: Vec::new(),
             kernel_dirty: false,
             kernel_retry_at: None,
             route_retry_at: None,
@@ -342,6 +347,7 @@ impl App {
             next_snapshot_error: None,
         };
         app.services(true, &Changes::default(), None, clock());
+        app.set_up_all(clock());
         Ok(app)
     }
 
@@ -390,8 +396,21 @@ impl App {
         }
         self.state = state;
         self.services(true, &Changes::default(), None, now);
+        self.set_up_all(now);
         self.reconcile(now, false);
         Ok(())
+    }
+
+    /// C sets every interface up again on startup and reload, reading its
+    /// addresses afresh.
+    fn set_up_all(&mut self, now: Clock) {
+        self.address_view.clone_from(&self.state.links);
+        let events = InterfaceEvents {
+            all: true,
+            ..InterfaceEvents::default()
+        };
+        self.dhcp
+            .interface_events(&self.config, &self.state, now.seconds(), &events);
     }
 
     fn services(
@@ -550,6 +569,35 @@ impl App {
                         )
                 })
         });
+        // C re-reads a link's addresses only on an address event for it and
+        // moves prefixes only if the list changed since its last read. Ageing
+        // alone (a prefix turning deprecated) is not such a change.
+        let mut changed = Vec::new();
+        for link in &self.state.links {
+            if !(retrying || changes.address6_events.contains(&link.index)) {
+                continue;
+            }
+            let view = self
+                .address_view
+                .iter()
+                .position(|old| old.index == link.index);
+            if owrt_odhcpd::kernel::ra_addresses_changed(
+                view.map(|index| &self.address_view[index]),
+                link,
+                now.seconds(),
+            ) {
+                changed.push(link.index);
+            }
+            match view {
+                Some(index) => self.address_view[index].clone_from(link),
+                None => self.address_view.push(link.clone()),
+            }
+        }
+        if reloaded {
+            self.address_view.clone_from(&self.state.links);
+        }
+        self.address_view
+            .retain(|old| self.state.links.iter().any(|link| link.index == old.index));
         // A snapshot after our PD route ACK may also observe a concurrent
         // address/link change. Always consume its old -> new transition here;
         // the later queued notification must not compare the new state to itself.
@@ -565,6 +613,13 @@ impl App {
             Some(&previous),
             now,
         );
+        let events = InterfaceEvents {
+            all: reloaded || retrying,
+            links: changes.link_setups.clone(),
+            addresses: changed,
+        };
+        self.dhcp
+            .interface_events(&self.config, &self.state, now.seconds(), &events);
         self.reconcile(now, address_change);
         Ok(())
     }
