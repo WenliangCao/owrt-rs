@@ -30,40 +30,22 @@ enum {
 	FE_RX_LEGACY = 0, FE_RX_V1 = 1, FE_RX_V2 = 2, FE_RX_V3 = 3,
 };
 
-struct fe_rx_fast {
-	void *dma;
-	u8 **data;
-	struct mtk_rx_ring *ring;
-	struct net_device *dev[MTK_MAX_DEVS];
-	const unsigned long *state;
-	u32 length_mask;
-	u32 csum_mask;
-	u32 cap;
-	u32 arm;
-	u16 mask;
-	u16 calc;
-	u16 desc_shift;
-	u16 length_shift;
-};
-
-struct fe_rx_item {
+struct fe_rx_buffer {
 	void *data;
-	union {
-		u64 meta;
-		u64 dma;
-	};
+	u64 dma;
 };
 
-bool fe_os_rx_begin(struct mtk_eth *eth, struct fe_rx_fast *fast);
 void fe_os_rx_config(struct mtk_eth *eth, struct fe_rx_config *cfg);
+struct fe_rx_buffer fe_os_rx_pool_alloc(struct page_pool *pp);
 void *fe_os_rx_frag_alloc(u32 size);
 bool fe_os_rx_map(struct mtk_eth *eth, void *data, u32 len, u64 *dma);
 void fe_os_rx_unmap(struct mtk_eth *eth, u64 dma, u32 len);
 void fe_os_rx_frag_free(void *data);
 void fe_os_rx_drop(struct net_device *dev);
-u32 fe_os_rx_pool_batch(struct napi_struct *napi, struct mtk_eth *eth,
-			struct mtk_rx_ring *ring, struct fe_rx_item *items,
-			u32 count, bool *redirect);
+struct sk_buff *fe_os_rx_pool_ingest(struct mtk_eth *eth,
+				    struct mtk_rx_ring *ring,
+				    void *data, u32 length,
+				    struct net_device *dev, bool *redirect);
 struct sk_buff *fe_os_rx_skb(void *data, u32 size, u32 len);
 u32 fe_os_rx_deliver(struct napi_struct *napi, struct mtk_eth *eth,
 		     struct sk_buff *skb, struct net_device *dev, u32 mac,

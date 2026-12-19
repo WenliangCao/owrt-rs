@@ -81,41 +81,6 @@ impl Model {
     }
 }
 
-#[unsafe(export_name = "fe_os_rx_begin")]
-unsafe extern "C" fn begin(eth: Ptr, fast: *mut RxFast) -> bool {
-    let m = eth.cast::<Model>();
-    unsafe {
-        if (*m).rings != 1 || (*m).schema != 2 || !(*m).dma32 || (*m).streaming {
-            return false;
-        }
-        let desc_bytes = (*m).stride * 4;
-        if !desc_bytes.is_power_of_two() {
-            return false;
-        }
-        let p = &raw mut (*m).ring[0];
-        (*p).desc = (&raw mut (*m).descriptors[0]).cast();
-        (*p).data = (&raw mut (*m).data[0]).cast();
-        (*p).pool = eth;
-        let buf_size = u32::from((*p).buf_size);
-        fast.write(RxFast {
-            dma: (*p).desc,
-            data: (*p).data,
-            ring: p,
-            dev: [eth, eth, eth],
-            state: &raw mut (*m).state,
-            length_mask: 0x3fff,
-            csum_mask: 1,
-            cap: buf_size.min(2048),
-            arm: (buf_size & 0x3fff) << 16,
-            mask: (*p).dma_size - 1,
-            calc: (*p).cursor,
-            desc_shift: desc_bytes.trailing_zeros() as u16,
-            length_shift: 16,
-        });
-        true
-    }
-}
-
 #[unsafe(export_name = "fe_os_rx_config")]
 unsafe extern "C" fn config(eth: Ptr, out: *mut Config) {
     // Use raw field addresses; model pointers alias pieces of live state
@@ -146,45 +111,28 @@ unsafe extern "C" fn config(eth: Ptr, out: *mut Config) {
     }
 }
 
-#[unsafe(export_name = "fe_os_rx_pool_batch")]
-unsafe extern "C" fn pool_batch(
-    napi: Ptr,
-    eth: Ptr,
-    ring: Ptr,
-    items: *mut RxItem,
-    count: u32,
-    redirect: &mut bool,
-) -> u32 {
+#[unsafe(export_name = "fe_os_rx_pool_alloc")]
+unsafe extern "C" fn alloc(pool: Ptr) -> Buffer {
+    let m = pool.cast::<Model>();
     unsafe {
-        let pool = (*ring.cast::<Prefix>()).pool;
-        let m = eth.cast::<Model>();
-        let mut bytes = 0u32;
-        for i in 0..count as usize {
-            let item = &mut *items.add(i);
-            let dev = eth;
-            let meta = item.slot.meta;
-            let length = ((meta >> 32) & 0xffff) as u32;
-            if length == (*m).alloc_fails_at {
-                packet_drop(dev);
-                item.data = ptr::null_mut();
-                continue;
+        for i in 0..(*m).rings as usize {
+            for j in 0..8 {
+                let n = ((*m).ring[i].cursor as usize + 1 + j) & 7;
+                let ctrl = (*m).descriptors[i][(*m).stride * n + 1];
+                if ctrl & DONE == 0 {
+                    continue;
+                }
+                if (ctrl >> 16) & 0x3fff == (*m).alloc_fails_at {
+                    return Buffer::default();
+                }
+                return Buffer {
+                    data: pool,
+                    dma: 0xb_0000_0100,
+                };
             }
-            item.data = pool;
-            item.slot = RxSlot { dma: 0xb_0000_0100 };
-            (*m).next_len = length;
-            if length == 222 {
-                *redirect = true;
-                continue;
-            }
-            let packet = Packet {
-                foe: (meta & 0xffff) as u32,
-                flags: ((meta >> 16) & 0xffff) as u32,
-            };
-            let mac = ((meta >> 48) & 0xff) as u32;
-            bytes = bytes.wrapping_add(deliver(napi, eth, eth, dev, mac, packet));
         }
-        bytes
     }
+    Buffer::default()
 }
 
 #[unsafe(export_name = "fe_os_rx_frag_alloc")]
@@ -242,6 +190,26 @@ unsafe extern "C" fn skb(data: Ptr, size: u32, len: u32) -> Ptr {
 unsafe extern "C" fn packet_drop(dev: Ptr) {
     unsafe {
         (*dev.cast::<Model>()).drops += 1;
+    }
+}
+
+#[unsafe(export_name = "fe_os_rx_pool_ingest")]
+unsafe extern "C" fn ingest(
+    eth: Ptr,
+    _: Ptr,
+    _: Ptr,
+    length: u32,
+    _: Ptr,
+    redirect: &mut bool,
+) -> Ptr {
+    unsafe {
+        (*eth.cast::<Model>()).next_len = length;
+    }
+    if length == 222 {
+        *redirect = true;
+        ptr::null_mut()
+    } else {
+        eth
     }
 }
 

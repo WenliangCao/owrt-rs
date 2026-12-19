@@ -20,80 +20,6 @@ const OWN_CPU: u32 = 1 << 31;
 const DUMMY: Ptr = 0xffff_ffffusize as Ptr;
 const NOMEM: i32 = -12;
 const BUSY: i32 = -16;
-const BEGIN_LINEAR: u8 = 1;
-const BEGIN_ADDR64: u8 = 2;
-const BEGIN_DSA: u8 = 4;
-
-#[repr(C)]
-struct TxBegin {
-    eth: Ptr,
-    base: Ptr,
-    buffers: *mut Slot,
-    next_free: Ptr,
-    last_free: Ptr,
-    physical: u32,
-    size: u32,
-    max_len: u32,
-    ctx: u32,
-    queue: u32,
-    head: u32,
-    len: u32,
-    flags: u32,
-    shift: u16,
-    len_shift: u16,
-    version: u8,
-    mac: u8,
-    bits: u8,
-    pad: u8,
-}
-
-#[repr(C)]
-struct TxMap {
-    addr: u64,
-    ok: u32,
-}
-
-#[repr(C)]
-struct TxPoll {
-    base: Ptr,
-    buffers: *mut Slot,
-    physical: u32,
-    size: u32,
-    shift: u32,
-    qdma: u32,
-    producer: u32,
-    cursor: u32,
-    threshold: u32,
-    pad: u32,
-}
-
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct ReclaimItem {
-    skb: Ptr,
-    addr: u64,
-    len: u32,
-    mac: u32,
-}
-
-#[repr(C)]
-struct BqlState {
-    queue: Ptr,
-    bql_pkts: u32,
-    bql_bytes: u32,
-    total_pkts: u32,
-    total_bytes: u32,
-}
-
-const RECLAIM_BATCH: usize = 16;
-
-const _: () = {
-    assert!(core::mem::size_of::<TxBegin>() == 80);
-    assert!(core::mem::size_of::<TxMap>() == 16);
-    assert!(core::mem::size_of::<TxPoll>() == 48);
-    assert!(core::mem::size_of::<ReclaimItem>() == 24);
-    assert!(core::mem::size_of::<BqlState>() == 24);
-};
 
 #[repr(C)]
 struct Ring {
@@ -155,56 +81,8 @@ impl Slot {
 struct Bulk([MaybeUninit<u8>; 256]);
 
 unsafe extern "C" {
+    fn mtk_r32(eth: Ptr, reg: u32) -> u32;
     fn mtk_w32(eth: Ptr, value: u32, reg: u32);
-    fn fe_os_tx_xmit_begin(dev: Ptr, skb: Ptr, out: *mut TxBegin) -> bool;
-    fn fe_os_tx_map_linear(eth: Ptr, skb: Ptr, len: u32) -> TxMap;
-    fn fe_os_tx_linear_commit(
-        eth: Ptr,
-        dev: Ptr,
-        skb: Ptr,
-        queue: u32,
-        len: u32,
-        next_desc: Ptr,
-        next_phys: u32,
-        ctx_reg: u32,
-    ) -> bool;
-    fn fe_os_tx_poll_begin(eth: Ptr, out: *mut TxPoll);
-    fn fe_os_tx_reclaim_skb(eth: Ptr, skb: Ptr, mac: u32, addr: u64, len: u32) -> Completion;
-    fn fe_os_tx_reclaim_skb_batch(
-        eth: Ptr,
-        items: *const ReclaimItem,
-        count: u32,
-        state: *mut BqlState,
-    );
-    fn fe_os_tx_reclaim_finish_qdma(
-        eth: Ptr,
-        items: *const ReclaimItem,
-        count: u32,
-        last_free: Ptr,
-        cursor: u32,
-        reclaimed: u32,
-        state: *mut BqlState,
-    ) -> u32;
-    fn fe_os_tx_poll_end_qdma(
-        eth: Ptr,
-        last_free: Ptr,
-        bql_queue: Ptr,
-        cursor: u32,
-        reclaimed: u32,
-        bql_pkts: u32,
-        bql_bytes: u32,
-        total_pkts_bytes: u64,
-    ) -> u32;
-    fn fe_os_tx_poll_end_pdma(
-        eth: Ptr,
-        last_free: Ptr,
-        bql_queue: Ptr,
-        cursor: u32,
-        reclaimed: u32,
-        bql_pkts: u32,
-        bql_bytes: u32,
-        total_pkts_bytes: u64,
-    ) -> u32;
     fn fe_os_tx_ring(eth: Ptr, ring: *mut Ring);
     fn fe_os_tx_packet(skb: Ptr, packet: *mut Packet);
     fn fe_os_tx_dev(dev: Ptr, eth: *mut Ptr, id: *mut u32, dsa: *mut u32, queues: *mut u32);
@@ -257,8 +135,14 @@ unsafe extern "C" {
     fn fe_os_tx_xdp_stats(dev: Ptr, done: i32, failed: i32);
     fn fe_os_tx_bulk_init(b: Ptr);
     fn fe_os_tx_bulk_flush(b: Ptr);
+    fn fe_os_tx_cursor(eth: Ptr, qdma: bool) -> u32;
+    fn fe_os_tx_set_cursor(eth: Ptr, qdma: bool, value: u32);
+    fn fe_os_tx_reclaim(eth: Ptr, desc: Ptr);
+    fn fe_os_tx_complete(eth: Ptr, skb: Ptr, mac: u32) -> Completion;
     fn fe_os_tx_bql(q: Ptr, count: u32, bytes: u32);
+    fn fe_os_tx_dim(eth: Ptr);
     fn fe_os_tx_netdev(eth: Ptr, index: u32) -> Ptr;
+    fn fe_os_tx_stopped_mask(eth: Ptr) -> u32;
     fn fe_os_tx_wake(dev: Ptr);
 }
 
@@ -837,186 +721,60 @@ fn linear_eligible(p: Packet, r: &Ring) -> bool {
         && (r.version > 1 || p.head >= 16)
 }
 
-#[inline(always)]
-unsafe fn submit_linear_begin(skb: Ptr, ndev: Ptr, b: &TxBegin) -> Option<bool> {
-    // SAFETY: fe_os_tx_xmit_begin holds page_lock and validated ring liveness.
-    // Reservation is checked completely before DMA mapping; no partial state
-    // escapes on any None return.
+/// # Safety
+/// Linux supplies a live skb and registered netdev; successful return consumes skb,
+/// while NETDEV_TX_BUSY leaves the original skb owned by the networking stack.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mtk_start_xmit(mut skb: Ptr, ndev: Ptr) -> i32 {
     unsafe {
-        let shift = u32::from(b.shift);
-        let align_mask = (1usize << shift) - 1;
-        let off = (b.next_free as usize).wrapping_sub(b.base as usize);
-        let idx = off >> shift;
-        if off & align_mask != 0 || idx >= b.size as usize || b.next_free == b.last_free {
-            return None;
+        let dev = Dev::from(ndev);
+        let guard = Lock::acquire(dev.eth);
+        if !fe_os_tx_active(dev.eth, dev.mac) {
+            drop(guard);
+            fe_os_tx_drop(ndev, skb);
+            return 0;
         }
-        let desc = b.base.wrapping_byte_add(idx << shift).cast::<u32>();
-        let next_phys = read_volatile(desc.add(1));
-        let next_off = next_phys.wrapping_sub(b.physical) as usize;
-        let next_idx = next_off >> shift;
-        if next_off & align_mask != 0 || next_idx >= b.size as usize || next_idx == idx {
-            return None;
+        let r = ring(dev.eth);
+        if r.size < 2 || r.max_len == 0 {
+            drop(guard);
+            fe_os_tx_drop(ndev, skb);
+            return 0;
         }
-        let mapped = fe_os_tx_map_linear(b.eth, skb, b.head);
-        if mapped.ok == 0 {
-            return None;
-        }
-        let addr = mapped.addr;
-        let len = b.head;
-        let flags = b.flags;
-        let mac = u32::from(b.mac);
-        let count = (len & b.max_len) << u32::from(b.len_shift);
-        write_volatile(desc, addr as u32);
-        if b.version > 1 {
-            let port = if mac == 2 { 15 } else { mac + 1 };
-            let d0 = count
-                | LS0
-                | if b.bits & BEGIN_ADDR64 != 0 {
-                    (addr >> 32) as u32 & 15
-                } else {
-                    0
-                };
-            let d1 = (port << 8) | (1 << 30) | ((b.queue & 63) << 16);
-            let d2 = if flags & CSUM != 0 { 7 << 28 } else { 0 }
-                | if b.bits & BEGIN_DSA != 0 && b.version > 2 {
-                    1 << 27
-                } else {
-                    0
-                };
-            let d3 = if flags & VLAN != 0 {
-                (1 << 16) | (flags >> 16)
-            } else {
-                0
-            };
-            write_volatile(desc.add(2), d0);
-            write_volatile(desc.add(3), d1);
-            write_volatile(desc.add(4), d2);
-            write_volatile(desc.add(5), d3);
-            write_volatile(desc.add(6), 0);
-            write_volatile(desc.add(7), 0);
-        } else {
-            let d0 = count | LS0 | (1 << 14) | (b.queue & 15);
-            let d1 = ((mac + 1) << 25)
-                | if flags & CSUM != 0 { 7 << 29 } else { 0 }
-                | if flags & VLAN != 0 {
-                    (1 << 16) | (flags >> 16)
-                } else {
-                    0
-                };
-            write_volatile(desc.add(2), d0);
-            write_volatile(desc.add(3), d1);
-        }
-        b.buffers.add(idx).write(Slot {
-            data: skb,
-            kind: 0,
-            mac: u16::from(b.mac),
-            padding: 0,
-            address: [addr, 0],
-            length: [len, 0],
-        });
-        let next_desc = b.base.wrapping_byte_add(next_idx << shift);
-        Some(fe_os_tx_linear_commit(
-            b.eth, ndev, skb, b.queue, b.len, next_desc, next_phys, b.ctx,
-        ))
-    }
-}
-
-#[cold]
-#[inline(never)]
-unsafe fn stop_after_linear(eth: Ptr, ndev: Ptr) {
-    // SAFETY: caller transferred ownership of page_lock.
-    unsafe {
-        let _guard = Lock(eth);
-        let r = ring(eth);
-        stop_and_recheck(eth, ndev, &r, r.threshold);
-    }
-}
-
-#[cold]
-#[inline(never)]
-unsafe fn drop_after_linear(eth: Ptr, ndev: Ptr, skb: Ptr) {
-    // SAFETY: caller transferred ownership of page_lock.
-    unsafe {
-        let _guard = Lock(eth);
-        let r = ring(eth);
-        drop_and_drain(eth, ndev, skb, &r);
-    }
-}
-
-#[cold]
-#[inline(never)]
-unsafe fn start_xmit_slow(mut skb: Ptr, ndev: Ptr, eth: Ptr, mac: u32, dsa: bool) -> i32 {
-    // SAFETY: fe_os_tx_xmit_begin holds page_lock and verified active/ring state.
-    unsafe {
-        let _guard = Lock(eth);
-        let dev = Dev {
-            eth,
-            mac,
-            dsa,
-            queues: 0,
-        };
-        let r = ring(eth);
         let mut p = packet(skb);
         let required = if p.children.is_null() && p.flags & GSO == 0 {
             p.count + 1
         } else {
             let Some((required, _)) = inspect(skb, &r, 0, false) else {
-                drop_and_drain(eth, ndev, skb, &r);
+                drop_and_drain(dev.eth, ndev, skb, &r);
                 return 0;
             };
             required
         };
-        if fe_os_tx_space(eth) <= required && stop_and_recheck(eth, ndev, &r, required) {
-            fe_os_tx_full_log(eth, ndev);
+        if fe_os_tx_space(dev.eth) <= required
+            && stop_and_recheck(dev.eth, ndev, &r, required)
+        {
+            fe_os_tx_full_log(dev.eth, ndev);
             return 16;
         }
         if p.flags & VLAN != 0 && fe_os_tx_vlan_needs_push(skb) {
             skb = fe_os_tx_vlan_push(skb);
             if skb.is_null() {
-                drop_and_drain(eth, ndev, skb, &r);
+                drop_and_drain(dev.eth, ndev, skb, &r);
                 return 0;
             }
             p = packet(skb);
         }
         if linear_eligible(p, &r) {
             if submit_linear(skb, ndev, &dev, &r, p).is_none() {
-                drop_and_drain(eth, ndev, skb, &r);
+                drop_and_drain(dev.eth, ndev, skb, &r);
             }
         } else {
             submit_skb_list(skb, ndev, &dev, &r, p);
         }
-        if fe_os_tx_space(eth) <= r.threshold {
-            stop_and_recheck(eth, ndev, &r, r.threshold);
+        if fe_os_tx_space(dev.eth) <= r.threshold {
+            stop_and_recheck(dev.eth, ndev, &r, r.threshold);
         }
         0
-    }
-}
-
-/// # Safety
-/// Linux supplies a live skb and registered netdev; successful return consumes skb,
-/// while NETDEV_TX_BUSY leaves the original skb owned by the networking stack.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mtk_start_xmit(skb: Ptr, ndev: Ptr) -> i32 {
-    unsafe {
-        let mut b = MaybeUninit::<TxBegin>::uninit();
-        if !fe_os_tx_xmit_begin(ndev, skb, b.as_mut_ptr()) {
-            return 0;
-        }
-        let b = b.assume_init_ref();
-        if b.bits & BEGIN_LINEAR != 0 {
-            match submit_linear_begin(skb, ndev, b) {
-                Some(true) => return 0,
-                Some(false) => {
-                    stop_after_linear(b.eth, ndev);
-                    return 0;
-                }
-                None => {
-                    drop_after_linear(b.eth, ndev, skb);
-                    return 0;
-                }
-            }
-        }
-        start_xmit_slow(skb, ndev, b.eth, u32::from(b.mac), b.bits & BEGIN_DSA != 0)
     }
 }
 
@@ -1162,49 +920,29 @@ struct Completions {
     queue: Ptr,
     packets: u32,
     bytes: u32,
-    total_packets: u32,
-    total_bytes: u32,
 }
 impl Completions {
-    #[inline(always)]
-    unsafe fn record(&mut self, comp: Completion) {
-        self.total_packets += 1;
-        self.total_bytes = self.total_bytes.wrapping_add(comp.bytes);
-        if comp.queue.is_null() {
-            return;
-        }
-        if self.queue != comp.queue {
-            if !self.queue.is_null() {
-                // SAFETY: queue belongs to the live skb netdev and remains stable through the poll.
-                unsafe { fe_os_tx_bql(self.queue, self.packets, self.bytes) };
+    unsafe fn push(&mut self, eth: Ptr, skb: Ptr, mac: u32) {
+        unsafe {
+            let Completion { queue: q, bytes } = fe_os_tx_complete(eth, skb, mac);
+            if q.is_null() {
+                return;
             }
-            self.queue = comp.queue;
-            self.packets = 0;
-            self.bytes = 0;
+            if self.queue != q {
+                self.flush();
+                self.queue = q;
+                self.packets = 0;
+                self.bytes = 0;
+            }
+            self.packets += 1;
+            self.bytes = self.bytes.wrapping_add(bytes);
         }
-        self.packets += 1;
-        self.bytes = self.bytes.wrapping_add(comp.bytes);
     }
 
-    #[inline(always)]
-    fn total_packed(&self) -> u64 {
-        (self.total_packets as u64) | ((self.total_bytes as u64) << 32)
-    }
-}
-
-#[cold]
-#[inline(never)]
-unsafe fn wake_halted(eth: Ptr, halted: u32, threshold: u32) {
-    // Only contend with TX submission on the uncommon wake edge.
-    // Recheck admission under the same lock as the port close.
-    unsafe {
-        let _guard = Lock::acquire(eth);
-        if fe_os_tx_space(eth) > threshold {
-            for i in 0..3 {
-                if halted & (1 << i) != 0 && fe_os_tx_active(eth, i) {
-                    fe_os_tx_wake(fe_os_tx_netdev(eth, i));
-                }
-            }
+    unsafe fn flush(&self) {
+        if !self.queue.is_null() {
+            // SAFETY: queue belongs to the live skb netdev and remains stable through the poll.
+            unsafe { fe_os_tx_bql(self.queue, self.packets, self.bytes) };
         }
     }
 }
@@ -1221,365 +959,102 @@ fn dma_read_barrier() {
     core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
 }
 
-#[cold]
-#[inline(never)]
-unsafe fn poll_tx_pdma(eth: Ptr, mut budget: i32, p: &TxPoll) -> i32 {
-    unsafe {
-        let initial_budget = budget;
-        let producer = p.producer;
-        let mut cursor = p.cursor;
-        let mut completion = Completions {
-            queue: null_mut(),
-            packets: 0,
-            bytes: 0,
-            total_packets: 0,
-            total_bytes: 0,
-        };
-        let mut bulk = Bulk([MaybeUninit::uninit(); 256]);
-        let bulk_ptr = (&mut bulk as *mut Bulk).cast::<c_void>();
-        let mut bulk_initialized = false;
-        let mut last_free = null_mut();
-        let mut reclaimed = 0u32;
-        for _ in 0..p.size {
-            if cursor == producer || budget <= 0 || cursor >= p.size {
-                break;
-            }
-            let idx = cursor as usize;
-            let next = if cursor + 1 == p.size { 0 } else { cursor + 1 };
-            dma_read_barrier();
-            let b = p.buffers.add(idx);
-            let data = read_volatile(core::ptr::addr_of!((*b).data));
-            if data.is_null() {
-                break;
-            }
-            if data != DUMMY && (*b).kind == 0 {
-                let len1 = (*b).length[1];
-                if len1 != 0 {
-                    fe_os_tx_release_map(eth, (*b).address[1], len1);
-                    (*b).length[1] = 0;
-                }
-                let addr0 = (*b).address[0];
-                let len0 = (*b).length[0];
-                (*b).length[0] = 0;
-                (*b).data = null_mut();
-                let comp = fe_os_tx_reclaim_skb(eth, data, 0, addr0, len0);
-                completion.record(comp);
-                budget -= 1;
-            } else {
-                if data != DUMMY {
-                    if !bulk_initialized {
-                        fe_os_tx_bulk_init(bulk_ptr);
-                        bulk_initialized = true;
-                    }
-                    budget -= 1;
-                }
-                unmap(eth, b, bulk_ptr, true);
-            }
-            last_free = p.base.wrapping_byte_add(idx << p.shift);
-            reclaimed += 1;
-            cursor = next;
-        }
-        if bulk_initialized {
-            fe_os_tx_bulk_flush(bulk_ptr);
-        }
-        let halted = fe_os_tx_poll_end_pdma(
-            eth,
-            last_free,
-            completion.queue,
-            cursor,
-            reclaimed,
-            completion.packets,
-            completion.bytes,
-            completion.total_packed(),
-        );
-        if halted != 0 {
-            wake_halted(eth, halted, p.threshold);
-        }
-        initial_budget - budget
-    }
-}
-
-#[cold]
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-unsafe fn poll_tx_qdma_slow(
-    eth: Ptr,
-    p: &TxPoll,
-    initial_budget: i32,
-    mut budget: i32,
-    mut cursor: u32,
-    mut prev_opt: Option<usize>,
-    mut last_free: Ptr,
-    mut reclaimed: u32,
-    bql: &BqlState,
-) -> i32 {
-    unsafe {
-        let base = p.base;
-        let buffers = p.buffers;
-        let phys_base = p.physical;
-        let size = p.size as usize;
-        let shift = p.shift;
-        let align_mask = (1usize << shift) - 1;
-        let producer = p.producer;
-        let mut completion = Completions {
-            queue: bql.queue,
-            packets: bql.bql_pkts,
-            bytes: bql.bql_bytes,
-            total_packets: bql.total_pkts,
-            total_bytes: bql.total_bytes,
-        };
-        let mut bulk = Bulk([MaybeUninit::uninit(); 256]);
-        let bulk_ptr = (&mut bulk as *mut Bulk).cast::<c_void>();
-        let mut bulk_initialized = false;
-        while reclaimed < p.size {
-            if cursor == producer || budget <= 0 {
-                break;
-            }
-            let Some(prev) = prev_opt else {
-                break;
-            };
-            let next = read_volatile(base.wrapping_byte_add(prev << shift).cast::<u32>().add(1));
-            let off = next.wrapping_sub(phys_base) as usize;
-            let idx = off >> shift;
-            if off & align_mask != 0 || idx >= size {
-                break;
-            }
-            let desc = base.wrapping_byte_add(idx << shift);
-            if read_volatile(desc.cast::<u32>().add(2)) & OWN_CPU == 0 {
-                break;
-            }
-            dma_read_barrier();
-            let b = buffers.add(idx);
-            let data = read_volatile(core::ptr::addr_of!((*b).data));
-            if data.is_null() {
-                break;
-            }
-            if data != DUMMY && (*b).kind == 0 {
-                let addr = (*b).address[0];
-                let len = (*b).length[0];
-                let mac = u32::from((*b).mac);
-                (*b).length[0] = 0;
-                (*b).data = null_mut();
-                let comp = fe_os_tx_reclaim_skb(eth, data, mac, addr, len);
-                completion.record(comp);
-                budget -= 1;
-            } else {
-                if data != DUMMY {
-                    if !bulk_initialized {
-                        fe_os_tx_bulk_init(bulk_ptr);
-                        bulk_initialized = true;
-                    }
-                    budget -= 1;
-                }
-                unmap(eth, b, bulk_ptr, true);
-            }
-            last_free = desc;
-            reclaimed += 1;
-            cursor = next;
-            prev_opt = Some(idx);
-        }
-        if bulk_initialized {
-            fe_os_tx_bulk_flush(bulk_ptr);
-        }
-        let halted = fe_os_tx_poll_end_qdma(
-            eth,
-            last_free,
-            completion.queue,
-            cursor,
-            reclaimed,
-            completion.packets,
-            completion.bytes,
-            completion.total_packed(),
-        );
-        if halted != 0 {
-            wake_halted(eth, halted, p.threshold);
-        }
-        initial_budget - budget
-    }
-}
-
 /// # Safety
 /// Only the TX NAPI poller can reclaim a running ring; it shares descriptor
 /// publication with the producer via device ownership and free-count ordering.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mtk_poll_tx(eth: Ptr, budget: i32) -> i32 {
+pub(crate) unsafe extern "C" fn mtk_poll_tx(eth: Ptr, mut budget: i32) -> i32 {
     unsafe {
-        let mut snap = MaybeUninit::<TxPoll>::uninit();
-        fe_os_tx_poll_begin(eth, snap.as_mut_ptr());
-        let p = snap.assume_init_ref();
-        if p.qdma == 0 {
-            return poll_tx_pdma(eth, budget, p);
-        }
+        let r = ring(eth);
+        let qdma = r.qdma != 0;
+        let producer = mtk_r32(eth, r.drx);
+        let mut cursor = fe_os_tx_cursor(eth, qdma);
         let initial_budget = budget;
-        let mut remaining = budget;
-        let base = p.base;
-        let buffers = p.buffers;
-        let phys_base = p.physical;
-        let size = p.size as usize;
-        let shift = p.shift;
-        let align_mask = (1usize << shift) - 1;
-        let producer = p.producer;
-        let mut cursor = p.cursor;
-        let mut prev_opt = {
-            let off = cursor.wrapping_sub(phys_base) as usize;
-            let n = off >> shift;
-            if off & align_mask == 0 && n < size {
-                Some(n)
-            } else {
-                None
-            }
-        };
-        let mut last_free = null_mut();
-        let mut reclaimed = 0u32;
-        let mut bql = BqlState {
+        let mut completion = Completions {
             queue: null_mut(),
-            bql_pkts: 0,
-            bql_bytes: 0,
-            total_pkts: 0,
-            total_bytes: 0,
+            packets: 0,
+            bytes: 0,
         };
-        let mut has_bql = false;
-        let mut idxs = [MaybeUninit::<u32>::uninit(); RECLAIM_BATCH];
-        let mut items = [MaybeUninit::<ReclaimItem>::uninit(); RECLAIM_BATCH];
-
+        let mut bulk = Bulk([MaybeUninit::uninit(); 256]);
+        let bulk_ptr = (&mut bulk as *mut Bulk).cast::<c_void>();
+        let mut bulk_initialized = false;
+        let mut previous = if qdma { r.physical_index(cursor) } else { None };
         // Bound processed slots even if hardware reports an invalid/cyclic pointer.
-        while cursor != producer && remaining > 0 && reclaimed < p.size {
-            let cap = (remaining as usize)
-                .min(RECLAIM_BATCH)
-                .min((p.size - reclaimed) as usize);
-            let mut scanned = 0usize;
-            let mut scan_cursor = cursor;
-            let mut scan_prev = prev_opt;
-            while scanned < cap && scan_cursor != producer {
-                let Some(prev) = scan_prev else {
-                    break;
-                };
-                let next =
-                    read_volatile(base.wrapping_byte_add(prev << shift).cast::<u32>().add(1));
-                let off = next.wrapping_sub(phys_base) as usize;
-                let idx = off >> shift;
-                if off & align_mask != 0 || idx >= size {
-                    break;
-                }
-                let desc = base.wrapping_byte_add(idx << shift);
-                if read_volatile(desc.cast::<u32>().add(2)) & OWN_CPU == 0 {
-                    break;
-                }
-                idxs.get_unchecked_mut(scanned).write(idx as u32);
-                scanned += 1;
-                scan_cursor = next;
-                scan_prev = Some(idx);
-            }
-            if scanned == 0 {
+        for _ in 0..r.size {
+            if cursor == producer || budget <= 0 {
                 break;
             }
-            // One acquire-load barrier orders all scanned OWN_CPU observations
-            // before any CPU-owned Slot reads in this batch.
-            dma_read_barrier();
-
-            let mut n_skbs = 0usize;
-            let mut stopped_early = false;
-            for i in 0..scanned {
-                let idx = idxs.get_unchecked(i).assume_init() as usize;
-                let b = buffers.add(idx);
-                let data = read_volatile(core::ptr::addr_of!((*b).data));
-                if data.is_null() {
-                    stopped_early = true;
+            let (idx, next);
+            if qdma {
+                let Some(prev) = previous else {
+                    break;
+                };
+                next = r.read(prev, 1);
+                let Some(i) = r.physical_index(next) else {
+                    break;
+                };
+                idx = i;
+                if r.read(idx, 2) & OWN_CPU == 0 {
                     break;
                 }
-                if data != DUMMY && (*b).kind == 0 {
-                    let addr = (*b).address[0];
-                    let len = (*b).length[0];
-                    let mac = u32::from((*b).mac);
-                    (*b).length[0] = 0;
-                    (*b).data = null_mut();
-                    items.get_unchecked_mut(n_skbs).write(ReclaimItem {
-                        skb: data,
-                        addr,
-                        len,
-                        mac,
-                    });
-                    n_skbs += 1;
-                } else {
-                    if n_skbs != 0 {
-                        let last_idx = idxs.get_unchecked(n_skbs - 1).assume_init() as usize;
-                        last_free = base.wrapping_byte_add(last_idx << shift);
-                        reclaimed += n_skbs as u32;
-                        cursor = phys_base.wrapping_add((last_idx as u32) << shift);
-                        prev_opt = Some(last_idx);
-                        remaining -= n_skbs as i32;
-                        fe_os_tx_reclaim_skb_batch(
-                            eth,
-                            items.as_ptr().cast(),
-                            n_skbs as u32,
-                            &mut bql,
-                        );
-                    }
-                    return poll_tx_qdma_slow(
-                        eth,
-                        p,
-                        initial_budget,
-                        remaining,
-                        cursor,
-                        prev_opt,
-                        last_free,
-                        reclaimed,
-                        &bql,
-                    );
+            } else {
+                if cursor >= r.size {
+                    break;
                 }
+                idx = Index(cursor);
+                next = r.advance(idx).0;
             }
-
-            if n_skbs != 0 {
-                let last_idx = idxs.get_unchecked(n_skbs - 1).assume_init() as usize;
-                last_free = base.wrapping_byte_add(last_idx << shift);
-                reclaimed += n_skbs as u32;
-                cursor = phys_base.wrapping_add((last_idx as u32) << shift);
-                prev_opt = Some(last_idx);
-                remaining -= n_skbs as i32;
+            // The DMA producer cursor / descriptor ownership must be
+            // observed before reading the CPU-owned slot. This complements
+            // wmb() before the transmit doorbell.
+            dma_read_barrier();
+            let b = r.buffers.add(idx.0 as usize);
+            let data = read_volatile(core::ptr::addr_of!((*b).data));
+            if data.is_null() {
+                break;
             }
-
-            if stopped_early
-                || cursor == producer
-                || remaining <= 0
-                || reclaimed >= p.size
-                || scanned < cap
-            {
-                let halted = fe_os_tx_reclaim_finish_qdma(
-                    eth,
-                    items.as_ptr().cast(),
-                    n_skbs as u32,
-                    last_free,
-                    cursor,
-                    reclaimed,
-                    if has_bql { &mut bql } else { null_mut() },
-                );
-                if halted != 0 {
-                    wake_halted(eth, halted, p.threshold);
+            if data != DUMMY {
+                if (*b).kind == 0 {
+                    completion.push(eth, data, if qdma { u32::from((*b).mac) } else { 0 });
+                } else if !bulk_initialized {
+                    fe_os_tx_bulk_init(bulk_ptr);
+                    bulk_initialized = true;
                 }
-                return initial_budget - remaining;
+                budget -= 1;
             }
-            if n_skbs != 0 {
-                fe_os_tx_reclaim_skb_batch(eth, items.as_ptr().cast(), n_skbs as u32, &mut bql);
-                has_bql = true;
-            }
+            unmap(eth, b, bulk_ptr, true);
+            fe_os_tx_reclaim(eth, r.at(idx));
+            cursor = next;
+            previous = Some(idx);
         }
-
-        let halted = fe_os_tx_reclaim_finish_qdma(
-            eth,
-            core::ptr::null(),
-            0,
-            last_free,
-            cursor,
-            reclaimed,
-            if has_bql { &mut bql } else { null_mut() },
-        );
-        if halted != 0 {
-            wake_halted(eth, halted, p.threshold);
+        if bulk_initialized {
+            fe_os_tx_bulk_flush(bulk_ptr);
+        }
+        fe_os_tx_set_cursor(eth, qdma, cursor);
+        if qdma {
+            mtk_w32(eth, cursor, r.crx);
+        }
+        completion.flush();
+        fe_os_tx_dim(eth);
+        if fe_os_tx_space(eth) > r.threshold {
+            let halted = fe_os_tx_stopped_mask(eth);
+            if halted != 0 {
+                // Only contend with TX submission on the uncommon wake edge.
+                // Recheck admission under the same lock as the port close.
+                let _guard = Lock::acquire(eth);
+                if fe_os_tx_space(eth) > r.threshold {
+                    for i in 0..3 {
+                        if halted & (1 << i) != 0 && fe_os_tx_active(eth, i) {
+                            fe_os_tx_wake(fe_os_tx_netdev(eth, i));
+                        }
+                    }
+                }
+            }
         }
         // All logical packets consume this poll's budget, even when a
         // burst contains *only* XDP frames. SKB-only BQL/DIM accounting
         // must not accidentally complete NAPI with work left behind.
-        initial_budget - remaining
+        initial_budget - budget
     }
 }
 
