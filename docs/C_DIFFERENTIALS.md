@@ -24,7 +24,7 @@ sudo python3 tools/c_differential.py --inputs <输入目录> --out <新目录>
 | `fw4` | firewall4 自带的 31 个用例 |
 | `logd` | 环形缓冲、`logread` 的各种过滤、ubus 接口 |
 | `httpd` | 61 个请求：静态文件、CGI、鉴权、ubus 桥接 |
-| `rpcd-core` | `session`、`uci`、`rc` 对象的 283 步 |
+| `rpcd-core` | `session`、`uci`、`rc` 对象的 283 步；已接受的差异见[决策 0033](decisions/0033-recovery-after-partial-publication.md) |
 | `rpcd-plugins` | `rpc-sys`、`network.rrdns`、`iwinfo`、`luci-rpc` 的 77 步 |
 | `rpcd-luci` | 同一系统状态下 `luci-rpc` 的 11 个回复 |
 | `ubusd`、`ubusd-user` | 同一串客户端操作，守护进程分别以 root 和 `ubus` 身份运行 |

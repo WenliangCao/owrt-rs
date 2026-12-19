@@ -10,6 +10,9 @@ candidate: ubusd + rpcd-rs installed as /sbin/rpcd, the shape of the image.
 Session ids are random: every id obtained by `login`/`create` is recorded and
 replaced by <SIDn> (order of capture) before comparison; `expires` values are
 masked; /var/run/rpcd-rs is folded onto /var/run/rpcd in shell dumps.
+The candidate's `reload-pending` inbox (decision 0033) is the one accepted
+difference: it is dropped from the candidate's run-directory listings, and the
+run fails if it never appears there.
 
 Usage: r17_rpcd_core_check.py <rootfs-files> <rpcd-rs-musl-binary> [--report out.json]
 """
@@ -105,6 +108,10 @@ def shx(sid, cmd):
 
 SORT_KEYS = set()   # JSON object key order not compared
 SORT_LINES = set()  # output lines compared as a multiset
+# Run-directory listings in which rpcd-rs also shows its reload_config inbox
+# (decision 0033), written as `ls` or as the `ls -l` columns of d_rundir.
+RUNDIR_LISTINGS = {"apply_state2", "rb_state", "timer_state_after", "d_rundir"}
+RELOAD_PENDING = ("reload-pending", "drwx------ root root reload-pending")
 
 # ---------------------------------------------------------------- structure
 shx("objects", "ubus list | sort")
@@ -393,8 +400,8 @@ req("u_reload_config", "uci", "reload_config", {})
 
 # ---------------------------------------------------------------- dumps
 shx("d_tmp_uci", "ls /tmp/.uci; for f in /tmp/.uci/*; do [ -f \"$f\" ] || continue; echo \"== $f\"; cat \"$f\"; done")
-shx("d_savedirs", "for d in /var/run/rpcd/uci-* /var/run/rpcd-rs/uci-*; do [ -d \"$d\" ] || continue; echo \"== $d\"; ls -l \"$d\" | awk 'NR>1{print $1, $3, $4, $5, $NF}'; for f in \"$d\"/*; do [ -f \"$f\" ] || continue; echo \"-- $f\"; cat \"$f\"; done; done")
-shx("d_rundir", "d=/var/run/rpcd; [ -d /var/run/rpcd-rs ] && d=/var/run/rpcd-rs; ls -l $d | awk 'NR>1{print $1, $3, $4, $NF}'")
+shx("d_savedirs", "for d in /var/run/rpcd/uci-* /var/run/rpcd-rs/uci-*; do [ -d \"$d\" ] || continue; echo \"== $d\"; ls -l \"$d\" | awk '!/^total /{print $1, $3, $4, $5, $NF}'; for f in \"$d\"/*; do [ -f \"$f\" ] || continue; echo \"-- $f\"; cat \"$f\"; done; done")
+shx("d_rundir", "d=/var/run/rpcd; [ -d /var/run/rpcd-rs ] && d=/var/run/rpcd-rs; ls -l $d | awk '!/^total /{print $1, $3, $4, $NF}'")
 shx("d_configs", "for f in fwtest dhcptest system; do echo \"== $f\"; cat /etc/config/$f; ls -l /etc/config/$f | awk '{print $1, $3, $4, $5}'; done")
 shx("d_state", "cat /var/state/dhcptest")
 shx("d_rcd", "ls /etc/rc.d | sort")
@@ -487,6 +494,17 @@ def normalize(sid, data, sids):
     return text
 
 
+def accept_reload_pending(sid, text):
+    """Drop the one candidate line decision 0033 accepts; say whether it was there."""
+    if sid not in RUNDIR_LISTINGS:
+        return text, False
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if line in RELOAD_PENDING:
+            return "\n".join(lines[:i] + lines[i + 1:]), True
+    return text, False
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     report = None
@@ -498,12 +516,20 @@ def main():
     cand, csids, clogs = run_side(rootfs, "candidate", binary)
     ndiff = 0
     details = []
+    pending_seen = False
+
+    def candidate(sid, k):
+        nonlocal pending_seen
+        text, seen = accept_reload_pending(sid, normalize(sid, cand.get(k, b""), csids))
+        pending_seen |= seen and k.endswith(".out")
+        return text
+
     for st in STEPS:
         sid = st[0]
         same = True
         for ext in ("rc", "out", "err"):
             k = "%s.%s" % (sid, ext)
-            if k not in orig or k not in cand or normalize(sid, orig[k], osids) != normalize(sid, cand[k], csids):
+            if k not in orig or k not in cand or normalize(sid, orig[k], osids) != candidate(sid, k):
                 same = False
         if same:
             print("OK   %s" % sid)
@@ -513,12 +539,15 @@ def main():
         for ext in ("rc", "out", "err"):
             k = "%s.%s" % (sid, ext)
             o = normalize(sid, orig.get(k, b""), osids)
-            c = normalize(sid, cand.get(k, b""), csids)
+            c = candidate(sid, k)
             if o != c:
                 print("   %s orig: %s" % (ext, o[:700]))
                 print("   %s cand: %s" % (ext, c[:700]))
         details.append(sid)
     n = len(STEPS)
+    if not pending_seen:
+        # The accepted difference no longer occurs: drop it here and in 0033.
+        print("STALE reload-pending: accepted by decision 0033 but never listed by the candidate")
     print("\n%d steps: %d identical, %d differ" % (n, n - ndiff, ndiff))
     if ndiff:
         for name, v in clogs.items():
@@ -528,9 +557,9 @@ def main():
             if v.strip() and name != "trace.txt":
                 print("[original %s]\n%s" % (name, v[-600:]))
     if report:
-        json.dump({"steps": n, "identical": n - ndiff, "differ": ndiff, "differing": details,
+        json.dump({"steps": n, "identical": n - ndiff, "differ": ndiff, "stale": not pending_seen, "differing": details,
                    "sids_captured": [len(osids), len(csids)]}, open(report, "w"), indent=2)
-    sys.exit(1 if ndiff else 0)
+    sys.exit(1 if ndiff or not pending_seen else 0)
 
 
 if __name__ == "__main__":
