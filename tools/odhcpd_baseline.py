@@ -576,9 +576,12 @@ writefile('/tmp/fixture.ready', 'ready'); run();
         pios = {p.get("prefix"): p for p in ra.get("decoded", {}).get("options", []) if p.get("type") == 3}
         self.expect("race_unsolicited_old_zero", pios.get("2001:db8:1::", {}).get("valid") == 0)
         self.expect("race_unsolicited_new_valid", pios.get("2001:db8:2::", {}).get("valid", 0) > 0)
+        # Both daemons count lifetimes in whole seconds. With 1 s preferred, a
+        # second tick between the address event and the Renew turned it into 0
+        # on either side at random; 2 s keeps it in {1, 2}, inside the jitter.
         for addr in ("2001:db8:2::1/64", ULA):
             run("ip", "-6", "addr", "replace", addr, "dev", "br-lan", "nodad",
-                "preferred_lft", "1", "valid_lft", "3")
+                "preferred_lft", "2", "valid_lft", "3")
         time.sleep(.1)
         short = self.dhcp("shortened_renew", 5, [(3, na), (25, pd)], server=self.server)
         self.expect("renew_shortened_valid", short.get("decoded", {}).get("type") == 7 and
