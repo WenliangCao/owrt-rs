@@ -165,6 +165,7 @@ impl Name {
 
     /// Narrow plain-question constructor: no pointers or trailing bytes.
     /// Validate first, then copy once into the existing bounded name scratch.
+    #[cfg(test)]
     pub(super) fn from_uncompressed_reusing(wire: &[u8], scratch: &mut Vec<u8>) -> Option<Self> {
         validate_uncompressed_name(wire).ok()?;
         scratch.clear();

@@ -121,6 +121,37 @@ unsafe extern "C" fn fe_os_tx_map_skb(
     true
 }
 #[unsafe(no_mangle)]
+unsafe extern "C" fn fe_os_tx_map_linear(eth: Ptr, skb: Ptr, len: u32) -> TxMap {
+    assert!(skb == FRAME && len == 64);
+    let f = unsafe { fake(eth) };
+    f.maps += 1;
+    if f.fail_map {
+        return TxMap { addr: 0, ok: 0 };
+    }
+    TxMap {
+        addr: 0x8000,
+        ok: 1,
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fe_os_tx_linear_commit(
+    eth: Ptr,
+    ndev: Ptr,
+    skb: Ptr,
+    queue: u32,
+    len: u32,
+    next_desc: Ptr,
+    next_phys: u32,
+    ctx_reg: u32,
+) -> bool {
+    assert!(!ndev.is_null() && skb == FRAME && queue == 1 && len == 64);
+    let f = unsafe { fake(eth) };
+    f.next = next_desc;
+    f.published += 1;
+    f.doorbells.push((next_phys, ctx_reg));
+    true
+}
+#[unsafe(no_mangle)]
 unsafe extern "C" fn fe_os_tx_return_skb(_: Ptr, _: bool) {
     std::process::abort()
 }
@@ -294,4 +325,57 @@ fn only_single_linear_qdma_packet_uses_specialization() {
     assert!(linear_eligible(Packet { head: 16, ..p }, &ring));
     ring.qdma = 0;
     assert!(!linear_eligible(p, &ring));
+}
+
+#[test]
+fn single_linear_begin_publish_has_no_partial_dma_state() {
+    for mode in 0..4 {
+        let (mut f, ring) = Fake::build(true);
+        let eth = f.ptr();
+        let b = TxBegin {
+            eth,
+            base: ring.base,
+            buffers: ring.buffers,
+            next_free: f.next,
+            last_free: f.last,
+            physical: ring.physical as u32,
+            size: ring.size,
+            max_len: ring.max_len,
+            ctx: ring.ctx,
+            queue: 1,
+            head: 64,
+            len: 64,
+            flags: 128 | CSUM,
+            shift: ring.shift as u16,
+            len_shift: ring.len_shift as u16,
+            version: ring.version as u8,
+            mac: 0,
+            bits: BEGIN_LINEAR,
+            pad: 0,
+        };
+        match mode {
+            0 => f.desc[1] = BASE + 1,
+            1 => f.desc[1] = BASE,
+            2 => f.fail_map = true,
+            _ => (),
+        }
+        let before = f.desc;
+        // SAFETY: exactly one live fake skb and an exclusively borrowed initialized ring.
+        let result = unsafe { submit_linear_begin(FRAME, eth, &b) };
+        if mode < 3 {
+            assert!(result.is_none());
+            assert_eq!(f.maps, u32::from(mode == 2));
+            assert_eq!(f.published, 0);
+            assert!(f.doorbells.is_empty() && f.unmaps.is_empty());
+            assert_eq!(f.desc, before);
+            assert!(f.buf.iter().all(|s| s.data.is_null() && s.length == [0; 2]));
+        } else {
+            assert_eq!(result, Some(true));
+            assert_eq!(f.maps, 1);
+            assert_eq!(f.published, 1);
+            assert_eq!(f.buf[0].data, FRAME);
+            assert_eq!(f.buf[0].length, [64, 0]);
+            assert_eq!(f.doorbells, [(BASE + 32, 0x11)]);
+        }
+    }
 }

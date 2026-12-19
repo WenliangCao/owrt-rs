@@ -4,20 +4,52 @@ use crate::ip::{self, Mask};
 use crate::parse::Fw4;
 use crate::state::*;
 use crate::val::Num;
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
+fn is_plain_token(s: &str) -> bool {
+    // /^([0-9A-Fa-f:.\/-]+)( \. [0-9A-Fa-f:.\/-]+)*$/
+    s.split(" . ").all(|t| {
+        !t.is_empty()
+            && t.bytes()
+                .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.' | b'/' | b'-'))
+    })
+}
+
+pub fn write_quoted(out: &mut String, s: &str, force: bool) {
+    if force || !is_plain_token(s) {
+        out.push('"');
+        if !s.as_bytes().contains(&b'"') {
+            out.push_str(s);
+        } else {
+            for ch in s.chars() {
+                out.push(if ch == '"' { '\'' } else { ch });
+            }
+        }
+        out.push('"');
+    } else {
+        out.push_str(s);
+    }
+}
+
+pub fn write_quoted_prefix(out: &mut String, prefix: &str, suffix: &str) {
+    out.push('"');
+    for part in [prefix, suffix] {
+        if !part.as_bytes().contains(&b'"') {
+            out.push_str(part);
+        } else {
+            for ch in part.chars() {
+                out.push(if ch == '"' { '\'' } else { ch });
+            }
+        }
+    }
+    out.push('"');
+}
 
 pub fn quote(s: &str, force: bool) -> String {
-    // /^([0-9A-Fa-f:.\/-]+)( \. [0-9A-Fa-f:.\/-]+)*$/
-    let plain = |t: &str| {
-        !t.is_empty()
-            && t.chars()
-                .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.' | '/' | '-'))
-    };
-    let matches = s.split(" . ").all(plain);
-    if force || !matches {
-        format!("\"{}\"", s.replace('"', "'"))
-    } else {
-        s.to_owned()
-    }
+    let mut out = String::with_capacity(s.len() + 2);
+    write_quoted(&mut out, s, force);
+    out
 }
 
 fn opt_str<T: ToString>(v: Option<T>) -> String {
@@ -63,32 +95,94 @@ pub fn port(p: &Port) -> String {
     }
 }
 
-pub fn set(v: &[String], force: bool) -> String {
+pub fn write_set(out: &mut String, v: &[String], force: bool) {
+    // Fast path for the dominant 0- and 1-element sets (zero allocations).
+    match v {
+        [] => {
+            out.push_str("{  }");
+            return;
+        }
+        [only] => {
+            if force {
+                out.push_str("{ ");
+                write_quoted(out, only, false);
+                out.push_str(" }");
+            } else {
+                write_quoted(out, only, false);
+            }
+            return;
+        }
+        _ => {}
+    }
     // first occurrence of each item, in order (ucode `uniq`)
-    let mut seen: Vec<&String> = Vec::with_capacity(v.len());
+    let mut seen: Vec<&str> = Vec::with_capacity(v.len());
     for item in v {
+        let s = item.as_str();
+        if !seen.contains(&s) {
+            seen.push(s);
+        }
+    }
+    if force || seen.len() != 1 {
+        out.push_str("{ ");
+        for (i, item) in seen.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            write_quoted(out, item, false);
+        }
+        out.push_str(" }");
+    } else {
+        write_quoted(out, seen[0], false);
+    }
+}
+
+pub fn set(v: &[String], force: bool) -> String {
+    let mut out = String::new();
+    write_set(&mut out, v, force);
+    out
+}
+
+pub fn write_set_i64(out: &mut String, v: &[i64], force: bool) {
+    match v {
+        [] => {
+            out.push_str("{  }");
+            return;
+        }
+        [only] => {
+            if force {
+                let _ = write!(out, "{{ {only} }}");
+            } else {
+                let _ = write!(out, "{only}");
+            }
+            return;
+        }
+        _ => {}
+    }
+    let mut seen: Vec<i64> = Vec::with_capacity(v.len());
+    for &item in v {
         if !seen.contains(&item) {
             seen.push(item);
         }
     }
     if force || seen.len() != 1 {
-        let mut out = String::from("{ ");
+        out.push_str("{ ");
         for (i, item) in seen.iter().enumerate() {
             if i > 0 {
                 out.push_str(", ");
             }
-            out.push_str(&quote(item, false));
+            let _ = write!(out, "{item}");
         }
         out.push_str(" }");
-        out
     } else {
-        quote(seen[0], false)
+        let _ = write!(out, "{}", seen[0]);
     }
 }
 
+#[allow(dead_code)]
 pub fn set_i64(v: &[i64], force: bool) -> String {
-    let strs: Vec<String> = v.iter().map(|n| n.to_string()).collect();
-    set(&strs, force)
+    let mut out = String::new();
+    write_set_i64(&mut out, v, force);
+    out
 }
 
 pub fn concat(v: &[String]) -> String {
@@ -104,24 +198,42 @@ pub fn ipproto(family: i64) -> &'static str {
     }
 }
 
-pub fn nfproto(family: i64, human: bool) -> String {
+pub fn nfproto(family: i64, human: bool) -> &'static str {
     match family {
-        4 => if human { "IPv4" } else { "ipv4" }.into(),
-        6 => if human { "IPv6" } else { "ipv6" }.into(),
-        _ => if human { "IPv4/IPv6" } else { "" }.into(),
+        4 => {
+            if human {
+                "IPv4"
+            } else {
+                "ipv4"
+            }
+        }
+        6 => {
+            if human {
+                "IPv6"
+            } else {
+                "ipv6"
+            }
+        }
+        _ => {
+            if human {
+                "IPv4/IPv6"
+            } else {
+                ""
+            }
+        }
     }
 }
 
 /// `fw4.l4proto(family, proto)`: matches `fw4.uc` / `rule.uc` / `redirect.uc`,
 /// which never read `proto.invert` (and `NO_INVERT` only checks scalar options).
-pub fn l4proto(family: i64, proto: &Proto) -> String {
+pub fn l4proto<'a>(family: i64, proto: &'a Proto) -> Cow<'a, str> {
     match proto.name() {
-        "icmp" => match family {
-            0 => set(&["icmp".into(), "ipv6-icmp".into()], false),
-            6 => "ipv6-icmp".into(),
-            _ => "icmp".into(),
-        },
-        other => other.to_owned(),
+        "icmp" => Cow::Borrowed(match family {
+            0 => "{ \"icmp\", \"ipv6-icmp\" }",
+            6 => "ipv6-icmp",
+            _ => "icmp",
+        }),
+        other => Cow::Borrowed(other),
     }
 }
 
@@ -151,12 +263,17 @@ pub fn num(n: Num) -> String {
 
 impl Fw4 {
     pub fn is_loopback_dev(&self, dev: &str) -> bool {
+        if let Some(cached) = self.inputs.is_loopback_cached(dev) {
+            return cached;
+        }
         let flags = self.inputs.readfile(&format!("/sys/class/net/{dev}/flags"));
         let n = match flags {
             Some(s) => crate::val::parse_num_str(&s),
             None => Num::Int(0),
         };
-        (n.as_i64() & 0x8) != 0
+        let is_lo = (n.as_i64() & 0x8) != 0;
+        self.inputs.cache_loopback(dev, is_lo);
+        is_lo
     }
 
     pub fn is_loopback_addr(&self, addr: &str) -> bool {
@@ -319,15 +436,20 @@ impl Fw4 {
                 out.push_str("\t\telements = {\n");
                 first = false;
             }
-            out.push_str(&format!("\t\t\t{},\n", entry.join(" . ")));
+            out.push_str("\t\t\t");
+            for (i, part) in entry.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(" . ");
+                }
+                out.push_str(part);
+            }
+            out.push_str(",\n");
         };
         for e in &set.entries {
             printer(e, out);
         }
         if set.loadfile.is_some() {
-            let mut buf = String::new();
-            self.parse_setfile(set, &mut |e| printer(e, &mut buf));
-            out.push_str(&buf);
+            self.parse_setfile(set, &mut |e| printer(e, out));
         }
         if !first {
             out.push_str("\t\t}\n");

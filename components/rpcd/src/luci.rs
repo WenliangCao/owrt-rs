@@ -49,14 +49,14 @@ pub fn signature() -> Vec<(&'static str, Vec<(&'static str, MsgType)>)> {
 fn s(v: &str) -> Json {
     Json::Str(v.to_owned())
 }
-fn obj(items: Vec<(&str, Json)>) -> Json {
+fn obj<'a>(items: impl IntoIterator<Item = (&'a str, Json)>) -> Json {
     Json::Object(items.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 fn result(v: Json) -> Json {
-    obj(vec![("result", v)])
+    obj([("result", v)])
 }
 fn error(msg: &str) -> Json {
-    obj(vec![("error", s(msg))])
+    obj([("error", s(msg))])
 }
 fn readfile(path: &str) -> Option<String> {
     util::read_lossy(path).ok()
@@ -466,7 +466,7 @@ fn process_list() -> Vec<Json> {
         if command == "/bin/busybox top -bn1" {
             continue;
         }
-        list.push(obj(vec![
+        list.push(obj([
             ("PID", s(pid)),
             ("PPID", s(ppid)),
             ("USER", Json::Str(user)),
@@ -485,16 +485,16 @@ fn process_list() -> Vec<Json> {
 #[cfg(not(feature = "native-luci-data"))]
 fn get_version() -> Result<Json, i32> {
     let text = readfile("/usr/share/ucode/luci/version.uc").unwrap_or_default();
-    let grab = |key: &str| -> Json {
-        let Some(i) = text.find(&format!("{key} = '")) else {
+    let grab = |needle: &str| -> Json {
+        let Some(i) = text.find(needle) else {
             return Json::Null;
         };
-        let rest = &text[i + key.len() + 4..];
+        let rest = &text[i + needle.len()..];
         rest.find('\'').map(|e| s(&rest[..e])).unwrap_or(Json::Null)
     };
-    Ok(obj(vec![
-        ("revision", grab("revision")),
-        ("branch", grab("branch")),
+    Ok(obj([
+        ("revision", grab("revision = '")),
+        ("branch", grab("branch = '")),
     ]))
 }
 
@@ -1348,25 +1348,25 @@ fn get_odhcp6c_stats(ctx: &Ctx) -> Result<Json, i32> {
 /// Dispatch one `luci` method (raw blobmsg payload for validation).
 pub fn call(ctx: &Ctx, method: &str, raw: &[u8]) -> Result<Option<Json>, i32> {
     validate(method, raw)?;
-    let args = fields_to_json(raw).map_err(|_| status::INVALID_ARGUMENT)?;
+    let parse_args = || fields_to_json(raw).map_err(|_| status::INVALID_ARGUMENT);
     let out = match method {
         "getVersion" => get_version()?,
-        "getInitList" => get_init_list(&args),
-        "setInitAction" => set_init_action(&args),
+        "getInitList" => get_init_list(&parse_args()?),
+        "setInitAction" => set_init_action(&parse_args()?),
         "getUnixtime" => result(Json::Int(now())),
-        "setLocaltime" => set_localtime(&args),
+        "setLocaltime" => set_localtime(&parse_args()?),
         "getTimezones" => get_timezones()?,
         "getLEDs" => get_leds(),
         "getUSBDevices" => get_usb_devices(),
         "getConntrackHelpers" => get_conntrack_helpers(),
         "getFeatures" => get_features(),
-        "getSwconfigFeatures" => get_swconfig_features(&args),
-        "getSwconfigPortState" => get_swconfig_port_state(&args),
-        "setPassword" => set_password(BUSYBOX, &args),
+        "getSwconfigFeatures" => get_swconfig_features(&parse_args()?),
+        "getSwconfigPortState" => get_swconfig_port_state(&parse_args()?),
+        "setPassword" => set_password(BUSYBOX, &parse_args()?),
         "getBlockDevices" => get_block_devices(),
         "setBlockDetect" => set_block_detect(),
         "getMountPoints" => get_mount_points(),
-        "getRealtimeStats" => get_realtime_stats(&args),
+        "getRealtimeStats" => get_realtime_stats(&parse_args()?),
         "getConntrackList" => result(Json::Array(conntrack_list())),
         "getProcessList" => result(Json::Array(process_list())),
         "getBuiltinEthernetPorts" => get_builtin_ethernet_ports(),

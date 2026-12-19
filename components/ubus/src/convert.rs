@@ -64,7 +64,26 @@ fn append_container(
             t if t == MsgType::String as u32 => {
                 crate::json::write_string(out, field.as_bytes().unwrap_or(b""))
             }
-            _ => field_to_json_at(&field, depth)?.append_to(out),
+            t if t == MsgType::Int8 as u32 => {
+                out.extend_from_slice(if field.as_bool().unwrap_or(false) {
+                    b"true"
+                } else {
+                    b"false"
+                });
+            }
+            t if t == MsgType::Int16 as u32 => {
+                crate::json::append_int(out, field.as_u32().unwrap_or(0) as u16 as i16 as i64);
+            }
+            t if t == MsgType::Int32 as u32 => {
+                crate::json::append_int(out, field.as_u32().unwrap_or(0) as i32 as i64);
+            }
+            t if t == MsgType::Int64 as u32 => {
+                crate::json::append_int(out, field.as_u64().unwrap_or(0) as i64);
+            }
+            t if t == MsgType::Double as u32 => {
+                crate::json::append_double(out, field.as_f64().unwrap_or(0.0));
+            }
+            _ => out.extend_from_slice(b"null"),
         }
     }
     out.push(if object { b'}' } else { b']' });
@@ -151,14 +170,41 @@ pub fn json_to_fields(b: &mut BlobBuf, name: &str, value: &Json) {
     }
 }
 
+fn estimated_field_len(name_len: usize, value: &Json) -> usize {
+    let header = 4 + ((2 + name_len + 1 + 3) & !3);
+    let body = match value {
+        Json::Null => 0,
+        Json::Bool(_) => 4,
+        Json::Int(v) => {
+            if (i32::MIN as i64..=i32::MAX as i64).contains(v) {
+                4
+            } else {
+                8
+            }
+        }
+        Json::Float(_) => 8,
+        Json::Str(s) => (s.len() + 1 + 3) & !3,
+        Json::Bytes(s) => (s.len() + 1 + 3) & !3,
+        Json::Array(items) => items.iter().map(|v| estimated_field_len(0, v)).sum(),
+        Json::Object(items) => items
+            .iter()
+            .map(|(k, v)| estimated_field_len(k.len(), v))
+            .sum(),
+    };
+    header + body
+}
+
 /// Convert a JSON object into a blobmsg payload (top-level fields only;
 /// non-objects produce an empty payload).
 pub fn object_to_payload(value: &Json) -> Vec<u8> {
     let Json::Object(items) = value else {
         return Vec::new();
     };
-    // A four-byte head plus at least one attr and one name word per field.
-    let mut b = BlobBuf::with_capacity(4 + 8 * items.len());
+    let cap: usize = 4 + items
+        .iter()
+        .map(|(k, v)| estimated_field_len(k.len(), v))
+        .sum::<usize>();
+    let mut b = BlobBuf::with_capacity(cap);
     for (k, v) in items {
         json_to_fields(&mut b, k, v);
     }

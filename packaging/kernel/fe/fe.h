@@ -39,6 +39,16 @@
 #define RX_DESC_OFS(eth, i) ((i) << (eth)->soc->rx.desc_shift)
 #define TX_DESC_OFS(eth, i) ((i) << (eth)->soc->tx.desc_shift)
 
+static inline void fe_w32(struct mtk_eth *eth, u32 val, unsigned int reg)
+{
+	__raw_writel(val, eth->base + reg);
+}
+
+static inline u32 fe_r32(struct mtk_eth *eth, unsigned int reg)
+{
+	return __raw_readl(eth->base + reg);
+}
+
 /* Only release paths call this. WED observes the requested device even
  * during quarantine. All outstanding mappings still belong to the old one.
  */

@@ -116,18 +116,21 @@ impl Request {
 }
 
 fn lower_header_name(name: &str) -> Cow<'static, str> {
-    // Common protocol names are immutable. Share them between requests;
-    // unknown extension headers retain the same ASCII lowercase behavior.
-    // Dispatch on length first so a typical head compares each name against
-    // at most two candidates instead of the whole table.
+    // Common protocol and browser/LuCI header names are immutable. Share them
+    // between requests; unknown extension headers retain the same ASCII
+    // lowercase behavior. Dispatch on length first so each name checks only a
+    // tiny candidate bucket.
     let candidates: &[&'static str] = match name.len() {
         4 => &["host"],
-        6 => &["expect", "accept"],
+        6 => &["accept", "cookie", "expect", "origin", "pragma"],
+        7 => &["referer"],
         10 => &["connection", "user-agent"],
         12 => &["content-type"],
-        13 => &["authorization"],
+        13 => &["authorization", "cache-control", "if-none-match"],
         14 => &["content-length"],
-        17 => &["transfer-encoding"],
+        15 => &["accept-encoding", "accept-language"],
+        16 => &["x-requested-with"],
+        17 => &["transfer-encoding", "if-modified-since"],
         _ => &[],
     };
     for &known in candidates {
@@ -143,25 +146,37 @@ const MAX_HEAD_LINE: usize = 4096;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADER_FIELDS: usize = 100;
 
+const HEADER_TOKEN: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let b = i as u8;
+        table[i] = b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'!' | b'#'
+                    | b'$'
+                    | b'%'
+                    | b'&'
+                    | b'\''
+                    | b'*'
+                    | b'+'
+                    | b'-'
+                    | b'.'
+                    | b'^'
+                    | b'_'
+                    | b'`'
+                    | b'|'
+                    | b'~'
+            );
+        i += 1;
+    }
+    table
+};
+
+#[inline]
 fn is_header_token(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(
-            byte,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'&'
-                | b'\''
-                | b'*'
-                | b'+'
-                | b'-'
-                | b'.'
-                | b'^'
-                | b'_'
-                | b'`'
-                | b'|'
-                | b'~'
-        )
+    HEADER_TOKEN[byte as usize]
 }
 
 pub enum ParseOutcome {
@@ -533,6 +548,7 @@ struct WorkerHead<'a, R> {
     reader: &'a mut BufReader<R>,
     raw: &'a mut Vec<u8>,
     deadline: Option<&'a HeadDeadline>,
+    checked_buffered: bool,
 }
 
 impl<R: Read> HeadLines for WorkerHead<'_, R> {
@@ -548,10 +564,13 @@ impl<R: Read> HeadLines for WorkerHead<'_, R> {
                 if reader.buffer().is_empty() {
                     // Only fill_buf on an empty buffer can read the transport.
                     deadline.arm(first_byte)?;
-                } else {
+                    self.checked_buffered = true;
+                } else if !self.checked_buffered {
                     // Buffered or pipelined input must still obey the same
-                    // whole-head deadline; it just needs no socket option.
+                    // whole-head deadline; check once per buffered batch rather
+                    // than calling clock_gettime on every header line.
                     deadline.remaining()?;
+                    self.checked_buffered = true;
                 }
             }
             let mut chunk = match reader.fill_buf() {
@@ -743,6 +762,7 @@ impl HeadBuffer {
             reader,
             raw: &mut self.line,
             deadline,
+            checked_buffered: false,
         };
         read_request_into(&mut lines, keepalive, &mut self.spare)
     }
@@ -791,8 +811,8 @@ impl HeadBuffer {
     }
 }
 
-fn read_request_into(
-    reader: &mut dyn HeadLines,
+fn read_request_into<H: HeadLines>(
+    reader: &mut H,
     keepalive: bool,
     spare: &mut Option<Request>,
 ) -> io::Result<ParseOutcome> {
@@ -1113,6 +1133,13 @@ impl<'a, T: Read + Write> Out<'a, T> {
     /// Push until the window is empty. The budget covers the whole drain, not
     /// one write, so many small partial writes cannot extend it.
     fn drain_blocking(&mut self) -> io::Result<()> {
+        if self.pending() == 0 {
+            return Ok(());
+        }
+        self.drain_ready()?;
+        if self.pending() == 0 {
+            return Ok(());
+        }
         let deadline = Instant::now()
             .checked_add(self.timeout)
             .unwrap_or_else(|| Instant::now() + Duration::from_secs(86_400 * 365));
@@ -1616,24 +1643,55 @@ impl<'a, W: Write> Response<'a, W> {
         let code = code.into();
         self.code = code;
         self.chunked = self.use_chunked();
-        let conn = if self.connection_close {
-            "Connection: close"
+        let conn: &[u8] = if self.connection_close {
+            b"Connection: close\r\n"
         } else {
-            "Connection: Keep-Alive"
+            b"Connection: Keep-Alive\r\n"
         };
-        let enc = if self.chunked {
-            "Transfer-Encoding: chunked\r\n"
+        let enc: &[u8] = if self.chunked {
+            b"Transfer-Encoding: chunked\r\n"
         } else {
-            ""
+            b""
         };
+        // Fast stack assembly for common status lines (all standard summaries).
+        if (0..=999).contains(&code) && summary.len() <= 64 {
+            let mut buf = [0u8; 200];
+            let mut n = 0usize;
+            let ver = self.version.name().as_bytes();
+            buf[n..n + ver.len()].copy_from_slice(ver);
+            n += ver.len();
+            buf[n] = b' ';
+            buf[n + 1] = b'0' + ((code / 100) as u8);
+            buf[n + 2] = b'0' + (((code / 10) % 10) as u8);
+            buf[n + 3] = b'0' + ((code % 10) as u8);
+            buf[n + 4] = b' ';
+            n += 5;
+            buf[n..n + summary.len()].copy_from_slice(summary.as_bytes());
+            n += summary.len();
+            buf[n..n + 2].copy_from_slice(b"\r\n");
+            n += 2;
+            buf[n..n + conn.len()].copy_from_slice(conn);
+            n += conn.len();
+            buf[n..n + enc.len()].copy_from_slice(enc);
+            n += enc.len();
+            if !self.connection_close {
+                let prefix = b"Keep-Alive: timeout=";
+                buf[n..n + prefix.len()].copy_from_slice(prefix);
+                n += prefix.len();
+                n += write_u64_dec(&mut buf[n..], u64::from(self.keepalive_timeout));
+                buf[n..n + 2].copy_from_slice(b"\r\n");
+                n += 2;
+            }
+            return self.out.write_all(&buf[..n]);
+        }
         write!(
             self.out,
-            "{} {:03} {}\r\n{}\r\n{}",
+            "{} {:03} {}\r\n{}{}",
             self.version.name(),
             code,
             summary,
-            conn,
-            enc
+            std::str::from_utf8(conn).unwrap_or(""),
+            std::str::from_utf8(enc).unwrap_or(""),
         )?;
         if !self.connection_close {
             write!(
@@ -1643,6 +1701,71 @@ impl<'a, W: Write> Response<'a, W> {
             )?;
         }
         Ok(())
+    }
+
+    /// Write a complete static 200 OK header block in one contiguous buffer write,
+    /// avoiding repeated `core::fmt` dispatch and small `Out::write` calls.
+    pub fn write_static_ok_headers(
+        &mut self,
+        ino: u64,
+        size: u64,
+        mtime: i64,
+        now: i64,
+        mime: &str,
+    ) -> io::Result<()> {
+        self.code = 200;
+        self.chunked = self.use_chunked();
+        if let (Some(lm), Some(dt)) = (format_http_date_cached(mtime), format_http_date_cached(now))
+        {
+            if !self.chunked && mime.len() <= 96 {
+                let mut buf = [0u8; 448];
+                let mut n = 0usize;
+                let push = |buf: &mut [u8], n: &mut usize, s: &[u8]| {
+                    buf[*n..*n + s.len()].copy_from_slice(s);
+                    *n += s.len();
+                };
+                push(&mut buf, &mut n, self.version.name().as_bytes());
+                if self.connection_close {
+                    push(
+                        &mut buf,
+                        &mut n,
+                        b" 200 OK\r\nConnection: close\r\nETag: \"",
+                    );
+                } else {
+                    push(
+                        &mut buf,
+                        &mut n,
+                        b" 200 OK\r\nConnection: Keep-Alive\r\nKeep-Alive: timeout=",
+                    );
+                    n += write_u64_dec(&mut buf[n..], u64::from(self.keepalive_timeout));
+                    push(&mut buf, &mut n, b"\r\nETag: \"");
+                }
+                n += write_u64_hex(&mut buf[n..], ino);
+                buf[n] = b'-';
+                n += 1;
+                n += write_u64_hex(&mut buf[n..], size);
+                buf[n] = b'-';
+                n += 1;
+                n += write_u64_hex(&mut buf[n..], mtime as u64);
+                push(&mut buf, &mut n, b"\"\r\nLast-Modified: ");
+                push(&mut buf, &mut n, &lm);
+                push(&mut buf, &mut n, b"\r\nDate: ");
+                push(&mut buf, &mut n, &dt);
+                push(&mut buf, &mut n, b"\r\nContent-Type: ");
+                push(&mut buf, &mut n, mime.as_bytes());
+                push(&mut buf, &mut n, b"\r\nContent-Length: ");
+                n += write_u64_dec(&mut buf[n..], size);
+                push(&mut buf, &mut n, b"\r\n\r\n");
+                return self.out.write_all(&buf[..n]);
+            }
+        }
+        self.status(200, "OK")?;
+        self.header("ETag", format_args!("\"{ino:x}-{size:x}-{mtime:x}\""))?;
+        self.header("Last-Modified", HttpDate(mtime))?;
+        self.header("Date", HttpDate(now))?;
+        self.header("Content-Type", mime)?;
+        self.header("Content-Length", size)?;
+        self.end_headers()
     }
 
     pub fn header(&mut self, name: &str, value: impl std::fmt::Display) -> io::Result<()> {
@@ -1732,6 +1855,50 @@ const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
+const DIGITS2: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+#[inline]
+fn write_u64_dec(dst: &mut [u8], mut v: u64) -> usize {
+    let mut tmp = [0u8; 20];
+    let mut end = tmp.len();
+    while v >= 100 {
+        let pair = ((v % 100) as usize) * 2;
+        end -= 2;
+        tmp[end] = DIGITS2[pair];
+        tmp[end + 1] = DIGITS2[pair + 1];
+        v /= 100;
+    }
+    if v < 10 {
+        end -= 1;
+        tmp[end] = b'0' + (v as u8);
+    } else {
+        let pair = (v as usize) * 2;
+        end -= 2;
+        tmp[end] = DIGITS2[pair];
+        tmp[end + 1] = DIGITS2[pair + 1];
+    }
+    let len = tmp.len() - end;
+    dst[..len].copy_from_slice(&tmp[end..]);
+    len
+}
+
+#[inline]
+fn write_u64_hex(dst: &mut [u8], mut v: u64) -> usize {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut tmp = [0u8; 16];
+    let mut end = tmp.len();
+    loop {
+        end -= 1;
+        tmp[end] = HEX[(v & 0xf) as usize];
+        v >>= 4;
+        if v == 0 {
+            break;
+        }
+    }
+    let len = tmp.len() - end;
+    dst[..len].copy_from_slice(&tmp[end..]);
+    len
+}
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
@@ -1746,8 +1913,76 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+#[inline]
+fn format_http_date_bytes(unix: i64) -> Option<[u8; 29]> {
+    let days = unix.div_euclid(86_400);
+    let secs = unix.rem_euclid(86_400) as usize;
+    let (y, m, d) = civil_from_days(days);
+    if !(0..=9999).contains(&y) {
+        return None;
+    }
+    let y = y as usize;
+    let weekday = (days + 4).rem_euclid(7) as usize;
+    let hh = secs / 3600;
+    let mm = (secs % 3600) / 60;
+    let ss = secs % 60;
+    let day = DAYS[weekday].as_bytes();
+    let mon = MONTHS[(m - 1) as usize].as_bytes();
+    let mut out = [0u8; 29];
+    out[0..3].copy_from_slice(day);
+    out[3] = b',';
+    out[4] = b' ';
+    let dp = (d as usize) * 2;
+    out[5] = DIGITS2[dp];
+    out[6] = DIGITS2[dp + 1];
+    out[7] = b' ';
+    out[8..11].copy_from_slice(mon);
+    out[11] = b' ';
+    let yh = (y / 100) * 2;
+    let yl = (y % 100) * 2;
+    out[12] = DIGITS2[yh];
+    out[13] = DIGITS2[yh + 1];
+    out[14] = DIGITS2[yl];
+    out[15] = DIGITS2[yl + 1];
+    out[16] = b' ';
+    let hp = hh * 2;
+    let mp = mm * 2;
+    let sp = ss * 2;
+    out[17] = DIGITS2[hp];
+    out[18] = DIGITS2[hp + 1];
+    out[19] = b':';
+    out[20] = DIGITS2[mp];
+    out[21] = DIGITS2[mp + 1];
+    out[22] = b':';
+    out[23] = DIGITS2[sp];
+    out[24] = DIGITS2[sp + 1];
+    out[25..29].copy_from_slice(b" GMT");
+    Some(out)
+}
+
+#[inline]
+fn format_http_date_cached(unix: i64) -> Option<[u8; 29]> {
+    thread_local! {
+        static CACHE: Cell<(i64, [u8; 29], bool)> = const { Cell::new((0, [0u8; 29], false)) };
+    }
+    CACHE.with(|cell| {
+        let (cached_ts, cached_buf, valid) = cell.get();
+        if valid && cached_ts == unix {
+            return Some(cached_buf);
+        }
+        let formatted = format_http_date_bytes(unix)?;
+        cell.set((unix, formatted, true));
+        Some(formatted)
+    })
+}
+
 /// RFC 1123 date, e.g. `Mon, 29 Jun 2026 12:59:20 GMT`.
 pub fn http_date(unix: i64) -> String {
+    if let Some(bytes) = format_http_date_cached(unix) {
+        let mut s = String::with_capacity(29);
+        s.push_str(std::str::from_utf8(&bytes).unwrap_or(""));
+        return s;
+    }
     HttpDate(unix).to_string()
 }
 
@@ -1756,6 +1991,9 @@ pub struct HttpDate(pub i64);
 
 impl std::fmt::Display for HttpDate {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(bytes) = format_http_date_cached(self.0) {
+            return out.write_str(std::str::from_utf8(&bytes).unwrap_or(""));
+        }
         let days = self.0.div_euclid(86_400);
         let secs = self.0.rem_euclid(86_400);
         let (y, m, d) = civil_from_days(days);

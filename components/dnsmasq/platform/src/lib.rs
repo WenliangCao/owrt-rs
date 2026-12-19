@@ -28,6 +28,7 @@ type SockLen = c_uint;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct IoVec {
     pub base: *mut u8,
     pub len: usize,
@@ -40,6 +41,7 @@ struct IoVec {
 /// i32::MAX to the musl boundary.
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct MsgHdr {
     pub name: *mut u8,
     pub namelen: SockLen,
@@ -48,6 +50,15 @@ struct MsgHdr {
     pub control: *mut u8,
     pub controllen: usize,
     pub flags: c_int,
+}
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MMsgHdr {
+    pub msg_hdr: MsgHdr,
+    pub msg_len: c_uint,
+    pub _pad: c_uint,
 }
 
 #[cfg(target_os = "linux")]
@@ -70,6 +81,34 @@ unsafe extern "C" {
     fn sendmsg(fd: c_int, message: *const MsgHdr, flags: c_int) -> isize;
     #[cfg(target_pointer_width = "64")]
     fn recvmsg(fd: c_int, message: *mut MsgHdr, flags: c_int) -> isize;
+    #[cfg(target_pointer_width = "64")]
+    fn recvmmsg(
+        fd: c_int,
+        msgvec: *mut MMsgHdr,
+        vlen: c_uint,
+        flags: c_int,
+        timeout: *mut c_void,
+    ) -> c_int;
+    #[cfg(target_pointer_width = "64")]
+    fn sendmmsg(fd: c_int, msgvec: *mut MMsgHdr, vlen: c_uint, flags: c_int) -> c_int;
+    #[cfg(target_pointer_width = "64")]
+    fn sendto(
+        fd: c_int,
+        buf: *const c_void,
+        len: usize,
+        flags: c_int,
+        addr: *const u8,
+        addrlen: SockLen,
+    ) -> isize;
+    #[cfg(target_pointer_width = "64")]
+    fn recvfrom(
+        fd: c_int,
+        buf: *mut c_void,
+        len: usize,
+        flags: c_int,
+        addr: *mut u8,
+        addrlen: *mut SockLen,
+    ) -> isize;
 }
 
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
@@ -83,6 +122,8 @@ mod tests {
         assert_eq!((size_of::<IoVec>(), align_of::<IoVec>()), (16, 8));
         assert_eq!(offset_of!(IoVec, len), 8);
         assert_eq!((size_of::<MsgHdr>(), align_of::<MsgHdr>()), (56, 8));
+        assert_eq!((size_of::<MMsgHdr>(), align_of::<MMsgHdr>()), (64, 8));
+        assert_eq!(offset_of!(MMsgHdr, msg_len), 56);
         assert_eq!(
             [
                 offset_of!(MsgHdr, name),

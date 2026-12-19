@@ -27,6 +27,8 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+pub type BatchSendItem<'a> = (&'a [u8], SocketAddr, Option<(IpAddr, u32)>);
+
 #[derive(Debug)]
 struct UnsupportedSocket(io::Error);
 impl std::fmt::Display for UnsupportedSocket {
@@ -451,6 +453,150 @@ impl DatagramSocket {
         self.set_broadcast(true)
     }
 
+    pub fn is_bound_ipv4(&self) -> bool {
+        self.bound_dns_ipv4.is_some()
+    }
+
+    /// Receive up to `count` (clamped to `datagram::MAX_BATCH`) datagrams in a
+    /// single non-blocking `recvmmsg` syscall. Each slot `i` occupies
+    /// `buffers[i * stride .. (i + 1) * stride]`; truncated/malformed entries
+    /// yield `None` in `out[i]` so the caller can preserve discard semantics.
+    pub fn receive_batch(
+        &self,
+        buffers: &mut [u8],
+        stride: usize,
+        count: usize,
+        out: &mut [Option<Datagram>; datagram::MAX_BATCH],
+    ) -> io::Result<usize> {
+        let count = count.min(datagram::MAX_BATCH);
+        let mut addrs = [AlignedBytes([0u8; 32]); datagram::MAX_BATCH];
+        let mut received = [datagram::Received {
+            len: 0,
+            address_len: 0,
+            control_len: 0,
+            flags: 0,
+        }; datagram::MAX_BATCH];
+        let mut controls = [AlignedBytes([0u8; 40]); datagram::MAX_BATCH];
+        let control_arg = if self.bound_dns_ipv4.is_some() {
+            None
+        } else {
+            Some(&mut controls[..count])
+        };
+        let n = datagram::receive_batch(
+            &self.socket,
+            buffers,
+            stride,
+            &mut addrs[..count],
+            control_arg,
+            &mut received[..count],
+            count,
+        )?;
+        for i in 0..n {
+            let rec = received[i];
+            if rec.flags & (MSG_TRUNC | MSG_CTRUNC) != 0 || rec.len > stride {
+                out[i] = None;
+                continue;
+            }
+            let mut addr = Address {
+                storage: addrs[i],
+                len: rec.address_len,
+            };
+            let Ok(peer) = addr.decode(rec.address_len) else {
+                out[i] = None;
+                continue;
+            };
+            if peer.port() == 0 {
+                out[i] = None;
+                continue;
+            }
+            let (destination, local_address, interface) = if let Some(address) = self.bound_dns_ipv4
+            {
+                let ip = IpAddr::V4(address);
+                (ip, ip, 0)
+            } else {
+                let bytes = &controls[i].0[..rec.control_len];
+                let Some(metadata) = packet_info(bytes, self.ipv6) else {
+                    out[i] = None;
+                    continue;
+                };
+                metadata
+            };
+            out[i] = Some(Datagram {
+                len: rec.len,
+                peer,
+                destination,
+                local_address,
+                interface,
+            });
+        }
+        Ok(n)
+    }
+
+    /// Send up to `datagram::MAX_BATCH` replies in a single `sendmmsg` syscall
+    /// (or a direct `sendto` when `items.len() == 1`).
+    pub fn send_batch(&self, items: &[BatchSendItem<'_>]) -> io::Result<()> {
+        let count = items.len().min(datagram::MAX_BATCH);
+        if count == 0 {
+            return Ok(());
+        }
+        if count == 1 {
+            let (bytes, peer, source) = items[0];
+            return self.send(bytes, peer, source);
+        }
+        let mut addrs = [AlignedBytes([0u8; 32]); datagram::MAX_BATCH];
+        let mut addr_lens = [0u32; datagram::MAX_BATCH];
+        let mut controls = [AlignedBytes([0u8; 40]); datagram::MAX_BATCH];
+        let mut control_lens = [0usize; datagram::MAX_BATCH];
+        for (i, &(_, peer, source)) in items[..count].iter().enumerate() {
+            if peer.is_ipv6() != self.ipv6 {
+                return Err(invalid("destination family mismatch"));
+            }
+            let address = Address::new(peer);
+            addrs[i] = address.storage;
+            addr_lens[i] = address.len;
+            if let Some((source, interface)) = source {
+                if source.is_ipv6() != self.ipv6 {
+                    return Err(invalid("source family mismatch"));
+                }
+                let b = &mut controls[i].0;
+                let (len, space, level, kind) = if self.ipv6 {
+                    (36usize, 40, IPPROTO_IPV6, IPV6_PKTINFO)
+                } else {
+                    (28, 32, IPPROTO_IP, IP_PKTINFO)
+                };
+                b[..8].copy_from_slice(&len.to_ne_bytes());
+                b[8..12].copy_from_slice(&level.to_ne_bytes());
+                b[12..16].copy_from_slice(&kind.to_ne_bytes());
+                match source {
+                    IpAddr::V4(v) => {
+                        b[16..20].copy_from_slice(&0u32.to_ne_bytes());
+                        b[20..24].copy_from_slice(&v.octets());
+                    }
+                    IpAddr::V6(v) => {
+                        b[16..32].copy_from_slice(&v.octets());
+                        b[32..36].copy_from_slice(&interface.to_ne_bytes());
+                    }
+                }
+                control_lens[i] = space;
+            }
+        }
+        let mut batch = [datagram::BatchSendItem {
+            packet: &[],
+            address: &addrs[0],
+            address_len: 0,
+            control: None,
+        }; datagram::MAX_BATCH];
+        for i in 0..count {
+            batch[i] = datagram::BatchSendItem {
+                packet: items[i].0,
+                address: &addrs[i],
+                address_len: addr_lens[i],
+                control: (control_lens[i] != 0).then_some((&controls[i], control_lens[i])),
+            };
+        }
+        datagram::send_batch(&self.socket, &batch[..count]).map(|_| ())
+    }
+
     /// Truncated datagrams/ancillary data and zero source ports are discarded.
     /// Only initialized `buffer[..len]` is returned for protocol processing.
     pub fn receive(&self, buffer: &mut [u8]) -> io::Result<Option<Datagram>> {
@@ -458,6 +604,25 @@ impl DatagramSocket {
             storage: AlignedBytes([0; 32]),
             len: 32,
         };
+        if let Some(address) = self.bound_dns_ipv4 {
+            let (len, address_len) =
+                datagram::receive_direct(&self.socket, buffer, &mut peer.storage, MSG_TRUNC)?;
+            if len > buffer.len() {
+                return Ok(None);
+            }
+            let peer = peer.decode(address_len)?;
+            if peer.port() == 0 {
+                return Ok(None);
+            }
+            let ip = IpAddr::V4(address);
+            return Ok(Some(Datagram {
+                len,
+                peer,
+                destination: ip,
+                local_address: ip,
+                interface: 0,
+            }));
+        }
         let mut control = AlignedBytes([0u8; 40]);
         let received = datagram::receive(&self.socket, buffer, &mut peer.storage, &mut control)?;
         if received.flags & (MSG_TRUNC | MSG_CTRUNC) != 0 || received.len > buffer.len() {
@@ -467,14 +632,9 @@ impl DatagramSocket {
         if peer.port() == 0 {
             return Ok(None);
         }
-        let (destination, local_address, interface) = if let Some(address) = self.bound_dns_ipv4 {
-            (IpAddr::V4(address), IpAddr::V4(address), 0)
-        } else {
-            let bytes = &control.0[..received.control_len];
-            let Some(metadata) = packet_info(bytes, self.ipv6) else {
-                return Ok(None);
-            };
-            metadata
+        let bytes = &control.0[..received.control_len];
+        let Some((destination, local_address, interface)) = packet_info(bytes, self.ipv6) else {
+            return Ok(None);
         };
         Ok(Some(Datagram {
             len: received.len,
@@ -559,12 +719,11 @@ impl DatagramSocket {
             return Err(invalid("destination family mismatch"));
         }
         let address = Address::new(peer);
-        let mut control = AlignedBytes([0u8; 40]);
-        let mut control_len = 0;
         if let Some((source, interface)) = source {
             if source.is_ipv6() != self.ipv6 {
                 return Err(invalid("source family mismatch"));
             }
+            let mut control = AlignedBytes([0u8; 40]);
             let b = &mut control.0;
             let (len, space, level, kind) = if self.ipv6 {
                 (36usize, 40, IPPROTO_IPV6, IPV6_PKTINFO)
@@ -584,17 +743,30 @@ impl DatagramSocket {
                     b[32..36].copy_from_slice(&interface.to_ne_bytes());
                 }
             }
-            control_len = space;
+            loop {
+                match datagram::send(
+                    &self.socket,
+                    bytes,
+                    &address.storage,
+                    address.len,
+                    &control,
+                    space,
+                ) {
+                    Ok(sent) if sent == bytes.len() => return Ok(()),
+                    Ok(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::WriteZero,
+                            "short datagram send",
+                        ))
+                    }
+                    Err(error)
+                        if retry_interrupted && error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(error) => return Err(error),
+                }
+            }
         }
         loop {
-            match datagram::send(
-                &self.socket,
-                bytes,
-                &address.storage,
-                address.len,
-                &control,
-                control_len,
-            ) {
+            match datagram::send_direct(&self.socket, bytes, &address.storage, address.len) {
                 Ok(sent) if sent == bytes.len() => return Ok(()),
                 Ok(_) => {
                     return Err(io::Error::new(

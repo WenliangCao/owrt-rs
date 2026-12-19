@@ -62,6 +62,22 @@ impl SlotIndices {
         }
     }
 
+    pub(super) fn insert_at(&mut self, index: usize, slot: usize) {
+        match self {
+            Self::Empty => *self = Self::One(slot),
+            Self::One(first) => {
+                *self = Self::Many(Arc::new(if index == 0 {
+                    vec![slot, *first]
+                } else {
+                    vec![*first, slot]
+                }));
+            }
+            Self::Many(slots) => {
+                Arc::make_mut(slots).insert(index, slot);
+            }
+        }
+    }
+
     pub(super) fn remove(&mut self, slot: usize) {
         let Some(position) = self.iter().position(|old| *old == slot) else {
             return;
@@ -117,6 +133,38 @@ impl SlotIndices {
         for (slot, id) in slots[first..write].iter_mut().zip(&matches[1..]) {
             *slot = id.slot;
         }
+    }
+
+    pub(super) fn rotate_slots(&mut self, matches: &[usize]) {
+        if matches.len() < 2 {
+            return;
+        }
+        let Self::Many(slots) = self else {
+            unreachable!("several matches require several indices")
+        };
+        let slots = Arc::make_mut(slots);
+        if matches.len() == slots.len() {
+            slots.rotate_left(1);
+            return;
+        }
+        let first = slots.iter().position(|&slot| slot == matches[0]).unwrap();
+        let mut write = slots.len();
+        let mut remaining = &matches[1..];
+        for read in (first..slots.len()).rev() {
+            if let Some((&matched, rest)) = remaining.split_last() {
+                if slots[read] == matched {
+                    remaining = rest;
+                    continue;
+                }
+            }
+            write -= 1;
+            slots[write] = slots[read];
+        }
+        debug_assert!(
+            remaining.is_empty(),
+            "matches retain the existing list order"
+        );
+        slots[first..write].copy_from_slice(&matches[1..]);
     }
 }
 

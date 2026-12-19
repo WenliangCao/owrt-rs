@@ -48,6 +48,8 @@ pub struct Acl {
     /// Sorted by key so the monotonic match-length scan is valid; equal keys
     /// keep insertion order, matching an avl tree with duplicates allowed.
     entries: Vec<AclEntry>,
+    /// Count of leading entries whose key is empty (global `*` rules).
+    empty_end: usize,
     pub seq: u32,
 }
 
@@ -58,7 +60,89 @@ pub struct Cred<'a> {
     pub extra_gid: &'a [u32],
 }
 
+/// Pre-narrowed ACL view for checking all methods of one object path.
+pub enum AccessMatcher<'a> {
+    AllowAll,
+    DenyAll,
+    Filtered {
+        global: &'a [AclEntry],
+        tail: &'a [AclEntry],
+        cred: &'a Cred<'a>,
+        obj: &'a [u8],
+    },
+}
+
+impl AccessMatcher<'_> {
+    #[inline]
+    pub fn allow_all(&self) -> bool {
+        matches!(self, Self::AllowAll)
+    }
+
+    #[inline]
+    pub fn allow_method(&self, method: &[u8]) -> bool {
+        let Self::Filtered {
+            global,
+            tail,
+            cred,
+            obj,
+        } = *self
+        else {
+            return matches!(self, Self::AllowAll);
+        };
+        let mut match_len = 0usize;
+        for e in global.iter().chain(tail.iter()) {
+            let Some(matches) = e.matches_path(obj, &mut match_len) else {
+                return false;
+            };
+            if matches && e.matches_cred(cred) {
+                if let Permission::Access(grant) = &e.grant {
+                    if grant.methods.iter().any(|name| {
+                        let name = crate::obj::cstr_bytes(name.as_bytes());
+                        name == b"*" || name == method
+                    }) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
 impl Acl {
+    /// Pre-compute the candidate ACL ranges for `obj` once so multi-method
+    /// object lookup doesn't repeat the binary search per method.
+    pub fn access_matcher<'a>(
+        &'a self,
+        cred: Option<&'a Cred<'a>>,
+        obj: &'a [u8],
+    ) -> AccessMatcher<'a> {
+        let Some(cred) = cred else {
+            return AccessMatcher::AllowAll;
+        };
+        if cred.uid == 0 {
+            return AccessMatcher::AllowAll;
+        }
+        if self.entries.is_empty() {
+            return AccessMatcher::DenyAll;
+        }
+        let tail = match obj.first() {
+            Some(&first) => {
+                let rest = &self.entries[self.empty_end..];
+                let start = rest.partition_point(|e| e.key[0] < first);
+                let end = start + rest[start..].partition_point(|e| e.key[0] == first);
+                &rest[start..end]
+            }
+            None => &[][..],
+        };
+        AccessMatcher::Filtered {
+            global: &self.entries[..self.empty_end],
+            tail,
+            cred,
+            obj,
+        }
+    }
+
     /// `ubusd_acl_check`: 0 means allowed. `None` for `cred` is the internal
     /// caller, which is always allowed. `None` for `obj` is an object without
     /// a path -- the event/acl/monitor system objects and anonymous subscriber
@@ -71,15 +155,14 @@ impl Acl {
             return true;
         }
         let Some(obj) = obj else { return true };
-        let mut match_len = 0usize;
-        for e in &self.entries {
-            let Some(matches) = e.matches_path(obj, &mut match_len) else {
-                break;
-            };
-            if !matches || !e.matches_cred(cred) {
-                continue;
+        if self.entries.is_empty() {
+            return false;
+        }
+        let check_entry = |e: &AclEntry| -> bool {
+            if !e.matches_cred(cred) {
+                return false;
             }
-            let ok = match (&e.grant, requested) {
+            match (&e.grant, requested) {
                 (Permission::Subscribe, AclType::Subscribe)
                 | (Permission::Publish, AclType::Publish)
                 | (Permission::Listen, AclType::Listen)
@@ -92,8 +175,30 @@ impl Acl {
                     })
                 }
                 _ => false,
+            }
+        };
+        let mut match_len = 0usize;
+        for e in &self.entries[..self.empty_end] {
+            let Some(matches) = e.matches_path(obj, &mut match_len) else {
+                return false;
             };
-            if ok {
+            if matches && check_entry(e) {
+                return true;
+            }
+        }
+        let Some(&first) = obj.first() else {
+            return false;
+        };
+        let rest = &self.entries[self.empty_end..];
+        let start = rest.partition_point(|e| e.key[0] < first);
+        for e in &rest[start..] {
+            if e.key[0] != first {
+                break;
+            }
+            let Some(matches) = e.matches_path(obj, &mut match_len) else {
+                break;
+            };
+            if matches && check_entry(e) {
                 return true;
             }
         }
@@ -104,8 +209,18 @@ impl Acl {
     /// of the `acl` object's `query` method.
     fn private_for<'a>(&'a self, path: &'a [u8]) -> impl Iterator<Item = (&'a AclEntry, &'a Json)> {
         let mut match_len = 0;
-        self.entries
+        let tail = match path.first() {
+            Some(&first) => {
+                let rest = &self.entries[self.empty_end..];
+                let start = rest.partition_point(|e| e.key[0] < first);
+                let end = start + rest[start..].partition_point(|e| e.key[0] == first);
+                &rest[start..end]
+            }
+            None => &[][..],
+        };
+        self.entries[..self.empty_end]
             .iter()
+            .chain(tail.iter())
             .filter_map(|e| {
                 let Permission::Access(grant) = &e.grant else {
                     return None;
@@ -158,6 +273,7 @@ impl Acl {
             }
         }
         entries.sort_by(|a, b| a.key.cmp(&b.key));
+        self.empty_end = entries.partition_point(|e| e.key.is_empty());
         self.entries = entries;
         self.seq = self.seq.wrapping_add(1);
         true
@@ -338,7 +454,12 @@ mod tests {
             );
         }
         entries.sort_by(|a, b| a.key.cmp(&b.key));
-        Acl { entries, seq: 13 }
+        let empty_end = entries.partition_point(|e| e.key.is_empty());
+        Acl {
+            entries,
+            empty_end,
+            seq: 13,
+        }
     }
 
     impl Acl {

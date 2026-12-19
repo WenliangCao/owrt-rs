@@ -88,14 +88,19 @@ struct InputStamp {
 }
 
 impl InputStamp {
+    fn same(&self) -> bool {
+        metadata(&self.path, false).ok() == Some(self.link)
+            && metadata(&self.path, true).ok() == Some(self.target)
+    }
+
     fn current(&self) -> bool {
-        let same = || {
-            metadata(&self.path, false).ok() == Some(self.link)
-                && metadata(&self.path, true).ok() == Some(self.target)
-        };
-        same()
-            && (!self.comments || fs::read(&self.path).is_ok_and(|b| comments_only(&b)))
-            && same()
+        if !self.same() {
+            return false;
+        }
+        if !self.comments {
+            return true;
+        }
+        fs::read(&self.path).is_ok_and(|b| comments_only(&b)) && self.same()
     }
 }
 
@@ -117,7 +122,7 @@ fn track(inputs: &mut Vec<InputStamp>, path: &Path, comments: bool) -> Option<()
         target: metadata(path, true).ok()?,
         comments,
     };
-    if !input.current() {
+    if comments && !(fs::read(path).is_ok_and(|b| comments_only(&b)) && input.same()) {
         return None;
     }
     inputs.push(input);
@@ -200,6 +205,12 @@ pub fn effective_rules(fw: &Fw4, ruleset: &str) -> Option<Eligible> {
     })
 }
 
+fn boot_id() -> Option<String> {
+    let raw = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
 fn without_unused_defines(ruleset: &str, names: &[String]) -> String {
     let unused: Vec<String> = names
         .iter()
@@ -208,10 +219,16 @@ fn without_unused_defines(ruleset: &str, names: &[String]) -> String {
         .filter(|name| !ruleset.contains(&format!("${name}")))
         .map(|name| format!("\tdefine {name} = "))
         .collect();
-    ruleset
-        .split_inclusive('\n')
-        .filter(|line| !unused.iter().any(|prefix| line.starts_with(prefix)))
-        .collect()
+    if unused.is_empty() {
+        return ruleset.to_owned();
+    }
+    let mut out = String::with_capacity(ruleset.len());
+    for line in ruleset.split_inclusive('\n') {
+        if !unused.iter().any(|prefix| line.starts_with(prefix)) {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 fn kernel_rules() -> Option<String> {
@@ -247,6 +264,23 @@ pub fn unchanged(effective: &Eligible) -> bool {
     let Some(before) = generation() else {
         return false;
     };
+    // When both the kernel boot ID and nf_tables transaction generation match
+    // what remember() recorded after verifying kernel_rules(), no nf_tables
+    // transaction has committed in this netns since then, so spawning
+    // `nft -s list table inet fw4` can be skipped safely.
+    let saved_gen = match saved.get("gen") {
+        Some(Json::Int(n)) => Some(*n),
+        _ => None,
+    };
+    if let (Some(saved_gen), Some(saved_boot), Some(current_boot)) = (
+        saved_gen,
+        saved.get("boot_id").and_then(Json::as_str),
+        boot_id(),
+    ) {
+        if saved_gen == i64::from(before) && saved_boot == current_boot {
+            return effective.inputs.iter().all(InputStamp::current);
+        }
+    }
     let Some(kernel) = kernel_rules() else {
         return false;
     };
@@ -272,12 +306,16 @@ pub fn remember(effective: &Eligible, before_apply: u32) {
     if generation() != Some(expected) || !effective.inputs.iter().all(InputStamp::current) {
         return;
     }
-    let saved = Json::Object(vec![
+    let mut fields = vec![
         ("version".into(), Json::Str("1".into())),
         ("effective".into(), Json::Str(effective.rules.clone())),
         ("kernel".into(), Json::Str(kernel)),
-    ])
-    .to_compact();
+        ("gen".into(), Json::Int(i64::from(expected))),
+    ];
+    if let Some(boot) = boot_id() {
+        fields.push(("boot_id".into(), Json::Str(boot)));
+    }
+    let saved = Json::Object(fields).to_compact();
     // The caller holds fw4.lock. Rename commits both exact byte strings at
     // once, and a crash or write failure can only lose the optimization.
     let result = (|| -> io::Result<()> {

@@ -49,6 +49,14 @@ v0.3.3 时 11 个程序合计占双核 CPU 容量的 0.063%。控制面已不是
 CI 运行组件测试，并在 `make check-tools` 核对 C 对照入口与镜像组件的对应关系。
 [与 C 原版的对照测试](C_DIFFERENTIALS.md)单独运行；入口存在不代表对照通过。
 
+主机构建机上的基线对比（loopback `ubusd-rs` + `rpcd-rs` + `httpd-rs` 端到端请求与常驻内存 RSS、`dnsmasq-rs` 本地 UDP 查询与 RSS，以及各组件微剖析器，交替运行至少 5 轮并输出中位数与 `min..max` 波动范围）可用单条命令复现：
+
+```bash
+python3 tools/perf/head_to_head.py --base <base-rev> --head <head-rev> --out <dir> --runs 5
+```
+
+该脚本只产出实验室主机对比证据，不能替代 AX3000T 真机测量；使用 `--suite e2e` 可只跑 loopback 守护进程组与 RSS。
+
 ## 历史缺陷：改动时不要重现
 
 编号对应归档报告中的审计轮次。

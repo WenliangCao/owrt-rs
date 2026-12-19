@@ -12,19 +12,37 @@ pub fn uptime(n: i64) -> String {
 
 /// Escape a value for element text or a quoted HTML attribute.
 pub fn escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
-        out.push_str(match c {
-            '&' => "&amp;",
-            '<' => "&lt;",
-            '>' => "&gt;",
-            '"' => "&quot;",
-            '\'' => "&#39;",
+    let bytes = raw.as_bytes();
+    let Some(first) = bytes
+        .iter()
+        .position(|&b| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\''))
+    else {
+        return raw.to_owned();
+    };
+    let mut out = String::with_capacity(raw.len() + 8);
+    let mut start = 0;
+    let mut i = first;
+    while i < bytes.len() {
+        let replacement = match bytes[i] {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&#39;",
             _ => {
-                out.push(c);
+                i += 1;
                 continue;
             }
-        });
+        };
+        if start < i {
+            out.push_str(&raw[start..i]);
+        }
+        out.push_str(replacement);
+        i += 1;
+        start = i;
+    }
+    if start < raw.len() {
+        out.push_str(&raw[start..]);
     }
     out
 }

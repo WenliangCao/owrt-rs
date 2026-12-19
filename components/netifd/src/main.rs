@@ -423,6 +423,12 @@ fn now_ms() -> u64 {
     clock::now_ms()
 }
 
+#[derive(Default)]
+struct LinkSnapshot {
+    stats: Vec<(String, [u64; 23])>,
+    names: Vec<(u32, String)>,
+}
+
 struct Netifd {
     cfg: Config,
     devices: Devices,
@@ -4887,6 +4893,43 @@ impl Netifd {
         ethtool::stats64_counters(netlink::attr(&attrs, sys::IFLA_STATS64)?)
     }
 
+    /// Fetch all links' counters and (ifindex, ifname) in ONE RTM_GETLINK dump
+    /// instead of N per-device netlink round trips and `/sys/class/net` scans.
+    fn all_link_info(&mut self) -> LinkSnapshot {
+        let hdr = sys::ifinfomsg(sys::AF_UNSPEC, 0, 0, 0);
+        let Ok(msgs) = self.sys.nl.dump(sys::RTM_GETLINK, &hdr) else {
+            return LinkSnapshot::default();
+        };
+        let mut stats = Vec::with_capacity(msgs.len());
+        let mut names = Vec::with_capacity(msgs.len());
+        for msg in msgs {
+            if msg.payload.len() < 16 {
+                continue;
+            }
+            let ifindex = u32::from_ne_bytes(msg.payload[4..8].try_into().unwrap());
+            let attrs = msg.attrs(16);
+            let Some(ifname) = netlink::attr_str(&attrs, sys::IFLA_IFNAME) else {
+                continue;
+            };
+            let owned = ifname.to_owned();
+            if let Some(raw_stats) = netlink::attr(&attrs, sys::IFLA_STATS64) {
+                if let Some(counters) = ethtool::stats64_counters(raw_stats) {
+                    stats.push((owned.clone(), counters));
+                }
+            }
+            names.push((ifindex, owned));
+        }
+        LinkSnapshot { stats, names }
+    }
+
+    fn link_name_by_index(&mut self, index: u32) -> Option<String> {
+        let index = i32::try_from(index).ok().filter(|&i| i > 0)?;
+        let hdr = sys::ifinfomsg(sys::AF_UNSPEC, index, 0, 0);
+        let msg = self.sys.nl.dump_one(sys::RTM_GETLINK, &hdr, &[]).ok()??;
+        let attrs = msg.attrs(16);
+        netlink::attr_str(&attrs, sys::IFLA_IFNAME).map(str::to_owned)
+    }
+
     fn take_reply(&mut self) -> BlobBuf {
         self.reply.take().unwrap_or_default()
     }
@@ -4900,18 +4943,24 @@ impl Netifd {
         result
     }
 
-    fn dump_device(&self, b: &mut BlobBuf, device: &Device, stats: Option<&[u64; 23]>) {
-        let mut snapshot = device.clone();
-        if let Some(bridge) = &mut snapshot.bridge {
-            // bridge_dump_info lists registered members, including configured
-            // ports that have not appeared in the kernel yet.
-            if let Some(config) = self.cfg.devices.iter().find(|d| d.name == device.ifname) {
-                bridge.members.extend(config.ports.iter().cloned());
-                bridge.members.sort();
-                bridge.members.dedup();
-            }
-        }
-        snapshot.dump_status(b, Some(&self.ethtool), stats);
+    fn dump_device(
+        &self,
+        b: &mut BlobBuf,
+        device: &Device,
+        stats: Option<&[u64; 23]>,
+        conduit: Option<&str>,
+    ) {
+        let extra_ports = if device.bridge.is_some() {
+            self.cfg
+                .devices
+                .iter()
+                .find(|d| d.name == device.ifname)
+                .map(|d| d.ports.as_slice())
+                .unwrap_or(&[])
+        } else {
+            &[]
+        };
+        device.dump_status_with_bridge_ports(b, Some(&self.ethtool), stats, conduit, extra_ports);
     }
 
     fn handle(&mut self, req: Request) {
@@ -5047,30 +5096,60 @@ impl Netifd {
                     // not check whether the device is present -- a device
                     // object with no kernel device is still dumped
                     Some(n) => {
-                        if self.devices.get(&n).is_none() {
-                            self.reply = Some(b);
-                            let _ = self.conn.reply_status(req, status::INVALID_ARGUMENT, None);
-                            return;
-                        }
+                        let master_idx = match self.devices.get(&n) {
+                            None => {
+                                self.reply = Some(b);
+                                let _ = self.conn.reply_status(req, status::INVALID_ARGUMENT, None);
+                                return;
+                            }
+                            Some(d) => {
+                                if d.present && d.active {
+                                    if d.settings.has(device::opt::MASTER) {
+                                        Some(d.settings.master_ifindex)
+                                    } else if d.orig_settings.has(device::opt::MASTER) {
+                                        Some(d.orig_settings.master_ifindex)
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                }
+                            }
+                        };
                         let stats = self.link_stats(&n);
+                        let conduit = master_idx.and_then(|idx| self.link_name_by_index(idx));
                         if let Some(d) = self.devices.get(&n) {
-                            self.dump_device(&mut b, d, stats.as_ref());
+                            self.dump_device(&mut b, d, stats.as_ref(), conduit.as_deref());
                         }
                     }
                     None => {
-                        let names: Vec<String> = self
-                            .devices
-                            .iter()
-                            .filter(|d| d.present)
-                            .map(|d| d.ifname.clone())
-                            .collect();
-                        for name in names {
-                            let stats = self.link_stats(&name);
-                            let Some(d) = self.devices.get(&name) else {
-                                continue;
+                        let links = self.all_link_info();
+                        for d in self.devices.iter().filter(|d| d.present) {
+                            let stats = links
+                                .stats
+                                .iter()
+                                .find(|(name, _)| name == &d.ifname)
+                                .map(|(_, s)| s);
+                            let conduit = if d.active {
+                                let idx = if d.settings.has(device::opt::MASTER) {
+                                    Some(d.settings.master_ifindex)
+                                } else if d.orig_settings.has(device::opt::MASTER) {
+                                    Some(d.orig_settings.master_ifindex)
+                                } else {
+                                    None
+                                };
+                                idx.and_then(|i| {
+                                    links
+                                        .names
+                                        .iter()
+                                        .find(|(k, _)| *k == i)
+                                        .map(|(_, name)| name.as_str())
+                                })
+                            } else {
+                                None
                             };
                             let t = b.msg_open_table(&d.ifname);
-                            self.dump_device(&mut b, d, stats.as_ref());
+                            self.dump_device(&mut b, d, stats, conduit);
                             b.msg_close(t);
                         }
                     }

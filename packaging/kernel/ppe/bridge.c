@@ -118,9 +118,53 @@ static struct xarray *map(void *p, u32 child)
 	return child ? &l->children : &l->rules;
 }
 
+static inline void *xa_load_fast(struct xarray *xa, unsigned long index)
+{
+	void *entry;
+
+	rcu_read_lock();
+	entry = rcu_dereference(xa->xa_head);
+	if (!xa_is_node(entry)) {
+		if (unlikely(xa_is_internal(entry)))
+			goto slow;
+		rcu_read_unlock();
+		return index == 0 ? entry : NULL;
+	}
+	{
+		struct xa_node *node = xa_to_node(entry);
+		unsigned int shift = node->shift;
+
+		if (unlikely((index >> shift) >= XA_CHUNK_SIZE)) {
+			rcu_read_unlock();
+			return NULL;
+		}
+		for (;;) {
+			entry = rcu_dereference(
+				node->slots[(index >> shift) & XA_CHUNK_MASK]);
+			if (!shift)
+				break;
+			if (unlikely(!xa_is_node(entry))) {
+				if (unlikely(xa_is_internal(entry)))
+					goto slow;
+				rcu_read_unlock();
+				return NULL;
+			}
+			node = xa_to_node(entry);
+			shift = node->shift;
+		}
+	}
+	if (unlikely(((unsigned long)entry & 3) != 0))
+		goto slow;
+	rcu_read_unlock();
+	return entry;
+slow:
+	rcu_read_unlock();
+	return xa_load(xa, index);
+}
+
 void *ppe_os_load(void *p, u32 child, u32 id)
 {
-	return xa_load(map(p, child), id - 1);
+	return xa_load_fast(map(p, child), id - 1);
 }
 
 /* slot == 0: a completely initialized rule, not yet reachable from the
@@ -155,9 +199,73 @@ u32 ppe_os_insert(void *p, u32 slot, const void *value, size_t size)
 	return slot ?: index + 1;
 }
 
+u32 ppe_os_prepare(void *p, const void *value, size_t size, void **out_ptr)
+{
+	struct ppe_linux *l = os(p);
+	u32 index;
+	void *mem;
+	int err;
+
+	lockdep_assert_held(&ppe_tc_lock);
+	lockdep_assert_not_held(&l->lock);
+	mem = kmemdup(value, size, GFP_KERNEL);
+	if (!mem)
+		return 0;
+	/* All l->rules writers hold ppe_tc_lock. An empty array places index 0
+	 * directly in xa_head with XA_FREE_MARK cleared on the root flags. */
+	if (likely(!rcu_dereference_protected(l->rules.xa_head,
+					      lockdep_is_held(&ppe_tc_lock)))) {
+		l->rules.xa_flags &= ~XA_FLAGS_MARK(XA_FREE_MARK);
+		rcu_assign_pointer(l->rules.xa_head, mem);
+		*out_ptr = mem;
+		return 1;
+	}
+	err = xa_alloc(&l->rules, &index, mem, XA_LIMIT(0, U32_MAX - 1), GFP_KERNEL);
+	if (err) {
+		kfree(mem);
+		return 0;
+	}
+	*out_ptr = mem;
+	return index + 1;
+}
+
 void *ppe_os_take(void *p, u32 child, u32 id)
 {
-	return xa_erase(map(p, child), id - 1);
+	struct xarray *xa = map(p, child);
+
+	if (id == 1) {
+		void *head = rcu_dereference_protected(xa->xa_head,
+						       lockdep_is_held(&os(p)->lock));
+
+		if (likely(!xa_is_node(head) && !xa_is_internal(head))) {
+			RCU_INIT_POINTER(xa->xa_head, NULL);
+			if (!child)
+				xa->xa_flags |= XA_FLAGS_MARK(XA_FREE_MARK);
+			return head;
+		}
+	}
+	return xa_erase(xa, id - 1);
+}
+
+void ppe_os_erase_free(void *p, u32 child, u32 id)
+{
+	struct xarray *xa = map(p, child);
+	void *old;
+
+	if (id == 1) {
+		void *head = rcu_dereference_protected(xa->xa_head,
+						       lockdep_is_held(&os(p)->lock));
+
+		if (likely(!xa_is_node(head) && !xa_is_internal(head))) {
+			RCU_INIT_POINTER(xa->xa_head, NULL);
+			if (!child)
+				xa->xa_flags |= XA_FLAGS_MARK(XA_FREE_MARK);
+			kfree(head);
+			return;
+		}
+	}
+	old = xa_erase(xa, id - 1);
+	kfree(old);
 }
 
 void ppe_os_free(void *mem)
@@ -165,18 +273,12 @@ void ppe_os_free(void *mem)
 	kfree(mem);
 }
 
-u32 ppe_os_hash(void *p, const u8 *data, size_t len)
+void ppe_os_salt(void *p, u64 *out)
 {
-	/* ARM64 hsiphash is SipHash-1-3. Internal hash table only: this
-	 * value is neither an externally visible identifier nor a FOE key. */
 	const hsiphash_key_t *salt = &os(p)->salt;
 
-	if (len == 8)
-		return hsiphash_2u32(get_unaligned_le32(data), get_unaligned_le32(data + 4), salt);
-	if (len == 16)
-		return hsiphash_4u32(get_unaligned_le32(data), get_unaligned_le32(data + 4),
-				    get_unaligned_le32(data + 8), get_unaligned_le32(data + 12), salt);
-	return hsiphash(data, len, salt);
+	out[0] = salt->key[0];
+	out[1] = salt->key[1];
 }
 
 u32 ppe_os_read(void *p, u32 reg)
@@ -206,6 +308,51 @@ int ppe_os_poll(void *p, u32 serial_us)
 	return err;
 }
 
+static noinline int poll_mib_slow(struct mtk_ppe *ppe, u32 serial_us)
+{
+	u32 val;
+	int err;
+
+	err = readl_poll_timeout_atomic(ppe->base + MTK_PPE_MIB_SER_CR, val,
+			!(val & MTK_PPE_MIB_SER_CR_ST), 20, serial_us);
+	if (err)
+		dev_err_ratelimited(ppe->dev, "MIB table busy\n");
+	return err;
+}
+
+static inline int trigger_and_poll_mib(struct mtk_ppe *ppe, u16 slot, u32 serial_us)
+{
+	writel(MTK_PPE_MIB_SER_CR_ST | slot, ppe->base + MTK_PPE_MIB_SER_CR);
+	if (likely(!(readl(ppe->base + MTK_PPE_MIB_SER_CR) & MTK_PPE_MIB_SER_CR_ST)))
+		return 0;
+	return poll_mib_slow(ppe, serial_us);
+}
+
+int ppe_os_mib(void *p, u16 slot, u32 serial_us, u32 read_words, u32 *out)
+{
+	struct mtk_ppe *ppe = p;
+	int err;
+
+	err = trigger_and_poll_mib(ppe, slot, serial_us);
+	if (unlikely(err))
+		return err;
+	if (read_words) {
+		out[0] = readl(ppe->base + MTK_PPE_MIB_SER_R0);
+		out[1] = readl(ppe->base + MTK_PPE_MIB_SER_R1);
+		out[2] = readl(ppe->base + MTK_PPE_MIB_SER_R2);
+		out[3] = read_words > 3 ? readl(ppe->base + MTK_PPE_MIB_SER_R3) : 0;
+	}
+	return 0;
+}
+
+void ppe_os_flush(void *p)
+{
+	void __iomem *reg = os(p)->ppe.base + MTK_PPE_CACHE_CTL;
+
+	writel(readl(reg) | MTK_PPE_CACHE_CTL_CLEAR, reg);
+	writel(readl(reg) & ~MTK_PPE_CACHE_CTL_CLEAR, reg);
+}
+
 void ppe_os_sleep(void)
 {
 	usleep_range(10000, 11000);
@@ -233,23 +380,28 @@ void ppe_os_clear(void *p)
 	memset(ppe->foe_table, 0, MTK_PPE_ENTRIES * ppe->eth->soc->foe_entry_size);
 }
 
+static inline struct mtk_foe_entry *foe_at(const struct ppe_linux *l, u16 slot)
+{
+	return l->ppe.foe_table + (size_t)slot * l->soc.stride;
+}
+
 void ppe_os_header(void *p, u16 slot, u32 value)
 {
-	WRITE_ONCE(mtk_foe_get_entry(p, slot)->ib1, value);
+	WRITE_ONCE(foe_at(os(p), slot)->ib1, value);
 }
 
 u32 ppe_os_ib1(void *p, u16 slot)
 {
-	return READ_ONCE(mtk_foe_get_entry(p, slot)->ib1);
+	return READ_ONCE(foe_at(os(p), slot)->ib1);
 }
 
 /* Scan a bounded strided window of coherent headers. Only Rust chooses
  * the state mask and interprets the returned slot. No pointer escapes. */
 u16 ppe_os_find(void *p, u16 start, u16 end, u32 mask)
 {
-	struct mtk_ppe *ppe = p;
-	size_t stride = ppe->eth->soc->foe_entry_size;
-	void *cursor = ppe->foe_table + start * stride;
+	struct ppe_linux *l = os(p);
+	size_t stride = l->soc.stride;
+	void *cursor = l->ppe.foe_table + start * stride;
 
 	for (; start < end; start++, cursor += stride)
 		if (READ_ONCE(*(u32 *)cursor) & mask)
@@ -257,16 +409,45 @@ u16 ppe_os_find(void *p, u16 start, u16 end, u32 mask)
 	return start;
 }
 
+static inline bool key_words_eq(const u32 *d, const u32 *key, u32 words)
+{
+	if (likely(words == 4))
+		return ((d[0] ^ key[1]) | (d[1] ^ key[2]) | (d[2] ^ key[3])) == 0;
+	if (words == 5)
+		return ((d[0] ^ key[1]) | (d[1] ^ key[2]) |
+			(d[2] ^ key[3]) | (d[3] ^ key[4])) == 0;
+	if (words == 10) {
+		u32 diff = 0;
+		int i;
+
+		for (i = 0; i < 9; i++)
+			diff |= d[i] ^ key[i + 1];
+		return diff == 0;
+	}
+	return !memcmp(d, key + 1, (words - 1) * sizeof(u32));
+}
+
+static inline void write_foe_body(struct mtk_foe_entry *e, const struct ppe_image *img,
+				  size_t entry_size)
+{
+	if (likely(entry_size == 96))
+		__builtin_memcpy(&e->data, &img->word[1], 92);
+	else if (entry_size == 80)
+		__builtin_memcpy(&e->data, &img->word[1], 76);
+	else
+		memcpy(&e->data, &img->word[1], entry_size - sizeof(u32));
+}
+
 /* Compare in place between the same DMA barriers used by the full
  * snapshot. The CPU never aliases the coherent allocation from Rust. */
 struct ppe_check ppe_os_compare(void *p, u16 slot, const u32 *key, u32 words)
 {
-	struct mtk_foe_entry *e = mtk_foe_get_entry(p, slot);
+	struct mtk_foe_entry *e = foe_at(os(p), slot);
 	struct ppe_check check;
 
 	check.before = READ_ONCE(e->ib1);
 	dma_rmb();
-	check.equal = !memcmp(&e->data, key + 1, (words - 1) * sizeof(u32));
+	check.equal = key_words_eq(e->data, key, words);
 	dma_rmb();
 	check.after = READ_ONCE(e->ib1);
 	return check;
@@ -274,23 +455,195 @@ struct ppe_check ppe_os_compare(void *p, u16 slot, const u32 *key, u32 words)
 
 u32 ppe_os_body(void *p, u16 slot, u32 *out, u32 words)
 {
-	struct mtk_foe_entry *e = mtk_foe_get_entry(p, slot);
+	struct mtk_foe_entry *e = foe_at(os(p), slot);
+	const u32 *d = e->data;
 
 	dma_rmb();
-	memcpy(out + 1, &e->data, (words - 1) * sizeof(u32));
+	if (likely(words == 4)) {
+		out[1] = d[0];
+		out[2] = d[1];
+		out[3] = d[2];
+	} else if (words == 5) {
+		out[1] = d[0];
+		out[2] = d[1];
+		out[3] = d[2];
+		out[4] = d[3];
+	} else if (words == 10) {
+		int i;
+
+		for (i = 0; i < 9; i++)
+			out[i + 1] = d[i];
+	} else {
+		memcpy(out + 1, d, (words - 1) * sizeof(u32));
+	}
 	dma_rmb();
 	return READ_ONCE(e->ib1);
 }
 
-void ppe_os_publish(void *p, u16 slot, const struct ppe_image *img)
+u32 ppe_os_unbound(void *p, u16 slot, u32 shift, u32 *out, u32 *now_out)
 {
-	struct mtk_ppe *ppe = p;
-	struct mtk_foe_entry *e = mtk_foe_get_entry(ppe, slot);
+	struct ppe_linux *l = os(p);
+	struct mtk_foe_entry *e = foe_at(l, slot);
+	u32 first = READ_ONCE(e->ib1);
+	u32 code;
+	const u32 *d;
 
-	memcpy(&e->data, &img->word[1], ppe->eth->soc->foe_entry_size - sizeof(u32));
+	if ((first & ((3u << 28) | (1u << 31))) != (1u << 28))
+		return 0;
+	code = (first & 0x0fffffffu) >> shift;
+	d = e->data;
+	dma_rmb();
+	if (likely(code == 0 || code == 1 || code == 3)) {
+		out[1] = d[0];
+		out[2] = d[1];
+		out[3] = d[2];
+		out[4] = 0;
+		out[5] = 0;
+		out[6] = 0;
+		out[7] = 0;
+		out[8] = 0;
+		out[9] = 0;
+	} else if (code == 4 || code == 5 || code == 7) {
+		int i;
+
+		for (i = 0; i < 9; i++)
+			out[i + 1] = d[i];
+	} else {
+		return 0;
+	}
+	dma_rmb();
+	if (unlikely(READ_ONCE(e->ib1) != first))
+		return 0;
+	*now_out = mtk_r32(l->ppe.eth, 0x0010);
+	return first;
+}
+
+static inline u32 soc_ib1_mask(struct ppe_soc soc)
+{
+	u32 shift = soc.version >= 2 ? 23u : 25u;
+
+	return (1u << 30) | ((0x0fffffffu >> shift) << shift);
+}
+
+static inline u32 soc_ts_mask(struct ppe_soc soc)
+{
+	return soc.version >= 2 ? 255u : 32767u;
+}
+
+int ppe_os_commit(void *p, u16 slot, const u32 *key, u32 words,
+		  const struct ppe_image *img)
+{
+	struct ppe_linux *l = os(p);
+	struct ppe_soc soc = l->soc;
+	struct mtk_foe_entry *e = l->ppe.foe_table + (size_t)slot * soc.stride;
+	u32 before, after;
+	bool eq;
+
+	if (soc.accounting) {
+		int err = trigger_and_poll_mib(&l->ppe, slot, 1000);
+
+		if (unlikely(err))
+			return err;
+	}
+	before = READ_ONCE(e->ib1);
+	dma_rmb();
+	eq = key_words_eq(e->data, key, words);
+	dma_rmb();
+	after = READ_ONCE(e->ib1);
+	if (unlikely(before != after || !eq ||
+		     (after & ((3u << 28) | (1u << 31))) != (1u << 28) ||
+		     ((after ^ key[0]) & soc_ib1_mask(soc)) != 0))
+		return -EAGAIN;
+	write_foe_body(e, img, soc.stride);
 	wmb();
 	WRITE_ONCE(e->ib1, img->word[0]);
 	dma_wmb();
+	ppe_os_flush(p);
+	return 0;
+}
+
+int ppe_os_sample(void *p, u16 slot, const u32 *key, u32 flags,
+		  struct ppe_sample *out)
+{
+	struct ppe_linux *l = os(p);
+	struct ppe_soc soc = l->soc;
+	struct mtk_foe_entry *e = l->ppe.foe_table + (size_t)slot * soc.stride;
+	u32 words = flags & 0xffu;
+	u32 before, after, s0, s1;
+	bool eq;
+
+	before = READ_ONCE(e->ib1);
+	dma_rmb();
+	eq = key_words_eq(e->data, key, words);
+	dma_rmb();
+	after = READ_ONCE(e->ib1);
+	s0 = (before >> 28) & 3u;
+	s1 = (after >> 28) & 3u;
+	if (unlikely(before != after &&
+		     !((s0 == 2u || s0 == 3u) && (s1 == 2u || s1 == 3u) &&
+		       ((before ^ after) & ~(soc_ts_mask(soc) | (3u << 28))) == 0)))
+		return 1;
+	if (unlikely(!eq || ((after ^ key[0]) & soc_ib1_mask(soc)) != 0 ||
+		     (s1 != 2u && s1 != 3u)))
+		return 2;
+	out->ib1 = after;
+	if (flags & (1u << 9))
+		out->now = mtk_r32(l->ppe.eth, 0x0010);
+	if ((flags & (1u << 8)) && soc.accounting) {
+		void __iomem *base = l->ppe.base;
+		int err = trigger_and_poll_mib(&l->ppe, slot, 1000);
+
+		if (unlikely(err))
+			return err;
+		out->mib[0] = readl(base + MTK_PPE_MIB_SER_R0);
+		out->mib[1] = readl(base + MTK_PPE_MIB_SER_R1);
+		out->mib[2] = readl(base + MTK_PPE_MIB_SER_R2);
+		out->mib[3] = soc.version == 3 ? readl(base + MTK_PPE_MIB_SER_R3) : 0;
+	}
+	return 0;
+}
+
+int ppe_os_invalidate(void *p, u16 slot, const u32 *key, u32 words, u32 flush)
+{
+	struct ppe_linux *l = os(p);
+	struct ppe_soc soc = l->soc;
+	struct mtk_foe_entry *e = l->ppe.foe_table + (size_t)slot * soc.stride;
+	u32 before, after, s0, s1;
+	bool eq;
+
+	before = READ_ONCE(e->ib1);
+	dma_rmb();
+	eq = key_words_eq(e->data, key, words);
+	dma_rmb();
+	after = READ_ONCE(e->ib1);
+	s0 = (before >> 28) & 3u;
+	s1 = (after >> 28) & 3u;
+	if (unlikely(before != after &&
+		     !((s0 == 2u || s0 == 3u) && (s1 == 2u || s1 == 3u) &&
+		       ((before ^ after) & ~(soc_ts_mask(soc) | (3u << 28))) == 0)))
+		return 0;
+	if (unlikely(!eq || ((after ^ key[0]) & soc_ib1_mask(soc)) != 0 ||
+		     (s1 != 2u && s1 != 3u)))
+		return 0;
+	WRITE_ONCE(e->ib1, after & ~(3u << 28));
+	if (flush) {
+		dma_wmb();
+		ppe_os_flush(p);
+	}
+	return 1;
+}
+
+void ppe_os_publish(void *p, u16 slot, const struct ppe_image *img, u32 flush)
+{
+	struct ppe_linux *l = os(p);
+	struct mtk_foe_entry *e = foe_at(l, slot);
+
+	write_foe_body(e, img, l->soc.stride);
+	wmb();
+	WRITE_ONCE(e->ib1, img->word[0]);
+	dma_wmb();
+	if (flush)
+		ppe_os_flush(p);
 }
 
 struct mtk_ppe *mtk_ppe_init(struct mtk_eth *eth, void __iomem *base, int index)

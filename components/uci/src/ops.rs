@@ -137,38 +137,32 @@ fn parse_ptr_error(ptr: &mut Ptr) -> Result<()> {
 // ------------------------------------------------------------ list.c lookup
 
 /// uci_lookup_ext_section: `@type[idx]` with negative indices from the end.
-fn lookup_ext_section(ctx: &Context, ptr: &mut Ptr) -> Result<Option<usize>> {
-    let section = ptr.section.clone().unwrap_or_default();
-    let p = &ctx.root[ptr.p.expect("package resolved")];
-    let fail = |ptr: &mut Ptr| -> Result<Option<usize>> {
-        *ptr = Ptr::default();
-        Err(Error::Inval)
-    };
+fn lookup_ext_section_in(p: &Package, section: &str) -> Result<Option<usize>> {
     let Some(rest) = section.strip_prefix('@') else {
-        return fail(ptr);
+        return Err(Error::Inval);
     };
     let Some(lb) = rest.find('[') else {
-        return fail(ptr);
+        return Err(Error::Inval);
     };
     let name = &rest[..lb];
     let idxstr = &rest[lb + 1..];
     let Some(rb) = idxstr.find(']') else {
-        return fail(ptr);
+        return Err(Error::Inval);
     };
     if rb + 1 != idxstr.len() {
-        return fail(ptr);
+        return Err(Error::Inval);
     }
     let idxstr = &idxstr[..rb];
     // `int idx = strtol(idxstr, &t, 10); if (t && *t) error;` -- the long is
     // truncated to int, so 4294967296 selects section 0.
     let mut idx: i64 = match strtol(idxstr.as_bytes()) {
         Some(v) => v as i32 as i64,
-        None => return fail(ptr),
+        None => return Err(Error::Inval),
     };
     let name = if name.is_empty() {
         None
     } else if !validate_type(name) {
-        return fail(ptr);
+        return Err(Error::Inval);
     } else {
         Some(name)
     };
@@ -188,12 +182,56 @@ fn lookup_ext_section(ctx: &Context, ptr: &mut Ptr) -> Result<Option<usize>> {
             }
         }
         if idx == c {
-            ptr.section = Some(s.name.clone());
             return Ok(Some(i));
         }
         c += 1;
     }
     Ok(None)
+}
+
+fn lookup_ext_section(ctx: &Context, ptr: &mut Ptr) -> Result<Option<usize>> {
+    let p = &ctx.root[ptr.p.expect("package resolved")];
+    let section = ptr.section.as_deref().unwrap_or("");
+    match lookup_ext_section_in(p, section) {
+        Ok(Some(i)) => {
+            ptr.section = Some(p.sections[i].name.clone());
+            Ok(Some(i))
+        }
+        Ok(None) => Ok(None),
+        Err(e) => {
+            *ptr = Ptr::default();
+            Err(e)
+        }
+    }
+}
+
+/// Zero-allocation read-only lookup inside an already-loaded package.
+/// Returns `Ok(Some((sidx, oidx)))` when the lookup is complete, `Ok(None)`
+/// when the section or option is absent, and `Err(Error::Inval)` on invalid
+/// extended `@type[idx]` syntax.
+pub fn lookup_in_package(
+    p: &Package,
+    section: Option<&str>,
+    option: Option<&str>,
+) -> Result<Option<(Option<usize>, Option<usize>)>> {
+    let Some(section) = section else {
+        return Ok(Some((None, None)));
+    };
+    let sidx = if section.starts_with('@') {
+        lookup_ext_section_in(p, section)?
+    } else {
+        p.find_section(section)
+    };
+    let Some(sidx) = sidx else {
+        return Ok(None);
+    };
+    let Some(option) = option else {
+        return Ok(Some((Some(sidx), None)));
+    };
+    let Some(oidx) = p.sections[sidx].find_option(option) else {
+        return Ok(None);
+    };
+    Ok(Some((Some(sidx), Some(oidx))))
 }
 
 /// strtol(s, &end, 10) on a NUL-terminated string: `None` when `*end != 0`,
@@ -497,10 +535,10 @@ pub fn add_section(ctx: &mut Context, pidx: usize, ty: &str, internal: bool) -> 
     let p = &mut ctx.root[pidx];
     let sidx = alloc_section(p, ty, None, None);
     let name = fixup_section(p, &p.sections[sidx]);
-    p.sections[sidx].name = name.clone();
     if !internal && p.has_delta {
         add_delta(p, Cmd::Add, &name, None, Some(ty.as_bytes()));
     }
+    p.sections[sidx].name = name;
     Ok(sidx)
 }
 

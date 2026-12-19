@@ -391,6 +391,10 @@ impl ForwardDispatcher {
         self.table.cancel(id)
     }
 
+    pub(crate) fn has_released(&self) -> bool {
+        self.table.has_released()
+    }
+
     pub fn take_released(&mut self) -> Vec<super::forward::Released> {
         self.table.take_released()
     }

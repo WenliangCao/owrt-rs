@@ -469,6 +469,39 @@ impl DnsSocket {
         Self::bind(address)
     }
 
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    pub fn is_bound_ipv4(&self) -> bool {
+        self.socket.is_bound_ipv4()
+    }
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    pub fn receive_batch(
+        &self,
+        buffers: &mut [u8],
+        stride: usize,
+        count: usize,
+        out: &mut [Option<Incoming>; dnsmasq_platform::datagram::MAX_BATCH],
+    ) -> io::Result<usize> {
+        let mut raw = [None; dnsmasq_platform::datagram::MAX_BATCH];
+        let n = self
+            .socket
+            .receive_batch(buffers, stride, count, &mut raw)?;
+        for i in 0..n {
+            out[i] = raw[i].map(|data| Incoming {
+                len: data.len,
+                peer: data.peer,
+                destination: data.local_address,
+                interface: data.interface,
+            });
+        }
+        Ok(n)
+    }
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    pub fn send_batch(&self, items: &[crate::net::BatchSendItem<'_>]) -> io::Result<()> {
+        self.socket.send_batch(items)
+    }
+
     pub fn receive(&self, bytes: &mut [u8]) -> io::Result<Option<Incoming>> {
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         {

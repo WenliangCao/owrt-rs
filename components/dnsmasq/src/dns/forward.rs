@@ -302,6 +302,10 @@ impl ForwardTable {
     pub fn is_empty(&self) -> bool {
         self.pending.is_empty()
     }
+    pub(crate) fn has_released(&self) -> bool {
+        !self.released.is_empty()
+    }
+
     pub fn take_released(&mut self) -> Vec<Released> {
         std::mem::take(&mut self.released)
     }
