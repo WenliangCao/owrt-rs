@@ -948,6 +948,47 @@ bus.publish('fixture', {
         alive("f5_complete", identity)
         self.snapshot("fable_complete")
 
+    def case_deprecated(self):
+        """Renew and Rebind once every source prefix is deprecated but still valid.
+
+        Two ways to get there. `aged`: the preferred lifetime runs out on its
+        own, so the kernel deprecates the addresses later. `at_once`: the
+        addresses are replaced with preferred lifetime 0. Whole seconds apart
+        from any tick, so both daemons see the same state."""
+        def lifetimes(preferred, valid):
+            for addr in (GUA, ULA):
+                run("ip", "-6", "addr", "replace", addr, "dev", "br-lan", "nodad",
+                    "preferred_lft", preferred, "valid_lft", valid)
+
+        def renew(name, na, pd, fresh):
+            self.dhcp(f"{name}_solicit", 1, [(3, struct.pack("!III", fresh, 0, 0)),
+                                             (25, struct.pack("!III", fresh + 1, 0, 0))], extra=opt(14, b""))
+            for message, label in ((5, "renew"), (6, "rebind")):
+                reply = self.dhcp(f"{name}_{label}", message, [(3, na), (25, pd)],
+                                  server=self.server if message == 5 else None)
+                items = self.ia_items(reply, 3) + self.ia_items(reply, 25)
+                self.check(f"{name}_{label}_reply", reply.get("decoded", {}).get("type") == 7)
+                self.check(f"{name}_{label}_no_positive_lifetime",
+                           not any(x.get("preferred", 0) for x in items))
+            self.snapshot(name + "_state")
+
+        self.begin_case()
+        _, na, pd = self.bind_pair("aged_bound", 31, 32)
+        lifetimes("1", "60")
+        time.sleep(3)
+        aged = self.snapshot("aged_kernel")
+        self.check("aged_kernel_deprecated", all(
+            "deprecated" in a.get("flags", []) or a.get("preferred_life_time") == 0
+            for link in aged["addresses"] if link["ifname"] == "br-lan"
+            for a in link.get("addr_info", []) if a.get("scope") == "global"))
+        renew("aged", na, pd, 33)
+        lifetimes("forever", "forever")
+        time.sleep(.5)
+        _, na, pd = self.bind_pair("at_once_bound", 41, 42)
+        lifetimes("0", "60")
+        time.sleep(.5)
+        renew("at_once", na, pd, 43)
+
     def case_reject(self):
         config_path = self.root / "etc/config/dhcp"
         original = config_path.read_text()
@@ -1063,7 +1104,7 @@ def summarize(results):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--summarize", help="derive checks from an existing results.json, without rerunning")
-    parser.add_argument("--case", choices=("baseline", "finite", "link", "control", "reject", "extended", "fable"), default="baseline")
+    parser.add_argument("--case", choices=("baseline", "finite", "deprecated", "link", "control", "reject", "extended", "fable"), default="baseline")
     parser.add_argument("--provider-shape", choices=("typed", "legacy"), default="typed")
     parser.add_argument("--rootfs")
     parser.add_argument("--daemon", help="candidate ELF; omit for hash-checked exact C")

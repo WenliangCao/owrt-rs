@@ -18,7 +18,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-CASES = ("baseline", "finite", "link", "control", "reject", "fable")
+CASES = ("baseline", "finite", "deprecated", "link", "control", "reject", "fable")
 LIFETIMES = {"preferred", "valid", "t1", "t2"}
 ABSENT, ANSWERED, SILENT = "<absent>", "<answered>", "<silent>"
 
