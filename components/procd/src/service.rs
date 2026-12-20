@@ -33,6 +33,13 @@ pub fn dump_list(services: &BTreeMap<String, Service>, data: &[u8], b: &mut Blob
             service.dump(b, verbose);
         }
     } else {
+        if services.len() > 1 {
+            let estimated: usize = services
+                .values()
+                .map(|service| service.estimated_dump_bytes(verbose))
+                .sum();
+            b.reserve(estimated);
+        }
         for service in services.values() {
             service.dump(b, verbose);
         }
@@ -144,6 +151,30 @@ impl Service {
             }
         }
         out
+    }
+
+    /// Fast scalar byte estimate of `self.dump(b, verbose)` (no nested tree walks).
+    #[inline]
+    pub fn estimated_dump_bytes(&self, verbose: bool) -> usize {
+        let mut bytes = 32 + self.name.len() + self.data.len() * 36;
+        if !self.instances.is_empty() {
+            bytes += 20;
+            for inst in self.instances.values() {
+                bytes += inst.estimated_dump_bytes(verbose);
+            }
+        }
+        if verbose {
+            if let Some(t) = &self.trigger {
+                bytes += 20 + t.len();
+            }
+            if !self.validate.is_empty() {
+                bytes += 20;
+                for v in &self.validate {
+                    bytes += 80 + v.package.len() + v.kind.len() + v.rules.len() * 32;
+                }
+            }
+        }
+        bytes
     }
 
     /// `service_dump()`. Field order matters: `ubus call service list` output

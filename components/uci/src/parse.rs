@@ -99,7 +99,7 @@ impl<'r> Pctx<'r> {
     pub fn new(reader: &'r mut dyn BufRead) -> Pctx<'r> {
         Pctx {
             reader,
-            buf: Vec::with_capacity(LINEBUF),
+            buf: Vec::new(),
             bufsz: LINEBUF,
             buf_filled: 0,
             pos: 0,
@@ -632,75 +632,28 @@ impl<'r> Pctx<'r> {
     /// Validate the complete line before changing anything, then use the same
     /// insertion/append operations as the general parser. Merge, updates and
     /// all syntax needing decoding retain their existing error/side-effect path.
-    fn try_literal_line(&mut self, ctx: &mut Context) -> bool {
-        let Some(pidx) = self.package.filter(|_| !self.merge) else {
-            return false;
-        };
-        let line = skip_space(&self.buf[self.pos.min(self.buf.len())..]);
-        // strtok_word only accepts space/tab after the command itself.
-        let Some(end) = line.iter().position(|&c| matches!(c, b' ' | b'\t')) else {
-            return false;
-        };
-        let command = &line[..end];
-        if !matches!(command, b"config" | b"option" | b"list") {
-            return false;
+    fn try_literal_line(
+        &mut self,
+        ctx: &mut Context,
+        section_index: &mut Option<SectionIndex>,
+    ) -> bool {
+        let start = self.pos.min(self.buf.len());
+        let len = self.buf.len();
+        let raw = std::mem::take(&mut self.buf);
+        let handled = try_literal_slice_parts(
+            ctx,
+            &raw[start..len],
+            self.merge,
+            self.name.as_deref(),
+            &mut self.package,
+            &mut self.section,
+            section_index,
+        );
+        self.buf = raw;
+        if handled {
+            self.pos = self.buf.len();
         }
-        let Some((first, rest)) = literal_word(&line[end..]) else {
-            return false;
-        };
-        let rest = skip_space(rest);
-        let (second, rest) = if rest.is_empty() {
-            (&[][..], rest)
-        } else {
-            let Some(word) = literal_word(rest) else {
-                return false;
-            };
-            word
-        };
-        if !skip_space(rest).is_empty() {
-            return false;
-        }
-        if command == b"config" {
-            let Some(ty) = std::str::from_utf8(first)
-                .ok()
-                .filter(|s| ops::validate_type(s))
-            else {
-                return false;
-            };
-            let Some(name) = std::str::from_utf8(second)
-                .ok()
-                .filter(|s| !s.is_empty() && ops::validate_name(s))
-            else {
-                return false;
-            };
-            let p = &mut ctx.root[pidx];
-            if p.find_section(name).is_some() {
-                return false;
-            }
-            self.section = Some(ops::alloc_section(p, ty, Some(name), None));
-        } else {
-            let Some(sidx) = self.section else {
-                return false;
-            };
-            let Some(name) = std::str::from_utf8(first)
-                .ok()
-                .filter(|s| !s.is_empty() && ops::validate_name(s))
-            else {
-                return false;
-            };
-            let section = &mut ctx.root[pidx].sections[sidx];
-            let existing = section.find_option(name);
-            if command == b"list" {
-                ops::append_list(section, name, existing, second);
-            } else if existing.is_none() && !second.is_empty() {
-                ops::alloc_option(section, name, OptionValue::Str(second.into()), None);
-            } else {
-                return false;
-            }
-        }
-        // import resets pos before the next getln; no following command remains.
-        self.pos = self.buf.len();
-        true
+        handled
     }
 
     /// uci_parse_line: split `;`-combined commands, dispatch by keyword.
@@ -721,6 +674,84 @@ impl<'r> Pctx<'r> {
                 _ => return self.parse_error("invalid command"),
             }
         }
+    }
+}
+
+const SECTION_INDEX_THRESHOLD: usize = 16;
+
+struct SectionIndex {
+    slots: Vec<u32>,
+    count: usize,
+}
+
+#[inline]
+fn hash_name(bytes: &[u8]) -> usize {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (h ^ (h >> 32)) as usize
+}
+
+impl SectionIndex {
+    fn build(sections: &[crate::model::Section]) -> Self {
+        let cap = (sections.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(64);
+        let mut index = Self {
+            slots: vec![0; cap],
+            count: 0,
+        };
+        for i in 0..sections.len() {
+            index.insert(sections, i);
+        }
+        index
+    }
+
+    fn contains(&self, sections: &[crate::model::Section], name: &str) -> bool {
+        let mask = self.slots.len() - 1;
+        let mut pos = hash_name(name.as_bytes()) & mask;
+        loop {
+            let entry = self.slots[pos];
+            if entry == 0 {
+                return false;
+            }
+            if sections[(entry - 1) as usize].name == name {
+                return true;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, sections: &[crate::model::Section], sidx: usize) {
+        if (self.count + 1) * 2 > self.slots.len() {
+            let new_cap = self.slots.len() * 2;
+            let mut new_slots = vec![0u32; new_cap];
+            let mask = new_cap - 1;
+            for &entry in &self.slots {
+                if entry == 0 {
+                    continue;
+                }
+                let idx = (entry - 1) as usize;
+                let mut pos = hash_name(sections[idx].name.as_bytes()) & mask;
+                while new_slots[pos] != 0 {
+                    pos = (pos + 1) & mask;
+                }
+                new_slots[pos] = entry;
+            }
+            self.slots = new_slots;
+        }
+        let mask = self.slots.len() - 1;
+        let mut pos = hash_name(sections[sidx].name.as_bytes()) & mask;
+        while self.slots[pos] != 0 {
+            if sections[(self.slots[pos] - 1) as usize].name == sections[sidx].name {
+                return;
+            }
+            pos = (pos + 1) & mask;
+        }
+        self.slots[pos] = (sidx + 1) as u32;
+        self.count += 1;
     }
 }
 
@@ -747,6 +778,7 @@ pub fn import(
     }
     // packages this import added to root (removed again on a fatal error)
     let root_before = ctx.root.len();
+    let mut section_index: Option<SectionIndex> = None;
 
     while !pctx.eof {
         if let Err(error) = ctx.check_io_budget() {
@@ -755,14 +787,73 @@ pub fn import(
             }
             return ctx.fail(error);
         }
+        if !pctx.merge {
+            let mut consumed = 0usize;
+            let mut budget_err = None;
+            {
+                let Pctx {
+                    reader,
+                    bufsz,
+                    line,
+                    name: pctx_name,
+                    package,
+                    section,
+                    merge: is_merge,
+                    ..
+                } = &mut pctx;
+                if let Ok(avail) = reader.fill_buf() {
+                    while consumed < avail.len() {
+                        if let Err(error) = ctx.check_io_budget() {
+                            budget_err = Some(error);
+                            break;
+                        }
+                        let rest = &avail[consumed..];
+                        let Some(nl) = rest.iter().position(|&b| b == b'\n') else {
+                            break;
+                        };
+                        let raw_line = &rest[..nl];
+                        let line_len = nl + 1;
+                        if !try_literal_slice_parts(
+                            ctx,
+                            raw_line,
+                            *is_merge,
+                            pctx_name.as_deref(),
+                            package,
+                            section,
+                            &mut section_index,
+                        ) {
+                            break;
+                        }
+                        consumed += line_len;
+                        *line += 1;
+                        while line_len >= *bufsz {
+                            *bufsz *= 2;
+                        }
+                    }
+                    if consumed > 0 {
+                        reader.consume(consumed);
+                    }
+                }
+            }
+            if let Some(error) = budget_err {
+                if !pctx.merge {
+                    ctx.root.truncate(root_before);
+                }
+                return ctx.fail(error);
+            }
+            if consumed > 0 {
+                continue;
+            }
+        }
         pctx.pos = 0;
         pctx.getln(0);
         if pctx.char_at(0) == 0 {
             continue;
         }
-        if pctx.try_literal_line(ctx) {
+        if pctx.try_literal_line(ctx, &mut section_index) {
             continue;
         }
+        section_index = None;
         if let Err(e) = pctx.parse_line(ctx, single) {
             ctx.err = Some(e);
             ctx.pctx = Some(pctx.info());
@@ -788,6 +879,125 @@ pub fn import(
     let result = pctx.package;
     ctx.cleanup();
     Ok(result)
+}
+
+fn try_literal_slice_parts(
+    ctx: &mut Context,
+    raw_line: &[u8],
+    merge: bool,
+    pctx_name: Option<&str>,
+    package: &mut Option<usize>,
+    section: &mut Option<usize>,
+    section_index: &mut Option<SectionIndex>,
+) -> bool {
+    if merge {
+        return false;
+    }
+    let line = skip_space(raw_line);
+    if line.is_empty() || line[0] == b'#' {
+        // A NUL inside a blank or comment line changes libuci's chunking.
+        return !raw_line.contains(&0);
+    }
+    // strtok_word only accepts space/tab after the command itself.
+    let Some(end) = line.iter().position(|&c| matches!(c, b' ' | b'\t')) else {
+        return false;
+    };
+    let command = &line[..end];
+    if !matches!(command, b"config" | b"option" | b"list") {
+        return false;
+    }
+    let Some((first, rest)) = literal_word(&line[end..]) else {
+        return false;
+    };
+    let rest = skip_space(rest);
+    let (second, rest) = if rest.is_empty() {
+        (&[][..], rest)
+    } else {
+        let Some(word) = literal_word(rest) else {
+            return false;
+        };
+        word
+    };
+    if !skip_space(rest).is_empty() {
+        return false;
+    }
+    if command == b"config" {
+        let Some(ty) = std::str::from_utf8(first)
+            .ok()
+            .filter(|s| ops::validate_type(s))
+        else {
+            return false;
+        };
+        if package.is_none() {
+            let Some(name) = pctx_name else {
+                return false;
+            };
+            if ctx.find_package(name).is_some() {
+                return false;
+            }
+            ctx.root.push(Package::new(name));
+            *package = Some(ctx.root.len() - 1);
+            *section = None;
+            *section_index = None;
+        }
+        let pidx = package.expect("package set");
+        if second.is_empty() {
+            let Ok(sidx) = ops::add_section(ctx, pidx, ty, true) else {
+                return false;
+            };
+            if let Some(index) = section_index.as_mut() {
+                index.insert(&ctx.root[pidx].sections, sidx);
+            } else if ctx.root[pidx].sections.len() >= SECTION_INDEX_THRESHOLD {
+                *section_index = Some(SectionIndex::build(&ctx.root[pidx].sections));
+            }
+            *section = Some(sidx);
+        } else {
+            let Some(name) = std::str::from_utf8(second)
+                .ok()
+                .filter(|s| ops::validate_name(s))
+            else {
+                return false;
+            };
+            let p = &mut ctx.root[pidx];
+            let exists = match section_index.as_ref() {
+                Some(index) => index.contains(&p.sections, name),
+                None => p.find_section(name).is_some(),
+            };
+            if exists {
+                return false;
+            }
+            let sidx = ops::alloc_section(p, ty, Some(name), None);
+            if let Some(index) = section_index.as_mut() {
+                index.insert(&p.sections, sidx);
+            } else if p.sections.len() >= SECTION_INDEX_THRESHOLD {
+                *section_index = Some(SectionIndex::build(&p.sections));
+            }
+            *section = Some(sidx);
+        }
+    } else {
+        let (Some(pidx), Some(sidx)) = (*package, *section) else {
+            return false;
+        };
+        let Some(name) = std::str::from_utf8(first)
+            .ok()
+            .filter(|s| !s.is_empty() && ops::validate_name(s))
+        else {
+            return false;
+        };
+        let sec = &mut ctx.root[pidx].sections[sidx];
+        let existing = sec.find_option(name);
+        if command == b"list" {
+            ops::append_list(sec, name, existing, second);
+        } else if existing.is_none() && !second.is_empty() {
+            if sec.options.is_empty() {
+                sec.options.reserve(8);
+            }
+            ops::alloc_option(sec, name, OptionValue::Str(second.into()), None);
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 /// uci_parse_argument's fetch of the next line: `*str == NULL` case.
@@ -1032,11 +1242,13 @@ mod tests {
                             pctx.section = section;
                             pctx.merge = merge;
                             pctx.getln(0);
-                            let result = if fast && pctx.try_literal_line(&mut ctx) {
-                                Ok(())
-                            } else {
-                                pctx.parse_line(&mut ctx, true)
-                            };
+                            let mut section_index = None;
+                            let result =
+                                if fast && pctx.try_literal_line(&mut ctx, &mut section_index) {
+                                    Ok(())
+                                } else {
+                                    pctx.parse_line(&mut ctx, true)
+                                };
                             let error = result.err().map(|e| (e, pctx.info()));
                             (ctx.root, pctx.section, error)
                         };

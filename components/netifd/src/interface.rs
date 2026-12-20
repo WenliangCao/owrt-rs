@@ -313,18 +313,135 @@ pub fn find_by_name<'a>(interfaces: &'a [Interface], name: &str) -> Option<&'a I
     interfaces.get(at).filter(|i| i.name == name)
 }
 
+#[inline]
+fn write_u8_dec(dst: &mut [u8], v: u8) -> usize {
+    if v >= 100 {
+        dst[0] = b'0' + (v / 100);
+        dst[1] = b'0' + ((v / 10) % 10);
+        dst[2] = b'0' + (v % 10);
+        3
+    } else if v >= 10 {
+        dst[0] = b'0' + (v / 10);
+        dst[1] = b'0' + (v % 10);
+        2
+    } else {
+        dst[0] = b'0' + v;
+        1
+    }
+}
+
+#[inline]
+fn write_ipv4(dst: &mut [u8], octets: [u8; 4]) -> usize {
+    let mut n = write_u8_dec(dst, octets[0]);
+    dst[n] = b'.';
+    n += 1;
+    n += write_u8_dec(&mut dst[n..], octets[1]);
+    dst[n] = b'.';
+    n += 1;
+    n += write_u8_dec(&mut dst[n..], octets[2]);
+    dst[n] = b'.';
+    n += 1;
+    n += write_u8_dec(&mut dst[n..], octets[3]);
+    n
+}
+
+#[inline]
+fn write_u16_hex(dst: &mut [u8], v: u16) -> usize {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut n = 0;
+    if v >= 0x1000 {
+        dst[n] = HEX[(v >> 12) as usize];
+        n += 1;
+    }
+    if v >= 0x100 {
+        dst[n] = HEX[((v >> 8) & 0xf) as usize];
+        n += 1;
+    }
+    if v >= 0x10 {
+        dst[n] = HEX[((v >> 4) & 0xf) as usize];
+        n += 1;
+    }
+    dst[n] = HEX[(v & 0xf) as usize];
+    n + 1
+}
+
+/// Format an IPv6 address byte-for-byte identically to `std::net::Ipv6Addr::fmt`
+/// (RFC 5952 longest leftmost zero-run >= 2, plus IPv4-mapped `::ffff:a.b.c.d`).
+fn write_ipv6(dst: &mut [u8], addr: Ipv6Addr) -> usize {
+    let seg = addr.segments();
+    // IPv4-mapped IPv6 (`::ffff:a.b.c.d`)
+    if seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0xffff {
+        dst[..7].copy_from_slice(b"::ffff:");
+        let o = addr.octets();
+        return 7 + write_ipv4(&mut dst[7..], [o[12], o[13], o[14], o[15]]);
+    }
+    // Find longest run of consecutive zero segments (leftmost wins ties, len >= 2).
+    let mut best_start = 0usize;
+    let mut best_len = 0usize;
+    let mut cur_start = 0usize;
+    let mut cur_len = 0usize;
+    for (i, &s) in seg.iter().enumerate() {
+        if s == 0 {
+            if cur_len == 0 {
+                cur_start = i;
+            }
+            cur_len += 1;
+            if cur_len > best_len {
+                best_start = cur_start;
+                best_len = cur_len;
+            }
+        } else {
+            cur_len = 0;
+        }
+    }
+    let mut n = 0usize;
+    if best_len >= 2 {
+        let mut i = 0;
+        while i < best_start {
+            if i > 0 {
+                dst[n] = b':';
+                n += 1;
+            }
+            n += write_u16_hex(&mut dst[n..], seg[i]);
+            i += 1;
+        }
+        dst[n] = b':';
+        dst[n + 1] = b':';
+        n += 2;
+        i = best_start + best_len;
+        while i < 8 {
+            if i > best_start + best_len {
+                dst[n] = b':';
+                n += 1;
+            }
+            n += write_u16_hex(&mut dst[n..], seg[i]);
+            i += 1;
+        }
+    } else {
+        for (i, &s) in seg.iter().enumerate() {
+            if i > 0 {
+                dst[n] = b':';
+                n += 1;
+            }
+            n += write_u16_hex(&mut dst[n..], s);
+        }
+    }
+    n
+}
+
 /// Copy the standard IP display, with a suffix only for route sources.
 /// IPs occupy at most 45 ASCII bytes; a slash and decimal u8 add at most four.
 fn put_ip(b: &mut BlobBuf, name: &str, addr: IpAddr, mask: Option<u8>) {
-    use std::io::Write;
     let mut buf = [0u8; 45 + 1 + 3];
-    let mut cursor = std::io::Cursor::new(&mut buf[..]);
-    match mask {
-        Some(bits) => write!(cursor, "{addr}/{bits}"),
-        None => write!(cursor, "{addr}"),
+    let mut len = match addr {
+        IpAddr::V4(v4) => write_ipv4(&mut buf, v4.octets()),
+        IpAddr::V6(v6) => write_ipv6(&mut buf, v6),
+    };
+    if let Some(bits) = mask {
+        buf[len] = b'/';
+        len += 1;
+        len += write_u8_dec(&mut buf[len..], bits);
     }
-    .expect("IP text and mask fit 49 bytes");
-    let len = cursor.position() as usize;
     b.msg_string_bytes(name, &buf[..len]);
 }
 
@@ -635,6 +752,50 @@ impl Interface {
 mod tests {
     use super::*;
     use owrt_ubus::json::{parse, Json};
+
+    #[test]
+    fn ip_formatting_matches_std_display() {
+        let cases: &[IpAddr] = &[
+            "0.0.0.0".parse().unwrap(),
+            "127.0.0.1".parse().unwrap(),
+            "192.168.1.1".parse().unwrap(),
+            "255.255.255.255".parse().unwrap(),
+            "10.0.99.100".parse().unwrap(),
+            "::".parse().unwrap(),
+            "::1".parse().unwrap(),
+            "::2".parse().unwrap(),
+            "::1:2".parse().unwrap(),
+            "::ffff:192.0.2.1".parse().unwrap(),
+            "::ffff:0.0.0.0".parse().unwrap(),
+            "::ffff:255.255.255.255".parse().unwrap(),
+            "2001:db8::1".parse().unwrap(),
+            "2001:db8:0:1::1".parse().unwrap(),
+            "2001:db8::1:0:0:1".parse().unwrap(),
+            "1:0:0:2:0:0:0:3".parse().unwrap(),
+            "1:0:0:2:0:0:3:4".parse().unwrap(),
+            "fe80::1".parse().unwrap(),
+            "fe80::a:b:c:d".parse().unwrap(),
+            "1:2:3:4:5:6:7:8".parse().unwrap(),
+            "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff".parse().unwrap(),
+            "1:0:2:0:3:0:4:0".parse().unwrap(),
+            "1::".parse().unwrap(),
+        ];
+        for &addr in cases {
+            for mask in [None, Some(0), Some(24), Some(64), Some(128)] {
+                let mut b = BlobBuf::new();
+                put_ip(&mut b, "a", addr, mask);
+                let got = owrt_ubus::blob::fields(b.payload())
+                    .next()
+                    .and_then(|f| f.as_str())
+                    .unwrap();
+                let expected = match mask {
+                    Some(m) => format!("{addr}/{m}"),
+                    None => format!("{addr}"),
+                };
+                assert_eq!(got, expected, "addr={addr:?} mask={mask:?}");
+            }
+        }
+    }
 
     #[test]
     fn named_lookup_preserves_first_match_and_tracks_list_changes() {

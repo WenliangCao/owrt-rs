@@ -35,9 +35,74 @@ pub fn read_lossy(path: &str) -> std::io::Result<String> {
 
 // ---------------------------------------------------- passwd / group
 
-fn lookup_name(file: &str, id: u32) -> Option<String> {
-    let file = std::fs::File::open(file).ok()?;
-    lookup_name_in(&mut BufReader::with_capacity(512, file), id)
+#[inline]
+fn parse_u32_ascii(b: &[u8]) -> Option<u32> {
+    if b.is_empty() {
+        return None;
+    }
+    let mut v = 0u32;
+    for &c in b {
+        if !c.is_ascii_digit() {
+            return None;
+        }
+        v = v.checked_mul(10)?.checked_add((c - b'0') as u32)?;
+    }
+    Some(v)
+}
+
+#[inline]
+fn match_passwd_line(line: &[u8], had_nl: bool, id: u32) -> Option<&[u8]> {
+    let line = if had_nl {
+        line.strip_suffix(b"\r").unwrap_or(line)
+    } else {
+        line
+    };
+    let mut fields = line.split(|&b| b == b':');
+    let name = fields.next()?;
+    if parse_u32_ascii(fields.nth(1)?) == Some(id) {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn lookup_name(path: &str, id: u32) -> Option<String> {
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = [0u8; 2048];
+    let mut used = 0usize;
+    loop {
+        let n = loop {
+            match file.read(&mut buf[used..]) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        };
+        let end = used + n;
+        if end == 0 {
+            return None;
+        }
+        let mut start = 0usize;
+        while let Some(nl) = buf[start..end].iter().position(|&b| b == b'\n') {
+            if let Some(name) = match_passwd_line(&buf[start..start + nl], true, id) {
+                return Some(String::from_utf8_lossy(name).into_owned());
+            }
+            start += nl + 1;
+        }
+        if n == 0 {
+            return match_passwd_line(&buf[start..end], false, id)
+                .map(|name| String::from_utf8_lossy(name).into_owned());
+        }
+        let rem = end - start;
+        if rem == buf.len() {
+            // Line exceeds stack buffer; fall back to the general BufRead path.
+            file.rewind().ok()?;
+            return lookup_name_in(&mut BufReader::with_capacity(512, file), id);
+        }
+        buf.copy_within(start..end, 0);
+        used = rem;
+    }
 }
 
 fn lookup_name_in(reader: &mut impl BufRead, id: u32) -> Option<String> {
@@ -47,19 +112,13 @@ fn lookup_name_in(reader: &mut impl BufRead, id: u32) -> Option<String> {
         if reader.read_until(b'\n', &mut line).ok()? == 0 {
             return None;
         }
-        if line.last() == Some(&b'\n') {
+        let had_nl = if line.last() == Some(&b'\n') {
             line.pop();
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-        }
-        let mut fields = line.split(|&b| b == b':');
-        let name = fields.next()?;
-        let found = fields
-            .nth(1)
-            .and_then(|b| std::str::from_utf8(b).ok())
-            .and_then(|s| s.parse::<u32>().ok());
-        if found == Some(id) {
+            true
+        } else {
+            false
+        };
+        if let Some(name) = match_passwd_line(&line, had_nl, id) {
             return Some(String::from_utf8_lossy(name).into_owned());
         }
     }

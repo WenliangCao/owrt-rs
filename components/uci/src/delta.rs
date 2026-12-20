@@ -169,7 +169,11 @@ fn parse_delta_line(ctx: &mut Context, pidx: usize, pctx: &mut Pctx) -> Result<(
 }
 
 /// uci_parse_delta: returns the number of lines applied successfully.
-fn parse_delta(ctx: &mut Context, reader: &mut dyn io::BufRead, pidx: usize) -> Result<usize> {
+pub(crate) fn parse_delta(
+    ctx: &mut Context,
+    reader: &mut dyn io::BufRead,
+    pidx: usize,
+) -> Result<usize> {
     ctx.cleanup();
     let mut pctx = Pctx::new(reader);
     let mut changes = 0;
@@ -224,25 +228,91 @@ pub fn load_delta(ctx: &mut Context, pidx: usize, flush: bool) -> Result<usize> 
         return Ok(0);
     }
     let mut changes = 0;
+    let mut visited_savedir = false;
+    let mut path = String::new();
     for i in 0..ctx.delta_path.len() {
-        let filename = format!("{}/{}", ctx.delta_path[i], ctx.root[pidx].name);
-        let (c, f) = load_delta_file(ctx, Some(pidx), &filename, false)?;
+        let dir = &ctx.delta_path[i];
+        if dir == &ctx.savedir {
+            visited_savedir = true;
+        }
+        let pkgname = &ctx.root[pidx].name;
+        path.clear();
+        path.reserve(dir.len() + 1 + pkgname.len());
+        path.push_str(dir);
+        path.push('/');
+        path.push_str(pkgname);
+        let (c, f) = load_delta_file(ctx, Some(pidx), &path, false)?;
         changes += c;
-        if let Some(f) = f {
-            crate::sys::unlock(&f);
-        }
+        drop(f);
     }
-    let filename = format!("{}/{}", ctx.savedir, ctx.root[pidx].name);
-    let (_, f) = load_delta_file(ctx, None, &filename, flush)?;
-    if let Some(f) = &f {
-        if flush && changes > 0 && f.set_len(0).is_err() {
-            crate::sys::unlock(f);
-            return Err(Error::Io);
+    if flush || !visited_savedir {
+        let pkgname = &ctx.root[pidx].name;
+        path.clear();
+        path.reserve(ctx.savedir.len() + 1 + pkgname.len());
+        path.push_str(&ctx.savedir);
+        path.push('/');
+        path.push_str(pkgname);
+        let (_, f) = load_delta_file(ctx, None, &path, flush)?;
+        if let Some(f) = &f {
+            if flush && changes > 0 && f.set_len(0).is_err() {
+                return Err(Error::Io);
+            }
         }
-        crate::sys::unlock(f);
     }
     ctx.err = None;
     Ok(changes)
+}
+
+/// Read all existing delta files for `pkgname` under the current delta paths
+/// while honoring IO budgets/cancellation. Returns `Ok(None)` when no delta
+/// file exists, allowing read-only callers to borrow a cached base model
+/// directly without cloning it.
+pub(crate) fn read_deltas_if_any(ctx: &mut Context, pkgname: &str) -> Result<Option<Vec<Vec<u8>>>> {
+    let mut out: Option<Vec<Vec<u8>>> = None;
+    let mut visited_savedir = false;
+    let mut path = String::new();
+    for i in 0..ctx.delta_path.len() {
+        let dir = ctx.delta_path[i].as_str();
+        if dir == ctx.savedir {
+            visited_savedir = true;
+        }
+        path.clear();
+        path.reserve(dir.len() + 1 + pkgname.len());
+        path.push_str(dir);
+        path.push('/');
+        path.push_str(pkgname);
+        match file::open_stream_with_len(ctx, &path, false, false, false) {
+            Ok((f, len)) => {
+                let read = file::read_into_new(ctx, &f, len as usize);
+                drop(f);
+                match read {
+                    Ok(data) => out.get_or_insert_with(Vec::new).push(data),
+                    Err(e @ (Error::TimedOut | Error::Cancelled)) => return ctx.fail(e),
+                    Err(_) => {}
+                }
+            }
+            Err(e @ (Error::TimedOut | Error::Cancelled)) => return ctx.fail(e),
+            Err(e) => {
+                ctx.err = Some(e);
+            }
+        }
+    }
+    if !visited_savedir {
+        path.clear();
+        path.reserve(ctx.savedir.len() + 1 + pkgname.len());
+        path.push_str(&ctx.savedir);
+        path.push('/');
+        path.push_str(pkgname);
+        match file::open_stream_with_len(ctx, &path, false, false, false) {
+            Ok((f, _)) => drop(f),
+            Err(e @ (Error::TimedOut | Error::Cancelled)) => return ctx.fail(e),
+            Err(e) => {
+                ctx.err = Some(e);
+            }
+        }
+    }
+    ctx.err = None;
+    Ok(out)
 }
 
 /// Replay a commit's delta chain without consuming its saved draft. Keep the

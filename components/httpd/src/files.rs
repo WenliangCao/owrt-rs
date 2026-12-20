@@ -21,6 +21,9 @@ pub struct PathInfo {
     pub info: Option<String>,
     pub query: Option<String>,
     pub meta: fs::Metadata,
+    /// True when the resolved filesystem entry was a symlink, so MIME lookup
+    /// must inspect its immediate link target. False avoids a wasted readlink.
+    is_symlink: bool,
 }
 
 impl PathInfo {
@@ -51,6 +54,7 @@ impl PathInfo {
             info: None,
             query: None,
             meta,
+            is_symlink: false,
         }
     }
 }
@@ -65,11 +69,61 @@ pub enum Lookup {
     NotFound,
 }
 
+/// Fast check for the 99.9% case where a rooted path is already canonical:
+/// starts with '/', no "//", no "/." segment (".", ".."), no trailing '/'.
+#[inline]
+fn is_canonical_rooted(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes[0] != b'/' {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'/' {
+            let next = bytes[i + 1];
+            if next == b'/' {
+                return false;
+            }
+            if next == b'.' {
+                if i + 2 == bytes.len() || bytes[i + 2] == b'/' {
+                    return false;
+                }
+                if bytes[i + 2] == b'.' && (i + 3 == bytes.len() || bytes[i + 3] == b'/') {
+                    return false;
+                }
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Stat via `lstat` first: for regular non-symlink files (99.9% of requests),
+/// one syscall yields both target metadata and `is_symlink = false`, avoiding
+/// a separate `readlink()` syscall and 256-byte allocation on every serve.
+#[inline]
+fn resolve_metadata(path: &str) -> io::Result<(fs::Metadata, bool)> {
+    let lmeta = fs::symlink_metadata(path)?;
+    if lmeta.file_type().is_symlink() {
+        Ok((fs::metadata(path)?, true))
+    } else {
+        Ok((lmeta, false))
+    }
+}
+
 /// `canonpath` on a path that starts with '/', rewriting it in place: the
 /// canonical form is never longer than such an input. The hot path of
 /// `lookup` canonicalizes the full docroot+URL string this way instead of
 /// allocating a second copy.
 fn canonpath_in_place(path: &mut String) {
+    if is_canonical_rooted(path.as_bytes()) {
+        return;
+    }
     if !path.starts_with('/') {
         *path = canonpath(path);
         return;
@@ -161,14 +215,16 @@ pub fn lookup(docroot: &str, url: &str, no_symlinks: bool, indexes: &[String]) -
     let mut full = String::with_capacity(docroot.len() + decoded.len());
     full.push_str(docroot);
     full.push_str(&decoded);
-    let mut found: Option<(String, String, fs::Metadata)> = None;
+    let mut found: Option<(String, String, fs::Metadata, bool)> = None;
     if !no_symlinks {
         // Nearly every request names an existing file: canonicalize the
-        // whole path in place and stat it once, allocating nothing more.
+        // whole path in place and lstat it once, allocating nothing more.
         // Only a miss rebuilds the original for the prefix walk below.
         canonpath_in_place(&mut full);
-        match fs::metadata(&full) {
-            Ok(meta) => found = Some((std::mem::take(&mut full), String::new(), meta)),
+        match resolve_metadata(&full) {
+            Ok((meta, is_symlink)) => {
+                found = Some((std::mem::take(&mut full), String::new(), meta, is_symlink))
+            }
             Err(_) => {
                 full = String::with_capacity(docroot.len() + decoded.len());
                 full.push_str(docroot);
@@ -195,8 +251,8 @@ pub fn lookup(docroot: &str, url: &str, no_symlinks: bool, indexes: &[String]) -
                     Some(canonpath(&full[..i]))
                 };
                 if let Some(candidate) = candidate {
-                    if let Ok(meta) = fs::metadata(&candidate) {
-                        found = Some((candidate, full[i..].to_owned(), meta));
+                    if let Ok((meta, is_symlink)) = resolve_metadata(&candidate) {
+                        found = Some((candidate, full[i..].to_owned(), meta, is_symlink));
                         break;
                     }
                 }
@@ -207,7 +263,7 @@ pub fn lookup(docroot: &str, url: &str, no_symlinks: bool, indexes: &[String]) -
             i -= 1;
         }
     }
-    let Some((phys, info, meta)) = found else {
+    let Some((phys, info, meta, is_symlink)) = found else {
         return Lookup::NotFound;
     };
     if !(phys == docroot
@@ -226,6 +282,7 @@ pub fn lookup(docroot: &str, url: &str, no_symlinks: bool, indexes: &[String]) -
             info: if info.is_empty() { None } else { Some(info) },
             query,
             meta,
+            is_symlink,
         });
     }
     if !meta.is_dir() || !info.is_empty() {
@@ -246,7 +303,7 @@ pub fn lookup(docroot: &str, url: &str, no_symlinks: bool, indexes: &[String]) -
     }
     for index in indexes {
         let candidate = format!("{phys}/{index}");
-        if let Ok(m) = fs::metadata(&candidate) {
+        if let Ok((m, idx_symlink)) = resolve_metadata(&candidate) {
             if m.is_file() {
                 return Lookup::Found(PathInfo {
                     phys: candidate,
@@ -255,6 +312,7 @@ pub fn lookup(docroot: &str, url: &str, no_symlinks: bool, indexes: &[String]) -
                     info: None,
                     query,
                     meta: m,
+                    is_symlink: idx_symlink,
                 });
             }
         }
@@ -266,89 +324,116 @@ pub fn lookup(docroot: &str, url: &str, no_symlinks: bool, indexes: &[String]) -
         info: None,
         query,
         meta,
+        is_symlink,
     })
 }
 
+#[inline]
+fn ends_with_boundary_ci(path: &[u8], suffix: &[u8]) -> bool {
+    path.len() > suffix.len()
+        && matches!(path[path.len() - suffix.len() - 1], b'.' | b'/')
+        && path[path.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
 pub fn mime_type(path: &str) -> &'static str {
-    const TABLE: &[(&str, &str)] = &[
-        // Verbatim from uhttpd mimetypes.h (uh_mime_types), same order.
-        // Match case-insensitively at a `.`/`/` boundary anchored to the end.
-        // Order matters for compound suffixes such as tar.gz before gz.
-        ("txt", "text/plain"),
-        ("log", "text/plain"),
-        ("js", "text/javascript"),
-        ("css", "text/css"),
-        ("htm", "text/html"),
-        ("html", "text/html"),
-        ("diff", "text/x-patch"),
-        ("patch", "text/x-patch"),
-        ("c", "text/x-csrc"),
-        ("h", "text/x-chdr"),
-        ("o", "text/x-object"),
-        ("ko", "text/x-object"),
-        ("bmp", "image/bmp"),
-        ("gif", "image/gif"),
-        ("png", "image/png"),
-        ("jpg", "image/jpeg"),
-        ("jpeg", "image/jpeg"),
-        ("svg", "image/svg+xml"),
-        ("json", "application/json"),
-        ("jsonp", "application/javascript"),
-        ("zip", "application/zip"),
-        ("pdf", "application/pdf"),
-        ("xml", "application/xml"),
-        ("xsl", "application/xml"),
-        ("doc", "application/msword"),
-        ("ppt", "application/vnd.ms-powerpoint"),
-        ("xls", "application/vnd.ms-excel"),
-        ("odt", "application/vnd.oasis.opendocument.text"),
-        ("odp", "application/vnd.oasis.opendocument.presentation"),
-        ("pl", "application/x-perl"),
-        ("sh", "application/x-shellscript"),
-        ("php", "application/x-php"),
-        ("deb", "application/x-deb"),
-        ("iso", "application/x-cd-image"),
-        ("tar.gz", "application/x-compressed-tar"),
-        ("tgz", "application/x-compressed-tar"),
-        ("gz", "application/x-gzip"),
-        ("tar.bz2", "application/x-bzip-compressed-tar"),
-        ("tbz", "application/x-bzip-compressed-tar"),
-        ("bz2", "application/x-bzip"),
-        ("tar", "application/x-tar"),
-        ("rar", "application/x-rar-compressed"),
-        ("mp3", "audio/mpeg"),
-        ("ogg", "audio/x-vorbis+ogg"),
-        ("wav", "audio/x-wav"),
-        ("aac", "audio/aac"),
-        ("mpg", "video/mpeg"),
-        ("mpeg", "video/mpeg"),
-        ("avi", "video/x-msvideo"),
-        ("mov", "video/quicktime"),
-        ("mp4", "video/mp4"),
-        ("readme", "text/plain"),
-        ("cfg", "text/plain"),
-        ("conf", "text/plain"),
-        ("pac", "application/x-ns-proxy-autoconfig"),
-        ("wpad.dat", "application/x-ns-proxy-autoconfig"),
-        ("appcache", "text/cache-manifest"),
-        ("manifest", "text/cache-manifest"),
-    ];
-    let path = path.as_bytes();
-    for (ext, mime) in TABLE {
-        let ext = ext.as_bytes();
-        if path.len() > ext.len()
-            && matches!(path[path.len() - ext.len() - 1], b'.' | b'/')
-            && path[path.len() - ext.len()..].eq_ignore_ascii_case(ext)
-        {
-            return mime;
-        }
+    // Verbatim from uhttpd mimetypes.h (uh_mime_types), preserving exact
+    // case-insensitive `.`/`/` boundary matching and compound suffix priority.
+    let bytes = path.as_bytes();
+    let Some(sep) = bytes.iter().rposition(|&b| b == b'.' || b == b'/') else {
+        return "application/octet-stream";
+    };
+    let ext = &bytes[sep + 1..];
+    let len = ext.len();
+    if len == 0 || len > 8 {
+        return "application/octet-stream";
     }
-    "application/octet-stream"
+    let mut lower = [0u8; 8];
+    for (dst, &src) in lower[..len].iter_mut().zip(ext.iter()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    match &lower[..len] {
+        b"txt" | b"log" | b"readme" | b"cfg" | b"conf" => "text/plain",
+        b"js" => "text/javascript",
+        b"css" => "text/css",
+        b"htm" | b"html" => "text/html",
+        b"diff" | b"patch" => "text/x-patch",
+        b"c" => "text/x-csrc",
+        b"h" => "text/x-chdr",
+        b"o" | b"ko" => "text/x-object",
+        b"bmp" => "image/bmp",
+        b"gif" => "image/gif",
+        b"png" => "image/png",
+        b"jpg" | b"jpeg" => "image/jpeg",
+        b"svg" => "image/svg+xml",
+        b"json" => "application/json",
+        b"jsonp" => "application/javascript",
+        b"zip" => "application/zip",
+        b"pdf" => "application/pdf",
+        b"xml" | b"xsl" => "application/xml",
+        b"doc" => "application/msword",
+        b"ppt" => "application/vnd.ms-powerpoint",
+        b"xls" => "application/vnd.ms-excel",
+        b"odt" => "application/vnd.oasis.opendocument.text",
+        b"odp" => "application/vnd.oasis.opendocument.presentation",
+        b"pl" => "application/x-perl",
+        b"sh" => "application/x-shellscript",
+        b"php" => "application/x-php",
+        b"deb" => "application/x-deb",
+        b"iso" => "application/x-cd-image",
+        b"gz" => {
+            if ends_with_boundary_ci(bytes, b"tar.gz") {
+                "application/x-compressed-tar"
+            } else {
+                "application/x-gzip"
+            }
+        }
+        b"tgz" => "application/x-compressed-tar",
+        b"bz2" => {
+            if ends_with_boundary_ci(bytes, b"tar.bz2") {
+                "application/x-bzip-compressed-tar"
+            } else {
+                "application/x-bzip"
+            }
+        }
+        b"tbz" => "application/x-bzip-compressed-tar",
+        b"tar" => "application/x-tar",
+        b"rar" => "application/x-rar-compressed",
+        b"mp3" => "audio/mpeg",
+        b"ogg" => "audio/x-vorbis+ogg",
+        b"wav" => "audio/x-wav",
+        b"aac" => "audio/aac",
+        b"mpg" | b"mpeg" => "video/mpeg",
+        b"avi" => "video/x-msvideo",
+        b"mov" => "video/quicktime",
+        b"mp4" => "video/mp4",
+        b"pac" => "application/x-ns-proxy-autoconfig",
+        b"dat" if ends_with_boundary_ci(bytes, b"wpad.dat") => "application/x-ns-proxy-autoconfig",
+        b"appcache" | b"manifest" => "text/cache-manifest",
+        _ => "application/octet-stream",
+    }
 }
 
 /// OpenWrt 25.12.6 uses a symlink's immediate target name for MIME lookup.
 /// Read only one link: following a chain would change the upstream behavior.
 fn file_mime_type(path: &str) -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        let bytes = path.as_bytes();
+        let mut cpath = [0u8; 256];
+        if bytes.len() < cpath.len() && !bytes.contains(&0) {
+            cpath[..bytes.len()].copy_from_slice(bytes);
+            if let Ok(cstr) = std::ffi::CStr::from_bytes_with_nul(&cpath[..bytes.len() + 1]) {
+                let mut target = [0u8; 256];
+                match rustix::fs::readlinkat_raw(rustix::fs::CWD, cstr, &mut target) {
+                    Ok(n) if n < target.len() => {
+                        return mime_type(&String::from_utf8_lossy(&target[..n]));
+                    }
+                    Ok(_) => {}
+                    Err(_) => return mime_type(path),
+                }
+            }
+        }
+    }
     match fs::read_link(path) {
         Ok(target) => mime_type(&target.to_string_lossy()),
         Err(_) => mime_type(path),
@@ -748,7 +833,23 @@ fn preconditions<W: Write>(
     // "%a, %d %b %Y %H:%M:%S %Z"; musl rejects %Z, so on the target both
     // headers never match. Mirror that: only the ETag preconditions apply.
     let _ = http::parse_http_date;
-    if let Some(h) = request.header("if-match") {
+    let mut if_match = None;
+    let mut if_range = false;
+    let mut if_none_match = None;
+    for (k, v) in &request.headers {
+        if k.as_bytes().starts_with(b"if-") {
+            match k.as_ref() {
+                "if-match" if if_match.is_none() => if_match = Some(v.as_str()),
+                "if-range" => if_range = true,
+                "if-none-match" if if_none_match.is_none() => if_none_match = Some(v.as_str()),
+                _ => {}
+            }
+        }
+    }
+    if if_match.is_none() && !if_range && if_none_match.is_none() {
+        return Ok(true);
+    }
+    if let Some(h) = if_match {
         if !tag_matches(h, &etag(meta)) {
             resp.status(412, "Precondition Failed")?;
             resp.end_headers()?;
@@ -758,13 +859,13 @@ fn preconditions<W: Write>(
     }
     // uh_file_if_range: any If-Range header is answered with 412, the value
     // is never compared (uhttpd does not implement ranges).
-    if request.header("if-range").is_some() {
+    if if_range {
         resp.status(412, "Precondition Failed")?;
         resp.end_headers()?;
         resp.finish()?;
         return Ok(false);
     }
-    if let Some(h) = request.header("if-none-match") {
+    if let Some(h) = if_none_match {
         if tag_matches(h, &etag(meta)) {
             if matches!(request.method, Method::Get | Method::Head) {
                 resp.status(304, "Not Modified")?;
@@ -816,11 +917,18 @@ pub fn serve<W: http::Sink>(
             opened.release(reuse_open);
             return Ok(Served::Complete);
         }
-        resp.status(200, "OK")?;
-        ok_headers(resp, Some(&pi.meta))?;
-        resp.header("Content-Type", file_mime_type(&pi.phys))?;
-        resp.header("Content-Length", pi.meta.size())?;
-        resp.end_headers()?;
+        let mime = if pi.is_symlink {
+            file_mime_type(&pi.phys)
+        } else {
+            mime_type(&pi.phys)
+        };
+        resp.write_static_ok_headers(
+            pi.meta.ino(),
+            pi.meta.size(),
+            pi.meta.mtime(),
+            http::now_unix(),
+            mime,
+        )?;
         let mut body = ReadAt {
             file: &opened.file,
             pos: 0,

@@ -136,12 +136,11 @@ pub fn dns_addresses(pool: &PoolConfig, link: &Link, now: u64) -> Vec<Ipv6Addr> 
         return Vec::new();
     }
     let mut selected: Option<&Address> = None;
-    let addresses: Vec<_> = link
+    for address in link
         .addresses
         .iter()
         .filter(|address| address.scope == 0 && remaining(address.valid_until, now) != 0)
-        .collect();
-    for address in addresses {
+    {
         let Some(previous) = selected else {
             selected = Some(address);
             continue;

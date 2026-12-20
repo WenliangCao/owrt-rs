@@ -78,16 +78,17 @@ pub(crate) fn render_offload_output_for_test(policy: &OffloadPolicy) -> String {
     out
 }
 
-fn opt_set(v: Option<&Vec<String>>) -> String {
-    set(v.map(|x| x.as_slice()).unwrap_or(&[]), false)
+fn write_opt_set(out: &mut String, v: Option<&Vec<String>>) {
+    write_set(out, v.map(Vec::as_slice).unwrap_or(&[]), false);
 }
 
 fn optional(v: Option<&Vec<String>>) -> bool {
     v.is_some()
 }
 
-fn masked_frag(family: i64, which: &str, a: &Addr) -> String {
-    format!(
+fn write_masked_frag(out: &mut String, family: i64, which: &str, a: &Addr) {
+    write!(
+        out,
         "{} {} & {} {} {} ",
         ipproto(family),
         which,
@@ -95,19 +96,19 @@ fn masked_frag(family: i64, which: &str, a: &Addr) -> String {
         if a.invert { "!=" } else { "==" },
         a.addr
     )
+    .expect("writing to String cannot fail");
 }
 
 /// Matches `rule.uc:41-43` and `redirect.uc:35-37`, which ignore `l.invert`
 /// and never emit `over`.
-fn limit_frag(l: &Limit, burst: Option<crate::val::Num>) -> String {
-    let mut s = format!("limit rate {}/{}", num(l.rate), l.unit);
+fn write_limit_frag(out: &mut String, l: &Limit, burst: Option<crate::val::Num>) {
+    write!(out, "limit rate {}/{}", num(l.rate), l.unit).expect("writing to String cannot fail");
     if let Some(b) = burst {
         if b.as_f64() != 0.0 {
-            s.push_str(&format!(" burst {} packets", num(b)));
+            write!(out, " burst {} packets", num(b)).expect("writing to String cannot fail");
         }
     }
-    s.push(' ');
-    s
+    out.push(' ');
 }
 
 fn time_frags(
@@ -231,81 +232,107 @@ impl Fw4 {
                 .expect("writing to String cannot fail");
         }
         if optional(rule.iifnames.as_ref()) {
-            write!(out, "iifname {} ", opt_set(rule.iifnames.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str("iifname ");
+            write_opt_set(out, rule.iifnames.as_ref());
+            out.push(' ');
         }
         if optional(rule.oifnames.as_ref()) {
-            write!(out, "oifname {} ", opt_set(rule.oifnames.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str("oifname ");
+            write_opt_set(out, rule.oifnames.as_ref());
+            out.push(' ');
         }
         let ipp = ipproto(rule.family);
         if optional(rule.saddrs_pos.as_ref()) {
-            write!(out, "{ipp} saddr {} ", opt_set(rule.saddrs_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" saddr ");
+            write_opt_set(out, rule.saddrs_pos.as_ref());
+            out.push(' ');
         }
         if optional(rule.saddrs_neg.as_ref()) {
-            write!(out, "{ipp} saddr != {} ", opt_set(rule.saddrs_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" saddr != ");
+            write_opt_set(out, rule.saddrs_neg.as_ref());
+            out.push(' ');
         }
         for a in rule.saddrs_masked.iter().flatten() {
-            out.push_str(&masked_frag(rule.family, "saddr", a));
+            write_masked_frag(out, rule.family, "saddr", a);
         }
         if optional(rule.daddrs_pos.as_ref()) {
-            write!(out, "{ipp} daddr {} ", opt_set(rule.daddrs_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" daddr ");
+            write_opt_set(out, rule.daddrs_pos.as_ref());
+            out.push(' ');
         }
         if optional(rule.daddrs_neg.as_ref()) {
-            write!(out, "{ipp} daddr != {} ", opt_set(rule.daddrs_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" daddr != ");
+            write_opt_set(out, rule.daddrs_neg.as_ref());
+            out.push(' ');
         }
         for a in rule.daddrs_masked.iter().flatten() {
-            out.push_str(&masked_frag(rule.family, "daddr", a));
+            write_masked_frag(out, rule.family, "daddr", a);
         }
         let pn = rule.proto.name();
         if optional(rule.sports_pos.as_ref()) {
-            write!(out, "{pn} sport {} ", opt_set(rule.sports_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(pn);
+            out.push_str(" sport ");
+            write_opt_set(out, rule.sports_pos.as_ref());
+            out.push(' ');
         }
         if optional(rule.sports_neg.as_ref()) {
-            write!(out, "{pn} sport != {} ", opt_set(rule.sports_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(pn);
+            out.push_str(" sport != ");
+            write_opt_set(out, rule.sports_neg.as_ref());
+            out.push(' ');
         }
         if optional(rule.dports_pos.as_ref()) {
-            write!(out, "{pn} dport {} ", opt_set(rule.dports_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(pn);
+            out.push_str(" dport ");
+            write_opt_set(out, rule.dports_pos.as_ref());
+            out.push(' ');
         }
         if optional(rule.dports_neg.as_ref()) {
-            write!(out, "{pn} dport != {} ", opt_set(rule.dports_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(pn);
+            out.push_str(" dport != ");
+            write_opt_set(out, rule.dports_neg.as_ref());
+            out.push(' ');
         }
         if optional(rule.smacs_pos.as_ref()) {
-            write!(out, "ether saddr {} ", opt_set(rule.smacs_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str("ether saddr ");
+            write_opt_set(out, rule.smacs_pos.as_ref());
+            out.push(' ');
         }
         if optional(rule.smacs_neg.as_ref()) {
-            write!(out, "ether saddr != {} ", opt_set(rule.smacs_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str("ether saddr != ");
+            write_opt_set(out, rule.smacs_neg.as_ref());
+            out.push(' ');
         }
         let icmp = if rule.family == 4 { "icmp" } else { "icmpv6" };
         if let Some(t) = &rule.icmp_types {
-            write!(out, "{icmp} type {} ", set_i64(t, false))
-                .expect("writing to String cannot fail");
+            out.push_str(icmp);
+            out.push_str(" type ");
+            write_set_i64(out, t, false);
+            out.push(' ');
         }
         if let Some(c) = &rule.icmp_codes {
-            write!(out, "{icmp} type . {icmp} code {} ", set(c, true))
-                .expect("writing to String cannot fail");
+            out.push_str(icmp);
+            out.push_str(" type . ");
+            out.push_str(icmp);
+            out.push_str(" code ");
+            write_set(out, c, true);
+            out.push(' ');
         }
         if let Some(h) = &rule.helper {
-            write!(
-                out,
-                "ct helper{} {} ",
-                if h.invert { " !=" } else { "" },
-                quote(&h.helper.name, true)
-            )
-            .expect("writing to String cannot fail");
+            out.push_str("ct helper");
+            if h.invert {
+                out.push_str(" !=");
+            }
+            out.push(' ');
+            write_quoted(out, &h.helper.name, true);
+            out.push(' ');
         }
         if let Some(l) = &rule.limit {
-            out.push_str(&limit_frag(l, rule.limit_burst));
+            write_limit_frag(out, l, rule.limit_burst);
         }
         time_frags(
             rule.start_date.as_ref(),
@@ -399,12 +426,9 @@ impl Fw4 {
                     }
                 }
             }
-            writeln!(
-                out,
-                "comment {}",
-                quote(&format!("!fw4: {}", rule.name), true)
-            )
-            .expect("writing to String cannot fail");
+            out.push_str("comment ");
+            write_quoted_prefix(out, "!fw4: ", &rule.name);
+            out.push('\n');
         }
     }
 
@@ -424,67 +448,87 @@ impl Fw4 {
             write!(out, "meta l4proto {name} ").expect("writing to String cannot fail");
         }
         if let Some(d) = &r.device {
-            write!(out, "oifname {} ", quote(d, true)).expect("writing to String cannot fail");
+            out.push_str("oifname ");
+            write_quoted(out, d, true);
+            out.push(' ');
         }
         let ipp = ipproto(r.family);
         if optional(r.saddrs_pos.as_ref()) {
-            write!(out, "{ipp} saddr {} ", opt_set(r.saddrs_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" saddr ");
+            write_opt_set(out, r.saddrs_pos.as_ref());
+            out.push(' ');
         }
         if optional(r.saddrs_neg.as_ref()) {
-            write!(out, "{ipp} saddr != {} ", opt_set(r.saddrs_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" saddr != ");
+            write_opt_set(out, r.saddrs_neg.as_ref());
+            out.push(' ');
         }
         for a in r.saddrs_masked.iter().flatten() {
-            out.push_str(&masked_frag(r.family, "saddr", a));
+            write_masked_frag(out, r.family, "saddr", a);
         }
         if optional(r.daddrs_pos.as_ref()) {
-            write!(out, "{ipp} daddr {} ", opt_set(r.daddrs_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" daddr ");
+            write_opt_set(out, r.daddrs_pos.as_ref());
+            out.push(' ');
         }
         if optional(r.daddrs_neg.as_ref()) {
-            write!(out, "{ipp} daddr != {} ", opt_set(r.daddrs_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" daddr != ");
+            write_opt_set(out, r.daddrs_neg.as_ref());
+            out.push(' ');
         }
         for a in r.daddrs_masked.iter().flatten() {
-            out.push_str(&masked_frag(r.family, "daddr", a));
+            write_masked_frag(out, r.family, "daddr", a);
         }
         let pn = r.proto.name();
         if optional(r.sports_pos.as_ref()) {
-            write!(out, "{pn} sport {} ", opt_set(r.sports_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(pn);
+            out.push_str(" sport ");
+            write_opt_set(out, r.sports_pos.as_ref());
+            out.push(' ');
         }
         if optional(r.sports_neg.as_ref()) {
-            write!(out, "{pn} sport != {} ", opt_set(r.sports_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(pn);
+            out.push_str(" sport != ");
+            write_opt_set(out, r.sports_neg.as_ref());
+            out.push(' ');
         }
         if optional(r.dports_pos.as_ref()) {
-            write!(out, "{pn} dport {} ", opt_set(r.dports_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(pn);
+            out.push_str(" dport ");
+            write_opt_set(out, r.dports_pos.as_ref());
+            out.push(' ');
         }
         if optional(r.dports_neg.as_ref()) {
-            write!(out, "{pn} dport != {} ", opt_set(r.dports_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(pn);
+            out.push_str(" dport != ");
+            write_opt_set(out, r.dports_neg.as_ref());
+            out.push(' ');
         }
         if optional(r.smacs_pos.as_ref()) {
-            write!(out, "ether saddr {} ", opt_set(r.smacs_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str("ether saddr ");
+            write_opt_set(out, r.smacs_pos.as_ref());
+            out.push(' ');
         }
         if optional(r.smacs_neg.as_ref()) {
-            write!(out, "ether saddr != {} ", opt_set(r.smacs_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str("ether saddr != ");
+            write_opt_set(out, r.smacs_neg.as_ref());
+            out.push(' ');
         }
         if let Some(h) = &r.helper {
-            write!(
-                out,
-                "ct helper{} {} ",
-                if h.invert { " !=" } else { "" },
-                quote(&h.helper.name, true)
-            )
-            .expect("writing to String cannot fail");
+            out.push_str("ct helper");
+            if h.invert {
+                out.push_str(" !=");
+            }
+            out.push(' ');
+            write_quoted(out, &h.helper.name, true);
+            out.push(' ');
         }
         if let Some(l) = &r.limit {
-            out.push_str(&limit_frag(l, r.limit_burst));
+            write_limit_frag(out, l, r.limit_burst);
         }
         time_frags(
             r.start_date.as_ref(),
@@ -556,12 +600,9 @@ impl Fw4 {
                     }
                 }
             }
-            writeln!(
-                out,
-                " comment {}",
-                quote(&format!("!fw4: {}", r.name), true)
-            )
-            .expect("writing to String cannot fail");
+            out.push_str(" comment ");
+            write_quoted_prefix(out, "!fw4: ", &r.name);
+            out.push('\n');
         }
     }
 
@@ -571,27 +612,42 @@ impl Fw4 {
         let ifn = if egress { "oifname" } else { "iifname" };
         let dir = if egress { "daddr" } else { "saddr" };
         if optional(mr.devices_pos.as_ref()) {
-            write!(out, "{ifn} {} ", opt_set(mr.devices_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ifn);
+            out.push(' ');
+            write_opt_set(out, mr.devices_pos.as_ref());
+            out.push(' ');
         }
         if optional(mr.devices_neg.as_ref()) {
-            write!(out, "{ifn} != {} ", opt_set(mr.devices_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ifn);
+            out.push_str(" != ");
+            write_opt_set(out, mr.devices_neg.as_ref());
+            out.push(' ');
         }
         for w in mr.devices_neg_wildcard.iter().flatten() {
-            write!(out, "{ifn} != {} ", quote(w, false)).expect("writing to String cannot fail");
+            out.push_str(ifn);
+            out.push_str(" != ");
+            write_quoted(out, w, false);
+            out.push(' ');
         }
         let ipp = ipproto(mr.family);
         if optional(mr.subnets_pos.as_ref()) {
-            write!(out, "{ipp} {dir} {} ", opt_set(mr.subnets_pos.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push(' ');
+            out.push_str(dir);
+            out.push(' ');
+            write_opt_set(out, mr.subnets_pos.as_ref());
+            out.push(' ');
         }
         if optional(mr.subnets_neg.as_ref()) {
-            write!(out, "{ipp} {dir} != {} ", opt_set(mr.subnets_neg.as_ref()))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push(' ');
+            out.push_str(dir);
+            out.push_str(" != ");
+            write_opt_set(out, mr.subnets_neg.as_ref());
+            out.push(' ');
         }
         for a in mr.subnets_masked.iter().flatten() {
-            out.push_str(&masked_frag(mr.family, dir, a));
+            write_masked_frag(out, mr.family, dir, a);
         }
     }
 
@@ -688,18 +744,22 @@ impl Fw4 {
                 .expect("writing to String cannot fail");
         }
         for a in saddrs.2.iter().flatten() {
-            out.push_str(&masked_frag(family, "saddr", a));
+            write_masked_frag(out, family, "saddr", a);
         }
         if let Some(v) = &daddrs.0 {
-            write!(out, "{ipp} daddr {} ", set(&cidrs(v), false))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" daddr ");
+            write_set(out, &cidrs(v), false);
+            out.push(' ');
         }
         if let Some(v) = &daddrs.1 {
-            write!(out, "{ipp} daddr != {} ", set(&cidrs(v), false))
-                .expect("writing to String cannot fail");
+            out.push_str(ipp);
+            out.push_str(" daddr != ");
+            write_set(out, &cidrs(v), false);
+            out.push(' ');
         }
         for a in daddrs.2.iter().flatten() {
-            out.push_str(&masked_frag(family, "daddr", a));
+            write_masked_frag(out, family, "daddr", a);
         }
         writeln!(
             out,
@@ -837,13 +897,19 @@ impl Fw4 {
 
     fn resolve_lower_devices(&self, devstatus: &Json, devname: &str) -> Vec<String> {
         let mut devs = Vec::new();
-        let Some(entries) = self.inputs.opendir(&format!("/sys/class/net/{devname}")) else {
-            return devs;
-        };
         let devtype = devstatus
             .get(devname)
             .and_then(|d| d.get("devtype"))
             .and_then(Json::as_str);
+        if !self.inputs.is_mock() && !matches!(devtype, Some("vlan") | Some("bridge")) {
+            if std::path::Path::new(&format!("/sys/class/net/{devname}")).is_dir() {
+                devs.push(devname.to_owned());
+            }
+            return devs;
+        }
+        let Some(entries) = self.inputs.opendir(&format!("/sys/class/net/{devname}")) else {
+            return devs;
+        };
         match devtype {
             Some("vlan") | Some("bridge") => {
                 for e in entries {
@@ -862,11 +928,7 @@ impl Fw4 {
             "\n\t\tadd table inet fw4-hw-offload-test;\n\t\tadd flowtable inet fw4-hw-offload-test ft {{\n\t\t\thook ingress priority 0;\n\t\t\tdevices = {{ \"{}\" }};\n\t\t\tflags offload;\n\t\t}}\n\t",
             devices.join("\", \"")
         );
-        let cmd = format!(
-            "/usr/sbin/nft -c '{}' 2>/dev/null",
-            test.replace('\'', "'\\''")
-        );
-        self.inputs.system(&cmd) == 0
+        self.inputs.nft_check_script(&test)
     }
 
     fn sort_uniq(mut v: Vec<String>) -> Vec<String> {
@@ -980,7 +1042,7 @@ impl Fw4 {
         let d = self.defaults();
         let drop_invalid = d.drop_invalid.unwrap_or(false);
         let synflood = d.synflood_protect.unwrap_or(false) && d.synflood_rate.is_some();
-        let mut out = String::new();
+        let mut out = String::with_capacity(8192);
 
         out.push_str("table inet fw4\nflush table inet fw4\n");
         if self.check_flowtable() {

@@ -7,15 +7,18 @@
 use crate::uci::Config;
 use owrt_ubus::convert::{fields_to_json, object_to_payload};
 use owrt_ubus::json::{self, Json};
+use std::cell::RefCell;
 use std::io::{self, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 pub struct Inputs {
     mock_dirs: Option<Vec<String>>,
     trace: bool,
     pub uci_dir: String,
+    ubus_conn: RefCell<Option<owrt_ubus::Connection>>,
+    loopback_cache: RefCell<Vec<(String, bool)>>,
 }
 
 fn mangle(s: &str) -> String {
@@ -88,6 +91,8 @@ impl Inputs {
             mock_dirs: None,
             trace: false,
             uci_dir: "/etc/config".into(),
+            ubus_conn: RefCell::new(None),
+            loopback_cache: RefCell::new(Vec::new()),
         }
     }
 
@@ -96,6 +101,31 @@ impl Inputs {
             mock_dirs: Some(dirs),
             trace,
             uci_dir: String::new(),
+            ubus_conn: RefCell::new(None),
+            loopback_cache: RefCell::new(Vec::new()),
+        }
+    }
+
+    pub fn is_loopback_cached(&self, dev: &str) -> Option<bool> {
+        if self.is_mock() {
+            return None;
+        }
+        self.loopback_cache
+            .borrow()
+            .iter()
+            .find(|(name, _)| name == dev)
+            .map(|(_, value)| *value)
+    }
+
+    pub fn cache_loopback(&self, dev: &str, value: bool) {
+        if self.is_mock() {
+            return;
+        }
+        let mut cache = self.loopback_cache.borrow_mut();
+        if let Some(slot) = cache.iter_mut().find(|(name, _)| name == dev) {
+            slot.1 = value;
+        } else if cache.len() < 64 {
+            cache.push((dev.to_owned(), value));
         }
     }
 
@@ -175,8 +205,17 @@ impl Inputs {
         // C ubus_connect_ctx initializes uloop before attempting to connect,
         // so SIGPIPE becomes ignored even when the bus socket is unavailable.
         owrt_ubus::sys::ignore_signal(owrt_ubus::sys::SIGPIPE);
+        let mut slot = self.ubus_conn.borrow_mut();
+        if let Some(conn) = slot.as_mut() {
+            match Self::call_on(conn, object, method, args) {
+                Ok(reply) => return reply,
+                Err(_) => *slot = None,
+            }
+        }
         let mut conn = owrt_ubus::Connection::connect(None).ok()?;
-        Self::call_on(&mut conn, object, method, args)
+        let reply = Self::call_on(&mut conn, object, method, args).ok()?;
+        *slot = Some(conn);
+        reply
     }
 
     fn call_on(
@@ -184,14 +223,18 @@ impl Inputs {
         object: &str,
         method: &str,
         args: Option<&Json>,
-    ) -> Option<Json> {
-        let id = conn.lookup_id(object, 3000).ok()?;
+    ) -> io::Result<Option<Json>> {
+        let id = match conn.lookup_id(object, 3000) {
+            Ok(id) => id,
+            Err(err) if owrt_ubus::conn::error_status(&err).is_some() => return Ok(None),
+            Err(err) => return Err(err),
+        };
         let payload = args.map(object_to_payload).unwrap_or_default();
-        let reply = conn.invoke_status(id, method, &payload, 30000).ok()?;
+        let reply = conn.invoke_status(id, method, &payload, 30000)?;
         if reply.status != 0 {
-            return None;
+            return Ok(None);
         }
-        fields_to_json(&reply.fields_view()).ok()
+        Ok(fields_to_json(&reply.fields_view()).ok())
     }
 
     /// fw4.read_ubus uses one connection for both input objects and emits
@@ -208,10 +251,16 @@ impl Inputs {
         // so SIGPIPE becomes ignored even when the bus socket is unavailable.
         owrt_ubus::sys::ignore_signal(owrt_ubus::sys::SIGPIPE);
         let mut conn = owrt_ubus::Connection::connect(None)?;
-        Ok((
-            Self::call_on(&mut conn, "network.interface", "dump", None),
-            Self::call_on(&mut conn, "service", "get_data", Some(&args)),
-        ))
+        let out = (
+            Self::call_on(&mut conn, "network.interface", "dump", None)
+                .ok()
+                .flatten(),
+            Self::call_on(&mut conn, "service", "get_data", Some(&args))
+                .ok()
+                .flatten(),
+        );
+        *self.ubus_conn.borrow_mut() = Some(conn);
+        Ok(out)
     }
 
     /// `fs.open(path, "r")` + read everything.
@@ -374,6 +423,26 @@ impl Inputs {
             Ok(st) => exit_code(st),
             Err(_) => -1,
         }
+    }
+
+    /// Direct `/usr/sbin/nft -c <script>` check without spawning `/bin/sh` on
+    /// real runs, preserving the exact mock shell trace under `FW4_MOCK_DIRS`.
+    pub fn nft_check_script(&self, script: &str) -> bool {
+        if self.is_mock() {
+            let cmd = format!(
+                "/usr/sbin/nft -c '{}' 2>/dev/null",
+                script.replace('\'', "'\\''")
+            );
+            return self.system(&cmd) == 0;
+        }
+        Command::new("/usr/sbin/nft")
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|st| exit_code(st) == 0)
     }
 
     /// `system([argv...], timeout_ms)` exit code (no shell).
