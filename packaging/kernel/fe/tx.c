@@ -9,285 +9,6 @@
 #include <net/gso.h>
 #include <net/page_pool/helpers.h>
 
-static u32 fe_tx_stopped_mask(struct mtk_eth *eth)
-{
-	u32 mask = 0, active = READ_ONCE(eth->fe_active);
-	int i;
-
-	for (i = 0; i < MTK_MAX_DEVS; i++)
-		if ((active & BIT(i)) && netif_queue_stopped(eth->netdev[i]))
-			mask |= BIT(i);
-	return mask;
-}
-
-bool fe_os_tx_xmit_begin(struct net_device *dev, struct sk_buff *skb,
-			 struct fe_tx_begin *out)
-{
-	struct mtk_mac *mac = netdev_priv(dev);
-	struct mtk_eth *eth = mac->hw;
-	const struct mtk_soc_data *soc;
-	struct mtk_tx_ring *ring;
-	struct skb_shared_info *s;
-	u32 head, max_len;
-	bool qdma, vlan;
-
-	spin_lock(&eth->page_lock);
-	if (unlikely(mac->id >= MTK_MAX_DEVS ||
-		     !(READ_ONCE(eth->fe_active) & BIT(mac->id)) ||
-		     test_bit(MTK_RESETTING, &eth->state)))
-		goto drop;
-	ring = &eth->tx_ring;
-	soc = eth->soc;
-	max_len = soc->tx.dma_max_len;
-	if (unlikely(ring->dma_size < 2 || !max_len))
-		goto drop;
-
-	qdma = MTK_HAS_CAPS(soc->caps, MTK_QDMA);
-	s = skb_shinfo(skb);
-	head = skb_headlen(skb);
-	vlan = skb_vlan_tag_present(skb);
-	if (likely(qdma &&
-		   atomic_read(&ring->free_count) > 1 &&
-		   !skb->next && !s->frag_list && !s->nr_frags &&
-		   !skb_is_gso(skb) &&
-		   head != 0 && head <= max_len &&
-		   (soc->version > 1 || head >= 16) &&
-		   (!vlan || eth_proto_is_802_3(eth_hdr(skb)->h_proto)))) {
-		out->eth = eth;
-		out->base = ring->dma;
-		out->buffers = ring->buf;
-		out->next_free = ring->next_free;
-		out->last_free = smp_load_acquire(&ring->last_free);
-		out->physical = (u32)ring->phys;
-		out->size = ring->dma_size;
-		out->max_len = max_len;
-		out->ctx = soc->reg_map->qdma.ctx_ptr;
-		out->queue = skb_get_queue_mapping(skb);
-		out->head = head;
-		out->len = skb->len;
-		out->flags = 128 |
-			     (skb->ip_summed == CHECKSUM_PARTIAL ? FE_TX_CSUM : 0) |
-			     (vlan ? FE_TX_VLAN | ((u32)skb_vlan_tag_get(skb) << 16) : 0);
-		out->shift = soc->tx.desc_shift;
-		out->len_shift = soc->tx.dma_len_offset;
-		out->version = soc->version;
-		out->mac = mac->id;
-		out->bits = FE_TX_BEGIN_LINEAR |
-			    (MTK_HAS_CAPS(soc->caps, MTK_36BIT_DMA) ? FE_TX_BEGIN_ADDR64 : 0) |
-			    (netdev_uses_dsa(dev) ? FE_TX_BEGIN_DSA : 0);
-		return true;
-	}
-
-	out->eth = eth;
-	out->mac = mac->id;
-	out->bits = netdev_uses_dsa(dev) ? FE_TX_BEGIN_DSA : 0;
-	return true;
-
-drop:
-	spin_unlock(&eth->page_lock);
-	dev->stats.tx_dropped++;
-	dev_kfree_skb_any(skb);
-	return false;
-}
-
-struct fe_tx_map fe_os_tx_map_linear(struct mtk_eth *eth, struct sk_buff *skb, u32 len)
-{
-	void *data = skb->data;
-	dma_addr_t addr = dma_map_page(eth->dma_dev, virt_to_page(data),
-				       offset_in_page(data), len, DMA_TO_DEVICE);
-
-	return (struct fe_tx_map) {
-		.addr = addr,
-		.ok = !dma_mapping_error(eth->dma_dev, addr),
-	};
-}
-
-bool fe_os_tx_linear_commit(struct mtk_eth *eth, struct net_device *dev,
-			    struct sk_buff *skb, u32 queue, u32 len,
-			    void *next_desc, u32 next_phys, u32 ctx_reg)
-{
-	struct netdev_queue *txq = netdev_get_tx_queue(dev, queue);
-	bool kick;
-	int left;
-
-	netdev_tx_sent_queue(txq, len);
-	skb_tx_timestamp(skb);
-	kick = netif_xmit_stopped(txq) || !netdev_xmit_more();
-	eth->tx_ring.next_free = next_desc;
-	left = atomic_sub_return_relaxed(1, &eth->tx_ring.free_count);
-	wmb();
-	if (kick)
-		fe_w32(eth, next_phys, ctx_reg);
-	if (likely(left > eth->tx_ring.thresh)) {
-		spin_unlock(&eth->page_lock);
-		return true;
-	}
-	return false;
-}
-
-void fe_os_tx_poll_begin(struct mtk_eth *eth, struct fe_tx_poll *out)
-{
-	const struct mtk_soc_data *soc = eth->soc;
-	struct mtk_tx_ring *ring = &eth->tx_ring;
-	bool qdma = MTK_HAS_CAPS(soc->caps, MTK_QDMA);
-
-	out->base = ring->dma;
-	out->buffers = ring->buf;
-	out->physical = (u32)ring->phys;
-	out->size = ring->dma_size;
-	out->shift = soc->tx.desc_shift;
-	out->qdma = qdma;
-	out->producer = fe_r32(eth, qdma ? soc->reg_map->qdma.drx_ptr : MT7628_TX_DTX_IDX0);
-	out->cursor = qdma ? ring->last_free_ptr : ring->cpu_idx;
-	out->threshold = ring->thresh;
-}
-
-struct fe_tx_completion fe_os_tx_reclaim_skb(struct mtk_eth *eth,
-					     struct sk_buff *skb,
-					     u32 mac, u64 addr, u32 len)
-{
-	struct net_device *dev = eth->netdev[mac];
-	u32 bytes = skb->len;
-	struct netdev_queue *q = dev ? netdev_get_tx_queue(dev, skb_get_queue_mapping(skb)) : NULL;
-
-	if (likely(len))
-		dma_unmap_page(fe_dma_device(eth), addr, len, DMA_TO_DEVICE);
-	napi_consume_skb(skb, 1);
-	return (struct fe_tx_completion) {
-		.queue = q,
-		.bytes = bytes,
-	};
-}
-
-static __always_inline u32 fe_tx_poll_end(struct mtk_eth *eth, bool qdma,
-					  void *last_free,
-					  struct netdev_queue *bql_queue,
-					  u32 cursor, u32 reclaimed,
-					  u32 bql_pkts, u32 bql_bytes,
-					  u64 total_pkts_bytes)
-{
-	struct mtk_tx_ring *ring = &eth->tx_ring;
-	struct dim_sample sample = {};
-	int free;
-
-	if (likely(reclaimed)) {
-		smp_store_release(&ring->last_free, last_free);
-		/* atomic_add_return orders reclaimed credits before testing stopped queues. */
-		free = atomic_add_return(reclaimed, &ring->free_count);
-	} else {
-		smp_mb();
-		free = atomic_read(&ring->free_count);
-	}
-	if (qdma) {
-		ring->last_free_ptr = cursor;
-		fe_w32(eth, cursor, eth->soc->reg_map->qdma.crx_ptr);
-	} else {
-		ring->cpu_idx = cursor;
-	}
-	if (likely(bql_queue))
-		netdev_tx_completed_queue(bql_queue, bql_pkts, bql_bytes);
-	eth->tx_packets += (u32)total_pkts_bytes;
-	eth->tx_bytes += (u32)(total_pkts_bytes >> 32);
-	dim_update_sample(eth->tx_events, eth->tx_packets, eth->tx_bytes, &sample);
-	net_dim(&eth->tx_dim, sample);
-	if (likely(free > ring->thresh))
-		return fe_tx_stopped_mask(eth);
-	return 0;
-}
-
-static __always_inline void fe_tx_reclaim_items(struct mtk_eth *eth,
-						const struct fe_tx_reclaim_item *items,
-						u32 count,
-						struct netdev_queue **bql_q,
-						u32 *bql_pkts, u32 *bql_bytes,
-						u32 *total_pkts, u32 *total_bytes)
-{
-	struct device *dma_dev = fe_dma_device(eth);
-	struct netdev_queue *cur_q = *bql_q;
-	u32 qp = *bql_pkts, qb = *bql_bytes;
-	u32 tp = *total_pkts, tb = *total_bytes;
-	u32 i;
-
-	for (i = 0; i < count; i++) {
-		struct sk_buff *skb = items[i].skb;
-		u64 addr = items[i].addr;
-		u32 len = items[i].len;
-		u32 mac = items[i].mac;
-		struct net_device *dev = eth->netdev[mac];
-		u32 bytes = skb->len;
-		struct netdev_queue *q = dev ? netdev_get_tx_queue(dev, skb_get_queue_mapping(skb)) : NULL;
-
-		if (likely(len))
-			dma_unmap_page(dma_dev, addr, len, DMA_TO_DEVICE);
-		napi_consume_skb(skb, 1);
-		tp++;
-		tb += bytes;
-		if (likely(q)) {
-			if (unlikely(cur_q != q)) {
-				if (cur_q)
-					netdev_tx_completed_queue(cur_q, qp, qb);
-				cur_q = q;
-				qp = 0;
-				qb = 0;
-			}
-			qp++;
-			qb += bytes;
-		}
-	}
-	*bql_q = cur_q;
-	*bql_pkts = qp;
-	*bql_bytes = qb;
-	*total_pkts = tp;
-	*total_bytes = tb;
-}
-
-void fe_os_tx_reclaim_skb_batch(struct mtk_eth *eth,
-				const struct fe_tx_reclaim_item *items,
-				u32 count, struct fe_tx_bql_state *state)
-{
-	fe_tx_reclaim_items(eth, items, count, &state->queue,
-			    &state->bql_pkts, &state->bql_bytes,
-			    &state->total_pkts, &state->total_bytes);
-}
-
-u32 fe_os_tx_reclaim_finish_qdma(struct mtk_eth *eth,
-				 const struct fe_tx_reclaim_item *items,
-				 u32 count, void *last_free, u32 cursor,
-				 u32 reclaimed, struct fe_tx_bql_state *state)
-{
-	struct netdev_queue *bql_q = state ? state->queue : NULL;
-	u32 bql_pkts = state ? state->bql_pkts : 0;
-	u32 bql_bytes = state ? state->bql_bytes : 0;
-	u32 total_pkts = state ? state->total_pkts : 0;
-	u32 total_bytes = state ? state->total_bytes : 0;
-
-	if (likely(count))
-		fe_tx_reclaim_items(eth, items, count, &bql_q,
-				    &bql_pkts, &bql_bytes,
-				    &total_pkts, &total_bytes);
-	return fe_tx_poll_end(eth, true, last_free, bql_q, cursor, reclaimed,
-			      bql_pkts, bql_bytes,
-			      (u64)total_pkts | ((u64)total_bytes << 32));
-}
-
-u32 fe_os_tx_poll_end_qdma(struct mtk_eth *eth, void *last_free,
-			   struct netdev_queue *bql_queue, u32 cursor,
-			   u32 reclaimed, u32 bql_pkts, u32 bql_bytes,
-			   u64 total_pkts_bytes)
-{
-	return fe_tx_poll_end(eth, true, last_free, bql_queue, cursor,
-			      reclaimed, bql_pkts, bql_bytes, total_pkts_bytes);
-}
-
-u32 fe_os_tx_poll_end_pdma(struct mtk_eth *eth, void *last_free,
-			   struct netdev_queue *bql_queue, u32 cursor,
-			   u32 reclaimed, u32 bql_pkts, u32 bql_bytes,
-			   u64 total_pkts_bytes)
-{
-	return fe_tx_poll_end(eth, false, last_free, bql_queue, cursor,
-			      reclaimed, bql_pkts, bql_bytes, total_pkts_bytes);
-}
-
 void fe_os_tx_ring(struct mtk_eth *eth, struct fe_tx_ring *out)
 {
 	const struct mtk_soc_data *soc = eth->soc;
@@ -578,21 +299,64 @@ void fe_os_tx_bulk_flush(struct xdp_frame_bulk *b)
 	xdp_flush_frame_bulk(b);
 	rcu_read_unlock();
 }
-static_assert(sizeof(struct fe_tx_completion) == 16);
-static_assert(sizeof(struct fe_tx_begin) == 80);
-static_assert(sizeof(struct fe_tx_map) == 16);
-static_assert(sizeof(struct fe_tx_poll) == 48);
-static_assert(sizeof(struct fe_tx_reclaim_item) == 24);
-static_assert(sizeof(struct fe_tx_bql_state) == 24);
+u32 fe_os_tx_cursor(struct mtk_eth *eth, bool qdma)
+{
+	return qdma ? eth->tx_ring.last_free_ptr : eth->tx_ring.cpu_idx;
+}
+void fe_os_tx_set_cursor(struct mtk_eth *eth, bool qdma, u32 value)
+{
+	if (qdma)
+		eth->tx_ring.last_free_ptr = value;
+	else
+		eth->tx_ring.cpu_idx = value;
+}
+void fe_os_tx_reclaim(struct mtk_eth *eth, void *desc)
+{
+	smp_store_release(&eth->tx_ring.last_free, desc);
+	atomic_inc(&eth->tx_ring.free_count);
+}
 
+static_assert(sizeof(struct fe_tx_completion) == 16);
+
+struct fe_tx_completion fe_os_tx_complete(struct mtk_eth *eth, struct sk_buff *skb,
+					 u32 mac)
+{
+	struct net_device *dev = eth->netdev[mac];
+	u32 bytes = skb->len;
+
+	eth->tx_packets++;
+	eth->tx_bytes += bytes;
+	return (struct fe_tx_completion) {
+		.queue = dev ? netdev_get_tx_queue(dev, skb_get_queue_mapping(skb)) : NULL,
+		.bytes = bytes,
+	};
+}
 void fe_os_tx_bql(struct netdev_queue *q, u32 count, u32 bytes)
 {
 	netdev_tx_completed_queue(q, count, bytes);
+}
+void fe_os_tx_dim(struct mtk_eth *eth)
+{
+	struct dim_sample sample = {};
+	dim_update_sample(eth->tx_events, eth->tx_packets, eth->tx_bytes, &sample);
+	net_dim(&eth->tx_dim, sample);
+	/* Publish reclaimed credits before testing any stopped queue. */
+	smp_mb();
 }
 /* NULL until this MAC's net_device has been registered. */
 struct net_device *fe_os_tx_netdev(struct mtk_eth *eth, u32 index)
 {
 	return eth->netdev[index];
+}
+u32 fe_os_tx_stopped_mask(struct mtk_eth *eth)
+{
+	u32 mask = 0, active = READ_ONCE(eth->fe_active);
+	int i;
+
+	for (i = 0; i < MTK_MAX_DEVS; i++)
+		if ((active & BIT(i)) && netif_queue_stopped(eth->netdev[i]))
+			mask |= BIT(i);
+	return mask;
 }
 void fe_os_tx_wake(struct net_device *dev) { netif_tx_wake_all_queues(dev); }
 
