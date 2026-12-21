@@ -49,6 +49,17 @@ jobs:
           path: ${{ runner.temp }}/candidate-image
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          name: native-image-${{ steps.input.outputs.sha }}-b
+          run-id: ${{ steps.input.outputs.candidate }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-image-b
+      - name: Require 22 native outputs and all 24 original feed archives alongside whole-image equality
+        env:
+          SOURCE_SHA: ${{ steps.input.outputs.sha }}
+        run: |
+          python3 tools/release/firmware-acceptance/pair-receipts.py "$RUNNER_TEMP/candidate-image" "$RUNNER_TEMP/candidate-image-b" "$SOURCE_SHA"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           name: previous-main-full-1f4266b2
           run-id: ${{ steps.input.outputs.previous }}
           github-token: ${{ github.token }}

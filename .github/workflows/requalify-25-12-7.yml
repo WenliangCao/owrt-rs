@@ -72,7 +72,7 @@ jobs:
             test "$(head -n1 build.txt)" = "$SOURCE_SHA"
             grep -Eq " dnsmasq +pgo:${pgo}$" build.txt
           done
-          for record in build.txt source-root.manifest owners.json linux-scope.json linux-5341-scope.tsv.gz elf-dependencies.json; do cmp "$w/a/$record" "$w/b/$record"; done
+          python3 "$GITHUB_WORKSPACE/tools/release/firmware-acceptance/pair-receipts.py" "$w/a" "$w/b" "$SOURCE_SHA"
           cmp "$w/a/"*sysupgrade.bin "$w/b/"*sysupgrade.bin
           sha256sum "$w/a/"*sysupgrade.bin "$w/b/"*sysupgrade.bin >>"$GITHUB_STEP_SUMMARY"
       - name: Require actual product userspace, all three complete matched kernels/roots, and isolated WAN + HTTPS
@@ -94,5 +94,12 @@ jobs:
         with:
           name: native-image-${{ steps.receipt.outputs.sha }}-a
           path: ${{ runner.temp }}/a/
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: native-image-${{ steps.receipt.outputs.sha }}-b
+          path: ${{ runner.temp }}/b/
           retention-days: 7
           if-no-files-found: error
