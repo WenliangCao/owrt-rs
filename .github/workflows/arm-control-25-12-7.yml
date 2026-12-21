@@ -62,7 +62,9 @@ jobs:
           sudo unsquashfs -no-progress -d "$w/pre-migration-main" "$w/prior.sq" >/dev/null
           MATCHED_SCOPE=previous-only bash "$s/tools/release/25.12.7/matched-boot.sh" "$s" "$w"
           bash "$s/tools/release/wan-acceptance/run.sh" "$w/pre-migration-main" "$w/wan-main" pre-migration-main
-          sudo chown "$(id -u):$(id -g)" "$w/wan-main/wan-result.json"
+          # The scenario directory stays 0700/root and includes its private
+          # test-only web material. Export ONLY the public result, not the dir.
+          sudo install -m644 "$w/wan-main/wan-result.json" "$w/exact-main-runtime.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -70,6 +72,6 @@ jobs:
           path: |
             ${{ runner.temp }}/matched/matched-verdicts.tsv
             ${{ runner.temp }}/matched/pre-migration-main-matched.log
-            ${{ runner.temp }}/wan-main/wan-result.json
+            ${{ runner.temp }}/exact-main-runtime.json
           retention-days: 30
           if-no-files-found: warn
