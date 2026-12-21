@@ -155,6 +155,21 @@ jobs:
             ${{ runner.temp }}/programs/elf/
           if-no-files-found: warn
           retention-days: 3
+      - name: Retain already generated public image bytes if a later readback observer fails
+        if: failure() && steps.source_product.conclusion == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unqualified-assembly-observation-${{ github.sha }}-${{ matrix.replica }}
+          # Only named public product outputs and normal readback receipts.
+          # No signing material, work trees, or claim that this product passed.
+          path: |
+            ${{ runner.temp }}/assembly/owrt-rs-candidate-25.12.7-ax3000t-sysupgrade.bin
+            ${{ runner.temp }}/assembly/root-member.json
+            ${{ runner.temp }}/assembly/owners.json
+            ${{ runner.temp }}/assembly/elf-dependencies.json
+            ${{ runner.temp }}/build/original-luci-packages.log
+          if-no-files-found: ignore
+          retention-days: 3
   compare:
     runs-on: ubuntu-24.04
     needs: source-firmware
@@ -171,6 +186,7 @@ jobs:
           diff -u "$a/source-root.manifest" "$b/source-root.manifest"
           diff -u "$a/original-luci-packages.sha256" "$b/original-luci-packages.sha256"
           diff -u "$a/owners.json" "$b/owners.json"
+          diff -u "$a/root-member.json" "$b/root-member.json"
           diff -u "$a/linux-scope.json" "$b/linux-scope.json"
           cmp "$a/linux-5341-scope.tsv.gz" "$b/linux-5341-scope.tsv.gz"
           diff -u "$a/elf-dependencies.json" "$b/elf-dependencies.json"
