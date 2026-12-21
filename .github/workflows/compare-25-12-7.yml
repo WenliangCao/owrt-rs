@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Require completed successful runs, exact branch and workflow
         id: input
         env:
@@ -26,6 +27,20 @@ jobs:
           set -euo pipefail
           read -r candidate previous sha extra < tools/release/25.12.7/comparison-request
           [[ -z $extra && $candidate =~ ^[0-9]+$ && $previous =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
+          # A later acceptance-only commit must not silently qualify different product bits.
+          git merge-base --is-ancestor "$sha" "$GITHUB_SHA"
+          git diff --name-only -z "$sha" "$GITHUB_SHA" > "$RUNNER_TEMP/receipt-changes.z"
+          python3 - "$RUNNER_TEMP/receipt-changes.z" <<'PYCODE'
+          from pathlib import Path
+          import sys
+          changed=Path(sys.argv[1]).read_bytes().decode().strip('\0').split('\0')
+          exact={'.github/workflows/compare-25-12-7.yml','.github/workflows/wan-25-12-7.yml',
+                 'tools/release/25.12.7/comparison-request','docs/releases/openwrt-25.12.7-audit.md'}
+          for path in filter(None, changed):
+              if path not in exact and not path.startswith(('tools/release/wan-acceptance/','docs/releases/openwrt-25.12.7-evidence/')):
+                  raise SystemExit('Product inputs changed after the candidate build: '+path)
+          print('Immutable firmware source verified; later changes are receipts/acceptance only')
+          PYCODE
           for v in candidate previous; do
             n=${!v}
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$n" >"$RUNNER_TEMP/$v.json"

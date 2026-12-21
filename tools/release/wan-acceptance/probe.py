@@ -85,8 +85,12 @@ def routed():
     v=json.loads(call('ip','-j','route','get','192.0.2.1'))
     return v if v and v[0].get('dev')=='owwan0' and v[0].get('prefsrc')=='192.0.2.40' else None
 def dns():
-    ans=guest('/usr/bin/nslookup','origin.acceptance.test','192.0.2.1',timeout=6).decode()
-    if 'origin.acceptance.test' not in ans or '192.0.2.19' not in ans:raise ValueError(ans)
+    for typ,expected in [('A','192.0.2.19'),('AAAA','2001:db8::19')]:
+        p=sp.run(base+['/usr/bin/nslookup','-type='+typ,'origin.acceptance.test','192.0.2.1'],
+                 env=env,stdout=sp.PIPE,stderr=sp.STDOUT,timeout=6)
+        answer=p.stdout.decode(errors='replace')
+        if p.returncode or 'origin.acceptance.test' not in answer or expected not in answer:
+            raise ValueError(f'normal {typ} DNS lookup exited {p.returncode}: {answer!r}')
     return True
 def ack_count():
     return (dest/'dhcp.log').read_bytes().count(b'DHCPACK(')
@@ -112,7 +116,7 @@ try:
     start('dhcp',ns+['dnsmasq','--no-daemon','--conf-file=/dev/null','--no-resolv','--no-hosts','--user=root','--group=root',
          '--interface=owsrv0','--bind-interfaces','--dhcp-authoritative','--no-ping','--log-dhcp',
          '--dhcp-range=192.0.2.40,192.0.2.40,255.255.255.0,5m','--dhcp-option=3,192.0.2.1','--dhcp-option=6,192.0.2.1',
-         '--local=/acceptance.test/','--address=/origin.acceptance.test/192.0.2.19',
+         '--local=/acceptance.test/','--host-record=origin.acceptance.test,192.0.2.19,2001:db8::19','--log-queries',
          '--dhcp-leasefile='+str(dest/'leases'),'--pid-file='+str(dest/'dnsmasq.pid')])
     start('tcp',ns+[sys.executable,'-u','-c',"""import socket
 with socket.create_server(('192.0.2.1',18080)) as s:
