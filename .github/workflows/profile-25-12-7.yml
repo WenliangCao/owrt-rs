@@ -2,7 +2,7 @@ name: normalized-ax3000t-25.12.7-profile
 on:
   push:
     branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/25.12.7/select-packages.py', 'tools/release/25.12.7/verify-selection.py', 'tools/release/wed-tree.sh', '.github/workflows/profile-25-12-7.yml']
+    paths: ['tools/release/25.12.7/archive-base-files.py', 'tools/release/25.12.7/select-packages.py', 'tools/release/25.12.7/verify-selection.py', 'tools/release/wed-tree.sh', '.github/workflows/profile-25-12-7.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +28,12 @@ jobs:
           OWRT_KERNEL_BASE=25.12.7 OWRT_PREPARE_ONLY=1 bash tools/release/wed-tree.sh "$s" "$w/build" "$w/config.buildinfo"
           cd "$w/build/rust"
           python3 "$s/tools/release/25.12.7/verify-selection.py" "$w/build/selected.config" .config
+          # Expand the real upstream package Make variables; no edited APK
+          # database, global package-count override, or fabricated workload.
+          make -s -C package/base-files TOPDIR="$PWD" \
+            --eval='owrt-print-release: ; @printf "%s~%s\n" "$(PKG_RELEASE)" "$(lastword $(subst -, ,$(REVISION)))"' \
+            owrt-print-release | tee "$w/base-version.txt"
+          grep -Fxq '1722~be3d18fc70' "$w/base-version.txt"
           cp .config "$w/positive.config"
           # Reintroduce precisely the old config, retaining the four hidden
           # package=y lines. Upstream normalization must remove them again.

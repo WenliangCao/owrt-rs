@@ -57,6 +57,7 @@ if [[ $release == 25.12.7 ]]; then
     # and build epoch. Do not generate revision strings from the parent repo.
     grep -Fxq r33553-be3d18fc70 "$tree/version"
     grep -Fxq 1797698925 "$tree/version.date"
+    python3 "$src/tools/release/25.12.7/archive-base-files.py" "$src" "$tree"
     echo "4b47151d04dfea98dcd5419f23804d686f2a4c2ed25983df9d736e50ebc97e77  $tree/feeds.conf.default" | sha256sum -c -
     (cd "$tree"; ./scripts/feeds update -a
      # Index all pinned feeds, but install only sources providing this
