@@ -108,13 +108,13 @@ impl DhcpNameMatch {
     }
 
     pub fn matches(&self, full_hostname: &[u8]) -> bool {
-        if self.prefix {
-            full_hostname
-                .get(..self.name.len())
-                .is_some_and(|part| self.name.eq_ignore_ascii_case(part))
-        } else {
-            self.name.eq_ignore_ascii_case(full_hostname)
-        }
+        let Some((head, rest)) = full_hostname.split_at_checked(self.name.len()) else {
+            return false;
+        };
+        // Compare before dhcp_reply strips the domain. The full rule must
+        // still finish at a DNS label boundary unless explicitly wildcarded.
+        self.name.eq_ignore_ascii_case(head)
+            && (self.prefix || rest.is_empty() || rest.first() == Some(&b'.'))
     }
 }
 
@@ -319,14 +319,15 @@ mod tests {
     }
 
     #[test]
-    fn exact_hostname_tags_match_full_name_without_changing_tag_case() {
+    fn hostname_tags_finish_at_label_boundaries_without_changing_tag_case() {
         let line = lex_line(b"dhcp-name-match=set:dhcp_bogus_hostname,wpad")
             .unwrap()
             .unwrap();
         let rule = DhcpNameMatch::parse(line.argument.as_ref().unwrap()).unwrap();
         assert_eq!(rule.set_tag, b"dhcp_bogus_hostname");
         assert!(rule.matches(b"WPAD"));
-        assert!(!rule.matches(b"wpad.example"));
+        assert!(rule.matches(b"wpad.example"));
+        assert!(!rule.matches(b"wpadding"));
         assert!(!rule.matches(b"other"));
         for value in [b"set:tag".as_slice(), b"set:tag,", b"set:,wpad"] {
             assert!(DhcpNameMatch::parse(&EncodedArg::command_line(value)).is_err());
