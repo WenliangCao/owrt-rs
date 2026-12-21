@@ -20,7 +20,21 @@ if [[ -n ${BOUNDARY_PROGRAMS:-} ]]; then
     done
     kind='isolated .7 stock root with only candidate uci/ubusd'
 fi
+# Build only a test caller against musl. dlopen resolves to each root's
+# installed libz, never the CI host library. The probe lives in tmpfs only.
+musl-gcc -O2 -std=c11 -Wall -Wextra -Werror "$s/tools/release/25.12.7/zlib-probe.c" -ldl -o "$w/zlib-probe"
+readelf -l "$w/zlib-probe" | grep -F '/lib/ld-musl-aarch64.so.1'
 before=()
+previous_kind=two-program
+if [[ -n ${FULL_PREVIOUS_IMAGE:-} ]]; then
+    [[ -z ${BASELINE_PROGRAMS:-} && -z ${BOUNDARY_PROGRAMS:-} ]]
+    [[ ${FULL_PREVIOUS_SHA:-} =~ ^[0-9a-f]{64}$ ]]
+    echo "$FULL_PREVIOUS_SHA  $FULL_PREVIOUS_IMAGE" | sha256sum --strict -c -
+    tar -xOf "$FULL_PREVIOUS_IMAGE" "$b/root" > pre-migration-main.sq
+    sudo "$unpack" -no-progress -d pre-migration-main pre-migration-main.sq >/dev/null
+    previous_kind=full-product
+    before=(pre-migration-main)
+fi
 if [[ -n ${BASELINE_PROGRAMS:-} ]]; then
     sha=1f4266b270a38d71bd28ef2a438f5fc5514404e8
     test "$(cat "$BASELINE_PROGRAMS/source.txt")" = "$sha"
@@ -32,6 +46,6 @@ if [[ -n ${BASELINE_PROGRAMS:-} ]]; then
     done
     before=(pre-migration-main)
 fi
-sudo env CANDIDATE_KIND="$kind" HOST_NETWORK_NS="$(readlink /proc/self/ns/net)" unshare --mount --propagation private --net --pid --ipc --fork --mount-proc -- \
+sudo env PREVIOUS_KIND="$previous_kind" ZLIB_PROBE="$w/zlib-probe" CANDIDATE_KIND="$kind" HOST_NETWORK_NS="$(readlink /proc/self/ns/net)" unshare --mount --propagation private --net --pid --ipc --fork --mount-proc -- \
   python3 "$s/tools/release/25.12.7/product-check.py" stock old "$new" report "${before[@]}"
 sudo chown "$(id -u):$(id -g)" report/result.json

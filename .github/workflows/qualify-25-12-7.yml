@@ -11,7 +11,9 @@ permissions:
   contents: read
 concurrency:
   group: qualify-25-12-7-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  # Preserve real running lifecycle/VM evidence. Only a superseded queued
+  # revision may be coalesced; never interrupt the current experiment.
+  cancel-in-progress: false
 jobs:
   driver-replay:
     runs-on: ubuntu-24.04-arm
@@ -39,7 +41,16 @@ jobs:
           packaging/kernel/wed/tests/hw/run.sh "$linux"
       - name: Compare Frame Engine behavior with the exact patched .7 C implementation
         run: |
-          packaging/kernel/fe/tests/run.sh "$RUNNER_TEMP/pair/linux/drivers/net/ethernet/mediatek"
+          linux="$RUNNER_TEMP/pair/linux"
+          m=drivers/net/ethernet/mediatek
+          packaging/kernel/fe/tests/run.sh "$linux/$m"
+          # The full product uses Rust WED, but the selectable stock WED
+          # backend must also stage and run its final binding-generation gate.
+          mkdir -p "$RUNNER_TEMP/fe-fallback/drivers/net/ethernet" "$RUNNER_TEMP/fe-fallback/include/linux/soc"
+          cp -a "$linux/$m" "$RUNNER_TEMP/fe-fallback/drivers/net/ethernet/"
+          cp -a "$linux/include/linux/soc/mediatek" "$RUNNER_TEMP/fe-fallback/include/linux/soc/"
+          packaging/kernel/fe/stage.sh "$RUNNER_TEMP/fe-fallback"
+          python3 -B packaging/kernel/fe/tests/wed-lifetime.py "$RUNNER_TEMP/fe-fallback/$m/mtk_wed_fe.c"
       - name: Qualify primary WED-PPE-FE build input
         run: |
           linux=$RUNNER_TEMP/pair/linux
@@ -67,7 +78,7 @@ jobs:
       - name: Run stock / previous / explicitly mixed candidate boundary fixture
         run: |
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get install -y squashfs-tools qemu-system-arm cpio device-tree-compiler u-boot-tools
+          sudo apt-get install -y squashfs-tools qemu-system-arm cpio device-tree-compiler u-boot-tools musl-tools
           w="$RUNNER_TEMP"
           UNSQUASHFS=$(command -v unsquashfs) BASELINE_PROGRAMS="$w/main-programs" BOUNDARY_PROGRAMS="$w/programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w" "$w/quick-candidate" "$w/test"
       - name: Qualify native wireless dispatch against the actual 25.12.7 installed profile
@@ -77,6 +88,8 @@ jobs:
         run: |
           sh tools/cargo.sh test --locked --manifest-path components/luci/Cargo.toml --features openwrt-25-12-7 exclude_dfs_requires_five_ghz
           sh tools/cargo.sh test --locked --manifest-path components/rpcd/Cargo.toml --features openwrt-25-12-7 compiled_feature_reports
+          sh tools/release/25.12.7/iwinfo-abi.sh
+          sh tools/cargo.sh test --locked --manifest-path components/rpcd/Cargo.toml --features openwrt-25-12-7 dense_normal_bss
       - name: Boot the three roots with a generic, no-device ARM kernel (not AX3000T)
         id: generic
         run: |

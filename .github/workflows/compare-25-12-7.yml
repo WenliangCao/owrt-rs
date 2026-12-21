@@ -1,0 +1,76 @@
+name: compare-complete-products-25.12.7
+# Push an explicit, reviewed receipt with two completed clean run IDs. This
+# does not mutate them or recompile any checked image. No device or network
+# passthrough. Both the old source SHA and new A/B equality are gates.
+on:
+  push:
+    branches: ['migration/25.12.7-ax3000t']
+    paths: ['tools/release/25.12.7/comparison-request']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare-complete-products:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require completed successful runs, exact branch and workflow
+        id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r candidate previous sha extra < tools/release/25.12.7/comparison-request
+          [[ -z $extra && $candidate =~ ^[0-9]+$ && $previous =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
+          for v in candidate previous; do
+            n=${!v}
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$n" >"$RUNNER_TEMP/$v.json"
+            jq -e --arg b 'migration/25.12.7-ax3000t' '.status=="completed" and .conclusion=="success" and .head_branch==$b' "$RUNNER_TEMP/$v.json"
+          done
+          jq -e --arg sha "$sha" '.head_sha==$sha and .path==".github/workflows/firmware-25-12-7.yml"' "$RUNNER_TEMP/candidate.json"
+          jq -e '.path==".github/workflows/baseline-25-12-6.yml"' "$RUNNER_TEMP/previous.json"
+          printf 'candidate=%s\nprevious=%s\nsha=%s\n' "$candidate" "$previous" "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-image-${{ steps.input.outputs.sha }}-a
+          run-id: ${{ steps.input.outputs.candidate }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-image
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: previous-main-full-1f4266b2
+          run-id: ${{ steps.input.outputs.previous }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-image
+      - name: Compare ordinary public entry points across four complete, exact products
+        env:
+          CANDIDATE_SHA: ${{ steps.input.outputs.sha }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y musl-tools squashfs-tools
+          w="$RUNNER_TEMP"
+          cd "$w/previous-image"; sha256sum --strict -c SHA256SUMS
+          test "$(head -n1 build.txt)" = 1f4266b270a38d71bd28ef2a438f5fc5514404e8
+          cd "$w/candidate-image"
+          test "$(head -n1 build.txt)" = "$CANDIDATE_SHA"
+          image=( *sysupgrade.bin ); test "${#image[@]}" = 1
+          grep -F "  ${image[0]}" SHA256SUMS | sha256sum --strict -c -
+          b=sysupgrade-xiaomi_mi-router-ax3000t
+          tar -xOf "${image[0]}" "$b/root" > "$w/candidate.sq"
+          sudo unsquashfs -no-progress -d "$w/candidate-root" "$w/candidate.sq" >/dev/null
+          previous=( "$w"/previous-image/*sysupgrade.bin ); test "${#previous[@]}" = 1
+          FULL_PREVIOUS_SHA="$(sha256sum "${previous[0]}" | cut -c1-64)" FULL_PREVIOUS_IMAGE="${previous[0]}" \
+            UNSQUASHFS=$(command -v unsquashfs) bash "$GITHUB_WORKSPACE/tools/release/25.12.7/product-check.sh" \
+            "$GITHUB_WORKSPACE" "$w" "$w/candidate-root" "$w/out"
+          sha256sum "${image[0]}" "${previous[0]}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: four-complete-products-${{ steps.input.outputs.sha }}
+          path: ${{ runner.temp }}/out/report/result.json
+          if-no-files-found: error
+          retention-days: 30

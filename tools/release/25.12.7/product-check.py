@@ -31,7 +31,8 @@ if not os.environ.get('HOST_NETWORK_NS'):
     raise SystemExit('missing host namespace witness')
 output.mkdir()
 names = ['stock-25.12.7','owrt-rs-v0.6.0','candidate']
-if len(rootlist)==4:names.append('pre-migration-main-1f4266b2-two-programs-on-v0.6.0')
+if len(rootlist)==4:
+    names.append('pre-migration-main-1f4266b2-full' if os.environ.get('PREVIOUS_KIND')=='full-product' else 'pre-migration-main-1f4266b2-two-programs-on-v0.6.0')
 shared = output/'ipc'; shared.mkdir(mode=0o755)
 # S10boot creates /var/run. Original ubusd creates the separately compiled
 # default socket directory even if -s supplies another socket. /var -> /tmp.
@@ -134,14 +135,34 @@ for count in [128,1024]:
 # Fast fixture replaces only UCI and ubusd, so testing its stock dnsmasq
 # would mislabel C as Rust. Always test both real released binaries; add
 # the genuinely new PGO binary only when the final firmware has been built.
-dnscount=3 if os.environ['CANDIDATE_KIND']=='final firmware candidate' else 2
+dnscount=(len(rootlist) if os.environ.get('PREVIOUS_KIND')=='full-product' else 3) if os.environ['CANDIDATE_KIND']=='final firmware candidate' else 2
 dns=runpy.run_path(str(Path(__file__).with_name('dns-boundary.py')))['dns']
 dns_rows=dns(rootlist[:dnscount],names[:dnscount],shared,env,chroot)
 print(f'{len(dns_rows)} normal A/AAAA, TCP/UDP and reload checks across {dnscount} actually distinct firmware binaries')
+# The old project root carries the byte-identical official .6 libz; .7
+# dropped its downstream ARM inflate patches. Compare actual implementations,
+# not zlib in the host Python. Only include a candidate for the *full* image.
+shutil.copy2(os.environ['ZLIB_PROBE'],shared/'zlib-probe')
+zroots=rootlist[:dnscount];znames=names[:dnscount]
+for idx,root in enumerate(zroots):
+    comp=unity(root,'/tmp/zlib-probe','encode',f'/tmp/wire-{idx}.z')
+    if comp.returncode:raise ValueError((znames[idx],comp.stdout,comp.stderr))
+zrows=[]
+for round in range(6):
+    for writer in range(dnscount):
+        for reader in (range(dnscount) if round%2==0 else reversed(range(dnscount))):
+            dec=unity(zroots[reader],'/tmp/zlib-probe','decode',f'/tmp/wire-{writer}.z')
+            if dec.returncode:raise ValueError((znames[writer],znames[reader],dec.stderr))
+            version,nbytes,ns=dec.stdout.decode().split()
+            zrows.append(dict(writer=znames[writer],reader=znames[reader],version=version,
+                              round=round,bytes=int(nbytes),elapsed_ns=int(ns)))
+for idx,name in enumerate(znames):
+    times=[x['elapsed_ns'] for x in zrows if x['reader']==name]
+    print(f'{name} libz: n={len(times)}, 16 MiB decoded per sample, median {statistics.median(times)/1e6:.3f} ms; ARM runner, not Cortex-A53')
 receipt={'environment':'native ARM CI, private chroot/network/mount/PID namespaces; not AX3000T and not full-system boot',
          'candidate':os.environ['CANDIDATE_KIND'], 'cpu':platform.uname().machine, 'timing':'includes chroot, launch, wait loop; compare within this run only',
          'binaries':{name:{p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in ('sbin/uci','sbin/ubusd','bin/ubus')} for name,root in zip(names,rootlist)},
-         'ubus_matrix':matrix,'uci':bench,'dns_reload':dns_rows}
+         'ubus_matrix':matrix,'uci':bench,'dns_reload':dns_rows,'libz_cross_read':zrows}
 (output/'result.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
 print(f'{len(matrix)} real ubus endpoint pairs; {sum(len(b["samples"]) for b in bench)} normal CLI lookups')
 for row in bench:
