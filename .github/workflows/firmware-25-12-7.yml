@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get -o Acquire::Retries=2 install -y build-essential clang flex bison g++ gawk gettext git \
-            libncurses-dev libssl-dev python3-setuptools python3-dev rsync unzip zlib1g-dev file wget zstd swig cpio qemu-system-arm u-boot-tools
+            libncurses-dev libssl-dev python3-setuptools python3-dev rsync unzip zlib1g-dev file wget zstd swig cpio qemu-system-arm u-boot-tools device-tree-compiler
           df -h "$RUNNER_TEMP"
       - name: Prepare and cross-check 25.12.7 sources, feeds, kernel overlays and package configuration
         run: |
@@ -84,7 +84,8 @@ jobs:
           bash tools/release/25.12.7/previous-main.sh "$GITHUB_WORKSPACE" "$w"
           BASELINE_PROGRAMS="$w/main-programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w/build/rust" "$w/assembly/verify-root" "$w/integration"
           bash tools/release/25.12.7/guest-boot.sh "$GITHUB_WORKSPACE" "$w/integration" "$w/assembly/verify-root"
-          cp "$w/integration/boot/"*.log "$w/result/"
+          bash tools/release/25.12.7/matched-boot.sh "$GITHUB_WORKSPACE" "$w/integration" "$w/assembly/verify-root" "$w/assembly/"*sysupgrade.bin
+          cp "$w/integration/boot/"*.log "$w/integration/matched/"*-matched.log "$w/result/"
           cp "$w/integration/report/result.json" "$w/result/interop-uci-benchmark.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
@@ -101,6 +102,7 @@ jobs:
             ${{ runner.temp }}/build/*.log
             ${{ runner.temp }}/build/pair/patch.log
             ${{ runner.temp }}/integration/boot/*.log
+            ${{ runner.temp }}/integration/matched/*-matched.log
           if-no-files-found: ignore
           retention-days: 3
   compare:

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import shutil
 import statistics
 import subprocess as sp
@@ -39,6 +40,17 @@ for root in rootlist:
     assert not (root/'tmp').is_symlink()
     (root/'tmp').mkdir(exist_ok=True,mode=0o755)
     sp.run(['mount','--bind',shared,root/'tmp'],check=True)
+
+    # Real daemon startup expects minimal normal Linux process devices. Only
+    # create these in private ephemeral mounts; do not bind the runner /dev.
+    for d in ('dev','proc'):
+        assert not (root/d).is_symlink()
+        (root/d).mkdir(mode=0o755,exist_ok=True)
+    sp.run(['mount','-t','tmpfs','-o','nosuid,noexec,size=1m','tmpfs',root/'dev'],check=True)
+    import stat
+    for node,minor in [('null',3),('zero',5),('random',8),('urandom',9)]:
+        os.mknod(root/'dev'/node,stat.S_IFCHR|0o666,os.makedev(1,minor))
+    sp.run(['mount','-t','proc','-o','nosuid,noexec,nodev','proc',root/'proc'],check=True)
 
 env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','TZ':'UTC','LC_ALL':'C','HOME':'/tmp'}
 chroot=shutil.which('chroot')
@@ -119,10 +131,17 @@ for count in [128,1024]:
     for name,samples in zip(names,rows):
         bench.append({'image':name,'sections':count,'samples':samples,
              'median':{k:statistics.median(s[k] for s in samples) for k in samples[0]}})
+# Fast fixture replaces only UCI and ubusd, so testing its stock dnsmasq
+# would mislabel C as Rust. Always test both real released binaries; add
+# the genuinely new PGO binary only when the final firmware has been built.
+dnscount=3 if os.environ['CANDIDATE_KIND']=='final firmware candidate' else 2
+dns=runpy.run_path(str(Path(__file__).with_name('dns-boundary.py')))['dns']
+dns_rows=dns(rootlist[:dnscount],names[:dnscount],shared,env,chroot)
+print(f'{len(dns_rows)} normal A/AAAA, TCP/UDP and reload checks across {dnscount} actually distinct firmware binaries')
 receipt={'environment':'native ARM CI, private chroot/network/mount/PID namespaces; not AX3000T and not full-system boot',
          'candidate':os.environ['CANDIDATE_KIND'], 'cpu':platform.uname().machine, 'timing':'includes chroot, launch, wait loop; compare within this run only',
          'binaries':{name:{p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in ('sbin/uci','sbin/ubusd','bin/ubus')} for name,root in zip(names,rootlist)},
-         'ubus_matrix':matrix,'uci':bench}
+         'ubus_matrix':matrix,'uci':bench,'dns_reload':dns_rows}
 (output/'result.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
 print(f'{len(matrix)} real ubus endpoint pairs; {sum(len(b["samples"]) for b in bench)} normal CLI lookups')
 for row in bench:

@@ -8,7 +8,12 @@ ulimit -c 0
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(realpath -e "${1:?path to pristine OpenWrt Linux drivers/net/ethernet/mediatek}")
 ref=$dir/mtk_eth_soc.c
-(cd "$dir" && sha256sum --strict -c "$here/../stock.sha256")
+case $(sha256sum "$ref" | cut -d' ' -f1) in
+    4b1923577c0bb3f2c647b931a0bbb0cad4db49d8649e6dd8df5a4531ef47fbfe) pins=stock.sha256 ;;
+    098b85b0ed332e868dbe641206df3dceb7609f71fdc1fc1ab22cd30de8d44bc6) pins=stock.25.12.7.sha256 ;;
+    *) echo 'Unrecognized source FE oracle' >&2; exit 1 ;;
+esac
+(cd "$dir" && sha256sum --strict -c "$here/../$pins")
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 sed '/^#include "/d' "$here/../table.c" >"$tmp/table-body.h"

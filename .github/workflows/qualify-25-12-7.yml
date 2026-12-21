@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/qualify-25-12-7.yml'
       - 'packaging/kernel/**'
+      - 'components/**'
       - 'tools/release/25.12.7/**'
   workflow_dispatch:
 permissions:
@@ -22,6 +23,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: '1.100.1'
@@ -35,6 +37,9 @@ jobs:
           packaging/kernel/wed/tests/dma/run.sh "$linux"
           packaging/kernel/wed/tests/reset/run.py "$linux"
           packaging/kernel/wed/tests/hw/run.sh "$linux"
+      - name: Compare Frame Engine behavior with the exact patched .7 C implementation
+        run: |
+          packaging/kernel/fe/tests/run.sh "$RUNNER_TEMP/pair/linux/drivers/net/ethernet/mediatek"
       - name: Qualify primary WED-PPE-FE build input
         run: |
           linux=$RUNNER_TEMP/pair/linux
@@ -48,6 +53,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: '1.100.1'
@@ -61,22 +67,33 @@ jobs:
       - name: Run stock / previous / explicitly mixed candidate boundary fixture
         run: |
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get install -y squashfs-tools qemu-system-arm cpio
+          sudo apt-get install -y squashfs-tools qemu-system-arm cpio device-tree-compiler u-boot-tools
           w="$RUNNER_TEMP"
           UNSQUASHFS=$(command -v unsquashfs) BASELINE_PROGRAMS="$w/main-programs" BOUNDARY_PROGRAMS="$w/programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w" "$w/quick-candidate" "$w/test"
       - name: Qualify native wireless dispatch against the actual 25.12.7 installed profile
         run: |
           OWRT_WIFI_25127_ROOT="$RUNNER_TEMP/test/stock" sh tools/cargo.sh test --locked --manifest-path components/netifd/Cargo.toml --features wireless-native --bin netifd-rs release7_coherent_wifi_profile_and_tuning
+      - name: Compare release-specific LuCI flags and rpcd feature-report contracts
+        run: |
+          sh tools/cargo.sh test --locked --manifest-path components/luci/Cargo.toml --features openwrt-25-12-7 exclude_dfs_requires_five_ghz
+          sh tools/cargo.sh test --locked --manifest-path components/rpcd/Cargo.toml --features openwrt-25-12-7 compiled_feature_reports
       - name: Boot the three roots with a generic, no-device ARM kernel (not AX3000T)
+        id: generic
         run: |
           w="$RUNNER_TEMP"
           bash tools/release/25.12.7/guest-boot.sh "$GITHUB_WORKSPACE" "$w/test" "$w/quick-candidate"
+      - name: Boot both released kernel/root pairs and the explicitly mixed candidate
+        if: success() || (failure() && steps.generic.outcome == 'failure')
+        run: |
+          w="$RUNNER_TEMP"
+          bash tools/release/25.12.7/matched-boot.sh "$GITHUB_WORKSPACE" "$w/test" "$w/quick-candidate" "$w/test/stock.bin"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: isolated-userspace-boundary-${{ github.sha }}
+          name: isolated-userspace-boundary-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             ${{ runner.temp }}/test/report/result.json
             ${{ runner.temp }}/test/boot/*.log
+            ${{ runner.temp }}/test/matched/*-matched.log
           retention-days: 7
           if-no-files-found: error
