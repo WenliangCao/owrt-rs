@@ -1,7 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
-s=$(realpath "${1:?repository}"); t=$(realpath "${2:?qualification directory}"); new=$(realpath "${3:?candidate root}"); bin=$(realpath "${4:?corresponding candidate sysupgrade}")
+s=$(realpath "${1:?repository}"); t=$(realpath "${2:?qualification directory}")
+mode=${MATCHED_SCOPE:-all}
+case "$mode" in
+    all|release) [[ $# == 4 ]]; new=$(realpath "${3:?candidate root}"); bin=$(realpath "${4:?corresponding candidate sysupgrade}") ;;
+    previous-only) [[ $# == 2 && -n ${FULL_PREVIOUS_IMAGE:-} ]] ;;
+    *) exit 2 ;;
+esac
 out="$t/matched"; mkdir -m700 "$out"; cd "$out"
 mkdir -p observer/etc/rc.d
 # Consumer identical to the serial-observed guest; only the transport differs.
@@ -35,22 +41,22 @@ BOOT
 chmod 755 observer/etc/rc.d/S00zz-qual-observe
 failed=0
 b=sysupgrade-xiaomi_mi-router-ax3000t
-imgs=("$t/stock.bin" "$t/old.bin" "$bin"); roots=("$t/stock" "$t/old" "$new"); labels=(stock-25.12.7 owrt-rs-v0.6.0 candidate)
-# The previous release now has a proved observable receipt on its genuine
-# kernel. All three are hard gates, even when called by the older release
-# workflow spelling. Never waive a candidate or historical timeout.
-case ${MATCHED_SCOPE:-all} in all|release) ;; *) exit 2;; esac
-ids=(0 1 2)
+imgs=(); roots=(); labels=()
+# Normal and four-way acceptance always include all their existing products.
+# A separate historical-only preflight accepts NO candidate arguments.
+if [[ $mode != previous-only ]]; then
+    imgs=("$t/stock.bin" "$t/old.bin" "$bin"); roots=("$t/stock" "$t/old" "$new"); labels=(stock-25.12.7 owrt-rs-v0.6.0 candidate)
+fi
 # In the four-product comparison, pre-migration main must boot its OWN
 # completely built kernel + matching modules + userspace, not the older
 # published v0.6.0 kernel. product-check.sh already unpacked this root.
 if [[ -n ${FULL_PREVIOUS_IMAGE:-} ]]; then
     [[ ${FULL_PREVIOUS_SHA:-} =~ ^[0-9a-f]{64}$ && -x $t/pre-migration-main/sbin/init ]]
     printf '%s  %s\n' "$FULL_PREVIOUS_SHA" "$FULL_PREVIOUS_IMAGE" | sha256sum --strict -c -
-    imgs+=("$(realpath "$FULL_PREVIOUS_IMAGE")"); roots+=("$t/pre-migration-main"); labels+=(pre-migration-main); ids+=(3)
+    imgs+=("$(realpath "$FULL_PREVIOUS_IMAGE")"); roots+=("$t/pre-migration-main"); labels+=(pre-migration-main)
 fi
 printf 'product\tstatus\tscope\n' >matched-verdicts.tsv
-for idx in "${ids[@]}"; do
+for idx in "${!imgs[@]}"; do
     name=${labels[$idx]}; root=${roots[$idx]}; test -x "$root/sbin/init"
     tar -xOf "${imgs[$idx]}" "$b/kernel" >"$name.fit"
     test "$(fdtget "$name.fit" /images/kernel-1 compression)" = lzma
