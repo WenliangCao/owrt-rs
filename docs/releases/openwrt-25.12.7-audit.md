@@ -88,3 +88,6 @@ v0.6.0 到迁移前 main 还包含 26 个提交、82 个文件，PPE 也有变�
 - [操作人同板验收单](openwrt-25.12.7-evidence/board-handoff.md)：记录条件、指标、原始结果和停止准则，不要求现在动设备。没有该 PR 的同板数据。
 
 [修复后 ARM 原生对照](https://github.com/WenliangCao/owrt-rs/actions/runs/50817550596)：官方 .7 与临时换上真实候选 uhttpd/uclient-fetch 的 .7 根均使用正常验证条件，对 DER 和含中间证书的 PEM 链成功返回相同 57 字节。已发布 v0.6.0 的 DER 成功，PEM 的历史拒绝被单列为“不支持”，不算通过；新候选不允许使用该历史结果。这一成对替换验证的是服务/客户端契约，并非新成品或真实硬件。
+
+
+**旧版“启动超时”更正及重测：** [跟踪未改变行为的 S10](https://github.com/WenliangCao/owrt-rs/actions/runs/50817550556/job/156831378387) 明确看到全部 UCI 默认迁移和 reload 正常完成；后续沉默不是卡在这些步骤。源码确认 Linux 控制台在消息优先级数值大于等于 console_loglevel 时不输出，而项目 S10system 将等级设置为 4。仅给验收器的两条 printk 收据加上可见优先级（不改配置/固件/服务、不强行开启所有日志），[相同旧内核和完整根](https://github.com/WenliangCao/owrt-rs/actions/runs/50818573523/job/156834868957) 实测 console_loglevel=4，约 31.6 秒 guest 时钟后真实 PID1、末尾 rcS 和 system/service/network IPC 通过。此前 210 秒是**观测假阴性**，不是已确认的启动故障。正常匹配验收再次严格要求三个根逐一成功；任何一个实际失败都不能通过。上述秒数来自虚拟机，不是板上启动时间。

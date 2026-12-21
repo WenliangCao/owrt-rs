@@ -5,7 +5,13 @@ s=$(realpath "${1:?repository}"); t=$(realpath "${2:?qualification directory}");
 out="$t/matched"; mkdir -m700 "$out"; cd "$out"
 mkdir -p observer/etc/rc.d
 # Consumer identical to the serial-observed guest; only the transport differs.
-sed 's,>/dev/console,>/dev/kmsg,' "$s/tools/release/25.12.7/guest-rc.sh" >observer/etc/rc.d/S99zz-qualify
+# pstore records console output, not the complete printk ring. The native
+# product deliberately changes console_loglevel to 4 at S10system. Keep
+# the product's setting and make only our two test receipts visible at it.
+sed -e 's,>/dev/console,>/dev/kmsg,' \
+    -e 's/OWRT-QUAL-PID1/<3>OWRT-QUAL-PID1/' \
+    -e 's/OWRT-QUAL-RCS-AND-IPC-PASS/<3>OWRT-QUAL-RCS-AND-IPC-PASS/' \
+    "$s/tools/release/25.12.7/guest-rc.sh" >observer/etc/rc.d/S99zz-qualify
 chmod 755 observer/etc/rc.d/S99zz-qualify
 # Only report names/wait channels from the isolated RAM guest. A slow control
 # must not prevent the independently matched candidate from being attempted.
@@ -30,19 +36,12 @@ chmod 755 observer/etc/rc.d/S00zz-qual-observe
 failed=0
 b=sysupgrade-xiaomi_mi-router-ax3000t
 imgs=("$t/stock.bin" "$t/old.bin" "$bin"); roots=("$t/stock" "$t/old" "$new"); labels=(stock-25.12.7 owrt-rs-v0.6.0 candidate)
-# "all" remains strictly all three: the published historical failure must
-# remain visible. Release jobs separately qualify the immutable .7 reference
-# and candidate, not an already-published .6 image they cannot repair. Its
-# complete kernel/root result lives in its dedicated diagnostic run.
-case ${MATCHED_SCOPE:-all} in
-  all) ids=(0 1 2);;
-  release) ids=(0 2);;
-  *) echo 'expected MATCHED_SCOPE=all or release' >&2; exit 2;;
-esac
+# The previous release now has a proved observable receipt on its genuine
+# kernel. All three are hard gates, even when called by the older release
+# workflow spelling. Never waive a candidate or historical timeout.
+case ${MATCHED_SCOPE:-all} in all|release) ;; *) exit 2;; esac
+ids=(0 1 2)
 printf 'product\tstatus\tscope\n' >matched-verdicts.tsv
-if [[ ${MATCHED_SCOPE:-all} == release ]]; then
-    printf 'owrt-rs-v0.6.0\tseparately-observed-not-a-release-pass\thistorical-control\n' >>matched-verdicts.tsv
-fi
 for idx in "${ids[@]}"; do
     name=${labels[$idx]}; root=${roots[$idx]}; test -x "$root/sbin/init"
     tar -xOf "${imgs[$idx]}" "$b/kernel" >"$name.fit"
