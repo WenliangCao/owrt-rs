@@ -28,25 +28,17 @@ jobs:
           read -r candidate previous sha extra < tools/release/25.12.7/comparison-request
           [[ -z $extra && $candidate =~ ^[0-9]+$ && $previous =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
           # A later acceptance-only commit must not silently qualify different product bits.
-          git merge-base --is-ancestor "$sha" "$GITHUB_SHA"
-          git diff --name-only -z "$sha" "$GITHUB_SHA" > "$RUNNER_TEMP/receipt-changes.z"
-          python3 - "$RUNNER_TEMP/receipt-changes.z" <<'PYCODE'
-          from pathlib import Path
-          import sys
-          changed=Path(sys.argv[1]).read_bytes().decode().strip('\0').split('\0')
-          exact={'.github/workflows/compare-25-12-7.yml','.github/workflows/wan-25-12-7.yml','.github/workflows/arm-control-25-12-7.yml',
-                 'tools/release/25.12.7/comparison-request','tools/release/25.12.7/matched-boot.sh','packaging/kernel/ppe/tests/linux/cases.c','docs/releases/openwrt-25.12.7-audit.md'}
-          for path in filter(None, changed):
-              if path not in exact and not path.startswith(('tools/release/wan-acceptance/','tools/release/arm-acceptance/','docs/releases/openwrt-25.12.7-evidence/')):
-                  raise SystemExit('Product inputs changed after the candidate build: '+path)
-          print('Immutable firmware source verified; later changes are receipts/acceptance only')
-          PYCODE
+          python3 tools/release/firmware-acceptance/inputs.py "$sha" "$GITHUB_SHA"
           for v in candidate previous; do
             n=${!v}
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$n" >"$RUNNER_TEMP/$v.json"
             jq -e --arg b 'migration/25.12.7-ax3000t' '.status=="completed" and .conclusion=="success" and .head_branch==$b' "$RUNNER_TEMP/$v.json"
           done
-          jq -e --arg sha "$sha" '.head_sha==$sha and .path==".github/workflows/firmware-25-12-7.yml"' "$RUNNER_TEMP/candidate.json"
+          if ! jq -e --arg sha "$sha" '.head_sha==$sha and .path==".github/workflows/firmware-25-12-7.yml"' "$RUNNER_TEMP/candidate.json"; then
+            jq -e '.path==".github/workflows/requalify-25-12-7.yml"' "$RUNNER_TEMP/candidate.json"
+            observed=$(jq -er .head_sha "$RUNNER_TEMP/candidate.json")
+            python3 tools/release/firmware-acceptance/inputs.py "$sha" "$observed"
+          fi
           jq -e '.path==".github/workflows/baseline-25-12-6.yml"' "$RUNNER_TEMP/previous.json"
           printf 'candidate=%s\nprevious=%s\nsha=%s\n' "$candidate" "$previous" "$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -67,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get install -y --no-install-recommends musl-tools squashfs-tools dnsmasq-base iproute2
+          sudo apt-get install -y --no-install-recommends musl-tools squashfs-tools dnsmasq-base iproute2 qemu-system-arm device-tree-compiler u-boot-tools cpio
           w="$RUNNER_TEMP"
           cd "$w/previous-image"; sha256sum --strict -c SHA256SUMS
           test "$(head -n1 build.txt)" = 1f4266b270a38d71bd28ef2a438f5fc5514404e8
@@ -83,6 +75,9 @@ jobs:
             UNSQUASHFS=$(command -v unsquashfs) bash "$GITHUB_WORKSPACE/tools/release/25.12.7/product-check.sh" \
             "$GITHUB_WORKSPACE" "$w" "$w/candidate-root" "$w/out"
           sha256sum "${image[0]}" "${previous[0]}" >> "$GITHUB_STEP_SUMMARY"
+          FULL_PREVIOUS_SHA="$(sha256sum "${previous[0]}" | cut -c1-64)" FULL_PREVIOUS_IMAGE="${previous[0]}" \
+            bash "$GITHUB_WORKSPACE/tools/release/25.12.7/matched-boot.sh" \
+            "$GITHUB_WORKSPACE" "$w/out" "$w/candidate-root" "$(realpath "${image[0]}")"
       - name: Exercise all four installed WAN clients on private links, including actual post-renew TCP
         run: |
           w="$RUNNER_TEMP"; set -euo pipefail
@@ -102,6 +97,8 @@ jobs:
           name: four-complete-products-${{ steps.input.outputs.sha }}
           path: |
             ${{ runner.temp }}/out/report/result.json
+            ${{ runner.temp }}/out/matched/matched-verdicts.tsv
+            ${{ runner.temp }}/out/matched/*-matched.log
             ${{ runner.temp }}/wan-receipts/*.json
           if-no-files-found: error
           retention-days: 30

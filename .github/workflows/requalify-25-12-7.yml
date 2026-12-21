@@ -1,0 +1,98 @@
+name: requalify-exact-25.12.7-products
+# A test-only observation fix must not force another expensive source compile.
+# Both independent, immutable source-job artifacts are still mandatory.
+on:
+  push:
+    branches: ['migration/25.12.7-ax3000t']
+    paths: ['tools/release/firmware-acceptance/receipt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-both-full-products:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require independent completed source jobs with successful, exact full product assembly
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r ar aj br bj sha extra <tools/release/firmware-acceptance/receipt
+          [[ -z $extra && $aj != "$bj" && $ar =~ ^[0-9]+$ && $aj =~ ^[0-9]+$ && $br =~ ^[0-9]+$ && $bj =~ ^[0-9]+$ ]]
+          python3 tools/release/firmware-acceptance/inputs.py "$sha" "$GITHUB_SHA"
+          for label in a b; do
+            rid="${label}r"; jid="${label}j"; r=${!rid}; j=${!jid}
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r" >"$RUNNER_TEMP/$label.run.json"
+            jq -e --arg sha "$sha" '.head_sha==$sha and .head_branch=="migration/25.12.7-ax3000t" and .path==".github/workflows/firmware-25-12-7.yml"' "$RUNNER_TEMP/$label.run.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$j" >"$RUNNER_TEMP/$label.job.json"
+            jq -e --arg label "$label" --argjson run "$r" '.run_id==$run and .name==("source-firmware ("+$label+")") and .status=="completed" and ([.steps[]|select(.name=="Build the integrated firmware through its public make entry point" and .conclusion=="success")]|length)==1' "$RUNNER_TEMP/$label.job.json"
+          done
+          printf 'ar=%s\nbr=%s\nsha=%s\n' "$ar" "$br" "$sha" >>"$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: unqualified-source-image-${{ steps.receipt.outputs.sha }}-a
+          run-id: ${{ steps.receipt.outputs.ar }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/a
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: unqualified-source-image-${{ steps.receipt.outputs.sha }}-b
+          run-id: ${{ steps.receipt.outputs.br }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/b
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pgo-input-${{ steps.receipt.outputs.sha }}
+          run-id: ${{ steps.receipt.outputs.ar }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prof-a
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pgo-input-${{ steps.receipt.outputs.sha }}
+          run-id: ${{ steps.receipt.outputs.br }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/prof-b
+      - name: Require the two actual clean firmware images and full source receipts to match
+        env:
+          SOURCE_SHA: ${{ steps.receipt.outputs.sha }}
+        run: |
+          set -euo pipefail; w="$RUNNER_TEMP"
+          cmp "$w/prof-a/pgo.profdata" "$w/prof-b/pgo.profdata"
+          pgo=$(sha256sum "$w/prof-a/pgo.profdata" | cut -c1-64)
+          for label in a b; do
+            cd "$w/$label"; image=( *sysupgrade.bin ); test "${#image[@]}" = 1
+            grep -F "  ${image[0]}" SHA256SUMS | sha256sum --strict -c -
+            test "$(head -n1 build.txt)" = "$SOURCE_SHA"
+            grep -Eq " dnsmasq +pgo:${pgo}$" build.txt
+          done
+          for record in build.txt source-root.manifest owners.json linux-scope.json linux-5341-scope.tsv.gz elf-dependencies.json; do cmp "$w/a/$record" "$w/b/$record"; done
+          cmp "$w/a/"*sysupgrade.bin "$w/b/"*sysupgrade.bin
+          sha256sum "$w/a/"*sysupgrade.bin "$w/b/"*sysupgrade.bin >>"$GITHUB_STEP_SUMMARY"
+      - name: Require actual product userspace, all three complete matched kernels/roots, and isolated WAN + HTTPS
+        run: |
+          set -euo pipefail; s="$GITHUB_WORKSPACE"; w="$RUNNER_TEMP"
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm device-tree-compiler u-boot-tools cpio squashfs-tools musl-tools dnsmasq-base iproute2
+          tar -xOf "$w/a/"*sysupgrade.bin sysupgrade-xiaomi_mi-router-ax3000t/root > "$w/candidate.sq"
+          sudo unsquashfs -no-progress -d "$w/candidate-root" "$w/candidate.sq" >/dev/null
+          UNSQUASHFS=$(command -v unsquashfs) bash "$s/tools/release/25.12.7/product-check.sh" "$s" "$w" "$w/candidate-root" "$w/accept"
+          bash "$s/tools/release/25.12.7/guest-boot.sh" "$s" "$w/accept" "$w/candidate-root"
+          bash "$s/tools/release/25.12.7/matched-boot.sh" "$s" "$w/accept" "$w/candidate-root" "$w/a/"*sysupgrade.bin
+          bash "$s/tools/release/wan-acceptance/run.sh" "$w/candidate-root" "$w/wan" candidate
+          sudo cp "$w/wan/wan-result.json" "$w/a/"; cp "$w/accept/report/result.json" "$w/a/interop.json"
+          cp "$w/accept/matched/matched-verdicts.tsv" "$w/accept/matched/"*-matched.log "$w/a/"
+          cp tools/release/firmware-acceptance/receipt "$w/a/verified-source-jobs"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: native-image-${{ steps.receipt.outputs.sha }}-a
+          path: ${{ runner.temp }}/a/
+          retention-days: 7
+          if-no-files-found: error

@@ -41,6 +41,14 @@ imgs=("$t/stock.bin" "$t/old.bin" "$bin"); roots=("$t/stock" "$t/old" "$new"); l
 # workflow spelling. Never waive a candidate or historical timeout.
 case ${MATCHED_SCOPE:-all} in all|release) ;; *) exit 2;; esac
 ids=(0 1 2)
+# In the four-product comparison, pre-migration main must boot its OWN
+# completely built kernel + matching modules + userspace, not the older
+# published v0.6.0 kernel. product-check.sh already unpacked this root.
+if [[ -n ${FULL_PREVIOUS_IMAGE:-} ]]; then
+    [[ ${FULL_PREVIOUS_SHA:-} =~ ^[0-9a-f]{64}$ && -x $t/pre-migration-main/sbin/init ]]
+    printf '%s  %s\n' "$FULL_PREVIOUS_SHA" "$FULL_PREVIOUS_IMAGE" | sha256sum --strict -c -
+    imgs+=("$(realpath "$FULL_PREVIOUS_IMAGE")"); roots+=("$t/pre-migration-main"); labels+=(pre-migration-main); ids+=(3)
+fi
 printf 'product\tstatus\tscope\n' >matched-verdicts.tsv
 for idx in "${ids[@]}"; do
     name=${labels[$idx]}; root=${roots[$idx]}; test -x "$root/sbin/init"
