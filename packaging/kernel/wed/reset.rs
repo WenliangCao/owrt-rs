@@ -271,7 +271,8 @@ impl Wdma {
         d.wdma_write(MTK_WDMA_RESET_IDX, 0);
         for i in 0..2 {
             let base = match self {
-                Self::Rx if dma::has_rx_wdma(d, i) => continue,
+                // .7 resets the CPU index of allocated rings, never empty ones.
+                Self::Rx if dma::has_rx_wdma(d, i) != WDMA_RING_FIXES_25127 => continue,
                 Self::Rx => MTK_WDMA_RING_RX(i),
                 Self::Tx => MTK_WDMA_RING_TX(i),
             };

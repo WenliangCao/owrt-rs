@@ -220,6 +220,17 @@ pub(crate) fn ensure_wdma_rx(d: &Device<'_>) -> Result<(), i32> {
             wdma_rx(d, q.index(), slot.address(d).ok_or(EINVAL)?, 16);
         }
     }
+    let q = Queue::ALL[0];
+    if WDMA_RING_FIXES_25127 && d.version() == 2 && Slot::Rx(q).address(d).is_none() {
+        // On a single-band attachment WLAN may supply only RX1. WED v2
+        // still needs TX WDMA0, even though no matching WLAN RX0 exists.
+        let slot = Slot::WdmaTx(q);
+        let reset = slot.address(d).is_some();
+        if let Some(ring) = prepare(d, slot, WDMA_RING_SIZE, reset)? {
+            ring.publish()?;
+        }
+        wdma_tx(d, q, slot.address(d).ok_or(EINVAL)?, reset);
+    }
     Ok(())
 }
 
@@ -234,8 +245,8 @@ fn wdma_tx(d: &Device<'_>, q: Queue, bus: u32, reset: bool) {
     d.wdma_write(target + MTK_WED_RING_OFS_COUNT, WDMA_RING_SIZE);
     d.wdma_write(target + MTK_WED_RING_OFS_CPU_IDX, 0);
     d.wdma_write(target + MTK_WED_RING_OFS_DMA_IDX, 0);
-    // Preserve v3's second half while resetting the first after WDMA setup.
-    if reset {
+    // .7 leaves both halves of a v3 descriptor in their paired reset state.
+    if reset && (!WDMA_RING_FIXES_25127 || d.version() < 3) {
         slot.reset(d, false);
     }
     if i == 0 {
