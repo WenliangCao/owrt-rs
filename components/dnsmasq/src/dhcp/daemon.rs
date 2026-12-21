@@ -2097,6 +2097,10 @@ impl LocalProvider {
         let configured_name = configured
             .filter(|_| !configured_by_name)
             .and_then(|host| host.hostname.as_deref());
+        // A preconfigured name skips C's destructive strip_hostname(). Keep
+        // this decision separate from the authoritative lease name and from
+        // any name-only host match found during the second lookup.
+        let helper_keep_domain = configured_name.is_some();
         if let Some(host) = configured {
             tags.extend(host.set_tags.iter().map(Vec::as_slice));
         }
@@ -2624,7 +2628,12 @@ impl LocalProvider {
                             tags.push(tag);
                         }
                         TagIf::apply_all(&self.config.tag_if, &mut tags);
-                        crate::helper::extra_data(packet, &tags)
+                        crate::helper::extra_data(
+                            packet,
+                            &tags,
+                            full_client_name.as_deref(),
+                            helper_keep_domain,
+                        )
                     });
                     let _ = self.leases.set_helper_context_by_id(
                         lease_id.ok_or_else(|| {
