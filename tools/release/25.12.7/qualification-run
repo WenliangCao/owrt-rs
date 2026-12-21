@@ -1,1 +1,1 @@
-04: verify the public release entry, exact dependencies/ownership, measured PGO and all matched release controls
+05: actual HTTP PEM+DER interoperability repair; independent A/B through public entry; strict .7 matched control and candidate

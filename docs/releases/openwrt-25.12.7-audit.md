@@ -79,3 +79,12 @@ v0.6.0 到迁移前 main 还包含 26 个提交、82 个文件，PPE 也有变�
 两版设备上实际安装的系统 CA bundle 为 181,603→178,673 B，121→118 个互不重复的公开证书；按 DER 身份新增 0、删除 3。新链接仍指向 `/etc/ssl/certs/ca-certificates.crt`，Rust uclient 没有内嵌旧证书清单，默认枚举系统目录的 .crt。信任输入更换不等于所有外部站点互操作已经验证。
 
 [正式 .7 / 已发布 v0.6.0 的实际 WAN 用户态对照](https://github.com/WenliangCao/owrt-rs/actions/runs/50815329442)：两组都使用产品自身 netifd、DHCP 客户端、事件脚本、ubus、BusyBox DNS 查询和 fw4；各观察到 2 次正式 DHCP ACK。初次与续租后 A/AAAA 均正确，同一条 TCP 连接在续租后继续读写；实际 fw4 规则都引用了该 WAN 接口。两份 root 都在各自隔离的客户端/对端网络空间，绝不触及真实 WAN。采用宿主通用 ARM 内核，不表示 Filogic 转发、IPv6 PD、真实速率或冷启动已验证。等两份精确全产品完成，同一门槛再分别检测迁移前 main 和新产品。
+
+### 已知旧版行为与当前资格界线
+
+- [真实 Filogic SDK 与 6.12.122 正式内核](https://github.com/WenliangCao/owrt-rs/actions/runs/50816445696/job/156829317693)：在原版打补丁的 C 与 Rust 代码组成的同一外置测试模块内，192 个正常转发用例与同一 bridge 的 4 路同时学习流均通过，模块成功卸载，客户机关机。首次测试曾把 IPv6 流错配到 IPv4 规则，原版 C 正确拒绝；修正测试输入的地址族，未改生产驱动来迎合测试。
+- [历史 .6 内核/根文件系统被动观察](https://github.com/WenliangCao/owrt-rs/actions/runs/50815953179/job/156825870055)：原 PID 1 是 procd，S10boot 和完整 kmodloader 运行，真实 ubus 能列出 service/system 等对象；未到达 S99/network。这份已发布的参考镜像无法在此次 PR 修改；独立记录其未通过，比将它混作 .7 候选的结论更准确。原来的严格三根入口仍然保留；发布资格只接受匹配原版 .7 和完整新 .7 在相同条件下**均实际成功**。任何候选超时、模块错误、服务缺失均不能靠历史例外通过。预先归档的 `unqualified-source-image` 也不是发布或复现证据。
+- [常规 HTTPS 的真实反例](https://github.com/WenliangCao/owrt-rs/actions/runs/50816438009)：同一正常 PEM 输入，正式 .7 能完成受信 GET，旧 Rust uhttpd 启动时不能解析 PEM 私钥。Rust 现沿用 rustls 自带的 PEM 证书链与密钥读取接口，同时保留原版 px5g DER 路径和既有协议/校验设置。用实际安装的客户端和服务器检查 DER 与 PEM 链，PEM 链必须由服务端发送中间证书；切勿把旧版的已知缺口说成通过。
+- [操作人同板验收单](openwrt-25.12.7-evidence/board-handoff.md)：记录条件、指标、原始结果和停止准则，不要求现在动设备。没有该 PR 的同板数据。
+
+[修复后 ARM 原生对照](https://github.com/WenliangCao/owrt-rs/actions/runs/50817550596)：官方 .7 与临时换上真实候选 uhttpd/uclient-fetch 的 .7 根均使用正常验证条件，对 DER 和含中间证书的 PEM 链成功返回相同 57 字节。已发布 v0.6.0 的 DER 成功，PEM 的历史拒绝被单列为“不支持”，不算通过；新候选不允许使用该历史结果。这一成对替换验证的是服务/客户端契约，并非新成品或真实硬件。
