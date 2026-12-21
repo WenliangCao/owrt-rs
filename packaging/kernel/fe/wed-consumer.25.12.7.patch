@@ -1,0 +1,179 @@
+25.12.7: transfer the validated .6 adapter over the actual .7 provider changes, with context.
+
+--- a/mtk_wed.c
++++ b/mtk_wed.c
+@@ -49,8 +49,12 @@
+ #define MTK_WED_TX_BM_PKT_CNT		32768
+ 
+ static struct mtk_wed_hw *hw_list[3];
+ static DEFINE_MUTEX(hw_lock);
++/* Modified under hw_lock. An old attach drops RCU before taking hw_lock;
++ * fail it rather than let it consume a reservation from another bind.
++ */
++static unsigned long hw_epoch;
+ 
+ struct mtk_wed_flow_block_priv {
+ 	struct mtk_wed_hw *hw;
+ 	struct net_device *dev;
+@@ -2445,8 +2449,9 @@
+ 	__releases(RCU)
+ {
+ 	struct mtk_wed_hw *hw;
+ 	struct device *device;
++	unsigned long epoch = READ_ONCE(hw_epoch);
+ 	int ret = 0;
+ 
+ 	RCU_LOCKDEP_WARN(!rcu_read_lock_held(),
+ 			 "mtk_wed_attach without holding the RCU read lock");
+@@ -2462,18 +2467,28 @@
+ 		return ret;
+ 
+ 	mutex_lock(&hw_lock);
+ 
++	if (epoch != hw_epoch || !rcu_access_pointer(mtk_soc_wed_ops))
++		goto unpin;
++
+ 	hw = mtk_wed_assign(dev);
+-	if (!hw) {
+-		module_put(THIS_MODULE);
+-		ret = -ENODEV;
+-		goto unlock;
+-	}
++	if (!hw)
++		goto unpin;
+ 
+ 	device = dev->wlan.bus_type == MTK_WED_BUS_PCIE
+ 		? &dev->wlan.pci_dev->dev
+ 		: &dev->wlan.platform_dev->dev;
++	/* Make driver core wait for WLAN probe/remove before FE loses MMIO.
++	 * An attach racing supplier unbind may add a link too late: driver
++	 * core sets DL_DEV_UNBINDING under the same lock used to add links.
++	 * Managed links are removed by driver core, not device_link_del().
++	 */
++	if (!device_link_add(device, hw->eth->dev, DL_FLAG_AUTOREMOVE_CONSUMER) ||
++	    READ_ONCE(hw->eth->dev->links.status) == DL_DEV_UNBINDING) {
++		hw->wed_dev = NULL; /* mtk_wed_assign() reserved it. */
++		goto unpin;
++	}
+ 	dev_info(device, "attaching wed device %d version %d\n",
+ 		 hw->index, hw->version);
+ 
+ 	dev->hw = hw;
+@@ -2518,12 +2533,15 @@
+ 	if (ret) {
+ 		dev_err(dev->hw->dev, "failed to attach wed device\n");
+ 		__mtk_wed_detach(dev);
+ 	}
+-unlock:
+ 	mutex_unlock(&hw_lock);
+-
+ 	return ret;
++
++unpin:
++	mutex_unlock(&hw_lock);
++	module_put(THIS_MODULE);
++	return -ENODEV;
+ }
+ 
+ static int
+ mtk_wed_tx_ring_setup(struct mtk_wed_device *dev, int idx, void __iomem *regs,
+@@ -2679,12 +2697,15 @@
+ }
+ 
+ int mtk_wed_flow_add(int index)
+ {
+-	struct mtk_wed_hw *hw = hw_list[index];
++	struct mtk_wed_hw *hw;
+ 	int ret = 0;
+ 
++	if ((unsigned int)index >= ARRAY_SIZE(hw_list))
++		return -ENODEV;
+ 	mutex_lock(&hw_lock);
++	hw = hw_list[index];
+ 
+ 	if (!hw || !hw->wed_dev) {
+ 		ret = -ENODEV;
+ 		goto out;
+@@ -2710,11 +2731,14 @@
+ }
+ 
+ void mtk_wed_flow_remove(int index)
+ {
+-	struct mtk_wed_hw *hw = hw_list[index];
+-
++	struct mtk_wed_hw *hw;
++
++	if ((unsigned int)index >= ARRAY_SIZE(hw_list))
++		return;
+ 	mutex_lock(&hw_lock);
++	hw = hw_list[index];
+ 
+ 	if (!hw || !hw->wed_dev)
+ 		goto out;
+ 
+@@ -2871,10 +2895,8 @@
+ 	regs = syscon_regmap_lookup_by_phandle(np, NULL);
+ 	if (IS_ERR(regs))
+ 		goto err_put_device;
+ 
+-	rcu_assign_pointer(mtk_soc_wed_ops, &wed_ops);
+-
+ 	mutex_lock(&hw_lock);
+ 
+ 	if (WARN_ON(hw_list[index]))
+ 		goto unlock;
+@@ -2921,8 +2943,12 @@
+ 
+ 	mtk_wed_hw_add_debugfs(hw);
+ 
+ 	hw_list[index] = hw;
++	if (!rcu_access_pointer(mtk_soc_wed_ops)) {
++		WRITE_ONCE(hw_epoch, hw_epoch + 1);
++		rcu_assign_pointer(mtk_soc_wed_ops, &wed_ops);
++	}
+ 
+ 	mutex_unlock(&hw_lock);
+ 
+ 	return;
+@@ -2936,23 +2962,35 @@
+ }
+ 
+ void mtk_wed_exit(void)
+ {
++	struct mtk_wed_hw *retired[ARRAY_SIZE(hw_list)];
+ 	int i;
+ 
++	/* All managed consumers have detached before supplier remove. Join
++	 * any in-flight registry operation and close slots in one critical
++	 * section. A late old attach now sees either NULL or a new epoch.
++	 */
++	mutex_lock(&hw_lock);
+ 	rcu_assign_pointer(mtk_soc_wed_ops, NULL);
++	WRITE_ONCE(hw_epoch, hw_epoch + 1);
++	for (i = 0; i < ARRAY_SIZE(hw_list); i++) {
++		retired[i] = hw_list[i];
++		hw_list[i] = NULL;
++	}
++	mutex_unlock(&hw_lock);
+ 
+ 	synchronize_rcu();
+ 
+-	for (i = 0; i < ARRAY_SIZE(hw_list); i++) {
+-		struct mtk_wed_hw *hw;
+-
+-		hw = hw_list[i];
++	for (i = 0; i < ARRAY_SIZE(retired); i++) {
++		struct mtk_wed_hw *hw = retired[i];
++
+ 		if (!hw)
+ 			continue;
+-
+-		hw_list[i] = NULL;
++		/* debugfs removal may wait for a reader. Do not hold hw_lock. */
+ 		debugfs_remove(hw->debugfs_dir);
++		if (WARN_ON(hw->wed_dev))
++			continue;
+ 		put_device(hw->dev);
+ 		of_node_put(hw->node);
+ 		kfree(hw);
+ 	}

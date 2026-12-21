@@ -32,11 +32,11 @@ if [[ $profile == stock || $profile == ppe ]]; then
     [[ ! -e mtk_wed_fe.c && ! -L mtk_wed_fe.c ]]
     case "$suffix" in
         "") consumer=b0f3e13471fe46ce7a94d027824d8ada18d0c27df94008d7e00242a2f4c03e12; order=4b7a877402c89b78d9a52ed41ed5c8264e3fc1b72402455183381cc5126416ec; lease=af30cf85359765fd0bfba53776a59e3b104f5cf4d606c92d667f6fcacce41a2d ;;
-        .25.12.7) consumer=bbb326dda60cd8cb9bc45848c044cff2981ad208c0f1d429a403fec46133b278; order=08029a0cd0cb6c092efc815d55e7e1cc3187c8840eb6f8aa75c42a8d3fc4767a; lease=e66674c3c1e183f1ad54cf484507de2b5c7778787a9a7fef2664d77f71890750 ;;
+        .25.12.7) consumer=04f5840312f77fcebefa1071dc8b370cb8ed95c5f05436fa481edda613aee982; order=8f40fec383a6d2af2a822d2b99202bcb3bb8d12d5941a74f7b50b17a2657db29; lease=137d08a6af70f45a9e6462c28181fa19cc882ec658b954c69147cb005bd2ca27 ;;
     esac
-    patch --fuzz=0 --batch -o "$tmp/consumer.c" mtk_wed.c <"$here/wed-consumer.patch"
+    patch --fuzz=0 --batch -o "$tmp/consumer.c" mtk_wed.c <"$here/wed-consumer$suffix.patch"
     printf '%s  %s\n' "$consumer" "$tmp/consumer.c" | sha256sum --strict -c -
-    patch --fuzz=0 --batch -o "$tmp/mtk_wed_fe.c" "$tmp/consumer.c" <"$here/wed-order.patch"
+    patch --fuzz=0 --batch -o "$tmp/mtk_wed_fe.c" "$tmp/consumer.c" <"$here/wed-order$suffix.patch"
     printf '%s  %s\n' "$order" "$tmp/mtk_wed_fe.c" | sha256sum --strict -c -
     cp mtk_wed_debugfs.c "$tmp/mtk_wed_debugfs_fe.c"
     cp mtk_ppe_offload.c "$tmp/mtk_ppe_offload_fe.c"
@@ -45,7 +45,7 @@ if [[ $profile == stock || $profile == ppe ]]; then
         patch --batch --fuzz=0 -d "$tmp" -p1 <"$here/wed-lifetime-ppe.patch"
         printf '%s  %s\n' 3334e6e7599250a02a97a93de3c2450f12bb20ade7f9405b31eb5e6716013085 "$tmp/tc_fe.c" | sha256sum --strict -c -
     fi
-    patch --batch --fuzz=0 -d "$tmp" -p1 <"$here/wed-lifetime.patch"
+    patch --batch --fuzz=0 -d "$tmp" -p1 <"$here/wed-lifetime$suffix.patch"
     (cd "$tmp" && sha256sum --strict -c -) <<LEASE
 $lease  mtk_wed_fe.c
 8aba9dc8afd4e6307ef7db32dbd1cca1e60afce906f437920cd8c07ad125b208  mtk_wed_debugfs_fe.c

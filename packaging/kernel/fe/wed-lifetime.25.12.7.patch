@@ -1,0 +1,371 @@
+25.12.7: transfer the validated .6 adapter over the actual .7 provider changes, with context.
+
+--- a/mtk_wed_fe.c
++++ b/mtk_wed_fe.c
+@@ -60,8 +60,29 @@
+  * attachment, and take it before RTNL on the FE reset path.
+  */
+ static DEFINE_MUTEX(fe_wed_binding);
+ static struct mtk_wed_hw *fe_wed_transition;
++/* Positive, non-recycled binding identity, low two bits are the slot.
++ * hw_lock serializes all claims and flow operations. Never reset the
++ * serial on provider withdrawal: old PPE rules can outlive a binding.
++ */
++static unsigned int fe_wed_serial;
++static int fe_wed_lease[ARRAY_SIZE(hw_list)];
++
++struct mtk_wed_device *fe_wed_debug_lock(struct mtk_wed_hw *hw);
++void fe_wed_debug_unlock(void);
++
++struct mtk_wed_device *fe_wed_debug_lock(struct mtk_wed_hw *hw)
++{
++	mutex_lock(&hw_lock);
++	return hw == fe_wed_transition || hw_list[hw->index] != hw ?
++	       NULL : hw->wed_dev;
++}
++
++void fe_wed_debug_unlock(void)
++{
++	mutex_unlock(&hw_lock);
++}
+ 
+ void fe_wed_bind_lock(void);
+ void fe_wed_bind_unlock(void);
+ 
+@@ -1180,8 +1201,17 @@
+ __mtk_wed_detach(struct mtk_wed_device *dev)
+ {
+ 	struct mtk_wed_hw *hw = dev->hw;
+ 
++	/* Retire before dropping hw_lock for the FE domain handoff. Old
++	 * releases become no-ops; disable once while this client is live.
++	 */
++	fe_wed_lease[hw->index] = 0;
++	if (hw->num_flows) {
++		hw->num_flows = 0;
++		if (dev->wlan.offload_disable)
++			dev->wlan.offload_disable(dev);
++	}
+ 	mtk_wed_deinit(dev);
+ 
+ 	mtk_wdma_rx_reset(dev);
+ 	mtk_wed_reset(dev, MTK_WED_RESET_WED);
+@@ -2513,8 +2543,13 @@
+ 
+ 	if (epoch != hw_epoch || !rcu_access_pointer(mtk_soc_wed_ops))
+ 		goto unpin;
+ 
++	/* Fail closed at exhaustion rather than recycle a live PPE cookie. */
++	if (fe_wed_serial == INT_MAX >> 2) {
++		ret = -EOVERFLOW;
++		goto unpin;
++	}
+ 	hw = mtk_wed_assign(dev);
+ 	if (!hw)
+ 		goto unpin;
+ 
+@@ -2530,8 +2565,9 @@
+ 	    READ_ONCE(hw->eth->dev->links.status) == DL_DEV_UNBINDING) {
+ 		hw->wed_dev = NULL; /* mtk_wed_assign() reserved it. */
+ 		goto unpin;
+ 	}
++	fe_wed_lease[hw->index] = ++fe_wed_serial * 4 + hw->index;
+ 	dev_info(device, "attaching wed device %d version %d\n",
+ 		 hw->index, hw->version);
+ 
+ 	dev->hw = hw;
+@@ -2584,9 +2620,9 @@
+ unpin:
+ 	mutex_unlock(&hw_lock);
+ 	fe_wed_bind_unlock();
+ 	module_put(THIS_MODULE);
+-	return -ENODEV;
++	return ret ?: -ENODEV;
+ }
+ 
+ static int
+ mtk_wed_tx_ring_setup(struct mtk_wed_device *dev, int idx, void __iomem *regs,
+@@ -2743,60 +2779,57 @@
+ 
+ int mtk_wed_flow_add(int index)
+ {
+ 	struct mtk_wed_hw *hw;
+-	int ret = 0;
++	int ret = -ENODEV;
+ 
+ 	if ((unsigned int)index >= ARRAY_SIZE(hw_list))
+-		return -ENODEV;
++		return ret;
+ 	mutex_lock(&hw_lock);
+ 	hw = hw_list[index];
+-
+-	if (!hw || hw == fe_wed_transition || !hw->wed_dev) {
+-		ret = -ENODEV;
++	if (!hw || hw == fe_wed_transition || !hw->wed_dev ||
++	    !fe_wed_lease[index])
+ 		goto out;
+-	}
+-
++
++	ret = fe_wed_lease[index];
+ 	if (!hw->wed_dev->wlan.offload_enable)
+ 		goto out;
+-
+-	if (hw->num_flows) {
+-		hw->num_flows++;
++	if (hw->num_flows == U32_MAX) {
++		ret = -EOVERFLOW;
+ 		goto out;
+ 	}
+-
+-	ret = hw->wed_dev->wlan.offload_enable(hw->wed_dev);
+-	if (!ret)
+-		hw->num_flows++;
+-	mtk_wed_set_ext_int(hw->wed_dev, true);
+-
++	if (!hw->num_flows) {
++		int err = hw->wed_dev->wlan.offload_enable(hw->wed_dev);
++
++		mtk_wed_set_ext_int(hw->wed_dev, true);
++		if (err) {
++			ret = err < 0 ? err : -ETIMEDOUT;
++			goto out;
++		}
++	}
++	hw->num_flows++;
+ out:
+ 	mutex_unlock(&hw_lock);
+-
+ 	return ret;
+ }
+ 
+-void mtk_wed_flow_remove(int index)
+-{
++void mtk_wed_flow_remove(int id)
++{
++	unsigned int index = id & 3;
+ 	struct mtk_wed_hw *hw;
+ 
+-	if ((unsigned int)index >= ARRAY_SIZE(hw_list))
++	if (id <= 0 || index >= ARRAY_SIZE(hw_list))
+ 		return;
+ 	mutex_lock(&hw_lock);
+ 	hw = hw_list[index];
+-
+-	if (!hw || hw == fe_wed_transition || !hw->wed_dev)
++	if (!hw || fe_wed_lease[index] != id || !hw->wed_dev ||
++	    !hw->num_flows)
+ 		goto out;
+ 
+-	if (!hw->wed_dev->wlan.offload_disable)
+-		goto out;
+-
+-	if (--hw->num_flows)
+-		goto out;
+-
+-	hw->wed_dev->wlan.offload_disable(hw->wed_dev);
+-	mtk_wed_set_ext_int(hw->wed_dev, true);
+-
++	if (--hw->num_flows == 0 && hw->wed_dev->wlan.offload_disable) {
++		hw->wed_dev->wlan.offload_disable(hw->wed_dev);
++		mtk_wed_set_ext_int(hw->wed_dev, true);
++	}
+ out:
+ 	mutex_unlock(&hw_lock);
+ }
+ 
+--- a/mtk_wed_debugfs_fe.c
++++ b/mtk_wed_debugfs_fe.c
+@@ -87,8 +87,15 @@
+ 		print_reg_val(s, cur->name, val);
+ 	}
+ }
+ 
++/* Debugfs proxy pins hw. The registry pins the independently-detachable
++ * WLAN device while show() reads it. Never take the binding mutex here:
++ * provider exit holds it while joining debugfs readers.
++ */
++struct mtk_wed_device *fe_wed_debug_lock(struct mtk_wed_hw *hw);
++void fe_wed_debug_unlock(void);
++
+ static int
+ wed_txinfo_show(struct seq_file *s, void *data)
+ {
+ 	static const struct reg_dump regs[] = {
+@@ -142,13 +149,14 @@
+ 		DUMP_WED_RING(WED_WPDMA_RING_RX(0)),
+ 		DUMP_WED_RING(WED_WPDMA_RING_RX(1)),
+ 	};
+ 	struct mtk_wed_hw *hw = s->private;
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+ 
+ 	if (dev)
+ 		dump_wed_regs(s, dev, regs, ARRAY_SIZE(regs));
+ 
++	fe_wed_debug_unlock();
+ 	return 0;
+ }
+ DEFINE_SHOW_ATTRIBUTE(wed_txinfo);
+ 
+@@ -257,9 +265,9 @@
+ 		DUMP_WED(WED_RTQM_DEQ_USED_PFDBK_CNT),
+ 		DUMP_WED(WED_RTQM_DEQ_ERR_CNT),
+ 	};
+ 	struct mtk_wed_hw *hw = s->private;
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+ 
+ 	if (dev) {
+ 		dump_wed_regs(s, dev, regs_common, ARRAY_SIZE(regs_common));
+ 		if (mtk_wed_is_v2(hw))
+@@ -269,8 +277,9 @@
+ 			dump_wed_regs(s, dev,
+ 				      regs_wed_v3, ARRAY_SIZE(regs_wed_v3));
+ 	}
+ 
++	fe_wed_debug_unlock();
+ 	return 0;
+ }
+ DEFINE_SHOW_ATTRIBUTE(wed_rxinfo);
+ 
+@@ -485,13 +494,14 @@
+ 		DUMP_WED(WED_MON_AMSDU_HIFTXD_FETCH_MSDU(12)),
+ 		DUMP_WED(WED_MON_AMSDU_HIFTXD_FETCH_MSDU(13)),
+ 	};
+ 	struct mtk_wed_hw *hw = s->private;
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+ 
+ 	if (dev)
+ 		dump_wed_regs(s, dev, regs, ARRAY_SIZE(regs));
+ 
++	fe_wed_debug_unlock();
+ 	return 0;
+ }
+ DEFINE_SHOW_ATTRIBUTE(wed_amsdu);
+ 
+@@ -535,13 +545,14 @@
+ 		DUMP_WED(WED_RTQM_IGRS3_I2H_PKT_CNT(1)),
+ 		DUMP_WED(WED_RTQM_IGRS3_FDROP_CNT),
+ 	};
+ 	struct mtk_wed_hw *hw = s->private;
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+ 
+ 	if (dev)
+ 		dump_wed_regs(s, dev, regs, ARRAY_SIZE(regs));
+ 
++	fe_wed_debug_unlock();
+ 	return 0;
+ }
+ DEFINE_SHOW_ATTRIBUTE(wed_rtqm);
+ 
+@@ -572,13 +583,14 @@
+ 		DUMP_WED_MASK(WED_RX_PN_CHK_CNT,
+ 			      WED_PN_CHK_FAIL_CNT),
+ 	};
+ 	struct mtk_wed_hw *hw = s->private;
+-	struct mtk_wed_device *dev = hw->wed_dev;
++	struct mtk_wed_device *dev = fe_wed_debug_lock(hw);
+ 
+ 	if (dev)
+ 		dump_wed_regs(s, dev, regs, ARRAY_SIZE(regs));
+ 
++	fe_wed_debug_unlock();
+ 	return 0;
+ }
+ DEFINE_SHOW_ATTRIBUTE(wed_rro);
+ 
+@@ -620,18 +632,18 @@
+ 
+ 	hw->debugfs_dir = dir;
+ 	debugfs_create_u32("regidx", 0600, dir, &hw->debugfs_reg);
+ 	debugfs_create_file_unsafe("regval", 0600, dir, hw, &fops_regval);
+-	debugfs_create_file_unsafe("txinfo", 0400, dir, hw, &wed_txinfo_fops);
++	debugfs_create_file("txinfo", 0400, dir, hw, &wed_txinfo_fops);
+ 	if (!mtk_wed_is_v1(hw)) {
+-		debugfs_create_file_unsafe("rxinfo", 0400, dir, hw,
++		debugfs_create_file("rxinfo", 0400, dir, hw,
+ 					   &wed_rxinfo_fops);
+ 		if (mtk_wed_is_v3_or_greater(hw)) {
+-			debugfs_create_file_unsafe("amsdu", 0400, dir, hw,
++			debugfs_create_file("amsdu", 0400, dir, hw,
+ 						   &wed_amsdu_fops);
+-			debugfs_create_file_unsafe("rtqm", 0400, dir, hw,
++			debugfs_create_file("rtqm", 0400, dir, hw,
+ 						   &wed_rtqm_fops);
+-			debugfs_create_file_unsafe("rro", 0400, dir, hw,
++			debugfs_create_file("rro", 0400, dir, hw,
+ 						   &wed_rro_fops);
+ 		}
+ 	}
+ }
+--- a/mtk_ppe_offload_fe.c
++++ b/mtk_ppe_offload_fe.c
+@@ -273,9 +273,9 @@
+ 	struct mtk_flow_data data = {};
+ 	struct mtk_foe_entry foe;
+ 	struct mtk_flow_entry *entry;
+ 	int offload_type = 0;
+-	int wed_index = -1;
++	int wed_index = -1, wed_flow_id = -1;
+ 	u16 addr_type = 0;
+ 	u8 l4proto = 0;
+ 	int err = 0;
+ 	int i;
+@@ -484,18 +484,23 @@
+ 					 &wed_index);
+ 	if (err)
+ 		return err;
+ 
+-	if (wed_index >= 0 && (err = mtk_wed_flow_add(wed_index)) < 0)
+-		return err;
++	if (wed_index >= 0) {
++		wed_flow_id = mtk_wed_flow_add(wed_index);
++		if (wed_flow_id < 0)
++			return wed_flow_id;
++	}
+ 
+ 	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
+-	if (!entry)
+-		return -ENOMEM;
++	if (!entry) {
++		err = -ENOMEM;
++		goto free;
++	}
+ 
+ 	entry->cookie = f->cookie;
+ 	memcpy(&entry->data, &foe, sizeof(entry->data));
+-	entry->wed_index = wed_index;
++	entry->wed_flow_id = wed_flow_id;
+ 	entry->ppe_index = ppe_index;
+ 
+ 	err = mtk_foe_entry_commit(eth->ppe[entry->ppe_index], entry);
+ 	if (err < 0)
+@@ -511,10 +516,10 @@
+ clear:
+ 	mtk_foe_entry_clear(eth->ppe[entry->ppe_index], entry);
+ free:
+ 	kfree(entry);
+-	if (wed_index >= 0)
+-	    mtk_wed_flow_remove(wed_index);
++	if (wed_flow_id >= 0)
++		mtk_wed_flow_remove(wed_flow_id);
+ 	return err;
+ }
+ 
+ static int
+@@ -529,10 +534,10 @@
+ 
+ 	mtk_foe_entry_clear(eth->ppe[entry->ppe_index], entry);
+ 	rhashtable_remove_fast(&eth->flow_table, &entry->node,
+ 			       mtk_flow_ht_params);
+-	if (entry->wed_index >= 0)
+-		mtk_wed_flow_remove(entry->wed_index);
++	if (entry->wed_flow_id >= 0)
++		mtk_wed_flow_remove(entry->wed_flow_id);
+ 	kfree(entry);
+ 
+ 	return 0;
+ }
