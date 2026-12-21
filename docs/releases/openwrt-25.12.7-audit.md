@@ -18,6 +18,8 @@
 
 生成和检查的入口位于 [qualification](../../tools/release/25.12.7)。`inventory.py` 拒绝非官方数据库；`source-ledger.py {linux,backports,projects,zlib} INPUT LEDGER --check` 复查快照，对 git 项目使用完整 SHA，对 tar 包先核验原始 SHA 再逐成员比较。五个 feed 的 SHA 同时受正式 `feeds.conf.default` 和源码构建脚本约束，不跟踪浮动分支。25.12.7 发行标识 `r33553-be3d18fc70`、epoch `1797698925` 与 tag SHA 不是同一标识。
 
+[平台内核实证：NAND、VLAN、交换机、GPIO](openwrt-25.12.7-evidence/platform-kernel.md) 从实际发布源码、板型 DTS 和 Rust FE 消费者追踪十份文件；保留原版底层实现与不适用硬件的理由分别列出。
+
 ## 原版同步与依赖闭包
 
 隔离的原生 ARM CI 使用仓库现有入口 `make image VERSION=25.12.7`，提供新工作目录 `OWRT_25127_WORK`、冻结训练文件 `OWRT_PGO_PROFILE` 与 `OWRT_PGO_SHA256`。它从空目录完成七个编译目标，或逐项核实同一源码 SHA 的阶段收据，再组装、解包并重验实际 sysupgrade；显式旧版本继续走以前的配方。
@@ -95,3 +97,7 @@ v0.6.0 到迁移前 main 还包含 26 个提交、82 个文件，PPE 也有变�
 **WAN6 的「有地址」与「业务可用」：** [原版 .7](https://github.com/WenliangCao/owrt-rs/actions/runs/50820848680/job/156842707632) 和 [已发布 .6](https://github.com/WenliangCao/owrt-rs/actions/runs/50820848680/job/156842707618) 的安装用户态分别拿到真实 IA_NA 地址；初次 UBUS 已报告地址，但内核仍有 `tentative`，此时绑定 TCP 会得到 `EADDRNOTAVAIL`。不关闭/缩短 DAD，等待普通内核判定可用后，两组均实际完成 1 个 DHCPv6 RENEW、2 个 REPLY；同一 IPv6 TCP socket 在续租以后继续收发。每种产品各一次轨迹，UBUS 报地址至 DAD 可用分别为 1,977 / 1,216 ms，不是 RX、路由器或性能优劣结论。要与查 AAAA、IPv6 PD、DS-Lite、实物 WAN 分开。
 
 **守护进程资源测量口径：** CLI 的 `wait4` 峰值包括启动器，不能代替 ubusd。独立探针按各产品轮换顺序启动全新真实 ubusd，用固定官方 .7 客户端预热，再做 64 次正常 IPC list；读取的只是这个子进程自身的 `smaps_rollup`（PSS/RSS/私有页）与 Linux `schedstat`（服务端实际占用 CPU 时间），记录每次原始计数及中位数。这不是整机 RAM、能耗或 MT7981 的速度。
+
+[ubusd 实测首批](https://github.com/WenliangCao/owrt-rs/actions/runs/50822438476/job/156850771406)：每组四次新进程，各跑 64 个普通 IPC 查询。原版 .7／发布 v0.6.0／精确旧 main 两程序／候选两程序的 PSS 中位数分别为 912／500／554／556 KiB，服务端 CPU 48.7／59.4／48.4／52.4 微秒/次。后两枚 ubusd 的 SHA **完全相同**（`a4d4f0a51682aa971e3c4c0e230846ca05ad450dab01f2741e457c9b31cfab33`）；这约 4 微秒的差异不能归为升级速度变化。1,024 段 UCI 中位数两者都为 1.032 ms，各 72 个样本。
+
+[实际九程序 WAN 混合集成](https://github.com/WenliangCao/owrt-rs/actions/runs/50823878206/job/156853212338)：真实 Rust netifd、两个 DHCP 客户端、ubusd、UCI、fw4、系统工具、uhttpd、uclient 和两份原生回调一起运行于 .7 原版根；每个入口独立 SHA 可查。IPv4 2×ACK，IPv6 1×RENEW／2×REPLY，两个已建立的 TCP socket 各自跨过续租，还分别完成 A/AAAA、fw4、DER 和 PEM 链。它仍不是全量 .7 候选或板上 ISP。
