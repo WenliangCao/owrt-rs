@@ -79,6 +79,13 @@ jobs:
           FULL_PREVIOUS_SHA="$(sha256sum "${previous[0]}" | cut -c1-64)" FULL_PREVIOUS_IMAGE="${previous[0]}" \
             bash "$GITHUB_WORKSPACE/tools/release/25.12.7/matched-boot.sh" \
             "$GITHUB_WORKSPACE" "$w/out" "$w/candidate-root" "$(realpath "${image[0]}")"
+      - name: Check real installed sysupgrade test-only entry points across all four archives, without storage
+        run: |
+          set -euo pipefail; w="$RUNNER_TEMP"; old=( "$w"/previous-image/*sysupgrade.bin ); new=( "$w"/candidate-image/*sysupgrade.bin )
+          test "${#old[@]}" = 1; test "${#new[@]}" = 1
+          bash tools/release/firmware-acceptance/upgrade-preflight.sh "$w/upgrade-preflight" \
+            stock "$w/out/stock" "$w/out/stock.bin" released "$w/out/old" "$w/out/old.bin" \
+            previous "$w/out/pre-migration-main" "${old[0]}" candidate "$w/candidate-root" "${new[0]}"
       - name: Exercise all four installed WAN clients on private links, including actual post-renew TCP
         run: |
           w="$RUNNER_TEMP"; set -euo pipefail
@@ -102,5 +109,6 @@ jobs:
             ${{ runner.temp }}/out/matched/config-reload.json
             ${{ runner.temp }}/out/matched/*-matched.log
             ${{ runner.temp }}/wan-receipts/*.json
+            ${{ runner.temp }}/upgrade-preflight.json
           if-no-files-found: error
           retention-days: 30
