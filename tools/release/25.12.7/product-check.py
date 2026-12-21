@@ -110,6 +110,9 @@ for server,root in zip(names,rootlist):
         except sp.TimeoutExpired:daemon.kill();daemon.wait()
         socket.unlink(missing_ok=True)
 
+resources=runpy.run_path(str(Path(__file__).parent.parent/'firmware-acceptance'/'ubus-resources.py'))['measure'](
+    names,rootlist,shared,env,cmd,unity)
+
 # Compare the ABI of the UCI CLI against installed C, then run one normal
 # existing-key lookup. Balanced six orderings per round reduce order bias.
 fixture=shared/'cfg';fixture.mkdir()
@@ -162,7 +165,7 @@ for idx,name in enumerate(znames):
 receipt={'environment':'native ARM CI, private chroot/network/mount/PID namespaces; not AX3000T and not full-system boot',
          'candidate':os.environ['CANDIDATE_KIND'], 'cpu':platform.uname().machine, 'timing':'includes chroot, launch, wait loop; compare within this run only',
          'binaries':{name:{p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in ('sbin/uci','sbin/ubusd','bin/ubus')} for name,root in zip(names,rootlist)},
-         'ubus_matrix':matrix,'uci':bench,'dns_reload':dns_rows,'libz_cross_read':zrows}
+         'ubus_matrix':matrix,'ubusd_resource_measurement':resources,'uci':bench,'dns_reload':dns_rows,'libz_cross_read':zrows}
 (output/'result.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
 print(f'{len(matrix)} real ubus endpoint pairs; {sum(len(b["samples"]) for b in bench)} normal CLI lookups')
 for row in bench:
