@@ -118,3 +118,35 @@ jobs:
             ${{ runner.temp }}/matched/stock-25.12.7-matched.log
           if-no-files-found: warn
           retention-days: 30
+
+  dns-codegen-controls:
+    # Two independent native runners. Only the pinned non-executable public
+    # counters are shared. Artifacts are receipts; do not upload these ELFs.
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [a, b]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl
+      - run: sh tools/install_cargo.sh
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get install -y --no-install-recommends squashfs-tools iproute2
+      - name: Compare O3 vs size optimization on ordinary local DNS with the frozen release counters
+        run: bash tools/release/firmware-acceptance/dns-codegen.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/dns-codegen"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dns-codegen-controls-${{ matrix.rep }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/dns-codegen/inputs.json
+            ${{ runner.temp }}/dns-codegen/dns-results.json
+            ${{ runner.temp }}/dns-codegen/normal-dns-controls.json
+          retention-days: 30
+          if-no-files-found: warn

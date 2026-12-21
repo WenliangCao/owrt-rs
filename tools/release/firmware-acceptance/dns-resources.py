@@ -61,11 +61,12 @@ def exchange(sock, ident, qt):
 def counters(pid):
     proc=Path('/proc')/str(pid)
     memory={k:int(v.split()[0]) for line in (proc/'smaps_rollup').read_text().splitlines()
-            if ':' in line for k,v in [line.split(':',1)] if k in ('Pss','Rss','Private_Clean','Private_Dirty')}
+            if ':' in line for k,v in [line.split(':',1)] if k in ('Pss','Rss','Private_Clean','Private_Dirty','Pss_Anon','Pss_File','Pss_Shmem')}
     tasks={t.name:int((t/'schedstat').read_text().split()[0]) for t in (proc/'task').iterdir()}
-    if not tasks or len(memory)!=4: raise ValueError('incomplete process counters')
+    if not tasks or not {'Pss','Rss','Private_Clean','Private_Dirty'}.issubset(memory): raise ValueError('incomplete process counters')
     return {'tasks':tasks,'pss_kib':memory['Pss'],'rss_kib':memory['Rss'],
             'private_kib':memory['Private_Clean']+memory['Private_Dirty'],
+            'anon_pss':memory.get('Pss_Anon'),'file_pss':memory.get('Pss_File'),
             'fd':len(list((proc/'fd').iterdir()))}
 
 
@@ -106,6 +107,7 @@ def measure(names,roots,shared,environment,chroot):
                                  observed_server_threads=len(b['tasks']),server_fds=b['fd'],
                                  pss_before_kib=a['pss_kib'],pss_after_kib=b['pss_kib'],
                                  private_after_kib=b['private_kib'],rss_after_kib=b['rss_kib'],
+                                 anon_pss_kib=b['anon_pss'],file_pss_kib=b['file_pss'],
                                  rtt_ns=rtt,p50_ns=statistics.median(rtt),
                                  p95_ns=ranked[math.ceil(.95*QUERIES)-1]))
             finally:
@@ -116,7 +118,7 @@ def measure(names,roots,shared,environment,chroot):
     for name in names:
         arm=[d for d in rows if d['image']==name]
         summary[name]={k:statistics.median(v) if (v:=[d[k] for d in arm if d[k] is not None]) else None
-                       for k in ('server_cpu_ns_per_answer','p50_ns','p95_ns','pss_after_kib','rss_after_kib')}
+                       for k in ('server_cpu_ns_per_answer','p50_ns','p95_ns','pss_after_kib','rss_after_kib','anon_pss_kib','file_pss_kib')}
         print('DNS local UDP',name,'fresh daemons',len(arm),'correct replies',sum(d['measured'] for d in arm),summary[name])
     return dict(scope='native ARM CI, one private loopback socket, alternating local A/AAAA, 4 ms spacing; '
                       'no forwarding, NIC, WAN, saturation, board latency, or whole-system memory claim',
@@ -128,9 +130,16 @@ def standalone():
     import argparse
     parser=argparse.ArgumentParser()
     for name in ('stock','previous','output'):parser.add_argument(name,type=Path)
+    parser.add_argument('--size-root',type=Path)
+    parser.add_argument('--min-size-root',type=Path)
     opt=parser.parse_args();private_runner();out=opt.output.resolve();out.mkdir()
     roots=[opt.stock.resolve(),opt.previous.resolve()]
-    if roots[0]==roots[1] or any(r == Path('/') or not (r/'etc/openwrt_release').is_file() for r in roots):
+    names=['stock-25.12.7','exact-previous-main']
+    if bool(opt.size_root)!=bool(opt.min_size_root):raise ValueError('both codegen alternatives are required')
+    if opt.size_root:
+        roots.extend((opt.size_root.resolve(),opt.min_size_root.resolve()))
+        names=['stock-25.12.7','release-O3-on-stock','size-s-on-stock','minimum-z-on-stock']
+    if len(set(roots)) != len(roots) or any(r == Path('/') or not (r/'etc/openwrt_release').is_file() for r in roots):
         raise ValueError('requires two explicitly extracted product roots')
     shared=out/'scratch';shared.mkdir();(shared/'run').mkdir()
     for root in roots:
@@ -144,7 +153,14 @@ def standalone():
             os.mknod(root/'dev'/node,stat.S_IFCHR|0o666,os.makedev(1,minor))
         sp.run(['mount','-t','proc','-o','nosuid,noexec,nodev','proc',root/'proc'],check=True)
     env=dict(PATH='/usr/sbin:/usr/bin:/sbin:/bin',TZ='UTC',LC_ALL='C',HOME='/tmp')
-    result=measure(['stock-25.12.7','exact-previous-main'],roots,shared,env,shutil.which('chroot'))
+    if opt.size_root:
+        # Keep normal IPv4/IPv6 answer contents, TTL, UDP/TCP and reload as
+        # independent correctness controls for all three candidate compilers.
+        import runpy
+        dns=runpy.run_path(str(Path(__file__).resolve().parents[1]/'25.12.7/dns-boundary.py'))['dns']
+        control=dns(roots,names,shared,env,shutil.which('chroot'))
+        (out/'normal-dns-controls.json').write_text(json.dumps(control,sort_keys=True,indent=2)+'\n')
+    result=measure(names,roots,shared,env,shutil.which('chroot'))
     (out/'dns-results.json').write_text(json.dumps(result,sort_keys=True,indent=2)+'\n')
 
 
