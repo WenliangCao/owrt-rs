@@ -1,0 +1,51 @@
+name: normalized-ax3000t-25.12.7-profile
+on:
+  push:
+    branches: ['migration/25.12.7-ax3000t']
+    paths: ['tools/release/25.12.7/select-packages.py', 'tools/release/25.12.7/verify-selection.py', 'tools/release/wed-tree.sh', '.github/workflows/profile-25-12-7.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-release-kconfig:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-none-softfloat
+      - run: sh tools/install_cargo.sh
+      - name: Normalize the real pinned source/feed config and prove the four hidden translations survive
+        run: |
+          set -euo pipefail; w="$RUNNER_TEMP"; s="$GITHUB_WORKSPACE"
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends build-essential clang flex bison g++ gawk gettext git libncurses-dev libssl-dev python3-setuptools python3-dev rsync unzip zlib1g-dev file wget zstd swig
+          curl -fLsS --retry 3 https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/config.buildinfo -o "$w/config.buildinfo"
+          OWRT_KERNEL_BASE=25.12.7 OWRT_PREPARE_ONLY=1 bash tools/release/wed-tree.sh "$s" "$w/build" "$w/config.buildinfo"
+          cd "$w/build/rust"
+          python3 "$s/tools/release/25.12.7/verify-selection.py" "$w/build/selected.config" .config
+          cp .config "$w/positive.config"
+          # Reintroduce precisely the old config, retaining the four hidden
+          # package=y lines. Upstream normalization must remove them again.
+          sed -i -e '/^CONFIG_LUCI_LANG_zh_Hans=/d' -e '/^# CONFIG_LUCI_LANG_zh_Hans is not set$/d' .config
+          echo '# CONFIG_LUCI_LANG_zh_Hans is not set' >> .config
+          test "$(grep -Ec '^CONFIG_PACKAGE_luci-i18n-.+-zh-cn=y$' .config)" = 4
+          make defconfig >"$w/negative.log"
+          if grep -Eq '^CONFIG_PACKAGE_luci-i18n-.+-zh-cn=y$' .config; then echo 'negative control unexpectedly retained hidden translation'; exit 1; fi
+          if python3 "$s/tools/release/25.12.7/verify-selection.py" "$w/build/selected.config" .config; then echo 'negative control unexpectedly passed'; exit 1; fi
+          echo 'Real LuCI release Kconfig: old 0/4, corrected 4/4 retained' >> "$GITHUB_STEP_SUMMARY"
+          cp .config "$w/negative.config"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-selection-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/positive.config
+            ${{ runner.temp }}/negative.config
+            ${{ runner.temp }}/build/selected.config
+          if-no-files-found: warn
+          retention-days: 7
