@@ -32,6 +32,10 @@ def inside(root,name):
     return root.joinpath(*done)
 
 def elf64(p):
+    # The actual root has a root-only, zero-byte /lib/apk/db/lock. Its
+    # length alone rules out even the four-byte ELF magic. Do not ignore
+    # PermissionError for non-empty files or grant the scanner root.
+    if p.stat().st_size==0:return None
     with p.open('rb') as f:h=f.read(20)
     if not h.startswith(b'\x7fELF'):return None
     if len(h)<20 or h[4:6]!=bytes((2,1)) or struct.unpack_from('<H',h,18)[0]!=183:
