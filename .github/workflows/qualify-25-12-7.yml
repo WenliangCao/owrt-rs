@@ -68,12 +68,19 @@ jobs:
       - name: Run stock / previous / explicitly mixed candidate boundary fixture
         run: |
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get install -y squashfs-tools
+          sudo apt-get install -y squashfs-tools qemu-system-arm cpio
           w="$RUNNER_TEMP"
           UNSQUASHFS=$(command -v unsquashfs) BOUNDARY_PROGRAMS="$w/programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w" "$w/quick-candidate" "$w/test"
+      - name: Boot the three roots with a generic, no-device ARM kernel (not AX3000T)
+        run: |
+          w="$RUNNER_TEMP"
+          bash tools/release/25.12.7/guest-boot.sh "$GITHUB_WORKSPACE" "$w/test" "$w/quick-candidate"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
           name: isolated-userspace-boundary-${{ github.sha }}
-          path: ${{ runner.temp }}/test/report/result.json
+          path: |
+            ${{ runner.temp }}/test/report/result.json
+            ${{ runner.temp }}/test/boot/*.log
           retention-days: 7
           if-no-files-found: error
