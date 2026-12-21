@@ -18,15 +18,15 @@ from pathlib import Path
 s=Path('original/etc/init.d/boot').read_text()
 a='\t\t( . "./$(basename $file)" ) && applied="$applied $file"'
 assert s.count(a)==1
-s=s.replace(a,'\t\tprintf "<5>OWRT-REF default-start %s\\n" "$file" > /qa-kmsg\n'+a+'\n\t\tprintf "<5>OWRT-REF default-finished %s\\n" "$file" > /qa-kmsg')
+s=s.replace(a,'\t\tprintf "<3>OWRT-REF default-start %s\\n" "$file" > /qa-kmsg\n'+a+'\n\t\tprintf "<3>OWRT-REF default-finished %s\\n" "$file" > /qa-kmsg')
 for line,tag in [('\t/sbin/kmodloader','modules'),('\tuci_apply_defaults','defaults'),('\t/sbin/reload_config','reload')]:
  assert s.count(line+'\n')==1
- s=s.replace(line+'\n',f'\tprintf "<5>OWRT-REF start {tag}\\n" >/qa-kmsg\n'+line+f'\n\tprintf "<5>OWRT-REF finished {tag}\\n" >/qa-kmsg\n')
+ s=s.replace(line+'\n',f'\tprintf "<3>OWRT-REF start {tag}\\n" >/qa-kmsg\n'+line+f'\n\tprintf "<3>OWRT-REF finished {tag}\\n" >/qa-kmsg\n')
 p=Path('observer/etc/init.d/boot');p.write_text(s);p.chmod(0o755)
 PYTRACE
 musl-gcc -static -Os -Wall -Wextra -Werror "$s/tools/release/arm-acceptance/observer.c" -o observer/qa-early-init
 sudo mknod -m600 observer/qa-kmsg c 1 11
-awk 'NR==1 {print;print "echo entered > /tmp/qa-s99.entered";next} {gsub(">/dev/console",">/qa-kmsg"); print}' \
+awk 'NR==1 {print;print "echo entered > /tmp/qa-s99.entered";next} {gsub(">/dev/console",">/qa-kmsg"); gsub("OWRT-QUAL-PID1","<3>OWRT-QUAL-PID1"); gsub("OWRT-QUAL-RCS-AND-IPC-PASS","<3>OWRT-QUAL-RCS-AND-IPC-PASS"); print}' \
   "$s/tools/release/25.12.7/guest-rc.sh" >observer/etc/rc.d/S99zz-qualify
 chmod +x observer/etc/rc.d/S99zz-qualify
 for dir in original observer; do

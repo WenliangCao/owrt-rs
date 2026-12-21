@@ -20,8 +20,10 @@ static void readf(const char *p, char *out, size_t cap) {
  for(ssize_t i=0;i<n;i++)if(out[i]=='\n'||out[i]=='\r'||!out[i])out[i]=' ';
 }
 static void processes(int logfd) {
+ char levels[80];readf("/proc/sys/kernel/printk",levels,sizeof levels);
+ dprintf(logfd,"<3>OWRT-REF current console log levels: %s\n",levels);
  DIR *d=opendir("/proc");
- if(!d){ dprintf(logfd,"<5>OWRT-REF no procfs in observer root\n");return; }
+ if(!d){ dprintf(logfd,"<3>OWRT-REF no procfs in observer root\n");return; }
  struct dirent *e;
  while((e=readdir(d))) {
   if(e->d_name[0]<'1'||e->d_name[0]>'9'||strlen(e->d_name)>12)continue;
@@ -30,21 +32,21 @@ static void processes(int logfd) {
   if(!*args)continue; /* kernel workers have no cmdline */
   snprintf(p,sizeof p,"/proc/%s/comm",e->d_name);readf(p,name,sizeof name);
   snprintf(p,sizeof p,"/proc/%s/wchan",e->d_name);readf(p,chan,sizeof chan);
-  dprintf(logfd,"<5>OWRT-REF task %s %s [%s] %s\n",e->d_name,name,chan,args);
+  dprintf(logfd,"<3>OWRT-REF task %s %s [%s] %s\n",e->d_name,name,chan,args);
  }
  closedir(d);
  const char *files[]={"/dev/console","/dev/null","/dev/kmsg","/tmp/qa-s99.entered","/tmp/run/ubus/ubus.sock",NULL};
- for(int i=0;files[i];i++){struct stat st;dprintf(logfd,"<5>OWRT-REF file %s exists=%d\n",files[i],!stat(files[i],&st));}
+ for(int i=0;files[i];i++){struct stat st;dprintf(logfd,"<3>OWRT-REF file %s exists=%d\n",files[i],!stat(files[i],&st));}
 }
 static void probe(int fd) {
- if(chdir("/proc/1/root")<0 || chroot(".")<0 || chdir("/")<0){dprintf(fd,"<5>OWRT-REF cannot enter PID1 root\n");_exit(1);}
+ if(chdir("/proc/1/root")<0 || chroot(".")<0 || chdir("/")<0){dprintf(fd,"<3>OWRT-REF cannot enter PID1 root\n");_exit(1);}
  processes(fd);
  int status=0;pid_t child=fork();
  if(!child){
   dup2(fd,STDOUT_FILENO);dup2(fd,STDERR_FILENO);alarm(4);
   execl("/bin/ubus","ubus","-t","2","list",(char*)NULL);_exit(126);
  }
- if(child>0 && waitpid(child,&status,0)==child) dprintf(fd,"<5>OWRT-REF installed ubus list status=%d\n",status);
+ if(child>0 && waitpid(child,&status,0)==child) dprintf(fd,"<3>OWRT-REF installed ubus list status=%d\n",status);
  _exit(0);
 }
 int main(void) {
@@ -56,11 +58,11 @@ int main(void) {
  if(!p){
   unsigned delays[]={10,2,2,2,4,8,16,32,55};
   for(unsigned i=0;i<sizeof delays/sizeof *delays;i++){
-   sleep(delays[i]);dprintf(f,"<5>OWRT-REF passive sample %u\n",i+1);
+   sleep(delays[i]);dprintf(f,"<3>OWRT-REF passive sample %u\n",i+1);
    pid_t child=fork();if(!child)probe(f);if(child>0)(void)waitpid(child,NULL,0);
   }
   _exit(0);
  }
- dprintf(f,"<5>OWRT-REF exec original PID1\n");
+ dprintf(f,"<3>OWRT-REF exec original PID1\n");
  execl("/sbin/init","/sbin/init",(char*)NULL);return 5;
 }
