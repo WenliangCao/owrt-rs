@@ -30,7 +30,20 @@ chmod 755 observer/etc/rc.d/S00zz-qual-observe
 failed=0
 b=sysupgrade-xiaomi_mi-router-ax3000t
 imgs=("$t/stock.bin" "$t/old.bin" "$bin"); roots=("$t/stock" "$t/old" "$new"); labels=(stock-25.12.7 owrt-rs-v0.6.0 candidate)
-for idx in 0 1 2; do
+# "all" remains strictly all three: the published historical failure must
+# remain visible. Release jobs separately qualify the immutable .7 reference
+# and candidate, not an already-published .6 image they cannot repair. Its
+# complete kernel/root result lives in its dedicated diagnostic run.
+case ${MATCHED_SCOPE:-all} in
+  all) ids=(0 1 2);;
+  release) ids=(0 2);;
+  *) echo 'expected MATCHED_SCOPE=all or release' >&2; exit 2;;
+esac
+printf 'product\tstatus\tscope\n' >matched-verdicts.tsv
+if [[ ${MATCHED_SCOPE:-all} == release ]]; then
+    printf 'owrt-rs-v0.6.0\tseparately-observed-not-a-release-pass\thistorical-control\n' >>matched-verdicts.tsv
+fi
+for idx in "${ids[@]}"; do
     name=${labels[$idx]}; root=${roots[$idx]}; test -x "$root/sbin/init"
     tar -xOf "${imgs[$idx]}" "$b/kernel" >"$name.fit"
     test "$(fdtget "$name.fit" /images/kernel-1 compression)" = lzma
@@ -42,7 +55,11 @@ for idx in 0 1 2; do
         (cd "$dir"; sudo find . -xdev -print0 | LC_ALL=C sort -z | sudo cpio --null --quiet -o -H newc --owner=0:0)
     done >"$name.cpio"
     sha256sum "$name.fit" "$name.Image"
-    python3 "$s/tools/release/25.12.7/product-vm.py" "$name" || failed=1
+    if python3 "$s/tools/release/25.12.7/product-vm.py" "$name"; then verdict=pass
+    else verdict=fail; failed=1; fi
+    printf '%s\t%s\tfull-kernel-and-userland-in-virt\n' "$name" "$verdict" >>matched-verdicts.tsv
     rm -- "$name.cpio"
 done
+cat matched-verdicts.tsv
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat matched-verdicts.tsv >> "$GITHUB_STEP_SUMMARY"; fi
 exit "$failed"

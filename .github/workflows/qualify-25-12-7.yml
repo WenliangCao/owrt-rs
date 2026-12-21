@@ -117,11 +117,11 @@ jobs:
         run: |
           w="$RUNNER_TEMP"
           bash tools/release/25.12.7/guest-boot.sh "$GITHUB_WORKSPACE" "$w/test" "$w/quick-candidate"
-      - name: Boot both released kernel/root pairs and the explicitly mixed candidate
+      - name: Require the stock .7 kernel/root pair and the explicitly mixed .7 candidate to pass
         if: success() || (failure() && steps.generic.outcome == 'failure')
         run: |
           w="$RUNNER_TEMP"
-          bash tools/release/25.12.7/matched-boot.sh "$GITHUB_WORKSPACE" "$w/test" "$w/quick-candidate" "$w/test/stock.bin"
+          MATCHED_SCOPE=release bash tools/release/25.12.7/matched-boot.sh "$GITHUB_WORKSPACE" "$w/test" "$w/quick-candidate" "$w/test/stock.bin"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -130,5 +130,6 @@ jobs:
             ${{ runner.temp }}/test/report/result.json
             ${{ runner.temp }}/test/boot/*.log
             ${{ runner.temp }}/test/matched/*-matched.log
+            ${{ runner.temp }}/test/matched/matched-verdicts.tsv
           retention-days: 7
           if-no-files-found: error

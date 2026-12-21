@@ -7,6 +7,11 @@ on:
     paths:
       - 'tools/release/25.12.7/qualification-run'
   workflow_dispatch:
+# Only another explicitly requested clean product rebuild can supersede this
+# branch-private workflow. Ordinary source/audit commits do not trigger it.
+concurrency:
+  group: ax3000t-25127-clean-pair-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -108,14 +113,22 @@ jobs:
           OWRT_PGO_SHA256: ${{ needs.freeze-pgo-input.outputs.digest }}
         run: |
           OWRT_25127_WORK="$RUNNER_TEMP" OWRT_PGO_PROFILE="$RUNNER_TEMP/pgo.profdata" make image VERSION=25.12.7
+      - name: Preserve the just-assembled candidate as UNQUALIFIED before virtual acceptance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unqualified-source-image-${{ github.sha }}-${{ matrix.replica }}
+          path: ${{ runner.temp }}/result/
+          if-no-files-found: error
+          retention-days: 3
       - name: Compare stock, previous product and exact final image user entry points
         run: |
           w="$RUNNER_TEMP"
           bash tools/release/25.12.7/previous-main.sh "$GITHUB_WORKSPACE" "$w"
           BASELINE_PROGRAMS="$w/main-programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w/build/rust" "$w/assembly/verify-root" "$w/integration"
           bash tools/release/25.12.7/guest-boot.sh "$GITHUB_WORKSPACE" "$w/integration" "$w/assembly/verify-root"
-          bash tools/release/25.12.7/matched-boot.sh "$GITHUB_WORKSPACE" "$w/integration" "$w/assembly/verify-root" "$w/assembly/"*sysupgrade.bin
+          MATCHED_SCOPE=release bash tools/release/25.12.7/matched-boot.sh "$GITHUB_WORKSPACE" "$w/integration" "$w/assembly/verify-root" "$w/assembly/"*sysupgrade.bin
           cp "$w/integration/boot/"*.log "$w/integration/matched/"*-matched.log "$w/result/"
+          cp "$w/integration/matched/matched-verdicts.tsv" "$w/result/"
           cp "$w/integration/report/result.json" "$w/result/interop-uci-benchmark.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
