@@ -36,6 +36,11 @@ config interface 'wan'
  option device 'owwan0'
  option proto 'dhcp'
  option hostname 'owrt-wan-test'
+config interface 'wan6'
+ option device 'owwan0'
+ option proto 'dhcpv6'
+ option reqaddress 'force'
+ option reqprefix 'no'
 """)
 (root/'etc/config/firewall').write_text("""config defaults
  option input 'REJECT'
@@ -111,12 +116,13 @@ try:
     call('ip','link','add','owwan0','type','veth','peer','name','owsrv0')
     call('ip','link','set','owsrv0','netns',str(holder.pid));call('ip','link','set','owwan0','up')
     call(*ns,'ip','link','set','lo','up');call(*ns,'ip','addr','add','192.0.2.1/24','dev','owsrv0')
-    call(*ns,'ip','link','set','owsrv0','up')
+    call(*ns,'ip','link','set','owsrv0','up');call(*ns,'ip','-6','addr','add','2001:db8:18::1/64','dev','owsrv0','nodad')
     assert not json.loads(call(*ns,'ip','-j','route','show','default'))
     assert {q['ifname'] for q in json.loads(call(*ns,'ip','-j','link','show'))} == {'lo','owsrv0'}
     start('dhcp',ns+['dnsmasq','--no-daemon','--conf-file=/dev/null','--no-resolv','--no-hosts','--user=root','--group=root',
          '--interface=owsrv0','--bind-interfaces','--dhcp-authoritative','--no-ping','--log-dhcp',
          '--dhcp-range=192.0.2.40,192.0.2.40,255.255.255.0,5m','--dhcp-option=3,192.0.2.1','--dhcp-option=6,192.0.2.1',
+         '--enable-ra','--ra-param=owsrv0,5,120','--dhcp-range=2001:db8:18::10,2001:db8:18::30,64,5m',
          '--local=/acceptance.test/','--host-record=origin.acceptance.test,192.0.2.19,2001:db8::19','--log-queries',
          '--dhcp-leasefile='+str(dest/'leases'),'--pid-file='+str(dest/'dnsmasq.pid')])
     start('tcp',ns+[sys.executable,'-u','-c',"""import socket
@@ -150,8 +156,20 @@ with socket.create_server(('192.0.2.1',18080)) as s:
     assert b'table inet fw4' in fw and b'owwan0' in fw
     sample['fw4_rules_bytes']=len(fw); sample['dhcp_acknowledgements']=ack_count()
     sample['https']=runpy.run_path(str(Path(__file__).with_name('https.py')))['check'](root,label,base,env,start,wait)
+    sample['ipv6']=runpy.run_path(str(Path(__file__).with_name('ipv6.py')))['check'](dest,ns,start,wait,guest,call,exchange)
     sample['ok']=True
 finally:
+    if not sample.get('ok'):
+        # Only the already verified private veth-only namespace. Preserve
+        # interface/status and peer transactions before stopping services.
+        for name,cmd in [('isolated-ipv6-addresses',['ip','-j','-6','addr','show']),
+                         ('isolated-ipv6-routes',['ip','-j','-6','route','show','table','all']),
+                         ('wan6-status',base+['/bin/ubus','-t','1','call','network.interface.wan6','status'])]:
+            try:
+                x=sp.run(cmd,stdout=sp.PIPE,stderr=sp.STDOUT,timeout=3,env=env if name=='wan6-status' else None)
+                (dest/(name+'.log')).write_bytes(x.stdout[:24000]);print(name,x.stdout[:1600].decode(errors='replace'),flush=True)
+            except OSError:pass
+            except sp.TimeoutExpired:pass
     for p in reversed(children):
         if p.poll() is None:
             try:os.killpg(p.pid,signal.SIGTERM)
@@ -163,6 +181,6 @@ finally:
     (dest/'wan-result.json').write_text(json.dumps(sample,indent=2)+'\n')
     print(json.dumps(sample,sort_keys=True),flush=True)
     if not sample.get('ok'):
-        for name in ('netifd','ubusd','dhcp','tcp','uhttpd-https-der','uhttpd-https-pem-chain'):
+        for name in ('netifd','ubusd','dhcp','tcp','tcp6','uhttpd-https-der','uhttpd-https-pem-chain'):
             f=dest/(name+'.log')
             if f.exists():print(name, f.read_text(errors='replace')[-900:],flush=True)
