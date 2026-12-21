@@ -54,7 +54,7 @@ int main(void) {
  pid_t p=fork();
  if(p<0)return 4;
  if(!p){
-  unsigned delays[]={12,25,48,55};
+  unsigned delays[]={10,2,2,2,4,8,16,32,55};
   for(unsigned i=0;i<sizeof delays/sizeof *delays;i++){
    sleep(delays[i]);dprintf(f,"<5>OWRT-REF passive sample %u\n",i+1);
    pid_t child=fork();if(!child)probe(f);if(child>0)(void)waitpid(child,NULL,0);

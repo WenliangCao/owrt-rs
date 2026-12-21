@@ -9,7 +9,21 @@ tar -xOf old.bin "$b/kernel" >"$n.fit"; tar -xOf old.bin "$b/root" >root.sq
 sudo unsquashfs -no-progress -d original root.sq >/dev/null
 dumpimage -T flat_dt -p 0 -o kernel.lzma "$n.fit" >/dev/null
 xz --format=lzma -dc kernel.lzma >"$n.Image"
-mkdir -p observer/etc/rc.d
+mkdir -p observer/etc/rc.d observer/etc/init.d
+# Annotation only: preserve the entire official S10 shell and every sourced
+# default/condition in its own original subshell; do not skip any work.
+echo 'd46ef875240d6ed2d82b6c4c0d7852ba6b8677c9aa07bab0b202101b1f1c8e58  original/etc/init.d/boot' | sha256sum --strict -c -
+python3 - <<'PYTRACE'
+from pathlib import Path
+s=Path('original/etc/init.d/boot').read_text()
+a='\t\t( . "./$(basename $file)" ) && applied="$applied $file"'
+assert s.count(a)==1
+s=s.replace(a,'\t\tprintf "<5>OWRT-REF default-start %s\\n" "$file" > /qa-kmsg\n'+a+'\n\t\tprintf "<5>OWRT-REF default-finished %s\\n" "$file" > /qa-kmsg')
+for line,tag in [('\t/sbin/kmodloader','modules'),('\tuci_apply_defaults','defaults'),('\t/sbin/reload_config','reload')]:
+ assert s.count(line+'\n')==1
+ s=s.replace(line+'\n',f'\tprintf "<5>OWRT-REF start {tag}\\n" >/qa-kmsg\n'+line+f'\n\tprintf "<5>OWRT-REF finished {tag}\\n" >/qa-kmsg\n')
+p=Path('observer/etc/init.d/boot');p.write_text(s);p.chmod(0o755)
+PYTRACE
 musl-gcc -static -Os -Wall -Wextra -Werror "$s/tools/release/arm-acceptance/observer.c" -o observer/qa-early-init
 sudo mknod -m600 observer/qa-kmsg c 1 11
 awk 'NR==1 {print;print "echo entered > /tmp/qa-s99.entered";next} {gsub(">/dev/console",">/qa-kmsg"); print}' \
