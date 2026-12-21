@@ -19,6 +19,8 @@ REPOS = {
     'routing': ('48c808034414a2112cf9d5261a20a320e8d0d170','bfe1c696846e6c5bf69df97d155f639879cf9729'),
     'telephony': ('2618106d5846a4a542fdf5809f0d3ed228ce439b','c58ec5a6703966dcccb53d0919698c8aba3a9ef5'),
     'video': ('094bf58da6682f895255a35a84349a79dab4bf95','094bf58da6682f895255a35a84349a79dab4bf95'),
+    'iwinfo': ('66bdd1a071895d91babc9b9228bb84626bbce226','fddb86425d7ac61b7366a43236647ab7756768cc'),
+    'owut': ('9b51eeec3ec3fb583901b5b7b2af1a6784aea5b6','66b7fee49882efaa5fcdef6f7ada70d9adec23e3'),
     'odhcpd': ('5d7be43f8b9dec0eb47e245cfab81108bb131273','f2d9ebda9e0c3c4d6c725157ea8f09587103a7c5'),
     'libubox': ('7dd127841e82eb1cfb61185da37dde7b9bd9ba6d','ff13b89e82e64cdd7853419504e51ec0c7e487e0'),
     'uhttpd': ('373145f72c884c36a2b16f7f47e74ffae06bd754','93b05e0b65d91c23c5aa8fdde378df1f174ec71d'),
@@ -27,6 +29,11 @@ REPOS = {
 TARS = {'linux6.tar.xz':('linux-6.12.112','164dc9d1f6c93c61a15e1f071c48379b467f2b17c469cce7223471968208ed03'),
         'linux7.tar.xz':('linux-6.12.122','9996dbb27157f37ead16b49d64fef540a5a49e87165aeb129dd088d1dfc18f3a')}
 
+
+ZLIB = {
+    'zlib-1.3.1.tar.zst':('zlib-1.3.1','6558577038f4839057fad93afb295bf32e84dc9bd2c33512d40a5eab6d4889ef'),
+    'zlib-1.3.2.tar.xz':('zlib-1.3.2','d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3'),
+}
 
 BACKPORTS = {
     'backports-6.18.55.tar.zst':('backports-6.18.55','ca3666d1b89a0399747fb9b9fd7b0a4d0a1568548198d800acaf7ca0e8659979'),
@@ -95,9 +102,9 @@ def tar_rows(tree, tars):
 
 if __name__ == '__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('kind',choices=('projects','linux','backports'));p.add_argument('source',type=Path);p.add_argument('out',type=Path);p.add_argument('--check',action='store_true')
+    p.add_argument('kind',choices=('projects','linux','backports','zlib'));p.add_argument('source',type=Path);p.add_argument('out',type=Path);p.add_argument('--check',action='store_true')
     x=p.parse_args()
-    rows=git_rows(x.source) if x.kind=='projects' else tar_rows(x.source, TARS if x.kind=="linux" else BACKPORTS)
+    rows=git_rows(x.source) if x.kind=='projects' else tar_rows(x.source, {'linux':TARS,'backports':BACKPORTS,'zlib':ZLIB}[x.kind])
     result=('\n'.join(rows)+'\n').encode()
     if x.check:
         stored=x.out.read_bytes()
