@@ -41,3 +41,39 @@ jobs:
           python3 packaging/kernel/wed/install.py --release 25.12.7 --linux "$linux" --mt76 "$RUNNER_TEMP/pair/mt76"
           packaging/kernel/ppe/stage.sh "$linux"
           packaging/kernel/fe/stage.sh "$linux"
+  normal-runtime-boundaries:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl
+      - run: sh tools/install_cargo.sh
+      - name: Build actual native UCI and ubusd for an early userspace-only check
+        run: |
+          w="$RUNNER_TEMP"
+          mkdir "$w/programs"
+          export CC_aarch64_unknown_linux_musl=gcc
+          export RUSTFLAGS="-Ctarget-feature=+crt-static -Clink-arg=-Wl,-z,max-page-size=4096 -Clink-arg=-Wl,-z,now -Clink-arg=-Wl,-z,relro"
+          for name in uci ubusd; do
+            features=(); if [[ $name == uci ]]; then features=(--features validation,kmodloader); fi
+            sh tools/cargo.sh build --locked --release --target aarch64-unknown-linux-musl --bin "$name-rs"               "${features[@]}" --manifest-path "components/$name/Cargo.toml" --message-format json-render-diagnostics >"$w/$name.json"
+            path=$(python3 -c 'import json,sys; print(next(m["executable"] for l in sys.stdin if (m:=json.loads(l)).get("executable")))' <"$w/$name.json")
+            install -m755 "$path" "$w/programs/$name"
+          done
+      - name: Run stock / previous / explicitly mixed candidate boundary fixture
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y squashfs-tools
+          w="$RUNNER_TEMP"
+          UNSQUASHFS=$(command -v unsquashfs) BOUNDARY_PROGRAMS="$w/programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w" "$w/quick-candidate" "$w/test"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-userspace-boundary-${{ github.sha }}
+          path: ${{ runner.temp }}/test/report/result.json
+          retention-days: 7
+          if-no-files-found: error

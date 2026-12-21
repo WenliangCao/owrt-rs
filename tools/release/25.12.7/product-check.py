@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Run the actual .7 stock, v0.6.0 and candidate user programs on one ARM CI.
+
+Caller provides a private mount, IPC, PID and network namespace. The only
+shared object is this disposable directory of UNIX sockets/config fixtures.
+No boot timing, radio, board memory or throughput is inferred from this run.
+"""
+import itertools
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import statistics
+import subprocess as sp
+import sys
+import time
+
+rootlist = [Path(p).resolve() for p in sys.argv[1:4]]
+output = Path(sys.argv[4]).resolve()
+if not __debug__ or platform.machine() != 'aarch64' or os.getuid() != 0 or len(set(rootlist))!=3:
+    raise SystemExit('requires isolated native ARM runner, three distinct roots, and Python checks on')
+if os.readlink('/proc/self/ns/net') == os.environ.get('HOST_NETWORK_NS'):
+    raise SystemExit('network namespace must be distinct')
+if not os.environ.get('HOST_NETWORK_NS'):
+    raise SystemExit('missing host namespace witness')
+output.mkdir()
+names = ['stock-25.12.7','owrt-rs-v0.6.0','candidate']
+shared = output/'ipc'; shared.mkdir(mode=0o755)
+for root in rootlist:
+    assert not (root/'tmp').is_symlink()
+    (root/'tmp').mkdir(exist_ok=True,mode=0o755)
+    sp.run(['mount','--bind',shared,root/'tmp'],check=True)
+
+env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','TZ':'UTC','LC_ALL':'C','HOME':'/tmp'}
+chroot=shutil.which('chroot')
+assert chroot
+def cmd(root,*args):
+    return [chroot,str(root),*args]
+def unity(root,*args):
+    return sp.run(cmd(root,*args),env=env,stdout=sp.PIPE,stderr=sp.PIPE,timeout=4)
+def measure(root,*args):
+    t=time.perf_counter_ns()
+    proc=sp.Popen(cmd(root,*args),env=env,stdout=sp.PIPE,stderr=sp.DEVNULL)
+    try:
+        # Fixed, local read-only request. Bound a stalled binary even if it
+        # closes stdout without exiting; wait4 supplies per-child counters.
+        stdout=proc.stdout
+        assert stdout is not None
+        deadline=time.monotonic()+4
+        while time.monotonic()<deadline:
+            pid,status,usage=os.wait4(proc.pid,os.WNOHANG)
+            if pid:
+                proc.returncode=os.waitstatus_to_exitcode(status)
+                data=stdout.read(); stdout.close()
+                if proc.returncode:raise ValueError((args,proc.returncode))
+                return data,{'elapsed_ns':time.perf_counter_ns()-t,'cpu_us':round(1e6*(usage.ru_utime+usage.ru_stime)),
+                             'launcher_inclusive_maxrss_kib':usage.ru_maxrss}
+            time.sleep(.0001)
+        raise TimeoutError(args)
+    finally:
+        if proc.returncode is None:
+            proc.kill();proc.wait()
+
+# Complete user entry points: independent client / daemon matrix, no synthetic
+# replacement daemon and no host or router sockets. An empty list is legal but
+# only counts after the request/response completed successfully.
+matrix=[]
+for server,root in zip(names,rootlist):
+    socket=shared/'bus.sock'
+    if socket.exists():socket.unlink()
+    daemon=sp.Popen(cmd(root,'/sbin/ubusd','-s','/tmp/bus.sock'),env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    try:
+        end=time.monotonic()+4
+        while not socket.exists() and time.monotonic()<end:
+            if daemon.poll() is not None:raise ValueError(f'{server}: daemon exited')
+            time.sleep(.01)
+        assert socket.is_socket(), server
+        outputs=[]
+        for client,cr in zip(names,rootlist):
+            r=unity(cr,'/bin/ubus','-s','/tmp/bus.sock','-t','2','list')
+            if r.returncode:raise ValueError((server,client,r.returncode,r.stderr))
+            outputs.append(r.stdout)
+            matrix.append({'server':server,'client':client,'list':r.stdout.decode().splitlines()})
+        assert outputs[0]==outputs[1]==outputs[2],server
+    finally:
+        daemon.terminate()
+        try:daemon.wait(3)
+        except sp.TimeoutExpired:daemon.kill();daemon.wait()
+        socket.unlink(missing_ok=True)
+
+# Compare the ABI of the UCI CLI against installed C, then run one normal
+# existing-key lookup. Balanced six orderings per round reduce order bias.
+fixture=shared/'cfg';fixture.mkdir()
+bench=[]
+for count in [128,1024]:
+    file=fixture/'sample'
+    file.write_text(''.join(f"config test 's{i}'\n\toption tag 'v{i}'\n\tlist host 'a'\n\tlist host 'b'\n" for i in range(count)))
+    args=('/sbin/uci','-q','-c','/tmp/cfg','get',f'sample.s{count-1}.tag')
+    expected=f'v{count-1}\n'.encode()
+    for root in rootlist:
+        assert unity(root,*args).stdout==expected
+        assert unity(root,'/sbin/uci','-q','-c','/tmp/cfg','get','sample.s0.host').stdout==b'a b\n'
+    rows=[[] for _ in names]
+    for _ in range(3):
+        for order in itertools.permutations(range(3)):
+            for idx in order:
+                raw,stats=measure(rootlist[idx],*args)
+                assert raw==expected
+                rows[idx].append(stats)
+    for name,samples in zip(names,rows):
+        bench.append({'image':name,'sections':count,'samples':samples,
+             'median':{k:statistics.median(s[k] for s in samples) for k in samples[0]}})
+receipt={'environment':'native ARM CI, private chroot/network/mount/PID namespaces; not AX3000T and not full-system boot',
+         'candidate':os.environ['CANDIDATE_KIND'], 'cpu':platform.uname().machine, 'timing':'includes chroot, launch, wait loop; compare within this run only',
+         'ubus_matrix':matrix,'uci':bench}
+(output/'result.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
+print(f'{len(matrix)} real ubus endpoint pairs; {sum(len(b["samples"]) for b in bench)} normal CLI lookups')

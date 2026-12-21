@@ -64,6 +64,11 @@ jobs:
           mkdir "$w/result"
           cp "$w/assembly/"{*sysupgrade.bin,SHA256SUMS,owners.json} "$w/programs/build.txt" "$w/result/"
           cp "$t"/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t.manifest "$w/result/source-root.manifest"
+      - name: Compare stock, previous product and exact final image user entry points
+        run: |
+          w="$RUNNER_TEMP"
+          bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w/build/rust" "$w/assembly/verify-root" "$w/integration"
+          cp "$w/integration/report/result.json" "$w/result/interop-uci-benchmark.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
