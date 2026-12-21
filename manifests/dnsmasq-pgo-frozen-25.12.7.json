@@ -1,0 +1,25 @@
+{
+  "artifact_id": 17453629581,
+  "git_inputs": {
+    "components/dnsmasq": "5a25a96217ba46b9aceb61c642eac334154cd970",
+    "components/platform": "dc02e474dcf34d54c455b4875feba385efad0def",
+    "components/ubus": "68987a1a75edf099fccff31dd5f5c77862f500d8",
+    "packaging/openwrt/owrt-dnsmasq/static-pie-linker.sh": "8c777741b481c7d403853522793dea17b8f58cfb",
+    "rust-toolchain.toml": "e58b553591715eae6765187a80ac1000ac7c062c",
+    "tools/cargo.sh": "5e51064479edf09cdb5474a82ff3687d4dec44b1",
+    "tools/dnsmasq/device_perf_lifecycle.c": "0b716aca4a23d907b73df0c082f85438c5ef291f",
+    "tools/dnsmasq/m6a_loadgen.c": "17890f6fd9d3994bfd44fc0ccb73ff43ae761362",
+    "tools/dnsmasq/m6a_upstream.c": "ea0fbdde18eda1fa92fe5c87a82b8fe0b57c1ee5",
+    "tools/install_cargo.sh": "9402cb7f234f5849cf6cc2cc49a2d085987853fc",
+    "tools/release/dnsmasq-pgo.sh": "a785ff9a02e426a760066c7f3b9afffe28e52604"
+  },
+  "gzip_sha256": "79c8891671c3f152f3a0197908bb23ba922f16505a5e66c57b8bc468f9f5ab9d",
+  "openwrt": "25.12.7",
+  "purpose": "Non-executable merged LLVM counters from public synthetic private-loopback DNS/DHCP training; a compiler input, not a library, ELF, user traffic record or firmware.",
+  "raw_bytes": 1368600,
+  "raw_sha256": "6f524e2dc1bc437e91ff0843517a93c9462508d39605c6c02aa512e28da756d6",
+  "source": "e82ae9e10b4a6fac31ad453b390a01b920cb2e25",
+  "source_archive_sha256": "66a5189d361f3d9152e082d9e7481f5bec55aa7e460d7d18464c95e271fdc1a5",
+  "workflow_job": 156910468081,
+  "workflow_run": 50840259516
+}

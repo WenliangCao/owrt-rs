@@ -8,14 +8,22 @@ s=$(cd "$(dirname "$0")/../../.." && pwd -P); here=$s/tools/release/25.12.7
 w=$(realpath -m "${OWRT_25127_WORK:?choose a new, private build directory outside the checkout}")
 case "$w" in "$s"|"$s"/*|/) echo 'choose a separate private build directory' >&2; exit 2;; esac
 [[ $(uname -m) == aarch64 && ${CI:-} == true ]] || { echo 'this release entry point runs only in isolated native ARM64 CI; never on the router' >&2; exit 2; }
-# A frozen profile is a checksum-pinned INPUT, not cached compiler output.
-profile=$(realpath "${OWRT_PGO_PROFILE:?supply the frozen .7 DNS profile}")
-[[ ${OWRT_PGO_SHA256:-} =~ ^[0-9a-f]{64}$ ]]
-echo "$OWRT_PGO_SHA256  $profile" | sha256sum --strict -c -
+# Same exact non-executable measured input is available from the source
+# checkout after CI artifacts expire. A supplied offline copy must match.
 test -z "$(git -C "$s" status --porcelain)"
 sha=$(git -C "$s" rev-parse HEAD)
 umask 022
 mkdir -p "$w"; w=$(realpath "$w"); tree=$w/build/rust
+frozen="$w/canonical-dns-pgo.profdata"
+canonical=$(python3 "$here/frozen-pgo.py" "$s" "$frozen")
+profile=$frozen
+if [[ -n ${OWRT_PGO_PROFILE:-} || -n ${OWRT_PGO_SHA256:-} ]]; then
+    [[ -n ${OWRT_PGO_PROFILE:-} && ${OWRT_PGO_SHA256:-} == "$canonical" ]]
+    profile=$(realpath "$OWRT_PGO_PROFILE")
+    echo "$canonical  $profile" | sha256sum --strict -c -
+    cmp "$frozen" "$profile"
+fi
+export OWRT_PGO_SHA256=$canonical
 [[ ! -e $w/result && ! -e $w/assembly && ! -e $w/programs && ! -e $w/dnsmasq ]]
 if [[ ! -d $w/build ]]; then
     curl -fLsS --retry 3 https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/config.buildinfo -o "$w/config.buildinfo"

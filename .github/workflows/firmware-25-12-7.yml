@@ -16,7 +16,7 @@ permissions:
   contents: read
 jobs:
   # PGO is measured runtime input, not a pure transform of source. Produce
-  # it once, record the digest, and give both clean compilers the same data.
+  # it once; retain the exact public counters, and check them for both clean compilers.
   # No target objects, binaries or pre-existing repository cache are shared.
   freeze-pgo-input:
     runs-on: ubuntu-24.04-arm
@@ -27,22 +27,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: '1.100.1'
-          targets: aarch64-unknown-linux-musl
-          components: llvm-tools
-      - run: sh tools/install_cargo.sh
-      - name: Train normal DNS/DHCP scenes in private loopback, then freeze this build input
+      - name: Materialize the exact public synthetic training counters and verify the source/toolchain identity
         id: freeze
         run: |
           w="$RUNNER_TEMP"
-          bash tools/release/dnsmasq-pgo.sh build generate "$GITHUB_WORKSPACE" "$w/gen" "$w/raw"
-          rm -rf -- "$w/raw"
-          sudo env PATH="$PATH" bash tools/release/dnsmasq-pgo.sh train "$GITHUB_WORKSPACE" "$w/gen/dnsmasq-rs" "$w/raw"
-          sudo chown -R "$(id -u):$(id -g)" "$w/raw"
-          bash tools/release/dnsmasq-pgo.sh merge "$w/raw" "$w/pgo.profdata"
-          printf 'digest=%s\n' "$(sha256sum "$w/pgo.profdata" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          digest=$(python3 tools/release/25.12.7/frozen-pgo.py "$GITHUB_WORKSPACE" "$w/pgo.profdata")
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
           sha256sum "$w/pgo.profdata" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
