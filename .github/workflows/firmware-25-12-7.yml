@@ -10,7 +10,43 @@ on:
 permissions:
   contents: read
 jobs:
+  # PGO is measured runtime input, not a pure transform of source. Produce
+  # it once, record the digest, and give both clean compilers the same data.
+  # No target objects, binaries or pre-existing repository cache are shared.
+  freeze-pgo-input:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    outputs:
+      digest: ${{ steps.freeze.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl
+          components: llvm-tools
+      - run: sh tools/install_cargo.sh
+      - name: Train normal DNS/DHCP scenes in private loopback, then freeze this build input
+        id: freeze
+        run: |
+          w="$RUNNER_TEMP"
+          bash tools/release/dnsmasq-pgo.sh build generate "$GITHUB_WORKSPACE" "$w/gen" "$w/raw"
+          rm -rf -- "$w/raw"
+          sudo env PATH="$PATH" bash tools/release/dnsmasq-pgo.sh train "$GITHUB_WORKSPACE" "$w/gen/dnsmasq-rs" "$w/raw"
+          sudo chown -R "$(id -u):$(id -g)" "$w/raw"
+          bash tools/release/dnsmasq-pgo.sh merge "$w/raw" "$w/pgo.profdata"
+          printf 'digest=%s\n' "$(sha256sum "$w/pgo.profdata" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+          sha256sum "$w/pgo.profdata" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pgo-input-${{ github.sha }}
+          path: ${{ runner.temp }}/pgo.profdata
+          if-no-files-found: error
+          retention-days: 90
   source-firmware:
+    needs: freeze-pgo-input
     strategy:
       fail-fast: true
       max-parallel: 1
@@ -57,16 +93,21 @@ jobs:
         run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" package/install
       - name: Generate source sysupgrade and package manifest
         run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" target/install
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pgo-input-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: Verify the exact training data shared as an explicit build input
+        env:
+          PGO_SHA256: ${{ needs.freeze-pgo-input.outputs.digest }}
+        run: |
+          test "${#PGO_SHA256}" -eq 64
+          echo "$PGO_SHA256  $RUNNER_TEMP/pgo.profdata" | sha256sum --strict -c -
       - name: Compile the complete native product (no shared PGO or target cache)
         run: |
           w="$RUNNER_TEMP"; export TOOLCHAIN
           TOOLCHAIN=$(ls -d "$w"/build/rust/staging_dir/toolchain-aarch64_*_musl)
           bash tools/release/programs.sh "$GITHUB_WORKSPACE" "$w/programs"
-          bash tools/release/dnsmasq-pgo.sh build generate "$GITHUB_WORKSPACE" "$w/pgo-gen" "$w/pgo-raw"
-          rm -rf -- "$w/pgo-raw"
-          sudo env PATH="$PATH" bash tools/release/dnsmasq-pgo.sh train "$GITHUB_WORKSPACE" "$w/pgo-gen/dnsmasq-rs" "$w/pgo-raw"
-          sudo chown -R "$(id -u):$(id -g)" "$w/pgo-raw"
-          bash tools/release/dnsmasq-pgo.sh merge "$w/pgo-raw" "$w/pgo.profdata"
           bash tools/release/dnsmasq-pgo.sh build use "$GITHUB_WORKSPACE" "$w/dnsmasq" "$w/pgo.profdata"
           install -m755 "$w/dnsmasq/dnsmasq-rs" "$w/programs/elf/"
           echo "$(sha256sum "$w/programs/elf/dnsmasq-rs" | cut -c1-64)  dnsmasq-rs  dnsmasq  pgo:$(sha256sum "$w/pgo.profdata" | cut -c1-64)" >>"$w/programs/build.txt"
