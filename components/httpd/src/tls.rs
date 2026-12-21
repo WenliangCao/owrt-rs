@@ -1,4 +1,4 @@
-//! TLS listener support: DER certificate/key files as used by uhttpd (-C/-K).
+//! TLS listener files (-C/-K): px5g DER or a normal PEM certificate chain / key.
 
 use std::fs;
 use std::io;
@@ -9,19 +9,34 @@ pub fn server_config(
     key_path: &str,
     ciphers: Option<&str>,
 ) -> io::Result<Arc<rustls::ServerConfig>> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, PrivateSec1KeyDer};
+
     let cert = fs::read(cert_path)?;
+    let certs = if cert.first() == Some(&0x30) {
+        // px5g's stock DER form is one X.509 certificate.
+        vec![CertificateDer::from(cert)]
+    } else {
+        let chain = CertificateDer::pem_slice_iter(&cert)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| io::Error::other(format!("certificate PEM: {e}")))?;
+        if chain.is_empty() {
+            return Err(io::Error::other("no certificate found in PEM file"));
+        }
+        chain
+    };
     let key = fs::read(key_path)?;
-    let certs = vec![rustls::pki_types::CertificateDer::from(cert)];
-    let key = rustls::pki_types::PrivateKeyDer::try_from(key)
-        .or_else(|_| {
-            // uhttpd's px5g writes PKCS#8 or SEC1 DER; try both interpretations
-            fs::read(key_path).map(|k| {
-                rustls::pki_types::PrivateKeyDer::Sec1(rustls::pki_types::PrivateSec1KeyDer::from(
-                    k,
-                ))
+    let key = if key.first() == Some(&0x30) {
+        PrivateKeyDer::try_from(key)
+            .or_else(|_| {
+                fs::read(key_path).map(|k| PrivateKeyDer::Sec1(PrivateSec1KeyDer::from(k)))
             })
-        })
-        .map_err(|e| io::Error::other(format!("private key: {e}")))?;
+            .map_err(|e| io::Error::other(format!("private key: {e}")))?
+    } else {
+        // Let the pinned library handle standard PEM key encodings. The
+        // provider below still validates whether the key fits the leaf.
+        PrivateKeyDer::from_pem_slice(&key)
+            .map_err(|e| io::Error::other(format!("private key PEM: {e}")))?
+    };
     let mut provider = rustls::crypto::ring::default_provider();
     if let Some(ciphers) = ciphers.filter(|s| *s != "DEFAULT") {
         let mut selected = Vec::new();
@@ -126,8 +141,11 @@ pub(crate) fn test_configs(
         .expect("run openssl pkcs8");
     assert!(status.success(), "openssl pkcs8 failed: {status}");
 
+    // Keep the existing DER entry and exercise ordinary PEM without any
+    // change to cipher selection or client verification.
+    let _der = server_config(cert_der.to_str().unwrap(), key_der.to_str().unwrap(), None).unwrap();
     let server_cfg =
-        server_config(cert_der.to_str().unwrap(), key_der.to_str().unwrap(), None).unwrap();
+        server_config(cert_pem.to_str().unwrap(), key_pem.to_str().unwrap(), None).unwrap();
     let mut roots = rustls::RootCertStore::empty();
     roots
         .add(rustls::pki_types::CertificateDer::from(
