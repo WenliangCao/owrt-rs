@@ -21,12 +21,13 @@ for label, r in records.items():
     if r['restored'] != '1' or r['auto'] != '1' and r['same_value'] != '1' and r['explicit'] != '1':
         raise ValueError((label,'neither the ordinary reload nor the direct service control worked',r))
 if 'candidate' in records:
+    # Even if a historical control also fails, manual recovery is not the
+    # supported candidate path. The fresh installed system and live kernel
+    # must agree before the edit, and one normal notification must apply it.
     new = records['candidate']
-    for label in ('pre-migration-main','stock-25.12.7'):
-        if label not in records: continue
-        old = records[label]
-        if new['auto']=='0' and old['auto']=='1':
-            raise ValueError(('automatic hostname propagation regressed',label,new))
-        for key in ('baseline_rc','notification_rc'):
-            if old[key]=='0' and new[key]!='0':
-                raise ValueError(('ordinary reload status regressed',label,key,new))
+    required = {'initial_match':'1', 'baseline_rc':'0', 'notification_rc':'0',
+                'auto':'1', 'same_value':'na', 'explicit':'na', 'restored':'1'}
+    mismatch = {k:(new[k],expected) for k,expected in required.items()
+                if new[k] != expected}
+    if mismatch:
+        raise ValueError(('candidate did not apply the ordinary config transaction', mismatch))

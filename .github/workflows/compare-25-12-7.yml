@@ -29,6 +29,7 @@ jobs:
           [[ -z $extra && $candidate =~ ^[0-9]+$ && $previous =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
           # A later acceptance-only commit must not silently qualify different product bits.
           python3 tools/release/firmware-acceptance/inputs.py "$sha" "$GITHUB_SHA"
+          python3 tools/release/arm-acceptance/test-config-reload-result.py
           for v in candidate previous; do
             n=${!v}
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$n" >"$RUNNER_TEMP/$v.json"
