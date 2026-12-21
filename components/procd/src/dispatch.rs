@@ -5,9 +5,8 @@
 //! `/bin/sh -c ". /lib/functions.sh\n. <script>\n"` with the caller's
 //! variables merged into procd's own environment.
 //!
-//! Env rules from the C: `LD_*` and `PATH=` entries are dropped, names must
-//! be [A-Za-z_][A-Za-z0-9_]*, entries shorter than 3 bytes or without `=`
-//! are skipped, procd's OWN environment wins over a caller duplicate, and
+//! The 25.12.7 per-call environment contains only the named hotplug inputs
+//! used by dnsmasq and ntpd. The process environment still wins on a duplicate;
 //! `ASYNC=0` makes the whole call NOT_SUPPORTED. An empty script directory
 //! is a successful no-op. inotify on /etc/hotplug.d keeps the object set in
 //! step with directory creation/removal at runtime.
@@ -92,22 +91,40 @@ fn valid_env_name(name: &str) -> bool {
             .all(|(i, b)| b == b'_' || b.is_ascii_alphabetic() || (i > 0 && b.is_ascii_digit()))
 }
 
+/// Published hotplug.call ABI. This list is for ubus callers only; kernel
+/// uevents and the supervisor's inherited environment have different origins.
+fn allowed_hotplug_name(name: &str) -> bool {
+    matches!(
+        name,
+        "ACTION"
+            | "MACADDR"
+            | "IPADDR"
+            | "HOSTNAME"
+            | "TFTP_SIZE"
+            | "TFTP_ADDR"
+            | "TFTP_PATH"
+            | "stratum"
+            | "offset"
+            | "freq_drift_ppm"
+            | "poll_interval"
+    ) || name
+        .strip_prefix("DNSMASQ_")
+        .is_some_and(|rest| !rest.is_empty())
+}
+
 /// Merge caller entries after the inherited environment; false rejects ASYNC=0.
 fn merge_environment(env_attr: Field<'_>, envp: &mut Vec<(OsString, OsString)>) -> bool {
     let mut async_call = true;
     for c in env_attr.children() {
         let Some(e) = c.as_str() else { continue };
-        if e.starts_with("LD_") || e.starts_with("PATH=") || e.len() < 3 {
-            continue;
-        }
         let Some((k, v)) = e.split_once('=') else {
             continue;
         };
-        if !valid_env_name(k) {
-            continue;
-        }
         if e == "ASYNC=0" {
             async_call = false;
+        }
+        if !valid_env_name(k) || !allowed_hotplug_name(k) {
+            continue;
         }
         // Parent values win, followed by the first caller value for a name.
         if !envp.iter().any(|(name, _)| name == OsStr::new(k)) {
@@ -572,20 +589,25 @@ mod tests {
                 OsString::from_vec(b"RAW_\xff".to_vec()),
                 OsString::from_vec(b"\xfevalue".to_vec()),
             ),
-            ("KEEP".into(), OsString::from_vec(b"parent\x80".to_vec())),
+            (
+                "HOSTNAME".into(),
+                OsString::from_vec(b"parent\x80".to_vec()),
+            ),
             ("PATH".into(), "/inherited".into()),
             ("LD_PRELOAD".into(), "/inherited.so".into()),
         ];
         let mut request = BlobBuf::new();
         let env = request.msg_open_array("env");
         for entry in [
-            "KEEP=caller",
-            "NEW=first",
-            "NEW=second",
+            "HOSTNAME=caller",
+            "DNSMASQ_LEASE_EXPIRES=first",
+            "DNSMASQ_LEASE_EXPIRES=second",
             "PATH=/caller",
             "LD_PRELOAD=/caller.so",
             "9BAD=value",
             "MISSING_EQUALS",
+            "ACTION=add",
+            "COMMENT=metadata",
             "ASYNC=1",
         ] {
             request.msg_string("", entry);
@@ -600,11 +622,14 @@ mod tests {
                     OsString::from_vec(b"RAW_\xff".to_vec()),
                     OsString::from_vec(b"\xfevalue".to_vec())
                 ),
-                ("KEEP".into(), OsString::from_vec(b"parent\x80".to_vec())),
+                (
+                    "HOSTNAME".into(),
+                    OsString::from_vec(b"parent\x80".to_vec())
+                ),
                 ("PATH".into(), "/inherited".into()),
                 ("LD_PRELOAD".into(), "/inherited.so".into()),
-                ("NEW".into(), "first".into()),
-                ("ASYNC".into(), "1".into()),
+                ("DNSMASQ_LEASE_EXPIRES".into(), "first".into()),
+                ("ACTION".into(), "add".into()),
             ]
         );
     }
