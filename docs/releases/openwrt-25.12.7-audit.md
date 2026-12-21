@@ -59,7 +59,7 @@
 
    最大 RSS 含启动器，三者分别显示同一数值（13,588 / 13,844 KiB），**不**可用来比较守护进程内存。仅这一组测量，不选「最快」实现。[增加迁移前 main 控制的重复测量](https://github.com/WenliangCao/owrt-rs/actions/runs/50808303131/job/156799651471)：从 1f4266b2 单独编译 UCI/ubusd 并置入 v0.6.0 的独立副本，记录 ELF SHA。16/16 IPC 组合、576 次 UCI 查询，24 种执行顺序，每组 n=72。128 段：.7 原版/v0.6.0/迁移前两程序/候选两程序分别 **1.370 / 1.055 / 1.060 / 1.061 ms**；1,024 段 **4.369 / 2.813 / 2.044 / 2.051 ms**。最新 main 控制与候选接近；不能将旧 v0.6.0 到候选的差异归功于本次迁移。
 3. [完整源码构建配置](../../.github/workflows/firmware-25-12-7.yml)：两个相互独立的干净 ARM runner 循序构建，必须是同一 head、同一 epoch，重建所有原版包及 Rust/Wasm/PGO 产品，使用真实 APK 安装、更换所有权并回读打包的 sysupgrade。DNS PGO 是计时工作负载产生的输入而非确定性函数：单独的原生 ARM 作业训练并记录 profile SHA，两套独立编译器必须各自验证并使用这一份精确输入（绝不共享构建产物或缓存）。重训不能保证得到同一份 profile，不等于相同输入复建。构建结束后从真实 Kbuild 的 .o.cmd 归档读出源码与头文件依赖，与 5,341 个 Linux 路径求交；「没在这次编译中见到」不等于代码无关，编译也不等于板上加载。独立比较内核/包清单、所有者和整个最终镜像字节，不能用文件名或单次编译代替。发布工作流和已发布 .6 标签不动；本流程不签发正式发行物、不上传发布、不自动合并。改变 `tools/release/25.12.7/qualification-run` 只意味着重新触发门槛，不是通过证据。
-4. 新版 VM 试验使用独立的正式 .7 armsr 通用 ARM64 kernel，完整的各自用户态加一个末尾的 rc.d 观察脚本，测试归档**排除 Filogic .ko**（两个不同目标的模块 ABI 不可互换）；启动 /sbin/init，核对 PID 1，读 UCI，并调用真实 system/service/network 对象。无网卡、无硬盘，更没有 Filogic 外设；旧/新根均用同一通用 kernel 不代表通过可写 UBI、配置迁移或 AX3000T 启动。第一次使用未压缩 cpio 已实证通用内核执行 /sbin/init；若误把 Filogic .ko 放入通用内核，连官方 .7 根的 cfg80211 都会卡死。修正后上列 349c00bc CI 中**三个根均进入真实 PID 1，达到末尾 rc.d 并通过 IPC 判据**。两程序混合根不是最终固件，因此还另设运行真实匹配 kernel/root 的 VM 与成品验证门槛。首轮匹配镜像试验中，正式 .7 原版通过；v0.6.0 执行了真正的 PID 1，进入 procd init 和 kmodloader 之后未达到末尾观察点，210 秒停止。通用内核的成功不能抹掉这一负结果；无设备的虚拟机另行提供真实新鲜的 bootloader 随机种子，并记录未完成的任务名，不改变镜像或板上配置。
+4. 新版 VM 试验使用独立的正式 .7 armsr 通用 ARM64 kernel，完整的各自用户态加一个末尾的 rc.d 观察脚本，测试归档**排除 Filogic .ko**（两个不同目标的模块 ABI 不可互换）；启动 /sbin/init，核对 PID 1，读 UCI，并调用真实 system/service/network 对象。无网卡、无硬盘，更没有 Filogic 外设；旧/新根均用同一通用 kernel 不代表通过可写 UBI、配置迁移或 AX3000T 启动。第一次使用未压缩 cpio 已实证通用内核执行 /sbin/init；若误把 Filogic .ko 放入通用内核，连官方 .7 根的 cfg80211 都会卡死。修正后上列 349c00bc CI 中**三个根均进入真实 PID 1，达到末尾 rc.d 并通过 IPC 判据**。两程序混合根不是最终固件，因此还另设运行真实匹配 kernel/root 的 VM 与成品验证门槛。首轮匹配镜像在 210 秒内没有看到 v0.6.0 收据。后续查明是观察器消息优先级低于产品控制台阈值而被过滤（见下方更正），不代表产品未完成启动。
 
 v0.6.0 到迁移前 main 还包含 26 个提交、82 个文件，PPE 也有变化。除上述两程序快检，已[独立启动一次精确旧 main 的完整清洁构建](https://github.com/WenliangCao/owrt-rs/actions/runs/50810429569)，包括旧主线专属的 WED/PPE/FE 和用户态，不借用 v0.6.0 的 kernel。没有生成并验证完整文件、不能把它计为真实完整对照。
 
@@ -70,7 +70,7 @@ v0.6.0 到迁移前 main 还包含 26 个提交、82 个文件，PPE 也有变�
 - [6.12.122 原版 WED 后端的 FE 绑定/退出与包描述符差分已通过](https://github.com/WenliangCao/owrt-rs/actions/runs/50811855446/job/156812588031)：独立于默认 Rust WED 构建。真实代码既能编译，绑定世代的 detach/late-release 等有方向的行为检查也通过；不是板上测量。
 - 在 target SDK 实际编译 PPE C、Rust 双实现的外置测试模块，仅在已校验的 .7 Filogic 内核/断网无磁盘 ARM 虚拟机加载。资格门以 192 条正常路由/桥接规则的完整描述符、统计和销毁，与四路同时学习的桥流为比较对象，不把模拟 MMIO 或本机耗时写成硬件测速。
 - 全产品常用入口是 `make image VERSION=25.12.7`；构建前需依照脚本指定私有工作目录和实测冻结 PGO 输入（同时核对 SHA256）。原 .6 的无参数入口保留，旧工作的结果不冒充此入口。两个干净源构建均须经过这个入口。
-- 完整启动控制：正式 .7 内核＋自身全部模块＋自身根，在无网卡 RAM 客户机达到了 late rcS 以及 system/网络 IPC。已发布 v0.6.0 配其自身 Filogic 内核目前只确认到 procd/kmodloader，第一次 210 秒超时；三个根在通用 ARM 虚拟机上的通过不替代这个结果，更不等于真实 AX3000T 上的验证。
+- [正式三组匹配启动](https://github.com/WenliangCao/owrt-rs/actions/runs/50819134934/job/156837975775)：正式 .7、已发布 v0.6.0 和明确只换了两个程序的 .7 控制组，各自的匹配内核、完整模块和对应根均在无网卡 RAM 客户机达到了 late rcS 以及 system/service/network IPC（3/3）。不能将第三个对照混作完整新固件，更不等于验证了 AX3000T 真机。
 
 ### 原版应用与发行信任库：按真正安装内容核对
 
@@ -83,7 +83,7 @@ v0.6.0 到迁移前 main 还包含 26 个提交、82 个文件，PPE 也有变�
 ### 已知旧版行为与当前资格界线
 
 - [真实 Filogic SDK 与 6.12.122 正式内核](https://github.com/WenliangCao/owrt-rs/actions/runs/50816445696/job/156829317693)：在原版打补丁的 C 与 Rust 代码组成的同一外置测试模块内，192 个正常转发用例与同一 bridge 的 4 路同时学习流均通过，模块成功卸载，客户机关机。首次测试曾把 IPv6 流错配到 IPv4 规则，原版 C 正确拒绝；修正测试输入的地址族，未改生产驱动来迎合测试。
-- [历史 .6 内核/根文件系统被动观察](https://github.com/WenliangCao/owrt-rs/actions/runs/50815953179/job/156825870055)：原 PID 1 是 procd，S10boot 和完整 kmodloader 运行，真实 ubus 能列出 service/system 等对象；未到达 S99/network。这份已发布的参考镜像无法在此次 PR 修改；独立记录其未通过，比将它混作 .7 候选的结论更准确。原来的严格三根入口仍然保留；发布资格只接受匹配原版 .7 和完整新 .7 在相同条件下**均实际成功**。任何候选超时、模块错误、服务缺失均不能靠历史例外通过。预先归档的 `unqualified-source-image` 也不是发布或复现证据。
+- [早期使用旧观察器的记录](https://github.com/WenliangCao/owrt-rs/actions/runs/50815953179/job/156825870055)：当时最后可见的是 procd/S10boot/模块及部分 ubus 对象。下方的重测证明这仅是观察盲区。正式门槛要求三组匹配启动成功，不设历史例外；任一实际候选超时、模块错误或服务缺失均不能通过。预先归档的 `unqualified-source-image` 不是发布或复现证据。
 - [常规 HTTPS 的真实反例](https://github.com/WenliangCao/owrt-rs/actions/runs/50816438009)：同一正常 PEM 输入，正式 .7 能完成受信 GET，旧 Rust uhttpd 启动时不能解析 PEM 私钥。Rust 现沿用 rustls 自带的 PEM 证书链与密钥读取接口，同时保留原版 px5g DER 路径和既有协议/校验设置。用实际安装的客户端和服务器检查 DER 与 PEM 链，PEM 链必须由服务端发送中间证书；切勿把旧版的已知缺口说成通过。
 - [操作人同板验收单](openwrt-25.12.7-evidence/board-handoff.md)：记录条件、指标、原始结果和停止准则，不要求现在动设备。没有该 PR 的同板数据。
 
@@ -91,3 +91,7 @@ v0.6.0 到迁移前 main 还包含 26 个提交、82 个文件，PPE 也有变�
 
 
 **旧版“启动超时”更正及重测：** [跟踪未改变行为的 S10](https://github.com/WenliangCao/owrt-rs/actions/runs/50817550556/job/156831378387) 明确看到全部 UCI 默认迁移和 reload 正常完成；后续沉默不是卡在这些步骤。源码确认 Linux 控制台在消息优先级数值大于等于 console_loglevel 时不输出，而项目 S10system 将等级设置为 4。仅给验收器的两条 printk 收据加上可见优先级（不改配置/固件/服务、不强行开启所有日志），[相同旧内核和完整根](https://github.com/WenliangCao/owrt-rs/actions/runs/50818573523/job/156834868957) 实测 console_loglevel=4，约 31.6 秒 guest 时钟后真实 PID1、末尾 rcS 和 system/service/network IPC 通过。此前 210 秒是**观测假阴性**，不是已确认的启动故障。正常匹配验收再次严格要求三个根逐一成功；任何一个实际失败都不能通过。上述秒数来自虚拟机，不是板上启动时间。
+
+**WAN6 的「有地址」与「业务可用」：** [原版 .7](https://github.com/WenliangCao/owrt-rs/actions/runs/50820848680/job/156842707632) 和 [已发布 .6](https://github.com/WenliangCao/owrt-rs/actions/runs/50820848680/job/156842707618) 的安装用户态分别拿到真实 IA_NA 地址；初次 UBUS 已报告地址，但内核仍有 `tentative`，此时绑定 TCP 会得到 `EADDRNOTAVAIL`。不关闭/缩短 DAD，等待普通内核判定可用后，两组均实际完成 1 个 DHCPv6 RENEW、2 个 REPLY；同一 IPv6 TCP socket 在续租以后继续收发。每种产品各一次轨迹，UBUS 报地址至 DAD 可用分别为 1,977 / 1,216 ms，不是 RX、路由器或性能优劣结论。要与查 AAAA、IPv6 PD、DS-Lite、实物 WAN 分开。
+
+**守护进程资源测量口径：** CLI 的 `wait4` 峰值包括启动器，不能代替 ubusd。独立探针按各产品轮换顺序启动全新真实 ubusd，用固定官方 .7 客户端预热，再做 64 次正常 IPC list；读取的只是这个子进程自身的 `smaps_rollup`（PSS/RSS/私有页）与 Linux `schedstat`（服务端实际占用 CPU 时间），记录每次原始计数及中位数。这不是整机 RAM、能耗或 MT7981 的速度。
