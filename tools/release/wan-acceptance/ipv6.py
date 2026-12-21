@@ -8,6 +8,7 @@ import ipaddress
 import json
 import socket
 import sys
+import time
 
 LINK=ipaddress.ip_network('2001:db8:18::/64')
 FIRST=int(ipaddress.ip_address('2001:db8:18::10'))
@@ -26,6 +27,16 @@ def check(dest, ns, start, wait, guest, call, exchange):
             if st.get('up') and v in LINK and FIRST<=int(v)<=LAST:return str(v)
         return None
     a=wait(address,60,'installed DHCPv6 client must acquire an actual IA_NA pool address')
+    t0=time.monotonic()
+    def ready():
+        rows=json.loads(call('ip','-j','-6','addr','show','dev','owwan0'))
+        return any(v.get('local')==a and not v.get('tentative') and not v.get('dadfailed') and not v.get('deprecated')
+                   for row in rows for v in row.get('addr_info',[]))
+    # The published C and Rust products both report the leased IA_NA before
+    # Linux finishes DAD (real EADDRNOTAVAIL). Never bypass DAD or change
+    # the runner's timing; wait for its own kernel's usable address state.
+    wait(ready,15,'leased source address must actually complete normal DAD')
+    to_ready=round(1000*(time.monotonic()-t0))
     wait(lambda:events()>0,4,'peer replied to initial DHCPv6 request')
     # Bind the acquired address, not a simultaneous RA-derived address. The
     # connection is required to remain usable across an ordinary WAN6 renew.
@@ -43,4 +54,4 @@ with socket.create_server(('2001:db8:18::1',18081),family=socket.AF_INET6) as s:
         n=events();rn=events('renew');guest('/bin/ubus','call','network.interface.wan6','renew')
         wait(lambda:events()>n and events('renew')>rn,30,'real DHCPv6 RENEW and a second REPLY on the peer')
         wait(lambda:address()==a,6,'unchanged leased address after renew');exchange(sock,b'same-IPv6-TCP-after-renew\n')
-    return {'configured_peer':'ordinary RA and stateful DHCPv6, IA_NA only','lease':a,'same_tcp_across_renew':True,'dhcpv6_replies':events(),'dhcpv6_renews':events('renew'),'route_dev':route['dev'],'prefix_delegation':'not exercised'}
+    return {'configured_peer':'ordinary RA and stateful DHCPv6, IA_NA only','lease':a,'ubus_address_to_dad_ready_ms':to_ready,'same_tcp_across_renew':True,'dhcpv6_replies':events(),'dhcpv6_renews':events('renew'),'route_dev':route['dev'],'prefix_delegation':'not exercised'}
