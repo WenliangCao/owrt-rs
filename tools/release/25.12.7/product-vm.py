@@ -7,7 +7,7 @@ import sys
 import time
 
 name, = sys.argv[1:]
-if name not in ('stock-25.12.7','owrt-rs-v0.6.0','candidate'):raise ValueError(name)
+if name not in ('stock-25.12.7','owrt-rs-v0.6.0','candidate','pre-migration-main'):raise ValueError(name)
 memory=512; offset_mb=memory-2; phys=0x40000000+offset_mb*1024*1024
 q=['qemu-system-aarch64','-cpu','cortex-a53','-accel','tcg','-smp','2','-m',f'{memory}M',
    '-nodefaults','-nic','none','-display','none','-monitor','none','-serial','none','-no-reboot']

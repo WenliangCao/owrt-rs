@@ -2,7 +2,7 @@ name: matched-prior-product-diagnostic
 on:
   push:
     branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/arm-acceptance/**', '.github/workflows/arm-control-25-12-7.yml']
+    paths: ['tools/release/25.12.7/product-vm.py', 'tools/release/25.12.7/matched-boot.sh', 'tools/release/arm-acceptance/**', '.github/workflows/arm-control-25-12-7.yml']
 permissions:
   contents: read
   actions: read
