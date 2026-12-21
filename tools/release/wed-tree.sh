@@ -67,6 +67,7 @@ if [[ $release == 25.12.7 ]]; then
     while read -r method feed ref; do
         [[ $method == src-git && ${ref#*^} == "$(git -C "$tree/feeds/$feed" rev-parse HEAD)" ]]
     done < "$tree/feeds.conf.default"
+    python3 "$src/tools/release/25.12.7/pin-luci-package-epoch.py" "$tree"
     make -C "$tree" defconfig > package-index.log
     python3 "$src/tools/release/25.12.7/select-packages.py" "$src" "$tree" > selected.config
     # defconfig has populated dependencies; apply explicit selections last.
