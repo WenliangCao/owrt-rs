@@ -57,19 +57,13 @@ PY
 test "${#info[@]}" = 2
 arch=aarch64_cortex-a53; apk=$host/apk
 sudo find payload -exec touch -hd "@$SOURCE_DATE_EPOCH" {} +
-# Sign this CI candidate using OpenWrt's build-local key. The key stays in
-# its original isolated build tree and is never uploaded or added to the image.
-sudo env SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH "$apk" mkpkg --files payload --output native.apk \
-  --sign "$T/private-key.pem" --info name:owrt-control-plane --info version:25.12.7-r1 \
+sudo cp -a source-root final-root
+# Produce and install the native package using the individually verified,
+# build-only offline transaction; the update trust store remains official.
+bash "$HERE/install-native-apk.sh" "$apk" "$O/final-root" "$O/payload" "$O/native.apk" \
+  --info name:owrt-control-plane --info version:25.12.7-r1 \
   --info arch:"$arch" --info 'description:owrt-rs native AX3000T runtime' --info 'license:GPL-2.0-or-later AND (MIT OR Apache-2.0)' \
   --info "origin:owrt-rs" --info "replaces-priority:100" --info "${info[0]}" --info "${info[1]}"
-sudo cp -a source-root final-root
-# The official buildbot profile ships the distribution keys, not this
-# ephemeral build signer. Trust our matching public key for this one offline
-# transaction, never add it to the shipped update trust store.
-mkdir -m 755 stage-keys; install -m 644 "$T/public-key.pem" stage-keys/public-key.pem
-sudo "$apk" add --no-network --no-scripts --root "$O/final-root" --keys-dir "$O/stage-keys" \
-  --repositories-file /dev/null --arch "$arch" "$O/native.apk"
 python3 "$HERE/verify-root.py" native final-root
 python3 "$HERE/verify-overlay.py" payload final-root
 sudo rm -f final-root/dev/console
