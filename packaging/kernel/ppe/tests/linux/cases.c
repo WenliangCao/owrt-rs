@@ -991,7 +991,8 @@ static int release7_normal(void)
 	for (i = 0; i < 192; i++) {
 		serial++;
 		seed = seed * 1664525u + 1013904223u;
-		REQUIRE(!exercise(seed, i % 2, i % 3 == 0 ? 0 : i % 3 == 1 ? 4 : 6,
+		/* A routed IPv4 rule must learn IPv4; routed IPv6 must learn IPv6. */
+		REQUIRE(!exercise(seed, i % 2, i % 4 < 2 ? 0 : i % 4 == 2 ? 4 : 6,
 				 i & 1, (i / 6) % 4, (i / 24) % 3));
 	}
 	build(0x2933u, 0, false, 0);

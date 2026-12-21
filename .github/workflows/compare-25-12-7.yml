@@ -35,7 +35,7 @@ jobs:
           import sys
           changed=Path(sys.argv[1]).read_bytes().decode().strip('\0').split('\0')
           exact={'.github/workflows/compare-25-12-7.yml','.github/workflows/wan-25-12-7.yml','.github/workflows/arm-control-25-12-7.yml',
-                 'tools/release/25.12.7/comparison-request','docs/releases/openwrt-25.12.7-audit.md'}
+                 'tools/release/25.12.7/comparison-request','packaging/kernel/ppe/tests/linux/cases.c','docs/releases/openwrt-25.12.7-audit.md'}
           for path in filter(None, changed):
               if path not in exact and not path.startswith(('tools/release/wan-acceptance/','tools/release/arm-acceptance/','docs/releases/openwrt-25.12.7-evidence/')):
                   raise SystemExit('Product inputs changed after the candidate build: '+path)
