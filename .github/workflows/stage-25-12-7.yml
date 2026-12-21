@@ -2,7 +2,7 @@ name: native-stage-controls-25.12.7
 on:
   push:
     branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/firmware-acceptance/stage-control.sh', '.github/workflows/stage-25-12-7.yml']
+    paths: ['tools/release/firmware-acceptance/stage-control.sh', 'tools/release/firmware-acceptance/apk-control.sh', '.github/workflows/stage-25-12-7.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,4 +27,20 @@ jobs:
         with:
           name: stage-control-${{ github.sha }}
           path: ${{ runner.temp }}/stage/stage-receipt.txt
+          retention-days: 7
+  actual-signed-offline-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get install -y --no-install-recommends zstd
+      - name: Compare two positively verified offline ownership transfers with the actual .7 SDK apk
+        run: bash tools/release/firmware-acceptance/apk-control.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/apk-control"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: offline-apk-control-${{ github.sha }}
+          path: ${{ runner.temp }}/apk-control/receipt.txt
           retention-days: 7
