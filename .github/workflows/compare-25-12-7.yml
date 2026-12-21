@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get install -y musl-tools squashfs-tools
+          sudo apt-get install -y --no-install-recommends musl-tools squashfs-tools dnsmasq-base iproute2
           w="$RUNNER_TEMP"
           cd "$w/previous-image"; sha256sum --strict -c SHA256SUMS
           test "$(head -n1 build.txt)" = 1f4266b270a38d71bd28ef2a438f5fc5514404e8
@@ -68,9 +68,25 @@ jobs:
             UNSQUASHFS=$(command -v unsquashfs) bash "$GITHUB_WORKSPACE/tools/release/25.12.7/product-check.sh" \
             "$GITHUB_WORKSPACE" "$w" "$w/candidate-root" "$w/out"
           sha256sum "${image[0]}" "${previous[0]}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Exercise all four installed WAN clients on private links, including actual post-renew TCP
+        run: |
+          w="$RUNNER_TEMP"; set -euo pipefail
+          mkdir -p "$w/wan-receipts"; failed=0
+          names=(stock-25.12.7 owrt-rs-v0.6.0 pre-migration-main candidate)
+          roots=("$w/out/stock" "$w/out/old" "$w/out/pre-migration-main" "$w/candidate-root")
+          for i in 0 1 2 3; do
+            n=${names[$i]}; d="$w/wan-$n"
+            bash tools/release/wan-acceptance/run.sh "${roots[$i]}" "$d" "$n" || failed=1
+            if sudo test -f "$d/wan-result.json"; then sudo cp "$d/wan-result.json" "$w/wan-receipts/$n.json"; fi
+          done
+          sudo chown -R "$(id -u):$(id -g)" "$w/wan-receipts"
+          exit "$failed"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
           name: four-complete-products-${{ steps.input.outputs.sha }}
-          path: ${{ runner.temp }}/out/report/result.json
+          path: |
+            ${{ runner.temp }}/out/report/result.json
+            ${{ runner.temp }}/wan-receipts/*.json
           if-no-files-found: error
           retention-days: 30
