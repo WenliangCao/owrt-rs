@@ -2,7 +2,7 @@ name: normalized-ax3000t-25.12.7-profile
 on:
   push:
     branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/25.12.7/archive-base-files.py', 'tools/release/25.12.7/select-packages.py', 'tools/release/25.12.7/verify-selection.py', 'tools/release/wed-tree.sh', '.github/workflows/profile-25-12-7.yml']
+    paths: ['tools/release/25.12.7/pin-luci-package-epoch.py', 'tools/release/25.12.7/archive-base-files.py', 'tools/release/25.12.7/select-packages.py', 'tools/release/25.12.7/verify-selection.py', 'tools/release/wed-tree.sh', '.github/workflows/profile-25-12-7.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +38,18 @@ jobs:
             --eval='owrt-print-release: ; @printf "%s~%s\n" "$(PKG_RELEASE)" "$(lastword $(subst -, ,$(REVISION)))"' \
             owrt-print-release | tee "$w/base-version.txt"
           grep -Fxq '1722~be3d18fc70' "$w/base-version.txt"
+          # Real .7 source makefiles, including the actual common LuCI
+          # include. Feed recipes must ignore independently prepared wall
+          # clock version.date files; an unaffected metapackage must not.
+          for n in 1797536777 1797542777; do
+            d="$w/epoch-$n"; mkdir "$d"; echo "$n" >"$d/version.date"
+            for pkg in luci-lib-uqr luci-app-firewall luci-base luci-light; do
+              got=$(make -s -C "package/feeds/luci/$pkg" TOPDIR="$PWD" PKG_BUILD_DIR="$d" \
+                --eval='owrt-print-epoch: ; @printf "SOURCE-EPOCH %s %s\n" "$(PKG_NAME)" "$(PKG_SOURCE_DATE_EPOCH)"' owrt-print-epoch | grep '^SOURCE-EPOCH ')
+              expected=1797530777; if [[ $pkg == luci-light ]]; then expected=$n; fi
+              echo "$got"; test "$got" = "SOURCE-EPOCH $pkg $expected"
+            done
+          done
           cp .config "$w/positive.config"
           # Reintroduce precisely the old config, retaining the four hidden
           # package=y lines. Upstream normalization must remove them again.

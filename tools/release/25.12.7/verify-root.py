@@ -66,9 +66,8 @@ def verify(repo, root, kind):
     kernel = records['kernel']['V']
     assert bool(re.fullmatch(r'6\.12\.122~[0-9a-f]{32}-r1', kernel))
     assert (kernel == OFFICIAL_ABI) == (kind == 'official')
-    for name in set(stock) & records.keys() - {'kernel'}:
-        if records[name]['V'] != stock[name]:
-            raise ValueError(f'{name}: expected {stock[name]}, found {records[name]["V"]}')
+    version_errors = [f'{n}: expected {stock[n]}, found {records[n]["V"]}' for n in
+                      sorted((set(stock) & records.keys()) - {'kernel'}) if records[n]['V'] != stock[n]]
     if kind != 'official':
         assert records['wpad-mbedtls']['V'] == records['hostapd-common']['V']
         for name in EXTRA:
@@ -135,6 +134,11 @@ def verify(repo, root, kind):
     if kind != 'official':
         assert not any(OFFICIAL_ABI.split('~')[1].split('-')[0] in f.read_text()
                        for f in (root/'etc/apk/repositories.d').glob('*.list'))
+    # Report all original version disagreements only after also checking the
+    # independently useful contracts and module/firmware invariants. No
+    # success receipt is emitted for an invalid source or native product.
+    if version_errors:
+        raise ValueError('published version mismatches: '+', '.join(version_errors))
     print(f'{kind}: {len(records)} packages, {len(set(stock) & records.keys())} original dependency/provides contracts, {len(modules)} uniquely owned modules, {len(firmware)} firmware/regulatory files, kernel={kernel}')
 
 
