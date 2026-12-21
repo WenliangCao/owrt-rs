@@ -40,3 +40,8 @@ cmp bindings/luci.js luci-overlay/www/luci-static/rs/luci.js
 sha256sum owrt-init luci-rs bindings/luci.js bindings/luci_bg.wasm >stage-receipt.txt
 for d in init-overlay luci-overlay; do printf '%s regular paths: ' "$d"; find "$d" -type f | wc -l; done | tee -a stage-receipt.txt
 cat stage-receipt.txt >>"$GITHUB_STEP_SUMMARY"
+# Data flow into the separate mixed ownership fixture. A tar preserves the
+# actual init/LuCI hard and symbolic aliases during the artifact transfer.
+cp "$wasm" owrt_luci_browser.wasm
+sha256sum owrt-init luci-rs owrt_luci_browser.wasm >staged-inputs.sha256
+tar -cf exact-stage.tar init-overlay luci-overlay owrt-init luci-rs owrt_luci_browser.wasm staged-inputs.sha256
