@@ -89,6 +89,9 @@ done
 echo CONFIG_PACKAGE_eip197-mini-firmware=y >>"$tree/.config"
 fi
 make -C "$tree" defconfig >defconfig.log
+if [[ $release == 25.12.7 ]]; then
+    python3 "$src/tools/release/25.12.7/verify-selection.py" "$work/selected.config" "$tree/.config"
+fi
 "$src/packaging/kernel/wed/openwrt.sh" "$tree" "$work/pair" rust
 if [[ $release == 25.12.7 ]]; then
     # All selected .7 sources have been validated and embedded into the new

@@ -32,6 +32,11 @@ for block in re.split(r'^Package: ', meta, flags=re.M)[1:]:
 missing = names - available.keys()
 if missing:
     sys.exit('No exact Kconfig source for: ' + ', '.join(sorted(missing)))
+# LuCI translation packages are HIDDEN. Their normalized tristate is
+# controlled by LUCI_LANG_zh_Hans; a typed CONFIG_PACKAGE_...=y alone
+# is intentionally discarded by Kconfig. The pinned feed has precisely
+# four zh_Hans domains among this installed profile's LuCI packages.
+print('CONFIG_LUCI_LANG_zh_Hans=y')
 print('# CONFIG_PACKAGE_wpad-basic-mbedtls is not set')
 for name in sorted(names):
     print(f'CONFIG_PACKAGE_{available[name]}=y')
