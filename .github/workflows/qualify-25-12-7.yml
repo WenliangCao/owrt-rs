@@ -57,6 +57,28 @@ jobs:
           python3 packaging/kernel/wed/install.py --release 25.12.7 --linux "$linux" --mt76 "$RUNNER_TEMP/pair/mt76"
           packaging/kernel/ppe/stage.sh "$linux"
           packaging/kernel/fe/stage.sh "$linux"
+  ppe-release-abi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      OWRT_KERNEL_BASE: '25.12.7'
+      WED_INPUTS_ONLY: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-none-softfloat
+      - run: sh tools/install_cargo.sh
+      - name: Load the real .7 C and Rust PPE objects in the matching diskless, NIC-less Filogic kernel
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y qemu-system-arm device-tree-compiler cpio zstd
+          packaging/kernel/wed/tests/integration/prepare.sh "$RUNNER_TEMP/ppe-source"
+          bash tools/release/25.12.7/ppe-sdk.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
   normal-runtime-boundaries:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30

@@ -18,7 +18,10 @@ if [[ -d $src/$path/wed_rs ]]; then
 fi
 "$here"/../../stage.sh "$work"
 cp "$here"/{Kbuild,driver.h,lab.h,profile.h,oracle.c,candidate.c,cases.c} "$work/$path/"
-if [[ ${PPE_SCREEN:-0} != 1 ]]; then
+if [[ ${PPE_RELEASE7_NORMAL:-0} == 1 ]]; then
+    [[ ${PPE_SCREEN:-0} != 1 && -z ${2:-} ]]
+    echo "a0b78f28dd32e08a50840905a0c61dcad125d5814c2c13d1db35a45c1ef02078  $src/$path/mtk_ppe.c" | sha256sum --strict -c -
+elif [[ ${PPE_SCREEN:-0} != 1 ]]; then
     "$here/netfilter.sh" "$src" "$work/$path" "$linux"
 fi
 if [[ -n ${2:-} ]]; then

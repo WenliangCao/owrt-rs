@@ -15,7 +15,9 @@ else
 include $(src)/ppe_rs/ppe.mk
 ppe_object := ppe_rs/core.o
 endif
-ifeq ($(PPE_SCREEN),1)
+ifeq ($(PPE_RELEASE7_NORMAL),1)
+ccflags-y += -DPPE_RELEASE7_NORMAL=1
+else ifeq ($(PPE_SCREEN),1)
 ccflags-y += -DPPE_SCREEN=1
 else
 nf_producer := nf.o
