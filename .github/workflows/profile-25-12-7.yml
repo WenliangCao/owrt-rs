@@ -30,6 +30,10 @@ jobs:
           python3 "$s/tools/release/25.12.7/verify-selection.py" "$w/build/selected.config" .config
           # Expand the real upstream package Make variables; no edited APK
           # database, global package-count override, or fabricated workload.
+          # Top-level OpenWrt exports this value via include/toplevel.mk.
+          # Reproduce that invocation context for the isolated submake.
+          export TOPDIR="$PWD"; REVISION=$(./scripts/getver.sh); export REVISION
+          test "$REVISION" = r33553-be3d18fc70
           make -s -C package/base-files TOPDIR="$PWD" \
             --eval='owrt-print-release: ; @printf "%s~%s\n" "$(PKG_RELEASE)" "$(lastword $(subst -, ,$(REVISION)))"' \
             owrt-print-release | tee "$w/base-version.txt"
