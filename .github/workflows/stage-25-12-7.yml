@@ -103,9 +103,12 @@ jobs:
           sudo unsquashfs -no-progress -d stock stock.sq >/dev/null
           sudo unsquashfs -no-progress -d previous previous.sq >/dev/null
           bash "$s/tools/release/firmware-acceptance/upgrade-preflight.sh" "$w/preflight" stock "$w/stock" "$w/stock.bin" previous "$w/previous" "${old[0]}"
+          bash "$s/tools/release/firmware-acceptance/config-backup.sh" "$w/backup-control" stock "$w/stock" previous "$w/previous"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
           name: read-only-sysupgrade-preflight
-          path: ${{ runner.temp }}/preflight.json
+          path: |
+            ${{ runner.temp }}/preflight.json
+            ${{ runner.temp }}/backup-control.json
           retention-days: 30

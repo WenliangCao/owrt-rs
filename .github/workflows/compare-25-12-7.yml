@@ -97,6 +97,7 @@ jobs:
           bash tools/release/firmware-acceptance/upgrade-preflight.sh "$w/upgrade-preflight" \
             stock "$w/out/stock" "$w/out/stock.bin" released "$w/out/old" "$w/out/old.bin" \
             previous "$w/out/pre-migration-main" "${old[0]}" candidate "$w/candidate-root" "${new[0]}"
+          bash tools/release/firmware-acceptance/config-backup.sh "$w/config-backup" stock "$w/out/stock" released "$w/out/old" previous "$w/out/pre-migration-main" candidate "$w/candidate-root"
       - name: Exercise all four installed WAN clients on private links, including actual post-renew TCP
         run: |
           w="$RUNNER_TEMP"; set -euo pipefail
@@ -121,5 +122,6 @@ jobs:
             ${{ runner.temp }}/out/matched/*-matched.log
             ${{ runner.temp }}/wan-receipts/*.json
             ${{ runner.temp }}/upgrade-preflight.json
+            ${{ runner.temp }}/config-backup.json
           if-no-files-found: error
           retention-days: 30
