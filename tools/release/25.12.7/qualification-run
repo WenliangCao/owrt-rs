@@ -1,1 +1,1 @@
-03: complete .7 source, release-specific UI/service semantics and immutable measured PGO input
+04: verify the public release entry, exact dependencies/ownership, measured PGO and all matched release controls
