@@ -264,7 +264,9 @@ mod tests {
             assert_eq!(sections.len(), 2);
             assert!(has_scalar(&sections[0], "device", b"eth0.7"));
             assert!(option(&sections[0], "type").is_none());
-            assert_eq!(option(&sections[0], "ifname").is_some(), !ifname.is_empty());
+            // UCI normalizes an empty scalar on import. The hook must not
+            // emit any ifname change, regardless of its original spelling.
+            assert!(!draft.windows(6).any(|s| s == b"ifname"));
             assert!(has_scalar(&sections[1], "name", b"br-lan"));
             migrate(&mut fixture.context(), false).unwrap();
             assert_eq!(fs::read(pending).unwrap(), draft);
