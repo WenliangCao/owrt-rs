@@ -11,6 +11,10 @@
 
 8/8 符合预期。正常迁移前后都能认出真正镜像的元数据和 NAND 归档，而不是只测一个 fwtool 标志。**允许保留配置是校验程序的结论，不是把配置刷到实际板后成功恢复的证明。** 最终四套系统互读全部四张镜像，候选结果只在实际存在后报告。
 
+## 原装备份和还原命令
+
+[真实命令的双向实验](https://github.com/WenliangCao/owrt-rs/actions/runs/50886963393/job/157073004158)：官方 .7 与精确旧 main 分别在新的、实际挂载的 overlayfs 用自己的 `sysupgrade -b` 生成一份合成备份。四个新的可写 overlay 接受产品自带的 `sysupgrade -r`，2×2 全部通过；逐字节检查三份 UCI 文件，再用每个目标自己的 UCI 命令检查主机名、DHCP、两个 DNS 地址及自定义列表的顺序，并确认停用 cron 的下次启动钩子进了备份且被还原（不把“写入钩子”记成已经执行）。所有读写都局限在公开镜像和故意构造的无敏感设置；测试不触碰 MTD，同板刷写、突然掉电和真实用户配置仍未验证。最初两个不完整测试环境先后缺少开机正常创建的锁目录、原版 tar 补零所依赖的字符设备；补足真实依赖后才计为通过，没改原版程序。最终四产品比较同一门槛，需有 4×4 次正常还原。
+
 ## 普通文件中的 UBI 体积和回读
 
 产品的 .7 NAND 路径（`target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh`、`package/base-files/files/lib/upgrade/nand.sh`）分别为内核和根建立动态 UBI 卷，使用各自 **tar 成员完整大小**，SquashFS 另保留 `rootfs_data`。不是把整个 sysupgrade 文件大小减去“一个闪存分区”就得到剩余空间。
