@@ -37,12 +37,26 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get -o Acquire::Retries=2 install -y build-essential clang flex bison g++ gawk gettext git \
-            libncurses-dev libssl-dev python3-setuptools python3-dev rsync unzip zlib1g-dev file wget zstd swig cpio qemu-system-arm
+            libncurses-dev libssl-dev python3-setuptools python3-dev rsync unzip zlib1g-dev file wget zstd swig cpio qemu-system-arm u-boot-tools
           df -h "$RUNNER_TEMP"
-      - name: Build 25.12.7 kernel, drivers, packages and AX3000T root from pinned sources
+      - name: Prepare and cross-check 25.12.7 sources, feeds, kernel overlays and package configuration
         run: |
           curl -fLsS --retry 3 https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/config.buildinfo -o "$RUNNER_TEMP/config.buildinfo"
-          JOBS=$(( $(nproc) + 1 )) bash tools/release/wed-tree.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/build" "$RUNNER_TEMP/config.buildinfo"
+          OWRT_PREPARE_ONLY=1 bash tools/release/wed-tree.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/build" "$RUNNER_TEMP/config.buildinfo"
+      - name: Build host tools
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" tools/install
+      - name: Build final musl/GCC cross toolchain
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" toolchain/install
+      - name: Compile 6.12.122 kernel with Rust WED, PPE, FE
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" target/linux/compile
+      - name: Compile .7 mt76 with the roaming patch and matching API
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" package/kernel/mt76/compile
+      - name: Build 25.12.7 package dependency closure
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" package/compile
+      - name: Install the source root
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" package/install
+      - name: Generate source sysupgrade and package manifest
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" target/install
       - name: Compile the complete native product (no shared PGO or target cache)
         run: |
           w="$RUNNER_TEMP"; export TOOLCHAIN
@@ -62,12 +76,13 @@ jobs:
           w="$RUNNER_TEMP"; t="$w/build/rust"
           WASM_BINDGEN="$w/bindgen/bin/wasm-bindgen" bash tools/release/25.12.7/assemble.sh "$GITHUB_WORKSPACE" "$w/programs" "$t" "$w/assembly"
           mkdir "$w/result"
-          cp "$w/assembly/"{*sysupgrade.bin,SHA256SUMS,owners.json} "$w/programs/build.txt" "$w/result/"
+          cp "$w/assembly/"{*sysupgrade.bin,SHA256SUMS,owners.json,elf-dependencies.json} "$w/programs/build.txt" "$w/result/"
           cp "$t"/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t.manifest "$w/result/source-root.manifest"
       - name: Compare stock, previous product and exact final image user entry points
         run: |
           w="$RUNNER_TEMP"
-          bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w/build/rust" "$w/assembly/verify-root" "$w/integration"
+          bash tools/release/25.12.7/previous-main.sh "$GITHUB_WORKSPACE" "$w"
+          BASELINE_PROGRAMS="$w/main-programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w/build/rust" "$w/assembly/verify-root" "$w/integration"
           bash tools/release/25.12.7/guest-boot.sh "$GITHUB_WORKSPACE" "$w/integration" "$w/assembly/verify-root"
           cp "$w/integration/boot/"*.log "$w/result/"
           cp "$w/integration/report/result.json" "$w/result/interop-uci-benchmark.json"
@@ -103,6 +118,7 @@ jobs:
           sha256sum "$a"/*sysupgrade.bin "$b"/*sysupgrade.bin | tee -a "$GITHUB_STEP_SUMMARY"
           diff -u "$a/source-root.manifest" "$b/source-root.manifest"
           diff -u "$a/owners.json" "$b/owners.json"
+          diff -u "$a/elf-dependencies.json" "$b/elf-dependencies.json"
           # External APK signatures need not be byte-identical; the actual
           # rootfs and whole sysupgrade do. Never substitute manifest equality.
           cmp "$a"/*sysupgrade.bin "$b"/*sysupgrade.bin

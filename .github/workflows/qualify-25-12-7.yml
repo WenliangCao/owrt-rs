@@ -56,21 +56,14 @@ jobs:
       - name: Build actual native UCI and ubusd for an early userspace-only check
         run: |
           w="$RUNNER_TEMP"
-          mkdir "$w/programs"
-          export CC_aarch64_unknown_linux_musl=gcc
-          export RUSTFLAGS="-Ctarget-feature=+crt-static -Clink-arg=-Wl,-z,max-page-size=4096 -Clink-arg=-Wl,-z,now -Clink-arg=-Wl,-z,relro"
-          for name in uci ubusd; do
-            features=(); if [[ $name == uci ]]; then features=(--features validation,kmodloader); fi
-            sh tools/cargo.sh build --locked --release --target aarch64-unknown-linux-musl --bin "$name-rs"               "${features[@]}" --manifest-path "components/$name/Cargo.toml" --message-format json-render-diagnostics >"$w/$name.json"
-            path=$(python3 -c 'import json,sys; print(next(m["executable"] for l in sys.stdin if (m:=json.loads(l)).get("executable")))' <"$w/$name.json")
-            install -m755 "$path" "$w/programs/$name"
-          done
+          bash tools/release/25.12.7/build-boundary.sh "$GITHUB_WORKSPACE" "$w/programs"
+          bash tools/release/25.12.7/previous-main.sh "$GITHUB_WORKSPACE" "$w"
       - name: Run stock / previous / explicitly mixed candidate boundary fixture
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y squashfs-tools qemu-system-arm cpio
           w="$RUNNER_TEMP"
-          UNSQUASHFS=$(command -v unsquashfs) BOUNDARY_PROGRAMS="$w/programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w" "$w/quick-candidate" "$w/test"
+          UNSQUASHFS=$(command -v unsquashfs) BASELINE_PROGRAMS="$w/main-programs" BOUNDARY_PROGRAMS="$w/programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w" "$w/quick-candidate" "$w/test"
       - name: Qualify native wireless dispatch against the actual 25.12.7 installed profile
         run: |
           OWRT_WIFI_25127_ROOT="$RUNNER_TEMP/test/stock" sh tools/cargo.sh test --locked --manifest-path components/netifd/Cargo.toml --features wireless-native --bin netifd-rs release7_coherent_wifi_profile_and_tuning

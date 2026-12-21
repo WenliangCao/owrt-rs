@@ -6,6 +6,7 @@ Caller provides a private mount, IPC, PID and network namespace. The only
 shared object is this disposable directory of UNIX sockets/config fixtures.
 No boot timing, radio, board memory or throughput is inferred from this run.
 """
+import hashlib
 import itertools
 import json
 import os
@@ -19,14 +20,17 @@ import time
 
 rootlist = [Path(p).resolve() for p in sys.argv[1:4]]
 output = Path(sys.argv[4]).resolve()
-if not __debug__ or platform.machine() != 'aarch64' or os.getuid() != 0 or len(set(rootlist))!=3:
-    raise SystemExit('requires isolated native ARM runner, three distinct roots, and Python checks on')
+if len(sys.argv) not in (5,6):raise SystemExit('three product roots and optional two-program previous-main control required')
+if len(sys.argv)==6:rootlist.append(Path(sys.argv[5]).resolve())
+if not __debug__ or platform.machine() != 'aarch64' or os.getuid() != 0 or len(set(rootlist))!=len(rootlist):
+    raise SystemExit('requires isolated native ARM runner, distinct roots, and Python checks on')
 if os.readlink('/proc/self/ns/net') == os.environ.get('HOST_NETWORK_NS'):
     raise SystemExit('network namespace must be distinct')
 if not os.environ.get('HOST_NETWORK_NS'):
     raise SystemExit('missing host namespace witness')
 output.mkdir()
 names = ['stock-25.12.7','owrt-rs-v0.6.0','candidate']
+if len(rootlist)==4:names.append('pre-migration-main-1f4266b2-two-programs-on-v0.6.0')
 shared = output/'ipc'; shared.mkdir(mode=0o755)
 # S10boot creates /var/run. Original ubusd creates the separately compiled
 # default socket directory even if -s supplies another socket. /var -> /tmp.
@@ -86,7 +90,7 @@ for server,root in zip(names,rootlist):
             if r.returncode:raise ValueError((server,client,r.returncode,r.stderr))
             outputs.append(r.stdout)
             matrix.append({'server':server,'client':client,'list':r.stdout.decode().splitlines()})
-        assert outputs[0]==outputs[1]==outputs[2],server
+        assert all(v==outputs[0] for v in outputs),server
     finally:
         daemon.terminate()
         try:daemon.wait(3)
@@ -107,7 +111,7 @@ for count in [128,1024]:
         assert unity(root,'/sbin/uci','-q','-c','/tmp/cfg','get','sample.s0.host').stdout==b'a b\n'
     rows=[[] for _ in names]
     for _ in range(3):
-        for order in itertools.permutations(range(3)):
+        for order in itertools.permutations(range(len(rootlist))):
             for idx in order:
                 raw,stats=measure(rootlist[idx],*args)
                 assert raw==expected
@@ -117,6 +121,7 @@ for count in [128,1024]:
              'median':{k:statistics.median(s[k] for s in samples) for k in samples[0]}})
 receipt={'environment':'native ARM CI, private chroot/network/mount/PID namespaces; not AX3000T and not full-system boot',
          'candidate':os.environ['CANDIDATE_KIND'], 'cpu':platform.uname().machine, 'timing':'includes chroot, launch, wait loop; compare within this run only',
+         'binaries':{name:{p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in ('sbin/uci','sbin/ubusd','bin/ubus')} for name,root in zip(names,rootlist)},
          'ubus_matrix':matrix,'uci':bench}
 (output/'result.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
 print(f'{len(matrix)} real ubus endpoint pairs; {sum(len(b["samples"]) for b in bench)} normal CLI lookups')

@@ -20,6 +20,18 @@ if [[ -n ${BOUNDARY_PROGRAMS:-} ]]; then
     done
     kind='isolated .7 stock root with only candidate uci/ubusd'
 fi
+before=()
+if [[ -n ${BASELINE_PROGRAMS:-} ]]; then
+    sha=1f4266b270a38d71bd28ef2a438f5fc5514404e8
+    test "$(cat "$BASELINE_PROGRAMS/source.txt")" = "$sha"
+    # This is explicitly a two-program control, NOT a prior main firmware.
+    # Keep the byte-exact v0.6.0 product separately as a third control.
+    sudo cp -a old pre-migration-main
+    for name in uci ubusd; do
+        sudo install -m755 "$BASELINE_PROGRAMS/$name" "pre-migration-main/sbin/$name"
+    done
+    before=(pre-migration-main)
+fi
 sudo env CANDIDATE_KIND="$kind" HOST_NETWORK_NS="$(readlink /proc/self/ns/net)" unshare --mount --propagation private --net --pid --ipc --fork --mount-proc -- \
-  python3 "$s/tools/release/25.12.7/product-check.py" stock old "$new" report
+  python3 "$s/tools/release/25.12.7/product-check.py" stock old "$new" report "${before[@]}"
 sudo chown "$(id -u):$(id -g)" report/result.json

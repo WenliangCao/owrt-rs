@@ -113,6 +113,12 @@ cp -p "$fe/openwrt/filogic.mk" "$board/owrt-fe/build.inc"
 cp -p "$src/tools/release/stack.mk" "$board/owrt-stack.inc"
 sed -i '/^$(eval $(call BuildTarget))$/i include $(TOPDIR)/target/linux/mediatek/owrt-ppe/build.inc\ninclude $(TOPDIR)/target/linux/mediatek/owrt-fe/build.inc\ninclude $(TOPDIR)/target/linux/mediatek/owrt-stack.inc' "$board/Makefile"
 [ "$(grep -c '^include $(TOPDIR)/target/linux/mediatek/owrt-' "$board/Makefile")" = 3 ]
+if [[ $release == 25.12.7 && ${OWRT_PREPARE_ONLY:-0} == 1 ]]; then
+    # The qualification workflow executes the same seven goals as separate
+    # visible steps on this runner. Nothing can use another runner's tree.
+    printf '%s\n' "$tree" > "$work/prepared-tree.path"
+    exit 0
+fi
 for goal in tools/install toolchain/install target/linux/compile package/kernel/mt76/compile \
         package/compile package/install target/install; do
     verify
