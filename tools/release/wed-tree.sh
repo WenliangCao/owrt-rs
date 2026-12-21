@@ -58,7 +58,11 @@ if [[ $release == 25.12.7 ]]; then
     grep -Fxq r33553-be3d18fc70 "$tree/version"
     grep -Fxq 1797698925 "$tree/version.date"
     echo "4b47151d04dfea98dcd5419f23804d686f2a4c2ed25983df9d736e50ebc97e77  $tree/feeds.conf.default" | sha256sum -c -
-    (cd "$tree"; ./scripts/feeds update -a; ./scripts/feeds install -a)
+    (cd "$tree"; ./scripts/feeds update -a
+     # Index all pinned feeds, but install only sources providing this
+     # profile. Pulling every unrelated feed package creates Kconfig cycles.
+     ./scripts/feeds install -p packages attendedsysupgrade-common cgi-io owut
+     ./scripts/feeds install -p luci luci luci-ssl luci-app-attendedsysupgrade luci-app-firewall luci-app-package-manager)
     while read -r method feed ref; do
         [[ $method == src-git && ${ref#*^} == "$(git -C "$tree/feeds/$feed" rev-parse HEAD)" ]]
     done < "$tree/feeds.conf.default"

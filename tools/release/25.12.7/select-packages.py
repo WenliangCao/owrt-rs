@@ -13,6 +13,8 @@ assert len(names) == 159
 # These are the six extra stock components installed by the public project
 # firmware. Never regress to basic wpad or copy .6 binaries/translations.
 names.remove('wpad-basic-mbedtls')
+# kernel is emitted automatically by package/kernel/linux, not a Kconfig choice.
+names.remove('kernel')
 names.update(('wpad-mbedtls', 'ethtool', *('luci-i18n-' + target + '-zh-cn'
                                            for target in ('base','firewall','package-manager','attendedsysupgrade'))))
 meta = (tree / 'tmp/.packageinfo').read_text()

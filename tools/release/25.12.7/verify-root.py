@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Fail closed at the product boundary, not just at a kernel or crate build."""
+import argparse
+import csv
+from pathlib import Path
+import re
+
+OFFICIAL_ABI = '6.12.122~d8fec27422a1f85c9ef6749beff86102-r1'
+EXTRA = {'ethtool', 'wpad-mbedtls', *('luci-i18n-'+n+'-zh-cn' for n in
+         ('base','firewall','package-manager','attendedsysupgrade'))}
+
+
+def read(root):
+    records, owners = {}, {}
+    for block in (root/'lib/apk/db/installed').read_text().strip().split('\n\n'):
+        name = None
+        current = None
+        fields = {}
+        for line in block.splitlines():
+            key, _, value = line.partition(':')
+            if key == 'P':
+                name = value
+            if key in ('P', 'V', 'A', 'D', 'p'):
+                assert key not in fields
+                fields[key] = value
+            if key == 'F':
+                current = value
+            if key == 'R':
+                assert name is not None and current is not None
+                path = (current+'/'+value).lstrip('/')
+                owners.setdefault(path, set()).add(name)
+        assert name and name not in records
+        records[name] = fields
+    return records, owners
+
+
+def verify(repo, root, kind):
+    records, owners = read(root)
+    with (repo/'manifests/ax3000t-stock-openwrt-25.12.7/packages.tsv').open() as fp:
+        stock = {r['package']:r['25.12.7'] for r in csv.DictReader(fp, delimiter='\t')}
+    expected = set(stock)
+    if kind != 'official':
+        expected.remove('wpad-basic-mbedtls')
+        expected.update(EXTRA)
+    if kind == 'native':
+        expected.add('owrt-control-plane')
+    if set(records) != expected:
+        raise ValueError(f'package set: missing={sorted(expected-records.keys())} extra={sorted(records.keys()-expected)}')
+    release = (root/'etc/openwrt_release').read_text().splitlines()
+    assert "DISTRIB_RELEASE='25.12.7'" in release and "DISTRIB_TARGET='mediatek/filogic'" in release
+    assert "DISTRIB_REVISION='r33553-be3d18fc70'" in release
+    kernel = records['kernel']['V']
+    assert bool(re.fullmatch(r'6\.12\.122~[0-9a-f]{32}-r1', kernel))
+    assert (kernel == OFFICIAL_ABI) == (kind == 'official')
+    for name in set(stock) & records.keys() - {'kernel'}:
+        if records[name]['V'] != stock[name]:
+            raise ValueError(f'{name}: expected {stock[name]}, found {records[name]["V"]}')
+    if kind != 'official':
+        assert records['wpad-mbedtls']['V'] == records['hostapd-common']['V']
+        for name in EXTRA:
+            if name.startswith('luci-i18n-'):
+                assert records[name]['V'] == records['luci-base']['V']
+    modules = []
+    for path, packages in owners.items():
+        if not path.endswith('.ko'):
+            continue
+        assert path.startswith('lib/modules/6.12.122/') and len(packages) == 1, (path,packages)
+        package, = packages
+        assert package.startswith('kmod-') and 'kernel='+kernel in records[package]['D'].split()
+        assert (root/path).is_file()
+        modules.append(path)
+    files = {str(f.relative_to(root)) for f in (root/'lib/modules').rglob('*.ko')}
+    assert files and files == set(modules)
+    if kind != 'official':
+        assert not any(OFFICIAL_ABI.split('~')[1].split('-')[0] in f.read_text()
+                       for f in (root/'etc/apk/repositories.d').glob('*.list'))
+    print(f'{kind}: {len(records)} packages, {len(modules)} uniquely owned modules, kernel={kernel}')
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('kind', choices=('official','source','native')); p.add_argument('root',type=Path)
+    p.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[3])
+    a = p.parse_args()
+    verify(a.repo, a.root, a.kind)
