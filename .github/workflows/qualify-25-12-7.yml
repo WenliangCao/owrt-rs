@@ -1,0 +1,43 @@
+name: qualify-25.12.7
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qualify-25-12-7.yml'
+      - 'packaging/kernel/**'
+      - 'tools/release/25.12.7/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qualify-25-12-7-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  driver-replay:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      OWRT_KERNEL_BASE: '25.12.7'
+      WED_INPUTS_ONLY: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+      - name: Install checked cargo fork into this ephemeral runner
+        run: sh tools/install_cargo.sh
+      - name: Prepare official patched Linux and mt76 (no device access)
+        run: packaging/kernel/wed/tests/integration/prepare.sh "$RUNNER_TEMP/pair"
+      - name: Replay C and Rust DMA, reset and hardware-start traces
+        run: |
+          linux=$RUNNER_TEMP/pair/linux
+          packaging/kernel/wed/tests/dma/run.sh "$linux"
+          packaging/kernel/wed/tests/reset/run.py "$linux"
+          packaging/kernel/wed/tests/hw/run.sh "$linux"
+      - name: Qualify primary WED-PPE-FE build input
+        run: |
+          linux=$RUNNER_TEMP/pair/linux
+          python3 packaging/kernel/wed/install.py --release 25.12.7 --linux "$linux" --mt76 "$RUNNER_TEMP/pair/mt76"
+          packaging/kernel/ppe/stage.sh "$linux"
+          packaging/kernel/fe/stage.sh "$linux"
