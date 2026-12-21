@@ -18,6 +18,11 @@ for args in (['-cp',dtb,node],['-t','i',dtb,'/reserved-memory','#address-cells',
              ['-t','s',dtb,node,'compatible','ramoops'],['-t','x',dtb,node,'reg','0',f'{phys:x}','0','100000'],
              ['-t','x',dtb,node,'console-size','80000'],['-t','x',dtb,node,'record-size','80000']):
     sp.run(['fdtput',*args],check=True)
+# Filogic normally receives a bootloader-supplied seed. Give this *private VM*
+# real, fresh entropy, not a constant and never from the owner or a device.
+# A generated DTB supplied via -dtb may not receive QEMU's auto-generated seed.
+# Do not display it, publish guest RAM, or alter the firmware/physical defaults.
+sp.run(['fdtput','-t','bx',dtb,'/chosen','rng-seed',*[f'{b:02x}' for b in os.urandom(64)]], check=True)
 ram=Path(name+'.ram')
 with ram.open('xb') as f:f.truncate(memory*1024*1024)
 # The CPIO itself also contains the observer. Searching *all* guest RAM would
@@ -25,7 +30,7 @@ with ram.open('xb') as f:f.truncate(memory*1024*1024)
 # console in DT, then look only within its explicit 1 MiB window.
 p=sp.Popen(q+['-machine','virt,memory-backend=mem','-object',f'memory-backend-file,id=mem,size={memory}M,mem-path={ram},share=on',
               '-dtb',dtb,'-kernel',name+'.Image','-initrd',name+'.cpio','-append',
-              'rdinit=/sbin/init printk.devkmsg=on loglevel=8 panic=1'])
+              'rdinit=/sbin/init random.trust_bootloader=on printk.devkmsg=on loglevel=8 panic=1'])
 region=b'';passed=False
 try:
     deadline=time.monotonic()+210

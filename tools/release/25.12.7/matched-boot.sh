@@ -7,6 +7,27 @@ mkdir -p observer/etc/rc.d
 # Consumer identical to the serial-observed guest; only the transport differs.
 sed 's,>/dev/console,>/dev/kmsg,' "$s/tools/release/25.12.7/guest-rc.sh" >observer/etc/rc.d/S99zz-qualify
 chmod 755 observer/etc/rc.d/S99zz-qualify
+# Only report names/wait channels from the isolated RAM guest. A slow control
+# must not prevent the independently matched candidate from being attempted.
+cat >observer/etc/rc.d/S00zz-qual-observe <<'BOOT'
+#!/bin/sh
+(
+    for wait in 15 35 65; do
+        sleep "$wait"
+        {
+            echo "OWRT-QUAL sampled processes"
+            for d in /proc/[0-9]*; do
+                [ -r "$d/comm" ] || continue
+                read -r name < "$d/comm"; read -r channel < "$d/wchan"
+                echo "OWRT-QUAL proc ${d##*/} $name $channel"
+            done
+        } >/dev/kmsg
+    done
+) </dev/null >/dev/null 2>&1 &
+exit 0
+BOOT
+chmod 755 observer/etc/rc.d/S00zz-qual-observe
+failed=0
 b=sysupgrade-xiaomi_mi-router-ax3000t
 imgs=("$t/stock.bin" "$t/old.bin" "$bin"); roots=("$t/stock" "$t/old" "$new"); labels=(stock-25.12.7 owrt-rs-v0.6.0 candidate)
 for idx in 0 1 2; do
@@ -21,6 +42,7 @@ for idx in 0 1 2; do
         (cd "$dir"; sudo find . -xdev -print0 | LC_ALL=C sort -z | sudo cpio --null --quiet -o -H newc --owner=0:0)
     done >"$name.cpio"
     sha256sum "$name.fit" "$name.Image"
-    python3 "$s/tools/release/25.12.7/product-vm.py" "$name"
+    python3 "$s/tools/release/25.12.7/product-vm.py" "$name" || failed=1
     rm -- "$name.cpio"
 done
+exit "$failed"
