@@ -12,6 +12,9 @@ import subprocess
 import sys
 import runpy
 
+if not __debug__:
+    raise SystemExit('package verification requires ordinary Python (no -O)')
+
 repo, root, elfs, work = map(lambda x: Path(x).resolve(), sys.argv[1:])
 # 'root' is the read-only, freshly unpacked *candidate* sysupgrade filesystem.
 # Never apply the old release as an overlay and never borrow .6 fallbacks.

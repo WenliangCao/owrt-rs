@@ -28,6 +28,9 @@ if not os.environ.get('HOST_NETWORK_NS'):
 output.mkdir()
 names = ['stock-25.12.7','owrt-rs-v0.6.0','candidate']
 shared = output/'ipc'; shared.mkdir(mode=0o755)
+# S10boot creates /var/run. Original ubusd creates the separately compiled
+# default socket directory even if -s supplies another socket. /var -> /tmp.
+(shared/'run').mkdir(mode=0o755)
 for root in rootlist:
     assert not (root/'tmp').is_symlink()
     (root/'tmp').mkdir(exist_ok=True,mode=0o755)
@@ -70,11 +73,11 @@ matrix=[]
 for server,root in zip(names,rootlist):
     socket=shared/'bus.sock'
     if socket.exists():socket.unlink()
-    daemon=sp.Popen(cmd(root,'/sbin/ubusd','-s','/tmp/bus.sock'),env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    daemon=sp.Popen(cmd(root,'/sbin/ubusd','-s','/tmp/bus.sock'),env=env,stdout=sp.DEVNULL,stderr=sp.PIPE)
     try:
         end=time.monotonic()+4
         while not socket.exists() and time.monotonic()<end:
-            if daemon.poll() is not None:raise ValueError(f'{server}: daemon exited')
+            if daemon.poll() is not None:raise ValueError((server,daemon.returncode,daemon.stderr.read()))
             time.sleep(.01)
         assert socket.is_socket(), server
         outputs=[]
@@ -117,3 +120,8 @@ receipt={'environment':'native ARM CI, private chroot/network/mount/PID namespac
          'ubus_matrix':matrix,'uci':bench}
 (output/'result.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
 print(f'{len(matrix)} real ubus endpoint pairs; {sum(len(b["samples"]) for b in bench)} normal CLI lookups')
+for row in bench:
+    m=row['median']
+    print(f"{row['image']} {row['sections']} UCI sections, n={len(row['samples'])}: "
+          f"{m['elapsed_ns']/1e6:.3f} ms elapsed, {m['cpu_us']:.0f} µs CPU, "
+          f"{m['launcher_inclusive_maxrss_kib']:.0f} KiB launcher-inclusive peak RSS")

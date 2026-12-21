@@ -8,6 +8,9 @@ import runpy
 import stat
 import sys
 
+if not __debug__:
+    raise SystemExit('package verification requires ordinary Python (no -O)')
+
 payload, root = map(Path, sys.argv[1:])
 read = runpy.run_path(str(Path(__file__).with_name('verify-root.py')))['read']
 _, owners = read(root)

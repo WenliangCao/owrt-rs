@@ -6,6 +6,9 @@ import csv
 from pathlib import Path
 import re
 
+if not __debug__:
+    raise SystemExit('package verification requires ordinary Python (no -O)')
+
 OFFICIAL_ABI = '6.12.122~d8fec27422a1f85c9ef6749beff86102-r1'
 EXTRA = {'ethtool', 'wpad-mbedtls', *('luci-i18n-'+n+'-zh-cn' for n in
          ('base','firewall','package-manager','attendedsysupgrade'))}
