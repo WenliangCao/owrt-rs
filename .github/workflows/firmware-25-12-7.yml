@@ -103,22 +103,11 @@ jobs:
         run: |
           test "${#PGO_SHA256}" -eq 64
           echo "$PGO_SHA256  $RUNNER_TEMP/pgo.profdata" | sha256sum --strict -c -
-      - name: Compile the complete native product (no shared PGO or target cache)
+      - name: Build the integrated firmware through its public make entry point
+        env:
+          OWRT_PGO_SHA256: ${{ needs.freeze-pgo-input.outputs.digest }}
         run: |
-          w="$RUNNER_TEMP"; export TOOLCHAIN
-          TOOLCHAIN=$(ls -d "$w"/build/rust/staging_dir/toolchain-aarch64_*_musl)
-          bash tools/release/programs.sh "$GITHUB_WORKSPACE" "$w/programs"
-          bash tools/release/dnsmasq-pgo.sh build use "$GITHUB_WORKSPACE" "$w/dnsmasq" "$w/pgo.profdata"
-          install -m755 "$w/dnsmasq/dnsmasq-rs" "$w/programs/elf/"
-          echo "$(sha256sum "$w/programs/elf/dnsmasq-rs" | cut -c1-64)  dnsmasq-rs  dnsmasq  pgo:$(sha256sum "$w/pgo.profdata" | cut -c1-64)" >>"$w/programs/build.txt"
-          cargo install -q wasm-bindgen-cli --version 0.2.130 --locked --root "$w/bindgen"
-      - name: Assemble verified native APK and read back the final sysupgrade
-        run: |
-          w="$RUNNER_TEMP"; t="$w/build/rust"
-          WASM_BINDGEN="$w/bindgen/bin/wasm-bindgen" bash tools/release/25.12.7/assemble.sh "$GITHUB_WORKSPACE" "$w/programs" "$t" "$w/assembly"
-          mkdir "$w/result"
-          cp "$w/assembly/"{*sysupgrade.bin,SHA256SUMS,owners.json,elf-dependencies.json} "$w/programs/build.txt" "$w/result/"
-          cp "$t"/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t.manifest "$w/result/source-root.manifest"
+          OWRT_25127_WORK="$RUNNER_TEMP" OWRT_PGO_PROFILE="$RUNNER_TEMP/pgo.profdata" make image VERSION=25.12.7
       - name: Compare stock, previous product and exact final image user entry points
         run: |
           w="$RUNNER_TEMP"
@@ -161,6 +150,8 @@ jobs:
           sha256sum "$a"/*sysupgrade.bin "$b"/*sysupgrade.bin | tee -a "$GITHUB_STEP_SUMMARY"
           diff -u "$a/source-root.manifest" "$b/source-root.manifest"
           diff -u "$a/owners.json" "$b/owners.json"
+          diff -u "$a/linux-scope.json" "$b/linux-scope.json"
+          cmp "$a/linux-5341-scope.tsv.gz" "$b/linux-5341-scope.tsv.gz"
           diff -u "$a/elf-dependencies.json" "$b/elf-dependencies.json"
           # External APK signatures need not be byte-identical; the actual
           # rootfs and whole sysupgrade do. Never substitute manifest equality.

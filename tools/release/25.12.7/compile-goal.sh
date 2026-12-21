@@ -16,4 +16,5 @@ if ! make -C "$work/rust" -j$(( $(nproc) + 1 )) "$goal" V=s >"$log" 2>&1; then
     tail -100 "$log" >&2
     exit 1
 fi
+cat "$work/prepared-tree.source" > "$work/completed-${goal//\//-}.sha"
 echo "$(date -u +%FT%TZ) PASS: $goal"

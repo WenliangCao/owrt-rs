@@ -117,6 +117,7 @@ if [[ $release == 25.12.7 && ${OWRT_PREPARE_ONLY:-0} == 1 ]]; then
     # The qualification workflow executes the same seven goals as separate
     # visible steps on this runner. Nothing can use another runner's tree.
     printf '%s\n' "$tree" > "$work/prepared-tree.path"
+    git -C "$src" rev-parse HEAD > "$work/prepared-tree.source"
     exit 0
 fi
 for goal in tools/install toolchain/install target/linux/compile package/kernel/mt76/compile \
