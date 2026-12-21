@@ -82,7 +82,8 @@ TOPDIR=$T sh "$T/scripts/sysupgrade-tar.sh" --board xiaomi_mi-router-ax3000t --k
 "$host/fwtool" -I base.meta "$sysupgrade"
 "$host/fwtool" -i final.meta "$sysupgrade"; cmp base.meta final.meta
 mkdir verify; tar -xf "$sysupgrade" -C verify "$B/CONTROL" "$B/kernel" "$B/root"
-cmp "base/$B/CONTROL" "verify/$B/CONTROL"; cmp "base/$B/kernel" "verify/$B/kernel"; cmp root.sq "verify/$B/root"
+cmp "base/$B/CONTROL" "verify/$B/CONTROL"; cmp "base/$B/kernel" "verify/$B/kernel"
+python3 "$S/tools/release/firmware-acceptance/root-member.py" root.sq "verify/$B/root" | tee root-member.json
 sudo "$host/unsquashfs4" -no-progress -d verify-root "verify/$B/root" >/dev/null
 python3 "$HERE/verify-root.py" native verify-root; python3 "$HERE/verify-overlay.py" payload verify-root
 bash "$HERE/read-elf-root.sh" verify-root elf-dependencies.json
