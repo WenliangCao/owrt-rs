@@ -34,7 +34,8 @@ def inside(root,name):
 def elf64(p):
     # The actual root has a root-only, zero-byte /lib/apk/db/lock. Its
     # length alone rules out even the four-byte ELF magic. Do not ignore
-    # PermissionError for non-empty files or grant the scanner root.
+    # PermissionError for non-empty files; the full scanner reads the
+    # extracted firmware via a private read-only mount.
     if p.stat().st_size==0:return None
     with p.open('rb') as f:h=f.read(20)
     if not h.startswith(b'\x7fELF'):return None
@@ -85,5 +86,10 @@ def check(root):
 
 if __name__=='__main__':
     counts,graph=check(Path(sys.argv[1]))
-    if len(sys.argv)>2:Path(sys.argv[2]).write_text(json.dumps({'counts':counts,'objects':graph},sort_keys=True,indent=2)+'\n')
+    if len(sys.argv)>2:
+        body=json.dumps({'counts':counts,'objects':graph},sort_keys=True,indent=2)+'\n'
+        if sys.argv[2]=='-':
+            sys.stdout.write(body)
+            raise SystemExit(0)
+        Path(sys.argv[2]).write_text(body)
     print(counts)

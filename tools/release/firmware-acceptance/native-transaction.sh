@@ -76,6 +76,6 @@ sudo env SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$host/mksquashfs4" "$w/stock" m
    -comp xz -Xpreset 9 -Xe -Xlc 0 -Xlp 2 -Xpb 2 -b 256k -no-xattrs -p '/dev/console c 600 0 0 5 1' -quiet -no-progress
 sudo "$host/unsquashfs4" -no-progress -d readback mixed.sq >/dev/null
 python3 "$s/tools/release/25.12.7/verify-overlay.py" payload readback | tee -a ownership.txt
-python3 "$s/tools/release/25.12.7/verify-elf.py" readback elf-dependencies.json
+bash "$s/tools/release/25.12.7/read-elf-root.sh" readback elf-dependencies.json
 printf '19 released ARM ELF, current init/LuCI/browser assets, complete current overlay transaction; not a current full candidate.\n' >>ownership.txt
 cat ownership.txt >>"$GITHUB_STEP_SUMMARY"

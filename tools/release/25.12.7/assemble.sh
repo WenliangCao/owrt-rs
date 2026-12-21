@@ -78,5 +78,5 @@ mkdir verify; tar -xf "$sysupgrade" -C verify "$B/CONTROL" "$B/kernel" "$B/root"
 cmp "base/$B/CONTROL" "verify/$B/CONTROL"; cmp "base/$B/kernel" "verify/$B/kernel"; cmp root.sq "verify/$B/root"
 sudo "$host/unsquashfs4" -no-progress -d verify-root "verify/$B/root" >/dev/null
 python3 "$HERE/verify-root.py" native verify-root; python3 "$HERE/verify-overlay.py" payload verify-root
-python3 "$HERE/verify-elf.py" verify-root elf-dependencies.json
+bash "$HERE/read-elf-root.sh" verify-root elf-dependencies.json
 sha256sum "$sysupgrade" root.sq native.apk > SHA256SUMS; cat SHA256SUMS
