@@ -48,6 +48,8 @@ def main(args):
                 (root/n).mkdir(exist_ok=True)
             run(['mount','-t','tmpfs','-o','mode=755,nosuid,noexec,size=1m','tmpfs',str(root/'dev')])
             os.mknod(root/'dev/null',stat.S_IFCHR|0o666,os.makedev(1,3))
+            # Original tar_print_member obtains regular tar padding from /dev/zero.
+            os.mknod(root/'dev/zero',stat.S_IFCHR|0o444,os.makedev(1,5))
             run(['mount','-t','tmpfs','-o','mode=755,nosuid,size=24m','tmpfs',str(root/'tmp')])
             # S10boot normally creates both before any service-management
             # or backup request; keep the genuine paths, not a fake lock.
@@ -55,7 +57,7 @@ def main(args):
             (root/'tmp/lock').chmod(0o1777)
             (root/'tmp/run').mkdir(mode=0o755)
             run(['mount','-t','proc','-o','ro,nosuid,nodev,noexec','proc',str(root/'proc')])
-            assert list((root/'dev').iterdir())==[root/'dev/null'] and not list((root/'sys').iterdir())
+            assert {v.name for v in (root/'dev').iterdir()}=={'null','zero'} and not list((root/'sys').iterdir())
             detected=execute(root,'/bin/sh','-c','. /lib/functions.sh; . /lib/upgrade/common.sh; rootfs_type').strip()
             assert detected==b'overlay',('expected an actual overlayfs, not a bypass of the RAM guard',detected)
             yield root
