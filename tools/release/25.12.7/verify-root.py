@@ -41,6 +41,15 @@ def read(root):
 
 def verify(repo, root, kind):
     records, owners = read(root)
+    # The release's official, public APK trust store must survive both the
+    # source build and the offline ownership transfer exactly. A temporary
+    # package signer never authorizes future updates on the target.
+    keydir = root/'etc/apk/keys'
+    assert not keydir.is_symlink() and keydir.is_dir()
+    keys = list(keydir.iterdir())
+    assert len(keys)==1 and keys[0].name=='openwrt-25.12.pem', keys
+    assert keys[0].is_file() and not keys[0].is_symlink()
+    assert hashlib.sha256(keys[0].read_bytes()).hexdigest()=='27d61d827d64ccf2f46dce5f52aec6279404d4a00686dafb22f52f3b4ee675f8'
     with (repo/'manifests/ax3000t-stock-openwrt-25.12.7/packages.tsv').open() as fp:
         stock = {r['package']:r['25.12.7'] for r in csv.DictReader(fp, delimiter='\t')}
     expected = set(stock)
