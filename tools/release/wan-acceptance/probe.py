@@ -4,6 +4,7 @@
 import hashlib
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import signal
@@ -148,6 +149,7 @@ with socket.create_server(('192.0.2.1',18080)) as s:
     fw=guest('/sbin/fw4','print',timeout=15)
     assert b'table inet fw4' in fw and b'owwan0' in fw
     sample['fw4_rules_bytes']=len(fw); sample['dhcp_acknowledgements']=ack_count()
+    sample['https']=runpy.run_path(str(Path(__file__).with_name('https.py')))['check'](root,label,base,env,start,wait)
     sample['ok']=True
 finally:
     for p in reversed(children):
@@ -161,6 +163,6 @@ finally:
     (dest/'wan-result.json').write_text(json.dumps(sample,indent=2)+'\n')
     print(json.dumps(sample,sort_keys=True),flush=True)
     if not sample.get('ok'):
-        for name in ('netifd','ubusd','dhcp','tcp'):
+        for name in ('netifd','ubusd','dhcp','tcp','uhttpd-https'):
             f=dest/(name+'.log')
             if f.exists():print(name, f.read_text(errors='replace')[-900:],flush=True)
