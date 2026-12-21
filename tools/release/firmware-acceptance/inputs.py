@@ -8,7 +8,7 @@ if not all(re.fullmatch(r'[0-9a-f]{40}',arg) for arg in (sha,head)):raise ValueE
 sp.run(['git','merge-base','--is-ancestor',sha,head],check=True)
 changed=sp.check_output(['git','diff','--name-only','-z',sha,head]).decode().split('\0')
 exact={'.github/workflows/compare-25-12-7.yml','.github/workflows/wan-25-12-7.yml',
-       '.github/workflows/arm-control-25-12-7.yml','.github/workflows/requalify-25-12-7.yml',
+       '.github/workflows/stage-25-12-7.yml','.github/workflows/arm-control-25-12-7.yml','.github/workflows/requalify-25-12-7.yml',
        'tools/release/25.12.7/comparison-request','tools/release/25.12.7/matched-boot.sh',
        'tools/release/25.12.7/product-check.py',
        'packaging/kernel/ppe/tests/linux/cases.c','docs/releases/openwrt-25.12.7-audit.md'}

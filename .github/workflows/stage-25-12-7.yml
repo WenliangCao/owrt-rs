@@ -1,0 +1,30 @@
+name: native-stage-controls-25.12.7
+on:
+  push:
+    branches: ['migration/25.12.7-ax3000t']
+    paths: ['tools/release/firmware-acceptance/stage-control.sh', '.github/workflows/stage-25-12-7.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-init-and-luci-converters:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl,wasm32-unknown-unknown
+      - run: sh tools/install_cargo.sh
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get install -y --no-install-recommends squashfs-tools
+      - name: Run both release staging executables on a real pinned .7 ROM and freshly built ARM/Wasm inputs
+        run: bash tools/release/firmware-acceptance/stage-control.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/stage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: stage-control-${{ github.sha }}
+          path: ${{ runner.temp }}/stage/stage-receipt.txt
+          retention-days: 7
