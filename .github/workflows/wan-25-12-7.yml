@@ -9,24 +9,29 @@ permissions:
 jobs:
   ordinary-wan:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 12
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
-        product: [stock-25.12.7, owrt-rs-v0.6.0, candidate-https-on-stock]
+        product: [stock-25.12.7, owrt-rs-v0.6.0, candidate-https-on-stock, candidate-native-wan-on-stock]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        if: matrix.product == 'candidate-https-on-stock'
+        if: startsWith(matrix.product, 'candidate-')
         with:
           toolchain: '1.100.1'
           targets: aarch64-unknown-linux-musl
       - run: sh tools/install_cargo.sh
-        if: matrix.product == 'candidate-https-on-stock'
-      - run: bash tools/release/wan-acceptance/build-https.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/https-programs"
-        if: matrix.product == 'candidate-https-on-stock'
+        if: startsWith(matrix.product, 'candidate-')
+      - run: |
+          scope=https
+          if [[ $PRODUCT == candidate-native-wan-on-stock ]]; then scope=wan; fi
+          bash tools/release/wan-acceptance/build-https.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/https-programs" "$scope"
+        env:
+          PRODUCT: ${{ matrix.product }}
+        if: startsWith(matrix.product, 'candidate-')
       - run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends dnsmasq-base iproute2 squashfs-tools
@@ -50,12 +55,15 @@ jobs:
           if [[ $PRODUCT == candidate-https-on-stock ]]; then
               sudo install -m755 "$w/https-programs/httpd-rs" control-root/usr/sbin/uhttpd
               sudo install -m755 "$w/https-programs/uclient-fetch" control-root/bin/uclient-fetch
+          elif [[ $PRODUCT == candidate-native-wan-on-stock ]]; then
+              sudo python3 "$GITHUB_WORKSPACE/tools/release/wan-acceptance/native-stack.py" "$w/control-root" "$w/https-programs" | tee "$w/native-stack.json"
           fi
           bash "$GITHUB_WORKSPACE/tools/release/wan-acceptance/run.sh" "$w/control-root" "$w/wan" "$PRODUCT"
       - name: Export only the measured receipt and service logs from this private fixture
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/receipt"
+          if [[ -f $RUNNER_TEMP/native-stack.json ]]; then cp "$RUNNER_TEMP/native-stack.json" "$RUNNER_TEMP/receipt/"; fi
           if sudo test -d "$RUNNER_TEMP/wan"; then
             sudo find "$RUNNER_TEMP/wan" -maxdepth 1 -type f \( -name 'wan-result.json' -o -name '*.log' \) \
               -exec cp '{}' "$RUNNER_TEMP/receipt/" \;

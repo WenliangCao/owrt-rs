@@ -12,7 +12,7 @@ import subprocess as sp
 
 def check(root, label, base, env, start, wait):
     # The entire public bundle should match the release, not just its name.
-    expected=('acbad743c331359fb1a5093606bc44088b4127b2b0d827cdd2f61fb5db4d3889',118) if label in ('stock-25.12.7','candidate','candidate-https-on-stock') else ('5a88c31547f4676417351019576c7e8eaf8f724ff21105a9ee586ffa83866c88',121)
+    expected=('acbad743c331359fb1a5093606bc44088b4127b2b0d827cdd2f61fb5db4d3889',118) if label in ('stock-25.12.7','candidate','candidate-https-on-stock','candidate-native-wan-on-stock') else ('5a88c31547f4676417351019576c7e8eaf8f724ff21105a9ee586ffa83866c88',121)
     trust=root/'etc/ssl/certs/ca-certificates.crt'
     bundle=trust.read_bytes()
     certs=re.findall(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',bundle.decode('ascii'),re.S)
