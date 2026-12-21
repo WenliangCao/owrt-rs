@@ -162,10 +162,16 @@ for round in range(6):
 for idx,name in enumerate(znames):
     times=[x['elapsed_ns'] for x in zrows if x['reader']==name]
     print(f'{name} libz: n={len(times)}, 16 MiB decoded per sample, median {statistics.median(times)/1e6:.3f} ms; ARM runner, not Cortex-A53')
+# Honest four-product comparison only: a quick two-binary substitute does
+# not supply a meaningful candidate DNS executable or product denominator.
+dns_resources = None
+if os.environ.get('PREVIOUS_KIND')=='full-product' and len(rootlist)==4:
+    loader=Path(__file__).resolve().parents[1]/'firmware-acceptance/dns-resources.py'
+    dns_resources=runpy.run_path(str(loader))['measure'](names,rootlist,shared,env,chroot)
 receipt={'environment':'native ARM CI, private chroot/network/mount/PID namespaces; not AX3000T and not full-system boot',
          'candidate':os.environ['CANDIDATE_KIND'], 'cpu':platform.uname().machine, 'timing':'includes chroot, launch, wait loop; compare within this run only',
          'binaries':{name:{p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in ('sbin/uci','sbin/ubusd','bin/ubus')} for name,root in zip(names,rootlist)},
-         'ubus_matrix':matrix,'ubusd_resource_measurement':resources,'uci':bench,'dns_reload':dns_rows,'libz_cross_read':zrows}
+         'ubus_matrix':matrix,'ubusd_resource_measurement':resources,'uci':bench,'dns_reload':dns_rows,'dns_resource_measurement':dns_resources,'libz_cross_read':zrows}
 (output/'result.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
 print(f'{len(matrix)} real ubus endpoint pairs; {sum(len(b["samples"]) for b in bench)} normal CLI lookups')
 for row in bench:

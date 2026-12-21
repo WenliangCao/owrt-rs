@@ -65,6 +65,18 @@ jobs:
           # The scenario directory stays 0700/root and includes its private
           # test-only web material. Export ONLY the public result, not the dir.
           sudo install -m644 "$w/wan-main/wan-result.json" "$w/exact-main-runtime.json"
+      - name: Compare ordinary private DNS queries on installed stock and exact pre-migration daemons
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP";cd "$w"
+          name=openwrt-25.12.7-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin
+          curl -fsSL --retry 3 "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/$name" -o dns-stock.bin
+          echo '1d09340f9311d2b689733c04cb917d8e4934a4ff0dc40f24ed99f4a6e9d30f1a  dns-stock.bin' | sha256sum --strict -c -
+          tar -xOf dns-stock.bin sysupgrade-xiaomi_mi-router-ax3000t/root >dns-stock.sq
+          sudo unsquashfs -no-progress -d dns-stock dns-stock.sq >/dev/null
+          sudo env HOST_NETWORK_NS="$(readlink /proc/self/ns/net)" unshare --mount --propagation private --net --pid --ipc --fork --mount-proc -- \
+            python3 "$GITHUB_WORKSPACE/tools/release/firmware-acceptance/dns-resources.py" "$w/dns-stock" "$w/pre-migration-main" "$w/dns-measure"
+          sudo install -m644 "$w/dns-measure/dns-results.json" "$w/dns-control-results.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -74,6 +86,7 @@ jobs:
             ${{ runner.temp }}/matched/config-reload.json
             ${{ runner.temp }}/matched/pre-migration-main-matched.log
             ${{ runner.temp }}/exact-main-runtime.json
+            ${{ runner.temp }}/dns-control-results.json
           retention-days: 30
           if-no-files-found: warn
 
