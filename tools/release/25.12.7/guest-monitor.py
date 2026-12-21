@@ -11,7 +11,7 @@ name, = sys.argv[1:]
 if name not in ('stock-25.12.7','owrt-rs-v0.6.0','candidate'): raise SystemExit('unknown fixture')
 cmd=['qemu-system-aarch64','-M','virt,accel=tcg','-cpu','cortex-a53','-smp','2','-m','512M',
      '-nodefaults','-display','none','-monitor','none','-serial','stdio','-nic','none','-no-reboot',
-     '-kernel','Image','-initrd',name+'.cpio.gz','-append',
+     '-kernel','Image','-initrd',name+'.cpio','-append',
      'console=ttyAMA0 earlycon=pl011,0x9000000 rdinit=/sbin/init panic=-1']
 log=Path(name+'.log')
 p=sp.Popen(cmd,stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.STDOUT)
@@ -33,4 +33,9 @@ finally:
     p.terminate()
     try: p.wait(timeout=4)
     except sp.TimeoutExpired:p.kill();p.wait()
-    if log.exists(): print(log.read_text(errors='replace')[-3500:])
+    if log.exists():
+        lines=log.read_text(errors='replace').splitlines()
+        for line in lines:
+            if any(k in line.lower() for k in ('initramfs','initrd','rootfs','/sbin/init','kernel command line','failed to execute','owrt-qual')):
+                print(line)
+        print('\n'.join(lines[-42:]))
