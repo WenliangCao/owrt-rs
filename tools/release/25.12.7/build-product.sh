@@ -50,6 +50,7 @@ bash "$here/assemble.sh" "$s" "$w/programs" "$tree" "$w/assembly"
 mkdir -m 755 "$w/result"
 cp "$w/assembly/"{*sysupgrade.bin,SHA256SUMS,owners.json,elf-dependencies.json} "$w/programs/build.txt" "$w/result/"
 cp "$tree"/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t.manifest "$w/result/source-root.manifest"
+cp "$w/build/original-luci-packages.log" "$w/result/original-luci-packages.sha256"
 kernels=( "$tree"/build_dir/target-aarch64_*/linux-mediatek_filogic/linux-6.12.122 )
 test "${#kernels[@]}" = 1
 python3 "$here/kernel-scope.py" "${kernels[0]}" "$s/manifests/ax3000t-stock-openwrt-25.12.7/linux.tsv.gz" "$w/scope"

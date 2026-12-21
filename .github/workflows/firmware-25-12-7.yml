@@ -169,6 +169,7 @@ jobs:
           a=images/native-image-${{ github.sha }}-a; b=images/native-image-${{ github.sha }}-b
           sha256sum "$a"/*sysupgrade.bin "$b"/*sysupgrade.bin | tee -a "$GITHUB_STEP_SUMMARY"
           diff -u "$a/source-root.manifest" "$b/source-root.manifest"
+          diff -u "$a/original-luci-packages.sha256" "$b/original-luci-packages.sha256"
           diff -u "$a/owners.json" "$b/owners.json"
           diff -u "$a/linux-scope.json" "$b/linux-scope.json"
           cmp "$a/linux-5341-scope.tsv.gz" "$b/linux-5341-scope.tsv.gz"
