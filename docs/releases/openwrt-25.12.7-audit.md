@@ -1,0 +1,57 @@
+# AX3000T · OpenWrt 25.12.7 迁移与验收账本
+
+**这是候选版，不是发布公告。** 范围是原厂分区的 Xiaomi AX3000T / MT7981B；不访问或刷写路由器。仓库已有 v0.6.0 真机记录来自 25.12.6，不是本候选的运行记录。
+
+## 复现输入
+
+| 输入 | 25.12.6 / 旧版 | 25.12.7 / 新版 |
+|---|---|---|
+| OpenWrt 发布标签（剥离 tag 后） | `64900e756efa667774214f9c6b17c113222e01f7` | `9b2171e9c4934faed2e074f9075c26686b55b505` |
+| 目标内核与无线 backports | Linux 6.12.112；6.18.55 | Linux 6.12.122；6.18.67 |
+| 根文件系统 | 159 个正式包 | 159 个正式包；112 个版本变化，54 项依赖声明变化 |
+| 官方 sysupgrade / FIT / SquashFS (B) | 9,410,848 / 4,351,800 / 5,054,464 | 9,462,048 / 4,369,736 / 5,080,064 |
+| 官方 sysupgrade SHA-256 | `286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043` | `1d09340f9311d2b689733c04cb917d8e4934a4ff0dc40f24ed99f4a6e9d30f1a` |
+
+分支基于 `1f4266b270a38d71bd28ef2a438f5fc5514404e8`。同时保留两个尺度：上表是官方 C 对照；项目此前**已发布**的 v0.6.0 镜像为 18,667,808 B（FIT 4,374,316；SquashFS 14,284,800），SHA-256 `3cfca10ee024f20bf0df16afa7722fe8f3f0ff33a25bdf97e79985e64d47b99c`。v0.6.0 与迁移前最新 main 不是同一个源码提交，不能把两者测量差额归因于本 PR。
+
+[输入账本](../../manifests/ax3000t-stock-openwrt-25.12.7)：`source.tsv` 以完整 Git blob 和路径覆盖 OpenWrt 1,353 项变化（不折叠重命名）；`linux.tsv.gz` 比较两份正式 tar 的文件内容、链接及模式，5,341 项；`backports.tsv` 2,879→2,881 文件，221 个路径变化；`projects.tsv.gz` 覆盖五个 feed 的全部路径变化（439/1,364/22/2/0）及 odhcpd、libubox、uhttpd、ucode，共 1,882 项。`packages.tsv` 是完整包清单，不是部分 release notes。`dnsmasq-patched.tsv` 是应用各版 OpenWrt 补丁后，真实 2.93 源树的 13 个不同源文件。`firmware.tsv` 记录两个官方根中全部 7 个无线/卸载/监管数据文件的字节数和双 SHA。**列出路径并不等于给每行代码的功能作了证明。**
+
+生成和检查的入口位于 [qualification](../../tools/release/25.12.7)。`inventory.py` 拒绝非官方数据库；`source-ledger.py {linux,backports,projects} INPUT LEDGER --check` 复查快照，对 git 项目使用完整 SHA，对 tar 包先核验原始 SHA 再逐成员比较。五个 feed 的 SHA 同时受正式 `feeds.conf.default` 和源码构建脚本约束，不跟踪浮动分支。25.12.7 发行标识 `r33553-be3d18fc70`、epoch `1797698925` 与 tag SHA 不是同一标识。
+
+## 原版同步与依赖闭包
+
+从新发行树重新构建，不把已发布项目镜像解包覆盖到新根。保留产品的差异：完整 `wpad-mbedtls` 替代 `wpad-basic-mbedtls`，另选 ethtool 和四个既有简体中文翻译。预期形成 164 个原版包，加 1 个记录实际文件所有权的项目包。内核包由构建自动生成，不是可选 Kconfig 符号。核验器检查完整包集合、同名原包版本、wpad/hostapd 配对、各语言包对应的 LuCI 版本、模块唯一所有者和准确的 kernel ABI。官方 .7 根实际为 55 个 .ko 且全部由匹配 ABI 的原生 kmod 所有；定制内核不得混装官方 ABI 的模块。
+
+主要变化包括 BusyBox 1.37.0-r6→r8、Dropbear 2025.89-r3→2026.95-r2、wpad/hostapd 同上游提交 r6→r11、dnsmasq 2.93-r1→r6、libubox/ucode/odhcpd/owut 的新源码版本、iw 依赖的内核无线栈和 6.12.122 内核模块。主产品继续使用 Rust 守护程序，保留的原生文件必须来自同一 .7 构建。真实的两个官方镜像里，7 个已装硬件/监管文件每个都逐字节相同，即使 linux-firmware 的来源已变为 20261019-r3；不要把来源更新写成 MT7981 固件内容升级，更不能写成无线性能提升。
+
+对压缩前后读回的文件还检查用户态 ELF 图：这是从 ELF program headers 读取解释器、DT_NEEDED 及库搜索路径，即便发布时移除了 section headers 也能工作；绝对符号链接只按固件根解析。正式 .7 根含 106 个不重复的 AArch64 可执行/动态对象，57 个带解释器，370 条直接 NEEDED 引用均可解析；已发布 v0.6.0 为 128 / 58 / 372。该静态检查不能独立证明导出符号语义或 IPC；候选数值待完整镜像验收。新的验收还会从实际 FIT 提取 DTB 与官方文件精确匹配；不以文件名或 hash 格式代替实际数据。
+
+## Rust 组件的取舍
+
+| 组件 | 校对后的决策 |
+|---|---|
+| WED | 两个实际 patched Linux + mt76 树对照；重做 WED/FE 挂接补丁以遵守 .7 的 NAPI/注册次序。修正已分配接收 ring 的复位范围、v3 成对描述符、v2 保留缓冲寄存器、仅 RX1 配置下 WDMA 的 TX0 分配/错误传播。既有 Rust 失败回滚和所有者清理保留。不是调小 ring 换取未经测量的「加速」。|
+| PPE | 上游两个关键更新：清除未更新的子项而非父项；冲突时只清除指定硬件槽。Rust 的子项按实际槽和已记录所有者清除（`flow.rs`），不照搬 C 链表算法。重新锁定 stock/WED 下 TC 输入、C 兼容中间产物；正式构建中 .ko 必须来自同一个 kernel ABI。|
+| Frame Engine / mt76 / mac80211 | .7 把 NAPI 加入提前到 netdev 注册前，并在失败时配对撤销；Rust 保留已有次序。新 mt7915 0300 是真正的 WLAN 驱动状态变更：迁移站点改变接收 WTBL 选择，移除或失败时恢复旧条目。它属于未重写的 mt76，走完整新 patchset；不能用补丁成功套用证明漫游。AX3000T 实际 DTB 的两个官方提取结果相同，不能由此推出驱动行为不变。|
+| init / netifd / 无线 | 去掉空旧 bridge 的 ifname 时要保留显式 device。重新固定 59 个脚本中变化的 2 个，拒绝脚本名相同但内容漂移。在 .7 份无线设备 JSON、mac80211 驱动脚本和 ucode helper 必须成套匹配；不混合接受 .6 与 .7 指纹。AX3000T 路径按实际 sysfs 的 macaddress 定位 PHY、区分显式 0 dBm 与 auto、跳过未变的天线设置，对固定频率和 40 MHz 模式遵循新接口。别的硬件上的 EHT/6 GHz 先交给完整新原版 handler，不能一半 Rust、一半脚本地调无线电。|
+| procd / ubus / rpcd / logd | 对齐原版内核事件来源与完整消息边界、传递 hotplug 环境的类型/名称及 ASYNC 控制，保留父进程合法环境。libubox 的具名 blob 变更在 Rust 中已有 extended 标志判断；不另造 ABI。ubus、rpcd、logd 没有因源码清单就修改其协议；应由真正的 C/Rust 服务交叉发包验证。|
+| uhttpd / CGI / LuCI | 与原版 `-W`、服务初始化参数配套，同时保留全局限制；活动的不同客户端不会因首个限流者永久饥饿。解析标准 chunk 扩展。JSON-RPC list 先整体验证最多 512 个对象路径，重复路径先后顺序不变、只查一次，输出字节/条数限制另算。LuCI 使用新的发行资源版本与对应数据，原版页面与翻译继续来自同一 feed；页面能加载不代表板上 LuCI 快取与配置回滚已验证。|
+| DNS / DHCPv4 | 旧 Rust 租约通知原样读取 option 12；.7 的原版使用已校验名称、优先 option 81，固定名称场景保留原域，否则取短名。Rust 改用同一决策。主机名规则只在完整标签处匹配，显式通配除外。旧 C 的 SIGHUP 遍历可重用 nameblock 与 Rust 的独立配置世代/索引不是同一结构；不照搬链表，不宣称同等性能。TFTP 的缓存补丁消除全局上次 transfer 指针；Rust 读取使用活动 transfer 的文件和偏移。此处比较不是对完整转发、DNSSEC、TFTP 功能的笼统覆盖。|
+| odhcpd / odhcp6c / udhcpc | odhcpd 的 NA/PD 子项在 Rust 已按父类型、长度区分，路由与租约生命周期不套用 C 链表。NDP/relay/hybrid、odhcpd DHCPv4、reconfigure 在现有 Rust 配置边界未实现或不宣告；.7 的这些修复由原版实现提供，不能宣称原生等价。BusyBox DHCP 头部和 Rust 先检查长度的 Packet 读取没有同一指针路径。WAN DHCP 两个事件脚本继续与实际首行、参数和 ubus 契约配对。|
+| 其余已有实现 | uclient 的读窗口已是 16 KiB；按原版更新底层 TLS 库，不据此宣称性能有提升。UCI/validate、fw4、fstools、fwtool、ujail、entropy、system/init、reload-config、platform 继续原有业务路径，其原版依赖/备份来自同一新根。这里不是声明它们均已完成真机测试，也不因更换上游发布号而重写未变接口。|
+
+## 建议复查的入口与实际证据
+
+1. [只读权限的原生 ARM 驱动验收](https://github.com/WenliangCao/owrt-rs/actions/runs/50801872666/job/156777761598)：71 次 C/Rust DMA 状态转换、437 个 MMIO 事件、185,540,608 个描述符字节、4,687 个失败场景、256 轮 RX 复位；1,087 组停机/复位、1,029 组槽位、288 种启动输入/918,680 个事件。四套 WED×PPE/FE 源码预映像另行独立检查。软件 trace 不会测得 DMA 总线、真实 IRQ、尾延迟或掉电恢复。
+2. [ARM 真实进程比较](https://github.com/WenliangCao/owrt-rs/actions/runs/50805800968/job/156791235365)，`b97a99b9`：正式 .7 根、正式 v0.6.0 根和「仅替换两个程序的 .7 根」三者交叉，9/9 组 ubus 客户端/服务端通过；108 次 UCI 命令查得相同的预期值。平衡六种执行顺序，每组 n=18，中位如下。这里的候选**不是完整新固件**，包含 chroot 和进程启动，不是板上微基准，也不是升级因果证据。
+
+   | UCI 配置段数 | .7 原版 | v0.6.0 | 两程序候选 |
+   |---|---:|---:|---:|
+   | 128，墙钟 ms / CPU µs | 1.358 / 1179 | 1.056 / 873 | 1.056 / 897 |
+   | 1,024，墙钟 ms / CPU µs | 4.166 / 4018 | 2.659 / 2524 | 1.853 / 1703 |
+
+   最大 RSS 含启动器，三者分别显示同一数值（13,588 / 13,844 KiB），**不**可用来比较守护进程内存。仅这一组测量，不选「最快」实现。后续对照另外从迁移前 main 的精确提交 1f4266b2 独立编译 UCI/ubusd，在 v0.6.0 根副本中测试并记录各 ELF 的 SHA；不冒充迁移前 main 的完整成品。
+3. [完整源码构建配置](../../.github/workflows/firmware-25-12-7.yml)：两个相互独立的干净 ARM runner 循序构建，必须是同一 head、同一 epoch，重建所有原版包及 Rust/Wasm/PGO 产品，使用真实 APK 安装、更换所有权并回读打包的 sysupgrade。独立比较内核/包清单、所有者和整个最终镜像字节，不能用文件名或单次编译代替。发布工作流和已发布 .6 标签不动；本流程不签发正式发行物、不上传发布、不自动合并。改变 `tools/release/25.12.7/qualification-run` 只意味着重新触发门槛，不是通过证据。
+4. 新版 VM 试验使用独立的正式 .7 armsr 通用 ARM64 kernel，完整的各自用户态加一个末尾的 rc.d 观察脚本，测试归档**排除 Filogic .ko**（两个不同目标的模块 ABI 不可互换）；启动 /sbin/init，核对 PID 1，读 UCI，并调用真实 system/service/network 对象。无网卡、无硬盘，更没有 Filogic 外设；旧/新根均用同一通用 kernel 不代表通过可写 UBI、配置迁移或 AX3000T 启动。第一次使用未压缩 cpio 已实证通用内核执行 /sbin/init；若误把 Filogic .ko 放入通用内核，连官方 .7 根的 cfg80211 都会卡死。测试工具层修正后，仍要以新的 CI 日志核实晚期启动。
+
+**发布门槛仍须逐项取证。** 本账本不代填最终镜像 SHA、字节复现、完整候选的服务/重启结果、同板吞吐、尾延迟、CPU/RSS、长稳或性能改进。虚拟机卡住必须报告在何阶段，不把临时改变的测试环境描述成板上缺陷。真机只供设备拥有者另行决定：先备份并确认可恢复，再在非日用环境以同板/同配置、固定温度和 S4 状态测试 2.4/5 GHz 关联/漫游、DHCP/DNS/规则重载、断链/重连、同端口有线与 Wi-Fi 流量、PPE/WED 计数和资源峰值；用原版、迁移前 main、候选记录原始数据和样本数。没有授权不执行这些步骤。

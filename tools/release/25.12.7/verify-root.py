@@ -3,6 +3,7 @@
 """Fail closed at the product boundary, not just at a kernel or crate build."""
 import argparse
 import csv
+import hashlib
 from pathlib import Path
 import re
 
@@ -64,6 +65,12 @@ def verify(repo, root, kind):
         for name in EXTRA:
             if name.startswith('luci-i18n-'):
                 assert records[name]['V'] == records['luci-base']['V']
+    with (repo/'manifests/ax3000t-stock-openwrt-25.12.7/firmware.tsv').open() as fp:
+        firmware = {r['installed_path']:r['new_sha256'] for r in csv.DictReader(fp, delimiter='\t')}
+    actual = {str(f.relative_to(root)) for f in (root/'lib/firmware').rglob('*') if f.is_file()}
+    assert actual == firmware.keys(), (actual ^ firmware.keys())
+    for path, digest in firmware.items():
+        assert hashlib.sha256((root/path).read_bytes()).hexdigest() == digest, path
     modules = []
     for path, packages in owners.items():
         if not path.endswith('.ko'):
@@ -78,7 +85,7 @@ def verify(repo, root, kind):
     if kind != 'official':
         assert not any(OFFICIAL_ABI.split('~')[1].split('-')[0] in f.read_text()
                        for f in (root/'etc/apk/repositories.d').glob('*.list'))
-    print(f'{kind}: {len(records)} packages, {len(modules)} uniquely owned modules, kernel={kernel}')
+    print(f'{kind}: {len(records)} packages, {len(modules)} uniquely owned modules, {len(firmware)} firmware/regulatory files, kernel={kernel}')
 
 
 if __name__ == '__main__':

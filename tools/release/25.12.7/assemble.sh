@@ -19,6 +19,10 @@ host=$T/staging_dir/host/bin
 "$host/fwtool" -i base.meta "${images[0]}"
 # No device nodes are needed for composition; /dev/console is produced by
 # mksquashfs' pseudo-file rule at the original major/minor.
+# The two stock AX3000T DTBs agree byte-for-byte; the Rust drivers must not
+# silently change MT7981 register maps, interrupts or the partition layout.
+dumpimage -T flat_dt -p 1 -o extracted-board.dtb "base/$B/kernel"
+echo 'adcd474fcad52f62b210e87bcbc97b6f6486810d1807e7728fca6c247989faf0  extracted-board.dtb' | sha256sum --check
 mkdir program-input
 sudo "$host/unsquashfs4" -no-progress -d source-root base/"$B"/root >/dev/null
 python3 "$HERE/verify-root.py" source source-root
@@ -77,4 +81,5 @@ mkdir verify; tar -xf "$sysupgrade" -C verify "$B/CONTROL" "$B/kernel" "$B/root"
 cmp "base/$B/CONTROL" "verify/$B/CONTROL"; cmp "base/$B/kernel" "verify/$B/kernel"; cmp root.sq "verify/$B/root"
 sudo "$host/unsquashfs4" -no-progress -d verify-root "verify/$B/root" >/dev/null
 python3 "$HERE/verify-root.py" native verify-root; python3 "$HERE/verify-overlay.py" payload verify-root
+python3 "$HERE/verify-elf.py" verify-root elf-dependencies.json
 sha256sum "$sysupgrade" root.sq native.apk > SHA256SUMS; cat SHA256SUMS
