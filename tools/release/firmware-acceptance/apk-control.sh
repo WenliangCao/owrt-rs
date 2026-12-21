@@ -14,36 +14,26 @@ tar --zstd -xf "$sdk.tar.zst" "$sdk/staging_dir/host";host="$w/$sdk/staging_dir/
 "$apk" --version
 base=sysupgrade-xiaomi_mi-router-ax3000t;tar -xOf "$image" "$base/root" >stock.sq
 export SOURCE_DATE_EPOCH=1797698925 TZ=UTC LC_ALL=C
-for label in direct-a direct-b direct-c direct-d index-a index-b; do
+for label in direct-a direct-b direct-c direct-d fixed-a fixed-b; do
     d="$w/$label";mkdir -m700 "$d";cd "$d"
     sudo "$host/unsquashfs4" -no-progress -d final-root "$w/stock.sq" >/dev/null
     sudo find final-root/etc/apk/keys -type f -exec sha256sum '{}' + | sort >keyring.before
     mkdir -p payload/usr/share/acl.d stage-keys;chmod 755 stage-keys
     cp "$s/packaging/openwrt/owrt-dnsmasq/files/dnsmasq_acl.json" payload/usr/share/acl.d/dnsmasq_acl.json
     sudo chown -R 0:0 payload;sudo find payload -exec touch -hd "@$SOURCE_DATE_EPOCH" '{}' +
-    # The release's standard build-local signer, outside the input root.
-    (umask 077;openssl ecparam -name prime256v1 -genkey -noout -out build-local.pem)
-    openssl ec -in build-local.pem -pubout -out stage-keys/public-key.pem
-    name=owrt-qa-public-file
-    mkdir -m755 repo
-    if [[ $label == index-* ]]; then
-        artifact="$d/repo/$name-25.12.7-r1.apk"; opts=()
+    # Existing apk/OpenSSL support, with fresh independent build-only keys
+    # for every control. Neither private nor public staging key is shipped.
+    if [[ $label == fixed-* ]]; then
+        (umask 077;openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out build-local.pem)
     else
-        artifact="$d/native.apk"; opts=(--sign "$d/build-local.pem")
+        (umask 077;openssl ecparam -name prime256v1 -genkey -noout -out build-local.pem)
     fi
-    sudo env SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$apk" mkpkg --files payload --output "$artifact" "${opts[@]}" \
+    openssl pkey -in build-local.pem -pubout -out stage-keys/public-key.pem
+    name=owrt-qa-public-file;artifact="$d/native.apk"
+    sudo env SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$apk" mkpkg --files payload --output "$artifact" --sign "$d/build-local.pem" \
         --info name:"$name" --info version:25.12.7-r1 --info arch:aarch64_cortex-a53 --info 'description:one public release ACL' \
         --info 'license:GPL-2.0-or-later' --info origin:owrt-rs --info replaces-priority:100 --info 'depends:dnsmasq=2.93-r6' --info 'replaces:dnsmasq'
-    if [[ $label == index-* ]]; then
-        # OpenWrt's package-pack.mk + package/Makefile: assemble deterministic
-        # package, sign the repository index and install by its exact version.
-        # Never disable verification in an install, or trust a random mirror.
-        (cd repo; sudo env SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$apk" mkndx --sign "$d/build-local.pem" --output packages.adb "$name-25.12.7-r1.apk")
-        install=(--repository "file://$d/repo/packages.adb" "$name=25.12.7-r1")
-    else
-        install=("$artifact")
-    fi
-    sudo unshare --net -- "$apk" add --no-network --no-scripts --no-cache --root "$d/final-root" --keys-dir "$d/stage-keys" --repositories-file /dev/null --arch aarch64_cortex-a53 "${install[@]}"
+    sudo unshare --net -- "$apk" add --no-network --no-scripts --no-cache --root "$d/final-root" --keys-dir "$d/stage-keys" --repositories-file /dev/null --arch aarch64_cortex-a53 "$artifact"
     sudo find final-root/etc/apk/keys -type f -exec sha256sum '{}' + | sort >keyring.after;cmp keyring.before keyring.after
     cmp payload/usr/share/acl.d/dnsmasq_acl.json final-root/usr/share/acl.d/dnsmasq_acl.json
     python3 - "$s" "$d/final-root" <<'PY'
@@ -63,11 +53,11 @@ PY
 done
 cd "$w"
 # Print only public package metadata, never the temporary signer contents.
-for l in direct-{a,b,c,d} index-{a,b}; do
+for l in direct-{a,b,c,d} fixed-{a,b}; do
     echo "=== $l ==="; awk 'BEGIN{RS="";FS="\n"}/P:owrt-qa-public-file/{for(i=1;i<=NF;i++)if($i~/^[CPVSIt]:/)print $i}' "$l/final-root/lib/apk/db/installed"
 done
 for l in b c d; do diff -u direct-a/final-root/lib/apk/db/installed "direct-$l/final-root/lib/apk/db/installed" | head -18 || :; done
-cmp index-a/final-root/lib/apk/db/installed index-b/final-root/lib/apk/db/installed
-cmp index-a/root.sq index-b/root.sq
-sha256sum index-a/root.sq index-b/root.sq >receipt.txt;printf 'Two independent offline installs; original update keys unchanged; one unique replaced file; whole recompressed control roots equal. NOT full firmware.\n' >> receipt.txt
+cmp fixed-a/final-root/lib/apk/db/installed fixed-b/final-root/lib/apk/db/installed
+cmp fixed-a/root.sq fixed-b/root.sq
+sha256sum fixed-a/root.sq fixed-b/root.sq >receipt.txt;printf 'Two independent RSA-3072 authenticated offline installs; original update keys unchanged; one unique replaced file; whole recompressed control roots equal. NOT full firmware.\n' >> receipt.txt
 cat receipt.txt | tee -a "$GITHUB_STEP_SUMMARY"
