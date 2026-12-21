@@ -2,7 +2,7 @@ name: isolated-wan-controls-25.12.7
 on:
   push:
     branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/wan-acceptance/**', '.github/workflows/wan-25-12-7.yml']
+    paths: ['tools/release/wan-acceptance/**', '.github/workflows/wan-25-12-7.yml', 'components/httpd/src/tls.rs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,11 +13,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: [stock-25.12.7, owrt-rs-v0.6.0]
+        product: [stock-25.12.7, owrt-rs-v0.6.0, candidate-https-on-stock]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        if: matrix.product == 'candidate-https-on-stock'
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl
+      - run: sh tools/install_cargo.sh
+        if: matrix.product == 'candidate-https-on-stock'
+      - run: bash tools/release/wan-acceptance/build-https.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/https-programs"
+        if: matrix.product == 'candidate-https-on-stock'
       - run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends dnsmasq-base iproute2 squashfs-tools
@@ -27,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           w="$RUNNER_TEMP"; cd "$w"
-          if [[ $PRODUCT == stock-25.12.7 ]]; then
+          if [[ $PRODUCT != owrt-rs-v0.6.0 ]]; then
               url=https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/openwrt-25.12.7-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin
               sha=1d09340f9311d2b689733c04cb917d8e4934a4ff0dc40f24ed99f4a6e9d30f1a
           else
@@ -38,6 +47,10 @@ jobs:
           echo "$sha  control.bin" | sha256sum --strict -c -
           tar -xOf control.bin sysupgrade-xiaomi_mi-router-ax3000t/root >root.sq
           sudo unsquashfs -no-progress -d control-root root.sq >/dev/null
+          if [[ $PRODUCT == candidate-https-on-stock ]]; then
+              sudo install -m755 "$w/https-programs/httpd-rs" control-root/usr/sbin/uhttpd
+              sudo install -m755 "$w/https-programs/uclient-fetch" control-root/bin/uclient-fetch
+          fi
           bash "$GITHUB_WORKSPACE/tools/release/wan-acceptance/run.sh" "$w/control-root" "$w/wan" "$PRODUCT"
       - name: Export only the measured receipt and service logs from this private fixture
         if: always()

@@ -163,6 +163,6 @@ finally:
     (dest/'wan-result.json').write_text(json.dumps(sample,indent=2)+'\n')
     print(json.dumps(sample,sort_keys=True),flush=True)
     if not sample.get('ok'):
-        for name in ('netifd','ubusd','dhcp','tcp','uhttpd-https'):
+        for name in ('netifd','ubusd','dhcp','tcp','uhttpd-https-der','uhttpd-https-pem-chain'):
             f=dest/(name+'.log')
             if f.exists():print(name, f.read_text(errors='replace')[-900:],flush=True)
