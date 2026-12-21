@@ -53,8 +53,10 @@ jobs:
   source-firmware:
     needs: freeze-pgo-input
     strategy:
-      fail-fast: true
-      max-parallel: 1
+      # Each is an independent clean runner. A late observation/assembly
+      # failure in A must not erase the second separately measured outcome.
+      fail-fast: false
+      max-parallel: 2
       matrix:
         replica: [a, b]
     runs-on: ubuntu-24.04-arm
@@ -97,6 +99,7 @@ jobs:
       - name: Install the source root
         run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" package/install
       - name: Generate source sysupgrade and package manifest
+        id: source_product
         run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" target/install
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -147,6 +150,20 @@ jobs:
             ${{ runner.temp }}/integration/boot/*.log
             ${{ runner.temp }}/integration/matched/*-matched.log
           if-no-files-found: ignore
+          retention-days: 3
+      - name: Preserve only generated public inputs for diagnosing a failed final assembly
+        if: failure() && steps.source_product.conclusion == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unqualified-public-stage-${{ github.sha }}-${{ matrix.replica }}
+          # No toolchain or shared cache, keys, runner environment, unpacked
+          # credentials, or entire build directories. This is not a candidate.
+          path: |
+            ${{ runner.temp }}/build/rust/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin
+            ${{ runner.temp }}/build/rust/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t.manifest
+            ${{ runner.temp }}/programs/build.txt
+            ${{ runner.temp }}/programs/elf/
+          if-no-files-found: warn
           retention-days: 3
   compare:
     runs-on: ubuntu-24.04
