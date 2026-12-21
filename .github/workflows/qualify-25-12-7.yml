@@ -71,6 +71,9 @@ jobs:
           sudo apt-get install -y squashfs-tools qemu-system-arm cpio
           w="$RUNNER_TEMP"
           UNSQUASHFS=$(command -v unsquashfs) BOUNDARY_PROGRAMS="$w/programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w" "$w/quick-candidate" "$w/test"
+      - name: Qualify native wireless dispatch against the actual 25.12.7 installed profile
+        run: |
+          OWRT_WIFI_25127_ROOT="$RUNNER_TEMP/test/stock" sh tools/cargo.sh test --locked --manifest-path components/netifd/Cargo.toml --features wireless-native --bin netifd-rs release7_coherent_wifi_profile_and_tuning
       - name: Boot the three roots with a generic, no-device ARM kernel (not AX3000T)
         run: |
           w="$RUNNER_TEMP"

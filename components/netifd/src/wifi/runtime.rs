@@ -188,10 +188,24 @@ impl System {
             return Ok(external());
         }
         let cfg = Fields::from_parameters(&input.device);
+        // The AX3000T is dual-band Wi-Fi 6. Let the actual matching .7
+        // handler consume EHT beamforming capabilities and 6 GHz channel
+        // syntax on other radios; do not partly tune them before fallback.
+        if schemas.release7
+            && (cfg.string("band") == "6g" || cfg.string("htmode").starts_with("EHT"))
+        {
+            return Ok(external());
+        }
         let phys = Identity::all()?;
         let board = phy::board().unwrap_or(Json::Null);
-        let (id, phy) = phy::resolve(&phys, &board, &cfg)?;
+        let (id, phy) = phy::resolve(&phys, &board, &cfg, schemas.release7)?;
         let setup = Setup::prepare(&input, cfg, country, id, &phy, &schemas)?;
+        if schemas.release7
+            && (setup.device.band == super::phy::Band::Ghz6
+                || setup.device.fields.string("htmode").starts_with("EHT"))
+        {
+            return Ok(external());
+        }
         let mut kernel = Kernel::open(self.deadline)?;
         let wiphy = kernel
             .dump(Some(id.index))?
@@ -210,7 +224,8 @@ impl System {
             .iter()
             .any(|v| v.mode == super::model::Mode::Mesh)
         {
-            self.helper(vec!["/usr/sbin/wpa_supplicant".into(), "-vmesh".into()])?
+            (!schemas.release7 || executable("/usr/sbin/wpa_supplicant"))
+                && self.helper(vec!["/usr/sbin/wpa_supplicant".into(), "-vmesh".into()])?
         } else {
             false
         };
@@ -232,13 +247,19 @@ impl System {
                 reset(self, &old)?;
             }
         }
-        if d.reset_needed(previous) {
+        let reset_needed = d.reset_needed(previous);
+        if reset_needed {
             reset(self, &d.target)?;
         }
         // Changes to the antenna mask can change advertised capabilities.
         // Keep a teardown token even when the post-tuning dump or render fails.
         self.report(Event::Data(d.record()))?;
-        kernel.tune(id.index, d.tx, d.rx, &d.fields);
+        kernel.tune(
+            id.index,
+            (!d.release7 || reset_needed).then_some((d.tx, d.rx)),
+            &d.fields,
+            d.release7,
+        );
         let phy = kernel
             .dump(Some(id.index))?
             .remove(&id.index)

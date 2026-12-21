@@ -267,8 +267,8 @@ impl Kernel {
     }
     /// Preserve the independent best-effort iw command boundaries. Unsupported
     /// optional settings must not prevent unrelated settings reaching the driver.
-    pub fn tune(&mut self, index: u32, tx: u32, rx: u32, c: &Fields) {
-        for setting in settings(tx, rx, c) {
+    pub fn tune(&mut self, index: u32, antennas: Option<(u32, u32)>, c: &Fields, release7: bool) {
+        for setting in settings(antennas, c, release7) {
             let _ = self.set(index, |m| setting.encode(m));
         }
     }
@@ -305,7 +305,11 @@ impl Setting {
     }
 }
 
-pub(super) fn settings(tx: u32, rx: u32, c: &Fields) -> impl Iterator<Item = Setting> {
+pub(super) fn settings(
+    antennas: Option<(u32, u32)>,
+    c: &Fields,
+    release7: bool,
+) -> impl Iterator<Item = Setting> {
     let coverage = u32::try_from(c.number("distance"))
         .ok()
         .and_then(|d| u8::try_from(d.div_ceil(450)).ok());
@@ -315,10 +319,10 @@ pub(super) fn settings(tx: u32, rx: u32, c: &Fields) -> impl Iterator<Item = Set
         .and_then(|v| i32::try_from(v).ok());
     let threshold = |key| u32::try_from(c.number(key)).ok().filter(|n| *n != 0);
     [
-        Some(Setting::Antenna { tx, rx }),
+        antennas.map(|(tx, rx)| Setting::Antenna { tx, rx }),
         coverage.map(Setting::Coverage),
         power.map(|n| {
-            if n == 0 {
+            if n == 0 && !(release7 && c.has("txpower")) {
                 Setting::AutoPower
             } else {
                 Setting::FixedPower(n)
@@ -464,9 +468,13 @@ pub(super) fn resolve<'a>(
     all: &'a [Identity],
     board: &Json,
     cfg: &Fields,
+    release7: bool,
 ) -> Result<(&'a Identity, String)> {
+    if release7 {
+        return resolve_by(all, board, cfg, |id| Some(id.mac.to_ascii_lowercase()));
+    }
     resolve_by(all, board, cfg, |id| {
-        // wifi.utils.find_phy and hostap/common.uc use different attributes:
+        // Historical 25.12.6 wifi.utils.find_phy and hostap/common.uc use different attributes:
         // "macaddr" is a raw selector, "macaddress" is the trimmed address
         // seed. Substituting the latter can steal a BSS from a named PHY.
         let path = format!("/sys/class/ieee80211/{}/macaddr", id.name);
