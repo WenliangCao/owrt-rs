@@ -6,6 +6,7 @@ Input directories contain read-only git repositories named NAME.git and public
 linux6.tar.xz/linux7.tar.xz. No network, private data or host extraction.
 """
 import argparse
+import contextlib
 import gzip
 import hashlib
 from pathlib import Path
@@ -27,6 +28,26 @@ TARS = {'linux6.tar.xz':('linux-6.12.112','164dc9d1f6c93c61a15e1f071c48379b467f2
         'linux7.tar.xz':('linux-6.12.122','9996dbb27157f37ead16b49d64fef540a5a49e87165aeb129dd088d1dfc18f3a')}
 
 
+BACKPORTS = {
+    'backports-6.18.55.tar.zst':('backports-6.18.55','ca3666d1b89a0399747fb9b9fd7b0a4d0a1568548198d800acaf7ca0e8659979'),
+    'backports-6.18.67.tar.zst':('backports-6.18.67','6c73e62e94ac5c8fcf3c7494a3692744cc4dd3dfe8da2a22539639ef7f39c70e'),
+}
+
+
+@contextlib.contextmanager
+def archive_for(src):
+    if src.suffix != '.zst':
+        with tarfile.open(src,'r|xz') as archive:
+            yield archive
+    else:
+        with subprocess.Popen(['zstd','-qdc','--',str(src)],stdout=subprocess.PIPE) as dec:
+            with tarfile.open(fileobj=dec.stdout,mode='r|') as archive:
+                yield archive
+            while dec.stdout.read(65536):
+                pass
+            if dec.wait():raise ValueError(src)
+
+
 def git_rows(git):
     rows = ['project\tstatus\told_mode\tnew_mode\told_blob\tnew_blob\tpath']
     for name,(old,new) in REPOS.items():
@@ -42,14 +63,14 @@ def git_rows(git):
     return rows
 
 
-def linux(tree):
+def tar_rows(tree, tars):
     snapshots = []
-    for name,(prefix,digest) in TARS.items():
+    for name,(prefix,digest) in tars.items():
         src=tree/name
         with src.open('rb') as fp:
             if hashlib.file_digest(fp,'sha256').hexdigest()!=digest:raise ValueError(src)
         snap={}
-        with tarfile.open(src,'r|xz') as archive:
+        with archive_for(src) as archive:
             for info in archive:
                 if info.isdir():continue
                 if not info.name.startswith(prefix+'/'):raise ValueError(info.name)
@@ -68,15 +89,15 @@ def linux(tree):
         if a.get(path)==b.get(path):continue
         rows.append('\t'.join(('A' if path not in a else 'D' if path not in b else 'M',
                      *a.get(path,('-','-','-')),*b.get(path,('-','-','-')),path)))
-    print('kernel tar file entries old/new:',len(a),len(b))
+    print('tar file entries old/new:',len(a),len(b))
     return rows
 
 
 if __name__ == '__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('kind',choices=('projects','linux'));p.add_argument('source',type=Path);p.add_argument('out',type=Path);p.add_argument('--check',action='store_true')
+    p.add_argument('kind',choices=('projects','linux','backports'));p.add_argument('source',type=Path);p.add_argument('out',type=Path);p.add_argument('--check',action='store_true')
     x=p.parse_args()
-    rows=git_rows(x.source) if x.kind=='projects' else linux(x.source)
+    rows=git_rows(x.source) if x.kind=='projects' else tar_rows(x.source, TARS if x.kind=="linux" else BACKPORTS)
     result=('\n'.join(rows)+'\n').encode()
     if x.check:
         stored=x.out.read_bytes()
