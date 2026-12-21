@@ -102,7 +102,11 @@ def verify(repo, root, kind):
             if not name.startswith('luci-i18n-'): continue
             unit=name.removeprefix('luci-i18n-').removesuffix('-zh-cn')
             app='luci-base' if unit=='base' else 'luci-app-'+unit
-            contract(name,dict(architecture='noarch',dependencies=f"libc {app}={records[app]['V']}",provides=''))
+            # Pinned luci.mk declares DEPENDS:=$(PKG_NAME) (unversioned);
+            # apk also records its concrete -any virtual provider. Assert
+            # equal *installed* versions separately, with the original ABI.
+            assert records[name]['V']==records[app]['V'], (name,app)
+            contract(name,dict(architecture='noarch',dependencies=f'libc {app}',provides=name+'-any'))
     if kind=='native':
         combined=records['owrt-control-plane']
         excluded={d for d in combined['D'].split() if d.startswith('!')}
