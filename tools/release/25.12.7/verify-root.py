@@ -65,6 +65,43 @@ def verify(repo, root, kind):
         for name in EXTRA:
             if name.startswith('luci-i18n-'):
                 assert records[name]['V'] == records['luci-base']['V']
+    # Keep every original ABI/virtual name and constraint, not just versions
+    # or the *number* of changed .7 dependency lists. Only the exact custom
+    # kernel token can differ from the official installed package contract.
+    with (repo/'manifests/ax3000t-stock-openwrt-25.12.7/package-contracts.tsv').open() as fp:
+        contracts={r['package']:r for r in csv.DictReader(fp,delimiter='\t')}
+    assert contracts.keys() == stock.keys()
+    def contract(name, ref):
+        r=records[name]
+        want=set(ref['dependencies'].split())
+        want={('kernel='+kernel) if d=='kernel='+OFFICIAL_ABI else d for d in want}
+        got=set(r.get('D','').split())
+        provides=set(ref['provides'].split())
+        if name=='wpad-mbedtls':
+            provides.discard('wpad-basic-mbedtls-any');provides.add('wpad-mbedtls-any')
+        actual=set(r.get('p','').split())
+        assert (r['A'],got,actual)==(ref['architecture'],want,provides),(name,got^want,actual^provides)
+    for name in set(stock) & records.keys():
+        contract(name,contracts[name])
+    if kind!='official':
+        contract('wpad-mbedtls',contracts['wpad-basic-mbedtls'])
+        # The six profile extras must come from the pinned source set. Public
+        # rolling .7 package mirrors need not remain on the image's feed SHA.
+        assert records['ethtool']['V']=='6.15-r1'
+        contract('ethtool',dict(architecture='aarch64_cortex-a53',dependencies='libc',provides='ethtool-any'))
+        for name in EXTRA:
+            if not name.startswith('luci-i18n-'): continue
+            unit=name.removeprefix('luci-i18n-').removesuffix('-zh-cn')
+            app='luci-base' if unit=='base' else 'luci-app-'+unit
+            contract(name,dict(architecture='noarch',dependencies=f"libc {app}={records[app]['V']}",provides=''))
+    if kind=='native':
+        combined=records['owrt-control-plane']
+        excluded={d for d in combined['D'].split() if d.startswith('!')}
+        assert excluded=={'!owrt-'+n for n in ('fw4','httpd','logd','reload-config','rpcd','switch','ubusd','uci')}
+        assert not {x[1:] for x in excluded} & records.keys()
+        for d in set(combined['D'].split())-excluded:
+            name,eq,version=d.partition('=')
+            assert eq and records[name]['V']==version,(name,version)
     with (repo/'manifests/ax3000t-stock-openwrt-25.12.7/firmware.tsv').open() as fp:
         firmware = {r['installed_path']:r['new_sha256'] for r in csv.DictReader(fp, delimiter='\t')}
     actual = {str(f.relative_to(root)) for f in (root/'lib/firmware').rglob('*') if f.is_file()}
@@ -85,7 +122,7 @@ def verify(repo, root, kind):
     if kind != 'official':
         assert not any(OFFICIAL_ABI.split('~')[1].split('-')[0] in f.read_text()
                        for f in (root/'etc/apk/repositories.d').glob('*.list'))
-    print(f'{kind}: {len(records)} packages, {len(modules)} uniquely owned modules, {len(firmware)} firmware/regulatory files, kernel={kernel}')
+    print(f'{kind}: {len(records)} packages, {len(set(stock) & records.keys())} original dependency/provides contracts, {len(modules)} uniquely owned modules, {len(firmware)} firmware/regulatory files, kernel={kernel}')
 
 
 if __name__ == '__main__':

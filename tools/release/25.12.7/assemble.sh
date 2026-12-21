@@ -47,7 +47,10 @@ sudo chown -R 0:0 payload
 readarray -t info < <(python3 - <<'PY'
 import json
 owners=json.load(open('owners.json'))
-print('depends:'+' '.join(f'{name}={ver}' for name,ver in owners.items()))
+# Retain the published product's eight exclusion constraints. Split legacy
+# packages cannot be installed on top of the combined .7 native owner.
+conflicts='!owrt-fw4 !owrt-httpd !owrt-logd !owrt-reload-config !owrt-rpcd !owrt-switch !owrt-ubusd !owrt-uci'
+print('depends:'+' '.join(f'{name}={ver}' for name,ver in owners.items())+' '+conflicts)
 print('replaces:'+' '.join(owners))
 PY
 )
