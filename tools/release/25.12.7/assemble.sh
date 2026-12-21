@@ -19,10 +19,17 @@ host=$T/staging_dir/host/bin
 "$host/fwtool" -i base.meta "${images[0]}"
 # No device nodes are needed for composition; /dev/console is produced by
 # mksquashfs' pseudo-file rule at the original major/minor.
-# The two stock AX3000T DTBs agree byte-for-byte; the Rust drivers must not
-# silently change MT7981 register maps, interrupts or the partition layout.
+# The untouched official DTB is checked BEFORE applying the pre-existing
+# project AN8855 profile in packaging/kernel/wed/board.patch. Here the
+# finished FIT must equal the already released project's *post-patch* DTB.
 dumpimage -T flat_dt -p 1 -o extracted-board.dtb "base/$B/kernel"
-echo 'adcd474fcad52f62b210e87bcbc97b6f6486810d1807e7728fca6c247989faf0  extracted-board.dtb' | sha256sum --check
+echo '5ebbe0671eabe9b16f08573a6bc26192d7552e7447aadbc4c8a090c5b2ee1f3f  extracted-board.dtb' | sha256sum --strict -c -
+switch=$(fdtget extracted-board.dtb /__symbols__ switch)
+test "$switch" = /soc/ethernet@15100000/mdio-bus/switch@1f
+test "$(fdtget extracted-board.dtb "$switch" compatible)" = mediatek,mt7531
+test "$(fdtget extracted-board.dtb "$switch" status)" = disabled
+test "$(fdtget extracted-board.dtb /chosen bootargs-append)" = ' loglevel=4'
+test "$(fdtget extracted-board.dtb /soc/ethernet@15100000/mdio-bus/mfd@1 compatible)" = airoha,an8855-mfd
 mkdir program-input
 sudo "$host/unsquashfs4" -no-progress -d source-root base/"$B"/root >/dev/null
 python3 "$HERE/verify-root.py" source source-root
