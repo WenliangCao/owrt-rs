@@ -7,6 +7,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 [[ $# == 1 ]] || { echo "usage: $0 PATCHED_LINUX_TREE" >&2; exit 2; }
 cd "$(realpath "$1")/drivers/net/ethernet/mediatek"
 [[ ! -e fe_rs && ! -L fe_rs ]] || { echo "already staged" >&2; exit 1; }
+# This C oracle is never overwritten by the WED/PPE/FE adapters.
+# Select the complete preimage set by its exact OpenWrt-patched bytes.
+case $(sha256sum mtk_ppe.c | cut -d' ' -f1) in
+    da5cfb508edf8ab27b4ada23c92abea5b44888db5566a42a04de6e92c42fe0b8) suffix= ;;
+    a0b78f28dd32e08a50840905a0c61dcad125d5814c2c13d1db35a45c1ef02078) suffix=.25.12.7 ;;
+    *) echo 'Unrecognized patched PPE core' >&2; exit 1 ;;
+esac
 profile=stock
 if [[ -d wed_rs ]]; then profile=wed; fi
 if [[ -d ppe_rs ]]; then
@@ -14,8 +21,8 @@ if [[ -d ppe_rs ]]; then
 fi
 while read -r hash file; do
     [[ -f $file && ! -L $file ]]
-done < "$here/$profile.sha256"
-sha256sum --strict -c "$here/$profile.sha256"
+done < "$here/$profile$suffix.sha256"
+sha256sum --strict -c "$here/$profile$suffix.sha256"
 tmp=$(mktemp -d .fe-stage.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 # Keep the C fallback unmodified. Only the FE candidate using the stock
@@ -23,20 +30,24 @@ trap 'rm -rf -- "$tmp"' EXIT
 # and RTNL ordering contracts already provided by the Rust WED backend.
 if [[ $profile == stock || $profile == ppe ]]; then
     [[ ! -e mtk_wed_fe.c && ! -L mtk_wed_fe.c ]]
+    case "$suffix" in
+        "") consumer=b0f3e13471fe46ce7a94d027824d8ada18d0c27df94008d7e00242a2f4c03e12; order=4b7a877402c89b78d9a52ed41ed5c8264e3fc1b72402455183381cc5126416ec; lease=af30cf85359765fd0bfba53776a59e3b104f5cf4d606c92d667f6fcacce41a2d ;;
+        .25.12.7) consumer=bbb326dda60cd8cb9bc45848c044cff2981ad208c0f1d429a403fec46133b278; order=08029a0cd0cb6c092efc815d55e7e1cc3187c8840eb6f8aa75c42a8d3fc4767a; lease=e66674c3c1e183f1ad54cf484507de2b5c7778787a9a7fef2664d77f71890750 ;;
+    esac
     patch --fuzz=0 --batch -o "$tmp/consumer.c" mtk_wed.c <"$here/wed-consumer.patch"
-    printf '%s  %s\n' b0f3e13471fe46ce7a94d027824d8ada18d0c27df94008d7e00242a2f4c03e12 "$tmp/consumer.c" | sha256sum --strict -c -
+    printf '%s  %s\n' "$consumer" "$tmp/consumer.c" | sha256sum --strict -c -
     patch --fuzz=0 --batch -o "$tmp/mtk_wed_fe.c" "$tmp/consumer.c" <"$here/wed-order.patch"
-    printf '%s  %s\n' 4b7a877402c89b78d9a52ed41ed5c8264e3fc1b72402455183381cc5126416ec "$tmp/mtk_wed_fe.c" | sha256sum --strict -c -
+    printf '%s  %s\n' "$order" "$tmp/mtk_wed_fe.c" | sha256sum --strict -c -
     cp mtk_wed_debugfs.c "$tmp/mtk_wed_debugfs_fe.c"
     cp mtk_ppe_offload.c "$tmp/mtk_ppe_offload_fe.c"
     if [[ $profile == ppe ]]; then
         cp ppe_rs/tc.c "$tmp/tc_fe.c"
         patch --batch --fuzz=0 -d "$tmp" -p1 <"$here/wed-lifetime-ppe.patch"
-        printf '%s  %s\n' 80eeb7b6d4eb9affe94b8b3a1beb366cde27b7b95a2d3c5c52e12dfe2a41b71b "$tmp/tc_fe.c" | sha256sum --strict -c -
+        printf '%s  %s\n' 3334e6e7599250a02a97a93de3c2450f12bb20ade7f9405b31eb5e6716013085 "$tmp/tc_fe.c" | sha256sum --strict -c -
     fi
     patch --batch --fuzz=0 -d "$tmp" -p1 <"$here/wed-lifetime.patch"
-    (cd "$tmp" && sha256sum --strict -c -) <<'LEASE'
-af30cf85359765fd0bfba53776a59e3b104f5cf4d606c92d667f6fcacce41a2d  mtk_wed_fe.c
+    (cd "$tmp" && sha256sum --strict -c -) <<LEASE
+$lease  mtk_wed_fe.c
 8aba9dc8afd4e6307ef7db32dbd1cca1e60afce906f437920cd8c07ad125b208  mtk_wed_debugfs_fe.c
 22ca5bd885f3528cd1b03990464d074b02c6e71fc573dc330808938c98d9dbb8  mtk_ppe_offload_fe.c
 LEASE
