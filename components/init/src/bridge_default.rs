@@ -62,11 +62,10 @@ fn plan(sections: &[Section]) -> owrt_uci::Result<Vec<Migration>> {
                 let no_ifname = match option(section, "ifname") {
                     None => true,
                     Some(OptionValue::Str(v)) => v.is_empty(),
-                    Some(OptionValue::List(v)) => {
-                        v.is_empty() || (v.len() == 1 && v[0].is_empty())
-                    }
+                    Some(OptionValue::List(v)) => v.is_empty() || (v.len() == 1 && v[0].is_empty()),
                 };
-                if no_ifname && matches!(option(section, "device"), Some(OptionValue::Str(v))
+                if no_ifname
+                    && matches!(option(section, "device"), Some(OptionValue::Str(v))
                     if !v.is_empty() && v.as_slice() != name.as_bytes())
                 {
                     plans.push(Migration {
