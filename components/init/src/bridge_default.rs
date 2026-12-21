@@ -23,6 +23,7 @@ fn values(value: Option<&OptionValue>) -> impl Iterator<Item = &[u8]> {
 
 enum Target {
     Device,
+    KeepSelectedDevice,
     Interface(String),
 }
 
@@ -54,9 +55,29 @@ fn plan(sections: &[Section]) -> owrt_uci::Result<Vec<Migration>> {
                 Target::Device
             } else {
                 let name = format!("br-{}", section.name);
-                // The old script can create duplicate devices and silently
-                // overwrite an already selected custom device. Keep the
-                // original draft intact instead of guessing its ownership.
+                // 25.12.7: netifd already uses an explicit device. With no
+                // legacy ifname, only its redundant interface type is stale.
+                // Compare the original value: whitespace is nonempty in the
+                // shell predicate, even if it splits into zero ports.
+                let no_ifname = match option(section, "ifname") {
+                    None => true,
+                    Some(OptionValue::Str(v)) => v.is_empty(),
+                    Some(OptionValue::List(v)) => {
+                        v.is_empty() || (v.len() == 1 && v[0].is_empty())
+                    }
+                };
+                if no_ifname && matches!(option(section, "device"), Some(OptionValue::Str(v))
+                    if !v.is_empty() && v.as_slice() != name.as_bytes())
+                {
+                    plans.push(Migration {
+                        section: section.name.clone(),
+                        ports,
+                        target: Target::KeepSelectedDevice,
+                    });
+                    continue;
+                }
+                // Outside that unambiguous case retain the existing collision
+                // guard: never replace an explicit device with another bridge.
                 if sections.iter().any(|other| {
                     other.ty == "device" && values(option(other, "name")).any(|v| v == name.as_bytes())
                 }) || option(section, "device").is_some_and(|value| {
@@ -122,6 +143,9 @@ fn migrate(ctx: &mut Context<'_>, offline: bool) -> owrt_uci::Result<()> {
                     update(ctx, &entry.section, "ports", Some(port), true)?;
                 }
                 update(ctx, &entry.section, "ifname", None, false)?;
+            }
+            Target::KeepSelectedDevice => {
+                update(ctx, &entry.section, "type", None, false)?;
             }
             Target::Interface(name) => {
                 let index = ops::add_section(ctx, package, "device", false)?;
@@ -224,13 +248,38 @@ mod tests {
     }
 
     #[test]
+    fn explicit_device_without_ifname_only_drops_legacy_type() {
+        for ifname in ["", " option ifname ''\n"] {
+            let body = format!(
+                "config interface lan\n option type bridge\n option device eth0.7\n{ifname}config device existing\n option name br-lan\n"
+            );
+            let fixture = Fixture::new(&body);
+            migrate(&mut fixture.context(), false).unwrap();
+            let pending = fixture.0.join("pending/network");
+            let draft = fs::read(&pending).unwrap();
+            assert_eq!(fs::read_to_string(fixture.0.join("network")).unwrap(), body);
+            let mut ctx = fixture.context();
+            let mut ptr = Ptr::default();
+            ops::lookup_ptr(&mut ctx, &mut ptr, Some(b"network"), false).unwrap();
+            let sections = &ctx.root[ptr.p.unwrap()].sections;
+            assert_eq!(sections.len(), 2);
+            assert!(has_scalar(&sections[0], "device", b"eth0.7"));
+            assert!(option(&sections[0], "type").is_none());
+            assert_eq!(option(&sections[0], "ifname").is_some(), !ifname.is_empty());
+            assert!(has_scalar(&sections[1], "name", b"br-lan"));
+            migrate(&mut fixture.context(), false).unwrap();
+            assert_eq!(fs::read(pending).unwrap(), draft);
+        }
+    }
+
+    #[test]
     fn offline_or_collision_never_partially_stages() {
         for conflict in [
             "config device existing\n option name br-lan\n option type bridge\n",
             "config note irrelevant\n",
         ] {
             let existing = if conflict.starts_with("config note") {
-                " option device custom\n"
+                " option device custom\n option ifname eth1\n"
             } else {
                 ""
             };
