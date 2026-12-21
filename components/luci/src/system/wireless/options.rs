@@ -356,6 +356,12 @@ field("legacy_rates","Allow legacy 802.11b rates",Flag).help(r.tr("Legacy or bad
 field("txpower","Maximum transmit power",Select(power)).help(r.tr("Specifies the maximum transmit power the wireless radio may use. Depending on regulatory requirements and wireless usage, the actual transmit power may be reduced by the driver.")),
 field("country","Country Code",if countries.is_empty(){Text}else{Select(countries)}),
 ]};
+        #[cfg(feature = "openwrt-25-12-7")]
+        let radio_general = {
+            let mut tab = radio_general;
+            tab.fields.insert(0, field("acs_exclude_dfs", "Exclude DFS channels", Flag).help(r.tr("Automatic channel selection skips the DFS channels. These need a radar check of 1 to 10 minutes before the access point starts, and the access point has to leave the channel when a radar is detected. Where all 5 GHz channels are DFS channels, no channel is found then.")));
+            tab
+        };
         let radio_advanced=Tab{name:"advanced",title:"Advanced Settings",fields:vec![
 field("cell_density","Coverage cell density",Select(r.options(&[("0","Disabled"),("1","Normal"),("2","High"),("3","Very High")]))).help(r.tr("Configures data rates based on the coverage cell density. Normal configures basic rates to 6, 12, 24 Mbps if legacy 802.11b rates are not used else to 5.5, 11 Mbps. High configures basic rates to 12, 24 Mbps if legacy 802.11b rates are not used else to the 11 Mbps rate. Very High configures 24 Mbps as the basic rate. Supported rates lower than the minimum basic rate are not offered.")),
 field("distance","Distance Optimization",Text).help(r.tr("Distance to farthest network member in meters. Set only for distances above one kilometer; otherwise it is harmful.")).hint("auto"),

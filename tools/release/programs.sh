@@ -24,7 +24,7 @@ for line in sys.stdin:
 while read -r comp bin feat; do
 	set -- --release --locked --bins --target aarch64-unknown-linux-musl --message-format=json-render-diagnostics \
 		--manifest-path "$src/components/$comp/Cargo.toml"
-	if [[ ${OWRT_KERNEL_BASE:-25.12.6} == 25.12.7 && $comp == luci ]]; then feat=openwrt-25-12-7; fi
+	if [[ ${OWRT_KERNEL_BASE:-25.12.6} == 25.12.7 && ( $comp == luci || $comp == rpcd ) ]]; then feat=openwrt-25-12-7; fi
 	[ "$feat" = - ] || set -- "$@" --features "$feat"
 	echo "$(date -u +%T) $comp $feat"
 	# entropy compiles its Jitter RNG C object with the target musl driver,

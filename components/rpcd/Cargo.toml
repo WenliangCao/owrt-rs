@@ -12,6 +12,7 @@ name = "rpcd-rs"
 path = "src/main.rs"
 
 [features]
+openwrt-25-12-7 = []
 # Pair this isolated profile with the typed data produced by owrt-tools luci-data.
 native-luci-data = []
 
