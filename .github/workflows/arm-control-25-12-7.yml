@@ -60,7 +60,7 @@ jobs:
           echo "$FULL_PREVIOUS_SHA  $FULL_PREVIOUS_IMAGE" | sha256sum --strict -c -
           tar -xOf "$FULL_PREVIOUS_IMAGE" sysupgrade-xiaomi_mi-router-ax3000t/root > "$w/prior.sq"
           sudo unsquashfs -no-progress -d "$w/pre-migration-main" "$w/prior.sq" >/dev/null
-          MATCHED_SCOPE=previous-only bash "$s/tools/release/25.12.7/matched-boot.sh" "$s" "$w"
+          MATCHED_CONFIG_RELOAD=1 MATCHED_SCOPE=previous-only bash "$s/tools/release/25.12.7/matched-boot.sh" "$s" "$w"
           bash "$s/tools/release/wan-acceptance/run.sh" "$w/pre-migration-main" "$w/wan-main" pre-migration-main
           # The scenario directory stays 0700/root and includes its private
           # test-only web material. Export ONLY the public result, not the dir.
@@ -71,7 +71,37 @@ jobs:
           name: previous-main-1f4266b2-integrated-runtime
           path: |
             ${{ runner.temp }}/matched/matched-verdicts.tsv
+            ${{ runner.temp }}/matched/config-reload.json
             ${{ runner.temp }}/matched/pre-migration-main-matched.log
             ${{ runner.temp }}/exact-main-runtime.json
           retention-days: 30
           if-no-files-found: warn
+
+  stock-configuration-owner:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get install -y --no-install-recommends qemu-system-arm device-tree-compiler u-boot-tools cpio squashfs-tools
+      - name: Observe stock UCI to live kernel hostname on a matching disposable system
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP";cd "$w"
+          name=openwrt-25.12.7-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin
+          curl -fsSL --retry 3 "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/$name" -o stock.bin
+          echo '1d09340f9311d2b689733c04cb917d8e4934a4ff0dc40f24ed99f4a6e9d30f1a  stock.bin' | sha256sum --strict -c -
+          tar -xOf stock.bin sysupgrade-xiaomi_mi-router-ax3000t/root > stock.sq
+          sudo unsquashfs -no-progress -d stock stock.sq >/dev/null
+          MATCHED_CONFIG_RELOAD=1 MATCHED_SCOPE=stock-only bash "$GITHUB_WORKSPACE/tools/release/25.12.7/matched-boot.sh" "$GITHUB_WORKSPACE" "$w"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: stock-7-normal-config-reload
+          path: |
+            ${{ runner.temp }}/matched/matched-verdicts.tsv
+            ${{ runner.temp }}/matched/config-reload.json
+            ${{ runner.temp }}/matched/stock-25.12.7-matched.log
+          if-no-files-found: warn
+          retention-days: 30

@@ -2,6 +2,7 @@
 """Boot an exact kernel+userspace pair in RAM. Watch only the reserved pstore region."""
 from pathlib import Path
 import os
+import re
 import subprocess as sp
 import sys
 import time
@@ -37,7 +38,9 @@ try:
     with ram.open('rb',buffering=0) as f:
         while time.monotonic()<deadline:
             f.seek(offset_mb*1024*1024);region=f.read(1024*1024)
-            if b'OWRT-QUAL-RCS-AND-IPC-PASS' in region and b'OWRT-QUAL-PID1 ' in region:
+            config_done = (os.environ.get('MATCHED_CONFIG_RELOAD') != '1' or
+                           re.search(rb'OWRT-QUAL-CONFIG initial=[01] [^\r\n]{10,150} restored=[01]', region))
+            if config_done and b'OWRT-QUAL-RCS-AND-IPC-PASS' in region and b'OWRT-QUAL-PID1 ' in region:
                 passed=True;break
             if p.poll() is not None:break
             time.sleep(.5)
@@ -45,7 +48,6 @@ finally:
     p.terminate()
     try:p.wait(5)
     except sp.TimeoutExpired:p.kill();p.wait()
-    import re
     lines=[x.decode('ascii') for x in re.findall(rb'[ -~]{4,}',region)]
     Path(name+'-matched.log').write_text('\n'.join(lines)+'\n')
     print('\n'.join(lines[-42:]))

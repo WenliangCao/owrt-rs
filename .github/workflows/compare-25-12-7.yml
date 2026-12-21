@@ -56,6 +56,7 @@ jobs:
       - name: Compare ordinary public entry points across four complete, exact products
         env:
           CANDIDATE_SHA: ${{ steps.input.outputs.sha }}
+          MATCHED_CONFIG_RELOAD: '1'
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=2 update
@@ -98,6 +99,7 @@ jobs:
           path: |
             ${{ runner.temp }}/out/report/result.json
             ${{ runner.temp }}/out/matched/matched-verdicts.tsv
+            ${{ runner.temp }}/out/matched/config-reload.json
             ${{ runner.temp }}/out/matched/*-matched.log
             ${{ runner.temp }}/wan-receipts/*.json
           if-no-files-found: error
