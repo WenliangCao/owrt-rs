@@ -32,7 +32,7 @@ fn prepare(cmd: &mut Command, s: &Section, unique_id: u32, key: &Path, cert: &Pa
     cmd.args(["-days", get(s, "days", "397"), "-newkey"]);
     if get(s, "key_type", "") == "ec" {
         cmd.args(["ec", "-pkeyopt"])
-            .arg(format!("ec_paramgen_curve:{}", get(s, "ec_curve", "P-256")));
+            .arg(format!("ec_paramgen_curve:{}", get(s, "ec_curve", "P-384")));
     } else {
         cmd.arg(format!("rsa:{}", get(s, "bits", "2048")));
     }
@@ -243,7 +243,7 @@ mod tests {
                 "-newkey",
                 "ec",
                 "-pkeyopt",
-                "ec_paramgen_curve:P-256",
+                "ec_paramgen_curve:P-384",
                 "-keyout",
                 "/test/key",
                 "-out",

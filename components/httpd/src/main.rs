@@ -54,6 +54,7 @@ struct Config {
     tcp_keepalive: u64,
     max_connections: usize,
     max_script_requests: usize,
+    source_script_limit: Option<usize>,
     rfc1918_filter: bool,
     no_dirlists: bool,
     no_symlinks: bool,
@@ -77,7 +78,7 @@ struct Config {
 
 fn usage() -> &'static str {
     "usage: httpd-rs -p [addr:]port -h docroot [uhttpd options]\n\
-     accepted: -f -h -x -u -U -a -X -t -T -k -A -n -N -R -D -S -E -I -r -p -s -C -K -q -i -y -e --call-log FILE"
+     accepted: -f -h -x -u -U -a -X -t -T -k -A -n -W -N -R -D -S -E -I -r -p -s -C -K -q -i -y -e --call-log FILE"
 }
 
 /// uhttpd fixup_prefix: drop a single trailing slash (keep a bare "/").
@@ -114,6 +115,7 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Config, Str
         tcp_keepalive: 0,
         max_connections: 100,
         max_script_requests: 3,
+        source_script_limit: None,
         rfc1918_filter: false,
         no_dirlists: false,
         no_symlinks: false,
@@ -169,6 +171,10 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Config, Str
             "-A" => c.tcp_keepalive = value("-A")?.parse().map_err(|_| "-A must be a number")?,
             "-n" => {
                 c.max_script_requests = value("-n")?.parse().map_err(|_| "-n must be a number")?
+            }
+            "-W" => {
+                let limit = value("-W")?.parse().map_err(|_| "-W must be a number")?;
+                c.source_script_limit = Some(limit);
             }
             "-N" => c.max_connections = value("-N")?.parse().map_err(|_| "-N must be a number")?,
             "-E" => c.error_handler = Some(value("-E")?),
@@ -277,20 +283,44 @@ impl Config {
 /// A script waits for a free execution slot while other client threads can
 /// still serve static files and JSON-RPC, like uh_invoke_handler's queue.
 struct ScriptSlots {
-    count: Mutex<usize>,
+    count: Mutex<ScriptCount>,
     ready: Condvar,
     limit: usize,
+    per_source: usize,
 }
 
-struct ScriptPermit<'a>(&'a ScriptSlots);
+#[derive(Default)]
+struct ScriptCount {
+    total: usize,
+    // Only active sources are retained. Unlike a scan of all connections,
+    // idle keep-alives and queued clients have no entry.
+    active: std::collections::BTreeMap<IpAddr, usize>,
+}
+
+struct ScriptPermit<'a>(&'a ScriptSlots, IpAddr);
 
 impl ScriptSlots {
-    fn acquire(&self, fd: RawFd) -> io::Result<ScriptPermit<'_>> {
+    fn new(limit: usize, source: Option<usize>) -> Self {
+        Self {
+            count: Mutex::default(),
+            ready: Condvar::new(),
+            limit,
+            per_source: source.unwrap_or_else(|| limit.div_ceil(2).max(1)),
+        }
+    }
+
+    fn eligible(&self, state: &ScriptCount, ip: IpAddr) -> bool {
+        state.total < self.limit
+            && (self.per_source == 0
+                || state.active.get(&ip).copied().unwrap_or(0) < self.per_source)
+    }
+
+    fn acquire(&self, fd: RawFd, ip: IpAddr) -> io::Result<ScriptPermit<'_>> {
         let mut count = self
             .count
             .lock()
             .expect("shared daemon state poisoned by a panic");
-        while *count >= self.limit {
+        while !self.eligible(&count, ip) {
             // A queued request owns a connection thread, but must release it
             // if the client leaves before a script slot becomes available.
             let (next, _) = self
@@ -298,10 +328,13 @@ impl ScriptSlots {
                 .wait_timeout(count, Duration::from_millis(250))
                 .expect("shared daemon state poisoned by a panic");
             count = next;
-            self.check_waiter(fd, *count)?;
+            self.check_waiter(fd, count.total)?;
         }
-        *count += 1;
-        Ok(ScriptPermit(self))
+        count.total += 1;
+        if self.per_source != 0 {
+            *count.active.entry(ip).or_default() += 1;
+        }
+        Ok(ScriptPermit(self, ip))
     }
 
     /// Called after re-acquiring the count lock. A departing waiter may have
@@ -333,12 +366,20 @@ impl ScriptSlots {
 
 impl Drop for ScriptPermit<'_> {
     fn drop(&mut self) {
-        *self
-            .0
-            .count
-            .lock()
-            .expect("shared daemon state poisoned by a panic") -= 1;
-        self.0.ready.notify_one();
+        let mut state = self.0.count.lock().expect("script count poisoned");
+        state.total -= 1;
+        if self.0.per_source != 0 {
+            let count = state.active.get_mut(&self.1).expect("live script permit");
+            *count -= 1;
+            if *count == 0 {
+                state.active.remove(&self.1);
+            }
+            // The first waiter may still be at its own cap. Let an
+            // eligible peer proceed without waiting for a polling tick.
+            self.0.ready.notify_all();
+        } else {
+            self.0.ready.notify_one();
+        }
     }
 }
 
@@ -912,7 +953,7 @@ impl Server {
                         if interpreter.is_none() && !cgi::is_executable(&pi) {
                             return files::forbidden(resp, request, &url);
                         }
-                        let _permit = self.scripts.acquire(conn.fd)?;
+                        let _permit = self.scripts.acquire(conn.fd, conn.remote.ip())?;
                         let ctx = cgi::CgiContext {
                             docroot: &self.config.docroot,
                             cgi_path: &self.config.cgi_path,
@@ -1398,11 +1439,7 @@ pub fn main() {
         connections: AtomicUsize::new(0),
         accept_lock: Mutex::new(()),
         listeners: Mutex::new(Vec::new()),
-        scripts: ScriptSlots {
-            count: Mutex::new(0),
-            ready: Condvar::new(),
-            limit: config.max_script_requests,
-        },
+        scripts: ScriptSlots::new(config.max_script_requests, config.source_script_limit),
         output_buffers: Mutex::new(Vec::new()),
         inventory: inventory.map(Mutex::new),
         config,
@@ -1456,11 +1493,7 @@ mod connection_tests {
             connections: AtomicUsize::new(0),
             accept_lock: Mutex::new(()),
             listeners: Mutex::new(Vec::new()),
-            scripts: ScriptSlots {
-                count: Mutex::new(0),
-                ready: Condvar::new(),
-                limit: 1,
-            },
+            scripts: ScriptSlots::new(1, None),
             output_buffers: Mutex::new(Vec::new()),
             inventory: None,
         }
@@ -1502,6 +1535,33 @@ mod connection_tests {
     }
 
     #[test]
+    fn per_source_slots_share_global_capacity_and_drop_address_state() {
+        let v4 = IpAddr::from([192, 0, 2, 1]);
+        let v6 = IpAddr::from([0, 0, 0, 0, 0, 0, 0, 1u16]);
+        let (live, _peer) = UnixStream::pair().unwrap();
+        for (explicit, cap) in [(None, 2), (Some(1), 1), (Some(0), 3)] {
+            let slots = ScriptSlots::new(3, explicit);
+            let mut active = Vec::new();
+            for _ in 0..cap {
+                active.push(slots.acquire(live.as_raw_fd(), v4).unwrap());
+            }
+            {
+                let count = slots.count.lock().unwrap();
+                assert!(!slots.eligible(&count, v4));
+                assert_eq!(slots.eligible(&count, v6), cap < 3);
+            }
+            if cap < 3 {
+                active.push(slots.acquire(live.as_raw_fd(), v6).unwrap());
+            }
+            drop(active);
+            let count = slots.count.lock().unwrap();
+            assert!(slots.eligible(&count, v4));
+            assert_eq!(count.total, 0);
+            assert!(count.active.is_empty());
+        }
+    }
+
+    #[test]
     fn cancelled_script_waiter_hands_the_free_slot_to_another_sleeper() {
         let slots = server(1).scripts;
         let (socket, peer) = UnixStream::pair().unwrap();
@@ -1518,20 +1578,24 @@ mod connection_tests {
                     .wait_timeout(count, Duration::from_secs(3))
                     .unwrap();
                 assert!(!wake.timed_out(), "free slot lost its notification");
-                assert_eq!(*count, 0);
+                assert_eq!(count.total, 0);
             });
             locked.recv().unwrap();
             let count = slots.count.lock().unwrap();
-            let err = slots.check_waiter(socket.as_raw_fd(), *count).unwrap_err();
+            let err = slots
+                .check_waiter(socket.as_raw_fd(), count.total)
+                .unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::ConnectionAborted);
             drop(count);
             other.join().unwrap();
         });
         let (live, _peer) = UnixStream::pair().unwrap();
-        let permit = slots.acquire(live.as_raw_fd()).unwrap();
-        assert_eq!(*slots.count.lock().unwrap(), 1);
+        let permit = slots
+            .acquire(live.as_raw_fd(), IpAddr::from([127, 0, 0, 1]))
+            .unwrap();
+        assert_eq!(slots.count.lock().unwrap().total, 1);
         drop(permit);
-        assert_eq!(*slots.count.lock().unwrap(), 0);
+        assert_eq!(slots.count.lock().unwrap().total, 0);
     }
 
     #[test]
@@ -1784,11 +1848,7 @@ mod connection_tests {
             connections: AtomicUsize::new(1),
             accept_lock: Mutex::new(()),
             listeners: Mutex::new(Vec::new()),
-            scripts: ScriptSlots {
-                count: Mutex::new(0),
-                ready: Condvar::new(),
-                limit: 1,
-            },
+            scripts: ScriptSlots::new(1, None),
             output_buffers: Mutex::new(Vec::new()),
             inventory: None,
         });
