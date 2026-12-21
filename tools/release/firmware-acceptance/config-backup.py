@@ -14,7 +14,11 @@ import tarfile
 
 
 def run(cmd,**kw):
-    return sp.run(cmd,check=True,stdout=sp.PIPE,stderr=sp.PIPE,timeout=40,**kw)
+    p=sp.run(cmd,stdout=sp.PIPE,stderr=sp.PIPE,timeout=40,**kw)
+    if p.returncode:
+        # Only normal diagnostics from these public synthetic fixtures.
+        raise RuntimeError((cmd,p.returncode,p.stderr.decode(errors='replace')[-1600:],p.stdout.decode(errors='replace')[-300:]))
+    return p
 
 
 def main(args):
@@ -45,6 +49,11 @@ def main(args):
             run(['mount','-t','tmpfs','-o','mode=755,nosuid,noexec,size=1m','tmpfs',str(root/'dev')])
             os.mknod(root/'dev/null',stat.S_IFCHR|0o666,os.makedev(1,3))
             run(['mount','-t','tmpfs','-o','mode=755,nosuid,size=24m','tmpfs',str(root/'tmp')])
+            # S10boot normally creates both before any service-management
+            # or backup request; keep the genuine paths, not a fake lock.
+            (root/'tmp/lock').mkdir(mode=0o1777)
+            (root/'tmp/lock').chmod(0o1777)
+            (root/'tmp/run').mkdir(mode=0o755)
             run(['mount','-t','proc','-o','ro,nosuid,nodev,noexec','proc',str(root/'proc')])
             assert list((root/'dev').iterdir())==[root/'dev/null'] and not list((root/'sys').iterdir())
             detected=execute(root,'/bin/sh','-c','. /lib/functions.sh; . /lib/upgrade/common.sh; rootfs_type').strip()
