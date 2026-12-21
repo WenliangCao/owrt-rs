@@ -28,7 +28,18 @@ verify() {
 }
 verify
 mkdir -m 700 "$work"
-WED_DOWNLOADS=$dl "$here/prepare.sh" "$work/pair"
+release=${OWRT_KERNEL_BASE:-25.12.6}
+case "$release" in
+    25.12.6) config_sha=bb656ba8f55bcf3337e51bb5bf67d737e193405bf6dbe45ec8142babac2f2ec3 ;;
+    25.12.7) config_sha=3ab7e73785f2f4e03ab58a94e411a3fd7a4e1f0cb23e543903bdb046d5cd8c69 ;;
+    *) echo "Unsupported release $release" >&2; exit 1 ;;
+esac
+export OWRT_KERNEL_BASE=$release
+if [[ $release == 25.12.7 && -n $dl ]]; then
+    echo '25.12.7 requires a fresh, private download directory' >&2
+    exit 1
+fi
+WED_INPUTS_ONLY=1 WED_DOWNLOADS=$dl "$here/prepare.sh" "$work/pair"
 cd "$work"
 if [ -n "$dl" ]; then ln -s "$dl" dl; else mkdir dl; fi
 tree=$work/rust
@@ -38,9 +49,28 @@ ln -s "$work/dl" "$tree/dl"
 # release's: ALL_KMODS decides which options are built in. Builder-only
 # options (SDK, ImageBuilder, all profiles, all non-shared packages) are left
 # out; they do not change the kernel. #84's openwrt.sh wants these packages =y.
-echo "bb656ba8f55bcf3337e51bb5bf67d737e193405bf6dbe45ec8142babac2f2ec3  $cfg" | sha256sum -c -
+echo "$config_sha  $cfg" | sha256sum -c -
 grep -vE '^(# )?CONFIG_(TARGET_DEVICE_|TARGET_MULTI_PROFILE|TARGET_ALL_PROFILES|TARGET_PER_DEVICE_ROOTFS|ALL_NONSHARED|SDK|SDK_LLVM_BPF|IB|MAKE_TOOLCHAIN|COLLECT_KERNEL_DEBUG|AUTOREMOVE|JSON_CYCLONEDX_SBOM|PACKAGE_)' "$cfg" > "$tree/.config"
 cat "$here/filogic.config" >> "$tree/.config"
+if [[ $release == 25.12.7 ]]; then
+    # The published release tree already records the release builder revision
+    # and build epoch. Do not generate revision strings from the parent repo.
+    grep -Fxq r33553-be3d18fc70 "$tree/version"
+    grep -Fxq 1797698925 "$tree/version.date"
+    echo "4b47151d04dfea98dcd5419f23804d686f2a4c2ed25983df9d736e50ebc97e77  $tree/feeds.conf.default" | sha256sum -c -
+    (cd "$tree"; ./scripts/feeds update -a; ./scripts/feeds install -a)
+    while read -r method feed ref; do
+        [[ $method == src-git && ${ref#*^} == "$(git -C "$tree/feeds/$feed" rev-parse HEAD)" ]]
+    done < "$tree/feeds.conf.default"
+    make -C "$tree" defconfig > package-index.log
+    python3 "$src/tools/release/25.12.7/select-packages.py" "$src" "$tree" > selected.config
+    # defconfig has populated dependencies; apply explicit selections last.
+    while IFS= read -r setting; do
+        name=${setting#\# }; name=${name%%=*}; name=${name%% *}
+        sed -i -e "/^$name=/d" -e "/^# $name is not set$/d" "$tree/.config"
+    done < selected.config
+    cat selected.config >> "$tree/.config"
+else
 # Install what v0.4.1 installs (lib/apk/db/installed), so the tree's root holds
 # every module the trial root needs.
 for p in cfg80211 crypto-aead crypto-authenc crypto-ccm crypto-cmac crypto-crc32c crypto-ctr \
@@ -53,8 +83,15 @@ for p in cfg80211 crypto-aead crypto-authenc crypto-ccm crypto-cmac crypto-crc32
     echo "CONFIG_PACKAGE_kmod-$p=y" >>"$tree/.config"
 done
 echo CONFIG_PACKAGE_eip197-mini-firmware=y >>"$tree/.config"
+fi
 make -C "$tree" defconfig >defconfig.log
 "$src/packaging/kernel/wed/openwrt.sh" "$tree" "$work/pair" rust
+if [[ $release == 25.12.7 ]]; then
+    # All selected .7 sources have been validated and embedded into the new
+    # target tree by now; release the duplicate private staging directory.
+    mv "$work/pair/dl"/linux-6.12.122.tar.xz "$work/dl/"
+    rm -rf -- "$work/pair"
+fi
 # Rust PPE and FE (#127, #134) as the fe-test2 device trial built them: each in
 # its own directory with a MANIFEST that Kernel/Prepare checks, and stack.mk,
 # included last, staging WED -> PPE -> FE.
@@ -84,6 +121,11 @@ done
 verify
 echo "$(date -u +%FT%TZ) done"
 ls -l "$tree"/bin/targets/mediatek/filogic/
+if [[ $release == 25.12.7 ]]; then
+    # The complete candidate consumes the fresh package DB, firmware and
+    # userspace in THIS root, never the older project sysupgrade image.
+    exit 0
+fi
 (cd "$tree" && tar -cf - bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin \
     bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t.manifest \
     staging_dir/host/bin/fwtool staging_dir/host/bin/unsquashfs4 staging_dir/host/bin/mksquashfs4 \
