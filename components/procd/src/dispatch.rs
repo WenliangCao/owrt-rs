@@ -5,8 +5,8 @@
 //! `/bin/sh -c ". /lib/functions.sh\n. <script>\n"` with the caller's
 //! variables merged into procd's own environment.
 //!
-//! The 25.12.7 per-call environment contains only the named hotplug inputs
-//! used by dnsmasq and ntpd. The process environment still wins on a duplicate;
+//! Following 25.12.7, per-call input is a string array; only named hotplug values
+//! used by dnsmasq and ntpd can be added. Inherited process values win;
 //! `ASYNC=0` makes the whole call NOT_SUPPORTED. An empty script directory
 //! is a successful no-op. inotify on /etc/hotplug.d keeps the object set in
 //! step with directory creation/removal at runtime.
@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Stdio};
 
 use owrt_ubus::blob::{Field, MsgType};
@@ -112,26 +113,47 @@ fn allowed_hotplug_name(name: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty())
 }
 
-/// Merge caller entries after the inherited environment; false rejects ASYNC=0.
-fn merge_environment(env_attr: Field<'_>, envp: &mut Vec<(OsString, OsString)>) -> bool {
-    let mut async_call = true;
-    for c in env_attr.children() {
-        let Some(e) = c.as_str() else { continue };
-        let Some((k, v)) = e.split_once('=') else {
+/// Validate the entire string array before using any caller fields.
+fn merge_environment(env_attr: Field<'_>, envp: &mut Vec<(OsString, OsString)>) -> Result<(), i32> {
+    use owrt_ubus::{blob::attr_at, msg::status};
+
+    let mut at = 0;
+    let mut synchronous = false;
+    while at < env_attr.data.len() {
+        let (attr, next) = attr_at(env_attr.data, at).ok_or(status::INVALID_ARGUMENT)?;
+        let field = attr.field().ok_or(status::INVALID_ARGUMENT)?;
+        if field.data.last() != Some(&0) {
+            return Err(status::INVALID_ARGUMENT);
+        }
+        let bytes = field.as_bytes().ok_or(status::INVALID_ARGUMENT)?;
+        synchronous |= bytes == b"ASYNC=0";
+        at = next;
+    }
+    if synchronous {
+        return Err(status::NOT_SUPPORTED);
+    }
+
+    for field in env_attr.children() {
+        let Some(entry) = field.as_bytes() else {
             continue;
         };
-        if e == "ASYNC=0" {
-            async_call = false;
-        }
-        if !valid_env_name(k) || !allowed_hotplug_name(k) {
+        let Some(equal) = entry.iter().position(|&byte| byte == b'=') else {
+            continue;
+        };
+        let (key, tail) = entry.split_at(equal);
+        let value = &tail[1..];
+        let Ok(key) = std::str::from_utf8(key) else {
+            continue;
+        };
+        if !valid_env_name(key) || !allowed_hotplug_name(key) {
             continue;
         }
-        // Parent values win, followed by the first caller value for a name.
-        if !envp.iter().any(|(name, _)| name == OsStr::new(k)) {
-            envp.push((k.into(), v.into()));
+        // Inherited values win, followed by the first caller value.
+        if !envp.iter().any(|(name, _)| name == OsStr::new(key)) {
+            envp.push((key.into(), OsStr::from_bytes(value).to_owned()));
         }
     }
-    async_call
+    Ok(())
 }
 
 /// The subsystem directories the object set starts from.
@@ -283,9 +305,8 @@ impl Dispatch {
         };
         // Preserve inherited OS bytes; vars() panics on non-UTF8 environments.
         let mut envp = std::env::vars_os().collect();
-        if !merge_environment(env_attr, &mut envp) {
-            // "synchronous calls are unsupported for now"
-            return status::NOT_SUPPORTED;
+        if let Err(status) = merge_environment(env_attr, &mut envp) {
+            return status;
         }
         let dir = format!("{BASEDIR}/{subsys}");
         // glob("<dir>/*") does not exclude directories: the C hands a
@@ -614,7 +635,7 @@ mod tests {
         }
         request.msg_close(env);
         let field = owrt_ubus::blob::fields(request.payload()).next().unwrap();
-        assert!(merge_environment(field, &mut inherited));
+        assert_eq!(merge_environment(field, &mut inherited), Ok(()));
         assert_eq!(
             inherited,
             vec![
@@ -635,6 +656,27 @@ mod tests {
     }
 
     #[test]
+    fn hotplug_call_rejects_mixed_array_before_using_ordinary_fields() {
+        use owrt_ubus::{blob::BlobBuf, msg::status};
+        let mut request = BlobBuf::new();
+        let env = request.msg_open_array("env");
+        request.msg_string("", "ACTION=add");
+        request.msg_u32("", 1);
+        request.msg_close(env);
+        let field = owrt_ubus::blob::fields(request.payload()).next().unwrap();
+        let mut inherited = Vec::new();
+        assert_eq!(
+            merge_environment(field, &mut inherited),
+            Err(status::INVALID_ARGUMENT)
+        );
+        assert!(inherited.is_empty());
+        assert_eq!(
+            Dispatch::default().call("owrt-qa-no-such-daemon", request.payload(), 0),
+            status::INVALID_ARGUMENT
+        );
+    }
+
+    #[test]
     fn synchronous_caller_is_rejected_even_when_parent_async_value_wins() {
         use owrt_ubus::blob::BlobBuf;
         let mut request = BlobBuf::new();
@@ -643,7 +685,10 @@ mod tests {
         request.msg_close(env);
         let field = owrt_ubus::blob::fields(request.payload()).next().unwrap();
         let mut inherited = vec![("ASYNC".into(), "1".into())];
-        assert!(!merge_environment(field, &mut inherited));
+        assert_eq!(
+            merge_environment(field, &mut inherited),
+            Err(owrt_ubus::msg::status::NOT_SUPPORTED)
+        );
         assert_eq!(
             inherited,
             vec![(OsString::from("ASYNC"), OsString::from("1"))]
