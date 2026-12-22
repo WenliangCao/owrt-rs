@@ -136,8 +136,13 @@ impl Pending {
 }
 impl Drop for Pending {
     fn drop(&mut self) {
-        for kind in TYPES {
-            let _ = fs::remove_file(self.0.join(format!("dropbear_{kind}_host_key")));
+        // The directory is private to this invocation. Like the stock init's
+        // `rm -rf`, discard everything the provider left: dropbearkey 2026.95
+        // also writes `<key>.pub`, which only the private key is moved past.
+        if let Ok(entries) = fs::read_dir(&self.0) {
+            for entry in entries.flatten() {
+                let _ = fs::remove_file(entry.path());
+            }
         }
         let _ = fs::remove_dir(&self.0);
     }
@@ -237,6 +242,30 @@ mod tests {
             Ok(true)
         })?);
         assert_eq!(fs::read(stale.0.join(name))?, b"synthetic retry");
+        Ok(())
+    }
+    #[test]
+    fn provider_public_key_output_does_not_leave_the_staging_area() -> io::Result<()> {
+        let root = Pending::new(&std::env::temp_dir())?;
+        for installed in [true, false] {
+            let dest = root.0.join(format!("dropbear_ecdsa_host_key.{installed}"));
+            let created = Pending::new(&root.0)?;
+            let path = created.0.clone();
+            // dropbearkey 2026.95 writes the public half next to the key.
+            assert_eq!(
+                created.install("ecdsa", &dest, |tmp| {
+                    fs::write(tmp, b"synthetic key")?;
+                    let mut public = tmp.as_os_str().to_owned();
+                    public.push(".pub");
+                    fs::write(public, b"synthetic public key")?;
+                    Ok(installed)
+                })?,
+                installed
+            );
+            drop(created);
+            assert!(!path.exists(), "staging area left behind");
+            assert_eq!(dest.exists(), installed);
+        }
         Ok(())
     }
     #[test]
