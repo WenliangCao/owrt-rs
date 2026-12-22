@@ -1,9 +1,5 @@
 name: native-stage-controls-25.12.7
-on:
-  push:
-    branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/25.12.7/read-elf-root.sh', 'tools/release/25.12.7/verify-elf.py', 'tools/release/firmware-acceptance/native-transaction.sh', 'tools/release/firmware-acceptance/stage-control.sh', 'tools/release/firmware-acceptance/apk-control.sh', 'tools/release/firmware-acceptance/upgrade-preflight.sh', 'tools/release/firmware-acceptance/upgrade-preflight.py', 'tools/release/firmware-acceptance/config-backup.py', 'tools/release/firmware-acceptance/config-backup.sh', '.github/workflows/stage-25-12-7.yml']
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   contents: read
   actions: read

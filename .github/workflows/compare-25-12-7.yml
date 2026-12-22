@@ -1,12 +1,21 @@
 name: compare-complete-products-25.12.7
-# Push an explicit, reviewed receipt with two completed clean run IDs. This
-# does not mutate them or recompile any checked image. No device or network
-# passthrough. Both the old source SHA and new A/B equality are gates.
+# Use exact completed CI identities. For non-main branches a real committed
+# receipt opts in; the main entry is manual. No builds, devices or publishing.
 on:
   push:
-    branches: ['migration/25.12.7-ax3000t']
+    branches-ignore: [main]
     paths: ['tools/release/25.12.7/comparison-request']
   workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Successful candidate A/B run ID
+        required: true
+      previous_run:
+        description: Successful original previous-main build run ID
+        required: true
+      product_sha:
+        description: Exact full candidate build commit SHA
+        required: true
 permissions:
   contents: read
   actions: read
@@ -19,13 +28,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require completed successful runs, exact branch and workflow
+      - name: Require completed successful runs, exact source and workflow
         id: input
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_CANDIDATE: ${{ inputs.candidate_run }}
+          INPUT_PREVIOUS: ${{ inputs.previous_run }}
+          INPUT_SHA: ${{ inputs.product_sha }}
         run: |
           set -euo pipefail
-          read -r candidate previous sha extra < tools/release/25.12.7/comparison-request
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            candidate=$INPUT_CANDIDATE previous=$INPUT_PREVIOUS sha=$INPUT_SHA extra=
+          else
+            read -r candidate previous sha extra < tools/release/25.12.7/comparison-request
+          fi
           [[ -z $extra && $candidate =~ ^[0-9]+$ && $previous =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
           # A later acceptance-only commit must not silently qualify different product bits.
           python3 tools/release/firmware-acceptance/inputs.py "$sha" "$GITHUB_SHA"
@@ -33,7 +49,7 @@ jobs:
           for v in candidate previous; do
             n=${!v}
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$n" >"$RUNNER_TEMP/$v.json"
-            jq -e --arg b 'migration/25.12.7-ax3000t' '.status=="completed" and .conclusion=="success" and .head_branch==$b' "$RUNNER_TEMP/$v.json"
+            jq -e --arg repo "$GITHUB_REPOSITORY" '.status=="completed" and .conclusion=="success" and .head_repository.full_name==$repo' "$RUNNER_TEMP/$v.json"
           done
           if ! jq -e --arg sha "$sha" '.head_sha==$sha and .path==".github/workflows/firmware-25-12-7.yml"' "$RUNNER_TEMP/candidate.json"; then
             jq -e '.path==".github/workflows/requalify-25-12-7.yml"' "$RUNNER_TEMP/candidate.json"

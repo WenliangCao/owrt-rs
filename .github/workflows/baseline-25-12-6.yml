@@ -1,11 +1,7 @@
 name: previous-main-25.12.6
 # One complete previous-product control. Separate from v0.6.0 and the UCI-only
 # quick control. The original implementation and recipe are read from exact main.
-on:
-  push:
-    branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/25.12.7/previous-main-qualification']
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

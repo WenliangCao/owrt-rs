@@ -2,13 +2,12 @@ name: firmware-25.12.7
 # Opt-in clean build. Editing unrelated files on the PR must not restart a
 # multi-hour native build. No publish, secrets, shared caches or router access.
 on:
-  push:
-    branches: ['migration/25.12.7-ax3000t']
-    paths:
-      - 'tools/release/25.12.7/qualification-run'
   workflow_dispatch:
-# Only another explicitly requested clean product rebuild can supersede this
-# branch-private workflow. Ordinary source/audit commits do not trigger it.
+  push:
+    # CI the actual new locked PGO input on a working branch, not a marker,
+    # and do not spend a duplicate pair on merging an already qualified PR.
+    branches-ignore: [main]
+    paths: ['manifests/dnsmasq-pgo-frozen-25.12.7.json']
 concurrency:
   group: ax3000t-25127-clean-pair-${{ github.ref }}
   cancel-in-progress: true

@@ -1,9 +1,5 @@
 name: normalized-ax3000t-25.12.7-profile
-on:
-  push:
-    branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/25.12.7/pin-luci-package-epoch.py', 'tools/release/25.12.7/archive-base-files.py', 'tools/release/25.12.7/select-packages.py', 'tools/release/25.12.7/verify-selection.py', 'tools/release/wed-tree.sh', '.github/workflows/profile-25-12-7.yml']
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

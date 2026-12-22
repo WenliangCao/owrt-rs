@@ -1,10 +1,6 @@
 name: freeze-dns-25.12.7
 # Train only, on synthetic data. Never qualify or publish a firmware here.
-on:
-  push:
-    branches: ['migration/25.12.7-ax3000t']
-    paths: ['.github/workflows/train-dns-25-12-7.yml']
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
@@ -25,7 +21,7 @@ jobs:
         run: |
           sh tools/cargo.sh test --locked --manifest-path components/dnsmasq/Cargo.toml --lib soa_
           sh tools/cargo.sh test --locked --manifest-path components/dnsmasq/Cargo.toml --lib client_ecs_controls_cacheability
-      - name: Collect deterministic-input counters from ordinary private loopback scenes
+      - name: Collect measured counters from ordinary private loopback scenes
         run: |
           set -euo pipefail
           w="$RUNNER_TEMP"

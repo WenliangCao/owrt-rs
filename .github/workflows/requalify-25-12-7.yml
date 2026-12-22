@@ -2,10 +2,11 @@ name: requalify-exact-25.12.7-products
 # A test-only observation fix must not force another expensive source compile.
 # Both independent, immutable source-job artifacts are still mandatory.
 on:
-  push:
-    branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/firmware-acceptance/receipt']
   workflow_dispatch:
+    inputs:
+      source_jobs:
+        description: "Exact receipt: A_run A_job B_run B_job full_source_SHA (space separated)"
+        required: true
 permissions:
   contents: read
   actions: read
@@ -22,15 +23,17 @@ jobs:
         id: receipt
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_JOBS: ${{ inputs.source_jobs }}
         run: |
           set -euo pipefail
-          read -r ar aj br bj sha extra <tools/release/firmware-acceptance/receipt
-          [[ -z $extra && $aj != "$bj" && $ar =~ ^[0-9]+$ && $aj =~ ^[0-9]+$ && $br =~ ^[0-9]+$ && $bj =~ ^[0-9]+$ ]]
+          read -r ar aj br bj sha extra <<< "$INPUT_JOBS"
+          [[ $INPUT_JOBS != *$'\n'* && -z $extra && $aj != "$bj" && $ar =~ ^[0-9]+$ && $aj =~ ^[0-9]+$ && $br =~ ^[0-9]+$ && $bj =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
+          printf '%s %s %s %s %s\n' "$ar" "$aj" "$br" "$bj" "$sha" >"$RUNNER_TEMP/verified-source-jobs"
           python3 tools/release/firmware-acceptance/inputs.py "$sha" "$GITHUB_SHA"
           for label in a b; do
             rid="${label}r"; jid="${label}j"; r=${!rid}; j=${!jid}
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r" >"$RUNNER_TEMP/$label.run.json"
-            jq -e --arg sha "$sha" '.head_sha==$sha and .head_branch=="migration/25.12.7-ax3000t" and .path==".github/workflows/firmware-25-12-7.yml"' "$RUNNER_TEMP/$label.run.json"
+            jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '.head_sha==$sha and .head_repository.full_name==$repo and .path==".github/workflows/firmware-25-12-7.yml"' "$RUNNER_TEMP/$label.run.json"
             gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$j" >"$RUNNER_TEMP/$label.job.json"
             jq -e --arg label "$label" --argjson run "$r" '.run_id==$run and .name==("source-firmware ("+$label+")") and .status=="completed" and ([.steps[]|select(.name=="Build the integrated firmware through its public make entry point" and .conclusion=="success")]|length)==1' "$RUNNER_TEMP/$label.job.json"
           done
@@ -88,7 +91,7 @@ jobs:
           bash "$s/tools/release/wan-acceptance/run.sh" "$w/candidate-root" "$w/wan" candidate
           sudo cp "$w/wan/wan-result.json" "$w/a/"; cp "$w/accept/report/result.json" "$w/a/interop.json"
           cp "$w/accept/matched/matched-verdicts.tsv" "$w/accept/matched/"*-matched.log "$w/a/"
-          cp tools/release/firmware-acceptance/receipt "$w/a/verified-source-jobs"
+          cp "$w/verified-source-jobs" "$w/a/verified-source-jobs"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:

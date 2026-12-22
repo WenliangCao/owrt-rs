@@ -14,6 +14,9 @@ exact={'.github/workflows/compare-25-12-7.yml','.github/workflows/wan-25-12-7.ym
        'packaging/kernel/ppe/tests/linux/cases.c','docs/releases/openwrt-25.12.7-audit.md'}
 prefix=('tools/release/wan-acceptance/','tools/release/arm-acceptance/',
         'tools/release/firmware-acceptance/','docs/releases/openwrt-25.12.7-evidence/')
+# Despite living under a QA directory this script is called by assemble.sh.
+production = {'tools/release/firmware-acceptance/root-member.py'}
 for path in filter(None,changed):
-    if path not in exact and not path.startswith(prefix):raise SystemExit('Product or build recipe changed since assembly: '+path)
+    if path in production or path not in exact and not path.startswith(prefix):
+        raise SystemExit('Product or build recipe changed since assembly: '+path)
 print('All production/assembly inputs still match',sha)

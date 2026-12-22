@@ -1,8 +1,5 @@
 name: matched-prior-product-diagnostic
-on:
-  push:
-    branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/25.12.7/product-vm.py', 'tools/release/25.12.7/matched-boot.sh', 'tools/release/arm-acceptance/**', '.github/workflows/arm-control-25-12-7.yml']
+on: workflow_dispatch
 permissions:
   contents: read
   actions: read
@@ -39,7 +36,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50810429569" | jq -e '.status=="completed" and .conclusion=="success" and .path==".github/workflows/baseline-25-12-6.yml" and .head_branch=="migration/25.12.7-ax3000t"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50810429569" | jq -e '.status=="completed" and .conclusion=="success" and .path==".github/workflows/baseline-25-12-6.yml"'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: previous-main-full-1f4266b2

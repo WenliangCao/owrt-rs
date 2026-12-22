@@ -1,9 +1,5 @@
 name: isolated-wan-controls-25.12.7
-on:
-  push:
-    branches: ['migration/25.12.7-ax3000t']
-    paths: ['tools/release/wan-acceptance/**', '.github/workflows/wan-25-12-7.yml', 'components/httpd/src/tls.rs']
-  workflow_dispatch:
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
