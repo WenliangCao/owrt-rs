@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # The separate stock recovery executable is the unmodified OpenWrt
 # cgi-io 2026.07.21~31cb3c89-r1 (APK: GPL-2.0-or-later). Source:
 # https://sources.openwrt.org/cgi-io-2026.07.21~31cb3c89.tar.zst
