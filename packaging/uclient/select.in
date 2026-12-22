@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Original recovery command: uclient-fetch 2026.06.07~daad21fa-r1
 # Source: https://sources.openwrt.org/uclient-2026.06.07~daad21fa.tar.zst
 # /*

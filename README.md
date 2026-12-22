@@ -233,4 +233,4 @@ netifd 不支持 VLAN、策略路由和隧道。保留配置刷机前请先
 [发布记录](https://github.com/WenliangCao/owrt-rs/releases) · [组件源码](components/) ·
 [公开仓库与历史源码映射](docs/history/PRIVACY_MIGRATION_20261020.md)
 
-许可证：GPL-2.0-only（[LICENSE](LICENSE)）。例外和待定项见[决策 0113](docs/decisions/0113-repository-license.md)。
+许可证：GPL-2.0-only（[LICENSE](LICENSE)）。例外见[决策 0113](docs/decisions/0113-repository-license.md)。

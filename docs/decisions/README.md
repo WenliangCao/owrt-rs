@@ -102,4 +102,4 @@
 | [0110](0110-frame-engine.md) | MT7981B Frame Engine 的 Rust 归属和交付边界（显式选择，默认 C） | 2026-12-18 实机首测通过（与 Rust WED、PPE 同开），未完成台架资格验收 |
 | [0111](0111-release-rust-kernel-stack.md) | 发布内核改用 Rust WED + PPE + FE（v0.6.0 起；源码默认仍 C） | 生效 |
 | [0112](0112-dnsmasq-upstream-udp-pool.md) | .7 默认 DNS 私有 UDP 连接与 Rust 本地源复用的有意差异 | 本次迁移保留 Rust 传输合同 |
-| [0113](0113-repository-license.md) | 仓库许可证 GPL-2.0-only；luci 保持 Apache-2.0，httpd/uclient 待定 | 生效 |
+| [0113](0113-repository-license.md) | 仓库许可证 GPL-2.0-only；luci 保持 Apache-2.0，链接 ring 的 httpd/uclient 用 GPL-2.0-or-later | 生效 |

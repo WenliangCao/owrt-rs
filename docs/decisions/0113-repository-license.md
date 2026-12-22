@@ -2,7 +2,7 @@
 
 ## 状态
 
-生效。`components/httpd`、`components/uclient`（含 `shared`）及其打包元数据暂未改，见下文“待定”。
+生效。
 
 ## 决策
 
@@ -19,15 +19,17 @@
   `manifests/` 中的上游元数据原样保留。
 - **dnsmasq**：上游为 GPL-2.0-only OR GPL-3.0-only，此处选 GPL-2.0-only；`--version` 输出按上游原文保留，属于兼容行为。
 
-## 待定
+## httpd 与 uclient：GPL-2.0-or-later
 
 `httpd`、`uclient` 和 `owrt-http-suite`（也产出原生 cgi-io）静态链接 `ring 0.17.14`，其许可为
 `Apache-2.0 AND ISC`。GPL-2.0-only 二进制与 Apache-2.0 代码静态链接后分发，按 FSF 的解释不兼容。
-这三处需要另定：GPL-2.0-or-later（合并后的二进制按 GPLv3 分发）、GPL-2.0-only 加链接例外，或保持
-`MIT OR Apache-2.0`。定之前保持原样。
+这三个 crate、它们的选择脚本（`packaging/cgi-io/select.in`、`packaging/uclient/select.in`）和包元数据改用
+GPL-2.0-or-later：链接后的二进制按 GPLv3 分发，GPLv3 与 Apache-2.0 兼容。不加自定义链接例外。
 
-整机聚合包的许可串（[`native_image.rs`](../../tools/owrt-tools/src/native_image.rs) 的基础项和
-[`25.12.7/assemble.sh`](../../tools/release/25.12.7/assemble.sh) 的 `license:`）同时包含这三处和 luci，随上面一起改。
+整机聚合包的许可串随之改为：[`native_image.rs`](../../tools/owrt-tools/src/native_image.rs) 的自有部分为
+`GPL-2.0-only AND GPL-2.0-or-later`（再接被替换的原厂包许可，去重）；
+[`25.12.7/assemble.sh`](../../tools/release/25.12.7/assemble.sh) 的运行时包还含 luci，为
+`GPL-2.0-only AND GPL-2.0-or-later AND Apache-2.0`。
 
 ## 影响的调用方和行为
 
