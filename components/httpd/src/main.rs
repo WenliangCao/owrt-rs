@@ -173,8 +173,10 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<Config, Str
                 c.max_script_requests = value("-n")?.parse().map_err(|_| "-n must be a number")?
             }
             "-W" => {
-                let limit = value("-W")?.parse().map_err(|_| "-W must be a number")?;
-                c.source_script_limit = Some(limit);
+                // Upstream uses a signed setting: negative reselects the
+                // default, while an explicit zero disables the source limit.
+                let limit: i32 = value("-W")?.parse().map_err(|_| "-W must be a number")?;
+                c.source_script_limit = usize::try_from(limit).ok();
             }
             "-N" => c.max_connections = value("-N")?.parse().map_err(|_| "-N must be a number")?,
             "-E" => c.error_handler = Some(value("-E")?),
@@ -1694,6 +1696,25 @@ mod connection_tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn negative_source_limit_reselects_the_default_and_zero_still_disables_it() {
+        for (flags, expected) in [
+            (&["-W", "-1"][..], None),
+            (&["-W", "0"][..], Some(0)),
+            (&["-W", "2"][..], Some(2)),
+            (&["-W", "2", "-W", "-1"][..], None),
+        ] {
+            let config = parse_args_from(
+                ["-p", "127.0.0.1:0", "-c", "/r93-no-httpd-config"]
+                    .into_iter()
+                    .chain(flags.iter().copied())
+                    .map(str::to_owned),
+            )
+            .unwrap();
+            assert_eq!(config.source_script_limit, expected);
+        }
     }
 
     #[test]
