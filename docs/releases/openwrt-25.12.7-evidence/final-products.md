@@ -1,6 +1,6 @@
 # 四套完整系统：最终验收
 
-**软件验收通过；未作 AX3000T 实物或发布验收。** 这是同一轮读取四个完整 sysupgrade 的比较，不是把两个用户程序放进别的根。不改变四个产品。[双干净源码构建及逐字节比对](https://github.com/WenliangCao/owrt-rs/actions/runs/50882591685)、[精确旧 main 全量构建](https://github.com/WenliangCao/owrt-rs/actions/runs/50810429569)、[四套实际运行日志](https://github.com/WenliangCao/owrt-rs/actions/runs/50913166338/job/157162786634)、[逐项软件包及可重复性](firmware-receipts.md)、[真机另行验收单](board-handoff.md)。
+**首次候选 `65dc7174` 的软件验收通过；不代表审核后新源码，也未作 AX3000T 实物或发布验收。** 这是同一轮读取四个完整 sysupgrade 的比较，不是把两个用户程序放进别的根。不改变四个产品。[双干净源码构建及逐字节比对](https://github.com/WenliangCao/owrt-rs/actions/runs/50882591685)、[精确旧 main 全量构建](https://github.com/WenliangCao/owrt-rs/actions/runs/50810429569)、[四套实际运行日志](https://github.com/WenliangCao/owrt-rs/actions/runs/50913166338/job/157162786634)、[逐项软件包及可重复性](firmware-receipts.md)、[真机另行验收单](board-handoff.md)。
 
 | 完整 sysupgrade | 字节 | SHA-256 |
 |---|---:|---|
