@@ -1,0 +1,45 @@
+name: freeze-dns-25.12.7
+# Train only, on synthetic data. Never qualify or publish a firmware here.
+on:
+  push:
+    branches: ['migration/25.12.7-ax3000t']
+    paths: ['.github/workflows/train-dns-25-12-7.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-training:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl
+          components: llvm-tools
+      - run: sh tools/install_cargo.sh
+      - name: Validate normal negative DNS and EDNS behavior before training
+        run: |
+          sh tools/cargo.sh test --locked --manifest-path components/dnsmasq/Cargo.toml --lib soa_
+          sh tools/cargo.sh test --locked --manifest-path components/dnsmasq/Cargo.toml --lib client_ecs_controls_cacheability
+      - name: Collect deterministic-input counters from ordinary private loopback scenes
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP"
+          bash tools/release/dnsmasq-pgo.sh build generate "$GITHUB_WORKSPACE" "$w/gen" "$w/raw"
+          sudo env PATH="$PATH" bash tools/release/dnsmasq-pgo.sh train "$GITHUB_WORKSPACE" "$w/gen/dnsmasq-rs" "$w/raw"
+          sudo chown -R "$(id -u):$(id -g)" "$w/raw"
+          bash tools/release/dnsmasq-pgo.sh merge "$w/raw" "$w/pgo.profdata"
+          git rev-parse HEAD:components/dnsmasq >"$w/dns-source.tree"
+          sha256sum "$w/pgo.profdata" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dns-pgo-25.12.7-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/pgo.profdata
+            ${{ runner.temp }}/dns-source.tree
+          retention-days: 90
+          if-no-files-found: error
