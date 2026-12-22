@@ -11,6 +11,9 @@ use std::sync::Mutex;
 
 pub const DEFAULT_SID: &str = "00000000000000000000000000000000";
 pub const MAX_POST: usize = 65536;
+// uhttpd 93b05e0 (OpenWrt 25.12.7): wire schema, independent of
+// the number of entries/bytes allowed in the returned ubus signatures.
+const MAX_LIST_PATHS: usize = 512;
 
 #[derive(Clone, Copy)]
 enum RpcError {
@@ -808,10 +811,14 @@ fn list_response(
 ) -> RpcResponse {
     match params {
         Some(Json::Array(paths)) => {
+            if paths.len() > MAX_LIST_PATHS || paths.iter().any(|v| v.as_str().is_none()) {
+                return rpc_error(id, RpcError::Params);
+            }
             let mut table = Vec::new();
-            for (index, path) in paths.iter().filter_map(Json::as_str).enumerate() {
-                if index >= max_entries {
-                    return rpc_error(id, RpcError::Internal);
+            let mut seen = std::collections::BTreeSet::new();
+            for path in paths.iter().filter_map(Json::as_str) {
+                if !seen.insert(path) {
+                    continue;
                 }
                 let entries = match lookup(Some(path)) {
                     Ok(entries) => entries,
@@ -1412,12 +1419,47 @@ mod tests {
     }
 
     #[test]
+    fn list_validates_whole_array_then_looks_up_each_distinct_path_once() {
+        let id = Json::Int(7);
+        let invalid = rpc_error(id.clone(), RpcError::Params).into_bytes();
+        let repeated = Json::Str("missing".into());
+        for paths in [
+            vec![repeated.clone(), Json::Int(3)],
+            vec![repeated.clone(); MAX_LIST_PATHS + 1],
+        ] {
+            let got = list_response(
+                id.clone(),
+                Some(&Json::Array(paths)),
+                |_| panic!("invalid parameters must not start a lookup"),
+                1,
+                0,
+            );
+            assert_eq!(got.into_bytes(), invalid);
+        }
+        let mut paths = vec![repeated; MAX_LIST_PATHS - 1];
+        paths.push(Json::Str("other".into()));
+        let mut looked_up = Vec::new();
+        let got = list_response(
+            id,
+            Some(&Json::Array(paths)),
+            |p| {
+                looked_up.push(p.unwrap().to_owned());
+                Err(io::ErrorKind::NotFound.into())
+            },
+            1,
+            0,
+        );
+        assert_eq!(looked_up, ["missing", "other"]);
+        assert_eq!(got.into_bytes(), br#"{"jsonrpc":"2.0","id":7,"result":{}}"#);
+    }
+
+    #[test]
     fn list_limits_never_publish_a_prefix_or_false_empty_success() {
         let id = Json::Int(7);
         let internal = rpc_error(id.clone(), RpcError::Internal).into_bytes();
         let params = Json::Array(vec![
             Json::Str("a".into()),
-            Json::Null,
+            Json::Str("a".into()),
             Json::Str("b".into()),
         ]);
         let lookup = |path: Option<&str>| {

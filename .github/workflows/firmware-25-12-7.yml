@@ -1,0 +1,194 @@
+name: firmware-25.12.7
+# Opt-in clean build. Editing unrelated files on the PR must not restart a
+# multi-hour native build. No publish, secrets, shared caches or router access.
+on:
+  workflow_dispatch:
+  push:
+    # CI the actual new locked PGO input on a working branch, not a marker,
+    # and do not spend a duplicate pair on merging an already qualified PR.
+    branches-ignore: [main]
+    paths: ['manifests/dnsmasq-pgo-frozen-25.12.7.json']
+concurrency:
+  group: ax3000t-25127-clean-pair-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  # PGO is measured runtime input, not a pure transform of source. Produce
+  # it once; retain the exact public counters, and check them for both clean compilers.
+  # No target objects, binaries or pre-existing repository cache are shared.
+  freeze-pgo-input:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    outputs:
+      digest: ${{ steps.freeze.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Materialize the exact public synthetic training counters and verify the source/toolchain identity
+        id: freeze
+        run: |
+          w="$RUNNER_TEMP"
+          digest=$(python3 tools/release/25.12.7/frozen-pgo.py "$GITHUB_WORKSPACE" "$w/pgo.profdata")
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          sha256sum "$w/pgo.profdata" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pgo-input-${{ github.sha }}
+          path: ${{ runner.temp }}/pgo.profdata
+          if-no-files-found: error
+          retention-days: 90
+  source-firmware:
+    needs: freeze-pgo-input
+    strategy:
+      # Each is an independent clean runner. A late observation/assembly
+      # failure in A must not erase the second separately measured outcome.
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        replica: [a, b]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 345
+    env:
+      OWRT_KERNEL_BASE: '25.12.7'
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      TZ: UTC
+      SOURCE_DATE_EPOCH: '1797698925'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl,aarch64-unknown-none-softfloat,wasm32-unknown-unknown
+          components: llvm-tools
+      - run: sh tools/install_cargo.sh
+      - name: Install buildroot prerequisites on this ephemeral ARM runner
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::Retries=2 install -y build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev python3-setuptools python3-dev rsync unzip zlib1g-dev file wget zstd swig cpio qemu-system-arm u-boot-tools device-tree-compiler musl-tools
+          df -h "$RUNNER_TEMP"
+      - name: Prepare and cross-check 25.12.7 sources, feeds, kernel overlays and package configuration
+        run: |
+          curl -fLsS --retry 3 https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/config.buildinfo -o "$RUNNER_TEMP/config.buildinfo"
+          OWRT_PREPARE_ONLY=1 bash tools/release/wed-tree.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/build" "$RUNNER_TEMP/config.buildinfo"
+      - name: Build host tools
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" tools/install
+      - name: Build final musl/GCC cross toolchain
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" toolchain/install
+      - name: Compile 6.12.122 kernel with Rust WED, PPE, FE
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" target/linux/compile
+      - name: Compile .7 mt76 with the roaming patch and matching API
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" package/kernel/mt76/compile
+      - name: Build 25.12.7 package dependency closure
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" package/compile
+      - name: Install the source root
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" package/install
+      - name: Generate source sysupgrade and package manifest
+        id: source_product
+        run: bash tools/release/25.12.7/compile-goal.sh "$RUNNER_TEMP/build" target/install
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pgo-input-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: Verify the exact training data shared as an explicit build input
+        env:
+          PGO_SHA256: ${{ needs.freeze-pgo-input.outputs.digest }}
+        run: |
+          test "${#PGO_SHA256}" -eq 64
+          echo "$PGO_SHA256  $RUNNER_TEMP/pgo.profdata" | sha256sum --strict -c -
+      - name: Build the integrated firmware through its public make entry point
+        env:
+          OWRT_PGO_SHA256: ${{ needs.freeze-pgo-input.outputs.digest }}
+        run: |
+          OWRT_25127_WORK="$RUNNER_TEMP" OWRT_PGO_PROFILE="$RUNNER_TEMP/pgo.profdata" make image VERSION=25.12.7
+      - name: Preserve the just-assembled candidate as UNQUALIFIED before virtual acceptance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unqualified-source-image-${{ github.sha }}-${{ matrix.replica }}
+          path: ${{ runner.temp }}/result/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Compare stock, previous product and exact final image user entry points
+        run: |
+          w="$RUNNER_TEMP"
+          bash tools/release/25.12.7/previous-main.sh "$GITHUB_WORKSPACE" "$w"
+          BASELINE_PROGRAMS="$w/main-programs" bash tools/release/25.12.7/product-check.sh "$GITHUB_WORKSPACE" "$w/build/rust" "$w/assembly/verify-root" "$w/integration"
+          bash tools/release/25.12.7/guest-boot.sh "$GITHUB_WORKSPACE" "$w/integration" "$w/assembly/verify-root"
+          MATCHED_SCOPE=release bash tools/release/25.12.7/matched-boot.sh "$GITHUB_WORKSPACE" "$w/integration" "$w/assembly/verify-root" "$w/assembly/"*sysupgrade.bin
+          cp "$w/integration/boot/"*.log "$w/integration/matched/"*-matched.log "$w/result/"
+          cp "$w/integration/matched/matched-verdicts.tsv" "$w/result/"
+          cp "$w/integration/report/result.json" "$w/result/interop-uci-benchmark.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: native-image-${{ github.sha }}-${{ matrix.replica }}
+          path: ${{ runner.temp }}/result/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: buildroot-diagnostics-${{ github.sha }}-${{ matrix.replica }}
+          path: |
+            ${{ runner.temp }}/build/*.log
+            ${{ runner.temp }}/build/pair/patch.log
+            ${{ runner.temp }}/integration/boot/*.log
+            ${{ runner.temp }}/integration/matched/*-matched.log
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Preserve only generated public inputs for diagnosing a failed final assembly
+        if: failure() && steps.source_product.conclusion == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unqualified-public-stage-${{ github.sha }}-${{ matrix.replica }}
+          # No toolchain or shared cache, keys, runner environment, unpacked
+          # credentials, or entire build directories. This is not a candidate.
+          path: |
+            ${{ runner.temp }}/build/rust/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin
+            ${{ runner.temp }}/build/rust/bin/targets/mediatek/filogic/*xiaomi_mi-router-ax3000t.manifest
+            ${{ runner.temp }}/programs/build.txt
+            ${{ runner.temp }}/programs/elf/
+          if-no-files-found: warn
+          retention-days: 3
+      - name: Retain already generated public image bytes if a later readback observer fails
+        if: failure() && steps.source_product.conclusion == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unqualified-assembly-observation-${{ github.sha }}-${{ matrix.replica }}
+          # Only named public product outputs and normal readback receipts.
+          # No signing material, work trees, or claim that this product passed.
+          path: |
+            ${{ runner.temp }}/assembly/owrt-rs-candidate-25.12.7-ax3000t-sysupgrade.bin
+            ${{ runner.temp }}/assembly/root-member.json
+            ${{ runner.temp }}/assembly/owners.json
+            ${{ runner.temp }}/assembly/elf-dependencies.json
+            ${{ runner.temp }}/build/original-luci-packages.log
+          if-no-files-found: ignore
+          retention-days: 3
+  compare:
+    runs-on: ubuntu-24.04
+    needs: source-firmware
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: native-image-${{ github.sha }}-*
+          path: images
+      - name: Require independent clean builds to agree
+        run: |
+          set -eu
+          a=images/native-image-${{ github.sha }}-a; b=images/native-image-${{ github.sha }}-b
+          sha256sum "$a"/*sysupgrade.bin "$b"/*sysupgrade.bin | tee -a "$GITHUB_STEP_SUMMARY"
+          diff -u "$a/source-root.manifest" "$b/source-root.manifest"
+          diff -u "$a/original-luci-packages.sha256" "$b/original-luci-packages.sha256"
+          diff -u "$a/owners.json" "$b/owners.json"
+          diff -u "$a/root-member.json" "$b/root-member.json"
+          diff -u "$a/linux-scope.json" "$b/linux-scope.json"
+          cmp "$a/linux-5341-scope.tsv.gz" "$b/linux-5341-scope.tsv.gz"
+          diff -u "$a/elf-dependencies.json" "$b/elf-dependencies.json"
+          # External APK signatures need not be byte-identical; the actual
+          # rootfs and whole sysupgrade do. Never substitute manifest equality.
+          cmp "$a"/*sysupgrade.bin "$b"/*sysupgrade.bin

@@ -35,6 +35,9 @@ fn fixed(d: &Device, c: &mut Fields) {
     let Some(freq) = d.freq() else {
         return;
     };
+    if d.release7 {
+        c.default_int("noscan", 1);
+    }
     c.default_int("fixed_freq", 1);
     c.default_int("frequency", freq.into());
     let mode = d.fields.string("htmode");
@@ -303,7 +306,11 @@ fn iw_mode(d: &Device) -> Option<&'static str> {
         "HT20" | "VHT20" | "HE20" | "EHT20" => "HT20",
         "VHT80" | "HE80" | "EHT80" | "HE160" | "EHT160" | "EHT320" => "80MHZ",
         "" | "NOHT" => "NOHT",
-        "HT40" | "HE40" => {
+        "VHT40+" | "EHT40+" => "HT40+",
+        "VHT40-" | "EHT40-" => "HT40-",
+        mode @ ("HT40" | "HE40" | "VHT40" | "EHT40")
+            if d.release7 || matches!(mode, "HT40" | "HE40") =>
+        {
             if (d.band == Band::Ghz2 && d.channel < 7)
                 || (d.band != Band::Ghz2 && (d.channel / 4) % 2 == 1)
             {

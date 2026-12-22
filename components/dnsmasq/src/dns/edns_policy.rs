@@ -277,9 +277,9 @@ pub fn client_subnet_cacheable(packet: &[u8]) -> bool {
         if at + 4 + size > bytes.len() {
             break;
         }
-        // C reads an absent mask from its zeroed packet padding. Never read
-        // unrelated memory when the option is shorter than the ECS header.
-        if code == OPTION_SUBNET && bytes.get(at + 6).copied().unwrap_or(0) != 0 {
+        // FAMILY uses two bytes; the following mask belongs to this option
+        // only if its own declared payload includes the byte.
+        if code == OPTION_SUBNET && size >= 3 && bytes[at + 6] != 0 {
             return false;
         }
         at += 4 + size;
@@ -609,6 +609,14 @@ mod tests {
                 .rdata,
             b"\xfe\x32\0\x06router"
         );
+    }
+    #[test]
+    fn client_ecs_controls_cacheability_for_normal_subnet_queries() {
+        let no_mask = [0, 8, 0, 4, 0, 1, 0, 0];
+        let subnet = [0, 8, 0, 7, 0, 1, 24, 0, 192, 0, 2];
+        assert!(client_subnet_cacheable(&query(None)));
+        assert!(client_subnet_cacheable(&query(Some(&no_mask))));
+        assert!(!client_subnet_cacheable(&query(Some(&subnet))));
     }
     #[test]
     fn reply_ecs_requires_source_but_accepts_any_scope_and_absence() {

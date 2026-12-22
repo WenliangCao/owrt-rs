@@ -11,6 +11,9 @@ publish = false
 name = "luci-rs"
 path = "src/main.rs"
 
+[features]
+openwrt-25-12-7 = []
+
 [dependencies]
 owrt-netifd = { path = "../netifd" }
 owrt-ubus = { path = "../ubus" }

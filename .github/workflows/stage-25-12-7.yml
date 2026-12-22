@@ -1,0 +1,110 @@
+name: native-stage-controls-25.12.7
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+jobs:
+  actual-init-and-luci-converters:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl,wasm32-unknown-unknown
+      - run: sh tools/install_cargo.sh
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get install -y --no-install-recommends squashfs-tools
+      - name: Run both release staging executables on a real pinned .7 ROM and freshly built ARM/Wasm inputs
+        run: bash tools/release/firmware-acceptance/stage-control.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/stage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: stage-control-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/stage/stage-receipt.txt
+            ${{ runner.temp }}/stage/exact-stage.tar
+          retention-days: 7
+  actual-signed-offline-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get install -y --no-install-recommends zstd
+      - name: Compare two positively verified offline ownership transfers with the actual .7 SDK apk
+        run: bash tools/release/firmware-acceptance/apk-control.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/apk-control"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: offline-apk-control-${{ github.sha }}
+          path: ${{ runner.temp }}/apk-control/receipt.txt
+          retention-days: 7
+
+  all-native-ownership:
+    needs: actual-init-and-luci-converters
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: stage-control-${{ github.sha }}
+          path: ${{ runner.temp }}/stage
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get install -y --no-install-recommends zstd
+      - name: Transfer the full native path and alias layout onto pristine .7; legacy ELF inputs explicitly labelled
+        run: bash tools/release/firmware-acceptance/native-transaction.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/stage/exact-stage.tar" "$RUNNER_TEMP/mixed-package"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: mixed-ownership-evidence-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/mixed-package/fixture/ownership.txt
+            ${{ runner.temp }}/mixed-package/fixture/owners.json
+            ${{ runner.temp }}/mixed-package/fixture/elf-dependencies.json
+            ${{ runner.temp }}/mixed-package/fixture/programs/build.txt
+          retention-days: 7
+
+  installed-upgrade-preflight:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: previous-main-full-1f4266b2
+          run-id: 50810429569
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/exact-main
+      - name: Require each complete archive to pass its own and the other installed reader, not the other layout
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends u-boot-tools device-tree-compiler iproute2 squashfs-tools
+          s="$GITHUB_WORKSPACE";w="$RUNNER_TEMP";cd "$w"
+          name=openwrt-25.12.7-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin
+          curl -fsSL --retry 3 "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/$name" -o stock.bin
+          echo '1d09340f9311d2b689733c04cb917d8e4934a4ff0dc40f24ed99f4a6e9d30f1a  stock.bin' | sha256sum --strict -c -
+          old=( "$w"/exact-main/*sysupgrade.bin ); test "${#old[@]}" = 1
+          echo "59d30574ee16205096d4563d6babfd74841c0db0f7fd494cb892b9c5e5fd767e  ${old[0]}" | sha256sum --strict -c -
+          tar -xOf stock.bin sysupgrade-xiaomi_mi-router-ax3000t/root > stock.sq
+          tar -xOf "${old[0]}" sysupgrade-xiaomi_mi-router-ax3000t/root > previous.sq
+          sudo unsquashfs -no-progress -d stock stock.sq >/dev/null
+          sudo unsquashfs -no-progress -d previous previous.sq >/dev/null
+          bash "$s/tools/release/firmware-acceptance/upgrade-preflight.sh" "$w/preflight" stock "$w/stock" "$w/stock.bin" previous "$w/previous" "${old[0]}"
+          bash "$s/tools/release/firmware-acceptance/config-backup.sh" "$w/backup-control" stock "$w/stock" previous "$w/previous"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: read-only-sysupgrade-preflight
+          path: |
+            ${{ runner.temp }}/preflight.json
+            ${{ runner.temp }}/backup-control.json
+          retention-days: 30

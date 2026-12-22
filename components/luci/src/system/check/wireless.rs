@@ -78,6 +78,7 @@ pub fn visible<'a>(key: &str, get: impl Fn(&str) -> Option<&'a str>) -> bool {
     let roam = ap && (mixed || sae || modern);
     let fast = (roam || ap && auth == "wpa3-192") && get("ieee80211r") == Some("1");
     match key {
+        "acs_exclude_dfs" => get("band") == Some("5g") && get("channel") == Some("auto"),
         "legacy_rates" => get("band") == Some("2g"),
         "ldpc" => get("rxldpc") == Some("1"),
         "mesh_id" | "mesh_fwding" | "mesh_rssi_threshold" => mode == "mesh",
@@ -233,6 +234,22 @@ pub fn incompatible(mode: &str, auth: &str, ocv: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exclude_dfs_requires_five_ghz_automatic_channel() {
+        for band in [None, Some("2g"), Some("5g"), Some("6g")] {
+            for channel in [None, Some("auto"), Some("36"), Some("100")] {
+                assert_eq!(
+                    visible("acs_exclude_dfs", |key| match key {
+                        "band" => band,
+                        "channel" => channel,
+                        _ => None,
+                    }),
+                    band == Some("5g") && channel == Some("auto")
+                );
+            }
+        }
+    }
+
     #[test]
     fn browser_length_is_not_byte_length() {
         for i in 0..=70 {

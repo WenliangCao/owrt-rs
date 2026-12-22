@@ -70,11 +70,7 @@ fn fixture() -> Fixture {
         connections: AtomicUsize::new(0),
         accept_lock: Mutex::new(()),
         listeners: Mutex::new(Vec::new()),
-        scripts: ScriptSlots {
-            count: Mutex::new(0),
-            ready: Condvar::new(),
-            limit: 1,
-        },
+        scripts: ScriptSlots::new(1, None),
         output_buffers: Mutex::new(Vec::new()),
         inventory: None,
     });

@@ -6,10 +6,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 linux=$(realpath "${1:?expected a disposable Linux 6.12.112 tree}")
 cd "$linux/drivers/net/ethernet/mediatek"
 [[ ! -e ppe_rs && ! -L ppe_rs ]] || { echo "already staged: use fresh sources" >&2; exit 1; }
+# This C oracle is never overwritten by the WED/PPE/FE adapters.
+# Select the complete preimage set by its exact OpenWrt-patched bytes.
+case $(sha256sum mtk_ppe.c | cut -d' ' -f1) in
+    da5cfb508edf8ab27b4ada23c92abea5b44888db5566a42a04de6e92c42fe0b8) suffix= ;;
+    a0b78f28dd32e08a50840905a0c61dcad125d5814c2c13d1db35a45c1ef02078) suffix=.25.12.7 ;;
+    *) echo 'Unrecognized patched PPE core' >&2; exit 1 ;;
+esac
 abi=stock
 if [[ -d wed_rs ]]; then abi=wed; fi
-sha256sum --strict -c "$here/common.sha256"
-sha256sum --strict -c "$here/$abi.sha256"
+sha256sum --strict -c "$here/common$suffix.sha256"
+sha256sum --strict -c "$here/$abi$suffix.sha256"
 for f in Makefile mtk_ppe.h mtk_eth_soc.c; do
     [[ -f $f && ! -L $f ]] || exit 1
 done

@@ -6,7 +6,10 @@ ref=${1:?pass the published OpenWrt mtk_eth_soc.c}
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 hash=$(sha256sum "$ref" | cut -d' ' -f1)
-test "$hash" = 4b1923577c0bb3f2c647b931a0bbb0cad4db49d8649e6dd8df5a4531ef47fbfe
+case "$hash" in
+    4b1923577c0bb3f2c647b931a0bbb0cad4db49d8649e6dd8df5a4531ef47fbfe|098b85b0ed332e868dbe641206df3dceb7609f71fdc1fc1ab22cd30de8d44bc6) ;;
+    *) exit 1 ;;
+esac
 python3 - "$ref" "$tmp" <<'PY'
 from pathlib import Path
 import re,sys

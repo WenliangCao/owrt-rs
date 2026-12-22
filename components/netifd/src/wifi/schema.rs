@@ -1,4 +1,4 @@
-//! 25.12.6 wireless schemas are NOT validate_data expressions. Preserve the
+//! OpenWrt wireless schemas are NOT validate_data expressions. Preserve the
 //! two conversions: schema types project UCI values in netifd; defaults,
 //! aliases and constraints apply only inside a setup, never to status.
 use super::{invalid, read, Result};
@@ -83,6 +83,7 @@ pub(super) fn stock() -> bool {
 /// Compact on purpose: schema descriptions are discarded when each file is
 /// parsed. The schema itself is not cached in the long-lived daemon.
 pub(super) struct Schemas {
+    pub release7: bool,
     pub device: Schema,
     pub iface: Schema,
     pub station: Schema,
@@ -91,18 +92,35 @@ pub(super) struct Schemas {
 
 impl Schemas {
     pub fn qualified(root: &Path) -> Option<Self> {
-        for &(path, digest) in PROFILE {
+        let schema = Self::open(root)?;
+        for &(path, original) in PROFILE {
+            let digest = match (schema.release7, path) {
+                (true, MAC80211) => "cc413d0e77d46ac10d2c818b1d8bf07a",
+                (true, "/usr/share/ucode/wifi/hostapd.uc") => "e254d10100f21261000d07b627b9eecd",
+                (true, "/usr/share/ucode/wifi/supplicant.uc") => "6705e6e5b45cc59d5bd7cc0a7f7d9229",
+                (true, "/usr/share/ucode/wifi/utils.uc") => "bf5196673b36edc6f1b4b3d5624a00f0",
+                _ => original,
+            };
             pinned(root, path, digest)?;
         }
-        Self::open(root)
+        Some(schema)
     }
     pub fn open(root: &Path) -> Option<Self> {
         let parse = |kind, fingerprint| {
             let path = format!("/usr/share/schema/wireless.wifi-{kind}.json");
             Schema::parse(&pinned(root, &path, fingerprint)?)
         };
+        // The device schema identifies the family. All remaining scripts
+        // must match that family as a set; mixed installations fail closed.
+        let dev = read(&root.join("usr/share/schema/wireless.wifi-device.json")).ok()?;
+        let release7 = match hash(&dev).as_str() {
+            "56d6175c02fbeec5b431f3670c3e9a42" => false,
+            "e7b4c5710383e933d9ccc0aeb03eca81" => true,
+            _ => return None,
+        };
         Some(Self {
-            device: parse("device", "56d6175c02fbeec5b431f3670c3e9a42")?,
+            release7,
+            device: Schema::parse(&dev)?,
             iface: parse("iface", "60a07df1cf3a876428aa6eb48133a81e")?,
             station: parse("station", "036b107d7a97008c2dbb38538d6233e1")?,
             vlan: parse("vlan", "153fba1a46a2a20c187c44ab64c0b83d")?,
