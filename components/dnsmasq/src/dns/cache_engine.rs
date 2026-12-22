@@ -2478,11 +2478,16 @@ fn authority_soa(
         if !is_name_suffix(name, &owner) {
             continue;
         }
-        let data = rr.canonical_rdata().ok()?;
-        if data.len() < 24 {
-            continue;
-        }
-        let minimum = u32::from_be_bytes(data[data.len() - 4..].try_into().ok()?);
+        // OpenWrt 25.12.7: MNAME and RNAME each end within RDLENGTH;
+        // SERIAL, REFRESH, RETRY, EXPIRE and MINIMUM then occupy 20 bytes.
+        let (mname, next) = rr.rdata_name(0).ok()?;
+        let (rname, next) = rr.rdata_name(next).ok()?;
+        let timers = rr.rdata.get(next..next + 20)?;
+        let minimum = u32::from_be_bytes(timers[16..20].try_into().ok()?);
+        let mut data = mname.canonical_wire();
+        data.reserve(rname.as_wire().len() + timers.len());
+        data.extend_from_slice(&rname.canonical_wire());
+        data.extend_from_slice(timers);
         return Some((owner, rr.ttl, minimum, data));
     }
     None
@@ -2590,11 +2595,14 @@ fn local_cache_match(
 }
 
 fn is_name_suffix(name: &Name, suffix: &Name) -> bool {
-    // find_soa compares the decoded name's byte suffix, including a suffix
-    // beginning inside a label. Preserve that observable image behavior.
-    let name = name.dnsmasq_bytes();
-    let suffix = suffix.dnsmasq_bytes();
-    name.len() >= suffix.len() && name[name.len() - suffix.len()..] == suffix
+    // Match complete, ASCII case-insensitive wire labels, including the
+    // root. Wire label boundaries also preserve dots inside binary labels.
+    let mut name = name.as_wire();
+    let suffix = suffix.as_wire();
+    while name.len() > suffix.len() {
+        name = &name[usize::from(name[0]) + 1..];
+    }
+    name.eq_ignore_ascii_case(suffix)
 }
 
 #[cfg(test)]
@@ -2961,20 +2969,38 @@ mod tests {
     }
 
     #[test]
-    fn negative_soa_suffix_uses_exact_bytes_like_c_memcmp() {
+    fn soa_owner_recognizes_standard_zones_and_ascii_case() {
+        let zone = Name::from_ascii("Cache.TEST").unwrap();
+        for name in ["cache.test.", "node.CACHE.test", "a.b.cache.test"] {
+            assert!(is_name_suffix(&Name::from_ascii(name).unwrap(), &zone));
+        }
+        let other_zone = Name::from_ascii("records.test").unwrap();
+        assert!(!is_name_suffix(&other_zone, &zone));
+        assert!(is_name_suffix(&other_zone, &Name::root()));
+        assert!(is_name_suffix(&Name::root(), &Name::root()));
+        assert!(!is_name_suffix(&Name::root(), &zone));
+    }
+
+    #[test]
+    fn soa_minimum_is_the_fifth_timer_in_a_normal_authority() {
         let name = Name::from_ascii("node.cache.test").unwrap();
-        assert!(is_name_suffix(
-            &name,
-            &Name::from_ascii("cache.test").unwrap()
-        ));
-        assert!(is_name_suffix(
-            &name,
-            &Name::from_ascii("ache.test").unwrap()
-        ));
-        assert!(!is_name_suffix(
-            &name,
-            &Name::from_ascii("CaChE.TeSt").unwrap()
-        ));
+        let owner = Name::from_ascii("Cache.Test").unwrap();
+        let mut soa = Name::from_ascii("NS.Cache.Test").unwrap().canonical_wire();
+        soa.extend(Name::from_ascii("hm.cache.test").unwrap().as_wire());
+        for timer in [42u32, 7200, 900, 86400, 300] {
+            soa.extend_from_slice(&timer.to_be_bytes());
+        }
+        let mut writer = PacketWriter::new(1, 0x8183, 512).unwrap();
+        writer.question(&name, 1, 1).unwrap();
+        writer
+            .record(Section::Authority, &owner, 6, 1, 600, &soa)
+            .unwrap();
+        let packet = writer.finish();
+        let msg = Message::parse(&packet).unwrap();
+        assert_eq!(
+            authority_soa(&packet, msg.authorities.start, 1, &name),
+            Some((owner, 600, 300, soa))
+        );
     }
 
     #[test]
