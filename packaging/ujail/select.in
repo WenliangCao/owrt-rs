@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-only
 # Explicit future-launch selection only. Never supervise or retry a payload.
 set -eu
 PATH=/bin:/usr/bin:/sbin:/usr/sbin

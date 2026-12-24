@@ -3,7 +3,7 @@ name = "owrt-uclient"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
-license = "MIT OR Apache-2.0"
+license = "GPL-2.0-or-later"
 description = "Bounded native OpenWrt HTTP(S) download client and uclient-fetch command"
 publish = false
 

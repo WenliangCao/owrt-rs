@@ -69,7 +69,7 @@ sudo cp -a source-root final-root
 # build-only offline transaction; the update trust store remains official.
 bash "$HERE/install-native-apk.sh" "$apk" "$O/final-root" "$O/payload" "$O/native.apk" \
   --info name:owrt-control-plane --info version:25.12.7-r1 \
-  --info arch:"$arch" --info 'description:owrt-rs native AX3000T runtime' --info 'license:GPL-2.0-or-later AND (MIT OR Apache-2.0)' \
+  --info arch:"$arch" --info 'description:owrt-rs native AX3000T runtime' --info 'license:GPL-2.0-only AND GPL-2.0-or-later AND Apache-2.0' \
   --info "origin:owrt-rs" --info "replaces-priority:100" --info "${info[0]}" --info "${info[1]}"
 python3 "$HERE/verify-root.py" native final-root
 python3 "$HERE/verify-overlay.py" payload final-root

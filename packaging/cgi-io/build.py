@@ -96,7 +96,7 @@ def build(host, root, elf, out, qemu):
         package = Path(temp) / dest.name
         meta = {"name": NAME, "version": VERSION, "arch": "aarch64_cortex-a53",
                 "description": "Manual native CGI selection and verified OpenWrt fallback",
-                "license": "GPL-2.0-or-later AND (MIT OR Apache-2.0)", "origin": NAME,
+                "license": "GPL-2.0-or-later", "origin": NAME,
                 "url": "https://github.com/WenliangCao/owrt-rs",
                 "depends": f"cgi-io={C_VERSION} uhttpd={HTTP_VERSION}"}
         args = [arg for k, v in meta.items() for arg in ("--info", f"{k}:{v}")]
