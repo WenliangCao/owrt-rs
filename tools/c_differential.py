@@ -23,6 +23,7 @@ import time
 
 TOOLS = Path(__file__).resolve().parent
 SPEC = TOOLS.parent / "packaging/image/native-25.12.6.json"
+DEFAULT_RELEASE = "25.12.6"
 STOCK_7 = TOOLS.parent / "manifests/ax3000t-stock-openwrt-25.12.7/c-differential.sha256"
 # The same firewall4 revision in .6 and .7 defines the output of the C gate.
 FIREWALL4 = "b6e5157527d361f99ad52eaa6da273cb0f2dfd59"
@@ -47,7 +48,7 @@ WRONG = {
 }
 
 
-def gates(i, out, binary, version):
+def gates(i, out, binary, version=DEFAULT_RELEASE):
     """name -> (component, command, extra environment)."""
     # The scripts copy these with `cp -a`, which would copy a link as a link.
     root, examples = (i / "rootfs").resolve(), (i / "examples").resolve()
@@ -121,7 +122,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--inputs", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--openwrt", choices=("25.12.6", "25.12.7"), default="25.12.6")
+    p.add_argument("--openwrt", choices=("25.12.6", "25.12.7"), default=DEFAULT_RELEASE)
     p.add_argument("--prove-red", action="store_true")
     p.add_argument("gates", nargs="*")
     a = p.parse_args()
