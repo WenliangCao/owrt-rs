@@ -18,7 +18,10 @@ from pathlib import Path
 import subprocess
 import sys
 
-CASES = ("baseline", "finite", "deprecated", "link", "control", "reject", "fable")
+from odhcpd_baseline import C_SHA, C_SHA_7, Fixture
+
+# The same missed request on both sides would otherwise look like a match.
+CASES = {"baseline": 19, "finite": 13, "deprecated": 9, "link": 8, "control": 9, "reject": 9, "fable": 21}
 LIFETIMES = {"preferred", "valid", "t1", "t2"}
 ABSENT, ANSWERED, SILENT = "<absent>", "<answered>", "<silent>"
 
@@ -29,7 +32,6 @@ ACCEPTED = {
         "finite_rebound/options/25/items/0/prefix": ("fd12:3456:789a:8::", "fd12:3456:789a:4::"),
         "pd_prefix_race/options/25/items/0/prefix": ("fd12:3456:789a:c::", "fd12:3456:789a:8::"),
         "shortened_renew/options/25/items/0/prefix": ("fd12:3456:789a:8::", "fd12:3456:789a:4::"),
-        "enhancements/expiry_no_old_pd_route": (False, True),
     },
     "link": {
         # Rust follows a recreated interface without waiting for netifd.
@@ -113,12 +115,53 @@ def differences(c, rust, path, jitter):
     yield path, (c, rust)
 
 
+def expected_differences(case, c, rust):
+    identity = c["events"]["identity"]
+    reference = identity["sha256"]
+    if (reference not in (C_SHA, C_SHA_7) or identity["reference_sha256"] != reference
+            or rust["events"]["identity"]["reference_sha256"] != reference):
+        raise ValueError("mismatched odhcpd reference identity")
+    accepted = ACCEPTED.get(case, {})
+    if case == "finite":
+        # Until f2d9ebda C also routed /62s outside the /64 GUA pool.
+        # Demand the actual two delegated routes before testing expiry.
+        check_pd_routes(c, legacy=reference == C_SHA)
+        check_pd_routes(rust, legacy=False)
+        if reference == C_SHA:
+            return {**accepted, "enhancements/expiry_no_old_pd_route": (False, True)}
+    return accepted
+
+
+def check_pd_routes(side, *, legacy):
+    events = side["events"]
+    assigned = [f"{item['prefix']}/{item['length']}" for key in ("finite_rebound", "pd_prefix_race")
+                for item in Fixture.ia_items(events[key], 25) if item.get("valid", 0) > 0]
+    # The old reference leaked exactly the routes into the first GUA pool.
+    # The two bogus routes into the replacement pool did expire normally.
+    stale = ["2001:db8:1:8::/62", "2001:db8:1:c::/62"] if legacy else []
+    extra = ["2001:db8:2:8::/62", "2001:db8:2:c::/62"] if legacy else []
+
+    def matches(snapshot, wanted):
+        routes = [r for r in events[snapshot]["routes"]
+                  if r.get("gateway") == "fe80::2" or r["dst"].endswith("/62")]
+        return (all(r.get("gateway") == "fe80::2" and r["dev"] == "br-lan" for r in routes)
+                and sorted(r["dst"] for r in routes) == sorted(wanted))
+
+    if (len(assigned) != 2 or len(set(assigned)) != 2
+            or not matches("before_expiry", assigned + stale + extra)):
+        raise ValueError(f"delegated routes do not match: assigned {assigned}, see before_expiry")
+    expired = not stale
+    if (not matches("after_expiry_before_packet", stale)
+            or side["enhancements"]["expiry_no_old_pd_route"] is not expired):
+        raise ValueError("unexpected expiry routes, see after_expiry_before_packet")
+
+
 def compare(case, c, rust):
-    """Return (number of replies compared, unexpected differences, stale entries)."""
+    """Return the reply count, unexpected differences, stale entries and exception count."""
     packets = [{k: reply(e) for k, e in side["events"].items() if isinstance(e, dict) and "sent_ns" in e
                 and ("decoded" in e or e.get("timeout"))} for side in (c, rust)]
-    if not packets[0]:
-        raise ValueError(f"{case}: the C run holds no replies")
+    if len(packets[0]) != CASES[case]:
+        raise ValueError(f"{case}: expected {CASES[case]} C replies or timeouts, got {len(packets[0])}")
     found = {}
     extras = [s.get("enhancements") or {} for s in (c, rust)]
     # The candidate repeats its enhancements as checks; the C side does not.
@@ -127,10 +170,10 @@ def compare(case, c, rust):
         for name in [*pair[0], *(k for k in pair[1] if k not in pair[0])]:
             values = [side.get(name, ABSENT) for side in pair]
             found.update(differences(*values, label + name, 3 if case == "finite" else 0))
-    accepted = ACCEPTED.get(case, {})
+    accepted = expected_differences(case, c, rust)
     unexpected = {p: v for p, v in found.items() if accepted.get(p) != v}
     stale = {p: v for p, v in accepted.items() if p not in found}
-    return len(packets[0]), unexpected, stale
+    return len(packets[0]), unexpected, stale, len(accepted)
 
 
 def main():
@@ -162,7 +205,7 @@ def main():
                 raise SystemExit(f"{case}: the {side} run did not finish; see {out}")
             sides.append(results)
         bad = [name for name, ok in sides[1]["checks"].items() if not ok]
-        count, unexpected, stale = compare(case, *sides)
+        count, unexpected, stale, accepted = compare(case, *sides)
         for path, (c, rust) in unexpected.items():
             print(f"DIFF  {case} {path}\n      C    {c}\n      Rust {rust}")
         for path in stale:
@@ -172,7 +215,7 @@ def main():
         ok = not (unexpected or stale or bad)
         failed |= not ok
         print(f"{'ok' if ok else 'FAILED':7}{case}: {count} replies compared, "
-              f"{len(ACCEPTED.get(case, {}))} accepted differences")
+              f"{accepted} accepted differences")
     sys.exit(1 if failed else 0)
 
 

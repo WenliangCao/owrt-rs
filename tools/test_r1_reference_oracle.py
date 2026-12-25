@@ -26,12 +26,14 @@ class RootCopyTests(unittest.TestCase):
         self.assertEqual(oracle.EXPECTED_RELEASE_ARTIFACTS["25.12.5"], oracle.EXPECTED_ARTIFACTS)
         new = oracle.EXPECTED_RELEASE_ARTIFACTS["25.12.6"]
         self.assertEqual(new["bin/busybox"], "aeeda86015e809106a5d247fd8504ac45e01bde0711f4d80af60fc2885ee923a")
+        latest = oracle.EXPECTED_RELEASE_ARTIFACTS["25.12.7"]
+        self.assertEqual(latest, {**new, "bin/busybox": "a600e118642b6b2cc1d137f06c81e7da32156b2452173145deb82a120ee8dc42"})
         self.assertEqual({key: value for key, value in new.items() if key != "bin/busybox"},
                          {key: value for key, value in oracle.EXPECTED_ARTIFACTS.items() if key != "bin/busybox"})
 
     def test_unknown_release_and_wrong_artifact_hash_fail_before_copy(self):
         with patch.object(oracle.subprocess, "run") as copy:
-            self.release.write_text("DISTRIB_RELEASE='25.12.7'\n")
+            self.release.write_text("DISTRIB_RELEASE='25.12.8'\n")
             with self.assertRaisesRegex(SystemExit, "unsupported rootfs release"):
                 oracle.prepare_rootfs(self.source, self.root / "copy")
             self.release.write_text("DISTRIB_RELEASE='25.12.6'\n")

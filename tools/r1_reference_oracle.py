@@ -24,6 +24,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from disposable_rootfs import copy_rootfs
+
 
 EXPECTED_ARTIFACTS = {
     "bin/busybox": "54d4139265132254e5601cb65d8617a928d5d5867c044ef701d53b973daafe09",
@@ -31,13 +33,17 @@ EXPECTED_ARTIFACTS = {
     "sbin/reload_config": "f1527a793209e14b6325e8afd57e0e11600a285016e5b854f299a59bb6fa4e15",
     "sbin/uci": "050e9ab320b794f636174536ca4dbca2f615a1c6c37bc19e9ca06bfd6d6e7278",
 }
-# The original identity remains the 25.12.5 oracle. The .6 stock image changes
+# The original identity remains the 25.12.5 oracle. The .6 and .7 stock images change
 # BusyBox while retaining uci, ubus and the reload script byte for byte.
 EXPECTED_RELEASE_ARTIFACTS = {
     "25.12.5": EXPECTED_ARTIFACTS,
     "25.12.6": {
         **EXPECTED_ARTIFACTS,
         "bin/busybox": "aeeda86015e809106a5d247fd8504ac45e01bde0711f4d80af60fc2885ee923a",
+    },
+    "25.12.7": {
+        **EXPECTED_ARTIFACTS,
+        "bin/busybox": "a600e118642b6b2cc1d137f06c81e7da32156b2452173145deb82a120ee8dc42",
     },
 }
 EMPTY_MD5 = "d41d8cd98f00b204e9800998ecf8427e"
@@ -444,11 +450,7 @@ def prepare_rootfs(source: Path, destination: Path, *, delivery_adapter: bool = 
         raise SystemExit(
             f"rootfs identity gate failed: expected={expected}, observed={observed}"
         )
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(destination)
-    # Extracted official roots contain device nodes/FIFOs. Preserve them as
-    # nodes and retain ownership/mode; never open them as ordinary file data.
-    subprocess.run(["cp", "-a", str(source), str(destination)], check=True)
+    copy_rootfs(source, destination)
     null = destination / "dev/null"
     null.parent.mkdir(parents=True, exist_ok=True)
     if not null.exists():

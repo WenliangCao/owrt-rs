@@ -2,9 +2,28 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from itertools import cycle
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import unittest
 
-from c_cache_diff import Comparison, verify_ptr_order
+from c_cache_diff import Comparison, RELEASES, main, verify_ptr_order
+
+
+class ReferenceTests(unittest.TestCase):
+    def test_mixed_release_sources_fail_before_build(self):
+        self.assertEqual(RELEASES["25.12.6"].keys(), RELEASES["25.12.7"].keys())
+        self.assertEqual({k for k, v in RELEASES["25.12.6"].items() if RELEASES["25.12.7"][k] != v},
+                         {"cache.c", "rfc1035.c", "dnsmasq.h"})
+        with TemporaryDirectory() as folder:
+            ref = Path(folder)
+            (ref / "dnsmasq").mkdir()
+            (ref / "dnsmasq/cache.c").write_bytes(b"different source")
+            for version in RELEASES:
+                argv = ["diff", "--openwrt", version, "--reference", folder, "--out", str(ref / "output")]
+                with patch("sys.argv", argv), self.assertRaisesRegex(SystemExit, version):
+                    main()
+                self.assertFalse((ref / "output").exists())
 
 
 class TranscriptTests(unittest.TestCase):

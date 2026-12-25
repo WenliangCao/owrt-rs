@@ -19,9 +19,22 @@ import time
 import traceback
 
 C_SHA = "53e534a12d412b1f138ab95d15431bc109bbb356dbfadfb8625397d585d2be82"
+C_SHA_7 = "7190c9ea000397920839bc0966c5e4ad59b0529ad39292217f851b7c43323fce"
 DUID = bytes.fromhex("00030001020000000002")
 GUA = "2001:db8:1::1/64"
 ULA = "fd12:3456:789a::1/60"
+
+
+def stock_identity(root):
+    release = (root / "etc/openwrt_release").read_text()
+    versions = re.findall(r"(?m)^DISTRIB_RELEASE=['\"]([^'\"]+)['\"]$", release)
+    if len(versions) != 1 or versions[0] not in ("25.12.5", "25.12.6", "25.12.7"):
+        raise RuntimeError("unsupported OpenWrt release")
+    digest = C_SHA_7 if versions[0] == "25.12.7" else C_SHA
+    path = root / "usr/sbin/odhcpd"
+    if path.resolve() != path or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise RuntimeError("exact C ELF identity mismatch")
+    return digest
 
 
 def network_input(shape="typed", control=False):
@@ -312,13 +325,12 @@ class Fixture:
                 os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(1, minor))
         run("mount", "-t", "sysfs", "-o", "ro", "sysfs", str(self.root / "sys"))
         run("mount", "-t", "proc", "proc", str(self.root / "proc"))
+        reference = stock_identity(self.root)
         if self.args.daemon:
             shutil.copy2(self.args.daemon, self.root / "usr/sbin/odhcpd")
         elf = (self.root / "usr/sbin/odhcpd").read_bytes()
         sha = hashlib.sha256(elf).hexdigest()
-        if not self.args.daemon and sha != C_SHA:
-            raise RuntimeError("exact C ELF identity mismatch")
-        self.record("identity", {"sha256": sha, "reference_sha256": C_SHA,
+        self.record("identity", {"sha256": sha, "reference_sha256": reference,
                                  "instrument_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                                  "rootfs": self.args.rootfs, "uname": run("uname", "-a").stdout.strip(),
                                  "server_netns": os.readlink("/proc/self/ns/net"),

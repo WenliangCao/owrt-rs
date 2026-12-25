@@ -6,7 +6,7 @@ OpenWrt's patches; five ignored Rust tests run the same commands through the
 production cache. Both sides get the same frozen clock, so every answer, TTL,
 counter and record order has to agree. No socket is opened.
 
-Usage (Linux): c_cache_diff.py --reference DIR --out NEWDIR [--sdk] [suite ...]
+Usage (Linux): c_cache_diff.py [--openwrt 25.12.7] --reference DIR --out NEWDIR [--sdk] [suite ...]
 --sdk builds both sides for AArch64 musl. See tools/audit/README.md.
 DIR is the output of build_reference.sh; docs/C_DIFFERENTIALS.md has the steps.
 """
@@ -29,6 +29,13 @@ SOURCES = {  # dnsmasq 2.93 with the two patches of OpenWrt 25.12.6
     "dnsmasq.h": "318942419598f037a97611efbdea5aebba1e384b9a1ba5f7eded091c86e0e228",
     "config.h": "dacbe1f8d0e03d93e53a81901956b07ab7a5059d1e5db3225150a9688a1122da",
 }
+SOURCES_7 = {  # 2.93-r6, all 38 patches from OpenWrt 25.12.7
+    "cache.c": "bc37897aa2372f9ee5fdc88e1e028bc05345f67b2d9f56156bf3ac59d3ca2c30",
+    "rfc1035.c": "f8571cc5c6f0a2807204569b8a7a47e84255c605bf43f5d13b10238fed2c5aec",
+    "dnsmasq.h": "1c32b7b09d6d16f3dc0ef58f83608bbe5c4f2f46bb3101b20df19d9a17f88b48",
+    "config.h": SOURCES["config.h"],
+}
+RELEASES = {"25.12.6": SOURCES, "25.12.7": SOURCES_7}
 COPTS = ["-DHAVE_UBUS", "-DHAVE_POLL_H", "-DNO_DHCP6", "-DNO_AUTH", "-DNO_IPSET", "-DNO_ID"]
 
 
@@ -362,6 +369,7 @@ SUITES = {  # name: (C driver, comparison)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--openwrt", choices=RELEASES, default="25.12.6")
     p.add_argument("--reference", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--sdk", action="store_true")
@@ -370,9 +378,10 @@ def main():
     reference, out = a.reference.resolve(), a.out.resolve()
     if unknown := set(a.suites) - set(SUITES):
         p.error("unknown suite: " + " ".join(sorted(unknown)))
-    for name, expected in SOURCES.items():
+    for name, expected in RELEASES[a.openwrt].items():
         if hashlib.sha256((reference / "dnsmasq" / name).read_bytes()).hexdigest() != expected:
-            raise SystemExit(f"{reference}/dnsmasq/{name} is not the OpenWrt 25.12.6 source")
+            raise SystemExit(f"{reference}/dnsmasq/{name} is not the OpenWrt {a.openwrt} source")
+    print(f"OpenWrt {a.openwrt} reference checked")
     # The Rust tests insist that their input lies below a directory `private`.
     work = out / "private"
     work.mkdir(parents=True)
