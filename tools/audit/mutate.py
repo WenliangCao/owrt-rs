@@ -62,9 +62,11 @@ def cases(old):
         ('reload-config', 'engine.rs', 'ignore-removed',
          'current.get(&entry.name) != Some(&entry.digest)',
          'current.get(&entry.name).is_some_and(|d| d != &entry.digest)', ['engine::tests']),
+        # Deduplicate the output of the real predicate, including pending publications.
         ('reload-config', 'engine.rs', 'dedup-old',
-         '.filter(|entry| current.get(&entry.name) != Some(&entry.digest))',
-         '.filter(|entry| current.get(&entry.name) != Some(&entry.digest)).filter({ let mut seen=std::collections::BTreeSet::new();move |entry|seen.insert(entry.name.clone()) })', ['engine::tests']),
+         '.map(|entry| entry.name.',
+         '.filter({ let mut seen = std::collections::BTreeSet::new(); '
+         'move |entry| seen.insert(entry.name.clone()) }).map(|entry| entry.name.', ['engine::tests']),
         ('ubus', 'blob.rs', 'embedded-nul',
          'let end = value.iter().position(|&b| b == 0).unwrap_or(value.len());' if old else 'let value = CStr::from_bytes_until_nul(value).map_or(value, CStr::to_bytes);',
          'let end = value.len();' if old else '', ['blob::tests', 'convert::tests']),
