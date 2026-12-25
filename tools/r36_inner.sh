@@ -10,6 +10,9 @@ daemon=$1
 # the way procd leaves it.
 DAEMON_USER=${DAEMON_USER:-root}
 mkdir -p /var/run/ubus /var/lock /var/state /tmp/out
+# A caller collecting private evidence may have umask 077. A freshly
+# created /var/run must still be searchable by the daemon after setuid.
+chmod 0755 /var/run || exit 1
 chmod 1777 /var/run/ubus
 ip link set lo up 2>/dev/null || true
 

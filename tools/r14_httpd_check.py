@@ -23,6 +23,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from disposable_rootfs import copy_rootfs
+
 SCENARIO = r"""
 set -eu
 root=$1
@@ -185,7 +187,7 @@ def disposable_rootfs(source: Path, candidate: Path | None):
     temp = Path(tempfile.mkdtemp(prefix="owrt-r14-")).resolve()
     root = temp / "rootfs"
     try:
-        shutil.copytree(source, root, symlinks=True)
+        copy_rootfs(source, root)
         (root / "tmp").mkdir(exist_ok=True)
         if candidate is not None:
             shutil.copy2(candidate, root / "tmp/httpd-rs")

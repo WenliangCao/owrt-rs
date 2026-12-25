@@ -21,6 +21,8 @@ import sys
 import tempfile
 import time
 
+from disposable_rootfs import copy_rootfs
+
 
 ORIGINAL_SHA256 = "8ed0c6bc794fb3c56b8421347173165637d60efdd46782e7a575e67f89b3ba90"
 METHODS = {"up", "down", "renew", "status", "prepare", "dump", "add_device",
@@ -270,7 +272,7 @@ def main():
             destination.mkdir()
             with tempfile.TemporaryDirectory(prefix="r91-netifd-") as temp:
                 root = Path(temp) / "root"
-                shutil.copytree(args.rootfs, root, symlinks=True)
+                copy_rootfs(args.rootfs, root)
                 for directory in ("out", "run/ubus", "lock", "state", "resolv.conf.d"):
                     (root / "tmp" / directory).mkdir(parents=True, exist_ok=True)
                 shutil.copy2(args.candidate, root / "tmp/netifd-rs")

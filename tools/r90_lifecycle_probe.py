@@ -17,6 +17,8 @@ import sys
 import tempfile
 import time
 
+from disposable_rootfs import copy_rootfs
+
 CASES = ("down_claim", "data_update", "setup_failed", "renew_teardown",
          "renew_abort", "task_restart", "reload_config", "reload_twice", "reload_proto", "remove", "available",
          "service_state")
@@ -365,7 +367,7 @@ def main():
             destination.mkdir()
             with tempfile.TemporaryDirectory(prefix="r90-lifecycle-") as temp:
                 root = Path(temp) / "root"
-                shutil.copytree(args.rootfs, root, symlinks=True)
+                copy_rootfs(args.rootfs, root)
                 for directory in ("out", "run/ubus", "lock", "state", "resolv.conf.d", "initd", "rcd"):
                     (root / "tmp" / directory).mkdir(parents=True, exist_ok=True)
                 for component in components:
