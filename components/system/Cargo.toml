@@ -3,7 +3,7 @@ name = "owrt-system"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
-license = "GPL-2.0-or-later"
+license = "GPL-2.0-only"
 description = "Process-isolated native OpenWrt system applets"
 publish = false
 

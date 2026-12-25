@@ -67,7 +67,7 @@ def build(root, host, release, output, mode, base):
             # the optional control package must not strand early init.
             payload = Path(temp) / UBOX
             meta = copy_payload(root, payload, UBOX, () if fallback else (DSO,))
-            meta["L"] += " AND (MIT OR Apache-2.0)"
+            meta["L"] += " AND GPL-2.0-only"
             shutil.copyfile(uci, payload / CLI)
             (payload / CLI).chmod(0o755)
             if split:
