@@ -11,6 +11,20 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
 
+def is_production_source(path: Path) -> bool:
+    """Whether a Rust source file can contribute production dispatcher routes."""
+    return path.name != "tests.rs" and not path.name.endswith("_tests.rs")
+
+
+def production_source() -> str:
+    """Return production Rust source, excluding test-only source files."""
+    return "\n".join(
+        path.read_text()
+        for path in (ROOT / "components/luci/src").rglob("*.rs")
+        if is_production_source(path)
+    )
+
+
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise SystemExit(f"FAIL: {message}")
@@ -100,9 +114,7 @@ def check_fields(ledger: dict) -> tuple[int, int, int, int, int]:
     field_routes = [record["route"] for record in records]
     require(len(field_routes) == len(set(field_routes)), "duplicate field routes")
     require(set(field_routes) == set(routes), "field inventory routes differ from ledger pages")
-    source = "\n".join(
-        file.read_text() for file in (ROOT / "components/luci/src").rglob("*.rs")
-    )
+    source = production_source()
     actions = interfaces = uncovered = gated = 0
     for record in records:
         route = record["route"]
@@ -140,9 +152,7 @@ def validate(ledger: dict) -> str:
     pages = ledger["pages"]
     routes = [page["luci_route"] for page in pages]
     require(len(routes) == len(set(routes)), "duplicate LuCI routes")
-    source = "\n".join(
-        path.read_text() for path in (ROOT / "components/luci/src").rglob("*.rs")
-    )
+    source = production_source()
     for page in pages:
         route = page["luci_route"]
         require(route.startswith("admin/"), f"{route}: route must be under admin/")
