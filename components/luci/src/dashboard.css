@@ -14,7 +14,7 @@
 
 .hl-dashboard {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: 328px minmax(0, 1fr);
   align-items: start;
   min-width: 0;
   background: var(--canvas, #fff);
