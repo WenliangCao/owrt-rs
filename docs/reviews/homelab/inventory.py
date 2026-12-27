@@ -91,6 +91,45 @@ def check_home_routes(ledger: dict) -> str:
     return f"Home routes checked against reference: {len(actual)}"
 
 
+def check_fields(ledger: dict) -> tuple[int, int, int, int, int]:
+    path = HERE / ledger["field_inventory"]["source"]
+    data = json.loads(path.read_text())
+    require(data.get("schema") == 1, "field inventory schema must be 1")
+    routes = [page["luci_route"] for page in ledger["pages"]]
+    records = data["routes"]
+    field_routes = [record["route"] for record in records]
+    require(len(field_routes) == len(set(field_routes)), "duplicate field routes")
+    require(set(field_routes) == set(routes), "field inventory routes differ from ledger pages")
+    source = "\n".join(
+        file.read_text() for file in (ROOT / "components/luci/src").rglob("*.rs")
+    )
+    actions = interfaces = uncovered = gated = 0
+    for record in records:
+        route = record["route"]
+        require(nonempty(record["menu_acl"]), f"{route}: menu_acl required")
+        fields = record["fields"]
+        for key in ("write", "read_only", "dynamic", "uncovered"):
+            require(isinstance(fields.get(key), list), f"{route}: fields.{key} must be a list")
+        for name in fields["write"]:
+            leaf = name.rsplit(".", 1)[-1]
+            require('"' + leaf + '"' in source, f"{route}: field {name} not found in Rust source")
+        uncovered += len(fields["uncovered"])
+        for key in ("covered", "uncovered"):
+            require(isinstance(record["row_actions"].get(key), list), f"{route}: row_actions.{key} must be a list")
+            require(isinstance(record["interfaces"].get(key), list), f"{route}: interfaces.{key} must be a list")
+        require(bool(record["row_actions"]["covered"]), f"{route}: at least one covered row action required")
+        require(bool(record["interfaces"]["covered"]), f"{route}: at least one covered interface required")
+        actions += len(record["row_actions"]["covered"])
+        interfaces += len(record["interfaces"]["covered"])
+        uncovered += len(record["row_actions"]["uncovered"]) + len(record["interfaces"]["uncovered"])
+        for key in ("row_actions", "interfaces"):
+            gate = record[key]["not_authorized"]
+            require(isinstance(gate.get("operations"), list), f"{route}: {key}.not_authorized.operations must be a list")
+            require(nonempty(gate.get("policy")), f"{route}: {key}.not_authorized.policy required")
+            gated += len(gate["operations"])
+    return len(records), actions, interfaces, uncovered, gated
+
+
 def validate(ledger: dict) -> str:
     require(ledger.get("schema") == 2, "schema must be 2")
     require(re.fullmatch(r"[0-9a-f]{40}", ledger["baseline_commit"]) is not None, "bad baseline commit")
@@ -107,8 +146,6 @@ def validate(ledger: dict) -> str:
     for page in pages:
         route = page["luci_route"]
         require(route.startswith("admin/"), f"{route}: route must be under admin/")
-        require(nonempty(page["operations"]), f"{route}: operations required")
-        require(nonempty(page["configuration_scope"]), f"{route}: configuration_scope required")
         require(nonempty(page["home_anchors"]), f"{route}: home_anchors required")
         require(page["disposition"] in {"shared", "recompose", "adapt", "legacy_recompose"}, f"{route}: bad disposition")
         baseline = ROOT / page["baseline_source"]
@@ -134,17 +171,7 @@ def validate(ledger: dict) -> str:
         check_implementation(ledger, item, item["id"])
         check_test(ledger, item, item["id"], rationale=False)
 
-    fields = ledger["field_inventory"]
-    require(fields["status"] in {"partial", "complete"}, "field inventory status invalid")
-    require(nonempty(fields["uncovered"]) or fields["status"] == "complete", "uncovered fields must be explicit")
-    for entry in fields["enumerated"]:
-        baseline = ROOT / entry["baseline_source"]
-        require(baseline.is_file(), f"field source missing: {entry['baseline_source']}")
-        text = baseline.read_text()
-        require(nonempty(entry["fields"]), "enumerated field list cannot be empty")
-        for field in entry["fields"]:
-            require('"' + field + '"' in text, f"field {field} not found in {entry['baseline_source']}")
-        require(set(entry["routes"]) <= set(routes), f"unknown field routes: {entry['routes']}")
+    require(ledger["field_inventory"]["source"] == "fields.json", "field inventory must reference fields.json")
 
     for capability in ledger["capabilities"]:
         evidence = capability["evidence"]
@@ -161,7 +188,12 @@ def main() -> None:
         raise SystemExit("usage: inventory.py --check")
     ledger = json.loads((HERE / "ledger.json").read_text())
     home = validate(ledger)
-    print(f"OK: {len(ledger['pages'])} pages, {len(ledger['home_only'])} Home-only decisions, {len(ledger['contracts'])} contracts; {home}")
+    count, actions, interfaces, uncovered, gated = check_fields(ledger)
+    print(
+        f"OK: {count} field records, {actions} row actions, {interfaces} interfaces, "
+        f"{uncovered} uncovered, {gated} authorization gates, {len(ledger['home_only'])} Home-only decisions, "
+        f"{len(ledger['contracts'])} contracts; {home}"
+    )
 
 
 if __name__ == "__main__":

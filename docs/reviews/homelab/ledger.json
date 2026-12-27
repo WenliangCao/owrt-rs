@@ -27,11 +27,6 @@
         "hardware/radio"
       ],
       "disposition": "shared",
-      "configuration_scope": "system, luci; runtime values",
-      "operations": [
-        "refresh/poll board and interface state",
-        "navigate wireless and session summaries"
-      ],
       "baseline_source": "components/luci/src/overview.rs",
       "new_implementation": {
         "status": "pending",
@@ -56,11 +51,6 @@
         "hardware/radio"
       ],
       "disposition": "shared",
-      "configuration_scope": "runtime only",
-      "operations": [
-        "select time window",
-        "pause/resume visible sampling"
-      ],
       "baseline_source": "components/luci/src/graph.rs",
       "new_implementation": {
         "status": "pending",
@@ -85,11 +75,6 @@
         "topology/flow"
       ],
       "disposition": "shared",
-      "configuration_scope": "runtime only",
-      "operations": [
-        "select interface/window",
-        "pause/resume visible sampling"
-      ],
       "baseline_source": "components/luci/src/graph.rs",
       "new_implementation": {
         "status": "pending",
@@ -114,11 +99,6 @@
         "clients/list"
       ],
       "disposition": "shared",
-      "configuration_scope": "runtime only",
-      "operations": [
-        "select radio/station/window",
-        "pause/resume visible sampling"
-      ],
       "baseline_source": "components/luci/src/graph.rs",
       "new_implementation": {
         "status": "pending",
@@ -143,12 +123,6 @@
         "timeline/main"
       ],
       "disposition": "shared",
-      "configuration_scope": "runtime only",
-      "operations": [
-        "filter and sort active connections",
-        "optional name lookup",
-        "pause/resume"
-      ],
       "baseline_source": "components/luci/src/graph.rs",
       "new_implementation": {
         "status": "pending",
@@ -173,10 +147,6 @@
         "hardware/ports"
       ],
       "disposition": "recompose",
-      "configuration_scope": "network route/rule sections",
-      "operations": [
-        "read IPv4/IPv6 route and neighbor tables"
-      ],
       "baseline_source": "components/luci/src/routes.rs",
       "new_implementation": {
         "status": "pending",
@@ -201,10 +171,6 @@
         "hardware/ports"
       ],
       "disposition": "recompose",
-      "configuration_scope": "network route/rule sections, JSON",
-      "operations": [
-        "read route and policy data as JSON"
-      ],
       "baseline_source": "components/luci/src/main.rs",
       "new_implementation": {
         "status": "pending",
@@ -228,11 +194,6 @@
         "settings/system"
       ],
       "disposition": "recompose",
-      "configuration_scope": "runtime only; single-process action",
-      "operations": [
-        "refresh process table",
-        "request one confirmed process signal"
-      ],
       "baseline_source": "components/luci/src/processes.rs",
       "new_implementation": {
         "status": "pending",
@@ -257,11 +218,6 @@
         "settings/system"
       ],
       "disposition": "recompose",
-      "configuration_scope": "runtime only; facility/level filter",
-      "operations": [
-        "filter facility and level",
-        "read system log"
-      ],
       "baseline_source": "components/luci/src/logs.rs",
       "new_implementation": {
         "status": "pending",
@@ -286,11 +242,6 @@
         "settings/system"
       ],
       "disposition": "recompose",
-      "configuration_scope": "runtime only; kernel ring buffer",
-      "operations": [
-        "filter level",
-        "read kernel ring buffer"
-      ],
       "baseline_source": "components/luci/src/logs.rs",
       "new_implementation": {
         "status": "pending",
@@ -314,11 +265,6 @@
         "hardware/radio"
       ],
       "disposition": "shared",
-      "configuration_scope": "runtime observation; band selection",
-      "operations": [
-        "select band",
-        "refresh observed channels"
-      ],
       "baseline_source": "components/luci/src/channel.rs",
       "new_implementation": {
         "status": "pending",
@@ -343,11 +289,6 @@
         "policy/unified"
       ],
       "disposition": "recompose",
-      "configuration_scope": "nftables runtime ruleset",
-      "operations": [
-        "select IPv4/IPv6/ruleset",
-        "read nftables state"
-      ],
       "baseline_source": "components/luci/src/firewall.rs",
       "new_implementation": {
         "status": "pending",
@@ -372,11 +313,6 @@
         "policy/unified"
       ],
       "disposition": "legacy_recompose",
-      "configuration_scope": "legacy compatibility view",
-      "operations": [
-        "select IPv4/IPv6",
-        "read legacy table and reset counters"
-      ],
       "baseline_source": "components/luci/src/firewall/legacy.rs",
       "new_implementation": {
         "status": "pending",
@@ -401,10 +337,6 @@
         "policy/unified"
       ],
       "disposition": "legacy_recompose",
-      "configuration_scope": "legacy compatibility companion",
-      "operations": [
-        "read compatibility companion view"
-      ],
       "baseline_source": "components/luci/src/firewall/legacy.rs",
       "new_implementation": {
         "status": "pending",
@@ -431,11 +363,6 @@
         "clients/list"
       ],
       "disposition": "shared",
-      "configuration_scope": "network: interface/device/bridge/VLAN/address-pool sections",
-      "operations": [
-        "add/edit/delete interface, device, bridge, VLAN and address pool",
-        "stage and review changes"
-      ],
       "baseline_source": "components/luci/src/system/interfaces.rs",
       "new_implementation": {
         "status": "pending",
@@ -460,11 +387,6 @@
         "clients/list"
       ],
       "disposition": "shared",
-      "configuration_scope": "wireless: radio/interface/station sections; scan/join",
-      "operations": [
-        "add/edit/delete radio and interface",
-        "scan, join, inspect station and disconnect"
-      ],
       "baseline_source": "components/luci/src/system/wireless.rs",
       "new_implementation": {
         "status": "pending",
@@ -489,11 +411,6 @@
         "clients/list"
       ],
       "disposition": "shared",
-      "configuration_scope": "dhcp: dnsmasq, host, odhcpd sections",
-      "operations": [
-        "add/edit/delete lease, static host, dnsmasq and odhcpd sections",
-        "start/restart instances"
-      ],
       "baseline_source": "components/luci/src/system/dhcp.rs",
       "new_implementation": {
         "status": "pending",
@@ -517,10 +434,6 @@
         "settings/dns"
       ],
       "disposition": "shared",
-      "configuration_scope": "dhcp: dnsmasq instances and resource records",
-      "operations": [
-        "add/edit/delete dnsmasq instances and resource records"
-      ],
       "baseline_source": "components/luci/src/system/dns.rs",
       "new_implementation": {
         "status": "pending",
@@ -544,10 +457,6 @@
         "settings/wan"
       ],
       "disposition": "recompose",
-      "configuration_scope": "network: route and rule sections",
-      "operations": [
-        "add/edit/delete/reorder routes and policy rules"
-      ],
       "baseline_source": "components/luci/src/system/routing.rs",
       "new_implementation": {
         "status": "pending",
@@ -571,10 +480,6 @@
         "hardware/ports"
       ],
       "disposition": "shared",
-      "configuration_scope": "network: device/switch-port/VLAN sections",
-      "operations": [
-        "edit switch ports and VLAN membership"
-      ],
       "baseline_source": "components/luci/src/system/switch.rs",
       "new_implementation": {
         "status": "pending",
@@ -598,11 +503,6 @@
         "policy/zones"
       ],
       "disposition": "shared",
-      "configuration_scope": "firewall: zones and defaults",
-      "operations": [
-        "add/edit/delete zones and defaults",
-        "review firewall changes"
-      ],
       "baseline_source": "components/luci/src/system/fw.rs",
       "new_implementation": {
         "status": "pending",
@@ -626,11 +526,6 @@
         "policy/unified"
       ],
       "disposition": "shared",
-      "configuration_scope": "firewall: traffic-rule sections",
-      "operations": [
-        "add/edit/delete/copy traffic rules",
-        "review firewall changes"
-      ],
       "baseline_source": "components/luci/src/system/fw.rs",
       "new_implementation": {
         "status": "pending",
@@ -655,10 +550,6 @@
         "settings/portforward"
       ],
       "disposition": "shared",
-      "configuration_scope": "firewall: redirect/forward sections",
-      "operations": [
-        "add/edit/delete/copy port forwards and reflection zones"
-      ],
       "baseline_source": "components/luci/src/system/fw.rs",
       "new_implementation": {
         "status": "pending",
@@ -682,10 +573,6 @@
         "policy/unified"
       ],
       "disposition": "shared",
-      "configuration_scope": "firewall: source-NAT sections",
-      "operations": [
-        "add/edit/delete/copy source NAT rules"
-      ],
       "baseline_source": "components/luci/src/system/fw.rs",
       "new_implementation": {
         "status": "pending",
@@ -709,10 +596,6 @@
         "policy/unified"
       ],
       "disposition": "shared",
-      "configuration_scope": "firewall: ipset sections",
-      "operations": [
-        "add/edit/delete/copy IP sets and entries"
-      ],
       "baseline_source": "components/luci/src/system/ipset.rs",
       "new_implementation": {
         "status": "pending",
@@ -737,11 +620,6 @@
         "settings/firewall"
       ],
       "disposition": "recompose",
-      "configuration_scope": "/etc/firewall.user fixed text editor",
-      "operations": [
-        "edit and save fixed firewall include",
-        "restart firewall"
-      ],
       "baseline_source": "components/luci/src/services.rs",
       "new_implementation": {
         "status": "pending",
@@ -766,11 +644,6 @@
         "settings/system"
       ],
       "disposition": "recompose",
-      "configuration_scope": "runtime only; ping/ping6/traceroute/traceroute6/nslookup",
-      "operations": [
-        "run ping, ping6, traceroute, traceroute6 or nslookup",
-        "stream bounded output"
-      ],
       "baseline_source": "components/luci/src/diagnostics.rs",
       "new_implementation": {
         "status": "pending",
@@ -794,11 +667,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "system, luci: hostname/timezone/log/ntp/theme/language",
-      "operations": [
-        "edit hostname, timezone, NTP, logging, theme and language",
-        "save staged system changes"
-      ],
       "baseline_source": "components/luci/src/system.rs",
       "new_implementation": {
         "status": "pending",
@@ -822,10 +690,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "rpcd session identity; router password",
-      "operations": [
-        "change router password"
-      ],
       "baseline_source": "components/luci/src/identity.rs",
       "new_implementation": {
         "status": "pending",
@@ -849,10 +713,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "/etc/dropbear/authorized_keys fixed line editor",
-      "operations": [
-        "add/edit/remove authorized-key lines"
-      ],
       "baseline_source": "components/luci/src/sshkeys.rs",
       "new_implementation": {
         "status": "pending",
@@ -876,11 +736,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "software-repository key files",
-      "operations": [
-        "select repository directory",
-        "add/edit/remove public keys"
-      ],
       "baseline_source": "components/luci/src/repokeys.rs",
       "new_implementation": {
         "status": "pending",
@@ -904,10 +759,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "uhttpd: redirect_https and HTTP(S) instance binding",
-      "operations": [
-        "edit redirect_https and HTTP(S) instance binding"
-      ],
       "baseline_source": "components/luci/src/system/sections.rs",
       "new_implementation": {
         "status": "pending",
@@ -931,11 +782,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "dropbear: enable/bind/port/password/gateway instances",
-      "operations": [
-        "edit SSH instance",
-        "add/remove Dropbear instance"
-      ],
       "baseline_source": "components/luci/src/system/sections.rs",
       "new_implementation": {
         "status": "pending",
@@ -959,10 +805,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "runtime image metadata; reviewed upgrade overview",
-      "operations": [
-        "read image metadata and build status"
-      ],
       "baseline_source": "components/luci/src/system/attended.rs",
       "new_implementation": {
         "status": "pending",
@@ -986,10 +828,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "attendedsysupgrade: server and client sections",
-      "operations": [
-        "edit server and client sections"
-      ],
       "baseline_source": "components/luci/src/system/sections.rs",
       "new_implementation": {
         "status": "pending",
@@ -1013,11 +851,6 @@
         "settings/system"
       ],
       "disposition": "adapt",
-      "configuration_scope": "fstab/mounts runtime and journal actions",
-      "operations": [
-        "configure, mount and unmount entries",
-        "inspect journal"
-      ],
       "baseline_source": "components/luci/src/system/mounts.rs",
       "new_implementation": {
         "status": "pending",
@@ -1041,10 +874,6 @@
         "hardware/ports"
       ],
       "disposition": "adapt",
-      "configuration_scope": "system: LED sections",
-      "operations": [
-        "add/edit/delete LED and trigger settings"
-      ],
       "baseline_source": "components/luci/src/system/leds.rs",
       "new_implementation": {
         "status": "pending",
@@ -1068,11 +897,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "runtime only; confirmation/reconnect",
-      "operations": [
-        "confirm reboot",
-        "observe disconnect and reconnect"
-      ],
       "baseline_source": "components/luci/src/reboot.rs",
       "new_implementation": {
         "status": "pending",
@@ -1096,12 +920,6 @@
         "settings/system"
       ],
       "disposition": "shared",
-      "configuration_scope": "backup/restore and firmware image selection/review",
-      "operations": [
-        "create/download backup",
-        "upload/select image",
-        "review and confirm flash or restore"
-      ],
       "baseline_source": "components/luci/src/flash.rs",
       "new_implementation": {
         "status": "pending",
@@ -1125,12 +943,6 @@
         "settings/system"
       ],
       "disposition": "recompose",
-      "configuration_scope": "software sources, upload, package query/apply",
-      "operations": [
-        "refresh lists",
-        "query, upload, install and remove packages",
-        "review queued operations"
-      ],
       "baseline_source": "components/luci/src/software.rs",
       "new_implementation": {
         "status": "pending",
@@ -1154,11 +966,6 @@
         "settings/system"
       ],
       "disposition": "recompose",
-      "configuration_scope": "/etc/rc.local and init-script enable/start actions",
-      "operations": [
-        "enable/disable/start/restart/stop init scripts",
-        "edit rc.local"
-      ],
       "baseline_source": "components/luci/src/services.rs",
       "new_implementation": {
         "status": "pending",
@@ -1182,11 +989,6 @@
         "settings/crontab"
       ],
       "disposition": "shared",
-      "configuration_scope": "/etc/crontabs/root fixed text editor",
-      "operations": [
-        "edit and save root crontab",
-        "reload cron"
-      ],
       "baseline_source": "components/luci/src/services.rs",
       "new_implementation": {
         "status": "pending",
@@ -1682,7 +1484,7 @@
   ],
   "known_inventory_gaps": [
     "历史边界：决策 0049 的初始切片记录过 41 个未处理 view action；后续 0052–0097 已增加多项页面实现。41 不是当前未处理数。本账本按当前 dispatcher 源码盘点 42 个具体页面路由；本次没有取得目标镜像的新鲜运行时菜单导出，因此不推断剩余已安装菜单 action 的精确数量。",
-    "字段边界：仅 field_inventory.enumerated 中列出的字段已在本账本逐项列出；其余字段仍以源码和对应决策为权威，未完成字段级清单。",
+    "字段边界：fields.json 已按 42 个页面记录 Rust 当前暴露的配置字段、表单字段、动态行操作和接口，并列出动态协议字段。它不是上游所有潜在插件字段的静态枚举；未安装插件提供的动态选项不伪造为固定字段。",
     "验证边界：页面、HomeLab 独有路由和公共合同的测试字段是可填写状态。pending 只表示本账本尚无新界面证据，不能覆盖或否定既有 LuCI 基线测试。"
   ],
   "verification": {
@@ -1709,47 +1511,9 @@
     "note": "--check 不要求状态保持 pending。实现状态为 implemented 时必须填写 location 和 api；需要证据的测试状态至少有一条证据。"
   },
   "field_inventory": {
-    "status": "partial",
-    "enumerated": [
-      {
-        "baseline_source": "components/luci/src/system/sections/fields.rs",
-        "routes": [
-          "admin/system/admin/uhttpd"
-        ],
-        "fields": [
-          "redirect_https"
-        ]
-      },
-      {
-        "baseline_source": "components/luci/src/system/sections/fields.rs",
-        "routes": [
-          "admin/system/admin/dropbear"
-        ],
-        "fields": [
-          "enable",
-          "_direct",
-          "DirectInterface",
-          "Interface",
-          "Port",
-          "PasswordAuth",
-          "RootPasswordAuth",
-          "GatewayPorts"
-        ]
-      },
-      {
-        "baseline_source": "components/luci/src/system/sections/fields.rs",
-        "routes": [
-          "admin/system/attendedsysupgrade/configuration"
-        ],
-        "fields": [
-          "url",
-          "rebuilder",
-          "login_check_for_upgrades",
-          "auto_search",
-          "advanced_mode"
-        ]
-      }
-    ],
-    "uncovered": "除 enumerated 中三个路由的上述字段外，其余页面的编辑字段、动态表格列、动作参数和 UCI 列表项尚未在本账本逐项枚举。configuration_scope 只定位权威配置范围，不是字段完整性声明。字段级核对必须回到 baseline_source、对应决策及实际运行验证。"
+    "source": "fields.json",
+    "scope": "All 42 page records: effective menu ACL, UCI configuration fields, non-UCI form fields, dynamic row actions, ubus/file/exec interfaces, and explicit authorization boundaries.",
+    "coverage_policy": "fields.json is the only field, action, and interface list. Uncovered means implementation missing; not_authorized records permission gates or denials and is never counted as uncovered.",
+    "known_uncovered": "Each route has uncovered arrays. Empty means the audited Rust fields/actions/interfaces for that route are covered; protocol-handler and device-type dynamic fields are named in fields.dynamic."
   }
 }
