@@ -108,6 +108,12 @@ pub fn view(
         .t("Currently running: %s - %s")
         .replacen("%s", &escape(required(release, "version")?), 1)
         .replacen("%s", &escape(required(release, "revision")?), 1);
+    let kernel = board
+        .get("kernel")
+        .and_then(Json::as_str)
+        .filter(|v| !v.is_empty())
+        .map(|v| format!("Linux {} ", escape(v)))
+        .unwrap_or_default();
     let info = model(board, packages, config, efi)?;
     let permitted = writable
         && s.has(bus, "cgi-io", "upload", "write")
@@ -183,10 +189,24 @@ pub fn view(
                 "This should take at least a minute, so please wait for the login screen.",
             ),
             ("warning", "While you are waiting, do not unpower device!"),
-            ("searching", "Searching..."),
             (
-                "search-info",
-                "Searching for an available sysupgrade of %s - %s",
+                "prepare",
+                page.label("Preparing build request…", "正在准备构建请求…"),
+            ),
+            ("pause", "Pause live updates"),
+            ("resume", "Resume live updates"),
+            ("check", page.label("Check for updates", "检查更新")),
+            ("searching", page.label("Checking…", "检查中…")),
+            (
+                "select",
+                page.label("Select firmware version", "选择固件版本"),
+            ),
+            (
+                "defaults",
+                page.label(
+                    "Use defaults for the safest update",
+                    "建议保留默认设置以降低升级风险。",
+                ),
             ),
             ("connection", "Error connecting to upgrade server"),
             (
@@ -200,21 +220,25 @@ pub fn view(
             ("current", "Currently running: %s - %s"),
             ("request", "Request firmware image"),
             ("none", "No upgrade available"),
+            ("latest", page.label("Up to date", "已是最新固件")),
             (
-                "latest",
-                "The device runs the latest firmware version %s - %s",
+                "retry",
+                page.label(
+                    "Check again after closing the dialog",
+                    "关闭对话框后请重新检查",
+                ),
             ),
-            ("failure", "Request failed"),
+            ("failure", page.label("Request failed", "请求失败")),
             ("denied", "Permission denied"),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), string(page.lang.tr(value))))
         .collect(),
     );
-    Ok(format!(r#"<div id="view" data-attended="{}" data-labels="{}" data-token="{}" data-free="{available}" data-late="{}"{}><h2>{}</h2><p>{}</p><p>{}</p><p>{current}</p><button class="btn cbi-button cbi-button-positive important" data-asu="search">{}</button></div>"#,
+    Ok(format!(r#"<div id="view" data-attended="{}" data-labels="{}" data-token="{}" data-free="{available}" data-late="{}"{}><h2>{}</h2><p>{}</p><p>{}</p><div class="firmware-version"><div><span class="firmware-release">{current}</span><small>{kernel}<span role="status"></span></small></div><button class="btn cbi-button cbi-button-positive important" data-asu="search"><svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M13 5a5.6 5.6 0 1 0 0 6M13 1.8V5H9.8"/></svg><span>{}</span></button></div></div>"#,
         escape(&info.to_compact()),escape(&labels.to_compact()),escape(&s.token),page.t("Device unreachable! Still waiting for device..."),if permitted{" data-install"}else{""},
         page.t("Attended Sysupgrade"),page.t("The attended sysupgrade service allows to upgrade vanilla and custom firmware images easily."),
-        page.t("This is done by building a new firmware on demand via an online service."),page.t("Search for firmware upgrade")))
+        page.t("This is done by building a new firmware on demand via an online service."),page.label("Check for updates", "检查更新")))
 }
 
 #[cfg(test)]

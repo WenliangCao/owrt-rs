@@ -345,6 +345,9 @@ mod tests {
                 recovery: false,
             };
             let control = page.polling_control();
+            assert!(control.starts_with("<button "));
+            assert!(control.contains(r#"id="refresh""#));
+            assert!(control.contains(r#"type="button""#));
             assert!(control.contains(&format!(r#"aria-label="{pause}""#)));
             assert!(control.contains(&format!(r#"title="{pause}""#)));
             assert!(control.contains(&format!(r#"data-on="{pause}" data-off="{resume}""#)));

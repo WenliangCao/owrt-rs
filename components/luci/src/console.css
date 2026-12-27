@@ -186,6 +186,33 @@ body .alert-message.error { --tone:var(--red) }
 #modal_overlay .modal { box-sizing:border-box; color:var(--ink); background:var(--surface); border-radius:16px; padding:20px; margin:8vh auto 24px; border:1px solid var(--line); box-shadow:var(--depth); max-width:100%; min-width:0 }
 #modal_overlay .modal:not(.cbi-modal):not(.login) { max-width:min(740px,100%) }
 #modal_overlay .modal h4 { font-size:14px }
+#view[data-attended] { padding-bottom:24px; border-bottom:1px solid var(--line) }
+#view[data-attended] h2 { font-size:13px; margin:0 0 8px }
+#view[data-attended] p { margin:0; color:var(--muted) }
+.firmware-version { letter-spacing:-.104px; display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:12px; line-height:1.42; margin-top:16px; padding:4px 0 }
+.firmware-version small { display:block; font-size:inherit; color:var(--muted); margin-top:2px }
+#view .firmware-version button { flex:none; display:flex; align-items:center; gap:6px; height:28px; padding:0 12px; line-height:1; letter-spacing:inherit; border:1px solid var(--edge); background:var(--surface); color:var(--ink) }
+:root[data-darkmode=true] .firmware-version button { --edge:#2c2f38 }
+.firmware-version [aria-busy] svg { animation:asu-spin .8s linear infinite }
+/* Bootstrap forces a border and glow on every focused or hovered button. */
+#view .firmware-version button:is(:hover,:focus) { box-shadow:none; border-color:var(--edge)!important }
+#view .firmware-version button:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+#view .firmware-version button:hover:not(:disabled) { background:var(--hover) }
+#view .firmware-version button:disabled { opacity:.5 }
+#modal_overlay .modal.attended { overflow-wrap:anywhere }
+#modal_overlay .modal.attended:not(:has(.table,.cbi-dynlist)) { width:min(560px,100vw - 32px) }
+#modal_overlay .modal.attended .right { display:flex; justify-content:flex-end; gap:8px; margin:16px 0 0; flex-wrap:wrap }
+#modal_overlay .attended pre { box-sizing:border-box; max-height:36vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }
+#modal_overlay .attended .asu-progress { display:block; margin:16px 0 0 auto }
+#modal_overlay .attended [data-asu=copy] { margin:0 0 12px }
+#modal_overlay .attended :is(.btn:hover,.btn:focus) { box-shadow:none; border-color:var(--edge)!important }
+#modal_overlay .attended .btn:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+#modal_overlay .attended .important:hover { background:color-mix(in srgb,var(--blue) 88%,var(--ink)); color:white }
+#modal_overlay .attended .table { display:table; width:100%; table-layout:fixed }
+#modal_overlay .attended .table .td { overflow-wrap:anywhere; white-space:normal; vertical-align:top }
+#modal_overlay .modal .asu-wait { display:flex; align-items:center; gap:8px; margin:0 }
+.asu-wait::before { content:""; flex:none; width:11px; height:11px; border:1.5px solid var(--line); border-top-color:var(--blue); border-radius:50%; animation:asu-spin .8s linear infinite }
+@keyframes asu-spin { to { transform:rotate(1turn) } }
 body.auth { padding:0; background:var(--mobile) }
 .auth #mode { position:fixed; z-index:901; right:16px; top:12px }
 .auth #modal_overlay { background:none; display:grid; align-items:center; justify-items:center; backdrop-filter:none }
@@ -221,6 +248,10 @@ body.auth { padding:0; background:var(--mobile) }
   #sections { inset:auto; position:static; padding:0 16px; gap:4px; width:100%; flex-direction:row; overflow-x:auto; scrollbar-width:none; background:none; border:none }
   #sections :is(input,p,svg) { display:none }
   #sections a { padding:6px 10px; background:var(--surface); min-height:32px }
+  #view[data-attended] { padding:16px; background:var(--surface); border:1px solid var(--line); border-radius:16px }
+  #view .firmware-version button { height:36px }
+  .firmware-release { display:block; max-width:17em }
+  #modal_overlay .modal.attended { width:calc(100vw - 32px) }
   #palette { margin:12px auto; max-height:calc(100dvh - 24px) }
   #results { padding:16px; max-height:calc(100dvh - 84px) }
   #results a { min-height:36px; border-radius:10px }

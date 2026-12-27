@@ -19,6 +19,7 @@ fn field(name: &str, index: u8, label: &str, control: &str) -> String {
 impl App {
     fn dialog(&self, title: &str, html: &str) -> Result {
         self.overlay.set_attribute("data-busy", "")?;
+        self.panel.set_attribute("aria-label", &self.label(title))?;
         self.panel
             .set_inner_html(&format!("<h4>{}</h4>{html}", self.t(title)));
         if self.panel.parent_element().is_none() {
@@ -29,7 +30,7 @@ impl App {
 
     fn close_button(&self) -> String {
         format!(
-            r#"<div class="right"><div class="btn" data-asu="close">{}</div></div>"#,
+            r#"<div class="right"><button type="button" class="btn" data-asu="close">{}</button></div>"#,
             self.t("close")
         )
     }
@@ -37,29 +38,40 @@ impl App {
     fn controls(&self, what: &str, disabled: bool) -> String {
         let disabled = if disabled { " disabled" } else { "" };
         format!(
-            r#"<div class="right"><div class="btn" data-asu="close">{}</div> <button class="btn cbi-button cbi-button-positive important" data-asu="{what}"{disabled}>{}</button></div>"#,
+            r#"<div class="right"><button type="button" class="btn" data-asu="close">{}</button> <button class="btn cbi-button cbi-button-positive important" data-asu="{what}"{disabled}>{}</button></div>"#,
             self.t("cancel"),
             self.t(what)
         )
     }
 
     pub(super) fn busy(&self, title: &str, detail: &str) -> Result {
-        self.dialog(title, &format!(r#"<p class="spinning">{detail}</p>"#))
+        self.dialog(
+            title,
+            &format!(r#"<p class="asu-wait" role="status">{detail}</p>"#),
+        )
     }
 
     pub(super) fn message(&self, title: &str, detail: &str) -> Result {
         self.phase.replace(Phase::Message);
-        self.dialog(title, &format!("<p>{detail}</p>{}", self.close_button()))
+        let mut html = self.close_button();
+        if !detail.is_empty() && detail != self.t(title) {
+            html.insert_str(0, &format!("<p>{detail}</p>"));
+        }
+        self.dialog(title, &html)
     }
 
     pub(super) fn connection(&self, url: &str, error: &str) -> Result {
         self.phase.replace(Phase::Message);
+        let detail = if error.trim().is_empty() {
+            String::new()
+        } else {
+            format!("<pre>{}</pre>", escape(error))
+        };
         self.dialog(
             "connection",
             &format!(
-                "<p>{}</p><pre>{}</pre>{}",
+                "<p>{}</p>{detail}{}",
                 self.t("unreachable").replace("%s", &escape(url)),
-                escape(error),
                 self.close_button()
             ),
         )
@@ -85,7 +97,7 @@ impl App {
             );
         }
         select.push_str("</select></div>");
-        let mut fields = field("version", 0, "Select firmware version", &select);
+        let mut fields = field("version", 0, &self.t("select"), &select);
         if self.advanced() {
             let profile = self.firmware.get("profile").text();
             let input = format!(
@@ -105,7 +117,7 @@ impl App {
             fields.push_str(&field("packages", 2, &self.t("packages"), &list));
         }
         self.phase.replace(Phase::Selection(options));
-        self.dialog("available",&format!(r#"<p>{}</p><div id="cbi-json" class="cbi-map"><div class="cbi-section"><div class="cbi-section-descr">Use defaults for the safest update</div><div id="cbi-json-request" class="cbi-section-node" data-section-id="request">{fields}</div></div></div>{}"#,self.current("current"),self.controls("request",false)))
+        self.dialog("available",&format!(r#"<p>{}</p><div id="cbi-json" class="cbi-map"><div class="cbi-section"><div class="cbi-section-descr">{}</div><div id="cbi-json-request" class="cbi-section-node" data-section-id="request">{fields}</div></div></div>{}"#,self.current("current"),self.t("defaults"),self.controls("request",false)))
     }
 
     pub(super) fn complete(
@@ -216,7 +228,7 @@ impl App {
             String::new()
         };
         let mut html = format!(
-            r#"<p>{}{}</p><button class="btn cbi-button cbi-button-positive important" style="margin-bottom: 1em; padding: 0.2em" data-asu="copy">{}</button><p>{}</p><p>{}</p><pre>{}</pre>"#,
+            r#"<p>{}{}</p><button class="btn cbi-button cbi-button-positive important" data-asu="copy">{}</button><p>{}</p><p>{}</p><pre tabindex="0">{}</pre>"#,
             self.support(),
             self.t("after"),
             self.t("copy"),
@@ -239,7 +251,11 @@ impl App {
                 "[details=\"{title}\"]\n{fence}\n{content}\n{fence}\n[/details]"
             );
             if title != "Request Data" {
-                let _ = write!(html, "<b>{title}:</b><pre>{}</pre>", escape(&content));
+                let _ = write!(
+                    html,
+                    r#"<b>{title}:</b><pre tabindex="0">{}</pre>"#,
+                    escape(&content)
+                );
             }
         }
         html.push_str(&self.close_button());

@@ -928,20 +928,36 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/attended.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/attended.rs",
+          "components/luci/browser/src/attended.rs",
+          "components/luci/browser/src/attended/build.rs",
+          "components/luci/browser/src/attended/render.rs"
+        ],
+        "api": [
+          "system.board",
+          "rpc-sys.packagelist",
+          "uci.get",
+          "HTTPS /api/v1/overview, revision, build",
+          "POST /cgi-bin/luci/admin/system/flash"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/attended.md",
+          "docs/decisions/0116-luci-firmware-check.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/attended.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "系统版本行保留实际修订号。仅构建服务确认后显示已是最新。构建和安装分开授权。",
+      "unresolved": "全屏差分未通过。高级模式、镜像与真实安装仍缺浏览器证据。"
     },
     {
       "luci_route": "admin/system/attendedsysupgrade/configuration",
