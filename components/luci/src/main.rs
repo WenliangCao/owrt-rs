@@ -493,6 +493,8 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                     &board,
                     &version,
                     route.writable,
+                    menu.resolve(graph::BANDWIDTH, true)
+                        .is_some_and(|r| r.allowed),
                     skip,
                 )
             }

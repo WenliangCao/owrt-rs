@@ -415,7 +415,7 @@
 
 .hl-dashboard-main {
   min-width: 0;
-  padding: 18px 28px 28px;
+  padding: 20px 28px 28px;
   background: var(--canvas, #fff);
 }
 
@@ -433,25 +433,19 @@
 .hl-traffic-card {
   position: relative;
   min-width: 0;
-  padding: 0 0 18px;
-  border-bottom: 1px solid var(--line, #e3e7ef);
+  margin-bottom: 28px;
+  line-height: 1.42;
+  font-variant-numeric: tabular-nums;
 }
 
 .hl-traffic-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
   flex-wrap: wrap;
-  padding-top: 2px;
-}
-
-.hl-traffic-title {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  min-width: 0;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .hl-overline {
@@ -461,7 +455,6 @@
   letter-spacing: .01em;
 }
 
-.hl-traffic-title .hl-overline,
 .hl-section-title .hl-overline,
 .hl-panel-head .hl-overline {
   margin: 0;
@@ -469,87 +462,139 @@
 
 .hl-traffic-head h3 {
   margin: 0;
-  font-size: 13px;
-  font-weight: 650;
+  font: 600 14px/1.42 var(--bodyfont);
+  color: var(--ink);
 }
+
+.hl-traffic-head h3 span + span,
+.hl-traffic-link,
+.hl-time-axis time,
+body:has(#pause-notice:not([hidden])) .hl-time-axis > span > span {
+  display: none;
+}
+
+body:has(#pause-notice:not([hidden])) .hl-time-axis time {
+  display: inline;
+}
+
+.hl-traffic-row {
+  display: contents;
+}
+
+.hl-window { order: 1 }
+
+.hl-scope {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.hl-scope > summary { cursor: pointer }
+.hl-scope > summary:hover, .hl-scope[open] > summary { color: var(--blue) }
+.hl-scope > div {
+  margin-top: 4px;
+  max-width: 32em;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.hl-scope [data-traffic-device] { color: var(--ink) }
 
 .hl-traffic-values {
   display: flex;
-  align-items: center;
-  gap: 15px;
   flex-wrap: wrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.hl-traffic-values > span {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-}
-
-.hl-traffic-values i {
-  font-size: 13px;
-  font-style: normal;
-}
-
-.hl-traffic-values small {
-  color: var(--muted, #6b7382);
-  font-size: 10px;
+  gap: 4px 12px;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .hl-traffic-values strong {
-  font-size: 12px;
-  font-weight: 600;
+  font: inherit;
 }
 
-.hl-traffic-values .tx,
-.hl-traffic-values .tx i {
-  color: var(--blue, #006fff);
+.hl-peak {
+  margin-left: auto;
 }
 
-.hl-traffic-values .rx,
-.hl-traffic-values .rx i {
-  color: var(--green, #16a34a);
-}
+.hl-traffic-card .tx { color: var(--blue) }
+.hl-traffic-card .rx { color: var(--green) }
 
 .hl-traffic-chart {
   position: relative;
+  margin: 0;
   width: 100%;
-  height: 222px;
-  margin-top: 4px;
+  height: 224px;
   overflow: hidden;
 }
 
 .hl-traffic-svg {
   display: block;
   width: 100%;
-  height: 222px;
-  overflow: visible;
+  height: 100%;
+  pointer-events: all;
+}
+
+.hl-traffic-svg path {
+  fill: none;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 
 .hl-traffic-svg .hl-grid {
-  fill: none;
-  stroke: var(--line, #e3e7ef);
-  stroke-width: 1;
+  stroke: var(--line);
+  stroke-width: 1px;
   stroke-dasharray: 3 4;
-  vector-effect: non-scaling-stroke;
 }
 
 .hl-traffic-svg .hl-axis {
-  stroke: var(--line, #e3e7ef);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
+  stroke: var(--edge);
+  stroke-width: 1px;
 }
 
-.hl-traffic-svg .hl-fill-tx {
-  fill: var(--blue, #006fff);
-  opacity: .95;
+.hl-traffic-svg .hl-fill-tx { stroke: var(--blue) }
+.hl-traffic-svg .hl-fill-rx { stroke: var(--green) }
+
+/* The native range handles keyboard and screen reader input. Pointing uses
+   the chart's time scale, including real gaps between observations. */
+.hl-traffic-chart [data-traffic-inspect] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.hl-traffic-svg .hl-fill-rx {
-  fill: var(--green, #16a34a);
-  opacity: .92;
+.hl-traffic-chart:has(:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
+
+.hl-traffic-chart:has(.hl-chart-probe:not([hidden]))::after {
+  content: "";
+  position: absolute;
+  inset: 2px auto 2px clamp(1px,var(--sample-x),100% - 1px);
+  border-left: 1px dashed var(--muted);
+  pointer-events: none;
+}
+
+.hl-chart-probe {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  gap: 10px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 1px 4px var(--line);
+  font-size: 11px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.hl-chart-probe[data-side=right] { right: 6px; left: auto }
 
 .hl-chart-empty {
   display: flex;
@@ -585,40 +630,16 @@
 .hl-time-axis {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
-  color: var(--muted, #6b7382);
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--muted);
   font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
-.hl-traffic-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  margin-top: 6px;
-  color: var(--muted, #6b7382);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-.hl-traffic-foot strong {
-  color: var(--ink-2, #4e5665);
-  font-weight: 550;
-}
-
-.hl-traffic-note {
-  margin: 6px 0 0;
-  color: var(--muted, #6b7382);
-  font-size: 10px;
-  line-height: 1.45;
-}
-
-.hl-traffic-svg[hidden],
-.hl-chart-empty[hidden],
-.hl-traffic-sources[hidden],
-.hl-time-axis[hidden] {
-  display: none !important;
+/* Keep the card steady between the initial count and the first rate. */
+.hl-traffic-card:has(.hl-chart-empty:not([hidden])) .hl-traffic-chart {
+  margin-bottom: 15px;
 }
 
 .hl-client-strip {
@@ -967,12 +988,6 @@
   outline-offset: 2px;
 }
 
-@media (min-width: 1101px) {
-  .hl-traffic-values small {
-    display: none;
-  }
-}
-
 @media (max-width: 1100px) {
   .hl-dashboard {
     grid-template-columns: 260px minmax(0, 1fr);
@@ -1088,34 +1103,46 @@
     border: 0;
   }
   .hl-traffic-card {
-    padding: 14px;
-    border: 1px solid var(--line, #e3e7ef);
+    padding: 16px;
+    border: 1px solid var(--line);
     border-radius: 16px;
-    background: var(--surface, #fff);
-    box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+    background: var(--surface);
   }
   .hl-traffic-head {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 8px;
+    margin-bottom: 12px;
+    gap: 12px 8px;
   }
-  .hl-traffic-title {
-    gap: 8px;
+  .hl-traffic-head h3 { font-size: 16px }
+  .hl-traffic-head h3 span:first-child { display: none }
+  .hl-traffic-head h3 span + span { display: inline }
+  .hl-traffic-link {
+    display: block;
+    margin-left: auto;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .hl-window { order: 0; font-size: 12px }
+  .hl-traffic-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    gap: 6px;
   }
   .hl-traffic-values {
-    flex-wrap: wrap;
+    gap: 4px 14px;
+    font-weight: 600;
+    font-size: 14px;
+    margin-right: auto;
   }
-  .hl-traffic-chart,
-  .hl-traffic-svg {
-    height: 100px;
+  .hl-scope { order: 1; font-size: 11px }
+  .hl-scope[open] { flex-basis: 100% }
+  .hl-peak { display: none }
+  .hl-traffic-card:has(.hl-traffic-svg:not([hidden])) .hl-traffic-head:has(.hl-scope[open]) .hl-peak {
+    display: block;
+    flex-basis: 100%;
   }
-  .hl-time-axis {
-    gap: 4px;
-    font-size: 10px;
-  }
-  .hl-traffic-foot {
-    gap: 5px 10px;
-  }
+  .hl-traffic-chart { height: 126px }
   .hl-client-strip {
     margin-bottom: 12px;
     padding: 14px;

@@ -486,7 +486,7 @@ fn rail(
     out
 }
 
-fn traffic(page: &Page<'_>, snapshot: &Traffic) -> String {
+fn traffic(page: &Page<'_>, snapshot: &Traffic, bandwidth: bool) -> String {
     let title = page.t("Interface throughput");
     let scope_label = match snapshot.scope {
         Scope::Wan => page.label("WAN interface", "WAN 接口"),
@@ -503,6 +503,9 @@ fn traffic(page: &Page<'_>, snapshot: &Traffic) -> String {
     let upload = page.t("Upload");
     let download = page.t("Download");
     let peak = page.t("Peak");
+    let mobile = page.label("Network activity", "网络活动");
+    let last = page.label("Now", "现在");
+    let inspect = page.label("Inspect traffic samples", "查看流量样本");
     let note = page.label(
         "Rates come from interface counters, not Internet usage totals.",
         "速率来自接口计数，不代表外网流量总量。",
@@ -515,15 +518,37 @@ fn traffic(page: &Page<'_>, snapshot: &Traffic) -> String {
         upload,
         download
     );
-    out.push_str(r#"<div class="hl-traffic-head"><div class="hl-traffic-title">"#);
     let _ = write!(
         out,
-        r#"<p class="hl-overline">{scope_label} · {} {counter_word}</p><h3>{title}</h3></div>"#,
+        r#"<div class="hl-traffic-head"><h3><span>{title}</span><span>{mobile}</span></h3><span class="hl-window"><span data-traffic-span>—</span> · <span data-traffic-count>0</span> {}</span>"#,
+        page.label("samples", "点")
+    );
+    if bandwidth {
+        let _ = write!(
+            out,
+            r#"<a class="hl-traffic-link" href="{}/{}">{}</a>"#,
+            crate::cgi::ROOT,
+            crate::graph::BANDWIDTH,
+            page.label("View all", "查看全部")
+        );
+    }
+    let _ = write!(
+        out,
+        r#"<div class="hl-traffic-row"><details class="hl-scope"><summary>{scope_label} · {} {counter_word}</summary><div>{note}"#,
         snapshot.counters.len(),
     );
+    for counter in &snapshot.counters {
+        let _ = write!(
+            out,
+            r#" <span data-traffic-device="{0}" data-rx="{1}" data-tx="{2}">{0}</span>"#,
+            escape(&counter.device),
+            counter.rx,
+            counter.tx
+        );
+    }
     let _ = write!(
         out,
-        r#"<div class="hl-traffic-values"><span class="tx"><i>↑</i><small>{upload}</small><strong data-traffic-tx-now>—</strong></span><span class="rx"><i>↓</i><small>{download}</small><strong data-traffic-rx-now>—</strong></span></div></div>"#
+        r#"</div></details><div class="hl-traffic-values"><span class="tx" title="{upload}">↑ <strong data-traffic-tx-now>—</strong></span><span class="rx" title="{download}">↓ <strong data-traffic-rx-now>—</strong></span></div></div><span class="hl-peak">{peak} ↑ <span data-traffic-peak-tx>—</span> / ↓ <span data-traffic-peak-rx>—</span></span></div>"#
     );
     let initial = if snapshot.counters.is_empty() {
         &empty
@@ -532,27 +557,36 @@ fn traffic(page: &Page<'_>, snapshot: &Traffic) -> String {
     };
     let _ = write!(
         out,
-        r#"<div class="hl-traffic-chart" data-traffic-chart><svg class="hl-traffic-svg" viewBox="0 0 1000 180" preserveAspectRatio="none" role="img" aria-label="{title}" hidden><title>{title}</title></svg><div class="hl-chart-empty" data-traffic-empty aria-live="polite"><span class="hl-pulse" aria-hidden="true"></span>{initial}</div></div>"#
+        r#"<figure class="hl-traffic-chart" data-traffic-chart><svg class="hl-traffic-svg" viewBox="0 0 1000 180" preserveAspectRatio="none" role="img" aria-label="{title}" hidden></svg><input type="range" min="0" aria-label="{inspect}" data-traffic-inspect hidden><div class="hl-chart-probe" hidden aria-hidden="true"><span class="tx"></span><span class="rx"></span></div><div class="hl-chart-empty" data-traffic-empty aria-live="polite"><span class="hl-pulse" aria-hidden="true"></span>{initial}</div></figure>"#
     );
     let _ = write!(
         out,
-        r#"<div class="hl-time-axis" data-traffic-axis hidden></div><div class="hl-traffic-foot"><span>{} <strong data-traffic-span>—</strong> s</span><span>{} <strong data-traffic-count>0</strong></span><span>{peak} ↑ <strong data-traffic-peak-tx>—</strong> ↓ <strong data-traffic-peak-rx>—</strong></span></div>"#,
-        page.t("Window"),
-        page.t("Samples")
+        r#"<div class="hl-time-axis" data-traffic-axis data-now="{last}" hidden></div></section>"#
     );
-    let _ = write!(out, r#"<p class="hl-traffic-note">{note}</p>"#);
-    out.push_str(r#"<div class="hl-traffic-sources" hidden>"#);
-    for counter in &snapshot.counters {
-        let _ = write!(
-            out,
-            r#"<span data-traffic-device="{}" data-rx="{}" data-tx="{}"></span>"#,
-            escape(&counter.device),
-            counter.rx,
-            counter.tx
-        );
-    }
-    out.push_str("</div></section>");
     out
+}
+
+#[test]
+fn traffic_does_not_offer_unavailable_bandwidth_or_invent_counters() {
+    let lang = crate::i18n::Catalog::read("en".into());
+    let page = Page {
+        requested_path: "admin/status/overview",
+        lang: &lang,
+        theme: crate::config::Theme::Auto,
+        host: "test",
+        recovery: false,
+    };
+    let snapshot = Traffic {
+        scope: Scope::None,
+        counters: vec![],
+    };
+    let restricted = traffic(&page, &snapshot, false);
+    assert!(!restricted.contains("href="));
+    assert!(!restricted.contains("data-traffic-device"));
+    assert!(restricted.contains("No interface counters available"));
+    assert!(restricted.contains("data-traffic-inspect hidden"));
+    let available = traffic(&page, &snapshot, true);
+    assert!(available.contains(r#"href="/cgi-bin/luci/admin/status/realtime/bandwidth""#));
 }
 
 fn client_strip(page: &Page<'_>, leases: &Leases, lease_section: bool) -> String {
@@ -776,6 +810,7 @@ pub(super) fn start(
     ports: &[PortSummary],
     leases: &Leases,
     traffic_snapshot: &Traffic,
+    bandwidth: bool,
     port_section: bool,
     lease_section: bool,
 ) -> String {
@@ -799,7 +834,7 @@ pub(super) fn start(
         leases,
         lease_section,
     ));
-    out.push_str(&traffic(page, traffic_snapshot));
+    out.push_str(&traffic(page, traffic_snapshot, bandwidth));
     out.push_str(&client_strip(page, leases, lease_section));
     out.push_str(&insight_panels(
         page,

@@ -237,6 +237,7 @@ pub fn render(
     board: &Json,
     version: &Json,
     writable: bool,
+    bandwidth: bool,
     skip: Option<&str>,
 ) -> String {
     let mut sections = String::new();
@@ -392,6 +393,7 @@ pub fn render(
         &ports,
         &leases_summary,
         &traffic_snapshot,
+        bandwidth,
         port_section,
         lease_section,
     );

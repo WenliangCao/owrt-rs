@@ -4,15 +4,16 @@
 use js_sys::Date;
 use std::{cell::RefCell, collections::BTreeMap, fmt::Write as _, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::Element;
+use web_sys::{Element, Event, HtmlElement, HtmlInputElement};
 
 const MAX_SAMPLES: usize = 120;
 const MAX_GAP_MS: u64 = 15_000;
 const MIN_GAP_MS: u64 = 500;
+// Match the 1000 × 180 viewBox. Reserve two units on each side of the
+// centre line and three at the outside edge for the largest bar.
 const WIDTH: f64 = 1000.0;
 const BASELINE: f64 = 90.0;
-const AMPLITUDE: f64 = 70.0;
-const BAR: f64 = WIDTH / MAX_SAMPLES as f64 * 0.72;
+const AMPLITUDE: f64 = 85.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sample {
@@ -85,11 +86,11 @@ fn rate(bytes_per_second: f64) -> String {
     }
     let bits = bytes_per_second * 8.;
     if bits < 1000. {
-        return format!("{bits:.0} b/s");
+        return format!("{bits:.0} bps");
     }
     let mut value = bits / 1000.;
-    let mut unit = "kb/s";
-    for next in ["Mb/s", "Gb/s"] {
+    let mut unit = "kbps";
+    for next in ["Mbps", "Gbps"] {
         if value < 1000. {
             break;
         }
@@ -125,128 +126,183 @@ fn set_text(root: &Element, selector: &str, value: &str) -> Result<(), JsValue> 
     Ok(())
 }
 
+// A short history stays at the right edge. One slot is one overview interval.
+// Extend the visible span if the network delivered 120 observations more slowly.
+fn window(samples: &[Sample]) -> (u64, u64) {
+    let end = samples.last().map_or(0, |sample| sample.at);
+    let start = end.saturating_sub((MAX_SAMPLES - 1) as u64 * super::OVERVIEW_INTERVAL as u64);
+    (
+        start.min(samples.first().map_or(end, |sample| sample.at)),
+        end,
+    )
+}
+
 fn sample_x(samples: &[Sample], at: u64) -> f64 {
-    let Some(first) = samples.first() else {
-        return WIDTH;
-    };
-    let Some(last) = samples.last() else {
-        return WIDTH;
-    };
-    if last.at <= first.at {
+    let (start, end) = window(samples);
+    if start == end {
         return WIDTH;
     }
-    (at.saturating_sub(first.at) as f64 / (last.at - first.at) as f64 * WIDTH).clamp(0., WIDTH)
+    at.saturating_sub(start).min(end - start) as f64 / (end - start) as f64 * WIDTH
 }
 
-fn axis_indices(samples: &[Sample]) -> [usize; 5] {
-    let first = samples[0].at as i128;
-    let span = (samples[samples.len() - 1].at as i128 - first).max(0);
-    let mut result = [0; 5];
-    for (slot, percent) in [0_i128, 25, 50, 75, 100].iter().enumerate() {
-        let target = first + span * *percent / 100;
-        let mut best = 0;
-        let mut distance = i128::MAX;
-        for (index, sample) in samples.iter().enumerate() {
-            let distance_now = (sample.at as i128 - target).abs();
-            if distance_now < distance {
-                distance = distance_now;
-                best = index;
-            }
-        }
-        result[slot] = best;
-    }
-    result
-}
-
-fn axis_html(samples: &[Sample], short: &[&str], full: &[String]) -> String {
+// Axis labels are wall clock ticks. No values, zero bars or hit regions are
+// created for the time before the first measurement.
+fn axis_html(samples: &[Sample], now: &str, stamp: impl Fn(u64) -> String) -> String {
+    let (start, end) = window(samples);
     let mut out = String::new();
-    for index in axis_indices(samples) {
-        let stamp = short.get(index).copied().unwrap_or("");
-        let title = full.get(index).map_or("", String::as_str);
+    for step in 0..=4 {
+        let at = if step == 4 {
+            end
+        } else {
+            start + (end - start) / 4 * step
+        };
+        let title = stamp(at);
+        let short = escape(title.get(11..16).unwrap_or(&title));
         let _ = write!(
             out,
-            r#"<span data-traffic-time="{}" title="{}">{}</span>"#,
-            samples[index].at,
-            escape(title),
-            escape(stamp)
+            r#"<span data-traffic-time="{at}" title="{}">"#,
+            escape(&title)
         );
+        if step == 4 {
+            let _ = write!(out, "<span>{}</span><time>{short}</time>", escape(now));
+        } else {
+            out.push_str(&short);
+        }
+        out.push_str("</span>");
     }
     out
 }
 
-fn svg(samples: &[Sample], full: &[String], upload: &str, download: &str) -> String {
+fn svg(samples: &[Sample]) -> String {
     let max = samples
         .iter()
         .flat_map(|sample| [sample.rx, sample.tx])
         .fold(0_f64, f64::max);
     let scale = if max > 0. { max } else { 1. };
-    let first = samples.first().copied().unwrap_or(Sample {
-        at: 0,
-        rx: 0.,
-        tx: 0.,
-    });
-    let last = samples.last().copied().unwrap_or(first);
-    let mut out = String::new();
-    let _ = write!(
-        out,
-        r#"<title>{} {} · {} {}</title><path class="hl-grid" d="M0 20H1000 M0 90H1000 M0 160H1000"/><line class="hl-axis" x1="0" y1="90" x2="1000" y2="90"/>"#,
-        escape(upload),
-        escape(&rate(last.tx)),
-        escape(download),
-        escape(&rate(last.rx))
+    let mut out = String::from(
+        r#"<path class="hl-grid" d="M0 45H1000 M0 135H1000"/><path class="hl-axis" d="M0 90H1000"/>"#,
     );
-    let xs: Vec<f64> = samples
-        .iter()
-        .map(|sample| sample_x(samples, sample.at))
-        .collect();
-    let mut up_path = String::new();
-    let mut down_path = String::new();
-    for (index, sample) in samples.iter().enumerate() {
-        let left = (xs[index] - BAR / 2.).clamp(0., WIDTH - BAR);
-        let up = (sample.tx / scale * AMPLITUDE).max(0.);
-        let down = (sample.rx / scale * AMPLITUDE).max(0.);
-        let _ = write!(
-            up_path,
-            "M{left:.2} {:.2}h{BAR:.2}v{up:.2}h-{BAR:.2}Z",
-            BASELINE - up
-        );
-        let _ = write!(down_path, "M{left:.2} 90.00h{BAR:.2}v{down:.2}h-{BAR:.2}Z");
+    for (class, direction) in [("tx", -1.), ("rx", 1.)] {
+        let _ = write!(out, r#"<path class="hl-fill-{class}" d=""#);
+        for sample in samples {
+            let rate = if class == "tx" { sample.tx } else { sample.rx };
+            if rate > 0. {
+                let x = sample_x(samples, sample.at).clamp(2., WIDTH - 2.);
+                let height = direction * rate / scale * AMPLITUDE;
+                let y = BASELINE + 2. * direction;
+                let _ = write!(out, "M{x:.2} {y:.0}v{height:.2}");
+            }
+        }
+        out.push_str(r#""/>"#);
     }
-    let _ = write!(
-        out,
-        r#"<path class="hl-fill-tx" d="{up_path}"/><path class="hl-fill-rx" d="{down_path}"/>"#
-    );
-    out.push_str(r#"<g class="hl-samples">"#);
-    for (index, sample) in samples.iter().enumerate() {
-        let x = xs[index];
-        let left = if index == 0 {
-            0.
-        } else {
-            (xs[index - 1] + x) / 2.
-        };
-        let right = if index + 1 == samples.len() {
-            WIDTH
-        } else {
-            (x + xs[index + 1]) / 2.
-        };
-        let width = (right - left).max(1.);
-        let stamp = full.get(index).map_or("", String::as_str);
-        let title = format!(
-            "{} · {} {} · {} {}",
-            stamp,
-            upload,
-            rate(sample.tx),
-            download,
-            rate(sample.rx)
-        );
-        let _ = write!(
-            out,
-            r#"<rect class="hl-sample" x="{left:.2}" y="0" width="{width:.2}" height="180" fill="transparent" pointer-events="all"><title>{}</title></rect>"#,
-            escape(&title)
-        );
-    }
-    out.push_str("</g>");
     out
+}
+
+fn hit(samples: &[Sample], fraction: f64) -> Option<usize> {
+    let (start, end) = window(samples);
+    if !(0.0..=1.0).contains(&fraction) {
+        return None;
+    }
+    let target = start + ((end - start) as f64 * fraction) as u64;
+    let next = samples.partition_point(|sample| sample.at < target);
+    [next.checked_sub(1), Some(next)]
+        .into_iter()
+        .flatten()
+        .filter_map(|i| Some((samples.get(i)?.at.abs_diff(target), i)))
+        .min()
+        .filter(|(distance, _)| *distance <= super::OVERVIEW_INTERVAL as u64 / 2)
+        .map(|(_, i)| i)
+}
+
+fn probe(chart: &Element, samples: &[Sample], index: Option<usize>) -> Result<(), JsValue> {
+    let Some(bubble) = chart.query_selector(".hl-chart-probe")? else {
+        return Ok(());
+    };
+    let Some(sample) = index.and_then(|i| samples.get(i)) else {
+        bubble.set_attribute("hidden", "")?;
+        return Ok(());
+    };
+    let stamp = sample.at.to_string();
+    if bubble.get_attribute("data-at").as_deref() != Some(&stamp) {
+        let x = sample_x(samples, sample.at) * 100. / WIDTH;
+        if let Some(el) = chart.dyn_ref::<HtmlElement>() {
+            el.style().set_property("--sample-x", &format!("{x:.2}%"))?;
+        }
+        bubble.set_attribute("data-side", if x > 50. { "left" } else { "right" })?;
+        set_text(&bubble, ".tx", &format!("↑ {}", rate(sample.tx)))?;
+        set_text(&bubble, ".rx", &format!("↓ {}", rate(sample.rx)))?;
+        bubble.set_attribute("data-at", &stamp)?;
+    }
+    bubble.remove_attribute("hidden")
+}
+
+fn describe(slider: &HtmlInputElement, sample: &Sample) -> Result<(), JsValue> {
+    let root = slider.closest("[data-traffic]")?.ok_or(JsValue::NULL)?;
+    let up = root.get_attribute("data-label-upload").unwrap_or_default();
+    let down = root
+        .get_attribute("data-label-download")
+        .unwrap_or_default();
+    slider.set_attribute("data-at", &sample.at.to_string())?;
+    slider.set_attribute(
+        "aria-valuetext",
+        &format!(
+            "{} · {up} {} · {down} {}",
+            clock(sample.at),
+            rate(sample.tx),
+            rate(sample.rx)
+        ),
+    )
+}
+
+fn inspect(event: &Event, samples: &[Sample]) -> Result<(), JsValue> {
+    let Some(target) = event.target().and_then(|e| e.dyn_into::<Element>().ok()) else {
+        return Ok(());
+    };
+    if !target.has_attribute("data-traffic-inspect")
+        && !target.class_list().contains("hl-traffic-svg")
+    {
+        return Ok(());
+    }
+    let Some(chart) = target.parent_element() else {
+        return Ok(());
+    };
+    let index = match event.type_().as_str() {
+        "pointermove" | "pointerdown" => {
+            let rect = chart.get_bounding_client_rect();
+            let x = js_sys::Reflect::get(event, &"clientX".into())?
+                .as_f64()
+                .unwrap_or(-1.);
+            hit(samples, (x - rect.left()) / rect.width())
+        }
+        "focusin" | "input" => {
+            let slider: HtmlInputElement = target.dyn_into()?;
+            let index = slider.value_as_number() as usize;
+            if let Some(sample) = samples.get(index) {
+                describe(&slider, sample)?;
+            }
+            Some(index)
+        }
+        _ => None,
+    };
+    probe(&chart, samples, index)
+}
+
+pub(super) enum Focus {
+    Source,
+    Sample(u64),
+}
+
+pub(super) fn focus(view: &Element) -> Option<Focus> {
+    let active = view.owner_document()?.active_element()?;
+    if active.matches(".hl-scope summary").ok()? {
+        return Some(Focus::Source);
+    }
+    active.has_attribute("data-traffic-inspect").then_some(())?;
+    active
+        .get_attribute("data-at")?
+        .parse()
+        .ok()
+        .map(Focus::Sample)
 }
 
 fn advance(state: &mut State, scope: &str, current: BTreeMap<String, (u64, u64)>, now: u64) {
@@ -326,7 +382,23 @@ impl Traffic {
             state: Rc::new(RefCell::new(State::default())),
         };
         traffic.observe(view);
-        traffic.draw(view)?;
+        if find_root(view)?.is_some() {
+            // Delegation survives replacement of the overview on each poll.
+            for name in [
+                "pointermove",
+                "pointerdown",
+                "pointerout",
+                "focusin",
+                "input",
+                "focusout",
+            ] {
+                let state = traffic.state.clone();
+                crate::listen(view, name, move |event| {
+                    let _ = inspect(&event, &state.borrow().samples);
+                })?;
+            }
+            traffic.draw(view, None)?;
+        }
         Ok(traffic)
     }
 
@@ -342,9 +414,19 @@ impl Traffic {
         advance(&mut self.state.borrow_mut(), &scope, current, now);
     }
 
-    pub(super) fn draw(&self, view: &Element) -> Result<(), JsValue> {
+    pub(super) fn draw(&self, view: &Element, focus: Option<Focus>) -> Result<(), JsValue> {
         let Some(root) = find_root(view)? else {
             return Ok(());
+        };
+        let focused = match focus {
+            Some(Focus::Sample(at)) => Some(at),
+            Some(Focus::Source) => {
+                if let Some(summary) = root.query_selector(".hl-scope summary")? {
+                    summary.dyn_into::<HtmlElement>()?.focus()?;
+                }
+                None
+            }
+            None => None,
         };
         let Some(chart) = root.query_selector(".hl-traffic-chart")? else {
             return Ok(());
@@ -386,21 +468,27 @@ impl Traffic {
         let download = root
             .get_attribute("data-label-download")
             .unwrap_or_default();
-        let full: Vec<String> = state
-            .samples
-            .iter()
-            .map(|sample| clock(sample.at))
-            .collect();
-        let short: Vec<&str> = full
-            .iter()
-            .map(|stamp| stamp.get(11..).unwrap_or(stamp))
-            .collect();
         svg_node.remove_attribute("hidden")?;
         empty.set_attribute("hidden", "")?;
-        svg_node.set_inner_html(&svg(&state.samples, &full, &upload, &download));
+        svg_node.set_inner_html(&svg(&state.samples));
         if let Some(axis) = axis {
             axis.remove_attribute("hidden")?;
-            axis.set_inner_html(&axis_html(&state.samples, &short, &full));
+            let now = axis.get_attribute("data-now").unwrap_or_default();
+            axis.set_inner_html(&axis_html(&state.samples, &now, clock));
+        }
+        if let Some(input) = chart.query_selector("[data-traffic-inspect]")? {
+            let slider: HtmlInputElement = input.dyn_into()?;
+            let max = state.samples.len() - 1;
+            let index = focused.map_or(max, |at| {
+                state.samples.partition_point(|s| s.at < at).min(max)
+            });
+            slider.set_max(&max.to_string());
+            slider.set_value(&index.to_string());
+            describe(&slider, &state.samples[index])?;
+            slider.remove_attribute("hidden")?;
+            if focused.is_some() {
+                slider.focus()?;
+            }
         }
         svg_node.set_attribute(
             "aria-label",
@@ -427,7 +515,12 @@ impl Traffic {
             .fold(0., f64::max);
         set_text(&root, "[data-traffic-peak-tx]", &rate(peak_tx))?;
         set_text(&root, "[data-traffic-peak-rx]", &rate(peak_rx))?;
-        set_text(&root, "[data-traffic-span]", &span.to_string())?;
+        let span_label = if span >= 60 {
+            format!("{}m {:02}s", span / 60, span % 60)
+        } else {
+            format!("{span}s")
+        };
+        set_text(&root, "[data-traffic-span]", &span_label)?;
         set_text(
             &root,
             "[data-traffic-count]",
@@ -449,8 +542,8 @@ mod tests {
 
     #[test]
     fn rates_are_decimal_bits_per_second_and_reject_non_finite_values() {
-        assert_eq!(rate(125.), "1.00 kb/s");
-        assert_eq!(rate(125_000.), "1.00 Mb/s");
+        assert_eq!(rate(125.), "1.00 kbps");
+        assert_eq!(rate(125_000.), "1.00 Mbps");
         assert_eq!(rate(f64::NAN), "—");
         assert_eq!(rate(-1.), "—");
     }
@@ -469,60 +562,39 @@ mod tests {
                 tx: 300.,
             },
         ];
-        let full = [
-            "2026-12-27 11:18:01".to_owned(),
-            "2026-12-27 11:18:06".to_owned(),
-        ];
-        let chart = svg(&samples, &full, "Upload", "Download");
+        let chart = svg(&samples);
         assert_eq!(chart.matches(r##"class="hl-fill-tx""##).count(), 1);
         assert_eq!(chart.matches(r##"class="hl-fill-rx""##).count(), 1);
-        assert_eq!(chart.matches(r##"class="hl-sample""##).count(), 2);
-        assert!(chart.contains("Download 3.20 kb/s"));
-        assert!(chart.contains("2026-12-27 11:18:01 · Upload 800 b/s · Download 1.60 kb/s"));
-        assert!(chart.contains("v52.50"));
+        assert_eq!(chart.matches('v').count(), 4);
+        assert!(chart.contains("v-63.75"));
+        assert!(chart.contains("v85.00"));
+        assert!(!chart.contains("<rect"));
     }
 
     #[test]
-    fn time_axis_uses_five_equidistant_real_sample_marks() {
-        let samples = [
-            Sample {
-                at: 1_000,
-                rx: 1.,
-                tx: 1.,
-            },
-            Sample {
-                at: 3_000,
-                rx: 1.,
-                tx: 1.,
-            },
-            Sample {
-                at: 4_000,
-                rx: 1.,
-                tx: 1.,
-            },
-            Sample {
-                at: 10_000,
-                rx: 1.,
-                tx: 1.,
-            },
-            Sample {
-                at: 11_000,
-                rx: 1.,
-                tx: 1.,
-            },
-        ];
-        let indices = axis_indices(&samples);
-        assert_eq!(indices, [0, 1, 2, 3, 4]);
-        assert!(indices.iter().all(|index| *index < samples.len()));
-        let short = ["11:18:01", "11:18:03", "11:18:04", "11:18:10", "11:18:11"];
-        let full = short.map(|stamp| format!("2026-12-27 {stamp}"));
-        let html = axis_html(&samples, &short, &full);
+    fn clock_ticks_are_distinct_and_empty_time_has_no_hit_target() {
+        let samples = [600_000, 605_000, 610_000].map(|at| Sample { at, rx: 1., tx: 1. });
+        assert_eq!(window(&samples), (15_000, 610_000));
+        assert!(sample_x(&samples, 600_000) > 980.);
+        assert_eq!(sample_x(&samples, 610_000), WIDTH);
+        assert_eq!(hit(&samples, 0.2), None);
+        assert_eq!(hit(&samples, 0.99), Some(1));
+        assert_eq!(hit(&samples, 1.), Some(2));
+        assert_eq!(hit(&[], 0.5), None);
+        let html = axis_html(&samples, "Now", |_| "2026-12-27 11:18:01".into());
         assert_eq!(html.matches("<span data-traffic-time=").count(), 5);
-        assert!(html.contains(r#"data-traffic-time="1000""#));
-        assert!(html.contains(r#"data-traffic-time="11000""#));
-        assert!(html.contains("11:18:04"));
-        assert_eq!(sample_x(&samples, 1_000), 0.);
-        assert_eq!(sample_x(&samples, 11_000), WIDTH);
+        assert!(html.contains(r#"data-traffic-time="15000""#));
+        assert!(html.contains(r#"data-traffic-time="610000""#));
+        assert!(html.contains("<span>Now</span><time>11:18</time>"));
+    }
+
+    #[test]
+    fn a_gap_has_no_pointer_reading_and_no_interpolated_bars() {
+        let samples = [1_000_000, 1_012_000].map(|at| Sample { at, rx: 0., tx: 1. });
+        let middle = sample_x(&samples, 1_006_000) / WIDTH;
+        assert_eq!(hit(&samples, middle), None);
+        assert_eq!(svg(&samples).matches('v').count(), 2);
+        assert_eq!(hit(&samples, f64::NAN), None);
     }
 
     #[test]

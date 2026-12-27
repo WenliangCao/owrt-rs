@@ -33,12 +33,15 @@
         "location": [
           "components/luci/src/overview/dashboard.rs",
           "components/luci/src/overview/peers.rs",
+          "components/luci/src/overview/traffic.rs",
+          "components/luci/browser/src/status/traffic.rs",
           "components/luci/browser/src/status.rs",
           "components/luci/src/dashboard.css"
         ],
         "api": [
           "GET /cgi-bin/luci/admin/status/overview",
           "GET /cgi-bin/luci/admin/status/overview?poll=1",
+          "GET /cgi-bin/luci/admin/status/realtime/bandwidth",
           "GET /cgi-bin/luci/admin/status/overview?view=peers#clients",
           "GET /cgi-bin/luci/admin/status/overview?view=peers#topology"
         ]
@@ -57,7 +60,7 @@
         ]
       },
       "adaptation": "保留密码与恢复模式警告。只显示实际上报的接口计数和 DHCP 租约，不从租约推断终端在线、无线覆盖或每日流量。",
-      "unresolved": "全屏像素差分未通过。尚无真实后台可见性事件或 AX3000T 运行证据。"
+      "unresolved": "全屏像素差分未通过。尚无真实后台可见性事件、触屏手势或 AX3000T 运行证据。"
     },
     {
       "luci_route": "admin/status/realtime/load",

@@ -4,6 +4,8 @@
 mod peers;
 mod traffic;
 
+const OVERVIEW_INTERVAL: i32 = 5000;
+
 use crate::{changes, listen, sort};
 use js_sys::{Array, Date, Function, Object, Reflect};
 use std::cell::Cell;
@@ -327,12 +329,22 @@ fn poll(state: &Rc<Poll>, view: &Element, traffic: &traffic::Traffic) -> Result<
             && incoming.has_attribute("data-network-map")
                 == target.has_attribute("data-network-map")
         {
+            let focus = traffic::focus(&target);
+            if target
+                .query_selector(".hl-scope[open]")
+                .ok()
+                .flatten()
+                .is_some()
+                && let Ok(Some(details)) = incoming.query_selector(".hl-scope")
+            {
+                let _ = details.set_attribute("open", "");
+            }
             traffic.observe(&incoming);
             if install_overview(&target, &incoming).is_ok() {
                 if target.has_attribute("data-network-map") {
                     let _ = peers::refresh(&target);
                 } else {
-                    let _ = traffic.draw(&target);
+                    let _ = traffic.draw(&target, focus);
                 }
             }
         }
@@ -434,7 +446,7 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     })?;
     let timer = state.clone();
     let timer_traffic = traffic.clone();
-    install(window, refresh, state, 5000, move || {
+    install(window, refresh, state, OVERVIEW_INTERVAL, move || {
         let _ = poll(&timer, &view, &timer_traffic);
     })
 }
