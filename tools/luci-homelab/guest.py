@@ -72,6 +72,7 @@ wait_for() {
 
 /sbin/ubusd >/tmp/log/ubusd.log 2>&1 &
 wait_for test -S /var/run/ubus/ubus.sock
+# LOG_FIXTURE
 /sbin/procd -I /tmp/initd >/tmp/log/procd.log 2>&1 &
 wait_for ubus call service list
 /sbin/netifd >/tmp/log/netifd.log 2>&1 &
@@ -104,6 +105,22 @@ wait_for wget -q -O /dev/null http://127.0.0.1:8080/
 echo "GUEST_READY http=127.0.0.1:8080"
 while :; do sleep 3600; done
 '''
+
+
+LOG_FIXTURES = {
+    "none": "",
+    "ring": r'''
+/sbin/logd >/tmp/log/logd.log 2>&1 &
+has_log() { ubus list log | grep -qx log && test -S /dev/log; }
+wait_for has_log
+logger -t timeline -p daemon.notice 'fixture: <x> and ampersand &'
+logger -t timeline -p user.err 'fixture: second record'
+''',
+    "file": r'''
+printf '%s\n' 'fixture: line with <x> and ampersand &' >/tmp/view.log
+uci -q set system.@system[0].log_file=/tmp/view.log || exit 22
+''',
+}
 
 
 class Archive:
@@ -278,7 +295,7 @@ def accepted_wireless_config(overlays):
     return b""
 
 
-def build_guest(work, fixtures, overlays):
+def build_guest(work, fixtures, overlays, log_source="none"):
     root = work / "rom-v041"
     if not root.is_dir():
         raise SystemExit(f"missing public root {root}; run prepare first")
@@ -329,7 +346,7 @@ def build_guest(work, fixtures, overlays):
     fixture("etc/config/dhcp", base_dhcp + (fixtures / "dhcp.append").read_bytes())
     fixture("tmp/dhcp.leases", (fixtures / "dhcp.leases").read_bytes(), 0o644)
     fixture("etc/TZ", b"UTC0\n", 0o644)
-    fixture("init", INIT.encode(), 0o755)
+    fixture("init", INIT.replace("# LOG_FIXTURE", LOG_FIXTURES[log_source]).encode(), 0o755)
 
     for name, dev, mode in (
         ("dev/console", (5, 1), 0o600),
@@ -449,7 +466,7 @@ def run(args):
         raise SystemExit(f"127.0.0.1:{args.port} is already in use")
     fixtures = args.fixtures.resolve()
     overlays = [path.resolve() for path in args.overlay]
-    image = build_guest(work, fixtures, overlays)
+    image = build_guest(work, fixtures, overlays, args.log_source)
     candidate = work / "guest.cpio.next"
     candidate.write_bytes(image)
     candidate.replace(work / "guest.cpio")
@@ -488,6 +505,7 @@ def run(args):
     metadata = {
         "pid": pid,
         "port": args.port,
+        "log_source": args.log_source,
         "overlays": [str(path) for path in overlays],
         "fixtures": str(fixtures),
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -559,6 +577,8 @@ def main():
         start.add_argument("--work", type=Path, required=True)
         start.add_argument("--fixtures", type=Path, required=True)
         start.add_argument("--overlay", type=Path, action="append", default=[])
+        start.add_argument("--log-source", choices=LOG_FIXTURES, default="none",
+                           help="opt in to disposable logd markers or the file fallback")
         start.add_argument("--port", type=int, default=18080)
         start.add_argument("--timeout", type=int, default=120)
         start.set_defaults(action=run)

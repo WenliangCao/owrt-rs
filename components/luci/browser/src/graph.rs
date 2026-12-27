@@ -259,22 +259,7 @@ pub(super) fn attach(
         Some("wireless") => Mode::Wireless,
         _ => return Err(JsValue::NULL),
     };
-    // A plugin may add actions that exist in only one of these menus.
-    // Hide the desktop copy only when every link is already in the header.
-    if let (Some(top), Some(tabs)) = (
-        doc.get_element_by_id("modules"),
-        doc.get_element_by_id("tabmenu"),
-    ) {
-        let links = tabs.query_selector_all("a")?;
-        let nav = top.query_selector_all("a")?;
-        let target =
-            |item: Option<web_sys::Node>| item?.dyn_into::<Element>().ok()?.get_attribute("href");
-        if links.length() == nav.length()
-            && (0..links.length()).all(|i| target(links.item(i)) == target(nav.item(i)))
-        {
-            tabs.set_attribute("data-duplicate", "")?;
-        }
-    }
+    crate::navigation::merge_tabs(doc)?;
     let width = view
         .dyn_ref::<HtmlElement>()
         .ok_or(JsValue::NULL)?

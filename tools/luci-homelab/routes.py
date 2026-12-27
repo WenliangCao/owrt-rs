@@ -509,6 +509,28 @@ def availability(status: int, route: str, menu_routes: set[str]) -> str:
     return "http_error"
 
 
+def kernel_label_changes(before: Counter, after: Counter) -> dict[str, str]:
+    """Recognize only the four incorrect v0.4.1 kernel filter bindings.
+
+    The two original 'logSeveritySelect' labels count separately. One must
+    remain and the other must point to the upper time bound. All control
+    signatures (including the targets themselves) are checked independently.
+    """
+    corrected = {
+        "invertLogFacilitySearch": "invertLogRangeTime",
+        "logFacilitySelect": "logFromTime",
+        "logSeveritySelect": "logToTime",
+        "invertLogSeveritySearch": "invertSeverity",
+    }
+    for old, new in corrected.items():
+        prev = canonical(["label", {"for": old}])
+        dest = canonical(["label", {"for": new}])
+        expected = 2 if old == "logSeveritySelect" else 1
+        if (before[prev], after[prev], before[dest], after[dest]) != (expected, expected - 1, 0, 1):
+            return {}
+    return corrected
+
+
 def compare(before: dict, after: dict) -> dict:
     failures: list[dict] = []
     changes: list[dict] = []
@@ -562,6 +584,11 @@ def compare(before: dict, after: dict) -> dict:
             if missing_links:
                 navigation_missing.append({"route": route, "items": missing_links[:80], "total": len(missing_links)})
         bc, ac = Counter(dict(b["controls"])), Counter(dict(a["controls"]))
+        if route == "admin/status/logs/dmesg" and (corrected := kernel_label_changes(bc, ac)):
+            changes.append({"kind": "corrected_label_targets", "route": route, "mapping": corrected})
+            for old, new in corrected.items():
+                bc[canonical(["label", {"for": old}])] -= 1
+                bc[canonical(["label", {"for": new}])] += 1
         missing = bc - ac
         added = ac - bc
         if missing:

@@ -56,6 +56,8 @@ impl Page<'_> {
         let asset = asset_version();
         let extra = if crate::graph::is_graph(route) {
             format!(r#"<link rel="stylesheet" href="/luci-static/rs/graph.css?v={asset}">"#)
+        } else if crate::logs::Log::route(route).is_some() {
+            format!(r#"<link rel="stylesheet" href="/luci-static/rs/logs.css?v={asset}">"#)
         } else {
             String::new()
         };
@@ -278,7 +280,10 @@ impl Page<'_> {
         }
         out.push_str(&changes.indicator);
         let _ = write!(out, r#"</div></div>{secondary}"#);
-        if path == "admin/status/overview" || crate::graph::is_graph(path) {
+        if path == "admin/status/overview"
+            || crate::graph::is_graph(path)
+            || crate::logs::Log::route(path).is_some()
+        {
             out.push_str(&self.polling_notice());
         }
         out.push_str(r#"<main id="maincontent">"#);

@@ -314,20 +314,34 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/logs.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/logs.rs",
+          "components/luci/browser/src/logs.rs",
+          "components/luci/browser/src/logs/timeline.rs",
+          "components/luci/src/logs.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/logs/syslog",
+          "POST /cgi-bin/luci/admin/status/logs/syslog source=ring",
+          "POST /cgi-bin/luci/admin/status/logs/syslog source=file"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/logs.md",
+          "docs/decisions/0115-luci-log-timeline.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/logs.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "按已授权日志环和固定文件原文显示事件，保留类型、级别、最大行数和原文，不猜测设备归属。",
+      "unresolved": "四组全屏差分未通过。尚未覆盖全部筛选组合、后台可见性和实机日志轮转。"
     },
     {
       "luci_route": "admin/status/logs/dmesg",
@@ -338,20 +352,33 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/logs.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/logs.rs",
+          "components/luci/browser/src/logs.rs",
+          "components/luci/browser/src/logs/timeline.rs",
+          "components/luci/src/logs.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/logs/dmesg",
+          "POST /cgi-bin/luci/admin/status/logs/dmesg source=kernel"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/logs.md",
+          "docs/decisions/0115-luci-log-timeline.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/logs.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "内核时间保留启动秒数。用页码区间区分相同时刻，保留时间、倒序、级别和原文。",
+      "unresolved": "四组全屏差分未通过。尚未覆盖全部筛选组合、后台可见性和实机日志轮转。"
     },
     {
       "luci_route": "admin/status/channel_analysis",

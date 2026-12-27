@@ -465,6 +465,7 @@ def start_guest(args, overlays):
                 work=args.work,
                 fixtures=args.fixtures,
                 overlay=overlays,
+                log_source="none",
                 port=args.port,
                 timeout=args.timeout,
             )
