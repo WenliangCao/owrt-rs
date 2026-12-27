@@ -147,6 +147,29 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(clean.returncode, 0, clean.stderr)
         self.assertTrue(self.report(self.root / "clean")["passed"])
 
+    def test_audit_checks_nested_states_even_if_page_width_is_correct(self):
+        manifest = self.root / "manifest.json"
+        spec = {"states": ["ready"], "expect": {
+            "*": {"schedule": {"over": []}}, "ready": {"schedule": {"raw": False, "count": 3}},
+        }}
+        manifest.write_text(json.dumps(spec), encoding="utf-8")
+        for viewport, theme in COMBOS:
+            path = self.image(f"ui-{viewport}-{theme}-ready.jpg", VIEWPORTS[viewport])
+            self.sidecar(path, schedule={"raw": False, "count": 3, "over": [], "armed": 0})
+        out = self.root / "audit"
+        args = ("audit", self.shots, "--prefix", "ui", "--manifest", manifest, "--out", out)
+        self.assertEqual(self.run_tool(*args).returncode, 0)
+        self.sidecar(path, schedule={"raw": 0, "over": ["code"]})
+        self.assertEqual(self.run_tool(*args).returncode, 1)
+        findings = self.report(out)["prefixes"]["ui"]["findings"]
+        self.assertEqual({e["field"] for e in findings}, {"schedule.over", "schedule.raw", "schedule.count"})
+        path.with_suffix(".json").unlink()
+        self.assertEqual(self.run_tool(*args).returncode, 1)
+        self.assertIn("layout_copy_missing", self.report(out)["summary"]["codes"])
+        spec["expect"]["typo"] = {"count": 2}
+        manifest.write_text(json.dumps(spec), encoding="utf-8")
+        self.assertEqual(self.run_tool(*args).returncode, 2)
+
     def test_navigation_audit_catches_overlap_and_hidden_panels_without_overflow(self):
         route = "/cgi-bin/luci/admin/system/admin/repokeys"
         manifest = self.root / "navigation.json"

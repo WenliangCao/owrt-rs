@@ -403,7 +403,22 @@ def check_navigation(data: dict, width: int, expected: str) -> list[dict]:
     return problems
 
 
-def audit_layout_copy(path: Path, actual: tuple[int, int], route: str | None = None) -> dict | None:
+def check_observations(data: dict, expected: dict, path: str = "") -> list[dict]:
+    """Match a subset of a layout capture, without accepting 1 in place of true."""
+    problems = []
+    for key, want in expected.items():
+        name = path + key
+        got = data.get(key)
+        if isinstance(want, dict) and isinstance(got, dict):
+            problems.extend(check_observations(got, want, name + "."))
+        elif key not in data or type(got) is not type(want) or got != want:
+            problems.append({"code": "state_mismatch", "field": name, "expected": want,
+                             "observed": got, "missing": key not in data})
+    return problems
+
+
+def audit_layout_copy(path: Path, actual: tuple[int, int], route: str | None = None,
+                      expectations: tuple[dict, ...] = ()) -> dict | None:
     sidecar = path.with_suffix(".json")
     try:
         data = load_sidecar(path)
@@ -428,6 +443,8 @@ def audit_layout_copy(path: Path, actual: tuple[int, int], route: str | None = N
     for key in ("errors", "off"):
         if key in data and (not isinstance(data[key], list) or data[key]):
             problems.append({"code": f"layout_{key}", "value": data[key]})
+    for expected in expectations:
+        problems.extend(check_observations(data, expected))
     if route:
         problems.extend(check_navigation(data, actual[0], route))
     return {"file": sidecar.name, "problems": problems}
@@ -436,7 +453,7 @@ def audit_layout_copy(path: Path, actual: tuple[int, int], route: str | None = N
 def normalize_manifest_config(config, label: str) -> dict:
     if not isinstance(config, dict):
         raise InputError(f"manifest {label} must be an object")
-    unknown = set(config) - {"states", "layouts", "navigation"}
+    unknown = set(config) - {"states", "layouts", "navigation", "expect"}
     if unknown:
         raise InputError(f"manifest {label} has unknown keys: {', '.join(sorted(unknown))}")
     states = config.get("states")
@@ -454,7 +471,12 @@ def normalize_manifest_config(config, label: str) -> dict:
             or any(not isinstance(v, str) or not v.startswith("/cgi-bin/luci/admin/")
                    for v in navigation.values())):
         raise InputError(f"manifest {label} navigation must map declared states to LuCI routes")
-    return {"states": set(states), "layouts": set(layouts) | set(navigation), "navigation": navigation}
+    expect = config.get("expect", {})
+    if (not isinstance(expect, dict) or set(expect) - set(states) - {"*"}
+            or any(not isinstance(v, dict) or not v for v in expect.values())):
+        raise InputError(f"manifest {label} expect must map declared states or * to non-empty objects")
+    required = set(states) if "*" in expect else set(layouts) | set(navigation) | set(expect)
+    return {"states": set(states), "layouts": required, "navigation": navigation, "expect": expect}
 
 
 def load_manifest(path: Path) -> dict:
@@ -526,8 +548,10 @@ def run_audit(args) -> int:
                 "file": path.name, "actual": list(actual), "expected": list(expected),
                 "transition_suspect": actual[0] == expected[0] or actual[1] == expected[1],
             })
-        route = manifest_for(prefix, manifest)["navigation"].get(state) if strict else None
-        copy = audit_layout_copy(path, actual, route)
+        config = manifest_for(prefix, manifest) if strict else {}
+        route = config.get("navigation", {}).get(state)
+        expect = config.get("expect", {})
+        copy = audit_layout_copy(path, actual, route, tuple(expect[k] for k in ("*", state) if k in expect))
         if copy is not None:
             record["layout_copies"][combo] = copy
             for problem in copy["problems"]:
