@@ -30,6 +30,11 @@ KERNEL_NAME = "openwrt-25.12.6-armsr-armv8-generic-kernel.bin"
 KERNEL_URL = "https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/" + KERNEL_NAME
 LUCI_VERSION = "26.288.56989~75a306d"
 HTTP_PORT = 8080
+WIRELESS_MODULES_CONFIG = b"""# Opt-in luci-homelab offline wireless profile.
+blacklist cfg80211
+blacklist mac80211
+"""
+MAX_WIRELESS_CONFIG = 64 * 1024
 
 
 INIT = r'''#!/bin/sh
@@ -238,6 +243,41 @@ def add_entry(archive, entry):
         archive.add(rel, mode)
 
 
+def accepted_wireless_config(overlays):
+    """Accept UCI only from the effective overlay carrying the exact blacklist.
+
+    The first overlay from the end that supplies either path decides precedence.
+    Both must be regular files in that same overlay, and modules.conf must match
+    WIRELESS_MODULES_CONFIG byte for byte. Every other case keeps wireless empty
+    so the unrelated QEMU kernel cannot load Filogic wireless modules.
+    """
+    for overlay in reversed(overlays):
+        wireless = overlay / "etc/config/wireless"
+        modules = overlay / "etc/modules.conf"
+        present = any(os.path.lexists(path) for path in (wireless, modules))
+        if not present:
+            continue
+        if (
+            wireless.is_symlink()
+            or modules.is_symlink()
+            or not wireless.is_file()
+            or not modules.is_file()
+        ):
+            return b""
+        try:
+            if modules.stat().st_size != len(WIRELESS_MODULES_CONFIG):
+                return b""
+            if modules.read_bytes() != WIRELESS_MODULES_CONFIG:
+                return b""
+            if wireless.stat().st_size > MAX_WIRELESS_CONFIG:
+                return b""
+            body = wireless.read_bytes()
+            return body if b"\0" not in body else b""
+        except OSError:
+            return b""
+    return b""
+
+
 def build_guest(work, fixtures, overlays):
     root = work / "rom-v041"
     if not root.is_dir():
@@ -245,6 +285,7 @@ def build_guest(work, fixtures, overlays):
     for path in (root, fixtures, *overlays):
         if not path.is_dir():
             raise SystemExit(f"missing directory: {path}")
+    wireless_config = accepted_wireless_config(overlays)
 
     latest_overlay = {}
     for overlay in overlays:
@@ -282,7 +323,7 @@ def build_guest(work, fixtures, overlays):
     fixture("etc/board.json", (fixtures / "board.json").read_bytes(), 0o644)
     fixture("etc/config/network", (fixtures / "network").read_bytes())
     fixture("etc/config/firewall", (fixtures / "firewall").read_bytes())
-    fixture("etc/config/wireless", b"")
+    fixture("etc/config/wireless", wireless_config)
     fixture("etc/config/system", b"config system\n\toption hostname 'Atlas'\n\toption timezone 'GMT0'\n\toption zonename 'UTC'\n")
     base_dhcp = (root / "etc/config/dhcp").read_bytes()
     fixture("etc/config/dhcp", base_dhcp + (fixtures / "dhcp.append").read_bytes())
@@ -468,7 +509,10 @@ def run(args):
         raise SystemExit(f"guest HTTP did not become ready: {last_error}\n{tail(console)}")
 
     login = None
-    smoke_deadline = time.monotonic() + 25
+    # rpcd can lag behind the ready marker when several TCG guests run at once.
+    # Keep readiness bounded by --timeout while allowing the login smoke to
+    # settle without turning a slow response into a false startup failure.
+    smoke_deadline = time.monotonic() + min(60, max(args.timeout, 25))
     while time.monotonic() < smoke_deadline:
         try:
             login = login_smoke(args.port)

@@ -41,6 +41,18 @@ VOLATILE_DATA = {
     "data-clock", "data-csrf", "data-on", "data-off", "data-time", "data-token",
     "data-zone", "data-hour", "data-style",
 }
+VIEW_FIELD_ATTRS = {
+    "data-channel",
+    "data-edit",
+    "data-edited",
+    "data-name",
+    "data-op",
+    "data-radio",
+    "data-section-id",
+    "data-sid",
+    "data-widget",
+    "data-wireless",
+}
 MAX_BODY = 16 * 1024 * 1024
 
 
@@ -53,6 +65,7 @@ class PageParser(HTMLParser):
         self.scopes: list[tuple[str, int]] = []
         self.controls: Counter[str] = Counter()
         self.texts: Counter[str] = Counter()
+        self.fields: Counter[str] = Counter()
         self.text_stack: list[tuple[str, list[str]]] = []
 
     @property
@@ -64,6 +77,8 @@ class PageParser(HTMLParser):
         if tag in VOID:
             if self.scope and tag in SEMANTIC_TAGS:
                 self.controls[self.signature(tag, attrs)] += 1
+            if self.scope:
+                self.collect_fields(tag, attrs)
             return
         self.stack.append(tag)
         if attrs.get("id") in SCOPES:
@@ -72,12 +87,34 @@ class PageParser(HTMLParser):
             self.text_stack.append((tag, []))
         if self.scope and tag in SEMANTIC_TAGS:
             self.controls[self.signature(tag, attrs)] += 1
+        if self.scope:
+            self.collect_fields(tag, attrs)
 
     def handle_startendtag(self, tag, attrs):
         # XHTML-ish self-closing tags never open a structural scope.
         attrs = dict(attrs)
         if self.scope and tag in SEMANTIC_TAGS:
             self.controls[self.signature(tag, attrs)] += 1
+        if self.scope:
+            self.collect_fields(tag, attrs)
+
+    def collect_fields(self, tag, attrs):
+        for key in sorted(VIEW_FIELD_ATTRS):
+            if key not in attrs:
+                continue
+            value = attrs[key]
+            if value is None:
+                value = True
+            else:
+                value = " ".join(value.split())
+                if key == "data-channel":
+                    try:
+                        value = canonical(json.loads(value))
+                    except json.JSONDecodeError:
+                        pass
+                elif re.fullmatch(r"[0-9a-fA-F]{24,}", value) or len(value) > 240:
+                    value = f"<{len(value)} bytes>"
+            self.fields[json.dumps([tag, key, value], ensure_ascii=False, separators=(",", ":"))] += 1
 
     def handle_endtag(self, tag):
         if tag in VOID:
@@ -248,12 +285,15 @@ def parse_page(body: bytes):
     # A missing scope is itself a contract fact; report zero rather than fail.
     controls = sorted(parser.controls.items())
     texts = sorted(parser.texts.items())
+    fields = sorted(parser.fields.items())
     return {
         "controls": controls,
         "texts": texts,
+        "view_fields": fields,
         "control_count": sum(parser.controls.values()),
         "text_count": sum(parser.texts.values()),
-        "semantic_digest": digest({"controls": controls, "texts": texts}),
+        "view_field_count": sum(parser.fields.values()),
+        "semantic_digest": digest({"controls": controls, "texts": texts, "view_fields": fields}),
     }
 
 
@@ -495,6 +535,7 @@ def compare(before: dict, after: dict) -> dict:
     status_changes = []
     route_additions = []
     navigation_missing = []
+    missing_view_fields = []
     expected_navigation = set(bm.get("navigation_routes", []))
     for route, b in sorted(before["routes"].items()):
         a = after["routes"].get(route)
@@ -535,6 +576,14 @@ def compare(before: dict, after: dict) -> dict:
             missing_controls.append({"route": route, "items": items[:40], "total": sum(missing.values())})
         if added:
             route_additions.append({"route": route, "total": sum(added.values())})
+        bf, af = Counter(dict(b.get("view_fields", []))), Counter(dict(a.get("view_fields", [])))
+        missing_fields = bf - af
+        if missing_fields:
+            missing_view_fields.append({
+                "route": route,
+                "items": [field for field, _ in sorted(missing_fields.items())[:80]],
+                "total": sum(missing_fields.values()),
+            })
         bt, at = Counter(dict(b["texts"])), Counter(dict(a["texts"]))
         missing_text = bt - at
         if missing_text:
@@ -551,6 +600,8 @@ def compare(before: dict, after: dict) -> dict:
             "note": "resolved old topmenu entries or visible menu leaf routes absent from candidate navigation DOM",
             "routes": navigation_missing,
         })
+    if missing_view_fields:
+        failures.append({"kind": "missing_view_fields", "routes": missing_view_fields})
     if missing_texts:
         # Labels and button captions may intentionally change with the visual
         # system, so keep these visible without misclassifying them as lost
