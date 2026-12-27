@@ -448,12 +448,19 @@ pub(super) fn install(
     schedule(window, refresh, state, interval, move |_| tick()).map(drop)
 }
 
+fn should_poll(requested: bool, hidden: bool, pause_when_hidden: bool) -> bool {
+    requested && !(pause_when_hidden && hidden)
+}
+
 /// Keep the indicator, the interval and the in-flight reply policy together.
 /// Channel analysis pauses itself after a band's first result.
 pub(super) struct Clock {
     window: Window,
+    document: Document,
     refresh: Element,
+    notice: Option<Element>,
     state: Rc<Poll>,
+    requested: Cell<bool>,
     interval: i32,
     timer: Cell<Option<i32>>,
     tick: Function,
@@ -469,7 +476,12 @@ impl Clock {
     pub(super) fn active(&self) -> bool {
         self.timer.get().is_some()
     }
-    pub(super) fn set_active(&self, active: bool) -> Result<(), JsValue> {
+    fn sync_timer(&self) -> Result<(), JsValue> {
+        let active = should_poll(
+            self.requested.get(),
+            self.document.hidden(),
+            self.notice.is_some(),
+        );
         if self.active() == active {
             return Ok(());
         }
@@ -478,16 +490,32 @@ impl Clock {
         } else if let Some(handle) = self.timer.take() {
             self.window.clear_interval_with_handle(handle);
         }
-        let pause = self.state.toggle();
-        let text = self
-            .refresh
-            .get_attribute(if pause { "data-off" } else { "data-on" });
-        self.refresh.set_text_content(text.as_deref());
-        self.refresh
-            .set_attribute("data-style", if pause { "inactive" } else { "active" })?;
+        self.state.toggle();
         if active {
-            // Start a fresh period at tick zero, not at the old phase.
             self.tick.call0(&JsValue::UNDEFINED)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_active(&self, active: bool) -> Result<(), JsValue> {
+        self.requested.set(active);
+        self.sync_timer()?;
+        let label = self
+            .refresh
+            .get_attribute(if active { "data-on" } else { "data-off" });
+        self.refresh.set_text_content(label.as_deref());
+        if let Some(label) = label {
+            self.refresh.set_attribute("aria-label", &label)?;
+            self.refresh.set_attribute("title", &label)?;
+        }
+        self.refresh
+            .set_attribute("data-style", if active { "active" } else { "inactive" })?;
+        if let Some(notice) = &self.notice {
+            if active {
+                notice.set_attribute("hidden", "")?;
+            } else {
+                notice.remove_attribute("hidden")?;
+            }
         }
         Ok(())
     }
@@ -500,6 +528,8 @@ pub(super) fn schedule(
     interval: i32,
     mut tick: impl FnMut(Rc<Clock>) + 'static,
 ) -> Result<Rc<Clock>, JsValue> {
+    let document = window.document().ok_or(JsValue::NULL)?;
+    let notice = document.get_element_by_id("pause-notice");
     // An interval must not retain itself after it is cleared.
     let clock = Rc::new_cyclic(|owner: &std::rc::Weak<Clock>| {
         let handle = owner.clone();
@@ -510,18 +540,41 @@ pub(super) fn schedule(
         });
         Clock {
             window: window.clone(),
+            document: document.clone(),
             refresh: refresh.clone(),
+            notice: notice.clone(),
             state,
+            requested: Cell::new(true),
             interval,
             timer: Cell::new(None),
             tick: callback.into_js_value().unchecked_into(),
         }
     });
-    clock.start()?;
+    if should_poll(true, document.hidden(), notice.is_some()) {
+        clock.start()?;
+    } else {
+        clock.state.toggle();
+    }
     let control = clock.clone();
     listen(&refresh, "click", move |_| {
-        let _ = control.set_active(!control.active());
+        let _ = control.set_active(!control.requested.get());
     })?;
+    if let Some(notice) = notice {
+        let visibility = clock.clone();
+        listen(&document, "visibilitychange", move |_| {
+            let _ = visibility.sync_timer();
+        })?;
+        if let Some(button) = notice.query_selector("button")? {
+            let control = clock.clone();
+            listen(&button, "click", move |_| {
+                if control.set_active(true).is_ok()
+                    && let Some(refresh) = control.refresh.dyn_ref::<HtmlElement>()
+                {
+                    let _ = refresh.focus();
+                }
+            })?;
+        }
+    }
     Ok(clock)
 }
 
@@ -561,6 +614,16 @@ mod tests {
         assert!(!poll.ready());
         assert!(!poll.toggle());
         assert!(poll.ready());
+    }
+
+    #[test]
+    fn visibility_pauses_automatically_without_overriding_manual_pause() {
+        assert!(should_poll(true, false, true));
+        assert!(!should_poll(true, true, true));
+        assert!(!should_poll(false, false, true));
+        assert!(!should_poll(false, true, true));
+        assert!(should_poll(true, true, false)); // Reconnection and non-overview pages.
+        assert!(!should_poll(false, true, false));
     }
     #[test]
     fn reservation_drops_preceding_snapshot_without_resuming_paused_view() {

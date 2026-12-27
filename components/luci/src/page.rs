@@ -175,6 +175,22 @@ impl Page<'_> {
         format!(r#"<div id="tabmenu" style="{style}">{tabs}</div>"#)
     }
 
+    fn polling_control(&self) -> String {
+        let pause = self.t("Pause live updates");
+        let resume = self.t("Resume live updates");
+        format!(
+            r#"<button type="button" id="refresh" aria-label="{pause}" title="{pause}" data-indicator="poll-status" data-clickable="true" data-style="active" data-on="{pause}" data-off="{resume}">{pause}</button>"#
+        )
+    }
+
+    fn polling_notice(&self) -> String {
+        let paused = self.t("Live updates paused. Showing the last snapshot.");
+        let resume = self.t("Resume");
+        format!(
+            r#"<div id="pause-notice" hidden><span role="status">{paused}</span><button type="button">{resume}</button></div>"#
+        )
+    }
+
     pub fn frame(
         &self,
         menu: &Node,
@@ -253,19 +269,17 @@ impl Page<'_> {
             if deferred {
                 out.push_str(r#"<template id="reconnect-status">"#);
             }
-            let _ = write!(
-                out,
-                r#"<button type="button" id="refresh" data-indicator="poll-status" data-clickable="true" data-style="active" data-on="{}" data-off="{}">{}</button>"#,
-                self.t("Refreshing"),
-                self.t("Paused"),
-                self.t("Refreshing")
-            );
+            out.push_str(&self.polling_control());
             if deferred {
                 out.push_str("</template>");
             }
         }
         out.push_str(&changes.indicator);
-        let _ = write!(out, r#"</div></div>{secondary}<main id="maincontent">"#);
+        let _ = write!(out, r#"</div></div>{secondary}"#);
+        if path == "admin/status/overview" {
+            out.push_str(&self.polling_notice());
+        }
+        out.push_str(r#"<main id="maincontent">"#);
         if route.is_some() && root_password_unset() {
             self.warning(&mut out,"No password set!","There is no password set on this router. Please configure a root password to protect the web interface.","admin/system/admin","Go to password configuration...");
         }
@@ -308,6 +322,31 @@ fn root_password_unset() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polling_control_names_pause_and_resume_actions() {
+        for (language, pause, resume) in [
+            ("en", "Pause live updates", "Resume live updates"),
+            ("zh-cn", "暂停实时刷新", "恢复实时刷新"),
+        ] {
+            let catalog = Catalog::read(language.to_owned());
+            let page = Page {
+                requested_path: "admin/status/overview",
+                lang: &catalog,
+                theme: Theme::Auto,
+                host: "Atlas",
+                recovery: false,
+            };
+            let control = page.polling_control();
+            assert!(control.contains(&format!(r#"aria-label="{pause}""#)));
+            assert!(control.contains(&format!(r#"title="{pause}""#)));
+            assert!(control.contains(&format!(r#"data-on="{pause}" data-off="{resume}""#)));
+            let notice = page.polling_notice();
+            assert!(notice.contains(r#"id="pause-notice" hidden"#));
+            assert!(notice.contains(r#"<span role="status">"#));
+        }
+    }
+
     #[test]
     fn escape_element_text_as_well_as_attributes() {
         assert_eq!(escape("<>&\"'中"), "&lt;&gt;&amp;&quot;&#39;中");

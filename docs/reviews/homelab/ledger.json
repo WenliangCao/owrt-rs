@@ -29,20 +29,35 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/overview.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/overview/dashboard.rs",
+          "components/luci/src/overview/peers.rs",
+          "components/luci/browser/src/status.rs",
+          "components/luci/src/dashboard.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/overview",
+          "GET /cgi-bin/luci/admin/status/overview?poll=1",
+          "GET /cgi-bin/luci/admin/status/overview?view=peers#clients",
+          "GET /cgi-bin/luci/admin/status/overview?view=peers#topology"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/overview.md",
+          "docs/decisions/0112-luci-overview-pause.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/overview.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "保留密码与恢复模式警告。只显示实际上报的接口计数和 DHCP 租约，不从租约推断终端在线、无线覆盖或每日流量。",
+      "unresolved": "全屏像素差分未通过。尚无真实后台可见性事件或 AX3000T 运行证据。"
     },
     {
       "luci_route": "admin/status/realtime/load",
@@ -1391,20 +1406,35 @@
     {
       "id": "overview/dashboard",
       "disposition": "ui_adaptation",
-      "adaptation": "Dashboard cards are navigation summaries only; missing data renders an explicit unavailable or empty state.",
-      "unresolved": "No new UI yet.",
+      "adaptation": "保留密码与恢复模式警告。只显示实际上报的接口计数和 DHCP 租约，不从租约推断终端在线、无线覆盖或每日流量。",
+      "unresolved": "全屏像素差分未通过。尚无真实后台可见性事件或 AX3000T 运行证据。",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/overview/dashboard.rs",
+          "components/luci/src/overview/peers.rs",
+          "components/luci/browser/src/status.rs",
+          "components/luci/src/dashboard.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/overview",
+          "GET /cgi-bin/luci/admin/status/overview?poll=1",
+          "GET /cgi-bin/luci/admin/status/overview?view=peers#clients",
+          "GET /cgi-bin/luci/admin/status/overview?view=peers#topology"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/overview.md",
+          "docs/decisions/0112-luci-overview-pause.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/overview.md"
+        ]
       }
     }
   ],
