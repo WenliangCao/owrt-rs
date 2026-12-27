@@ -30,7 +30,11 @@ body[data-page] {
   background:var(--canvas); color:var(--ink); min-width:0; padding:var(--top) 0 0 var(--rail);
   font:13px/1.5 var(--bodyfont); -webkit-font-smoothing:antialiased; overflow-y:auto;
 }
-body[data-page]:has(#sections) { padding-left:calc(var(--rail) + var(--pane)) }
+body[data-page]:has(#sections) {
+  --bodyfont:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Hiragino Sans GB","Helvetica Neue","Microsoft YaHei",sans-serif;
+  padding-left:calc(var(--rail) + var(--pane))
+}
+@media (min-width:768px) { body[data-page]:has(#sections) { background:var(--surface) } }
 body[data-page] [hidden] { display:none!important }
 :where(button,a,input,select,textarea,summary,[tabindex]):focus-visible { outline:2px solid var(--blue); outline-offset:2px }
 body a { color:var(--blue); text-decoration:none }
@@ -82,12 +86,26 @@ body:has(#pause-notice:not([hidden])) #rail { top:calc(var(--top) + 33px) }
 #rail a:is(:hover,:focus-visible) span { display:block }
 #bar #indicators button:hover,#bar #indicators #refresh:hover,#mode:hover,#rail a:hover,#sections a:hover,#results a:hover,#palette button:hover { background:var(--hover); color:var(--ink) }
 #rail a[aria-current],#sections a[aria-current],#sections [data-pick],#results [data-pick] { background:var(--selected); color:var(--blue) }
-#sections { inset:var(--top) auto 0 var(--rail); width:var(--pane); overflow-y:auto; scrollbar-width:thin; flex-direction:column; border-right:1px solid var(--line); padding:16px; gap:2px }
-#sections #filter-pages { width:100%; margin:0 0 10px; padding:0 12px; font:12px var(--bodyfont); height:28px; min-height:28px; border:1px solid var(--line); border-radius:8px; background:var(--subtle); color:var(--ink); box-shadow:none }
-#sections a { min-height:36px; padding:6px 12px; flex:none; justify-content:flex-start; color:var(--ink); gap:10px }
-#sections svg,#common svg { height:13px; width:13px; flex:none }
-#sections>svg { position:absolute; top:24px; left:27px; color:var(--muted) }
-#sections #filter-pages { padding-left:30px }
+#settings-back,#settings-title { display:none }
+#sections { inset:var(--top) auto 0 var(--rail); width:var(--pane); flex-direction:column; border-right:1px solid var(--edge); padding:16px; gap:12px; letter-spacing:-.104px }
+#sections #filter-pages { width:100%; margin:0; padding:0 10px 0 31px; font:400 12px/1.42 var(--bodyfont); letter-spacing:inherit; height:28px; min-height:28px; border:1px solid transparent; border-radius:8px; background:var(--subtle); color:var(--ink); box-shadow:none }
+#sections #filter-pages::placeholder { color:var(--muted) }
+#sections #filter-pages:focus { border-color:var(--blue); outline:0; box-shadow:0 0 0 2px var(--selected) }
+#settings-list { display:flex; flex-direction:column; gap:2px; overflow:auto; flex:1; scrollbar-width:thin; scrollbar-color:var(--edge) transparent }
+@media (min-width:768px) { #settings-list :is(section,section>div) { display:contents } }
+#settings-list h2 { margin:14px 0 6px; padding:0 8px; border:0; font:500 12px/1.42 var(--bodyfont); letter-spacing:.3px; color:var(--muted) }
+#settings-list :is([data-set="0"],[data-set="1"],[data-set="2"]) h2 { display:none }
+#settings-list p { font:12px/1.42 var(--bodyfont); padding:6px 8px; color:var(--muted) }
+#sections a { min-height:36px; padding:6px 12px; flex:none; justify-content:flex-start; color:var(--ink); gap:9px; font:400 12px/1.35 var(--bodyfont); letter-spacing:inherit; overflow-wrap:anywhere }
+#sections i { display:flex; flex:none; align-items:center; justify-content:center }
+#sections svg { width:15px; height:15px }
+#common svg { flex:none }
+#sections>svg { position:absolute; top:23px; left:27px; color:var(--muted); width:14px; height:14px; pointer-events:none }
+#sections small { display:block; padding:12px 8px; font:400 11px/1.625 var(--bodyfont); color:var(--muted); border-top:1px solid var(--line); overflow-wrap:anywhere }
+#sections small b { display:block; font-weight:500; color:var(--ink-2) }
+:root[data-darkmode=true] #sections { --muted:#767c87; --ink-2:#989ea8; --edge:#2c2f38 }
+:root[data-darkmode=true] #sections #filter-pages:not(:focus) { background:#181a1f; border-color:var(--line) }
+@media (max-height:540px) { #sections small { display:none } }
 #results #common a { gap:6px }
 #results #common svg { color:var(--ink-2); width:12px; height:12px }
 #palette { width:min(560px,100% - 24px); margin:min(72px,8vh) auto auto; padding:0; border-radius:16px; border:1px solid var(--line); box-shadow:var(--depth); color:var(--ink); background:var(--surface); overflow:hidden }
@@ -245,9 +263,36 @@ body.auth { padding:0; background:var(--mobile) }
   #rail a.quick,#rail #launcher { display:flex!important; width:auto; flex:1; margin:0; border-radius:26px; height:46px; color:var(--ink-2) }
   #rail a.quick[aria-current],#rail:has(a[aria-current]:not(.quick)) #launcher { color:var(--blue); background:var(--subtle) }
   #rail svg { width:18px; height:18px }
-  #sections { inset:auto; position:static; padding:0 16px; gap:4px; width:100%; flex-direction:row; overflow-x:auto; scrollbar-width:none; background:none; border:none }
-  #sections :is(input,p,svg) { display:none }
-  #sections a { padding:6px 10px; background:var(--surface); min-height:32px }
+  body:has(#sections) { --top:68px }
+  #bar:has(#settings-back) { display:grid; grid-template-columns:minmax(38px,1fr) minmax(0,max-content) minmax(max-content,1fr); padding:12px 16px; position:absolute; gap:6px; letter-spacing:-.104px }
+  #bar #settings-back { justify-self:start }
+  #bar:has(#settings-back) #indicators { justify-self:end; grid-column:3 }
+  #bar:has(#settings-back) #indicators [data-indicator=uci-changes] { max-width:min(18vw,76px) }
+  #bar:has(#settings-back) #indicators #search { color:var(--ink) }
+  #bar:has(#settings-back) #search svg { width:17px; height:17px }
+  #bar #settings-back,#bar:has(#settings-back) #indicators { display:flex; flex:none; align-items:center; justify-content:center; min-width:38px; height:38px; border:1px solid var(--edge); background:color-mix(in srgb,var(--surface) 92%,transparent); border-radius:24px; color:var(--ink); margin:0 }
+  :root[data-darkmode=true] #bar:has(#settings-back) :is(#settings-back,#indicators) { background:rgb(36 38 44 / .86); border-color:transparent }
+  #bar:has(#settings-back) #reload { grid-column:2; min-width:0; max-width:none; border:none; height:44px; background:transparent; padding:0 }
+  #bar #settings-title { display:block; width:100%; text-align:center; color:var(--ink) }
+  #reload #settings-title span { display:block; font:600 16px/1.42 var(--bodyfont); white-space:normal; max-height:45.44px; overflow-wrap:anywhere; letter-spacing:-.104px }
+  #bar:has(#settings-back) #reload>:is(b,span),#reload #settings-title span+span,body:has(#sections:target) #reload #settings-title span:first-child,body:has(#sections:target) #settings-back { display:none }
+  body:has(#sections:target) #reload #settings-title span+span { display:block }
+  body:has(#sections:target) #bar #indicators { padding:0 }
+  body:has(#sections:target) #bar #indicators :is(#mode,#refresh) { display:none }
+  #sections { display:none; position:static; border:none; width:auto; padding:8px 16px 24px; background:none; outline:none }
+  #sections:target { display:block; scroll-margin-top:var(--top) }
+  #sections:target ~ :is(#maincontent,footer),#sections :is(#filter-pages,small),#sections>svg { display:none }
+  #settings-list { display:block; overflow:visible }
+  #settings-list section { display:block; padding:0; margin:0 0 20px; border:0 }
+  #sections #settings-list section h2 { display:block; padding:0 4px; margin:0 0 8px }
+  #settings-list section>div { display:block; background:var(--surface); border:1px solid var(--line); border-radius:16px; overflow:hidden }
+  #sections #settings-list a { gap:12px; padding:12px 16px; background:transparent; color:var(--ink); border-radius:0; font:500 14px/1.42 var(--bodyfont); min-height:48px; letter-spacing:inherit }
+  #settings-list a:not(:last-child) { border-bottom:1px solid var(--line) }
+  #sections #settings-list a:active { background:var(--hover) }
+  #settings-list i { background:var(--subtle); color:var(--ink-2); width:32px; height:32px; border-radius:10px }
+  #settings-list svg { width:16px; height:16px }
+  #settings-list a::after { content:""; width:4.5px; height:4.5px; margin:0 5px 0 auto; border:solid var(--muted); border-width:1px 1px 0 0; transform:rotate(45deg); flex:none }
+  #sections ~ #maincontent { padding-top:8px }
   #view[data-attended] { padding:16px; background:var(--surface); border:1px solid var(--line); border-radius:16px }
   #view .firmware-version button { height:36px }
   .firmware-release { display:block; max-width:17em }
@@ -277,7 +322,8 @@ body.auth { padding:0; background:var(--mobile) }
   body .cbi-value .cbi-value-field { margin:0; max-width:100% }
   body .cbi-value-field :is(select,input:not([type=checkbox],[type=radio],[type=button],[type=submit]),textarea) { min-height:36px; max-width:100% }
   #maincontent .cbi-section { padding:14px; background:var(--surface); border:1px solid var(--line); border-radius:16px; margin:0 0 16px }
-  #maincontent .cbi-section .cbi-section { margin:0; padding:0; border:none }
+  #maincontent .cbi-section .cbi-section,
+  #maincontent [data-initialized]>.cbi-section[data-tab]:not([data-tab-active=true]) { margin:0; padding:0; border:none }
   body :is(.table,.cbi-section-node,.cbi-map,.cbi-section,.cbi-tabcontainer,.cbi-page-actions) { max-width:100% }
   body .table { display:block; overflow-x:auto; overflow-wrap:normal; scrollbar-width:thin }
   body .table .tr>:is(.td,.th) { overflow-wrap:normal; word-break:normal; max-width:70vw }

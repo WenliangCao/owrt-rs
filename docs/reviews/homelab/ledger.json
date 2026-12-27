@@ -243,20 +243,31 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/routes.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/routes.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/routes"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/status/routesj",
@@ -412,20 +423,31 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/firewall.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/firewall.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/nftables"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/status/iptables",
@@ -486,20 +508,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/interfaces.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/interfaces.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/network"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/wireless",
@@ -534,20 +567,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/dhcp.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/dhcp.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/dhcp"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/dns",
@@ -557,20 +601,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/dns.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/dns.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/dns"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/routes",
@@ -580,20 +635,31 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/system/routing.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/routing.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/routes"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/switch",
@@ -626,20 +692,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/fw.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/fw.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/firewall/zones"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/firewall/rules",
@@ -649,20 +726,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/fw.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/fw.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/firewall/rules"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/firewall/forwards",
@@ -673,20 +761,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/fw.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/fw.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/firewall/forwards"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/firewall/snats",
@@ -696,20 +795,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/fw.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/fw.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/firewall/snats"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/firewall/ipsets",
@@ -719,20 +829,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/ipset.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/ipset.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/firewall/ipsets"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/network/firewall/custom",
@@ -790,20 +911,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/system"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "adaptation": "Expose real board name, MT7981B, memory, storage and uptime. Never reuse HomeLab's x86 N150 hardware constants.",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/admin/password",
@@ -813,20 +945,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/identity.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/identity.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/admin/password"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/admin/sshkeys",
@@ -836,20 +979,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/sshkeys.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/sshkeys.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/admin/sshkeys"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/admin/repokeys",
@@ -859,20 +1013,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/repokeys.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/repokeys.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/admin/repokeys"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/admin/uhttpd",
@@ -882,20 +1047,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/sections.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/sections.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/admin/uhttpd"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/admin/dropbear",
@@ -905,20 +1081,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/sections.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/sections.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/admin/dropbear"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/attendedsysupgrade/overview",
@@ -967,20 +1154,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/sections.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/sections.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/attendedsysupgrade/configuration"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/mounts",
@@ -1036,20 +1234,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/reboot.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/reboot.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/reboot"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/flash",
@@ -1059,20 +1268,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/flash.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/flash.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/flash"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/package-manager",
@@ -1082,20 +1302,31 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/software.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/software.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/package-manager"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/startup",
@@ -1105,20 +1336,31 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/services.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/services.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/startup"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     },
     {
       "luci_route": "admin/system/crontab",
@@ -1128,20 +1370,31 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/services.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/services.rs",
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/crontab"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
+      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
     }
   ],
   "home_only": [
@@ -1509,20 +1762,32 @@
     {
       "id": "settings/main",
       "disposition": "ui_adaptation",
-      "adaptation": "Use as grouped settings entry while retaining every route's ACL and transaction semantics.",
-      "unresolved": "Shell not implemented.",
+      "adaptation": "从已安装并授权的 LuCI 菜单生成目录，保留原路径与事务。",
+      "unresolved": "全屏差分未通过。额外插件和只读组合仅有菜单测试。",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/navigation.rs",
+          "components/luci/browser/src/navigation.rs",
+          "components/luci/src/console.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/system/system#sections",
+          "GET /cgi-bin/luci/admin/network/network#sections"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/settings.md",
+          "docs/decisions/0117-luci-settings-directory.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/settings.md"
+        ]
       }
     },
     {
@@ -1575,9 +1840,12 @@
       "baseline": "components/luci/src/menu.rs",
       "home_anchor": "shell/sidebar",
       "operation": "visible menu discovery and per-route permission intersection",
-      "status": "pending",
+      "status": "partial",
       "note": "Navigation must derive from authorized installed menu data.",
-      "evidence": []
+      "evidence": [
+        "docs/reviews/homelab/settings.md",
+        "components/luci/src/navigation_tests.rs"
+      ]
     },
     {
       "id": "rpc",

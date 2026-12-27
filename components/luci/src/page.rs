@@ -249,7 +249,8 @@ impl Page<'_> {
             url if url.starts_with("https://") || url.starts_with("http://") => escape(url),
             _ => "#".to_owned(),
         };
-        let secondary = self.navigation(menu, path, &mut out);
+        let system = format!("{} {}", value("NAME"), value("VERSION"));
+        let secondary = self.navigation(menu, path, &system, &mut out);
         let deferred = matches!(
             path,
             crate::reboot::PATH | crate::flash::PATH | crate::system::attended::PATH

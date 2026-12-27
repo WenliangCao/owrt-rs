@@ -147,6 +147,35 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(clean.returncode, 0, clean.stderr)
         self.assertTrue(self.report(self.root / "clean")["passed"])
 
+    def test_navigation_audit_catches_overlap_and_hidden_panels_without_overflow(self):
+        route = "/cgi-bin/luci/admin/system/admin/repokeys"
+        manifest = self.root / "navigation.json"
+        manifest.write_text(json.dumps({"states": ["keys"], "navigation": {"keys": route}}))
+        out = self.root / "out"
+        command = ("audit", self.shots, "--prefix", "ui", "--manifest", manifest, "--out", out)
+        for viewport, theme in COMBOS:
+            nav = dict(current=route, back=[16, 15, 54, 53], tools=[256, 15, 374, 53],
+                       title=[116, 23, 274, 45], truncated=False, inactiveHeight=30,
+                       side=[66, 100, 261, 811], selected=[66, 790, 261, 826],
+                       strip=[16, 171, 310, 202], active=[263, 174, 371, 199])
+            shot = self.image(f"ui-{viewport}-{theme}-keys.jpg", VIEWPORTS[viewport])
+            self.sidecar(shot, route=route, navigation=nav)
+        bad = self.run_tool(*command)
+        self.assertEqual(bad.returncode, 1, bad.stderr)
+        codes = {f["code"] for f in self.report(out)["prefixes"]["ui"]["findings"]}
+        self.assertEqual(codes, {"navigation_overlap", "navigation_hidden_panel_height",
+                                 "navigation_tab_clipped", "navigation_selection_clipped"})
+        nav.update(title=[92, 23, 250, 45], inactiveHeight=0, selected=[66, 775, 261, 811],
+                   strip=[16, 171, 374, 202])
+        for shot in self.shots.glob("*.jpg"):
+            self.sidecar(shot, route=route, navigation=nav)
+        good = self.run_tool(*command)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.sidecar(shot, route=route)
+        self.assertEqual(self.run_tool(*command).returncode, 1)
+        self.sidecar(shot, route=route, navigation=dict(nav, current=route + "x"))
+        self.assertEqual(self.run_tool(*command).returncode, 1)
+
     def test_mapping_batch_records_exact_state_and_module_mapping(self):
         references, candidates = self.root / "references", self.root / "candidates"
         references.mkdir(); candidates.mkdir()

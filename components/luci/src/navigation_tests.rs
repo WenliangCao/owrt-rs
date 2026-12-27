@@ -45,7 +45,7 @@ fn reader_acl() -> Json {
 
 fn render(page: &Page<'_>, menu: &Node, path: &str) -> String {
     let mut out = String::new();
-    let secondary = page.navigation(menu, path, &mut out);
+    let secondary = page.navigation(menu, path, "OpenWrt <test>", &mut out);
     out.push_str(&secondary);
     out
 }
@@ -143,7 +143,7 @@ fn module_metadata_has_distinct_nonempty_labels_and_ends_with_logout() {
 
 #[test]
 fn all_navigation_icons_are_self_contained_svg_on_the_shared_grid() {
-    for index in 0..=22 {
+    for index in 0..=27 {
         let drawing = icon(index);
         assert!(drawing.starts_with("<svg "));
         assert!(drawing.ends_with("</svg>"));
@@ -178,19 +178,20 @@ fn page_icons_depend_on_fixed_route_names_not_path_text() {
         ("admin/system/reboot", 17),
         ("admin/system/admin/uhttpd", 18),
         ("admin/system/admin/dropbear", 18),
-        ("admin/network/firewall/forwards", 20),
+        ("admin/network/firewall/forwards", 27),
         ("admin/network/firewall/snats", 20),
         ("admin/network/dhcp", 1),
-        ("admin/network/network", 1),
+        ("admin/network/network", 21),
+        ("admin/system/system", 23),
         ("admin/network/switch", 1),
         ("admin/status/nftables", 5),
-        ("admin/network/firewall/zones", 5),
+        ("admin/network/firewall/zones", 25),
         ("admin/network/firewall/ipsets", 5),
         ("admin/status/routes", 19),
         ("admin/status/routesj", 19),
         ("admin/network/firewall/rules", 19),
-        ("admin/network/dns", 19),
-        ("admin/system/crontab", 4),
+        ("admin/network/dns", 26),
+        ("admin/system/crontab", 24),
         ("admin/status/unknown", 7),
     ] {
         assert_eq!(page_icon(path), icon(expected), "wrong icon for {path}");
@@ -542,5 +543,68 @@ fn navigation_shell_uses_the_selected_language() {
             );
         }
         assert!(!html.contains(r#"aria-label="主导航""#));
+    });
+}
+
+#[test]
+fn gateway_directory_is_ordered_filtered_and_keeps_original_search_labels() {
+    let entries = menu_entries([
+        (
+            "admin/network/dns",
+            entry("Resolver & hosts", Some("view"), 0),
+        ),
+        (
+            "admin/network/network",
+            guarded(entry("Interfaces", Some("view"), 1), "reader"),
+        ),
+        (
+            "admin/network/dhcp",
+            guarded(entry("Denied", Some("view"), 2), "operator"),
+        ),
+        ("admin/system/system", entry("Basic", Some("view"), 2)),
+        ("admin/system/extra", entry("<Plugin>", Some("view"), 8)),
+    ]);
+    let acl = reader_acl();
+    let menu = crate::menu::fixture(&entries, Some(&acl));
+    with_page("zh-cn", "router & lab", |page| {
+        let out = render(page, &menu, "admin/system/system");
+        let (_, list) = out.split_once(r#"id="sections""#).unwrap();
+        assert_eq!(list.matches("<a ").count(), 4);
+        assert!(list.find("/network/network").unwrap() < list.find("/network/dns").unwrap());
+        assert_eq!(list.matches("aria-current").count(), 1);
+        for expected in [
+            "网络与接入",
+            "运维与系统",
+            "固件与服务",
+            "自定义 DNS",
+            "&lt;Plugin&gt;",
+            "OpenWrt &lt;test&gt;",
+            "router &amp; lab",
+            r#"title="Resolver &amp; hosts""#,
+        ] {
+            assert!(list.contains(expected), "{expected}");
+        }
+        for absent in [
+            "/dhcp",
+            "Denied",
+            "安全与转发",
+            "管理权限",
+            "更多设置",
+            "<Plugin>",
+        ] {
+            assert!(!list.contains(absent), "{absent}");
+        }
+        assert_eq!(out.matches(r##"href="#sections""##).count(), 2);
+        assert!(out.contains(r#"title="自定义 DNS""#));
+        let overview = render(page, &menu, "admin/status/overview");
+        assert!(overview.contains("/admin/system/system#sections"));
+        let network = render(page, &menu, "admin/network/network");
+        assert!(
+            network
+                .split_once(r#"id="sections""#)
+                .unwrap()
+                .1
+                .contains("/system/system")
+        );
     });
 }

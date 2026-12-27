@@ -142,6 +142,11 @@ def check_fields(ledger: dict) -> tuple[int, int, int, int, int]:
     return len(records), actions, interfaces, uncovered, gated
 
 
+def route_literals(source: str) -> set[str]:
+    # A trailing slash marks a module prefix, never a resolved menu target.
+    return set(re.findall(r'"(admin/(?:status|network|system)/(?:[a-z0-9_-]+/)*[a-z0-9_-]+)"', source))
+
+
 def validate(ledger: dict) -> str:
     require(ledger.get("schema") == 2, "schema must be 2")
     require(re.fullmatch(r"[0-9a-f]{40}", ledger["baseline_commit"]) is not None, "bad baseline commit")
@@ -165,7 +170,7 @@ def validate(ledger: dict) -> str:
 
     # Catch a new literal dispatcher route without duplicating the route list in this script.
     non_routes = {"admin/status/admin-only", "admin/status/obsolete", "admin/system/admin"}
-    discovered = set(re.findall(r'"((?:admin/(?:status|network|system)/)[a-z0-9_/-]+)"', source))
+    discovered = route_literals(source)
     require(discovered - set(routes) == non_routes, f"unmapped or unknown source paths: {sorted(discovered - set(routes) - non_routes)}")
 
     for contract in ledger["contracts"]:

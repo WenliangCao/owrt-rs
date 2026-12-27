@@ -59,6 +59,19 @@ fn icon(i: usize) -> String {
         18 => "M2 2h12v12H2zM5 6l2 2-2 2M9 10h2",
         19 => "M3 8h10M2 4h12M4 12h8M5 3v2m5 2v2m-3 2v2",
         20 => "M2 14 14 2M6 2h8v8",
+        21 => {
+            "M1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 1 0-13 0M1.5 8h13M8 1.5c-4 3-4 10 0 13 4-3 4-10 0-13"
+        }
+        22 => "M10.5 2.5 5 8l5.5 5.5",
+        23 => {
+            "M2.5 2h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1M1.5 8h13M4.5 5H6m-1.5 6H6"
+        }
+        24 => "M1.75 8a6.25 6.25 0 1 0 12.5 0 6.25 6.25 0 1 0-12.5 0M8 4.5V8l2.25 1.5",
+        25 => "M3 2.5 8 1l5 1.5V8q0 4-5 7-5-3-5-7z",
+        26 => {
+            "M2 4.5h4M10.5 2.5a2 2 0 1 0 .01 4 2 2 0 0 0-.01-4M5 9.5a2 2 0 1 0 .01 4 2 2 0 0 0-.01-4M9 11.5h5"
+        }
+        27 => "M3 12L13 2M6 2h7v7",
         _ => "M2 2h4.5v4.5H2zm7.5 0H14v4.5H9.5zM2 9.5h4.5V14H2zm7.5 0H14V14H9.5z",
     };
     format!(
@@ -73,11 +86,16 @@ fn page_icon(path: &str) -> String {
         "flash" | "mounts" | "startup" => 16,
         "reboot" => 17,
         "uhttpd" | "dropbear" => 18,
-        "forwards" | "snats" => 20,
-        "dhcp" | "network" | "switch" => 1,
-        "nftables" | "zones" | "ipsets" => 5,
-        "routes" | "routesj" | "rules" | "dns" => 19,
-        "crontab" => 4,
+        "forwards" => 27,
+        "snats" => 20,
+        "network" => 21,
+        "system" => 23,
+        "dhcp" | "switch" => 1,
+        "nftables" | "ipsets" => 5,
+        "zones" => 25,
+        "dns" => 26,
+        "routes" | "routesj" | "rules" => 19,
+        "crontab" => 24,
         _ => 7,
     })
 }
@@ -101,7 +119,42 @@ fn collect(menu: &Node, node: &Node, base: &str, links: &mut [Vec<(String, Strin
     }
 }
 
+// Rank only links already resolved by collect(). Unknown plugin pages stay
+// reachable under their original name, in installed menu order.
+fn settings_slot(path: &str) -> (usize, u8) {
+    match path {
+        "admin/network/network" => (0, 0),
+        "admin/network/dhcp" => (0, 1),
+        "admin/network/dns" => (0, 2),
+        "admin/network/routes" => (0, 3),
+        "admin/network/firewall/zones" => (1, 0),
+        "admin/network/firewall/forwards" => (1, 1),
+        "admin/network/firewall/rules" => (1, 2),
+        "admin/network/firewall/snats" => (1, 3),
+        "admin/system/crontab" => (2, 0),
+        "admin/system/system" => (2, 1),
+        p if p.starts_with("admin/system/admin/") => (3, 0),
+        p if p.starts_with("admin/system/") => (4, 0),
+        _ => (5, 0),
+    }
+}
+
 impl Page<'_> {
+    fn settings_title<'a>(&self, path: &str, name: &'a str) -> &'a str {
+        match path {
+            "admin/network/network" => self.label("Interfaces · WAN / LAN", "网络接口 · WAN / LAN"),
+            "admin/network/dhcp" => self.label("LAN & DHCP", "局域网与 DHCP"),
+            "admin/network/dns" => self.label("Custom DNS", "自定义 DNS"),
+            "admin/network/firewall/zones" => {
+                self.label("Security & firewall zones", "安全与区域防火墙")
+            }
+            "admin/network/firewall/forwards" => self.label("Port forwarding", "端口转发"),
+            "admin/system/crontab" => self.label("Scheduled tasks", "定时任务"),
+            "admin/system/system" => self.label("System settings", "系统设置"),
+            _ => name,
+        }
+    }
+
     pub(crate) fn label<'a>(&self, en: &'a str, zh: &'a str) -> &'a str {
         if self.lang.lang.starts_with("zh") {
             zh
@@ -116,7 +169,13 @@ impl Page<'_> {
             icon(10)
         )
     }
-    pub(crate) fn navigation(&self, menu: &Node, path: &str, out: &mut String) -> String {
+    pub(crate) fn navigation(
+        &self,
+        menu: &Node,
+        path: &str,
+        release: &str,
+        out: &mut String,
+    ) -> String {
         let mut links: [Vec<(String, String)>; MODULES.len()] = Default::default();
         if let Some(admin) = menu
             .children
@@ -133,7 +192,9 @@ impl Page<'_> {
         let title = self.label("Main navigation", "主导航");
         let mut rail = format!(r#"<nav id="rail" aria-label="{title}">"#);
         let mut tabs = String::new();
-        let mut secondary = String::new();
+        let settings = matches!(current, Some(1 | 5 | 7));
+        let mut directory = Vec::new();
+        let mut page_title = String::new();
         let mut quick = String::new();
         let mut palette = String::new();
         let mut logout = String::new();
@@ -162,10 +223,13 @@ impl Page<'_> {
                 escape(url),
                 icon(i)
             );
-            if i != 8 {
+            if i == 7 && settings {
+                let _ = write!(quick, r##"<a href="#sections">{}{label}</a>"##, icon(i));
+            } else if i != 8 {
+                let index = if i == 7 { "#sections" } else { "" };
                 let _ = write!(
                     quick,
-                    r#"<a href="{ROOT}/{}">{}{label}</a>"#,
+                    r#"<a href="{ROOT}/{}{index}">{}{label}</a>"#,
                     escape(url),
                     icon(i)
                 );
@@ -234,17 +298,26 @@ impl Page<'_> {
                 } else {
                     ""
                 };
-                let link = format!(r#"<a href="{ROOT}/{url}"{selected}>{text}</a>"#);
-                if Some(i) == current {
-                    if side {
-                        let _ = write!(
-                            secondary,
-                            r#"<a href="{ROOT}/{url}"{selected}>{}{text}</a>"#,
-                            page_icon(target)
-                        );
-                    } else if items.len() > 1 {
-                        tabs.push_str(&link);
+                let name = self.settings_title(target, &text);
+                let alias = if name == text {
+                    String::new()
+                } else {
+                    format!(r#" title="{name}""#)
+                };
+                let link = format!(r#"<a href="{ROOT}/{url}"{selected}{alias}>{text}</a>"#);
+                if settings && side {
+                    if path == target {
+                        page_title.push_str(name);
                     }
+                    directory.push((
+                        settings_slot(target),
+                        target,
+                        name.to_owned(),
+                        text,
+                        selected,
+                    ));
+                } else if Some(i) == current && items.len() > 1 {
+                    tabs.push_str(&link);
                 }
                 palette.push_str(&link);
             }
@@ -267,23 +340,77 @@ impl Page<'_> {
         );
         let host = escape(self.host);
         let refresh = self.label("Reload page", "刷新页面");
+        let gateway = self.label(MODULES[7].0, MODULES[7].1);
+        let (back, heading) = if settings {
+            let label = self.label("Back to gateway settings", "返回网关设置");
+            (
+                format!(
+                    r##"<a id="settings-back" href="#sections" aria-label="{label}">{}</a>"##,
+                    icon(22)
+                ),
+                format!(
+                    r#"<strong id="settings-title"><span>{page_title}</span><span>{gateway}</span></strong>"#
+                ),
+            )
+        } else {
+            (String::new(), String::new())
+        };
         let _ = write!(
             out,
             r#"{rail}<dialog id="palette" aria-label="{search}"><form method="dialog"><strong id="console-title">{launcher}</strong><span id="find-icon">{}</span><button id="console-search" type="button" aria-label="{search}">{}</button><input id="find" type="search" autocomplete="off" placeholder="{placeholder}" aria-label="{search}" autofocus><button value="close" aria-label="{close}" id="close-palette"><span>ESC</span></button></form><div id="results"><section id="common"><h3>{popular}</h3>{quick}</section><section id="find-clients" hidden><h3>{leases}</h3></section>{palette}<p hidden>{empty}</p></div>{logout}<small>{help}</small></dialog>
-        <div id="bar"><button id="reload" aria-label="{refresh}" title="{refresh}"><b>R</b><span>{host}</span></button><nav id="modules">{tabs}</nav><span id="host">{host}</span><div id="indicators"><button id="search" type="button" aria-label="{search}" aria-haspopup="dialog" title="{search} (⌘K / /)">{}</button>{}"#,
+        <div id="bar">{back}<button id="reload" aria-label="{refresh}" title="{refresh}"><b>R</b><span>{host}</span>{heading}</button><nav id="modules">{tabs}</nav><span id="host">{host}</span><div id="indicators"><button id="search" type="button" aria-label="{search}" aria-haspopup="dialog" title="{search} (⌘K / /)">{}</button>{}"#,
             icon(9),
             icon(9),
             icon(9),
             self.theme_button()
         );
-        if secondary.is_empty() {
+        if directory.is_empty() {
             return String::new();
         }
         let placeholder = self.label("Search settings", "搜索设置项");
-        format!(
-            r#"<nav id="sections">{}<input id="filter-pages" type="search" autocomplete="off" placeholder="{placeholder}" aria-label="{placeholder}">{secondary}<p hidden>{empty}</p></nav>"#,
+        let label = self.label("Gateway settings navigation", "网关设置导航");
+        let empty = self.label("No matches found", "没有匹配的结果");
+        let headings = [
+            self.label("Network & access", "网络与接入"),
+            self.label("Security & forwarding", "安全与转发"),
+            self.label("Operations & system", "运维与系统"),
+            self.label("Administration", "管理权限"),
+            self.label("Firmware & services", "固件与服务"),
+            self.label("More settings", "更多设置"),
+        ];
+        directory.sort_by_key(|item| item.0);
+        let mut nav = format!(
+            r#"<nav id="sections" aria-label="{label}" tabindex="-1">{}<input id="filter-pages" type="search" autocomplete="off" placeholder="{placeholder}" aria-label="{placeholder}"><div id="settings-list">"#,
             icon(9)
-        )
+        );
+        for group in directory.chunk_by(|((a, _), ..), ((b, _), ..)| a == b) {
+            let ((i, _), ..) = group[0];
+            let _ = write!(
+                nav,
+                r#"<section data-set="{i}"><h2>{}</h2><div>"#,
+                headings[i]
+            );
+            for (_, target, name, old, selected) in group {
+                let title = if name == old {
+                    String::new()
+                } else {
+                    format!(r#" title="{old}""#)
+                };
+                let _ = write!(
+                    nav,
+                    r#"<a href="{ROOT}/{}"{selected}{title}><i>{}</i>{name}</a>"#,
+                    escape(target),
+                    page_icon(target)
+                );
+            }
+            nav.push_str("</div></section>");
+        }
+        let release = escape(release);
+        let _ = write!(
+            nav,
+            r#"<p hidden role="status">{empty}</p></div><small><b>{host}</b>{release}</small></nav>"#
+        );
+        nav
     }
 }
 

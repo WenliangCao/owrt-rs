@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from inventory import is_production_source
+from inventory import is_production_source, route_literals
 
 
 class ProductionSourceTests(unittest.TestCase):
@@ -17,6 +17,10 @@ class ProductionSourceTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertFalse(is_production_source(path))
+
+    def test_menu_prefix_excludes_only_the_trailing_slash(self) -> None:
+        source = '"admin/system/admin/" "admin/system/admin" "admin/system/admin/new_add-on"'
+        self.assertEqual(route_literals(source), {"admin/system/admin", "admin/system/admin/new_add-on"})
 
     def test_production_files_are_included(self) -> None:
         for path in (

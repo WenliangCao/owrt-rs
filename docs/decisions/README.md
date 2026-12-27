@@ -106,3 +106,4 @@
 | [0114](0114-luci-flow-detail.md) | 连接行详情与键盘排序 | 仅隔离验证 |
 | [0115](0115-luci-log-timeline.md) | 系统与内核日志的事件视图与筛选 | 仅隔离验证 |
 | [0116](0116-luci-firmware-check.md) | 升级检查、构建轮询与弹窗焦点 | 仅隔离验证 |
+| [0117](0117-luci-settings-directory.md) | 设置目录、搜索别名和移动端返回 | 仅隔离验证 |

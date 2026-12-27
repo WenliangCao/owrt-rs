@@ -210,6 +210,22 @@ pub(super) fn merge_tabs(doc: &Document) -> Result<(), JsValue> {
     Ok(())
 }
 
+// A horizontal tab strip can be narrower than its selected child's right
+// edge. Only move the strip, never the document or an outer dialog.
+fn reveal_route_tab(doc: &Document) -> Result<(), JsValue> {
+    if let Some(tab) = doc.query_selector("#tabmenu ul.tabs > li.active")?
+        && let Some(strip) = tab.parent_element()
+        && strip.scroll_width() > strip.client_width()
+    {
+        let offset =
+            tab.get_bounding_client_rect().right() - strip.get_bounding_client_rect().right();
+        if offset > 0.0 {
+            strip.set_scroll_left(strip.scroll_left() + offset.ceil() as i32);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     let Some(dialog) = doc.get_element_by_id("palette") else {
         return Ok(());
@@ -220,7 +236,44 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     let results = get("results")?;
     wire_filter(field.clone(), results.clone())?;
     if let Some(list) = doc.get_element_by_id("sections") {
-        wire_filter(get("filter-pages")?.dyn_into()?, list)?;
+        reveal_route_tab(doc)?;
+        let field = get("filter-pages")?.dyn_into::<HtmlInputElement>()?;
+        let menu = get("settings-list")?;
+        wire_filter(field.clone(), menu.clone())?;
+        // Keep the active route within the desktop pane. Do not scroll the
+        // document when arriving at a deep link or a mobile directory.
+        if let Some(active) = list.query_selector("a[aria-current]")? {
+            let offset = active.get_bounding_client_rect().bottom()
+                - menu.get_bounding_client_rect().bottom();
+            if offset > 0.0 {
+                menu.set_scroll_top(offset.ceil() as i32);
+            }
+            // Returning to the same form from the directory must preserve drafts.
+            let window = doc.default_view().ok_or(JsValue::NULL)?;
+            listen(&active, "click", move |e| {
+                if list.matches(":target").unwrap_or(false) {
+                    e.prevent_default();
+                    let _ = window.location().set_hash("maincontent");
+                }
+            })?;
+        }
+        // Returning from a desktop filter (including after a resize) always
+        // exposes the complete, server-authorized list on mobile.
+        let owner = doc.clone();
+        let window = doc.default_view().ok_or(JsValue::NULL)?;
+        listen(&window, "hashchange", move |_| {
+            if owner
+                .query_selector("#sections:target")
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                field.set_value("");
+                let _ = filter(&menu, "");
+            } else {
+                let _ = reveal_route_tab(&owner);
+            }
+        })?;
     }
     let panel = dialog.clone();
     listen(&dialog, "click", move |e| {

@@ -368,7 +368,42 @@ def parse_shot_name(path: Path) -> tuple[str, tuple[str, str, str] | None]:
     return prefix, (viewport_name, theme, state)
 
 
-def audit_layout_copy(path: Path, actual: tuple[int, int]) -> dict | None:
+def check_navigation(data: dict, width: int, expected: str) -> list[dict]:
+    """Visible CSS edges. Page-level overflow alone misses overlap inside the header."""
+    nav = data.get("navigation")
+    if not isinstance(nav, dict):
+        return [{"code": "navigation_missing"}]
+    problems = []
+    if data.get("route") != expected or nav.get("current") != expected:
+        problems.append({"code": "navigation_target", "expected": expected})
+    mobile = width == VIEWPORTS["mobile"][0]
+    required = ["tools", "back", "title"] if mobile else ["side", "selected"]
+    if nav.get("strip") or nav.get("active"):
+        required.extend(["strip", "active"])
+    for name in required:
+        box = nav.get(name)
+        if (not isinstance(box, list) or len(box) != 4
+                or not all(type(v) in (int, float) and math.isfinite(v) for v in box)
+                or not 0 <= box[0] < box[2] <= width or box[1] >= box[3]):
+            problems.append({"code": "navigation_bounds", "region": name})
+    if problems:
+        return problems
+    if mobile:
+        if nav["back"][2] > nav["title"][0] or nav["title"][2] > nav["tools"][0]:
+            problems.append({"code": "navigation_overlap"})
+        if nav.get("truncated") is not False:
+            problems.append({"code": "navigation_title"})
+    elif nav["selected"][1] < nav["side"][1] - 1 or nav["selected"][3] > nav["side"][3] + 1:
+        problems.append({"code": "navigation_selection_clipped"})
+    if "strip" in required:
+        if nav["active"][0] < nav["strip"][0] - 1 or nav["active"][2] > nav["strip"][2] + 1:
+            problems.append({"code": "navigation_tab_clipped"})
+    if nav.get("inactiveHeight") != 0:
+        problems.append({"code": "navigation_hidden_panel_height"})
+    return problems
+
+
+def audit_layout_copy(path: Path, actual: tuple[int, int], route: str | None = None) -> dict | None:
     sidecar = path.with_suffix(".json")
     try:
         data = load_sidecar(path)
@@ -393,13 +428,15 @@ def audit_layout_copy(path: Path, actual: tuple[int, int]) -> dict | None:
     for key in ("errors", "off"):
         if key in data and (not isinstance(data[key], list) or data[key]):
             problems.append({"code": f"layout_{key}", "value": data[key]})
+    if route:
+        problems.extend(check_navigation(data, actual[0], route))
     return {"file": sidecar.name, "problems": problems}
 
 
 def normalize_manifest_config(config, label: str) -> dict:
     if not isinstance(config, dict):
         raise InputError(f"manifest {label} must be an object")
-    unknown = set(config) - {"states", "layouts"}
+    unknown = set(config) - {"states", "layouts", "navigation"}
     if unknown:
         raise InputError(f"manifest {label} has unknown keys: {', '.join(sorted(unknown))}")
     states = config.get("states")
@@ -412,7 +449,12 @@ def normalize_manifest_config(config, label: str) -> dict:
         raise InputError(f"manifest {label} has duplicate states or layouts")
     if set(layouts) - set(states):
         raise InputError(f"manifest {label} layouts must be a subset of states")
-    return {"states": set(states), "layouts": set(layouts)}
+    navigation = config.get("navigation", {})
+    if (not isinstance(navigation, dict) or set(navigation) - set(states)
+            or any(not isinstance(v, str) or not v.startswith("/cgi-bin/luci/admin/")
+                   for v in navigation.values())):
+        raise InputError(f"manifest {label} navigation must map declared states to LuCI routes")
+    return {"states": set(states), "layouts": set(layouts) | set(navigation), "navigation": navigation}
 
 
 def load_manifest(path: Path) -> dict:
@@ -484,7 +526,8 @@ def run_audit(args) -> int:
                 "file": path.name, "actual": list(actual), "expected": list(expected),
                 "transition_suspect": actual[0] == expected[0] or actual[1] == expected[1],
             })
-        copy = audit_layout_copy(path, actual)
+        route = manifest_for(prefix, manifest)["navigation"].get(state) if strict else None
+        copy = audit_layout_copy(path, actual, route)
         if copy is not None:
             record["layout_copies"][combo] = copy
             for problem in copy["problems"]:
