@@ -1,0 +1,1755 @@
+{
+  "schema": 2,
+  "baseline_commit": "d56e6179497f0ae00c3c4419b431a8e6e905bdb5",
+  "reference": {
+    "repository": "https://github.com/imetn/homelab-os",
+    "commit": "2f95cbc05ad5b0dcaf631635651ae8439b77689c",
+    "demo": "https://homelab-os.yizhe.me",
+    "license": "MITNC-1.0"
+  },
+  "status_legend": {
+    "pending": "尚未记录实现或验证证据；不代表原有 LuCI 基线没有测试。",
+    "in_progress": "正在实现或验证，可按已有证据填写。",
+    "implemented": "新实现位置和调用接口均已记录。",
+    "partial": "部分功能或验证已有证据，尚未覆盖全部要求。",
+    "passed": "对应验收已有可复现证据。",
+    "failed": "已观察到失败并记录证据。",
+    "blocked": "存在明确阻塞，原因写入 unresolved。",
+    "not_applicable": "经硬件或适配决定不适用，原因写入 adaptation 或 unresolved。"
+  },
+  "pages": [
+    {
+      "luci_route": "admin/status/overview",
+      "home_anchors": [
+        "overview/dashboard",
+        "clients/list",
+        "hardware/ports",
+        "hardware/radio"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "system, luci; runtime values",
+      "operations": [
+        "refresh/poll board and interface state",
+        "navigate wireless and session summaries"
+      ],
+      "baseline_source": "components/luci/src/overview.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/realtime/load",
+      "home_anchors": [
+        "overview/dashboard",
+        "hardware/radio"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "runtime only",
+      "operations": [
+        "select time window",
+        "pause/resume visible sampling"
+      ],
+      "baseline_source": "components/luci/src/graph.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/realtime/bandwidth",
+      "home_anchors": [
+        "overview/dashboard",
+        "topology/flow"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "runtime only",
+      "operations": [
+        "select interface/window",
+        "pause/resume visible sampling"
+      ],
+      "baseline_source": "components/luci/src/graph.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/realtime/wireless",
+      "home_anchors": [
+        "hardware/radio",
+        "clients/list"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "runtime only",
+      "operations": [
+        "select radio/station/window",
+        "pause/resume visible sampling"
+      ],
+      "baseline_source": "components/luci/src/graph.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/realtime/connections",
+      "home_anchors": [
+        "proxy/flows",
+        "timeline/main"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "runtime only",
+      "operations": [
+        "filter and sort active connections",
+        "optional name lookup",
+        "pause/resume"
+      ],
+      "baseline_source": "components/luci/src/graph.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/routes",
+      "home_anchors": [
+        "settings/wan",
+        "hardware/ports"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "network route/rule sections",
+      "operations": [
+        "read IPv4/IPv6 route and neighbor tables"
+      ],
+      "baseline_source": "components/luci/src/routes.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/routesj",
+      "home_anchors": [
+        "settings/wan",
+        "hardware/ports"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "network route/rule sections, JSON",
+      "operations": [
+        "read route and policy data as JSON"
+      ],
+      "baseline_source": "components/luci/src/main.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/processes",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "runtime only; single-process action",
+      "operations": [
+        "refresh process table",
+        "request one confirmed process signal"
+      ],
+      "baseline_source": "components/luci/src/processes.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/logs/syslog",
+      "home_anchors": [
+        "timeline/main",
+        "settings/system"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "runtime only; facility/level filter",
+      "operations": [
+        "filter facility and level",
+        "read system log"
+      ],
+      "baseline_source": "components/luci/src/logs.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/logs/dmesg",
+      "home_anchors": [
+        "timeline/main",
+        "settings/system"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "runtime only; kernel ring buffer",
+      "operations": [
+        "filter level",
+        "read kernel ring buffer"
+      ],
+      "baseline_source": "components/luci/src/logs.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/channel_analysis",
+      "home_anchors": [
+        "hardware/radio"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "runtime observation; band selection",
+      "operations": [
+        "select band",
+        "refresh observed channels"
+      ],
+      "baseline_source": "components/luci/src/channel.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/nftables",
+      "home_anchors": [
+        "policy/zones",
+        "policy/unified"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "nftables runtime ruleset",
+      "operations": [
+        "select IPv4/IPv6/ruleset",
+        "read nftables state"
+      ],
+      "baseline_source": "components/luci/src/firewall.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/iptables",
+      "home_anchors": [
+        "policy/zones",
+        "policy/unified"
+      ],
+      "disposition": "legacy_recompose",
+      "configuration_scope": "legacy compatibility view",
+      "operations": [
+        "select IPv4/IPv6",
+        "read legacy table and reset counters"
+      ],
+      "baseline_source": "components/luci/src/firewall/legacy.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/status/nftables/iptables",
+      "home_anchors": [
+        "policy/zones",
+        "policy/unified"
+      ],
+      "disposition": "legacy_recompose",
+      "configuration_scope": "legacy compatibility companion",
+      "operations": [
+        "read compatibility companion view"
+      ],
+      "baseline_source": "components/luci/src/firewall/legacy.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/network",
+      "home_anchors": [
+        "settings/wan",
+        "settings/lan",
+        "hardware/ports",
+        "clients/list"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "network: interface/device/bridge/VLAN/address-pool sections",
+      "operations": [
+        "add/edit/delete interface, device, bridge, VLAN and address pool",
+        "stage and review changes"
+      ],
+      "baseline_source": "components/luci/src/system/interfaces.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/wireless",
+      "home_anchors": [
+        "hardware/radio",
+        "clients/list"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "wireless: radio/interface/station sections; scan/join",
+      "operations": [
+        "add/edit/delete radio and interface",
+        "scan, join, inspect station and disconnect"
+      ],
+      "baseline_source": "components/luci/src/system/wireless.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "Use the AX3000T MT7981 radios and actual nl80211 observations; no Xiaomi BE6500 Pro AP SSH dependency.",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/dhcp",
+      "home_anchors": [
+        "settings/lan",
+        "clients/list"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "dhcp: dnsmasq, host, odhcpd sections",
+      "operations": [
+        "add/edit/delete lease, static host, dnsmasq and odhcpd sections",
+        "start/restart instances"
+      ],
+      "baseline_source": "components/luci/src/system/dhcp.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/dns",
+      "home_anchors": [
+        "settings/dns"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "dhcp: dnsmasq instances and resource records",
+      "operations": [
+        "add/edit/delete dnsmasq instances and resource records"
+      ],
+      "baseline_source": "components/luci/src/system/dns.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/routes",
+      "home_anchors": [
+        "settings/wan"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "network: route and rule sections",
+      "operations": [
+        "add/edit/delete/reorder routes and policy rules"
+      ],
+      "baseline_source": "components/luci/src/system/routing.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/switch",
+      "home_anchors": [
+        "hardware/ports"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "network: device/switch-port/VLAN sections",
+      "operations": [
+        "edit switch ports and VLAN membership"
+      ],
+      "baseline_source": "components/luci/src/system/switch.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/firewall/zones",
+      "home_anchors": [
+        "policy/zones"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "firewall: zones and defaults",
+      "operations": [
+        "add/edit/delete zones and defaults",
+        "review firewall changes"
+      ],
+      "baseline_source": "components/luci/src/system/fw.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/firewall/rules",
+      "home_anchors": [
+        "policy/unified"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "firewall: traffic-rule sections",
+      "operations": [
+        "add/edit/delete/copy traffic rules",
+        "review firewall changes"
+      ],
+      "baseline_source": "components/luci/src/system/fw.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/firewall/forwards",
+      "home_anchors": [
+        "policy/unified",
+        "settings/portforward"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "firewall: redirect/forward sections",
+      "operations": [
+        "add/edit/delete/copy port forwards and reflection zones"
+      ],
+      "baseline_source": "components/luci/src/system/fw.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/firewall/snats",
+      "home_anchors": [
+        "policy/unified"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "firewall: source-NAT sections",
+      "operations": [
+        "add/edit/delete/copy source NAT rules"
+      ],
+      "baseline_source": "components/luci/src/system/fw.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/firewall/ipsets",
+      "home_anchors": [
+        "policy/unified"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "firewall: ipset sections",
+      "operations": [
+        "add/edit/delete/copy IP sets and entries"
+      ],
+      "baseline_source": "components/luci/src/system/ipset.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/firewall/custom",
+      "home_anchors": [
+        "policy/unified",
+        "settings/firewall"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "/etc/firewall.user fixed text editor",
+      "operations": [
+        "edit and save fixed firewall include",
+        "restart firewall"
+      ],
+      "baseline_source": "components/luci/src/services.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/network/diagnostics",
+      "home_anchors": [
+        "console/main",
+        "settings/system"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "runtime only; ping/ping6/traceroute/traceroute6/nslookup",
+      "operations": [
+        "run ping, ping6, traceroute, traceroute6 or nslookup",
+        "stream bounded output"
+      ],
+      "baseline_source": "components/luci/src/diagnostics.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/system",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "system, luci: hostname/timezone/log/ntp/theme/language",
+      "operations": [
+        "edit hostname, timezone, NTP, logging, theme and language",
+        "save staged system changes"
+      ],
+      "baseline_source": "components/luci/src/system.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "Expose real board name, MT7981B, memory, storage and uptime. Never reuse HomeLab's x86 N150 hardware constants.",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/admin/password",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "rpcd session identity; router password",
+      "operations": [
+        "change router password"
+      ],
+      "baseline_source": "components/luci/src/identity.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/admin/sshkeys",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "/etc/dropbear/authorized_keys fixed line editor",
+      "operations": [
+        "add/edit/remove authorized-key lines"
+      ],
+      "baseline_source": "components/luci/src/sshkeys.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/admin/repokeys",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "software-repository key files",
+      "operations": [
+        "select repository directory",
+        "add/edit/remove public keys"
+      ],
+      "baseline_source": "components/luci/src/repokeys.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/admin/uhttpd",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "uhttpd: redirect_https and HTTP(S) instance binding",
+      "operations": [
+        "edit redirect_https and HTTP(S) instance binding"
+      ],
+      "baseline_source": "components/luci/src/system/sections.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/admin/dropbear",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "dropbear: enable/bind/port/password/gateway instances",
+      "operations": [
+        "edit SSH instance",
+        "add/remove Dropbear instance"
+      ],
+      "baseline_source": "components/luci/src/system/sections.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/attendedsysupgrade/overview",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "runtime image metadata; reviewed upgrade overview",
+      "operations": [
+        "read image metadata and build status"
+      ],
+      "baseline_source": "components/luci/src/system/attended.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/attendedsysupgrade/configuration",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "attendedsysupgrade: server and client sections",
+      "operations": [
+        "edit server and client sections"
+      ],
+      "baseline_source": "components/luci/src/system/sections.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/mounts",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "adapt",
+      "configuration_scope": "fstab/mounts runtime and journal actions",
+      "operations": [
+        "configure, mount and unmount entries",
+        "inspect journal"
+      ],
+      "baseline_source": "components/luci/src/system/mounts.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "AX3000T has a 128 MiB SPI-NAND and overlay, with no block-storage/SMART/Samba hardware assumed. Keep real mount operations under Settings/System; do not expose the HomeLab Drive module without a detected block device.",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/leds",
+      "home_anchors": [
+        "hardware/ports"
+      ],
+      "disposition": "adapt",
+      "configuration_scope": "system: LED sections",
+      "operations": [
+        "add/edit/delete LED and trigger settings"
+      ],
+      "baseline_source": "components/luci/src/system/leds.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "Use the AX3000T board LED names and drivers. A generic hardware panel replaces the reference N150 chassis.",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/reboot",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "runtime only; confirmation/reconnect",
+      "operations": [
+        "confirm reboot",
+        "observe disconnect and reconnect"
+      ],
+      "baseline_source": "components/luci/src/reboot.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/flash",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "backup/restore and firmware image selection/review",
+      "operations": [
+        "create/download backup",
+        "upload/select image",
+        "review and confirm flash or restore"
+      ],
+      "baseline_source": "components/luci/src/flash.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/package-manager",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "software sources, upload, package query/apply",
+      "operations": [
+        "refresh lists",
+        "query, upload, install and remove packages",
+        "review queued operations"
+      ],
+      "baseline_source": "components/luci/src/software.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/startup",
+      "home_anchors": [
+        "settings/system"
+      ],
+      "disposition": "recompose",
+      "configuration_scope": "/etc/rc.local and init-script enable/start actions",
+      "operations": [
+        "enable/disable/start/restart/stop init scripts",
+        "edit rc.local"
+      ],
+      "baseline_source": "components/luci/src/services.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    },
+    {
+      "luci_route": "admin/system/crontab",
+      "home_anchors": [
+        "settings/crontab"
+      ],
+      "disposition": "shared",
+      "configuration_scope": "/etc/crontabs/root fixed text editor",
+      "operations": [
+        "edit and save root crontab",
+        "reload cron"
+      ],
+      "baseline_source": "components/luci/src/services.rs",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "adaptation": "",
+      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+    }
+  ],
+  "home_only": [
+    {
+      "id": "topology/floorplan",
+      "disposition": "configured_only",
+      "adaptation": "Show a floor plan only from operator-supplied geometry tied to real device IDs. Until that persistence model exists, retain flow topology and omit the floorplan tab.",
+      "unresolved": "No real geometry model or backend.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "clients/bluetooth",
+      "disposition": "not_supported",
+      "adaptation": "Do not render a Bluetooth tab, empty fake list, or pairing controls.",
+      "unresolved": "AX3000T has no Bluetooth radio in the supported profile.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "proxy/overview",
+      "disposition": "service_dependent",
+      "adaptation": "Only expose when a real Mihomo/control socket is detected and existing authorization covers the actions.",
+      "unresolved": "Detection and narrow API not implemented.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "proxy/policy",
+      "disposition": "service_dependent",
+      "adaptation": "Map policy groups, selectors and rule edits only to a detected service; never synthesize nodes or latency.",
+      "unresolved": "Backend absent on baseline.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "policy/device",
+      "disposition": "needs_backend",
+      "adaptation": "Implement pause, quota and weekly schedules only with one atomic config owner, nftables enforcement and clock/reboot recovery tests.",
+      "unresolved": "Enforcement/configuration transaction and recovery not designed or implemented.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "console/main",
+      "disposition": "ui_adaptation",
+      "adaptation": "Treat as a mobile navigation shell over real pages, with no unbacked console commands.",
+      "unresolved": "Responsive shell not implemented.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "speed/wan",
+      "disposition": "needs_backend",
+      "adaptation": "Implement only against explicit operator-selected endpoints with cancellation, timeouts, byte bounds and isolated network tests.",
+      "unresolved": "Backend and safe workload not implemented.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "speed/lan",
+      "disposition": "needs_backend",
+      "adaptation": "Require a real reachable test peer and disclose measured endpoints; never infer LAN speed from PHY rate.",
+      "unresolved": "Peer and backend not implemented.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "speed/proxy",
+      "disposition": "service_dependent",
+      "adaptation": "Expose only when the real proxy backend exists; measure through the real selected egress.",
+      "unresolved": "Proxy and speed-test backend absent.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "docker/main",
+      "disposition": "not_supported",
+      "adaptation": "Do not show Docker controls or a fabricated empty container list.",
+      "unresolved": "AX3000T has 256 MiB RAM, 128 MiB SPI-NAND and no supported Docker profile.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "drive/usage",
+      "disposition": "not_supported",
+      "adaptation": "Retain real fstab/mount operations under Settings/System; no Drive module without a detected block device.",
+      "unresolved": "No external block storage in supported profile.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "drive/files",
+      "disposition": "not_supported",
+      "adaptation": "No file browser over overlay; file operations stay in fixed-purpose LuCI editors.",
+      "unresolved": "No external block storage in supported profile.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "drive/wake",
+      "disposition": "not_supported",
+      "adaptation": "Omit.",
+      "unresolved": "No disk or Wake-on-LAN target in baseline hardware profile.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "drive/smart",
+      "disposition": "not_supported",
+      "adaptation": "Omit SMART health and never infer health from overlay.",
+      "unresolved": "No SMART-capable block device.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "drive/samba",
+      "disposition": "not_supported",
+      "adaptation": "Omit Samba shares and users.",
+      "unresolved": "No Samba service or storage profile.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "settings/ddns",
+      "disposition": "service_dependent",
+      "adaptation": "Adapt to installed real DDNS/firewall/WAN-event capabilities; no notification switches without a delivery owner.",
+      "unresolved": "Capability detection and transaction mapping not implemented.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "settings/vpn",
+      "disposition": "service_dependent",
+      "adaptation": "Show installed, real VPN management only through existing config/permission interfaces; no embedded Tailscale assumptions.",
+      "unresolved": "Installed package and API not established.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "settings/sqm",
+      "disposition": "service_dependent",
+      "adaptation": "Expose only with installed SQM and measured CPU/throughput cost on AX3000T; keep fw4 data plane authoritative.",
+      "unresolved": "Service and device performance evidence absent.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "settings/ai",
+      "disposition": "needs_backend",
+      "adaptation": "No token creation or MCP switch until scoped tokens, revocation, audit and least-privilege routes exist.",
+      "unresolved": "Security backend absent.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "settings/main",
+      "disposition": "ui_adaptation",
+      "adaptation": "Use as grouped settings entry while retaining every route's ACL and transaction semantics.",
+      "unresolved": "Shell not implemented.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "overview/dashboard",
+      "disposition": "ui_adaptation",
+      "adaptation": "Dashboard cards are navigation summaries only; missing data renders an explicit unavailable or empty state.",
+      "unresolved": "No new UI yet.",
+      "new_implementation": {
+        "status": "pending",
+        "location": null,
+        "api": null
+      },
+      "functional_test": {
+        "status": "pending",
+        "evidence": []
+      },
+      "visual_test": {
+        "status": "pending",
+        "evidence": []
+      }
+    }
+  ],
+  "contracts": [
+    {
+      "id": "authentication",
+      "baseline": "components/luci/src/page.rs",
+      "home_anchor": "settings/system",
+      "operation": "native login POST, cookie, CSRF, one-shot confirmation, logout",
+      "status": "pending",
+      "note": "Keep server-owned auth; browser never decides ACL.",
+      "evidence": []
+    },
+    {
+      "id": "menu-and-acl",
+      "baseline": "components/luci/src/menu.rs",
+      "home_anchor": "shell/sidebar",
+      "operation": "visible menu discovery and per-route permission intersection",
+      "status": "pending",
+      "note": "Navigation must derive from authorized installed menu data.",
+      "evidence": []
+    },
+    {
+      "id": "rpc",
+      "baseline": "components/luci/src/gateway.rs",
+      "home_anchor": "all pages",
+      "operation": "/ubus call/list with session.access",
+      "status": "pending",
+      "note": "RPC allowlist and session authority remain unchanged.",
+      "evidence": []
+    },
+    {
+      "id": "staged-apply",
+      "baseline": "components/luci/src/apply.rs",
+      "home_anchor": "settings/all",
+      "operation": "stage, review, apply, rollback, confirm, revert, unchecked apply",
+      "status": "pending",
+      "note": "No UI action bypasses review/rollback or replays an uncertain request.",
+      "evidence": []
+    },
+    {
+      "id": "polling",
+      "baseline": "components/luci/src/main.rs",
+      "home_anchor": "overview/dashboard",
+      "operation": "live/poll/readback requests",
+      "status": "pending",
+      "note": "Refresh only visible data; bounded windows; measure any added polling.",
+      "evidence": []
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "board",
+      "fact": "MT7981B, Cortex-A53 dual core, 256 MiB DDR3, 128 MiB SPI-NAND, overlay; AN8855 switch variant.",
+      "evidence": "docs/platform/mt7981b/README.md"
+    },
+    {
+      "id": "wifi",
+      "fact": "On-board MT7981 radios supply 2.4/5 GHz observations through nl80211/iw; no external AP SSH or Bluetooth is assumed.",
+      "evidence": "docs/platform/mt7981b/hardware-engines-and-datapath.md"
+    },
+    {
+      "id": "storage",
+      "fact": "SPI-NAND and overlay are not a general block-storage drive; no Docker, SMART, Samba or WoL hardware assumption.",
+      "evidence": "docs/platform/mt7981b/hardware-engines-and-datapath.md"
+    },
+    {
+      "id": "reference",
+      "fact": "Reference targets x86-64 N150 six-port gateway and separate BE6500 Pro AP; chassis, port count and AP collection model are not AX3000T facts.",
+      "evidence": "https://github.com/imetn/homelab-os/blob/2f95cbc05ad5b0dcaf631635651ae8439b77689c/README.md"
+    },
+    {
+      "id": "license",
+      "fact": "Reference is MITNC-1.0. Implement independently; do not copy source or assets.",
+      "evidence": "https://github.com/imetn/homelab-os/blob/2f95cbc05ad5b0dcaf631635651ae8439b77689c/LICENSE"
+    }
+  ],
+  "known_inventory_gaps": [
+    "历史边界：决策 0049 的初始切片记录过 41 个未处理 view action；后续 0052–0097 已增加多项页面实现。41 不是当前未处理数。本账本按当前 dispatcher 源码盘点 42 个具体页面路由；本次没有取得目标镜像的新鲜运行时菜单导出，因此不推断剩余已安装菜单 action 的精确数量。",
+    "字段边界：仅 field_inventory.enumerated 中列出的字段已在本账本逐项列出；其余字段仍以源码和对应决策为权威，未完成字段级清单。",
+    "验证边界：页面、HomeLab 独有路由和公共合同的测试字段是可填写状态。pending 只表示本账本尚无新界面证据，不能覆盖或否定既有 LuCI 基线测试。"
+  ],
+  "verification": {
+    "implementation_statuses": [
+      "pending",
+      "in_progress",
+      "implemented",
+      "blocked"
+    ],
+    "test_statuses": [
+      "pending",
+      "partial",
+      "passed",
+      "failed",
+      "blocked",
+      "not_applicable"
+    ],
+    "evidence_required": [
+      "partial",
+      "passed",
+      "failed"
+    ],
+    "evidence_shape": "字符串列表；每项为非空命令结果、证据路径或 URL。路径证据应指向可审计文件。",
+    "note": "--check 不要求状态保持 pending。实现状态为 implemented 时必须填写 location 和 api；需要证据的测试状态至少有一条证据。"
+  },
+  "field_inventory": {
+    "status": "partial",
+    "enumerated": [
+      {
+        "baseline_source": "components/luci/src/system/sections/fields.rs",
+        "routes": [
+          "admin/system/admin/uhttpd"
+        ],
+        "fields": [
+          "redirect_https"
+        ]
+      },
+      {
+        "baseline_source": "components/luci/src/system/sections/fields.rs",
+        "routes": [
+          "admin/system/admin/dropbear"
+        ],
+        "fields": [
+          "enable",
+          "_direct",
+          "DirectInterface",
+          "Interface",
+          "Port",
+          "PasswordAuth",
+          "RootPasswordAuth",
+          "GatewayPorts"
+        ]
+      },
+      {
+        "baseline_source": "components/luci/src/system/sections/fields.rs",
+        "routes": [
+          "admin/system/attendedsysupgrade/configuration"
+        ],
+        "fields": [
+          "url",
+          "rebuilder",
+          "login_check_for_upgrades",
+          "auto_search",
+          "advanced_mode"
+        ]
+      }
+    ],
+    "uncovered": "除 enumerated 中三个路由的上述字段外，其余页面的编辑字段、动态表格列、动作参数和 UCI 列表项尚未在本账本逐项枚举。configuration_scope 只定位权威配置范围，不是字段完整性声明。字段级核对必须回到 baseline_source、对应决策及实际运行验证。"
+  }
+}
