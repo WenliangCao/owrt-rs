@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Independent CLI regression tests for visual.py; no browser or router needed."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from PIL import Image
+
+TOOL = Path(__file__).resolve().parent / "visual.py"
+PRIVATE = Path(__file__).resolve().parents[2] / "private/homelab"
+VIEWPORTS = {"desktop": (1440, 900), "mobile": (390, 844)}
+COMBOS = (("desktop", "light"), ("desktop", "dark"), ("mobile", "light"), ("mobile", "dark"))
+
+
+class VisualTests(unittest.TestCase):
+    def setUp(self):
+        PRIVATE.mkdir(parents=True, exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(prefix="visual-regression-", dir=PRIVATE)
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.shots = self.root / "shots"
+        self.shots.mkdir()
+
+    def run_tool(self, *arguments):
+        return subprocess.run(
+            [sys.executable, "-B", str(TOOL), *map(str, arguments)],
+            text=True, capture_output=True, check=False,
+        )
+
+    def image(self, name, size=(1440, 900), change=False):
+        path = self.shots / name
+        image = Image.new("RGB", size, (235, 238, 242))
+        if change:
+            image.putpixel((5, 5), (230, 30, 30))
+        image.save(path)
+        return path
+
+    def sidecar(self, image_path, **overrides):
+        with Image.open(image_path) as picture:
+            width, height = picture.size
+        data = {"w": width, "h": height, "overflow": 0, "errors": [], "off": []}
+        data.update(overrides)
+        image_path.with_suffix(".json").write_text(json.dumps(data), encoding="utf-8")
+
+    def report(self, out, name="audit.json"):
+        return json.loads((out / name).read_text(encoding="utf-8"))
+
+    def test_audit_flags_transition_sizes_missing_combinations_and_layout_failures(self):
+        for viewport, theme in COMBOS:
+            size = (416, 900) if (viewport, theme) == ("desktop", "light") else VIEWPORTS[viewport]
+            if (viewport, theme) == ("mobile", "dark"):
+                size = (390, 244)
+            self.image(f"ui03-{viewport}-{theme}-overview-rate.jpg", size)
+        self.image("ui03-desktop-light-partial.jpg")
+        for viewport, theme in COMBOS:
+            overflow = self.image(f"ui03-{viewport}-{theme}-overflow.jpg", VIEWPORTS[viewport])
+            if (viewport, theme) == ("mobile", "light"):
+                self.sidecar(overflow, overflow=40)
+        self.image("ui03-sizecheck.jpg", (1280, 720))
+        out = self.root / "audit"
+        result = self.run_tool("audit", self.shots, "--prefix", "ui03", "--out", out)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = self.report(out)
+        self.assertEqual(report["command"], "audit")
+        group = report["prefixes"]["ui03"]
+        findings = group["findings"]
+        mismatches = [item for item in findings if item["code"] == "viewport_mismatch"]
+        self.assertEqual({tuple(item["actual"]) for item in mismatches}, {(416, 900), (390, 244)})
+        self.assertTrue(all(item["transition_suspect"] for item in mismatches))
+        self.assertEqual(sum(item["code"] == "missing_combination" for item in findings), 3)
+        self.assertEqual(sum(item["code"] == "layout_overflow" for item in findings), 1)
+        self.assertEqual(sum(item["code"] == "malformed_filename" for item in findings), 1)
+        self.assertEqual(group["layout_copies"], 1)
+        self.assertEqual(report["summary"]["transition_suspects"], 2)
+        self.assertEqual(group["states_detail"]["partial"]["layout_copies"], [])
+        self.assertNotIn("layout_copy_missing", report["summary"]["codes"])
+
+    def test_audit_reports_sidecar_viewport_and_missing_fields(self):
+        wrong = self.image("ui03-desktop-light-overview.jpg", (416, 900))
+        wrong.with_suffix(".json").write_text(json.dumps({"w": 1440, "h": 900}), encoding="utf-8")
+        out = self.root / "audit"
+        result = self.run_tool("audit", self.shots, "--prefix", "ui03", "--out", out)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        findings = self.report(out)["prefixes"]["ui03"]["findings"]
+        self.assertTrue(any(item["code"] == "sidecar_viewport_mismatch" for item in findings))
+        self.assertEqual(sum(item["code"] == "sidecar_missing_field" for item in findings), 3)
+
+    def test_audit_groups_prefixes_without_explicit_filter(self):
+        self.image("ui03-desktop-light-overview.jpg")
+        self.image("ref-desktop-light-overview.jpg")
+        out = self.root / "all-prefixes"
+        result = self.run_tool("audit", self.shots, "--out", out)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = self.report(out)
+        self.assertEqual(list(report["prefixes"]), ["ref", "ui03"])
+        self.assertEqual(report["summary"]["prefixes"], 2)
+
+    def test_strict_manifest_requires_exact_states_and_layout_copies(self):
+        for viewport, theme in COMBOS:
+            self.image(f"ui03-{viewport}-{theme}-ready.jpg", VIEWPORTS[viewport])
+        self.image("ui03-desktop-light-extra.jpg")
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps({"prefixes": {"ui03": {
+            "states": ["ready", "missing"], "layouts": ["ready"],
+        }}}), encoding="utf-8")
+        out = self.root / "strict"
+        result = self.run_tool("audit", self.shots, "--prefix", "ui03",
+                               "--manifest", manifest, "--out", out)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = self.report(out)
+        self.assertTrue(report["strict"])
+        findings = report["prefixes"]["ui03"]["findings"]
+        self.assertEqual(sum(item["code"] == "missing_combination" for item in findings), 4)
+        self.assertEqual(sum(item["code"] == "layout_copy_missing" for item in findings), 4)
+        self.assertEqual(sum(item["code"] == "unexpected_state" for item in findings), 1)
+        for viewport, theme in COMBOS:
+            self.sidecar(self.shots / f"ui03-{viewport}-{theme}-ready.jpg")
+        (self.shots / "ui03-desktop-light-extra.jpg").unlink()
+        manifest.write_text(json.dumps({"prefixes": {"ui03": {
+            "states": ["ready"], "layouts": ["ready"],
+        }}}), encoding="utf-8")
+        clean = self.run_tool("audit", self.shots, "--prefix", "ui03",
+                              "--manifest", manifest, "--out", self.root / "clean")
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        self.assertTrue(self.report(self.root / "clean")["passed"])
+
+    def test_mapping_batch_records_exact_state_and_module_mapping(self):
+        references, candidates = self.root / "references", self.root / "candidates"
+        references.mkdir(); candidates.mkdir()
+        Image.new("RGB", (32, 24), (220, 220, 220)).save(references / "ref-desktop-light-overview.jpg")
+        Image.new("RGB", (32, 24), (220, 220, 220)).save(candidates / "ui03-desktop-light-overview-rate.jpg")
+        Image.new("RGB", (32, 24), (10, 10, 10)).save(references / "ref-unused.png")
+        Image.new("RGB", (32, 24), (10, 10, 10)).save(candidates / "ui03-unmapped.png")
+        mapping = self.root / "mapping.json"
+        mapping.write_text(json.dumps({"pairs": [{
+            "reference": "ref-desktop-light-overview.jpg",
+            "candidate": "ui03-desktop-light-overview-rate.jpg",
+            "module": "overview",
+        }]}), encoding="utf-8")
+        out = self.root / "mapped"
+        result = self.run_tool("batch", references, candidates, "--mapping", mapping, "--out", out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = self.report(out, "report.json")
+        self.assertEqual(report["modules"], {"overview": ["ref-desktop-light-overview--ui03-desktop-light-overview-rate"]})
+        self.assertEqual(report["mapping"][0]["module"], "overview")
+        self.assertEqual(report["mapping"][0]["reference_state"], "ref-desktop-light-overview")
+        self.assertEqual(report["mapping"][0]["candidate_state"], "ui03-desktop-light-overview-rate")
+        self.assertEqual(report["unmapped_reference"], ["ref-unused"])
+        self.assertEqual(report["unmapped_candidate"], ["ui03-unmapped"])
+        mapping.write_text(json.dumps({"pairs": [{
+            "reference": "ref-desktop-light-overview.jpg",
+            "candidate": "ui03-desktop-light-overview-rate.jpg",
+        }]}), encoding="utf-8")
+        missing_module = self.run_tool("batch", references, candidates, "--mapping", mapping, "--out", self.root / "bad")
+        self.assertEqual(missing_module.returncode, 2)
+        self.assertIn("module", missing_module.stderr)
+
+    def test_reference_image_only_is_explicit_and_recorded(self):
+        reference = self.root / "reference.jpg"
+        candidate = self.root / "candidate.jpg"
+        Image.new("RGB", (32, 24), (200, 200, 200)).save(reference)
+        Image.new("RGB", (32, 24), (200, 200, 200)).save(candidate)
+        self.sidecar(candidate)
+        refused = self.run_tool("compare", reference, candidate, "--out", self.root / "refused")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("--allow-reference-without-state", refused.stderr)
+        out = self.root / "allowed"
+        allowed = self.run_tool("compare", reference, candidate, "--out", out,
+                                "--allow-reference-without-state")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        report = self.report(out, "report.json")
+        pair = report["pairs"][0]
+        self.assertEqual(pair["state_mode"], "reference_image_only_allowed")
+        self.assertEqual(pair["state_exception"]["kind"], "reference_without_state")
+        self.assertIsNone(pair["reference_state"])
+        self.assertEqual(report["exceptions"][0]["allowed_by"], "--allow-reference-without-state")
+        self.sidecar(candidate, overflow=1)
+        invalid = self.run_tool("compare", reference, candidate, "--out", self.root / "invalid",
+                                "--allow-reference-without-state")
+        self.assertEqual(invalid.returncode, 2)
+
+    def test_mapped_batch_keeps_explicit_reference_image_exception(self):
+        references, candidates = self.root / "references", self.root / "candidates"
+        references.mkdir(); candidates.mkdir()
+        Image.new("RGB", (32, 24), (200, 200, 200)).save(references / "ref.jpg")
+        candidate = candidates / "ui03.jpg"
+        Image.new("RGB", (32, 24), (200, 200, 200)).save(candidate)
+        self.sidecar(candidate)
+        mapping = self.root / "mapping.json"
+        mapping.write_text(json.dumps({"pairs": [{"reference": "ref.jpg", "candidate": "ui03.jpg", "module": "m"}]}), encoding="utf-8")
+        out = self.root / "out"
+        result = self.run_tool("batch", references, candidates, "--mapping", mapping, "--out", out,
+                               "--allow-reference-without-state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.report(out, "report.json")["exceptions"][0]["pair"], "ref--ui03")
+
+    def test_strict_pixel_and_explicit_mask_regression(self):
+        first, second = self.root / "first.png", self.root / "second.png"
+        Image.new("RGB", (32, 24), (120, 130, 140)).save(first)
+        image = Image.new("RGB", (32, 24), (120, 130, 140))
+        image.putpixel((6, 5), (240, 20, 20))
+        image.save(second)
+        changed = self.run_tool("compare", first, second, "--out", self.root / "diff")
+        self.assertEqual(changed.returncode, 1)
+        masked = self.run_tool("compare", first, second, "--out", self.root / "masked", "--mask", "6,5,1,1")
+        self.assertEqual(masked.returncode, 0, masked.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

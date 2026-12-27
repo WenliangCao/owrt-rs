@@ -1,6 +1,9 @@
 //! Polling owns exactly one outstanding request. Response replacement is
 //! confined to #view; menu, indicators and local collapse state survive.
 
+mod peers;
+mod traffic;
+
 use crate::{changes, listen, sort};
 use js_sys::{Array, Date, Function, Object, Reflect};
 use std::cell::Cell;
@@ -284,22 +287,27 @@ fn install_overview(target: &Element, incoming: &Element) -> Result<(), JsValue>
     Ok(())
 }
 
-fn poll(state: &Rc<Poll>, view: &Element) -> Result<(), JsValue> {
+fn poll(state: &Rc<Poll>, view: &Element, traffic: &traffic::Traffic) -> Result<(), JsValue> {
     if !state.ready() || applying(view) {
         return Ok(());
     }
     let req = XmlHttpRequest::new()?;
-    let url = overview_url(
-        view.query_selector("[data-panel=dsl] [data-hide][data-style=active]")?
-            .is_some(),
-        view.query_selector("[data-panel=wifi] [data-hide][data-style=active]")?
-            .is_some(),
-    );
+    let url = if view.has_attribute("data-network-map") {
+        "/cgi-bin/luci/admin/status/overview?poll=1&view=peers"
+    } else {
+        overview_url(
+            view.query_selector("[data-panel=dsl] [data-hide][data-style=active]")?
+                .is_some(),
+            view.query_selector("[data-panel=wifi] [data-hide][data-style=active]")?
+                .is_some(),
+        )
+    };
     req.open("GET", url)?;
     req.set_timeout(10_000);
     let xhr = req.clone();
     let task = state.clone();
     let target = view.clone();
+    let traffic = traffic.clone();
     let end = Closure::<dyn FnMut(Event)>::once(move |_| {
         if !task.finish() || applying(&target) {
             return;
@@ -316,8 +324,17 @@ fn poll(state: &Rc<Poll>, view: &Element) -> Result<(), JsValue> {
             && let Ok(doc) = parser.parse_from_string(&body, SupportedType::TextHtml)
             && let Some(incoming) = doc.get_element_by_id("view")
             && incoming.has_attribute("data-overview")
+            && incoming.has_attribute("data-network-map")
+                == target.has_attribute("data-network-map")
         {
-            let _ = install_overview(&target, &incoming);
+            traffic.observe(&incoming);
+            if install_overview(&target, &incoming).is_ok() {
+                if target.has_attribute("data-network-map") {
+                    let _ = peers::refresh(&target);
+                } else {
+                    let _ = traffic.draw(&target);
+                }
+            }
         }
     });
     req.set_onloadend(Some(end.as_ref().unchecked_ref()));
@@ -372,6 +389,10 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     if !view.has_attribute("data-overview") {
         return Ok(());
     }
+    if view.has_attribute("data-network-map") {
+        peers::activate(window, &view)?;
+    }
+    let traffic = traffic::Traffic::activate(&view)?;
     let store = window.local_storage().ok().flatten();
     refresh_dom(&view, |key| {
         store
@@ -412,8 +433,9 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         let _ = toggle(&ev, store.as_ref());
     })?;
     let timer = state.clone();
+    let timer_traffic = traffic.clone();
     install(window, refresh, state, 5000, move || {
-        let _ = poll(&timer, &view);
+        let _ = poll(&timer, &view, &timer_traffic);
     })
 }
 pub(super) fn install(

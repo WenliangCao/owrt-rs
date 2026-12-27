@@ -26,6 +26,7 @@ mod key;
 mod keyfile;
 mod logs;
 mod menu;
+mod navigation;
 mod overview;
 mod packages;
 mod page;
@@ -473,6 +474,11 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             "admin/status/routes" => routes::view(&page, &mut bus, &session, routes::Format::Text),
             "admin/status/routesj" => routes::view(&page, &mut bus, &session, routes::Format::Json),
             "admin/status/processes" => processes::view(&page, &mut bus, &session)?,
+            "admin/status/overview"
+                if req.method == "GET" && req.value("view") == Some("peers") =>
+            {
+                overview::network_map(&page, &mut bus, &session)
+            }
             "admin/status/overview" => {
                 let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
                 let skip = if req.method == "GET" && req.value("poll") == Some("1") {
@@ -501,7 +507,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         return Ok(Response::empty(Status::Ok).body(content));
     }
     let mut content = content;
-    if route.path == "admin/status/overview" {
+    if route.path == "admin/status/overview" && req.value("view") != Some("peers") {
         overview::upgrades::append(
             &mut content,
             &page,
