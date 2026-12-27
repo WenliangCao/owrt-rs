@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -62,6 +63,26 @@ def load_sidecar(path: Path, required: bool = False) -> dict | None:
     return data
 
 
+def capture_problem(path: Path, data: dict) -> str | None:
+    # The browser can export one pixel per CSS pixel on a HiDPI display.
+    # Keep export scale (dpr) and browser DPR distinct.
+    for key in ("dpr", "devicePixelRatio"):
+        scale = data.get(key, 1)
+        if type(scale) not in (float, int) or not 0 < scale < math.inf:
+            return f"invalid {key}"
+    _, parsed = parse_shot_name(path)
+    theme = data.get("theme")
+    if theme is not None and theme not in THEMES:
+        return "invalid theme"
+    if theme and parsed and parsed[1] != theme:
+        return "theme disagrees with filename"
+    if data.get("scheme") in THEMES and theme and data["scheme"] != theme:
+        return "theme disagrees with rendered color scheme"
+    if data.get("hidden"):
+        return "hidden document"
+    return None
+
+
 def state(path: Path, required: bool) -> dict | None:
     data = load_sidecar(path, required)
     if data is None:
@@ -69,9 +90,8 @@ def state(path: Path, required: bool) -> dict | None:
     for key in ("w", "h"):
         if type(data.get(key)) is not int or data[key] <= 0:
             raise InputError(f"state sidecar {path.with_suffix('.json')} lacks positive integer {key}")
-    dpr = data.get("dpr", 1)
-    if isinstance(dpr, bool) or not isinstance(dpr, (int, float)) or dpr <= 0:
-        raise InputError(f"state sidecar {path.with_suffix('.json')} has invalid dpr")
+    if error := capture_problem(path, data):
+        raise InputError(f"state sidecar {path.with_suffix('.json')} has {error}")
     if data.get("overflow", 0) != 0:
         raise InputError(f"state sidecar {path.with_suffix('.json')} reports overflow: {data['overflow']}")
     for key in ("errors", "off"):
@@ -148,7 +168,7 @@ def compare(name: str, reference: Path, candidate: Path, output: Path,
     viewport(left, left_state, f"{name} reference")
     viewport(right, right_state, f"{name} candidate")
     if left_state is not None and right_state is not None:
-        for key in ("w", "h", "dpr"):
+        for key in ("w", "h", "dpr", "theme", "devicePixelRatio"):
             default = 1 if key == "dpr" else None
             if left_state.get(key, default) != right_state.get(key, default):
                 raise InputError(f"{name}: state {key} mismatch")
@@ -357,6 +377,8 @@ def audit_layout_copy(path: Path, actual: tuple[int, int]) -> dict | None:
     if data is None:
         return None
     problems = []
+    if error := capture_problem(path, data):
+        problems.append({"code": "sidecar_invalid", "message": error})
     for key in ("w", "h", "overflow", "errors", "off"):
         if key not in data:
             problems.append({"code": "sidecar_missing_field", "field": key})

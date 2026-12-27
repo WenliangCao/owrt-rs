@@ -50,6 +50,24 @@ class VisualTests(unittest.TestCase):
     def report(self, out, name="audit.json"):
         return json.loads((out / name).read_text(encoding="utf-8"))
 
+    def test_reject_mislabeled_theme_and_mixed_display_scales(self):
+        ref = self.image("ref-desktop-dark-status.png")
+        candidate = self.image("ui-desktop-dark-status.png")
+        self.sidecar(ref, theme="dark", devicePixelRatio=2, dpr=1)
+        out = self.root / "out"
+        for theme, scheme, device, message in [
+            ("dark", "light", 2, "rendered color scheme"),
+            ("light", "light", 2, "filename"),
+            ("dark", "dark", 1, "devicePixelRatio mismatch"),
+        ]:
+            self.sidecar(candidate, theme=theme, scheme=scheme, devicePixelRatio=device)
+            result = self.run_tool("compare", ref, candidate, "--out", out, "--require-state")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(message, result.stderr)
+        self.sidecar(candidate, theme="dark", scheme="dark", devicePixelRatio=2, dpr=1)
+        result = self.run_tool("compare", ref, candidate, "--out", out, "--require-state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_audit_flags_transition_sizes_missing_combinations_and_layout_failures(self):
         for viewport, theme in COMBOS:
             size = (416, 900) if (viewport, theme) == ("desktop", "light") else VIEWPORTS[viewport]
