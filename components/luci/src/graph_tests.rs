@@ -82,6 +82,10 @@ fn no_initial_values_or_invented_endpoints() {
         );
         assert_eq!(html.contains("data-sample"), path == BANDWIDTH);
         assert_eq!(html.contains("filter-connections"), path == CONNECTIONS);
+        assert_eq!(
+            html.contains(r#"<dialog id="flow-detail""#),
+            path == CONNECTIONS
+        );
         assert!(!html.contains(r#"<li data-tab=""#));
         assert!(!html.contains("0.00 bit/s"));
     }

@@ -156,8 +156,19 @@ fn controls(page: &Page<'_>, out: &mut String) {
     }
     let _ = write!(
         out,
-        r#"</tr><tr class="tr placeholder"><td class="td" colspan="5"><em>{}</em></td></tr></tbody></table></div>"#,
-        page.t("Collecting data...")
+        r#"</tr><tr class="tr placeholder"><td class="td" colspan="5"><em>{}</em></td></tr></tbody></table></div>
+<dialog id="flow-detail" aria-labelledby="flow-title" aria-describedby="flow-subtitle" closedby="any">
+<div class="flow-head"><div><div id="flow-title"></div><div id="flow-subtitle"></div></div><button type="button" autofocus aria-label="{}" data-close><svg aria-hidden="true" width="15" height="15" viewBox="0 0 15 15"><path d="m3.5 3.5 8 8m0-8-8 8" stroke="currentColor" stroke-linecap="round"/></svg></button></div>
+<dl><div><dt>{}</dt><dd id="flow-source"></dd></div><div><dt>{}</dt><dd id="flow-destination"></dd></div><div><dt>{}</dt><dd id="flow-total"></dd></div><div><dt>{}</dt><dd id="flow-packets"></dd></div></dl>
+<div class="flow-actions"><span>{}</span><button type="button" data-search>{}</button></div></dialog>"#,
+        page.t("Collecting data..."),
+        page.label("Close", "关闭"),
+        page.t("Source"),
+        page.t("Destination"),
+        page.label("Total traffic", "累计流量"),
+        page.label("Packets", "数据包"),
+        page.label("Snapshot at opening", "打开时的快照"),
+        page.label("Search by source IP", "用来源 IP 搜索")
     );
 }
 

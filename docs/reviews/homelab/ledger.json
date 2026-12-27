@@ -202,7 +202,9 @@
           "components/luci/browser/src/graph.rs",
           "components/luci/browser/src/graph/display.rs",
           "components/luci/browser/src/graph/window.rs",
-          "components/luci/browser/src/graph/connections.rs"
+          "components/luci/browser/src/graph/connections.rs",
+          "components/luci/browser/src/graph/connections/flow.rs",
+          "components/luci/browser/src/graph/connections/detail.rs"
         ],
         "api": [
           "GET /cgi-bin/luci/admin/status/realtime/connections",
@@ -219,7 +221,8 @@
         "status": "partial",
         "evidence": [
           "docs/reviews/homelab/graphs.md",
-          "docs/decisions/0113-luci-graph-presentation.md"
+          "docs/decisions/0113-luci-graph-presentation.md",
+          "docs/decisions/0114-luci-flow-detail.md"
         ]
       },
       "visual_test": {
@@ -228,7 +231,7 @@
           "docs/reviews/homelab/graphs.md"
         ]
       },
-      "adaptation": "保留协议统计、排序、筛选和按需名称解析。无出口策略与断开操作。",
+      "adaptation": "保留协议统计、排序、筛选和按需名称解析。无出口策略与断开操作。连接详情为原始端点和计数快照，来源地址可填入双向筛选。",
       "unresolved": "全屏差分失败。隔离客机与公开测试输入均不能证明 AX3000T 的实际负载和后台开销。"
     },
     {

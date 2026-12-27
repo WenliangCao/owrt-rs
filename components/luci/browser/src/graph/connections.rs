@@ -1,6 +1,7 @@
 //! One read transaction owns the table, lookup queue and graph samples.
 //! Draw the current row names before learning names for the next refresh.
 //! No address is submitted for reverse lookup until the user opts in.
+mod detail;
 mod flow;
 use super::{Screen, display, find};
 use crate::{listen, post_as, sort};
@@ -58,13 +59,7 @@ impl Table {
                 }
             },
         )?;
-        listen(&table.headers, "click", move |ev| {
-            if let Some(th) = ev.target().and_then(|el| el.dyn_into::<Element>().ok())
-                && th.has_attribute("data-sortable-row")
-            {
-                let _ = sort::clicked(&th);
-            }
-        })?;
+        detail::attach(&table)?;
         Ok(table)
     }
 
@@ -93,12 +88,23 @@ impl Table {
         }
         let names = self.names.borrow();
         let filter = self.filter.borrow();
+        let focused = doc.active_element().filter(|e| self.body.contains(Some(e)));
+        let key = focused.as_ref().and_then(|e| e.get_attribute("data-flow"));
+        let mut restore = None;
         let rows = Array::of1(self.headers.as_ref());
         for flow in flows {
             let Some(columns) = flow.columns(self.enabled.get().then_some(&names), &filter) else {
                 continue;
             };
             let row = doc.create_element("tr")?;
+            let id = flow.identity();
+            if key.as_ref() == Some(&id) {
+                restore = Some(row.clone());
+            }
+            row.set_attribute("data-flow", &id)?;
+            row.set_attribute("data-packets", &flow.packets.to_string())?;
+            row.set_attribute("aria-haspopup", "dialog")?;
+            row.set_attribute("tabindex", "0")?;
             row.set_class_name(if rows.length() % 2 == 1 {
                 "tr cbi-rowstyle-1"
             } else {
@@ -126,8 +132,10 @@ impl Table {
             if empty {
                 header.remove_attribute("data-sortable-row")?;
                 header.remove_attribute("data-sort-direction")?;
+                header.remove_attribute("tabindex")?;
             } else {
                 header.set_attribute("data-sortable-row", "true")?;
+                header.set_attribute("tabindex", "0")?;
             }
         }
         if empty {
@@ -144,7 +152,14 @@ impl Table {
             rows.push(&row);
         }
         self.body.replace_children_with_node(&rows);
-        sort::restore(&self.view)
+        sort::restore(&self.view)?;
+        detail::announce_sort(&self.headers)?;
+        if key.is_some() {
+            detail::restore(&self.view, restore)?;
+        } else if let Some(th) = focused.filter(|e| e.has_attribute("data-sortable-row")) {
+            th.dyn_into::<HtmlElement>()?.focus()?;
+        }
+        Ok(())
     }
 
     pub(super) fn refresh(

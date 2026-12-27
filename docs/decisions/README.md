@@ -103,3 +103,4 @@
 | [0111](0111-release-rust-kernel-stack.md) | 发布内核改用 Rust WED + PPE + FE（v0.6.0 起；源码默认仍 C） | 生效 |
 | [0112](0112-luci-overview-pause.md) | 实验界面概览的快照提示、手动暂停与文档可见性 | 仅隔离验证 |
 | [0113](0113-luci-graph-presentation.md) | 实验版实时图的空白区、设备名和可见性 | 仅隔离验证 |
+| [0114](0114-luci-flow-detail.md) | 连接行详情与键盘排序 | 仅隔离验证 |

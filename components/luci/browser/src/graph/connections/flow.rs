@@ -79,6 +79,19 @@ pub(super) struct Flow {
 }
 
 impl Flow {
+    // IP literals have already passed IpAddr::parse. They cannot contain
+    // spaces. Keep the human name and counters out of the stable row key.
+    pub(super) fn identity(&self) -> String {
+        format!(
+            "{} {} {} {} {}",
+            self.from.ip,
+            self.from.display(&self.protocol, None),
+            self.to.display(&self.protocol, None),
+            self.net,
+            self.protocol
+        )
+    }
+
     pub(super) fn read(obj: JsValue) -> Option<Self> {
         let from = Endpoint::read(&obj, "src", "sport")?;
         let to = Endpoint::read(&obj, "dst", "dport")?;
@@ -274,6 +287,18 @@ mod tests {
             packets: 0,
         }
     }
+    #[test]
+    fn numeric_identity_survives_updates_and_separates_protocols() {
+        let mut f = flow(1);
+        let key = f.identity();
+        assert_eq!(key, "2001:db8::1 [2001:db8::1]:53 [2001:db8:1::1] IPV6 TCP");
+        f.bytes = 8192;
+        f.packets = 3;
+        assert_eq!(f.identity(), key);
+        f.protocol = "UDP".into();
+        assert_ne!(f.identity(), key);
+    }
+
     #[test]
     fn service_protocol_and_numeric_filters_survive_renaming() {
         let mut n = Names::default();

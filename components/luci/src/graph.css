@@ -58,10 +58,31 @@
 #settings-row .toggle-lookups { flex: none }
 #connections .placeholder .td { display: table-cell; position: static; text-align: center; color: var(--muted); padding-block: 20px; width: auto; max-width: none; line-height: 1.5 }
 #connections .placeholder em { font-style: normal }
+#connections [data-flow] { cursor: pointer }
+#connections [data-flow]:hover > .td { background: var(--hover) }
+#connections :is([data-flow],th):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px }
+#flow-detail { box-sizing: border-box; width: min(560px, 100vw - 32px); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 20px; background: var(--surface); color: var(--ink); border: none; border-radius: 16px; box-shadow: var(--depth); overflow-wrap: anywhere; font: 12px/1.42 var(--bodyfont) }
+#flow-detail::backdrop { background: var(--veil); backdrop-filter: blur(4px) }
+body:has(#flow-detail[open]) { overflow: hidden }
+#flow-detail .flow-head, #flow-detail .flow-actions { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px }
+#flow-title { font-size: 16px; font-weight: 600 }
+#flow-subtitle { color: var(--ink-2); margin-top: 2px }
+#flow-detail dl { margin: 12px 0 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+#flow-detail dl div { border-radius: 8px; background: var(--subtle); padding: 12px; min-width: 0 }
+#flow-detail dt, #flow-detail .flow-actions span { color: var(--muted); font: 11px/1.42 var(--bodyfont) }
+#flow-detail dd { margin: 4px 0 0; font: 500 12px/1.42 var(--bodyfont) }
+#flow-detail :is(#flow-destination,#flow-packets) { color: var(--blue) }
+#flow-detail .flow-actions { align-items: center }
+#flow-detail button { box-sizing: border-box; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--blue); cursor: pointer; border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); padding: 0 12px; font: 500 12px/1.42 var(--bodyfont); border-radius: 8px }
+#flow-detail [data-close] { flex: 0 0 28px; padding: 0; color: var(--ink-2); background: var(--subtle); border: none }
+#flow-detail button:hover { color: var(--blue); background: var(--selected) }
+#flow-detail button:active { transform: scale(.97) }
 @media (min-width: 768px) {
   #tabmenu[data-duplicate] { display: none }
 }
 @media (max-width: 767px) {
+  #flow-detail button { min-height: 36px; border-radius: 10px }
+  #flow-detail [data-close] { flex-basis: 36px }
   #view[data-graph] { --plot-height: 144px }
   #view[data-graph=interface] { --plot-height: 88px }
   #maincontent:has([data-graph]) ul.tabs { box-sizing: border-box; width: 100%; padding: 4px; gap: 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface) }

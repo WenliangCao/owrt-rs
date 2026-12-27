@@ -67,3 +67,21 @@ p=private/homelab
 "$p/venv/bin/python" -B tools/luci-homelab/visual.py batch "$p/shots" "$p/shots" \
   --mapping "$p/diffs/lab14/mapping.json" --require-state --out "$p/diffs/lab14-repeat"
 ~~~
+
+## 连接详情 lab15
+
+[决策 0114](../../decisions/0114-luci-flow-detail.md) 继承上面的实验环境。构建前后
+检查 230 个服务端测试、单独导出测试、82 个浏览器逻辑测试和 3 个暂存测试。均通过。
+在 normal 模式验证以下轨迹，原始截图和侧录保存在 private/homelab 的 shots 和 reports/lab15。
+
+* IPv4 TCP 连接。在桌面和手机点击首行，标题为 203.0.113.9:443，累计 1024.00 KiB，
+  918 包。Escape 后焦点回到同一行。重新打开，Tab 从关闭移至来源搜索，Enter 或点击
+  后聚焦包含 192.0.2.8 的输入框，下一拍 6 条减为 1 条。清空搜索后恢复全部。
+* 打开 DNS，等到显示已知服务。在 Transfer 表头依次用 Enter、空格，首条由 0 B 变为
+  1024.00 KiB，排序方向和表头焦点跨刷新保留。打开 IPv6 TCP 和 UDP，标题显示名称，
+  数值端点保留方括号、端口，0 B、0 包不丢失。改为 empty，弹窗仍显示打开时的值。
+  关闭返回筛选框。恢复 normal 并打开 ICMP，地址不带端口，点击遮罩回到原行。
+* 参考和候选弹窗均居中，桌面外框 560×269.07，关闭按钮 28×28，手机外框
+  358×277.07，关闭按钮 36×36。双列信息块宽分别为 255 和 154，间距 10。未遮罩
+  全屏差分四组均失败。桌面浅深分别为 875009、1127241，手机浅深为 223706、253612。
+  底层页面、文案、动作和读数不同。复算使用上面命令将 lab14 替换为 lab15。
