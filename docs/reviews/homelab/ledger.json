@@ -1370,31 +1370,40 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/services.rs",
       "new_implementation": {
-        "status": "in_progress",
+        "status": "implemented",
         "location": [
           "components/luci/src/services.rs",
           "components/luci/src/navigation.rs",
           "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
+          "components/luci/src/console.css",
+          "components/luci/src/services/render.rs",
+          "components/luci/browser/src/services/cron.rs",
+          "components/luci/browser/src/services/cron/file.rs",
+          "components/luci/src/settings.css"
         ],
         "api": [
-          "GET /cgi-bin/luci/admin/system/crontab"
+          "GET /cgi-bin/luci/admin/system/crontab",
+          "POST /cgi-bin/luci/admin/system/crontab (save)",
+          "file.read/write(/etc/crontabs/root)",
+          "file.exec(/etc/init.d/cron reload)"
         ]
       },
       "functional_test": {
         "status": "partial",
         "evidence": [
-          "docs/reviews/homelab/settings.md"
+          "docs/reviews/homelab/settings.md",
+          "docs/reviews/homelab/crontab.md"
         ]
       },
       "visual_test": {
         "status": "failed",
         "evidence": [
-          "docs/reviews/homelab/settings.md"
+          "docs/reviews/homelab/settings.md",
+          "docs/reviews/homelab/crontab.md"
         ]
       },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
+      "adaptation": "数字时间列表和快捷操作沿用原固定文件、修订和重载结果。未识别语法保留原文编辑。",
+      "unresolved": "72 组整屏非零。只读和重载失败尚无浏览器截图，未验证硬件调度。"
     }
   ],
   "home_only": [

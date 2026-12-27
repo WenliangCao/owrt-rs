@@ -1,0 +1,88 @@
+/* Shared gateway panels. Keep legacy CBI forms and their controls scoped separately. */
+#sections ~ #maincontent:has(.gw-panel) { max-width:1160px; margin-inline:auto; box-sizing:border-box; width:100% }
+.gw-panel {
+  --control:28px; --mono:"JetBrains Mono","SF Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,monospace;
+  --danger:var(--red); background:var(--surface); border:1px solid var(--line); color:var(--ink);
+  border-radius:12px; overflow:hidden; padding:0; margin:0; font:13px/1.42 var(--bodyfont); letter-spacing:-.008em
+}
+.gw-panel,.gw-panel * { box-sizing:border-box }
+:root[data-darkmode=true] .gw-panel { --edge:#2c2f38; --muted:#767c87; --ink-2:#989ea8; --danger:#f43f5e }
+.gw-panel+.gw-panel { margin-top:24px }
+.gw-head,.gw-head>div,.gw-presets,.gw-row,.gw-actions,.gw-info>div,.gw-submit {
+  display:flex; align-items:center; gap:8px
+}
+.gw-head,.gw-row { padding:12px 16px; justify-content:space-between }
+.gw-head { border-bottom:1px solid var(--line) }
+.gw-head>div:last-child,.gw-presets { gap:6px }
+.gw-presets { flex-wrap:wrap }
+.gw-head span,#cron-status,.gw-fields label { color:var(--muted); font:400 12px/1.42 var(--bodyfont) }
+.gw-head button span { color:inherit; font:inherit }
+#maincontent .gw-head h3 { color:inherit; font:600 14px/1.42 var(--bodyfont); margin:0; padding:0; border:none }
+.gw-panel button {
+  display:inline-flex; justify-content:center; align-items:center; gap:6px; flex:none; cursor:pointer;
+  margin:0; padding:0 12px; letter-spacing:inherit; height:var(--control); min-height:0; appearance:none; background:var(--surface);
+  color:var(--ink); font:500 12px/1 var(--bodyfont); text-shadow:none; white-space:nowrap;
+  box-shadow:none; border:1px solid var(--edge); border-radius:8px;
+  transition:background-color .14s,border-color .14s,color .14s,transform .14s
+}
+.gw-panel button svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.2; stroke-linecap:round; stroke-linejoin:round }
+.gw-panel button:not(:disabled):hover { background:var(--hover) }
+.gw-panel button:not(:disabled):active { transform:scale(.97) }
+.gw-panel button:disabled,.gw-panel [inert] .gw-actions,.gw-panel[aria-busy] { opacity:.5; cursor:not-allowed }
+.gw-panel button[aria-pressed=true] { background:var(--selected); color:var(--blue) }
+.gw-panel button.gw-icon:not([data-armed]) { padding:0; width:var(--control) }
+.gw-panel button.gw-primary,.gw-panel button.gw-switch[data-armed] { background:var(--blue); color:white; border:0 }
+.gw-panel button[data-armed]:not(.gw-switch) { background:var(--danger); color:white; border:0 }
+.gw-panel button[data-armed]>span:not(.gw-accept) { display:none }
+.gw-panel button:is(.gw-primary,[data-armed]):hover:not(:disabled) { filter:brightness(.93); background:var(--blue) }
+.gw-panel button[data-armed]:not(.gw-switch):hover:not(:disabled) { background:var(--danger) }
+#maincontent .gw-form { margin:0; padding:16px; min-width:0; border:0; border-bottom:1px solid var(--line); background:color-mix(in oklab,var(--subtle) 40%,transparent) }
+.gw-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:10px 0 }
+.gw-fields label { padding:0; margin:0; min-width:0 }
+.gw-fields label:nth-child(2) { grid-column:span 2 }
+.gw-fields label:last-child { grid-column:1/-1 }
+#maincontent .gw-fields input { display:block; width:100%; min-width:0; min-height:0; margin:4px 0 0; height:var(--control); letter-spacing:inherit; transition:border-color .14s; border:1px solid var(--edge); border-radius:8px; padding:0 10px; background:var(--surface); color:var(--ink); font:12px/1.42 var(--bodyfont); box-shadow:none }
+#maincontent .gw-fields input:focus { border-color:var(--blue); outline:0 }
+#maincontent .gw-fields input:invalid { border-color:var(--red) }
+#maincontent .gw-fields :is(#cron-time,#cron-command),#maincontent #cron-raw textarea { font-family:var(--mono) }
+.gw-submit { justify-content:flex-end }
+.gw-row:not(:last-child) { border-bottom:1px solid var(--line) }
+.gw-info { flex:1; min-width:0; font:500 12px/1.42 var(--bodyfont) }
+.gw-info>div { flex-wrap:wrap; row-gap:4px; overflow-wrap:anywhere }
+.gw-info>div>span { min-width:0; max-width:100% }
+.gw-tag { display:inline-flex; font:500 11px/1.42 var(--mono); padding:2px 6px; border-radius:6px; background:var(--subtle); color:var(--ink) }
+.gw-info details { margin:4px 0 0; color:var(--muted); font:400 12px/1.42 var(--mono) }
+.gw-info summary { display:flex; cursor:pointer; gap:4px; list-style:none }
+.gw-info summary::-webkit-details-marker { display:none }
+.gw-info details[open] summary span { transform:rotate(90deg); align-self:flex-start }
+.gw-info summary code { font:inherit; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; margin:0; padding:0; color:inherit; border:0; background:none; white-space:pre-wrap; overflow-wrap:anywhere }
+.gw-info details:not([open]) code { overflow:hidden; text-overflow:ellipsis; white-space:pre }
+.gw-actions { flex:none }
+.gw-panel button.gw-delete:not([data-armed]) { background:transparent; color:var(--ink-2); border:0 }
+.gw-panel button.gw-delete:hover:not(:disabled,[data-armed]) { background:var(--subtle); color:var(--red) }
+.gw-panel button.gw-switch:not([data-armed]) { width:36px; height:20px; padding:0; border:0; background:none }
+.gw-switch[role=switch]>span { width:36px; height:20px; background:var(--edge); border-radius:99px; transition:background .16s; padding:3px }
+.gw-switch[role=switch]>span::after { content:""; display:block; width:14px; height:14px; background:white; border-radius:50%; transition:transform .16s }
+.gw-switch[aria-checked=true]>span { background:var(--blue) }
+.gw-switch[aria-checked=true]>span::after { transform:translateX(16px) }
+#cron-status,#cron-rows:not(:has(.gw-row)) { padding:24px 16px; text-align:center; color:var(--muted) }
+#cron-status { padding-block:10px; color:var(--amber) }
+#cron-raw summary { padding:14px 16px; font:500 13px/1.42 var(--bodyfont); cursor:pointer }
+#cron-raw p { margin:0 16px 12px; color:var(--muted); font:12px/1.42 var(--bodyfont) }
+#cron-raw textarea { max-width:100%; margin:0; font-size:12px; padding:10px }
+#cron-raw .cbi-page-actions { margin:0; padding:12px 16px }
+@media (max-width:767px) {
+  .gw-panel { --control:36px; border-radius:16px }
+  .gw-panel+.gw-panel { margin-top:16px }
+  .gw-panel button { border-radius:10px }
+  .gw-fields { grid-template-columns:minmax(0,1fr) }
+  #cron-raw textarea { max-height:44svh }
+  .gw-fields label:nth-child(2) { grid-column:auto }
+  #maincontent .gw-fields input,#maincontent #cron-raw textarea { font-size:16px; border-radius:10px }
+  .gw-panel button.gw-switch:not([data-armed]) { min-width:44px; min-height:44px; margin:-8px -4px }
+  .gw-head,.gw-head>div:last-child { flex-wrap:wrap }
+  .gw-panel button[data-armed] { max-width:100%; height:auto; min-height:var(--control); white-space:normal; line-height:1.2 }
+  .gw-row:has(.gw-actions [data-armed]) { flex-wrap:wrap }
+  .gw-row:has(.gw-actions [data-armed]) .gw-info { flex-basis:124px }
+  .gw-row .gw-actions { margin-left:auto }
+}

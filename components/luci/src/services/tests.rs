@@ -281,6 +281,10 @@ fn schedule_page_posts_the_rendered_revision() {
 
     let readonly = rendered(&mut bus, false);
     assert!(readonly.contains("rows=\"25\" disabled"));
+    assert!(readonly.contains(r#"id="cron-form" hidden disabled"#));
+    assert!(readonly.contains(r#"data-action="save" disabled"#));
+    assert!(initial.contains(r#"id="cron-raw" class="gw-panel" open"#));
+    assert!(!initial.contains(r#"id="cron-form" hidden disabled"#));
     bus.log.clear();
     let request = post(&revision, "");
     assert_eq!(request.path, route);
