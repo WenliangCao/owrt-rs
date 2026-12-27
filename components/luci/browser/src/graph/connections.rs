@@ -80,7 +80,7 @@ impl Table {
         let _ = self.toggle.remove_attribute("disabled");
     }
 
-    fn render(&self, flows: &[Flow]) -> Result<(), JsValue> {
+    fn render(&self, flows: &[Flow], failed: bool) -> Result<(), JsValue> {
         let doc = self.body.owner_document().ok_or(JsValue::NULL)?;
         let table = self.body.parent_element().ok_or(JsValue::NULL)?;
         let packets = table.get_attribute("data-packets").ok_or(JsValue::NULL)?;
@@ -134,9 +134,11 @@ impl Table {
             let row = doc.create_element("tr")?;
             row.set_class_name("tr placeholder");
             let cell = doc.create_element("td")?;
-            cell.set_class_name("td col-2 hide-xs");
+            cell.set_class_name("td");
+            cell.set_attribute("colspan", &self.headers.children().length().to_string())?;
             let label = doc.create_element("em")?;
-            label.set_text_content(table.get_attribute("data-empty").as_deref());
+            let message = if failed { "data-error" } else { "data-empty" };
+            label.set_text_content(table.get_attribute(message).as_deref());
             cell.append_child(&label)?;
             row.append_child(&cell)?;
             rows.push(&row);
@@ -151,7 +153,11 @@ impl Table {
         stats: Option<Array>,
         list: Option<Array>,
     ) {
-        let mut flows: Vec<_> = list.into_iter().flatten().filter_map(Flow::read).collect();
+        let Some(list) = list else {
+            let _ = self.render(&[], true);
+            return screen.finish(&[stats]);
+        };
+        let mut flows: Vec<_> = list.iter().filter_map(Flow::read).collect();
         flows.sort_by_key(|f| Reverse(f.bytes));
         let frame = Rc::new(Frame {
             screen,
@@ -187,7 +193,7 @@ struct Frame {
 
 impl Frame {
     fn show(self: &Rc<Self>) {
-        let _ = self.table.render(&self.flows);
+        let _ = self.table.render(&self.flows, false);
         if self.table.enabled.get() {
             *self.queue.borrow_mut() = self.table.names.borrow_mut().queue(&self.flows);
             if !self.queue.borrow().is_empty() {

@@ -102,3 +102,4 @@
 | [0110](0110-frame-engine.md) | MT7981B Frame Engine 的 Rust 归属和交付边界（显式选择，默认 C） | 2026-12-18 实机首测通过（与 Rust WED、PPE 同开），未完成台架资格验收 |
 | [0111](0111-release-rust-kernel-stack.md) | 发布内核改用 Rust WED + PPE + FE（v0.6.0 起；源码默认仍 C） | 生效 |
 | [0112](0112-luci-overview-pause.md) | 实验界面概览的快照提示、手动暂停与文档可见性 | 仅隔离验证 |
+| [0113](0113-luci-graph-presentation.md) | 实验版实时图的空白区、设备名和可见性 | 仅隔离验证 |

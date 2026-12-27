@@ -389,7 +389,12 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     }
     if view.has_attribute("data-graph") {
         let mut tick = crate::graph::attach(doc, &view, state.clone())?;
-        tick();
+        if refresh.has_attribute("hidden") {
+            return Ok(());
+        }
+        if !doc.hidden() {
+            tick();
+        }
         return install(window, refresh, state, 3000, tick);
     }
     if let Some(log) = doc.get_element_by_id("content_syslog") {

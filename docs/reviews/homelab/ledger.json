@@ -71,20 +71,34 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/graph.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/graph.rs",
+          "components/luci/src/graph.css",
+          "components/luci/browser/src/graph.rs",
+          "components/luci/browser/src/graph/display.rs",
+          "components/luci/browser/src/graph/window.rs"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/realtime/load",
+          "luci.getRealtimeStats(load)"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/graphs.md",
+          "docs/decisions/0113-luci-graph-presentation.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/graphs.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "保留 LuCI 1、5、15 分钟负载与独立页面。只画采样历史。",
+      "unresolved": "全屏差分失败。隔离客机与公开测试输入均不能证明 AX3000T 的实际负载和后台开销。"
     },
     {
       "luci_route": "admin/status/realtime/bandwidth",
@@ -95,20 +109,40 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/graph.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/graph.rs",
+          "components/luci/src/graph.css",
+          "components/luci/browser/src/graph.rs",
+          "components/luci/browser/src/graph/display.rs",
+          "components/luci/browser/src/graph/window.rs",
+          "components/luci/src/overview/devices.rs"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/realtime/bandwidth",
+          "luci.getRealtimeStats(interface)",
+          "luci.getFeatures",
+          "luci-rpc.getWirelessDevices",
+          "uci.get(wireless)",
+          "luci-rpc.getNetworkDevices",
+          "uci.get(network)"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/graphs.md",
+          "docs/decisions/0113-luci-graph-presentation.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/graphs.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "按实际逻辑接口画双向速率，保留二进制计量、3 秒刷新与上游平均值。",
+      "unresolved": "全屏差分失败。隔离客机与公开测试输入均不能证明 AX3000T 的实际负载和后台开销。"
     },
     {
       "luci_route": "admin/status/realtime/wireless",
@@ -119,20 +153,38 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/graph.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/graph.rs",
+          "components/luci/src/graph.css",
+          "components/luci/browser/src/graph.rs",
+          "components/luci/browser/src/graph/display.rs",
+          "components/luci/browser/src/graph/window.rs",
+          "components/luci/src/overview/devices.rs"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/realtime/wireless",
+          "luci.getRealtimeStats(wireless)",
+          "luci.getFeatures",
+          "luci-rpc.getWirelessDevices",
+          "uci.get(wireless)"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/graphs.md",
+          "docs/decisions/0113-luci-graph-presentation.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/graphs.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "真实接口的信号、噪声和 PHY 速率共用读取，无 SSID 时只显示设备名。",
+      "unresolved": "全屏差分失败。隔离客机与公开测试输入均不能证明 AX3000T 的实际负载和后台开销。"
     },
     {
       "luci_route": "admin/status/realtime/connections",
@@ -143,20 +195,41 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/graph.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/graph.rs",
+          "components/luci/src/graph.css",
+          "components/luci/browser/src/graph.rs",
+          "components/luci/browser/src/graph/display.rs",
+          "components/luci/browser/src/graph/window.rs",
+          "components/luci/browser/src/graph/connections.rs"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/realtime/connections",
+          "luci.getRealtimeStats(conntrack)",
+          "luci.getConntrackList",
+          "file.read(/etc/services)",
+          "luci-rpc.getDHCPLeases",
+          "network.rrdns.lookup",
+          "luci-rpc.getHostHints",
+          "luci-rpc.getNetworkDevices"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/graphs.md",
+          "docs/decisions/0113-luci-graph-presentation.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/graphs.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "保留协议统计、排序、筛选和按需名称解析。无出口策略与断开操作。",
+      "unresolved": "全屏差分失败。隔离客机与公开测试输入均不能证明 AX3000T 的实际负载和后台开销。"
     },
     {
       "luci_route": "admin/status/routes",

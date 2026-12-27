@@ -1,0 +1,92 @@
+/* Realtime graphs share the native tab state and retain the device's units. */
+#view[data-graph] {
+  font-variant-numeric: tabular-nums;
+  --plot-height: 186px;
+}
+#view[data-graph=interface] { --plot-height: 144px }
+#view[data-graph] .blue { --series: var(--blue) }
+#view[data-graph] .green { --series: var(--green) }
+#view[data-graph] .red { --series: var(--red) }
+#view[data-graph] .amber { --series: var(--amber) }
+#view[data-graph] .cbi-section { padding: 0; border: 0; box-shadow: none; background: none }
+#view[data-graph] .cbi-tabmenu > li { max-width: none; height: auto }
+#view[data-graph] [data-tab-title]:not([data-tab-active=true]) { display: none }
+#view[data-graph] .cbi-tabmenu + :empty::after { content: attr(data-loading); display: block; text-align: center; padding: 32px 16px; font-size: 12px; color: var(--muted) }
+#view[data-graph] .cbi-map-descr { margin: 0 0 18px }
+#view[data-graph] h2 { margin: 0 0 4px }
+.rt-plot { min-width: 0; margin: 0 0 20px }
+.rt-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 10px }
+.rt-title h3 { font: 600 14px/1.42 var(--bodyfont); color: var(--ink); margin: 0 }
+.rt-title small { color: var(--muted); font-size: 11px }
+.rt-graph { position: relative; height: var(--plot-height); margin: 0; min-width: 0 }
+.rt-graph svg { display: block; pointer-events: none }
+.rt-graph line { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4 }
+.rt-graph line[y1="50%"] { stroke: var(--edge); stroke-dasharray: none }
+.rt-graph text { fill: var(--muted); font: 11px var(--bodyfont) }
+.rt-series :is(polyline,path) { stroke: var(--series); vector-effect: non-scaling-stroke }
+.rt-series polyline { fill: var(--series); fill-opacity: .09; stroke-width: 1.5px; stroke-linejoin: round }
+.rt-series path { fill: none; stroke-width: 2px }
+.rt-graph [data-sample] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none }
+.rt-graph:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: 2px }
+.rt-graph:has(.hl-chart-probe:not([hidden]))::after {
+  content: "";
+  position: absolute;
+  inset: 1px auto 1px clamp(1px,var(--sample-x),100% - 1px);
+  border-left: 1px dashed var(--muted);
+  pointer-events: none;
+}
+.rt-graph .hl-chart-probe span { color: var(--series) }
+.rt-status { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font-size: 12px; color: var(--muted) }
+.rt-status span, .rt-plot:is([data-state=loading],[data-state=empty]) svg { display: none }
+.rt-plot[data-state=loading] .rt-loading, .rt-plot[data-state=empty] .rt-empty { display: block }
+.rt-plot[data-state=error] .rt-error { display: block; background: var(--surface); color: var(--red); padding: 4px 8px; border-radius: 8px }
+.rt-plot[data-state=error] svg { opacity: .5 }
+.rt-no-device { text-align: center; padding: 32px 16px; color: var(--muted); border: 1px dashed var(--edge); border-radius: 12px }
+.rt-values { width: 100%; table-layout: fixed; margin: 12px 0 0; border-spacing: 0 }
+.rt-values td { border-top: 1px solid var(--line); padding: 10px 12px; font-size: 12px; color: var(--ink); vertical-align: top }
+.rt-values strong { color: var(--muted); font-weight: 500; margin-right: 8px }
+.rt-values td:first-child { padding-left: 0 }
+.rt-values td:first-child strong { color: var(--series) }
+.rt-values td:first-child strong::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin: 0 6px 1px 0 }
+.rt-values span { display: inline-block; vertical-align: top; line-height: 1.45; white-space: pre-line }
+#view[data-graph=interface] .rt-values span { min-height: 2.9em }
+#view[data-graph=conntrack] .rt-plot[data-state=empty] .rt-graph { height: 38px }
+#view[data-graph=conntrack] .rt-plot[data-state=empty] .rt-values { display: none }
+#view[data-graph] #settings-row { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 12px }
+#settings-row .filter { min-width: 0; width: 252px }
+#settings-row #filter-connections { width: 100%; max-width: 100%; min-width: 0; color: var(--ink); background: var(--subtle); border: 1px solid var(--line); font-size: 12px; border-radius: 8px; padding: 5px 12px }
+#settings-row .toggle-lookups { flex: none }
+#connections .placeholder .td { display: table-cell; position: static; text-align: center; color: var(--muted); padding-block: 20px; width: auto; max-width: none; line-height: 1.5 }
+#connections .placeholder em { font-style: normal }
+@media (min-width: 768px) {
+  #tabmenu[data-duplicate] { display: none }
+}
+@media (max-width: 767px) {
+  #view[data-graph] { --plot-height: 144px }
+  #view[data-graph=interface] { --plot-height: 88px }
+  #maincontent:has([data-graph]) ul.tabs { box-sizing: border-box; width: 100%; padding: 4px; gap: 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface) }
+  #maincontent:has([data-graph]) ul.tabs li { flex: 1; height: auto }
+  #maincontent:has([data-graph]) ul.tabs li a { width: 100%; text-align: center; font-size: 13px; padding: 7px 4px; border-radius: 8px }
+  #maincontent:has([data-graph]) ul.tabs li.active a { background: var(--subtle); color: var(--blue) }
+  #maincontent #view[data-graph] .cbi-section { padding: 0; border: none; background: none }
+  .rt-plot, #view[data-graph] .cbi-section-node:has(#connections) { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 16px; box-sizing: border-box }
+  .rt-title h3 { font-size: 13px }
+  .rt-title { justify-content: space-between }
+  .rt-values td { text-align: right; padding: 10px 2px; font-size: 11px; overflow-wrap: anywhere }
+  .rt-values td:first-child { text-align: left }
+  .rt-values strong { display: block; font-size: 11px; margin: 0 0 4px }
+  .rt-values tr:last-child td { padding-bottom: 0 }
+  #view[data-graph] #settings-row { gap: 8px; flex-wrap: wrap }
+  #settings-row .filter { flex: 1 1 150px }
+  #view[data-graph] .cbi-section-node:has(#connections) { padding: 0; overflow: hidden }
+  #view #connections, #connections tbody { display: block; width: 100%; margin: 0; box-sizing: border-box }
+  #connections .tr:not(.placeholder) { display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 12px 16px; border-bottom: 1px solid var(--line); gap: 3px 8px }
+  #connections .tr:not(.placeholder) > .td { display: block; width: auto; max-width: 100%; min-width: 0; text-align: left; padding: 0; border: none; overflow-wrap: anywhere; white-space: normal; font-size: 11px; color: var(--muted) }
+  #connections .tr:not(.placeholder) > .td:nth-child(4) { grid-area: 1/1; color: var(--ink); font-size: 12px; font-weight: 550 }
+  #connections .tr:not(.placeholder) > .td:nth-child(5) { grid-area: 2/2/4; text-align: right; max-width: 126px }
+  #connections .tr:not(.placeholder) > .td:nth-child(2) { grid-area: 1/2; color: var(--blue); text-align: right }
+  #connections .tr:not(.placeholder) > .td:nth-child(3) { grid-area: 2/1 }
+  #connections .tr.table-titles { display: flex; gap: 6px; padding-block: 8px; flex-wrap: wrap }
+  #connections .tr.table-titles .th { display: block; padding: 3px 5px; width: auto; border: none; max-width: none; color: var(--ink-2) }
+  #connections .placeholder, #connections .placeholder .td { display: block; width: 100%; height: auto; box-sizing: border-box }
+}

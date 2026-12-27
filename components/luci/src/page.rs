@@ -42,7 +42,7 @@ impl Page<'_> {
     pub fn t(&self, text: &str) -> String {
         escape(self.lang.tr(text))
     }
-    fn head(&self, title: &str, path: &str, class: &str) -> String {
+    fn head(&self, title: &str, path: &str, class: &str, route: &str) -> String {
         let (theme, dark) = self.theme.assets();
         let media = format!("/luci-static/{theme}");
         let lang = &self.lang.lang;
@@ -54,6 +54,11 @@ impl Page<'_> {
         };
         let path = escape(&path.replace('/', "-"));
         let asset = asset_version();
+        let extra = if crate::graph::is_graph(route) {
+            format!(r#"<link rel="stylesheet" href="/luci-static/rs/graph.css?v={asset}">"#)
+        } else {
+            String::new()
+        };
         format!(
             r#"<!DOCTYPE html>
 <html lang="{lang}"{dark}>
@@ -65,7 +70,7 @@ impl Page<'_> {
 <link rel="stylesheet" href="{media}/cascade.css?v={VERSION}">
 <link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="{media}/mobile.css?v={VERSION}">
 <link rel="stylesheet" media="(prefers-color-scheme: dark)" href="/luci-static/rs/auto.css?v={asset}">
-<link rel="stylesheet" href="/luci-static/rs/console.css?v={asset}">
+<link rel="stylesheet" href="/luci-static/rs/console.css?v={asset}">{extra}
 <link rel="icon" href="{media}/logo_48.png" sizes="48x48">
 <link rel="icon" href="{media}/logo.svg" sizes="any">
 <script type="module">import boot from '/luci-static/rs/luci.js?v={asset}'; await boot({{module_or_path: '/luci-static/rs/luci_bg.wasm?v={asset}'}});</script>
@@ -75,7 +80,7 @@ impl Page<'_> {
     }
 
     pub fn login(&self, title: &str, invalid: bool) -> String {
-        let mut html = self.head(title, "", "modal-overlay-active auth");
+        let mut html = self.head(title, "", "modal-overlay-active auth", "");
         html.push_str(&self.theme_button());
         let _ = write!(
             html,
@@ -221,7 +226,7 @@ impl Page<'_> {
     ) -> String {
         let title = route.map_or("", |route| route.node.title());
         let path = route.map_or("", |route| route.path.as_str());
-        let mut out = self.head(title, self.requested_path, "");
+        let mut out = self.head(title, self.requested_path, "", path);
         // Same public release data as the Bootstrap footer. A read-only
         // account need not have the separate status-overview RPC grant.
         let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
@@ -259,11 +264,8 @@ impl Page<'_> {
                     | crate::system::interfaces::PATH
                     | crate::system::wireless::PATH
                     | crate::system::dhcp::PATH
-                    | crate::graph::LOAD
-                    | crate::graph::BANDWIDTH
-                    | crate::graph::WIRELESS
-                    | crate::graph::CONNECTIONS
             )
+            || crate::graph::is_graph(path)
             || crate::logs::Log::route(path).is_some()
         {
             if deferred {
@@ -276,7 +278,7 @@ impl Page<'_> {
         }
         out.push_str(&changes.indicator);
         let _ = write!(out, r#"</div></div>{secondary}"#);
-        if path == "admin/status/overview" {
+        if path == "admin/status/overview" || crate::graph::is_graph(path) {
             out.push_str(&self.polling_notice());
         }
         out.push_str(r#"<main id="maincontent">"#);
