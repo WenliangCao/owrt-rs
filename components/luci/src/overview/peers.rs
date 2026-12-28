@@ -163,7 +163,7 @@ fn client_node(page: &Page<'_>, client: &Client, key: &str) -> NodeView {
     let name = client_name(page, client);
     let address = escape(&client.address);
     let mac = escape(&client.mac);
-    let family = escape(&client.family);
+    let family = escape(client.family);
     let interface = escape(&client.interface);
     let subtitle = if !address.is_empty() {
         address.clone()
@@ -344,8 +344,8 @@ fn render_topology(
     keys: &[String],
 ) -> String {
     let up = ports.iter().filter(|port| port.carrier).count();
-    let mut out = format!(
-        r#"<section id="topology" class="hl-peers-panel" data-peers-panel="topology"><div class="hl-topology-layout">"#
+    let mut out = String::from(
+        r#"<section id="topology" class="hl-peers-panel" data-peers-panel="topology"><div class="hl-topology-layout">"#,
     );
     out.push_str(&topology_sidebar(page, ports, leases, up));
     out.push_str(r#"<div class="hl-topology-main">"#);

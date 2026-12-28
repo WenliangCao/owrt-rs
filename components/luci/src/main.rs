@@ -480,7 +480,6 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                 overview::network_map(&page, &mut bus, &session)
             }
             "admin/status/overview" => {
-                let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
                 let skip = if req.method == "GET" && req.value("poll") == Some("1") {
                     req.value("skip")
                 } else {
@@ -491,7 +490,6 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
                     &mut bus,
                     &session,
                     &board,
-                    &version,
                     route.writable,
                     menu.resolve(graph::BANDWIDTH, true)
                         .is_some_and(|r| r.allowed),

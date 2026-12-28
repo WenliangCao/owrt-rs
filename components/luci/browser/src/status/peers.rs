@@ -561,7 +561,7 @@ fn apply_focus(view: &Element, state: &State) -> Result<(), JsValue> {
 
 fn restore_scroll(view: &Element, state: &State) -> Result<(), JsValue> {
     if let Some(window) = web_sys::window() {
-        let _ = window.scroll_to_with_x_and_y(0., state.window_scroll);
+        window.scroll_to_with_x_and_y(0., state.window_scroll);
     }
     if let Some(topology) = view.query_selector("[data-peer-scroll=topology]")?
         && let Ok(topology) = topology.dyn_into::<HtmlElement>()

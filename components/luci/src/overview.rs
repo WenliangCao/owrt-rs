@@ -235,11 +235,11 @@ pub fn render(
     bus: &mut crate::bus::Bus,
     session: &Session,
     board: &Json,
-    version: &Json,
     writable: bool,
     bandwidth: bool,
     skip: Option<&str>,
 ) -> String {
+    let version = fetch(bus, session, "luci", "getVersion");
     let mut sections = String::new();
     let info = fetch(bus, session, "system", "info");
 
@@ -278,8 +278,8 @@ pub fn render(
     let firmware = format!(
         "{} / {} {}",
         value(release, "description"),
-        value(version, "branch"),
-        value(version, "revision")
+        value(&version, "branch"),
+        value(&version, "revision")
     );
     section_id(
         page,
@@ -356,8 +356,7 @@ pub fn render(
     panel(page, &mut sections, "Storage", &storage_rows);
     let features = fetch(bus, session, "luci", "getFeatures");
     let net = network::Snapshot::read(bus, session);
-    let port_section = !feature(&features, "swconfig");
-    let ports = if port_section {
+    let ports = if !feature(&features, "swconfig") {
         let ports = ports::render(page, bus, session, &net);
         section_id(
             page,
@@ -366,36 +365,31 @@ pub fn render(
             "port-status",
             &ports.html,
         );
-        ports.ports
+        Some(ports.ports)
     } else {
-        Vec::new()
+        None
     };
     let body = network::render(page, bus, session, &net);
     section_id(page, &mut sections, "Network", "network-status", &body);
     let mut hints = None;
-    let lease_section = feature(&features, "dnsmasq") || feature(&features, "odhcpd");
-    let leases_summary = if lease_section {
+    let leases_summary = if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
         let (body, summary) = leases::render(page, bus, session, &features, writable, &mut hints);
         section_id(page, &mut sections, "DHCP Leases", "dhcp-leases", &body);
-        summary
+        Some(summary)
     } else {
-        leases::Summary::default()
+        None
     };
     Include::Dsl.append(page, &mut sections, skip, || {
         dsl::render(page, bus, session)
     });
-    let traffic_snapshot = traffic::collect(&net);
     let opening = dashboard::start(
         page,
         board,
         &info,
         &net,
-        &ports,
-        &leases_summary,
-        &traffic_snapshot,
+        ports.as_deref(),
+        leases_summary.as_ref(),
         bandwidth,
-        port_section,
-        lease_section,
     );
     Include::Wireless.append(page, &mut sections, skip, || {
         crate::system::wireless::overview::render(page, bus, session, &features, net, hints)

@@ -326,7 +326,7 @@ mod tests {
                 parse(r#"{"devtype":"dsa","stats":{"rx_bytes":20,"tx_bytes":10}}"#).unwrap(),
             ),
         ]);
-        let selected = select_fallback(devices.iter().map(|(name, data)| (name.as_ref(), data)));
+        let selected = select_fallback(devices.iter().map(|(&name, data)| (name, data)));
         assert_eq!(
             selected
                 .iter()
@@ -345,8 +345,6 @@ mod tests {
             ),
             ("lan1", parse(r#"{"devtype":"dsa"}"#).unwrap()),
         ]);
-        assert!(
-            select_fallback(devices.iter().map(|(name, data)| (name.as_ref(), data))).is_empty()
-        );
+        assert!(select_fallback(devices.iter().map(|(&name, data)| (name, data))).is_empty());
     }
 }

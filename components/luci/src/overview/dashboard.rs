@@ -315,7 +315,7 @@ fn client_address(client: &Client) -> String {
 fn rail_client(page: &Page<'_>, client: &Client) -> String {
     let name = client_name(page, client);
     let address = client_address(client);
-    let family = escape(&client.family);
+    let family = escape(client.family);
     let meta = format!("{address} · {family}");
     format!(
         r#"<li class="hl-rail-client"><span class="hl-client-avatar" aria-hidden="true"></span><span class="hl-rail-client-copy"><strong title="{name}">{name}</strong><small title="{meta}">{meta}</small></span></li>"#
@@ -325,45 +325,56 @@ fn rail_client(page: &Page<'_>, client: &Client) -> String {
 fn client_card(page: &Page<'_>, client: &Client) -> String {
     let name = client_name(page, client);
     let address = client_address(client);
-    let family = escape(&client.family);
+    let family = escape(client.family);
     format!(
         r#"<li class="hl-client-card"><span class="hl-client-avatar" aria-hidden="true"></span><strong title="{name}">{name}</strong><span class="hl-client-meta"><small title="{address}">{address}</small><span class="hl-client-badge">{family}</span></span></li>"#
     )
+}
+
+// Both layouts render the same four captions, icons and observed values.
+type Counts = [(&'static str, String, String); 4];
+
+fn counts(
+    page: &Page<'_>,
+    ports: &[PortSummary],
+    interfaces: &[InterfaceSummary],
+    leases: Option<&Leases>,
+) -> Counts {
+    let up = ports.iter().filter(|port| port.carrier).count();
+    let ports = if ports.is_empty() {
+        "—".to_owned()
+    } else {
+        format!("{up}/{}", ports.len())
+    };
+    let interfaces = if interfaces.is_empty() {
+        "—".to_owned()
+    } else {
+        interfaces.len().to_string()
+    };
+    let (clients, leases) = match leases {
+        Some(data) => (data.clients.to_string(), (data.v4 + data.v6).to_string()),
+        None => ("—".to_owned(), "—".to_owned()),
+    };
+    [
+        ("port", ports, page.t("Ports")),
+        ("interface", interfaces, page.t("Interfaces")),
+        ("client", clients, page.t("Clients")),
+        ("lease", leases, page.t("Leases")),
+    ]
 }
 
 fn rail(
     page: &Page<'_>,
     board: &Json,
     info: &Json,
-    ports: &[PortSummary],
-    leases: &Leases,
-    interfaces: &[InterfaceSummary],
-    port_section: bool,
-    lease_section: bool,
+    ports: Option<&[PortSummary]>,
+    leases: Option<&Leases>,
+    counts: &Counts,
 ) -> String {
     let host = host(board, page);
     let model = model(board);
-    let up = ports.iter().filter(|port| port.carrier).count();
-    let port_value = if ports.is_empty() {
-        "—".to_owned()
-    } else {
-        format!("{up}/{}", ports.len())
-    };
-    let interface_value = if interfaces.is_empty() {
-        "—".to_owned()
-    } else {
-        interfaces.len().to_string()
-    };
-    let client_value = if lease_section {
-        leases.clients.to_string()
-    } else {
-        "—".into()
-    };
-    let lease_value = if lease_section {
-        (leases.v4 + leases.v6).to_string()
-    } else {
-        "—".into()
-    };
+    let port_section = ports.is_some();
+    let ports = ports.unwrap_or_default();
     let memory = memory_text(info);
     let storage = storage_text(info);
     let load = load_text(info);
@@ -383,17 +394,11 @@ fn rail(
         escape(&uptime_text),
     );
     out.push_str(r#"<div class="hl-rail-kpis">"#);
-    let kpis = [
-        (port_value, page.t("Ports")),
-        (interface_value, page.t("Interfaces")),
-        (client_value, page.t("Clients")),
-        (lease_value, page.t("Leases")),
-    ];
-    for (value, label) in kpis {
+    for (_, value, label) in counts {
         let _ = write!(
             out,
             r#"<div><strong>{}</strong><span>{}</span></div>"#,
-            escape(&value),
+            escape(value),
             label,
         );
     }
@@ -459,28 +464,23 @@ fn rail(
         r#"<section class="hl-rail-block"><header><h3>{}</h3>"#,
         page.label("DHCP clients", "DHCP 终端")
     );
-    if lease_section {
+    if leases.is_some() {
         let _ = write!(out, r##"<a href="#dhcp-leases">{}</a>"##, page.t("Details"));
     }
     out.push_str("</header>");
-    if !lease_section {
-        let _ = write!(
-            out,
-            r#"<p class="hl-empty">{}</p>"#,
-            page.t("Lease data unavailable")
-        );
-    } else if leases.all.is_empty() {
-        let _ = write!(
-            out,
-            r#"<p class="hl-empty">{}</p>"#,
-            page.t("No active leases found")
-        );
-    } else {
+    if let Some(leases) = leases.filter(|s| !s.all.is_empty()) {
         out.push_str(r#"<ul class="hl-client-list">"#);
         for item in leases.all.iter().take(5) {
             out.push_str(&rail_client(page, item));
         }
         out.push_str("</ul>");
+    } else {
+        let message = if leases.is_some() {
+            "No active leases found"
+        } else {
+            "Lease data unavailable"
+        };
+        let _ = write!(out, r#"<p class="hl-empty">{}</p>"#, page.t(message));
     }
     out.push_str("</section></aside>");
     out
@@ -589,9 +589,9 @@ fn traffic_does_not_offer_unavailable_bandwidth_or_invent_counters() {
     assert!(available.contains(r#"href="/cgi-bin/luci/admin/status/realtime/bandwidth""#));
 }
 
-fn client_strip(page: &Page<'_>, leases: &Leases, lease_section: bool) -> String {
+fn client_strip(page: &Page<'_>, leases: Option<&Leases>) -> String {
     let title = page.label("DHCP clients", "DHCP 终端");
-    let link = if lease_section {
+    let link = if leases.is_some() {
         format!(
             r#"<a class="hl-section-link" href="/cgi-bin/luci/admin/status/overview?view=peers#clients">{}</a>"#,
             page.label("View clients", "查看终端")
@@ -599,7 +599,7 @@ fn client_strip(page: &Page<'_>, leases: &Leases, lease_section: bool) -> String
     } else {
         String::new()
     };
-    let count = if lease_section {
+    let count = if let Some(leases) = leases {
         leases.all.len().to_string()
     } else {
         "—".to_owned()
@@ -608,24 +608,19 @@ fn client_strip(page: &Page<'_>, leases: &Leases, lease_section: bool) -> String
         r#"<section class="hl-client-strip" aria-label="{title}"><div class="hl-section-head"><div class="hl-section-title"><h3>{title}</h3><span class="hl-overline">{} · {count}</span></div>{link}</div>"#,
         page.label("Current leases", "当前租约")
     );
-    if !lease_section {
-        let _ = write!(
-            out,
-            r#"<p class="hl-empty-block">{}</p>"#,
-            page.t("Lease data unavailable")
-        );
-    } else if leases.all.is_empty() {
-        let _ = write!(
-            out,
-            r#"<p class="hl-empty-block">{}</p>"#,
-            page.t("No active leases found")
-        );
-    } else {
+    if let Some(leases) = leases.filter(|s| !s.all.is_empty()) {
         out.push_str(r#"<ul class="hl-client-cards">"#);
         for item in leases.all.iter().take(8) {
             out.push_str(&client_card(page, item));
         }
         out.push_str("</ul>");
+    } else {
+        let message = if leases.is_some() {
+            "No active leases found"
+        } else {
+            "Lease data unavailable"
+        };
+        let _ = write!(out, r#"<p class="hl-empty-block">{}</p>"#, page.t(message));
     }
     out.push_str("</section>");
     out
@@ -741,13 +736,7 @@ fn insight_panels(
     out
 }
 
-fn mobile_status(
-    page: &Page<'_>,
-    interfaces: &[InterfaceSummary],
-    ports: &[PortSummary],
-    leases: &Leases,
-    lease_section: bool,
-) -> String {
+fn mobile_status(page: &Page<'_>, interfaces: &[InterfaceSummary], counts: &Counts) -> String {
     let address = interfaces
         .iter()
         .find(|interface| interface.name == "lan" && interface.address != "—")
@@ -758,44 +747,18 @@ fn mobile_status(
         );
     let state = network_state(interfaces);
     let state_label = network_state_label(page, state);
-    let up = ports.iter().filter(|port| port.carrier).count();
-    let port_value = if ports.is_empty() {
-        "—".to_owned()
-    } else {
-        format!("{up}/{}", ports.len())
-    };
-    let interface_value = if interfaces.is_empty() {
-        "—".to_owned()
-    } else {
-        interfaces.len().to_string()
-    };
-    let client_value = if lease_section {
-        leases.clients.to_string()
-    } else {
-        "—".into()
-    };
-    let lease_value = if lease_section {
-        (leases.v4 + leases.v6).to_string()
-    } else {
-        "—".into()
-    };
     let label = page.label("Status overview", "状态概览");
     let local_label = page.label("Local address", "本地地址");
     let mut out = format!(
         r#"<section class="hl-mobile-status" aria-label="{label}"><div class="hl-mobile-address" aria-label="{local_label}"><strong title="{address}">{address}</strong><span class="hl-mobile-state"><span class="hl-status-dot" data-state="{state}" aria-hidden="true"></span>{state_label}</span></div><div class="hl-mobile-kpis">"#
     );
-    for (kind, value, caption) in [
-        ("port", port_value, page.t("Ports")),
-        ("interface", interface_value, page.t("Interfaces")),
-        ("client", client_value, page.t("Clients")),
-        ("lease", lease_value, page.t("Leases")),
-    ] {
+    for (kind, value, caption) in counts {
         let _ = write!(
             out,
             r#"<div class="hl-mobile-kpi">{}<span>{}</span><strong>{}</strong></div>"#,
             glyph(kind),
             caption,
-            escape(&value),
+            escape(value),
         );
     }
     out.push_str("</div></section>");
@@ -807,43 +770,57 @@ pub(super) fn start(
     board: &Json,
     info: &Json,
     net: &Network,
-    ports: &[PortSummary],
-    leases: &Leases,
-    traffic_snapshot: &Traffic,
+    ports: Option<&[PortSummary]>,
+    leases: Option<&Leases>,
     bandwidth: bool,
-    port_section: bool,
-    lease_section: bool,
 ) -> String {
+    let snapshot = super::traffic::collect(net);
     let interfaces = interface_summaries(net);
+    let counts = counts(page, ports.unwrap_or_default(), &interfaces, leases);
     let mut out = String::from(r#"<div class="hl-dashboard">"#);
-    out.push_str(&rail(
-        page,
-        board,
-        info,
-        ports,
-        leases,
-        &interfaces,
-        port_section,
-        lease_section,
-    ));
+    out.push_str(&rail(page, board, info, ports, leases, &counts));
     out.push_str(r#"<div class="hl-dashboard-main"><div class="hl-dashboard-top">"#);
-    out.push_str(&mobile_status(
-        page,
-        &interfaces,
-        ports,
-        leases,
-        lease_section,
-    ));
-    out.push_str(&traffic(page, traffic_snapshot, bandwidth));
-    out.push_str(&client_strip(page, leases, lease_section));
+    out.push_str(&mobile_status(page, &interfaces, &counts));
+    out.push_str(&traffic(page, &snapshot, bandwidth));
+    out.push_str(&client_strip(page, leases));
     out.push_str(&insight_panels(
         page,
         board,
         info,
         &interfaces,
-        ports,
-        port_section,
+        ports.unwrap_or_default(),
+        ports.is_some(),
     ));
     out.push_str("</div>");
     out
+}
+
+#[test]
+fn no_lease_service_is_distinct_from_a_reported_empty_list() {
+    use crate::{config::Theme, i18n::Catalog};
+    let page = Page {
+        requested_path: "admin/status/overview",
+        lang: &Catalog::read("en".into()),
+        theme: Theme::Auto,
+        host: "Atlas",
+        recovery: false,
+    };
+    let empty = Leases::default();
+    for (leases, expected, notice) in [
+        (None, "—", "Lease data unavailable"),
+        (Some(&empty), "0", "No active leases found"),
+    ] {
+        let values = counts(&page, &[], &[], leases);
+        let rail = rail(&page, &Json::Null, &Json::Null, None, leases, &values);
+        let mobile = mobile_status(&page, &[], &values);
+        let strip = client_strip(&page, leases);
+        assert!(rail.contains(notice) && strip.contains(notice));
+        assert!(!rail.contains("href=\"#port-status\""));
+        assert_eq!(rail.contains("href=\"#dhcp-leases\""), leases.is_some());
+        assert_eq!(strip.contains("view=peers#clients"), leases.is_some());
+        for label in ["Clients", "Leases"] {
+            assert!(rail.contains(&format!("<strong>{expected}</strong><span>{label}</span>")));
+            assert!(mobile.contains(&format!("<span>{label}</span><strong>{expected}</strong>")));
+        }
+    }
 }
