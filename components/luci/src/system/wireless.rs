@@ -11,6 +11,7 @@ mod render;
 mod scan;
 mod state;
 mod stations;
+mod summary;
 
 use super::{
     Call, Json, Outcome, Page, Request, Response, Session, Status, device_action, flag, input,
@@ -47,12 +48,12 @@ pub fn view(
         counts,
     };
     if cfg.needs_migration() {
-        return Ok(view.render(&[], ""));
+        return Ok(view.render(&[], "", ""));
     }
     let state = State::read(bus, s);
     let radios = state.radios(&cfg.wifi);
-    let table = stations::table(p, bus, s, &radios, &cfg.firewall, write);
-    Ok(view.render(&radios, &table))
+    let (table, summary) = stations::table(p, bus, s, &radios, &cfg.firewall, write);
+    Ok(view.render(&radios, &table, &summary))
 }
 
 pub fn poll(p: &Page, bus: &mut Bus, s: &Session, route: bool) -> Result<Response, Status> {
@@ -61,7 +62,7 @@ pub fn poll(p: &Page, bus: &mut Bus, s: &Session, route: bool) -> Result<Respons
     let state = State::read(bus, s);
     let radios = state.radios(&wifi);
     let write = writable(bus, s, route);
-    let table = stations::table(p, bus, s, &radios, &fw, write);
+    let (table, summary) = stations::table(p, bus, s, &radios, &fw, write);
     let mut sections = vec![];
     for radio in &radios {
         let (badge, info) = display::radio(p, radio);
@@ -83,7 +84,12 @@ pub fn poll(p: &Page, bus: &mut Bus, s: &Session, route: bool) -> Result<Respons
         }
     }
     Ok(Response::json(
-        object([("rows", Json::Object(sections)), ("table", string(table))]).to_bytes(),
+        object([
+            ("rows", Json::Object(sections)),
+            ("table", string(table)),
+            ("summary", string(summary)),
+        ])
+        .to_bytes(),
     ))
 }
 

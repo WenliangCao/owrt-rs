@@ -121,6 +121,7 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
     for (name, contents) in [
         ("console.css", console.as_bytes()),
         ("graph.css", include_bytes!("../src/graph.css").as_slice()),
+        ("radio.css", include_bytes!("../src/radio.css").as_slice()),
         ("logs.css", include_bytes!("../src/logs.css").as_slice()),
         (
             "settings.css",
@@ -182,6 +183,7 @@ mod tests {
             "console.css",
             "graph.css",
             "logs.css",
+            "radio.css",
             "settings.css",
             "luci.js",
             "luci_bg.wasm",

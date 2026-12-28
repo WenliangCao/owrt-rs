@@ -77,11 +77,20 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> String {
         .collect(),
     );
     format!(
-        r#"<div id="view" data-channel="{}" data-labels="{}"><div><div class="cbi-title-section"><h2 class="cbi-title-field">{}</h2><div class="cbi-title-buttons"><button class="cbi-button cbi-button-edit">{}</button></div></div><div id="channel-panels"><div></div></div></div></div>"#,
+        r#"<div id="view" data-channel="{}" data-labels="{}"><div><div class="cbi-title-section"><h2 class="cbi-title-field">{}</h2><div class="cbi-title-buttons"><button class="cbi-button cbi-button-edit"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 8a6 6 0 1 1-1.4-3.85L14 5.5M14 1.5v4h-4"/></svg>{}</button></div></div><div id="channel-panels"><p role="status" aria-busy="true" data-unavailable="{}" data-empty="{}">{}</p></div></div></div>"#,
         escape(&radios(&config).to_compact()),
         escape(&labels.to_compact()),
         page.t("Channel Analysis"),
-        page.t("Refresh Channels")
+        page.t("Refresh Channels"),
+        page.label(
+            "No channel list available. Check the radio status or try again.",
+            "未获取到可用信道，请检查无线设备状态或重新扫描。"
+        ),
+        page.label(
+            "No radio configuration available.",
+            "未读取到无线设备配置。"
+        ),
+        page.label("Reading channels…", "正在读取信道…"),
     )
 }
 

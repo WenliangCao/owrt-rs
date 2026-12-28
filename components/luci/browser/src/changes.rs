@@ -877,7 +877,18 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             ev.prevent_default();
             let _ = open_dropdown(&node);
         } else if key.key() == "Escape" {
-            let _ = close(&dialog);
+            // Some panels own polling and must run their dismiss handler.
+            if let Ok(Some(button)) =
+                dialog.query_selector("button[data-dismiss-on-escape]:enabled")
+                && let Some(control) = button.dyn_ref::<HtmlElement>()
+                && control.offset_height() > 0
+                && !dialog.has_attribute("data-busy")
+            {
+                ev.prevent_default();
+                control.click();
+            } else {
+                let _ = close(&dialog);
+            }
         } else if matches!(key.key().as_str(), " " | "Enter")
             && let Some(node) = page.active_element()
             && node.get_attribute("data-action").as_deref() == Some("apply")

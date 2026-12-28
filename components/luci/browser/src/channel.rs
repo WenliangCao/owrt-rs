@@ -268,6 +268,28 @@ fn mount(
         }
     }
     let button = find(view, "button.cbi-button-edit")?;
+    button.remove_attribute("disabled")?;
+    if panels.is_empty() {
+        // No target for scan/info or its interval. A user retry must discover
+        // the available frequencies again, including after a radio comes up.
+        refresh.set_attribute("hidden", "")?;
+        let note = find(view, "#channel-panels [role=status]")?;
+        let key = if devices.is_empty() {
+            "data-empty"
+        } else {
+            "data-unavailable"
+        };
+        note.set_text_content(note.get_attribute(key).as_deref());
+        note.remove_attribute("aria-busy")?;
+        let location = window.location();
+        let owner = view.clone();
+        return listen(&button, "click", move |_| {
+            if !status::applying(&owner) {
+                let _ = location.reload();
+            }
+        });
+    }
+    refresh.remove_attribute("hidden")?;
     let page = Rc::new(Page {
         panels,
         labels,
@@ -301,6 +323,8 @@ pub(super) fn attach(
     refresh: Element,
     poll: Rc<Poll>,
 ) -> Result<(), JsValue> {
+    refresh.set_attribute("hidden", "")?;
+    find(view, "button.cbi-button-edit")?.set_attribute("disabled", "")?;
     let devices: Rc<Vec<_>> = Rc::new(
         read(view, "data-channel")?
             .items()

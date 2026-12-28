@@ -399,20 +399,36 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/channel.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/channel.rs",
+          "components/luci/browser/src/channel.rs",
+          "components/luci/src/radio.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/channel_analysis",
+          "POST /cgi-bin/luci/admin/ubus",
+          "iwinfo.freqlist",
+          "iwinfo.scan",
+          "iwinfo.info"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/radio.md",
+          "docs/decisions/0120-luci-radio.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/radio.md",
+          "docs/decisions/0120-luci-radio.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "仅从授权的频率列表创建页签。没有可用频点时提供重新读取入口。",
+      "unresolved": "离线客机仅覆盖空态与重新读取。真实频谱、扫描和多频段切换仍待实测。"
     },
     {
       "luci_route": "admin/status/nftables",
@@ -543,20 +559,42 @@
       "disposition": "shared",
       "baseline_source": "components/luci/src/system/wireless.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "in_progress",
+        "location": [
+          "components/luci/src/system/wireless.rs",
+          "components/luci/src/system/wireless/summary.rs",
+          "components/luci/src/system/wireless/stations.rs",
+          "components/luci/src/system/wireless/render.rs",
+          "components/luci/browser/src/system/wireless.rs",
+          "components/luci/browser/src/system/wireless/scan.rs",
+          "components/luci/browser/src/changes.rs",
+          "components/luci/src/radio.css"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/wireless",
+          "GET /cgi-bin/luci/admin/network/wireless?live=1",
+          "POST /cgi-bin/luci/admin/network/wireless",
+          "luci-rpc.getWirelessDevices",
+          "iwinfo.assoclist",
+          "iwinfo.scan"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/radio.md",
+          "docs/decisions/0120-luci-radio.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": [
+          "docs/reviews/homelab/radio.md",
+          "docs/decisions/0120-luci-radio.md"
+        ]
       },
-      "adaptation": "Use the AX3000T MT7981 radios and actual nl80211 observations; no Xiaomi BE6500 Pro AP SSH dependency.",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "使用板载 MT7981 的实际观测，不依赖外部 AP。未采集时不显示虚构的速率或弱信号数。",
+      "unresolved": "无线首页全屏差分非零。尚无实机活跃终端筛选、加入与断开证据。"
     },
     {
       "luci_route": "admin/network/dhcp",

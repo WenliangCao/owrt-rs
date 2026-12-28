@@ -216,6 +216,7 @@ pub(super) struct List<'a> {
     ordinal: usize,
     actions: bool,
     hints: Option<Json>,
+    signals: super::summary::Signals,
 }
 
 impl<'a> List<'a> {
@@ -246,6 +247,7 @@ impl<'a> List<'a> {
             ordinal: 0,
             actions: false,
             hints,
+            signals: Default::default(),
         }
     }
     pub fn add(&mut self, bus: &mut Bus, s: &Session, radio: &Radio, net: &Network) -> usize {
@@ -296,6 +298,7 @@ impl<'a> List<'a> {
             value => value,
         };
         let short = escape(short);
+        let band = super::summary::station_band(radio, net);
         for (row, vlan) in entries {
             let mac = text(&row, "mac").unwrap_or_default();
             let rx = num(&row, "signal").unwrap_or(0);
@@ -308,6 +311,7 @@ impl<'a> List<'a> {
             let mut action = "-".to_string();
             let (badge, meter, cell) = match self.view {
                 View::Configure(write) => {
+                    self.signals.observe(&row, rx, band == Some("5"));
                     if can_disconnect {
                         let disabled = if write { "" } else { " disabled" };
                         action = format!(
@@ -352,11 +356,15 @@ impl<'a> List<'a> {
                 }
             };
             let rates = |key| rate(p, row.get(key).unwrap_or(&Json::Null));
+            let flags = match self.view {
+                View::Configure(_) => super::summary::station_flags(band, rx),
+                View::Overview(_) => String::new(),
+            };
             let style = 1 + self.ordinal % 2;
             self.ordinal += 1;
             let _ = write!(
                 self.body,
-                r#"<tr class="tr cbi-rowstyle-{style}"><td class="td nowrap" data-title="{network}">{badge}</td><td class="td hide-xs" data-title="{address}">{mac}</td><td class="td" data-title="{hostname}">{}</td><td class="td" data-title="{levels}">{meter}</td><td class="td" data-title="{rate_label}"><span><span>{}</span><br><span>{}</span></span></td>"#,
+                r#"<tr class="tr cbi-rowstyle-{style}"{flags}><td class="td nowrap" data-title="{network}">{badge}</td><td class="td hide-xs" data-title="{address}">{mac}</td><td class="td" data-title="{hostname}">{}</td><td class="td" data-title="{levels}">{meter}</td><td class="td" data-title="{rate_label}"><span><span>{}</span><br><span>{}</span></span></td>"#,
                 host(names, mac),
                 rates("rx"),
                 rates("tx")
@@ -416,14 +424,15 @@ pub(super) fn table(
     radios: &[Radio],
     firewall: &Rows,
     write: bool,
-) -> String {
+) -> (String, String) {
     let mut list = List::new(p, Some(firewall), View::Configure(write), None);
     for radio in radios {
         for net in &radio.nets {
             list.add(bus, s, radio, net);
         }
     }
-    list.finish()
+    let summary = list.signals.render(p, radios);
+    (list.finish(), summary)
 }
 
 #[cfg(test)]
@@ -454,6 +463,14 @@ mod tests {
         };
         let cfg = parse(r#"{"mode":"ap","ssid":"safe </tr> label","macfilter":"deny"}"#).unwrap();
         let net = radio.preview("test", &cfg);
+        let mut configured = List::new(&page, None, View::Configure(false), None);
+        let sample =
+            parse(r#"{"mac":"02:00:00:00:00:30","signal":-66,"rx":{"rate":866700}}"#).unwrap();
+        configured.append(&session, &radio, &net, vec![(sample, None)], false);
+        assert!(!configured.signals.render(&page, &[]).contains("866.7"));
+        let markup = configured.finish();
+        assert!(markup.contains(r#"data-station="unknown weak""#));
+        assert!(!markup.contains("data-op=\"disconnect\""));
         for order in [[false, false], [true, false], [false, true], [true, true]] {
             let mut table = List::new(
                 &page,
@@ -470,6 +487,7 @@ mod tests {
             assert_eq!(html.matches("<th ").count(), width);
             assert_eq!(html.matches("<td ").count(), 2 * width);
             assert_eq!(html.matches("</tr>").count(), 3);
+            assert!(!html.contains("data-station="));
             assert_eq!(
                 html.matches("data-radio=").count(),
                 order.into_iter().filter(|x| *x).count()

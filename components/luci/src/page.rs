@@ -56,6 +56,8 @@ impl Page<'_> {
         let asset = asset_version();
         let extra = if crate::graph::is_graph(route) {
             format!(r#"<link rel="stylesheet" href="/luci-static/rs/graph.css?v={asset}">"#)
+        } else if matches!(route, crate::system::wireless::PATH | crate::channel::PATH) {
+            format!(r#"<link rel="stylesheet" href="/luci-static/rs/radio.css?v={asset}">"#)
         } else if route == "admin/system/crontab" {
             format!(r#"<link rel="stylesheet" href="/luci-static/rs/settings.css?v={asset}">"#)
         } else if crate::logs::Log::route(route).is_some() {

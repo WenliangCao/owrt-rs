@@ -93,10 +93,11 @@ pub(super) fn radio(p: &Page, radio: &Radio) -> (String, String) {
         r#"<span class="ifacebadge"><img src="/luci-static/resources/icons/wifi{icon}.svg">{SPACE}{}</span>"#,
         escape(radio.id)
     );
-    let mut body = format!(
-        "<div><big><strong>{}</strong></big><div>",
-        escape(&radio.title())
-    );
+    let mut title = escape(&radio.title());
+    if title == "Generic unknown" {
+        title = super::summary::band(radio).map_or_else(|| p.t("Wireless"), |b| format!("{b} GHz"));
+    }
+    let mut body = format!("<div><big><strong>{title}</strong></big><div>");
     if radio.up() {
         let nets = &radio.nets;
         let channel = nets
