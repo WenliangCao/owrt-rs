@@ -53,10 +53,14 @@ fn confirm(form: &Editor, id: &str) -> Result<(), JsValue> {
     box_.set_attribute("aria-modal", "true")?;
     box_.set_attribute("data-iface", id)?;
     let tr = |key: &str| escape(&form.tr(key));
-    box_.set_inner_html(&format!(r#"<h4>{}</h4><p>{}</p><div class="button-row"><button class="btn cbi-button cbi-button-neutral" data-stop="cancel">{}</button> <button class="btn cbi-button cbi-button-negative important" data-stop="yes">{}</button></div>"#,
+    box_.set_attribute("aria-labelledby", "network-stop-title")?;
+    box_.set_inner_html(&format!(r#"<h4 id="network-stop-title">{}</h4><p>{}</p><div class="button-row"><button class="btn cbi-button cbi-button-neutral" data-stop="cancel" data-dismiss-on-escape>{}</button> <button class="btn cbi-button cbi-button-negative important" data-stop="yes">{}</button></div>"#,
         tr("Confirm disconnect"),tr(PROMPT).replace("%h",&escape(id)),tr("Cancel"),tr("Disconnect")));
     overlay.append_child(&box_)?;
-    changes::present(&overlay, ".confirm-stop")
+    changes::present(&overlay, ".confirm-stop")?;
+    child(&box_, "[data-stop=cancel]")?
+        .unchecked_ref::<HtmlElement>()
+        .focus()
 }
 
 pub(super) fn decide(form: &Editor, button: &Element) -> Result<(), JsValue> {
@@ -70,7 +74,8 @@ pub(super) fn decide(form: &Editor, button: &Element) -> Result<(), JsValue> {
             return if attr(button, "data-stop")? == "yes" {
                 queue(form, &row, "stop")
             } else {
-                buttons(&row, false)
+                buttons(&row, false)?;
+                child(&row, ".down")?.unchecked_ref::<HtmlElement>().focus()
             };
         }
     }

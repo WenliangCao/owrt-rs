@@ -10,7 +10,7 @@ use crate::check::interfaces::{active, list_address, prefix, problem, subnet};
 use js_sys::Array;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Element, KeyboardEvent};
+use web_sys::{Element, HtmlElement, KeyboardEvent};
 
 fn preview(panel: &Element) -> Result<(), JsValue> {
     let Some(cell) = panel.query_selector("[data-name=ipaddr]")? else {
@@ -252,6 +252,30 @@ fn validate(form: &Editor, panel: &Element, submitting: bool) -> Result<Option<J
     Ok(Some(js_sys::Object::from_entries(&result)?.into()))
 }
 
+// A successful save replaces the table. Resolve the action in the new
+// document fragment instead of retaining a reference to the removed row.
+fn focus_opener(view: &Element, panel: &Element) -> Result<(), JsValue> {
+    let id = attr(panel, "data-edit")?;
+    let kind = attr(panel, "data-kind")?;
+    let (edit, add) = if kind == "device" {
+        ("device-edit", "device-add")
+    } else {
+        ("interface-edit", "interface-add")
+    };
+    if !id.is_empty() && kind != "new" {
+        for button in items(view, &format!("button[data-action={edit}]"))? {
+            if let Some(row) = button.closest("tr[data-sid]")?
+                && attr(&row, "data-sid")? == id
+            {
+                return button.unchecked_ref::<HtmlElement>().focus();
+            }
+        }
+    }
+    child(view, &format!("button[data-action={add}]"))?
+        .unchecked_ref::<HtmlElement>()
+        .focus()
+}
+
 fn save(form: &Editor, panel: &Element, button: &Element, op: &str) -> Result<(), JsValue> {
     let Some(data) = validate(form, panel, true)? else {
         return Ok(());
@@ -286,6 +310,7 @@ fn save(form: &Editor, panel: &Element, button: &Element, op: &str) -> Result<()
                 }
                 return Err(JsValue::NULL);
             }
+            let _ = focus_opener(&editor.view, &panel);
             Ok(())
         },
     )
@@ -299,6 +324,10 @@ fn show(editor: &Editor, body: &str) -> Result<(), JsValue> {
     }
     overlay.insert_adjacent_html("beforeend", body)?;
     let modal = child(&overlay, ".interface-modal")?;
+    let title = child(&modal, "h4")?;
+    title.set_id("network-edit-title");
+    modal.set_attribute("aria-labelledby", &title.id())?;
+    child(&modal, "button[data-op=dismiss]")?.set_attribute("data-dismiss-on-escape", "")?;
     choices::initialize(&modal)?;
     if attr(&modal, "data-kind")? == "device" {
         vlans::initialize(&modal)?;
@@ -308,11 +337,13 @@ fn show(editor: &Editor, body: &str) -> Result<(), JsValue> {
     }
     validate(editor, &modal, false)?;
     changes::present(&overlay, ".interface-modal")?;
-    if attr(&modal, "data-kind")? == "new" {
-        let _ = child(&modal, "[data-name=name] input")?
-            .unchecked_ref::<web_sys::HtmlElement>()
-            .focus();
-    }
+    let first = if attr(&modal, "data-kind")? == "new" {
+        child(&modal, "[data-name=name] input")?
+    } else {
+        title.set_attribute("tabindex", "-1")?;
+        title
+    };
+    let _ = first.unchecked_ref::<HtmlElement>().focus();
     Ok(())
 }
 
@@ -357,7 +388,7 @@ fn clicked(form: &Editor, panel: &Element, el: &Element) -> Result<(), JsValue> 
             "dismiss" => {
                 changes::close(&panel.parent_element().ok_or(JsValue::NULL)?)?;
                 panel.remove();
-                return Ok(());
+                return focus_opener(&form.view, panel);
             }
             "show-password" => {
                 let input = el.previous_element_sibling().ok_or(JsValue::NULL)?;
@@ -400,6 +431,15 @@ pub(super) fn attach(owner: &Rc<Editor>) -> Result<(), JsValue> {
             && let Some(key) = ev.dyn_ref::<KeyboardEvent>()
             && let Ok(Some(modal)) = el.closest(".interface-modal")
         {
+            if key.default_prevented()
+                || el
+                    .closest("[disabled],[aria-disabled=true]")
+                    .ok()
+                    .flatten()
+                    .is_some()
+            {
+                return;
+            }
             if key.key() == "Enter"
                 && el.class_list().contains("create-item-input")
                 && let Ok(Some(menu)) = el.closest(".cbi-dropdown")

@@ -60,6 +60,8 @@ impl Page<'_> {
             format!(r#"<link rel="stylesheet" href="/luci-static/rs/radio.css?v={asset}">"#)
         } else if matches!(route, "admin/status/processes" | crate::diagnostics::PATH) {
             format!(r#"<link rel="stylesheet" href="/luci-static/rs/operations.css?v={asset}">"#)
+        } else if route == crate::system::interfaces::PATH {
+            format!(r#"<link rel="stylesheet" href="/luci-static/rs/interfaces.css?v={asset}">"#)
         } else if matches!(
             route,
             "admin/system/crontab" | "admin/status/routes" | "admin/status/routesj"

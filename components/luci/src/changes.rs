@@ -129,12 +129,12 @@ impl Review {
         if count == 0 {
             return Some(Self::default());
         }
+        let label = page.t("Unsaved Changes");
         let indicator = format!(
-            r#"<span data-indicator="uci-changes" data-clickable="true" data-style="active">{}: {count}</span>"#,
-            page.t("Unsaved Changes")
+            r#"<button type="button" data-indicator="uci-changes" data-clickable="true" data-style="active" aria-haspopup="dialog" aria-label="{label}: {count}" title="{label}: {count}"><span>{label}: </span>{count}</button>"#
         );
         let mut dialog = format!(
-            r#"<div id="modal_overlay" tabindex="-1" data-token="{}" data-rollback="{}" data-holdoff="{}" data-timeout="{}" data-display="{}"><div class="modal uci-dialog" role="dialog" aria-modal="true"><h4>{} / {}</h4><div class="cbi-section"><strong>{}</strong><div class="uci-change-legend">"#,
+            r#"<div id="modal_overlay" tabindex="-1" data-token="{}" data-rollback="{}" data-holdoff="{}" data-timeout="{}" data-display="{}"><div class="modal uci-dialog" role="dialog" aria-modal="true" aria-labelledby="review-title"><h4 id="review-title">{} / {}</h4><div class="cbi-section"><strong>{}</strong><div class="uci-change-legend">"#,
             escape(&s.token),
             cfg.rollback().max(90),
             milliseconds(cfg, "holdoff", 4000),

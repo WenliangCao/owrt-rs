@@ -565,26 +565,36 @@
           "components/luci/src/system/interfaces.rs",
           "components/luci/src/navigation.rs",
           "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
+          "components/luci/src/console.css",
+          "components/luci/src/system/interfaces/render.rs",
+          "components/luci/src/system/interfaces/display.rs",
+          "components/luci/src/interfaces.css",
+          "components/luci/browser/src/system/interfaces.rs",
+          "components/luci/browser/src/system/interfaces/editor.rs",
+          "components/luci/browser/src/system/interfaces/editor/vlans.rs"
         ],
         "api": [
-          "GET /cgi-bin/luci/admin/network/network"
+          "GET /cgi-bin/luci/admin/network/network",
+          "GET /cgi-bin/luci/admin/network/network?live=1",
+          "POST /cgi-bin/luci/admin/network/network"
         ]
       },
       "functional_test": {
         "status": "partial",
         "evidence": [
-          "docs/reviews/homelab/settings.md"
+          "docs/reviews/homelab/settings.md",
+          "docs/reviews/homelab/interfaces.md"
         ]
       },
       "visual_test": {
         "status": "failed",
         "evidence": [
-          "docs/reviews/homelab/settings.md"
+          "docs/reviews/homelab/settings.md",
+          "docs/reviews/homelab/interfaces.md"
         ]
       },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
+      "adaptation": "按实际接口并列运行状态、上游地址族与操作，窄屏网桥按 VLAN 和端口分组。保留设备、地址池和会话审核。",
+      "unresolved": "四组 WAN 首屏差分非零。尚未复测分权账号、真机触摸、链路启停或交换芯片的转发。"
     },
     {
       "luci_route": "admin/network/wireless",
@@ -1980,9 +1990,12 @@
       "baseline": "components/luci/src/apply.rs",
       "home_anchor": "settings/all",
       "operation": "stage, review, apply, rollback, confirm, revert, unchecked apply",
-      "status": "pending",
+      "status": "partial",
       "note": "No UI action bypasses review/rollback or replays an uncertain request.",
-      "evidence": []
+      "evidence": [
+        "docs/reviews/homelab/interfaces.md",
+        "tools/luci-homelab/transaction.py"
+      ]
     },
     {
       "id": "polling",

@@ -35,7 +35,7 @@ body[data-page]:has(#sections) {
   padding-left:calc(var(--rail) + var(--pane))
 }
 @media (min-width:768px) { body[data-page]:has(#sections) { background:var(--surface) } }
-body[data-page] [hidden] { display:none!important }
+body[data-page] [hidden],body[data-page] .cbi-value.hidden { display:none!important }
 :where(button,a,input,select,textarea,summary,[tabindex]):focus-visible { outline:2px solid var(--blue); outline-offset:2px }
 body a { color:var(--blue); text-decoration:none }
 body a:hover { color:var(--blue) }
@@ -76,7 +76,7 @@ body:has(#pause-notice) #refresh[data-style=inactive]::before,#pause-notice butt
 #pause-notice button::before { border-width:4px 0 4px 6px }
 #pause-notice button:hover { background:var(--hover) }
 body:has(#pause-notice:not([hidden])) #rail { top:calc(var(--top) + 33px) }
-#bar #indicators [data-indicator=uci-changes] { order:-1; color:var(--amber); cursor:pointer; background:color-mix(in srgb,currentColor 10%,transparent); border-radius:8px; font-size:12px; padding:5px 9px }
+#bar #indicators [data-indicator=uci-changes] { order:-1; width:auto; min-width:32px; gap:4px; white-space:nowrap; color:var(--amber); background:color-mix(in srgb,currentColor 10%,transparent); border-radius:8px; font-size:12px; padding:5px 9px; font-variant-numeric:tabular-nums }
 #rail { inset:var(--top) auto 0 0; width:var(--rail); align-items:center; flex-direction:column; padding:10px 0 12px; gap:4px; border-right:1px solid var(--line); z-index:76 }
 #rail a { position:relative; width:34px; height:34px; flex:none; color:var(--muted) }
 #rail a.settings { margin-top:auto }
@@ -270,6 +270,18 @@ body .alert-message.error { --tone:var(--red) }
 #modal_overlay .modal { box-sizing:border-box; color:var(--ink); background:var(--surface); border-radius:16px; padding:20px; margin:8vh auto 24px; border:1px solid var(--line); box-shadow:var(--depth); max-width:100%; min-width:0 }
 #modal_overlay .modal:not(.cbi-modal):not(.login) { max-width:min(740px,100%) }
 #modal_overlay .modal h4 { font-size:14px }
+#modal_overlay .modal.uci-dialog { width:min(680px,100%) }
+#modal_overlay .uci-dialog .cbi-section { padding:0; margin:0; border:0 }
+#modal_overlay .uci-change-legend { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:6px; margin-top:6px; color:var(--muted) }
+#modal_overlay .uci-change-legend-label { margin:0; font-size:12px }
+#modal_overlay .uci-change-legend-label > * { border-radius:4px }
+#modal_overlay .uci-change-list { white-space:pre-wrap; overflow-wrap:anywhere; min-width:0 }
+#modal_overlay .uci-change-list h5 { margin:14px 0 8px; font-size:12px }
+#modal_overlay .uci-dialog :is(ins,del,var) { color:var(--ink); font-size:12px; line-height:1.6 }
+#modal_overlay .uci-change-list :is(ins,del,var) { overflow:visible; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-all; text-overflow:clip }
+#modal_overlay .uci-change-list > :is(ins,del,var) { border-radius:6px; margin-bottom:4px; padding:4px 6px; border-color:var(--line) }
+#modal_overlay .uci-dialog .button-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin:0; border-top:1px solid var(--line); padding-top:14px }
+#modal_overlay .uci-dialog .button-row > * { margin:0 }
 #view[data-attended] { padding-bottom:24px; border-bottom:1px solid var(--line) }
 #view[data-attended] h2 { font-size:13px; margin:0 0 8px }
 #view[data-attended] p { margin:0; color:var(--muted) }
@@ -329,7 +341,8 @@ body.auth { padding:0; background:var(--mobile) }
   #modules[data-paired] a[aria-current] { color:var(--blue); background:var(--subtle) }
   #modules[data-paired] a::after { display:none }
   body:has(#modules[data-paired]) #maincontent { padding-top:16px }
-  #bar #indicators [data-indicator=uci-changes] { white-space:nowrap; max-width:27vw; overflow:hidden; text-overflow:ellipsis; font-size:11px }
+  #bar #indicators [data-indicator=uci-changes] { border-radius:99px; padding:0 5px; font-weight:600 }
+  #bar #indicators [data-indicator=uci-changes] span { display:none }
   #rail,#console-nav { left:50%; transform:translateX(-50%); top:auto; bottom:calc(14px + env(safe-area-inset-bottom)); width:min(370px,100% - 32px); height:58px; padding:5px 6px; border:1px solid var(--line); border-radius:30px; flex-direction:row; gap:0; background:color-mix(in srgb,var(--surface) 58%,transparent); box-shadow:0 12px 34px rgb(15 23 42 / .14),0 1px 3px rgb(15 23 42 / .05),inset 0 1px 1px rgb(255 255 255 / .9); backdrop-filter:blur(14px) saturate(1.8) }
   :root[data-darkmode=true] :is(#rail,#console-nav) { background:rgb(32 35 43 / .6); border-color:rgb(255 255 255 / .1); box-shadow:0 14px 36px rgb(0 0 0 / .48),inset 0 1px 1px rgb(255 255 255 / .2) }
   #rail { transition:width .26s cubic-bezier(.22,.85,.25,1),height .24s cubic-bezier(.22,.85,.25,1),padding .24s }
@@ -347,14 +360,14 @@ body.auth { padding:0; background:var(--mobile) }
   #bar:has(#settings-back) { display:grid; grid-template-columns:minmax(38px,1fr) minmax(0,max-content) minmax(max-content,1fr); padding:12px 16px; position:absolute; gap:6px; letter-spacing:-.104px }
   #bar #settings-back { justify-self:start }
   #bar:has(#settings-back) #indicators { justify-self:end; grid-column:3 }
-  #bar:has(#settings-back) #indicators [data-indicator=uci-changes] { max-width:min(18vw,76px) }
   #bar:has(#settings-back) #indicators #search { color:var(--ink) }
   #bar:has(#settings-back) #search svg { width:17px; height:17px }
   #bar #settings-back,#bar:has(#settings-back) #indicators { display:flex; flex:none; align-items:center; justify-content:center; min-width:38px; height:38px; border:1px solid var(--edge); background:color-mix(in srgb,var(--surface) 92%,transparent); border-radius:24px; color:var(--ink); margin:0 }
   :root[data-darkmode=true] #bar:has(#settings-back) :is(#settings-back,#indicators) { background:rgb(36 38 44 / .86); border-color:transparent }
   #bar:has(#settings-back) #reload { grid-column:2; min-width:0; max-width:none; border:none; height:44px; background:transparent; padding:0 }
   #bar #settings-title { display:block; width:100%; text-align:center; color:var(--ink) }
-  #reload #settings-title span { display:block; font:600 16px/1.42 var(--bodyfont); white-space:normal; max-height:45.44px; overflow-wrap:anywhere; letter-spacing:-.104px }
+  #reload #settings-title span { display:block; font:600 16px/1.42 var(--bodyfont); white-space:normal; max-height:45.44px; overflow-wrap:anywhere; word-break:normal; text-wrap:balance; letter-spacing:-.104px }
+  #bar:has([data-indicator=uci-changes]) #settings-title span { font-size:14px }
   #bar:has(#settings-back) #reload>:is(b,span),#reload #settings-title span+span,body:has(#sections:target) #reload #settings-title span:first-child,body:has(#sections:target) #settings-back { display:none }
   body:has(#sections:target) #reload #settings-title span+span { display:block }
   body:has(#sections:target) #bar #indicators { padding:0 }
@@ -394,9 +407,6 @@ body.auth { padding:0; background:var(--mobile) }
   body .table .tr>.td :is(.btn,.cbi-button) { white-space:nowrap }
   body .table .tr:has(>:nth-child(3))>.td { white-space:nowrap; max-width:none }
   body .table .tr>.td:only-child { white-space:normal }
-  #maincontent [data-interfaces] .table:has(.ifacebox) .tr:has(.ifacebox) { display:grid; width:100%; grid-template-columns:auto 1fr; align-items:center; border-bottom:1px solid var(--line) }
-  #maincontent [data-interfaces] .table .tr:has(.ifacebox)>.td { display:block; width:auto; min-width:0; white-space:normal; padding:8px 4px; border:0; font-size:11px; overflow-wrap:break-word }
-  #maincontent [data-interfaces] .tr:has(.ifacebox)>.td.cbi-section-actions { grid-column:1/-1; display:flex; gap:4px; justify-content:flex-end; flex-wrap:wrap }
   #maincontent .hl-traffic-card { margin-bottom:16px }
   body :is(.btn,.cbi-button,input.btn,button.btn,a.btn) { min-height:36px; padding:6px 10px; border-radius:10px; white-space:normal }
   body [data-software] .cbi-progressbar { margin-top:2.9em; flex-basis:100% }

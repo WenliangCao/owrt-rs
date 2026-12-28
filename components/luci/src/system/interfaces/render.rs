@@ -39,7 +39,7 @@ impl View<'_> {
     fn table(&self, out: &mut String) {
         let p = self.page;
         out.push_str(
-            r#"<table class="table cbi-section-table"><tbody class="tbody cbi-section-tbody">"#,
+            r#"<table class="table cbi-section-table" aria-labelledby="net-interface-title"><tbody class="tbody cbi-section-tbody">"#,
         );
         let networks = self.live.interfaces(&self.cfg.network);
         if networks.is_empty() {
@@ -205,7 +205,8 @@ impl View<'_> {
                 };
                 let _ = write!(
                     out,
-                    r##"<li class="{style}" data-tab="{name}"><a href="#">{}</a></li>"##,
+                    r##"<li class="{style}" data-tab="{name}"><a href="#" aria-current="{}">{}</a></li>"##,
+                    name == "interface",
                     p.t(title)
                 );
             }
@@ -224,7 +225,7 @@ impl View<'_> {
                 let title = p.t(title);
                 let _ = write!(
                     out,
-                    r#"<div id="cbi-network-{name}" class="cbi-section{table}" data-tab="{name}" data-tab-title="{title}"{active}><h3>{title}</h3>"#
+                    r#"<div id="cbi-network-{name}" class="cbi-section{table}" data-tab="{name}" data-tab-title="{title}"{active}><h3 id="net-{name}-title">{title}</h3>"#
                 );
                 match name {
                     "interface" => self.table(&mut out),

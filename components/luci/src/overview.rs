@@ -12,7 +12,7 @@ mod traffic;
 pub(crate) use ports::{zone_background, zone_style};
 pub(crate) mod upgrades;
 pub use leases::reserve;
-pub(crate) use network::{Snapshot as Network, natural};
+pub(crate) use network::{Snapshot as Network, natural, uplink_families};
 
 use crate::bus::{Call, string};
 use crate::page::{Page, escape};

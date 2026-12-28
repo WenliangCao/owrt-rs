@@ -123,6 +123,10 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
         ("graph.css", include_bytes!("../src/graph.css").as_slice()),
         ("radio.css", include_bytes!("../src/radio.css").as_slice()),
         (
+            "interfaces.css",
+            include_bytes!("../src/interfaces.css").as_slice(),
+        ),
+        (
             "operations.css",
             include_bytes!("../src/operations.css").as_slice(),
         ),
@@ -186,6 +190,7 @@ mod tests {
             "auto.css",
             "console.css",
             "graph.css",
+            "interfaces.css",
             "logs.css",
             "radio.css",
             "operations.css",
