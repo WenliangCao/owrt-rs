@@ -80,14 +80,14 @@ fn reveal_lease(doc: &Document, link: &Element, field: &HtmlInputElement) -> Res
         .ok_or(JsValue::NULL)?;
     let extra = link.get_attribute("title").unwrap_or_default();
     let Some(href) = current_lease(leases(doc)?, &label, &extra) else {
-        reset(doc, false)?;
+        reset(doc)?;
         update(doc, &field.value())?;
         return field.focus();
     };
     let row = get(doc, href.trim_start_matches('#'))?;
-    get(doc, "palette")?
-        .dyn_into::<HtmlDialogElement>()?
-        .close();
+    for id in ["palette", "console"] {
+        get(doc, id)?.dyn_into::<HtmlDialogElement>()?.close();
+    }
     // Focus disappears with this snapshot. A URL fragment would highlight a
     // different client when the next poll reuses the same numeric index.
     row.set_attribute("tabindex", "-1")?;
@@ -224,16 +224,14 @@ fn history(doc: &Document, first: Option<&str>) -> Result<(), JsValue> {
     }
 }
 
-pub(super) fn reset(doc: &Document, console: bool) -> Result<(), JsValue> {
-    if !console {
-        let _ = history(doc, None); // Search still works when storage is denied.
-        let group = get(doc, "find-clients")?;
-        clear_links(&group)?;
-        for item in leases(doc)?.take(SUGGESTIONS) {
-            draw(doc, &group, &item, "lease-symbol", None)?;
-        }
-        group.set_hidden(group.query_selector("a")?.is_none());
+pub(super) fn reset(doc: &Document) -> Result<(), JsValue> {
+    let _ = history(doc, None); // Search still works when storage is denied.
+    let group = get(doc, "find-clients")?;
+    clear_links(&group)?;
+    for item in leases(doc)?.take(SUGGESTIONS) {
+        draw(doc, &group, &item, "lease-symbol", None)?;
     }
+    group.set_hidden(group.query_selector("a")?.is_none());
     update(doc, "")
 }
 
@@ -383,24 +381,27 @@ pub(super) fn install(doc: &Document, field: &HtmlInputElement) -> Result<(), Js
             let _ = select(&owner, &link, false);
         }
     })?;
-    let owner = doc.clone();
-    let input = field.clone();
-    listen(get(doc, "results")?.as_ref(), "click", move |event| {
-        if let Some(link) = event
-            .target()
-            .and_then(|t| t.dyn_into::<Element>().ok())
-            .and_then(|t| t.closest("a").ok().flatten())
-            && let Some(href) = link.get_attribute("href")
-        {
-            if href.starts_with("#dhcpv") {
-                event.prevent_default();
-                event.stop_propagation();
-                let _ = reveal_lease(&owner, &link, &input);
-            } else if !href.starts_with('#') {
-                let _ = history(&owner, Some(&href));
+    for id in ["results", "console-groups"] {
+        let owner = doc.clone();
+        let input = field.clone();
+        listen(get(doc, id)?.as_ref(), "click", move |event| {
+            if let Some(link) = event
+                .target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+                .and_then(|t| t.closest("a").ok().flatten())
+                && let Some(href) = link.get_attribute("href")
+            {
+                if href.starts_with("#dhcpv") {
+                    event.prevent_default();
+                    event.stop_propagation();
+                    let _ = reveal_lease(&owner, &link, &input);
+                } else if !href.starts_with('#') {
+                    let _ = history(&owner, Some(&href));
+                }
             }
-        }
-    })
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

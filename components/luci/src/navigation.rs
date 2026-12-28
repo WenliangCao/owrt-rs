@@ -227,12 +227,30 @@ impl Page<'_> {
                 icon(i)
             );
             if i == 7 && settings {
-                let _ = write!(quick, r##"<a href="#sections">{}{label}</a>"##, icon(i));
-            } else if i != 8 {
-                let index = if i == 7 { "#sections" } else { "" };
                 let _ = write!(
                     quick,
-                    r#"<a href="{ROOT}/{}{index}">{}{label}</a>"#,
+                    r##"<a href="#sections" data-console="system">{}{label}</a>"##,
+                    icon(i)
+                );
+            } else if i != 8 {
+                let index = if i == 7 { "#sections" } else { "" };
+                let slot = match i {
+                    1 => "network",
+                    2 => "graphs",
+                    3 => "radio",
+                    5 => "access",
+                    _ => "system",
+                };
+                let hint = if url == "admin/network/network" {
+                    r#" data-landing="WAN / LAN""#.to_owned()
+                } else if matches!(i, 1..=3) {
+                    format!(r#" data-landing="{}""#, self.t(&items[0].1))
+                } else {
+                    String::new()
+                };
+                let _ = write!(
+                    quick,
+                    r#"<a href="{ROOT}/{}{index}" data-console="{slot}"{hint}>{}{label}</a>"#,
                     escape(url),
                     icon(i)
                 );
@@ -254,9 +272,14 @@ impl Page<'_> {
                         escape(url),
                         icon(drawing)
                     );
+                    let slot = if tab == "clients" {
+                        "access"
+                    } else {
+                        "topology"
+                    };
                     let _ = write!(
                         quick,
-                        r#"<a href="{ROOT}/{}?view=peers#{tab}">{}{name}</a>"#,
+                        r#"<a href="{ROOT}/{}?view=peers#{tab}" data-console="{slot}">{}{name}</a>"#,
                         escape(url),
                         icon(drawing)
                     );
@@ -324,9 +347,10 @@ impl Page<'_> {
                 palette.push_str(&link);
             }
         }
+        let expand = self.label("Expand navigation", "展开主导航");
         let _ = write!(
             rail,
-            r#"<button type="button" id="launcher" aria-label="{launcher}" aria-haspopup="dialog">{}</button></nav>"#,
+            r#"<button type="button" id="launcher" aria-label="{launcher}" aria-haspopup="dialog">{}</button><button type="button" id="expand-rail" aria-label="{expand}"></button></nav>"#,
             icon(11)
         );
         let popular = self.label("Common modules", "常用模块");
@@ -373,16 +397,25 @@ impl Page<'_> {
         };
         let glass = icon(9);
         let cross = icon(29);
+        let access = self.label("Security & control", "安全与管控");
+        let services = self.label("Services & system", "服务与系统");
+        let console_icon = icon(11);
         let _ = write!(
             out,
-            r#"{rail}<dialog id="palette" aria-label="{global}">
-        <form method="dialog"><strong id="console-title">{launcher}</strong><span id="find-icon">{glass}</span><button id="console-search" type="button" aria-label="{global}">{glass}</button>
+            r#"{rail}<dialog id="console" aria-labelledby="console-title">
+        <div id="console-body"><div id="console-head"><strong id="console-title">{launcher}</strong><button id="console-search" type="button" aria-label="{global}" aria-haspopup="dialog" autofocus>{glass}</button></div>
+        <div id="console-groups"><div id="console-grid"></div>
+        <section><h2>{access}</h2><div id="console-access"></div></section>
+        <section><h2>{services}</h2><div id="console-system"></div></section></div>{logout}</div>
+        <form method="dialog" id="console-nav" aria-label="{title}"><button aria-label="{close}" title="{close}">{console_icon}</button></form></dialog>
+        <dialog id="palette" aria-label="{global}">
+        <form method="dialog"><span id="find-icon">{glass}</span>
         <input id="find" type="text" inputmode="search" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="matches" autocomplete="off" spellcheck="false" placeholder="{placeholder}" aria-label="{search}" autofocus>
         <button type="button" id="find-clear" aria-label="{clear}" hidden>{cross}</button><button value="close" aria-label="{close}" id="close-palette"><span>ESC</span>{cross}</button></form>
         <div id="results"><section id="recent" hidden><h3>{history}<button type="button" id="forget">{}{forget}</button></h3></section>
         <section id="common"><h3>{popular}</h3>{quick}</section><section id="find-clients" hidden><h3>{leases}</h3></section>
         <div id="search-pages" hidden>{palette}<i id="page-symbol">{}</i><i id="lease-symbol">{}</i><i id="recent-symbol">{}</i></div><div id="matches" role="listbox" aria-label="{matches}" hidden><div role="group" aria-label="{pages}"><h3>{pages}</h3></div><div role="group" aria-label="{leases}"><h3>{leases}</h3></div></div>
-        <div id="no-results" role="status" hidden>{glass}<b data-text="{empty}"></b><span>{hints}</span></div></div>{logout}
+        <div id="no-results" role="status" hidden>{glass}<b data-text="{empty}"></b><span>{hints}</span></div></div>
         <small><span>{arrows}</span><span>{enter}</span><span>{esc}</span><span id="result-count" data-text="{count}" data-keys="{keys}">{keys}</span></small></dialog>
         <div id="bar">{back}<button id="reload" aria-label="{refresh}" title="{refresh}"><b>R</b><span>{host}</span>{heading}</button><nav id="modules"{paired}>{tabs}</nav><span id="host">{host}</span><div id="indicators"><button id="search" type="button" aria-label="{search}" aria-haspopup="dialog" title="{search} (⌘K / /)">{}</button>{}"#,
             icon(28),

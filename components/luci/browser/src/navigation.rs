@@ -1,4 +1,5 @@
 //! Browser-only preferences and local search over server-authorized links.
+mod mobile;
 mod search;
 
 use crate::listen;
@@ -231,36 +232,39 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             }
         })?;
     }
-    let panel = dialog.clone();
-    listen(&dialog, "click", move |e| {
-        // Anchor navigation within this document does not unload the dialog.
-        if let Some(t) = e.target().and_then(|n| n.dyn_into::<Element>().ok())
-            && (t.id() == "palette" || t.closest("a").ok().flatten().is_some())
-        {
-            panel.close();
-        }
-    })?;
+    let console = get("console")?.dyn_into::<HtmlDialogElement>()?;
+    mobile::install(doc, &console)?;
+    for surface in [&dialog, &console] {
+        let panel = surface.clone();
+        let parent = console.clone();
+        listen(surface, "click", move |e| {
+            let Some(t) = e.target().and_then(|n| n.dyn_into::<Element>().ok()) else {
+                return;
+            };
+            // A same-document target such as the settings directory must
+            // become interactive. Dismissing search alone returns to console.
+            if t.closest("a").ok().flatten().is_some() {
+                panel.close();
+                if parent.open() {
+                    parent.close();
+                }
+            } else if t.id() == "palette" {
+                panel.close();
+            }
+        })?;
+    }
     let owner = doc.clone();
-    let open = move |console: bool| {
-        if console {
-            let _ = dialog.set_attribute("data-console", "");
-        } else {
-            let _ = dialog.remove_attribute("data-console");
-        }
+    let open = move || {
         field.set_value("");
-        let _ = search::reset(&owner, console);
+        let _ = search::reset(&owner);
         if !dialog.open() {
             let _ = dialog.show_modal();
         }
-        if !console {
-            let _ = field.focus();
-        }
+        let _ = field.focus();
     };
-    for name in ["launcher", "search", "console-search"] {
+    for name in ["search", "console-search"] {
         let show = open.clone();
-        listen(get(name)?.as_ref(), "click", move |_| {
-            show(name == "launcher")
-        })?;
+        listen(get(name)?.as_ref(), "click", move |_| show())?;
     }
     let view = doc.clone();
     listen(doc, "keydown", move |ev| {
@@ -272,7 +276,7 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             || key.default_prevented()
             || view
                 .query_selector(
-                    "dialog[open],.modal-overlay-active,[data-peer-drawer]:not([hidden])",
+                    "dialog[open]:not(#console),.modal-overlay-active,[data-peer-drawer]:not([hidden])",
                 )
                 .ok()
                 .flatten()
@@ -297,7 +301,7 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             return;
         }
         key.prevent_default();
-        open(false);
+        open();
     })?;
     let window = doc.default_view().ok_or(JsValue::NULL)?;
     listen(get("reload")?.as_ref(), "click", move |_| {

@@ -318,6 +318,43 @@ fn navigation_renders_only_linkable_actions_and_exact_logout() {
 }
 
 #[test]
+fn console_uses_only_authorized_shortcuts_and_keeps_logout_out_of_search() {
+    let entries = menu_entries([
+        ("admin/status/overview", entry("Overview", Some("view"), 0)),
+        (
+            "admin/network/dns",
+            guarded(entry("Resolver & \"LAN\"", Some("view"), 1), "reader"),
+        ),
+        (
+            "admin/network/wireless",
+            guarded(entry("Radio", Some("view"), 2), "operator"),
+        ),
+        ("admin/logout", entry("Sign out", Some("function"), 3)),
+    ]);
+    let menu = crate::menu::fixture(&entries, Some(&reader_acl()));
+    with_page("en", "router", |page| {
+        let html = render(page, &menu, "admin/network/dns");
+        let (_, dialogs) = html.split_once(r#"<dialog id="console""#).unwrap();
+        let (console, search) = dialogs.split_once(r#"<dialog id="palette""#).unwrap();
+        assert!(console.contains(r#"id="sign-out" href="/cgi-bin/luci/admin/logout""#));
+        assert!(!search.contains("/admin/logout"));
+        assert!(
+            search.contains(
+                r#"data-console="network" data-landing="Resolver &amp; &quot;LAN&quot;""#
+            )
+        );
+        for slot in ["topology", "access", "system"] {
+            assert_eq!(
+                search.matches(&format!(r#"data-console="{slot}""#)).count(),
+                1
+            );
+        }
+        assert!(!html.contains(r#"data-console="radio""#));
+        assert!(!html.contains("/admin/network/wireless"));
+    });
+}
+
+#[test]
 fn mobile_pairs_require_both_authorized_pages() {
     with_page("en", "router", |page| {
         let acl = reader_acl();

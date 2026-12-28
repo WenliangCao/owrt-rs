@@ -56,7 +56,7 @@ body > footer a { color:inherit }
 #bar button:active,#rail :is(button,a):active,#palette button:active { transform:scale(.94) }
 #bar #reload { flex:0 0 var(--rail); height:100%; color:var(--ink-2) }
 #reload b,.mark { font:900 21px/1 var(--bodyfont); letter-spacing:-1px }
-#reload span,#rail #launcher { display:none }
+#reload span,#rail #launcher,#rail #expand-rail { display:none }
 #host { position:absolute; left:50%; transform:translateX(-50%); max-width:25vw; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:12px; color:var(--muted); pointer-events:none }
 #modules { display:flex; gap:22px; align-self:stretch; margin:0 16px; min-width:0; overflow-x:auto; scrollbar-width:none }
 #modules a { position:relative; flex:none; font-size:13px; padding-inline:2px; border-radius:0 }
@@ -106,13 +106,13 @@ body:has(#pause-notice:not([hidden])) #rail { top:calc(var(--top) + 33px) }
 :root[data-darkmode=true] #sections #filter-pages:not(:focus) { background:#181a1f; border-color:var(--line) }
 @media (max-height:540px) { #sections small { display:none } }
 #dhcp-leases tr:focus { scroll-margin-block:72px; outline:2px solid var(--blue); outline-offset:-2px; background:var(--selected) }
-body:has(#palette[open]) { overflow:hidden }
+body:has(#palette[open],#console[open]) { overflow:hidden }
 #palette { --selected:rgb(0 111 255 / .09); --btn:28px; --round:8px; --panel:12px; width:min(560px,100% - 24px); max-width:none; max-height:calc(100dvh - min(72px,9vh) - 24px); margin:min(72px,9vh) auto auto; padding:0; border-radius:16px; border:1px solid var(--edge); box-shadow:var(--depth); color:var(--ink); background:color-mix(in srgb,var(--surface) 95%,transparent); overflow:hidden; font:400 13px/1.42 var(--bodyfont); letter-spacing:-.104px }
 #palette[open] { display:flex; flex-direction:column }
 :root[data-darkmode=true] #palette { --selected:rgb(59 139 255 / .16); --edge:#2c2f38; --ink-2:#989ea8; --muted:#767c87; --depth:0 24px 64px rgb(0 0 0 / .45),0 2px 10px rgb(0 0 0 / .25) }
 #palette::backdrop,#modal_overlay { background:var(--veil); backdrop-filter:blur(4px) }
 :root[data-darkmode=true] #palette::backdrop { background:rgb(0 0 0 / .56) }
-#console-title,#palette #console-search,#sign-out,#close-palette svg,#results[data-searching] section { display:none }
+#close-palette svg,#results[data-searching] section { display:none }
 #palette form { flex:none; height:56px; display:flex; gap:12px; align-items:center; margin:0; padding:0 20px; color:var(--muted); border-bottom:1px solid var(--line) }
 #find-icon { display:flex }
 #find-icon svg { width:17px; height:17px }
@@ -160,6 +160,37 @@ body:has(#palette[open]) { overflow:hidden }
   #palette #close-palette { width:36px; height:36px; border-radius:10px; border-color:transparent; color:var(--ink-2) }
   #close-palette svg { display:block; width:16px; height:16px }
 }
+/* The console owns its own scroll area. Only open dialogs enter the layout. */
+#console,#console * { box-sizing:border-box }
+#console { position:fixed; inset:0; border:0; padding:0; margin:auto; width:min(100%,640px); max-width:none; height:100dvh; max-height:100%; color:var(--ink); background:var(--mobile); overflow:hidden; font:400 13px/1.42 var(--bodyfont); letter-spacing:-.104px }
+#console:not([open]) { display:none }
+#console-body { height:100%; overflow:auto; overscroll-behavior:contain; padding:calc(8px + env(safe-area-inset-top)) 16px calc(82px + env(safe-area-inset-bottom)); scroll-padding-bottom:calc(82px + env(safe-area-inset-bottom)) }
+#console-head { height:48px; display:flex; align-items:center; justify-content:center; position:relative; font-size:16px; margin-bottom:20px }
+#console-title { font-weight:600 }
+#console :is(a,button) { display:flex; align-items:center; margin:0; padding:0; color:inherit; background:none; border:0; box-shadow:none; cursor:pointer; text-decoration:none; text-shadow:none; letter-spacing:inherit }
+#console #console-search { position:absolute; top:7px; right:0; width:38px; height:38px; border-radius:50%; justify-content:center; border:1px solid var(--line); background:var(--surface) }
+#console-search svg { width:17px; height:17px }
+#console-groups { display:grid; gap:20px }
+#console-groups section { min-width:0; margin:0; padding:0 }
+#console-groups section:not(:has(a)),#console-grid:empty { display:none }
+#console-groups h2 { color:var(--muted); font:500 12px/1.42 var(--bodyfont); letter-spacing:.3px; padding:0 4px; margin:0 0 8px; border:0 }
+#console-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+#console-grid a,#console-groups section>div { background:var(--surface); border-radius:16px; border:1px solid var(--line); overflow:hidden }
+#console-groups a { gap:12px; padding:12px 16px; font:500 14px/1.42 var(--bodyfont); overflow-wrap:anywhere }
+#console-groups a:focus-visible { outline-offset:-3px }
+#console-groups a:active,#console button:active { background:var(--hover) }
+#console-groups svg { flex:none; width:32px; height:32px; border-radius:10px; padding:8px; background:var(--subtle); color:var(--ink-2) }
+#console-grid a { position:relative; flex-direction:column; align-items:flex-start; padding:16px; font-weight:600 }
+#console-grid svg { width:36px; height:36px; padding:9px }
+#console-grid a[data-landing]::after { content:attr(data-landing); position:absolute; top:25px; left:60px; right:16px; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--muted); font:500 12px/1.42 var(--bodyfont) }
+#console-groups section a+a { border-top:1px solid var(--line) }
+#console-groups section a::after { content:""; width:5px; height:5px; border:solid var(--muted); border-width:1px 1px 0 0; transform:rotate(45deg); margin:0 5px 0 auto }
+#console #sign-out { width:fit-content; min-height:34px; padding:0 14px; gap:6px; margin:6px auto 0; color:var(--red); background:var(--surface); border:1px solid var(--line); border-radius:20px; font-size:12px }
+#console-nav { display:flex; align-items:center; position:absolute; margin:0 }
+#console-nav :is(a,button) { flex:1; justify-content:center; height:46px; border-radius:26px; color:var(--ink-2) }
+#console-nav button { color:var(--blue); background:var(--subtle) }
+#console-nav svg { width:21px; height:21px }
+#console-nav span { display:none }
 /* Form controls, tables, segmented tabs and the shared transaction dialog. */
 body :is(h1,h2,h3,h4,h5,h6) { font-family:var(--bodyfont); color:var(--ink); line-height:1.5; font-weight:600; text-shadow:none }
 body h2 { font-size:16px; margin:0 0 16px }
@@ -299,13 +330,19 @@ body.auth { padding:0; background:var(--mobile) }
   #modules[data-paired] a::after { display:none }
   body:has(#modules[data-paired]) #maincontent { padding-top:16px }
   #bar #indicators [data-indicator=uci-changes] { white-space:nowrap; max-width:27vw; overflow:hidden; text-overflow:ellipsis; font-size:11px }
-  #rail { left:16px; right:16px; width:auto; top:auto; bottom:calc(14px + env(safe-area-inset-bottom)); height:58px; border:1px solid var(--line); border-radius:30px; flex-direction:row; padding:5px; gap:0; background:color-mix(in srgb,var(--surface) 88%,transparent); box-shadow:0 5px 18px var(--line); backdrop-filter:blur(16px) }
+  #rail,#console-nav { left:50%; transform:translateX(-50%); top:auto; bottom:calc(14px + env(safe-area-inset-bottom)); width:min(370px,100% - 32px); height:58px; padding:5px 6px; border:1px solid var(--line); border-radius:30px; flex-direction:row; gap:0; background:color-mix(in srgb,var(--surface) 58%,transparent); box-shadow:0 12px 34px rgb(15 23 42 / .14),0 1px 3px rgb(15 23 42 / .05),inset 0 1px 1px rgb(255 255 255 / .9); backdrop-filter:blur(14px) saturate(1.8) }
+  :root[data-darkmode=true] :is(#rail,#console-nav) { background:rgb(32 35 43 / .6); border-color:rgb(255 255 255 / .1); box-shadow:0 14px 36px rgb(0 0 0 / .48),inset 0 1px 1px rgb(255 255 255 / .2) }
+  #rail { transition:width .26s cubic-bezier(.22,.85,.25,1),height .24s cubic-bezier(.22,.85,.25,1),padding .24s }
+  body:has(:is(textarea,input:not([type=checkbox],[type=radio],[type=range],[type=file])):focus) #rail { visibility:hidden }
   body:has(#pause-notice:not([hidden])) #rail { top:auto }
   #pause-notice button { min-height:24px }
   #rail a,#rail a span,#rail a:nth-child(6)::before { display:none!important }
   #rail a.quick,#rail #launcher { display:flex!important; width:auto; flex:1; margin:0; border-radius:26px; height:46px; color:var(--ink-2) }
-  #rail a.quick[aria-current],#rail:has(a[aria-current]:not(.quick)) #launcher { color:var(--blue); background:var(--subtle) }
-  #rail svg { width:18px; height:18px }
+  #rail a.quick[aria-current],#rail:not(:has(a.quick[aria-current])) #launcher { color:var(--blue); background:var(--subtle) }
+  #rail svg { width:21px; height:21px }
+  #rail[data-collapsed] { width:52px; height:52px; padding:3px }
+  #rail[data-collapsed] a.quick,#rail[data-collapsed] #launcher { display:none!important }
+  #rail[data-collapsed] #expand-rail { display:flex; width:100%; height:44px; border-radius:50%; color:var(--blue) }
   body:has(#sections) { --top:68px }
   #bar:has(#settings-back) { display:grid; grid-template-columns:minmax(38px,1fr) minmax(0,max-content) minmax(max-content,1fr); padding:12px 16px; position:absolute; gap:6px; letter-spacing:-.104px }
   #bar #settings-back { justify-self:start }
@@ -340,19 +377,6 @@ body.auth { padding:0; background:var(--mobile) }
   #view .firmware-version button { height:36px }
   .firmware-release { display:block; max-width:17em }
   #modal_overlay .modal.attended { width:calc(100vw - 32px) }
-  #palette[data-console] { display:block; position:fixed; inset:0; width:100%; height:100dvh; max-width:100%; max-height:100%; margin:0; border:none; border-radius:0; background:var(--mobile); overflow:auto; padding:0 16px calc(24px + env(safe-area-inset-bottom)) }
-  #palette[data-console] form { padding:0; border:0; height:70px; justify-content:space-between }
-  #palette[data-console] #console-title { display:block; position:absolute; left:50%; transform:translateX(-50%); font-size:16px; color:var(--ink) }
-  #palette[data-console] #console-search,#palette[data-console] #close-palette { display:flex; width:38px; height:38px; background:var(--surface); border-radius:50%; border:1px solid var(--line); color:var(--ink) }
-  #palette[data-console] #console-search { order:1 }
-  #palette[data-console] #close-palette svg { display:block }
-  #palette[data-console] #close-palette span { display:none }
-  #palette[data-console] :is(#find,#find-icon),#palette[data-console] #results section:not(#common),#palette[data-console] #common h3 { display:none }
-  #palette[data-console] #results { max-height:none; padding:0; overflow:visible }
-  #palette[data-console] #common { display:grid; grid-template-columns:1fr 1fr; gap:12px }
-  #palette[data-console] #common a { display:flex; flex-direction:column; height:102px; border:1px solid var(--line); background:var(--surface); border-radius:16px; align-items:flex-start; justify-content:space-between; padding:14px; font-size:14px; font-weight:600 }
-  #palette[data-console] #common svg,#sign-out svg { padding:10px; width:36px; height:36px; background:var(--subtle); border-radius:13px }
-  #palette[data-console] #sign-out { display:flex; gap:12px; align-items:center; color:var(--red); padding:10px 16px; font-size:14px; margin-top:24px; background:var(--surface); border:1px solid var(--line); border-radius:16px }
   #rail [data-group="1"] { order:-1 }
   #rail [data-group="0"] { order:-2 }
   #maincontent { padding:16px }

@@ -1588,20 +1588,25 @@
     {
       "id": "console/main",
       "disposition": "ui_adaptation",
-      "adaptation": "Treat as a mobile navigation shell over real pages, with no unbacked console commands.",
-      "unresolved": "Responsive shell not implemented.",
+      "adaptation": "手机分组展示授权快捷入口，沿用原有搜索、设置目录和退出路径，不模拟演示服务或设备读数。",
+      "unresolved": "整屏差分未通过。尚未实测真机软键盘与触屏。",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "implemented",
+        "location": [
+          "components/luci/src/navigation.rs",
+          "components/luci/src/console.css",
+          "components/luci/browser/src/navigation/mobile.rs",
+          "components/luci/browser/src/navigation/search.rs"
+        ],
+        "api": ["LuCI authorized menu links", "#sections", "#maincontent", "dialog.showModal()"]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": ["docs/reviews/homelab/console.md", "docs/decisions/0122-luci-mobile-console.md"]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "failed",
+        "evidence": ["docs/reviews/homelab/console.md", "docs/reviews/homelab/console.json"]
       }
     },
     {
@@ -1940,6 +1945,7 @@
         "docs/reviews/homelab/search.md",
         "docs/decisions/0119-luci-search.md",
         "docs/reviews/homelab/profiles.md",
+        "docs/reviews/homelab/console.md",
         "tools/luci-homelab/test_routes.py"
       ]
     },

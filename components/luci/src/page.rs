@@ -293,7 +293,7 @@ impl Page<'_> {
         {
             out.push_str(&self.polling_notice());
         }
-        out.push_str(r#"<main id="maincontent">"#);
+        out.push_str(r#"<main id="maincontent" tabindex="-1">"#);
         if route.is_some() && root_password_unset() {
             self.warning(&mut out,"No password set!","There is no password set on this router. Please configure a root password to protect the web interface.","admin/system/admin","Go to password configuration...");
         }
