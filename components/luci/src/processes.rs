@@ -128,7 +128,7 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> Result<S
 
 fn render(page: &Page<'_>, token: &str, rows: &Json) -> String {
     let mut html = format!(
-        r#"<div id="view" data-process-token="{}" data-denied="{}" data-error="{}" data-timeout="{}" data-dismiss="{}"><h2>{}</h2><div class="cbi-map-descr">{}</div><div class="process-tools"><input type="search" id="process-filter" aria-label="{filter}" placeholder="{filter}" autocomplete="off" spellcheck="false" aria-controls="processes"><output for="process-filter" id="process-count"></output></div><div class="cbi-section"><table class="table" id="processes"><tr class="tr table-titles">"#,
+        r#"<div id="view" data-process-token="{}" data-denied="{}" data-error="{}" data-timeout="{}" data-dismiss="{}"><h2>{}</h2><div class="cbi-map-descr">{}</div><div class="process-tools"><input type="search" id="process-filter" class="table-filter" aria-label="{filter}" placeholder="{filter}" autocomplete="off" spellcheck="false" aria-controls="processes"><output for="process-filter" id="process-count"></output></div><div class="cbi-section view-card"><table class="table" id="processes"><tr class="tr table-titles">"#,
         escape(token),
         page.t("Permission denied"),
         page.t("Unknown error"),
@@ -149,7 +149,7 @@ fn render(page: &Page<'_>, token: &str, rows: &Json) -> String {
     }
     let _ = write!(
         html,
-        r#"<th class="th center nowrap cbi-section-actions" scope="col">{}</th></tr></table><p id="process-none" role="status" hidden>{}</p></div>"#,
+        r#"<th class="th center nowrap cbi-section-actions" scope="col">{}</th></tr></table><p id="process-none" class="empty-state" role="status" hidden>{}</p></div>"#,
         page.label("Actions", "操作"),
         page.label("No matching processes", "没有匹配的进程")
     );

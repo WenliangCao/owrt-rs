@@ -78,8 +78,7 @@
 #maincontent .route-tools .cbi-tabmenu { margin:0 }
 #maincontent .route-tools .cbi-tabmenu li { height:auto; margin:0 }
 #maincontent .route-tools .cbi-tabmenu li a { margin:0; flex:1; text-align:center }
-#maincontent #route-filter { margin:0; min-width:0; width:min(100%,288px); padding:6px 12px; line-height:18px; border:1px solid transparent; background:var(--subtle); border-radius:9px; box-sizing:border-box }
-#maincontent #route-filter:focus { border-color:var(--blue); background:var(--surface) }
+#maincontent #route-filter { width:min(100%,288px) }
 #maincontent #view[data-routing] .cbi-section { margin:0; border:none; padding:0; background:none }
 #view[data-routing] .cbi-section:not([data-tab-active=true]) { display:none }
 [data-routing] .gw-head { min-height:52px; font-variant-numeric:tabular-nums }
@@ -108,7 +107,6 @@ body:has([data-routing])>.cbi-tooltip { max-width:min(60vw,460px); white-space:p
   #maincontent .route-tools .cbi-tabmenu,#maincontent #route-filter { width:100% }
   #maincontent .route-tools .cbi-tabmenu li { min-width:0; flex:1 }
   #maincontent .route-tools .cbi-tabmenu li a { min-width:0; padding:8px; white-space:normal }
-  #maincontent #route-filter { font-size:16px; min-height:38px }
 }
 @container (max-width:860px) {
   #view[data-routing] :is(table,tbody) { display:block; width:100%; overflow:visible }

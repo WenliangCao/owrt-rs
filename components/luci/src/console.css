@@ -199,6 +199,7 @@ body h3,body h4 { font-size:13px; margin:0 0 12px }
 body :is(p,ul,ol,.cbi-section-descr,.cbi-map-descr,.cbi-value-description) { font-size:12px; line-height:1.6 }
 body :is(.cbi-section-descr,.cbi-map-descr,.cbi-value-description) { color:var(--muted) }
 #tabmenu { margin-bottom:16px }
+@media (min-width:768px) { #tabmenu[data-duplicate] { display:none } }
 :is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) { display:flex; flex-wrap:wrap; align-items:center; gap:2px; width:fit-content; max-width:100%; padding:2px; margin:0 0 16px; border:1px solid transparent; background:var(--subtle); border-radius:8px; box-sizing:border-box }
 :root[data-darkmode=true] :is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) { background:#181a1f; border-color:var(--line) }
 :is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) li { display:block; height:auto; max-width:100%; margin:0; padding:0; border:none; flex:none; background:none }
@@ -227,7 +228,7 @@ body .cbi-section-node { border-color:var(--line) }
 #view .cbi-map { margin:0; letter-spacing:-.008em }
 #view > h2,#view :is(.cbi-map,.cbi-section,.cbi-section-node) > :is(h2,h3) { padding:0; border:0; font:600 14px/1.42 var(--bodyfont); margin:0 0 12px; color:var(--ink) }
 #view .cbi-map-descr { margin:-4px 0 16px; overflow-wrap:anywhere }
-#view:is([data-reboot],[data-service=firewall]),#view.record-list > .cbi-section,
+#view:is([data-reboot],[data-service=firewall]),#view.record-list > .cbi-section,#view .view-card,
 #view :is(.cbi-map > .cbi-section,.cbi-map > [data-initialized] > .cbi-section,.cbi-map > .cbi-section-node,.nft-chain,[data-table]) {
   box-sizing:border-box; min-width:0; max-width:100%; margin:0 0 24px; padding:16px;
   border-radius:var(--panel); border:1px solid var(--line); background:var(--surface);
@@ -253,7 +254,10 @@ body .cbi-section-node { border-color:var(--line) }
 #view .nft-rules { table-layout:fixed; width:100%; margin:0 }
 #view .nft-rules .tr > .td { white-space:normal; overflow-wrap:anywhere; padding:8px 6px }
 #view .nft-rules :is(.nft-set,.nft-list,.nft-set-items,.nft-list-items) { max-width:min(100%,200px) }
-#view > em:only-child { display:block; text-align:center; color:var(--muted); padding:40px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--panel); font:500 13px/1.42 var(--bodyfont) }
+#view > em:only-child,#view .empty-state { display:block; margin:0; text-align:center; color:var(--muted); padding:40px 16px; font:500 13px/1.42 var(--bodyfont) }
+#view > em:only-child { background:var(--surface); border:1px solid var(--line); border-radius:var(--panel) }
+#view input.table-filter { min-width:0; max-width:100%; height:var(--control); margin:0; padding:0 10px; font-size:var(--field-size); background:var(--subtle); border:1px solid transparent; border-radius:var(--round) }
+#view input.table-filter:focus { border-color:var(--blue); background:var(--surface) }
 :is(#view,#modal_overlay) :is(.control-group,.add-item,.cbi-dynlist,.cbi-value-field,.cbi-value-field > div) { min-width:0; max-width:100%; box-sizing:border-box }
 :is(#view,#modal_overlay) :is(.control-group,.add-item) { align-items:center; gap:6px }
 :is(#view,#modal_overlay) :is(.control-group,.add-item) > :is(input,select,.cbi-dropdown) { min-width:0; flex:1 1 auto }
@@ -501,7 +505,7 @@ body.auth { padding:0; background:var(--mobile) }
   body .cbi-value .cbi-value-title { text-align:left; display:block; width:auto; margin:0 0 6px; padding:0 }
   body .cbi-value .cbi-value-field { margin:0; max-width:100% }
   :is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) li a { min-height:32px; padding-inline:8px }
-  #view .cbi-map > .cbi-section { margin-bottom:16px }
+  #view .cbi-map > .cbi-section,#view .view-card { margin-bottom:16px }
   #view .cbi-section > .cbi-section-node .cbi-value-field > div > :is(.control-group,input[type=text],select) { width:100% }
   body :is(.table,.cbi-section-node,.cbi-map,.cbi-section,.cbi-tabcontainer,.cbi-page-actions) { max-width:100% }
   body .table { display:block; overflow-x:auto; overflow-wrap:normal; scrollbar-width:thin }

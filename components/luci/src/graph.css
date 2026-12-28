@@ -8,13 +8,10 @@
 #view[data-graph] .green { --series: var(--green) }
 #view[data-graph] .red { --series: var(--red) }
 #view[data-graph] .amber { --series: var(--amber) }
-#view[data-graph] .cbi-section { padding: 0; border: 0; box-shadow: none; background: none }
-#view[data-graph] .cbi-tabmenu > li { max-width: none; height: auto }
-#view[data-graph] [data-tab-title]:not([data-tab-active=true]) { display: none }
+#view[data-graph] .cbi-map .cbi-section { padding: 0; border: 0; box-shadow: none; background: none }
 #view[data-graph] .cbi-tabmenu + :empty::after { content: attr(data-loading); display: block; text-align: center; padding: 32px 16px; font-size: 12px; color: var(--muted) }
 #view[data-graph] .cbi-map-descr { margin: 0 0 18px }
 #view[data-graph] h2 { margin: 0 0 4px }
-.rt-plot { min-width: 0; margin: 0 0 20px }
 .rt-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 10px }
 .rt-title h3 { font: 600 14px/1.42 var(--bodyfont); color: var(--ink); margin: 0 }
 .rt-title small { color: var(--muted); font-size: 11px }
@@ -41,7 +38,6 @@
 .rt-plot[data-state=loading] .rt-loading, .rt-plot[data-state=empty] .rt-empty { display: block }
 .rt-plot[data-state=error] .rt-error { display: block; background: var(--surface); color: var(--red); padding: 4px 8px; border-radius: 8px }
 .rt-plot[data-state=error] svg { opacity: .5 }
-.rt-no-device { text-align: center; padding: 32px 16px; color: var(--muted); border: 1px dashed var(--edge); border-radius: 12px }
 .rt-values { width: 100%; table-layout: fixed; margin: 12px 0 0; border-spacing: 0 }
 .rt-values td { border-top: 1px solid var(--line); padding: 10px 12px; font-size: 12px; color: var(--ink); vertical-align: top }
 .rt-values strong { color: var(--muted); font-weight: 500; margin-right: 8px }
@@ -54,7 +50,7 @@
 #view[data-graph=conntrack] .rt-plot[data-state=empty] .rt-values { display: none }
 #view[data-graph] #settings-row { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 12px }
 #settings-row .filter { min-width: 0; width: 252px }
-#settings-row #filter-connections { width: 100%; max-width: 100%; min-width: 0; color: var(--ink); background: var(--subtle); border: 1px solid var(--line); font-size: 12px; border-radius: 8px; padding: 5px 12px }
+#settings-row #filter-connections { width: 100% }
 #settings-row .toggle-lookups { flex: none }
 #connections .placeholder .td { display: table-cell; position: static; text-align: center; color: var(--muted); padding-block: 20px; width: auto; max-width: none; line-height: 1.5 }
 #connections .placeholder em { font-style: normal }
@@ -73,24 +69,17 @@ body:has(#flow-detail[open]) { overflow: hidden }
 #flow-detail dd { margin: 4px 0 0; font: 500 12px/1.42 var(--bodyfont) }
 #flow-detail :is(#flow-destination,#flow-packets) { color: var(--blue) }
 #flow-detail .flow-actions { align-items: center }
-#flow-detail button { box-sizing: border-box; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--blue); cursor: pointer; border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); padding: 0 12px; font: 500 12px/1.42 var(--bodyfont); border-radius: 8px }
-#flow-detail [data-close] { flex: 0 0 28px; padding: 0; color: var(--ink-2); background: var(--subtle); border: none }
+#flow-detail button { box-sizing: border-box; min-height: var(--control); display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--blue); cursor: pointer; border: 1px solid color-mix(in srgb,var(--blue) 28%,transparent); padding: 0 12px; font: 500 12px/1.42 var(--bodyfont); border-radius: var(--round) }
+#flow-detail [data-close] { flex: 0 0 var(--control); padding: 0; color: var(--ink-2); background: var(--subtle); border: none }
 #flow-detail button:hover { color: var(--blue); background: var(--selected) }
 #flow-detail button:active { transform: scale(.97) }
-@media (min-width: 768px) {
-  #tabmenu[data-duplicate] { display: none }
-}
 @media (max-width: 767px) {
-  #flow-detail button { min-height: 36px; border-radius: 10px }
-  #flow-detail [data-close] { flex-basis: 36px }
   #view[data-graph] { --plot-height: 144px }
   #view[data-graph=interface] { --plot-height: 88px }
   #maincontent:has([data-graph]) ul.tabs { box-sizing: border-box; width: 100%; padding: 4px; gap: 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface) }
   #maincontent:has([data-graph]) ul.tabs li { flex: 1; height: auto }
   #maincontent:has([data-graph]) ul.tabs li a { width: 100%; text-align: center; font-size: 13px; padding: 7px 4px; border-radius: 8px }
   #maincontent:has([data-graph]) ul.tabs li.active a { background: var(--subtle); color: var(--blue) }
-  #maincontent #view[data-graph] .cbi-section { padding: 0; border: none; background: none }
-  .rt-plot, #view[data-graph] .cbi-section-node:has(#connections) { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 16px; box-sizing: border-box }
   .rt-title h3 { font-size: 13px }
   .rt-title { justify-content: space-between }
   .rt-values td { text-align: right; padding: 10px 2px; font-size: 11px; overflow-wrap: anywhere }
@@ -99,7 +88,7 @@ body:has(#flow-detail[open]) { overflow: hidden }
   .rt-values tr:last-child td { padding-bottom: 0 }
   #view[data-graph] #settings-row { gap: 8px; flex-wrap: wrap }
   #settings-row .filter { flex: 1 1 150px }
-  #view[data-graph] .cbi-section-node:has(#connections) { padding: 0; overflow: hidden }
+  #view[data-graph] .cbi-section-node:has(#connections) { background: var(--surface); border: 1px solid var(--line); border-radius: var(--panel); overflow: hidden }
   #view #connections, #connections tbody { display: block; width: 100%; margin: 0; box-sizing: border-box }
   #connections .tr:not(.placeholder) { display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 12px 16px; border-bottom: 1px solid var(--line); gap: 3px 8px }
   #connections .tr:not(.placeholder) > .td { display: block; width: auto; max-width: 100%; min-width: 0; text-align: left; padding: 0; border: none; overflow-wrap: anywhere; white-space: normal; font-size: 11px; color: var(--muted) }

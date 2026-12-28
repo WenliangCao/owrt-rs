@@ -620,7 +620,7 @@ fn client_strip(page: &Page<'_>, leases: Option<&Leases>) -> String {
         } else {
             "Lease data unavailable"
         };
-        let _ = write!(out, r#"<p class="hl-empty-block">{}</p>"#, page.t(message));
+        let _ = write!(out, r#"<p class="empty-state">{}</p>"#, page.t(message));
     }
     out.push_str("</section>");
     out
@@ -700,7 +700,7 @@ fn insight_panels(
     if interfaces.is_empty() {
         let _ = write!(
             out,
-            r#"<p class="hl-empty-block">{}</p>"#,
+            r#"<p class="empty-state">{}</p>"#,
             page.label("No interfaces reported", "未上报接口")
         );
     } else {

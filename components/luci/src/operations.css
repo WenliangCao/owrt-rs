@@ -1,10 +1,9 @@
 /* Process snapshot and fixed diagnostic actions. Keep a single DOM at all widths. */
 #view:is([data-process-token],[data-diagnostics]) { font:13px/1.42 var(--bodyfont); letter-spacing:-.104px; color:var(--ink) }
-#maincontent #view h2 { padding:0; margin:0 0 4px; font:600 16px/1.42 var(--bodyfont); border:0; color:var(--ink) }
+#view > h2 { margin:0 0 4px }
 #view .cbi-map-descr { margin:0 0 20px; font-size:12px; color:var(--muted) }
 .process-tools { display:flex; gap:12px; align-items:center; margin-bottom:12px }
-#process-filter { width:min(100%,340px); min-width:0; padding:7px 12px; border-radius:10px; margin:0; line-height:18px; background:var(--subtle); border:1px solid transparent }
-#process-filter:focus { border-color:var(--blue); background:var(--surface) }
+#process-filter { width:min(100%,340px) }
 #process-count { margin-left:auto; flex:none; font:500 12px/1.42 var(--bodyfont); font-variant-numeric:tabular-nums; color:var(--muted) }
 #processes { width:100%; font-variant-numeric:tabular-nums; margin:0 }
 #processes .tr>:is(.th,.td) { text-align:left; padding:8px 12px; color:var(--ink-2); white-space:nowrap; width:1% }
@@ -15,18 +14,17 @@
 #processes .td:nth-child(3) { font:12px/1.55 ui-monospace,monospace; color:var(--ink) }
 #processes .tr>.cbi-section-actions { text-align:right; min-width:0 }
 #processes .cbi-section-actions>div { display:flex; justify-content:flex-end; gap:6px; margin:0 }
-#processes [data-signal] { font-size:12px; padding:4px 10px; border:1px solid var(--line); background:var(--surface); color:var(--ink-2); margin:0 }
+#processes [data-signal] { padding-inline:10px; border-color:var(--line); background:var(--surface); color:var(--ink-2); margin:0 }
 #processes [data-signal="9"] { color:var(--red) }
 #processes [data-signal]:not(:disabled):hover { background:var(--selected); color:var(--blue) }
 #processes [data-signal]:is([data-signal="9"],[data-signal="15"]):hover { background:color-mix(in srgb,var(--red) 9%,var(--surface)); color:var(--red) }
-#process-none { text-align:center; margin:0; padding:32px 8px; color:var(--muted) }
 #view[data-diagnostics] :is(.cbi-map,.table,tbody) { display:block; width:100%; max-width:none; margin:0; overflow:visible }
 #view[data-diagnostics] .tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:20px; background:none }
-#view[data-diagnostics] .tr>.td { display:grid; align-items:end; gap:12px; width:auto; min-width:0; max-width:100%; padding:16px; white-space:normal; border:1px solid var(--line); border-radius:14px; background:var(--surface); overflow:visible; box-sizing:border-box }
+#view[data-diagnostics] .tr>.td { display:grid; align-items:end; gap:12px; width:auto; min-width:0; max-width:100%; padding:16px; white-space:normal; border:1px solid var(--line); border-radius:var(--panel); background:var(--surface); overflow:visible; box-sizing:border-box }
 #view[data-diagnostics] label { display:block; width:auto; min-width:0; margin:0; font:600 13px/1.42 var(--bodyfont); color:var(--ink) }
-#view[data-diagnostics] input[type=text] { display:block; margin:10px 0 0; width:100%; min-width:0; min-height:34px; border-radius:9px; padding-inline:10px; font-weight:400 }
+#view[data-diagnostics] input[type=text] { display:block; margin:10px 0 0; width:100%; min-width:0; height:var(--control); font-size:var(--field-size); font-weight:400 }
 #view .diag-action { display:block; margin:0; min-width:0; justify-self:start }
-#view .diag-action>.cbi-button { min-height:32px; padding:6px 12px; border-radius:9px; margin:0; width:auto; min-width:0; white-space:nowrap; font-family:var(--bodyfont) }
+#view .diag-action>.cbi-button { min-height:var(--control); padding:0 12px; margin:0; width:auto; min-width:0; white-space:nowrap; font-family:var(--bodyfont) }
 #view .diag-action>.cbi-dropdown { padding-right:0; overflow:visible }
 #view .diag-action .open { margin-left:9px; padding:0 9px; display:inline-flex; align-items:center; min-height:20px; border-left:1px solid rgb(255 255 255/.34) }
 #view .diag-action .cbi-dropdown[open] { z-index:3 }
@@ -49,17 +47,14 @@
   #processes .tr>.th.cbi-section-actions { display:none }
   #processes .tr>.cbi-section-actions { width:100%; margin:6px 0 0 }
   #processes .cbi-section-actions>div { width:100%; margin:0; flex-wrap:wrap; justify-content:start }
-  #processes [data-signal] { min-height:34px; padding:4px 8px; border-radius:9px; flex:1 1 auto }
+  #processes [data-signal] { min-height:var(--control); padding-inline:8px; flex:1 1 auto }
 }
 @media (max-width:767px) {
   #view[data-diagnostics] .tr { grid-template-columns:minmax(0,1fr); gap:10px; margin-bottom:16px }
-  #view[data-diagnostics] .tr>.td { grid-template-columns:minmax(0,1fr) auto; gap:8px; padding:14px; border-radius:16px }
-  #view[data-diagnostics] input[type=text],#process-filter { min-height:36px; font-size:14px }
-  #view .diag-action>.cbi-button { min-height:36px }
+  #view[data-diagnostics] .tr>.td { grid-template-columns:minmax(0,1fr) auto; gap:8px; padding:14px }
   #command-output textarea { white-space:pre-wrap; overflow-wrap:anywhere; scroll-margin-bottom:88px }
   #processes [data-signal] { scroll-margin-bottom:88px }
-  #processes .th button { min-height:36px }
-  #maincontent #view .cbi-section { padding:14px 16px }
+  #processes .th button { min-height:var(--control) }
   #processes .tr:last-child { padding-bottom:0 }
   #view .cbi-map-descr { margin-bottom:16px }
 }

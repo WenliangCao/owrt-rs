@@ -1,5 +1,4 @@
-/* HomeLab overview presentation. Scoped to the overview so other LuCI pages
-   retain their Bootstrap layout and interactive controls. */
+/* Device summary, traffic chart and authorized clients on the overview. */
 .hl-page-title {
   position: absolute;
   width: 1px;
@@ -753,17 +752,6 @@ body:has(#pause-notice:not([hidden])) .hl-time-axis time {
   white-space: nowrap;
 }
 
-.hl-empty-block {
-  margin: 0;
-  padding: 16px 12px;
-  border: 1px dashed var(--line, #e3e7ef);
-  border-radius: 12px;
-  background: var(--subtle, #f2f4f7);
-  color: var(--muted, #6b7382);
-  font-size: 12px;
-  text-align: center;
-}
-
 .hl-insight-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -947,7 +935,7 @@ body:has(#pause-notice:not([hidden])) .hl-time-axis time {
   margin: 16px 0;
   padding: 14px 16px;
   border: 1px solid var(--line, #e3e7ef);
-  border-radius: 14px;
+  border-radius: var(--panel);
   background: var(--surface, #fff);
   scroll-margin-top: calc(var(--top, 44px) + 12px);
 }
@@ -1105,7 +1093,7 @@ body:has(#pause-notice:not([hidden])) .hl-time-axis time {
   .hl-traffic-card {
     padding: 16px;
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: var(--panel);
     background: var(--surface);
   }
   .hl-traffic-head {
@@ -1147,7 +1135,7 @@ body:has(#pause-notice:not([hidden])) .hl-time-axis time {
     margin-bottom: 12px;
     padding: 14px;
     border: 1px solid var(--line, #e3e7ef);
-    border-radius: 16px;
+    border-radius: var(--panel);
     background: var(--surface, #fff);
     box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
   }
@@ -1196,7 +1184,7 @@ body:has(#pause-notice:not([hidden])) .hl-time-axis time {
   .hl-panel {
     padding: 14px;
     border: 1px solid var(--line, #e3e7ef);
-    border-radius: 16px;
+    border-radius: var(--panel);
     background: var(--surface, #fff);
     box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
   }
@@ -1225,6 +1213,5 @@ body:has(#pause-notice:not([hidden])) .hl-time-axis time {
   .hl-dashboard-main > .cbi-section {
     margin: 12px 0;
     padding: 12px;
-    border-radius: 16px;
   }
 }

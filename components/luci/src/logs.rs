@@ -175,7 +175,7 @@ impl Log {
             r#"</details></aside>
 <div id="log-index" role="group" aria-label="{index}"><strong>{index}</strong><div id="log-ticks"></div></div>
 <div class="log-results"><div class="log-heading"><h2>{title}</h2><span id="log-range"></span><button id="scrollDownButton" class="cbi-button cbi-button-neutral">{}</button></div>
-<div id="log-empty" hidden>{}</div><div id="log-list"></div>
+<div id="log-empty" class="empty-state" hidden>{}</div><div id="log-list"></div>
 <textarea id="syslog" aria-label="{title}" readonly="readonly" wrap="off" rows="1" hidden></textarea>
 <div class="log-foot"><div class="log-pages"><button id="log-prev" type="button">{}</button><button id="log-next" type="button">{}</button></div><button id="scrollUpButton" class="cbi-button cbi-button-neutral">{}</button></div></div></div></div>"#,
             escape(tail),

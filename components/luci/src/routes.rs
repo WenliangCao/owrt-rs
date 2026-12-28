@@ -191,7 +191,7 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session, format: For
     let mut out = format!(
         r##"<div id="view" data-routing=""><h2>{}</h2><p class="cbi-map-descr">{}</p>
         <div class="route-tools"><ul class="cbi-tabmenu"><li class="cbi-tab" data-tab="ipv4routing"><a href="#" aria-current="true">{}</a></li><li class="cbi-tab-disabled" data-tab="ipv6routing"><a href="#" aria-current="false">{}</a></li></ul>
-        <input id="route-filter" type="search" aria-label="{hint}" placeholder="{hint}" autocomplete="off" spellcheck="false"></div><div data-initialized="true">"##,
+        <input id="route-filter" class="table-filter" type="search" aria-label="{hint}" placeholder="{hint}" autocomplete="off" spellcheck="false"></div><div data-initialized="true">"##,
         page.t("Routing"),
         page.t("The following rules are currently active on this system."),
         page.t("IPv4 Routing"),

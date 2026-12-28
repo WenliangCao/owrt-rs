@@ -67,7 +67,7 @@ impl Chart {
         let mirrored = matches!(self, Self::Bandwidth);
         let _ = write!(
             out,
-            r#"<section class="rt-plot" data-state="loading"><div class="rt-title"><h3>{title}</h3><small id="{scale}"></small></div><figure class="rt-graph"><svg width="100%" height="100%" role="img" aria-label="{title}" xmlns="http://www.w3.org/2000/svg"><svg class="rt-series" width="100%" height="100%" preserveAspectRatio="none">"#
+            r#"<section class="rt-plot view-card" data-state="loading"><div class="rt-title"><h3>{title}</h3><small id="{scale}"></small></div><figure class="rt-graph"><svg width="100%" height="100%" role="img" aria-label="{title}" xmlns="http://www.w3.org/2000/svg"><svg class="rt-series" width="100%" height="100%" preserveAspectRatio="none">"#
         );
         // The SVG paints TCP first, despite UDP being the first value and legend.
         let layers = self.lines();
@@ -137,7 +137,7 @@ impl Chart {
 fn controls(page: &Page<'_>, out: &mut String) {
     let _ = write!(
         out,
-        r#"<div id="settings-row"><span class="filter"><input id="filter-connections" type="text" aria-label="{4}" placeholder="192.168.1.15 / UDP 1.15 / :443" class="cbi-input-text"></span><button class="btn cbi-button cbi-button-apply toggle-lookups" data-enable="{0}" data-disable="{1}">{0}</button></div><div class="cbi-section-node"><table class="table" id="connections" data-sort-pairs data-packets="{2}" data-empty="{3}" data-error="{5}"><tbody><tr class="tr table-titles">"#,
+        r#"<div id="settings-row"><span class="filter"><input id="filter-connections" type="text" aria-label="{4}" placeholder="192.168.1.15 / UDP 1.15 / :443" class="cbi-input-text table-filter"></span><button class="btn cbi-button cbi-button-apply toggle-lookups" data-enable="{0}" data-disable="{1}">{0}</button></div><div class="cbi-section-node"><table class="table" id="connections" data-sort-pairs data-packets="{2}" data-empty="{3}" data-error="{5}"><tbody><tr class="tr table-titles">"#,
         page.t("Enable DNS lookups"),
         page.t("Disable DNS lookups"),
         page.t("Pkts."),
@@ -241,7 +241,7 @@ pub fn render(page: &Page<'_>, path: &str, bus: &mut impl Call, session: &Sessio
         } else {
             let _ = write!(
                 out,
-                r#"<p class="rt-no-device" role="status">{}</p>"#,
+                r#"<p class="rt-no-device view-card empty-state" role="status">{}</p>"#,
                 page.label("No interfaces available for monitoring", "没有可监控的接口")
             );
         }
