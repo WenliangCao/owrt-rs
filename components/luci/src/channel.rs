@@ -77,7 +77,7 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> String {
         .collect(),
     );
     format!(
-        r#"<div id="view" data-channel="{}" data-labels="{}"><div><div class="cbi-title-section"><h2 class="cbi-title-field">{}</h2><div class="cbi-title-buttons"><button class="cbi-button cbi-button-edit"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 8a6 6 0 1 1-1.4-3.85L14 5.5M14 1.5v4h-4"/></svg>{}</button></div></div><div id="channel-panels"><p role="status" aria-busy="true" data-unavailable="{}" data-empty="{}">{}</p></div></div></div>"#,
+        r#"<div id="view" data-channel="{}" data-labels="{}"><div class="view-card"><div class="cbi-title-section"><h2 class="cbi-title-field">{}</h2><div class="cbi-title-buttons"><button class="cbi-button cbi-button-edit"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 8a6 6 0 1 1-1.4-3.85L14 5.5M14 1.5v4h-4"/></svg>{}</button></div></div><div id="channel-panels"><p class="empty-state" role="status" aria-busy="true" data-unavailable="{}" data-empty="{}">{}</p></div></div></div>"#,
         escape(&radios(&config).to_compact()),
         escape(&labels.to_compact()),
         page.t("Channel Analysis"),

@@ -1,73 +1,50 @@
 /* The two authorized radio pages share navigation and measurement styles. */
 #view:is([data-wireless],[data-channel]) { font:13px/1.42 var(--bodyfont); letter-spacing:-.104px; color:var(--ink) }
-#radio-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:0 0 20px; border-bottom:1px solid var(--line); margin-bottom:24px }
+#radio-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) }
 #radio-metrics>div { min-width:0; overflow-wrap:anywhere; font-size:12px; color:var(--muted); padding:0 20px; border-left:1px solid var(--line) }
 #radio-metrics>div:first-child { padding-left:0; border:0 }
 #radio-metrics strong { display:block; margin:4px 0; font:600 16px/20px var(--bodyfont); color:var(--ink); font-variant-numeric:tabular-nums }
 #radio-metrics small { color:var(--muted); font:400 12px/1.42 var(--bodyfont) }
-#maincontent [data-wireless] h3,#maincontent [data-channel] h2 { color:var(--ink); font-size:13px; font-weight:600; line-height:1.42; margin:0 0 12px; padding:0; border:none }
-#view[data-wireless] .table { font-size:12px; line-height:1.42 }
-#cbi-wireless-wifi-device .td:first-child { width:16%; padding-inline-start:12px }
+#cbi-wireless-wifi-device .tr[data-sid] .td:first-child { width:16%; padding-inline-start:12px }
 #cbi-wireless-wifi-device .td > .center { text-align:left }
 #cbi-wireless-wifi-device .td [class*="badge"],#wifi_assoclist_table .ifacebadge { display:inline-flex; align-items:center; gap:6px; border:none; box-shadow:none; padding:4px 8px; color:var(--ink-2); background:var(--subtle); border-radius:7px; font-size:12px }
 #cbi-wireless-wifi-device img,#wifi_assoclist_table .ifacebadge img { width:16px; height:16px; object-fit:contain }
 #cbi-wireless-wifi-device em { font-style:normal; color:var(--muted); font-size:11px }
 #cbi-wireless-wifi-device big { font-size:13px }
 #cbi-wireless-wifi-device strong { font-weight:500 }
-#cbi-wireless-wifi-device .cbi-section-actions>div { display:flex; gap:6px; justify-content:flex-end }
-#cbi-wireless-wifi-device button { margin:0; border-radius:8px }
 #cbi-wireless-wifi-device [data-op=remove] { background:transparent; color:var(--red) }
-#maincontent [data-wireless] .placeholder td,.wireless-scan .placeholder td { text-align:center; padding:28px 0; color:var(--muted) }
-#maincontent [data-channel] .cbi-title-section { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 12px }
-#maincontent [data-channel] h2 { margin:0 }
-#maincontent [data-channel] .cbi-button-edit { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:28px; padding:0 12px; margin:0; color:var(--ink); background:var(--surface); border:1px solid var(--edge); border-radius:8px; font:500 12px/1 var(--bodyfont); letter-spacing:inherit }
-#maincontent [data-channel] .cbi-button-edit:hover { background:var(--hover) }
-#channel-panels [role=status] { font-size:12px; color:var(--muted); padding:32px 16px; text-align:center; border-block:1px solid var(--line); margin:0 }
 #modal_overlay .wireless-edit div[data-tab-active=false] { display:none }
-#modal_overlay [data-wireless-panel] { width:min(900px,100%); overflow-wrap:anywhere; max-height:none }
-#modal_overlay [data-wireless-panel] > :is(.button-row,.right) { position:sticky; bottom:0; z-index:5; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin:0; padding:12px 0; border-top:1px solid var(--line); background:var(--surface) }
 #modal_overlay [data-wireless-panel] [data-role] { border:0 }
-#modal_overlay [data-wireless-panel] :is(.cbi-value-field,.cbi-section-node,select,input) { min-width:0; max-width:100% }
 #station-filters { display:flex; align-items:center; gap:3px; flex-wrap:wrap; width:fit-content; max-width:100%; padding:3px; margin-bottom:12px; background:var(--subtle); border-radius:10px }
 #station-filters button { border:none; color:var(--ink-2); border-radius:7px; background:none; font:500 12px/1.5 var(--bodyfont); padding:6px 10px; margin:0; cursor:pointer; text-shadow:none; box-shadow:none }
 #station-filters button[aria-pressed=true] { color:var(--ink); background:var(--surface); box-shadow:0 1px 2px var(--line) }
 #station-filters button:hover { color:var(--blue) }
 #station-filters span { color:var(--muted); font-variant-numeric:tabular-nums }
-#station-empty { color:var(--muted); text-align:center; padding:16px }
-#channel-panels #channel_graph { background:var(--surface)!important; border-color:var(--line)!important; border-radius:12px; overflow:hidden; box-sizing:border-box }
-#channel-panels #channel_graph line { stroke:var(--muted)!important }
-#channel-panels #channel_graph text { text-shadow:none!important; fill:var(--ink-2)!important; font-family:var(--bodyfont)!important }
+.channel-graph { width:100%; height:400px; border:1px solid var(--line); border-radius:var(--panel); overflow:hidden; box-sizing:border-box }
+.channel-graph line { stroke:var(--muted)!important }
+.channel-graph text { text-shadow:none!important; fill:var(--ink-2)!important; font-family:var(--bodyfont)!important }
 @media (max-width:767px) {
-  #radio-metrics,#maincontent [data-wireless] .cbi-section,#maincontent [data-channel]>div { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); margin-bottom:16px }
   #radio-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 16px }
   #radio-metrics>div { border:none; padding:0 }
   #radio-metrics>div:nth-child(n+3) { padding-top:12px; border-top:1px solid var(--line) }
-  #maincontent [data-channel] .cbi-button-edit { height:36px; border-radius:10px }
-  #maincontent [data-channel] .cbi-title-section { margin-bottom:8px }
-  #channel-panels [role=status] { border-bottom:0 }
   #cbi-wireless-wifi-device :is(.table,tbody),#wifi_assoclist_table,#wifi_assoclist_table tbody { display:block; width:100%; overflow:visible }
-  #cbi-wireless-wifi-device .tr { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px 8px; padding:10px 0; border-top:1px solid var(--line) }
-  #cbi-wireless-wifi-device .tr>.td { display:block; padding:0; width:auto!important; max-width:100%; min-width:0; border:0; white-space:normal; overflow-wrap:anywhere }
+  #cbi-wireless-wifi-device .tr[data-sid] { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px 8px; padding:10px 0; border-top:1px solid var(--line) }
+  #cbi-wireless-wifi-device .tr[data-sid]>.td { display:block; padding:0; width:auto!important; max-width:100%; min-width:0; border:0; white-space:normal; overflow-wrap:anywhere }
   #cbi-wireless-wifi-device .td::before { display:none }
-  #cbi-wireless-wifi-device .td:first-child { grid-area:1/2; justify-self:end }
+  #cbi-wireless-wifi-device .tr[data-sid] .td:first-child { grid-area:1/2; justify-self:end }
   #cbi-wireless-wifi-device .td [class*="badge"] { font-size:11px; padding:3px 6px }
   #cbi-wireless-wifi-device .td:nth-child(2) { grid-area:1/1; font-size:13px; line-height:1.55 }
   #cbi-wireless-wifi-device .td .nowrap { white-space:normal }
   #cbi-wireless-wifi-device .cbi-section-actions { grid-column:1/-1 }
-  #cbi-wireless-wifi-device button { min-width:0; padding:0 12px; min-height:36px; border-radius:10px }
   #wifi_assoclist_table .tr { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; border-top:1px solid var(--line); padding-block:8px }
   #wifi_assoclist_table .tr>.td { display:block; width:auto; padding:2px 0; white-space:normal; border:0; overflow-wrap:anywhere }
   #wifi_assoclist_table .table-titles { display:flex; flex-wrap:wrap; gap:4px 10px }
   #wifi_assoclist_table .table-titles:not(:has([data-sortable-row])) { display:none }
   #wifi_assoclist_table .table-titles .th { padding:4px 0; border:0; white-space:normal }
-  #modal_overlay .modal[data-wireless-panel] { width:100%; max-width:100%!important; margin:12px auto; padding:16px }
   #modal_overlay .wireless-edit .cbi-section { margin-bottom:8px }
   #modal_overlay .wireless-edit .cbi-value { padding-block:8px }
   #modal_overlay .wireless-edit ul.cbi-tabmenu { margin-bottom:6px; flex-wrap:wrap; width:100%; gap:4px 2px }
   #modal_overlay .wireless-edit ul.cbi-tabmenu li a { padding:7px 5px }
-  #cbi-wireless-wifi-device .tr>.cbi-section-actions { min-width:0!important }
-  #cbi-wireless-wifi-device .cbi-section-actions>div { flex-wrap:wrap }
-  #cbi-wireless-wifi-device .cbi-section-actions button { flex:1 1 auto }
   #modal_overlay .wireless-scan tr[data-bss] { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; border-top:1px solid var(--line); padding:12px 0 }
   #modal_overlay .wireless-scan tr[data-bss]>.td { display:block; padding:0; min-width:0; width:auto; max-width:100%; white-space:normal; overflow-wrap:anywhere; border:0 }
   #modal_overlay .wireless-scan tr[data-bss]>.td:nth-child(2) { grid-area:1/1; font-weight:600 }
@@ -79,6 +56,5 @@
   #wifi_assoclist_table .tr>.td[data-title]::before { display:block; color:var(--muted); font-size:11px; content:attr(data-title); padding:0; width:auto; text-align:left }
   #wifi_assoclist_table .td .ifacebadge { white-space:normal; min-width:0; max-width:100%; box-sizing:border-box; overflow-wrap:anywhere }
   #wifi_assoclist_table .td .ifacebadge > span { min-width:0 }
-  #modal_overlay [data-wireless-panel] :is(input,select,button) { scroll-margin-bottom:72px }
   #modal_overlay .wireless-scan .table:has(.placeholder) .table-titles { display:none }
 }

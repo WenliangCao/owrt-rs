@@ -224,7 +224,7 @@ fn mount(
             );
             let _ = write!(
                 markup,
-                r#"<div data-tab="{tag}" data-tab-title="{title}"><br><div id="channel_graph" style="width:100%;height:400px;border:1px solid #000;background:#fff"><svg width="100%" height="100%" version="1.1" xmlns="http://www.w3.org/2000/svg"></svg></div><br><table class="table" data-sort-key="channel_{tag}"></table><br></div>"#
+                r#"<div data-tab="{tag}" data-tab-title="{title}"><br><div class="channel-graph"><svg width="100%" height="100%" version="1.1" xmlns="http://www.w3.org/2000/svg"></svg></div><br><table class="table" data-sort-key="channel_{tag}"></table><br></div>"#
             );
             plans.push((radio, band, channels));
         }
@@ -246,7 +246,7 @@ fn mount(
             if root.get_attribute("data-tab-active").as_deref() == Some("true") {
                 focus.set(i)
             }
-            let graph = find(&root, "#channel_graph")?.dyn_into::<HtmlElement>()?;
+            let graph = find(&root, ".channel-graph")?.dyn_into::<HtmlElement>()?;
             let grid = Grid::build(
                 band,
                 &channels,

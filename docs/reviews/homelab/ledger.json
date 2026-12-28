@@ -25,181 +25,16 @@
     {"luci_route": "admin/status/realtime/wireless", "home_anchors": ["hardware/radio", "clients/list"], "disposition": "shared", "baseline_source": "components/luci/src/graph.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/graph.rs", "components/luci/src/graph.css", "components/luci/browser/src/graph.rs", "components/luci/browser/src/graph/display.rs", "components/luci/browser/src/graph/window.rs", "components/luci/src/overview/devices.rs", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/status/realtime/wireless", "luci.getRealtimeStats(wireless)", "luci.getFeatures", "luci-rpc.getWirelessDevices", "uci.get(wireless)"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/graphs.md", "docs/decisions/0113-luci-graph-presentation.md", "无 PHY 时两种视口只显示没有可监控的接口。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "有接口时信号和速率使用同一组采样，无接口时使用共享空状态。", "unresolved": "无可监控的无线接口，实际信号、噪声和速率未验证。", "batch": 4},
     {"luci_route": "admin/status/realtime/connections", "home_anchors": ["proxy/flows", "timeline/main"], "disposition": "shared", "baseline_source": "components/luci/src/graph.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/graph.rs", "components/luci/src/graph.css", "components/luci/browser/src/graph.rs", "components/luci/browser/src/graph/display.rs", "components/luci/browser/src/graph/window.rs", "components/luci/browser/src/graph/connections.rs", "components/luci/browser/src/graph/connections/flow.rs", "components/luci/browser/src/graph/connections/detail.rs", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/status/realtime/connections", "luci.getRealtimeStats(conntrack)", "luci.getConntrackList", "file.read(/etc/services)", "luci-rpc.getDHCPLeases", "network.rrdns.lookup", "luci-rpc.getHostHints", "luci-rpc.getNetworkDevices"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/graphs.md", "docs/decisions/0113-luci-graph-presentation.md", "docs/decisions/0114-luci-flow-detail.md", "图表与连接表均显示无可用信息，保留搜索和 DNS 查询入口。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用协议统计、表格筛选、按需解析与连接详情。", "unresolved": "客机无跟踪记录，未实测非空连接详情和解析。", "batch": 4},
     {"luci_route": "admin/status/routes", "home_anchors": ["settings/wan", "hardware/ports"], "disposition": "recompose", "baseline_source": "components/luci/src/routes.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/routes.rs", "components/luci/src/routes/fields.rs", "components/luci/src/settings.css", "components/luci/browser/src/routes.rs", "components/luci/browser/src/tabs.rs", "components/luci/browser/src/sort.rs", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/status/routes"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "docs/reviews/homelab/routing.md", "手机筛选 uplink2 命中 2/3 条 IPv4 路由，清空查询切换 IPv6 再返回后 1、3、3 三组计数全部恢复。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "按地址族展示授权快照并保留 BusyBox 文本解析和排序。", "unresolved": "", "batch": 4},
-    {
-      "luci_route": "admin/status/routesj",
-      "home_anchors": [
-        "settings/wan",
-        "hardware/ports"
-      ],
-      "disposition": "recompose",
-      "baseline_source": "components/luci/src/routes.rs",
-      "new_implementation": {
-        "status": "implemented",
-        "location": [
-          "components/luci/src/routes.rs",
-          "components/luci/src/routes/fields.rs",
-          "components/luci/src/settings.css",
-          "components/luci/browser/src/routes.rs",
-          "components/luci/browser/src/tabs.rs",
-          "components/luci/browser/src/sort.rs"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/status/routesj"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/routing.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/routing.md"
-        ]
-      },
-      "adaptation": "按地址族分组，筛选当前授权快照，手机逐字段显示。JSON 邻居和规则保留提示并支持键盘或点击查看原文。",
-      "unresolved": "在签名 ip-tiny 客机验证，未复测 ip-full。本轮未复测分权账号、物理路由器或真机触控。参考站无同页。"
-    },
+    {"luci_route": "admin/status/routesj", "home_anchors": ["settings/wan", "hardware/ports"], "disposition": "recompose", "baseline_source": "components/luci/src/routes.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/routes.rs", "components/luci/src/routes/fields.rs", "components/luci/src/settings.css", "components/luci/browser/src/routes.rs", "components/luci/browser/src/tabs.rs", "components/luci/browser/src/sort.rs", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/status/routesj"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/routing.md", "签名 ip-tiny 返回 1 个邻居、11 条 IPv4 路由及 3 条规则，筛选 uplink2 剩 5 条路由，实测地址族和 JSON 详情。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "按地址族分组，筛选当前授权快照，手机逐字段显示。JSON 邻居和规则保留提示并支持键盘或点击查看原文。", "unresolved": "未复测 ip-full。", "batch": 5},
     {"luci_route": "admin/status/processes", "home_anchors": ["settings/system"], "disposition": "recompose", "baseline_source": "components/luci/src/processes.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/processes.rs", "components/luci/browser/src/processes.rs", "components/luci/browser/src/sort.rs", "components/luci/src/operations.css", "components/luci/src/navigation.rs", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/status/processes", "POST /cgi-bin/luci/admin/status/processes", "luci.getProcessList", "file.exec(/bin/kill)"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/operations.md", "docs/reviews/homelab/operations.json", "docs/decisions/0121-luci-operations.md", "手机 PID 升降序有效，筛选 init 从 58 行变为 2 行，清空恢复 58 行，各行有三个动作。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "进程表与路由表共用筛选框，窄屏保留命令、指标及信号操作。", "unresolved": "未向运行中的客机进程发送信号。", "batch": 4},
     {"luci_route": "admin/status/logs/syslog", "home_anchors": ["timeline/main", "settings/system"], "disposition": "recompose", "baseline_source": "components/luci/src/logs.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/logs.rs", "components/luci/browser/src/logs.rs", "components/luci/browser/src/logs/timeline.rs", "components/luci/src/logs.css", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/status/logs/syslog", "POST /cgi-bin/luci/admin/status/logs/syslog source=ring", "POST /cgi-bin/luci/admin/status/logs/syslog source=file"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/logs.md", "docs/decisions/0115-luci-log-timeline.md", "logd 未启动时显示读取失败。从启动项启动该服务后两端均读到 197 条事件，桌面切换原文再返回 20 条首屏列表。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "在授权的文件或日志环上展示时间线和原文，筛选区共用输入控件。", "unresolved": "本轮未切换日志文件来源。", "batch": 4},
     {"luci_route": "admin/status/logs/dmesg", "home_anchors": ["timeline/main", "settings/system"], "disposition": "recompose", "baseline_source": "components/luci/src/logs.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/logs.rs", "components/luci/browser/src/logs.rs", "components/luci/browser/src/logs/timeline.rs", "components/luci/src/logs.css", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/status/logs/dmesg", "POST /cgi-bin/luci/admin/status/logs/dmesg source=kernel"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/logs.md", "docs/decisions/0115-luci-log-timeline.md", "读取 197 条内核事件，手机切换原文并返回当前页，显示 19 条。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "内核日志保留启动秒数、级别、时间窗口及原文。", "unresolved": "", "batch": 4},
-    {
-      "luci_route": "admin/status/channel_analysis",
-      "home_anchors": [
-        "hardware/radio"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/channel.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/channel.rs",
-          "components/luci/browser/src/channel.rs",
-          "components/luci/src/radio.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/status/channel_analysis",
-          "POST /cgi-bin/luci/admin/ubus",
-          "iwinfo.freqlist",
-          "iwinfo.scan",
-          "iwinfo.info"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/radio.md",
-          "docs/decisions/0120-luci-radio.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/radio.md",
-          "docs/decisions/0120-luci-radio.md"
-        ]
-      },
-      "adaptation": "仅从授权的频率列表创建页签。没有可用频点时提供重新读取入口。",
-      "unresolved": "离线客机仅覆盖空态与重新读取。真实频谱、扫描和多频段切换仍待实测。"
-    },
+    {"luci_route": "admin/status/channel_analysis", "home_anchors": ["hardware/radio"], "disposition": "shared", "baseline_source": "components/luci/src/channel.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/channel.rs", "components/luci/browser/src/channel.rs", "components/luci/src/radio.css", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/status/channel_analysis", "POST /cgi-bin/luci/admin/ubus", "iwinfo.freqlist", "iwinfo.scan", "iwinfo.info"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/radio.md", "docs/decisions/0120-luci-radio.md", "无射频状态能结束读取和重新扫描。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "仅从授权的频率列表创建页签。没有可用频点时提供重新读取入口。", "unresolved": "离线客机未提供真实频谱或扫描结果。", "batch": 5},
     {"luci_route": "admin/status/nftables", "home_anchors": ["policy/zones", "policy/unified"], "disposition": "recompose", "baseline_source": "components/luci/src/firewall.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/firewall.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/firewall.rs", "components/luci/browser/src/firewall/table.rs"], "api": ["GET /cgi-bin/luci/admin/status/nftables", "POST /cgi-bin/luci/admin/status/nftables"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/settings.md", "客机读取 nftables 后显示未加载规则集。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "规则链用共享卡片，内核无规则时显示原始空状态。", "unresolved": "客机无活动规则，未验证真实链跳转。", "batch": 3},
     {"luci_route": "admin/status/iptables", "home_anchors": ["policy/zones", "policy/unified"], "disposition": "legacy_recompose", "baseline_source": "components/luci/src/firewall/legacy.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/firewall/legacy.rs", "components/luci/src/console.css", "components/luci/browser/src/firewall/legacy.rs"], "api": ["GET /cgi-bin/luci/admin/status/iptables", "POST /cgi-bin/luci/admin/status/iptables"]}, "functional_test": {"status": "partial", "evidence": ["目标路径与基线均为 404。"]}, "visual_test": {"status": "not_applicable", "evidence": ["客机依赖未满足，分派与基线同为 404。"]}, "adaptation": "两个旧表入口共用操作栏、表格与轮询。", "unresolved": "独立入口要求无 nft 且有 iptables。此 ROM 只带 nft。", "batch": 3},
     {"luci_route": "admin/status/nftables/iptables", "home_anchors": ["policy/zones", "policy/unified"], "disposition": "legacy_recompose", "baseline_source": "components/luci/src/firewall/legacy.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/firewall/legacy.rs", "components/luci/src/console.css", "components/luci/browser/src/firewall/legacy.rs"], "api": ["GET /cgi-bin/luci/admin/status/nftables/iptables", "POST /cgi-bin/luci/admin/status/nftables/iptables"]}, "functional_test": {"status": "partial", "evidence": ["四个操作可见，空链和原始计数切换更新按钮文案。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "多行操作栏保留显示切换、复位和重启的独立权限。", "unresolved": "缺少 iptables 和 ip6tables，维持原有收集提示，未归零或重启防火墙。", "batch": 3},
-    {
-      "luci_route": "admin/network/network",
-      "home_anchors": [
-        "settings/wan",
-        "settings/lan",
-        "hardware/ports",
-        "clients/list"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system/interfaces.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system/interfaces.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css",
-          "components/luci/src/system/interfaces/render.rs",
-          "components/luci/src/system/interfaces/display.rs",
-          "components/luci/src/interfaces.css",
-          "components/luci/browser/src/system/interfaces.rs",
-          "components/luci/browser/src/system/interfaces/editor.rs",
-          "components/luci/browser/src/system/interfaces/editor/vlans.rs"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/network/network",
-          "GET /cgi-bin/luci/admin/network/network?live=1",
-          "POST /cgi-bin/luci/admin/network/network"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md",
-          "docs/reviews/homelab/interfaces.md"
-        ]
-      },
-      "visual_test": {
-        "status": "failed",
-        "evidence": [
-          "docs/reviews/homelab/settings.md",
-          "docs/reviews/homelab/interfaces.md"
-        ]
-      },
-      "adaptation": "按实际接口并列运行状态、上游地址族与操作，窄屏网桥按 VLAN 和端口分组。保留设备、地址池和会话审核。",
-      "unresolved": "四组 WAN 首屏差分非零。尚未复测分权账号、真机触摸、链路启停或交换芯片的转发。"
-    },
-    {
-      "luci_route": "admin/network/wireless",
-      "home_anchors": [
-        "hardware/radio",
-        "clients/list"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system/wireless.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system/wireless.rs",
-          "components/luci/src/system/wireless/summary.rs",
-          "components/luci/src/system/wireless/stations.rs",
-          "components/luci/src/system/wireless/render.rs",
-          "components/luci/browser/src/system/wireless.rs",
-          "components/luci/browser/src/system/wireless/scan.rs",
-          "components/luci/browser/src/changes.rs",
-          "components/luci/src/radio.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/network/wireless",
-          "GET /cgi-bin/luci/admin/network/wireless?live=1",
-          "POST /cgi-bin/luci/admin/network/wireless",
-          "luci-rpc.getWirelessDevices",
-          "iwinfo.assoclist",
-          "iwinfo.scan"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/radio.md",
-          "docs/decisions/0120-luci-radio.md"
-        ]
-      },
-      "visual_test": {
-        "status": "failed",
-        "evidence": [
-          "docs/reviews/homelab/radio.md",
-          "docs/decisions/0120-luci-radio.md"
-        ]
-      },
-      "adaptation": "使用板载 MT7981 的实际观测，不依赖外部 AP。未采集时不显示虚构的速率或弱信号数。",
-      "unresolved": "无线首页全屏差分非零。尚无实机活跃终端筛选、加入与断开证据。"
-    },
+    {"luci_route": "admin/network/network", "home_anchors": ["settings/wan", "settings/lan", "hardware/ports", "clients/list"], "disposition": "shared", "baseline_source": "components/luci/src/system/interfaces.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/interfaces.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/src/system/interfaces/render.rs", "components/luci/src/system/interfaces/display.rs", "components/luci/src/interfaces.css", "components/luci/browser/src/system/interfaces.rs", "components/luci/browser/src/system/interfaces/editor.rs", "components/luci/browser/src/system/interfaces/editor/vlans.rs"], "api": ["GET /cgi-bin/luci/admin/network/network", "GET /cgi-bin/luci/admin/network/network?live=1", "POST /cgi-bin/luci/admin/network/network"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/settings.md", "docs/reviews/homelab/interfaces.md", "实测全局 ULA 前缀暂存、审核、撤销，刷新读回初值。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "按实际接口并列运行状态、上游地址族与操作，窄屏网桥按 VLAN 和端口分组。保留设备、地址池和会话审核。", "unresolved": "未验证应用到内核、接口启停或物理转发。", "batch": 5},
+    {"luci_route": "admin/network/wireless", "home_anchors": ["hardware/radio", "clients/list"], "disposition": "shared", "baseline_source": "components/luci/src/system/wireless.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/wireless.rs", "components/luci/src/system/wireless/summary.rs", "components/luci/src/system/wireless/stations.rs", "components/luci/src/system/wireless/render.rs", "components/luci/browser/src/system/wireless.rs", "components/luci/browser/src/system/wireless/scan.rs", "components/luci/browser/src/changes.rs", "components/luci/src/radio.css", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/network/wireless", "GET /cgi-bin/luci/admin/network/wireless?live=1", "POST /cgi-bin/luci/admin/network/wireless", "luci-rpc.getWirelessDevices", "iwinfo.assoclist", "iwinfo.scan"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/radio.md", "docs/decisions/0120-luci-radio.md", "在已禁用接口修改 SSID，审核名称和默认密度，撤销后读回原名。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "使用板载 MT7981 的实际观测，不依赖外部 AP。未采集时不显示虚构的速率或弱信号数。", "unresolved": "尚未验证启用、加入和断开。", "batch": 5},
     {"luci_route": "admin/network/dhcp", "home_anchors": ["settings/lan", "clients/list"], "disposition": "shared", "baseline_source": "components/luci/src/system/dhcp.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/dhcp.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/src/instances.css", "components/luci/browser/src/system/dhcp/ledger.rs"], "api": ["GET /cgi-bin/luci/admin/network/dhcp", "POST /cgi-bin/luci/admin/network/dhcp"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "租约上限暂存为 151，审核、撤销并读回。客机缺 LAN 地址，静态地址提交按原校验拒绝。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "按实际租约、保留项和接口前缀显示，缺地址池时不臆测范围。", "unresolved": "实际 LAN 子网内静态地址写入需要有地址的接口。", "batch": 1},
     {"luci_route": "admin/network/dns", "home_anchors": ["settings/dns"], "disposition": "shared", "baseline_source": "components/luci/src/system/dns.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/dns.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/src/instances.css", "components/luci/browser/src/system/instances.rs"], "api": ["GET /cgi-bin/luci/admin/network/dns", "POST /cgi-bin/luci/admin/network/dns"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "本地域名暂存、审核并恢复原值。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用 dnsmasq 的实例、分组和记录校验。", "unresolved": "", "batch": 1},
     {"luci_route": "admin/network/routes", "home_anchors": ["settings/wan"], "disposition": "recompose", "baseline_source": "components/luci/src/system/routing.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/routing.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/src/system/routing/render.rs"], "api": ["GET /cgi-bin/luci/admin/network/routes", "POST /cgi-bin/luci/admin/network/routes"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "暂存 LAN 静态路由，审核目标网段，撤销后复查列表。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "路由与规则共用页签、排序表格和编辑弹窗。", "unresolved": "", "batch": 2},
@@ -210,130 +45,15 @@
     {"luci_route": "admin/network/firewall/snats", "home_anchors": ["policy/unified"], "disposition": "shared", "baseline_source": "components/luci/src/system/fw.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/fw.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/network/firewall/snats", "POST /cgi-bin/luci/admin/network/firewall/snats"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "手机从客机接口选择重写地址，暂存、审核、撤销并读回空表。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "源地址重写沿用区域与地址选择器。", "unresolved": "", "batch": 2},
     {"luci_route": "admin/network/firewall/ipsets", "home_anchors": ["policy/unified"], "disposition": "shared", "baseline_source": "components/luci/src/system/ipset.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/ipset.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/src/system/ipset/render.rs"], "api": ["GET /cgi-bin/luci/admin/network/firewall/ipsets", "POST /cgi-bin/luci/admin/network/firewall/ipsets"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "暂存 src_ip 集合，核对表格、审核、撤销并读回空表。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "地址集合与动态匹配列表使用共享表格和弹窗。", "unresolved": "", "batch": 2},
     {"luci_route": "admin/network/firewall/custom", "home_anchors": ["policy/unified", "settings/firewall"], "disposition": "recompose", "baseline_source": "components/luci/src/services.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/services.rs", "components/luci/src/console.css", "components/luci/src/services/render.rs"], "api": ["GET /cgi-bin/luci/admin/network/firewall/custom", "POST /cgi-bin/luci/admin/network/firewall/custom"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/profiles.md", "docs/decisions/0089-luci-custom.md", "直达返回 200，分派、菜单和操作与原区域页一致。"]}, "visual_test": {"status": "partial", "evidence": ["四种首屏均为原有区域页回退"]}, "adaptation": "固定文件编辑器沿用服务页表单，无 fw3 时保留父别名。", "unresolved": "缺少 fw3，仅验证回退。未显示独立的自定义规则编辑器，未写文件。", "batch": 2},
-    {
-      "luci_route": "admin/network/diagnostics",
-      "home_anchors": [
-        "console/main",
-        "settings/system"
-      ],
-      "disposition": "recompose",
-      "baseline_source": "components/luci/src/diagnostics.rs",
-      "new_implementation": {
-        "status": "implemented",
-        "location": [
-          "components/luci/src/diagnostics.rs",
-          "components/luci/browser/src/diagnostics.rs",
-          "components/luci/src/direct.rs",
-          "components/luci/src/operations.css",
-          "components/luci/src/navigation.rs"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/network/diagnostics",
-          "POST /cgi-bin/luci/admin/network/diagnostics",
-          "uci.get(luci)",
-          "file.stat",
-          "cgi-io.exec",
-          "file.exec"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/operations.md",
-          "docs/reviews/homelab/operations.json",
-          "docs/decisions/0121-luci-operations.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/operations.md",
-          "docs/reviews/homelab/operations.json",
-          "docs/decisions/0121-luci-operations.md"
-        ]
-      },
-      "adaptation": "保留单目标工具、菜单选择和流式回显。手机纵排并对只读输出软换行。",
-      "unresolved": "仅在无盘客机执行回环 Ping。未复测外部诊断、分权账号和物理设备。"
-    },
+    {"luci_route": "admin/network/diagnostics", "home_anchors": ["console/main", "settings/system"], "disposition": "recompose", "baseline_source": "components/luci/src/diagnostics.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/diagnostics.rs", "components/luci/browser/src/diagnostics.rs", "components/luci/src/direct.rs", "components/luci/src/operations.css", "components/luci/src/navigation.rs", "components/luci/src/console.css"], "api": ["GET /cgi-bin/luci/admin/network/diagnostics", "POST /cgi-bin/luci/admin/network/diagnostics", "uci.get(luci)", "file.stat", "cgi-io.exec", "file.exec"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/operations.md", "docs/reviews/homelab/operations.json", "docs/decisions/0121-luci-operations.md", "实测客机 IPv4 回环 Ping，发送和收到各 5 包。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "保留单目标工具、菜单选择和流式回显。手机纵排并对只读输出软换行。", "unresolved": "未验证其他命令及外部网络。", "batch": 5},
     {"luci_route": "admin/system/system", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/system.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/system.rs"], "api": ["GET /cgi-bin/luci/admin/system/system", "POST /cgi-bin/luci/admin/system/system"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "表单写入、审核和撤销，确认应用及第二会话读回，未确认应用于 90.2 秒自动回滚。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "Expose real board name, MT7981B, memory, storage and uptime. Never reuse HomeLab's x86 N150 hardware constants.", "unresolved": "", "batch": 1},
     {"luci_route": "admin/system/admin/password", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/identity.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/identity.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/identity.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/password", "POST /cgi-bin/luci/admin/system/admin/password"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "在一次性客机设置新密码，以新密码重新登录成功。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
     {"luci_route": "admin/system/admin/sshkeys", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/sshkeys.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/sshkeys.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/sshkeys.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/sshkeys", "POST /cgi-bin/luci/admin/system/admin/sshkeys"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "通过 CGI 添加临时公钥，读取列表、移除并核对。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
     {"luci_route": "admin/system/admin/repokeys", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/repokeys.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/repokeys.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/repokeys.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/repokeys", "POST /cgi-bin/luci/admin/system/admin/repokeys"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "通过 CGI 添加临时 APK 公钥，读回并只移除临时条目。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
     {"luci_route": "admin/system/admin/uhttpd", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/system/sections.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/sections.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/system.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/uhttpd", "POST /cgi-bin/luci/admin/system/admin/uhttpd"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "HTTPS 重定向开关暂存、审核、撤销并核对原值。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
     {"luci_route": "admin/system/admin/dropbear", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/system/sections.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/sections.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/system.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/dropbear", "POST /cgi-bin/luci/admin/system/admin/dropbear"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "SSH 端口暂存、审核并撤销，读回 22。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
-    {
-      "luci_route": "admin/system/attendedsysupgrade/overview",
-      "home_anchors": [
-        "settings/system"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system/attended.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system/attended.rs",
-          "components/luci/browser/src/attended.rs",
-          "components/luci/browser/src/attended/build.rs",
-          "components/luci/browser/src/attended/render.rs"
-        ],
-        "api": [
-          "system.board",
-          "rpc-sys.packagelist",
-          "uci.get",
-          "HTTPS /api/v1/overview, revision, build",
-          "POST /cgi-bin/luci/admin/system/flash"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/attended.md",
-          "docs/decisions/0116-luci-firmware-check.md"
-        ]
-      },
-      "visual_test": {
-        "status": "failed",
-        "evidence": [
-          "docs/reviews/homelab/attended.md"
-        ]
-      },
-      "adaptation": "系统版本行保留实际修订号。仅构建服务确认后显示已是最新。构建和安装分开授权。",
-      "unresolved": "全屏差分未通过。高级模式、镜像与真实安装仍缺浏览器证据。"
-    },
-    {
-      "luci_route": "admin/system/attendedsysupgrade/configuration",
-      "home_anchors": [
-        "settings/system"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system/sections.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system/sections.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/system/attendedsysupgrade/configuration"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
+    {"luci_route": "admin/system/attendedsysupgrade/overview", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/system/attended.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/attended.rs", "components/luci/browser/src/attended.rs", "components/luci/browser/src/attended/build.rs", "components/luci/browser/src/attended/render.rs", "components/luci/src/console.css"], "api": ["system.board", "rpc-sys.packagelist", "uci.get", "HTTPS /api/v1/overview, revision, build", "POST /cgi-bin/luci/admin/system/flash"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/attended.md", "docs/decisions/0116-luci-firmware-check.md", "实际显示 25.12.6、修订号及内核，检查更新时升级服务器不可达，弹窗报告错误。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "系统版本行保留实际修订号。仅构建服务确认后显示已是最新。构建和安装分开授权。", "unresolved": "未使用真实构建服务或安装镜像。", "batch": 5},
+    {"luci_route": "admin/system/attendedsysupgrade/configuration", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/system/sections.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/sections.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/src/system/sections/fields.rs", "components/luci/src/settings.css"], "api": ["GET /cgi-bin/luci/admin/system/attendedsysupgrade/configuration", "POST /cgi-bin/luci/admin/system/attendedsysupgrade/configuration", "uci.get/write(attendedsysupgrade)"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/settings.md", "勾选高级模式，审核两条变更，撤销并重新打开后恢复未选中。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "未验证应用后搜索或构建。", "batch": 5},
     {"luci_route": "admin/system/mounts", "home_anchors": ["settings/system"], "disposition": "adapt", "baseline_source": "components/luci/src/system/mounts.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/mounts.rs", "components/luci/src/console.css", "components/luci/src/system/mounts/render.rs", "components/luci/browser/src/system/mounts.rs"], "api": ["GET /cgi-bin/luci/admin/system/mounts", "POST /cgi-bin/luci/admin/system/mounts"]}, "functional_test": {"status": "partial", "evidence": ["菜单与直达 404 同基线。"]}, "visual_test": {"status": "not_applicable", "evidence": ["客机依赖未满足，分派与基线同为 404。"]}, "adaptation": "挂载、交换区与设备用共享卡片、排序表和编辑器。", "unresolved": "ROM 缺少 /sbin/block，未执行挂载或写入。", "batch": 3},
     {"luci_route": "admin/system/leds", "home_anchors": ["hardware/ports"], "disposition": "adapt", "baseline_source": "components/luci/src/system/leds.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/leds.rs", "components/luci/src/console.css", "components/luci/src/system/leds/render.rs", "components/luci/browser/src/system/leds.rs"], "api": ["GET /cgi-bin/luci/admin/system/leds", "POST /cgi-bin/luci/admin/system/leds"]}, "functional_test": {"status": "partial", "evidence": ["菜单与直达 404 同基线。"]}, "visual_test": {"status": "not_applicable", "evidence": ["客机依赖未满足，分派与基线同为 404。"]}, "adaptation": "设备触发器沿用有权限的列表和共享行操作。", "unresolved": "客机没有 /sys/class/leds，未验证灯控。", "batch": 3},
     {"luci_route": "admin/system/reboot", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/reboot.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/reboot.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/reboot.rs"], "api": ["GET /cgi-bin/luci/admin/system/reboot", "POST /cgi-bin/luci/admin/system/reboot"]}, "functional_test": {"status": "partial", "evidence": ["docs/reviews/homelab/settings.md", "无盘客机一次请求返回命令失败提示，按钮保持禁用，未重试。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "保留未应用提示、单次请求及重连等待弹窗。", "unresolved": "客机的 procd 非 PID 1，未验证成功关机和重连。", "batch": 3},
@@ -995,6 +715,28 @@
         "screens": 36,
         "sha256": "adedb8733d30bbb9c4f0478ff6ce5625f961b30a2690e13799b8d8f0966d38de",
         "tests": "340 项测试、格式与严格 Clippy 通过。36 张首屏无整页横向溢出。实测监控、文本路由、进程筛选排序及日志模式切换。"
+      },
+      {
+        "id": 5,
+        "routes": [
+          7,
+          11,
+          15,
+          16,
+          27,
+          34,
+          35
+        ],
+        "profiles": [
+          "asu-config",
+          "wireless-offline",
+          "ip-tiny:c95ca7929cef62a1584408af383052b79bd1e94f3fb55d71e007065c721b44d1",
+          "network-globals"
+        ],
+        "route_check": "基线与候选共用同一客机和签名索引，42 条分派、菜单、控件对照通过",
+        "screens": 28,
+        "sha256": "ab041e86e206999163cf6515a8068137d22a6ffcd9a53060b0802b2ca6fbc911",
+        "tests": "340 项测试、格式与严格 Clippy 通过。28 张首屏无整页横向溢出。无线、接口和升级配置已暂存、审核、撤销。"
       }
     ],
     "scope": "按批检查原菜单、分派、字段、控件及所列操作。桌面 1440×900 和手机 390×844 各浅深两色首屏。依赖缺失时记录实际结果，回退页不计作目标页。历史整屏差分不参与验收。",

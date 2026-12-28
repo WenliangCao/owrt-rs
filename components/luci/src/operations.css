@@ -20,11 +20,11 @@
 #processes [data-signal]:is([data-signal="9"],[data-signal="15"]):hover { background:color-mix(in srgb,var(--red) 9%,var(--surface)); color:var(--red) }
 #view[data-diagnostics] :is(.cbi-map,.table,tbody) { display:block; width:100%; max-width:none; margin:0; overflow:visible }
 #view[data-diagnostics] .tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:20px; background:none }
-#view[data-diagnostics] .tr>.td { display:grid; align-items:end; gap:12px; width:auto; min-width:0; max-width:100%; padding:16px; white-space:normal; border:1px solid var(--line); border-radius:var(--panel); background:var(--surface); overflow:visible; box-sizing:border-box }
-#view[data-diagnostics] label { display:block; width:auto; min-width:0; margin:0; font:600 13px/1.42 var(--bodyfont); color:var(--ink) }
+#view[data-diagnostics] .tr>.td { display:grid; align-items:end; gap:12px; width:auto; margin:0; white-space:normal; overflow:visible }
+#view[data-diagnostics] label { display:block; width:auto; min-width:0; margin:0; font:600 14px/1.42 var(--bodyfont); color:var(--ink) }
 #view[data-diagnostics] input[type=text] { display:block; margin:10px 0 0; width:100%; min-width:0; height:var(--control); font-size:var(--field-size); font-weight:400 }
 #view .diag-action { display:block; margin:0; min-width:0; justify-self:start }
-#view .diag-action>.cbi-button { min-height:var(--control); padding:0 12px; margin:0; width:auto; min-width:0; white-space:nowrap; font-family:var(--bodyfont) }
+#view .diag-action>.cbi-button { margin:0; width:auto; min-width:0; white-space:nowrap }
 #view .diag-action>.cbi-dropdown { padding-right:0; overflow:visible }
 #view .diag-action .open { margin-left:9px; padding:0 9px; display:inline-flex; align-items:center; min-height:20px; border-left:1px solid rgb(255 255 255/.34) }
 #view .diag-action .cbi-dropdown[open] { z-index:3 }
@@ -33,7 +33,7 @@
 #view .diag-action ul.dropdown li[selected] { color:var(--blue); background:var(--selected) }
 #view .diag-action ul.dropdown li:is(:hover,.focus) { color:var(--ink); background:var(--hover) }
 #command-output { margin:0 }
-#command-output textarea { display:block; margin:10px 0 0; width:100%; height:clamp(220px,42vh,480px); resize:vertical; font:12px/1.6 ui-monospace,monospace; white-space:pre; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--subtle); color:var(--ink) }
+#command-output textarea { display:block; margin:10px 0 0; width:100%; height:clamp(220px,42vh,480px); resize:vertical; font:12px/1.6 ui-monospace,monospace; white-space:pre; padding:14px; border:1px solid var(--line); border-radius:var(--panel); background:var(--subtle); color:var(--ink) }
 @media (max-width:980px) {
   #processes,#processes tbody { display:block; width:100%; overflow:visible }
   #processes .tr { display:flex; flex-wrap:wrap; width:100%; gap:4px 14px; padding:12px 0; border-bottom:1px solid var(--line); box-sizing:border-box; align-items:center }

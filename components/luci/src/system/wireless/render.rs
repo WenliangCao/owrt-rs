@@ -124,7 +124,7 @@ impl View<'_> {
         } else {
             let _ = write!(
                 out,
-                r#"<div id="radio-metrics">{summary}</div><div id="cbi-wireless" class="cbi-map"><div id="cbi-wireless-wifi-device" class="cbi-section cbi-tblsection"><h3>{}</h3><table class="table cbi-section-table"><tbody class="tbody cbi-section-tbody">"#,
+                r#"<div id="radio-metrics" class="view-card">{summary}</div><div id="cbi-wireless" class="cbi-map"><div id="cbi-wireless-wifi-device" class="cbi-section cbi-tblsection"><h3>{}</h3><table class="table cbi-section-table"><tbody class="tbody cbi-section-tbody">"#,
                 p.t("Wireless Overview")
             );
             if radios.is_empty() {
@@ -156,7 +156,7 @@ impl View<'_> {
             }
             let _ = write!(
                 out,
-                r#"</tbody></table></div></div><div class="cbi-section"><h3>{}</h3><div id="station-filters" role="group" aria-label="{}" hidden>"#,
+                r#"</tbody></table></div></div><div class="cbi-section view-card"><h3>{}</h3><div id="station-filters" role="group" aria-label="{}" hidden>"#,
                 p.t("Associated Stations"),
                 p.label("Filter associated stations", "无线终端频段筛选")
             );
@@ -175,7 +175,7 @@ impl View<'_> {
             }
             let _ = write!(
                 out,
-                r#"</div><table class="table assoclist" id="wifi_assoclist_table">{stations}</table><p id="station-empty" role="status" hidden>{}</p></div>"#,
+                r#"</div><table class="table assoclist" id="wifi_assoclist_table">{stations}</table><p id="station-empty" class="empty-state" role="status" hidden>{}</p></div>"#,
                 p.label("No matching stations", "没有符合条件的终端")
             );
             super::scan::template(p, &mut out);

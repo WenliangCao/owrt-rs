@@ -97,7 +97,7 @@ pub fn view(p: &Page, bus: &mut impl Call, s: &Session) -> Result<String, Status
         let target = p.label("Target", "目标");
         let _ = write!(
             out,
-            r#"<td class="td left"><label><strong>{name}</strong><input type="text" aria-label="{name} {target}" autocapitalize="none" spellcheck="false" value="{}"></label><span class="diag-action">"#,
+            r#"<td class="td left view-card"><label><strong>{name}</strong><input type="text" aria-label="{name} {target}" autocapitalize="none" spellcheck="false" value="{}"></label><span class="diag-action">"#,
             escape(value)
         );
         // In the original, stat returns a Promise, so the second
