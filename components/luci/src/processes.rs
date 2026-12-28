@@ -72,8 +72,7 @@ pub fn signal(
         string(format!("-{}", action as u8)),
         string(process.to_string()),
     ]);
-    // A completed command (also a nonzero exit if the process went
-    // away) triggers a fresh snapshot. A transport error is never retried.
+    // The snapshot can outlive its PID. Never retry a failed or lost signal.
     let reply = session
         .invoke(
             bus,
@@ -82,9 +81,10 @@ pub fn signal(
             [("command", string("/bin/kill")), ("params", params)],
         )
         .map_err(Status::Ubus)?;
-    match reply {
-        Json::Object(_) => Ok(()),
-        _ => Err(Status::Unavailable),
+    if crate::bus::command_succeeded(&reply) {
+        Ok(())
+    } else {
+        Err(Status::Unavailable)
     }
 }
 
@@ -131,7 +131,10 @@ fn render(page: &Page<'_>, token: &str, rows: &Json) -> String {
         r#"<div id="view" data-process-token="{}" data-denied="{}" data-error="{}" data-timeout="{}" data-dismiss="{}"><h2>{}</h2><div class="cbi-map-descr">{}</div><div class="process-tools"><input type="search" id="process-filter" class="table-filter" aria-label="{filter}" placeholder="{filter}" autocomplete="off" spellcheck="false" aria-controls="processes"><output for="process-filter" id="process-count"></output></div><div class="cbi-section view-card"><table class="table" id="processes"><tr class="tr table-titles">"#,
         escape(token),
         page.t("Permission denied"),
-        page.t("Unknown error"),
+        page.label(
+            "Could not confirm the signal. Refresh the process list.",
+            "无法确认信号已送达，请刷新进程列表。"
+        ),
         page.t("Timeout"),
         page.t("Dismiss"),
         page.t("Processes"),

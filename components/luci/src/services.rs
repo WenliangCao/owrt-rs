@@ -155,7 +155,7 @@ impl Editor {
             ];
             session
                 .invoke(bus, "file", "exec", args)
-                .is_ok_and(|reply| reply.get("code") == Some(&Json::Int(0)))
+                .is_ok_and(|reply| crate::bus::command_succeeded(&reply))
         });
         Ok(Response::json(
             object([

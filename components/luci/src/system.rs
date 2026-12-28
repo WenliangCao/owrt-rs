@@ -266,7 +266,7 @@ fn device_action(
             ],
         )
         .map_err(Status::Ubus)?;
-    if data.get("code") == Some(&Json::Int(0)) {
+    if crate::bus::command_succeeded(&data) {
         Ok(())
     } else {
         Err(Status::Unavailable)

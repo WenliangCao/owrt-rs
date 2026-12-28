@@ -384,6 +384,13 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     }
     if view.has_attribute("data-legacy") {
         let mut tick = crate::firewall::legacy::attach(window, &view, state.clone())?;
+        if view.query_selector("[data-missing-iptables]")?.is_some()
+            && view
+                .query_selector(r#"div[data-tab="ip6tables"]"#)?
+                .is_none()
+        {
+            return refresh.set_attribute("hidden", "");
+        }
         tick();
         return install(window, refresh, state, 5000, tick);
     }
