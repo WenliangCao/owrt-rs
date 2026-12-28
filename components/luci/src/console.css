@@ -275,6 +275,20 @@ body .table .tr > :is(.td,.th):first-child { padding-left:12px }
 body .table .tr > :is(.td,.th):last-child { padding-right:12px }
 body .table .tr.placeholder > .td,body .cbi-section > em:only-of-type { padding:24px 12px; text-align:center; color:var(--muted); white-space:normal; font:400 12px/1.42 var(--bodyfont) }
 body .table .tr.placeholder em { font-style:normal }
+/* UCI grids share a row of actions and keep the original sortable headers. */
+#view :is([data-grid],[data-switches],[data-leds]) .table { width:100%; margin:0; font-variant-numeric:tabular-nums }
+#view :is([data-grid],[data-switches],[data-leds]) .tr > :is(.th,.td) { overflow-wrap:anywhere; white-space:normal; max-width:none }
+#view .cbi-tblsection .tr > .th { border-top:0; background:var(--subtle) }
+#view .cbi-tblsection .tr > .th:is([data-sort-direction],[data-sortable-row]:hover) { color:var(--blue) }
+#view .cbi-tblsection .tr > td.cbi-section-table-titles { color:var(--ink); font-weight:600 }
+#view .cbi-tblsection .cbi-section-actions > div { display:flex; align-items:center; justify-content:flex-end; gap:6px }
+#view .cbi-tblsection .cbi-section-actions button { margin:0; flex:none }
+#view .cbi-tblsection .drag-handle { padding:0; width:var(--control); color:var(--muted); background:transparent }
+#view .cbi-tblsection .zonebadge { font-size:11px; font-weight:500; padding:2px 5px; border-radius:6px; text-shadow:none; white-space:normal; overflow-wrap:anywhere }
+#view .cbi-tblsection .td var { color:var(--blue); font-style:normal }
+#view .cbi-tblsection .tr.placeholder { height:72px }
+#view .cbi-tblsection .tr.placeholder > .td { box-sizing:border-box; line-height:1.5; padding:26px 8px }
+#view .cbi-tblsection-create > .cbi-button { margin:0 0 0 auto; flex:none }
 body .cbi-page-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center; background:var(--surface); border-top:1px solid var(--line); box-shadow:none; padding:16px 0; margin:0 }
 body .cbi-page-actions::after { display:none }
 body :is(a,div):is(.btn,.cbi-button):not(.cbi-dropdown) { display:inline-flex; align-items:center; justify-content:center; gap:6px }
@@ -307,6 +321,9 @@ body .alert-message.error { --tone:var(--red) }
 #modal_overlay .modal { box-sizing:border-box; color:var(--ink); background:var(--surface); border-radius:16px; padding:20px; margin:8vh auto 24px; border:1px solid var(--line); box-shadow:var(--depth); max-width:100%; min-width:0 }
 #modal_overlay .modal:not(.cbi-modal):not(.login) { max-width:min(740px,100%) }
 #modal_overlay .modal h4 { font-size:14px }
+#modal_overlay .modal.cbi-modal { width:min(680px,100%); overflow-wrap:anywhere }
+#modal_overlay .cbi-modal .button-row { align-items:center; gap:6px; padding:14px 0 0; margin:0; border-top:1px solid var(--line) }
+#modal_overlay .cbi-modal .cbi-section { margin-bottom:12px; border:0 }
 #modal_overlay .modal.uci-dialog { width:min(680px,100%) }
 #modal_overlay .uci-dialog .cbi-section { padding:0; margin:0; border:0 }
 #modal_overlay .uci-change-legend { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:6px; margin-top:6px; color:var(--muted) }
@@ -360,6 +377,27 @@ body.auth { padding:0; background:var(--mobile) }
 .auth #modal_overlay button { margin-top:10px }
 @media (max-height:480px) and (min-width:768px) { #rail { overflow-y:auto } #rail a span { display:none!important } }
 @media (max-width:1100px) { #host { display:none } :root { --pane:194px; --pad:18px } }
+@media (max-width:1050px) {
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) :is(.table,thead,tbody) { display:block; width:100%; overflow:visible }
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr { display:block; border-top:1px solid var(--line); padding:8px 0 }
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr::before,#maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr::after { display:none }
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr:has(th) { display:flex; flex-wrap:wrap; gap:4px; padding:8px 0 }
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr > .th { display:block; width:auto!important; min-width:0!important; padding:0; border:0; color:var(--ink-2) }
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr > th:empty { display:none }
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr > .td { display:block; margin:0; max-width:none; width:100%; padding:4px 0; box-sizing:border-box; overflow-wrap:anywhere; border:0; font-size:12px; white-space:normal; min-width:0 }
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr > [data-title] { display:grid; grid-template-columns:minmax(85px,34%) minmax(0,1fr); gap:10px; align-items:baseline; text-align:right }
+  #maincontent :is(#cbi-dhcp,[data-grid],[data-switches],[data-leds]) .table .tr > [data-title]::before { display:block; content:attr(data-title); font-weight:400; color:var(--muted); width:auto; text-align:left }
+  #view .cbi-tblsection .cbi-section-actions > div { justify-content:flex-start; flex-wrap:wrap }
+  #view .cbi-tblsection .cbi-section-actions .drag-handle { margin-right:auto }
+  /* Summaries may mix direct text, inline badges and line breaks. */
+  #maincontent #view [data-grid] .tr > [data-name^="_"][data-widget] { display:block; text-align:left }
+  #maincontent [data-grid] .tr > [data-name^="_"][data-widget]::before { margin-bottom:4px }
+  #maincontent .cbi-tblsection .tr > .cbi-section-actions { min-width:0!important; width:auto!important }
+  #maincontent #view .cbi-tblsection .tr > th[data-sortable-row]:not(:has(button)) { padding:7px 8px; border-radius:6px }
+  #maincontent .cbi-tblsection .tr.placeholder { height:auto }
+  #maincontent #view .cbi-tblsection .tr.placeholder > .td { position:static; padding:16px 8px }
+  #maincontent #view .cbi-tblsection .tr > .td.cbi-section-actions { margin-top:6px }
+}
 @media (max-width:767px) {
   :root { --rail:0px; --pane:0px; --top:66px; --pad:16px; --control:36px; --round:10px; --panel:16px; --field-size:16px }
   html { scroll-padding-bottom:calc(88px + env(safe-area-inset-bottom)) }

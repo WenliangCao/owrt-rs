@@ -37,32 +37,18 @@
 #cbi-dhcp :is(.cbi-value-field,.cbi-section-create) > * { min-width:0; max-width:100% }
 #cbi-dhcp .table .tr > :is(.td,.th) { overflow-wrap:anywhere; padding:9px 6px; white-space:normal; max-width:none }
 #cbi-dhcp .table .td input { min-width:0 }
-#cbi-dhcp .cbi-section-actions > div { display:flex; gap:6px; justify-content:flex-end; align-items:center }
-#cbi-dhcp .cbi-section-actions button { margin:0 }
 #cbi-dhcp .cbi-section-create { max-width:100%; margin:0; gap:8px; flex-wrap:wrap }
 #cbi-dhcp .cbi-section-create > * { margin:0 }
 #cbi-dhcp .cbi-section-create input { max-width:100%; margin:0 }
 #cbi-dhcp .placeholder td { text-align:center; color:var(--muted) }
-#modal_overlay .modal[aria-labelledby=instance-title] { width:min(680px,100%); overflow-wrap:anywhere }
 #modal_overlay #instance-title:focus { outline:none }
 #modal_overlay [aria-labelledby=instance-title] .button-row { padding:14px 0 0; margin:0; position:sticky; bottom:0; background:var(--surface); z-index:1 }
 :is(#cbi-dhcp,#modal_overlay [aria-labelledby=instance-title]) :is(.cbi-value-description,.cbi-section-descr,code,.cbi-dynlist .item) { white-space:normal; overflow-wrap:anywhere }
 :is(#cbi-dhcp,#modal_overlay [aria-labelledby=instance-title]) :is(.cbi-dynlist,.add-item,.cbi-dynlist input,.cbi-dropdown) { min-width:0; max-width:100% }
 @media (max-width:1050px) {
-  #maincontent #cbi-dhcp .table,#maincontent #cbi-dhcp :is(thead,tbody) { display:block; width:100%; overflow:visible }
-  #maincontent #cbi-dhcp .table .tr { display:block; border-top:1px solid var(--line); padding:8px 0 }
-  #maincontent #cbi-dhcp .table .tr::before,#maincontent #cbi-dhcp .table .tr::after { display:none }
-  #maincontent #cbi-dhcp .table .tr:has(th) { display:flex; flex-wrap:wrap; gap:4px; padding:8px 0 }
-  #maincontent #cbi-dhcp .table .tr > .th { display:block; width:auto!important; min-width:0; padding:0; border:0; color:var(--ink-2) }
-  #maincontent #cbi-dhcp .table .tr > th:empty { display:none }
   #cbi-dhcp .table .th button { background:var(--subtle); border-radius:6px; padding:5px 8px }
-  #maincontent #cbi-dhcp .table .tr > .td { display:block; margin:0; max-width:none; width:100%; padding:4px 0; border:0; font-size:12px; white-space:normal; min-width:0 }
-  #maincontent #cbi-dhcp .table .tr > [data-title] { display:grid; grid-template-columns:minmax(85px,34%) minmax(0,1fr); gap:10px; align-items:baseline; text-align:right }
-  #maincontent #cbi-dhcp .table .tr > [data-title]::before { display:block; content:attr(data-title); font-weight:400; color:var(--muted); width:auto; text-align:left }
   #maincontent #cbi-dhcp [data-inline] .table .tr > [data-title] { display:block; text-align:left }
   #cbi-dhcp [data-inline] .td > div { margin:4px 0 0 }
-  #cbi-dhcp .cbi-section-actions > div { justify-content:flex-start; flex-wrap:wrap }
-  #cbi-dhcp .cbi-section-actions .drag-handle { margin-right:auto }
 }
 @media (max-width:767px) {
   #maincontent #cbi-dhcp .cbi-tabmenu { flex-wrap:wrap; width:100%; overflow:visible }
