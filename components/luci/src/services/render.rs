@@ -181,7 +181,7 @@ pub(super) fn view(
         let local = page.t("Local Startup");
         let _ = write!(
             out,
-            r##"<div><h2>{}</h2><ul class="cbi-tabmenu"><li class="cbi-tab" data-tab="init"><a href="#">{init}</a></li><li class="cbi-tab-disabled" data-tab="rc"><a href="#">{local}</a></li></ul><div data-initialized="true"><div class="cbi-section" data-tab="init" data-tab-title="{init}" data-tab-active="true">"##,
+            r##"<div class="cbi-map record-list"><h2>{}</h2><ul class="cbi-tabmenu"><li class="cbi-tab" data-tab="init"><a href="#">{init}</a></li><li class="cbi-tab-disabled" data-tab="rc"><a href="#">{local}</a></li></ul><div data-initialized="true"><div class="cbi-section" data-tab="init" data-tab-title="{init}" data-tab-active="true">"##,
             page.t("Startup")
         );
         table(&mut out, page, units, disabled);

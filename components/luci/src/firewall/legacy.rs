@@ -131,7 +131,7 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> String {
             .collect(),
     );
     let mut body = format!(
-        r#"<div id="view" data-legacy="{}" data-token="{}"><style>.cbi-tooltip-container,span.jump{{border-bottom:1px dotted #00f;cursor:pointer}}ul{{list-style:none}}.references{{position:relative}}.references .cbi-tooltip{{left:0!important;top:1.5em!important}}h4>span{{font-size:90%}}</style><h2>{}</h2><div class="right" style="margin-bottom:-1.5em"><button class="cbi-button" data-hide-empty="false">{}</button> <button class="cbi-button" data-raw-counters="false">{}</button> <button class="cbi-button" data-action="reset">{}</button> <button class="cbi-button" data-action="restart">{}</button></div>"#,
+        r#"<div id="view" data-legacy="{}" data-token="{}" class="record-list"><h2>{}</h2><div class="action-bar"><button class="cbi-button" data-hide-empty="false">{}</button> <button class="cbi-button" data-raw-counters="false">{}</button> <button class="cbi-button" data-action="reset">{}</button> <button class="cbi-button" data-action="restart">{}</button></div>"#,
         escape(&labels.to_compact()),
         escape(&session.token),
         page.t("Firewall Status"),
