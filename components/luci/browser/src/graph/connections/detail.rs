@@ -48,18 +48,6 @@ pub(super) fn restore(view: &Element, target: Option<Element>) -> Result<(), JsV
     el.dyn_into::<HtmlElement>()?.focus()
 }
 
-pub(super) fn announce_sort(headers: &Element) -> Result<(), JsValue> {
-    for i in 0..headers.children().length() {
-        let th = headers.children().item(i).ok_or(JsValue::NULL)?;
-        match th.get_attribute("data-sort-direction").as_deref() {
-            Some("asc") => th.set_attribute("aria-sort", "ascending")?,
-            Some("desc") => th.set_attribute("aria-sort", "descending")?,
-            _ => th.remove_attribute("aria-sort")?,
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn attach(table: &Rc<Table>) -> Result<(), JsValue> {
     let dialog: HtmlDialogElement = find(&table.view, "#flow-detail")?.dyn_into()?;
     for name in ["click", "keydown"] {
@@ -79,7 +67,7 @@ pub(super) fn attach(table: &Rc<Table>) -> Result<(), JsValue> {
                 return;
             };
             if el.has_attribute("data-sortable-row") {
-                let _ = sort::clicked(&el).and_then(|()| announce_sort(&headers));
+                let _ = sort::clicked(&el).and_then(|()| sort::announce_sort(&headers));
             } else if let Ok(Some(row)) = el.closest("tr[data-flow]") {
                 let _ = show(&panel, &row);
             }

@@ -318,6 +318,31 @@ fn navigation_renders_only_linkable_actions_and_exact_logout() {
 }
 
 #[test]
+fn mobile_pairs_require_both_authorized_pages() {
+    with_page("en", "router", |page| {
+        let acl = reader_acl();
+        for (first, other) in [
+            ("admin/status/processes", "admin/network/diagnostics"),
+            ("admin/status/channel_analysis", "admin/network/wireless"),
+        ] {
+            for (grant, paired) in [("reader", true), ("operator", false)] {
+                let entries = menu_entries([
+                    (first, entry("First", Some("view"), 0)),
+                    (other, guarded(entry("Second", Some("view"), 1), grant)),
+                ]);
+                let menu = crate::menu::fixture(&entries, Some(&acl));
+                let html = render(page, &menu, first);
+                assert_eq!(html.contains(r#"id="modules" data-paired"#), paired);
+                assert_eq!(html.contains(other), paired);
+                if paired {
+                    assert!(render(page, &menu, other).contains(r#"id="modules" data-paired"#));
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn navigation_filters_denied_nodes_and_keeps_read_only_entries() {
     let acl = reader_acl();
     let entries = menu_entries([

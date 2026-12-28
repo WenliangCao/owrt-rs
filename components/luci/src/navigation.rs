@@ -366,6 +366,11 @@ impl Page<'_> {
         } else {
             (String::new(), String::new())
         };
+        let paired = if current.is_some_and(|i| matches!(i, 3 | 6) && links[i].len() > 1) {
+            " data-paired"
+        } else {
+            ""
+        };
         let glass = icon(9);
         let cross = icon(29);
         let _ = write!(
@@ -379,7 +384,7 @@ impl Page<'_> {
         <div id="search-pages" hidden>{palette}<i id="page-symbol">{}</i><i id="lease-symbol">{}</i><i id="recent-symbol">{}</i></div><div id="matches" role="listbox" aria-label="{matches}" hidden><div role="group" aria-label="{pages}"><h3>{pages}</h3></div><div role="group" aria-label="{leases}"><h3>{leases}</h3></div></div>
         <div id="no-results" role="status" hidden>{glass}<b data-text="{empty}"></b><span>{hints}</span></div></div>{logout}
         <small><span>{arrows}</span><span>{enter}</span><span>{esc}</span><span id="result-count" data-text="{count}" data-keys="{keys}">{keys}</span></small></dialog>
-        <div id="bar">{back}<button id="reload" aria-label="{refresh}" title="{refresh}"><b>R</b><span>{host}</span>{heading}</button><nav id="modules">{tabs}</nav><span id="host">{host}</span><div id="indicators"><button id="search" type="button" aria-label="{search}" aria-haspopup="dialog" title="{search} (⌘K / /)">{}</button>{}"#,
+        <div id="bar">{back}<button id="reload" aria-label="{refresh}" title="{refresh}"><b>R</b><span>{host}</span>{heading}</button><nav id="modules"{paired}>{tabs}</nav><span id="host">{host}</span><div id="indicators"><button id="search" type="button" aria-label="{search}" aria-haspopup="dialog" title="{search} (⌘K / /)">{}</button>{}"#,
             icon(28),
             icon(0),
             icon(13),

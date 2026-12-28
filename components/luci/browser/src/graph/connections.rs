@@ -153,7 +153,7 @@ impl Table {
         }
         self.body.replace_children_with_node(&rows);
         sort::restore(&self.view)?;
-        detail::announce_sort(&self.headers)?;
+        sort::announce_sort(&self.headers)?;
         if key.is_some() {
             detail::restore(&self.view, restore)?;
         } else if let Some(th) = focused.filter(|e| e.has_attribute("data-sortable-row")) {

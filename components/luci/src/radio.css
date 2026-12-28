@@ -38,13 +38,6 @@
 #channel-panels #channel_graph line { stroke:var(--muted)!important }
 #channel-panels #channel_graph text { text-shadow:none!important; fill:var(--ink-2)!important; font-family:var(--bodyfont)!important }
 @media (max-width:767px) {
-  body[data-page]:has(#modules a+a) { --top:111px }
-  #bar:has(#modules a+a) { box-sizing:border-box; flex-wrap:wrap; padding:12px 16px 0; gap:12px; justify-content:space-between }
-  #modules:has(a+a) { width:100%; display:flex; order:1; gap:2px; height:43px; margin:0; padding:4px; background:var(--surface); border:1px solid var(--line); border-radius:12px }
-  #modules a { flex:1; border-radius:8px; color:var(--ink-2); font-size:13px; font-weight:500 }
-  #modules a[aria-current] { color:var(--blue); background:var(--subtle) }
-  #modules a::after { display:none }
-  #maincontent { padding-top:16px }
   #radio-metrics,#maincontent [data-wireless] .cbi-section,#maincontent [data-channel]>div { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); margin-bottom:16px }
   #radio-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 16px }
   #radio-metrics>div { border:none; padding:0 }

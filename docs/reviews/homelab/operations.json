@@ -1,0 +1,27 @@
+{
+  "states": [
+    "processes", "ascending", "descending", "command", "owner", "empty", "cleared", "pid",
+    "diagnostics", "family", "ipv6", "escape", "ipv4", "busy", "reply", "invalid", "dismiss", "return"
+  ],
+  "expect": {
+    "*": {"hidden": false, "devicePixelRatio": 2, "dpr": 1, "op": {"pair": 2, "clipped": 0, "over": 0}},
+    "processes": {"op": {"active": "进程", "process": {"bound": true, "headers": 5, "coverage": "all", "typed": false, "exact": true, "count": true}}},
+    "ascending": {"op": {"process": {"asc": true, "sort": "ascending", "col": 0, "byKey": true, "bound": true}}},
+    "descending": {"op": {"process": {"desc": true, "sort": "descending", "col": 0, "byKey": true, "bound": true}}},
+    "command": {"op": {"process": {"typed": true, "coverage": "part", "exact": true, "count": true, "bound": true, "desc": true}}},
+    "owner": {"op": {"process": {"typed": true, "exact": true, "count": true, "bound": true, "desc": true, "empty": false}}},
+    "empty": {"op": {"process": {"coverage": "none", "visible": 0, "empty": true, "exact": true, "count": true}}},
+    "cleared": {"op": {"process": {"coverage": "all", "empty": false, "desc": true, "typed": false, "bound": true, "count": true}}},
+    "pid": {"op": {"process": {"coverage": "part", "exact": true, "typed": true, "count": true, "bound": true, "sort": "ascending", "asc": true}}},
+    "diagnostics": {"op": {"active": "网络诊断", "diagnostic": {"inputs": 3, "tools": 3, "busy": 0, "output": false, "readOnly": true, "overlap": false}}},
+    "family": {"op": {"diagnostic": {"menu": true, "busy": 0, "output": false, "sel": ["ping", "traceroute"], "focus": "LI"}}},
+    "ipv6": {"op": {"diagnostic": {"menu": false, "busy": 0, "output": false, "sel": ["ping6", "traceroute"], "closedFocus": true}}},
+    "escape": {"op": {"diagnostic": {"menu": false, "busy": 0, "output": false, "sel": ["ping6", "traceroute"], "closedFocus": true}}},
+    "ipv4": {"op": {"diagnostic": {"menu": false, "busy": 0, "output": false, "sel": ["ping", "traceroute"], "closedFocus": true}}},
+    "busy": {"op": {"diagnostic": {"busy": 3, "menu": false, "readOnly": true, "overlap": false}}},
+    "reply": {"op": {"diagnostic": {"busy": 0, "ok": true, "output": true, "readOnly": true, "textOver": 0, "error": false}}},
+    "invalid": {"op": {"diagnostic": {"busy": 0, "ok": true, "readOnly": true, "error": true}}},
+    "dismiss": {"op": {"diagnostic": {"busy": 0, "ok": true, "error": false}}},
+    "return": {"op": {"active": "进程", "process": {"sort": "ascending", "asc": true, "typed": false, "count": true, "coverage": "all", "exact": true, "bound": true}}}
+  }
+}

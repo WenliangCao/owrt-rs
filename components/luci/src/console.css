@@ -290,6 +290,14 @@ body.auth { padding:0; background:var(--mobile) }
   #reload b { font-size:16px }
   #reload span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px; color:var(--ink); font-weight:600 }
   #modules { display:none }
+  /* Keep short, authorized module pairs accessible without opening search. */
+  body[data-page]:has(#modules[data-paired]) { --top:111px }
+  #bar:has(#modules[data-paired]) { box-sizing:border-box; flex-wrap:wrap; padding:12px 16px 0; gap:12px; justify-content:space-between }
+  #modules[data-paired] { width:100%; display:flex; order:1; gap:2px; height:43px; margin:0; padding:4px; background:var(--surface); border:1px solid var(--line); border-radius:12px }
+  #modules[data-paired] a { flex:1; border-radius:8px; color:var(--ink-2); font-size:13px; font-weight:500 }
+  #modules[data-paired] a[aria-current] { color:var(--blue); background:var(--subtle) }
+  #modules[data-paired] a::after { display:none }
+  body:has(#modules[data-paired]) #maincontent { padding-top:16px }
   #bar #indicators [data-indicator=uci-changes] { white-space:nowrap; max-width:27vw; overflow:hidden; text-overflow:ellipsis; font-size:11px }
   #rail { left:16px; right:16px; width:auto; top:auto; bottom:calc(14px + env(safe-area-inset-bottom)); height:58px; border:1px solid var(--line); border-radius:30px; flex-direction:row; padding:5px; gap:0; background:color-mix(in srgb,var(--surface) 88%,transparent); box-shadow:0 5px 18px var(--line); backdrop-filter:blur(16px) }
   body:has(#pause-notice:not([hidden])) #rail { top:auto }

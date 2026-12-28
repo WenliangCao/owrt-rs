@@ -301,20 +301,39 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/processes.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "implemented",
+        "location": [
+          "components/luci/src/processes.rs",
+          "components/luci/browser/src/processes.rs",
+          "components/luci/browser/src/sort.rs",
+          "components/luci/src/operations.css",
+          "components/luci/src/navigation.rs"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/processes",
+          "POST /cgi-bin/luci/admin/status/processes",
+          "luci.getProcessList",
+          "file.exec(/bin/kill)"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/operations.md",
+          "docs/reviews/homelab/operations.json",
+          "docs/decisions/0121-luci-operations.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/operations.md",
+          "docs/reviews/homelab/operations.json",
+          "docs/decisions/0121-luci-operations.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "按 PID、用户名或命令筛选当前授权快照，手机保留五列和三种信号。",
+      "unresolved": "本轮未在客机发送信号或验证分权账号。HomeLab 无同类信号表。"
     },
     {
       "luci_route": "admin/status/logs/syslog",
@@ -926,20 +945,41 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/diagnostics.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "implemented",
+        "location": [
+          "components/luci/src/diagnostics.rs",
+          "components/luci/browser/src/diagnostics.rs",
+          "components/luci/src/direct.rs",
+          "components/luci/src/operations.css",
+          "components/luci/src/navigation.rs"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/network/diagnostics",
+          "POST /cgi-bin/luci/admin/network/diagnostics",
+          "uci.get(luci)",
+          "file.stat",
+          "cgi-io.exec",
+          "file.exec"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/operations.md",
+          "docs/reviews/homelab/operations.json",
+          "docs/decisions/0121-luci-operations.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/operations.md",
+          "docs/reviews/homelab/operations.json",
+          "docs/decisions/0121-luci-operations.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "保留单目标工具、菜单选择和流式回显。手机纵排并对只读输出软换行。",
+      "unresolved": "仅在无盘客机执行回环 Ping。未复测外部诊断、分权账号和物理设备。"
     },
     {
       "luci_route": "admin/system/system",
