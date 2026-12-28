@@ -352,7 +352,7 @@ fn counts(
         interfaces.len().to_string()
     };
     let (clients, leases) = match leases {
-        Some(data) => (data.clients.to_string(), (data.v4 + data.v6).to_string()),
+        Some(data) => (data.all.len().to_string(), data.active.to_string()),
         None => ("—".to_owned(), "—".to_owned()),
     };
     [
@@ -600,7 +600,7 @@ fn client_strip(page: &Page<'_>, leases: Option<&Leases>) -> String {
         String::new()
     };
     let count = if let Some(leases) = leases {
-        leases.all.len().to_string()
+        leases.active.to_string()
     } else {
         "—".to_owned()
     };

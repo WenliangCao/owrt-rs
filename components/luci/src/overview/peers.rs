@@ -311,7 +311,7 @@ fn topology_sidebar(page: &Page<'_>, ports: &[PortSummary], leases: &Leases, up:
         r#"<aside class="hl-peer-sidebar" aria-label="{label}">
 <label class="hl-peer-search"><span class="hl-sr-only">{search_label}</span><input type="search" data-peer-search="topology" data-peer-focus="topology-search" placeholder="{placeholder}" autocomplete="off"></label>
 <p class="hl-peer-sidebar-title">{filters}</p>
-<div class="hl-peer-filter-list" role="group" aria-label="{filters}"><button type="button" data-peer-filter="all" data-peer-focus="filter-topology-all" aria-pressed="true"><span>{all}</span><strong>{total}</strong></button><button type="button" data-peer-filter="port" data-peer-focus="filter-topology-port" aria-pressed="false"><span>{ports_label}</span><strong>{port_filter}</strong></button><button type="button" data-peer-filter="client" data-peer-focus="filter-topology-client" aria-pressed="false"><span>{leases_label}</span><strong>{lease_count}</strong></button></div>
+<div class="hl-peer-filter-list" role="group" aria-label="{filters}"><button type="button" data-peer-filter="all" data-peer-focus="filter-topology-all" aria-pressed="true"><span>{all}</span><strong>{total}</strong></button><button type="button" data-peer-filter="port" data-peer-focus="filter-topology-port" aria-pressed="false"><span>{ports_label}</span><strong>{port_filter}</strong></button><button type="button" data-peer-filter="client" data-peer-focus="filter-topology-client" aria-pressed="false"><span>{clients_label}</span><strong>{client_count}</strong></button></div>
 <dl class="hl-peer-stats"><div><dt>{physical}</dt><dd>{port_count}</dd></div><div><dt>{link_up}</dt><dd>{up}</dd></div><div><dt>{active_leases}</dt><dd>{lease_count}</dd></div><div><dt>{visible}</dt><dd data-topology-visible>{total}</dd></div></dl>
 <details class="hl-peer-help" data-peer-fold="topology-legend" open><summary data-peer-focus="fold-topology-legend">{legend}</summary><p>{membership}</p><p>{lease_note}</p></details>
 </aside>"#,
@@ -321,14 +321,15 @@ fn topology_sidebar(page: &Page<'_>, ports: &[PortSummary], leases: &Leases, up:
         filters = page.t("Topology filters"),
         all = page.t("All"),
         ports_label = page.t("Ports"),
-        leases_label = page.t("Leases"),
+        clients_label = page.t("Clients"),
+        client_count = leases.all.len(),
         physical = page.t("Physical ports"),
         port_count = port_count,
         port_filter = port_filter,
         link_up = page.t("Link up"),
         up = up_count,
         active_leases = page.t("Active DHCP leases"),
-        lease_count = leases.clients,
+        lease_count = leases.active,
         visible = page.t("Visible"),
         total = total,
         legend = page.t("Legend"),
@@ -439,7 +440,7 @@ fn render_topology(
             unassigned = unassigned,
         );
     }
-    let router = router_node(page, ports.len(), up, leases.clients);
+    let router = router_node(page, ports.len(), up, leases.all.len());
     let _ = write!(
         out,
         r#"<div class="hl-topology-scroll" data-peer-scroll="topology"><div class="hl-topology-canvas" data-topology-canvas>{router}<div class="hl-topology-branches">{branches}</div></div><p class="hl-peer-empty" data-topology-empty hidden>{no_match}</p></div>{controls}"#,
@@ -593,9 +594,7 @@ mod tests {
             networks: vec!["lan".into()],
         };
         let leases = Leases {
-            clients: 1,
-            v4: 1,
-            v6: 0,
+            active: 1,
             all: vec![Client {
                 name: "laptop".into(),
                 address: "192.0.2.5".into(),
@@ -629,9 +628,7 @@ mod tests {
         assert!(!empty.contains(r##"href="/cgi-bin/luci/admin/status/overview#dhcp-leases""##));
 
         let leases = Leases {
-            clients: 1,
-            v4: 1,
-            v6: 0,
+            active: 1,
             all: vec![Client {
                 name: "laptop".into(),
                 address: "192.0.2.5".into(),
@@ -662,9 +659,7 @@ mod tests {
     #[test]
     fn all_filter_keeps_unreported_interface_branch_visible() {
         let leases = Leases {
-            clients: 1,
-            v4: 1,
-            v6: 0,
+            active: 1,
             all: vec![Client {
                 name: "laptop".into(),
                 address: "192.0.2.5".into(),

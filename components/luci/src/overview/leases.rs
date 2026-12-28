@@ -191,11 +191,20 @@ fn hostname(lease: &Json, hint: &Json, family: Family) -> String {
     }
 }
 
-fn expiry(page: &Page<'_>, lease: &Json) -> String {
+// rpcd uses false for an unlimited lease. Numeric zero means expired.
+fn remaining(lease: &Json) -> Option<i64> {
     match lease.get("expires") {
-        Some(Json::Bool(false)) => format!("<em>{}</em>", page.t("unlimited")),
-        Some(Json::Int(n)) if *n > 0 => uptime(*n),
-        _ => format!("<em>{}</em>", page.t("expired")),
+        Some(Json::Bool(false)) => Some(0),
+        Some(Json::Int(n)) if *n > 0 => Some(*n),
+        _ => None,
+    }
+}
+
+fn expiry(page: &Page<'_>, lease: &Json) -> String {
+    match remaining(lease) {
+        Some(0) => format!("<em>{}</em>", page.t("unlimited")),
+        Some(n) => uptime(n),
+        None => format!("<em>{}</em>", page.t("expired")),
     }
 }
 
@@ -300,7 +309,7 @@ impl Leases<'_> {
                 1 + i % 2
             );
             for (name, value) in columns.iter().zip(cells) {
-                let marker = if *name == "Hostname" {
+                let marker = if *name == "Hostname" && remaining(lease).is_some() {
                     " data-lease-name"
                 } else {
                     ""
@@ -346,9 +355,8 @@ pub(super) struct Client {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Summary {
-    pub clients: usize,
-    pub v4: usize,
-    pub v6: usize,
+    // Count leases before merging dual-stack devices into client cards.
+    pub active: usize,
     pub all: Vec<Client>,
 }
 
@@ -376,9 +384,11 @@ fn identity(family: Family, lease: &Json) -> Option<String> {
 
 fn summarize(v4: &[Json], v6: &[Json], hints: &Json) -> Summary {
     let mut seen = HashSet::new();
+    let mut active = 0;
     let mut all = Vec::new();
     let mut add = |family: Family, leases: &[Json]| {
-        for lease in leases {
+        for lease in leases.iter().filter(|lease| remaining(lease).is_some()) {
+            active += 1;
             let Some(id) = identity(family, lease) else {
                 continue;
             };
@@ -417,12 +427,7 @@ fn summarize(v4: &[Json], v6: &[Json], hints: &Json) -> Summary {
     };
     add(Family::V4, v4);
     add(Family::V6, v6);
-    Summary {
-        clients: seen.len(),
-        v4: v4.len(),
-        v6: v6.len(),
-        all,
-    }
+    Summary { active, all }
 }
 
 pub(super) fn summary(bus: &mut impl Call, s: &Session) -> Summary {
@@ -489,21 +494,47 @@ mod tests {
     #[test]
     fn client_summary_merges_v4_v6_for_one_mac_and_keeps_the_first_address() {
         let v4 = parse(
-            r#"[{"macaddr":"AA:BB","hostname":"laptop","ipaddr":"192.0.2.5"},{"macaddr":"CC:DD","ipaddr":"192.0.2.6"},{"macaddr":"EE:FF","ipaddr":"192.0.2.7"}]"#,
+            r#"[{"expires":60,"macaddr":"AA:BB","hostname":"laptop","ipaddr":"192.0.2.5"},{"expires":60,"macaddr":"CC:DD","ipaddr":"192.0.2.6"},{"expires":60,"macaddr":"EE:FF","ipaddr":"192.0.2.7"}]"#,
         )
         .unwrap();
         let v6 = parse(
-            r#"[{"macaddr":"aa:bb","ip6addrs":["2001:db8::5/128"]},{"duid":"00:01","iaid":"2","ip6addr":"2001:db8::6"}]"#,
+            r#"[{"expires":60,"macaddr":"aa:bb","ip6addrs":["2001:db8::5/128"]},{"expires":false,"duid":"00:01","iaid":"2","ip6addr":"2001:db8::6"}]"#,
         )
         .unwrap();
         let hints = parse(r#"{"AA:BB":{"name":"My laptop"}}"#).unwrap();
         let summary = summarize(v4.as_array().unwrap(), v6.as_array().unwrap(), &hints);
-        assert_eq!(summary.clients, 4);
-        assert_eq!(summary.v4, 3);
-        assert_eq!(summary.v6, 2);
+        assert_eq!(summary.active, 5);
         assert_eq!(summary.all.len(), 4);
         assert_eq!(summary.all[0].name, "laptop");
         assert_eq!(summary.all[0].address, "192.0.2.5");
+    }
+
+    #[test]
+    fn expired_or_malformed_leases_cannot_hide_a_live_renewal() {
+        let data = parse(
+            r#"{
+          "dhcp_leases":[
+            {"expires":0,"macaddr":"AA:BB","ipaddr":"192.0.2.5"},
+            {"expires":-1,"macaddr":"cc:dd"},
+            {"macaddr":"ee:ff"},
+            {"expires":true,"macaddr":"00:01"},
+            {"expires":"60","macaddr":"00:02"},
+            {"expires":1,"macaddr":"aa:bb","ipaddr":"192.0.2.9"}],
+          "dhcp6_leases":[
+            {"expires":0,"duid":"a1"},
+            {"expires":false,"duid":"b2","ip6addr":"2001:db8::1"}]}
+        "#,
+        )
+        .unwrap();
+        let summary = summarize(
+            rows(&data, "dhcp_leases"),
+            rows(&data, "dhcp6_leases"),
+            &Json::Null,
+        );
+        assert_eq!(summary.active, 2);
+        assert_eq!(summary.all.len(), 2);
+        assert_eq!(summary.all[0].address, "192.0.2.9");
+        assert_eq!(summary.all[1].address, "2001:db8::1");
     }
 
     #[test]
