@@ -274,7 +274,12 @@ body[data-page] select { padding-right:24px }
 body :is(select,input,textarea,.cbi-dropdown):focus-visible,#sections #filter-pages:focus-visible { outline:0; border-color:var(--blue); box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 13%,transparent) }
 body :is(input,select,textarea,button):disabled,body .cbi-dropdown[disabled] { cursor:not-allowed; opacity:.55 }
 body :is(input,textarea,select).cbi-input-invalid { border-color:var(--red); box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 13%,transparent) }
+/* Bootstrap paints boxes on ::before. Keep a visible edge on both themes. */
 body input:is([type=checkbox],[type=radio]) { accent-color:var(--blue) }
+body input:is([type=checkbox],[type=radio])::before { border-color:var(--muted); background:var(--surface); box-shadow:none }
+body input:is([type=checkbox],[type=radio]):checked::before { border-color:var(--blue); background:var(--blue) }
+body input:is([type=checkbox],[type=radio]):checked::after { background:#fff }
+body input:is([type=checkbox],[type=radio]):disabled::before,body input:is([type=checkbox],[type=radio]):disabled::after { opacity:1 }
 body :is(.btn,.cbi-button,input.btn,button.btn,a.btn) {
   min-height:var(--control); max-width:100%; height:auto; font:500 12px/1 var(--bodyfont); text-shadow:none; border-radius:var(--round); padding:0 12px;
   background:var(--surface); color:var(--ink); border:1px solid var(--edge); box-shadow:none; box-sizing:border-box; transition:background-color .15s,border-color .15s;
