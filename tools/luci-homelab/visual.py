@@ -453,7 +453,7 @@ def audit_layout_copy(path: Path, actual: tuple[int, int], route: str | None = N
 def normalize_manifest_config(config, label: str) -> dict:
     if not isinstance(config, dict):
         raise InputError(f"manifest {label} must be an object")
-    unknown = set(config) - {"states", "layouts", "navigation", "expect"}
+    unknown = set(config) - {"states", "layouts", "navigation", "expect", "mobile_only"}
     if unknown:
         raise InputError(f"manifest {label} has unknown keys: {', '.join(sorted(unknown))}")
     states = config.get("states")
@@ -466,6 +466,10 @@ def normalize_manifest_config(config, label: str) -> dict:
         raise InputError(f"manifest {label} has duplicate states or layouts")
     if set(layouts) - set(states):
         raise InputError(f"manifest {label} layouts must be a subset of states")
+    mobile = config.get("mobile_only", [])
+    if (not isinstance(mobile, list) or any(item not in states for item in mobile)
+            or len(mobile) != len(set(mobile))):
+        raise InputError(f"manifest {label} mobile_only must be a unique subset of states")
     navigation = config.get("navigation", {})
     if (not isinstance(navigation, dict) or set(navigation) - set(states)
             or any(not isinstance(v, str) or not v.startswith("/cgi-bin/luci/admin/")
@@ -476,7 +480,8 @@ def normalize_manifest_config(config, label: str) -> dict:
             or any(not isinstance(v, dict) or not v for v in expect.values())):
         raise InputError(f"manifest {label} expect must map declared states or * to non-empty objects")
     required = set(states) if "*" in expect else set(layouts) | set(navigation) | set(expect)
-    return {"states": set(states), "layouts": required, "navigation": navigation, "expect": expect}
+    return {"states": set(states), "layouts": required, "navigation": navigation, "expect": expect,
+            "mobile_only": set(mobile)}
 
 
 def load_manifest(path: Path) -> dict:
@@ -565,25 +570,31 @@ def run_audit(args) -> int:
     all_findings = []
     for prefix in sorted(groups):
         group = groups[prefix]
-        expected_states = manifest_for(prefix, manifest)["states"] if strict else set(group["states"])
-        required_layouts = manifest_for(prefix, manifest)["layouts"] if strict else set()
+        config = manifest_for(prefix, manifest) if strict else {}
+        expected_states = config.get("states", set(group["states"]))
+        required_layouts = config.get("layouts", set())
         if strict:
             for state in sorted(set(group["states"]) - expected_states):
                 group["findings"].append({"code": "unexpected_state", "prefix": prefix, "state": state})
-        for state in sorted(expected_states):
-            record = group["states"].get(state, {"shots": {}, "layout_copies": {}})
-            for combo in COMBOS:
-                if combo not in record["shots"]:
-                    group["findings"].append({"code": "missing_combination", "prefix": prefix, "state": state, "combo": combo})
-                elif strict and state in required_layouts and combo not in record["layout_copies"]:
-                    group["findings"].append({"code": "layout_copy_missing", "prefix": prefix, "state": state, "combo": combo})
         all_states = sorted(expected_states | set(group["states"])) if strict else sorted(group["states"])
         details = {}
         for state in all_states:
             record = group["states"].get(state, {"shots": {}, "layout_copies": {}})
+            combos = COMBOS
+            if state in config.get("mobile_only", ()):
+                combos = tuple(f"mobile-{theme}" for theme in THEMES)
+                for combo in sorted(set(record["shots"]) - set(combos)):
+                    group["findings"].append({"code": "unexpected_combination", "prefix": prefix,
+                                              "state": state, "combo": combo})
+            if state in expected_states:
+                for combo in combos:
+                    if combo not in record["shots"]:
+                        group["findings"].append({"code": "missing_combination", "prefix": prefix, "state": state, "combo": combo})
+                    elif state in required_layouts and combo not in record["layout_copies"]:
+                        group["findings"].append({"code": "layout_copy_missing", "prefix": prefix, "state": state, "combo": combo})
             details[state] = {
                 "present": [combo for combo in COMBOS if combo in record["shots"]],
-                "missing": [combo for combo in COMBOS if combo not in record["shots"]],
+                "missing": [combo for combo in combos if combo not in record["shots"]],
                 "layout_copies": [combo for combo in COMBOS if combo in record["layout_copies"]],
             }
         group_report = {

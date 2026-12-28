@@ -118,6 +118,31 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(list(report["prefixes"]), ["ref", "ui03"])
         self.assertEqual(report["summary"]["prefixes"], 2)
 
+    def test_mobile_only_keeps_both_themes_and_does_not_relax_shared_pages(self):
+        manifest = self.root / "manifest.json"
+        out = self.root / "audit"
+        args = ("audit", self.shots, "--manifest", manifest, "--out", out)
+        config = {"states": ["console", "search"], "layouts": ["console"]}
+        self.sidecar(self.image("ui-mobile-light-console.jpg", VIEWPORTS["mobile"]))
+        for invalid in ["console", ["missing"], ["console", "console"], [[]]]:
+            manifest.write_text(json.dumps(dict(config, mobile_only=invalid)))
+            self.assertEqual(self.run_tool(*args).returncode, 2)
+        manifest.write_text(json.dumps(dict(config, mobile_only=["console"])))
+        self.assertEqual(self.run_tool(*args).returncode, 1)
+        detail = self.report(out)["prefixes"]["ui"]["states_detail"]
+        self.assertEqual(detail["console"]["missing"], ["mobile-dark"])
+        self.assertEqual(len(detail["search"]["missing"]), 4)
+        for viewport, theme in COMBOS:
+            self.image(f"ui-{viewport}-{theme}-search.jpg", VIEWPORTS[viewport])
+        dark = self.image("ui-mobile-dark-console.jpg", VIEWPORTS["mobile"])
+        self.assertEqual(self.run_tool(*args).returncode, 1)
+        self.assertEqual(self.report(out)["summary"]["codes"], {"layout_copy_missing": 1})
+        self.sidecar(dark)
+        self.assertEqual(self.run_tool(*args).returncode, 0)
+        self.image("ui-desktop-dark-console.jpg")
+        self.assertEqual(self.run_tool(*args).returncode, 1)
+        self.assertEqual(self.report(out)["summary"]["codes"], {"unexpected_combination": 1})
+
     def test_strict_manifest_requires_exact_states_and_layout_copies(self):
         for viewport, theme in COMBOS:
             self.image(f"ui03-{viewport}-{theme}-ready.jpg", VIEWPORTS[viewport])
