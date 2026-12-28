@@ -24,7 +24,11 @@ impl Cell {
                 let _ = write!(out, r#"<span class="ifacebadge">{}</span>"#, escape(&text));
             }
             Self::Details { fragments, tooltip } => {
-                let _ = write!(out, r#"<div data-tooltip="{}">#"#, escape(&tooltip));
+                let _ = write!(
+                    out,
+                    r#"<button type="button" aria-haspopup="dialog" data-tooltip="{}">JSON"#,
+                    escape(&tooltip)
+                );
                 // LuCI builds one text node per field. Joining them changes
                 // intrinsic column widths in Chromium, even at equal text.
                 // Keep the boundary without adding boxes or interpreting
@@ -33,7 +37,7 @@ impl Cell {
                     out.push_str("<!---->");
                     out.push_str(&escape(&part));
                 }
-                out.push_str("</div>");
+                out.push_str("</button>");
             }
         }
     }
@@ -42,6 +46,7 @@ impl Cell {
 pub(super) struct Table<'a, 'b> {
     pub out: &'a mut String,
     pub page: &'b Page<'b>,
+    pub title: &'a str,
 }
 
 impl Table<'_, '_> {
@@ -73,13 +78,16 @@ impl Table<'_, '_> {
         tips: Option<[&str; N]>,
         rows: impl Iterator<Item = [Cell; N]>,
     ) {
-        let Self { out, page } = self;
+        let Self { out, page, title } = self;
         let mut rows = rows.peekable();
         let populated = rows.peek().is_some();
-        out.push_str(r#"<table class="table"><tr class="tr table-titles">"#);
+        let _ = write!(
+            out,
+            r#"<table class="table" aria-label="{title}"><tr class="tr table-titles">"#
+        );
         let labels = headers.map(|h| page.t(h));
         for (i, label) in labels.iter().enumerate() {
-            out.push_str(r#"<th class="th""#);
+            out.push_str(r#"<th class="th" scope="col""#);
             if let Some(tips) = &tips {
                 let hint = tips[i];
                 let name = if headers[i] == "Table" {
@@ -94,15 +102,19 @@ impl Table<'_, '_> {
                 );
             }
             if populated {
-                out.push_str(r#" data-sortable-row="true""#);
+                let _ = write!(
+                    out,
+                    r#" data-sortable-row="true"><button type="button">{label}</button></th>"#
+                );
+            } else {
+                let _ = write!(out, ">{label}</th>");
             }
-            let _ = write!(out, ">{label}</th>");
         }
         out.push_str("</tr>");
         if !populated {
             let _ = write!(
                 out,
-                r#"<tr class="tr placeholder"><td class="td"><em>{}</em></td></tr>"#,
+                r#"<tr class="tr placeholder"><td class="td" colspan="{N}"><em>{}</em></td></tr>"#,
                 page.t("No entries available")
             );
         }
@@ -121,5 +133,12 @@ impl Table<'_, '_> {
             out.push_str("</tr>");
         }
         out.push_str("</table>");
+        if populated {
+            let _ = write!(
+                out,
+                r#"<p hidden>{}</p>"#,
+                page.label("No matching entries", "没有匹配的记录")
+            );
+        }
     }
 }

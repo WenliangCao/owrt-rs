@@ -71,6 +71,60 @@
 #cron-raw p { margin:0 16px 12px; color:var(--muted); font:12px/1.42 var(--bodyfont) }
 #cron-raw textarea { max-width:100%; margin:0; font-size:12px; padding:10px }
 #cron-raw .cbi-page-actions { margin:0; padding:12px 16px }
+/* Routing snapshots share the gateway panel, without changing editable grids. */
+#view[data-routing] { container-type:inline-size }
+#view[data-routing]>h2 { margin:0 0 4px }
+#view[data-routing]>.cbi-map-descr { margin:0 0 16px }
+.route-tools { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin:0 0 16px }
+#maincontent .route-tools .cbi-tabmenu { margin:0 }
+#maincontent .route-tools .cbi-tabmenu li { height:auto; margin:0 }
+#maincontent .route-tools .cbi-tabmenu li a { margin:0; flex:1; text-align:center }
+#maincontent #route-filter { margin:0; min-width:0; width:min(100%,288px); padding:6px 12px; line-height:18px; border:1px solid transparent; background:var(--subtle); border-radius:9px; box-sizing:border-box }
+#maincontent #route-filter:focus { border-color:var(--blue); background:var(--surface) }
+#maincontent #view[data-routing] .cbi-section { margin:0; border:none; padding:0; background:none }
+#view[data-routing] .cbi-section:not([data-tab-active=true]) { display:none }
+[data-routing] .gw-head { min-height:52px; font-variant-numeric:tabular-nums }
+[data-routing] .gw-panel .table { width:100%; margin:0; font-variant-numeric:tabular-nums; table-layout:auto }
+.gw-panel .tr>:is(.th,.td) { padding:10px 12px; font-size:12px; color:var(--ink-2); text-align:left; border:0; white-space:normal; overflow-wrap:anywhere }
+.gw-panel .tr>:first-child { padding-left:16px }
+.gw-panel .tr>:last-child { padding-right:16px }
+.gw-panel .tr+.tr>.td { border-top:1px solid var(--line) }
+.gw-panel .tr>.th { padding-block:5px; color:var(--muted); background:color-mix(in srgb,var(--subtle) 50%,transparent) }
+.gw-panel .th button { font:inherit; color:inherit; border:none; background:none; padding:0; height:auto; min-height:28px; white-space:normal; text-align:left; box-shadow:none }
+.gw-panel .th:is(:hover,[aria-sort]) { color:var(--blue) }
+.gw-panel :is(.ifacebadge,[data-tooltip]) { max-width:100%; padding:3px 6px; border:0; border-radius:6px; height:auto; font:11px/1.5 var(--mono); white-space:normal; overflow-wrap:anywhere; background:var(--subtle); color:var(--ink); text-shadow:none }
+.gw-panel button[data-tooltip] { display:inline-block; min-height:28px; text-align:left; color:var(--blue); box-shadow:none }
+.gw-panel .placeholder .td,.gw-panel>p { padding:20px 16px; margin:0; color:var(--muted); text-align:center }
+body:has(#route-detail[open]) { overflow:hidden }
+#route-detail { margin:auto; inset:0; width:min(520px,100vw - 32px); padding:0; border:1px solid var(--line); border-radius:16px; background:var(--surface); color:var(--ink); box-shadow:var(--depth) }
+#route-detail::backdrop { background:var(--veil) }
+#route-detail .gw-head { border-bottom:1px solid var(--line); margin:0 }
+#route-detail button { color:var(--blue); min-height:36px; padding:6px; border:0; background:none; cursor:pointer; font:inherit; text-shadow:none; box-shadow:none }
+#route-detail pre { max-height:60dvh; overflow:auto; margin:0; border:0; background:none; padding:16px; white-space:pre-wrap; overflow-wrap:anywhere; color:inherit; font:12px/1.65 ui-monospace,monospace }
+body:has([data-routing])>.cbi-tooltip { max-width:min(60vw,460px); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--ink); background:var(--surface); padding:8px; font:11px/1.5 ui-monospace,monospace }
+@media (max-width:767px),(hover:none) {
+  body:has([data-routing])>.cbi-tooltip { display:none }
+}
+@container (max-width:640px) {
+  #maincontent .route-tools .cbi-tabmenu,#maincontent #route-filter { width:100% }
+  #maincontent .route-tools .cbi-tabmenu li { min-width:0; flex:1 }
+  #maincontent .route-tools .cbi-tabmenu li a { min-width:0; padding:8px; white-space:normal }
+  #maincontent #route-filter { font-size:16px; min-height:38px }
+}
+@container (max-width:860px) {
+  #view[data-routing] :is(table,tbody) { display:block; width:100%; overflow:visible }
+  #view[data-routing] .tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; padding:12px 16px; border:0 }
+  #view[data-routing] .tr+.tr { border-top:1px solid var(--line) }
+  #view[data-routing] .tr>:is(.th,.td) { display:block; width:auto; min-width:0; max-width:100%; border:0; padding:0; white-space:normal; overflow-wrap:anywhere; font-size:12px }
+  #view[data-routing] .table-titles { display:flex; flex-wrap:wrap; align-items:center; gap:0 12px; padding-block:4px; background:color-mix(in srgb,var(--subtle) 50%,transparent) }
+  #view[data-routing] .th { background:none; font-size:11px }
+  #view[data-routing] .th button { min-height:34px; scroll-margin-block:76px 90px }
+  #view[data-routing] .td[data-title]::before { display:block; content:attr(data-title); color:var(--muted); font-size:11px; padding:0; margin:0 0 2px }
+  #view[data-routing] .td[data-value=undefined]:empty::after { content:"—"; color:var(--muted) }
+  #view[data-routing] .td:has([data-tooltip]),#view[data-routing] .tr:not(:has([data-tooltip])) .td:last-child:nth-child(odd) { grid-column:1/-1 }
+  #view[data-routing] button[data-tooltip] { min-width:36px; min-height:34px; scroll-margin-block:76px 90px }
+  #view[data-routing] .placeholder { display:block; padding-block:20px }
+}
 @media (max-width:767px) {
   .gw-panel { --control:36px; border-radius:16px }
   .gw-panel+.gw-panel { margin-top:16px }

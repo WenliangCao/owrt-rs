@@ -243,12 +243,14 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/routes.rs",
       "new_implementation": {
-        "status": "in_progress",
+        "status": "implemented",
         "location": [
           "components/luci/src/routes.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
+          "components/luci/src/routes/fields.rs",
+          "components/luci/src/settings.css",
+          "components/luci/browser/src/routes.rs",
+          "components/luci/browser/src/tabs.rs",
+          "components/luci/browser/src/sort.rs"
         ],
         "api": [
           "GET /cgi-bin/luci/admin/status/routes"
@@ -257,17 +259,19 @@
       "functional_test": {
         "status": "partial",
         "evidence": [
-          "docs/reviews/homelab/settings.md"
+          "docs/reviews/homelab/settings.md",
+          "docs/reviews/homelab/routing.md"
         ]
       },
       "visual_test": {
         "status": "partial",
         "evidence": [
-          "docs/reviews/homelab/settings.md"
+          "docs/reviews/homelab/settings.md",
+          "docs/reviews/homelab/routing.md"
         ]
       },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
+      "adaptation": "按地址族分组，筛选当前授权快照，手机逐字段显示。保留 BusyBox 解析、缺失值排序和规则空行。",
+      "unresolved": "在默认 BusyBox 客机验证。本轮未复测分权账号、物理路由器或真机触控。参考站无同页。"
     },
     {
       "luci_route": "admin/status/routesj",
@@ -276,22 +280,35 @@
         "hardware/ports"
       ],
       "disposition": "recompose",
-      "baseline_source": "components/luci/src/main.rs",
+      "baseline_source": "components/luci/src/routes.rs",
       "new_implementation": {
-        "status": "pending",
-        "location": null,
-        "api": null
+        "status": "implemented",
+        "location": [
+          "components/luci/src/routes.rs",
+          "components/luci/src/routes/fields.rs",
+          "components/luci/src/settings.css",
+          "components/luci/browser/src/routes.rs",
+          "components/luci/browser/src/tabs.rs",
+          "components/luci/browser/src/sort.rs"
+        ],
+        "api": [
+          "GET /cgi-bin/luci/admin/status/routesj"
+        ]
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/routing.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/routing.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "按地址族分组，筛选当前授权快照，手机逐字段显示。JSON 邻居和规则保留提示并支持键盘或点击查看原文。",
+      "unresolved": "在签名 ip-tiny 客机验证，未复测 ip-full。本轮未复测分权账号、物理路由器或真机触控。参考站无同页。"
     },
     {
       "luci_route": "admin/status/processes",

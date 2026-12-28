@@ -26,6 +26,7 @@ mod notice;
 mod processes;
 mod reboot;
 mod repokeys;
+mod routes;
 mod services;
 mod software;
 mod sort;
@@ -175,6 +176,9 @@ pub fn start() -> Result<(), JsValue> {
     diagnostics::activate(&doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing],#view[data-routes]")? {
+        if route.has_attribute("data-routing") {
+            routes::attach(&route)?;
+        }
         tabs::attach(&window, route)?;
     }
     status::activate(&window, &doc)
