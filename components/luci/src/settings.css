@@ -1,9 +1,8 @@
 /* Shared gateway panels. Keep legacy CBI forms and their controls scoped separately. */
-#sections ~ #maincontent:has(.gw-panel) { max-width:1160px; margin-inline:auto; box-sizing:border-box; width:100% }
 .gw-panel {
-  --control:28px; --mono:"JetBrains Mono","SF Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,monospace;
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,monospace;
   --danger:var(--red); background:var(--surface); border:1px solid var(--line); color:var(--ink);
-  border-radius:12px; overflow:hidden; padding:0; margin:0; font:13px/1.42 var(--bodyfont); letter-spacing:-.008em
+  border-radius:var(--panel); overflow:hidden; padding:0; margin:0; font:13px/1.42 var(--bodyfont); letter-spacing:-.008em
 }
 .gw-panel,.gw-panel * { box-sizing:border-box }
 :root[data-darkmode=true] .gw-panel { --edge:#2c2f38; --muted:#767c87; --ink-2:#989ea8; --danger:#f43f5e }
@@ -22,7 +21,7 @@
   display:inline-flex; justify-content:center; align-items:center; gap:6px; flex:none; cursor:pointer;
   margin:0; padding:0 12px; letter-spacing:inherit; height:var(--control); min-height:0; appearance:none; background:var(--surface);
   color:var(--ink); font:500 12px/1 var(--bodyfont); text-shadow:none; white-space:nowrap;
-  box-shadow:none; border:1px solid var(--edge); border-radius:8px;
+  box-shadow:none; border:1px solid var(--edge); border-radius:var(--round);
   transition:background-color .14s,border-color .14s,color .14s,transform .14s
 }
 .gw-panel button svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.2; stroke-linecap:round; stroke-linejoin:round }
@@ -126,9 +125,7 @@ body:has([data-routing])>.cbi-tooltip { max-width:min(60vw,460px); white-space:p
   #view[data-routing] .placeholder { display:block; padding-block:20px }
 }
 @media (max-width:767px) {
-  .gw-panel { --control:36px; border-radius:16px }
   .gw-panel+.gw-panel { margin-top:16px }
-  .gw-panel button { border-radius:10px }
   .gw-fields { grid-template-columns:minmax(0,1fr) }
   #cron-raw textarea { max-height:44svh }
   .gw-fields label:nth-child(2) { grid-column:auto }

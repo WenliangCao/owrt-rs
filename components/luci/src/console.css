@@ -10,6 +10,7 @@
   --selected:#edf5ff; --veil:rgb(15 23 42 / .34);
   --depth:0 24px 64px rgb(15 23 42 / .18),0 2px 10px rgb(15 23 42 / .06);
   --rail:50px; --top:44px; --pane:228px; --pad:32px;
+  --control:28px; --round:8px; --panel:12px; --field-size:12px;
   --bodyfont:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
 }
 :root[data-darkmode=true] {
@@ -28,7 +29,7 @@ body[data-page] {
   --text-color-highest:var(--ink); --text-color-high:var(--ink); --text-color-medium:var(--muted);
   --text-color-low:var(--soft); --border-color-high:var(--edge); --border-color-low:var(--line);
   background:var(--canvas); color:var(--ink); min-width:0; padding:var(--top) 0 0 var(--rail);
-  font:13px/1.5 var(--bodyfont); -webkit-font-smoothing:antialiased; overflow-y:auto;
+  font:13px/1.42 var(--bodyfont); -webkit-font-smoothing:antialiased; overflow-y:auto;
 }
 body[data-page]:has(#sections) {
   --bodyfont:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Hiragino Sans GB","Helvetica Neue","Microsoft YaHei",sans-serif;
@@ -41,7 +42,7 @@ body a { color:var(--blue); text-decoration:none }
 body a:hover { color:var(--blue) }
 #maincontent { min-width:0; padding:24px var(--pad); flex:1; overflow-wrap:anywhere }
 #maincontent:has([data-overview]) { padding:0 }
-#sections ~ #maincontent { max-width:calc(960px + 2 * var(--pad)) }
+#sections ~ #maincontent { box-sizing:border-box; width:100%; max-width:1160px; margin-inline:auto }
 body > footer { max-width:100%; padding:16px var(--pad); font-size:11px; overflow-wrap:anywhere; border-color:var(--line) }
 body > footer a { color:inherit }
 #bar,#rail,#sections,#palette,#bar *,#rail *,#palette *,#sections * { box-sizing:border-box }
@@ -58,8 +59,8 @@ body > footer a { color:inherit }
 #reload b,.mark { font:900 21px/1 var(--bodyfont); letter-spacing:-1px }
 #reload span,#rail #launcher,#rail #expand-rail { display:none }
 #host { position:absolute; left:50%; transform:translateX(-50%); max-width:25vw; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:12px; color:var(--muted); pointer-events:none }
-#modules { display:flex; gap:22px; align-self:stretch; margin:0 16px; min-width:0; overflow-x:auto; scrollbar-width:none }
-#modules a { position:relative; flex:none; font-size:13px; padding-inline:2px; border-radius:0 }
+#modules { display:flex; gap:20px; align-self:stretch; margin:0 16px; min-width:0; overflow-x:auto; scrollbar-width:none }
+#modules a { position:relative; flex:none; font:400 13px/1.42 var(--bodyfont); padding-inline:2px; border-radius:0 }
 #modules a:hover,#modules a[aria-current] { color:var(--blue) }
 #modules a[aria-current]::after { content:""; position:absolute; inset:auto 0 0; height:2px; border-radius:2px; background:currentColor }
 #bar #indicators { display:flex; align-items:center; gap:6px; margin:0 0 0 auto; padding:0; flex:none }
@@ -96,7 +97,7 @@ body:has(#pause-notice:not([hidden])) #rail { top:calc(var(--top) + 33px) }
 #settings-list h2 { margin:14px 0 6px; padding:0 8px; border:0; font:500 12px/1.42 var(--bodyfont); letter-spacing:.3px; color:var(--muted) }
 #settings-list :is([data-set="0"],[data-set="1"],[data-set="2"]) h2 { display:none }
 #settings-list p { font:12px/1.42 var(--bodyfont); padding:6px 8px; color:var(--muted) }
-#sections a { min-height:36px; padding:6px 12px; flex:none; justify-content:flex-start; color:var(--ink); gap:9px; font:400 12px/1.35 var(--bodyfont); letter-spacing:inherit; overflow-wrap:anywhere }
+#sections a { min-height:36px; padding:0 12px; flex:none; justify-content:flex-start; color:var(--ink); gap:9px; font:400 12px/1.35 var(--bodyfont); letter-spacing:inherit; overflow-wrap:anywhere }
 #sections i { display:flex; flex:none; align-items:center; justify-content:center }
 #sections svg { width:15px; height:15px }
 #sections>svg { position:absolute; top:23px; left:27px; color:var(--muted); width:14px; height:14px; pointer-events:none }
@@ -198,17 +199,21 @@ body h3,body h4 { font-size:13px; margin:0 0 12px }
 body :is(p,ul,ol,.cbi-section-descr,.cbi-map-descr,.cbi-value-description) { font-size:12px; line-height:1.6 }
 body :is(.cbi-section-descr,.cbi-map-descr,.cbi-value-description) { color:var(--muted) }
 #tabmenu { margin-bottom:16px }
-#maincontent :is(ul.tabs,ul.cbi-tabmenu),#modal_overlay ul.cbi-tabmenu { display:flex; flex-wrap:nowrap; align-items:center; gap:2px; width:fit-content; max-width:100%; padding:3px; margin:0 0 16px; border:0; background:var(--subtle); border-radius:8px; overflow-x:auto; scrollbar-width:thin; box-sizing:border-box }
-#maincontent :is(ul.tabs,ul.cbi-tabmenu) li,#modal_overlay ul.cbi-tabmenu li { margin:0; padding:0; border:none; flex:none; background:none }
-#maincontent :is(ul.tabs,ul.cbi-tabmenu) li a,#modal_overlay ul.cbi-tabmenu li a { width:auto; max-width:none; min-width:max-content; box-sizing:border-box; color:var(--ink-2); font-size:12px; display:block; margin:0; padding:4px 12px; line-height:18px; white-space:nowrap; border:0; border-radius:6px; background:none; text-decoration:none }
+:is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) { display:flex; flex-wrap:wrap; align-items:center; gap:2px; width:fit-content; max-width:100%; padding:2px; margin:0 0 16px; border:1px solid transparent; background:var(--subtle); border-radius:8px; box-sizing:border-box }
+:root[data-darkmode=true] :is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) { background:#181a1f; border-color:var(--line) }
+:is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) li { display:block; height:auto; max-width:100%; margin:0; padding:0; border:none; flex:none; background:none }
+:is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) li a { display:flex; align-items:center; justify-content:center; min-height:22px; width:auto; max-width:100%; box-sizing:border-box; color:var(--ink-2); font:500 12px/1.42 var(--bodyfont); margin:0; padding:0 10px; white-space:normal; overflow-wrap:anywhere; border:0; border-radius:6px; background:none; text-decoration:none }
+:is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) li a:focus-visible { outline:2px solid var(--blue); outline-offset:-2px }
+:is(#maincontent,#modal_overlay) div[data-tab-title]:not([data-tab-active=true]) { display:none }
 body :is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) li:is(.active,.cbi-tab) a { background:var(--surface); color:var(--ink); box-shadow:0 1px 2px var(--line) }
 body :is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) li a:hover { color:var(--blue) }
 #maincontent :is(.cbi-section,.cbi-map,.cbi-section-node,.cbi-value,.cbi-value-field,.cbi-tabcontainer),#modal_overlay .cbi-value-field { min-width:0; box-sizing:border-box }
 body .cbi-value { margin:0; padding:12px 0; border-bottom:1px solid var(--line); align-items:baseline }
-body .cbi-value .cbi-value-title { text-align:left; color:var(--ink); font-size:13px; font-weight:500 }
+body .cbi-value .cbi-value-title { text-align:left; color:var(--muted); font:400 12px/1.42 var(--bodyfont) }
 body .cbi-value-field { color:var(--ink-2) }
-body .cbi-value .cbi-value-field:has(>input + button)>button { margin-top:6px }
-body .cbi-value-description { padding-left:0; background:none }
+body .cbi-value-description { margin:6px 0 0; padding-left:0; background:none; overflow-wrap:anywhere }
+body .cbi-value-description::before { display:none }
+body .cbi-value-description:empty { margin:0 }
 #maincontent :is(.cbi-section,.cbi-map) .fade-in { animation-duration:.12s }
 #maincontent:has([data-network-map]) { padding:0 }
 #maincontent [data-peers] header { position:static; margin:0 0 14px; padding:0; box-shadow:none; background:none; color:var(--ink); z-index:auto }
@@ -218,32 +223,64 @@ body .cbi-value-description { padding-left:0; background:none }
 #maincontent [data-peers-panel] { scroll-margin-top:64px }
 body .cbi-section { border-color:var(--line); padding:0; margin:0 0 20px }
 body .cbi-section-node { border-color:var(--line) }
-body :is(input:not([type=checkbox],[type=radio],[type=range],[type=image],[type=submit],[type=button],[type=reset]),select,textarea,.cbi-dropdown) {
-  max-width:100%; box-sizing:border-box; min-height:30px; color:var(--ink); background-color:var(--surface); border:1px solid var(--edge);
-  box-shadow:none; border-radius:8px; font-size:12px; line-height:1.5; padding:5px 10px; transition:border-color .14s,box-shadow .14s;
+/* A map owns the panel. Nested sections and tab contents stay in its flow. */
+#view .cbi-map { margin:0; letter-spacing:-.008em }
+#view :is(.cbi-map,.cbi-section,.cbi-section-node) > :is(h2,h3) { padding:0; border:0; font:600 14px/1.42 var(--bodyfont); margin:0 0 12px; color:var(--ink) }
+#view .cbi-map-descr { margin:-4px 0 16px; overflow-wrap:anywhere }
+#view :is(.cbi-map > .cbi-section,.cbi-map > [data-initialized] > .cbi-section,.cbi-map > .cbi-section-node) {
+  box-sizing:border-box; min-width:0; max-width:100%; margin:0 0 24px; padding:16px;
+  border-radius:var(--panel); border:1px solid var(--line); background:var(--surface);
 }
+#view .cbi-section :is(.cbi-section,.cbi-section-node) { padding:0; border:0; margin:0; background:none }
+#view .cbi-section > .cbi-section-node + .cbi-section-node { margin-top:16px; border-top:1px solid var(--edge) }
+#view :is(.cbi-section-node,.cbi-section) > .cbi-value:last-child { border-bottom:none }
+#view .cbi-section-create { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:12px }
+#view .cbi-section-remove { margin-bottom:6px }
+:is(#view,#modal_overlay) :is(.control-group,.add-item,.cbi-dynlist,.cbi-value-field,.cbi-value-field > div) { min-width:0; max-width:100%; box-sizing:border-box }
+:is(#view,#modal_overlay) :is(.control-group,.add-item) { align-items:center; gap:6px }
+:is(#view,#modal_overlay) :is(.control-group,.add-item) > :is(input,select,.cbi-dropdown) { min-width:0; flex:1 1 auto }
+:is(#view,#modal_overlay) .control-group > input + button { margin:0; border-radius:var(--round); padding-inline:10px }
+:is(#view,#modal_overlay) .cbi-dynlist .item { overflow-wrap:anywhere; white-space:normal }
+:is(#view,#modal_overlay) .cbi-dynlist .item code { white-space:normal; word-break:break-all }
+body :is(input:not([type=checkbox],[type=radio],[type=range],[type=image],[type=submit],[type=button],[type=reset]),select,textarea,.cbi-dropdown) {
+  max-width:100%; box-sizing:border-box; min-height:var(--control); color:var(--ink); background-color:var(--surface); border:1px solid var(--edge);
+  box-shadow:none; border-radius:var(--round); font:400 12px/1.42 var(--bodyfont); padding:0 10px; transition:border-color .14s,box-shadow .14s;
+}
+body[data-page] :is(.cbi-value-field,.cbi-section,.cbi-section-node) input:not([type=checkbox],[type=radio],[type=range],[type=image],[type=submit],[type=button],[type=reset]) { height:var(--control); font-size:var(--field-size) }
+body[data-page] textarea { font:400 var(--field-size)/1.5 ui-monospace,monospace; padding:8px 10px; resize:vertical }
+body[data-page] select { padding-right:24px }
 body :is(select,input,textarea,.cbi-dropdown):focus-visible,#sections #filter-pages:focus-visible { outline:0; border-color:var(--blue); box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 13%,transparent) }
-body :is(input,select,textarea,button):disabled { cursor:not-allowed; opacity:.55 }
+body :is(input,select,textarea,button):disabled,body .cbi-dropdown[disabled] { cursor:not-allowed; opacity:.55 }
 body :is(input,textarea,select).cbi-input-invalid { border-color:var(--red); box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 13%,transparent) }
 body input:is([type=checkbox],[type=radio]) { accent-color:var(--blue) }
 body :is(.btn,.cbi-button,input.btn,button.btn,a.btn) {
-  min-height:28px; height:auto; font:500 12px/1.4 var(--bodyfont); text-shadow:none; border-radius:8px; padding:5px 12px;
+  min-height:var(--control); max-width:100%; height:auto; font:500 12px/1 var(--bodyfont); text-shadow:none; border-radius:var(--round); padding:0 12px;
   background:var(--surface); color:var(--ink); border:1px solid var(--edge); box-shadow:none; box-sizing:border-box; transition:background-color .15s,border-color .15s;
 }
 body :is(.btn,.cbi-button):not(:disabled):hover { background:var(--hover); color:var(--blue); border-color:var(--blue) }
 body :is(.btn,.cbi-button):is(.cbi-button-positive,.cbi-button-apply,.cbi-button-save,.cbi-button-action,.cbi-button-add,.important) { background:var(--blue); color:white; border-color:transparent }
+body :is(.btn,.cbi-button):is(.cbi-button-positive,.cbi-button-apply,.cbi-button-action,.cbi-button-add,.important):not(:disabled):hover { background:var(--blue); color:white; filter:brightness(.93) }
 body :is(.btn,.cbi-button):is(.cbi-button-negative,.cbi-button-remove,.cbi-button-reset) { color:var(--red); background:var(--surface); border-color:color-mix(in srgb,var(--red) 30%, transparent) }
 body .cbi-section-actions .cbi-button-edit { border-color:var(--edge); background:var(--surface); color:var(--blue) }
 body .cbi-section-actions .cbi-button-edit:not(:disabled):hover { background:var(--selected); border-color:var(--blue) }
 body .cbi-page-actions .cbi-button.cbi-button-save { color:var(--blue); background:var(--surface); border-color:var(--edge) }
 body .cbi-page-actions .cbi-button.cbi-button-save:not(:disabled):hover { background:var(--selected); border-color:var(--blue) }
 body :is(.btn,.cbi-button):active:not(:disabled) { transform:translateY(1px) }
-body :is(table.table,div.table) { font:12px/1.5 var(--bodyfont); border:none; border-spacing:0; box-sizing:border-box }
+body :is(table.table,div.table) { font:12px/1.42 var(--bodyfont); border:none; border-spacing:0; box-sizing:border-box }
 body .table .tr:nth-of-type(odd),body .table .tr:nth-of-type(even),body .table .tr > :is(.td,.th) { background:transparent; color:var(--ink); border-color:var(--line); text-shadow:none }
 body .table .tr:hover { background:var(--hover) }
-body .table .tr > :is(.td,.th) { padding:10px 12px; vertical-align:middle; border-bottom:1px solid var(--line) }
-body .table .tr > .th,body .table .table-titles > * { font-size:11px; font-weight:500; color:var(--muted) }
-body .cbi-page-actions { background:var(--surface); border-top:1px solid var(--line); box-shadow:none; padding:16px 0; margin:0 }
+body .table .tr > :is(.td,.th) { padding:10px; vertical-align:middle; border-bottom:1px solid var(--line) }
+body .table .tr > .th,body .table .table-titles > * { padding-block:7px; font:500 11px/1.42 var(--bodyfont); color:var(--muted) }
+body .table .tr > :is(.td,.th):first-child { padding-left:12px }
+body .table .tr > :is(.td,.th):last-child { padding-right:12px }
+body .table .tr.placeholder > .td,body .cbi-section > em:only-of-type { padding:24px 12px; text-align:center; color:var(--muted); white-space:normal; font:400 12px/1.42 var(--bodyfont) }
+body .table .tr.placeholder em { font-style:normal }
+body .cbi-page-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center; background:var(--surface); border-top:1px solid var(--line); box-shadow:none; padding:16px 0; margin:0 }
+body .cbi-page-actions::after { display:none }
+body :is(a,div):is(.btn,.cbi-button):not(.cbi-dropdown) { display:inline-flex; align-items:center; justify-content:center; gap:6px }
+body .table:has(textarea) { table-layout:fixed }
+body .table:has(textarea) .td { overflow-wrap:anywhere }
+body .table:has(textarea) textarea { width:100% }
 body .cbi-progressbar { border-color:var(--line); border-radius:6px; box-shadow:none; background:var(--subtle) }
 body .cbi-progressbar>div { background:var(--blue) }
 body .cbi-progressbar::before { max-width:100%; text-shadow:none; color:var(--ink-2) }
@@ -324,7 +361,8 @@ body.auth { padding:0; background:var(--mobile) }
 @media (max-height:480px) and (min-width:768px) { #rail { overflow-y:auto } #rail a span { display:none!important } }
 @media (max-width:1100px) { #host { display:none } :root { --pane:194px; --pad:18px } }
 @media (max-width:767px) {
-  :root { --rail:0px; --pane:0px; --top:66px; --pad:16px }
+  :root { --rail:0px; --pane:0px; --top:66px; --pad:16px; --control:36px; --round:10px; --panel:16px; --field-size:16px }
+  html { scroll-padding-bottom:calc(88px + env(safe-area-inset-bottom)) }
   html,body[data-page] { background:var(--mobile) }
   body[data-page] { padding-bottom:calc(88px + env(safe-area-inset-bottom)) }
   #bar { border:0; padding:0 16px; gap:8px; background:var(--mobile) }
@@ -396,10 +434,9 @@ body.auth { padding:0; background:var(--mobile) }
   body .cbi-value { display:block; margin:0; padding:12px 0 }
   body .cbi-value .cbi-value-title { text-align:left; display:block; width:auto; margin:0 0 6px; padding:0 }
   body .cbi-value .cbi-value-field { margin:0; max-width:100% }
-  body .cbi-value-field :is(select,input:not([type=checkbox],[type=radio],[type=button],[type=submit]),textarea) { min-height:36px; max-width:100% }
-  #maincontent .cbi-section { padding:14px; background:var(--surface); border:1px solid var(--line); border-radius:16px; margin:0 0 16px }
-  #maincontent .cbi-section .cbi-section,
-  #maincontent [data-initialized]>.cbi-section[data-tab]:not([data-tab-active=true]) { margin:0; padding:0; border:none }
+  :is(#maincontent,#modal_overlay) :is(ul.tabs,ul.cbi-tabmenu) li a { min-height:32px; padding-inline:8px }
+  #view .cbi-map > .cbi-section { margin-bottom:16px }
+  #view .cbi-section > .cbi-section-node .cbi-value-field > div > :is(.control-group,input[type=text],select) { width:100% }
   body :is(.table,.cbi-section-node,.cbi-map,.cbi-section,.cbi-tabcontainer,.cbi-page-actions) { max-width:100% }
   body .table { display:block; overflow-x:auto; overflow-wrap:normal; scrollbar-width:thin }
   body .table .tr>:is(.td,.th) { overflow-wrap:normal; word-break:normal; max-width:70vw }
@@ -407,12 +444,18 @@ body.auth { padding:0; background:var(--mobile) }
   body .table .tr>.td :is(.btn,.cbi-button) { white-space:nowrap }
   body .table .tr:has(>:nth-child(3))>.td { white-space:nowrap; max-width:none }
   body .table .tr>.td:only-child { white-space:normal }
+  /* Long read-only content and its actions stay in the same record. */
+  #view .table:has([data-title] textarea) :is(tbody,tr,td) { display:block; width:auto; max-width:100%; border:0; padding:0; white-space:normal }
+  #view .table:has([data-title] textarea) thead { display:none }
+  #view .table:has([data-title] textarea) td[data-title]::before { display:block; content:attr(data-title); color:var(--muted); margin:8px 0 4px }
+  #view .table:has([data-title] textarea) .cbi-section-actions > div { margin:8px 0; justify-content:flex-end }
+  #view .table:has([data-title] textarea) .cbi-section-actions button { flex:none }
   #maincontent .hl-traffic-card { margin-bottom:16px }
-  body :is(.btn,.cbi-button,input.btn,button.btn,a.btn) { min-height:36px; padding:6px 10px; border-radius:10px; white-space:normal }
+  body :is(.btn,.cbi-button,input.btn,button.btn,a.btn) { white-space:normal; overflow-wrap:anywhere }
   body [data-software] .cbi-progressbar { margin-top:2.9em; flex-basis:100% }
   body [data-software] .cbi-progressbar::before { top:auto; bottom:100%; white-space:normal; font-size:11px; line-height:1.4 }
   body [data-software] .controls>div { flex-basis:100% }
-  body .cbi-page-actions { border-radius:12px; padding:8px; display:flex; gap:6px; flex-wrap:wrap; bottom:88px }
+  body .cbi-page-actions { border-radius:var(--panel); padding:12px; border:1px solid var(--line); bottom:88px }
   #modal_overlay .modal { margin:24px auto; padding:16px }
   .auth #modal_overlay .modal.login { width:calc(100vw - 32px); padding:22px }
   body > footer { margin:0 0 8px }

@@ -83,7 +83,6 @@ impl Page<'_> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="darkreader-lock">
 <link rel="stylesheet" href="{media}/cascade.css?v={VERSION}">
-<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="{media}/mobile.css?v={VERSION}">
 <link rel="stylesheet" media="(prefers-color-scheme: dark)" href="/luci-static/rs/auto.css?v={asset}">
 <link rel="stylesheet" href="/luci-static/rs/console.css?v={asset}">{extra}
 <link rel="icon" href="{media}/logo_48.png" sizes="48x48">

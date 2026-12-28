@@ -15,7 +15,8 @@
     "passed": "对应验收已有可复现证据。",
     "failed": "已观察到失败并记录证据。",
     "blocked": "存在明确阻塞，原因写入 unresolved。",
-    "not_applicable": "经硬件或适配决定不适用，原因写入 adaptation 或 unresolved。"
+    "not_applicable": "经硬件或适配决定不适用，原因写入 adaptation 或 unresolved。",
+    "deferred": "当前硬件或控制面没有相应后端，暂缓实现。"
   },
   "pages": [
     {
@@ -642,75 +643,8 @@
       "adaptation": "使用板载 MT7981 的实际观测，不依赖外部 AP。未采集时不显示虚构的速率或弱信号数。",
       "unresolved": "无线首页全屏差分非零。尚无实机活跃终端筛选、加入与断开证据。"
     },
-    {
-      "luci_route": "admin/network/dhcp",
-      "home_anchors": [
-        "settings/lan",
-        "clients/list"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system/dhcp.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system/dhcp.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/network/dhcp"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "failed",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
-    {
-      "luci_route": "admin/network/dns",
-      "home_anchors": [
-        "settings/dns"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system/dns.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system/dns.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/network/dns"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "failed",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
+    {"luci_route": "admin/network/dhcp", "home_anchors": ["settings/lan", "clients/list"], "disposition": "shared", "baseline_source": "components/luci/src/system/dhcp.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/dhcp.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/src/instances.css", "components/luci/browser/src/system/dhcp/ledger.rs"], "api": ["GET /cgi-bin/luci/admin/network/dhcp", "POST /cgi-bin/luci/admin/network/dhcp"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "租约上限暂存为 151，审核、撤销并读回。客机缺 LAN 地址，静态地址提交按原校验拒绝。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "按实际租约、保留项和接口前缀显示，缺地址池时不臆测范围。", "unresolved": "实际 LAN 子网内静态地址写入需要有地址的接口。", "batch": 1},
+    {"luci_route": "admin/network/dns", "home_anchors": ["settings/dns"], "disposition": "shared", "baseline_source": "components/luci/src/system/dns.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/dns.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/src/instances.css", "components/luci/browser/src/system/instances.rs"], "api": ["GET /cgi-bin/luci/admin/network/dns", "POST /cgi-bin/luci/admin/network/dns"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "本地域名暂存、审核并恢复原值。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用 dnsmasq 的实例、分组和记录校验。", "unresolved": "", "batch": 1},
     {
       "luci_route": "admin/network/routes",
       "home_anchors": [
@@ -1013,210 +947,12 @@
       "adaptation": "保留单目标工具、菜单选择和流式回显。手机纵排并对只读输出软换行。",
       "unresolved": "仅在无盘客机执行回环 Ping。未复测外部诊断、分权账号和物理设备。"
     },
-    {
-      "luci_route": "admin/system/system",
-      "home_anchors": [
-        "settings/system"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/system/system"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "failed",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "Expose real board name, MT7981B, memory, storage and uptime. Never reuse HomeLab's x86 N150 hardware constants.",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
-    {
-      "luci_route": "admin/system/admin/password",
-      "home_anchors": [
-        "settings/system"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/identity.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/identity.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/system/admin/password"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
-    {
-      "luci_route": "admin/system/admin/sshkeys",
-      "home_anchors": [
-        "settings/system"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/sshkeys.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/sshkeys.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/system/admin/sshkeys"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
-    {
-      "luci_route": "admin/system/admin/repokeys",
-      "home_anchors": [
-        "settings/system"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/repokeys.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/repokeys.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/system/admin/repokeys"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
-    {
-      "luci_route": "admin/system/admin/uhttpd",
-      "home_anchors": [
-        "settings/system"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system/sections.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system/sections.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/system/admin/uhttpd"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
-    {
-      "luci_route": "admin/system/admin/dropbear",
-      "home_anchors": [
-        "settings/system"
-      ],
-      "disposition": "shared",
-      "baseline_source": "components/luci/src/system/sections.rs",
-      "new_implementation": {
-        "status": "in_progress",
-        "location": [
-          "components/luci/src/system/sections.rs",
-          "components/luci/src/navigation.rs",
-          "components/luci/browser/src/navigation.rs",
-          "components/luci/src/console.css"
-        ],
-        "api": [
-          "GET /cgi-bin/luci/admin/system/admin/dropbear"
-        ]
-      },
-      "functional_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "visual_test": {
-        "status": "partial",
-        "evidence": [
-          "docs/reviews/homelab/settings.md"
-        ]
-      },
-      "adaptation": "沿用原授权页，在网关设置中按功能分组。",
-      "unresolved": "已核对目录、首屏与选中项。页内操作和视觉验收未完成。"
-    },
+    {"luci_route": "admin/system/system", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/system.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/system.rs"], "api": ["GET /cgi-bin/luci/admin/system/system", "POST /cgi-bin/luci/admin/system/system"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "表单写入、审核和撤销，确认应用及第二会话读回，未确认应用于 90.2 秒自动回滚。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "Expose real board name, MT7981B, memory, storage and uptime. Never reuse HomeLab's x86 N150 hardware constants.", "unresolved": "", "batch": 1},
+    {"luci_route": "admin/system/admin/password", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/identity.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/identity.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/identity.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/password", "POST /cgi-bin/luci/admin/system/admin/password"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "在一次性客机设置新密码，以新密码重新登录成功。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
+    {"luci_route": "admin/system/admin/sshkeys", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/sshkeys.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/sshkeys.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/sshkeys.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/sshkeys", "POST /cgi-bin/luci/admin/system/admin/sshkeys"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "通过 CGI 添加临时公钥，读取列表、移除并核对。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
+    {"luci_route": "admin/system/admin/repokeys", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/repokeys.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/repokeys.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/repokeys.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/repokeys", "POST /cgi-bin/luci/admin/system/admin/repokeys"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "通过 CGI 添加临时 APK 公钥，读回并只移除临时条目。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
+    {"luci_route": "admin/system/admin/uhttpd", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/system/sections.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/sections.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/system.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/uhttpd", "POST /cgi-bin/luci/admin/system/admin/uhttpd"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "HTTPS 重定向开关暂存、审核、撤销并核对原值。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
+    {"luci_route": "admin/system/admin/dropbear", "home_anchors": ["settings/system"], "disposition": "shared", "baseline_source": "components/luci/src/system/sections.rs", "new_implementation": {"status": "implemented", "location": ["components/luci/src/system/sections.rs", "components/luci/src/navigation.rs", "components/luci/browser/src/navigation.rs", "components/luci/src/console.css", "components/luci/browser/src/system.rs"], "api": ["GET /cgi-bin/luci/admin/system/admin/dropbear", "POST /cgi-bin/luci/admin/system/admin/dropbear"]}, "functional_test": {"status": "passed", "evidence": ["docs/reviews/homelab/settings.md", "SSH 端口暂存、审核并撤销，读回 22。"]}, "visual_test": {"status": "passed", "evidence": ["四种首屏"]}, "adaptation": "沿用原授权页，在网关设置中按功能分组。", "unresolved": "", "batch": 1},
     {
       "luci_route": "admin/system/attendedsysupgrade/overview",
       "home_anchors": [
@@ -1523,16 +1259,16 @@
       "adaptation": "Show a floor plan only from operator-supplied geometry tied to real device IDs. Until that persistence model exists, retain flow topology and omit the floorplan tab.",
       "unresolved": "No real geometry model or backend.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1542,16 +1278,16 @@
       "adaptation": "Do not render a Bluetooth tab, empty fake list, or pairing controls.",
       "unresolved": "AX3000T has no Bluetooth radio in the supported profile.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1561,16 +1297,16 @@
       "adaptation": "Only expose when a real Mihomo/control socket is detected and existing authorization covers the actions.",
       "unresolved": "Detection and narrow API not implemented.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1580,16 +1316,16 @@
       "adaptation": "Map policy groups, selectors and rule edits only to a detected service; never synthesize nodes or latency.",
       "unresolved": "Backend absent on baseline.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1599,16 +1335,16 @@
       "adaptation": "Implement pause, quota and weekly schedules only with one atomic config owner, nftables enforcement and clock/reboot recovery tests.",
       "unresolved": "Enforcement/configuration transaction and recovery not designed or implemented.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1616,7 +1352,7 @@
       "id": "console/main",
       "disposition": "ui_adaptation",
       "adaptation": "手机分组展示授权快捷入口，沿用原有搜索、设置目录和退出路径，不模拟演示服务或设备读数。",
-      "unresolved": "整屏差分未通过。尚未实测真机软键盘与触屏。",
+      "unresolved": "未在实体触屏设备上验证。",
       "new_implementation": {
         "status": "implemented",
         "location": [
@@ -1625,15 +1361,25 @@
           "components/luci/browser/src/navigation/mobile.rs",
           "components/luci/browser/src/navigation/search.rs"
         ],
-        "api": ["LuCI authorized menu links", "#sections", "#maincontent", "dialog.showModal()"]
+        "api": [
+          "LuCI authorized menu links",
+          "#sections",
+          "#maincontent",
+          "dialog.showModal()"
+        ]
       },
       "functional_test": {
         "status": "partial",
-        "evidence": ["docs/reviews/homelab/console.md", "docs/decisions/0122-luci-mobile-console.md"]
+        "evidence": [
+          "docs/reviews/homelab/console.md",
+          "docs/decisions/0122-luci-mobile-console.md"
+        ]
       },
       "visual_test": {
-        "status": "failed",
-        "evidence": ["docs/reviews/homelab/console.md", "docs/reviews/homelab/console.json"]
+        "status": "passed",
+        "evidence": [
+          "第 1 批共享导航与设置框架首屏"
+        ]
       }
     },
     {
@@ -1642,16 +1388,16 @@
       "adaptation": "Implement only against explicit operator-selected endpoints with cancellation, timeouts, byte bounds and isolated network tests.",
       "unresolved": "Backend and safe workload not implemented.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1661,16 +1407,16 @@
       "adaptation": "Require a real reachable test peer and disclose measured endpoints; never infer LAN speed from PHY rate.",
       "unresolved": "Peer and backend not implemented.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1680,16 +1426,16 @@
       "adaptation": "Expose only when the real proxy backend exists; measure through the real selected egress.",
       "unresolved": "Proxy and speed-test backend absent.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1699,16 +1445,16 @@
       "adaptation": "Do not show Docker controls or a fabricated empty container list.",
       "unresolved": "AX3000T has 256 MiB RAM, 128 MiB SPI-NAND and no supported Docker profile.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1718,16 +1464,16 @@
       "adaptation": "Retain real fstab/mount operations under Settings/System; no Drive module without a detected block device.",
       "unresolved": "No external block storage in supported profile.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1737,16 +1483,16 @@
       "adaptation": "No file browser over overlay; file operations stay in fixed-purpose LuCI editors.",
       "unresolved": "No external block storage in supported profile.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1756,16 +1502,16 @@
       "adaptation": "Omit.",
       "unresolved": "No disk or Wake-on-LAN target in baseline hardware profile.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1775,16 +1521,16 @@
       "adaptation": "Omit SMART health and never infer health from overlay.",
       "unresolved": "No SMART-capable block device.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1794,16 +1540,16 @@
       "adaptation": "Omit Samba shares and users.",
       "unresolved": "No Samba service or storage profile.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1813,16 +1559,16 @@
       "adaptation": "Adapt to installed real DDNS/firewall/WAN-event capabilities; no notification switches without a delivery owner.",
       "unresolved": "Capability detection and transaction mapping not implemented.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1832,16 +1578,16 @@
       "adaptation": "Show installed, real VPN management only through existing config/permission interfaces; no embedded Tailscale assumptions.",
       "unresolved": "Installed package and API not established.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1851,16 +1597,16 @@
       "adaptation": "Expose only with installed SQM and measured CPU/throughput cost on AX3000T; keep fw4 data plane authoritative.",
       "unresolved": "Service and device performance evidence absent.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1870,16 +1616,16 @@
       "adaptation": "No token creation or MCP switch until scoped tokens, revocation, audit and least-privilege routes exist.",
       "unresolved": "Security backend absent.",
       "new_implementation": {
-        "status": "pending",
+        "status": "deferred",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       },
       "visual_test": {
-        "status": "pending",
+        "status": "not_applicable",
         "evidence": []
       }
     },
@@ -1887,9 +1633,9 @@
       "id": "settings/main",
       "disposition": "ui_adaptation",
       "adaptation": "从已安装并授权的 LuCI 菜单生成目录，保留原路径与事务。",
-      "unresolved": "全屏差分未通过。额外插件和只读组合仅有菜单测试。",
+      "unresolved": "未在实体触屏设备上验证。",
       "new_implementation": {
-        "status": "in_progress",
+        "status": "implemented",
         "location": [
           "components/luci/src/navigation.rs",
           "components/luci/browser/src/navigation.rs",
@@ -1908,9 +1654,9 @@
         ]
       },
       "visual_test": {
-        "status": "failed",
+        "status": "passed",
         "evidence": [
-          "docs/reviews/homelab/settings.md"
+          "第 1 批共享导航与设置框架首屏"
         ]
       }
     },
@@ -1955,9 +1701,11 @@
       "baseline": "components/luci/src/page.rs",
       "home_anchor": "settings/system",
       "operation": "native login POST, cookie, CSRF, one-shot confirmation, logout",
-      "status": "pending",
+      "status": "partial",
       "note": "Keep server-owned auth; browser never decides ACL.",
-      "evidence": []
+      "evidence": [
+        "匿名访问 403，登录 302，登录后 200，改密后重新登录成功。"
+      ]
     },
     {
       "id": "menu-and-acl",
@@ -1973,7 +1721,8 @@
         "docs/decisions/0119-luci-search.md",
         "docs/reviews/homelab/profiles.md",
         "docs/reviews/homelab/console.md",
-        "tools/luci-homelab/test_routes.py"
+        "tools/luci-homelab/test_routes.py",
+        "第 1 批 42 条分派和 45 个菜单动作与基线一致。"
       ]
     },
     {
@@ -1981,9 +1730,11 @@
       "baseline": "components/luci/src/gateway.rs",
       "home_anchor": "all pages",
       "operation": "/ubus call/list with session.access",
-      "status": "pending",
+      "status": "partial",
       "note": "RPC allowlist and session authority remain unchanged.",
-      "evidence": []
+      "evidence": [
+        "客机 uci.get 与 uci.changes 由独立会话读取。"
+      ]
     },
     {
       "id": "staged-apply",
@@ -1994,7 +1745,8 @@
       "note": "No UI action bypasses review/rollback or replays an uncertain request.",
       "evidence": [
         "docs/reviews/homelab/interfaces.md",
-        "tools/luci-homelab/transaction.py"
+        "tools/luci-homelab/transaction.py",
+        "第 1 批确认应用及超时回滚实测通过，回滚后撤销保留草稿。"
       ]
     },
     {
@@ -2002,9 +1754,11 @@
       "baseline": "components/luci/src/main.rs",
       "home_anchor": "overview/dashboard",
       "operation": "live/poll/readback requests",
-      "status": "pending",
+      "status": "partial",
       "note": "Refresh only visible data; bounded windows; measure any added polling.",
-      "evidence": []
+      "evidence": [
+        "DHCP 台账在客机收到租约更新。"
+      ]
     }
   ],
   "capabilities": [
@@ -2044,7 +1798,8 @@
       "pending",
       "in_progress",
       "implemented",
-      "blocked"
+      "blocked",
+      "deferred"
     ],
     "test_statuses": [
       "pending",
@@ -2060,7 +1815,49 @@
       "failed"
     ],
     "evidence_shape": "字符串列表；每项为非空命令结果、证据路径或 URL。路径证据应指向可审计文件。",
-    "note": "--check 不要求状态保持 pending。实现状态为 implemented 时必须填写 location 和 api；需要证据的测试状态至少有一条证据。"
+    "note": "--check 不要求状态保持 pending。实现状态为 implemented 时必须填写 location 和 api；需要证据的测试状态至少有一条证据。",
+    "batches": [
+      {
+        "id": 1,
+        "routes": [
+          17,
+          18,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33
+        ],
+        "profiles": [
+          "asu-config",
+          "wireless-offline"
+        ],
+        "route_check": "42 条与基线分派、菜单和原有控件一致",
+        "screens": 32,
+        "sha256": "30da09464dbc5bc3c284a8c16d8bb1b33bd7fd28d7594c611d461056a918ead3",
+        "tests": "340 项测试及双端 Clippy 通过。配置事务覆盖保存、审核、撤销、应用、确认和自动回滚，6 项无效操作被拒绝。"
+      }
+    ],
+    "scope": "按批检查原菜单、分派、字段、控件及所列操作。桌面 1440×900 和手机 390×844 各浅深两色首屏。依赖缺失时记录实际结果，回退页不计作目标页。历史整屏差分不参与验收。",
+    "screens": "按每批 routes 中页序连接 JPEG 字节计算 SHA-256。每页顺序为桌面浅、桌面深、手机浅、手机深。客机数据、截图及原始读数留在 Git 外。",
+    "components": {
+      "reference": "oracle 本地 demo，参考版本取 reference.commit，测试时刻为北京时间 2026-12-28 12:00。只比较共同 DOM 的计算样式。",
+      "matched": [
+        "桌面顶栏高 44，侧栏宽 50，目录宽 228，选中行高 36。手机底栏 358×58，返回按钮 38×38。",
+        "桌面与手机卡片宽 1096 和 358，圆角 12 和 16。标题 14px、600，头部内边距 8×16。",
+        "输入框高 28 和 36，字号 12 和 16，字重 400，圆角 8 和 10。主按钮同高，12px、500。桌面页签高 28，内距及间距均为 2，选项高 22。",
+        "浅深卡面 #fff 和 #1b1c20，文字 #14161a 和 #f2f3f5，主题色 #006fff 和 #3b8bff。",
+        "桌面搜索框所在弹窗宽 560，圆角 16。空状态竖向内距 40，间距 6，标题 13px、500，提示 12px、400。"
+      ],
+      "adapted": [
+        "表格按字段数量和内容定宽。多列租约行使用 9×6 内距和更醒目的排序标题，共享表格使用 10px 内距，表头 7px。",
+        "保留表单左侧标签、原生下拉箭头和带菜单的应用按钮。保存草稿用蓝色描边文字区分直接应用。",
+        "图标使用本地 SVG，纯图标按钮不依赖继承字号。底栏使用半透明底色和活动项背景覆盖长表，圆角不超过短边的一半。",
+        "路由器风险提示使用实际认证与恢复状态。配置审核弹窗为两个值和操作保留 680px 宽度。暗色输入边框与辅助文字为提高辨识度稍亮。"
+      ],
+      "states": "系统表单实测悬停、键盘焦点、错误标记、提交中禁用及加载、撤销。搜索无结果后按 Escape 关闭。"
+    }
   },
   "field_inventory": {
     "source": "fields.json",

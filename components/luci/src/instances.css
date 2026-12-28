@@ -1,18 +1,13 @@
 /* The ledger summarizes IPv4. The editable host grid and both live tables
    remain independently sortable, including when there is no lease source. */
-#sections ~ #maincontent:has(#cbi-dhcp) { max-width:none }
-#maincontent #cbi-dhcp { margin:0; font:400 13px/1.42 var(--bodyfont); letter-spacing:-.104px }
 #cbi-dhcp > h2 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); margin:0 }
-#maincontent #cbi-dhcp div[data-tab]:not([data-tab-active=true]) { display:none }
-#maincontent #cbi-dhcp .cbi-tabmenu li { display:block; max-width:none; max-height:none; height:auto }
-#maincontent #cbi-dhcp .cbi-tabmenu li a { text-align:center }
 #maincontent #cbi-dhcp-__leases__ { border:0; padding:0; background:none }
 #cbi-dhcp [data-section-id=__leases__] { display:grid; gap:20px; grid-template-columns:minmax(0,1fr) }
-#maincontent #cbi-dhcp [data-section-id=__leases__] > * { display:block; min-width:0; margin:0; padding:0; background:var(--surface); border:1px solid var(--line); border-radius:12px }
+#maincontent #cbi-dhcp [data-section-id=__leases__] > * { display:block; min-width:0; margin:0; padding:0; background:var(--surface); border:1px solid var(--line); border-radius:var(--panel) }
 #maincontent #cbi-dhcp [data-section-id=__leases__] > .cbi-value { padding:14px 16px }
-#lease-ledger header { position:static; z-index:auto; margin:0; background:none; box-shadow:none; color:inherit; padding:12px 16px; display:flex; gap:8px; align-items:center; justify-content:space-between }
-#lease-ledger h3 { font:600 13px/1.42 var(--bodyfont); margin:0 }
-#lease-ledger select { width:auto; min-width:0; max-width:60%; height:28px; margin:0; padding:2px 8px; line-height:1.42; color:var(--ink); font-weight:500; box-shadow:0 1px 3px var(--line) }
+#lease-ledger header { position:static; z-index:auto; margin:0; background:none; box-shadow:none; color:inherit; min-height:52px; box-sizing:border-box; padding:8px 16px; display:flex; gap:8px; align-items:center; justify-content:space-between }
+#lease-ledger h3 { font:600 14px/1.4 var(--bodyfont); margin:0 }
+#lease-ledger select { width:auto; min-width:0; max-width:60%; height:var(--control); margin:0; font-weight:500; box-shadow:0 1px 3px var(--line) }
 #lease-ledger p,#lease-ledger > button { display:block; margin:0; padding:12px 16px; line-height:1.42; color:var(--muted); font-size:12px; border-top:1px solid var(--line); overflow-wrap:anywhere }
 #lease-ledger details { border-top:1px solid var(--line); line-height:1.42; font-size:12px; padding:10px 16px; overflow-wrap:anywhere }
 #lease-ledger details:hover { background:var(--hover) }
@@ -70,9 +65,6 @@
   #cbi-dhcp .cbi-section-actions .drag-handle { margin-right:auto }
 }
 @media (max-width:767px) {
-  #maincontent #cbi-dhcp [data-section-id=__leases__] > * { border-radius:16px }
-  #lease-ledger header { padding:8px 16px }
-  #lease-ledger select { height:36px }
   #maincontent #cbi-dhcp .cbi-tabmenu { flex-wrap:wrap; width:100%; overflow:visible }
   #maincontent #cbi-dhcp .cbi-tabmenu li { flex:1 0 auto }
   #maincontent #cbi-dhcp .cbi-tabmenu li a { padding:7px 8px }
