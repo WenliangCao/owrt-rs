@@ -876,10 +876,10 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             return;
         };
         if let Ok(Some(dropdown)) = dialog.query_selector(".cbi-dropdown[open]") {
-            // Interface menus have their own variable-length keyboard handler.
+            // Field menus have their own variable-length keyboard handler.
             // The two positions below belong to the apply menu only.
             if dropdown
-                .closest(".interface-modal")
+                .closest(".interface-modal,[aria-labelledby=instance-title]")
                 .ok()
                 .flatten()
                 .is_some()

@@ -1,6 +1,7 @@
 //! Refresh the two lease tables independently of the pending UCI form.
 //! Alias and vendor hints are fixed at load time as in the original page.
-use super::{Editor, Poll, attr, child, poll_text, status, widgets::items};
+mod ledger;
+use super::{Editor, Poll, attr, child, poll_reply, status, widgets::items};
 use crate::{
     check::{
         self,
@@ -147,6 +148,8 @@ fn cells(page: &Editor, row: &Value, hints: &Value, v6: bool, interface: bool) -
     let label = |key: &str| format!("<em>{}</em>", escape(&page.tr(key)));
     columns.push(if expires.0.as_bool() == Some(false) {
         label("unlimited")
+    } else if expires.0.as_f64().is_none() {
+        label("Unknown")
     } else if expires.number() <= 0.0 {
         label("expired")
     } else {
@@ -155,8 +158,7 @@ fn cells(page: &Editor, row: &Value, hints: &Value, v6: bool, interface: bool) -
     columns
 }
 
-fn update(page: &Editor, hints: &Value, body: &str) -> Result<(), JsValue> {
-    let reply = Value(JSON::parse(body)?);
+fn update(page: &Editor, hints: &Value, reply: &Value) -> Result<(), JsValue> {
     for table in items(&page.view, "table[data-leases]")? {
         let v6 = attr(&table, "data-leases")? == "dhcpv6";
         let iface = attr(&table, "data-interface")? == "true";
@@ -169,7 +171,10 @@ fn update(page: &Editor, hints: &Value, body: &str) -> Result<(), JsValue> {
         for (index, row) in leases.items().enumerate() {
             let _ = write!(html, r#"<tr class="tr cbi-rowstyle-{}">"#, 1 + index % 2);
             for (title, cell) in headers.iter().zip(cells(page, &row, hints, v6, iface)) {
-                let _ = write!(html, r#"<td class="td" data-title="{title}">{cell}</td>"#);
+                let _ = write!(
+                    html,
+                    r#"<td class="td" data-title="{title}"><span>{cell}</span></td>"#
+                );
             }
             html.push_str("</tr>");
         }
@@ -178,7 +183,11 @@ fn update(page: &Editor, hints: &Value, body: &str) -> Result<(), JsValue> {
                 html,
                 r#"<tr class="tr placeholder"><td class="td" colspan="{}"><em>{}</em></td></tr>"#,
                 headers.len(),
-                escape(&page.tr("There are no active leases"))
+                escape(&page.tr(if leases.is_list() {
+                    "There are no active leases"
+                } else {
+                    "Request failed"
+                }))
             );
         }
         for row in items(&table, "tr:not(.table-titles)")? {
@@ -186,7 +195,11 @@ fn update(page: &Editor, hints: &Value, body: &str) -> Result<(), JsValue> {
         }
         child(&table, "tbody")?.insert_adjacent_html("beforeend", &html)?;
     }
-    sort::restore(&page.view)
+    sort::restore(&page.view)?;
+    for headers in items(&page.view, "table[data-leases] .table-titles")? {
+        sort::announce_sort(&headers)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn attach(
@@ -197,6 +210,7 @@ pub(crate) fn attach(
 ) -> Result<(), JsValue> {
     let page = Editor::new(view)?;
     let hints = parsed(view, "data-hints")?;
+    let ledger = ledger::Ledger::attach(&page)?;
     let url = format!("{}?leases=1", window.location().pathname()?);
     let clock = poll.clone();
     let tick = move || {
@@ -204,10 +218,21 @@ pub(crate) fn attach(
             return;
         }
         let current = page.clone();
-        let hints = hints.clone();
-        let _ = poll_text(&poll, &page.view, &url, move |body| {
-            let _ = update(&current, &hints, &body);
-        });
+        let snapshot = hints.clone();
+        let list = Rc::clone(&ledger);
+        let receive = move |body: Option<String>| {
+            let reply = Value(
+                body.and_then(|s| JSON::parse(&s).ok())
+                    .unwrap_or(JsValue::NULL),
+            );
+            let _ = list.update(&reply.get("dhcp_leases"));
+            let _ = update(&current, &snapshot, &reply);
+        };
+        if poll_reply(&poll, &page.view, &url, receive).is_err() {
+            let missing = Value(JsValue::NULL);
+            let _ = ledger.update(&missing);
+            let _ = update(&page, &hints, &missing);
+        }
     };
     tick();
     status::install(window, refresh, clock, 5000, tick)

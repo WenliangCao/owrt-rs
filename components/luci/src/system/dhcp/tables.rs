@@ -347,15 +347,23 @@ impl Editor<'_> {
             Grid::Vendor => "vc",
             Grid::User => "uc",
         };
+        let help = help(p, key, "");
+        let description = if grid == Grid::Host {
+            format!(
+                r#"<details class="lease-help"><summary>{}</summary>{help}</details>"#,
+                p.label("Static Leases", "静态租约")
+            )
+        } else {
+            help
+        };
         let _ = write!(
             out,
-            r#"<div class="cbi-value" data-name="__{wrapper}__" data-widget="CBI.ContainerValue"><div id="cbi-dhcp-{key}" class="cbi-section cbi-tblsection" data-grid="{key}" data-kind="{key}"{inline}><div class="cbi-section-descr">{}</div><table class="table cbi-section-table"><thead class="thead cbi-section-thead"><tr class="tr cbi-section-table-titles {header}">"#,
-            help(p, key, "")
+            r#"<div class="cbi-value" data-name="__{wrapper}__" data-widget="CBI.ContainerValue"><div id="cbi-dhcp-{key}" class="cbi-section cbi-tblsection" data-grid="{key}" data-kind="{key}"{inline}><div class="cbi-section-descr">{description}</div><table class="table cbi-section-table"><thead class="thead cbi-section-thead"><tr class="tr cbi-section-table-titles {header}">"#
         );
         if grid == Grid::Tag {
             let _ = write!(
                 out,
-                r#"<th class="th cbi-section-table-cell" data-sortable-row data-name="_name">{}</th>"#,
+                r#"<th class="th cbi-section-table-cell" data-sortable-row data-name="_name"><button type="button">{}</button></th>"#,
                 p.t("Name")
             );
         }
@@ -369,12 +377,18 @@ impl Editor<'_> {
             " data-sortable-row"
         };
         for col in columns.clone() {
+            let title = p.t(col.title);
+            let title = if sortable.is_empty() {
+                title
+            } else {
+                format!(r#"<button type="button">{title}</button>"#)
+            };
             let _ = write!(
                 out,
                 r#"<th class="th cbi-section-table-cell" data-widget="CBI.{}" data-name="{}"{sortable}>{}</th>"#,
                 col.cell.widget(),
                 col.name,
-                p.t(col.title)
+                title
             );
         }
         out.push_str(r#"<th class="th cbi-section-table-cell cbi-section-actions"></th></tr></thead><tbody>"#);
@@ -395,7 +409,8 @@ impl Editor<'_> {
             if grid == Grid::Tag {
                 let _ = write!(
                     out,
-                    r#"<td class="td cbi-value-field cbi-section-table-titles" data-name="_name" data-raw="{sid}">{sid}</td>"#
+                    r#"<td class="td cbi-value-field cbi-section-table-titles" data-title="{}" data-name="_name" data-raw="{sid}">{sid}</td>"#,
+                    p.t("Name")
                 );
             }
             for col in columns.clone() {
