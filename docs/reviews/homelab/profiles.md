@@ -150,6 +150,21 @@ QEMU 客机。报告位于 `~/luci-hl-d56e61794/route-lab/`。
 `LED`、`swconfig`、`ip-tiny` 等不添加 profile。它们需要真实已安装软件、设备权限或
 硬件，不能用空壳文件、伪造 PHY 或改写菜单依赖来制造成功。
 
+## 实际分派的页面
+
+用当前脚本在两侧都指定 `--profile asu-config --profile wireless-offline`，
+重新采集 d56e61794 与 59fe13b32。两侧 42 条路径中，36 条显示对应页面，
+5 条缺依赖或硬件，另 1 条返回 HTTP 200 并显示其他页面。对照通过。
+在 [0089](../../decisions/0089-luci-custom.md) 规定的 fw4 环境下，
+访问 admin/network/firewall/custom 会显示 admin/network/firewall/zones。
+桌面和手机均显示区域页标题、选中项和表格，未出现自定义规则编辑器。
+这只验证了回退。需要具备 fw3 依赖的独立环境才能验证该编辑器。
+
+脚本从 body 的 data-page 反查登记路径，保留路径名内的连字符。成功响应若缺少
+唯一、已知的页面标识，或两侧页面标识不一致，即使控件相同也会报告失败。
+旧基线文件没有该字段时，比较结果将列出 baseline_without_page_identity，
+应重新生成基线再判断页面分派。用例见[路由测试](../../../tools/luci-homelab/test_routes.py)。
+
 ## 剩余限制
 
 这些结果覆盖公开合成配置下的离线页面、实际 CGI 菜单与真实无 PHY 状态。

@@ -921,20 +921,25 @@
       "disposition": "recompose",
       "baseline_source": "components/luci/src/services.rs",
       "new_implementation": {
-        "status": "pending",
+        "status": "blocked",
         "location": null,
         "api": null
       },
       "functional_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "partial",
+        "evidence": [
+          "docs/reviews/homelab/profiles.md",
+          "docs/decisions/0089-luci-custom.md"
+        ]
       },
       "visual_test": {
-        "status": "pending",
-        "evidence": []
+        "status": "blocked",
+        "evidence": [
+          "docs/reviews/homelab/profiles.md"
+        ]
       },
-      "adaptation": "",
-      "unresolved": "New HomeLab-style presentation has not been implemented or browser-verified."
+      "adaptation": "缺少 fw3 时保留父别名，用户看到已授权的区域设置页。",
+      "unresolved": "公开客机没有 fw3 依赖。该路径返回 200 只证明回退，尚未验证编辑器的展示和交互。"
     },
     {
       "luci_route": "admin/network/diagnostics",
@@ -1933,7 +1938,9 @@
         "docs/reviews/homelab/settings.md",
         "components/luci/src/navigation_tests.rs",
         "docs/reviews/homelab/search.md",
-        "docs/decisions/0119-luci-search.md"
+        "docs/decisions/0119-luci-search.md",
+        "docs/reviews/homelab/profiles.md",
+        "tools/luci-homelab/test_routes.py"
       ]
     },
     {

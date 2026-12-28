@@ -67,12 +67,16 @@ class PageParser(HTMLParser):
         self.texts: Counter[str] = Counter()
         self.fields: Counter[str] = Counter()
         self.text_stack: list[tuple[str, list[str]]] = []
+        self.page_ids: list[str | None] = []
 
     @property
     def scope(self) -> str | None:
         return self.scopes[-1][0] if self.scopes else None
 
     def handle_starttag(self, tag, attrs):
+        if tag == "body":
+            markers = [value for key, value in attrs if key == "data-page"]
+            self.page_ids.append(markers[0] if len(markers) == 1 else None)
         attrs = dict(attrs)
         if tag in VOID:
             if self.scope and tag in SEMANTIC_TAGS:
@@ -277,7 +281,7 @@ def digest(value) -> str:
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
-def parse_page(body: bytes):
+def parse_page(body: bytes, page_ids: dict[str, str]):
     text = body.decode("utf-8", "replace")
     parser = PageParser()
     parser.feed(text)
@@ -287,6 +291,8 @@ def parse_page(body: bytes):
     texts = sorted(parser.texts.items())
     fields = sorted(parser.fields.items())
     return {
+        # Only report a known route. Never persist an arbitrary body attribute.
+        "rendered_route": page_ids.get(parser.page_ids[0]) if len(parser.page_ids) == 1 else None,
         "controls": controls,
         "texts": texts,
         "view_fields": fields,
@@ -455,6 +461,10 @@ def navigation_contract(raw: bytes, menu: dict | None):
 
 
 def capture(port: int, routes: list[str], profiles: list[str] | None = None) -> dict:
+    # Page::head escapes slashes as hyphens, but names can contain hyphens too.
+    page_ids = {path.replace("/", "-"): path for path in routes}
+    if len(page_ids) != len(routes):
+        raise ValueError("ambiguous ledger page identifiers")
     client = GuestClient(port)
     login = client.login()
     status, _, body = client.request("GET", "/cgi-bin/luci/admin/menu")
@@ -468,13 +478,13 @@ def capture(port: int, routes: list[str], profiles: list[str] | None = None) -> 
     menu_routes = set(menu.get("visible_routes", []))
     for route in routes:
         status, location, body = client.request("GET", f"/cgi-bin/luci/{route}")
-        parsed = parse_page(body)
+        parsed = parse_page(body, page_ids)
         pages[route] = {
             "status": status,
             "location": normalize_url(location or ""),
             "bytes": len(body),
             "truncated": len(body) > MAX_BODY,
-            "availability": availability(status, route, menu_routes),
+            "availability": availability(status, route, menu_routes, parsed["rendered_route"]),
             "navigation": navigation_contract(body, tree),
             **parsed,
         }
@@ -494,10 +504,12 @@ def capture(port: int, routes: list[str], profiles: list[str] | None = None) -> 
     }
 
 
-def availability(status: int, route: str, menu_routes: set[str]) -> str:
+def availability(status: int, route: str, menu_routes: set[str], rendered: str | None) -> str:
     """Separate absent dependencies from implemented routes that fail."""
     if status == 200:
-        return "reachable"
+        if rendered is None:
+            return "unidentified_page"
+        return "reachable" if route == rendered else "other_page"
     if status == 404 and route not in menu_routes:
         return "dependency_or_hardware_unavailable"
     if status == 404:
@@ -559,6 +571,7 @@ def compare(before: dict, after: dict) -> dict:
     navigation_missing = []
     missing_view_fields = []
     expected_navigation = set(bm.get("navigation_routes", []))
+    unchecked = []
     for route, b in sorted(before["routes"].items()):
         a = after["routes"].get(route)
         if a is None:
@@ -575,6 +588,17 @@ def compare(before: dict, after: dict) -> dict:
             status_changes.append(item)
             if b["status"] == 200 and a["status"] != 200:
                 failures.append({"kind": "route_regression", **item})
+        if a["status"] == b["status"] == 200:
+            if "rendered_route" in a and a["rendered_route"] is None:
+                failures.append({"kind": "unidentified_page", "route": route})
+            elif "rendered_route" not in b:
+                # Old captures only checked the response status and control set.
+                unchecked.append(route)
+            elif not b["rendered_route"] or not a.get("rendered_route"):
+                failures.append({"kind": "unidentified_page", "route": route})
+            elif b["rendered_route"] != a["rendered_route"]:
+                failures.append({"kind": "rendered_route_changed", "route": route,
+                                 "before": b["rendered_route"], "after": a["rendered_route"]})
         if b["truncated"] or a["truncated"]:
             failures.append({"kind": "response_truncated", "route": route})
         if "navigation" in a and "navigation" in b:
@@ -621,6 +645,8 @@ def compare(before: dict, after: dict) -> dict:
             })
     if missing_controls:
         failures.append({"kind": "missing_controls", "routes": missing_controls})
+    if unchecked:
+        changes.append({"kind": "baseline_without_page_identity", "routes": unchecked})
     if navigation_missing:
         failures.append({
             "kind": "navigation_entries_missing",
