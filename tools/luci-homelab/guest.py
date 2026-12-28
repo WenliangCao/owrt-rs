@@ -60,6 +60,7 @@ echo Atlas >/proc/sys/kernel/hostname 2>/dev/null || hostname Atlas 2>/dev/null 
 echo UTC0 >/etc/TZ
 /sbin/uci -q set luci.main.lang='zh-cn'
 /sbin/uci -q commit luci
+# ROUTE_PROVIDER
 
 wait_for() {
   n=0
@@ -295,7 +296,22 @@ def accepted_wireless_config(overlays):
     return b""
 
 
-def build_guest(work, fixtures, overlays, log_source="none"):
+IP_TINY_FILES = ("packages.adb", "ip-tiny-6.18.0-r2.apk")
+IP_TINY_INIT = r'''
+# Run only inside this RAM guest, before the menu is first resolved. Use
+# the installed OpenWrt keys and signed index, never an unsigned local APK.
+echo /route-repo/packages.adb >/tmp/route.repositories
+apk --no-network verify /route-repo/packages.adb || exit 24
+apk --no-network --repositories-file /tmp/route.repositories --no-scripts add ip-tiny=6.18.0-r2 || exit 25
+test -x /usr/libexec/ip-tiny && ln -sf /usr/libexec/ip-tiny /sbin/ip || exit 26
+for family in -4 -6; do
+  /sbin/ip "$family" -j rule show | grep -q '^\[' || exit 27
+done
+echo 'GUEST_PROVIDER ip-tiny 6.18.0-r2'
+'''
+
+
+def build_guest(work, fixtures, overlays, log_source="none", ip_tiny_repo=None):
     root = work / "rom-v041"
     if not root.is_dir():
         raise SystemExit(f"missing public root {root}; run prepare first")
@@ -346,7 +362,17 @@ def build_guest(work, fixtures, overlays, log_source="none"):
     fixture("etc/config/dhcp", base_dhcp + (fixtures / "dhcp.append").read_bytes())
     fixture("tmp/dhcp.leases", (fixtures / "dhcp.leases").read_bytes(), 0o644)
     fixture("etc/TZ", b"UTC0\n", 0o644)
-    fixture("init", INIT.replace("# LOG_FIXTURE", LOG_FIXTURES[log_source]).encode(), 0o755)
+    init = INIT.replace("# LOG_FIXTURE", LOG_FIXTURES[log_source])
+    if ip_tiny_repo is not None:
+        if "route-repo" in archive.names:
+            raise SystemExit("route-repo is reserved for the offline ip-tiny repository")
+        for name in IP_TINY_FILES:
+            package = ip_tiny_repo / name
+            if package.is_symlink() or not package.is_file():
+                raise SystemExit(f"missing regular file: {package}")
+            fixture(f"route-repo/{name}", package.read_bytes(), 0o644)
+        init = init.replace("# ROUTE_PROVIDER", IP_TINY_INIT)
+    fixture("init", init.encode(), 0o755)
 
     for name, dev, mode in (
         ("dev/console", (5, 1), 0o600),
@@ -466,7 +492,9 @@ def run(args):
         raise SystemExit(f"127.0.0.1:{args.port} is already in use")
     fixtures = args.fixtures.resolve()
     overlays = [path.resolve() for path in args.overlay]
-    image = build_guest(work, fixtures, overlays, args.log_source)
+    repo = getattr(args, "ip_tiny_repo", None)
+    image = build_guest(work, fixtures, overlays, args.log_source, repo)
+    index = sha256(repo / "packages.adb") if repo else None
     candidate = work / "guest.cpio.next"
     candidate.write_bytes(image)
     candidate.replace(work / "guest.cpio")
@@ -506,6 +534,7 @@ def run(args):
         "pid": pid,
         "port": args.port,
         "log_source": args.log_source,
+        "ip_tiny_index": index,
         "overlays": [str(path) for path in overlays],
         "fixtures": str(fixtures),
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -577,6 +606,7 @@ def main():
         start.add_argument("--work", type=Path, required=True)
         start.add_argument("--fixtures", type=Path, required=True)
         start.add_argument("--overlay", type=Path, action="append", default=[])
+        start.add_argument("--ip-tiny-repo", type=Path, help="install ip-tiny from a signed offline base repository in RAM")
         start.add_argument("--log-source", choices=LOG_FIXTURES, default="none",
                            help="opt in to disposable logd markers or the file fallback")
         start.add_argument("--port", type=int, default=18080)

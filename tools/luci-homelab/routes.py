@@ -701,15 +701,18 @@ def guest(args, extra_overlays=()):
         command += ["--overlay", str(overlay)]
     for overlay in extra_overlays:
         command += ["--overlay", str(overlay)]
-    result = subprocess.run(command, text=True, capture_output=True)
-    if result.returncode:
-        # The launcher prints only disposable guest metadata and redacted smoke
-        # results. Never print its full stdout here because a caller may wrap it.
-        raise SystemExit(f"guest start failed ({result.returncode}): {result.stderr.strip()[-2000:]}")
+    if args.ip_tiny_repo:
+        command += ["--ip-tiny-repo", str(args.ip_tiny_repo)]
+    ready = False
     try:
+        result = subprocess.run(command, text=True, capture_output=True)
+        if result.returncode:
+            # Do not include a wrapper's stdout in reports.
+            raise SystemExit(f"guest start failed ({result.returncode}): {result.stderr.strip()[-2000:]}")
+        ready = True
         yield
     finally:
-        if not args.keep:
+        if not ready or not args.keep:
             subprocess.run(
                 [sys.executable, str(args.guest), "stop", "--work", str(args.work)],
                 text=True, capture_output=True, check=False,
@@ -732,6 +735,7 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--overlay", type=Path, action="append", default=[])
+    parser.add_argument("--ip-tiny-repo", type=Path, help="use the guest's offline ip-tiny provider")
     parser.add_argument(
         "--profile",
         action="append",
@@ -747,10 +751,16 @@ def main():
     routes = load_routes(args.ledger)
     with profile_layers(args) as extra_overlays:
         with guest(args, extra_overlays):
-            current = capture(args.port, routes, args.profile)
+            profiles = list(args.profile)
+            if args.ip_tiny_repo:
+                meta = json.loads((args.work / "current.json").read_text())
+                profiles.append("ip-tiny:" + meta["ip_tiny_index"])
+            current = capture(args.port, routes, profiles)
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n")
+    if args.ip_tiny_repo and current["routes"]["admin/status/routesj"]["availability"] != "reachable":
+        raise SystemExit("ip-tiny guest did not render admin/status/routesj")
     if args.compare:
         baseline = json.loads(args.compare.read_text())
         result = compare(baseline, current)

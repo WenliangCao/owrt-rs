@@ -19,6 +19,13 @@ def sample(route, labels, controls=FIXED):
 
 
 class PageIdentity(unittest.TestCase):
+    def test_routes_with_a_different_ip_provider_are_not_comparable(self):
+        before = sample("admin/status/routes", ORIGINAL)
+        after = {**before, "profiles": ["ip-tiny:index-a"]}
+        self.assertFalse(compare(before, after)["pass"])
+        self.assertFalse(compare(after, {**after, "profiles": ["ip-tiny:index-b"]})["pass"])
+        self.assertTrue(compare(after, after)["pass"])
+
     def test_absent_fw3_returns_the_zones_page(self):
         path = "admin/network/firewall/custom"
         target = "admin/network/firewall/zones"

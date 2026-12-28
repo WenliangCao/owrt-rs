@@ -165,6 +165,32 @@ QEMU 客机。报告位于 `~/luci-hl-d56e61794/route-lab/`。
 旧基线文件没有该字段时，比较结果将列出 baseline_without_page_identity，
 应重新生成基线再判断页面分派。用例见[路由测试](../../../tools/luci-homelab/test_routes.py)。
 
+## 单独验证 JSON 路由提供者
+
+guest.py 的 run、restart 与 routes.py 可显式加 `--ip-tiny-repo build_dir/base`。
+这个选项独立于配置 profile，默认关闭。只在 oracle 的一次性客机中使用。
+
+~~~sh
+mkdir -p build_dir/base
+base=https://downloads.openwrt.org/releases/25.12.6/packages/aarch64_cortex-a53/base
+for name in packages.adb ip-tiny-6.18.0-r2.apk; do
+  curl -fsSL "$base/$name" -o "build_dir/base/$name" || exit 1
+done
+sha256sum build_dir/base/*
+~~~
+
+在第一次解析菜单前，用原根的 apk 和密钥验证 packages.adb，只从该离线索引按包名
+安装指定版本，禁用安装脚本，显式将 /sbin/ip 指向 /usr/libexec/ip-tiny。检查两个
+地址族的 JSON 规则后启动服务。工具不提供 ip 输出，也不修改原根、菜单或 ACL。
+这一过程不检验安装脚本和 alternatives 机制。索引会更新，比较两版时使用同一份。
+脚本在报告中记录索引摘要，索引或提供者不一致时拒绝比较，JSON 页未命中也会失败。
+
+本次两轮 d56e61794 的菜单、分派和 HTTP 状态一致，routes 为 404，routesj 为 200。
+默认提供者下状态对调。对照工具还要求候选导航直接覆盖可见菜单叶子，旧版自身不满足
+这一新增要求。索引 SHA-256 为
+784bd2cf0a8f65033421dcfb69b8ffd14119e147125829c2b3085d794921be2e，包为
+57bb04438e112c1bca0b46f6837b4955d1c73ee1a429915a8d70aa750c688f65。
+
 ## 剩余限制
 
 这些结果覆盖公开合成配置下的离线页面、实际 CGI 菜单与真实无 PHY 状态。
