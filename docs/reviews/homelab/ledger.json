@@ -1853,7 +1853,9 @@
       "note": "Navigation must derive from authorized installed menu data.",
       "evidence": [
         "docs/reviews/homelab/settings.md",
-        "components/luci/src/navigation_tests.rs"
+        "components/luci/src/navigation_tests.rs",
+        "docs/reviews/homelab/search.md",
+        "docs/decisions/0119-luci-search.md"
       ]
     },
     {

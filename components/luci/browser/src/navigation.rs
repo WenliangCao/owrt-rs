@@ -1,4 +1,6 @@
 //! Browser-only preferences and local search over server-authorized links.
+mod search;
+
 use crate::listen;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
@@ -65,42 +67,6 @@ pub(super) fn theme(window: &Window, root: Element) -> Result<(), JsValue> {
     Ok(())
 }
 
-// A palette opened on the dashboard uses lease rows already rendered by
-// this session. Do not fetch clients or store device identifiers across pages.
-fn clients(doc: &Document) -> Result<(), JsValue> {
-    let Some(group) = doc.get_element_by_id("find-clients") else {
-        return Ok(());
-    };
-    while let Some(link) = group.query_selector("a")? {
-        link.remove();
-    }
-    let rows = doc.query_selector_all("#dhcp-leases tr:not(.table-titles,.placeholder)")?;
-    for i in 0..rows.length().min(6) {
-        let Some(row) = rows.item(i).and_then(|n| n.dyn_into::<Element>().ok()) else {
-            continue;
-        };
-        let Some(cell) = row.query_selector("[data-lease-name]")? else {
-            continue;
-        };
-        let link = doc.create_element("a")?;
-        let name = cell.text_content().unwrap_or_default();
-        let ip = cell
-            .next_element_sibling()
-            .and_then(|n| n.text_content())
-            .unwrap_or_default();
-        let label = if name.is_empty() || name == "-" {
-            &ip
-        } else {
-            &name
-        };
-        link.set_text_content(Some(label));
-        link.set_attribute("href", &format!("#{}", row.id()))?;
-        link.set_attribute("title", &ip)?;
-        group.append_child(&link)?;
-    }
-    Ok(())
-}
-
 fn filter(root: &Element, query: &str) -> Result<(), JsValue> {
     let q = query.trim().to_lowercase();
     let links = root.query_selector_all("a")?;
@@ -148,15 +114,6 @@ fn wire_filter(input: HtmlInputElement, root: Element) -> Result<(), JsValue> {
         let Some(key) = ev.dyn_ref::<KeyboardEvent>() else {
             return;
         };
-        if !key.is_composing()
-            && key.key() == "Escape"
-            && let Ok(Some(dialog)) = root.closest("dialog[open]")
-            && let Ok(dialog) = dialog.dyn_into::<HtmlDialogElement>()
-        {
-            ev.prevent_default();
-            dialog.close();
-            return;
-        }
         if key.is_composing() || !matches!(key.key().as_str(), "ArrowDown" | "ArrowUp" | "Enter") {
             return;
         }
@@ -233,8 +190,7 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     let dialog = dialog.dyn_into::<HtmlDialogElement>()?;
     let get = |id| doc.get_element_by_id(id).ok_or(JsValue::NULL);
     let field = get("find")?.dyn_into::<HtmlInputElement>()?;
-    let results = get("results")?;
-    wire_filter(field.clone(), results.clone())?;
+    search::install(doc, &field)?;
     if let Some(list) = doc.get_element_by_id("sections") {
         reveal_route_tab(doc)?;
         let field = get("filter-pages")?.dyn_into::<HtmlInputElement>()?;
@@ -290,11 +246,9 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             let _ = dialog.set_attribute("data-console", "");
         } else {
             let _ = dialog.remove_attribute("data-console");
-            let _ = clients(&owner);
         }
         field.set_value("");
-        let _ = filter(&results, "");
-        results.set_scroll_top(0);
+        let _ = search::reset(&owner, console);
         if !dialog.open() {
             let _ = dialog.show_modal();
         }
@@ -326,7 +280,9 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
         {
             return;
         }
-        let shortcut = (key.meta_key() || key.ctrl_key()) && key.key().eq_ignore_ascii_case("k");
+        let shortcut = key.meta_key() != key.ctrl_key()
+            && !key.shift_key()
+            && key.key().eq_ignore_ascii_case("k");
         if !shortcut
             && (key.key() != "/"
                 || key.ctrl_key()

@@ -72,6 +72,8 @@ fn icon(i: usize) -> String {
             "M2 4.5h4M10.5 2.5a2 2 0 1 0 .01 4 2 2 0 0 0-.01-4M5 9.5a2 2 0 1 0 .01 4 2 2 0 0 0-.01-4M9 11.5h5"
         }
         27 => "M3 12L13 2M6 2h7v7",
+        28 => "M3 3.5h10M6 3V1.5h4V3M4 4l.75 10h6.5L12 4M6.5 6v5m3-5v5",
+        29 => "M4 4l8 8M4 12l8-8",
         _ => "M2 2h4.5v4.5H2zm7.5 0H14v4.5H9.5zM2 9.5h4.5V14H2zm7.5 0H14V14H9.5z",
     };
     format!(
@@ -190,6 +192,7 @@ impl Page<'_> {
             .position(|items| items.iter().any(|(url, _)| url == path));
         let search = self.label("Search", "搜索");
         let title = self.label("Main navigation", "主导航");
+        let launcher = self.label("Console", "控制台");
         let mut rail = format!(r#"<nav id="rail" aria-label="{title}">"#);
         let mut tabs = String::new();
         let settings = matches!(current, Some(1 | 5 | 7));
@@ -277,7 +280,6 @@ impl Page<'_> {
                 );
                 continue;
             }
-            let _ = write!(palette, "<section><h3>{label}</h3>");
             for (target, caption) in items {
                 let url = escape(target);
                 let mut text = self.t(caption);
@@ -321,23 +323,32 @@ impl Page<'_> {
                 }
                 palette.push_str(&link);
             }
-            palette.push_str("</section>");
         }
         let _ = write!(
             rail,
-            r#"<button type="button" id="launcher" aria-label="{title}">{}</button></nav>"#,
+            r#"<button type="button" id="launcher" aria-label="{launcher}" aria-haspopup="dialog">{}</button></nav>"#,
             icon(11)
         );
         let popular = self.label("Common modules", "常用模块");
-        let launcher = self.label("Console", "控制台");
+        let history = self.label("Recent searches", "最近搜索");
+        let forget = self.label("Clear", "清空");
         let leases = self.label("DHCP clients", "DHCP 终端");
+        let global = self.label("Global search", "全局搜索");
+        let pages = self.label("Pages", "页面");
+        let matches = self.label("Search results", "搜索结果");
         let placeholder = self.label("Search pages and settings…", "搜索页面或设置项…");
         let close = self.t("Close");
-        let empty = self.t("No matches found");
-        let help = self.label(
-            "↑↓ Navigate      Enter Open      Esc Close",
-            "↑↓ 切换　 Enter 打开　 Esc 关闭",
+        let clear = self.label("Clear input", "清除输入");
+        let empty = self.label("No matches for “{}”", "未找到与「{}」匹配的项目");
+        let hints = self.label(
+            "Try a page name, module or path",
+            "可尝试搜索页面名称、模块或路径",
         );
+        let arrows = self.label("↑↓ Navigate", "↑↓ 切换");
+        let enter = self.label("Enter Open", "Enter 打开");
+        let esc = self.label("Esc Close", "Esc 关闭");
+        let keys = self.label("⌘K / / Open search", "⌘K / / 随时唤起");
+        let count = self.label("{} results", "共 {} 条结果");
         let host = escape(self.host);
         let refresh = self.label("Reload page", "刷新页面");
         let gateway = self.label(MODULES[7].0, MODULES[7].1);
@@ -355,13 +366,25 @@ impl Page<'_> {
         } else {
             (String::new(), String::new())
         };
+        let glass = icon(9);
+        let cross = icon(29);
         let _ = write!(
             out,
-            r#"{rail}<dialog id="palette" aria-label="{search}"><form method="dialog"><strong id="console-title">{launcher}</strong><span id="find-icon">{}</span><button id="console-search" type="button" aria-label="{search}">{}</button><input id="find" type="search" autocomplete="off" placeholder="{placeholder}" aria-label="{search}" autofocus><button value="close" aria-label="{close}" id="close-palette"><span>ESC</span></button></form><div id="results"><section id="common"><h3>{popular}</h3>{quick}</section><section id="find-clients" hidden><h3>{leases}</h3></section>{palette}<p hidden>{empty}</p></div>{logout}<small>{help}</small></dialog>
+            r#"{rail}<dialog id="palette" aria-label="{global}">
+        <form method="dialog"><strong id="console-title">{launcher}</strong><span id="find-icon">{glass}</span><button id="console-search" type="button" aria-label="{global}">{glass}</button>
+        <input id="find" type="text" inputmode="search" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="matches" autocomplete="off" spellcheck="false" placeholder="{placeholder}" aria-label="{search}" autofocus>
+        <button type="button" id="find-clear" aria-label="{clear}" hidden>{cross}</button><button value="close" aria-label="{close}" id="close-palette"><span>ESC</span>{cross}</button></form>
+        <div id="results"><section id="recent" hidden><h3>{history}<button type="button" id="forget">{}{forget}</button></h3></section>
+        <section id="common"><h3>{popular}</h3>{quick}</section><section id="find-clients" hidden><h3>{leases}</h3></section>
+        <div id="search-pages" hidden>{palette}<i id="page-symbol">{}</i><i id="lease-symbol">{}</i><i id="recent-symbol">{}</i></div><div id="matches" role="listbox" aria-label="{matches}" hidden><div role="group" aria-label="{pages}"><h3>{pages}</h3></div><div role="group" aria-label="{leases}"><h3>{leases}</h3></div></div>
+        <div id="no-results" role="status" hidden>{glass}<b data-text="{empty}"></b><span>{hints}</span></div></div>{logout}
+        <small><span>{arrows}</span><span>{enter}</span><span>{esc}</span><span id="result-count" data-text="{count}" data-keys="{keys}">{keys}</span></small></dialog>
         <div id="bar">{back}<button id="reload" aria-label="{refresh}" title="{refresh}"><b>R</b><span>{host}</span>{heading}</button><nav id="modules">{tabs}</nav><span id="host">{host}</span><div id="indicators"><button id="search" type="button" aria-label="{search}" aria-haspopup="dialog" title="{search} (⌘K / /)">{}</button>{}"#,
-            icon(9),
-            icon(9),
-            icon(9),
+            icon(28),
+            icon(0),
+            icon(13),
+            icon(24),
+            glass,
             self.theme_button()
         );
         if directory.is_empty() {

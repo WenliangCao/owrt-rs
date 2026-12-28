@@ -608,3 +608,35 @@ fn gateway_directory_is_ordered_filtered_and_keeps_original_search_labels() {
         );
     });
 }
+
+#[test]
+fn global_search_exposes_only_the_allowed_caption_and_alias() {
+    let entries = menu_entries([
+        (
+            "admin/network/dns",
+            guarded(entry("R&D resolver", Some("view"), 0), "reader"),
+        ),
+        (
+            "admin/network/dhcp",
+            guarded(entry("Hidden client editor", Some("view"), 1), "operator"),
+        ),
+        ("admin/logout", entry("Logout", Some("function"), 2)),
+    ]);
+    let acl = reader_acl();
+    let menu = crate::menu::fixture(&entries, Some(&acl));
+    with_page("zh-cn", "router", |page| {
+        let out = render(page, &menu, "admin/network/dns");
+        let (_, palette) = out.split_once(r#"id="palette""#).unwrap();
+        let (search, _) = palette.split_once("</div></div>").unwrap();
+        assert!(search.contains(r#"role="combobox""#));
+        assert!(search.contains(r#"title="自定义 DNS">R&amp;D resolver</a>"#));
+        for hidden in [
+            "/admin/logout",
+            "/admin/network/dhcp",
+            "Hidden client editor",
+            "局域网与 DHCP",
+        ] {
+            assert!(!search.contains(hidden));
+        }
+    });
+}
