@@ -166,6 +166,11 @@ def validate(ledger: dict) -> str:
         baseline = ROOT / page["baseline_source"]
         require(baseline.is_file(), f"{route}: baseline source missing: {baseline}")
         require('"' + route + '"' in baseline.read_text(), f"{route}: route not present in baseline source")
+        checks = page.get("checks")
+        require(isinstance(checks, list) and checks, f"{route}: missing operation checks")
+        for entry in checks:
+            require(isinstance(entry, list) and len(entry) == 4 and nonempty(entry)
+                    and entry[0] in ("A", "B", "C"), f"{route}: invalid operation evidence")
         check_statuses(ledger, page)
 
     # Catch a new literal dispatcher route without duplicating the route list in this script.
