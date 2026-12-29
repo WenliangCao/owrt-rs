@@ -214,14 +214,14 @@ pub fn time_options(core: Option<&Json>, default_zone: &str) -> String {
 /// DOM, port/lease lookup and client search out of normal dashboard polls.
 pub fn network_map(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> String {
     let features = fetch(bus, session, "luci", "getFeatures");
+    let net = network::Snapshot::read(bus, session);
     let ports = if feature(&features, "swconfig") {
         Vec::new()
     } else {
-        let net = network::Snapshot::read(bus, session);
         ports::summary(bus, session, &net)
     };
     let clients = if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
-        leases::summary(bus, session)
+        leases::summary(bus, session, &net)
     } else {
         leases::Summary::default()
     };
@@ -374,7 +374,8 @@ pub fn render(
     section_id(page, &mut sections, "Network", "network-status", &body);
     let mut hints = None;
     let leases_summary = if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
-        let (body, summary) = leases::render(page, bus, session, &features, writable, &mut hints);
+        let (body, summary) =
+            leases::render(page, bus, session, &features, writable, &net, &mut hints);
         section_id(page, &mut sections, "DHCP Leases", "dhcp-leases", &body);
         Some(summary)
     } else {
