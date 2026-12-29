@@ -1,13 +1,11 @@
 //! An authenticated request snapshot shared by the status sections.
 //! The browser owns presentation and events, not privileged device I/O.
 
-mod chassis;
-mod dashboard;
+pub(crate) mod deck;
 pub(crate) mod devices;
 mod dsl;
 mod leases;
 mod network;
-mod peers;
 mod ports;
 mod traffic;
 pub(crate) use ports::{zone_background, zone_style};
@@ -210,34 +208,12 @@ pub fn time_options(core: Option<&Json>, default_zone: &str) -> String {
     format!(r#"data-zone="{zone}" data-hour="{hour}" data-style="{style}""#)
 }
 
-/// An alternate projection of the permitted status route. Keep the topology
-/// DOM, port/lease lookup and client search out of normal dashboard polls.
-pub fn network_map(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> String {
-    let features = fetch(bus, session, "luci", "getFeatures");
-    let net = network::Snapshot::read(bus, session);
-    let ports = if feature(&features, "swconfig") {
-        Vec::new()
-    } else {
-        ports::summary(bus, session, &net)
-    };
-    let clients = if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
-        leases::summary(bus, session, &net)
-    } else {
-        leases::Summary::default()
-    };
-    format!(
-        r#"<div id="view" data-overview data-network-map>{}</div>"#,
-        peers::render(page, &ports, &clients)
-    )
-}
-
 pub fn render(
     page: &Page<'_>,
     bus: &mut crate::bus::Bus,
     session: &Session,
     board: &Json,
     writable: bool,
-    bandwidth: bool,
     skip: Option<&str>,
 ) -> String {
     let version = fetch(bus, session, "luci", "getVersion");
@@ -357,53 +333,29 @@ pub fn render(
     panel(page, &mut sections, "Storage", &storage_rows);
     let features = fetch(bus, session, "luci", "getFeatures");
     let net = network::Snapshot::read(bus, session);
-    let ports = if !feature(&features, "swconfig") {
+    if !feature(&features, "swconfig") {
         let ports = ports::render(page, bus, session, &net);
-        section_id(
-            page,
-            &mut sections,
-            "Port status",
-            "port-status",
-            &ports.html,
-        );
-        Some(ports.ports)
-    } else {
-        None
-    };
+        section_id(page, &mut sections, "Port status", "port-status", &ports);
+    }
     let body = network::render(page, bus, session, &net);
     section_id(page, &mut sections, "Network", "network-status", &body);
     let mut hints = None;
-    let leases_summary = if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
-        let (body, summary) =
-            leases::render(page, bus, session, &features, writable, &net, &mut hints);
+    if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
+        let body = leases::render(page, bus, session, &features, writable, &mut hints);
         section_id(page, &mut sections, "DHCP Leases", "dhcp-leases", &body);
-        Some(summary)
-    } else {
-        None
-    };
+    }
     Include::Dsl.append(page, &mut sections, skip, || {
         dsl::render(page, bus, session)
     });
-    let opening = dashboard::start(
-        page,
-        board,
-        &info,
-        &net,
-        ports.as_deref(),
-        leases_summary.as_ref(),
-        bandwidth,
-    );
     Include::Wireless.append(page, &mut sections, skip, || {
         crate::system::wireless::overview::render(page, bus, session, &features, net, hints)
     });
     let mut out = format!(
         r#"<h2 name="content" class="hl-page-title">{}</h2><div id="view" data-overview data-collecting="{}">"#,
-        page.t("Status"),
+        page.label("Status details", "状态详情"),
         page.t("Collecting data...")
     );
-    out.push_str(&opening);
     out.push_str(&sections);
-    out.push_str("</div></div>");
     out.push_str("</div>");
     out
 }

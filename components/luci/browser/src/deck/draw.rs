@@ -1,0 +1,300 @@
+//! Numbers and small charts as markup. Pure: the same text in tests.
+
+use super::state::{Point, Series};
+use std::fmt::Write as _;
+
+fn scaled(mut value: f64, base: f64, units: &[&'static str]) -> (String, &'static str) {
+    let mut unit = 0;
+    while value >= base * 0.9995 && unit + 1 < units.len() {
+        value /= base;
+        unit += 1;
+    }
+    let digits = if unit == 0 || value >= 99.95 {
+        0
+    } else if value >= 9.995 {
+        1
+    } else {
+        2
+    };
+    (format!("{value:.digits$}"), units[unit])
+}
+
+/// Bits per second, split so that the unit can be set smaller.
+pub fn rate(bits: f64) -> (String, &'static str) {
+    scaled(bits.max(0.), 1000., &["bps", "Kbps", "Mbps", "Gbps"])
+}
+
+/// The compact form for tables: `13.2M`.
+pub fn short(bits: f64) -> String {
+    let (value, unit) = scaled(bits.max(0.), 1000., &["b", "K", "M", "G"]);
+    format!("{value}{unit}")
+}
+
+pub fn bytes(count: f64) -> String {
+    let (value, unit) = scaled(count.max(0.), 1024., &["B", "KB", "MB", "GB", "TB"]);
+    format!("{value} {unit}")
+}
+
+pub fn count(value: f64) -> String {
+    let digits = format!("{value:.0}");
+    let mut out = String::new();
+    for (n, c) in digits.chars().enumerate() {
+        if n > 0 && (digits.len() - n).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A round number at or above the peak, so the axis does not jump each poll.
+pub fn ceiling(peak: f64) -> f64 {
+    let peak = peak.max(100_000.);
+    let power = 10f64.powf(peak.log10().floor());
+    for step in [1., 2., 5., 10.] {
+        if peak <= step * power {
+            return step * power;
+        }
+    }
+    10. * power
+}
+
+fn curve(points: &[(f64, f64)]) -> String {
+    let mut path = String::new();
+    for (n, (x, y)) in points.iter().enumerate() {
+        if n == 0 {
+            let _ = write!(path, "M{x:.1} {y:.1}");
+        } else {
+            // Horizontal tangents: a smooth line which never overshoots a sample.
+            let (a, b) = points[n - 1];
+            let mid = (a + x) / 2.;
+            let _ = write!(path, "C{mid:.1} {b:.1} {mid:.1} {y:.1} {x:.1} {y:.1}");
+        }
+    }
+    path
+}
+
+fn area(points: &[(f64, f64)], base: f64) -> String {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return String::new();
+    };
+    format!(
+        "{}L{:.1} {base:.1}L{:.1} {base:.1}Z",
+        curve(points),
+        last.0,
+        first.0
+    )
+}
+
+/// How much time a chart spans: one minute at first, so that a page just
+/// opened is not an empty frame, then up to five as samples arrive.
+pub fn span(series: Option<&Series>) -> f64 {
+    let Some(series) = series else { return 60. };
+    let first = series.points().next().map_or(0., |p| p.at);
+    (series.last().at - first).clamp(60., 300.)
+}
+
+/// The part of the series inside the window which ends at its last sample.
+pub fn window(series: &Series, seconds: f64) -> Vec<Point> {
+    let end = series.last().at;
+    series
+        .points()
+        .filter(|p| p.at >= end - seconds)
+        .copied()
+        .collect()
+}
+
+/// Download above the middle line and upload below it, each side with its own
+/// scale so that a small upload is still a shape.
+pub fn mirror(points: &[Point], seconds: f64, label: &str) -> String {
+    const W: f64 = 1000.;
+    const H: f64 = 260.;
+    const MID: f64 = 150.;
+    let peak = points
+        .iter()
+        .fold((0f64, 0f64), |(d, u), p| (d.max(p.down), u.max(p.up)));
+    let top = (ceiling(peak.0), ceiling(peak.1));
+    let end = points.last().map_or(0., |p| p.at);
+    let x = |p: &Point| W - (end - p.at) / seconds * W;
+    let down: Vec<_> = points
+        .iter()
+        .map(|p| (x(p), MID - p.down / top.0 * (MID - 14.)))
+        .collect();
+    let up: Vec<_> = points
+        .iter()
+        .map(|p| (x(p), MID + p.up / top.1 * (H - MID - 8.)))
+        .collect();
+    let mut out = format!(
+        r#"<div class="dk-chart" data-chart="{label}" data-span="{seconds}"><svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" aria-label="{label}">"#
+    );
+    for y in [14., 82., 205.] {
+        let _ = write!(out, r#"<path class="dk-grid" d="M0 {y}H{W}"/>"#);
+    }
+    let _ = write!(
+        out,
+        r#"<path class="dk-axis" d="M0 {MID}H{W}"/><path d="{}" fill="url(#dk-down)"/><path class="dk-line down" d="{}"/><path d="{}" fill="url(#dk-up)"/><path class="dk-line up" d="{}"/></svg>"#,
+        area(&down, MID),
+        curve(&down),
+        area(&up, MID),
+        curve(&up)
+    );
+    let _ = write!(
+        out,
+        r#"<span class="dk-tick" style="top:5.4%">{}</span><span class="dk-tick" style="top:31.5%">{}</span><span class="dk-tick" style="top:78.8%">{}</span><i class="dk-probe" hidden></i><output class="dk-tip" hidden></output></div>"#,
+        short(top.0),
+        short(top.0 / 2.),
+        short(top.1 / 2.)
+    );
+    out
+}
+
+/// One curve filling its box, for temperature or load.
+pub fn line(points: &[Point], seconds: f64, low: f64, high: f64, class: &str) -> String {
+    let end = points.last().map_or(0., |p| p.at);
+    let at: Vec<_> = points
+        .iter()
+        .map(|p| {
+            (
+                300. - (end - p.at) / seconds * 300.,
+                58. - ((p.down - low) / (high - low)).clamp(0., 1.) * 54.,
+            )
+        })
+        .collect();
+    format!(
+        r#"<svg class="dk-spark {class}" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true"><path class="dk-grid" d="M0 4H300M0 31H300M0 58H300"/><path d="{}" fill="url(#dk-one)"/><path class="dk-line" d="{}"/></svg>"#,
+        area(&at, 60.),
+        curve(&at)
+    )
+}
+
+/// Upload over download as small bars, newest on the right.
+pub fn bars(series: Option<&Series>) -> String {
+    const N: usize = 30;
+    let points: Vec<_> = series
+        .map(|s| s.points().rev().take(N).copied().collect())
+        .unwrap_or_default();
+    let (down, up) = points.iter().fold((20_000f64, 20_000f64), |(d, u), p| {
+        (d.max(p.down), u.max(p.up))
+    });
+    let mut paths = (String::new(), String::new());
+    for n in 0..N {
+        let x = 118 - n * 4;
+        let point = points.get(n).copied().unwrap_or_default();
+        // A square root keeps small but real traffic visible.
+        let tall = |value: f64, top: f64, room: f64| 1. + (value / top).sqrt() * room;
+        let _ = write!(paths.0, "M{x} 11V{:.1}", 11. - tall(point.up, up, 8.));
+        let _ = write!(paths.1, "M{x} 13V{:.1}", 13. + tall(point.down, down, 14.));
+    }
+    format!(
+        r#"<svg class="dk-bars" viewBox="0 0 120 28" aria-hidden="true"><path class="up" d="{}"/><path class="down" d="{}"/></svg>"#,
+        paths.0, paths.1
+    )
+}
+
+pub fn meter(percent: f64, class: &str) -> String {
+    format!(
+        r#"<span class="dk-meter {class}"><i style="width:{:.1}%"></i></span>"#,
+        percent.clamp(0., 100.)
+    )
+}
+
+/// -65 dBm and better is good, -75 dBm and worse needs attention.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quality {
+    Good,
+    Fair,
+    Weak,
+}
+
+impl Quality {
+    pub fn of(signal: i64) -> Self {
+        match signal {
+            -65.. => Self::Good,
+            -75..-65 => Self::Fair,
+            _ => Self::Weak,
+        }
+    }
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Good => "good",
+            Self::Fair => "fair",
+            Self::Weak => "weak",
+        }
+    }
+}
+
+pub fn signal(value: i64) -> String {
+    let lit = match value {
+        -55.. => 4,
+        -65..-55 => 3,
+        -75..-65 => 2,
+        _ => 1,
+    };
+    let mut out = format!(
+        r#"<svg class="dk-signal {}" viewBox="0 0 14 12" aria-hidden="true">"#,
+        Quality::of(value).class()
+    );
+    for n in 0..4 {
+        let tall = 3 + n * 3;
+        let _ = write!(
+            out,
+            r#"<rect x="{}" y="{}" width="2.4" height="{tall}" rx=".8"{}/>"#,
+            n * 4,
+            12 - tall,
+            if n < lit { "" } else { r#" opacity=".22""# }
+        );
+    }
+    out.push_str("</svg>");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn units_carry_at_the_point_where_rounding_would() {
+        assert_eq!(rate(0.), ("0".into(), "bps"));
+        assert_eq!(rate(999_600.), ("1.00".into(), "Mbps"));
+        assert_eq!(rate(13_240_000.), ("13.2".into(), "Mbps"));
+        assert_eq!(rate(1.2e12), ("1200".into(), "Gbps"));
+        assert_eq!(short(155_000.), "155K");
+        assert_eq!(bytes(1536.), "1.50 KB");
+        assert_eq!(count(15360.), "15,360");
+        assert_eq!(count(518.), "518");
+    }
+
+    #[test]
+    fn the_axis_is_round_and_never_below_the_peak() {
+        for peak in [0., 99_999., 100_001., 34e6, 999e6] {
+            assert!(ceiling(peak) >= peak);
+        }
+        assert_eq!(ceiling(34e6), 50e6);
+    }
+
+    #[test]
+    fn charts_without_samples_are_still_valid_markup() {
+        for chart in [
+            mirror(&[], 120., "x"),
+            line(&[], 60., 0., 1., ""),
+            bars(None),
+        ] {
+            assert!(!chart.contains("NaN") && !chart.contains("inf"));
+        }
+    }
+
+    #[test]
+    fn the_smooth_line_stays_between_neighbouring_samples() {
+        assert_eq!(
+            curve(&[(0., 10.), (10., 0.)]),
+            "M0.0 10.0C5.0 10.0 5.0 0.0 10.0 0.0"
+        );
+    }
+
+    #[test]
+    fn signal_grades() {
+        for (value, grade) in [(-40, "good"), (-65, "good"), (-66, "fair"), (-76, "weak")] {
+            assert_eq!(Quality::of(value).class(), grade);
+        }
+    }
+}

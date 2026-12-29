@@ -14,25 +14,13 @@ use std::fmt::Write as _;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PortSummary {
     pub name: String,
-    pub carrier: Option<bool>,
-    pub speed: Option<i64>,
     pub zones: Vec<String>,
     pub networks: Vec<String>,
 }
 
-impl PortSummary {
-    pub(super) fn state(&self) -> &'static str {
-        match self.carrier {
-            Some(true) => "up",
-            Some(false) => "down",
-            None => "unknown",
-        }
-    }
-}
-
-pub(super) struct Summary {
-    pub html: String,
-    pub ports: Vec<PortSummary>,
+struct Summary {
+    html: String,
+    ports: Vec<PortSummary>,
 }
 
 fn known(bus: &mut impl Call, s: &Session) -> Vec<String> {
@@ -245,8 +233,8 @@ pub(super) fn summary(bus: &mut impl Call, s: &Session, net: &Snapshot) -> Vec<P
     read_ports(None, bus, s, net).ports
 }
 
-pub(super) fn render(page: &Page<'_>, bus: &mut impl Call, s: &Session, net: &Snapshot) -> Summary {
-    read_ports(Some(page), bus, s, net)
+pub(super) fn render(page: &Page<'_>, bus: &mut impl Call, s: &Session, net: &Snapshot) -> String {
+    read_ports(Some(page), bus, s, net).html
 }
 
 fn read_ports(
@@ -270,12 +258,6 @@ fn read_ports(
         if super::traffic::physical_name(&name) {
             summaries.push(PortSummary {
                 name: name.clone(),
-                carrier: match link.get("carrier") {
-                    Some(Json::Bool(value)) => Some(*value),
-                    _ => None,
-                },
-                speed: num(link, "speed")
-                    .filter(|v| *v > 0 && !matches!(field(link, "duplex"), "" | "unknown")),
                 zones: membership.zones.iter().map(|v| (*v).to_owned()).collect(),
                 networks: membership
                     .networks
