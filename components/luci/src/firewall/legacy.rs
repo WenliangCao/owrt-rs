@@ -147,11 +147,15 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> String {
         escape(&session.token),
         page.t("Firewall Status"),
     );
-    if !missing || dual {
-        body.push_str(&format!(
+    if missing && !dual {
+        body.push_str(r#"<fieldset disabled style="display:contents">"#);
+    }
+    body.push_str(&format!(
             r#"<button class="cbi-button" data-hide-empty="false">{}</button> <button class="cbi-button" data-raw-counters="false">{}</button> <button class="cbi-button" data-action="reset">{}</button> "#,
             page.t("Hide empty chains"), page.t("Show raw counters"), page.t("Reset Counters")
         ));
+    if missing && !dual {
+        body.push_str("</fieldset>");
     }
     body.push_str(&format!(
         r#"<button class="cbi-button" data-action="restart">{}</button></div>"#,
