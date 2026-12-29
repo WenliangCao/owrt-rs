@@ -1,6 +1,12 @@
 //! Polling owns exactly one outstanding request. Response replacement is
 //! confined to #view; menu, indicators and local collapse state survive.
 
+mod chassis;
+mod peers;
+mod traffic;
+
+const OVERVIEW_INTERVAL: i32 = 5000;
+
 use crate::{changes, listen, sort};
 use js_sys::{Array, Date, Function, Object, Reflect};
 use std::cell::Cell;
@@ -280,26 +286,36 @@ fn install_overview(target: &Element, incoming: &Element) -> Result<(), JsValue>
             node.class_list().remove_1("fade-in")?;
         }
     }
+    let focus = target
+        .query_selector("[data-ax]:focus,[data-ax] button:focus")?
+        .map(|el| el.get_attribute("data-pose").unwrap_or_default());
+    chassis::refresh(target, incoming)?;
     target.replace_children_with_node(&Array::from(&incoming.child_nodes()));
+    chassis::restore(target, focus);
     Ok(())
 }
 
-fn poll(state: &Rc<Poll>, view: &Element) -> Result<(), JsValue> {
+fn poll(state: &Rc<Poll>, view: &Element, traffic: &traffic::Traffic) -> Result<(), JsValue> {
     if !state.ready() || applying(view) {
         return Ok(());
     }
     let req = XmlHttpRequest::new()?;
-    let url = overview_url(
-        view.query_selector("[data-panel=dsl] [data-hide][data-style=active]")?
-            .is_some(),
-        view.query_selector("[data-panel=wifi] [data-hide][data-style=active]")?
-            .is_some(),
-    );
+    let url = if view.has_attribute("data-network-map") {
+        "/cgi-bin/luci/admin/status/overview?poll=1&view=peers"
+    } else {
+        overview_url(
+            view.query_selector("[data-panel=dsl] [data-hide][data-style=active]")?
+                .is_some(),
+            view.query_selector("[data-panel=wifi] [data-hide][data-style=active]")?
+                .is_some(),
+        )
+    };
     req.open("GET", url)?;
     req.set_timeout(10_000);
     let xhr = req.clone();
     let task = state.clone();
     let target = view.clone();
+    let traffic = traffic.clone();
     let end = Closure::<dyn FnMut(Event)>::once(move |_| {
         if !task.finish() || applying(&target) {
             return;
@@ -316,8 +332,27 @@ fn poll(state: &Rc<Poll>, view: &Element) -> Result<(), JsValue> {
             && let Ok(doc) = parser.parse_from_string(&body, SupportedType::TextHtml)
             && let Some(incoming) = doc.get_element_by_id("view")
             && incoming.has_attribute("data-overview")
+            && incoming.has_attribute("data-network-map")
+                == target.has_attribute("data-network-map")
         {
-            let _ = install_overview(&target, &incoming);
+            let focus = traffic::focus(&target);
+            if target
+                .query_selector(".hl-scope[open]")
+                .ok()
+                .flatten()
+                .is_some()
+                && let Ok(Some(details)) = incoming.query_selector(".hl-scope")
+            {
+                let _ = details.set_attribute("open", "");
+            }
+            traffic.observe(&incoming);
+            if install_overview(&target, &incoming).is_ok() {
+                if target.has_attribute("data-network-map") {
+                    let _ = peers::refresh(&target);
+                } else {
+                    let _ = traffic.draw(&target, focus);
+                }
+            }
         }
     });
     req.set_onloadend(Some(end.as_ref().unchecked_ref()));
@@ -355,12 +390,24 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     }
     if view.has_attribute("data-legacy") {
         let mut tick = crate::firewall::legacy::attach(window, &view, state.clone())?;
+        if view.query_selector("[data-missing-iptables]")?.is_some()
+            && view
+                .query_selector(r#"div[data-tab="ip6tables"]"#)?
+                .is_none()
+        {
+            return refresh.set_attribute("hidden", "");
+        }
         tick();
         return install(window, refresh, state, 5000, tick);
     }
     if view.has_attribute("data-graph") {
         let mut tick = crate::graph::attach(doc, &view, state.clone())?;
-        tick();
+        if refresh.has_attribute("hidden") {
+            return Ok(());
+        }
+        if !doc.hidden() {
+            tick();
+        }
         return install(window, refresh, state, 3000, tick);
     }
     if let Some(log) = doc.get_element_by_id("content_syslog") {
@@ -372,6 +419,12 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     if !view.has_attribute("data-overview") {
         return Ok(());
     }
+    if view.has_attribute("data-network-map") {
+        peers::activate(window, &view)?;
+    } else if view.query_selector("[data-ax]")?.is_some() {
+        let _ = chassis::activate(&view);
+    }
+    let traffic = traffic::Traffic::activate(&view)?;
     let store = window.local_storage().ok().flatten();
     refresh_dom(&view, |key| {
         store
@@ -412,8 +465,9 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         let _ = toggle(&ev, store.as_ref());
     })?;
     let timer = state.clone();
-    install(window, refresh, state, 5000, move || {
-        let _ = poll(&timer, &view);
+    let timer_traffic = traffic.clone();
+    install(window, refresh, state, OVERVIEW_INTERVAL, move || {
+        let _ = poll(&timer, &view, &timer_traffic);
     })
 }
 pub(super) fn install(
@@ -426,12 +480,19 @@ pub(super) fn install(
     schedule(window, refresh, state, interval, move |_| tick()).map(drop)
 }
 
+fn should_poll(requested: bool, hidden: bool, pause_when_hidden: bool) -> bool {
+    requested && !(pause_when_hidden && hidden)
+}
+
 /// Keep the indicator, the interval and the in-flight reply policy together.
 /// Channel analysis pauses itself after a band's first result.
 pub(super) struct Clock {
     window: Window,
+    document: Document,
     refresh: Element,
+    notice: Option<Element>,
     state: Rc<Poll>,
+    requested: Cell<bool>,
     interval: i32,
     timer: Cell<Option<i32>>,
     tick: Function,
@@ -447,7 +508,12 @@ impl Clock {
     pub(super) fn active(&self) -> bool {
         self.timer.get().is_some()
     }
-    pub(super) fn set_active(&self, active: bool) -> Result<(), JsValue> {
+    fn sync_timer(&self) -> Result<(), JsValue> {
+        let active = should_poll(
+            self.requested.get(),
+            self.document.hidden(),
+            self.notice.is_some(),
+        );
         if self.active() == active {
             return Ok(());
         }
@@ -456,16 +522,32 @@ impl Clock {
         } else if let Some(handle) = self.timer.take() {
             self.window.clear_interval_with_handle(handle);
         }
-        let pause = self.state.toggle();
-        let text = self
-            .refresh
-            .get_attribute(if pause { "data-off" } else { "data-on" });
-        self.refresh.set_text_content(text.as_deref());
-        self.refresh
-            .set_attribute("data-style", if pause { "inactive" } else { "active" })?;
+        self.state.toggle();
         if active {
-            // Start a fresh period at tick zero, not at the old phase.
             self.tick.call0(&JsValue::UNDEFINED)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_active(&self, active: bool) -> Result<(), JsValue> {
+        self.requested.set(active);
+        self.sync_timer()?;
+        let label = self
+            .refresh
+            .get_attribute(if active { "data-on" } else { "data-off" });
+        self.refresh.set_text_content(label.as_deref());
+        if let Some(label) = label {
+            self.refresh.set_attribute("aria-label", &label)?;
+            self.refresh.set_attribute("title", &label)?;
+        }
+        self.refresh
+            .set_attribute("data-style", if active { "active" } else { "inactive" })?;
+        if let Some(notice) = &self.notice {
+            if active {
+                notice.set_attribute("hidden", "")?;
+            } else {
+                notice.remove_attribute("hidden")?;
+            }
         }
         Ok(())
     }
@@ -478,6 +560,8 @@ pub(super) fn schedule(
     interval: i32,
     mut tick: impl FnMut(Rc<Clock>) + 'static,
 ) -> Result<Rc<Clock>, JsValue> {
+    let document = window.document().ok_or(JsValue::NULL)?;
+    let notice = document.get_element_by_id("pause-notice");
     // An interval must not retain itself after it is cleared.
     let clock = Rc::new_cyclic(|owner: &std::rc::Weak<Clock>| {
         let handle = owner.clone();
@@ -488,18 +572,41 @@ pub(super) fn schedule(
         });
         Clock {
             window: window.clone(),
+            document: document.clone(),
             refresh: refresh.clone(),
+            notice: notice.clone(),
             state,
+            requested: Cell::new(true),
             interval,
             timer: Cell::new(None),
             tick: callback.into_js_value().unchecked_into(),
         }
     });
-    clock.start()?;
+    if should_poll(true, document.hidden(), notice.is_some()) {
+        clock.start()?;
+    } else {
+        clock.state.toggle();
+    }
     let control = clock.clone();
     listen(&refresh, "click", move |_| {
-        let _ = control.set_active(!control.active());
+        let _ = control.set_active(!control.requested.get());
     })?;
+    if let Some(notice) = notice {
+        let visibility = clock.clone();
+        listen(&document, "visibilitychange", move |_| {
+            let _ = visibility.sync_timer();
+        })?;
+        if let Some(button) = notice.query_selector("button")? {
+            let control = clock.clone();
+            listen(&button, "click", move |_| {
+                if control.set_active(true).is_ok()
+                    && let Some(refresh) = control.refresh.dyn_ref::<HtmlElement>()
+                {
+                    let _ = refresh.focus();
+                }
+            })?;
+        }
+    }
     Ok(clock)
 }
 
@@ -539,6 +646,16 @@ mod tests {
         assert!(!poll.ready());
         assert!(!poll.toggle());
         assert!(poll.ready());
+    }
+
+    #[test]
+    fn visibility_pauses_automatically_without_overriding_manual_pause() {
+        assert!(should_poll(true, false, true));
+        assert!(!should_poll(true, true, true));
+        assert!(!should_poll(false, false, true));
+        assert!(!should_poll(false, true, true));
+        assert!(should_poll(true, true, false)); // Reconnection and non-overview pages.
+        assert!(!should_poll(false, true, false));
     }
     #[test]
     fn reservation_drops_preceding_snapshot_without_resuming_paused_view() {

@@ -215,17 +215,19 @@ impl Family {
         })
     }
 
+    fn is_uplink(self, iface: &Json) -> bool {
+        self.routes(iface).any(|route| {
+            matches!(
+                route.get("table"),
+                None | Some(Json::Null | Json::Int(0) | Json::Bool(false))
+            )
+        })
+    }
+
     fn uplinks(self, interfaces: &Json) -> Vec<&Json> {
         let mut result = rows(interfaces, "interface")
             .iter()
-            .filter(|n| {
-                self.routes(n).any(|route| {
-                    matches!(
-                        route.get("table"),
-                        None | Some(Json::Null | Json::Int(0) | Json::Bool(false))
-                    )
-                })
-            })
+            .filter(|n| self.is_uplink(n))
             .collect::<Vec<_>>();
         result.sort_by(|a, b| {
             num(a, "metric")
@@ -403,6 +405,15 @@ pub(super) fn render(page: &Page<'_>, bus: &mut impl Call, s: &Session, net: &Sn
     out
 }
 
+pub(crate) fn uplink_families(iface: &Json) -> Option<&'static str> {
+    match (Family::V4.is_uplink(iface), Family::V6.is_uplink(iface)) {
+        (true, true) => Some("IPv4 / IPv6"),
+        (true, false) => Some("IPv4"),
+        (false, true) => Some("IPv6"),
+        (false, false) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +434,13 @@ mod tests {
         };
         assert_eq!(names(Family::V4), ["isp", "uplink2", "uplink10"]);
         assert_eq!(names(Family::V6), ["isp"]);
+        assert_eq!(
+            rows(&snapshot, "interface")
+                .iter()
+                .map(uplink_families)
+                .collect::<Vec<_>>(),
+            [None, Some("IPv4"), Some("IPv4"), Some("IPv4 / IPv6")]
+        );
     }
     #[test]
     fn expiry_counts_full_lease_on_boundary_and_first_v6_lifetime() {

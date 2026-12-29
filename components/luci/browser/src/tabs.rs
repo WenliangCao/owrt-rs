@@ -26,6 +26,9 @@ pub(super) fn select_pairs(
             .ok_or(JsValue::NULL)?
             .dyn_into::<Element>()?;
         let active = tab.get_attribute("data-tab").as_deref() == Some(name);
+        if let Some(link) = tab.query_selector(":scope > a[aria-current]")? {
+            link.set_attribute("aria-current", if active { "true" } else { "false" })?;
+        }
         tab.set_class_name(if active {
             "cbi-tab"
         } else {
@@ -91,7 +94,12 @@ pub(super) fn attach(window: &Window, view: Element) -> Result<(), JsValue> {
             return;
         };
         if !grid && let Ok(Some(th)) = target.closest("th[data-sortable-row]") {
-            let _ = sort::clicked(&th);
+            if sort::clicked(&th).is_ok()
+                && container.has_attribute("data-routing")
+                && let Some(headers) = th.parent_element()
+            {
+                let _ = sort::announce_sort(&headers);
+            }
         } else if let Ok(Some(tab)) = target.closest(".cbi-tabmenu li[data-tab]") {
             event.prevent_default();
             if tab.class_list().contains("cbi-tab-disabled")

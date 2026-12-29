@@ -1,7 +1,7 @@
 //! Bootstrap strings and widget data from luci-mod-network's Routing view.
 //! No UCI file, RPC object or browser-supplied HTML is embedded here.
 use super::super::render::{
-    actions, badge, description, dropdown_end, edit_actions, item, message_set, network,
+    badge, description, dropdown_end, edit_actions, item, message_set, network, ordered_actions,
 };
 use super::{Bindings, Config, Json, Kind, Page, TABLES, target, text};
 use crate::page::escape;
@@ -555,7 +555,7 @@ pub(super) fn view(
         v.grid(&mut out, cfg, k)
     }
     out.push_str("</div></div>");
-    actions(p, disabled, &mut out);
+    ordered_actions(p, disabled, &mut out);
     for k in Kind::ALL {
         v.modal(&mut out, k)
     }

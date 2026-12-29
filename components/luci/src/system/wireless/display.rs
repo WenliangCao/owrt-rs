@@ -93,10 +93,11 @@ pub(super) fn radio(p: &Page, radio: &Radio) -> (String, String) {
         r#"<span class="ifacebadge"><img src="/luci-static/resources/icons/wifi{icon}.svg">{SPACE}{}</span>"#,
         escape(radio.id)
     );
-    let mut body = format!(
-        "<div><big><strong>{}</strong></big><div>",
-        escape(&radio.title())
-    );
+    let mut title = escape(&radio.title());
+    if title == "Generic unknown" {
+        title = super::summary::band(radio).map_or_else(|| p.t("Wireless"), |b| format!("{b} GHz"));
+    }
+    let mut body = format!("<div><big><strong>{title}</strong></big><div>");
     if radio.up() {
         let nets = &radio.nets;
         let channel = nets
@@ -198,10 +199,10 @@ pub(super) fn modal(p: &Page, net: &Network) -> String {
     );
     if net.associated(disabled) {
         let channel = net.channel().unwrap_or_default();
-        let freq = net.ghz().unwrap_or_else(|| "0".into());
-        let rate = net.rate().unwrap_or_else(|| "0".into());
+        let freq = net.ghz().unwrap_or_else(|| "—".into());
+        let rate = net.rate().unwrap_or_else(|| "—".into());
         let unit = p.lang.tr("dBm");
-        let read = |key| num(net.info(), key).unwrap_or(0);
+        let read = |key| num(net.info(), key).map_or_else(|| "—".into(), |n| format!("{n} {unit}"));
         for (key, value, sep) in [
             ("BSSID", net.bssid().to_string(), "<br>"),
             ("Encryption", encryption(net.info()), "<br>"),
@@ -210,16 +211,9 @@ pub(super) fn modal(p: &Page, net: &Network) -> String {
                 format!("{channel} ({freq} {})", p.lang.tr("GHz")),
                 "<br>",
             ),
-            (
-                "Tx-Power",
-                format!(
-                    "{} {unit}",
-                    num(net.info(), "txpower").map_or_else(|| "null".into(), |n| n.to_string())
-                ),
-                "<br>",
-            ),
-            ("Signal", format!("{} {unit}", read("signal")), " | "),
-            ("Noise", format!("{} {unit}", read("noise")), "<br>"),
+            ("Tx-Power", read("txpower"), "<br>"),
+            ("Signal", read("signal"), " | "),
+            ("Noise", read("noise"), "<br>"),
             ("Bitrate", format!("{rate} {}", p.lang.tr("Mbit/s")), " | "),
             ("Country", net.country().to_string(), ""),
         ] {

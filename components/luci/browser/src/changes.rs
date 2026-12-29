@@ -71,15 +71,23 @@ pub(super) fn present(dialog: &Element, selector: &str) -> Result<(), JsValue> {
 
 pub(super) fn close(dialog: &Element) -> Result<(), JsValue> {
     if !dialog.has_attribute("data-busy") {
-        document()?
-            .body()
-            .ok_or(JsValue::NULL)?
-            .class_list()
-            .remove_1("modal-overlay-active")?;
+        let doc = document()?;
+        let body = doc.body().ok_or(JsValue::NULL)?;
+        if !body.class_list().contains("modal-overlay-active") {
+            return Ok(());
+        }
+        body.class_list().remove_1("modal-overlay-active")?;
         dialog
             .dyn_ref::<HtmlElement>()
             .ok_or(JsValue::NULL)?
             .blur()?;
+        if dialog
+            .query_selector(".uci-dialog:not([hidden])")?
+            .is_some()
+            && let Some(button) = doc.query_selector("[data-indicator=uci-changes]")?
+        {
+            button.unchecked_ref::<HtmlElement>().focus()?;
+        }
     }
     Ok(())
 }
@@ -209,9 +217,9 @@ fn status(dialog: &Element, label: &str, detail: &str) -> Result<(), JsValue> {
     let panel = child(dialog, "#progress")?;
     let warning = matches!(
         label,
-        "error" | "failed" | "offline" | "rollback" | "expired"
+        "error" | "failed" | "offline" | "uncertain" | "expired"
     );
-    let choices = matches!(label, "offline" | "rollback");
+    let choices = label == "offline";
     let spinning = matches!(label, "revert" | "apply" | "remaining" | "expired");
     let style = if warning { "warning" } else { "notice" };
     panel.set_class_name(&format!(
@@ -260,22 +268,26 @@ struct Confirmation {
 enum Probe {
     Continue,
     Applied,
-    RolledBack,
+    Uncertain,
     Unreachable,
 }
 
 fn outcome(checked: bool, expired: bool, was_expired: bool, code: u16) -> Probe {
-    if expired {
-        if !checked {
-            return Probe::Unreachable;
+    // Only a token-bearing confirmation can positively acknowledge a checked
+    // apply. A missing record is also returned after expiry or a lost reply.
+    if checked {
+        match code {
+            200 if !was_expired => Probe::Applied,
+            204 => Probe::Uncertain,
+            _ => Probe::Continue,
         }
-        if was_expired && code == 204 {
-            return Probe::RolledBack;
-        }
+    } else if expired {
+        Probe::Unreachable
     } else if matches!(code, 200 | 204) {
-        return Probe::Applied;
+        Probe::Applied
+    } else {
+        Probe::Continue
     }
-    Probe::Continue
 }
 
 impl Confirmation {
@@ -301,8 +313,8 @@ impl Confirmation {
                     Probe::Applied => {
                         let _ = finish(&self.dialog, "applied", "", true);
                     }
-                    Probe::RolledBack => {
-                        let _ = status(&self.dialog, "rollback", "");
+                    Probe::Uncertain => {
+                        let _ = finish(&self.dialog, "uncertain", "", true);
                     }
                     Probe::Unreachable => {
                         let _ = status(&self.dialog, "offline", "");
@@ -489,7 +501,7 @@ fn submit(dialog: Element, action: Action) -> Result<(), JsValue> {
                     } else {
                         "error"
                     };
-                    let _ = finish(&target, label, &code.to_string(), false);
+                    let _ = finish(&target, label, &code.to_string(), true);
                 }
             }
         },
@@ -557,12 +569,13 @@ pub(super) fn open_dropdown(el: &Element) -> Result<(), JsValue> {
         let body = document()?.body().ok_or(JsValue::NULL)?;
         return open_dropdown_in(el, Some(body.as_ref()));
     }
-    open_dropdown_in(el, None)
+    // Arrow keys and pointer activation must use the same clipping bounds.
+    open_dropdown_in(el, el.closest("[data-vlans]")?.as_ref())
 }
 
 // An overflow-clipped table has a smaller usable height than its outer
 // modal. Placement must be relative to the same owner as scrolling.
-pub(super) fn open_dropdown_in(el: &Element, container: Option<&Element>) -> Result<(), JsValue> {
+fn open_dropdown_in(el: &Element, container: Option<&Element>) -> Result<(), JsValue> {
     let list = child(el, "ul")?.dyn_into::<HtmlElement>()?;
     let preview = list.clone_node_with_deep(true)?.dyn_into::<Element>()?;
     preview.set_class_name("preview");
@@ -576,14 +589,28 @@ pub(super) fn open_dropdown_in(el: &Element, container: Option<&Element>) -> Res
     let style = list.style();
     let viewport = window()?;
     let height = viewport.inner_height()?.as_f64().unwrap_or_default();
-    let (start, end) = container.map_or((0., height), |pane| {
+    let matrix = container.filter(|pane| pane.has_attribute("data-vlans"));
+    let (start, end) = if let Some(grid) = matrix {
+        let clip = grid.get_bounding_client_rect();
+        let left = clip.left().max(0.);
+        let right = clip
+            .right()
+            .min(viewport.inner_width()?.as_f64().unwrap_or(clip.right()));
+        style.set_property("max-width", &format!("{}px", (right - left).max(0.)))?;
+        let width = list.get_bounding_client_rect().width();
+        let x = rect.left().min(right - width).max(left);
+        style.set_property("left", &format!("{}px", x - rect.left()))?;
+        (clip.top().max(0.), clip.bottom().min(height))
+    } else if let Some(pane) = container {
         let clip = pane.get_bounding_client_rect();
         (clip.top(), clip.bottom())
-    });
+    } else {
+        (0., height)
+    };
     let below = (end - rect.bottom()).max(0.);
     let top = (rect.top() - start).max(0.);
     let size = format!("{}px", rect.height());
-    let touch = Reflect::has(&viewport, &"ontouchstart".into())?;
+    let touch = matrix.is_none() && Reflect::has(&viewport, &"ontouchstart".into())?;
     let mut animating = false;
     if touch {
         let width = viewport.inner_width()?.as_f64().unwrap_or_default();
@@ -780,7 +807,14 @@ fn click(doc: &Document, target: &Element) -> Result<(), JsValue> {
         fold(&dropdown)?;
     }
     if target.closest("[data-indicator=uci-changes]")?.is_some() {
-        return present(&review(doc)?, ".uci-dialog");
+        let dialog = review(doc)?;
+        present(&dialog, ".uci-dialog")?;
+        // Do not jump past a long journal to focus the footer.
+        let close = child(&dialog, ".uci-dialog [data-action=close]")?;
+        if close.get_bounding_client_rect().bottom() <= f64::from(dialog.client_height()) {
+            close.unchecked_ref::<HtmlElement>().focus()?;
+        }
+        return Ok(());
     }
     let Some(button) = target.closest("#modal_overlay [data-action]")? else {
         return Ok(());
@@ -846,6 +880,17 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             return;
         };
         if let Ok(Some(dropdown)) = dialog.query_selector(".cbi-dropdown[open]") {
+            // Field menus have their own variable-length keyboard handler.
+            // The two positions below belong to the apply menu only.
+            if dropdown
+                .closest(".interface-modal,[aria-labelledby=instance-title]")
+                .ok()
+                .flatten()
+                .is_some()
+                && key.key() != "Escape"
+            {
+                return;
+            }
             match key.key().as_str() {
                 "Escape" => {
                     ev.prevent_default();
@@ -877,7 +922,18 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
             ev.prevent_default();
             let _ = open_dropdown(&node);
         } else if key.key() == "Escape" {
-            let _ = close(&dialog);
+            // Some panels own polling and must run their dismiss handler.
+            if let Ok(Some(button)) =
+                dialog.query_selector("button[data-dismiss-on-escape]:enabled")
+                && let Some(control) = button.dyn_ref::<HtmlElement>()
+                && control.offset_height() > 0
+                && !dialog.has_attribute("data-busy")
+            {
+                ev.prevent_default();
+                control.click();
+            } else {
+                let _ = close(&dialog);
+            }
         } else if matches!(key.key().as_str(), " " | "Enter")
             && let Some(node) = page.active_element()
             && node.get_attribute("data-action").as_deref() == Some("apply")
@@ -892,11 +948,14 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
 mod tests {
     use super::*;
     #[test]
-    fn late_success_is_not_confirmation_and_expiry_cannot_apply() {
+    fn confirmation_requires_positive_evidence_even_across_deadline() {
+        for (expired, started_late) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(outcome(true, expired, started_late, 204), Probe::Uncertain);
+        }
         assert_eq!(outcome(true, false, false, 200), Probe::Applied);
-        assert_eq!(outcome(true, true, false, 200), Probe::Continue);
-        assert_eq!(outcome(true, true, false, 204), Probe::Continue);
-        assert_eq!(outcome(true, true, true, 204), Probe::RolledBack);
+        assert_eq!(outcome(true, true, false, 200), Probe::Applied);
+        assert_eq!(outcome(true, true, true, 200), Probe::Continue);
+        assert_eq!(outcome(false, false, false, 204), Probe::Applied);
         assert_eq!(outcome(false, true, true, 204), Probe::Unreachable);
         assert_eq!(outcome(true, false, false, 403), Probe::Continue);
     }

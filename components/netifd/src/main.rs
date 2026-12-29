@@ -14,6 +14,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+mod bridge_vlan;
 mod clock;
 mod config;
 mod device;
@@ -24,6 +25,7 @@ mod ip;
 mod logging;
 mod netdev_types;
 mod netlink;
+mod policy;
 mod process;
 mod proto;
 mod proto_routes;
@@ -431,6 +433,7 @@ struct LinkSnapshot {
 
 struct Netifd {
     cfg: Config,
+    policy_rules: policy::Installed,
     devices: Devices,
     interfaces: Vec<Interface>,
     prefixes: Vec<ip::DevicePrefix>,
@@ -540,6 +543,7 @@ impl Netifd {
         let objects = ubus::Objects::register(&mut conn)?;
         Ok(Self {
             cfg: Config::default(),
+            policy_rules: policy::Installed::default(),
             devices: Devices::new(),
             interfaces: Vec::new(),
             prefixes: Vec::new(),
@@ -636,6 +640,20 @@ impl Netifd {
             return Err(format!("configuration refused: {}", what.join("; ")));
         }
         self.cfg = new;
+        // A reload without a new device must not interrupt a running
+        // wireless DHCP client. An explicit device or alias always wins.
+        for ic in &mut self.cfg.interfaces {
+            if ic.device.is_none() && ic.alias_of.is_none() {
+                if let Some(previous) = old
+                    .interfaces
+                    .iter()
+                    .find(|old| old.name == ic.name && old.wireless_owner.is_some())
+                {
+                    ic.device.clone_from(&previous.device);
+                    ic.wireless_owner.clone_from(&previous.wireless_owner);
+                }
+            }
+        }
         // "Don't delete dynamic interface on reload": no section describes it,
         // so its entry moves over -- unless a section now takes the name
         for i in self.interfaces.iter_mut().filter(|i| i.dynamic) {
@@ -706,7 +724,7 @@ impl Netifd {
                 self.present.push(name);
             }
         }
-        self.create_devices();
+        let devices = self.create_devices();
         self.build_prefixes();
         if first {
             self.setup_interfaces();
@@ -720,7 +738,7 @@ impl Netifd {
             self.wireless_reload();
             self.free_unused_devices();
         }
-        Ok(())
+        devices.and(self.sync_rules())
     }
 
     /// `vlist_update` over the interface tree: a section that is gone is
@@ -1639,7 +1657,8 @@ impl Netifd {
     /// Create the devices the config declares. Only bridges are created; a
     /// `config device` with no type only carries settings for a device the
     /// kernel already provides.
-    fn create_devices(&mut self) {
+    fn create_devices(&mut self) -> Result<(), String> {
+        let mut result = Ok(());
         for dc in self.cfg.devices.clone() {
             if dc.kind.as_deref() != Some("bridge") {
                 continue;
@@ -1652,9 +1671,7 @@ impl Netifd {
                 brcfg.igmp_snoop = v;
                 brcfg.multicast_querier = v;
             }
-            if let Some(v) = dc.vlan_filtering {
-                brcfg.vlan_filtering = v;
-            }
+            brcfg.vlan_filtering = dc.vlan_filtering.unwrap_or_default();
             if let Some(v) = dc.priority {
                 brcfg.priority = v;
             }
@@ -1672,10 +1689,17 @@ impl Netifd {
                 brcfg.bridge_empty = v;
             }
 
+            let old_vlans = self
+                .devices
+                .get(&dc.name)
+                .and_then(|d| d.bridge.as_ref())
+                .map(|b| b.vlans.clone())
+                .unwrap_or_default();
             let existing = self.sys.if_index(&dc.name).unwrap_or(0);
             if existing == 0 {
                 if let Err(e) = self.sys.bridge_addbr(&dc.name, &brcfg) {
                     logging::log!(Warning, "cannot create bridge {}: {e}", dc.name);
+                    result = Err(format!("cannot create bridge {}: {e}", dc.name));
                     continue;
                 }
             } else if self
@@ -1689,6 +1713,7 @@ impl Netifd {
                 // Update the existing bridge without replacing its members.
                 if let Err(e) = self.sys.bridge_set_options(&dc.name, &brcfg) {
                     logging::log!(Warning, "cannot update bridge {}: {e}", dc.name);
+                    result = Err(format!("cannot update bridge {}: {e}", dc.name));
                     continue;
                 }
             }
@@ -1696,6 +1721,7 @@ impl Netifd {
                 Ok(i) if i != 0 => i,
                 _ => {
                     logging::log!(Warning, "bridge {} did not appear", dc.name);
+                    result = Err(format!("bridge {} did not appear", dc.name));
                     continue;
                 }
             };
@@ -1719,6 +1745,7 @@ impl Netifd {
                         self.apply_device_settings(port, pi);
                         if let Err(e) = self.sys.bridge_setmaster(pi, br) {
                             logging::log!(Warning, "cannot add {port} to {}: {e}", dc.name);
+                            result = Err(format!("cannot add {port} to {}: {e}", dc.name));
                             continue;
                         }
                         // a bridge member has to be up for the bridge to
@@ -1747,12 +1774,19 @@ impl Netifd {
                 }
             }
 
+            if !old_vlans.is_empty() || !dc.vlans.is_empty() {
+                if let Err(e) = bridge_vlan::apply(&mut self.sys, &dc, br, &members, &old_vlans) {
+                    logging::log!(Warning, "cannot update VLANs on {}: {e}", dc.name);
+                    result = Err(format!("cannot update VLANs on {}: {e}", dc.name));
+                }
+            }
             self.rescan_devices();
             if let Some(d) = self.devices.get_mut(&dc.name) {
                 d.type_name = "bridge".to_string();
                 d.bridge = Some(device::BridgeState {
                     members,
                     config: brcfg,
+                    vlans: dc.vlans,
                     stp_proto: None,
                 });
             }
@@ -1773,6 +1807,7 @@ impl Netifd {
             self.apply_device_settings(&dc.name, idx);
         }
         self.rescan_devices();
+        result
     }
 
     /// `system_if_apply_settings` for a plain `config device` section: MAC,
@@ -3770,6 +3805,17 @@ impl Netifd {
         if !recorded || !self.claims.iter().any(|(n, _)| n == port) {
             self.device_claim(port);
         }
+        if let Some(dc) = self
+            .cfg
+            .devices
+            .iter()
+            .find(|d| d.name == br && !d.vlans.is_empty())
+        {
+            if let Err(e) = bridge_vlan::attach(&mut self.sys.nl, pi, port, &dc.vlans) {
+                logging::log!(Warning, "cannot set VLANs on {port} in {br}: {e}");
+                return;
+            }
+        }
         if recorded && enslaved {
             return;
         }
@@ -4735,6 +4781,10 @@ impl Netifd {
     /// `interface_queue_event`: the broadcast and the notification go out
     /// every time; whether hotplug.d runs is decided by the queue.
     fn emit_event(&mut self, name: &str, ev: Event) {
+        if self.cfg.rules.iter().any(|rule| rule.depends_on(name)) {
+            // No request to reply to on a link event. sync_rules logs errors.
+            let _ = self.sync_rules();
+        }
         let up = matches!(ev, Event::Up);
         if matches!(ev, Event::Up | Event::Down) {
             if let Err(e) = ubus::interface_event(&mut self.conn, name, up) {
@@ -6266,7 +6316,9 @@ impl Netifd {
             self.prepared_bridges.push(dev.clone());
         }
         if self.sys.if_index(&dev).unwrap_or(0) == 0 {
-            self.create_devices();
+            // Errors are logged there. One about another bridge must not
+            // keep this radio down; the check below covers this one.
+            let _ = self.create_devices();
         }
         if self.sys.if_index(&dev).unwrap_or(0) == 0 {
             return None;
@@ -6295,6 +6347,60 @@ impl Netifd {
             .unwrap_or_default();
     }
 
+    /// Reconcile only standalone interfaces owned by this radio. In
+    /// particular, a setup can replace an earlier one without a teardown.
+    fn wireless_standalone(&mut self, radio: &str, ports: &[(String, String)]) {
+        let mut changes = Vec::new();
+        for ic in &self.cfg.interfaces {
+            match ic.wireless_owner.as_deref() {
+                Some(owner) if owner != radio => continue,
+                None if ic.device.is_some() || ic.alias_of.is_some() => continue,
+                _ => {}
+            }
+            let port = ports
+                .iter()
+                .find(|(net, _)| net == &ic.name)
+                .map(|(_, port)| port);
+            if ic.device.as_ref() != port {
+                changes.push((ic.name.clone(), port.cloned()));
+            }
+        }
+        for (net, port) in changes {
+            let Some(idx) = self.iface_index(&net) else {
+                continue;
+            };
+            if self.interfaces[idx].dynamic
+                || self.interfaces[idx].config_state == interface::ConfigState::Remove
+            {
+                continue;
+            }
+            // Start teardown while its protocol still has the old ifname.
+            self.set_available(&net, false);
+            self.iface_unclaim(&net, false);
+            let Some(ic) = self.cfg.interfaces.iter_mut().find(|i| i.name == net) else {
+                continue;
+            };
+            ic.device.clone_from(&port);
+            ic.wireless_owner = port.as_ref().map(|_| radio.to_owned());
+            self.interfaces[idx].device.clone_from(&port);
+            if let Some(dev) = port {
+                // wpa_supplicant can create the station after NOTIFY_UP.
+                // Register the external device now so RTM_NEWLINK wakes its
+                // user and no reload clears the supplicant's device state.
+                if !self.device_objects.contains(&dev) {
+                    self.device_objects.push(dev.clone());
+                }
+                if self.devices.get(&dev).is_none() {
+                    let mut pending = Device::new(&dev, "Network device");
+                    pending.external = true;
+                    self.devices.insert(pending);
+                }
+                let present = self.devices.get(&dev).is_some_and(|d| d.present);
+                self.set_available(&net, present);
+            }
+        }
+    }
+
     /// Attach interfaces only after NOTIFY_UP, using the same configuration
     /// generation that the handler received. hostapd may already have added
     /// the kernel port; netifd must still own its membership and settings.
@@ -6309,6 +6415,7 @@ impl Netifd {
                     .map(|v| (v, Some(vif.section.name.as_str()))),
             )
         });
+        let mut standalone = Vec::new();
         for (record, parent) in records {
             let vlan = parent.is_some();
             let key = parent.map(|p| format!("{p}/{}", record.name));
@@ -6318,9 +6425,15 @@ impl Netifd {
             };
             let config = &record.opts;
             let networks = config.networks();
-            if networks.is_empty() {
+            if networks.is_empty()
+                || port.is_empty()
+                || port.len() >= 16
+                || port.contains(['/', ':', '\0'])
+                || matches!(port.as_str(), "." | "..")
+            {
                 continue;
             }
+            standalone.extend(networks.iter().map(|net| (net.clone(), port.clone())));
             if self.sys.if_index(port).unwrap_or(0) == 0 {
                 continue;
             }
@@ -6382,12 +6495,14 @@ impl Netifd {
                 }
             }
         }
+        self.wireless_standalone(name, &standalone);
         self.rescan_devices();
         self.update_presence();
         self.update_link_states();
     }
 
     fn wireless_remove_links(&mut self, name: &str) {
+        self.wireless_standalone(name, &[]);
         let links = self
             .wradio(name)
             .map(|r| std::mem::take(&mut r.links))

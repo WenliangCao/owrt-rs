@@ -86,7 +86,7 @@ pub(super) struct View<'a> {
 }
 
 impl View<'_> {
-    pub fn render(&self, radios: &[Radio], stations: &str) -> String {
+    pub fn render(&self, radios: &[Radio], stations: &str, summary: &str) -> String {
         let p = self.page;
         let labels: &[&str] = &[
             "Device is restarting…",
@@ -124,9 +124,16 @@ impl View<'_> {
         } else {
             let _ = write!(
                 out,
-                r#"<div id="cbi-wireless" class="cbi-map"><div id="cbi-wireless-wifi-device" class="cbi-section cbi-tblsection"><h3>{}</h3><table class="table cbi-section-table"><tbody class="tbody cbi-section-tbody">"#,
+                r#"<div id="radio-metrics" class="view-card">{summary}</div><div id="cbi-wireless" class="cbi-map"><div id="cbi-wireless-wifi-device" class="cbi-section cbi-tblsection"><h3>{}</h3><table class="table cbi-section-table"><tbody class="tbody cbi-section-tbody">"#,
                 p.t("Wireless Overview")
             );
+            if radios.is_empty() {
+                let _ = write!(
+                    out,
+                    r#"<tr class="tr placeholder"><td class="td">{}</td></tr>"#,
+                    p.t("No information available")
+                );
+            }
             for r in radios {
                 Row {
                     id: r.id,
@@ -149,8 +156,27 @@ impl View<'_> {
             }
             let _ = write!(
                 out,
-                r#"</tbody></table></div></div><div class="cbi-section"><h3>{}</h3><table class="table assoclist" id="wifi_assoclist_table">{stations}</table></div>"#,
-                p.t("Associated Stations")
+                r#"</tbody></table></div></div><div class="cbi-section view-card"><h3>{}</h3><div id="station-filters" role="group" aria-label="{}" hidden>"#,
+                p.t("Associated Stations"),
+                p.label("Filter associated stations", "无线终端频段筛选")
+            );
+            for (key, title) in [
+                ("all", p.label("All", "全部")),
+                ("5", "5 GHz"),
+                ("2.4", "2.4 GHz"),
+                ("6", "6 GHz"),
+                ("weak", p.label("Weak signal", "弱信号")),
+            ] {
+                let _ = write!(
+                    out,
+                    r#"<button type="button" data-station-filter="{key}" aria-pressed="{}" aria-controls="wifi_assoclist_table">{title} <span></span></button>"#,
+                    key == "all"
+                );
+            }
+            let _ = write!(
+                out,
+                r#"</div><table class="table assoclist" id="wifi_assoclist_table">{stations}</table><p id="station-empty" class="empty-state" role="status" hidden>{}</p></div>"#,
+                p.label("No matching stations", "没有符合条件的终端")
             );
             super::scan::template(p, &mut out);
         }

@@ -102,7 +102,7 @@ pub fn view(
     let description=page.t("Public keys allow for passwordless SSH logins with higher security than plain passwords. In order to upload a new key to the device, paste an OpenSSH-compatible public key or drag a <code>.pub</code> file into the input field.").replace("&lt;code&gt;.pub&lt;/code&gt;","<code>.pub</code>");
     let _ = write!(
         out,
-        r#"><div><h2>{}</h2><div class="cbi-section-descr">{description}</div><div class="cbi-section-node"><div class="cbi-dynlist">{}<div class="add-item"><input class="cbi-input-text" type="text" placeholder="{}"{disabled}><button class="cbi-button"{disabled}>{}</button></div></div></div></div></div>"#,
+        r#"><div class="cbi-map"><h2>{}</h2><div class="cbi-map-descr">{description}</div><div class="cbi-section-node"><div class="cbi-dynlist">{}<div class="add-item"><input class="cbi-input-text" type="text" placeholder="{}"{disabled}><button class="cbi-button cbi-button-add"{disabled}>{}</button></div></div></div></div></div>"#,
         page.t("SSH-Keys"),
         rows(page, &file),
         page.t("Paste or drag SSH key file…"),

@@ -1,0 +1,26 @@
+{
+  "states": [
+    "search", "match", "next", "last", "first", "terms", "empty", "empty-enter",
+    "clear", "escape", "history", "cleared", "address", "address-row", "ipv6", "ipv6-row", "folded"
+  ],
+  "expect": {
+    "*": {"hidden": false, "devicePixelRatio": 2, "dpr": 1},
+    "search": {"search": {"active": true, "common": true, "query": 0, "history": false, "over": 0}},
+    "match": {"search": {"active": true, "options": 7, "query": 1, "selected": 0, "over": 0}},
+    "next": {"search": {"active": true, "options": 7, "selected": 1, "over": 0}},
+    "last": {"search": {"active": true, "options": 7, "selected": 6, "over": 0}},
+    "first": {"search": {"active": true, "options": 7, "selected": 0, "over": 0}},
+    "terms": {"search": {"active": true, "query": 5, "options": 1, "selected": 0, "over": 0}},
+    "empty": {"search": {"active": true, "query": 9, "options": 0, "empty": true, "selected": -1, "over": 0}},
+    "empty-enter": {"search": {"active": true, "query": 9, "options": 0, "empty": true, "selected": -1, "over": 0}},
+    "clear": {"search": {"active": true, "query": 0, "common": true, "empty": false, "over": 0}},
+    "escape": {"closed": true, "focus": "搜索"},
+    "history": {"route": "/cgi-bin/luci/admin/status/overview", "search": {"active": true, "history": true, "common": true, "over": 0}},
+    "cleared": {"route": "/cgi-bin/luci/admin/status/overview", "search": {"active": true, "history": false, "common": true, "over": 0}},
+    "address": {"scrollY": 0, "search": {"active": true, "query": 10, "options": 1, "selected": 0, "over": 0}},
+    "address-row": {"lease": {"correct": true, "focus": "dhcpv4-0", "noHash": true, "visible": true}},
+    "ipv6": {"scrollY": 0, "search": {"active": true, "query": 12, "options": 1, "selected": 0, "over": 0}},
+    "ipv6-row": {"lease": {"correct": true, "focus": "dhcpv6-0", "noHash": true, "visible": true}},
+    "folded": {"scrollY": 0, "search": {"active": true, "query": 10, "empty": true, "options": 0, "over": 0}}
+  }
+}

@@ -1,9 +1,11 @@
 //! One-shot commands. The server owns file names, service membership
 //! and persistence. A successful write is distinct from the follow-up service action.
+mod cron;
+
 use crate::{listen, notice, post, tabs};
 use js_sys::{JSON, Reflect, encode_uri_component};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, Element, HtmlElement, Window};
+use web_sys::{Document, Element, HtmlElement, HtmlTextAreaElement, Window};
 
 fn attr(el: &Element, key: &str) -> Result<String, JsValue> {
     el.get_attribute(key).ok_or(JsValue::NULL)
@@ -13,14 +15,11 @@ fn tr(el: &Element, key: &str) -> String {
     el.get_attribute(&format!("data-{key}")).unwrap_or_default()
 }
 
-fn text(el: &Element) -> Result<String, JsValue> {
-    Reflect::get(el, &"value".into())?
-        .as_string()
-        .ok_or(JsValue::NULL)
-}
-
-fn field(view: &Element) -> Result<Element, JsValue> {
-    view.query_selector("textarea")?.ok_or(JsValue::NULL)
+fn field(view: &Element) -> Result<HtmlTextAreaElement, JsValue> {
+    Ok(view
+        .query_selector("textarea")?
+        .ok_or(JsValue::NULL)?
+        .dyn_into()?)
 }
 
 fn encode(s: &str) -> String {
@@ -32,17 +31,21 @@ enum Operation {
     Act { name: String, action: String },
 }
 impl Operation {
-    fn prepare(view: &Element, button: &Element) -> Result<(Self, String), JsValue> {
+    fn prepare(
+        view: &Element,
+        button: &Element,
+        draft: Option<&str>,
+    ) -> Result<(Self, String), JsValue> {
         let action = attr(button, "data-action")?;
         let token = attr(view, "data-token")?;
         let mut data = format!("token={token}&action={}", encode(&action));
         let op = if action == "save" {
-            let content = text(&field(view)?)?;
+            let content = field(view)?.value();
             let revision = attr(view, "data-revision")?;
             data.push_str(&format!(
                 "&revision={}&text={}",
                 encode(&revision),
-                encode(&content)
+                encode(draft.unwrap_or(&content))
             ));
             Self::Save(content)
         } else {
@@ -66,17 +69,21 @@ impl Operation {
                 let reloaded = value("reloaded")?.as_bool().ok_or(JsValue::NULL)?;
                 let input = field(view)?;
                 // Never erase another edit typed during an in-flight request.
-                if text(&input)? == *sent {
-                    Reflect::set(&input, &"value".into(), &saved.into())?;
+                if input.value() == *sent {
+                    input.set_value(&saved);
                 }
                 view.set_attribute("data-revision", &version)?;
-                notice::show(view, &tr(view, "saved"), crate::notice::Kind::Info)?;
-                if !reloaded {
+                if view.get_attribute("data-service").as_deref() == Some("cron") {
+                    input.set_default_value(&saved)?;
+                }
+                if reloaded {
+                    notice::show(view, &tr(view, "saved"), notice::Kind::Info)?;
+                } else {
                     failure(
                         view,
                         &attr(view, "data-service")?,
                         &attr(view, "data-effect")?,
-                        &tr(view, "command"),
+                        &tr(view, "partial"),
                     )?;
                 }
             }
@@ -95,6 +102,11 @@ impl Operation {
     }
 
     fn failed(&self, view: &Element, code: u16) -> Result<(), JsValue> {
+        if code == 400
+            && let Some(panel) = view.query_selector("#schedule")?
+        {
+            return notice::show(view, &tr(&panel, "rejected"), notice::Kind::Danger);
+        }
         let reason = tr(
             view,
             match code {
@@ -107,7 +119,7 @@ impl Operation {
             Self::Save(_) => notice::show(
                 view,
                 &tr(view, "error").replacen("%s", &reason, 1),
-                crate::notice::Kind::Plain,
+                notice::Kind::Danger,
             ),
             Self::Act { name, action } => failure(view, name, action, &reason),
         }
@@ -122,20 +134,42 @@ fn failure(view: &Element, name: &str, action: &str, reason: &str) -> Result<(),
         message.push_str(value);
         message.push_str(part);
     }
-    notice::show(view, &message, crate::notice::Kind::Plain)
+    notice::show(view, &message, notice::Kind::Danger)
 }
 
-fn submit(view: &Element, button: &Element, path: &str) -> Result<(), JsValue> {
-    let (op, data) = Operation::prepare(view, button)?;
+fn submit(
+    view: &Element,
+    button: &Element,
+    path: &str,
+    draft: Option<&str>,
+) -> Result<(), JsValue> {
+    let (op, data) = Operation::prepare(view, button, draft)?;
+    let schedule = view.query_selector("#schedule")?;
+    let panel = schedule.clone();
     let control = button.clone();
     let owner = view.clone();
     post(path, &data, 30000, move |code, reply| {
         let _ = control.remove_attribute("disabled");
         let _ = control.class_list().remove_1("spinning");
-        if code != 200 || op.complete(&owner, &control, &reply).is_err() {
+        let ok = code == 200 && op.complete(&owner, &control, &reply).is_ok();
+        if !ok {
             let _ = op.failed(&owner, code);
         }
+        if let Some(panel) = panel {
+            let _ = cron::finish(&panel, ok);
+        }
     })?;
+    if let Some(panel) = schedule {
+        // A raw edit sent during a list mutation would still contain the old line.
+        // Keep normal raw saves editable so an in-flight draft remains intact.
+        if draft.is_some()
+            && let Ok(input) = field(view)
+        {
+            input.set_read_only(true);
+        }
+        let _ = panel.set_attribute("inert", "");
+        let _ = panel.set_attribute("aria-busy", "true");
+    }
     if let Some(el) = button.dyn_ref::<HtmlElement>() {
         let _ = el.blur();
     }
@@ -151,14 +185,17 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     let main = doc.get_element_by_id("maincontent").ok_or(JsValue::NULL)?;
     notice::attach(&main)?;
     let path = window.location().pathname()?;
+    if let Some(panel) = view.query_selector("#schedule")? {
+        cron::attach(&view, panel, window.clone())?;
+    }
     let owner = view.clone();
     listen(&view, "click", move |event| {
         if let Some(button) = event.target().and_then(|e| e.dyn_into::<Element>().ok())
             && button.has_attribute("data-action")
             && !button.has_attribute("disabled")
-            && submit(&owner, &button, &path).is_err()
+            && submit(&owner, &button, &path, None).is_err()
         {
-            let _ = notice::show(&owner, &tr(&owner, "command"), crate::notice::Kind::Plain);
+            let _ = notice::show(&owner, &tr(&owner, "command"), notice::Kind::Danger);
         }
     })
 }

@@ -5,7 +5,7 @@ use crate::overview::{
     devices::{radio_setting, wifi_ifname},
     fetch, num,
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::OnceCell};
 
 fn value<'a>(v: &'a Json, name: &str) -> Option<&'a str> {
     text(v, name).filter(|s| !s.is_empty())
@@ -35,6 +35,9 @@ pub(super) struct Network<'a> {
     pub ifname: Cow<'a, str>,
     pub up: bool,
     pub disabled: bool,
+    // Filled from the same association snapshot as the station table.
+    // This Network only exists for one render or poll.
+    pub peer: OnceCell<String>,
     radio_config: &'a Json,
 }
 
@@ -86,6 +89,7 @@ impl State {
                     radio: id,
                     ifname,
                     up: flag(child(link, "flags"), "up"),
+                    peer: OnceCell::new(),
                     disabled: text(cfg, "disabled") == Some("1")
                         || text(station, "disabled") == Some("1"),
                     radio_config: child(live, "config"),
@@ -111,6 +115,7 @@ impl Radio<'_> {
             radio: self.id,
             ifname: format!("{}.network{}", self.id, self.nets.len() + 1).into(),
             up: false,
+            peer: OnceCell::new(),
             disabled: false,
             radio_config: child(self.live, "config"),
         }
@@ -177,6 +182,11 @@ impl Network<'_> {
         value(self.info(), "ssid").unwrap_or_else(|| self.setting("ssid"))
     }
     pub fn bssid(&self) -> &str {
+        // On a managed interface iwinfo.info can return the local MAC.
+        // A configured BSSID is a constraint, not evidence of association.
+        if self.active_mode() == "Client" {
+            return self.peer.get().map_or("", String::as_str);
+        }
         value(self.info(), "bssid").unwrap_or_else(|| self.setting("bssid"))
     }
     pub fn channel(&self) -> Option<String> {

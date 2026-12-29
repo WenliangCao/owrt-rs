@@ -182,7 +182,13 @@ impl Config {
                 let mut target = Target::new(CONFIG, sid);
                 target.delta = match kind {
                     "dnsmasq" if self.dnsmasq => server(kind, old, submitted()?, DNSMASQ.iter())?,
-                    "odhcpd" if self.odhcpd => server(kind, old, submitted()?, ODHCPD.iter())?,
+                    "odhcpd" if self.odhcpd => {
+                        let fields = submitted()?;
+                        if !self.can_set_main_dhcp(old) && text(fields, "maindhcp") == Some("1") {
+                            return Err(Status::Bad);
+                        }
+                        server(kind, old, fields, ODHCPD.iter())?
+                    }
                     _ => {
                         let Some(grid) =
                             Grid::parse(kind).filter(|g| g.inline() && self.visible(*g))

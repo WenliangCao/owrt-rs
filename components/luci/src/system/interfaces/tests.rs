@@ -204,7 +204,7 @@ fn poll_projects_only_consumed_fragments_and_keeps_authorization() {
                 ("luci-rpc", "getNetworkDevices") => "{}",
                 ("network", "get_proto_handlers") => r#"{"static":{}}"#,
                 ("network.interface", "dump") => {
-                    r#"{"interface":[{"interface":"lab","up":true,"uptime":9,"ipv4-address":[{"address":"192.0.2.7","mask":24}]}]}"#
+                    r#"{"interface":[{"interface":"lab","up":true,"uptime":9,"ipv4-address":[{"address":"192.0.2.7","mask":24}],"route":[{"target":"::","mask":0},{"target":"0.0.0.0","mask":0,"table":11}]}]}"#
                 }
                 _ => panic!("unexpected status source"),
             };
@@ -255,13 +255,10 @@ fn poll_projects_only_consumed_fragments_and_keeps_authorization() {
                 .unwrap()
                 .contains("192.0.2.7/24")
         );
-        assert!(
-            table
-                .get("summary")
-                .and_then(Json::as_str)
-                .unwrap()
-                .starts_with(r#"<div class="ifacebox-body""#)
-        );
+        let summary = table.get("summary").and_then(Json::as_str).unwrap();
+        assert!(summary.starts_with(r#"<div class="ifacebox-body""#));
+        assert!(summary.contains(r#"data-link-state="up""#));
+        assert!(summary.contains("Upstream IPv6") && !summary.contains("Upstream IPv4"));
         assert!(
             table
                 .get("info")

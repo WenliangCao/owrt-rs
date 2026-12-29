@@ -72,8 +72,7 @@ pub fn signal(
         string(format!("-{}", action as u8)),
         string(process.to_string()),
     ]);
-    // A completed command (also a nonzero exit if the process went
-    // away) triggers a fresh snapshot. A transport error is never retried.
+    // The snapshot can outlive its PID. Never retry a failed or lost signal.
     let reply = session
         .invoke(
             bus,
@@ -82,9 +81,10 @@ pub fn signal(
             [("command", string("/bin/kill")), ("params", params)],
         )
         .map_err(Status::Ubus)?;
-    match reply {
-        Json::Object(_) => Ok(()),
-        _ => Err(Status::Unavailable),
+    if crate::bus::command_succeeded(&reply) {
+        Ok(())
+    } else {
+        Err(Status::Unavailable)
     }
 }
 
@@ -128,25 +128,37 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> Result<S
 
 fn render(page: &Page<'_>, token: &str, rows: &Json) -> String {
     let mut html = format!(
-        r#"<div id="view" data-process-token="{}" data-denied="{}" data-error="{}" data-timeout="{}" data-dismiss="{}"><h2>{}</h2><div class="cbi-map-descr">{}</div><div class="cbi-section"><table class="table" id="processes"><tr class="tr table-titles">"#,
+        r#"<div id="view" data-process-token="{}" data-denied="{}" data-error="{}" data-timeout="{}" data-dismiss="{}"><h2>{}</h2><div class="cbi-map-descr">{}</div><div class="process-tools"><input type="search" id="process-filter" class="table-filter" aria-label="{filter}" placeholder="{filter}" autocomplete="off" spellcheck="false" aria-controls="processes"><output for="process-filter" id="process-count"></output></div><div class="cbi-section view-card"><table class="table" id="processes"><tr class="tr table-titles">"#,
         escape(token),
         page.t("Permission denied"),
-        page.t("Unknown error"),
+        page.label(
+            "Could not confirm the signal. Refresh the process list.",
+            "无法确认信号已送达，请刷新进程列表。"
+        ),
         page.t("Timeout"),
         page.t("Dismiss"),
         page.t("Processes"),
         page.t(
             "This list gives an overview over currently running system processes and their status."
-        )
+        ),
+        filter = page.label("Search PID, owner or command", "搜索 PID、用户名或命令")
     );
     let headers = COLUMNS.map(|(_, title)| page.t(title));
     for title in &headers {
-        let _ = write!(html, r#"<th class="th">{title}</th>"#);
+        let _ = write!(
+            html,
+            r#"<th class="th" scope="col"><button type="button" disabled>{title}</button></th>"#
+        );
     }
-    html.push_str(r#"<th class="th center nowrap cbi-section-actions"></th></tr></table></div>"#);
     let _ = write!(
         html,
-        r#"<template id="process-empty"><tr class="tr placeholder"><td class="td"><em>{}</em></td></tr></template>"#,
+        r#"<th class="th center nowrap cbi-section-actions" scope="col">{}</th></tr></table><p id="process-none" class="empty-state" role="status" hidden>{}</p></div>"#,
+        page.label("Actions", "操作"),
+        page.label("No matching processes", "没有匹配的进程")
+    );
+    let _ = write!(
+        html,
+        r#"<template id="process-empty"><tr class="tr placeholder"><td class="td" colspan="6"><em>{}</em></td></tr></template>"#,
         page.t("No information available")
     );
     html.push_str(r#"<template id="process-row"><tr class="tr">"#);
@@ -215,6 +227,12 @@ mod tests {
         assert_eq!(html.matches("</script>").count(), 1);
         assert!(!html.contains("<b>"));
         assert_eq!(html.matches("data-signal=").count(), 3);
+        assert_eq!(
+            html.matches(r#"<button type="button" disabled>"#).count(),
+            COLUMNS.len()
+        );
+        assert!(html.contains(r#"aria-controls="processes""#));
+        assert!(html.contains("No matching processes"));
         let json = html
             .split_once("id=\"process-data\">")
             .unwrap()

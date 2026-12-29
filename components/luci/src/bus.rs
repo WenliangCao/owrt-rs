@@ -19,6 +19,24 @@ pub fn string(value: impl Into<String>) -> Json {
     Json::Str(value.into())
 }
 
+/// A successful file.exec RPC can still report a failed command.
+pub fn command_succeeded(reply: &Json) -> bool {
+    reply.get("code") == Some(&Json::Int(0))
+}
+
+#[test]
+fn command_requires_an_explicit_zero_exit_status() {
+    assert!(command_succeeded(&object([("code", Json::Int(0))])));
+    for reply in [
+        object([]),
+        object([("code", Json::Int(1))]),
+        object([("code", string("0"))]),
+        Json::Null,
+    ] {
+        assert!(!command_succeeded(&reply));
+    }
+}
+
 pub trait Call {
     fn call(&mut self, object: &str, method: &str, args: Json) -> Rpc<Json>;
 }

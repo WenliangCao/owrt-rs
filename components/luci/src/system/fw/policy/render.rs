@@ -1,6 +1,8 @@
 //! The installed Bootstrap page. Shared DOM templates contain no session
 //! values other than the explicitly projected fields and permitted hints.
-use super::super::super::render::{actions, device_menu, dropdown_end, edit_actions, message_set};
+use super::super::super::render::{
+    device_menu, dropdown_end, edit_actions, message_set, ordered_actions,
+};
 use super::super::summary;
 use super::{Json, Kind, Network, Page, Rows, fw, members, text, values, zones};
 use crate::{
@@ -953,7 +955,7 @@ impl Form<'_> {
             out,
             r#"</tbody></table><div class="cbi-section-create cbi-tblsection-create"><button class="cbi-button cbi-button-add" title="{add}"{disabled}>{add}</button></div></div></div>"#
         );
-        actions(p, disabled, &mut out);
+        ordered_actions(p, disabled, &mut out);
         self.modal(&mut out);
         out.push_str("</div>");
         out

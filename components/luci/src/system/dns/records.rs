@@ -156,7 +156,7 @@ impl View<'_> {
             };
             let _ = write!(
                 out,
-                r#"<th class="th cbi-section-table-cell" data-widget="CBI.{widget}" data-sortable-row data-name="{}"{width}>{}</th>"#,
+                r#"<th class="th cbi-section-table-cell" data-widget="CBI.{widget}" data-sortable-row data-name="{}"{width}><button type="button">{}</button></th>"#,
                 col.name,
                 p.t(col.title)
             );

@@ -21,10 +21,12 @@ mod identity;
 #[path = "../../src/key.rs"]
 mod key;
 mod logs;
+mod navigation;
 mod notice;
 mod processes;
 mod reboot;
 mod repokeys;
+mod routes;
 mod services;
 mod software;
 mod sort;
@@ -37,7 +39,7 @@ mod transfer;
 mod value;
 
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Document, Element, Event, EventTarget, HtmlElement, Window, XmlHttpRequest};
+use web_sys::{Document, Event, EventTarget, HtmlElement, XmlHttpRequest};
 
 fn post(
     path: &str,
@@ -121,26 +123,6 @@ fn listen(
     Ok(())
 }
 
-fn follow_theme(window: &Window, root: Element) -> Result<(), JsValue> {
-    if root.has_attribute("data-darkmode") {
-        return Ok(());
-    }
-    let Some(query) = window.match_media("(prefers-color-scheme: dark)")? else {
-        return Ok(());
-    };
-    let media = query.clone();
-    let update = move || {
-        root.set_attribute(
-            "data-darkmode",
-            if media.matches() { "true" } else { "false" },
-        )
-    };
-    update()?;
-    listen(&query, "change", move |_| {
-        let _ = update();
-    })
-}
-
 fn login(doc: &Document) -> Result<(), JsValue> {
     let Some(form) = doc.get_element_by_id("login-form") else {
         return Ok(());
@@ -175,9 +157,10 @@ pub fn start() -> Result<(), JsValue> {
         return Ok(());
     };
     if let Some(root) = doc.document_element() {
-        follow_theme(&window, root)?;
+        let _ = navigation::theme(&window, root);
     }
     login(&doc)?;
+    let _ = navigation::activate(&doc);
     identity::activate(&doc)?;
     changes::activate(&doc)?;
     tooltip::activate(&doc)?;
@@ -193,6 +176,9 @@ pub fn start() -> Result<(), JsValue> {
     diagnostics::activate(&doc)?;
     firewall::activate(&doc)?;
     if let Some(route) = doc.query_selector("[data-routing],#view[data-routes]")? {
+        if route.has_attribute("data-routing") {
+            routes::attach(&route)?;
+        }
         tabs::attach(&window, route)?;
     }
     status::activate(&window, &doc)

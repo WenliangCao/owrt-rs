@@ -150,12 +150,10 @@ fn project(
             } else {
                 radio_setting(net, section, "ssid")
             };
-            let title = match (view, ssid) {
-                (View::Bandwidth, "") => name.to_owned(),
-                (View::Wireless, "") => {
-                    format!("{name} {}", if mesh { "null" } else { "undefined" })
-                }
-                _ => format!("{name} {ssid}"),
+            let title = if ssid.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name} {ssid}")
             };
             // A runtime ifname can also be an explicitly configured device.
             // Never create two independent cursors for the same counters.
@@ -226,6 +224,7 @@ mod tests {
         assert_eq!(active[0].title, "phy0-ap1 running");
         let all = project(View::Wireless, &devs, &Json::Null, &radios, &wifi);
         assert_eq!(all.len(), 2);
-        assert_eq!(all[1].title, "r.network3 null");
+        assert_eq!(all[1].title, "r.network3");
+        assert_eq!(all[1].name, "r.network3");
     }
 }

@@ -39,7 +39,7 @@ impl View<'_> {
     fn table(&self, out: &mut String) {
         let p = self.page;
         out.push_str(
-            r#"<table class="table cbi-section-table"><tbody class="tbody cbi-section-tbody">"#,
+            r#"<table class="table cbi-section-table" aria-labelledby="net-interface-title"><tbody class="tbody cbi-section-tbody">"#,
         );
         let networks = self.live.interfaces(&self.cfg.network);
         if networks.is_empty() {
@@ -61,7 +61,7 @@ impl View<'_> {
             let pending = if count > 0 { " data-edited" } else { "" };
             let _ = write!(
                 out,
-                r#"<tr id="cbi-network-{id}" class="tr cbi-section-table-row" data-sid="{id}" data-section-id="{id}"{pending}><td class="td cbi-value-field" data-name="_ifacebox" data-widget="CBI.DummyValue"><div class="ifacebox">{heading}{tile}</div></td><td class="td cbi-value-field" data-name="_ifacestat" data-widget="CBI.DummyValue"><div id="{id}-ifc-description">{summary}</div></td><td class="td cbi-section-table-cell nowrap cbi-section-actions"><div>"#
+                r#"<tr id="cbi-network-{id}" class="tr cbi-section-table-row view-card" data-sid="{id}" data-section-id="{id}"{pending}><td class="td cbi-value-field" data-name="_ifacebox" data-widget="CBI.DummyValue"><div class="ifacebox">{heading}{tile}</div></td><td class="td cbi-value-field" data-name="_ifacestat" data-widget="CBI.DummyValue"><div id="{id}-ifc-description">{summary}</div></td><td class="td cbi-section-table-cell nowrap cbi-section-actions"><div>"#
             );
             for (op, style, title, label, enabled) in [
                 (
@@ -205,7 +205,8 @@ impl View<'_> {
                 };
                 let _ = write!(
                     out,
-                    r##"<li class="{style}" data-tab="{name}"><a href="#">{}</a></li>"##,
+                    r##"<li class="{style}" data-tab="{name}"><a href="#" aria-current="{}">{}</a></li>"##,
+                    name == "interface",
                     p.t(title)
                 );
             }
@@ -224,7 +225,7 @@ impl View<'_> {
                 let title = p.t(title);
                 let _ = write!(
                     out,
-                    r#"<div id="cbi-network-{name}" class="cbi-section{table}" data-tab="{name}" data-tab-title="{title}"{active}><h3>{title}</h3>"#
+                    r#"<div id="cbi-network-{name}" class="cbi-section{table}" data-tab="{name}" data-tab-title="{title}"{active}><h3 id="net-{name}-title">{title}</h3>"#
                 );
                 match name {
                     "interface" => self.table(&mut out),

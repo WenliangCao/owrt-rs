@@ -1,6 +1,7 @@
 //! One read transaction owns the table, lookup queue and graph samples.
 //! Draw the current row names before learning names for the next refresh.
 //! No address is submitted for reverse lookup until the user opts in.
+mod detail;
 mod flow;
 use super::{Screen, display, find};
 use crate::{listen, post_as, sort};
@@ -58,13 +59,7 @@ impl Table {
                 }
             },
         )?;
-        listen(&table.headers, "click", move |ev| {
-            if let Some(th) = ev.target().and_then(|el| el.dyn_into::<Element>().ok())
-                && th.has_attribute("data-sortable-row")
-            {
-                let _ = sort::clicked(&th);
-            }
-        })?;
+        detail::attach(&table)?;
         Ok(table)
     }
 
@@ -80,7 +75,7 @@ impl Table {
         let _ = self.toggle.remove_attribute("disabled");
     }
 
-    fn render(&self, flows: &[Flow]) -> Result<(), JsValue> {
+    fn render(&self, flows: &[Flow], failed: bool) -> Result<(), JsValue> {
         let doc = self.body.owner_document().ok_or(JsValue::NULL)?;
         let table = self.body.parent_element().ok_or(JsValue::NULL)?;
         let packets = table.get_attribute("data-packets").ok_or(JsValue::NULL)?;
@@ -93,12 +88,23 @@ impl Table {
         }
         let names = self.names.borrow();
         let filter = self.filter.borrow();
+        let focused = doc.active_element().filter(|e| self.body.contains(Some(e)));
+        let key = focused.as_ref().and_then(|e| e.get_attribute("data-flow"));
+        let mut restore = None;
         let rows = Array::of1(self.headers.as_ref());
         for flow in flows {
             let Some(columns) = flow.columns(self.enabled.get().then_some(&names), &filter) else {
                 continue;
             };
             let row = doc.create_element("tr")?;
+            let id = flow.identity();
+            if key.as_ref() == Some(&id) {
+                restore = Some(row.clone());
+            }
+            row.set_attribute("data-flow", &id)?;
+            row.set_attribute("data-packets", &flow.packets.to_string())?;
+            row.set_attribute("aria-haspopup", "dialog")?;
+            row.set_attribute("tabindex", "0")?;
             row.set_class_name(if rows.length() % 2 == 1 {
                 "tr cbi-rowstyle-1"
             } else {
@@ -126,23 +132,34 @@ impl Table {
             if empty {
                 header.remove_attribute("data-sortable-row")?;
                 header.remove_attribute("data-sort-direction")?;
+                header.remove_attribute("tabindex")?;
             } else {
                 header.set_attribute("data-sortable-row", "true")?;
+                header.set_attribute("tabindex", "0")?;
             }
         }
         if empty {
             let row = doc.create_element("tr")?;
             row.set_class_name("tr placeholder");
             let cell = doc.create_element("td")?;
-            cell.set_class_name("td col-2 hide-xs");
+            cell.set_class_name("td");
+            cell.set_attribute("colspan", &self.headers.children().length().to_string())?;
             let label = doc.create_element("em")?;
-            label.set_text_content(table.get_attribute("data-empty").as_deref());
+            let message = if failed { "data-error" } else { "data-empty" };
+            label.set_text_content(table.get_attribute(message).as_deref());
             cell.append_child(&label)?;
             row.append_child(&cell)?;
             rows.push(&row);
         }
         self.body.replace_children_with_node(&rows);
-        sort::restore(&self.view)
+        sort::restore(&self.view)?;
+        sort::announce_sort(&self.headers)?;
+        if key.is_some() {
+            detail::restore(&self.view, restore)?;
+        } else if let Some(th) = focused.filter(|e| e.has_attribute("data-sortable-row")) {
+            th.dyn_into::<HtmlElement>()?.focus()?;
+        }
+        Ok(())
     }
 
     pub(super) fn refresh(
@@ -151,7 +168,11 @@ impl Table {
         stats: Option<Array>,
         list: Option<Array>,
     ) {
-        let mut flows: Vec<_> = list.into_iter().flatten().filter_map(Flow::read).collect();
+        let Some(list) = list else {
+            let _ = self.render(&[], true);
+            return screen.finish(&[stats]);
+        };
+        let mut flows: Vec<_> = list.iter().filter_map(Flow::read).collect();
         flows.sort_by_key(|f| Reverse(f.bytes));
         let frame = Rc::new(Frame {
             screen,
@@ -187,7 +208,7 @@ struct Frame {
 
 impl Frame {
     fn show(self: &Rc<Self>) {
-        let _ = self.table.render(&self.flows);
+        let _ = self.table.render(&self.flows, false);
         if self.table.enabled.get() {
             *self.queue.borrow_mut() = self.table.names.borrow_mut().queue(&self.flows);
             if !self.queue.borrow().is_empty() {

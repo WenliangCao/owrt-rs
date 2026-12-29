@@ -4,14 +4,14 @@ mod connections;
 mod display;
 mod window;
 
-use crate::{post_as, sort, status::Poll, tabs};
+use crate::{listen, post_as, sort, status::Poll, tabs};
 use js_sys::{Array, Reflect};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Document, Element, HtmlElement, HtmlTemplateElement};
+use web_sys::{Document, Element, Event, HtmlElement, HtmlInputElement, HtmlTemplateElement};
 use window::{History, Mode, STEP};
 
 fn find(scope: &Element, selector: &str) -> Result<Element, JsValue> {
@@ -56,6 +56,17 @@ fn panels(doc: &Document, view: &Element, mode: Mode) -> Result<Vec<Element>, Js
         result.push(panel);
     }
     tabs::attach(&doc.default_view().ok_or(JsValue::NULL)?, view.clone())?;
+    // Session restoration can select a tab beyond the right edge on a phone.
+    // Move just the strip. Scrolling the page would hide the page heading.
+    if menu.scroll_width() > menu.client_width()
+        && let Some(active) = menu.query_selector(".cbi-tab")?
+    {
+        let dx =
+            active.get_bounding_client_rect().right() - menu.get_bounding_client_rect().right();
+        if dx > 0.0 {
+            menu.set_scroll_left(menu.scroll_left() + dx.ceil() as i32);
+        }
+    }
     Ok(result)
 }
 
@@ -131,6 +142,44 @@ struct Screen {
 }
 
 impl Screen {
+    fn inspect(&self, event: &Event) -> Result<(), JsValue> {
+        let Some(target) = event.target().and_then(|e| e.dyn_into::<Element>().ok()) else {
+            return Ok(());
+        };
+        let Some(graph) = target.closest(".rt-graph")? else {
+            return Ok(());
+        };
+        let plots = self.plots.borrow();
+        let Some((_, history)) = plots.iter().find(|(p, _)| p.contains(Some(&graph))) else {
+            return Ok(());
+        };
+        let index = match event.type_().as_str() {
+            "pointermove" | "pointerdown" => {
+                if graph.query_selector("[data-sample]:focus")?.is_some() {
+                    return Ok(());
+                }
+                let bounds = graph.get_bounding_client_rect();
+                let x = Reflect::get(event, &"clientX".into())?
+                    .as_f64()
+                    .ok_or(JsValue::NULL)?;
+                let fraction = (x - bounds.left()) / bounds.width();
+                graph.set_attribute("data-position", &fraction.to_string())?;
+                history.hit(fraction)
+            }
+            "focusin" | "input" => {
+                graph.remove_attribute("data-position")?;
+                let cursor = target.dyn_into::<HtmlInputElement>()?.value_as_number() as usize;
+                cursor.checked_sub(history.first())
+            }
+            "pointerout" if graph.query_selector("[data-sample]:focus")?.is_some() => return Ok(()),
+            _ => {
+                graph.remove_attribute("data-position")?;
+                None
+            }
+        };
+        display::inspect(&graph, history, index)
+    }
+
     fn finish(&self, data: &[Option<Array>]) {
         if !self.poll.finish() {
             return;
@@ -139,7 +188,7 @@ impl Screen {
             if let Some(rows) = rows {
                 series.ingest(self.mode, rows.iter().filter_map(numbers));
             }
-            let _ = display::draw(root, self.mode, series);
+            let _ = display::draw(root, self.mode, series, rows.is_none());
         }
     }
 
@@ -210,6 +259,7 @@ pub(super) fn attach(
         Some("wireless") => Mode::Wireless,
         _ => return Err(JsValue::NULL),
     };
+    crate::navigation::merge_tabs(doc)?;
     let width = view
         .dyn_ref::<HtmlElement>()
         .ok_or(JsValue::NULL)?
@@ -238,5 +288,24 @@ pub(super) fn attach(
         bodies,
         plots: RefCell::new(plots),
     });
+    if screen.bodies.is_empty() {
+        if let Some(refresh) = doc.get_element_by_id("refresh") {
+            refresh.set_attribute("hidden", "")?;
+        }
+    } else if mode == Mode::Interface {
+        for name in [
+            "pointermove",
+            "pointerdown",
+            "pointerout",
+            "focusin",
+            "input",
+            "focusout",
+        ] {
+            let owner = screen.clone();
+            listen(view, name, move |event| {
+                let _ = owner.inspect(&event);
+            })?;
+        }
+    }
     Ok(move || screen.tick())
 }

@@ -74,7 +74,7 @@ pub fn view(p: &Page, bus: &mut impl Call, s: &Session) -> Result<String, Status
         .map_err(Status::Ubus)?;
     let defaults = settings.get("values").and_then(|v| v.get("diag"));
     let mut out = format!(
-        r#"<div id="view" data-diagnostics data-token="{}" data-dismiss="{}"><div class="cbi-map"><h2>{}</h2><div class="cbi-map-descr">{}</div><table class="table"><tr class="tr">"#,
+        r#"<div id="view" data-diagnostics data-token="{}" data-dismiss="{}"><div class="cbi-map"><h2>{}</h2><div class="cbi-map-descr">{}</div><table class="table" role="presentation"><tr class="tr">"#,
         escape(&s.token),p.t("Dismiss"),p.t("Diagnostics"),
         p.t("Execution of various network commands to check the connection and name resolution to other systems.")
     );
@@ -93,17 +93,13 @@ pub fn view(p: &Page, bus: &mut impl Call, s: &Session) -> Result<String, Status
             .and_then(Json::as_str)
             .filter(|v| !v.is_empty())
             .unwrap_or("openwrt.org");
-        let style = if ipv6.is_some() {
-            r#" style="overflow:initial""#
-        } else {
-            ""
-        };
+        let name = p.t(label);
+        let target = p.label("Target", "目标");
         let _ = write!(
             out,
-            r#"<td class="td left"{style}><input style="margin:5px 0" type="text" value="{}"><span class="diag-action">"#,
+            r#"<td class="td left view-card"><label><strong>{name}</strong><input type="text" aria-label="{name} {target}" autocapitalize="none" spellcheck="false" value="{}"></label><span class="diag-action">"#,
             escape(value)
         );
-        let name = p.t(label);
         // In the original, stat returns a Promise, so the second
         // operand of stat('/bin/...') || stat('/usr/bin/...') never runs.
         if ipv6.is_some_and(|path| {
@@ -124,7 +120,11 @@ pub fn view(p: &Page, bus: &mut impl Call, s: &Session) -> Result<String, Status
         }
         out.push_str("</span></td>");
     }
-    out.push_str(r#"</tr></table><div class="cbi-section"><div id="command-output"><textarea id="widget.command-output" style="width: 100%; font-family:monospace; white-space:pre" readonly wrap="off" rows="20"></textarea></div></div></div></div>"#);
+    let output = p.label("Output", "诊断输出");
+    let _ = write!(
+        out,
+        r#"</tr></table><div class="cbi-section"><div id="command-output"><label for="widget.command-output">{output}</label><textarea id="widget.command-output" readonly wrap="off" rows="20"></textarea></div></div></div></div>"#
+    );
     Ok(out)
 }
 

@@ -25,17 +25,27 @@ const KINDS: &[&str] = &[
 struct Config {
     rows: Rows,
     dnssec: bool,
+    no_sets: bool,
 }
 
 impl Config {
     fn read(bus: &mut impl Call, s: &Session) -> Result<Self, Status> {
         let rows = Rows::new(package(bus, s, CONFIG)?)?;
-        let dnssec = match s.invoke(bus, "luci", "getFeatures", []) {
-            Ok(features) => features.get("dnsmasq").is_some_and(|f| flag(f, "dnssec")),
-            Err(owrt_ubus::status::PERMISSION_DENIED) => false,
+        let features = match s.invoke(bus, "luci", "getFeatures", []) {
+            Ok(features) => features,
+            Err(owrt_ubus::status::PERMISSION_DENIED) => Json::Null,
             Err(code) => return Err(Status::Ubus(code)),
         };
-        Ok(Self { rows, dnssec })
+        let dns = features.get("dnsmasq");
+        Ok(Self {
+            rows,
+            dnssec: dns.is_some_and(|f| flag(f, "dnssec")),
+            no_sets: dns.is_some_and(|f| {
+                ["ipset", "nftset"]
+                    .iter()
+                    .all(|name| f.get(name) == Some(&Json::Bool(false)))
+            }),
+        })
     }
 
     fn revision(&self) -> String {

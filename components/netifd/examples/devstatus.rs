@@ -59,6 +59,7 @@ fn main() {
                     })
                     .collect(),
                 config: sys::BridgeConfig::default(),
+                vlans: Default::default(),
                 stp_proto: None,
             });
         }
