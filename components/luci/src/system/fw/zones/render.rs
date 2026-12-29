@@ -1,7 +1,7 @@
 //! Only the fields consumed by the zone editor are projected into the
 //! page. Runtime device labels are not part of the UCI write model.
 use super::super::super::render::{
-    actions, badge, description, dropdown_end, edit_actions, message_set,
+    badge, description, dropdown_end, edit_actions, message_set, ordered_actions,
 };
 use super::{Flow, Json, Page, Rows, Snapshot, Verdict, enabled, text, typed, values};
 use crate::{
@@ -746,7 +746,7 @@ pub(super) fn view(p: &Page, state: &Snapshot, token: &str, write: bool) -> Stri
     let mut out=format!(r#"<div id="view" data-policy data-zones data-token="{}" data-before="{}" data-values="{}" data-zone-defaults="{}" data-messages="{}"><div id="cbi-firewall" class="cbi-map"><h2 name="content">{}</h2><div class="cbi-map-descr">{}</div>"#,escape(token),state.revision(),escape(&fields.to_compact()),escape(&initial.to_compact()),message_set(p,ISSUES),p.t(TITLE),p.t("The firewall creates zones over your network interfaces to control network traffic flow."));
     defaults(p, state, &mut out, disabled);
     editor.grid(&mut out);
-    actions(p, disabled, &mut out);
+    ordered_actions(p, disabled, &mut out);
     editor.modal(&mut out);
     out.push_str("</div>");
     out

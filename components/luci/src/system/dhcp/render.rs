@@ -1,6 +1,6 @@
 use super::super::{
     instances::{View, add_instance, container, tab},
-    render::{actions, message_set},
+    render::{message_set, ordered_actions},
 };
 use super::{
     Config, Context, Grid, Json, Page, enabled,
@@ -263,7 +263,19 @@ impl Editor<'_> {
                     if f.name == "readethers" {
                         title = title.replace("%s", "<code>/etc/ethers</code>")
                     }
-                    r.field(out, sid, row, f, title, help(p, kind, f.name));
+                    if f.name == "maindhcp" && self.config.no_odhcpd_v4 {
+                        let mut field_view = View { ..*r };
+                        if !self.config.can_set_main_dhcp(row) {
+                            field_view.disabled = " disabled";
+                        }
+                        let hint = p.label(
+                            "This build of odhcpd cannot serve DHCPv4. Keep this option off to use dnsmasq.",
+                            "当前 odhcpd 不支持 DHCPv4。请关闭此选项以使用 dnsmasq。",
+                        );
+                        field_view.field(out, sid, row, f, title, hint.into());
+                    } else {
+                        r.field(out, sid, row, f, title, help(p, kind, f.name));
+                    }
                 }
                 match t.name {
                     "relay" => self.grid(out, Grid::Relay),
@@ -359,7 +371,7 @@ pub(super) fn view(
         out.push_str("</div>");
     }
     out.push_str("</div></div>");
-    actions(p, view.disabled, &mut out);
+    ordered_actions(p, view.disabled, &mut out);
     r.template(&mut out, Grid::Host);
     if config.visible(Grid::Boot) {
         r.template(&mut out, Grid::Boot)

@@ -365,6 +365,19 @@ pub(super) fn actions(page: &Page, disabled: &str, out: &mut String) {
         page.t("Reset")
     );
 }
+
+/// These grids use Journal::finish_order, including for option deletes.
+pub(super) fn ordered_actions(page: &Page, disabled: &str, out: &mut String) {
+    if disabled.is_empty() {
+        let note = page.label(
+            "Save the order separately. Deleting a row or clearing an option in the same save skips reordering.",
+            "请单独保存排序。同次保存若删除行或清除配置项，排序会被跳过。",
+        );
+        let _ = write!(out, r#"<p data-order-note role="status" hidden>{note}</p>"#);
+    }
+    actions(page, disabled, out);
+}
+
 pub(super) fn messages(page: &Page) -> String {
     message_set(page, &[])
 }
