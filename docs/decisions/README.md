@@ -103,22 +103,23 @@
 | [0111](0111-release-rust-kernel-stack.md) | 发布内核改用 Rust WED + PPE + FE（v0.6.0 起；源码默认仍 C） | 生效 |
 | [0112](0112-dnsmasq-upstream-udp-pool.md) | .7 默认 DNS 私有 UDP 连接与 Rust 本地源复用的有意差异 | 本次迁移保留 Rust 传输合同 |
 | [0113](0113-repository-license.md) | 仓库许可证 GPL-2.0-only；luci 保持 Apache-2.0，链接 ring 的 httpd/uclient 用 GPL-2.0-or-later | 生效 |
-| [0114](0114-luci-flow-detail.md) | 连接行详情与键盘排序 | 仅隔离验证 |
-| [0115](0115-luci-log-timeline.md) | 系统与内核日志的事件视图与筛选 | 仅隔离验证 |
-| [0116](0116-luci-firmware-check.md) | 升级检查、构建轮询与弹窗焦点 | 仅隔离验证 |
-| [0117](0117-luci-settings-directory.md) | 设置目录、搜索别名和移动端返回 | 仅隔离验证 |
-| [0118](0118-luci-scheduled-tasks.md) | 定时任务快捷操作和原文编辑 | 仅隔离验证 |
-| [0119](0119-luci-search.md) | 授权菜单、最近记录和租约定位 | 仅隔离验证 |
-| [0120](0120-luci-radio.md) | 实验界面无线观测、扫描关闭与无频点重试 | 仅隔离验证 |
-| [0121](0121-luci-operations.md) | 进程快照筛选、诊断显示与授权导航 | 仅隔离验证 |
-| [0122](0122-luci-mobile-console.md) | 手机控制台、嵌套搜索和底栏收起 | 仅隔离验证 |
-| [0123](0123-luci-routing-snapshot.md) | 两种路由快照的筛选、键盘排序和原文查看 | 仅隔离验证 |
-| [0124](0124-luci-interface-editor.md) | 接口读数、网桥 VLAN、键盘和变更审核 | 仅隔离验证 |
-| [0125](0125-luci-live-results.md) | 实测无线、租约和命令结果 | 仅隔离验证 |
-| [0126](0126-netifd-policy.md) | 双栈策略规则的顺序、接口生存期与删除范围 | 仅隔离验证 |
-| [0127](0127-odhcpd-boot6.md) | DHCPv6 网络引导地址及配置重载 | 仅隔离验证 |
-| [0128](0128-netifd-bridge-vlan.md) | 静态网桥 VLAN 与主端口 | 仅隔离验证 |
-| [0129](0129-luci-ax3000t-model.md) | 概览设备识别、链路状态和视角 | 仅隔离验证 |
-| [0130](0130-luci-confirmation.md) | 配置确认结果与部分撤销后的刷新 | 仅隔离验证 |
-| [0131](0131-luci-overview-pause.md) | 实验界面概览的快照提示、手动暂停与文档可见性 | 仅隔离验证 |
-| [0132](0132-luci-graph-presentation.md) | 实验版实时图的空白区、设备名和可见性 | 仅隔离验证 |
+| [0114](0114-luci-flow-detail.md) | 连接行详情与键盘排序 | 生效（0133 纳入主线） |
+| [0115](0115-luci-log-timeline.md) | 系统与内核日志的事件视图与筛选 | 生效（0133 纳入主线） |
+| [0116](0116-luci-firmware-check.md) | 升级检查、构建轮询与弹窗焦点 | 生效（0133 纳入主线） |
+| [0117](0117-luci-settings-directory.md) | 设置目录、搜索别名和移动端返回 | 生效（0133 纳入主线） |
+| [0118](0118-luci-scheduled-tasks.md) | 定时任务快捷操作和原文编辑 | 生效（0133 纳入主线） |
+| [0119](0119-luci-search.md) | 授权菜单、最近记录和租约定位 | 生效（0133 纳入主线） |
+| [0120](0120-luci-radio.md) | 实验界面无线观测、扫描关闭与无频点重试 | 生效（0133 纳入主线） |
+| [0121](0121-luci-operations.md) | 进程快照筛选、诊断显示与授权导航 | 生效（0133 纳入主线） |
+| [0122](0122-luci-mobile-console.md) | 手机控制台、嵌套搜索和底栏收起 | 生效（0133 纳入主线） |
+| [0123](0123-luci-routing-snapshot.md) | 两种路由快照的筛选、键盘排序和原文查看 | 生效（0133 纳入主线） |
+| [0124](0124-luci-interface-editor.md) | 接口读数、网桥 VLAN、键盘和变更审核 | 生效（0133 纳入主线） |
+| [0125](0125-luci-live-results.md) | 实测无线、租约和命令结果 | 生效（0133 纳入主线） |
+| [0126](0126-netifd-policy.md) | 双栈策略规则的顺序、接口生存期与删除范围 | 生效（0133 纳入主线） |
+| [0127](0127-odhcpd-boot6.md) | DHCPv6 网络引导地址及配置重载 | 生效（0133 纳入主线） |
+| [0128](0128-netifd-bridge-vlan.md) | 静态网桥 VLAN 与主端口 | 生效（0133 纳入主线） |
+| [0129](0129-luci-ax3000t-model.md) | 概览设备识别、链路状态和视角 | 生效（0133 纳入主线） |
+| [0130](0130-luci-confirmation.md) | 配置确认结果与部分撤销后的刷新 | 生效（0133 纳入主线） |
+| [0131](0131-luci-overview-pause.md) | 实验界面概览的快照提示、手动暂停与文档可见性 | 生效（0133 纳入主线） |
+| [0132](0132-luci-graph-presentation.md) | 实验版实时图的空白区、设备名和可见性 | 生效（0133 纳入主线） |
+| [0133](0133-homelab-luci-default.md) | 新界面成为默认 LuCI，并带入 0126–0128 | 生效 |

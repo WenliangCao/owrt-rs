@@ -176,7 +176,7 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   `config route`/`route6` 现在实现（target/netmask/gateway/metric/mtu/table/type/
   onlink/source/proto/disabled；无 `interface` → loopback + NODEV），进 `config_ip`，接口 UP 时装入内核、
   DOWN 时撤下；`valid` 不承载（**有意偏离**，本机无此用法）。
-  实验分支按[决策 0126](../decisions/0126-netifd-policy.md)处理 `rule` 和 `rule6`。
+  按[决策 0126](../decisions/0126-netifd-policy.md)处理 `rule` 和 `rule6`。
   配置优先级相同时保留节顺序，依赖逻辑接口的规则跟随三层设备上下线。
   没有 `proto` 的接口段仍跳过（C 会用 no_proto 建对象——**有意偏离**，本机无此用法）。
 - **静态路由的 reload** 逐条比较：键与下一跳、mtu、type、proto 都没变、上次也装成功的不动；键没变的先撤后装，
@@ -197,7 +197,7 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   网络改用别的网桥，或从网桥换到普通设备时，即使无线配置没变也重跑一次。
   每次 reload 都会让停着的 radio 重新尝试，包括已经放弃的（`retry_setup_failed`）。
 
-实验分支支持显式网桥的静态 bridge-vlan 成员及主 VLAN，限制见 [0128](../decisions/0128-netifd-bridge-vlan.md)。发布预检仍拒绝这类配置。
+支持显式网桥的静态 bridge-vlan 成员及主 VLAN，限制见 [0128](../decisions/0128-netifd-bridge-vlan.md)。发布预检仍拒绝这类配置。
 
 ### 不支持的配置
 
