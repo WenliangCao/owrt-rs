@@ -217,9 +217,9 @@ fn status(dialog: &Element, label: &str, detail: &str) -> Result<(), JsValue> {
     let panel = child(dialog, "#progress")?;
     let warning = matches!(
         label,
-        "error" | "failed" | "offline" | "rollback" | "expired"
+        "error" | "failed" | "offline" | "uncertain" | "expired"
     );
-    let choices = matches!(label, "offline" | "rollback");
+    let choices = label == "offline";
     let spinning = matches!(label, "revert" | "apply" | "remaining" | "expired");
     let style = if warning { "warning" } else { "notice" };
     panel.set_class_name(&format!(
@@ -268,22 +268,26 @@ struct Confirmation {
 enum Probe {
     Continue,
     Applied,
-    RolledBack,
+    Uncertain,
     Unreachable,
 }
 
 fn outcome(checked: bool, expired: bool, was_expired: bool, code: u16) -> Probe {
-    if expired {
-        if !checked {
-            return Probe::Unreachable;
+    // Only a token-bearing confirmation can positively acknowledge a checked
+    // apply. A missing record is also returned after expiry or a lost reply.
+    if checked {
+        match code {
+            200 if !was_expired => Probe::Applied,
+            204 => Probe::Uncertain,
+            _ => Probe::Continue,
         }
-        if was_expired && code == 204 {
-            return Probe::RolledBack;
-        }
+    } else if expired {
+        Probe::Unreachable
     } else if matches!(code, 200 | 204) {
-        return Probe::Applied;
+        Probe::Applied
+    } else {
+        Probe::Continue
     }
-    Probe::Continue
 }
 
 impl Confirmation {
@@ -309,8 +313,8 @@ impl Confirmation {
                     Probe::Applied => {
                         let _ = finish(&self.dialog, "applied", "", true);
                     }
-                    Probe::RolledBack => {
-                        let _ = status(&self.dialog, "rollback", "");
+                    Probe::Uncertain => {
+                        let _ = finish(&self.dialog, "uncertain", "", true);
                     }
                     Probe::Unreachable => {
                         let _ = status(&self.dialog, "offline", "");
@@ -497,7 +501,7 @@ fn submit(dialog: Element, action: Action) -> Result<(), JsValue> {
                     } else {
                         "error"
                     };
-                    let _ = finish(&target, label, &code.to_string(), false);
+                    let _ = finish(&target, label, &code.to_string(), true);
                 }
             }
         },
@@ -944,11 +948,14 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
 mod tests {
     use super::*;
     #[test]
-    fn late_success_is_not_confirmation_and_expiry_cannot_apply() {
+    fn confirmation_requires_positive_evidence_even_across_deadline() {
+        for (expired, started_late) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(outcome(true, expired, started_late, 204), Probe::Uncertain);
+        }
         assert_eq!(outcome(true, false, false, 200), Probe::Applied);
-        assert_eq!(outcome(true, true, false, 200), Probe::Continue);
-        assert_eq!(outcome(true, true, false, 204), Probe::Continue);
-        assert_eq!(outcome(true, true, true, 204), Probe::RolledBack);
+        assert_eq!(outcome(true, true, false, 200), Probe::Applied);
+        assert_eq!(outcome(true, true, true, 200), Probe::Continue);
+        assert_eq!(outcome(false, false, false, 204), Probe::Applied);
         assert_eq!(outcome(false, true, true, 204), Probe::Unreachable);
         assert_eq!(outcome(true, false, false, 403), Probe::Continue);
     }

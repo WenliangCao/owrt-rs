@@ -236,6 +236,15 @@ mod tests {
         }
     }
     #[test]
+    fn failed_second_revert_leaves_a_partial_journal() {
+        let mut bus = Mock {
+            fail: Some(3),
+            ..Mock::default()
+        };
+        assert_eq!(changes(&mut bus, SID, false), Err(status::TIMEOUT));
+        assert_eq!(bus.ops, ["uci.changes", "uci.revert", "uci.revert"]);
+    }
+    #[test]
     fn do_not_publish_on_lost_pending_store_or_replay_a_commit() {
         let mut bus = Mock {
             fail: Some(2),

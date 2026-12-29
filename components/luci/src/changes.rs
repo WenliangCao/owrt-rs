@@ -180,6 +180,14 @@ impl Review {
         dialog.push_str(
             r#"<div hidden id="progress" class="modal alert-message notice" role="status""#,
         );
+        let _ = write!(
+            dialog,
+            r#" data-uncertain="{}""#,
+            page.label(
+                "Confirmation record unavailable. Check the configuration after reload.",
+                "未找到确认记录。页面刷新后请核对配置是否生效。",
+            )
+        );
         for (id, text) in [
             ("revert", "Reverting configuration…"),
             ("reverted", "Changes have been reverted."),
@@ -191,7 +199,6 @@ impl Review {
                 "expired",
                 "Failed to confirm apply within %ds, waiting for rollback…",
             ),
-            ("rollback", "Configuration changes have been rolled back!"),
             ("offline", "Device unreachable!"),
             ("error", "Apply request failed with status <code>%h</code>"),
             (
