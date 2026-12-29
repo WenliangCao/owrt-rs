@@ -532,6 +532,46 @@ writefile('/tmp/fixture.ready', 'ready'); run();
         self.server = self.raw_option(reply, 2)
         return reply, self.raw_option(reply, 3), self.raw_option(reply, 25)
 
+    def case_boot6(self):
+        """Exercise the rows written by LuCI, including a pending empty row."""
+        config = self.root / "etc/config/dhcp"
+        original = config.read_text()
+        config.write_text(original + """config boot6
+ option url 'tftp://[fd00::1]/old'
+config boot6
+ option arch '7'
+ option url 'tftp://[fd00::1]/old-x64'
+config boot6
+ option arch '7'
+ option url 'tftp://[fd00::1]/new-x64'
+config boot6
+ option url 'tftp://[fd00::1]/default'
+config boot6
+ option arch '0'
+ option url 'tftp://[fd00::1]/bios'
+config boot6
+""")
+        self.begin_case()
+
+        def query(name, extra, image):
+            # The ORO deliberately omits 59. The client architecture triggers it.
+            reply = self.dhcp(name, 11, extra=extra)
+            opts = options(bytes.fromhex(reply["hex"])[4:])
+            urls = [body for code, body in opts if code == 59]
+            self.expect(name, urls == ([b"tftp://[fd00::1]/" + image] if image else []))
+
+        x64 = opt(61, b"\0\7")
+        query("no_arch", b"", None)
+        query("short_arch", opt(61, b"\7"), None)
+        query("exact_arch", x64, b"new-x64")
+        query("arch_zero", opt(61, b"\0\0"), b"bios")
+        query("first_arch", opt(61, b"\0\x0b\0\7"), b"default")
+        query("last_arch_option", x64 + opt(61, b"\0\x0b"), b"default")
+        config.write_text(original)
+        self.daemon.send_signal(signal.SIGHUP)
+        time.sleep(.3)
+        query("boot_removed", x64, None)
+
     def case_finite(self):
         for addr in (GUA, ULA):
             run("ip", "-6", "addr", "replace", addr, "dev", "br-lan", "nodad",
@@ -1060,7 +1100,7 @@ def summarize(results):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--summarize", help="derive checks from an existing results.json, without rerunning")
-    parser.add_argument("--case", choices=("baseline", "finite", "link", "control", "reject", "extended", "fable"), default="baseline")
+    parser.add_argument("--case", choices=("baseline", "finite", "link", "control", "reject", "extended", "fable", "boot6"), default="baseline")
     parser.add_argument("--provider-shape", choices=("typed", "legacy"), default="typed")
     parser.add_argument("--rootfs")
     parser.add_argument("--daemon", help="candidate ELF; omit for hash-checked exact C")

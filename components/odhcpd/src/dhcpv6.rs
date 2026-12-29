@@ -14,6 +14,8 @@ const STATUS: u16 = 13;
 const RAPID_COMMIT: u16 = 14;
 const IA_PD: u16 = 25;
 const IA_PREFIX: u16 = 26;
+const BOOTFILE_URL: u16 = 59;
+const CLIENT_ARCH: u16 = 61;
 const MAX_LEASES: usize = 4096;
 const IA_REPLY_LIMIT: usize = 512;
 // IPv6 payload length includes the eight-byte UDP header (no jumbograms).
@@ -1058,6 +1060,20 @@ impl Dhcpv6 {
             });
         }
         reply.extend(ias);
+        // Like the image, take the first architecture from the last usable
+        // option 61. This is independent of the option request list.
+        if !context.config.boot_urls.is_empty() {
+            let urls = &context.config.boot_urls;
+            let arch = parsed
+                .iter()
+                .rev()
+                .filter(|o| o.code == CLIENT_ARCH)
+                .find_map(|o| o.value.first_chunk::<2>().copied())
+                .map(u16::from_be_bytes);
+            if let Some(url) = arch.and_then(|a| urls.get(&Some(a)).or_else(|| urls.get(&None))) {
+                push_option(&mut reply, BOOTFILE_URL, url.as_bytes());
+            }
+        }
         let requested = parsed
             .iter()
             .find(|option| option.code == ORO)
