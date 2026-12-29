@@ -120,6 +120,10 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
     );
     for (name, contents) in [
         ("console.css", console.as_bytes()),
+        (
+            "chassis.css",
+            include_bytes!("../src/chassis.css").as_slice(),
+        ),
         ("graph.css", include_bytes!("../src/graph.css").as_slice()),
         (
             "instances.css",
@@ -193,6 +197,7 @@ mod tests {
         for file in [
             "auto.css",
             "console.css",
+            "chassis.css",
             "graph.css",
             "instances.css",
             "interfaces.css",

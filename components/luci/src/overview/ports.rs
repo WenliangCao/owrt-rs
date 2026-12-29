@@ -14,10 +14,20 @@ use std::fmt::Write as _;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PortSummary {
     pub name: String,
-    pub carrier: bool,
+    pub carrier: Option<bool>,
     pub speed: Option<i64>,
     pub zones: Vec<String>,
     pub networks: Vec<String>,
+}
+
+impl PortSummary {
+    pub(super) fn state(&self) -> &'static str {
+        match self.carrier {
+            Some(true) => "up",
+            Some(false) => "down",
+            None => "unknown",
+        }
+    }
 }
 
 pub(super) struct Summary {
@@ -260,7 +270,10 @@ fn read_ports(
         if super::traffic::physical_name(&name) {
             summaries.push(PortSummary {
                 name: name.clone(),
-                carrier,
+                carrier: match link.get("carrier") {
+                    Some(Json::Bool(value)) => Some(*value),
+                    _ => None,
+                },
                 speed: num(link, "speed")
                     .filter(|v| *v > 0 && !matches!(field(link, "duplex"), "" | "unknown")),
                 zones: membership.zones.iter().map(|v| (*v).to_owned()).collect(),

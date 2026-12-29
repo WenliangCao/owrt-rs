@@ -1,6 +1,7 @@
 //! An authenticated request snapshot shared by the status sections.
 //! The browser owns presentation and events, not privileged device I/O.
 
+mod chassis;
 mod dashboard;
 pub(crate) mod devices;
 mod dsl;

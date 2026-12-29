@@ -1,6 +1,7 @@
 //! Polling owns exactly one outstanding request. Response replacement is
 //! confined to #view; menu, indicators and local collapse state survive.
 
+mod chassis;
 mod peers;
 mod traffic;
 
@@ -285,7 +286,12 @@ fn install_overview(target: &Element, incoming: &Element) -> Result<(), JsValue>
             node.class_list().remove_1("fade-in")?;
         }
     }
+    let focus = target
+        .query_selector("[data-ax]:focus,[data-ax] button:focus")?
+        .map(|el| el.get_attribute("data-pose").unwrap_or_default());
+    chassis::refresh(target, incoming)?;
     target.replace_children_with_node(&Array::from(&incoming.child_nodes()));
+    chassis::restore(target, focus);
     Ok(())
 }
 
@@ -415,6 +421,8 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     }
     if view.has_attribute("data-network-map") {
         peers::activate(window, &view)?;
+    } else if view.query_selector("[data-ax]")?.is_some() {
+        let _ = chassis::activate(&view);
     }
     let traffic = traffic::Traffic::activate(&view)?;
     let store = window.local_storage().ok().flatten();

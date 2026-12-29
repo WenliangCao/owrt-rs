@@ -97,10 +97,10 @@ fn speed(port: &PortSummary) -> String {
 }
 
 fn port_node(page: &Page<'_>, port: &PortSummary) -> NodeView {
-    let state = if port.carrier {
-        page.t("Connected")
-    } else {
-        page.t("No link")
+    let state = match port.carrier {
+        Some(true) => page.t("Connected"),
+        Some(false) => page.t("No link"),
+        None => page.label("Unknown", "未知").to_owned(),
     };
     let zones = escape(&port.zones.join(" · "));
     let networks = escape(&port.networks.join(" · "));
@@ -122,7 +122,7 @@ fn port_node(page: &Page<'_>, port: &PortSummary) -> NodeView {
     node.subtitle = subtitle;
     node.status = state.clone();
     node.badge = state;
-    node.state = if port.carrier { "up" } else { "down" };
+    node.state = port.state();
     node.speed = escape(&speed);
     node.zones = zones;
     node.networks = networks;
@@ -344,7 +344,10 @@ fn render_topology(
     leases: &Leases,
     keys: &[String],
 ) -> String {
-    let up = ports.iter().filter(|port| port.carrier).count();
+    let up = ports
+        .iter()
+        .filter(|port| port.carrier == Some(true))
+        .count();
     let mut out = String::from(
         r#"<section id="topology" class="hl-peers-panel" data-peers-panel="topology"><div class="hl-topology-layout">"#,
     );
@@ -588,7 +591,7 @@ mod tests {
     fn only_an_exact_dhcp_interface_places_a_lease_under_that_branch() {
         let port = PortSummary {
             name: "lan1".into(),
-            carrier: true,
+            carrier: Some(true),
             speed: Some(1000),
             zones: vec!["lan".into()],
             networks: vec!["lan".into()],

@@ -26,8 +26,11 @@ fn model(board: &Json) -> String {
 }
 
 fn speed(page: &Page<'_>, port: &PortSummary) -> String {
+    if port.carrier.is_none() {
+        return page.label("Unknown", "未知").into();
+    }
     let Some(speed) = port.speed else {
-        return if port.carrier {
+        return if port.carrier == Some(true) {
             page.label("Connected", "已连接").into()
         } else {
             page.label("No link", "无链路").into()
@@ -256,19 +259,9 @@ fn device_art(page: &Page<'_>, model: &str, ports: &[PortSummary]) -> String {
             escape(model)
         )
     };
-    let is_ax = model.to_ascii_lowercase().contains("ax3000t");
-    let class = if is_ax {
-        "hl-device-ax3000t"
-    } else {
-        "hl-device-generic"
-    };
-    let mut out =
-        format!(r#"<div class="hl-device-art {class}" role="img" aria-label="{model_label}">"#);
-    if is_ax {
-        out.push_str(
-            r#"<div class="hl-device-antennas" aria-hidden="true"><span></span><span></span><span></span><span></span></div>"#,
-        );
-    }
+    let mut out = format!(
+        r#"<div class="hl-device-art hl-device-generic" role="img" aria-label="{model_label}">"#
+    );
     out.push_str(r#"<div class="hl-device-chassis">"#);
     if ports.is_empty() {
         let _ = write!(
@@ -279,7 +272,7 @@ fn device_art(page: &Page<'_>, model: &str, ports: &[PortSummary]) -> String {
     } else {
         out.push_str(r#"<div class="hl-device-ports">"#);
         for port in ports {
-            let state = if port.carrier { "up" } else { "down" };
+            let state = port.state();
             let name = escape(&port.name);
             let _ = write!(
                 out,
@@ -340,7 +333,10 @@ fn counts(
     interfaces: &[InterfaceSummary],
     leases: Option<&Leases>,
 ) -> Counts {
-    let up = ports.iter().filter(|port| port.carrier).count();
+    let up = ports
+        .iter()
+        .filter(|port| port.carrier == Some(true))
+        .count();
     let ports = if ports.is_empty() {
         "—".to_owned()
     } else {
@@ -384,7 +380,11 @@ fn rail(
         r#"<aside class="hl-device-rail" aria-label="{}">"#,
         page.t("Device overview")
     );
-    out.push_str(&device_art(page, &model, ports));
+    if super::chassis::supported(board) {
+        out.push_str(&super::chassis::render(page, ports));
+    } else {
+        out.push_str(&device_art(page, &model, ports));
+    }
     let _ = write!(
         out,
         r#"<div class="hl-rail-host"><h3>{}</h3><p>{}</p></div><div class="hl-rail-uptime"><span>{}</span><strong>{}</strong></div>"#,
@@ -433,7 +433,7 @@ fn rail(
         );
     } else {
         for port in ports {
-            let state = if port.carrier { "up" } else { "down" };
+            let state = port.state();
             let detail = port
                 .zones
                 .first()
@@ -649,7 +649,10 @@ fn insight_panels(
     let model = model(board);
     let memory = memory_values(info);
     let root = root_values(info);
-    let up = ports.iter().filter(|port| port.carrier).count();
+    let up = ports
+        .iter()
+        .filter(|port| port.carrier == Some(true))
+        .count();
     let port_count = if ports.is_empty() {
         "—".to_owned()
     } else {
