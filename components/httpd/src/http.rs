@@ -1363,9 +1363,24 @@ pub struct BodyReader<'a, R: BufRead> {
 /// Cap on one chunk size line or trailer line.
 const CHUNK_LINE_MAX: usize = 4096;
 
-/// Parse the exact chunk-size grammar of uhttpd 373145f7: hexadecimal size,
-/// followed by zero or more semicolon extensions with ASCII alphanumeric
-/// names and values. Empty extension names/values remain accepted upstream.
+/// Parse an HTTP chunk-size and ignore its well-formed extensions, as in
+/// the .7 uhttpd. The whole line is already bounded by CHUNK_LINE_MAX.
+fn chunk_token(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+}
+
+fn chew_token(input: &[u8]) -> Option<&[u8]> {
+    let count = input.iter().take_while(|byte| chunk_token(**byte)).count();
+    (count != 0).then(|| &input[count..])
+}
+
+fn strip_wsp(input: &[u8]) -> &[u8] {
+    &input[input
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count()..]
+}
+
 fn parse_chunk_size(line: &[u8]) -> Option<u64> {
     let digits = line
         .iter()
@@ -1386,22 +1401,39 @@ fn parse_chunk_size(line: &[u8]) -> Option<u64> {
             return None;
         }
     }
-    let mut rest = &line[digits..];
-    while let Some(extension) = rest.strip_prefix(b";") {
-        let name = extension
-            .iter()
-            .take_while(|byte| byte.is_ascii_alphanumeric())
-            .count();
-        rest = &extension[name..];
+    let mut rest = strip_wsp(&line[digits..]);
+    while !rest.is_empty() {
+        rest = strip_wsp(chew_token(rest.strip_prefix(b";")?)?);
         if let Some(value) = rest.strip_prefix(b"=") {
-            let length = value
-                .iter()
-                .take_while(|byte| byte.is_ascii_alphanumeric())
-                .count();
-            rest = &value[length..];
+            rest = strip_wsp(value);
+            if let Some(quoted) = rest.strip_prefix(b"\"") {
+                rest = quoted;
+                loop {
+                    let (&byte, tail) = rest.split_first()?;
+                    rest = tail;
+                    match byte {
+                        b'"' => break,
+                        b'\\' => {
+                            let (&escaped, tail) = rest.split_first()?;
+                            if !(escaped == b'\t'
+                                || (b' '..=b'~').contains(&escaped)
+                                || escaped >= 0x80)
+                            {
+                                return None;
+                            }
+                            rest = tail;
+                        }
+                        b'\t' | b' '..=b'~' => (),
+                        _ => return None,
+                    }
+                }
+            } else {
+                rest = chew_token(rest)?;
+            }
         }
+        rest = strip_wsp(rest);
     }
-    rest.is_empty().then_some(size)
+    Some(size)
 }
 
 impl<'a, R: BufRead> BodyReader<'a, R> {
@@ -3101,7 +3133,7 @@ mod tests {
         )
         .is_err());
         assert!(drain(b"zz\r\n", true, None).is_err());
-        // 25.12.6 rejects strtol-style prefixes, whitespace and unparsed
+        // Reject strtol-style prefixes, leading whitespace and unparsed
         // extension garbage instead of interpreting them as another size.
         for size in [
             "",
@@ -3109,14 +3141,27 @@ mod tests {
             " 1",
             "+1",
             "0x1",
-            "1 ",
-            "1;name=bad!",
-            "1;name=\"quoted\"",
+            "1;",
+            "1;name=",
+            "1;name=\"unfinished",
             "1;x=y garbage",
             "80000000",
         ] {
             let wire = format!("{size}\r\nx\r\n0\r\n\r\n");
             assert!(drain(wire.as_bytes(), true, None).is_err(), "{size:?}");
+        }
+        for size in [
+            "1 ",
+            "1;name=good!",
+            "1;name=\"quoted value\"",
+            "1 ;m-id = \"a\\\"b\";flag",
+        ] {
+            let wire = format!("{size}\r\nx\r\n0\r\n\r\n");
+            assert_eq!(
+                drain(wire.as_bytes(), true, None).unwrap(),
+                b"x",
+                "{size:?}"
+            );
         }
         assert_eq!(
             drain(b"01;name=value;flag\r\nx\r\n0\r\n\r\n", true, None).unwrap(),

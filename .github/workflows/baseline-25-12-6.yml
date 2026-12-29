@@ -1,0 +1,82 @@
+name: previous-main-25.12.6
+# One complete previous-product control. Separate from v0.6.0 and the UCI-only
+# quick control. The original implementation and recipe are read from exact main.
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  previous-main-product:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 345
+    env:
+      BASE_MAIN: 1f4266b270a38d71bd28ef2a438f5fc5514404e8
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1f4266b270a38d71bd28ef2a438f5fc5514404e8
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$BASE_MAIN"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-unknown-linux-musl,aarch64-unknown-none-softfloat,wasm32-unknown-unknown
+          components: llvm-tools
+      - run: sh tools/install_cargo.sh
+      - name: Install original build prerequisites on this fresh runner
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::Retries=2 install -y build-essential clang flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev python3-setuptools python3-dev rsync unzip zlib1g-dev file wget zstd swig
+          df -h "$RUNNER_TEMP"
+      - name: Build pre-migration kernel and full .6 modules, never substitute published v0.6.0
+        run: |
+          w="$RUNNER_TEMP"
+          curl -fLsS --retry 3 https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/config.buildinfo -o "$w/config.buildinfo"
+          JOBS=$(( $(nproc) + 1 )) bash tools/release/wed-tree.sh "$GITHUB_WORKSPACE" "$w/stock" "$w/config.buildinfo"
+          mkdir "$w/tree"
+          zstd -dc "$w/stock/wed-bundle.tar.zst" | tar -C "$w/tree" -xf -
+          rm -rf -- "$w/stock"
+      - name: Compile the pre-migration userspace and its own DNS profile
+        run: |
+          w="$RUNNER_TEMP"; export TOOLCHAIN
+          TOOLCHAIN=$(ls -d "$w"/tree/staging_dir/toolchain-aarch64_*_musl)
+          bash tools/release/programs.sh "$GITHUB_WORKSPACE" "$w/binaries"
+          bash tools/release/dnsmasq-pgo.sh build generate "$GITHUB_WORKSPACE" "$w/gen" "$w/raw"
+          rm -rf -- "$w/raw"
+          sudo env PATH="$PATH" bash tools/release/dnsmasq-pgo.sh train "$GITHUB_WORKSPACE" "$w/gen/dnsmasq-rs" "$w/raw"
+          sudo chown -R "$(id -u):$(id -g)" "$w/raw"
+          bash tools/release/dnsmasq-pgo.sh merge "$w/raw" "$w/baseline.profdata"
+          bash tools/release/dnsmasq-pgo.sh build use "$GITHUB_WORKSPACE" "$w/dns" "$w/baseline.profdata"
+          install -m755 "$w/dns/dnsmasq-rs" "$w/binaries/elf/"
+          echo "$(sha256sum "$w/binaries/elf/dnsmasq-rs" | cut -c1-64)  dnsmasq-rs  dnsmasq  pgo:$(sha256sum "$w/baseline.profdata" | cut -c1-64)" >> "$w/binaries/build.txt"
+          cargo install -q wasm-bindgen-cli --version 0.2.130 --locked --root "$w/bindgen"
+      - name: Run and read back the unchanged full previous-main assembly
+        run: |
+          w="$RUNNER_TEMP"
+          curl -fLsS --retry 3 https://github.com/WenliangCao/owrt-rs/releases/download/v0.4.1/openwrt-25.12.6-mediatek-filogic-xiaomi_mi-router-ax3000t-squashfs-sysupgrade.bin -o "$w/base.bin"
+          # The original recipe enforces its known exact stock SHA and repacks the
+          # actual kernel and kmod set above; publish/upload to release is absent.
+          WASM_BINDGEN="$w/bindgen/bin/wasm-bindgen" bash tools/release/assemble.sh "$w/base.bin" "$GITHUB_WORKSPACE" "$w/binaries" "$w/tree" "$w/assembly"
+          mkdir "$w/control"
+          cp "$w/assembly/"*sysupgrade.bin "$w/binaries/build.txt" "$w/baseline.profdata" "$w/control/"
+          cd "$w/control"
+          test "$(head -n1 build.txt)" = "$BASE_MAIN"
+          sha256sum * >SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: previous-main-full-1f4266b2
+          path: ${{ runner.temp }}/control/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: previous-main-build-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/stock/*.log
+            ${{ runner.temp }}/binaries/*.log
+          if-no-files-found: ignore
+          retention-days: 3

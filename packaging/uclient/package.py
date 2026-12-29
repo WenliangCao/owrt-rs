@@ -135,7 +135,7 @@ def build(host, root, elf, out, qemu, shared):
             "arch": ARCH,
             "origin": NAME,
             "description": "Manual native HTTP downloader selection and verified fallback",
-            "license": "ISC AND BSD-3-Clause AND (MIT OR Apache-2.0)",
+            "license": "ISC AND BSD-3-Clause AND GPL-2.0-or-later",
             "url": "https://github.com/WenliangCao/owrt-rs",
             "depends": " ".join(f"{p}={v}" for p, v in pins.items()),
         }

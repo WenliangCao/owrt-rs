@@ -20,7 +20,12 @@ pub fn cpe_data(packet: Packet<'_>) -> [Option<&[u8]>; 3] {
     [None; 3]
 }
 
-pub fn extra_data(packet: Packet<'_>, tags: &[&[u8]]) -> ExtraData {
+pub fn extra_data(
+    packet: Packet<'_>,
+    tags: &[&[u8]],
+    accepted_name: Option<&[u8]>,
+    keep_domain: bool,
+) -> ExtraData {
     let [oui, serial, class] = cpe_data(packet);
     let mut extra = ExtraData {
         cpewan_oui: oui.unwrap_or_default().to_vec(),
@@ -31,8 +36,15 @@ pub fn extra_data(packet: Packet<'_>, tags: &[&[u8]]) -> ExtraData {
     if let Some(value) = packet.option(60, 0) {
         extra.vendor_class = value.to_vec();
     }
-    if let Some(value) = packet.option(12, 1) {
-        extra.supplied_hostname = value.to_vec();
+    // 2.93-r6 exports the checked client name (option 81 before 12), not
+    // raw option 12 and not the server-selected lease name.
+    if let Some(name) = accepted_name {
+        extra.supplied_hostname = if keep_domain {
+            name
+        } else {
+            name.split(|b| *b == b'.').next().unwrap_or_default()
+        }
+        .to_vec();
     }
     if let Some(value) = relay_suboption(packet, 1) {
         extra.circuit_id = value.to_vec();
@@ -106,6 +118,31 @@ fn relay_suboption(packet: Packet<'_>, code: u8) -> Option<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lease_hook_uses_the_accepted_client_name_not_the_raw_alternate() {
+        let mut bytes = vec![0; 240];
+        bytes[0] = 1;
+        bytes[1] = 1;
+        bytes[2] = 6;
+        bytes[236..240].copy_from_slice(&[99, 130, 83, 99]);
+        bytes.extend_from_slice(&[53, 1, 3, 12, 3]);
+        bytes.extend_from_slice(b"old");
+        bytes.extend_from_slice(&[81, 11, 0, 0, 0]);
+        bytes.extend_from_slice(b"Node.lan");
+        bytes.push(255);
+        let pkt = Packet::parse(&bytes).unwrap();
+        let name = pkt.client_hostname_full().unwrap();
+        for (keep_domain, expected) in [(false, &b"Node"[..]), (true, &b"Node.lan"[..])] {
+            assert_eq!(
+                extra_data(pkt, &[], Some(&name), keep_domain).supplied_hostname,
+                expected
+            );
+        }
+        assert!(extra_data(pkt, &[], None, false)
+            .supplied_hostname
+            .is_empty());
+    }
 
     #[test]
     fn userclass_counted_strings_and_raw_nul_fields_follow_c() {

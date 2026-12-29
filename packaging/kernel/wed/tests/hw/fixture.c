@@ -164,11 +164,22 @@ static int mtk_wed_wdma_rx_ring_setup(Device *d, u32 idx, u32 size, bool reset)
 	record('L', idx, size, reset);
 	return f.trial == WDMA_OOM ? -ENOMEM : 0;
 }
+#ifdef MTK_WDMA_GLO_CFG_RESV_BUFF
+static int mtk_wed_wdma_tx_ring_setup(Device *d, u32 idx, u32 size, bool reset)
+{
+	record('K', idx, size, reset);
+	return 0;
+}
+#endif
 int mock_ensure_wdma_rx(Device *d)
 {
 	for (unsigned i = 0; i < ARRAY_SIZE(d->rx_wdma); i++)
 		if (!d->rx_wdma[i].desc && mtk_wed_wdma_rx_ring_setup(d, i, 16, false))
 			return -ENOMEM;
+#ifdef MTK_WDMA_GLO_CFG_RESV_BUFF
+	if (mtk_wed_is_v2(d->hw) && !d->rx_ring[0].desc)
+		return mtk_wed_wdma_tx_ring_setup(d, 0, MTK_WED_WDMA_RING_SIZE, !!d->tx_wdma[0].desc);
+#endif
 	return 0;
 }
 static int mtk_wed_mcu_send_msg(struct mtk_wed_wo *wo, u32 id, u32 cmd,

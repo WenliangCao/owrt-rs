@@ -1,0 +1,144 @@
+name: compare-complete-products-25.12.7
+# Use exact completed CI identities. For non-main branches a real committed
+# receipt opts in; the main entry is manual. No builds, devices or publishing.
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['tools/release/25.12.7/comparison-request']
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Successful candidate A/B run ID
+        required: true
+      previous_run:
+        description: Successful original previous-main build run ID
+        required: true
+      product_sha:
+        description: Exact full candidate build commit SHA
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare-complete-products:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require completed successful runs, exact source and workflow
+        id: input
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_CANDIDATE: ${{ inputs.candidate_run }}
+          INPUT_PREVIOUS: ${{ inputs.previous_run }}
+          INPUT_SHA: ${{ inputs.product_sha }}
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            candidate=$INPUT_CANDIDATE previous=$INPUT_PREVIOUS sha=$INPUT_SHA extra=
+          else
+            read -r candidate previous sha extra < tools/release/25.12.7/comparison-request
+          fi
+          [[ -z $extra && $candidate =~ ^[0-9]+$ && $previous =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
+          # A later acceptance-only commit must not silently qualify different product bits.
+          python3 tools/release/firmware-acceptance/inputs.py "$sha" "$GITHUB_SHA"
+          python3 tools/release/arm-acceptance/test-config-reload-result.py
+          for v in candidate previous; do
+            n=${!v}
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$n" >"$RUNNER_TEMP/$v.json"
+            jq -e --arg repo "$GITHUB_REPOSITORY" '.status=="completed" and .conclusion=="success" and .head_repository.full_name==$repo' "$RUNNER_TEMP/$v.json"
+          done
+          if ! jq -e --arg sha "$sha" '.head_sha==$sha and .path==".github/workflows/firmware-25-12-7.yml"' "$RUNNER_TEMP/candidate.json"; then
+            jq -e '.path==".github/workflows/requalify-25-12-7.yml"' "$RUNNER_TEMP/candidate.json"
+            observed=$(jq -er .head_sha "$RUNNER_TEMP/candidate.json")
+            python3 tools/release/firmware-acceptance/inputs.py "$sha" "$observed"
+          fi
+          jq -e '.path==".github/workflows/baseline-25-12-6.yml"' "$RUNNER_TEMP/previous.json"
+          printf 'candidate=%s\nprevious=%s\nsha=%s\n' "$candidate" "$previous" "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-image-${{ steps.input.outputs.sha }}-a
+          run-id: ${{ steps.input.outputs.candidate }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-image
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-image-${{ steps.input.outputs.sha }}-b
+          run-id: ${{ steps.input.outputs.candidate }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-image-b
+      - name: Require 22 native outputs and all 24 original feed archives alongside whole-image equality
+        env:
+          SOURCE_SHA: ${{ steps.input.outputs.sha }}
+        run: |
+          python3 tools/release/firmware-acceptance/pair-receipts.py "$RUNNER_TEMP/candidate-image" "$RUNNER_TEMP/candidate-image-b" "$SOURCE_SHA"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: previous-main-full-1f4266b2
+          run-id: ${{ steps.input.outputs.previous }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-image
+      - name: Compare ordinary public entry points across four complete, exact products
+        env:
+          CANDIDATE_SHA: ${{ steps.input.outputs.sha }}
+          MATCHED_CONFIG_RELOAD: '1'
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends musl-tools squashfs-tools dnsmasq-base iproute2 qemu-system-arm device-tree-compiler u-boot-tools cpio
+          w="$RUNNER_TEMP"
+          cd "$w/previous-image"; sha256sum --strict -c SHA256SUMS
+          test "$(head -n1 build.txt)" = 1f4266b270a38d71bd28ef2a438f5fc5514404e8
+          cd "$w/candidate-image"
+          test "$(head -n1 build.txt)" = "$CANDIDATE_SHA"
+          image=( *sysupgrade.bin ); test "${#image[@]}" = 1
+          grep -F "  ${image[0]}" SHA256SUMS | sha256sum --strict -c -
+          b=sysupgrade-xiaomi_mi-router-ax3000t
+          tar -xOf "${image[0]}" "$b/root" > "$w/candidate.sq"
+          sudo unsquashfs -no-progress -d "$w/candidate-root" "$w/candidate.sq" >/dev/null
+          previous=( "$w"/previous-image/*sysupgrade.bin ); test "${#previous[@]}" = 1
+          FULL_PREVIOUS_SHA="$(sha256sum "${previous[0]}" | cut -c1-64)" FULL_PREVIOUS_IMAGE="${previous[0]}" \
+            UNSQUASHFS=$(command -v unsquashfs) bash "$GITHUB_WORKSPACE/tools/release/25.12.7/product-check.sh" \
+            "$GITHUB_WORKSPACE" "$w" "$w/candidate-root" "$w/out"
+          sha256sum "${image[0]}" "${previous[0]}" >> "$GITHUB_STEP_SUMMARY"
+          FULL_PREVIOUS_SHA="$(sha256sum "${previous[0]}" | cut -c1-64)" FULL_PREVIOUS_IMAGE="${previous[0]}" \
+            bash "$GITHUB_WORKSPACE/tools/release/25.12.7/matched-boot.sh" \
+            "$GITHUB_WORKSPACE" "$w/out" "$w/candidate-root" "$(realpath "${image[0]}")"
+      - name: Check real installed sysupgrade test-only entry points across all four archives, without storage
+        run: |
+          set -euo pipefail; w="$RUNNER_TEMP"; old=( "$w"/previous-image/*sysupgrade.bin ); new=( "$w"/candidate-image/*sysupgrade.bin )
+          test "${#old[@]}" = 1; test "${#new[@]}" = 1
+          bash tools/release/firmware-acceptance/upgrade-preflight.sh "$w/upgrade-preflight" \
+            stock "$w/out/stock" "$w/out/stock.bin" released "$w/out/old" "$w/out/old.bin" \
+            previous "$w/out/pre-migration-main" "${old[0]}" candidate "$w/candidate-root" "${new[0]}"
+          bash tools/release/firmware-acceptance/config-backup.sh "$w/config-backup" stock "$w/out/stock" released "$w/out/old" previous "$w/out/pre-migration-main" candidate "$w/candidate-root"
+      - name: Exercise all four installed WAN clients on private links, including actual post-renew TCP
+        run: |
+          w="$RUNNER_TEMP"; set -euo pipefail
+          mkdir -p "$w/wan-receipts"; failed=0
+          names=(stock-25.12.7 owrt-rs-v0.6.0 pre-migration-main candidate)
+          roots=("$w/out/stock" "$w/out/old" "$w/out/pre-migration-main" "$w/candidate-root")
+          for i in 0 1 2 3; do
+            n=${names[$i]}; d="$w/wan-$n"
+            bash tools/release/wan-acceptance/run.sh "${roots[$i]}" "$d" "$n" || failed=1
+            if sudo test -f "$d/wan-result.json"; then sudo cp "$d/wan-result.json" "$w/wan-receipts/$n.json"; fi
+          done
+          sudo chown -R "$(id -u):$(id -g)" "$w/wan-receipts"
+          exit "$failed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: four-complete-products-${{ steps.input.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/out/report/result.json
+            ${{ runner.temp }}/out/matched/matched-verdicts.tsv
+            ${{ runner.temp }}/out/matched/config-reload.json
+            ${{ runner.temp }}/out/matched/*-matched.log
+            ${{ runner.temp }}/wan-receipts/*.json
+            ${{ runner.temp }}/upgrade-preflight.json
+            ${{ runner.temp }}/config-backup.json
+          if-no-files-found: error
+          retention-days: 30

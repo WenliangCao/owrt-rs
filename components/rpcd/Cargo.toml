@@ -3,7 +3,7 @@ name = "owrt-rpcd"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.100.1"
-license = "MIT OR Apache-2.0"
+license = "GPL-2.0-only"
 description = "Contract C5 compatible rpcd plugin-layer objects (file, luci) as a standalone ubus object server"
 publish = false
 
@@ -12,6 +12,7 @@ name = "rpcd-rs"
 path = "src/main.rs"
 
 [features]
+openwrt-25-12-7 = []
 # Pair this isolated profile with the typed data produced by owrt-tools luci-data.
 native-luci-data = []
 

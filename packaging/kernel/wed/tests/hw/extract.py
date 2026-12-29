@@ -7,14 +7,23 @@ from pathlib import Path
 
 linux, out = map(Path, sys.argv[1:])
 mtk = linux / 'drivers/net/ethernet/mediatek'
+oracle = hashlib.sha256((mtk / 'mtk_wed.c').read_bytes()).hexdigest()
+headers = {
+    '54e78000e22ef94cfa0ff213d87679761cebf6e2905cf7f725e2ae77fe38680b':
+        '462247b61283179486ed3ada7e0120089e02c4ee5ea7b0f627ffb359a9bb54e3',
+    '063055184a6e490351a4993fcdeb904e64fb4c04754b64e36b57c53bee8d075c':
+        'cec59dbefa3a24453c5df4ab7bb5d09df7173703aa906d372c9eeb585e99aaff',
+}
+if oracle not in headers:
+    sys.exit('Unrecognized WED reference source')
 for path, digest in (
-    (mtk / 'mtk_wed.c', '54e78000e22ef94cfa0ff213d87679761cebf6e2905cf7f725e2ae77fe38680b'),
-    (mtk / 'mtk_wed_regs.h', '462247b61283179486ed3ada7e0120089e02c4ee5ea7b0f627ffb359a9bb54e3'),
+    (mtk / 'mtk_wed.c', oracle),
+    (mtk / 'mtk_wed_regs.h', headers[oracle]),
     (mtk / 'mtk_wed.h', 'a6a6aaf0adc608bb9814ba0cc48395c0af10c678ca5c093eca0c44bd1b403869'),
     (linux / 'include/linux/soc/mediatek/mtk_wed.h', '4abd4da5c5950c88ed55089e4a983e1160d8e5405123a277181b0aa7d321f11e'),
 ):
     if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-        sys.exit(f'Unrecognized OpenWrt 25.12.6 input: {path}')
+        sys.exit(f'Unrecognized OpenWrt 25.12.6/.7 input: {path}')
 
 header = (linux / 'include/linux/soc/mediatek/mtk_wed.h').read_text()
 private = (mtk / 'mtk_wed.h').read_text()

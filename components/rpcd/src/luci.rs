@@ -773,6 +773,32 @@ fn get_conntrack_helpers() -> Json {
     result(Json::Array(helpers))
 }
 
+// The .7 LuCI ucode probes read all stdout lines. An installed odhcpd that
+// prints usage without Features is distinguishable from no program output.
+#[cfg(any(test, feature = "openwrt-25-12-7"))]
+fn report_features(output: &str, prefix: &str, any_line_creates: bool) -> Option<Json> {
+    let mut fields: Vec<(String, Json)> = Vec::new();
+    for line in output.split_inclusive('\n') {
+        let Some(options) = line
+            .strip_suffix('\n')
+            .and_then(|line| line.strip_prefix(prefix))
+        else {
+            continue;
+        };
+        for token in options.split_ascii_whitespace() {
+            let name = token.strip_prefix("no-").unwrap_or(token);
+            let name_lower = name.to_ascii_lowercase();
+            let value = Json::Bool(name == token);
+            if let Some((_, old)) = fields.iter_mut().find(|(k, _)| k == &name_lower) {
+                *old = value;
+            } else {
+                fields.push((name_lower, value));
+            }
+        }
+    }
+    (!fields.is_empty() || (any_line_creates && !output.is_empty())).then_some(Json::Object(fields))
+}
+
 fn get_features() -> Json {
     let mut r: Vec<(String, Json)> = vec![
         ("firewall".into(), Json::Bool(access("/sbin/fw3"))),
@@ -855,30 +881,42 @@ fn get_features() -> Json {
             r.push((key.into(), Json::Object(o)));
         }
     }
-    let dns = capture("dnsmasq", &["--version"]);
-    if let Some(line) = dns
-        .lines()
-        .find_map(|l| l.strip_prefix("Compile time options: "))
-    {
-        let mut o: Vec<(String, Json)> = Vec::new();
-        for opt in line.split(' ').filter(|o| !o.is_empty()) {
-            let f = opt.strip_prefix("no-").unwrap_or(opt);
-            o.push((f.to_lowercase(), Json::Bool(f == opt)));
+    #[cfg(feature = "openwrt-25-12-7")]
+    for (name, args, prefix, any_line_creates) in [
+        ("dnsmasq", "--version", "Compile time options: ", false),
+        ("odhcpd", "-h", "Features: ", true),
+    ] {
+        if let Some(features) = report_features(&capture(name, &[args]), prefix, any_line_creates) {
+            r.push((name.into(), features));
         }
-        r.push(("dnsmasq".into(), Json::Object(o)));
     }
-    r.push(("odhcpd".into(), Json::Bool(false)));
-    let od = capture("odhcpd", &["-h"]);
-    if !od.is_empty() {
-        let mut o: Vec<(String, Json)> = Vec::new();
-        if let Some(line) = od.lines().find_map(|l| l.strip_prefix("Features: ")) {
+    #[cfg(not(feature = "openwrt-25-12-7"))]
+    {
+        let dns = capture("dnsmasq", &["--version"]);
+        if let Some(line) = dns
+            .lines()
+            .find_map(|l| l.strip_prefix("Compile time options: "))
+        {
+            let mut o: Vec<(String, Json)> = Vec::new();
             for opt in line.split(' ').filter(|o| !o.is_empty()) {
                 let f = opt.strip_prefix("no-").unwrap_or(opt);
                 o.push((f.to_lowercase(), Json::Bool(f == opt)));
             }
+            r.push(("dnsmasq".into(), Json::Object(o)));
         }
-        if let Some(slot) = r.iter_mut().find(|(k, _)| k == "odhcpd") {
-            slot.1 = Json::Object(o);
+        r.push(("odhcpd".into(), Json::Bool(false)));
+        let od = capture("odhcpd", &["-h"]);
+        if !od.is_empty() {
+            let mut o: Vec<(String, Json)> = Vec::new();
+            if let Some(line) = od.lines().find_map(|l| l.strip_prefix("Features: ")) {
+                for opt in line.split(' ').filter(|o| !o.is_empty()) {
+                    let f = opt.strip_prefix("no-").unwrap_or(opt);
+                    o.push((f.to_lowercase(), Json::Bool(f == opt)));
+                }
+            }
+            if let Some(slot) = r.iter_mut().find(|(k, _)| k == "odhcpd") {
+                slot.1 = Json::Object(o);
+            }
         }
     }
     // netifd version check (apk only on this release)
@@ -1379,6 +1417,42 @@ pub fn call(ctx: &Ctx, method: &str, raw: &[u8]) -> Result<Option<Json>, i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compiled_feature_reports_distinguish_absence_and_process_all_lines() {
+        assert_eq!(report_features("", "Features: ", true), None);
+        assert_eq!(
+            report_features("Usage: odhcpd\n", "Features: ", true),
+            Some(Json::Object(vec![]))
+        );
+        assert_eq!(
+            report_features("unrelated\n", "Compile time options: ", false),
+            None
+        );
+        assert_eq!(
+            report_features(
+                "heading\nFeatures: RA no-DHCPv4\nFeatures: no-RA CE\n",
+                "Features: ",
+                true
+            ),
+            Some(Json::Object(vec![
+                ("ra".into(), Json::Bool(false)),
+                ("dhcpv4".into(), Json::Bool(false)),
+                ("ce".into(), Json::Bool(true))
+            ]))
+        );
+        assert_eq!(
+            report_features(
+                "dnsmasq v2\nCompile time options: IPv6 no-Lua\nfooter\n",
+                "Compile time options: ",
+                false
+            ),
+            Some(Json::Object(vec![
+                ("ipv6".into(), Json::Bool(true)),
+                ("lua".into(), Json::Bool(false))
+            ]))
+        );
+    }
+
     use owrt_ubus::BlobBuf;
 
     #[test]

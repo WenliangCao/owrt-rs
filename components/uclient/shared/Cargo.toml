@@ -5,7 +5,7 @@ version = "0.1.0"
 # place. Keep their edition (and rustfmt semantics) until httpd migrates.
 edition = "2021"
 rust-version = "1.100.1"
-license = "MIT OR Apache-2.0"
+license = "GPL-2.0-or-later"
 description = "Optional separate-process HTTP server, CGI and downloader image"
 publish = false
 

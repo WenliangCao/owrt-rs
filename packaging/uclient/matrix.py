@@ -109,7 +109,7 @@ def synthetic_provider(host, root, elf, work):
         "version": version,
         "arch": ARCH,
         "description": "Disposable native-only ownership experiment",
-        "license": "ISC AND (MIT OR Apache-2.0)",
+        "license": "ISC AND GPL-2.0-or-later",
         "provides": "uclient-fetch-any wget-any",
         "provider-priority": "100",
         "depends": f"ca-bundle uhttpd={HTTP_VERSION}",

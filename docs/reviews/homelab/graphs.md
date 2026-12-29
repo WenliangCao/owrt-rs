@@ -1,6 +1,6 @@
 # 实时监控实验记录
 
-[行为决定 0113](../../decisions/0113-luci-graph-presentation.md) · [页面账本](ledger.json)
+[行为决定 0132](../../decisions/0132-luci-graph-presentation.md) · [页面账本](ledger.json)
 
 ## 验证范围
 

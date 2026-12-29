@@ -162,7 +162,7 @@ fn snapshot(panel: &Element) -> Result<BTreeMap<String, String>, JsValue> {
             );
         }
     }
-    for class in ["band", "htmode"] {
+    for class in ["band", "htmode", "channel"] {
         data.insert(
             class.into(),
             value(&child(panel, &format!("[data-name=_freq] select.{class}"))?)?,

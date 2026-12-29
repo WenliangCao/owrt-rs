@@ -1,0 +1,160 @@
+package	architecture	dependencies	provides
+apk-mbedtls	aarch64_cortex-a53	libc libmbedtls21 wget-any zlib	apk-mbedtls-any apk=3.0.5-r3
+attendedsysupgrade-common	noarch	libc rpcd rpcd-mod-rpcsys	attendedsysupgrade-common-any
+base-files	aarch64_cortex-a53	busybox fstools fwtool jsonfilter libc netifd openwrt-keyring procd procd-seccomp ubi-utils usign	base-files-any
+busybox	aarch64_cortex-a53	libc	busybox-any
+ca-bundle	noarch	libc	ca-bundle-any ca-certificates-any ca-certs
+cgi-io	aarch64_cortex-a53	libc libubox20260213 libubus20251202	cgi-io-any
+dnsmasq	aarch64_cortex-a53	libc libubus20251202	dnsmasq-any
+dropbear	aarch64_cortex-a53	libc	dropbear-any
+eip197-mini-firmware	aarch64_cortex-a53	libc	eip197-mini-firmware-any
+firewall4	aarch64_cortex-a53	kmod-nft-core kmod-nft-fib kmod-nft-nat kmod-nft-offload libc nftables-json ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode>=2022.03.22	firewall4-any uci-firewall=2025.03.17~b6e51575-r2
+fit-check-sign	aarch64_cortex-a53	libc	fit-check-sign-any
+fitblk	aarch64_cortex-a53	fit-check-sign libc	fitblk-any
+fstools	aarch64_cortex-a53	libc ubi-utils ubox	fstools-any
+fwtool	aarch64_cortex-a53	libc	fwtool-any
+getrandom	aarch64_cortex-a53	libc	getrandom-any
+hostapd-common	aarch64_cortex-a53	libc	hostapd-common-any
+iw	aarch64_cortex-a53	libc libnl-tiny1	iw-any
+jansson4	aarch64_cortex-a53	libc	jansson jansson-any
+jshn	aarch64_cortex-a53	libblobmsg-json20260213 libc libjson-c5 libubox20260213	jshn-any
+jsonfilter	aarch64_cortex-a53	libc libjson-c5 libubox20260213	jsonfilter-any
+kernel	aarch64_cortex-a53	libc	kernel-any
+kmod-cfg80211	aarch64_cortex-a53	iw kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 wifi-scripts wireless-regdb	kmod-cfg80211-any
+kmod-crypto-aead	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-null	kmod-crypto-aead-any
+kmod-crypto-authenc	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-manager kmod-crypto-null	kmod-crypto-authenc-any
+kmod-crypto-ccm	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-aead kmod-crypto-ctr	kmod-crypto-ccm-any
+kmod-crypto-cmac	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash	kmod-crypto-cmac-any
+kmod-crypto-crc32c	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash	kmod-crypto-crc32c-any
+kmod-crypto-ctr	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-manager kmod-crypto-seqiv	kmod-crypto-ctr-any
+kmod-crypto-des	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-crypto-des-any
+kmod-crypto-gcm	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-ctr kmod-crypto-ghash kmod-crypto-null	kmod-crypto-gcm-any
+kmod-crypto-geniv	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-aead kmod-crypto-rng	kmod-crypto-geniv-any
+kmod-crypto-gf128	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-crypto-gf128-any
+kmod-crypto-ghash	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-gf128 kmod-crypto-hash	kmod-crypto-ghash-any
+kmod-crypto-hash	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-crypto-hash-any
+kmod-crypto-hmac	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash kmod-crypto-manager	kmod-crypto-hmac-any
+kmod-crypto-hw-safexcel	aarch64_cortex-a53	eip197-mini-firmware kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-authenc kmod-crypto-des kmod-crypto-hmac kmod-crypto-md5 kmod-crypto-sha1 kmod-crypto-sha256 kmod-crypto-sha512	kmod-crypto-hw-safexcel-any
+kmod-crypto-manager	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-aead kmod-crypto-hash	kmod-crypto-manager-any
+kmod-crypto-md5	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash	kmod-crypto-md5-any
+kmod-crypto-null	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash	kmod-crypto-null-any
+kmod-crypto-rng	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash kmod-crypto-hmac kmod-crypto-sha3 kmod-crypto-sha512	kmod-crypto-rng-any
+kmod-crypto-seqiv	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-aead kmod-crypto-geniv kmod-crypto-rng	kmod-crypto-seqiv-any
+kmod-crypto-sha1	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash	kmod-crypto-sha1-any
+kmod-crypto-sha256	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash	kmod-crypto-sha256-any
+kmod-crypto-sha3	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash	kmod-crypto-sha3-any
+kmod-crypto-sha512	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-hash	kmod-crypto-sha512-any
+kmod-gpio-button-hotplug	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-gpio-button-hotplug-any
+kmod-hwmon-core	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-i2c-core	kmod-hwmon-core-any
+kmod-i2c-core	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-i2c-core-any
+kmod-leds-gpio	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-leds-gpio-any
+kmod-lib-crc-ccitt	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-lib-crc-ccitt-any
+kmod-lib-crc32c	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-crypto-crc32c	kmod-lib-crc32c-any
+kmod-mac80211	aarch64_cortex-a53	hostapd-common kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-cfg80211 kmod-crypto-ccm kmod-crypto-cmac kmod-crypto-gcm	kmod-mac80211-any
+kmod-mt76-connac	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-mac80211 kmod-mt76-core	kmod-mt76-connac-any
+kmod-mt76-core	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-mac80211	kmod-mt76-core-any
+kmod-mt7915e	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-hwmon-core kmod-mac80211 kmod-mt76-connac kmod-thermal	kmod-mt7915e-any
+kmod-mt7981-firmware	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-mt7981-firmware-any
+kmod-nf-conntrack	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-nf-conntrack-any
+kmod-nf-conntrack6	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-nf-conntrack	kmod-nf-conntrack6-any
+kmod-nf-flow	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-nf-conntrack	kmod-nf-flow-any
+kmod-nf-log	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-nf-log-any
+kmod-nf-log6	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-nf-log	kmod-nf-log6-any
+kmod-nf-nat	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-nf-conntrack	kmod-nf-nat-any
+kmod-nf-reject	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-nf-reject-any
+kmod-nf-reject6	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-nf-reject6-any
+kmod-nfnetlink	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1	kmod-nfnetlink-any
+kmod-nft-core	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-lib-crc32c kmod-nf-conntrack6 kmod-nf-log kmod-nf-log6 kmod-nf-nat kmod-nf-reject kmod-nf-reject6 kmod-nfnetlink	kmod-nft-core-any
+kmod-nft-fib	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-nft-core	kmod-nft-fib-any
+kmod-nft-nat	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-nf-nat kmod-nft-core	kmod-nft-nat-any
+kmod-nft-offload	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-nf-flow kmod-nft-nat	kmod-nft-offload-any
+kmod-ppp	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-lib-crc-ccitt kmod-slhc	kmod-ppp-any
+kmod-pppoe	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-ppp kmod-pppox	kmod-pppoe-any
+kmod-pppox	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-ppp	kmod-pppox-any
+kmod-slhc	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-lib-crc-ccitt	kmod-slhc-any
+kmod-thermal	aarch64_cortex-a53	kernel=6.12.122~d8fec27422a1f85c9ef6749beff86102-r1 kmod-hwmon-core	kmod-thermal-any
+libblobmsg-json20260213	aarch64_cortex-a53	libc libjson-c5 libubox20260213	libblobmsg-json libblobmsg-json-any
+libc	aarch64_cortex-a53	libgcc1	libc-any
+libgcc1	aarch64_cortex-a53		libgcc libgcc-any
+libiwinfo-data	aarch64_cortex-a53	libc	libiwinfo-data-any
+libiwinfo20230701	aarch64_cortex-a53	libc libiwinfo-data libnl-tiny1 libubus20251202 libuci20250120	libiwinfo libiwinfo-any
+libjson-c5	aarch64_cortex-a53	libc	libjson-c libjson-c-any
+libjson-script20260213	aarch64_cortex-a53	libc libubox20260213	libjson-script libjson-script-any
+liblucihttp-ucode	aarch64_cortex-a53	libc liblucihttp0 libucode20230711	liblucihttp-ucode-any
+liblucihttp0	aarch64_cortex-a53	libc	liblucihttp liblucihttp-any
+libmbedtls21	aarch64_cortex-a53	libc	libmbedtls libmbedtls-any
+libmnl0	aarch64_cortex-a53	libc	libmnl libmnl-any
+libnftnl11	aarch64_cortex-a53	libc libmnl0	libnftnl libnftnl-any
+libnl-tiny1	aarch64_cortex-a53	libc	libnl-tiny libnl-tiny-any
+libubox20260213	aarch64_cortex-a53	libc	libubox libubox-any
+libubus20251202	aarch64_cortex-a53	libc libubox20260213	libubus libubus-any
+libuci20250120	aarch64_cortex-a53	libc libubox20260213	libuci libuci-any
+libuclient20201210	aarch64_cortex-a53	libc libubox20260213	libuclient libuclient-any
+libucode20230711	aarch64_cortex-a53	libc libjson-c5	libucode libucode-any
+libudebug	aarch64_cortex-a53	libc libubox20260213 libubus20251202	libudebug-any
+libustream-mbedtls20201210	aarch64_cortex-a53	libc libmbedtls21 libubox20260213	libustream-mbedtls libustream-mbedtls-any
+logd	aarch64_cortex-a53	libblobmsg-json20260213 libc libubox20260213 libubus20251202 libudebug	logd-any
+luci	noarch	libc luci-app-package-manager luci-light	luci-any
+luci-app-attendedsysupgrade	noarch	attendedsysupgrade-common cgi-io libc luci-base	luci-app-attendedsysupgrade-any
+luci-app-firewall	noarch	libc luci-base uci-firewall	luci-app-firewall-any
+luci-app-package-manager	noarch	libc luci-base	luci-app-opkg=26.351.65177~4574ce5 luci-app-package-manager-any
+luci-base	aarch64_cortex-a53	cgi-io libc liblucihttp-ucode rpcd rpcd-mod-file rpcd-mod-luci rpcd-mod-ucode ucode ucode-mod-fs ucode-mod-html ucode-mod-log ucode-mod-math ucode-mod-ubus ucode-mod-uci	luci-base-any
+luci-lib-uqr	noarch	libc	luci-lib-uqr-any
+luci-light	noarch	libc luci-app-firewall luci-mod-admin-full luci-proto-ipv6 luci-proto-ppp luci-theme-bootstrap rpcd-mod-rrdns uhttpd uhttpd-mod-ubus	luci-light-any
+luci-mod-admin-full	noarch	libc luci-base luci-mod-network luci-mod-status luci-mod-system	luci-mod-admin-full-any
+luci-mod-network	noarch	libc luci-base luci-lib-uqr rpcd-mod-iwinfo	luci-mod-network-any
+luci-mod-status	aarch64_cortex-a53	libc libiwinfo20230701 luci-base rpcd-mod-iwinfo	luci-mod-status-any
+luci-mod-system	noarch	libc luci-base	luci-mod-system-any
+luci-proto-ipv6	noarch	libc	luci-proto-ipv6-any
+luci-proto-ppp	noarch	libc	luci-proto-ppp-any
+luci-ssl	noarch	libc libustream-mbedtls20201210 luci-app-package-manager luci-light px5g-mbedtls	luci-ssl-any
+luci-theme-bootstrap	noarch	libc luci-base	luci-theme-bootstrap-any
+mt7981-wo-firmware	aarch64_cortex-a53	libc	mt7981-wo-firmware-any
+mtd	aarch64_cortex-a53	libc libubox20260213	mtd-any
+netifd	aarch64_cortex-a53	jshn libc libnl-tiny1 libubox20260213 libubus20251202 libuci20250120 libudebug ubus ubusd ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop	netifd-any
+nftables-json	aarch64_cortex-a53	jansson4 kmod-nft-core libc libnftnl11	nftables-json-any nftables=1.1.6-r2
+odhcp6c	aarch64_cortex-a53	libc libubox20260213 libubus20251202	odhcp6c-any
+odhcpd-ipv6only	aarch64_cortex-a53	libc libjson-c5 libnl-tiny1 libubox20260213 libubus20251202 libuci20250120	odhcpd-ipv6only-any
+openwrt-keyring	aarch64_cortex-a53	libc	lede-keyring=2025.12.10~f0670054-r1 openwrt-keyring-any
+owut	noarch	attendedsysupgrade-common libc rpcd-mod-file ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uclient ucode-mod-uloop	owut-any
+ppp	aarch64_cortex-a53	kmod-ppp libc	ppp-any
+ppp-mod-pppoe	aarch64_cortex-a53	kmod-pppoe libc	ppp-mod-pppoe-any
+procd	aarch64_cortex-a53	jshn libblobmsg-json20260213 libc libjson-c5 libjson-script20260213 libubox20260213 libubus20251202 libudebug ubox ubus ubusd	procd-any
+procd-seccomp	aarch64_cortex-a53	libblobmsg-json20260213 libc libubox20260213	procd-seccomp-any
+procd-ujail	aarch64_cortex-a53	libblobmsg-json20260213 libc libubox20260213 libubus20251202 libuci20250120	procd-ujail-any
+px5g-mbedtls	aarch64_cortex-a53	libc libmbedtls21	px5g-mbedtls-any px5g=13
+rpcd	aarch64_cortex-a53	libblobmsg-json20260213 libc libjson-c5 libubox20260213 libubus20251202 libuci20250120	rpcd-any
+rpcd-mod-file	aarch64_cortex-a53	libc libubox20260213 libubus20251202 rpcd	rpcd-mod-file-any
+rpcd-mod-iwinfo	aarch64_cortex-a53	libc libiwinfo20230701>=2023.01.21 libubox20260213 libubus20251202 rpcd	rpcd-mod-iwinfo-any
+rpcd-mod-luci	aarch64_cortex-a53	libc libnl-tiny1 libubox20260213 libubus20251202 rpcd	rpcd-mod-luci-any
+rpcd-mod-rpcsys	aarch64_cortex-a53	libc libubox20260213 libubus20251202 rpcd	rpcd-mod-rpcsys-any
+rpcd-mod-rrdns	aarch64_cortex-a53	libc libubox20260213 libubus20251202 rpcd	rpcd-mod-rrdns-any
+rpcd-mod-ucode	aarch64_cortex-a53	libc libubox20260213 libubus20251202 libucode20230711 rpcd	rpcd-mod-ucode-any
+ubi-utils	aarch64_cortex-a53	libc	ubi-utils-any
+uboot-envtools	aarch64_cortex-a53	libc	uboot-envtools-any
+ubox	aarch64_cortex-a53	libc libubox20260213 libubus20251202 libuci20250120 ubus ubusd	ubox-any
+ubus	aarch64_cortex-a53	libblobmsg-json20260213 libc libubus20251202 ubusd	ubus-any
+ubusd	aarch64_cortex-a53	libblobmsg-json20260213 libc libubox20260213	ubusd-any
+uci	aarch64_cortex-a53	libc libuci20250120	uci-any
+uclient-fetch	aarch64_cortex-a53	libc libuclient20201210	uclient-fetch-any wget-any
+ucode	aarch64_cortex-a53	libc libucode20230711	ucode-any
+ucode-mod-digest	aarch64_cortex-a53	libc ucode	ucode-mod-digest-any
+ucode-mod-fs	aarch64_cortex-a53	libc ucode	ucode-mod-fs-any
+ucode-mod-html	aarch64_cortex-a53	libc libucode20230711	ucode-mod-html-any
+ucode-mod-log	aarch64_cortex-a53	libc libubox20260213 ucode	ucode-mod-log-any
+ucode-mod-math	aarch64_cortex-a53	libc ucode	ucode-mod-math-any
+ucode-mod-nl80211	aarch64_cortex-a53	libc libnl-tiny1 libubox20260213 ucode	ucode-mod-nl80211-any
+ucode-mod-rtnl	aarch64_cortex-a53	libc libnl-tiny1 libubox20260213 ucode	ucode-mod-rtnl-any
+ucode-mod-ubus	aarch64_cortex-a53	libblobmsg-json20260213 libc libubus20251202 ucode	ucode-mod-ubus-any
+ucode-mod-uci	aarch64_cortex-a53	libc libuci20250120 ucode	ucode-mod-uci-any
+ucode-mod-uclient	aarch64_cortex-a53	libc libuclient20201210 libucode20230711	ucode-mod-uclient-any
+ucode-mod-uloop	aarch64_cortex-a53	libc libubox20260213 ucode	ucode-mod-uloop-any
+uhttpd	aarch64_cortex-a53	libblobmsg-json20260213 libc libjson-c5 libjson-script20260213 libubox20260213	uhttpd-any
+uhttpd-mod-ubus	aarch64_cortex-a53	libblobmsg-json20260213 libc libubus20251202 uhttpd	uhttpd-mod-ubus-any
+urandom-seed	aarch64_cortex-a53	getrandom libc	urandom-seed-any
+urngd	aarch64_cortex-a53	libc libubox20260213	urngd-any
+usign	aarch64_cortex-a53	libc libubox20260213	usign-any
+wifi-scripts	noarch	libc netifd ucode ucode-mod-digest ucode-mod-nl80211 ucode-mod-rtnl ucode-mod-ubus ucode-mod-uci	wifi-scripts-any
+wireless-regdb	noarch	libc	wireless-regdb-any
+wpad-basic-mbedtls	aarch64_cortex-a53	hostapd-common=2025.08.26~ca266cc2-r11 libblobmsg-json20260213 libc libmbedtls21 libnl-tiny1 libubus20251202 libucode20230711 libudebug ucode ucode-mod-fs ucode-mod-nl80211 ucode-mod-rtnl ucode-mod-ubus ucode-mod-uloop	hostapd=2025.08.26~ca266cc2-r11 wpa-supplicant=2025.08.26~ca266cc2-r11 wpad-basic-mbedtls-any
+zlib	aarch64_cortex-a53	libc	zlib-any

@@ -6316,7 +6316,9 @@ impl Netifd {
             self.prepared_bridges.push(dev.clone());
         }
         if self.sys.if_index(&dev).unwrap_or(0) == 0 {
-            self.create_devices().ok()?;
+            // Errors are logged there. One about another bridge must not
+            // keep this radio down; the check below covers this one.
+            let _ = self.create_devices();
         }
         if self.sys.if_index(&dev).unwrap_or(0) == 0 {
             return None;

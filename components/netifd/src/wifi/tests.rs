@@ -474,7 +474,7 @@ fn check(
             }
         };
     }
-    let tuning = phy::settings(dev.tx, dev.rx, &dev.fields)
+    let tuning = phy::settings(Some((dev.tx, dev.rx)), &dev.fields, dev.release7)
         .map(|op| {
             let mut msg = owrt_platform::genl::Msg::new(1, 2, 0);
             op.encode(&mut msg);
@@ -1011,4 +1011,31 @@ fn unsupported_setup_returns_one_external_generation_with_the_previous_token() {
         job.events.recv_timeout(std::time::Duration::from_secs(5)),
         Ok(Event::External(document)) if document == expected
     ));
+}
+
+#[test]
+fn release7_coherent_wifi_profile_and_tuning() {
+    // When supplied this is a freshly extracted stock root, with the exact
+    // release-handler shebang staged by profile_drift before verification.
+    if let Some(root) = std::env::var_os("OWRT_WIFI_25127_ROOT") {
+        let root = std::path::Path::new(&root);
+        assert!(Schemas::open(root).expect("official .7 files").release7);
+        Schemas::profile_drift(root);
+    }
+    let empty = schema::Fields::parse(&Json::Object(vec![])).unwrap();
+    let mut zero = empty.clone();
+    zero.int("txpower", 0);
+    let list = |f: &schema::Fields, release7| phy::settings(None, f, release7).collect::<Vec<_>>();
+    assert!(list(&empty, true)
+        .iter()
+        .any(|v| matches!(v, phy::Setting::AutoPower)));
+    assert!(list(&zero, true)
+        .iter()
+        .any(|v| matches!(v, phy::Setting::FixedPower(0))));
+    assert!(list(&zero, false)
+        .iter()
+        .any(|v| matches!(v, phy::Setting::AutoPower)));
+    assert!(list(&zero, true)
+        .iter()
+        .all(|v| !matches!(v, phy::Setting::Antenna { .. })));
 }

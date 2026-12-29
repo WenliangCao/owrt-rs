@@ -1,0 +1,222 @@
+25.12.7: transfer the validated .6 adapter over the actual .7 provider changes, with context.
+
+--- a/mtk_wed_fe.c
++++ b/mtk_wed_fe.c
+@@ -54,8 +54,40 @@
+  * fail it rather than let it consume a reservation from another bind.
+  */
+ static unsigned long hw_epoch;
+ 
++/* Lock order: binding -> RTNL or hw_lock, never hw_lock -> RTNL.
++ * Hold binding across callbacks that drop hw_lock while preserving the
++ * attachment, and take it before RTNL on the FE reset path.
++ */
++static DEFINE_MUTEX(fe_wed_binding);
++static struct mtk_wed_hw *fe_wed_transition;
++
++void fe_wed_bind_lock(void);
++void fe_wed_bind_unlock(void);
++
++void fe_wed_bind_lock(void)
++{
++	mutex_lock(&fe_wed_binding);
++}
++
++void fe_wed_bind_unlock(void)
++{
++	mutex_unlock(&fe_wed_binding);
++}
++
++static void
++fe_wed_set_dma_device(struct mtk_wed_hw *hw, struct device *device)
++{
++	lockdep_assert_held(&fe_wed_binding);
++	lockdep_assert_held(&hw_lock);
++	fe_wed_transition = hw;
++	mutex_unlock(&hw_lock);
++	mtk_eth_set_dma_device(hw->eth, device);
++	mutex_lock(&hw_lock);
++	fe_wed_transition = NULL;
++}
++
+ struct mtk_wed_flow_block_priv {
+ 	struct mtk_wed_hw *hw;
+ 	struct net_device *dev;
+ };
+@@ -449,8 +481,9 @@
+ void mtk_wed_fe_reset(void)
+ {
+ 	int i;
+ 
++	lockdep_assert_held(&fe_wed_binding);
+ 	mutex_lock(&hw_lock);
+ 
+ 	for (i = 0; i < ARRAY_SIZE(hw_list); i++) {
+ 		struct mtk_wed_hw *hw = hw_list[i];
+@@ -463,12 +496,16 @@
+ 		dev = hw->wed_dev;
+ 		if (!dev || !dev->wlan.reset)
+ 			continue;
+ 
+-		/* reset callback blocks until WLAN reset is completed */
++		/* mt7915 drops and reacquires RTNL while waiting for SER.
++		 * binding pins hw and dev; RTNL-held flow work can use hw_lock.
++		 */
++		mutex_unlock(&hw_lock);
+ 		err = dev->wlan.reset(dev);
+ 		if (err)
+ 			dev_err(dev->dev, "wlan reset failed: %d\n", err);
++		mutex_lock(&hw_lock);
+ 	}
+ 
+ 	mutex_unlock(&hw_lock);
+ }
+@@ -476,8 +513,9 @@
+ void mtk_wed_fe_reset_complete(void)
+ {
+ 	int i;
+ 
++	lockdep_assert_held(&fe_wed_binding);
+ 	mutex_lock(&hw_lock);
+ 
+ 	for (i = 0; i < ARRAY_SIZE(hw_list); i++) {
+ 		struct mtk_wed_hw *hw = hw_list[i];
+@@ -489,9 +527,11 @@
+ 		dev = hw->wed_dev;
+ 		if (!dev || !dev->wlan.reset_complete)
+ 			continue;
+ 
++		mutex_unlock(&hw_lock);
+ 		dev->wlan.reset_complete(dev);
++		mutex_lock(&hw_lock);
+ 	}
+ 
+ 	mutex_unlock(&hw_lock);
+ }
+@@ -1167,9 +1207,9 @@
+ 	}
+ 
+ 	if ((!hw_list[!hw->index] || !hw_list[!hw->index]->wed_dev) &&
+ 	    hw->eth->dma_dev != hw->eth->dev)
+-		mtk_eth_set_dma_device(hw->eth, hw->eth->dev);
++		fe_wed_set_dma_device(hw, hw->eth->dev);
+ 
+ 	memset(dev, 0, sizeof(*dev));
+ 	module_put(THIS_MODULE);
+ 
+@@ -1178,11 +1218,13 @@
+ 
+ static void
+ mtk_wed_detach(struct mtk_wed_device *dev)
+ {
++	fe_wed_bind_lock();
+ 	mutex_lock(&hw_lock);
+ 	__mtk_wed_detach(dev);
+ 	mutex_unlock(&hw_lock);
++	fe_wed_bind_unlock();
+ }
+ 
+ static void
+ mtk_wed_bus_init(struct mtk_wed_device *dev)
+@@ -2465,8 +2507,9 @@
+ 
+ 	if (ret)
+ 		return ret;
+ 
++	fe_wed_bind_lock();
+ 	mutex_lock(&hw_lock);
+ 
+ 	if (epoch != hw_epoch || !rcu_access_pointer(mtk_soc_wed_ops))
+ 		goto unpin;
+@@ -2503,9 +2546,9 @@
+ 		goto out;
+ 
+ 	if (hw->eth->dma_dev == hw->eth->dev &&
+ 	    of_dma_is_coherent(hw->eth->dev->of_node))
+-		mtk_eth_set_dma_device(hw->eth, hw->dev);
++		fe_wed_set_dma_device(hw, hw->dev);
+ 
+ 	ret = mtk_wed_tx_buffer_alloc(dev);
+ 	if (ret)
+ 		goto out;
+@@ -2534,12 +2577,14 @@
+ 		dev_err(dev->hw->dev, "failed to attach wed device\n");
+ 		__mtk_wed_detach(dev);
+ 	}
+ 	mutex_unlock(&hw_lock);
++	fe_wed_bind_unlock();
+ 	return ret;
+ 
+ unpin:
+ 	mutex_unlock(&hw_lock);
++	fe_wed_bind_unlock();
+ 	module_put(THIS_MODULE);
+ 	return -ENODEV;
+ }
+ 
+@@ -2705,9 +2750,9 @@
+ 		return -ENODEV;
+ 	mutex_lock(&hw_lock);
+ 	hw = hw_list[index];
+ 
+-	if (!hw || !hw->wed_dev) {
++	if (!hw || hw == fe_wed_transition || !hw->wed_dev) {
+ 		ret = -ENODEV;
+ 		goto out;
+ 	}
+ 
+@@ -2738,9 +2783,9 @@
+ 		return;
+ 	mutex_lock(&hw_lock);
+ 	hw = hw_list[index];
+ 
+-	if (!hw || !hw->wed_dev)
++	if (!hw || hw == fe_wed_transition || !hw->wed_dev)
+ 		goto out;
+ 
+ 	if (!hw->wed_dev->wlan.offload_disable)
+ 		goto out;
+@@ -2895,8 +2940,9 @@
+ 	regs = syscon_regmap_lookup_by_phandle(np, NULL);
+ 	if (IS_ERR(regs))
+ 		goto err_put_device;
+ 
++	fe_wed_bind_lock();
+ 	mutex_lock(&hw_lock);
+ 
+ 	if (WARN_ON(hw_list[index]))
+ 		goto unlock;
+@@ -2949,13 +2995,15 @@
+ 		rcu_assign_pointer(mtk_soc_wed_ops, &wed_ops);
+ 	}
+ 
+ 	mutex_unlock(&hw_lock);
++	fe_wed_bind_unlock();
+ 
+ 	return;
+ 
+ unlock:
+ 	mutex_unlock(&hw_lock);
++	fe_wed_bind_unlock();
+ err_put_device:
+ 	put_device(&pdev->dev);
+ err_of_node_put:
+ 	of_node_put(np);
+@@ -2969,8 +3017,9 @@
+ 	/* All managed consumers have detached before supplier remove. Join
+ 	 * any in-flight registry operation and close slots in one critical
+ 	 * section. A late old attach now sees either NULL or a new epoch.
+ 	 */
++	fe_wed_bind_lock();
+ 	mutex_lock(&hw_lock);
+ 	rcu_assign_pointer(mtk_soc_wed_ops, NULL);
+ 	WRITE_ONCE(hw_epoch, hw_epoch + 1);
+ 	for (i = 0; i < ARRAY_SIZE(hw_list); i++) {
+@@ -2993,5 +3042,6 @@
+ 		put_device(hw->dev);
+ 		of_node_put(hw->node);
+ 		kfree(hw);
+ 	}
+-}
++	fe_wed_bind_unlock();
++}

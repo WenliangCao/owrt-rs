@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0
+/* SPDX-License-Identifier: GPL-2.0-only
  * Guest-only observability. No entropy reads, traces of payloads or path
  * parameters. Only fixed workload IDs, counters and statuses reach fd 3. */
 #define _GNU_SOURCE

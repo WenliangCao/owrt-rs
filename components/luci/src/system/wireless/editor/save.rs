@@ -34,7 +34,7 @@ impl<'a> Input<'a> {
     }
     fn get(&self, key: &str) -> Option<&'a str> {
         text(
-            if matches!(key, "band" | "rxldpc" | "htmode") {
+            if matches!(key, "band" | "channel" | "rxldpc" | "htmode") {
                 self.device
             } else {
                 self.net

@@ -108,17 +108,22 @@ pub fn rules_blob(text: &[u8]) -> Option<Vec<u8>> {
 /// The uevent datagram -> variable table: exactly the `KEY=value` segments
 /// the kernel sent. The DEVNAME/DEVICENAME fallback lives in the rule
 /// engine (`jsonscript::run_hotplug_rule`), as `rule_handle_var` does.
-pub fn parse_uevent(buf: &[u8]) -> BTreeMap<String, String> {
+pub fn parse_uevent(buf: &[u8]) -> Option<BTreeMap<String, String>> {
     let mut vars = BTreeMap::new();
     for seg in buf.split(|b| *b == 0) {
         let Ok(s) = std::str::from_utf8(seg) else {
             continue;
         };
         if let Some((k, v)) = s.split_once('=') {
+            // DEVNAME may be nested (e.g. bus/usb/001/002); the published
+            // kernel-to-rules contract excludes parent path components.
+            if k == "DEVNAME" && v.split('/').any(|part| part == "..") {
+                return None;
+            }
             vars.insert(k.to_string(), v.to_string());
         }
     }
-    vars
+    Some(vars)
 }
 
 impl Hotplug {
@@ -341,13 +346,25 @@ impl Hotplug {
         let mut console_request = false;
         let mut events = Vec::new();
         let mut buf = [0u8; 4096];
-        while let Ok((_, n)) =
-            rustix::net::recv(&self.fd, &mut buf[..4095], rustix::net::RecvFlags::DONTWAIT)
-        {
+        use rustix::net::{netlink::SocketAddrNetlink, recvfrom, RecvFlags};
+        while let Ok((copied, n, sender)) = recvfrom(
+            &self.fd,
+            &mut buf[..4095],
+            RecvFlags::DONTWAIT | RecvFlags::TRUNC,
+        ) {
             if n < 1 {
                 break;
             }
-            let vars = parse_uevent(&buf[..n]);
+            if copied != n
+                || sender
+                    .and_then(|peer| SocketAddrNetlink::try_from(peer).ok())
+                    .is_none_or(|peer| peer.pid() != 0)
+            {
+                continue;
+            }
+            let Some(vars) = parse_uevent(&buf[..n]) else {
+                continue;
+            };
             self.run_rules(&vars, now);
             events.push(vars);
         }
@@ -664,7 +681,7 @@ mod tests {
     #[test]
     fn a_uevent_datagram_becomes_exactly_the_kernels_variables() {
         let buf = b"add@/devices/platform/serial8250/tty/ttyS1\0ACTION=add\0DEVPATH=/devices/platform/serial8250/tty/ttyS1\0SUBSYSTEM=tty\0MAJOR=4\0MINOR=65\0";
-        let v = parse_uevent(buf);
+        let v = parse_uevent(buf).unwrap();
         assert_eq!(v.get("ACTION").map(String::as_str), Some("add"));
         assert_eq!(v.get("MAJOR").map(String::as_str), Some("4"));
         // R81 F22: the synthesized names must not leak into an exec's env or
@@ -691,7 +708,7 @@ mod tests {
     #[test]
     fn an_explicit_devname_wins_over_the_fallback() {
         let buf = b"ACTION=add\0DEVPATH=/devices/x/y\0DEVNAME=bus/usb/001/002\0";
-        let v = parse_uevent(buf);
+        let v = parse_uevent(buf).unwrap();
         assert_eq!(
             v.get("DEVNAME").map(String::as_str),
             Some("bus/usb/001/002")

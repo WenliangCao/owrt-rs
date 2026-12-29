@@ -309,6 +309,14 @@ fn enable_dma(d: &Device<'_>) {
         );
         d.wdma_set(MTK_WDMA_GLO_CFG, MTK_WDMA_GLO_CFG_TX_DMA_EN);
     }
+    if WDMA_RING_FIXES_25127 && d.version() == 2 {
+        // Set just the reserved-buffer field before the global DMA enable.
+        let cfg = d.wdma_read(MTK_WDMA_GLO_CFG);
+        d.wdma_write(
+            MTK_WDMA_GLO_CFG,
+            (cfg & !WDMA_V2_RESV_MASK) | field(WDMA_V2_RESV_MASK, 0x80),
+        );
+    }
     d.set(
         MTK_WED_GLO_CFG,
         MTK_WED_GLO_CFG_TX_DMA_EN | MTK_WED_GLO_CFG_RX_DMA_EN,

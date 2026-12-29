@@ -1,0 +1,3 @@
+0382193421a7af42d79adac03f09637568cdbc7b8bba5ef2768db2289f385a36  target/linux/mediatek/Makefile
+6aefd344f07936b0151734ac83fd159f052fae338eb4bbdded29d4459e629f9b  package/kernel/mt76/Makefile
+3b3f133dc439cc15bb29ecff87bf4ccce6e7b7893f5c3f66e629b0c57c5a7679  include/kernel-defaults.mk

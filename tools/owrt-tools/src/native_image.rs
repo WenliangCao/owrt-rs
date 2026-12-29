@@ -1282,8 +1282,10 @@ pub fn prepare(work: &Path, spec: &Value, apk: &Path) -> Result<()> {
         .iter()
         .filter_map(|name| installed[name]["license"].as_str())
         .collect();
-    let mut license = vec!["(MIT OR Apache-2.0)"];
-    license.extend(licenses);
+    // Own components: GPL-2.0-only; httpd links ring, so GPL-2.0-or-later (decision 0113).
+    let own = ["GPL-2.0-only", "GPL-2.0-or-later"];
+    let mut license = own.to_vec();
+    license.extend(licenses.into_iter().filter(|name| !own.contains(name)));
     let info = json!({"name": package_name, "version": version, "arch": spec["architecture"],
                       "description": format!("{count} native Rust OpenWrt control-plane components"),
                       "license": license.join(" AND "), "origin": "owrt-control-plane-rs",

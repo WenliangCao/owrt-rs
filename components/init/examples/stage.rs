@@ -21,11 +21,23 @@ use std::process::{Command, Stdio};
 // START and STOP: different scripts can share all their metadata.
 fn verify(rom: &Path, defaults: &[Hook]) -> io::Result<Vec<catalog::Spec>> {
     let source = include_str!("originals.sha256");
+    // Match both changed originals as a set. Never admit a new script
+    // body merely by filename, or use a 25.12.6 pin on a 25.12.7 root.
+    let release = fs::read_to_string(rom.join("etc/openwrt_release"))?;
+    let overrides = if release
+        .lines()
+        .any(|line| line == "DISTRIB_RELEASE='25.12.7'")
+    {
+        include_str!("originals-25.12.7.sha256")
+    } else {
+        ""
+    };
     let mut files = String::new();
     let mut check = |path: &str| -> io::Result<()> {
         let path = path.trim_start_matches('/');
-        let line = source
+        let line = overrides
             .lines()
+            .chain(source.lines())
             .find(|line| line.get(66..) == Some(path))
             .ok_or_else(|| Error::other("missing source pin"))?;
         if !fs::symlink_metadata(rom.join(path))?.is_file() {

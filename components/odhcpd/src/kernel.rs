@@ -24,6 +24,12 @@ pub struct Changes {
     pub all_routers: bool,
     pub interfaces: Vec<u32>,
     pub address_interfaces: Vec<u32>,
+    /// RTM_NEWLINK with family AF_UNSPEC, after which C sets the interface
+    /// up again (`handle_rtm_link`).
+    pub link_setups: Vec<u32>,
+    /// IPv6 address events, after which C re-reads the link's IPv6
+    /// addresses (`handle_rtm_addr`).
+    pub address6_events: Vec<u32>,
 }
 
 impl Changes {
@@ -63,6 +69,18 @@ impl Kernel {
                                     &mut changes.interfaces
                                 };
                                 if !indices.contains(&index) {
+                                    indices.push(index);
+                                }
+                                let c_event = match message.ty {
+                                    16 if message.payload[0] == 0 => Some(&mut changes.link_setups),
+                                    20 | 21 if message.payload[0] == 10 => {
+                                        Some(&mut changes.address6_events)
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(indices) =
+                                    c_event.filter(|indices| !indices.contains(&index))
+                                {
                                     indices.push(index);
                                 }
                             }

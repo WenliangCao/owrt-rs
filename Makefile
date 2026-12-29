@@ -95,8 +95,15 @@ check-benchmark:
 apk:
 	sh tools/release.sh apk $(VERSION)
 
+ifeq ($(VERSION),25.12.7)
+# Use the actual complete OS source builder. Historical .6 releases below
+# retain their original recipes; an unqualified .7 build never falls back.
+image:
+	bash tools/release/25.12.7/build-product.sh
+else
 image:
 	sh tools/release.sh image $(VERSION)
+endif
 
 # Same as the release-image GitHub workflow, on this machine (x86_64 Linux with rustup):
 ci-image:

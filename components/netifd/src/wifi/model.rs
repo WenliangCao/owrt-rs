@@ -112,6 +112,7 @@ impl Target {
 }
 
 pub(super) struct Device {
+    pub release7: bool,
     pub target: Target,
     pub band: Band,
     pub channel: u16,
@@ -276,6 +277,7 @@ impl Setup {
             }
         };
         let device = Device {
+            release7: schemas.release7,
             target,
             band,
             channel,

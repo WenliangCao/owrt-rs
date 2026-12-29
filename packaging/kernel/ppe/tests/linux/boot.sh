@@ -14,6 +14,7 @@ if [[ -n ${2:-} ]]; then
 else
 case $(sha256sum "$image" | cut -d' ' -f1) in
     286dbbaf16588c22daeaf6dbc8ca02573a1c30fbeb8592e3ba58b865c8726043) echo OpenWrt-25.12.6 ;;
+    1d09340f9311d2b689733c04cb917d8e4934a4ff0dc40f24ed99f4a6e9d30f1a) echo OpenWrt-25.12.7 ;;
     e2d6dc818809a4b5bfc81a1c49df37342e41401c999c4f035d9729592d73ba38) echo owrt-rs-v0.4.1 ;;
     *) echo "wrong image" >&2; exit 1 ;;
 esac
@@ -37,6 +38,9 @@ if [[ ${PPE_SCREEN:-0} == 1 ]]; then
     [[ -z ${2:-} ]] || exit 1
     marker=PPE-LAB-SCREEN-PASS
     q+=(-smp 1 -accel tcg,thread=single -icount shift=0,align=off,sleep=off)
+elif [[ ${PPE_RELEASE7_NORMAL:-0} == 1 ]]; then
+    marker=PPE-LAB-RELEASE7-PASS
+    q+=(-smp 2)
 else
     marker=PPE-LAB-PASS
     q+=(-smp 2)

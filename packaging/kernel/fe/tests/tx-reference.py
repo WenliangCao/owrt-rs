@@ -6,7 +6,11 @@ import pathlib
 import sys
 
 source = pathlib.Path(sys.argv[1]).read_bytes()
-assert hashlib.sha256(source).hexdigest() == "4b1923577c0bb3f2c647b931a0bbb0cad4db49d8649e6dd8df5a4531ef47fbfe"
+if hashlib.sha256(source).hexdigest() not in (
+    "4b1923577c0bb3f2c647b931a0bbb0cad4db49d8649e6dd8df5a4531ef47fbfe",
+    "098b85b0ed332e868dbe641206df3dceb7609f71fdc1fc1ab22cd30de8d44bc6",
+):
+    raise ValueError("unrecognized FE descriptor oracle")
 text = source.decode()
 
 print(r"""

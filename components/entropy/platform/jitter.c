@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT OR Apache-2.0
+/* SPDX-License-Identifier: GPL-2.0-only
  * Fixed, private adapter for the pinned OpenWrt Jitter RNG 3.0.0.
  * No scheduler, logging, injection, file I/O or entropy estimate here.
  */

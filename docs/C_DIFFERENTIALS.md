@@ -24,13 +24,13 @@ sudo python3 tools/c_differential.py --inputs <输入目录> --out <新目录>
 | `fw4` | firewall4 自带的 31 个用例 |
 | `logd` | 环形缓冲、`logread` 的各种过滤、ubus 接口 |
 | `httpd` | 61 个请求：静态文件、CGI、鉴权、ubus 桥接 |
-| `rpcd-core` | `session`、`uci`、`rc` 对象的 283 步 |
+| `rpcd-core` | `session`、`uci`、`rc` 对象的 283 步；已接受的差异见[决策 0033](decisions/0033-recovery-after-partial-publication.md) |
 | `rpcd-plugins` | `rpc-sys`、`network.rrdns`、`iwinfo`、`luci-rpc` 的 77 步 |
 | `rpcd-luci` | 同一系统状态下 `luci-rpc` 的 11 个回复 |
 | `ubusd`、`ubusd-user` | 同一串客户端操作，守护进程分别以 root 和 `ubus` 身份运行 |
 | `reload-config` | 11 个正常场景和 17 个故障场景 |
 | `procd` | 服务管理的全部 ubus 操作；已接受的差异见[决策 0024](decisions/0024-procd-service-list-respawn-fields.md) |
-| `odhcpd` | 79 个 DHCPv6/RA 回复；已接受的差异见[决策 0023](decisions/0023-odhcpd-observable-differences.md) |
+| `odhcpd` | 88 个 DHCPv6/RA 回复；已接受的差异见[决策 0023](decisions/0023-odhcpd-observable-differences.md) |
 | `netifd` | `tools/netifd_suite.sh` 的 34 项，包括真实内核状态 |
 
 `--prove-red` 给每项换上一个故意改错的 Rust 程序，要求它报错。改动对照脚本后要跑一次，否则“全部通过”可能只是什么都没比。

@@ -1,0 +1,6 @@
+release	bundle_bytes	bundle_sha256	unique_certificates	versus_previous	entry_der_sha256
+25.12.6	181603	5a88c31547f4676417351019576c7e8eaf8f724ff21105a9ee586ffa83866c88	121	complete-bundle	-
+25.12.7	178673	acbad743c331359fb1a5093606bc44088b4127b2b0d827cdd2f61fb5db4d3889	118	complete-bundle	-
+25.12.7	-	-	-	removed	125609aa301da0a249b97a8239cb6a34216f44dcac9f3954b14292f2e8c8608f
+25.12.7	-	-	-	removed	86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b
+25.12.7	-	-	-	removed	bc4d809b15189d78db3e1d8cf4f9726a795da1643ca5f1358e1ddb0edc0d7eb3

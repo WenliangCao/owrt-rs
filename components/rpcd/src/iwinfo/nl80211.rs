@@ -916,16 +916,9 @@ fn nl80211_get_ssid_bssid_cb(
         | NL80211_BSS_STATUS_AUTHENTICATED
         | NL80211_BSS_STATUS_IBSS_JOINED => {
             if let Some(ssid) = ssid {
-                let mut ie = ies.data;
-                while ie.len() >= 2 && ie.len() >= ie[1] as usize {
-                    if ie[0] == 0 {
-                        let len = (ie[1] as usize).min(IWINFO_ESSID_MAX_SIZE);
-                        let src = ie.get(2..2 + len).unwrap_or(ie.get(2..).unwrap_or(&[]));
-                        ssid[..src.len()].copy_from_slice(src);
-                        return;
-                    }
-                    let step = (ie[1] as usize + 2).min(ie.len());
-                    ie = &ie[step..];
+                if let Some((_, name)) = scan_elements(ies.data).find(|&(id, _)| id == 0) {
+                    let len = name.len().min(IWINFO_ESSID_MAX_SIZE);
+                    ssid[..len].copy_from_slice(&name[..len]);
                 }
             } else {
                 bssid[0] = 1;
@@ -2141,6 +2134,9 @@ fn ie_at(ie: &[u8], i: usize) -> u8 {
 /// nl80211_get_scanlist_he_operation
 fn nl80211_get_scanlist_he_operation(len: u8, ie: &[u8], e: &mut ScanlistEntry) {
     let mut offset: u8 = 6;
+    if len < offset {
+        return;
+    }
     /* 6 GHz Operation Info not present */
     if ie_at(ie, 2) & 0x02 == 0 {
         return;
@@ -2165,10 +2161,7 @@ fn nl80211_get_scanlist_he_operation(len: u8, ie: &[u8], e: &mut ScanlistEntry) 
 /// nl80211_get_scanlist_eht_operation
 fn nl80211_get_scanlist_eht_operation(len: u8, ie: &[u8], e: &mut ScanlistEntry) {
     /* EHT Operation Info not present */
-    if ie_at(ie, 0) & 0x01 == 0 {
-        return;
-    }
-    if len < 8 {
+    if len < 8 || ie_at(ie, 0) & 0x01 == 0 {
         return;
     }
     e.eht_chan_info.chan_width = ie_at(ie, 5) & 0x07;
@@ -2189,21 +2182,28 @@ fn nl80211_get_scanlist_extension(len: u8, ie: &[u8], e: &mut ScanlistEntry) {
     }
 }
 
+/// Complete information elements in input order. The length excludes the
+/// two-byte header; the associated-BSS and scan-list paths share this rule.
+fn scan_elements(mut bytes: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    std::iter::from_fn(move || {
+        let (&id, tail) = bytes.split_first()?;
+        let (&len, tail) = tail.split_first()?;
+        let (body, remaining) = tail.split_at_checked(usize::from(len))?;
+        bytes = remaining;
+        Some((id, body))
+    })
+}
+
 /// nl80211_get_scanlist_ie: SSID / Mesh ID, RSN, WPA vendor IE, HT / VHT
 /// operation and the HE / EHT extension elements.
-// DEVIATION: the C IE walk (`ielen >= ie[1]`, not `ie[1] + 2`) may read up
-// to two bytes past a truncated last element; element bodies are clamped to
-// the buffer here, so only malformed frames can differ.
 pub fn nl80211_get_scanlist_ie(ies: &[u8], e: &mut ScanlistEntry) {
-    let mut ie = ies;
-    while ie.len() >= 2 && ie.len() >= ie[1] as usize {
-        let ielen = ie[1] as usize;
-        let body = ie.get(2..2 + ielen).unwrap_or(ie.get(2..).unwrap_or(&[]));
-        match ie[0] {
+    for (id, body) in scan_elements(ies) {
+        let ielen = body.len();
+        match id {
             0 | 114 => {
                 /* SSID / Mesh ID */
                 if e.ssid[0] == 0 {
-                    let len = ielen.min(IWINFO_ESSID_MAX_SIZE).min(body.len());
+                    let len = ielen.min(IWINFO_ESSID_MAX_SIZE);
                     e.ssid[..len].copy_from_slice(&body[..len]);
                     e.ssid[len] = 0;
                 }
@@ -2247,12 +2247,10 @@ pub fn nl80211_get_scanlist_ie(ies: &[u8], e: &mut ScanlistEntry) {
             }
             255 => {
                 /* Extension Tag */
-                nl80211_get_scanlist_extension(ie[1], body, e);
+                nl80211_get_scanlist_extension(ielen as u8, body, e);
             }
             _ => {}
         }
-        let step = (ielen + 2).min(ie.len());
-        ie = &ie[step..];
     }
 }
 
@@ -2267,8 +2265,17 @@ const SCAN_BSS_POLICY: &Policy = &[
     (NL80211_BSS_SEEN_MS_AGO, 4),
 ];
 
-/// nl80211_get_scanlist_cb
+// The public libiwinfo scan buffer is 24 KiB; the .7 C ABI stores 76 bytes
+// per scan record (checked against the published header on ARM in CI). Do
+// not base the public result count on private Rust struct field layout.
+const NL_SCAN_LIMIT: usize = IWINFO_BUFSIZE / 76;
+
+/// nl80211_get_scanlist_cb. Return from this *callback*, not the multipart
+/// receive loop: the socket still consumes trailing entries and NLMSG_DONE.
 fn nl80211_get_scanlist_cb(msg: &Nlmsg, sl: &mut Vec<ScanlistEntry>) {
+    if sl.len() >= NL_SCAN_LIMIT {
+        return;
+    }
     let tb = nl80211_parse(msg);
     let Some(bss_attr) = at(&tb, NL80211_ATTR_BSS) else {
         return;
@@ -2322,6 +2329,12 @@ fn nl80211_get_scanlist_cb(msg: &Nlmsg, sl: &mut Vec<ScanlistEntry>) {
         e.crypto.pair_ciphers = (IWINFO_CIPHER_WEP40 | IWINFO_CIPHER_WEP104) as u16;
     }
 
+    if sl.len() == sl.capacity() {
+        let extra = sl.capacity().max(4).min(NL_SCAN_LIMIT - sl.len());
+        if sl.try_reserve_exact(extra).is_err() {
+            return;
+        }
+    }
     sl.push(e);
 }
 
@@ -2771,11 +2784,11 @@ struct Modes {
 
 impl Modes {
     fn he_phy_cap0(&self) -> u16 {
-        u16::from_ne_bytes([self.he_phy_cap[0], self.he_phy_cap[1]])
+        u16::from_le_bytes([self.he_phy_cap[0], self.he_phy_cap[1]])
     }
 
     fn eht_phy_cap0(&self) -> u16 {
-        u16::from_ne_bytes([self.eht_phy_cap[0], self.eht_phy_cap[1]])
+        u16::from_le_bytes([self.eht_phy_cap[0], self.eht_phy_cap[1]])
     }
 }
 
@@ -3220,6 +3233,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dense_normal_bss_dump_preserves_first_records_and_bounds_allocation() {
+        // A legitimate dense multi-AP survey, not a radio or throughput test.
+        fn attr(id: u16, value: &[u8]) -> Vec<u8> {
+            let len = 4 + value.len();
+            let mut out = vec![0; len.next_multiple_of(4)];
+            out[..2].copy_from_slice(&(len as u16).to_ne_bytes());
+            out[2..4].copy_from_slice(&id.to_ne_bytes());
+            out[4..len].copy_from_slice(value);
+            out
+        }
+        let mut rows = Vec::new();
+        for n in 0..400u16 {
+            let [hi, lo] = n.to_be_bytes();
+            let bss = attr(NL80211_BSS_BSSID, &[2, 0, 0, 0, hi, lo]);
+            let mut msg = vec![0u8; 20];
+            msg.extend(attr(NL80211_ATTR_BSS, &bss));
+            let size = msg.len() as u32;
+            msg[..4].copy_from_slice(&size.to_ne_bytes());
+            nl80211_get_scanlist_cb(&Nlmsg { data: &msg }, &mut rows);
+        }
+        assert_eq!(rows.len(), 323);
+        assert!(rows.capacity() <= NL_SCAN_LIMIT);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(u16::from_be_bytes([row.mac[4], row.mac[5]]), i as u16);
+        }
+    }
+
+    #[test]
     fn split_bands_preserve_iwinfo_policy_and_capability_layout() {
         // Encode the Linux wire format independently of the shared builder
         // and field constants. No live family lookup or socket is needed.
@@ -3575,10 +3616,10 @@ wpa=0\n";
         let mut e = ScanlistEntry::default();
         nl80211_get_scanlist_ie(&[0x00, 0x08, b'a', b'b'], &mut e);
         assert_eq!(e.ssid[0], 0);
-        // short by one byte: the C reads past the buffer, the port clamps
+        // The .7 complete-element iterator does not report a partial SSID.
         let mut e = ScanlistEntry::default();
         nl80211_get_scanlist_ie(&[0x00, 0x03, b'a', b'b'], &mut e);
-        assert_eq!(cstr(&e.ssid), b"ab");
+        assert_eq!(cstr(&e.ssid), b"");
     }
 
     #[test]

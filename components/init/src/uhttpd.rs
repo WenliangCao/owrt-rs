@@ -102,6 +102,7 @@ fn instance(
         ("tcp_keepalive", "-A", ""),
         ("error_page", "-E", ""),
         ("max_requests", "-n", "3"),
+        ("max_requests_per_source", "-W", ""),
         ("max_connections", "-N", ""),
     ] {
         arg(&mut argv, flag, get(Some(s), key, default));

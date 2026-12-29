@@ -3,6 +3,7 @@ name = "dnsmasq-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
+license = "GPL-2.0-only"
 
 [package.metadata]
 cargo-fuzz = true

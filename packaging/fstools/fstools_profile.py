@@ -81,7 +81,7 @@ def build(stock, host, release, out, mode):
         legacy = mode in ("fallback", "rollback")
         metadata = copy_payload(stock, files, "fstools", () if legacy else (DSO,))
         if mode != "rollback":
-            metadata["L"] += " AND (MIT OR Apache-2.0)"
+            metadata["L"] += " AND GPL-2.0-only"
             if legacy:
                 (files / BACKUP).mkdir(parents=True)
                 for path in (MOUNT, RESET, *ALIASES):

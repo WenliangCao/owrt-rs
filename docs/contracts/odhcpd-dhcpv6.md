@@ -93,6 +93,13 @@ PD 默认请求 `/62`，先尝试合法 hint，再查找对齐空洞；空间不
 地址、服务接口的路由，metric 1024；释放、过期和前缀撤销时移除相应路由。
 上游改为更小的委派后，可用池按最长的来源前缀重算（`set_border_assignment_size`）。子网号落在
 池外的租约按原长度改分到空位；没有空位就释放，客户端下次 Renew 得到 `NoBinding`。
+可用池只在接口重新设置（启动、重载、AF_UNSPEC 的 RTM_NEWLINK）和 IPv6 地址表变化时重算；
+地址表是否变化，与 C 上次因地址事件读到的列表比较（`netlink.c:197`、`:220`）。前缀只是自然
+过了 preferred 变为 deprecated 不算变化：池和租约保持不变，Renew/Rebind 回原前缀 0/0、
+T1/T2 取租期（1350/2160），新的 Solicit 仍可分到子网号。用 preferred 0 替换地址才算变化。
+Solicit/Request 只有在没分到或接口没有全局地址时才回 `NoAddrsAvail`/`NoPrefixAvail`；
+分到了但前缀全部 deprecated 时回成功、IA 内无地址（`src/dhcpv6-ia.c:1249`）。
+对照用例：`tools/odhcpd_baseline.py --case deprecated`。
 NA 不添加此类路由。依据：`src/dhcpv6-ia.c:289`、`:319`、`:342`、`:1043`、`:1226`，
 `src/dhcpv6-ia.h:28`。
 

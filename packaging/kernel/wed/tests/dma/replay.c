@@ -314,6 +314,10 @@ static int reference(enum task op, int i, bool reset)
 		for (int n = 0; n < 2; n++)
 			if (!d->rx_wdma[n].desc)
 				assert(!mtk_wed_wdma_rx_ring_setup(d, n, 16, false));
+#ifdef MTK_WDMA_GLO_CFG_RESV_BUFF
+		if (mtk_wed_is_v2(d->hw) && !d->rx_ring[0].desc)
+			return mtk_wed_wdma_tx_ring_setup(d, 0, MTK_WED_WDMA_RING_SIZE, !!d->tx_wdma[0].desc);
+#endif
 		return 0;
 	case TX_SETUP: return mtk_wed_tx_ring_setup(d, i, f->window, reset);
 	case RX_SETUP: return mtk_wed_rx_ring_setup(d, i, f->window, reset);
@@ -443,6 +447,9 @@ static void differential(u32 version, bool idle)
 	mtk_wed_free_tx_rings(&a.d);
 	if (version != 1) {
 		mtk_wed_free_rx_rings(&a.d);
+#ifdef MTK_WDMA_GLO_CFG_RESV_BUFF
+		assert(!a.bytes); /* .7 now releases both ring families. */
+#else
 		assert(a.bytes == n * (MTK_WED_RX_RING_SIZE*16 + MTK_WED_WDMA_RING_SIZE*32));
 		if (version == 2 && !idle) {
 			printf("v2 dual-band C DMA bytes remaining at detach %zu\n",a.bytes);
@@ -453,6 +460,7 @@ static void differential(u32 version, bool idle)
 			mtk_wed_free_ring(&a.d,&a.d.rx_ring[i]);
 			mtk_wed_free_ring(&a.d,&a.d.tx_wdma[i]);
 		}
+#endif
 	}
 	assert(!a.bytes && !a.maps && !a.ntokens);
 	f = &b;
@@ -585,12 +593,39 @@ static void cycles(u32 count, u32 tokens)
 	assert(!run(DROP_ALL,0,false) && !x.bytes);
 }
 
+#ifdef MTK_WDMA_GLO_CFG_RESV_BUFF
+/* Single attached band can own RX1 without RX0. The v2 engine still
+ * needs TX WDMA0. Its second start resets the same allocation. */
+static void single_rx1(void)
+{
+	struct fixture a, b;
+	init(&a,2);
+	init(&b,2);
+	b.bank = 1;
+	compare(&a,&b,RX_SETUP,1,false);
+	assert(!a.d.rx_ring[0].desc && !a.d.tx_wdma[0].desc);
+	compare(&a,&b,IDLE,0,false);
+	assert(a.d.tx_wdma[0].desc && b.d.tx_wdma[0].desc);
+	void *storage = b.d.tx_wdma[0].desc;
+	compare(&a,&b,IDLE,0,false);
+	assert(storage == b.d.tx_wdma[0].desc);
+	f = &a;
+	mtk_wed_free_tx_rings(&a.d);
+	mtk_wed_free_rx_rings(&a.d);
+	f = &b;
+	assert(!run(DROP_ALL,0,false) && !a.bytes && !b.bytes);
+}
+#endif
+
 int main(void)
 {
 	for (int v = 1; v <= 3; v++) {
 		differential(v,false);
 		differential(v,true);
 	}
+#ifdef MTK_WDMA_GLO_CFG_RESV_BUFF
+	single_rx1();
+#endif
 	boundaries();
 	cycles(1536,12288);
 	cycles(512,4096);

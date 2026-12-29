@@ -56,8 +56,8 @@ def package(host, root, native, out, *, experiment=False):
         meta = {"name": name, "version": version, "arch": ARCH, "origin": name,
                 "description": "OpenWrt native jail" + (" (offline control)" if experiment
                                                      else " with manual recovery"),
-                "license": "MIT OR Apache-2.0" if experiment else
-                           "GPL-2.0 AND (MIT OR Apache-2.0)",
+                "license": "GPL-2.0-only" if experiment else
+                           "GPL-2.0 AND GPL-2.0-only",
                 "url": "https://github.com/WenliangCao/owrt-rs",
                 "depends": "ubusd" if experiment else f"procd-ujail={VERSION} ubusd busybox"}
         args = [item for k, v in meta.items() for item in ("--info", f"{k}:{v}")]

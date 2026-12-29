@@ -166,7 +166,7 @@ def package_set(host, root, native, out, *, fallback):
         listing.write_text("".join(f"/{path.relative_to(core)}\n" for path in paths))
         listing.chmod(0o644)
         meta = {"P": CORE, "A": "aarch64_cortex-a53", "o": CORE,
-                "T": "OpenWrt entropy applets", "L": "(MIT OR Apache-2.0) AND BSD-3-Clause",
+                "T": "OpenWrt entropy applets", "L": "GPL-2.0-only AND BSD-3-Clause",
                 "U": "https://github.com/WenliangCao/owrt-rs", "D": "busybox"}
         result = [profile.package(root, host, core, out, meta, core_version, profile.EPOCH)]
         for app, version in VERSION.items():

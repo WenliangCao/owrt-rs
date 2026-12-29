@@ -975,6 +975,56 @@ stop:
 	return 0;
 }
 
+/* Ordinary release API qualification on the verified .7 C oracle only.
+ * Four simultaneous learned streams must remain distinct while the bridge
+ * is up, and all must disappear on its single administrative removal. */
+static int release7_normal(void)
+{
+	unsigned int i, seed = 0x79817u;
+	u32 *a, *b;
+	const u64 cookie = 0x7981b;
+
+	stride = 96; /* MT7981, NETSYS v2 */
+	REQUIRE(version == 2);
+	REQUIRE(!c_lab.block() && !rust_lab.block());
+	REQUIRE(!lifecycle(0, START, 0) && !lifecycle(1, START, 0));
+	for (i = 0; i < 192; i++) {
+		serial++;
+		seed = seed * 1664525u + 1013904223u;
+		/* A routed IPv4 rule must learn IPv4; routed IPv6 must learn IPv6. */
+		REQUIRE(!exercise(seed, i % 2, i % 4 < 2 ? 0 : i % 4 == 2 ? 4 : 6,
+				 i & 1, (i / 6) % 4, (i / 24) % 3));
+	}
+	build(0x2933u, 0, false, 0);
+	c_lab.wifi = rust_lab.wifi = -1;
+	c_lab.dsa = rust_lab.dsa = -1;
+	REQUIRE(!both(0, cookie, FLOW_CLS_REPLACE, 0, 0));
+	for (i = 0; i < 4; i++) {
+		learned.ipv4.orig.src_ip++;
+		a = slot(&c_lab, 0, 84 + i);
+		b = slot(&rust_lab, 0, 84 + i);
+		memcpy(a, &learned, stride);
+		memcpy(b, &learned, stride);
+		c_lab.rx(0, skb, 84 + i, 0);
+		rust_lab.rx(0, skb, 84 + i, 0);
+	}
+	for (i = 0; i < 4; i++) {
+		a = slot(&c_lab, 0, 84 + i);
+		b = slot(&rust_lab, 0, 84 + i);
+		REQUIRE(FIELD_GET(MTK_FOE_IB1_STATE, *a) == MTK_FOE_STATE_BIND);
+		REQUIRE(!memcmp(a, b, stride));
+	}
+	REQUIRE(!both(0, cookie, FLOW_CLS_DESTROY, 0, 0));
+	for (i = 0; i < 4; i++) {
+		a = slot(&c_lab, 0, 84 + i);
+		b = slot(&rust_lab, 0, 84 + i);
+		REQUIRE(!(*a & MTK_FOE_IB1_STATE) && !memcmp(a, b, stride));
+	}
+	REQUIRE(!lifecycle(0, STOP, 0) && !lifecycle(1, STOP, 0));
+	pr_info("PPE-LAB release7 flows=192 bridge-streams=4 adjacent-ways=4\n");
+	return 0;
+}
+
 static int run(void)
 {
 	u32 seed = 0x79810012;
@@ -1038,14 +1088,15 @@ static int __init test(void)
 	skb_reset_mac_header(skb);
 	skb_pull(skb, ETH_HLEN);
 	for (version = 1; version <= 3; version++) {
-		if (IS_ENABLED(PPE_SCREEN) && version != 2)
+		if ((IS_ENABLED(PPE_SCREEN) || IS_ENABLED(PPE_RELEASE7_NORMAL)) && version != 2)
 			continue;
 		err = c_lab.init(version);
 		if (err)
 			break;
 		err = rust_lab.init(version);
 		if (!err) {
-			err = IS_ENABLED(PPE_SCREEN) ? screen() : run();
+			err = IS_ENABLED(PPE_RELEASE7_NORMAL) ? release7_normal() :
+			      IS_ENABLED(PPE_SCREEN) ? screen() : run();
 			if (version == 2) {
 				c_lab.usage(0);
 				rust_lab.usage(0);
@@ -1059,7 +1110,9 @@ static int __init test(void)
 	kfree_skb(skb);
 out:
 	kfree(rule);
-	if (!err && IS_ENABLED(PPE_SCREEN))
+	if (!err && IS_ENABLED(PPE_RELEASE7_NORMAL))
+		pr_info("PPE-LAB-RELEASE7-PASS\n");
+	else if (!err && IS_ENABLED(PPE_SCREEN))
 		pr_info("PPE-LAB-SCREEN-PASS\n");
 	else if (!err)
 		pr_info("PPE-LAB-PASS FOE=%u stats=%u debug=%u register_writes=%u rejected=%u stale_unbound_corrected=%u\n",
