@@ -20,6 +20,8 @@ mod graph;
 mod html;
 mod identity;
 // The same decoder which wrote the snapshot, so views can be tested off-page.
+// Formatted by its own crate, whose edition has another style.
+#[rustfmt::skip]
 #[path = "../../../ubus/src/json.rs"]
 #[allow(dead_code, clippy::collapsible_if)]
 mod json;
