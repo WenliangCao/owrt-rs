@@ -111,19 +111,12 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
         fs::set_permissions(defaults, fs::Permissions::from_mode(0o755))?;
     }
     let assets = output.join("www/luci-static/rs");
-    let console = concat!(
-        include_str!("../src/console.css"),
-        "\n",
-        include_str!("../src/dashboard.css"),
-        "\n",
-        include_str!("../src/peers.css")
-    );
     for (name, contents) in [
-        ("console.css", console.as_bytes()),
         (
-            "chassis.css",
-            include_bytes!("../src/chassis.css").as_slice(),
+            "console.css",
+            include_bytes!("../src/console.css").as_slice(),
         ),
+        ("deck.css", include_bytes!("../src/deck.css").as_slice()),
         ("graph.css", include_bytes!("../src/graph.css").as_slice()),
         (
             "instances.css",
@@ -197,7 +190,7 @@ mod tests {
         for file in [
             "auto.css",
             "console.css",
-            "chassis.css",
+            "deck.css",
             "graph.css",
             "instances.css",
             "interfaces.css",

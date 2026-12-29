@@ -343,10 +343,10 @@ fn console_uses_only_authorized_shortcuts_and_keeps_logout_out_of_search() {
                 r#"data-console="network" data-landing="Resolver &amp; &quot;LAN&quot;""#
             )
         );
-        for slot in ["topology", "access", "system"] {
+        for (slot, count) in [("topology", 1), ("access", 1), ("system", 3)] {
             assert_eq!(
                 search.matches(&format!(r#"data-console="{slot}""#)).count(),
-                1
+                count
             );
         }
         assert!(!html.contains(r#"data-console="radio""#));
@@ -448,7 +448,7 @@ fn navigation_keeps_a_shell_for_missing_menus_and_uses_the_first_group_entry() {
         assert!(html.contains(r#"aria-label="Network""#));
         assert!(html.contains(r#"href="/cgi-bin/luci/admin/network/routes""#));
         assert!(!html.contains("/cgi-bin/luci/admin/network/network"));
-        assert!(!html.contains("?view=peers"));
+        assert!(!html.contains("?view=topology"));
     });
 }
 
@@ -472,7 +472,7 @@ fn navigation_marks_only_an_exact_authorized_path_as_current() {
 }
 
 #[test]
-fn peer_shortcuts_require_an_exact_authorized_overview_link() {
+fn console_views_require_an_exact_authorized_overview_link() {
     let entries = menu_entries([
         (
             "admin/status/overview",
@@ -491,12 +491,14 @@ fn peer_shortcuts_require_an_exact_authorized_overview_link() {
     with_page("en", "router", |page| {
         let html = render(page, &menu, "admin/status/overview");
         for expected in [
-            r#"href="/cgi-bin/luci/admin/status/overview?view=peers#topology""#,
-            r#"href="/cgi-bin/luci/admin/status/overview?view=peers#clients""#,
-            r#"data-network-tab="topology""#,
-            r#"data-network-tab="clients""#,
+            r#"href="/cgi-bin/luci/admin/status/overview?view=topology""#,
+            r#"href="/cgi-bin/luci/admin/status/overview?view=clients""#,
+            r#"data-deck-view="hardware""#,
+            r#"data-deck-view="timeline""#,
+            r#"data-deck-tab="radio""#,
+            r#"data-deck-tab="details""#,
         ] {
-            assert!(html.contains(expected), "missing peer shortcut: {expected}");
+            assert!(html.contains(expected), "missing view: {expected}");
         }
     });
 
@@ -518,8 +520,8 @@ fn peer_shortcuts_require_an_exact_authorized_overview_link() {
     with_page("en", "router", |page| {
         let html = render(page, &only_nested, "admin/status/overview/custom");
         assert!(html.contains("Custom overview fixture"));
-        assert!(!html.contains("?view=peers"));
-        assert!(!html.contains("data-network-tab"));
+        assert!(!html.contains("?view=topology"));
+        assert!(!html.contains("data-deck-view"));
     });
 
     let acl = reader_acl();
@@ -542,8 +544,8 @@ fn peer_shortcuts_require_an_exact_authorized_overview_link() {
         let html = render(page, &denied, "admin/status/overview/custom");
         assert!(!html.contains("Overview fixture"));
         assert!(!html.contains("Custom overview fixture"));
-        assert!(!html.contains("?view=peers"));
-        assert!(!html.contains("data-network-tab"));
+        assert!(!html.contains("?view=topology"));
+        assert!(!html.contains("data-deck-view"));
     });
 }
 
@@ -582,7 +584,7 @@ fn navigation_shell_uses_the_selected_language() {
         for expected in [
             r#"aria-label="主导航""#,
             r#"aria-label="搜索""#,
-            r#"aria-label="网络概览""#,
+            r#"aria-label="首页""#,
             ">常用模块<",
         ] {
             assert!(
@@ -596,7 +598,7 @@ fn navigation_shell_uses_the_selected_language() {
         for expected in [
             r#"aria-label="Main navigation""#,
             r#"aria-label="Search""#,
-            r#"aria-label="Network overview""#,
+            r#"aria-label="Home""#,
             ">Common modules<",
         ] {
             assert!(

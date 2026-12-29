@@ -11,6 +11,7 @@ mod changes;
 mod channel;
 #[path = "../../src/system/check.rs"]
 mod check;
+mod deck;
 mod diagnostics;
 mod firewall;
 mod flash;
@@ -18,6 +19,12 @@ mod graph;
 #[path = "../../src/html.rs"]
 mod html;
 mod identity;
+// The same decoder which wrote the snapshot, so views can be tested off-page.
+// Formatted by its own crate, whose edition has another style.
+#[rustfmt::skip]
+#[path = "../../../ubus/src/json.rs"]
+#[allow(dead_code, clippy::collapsible_if)]
+mod json;
 #[path = "../../src/key.rs"]
 mod key;
 mod logs;

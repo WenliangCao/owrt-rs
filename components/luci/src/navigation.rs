@@ -6,7 +6,7 @@ use crate::page::{Page, escape};
 use std::fmt::Write as _;
 
 const MODULES: [(&str, &str); 9] = [
-    ("Network overview", "网络概览"),
+    ("Home", "首页"),
     ("Network", "网络接口"),
     ("Real-time graphs", "实时监控"),
     ("Wireless", "无线与射频"),
@@ -74,6 +74,9 @@ fn icon(i: usize) -> String {
         27 => "M3 12L13 2M6 2h7v7",
         28 => "M3 3.5h10M6 3V1.5h4V3M4 4l.75 10h6.5L12 4M6.5 6v5m3-5v5",
         29 => "M4 4l8 8M4 12l8-8",
+        30 => {
+            "M4.5 4.5h7v7h-7zM6.7 6.7h2.6v2.6H6.7zM6 2v2.5M10 2v2.5M6 11.5V14M10 11.5V14M2 6h2.5M2 10h2.5M11.5 6H14M11.5 10H14"
+        }
         _ => "M2 2h4.5v4.5H2zm7.5 0H14v4.5H9.5zM2 9.5h4.5V14H2zm7.5 0H14V14H9.5z",
     };
     format!(
@@ -155,6 +158,19 @@ impl Page<'_> {
             "admin/system/system" => self.label("System settings", "系统设置"),
             _ => name,
         }
+    }
+
+    fn view_title(&self, view: &str) -> &'static str {
+        let (en, zh) = match view {
+            "topology" => ("Topology", "拓扑图"),
+            "clients" => ("Clients", "网络终端"),
+            "hardware" => ("Ports & hardware", "端口与硬件"),
+            "radio" => ("Radio & channels", "射频与信道"),
+            "timeline" => ("Timeline", "时光机"),
+            "details" => ("Status details", "状态详情"),
+            _ => ("Home", "首页"),
+        };
+        self.label(en, zh)
     }
 
     pub(crate) fn label<'a>(&self, en: &'a str, zh: &'a str) -> &'a str {
@@ -256,37 +272,46 @@ impl Page<'_> {
                 );
             }
             if let Some((url, _)) = items.iter().find(|(u, _)| u == "admin/status/overview") {
-                for (tab, name, drawing) in [
-                    ("topology", self.label("Topology", "网络拓扑"), 12),
-                    ("clients", self.label("Clients", "终端设备"), 13),
+                let url = escape(url);
+                for (view, drawing, phone, slot) in [
+                    ("topology", 12, false, "topology"),
+                    ("clients", 13, true, "access"),
+                    ("hardware", 30, true, "system"),
+                    ("timeline", 4, false, "system"),
                 ] {
-                    let class = if tab == "clients" {
+                    let name = self.view_title(view);
+                    let class = if phone {
                         mobile += 1;
                         "quick"
                     } else {
                         ""
                     };
+                    let drawing = icon(drawing);
                     let _ = write!(
                         rail,
-                        r#"<a href="{ROOT}/{}?view=peers#{tab}" class="{class}" data-network-tab="{tab}" aria-label="{name}">{}<span>{name}</span></a>"#,
-                        escape(url),
-                        icon(drawing)
+                        r#"<a href="{ROOT}/{url}?view={view}" class="{class}" data-deck-view="{view}" aria-label="{name}">{drawing}<span>{name}</span></a>"#
                     );
-                    let slot = if tab == "clients" {
-                        "access"
-                    } else {
-                        "topology"
-                    };
                     let _ = write!(
                         quick,
-                        r#"<a href="{ROOT}/{}?view=peers#{tab}" data-console="{slot}">{}{name}</a>"#,
-                        escape(url),
-                        icon(drawing)
+                        r#"<a href="{ROOT}/{url}?view={view}" data-console="{slot}">{drawing}{name}</a>"#
                     );
+                }
+                if Some(i) == current {
+                    // One document serves every view; the browser shows the tabs
+                    // of the open one.
+                    for view in [
+                        "home", "details", "topology", "clients", "hardware", "radio", "timeline",
+                    ] {
+                        let _ = write!(
+                            tabs,
+                            r#"<a href="{ROOT}/{url}?view={view}" data-deck-tab="{view}">{}</a>"#,
+                            self.view_title(view)
+                        );
+                    }
                 }
             }
             let side = matches!(i, 1 | 5 | 7);
-            if Some(i) == current && (side || items.len() == 1) {
+            if Some(i) == current && i != 0 && (side || items.len() == 1) {
                 let _ = write!(
                     tabs,
                     r#"<a href="{ROOT}/{}" aria-current="page">{label}</a>"#,

@@ -41,7 +41,6 @@ body[data-page] [hidden],body[data-page] .cbi-value.hidden { display:none!import
 body a { color:var(--blue); text-decoration:none }
 body a:hover { color:var(--blue) }
 #maincontent { min-width:0; padding:24px var(--pad); flex:1; overflow-wrap:anywhere }
-#maincontent:has([data-overview]) { padding:0 }
 #sections ~ #maincontent { box-sizing:border-box; width:100%; max-width:1160px; margin-inline:auto }
 body > footer { max-width:100%; padding:16px var(--pad); font-size:11px; overflow-wrap:anywhere; border-color:var(--line) }
 body > footer a { color:inherit }
@@ -216,12 +215,6 @@ body .cbi-value-description { margin:6px 0 0; padding-left:0; background:none; o
 body .cbi-value-description::before { display:none }
 body .cbi-value-description:empty { margin:0 }
 #maincontent :is(.cbi-section,.cbi-map) .fade-in { animation-duration:.12s }
-#maincontent:has([data-network-map]) { padding:0 }
-#maincontent [data-peers] header { position:static; margin:0 0 14px; padding:0; box-shadow:none; background:none; color:var(--ink); z-index:auto }
-#maincontent [data-peers] { --soft:var(--subtle); --blue-soft:var(--selected) }
-#maincontent .hl-peer-search { padding:0; width:auto; text-align:left }
-#maincontent .hl-peer-search input { float:none; height:32px; width:100%; background:var(--subtle) }
-#maincontent [data-peers-panel] { scroll-margin-top:64px }
 body .cbi-section { border-color:var(--line); padding:0; margin:0 0 20px }
 body .cbi-section-node { border-color:var(--line) }
 /* Top-level forms, command groups and rule tables own their panels. */
@@ -344,12 +337,10 @@ body :is(.alert-message,.alert-message.warning,.alert-message.error,.alert-messa
 body .alert-message.warning { --tone:var(--amber) }
 body .alert-message.error { --tone:var(--red) }
 #maincontent>.alert-message.warning:has(.right) { display:flex; flex-wrap:wrap; align-items:center; padding:7px 16px; gap:4px 12px; margin:0 0 12px }
-#maincontent:has([data-overview])>.alert-message.warning { margin:0; border-radius:0; border-width:0 0 1px }
+#maincontent:has([data-deck])>.alert-message.warning { margin:0; border-radius:0; border-width:0 0 1px }
 #maincontent>.alert-message.warning :is(h4,p,.right) { margin:0; font-size:12px; color:inherit }
 #maincontent>.alert-message.warning .right { margin-left:auto }
 #maincontent>.alert-message.warning .right a { font-size:12px; color:var(--amber); border:none; min-height:22px; padding:2px 6px; background:transparent }
-#maincontent .hl-panel-head { position:static; margin:0 0 10px; padding:0; border:0; height:auto; background:none; box-shadow:none; color:var(--ink) }
-#maincontent .hl-rail-block header { position:static; background:none; margin:0 0 6px; padding:0; box-shadow:none; color:var(--ink) }
 #maincontent [data-hide] { background:none; color:var(--muted); cursor:pointer; font-size:11px; font-weight:500; border:0; text-shadow:none }
 #modal_overlay { inset:0; box-sizing:border-box; padding:0 12px }
 #modal_overlay .modal { box-sizing:border-box; color:var(--ink); background:var(--surface); border-radius:16px; padding:20px; margin:8vh auto 24px; border:1px solid var(--line); box-shadow:var(--depth); max-width:100%; min-width:0 }
@@ -525,7 +516,6 @@ body.auth { padding:0; background:var(--mobile) }
   #view .table:has([data-title] textarea) td[data-title]::before { display:block; content:attr(data-title); color:var(--muted); margin:8px 0 4px }
   #view .table:has([data-title] textarea) .cbi-section-actions > div { margin:8px 0; justify-content:flex-end }
   #view .table:has([data-title] textarea) .cbi-section-actions button { flex:none }
-  #maincontent .hl-traffic-card { margin-bottom:16px }
   body :is(.btn,.cbi-button,input.btn,button.btn,a.btn) { white-space:normal; overflow-wrap:anywhere }
   body [data-software] .cbi-progressbar { margin-top:2.9em; flex-basis:100% }
   body [data-software] .cbi-progressbar::before { top:auto; bottom:100%; white-space:normal; font-size:11px; line-height:1.4 }

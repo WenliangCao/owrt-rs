@@ -59,7 +59,7 @@ impl Page<'_> {
         let path = escape(&path.replace('/', "-"));
         let asset = asset_version();
         let extra = if route == "admin/status/overview" {
-            format!(r#"<link rel="stylesheet" href="/luci-static/rs/chassis.css?v={asset}">"#)
+            format!(r#"<link rel="stylesheet" href="/luci-static/rs/deck.css?v={asset}">"#)
         } else if crate::graph::is_graph(route) {
             format!(r#"<link rel="stylesheet" href="/luci-static/rs/graph.css?v={asset}">"#)
         } else if matches!(route, crate::system::wireless::PATH | crate::channel::PATH) {

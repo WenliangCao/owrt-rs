@@ -1,5 +1,7 @@
 # 0129. 概览显示可旋转的 AX3000T
 
+> 部分有效：CSS 3D 实现及其样式、单测已由 [0134](0134-luci-console-views.md) 的 WebGL2 模型取代。型号识别、网口映射和尺寸来源仍有效。
+
 实验分支只使用已获授权的 system.board 和网口快照。板名优先，缺少板名时仅接受明确的型号。其他型号保留通用图。机身网口按 OpenWrt 25.12 的 wan、lan2、lan3、lan4 映射，不以 RPC 返回顺序或网络区名称猜测。缺失 carrier 为未知。网口下的标记是链路可视化，前面指示灯不模拟运行状态。
 
 - [小米规格](https://www.mi.com/global/product/xiaomi-router-ax3000t/specs/)给出 225 × 172 × 208.8 mm。[手册](https://i05.appmifile.com/User-Guide-Upload-mi.com/Instruction-manual/55404-Xiaomi-Router-AX3000T-UserGuide-EU.pdf)和[外观说明](https://www.mi.com/global/support/faq/details/KA-235685/)用于核对天线、指示灯及按键。
