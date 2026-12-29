@@ -157,7 +157,14 @@ pub(super) fn view(
         escape(&session.token)
     );
     if let Some((unit, action)) = editor.effect() {
-        let _ = write!(out, r#" data-service="{unit}" data-effect="{action}""#);
+        let _ = write!(
+            out,
+            r#" data-service="{unit}" data-effect="{action}" data-partial="{}""#,
+            page.label(
+                "File written, but the service action failed. Check the service before retrying.",
+                "文件已写入，但服务操作失败。请检查服务状态后再试。"
+            )
+        );
     }
     for (key, message) in [
         ("dismiss", "Dismiss"),

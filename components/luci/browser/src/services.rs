@@ -76,13 +76,14 @@ impl Operation {
                 if view.get_attribute("data-service").as_deref() == Some("cron") {
                     input.set_default_value(&saved)?;
                 }
-                notice::show(view, &tr(view, "saved"), crate::notice::Kind::Info)?;
-                if !reloaded {
+                if reloaded {
+                    notice::show(view, &tr(view, "saved"), notice::Kind::Info)?;
+                } else {
                     failure(
                         view,
                         &attr(view, "data-service")?,
                         &attr(view, "data-effect")?,
-                        &tr(view, "command"),
+                        &tr(view, "partial"),
                     )?;
                 }
             }
@@ -118,7 +119,7 @@ impl Operation {
             Self::Save(_) => notice::show(
                 view,
                 &tr(view, "error").replacen("%s", &reason, 1),
-                crate::notice::Kind::Plain,
+                notice::Kind::Danger,
             ),
             Self::Act { name, action } => failure(view, name, action, &reason),
         }
@@ -133,7 +134,7 @@ fn failure(view: &Element, name: &str, action: &str, reason: &str) -> Result<(),
         message.push_str(value);
         message.push_str(part);
     }
-    notice::show(view, &message, crate::notice::Kind::Plain)
+    notice::show(view, &message, notice::Kind::Danger)
 }
 
 fn submit(
@@ -194,7 +195,7 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
             && !button.has_attribute("disabled")
             && submit(&owner, &button, &path, None).is_err()
         {
-            let _ = notice::show(&owner, &tr(&owner, "command"), crate::notice::Kind::Plain);
+            let _ = notice::show(&owner, &tr(&owner, "command"), notice::Kind::Danger);
         }
     })
 }
