@@ -11,6 +11,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use owrt_uci::model::{Opt, OptionValue, Package, Section};
 
 pub mod rule;
+pub mod vlan;
 
 /// A configuration problem, named by the section it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +31,7 @@ impl std::error::Error for ConfigError {}
 /// Section types netifd knows but this build does not implement. Naming them
 /// separately keeps the error specific ("bonding is not supported") rather
 /// than "unknown section".
-const OUT_OF_SCOPE: &[&str] = &["switch", "switch_vlan", "switch_port", "bridge-vlan"];
+const OUT_OF_SCOPE: &[&str] = &["switch", "switch_vlan", "switch_port"];
 
 /// One `config route` / `config route6` section (`config_parse_route` →
 /// `interface_ip_add_route(NULL, ...)`): it lands in the named interface's
@@ -57,6 +58,8 @@ pub struct DeviceConfig {
     /// `bridge`, `8021q`, … `None` means "settings for an existing device".
     pub kind: Option<String>,
     pub ports: Vec<String>,
+    /// VID order, independent of the position of the device section in UCI.
+    pub vlans: BTreeMap<u16, vlan::Vlan>,
     pub macaddr: Option<[u8; 6]>,
     pub mtu: Option<u32>,
     pub mtu6: Option<u32>,
@@ -186,8 +189,7 @@ pub struct Config {
     /// and neither does this build any more: refusing every later reload over
     /// one `config rule` was R81 F14.
     pub warnings: Vec<ConfigError>,
-    /// Reserved for a problem that makes the whole document unusable; nothing
-    /// the parser sees today is one.
+    /// Unsafe to replace the running configuration, e.g. ambiguous VLAN membership.
     pub errors: Vec<ConfigError>,
 }
 
@@ -373,6 +375,7 @@ pub fn parse(pkg: &Package) -> Config {
         match s.ty.as_str() {
             "globals" => parse_globals(s, &mut c, &where_),
             "device" => parse_device(s, &mut c, &where_),
+            "bridge-vlan" => continue, // resolve against the complete list of bridges below
             "interface" => parse_interface(s, &mut c, &where_),
             "route" => parse_route(s, false, &mut c, &where_),
             "route6" => parse_route(s, true, &mut c, &where_),
@@ -401,6 +404,7 @@ pub fn parse(pkg: &Package) -> Config {
             }),
         }
     }
+    vlan::attach(pkg, &mut c);
     c
 }
 
@@ -927,6 +931,7 @@ mod tests {
         let mut ctx = owrt_uci::context::Context::new();
         ctx.confdir = dir.to_string_lossy().into_owned();
         let idx = owrt_uci::file::load(&mut ctx, "network").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
         ctx.root[idx].clone()
     }
 
@@ -943,6 +948,38 @@ mod tests {
         assert_eq!(d.kind.as_deref(), Some("bridge"));
         assert_eq!(d.ports, vec!["lan2", "lan3"]);
         assert_eq!(d.macaddr, Some([0x02, 0x00, 0x00, 0x00, 0x00, 0x01]));
+    }
+
+    #[test]
+    fn vlan_sections_are_independent_of_device_order_and_keep_explicit_flags() {
+        let c = parse(&pkg("config bridge-vlan\n option device br-a\n option vlan 42\n list ports 'p0:t*'\n list ports 'p1'\n\
+             config device\n option name br-a\n option type bridge\n list ports 'p0'\n option vlan_filtering '0'\n\
+             config bridge-vlan\n option device br-a\n option vlan 7\n option local '0'\n option ports 'p0:u p1:t'\n"));
+        assert!(c.errors.is_empty() && c.warnings.is_empty());
+        let bridge = &c.devices[0];
+        assert_eq!(bridge.ports, ["p0", "p1"]);
+        assert_eq!(bridge.vlan_filtering, Some(false));
+        assert!(!bridge.vlans[&7].local);
+        assert!(bridge.vlans[&42].local);
+        assert!(bridge.vlans[&42].ports[0].primary);
+        assert!(bridge.vlans[&42].ports[0].tagged);
+        assert!(!bridge.vlans[&7].ports[0].tagged);
+    }
+
+    #[test]
+    fn invalid_vlan_rows_do_not_flatten_a_filtered_bridge() {
+        for invalid in [
+            "option vlan '0'",
+            "option vlan '4096'",
+            "option vlan '22'\n list ports 'br-a:t'",
+            "option vlan '22'\n list ports 'eth0:bad'",
+            "option vlan '22'\n list ports '../x'",
+        ] {
+            let c = parse(&pkg(&format!("config device\n option name br-a\n option type bridge\nconfig bridge-vlan\n option device br-a\n {invalid}\n")));
+            assert_eq!(c.errors.len(), 1);
+            assert!(c.devices[0].vlans.is_empty());
+            assert_eq!(c.devices[0].vlan_filtering, Some(true));
+        }
     }
 
     #[test]

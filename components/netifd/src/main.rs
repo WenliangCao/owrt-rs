@@ -14,6 +14,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
+mod bridge_vlan;
 mod clock;
 mod config;
 mod device;
@@ -723,7 +724,7 @@ impl Netifd {
                 self.present.push(name);
             }
         }
-        self.create_devices();
+        let devices = self.create_devices();
         self.build_prefixes();
         if first {
             self.setup_interfaces();
@@ -737,7 +738,7 @@ impl Netifd {
             self.wireless_reload();
             self.free_unused_devices();
         }
-        self.sync_rules()
+        devices.and(self.sync_rules())
     }
 
     /// `vlist_update` over the interface tree: a section that is gone is
@@ -1656,7 +1657,8 @@ impl Netifd {
     /// Create the devices the config declares. Only bridges are created; a
     /// `config device` with no type only carries settings for a device the
     /// kernel already provides.
-    fn create_devices(&mut self) {
+    fn create_devices(&mut self) -> Result<(), String> {
+        let mut result = Ok(());
         for dc in self.cfg.devices.clone() {
             if dc.kind.as_deref() != Some("bridge") {
                 continue;
@@ -1669,9 +1671,7 @@ impl Netifd {
                 brcfg.igmp_snoop = v;
                 brcfg.multicast_querier = v;
             }
-            if let Some(v) = dc.vlan_filtering {
-                brcfg.vlan_filtering = v;
-            }
+            brcfg.vlan_filtering = dc.vlan_filtering.unwrap_or_default();
             if let Some(v) = dc.priority {
                 brcfg.priority = v;
             }
@@ -1689,10 +1689,17 @@ impl Netifd {
                 brcfg.bridge_empty = v;
             }
 
+            let old_vlans = self
+                .devices
+                .get(&dc.name)
+                .and_then(|d| d.bridge.as_ref())
+                .map(|b| b.vlans.clone())
+                .unwrap_or_default();
             let existing = self.sys.if_index(&dc.name).unwrap_or(0);
             if existing == 0 {
                 if let Err(e) = self.sys.bridge_addbr(&dc.name, &brcfg) {
                     logging::log!(Warning, "cannot create bridge {}: {e}", dc.name);
+                    result = Err(format!("cannot create bridge {}: {e}", dc.name));
                     continue;
                 }
             } else if self
@@ -1706,6 +1713,7 @@ impl Netifd {
                 // Update the existing bridge without replacing its members.
                 if let Err(e) = self.sys.bridge_set_options(&dc.name, &brcfg) {
                     logging::log!(Warning, "cannot update bridge {}: {e}", dc.name);
+                    result = Err(format!("cannot update bridge {}: {e}", dc.name));
                     continue;
                 }
             }
@@ -1713,6 +1721,7 @@ impl Netifd {
                 Ok(i) if i != 0 => i,
                 _ => {
                     logging::log!(Warning, "bridge {} did not appear", dc.name);
+                    result = Err(format!("bridge {} did not appear", dc.name));
                     continue;
                 }
             };
@@ -1736,6 +1745,7 @@ impl Netifd {
                         self.apply_device_settings(port, pi);
                         if let Err(e) = self.sys.bridge_setmaster(pi, br) {
                             logging::log!(Warning, "cannot add {port} to {}: {e}", dc.name);
+                            result = Err(format!("cannot add {port} to {}: {e}", dc.name));
                             continue;
                         }
                         // a bridge member has to be up for the bridge to
@@ -1764,12 +1774,19 @@ impl Netifd {
                 }
             }
 
+            if !old_vlans.is_empty() || !dc.vlans.is_empty() {
+                if let Err(e) = bridge_vlan::apply(&mut self.sys, &dc, br, &members, &old_vlans) {
+                    logging::log!(Warning, "cannot update VLANs on {}: {e}", dc.name);
+                    result = Err(format!("cannot update VLANs on {}: {e}", dc.name));
+                }
+            }
             self.rescan_devices();
             if let Some(d) = self.devices.get_mut(&dc.name) {
                 d.type_name = "bridge".to_string();
                 d.bridge = Some(device::BridgeState {
                     members,
                     config: brcfg,
+                    vlans: dc.vlans,
                     stp_proto: None,
                 });
             }
@@ -1790,6 +1807,7 @@ impl Netifd {
             self.apply_device_settings(&dc.name, idx);
         }
         self.rescan_devices();
+        result
     }
 
     /// `system_if_apply_settings` for a plain `config device` section: MAC,
@@ -3786,6 +3804,17 @@ impl Netifd {
         // the record, so check the claim itself for a recorded member
         if !recorded || !self.claims.iter().any(|(n, _)| n == port) {
             self.device_claim(port);
+        }
+        if let Some(dc) = self
+            .cfg
+            .devices
+            .iter()
+            .find(|d| d.name == br && !d.vlans.is_empty())
+        {
+            if let Err(e) = bridge_vlan::attach(&mut self.sys.nl, pi, port, &dc.vlans) {
+                logging::log!(Warning, "cannot set VLANs on {port} in {br}: {e}");
+                return;
+            }
         }
         if recorded && enslaved {
             return;
@@ -6287,7 +6316,7 @@ impl Netifd {
             self.prepared_bridges.push(dev.clone());
         }
         if self.sys.if_index(&dev).unwrap_or(0) == 0 {
-            self.create_devices();
+            self.create_devices().ok()?;
         }
         if self.sys.if_index(&dev).unwrap_or(0) == 0 {
             return None;

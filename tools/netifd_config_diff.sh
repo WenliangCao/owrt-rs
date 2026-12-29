@@ -293,6 +293,28 @@ for type in local '' local blackhole ''; do
 done
 uci delete network.r3; reload; kernel veth2
 
+say 'bridge: tagged, primary, local and removal'
+vlans() {
+	reload
+	ubus call network.device status '{"name":"br-x"}' | jsonfilter -e '@["bridge-vlans"][*].id' -e '@["bridge-vlans"][*].local' -e '@["bridge-vlans"][*].ports[*]' || :
+}
+uci set network.v76=bridge-vlan
+uci set network.v76.device=br-x
+uci set network.v76.vlan=76
+uci add_list network.v76.ports=veth16:t
+uci set network.v79=bridge-vlan
+uci set network.v79.device=br-x
+uci set network.v79.vlan=79
+uci set network.v79.local=0
+uci add_list network.v79.ports='veth16:u*'
+vlans
+uci set network.v79.local=1
+uci set network.v79.ports=veth16:t
+uci set network.v76.ports='veth16:u*'
+vlans
+uci delete network.v79; vlans
+uci delete network.v76; vlans
+
 say 'alias: the interface below goes down and comes back'; status over; kernel veth0
 ubus call network.interface.wired down; sleep 2; status over; kernel veth0
 ubus call network.interface.wired up; sleep 2; status over; kernel veth0

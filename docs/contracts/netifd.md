@@ -197,10 +197,12 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   网络改用别的网桥，或从网桥换到普通设备时，即使无线配置没变也重跑一次。
   每次 reload 都会让停着的 radio 重新尝试，包括已经放弃的（`retry_setup_failed`）。
 
+实验分支支持显式网桥的静态 bridge-vlan 成员及主 VLAN，限制见 [0128](../decisions/0128-netifd-bridge-vlan.md)。发布预检仍拒绝这类配置。
+
 ### 不支持的配置
 
 以下内容会被跳过，或者等一个没人创建的设备，日志里有 warning：
-`switch*`、`bridge-vlan`、`alias` 段；`bridge` 以外的 device type；
+`switch*`、`alias` 段；`bridge` 以外的 device type；
 带点的 VLAN 设备名（`eth0.10`、`br-lan.5`，含网桥成员）；作网桥成员的 `@wan` 别名；
 没有 `proto` 的接口段；接口段里的 `type 'bridge'`；由协议上报 `tunnel` 创建的隧道（6in4、ipip6、gre、vxlan 等）。
 

@@ -328,7 +328,12 @@ impl Netlink {
 
     /// A dump: every multipart message until `NLMSG_DONE`.
     pub fn dump(&mut self, ty: u16, hdr: &[u8]) -> io::Result<Vec<Msg>> {
-        let seq = self.send_msg(ty, NLM_F_REQUEST | NLM_F_DUMP, hdr, &[])?;
+        self.dump_with(ty, hdr, &[])
+    }
+
+    /// Some link data, e.g. bridge VLAN membership, requires IFLA_EXT_MASK.
+    pub fn dump_with(&mut self, ty: u16, hdr: &[u8], attrs: &[u8]) -> io::Result<Vec<Msg>> {
+        let seq = self.send_msg(ty, NLM_F_REQUEST | NLM_F_DUMP, hdr, attrs)?;
         let mut out = Vec::new();
         let mut interrupted = false;
         self.reply.clear();
