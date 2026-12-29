@@ -35,6 +35,15 @@ pub fn bytes(count: f64) -> String {
     format!("{value} {unit}")
 }
 
+/// A number for a narrow cell: exact while it fits, then `1.01M`.
+pub fn tally(value: f64) -> String {
+    if value < 100_000. {
+        count(value)
+    } else {
+        short(value)
+    }
+}
+
 pub fn count(value: f64) -> String {
     let digits = format!("{value:.0}");
     let mut out = String::new();
@@ -262,6 +271,8 @@ mod tests {
         assert_eq!(bytes(1536.), "1.50 KB");
         assert_eq!(count(15360.), "15,360");
         assert_eq!(count(518.), "518");
+        assert_eq!(tally(12.), "12");
+        assert_eq!(tally(1_005_600.), "1.01M");
     }
 
     #[test]

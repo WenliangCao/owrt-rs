@@ -7,6 +7,7 @@
 mod events;
 mod kernel;
 mod latency;
+mod octets;
 
 use super::{
     Call, Json, Network, Page, Session, config, escape, fetch, field, leases, members, num, ports,
@@ -44,12 +45,13 @@ fn list<'a>(items: impl IntoIterator<Item = &'a str>) -> Json {
 }
 
 /// Counters and link state of one device, in the order the browser expects.
-fn device(data: &Json) -> Json {
+/// Hardware byte counters replace those of the network stack where they exist.
+fn device(data: &Json, counted: Option<(i64, i64)>) -> Json {
     let stats = data.get("stats").unwrap_or(&Json::Null);
     let link = data.get("link").unwrap_or(&Json::Null);
     Json::Array(vec![
-        copy(stats, "rx_bytes"),
-        copy(stats, "tx_bytes"),
+        counted.map_or_else(|| copy(stats, "rx_bytes"), |(rx, _)| Json::Int(rx)),
+        counted.map_or_else(|| copy(stats, "tx_bytes"), |(_, tx)| Json::Int(tx)),
         copy(stats, "rx_errors"),
         copy(stats, "tx_errors"),
         copy(stats, "rx_dropped"),
@@ -87,10 +89,14 @@ fn station(dev: &str, row: &Json) -> Json {
     ])
 }
 
-fn stations(bus: &mut impl Call, s: &Session) -> Json {
-    let devices = fetch(bus, s, "iwinfo", "devices");
+/// `iwinfo devices` would name the radios, but no stock ACL grants it.
+fn stations<'a>(
+    bus: &mut impl Call,
+    s: &Session,
+    radios: impl IntoIterator<Item = &'a str>,
+) -> Json {
     let mut out = Vec::new();
-    for dev in strings(&devices, "devices") {
+    for dev in radios {
         let reply = s
             .invoke(bus, "iwinfo", "assoclist", [("device", string(dev))])
             .unwrap_or(Json::Null);
@@ -259,10 +265,17 @@ fn snapshot(bus: &mut impl Call, s: &Session, board: &Json, complete: bool) -> J
     } else {
         Network::devices_only(bus, s)
     };
+    let radios = net
+        .physical_names()
+        .filter(|name| net.device(name).get("wireless") == Some(&Json::Bool(true)));
+    let mut hardware = octets::Counters::open().ok();
     let devices = net
         .physical_names()
         .filter(|name| *name != "lo")
-        .map(|name| (name.to_owned(), device(net.device(name))))
+        .map(|name| {
+            let counted = hardware.as_mut().and_then(|h| h.read(name));
+            (name.to_owned(), device(net.device(name), counted))
+        })
         .collect();
     let mut out: Vec<(String, Json)> = [
         ("time", copy(&info, "localtime")),
@@ -272,7 +285,7 @@ fn snapshot(bus: &mut impl Call, s: &Session, board: &Json, complete: bool) -> J
         ("root", copy(&info, "root")),
         ("tmp", copy(&info, "tmp")),
         ("devices", Json::Object(devices)),
-        ("stations", stations(bus, s)),
+        ("stations", stations(bus, s, radios)),
     ]
     .map(|(key, value)| (key.to_owned(), value))
     .into();
@@ -375,7 +388,6 @@ mod tests {
                     r#"{"radio1":{"up":true,"config":{"band":"5g","htmode":"HE80"},"interfaces":[{"ifname":"phy1-ap0","config":{"mode":"ap","ssid":"home","key":"private-key","encryption":"sae"},"iwinfo":{"channel":48,"noise":-92}}]}}"#,
                 )
                 .unwrap(),
-                ("iwinfo", "devices") => parse(r#"{"devices":["phy1-ap0"]}"#).unwrap(),
                 ("iwinfo", "assoclist") => parse(
                     r#"{"results":[{"mac":"AA:BB:CC:00:00:01","signal":-46,"connected_time":9,"rx":{"bytes":10,"rate":6000,"he":true},"tx":{"bytes":20,"rate":1200900,"mhz":80,"nss":2}}]}"#,
                 )
@@ -402,7 +414,7 @@ mod tests {
 
     #[test]
     fn stations_keep_their_radio_and_both_directions() {
-        let list = stations(&mut Radios, &session());
+        let list = stations(&mut Radios, &session(), ["phy1-ap0"]);
         let one = &list.as_array().unwrap()[0];
         assert_eq!(field(one, "mac"), "aa:bb:cc:00:00:01");
         assert_eq!(field(one, "dev"), "phy1-ap0");

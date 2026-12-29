@@ -122,8 +122,8 @@ fn table(scene: &Scene<'_>, ports: &[Port], open: Option<&Port>) -> String {
                 NONE.to_owned()
             },
             if faults > 0. { "dk-q fair" } else { "dk-dim" },
-            draw::count(faults),
-            draw::count(port.counters.dropped),
+            draw::tally(faults),
+            draw::tally(port.counters.dropped),
             name = escape(&port.name),
         );
     }
