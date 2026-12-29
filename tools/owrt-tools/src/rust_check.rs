@@ -397,6 +397,14 @@ fn verify_suite(name: &str, step: &str, log: &Path) -> Result<()> {
             "missing odhcp6c external reference test: {step}"
         );
     }
+    if name == "components-luci" && matches!(step, "test-default" | "test-all-features") {
+        // An exporter, not a comparison: tools/luci-homelab/graph_lab.py needs
+        // LUCI_GRAPH_LAB to name the directory that receives its pages.
+        ensure!(
+            ignored.remove("graph::tests::export_browser_cases"),
+            "missing luci graph page exporter: {step}"
+        );
+    }
     if !matches!(name, "components-dnsmasq" | "components-odhcpd") {
         for case in ignored {
             ensure!(
