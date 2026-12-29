@@ -477,7 +477,10 @@ def capture(port: int, routes: list[str], profiles: list[str] | None = None) -> 
     pages = {}
     menu_routes = set(menu.get("visible_routes", []))
     for route in routes:
-        status, location, body = client.request("GET", f"/cgi-bin/luci/{route}")
+        # The console draws the overview in the browser. Its server-rendered
+        # counterpart to the original page is the details view.
+        view = "?view=details" if route == "admin/status/overview" else ""
+        status, location, body = client.request("GET", f"/cgi-bin/luci/{route}{view}")
         parsed = parse_page(body, page_ids)
         pages[route] = {
             "status": status,
