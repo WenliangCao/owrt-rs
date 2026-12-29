@@ -2,6 +2,7 @@
 
 用 Rust 替换 OpenWrt 的控制面程序，并针对 MT7981B 优化驱动和数据通路。当前正式版为
 [v0.6.0](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.6.0)，基于 **OpenWrt 25.12.6**。
+预览版为 [v0.7.0-preview.1](docs/releases/v0.7.0-preview.1.md)（OpenWrt 25.12.7、新 LuCI 界面），尚未刷过真机。
 
 适用设备：原厂 bootloader、AN8855 硬件版本的 Xiaomi Mi Router AX3000T。
 包含 procd、ubusd、netifd、rpcd、logd、httpd、fw4、uci、reload_config、dnsmasq、odhcpd 共 11 个 Rust 组件，
@@ -9,7 +10,7 @@
 
 | 想知道 | 看这里 |
 |---|---|
-| 尚未发布的 25.12.7 迁移：源码差分、构建入口、验证和限制 | [候选版验收账本](docs/releases/openwrt-25.12.7-audit.md) |
+| 25.12.7 迁移：源码差分、构建入口、验证和限制 | [候选版验收账本](docs/releases/openwrt-25.12.7-audit.md) |
 | 各组件现状、历史缺陷、验证手段 | [组件现状](docs/COMPONENTS.md) |
 | PR 门禁、实验与覆盖缺口 | [CI 验证账本](docs/CI.md) |
 | 构建、发布、升级 | [发布与维护](docs/RELEASE.md) |
@@ -23,6 +24,11 @@ netifd 不支持 VLAN、策略路由和隧道。保留配置刷机前请先
 [检查网络配置](docs/contracts/netifd.md#不支持的配置)。
 
 以下按时间倒序记录，日期统一使用 Europe/Berlin。链接指向当时的报告与发布记录。
+
+## 2026-12-29
+
+- 发布预览版 [v0.7.0-preview.1](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.7.0-preview.1)：新 LuCI 界面，升级到 OpenWrt 25.12.7。
+  通过 CI 和虚拟机验证，未刷真机。[版本说明](docs/releases/v0.7.0-preview.1.md)
 
 ## 2026-12-13
 
