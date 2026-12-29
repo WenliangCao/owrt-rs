@@ -24,6 +24,7 @@ mod ip;
 mod logging;
 mod netdev_types;
 mod netlink;
+mod policy;
 mod process;
 mod proto;
 mod proto_routes;
@@ -431,6 +432,7 @@ struct LinkSnapshot {
 
 struct Netifd {
     cfg: Config,
+    policy_rules: policy::Installed,
     devices: Devices,
     interfaces: Vec<Interface>,
     prefixes: Vec<ip::DevicePrefix>,
@@ -540,6 +542,7 @@ impl Netifd {
         let objects = ubus::Objects::register(&mut conn)?;
         Ok(Self {
             cfg: Config::default(),
+            policy_rules: policy::Installed::default(),
             devices: Devices::new(),
             interfaces: Vec::new(),
             prefixes: Vec::new(),
@@ -734,7 +737,7 @@ impl Netifd {
             self.wireless_reload();
             self.free_unused_devices();
         }
-        Ok(())
+        self.sync_rules()
     }
 
     /// `vlist_update` over the interface tree: a section that is gone is
@@ -4749,6 +4752,10 @@ impl Netifd {
     /// `interface_queue_event`: the broadcast and the notification go out
     /// every time; whether hotplug.d runs is decided by the queue.
     fn emit_event(&mut self, name: &str, ev: Event) {
+        if self.cfg.rules.iter().any(|rule| rule.depends_on(name)) {
+            // No request to reply to on a link event. sync_rules logs errors.
+            let _ = self.sync_rules();
+        }
         let up = matches!(ev, Event::Up);
         if matches!(ev, Event::Up | Event::Down) {
             if let Err(e) = ubus::interface_event(&mut self.conn, name, up) {

@@ -94,7 +94,6 @@ pub fn attr_u32(attrs: &[(u16, &[u8])], ty: u16) -> Option<u32> {
         .map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]))
 }
 
-#[cfg(test)]
 pub fn attr_u8(attrs: &[(u16, &[u8])], ty: u16) -> Option<u8> {
     attr(attrs, ty).filter(|v| !v.is_empty()).map(|v| v[0])
 }

@@ -175,7 +175,9 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   该项；无效静态地址使所属接口 SETUP 失败，均不阻断其他接口的 reload。
   `config route`/`route6` 现在实现（target/netmask/gateway/metric/mtu/table/type/
   onlink/source/proto/disabled；无 `interface` → loopback + NODEV），进 `config_ip`，接口 UP 时装入内核、
-  DOWN 时撤下；`valid` 不承载（**有意偏离**，本机无此用法）；`rule`/`rule6` 仍跳过（warning）。
+  DOWN 时撤下；`valid` 不承载（**有意偏离**，本机无此用法）。
+  实验分支按[决策 0126](../decisions/0126-netifd-policy.md)处理 `rule` 和 `rule6`。
+  配置优先级相同时保留节顺序，依赖逻辑接口的规则跟随三层设备上下线。
   没有 `proto` 的接口段仍跳过（C 会用 no_proto 建对象——**有意偏离**，本机无此用法）。
 - **静态路由的 reload** 逐条比较：键与下一跳、mtu、type、proto 都没变、上次也装成功的不动；键没变的先撤后装，
   键变了的先装新的再撤旧的。新路由已经在内核里顶掉旧的（目的、来源、metric 和实际所在的表都相同）时不再撤（**有意偏离**，见[决策 0027](../decisions/0027-changed-route-is-not-deleted.md)）。
@@ -198,7 +200,7 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
 ### 不支持的配置
 
 以下内容会被跳过，或者等一个没人创建的设备，日志里有 warning：
-`rule`/`rule6`、`switch*`、`bridge-vlan`、`alias` 段；`bridge` 以外的 device type；
+`switch*`、`bridge-vlan`、`alias` 段；`bridge` 以外的 device type；
 带点的 VLAN 设备名（`eth0.10`、`br-lan.5`，含网桥成员）；作网桥成员的 `@wan` 别名；
 没有 `proto` 的接口段；接口段里的 `type 'bridge'`；由协议上报 `tunnel` 创建的隧道（6in4、ipip6、gre、vxlan 等）。
 
@@ -210,6 +212,7 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
 ssh root@192.168.1.1 "uci show network && echo '# changes' && uci changes network && echo '# end'" | sh tools/check_network_config.sh
 ```
 
+发布镜像的升级预检继续拦截未经实机验证的 `rule` 和 `rule6`。
 它只看配置文件。`dhcp`、`dhcpv6` 在运行时按上游下发的选项建隧道接口（6rd、DS-Lite、MAP），配置里看不到；
 镜像里没有这些协议的脚本，所以本镜像上不会出现。以后镜像加入这类软件包时，要同时核对 `ubus call network.interface dump`。
 

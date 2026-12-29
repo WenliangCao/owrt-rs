@@ -15,6 +15,7 @@
 #             interface below them, and the one ppp6-up creates itself
 #   wireless  when a reload, ifdown or ifup runs a radio's handler, and with
 #             which interfaces; a network that leaves its bridge
+#   policy    IPv4 and IPv6 rules, changes, repeated reload and L3 ownership
 #
 # Two deliberate differences are asserted on the Rust side alone: a radio put
 # back while it is being torn down starts again (decision 0026), and a route
@@ -409,6 +410,40 @@ ip link add sta-late type dummy; ip link set sta-late up; sleep 2
 status air; reload; status air
 ip link del sta-late; sleep 2
 ubus call network.interface.air status | jsonfilter -e '@.up' -e '@.available'
+say 'policy: both families, disabled, duplicate priorities and late interface'
+rules() { ip -4 rule show; ip -6 rule show; }
+uci batch <<'P'
+set network.rp=rule
+set network.rp.src=192.0.2.0/24
+set network.rp.lookup=1001
+set network.rp.in=wired
+set network.rp.mark=0x2a/0xff
+set network.rp.ipproto=6
+set network.rp.sport=1000-1002
+set network.rp.dport=443
+set network.rp.uidrange=1-65534
+set network.rp.suppress_prefixlength=10
+set network.ignored=rule
+set network.ignored.disabled=1
+set network.ignored.dest=198.19.70.6/32
+set network.ignored.lookup=1001
+set network.reject=rule
+set network.reject.dest=198.19.70.5/32
+set network.reject.action=blackhole
+set network.same=rule
+set network.same.priority=2
+set network.same.dest=198.19.70.4/32
+set network.same.lookup=200
+set network.rp6=rule6
+set network.rp6.dest=2001:db8:ac::/64
+set network.rp6.lookup=155
+set network.rp6.out=wired
+P
+reload; rules; reload; rules
+ubus call network.interface.wired down; sleep 1; rules
+ubus call network.interface.wired up; sleep 1; rules
+uci delete network.same; uci set network.rp.lookup=201; reload; rules
+uci delete network.reject; uci delete network.rp; uci delete network.rp6; reload; rules
 exit 0
 R
 	"$NETIFD_TEST_NS_EXEC" /bin/sh -eu -c '
@@ -443,6 +478,9 @@ fail=0
 run_side c
 check_reference < "$out/c.txt" || { tail -20 "$out/c.txt"; exit 2; }
 [ "$(grep -c '^192\.0\.2\.73$' "$out/c.txt")" = 2 ] || { echo 'missing standalone address before or after reload'; tail -22 "$out/c.txt"; exit 2; }
+if [ "$(grep -c 'lookup 1001' "$out/c.txt")" != 3 ] || [ "$(grep -c 'lookup 155' "$out/c.txt")" != 4 ] || grep -q '198\.19\.70\.6' "$out/c.txt"; then
+    echo 'missing reference policy rule transitions'; tail -70 "$out/c.txt"; exit 2
+fi
 [ -z "$mtu" ] || { echo "the C kept a route given an mtu; decision 0027 no longer applies"; fail=1; }
 run_side rs
 [ -n "$mtu" ] || { echo "a route given an mtu left the kernel"; fail=1; }
