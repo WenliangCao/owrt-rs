@@ -114,3 +114,4 @@
 | [0122](0122-luci-mobile-console.md) | 手机控制台、嵌套搜索和底栏收起 | 仅隔离验证 |
 | [0123](0123-luci-routing-snapshot.md) | 两种路由快照的筛选、键盘排序和原文查看 | 仅隔离验证 |
 | [0124](0124-luci-interface-editor.md) | 接口读数、网桥 VLAN、键盘和变更审核 | 仅隔离验证 |
+| [0125](0125-luci-live-results.md) | 实测无线、租约和命令结果 | 仅隔离验证 |

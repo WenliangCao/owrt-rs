@@ -104,29 +104,22 @@ impl Scale<'_> {
                 let (bits, bytes) = rate(n);
                 format!("{bits} {bytes}")
             }
-            Self::Signal(unit) => format!(
-                "{} {unit}",
-                if n == 0.0 { 0.0 } else { (n - 100.0).floor() }
-            ),
+            Self::Signal(unit) => format!("{} {unit}", (n - window::DBM_OFFSET).floor()),
             Self::Phy(unit) => format!("{} {unit}", fixed(n)),
         }
     }
 
-    fn cell(self, target: &Element, n: f64, missing: bool) -> Result<(), JsValue> {
+    fn cell(self, target: &Element, n: f64) {
         let text = match self {
-            Self::Count => n.floor().to_string(),
-            Self::Load => fixed(n / 100.0),
+            Self::Signal(_) | Self::Phy(_) if n == 0.0 => "—".into(),
             Self::Traffic => {
                 let (bits, bytes) = rate(n);
                 format!("{bits}\n{bytes}")
             }
-            Self::Signal(unit) => {
-                format!("{} {unit}", if missing { 0.0 } else { (n - 100.0).floor() })
-            }
-            Self::Phy(unit) => format!("{} {unit}", n.floor()),
+            Self::Phy(unit) => format!("{} {unit}", (n * 1000.).round() / 1000.),
+            _ => self.label(n),
         };
         target.set_text_content(Some(&text));
-        Ok(())
     }
 }
 
@@ -136,7 +129,13 @@ pub(super) fn draw(
     series: &History,
     failed: bool,
 ) -> Result<(), JsValue> {
-    let info = [0, 1, 2].map(|i| series.values(i));
+    let info = [0, 1, 2].map(|i| {
+        if mode == Mode::Wireless {
+            series.radio_values(i)
+        } else {
+            series.values(i)
+        }
+    });
     let charts = root.query_selector_all(".rt-graph > svg")?;
     let plot = |index: u32, scale: Scale<'_>, lines: &[(usize, &str)]| -> Result<(), JsValue> {
         let svg = charts
@@ -157,11 +156,18 @@ pub(super) fn draw(
         if status != "ready" {
             return Ok(());
         }
-        let ceiling = window::axis(lines.iter().map(|&(i, _)| info[i][2]).fold(0.0, f64::max));
+        let peak = lines.iter().map(|&(i, _)| info[i][2]).fold(0.0, f64::max);
+        let ceiling = if matches!(scale, Scale::Signal(_)) {
+            window::DBM_OFFSET
+        } else {
+            window::axis(peak)
+        };
         for &(i, id) in lines {
             let line = find(&svg, &format!("#{id}"))?;
             if mode == Mode::Interface {
                 line.set_attribute("d", &series.bars(i, ceiling))?;
+            } else if mode == Mode::Wireless {
+                line.set_attribute("d", &series.radio_path(i, ceiling))?;
             } else {
                 line.set_attribute("points", &series.points(i, ceiling))?;
             }
@@ -172,14 +178,12 @@ pub(super) fn draw(
                 } else {
                     format!("#{id}_bw_{key}")
                 };
-                scale.cell(
-                    &find(root, &cell)?,
-                    value,
-                    key == "cur" && !series.started(),
-                )?;
+                scale.cell(&find(root, &cell)?, value);
             }
         }
-        if mode == Mode::Interface {
+        if mode == Mode::Wireless && peak == 0.0 {
+            panel.set_attribute("data-state", "empty")?;
+        } else if mode == Mode::Interface {
             let graph = svg.parent_element().ok_or(JsValue::NULL)?;
             let slider: HtmlInputElement = find(&graph, "[data-sample]")?.dyn_into()?;
             let start = series.first();

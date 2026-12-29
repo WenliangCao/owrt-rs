@@ -142,7 +142,11 @@ fn supported(bus: &mut Bus, object: &str) -> bool {
 
 // A station owns its reply row, not another copy of the entire VLAN
 // descriptor. Drop each reply envelope as soon as its rows have moved.
-fn associated<'a>(bus: &mut Bus, s: &Session, net: &'a Network) -> Vec<(Json, Option<&'a Json>)> {
+pub(super) fn associated<'a>(
+    bus: &mut impl super::Call,
+    s: &Session,
+    net: &'a Network,
+) -> Vec<(Json, Option<&'a Json>)> {
     let mut found = vec![];
     let mut query = |device: &str, vlan: Option<&'a Json>| {
         if let Ok(Json::Object(reply)) =
@@ -165,6 +169,12 @@ fn associated<'a>(bus: &mut Bus, s: &Session, net: &'a Network) -> Vec<(Json, Op
         }
     }
     query(&net.ifname, None);
+    if net.active_mode() == "Client"
+        && let [(row, None)] = found.as_slice()
+        && let Some(mac) = text(row, "mac")
+    {
+        net.peer.get_or_init(|| mac.to_owned());
+    }
     found
 }
 
@@ -438,6 +448,48 @@ pub(super) fn table(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn managed_interface_reports_its_peer_not_its_own_or_preferred_address() {
+        use owrt_ubus::json::parse;
+        struct Associations(Json);
+        impl super::super::Call for Associations {
+            fn call(&mut self, obj: &str, method: &str, _: Json) -> crate::bus::Rpc<Json> {
+                if (obj, method) == ("session", "access") {
+                    return Ok(crate::bus::object([("access", Json::Bool(true))]));
+                }
+                assert_eq!((obj, method), ("iwinfo", "assoclist"));
+                Ok(self.0.clone())
+            }
+        }
+        let session = Session {
+            id: String::new(),
+            token: String::new(),
+            acl: Json::Null,
+        };
+        let radio = Radio {
+            id: "radio2",
+            cfg: &Json::Null,
+            live: &Json::Null,
+            nets: vec![],
+        };
+        let cfg = parse(r#"{"mode":"sta","bssid":"02:00:00:00:00:01"}"#).unwrap();
+        let live = parse(r#"{"iwinfo":{"mode":"Client","bssid":"02:00:00:00:02:00","channel":6}}"#)
+            .unwrap();
+        for (rows, expected) in [
+            (r#"[]"#, ""),
+            (r#"[{"mac":"02:00:00:00:00:00"}]"#, "02:00:00:00:00:00"),
+            (
+                r#"[{"mac":"02:00:00:00:00:00"},{"mac":"02:00:00:00:03:00"}]"#,
+                "",
+            ),
+        ] {
+            let mut net = radio.preview("wifinet2", &cfg);
+            net.live = &live;
+            let mut bus = Associations(parse(&format!(r#"{{"results":{rows}}}"#)).unwrap());
+            associated(&mut bus, &session, &net);
+            assert_eq!(net.bssid(), expected);
+        }
+    }
     #[test]
     fn station_actions_follow_the_whole_table_not_the_first_row() {
         use crate::{config::Theme, i18n::Catalog};

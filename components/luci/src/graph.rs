@@ -77,7 +77,7 @@ impl Chart {
             } else {
                 *line
             };
-            if mirrored {
+            if matches!(self, Self::Bandwidth | Self::Signal | Self::Rate) {
                 let _ = write!(out, r#"<path id="{id}" class="{color}"></path>"#);
             } else {
                 let _ = write!(

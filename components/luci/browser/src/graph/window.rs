@@ -9,6 +9,19 @@ pub(super) const STEP: usize = 5;
 // scale for historical line points and fit it into the responsive SVG.
 pub(super) const HEIGHT: usize = 298;
 
+// luci-bwc sends a signed dBm sample as an unsigned byte. Leave plot
+// height zero for missing readings, including the -128 sentinel. The
+// station summary likewise only accepts -127 through -1 dBm.
+pub(super) const DBM_OFFSET: f64 = 128.;
+
+fn level(octet: f64) -> f64 {
+    if (129.0..=255.0).contains(&octet) && octet.fract() == 0.0 {
+        octet - 256.0 + DBM_OFFSET
+    } else {
+        0.0
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Conntrack,
@@ -37,10 +50,6 @@ impl History {
         }
     }
 
-    pub(super) fn started(&self) -> bool {
-        self.since != 0.0
-    }
-
     pub(super) fn ingest(&mut self, mode: Mode, batch: impl IntoIterator<Item = [f64; 4]>) {
         let watermark = self.since;
         let mut previous = None;
@@ -67,9 +76,7 @@ impl History {
                     }
                     [(x - rx) / elapsed, (z - tx) / elapsed, 0.0]
                 }
-                // luci-bwc encodes signal/noise as unsigned octets. Both
-                // charts derive from the same sample, never two RPCs.
-                Mode::Wireless => [y - 155.0, z - 155.0, x * 0.001],
+                Mode::Wireless => [level(y), level(z), x * 0.001],
             };
             self.rows.pop_front();
             self.rows
@@ -84,6 +91,43 @@ impl History {
             (total + r[channel], peak.max(r[channel]))
         });
         [current, sum / self.fill as f64, max]
+    }
+
+    // An idle AP may report noise with no RSSI or negotiated rate. Keep
+    // independent divisors and gaps instead of drawing fake measurements.
+    pub(super) fn radio_values(&self, channel: usize) -> [f64; 3] {
+        let mut count = 0;
+        let mut sum = 0.;
+        let mut peak = 0_f64;
+        for value in self.rows.iter().map(|r| r[channel]).filter(|n| *n > 0.) {
+            count += 1;
+            sum += value;
+            peak = peak.max(value);
+        }
+        let current = self.rows.back().map_or(0., |r| r[channel]);
+        [current, sum / f64::from(count.max(1)), peak]
+    }
+
+    pub(super) fn radio_path(&self, channel: usize, ceiling: f64) -> String {
+        let mut path = String::new();
+        let mut connected = false;
+        for (i, row) in self
+            .rows
+            .iter()
+            .enumerate()
+            .skip(self.rows.len() - self.len())
+        {
+            if row[channel] == 0.0 || ceiling <= 0.0 {
+                connected = false;
+                continue;
+            }
+            let x = i * STEP;
+            let y = HEIGHT.saturating_sub((row[channel] / ceiling * HEIGHT as f64) as usize);
+            let cmd = if connected { 'L' } else { 'M' };
+            let _ = write!(path, "{cmd}{x} {y}h1");
+            connected = true;
+        }
+        path
     }
 
     // The average divisor includes the baseline and unpaired input rows.
@@ -294,18 +338,26 @@ mod tests {
     #[test]
     fn one_radio_sample_feeds_two_scales() {
         let mut window = History::new(100);
-        assert!(!window.started());
+        assert_eq!(window.len(), 0);
         window.ingest(
             Mode::Wireless,
             [
                 [1., 1., 155., 155.],
-                [2., 672000., 210., 162.],
-                [3., 101000., 213., 163.],
+                [2., 6000., 226., 164.],
+                [3., 0., 0., 164.],
+                [4., 65000., 224., 164.],
             ],
         );
-        assert!(window.started());
-        assert_eq!(window.values(0), [58., 113. / 3., 58.]);
-        assert_eq!(window.values(1), [8., 5., 8.]);
-        assert_eq!(window.values(2), [101., 773. / 3., 672.]);
+        assert_eq!(
+            window.radio_values(0).map(|n| n - DBM_OFFSET),
+            [-32., -31., -30.]
+        );
+        assert_eq!(window.radio_values(1).map(|n| n - DBM_OFFSET), [-92.; 3]);
+        assert_eq!(window.radio_values(2), [65., 35.5, 65.]);
+        assert_eq!(window.radio_path(0, DBM_OFFSET).matches('M').count(), 2);
+        assert_eq!(window.radio_path(1, DBM_OFFSET).matches('M').count(), 1);
+        window.ingest(Mode::Wireless, [[5., 0., 0., 0.]]);
+        assert_eq!(window.radio_values(0)[0], 0.);
+        assert_eq!(window.radio_values(2), [0., 35.5, 65.]);
     }
 }
