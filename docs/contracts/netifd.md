@@ -84,6 +84,7 @@ profile 的 SoftMAC 使用当代的 Rust 配置和私有工作线程，不在事
 - **配置投影**：`wifi-device`/`wifi-iface` 按 handler 的 schema（`default_attrs` + handler 声明的
   attr/validate）投影成 blobmsg；`disabled` 走 parse_bool（只有 0/1/true/false 生效，
   on/off/yes/no 等拼写返回 undefined，判断禁用时为 false）；list-where-scalar、int-typed option 的处理与 C 逐字段对齐（r59 三例）。
+- **独立无线接口**：未指定设备的非别名接口跟随 handler 报告的网卡。网卡晚于 UP 出现时等链路事件，无关重载保留绑定，停用时按射频解除。显式设备、别名、网桥和动态接口保留原有归属。回归见 `tools/netifd_config_diff.sh` 的 `sta-late`。
 - **handler 协议**（wireless-device.uc 的 wdev 状态机）：setup→notify(up/set-retry/set-ifname/
   process-add)→teardown，一次一个串行；notify 命令 `up`/`down`/`set_retry`/`process_add`/
   `set_data`（device_data 记录）逐条复刻；注册的进程消失即拆除 radio；retry 预算耗尽置

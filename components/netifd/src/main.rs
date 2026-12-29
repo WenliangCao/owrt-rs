@@ -636,6 +636,20 @@ impl Netifd {
             return Err(format!("configuration refused: {}", what.join("; ")));
         }
         self.cfg = new;
+        // A reload without a new device must not interrupt a running
+        // wireless DHCP client. An explicit device or alias always wins.
+        for ic in &mut self.cfg.interfaces {
+            if ic.device.is_none() && ic.alias_of.is_none() {
+                if let Some(previous) = old
+                    .interfaces
+                    .iter()
+                    .find(|old| old.name == ic.name && old.wireless_owner.is_some())
+                {
+                    ic.device.clone_from(&previous.device);
+                    ic.wireless_owner.clone_from(&previous.wireless_owner);
+                }
+            }
+        }
         // "Don't delete dynamic interface on reload": no section describes it,
         // so its entry moves over -- unless a section now takes the name
         for i in self.interfaces.iter_mut().filter(|i| i.dynamic) {
@@ -6295,6 +6309,60 @@ impl Netifd {
             .unwrap_or_default();
     }
 
+    /// Reconcile only standalone interfaces owned by this radio. In
+    /// particular, a setup can replace an earlier one without a teardown.
+    fn wireless_standalone(&mut self, radio: &str, ports: &[(String, String)]) {
+        let mut changes = Vec::new();
+        for ic in &self.cfg.interfaces {
+            match ic.wireless_owner.as_deref() {
+                Some(owner) if owner != radio => continue,
+                None if ic.device.is_some() || ic.alias_of.is_some() => continue,
+                _ => {}
+            }
+            let port = ports
+                .iter()
+                .find(|(net, _)| net == &ic.name)
+                .map(|(_, port)| port);
+            if ic.device.as_ref() != port {
+                changes.push((ic.name.clone(), port.cloned()));
+            }
+        }
+        for (net, port) in changes {
+            let Some(idx) = self.iface_index(&net) else {
+                continue;
+            };
+            if self.interfaces[idx].dynamic
+                || self.interfaces[idx].config_state == interface::ConfigState::Remove
+            {
+                continue;
+            }
+            // Start teardown while its protocol still has the old ifname.
+            self.set_available(&net, false);
+            self.iface_unclaim(&net, false);
+            let Some(ic) = self.cfg.interfaces.iter_mut().find(|i| i.name == net) else {
+                continue;
+            };
+            ic.device.clone_from(&port);
+            ic.wireless_owner = port.as_ref().map(|_| radio.to_owned());
+            self.interfaces[idx].device.clone_from(&port);
+            if let Some(dev) = port {
+                // wpa_supplicant can create the station after NOTIFY_UP.
+                // Register the external device now so RTM_NEWLINK wakes its
+                // user and no reload clears the supplicant's device state.
+                if !self.device_objects.contains(&dev) {
+                    self.device_objects.push(dev.clone());
+                }
+                if self.devices.get(&dev).is_none() {
+                    let mut pending = Device::new(&dev, "Network device");
+                    pending.external = true;
+                    self.devices.insert(pending);
+                }
+                let present = self.devices.get(&dev).is_some_and(|d| d.present);
+                self.set_available(&net, present);
+            }
+        }
+    }
+
     /// Attach interfaces only after NOTIFY_UP, using the same configuration
     /// generation that the handler received. hostapd may already have added
     /// the kernel port; netifd must still own its membership and settings.
@@ -6309,6 +6377,7 @@ impl Netifd {
                     .map(|v| (v, Some(vif.section.name.as_str()))),
             )
         });
+        let mut standalone = Vec::new();
         for (record, parent) in records {
             let vlan = parent.is_some();
             let key = parent.map(|p| format!("{p}/{}", record.name));
@@ -6318,9 +6387,15 @@ impl Netifd {
             };
             let config = &record.opts;
             let networks = config.networks();
-            if networks.is_empty() {
+            if networks.is_empty()
+                || port.is_empty()
+                || port.len() >= 16
+                || port.contains(['/', ':', '\0'])
+                || matches!(port.as_str(), "." | "..")
+            {
                 continue;
             }
+            standalone.extend(networks.iter().map(|net| (net.clone(), port.clone())));
             if self.sys.if_index(port).unwrap_or(0) == 0 {
                 continue;
             }
@@ -6382,12 +6457,14 @@ impl Netifd {
                 }
             }
         }
+        self.wireless_standalone(name, &standalone);
         self.rescan_devices();
         self.update_presence();
         self.update_link_states();
     }
 
     fn wireless_remove_links(&mut self, name: &str) {
+        self.wireless_standalone(name, &[]);
         let links = self
             .wradio(name)
             .map(|r| std::mem::take(&mut r.links))

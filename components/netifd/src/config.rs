@@ -97,6 +97,8 @@ pub struct InterfaceConfig {
     /// The main device. For an alias it is the L3 device of `alias_of`, set
     /// by the daemon while that interface is up.
     pub device: Option<String>,
+    /// A standalone VIF supplied this device at runtime. Never written to UCI.
+    pub wireless_owner: Option<String>,
     /// `option device '@wan'`: follow interface `wan`.
     pub alias_of: Option<String>,
     pub proto: String,

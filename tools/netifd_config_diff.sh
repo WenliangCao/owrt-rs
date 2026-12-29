@@ -230,7 +230,10 @@ esac
 init_wireless_driver "$@"
 drv_fake_init_device_config() { config_add_string channel; config_add_int txpower; config_add_boolean noscan; }
 drv_fake_init_iface_config() { config_add_string ssid; }
-drv_fake_setup() { wireless_set_up; }
+drv_fake_setup() {
+    if [ "$1" = radio8 ]; then wireless_add_vif 01 sta-late; fi
+    wireless_set_up
+}
 drv_fake_teardown() { sleep 4; }
 drv_fake_cleanup() { :; }
 add_driver fake
@@ -396,6 +399,16 @@ cp /etc/config/wireless /tmp/wireless
 uci delete wireless.w0; uci delete wireless.w1; uci delete wireless.w2; uci delete wireless.w3; uci delete wireless.radio0; uci commit wireless; ubus call network reload; sleep 1
 cp /tmp/wireless /etc/config/wireless; ubus call network reload; sleep 10
 ubus call network.wireless status | jsonfilter -e '@.radio0.up' > /tmp/out/radio
+say 'wireless: standalone device appears after the handler is ready'
+uci set network.air=interface; uci set network.air.proto=static
+uci set network.air.ipaddr=192.0.2.73/24; uci commit network
+uci set wireless.radio8=wifi-device; uci set wireless.radio8.type=fake
+uci set wireless.client=wifi-iface; uci set wireless.client.device=radio8
+uci set wireless.client.mode=sta; uci set wireless.client.network=air; reload wireless
+ip link add sta-late type dummy; ip link set sta-late up; sleep 2
+status air; reload; status air
+ip link del sta-late; sleep 2
+ubus call network.interface.air status | jsonfilter -e '@.up' -e '@.available'
 exit 0
 R
 	"$NETIFD_TEST_NS_EXEC" /bin/sh -eu -c '
@@ -429,6 +442,7 @@ R
 fail=0
 run_side c
 check_reference < "$out/c.txt" || { tail -20 "$out/c.txt"; exit 2; }
+[ "$(grep -c '^192\.0\.2\.73$' "$out/c.txt")" = 2 ] || { echo 'missing standalone address before or after reload'; tail -22 "$out/c.txt"; exit 2; }
 [ -z "$mtu" ] || { echo "the C kept a route given an mtu; decision 0027 no longer applies"; fail=1; }
 run_side rs
 [ -n "$mtu" ] || { echo "a route given an mtu left the kernel"; fail=1; }
