@@ -65,16 +65,7 @@ fn reservations(view: &Element) -> Result<BTreeMap<Address, Entry>, JsValue> {
 fn current(row: Value) -> Option<(Address, String, i64)> {
     let ip = row.get("ipaddr").raw().parse().ok()?;
     let mac = row.get("macaddr").raw().to_ascii_uppercase();
-    let expires = row.get("expires");
-    let remaining = if expires.0.as_bool() == Some(false) {
-        0
-    } else {
-        let seconds = expires.0.as_f64()?;
-        if seconds < 1. || seconds.fract() != 0. {
-            return None;
-        }
-        seconds as i64
-    };
+    let remaining = crate::value::active_lease_seconds(&row.get("expires").0)?;
     Some(((ip, mac), row.get("hostname").raw(), remaining))
 }
 

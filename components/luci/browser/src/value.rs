@@ -7,6 +7,15 @@ use wasm_bindgen::{JsCast, JsValue};
 #[derive(Clone)]
 pub(super) struct Value(pub(super) JsValue);
 
+// rpcd uses false for a lease with no expiry. Zero seconds means expired.
+pub(super) fn active_lease_seconds(expires: &JsValue) -> Option<i64> {
+    if expires.as_bool() == Some(false) {
+        return Some(0);
+    }
+    let seconds = expires.as_f64()?;
+    (seconds >= 1. && seconds.fract() == 0.).then_some(seconds as i64)
+}
+
 impl Value {
     pub(super) fn get(&self, key: &str) -> Self {
         Self(Reflect::get(&self.0, &key.into()).unwrap_or(JsValue::UNDEFINED))

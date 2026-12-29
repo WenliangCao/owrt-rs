@@ -226,6 +226,9 @@ impl Names {
 
     pub(super) fn leases(&mut self, data: &JsValue) {
         for lease in items(data, "dhcp_leases").chain(items(data, "dhcp6_leases")) {
+            if crate::value::active_lease_seconds(&field(&lease, "expires")).is_none() {
+                continue;
+            }
             let mut ip = text(&lease, "ipaddr");
             if ip.is_empty() {
                 ip = text(&lease, "ip6addr")
