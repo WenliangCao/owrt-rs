@@ -121,7 +121,8 @@ fn detail(scene: &Scene<'_>, client: &Client) -> String {
             format!("↓ {} · ↑ {}", draw::bytes(down), draw::bytes(up)),
         );
     }
-    let series = scene.board.series(&format!("sta:{}", client.mac));
+    let series = scene.board.history(client);
+    let series = series.as_ref();
     let span = draw::span(series);
     let points = series.map(|s| draw::window(s, span)).unwrap_or_default();
     let chart = if points.len() > 1 {
@@ -218,7 +219,7 @@ pub fn render(scene: &Scene<'_>) -> String {
             format!(
                 r#"{}<span class="dk-flow">{}</span>"#,
                 if client.wireless() {
-                    draw::bars(scene.board.series(&format!("sta:{}", client.mac)))
+                    draw::bars(scene.board.history(client).as_ref())
                 } else {
                     String::new()
                 },

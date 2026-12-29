@@ -18,7 +18,7 @@ pub struct Point {
     pub up: f64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Series(VecDeque<Point>);
 
 impl Series {
@@ -225,6 +225,24 @@ impl Board {
     }
     pub fn series(&self, key: &str) -> Option<&Series> {
         self.series.get(key)
+    }
+    /// What a client moved, from its own point of view. A wired client is
+    /// known only while it has a port to itself, and then has a rate.
+    pub fn history(&self, client: &Client) -> Option<Series> {
+        if client.band != Band::Wired {
+            return self.series(&format!("sta:{}", client.mac)).cloned();
+        }
+        client.rate?;
+        let port = self.series(&format!("dev:{}", client.via))?;
+        Some(Series(
+            port.points()
+                .map(|p| Point {
+                    at: p.at,
+                    down: p.up,
+                    up: p.down,
+                })
+                .collect(),
+        ))
     }
     pub fn rate(&self, key: &str) -> Option<Point> {
         self.series(key).map(Series::last)
@@ -597,7 +615,8 @@ pub mod tests {
 
     #[test]
     fn presence_comes_from_the_link_and_not_from_a_lease() {
-        let clients = board().clients();
+        let board = board();
+        let clients = board.clients();
         let find = |name: &str| clients.iter().find(|c| c.name == name).unwrap();
         let phone = find("iPhone");
         assert_eq!((phone.presence, phone.band), (Presence::Online, Band::Five));
@@ -606,6 +625,7 @@ pub mod tests {
         assert_eq!((nas.presence, nas.via.as_str()), (Presence::Online, "lan2"));
         // The only device behind lan2 receives what the port sends.
         assert_eq!(nas.rate.unwrap().down, 12_000.);
+        assert_eq!(board.history(nas).unwrap().last().down, 12_000.);
         assert_eq!(find("<b>tv").presence, Presence::Offline);
         // Devices of the provider's network are not clients.
         assert_eq!(clients.len(), 3);

@@ -326,7 +326,7 @@ fn table(scene: &Scene<'_>, top: &[&Client]) -> String {
             client.kind.art(),
             scene.name(client),
             escape(&client.ip),
-            draw::bars(scene.board.series(&format!("sta:{}", client.mac))),
+            draw::bars(scene.board.history(client).as_ref()),
             scene.flow(client.rate.map(|r| r.up), client.rate.map(|r| r.down)),
             or_none(client.total.map(|(d, u)| draw::bytes(d + u))),
             mac = escape(&client.mac),
