@@ -179,7 +179,7 @@ fn detail(scene: &Scene<'_>, port: &Port) -> String {
             r#"<div class="dk-trend"><span>{label}</span><span>{}</span><span class="dk-flow">{}</span></div>{}{}"#,
             scene.t("Peak", "峰值"),
             scene.flow(Some(up), Some(down)),
-            draw::throughput(&points, span, &escape(&key), label, reverse),
+            draw::throughput(span, &escape(&key), label, reverse),
             draw::time_axis(
                 num(scene.board.live(), "time"),
                 span,

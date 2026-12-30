@@ -71,8 +71,7 @@
 .dk .dk-angles button { padding:5px 9px; border-radius:6px; color:var(--muted); font-size:12px }
 .dk .dk-angles button:is(:hover,:focus-visible) { background:var(--surface); color:var(--blue) }
 .dk-home { display:flex }
-:is(.dk-home,.dk-hardware,.dk-topology) { --dk-up:#2467de; --dk-down:#439653; --dk-warn:#bd7d36; --dk-bad:#d15450 }
-:root[data-darkmode=true] :is(.dk-home,.dk-hardware,.dk-topology) { --dk-up:#649aff; --dk-down:#69ca81; --dk-warn:#e8aa5b; --dk-bad:#ef7374 }
+:is(.dk-home,.dk-hardware,.dk-topology) { --dk-up:var(--blue); --dk-down:var(--green); --dk-warn:var(--pause-ink); --dk-bad:var(--red) }
 .dk-home>.dk-side { width:328px; padding:16px 20px 24px; background:var(--canvas) }
 .dk-router .dk-model { height:148px }
 .dk-router .dk-model>.dk-art { height:120px; width:100%; margin:auto }
@@ -117,6 +116,7 @@
 .dk-traffic .dk-wait::before { content:""; position:absolute; inset:25% 0; border-block:1px dashed var(--line); background:linear-gradient(transparent 49.6%,var(--line) 49.6% 50.4%,transparent 50.4%) }
 .dk-traffic .dk-wait span { position:relative; padding:5px 11px; background:var(--canvas) }
 .dk-duplex { cursor:crosshair; touch-action:pan-y }
+.dk-duplex g path { stroke-width:2; vector-effect:non-scaling-stroke }
 .dk-duplex .up { stroke:var(--dk-up) }
 .dk-duplex .down { stroke:var(--dk-down) }
 .dk-chart { position:relative; height:220px } .dk-chart svg { width:100%; height:100% }
@@ -127,7 +127,7 @@
 .dk-tick { position:absolute; left:0; transform:translateY(-115%); font-size:11px; color:var(--soft); pointer-events:none }
 .dk-probe { position:absolute; top:0; bottom:0; border-left:1px dashed var(--muted); pointer-events:none }
 .dk-tip .dk-flow { margin-left:9px }
-.dk-tip { position:absolute; top:6px; padding:4px 9px; border-radius:6px; border:1px solid var(--edge); background:var(--surface); color:var(--ink); font:500 11px/1.4 var(--bodyfont); white-space:pre; pointer-events:none; box-shadow:0 2px 5px var(--line) }
+.dk-tip { max-width:calc(100% - 12px); display:flex; flex-wrap:wrap; justify-content:space-between; position:absolute; top:6px; padding:4px 9px; border-radius:6px; border:1px solid var(--edge); background:var(--surface); color:var(--ink); font:500 11px/1.4 var(--bodyfont); white-space:pre; pointer-events:none; box-shadow:0 2px 5px var(--line) }
 .dk-wait { display:grid; place-items:center; color:var(--muted); background:var(--subtle); border-radius:12px; font-size:12px }
 .dk-ft { display:flex; justify-content:space-between; color:var(--soft); font-size:11px; padding:6px 0 0; border:0; background:none }
 

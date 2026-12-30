@@ -312,7 +312,6 @@ fn traffic(scene: &Scene<'_>) -> String {
             scene.duration(age.max(3.))
         );
         out.push_str(&draw::throughput(
-            &points,
             span,
             "wan",
             scene.t("Upload above, download below", "上方上传，下方下载"),

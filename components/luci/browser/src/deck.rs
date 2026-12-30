@@ -91,10 +91,18 @@ struct App {
     logged_at: Cell<f64>,
     model: OnceCell<Option<Model>>,
     water: RefCell<Option<water::Water>>,
+    plot: RefCell<draw::RatePlot>,
     camera: Cell<Option<Camera>>,
     /// Pointer position of a pan, and whether it has moved.
     pan: Cell<Option<(f64, f64, bool)>>,
     hover: RefCell<Option<(String, f64)>>,
+}
+
+fn chart_span(chart: &Element) -> f64 {
+    chart
+        .get_attribute("data-span")
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or(300.)
 }
 
 fn now() -> f64 {
@@ -308,8 +316,26 @@ impl App {
             }
             self.aim();
         }
-        self.probe();
+        self.draw_rates()?;
         Ok(())
+    }
+
+    fn draw_rates(&self) -> Result<(), JsValue> {
+        if let Some(chart) = self.frame(".dk-duplex")
+            && let Some(key) = chart.get_attribute("data-chart")
+            && let Some(paths) = chart.query_selector("g[data-keep]")?
+            && let Some(series) = self.board.borrow().series(&key)
+        {
+            let plot = draw::RatePlot::new(
+                series.points(),
+                series.last().at,
+                chart_span(&chart),
+                chart.client_width(),
+            );
+            paths.set_inner_html(&plot.paths(chart.has_attribute("data-reverse")));
+            *self.plot.borrow_mut() = plot;
+        }
+        self.reading()
     }
 
     /// The drawn router, or a plain picture for a board it does not depict.
@@ -781,32 +807,39 @@ impl App {
             ) else {
                 continue;
             };
-            let span = chart
-                .get_attribute("data-span")
-                .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(300.);
+            let span = chart_span(&chart);
             let board = self.board.borrow();
-            let point = hover
+            let sample = hover
                 .as_ref()
                 .filter(|(name, _)| *name == key)
                 .and_then(|(_, x)| {
+                    if chart.class_list().contains("dk-duplex") {
+                        return self.plot.borrow().reading(*x);
+                    }
                     let series = board.series(&key)?;
                     let end = series.last().at;
                     let want = end - span * (1. - x);
                     let near = series
                         .points()
                         .min_by(|a, b| (a.at - want).abs().total_cmp(&(b.at - want).abs()))?;
-                    let close = (!chart.class_list().contains("dk-duplex")
-                        && !key.starts_with("temp:"))
-                        || (near.at - want).abs() <= 2.;
-                    (close && end - near.at <= span).then_some((*near, end))
+                    if end - near.at > span
+                        || (key.starts_with("temp:") && (near.at - want).abs() > 2.)
+                    {
+                        return None;
+                    }
+                    Some(draw::Reading {
+                        first: near.at,
+                        point: *near,
+                        x: 1. - (end - near.at) / span,
+                    })
                 });
-            let Some((point, end)) = point else {
+            let Some(sample) = sample else {
                 line.set_attribute("hidden", "")?;
                 tip.set_attribute("hidden", "")?;
                 continue;
             };
-            let x = 100. - (end - point.at) / span * 100.;
+            let point = sample.point;
+            let x = sample.x * 100.;
             line.remove_attribute("hidden")?;
             line.set_attribute("style", &format!("left:{x:.2}%"))?;
             tip.remove_attribute("hidden")?;
@@ -817,7 +850,13 @@ impl App {
             };
             let side = if x > 60. { "left" } else { "right" };
             tip.set_attribute("style", &format!("{side}:6px"))?;
-            let time = draw::sample_time(state::num(board.live(), "time"), end - point.at);
+            let end = board.series(&key).map_or(point.at, |s| s.last().at);
+            let clock = |at| draw::sample_time(num(board.live(), "time"), end - at);
+            let time = if sample.first == point.at {
+                clock(point.at)
+            } else {
+                format!("{}–{}", clock(sample.first), clock(point.at))
+            };
             if key.starts_with("temp:") {
                 tip.set_text_content(Some(&format!("{time}   {down:.1} °C")));
             } else {
@@ -887,6 +926,7 @@ pub fn attach(
         logged_at: Cell::default(),
         model: OnceCell::new(),
         water: RefCell::default(),
+        plot: RefCell::default(),
         camera: Cell::default(),
         pan: Cell::default(),
         hover: RefCell::default(),
@@ -936,6 +976,8 @@ pub fn attach(
         if on.ui.borrow().view == "topology" {
             on.camera.set(None);
             let _ = on.render();
+        } else {
+            let _ = on.draw_rates();
         }
     })?;
     let on = app.clone();

@@ -150,34 +150,88 @@ pub fn peak(points: &[Point]) -> Point {
     })
 }
 
-/// The overview and hardware inspectors share a time axis and a square-root
-/// scale for both directions. Each bar is a real sample. Gaps stay blank.
-pub fn throughput(points: &[Point], seconds: f64, key: &str, label: &str, reverse: bool) -> String {
-    let end = points.last().map_or(0., |p| p.at);
-    let peak = points
-        .iter()
-        .fold(10_000_f64, |n, p| n.max(p.up).max(p.down));
-    let height = |value: f64| ((value / peak).sqrt() * 106.).max(2.);
-    let mut above = String::new();
-    let mut below = String::new();
-    let width = (2000. / seconds).min(9.);
-    for point in points {
-        let x = width / 2. + (1000. - width) * (1. - (end - point.at) / seconds);
-        let (up, down) = if reverse {
-            (point.down, point.up)
-        } else {
-            (point.up, point.down)
-        };
-        if up > 0. {
-            let _ = write!(above, "M{x:.2} 110v-{:.1}", height(up));
+/// One visible bar spans a range of measured points on a narrow screen.
+/// Keep the two peaks separately, even when they occurred at different times.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    pub first: f64,
+    pub point: Point,
+    pub x: f64,
+}
+
+#[derive(Default)]
+pub struct RatePlot {
+    columns: Vec<Option<Reading>>,
+}
+
+impl RatePlot {
+    pub fn new<'a>(
+        points: impl Iterator<Item = &'a Point>,
+        end: f64,
+        span: f64,
+        width: i32,
+    ) -> Self {
+        // Two pixels of ink, one of space. Only create slots for intervals
+        // that can actually be sampled, even on very wide screens.
+        let capacity = (width.max(1) as usize + 1) / 3;
+        let samples = (span * 1000. / f64::from(super::LIVE)).round() as usize + 1;
+        let count = capacity.min(samples).max(1);
+        let mut columns = vec![None; count];
+        for &point in points.filter(|p| end - p.at <= span) {
+            let position = (1. - (end - point.at) / span).clamp(0., 1.);
+            let index = (position * (count - 1) as f64).round() as usize;
+            let entry = columns[index].get_or_insert(Reading {
+                first: point.at,
+                point,
+                x: (index as f64 + 0.5) / count as f64,
+            });
+            entry.point.up = entry.point.up.max(point.up);
+            entry.point.down = entry.point.down.max(point.down);
+            entry.point.at = point.at;
         }
-        if down > 0. {
-            let _ = write!(below, "M{x:.2} 114v{:.1}", height(down));
-        }
+        Self { columns }
     }
+
+    pub fn reading(&self, ratio: f64) -> Option<Reading> {
+        let count = self.columns.len();
+        let index = (ratio * count as f64) as usize;
+        *self.columns.get(index.min(count.checked_sub(1)?))?
+    }
+
+    /// The square root scale is common to upload and download.
+    pub fn paths(&self, reverse: bool) -> String {
+        let bars = self.columns.iter().flatten();
+        let peak = bars.clone().fold(10_000_f64, |max, bar| {
+            max.max(bar.point.up).max(bar.point.down)
+        });
+        let height = |value: f64| ((value / peak).sqrt() * 106.).max(2.);
+        let mut above = String::new();
+        let mut below = String::new();
+        for bar in bars {
+            let x = bar.x * 1000.;
+            let p = bar.point;
+            let (up, down) = if reverse {
+                (p.down, p.up)
+            } else {
+                (p.up, p.down)
+            };
+            if up > 0. {
+                let _ = write!(above, "M{x:.2} 110v-{:.1}", height(up));
+            }
+            if down > 0. {
+                let _ = write!(below, "M{x:.2} 114v{:.1}", height(down));
+            }
+        }
+        format!(r#"<path class="up" d="{above}"/><path class="down" d="{below}"/>"#)
+    }
+}
+
+/// Measure the mounted SVG before binning. Its paths and the hover readout
+/// are both owned by RatePlot, so DOM merging can leave the group alone.
+pub fn throughput(seconds: f64, key: &str, label: &str, reverse: bool) -> String {
     let flip = if reverse { " data-reverse" } else { "" };
     format!(
-        r#"<div class="dk-chart dk-duplex" data-chart="{key}" data-span="{seconds}"{flip}><svg viewBox="0 0 1000 224" preserveAspectRatio="none" role="img" aria-label="{label}"><path class="dk-grid" d="M0 56H1000M0 168H1000"/><path class="dk-axis" d="M0 112H1000"/><g stroke-width="{width:.2}" fill="none" shape-rendering="crispEdges"><path class="up" d="{above}"/><path class="down" d="{below}"/></g></svg><i class="dk-probe" hidden></i><output class="dk-tip" hidden></output></div>"#
+        r#"<div class="dk-chart dk-duplex" data-chart="{key}" data-span="{seconds}"{flip}><svg viewBox="0 0 1000 224" preserveAspectRatio="none" role="img" aria-label="{label}"><path class="dk-grid" d="M0 56H1000M0 168H1000"/><path class="dk-axis" d="M0 112H1000"/><g data-keep fill="none" shape-rendering="crispEdges"></g></svg><i class="dk-probe" hidden></i><output class="dk-tip" hidden></output></div>"#
     )
 }
 
@@ -393,12 +447,45 @@ mod tests {
             down: 40000.,
             up: 10000.,
         }];
-        let wan = throughput(&points, 60., "wan", "WAN", false);
+        let plot = RatePlot::new(points.iter(), 20., 60., 1000);
+        let wan = plot.paths(false);
         assert!(wan.contains("110v-53.0") && wan.contains("114v106.0"));
-        let lan = throughput(&points, 60., "dev:lan2", "LAN2", true);
+        let lan = plot.paths(true);
         assert!(lan.contains("110v-106.0") && lan.contains("114v53.0"));
-        let idle = throughput(&[Point::default()], 60., "wan", "WAN", false);
+        let idle = RatePlot::new([Point::default()].iter(), 0., 60., 320).paths(false);
         assert!(!idle.contains("v-") && !idle.contains("114v"));
+    }
+
+    #[test]
+    fn narrow_plots_preserve_independent_peaks_and_gaps_in_the_readout() {
+        let points = [
+            Point {
+                at: 0.,
+                up: 5.,
+                down: 30.,
+            },
+            Point {
+                at: 3.,
+                up: 20.,
+                down: 1.,
+            },
+            Point {
+                at: 60.,
+                up: 0.,
+                down: 0.,
+            },
+        ];
+        let plot = RatePlot::new(points.iter(), 60., 60., 12);
+        let first = plot.reading(0.).unwrap();
+        assert_eq!((first.first, first.point.at), (0., 3.));
+        assert_eq!((first.point.up, first.point.down), (20., 30.));
+        assert_eq!(plot.reading(first.x), Some(first));
+        assert_eq!(plot.reading(0.5), None);
+        assert_eq!(plot.reading(1.).unwrap().point, points[2]);
+        assert!(RatePlot::default().reading(0.5).is_none());
+        let wide = RatePlot::new(points.iter(), 60., 60., 1000);
+        assert_eq!(wide.reading(0.).unwrap().point, points[0]);
+        assert_eq!(wide.paths(false).matches('M').count(), 4);
     }
 
     #[test]
