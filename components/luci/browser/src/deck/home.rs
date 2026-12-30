@@ -10,6 +10,8 @@ use crate::html::escape;
 use crate::json::Json;
 use std::fmt::Write as _;
 
+pub const BANDWIDTH: &str = "/cgi-bin/luci/admin/status/realtime/bandwidth";
+
 const PROBES: [(&str, &str); 7] = [
     ("gateway", "网关"),
     ("baidu", "百度"),
@@ -144,35 +146,60 @@ fn health(scene: &Scene<'_>, interface: &Json) -> String {
     out
 }
 
-fn summary(scene: &Scene<'_>) -> String {
+fn summary(scene: &Scene<'_>, facts: &str) -> String {
     let board = scene.board;
     let ports = board.ports();
     let up = ports.iter().filter(|p| p.up()).count();
-    let stats = |view: &str, value: String, label: &str| {
-        format!(r#"<button type="button" data-act="view:{view}"><b>{value}</b> {label}</button>"#)
+    let mut stats = String::from(r#"<div class="dk-kpis">"#);
+    if scene.ui.narrow {
+        let gateway = list(board.base(), "interfaces")
+            .iter()
+            .find(|row| text(row, "name") == "lan" && row.get("up") == Some(&Json::Bool(true)))
+            .and_then(|lan| strings_of(lan, "ip4"))
+            .map(|ip| escape(address(ip)))
+            .unwrap_or_else(|| escape(text(board.base(), "host")));
+        let _ = write!(
+            stats,
+            r#"<a href="?view=hardware" data-act="view:hardware">{gateway}</a>"#
+        );
+    }
+    let mut item = |target: &str, value: String, label: &str, path: &str| {
+        let _ = write!(
+            stats,
+            r#"<button type="button" data-act="view:{target}" aria-label="{label} {value}"><svg class="dk-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="{path}"/></svg><b>{value}</b> <span>{label}</span></button>"#
+        );
     };
-    let model = escape(text(board.base(), "model"));
-    format!(
-        r#"<section class="dk-router"><div class="dk-model" data-model data-keep></div><button type="button" class="dk-uptime" data-act="view:hardware" title="{model}">{} · {} {}</button><div class="dk-kpis">{}{}{}</div></section>"#,
+    item(
+        "hardware",
+        format!("{up}/{}", ports.len()),
+        scene.t("ports", "口"),
+        "M2 3h12v9h-4v2H6v-2H2ZM5 3v3m3-3v3m3-3v3",
+    );
+    item(
+        "radio",
+        board.radios().iter().filter(|r| r.up).count().to_string(),
+        scene.t("radios", "射频"),
+        "M1 6q7-7 14 0M3.5 8.5q4.5-4.5 9 0M6 11q2-2 4 0M8 13.5h.1",
+    );
+    item(
+        "clients",
+        scene.online().count().to_string(),
+        scene.t("clients", "终端"),
+        "M2 3h12v8H2ZM1 13.5h14",
+    );
+    stats.push_str("</div>");
+    let header = format!(
+        r#"<div class="dk-model" data-model data-keep></div><button type="button" class="dk-uptime" data-act="view:hardware" title="{}">{} · {} {}</button>"#,
+        escape(text(board.base(), "model")),
         escape(text(board.base(), "host")),
         scene.t("Up", "运行"),
         or_none(num(board.live(), "uptime").map(|n| scene.duration(n))),
-        stats(
-            "hardware",
-            format!("{up}/{}", ports.len()),
-            scene.t("ports", "口")
-        ),
-        stats(
-            "radio",
-            board.radios().iter().filter(|r| r.up).count().to_string(),
-            scene.t("radios", "射频")
-        ),
-        stats(
-            "clients",
-            scene.online().count().to_string(),
-            scene.t("clients", "终端")
-        )
-    )
+    );
+    if scene.ui.narrow {
+        format!(r#"{stats}<section class="dk-router">{header}{facts}</section>"#)
+    } else {
+        format!(r#"<section class="dk-router">{header}{stats}{facts}</section>"#)
+    }
 }
 
 fn system(scene: &Scene<'_>) -> String {
@@ -225,21 +252,16 @@ fn usage(scene: &Scene<'_>) -> (&'static str, String) {
 fn rail(scene: &Scene<'_>) -> String {
     let board = scene.board;
     let Some(wan) = board.uplink() else {
-        return format!(
-            r#"<section class="dk-link"><dl class="dk-facts">{}</dl>{}</section>"#,
-            system(scene),
-            latency(scene)
-        );
+        let facts = format!(r#"<dl class="dk-facts">{}</dl>"#, system(scene));
+        return summary(scene, &facts) + &latency(scene);
     };
     let ports = board.ports();
     let port = ports.iter().find(|p| p.name == physical_device(wan));
     let online =
         wan.get("up") == Some(&Json::Bool(true)) && port.is_none_or(|p| p.carrier != Some(false));
     let (label, total) = usage(scene);
-    let mut facts = scene.row(
-        "WAN IPv4",
-        &or_none(strings_of(wan, "ip4").map(|a| escape(address(a)))),
-    );
+    let ip = or_none(strings_of(wan, "ip4").map(|a| escape(address(a))));
+    let mut facts = scene.row("WAN IPv4", &ip);
     facts.push_str(&scene.row(
         scene.t("IPv6 prefix", "IPv6 前缀"),
         &or_none(board.prefix(wan).map(escape)),
@@ -247,26 +269,45 @@ fn rail(scene: &Scene<'_>) -> String {
     facts.push_str(&system(scene));
     let mut values = String::new();
     if text(board.base(), "scope") == "wan" {
-        values.push_str(&scene.row(label, &total));
-        values.push_str(&scene.row(scene.t("Live rate", "实时速率"), &rates(board.rate("wan"))));
+        let _ = write!(
+            values,
+            r#"<dl class="dk-facts dk-uplink-rates">{}{}</dl>"#,
+            scene.row(label, &total),
+            scene.row(
+                scene.t("Live rate", "实时速率"),
+                &rates(board.internet_rate())
+            )
+        );
     }
+    let mut physical = String::new();
     if let Some(mbps) = port.and_then(|p| p.speed) {
-        values.push_str(&scene.row(scene.t("Negotiated speed", "协商速率"), &speed(mbps as f64)));
+        physical.push_str(&scene.row(scene.t("Negotiated speed", "协商速率"), &speed(mbps as f64)));
     }
     let gateway = match text(wan, "gw4") {
         "" => text(wan, "gw6"),
         v => v,
     };
     if !gateway.is_empty() {
-        values.push_str(&scene.row(scene.t("Gateway", "网关"), &escape(gateway)));
+        physical.push_str(&scene.row(scene.t("Gateway", "网关"), &escape(gateway)));
     }
-    format!(
-        r#"<section class="dk-link"><h3 class="dk-wan"><span class="dk-dot {}"></span>{} <small>{}</small></h3><dl class="dk-facts">{facts}</dl><div class="dk-block"><h3><svg viewBox="0 0 22 22" aria-hidden="true">{}</svg>{}<small>{}</small></h3><dl class="dk-facts">{values}</dl>{}{}</div></section>"#,
+    if !physical.is_empty() {
+        let _ = write!(values, r#"<dl class="dk-facts">{physical}</dl>"#);
+    }
+    let facts = format!(
+        r#"<h3 class="dk-wan"><span class="dk-dot {}"></span>{} <small>{}</small></h3><dl class="dk-facts">{facts}</dl>"#,
         if online { "good" } else { "weak" },
         escape(&text(wan, "name").to_uppercase()),
         escape(&text(wan, "proto").to_uppercase()),
+    );
+    let router = summary(scene, &facts);
+    format!(
+        r#"{router}<section class="dk-block"><h3><svg viewBox="0 0 22 22" aria-hidden="true">{}</svg>{}<small class="dk-wan-ip">{ip}</small><small>{}</small></h3>{values}{}{}</section>"#,
         mark("gateway"),
-        scene.t("Internet access", "宽带接入"),
+        if scene.ui.narrow {
+            scene.t("ISP health", "ISP 健康")
+        } else {
+            scene.t("Internet access", "宽带接入")
+        },
         if online {
             or_none(
                 num(wan, "uptime")
@@ -285,9 +326,19 @@ fn traffic(scene: &Scene<'_>) -> String {
     let scope = text(board.base(), "scope");
     let title = if scope == "ports" {
         scene.t("Live port traffic", "网口实时吞吐")
+    } else if scene.ui.narrow {
+        scene.t("Network activity", "网络活动")
     } else {
         scene.t("Live internet throughput", "互联网实时吞吐")
     };
+    let mut all = String::new();
+    if scene.ui.narrow && scene.ui.bandwidth {
+        let _ = write!(
+            all,
+            r#"<a href="{BANDWIDTH}">{}</a>"#,
+            scene.t("View all", "查看全部")
+        );
+    }
     let now = board.rate("wan");
     let series = board.series("wan");
     let span = series
@@ -296,20 +347,25 @@ fn traffic(scene: &Scene<'_>) -> String {
     let points = series.map(|s| draw::window(s, span)).unwrap_or_default();
     let (label, total) = usage(scene);
     let mut out = format!(
-        r#"<section class="dk-traffic"><div class="dk-traffic-head"><h3>{title}</h3><span>{label} <b>{total}</b></span>{}"#,
+        r#"<section class="dk-traffic"><div class="dk-traffic-head"><h3>{title}</h3>{all}<span>{label} <b>{total}</b></span>{}"#,
         rates(now)
     );
     if let (Some(last), Some(first)) = (now, points.first()) {
         let peak = draw::peak(&points);
-        let age = last.at - first.at;
+        let age = (last.at - first.at).max(3.);
+        let duration = if scene.zh && age >= 60. {
+            format!("{:.0} 分钟", age / 60.)
+        } else {
+            scene.duration(age)
+        };
         let _ = write!(
             out,
-            r#"<small>{} ↑ {} / ↓ {} &nbsp; {} {}</small></div>"#,
+            r#"<small><span>{} ↑ {} / ↓ {} &nbsp; </span>{} {}</small></div>"#,
             scene.t("Peak", "峰值"),
             draw::bitrate(peak.up),
             draw::bitrate(peak.down),
             scene.t("Last", "近"),
-            scene.duration(age.max(3.))
+            duration
         );
         out.push_str(&draw::throughput(
             span,
@@ -356,9 +412,18 @@ fn tiles(scene: &Scene<'_>, active: &[&Client]) -> String {
             .total_cmp(&volume(a).unwrap_or_default())
             .then_with(|| activity(b).total_cmp(&activity(a)))
     });
-    ranked.truncate(10);
+    ranked.truncate(if scene.ui.narrow { 5 } else { 10 });
+    let all = if scene.ui.narrow {
+        format!(
+            r#"<a href="?view=clients" data-act="view:clients">{} {} ›</a>"#,
+            scene.t("All", "全部"),
+            scene.online().count()
+        )
+    } else {
+        String::new()
+    };
     let mut out = format!(
-        r#"<section class="dk-active"><h3>{}</h3><div class="dk-tiles">"#,
+        r#"<section class="dk-active"><h3>{}{all}</h3><div class="dk-tiles">"#,
         scene.t("Active clients", "活跃终端")
     );
     for &client in &ranked {
@@ -366,7 +431,7 @@ fn tiles(scene: &Scene<'_>, active: &[&Client]) -> String {
             .filter(|bytes| *bytes > 0.)
             .map_or_else(|| draw::bitrate(activity(client)), draw::bytes);
         let name = scene.name(client);
-        let ip = escape(&client.ip);
+        let ip = escape(client_address(client));
         let hint = if ranked
             .iter()
             .any(|c| c.name == client.name && c.mac != client.mac)
@@ -382,7 +447,7 @@ fn tiles(scene: &Scene<'_>, active: &[&Client]) -> String {
         };
         let _ = write!(
             out,
-            r#"<button type="button" class="dk-tile" data-key="{mac}" data-act="client:{mac}" title="{name} {ip}"><span>{}</span><strong>{name}</strong><small>{hint}{value}</small></button>"#,
+            r#"<button type="button" class="dk-tile" data-key="{mac}" data-act="client:{mac}" title="{name} {ip}"><span>{}</span><strong>{name}</strong><em class="dk-tile-ip">{ip}</em><small>{hint}{value}</small></button>"#,
             client.kind.art(),
             mac = escape(&client.mac)
         );
@@ -529,7 +594,8 @@ fn network(scene: &Scene<'_>) -> String {
 /// One point per sampled station on the selected band. Offset collisions
 /// vertically so clients at the same strength remain selectable.
 pub fn density(scene: &Scene<'_>) -> String {
-    let (band, _) = bands(scene);
+    let (band, choices) = bands(scene);
+    let compact = scene.ui.narrow && scene.ui.view == "home";
     let samples = stations(scene, band);
     let weak = samples.iter().filter(|(_, dbm)| *dbm < -65).count();
     let quality = samples
@@ -540,15 +606,24 @@ pub fn density(scene: &Scene<'_>) -> String {
     let status = if samples.is_empty() {
         scene.t("No samples", "暂无采样").to_owned()
     } else if weak == 0 {
-        scene.t("Good coverage", "覆盖良好").to_owned()
+        scene.t("Good", "良好").to_owned()
     } else {
         format!("{weak} {}", scene.t("weak clients", "台弱信号"))
     };
-    let mut out = format!(
-        r#"<section class="dk-density"><h3>{} <small class="dk-q {quality}">{} {status}</small></h3><div class="dk-scale">"#,
-        scene.t("Signal distribution", "无线信号覆盖密度"),
-        band.name()
-    );
+    let heading = if compact {
+        format!(
+            r#"<div class="dk-section-head"><h3>{} <small class="dk-q {quality}">{status}</small></h3>{}</div>"#,
+            scene.t("Wi-Fi coverage", "无线覆盖"),
+            scene.choice("band", band.name(), &choices),
+        )
+    } else {
+        format!(
+            r#"<h3>{} <small class="dk-q {quality}">{} {status}</small></h3>"#,
+            scene.t("Signal distribution", "无线信号覆盖密度"),
+            band.name()
+        )
+    };
+    let mut out = format!(r#"<section class="dk-density">{heading}<div class="dk-scale">"#);
     let mut positions = [0usize; 61];
     for (client, signal) in &samples {
         let position = (*signal).clamp(-90, -30);
@@ -601,11 +676,27 @@ fn wireless(scene: &Scene<'_>) -> String {
             scene.t("clients", "台")
         );
     }
+    if scene.ui.narrow {
+        return format!(
+            r#"{}<section class="dk-networks">{network}<div class="dk-section-head"><h3>{}</h3><a href="?view=radio" data-act="view:radio">{}</a></div><div class="dk-air-links">{radios}</div></section>"#,
+            density(scene),
+            scene.t("Wi-Fi", "无线网络"),
+            scene.t("View radios", "查看射频"),
+        );
+    }
     format!(
         r#"<section class="dk-wireless"><div class="dk-air-row">{}{network}</div><div class="dk-air-links">{radios}</div>{}</section>"#,
         air(scene, band, &choices),
         density(scene)
     )
+}
+
+fn client_address(client: &Client) -> &str {
+    if client.ip.is_empty() {
+        client.ip6.first().map_or(NONE, String::as_str)
+    } else {
+        &client.ip
+    }
 }
 
 fn table(scene: &Scene<'_>, mut ranked: Vec<&Client>) -> String {
@@ -630,11 +721,7 @@ fn table(scene: &Scene<'_>, mut ranked: Vec<&Client>) -> String {
         out.push_str(&empty(scene.t("No active clients", "暂无活跃终端")));
     }
     for client in ranked.into_iter().take(4) {
-        let ip = if client.ip.is_empty() {
-            client.ip6.first().map_or(NONE, String::as_str)
-        } else {
-            &client.ip
-        };
+        let ip = client_address(client);
         let band = if client.wireless() {
             let frequency = match client.band {
                 Band::Two => "2.4 GHz",
@@ -681,9 +768,40 @@ pub fn render(scene: &Scene<'_>) -> String {
         .online()
         .filter(|c| activity(c) > 0. || volume(c).is_some_and(|bytes| bytes > 0.))
         .collect();
+    let mut shortcuts = String::new();
+    if scene.ui.narrow {
+        shortcuts.push_str(r#"<nav class="dk-shortcuts">"#);
+        for (view, label, path) in [
+            (
+                "topology",
+                scene.t("Topology", "拓扑"),
+                "M6 1.5h4V5H6zM1 11h5v3H1zm9 0h5v3h-5zM8 5v3M3.5 11V8h9v3",
+            ),
+            (
+                "hardware",
+                scene.t("Hardware", "硬件"),
+                "M3.5 3.5h9v9h-9zM6 1v2.5M10 1v2.5M6 12.5V15M10 12.5V15M1 6h2.5M1 10h2.5M12.5 6H15M12.5 10H15M6 6h4v4H6z",
+            ),
+            (
+                "details",
+                scene.t("Details", "状态详情"),
+                "M2 13.5h12M3 10V7m5 3V2m5 8V5",
+            ),
+        ] {
+            let action = if view == "details" {
+                String::new()
+            } else {
+                format!(r#" data-act="view:{view}""#)
+            };
+            let _ = write!(
+                shortcuts,
+                r#"<a href="?view={view}"{action}><svg class="dk-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="{path}"/></svg>{label}</a>"#
+            );
+        }
+        shortcuts.push_str("</nav>");
+    }
     format!(
-        r#"<div class="dk dk-home"><aside class="dk-side">{}{}</aside><div class="dk-main">{}{}{}{}</div></div>"#,
-        summary(scene),
+        r#"<div class="dk dk-home"><aside class="dk-side">{}</aside><div class="dk-main">{}{}{}{shortcuts}{}</div></div>"#,
         rail(scene),
         traffic(scene),
         tiles(scene, &active),
@@ -731,6 +849,31 @@ mod tests {
             parse(r#"{"at":13000,"power_uw":4678000,"sensors":{"cpu_thermal":48000}}"#).unwrap(),
         );
         assert!(page(&initial, Band::Five).contains("4.7 W"));
+    }
+
+    #[test]
+    fn phone_lists_the_gateway_and_only_links_to_authorized_bandwidth() {
+        let board = board();
+        let clients = board.clients();
+        let render_phone = |bandwidth| {
+            render(&Scene {
+                board: &board,
+                ui: &Ui {
+                    narrow: true,
+                    bandwidth,
+                    ..Ui::default()
+                },
+                clients: &clients,
+                zh: true,
+                events: false,
+                probes: false,
+            })
+        };
+        let limited = render_phone(false);
+        assert!(limited.contains(">192.0.2.1</a>") && limited.contains("?view=details"));
+        assert!(limited.contains("无线覆盖") && limited.contains("网络活动"));
+        assert!(!limited.contains(BANDWIDTH));
+        assert!(render_phone(true).contains(BANDWIDTH));
     }
 
     #[test]

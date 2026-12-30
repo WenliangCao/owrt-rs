@@ -156,7 +156,8 @@ pub fn navigate(doc: &Document, view: &str) -> Result<(), JsValue> {
         }
     }
     if let Some(bar) = doc.get_element_by_id("modules") {
-        if all.len() > 1 {
+        // The narrow home has a gateway row and its own details shortcut.
+        if all.len() > 1 && view != "home" {
             bar.set_attribute("data-paired", "")?;
         } else {
             bar.remove_attribute("data-paired")?;
@@ -222,13 +223,6 @@ impl App {
     }
 
     fn render(&self) -> Result<(), JsValue> {
-        let narrow = self
-            .window
-            .match_media("(max-width: 767px)")?
-            .is_some_and(|m| m.matches());
-        if std::mem::replace(&mut self.ui.borrow_mut().narrow, narrow) != narrow {
-            self.camera.set(None);
-        }
         let board = self.board.borrow();
         let ui = self.ui.borrow();
         let clients = board.clients();
@@ -911,6 +905,8 @@ pub fn attach(
         .document_element()
         .and_then(|e| e.get_attribute("lang"))
         .is_some_and(|lang| lang.starts_with("zh"));
+    let mobile = window.match_media("(max-width: 767px)")?;
+    let narrow = move || mobile.as_ref().is_some_and(|media| media.matches());
     let app = Rc::new(App {
         window: window.clone(),
         doc: doc.clone(),
@@ -920,7 +916,13 @@ pub fn attach(
         events: root.has_attribute("data-events"),
         poll: poll.clone(),
         board: RefCell::default(),
-        ui: RefCell::default(),
+        ui: RefCell::new(Ui {
+            narrow: narrow(),
+            bandwidth: doc
+                .query_selector(&format!(r#"#search-pages a[href="{}"]"#, home::BANDWIDTH))?
+                .is_some(),
+            ..Ui::default()
+        }),
         full_at: Cell::new(now()),
         probed_at: Cell::default(),
         logged_at: Cell::default(),
@@ -973,7 +975,10 @@ pub fn attach(
     })?;
     let on = app.clone();
     listen(window, "resize", move |_| {
-        if on.ui.borrow().view == "topology" {
+        // Crossing the mobile breakpoint changes markup, even when polls are paused.
+        let small = narrow();
+        let changed = std::mem::replace(&mut on.ui.borrow_mut().narrow, small) != small;
+        if changed || on.ui.borrow().view == "topology" {
             on.camera.set(None);
             let _ = on.render();
         } else {

@@ -79,6 +79,7 @@
 .dk .dk-uptime:hover { color:var(--blue) }
 .dk-kpis { display:grid; grid-template-columns:repeat(3,1fr); background:var(--subtle); border-radius:8px }
 .dk .dk-kpis button { text-align:center; padding:6px 2px; font-size:11px; color:var(--ink-2); border-radius:7px }
+.dk-kpis svg { display:none }
 .dk-kpis b { color:var(--ink); font-weight:600 }
 .dk .dk-kpis button:hover { background:var(--selected); color:var(--blue) }
 .dk h3.dk-wan { margin:12px 0; background:var(--subtle); justify-content:center; padding:5px 8px; font-size:12px; font-weight:500; border-radius:7px }
@@ -88,6 +89,8 @@
 .dk-home .dk-facts dd { font-weight:500 }
 .dk-home .dk-block { margin-top:16px; padding-top:14px }
 .dk-home .dk-block h3 { font-size:12px }
+.dk-block .dk-facts+.dk-facts,.dk-router .dk-kpis+.dk-facts { margin-top:6px }
+.dk-wan-ip,.dk-tile-ip { display:none }
 .dk-home .dk-block h3 svg { height:16px; width:16px; color:var(--ink-2) }
 .dk-health { margin-top:12px; font-size:11.5px; color:var(--ink-2) }
 .dk-health b { font-weight:500 }
@@ -228,6 +231,7 @@
 .dk-peer>span,.dk-inspect>span:first-of-type { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--muted) }
 .dk-peer .dk-art,.dk-inspect .dk-art { vertical-align:middle; display:inline-block; margin-right:6px; width:21px; height:21px; filter:none }
 .dk-inspect { border-top:1px solid var(--line); min-height:44px }
+.dk-inspect>b { flex:none; max-width:32%; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .dk-inspect>span:last-child { margin-left:auto; flex:none; font-weight:500 }
 .dk-inspect .dk-flow { font-size:12px }
 .dk-trend,.dk-counter { display:flex; align-items:center; color:var(--muted); font-size:11.5px; gap:9px; flex-wrap:wrap }
@@ -371,29 +375,68 @@
   .dk-radios,.dk-air-table { overflow-x:auto } .dk-radios>* { min-width:860px } .dk-air-table>* { min-width:700px }
   .dk-log .dk-row { grid-template-columns:44px minmax(0,1fr) 78px minmax(0,1.2fr) } .dk-log .dk-row>:nth-child(n+5) { display:none }
 }
+@media (max-width:359px) {
+  .dk .dk-traffic-head .dk-flow { font-size:11.5px; gap:6px }
+  .dk-probes .dk-probe-tile { font-size:9.5px }
+  .dk-traffic .dk-ft span:nth-child(even) { display:none }
+  .dk-port .dk-inspect { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:1px 6px; padding-block:8px }
+  .dk-port .dk-inspect>b { max-width:100% }
+  .dk-port .dk-inspect>span:first-of-type { grid-column:1/-1; grid-row:2 }
+}
 @media (max-width:767px) {
   #indicators #dk-thermal { display:none }
   .dk { min-height:0; padding-bottom:84px } .dk-panel { padding:16px }
-  .dk-home { display:flex; flex-direction:column; padding:14px 16px 90px; background:var(--mobile); gap:16px }
+  .dk-home { display:flex; flex-direction:column; padding:0 16px 90px; background:var(--mobile); gap:16px }
   .dk-home>.dk-side,.dk-home .dk-main { display:contents }
-  .dk-home :is(.dk-router,.dk-link,.dk-traffic,.dk-active,.dk-wireless,.dk-heavy,.dk-main>.dk-zone) { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:16px; min-width:0 }
+  .dk-home :is(.dk-router,.dk-block,.dk-traffic,.dk-active,.dk-density,.dk-networks,.dk-heavy,.dk-main>.dk-zone,.dk-side>.dk-probes) { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:16px; min-width:0 }
+  .dk-kpis { display:flex; gap:6px; margin:-6px 0 -5px; align-items:center; padding:0 4px; order:-5; background:none }
+  .dk-kpis a { margin-right:auto; min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; color:var(--ink-2); font-weight:500 }
+  .dk .dk-kpis button { display:flex; align-items:center; gap:5px; min-height:30px; font-size:12px }
+  .dk-kpis button span { display:none }
+  .dk-kpis svg { display:block; color:var(--muted) }
+  .dk-kpis b { font-weight:500 }
   .dk-traffic { order:-4 }
   .dk .dk-traffic .dk-chart { height:126px }
   .dk .dk-traffic .dk-wait { height:148px }
   .dk-traffic .dk-wait span { background:var(--surface) }
-  .dk .dk-traffic-head { gap:8px; justify-content:space-between }
+  .dk .dk-traffic-head { gap:10px 6px; justify-content:space-between; margin-bottom:12px }
   .dk-traffic-head h3 { font-size:15px }
-  .dk-traffic-head small { order:1; flex-basis:100% }
-  .dk-traffic-head>span:not(.dk-flow) { order:2; font-size:11.5px }
-  .dk-traffic-head .dk-flow { order:2; font-size:12px }
-  .dk-link { order:-3 }
-  .dk .dk-link .dk-wan { margin-top:0 }
-  .dk-wireless { order:-2; gap:14px }
-  .dk-air-links,.dk-air-row { gap:14px }
+  .dk-traffic-head small { margin-left:0; font-size:12px }
+  .dk-traffic-head a { order:1; font-size:13px; font-weight:500; margin-left:auto }
+  .dk-traffic-head small>span { display:none }
+  .dk-traffic-head>span:not(.dk-flow) { order:3; font-size:11px; margin-left:auto }
+  .dk-traffic-head .dk-flow { order:2; font-weight:600; font-size:13px }
+  .dk-traffic-head::before { content:""; order:2; flex-basis:100%; margin-bottom:-10px }
+  .dk-home .dk-block,.dk-home .dk-side>.dk-probes { order:-3; margin-top:0 }
+  .dk-home .dk-block h3 { font-size:15px }
+  .dk-block .dk-wan-ip { display:inline }
+  .dk-block .dk-wan-ip+small,.dk-block .dk-uplink-rates { display:none }
+  .dk-health { margin-top:10px }
+  .dk-hours-link { margin:7px 0 11px }
+  .dk-probes { padding:3px 0 0 }
+  .dk-home .dk-density { order:-2 }
+  .dk-home .dk-density h3 { font-size:15px; margin:0 }
+  .dk-home .dk-density .dk-choice { margin-left:auto }
+  .dk-networks { order:2; display:grid; gap:10px; font-size:12px }
+  .dk-networks .dk-zone { padding-bottom:12px; border-bottom:1px solid var(--line) }
+  .dk-shortcuts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; order:-2 }
+  .dk-shortcuts a { display:flex; justify-content:center; gap:7px; align-items:center; min-height:42px; padding:5px; text-align:center; border:1px solid var(--line); border-radius:12px; font-size:12px; color:var(--ink-2); background:var(--surface) }
+  .dk-shortcuts a:hover { background:var(--selected); color:var(--blue) }
+  .dk-air-links { gap:12px }
   .dk-air-links .dk-radio-state { display:none }
   .dk .dk-air-links button { gap:6px }
-  .dk-marks span:nth-child(even),.dk-traffic .dk-ft span:nth-child(even) { display:none }
-  .dk-router { order:-1 }
+  .dk-marks span:nth-child(even) { display:none }
+  .dk-router { order:1 }
+  .dk-home .dk-active { order:-1; padding-bottom:6px }
+  .dk-active h3 { font-size:14px; color:var(--ink); font-weight:600; margin-bottom:4px }
+  .dk-active .dk-tiles { display:grid; gap:0 }
+  .dk .dk-active .dk-tile { display:grid; grid-template-columns:38px minmax(0,1fr) auto; align-items:center; text-align:left; gap:2px 10px; padding:10px 0 }
+  .dk-active h3 a { font-size:13px; font-weight:500; margin-left:auto }
+  .dk-active .dk-tile+.dk-tile { border-top:1px solid var(--line) }
+  .dk-active .dk-tile>span { width:36px; height:36px; grid-row:1/3; background:none }
+  .dk-active .dk-tile strong { font-size:13px; font-weight:500 }
+  .dk-tile-ip { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; grid-column:2; color:var(--muted); font:normal 11.5px var(--bodyfont) }
+  .dk-active .dk-tile small { grid-column:3; grid-row:1/3; font-size:12px; text-align:right; color:var(--ink) }
   .dk-radio .dk-density { padding:16px }
   .dk .dk-top .dk-row { grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; padding:9px 0 }
   .dk-top .dk-head { display:none }
@@ -422,6 +465,8 @@
   .dk-jacks [data-link=true] i::after { content:""; display:block; width:6px; height:3px; margin-top:-2px; background:var(--dk-up); box-shadow:23px 0 var(--dk-down) }
   .dk-jacks [data-link=false] { color:var(--muted) }
   .dk-jacks [data-link=false] i { opacity:.62 }
+  .dk-inspect { gap:6px }
+  .dk-inspect .dk-flow { font-size:11.5px; gap:6px }
   .dk-port .dk-chart { height:104px }
   .dk-port .dk-wait { height:152px }
   .dk-port .dk-counter { margin-top:6px }
