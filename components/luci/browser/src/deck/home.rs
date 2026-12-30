@@ -186,18 +186,18 @@ fn system(scene: &Scene<'_>) -> String {
         scene.t("CPU / Memory", "CPU / 内存"),
         &format!("{cpu} &nbsp; {ram}"),
     );
-    let temp = sensor(scene, "cpu_thermal");
-    if b.temperature("cpu_thermal").is_none()
-        && let Some(watts) = b.watts()
-    {
-        out.push_str(&scene.row(scene.t("Power", "功耗"), &format!("{watts:.1} W")));
+    if b.temperature("cpu_thermal").is_some() {
+        let temp = sensor(scene, "cpu_thermal");
+        if let Some(watts) = b.watts() {
+            out.push_str(&scene.row(
+                scene.t("Temp. / Power", "温度 / 功耗"),
+                &format!("{temp} &nbsp; {watts:.1} W"),
+            ));
+        } else {
+            out.push_str(&scene.row(scene.t("Temperature", "温度"), &temp));
+        }
     } else if let Some(watts) = b.watts() {
-        out.push_str(&scene.row(
-            scene.t("Temp. / Power", "温度 / 功耗"),
-            &format!("{temp} &nbsp; {watts:.1} W"),
-        ));
-    } else if b.temperature("cpu_thermal").is_some() {
-        out.push_str(&scene.row(scene.t("Temperature", "温度"), &temp));
+        out.push_str(&scene.row(scene.t("Power", "功耗"), &format!("{watts:.1} W")));
     }
     out
 }
@@ -347,29 +347,43 @@ fn activity(client: &Client) -> f64 {
 }
 
 fn tiles(scene: &Scene<'_>, active: &[&Client]) -> String {
-    let mut ranked: Vec<_> = active
-        .iter()
-        .copied()
-        .filter(|c| volume(c).is_some_and(|total| total > 0.) || activity(c) > 0.)
-        .collect();
-    if ranked.is_empty() {
+    if active.is_empty() {
         return String::new();
     }
+    let mut ranked = active.to_vec();
     ranked.sort_by(|a, b| {
         volume(b)
             .unwrap_or_default()
             .total_cmp(&volume(a).unwrap_or_default())
+            .then_with(|| activity(b).total_cmp(&activity(a)))
     });
+    ranked.truncate(10);
     let mut out = format!(
         r#"<section class="dk-active"><h3>{}</h3><div class="dk-tiles">"#,
         scene.t("Active clients", "活跃终端")
     );
-    for client in ranked.into_iter().take(8) {
-        let value = volume(client).map_or_else(|| draw::bitrate(activity(client)), draw::bytes);
+    for &client in &ranked {
+        let value = volume(client)
+            .filter(|bytes| *bytes > 0.)
+            .map_or_else(|| draw::bitrate(activity(client)), draw::bytes);
         let name = scene.name(client);
+        let ip = escape(&client.ip);
+        let hint = if ranked
+            .iter()
+            .any(|c| c.name == client.name && c.mac != client.mac)
+        {
+            let access = if client.wireless() {
+                client.band.name().to_owned()
+            } else {
+                escape(&client.via.to_uppercase())
+            };
+            format!("{access} · ")
+        } else {
+            String::new()
+        };
         let _ = write!(
             out,
-            r#"<button type="button" class="dk-tile" data-key="{mac}" data-act="client:{mac}" title="{name}"><span>{}</span><strong>{name}</strong><small>{value}</small></button>"#,
+            r#"<button type="button" class="dk-tile" data-key="{mac}" data-act="client:{mac}" title="{name} {ip}"><span>{}</span><strong>{name}</strong><small>{hint}{value}</small></button>"#,
             client.kind.art(),
             mac = escape(&client.mac)
         );
@@ -518,8 +532,21 @@ fn network(scene: &Scene<'_>) -> String {
 pub fn density(scene: &Scene<'_>) -> String {
     let (band, _) = bands(scene);
     let samples = stations(scene, band);
+    let weak = samples.iter().filter(|(_, dbm)| *dbm < -65).count();
+    let quality = samples
+        .iter()
+        .map(|(_, dbm)| *dbm)
+        .min()
+        .map_or("", |dbm| Quality::of(dbm).class());
+    let status = if samples.is_empty() {
+        scene.t("No samples", "暂无采样").to_owned()
+    } else if weak == 0 {
+        scene.t("Good coverage", "覆盖良好").to_owned()
+    } else {
+        format!("{weak} {}", scene.t("weak clients", "台弱信号"))
+    };
     let mut out = format!(
-        r#"<section class="dk-density"><h3>{} <small>{} · dBm</small></h3><div class="dk-scale">"#,
+        r#"<section class="dk-density"><h3>{} <small class="dk-q {quality}">{} {status}</small></h3><div class="dk-scale">"#,
         scene.t("Signal distribution", "无线信号覆盖密度"),
         band.name()
     );
@@ -582,12 +609,12 @@ fn wireless(scene: &Scene<'_>) -> String {
     )
 }
 
-fn table(scene: &Scene<'_>, clients: &[&Client]) -> String {
+fn table(scene: &Scene<'_>, mut ranked: Vec<&Client>) -> String {
     let mut out = format!(
         r#"<section class="dk-heavy"><div class="dk-section-head"><h3>{}</h3><a href="?view=clients" data-act="view:clients">{} {} {} ›</a></div><div class="dk-table dk-top"><div class="dk-head"><span>{}</span><span>{}</span><span>{}</span><span>{}</span><span>{}</span></div>"#,
         scene.t("Top clients by live traffic", "实时高流量终端"),
         scene.t("All", "全部"),
-        clients.len(),
+        scene.online().count(),
         scene.t("clients", "台终端"),
         scene.t("Device", "设备"),
         scene.t("Access / IP", "接入与 IP"),
@@ -595,11 +622,6 @@ fn table(scene: &Scene<'_>, clients: &[&Client]) -> String {
         scene.t("Live rate", "实时速率"),
         scene.t("Since joining", "本次连接流量")
     );
-    let mut ranked: Vec<_> = clients
-        .iter()
-        .copied()
-        .filter(|c| activity(c) > 0.)
-        .collect();
     ranked.sort_by(|a, b| {
         activity(b)
             .total_cmp(&activity(a))
@@ -608,14 +630,29 @@ fn table(scene: &Scene<'_>, clients: &[&Client]) -> String {
     if ranked.is_empty() {
         out.push_str(&empty(scene.t("No active clients", "暂无活跃终端")));
     }
-    for client in ranked.into_iter().take(6) {
+    for client in ranked.into_iter().take(4) {
         let ip = if client.ip.is_empty() {
             client.ip6.first().map_or(NONE, String::as_str)
         } else {
             &client.ip
         };
         let band = if client.wireless() {
-            format!("{} {}", client.band.name(), scene.signal(client))
+            let frequency = match client.band {
+                Band::Two => "2.4 GHz",
+                Band::Five => "5 GHz",
+                Band::Six => "6 GHz",
+                _ => "Wi-Fi",
+            };
+            let signal = client
+                .signal
+                .map(|dbm| {
+                    format!(
+                        r#" <span class="dk-q {}">{dbm} dBm</span>"#,
+                        Quality::of(dbm).class()
+                    )
+                })
+                .unwrap_or_default();
+            format!("{frequency}{signal}")
         } else if client.via.is_empty() {
             scene.t("Unknown link", "未知接入").to_owned()
         } else {
@@ -641,15 +678,18 @@ fn table(scene: &Scene<'_>, clients: &[&Client]) -> String {
 }
 
 pub fn render(scene: &Scene<'_>) -> String {
-    let clients: Vec<_> = scene.online().collect();
+    let active: Vec<_> = scene
+        .online()
+        .filter(|c| activity(c) > 0. || volume(c).is_some_and(|bytes| bytes > 0.))
+        .collect();
     format!(
         r#"<div class="dk dk-home"><aside class="dk-side">{}{}</aside><div class="dk-main">{}{}{}{}</div></div>"#,
         summary(scene),
         rail(scene),
         traffic(scene),
-        tiles(scene, &clients),
+        tiles(scene, &active),
         wireless(scene),
-        table(scene, &clients)
+        table(scene, active)
     )
 }
 

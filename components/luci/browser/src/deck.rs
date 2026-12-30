@@ -818,16 +818,14 @@ impl App {
             let side = if x > 60. { "left" } else { "right" };
             tip.set_attribute("style", &format!("{side}:6px"))?;
             let time = draw::sample_time(state::num(board.live(), "time"), end - point.at);
-            let reading = if key.starts_with("temp:") {
-                format!("{time}   {down:.1} °C")
+            if key.starts_with("temp:") {
+                tip.set_text_content(Some(&format!("{time}   {down:.1} °C")));
             } else {
-                format!(
-                    "{time}   ↑ {}   ↓ {}",
-                    draw::bitrate(up),
-                    draw::bitrate(down)
-                )
-            };
-            tip.set_text_content(Some(&reading));
+                tip.set_inner_html(&format!(
+                    r#"{time}<span class="dk-flow"><span class="dk-up">↑ {}</span><span class="dk-down">↓ {}</span></span>"#,
+                    draw::bitrate(up), draw::bitrate(down)
+                ));
+            }
         }
         Ok(())
     }

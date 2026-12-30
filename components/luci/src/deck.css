@@ -74,7 +74,7 @@
 :is(.dk-home,.dk-hardware,.dk-topology) { --dk-up:#2467de; --dk-down:#439653; --dk-warn:#bd7d36; --dk-bad:#d15450 }
 :root[data-darkmode=true] :is(.dk-home,.dk-hardware,.dk-topology) { --dk-up:#649aff; --dk-down:#69ca81; --dk-warn:#e8aa5b; --dk-bad:#ef7374 }
 .dk-home>.dk-side { width:328px; padding:16px 20px 24px; background:var(--canvas) }
-.dk-router .dk-model { height:128px }
+.dk-router .dk-model { height:148px }
 .dk-router .dk-model>.dk-art { height:120px; width:100%; margin:auto }
 .dk .dk-uptime { display:block; width:100%; font-size:11px; margin:1px 0 8px; text-align:center; color:var(--muted); overflow-wrap:anywhere }
 .dk .dk-uptime:hover { color:var(--blue) }
@@ -125,18 +125,23 @@
 .dk-line { fill:none; stroke:currentColor; stroke-width:1.75; vector-effect:non-scaling-stroke; stroke-linejoin:round }
 .dk-line.down { stroke:var(--dk-down) } .dk-line.up { stroke:var(--dk-up) }
 .dk-tick { position:absolute; left:0; transform:translateY(-115%); font-size:11px; color:var(--soft); pointer-events:none }
-.dk-probe { position:absolute; top:0; bottom:0; width:1px; background:var(--ink-2); opacity:.5; pointer-events:none }
+.dk-probe { position:absolute; top:0; bottom:0; border-left:1px dashed var(--muted); pointer-events:none }
+.dk-tip .dk-flow { margin-left:9px }
 .dk-tip { position:absolute; top:6px; padding:4px 9px; border-radius:6px; border:1px solid var(--edge); background:var(--surface); color:var(--ink); font:500 11px/1.4 var(--bodyfont); white-space:pre; pointer-events:none; box-shadow:0 2px 5px var(--line) }
 .dk-wait { display:grid; place-items:center; color:var(--muted); background:var(--subtle); border-radius:12px; font-size:12px }
 .dk-ft { display:flex; justify-content:space-between; color:var(--soft); font-size:11px; padding:6px 0 0; border:0; background:none }
 
 .dk-active h3 { color:var(--muted); font-size:11.5px; font-weight:500; margin-bottom:8px }
-.dk-tiles { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:7px }
-.dk .dk-tile { display:flex; flex-direction:column; align-items:center; text-align:center; gap:4px; min-width:0 }
+.dk-tiles { display:flex; container-type:inline-size; gap:8px }
+@container (width < 1180px) { .dk .dk-tile:nth-child(n+9) { display:none } }
+@container (width < 940px) { .dk .dk-tile:nth-child(n+7) { display:none } }
+@container (width < 700px) { .dk .dk-tile:nth-child(n+5) { display:none } }
+@container (width < 464px) { .dk .dk-tile:nth-child(n+4) { display:none } }
+.dk .dk-tile { display:flex; flex:1; flex-direction:column; align-items:center; text-align:center; gap:4px; min-width:0 }
 .dk-tile>span { display:grid; place-items:center; border-radius:9px; width:40px; height:40px; background:var(--subtle) }
 .dk-tile .dk-art { height:32px; width:32px; filter:drop-shadow(0 2px 2px rgb(0 0 0 / .15)) }
-.dk-tile strong { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:400 }
-.dk-tile small { color:var(--muted); font-size:11px }
+.dk-tile :is(strong,small) { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:400 }
+.dk .dk-tile small { color:var(--muted); font-size:11px }
 .dk-tile:hover strong { color:var(--blue) }
 .dk-tile:hover>span { background:var(--selected) }
 .dk-flow { display:inline-flex; gap:9px; font-size:11.5px; white-space:nowrap }
@@ -167,7 +172,7 @@
 .dk-radio-mark { min-width:35px; text-align:center; padding:7px 4px; font-size:11px; color:var(--ink-2); border-radius:7px; background:var(--subtle) }
 .dk-density { min-width:0 }
 .dk-density h3 { font-size:12px; margin-bottom:4px }
-.dk-density h3 small { font-size:11px }
+.dk-density h3 small { font-size:11.5px }
 .dk-radio .dk-density { padding:18px 28px 20px; border-bottom:1px solid var(--line) }
 .dk-scale { position:relative; height:32px; margin:0 5px }
 .dk-scale::before { content:""; position:absolute; width:100%; top:calc(50% - 2.5px); height:5px; border-radius:4px; background:linear-gradient(to right,var(--dk-bad) 30%,var(--dk-warn) 30% 41.667%,var(--dk-down) 41.667%); opacity:.8 }
@@ -340,8 +345,6 @@
   .dk-ports .dk-speed { font-size:11.5px }
   .dk-ports .dk-row>span:last-child { font-size:11.5px }
   .dk-loads>div { grid-template-columns:98px 1fr 36px minmax(80px,135px) }
-  .dk-tiles { grid-template-columns:repeat(6,minmax(0,1fr)) }
-  .dk .dk-tile:nth-child(n+7) { display:none }
 }
 @media (max-width:1100px) {
   .dk-home>.dk-side { width:274px; padding-inline:15px }
@@ -353,8 +356,6 @@
   .dk-home .dk-top .dk-who { gap:6px }
   .dk-home .dk-top :is(.dk-row,.dk-head) { padding-inline:4px }
   .dk-traffic-head small { margin-left:0 }
-  .dk-main .dk-tiles { grid-template-columns:repeat(4,minmax(0,1fr)) }
-  .dk .dk-tile:nth-child(n+5) { display:none }
 }
 @media (max-width:1280px) {
   .dk-list :is(.dk-row,.dk-head) { grid-template-columns:minmax(0,1.5fr) 1fr 1fr .9fr 110px 100px } .dk-list .dk-bars { display:none }
@@ -376,8 +377,8 @@
   .dk-home>.dk-side,.dk-home .dk-main { display:contents }
   .dk-home :is(.dk-router,.dk-link,.dk-traffic,.dk-active,.dk-wireless,.dk-heavy,.dk-main>.dk-zone) { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:16px; min-width:0 }
   .dk-traffic { order:-4 }
-  .dk .dk-traffic .dk-chart { height:138px }
-  .dk .dk-traffic .dk-wait { height:160px }
+  .dk .dk-traffic .dk-chart { height:126px }
+  .dk .dk-traffic .dk-wait { height:148px }
   .dk-traffic .dk-wait span { background:var(--surface) }
   .dk .dk-traffic-head { gap:8px; justify-content:space-between }
   .dk-traffic-head h3 { font-size:15px }
