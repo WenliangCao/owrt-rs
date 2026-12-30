@@ -154,6 +154,43 @@ fn table(scene: &Scene<'_>, ports: &[Port], open: Option<&Port>) -> String {
     out
 }
 
+/// Touch targets next to the chart when the table is on the next screen.
+fn jacks(scene: &Scene<'_>, ports: &[Port], open: Option<&Port>) -> String {
+    if open.is_none() || !super::model::supported(scene.board.base()) {
+        return String::new();
+    }
+    let mut out = format!(
+        r#"<div class="dk-jacks" role="group" aria-label="{}">"#,
+        scene.t("Select a port", "选择网口")
+    );
+    for port in ports {
+        let name = escape(&port.name.to_uppercase());
+        let label = match port.carrier {
+            Some(false) => scene.t("Down", "未接入").to_owned(),
+            Some(true) => port.speed.map_or_else(
+                || scene.t("Up", "已连接").to_owned(),
+                |mbps| {
+                    if mbps >= 1000 {
+                        format!("{}G", mbps as f64 / 1000.)
+                    } else {
+                        format!("{mbps}M")
+                    }
+                },
+            ),
+            None => NONE.to_owned(),
+        };
+        let _ = write!(
+            out,
+            r#"<button type="button" data-key="{key}" data-act="port:{key}" data-link="{}" aria-pressed="{}">{name}<i aria-hidden="true"></i><small>{label}</small></button>"#,
+            port.up(),
+            open.is_some_and(|p| p.name == port.name),
+            key = escape(&port.name),
+        );
+    }
+    out.push_str("</div>");
+    out
+}
+
 fn detail(scene: &Scene<'_>, port: &Port) -> String {
     let key = format!("dev:{}", port.name);
     let series = scene.board.series(&key);
@@ -472,9 +509,10 @@ pub fn render(scene: &Scene<'_>) -> String {
         |port| detail(scene, port),
     );
     format!(
-        r#"<div class="dk dk-hardware"><div class="dk-device"><section class="dk-stage"><h2>{}</h2><p>{subtitle}</p><div class="dk-model big" data-model data-keep></div>{}{inspect}</section><div class="dk-stackv">{}{}</div></div><div class="dk-specs">{}{}</div>{}</div>"#,
+        r#"<div class="dk dk-hardware"><div class="dk-device"><section class="dk-stage"><h2>{}</h2><p>{subtitle}</p><div class="dk-model big" data-model data-keep></div>{}{}{inspect}</section><div class="dk-stackv">{}{}</div></div><div class="dk-specs">{}{}</div>{}</div>"#,
         escape(text(board, "model")),
         angles(scene),
+        jacks(scene, &ports, open),
         table(scene, &ports, open),
         heat(scene),
         load(scene),
@@ -520,6 +558,26 @@ mod tests {
         assert!(lan.contains("↑ 4.00K") && lan.contains("↓ 12.0K"));
         assert!(lan.contains("半双工") && lan.contains("3 / 7"));
         assert!(!page(&board, "lan3", "").contains(r#"data-chart="dev:lan3""#));
+    }
+
+    #[test]
+    fn sockets_follow_the_case_even_when_the_api_returns_lan_first() {
+        let html = page(&board(), "lan2", "");
+        let selector = html
+            .split_once("dk-jacks")
+            .unwrap()
+            .1
+            .split_once("</div>")
+            .unwrap()
+            .0;
+        let order = selector
+            .split("data-act=\"port:")
+            .skip(1)
+            .map(|s| s.split_once('"').unwrap().0)
+            .collect::<Vec<_>>();
+        assert_eq!(order, ["wan", "lan2", "lan3"]);
+        assert!(selector.contains(r#"data-act="port:lan2" data-link="true" aria-pressed="true""#));
+        assert!(selector.contains("100M") && selector.contains("未接入"));
     }
 
     #[test]

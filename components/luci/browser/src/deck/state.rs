@@ -519,8 +519,17 @@ impl Board {
                 }
             })
             .collect();
-        // The order on the case: WAN first.
-        ports.sort_by_key(|p| !p.name.starts_with("wan"));
+        if super::model::supported(self.base()) {
+            let jacks = super::model::JACKS;
+            ports.sort_by_key(|p| {
+                jacks
+                    .iter()
+                    .position(|&jack| jack == p.name)
+                    .unwrap_or(jacks.len())
+            });
+        } else {
+            ports.sort_by_key(|p| !p.name.starts_with("wan"));
+        }
         ports
     }
 

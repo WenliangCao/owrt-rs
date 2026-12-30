@@ -211,6 +211,7 @@
 .dk-stage p { font-size:12px; color:var(--muted); margin:3px 0 9px; overflow-wrap:anywhere }
 .dk-model.big { height:clamp(288px,23vw,344px) }
 .dk-model.big>.dk-art { position:absolute; inset:0; width:min(90%,240px); height:240px; margin:auto }
+.dk-jacks { display:none }
 .dk-stackv { display:flex; flex-direction:column; gap:25px }
 .dk-hardware .dk-hd { flex-wrap:wrap; min-height:22px; margin-bottom:9px }
 .dk-ports :is(.dk-row,.dk-head) { grid-template-columns:48px minmax(0,1fr) 105px 136px 86px; gap:10px; padding-inline:10px }
@@ -400,14 +401,30 @@
   .dk-top .dk-who { gap:5px }
   .dk-top .dk-row>span:nth-child(3) { justify-content:flex-end; font-size:11px }
   .dk-top .dk-row>span:nth-child(2) { color:var(--muted); font-size:11px }
-  .dk-hardware { background:var(--mobile); padding:14px 16px 90px }
+  .dk-hardware { background:var(--mobile); padding:0 16px 90px }
   .dk-device,.dk-specs,.dk-stackv { gap:16px }
   .dk-specs { border:0; margin-top:16px; padding:0 }
   .dk-hardware .dk-stage,.dk-hardware .dk-panel { min-width:0; padding:16px; border:1px solid var(--line); background:var(--surface); border-radius:16px }
   .dk-hardware .dk-interfaces { margin-top:16px }
   .dk-stage h2 { font-size:14.5px }
-  .dk-model.big { height:260px }
-  .dk .dk-angles button { padding:6px 9px }
+  .dk-stage p { display:none }
+  .dk-model.big { height:clamp(190px,56vw,245px) }
+  .dk-model.big>.dk-art { height:90% }
+  .dk .dk-angles { margin:3px auto 8px }
+  .dk .dk-angles button { padding:5px 9px }
+  .dk-jacks { display:flex; gap:6px; margin:4px auto 12px; max-width:360px; justify-content:space-evenly; flex-wrap:wrap }
+  .dk .dk-jacks button { display:grid; justify-items:center; gap:3px; padding:5px; border-radius:10px; font-size:11px; font-weight:600; min-width:50px }
+  .dk-jacks button[aria-pressed=true] { background:var(--selected); color:var(--blue) }
+  .dk-jacks small { font-size:11px; font-weight:500 }
+  .dk-jacks i { display:block; width:37px; height:26px; padding:3px; border-radius:4px; border:1px solid #83909f; background:linear-gradient(145deg,#f7fafc,#afb8c3); box-shadow:inset 0 0 0 1px #fff9 }
+  .dk-jacks [aria-pressed=true] i { border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) }
+  .dk-jacks i::before { content:""; display:block; height:18px; background:repeating-linear-gradient(90deg,#d99d46 0 1.5px,transparent 1.5px 3px) center top/24px 5px no-repeat,#171b21; clip-path:polygon(0 0,100% 0,100% 76%,79% 76%,79% 88%,70% 88%,70% 100%,30% 100%,30% 88%,21% 88%,21% 76%,0 76%) }
+  .dk-jacks [data-link=true] i::after { content:""; display:block; width:6px; height:3px; margin-top:-2px; background:var(--dk-up); box-shadow:23px 0 var(--dk-down) }
+  .dk-jacks [data-link=false] { color:var(--muted) }
+  .dk-jacks [data-link=false] i { opacity:.62 }
+  .dk-port .dk-chart { height:104px }
+  .dk-port .dk-wait { height:152px }
+  .dk-port .dk-counter { margin-top:6px }
   .dk-ports .dk-head { display:none }
   .dk .dk-ports .dk-row { grid-template-columns:42px minmax(0,1fr) auto; gap:3px 7px; padding:9px 6px }
   .dk-ports .dk-jack { grid-row:span 2; font-size:12px }
