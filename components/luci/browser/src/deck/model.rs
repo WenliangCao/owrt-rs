@@ -36,7 +36,7 @@ struct Pose {
 
 const HOME: Pose = Pose {
     yaw: -156.,
-    pitch: 18.,
+    pitch: 14.,
 };
 const REAR: Pose = Pose { yaw: 0., pitch: 8. };
 
@@ -44,7 +44,7 @@ impl Pose {
     fn turned(self, yaw: f64, pitch: f64) -> Self {
         Self {
             yaw: (self.yaw + yaw) % 360.,
-            pitch: (self.pitch + pitch).clamp(0., 90.),
+            pitch: (self.pitch + pitch).clamp(-90., 90.),
         }
     }
     fn flip(self) -> Self {
@@ -82,7 +82,7 @@ impl Pose {
     fn jack(self, u: f64, v: f64) -> Option<&'static str> {
         // Reject a grazing or occluded panel. All four sockets lie in a
         // 54 mm recess with 13.4 mm centre spacing.
-        if self.yaw.to_radians().cos() < 0.55 || self.pitch > 50. {
+        if self.yaw.to_radians().cos() < 0.55 || self.pitch.abs() > 50. {
             return None;
         }
         JACKS
@@ -226,6 +226,8 @@ fn print(doc: &Document, gl: &Gl) -> Result<(), JsValue> {
     }
     pen.set_font("500 22px Helvetica,Arial,sans-serif");
     pen.fill_text("NFC", 64., 64.)?;
+    pen.set_font("500 39px Helvetica,Arial,sans-serif");
+    pen.fill_text("xiaomi", 512., 64.)?;
     gl.bind_texture(
         Gl::TEXTURE_2D,
         Some(&gl.create_texture().ok_or(JsValue::NULL)?),
@@ -501,7 +503,7 @@ mod tests {
     fn turning_is_bounded_and_home_resets() {
         let pose = HOME.turned(0., 500.);
         assert_eq!(pose.pitch, 90.);
-        assert_eq!(pose.turned(0., -500.).pitch, 0.);
+        assert_eq!(pose.turned(0., -500.).pitch, -90.);
         assert_eq!(pose.key("Home"), Some(HOME));
         assert_eq!(HOME.key("Enter"), Some(REAR));
         assert_eq!(REAR.key("Enter"), Some(HOME));

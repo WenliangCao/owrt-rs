@@ -103,10 +103,10 @@ vec2 scene(vec3 p) {
         part.x = min(part.x, hingeBounds);
         return part;
     }
-    // Two openings in each rear bracket, a cylindrical pivot and a recessed joint.
+    // The two moulding holes face the underside. The rear face is solid.
     float bracket = block(a - vec3(0., 3.42, -.06), vec3(1.055, .64, .69), .095);
-    vec3 voids = vec3(abs(a.x) - .57, a.y - 3.35, a.z - .53);
-    bracket = max(bracket, -block(voids, vec3(.28, .31, .39), .048));
+    vec3 voids = vec3(abs(a.x) - .57, a.y - 3.07, a.z - .07);
+    bracket = max(bracket, -block(voids, vec3(.28, .45, .36), .048));
     part = nearer(part, bracket, WHITE);
     float pivot = extrude(length(a.yz - vec2(4.24, 0.)) - .54, abs(a.x) - 1.022, .055);
     pivot = max(pivot, -block(a - vec3(0., 4.36, -.52), vec3(.21,.105,.14), .022));
@@ -157,11 +157,22 @@ float vents(vec2 surface, float footprint) {
     vec2 uv = grid - cell;
     bool open = abs(cell.x - .5) < 25. && cell.y > -12.
         && (cell.y >= -1. || cell.x > 3. || (cell.x < -2. && (cell.x >= -10. || cell.y >= -3.)));
-    float blur = clamp(footprint / .405, .025, .20);
-    float dotMask = 1. - smoothstep(.165-blur, .165+blur, length(uv));
+    float blur = clamp(footprint / .405, .025, .19);
+    float radius = .135 + .055*smoothstep(-13.,7.,cell.y);
+    float dotMask = 1. - smoothstep(radius-blur, radius+blur, length(uv));
     float edge = 1. - smoothstep(.20-blur, .20+blur, length(uv - vec2(.015, -.04)));
-    float detail = 1. + .19*edge - (open ? 1.13 : .33)*dotMask;
+    float detail = 1. + .22*edge - (open ? 1.18 : .39)*dotMask;
     return mix(detail, open ? .915 : .995, smoothstep(.06, .16, footprint));
+}
+
+// Staggered slots on the flat part of the lower shell, before the front rake.
+float underside(vec2 p, float pixel) {
+    float row = round((p.y+1.15)/.385);
+    if (row < -21. || row > 0. || abs(p.x) > 8.86) return 1.;
+    vec2 cell = vec2(mod(p.x + .55*mod(row,2.), 1.1) - .55, p.y+1.15-.385*row);
+    float slot = rounded(cell, vec2(.43, .086), .074);
+    float aa = clamp(pixel*.4, .015, .12);
+    return .15 + .85*smoothstep(-aa, aa, slot);
 }
 
 vec3 plastic(vec3 p, vec3 n, vec3 eye, vec3 key, vec3 fill, float material, float pixel) {
@@ -170,13 +181,16 @@ vec3 plastic(vec3 p, vec3 n, vec3 eye, vec3 key, vec3 fill, float material, floa
     float lit = diffuse > .01 ? visibility(p + n*.035, key) : 0.;
     float highlight = pow(max(dot(n, normalize(eye + key)), 0.), 22.);
     float rim = pow(1. - clamp(dot(n, eye), 0., 1.), 3.);
-    vec3 light = mix(vec3(.18, .20, .24), vec3(.57, .60, .66), n.y*.5 + .5) * ao;
+    vec3 light = mix(vec3(.24, .25, .27), vec3(.57, .60, .65), n.y*.5 + .5) * ao;
     light += vec3(.55, .54, .51) * lit * diffuse;
     light += vec3(.085, .087, .09) * smoothstep(2., 22., p.y) * ao;
     light += vec3(.135, .155, .20) * max(0., dot(n, fill)) * ao;
     vec3 albedo = vec3(.86, .865, .875);
     vec3 glow = vec3(0.);
-    if (material == WHITE && p.y < 3.2 && p.z < -.8) albedo *= .88;
+    if (material == WHITE && p.y < 3.2 && p.z < -.8) {
+        albedo *= .93;
+        if (n.y < -.99 && p.y < .22) albedo *= underside(p.xz, pixel);
+    }
     if (material == WHITE && abs(p.y-4.36) < .095 && abs(p.z-1.2) < .035) albedo *= .14;
     if (material == COVER) {
         vec3 q = lidSpace(p);
@@ -186,7 +200,7 @@ vec3 plastic(vec3 p, vec3 n, vec3 eye, vec3 key, vec3 fill, float material, floa
             // NFC mark at the right front of the Chinese version.
             vec2 uv = vec2((-q.x - 8.7)/2., (q.z + 5.65)/.78);
             if (all(greaterThan(uv,vec2(0.))) && all(lessThan(uv,vec2(1.))))
-                albedo *= 1. - .20 * texture(print, vec2(uv.x*.125, .65+uv.y*.20)).a;
+                albedo *= 1. - .46 * texture(print, vec2(uv.x*.125, .65+uv.y*.20)).a;
         } else if (q.z < -5.89 && n.z < -.7) {
             float lens = rounded(q.xy, vec2(.80, .10), .095);
             float aa = max(.012, pixel*.38);
@@ -194,18 +208,22 @@ vec3 plastic(vec3 p, vec3 n, vec3 eye, vec3 key, vec3 fill, float material, floa
             albedo = mix(albedo, vec3(.085, .12, .17), 1. - smoothstep(.015, .045 + aa, lens));
             if (lamp > .5) {
                 vec3 tint = lamp > 1.5 ? vec3(1., .29, .008) : vec3(.003, .21, 1.);
-                glow = tint*(1.75*glass + .54*exp(-10.*max(0.,lens)));
+                float core = 1. - smoothstep(-.085-aa*.55, -.02+aa*.55, lens);
+                glow = tint*(2.2*glass + .60*exp(-8.*max(0.,lens))) + .34*core;
             }
         }
+    } else if (material == PANEL && n.y > .95 && abs(p.x) < 1.65 && abs(p.z) < .64) {
+        vec2 uv = vec2(.5 - p.x/16., .75 + p.z/4.);
+        albedo *= 1. - .38*texture(print, uv).a;
     } else if (material == PANEL && p.z > 1.04 && n.z > .8 && abs(p.x) < 8. && p.y < .92) {
         vec2 uv = vec2(p.x/16. + .5, p.y/3.9);
-        albedo *= 1. - .49*texture(print, uv).a;
+        albedo *= 1. - .57*texture(print, uv).a;
     } else if (material == JACK) {
         float id = portIndex(p.x);
         albedo = vec3(.016,.020,.030);
         float lip = smoothstep(.84, .98, p.z);
         if (link[int(id)] > .5) glow = vec3(.0,.13,.078)*lip;
-        if (abs(id - pick) < .5) glow = vec3(.012,.21,.93)*(.14+.86*lip);
+        if (abs(id - pick) < .5) glow = vec3(.012,.21,.93)*(.055+.945*lip);
     } else if (material == GOLD) {
         albedo = vec3(.94, .63, .20);
     } else if (material == STEEL) {
