@@ -127,6 +127,10 @@ fn clock(seconds: f64, precise: bool) -> String {
     hhmm
 }
 
+pub fn sample_time(time: Option<f64>, age: f64) -> String {
+    time.map_or_else(|| format!("−{age:.0}s"), |v| clock(v - age, true))
+}
+
 pub fn time_axis(time: Option<f64>, span: f64, steps: i32, now: &str) -> String {
     let mut out = String::from(r#"<div class="dk-ft">"#);
     for i in (1..=steps).rev() {
@@ -221,23 +225,39 @@ pub fn mirror(points: &[Point], seconds: f64, label: &str) -> String {
     out
 }
 
-/// One curve filling its box, for temperature or load.
-pub fn line(points: &[Point], seconds: f64, low: f64, high: f64, class: &str) -> String {
+/// The temperature graph leaves pauses in the sample stream unpainted.
+pub fn temperature(points: &[Point], seconds: f64, low: f64, high: f64) -> String {
     let end = points.last().map_or(0., |p| p.at);
-    let at: Vec<_> = points
-        .iter()
-        .map(|p| {
-            (
-                300. - (end - p.at) / seconds * 300.,
-                58. - ((p.down - low) / (high - low)).clamp(0., 1.) * 54.,
-            )
-        })
-        .collect();
-    format!(
-        r#"<svg class="dk-spark {class}" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true"><path class="dk-grid" d="M0 4H300M0 31H300M0 58H300"/><path d="{}" fill="url(#dk-one)"/><path class="dk-line" d="{}"/></svg>"#,
-        area(&at, 60.),
-        curve(&at)
-    )
+    let mut out = String::from(
+        r#"<svg class="dk-spark" viewBox="0 0 600 120" preserveAspectRatio="none" aria-hidden="true"><path class="dk-grid" d="M0 1H600M0 60H600M0 119H600"/>"#,
+    );
+    for segment in points.chunk_by(|a, b| b.at - a.at < super::state::GAP) {
+        let path: Vec<_> = segment
+            .iter()
+            .map(|p| {
+                (
+                    600. * (1. - (end - p.at) / seconds),
+                    119. - ((p.down - low) / (high - low)).clamp(0., 1.) * 118.,
+                )
+            })
+            .collect();
+        if path.len() > 1 {
+            let _ = write!(
+                out,
+                r#"<path d="{}" fill="url(#dk-one)"/><path class="dk-line" d="{}"/>"#,
+                area(&path, 120.),
+                curve(&path)
+            );
+        }
+        if let Some((x, y)) = path.last() {
+            let _ = write!(
+                out,
+                r#"<circle cx="{x:.1}" cy="{y:.1}" r="3.2" fill="currentColor"/>"#
+            );
+        }
+    }
+    out.push_str("</svg>");
+    out
 }
 
 /// Upload over download as small bars, newest on the right.
@@ -351,7 +371,7 @@ mod tests {
     fn charts_without_samples_are_still_valid_markup() {
         for chart in [
             mirror(&[], 120., "x"),
-            line(&[], 60., 0., 1., ""),
+            temperature(&[], 60., 0., 1.),
             bars(None),
         ] {
             assert!(!chart.contains("NaN") && !chart.contains("inf"));

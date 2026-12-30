@@ -2,8 +2,8 @@
 //! and what the board can report about itself.
 
 use super::draw;
-use super::state::{Band, Port, num, text};
-use super::view::{NONE, Scene, address, or_none, speed, strings_of};
+use super::state::{Band, Port, list, num, number, text};
+use super::view::{NONE, Scene, address, empty, or_none, speed, strings_of};
 use crate::html::escape;
 use std::fmt::Write as _;
 
@@ -21,109 +21,132 @@ pub fn sensor(scene: &Scene<'_>, name: &str) -> String {
     })
 }
 
+pub fn selected<'a>(scene: &Scene<'_>, ports: &'a [Port]) -> Option<&'a Port> {
+    ports
+        .iter()
+        .find(|p| p.name == scene.ui.port)
+        .or_else(|| ports.iter().find(|p| p.up() && scene.board.is_wan(p)))
+        .or_else(|| ports.iter().find(|p| p.up()))
+        .or_else(|| ports.first())
+}
+
 fn role(scene: &Scene<'_>, port: &Port) -> String {
-    let uplink = scene
-        .board
-        .uplink()
-        .is_some_and(|wan| text(wan, "dev") == port.name);
-    if uplink {
+    if scene.board.is_wan(port) {
         return scene.t("Internet", "外网").to_owned();
     }
-    if port.networks.is_empty() {
-        scene.t("Not assigned", "未分配").to_owned()
-    } else {
-        escape(&port.networks.join(" · "))
+    match port.networks.as_slice() {
+        [] => scene.t("Unassigned", "未分配").to_owned(),
+        [net] if net == "lan" => scene.t("LAN", "内网").to_owned(),
+        _ => escape(&port.networks.join(" · ")),
     }
 }
 
-/// The far end of a cable: the provider's gateway or the devices seen there.
+/// Only show a host as the far end of a cable when it has the port to itself.
 fn peer(scene: &Scene<'_>, port: &Port) -> String {
-    if !port.up() {
-        return scene.t("Not plugged in", "未插线").to_owned();
+    match port.carrier {
+        Some(false) => return scene.t("Disconnected", "未接入").to_owned(),
+        None => return scene.t("Unknown", "状态未知").to_owned(),
+        Some(true) => {}
     }
-    if let Some(wan) = scene.board.uplink()
-        && text(wan, "dev") == port.name
+    if scene.board.is_wan(port)
+        && let Some(wan) = scene.board.uplink()
     {
-        return format!(
-            "{} {}",
-            scene.t("Upstream", "上级"),
-            escape(text(wan, "gw4"))
-        );
+        let address = ["gw4", "gw6"]
+            .into_iter()
+            .map(|k| text(wan, k))
+            .find(|v| !v.is_empty());
+        return match address {
+            Some(ip) => format!("{} {}", scene.t("Gateway", "上级网关"), escape(ip)),
+            None => escape(&text(wan, "proto").to_uppercase()),
+        };
     }
-    let names: Vec<_> = scene
-        .clients
-        .iter()
-        .filter(|c| c.band == Band::Wired && c.via == port.name)
-        .map(|c| scene.name(c))
-        .collect();
-    match names.len() {
-        0 => scene.t("Connected", "已连接").to_owned(),
-        1..3 => names.join("、"),
-        n => format!("{n} {}", scene.t("devices", "台设备")),
+    let mut hosts = scene
+        .online()
+        .filter(|c| c.band == Band::Wired && c.via == port.name);
+    let Some(first) = hosts.next() else {
+        return scene.t("Connected", "已连接").to_owned();
+    };
+    match hosts.count() {
+        0 => format!("{}{}", first.kind.art(), scene.name(first)),
+        others => format!("{} {}", others + 1, scene.t("devices", "台设备")),
     }
 }
 
-/// Up and down as a person means it: towards the internet and back. A LAN port
-/// receives what its device uploads; the WAN port sends it on.
-fn flow(scene: &Scene<'_>, port: &Port) -> (Option<f64>, Option<f64>) {
-    let rate = scene.board.rate(&format!("dev:{}", port.name));
-    let (received, sent) = (rate.map(|r| r.down), rate.map(|r| r.up));
-    let uplink = scene
-        .board
-        .uplink()
-        .is_some_and(|wan| text(wan, "dev") == port.name);
-    if uplink {
-        (sent, received)
-    } else {
-        (received, sent)
+/// A LAN port receives a device's upload. The WAN port sends it on.
+fn flow(scene: &Scene<'_>, port: &Port) -> String {
+    if !port.up() {
+        return NONE.to_owned();
     }
+    let Some(rate) = scene.board.rate(&format!("dev:{}", port.name)) else {
+        return NONE.to_owned();
+    };
+    let (up, down) = if scene.board.is_wan(port) {
+        (rate.up, rate.down)
+    } else {
+        (rate.down, rate.up)
+    };
+    format!(
+        r#"<span class="dk-flow">{}</span>"#,
+        scene.flow(Some(up), Some(down))
+    )
+}
+
+fn link(scene: &Scene<'_>, port: &Port) -> String {
+    if port.carrier == Some(false) {
+        return scene.t("Disconnected", "未连接").to_owned();
+    }
+    let Some(mbps) = port.speed.filter(|_| port.up()) else {
+        return NONE.to_owned();
+    };
+    let duplex = match port.full_duplex {
+        Some(true) => scene.t("Full", "全双工"),
+        Some(false) => scene.t("Half", "半双工"),
+        None => "",
+    };
+    format!("{} {duplex}", speed(mbps as f64))
 }
 
 fn table(scene: &Scene<'_>, ports: &[Port], open: Option<&Port>) -> String {
+    if ports.is_empty() {
+        return String::new();
+    }
     let up = ports.iter().filter(|p| p.up()).count();
     let mut out = format!(
-        r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3><small>{up}/{} {}</small></div><div class="dk-table dk-ports"><div class="dk-head"><span>{}</span><span>{}</span><span>{}</span><span>{}</span><span>{}</span></div>"#,
-        scene.t("Physical links", "物理网口链路"),
+        r#"<section class="dk-panel dk-links"><div class="dk-hd"><h3>{}</h3><small>{up}/{} {}</small></div><div class="dk-table dk-ports"><div class="dk-head"><span>{}</span><span>{}</span><span>{}</span><span>{}</span><span>{}</span></div>"#,
+        scene.t("Physical links", "物理网口链路详情"),
         ports.len(),
-        scene.t("in use", "口在用"),
+        scene.t("ports online", "口在线"),
         scene.t("Port", "端口"),
-        scene.t("Role and far end", "角色与对端"),
+        scene.t("Role and peer", "角色与对端"),
         scene.t("Link", "协商速率"),
-        scene.t("Live", "实时速率"),
-        scene.t("Errors", "错包 / 丢包"),
+        scene.t("Live rate", "实时速率"),
+        scene.t("Errors / drops", "错包 / 丢包"),
     );
     for port in ports {
-        let (up, down) = flow(scene, port);
         let faults = port.counters.errors;
+        let dropped = port.counters.dropped;
         let _ = write!(
             out,
-            r#"<button type="button" class="dk-row{}" data-key="{name}" data-act="port:{name}" aria-pressed="{}"><span class="dk-jack {}"><i></i><b>{}</b></span><span><b>{}</b><small>{}</small></span><span>{}</span><span class="dk-live">{}</span><span class="{}">{} / {}</span></button>"#,
-            if port.up() { "" } else { " off" },
+            r#"<button type="button" class="dk-row{}" data-key="{name}" data-act="port:{name}" aria-pressed="{}"><b class="dk-jack">{}</b><span class="dk-peer"><b>{}</b><span>{}</span></span><span class="dk-speed">{}</span><span class="dk-live">{}</span><span data-title="{}" class="{}">{} / {}</span></button>"#,
+            if port.carrier == Some(false) {
+                " off"
+            } else {
+                ""
+            },
             open.is_some_and(|p| p.name == port.name),
-            if port.up() { "on" } else { "" },
             escape(&port.name.to_uppercase()),
             role(scene, port),
             peer(scene, port),
-            match (port.up(), port.speed) {
-                (true, Some(s)) => format!(
-                    "<b>{}</b><small>{}</small>",
-                    speed(s as f64),
-                    if port.full_duplex {
-                        scene.t("full duplex", "全双工")
-                    } else {
-                        scene.t("half duplex", "半双工")
-                    }
-                ),
-                _ => NONE.to_owned(),
-            },
-            if port.up() {
-                scene.flow(up, down)
+            link(scene, port),
+            flow(scene, port),
+            scene.t("Errors / drops", "错包 / 丢包"),
+            if faults.is_some_and(|n| n > 0.) || dropped.is_some_and(|n| n > 0.) {
+                "dk-q fair"
             } else {
-                NONE.to_owned()
+                "dk-dim"
             },
-            if faults > 0. { "dk-q fair" } else { "dk-dim" },
-            draw::tally(faults),
-            draw::tally(port.counters.dropped),
+            or_none(faults.map(draw::tally)),
+            or_none(dropped.map(draw::tally)),
             name = escape(&port.name),
         );
     }
@@ -132,76 +155,123 @@ fn table(scene: &Scene<'_>, ports: &[Port], open: Option<&Port>) -> String {
 }
 
 fn detail(scene: &Scene<'_>, port: &Port) -> String {
-    let rate = scene.board.rate(&format!("dev:{}", port.name));
-    let (received, sent) = (rate.map(|r| r.down), rate.map(|r| r.up));
-    let series = scene.board.series(&format!("dev:{}", port.name));
+    let key = format!("dev:{}", port.name);
+    let series = scene.board.series(&key);
     let span = draw::span(series);
-    let points = series.map(|s| draw::window(s, span)).unwrap_or_default();
-    let chart = if points.len() > 1 {
-        draw::mirror(&points, span, &format!("dev:{}", escape(&port.name)))
-    } else {
-        format!(
-            r#"<div class="dk-chart dk-wait">{}</div>"#,
-            scene.t("Collecting the first samples…", "正在采集首批数据…")
-        )
-    };
-    let split = |value: Option<f64>| {
-        value.map_or(NONE.to_owned(), |v| {
-            let (n, unit) = draw::rate(v);
-            format!("{n}<small>{unit}</small>")
-        })
-    };
-    format!(
-        r#"<section class="dk-panel dk-port"><div class="dk-hd"><h3>{} <small>{} · {}</small></h3></div><div class="dk-nows"><div class="dk-now down"><span>↓ {}</span><b>{}</b></div><div class="dk-now up"><span>↑ {}</span><b>{}</b></div><div class="dk-now"><span>{}</span><b>{}</b></div></div>{chart}</section>"#,
+    let label = scene.t("Port traffic", "端口流量趋势");
+    let mut out = format!(
+        r#"<div class="dk-port"><div class="dk-inspect"><b>{}</b><span>{}</span><span>{}</span></div>"#,
         escape(&port.name.to_uppercase()),
-        role(scene, port),
         peer(scene, port),
-        scene.t("Received by the router", "路由器接收"),
-        split(received),
-        scene.t("Sent by the router", "路由器发送"),
-        split(sent),
-        scene.t("Transferred since boot", "开机累计"),
-        draw::bytes(port.counters.rx + port.counters.tx),
-    )
+        flow(scene, port)
+    );
+    let points = series.map(|s| draw::window(s, span)).unwrap_or_default();
+    if port.up() && scene.board.rate(&key).is_some() {
+        let reverse = !scene.board.is_wan(port);
+        let peak = draw::peak(&points);
+        let (up, down) = if reverse {
+            (peak.down, peak.up)
+        } else {
+            (peak.up, peak.down)
+        };
+        let _ = write!(
+            out,
+            r#"<div class="dk-trend"><span>{label}</span><span>{}</span><span class="dk-flow">{}</span></div>{}{}"#,
+            scene.t("Peak", "峰值"),
+            scene.flow(Some(up), Some(down)),
+            draw::throughput(&points, span, &escape(&key), label, reverse),
+            draw::time_axis(
+                num(scene.board.live(), "time"),
+                span,
+                2,
+                scene.t("Now", "现在")
+            )
+        );
+    } else {
+        let message = if port.up() {
+            scene.t("Waiting for the next sample…", "等待下一次采样…")
+        } else {
+            scene.t(
+                "No traffic samples available for this port",
+                "该端口暂无流量采样",
+            )
+        };
+        let _ = write!(out, r#"<div class="dk-wait">{message}</div>"#);
+    }
+    let _ = write!(
+        out,
+        r#"<div class="dk-counter"><span>{}</span><span>{} {}</span></div></div>"#,
+        link(scene, port),
+        scene.t("Since boot", "开机累计"),
+        or_none(port.counters.bytes.map(draw::bytes))
+    );
+    out
 }
 
 fn heat(scene: &Scene<'_>) -> String {
     let board = scene.board;
-    let names = [
-        ("cpu_thermal", "CPU", "CPU"),
-        ("mt7915_phy0", "2.4 GHz radio", "2.4G 射频"),
-        ("mt7915_phy1", "5 GHz radio", "5G 射频"),
+    let sensors = [
+        ("cpu_thermal", "CPU"),
+        ("mt7915_phy0", scene.t("2.4 GHz radio", "2.4G 射频")),
+        ("mt7915_phy1", scene.t("5 GHz radio", "5G 射频")),
     ];
-    let tiles: String = names
-        .iter()
-        .filter(|(id, ..)| board.temperature(id).is_some())
-        .map(|(id, en, zh)| {
-            let series = board.series(&format!("temp:{id}"));
-            let span = draw::span(series);
-            let points = series.map(|s| draw::window(s, span)).unwrap_or_default();
-            let (low, high) = points.iter().fold((200f64, 0f64), |(l, h), p| {
-                (l.min(p.down), h.max(p.down))
-            });
-            let value = board.temperature(id).unwrap_or_default();
-            format!(
-                r#"<div class="dk-heat {}"><span>{}</span><b>{value:.0}<small>°C</small></b>{}</div>"#,
-                celsius(value),
-                scene.t(en, zh),
-                // At least ten degrees tall: a flicker of one is not a trend.
-                draw::line(&points, span, low.min(high - 10.) - 2., high + 2., "")
-            )
-        })
+    let available: Vec<_> = sensors
+        .into_iter()
+        .filter(|(key, _)| board.temperature(key).is_some())
         .collect();
-    if tiles.is_empty() {
+    let power = board.watts();
+    if available.is_empty() && power.is_none() {
         return String::new();
     }
+    let active = available
+        .iter()
+        .find(|(key, _)| *key == scene.ui.sensor)
+        .or_else(|| available.first());
+    let mut values = String::new();
+    for &(key, label) in &available {
+        let _ = write!(
+            values,
+            r#"<button type="button" data-act="sensor:{key}" aria-pressed="{}"><span>{label}</span><b>{}</b></button>"#,
+            active.is_some_and(|&(id, _)| id == key),
+            sensor(scene, key)
+        );
+    }
+    if let Some(watts) = power {
+        let _ = write!(
+            values,
+            r#"<div><span>{}</span><b>{watts:.1} W</b></div>"#,
+            scene.t("Power", "功耗")
+        );
+    }
+    let mut graph = String::new();
+    if let Some(&(id, label)) = active
+        && let Some(series) = board.series(&format!("temp:{id}"))
+    {
+        let span = draw::span(Some(series));
+        let points = draw::window(series, span);
+        let (low, high) = points
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| {
+                (l.min(p.down), h.max(p.down))
+            });
+        // Keep small sensor fluctuations in perspective, with labelled bounds.
+        let lower = ((low + high) * 0.5 - 5.).min(low - 1.).floor();
+        let upper = ((low + high) * 0.5 + 5.).max(high + 1.).ceil();
+        let _ = write!(
+            graph,
+            r#"<div class="dk-thermogram"><div class="dk-therm-axis"><span>{upper:.0}°C</span><span>{lower:.0}°C</span></div><div class="dk-chart" data-chart="temp:{id}" data-span="{span}" role="img" aria-label="{label} · {}">{}<i class="dk-probe" hidden></i><output class="dk-tip" hidden></output></div>{}</div>"#,
+            scene.t("Temperature trend", "温度趋势"),
+            draw::temperature(&points, span, lower, upper),
+            draw::time_axis(num(board.live(), "time"), span, 2, scene.t("Now", "现在"))
+        );
+    }
+    let title = match (available.is_empty(), power.is_some()) {
+        (true, _) => scene.t("Power", "功耗"),
+        (_, true) => scene.t("Temperature and power", "温度与功耗"),
+        _ => scene.t("Temperature", "散热与温度"),
+    };
     format!(
-        r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3><small>{}</small></div><div class="dk-heats">{tiles}</div></section>"#,
-        scene.t("Temperature", "温度"),
-        scene.t(
-            "last 5 minutes · passive cooling",
-            "近 5 分钟 · 无风扇被动散热"
-        )
+        r#"<section class="dk-panel dk-thermal"><div class="dk-hd"><h3>{title}</h3></div><div class="dk-heats">{values}</div>{graph}</section>"#
     )
 }
 
@@ -209,7 +279,7 @@ fn load(scene: &Scene<'_>) -> String {
     let board = scene.board;
     let mut out = format!(
         r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3><small>{} {}</small></div><div class="dk-loads">"#,
-        scene.t("Load", "运行负载"),
+        scene.t("CPU, memory and storage", "算力、内存与存储"),
         scene.t("up", "已运行"),
         or_none(num(board.live(), "uptime").map(|n| scene.duration(n)))
     );
@@ -233,7 +303,12 @@ fn load(scene: &Scene<'_>) -> String {
         bar("CPU".into(), None, String::new());
     }
     for (n, core) in cores.iter().enumerate() {
-        bar(format!("CPU {n}"), Some(*core), "Cortex-A53".to_owned());
+        let cpu = if super::model::supported(board.base()) {
+            "Cortex-A53"
+        } else {
+            ""
+        };
+        bar(format!("CPU {n}"), Some(*core), cpu.to_owned());
     }
     let memory = board.memory();
     bar(
@@ -265,7 +340,22 @@ fn load(scene: &Scene<'_>) -> String {
             ),
         );
     }
-    out.push_str("</div></section>");
+    out.push_str("</div>");
+    let averages: Vec<_> = list(board.live(), "load")
+        .iter()
+        .take(3)
+        .filter_map(|v| number(Some(v)))
+        .map(|v| format!("{:.2}", v / 65536.))
+        .collect();
+    if averages.len() == 3 {
+        let _ = write!(
+            out,
+            r#"<div class="dk-counter"><span>{}</span><span>{}</span></div>"#,
+            scene.t("Load (1, 5, 15 min)", "平均负载（1、5、15 分钟）"),
+            averages.join(" / ")
+        );
+    }
+    out.push_str("</section>");
     out
 }
 
@@ -314,7 +404,7 @@ fn platform(scene: &Scene<'_>) -> String {
 }
 
 fn networks(scene: &Scene<'_>) -> String {
-    let rows: String = super::state::list(scene.board.base(), "interfaces")
+    let rows: String = list(scene.board.base(), "interfaces")
         .iter()
         .map(|row| {
             let up = row.get("up") == Some(&crate::json::Json::Bool(true));
@@ -331,8 +421,11 @@ fn networks(scene: &Scene<'_>) -> String {
             )
         })
         .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
     format!(
-        r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3></div><div class="dk-nets">{rows}</div></section>"#,
+        r#"<section class="dk-panel dk-interfaces"><div class="dk-hd"><h3>{}</h3></div><div class="dk-nets">{rows}</div></section>"#,
         scene.t("Interfaces", "网络接口")
     )
 }
@@ -361,36 +454,85 @@ fn angles(scene: &Scene<'_>) -> String {
 
 pub fn render(scene: &Scene<'_>) -> String {
     let ports = scene.board.ports();
-    let open = ports
-        .iter()
-        .find(|p| p.name == scene.ui.port)
-        .or_else(|| ports.iter().find(|p| p.up()))
-        .or_else(|| ports.first());
-    let chips: String = ports
-        .iter()
-        .map(|p| {
-            format!(
-                r#"<button type="button" class="dk-chip{}" data-act="port:{name}" aria-pressed="{}"><i></i>{}</button>"#,
-                if p.up() { " on" } else { "" },
-                open.is_some_and(|o| o.name == p.name),
-                escape(&p.name.to_uppercase()),
-                name = escape(&p.name)
-            )
-        })
-        .collect();
+    let open = selected(scene, &ports);
+    let board = scene.board.base();
+    let cpu = if super::model::supported(board) {
+        "MediaTek MT7981B"
+    } else {
+        text(board, "soc")
+    };
+    let subtitle = [cpu, text(board, "release")]
+        .into_iter()
+        .filter(|v| !v.is_empty())
+        .map(escape)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let inspect = open.map_or_else(
+        || empty(scene.t("No physical port data", "暂无物理端口数据")),
+        |port| detail(scene, port),
+    );
     format!(
-        r#"<div class="dk dk-hardware"><div class="dk-stage"><div class="dk-hd"><h2>{}</h2><p>{}</p></div><div class="dk-model big" data-model data-keep></div>{}<div class="dk-chips">{chips}</div></div><div class="dk-stackv">{}{}</div>{}{}{}{}</div>"#,
-        escape(text(scene.board.base(), "model")),
-        scene.t(
-            "Select a port to see its position on the rear panel.",
-            "选择网口查看它在背面的位置"
-        ),
+        r#"<div class="dk dk-hardware"><div class="dk-device"><section class="dk-stage"><h2>{}</h2><p>{subtitle}</p><div class="dk-model big" data-model data-keep></div>{}{inspect}</section><div class="dk-stackv">{}{}</div></div><div class="dk-specs">{}{}</div>{}</div>"#,
+        escape(text(board, "model")),
         angles(scene),
         table(scene, &ports, open),
-        open.map(|p| detail(scene, p)).unwrap_or_default(),
         heat(scene),
         load(scene),
-        networks(scene),
         platform(scene),
+        networks(scene),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        state::{Board, tests::board},
+        view::Ui,
+    };
+    use super::*;
+    use crate::json::parse;
+
+    fn page(board: &Board, port: &str, sensor: &str) -> String {
+        render(&Scene {
+            board,
+            clients: &board.clients(),
+            ui: &Ui {
+                view: "hardware".into(),
+                port: port.into(),
+                sensor: sensor.into(),
+                ..Ui::default()
+            },
+            zh: true,
+            events: false,
+            probes: false,
+        })
+    }
+
+    #[test]
+    fn port_chart_and_port_table_agree_on_both_sides_of_the_router() {
+        let board = board();
+        let wan = page(&board, "", "");
+        assert!(wan.contains(r#"data-chart="dev:wan""#));
+        assert!(!wan.contains("data-reverse"));
+        assert!(wan.contains("↑ 500K") && wan.contains("↓ 1.00M"));
+        let lan = page(&board, "lan2", "");
+        assert!(lan.contains(r#"data-chart="dev:lan2""#) && lan.contains("data-reverse"));
+        assert!(lan.contains("↑ 4.00K") && lan.contains("↓ 12.0K"));
+        assert!(lan.contains("半双工") && lan.contains("3 / 7"));
+        assert!(!page(&board, "lan3", "").contains(r#"data-chart="dev:lan3""#));
+    }
+
+    #[test]
+    fn sensor_choice_tracks_only_present_channels_and_absence_is_not_zero() {
+        let mut board = board();
+        let id = "mt7915_phy1";
+        let html = page(&board, "wan", id);
+        assert!(html.contains(r#"data-chart="temp:cpu_thermal""#));
+        assert!(!html.contains("风扇") && !html.contains("转速") && !html.contains("功耗"));
+        board.ingest(parse(r#"{"at":15000,"devices":{"wan":[319000,148500]},"sensors":{"cpu_thermal":56000,"mt7915_phy1":42980},"power_uw":4810000}"#).unwrap());
+        let html = page(&board, "wan", id);
+        assert!(html.contains(r#"data-chart="temp:mt7915_phy1""#) && html.contains("4.8 W"));
+        assert!(html.contains("状态未知") && html.contains("— / —"));
+        assert!(!html.contains("全双工") && !html.contains("0 / 0"));
+    }
 }

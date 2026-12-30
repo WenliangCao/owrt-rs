@@ -66,11 +66,40 @@ impl Pose {
         })
     }
 
+    /// Same camera and image plane as model.frag. The case and its hit targets
+    /// must share the perspective divide even when seen from an angle.
+    fn project(self, x: f64, y: f64, z: f64) -> (f64, f64) {
+        let (sy, cy) = self.yaw.to_radians().sin_cos();
+        let (sp, cp) = self.pitch.to_radians().sin_cos();
+        let depth = x * sy + (z + 5.4) * cy;
+        let scale = 120. / (120. - depth * cp - (y - 10.) * sp);
+        (
+            (x * cy - (z + 5.4) * sy) * scale,
+            ((y - 10.) * cp - depth * sp) * scale,
+        )
+    }
+
+    fn jack(self, u: f64, v: f64) -> Option<&'static str> {
+        // Reject a grazing or occluded panel. All four sockets lie in a
+        // 54 mm recess with 13.4 mm centre spacing.
+        if self.yaw.to_radians().cos() < 0.55 || self.pitch > 50. {
+            return None;
+        }
+        JACKS
+            .into_iter()
+            .enumerate()
+            .map(|(n, port)| {
+                let (x, y) = self.project((n as f64 - 1.5) * 1.34, 1.57, 1.08);
+                (port, (u - x).hypot(v - y))
+            })
+            .filter(|(_, d)| *d < 0.97)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(port, _)| port)
+    }
+
     /// Project the ends of the blades and both edges of the shell onto the
     /// shader's image plane. A top view must centre the lid, not empty air.
     fn frame(self, aspect: f64) -> [f32; 3] {
-        let (sy, cy) = self.yaw.to_radians().sin_cos();
-        let (sp, cp) = self.pitch.to_radians().sin_cos();
         let (mut left, mut right, mut low, mut high) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
         for (width, bottom, top, z) in [
             (11.25, 1.2, 2.35, -13.),
@@ -81,10 +110,7 @@ impl Pose {
         ] {
             for x in [-width, width] {
                 for y in [bottom, top] {
-                    let depth = x * sy + (z + 5.4) * cy;
-                    let scale = 120. / (120. - depth * cp - (y - 10.) * sp);
-                    let u = (x * cy - (z + 5.4) * sy) * scale;
-                    let v = ((y - 10.) * cp - depth * sp) * scale;
+                    let (u, v) = self.project(x, y, z);
                     left = left.min(u);
                     right = right.max(u);
                     low = low.min(v);
@@ -363,7 +389,11 @@ impl Inner {
         if name != "pointermove" {
             self.drag.set(None);
             if name == "pointerup" && !drag.moved {
-                self.turn(drag.pose.flip());
+                if let Some(button) = self.port_button(pos) {
+                    button.click();
+                } else {
+                    self.turn(drag.pose.flip());
+                }
             } else {
                 self.queue();
             }
@@ -379,6 +409,25 @@ impl Inner {
         let width = f64::from(self.canvas.client_width().max(1));
         let height = f64::from(self.canvas.client_height().max(1));
         self.turn(drag.pose.turned(-dx * 270. / width, dy * 100. / height));
+    }
+
+    /// The corresponding row already owns selection, orientation and redraw.
+    fn port_button(&self, (x, y): (i32, i32)) -> Option<web_sys::HtmlElement> {
+        self.look.get().picked?;
+        let rect = self.canvas.get_bounding_client_rect();
+        let pose = self.pose.get();
+        let [cx, cy, h] = pose.frame(rect.width() / rect.height());
+        let pixel = f64::from(h) / rect.height();
+        let u = f64::from(cx) + (f64::from(x) - rect.left() - rect.width() / 2.) * pixel;
+        let v = f64::from(cy) + (rect.top() + rect.height() / 2. - f64::from(y)) * pixel;
+        let name = pose.jack(u, v)?;
+        self.canvas
+            .closest(".dk-device")
+            .ok()??
+            .query_selector(&format!(r#"[data-act="port:{name}"]"#))
+            .ok()??
+            .dyn_into()
+            .ok()
     }
 
     fn queue(&self) {
@@ -457,6 +506,24 @@ mod tests {
         assert_eq!(HOME.key("Enter"), Some(REAR));
         assert_eq!(REAR.key("Enter"), Some(HOME));
         assert_eq!(pose.key("Tab"), None);
+    }
+
+    #[test]
+    fn only_the_visible_rear_panel_has_clickable_jacks() {
+        for pose in [REAR, REAR.turned(-40., 25.), REAR.turned(48., 12.)] {
+            for (x, port) in [
+                (-2.01, "wan"),
+                (-0.67, "lan2"),
+                (0.67, "lan3"),
+                (2.01, "lan4"),
+            ] {
+                let (u, v) = pose.project(x, 1.57, 1.08);
+                assert_eq!(pose.jack(u, v), Some(port));
+                assert_eq!(HOME.jack(u, v), None);
+            }
+            let (dc_x, dc_y) = pose.project(-4.12, 1.57, 1.08);
+            assert_eq!(pose.jack(dc_x, dc_y), None);
+        }
     }
 
     #[test]

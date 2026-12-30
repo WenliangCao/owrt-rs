@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 const KEEP: usize = 200;
 const WAN_SAMPLES: usize = 281;
 /// Seconds after which two counters no longer describe the current rate.
-const GAP: f64 = 30.;
+pub(super) const GAP: f64 = 30.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
@@ -119,10 +119,9 @@ fn width(htmode: &str) -> u32 {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Counters {
-    pub rx: f64,
-    pub tx: f64,
-    pub errors: f64,
-    pub dropped: f64,
+    pub bytes: Option<f64>,
+    pub errors: Option<f64>,
+    pub dropped: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -131,7 +130,7 @@ pub struct Port {
     pub networks: Vec<String>,
     pub carrier: Option<bool>,
     pub speed: Option<i64>,
-    pub full_duplex: bool,
+    pub full_duplex: Option<bool>,
     pub counters: Counters,
 }
 
@@ -491,7 +490,7 @@ impl Board {
                     .and_then(|d| d.get(name))
                     .and_then(Json::as_array)
                     .unwrap_or_default();
-                let at = |n: usize| number(state.get(n)).unwrap_or_default();
+                let sum = |n: usize| Some(number(state.get(n))? + number(state.get(n + 1))?);
                 Port {
                     name: name.to_owned(),
                     networks: owned(row, "networks"),
@@ -500,12 +499,15 @@ impl Board {
                         _ => None,
                     },
                     speed: number(state.get(7)).map(|n| n as i64),
-                    full_duplex: state.get(8).and_then(Json::as_str) != Some("half"),
+                    full_duplex: match state.get(8).and_then(Json::as_str) {
+                        Some("half") => Some(false),
+                        Some("full") => Some(true),
+                        _ => None,
+                    },
                     counters: Counters {
-                        rx: at(0),
-                        tx: at(1),
-                        errors: at(2) + at(3),
-                        dropped: at(4) + at(5),
+                        bytes: sum(0),
+                        errors: sum(2),
+                        dropped: sum(4),
                     },
                 }
             })
@@ -800,8 +802,9 @@ pub mod tests {
         let names: Vec<_> = ports.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["wan", "lan2", "lan3"]);
         assert_eq!(ports[1].speed, Some(100));
-        assert!(!ports[1].full_duplex);
-        assert_eq!(ports[1].counters.errors, 3.);
+        assert_eq!(ports[1].full_duplex, Some(false));
+        assert_eq!(ports[2].full_duplex, None);
+        assert_eq!(ports[1].counters.errors, Some(3.));
         assert_eq!(ports[2].speed, None);
         let empty = Board::default();
         assert!(empty.clients().is_empty() && empty.memory().is_none());

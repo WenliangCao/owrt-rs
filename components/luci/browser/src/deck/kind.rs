@@ -225,7 +225,7 @@ pub const DEFS: &str = r##"<svg width="0" height="0" style="position:absolute" a
 <linearGradient id="dk-warm" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fef3c7"/><stop offset="1" stop-color="#fbbf24"/></linearGradient>
 <linearGradient id="dk-down" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--dk-down)" stop-opacity=".42"/><stop offset="1" stop-color="var(--dk-down)" stop-opacity=".02"/></linearGradient>
 <linearGradient id="dk-up" x1="0" y1="1" x2="0" y2="0"><stop stop-color="var(--dk-up)" stop-opacity=".42"/><stop offset="1" stop-color="var(--dk-up)" stop-opacity=".02"/></linearGradient>
-<linearGradient id="dk-one" x1="0" y1="0" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".3"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient>
+<linearGradient id="dk-one" x1="0" y1="0" x2="0" y2="1"><stop stop-color="var(--dk-up)" stop-opacity=".16"/><stop offset="1" stop-color="var(--dk-up)" stop-opacity=".01"/></linearGradient>
 </defs></svg>"##;
 
 #[cfg(test)]

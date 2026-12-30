@@ -21,6 +21,7 @@ pub struct Ui {
     /// A phone's width.
     pub narrow: bool,
     pub port: String,
+    pub sensor: String,
     pub filter: String,
     pub query: String,
     pub sort: Sort,
@@ -42,6 +43,7 @@ impl Default for Ui {
             view: "home".into(),
             narrow: false,
             port: String::new(),
+            sensor: String::new(),
             filter: "online".into(),
             query: String::new(),
             sort: Sort::Total,

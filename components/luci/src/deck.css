@@ -66,12 +66,13 @@
 .dk-canvas:active { cursor:grabbing }
 .dk-model>.dk-art { width:130px; height:130px; margin:30px auto }
 .dk-model>.dk-ax-icon { filter:none }
-.dk-angles { display:none; justify-content:center; gap:4px; margin:4px auto 12px }
+.dk-angles { display:none; justify-content:center; gap:2px; margin:6px auto 13px; border-radius:9px; padding:3px; background:var(--subtle); width:fit-content; max-width:100%; flex-wrap:wrap }
 .dk-model:has(canvas)+.dk-angles { display:flex }
 .dk .dk-angles button { padding:5px 9px; border-radius:6px; color:var(--muted); font-size:12px }
-.dk .dk-angles button:is(:hover,:focus-visible) { background:var(--subtle); color:var(--blue) }
-.dk-home { display:flex; --dk-up:#2467de; --dk-down:#439653; --dk-warn:#bd7d36; --dk-bad:#d15450 }
-:root[data-darkmode=true] .dk-home { --dk-up:#649aff; --dk-down:#69ca81; --dk-warn:#e8aa5b; --dk-bad:#ef7374 }
+.dk .dk-angles button:is(:hover,:focus-visible) { background:var(--surface); color:var(--blue) }
+.dk-home { display:flex }
+:is(.dk-home,.dk-hardware,.dk-topology) { --dk-up:#2467de; --dk-down:#439653; --dk-warn:#bd7d36; --dk-bad:#d15450 }
+:root[data-darkmode=true] :is(.dk-home,.dk-hardware,.dk-topology) { --dk-up:#649aff; --dk-down:#69ca81; --dk-warn:#e8aa5b; --dk-bad:#ef7374 }
 .dk-home>.dk-side { width:328px; padding:16px 20px 24px; background:var(--canvas) }
 .dk-router .dk-model { height:128px }
 .dk-router .dk-model>.dk-art { height:120px; width:100%; margin:auto }
@@ -118,9 +119,6 @@
 .dk-duplex { cursor:crosshair; touch-action:pan-y }
 .dk-duplex .up { stroke:var(--dk-up) }
 .dk-duplex .down { stroke:var(--dk-down) }
-.dk-now { display:grid; gap:1px } .dk-now span,.dk-now em { font-size:12px; color:var(--muted); font-style:normal }
-.dk-now b { font:600 24px/1.2 var(--bodyfont); letter-spacing:-.4px } .dk-now b small { font:500 12px/1 var(--bodyfont)!important; color:var(--muted)!important; margin-left:4px }
-.dk-now.down span { color:var(--dk-down) } .dk-now.up span { color:var(--dk-up) }
 .dk-chart { position:relative; height:220px } .dk-chart svg { width:100%; height:100% }
 .dk-grid { stroke:var(--line); fill:none; vector-effect:non-scaling-stroke; stroke-dasharray:3 4 }
 .dk-axis { stroke:var(--edge); fill:none; vector-effect:non-scaling-stroke }
@@ -198,32 +196,59 @@
 .dk-top .dk-row>span:nth-child(3) { display:flex; align-items:center; gap:5px; flex-wrap:wrap }
 .dk-top .dk-sum { font-weight:500 }
 
-.dk-hardware { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) }
-.dk-stage { padding:22px 28px 16px; border-right:1px solid var(--line); border-bottom:1px solid var(--line) }
-.dk-stage .dk-hd { background:none; border:0; padding:0; display:block } .dk-stage h2 { font:600 20px/1.35 var(--bodyfont) } .dk-stage .dk-hd p { color:var(--muted); margin-top:3px }
-.dk-model.big { height:430px } .dk-model.big>.dk-art { width:220px; height:220px; margin:90px auto }
-.dk-chips { display:flex; justify-content:center; gap:8px; flex-wrap:wrap }
-.dk .dk-chip { display:flex; align-items:center; gap:7px; padding:5px 12px; border:1px solid var(--edge); border-radius:20px; font-size:12px; font-weight:600; color:var(--muted); background:var(--surface) }
-.dk-chip i { width:7px; height:7px; border-radius:50%; background:var(--soft) } .dk .dk-chip.on { color:var(--ink) } .dk-chip.on i { background:var(--dk-down) }
-.dk .dk-chip[aria-pressed=true] { border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) }
-.dk-stage .dk-hint { text-align:center }
-.dk-stackv { border-bottom:1px solid var(--line); min-width:0 } .dk-stackv>:last-child { border-bottom:0 }
-.dk-ports :is(.dk-row,.dk-head) { grid-template-columns:88px minmax(0,1.5fr) 92px minmax(120px,1fr) 82px }
-.dk .dk-ports .dk-row[aria-pressed=true] { background:var(--selected) }
-.dk-jack { display:flex; align-items:center; gap:9px } .dk-jack b { font-weight:600 }
-.dk-jack i { width:18px; height:15px; border-radius:3px; border:1.5px solid var(--soft); position:relative; flex:none } .dk-jack i::after { content:""; position:absolute; left:4px; right:4px; bottom:-1.5px; height:4px; background:var(--soft) }
-.dk-jack.on i { border-color:var(--dk-down); background:color-mix(in srgb,var(--dk-down) 25%,transparent); box-shadow:0 0 8px color-mix(in srgb,var(--dk-down) 50%,transparent) } .dk-jack.on i::after { background:var(--dk-down) }
-.dk-ports .dk-live { display:grid; gap:0 }
-.dk-nows { display:flex; gap:34px; flex-wrap:wrap; margin-bottom:10px } .dk-nows b { font-size:19px } .dk-port .dk-chart { height:170px; margin-top:18px }
-.dk-hardware>.dk-panel:nth-of-type(odd) { border-right:1px solid var(--line) }
-.dk-heats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:18px }
-.dk-heat { color:var(--dk-down) } .dk-heat.fair { color:var(--dk-warn) } .dk-heat.weak { color:var(--dk-bad) }
-.dk-heat span { color:var(--muted); font-size:12px } .dk-heat b { display:block; font:600 22px/1.3 var(--bodyfont); color:var(--ink) } .dk-heat b small { color:var(--muted); font-size:12px; margin-left:2px }
-.dk-spark { width:100%; height:56px; margin-top:6px }
-.dk-loads { display:grid; gap:11px } .dk-loads>div { display:grid; grid-template-columns:118px 1fr 40px minmax(90px,150px); align-items:center; gap:12px; font-size:12.5px } .dk-loads b { font-weight:600; text-align:right } .dk-loads small { color:var(--muted); text-align:right }
-.dk-nets { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px }
+.dk-hardware { width:100%; max-width:1440px; margin:auto; padding:24px 32px 36px }
+.dk-hardware .dk-panel { padding:0; border:0 }
+.dk-device,.dk-specs { display:grid; gap:32px; grid-template-columns:minmax(0,5fr) minmax(0,7fr) }
+.dk-specs,.dk-hardware .dk-interfaces { border-top:1px solid var(--line); margin-top:24px; padding-top:21px }
+.dk-specs { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.dk-stage,.dk-stackv { min-width:0 }
+.dk-stage h2 { font:600 16px/1.4 var(--bodyfont); overflow-wrap:anywhere }
+.dk-stage p { font-size:12px; color:var(--muted); margin:3px 0 9px; overflow-wrap:anywhere }
+.dk-model.big { height:clamp(288px,23vw,344px) }
+.dk-model.big>.dk-art { position:absolute; inset:0; width:min(90%,240px); height:240px; margin:auto }
+.dk-stackv { display:flex; flex-direction:column; gap:25px }
+.dk-hardware .dk-hd { flex-wrap:wrap; min-height:22px; margin-bottom:9px }
+.dk-ports :is(.dk-row,.dk-head) { grid-template-columns:48px minmax(0,1fr) 105px 136px 86px; gap:10px; padding-inline:10px }
+.dk-ports .dk-head { font-size:11.5px }
+.dk .dk-ports .dk-row { min-height:46px; font-size:12.5px; padding-block:9px }
+.dk .dk-ports .dk-row[aria-pressed=true] { background:color-mix(in srgb,var(--selected) 72%,transparent) }
+.dk .dk-ports .dk-row:is(:focus-visible,:hover) { background:var(--selected) }
+.dk-ports :is(.dk-row,.dk-head)>:nth-child(n+4) { text-align:right; justify-content:flex-end }
+.dk-ports .dk-flow { font-size:12px; gap:10px }
+.dk-ports .dk-jack { font-weight:600; overflow-wrap:anywhere }
+.dk-ports .dk-speed { font-size:12px }
+.dk-peer,.dk-inspect { display:flex; align-items:center; gap:8px; min-width:0 }
+.dk-peer>b { flex:none; max-width:50%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.dk-peer>span,.dk-inspect>span:first-of-type { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--muted) }
+.dk-peer .dk-art,.dk-inspect .dk-art { vertical-align:middle; display:inline-block; margin-right:6px; width:21px; height:21px; filter:none }
+.dk-inspect { border-top:1px solid var(--line); min-height:44px }
+.dk-inspect>span:last-child { margin-left:auto; flex:none; font-weight:500 }
+.dk-inspect .dk-flow { font-size:12px }
+.dk-trend,.dk-counter { display:flex; align-items:center; color:var(--muted); font-size:11.5px; gap:9px; flex-wrap:wrap }
+.dk-trend { margin:3px 0 9px }
+.dk-trend>span:first-child { color:var(--ink-2); margin-right:auto; font-weight:500 }
+.dk-counter { margin-top:12px; justify-content:space-between }
+.dk-port .dk-chart { height:128px }
+.dk-port .dk-wait { height:176px; background:var(--subtle) }
+.dk-heats { display:flex; align-items:center; margin:18px 0 24px }
+.dk .dk-heats>* { flex:1; text-align:center; font-size:11.5px; color:var(--muted); min-width:0; border-left:1px solid var(--edge); position:relative }
+.dk .dk-heats>:first-child { border:0 }
+.dk .dk-heats b { display:block; margin-top:3px; color:var(--ink); font:600 19px/1.4 var(--bodyfont) }
+.dk-heats button:hover>span,.dk-heats button[aria-pressed=true]>span { color:var(--blue) }
+.dk-heats button[aria-pressed=true]::after { position:absolute; content:""; height:2px; background:var(--blue); width:23px; left:calc(50% - 11.5px); border-radius:2px; bottom:-5px }
+.dk-thermogram { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 10px }
+.dk-thermogram .dk-chart { height:clamp(155px,14vw,208px); color:var(--dk-up); cursor:crosshair }
+.dk-thermogram .dk-ft { grid-column:2 }
+.dk-therm-axis { display:flex; flex-direction:column; justify-content:space-between; font-size:11px; color:var(--soft) }
+.dk-loads { display:grid; gap:12px; margin-top:16px }
+.dk-loads>div { display:grid; grid-template-columns:115px 1fr 36px minmax(90px,150px); align-items:center; gap:12px; font-size:12.5px }
+.dk-loads b { font-weight:600; text-align:right }
+.dk-loads small { font-size:12px; color:var(--muted); text-align:right }
+.dk-specs .dk-counter { margin-top:18px; padding-top:12px; border-top:1px solid var(--line) }
+.dk-nets { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr)); gap:10px }
 .dk .dk-net { display:grid; grid-template-columns:auto auto 1fr; gap:2px 9px; align-items:center; padding:10px 13px; border:1px solid var(--line); border-radius:11px; background:var(--surface); color:var(--ink) } .dk-net:hover { border-color:var(--blue)!important }
-.dk-net span:nth-child(3) { text-align:right; font-size:12px; overflow:hidden; text-overflow:ellipsis } .dk-net small { grid-column:2/-1; color:var(--muted) }
+.dk-net b,.dk-net small { overflow-wrap:anywhere }
+.dk-net span:nth-child(3) { text-align:right; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .dk-net small { grid-column:2/-1; color:var(--muted) }
 .dk-wide { gap:9px }
 
 .dk-factbar { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); padding:20px 0; border-bottom:1px solid var(--line) }
@@ -286,6 +311,13 @@
 
 @media (max-width:1279px) {
   .dk-home>.dk-side { width:308px }
+  .dk-hardware { padding-inline:23px }
+  .dk-device { gap:24px }
+  .dk-ports :is(.dk-row,.dk-head) { grid-template-columns:45px minmax(0,1fr) 84px 114px 69px; gap:8px; padding-inline:7px }
+  .dk-ports .dk-flow { font-size:11px; gap:5px }
+  .dk-ports .dk-speed { font-size:11.5px }
+  .dk-ports .dk-row>span:last-child { font-size:11.5px }
+  .dk-loads>div { grid-template-columns:98px 1fr 36px minmax(80px,135px) }
   .dk-tiles { grid-template-columns:repeat(6,minmax(0,1fr)) }
   .dk .dk-tile:nth-child(n+7) { display:none }
 }
@@ -307,7 +339,10 @@
   .dk-side { width:268px } .dk-ruler { width:206px }
 }
 @media (max-width:1050px) {
-  .dk-hardware { grid-template-columns:minmax(0,1fr) } .dk-stage { border-right:0 } .dk-hardware>.dk-panel:nth-of-type(odd) { border-right:0 }
+  .dk-device,.dk-specs { grid-template-columns:minmax(0,1fr) }
+  .dk-port,.dk-stage h2,.dk-stage p { max-width:680px; margin-inline:auto }
+  .dk-hardware { padding-inline:22px }
+  .dk-ports :is(.dk-row,.dk-head) { grid-template-columns:48px minmax(0,1fr) 105px 132px 86px }
   .dk-pair,.dk-pair.wide { grid-template-columns:minmax(0,1fr) } .dk-pair>:first-child { border-right:0 }
   .dk-radios,.dk-air-table { overflow-x:auto } .dk-radios>* { min-width:860px } .dk-air-table>* { min-width:700px }
   .dk-log .dk-row { grid-template-columns:44px minmax(0,1fr) 78px minmax(0,1.2fr) } .dk-log .dk-row>:nth-child(n+5) { display:none }
@@ -342,11 +377,28 @@
   .dk-top .dk-who { gap:5px }
   .dk-top .dk-row>span:nth-child(3) { justify-content:flex-end; font-size:11px }
   .dk-top .dk-row>span:nth-child(2) { color:var(--muted); font-size:11px }
-  .dk-stage { padding:16px } .dk-model.big { height:300px }
-  .dk-ports :is(.dk-row,.dk-head) { grid-template-columns:74px minmax(0,1fr) 90px; gap:10px } .dk-ports :is(.dk-row,.dk-head)>:is(:nth-child(3),:nth-child(5)) { display:none }
-  .dk-loads>div { grid-template-columns:92px 1fr 38px } .dk-loads small { display:none }
-  .dk-factbar { grid-template-columns:1fr 1fr; gap:16px 0; padding:16px 0 } .dk-factbar>div { padding:0 16px; border-left:0 }
-  .dk-clients { padding:14px 12px 84px } .dk .dk-bar input { flex:1; width:auto; min-width:150px } .dk-bar>.dk-live { display:none }
+  .dk-hardware { background:var(--mobile); padding:14px 16px 90px }
+  .dk-device,.dk-specs,.dk-stackv { gap:16px }
+  .dk-specs { border:0; margin-top:16px; padding:0 }
+  .dk-hardware .dk-stage,.dk-hardware .dk-panel { min-width:0; padding:16px; border:1px solid var(--line); background:var(--surface); border-radius:16px }
+  .dk-hardware .dk-interfaces { margin-top:16px }
+  .dk-stage h2 { font-size:14.5px }
+  .dk-model.big { height:260px }
+  .dk .dk-angles button { padding:6px 9px }
+  .dk-ports .dk-head { display:none }
+  .dk .dk-ports .dk-row { grid-template-columns:42px minmax(0,1fr) auto; gap:3px 7px; padding:9px 6px }
+  .dk-ports .dk-jack { grid-row:span 2; font-size:12px }
+  .dk-ports .dk-speed { grid-column:2; color:var(--muted); font-size:11px }
+  .dk-ports .dk-live { grid-column:3; grid-row:1 }
+  .dk-ports .dk-flow { font-size:11.5px }
+  .dk-ports .dk-row>span:last-child { font-size:10px }
+  .dk-ports .dk-row>span:last-child::before { content:attr(data-title) "  "; font-weight:400 }
+  .dk-peer .dk-art { display:none }
+  .dk .dk-heats b { font-size:16px }
+  .dk .dk-heats>* { font-size:11px }
+  .dk-thermogram .dk-chart { height:110px }
+  .dk-loads>div { grid-template-columns:100px 1fr auto; gap:2px 6px; font-size:12px }
+  .dk-loads small { grid-column:2/4; font-size:11px }
   .dk-list .dk-head { display:none } .dk-list .dk-row { grid-template-columns:minmax(0,1fr) auto; gap:4px 12px } .dk-list .dk-row>:is(:nth-child(2),:nth-child(3),:nth-child(6)) { display:none } .dk-list .dk-row>:nth-child(5) { grid-column:2 } .dk-list .dk-row>:nth-child(1) { grid-row:1/3 } .dk-list .dk-row>:nth-child(4) { justify-self:end }
   .dk-more { grid-template-columns:minmax(0,1fr); padding:12px }
   .dk-topology { display:flex; flex-direction:column-reverse; height:auto } .dk-topology .dk-side { width:auto; display:block; overflow:visible; border-top:1px solid var(--line) } .dk-topology .dk-filters { grid-template-columns:1fr 1fr } .dk-legend { padding-top:12px } .dk-map { flex:none; height:420px; touch-action:auto } .dk-zoom,.dk-total { display:none }

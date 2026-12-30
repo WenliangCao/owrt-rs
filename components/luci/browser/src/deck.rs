@@ -329,8 +329,9 @@ impl App {
             dark: self.dark(),
             lamp,
             picked: (scene.ui.view == "hardware")
-                .then(|| find(&scene.ui.port))
-                .flatten(),
+                .then(|| hardware::selected(scene, &ports))
+                .flatten()
+                .and_then(|port| find(&port.name)),
             ..Look::default()
         };
         for port in ports.iter().filter(|p| p.up()) {
@@ -543,6 +544,7 @@ impl App {
             _ => {
                 let mut ui = self.ui.borrow_mut();
                 match verb {
+                    "sensor" => ui.sensor = own(value),
                     "port" => {
                         ui.port = own(value);
                         if let Some(Some(model)) = self.model.get() {
@@ -776,8 +778,9 @@ impl App {
                     let near = series
                         .points()
                         .min_by(|a, b| (a.at - want).abs().total_cmp(&(b.at - want).abs()))?;
-                    let close =
-                        !chart.class_list().contains("dk-duplex") || (near.at - want).abs() <= 2.;
+                    let close = (!chart.class_list().contains("dk-duplex")
+                        && !key.starts_with("temp:"))
+                        || (near.at - want).abs() <= 2.;
                     (close && end - near.at <= span).then_some((*near, end))
                 });
             let Some((point, end)) = point else {
@@ -796,12 +799,17 @@ impl App {
             };
             let side = if x > 60. { "left" } else { "right" };
             tip.set_attribute("style", &format!("{side}:6px"))?;
-            tip.set_text_content(Some(&format!(
-                "−{:.0} s   ↑ {}   ↓ {}",
-                end - point.at,
-                draw::bitrate(up),
-                draw::bitrate(down)
-            )));
+            let time = draw::sample_time(state::num(board.live(), "time"), end - point.at);
+            let reading = if key.starts_with("temp:") {
+                format!("{time}   {down:.1} °C")
+            } else {
+                format!(
+                    "{time}   ↑ {}   ↓ {}",
+                    draw::bitrate(up),
+                    draw::bitrate(down)
+                )
+            };
+            tip.set_text_content(Some(&reading));
         }
         Ok(())
     }
