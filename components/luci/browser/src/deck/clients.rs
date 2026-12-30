@@ -20,7 +20,7 @@ fn matches(client: &Client, filter: &str) -> bool {
     }
 }
 
-fn found(scene: &Scene<'_>, client: &Client, query: &str) -> bool {
+pub(super) fn found(scene: &Scene<'_>, client: &Client, query: &str) -> bool {
     query.is_empty()
         || [
             client.name.as_str(),
@@ -30,8 +30,8 @@ fn found(scene: &Scene<'_>, client: &Client, query: &str) -> bool {
             &client.via,
             scene.kind(client),
         ]
-        .iter()
-        .chain(&client.ip6.iter().map(String::as_str).collect::<Vec<_>>())
+        .into_iter()
+        .chain(client.ip6.iter().map(String::as_str))
         .any(|field| field.to_lowercase().contains(query))
 }
 

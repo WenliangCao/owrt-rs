@@ -42,6 +42,8 @@ const ROUTE: &str = "/cgi-bin/luci/admin/status/overview";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Camera {
+    /// Refit after a live filter changes the size of the tree, until a pan or zoom.
+    auto_fit: bool,
     x: f64,
     y: f64,
     k: f64,
@@ -54,6 +56,7 @@ impl Camera {
             .min((frame.1 - 40.) / world.1)
             .clamp(0.45, 1.35);
         Self {
+            auto_fit: true,
             x: (frame.0 - world.0 * k) / 2.,
             // A tall tree starts at its top.
             y: ((frame.1 - world.1 * k) / 2.).max(12.),
@@ -65,6 +68,7 @@ impl Camera {
         let k = (self.k * by).clamp(0.3, 2.5);
         let ratio = k / self.k;
         Self {
+            auto_fit: false,
             x: at.0 - (at.0 - self.x) * ratio,
             y: at.1 - (at.1 - self.y) * ratio,
             k,
@@ -286,10 +290,15 @@ impl App {
             if ui.narrow {
                 // The page scrolls, not the map: show the whole tree.
                 let k = f64::from(map.client_width()) / tree.width;
-                self.camera.set(Some(Camera { x: 0., y: 0., k }));
+                self.camera.set(Some(Camera {
+                    auto_fit: true,
+                    x: 0.,
+                    y: 0.,
+                    k,
+                }));
                 map.style()
                     .set_property("height", &format!("{:.0}px", tree.height * k))?;
-            } else if self.camera.get().is_none() {
+            } else if self.camera.get().is_none_or(|c| c.auto_fit) {
                 let size = (
                     f64::from(map.client_width()),
                     f64::from(map.client_height()),
@@ -571,16 +580,16 @@ impl App {
                             .find(|b| b.name() == value)
                             .unwrap_or(Band::Five);
                     }
-                    "group" => {
-                        ui.by_kind = value == "kind";
-                        self.camera.set(None);
+                    "group" => ui.by_kind = value == "kind",
+                    "scope" => {
+                        ui.scope = [Band::Wired, Band::Two, Band::Five, Band::Six]
+                            .into_iter()
+                            .find(|b| b.name() == value);
                     }
-                    "offline" => {
-                        if !ui.unfolded.remove("offline") {
-                            ui.unfolded.insert("offline".into());
-                        }
-                        self.camera.set(None);
-                    }
+                    "map-filters" => ui.map_filters = !ui.map_filters,
+                    "online" => ui.show_online = !ui.show_online,
+                    "offline" => ui.show_offline = !ui.show_offline,
+                    "active" => ui.active_only = !ui.active_only,
                     "fold" if !value.is_empty() => {
                         // Whether open is the default depends on the crowd, so
                         // remember the choice itself.
@@ -618,6 +627,9 @@ impl App {
                         }
                     }
                     _ => return Ok(()),
+                }
+                if ui.view == "topology" {
+                    self.camera.set(None);
                 }
             }
         }
@@ -675,9 +687,14 @@ impl App {
             return Ok(());
         };
         match target.get_attribute("data-input").as_deref() {
-            Some("query") => {
+            Some(action @ ("query" | "map-query")) => {
                 if let Some(field) = target.dyn_ref::<HtmlInputElement>() {
-                    self.ui.borrow_mut().query = field.value();
+                    if action == "map-query" {
+                        self.ui.borrow_mut().map_query = field.value();
+                        self.camera.set(None);
+                    } else {
+                        self.ui.borrow_mut().query = field.value();
+                    }
                 }
             }
             Some("sort") => {
@@ -715,6 +732,7 @@ impl App {
                     }
                     self.pan.set(Some((at.0, at.1, true)));
                     if let Some(mut camera) = self.camera.get() {
+                        camera.auto_fit = false;
                         camera.x += at.0 - x;
                         camera.y += at.1 - y;
                         self.camera.set(Some(camera));
@@ -916,6 +934,13 @@ pub fn attach(
         }
     })?;
     let on = app.clone();
+    listen(window, "resize", move |_| {
+        if on.ui.borrow().view == "topology" {
+            on.camera.set(None);
+            let _ = on.render();
+        }
+    })?;
+    let on = app.clone();
     listen(window, "popstate", move |_| {
         let _ = on.open(&requested(&on.window));
         on.extra();
@@ -933,6 +958,7 @@ mod tests {
         let camera = Camera::fit((1000., 400.), (1040., 640.));
         assert_eq!((camera.x, camera.y, camera.k), (20., 120., 1.));
         let near = camera.zoom((520., 320.), 2.);
+        assert!(camera.auto_fit && !near.auto_fit);
         // The world point under (520, 320) was (500, 200).
         assert_eq!(
             (near.x + 500. * near.k, near.y + 200. * near.k),

@@ -3,8 +3,8 @@
 //! computed here; the moving particles are drawn from the same edges.
 
 use super::draw;
-use super::state::{Band, Client, Point, Presence, text};
-use super::view::{NONE, Scene, address, or_none, strings_of};
+use super::state::{Band, Client, Point, text};
+use super::view::{NONE, Scene, Ui, address, or_none, strings_of};
 use crate::html::escape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -59,14 +59,32 @@ fn sum<'a>(clients: impl IntoIterator<Item = &'a &'a Client>) -> Point {
         })
 }
 
+/// An offline entry or a lease without an observed port has no known link.
+fn in_scope(client: &Client, band: Band) -> bool {
+    client.online() && !client.via.is_empty() && client.band == band
+}
+
+fn visible(ui: &Ui, client: &Client) -> bool {
+    if client.online() {
+        ui.show_online
+    } else {
+        ui.show_offline
+    }
+}
+
 pub fn groups<'a>(scene: &'a Scene<'_>) -> Vec<Group<'a>> {
-    let offline = scene.ui.unfolded.contains("offline");
+    let ui = scene.ui;
+    let query = ui.map_query.trim().to_lowercase();
     let mut map: BTreeMap<(u8, String), Group<'a>> = BTreeMap::new();
     for client in scene.clients {
-        if client.presence == Presence::Offline && !offline {
+        if !visible(ui, client)
+            || ui.scope.is_some_and(|band| !in_scope(client, band))
+            || (ui.active_only && !client.rate.is_some_and(|r| r.up + r.down >= 20_000.))
+            || !super::clients::found(scene, client, &query)
+        {
             continue;
         }
-        let (rank, key, title, band) = if client.presence == Presence::Offline {
+        let (rank, key, title, band) = if !client.online() {
             (
                 9,
                 "offline".to_owned(),
@@ -120,10 +138,10 @@ pub fn groups<'a>(scene: &'a Scene<'_>) -> Vec<Group<'a>> {
     let total: usize = map.values().map(|g| g.clients.len()).sum();
     let mut all: Vec<_> = map.into_values().collect();
     for group in &mut all {
-        group.open = if total > CROWD || group.key == "offline" {
-            scene.ui.unfolded.contains(&group.key)
+        group.open = if total > CROWD {
+            ui.unfolded.contains(&group.key)
         } else {
-            !scene.ui.folded.contains(&group.key)
+            !ui.folded.contains(&group.key)
         };
         // A stable order: live rates must not shuffle the tree every poll.
         group.clients.sort_by(|a, b| {
@@ -146,8 +164,10 @@ pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
     let mut y = ROW / 2. + 10.;
     let mut placed = Vec::new();
     let mut leaves = Vec::new();
+    let mut branches = Vec::new();
     for group in groups {
         let first = y;
+        let start = leaves.len();
         if group.open {
             for client in &group.clients {
                 leaves.push((*client, y));
@@ -157,10 +177,24 @@ pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
             y += ROW;
         }
         let middle = (first + y - ROW) / 2.;
+        for (client, leaf) in &leaves[start..] {
+            let rate = client.rate.unwrap_or_default();
+            branches.push(Edge {
+                from: (columns[2], middle),
+                to: (columns[3], *leaf),
+                down: rate.down,
+                up: rate.up,
+                live: client.online(),
+            });
+        }
         placed.push((group, middle));
         y += 18.;
     }
-    let height = y.max(420.);
+    let height = if scene.ui.narrow {
+        y.max(264.)
+    } else {
+        y.max(180.)
+    };
     let middle = match (placed.first(), placed.last()) {
         (Some((_, a)), Some((_, b))) => (a + b) / 2.,
         _ => height / 2.,
@@ -177,7 +211,10 @@ pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
         to: (columns[1], middle),
         down: wan.down,
         up: wan.up,
-        live: scene.board.uplink().is_some(),
+        live: scene
+            .board
+            .uplink()
+            .is_some_and(|row| row.get("up") == Some(&crate::json::Json::Bool(true))),
     }];
     for (group, at) in &placed {
         let rate = sum(&group.clients);
@@ -188,19 +225,8 @@ pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
             up: rate.up,
             live: group.key != "offline",
         });
-        for (client, leaf) in &leaves {
-            if group.open && group.clients.iter().any(|c| c.mac == client.mac) {
-                let rate = client.rate.unwrap_or_default();
-                edges.push(Edge {
-                    from: (columns[2], *at),
-                    to: (columns[3], *leaf),
-                    down: rate.down,
-                    up: rate.up,
-                    live: client.online(),
-                });
-            }
-        }
     }
+    edges.extend(branches);
     Layout {
         width: columns[3] + margin,
         height,
@@ -234,44 +260,103 @@ fn pipe(edge: &Edge) -> String {
     )
 }
 
-fn sidebar(scene: &Scene<'_>, groups: &[(Group<'_>, f64)]) -> String {
-    let mode = if scene.ui.by_kind { "kind" } else { "link" };
+fn sidebar(scene: &Scene<'_>) -> String {
+    let ui = scene.ui;
+    let mode = if ui.by_kind { "kind" } else { "link" };
+    let search = scene.t("Filter by name or IP", "筛选终端名称 / IP");
+    let filtered = ui.scope.is_some()
+        || !ui.show_online
+        || ui.show_offline
+        || ui.active_only
+        || !ui.map_query.trim().is_empty();
     let mut out = format!(
-        r#"<aside class="dk-side"><h3 class="dk-cap">{}</h3>{}<h3 class="dk-cap">{}</h3><div class="dk-filters">"#,
+        r#"<aside class="dk-side"><button type="button" class="dk-map-filters" data-act="map-filters" aria-expanded="{}" data-filtered="{filtered}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 3h14M3.5 8h9M6 13h4"/></svg>{}</button><label class="dk-find"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4 4"/></svg><input type="search" data-input="map-query" data-keep value="{}" autocomplete="off" aria-label="{}" placeholder="{search}"></label><h3 class="dk-cap">{}</h3>{}<h3 class="dk-cap">{}</h3><div class="dk-filters">"#,
+        ui.map_filters,
+        scene.t("Filter", "筛选"),
+        escape(&ui.map_query),
+        scene.t("Filter topology clients", "筛选拓扑终端"),
         scene.t("Group by", "聚合方式"),
         scene.choice(
             "group",
             mode,
             &[
-                ("link", scene.t("Connection", "接入方式").to_owned()),
-                ("kind", scene.t("Device type", "设备类型").to_owned()),
+                ("kind", scene.t("By type", "按设备类型").to_owned()),
+                ("link", scene.t("By link", "按链路频段").to_owned()),
             ]
         ),
-        scene.t("Groups", "接入范围"),
+        scene.t("Connection", "接入范围"),
     );
-    for (group, _) in groups {
+    let radios = scene.board.radios();
+    for (scope, label) in [
+        (None, scene.t("All devices", "全部终端")),
+        (Some(Band::Six), "6 GHz"),
+        (Some(Band::Five), "5 GHz"),
+        (Some(Band::Two), "2.4 GHz"),
+        (Some(Band::Wired), scene.t("Wired", "有线直连")),
+    ] {
+        let count = scene
+            .clients
+            .iter()
+            .filter(|c| visible(ui, c) && scope.is_none_or(|band| in_scope(c, band)))
+            .count();
+        if let Some(band) = scope
+            && count == 0
+            && scope != ui.scope
+        {
+            let supported = if band == Band::Wired {
+                scene.board.ports().iter().any(|p| !scene.board.is_wan(p))
+            } else {
+                radios.iter().any(|r| r.band == band)
+            };
+            if !supported {
+                continue;
+            }
+        }
         let _ = write!(
             out,
-            r#"<button type="button" data-act="fold:{}" aria-expanded="{}"><span>{}</span><b>{}</b></button>"#,
-            escape(&group.key),
-            group.open,
-            escape(&group.title),
-            group.clients.len()
+            r#"<button type="button" data-act="scope:{}" aria-pressed="{}"><span>{label}</span><b>{count}</b></button>"#,
+            scope.map_or("all", Band::name),
+            ui.scope == scope
         );
     }
-    let offline = scene.clients.iter().filter(|c| !c.online()).count();
+    let online = scene.online().count();
+    let offline = scene.clients.len() - online;
     let _ = write!(
         out,
-        r#"</div><h3 class="dk-cap">{}</h3><button type="button" class="dk-check" role="switch" aria-checked="{}" data-act="offline">{} ({offline})</button><div class="dk-legend"><p><i class="up"></i>{}</p><p><i class="down"></i>{}</p><small>{}</small></div></aside>"#,
-        scene.t("Devices", "设备状态"),
-        scene.ui.unfolded.contains("offline"),
-        scene.t("Show offline devices", "显示离线设备"),
-        scene.t("Upload", "上行水流"),
-        scene.t("Download", "下行水流"),
-        scene.t(
-            "Wider pipes and faster water mean more traffic.",
-            "管子越粗、水流越快，流量越大。"
+        r#"</div><h3 class="dk-cap">{}</h3>"#,
+        scene.t("Device status", "设备状态")
+    );
+    for (action, checked, label, count) in [
+        (
+            "online",
+            ui.show_online,
+            scene.t("Online devices", "在线设备"),
+            Some(online),
         ),
+        (
+            "offline",
+            ui.show_offline,
+            scene.t("Offline devices", "离线设备"),
+            Some(offline),
+        ),
+        (
+            "active",
+            ui.active_only,
+            scene.t("Active traffic only", "仅看实时活跃流量"),
+            None,
+        ),
+    ] {
+        let suffix = count.map_or_else(String::new, |v| format!(" ({v})"));
+        let _ = write!(
+            out,
+            r#"<button type="button" class="dk-check" role="checkbox" aria-checked="{checked}" data-act="{action}">{label}{suffix}</button>"#
+        );
+    }
+    let _ = write!(
+        out,
+        r#"<div class="dk-legend"><p><i class="up"></i>{}</p><p><i class="down"></i>{}</p></div></aside>"#,
+        scene.t("Upload", "上行流速粒子"),
+        scene.t("Download", "下行流速粒子")
     );
     out
 }
@@ -279,7 +364,7 @@ fn sidebar(scene: &Scene<'_>, groups: &[(Group<'_>, f64)]) -> String {
 pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
     let mut out = format!(
         r#"<div class="dk dk-topology">{}<div class="dk-map" data-map="{}"><div class="dk-world" data-world style="width:{:.0}px;height:{:.0}px"><svg class="dk-pipes" width="{:.0}" height="{:.0}" aria-hidden="true">"#,
-        sidebar(scene, &layout.groups),
+        sidebar(scene),
         if scene.ui.narrow { "whole" } else { "free" },
         layout.width,
         layout.height,
@@ -291,7 +376,10 @@ pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
     }
     out.push_str(r#"</svg><canvas class="dk-water" data-water data-keep></canvas>"#);
     let base = scene.board.base();
-    let wan = scene.board.uplink();
+    let wan = scene
+        .board
+        .uplink()
+        .filter(|w| w.get("up") == Some(&crate::json::Json::Bool(true)));
     let _ = write!(
         out,
         r#"<div class="dk-node net" style="left:{}px;top:{}px"><span class="dk-globe"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 1 0-13 0M1.5 8h13M8 1.5c-4 3-4 10 0 13 4-3 4-10 0-13"/></svg></span><b>{}</b><small>{}</small></div>"#,
@@ -360,6 +448,15 @@ pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
             mac = escape(&client.mac),
         );
     }
+    if layout.groups.is_empty() {
+        let _ = write!(
+            out,
+            r#"<p class="dk-no-match" style="left:{}px;top:{}px">{}</p>"#,
+            layout.columns[2],
+            layout.middle,
+            scene.t("No matching devices", "没有匹配的终端")
+        );
+    }
     let button = |act: &str, label: &str, sign: &str| {
         format!(
             r#"<button type="button" data-act="{act}" aria-label="{label}" title="{label}">{sign}</button>"#
@@ -384,7 +481,6 @@ pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
 mod tests {
     use super::*;
     use crate::deck::state::tests::board;
-    use crate::deck::view::Ui;
 
     #[test]
     fn edges_follow_the_evidence_and_offline_devices_wait_for_the_switch() {
@@ -411,10 +507,54 @@ mod tests {
         check(&ui, &["port-lan2", "air-phy1-ap0"], 5);
         ui.folded.insert("port-lan2".into());
         check(&ui, &["port-lan2", "air-phy1-ap0"], 4);
-        ui.unfolded.insert("offline".into());
+        ui.show_offline = true;
         check(&ui, &["port-lan2", "air-phy1-ap0", "offline"], 6);
         ui.narrow = true;
         check(&ui, &["port-lan2", "air-phy1-ap0", "offline"], 6);
+    }
+
+    #[test]
+    fn link_scope_search_and_activity_filter_the_same_tree() {
+        let board = board();
+        let clients = board.clients();
+        let mut ui = Ui {
+            show_offline: true,
+            ..Ui::default()
+        };
+        let names = |ui: &Ui| {
+            let scene = Scene {
+                board: &board,
+                clients: &clients,
+                ui,
+                zh: true,
+                events: false,
+                probes: false,
+            };
+            layout(&scene)
+                .leaves
+                .into_iter()
+                .map(|(c, _)| c.name.clone())
+                .collect::<Vec<_>>()
+        };
+        ui.scope = Some(Band::Wired);
+        assert_eq!(names(&ui), ["nas"]);
+        ui.by_kind = true;
+        ui.active_only = true;
+        assert!(names(&ui).is_empty());
+        ui.scope = None;
+        assert_eq!(names(&ui), ["iPhone"]);
+        ui.map_query = " 192.0.2.9 ".into();
+        assert!(names(&ui).is_empty());
+        ui.active_only = false;
+        assert_eq!(names(&ui), ["nas"]);
+        ui.map_query = "IPHONE".into();
+        assert_eq!(names(&ui), ["iPhone"]);
+        ui.show_online = false;
+        ui.map_query.clear();
+        assert_eq!(names(&ui), ["<b>tv"]);
+        ui.folded.insert("offline".into());
+        assert!(names(&ui).is_empty());
+        assert!(ui.show_offline);
     }
 
     #[test]

@@ -20,11 +20,11 @@ void main(){
   vec2 v=normalize(3.*s*s*(b-a)+6.*s*t*(c-b)+3.*t*t*(d-c)+vec2(1e-4,0));
   p+=vec2(-v.y,v.x)*(run.y+sin((t*7.+run.x*40.)*3.1416)*.8);
   gl_Position=vec4(p.x/size.x*2.-1.,1.-p.y/size.y*2.,0,1); gl_PointSize=run.w*scale;
-  look=vec2(kind.x,kind.y*smoothstep(0.,.05,t)*smoothstep(1.,.95,t));
+  look=vec2(kind.x,kind.y*smoothstep(0.,.05,t)*(1.-smoothstep(.95,1.,t)));
 }";
 const FRAGMENT: &str = "#version 300 es
 precision mediump float; in vec2 look; uniform vec3 up; uniform vec3 down; out vec4 color;
-void main(){ float a=look.y*smoothstep(.5,.28,length(gl_PointCoord-.5)); color=vec4((look.x>.5?up:down)*a,a); }";
+void main(){ float a=look.y*(1.-smoothstep(.28,.5,length(gl_PointCoord-.5))); color=vec4((look.x>.5?up:down)*a,a); }";
 /// Floats per particle: two ends, phase, lane, speed, size, direction, alpha.
 const STRIDE: usize = 10;
 
