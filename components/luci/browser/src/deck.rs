@@ -16,6 +16,7 @@ mod state;
 mod timeline;
 mod topology;
 mod view;
+mod wan;
 mod water;
 
 use crate::json::{self, Json};
@@ -227,6 +228,29 @@ impl App {
             events: self.events,
             probes: self.probes,
         };
+        if let Some(bar) = self.doc.get_element_by_id("indicators") {
+            let sensor = match self.doc.get_element_by_id("dk-thermal") {
+                Some(a) => a,
+                None => {
+                    let link = self.doc.create_element("a")?;
+                    link.set_id("dk-thermal");
+                    link.set_attribute("href", "?view=hardware")?;
+                    link.set_attribute("title", scene.t("View hardware", "查看硬件与温度"))?;
+                    bar.insert_before(&link, bar.first_child().as_ref())?;
+                    link
+                }
+            };
+            let temperature = board
+                .temperature("cpu_thermal")
+                .map(|n| format!("{n:.0}°C"));
+            let power = board.watts().map(|n| format!("{n:.1} W"));
+            let readings = temperature
+                .into_iter()
+                .chain(power)
+                .collect::<Vec<_>>()
+                .join("  ");
+            sensor.set_text_content(Some(&readings));
+        }
         let mut layout = None;
         let html = match ui.view.as_str() {
             "hardware" => hardware::render(&scene),
@@ -358,22 +382,34 @@ impl App {
         if !self.poll.request(false) {
             return;
         }
-        let complete = now() - self.full_at.get() > FULL;
+        let complete =
+            now() - self.full_at.get() > FULL || self.board.borrow().base().get("hosts").is_none();
         let app = self.clone();
         let sent = get(
             &self.window,
             if complete { "full" } else { "live" },
             10_000,
             move |data| {
-                if app.poll.finish()
-                    && let Some(data) = data
-                {
+                if !app.poll.finish() {
+                    return;
+                }
+                if let Some(data) = data {
                     if complete {
                         app.full_at.set(now());
                     }
                     app.board.borrow_mut().ingest(data);
-                    let _ = app.render();
+                    let _ = app.root.remove_attribute("data-stale");
+                } else {
+                    let _ = app.root.set_attribute(
+                        "data-stale",
+                        if app.zh {
+                            "刷新失败，当前显示上次采样"
+                        } else {
+                            "Refresh failed. Showing the last sample."
+                        },
+                    );
                 }
+                let _ = app.render();
             },
         );
         if sent.is_err() {
@@ -384,11 +420,18 @@ impl App {
 
     /// Slower questions, asked only by the view which shows the answer.
     fn extra(self: &Rc<Self>) {
+        if self.doc.hidden() || self.poll.paused() {
+            return;
+        }
         let view = self.ui.borrow().view.clone();
         if self.probes && view == "home" && now() - self.probed_at.get() > PROBE {
             self.probed_at.set(now());
             let app = self.clone();
             let _ = get(&self.window, "latency", 15_000, move |data| {
+                if app.doc.hidden() || app.poll.paused() {
+                    app.probed_at.set(0.);
+                    return;
+                }
                 let Some(data) = data else { return };
                 app.board.borrow_mut().latency = data
                     .as_array()
@@ -404,10 +447,17 @@ impl App {
                 let _ = app.render();
             });
         }
-        if self.events && view == "timeline" && now() - self.logged_at.get() > LOG {
+        if self.events
+            && now() - self.logged_at.get() > LOG
+            && (view == "timeline" || view == "home" && wan::needs_log(&self.board.borrow()))
+        {
             self.logged_at.set(now());
             let app = self.clone();
             let _ = get(&self.window, "events", 20_000, move |data| {
+                if app.doc.hidden() || app.poll.paused() {
+                    app.logged_at.set(0.);
+                    return;
+                }
                 if data.is_some() {
                     app.board.borrow_mut().history = data;
                     let _ = app.render();
@@ -596,6 +646,10 @@ impl App {
             }
             return Ok(());
         }
+        if target.closest("#dk-thermal")?.is_some() {
+            event.prevent_default();
+            return self.go("hardware");
+        }
         if target.closest("#mode")?.is_some() {
             return self.render();
         }
@@ -666,18 +720,25 @@ impl App {
                     }
                     return Ok(());
                 }
-                let chart = target.closest("[data-chart]")?;
-                *self.hover.borrow_mut() = chart.as_ref().map(|chart| {
-                    let frame = chart.get_bounding_client_rect();
-                    (
-                        chart.get_attribute("data-chart").unwrap_or_default(),
-                        ((at.0 - frame.left()) / frame.width().max(1.)).clamp(0., 1.),
-                    )
-                });
-                self.probe();
             }
-            _ => {}
+            "pointerleave" | "pointercancel" | "pointerup" => {
+                if event.type_() != "pointerup" || event.pointer_type() != "mouse" {
+                    *self.hover.borrow_mut() = None;
+                    self.probe();
+                }
+                return Ok(());
+            }
+            _ => return Ok(()),
         }
+        let chart = target.closest("[data-chart]")?;
+        *self.hover.borrow_mut() = chart.as_ref().map(|chart| {
+            let frame = chart.get_bounding_client_rect();
+            (
+                chart.get_attribute("data-chart").unwrap_or_default(),
+                ((at.0 - frame.left()) / frame.width().max(1.)).clamp(0., 1.),
+            )
+        });
+        self.probe();
         Ok(())
     }
 
@@ -715,7 +776,9 @@ impl App {
                     let near = series
                         .points()
                         .min_by(|a, b| (a.at - want).abs().total_cmp(&(b.at - want).abs()))?;
-                    (end - near.at < span).then_some((*near, end))
+                    let close =
+                        !chart.class_list().contains("dk-duplex") || (near.at - want).abs() <= 2.;
+                    (close && end - near.at <= span).then_some((*near, end))
                 });
             let Some((point, end)) = point else {
                 line.set_attribute("hidden", "")?;
@@ -726,12 +789,18 @@ impl App {
             line.remove_attribute("hidden")?;
             line.set_attribute("style", &format!("left:{x:.2}%"))?;
             tip.remove_attribute("hidden")?;
-            tip.set_attribute("style", &format!("left:{:.2}%", x.clamp(9., 91.)))?;
+            let (up, down) = if chart.has_attribute("data-reverse") {
+                (point.down, point.up)
+            } else {
+                (point.up, point.down)
+            };
+            let side = if x > 60. { "left" } else { "right" };
+            tip.set_attribute("style", &format!("{side}:6px"))?;
             tip.set_text_content(Some(&format!(
-                "-{:.0} s   ↓ {}   ↑ {}",
+                "−{:.0} s   ↑ {}   ↓ {}",
                 end - point.at,
-                draw::short(point.down),
-                draw::short(point.up)
+                draw::bitrate(up),
+                draw::bitrate(down)
             )));
         }
         Ok(())
@@ -818,7 +887,13 @@ pub fn attach(
             let _ = on.input(&e);
         })?;
     }
-    for name in ["pointerdown", "pointermove"] {
+    for name in [
+        "pointerdown",
+        "pointermove",
+        "pointerleave",
+        "pointercancel",
+        "pointerup",
+    ] {
         let on = app.clone();
         listen(root, name, move |e| {
             if let Some(e) = e.dyn_ref::<PointerEvent>() {

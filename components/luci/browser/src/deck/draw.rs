@@ -24,6 +24,11 @@ pub fn rate(bits: f64) -> (String, &'static str) {
     scaled(bits.max(0.), 1000., &["bps", "Kbps", "Mbps", "Gbps"])
 }
 
+pub fn bitrate(bits: f64) -> String {
+    let (value, unit) = rate(bits);
+    format!("{value} {unit}")
+}
+
 /// The compact form for tables: `13.2M`.
 pub fn short(bits: f64) -> String {
     let (value, unit) = scaled(bits.max(0.), 1000., &["b", "K", "M", "G"]);
@@ -111,6 +116,65 @@ pub fn window(series: &Series, seconds: f64) -> Vec<Point> {
         .filter(|p| p.at >= end - seconds)
         .copied()
         .collect()
+}
+
+fn clock(seconds: f64, precise: bool) -> String {
+    let t = (seconds.round() as i64).rem_euclid(86400);
+    let mut hhmm = format!("{:02}:{:02}", t / 3600, t / 60 % 60);
+    if precise {
+        let _ = write!(hhmm, ":{:02}", t % 60);
+    }
+    hhmm
+}
+
+pub fn time_axis(time: Option<f64>, span: f64, steps: i32, now: &str) -> String {
+    let mut out = String::from(r#"<div class="dk-ft">"#);
+    for i in (1..=steps).rev() {
+        let age = span * f64::from(i) / f64::from(steps);
+        let value = time.map_or_else(|| format!("−{age:.0}s"), |v| clock(v - age, span < 240.));
+        let _ = write!(out, "<span>{value}</span>");
+    }
+    let _ = write!(out, "<span>{now}</span></div>");
+    out
+}
+
+pub fn peak(points: &[Point]) -> Point {
+    points.iter().fold(Point::default(), |p, s| Point {
+        up: p.up.max(s.up),
+        down: p.down.max(s.down),
+        ..Point::default()
+    })
+}
+
+/// The overview and hardware inspectors share a time axis and a square-root
+/// scale for both directions. Each bar is a real sample. Gaps stay blank.
+pub fn throughput(points: &[Point], seconds: f64, key: &str, label: &str, reverse: bool) -> String {
+    let end = points.last().map_or(0., |p| p.at);
+    let peak = points
+        .iter()
+        .fold(10_000_f64, |n, p| n.max(p.up).max(p.down));
+    let height = |value: f64| ((value / peak).sqrt() * 106.).max(2.);
+    let mut above = String::new();
+    let mut below = String::new();
+    let width = (2000. / seconds).min(9.);
+    for point in points {
+        let x = width / 2. + (1000. - width) * (1. - (end - point.at) / seconds);
+        let (up, down) = if reverse {
+            (point.down, point.up)
+        } else {
+            (point.up, point.down)
+        };
+        if up > 0. {
+            let _ = write!(above, "M{x:.2} 110v-{:.1}", height(up));
+        }
+        if down > 0. {
+            let _ = write!(below, "M{x:.2} 114v{:.1}", height(down));
+        }
+    }
+    let flip = if reverse { " data-reverse" } else { "" };
+    format!(
+        r#"<div class="dk-chart dk-duplex" data-chart="{key}" data-span="{seconds}"{flip}><svg viewBox="0 0 1000 224" preserveAspectRatio="none" role="img" aria-label="{label}"><path class="dk-grid" d="M0 56H1000M0 168H1000"/><path class="dk-axis" d="M0 112H1000"/><g stroke-width="{width:.2}" fill="none" shape-rendering="crispEdges"><path class="up" d="{above}"/><path class="down" d="{below}"/></g></svg><i class="dk-probe" hidden></i><output class="dk-tip" hidden></output></div>"#
+    )
 }
 
 /// Download above the middle line and upload below it, each side with its own
@@ -207,7 +271,7 @@ pub fn meter(percent: f64, class: &str) -> String {
     )
 }
 
-/// -65 dBm and better is good, -75 dBm and worse needs attention.
+/// The ruler changes colour at -72 and -65 dBm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quality {
     Good,
@@ -219,7 +283,7 @@ impl Quality {
     pub fn of(signal: i64) -> Self {
         match signal {
             -65.. => Self::Good,
-            -75..-65 => Self::Fair,
+            -72..-65 => Self::Fair,
             _ => Self::Weak,
         }
     }
@@ -236,7 +300,7 @@ pub fn signal(value: i64) -> String {
     let lit = match value {
         -55.. => 4,
         -65..-55 => 3,
-        -75..-65 => 2,
+        -72..-65 => 2,
         _ => 1,
     };
     let mut out = format!(
@@ -303,8 +367,29 @@ mod tests {
     }
 
     #[test]
+    fn throughput_keeps_a_common_scale_and_flips_lan_direction() {
+        let points = [Point {
+            at: 20.,
+            down: 40000.,
+            up: 10000.,
+        }];
+        let wan = throughput(&points, 60., "wan", "WAN", false);
+        assert!(wan.contains("110v-53.0") && wan.contains("114v106.0"));
+        let lan = throughput(&points, 60., "dev:lan2", "LAN2", true);
+        assert!(lan.contains("110v-106.0") && lan.contains("114v53.0"));
+        let idle = throughput(&[Point::default()], 60., "wan", "WAN", false);
+        assert!(!idle.contains("v-") && !idle.contains("114v"));
+    }
+
+    #[test]
     fn signal_grades() {
-        for (value, grade) in [(-40, "good"), (-65, "good"), (-66, "fair"), (-76, "weak")] {
+        for (value, grade) in [
+            (-40, "good"),
+            (-65, "good"),
+            (-66, "fair"),
+            (-72, "fair"),
+            (-73, "weak"),
+        ] {
             assert_eq!(Quality::of(value).class(), grade);
         }
     }

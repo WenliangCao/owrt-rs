@@ -55,14 +55,14 @@ pub struct Event {
     pub times: u32,
 }
 
-/// Seconds since an arbitrary epoch of a `YYYY-MM-DD hh:mm:ss` stamp.
-fn seconds(at: &str) -> Option<i64> {
+/// Router-local Unix seconds of a `YYYY-MM-DD hh:mm:ss` stamp.
+pub(super) fn seconds(at: &str) -> Option<i64> {
     let part = |range: std::ops::Range<usize>| at.get(range)?.parse::<i64>().ok();
     let (y, m, d) = (part(0..4)?, part(5..7)?, part(8..10)?);
     // Days from civil, with March as the first month.
     let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
     let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d;
-    Some(days * 86400 + part(11..13)? * 3600 + part(14..16)? * 60 + part(17..19)?)
+    Some((days - 719469) * 86400 + part(11..13)? * 3600 + part(14..16)? * 60 + part(17..19)?)
 }
 
 /// A change of radio is logged as a join and a leave, in either order, within
@@ -268,9 +268,9 @@ fn word(scene: &Scene<'_>, what: What) -> &'static str {
 
 fn weekday(scene: &Scene<'_>, day: &str) -> String {
     let index = seconds(&format!("{day} 00:00:00")).map_or(0, |s| s / 86400);
-    // Day zero of the count is a Tuesday.
-    let zh = ["二", "三", "四", "五", "六", "日", "一"];
-    let en = ["Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"];
+    // 1970-01-01 was a Thursday.
+    let zh = ["四", "五", "六", "日", "一", "二", "三"];
+    let en = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
     let n = index.rem_euclid(7) as usize;
     if scene.zh {
         format!("周{}", zh[n])

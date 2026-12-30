@@ -159,11 +159,11 @@ impl Scene<'_> {
     pub fn grade(&self, quality: draw::Quality) -> &'static str {
         match (quality, self.zh) {
             (draw::Quality::Good, true) => "良好",
-            (draw::Quality::Fair, true) => "一般",
-            (draw::Quality::Weak, true) => "偏弱",
+            (draw::Quality::Fair, true) => "偏弱",
+            (draw::Quality::Weak, true) => "临界",
             (draw::Quality::Good, false) => "Good",
-            (draw::Quality::Fair, false) => "Fair",
-            (draw::Quality::Weak, false) => "Weak",
+            (draw::Quality::Fair, false) => "Weak",
+            (draw::Quality::Weak, false) => "Critical",
         }
     }
 

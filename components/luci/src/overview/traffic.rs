@@ -49,7 +49,7 @@ fn counter(device: &str, data: &Json) -> Option<Counter> {
     })
 }
 
-fn default_route(route: &Json) -> bool {
+pub(super) fn default_route(route: &Json) -> bool {
     matches!(field(route, "target"), "0.0.0.0" | "::")
         && num(route, "mask") == Some(0)
         && matches!(
@@ -86,10 +86,33 @@ fn physical_counter(name: &str, data: &Json) -> Option<Counter> {
     counter(name, data)
 }
 
-fn wan_candidate(net: &Network, state: &Json) -> Option<Candidate> {
+fn wan_candidate(
+    net: &Network,
+    state: &Json,
+    macs: &BTreeMap<&str, (i64, i64)>,
+) -> Option<Candidate> {
     let l3 = field(state, "l3_device");
     let raw_base = field(state, "device");
     let base = if raw_base.is_empty() { l3 } else { raw_base };
+    // A physical WAN may still have readable MAC counters when ubus omits
+    // its software statistics. A PPPoE link directly over the dedicated DSA
+    // WAN also has a single counter for both IPv4 and IPv6, including offload.
+    // Never substitute an aggregate parent for a VLAN, bridge or VPN.
+    if !base.is_empty()
+        && !layered_device(base, net.device(base))
+        && (l3.is_empty() || l3 == base || (base == "wan" && field(state, "proto") == "pppoe"))
+        && let Some(&(rx, tx)) = macs.get(base)
+    {
+        return Some(Candidate {
+            counter: Counter {
+                device: base.to_owned(),
+                rx: rx.try_into().ok()?,
+                tx: tx.try_into().ok()?,
+            },
+            base: base.to_owned(),
+            layered: false,
+        });
+    }
     let (name, data, value) = if !l3.is_empty()
         && let Some(value) = counter(l3, net.device(l3))
     {
@@ -166,9 +189,19 @@ fn select_fallback<'a>(devices: impl IntoIterator<Item = (&'a str, &'a Json)>) -
     candidates.into_iter().map(|(counter, _)| counter).collect()
 }
 
-pub(super) fn collect(net: &Network) -> Snapshot {
+pub(super) fn collect(net: &Network, macs: &BTreeMap<&str, (i64, i64)>) -> Snapshot {
     let mut had_wan = false;
     let mut candidates = Vec::new();
+    // netifd can report the dynamically created IPv6 sibling on the PPP
+    // device itself. Give both rows the same parent before deduplication.
+    let mut ppp_wan = None;
+    if macs.contains_key("wan") {
+        ppp_wan = net.states().map(|(_, row)| row).find(|row| {
+            field(row, "proto") == "pppoe"
+                && field(row, "device") == "wan"
+                && !field(row, "l3_device").is_empty()
+        });
+    }
     for (_, state) in net.states() {
         if !rows(state, "route").iter().any(default_route) {
             continue;
@@ -180,7 +213,10 @@ pub(super) fn collect(net: &Network) -> Snapshot {
             continue;
         }
         had_wan = true;
-        if let Some(candidate) = wan_candidate(net, state) {
+        let source = ppp_wan
+            .filter(|ppp| field(ppp, "l3_device") == l3)
+            .unwrap_or(state);
+        if let Some(candidate) = wan_candidate(net, source, macs) {
             candidates.push(candidate);
         }
     }
@@ -255,6 +291,25 @@ mod tests {
         ] {
             assert!(!default_route(&parse(route).unwrap()));
         }
+    }
+
+    #[test]
+    fn dedicated_wan_includes_offloaded_bytes_even_with_an_ipv6_sibling() {
+        let net = Network::reported(parse(r#"{"interface":[
+            {"interface":"wan_6","l3_device":"pppoe-wan","device":"pppoe-wan","route":[{"target":"::","mask":0}]},
+            {"interface":"wan","proto":"pppoe","l3_device":"pppoe-wan","device":"wan","route":[{"target":"0.0.0.0","mask":0}]}
+        ]}"#).unwrap());
+        let macs = BTreeMap::from([("wan", (1300, 700))]);
+        assert_eq!(
+            collect(&net, &macs).counters,
+            [Counter {
+                device: "wan".into(),
+                rx: 1300,
+                tx: 700
+            }]
+        );
+        let vlan = Network::reported(parse(r#"{"interface":[{"interface":"wan","device":"wan","l3_device":"wan.1","route":[{"target":"0.0.0.0","mask":0}]}]}"#).unwrap());
+        assert_eq!(collect(&vlan, &macs).scope, Scope::None);
     }
 
     #[test]

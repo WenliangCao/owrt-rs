@@ -59,6 +59,9 @@ fn device(data: &Json, counted: Option<(i64, i64)>) -> Json {
         copy(link, "carrier"),
         int(num(link, "speed").filter(|n| *n > 0)),
         copy(link, "duplex"),
+        // A fallback to stack counters and the return to the MAC are both
+        // discontinuities, even if the new counter happens to be larger.
+        string(if counted.is_some() { "mac" } else { "stack" }),
     ])
 }
 
@@ -171,7 +174,7 @@ fn interfaces(net: &Network, zones: &[(String, String)]) -> Json {
         let gateway = |target: &str| {
             rows(state, "route")
                 .iter()
-                .find(|r| field(r, "target") == target && num(r, "mask") == Some(0))
+                .find(|r| field(r, "target") == target && traffic::default_route(r))
                 .map_or("", |r| field(r, "nexthop"))
         };
         let mut v6 = cidrs(state, "ipv6-address");
@@ -193,6 +196,12 @@ fn interfaces(net: &Network, zones: &[(String, String)]) -> Json {
             ("up", copy(state, "up")),
             ("proto", string(field(state, "proto"))),
             ("dev", string(field(state, "l3_device"))),
+            ("base", string(field(state, "device"))),
+            // Point-to-point routes can omit the next hop.
+            (
+                "main",
+                Json::Bool(rows(state, "route").iter().any(traffic::default_route)),
+            ),
             ("uptime", copy(state, "uptime")),
             ("ip4", Json::Array(cidrs(state, "ipv4-address"))),
             ("ip6", Json::Array(v6)),
@@ -219,7 +228,13 @@ fn zones(firewall: &Json) -> Vec<(String, String)> {
         .collect()
 }
 
-fn full(bus: &mut impl Call, s: &Session, board: &Json, net: &Network) -> Vec<(String, Json)> {
+fn full(
+    bus: &mut impl Call,
+    s: &Session,
+    board: &Json,
+    net: &Network,
+    uplink: traffic::Snapshot,
+) -> Vec<(String, Json)> {
     let release = board.get("release").unwrap_or(&Json::Null);
     let firewall = config(bus, s, "firewall");
     let ports = ports::summary(bus, s, net)
@@ -232,7 +247,6 @@ fn full(bus: &mut impl Call, s: &Session, board: &Json, net: &Network) -> Vec<(S
             ])
         })
         .collect();
-    let uplink = traffic::collect(net);
     let scope = match uplink.scope {
         traffic::Scope::Wan => "wan",
         traffic::Scope::Ports => "ports",
@@ -281,11 +295,15 @@ fn snapshot(bus: &mut impl Call, s: &Session, board: &Json, complete: bool) -> J
         .physical_names()
         .filter(|name| net.device(name).get("wireless") == Some(&Json::Bool(true)));
     let mut hardware = octets::Counters::open().ok();
+    let mut macs = std::collections::BTreeMap::new();
     let devices = net
         .physical_names()
         .filter(|name| *name != "lo")
         .map(|name| {
             let counted = hardware.as_mut().and_then(|h| h.read(name));
+            if complete && let Some(pair) = counted {
+                macs.insert(name, pair);
+            }
             (name.to_owned(), device(net.device(name), counted))
         })
         .collect();
@@ -305,7 +323,7 @@ fn snapshot(bus: &mut impl Call, s: &Session, board: &Json, complete: bool) -> J
         out.extend(kernel::read());
     }
     if complete {
-        out.extend(full(bus, s, board, &net));
+        out.extend(full(bus, s, board, &net, traffic::collect(&net, &macs)));
     }
     Json::Object(out)
 }
@@ -338,7 +356,7 @@ fn uplink_gateway(bus: &mut impl Call, s: &Session) -> String {
     let net = Network::links(bus, s);
     net.states()
         .flat_map(|(_, state)| rows(state, "route"))
-        .find(|r| field(r, "target") == "0.0.0.0" && num(r, "mask") == Some(0))
+        .find(|r| field(r, "target") == "0.0.0.0" && traffic::default_route(r))
         .map_or(String::new(), |r| field(r, "nexthop").to_owned())
 }
 
@@ -377,6 +395,17 @@ pub(crate) fn shell(
 mod tests {
     use super::*;
     use owrt_ubus::json::parse;
+
+    #[test]
+    fn point_to_point_routes_keep_their_port_without_a_next_hop() {
+        let net = Network::reported(parse(r#"{"interface":[{"interface":"wan","device":"wan","l3_device":"pppoe-wan","route":[{"target":"0.0.0.0","mask":0,"table":42,"nexthop":"192.0.2.1"},{"target":"0.0.0.0","mask":0}]}]}"#).unwrap());
+        let rows = interfaces(&net, &[]);
+        let wan = &rows.as_array().unwrap()[0];
+        assert_eq!(wan.get("main"), Some(&Json::Bool(true)));
+        assert_eq!(field(wan, "base"), "wan");
+        assert_eq!(field(wan, "dev"), "pppoe-wan");
+        assert_eq!(field(wan, "gw4"), "");
+    }
 
     #[test]
     fn front_indicator_ignores_other_lights_and_missing_channels() {

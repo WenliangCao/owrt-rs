@@ -38,27 +38,62 @@ fn cores(stat: &str) -> Json {
     )
 }
 
-/// Sensor name to thousandths of a degree Celsius.
-fn sensors() -> Json {
+/// hwmon reports microwatts. Accept a board input, never a CPU, radio or
+/// individual supply rail. A rated limit is not a power reading.
+fn input_power(dir: &std::path::Path) -> Option<i64> {
+    for file in fs::read_dir(dir).ok()?.flatten() {
+        let file = file.file_name();
+        let Some(channel) = file.to_str().and_then(|f| f.strip_suffix("_label")) else {
+            continue;
+        };
+        if !channel
+            .strip_prefix("power")
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+        {
+            continue;
+        }
+        let Some(label) = text(dir.join(&file)) else {
+            continue;
+        };
+        if matches!(
+            label.to_ascii_lowercase().as_str(),
+            "system" | "system power" | "board" | "total" | "dc in" | "dc input"
+        ) {
+            return number(dir.join(format!("{channel}_input")))
+                .or_else(|| number(dir.join(format!("{channel}_average"))))
+                .filter(|n| *n >= 0);
+        }
+    }
+    None
+}
+
+/// Sensor names map to thousandths of a degree Celsius.
+fn sensors() -> (Json, Option<i64>) {
     let mut out: Vec<(String, Json)> = Vec::new();
+    let mut power = None;
     for entry in fs::read_dir("/sys/class/hwmon")
         .into_iter()
         .flatten()
         .flatten()
     {
         let dir = entry.path();
+        if power.is_none() {
+            power = input_power(&dir);
+        }
         if let (Some(name), Some(value)) = (text(dir.join("name")), number(dir.join("temp1_input")))
         {
             out.push((name, Json::Int(value)));
         }
     }
-    if out.is_empty()
+    if !out.iter().any(|(name, _)| name == "cpu_thermal")
+        && text("/sys/class/thermal/thermal_zone0/type")
+            .is_some_and(|t| matches!(t.as_str(), "cpu-thermal" | "cpu_thermal"))
         && let Some(value) = number("/sys/class/thermal/thermal_zone0/temp")
     {
         out.push(("cpu_thermal".into(), Json::Int(value)));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
-    Json::Object(out)
+    (Json::Object(out), power)
 }
 
 pub(super) fn read() -> Vec<(String, Json)> {
@@ -66,7 +101,11 @@ pub(super) fn read() -> Vec<(String, Json)> {
     if let Some(stat) = text("/proc/stat") {
         out.push(("cores".to_owned(), cores(&stat)));
     }
-    out.push(("sensors".into(), sensors()));
+    let (temperatures, power) = sensors();
+    out.push(("sensors".into(), temperatures));
+    if let Some(value) = power {
+        out.push(("power_uw".into(), Json::Int(value)));
+    }
     // Hundredths of a second, so two snapshots give an exact interval.
     if let Some(at) =
         text("/proc/uptime").and_then(|s| s.split_ascii_whitespace().next()?.parse::<f64>().ok())

@@ -184,6 +184,13 @@ pub(super) struct Poll {
 }
 
 impl Poll {
+    pub(super) fn paused(&self) -> bool {
+        matches!(
+            self.phase.get(),
+            Phase::Paused | Phase::PausedWaiting | Phase::PausedManual
+        )
+    }
+
     fn ready(&self) -> bool {
         self.phase.get() == Phase::Ready && !self.editing.get()
     }

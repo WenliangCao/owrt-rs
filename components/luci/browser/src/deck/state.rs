@@ -6,8 +6,9 @@ use super::kind::Kind;
 use crate::json::Json;
 use std::collections::{BTreeMap, VecDeque};
 
-/// Samples kept per series: ten minutes at the live interval.
+/// Ten minutes per device, and fourteen minutes on the overview.
 const KEEP: usize = 200;
+const WAN_SAMPLES: usize = 281;
 /// Seconds after which two counters no longer describe the current rate.
 const GAP: f64 = 30.;
 
@@ -23,7 +24,10 @@ pub struct Series(VecDeque<Point>);
 
 impl Series {
     fn push(&mut self, point: Point) {
-        if self.0.len() == KEEP {
+        self.push_bounded(point, KEEP);
+    }
+    fn push_bounded(&mut self, point: Point, keep: usize) {
+        if self.0.len() == keep {
             self.0.pop_front();
         }
         self.0.push_back(point);
@@ -33,11 +37,6 @@ impl Series {
     }
     pub fn last(&self) -> Point {
         self.0.back().copied().unwrap_or_default()
-    }
-    pub fn peak(&self) -> (f64, f64) {
-        self.0
-            .iter()
-            .fold((0., 0.), |(d, u), p| (p.down.max(d), p.up.max(u)))
     }
 }
 
@@ -196,13 +195,36 @@ impl Client {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Reading {
+    at: f64,
+    down: f64,
+    up: f64,
+    hardware: bool,
+}
+
+/// The local clock is for labels. Only monotonic router time measures rates.
+fn measured_at(data: &Json) -> Option<f64> {
+    num(data, "at")
+        .map(|ms| ms / 1000.)
+        .or_else(|| num(data, "uptime"))
+}
+
+pub fn physical_device(row: &Json) -> &str {
+    match text(row, "base") {
+        "" => text(row, "dev"),
+        name => name,
+    }
+}
+
 #[derive(Default)]
 pub struct Board {
     live: Json2,
     base: Json2,
     series: BTreeMap<String, Series>,
-    counters: BTreeMap<String, (f64, f64, f64)>,
+    counters: BTreeMap<String, Reading>,
     ticks: Vec<(f64, f64)>,
+    pub usage: super::wan::Usage,
     pub latency: Vec<(String, Option<f64>)>,
     pub history: Option<Json>,
     pub scans: BTreeMap<String, Json>,
@@ -245,63 +267,116 @@ impl Board {
         ))
     }
     pub fn rate(&self, key: &str) -> Option<Point> {
-        self.series(key).map(Series::last)
+        let last = self.series(key)?.last();
+        (Some(last.at) == measured_at(self.live())).then_some(last)
     }
 
-    fn count(&mut self, key: String, at: f64, down: f64, up: f64) -> Option<Point> {
-        let before = self.counters.insert(key.clone(), (at, down, up));
-        let (then, d, u) = before?;
-        let seconds = (at - then) / 1000.;
-        // A counter that went backwards was reset, not transferred, and an
-        // average over a pause is not a sample.
-        if !(0.5..GAP).contains(&seconds) || down < d || up < u {
+    fn count(&mut self, key: String, reading: Reading) -> Option<Point> {
+        let before = self.counters.insert(key.clone(), reading)?;
+        let seconds = reading.at - before.at;
+        // Both directions must belong to the same counter set. Never bridge
+        // a reset, source change or long pause with a fictitious peak.
+        if !(0.5..GAP).contains(&seconds)
+            || reading.hardware != before.hardware
+            || reading.down < before.down
+            || reading.up < before.up
+        {
             return None;
         }
         let point = Point {
-            at: at / 1000.,
-            down: (down - d) * 8. / seconds,
-            up: (up - u) * 8. / seconds,
+            at: reading.at,
+            down: (reading.down - before.down) * 8. / seconds,
+            up: (reading.up - before.up) * 8. / seconds,
         };
         self.series.entry(key).or_default().push(point);
         Some(point)
     }
 
     pub fn ingest(&mut self, data: Json) {
-        if data.get("hosts").is_some() {
+        let clock = measured_at(&data);
+        let at = clock.unwrap_or_default();
+        let previous = measured_at(self.live());
+        if clock.zip(previous).is_some_and(|(new, old)| new < old) {
+            // Reboot. Device counters and log timestamps belong to the old boot.
+            *self = Self::default();
+        }
+        let full = data.get("hosts").is_some();
+        let changed = full
+            && (data.get("uplink") != self.base().get("uplink")
+                || data.get("scope") != self.base().get("scope"));
+        if full {
+            if changed {
+                self.series.remove("wan");
+                self.usage.clear();
+            }
             self.base = Json2(data.clone());
         }
-        let at = num(&data, "at")
-            .or_else(|| Some(num(&data, "uptime")? * 1000.))
-            .unwrap_or_default();
-        let mut uplink = None;
         let names = strings(self.base(), "uplink")
             .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        let mut uplink = Point {
+            at,
+            ..Point::default()
+        };
+        let mut counted = 0;
+        let mut present = std::collections::BTreeSet::new();
         for (name, row) in members(&data, "devices") {
             let Some(row) = row.as_array() else { continue };
             let (Some(rx), Some(tx)) = (number(row.first()), number(row.get(1))) else {
                 continue;
             };
-            let point = self.count(format!("dev:{name}"), at, rx, tx);
-            if let Some(point) = point.filter(|_| names.contains(name)) {
-                let sum: &mut Point = uplink.get_or_insert(Point {
-                    at: point.at,
-                    ..Point::default()
-                });
-                sum.down += point.down;
-                sum.up += point.up;
+            let key = format!("dev:{name}");
+            present.insert(key.clone());
+            let reading = Reading {
+                at,
+                down: rx,
+                up: tx,
+                hardware: row.get(9).and_then(Json::as_str) == Some("mac"),
+            };
+            if let Some(point) = self.count(key, reading).filter(|_| names.contains(name)) {
+                counted += 1;
+                uplink.down += point.down;
+                uplink.up += point.up;
             }
         }
-        if let Some(point) = uplink {
-            self.series.entry("wan".into()).or_default().push(point);
+        if !changed && counted > 0 && counted == names.len() {
+            self.series
+                .entry("wan".into())
+                .or_default()
+                .push_bounded(uplink, WAN_SAMPLES);
+            if let Some(start) = previous {
+                self.usage.record(start, uplink);
+            }
         }
         for row in list(&data, "stations") {
             if let (Some(rx), Some(tx)) = (num(row, "rx"), num(row, "tx")) {
                 // The access point sends what the client receives.
-                self.count(format!("sta:{}", text(row, "mac")), at, tx, rx);
+                let key = format!("sta:{}", text(row, "mac"));
+                present.insert(key.clone());
+                self.count(
+                    key,
+                    Reading {
+                        at,
+                        down: tx,
+                        up: rx,
+                        hardware: false,
+                    },
+                );
             }
         }
+        self.counters
+            .retain(|key, _| clock.is_some() && present.contains(key));
+        self.series.retain(|key, _| {
+            if key.starts_with("sta:") || key.starts_with("dev:") {
+                present.contains(key)
+            } else if let Some(sensor) = key.strip_prefix("temp:") {
+                data.get("sensors")
+                    .is_some_and(|s| num(s, sensor).is_some())
+            } else {
+                true
+            }
+        });
         let ticks: Vec<_> = list(&data, "cores")
             .iter()
             .filter_map(|core| {
@@ -316,7 +391,7 @@ impl Board {
                         .entry(format!("core:{n}"))
                         .or_default()
                         .push(Point {
-                            at: at / 1000.,
+                            at,
                             down: ((busy - b) / (total - t) * 100.).clamp(0., 100.),
                             up: 0.,
                         });
@@ -330,28 +405,20 @@ impl Board {
                     .entry(format!("temp:{name}"))
                     .or_default()
                     .push(Point {
-                        at: at / 1000.,
+                        at,
                         down: value / 1000.,
                         up: 0.,
                     });
             }
         }
-        // A client that left must not come back later with its old curve.
-        let present: Vec<String> = list(&data, "stations")
-            .iter()
-            .map(|row| format!("sta:{}", text(row, "mac")))
-            .collect();
-        let gone = |key: &String| key.starts_with("sta:") && !present.contains(key);
-        self.series.retain(|key, _| !gone(key));
-        self.counters.retain(|key, _| !gone(key));
         self.live = Json2(data);
     }
 
     /// Load of every core in percent, once two samples exist.
     pub fn cores(&self) -> Vec<f64> {
-        (0..)
-            .map_while(|n| self.series(&format!("core:{n}")))
-            .map(|s| s.last().down)
+        (0..self.ticks.len())
+            .map_while(|n| self.rate(&format!("core:{n}")))
+            .map(|p| p.down)
             .collect()
     }
 
@@ -362,6 +429,12 @@ impl Board {
 
     pub fn temperature(&self, name: &str) -> Option<f64> {
         num(self.live().get("sensors")?, name).map(|n| n / 1000.)
+    }
+
+    pub fn watts(&self) -> Option<f64> {
+        num(self.live(), "power_uw")
+            .filter(|n| *n >= 0.)
+            .map(|n| n / 1e6)
     }
 
     /// Used and total bytes; "used" is what cannot be reclaimed.
@@ -442,18 +515,48 @@ impl Board {
         ports
     }
 
-    /// The interface which owns the IPv4 default route, else the IPv6 one.
+    /// Prefer the main IPv4 route, including point-to-point uplinks without
+    /// a gateway. Older snapshots only carry gateway addresses.
     pub fn uplink(&self) -> Option<&Json> {
         let all = list(self.base(), "interfaces");
-        ["gw4", "gw6"]
-            .into_iter()
-            .find_map(|key| all.iter().find(|row| !text(row, key).is_empty()))
+        all.iter()
+            .filter(|row| {
+                row.get("main") == Some(&Json::Bool(true))
+                    || !text(row, "gw4").is_empty()
+                    || !text(row, "gw6").is_empty()
+            })
+            .min_by_key(|row| (list(row, "ip4").is_empty(), text(row, "gw4").is_empty()))
+            .or_else(|| {
+                all.iter().find(|row| {
+                    text(row, "name") == "wan" && row.get("up") == Some(&Json::Bool(false))
+                })
+            })
+    }
+
+    pub fn is_wan(&self, port: &Port) -> bool {
+        self.uplink()
+            .is_some_and(|row| physical_device(row) == port.name)
+            || text(self.base(), "scope") == "wan"
+                && strings(self.base(), "uplink").contains(&port.name.as_str())
+    }
+
+    pub fn prefix(&self, wan: &Json) -> Option<&str> {
+        let dev = physical_device(wan);
+        let peers = list(self.base(), "interfaces").iter().filter(|row| {
+            row.get("up") != Some(&Json::Bool(false))
+                && (text(row, "name") == text(wan, "name")
+                    || (!dev.is_empty()
+                        && (physical_device(row) == dev
+                            || physical_device(row) == text(wan, "dev"))))
+        });
+        peers
+            .filter_map(|row| list(row, "prefix").first()?.as_str())
+            .find(|p| !p.is_empty())
     }
 
     pub fn clients(&self) -> Vec<Client> {
         let radios = self.radios();
         let ports = self.ports();
-        let uplink = strings(self.base(), "uplink");
         let fdb = members(self.base(), "fdb");
         let mut all: BTreeMap<String, Client> = BTreeMap::new();
         fn blank<'a>(all: &'a mut BTreeMap<String, Client>, mac: &str) -> &'a mut Client {
@@ -494,7 +597,10 @@ impl Board {
         for (mac, dev) in fdb {
             let Some(dev) = dev.as_str() else { continue };
             // A radio's own station list decides about wireless clients.
-            if uplink.contains(&dev) || !ports.iter().any(|p| p.name == dev && p.up()) {
+            if !ports
+                .iter()
+                .any(|p| p.name == dev && p.up() && !self.is_wan(p))
+            {
                 continue;
             }
             let client = blank(&mut all, mac);
@@ -611,6 +717,55 @@ pub mod tests {
         assert_eq!(board.series("wan").unwrap().points().len(), count);
         board.ingest(sample(902_000, 9_000_250));
         assert_eq!(board.rate("wan").unwrap().down, 1000.);
+    }
+
+    #[test]
+    fn only_current_samples_from_the_same_source_can_be_live() {
+        let mut board = board();
+        let sample = |at, rx, source| {
+            parse(&format!(r#"{{"at":{at},"devices":{{"wan":[{rx},{rx},0,0,0,0,true,1000,"full","{source}"]}}}}"#)).unwrap()
+        };
+        board.ingest(sample(15000, 90000000, "mac"));
+        assert_eq!(board.rate("wan"), None);
+        board.ingest(sample(18000, 90003000, "mac"));
+        assert_eq!(board.rate("wan").unwrap().down, 8000.);
+        board.ingest(sample(21000, 100, "stack"));
+        assert_eq!(board.rate("wan"), None);
+        board.ingest(sample(24000, 3100, "stack"));
+        assert_eq!(board.rate("wan").unwrap().down, 8000.);
+        board.ingest(sample(900000, 999999, "stack"));
+        assert_eq!(board.rate("wan"), None);
+        board.ingest(sample(1000, 10, "stack"));
+        assert!(board.series("wan").is_none());
+    }
+
+    #[test]
+    fn a_different_route_does_not_inherit_earlier_port_traffic() {
+        let mut board = board();
+        assert!(board.usage.total().is_some());
+        board.ingest(parse(r#"{"hosts":[],"at":15000,"scope":"wan","uplink":["lan2"],"devices":{"lan2":[72000,19000]}}"#).unwrap());
+        assert!(board.rate("wan").is_none());
+        assert!(board.usage.total().is_none());
+        assert!(board.series("dev:wan").is_none());
+        assert!(board.processor().is_none());
+    }
+
+    #[test]
+    fn ppp_and_its_ipv6_sibling_share_the_physical_link() {
+        let mut board = Board::default();
+        board.ingest(
+            parse(
+                r#"{"hosts":[],"interfaces":[
+            {"name":"lan","dev":"br-lan","prefix":["fd00::/48"]},
+            {"name":"wan_6","dev":"pppoe-wan","prefix":["2001:db8::/60"],"gw6":"fe80::1"},
+            {"name":"wan","dev":"pppoe-wan","base":"wan","ip4":["192.0.2.8/32"],"main":true}
+        ]}"#,
+            )
+            .unwrap(),
+        );
+        let wan = board.uplink().unwrap();
+        assert_eq!(physical_device(wan), "wan");
+        assert_eq!(board.prefix(wan), Some("2001:db8::/60"));
     }
 
     #[test]
