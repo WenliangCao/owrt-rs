@@ -185,7 +185,7 @@ pub fn render(scene: &Scene<'_>) -> String {
             )
         })
         .collect();
-    let wan = scene.board.rate("wan");
+    let wan = scene.board.internet_rate();
     let query = ui.query.trim().to_lowercase();
     let mut shown: Vec<_> = scene
         .clients

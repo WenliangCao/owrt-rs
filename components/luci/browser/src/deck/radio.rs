@@ -281,7 +281,7 @@ pub fn render(scene: &Scene<'_>) -> String {
         scene.t("Weak clients", "弱信号终端"),
         if weak == 0 { "good" } else { "weak" },
         scene.t("clients", "台"),
-        scene.t("below -75 dBm", "低于 -75 dBm"),
+        scene.t("below -72 dBm", "低于 -72 dBm"),
     );
     let shown = radios
         .iter()

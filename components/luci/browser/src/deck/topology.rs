@@ -100,12 +100,6 @@ pub fn groups<'a>(scene: &'a Scene<'_>) -> Vec<Group<'a>> {
             )
         } else {
             match client.band {
-                Band::Wired if client.via.is_empty() => (
-                    8,
-                    "lease".into(),
-                    scene.t("Unknown link", "接入方式未知").to_owned(),
-                    None,
-                ),
                 Band::Wired => (
                     1,
                     format!("port-{}", client.via),
@@ -205,7 +199,7 @@ pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
     } else {
         (middle, middle)
     };
-    let wan = scene.board.rate("wan").unwrap_or_default();
+    let wan = scene.board.internet_rate().unwrap_or_default();
     let mut edges = vec![Edge {
         from: (columns[0], sky),
         to: (columns[1], middle),
@@ -391,7 +385,7 @@ pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
                 address(a)
             )),
     );
-    let rate = scene.board.rate("wan");
+    let rate = scene.board.internet_rate();
     let _ = write!(
         out,
         r#"<button type="button" class="dk-node hub" data-act="view:hardware" style="left:{}px;top:{}px">{}<b>{}</b><small class="dk-flow">{}</small></button>"#,

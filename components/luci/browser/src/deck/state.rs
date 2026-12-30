@@ -176,7 +176,7 @@ pub struct Client {
 
 impl Client {
     pub fn online(&self) -> bool {
-        self.presence != Presence::Offline
+        self.presence == Presence::Online
     }
     pub fn wireless(&self) -> bool {
         self.band != Band::Wired
@@ -268,6 +268,13 @@ impl Board {
     pub fn rate(&self, key: &str) -> Option<Point> {
         let last = self.series(key)?.last();
         (Some(last.at) == measured_at(self.live())).then_some(last)
+    }
+
+    /// A sum of local switch ports is useful on the overview, but cannot
+    /// describe the link between the router and the internet.
+    pub fn internet_rate(&self) -> Option<Point> {
+        self.rate("wan")
+            .filter(|_| text(self.base(), "scope") == "wan")
     }
 
     fn count(&mut self, key: String, reading: Reading) -> Option<Point> {
@@ -536,10 +543,12 @@ impl Board {
     }
 
     pub fn is_wan(&self, port: &Port) -> bool {
-        self.uplink()
-            .is_some_and(|row| physical_device(row) == port.name)
-            || text(self.base(), "scope") == "wan"
-                && strings(self.base(), "uplink").contains(&port.name.as_str())
+        self.uplink().is_some_and(|row| {
+            let dev = physical_device(row);
+            dev == port.name
+                || (dev.is_empty() && port.networks.iter().any(|n| n == text(row, "name")))
+        }) || text(self.base(), "scope") == "wan"
+            && strings(self.base(), "uplink").contains(&port.name.as_str())
     }
 
     pub fn prefix(&self, wan: &Json) -> Option<&str> {
@@ -786,6 +795,18 @@ pub mod tests {
         assert_eq!(find("<b>tv").presence, Presence::Offline);
         // Devices of the provider's network are not clients.
         assert_eq!(clients.len(), 3);
+    }
+
+    #[test]
+    fn a_lease_is_not_online_when_the_bridge_table_is_empty() {
+        let mut board = Board::default();
+        board.ingest(parse(r#"{"hosts":[{"mac":"00:11:22:00:00:02","name":"nas","lease":52}],"fdb":{},"scope":"ports","uplink":["lan2"],"at":1000,"devices":{"lan2":[1000,350]}}"#).unwrap());
+        board.ingest(parse(r#"{"at":4000,"devices":{"lan2":[2000,650]}}"#).unwrap());
+        let clients = board.clients();
+        assert_eq!(clients[0].presence, Presence::Leased);
+        assert!(!clients[0].online());
+        assert!(board.rate("wan").is_some());
+        assert!(board.internet_rate().is_none());
     }
 
     #[test]
