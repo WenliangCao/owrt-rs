@@ -61,6 +61,11 @@
 .dk-canvas { display:block; width:100%; height:100%; cursor:grab; touch-action:pan-y; outline-offset:-2px; border-radius:12px }
 .dk-canvas:active { cursor:grabbing }
 .dk-model>.dk-art { width:130px; height:130px; margin:30px auto }
+.dk-model>.dk-ax-icon { filter:none }
+.dk-angles { display:none; justify-content:center; gap:4px; margin:4px auto 12px }
+.dk-model:has(canvas)+.dk-angles { display:flex }
+.dk .dk-angles button { padding:5px 9px; border-radius:6px; color:var(--muted); font-size:12px }
+.dk .dk-angles button:is(:hover,:focus-visible) { background:var(--subtle); color:var(--blue) }
 .dk-host { font:600 16px/1.35 var(--bodyfont)!important; text-align:center }
 .dk-host small { display:block; font:400 12px/1.5 var(--bodyfont); color:var(--muted) }
 .dk-kpis { display:grid; grid-template-columns:repeat(4,1fr); margin-top:12px; border:1px solid var(--edge); border-radius:12px; overflow:hidden }
@@ -126,7 +131,7 @@
 .dk-top .dk-row { grid-template-columns:minmax(0,1.6fr) 120px minmax(130px,1fr) 90px }
 
 .dk-hardware { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) }
-.dk-stage { padding:22px 28px 16px; border-right:1px solid var(--line); border-bottom:1px solid var(--line); background:radial-gradient(70% 60% at 50% 45%,color-mix(in srgb,var(--blue) 9%,transparent),transparent) }
+.dk-stage { padding:22px 28px 16px; border-right:1px solid var(--line); border-bottom:1px solid var(--line) }
 .dk-stage .dk-hd { background:none; border:0; padding:0; display:block } .dk-stage h2 { font:600 20px/1.35 var(--bodyfont) } .dk-stage .dk-hd p { color:var(--muted); margin-top:3px }
 .dk-model.big { height:430px } .dk-model.big>.dk-art { width:220px; height:220px; margin:90px auto }
 .dk-chips { display:flex; justify-content:center; gap:8px; flex-wrap:wrap }

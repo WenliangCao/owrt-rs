@@ -1,4 +1,4 @@
-//! Ports and hardware: the drawn router with its cables, every physical port,
+//! Ports and hardware: the drawn router, every physical port,
 //! and what the board can report about itself.
 
 use super::draw;
@@ -272,7 +272,7 @@ fn load(scene: &Scene<'_>) -> String {
 /// Printed facts of the one board this image is built for.
 fn platform(scene: &Scene<'_>) -> String {
     let base = scene.board.base();
-    let ours = text(base, "board") == "xiaomi,mi-router-ax3000t";
+    let ours = super::model::supported(base);
     let mut rows = String::new();
     let mut add = |label: &str, value: String| {
         if !value.is_empty() {
@@ -337,6 +337,28 @@ fn networks(scene: &Scene<'_>) -> String {
     )
 }
 
+fn angles(scene: &Scene<'_>) -> String {
+    let mut out = format!(
+        r#"<div class="dk-angles" role="group" aria-label="{}">"#,
+        scene.t("View angle", "观察角度")
+    );
+    for (key, en, zh) in [
+        ("front", "Front", "正面"),
+        ("side", "Side", "侧面"),
+        ("rear", "Rear", "背面"),
+        ("top", "Top", "俯视"),
+        ("reset", "Reset", "复位"),
+    ] {
+        let _ = write!(
+            out,
+            r#"<button type="button" data-act="angle:{key}">{}</button>"#,
+            scene.t(en, zh)
+        );
+    }
+    out.push_str("</div>");
+    out
+}
+
 pub fn render(scene: &Scene<'_>) -> String {
     let ports = scene.board.ports();
     let open = ports
@@ -357,16 +379,13 @@ pub fn render(scene: &Scene<'_>) -> String {
         })
         .collect();
     format!(
-        r#"<div class="dk dk-hardware"><div class="dk-stage"><div class="dk-hd"><h2>{}</h2><p>{}</p></div><div class="dk-model big" data-model data-keep></div><div class="dk-chips">{chips}</div><p class="dk-hint">{}</p></div><div class="dk-stackv">{}{}</div>{}{}{}{}</div>"#,
+        r#"<div class="dk dk-hardware"><div class="dk-stage"><div class="dk-hd"><h2>{}</h2><p>{}</p></div><div class="dk-model big" data-model data-keep></div>{}<div class="dk-chips">{chips}</div></div><div class="dk-stackv">{}{}</div>{}{}{}{}</div>"#,
         escape(text(scene.board.base(), "model")),
         scene.t(
-            "Lit ports carry a link right now. A cable is drawn for each of them.",
-            "亮起的是正在用的网口，插着线的口都会画出网线。"
+            "Select a port to see its position on the rear panel.",
+            "选择网口查看它在背面的位置"
         ),
-        scene.t(
-            "Drag to turn, double-click to reset",
-            "拖动可旋转，双击复位"
-        ),
+        angles(scene),
         table(scene, &ports, open),
         open.map(|p| detail(scene, p)).unwrap_or_default(),
         heat(scene),

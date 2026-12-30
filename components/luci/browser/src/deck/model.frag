@@ -1,149 +1,265 @@
 #version 300 es
-// The AX3000T as a signed distance field, marched per pixel. It is our own
-// drawing: no mesh, texture or photograph is shipped. Units are centimetres,
-// taken from the published size and product photographs.
+// AX3000T in centimetres. Y is up, +Z faces the sockets, -Z the indicator.
 precision highp float;
-uniform vec2 res; uniform vec2 rot; uniform vec4 link; uniform float quality; uniform float dark; uniform float dist0; uniform float flow; uniform float pick;
+uniform vec2 res;
+uniform vec2 rot;
+uniform vec3 frame;
+uniform vec4 link;
+uniform float pick;
+uniform float lamp;
+uniform float dark;
+uniform float quality;
 uniform sampler2D print;
 out vec4 color;
-// Centimetres. +z is the rear panel, y=0 the desk. Dimensions from product photos.
-const vec4 ANT = vec4(-9.75,-3.4,3.0,9.4);
-float box(vec3 p, vec3 b, float r){ vec3 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-r; }
-float box2(vec2 p, vec2 b, float r){ vec2 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; }
-float cyl(vec3 p, float r, float h){ vec2 d=vec2(length(p.xy)-r,abs(p.z)-h); return min(max(d.x,d.y),0.)+length(max(d,0.)); }
-float smin(float a,float b,float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }
-vec2 U(vec2 a, vec2 b){ return a.x<b.x?a:b; }
-// Leaves the socket along +z, bends down and hangs. x fans out with the drop.
-float cable(vec3 p, float r, float fan, float reach){
-  p.x-=fan*smoothstep(0.,1.,clamp(-p.y/5.,0.,1.));
-  float R=2.2; float d=length(vec2(length(p.xy),p.z-clamp(p.z,0.,reach)));
-  vec3 q=p-vec3(0.,-R,reach); 
-  float a=atan(q.y,q.z);
-  if(q.y>0.&&q.z>0.) d=min(d,length(vec2(length(q.yz)-R,q.x)));
-  d=min(d,length(vec2(q.x,length(vec2(q.z-R,q.y-clamp(q.y,-6.,0.))))));
-  return d-r;
+
+const float WHITE = 1.;
+const float COVER = 2.;
+const float JACK = 3.;
+const float GOLD = 4.;
+const float STEEL = 5.;
+const float SHAFT = 6.;
+const float PANEL = 7.;
+
+float rounded(vec2 p, vec2 halfSize, float radius) {
+    vec2 q = abs(p) - halfSize + radius;
+    return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - radius;
 }
-float body(vec3 p){
-  float spine=box(p-vec3(0,1.95,0),vec3(11.25,1.95,1.05),.28);
-  // Hollow under the tray and the slab-shaped lid sloping to the front.
-  vec3 q=p-vec3(0,2.42,-7.55); float c=.9921,s=-.1253; q.yz=mat2(c,s,-s,c)*q.yz;
-  float lid=box(q,vec3(11.25,.46,7.05),.34);
-  vec3 t=p-vec3(0,1.35,-6.6); float w=t.y*.55;
-  float tray=box(t,vec3(10.1+w,1.3,5.9+w*.6),.25); tray=max(tray*.85,q.y+.2);
-  float d=min(spine,min(lid,tray));
-  return d;
+
+// Keep the moulded outline round and the edge break much finer than the corners.
+float extrude(float outline, float face, float bevel) {
+    vec2 q = vec2(outline, face) + bevel;
+    return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - bevel;
 }
-float portX(float x){ return clamp(floor((x+.07)/1.33+2.),0.,3.); }
-vec2 map(vec3 p){
-  vec2 r=vec2(1e3,0.);
-  if(p.y<4.6){
-    float b=body(p);
-    // One recess for four jacks, the DC bowl, MESH button bowl and reset pinhole.
-    if(p.z>-1.){
-      float hole=box(p-vec3(-.07,1.55,1.),vec3(2.72,.62,1.35),.07);
-      b=max(b,-hole);
-      b=max(b,-(cyl(p-vec3(-4.1,1.55,1.05),.42,.12)-.03));
-      b=max(b,-cyl(p-vec3(-4.1,1.55,.9),.25,.8));
-      b=max(b,-(cyl(p-vec3(4.,1.55,1.05),.40,.10)-.03));
-      b=max(b,-cyl(p-vec3(-6.5,1.55,1.05),.075,.4));
-      r=U(r,vec2(cyl(p-vec3(4.,1.55,1.0),.27,.04)-.03,1.));
-      r=U(r,vec2(cyl(p-vec3(-4.1,1.55,.7),.075,.33)-.02,4.));
-      float i=portX(p.x); vec3 q=p-vec3(-2.065+i*1.33,1.55,0.);
-      r=U(r,vec2(box(q-vec3(0,0,-.2),vec3(.7,.62,.12),.0),2.));
-      r=U(r,vec2(box(vec3(abs(q.x)-.665,q.y,q.z-.35),vec3(.045,.62,.62),.01),2.));
-      r=U(r,vec2(box(q-vec3(0,-.5,.35),vec3(.66,.13,.62),.01),2.));
-      vec3 g=q-vec3(0,.36,.45); float px=clamp(floor(g.x/.1),-4.,3.); g.x-=(px+.5)*.1;
-      g.y+=g.z*.35; r=U(r,vec2(box(g,vec3(.022,.02,.42),.01),3.));
+
+float block(vec3 p, vec3 halfSize, float radius) {
+    vec3 q = abs(p) - halfSize + radius;
+    return length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.) - radius;
+}
+
+vec2 nearer(vec2 a, float distanceToPart, float material) {
+    return a.x < distanceToPart ? a : vec2(distanceToPart, material);
+}
+
+// The lid rises towards the hinges. All detail, including the lens, uses this
+// same local frame, so it cannot drift off the front lip as the slope changes.
+vec3 lidSpace(vec3 p) {
+    vec3 q = p - vec3(0., 2.58, -7.10);
+    return vec3(q.x, .9909*q.y - .1346*q.z, .1346*q.y + .9909*q.z);
+}
+
+float portIndex(float x) {
+    return clamp(floor(x / 1.34 + 2.), 0., 3.);
+}
+
+vec2 housing(vec3 p) {
+    vec3 q = lidSpace(p);
+    float cover = extrude(rounded(q.xz, vec2(11.25, 5.95), .38), abs(q.y) - .51, .055);
+    // The lower shell retreats under the lip for the first 34 mm, then runs
+    // parallel to the desk. A second incline sets the sides in from the lid.
+    float ramp = .14 + .32 * max(-p.z - 9.40, 0.);
+    float side = (abs(p.x) - 9.98 - .39*p.y) * .93;
+    float bottom = max((ramp - p.y)*.95, q.y + .46);
+    float tray = extrude(max(side, abs(p.z + 6.67) - 6.04), bottom, .09);
+    vec2 part = nearer(vec2(cover, COVER), tray, WHITE);
+    part = nearer(part, block(p - vec3(0., 3.26, -1.1), vec3(10.76, .44, .29), .06), WHITE);
+
+    // Broad rear crossbar and its recessed controls, seen from the back.
+    float bar = extrude(rounded(p.xz, vec2(11.25, 1.08), .34), abs(p.y - 1.96) - 1.93, .07);
+    vec2 face = p.xy - vec2(0., 1.57);
+    float dc = length(face + vec2(4.12, 0.));
+    float mesh = length(face - vec2(4.12, 0.));
+    float reset = length(face + vec2(6.56, 0.));
+    float holes = min(rounded(face, vec2(2.72, .62), .065), min(dc - .25, reset - .095));
+    bar = max(bar, -max(holes, -.18 - p.z));
+    bar = max(bar, -max(min(dc, mesh) - .45, .96 - p.z));
+    part = nearer(part, bar, PANEL);
+    part = nearer(part, extrude(mesh - .26, abs(p.z - 1.) - .074, .026), WHITE);
+    part = nearer(part, extrude(dc - .074, abs(p.z - .32) - .40, .025), STEEL);
+
+    // Four RJ45 wells share a bezel. The locking tab is below the eight contacts.
+    vec3 well = vec3(face.x - (portIndex(p.x) - 1.5)*1.34, face.y, p.z);
+    float slot = min(rounded(well.xy - vec2(0., .115), vec2(.614, .465), .024),
+                     rounded(well.xy + vec2(0., .36), vec2(.32, .22), .02));
+    float insert = block(well - vec3(0., 0., .38), vec3(.67, .62, .60), .018);
+    insert = max(insert, -max(slot, .025 - well.z));
+    part = nearer(part, insert, JACK);
+    float pin = well.x - (clamp(floor(well.x / .102), -4., 3.) + .5) * .102;
+    vec3 contact = vec3(pin, well.y - .31 - .37*well.z, well.z - .42);
+    return nearer(part, block(contact, vec3(.023, .022, .38), .012), GOLD);
+}
+
+vec2 scene(vec3 p) {
+    // Distance to the next slab bounds the march even when its details are skipped.
+    float above = max(p.y - 4., p.z - 1.1);
+    vec2 part = above > .65 ? vec2(above, WHITE) : housing(p);
+    float axis = (clamp(floor(p.x / 6.4), -2., 1.) + .5) * 6.4;
+    vec3 a = p - vec3(axis, 0., 1.58);
+    // Flat folding blades have a shallow bevel on the top, not a domed tip.
+    float blade = rounded(a.xz, vec2(1.005, .53 - .006*(a.y - 12.)), .145);
+    float ends = max(4.71 - a.y, (a.y - 20.88 + .32*max(0., .38 - a.z))*.95);
+    part = nearer(part, extrude(blade, ends, .06), SHAFT);
+    float hingeBounds = max(max(abs(a.x) - 1.07, abs(a.z) - .76), abs(p.y - 3.8) - 1.02);
+    if (hingeBounds > .65) {
+        part.x = min(part.x, hingeBounds);
+        return part;
     }
-    r=U(r,vec2(b,1.));
-  } else r.x=p.y-4.2;
-  // Four identical folding antennas; the nearest one is enough.
-  float ax=p.x< -6.6?ANT.x:p.x<-.2?ANT.y:p.x<6.2?ANT.z:ANT.w;
-  vec3 a=p-vec3(ax,0,0);
-  float blade=box(a-vec3(0,13.1,1.2),vec3(1.0,8.05,.56-.012*(a.y-13.)),.17);
-  blade=max(blade,(a.y-21.05)*.94+(a.z-1.2)*-.34);
-  float hinge=box(a-vec3(0,3.78,1.36),vec3(1.12,1.18,.86),.2);
-  hinge=max(hinge,-box(vec3(abs(a.x)-.52,a.y-2.6,a.z-1.65),vec3(.3,.3,.36),.05));
-  float knuckle=box(a-vec3(0,4.55,.72),vec3(.92,.42,.62),.2);
-  r=U(r,vec2(min(blade,min(hinge,knuckle)),1.));
-  // Links: a plug and its cable are drawn only while the carrier is up.
-  if(p.y<2.6&&p.z>.3){
-    float i=portX(p.x); 
-    for(float j=-1.;j<2.;j++){
-      float k=i+j; if(k<0.||k>3.) continue;
-      float on=k<.5?link.x:k<1.5?link.y:k<2.5?link.z:link.w; if(on<.5) continue;
-      vec3 q=p-vec3(-2.065+k*1.33,1.5,1.2);
-      if(j==0.){
-        r=U(r,vec2(box(q-vec3(0,0,.15),vec3(.53,.43,.72),.05),5.));
-        r=U(r,vec2(box(q-vec3(0,.5,.35),vec3(.16,.05,.5),.03),5.));
-        r=U(r,vec2(box(q-vec3(0,-.02,1.2),vec3(.36-.1*(q.z-1.2),.3-.08*(q.z-1.2),.5),.12),6.));
-      }
-      r=U(r,vec2(cable(q-vec3(0,0,1.5),.2,(k-1.5)*.55,.5),6.+.01*(k+1.)));
-    }
-    vec3 q=p-vec3(-4.1,1.55,1.);
-    r=U(r,vec2(cyl(q-vec3(0,0,.55),.36,.55)-.05,7.));
-    r=U(r,vec2(cyl(q-vec3(0,0,1.3),.25,.3)-.04,7.));
-    r=U(r,vec2(cable(q-vec3(0,0,1.5),.15,-1.5,.4),7.));
-  } else r.x=min(r.x,max(p.y-2.3,.9-p.z));
-  return r;
+    // Two openings in each rear bracket, a cylindrical pivot and a recessed joint.
+    float bracket = block(a - vec3(0., 3.42, -.06), vec3(1.055, .64, .69), .095);
+    vec3 voids = vec3(abs(a.x) - .57, a.y - 3.35, a.z - .53);
+    bracket = max(bracket, -block(voids, vec3(.28, .31, .39), .048));
+    part = nearer(part, bracket, WHITE);
+    float pivot = extrude(length(a.yz - vec2(4.24, 0.)) - .54, abs(a.x) - 1.022, .055);
+    pivot = max(pivot, -block(a - vec3(0., 4.36, -.52), vec3(.21,.105,.14), .022));
+    part = nearer(part, pivot, WHITE);
+    float joint = block(a - vec3(0., 4.61, 0.), vec3(.86, .19, .4), .05);
+    return nearer(part, joint, WHITE);
 }
-vec3 normal(vec3 p,float e){ vec2 k=vec2(1,-1); return normalize(k.xyy*map(p+k.xyy*e).x+k.yyx*map(p+k.yyx*e).x+k.yxy*map(p+k.yxy*e).x+k.xxx*map(p+k.xxx*e).x); }
-float shadow(vec3 o, vec3 d){ float t=.12,s=1.; for(int i=0;i<22;i++){ float h=map(o+d*t).x; s=min(s,9.*h/t); t+=clamp(h,.12,1.6); if(s<.01||t>22.) break; } s=clamp(s,0.,1.); return s*s*(3.-2.*s); }
-float occlusion(vec3 p, vec3 n){ float a=0.,w=1.; for(int i=1;i<6;i++){ float h=.16*float(i)*float(i)*.6+.03; a+=(h-map(p+n*h).x)*w; w*=.62; } return clamp(1.-.75*a,0.,1.); }
-float ggx(float nh,float a){ float a2=a*a; float d=nh*nh*(a2-1.)+1.; return a2/(3.1416*d*d); }
-vec3 sky(vec3 d){ // soft boxes instead of an environment map
-  float up=d.y*.5+.5; vec3 c=mix(vec3(.30,.32,.36),vec3(.92,.95,1.),smoothstep(.1,1.,up));
-  c+=vec3(1.5)*smoothstep(.72,.95,dot(d,normalize(vec3(-.5,.75,.55))));
-  c+=vec3(.55,.65,.85)*smoothstep(.8,.97,dot(d,normalize(vec3(.95,.25,.1))));
-  return c; }
-vec4 shade(vec3 ro, vec3 rd){
-  // Clip to the bounds of the model before marching.
-  vec3 lo=vec3(-12.,-7.2,-15.), hi=vec3(12.,21.8,6.2); vec3 a=(lo-ro)/rd,b=(hi-ro)/rd; vec3 mn=min(a,b),mx=max(a,b);
-  float t=max(max(mn.x,mn.y),mn.z), far=min(min(mx.x,mx.y),mx.z); if(far<t) return vec4(0);
-  vec2 h=vec2(1.,0.); bool hit=false; float px=1.4/(res.y)*.36;
-  for(int i=0;i<110;i++){ h=map(ro+rd*t); if(h.x<px*t*.6){hit=true;break;} t+=h.x*.9; if(t>far) break; }
-  if(!hit) return vec4(0);
-  vec3 p=ro+rd*t; float m=h.y; vec3 n=normal(p,max(.004,px*t*.7)); 
-  vec3 alb=vec3(.835,.84,.85); float rough=.5,f0=.04,metal=0.; vec3 glow=vec3(0);
-  if(m<1.5){
-    if(n.y>.8&&p.z<-1.3&&p.y<4.){ // perforated lid
-      vec2 g=vec2(p.x,p.z+1.6)*2.35; vec2 c=fract(g)-.5; float foot=px*t*2.35*1.2;
-      float dotm=1.-smoothstep(.17-foot,.17+foot,length(c));
-      float in1=step(abs(p.x),10.4)*step(-13.9,p.z)*step(p.z,-1.7);
-      float open=step(p.z,-3.)*step(-9.4+3.2*step(1.2,p.x)*step(p.x,6.4),p.z)*step(abs(p.x),9.3);
-      alb=mix(alb,mix(vec3(.62,.63,.65),vec3(.10,.105,.115),step(.5,open)),dotm*in1*mix(.75,1.,open));
-    }
-    if(abs(n.z)>.8&&p.z<-14.2&&abs(p.x)<.75&&abs(p.y-1.62)<.1){ alb=vec3(.25,.5,1.); glow=vec3(.10,.32,1.)*1.5; }
-    if(n.z>.9&&p.z>1.&&p.z<1.1&&p.y<3.9){ // debossed print on the rear panel
-      vec2 uv=vec2((p.x+8.)/16.,(p.y)/3.9); vec4 tx=texture(print,uv); alb=mix(alb,tx.rgb,tx.a); }
-    float seam=smoothstep(.035,.0,abs(p.y-4.98))*step(p.z,2.3); alb*=1.-.45*seam*step(4.6,p.y);
-  } else if(m<2.5){ alb=vec3(.035,.037,.042); rough=.45; if(abs(portX(p.x)-pick)<.5) glow=vec3(.05,.22,.75); }
-  else if(m<3.5){ alb=vec3(.95,.72,.32); metal=1.; rough=.3; }
-  else if(m<4.5){ alb=vec3(.8); metal=1.; rough=.25; }
-  else if(m<5.5){ alb=vec3(.62,.72,.80); rough=.12; f0=.09; float w=fract(p.x*7.5+.5); alb=mix(alb,vec3(.95,.74,.35),step(.6,w)*step(1.62,p.y)*.6);}
-  else if(m<6.5){ alb=vec3(.36,.52,.74); rough=.38; float k=floor((m-6.)*100.+.5)-1.; float s=(k<-.5)?0.:1.;
-     float wave=pow(.5+.5*sin(p.y*1.5-p.z*1.5+flow*6.2832+k*1.7),6.); glow=vec3(.05,.30,1.)*(.16+1.5*wave)*s; }
-  else { alb=vec3(.80,.805,.815); rough=.45; }
-  vec3 L=normalize(vec3(-.45,.85,.62)); float nl=max(dot(n,L),0.); float sh=nl>0.?shadow(p+n*.03,L):0.;
-  float ao=occlusion(p,n); vec3 H=normalize(L-rd); vec3 R=reflect(rd,n);
-  float fres=f0+(1.-f0)*pow(1.-max(dot(n,-rd),0.),5.);
-  vec3 amb=mix(vec3(.24,.25,.28),vec3(.62,.66,.74),n.y*.5+.5)+vec3(.16,.18,.23)*max(n.z,0.);
-  vec3 diff=alb*(1.-metal);
-  vec3 c=diff*(amb*ao*mix(.92,.70,dark)+vec3(1.12,1.08,1.02)*nl*sh*mix(.92,.80,dark));
-  c+=diff*vec3(.35,.42,.6)*max(dot(n,normalize(vec3(.9,.15,.4))),0.)*.22*ao;
-  vec3 spec=mix(vec3(fres),alb,metal);
-  c+=spec*sky(R)*ao*mix(.65,.25,rough); c+=spec*ggx(max(dot(n,H),0.),rough*rough)*nl*sh*.8;
-  c+=glow;
-  c=c*1.02; c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14); c=pow(c,vec3(1./2.2));
-  float fade=smoothstep(-6.8,-2.4,p.y); return vec4(c,1.)*fade;
+
+vec3 normal(vec3 p, float e) {
+    vec2 k = vec2(e, -e);
+    return normalize(k.xyy*scene(p+k.xyy).x + k.yyx*scene(p+k.yyx).x
+                   + k.yxy*scene(p+k.yxy).x + k.xxx*scene(p+k.xxx).x);
 }
-void main(){
-  float cy=cos(rot.x),sy=sin(rot.x),cp=cos(rot.y),sp=sin(rot.y);
-  vec3 dir=vec3(sy*cp,sp,cy*cp); vec3 at=vec3(0.,7.9,-3.5);
-  vec3 ro=at+dir*dist0; vec3 f=-dir; vec3 rt=normalize(vec3(cy,0,-sy)); vec3 up=cross(rt,f);
-  vec4 sum=vec4(0); int n=quality>1.5?3:quality>.5?2:1;
-  for(int y=0;y<3;y++) for(int x=0;x<3;x++){ if(x>=n||y>=n) continue;
-    vec2 o=(vec2(x,y)+.5)/float(n)-.5; vec2 uv=(gl_FragCoord.xy+o-.5*res)/res.y;
-    vec3 rd=normalize(f*2.78+rt*uv.x+up*uv.y); sum+=shade(ro,rd); }
-  color=sum/float(n*n);
+
+// Short, soft self-shadows. No ground plane or painted shadow behind the model.
+float visibility(vec3 origin, vec3 light) {
+    float travel = .055;
+    float lit = 1.;
+    float previous = 1e4;
+    for (int i = 0; i < 22; i++) {
+        float h = scene(origin + light*travel).x;
+        // Closest approach between two distance samples avoids stepped penumbrae.
+        float y = h*h/(2.*previous);
+        float d = sqrt(max(0., h*h - y*y));
+        lit = min(lit, 4.*d/max(.01, travel - y));
+        previous = max(.001, h);
+        travel += clamp(.64*h, .045, 1.8);
+        if (lit < .01 || travel > 21.) break;
+    }
+    return smoothstep(0., 1., lit);
+}
+
+float ambient(vec3 p, vec3 n) {
+    float shade = 0.;
+    for (int i = 1; i <= 4; i++) {
+        float h = .055 + .13*float(i*i);
+        shade += max(0., 1. - scene(p + n*h).x/h);
+    }
+    return clamp(1. - .19*shade, .25, 1.);
+}
+
+// Circular through-holes and blind dimples use the same tooling pitch. At
+// grazing angles blend towards the open area instead of aliasing into stripes.
+float vents(vec2 surface, float footprint) {
+    vec2 grid = surface / .405 + vec2(.5, 0.);
+    vec2 cell = floor(grid + .5);
+    if (abs(cell.x - .5) > 26.5 || abs(cell.y) > 13.) return 1.;
+    vec2 uv = grid - cell;
+    bool open = abs(cell.x - .5) < 25. && cell.y > -12.
+        && (cell.y >= -1. || cell.x > 3. || (cell.x < -2. && (cell.x >= -10. || cell.y >= -3.)));
+    float blur = clamp(footprint / .405, .025, .20);
+    float dotMask = 1. - smoothstep(.165-blur, .165+blur, length(uv));
+    float edge = 1. - smoothstep(.20-blur, .20+blur, length(uv - vec2(.015, -.04)));
+    float detail = 1. + .19*edge - (open ? 1.13 : .33)*dotMask;
+    return mix(detail, open ? .915 : .995, smoothstep(.06, .16, footprint));
+}
+
+vec3 plastic(vec3 p, vec3 n, vec3 eye, vec3 key, vec3 fill, float material, float pixel) {
+    float ao = ambient(p, n);
+    float diffuse = max(dot(n, key), 0.);
+    float lit = diffuse > .01 ? visibility(p + n*.035, key) : 0.;
+    float highlight = pow(max(dot(n, normalize(eye + key)), 0.), 22.);
+    float rim = pow(1. - clamp(dot(n, eye), 0., 1.), 3.);
+    vec3 light = mix(vec3(.18, .20, .24), vec3(.57, .60, .66), n.y*.5 + .5) * ao;
+    light += vec3(.55, .54, .51) * lit * diffuse;
+    light += vec3(.085, .087, .09) * smoothstep(2., 22., p.y) * ao;
+    light += vec3(.135, .155, .20) * max(0., dot(n, fill)) * ao;
+    vec3 albedo = vec3(.86, .865, .875);
+    vec3 glow = vec3(0.);
+    if (material == WHITE && p.y < 3.2 && p.z < -.8) albedo *= .88;
+    if (material == WHITE && abs(p.y-4.36) < .095 && abs(p.z-1.2) < .035) albedo *= .14;
+    if (material == COVER) {
+        vec3 q = lidSpace(p);
+        if (n.y > .8) {
+            float footprint = .52 * pixel / max(.08, dot(n, eye));
+            albedo *= vents(q.xz, footprint);
+            // NFC mark at the right front of the Chinese version.
+            vec2 uv = vec2((-q.x - 8.7)/2., (q.z + 5.65)/.78);
+            if (all(greaterThan(uv,vec2(0.))) && all(lessThan(uv,vec2(1.))))
+                albedo *= 1. - .20 * texture(print, vec2(uv.x*.125, .65+uv.y*.20)).a;
+        } else if (q.z < -5.89 && n.z < -.7) {
+            float lens = rounded(q.xy, vec2(.80, .10), .095);
+            float aa = max(.012, pixel*.38);
+            float glass = 1. - smoothstep(-aa, aa, lens);
+            albedo = mix(albedo, vec3(.085, .12, .17), 1. - smoothstep(.015, .045 + aa, lens));
+            if (lamp > .5) {
+                vec3 tint = lamp > 1.5 ? vec3(1., .29, .008) : vec3(.003, .21, 1.);
+                glow = tint*(1.75*glass + .54*exp(-10.*max(0.,lens)));
+            }
+        }
+    } else if (material == PANEL && p.z > 1.04 && n.z > .8 && abs(p.x) < 8. && p.y < .92) {
+        vec2 uv = vec2(p.x/16. + .5, p.y/3.9);
+        albedo *= 1. - .49*texture(print, uv).a;
+    } else if (material == JACK) {
+        float id = portIndex(p.x);
+        albedo = vec3(.016,.020,.030);
+        float lip = smoothstep(.84, .98, p.z);
+        if (link[int(id)] > .5) glow = vec3(.0,.13,.078)*lip;
+        if (abs(id - pick) < .5) glow = vec3(.012,.21,.93)*(.14+.86*lip);
+    } else if (material == GOLD) {
+        albedo = vec3(.94, .63, .20);
+    } else if (material == STEEL) {
+        albedo = vec3(.58, .61, .64);
+    } else if (material == SHAFT) {
+        float seam = abs(abs(p.z - 1.58) - .05);
+        albedo *= 1. - .14*(1.-smoothstep(.01, .037, seam))*step(.85, abs(n.x));
+    }
+    float spec = material == GOLD || material == STEEL ? .55 : .085;
+    vec3 linear = (albedo*light + spec*lit*highlight + .054*rim*ao)*mix(1., .87, dark);
+    // Gentle highlight roll-off keeps the white shell distinct on a white page.
+    vec3 shoulder = max(linear - .76, vec3(0.));
+    linear = min(linear, vec3(.76)) + .18*(1. - exp(-shoulder/.18));
+    return pow(clamp(linear + glow, 0., 1.), vec3(1./2.2));
+}
+
+vec4 trace(vec3 origin, vec3 ray, vec3 key, vec3 fill, float pixel) {
+    vec3 a = (vec3(-11.4, -.1, -13.3) - origin) / ray;
+    vec3 b = (vec3(11.4, 21., 2.4) - origin) / ray;
+    vec3 entry = min(a, b), exitAt = max(a, b);
+    float travel = max(max(entry.x, entry.y), entry.z);
+    float limit = min(min(exitAt.x, exitAt.y), exitAt.z);
+    float tolerance = max(.002, .095*pixel);
+    for (int i = 0; i < 108 && travel < limit; i++) {
+        vec3 p = origin + ray*travel;
+        vec2 part = scene(p);
+        if (part.x < tolerance) {
+            vec3 n = normal(p, max(.005, .24*pixel));
+            return vec4(plastic(p, n, -ray, key, fill, part.y, pixel), 1.);
+        }
+        travel += part.x * .89;
+    }
+    return vec4(0.);
+}
+
+void main() {
+    vec3 outward = vec3(sin(rot.x), 0., cos(rot.x));
+    vec3 right = vec3(outward.z, 0., -outward.x);
+    vec3 view = outward*cos(rot.y) + vec3(0., sin(rot.y), 0.);
+    vec3 up = cross(view, right);
+    // The studio lights stay above and beside the viewer as the router turns.
+    vec3 key = normalize(outward*.69 - right*.55 + vec3(0., .87, 0.));
+    vec3 fill = normalize(outward*.23 + right + vec3(0., .38, 0.));
+    vec3 origin = vec3(0., 10., -5.4) + 120.*view;
+    float pixel = frame.z / res.y;
+    int samples = quality > .5 ? 2 : 1;
+    vec4 sum = vec4(0.);
+    for (int y = 0; y < samples; y++) {
+        for (int x = 0; x < samples; x++) {
+            vec2 jitter = (vec2(x, y) + .5) / float(samples) - .5;
+            vec2 uv = frame.xy + (gl_FragCoord.xy + jitter - .5*res) * pixel;
+            vec3 ray = normalize(-120.*view + right*uv.x + up*uv.y);
+            sum += trace(origin, ray, key, fill, pixel);
+        }
+    }
+    color = sum / float(samples*samples);
 }

@@ -62,6 +62,17 @@ fn device(data: &Json, counted: Option<(i64, i64)>) -> Json {
     ])
 }
 
+// Both dies occupy one window. An unreadable channel is not evidence of an off LED.
+fn indicator(leds: &Json) -> Json {
+    let brightness = |name| num(leds.get(name)?, "brightness");
+    match (brightness("blue:status"), brightness("yellow:status")) {
+        (Some(1..), _) => string("blue"),
+        (_, Some(1..)) => string("yellow"),
+        (Some(0), Some(0)) => string("off"),
+        _ => Json::Null,
+    }
+}
+
 fn station(dev: &str, row: &Json) -> Json {
     let rx = row.get("rx").unwrap_or(&Json::Null);
     let tx = row.get("tx").unwrap_or(&Json::Null);
@@ -234,6 +245,7 @@ fn full(bus: &mut impl Call, s: &Session, board: &Json, net: &Network) -> Vec<(S
         ("soc", copy(board, "system")),
         ("kernel", copy(board, "kernel")),
         ("board", copy(board, "board_name")),
+        ("indicator", indicator(&fetch(bus, s, "luci", "getLEDs"))),
         ("release", copy(release, "description")),
         ("target", copy(release, "target")),
         ("ports", Json::Array(ports)),
@@ -365,6 +377,24 @@ pub(crate) fn shell(
 mod tests {
     use super::*;
     use owrt_ubus::json::parse;
+
+    #[test]
+    fn front_indicator_ignores_other_lights_and_missing_channels() {
+        for (leds, expected) in [
+            (r#"{"blue:status":{"brightness":255}}"#, string("blue")),
+            (r#"{"yellow:status":{"brightness":1}}"#, string("yellow")),
+            (
+                r#"{"blue:status":{"brightness":0},"yellow:status":{"brightness":0}}"#,
+                string("off"),
+            ),
+            (
+                r#"{"blue:status":{"brightness":0},"blue:wan":{"brightness":1}}"#,
+                Json::Null,
+            ),
+        ] {
+            assert_eq!(indicator(&parse(leds).unwrap()), expected);
+        }
+    }
 
     #[test]
     fn addresses_select_a_known_view_or_the_details_page() {

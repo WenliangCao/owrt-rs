@@ -309,7 +309,11 @@ pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
         r#"<button type="button" class="dk-node hub" data-act="view:hardware" style="left:{}px;top:{}px">{}<b>{}</b><small class="dk-flow">{}</small></button>"#,
         layout.columns[1],
         layout.middle,
-        super::kind::Kind::Router.art(),
+        if super::model::supported(base) {
+            super::model::Lamp::read(base).icon()
+        } else {
+            super::kind::Kind::Router.art()
+        },
         escape(text(base, "host")),
         scene.flow(rate.map(|r| r.up), rate.map(|r| r.down)),
     );

@@ -23,7 +23,7 @@ use crate::listen;
 use crate::status::{self, Poll};
 use model::{Look, Model};
 use state::{Band, Board, num, text};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use view::{Scene, Sort, Ui};
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
@@ -84,7 +84,7 @@ struct App {
     full_at: Cell<f64>,
     probed_at: Cell<f64>,
     logged_at: Cell<f64>,
-    model: RefCell<Option<Model>>,
+    model: OnceCell<Option<Model>>,
     water: RefCell<Option<water::Water>>,
     camera: Cell<Option<Camera>>,
     /// Pointer position of a pan, and whether it has moved.
@@ -281,25 +281,29 @@ impl App {
 
     /// The drawn router, or a plain picture for a board it does not depict.
     fn picture(&self, host: &Element, scene: &Scene<'_>) {
-        let known = text(scene.board.base(), "board") == model::BOARD;
-        let mut slot = self.model.borrow_mut();
-        if known && slot.is_none() {
-            let label = scene.t(
-                "Drawing of the AX3000T. Drag or use the arrow keys to turn it.",
-                "AX3000T 立体图，可拖动或用方向键旋转。",
-            );
-            *slot = Model::new(&self.window, &self.doc, label);
-        }
-        let Some(model) = slot.as_ref().filter(|_| known) else {
-            if !host.has_child_nodes() {
+        if !model::supported(scene.board.base()) {
+            if !matches!(host.query_selector(".dk-art:not(.dk-ax-icon)"), Ok(Some(_))) {
                 host.set_inner_html(&kind::Kind::Router.art());
             }
+            return;
+        }
+        let lamp = model::Lamp::read(scene.board.base());
+        let slot = self.model.get_or_init(|| {
+            let label = scene.t(
+                "AX3000T. Drag or use arrow keys to turn, tap or press Enter to flip, double-click or Home to reset.",
+                "AX3000T，拖动或用方向键旋转，轻点或回车切换正背面，双击或 Home 复位",
+            );
+            Model::new(&self.window, &self.doc, label)
+        });
+        let Some(model) = slot else {
+            host.set_inner_html(&lamp.icon());
             return;
         };
         let ports = scene.board.ports();
         let find = |name: &str| model::JACKS.iter().position(|jack| *jack == name);
         let mut look = Look {
             dark: self.dark(),
+            lamp,
             picked: (scene.ui.view == "hardware")
                 .then(|| find(&scene.ui.port))
                 .flatten(),
@@ -489,7 +493,18 @@ impl App {
             _ => {
                 let mut ui = self.ui.borrow_mut();
                 match verb {
-                    "port" => ui.port = own(value),
+                    "port" => {
+                        ui.port = own(value);
+                        if let Some(Some(model)) = self.model.get() {
+                            model.angle("rear");
+                        }
+                    }
+                    "angle" => {
+                        if let Some(Some(model)) = self.model.get() {
+                            model.angle(value);
+                        }
+                        return Ok(());
+                    }
                     "filter" => ui.filter = own(value),
                     "open" => {
                         ui.open = if ui.open == value {
@@ -777,7 +792,7 @@ pub fn attach(
         full_at: Cell::new(now()),
         probed_at: Cell::default(),
         logged_at: Cell::default(),
-        model: RefCell::default(),
+        model: OnceCell::new(),
         water: RefCell::default(),
         camera: Cell::default(),
         pan: Cell::default(),
