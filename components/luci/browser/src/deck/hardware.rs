@@ -314,86 +314,102 @@ fn heat(scene: &Scene<'_>) -> String {
 
 fn load(scene: &Scene<'_>) -> String {
     let board = scene.board;
+    let live = board.live();
     let mut out = format!(
-        r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3><small>{} {}</small></div><div class="dk-loads">"#,
-        scene.t("CPU, memory and storage", "算力、内存与存储"),
-        scene.t("up", "已运行"),
-        or_none(num(board.live(), "uptime").map(|n| scene.duration(n)))
+        r#"<section class="dk-panel dk-compute"><div class="dk-hd"><h3>{}</h3><small>{} {}</small></div><div class="dk-cores">"#,
+        scene.t("CPU and memory", "算力与内存"),
+        scene.t("CPU usage", "总负载"),
+        or_none(board.processor().map(|v| format!("{v:.1}%")))
     );
-    let mut bar = |label: String, value: Option<f64>, note: String| {
+    let cores = board.cores();
+    for n in 0..list(live, "cores").len() {
+        let load = cores.get(n).copied();
         let _ = write!(
             out,
-            r#"<div><span>{label}</span>{}<b>{}</b><small>{note}</small></div>"#,
-            draw::meter(
-                value.unwrap_or_default(),
-                if value.is_some_and(|v| v > 85.) {
-                    "weak"
-                } else {
-                    ""
-                }
-            ),
-            or_none(value.map(|v| format!("{v:.0}%"))),
-        );
-    };
-    let cores = board.cores();
-    if cores.is_empty() {
-        bar("CPU".into(), None, String::new());
-    }
-    for (n, core) in cores.iter().enumerate() {
-        let cpu = if super::model::supported(board.base()) {
-            "Cortex-A53"
-        } else {
-            ""
-        };
-        bar(format!("CPU {n}"), Some(*core), cpu.to_owned());
-    }
-    let memory = board.memory();
-    bar(
-        scene.t("Memory", "内存").into(),
-        memory.map(|(u, t)| u / t * 100.),
-        or_none(memory.map(|(u, t)| format!("{} / {}", draw::bytes(u), draw::bytes(t)))),
-    );
-    let table = board.connections();
-    bar(
-        scene.t("Sessions", "连接数").into(),
-        table.map(|(n, max)| n / max.max(1.) * 100.),
-        or_none(table.map(|(n, max)| format!("{} / {}", draw::count(n), draw::count(max)))),
-    );
-    for (key, en, zh) in [
-        ("root", "Flash (writable)", "闪存（可写）"),
-        ("tmp", "Temporary (RAM)", "临时空间（内存）"),
-    ] {
-        let usage = board
-            .live()
-            .get(key)
-            .and_then(|d| Some((num(d, "used")?, num(d, "total").filter(|t| *t > 0.)?)));
-        bar(
-            scene.t(en, zh).into(),
-            usage.map(|(u, t)| u / t * 100.),
-            or_none(
-                usage.map(|(u, t)| {
-                    format!("{} / {}", draw::bytes(u * 1024.), draw::bytes(t * 1024.))
-                }),
-            ),
+            r#"<div><div class="dk-counter"><span>Core {n}</span><b>{}</b></div>{}</div>"#,
+            or_none(load.map(|v| format!("{v:.1}%"))),
+            load.map(|v| draw::meter(v, if v > 85. { "weak" } else { "" }))
+                .unwrap_or_default(),
         );
     }
     out.push_str("</div>");
-    let averages: Vec<_> = list(board.live(), "load")
-        .iter()
-        .take(3)
-        .filter_map(|v| number(Some(v)))
-        .map(|v| format!("{:.2}", v / 65536.))
-        .collect();
-    if averages.len() == 3 {
+    if let Some((used, total)) = board.memory() {
+        let percent = used / total * 100.;
         let _ = write!(
             out,
-            r#"<div class="dk-counter"><span>{}</span><span>{}</span></div>"#,
-            scene.t("Load (1, 5, 15 min)", "平均负载（1、5、15 分钟）"),
-            averages.join(" / ")
+            r#"<div class="dk-ram"><div class="dk-counter"><b>{}</b><span>{} / {} ({percent:.0}%)</span></div>{}</div>"#,
+            scene.t("System memory", "系统内存"),
+            draw::bytes(used),
+            draw::bytes(total),
+            draw::meter(percent, if percent > 85. { "weak" } else { "good" }),
         );
+    }
+    out.push_str(r#"<div class="dk-counter">"#);
+    if let Some((active, max)) = board.connections() {
+        let _ = write!(
+            out,
+            "<span>{} <b>{}</b> / {}</span>",
+            scene.t("Conntrack", "活动连接追踪"),
+            draw::count(active),
+            draw::count(max)
+        );
+    }
+    if let Some(uptime) = num(live, "uptime") {
+        let _ = write!(
+            out,
+            "<span>{} <b>{}</b></span>",
+            scene.t("Uptime", "连续运行"),
+            scene.duration(uptime)
+        );
+    }
+    out.push_str("</div>");
+    let loads = list(live, "load");
+    if !loads.is_empty() {
+        out.push_str(r#"<div class="dk-averages">"#);
+        for (minutes, value) in [1, 5, 15].into_iter().zip(loads) {
+            if let Some(value) = number(Some(value)) {
+                let _ = write!(
+                    out,
+                    "<div>{minutes} {}<b>{:.2}</b></div>",
+                    scene.t("min load", "分钟负载"),
+                    value / 65536.
+                );
+            }
+        }
+        out.push_str("</div>");
     }
     out.push_str("</section>");
     out
+}
+
+/// OpenWrt reports these filesystems in KiB and memory in bytes.
+fn storage(scene: &Scene<'_>) -> String {
+    let mut cards = String::new();
+    for (key, en, zh) in [
+        ("root", "Flash (writable)", "可写闪存"),
+        ("tmp", "RAM disk", "内存盘"),
+    ] {
+        let Some(fs) = scene.board.live().get(key) else {
+            continue;
+        };
+        let (Some(used), Some(total)) = (num(fs, "used"), num(fs, "total").filter(|t| *t > 0.))
+        else {
+            continue;
+        };
+        let percent = used / total * 100.;
+        let _ = write!(
+            cards,
+            r#"<div><div class="dk-counter"><b>{}</b><span>{percent:.0}%</span></div>{}<small>{} / {}</small></div>"#,
+            scene.t(en, zh),
+            draw::meter(percent, if percent > 85. { "weak" } else { "" }),
+            draw::bytes(used * 1024.),
+            draw::bytes(total * 1024.),
+        );
+    }
+    if cards.is_empty() {
+        return cards;
+    }
+    format!(r#"<div class="dk-storage">{cards}</div>"#)
 }
 
 /// Printed facts of the one board this image is built for.
@@ -406,11 +422,10 @@ fn platform(scene: &Scene<'_>) -> String {
             rows.push_str(&scene.row(label, &value));
         }
     };
-    add(scene.t("Model", "型号"), escape(text(base, "model")));
     if ours {
         add(
             scene.t("Processor", "处理器"),
-            "MediaTek MT7981B · 2 × Cortex-A53 1.3 GHz".into(),
+            "2 × Cortex-A53 1.3 GHz".into(),
         );
         add(
             scene.t("Switch", "交换芯片"),
@@ -430,13 +445,13 @@ fn platform(scene: &Scene<'_>) -> String {
             ),
         );
     }
-    add(scene.t("System", "系统"), escape(text(base, "release")));
     add(scene.t("Kernel", "内核"), escape(text(base, "kernel")));
     add(scene.t("Target", "平台"), escape(text(base, "target")));
     format!(
-        r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3><a href="?view=details">{}</a></div><dl class="dk-facts dk-wide">{rows}</dl></section>"#,
-        scene.t("Platform", "平台规格"),
-        scene.t("Status details", "状态详情")
+        r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3><a href="?view=details">{}</a></div><dl class="dk-facts dk-wide">{rows}</dl>{}</section>"#,
+        scene.t("Platform and storage", "平台规格与存储"),
+        scene.t("Status details", "状态详情"),
+        storage(scene)
     )
 }
 
@@ -578,6 +593,20 @@ mod tests {
         assert_eq!(order, ["wan", "lan2", "lan3"]);
         assert!(selector.contains(r#"data-act="port:lan2" data-link="true" aria-pressed="true""#));
         assert!(selector.contains("100M") && selector.contains("未接入"));
+    }
+
+    #[test]
+    fn resources_distinguish_unsampled_cpu_idle_cores_and_missing_storage() {
+        let mut state = Board::default();
+        state.ingest(parse(super::super::state::tests::FULL).unwrap());
+        let first = page(&state, "", "");
+        assert!(first.contains("Core 0</span><b>—"));
+        assert!(first.contains("600 B / 1000 B (60%)"));
+        assert!(first.contains("100 KB / 1000 KB"));
+        let live = page(&board(), "", "");
+        assert!(live.contains("Core 0</span><b>50.0%"));
+        assert!(live.contains("Core 1</span><b>0.0%"));
+        assert!(!live.contains("dk-storage"));
     }
 
     #[test]

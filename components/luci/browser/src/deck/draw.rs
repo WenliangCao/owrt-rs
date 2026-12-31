@@ -306,7 +306,7 @@ pub fn temperature(points: &[Point], seconds: f64, low: f64, high: f64) -> Strin
         if let Some((x, y)) = path.last() {
             let _ = write!(
                 out,
-                r#"<circle cx="{x:.1}" cy="{y:.1}" r="3.2" fill="currentColor"/>"#
+                r#"<path d="M{x:.1} {y:.1}h0" vector-effect="non-scaling-stroke" stroke="currentColor" stroke-linecap="round" stroke-width="7"/>"#
             );
         }
     }

@@ -30,6 +30,7 @@
 .dk-hint { color:var(--soft); font-size:12px; padding:10px 0 0!important }
 .dk-meter { display:block; height:5px; border-radius:3px; background:var(--subtle); overflow:hidden; flex:1; min-width:50px }
 .dk-meter i { display:block; height:100%; border-radius:3px; background:var(--blue); transition:width .5s ease }
+.dk-meter.good i { background:var(--dk-down) }
 .dk-meter.weak i { background:var(--dk-bad) }
 .dk-signal { width:15px; height:12px; fill:currentColor }
 .dk-badge { font-style:normal; font-size:12px; padding:2px 7px; border-radius:5px; background:var(--subtle); color:var(--muted); white-space:nowrap }
@@ -213,6 +214,7 @@
 .dk-stage h2 { font:600 16px/1.4 var(--bodyfont); overflow-wrap:anywhere }
 .dk-stage p { font-size:12px; color:var(--muted); margin:3px 0 9px; overflow-wrap:anywhere }
 .dk-model.big { height:clamp(288px,23vw,344px) }
+.dk-model.big .dk-canvas { touch-action:pinch-zoom }
 .dk-model.big>.dk-art { position:absolute; inset:0; width:min(90%,240px); height:240px; margin:auto }
 .dk-jacks { display:none }
 .dk-stackv { display:flex; flex-direction:column; gap:25px }
@@ -246,20 +248,31 @@
 .dk .dk-heats b { display:block; margin-top:3px; color:var(--ink); font:600 19px/1.4 var(--bodyfont) }
 .dk-heats button:hover>span,.dk-heats button[aria-pressed=true]>span { color:var(--blue) }
 .dk-heats button[aria-pressed=true]::after { position:absolute; content:""; height:2px; background:var(--blue); width:23px; left:calc(50% - 11.5px); border-radius:2px; bottom:-5px }
-.dk-thermogram { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 10px }
-.dk-thermogram .dk-chart { height:clamp(155px,14vw,208px); color:var(--dk-up); cursor:crosshair }
+.dk-thermal { display:flex; flex-direction:column; flex:1 }
+.dk-thermogram { display:grid; flex:1; grid-template-columns:auto minmax(0,1fr); grid-template-rows:1fr auto; gap:0 10px }
+.dk-thermogram .dk-chart { height:auto; min-height:clamp(155px,14vw,208px); color:var(--dk-up); cursor:crosshair }
+.dk-thermogram svg { position:absolute; inset:0; overflow:visible }
 .dk-thermogram .dk-ft { grid-column:2 }
 .dk-therm-axis { display:flex; flex-direction:column; justify-content:space-between; font-size:11px; color:var(--soft) }
-.dk-loads { display:grid; gap:12px; margin-top:16px }
-.dk-loads>div { display:grid; grid-template-columns:115px 1fr 36px minmax(90px,150px); align-items:center; gap:12px; font-size:12.5px }
-.dk-loads b { font-weight:600; text-align:right }
-.dk-loads small { font-size:12px; color:var(--muted); text-align:right }
-.dk-specs .dk-counter { margin-top:18px; padding-top:12px; border-top:1px solid var(--line) }
+.dk-specs .dk-counter { font-size:12px; gap:4px 12px }
+.dk-specs b { font-weight:500; color:var(--ink) }
+.dk-specs .dk-meter { margin-top:6px; height:6px }
+.dk-cores { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:12px 20px; margin-top:18px }
+.dk-cores:empty,.dk-compute .dk-counter:empty { display:none }
+.dk-specs .dk-cores .dk-counter,.dk-ram .dk-counter,.dk-storage .dk-counter { margin:0 }
+.dk-ram,.dk-averages { padding-top:15px; margin-top:18px; border-top:1px solid var(--line) }
+.dk-averages { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; color:var(--muted); font-size:11.5px }
+.dk-averages b { display:block; font-size:15px; margin-top:2px }
+.dk-wide { grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)); gap:0 22px; font-size:12px }
+.dk-wide div { padding:9px 0; gap:8px; border-bottom:1px solid var(--line) }
+.dk-storage { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr)); gap:12px; margin-top:18px }
+.dk-storage>div { padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:color-mix(in srgb,var(--subtle) 52%,transparent) }
+.dk-storage .dk-meter { background:var(--edge) }
+.dk-storage small { display:block; color:var(--muted); margin-top:6px; font-size:11.5px }
 .dk-nets { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr)); gap:10px }
 .dk .dk-net { display:grid; grid-template-columns:auto auto 1fr; gap:2px 9px; align-items:center; padding:10px 13px; border:1px solid var(--line); border-radius:11px; background:var(--surface); color:var(--ink) } .dk-net:hover { border-color:var(--blue)!important }
 .dk-net b,.dk-net small { overflow-wrap:anywhere }
 .dk-net span:nth-child(3) { text-align:right; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .dk-net small { grid-column:2/-1; color:var(--muted) }
-.dk-wide { gap:9px }
 
 .dk-factbar { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); padding:20px 0; border-bottom:1px solid var(--line) }
 .dk-factbar>div { padding:0 28px; border-left:1px solid var(--line); display:grid; gap:2px } .dk-factbar>div:first-child { border-left:0 }
@@ -349,7 +362,6 @@
   .dk-ports .dk-flow { font-size:11px; gap:5px }
   .dk-ports .dk-speed { font-size:11.5px }
   .dk-ports .dk-row>span:last-child { font-size:11.5px }
-  .dk-loads>div { grid-template-columns:98px 1fr 36px minmax(80px,135px) }
 }
 @media (max-width:1100px) {
   .dk-home>.dk-side { width:274px; padding-inline:15px }
@@ -450,7 +462,7 @@
   .dk-hardware .dk-stage,.dk-hardware .dk-panel { min-width:0; padding:16px; border:1px solid var(--line); background:var(--surface); border-radius:16px }
   .dk-hardware .dk-interfaces { margin-top:16px }
   .dk-stage h2 { font-size:14.5px }
-  .dk-stage p { display:none }
+  .dk-stage p { font-size:11px; margin-bottom:4px }
   .dk-model.big { height:clamp(190px,56vw,245px) }
   .dk-model.big>.dk-art { height:90% }
   .dk .dk-angles { margin:3px auto 8px }
@@ -481,9 +493,14 @@
   .dk-peer .dk-art { display:none }
   .dk .dk-heats b { font-size:16px }
   .dk .dk-heats>* { font-size:11px }
-  .dk-thermogram .dk-chart { height:110px }
-  .dk-loads>div { grid-template-columns:100px 1fr auto; gap:2px 6px; font-size:12px }
-  .dk-loads small { grid-column:2/4; font-size:11px }
+  .dk-thermogram .dk-chart { min-height:110px }
+  .dk-cores { gap:12px }
+  .dk-averages { font-size:11px; gap:6px }
+  .dk-storage { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .dk-storage>div { padding:8px }
+  .dk-storage>div:only-child { grid-column:1/-1 }
+  .dk-storage .dk-counter { font-size:11px; column-gap:4px }
+  .dk-storage small { font-size:11px }
   .dk-list .dk-head { display:none } .dk-list .dk-row { grid-template-columns:minmax(0,1fr) auto; gap:4px 12px } .dk-list .dk-row>:is(:nth-child(2),:nth-child(3),:nth-child(6)) { display:none } .dk-list .dk-row>:nth-child(5) { grid-column:2 } .dk-list .dk-row>:nth-child(1) { grid-row:1/3 } .dk-list .dk-row>:nth-child(4) { justify-self:end }
   .dk-more { grid-template-columns:minmax(0,1fr); padding:12px }
   .dk-topology { flex-direction:column; height:auto }
