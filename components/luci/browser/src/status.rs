@@ -1,17 +1,11 @@
-//! Polling owns exactly one outstanding request. Response replacement is
-//! confined to #view; menu, indicators and local collapse state survive.
+//! Shared refresh and pause controls.
 
-const OVERVIEW_INTERVAL: i32 = 5000;
-
-use crate::{changes, listen, sort};
-use js_sys::{Array, Date, Function, Object, Reflect};
+use crate::{changes, listen};
+use js_sys::{Array, Function, Object, Reflect};
 use std::cell::Cell;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{
-    Document, DomParser, Element, Event, HtmlElement, Storage, SupportedType, Window,
-    XmlHttpRequest,
-};
+use web_sys::{Document, Element, HtmlElement, Window};
 
 pub(super) fn formatter(node: &Element) -> Result<Function, JsValue> {
     let options = Object::new();
@@ -44,125 +38,6 @@ pub(super) fn formatter(node: &Element) -> Result<Function, JsValue> {
     Reflect::get(&format, &"format".into())?.dyn_into()
 }
 
-fn clock(node: &Element) -> Result<(), JsValue> {
-    let Some(seconds) = node
-        .get_attribute("data-clock")
-        .and_then(|s| s.parse::<f64>().ok())
-    else {
-        return Ok(());
-    };
-    let render = formatter(node)?;
-    let date = Date::new(&(seconds * 1000.0).into());
-    let text = render.call1(&JsValue::UNDEFINED, &date)?.as_string();
-    node.set_text_content(text.as_deref());
-    Ok(())
-}
-
-// A folded header may be expanded while a poll which omitted its
-// content is still on the wire. A missing body is not a fresh snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Section {
-    Folded,
-    Collecting,
-    Current,
-}
-
-impl Section {
-    fn resolve(folded_now: bool, missing: bool) -> Self {
-        match (folded_now, missing) {
-            (true, _) => Self::Folded,
-            (false, true) => Self::Collecting,
-            (false, false) => Self::Current,
-        }
-    }
-}
-
-fn show(section: &Element, state: Section) -> Result<(), JsValue> {
-    let hidden = match state {
-        Section::Current => return Ok(()),
-        Section::Folded => true,
-        Section::Collecting => false,
-    };
-    let Some(button) = section.query_selector("[data-hide]")? else {
-        return Ok(());
-    };
-    let text = button.get_attribute(if hidden { "data-show" } else { "data-hide" });
-    button.set_text_content(text.as_deref());
-    button.set_class_name(if hidden { "label notice" } else { "label" });
-    button.set_attribute("data-style", if hidden { "active" } else { "inactive" })?;
-    if let Some(content) = section
-        .last_element_child()
-        .and_then(|e| e.dyn_into::<HtmlElement>().ok())
-    {
-        content
-            .style()
-            .set_property("display", if hidden { "none" } else { "block" })?;
-        if !hidden {
-            // Reopening an include is not a fresh snapshot. Do not leave
-            // the old station actions available while waiting for a poll.
-            let text = section
-                .closest("[data-overview]")?
-                .and_then(|root| root.get_attribute("data-collecting"));
-            content.set_inner_html(r#"<p><em class="spinning"></em></p>"#);
-            if let Some(spinner) = content.query_selector("em")? {
-                spinner.set_text_content(text.as_deref());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn refresh_dom(view: &Element, hidden: impl Fn(&str) -> bool) -> Result<(), JsValue> {
-    if let Some(time) = view.query_selector("[data-clock]")? {
-        let _ = clock(&time);
-    }
-    sort::restore(view)?;
-    let sections = view.query_selector_all("[data-section]")?;
-    for i in 0..sections.length() {
-        if let Some(section) = sections.item(i).and_then(|n| n.dyn_into::<Element>().ok())
-            && let Some(key) = section.get_attribute("data-section")
-        {
-            let skipped = section.has_attribute("data-panel")
-                && section
-                    .last_element_child()
-                    .is_some_and(|body| !body.has_child_nodes());
-            show(&section, Section::resolve(hidden(&key), skipped))?;
-        }
-    }
-    Ok(())
-}
-
-fn toggle(event: &Event, store: Option<&Storage>) -> Result<(), JsValue> {
-    let Some(button) = event
-        .target()
-        .and_then(|target| target.dyn_into::<Element>().ok())
-    else {
-        return Ok(());
-    };
-    if let Some(th) = button.closest("th[data-sortable-row]")? {
-        return sort::clicked(&th);
-    }
-    if !button.has_attribute("data-hide") {
-        return Ok(());
-    }
-    let Some(section) = button.closest("[data-section]")? else {
-        return Ok(());
-    };
-    let hidden = button.get_attribute("data-style").as_deref() != Some("active");
-    // A click alone never brings new data.
-    show(&section, Section::resolve(hidden, true))?;
-    if let Some(key) = section.get_attribute("data-section")
-        && let Some(store) = store
-    {
-        let _ = if hidden {
-            store.set_item(&key, "hide")
-        } else {
-            store.remove_item(&key)
-        };
-    }
-    Ok(())
-}
-
 /// An in-flight response loses ownership of the view as soon as the
 /// user pauses. Resuming before it arrives must not resurrect stale data
 /// or allow a second request to overlap the first.
@@ -191,6 +66,7 @@ impl Poll {
         )
     }
 
+    #[cfg(test)]
     fn ready(&self) -> bool {
         self.phase.get() == Phase::Ready && !self.editing.get()
     }
@@ -208,6 +84,9 @@ impl Poll {
 
     // Explicit filters remain usable while automatic refreshing is paused.
     pub(super) fn request(&self, manual: bool) -> bool {
+        if self.editing.get() {
+            return false;
+        }
         match self.phase.get() {
             Phase::Ready => self.sent(),
             Phase::Paused if manual => self.phase.set(Phase::PausedManual),
@@ -254,88 +133,6 @@ pub(super) fn applying(view: &Element) -> bool {
         .is_some_and(|e| e.has_attribute("data-busy"))
 }
 
-fn overview_url(dsl_hidden: bool, wifi_hidden: bool) -> &'static str {
-    match (dsl_hidden, wifi_hidden) {
-        (false, false) => "/cgi-bin/luci/admin/status/overview?poll=1",
-        (true, false) => "/cgi-bin/luci/admin/status/overview?poll=1&skip=dsl",
-        (false, true) => "/cgi-bin/luci/admin/status/overview?poll=1&skip=wifi",
-        (true, true) => "/cgi-bin/luci/admin/status/overview?poll=1&skip=both",
-    }
-}
-
-// Read the live headers when the response arrives, not a captured copy
-// or a potentially unavailable Storage implementation. A fold made in
-// flight must survive replacement and is not a reason to lose other rows.
-fn install_overview(target: &Element, incoming: &Element) -> Result<(), JsValue> {
-    let mut hidden = Vec::new();
-    let folded = target.query_selector_all("[data-hide][data-style=active]")?;
-    for i in 0..folded.length() {
-        if let Some(button) = folded
-            .item(i)
-            .and_then(|node| node.dyn_into::<Element>().ok())
-            && let Some(section) = button.closest("[data-section]")?
-            && let Some(title) = section.get_attribute("data-section")
-        {
-            hidden.push(title);
-        }
-    }
-    refresh_dom(incoming, |key| hidden.iter().any(|title| title == key))?;
-    // Upstream fades sections in once, on first render. A refresh that
-    // inserts new section nodes would replay the theme's fade-in on every
-    // poll and blink the whole page.
-    let fading = incoming.query_selector_all(".fade-in")?;
-    for i in 0..fading.length() {
-        if let Some(node) = fading.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-            node.class_list().remove_1("fade-in")?;
-        }
-    }
-    target.replace_children_with_node(&Array::from(&incoming.child_nodes()));
-    Ok(())
-}
-
-fn poll(state: &Rc<Poll>, view: &Element) -> Result<(), JsValue> {
-    if !state.ready() || applying(view) {
-        return Ok(());
-    }
-    let req = XmlHttpRequest::new()?;
-    let url = overview_url(
-        view.query_selector("[data-panel=dsl] [data-hide][data-style=active]")?
-            .is_some(),
-        view.query_selector("[data-panel=wifi] [data-hide][data-style=active]")?
-            .is_some(),
-    );
-    req.open("GET", url)?;
-    req.set_timeout(10_000);
-    let xhr = req.clone();
-    let task = state.clone();
-    let target = view.clone();
-    let end = Closure::<dyn FnMut(Event)>::once(move |_| {
-        if !task.finish() || applying(&target) {
-            return;
-        }
-        if xhr.status() == Ok(403)
-            && let Some(w) = web_sys::window()
-        {
-            let _ = w.location().reload();
-            return;
-        }
-        if xhr.status() == Ok(200)
-            && let Ok(Some(body)) = xhr.response_text()
-            && let Ok(parser) = DomParser::new()
-            && let Ok(doc) = parser.parse_from_string(&body, SupportedType::TextHtml)
-            && let Some(incoming) = doc.get_element_by_id("view")
-            && incoming.has_attribute("data-overview")
-        {
-            let _ = install_overview(&target, &incoming);
-        }
-    });
-    req.set_onloadend(Some(end.as_ref().unchecked_ref()));
-    req.send()?;
-    state.sent();
-    let _ = end.into_js_value();
-    Ok(())
-}
-
 pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     let Some(refresh) = doc.get_element_by_id("refresh") else {
         return Ok(());
@@ -345,6 +142,7 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
     };
     let state = Rc::new(Poll::default());
     if view.has_attribute("data-deck") {
+        editing(doc, state.clone())?;
         return crate::deck::attach(window, doc, &view, refresh, state);
     }
     if view.has_attribute("data-system") {
@@ -391,40 +189,15 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
         let tick = crate::logs::attach(doc, log, state.clone())?;
         return install(window, refresh, state, 5000, tick);
     }
-    // Only an overview may poll and replace its entire body. A refresh
-    // indicator on another page must never discard an edit in progress.
-    if !view.has_attribute("data-overview") {
-        return Ok(());
-    }
-    crate::deck::navigate(doc, "details")?;
-    let store = window.local_storage().ok().flatten();
-    refresh_dom(&view, |key| {
-        store
-            .as_ref()
-            .and_then(|s| s.get_item(key).ok().flatten())
-            .as_deref()
-            == Some("hide")
-    })?;
-    let editor = state.clone();
-    // The upgrade include lives outside #view so polling cannot
-    // recreate a dismissed prompt or repeat a network request.
+    Ok(())
+}
+
+fn editing(doc: &Document, editor: Rc<Poll>) -> Result<(), JsValue> {
     listen(doc, "click", move |ev| {
         let Some(target) = ev.target().and_then(|node| node.dyn_into::<Element>().ok()) else {
             return;
         };
-        if let Some(open) = target
-            .owner_document()
-            .and_then(|d| d.query_selector("[data-radio][open]").ok().flatten())
-            && !open.contains(Some(&target))
-        {
-            let _ = changes::fold(&open);
-        }
         if let Ok(Some(button)) = target.closest("[data-reserve],[data-upgrades],[data-radio]")
-            && (!button.has_attribute("data-addlist")
-                || matches!(
-                    changes::choose(&button, &target),
-                    Ok(changes::Choice::Run(_))
-                ))
             && !button.has_attribute("disabled")
             && editor.begin_edit()
         {
@@ -432,13 +205,7 @@ pub(super) fn activate(window: &Window, doc: &Document) -> Result<(), JsValue> {
             if changes::edit_status(&button, move || done.editing.set(false)).is_err() {
                 editor.editing.set(false);
             }
-            return;
         }
-        let _ = toggle(&ev, store.as_ref());
-    })?;
-    let timer = state.clone();
-    install(window, refresh, state, OVERVIEW_INTERVAL, move || {
-        let _ = poll(&timer, &view);
     })
 }
 pub(super) fn install(
@@ -584,28 +351,6 @@ pub(super) fn schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn reopen_between_request_and_reply_never_shows_a_skipped_snapshot() {
-        for (dsl, wifi, suffix) in [
-            (false, false, ""),
-            (false, true, "&skip=wifi"),
-            (true, false, "&skip=dsl"),
-            (true, true, "&skip=both"),
-        ] {
-            let path = "/cgi-bin/luci/admin/status/overview?poll=1";
-            assert_eq!(overview_url(dsl, wifi), format!("{path}{suffix}"));
-            for skipped in [dsl, wifi] {
-                assert_eq!(Section::resolve(true, skipped), Section::Folded);
-                let open = Section::resolve(false, skipped);
-                if skipped {
-                    assert_eq!(open, Section::Collecting);
-                } else {
-                    assert_eq!(open, Section::Current);
-                }
-            }
-        }
-    }
-
     #[test]
     fn manual_filter_during_pause_does_not_resume_timer() {
         let poll = Poll::default();

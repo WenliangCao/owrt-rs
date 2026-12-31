@@ -167,7 +167,6 @@ impl Page<'_> {
             "hardware" => ("Ports & hardware", "端口与硬件"),
             "radio" => ("Radio & channels", "射频与信道"),
             "timeline" => ("Timeline", "时光机"),
-            "details" => ("Status details", "状态详情"),
             _ => ("Home", "首页"),
         };
         self.label(en, zh)
@@ -300,7 +299,7 @@ impl Page<'_> {
                     // One document serves every view; the browser shows the tabs
                     // of the open one.
                     for view in [
-                        "home", "details", "topology", "clients", "hardware", "radio", "timeline",
+                        "home", "topology", "clients", "hardware", "radio", "timeline",
                     ] {
                         let _ = write!(
                             tabs,

@@ -112,7 +112,7 @@ fn now() -> f64 {
 /// Views which share one entry of the main navigation.
 fn family(view: &str) -> &'static [&'static str] {
     match view {
-        "home" | "details" => &["home", "details"],
+        "home" => &["home"],
         "hardware" | "radio" => &["hardware", "radio"],
         "topology" => &["topology"],
         "clients" => &["clients"],
@@ -156,8 +156,7 @@ pub fn navigate(doc: &Document, view: &str) -> Result<(), JsValue> {
         }
     }
     if let Some(bar) = doc.get_element_by_id("modules") {
-        // The narrow home has a gateway row and its own details shortcut.
-        if all.len() > 1 && view != "home" {
+        if all.len() > 1 {
             bar.set_attribute("data-paired", "")?;
         } else {
             bar.remove_attribute("data-paired")?;
@@ -404,6 +403,15 @@ impl App {
         Ok(())
     }
 
+    fn ingest(&self, data: Json) {
+        if let Some(hosts) = data.get("hosts")
+            && let Some(group) = self.doc.get_element_by_id("find-clients")
+        {
+            let _ = group.set_attribute("data-hosts", &hosts.to_compact());
+        }
+        self.board.borrow_mut().ingest(data);
+    }
+
     fn tick(self: &Rc<Self>) {
         if !self.poll.request(false) {
             return;
@@ -423,7 +431,7 @@ impl App {
                     if complete {
                         app.full_at.set(now());
                     }
-                    app.board.borrow_mut().ingest(data);
+                    app.ingest(data);
                     let _ = app.root.remove_attribute("data-stale");
                 } else {
                     let _ = app.root.set_attribute(
@@ -669,11 +677,15 @@ impl App {
                 .get_attribute("data-deck-view")
                 .or_else(|| link.get_attribute("data-deck-tab"))
                 .unwrap_or_else(|| "home".into());
-            if view != "details" {
-                event.prevent_default();
-                return self.go(&view);
-            }
-            return Ok(());
+            event.prevent_default();
+            return self.go(&view);
+        }
+        if let Some(mac) = target
+            .closest("a[data-deck-client]")?
+            .and_then(|a| a.get_attribute("data-deck-client"))
+        {
+            event.prevent_default();
+            return self.act(&format!("client:{mac}"));
         }
         if target.closest("#dk-thermal")?.is_some() {
             event.prevent_default();
@@ -887,7 +899,7 @@ fn requested(window: &Window) -> String {
         .ok()
         .and_then(|p| p.get("view"))
         .map(|v| if v == "peers" { "topology".into() } else { v })
-        .filter(|v| v != "details" && !family(v).is_empty())
+        .filter(|v| !family(v).is_empty())
         .unwrap_or_else(|| "home".into())
 }
 
@@ -944,7 +956,7 @@ pub fn attach(
         .and_then(|n| n.text_content())
         .and_then(|s| json::parse(&s).ok())
     {
-        app.board.borrow_mut().ingest(data);
+        app.ingest(data);
     }
     app.open(&requested(window))?;
     app.extra();

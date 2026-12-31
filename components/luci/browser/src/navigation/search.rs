@@ -35,38 +35,48 @@ fn pages(doc: &Document) -> Result<Vec<Entry>, JsValue> {
 }
 
 fn leases(doc: &Document) -> Result<impl Iterator<Item = Entry>, JsValue> {
-    // Folded panels keep the old rows until a poll. They are not destinations.
-    let names = doc.query_selector_all(
-        "#dhcp-leases:not(:has([data-hide][data-style=active])) [data-lease-name]",
-    )?;
-    Ok((0..names.length()).filter_map(move |i| {
-        let cell = names.item(i)?.dyn_into::<Element>().ok()?;
-        let id = cell.parent_element()?.id();
-        let name = cell.text_content()?;
-        let address = cell.next_element_sibling()?;
-        let mut extra = address.text_content()?;
-        let label = if name.is_empty() || name == "-" {
-            extra.clone()
+    let hosts = doc
+        .get_element_by_id("find-clients")
+        .and_then(|group| group.get_attribute("data-hosts"))
+        .and_then(|s| crate::json::parse(&s).ok());
+    let rows = match hosts {
+        Some(crate::json::Json::Array(rows)) => rows,
+        _ => Vec::new(),
+    };
+    Ok(rows.into_iter().filter_map(|row| {
+        let field = |key| {
+            row.get(key)
+                .and_then(crate::json::Json::as_str)
+                .unwrap_or_default()
+        };
+        let mac = field("mac");
+        if mac.is_empty() {
+            return None;
+        }
+        let address = if field("ip").is_empty() {
+            row.get("ip6")
+                .and_then(crate::json::Json::as_array)
+                .and_then(|items| items.first())
+                .and_then(crate::json::Json::as_str)
+                .unwrap_or_default()
+        } else {
+            field("ip")
+        };
+        let name = field("name");
+        let label = if name.is_empty() {
+            if address.is_empty() { mac } else { address }
         } else {
             name
         };
-        if id.starts_with("dhcpv4-")
-            && let Some(mac) = address
-                .next_element_sibling()
-                .and_then(|c| c.text_content())
-        {
-            extra.push(' ');
-            extra.push_str(&mac);
-        }
         Some(Entry {
-            href: format!("#{id}"),
-            label,
-            extra,
+            href: format!("#client-{mac}"),
+            label: label.to_owned(),
+            extra: format!("{address} {mac}"),
         })
     }))
 }
 
-// The numeric suffix is an index in one poll, not a device identifier.
+// Revalidate the selected lease against the latest complete snapshot.
 fn current_lease(rows: impl Iterator<Item = Entry>, label: &str, extra: &str) -> Option<String> {
     let mut matching = rows.filter(|r| r.label == label && r.extra == extra);
     let first = matching.next()?;
@@ -84,14 +94,11 @@ fn reveal_lease(doc: &Document, link: &Element, field: &HtmlInputElement) -> Res
         update(doc, &field.value())?;
         return field.focus();
     };
-    let row = get(doc, href.trim_start_matches('#'))?;
+    let mac = href.strip_prefix("#client-").ok_or(JsValue::NULL)?;
     for id in ["palette", "console"] {
         get(doc, id)?.dyn_into::<HtmlDialogElement>()?.close();
     }
-    // Focus disappears with this snapshot. A URL fragment would highlight a
-    // different client when the next poll reuses the same numeric index.
-    row.set_attribute("tabindex", "-1")?;
-    row.focus()
+    link.set_attribute("data-deck-client", mac)
 }
 
 // A route may have both a module title and an installed menu caption. Keep
@@ -391,9 +398,9 @@ pub(super) fn install(doc: &Document, field: &HtmlInputElement) -> Result<(), Js
                 .and_then(|t| t.closest("a").ok().flatten())
                 && let Some(href) = link.get_attribute("href")
             {
-                if href.starts_with("#dhcpv") {
+                if href.starts_with("#client-") {
                     event.prevent_default();
-                    event.stop_propagation();
+                    let _ = link.remove_attribute("data-deck-client");
                     let _ = reveal_lease(&owner, &link, &input);
                 } else if !href.starts_with('#') {
                     let _ = history(&owner, Some(&href));

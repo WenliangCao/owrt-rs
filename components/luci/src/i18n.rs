@@ -239,6 +239,7 @@ impl Catalog {
 
     /// Use the installed rule only for lookup. On a miss LuCI falls back
     /// to the original English singular/plural independently of locale.
+    #[cfg(test)]
     pub fn plural<'a>(&'a self, count: usize, singular: &'a str, plural: &'a str) -> &'a str {
         self.plural_context(count, singular, plural, "")
     }

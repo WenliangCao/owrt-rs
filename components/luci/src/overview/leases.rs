@@ -2,14 +2,10 @@
 //! current server-side lease again on POST. Never accept option names,
 //! addresses or an RPC session from an arbitrary client form.
 
-use super::{
-    Call, Json, Network, Page, Session, escape, feature, fetch, field, members, rows, string,
-    strings, uptime,
-};
+use super::{Call, Json, Network, Session, fetch, field, members, rows, string, strings};
 use crate::bus::object;
 use crate::cgi::{Request, Status};
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -177,22 +173,6 @@ pub fn reserve(
     Ok(())
 }
 
-fn hostname(lease: &Json, hint: &Json, family: Family) -> String {
-    let host = field(lease, "hostname");
-    let alias = field(hint, "name");
-    match (host, alias) {
-        ("", "") => "-".into(),
-        ("", name) if family == Family::V6 => escape(name),
-        ("", _) => "-".into(),
-        (name, "") => escape(name),
-        (name, h) if name == h || (family == Family::V6 && field(lease, "ip6addr") == h) => {
-            escape(name)
-        }
-        (name, h) => escape(&format!("{name} ({h})")),
-    }
-}
-
-// rpcd uses false for an unlimited lease. Numeric zero means expired.
 fn remaining(lease: &Json) -> Option<i64> {
     match lease.get("expires") {
         Some(Json::Bool(false)) => Some(0),
@@ -201,151 +181,6 @@ fn remaining(lease: &Json) -> Option<i64> {
     }
 }
 
-fn expiry(page: &Page<'_>, lease: &Json) -> String {
-    match remaining(lease) {
-        Some(0) => format!("<em>{}</em>", page.t("unlimited")),
-        Some(n) => uptime(n),
-        None => format!("<em>{}</em>", page.t("expired")),
-    }
-}
-
-struct Leases<'a> {
-    hosts: &'a Json,
-    hints: &'a Json,
-    vendors: &'a Json,
-    features: &'a Json,
-    token: Option<&'a str>,
-}
-
-impl Leases<'_> {
-    fn table(&self, page: &Page<'_>, out: &mut String, family: Family, leases: &[Json]) {
-        let v6 = family == Family::V6;
-        let (suffix, kind, heading) = if v6 {
-            ("6", "dhcpv6", "Active DHCPv6 Leases")
-        } else {
-            ("", "dhcpv4", "Active DHCPv4 Leases")
-        };
-        let iface = self
-            .features
-            .get("odhcpd")
-            .is_some_and(|o| feature(o, kind));
-        let mut columns = vec!["Hostname"];
-        if iface {
-            columns.insert(0, "Interface");
-        }
-        if v6 {
-            columns.push("IPv6 addresses");
-        } else {
-            columns.extend(["IPv4 address", "MAC address"]);
-        }
-        columns.extend(["DUID", "IAID", "Remaining time"]);
-        let _ = write!(
-            out,
-            r#"<h3>{}</h3><table id="status_leases{suffix}" class="table leases{suffix}"><tr class="tr table-titles">"#,
-            page.t(heading)
-        );
-        for col in &columns {
-            let _ = write!(
-                out,
-                r#"<th class="th" data-sortable-row="true">{}</th>"#,
-                page.t(col)
-            );
-        }
-        if self.token.is_some() {
-            let _ = write!(
-                out,
-                r#"<th class="th cbi-section-actions">{}</th>"#,
-                page.t("Static Lease")
-            );
-        }
-        out.push_str("</tr>");
-        if leases.is_empty() {
-            let n = columns.len() + usize::from(self.token.is_some());
-            let _ = write!(
-                out,
-                r#"<tr class="tr placeholder"><td class="td" colspan="{n}"><em>{}</em></td></tr>"#,
-                page.t("No active leases found")
-            );
-        }
-        for (i, lease) in leases.iter().enumerate() {
-            let mac = field(lease, "macaddr");
-            let hint = self.hints.get(mac).unwrap_or(&Json::Null);
-            let mut cells = vec![hostname(lease, hint, family)];
-            let display = |key| match field(lease, key) {
-                "" => "-".into(),
-                v if v6 => escape(&v.to_ascii_lowercase()),
-                v => escape(v),
-            };
-            if iface {
-                cells.insert(0, display("interface"));
-            }
-            if v6 {
-                let addresses = strings(lease, "ip6addrs");
-                cells.push(if addresses.is_empty() {
-                    display("ip6addr")
-                } else {
-                    addresses
-                        .iter()
-                        .map(|s| escape(s))
-                        .collect::<Vec<_>>()
-                        .join("<br>")
-                });
-            } else {
-                cells.push(display("ipaddr"));
-                let vendor = self
-                    .vendors
-                    .get(&mac.to_ascii_lowercase())
-                    .map(|v| field(v, "vendor"))
-                    .unwrap_or_default();
-                cells.push(if vendor.is_empty() {
-                    escape(mac)
-                } else {
-                    escape(&format!("{mac} ({vendor})"))
-                });
-            }
-            cells.extend([display("duid"), display("iaid"), expiry(page, lease)]);
-            let _ = write!(
-                out,
-                r#"<tr class="tr cbi-rowstyle-{}" id="{kind}-{i}">"#,
-                1 + i % 2
-            );
-            for (name, value) in columns.iter().zip(cells) {
-                let marker = if *name == "Hostname" && remaining(lease).is_some() {
-                    " data-lease-name"
-                } else {
-                    ""
-                };
-                let _ = write!(
-                    out,
-                    r#"<td class="td" data-title="{}"{marker}>{value}</td>"#,
-                    page.t(name)
-                );
-            }
-            if let Some(token) = self.token
-                && let Some(id) = key(family, lease)
-            {
-                let disabled = if booked(self.hosts, family, lease) {
-                    " disabled"
-                } else {
-                    ""
-                };
-                let _ = write!(
-                    out,
-                    r#"<td class="td cbi-section-actions" data-title="{}"><button type="button" class="cbi-button cbi-button-apply" data-reserve="{}" data-token="{}" data-tooltip="{}"{disabled}>{}</button></td>"#,
-                    page.t("Static Lease"),
-                    escape(&id),
-                    escape(token),
-                    page.t("Reserve a specific IP address for this device"),
-                    page.t("Reserve IP")
-                );
-            }
-            out.push_str("</tr>");
-        }
-        out.push_str("</table>");
-    }
-}
-
-/// dnsmasq leases carry no interface, so fall back to the reported subnet.
 fn interface(net: &Network, family: Family, lease: &Json) -> String {
     match field(lease, "interface") {
         "" if family == Family::V4 => field(lease, "ipaddr")
@@ -367,6 +202,7 @@ struct Host {
     // Seconds left; zero never expires, None has no lease (a reservation only).
     lease: Option<i64>,
     fixed: bool,
+    reserve: Vec<Json>,
 }
 
 fn merge(leases: &Json, hints: &Json, reservations: &Json, net: &Network) -> Vec<(String, Host)> {
@@ -404,6 +240,11 @@ fn merge(leases: &Json, hints: &Json, reservations: &Json, net: &Network) -> Vec
         }
         if host.interface.is_empty() {
             host.interface = interface(net, family, lease);
+        }
+        if !booked(reservations, family, lease)
+            && let Some(id) = key(family, lease)
+        {
+            host.reserve.push(string(id));
         }
         match family {
             Family::V4 => {
@@ -450,10 +291,11 @@ fn merge(leases: &Json, hints: &Json, reservations: &Json, net: &Network) -> Vec
 }
 
 /// Leased and reserved devices by hardware address.
-pub(super) fn hosts(bus: &mut impl Call, s: &Session, net: &Network) -> Json {
+pub(super) fn hosts(bus: &mut impl Call, s: &Session, net: &Network, writable: bool) -> Json {
     let leases = fetch(bus, s, "luci-rpc", "getDHCPLeases");
     let hints = fetch(bus, s, "luci-rpc", "getHostHints");
     let reservations = super::config(bus, s, "dhcp");
+    let allowed = writable && matches!(reservations, Json::Object(_)) && can_add(bus, s);
     Json::Array(
         merge(&leases, &hints, &reservations, net)
             .into_iter()
@@ -469,46 +311,18 @@ pub(super) fn hosts(bus: &mut impl Call, s: &Session, net: &Network) -> Json {
                     ("if", string(host.interface)),
                     ("lease", host.lease.map_or(Json::Null, Json::Int)),
                     ("fixed", Json::Bool(host.fixed)),
+                    (
+                        "reserve",
+                        if allowed {
+                            Json::Array(host.reserve)
+                        } else {
+                            Json::Null
+                        },
+                    ),
                 ])
             })
             .collect(),
     )
-}
-
-pub(super) fn render(
-    page: &Page<'_>,
-    bus: &mut impl Call,
-    s: &Session,
-    features: &Json,
-    writable: bool,
-    hints: &mut Option<Json>,
-) -> String {
-    let data = fetch(bus, s, "luci-rpc", "getDHCPLeases");
-    let v4 = rows(&data, "dhcp_leases");
-    let v6 = rows(&data, "dhcp6_leases");
-    if v4.is_empty() && v6.is_empty() {
-        return format!("<em>{}</em>", page.t("No active leases found"));
-    }
-    let hosts = super::config(bus, s, "dhcp");
-    let hints = hints.get_or_insert_with(|| fetch(bus, s, "luci-rpc", "getHostHints"));
-    let vendors = if feature(features, "ufpd") {
-        fetch(bus, s, "fingerprint", "fingerprint")
-    } else {
-        Json::Null
-    };
-    let token = (writable && matches!(hosts, Json::Object(_)) && can_add(bus, s))
-        .then_some(s.token.as_str());
-    let model = Leases {
-        hosts: &hosts,
-        hints,
-        vendors: &vendors,
-        features,
-        token,
-    };
-    let mut out = String::new();
-    model.table(page, &mut out, Family::V4, v4);
-    model.table(page, &mut out, Family::V6, v6);
-    out
 }
 
 #[cfg(test)]

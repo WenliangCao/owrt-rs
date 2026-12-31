@@ -19,8 +19,10 @@ impl Client {
         let mut client = Self::authenticate("root")?;
         let home = client.request(OVERVIEW, "", "")?;
         check(
-            home.status == 200 && home.body.matches("data-reserve=").count() == 4,
-            "expected four controls",
+            home.status == 200
+                && home.body.contains("data-deck=\"home\"")
+                && home.body.contains("4:02:00:00:00:00:AA:192.0.2.30"),
+            "expected a reservable IPv4 lease in the console snapshot",
         )?;
         client.accept_token(&home)?;
         Ok(client)

@@ -490,13 +490,13 @@ fn console_views_require_an_exact_authorized_overview_link() {
     let menu = crate::menu::fixture(&entries, None);
     with_page("en", "router", |page| {
         let html = render(page, &menu, "admin/status/overview");
+        assert!(!html.contains("view=details"));
         for expected in [
             r#"href="/cgi-bin/luci/admin/status/overview?view=topology""#,
             r#"href="/cgi-bin/luci/admin/status/overview?view=clients""#,
             r#"data-deck-view="hardware""#,
             r#"data-deck-view="timeline""#,
             r#"data-deck-tab="radio""#,
-            r#"data-deck-tab="details""#,
         ] {
             assert!(html.contains(expected), "missing view: {expected}");
         }

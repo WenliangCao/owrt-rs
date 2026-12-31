@@ -136,27 +136,13 @@ pub(super) fn edit_status(
     let (field, raw) = if let Some(value) = button.get_attribute("data-upgrades") {
         ("upgrades", value)
     } else if let Some(value) = button.get_attribute("data-radio") {
-        let list = button
-            .query_selector("li[selected][data-value=addlist]")?
-            .is_some();
-        if let Some(row) = button.closest("tr")?
-            && let Some(row) = row.dyn_ref::<HtmlElement>()
-        {
-            row.style().set_property("opacity", "0.5")?;
-        }
-        (
-            "radio",
-            if list {
-                attribute(button, "data-addlist")?
-            } else {
-                value
-            },
-        )
+        ("radio", value)
     } else {
         ("reservation", attribute(button, "data-reserve")?)
     };
     let claim = String::from(encode_uri_component(&raw));
-    let token = String::from(encode_uri_component(&attribute(button, "data-token")?));
+    let owner = button.closest("[data-token]")?.ok_or(JsValue::NULL)?;
+    let token = String::from(encode_uri_component(&attribute(&owner, "data-token")?));
     button.set_attribute("disabled", "")?;
     button.class_list().add_1("spinning")?;
     let _ = button.dyn_ref::<HtmlElement>().map(HtmlElement::blur);

@@ -17,19 +17,16 @@ use super::{
 use crate::bus::{object, string};
 use crate::cgi::{Response, Status};
 
-/// Views drawn by the browser. `details` is the complete upstream status page.
+/// Views drawn by the browser.
 const VIEWS: [&str; 6] = [
     "home", "hardware", "radio", "clients", "topology", "timeline",
 ];
 
-/// Which document a GET of the overview route shows; None is the details page.
-pub(crate) fn view(name: Option<&str>) -> Option<&'static str> {
+pub(crate) fn view(name: Option<&str>) -> &'static str {
     match name {
-        Some("details") => None,
-        // The address used before topology and clients were separate views.
-        Some("peers") => Some("topology"),
-        Some(name) => Some(VIEWS.iter().find(|v| **v == name).unwrap_or(&VIEWS[0])),
-        None => Some(VIEWS[0]),
+        Some("peers") => "topology",
+        Some(name) => VIEWS.into_iter().find(|v| *v == name).unwrap_or("home"),
+        None => "home",
     }
 }
 
@@ -235,6 +232,7 @@ fn full(
     board: &Json,
     net: &Network,
     uplink: traffic::Snapshot,
+    writable: bool,
 ) -> Vec<(String, Json)> {
     let release = board.get("release").unwrap_or(&Json::Null);
     let firewall = config(bus, s, "firewall");
@@ -271,7 +269,7 @@ fn full(
         ),
         ("interfaces", interfaces(net, &zones(&firewall))),
         ("radios", radios(bus, s)),
-        ("hosts", leases::hosts(bus, s, net)),
+        ("hosts", leases::hosts(bus, s, net, writable)),
         (
             "fdb",
             if bridged {
@@ -285,7 +283,13 @@ fn full(
     .into()
 }
 
-fn snapshot(bus: &mut impl Call, s: &Session, board: &Json, complete: bool) -> Json {
+fn snapshot(
+    bus: &mut crate::bus::Bus,
+    s: &Session,
+    board: &Json,
+    complete: bool,
+    writable: bool,
+) -> Json {
     let info = fetch(bus, s, "system", "info");
     let net = if complete {
         Network::read(bus, s)
@@ -335,7 +339,18 @@ fn snapshot(bus: &mut impl Call, s: &Session, board: &Json, complete: bool) -> J
         .map(|(key, value)| (key.to_owned(), value)),
     );
     if complete {
-        out.extend(full(bus, s, board, &net, traffic::collect(&net, &macs)));
+        out.extend(full(
+            bus,
+            s,
+            board,
+            &net,
+            traffic::collect(&net, &macs),
+            writable,
+        ));
+        out.push((
+            "radio_actions".into(),
+            crate::system::wireless::overview::actions(bus, s),
+        ));
     }
     Json::Object(out)
 }
@@ -343,10 +358,11 @@ fn snapshot(bus: &mut impl Call, s: &Session, board: &Json, complete: bool) -> J
 /// The read-only JSON projections behind the views.
 pub(crate) fn data(
     kind: &str,
-    bus: &mut impl Call,
+    bus: &mut crate::bus::Bus,
     s: &Session,
     board: &Json,
     diagnose: bool,
+    writable: bool,
 ) -> Result<Response, Status> {
     let board = if s.permits(bus, "system", "board") {
         board
@@ -354,8 +370,8 @@ pub(crate) fn data(
         &Json::Null
     };
     let value = match kind {
-        "live" => snapshot(bus, s, board, false),
-        "full" => snapshot(bus, s, board, true),
+        "live" => snapshot(bus, s, board, false, writable),
+        "full" => snapshot(bus, s, board, true, writable),
         "events" if s.permits(bus, "log", "read") => events::read()?,
         "latency" if diagnose => latency::measure(&uplink_gateway(bus, s)),
         "events" | "latency" => return Err(Status::Forbidden),
@@ -376,11 +392,12 @@ fn uplink_gateway(bus: &mut impl Call, s: &Session) -> String {
 /// that the first paint already shows data.
 pub(crate) fn shell(
     page: &Page<'_>,
-    bus: &mut impl Call,
+    bus: &mut crate::bus::Bus,
     s: &Session,
     board: &Json,
     view: &str,
     diagnose: bool,
+    writable: bool,
 ) -> String {
     let board = if s.permits(bus, "system", "board") {
         board
@@ -388,18 +405,18 @@ pub(crate) fn shell(
         &Json::Null
     };
     // Inside <script> only "<" can end or change the element.
-    let state = snapshot(bus, s, board, true)
+    let state = snapshot(bus, s, board, true, writable)
         .to_compact()
         .replace('<', "\\u003c");
     let log = s.permits(bus, "log", "read");
     format!(
-        r#"<h2 name="content" class="hl-sr-only">{}</h2><div id="view" data-deck="{}"{}{}><noscript><p class="alert-message warning">{} <a href="?view=details">{}</a></p></noscript></div><script type="application/json" id="deck-state">{state}</script>"#,
+        r#"<h2 name="content" class="hl-sr-only">{}</h2><div id="view" data-deck="{}" data-token="{}"{}{}><noscript><p class="alert-message warning">{}</p></noscript></div><script type="application/json" id="deck-state">{state}</script>"#,
         page.t("Status"),
         escape(view),
+        escape(&s.token),
         if diagnose { " data-latency" } else { "" },
         if log { " data-events" } else { "" },
         page.t("JavaScript required!"),
-        page.label("Status details", "状态详情"),
     )
 }
 
@@ -438,13 +455,13 @@ mod tests {
     }
 
     #[test]
-    fn addresses_select_a_known_view_or_the_details_page() {
+    fn addresses_select_a_console_view_only() {
         for (name, expected) in [
-            (None, Some("home")),
-            (Some("details"), None),
-            (Some("peers"), Some("topology")),
-            (Some("hardware"), Some("hardware")),
-            (Some("\"><script>"), Some("home")),
+            (None, "home"),
+            (Some("details"), "home"),
+            (Some("peers"), "topology"),
+            (Some("hardware"), "hardware"),
+            (Some("\"><script>"), "home"),
         ] {
             assert_eq!(view(name), expected);
         }

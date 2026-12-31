@@ -448,9 +448,8 @@ fn platform(scene: &Scene<'_>) -> String {
     add(scene.t("Kernel", "内核"), escape(text(base, "kernel")));
     add(scene.t("Target", "平台"), escape(text(base, "target")));
     format!(
-        r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3><a href="?view=details">{}</a></div><dl class="dk-facts dk-wide">{rows}</dl>{}</section>"#,
+        r#"<section class="dk-panel"><div class="dk-hd"><h3>{}</h3></div><dl class="dk-facts dk-wide">{rows}</dl>{}</section>"#,
         scene.t("Platform and storage", "平台规格与存储"),
-        scene.t("Status details", "状态详情"),
         storage(scene)
     )
 }

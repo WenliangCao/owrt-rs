@@ -8,7 +8,6 @@
 #indicators #dk-thermal:empty { display:none }
 [data-deck][data-stale]::before { display:block; content:attr(data-stale); color:var(--dk-warn); font-size:12px; padding:6px 16px; text-align:center }
 .hl-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
-.hl-page-title { font:600 17px/1.4 var(--bodyfont); margin:0 0 14px; padding:0 }
 
 .dk,.dk * { box-sizing:border-box }
 .dk { min-height:calc(100vh - var(--top)); color:var(--ink); font:13px/1.45 var(--bodyfont); font-variant-numeric:tabular-nums }
@@ -298,7 +297,7 @@
 .dk-list :is(.dk-row,.dk-head) { grid-template-columns:minmax(0,1.7fr) 1fr 1.1fr .9fr 240px 110px } .dk-list .dk-head>:last-child { text-align:right }
 .dk-list .dk-live .dk-flow { display:grid; gap:0 }
 .dk .dk-row[aria-expanded=true] { background:var(--selected); border-bottom-color:transparent }
-.dk-more { display:grid; grid-template-columns:minmax(260px,1fr) 1.6fr; gap:18px 36px; padding:14px 18px 18px 54px; background:var(--selected); border-bottom:1px solid var(--line) } .dk-more .dk-chart { height:150px } .dk-more>p { grid-column:1/-1; display:flex; gap:10px }
+.dk-more { display:grid; grid-template-columns:minmax(260px,1fr) 1.6fr; gap:18px 36px; padding:14px 18px 18px 54px; background:var(--selected); border-bottom:1px solid var(--line) } .dk-more .dk-chart { height:150px } .dk-more>p { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:10px }
 
 .dk-topology { display:flex; height:calc(100vh - var(--top)); min-height:420px }
 .dk-topology .dk-side { width:224px; padding:16px; overflow-y:auto; display:flex; flex-direction:column; font-size:12px }
@@ -444,7 +443,7 @@
   .dk-home .dk-density .dk-choice { margin-left:auto }
   .dk-networks { order:2; display:grid; gap:10px; font-size:12px }
   .dk-networks .dk-zone { padding-bottom:12px; border-bottom:1px solid var(--line) }
-  .dk-shortcuts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; order:-2 }
+  .dk-shortcuts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; order:-2 }
   .dk-shortcuts a { display:flex; justify-content:center; gap:7px; align-items:center; min-height:42px; padding:5px; text-align:center; border:1px solid var(--line); border-radius:12px; font-size:12px; color:var(--ink-2); background:var(--surface) }
   .dk-shortcuts a:hover { background:var(--selected); color:var(--blue) }
   .dk-air-links { gap:12px }

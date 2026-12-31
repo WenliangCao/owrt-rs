@@ -13,6 +13,12 @@ git show archive/docs-20261212:docs/reviews/V033_RELEASE_20261023.md
 
 `manifests/`、发布说明和代码注释里仍会出现下列旧路径。历史清单按内容哈希核对，不改写；按原路径到标签里查即可。
 
+## 2026-12-31，标签 `archive/docs-20261231`
+
+保留 LuCI 旧概览的服务端整页、折叠轮询及测试。原路径为
+`components/luci/src/overview.rs`、`components/luci/src/overview/`、
+`components/luci/src/system/wireless/` 和 `components/luci/browser/src/status.rs`。
+
 ## 2026-12-12，标签 `archive/docs-20261212`
 
 | 原位置 | 文件数 | 内容 |

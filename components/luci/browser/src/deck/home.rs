@@ -784,20 +784,10 @@ pub fn render(scene: &Scene<'_>) -> String {
                 scene.t("Hardware", "硬件"),
                 "M3.5 3.5h9v9h-9zM6 1v2.5M10 1v2.5M6 12.5V15M10 12.5V15M1 6h2.5M1 10h2.5M12.5 6H15M12.5 10H15M6 6h4v4H6z",
             ),
-            (
-                "details",
-                scene.t("Details", "状态详情"),
-                "M2 13.5h12M3 10V7m5 3V2m5 8V5",
-            ),
         ] {
-            let action = if view == "details" {
-                String::new()
-            } else {
-                format!(r#" data-act="view:{view}""#)
-            };
             let _ = write!(
                 shortcuts,
-                r#"<a href="?view={view}"{action}><svg class="dk-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="{path}"/></svg>{label}</a>"#
+                r#"<a href="?view={view}" data-act="view:{view}"><svg class="dk-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="{path}"/></svg>{label}</a>"#
             );
         }
         shortcuts.push_str("</nav>");
@@ -872,7 +862,7 @@ mod tests {
             })
         };
         let limited = render_phone(false);
-        assert!(limited.contains(">192.0.2.1</a>") && limited.contains("?view=details"));
+        assert!(limited.contains(">192.0.2.1</a>") && !limited.contains("?view=details"));
         assert!(limited.contains("无线覆盖") && limited.contains("网络活动"));
         assert!(!limited.contains(BANDWIDTH));
         assert!(render_phone(true).contains(BANDWIDTH));

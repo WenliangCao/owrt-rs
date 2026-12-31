@@ -231,13 +231,28 @@ pub fn render(scene: &Scene<'_>) -> String {
             scene.t("noise", "底噪"),
             radio.width
         );
+        let mut wps = String::new();
+        if let Some(action) = list(scene.board.base(), "radio_actions")
+            .iter()
+            .find(|a| text(a, "dev") == radio.dev && !text(a, "wps").is_empty())
+        {
+            let label = if action.get("active") == Some(&Json::Bool(true)) {
+                scene.t("Stop WPS", "停止 WPS")
+            } else {
+                scene.t("Start WPS", "启动 WPS")
+            };
+            wps = format!(
+                r#"<button type="button" class="dk-button" data-radio="{}">{label}</button>"#,
+                escape(text(action, "wps"))
+            );
+        }
         let best = own
             .iter()
             .filter_map(|c| c.link)
             .fold(0f64, |m, (down, _)| m.max(down));
         let _ = write!(
             rows,
-            r#"<div class="dk-row" data-key="{}"><span><b>{}</b><small>{} · {} {}</small></span><span>{}</span><span><b>CH {channel} / {} MHz</b><small>{} MHz</small></span><span>{}</span><span>{noise}</span><span>{}</span><span>{}</span><span><i class="dk-badge {class}">{word}</i></span></div>"#,
+            r#"<div class="dk-row" data-key="{}"><span><b>{}</b><small>{} · {} {}</small>{wps}</span><span>{}</span><span><b>CH {channel} / {} MHz</b><small>{} MHz</small></span><span>{}</span><span>{noise}</span><span>{}</span><span>{}</span><span><i class="dk-badge {class}">{word}</i></span></div>"#,
             escape(&radio.dev),
             scene.radio_name(radio),
             escape(&radio.dev),

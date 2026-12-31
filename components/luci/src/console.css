@@ -105,7 +105,6 @@ body:has(#pause-notice:not([hidden])) #rail { top:calc(var(--top) + 33px) }
 :root[data-darkmode=true] #sections { --muted:#767c87; --ink-2:#989ea8; --edge:#2c2f38 }
 :root[data-darkmode=true] #sections #filter-pages:not(:focus) { background:#181a1f; border-color:var(--line) }
 @media (max-height:540px) { #sections small { display:none } }
-#dhcp-leases tr:focus { scroll-margin-block:72px; outline:2px solid var(--blue); outline-offset:-2px; background:var(--selected) }
 body:has(#palette[open],#console[open]) { overflow:hidden }
 #palette { --selected:rgb(0 111 255 / .09); --btn:28px; --round:8px; --panel:12px; width:min(560px,100% - 24px); max-width:none; max-height:calc(100dvh - min(72px,9vh) - 24px); margin:min(72px,9vh) auto auto; padding:0; border-radius:16px; border:1px solid var(--edge); box-shadow:var(--depth); color:var(--ink); background:color-mix(in srgb,var(--surface) 95%,transparent); overflow:hidden; font:400 13px/1.42 var(--bodyfont); letter-spacing:-.104px }
 #palette[open] { display:flex; flex-direction:column }
@@ -341,7 +340,6 @@ body .alert-message.error { --tone:var(--red) }
 #maincontent>.alert-message.warning :is(h4,p,.right) { margin:0; font-size:12px; color:inherit }
 #maincontent>.alert-message.warning .right { margin-left:auto }
 #maincontent>.alert-message.warning .right a { font-size:12px; color:var(--amber); border:none; min-height:22px; padding:2px 6px; background:transparent }
-#maincontent [data-hide] { background:none; color:var(--muted); cursor:pointer; font-size:11px; font-weight:500; border:0; text-shadow:none }
 #modal_overlay { inset:0; box-sizing:border-box; padding:0 12px }
 #modal_overlay .modal { box-sizing:border-box; color:var(--ink); background:var(--surface); border-radius:16px; padding:20px; margin:8vh auto 24px; border:1px solid var(--line); box-shadow:var(--depth); max-width:100%; min-width:0 }
 #modal_overlay .modal:not(.cbi-modal):not(.login) { max-width:min(740px,100%) }

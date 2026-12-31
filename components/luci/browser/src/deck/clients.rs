@@ -3,9 +3,10 @@
 
 use super::draw;
 use super::radio::generation;
-use super::state::{Band, Client, Presence};
+use super::state::{Band, Client, Presence, list, strings, text};
 use super::view::{NONE, Scene, Sort, empty, or_none};
 use crate::html::escape;
+use crate::json::Json;
 use std::fmt::Write as _;
 
 fn matches(client: &Client, filter: &str) -> bool {
@@ -130,13 +131,54 @@ fn detail(scene: &Scene<'_>, client: &Client) -> String {
     } else {
         String::new()
     };
-    let links = format!(
-        r#"<a class="dk-button" href="?view=details#dhcp-leases">{}</a><button type="button" class="dk-button" data-act="history:{}">{}</button>"#,
-        if client.fixed {
-            scene.t("Address is reserved", "已固定 IP")
+    let base = scene.board.base();
+    let mut controls = String::new();
+    if client.fixed {
+        controls.push_str(scene.t("Address reserved", "已固定 IP"));
+    }
+    if let Some(host) = list(base, "hosts")
+        .iter()
+        .find(|h| text(h, "mac") == client.mac)
+    {
+        for key in strings(host, "reserve") {
+            let label = if key.starts_with("6:") {
+                scene.t("Reserve IPv6", "固定 IPv6")
+            } else {
+                scene.t("Reserve IPv4", "固定 IPv4")
+            };
+            let _ = write!(
+                controls,
+                r#"<button type="button" class="dk-button" data-reserve="{}">{label}</button>"#,
+                escape(key)
+            );
+        }
+    }
+    if client.wireless()
+        && let Some(action) = list(base, "radio_actions")
+            .iter()
+            .find(|row| text(row, "dev") == client.via && text(row, "mac") == client.mac)
+    {
+        let add = if action.get("allow") == Some(&Json::Bool(true)) {
+            scene.t("Add to whitelist", "加入白名单")
         } else {
-            scene.t("Reserve address…", "固定 IP…")
-        },
+            scene.t("Add to blacklist", "加入黑名单")
+        };
+        for (name, label) in [
+            ("disconnect", scene.t("Disconnect", "断开连接")),
+            ("list", add),
+        ] {
+            let key = text(action, name);
+            if !key.is_empty() {
+                let _ = write!(
+                    controls,
+                    r#"<button type="button" class="dk-button" data-radio="{}">{label}</button>"#,
+                    escape(key)
+                );
+            }
+        }
+    }
+    let links = format!(
+        r#"{controls}<button type="button" class="dk-button" data-act="history:{}">{}</button>"#,
         escape(&client.mac),
         scene.t("Its timeline", "看它的上下线")
     );
