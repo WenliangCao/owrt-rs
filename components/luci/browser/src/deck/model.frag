@@ -21,6 +21,7 @@ const float SHAFT = 6.;
 const float PANEL = 7.;
 const float TRAY = 8.;
 const float FOOT = 9.;
+const float SOCKET = 10.;
 
 float rounded(vec2 p, vec2 halfSize, float radius) {
     vec2 q = abs(p) - halfSize + radius;
@@ -82,7 +83,8 @@ vec2 housing(vec3 p) {
     float holes = min(rounded(face, vec2(2.72, .62), .065), min(dc - .25, reset - .095));
     bar = max(bar, -max(holes, -.18 - p.z));
     bar = max(bar, -max(min(dc, mesh) - .45, .96 - p.z));
-    part = nearer(part, bar, PANEL);
+    // The power barrel and reset opening have dark inserts behind the bezel.
+    part = nearer(part, bar, p.z < .95 && min(dc - .27, reset - .11) < 0. ? SOCKET : PANEL);
     part = nearer(part, extrude(mesh - .26, abs(p.z - 1.) - .074, .026), WHITE);
     part = nearer(part, extrude(dc - .074, abs(p.z - .32) - .40, .025), STEEL);
 
@@ -94,8 +96,8 @@ vec2 housing(vec3 p) {
     insert = max(insert, -max(slot, .025 - well.z));
     part = nearer(part, insert, JACK);
     float pin = well.x - (clamp(floor(well.x / .102), -4., 3.) + .5) * .102;
-    vec3 contact = vec3(pin, well.y - .31 - .37*well.z, well.z - .42);
-    return nearer(part, block(contact, vec3(.023, .022, .38), .012), GOLD);
+    vec3 contact = vec3(pin, well.y - .27 - .33*well.z, well.z - .48);
+    return nearer(part, block(contact, vec3(.026, .024, .43), .012), GOLD);
 }
 
 vec2 scene(vec3 p) {
@@ -167,12 +169,12 @@ float vents(vec2 surface, float footprint) {
     vec2 uv = grid - cell;
     bool open = abs(cell.x - .5) < 25. && cell.y > -12.
         && (cell.y >= -1. || cell.x > 3. || (cell.x < -2. && (cell.x >= -10. || cell.y >= -3.)));
-    float blur = clamp(footprint / .405, .025, .19);
+    float blur = clamp(footprint / .405, .025, .13);
     float radius = .135 + .055*smoothstep(-13.,7.,cell.y);
     float dotMask = 1. - smoothstep(radius-blur, radius+blur, length(uv));
     float edge = 1. - smoothstep(.20-blur, .20+blur, length(uv - vec2(.015, -.04)));
     float detail = 1. + .22*edge - (open ? 1.18 : .44)*dotMask;
-    return mix(detail, open ? .92 : .992, smoothstep(.09, .23, footprint));
+    return mix(detail, open ? .90 : .985, smoothstep(.10, .25, footprint));
 }
 
 // Staggered slots on the flat part of the lower shell, before the front rake.
@@ -201,7 +203,7 @@ vec3 plastic(vec3 p, vec3 n, vec3 eye, vec3 key, vec3 fill, vec3 up, float mater
     float lit = diffuse > .01 ? visibility(p + n*.035, key) : 0.;
     float highlight = pow(max(dot(n, normalize(eye + key)), 0.), 22.);
     float rim = pow(1. - clamp(dot(n, eye), 0., 1.), 3.);
-    vec3 light = mix(vec3(.30, .31, .33), vec3(.58, .61, .64), dot(n,up)*.5 + .5) * ao;
+    vec3 light = mix(vec3(.24, .25, .28), vec3(.52, .55, .59), dot(n,up)*.5 + .5) * ao;
     light += vec3(.55, .54, .51) * lit * diffuse;
     light += vec3(.085, .087, .09) * smoothstep(2., 22., p.y) * ao;
     light += vec3(.135, .155, .20) * max(0., dot(n, fill)) * ao;
@@ -227,16 +229,20 @@ vec3 plastic(vec3 p, vec3 n, vec3 eye, vec3 key, vec3 fill, vec3 up, float mater
             if (all(greaterThan(uv,vec2(0.))) && all(lessThan(uv,vec2(1.))))
                 albedo *= 1. - .46 * texture(print, vec2(uv.x*.125, .65+uv.y*.20)).a;
         } else if (q.z < -5.89 && n.z < -.7) {
-            float lens = rounded(q.xy, vec2(.80, .10), .095);
+            // The narrow diffuser falls below two pixels on the overview.
+            // Preserve a lit centre and its darker edge at thumbnail scale.
+            float lens = rounded(q.xy, vec2(.80, max(.10, .95*pixel)), .095);
             float aa = max(.012, pixel*.38);
             float glass = 1. - smoothstep(-aa, aa, lens);
             albedo = mix(albedo, vec3(.085, .12, .17), 1. - smoothstep(.015, .045 + aa, lens));
             if (lamp > .5) {
-                vec3 tint = lamp > 1.5 ? vec3(1., .22, .004) : vec3(.0, .14, 1.);
+                vec3 tint = lamp > 1.5 ? vec3(1., .22, .004) : vec3(.0, .095, 1.);
                 float core = 1. - smoothstep(-.085-aa*.55, -.045+aa*.55, lens);
-                glow = tint*(2.5*glass + .75*exp(-9.*max(0.,lens))) + .42*core;
+                glow = tint*(2.5*glass + .82*exp(-10.*max(0.,lens))) + .29*core;
             }
         }
+    } else if (material == SOCKET) {
+        albedo = vec3(.025,.027,.036);
     } else if (material == PANEL && n.y > .95 && abs(p.x) < 1.65 && abs(p.z) < .64) {
         vec2 uv = vec2(.5 - p.x/16., .75 + p.z/4.);
         albedo *= 1. - .38*texture(print, uv).a;
