@@ -20,6 +20,7 @@ pub struct Ui {
     pub view: String,
     /// A phone's width.
     pub narrow: bool,
+    pub viewport_height: f64,
     /// The session's menu includes the per-interface bandwidth page.
     pub bandwidth: bool,
     pub port: String,
@@ -49,6 +50,7 @@ impl Default for Ui {
         Self {
             view: "home".into(),
             narrow: false,
+            viewport_height: 900.,
             bandwidth: false,
             port: String::new(),
             sensor: String::new(),

@@ -11,8 +11,8 @@ use std::fmt::Write as _;
 
 const COLUMNS: [f64; 4] = [70., 330., 610., 900.];
 const ROW: f64 = 100.;
-/// More devices than this start folded into their groups.
-const CROWD: usize = 14;
+const FIRST_ROW: f64 = ROW / 2. + 10.;
+const GROUP_GAP: f64 = 18.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edge {
@@ -146,15 +146,23 @@ pub fn groups<'a>(scene: &Scene<'a>) -> Vec<Group<'a>> {
             .clients
             .push(client);
     }
-    let total: usize = map.values().map(|g| g.clients.len()).sum();
     let mut all: Vec<_> = map.into_values().collect();
     let reveal = !query.is_empty() || ui.scope.is_some() || ui.active_only || !ui.show_online;
+    // Reserve the toolbar, fit margins, and one row per branch. Aim for
+    // at least 85% scale before the user starts opening groups by hand.
+    let mut spare =
+        (ui.viewport_height - 84.) / 0.85 - FIRST_ROW - all.len() as f64 * (ROW + GROUP_GAP);
     for group in &mut all {
+        let extra = (group.clients.len() - 1) as f64 * ROW;
+        let fits = extra <= spare.max(0.);
+        if fits {
+            spare -= extra;
+        }
         group.open = ui
             .expanded
             .get(&group.key)
             .copied()
-            .unwrap_or(reveal || (!ui.narrow && total <= CROWD));
+            .unwrap_or(reveal || (!ui.narrow && fits));
         group
             .clients
             .sort_by_key(|c| (super::clients::numeric(&c.ip), &c.mac));
@@ -183,7 +191,7 @@ fn layout<'a>(scene: &Scene<'a>) -> Layout<'a> {
     } else {
         COLUMNS[2] + 115.
     };
-    let mut y = ROW / 2. + 10.;
+    let mut y = FIRST_ROW;
     let mut placed = Vec::new();
     let mut leaves = Vec::new();
     let mut branches = Vec::new();
@@ -210,7 +218,7 @@ fn layout<'a>(scene: &Scene<'a>) -> Layout<'a> {
             });
         }
         placed.push((group, middle));
-        y += 18.;
+        y += GROUP_GAP;
     }
     let height = y.max(180.);
     let middle = match (placed.first(), placed.last()) {
@@ -663,6 +671,36 @@ mod tests {
         check(&ui, &["port-lan2", "air-phy1-ap0"], 4);
         ui.show_offline = true;
         check(&ui, &["port-lan2", "air-phy1-ap0", "offline"], 6);
+    }
+
+    #[test]
+    fn desktop_keeps_room_for_each_branch_and_honours_explicit_expansion() {
+        let board = board();
+        let mut clients = board.clients();
+        let phone = clients.iter().find(|c| c.name == "iPhone").unwrap().clone();
+        clients.extend(std::iter::repeat_n(phone, 6));
+        let mut ui = Ui {
+            viewport_height: 720.,
+            ..Ui::default()
+        };
+        let leaves = |ui: &Ui| {
+            layout(&Scene {
+                board: &board,
+                clients: &clients,
+                ui,
+                zh: true,
+                events: false,
+                probes: false,
+            })
+            .leaves
+            .len()
+        };
+        assert_eq!(leaves(&ui), 1);
+        ui.expanded.insert("personal".into(), true);
+        assert_eq!(leaves(&ui), 8);
+        ui.expanded.clear();
+        ui.viewport_height = 1080.;
+        assert_eq!(leaves(&ui), 8);
     }
 
     #[test]

@@ -883,6 +883,14 @@ fn requested(window: &Window) -> String {
         .unwrap_or_else(|| "home".into())
 }
 
+fn viewport_height(window: &Window) -> f64 {
+    window
+        .inner_height()
+        .ok()
+        .and_then(|h| h.as_f64())
+        .unwrap_or(900.)
+}
+
 pub fn attach(
     window: &Window,
     doc: &Document,
@@ -907,6 +915,7 @@ pub fn attach(
         board: RefCell::default(),
         ui: RefCell::new(Ui {
             narrow: narrow(),
+            viewport_height: viewport_height(window),
             bandwidth: doc
                 .query_selector(&format!(r#"#search-pages a[href="{}"]"#, home::BANDWIDTH))?
                 .is_some(),
@@ -966,7 +975,11 @@ pub fn attach(
     listen(window, "resize", move |_| {
         // Crossing the mobile breakpoint changes markup, even when polls are paused.
         let small = narrow();
-        let changed = std::mem::replace(&mut on.ui.borrow_mut().narrow, small) != small;
+        let changed = {
+            let mut ui = on.ui.borrow_mut();
+            ui.viewport_height = viewport_height(&on.window);
+            std::mem::replace(&mut ui.narrow, small) != small
+        };
         if changed || on.ui.borrow().view == "topology" {
             on.camera.set(None);
             let _ = on.render();
