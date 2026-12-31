@@ -111,7 +111,15 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
         fs::set_permissions(defaults, fs::Permissions::from_mode(0o755))?;
     }
     let assets = output.join("www/luci-static/rs");
-    for (name, contents) in [("auto.css", css), ("luci.js", js), ("luci_bg.wasm", wasm)] {
+    for (name, contents) in [
+        ("auto.css", css),
+        (
+            "lxinwrt.css",
+            include_bytes!("../src/lxinwrt.css").as_slice(),
+        ),
+        ("luci.js", js),
+        ("luci_bg.wasm", wasm),
+    ] {
         let path = assets.join(name);
         fs::write(&path, contents)?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
@@ -159,7 +167,7 @@ mod tests {
             fs::read(output.join(defaults))?,
             b"#!/bin/sh\nexec /usr/libexec/luci-diagnostic-default\n"
         );
-        for file in ["auto.css", "luci.js", "luci_bg.wasm"] {
+        for file in ["auto.css", "lxinwrt.css", "luci.js", "luci_bg.wasm"] {
             assert_eq!(
                 mode(&format!("www/luci-static/rs/{file}"))?,
                 0o644,

@@ -1,13 +1,14 @@
-//! Server-side Bootstrap rendering. Existing CSS, images, translated strings,
-//! element names and labels remain the compatibility boundary.
 //! Based on the LuCI Bootstrap templates, copyright Steven Barth, David
 //! Menting and Jo-Philipp Wich, Apache-2.0.
 
+mod icons;
+mod navigation;
 use crate::assets::{BRANCH, VERSION};
 use crate::cgi::ROOT;
 use crate::config::Theme;
 use crate::i18n::Catalog;
 use crate::menu::{Node, Route};
+pub(crate) use icons::icon;
 use std::fmt::Write as _;
 use std::io::Read as _;
 
@@ -39,6 +40,14 @@ pub struct Page<'a> {
 }
 
 impl Page<'_> {
+    pub(crate) fn label<'a>(&self, english: &'a str, chinese: &'a str) -> &'a str {
+        if self.lang.lang.starts_with("zh") {
+            chinese
+        } else {
+            english
+        }
+    }
+
     pub fn t(&self, text: &str) -> String {
         escape(self.lang.tr(text))
     }
@@ -63,8 +72,8 @@ impl Page<'_> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="darkreader-lock">
 <link rel="stylesheet" href="{media}/cascade.css?v={VERSION}">
-<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="{media}/mobile.css?v={VERSION}">
 <link rel="stylesheet" media="(prefers-color-scheme: dark)" href="/luci-static/rs/auto.css?v={asset}">
+<link rel="stylesheet" href="/luci-static/rs/lxinwrt.css?v={asset}">
 <link rel="icon" href="{media}/logo_48.png" sizes="48x48">
 <link rel="icon" href="{media}/logo.svg" sizes="any">
 <script type="module">import boot from '/luci-static/rs/luci.js?v={asset}'; await boot({{module_or_path: '/luci-static/rs/luci_bg.wasm?v={asset}'}});</script>
@@ -74,28 +83,27 @@ impl Page<'_> {
     }
 
     pub fn login(&self, title: &str, invalid: bool) -> String {
-        let mut html = self.head(title, "", "modal-overlay-active");
+        let mut html = self.head(title, "", "modal-overlay-active lx-auth");
+        html.push_str(&self.theme_button());
         let _ = write!(
             html,
             r#"<section hidden></section><div id="view"></div>
-<div id="modal_overlay" tabindex="-1"><div class="modal login" role="dialog" aria-modal="true">
-<h4>{}</h4>
+<div id="modal_overlay" tabindex="-1"><div class="modal login" role="dialog" aria-modal="true" aria-label="{} · {}">
+<div class="lx-login"><h4>{} LxinWrt</h4>
 <form id="login-form" method="post" class="cbi-map">
-<div class="cbi-section"><div class="cbi-section-node">
-<div class="cbi-value">
-<label class="cbi-value-title" for="luci_username">{}</label>
-<div class="cbi-value-field"><input name="luci_username" id="luci_username" type="text" autocomplete="username" value="root"></div>
-</div>
-<div class="cbi-value">
-<label class="cbi-value-title" for="luci_password">{}</label>
-<div class="cbi-value-field"><input name="luci_password" id="luci_password" type="password" autocomplete="current-password" autofocus></div>
-</div>
-</div></div>
-</form>
-<hr>"#,
+<label for="luci_username">{}</label>
+<input name="luci_username" id="luci_username" type="text" autocomplete="username" value="root">
+<label for="luci_password">{}</label>
+<div class="lx-secret"><input name="luci_password" id="luci_password" type="password" autocomplete="current-password" autofocus>
+<button id="show-password" aria-label="{}" aria-pressed="false" aria-controls="luci_password" type="button" hidden>{}</button></div>
+</form>"#,
+            escape(self.host),
             self.t("Authorization Required"),
+            icons::BRAND,
             self.t("Username"),
-            self.t("Password")
+            self.t("Password"),
+            self.label("Show password", "显示密码"),
+            icon("eye")
         );
         if invalid {
             let _ = write!(
@@ -106,11 +114,13 @@ impl Page<'_> {
         }
         let _ = write!(
             html,
-            r#"<button type="submit" form="login-form" class="btn cbi-button-positive important">{}</button>
+            r#"<button type="submit" form="login-form" class="btn cbi-button-positive important">{}</button></div>
+<div class="lx-art" aria-hidden="true"><div><i></i><i></i><i></i><i></i>{}</div></div>
 <div class="spinning" id="login-progress" hidden>{}</div>
 </div></div>
 </body></html>"#,
             self.t("Log in"),
+            icon("router"),
             self.t("Logging in…")
         );
         html
@@ -178,10 +188,10 @@ impl Page<'_> {
         route: &Route<'_>,
         content: &str,
         changes: &crate::changes::Review,
+        dashboard: bool,
     ) -> String {
-        self.layout(menu, Some(route), content, changes)
+        self.layout(menu, Some(route), content, changes, dashboard)
     }
-
     pub fn not_found(&self, menu: &Node) -> String {
         let path = escape(self.requested_path);
         let content = format!(
@@ -190,7 +200,7 @@ impl Page<'_> {
             self.t("Sorry, the object you requested was not found."),
             self.t("Unable to dispatch"),
         );
-        self.layout(menu, None, &content, &Default::default())
+        self.layout(menu, None, &content, &Default::default(), false)
     }
 
     fn layout(
@@ -199,8 +209,13 @@ impl Page<'_> {
         route: Option<&Route<'_>>,
         content: &str,
         changes: &crate::changes::Review,
+        dashboard: bool,
     ) -> String {
-        let title = route.map_or("", |route| route.node.title());
+        let title = if dashboard {
+            self.label("Dashboard", "仪表盘")
+        } else {
+            route.map_or("", |route| route.node.title())
+        };
         let path = route.map_or("", |route| route.path.as_str());
         let mut out = self.head(title, self.requested_path, "");
         // Same public release data as the Bootstrap footer. A read-only
@@ -223,82 +238,37 @@ impl Page<'_> {
             url if url.starts_with("https://") || url.starts_with("http://") => escape(url),
             _ => "#".to_owned(),
         };
-        let _ = write!(
-            out,
-            r#"<header><a class="brand" href="/">{}</a><ul class="nav" id="topmenu">"#,
-            escape(self.host)
-        );
-        if let Some(admin) = menu.children.iter().find(|c| c.name == "admin") {
-            let mut list = admin
-                .children
-                .iter()
-                .filter(|n| n.visible() && !n.title().is_empty())
-                .collect::<Vec<_>>();
-            list.sort_by_key(|n| n.order());
-            for n in list {
-                let mut subs = n
-                    .children
-                    .iter()
-                    .filter(|n| n.visible() && !n.title().is_empty())
-                    .collect::<Vec<_>>();
-                let name = escape(&n.name);
-                if subs.is_empty() {
-                    if n.action("type") != Some("firstchild") {
-                        let _ = write!(
-                            out,
-                            r#"<li><a href="{ROOT}/admin/{name}">{}</a></li>"#,
-                            self.t(n.title())
-                        );
-                    }
-                    continue;
-                }
-                subs.sort_by_key(|s| s.order());
-                let _ = write!(
-                    out,
-                    r##"<li class="dropdown"><a class="menu" href="#">{}</a><ul class="dropdown-menu">"##,
-                    self.t(n.title())
-                );
-                for sub in subs {
-                    let _ = write!(
-                        out,
-                        r#"<li><a href="{ROOT}/admin/{name}/{}">{}</a></li>"#,
-                        escape(&sub.name),
-                        self.t(sub.title())
-                    );
-                }
-                out.push_str("</ul></li>");
-            }
-        }
-        out.push_str(r#"</ul><div id="indicators" class="pull-right">"#);
+        self.navigation(menu, path, title, dashboard, &mut out);
         let deferred = matches!(
             path,
             crate::reboot::PATH | crate::flash::PATH | crate::system::attended::PATH
         );
-        if deferred
-            || matches!(
-                path,
-                "admin/status/overview"
-                    | crate::firewall::legacy::STANDALONE
-                    | crate::firewall::legacy::COMPANION
-                    | crate::channel::PATH
-                    | crate::system::PATH
-                    | crate::system::switch::PATH
-                    | crate::system::interfaces::PATH
-                    | crate::system::wireless::PATH
-                    | crate::system::dhcp::PATH
-                    | crate::graph::LOAD
-                    | crate::graph::BANDWIDTH
-                    | crate::graph::WIRELESS
-                    | crate::graph::CONNECTIONS
-            )
-            || crate::logs::Log::route(path).is_some()
+        if !dashboard
+            && (deferred
+                || matches!(
+                    path,
+                    "admin/status/overview"
+                        | crate::firewall::legacy::STANDALONE
+                        | crate::firewall::legacy::COMPANION
+                        | crate::channel::PATH
+                        | crate::system::PATH
+                        | crate::system::switch::PATH
+                        | crate::system::interfaces::PATH
+                        | crate::system::wireless::PATH
+                        | crate::system::dhcp::PATH
+                        | crate::graph::LOAD
+                        | crate::graph::BANDWIDTH
+                        | crate::graph::WIRELESS
+                        | crate::graph::CONNECTIONS
+                )
+                || crate::logs::Log::route(path).is_some())
         {
             if deferred {
                 out.push_str(r#"<template id="reconnect-status">"#);
             }
             let _ = write!(
                 out,
-                r#"<span id="refresh" data-indicator="poll-status" data-clickable="true" data-style="active" data-on="{}" data-off="{}">{}</span>"#,
+                r#"<button type="button" id="refresh" data-indicator="poll-status" data-clickable="true" data-style="active" data-on="{}" data-off="{}">{}</button>"#,
                 self.t("Refreshing"),
                 self.t("Paused"),
                 self.t("Refreshing")
@@ -308,7 +278,7 @@ impl Page<'_> {
             }
         }
         out.push_str(&changes.indicator);
-        out.push_str(r#"</div></header><div id="maincontent" class="container">"#);
+        out.push_str(r#"</div></div><main id="maincontent" class="container">"#);
         if route.is_some() && root_password_unset() {
             self.warning(&mut out,"No password set!","There is no password set on this router. Please configure a root password to protect the web interface.","admin/system/admin","Go to password configuration...");
         }
@@ -331,7 +301,7 @@ impl Page<'_> {
         );
         let _ = write!(
             out,
-            r#"{tabs}{content}</div>
+            r#"{tabs}{content}</main>
 <footer><span>Powered by <a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{branch} ({revision})</a> / <a href="{url}" target="_blank" rel="noreferrer">{name} {release} ({build})</a></span><ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul></footer>{}</body></html>"#,
             changes.dialog
         );

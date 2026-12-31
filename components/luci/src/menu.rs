@@ -396,6 +396,59 @@ pub struct Route<'a> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn dashboard_and_search_follow_parent_and_alias_permissions() {
+        let mut menu = Node::new("");
+        let mut cache = Dependencies::default();
+        for (path, spec) in [
+            (
+                "admin/status",
+                r#"{"title":"Status","action":{"type":"firstchild"}}"#,
+            ),
+            (
+                "admin/status/overview",
+                r#"{"title":"Overview","action":{"type":"template"}}"#,
+            ),
+            (
+                "admin/status/logs",
+                r#"{"title":"Private alias","action":{"type":"alias","path":"admin/status/logs/syslog"}}"#,
+            ),
+            (
+                "admin/status/logs/syslog",
+                r#"{"title":"Private log","action":{"type":"view"},"depends":{"acl":["private"]}}"#,
+            ),
+            (
+                "admin/logout",
+                r#"{"title":"Logout","action":{"type":"function"}}"#,
+            ),
+        ] {
+            menu.insert(path, json::parse(spec).unwrap(), &mut cache, None);
+        }
+        let lang = crate::i18n::Catalog::read("en".into());
+        let page = crate::page::Page {
+            requested_path: "admin/status/overview",
+            lang: &lang,
+            theme: crate::config::Theme::Auto,
+            host: "Atlas",
+            recovery: false,
+        };
+        let body = page.frame(
+            &menu,
+            &menu.resolve(page.requested_path, true).unwrap(),
+            "",
+            &Default::default(),
+            true,
+        );
+        assert!(body.contains("?view=overview"));
+        assert!(!body.contains("Private"));
+        let (nav, palette) = body.split_once(r#"id="lx-results""#).unwrap();
+        assert!(nav.contains("admin/logout"));
+        assert!(!palette.contains("admin/logout"));
+        assert!(palette.contains("Dashboard"));
+        menu.insert("admin/status",json::parse(r#"{"title":"Status","action":{"type":"firstchild"},"depends":{"acl":["private"]}}"#).unwrap(),&mut cache,None);
+        assert!(!page.not_found(&menu).contains("Dashboard"));
+    }
+
+    #[test]
     fn unresolved_document_retains_404_chrome_without_exposing_denied_menu_items() {
         let mut menu = Node::new("");
         let mut packages = Dependencies::default();

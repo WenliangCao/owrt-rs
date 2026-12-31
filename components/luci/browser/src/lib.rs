@@ -32,12 +32,13 @@ mod sshkeys;
 mod status;
 mod system;
 mod tabs;
+mod theme;
 mod tooltip;
 mod transfer;
 mod value;
 
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Document, Element, Event, EventTarget, HtmlElement, Window, XmlHttpRequest};
+use web_sys::{Document, Event, EventTarget, HtmlElement, XmlHttpRequest};
 
 fn post(
     path: &str,
@@ -121,26 +122,6 @@ fn listen(
     Ok(())
 }
 
-fn follow_theme(window: &Window, root: Element) -> Result<(), JsValue> {
-    if root.has_attribute("data-darkmode") {
-        return Ok(());
-    }
-    let Some(query) = window.match_media("(prefers-color-scheme: dark)")? else {
-        return Ok(());
-    };
-    let media = query.clone();
-    let update = move || {
-        root.set_attribute(
-            "data-darkmode",
-            if media.matches() { "true" } else { "false" },
-        )
-    };
-    update()?;
-    listen(&query, "change", move |_| {
-        let _ = update();
-    })
-}
-
 fn login(doc: &Document) -> Result<(), JsValue> {
     let Some(form) = doc.get_element_by_id("login-form") else {
         return Ok(());
@@ -151,6 +132,20 @@ fn login(doc: &Document) -> Result<(), JsValue> {
     let Some(spinner) = doc.get_element_by_id("login-progress") else {
         return Ok(());
     };
+    if let (Some(toggle), Some(password)) = (
+        doc.get_element_by_id("show-password"),
+        doc.get_element_by_id("luci_password"),
+    ) {
+        let button = toggle.clone();
+        listen(&toggle, "click", move |_| {
+            let show = password.get_attribute("type").as_deref() == Some("password");
+            let kind = if show { "text" } else { "password" };
+            if password.set_attribute("type", kind).is_ok() {
+                let _ = button.set_attribute("aria-pressed", if show { "true" } else { "false" });
+            }
+        })?;
+        toggle.remove_attribute("hidden")?;
+    }
     listen(&form, "submit", move |_| {
         let children = dialog.children();
         for index in 0..children.length() {
@@ -174,10 +169,8 @@ pub fn start() -> Result<(), JsValue> {
     let Some(doc) = window.document() else {
         return Ok(());
     };
-    if let Some(root) = doc.document_element() {
-        follow_theme(&window, root)?;
-    }
     login(&doc)?;
+    let _ = theme::install(&window, &doc);
     identity::activate(&doc)?;
     changes::activate(&doc)?;
     tooltip::activate(&doc)?;

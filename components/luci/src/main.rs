@@ -229,7 +229,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         return Ok(response.body(if delivery == Delivery::Readback {
             changes.indicator + &changes.dialog + &content
         } else {
-            page.frame(&menu, &route, &content, &changes)
+            page.frame(&menu, &route, &content, &changes, false)
         }));
     }
     if matches!(
@@ -298,7 +298,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             route.writable,
             !changes.indicator.is_empty(),
         );
-        return Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &view, &changes)));
+        return Ok(
+            Response::empty(Status::Ok).body(page.frame(&menu, &route, &view, &changes, false))
+        );
     }
     if route.path == repokeys::PATH && req.method == "POST" {
         return repokeys::submit(req, &mut bus, &session, route.writable);
@@ -512,7 +514,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         );
     }
     let changes = changes::Review::read(&page, &mut bus, &session, &settings);
-    Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &content, &changes)))
+    Ok(Response::empty(Status::Ok).body(page.frame(&menu, &route, &content, &changes, false)))
 }
 
 fn main() -> io::Result<ExitCode> {
