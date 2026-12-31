@@ -103,3 +103,4 @@
 | [0111](0111-release-rust-kernel-stack.md) | 发布内核改用 Rust WED + PPE + FE（v0.6.0 起；源码默认仍 C） | 生效 |
 | [0112](0112-dnsmasq-upstream-udp-pool.md) | .7 默认 DNS 私有 UDP 连接与 Rust 本地源复用的有意差异 | 本次迁移保留 Rust 传输合同 |
 | [0113](0113-repository-license.md) | 仓库许可证 GPL-2.0-only；luci 保持 Apache-2.0，链接 ring 的 httpd/uclient 用 GPL-2.0-or-later | 生效 |
+| [0137](0137-withdraw-homelab-luci.md) | 撤回 homelab 风格的 LuCI 及 #153 带入的网络改动；0114–0136 不再使用 | 生效 |

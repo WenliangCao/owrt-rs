@@ -25,6 +25,10 @@ netifd 不支持 VLAN、策略路由和隧道。保留配置刷机前请先
 
 以下按时间倒序记录，日期统一使用 Europe/Berlin。链接指向当时的报告与发布记录。
 
+## 2026-12-31
+
+- 主线撤回 homelab 风格的 LuCI 及同批网络改动，恢复原来的 Rust 界面。[决策 0137](docs/decisions/0137-withdraw-homelab-luci.md)
+
 ## 2026-12-29
 
 - 发布预览版 [v0.7.0-preview.1](https://github.com/WenliangCao/owrt-rs/releases/tag/v0.7.0-preview.1)：新 LuCI 界面，升级到 OpenWrt 25.12.7。

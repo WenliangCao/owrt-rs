@@ -13,6 +13,17 @@ git show archive/docs-20261212:docs/reviews/V033_RELEASE_20261023.md
 
 `manifests/`、发布说明和代码注释里仍会出现下列旧路径。历史清单按内容哈希核对，不改写；按原路径到标签里查即可。
 
+## 2026-12-31，标签 `archive/docs-20261231-homelab`
+
+撤回 homelab 风格的 LuCI 时移出，原因见[决策 0137](decisions/0137-withdraw-homelab-luci.md)。
+浏览：[archive/docs-20261231-homelab](https://github.com/WenliangCao/owrt-rs/tree/archive/docs-20261231-homelab)。
+
+| 原位置 | 文件数 | 内容 |
+|---|---:|---|
+| `docs/reviews/homelab/` | 28 | 逐页移植的验收记录和界面账本 |
+| `docs/decisions/` | 21 | 决策 0114–0134 |
+| `tools/luci-homelab/` | 9 | 界面的虚拟机、路由和截图检查工具 |
+
 ## 2026-12-12，标签 `archive/docs-20261212`
 
 | 原位置 | 文件数 | 内容 |
