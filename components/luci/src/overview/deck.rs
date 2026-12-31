@@ -5,6 +5,7 @@
 //! read directly, and only for a session that may already read `system info`.
 
 mod events;
+pub(crate) mod history;
 mod kernel;
 mod latency;
 mod octets;
@@ -307,21 +308,32 @@ fn snapshot(bus: &mut impl Call, s: &Session, board: &Json, complete: bool) -> J
             (name.to_owned(), device(net.device(name), counted))
         })
         .collect();
-    let mut out: Vec<(String, Json)> = [
-        ("time", copy(&info, "localtime")),
-        ("uptime", copy(&info, "uptime")),
-        ("load", copy(&info, "load")),
-        ("memory", copy(&info, "memory")),
-        ("root", copy(&info, "root")),
-        ("tmp", copy(&info, "tmp")),
-        ("devices", Json::Object(devices)),
-        ("stations", stations(bus, s, radios)),
-    ]
-    .map(|(key, value)| (key.to_owned(), value))
-    .into();
+    let devices = Json::Object(devices);
+    let mut out = Vec::new();
     if s.permits(bus, "system", "info") {
         out.extend(kernel::read());
+        if let Some(at) = kernel::uptime_ms() {
+            out.push(("at".into(), Json::Int(at)));
+            if s.permits(bus, "network.interface", "dump")
+                && let Some(window) = history::read(&devices, at, complete)
+            {
+                out.push(("wan_history".into(), window));
+            }
+        }
     }
+    out.extend(
+        [
+            ("time", copy(&info, "localtime")),
+            ("uptime", copy(&info, "uptime")),
+            ("load", copy(&info, "load")),
+            ("memory", copy(&info, "memory")),
+            ("root", copy(&info, "root")),
+            ("tmp", copy(&info, "tmp")),
+            ("devices", devices),
+            ("stations", stations(bus, s, radios)),
+        ]
+        .map(|(key, value)| (key.to_owned(), value)),
+    );
     if complete {
         out.extend(full(bus, s, board, &net, traffic::collect(&net, &macs)));
     }

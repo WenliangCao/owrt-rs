@@ -99,6 +99,10 @@ fi
   ip addr add 10.0.2.15/24 dev "$eth" 2>/dev/null || true
 }
 
+# This guest replaces rcS. Start the staged sampler just as rcS would.
+if [ -x /etc/rc.d/S99luci-wan-history ]; then
+  /etc/rc.d/S99luci-wan-history boot
+fi
 /usr/sbin/uhttpd -f -p 0.0.0.0:8080 -h /www -x /cgi-bin -u /ubus \
   >/tmp/log/uhttpd.log 2>&1 &
 wait_for wget -q -O /dev/null http://127.0.0.1:8080/

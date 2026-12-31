@@ -96,6 +96,16 @@ fn sensors() -> (Json, Option<i64>) {
     (Json::Object(out), power)
 }
 
+pub(super) fn uptime_ms() -> Option<i64> {
+    let uptime = text("/proc/uptime")?;
+    let seconds = uptime
+        .split_ascii_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()?;
+    Some((seconds * 1000.).round() as i64)
+}
+
 pub(super) fn read() -> Vec<(String, Json)> {
     let mut out = Vec::new();
     if let Some(stat) = text("/proc/stat") {
@@ -105,12 +115,6 @@ pub(super) fn read() -> Vec<(String, Json)> {
     out.push(("sensors".into(), temperatures));
     if let Some(value) = power {
         out.push(("power_uw".into(), Json::Int(value)));
-    }
-    // Hundredths of a second, so two snapshots give an exact interval.
-    if let Some(at) =
-        text("/proc/uptime").and_then(|s| s.split_ascii_whitespace().next()?.parse::<f64>().ok())
-    {
-        out.push(("at".into(), Json::Int((at * 1000.) as i64)));
     }
     let path = "/proc/sys/net/netfilter/nf_conntrack_";
     if let (Some(count), Some(max)) = (number(format!("{path}count")), number(format!("{path}max")))

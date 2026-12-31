@@ -314,7 +314,15 @@ impl App {
                 chart_span(&chart),
                 chart.client_width(),
             );
-            paths.set_inner_html(&plot.paths(chart.has_attribute("data-reverse")));
+            let shift = plot.advance(&self.plot.borrow(), chart_span(&chart));
+            let bars = plot.paths(chart.has_attribute("data-reverse"));
+            if shift > 0. && key == "wan" {
+                paths.set_inner_html(&format!(
+                    r#"<g class="dk-roll" style="--advance:{shift:.3}%">{bars}</g>"#
+                ));
+            } else {
+                paths.set_inner_html(&bars);
+            }
             *self.plot.borrow_mut() = plot;
         }
         self.reading()

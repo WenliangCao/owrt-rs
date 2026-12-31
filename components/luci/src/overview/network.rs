@@ -16,6 +16,20 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    // The boot service needs only the default routes and link metadata.
+    // Session-specific UCI configuration is never part of the sampler.
+    pub(super) fn for_history(bus: &mut impl Call) -> Option<Self> {
+        Some(Self {
+            config: Json::Null,
+            interfaces: bus
+                .call("network.interface", "dump", crate::bus::object([]))
+                .ok()?,
+            devices: bus
+                .call("luci-rpc", "getNetworkDevices", crate::bus::object([]))
+                .ok()?,
+        })
+    }
+
     pub fn read(bus: &mut impl Call, s: &Session) -> Self {
         Self {
             config: config(bus, s, "network"),

@@ -1,5 +1,4 @@
-//! What the router last reported and the short history the browser built from
-//! it. Rates come from two byte counters and the router's own clock, never
+//! Router history and live samples. Rates come from byte counters and the router's own clock, never
 //! from the arrival time of a reply. Nothing here touches the DOM.
 
 use super::kind::Kind;
@@ -8,7 +7,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// Ten minutes per device, and fourteen minutes on the overview.
 const KEEP: usize = 200;
-const WAN_SAMPLES: usize = 281;
+pub(super) const WAN_WINDOW: f64 = 840.;
+const WAN_SAMPLES: usize = 841; // At most one accepted router sample per second.
 /// Seconds after which two counters no longer describe the current rate.
 pub(super) const GAP: f64 = 30.;
 
@@ -224,6 +224,9 @@ pub struct Board {
     counters: BTreeMap<String, Reading>,
     ticks: Vec<(f64, f64)>,
     pub usage: super::wan::Usage,
+    // A router window has its own clock and daily accounting. Never add
+    // overlapping page samples to it.
+    router_total: Option<(f64, bool)>,
     pub latency: Vec<(String, Option<f64>)>,
     pub history: Option<Json>,
     pub scans: BTreeMap<String, Json>,
@@ -267,7 +270,86 @@ impl Board {
     }
     pub fn rate(&self, key: &str) -> Option<Point> {
         let last = self.series(key)?.last();
-        (Some(last.at) == measured_at(self.live())).then_some(last)
+        (Some(last.at) == measured_at(self.live()) || key == "wan" && self.router_total.is_some())
+            .then_some(last)
+    }
+
+    pub fn traffic_total(&self) -> Option<(f64, bool)> {
+        self.router_total.or_else(|| self.usage.total())
+    }
+
+    /// Full snapshots cover reloads and resuming hidden tabs. Small polls
+    /// overlap to bridge request jitter without appending any sample twice.
+    fn restore_wan(&mut self, data: &Json, names: &[String], at: f64, full: bool) -> bool {
+        let Some(window) = data.get("wan_history") else {
+            return false;
+        };
+        let (Some(bytes), Some(covered), Some(end)) = (
+            num(window, "bytes"),
+            num(window, "covered"),
+            num(window, "at"),
+        ) else {
+            return false;
+        };
+        let device = text(window, "device");
+        let source = text(window, "source");
+        let row = data
+            .get("devices")
+            .map(|d| list(d, device))
+            .unwrap_or_default();
+        let end = end / 1000.;
+        if text(self.base(), "scope") != "wan"
+            || names != [device]
+            || device.is_empty()
+            || !matches!(source, "mac" | "stack")
+            || row.get(9).and_then(Json::as_str) != Some(source)
+            || !(0.0..=4.).contains(&(at - end))
+            || bytes < 0.
+            || covered < 0.
+        {
+            return false;
+        }
+        let mut points = Vec::new();
+        let mut last = end - WAN_WINDOW - 1.;
+        for sample in list(window, "points") {
+            let Some(values) = sample.as_array() else {
+                return false;
+            };
+            let (Some(ms), Some(down), Some(up)) = (
+                number(values.first()),
+                number(values.get(1)),
+                number(values.get(2)),
+            ) else {
+                return false;
+            };
+            let at = ms / 1000.;
+            if at <= last || at < end - WAN_WINDOW || at > end || down < 0. || up < 0. {
+                return false;
+            }
+            points.push(Point { at, down, up });
+            last = at;
+        }
+        if last != end {
+            return false;
+        }
+        let series = self.series.entry("wan".into()).or_default();
+        // The partial reply also replaces any browser-only readings taken
+        // during a short outage. A full reply is always authoritative.
+        if full {
+            series.0.clear();
+        } else if let Some(first) = points.first() {
+            while series.0.back().is_some_and(|p| p.at >= first.at) {
+                series.0.pop_back();
+            }
+        }
+        while series.0.front().is_some_and(|p| p.at < end - WAN_WINDOW) {
+            series.0.pop_front();
+        }
+        for point in points {
+            series.push_bounded(point, WAN_SAMPLES);
+        }
+        self.router_total = Some((bytes, covered >= 86_340_000.));
+        true
     }
 
     /// A sum of local switch ports is useful on the overview, but cannot
@@ -346,7 +428,11 @@ impl Board {
                 uplink.up += point.up;
             }
         }
-        if !changed && counted > 0 && counted == names.len() {
+        let restored = self.restore_wan(&data, &names, at, full);
+        if !restored && self.router_total.take().is_some() {
+            self.usage.clear();
+        }
+        if !restored && !changed && counted > 0 && counted == names.len() {
             self.series
                 .entry("wan".into())
                 .or_default()
@@ -757,6 +843,51 @@ pub mod tests {
         assert_eq!(board.rate("wan"), None);
         board.ingest(sample(1000, 10, "stack"));
         assert!(board.series("wan").is_none());
+    }
+
+    #[test]
+    fn router_history_survives_reload_and_overlapping_polls_without_double_counting() {
+        let snapshot = |first: i64, last: i64, full: bool| {
+            let base = if full {
+                r#""hosts":[],"scope":"wan","uplink":["wan"],"#
+            } else {
+                ""
+            };
+            let end = last * 2000;
+            let points = (first..=last)
+                .map(|i| format!("[{},100,50]", i * 2000))
+                .collect::<Vec<_>>()
+                .join(",");
+            parse(&format!(r#"{{{base}"at":{},"devices":{{"wan":[1,2,0,0,0,0,true,1000,"full","mac"]}},"wan_history":{{"source":"mac","device":"wan","at":{end},"bytes":900,"covered":86400000,"points":[{points}]}}}}"#,end+600)).unwrap()
+        };
+        let mut board = Board::default();
+        board.ingest(snapshot(1, 421, true));
+        assert_eq!(board.internet_rate().unwrap().up, 50.);
+        for _ in 0..2 {
+            board.ingest(snapshot(418, 423, false));
+            let series = board.series("wan").unwrap();
+            assert_eq!(series.points().len(), 421);
+            assert_eq!(series.points().next().unwrap().at, 6.);
+            assert_eq!(board.traffic_total(), Some((900., true)));
+        }
+        let mut reloaded = Board::default();
+        reloaded.ingest(snapshot(3, 423, true));
+        assert!(
+            board
+                .series("wan")
+                .unwrap()
+                .points()
+                .eq(reloaded.series("wan").unwrap().points())
+        );
+        let mismatched = parse(
+            &snapshot(3, 423, true)
+                .to_compact()
+                .replace(r#""source":"mac""#, r#""source":"stack""#),
+        )
+        .unwrap();
+        let mut cold = Board::default();
+        cold.ingest(mismatched);
+        assert!(cold.internet_rate().is_none());
     }
 
     #[test]

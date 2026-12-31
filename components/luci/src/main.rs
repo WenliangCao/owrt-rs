@@ -526,6 +526,9 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
 fn main() -> io::Result<ExitCode> {
     let mut args = std::env::args_os();
     let name = args.next().unwrap_or_default();
+    if name == overview::deck::history::ENTRY {
+        return overview::deck::history::run();
+    }
     if name == direct::WRAPPER {
         logs::run_wrapper()?;
         return Ok(ExitCode::SUCCESS);

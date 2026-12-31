@@ -238,7 +238,7 @@ fn rates(point: Option<Point>) -> String {
 }
 
 fn usage(scene: &Scene<'_>) -> (&'static str, String) {
-    let Some((bytes, complete)) = scene.board.usage.total() else {
+    let Some((bytes, complete)) = scene.board.traffic_total() else {
         return (scene.t("Sampled traffic", "采样流量"), NONE.to_owned());
     };
     let title = if complete {
@@ -342,8 +342,10 @@ fn traffic(scene: &Scene<'_>) -> String {
     let now = board.rate("wan");
     let series = board.series("wan");
     let span = series
-        .and_then(|s| Some((s.last().at - s.points().next()?.at).clamp(60., 840.)))
-        .unwrap_or(60.);
+        .and_then(|s| {
+            Some((s.last().at - s.points().next()?.at).clamp(2., super::state::WAN_WINDOW))
+        })
+        .unwrap_or(2.);
     let points = series.map(|s| draw::window(s, span)).unwrap_or_default();
     let (label, total) = usage(scene);
     let mut out = format!(
@@ -352,7 +354,7 @@ fn traffic(scene: &Scene<'_>) -> String {
     );
     if let (Some(last), Some(first)) = (now, points.first()) {
         let peak = draw::peak(&points);
-        let age = (last.at - first.at).max(3.);
+        let age = (last.at - first.at).max(2.);
         let duration = if scene.zh && age >= 60. {
             format!("{:.0} 分钟", age / 60.)
         } else {

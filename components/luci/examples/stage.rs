@@ -82,6 +82,8 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
     fs::set_permissions(output, fs::Permissions::from_mode(0o700))?;
     for dir in [
         "etc",
+        "etc/init.d",
+        "etc/rc.d",
         "etc/uci-defaults",
         "www",
         "www/cgi-bin",
@@ -98,8 +100,22 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
     fs::write(&cgi, elf)?;
     fs::set_permissions(&cgi, fs::Permissions::from_mode(0o755))?;
     let helpers = output.join("usr/libexec");
-    for name in ["syslog-wrapper", "package-manager-call", "luci-peeraddr"] {
+    for name in [
+        "syslog-wrapper",
+        "package-manager-call",
+        "luci-peeraddr",
+        "luci-wan-history",
+    ] {
         fs::hard_link(&cgi, helpers.join(name))?;
+    }
+    let service = output.join("etc/init.d/luci-wan-history");
+    fs::write(&service, include_bytes!("luci-wan-history.init"))?;
+    fs::set_permissions(service, fs::Permissions::from_mode(0o755))?;
+    for link in ["S99luci-wan-history", "K10luci-wan-history"] {
+        std::os::unix::fs::symlink(
+            "../init.d/luci-wan-history",
+            output.join("etc/rc.d").join(link),
+        )?;
     }
     for (name, entry) in [
         ("30_luci-theme-bootstrap", "luci-bootstrap-default"),
@@ -174,7 +190,15 @@ mod tests {
         }
         let entry = "www/cgi-bin/luci";
         assert_eq!(mode(entry)?, 0o755);
-        assert_eq!(fs::metadata(output.join(entry))?.nlink(), 6);
+        assert_eq!(fs::metadata(output.join(entry))?.nlink(), 7);
+        assert_eq!(mode("usr/libexec/luci-wan-history")?, 0o755);
+        assert_eq!(mode("etc/init.d/luci-wan-history")?, 0o755);
+        for link in ["S99luci-wan-history", "K10luci-wan-history"] {
+            assert_eq!(
+                fs::read(output.join("etc/rc.d").join(link))?,
+                include_bytes!("luci-wan-history.init")
+            );
+        }
         let defaults = "etc/uci-defaults/30_luci-theme-bootstrap";
         assert_eq!(mode(defaults)?, 0o755);
         assert_eq!(

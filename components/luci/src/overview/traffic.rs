@@ -1,6 +1,4 @@
-//! Byte counters already present in the overview's network snapshot. Rates are
-//! computed in the browser from consecutive snapshots; no counters are stored
-//! or invented on the router.
+//! Select the same counters for the overview and the single-WAN history service.
 
 use super::{Json, Network, field, natural, num, rows, strings};
 use std::collections::BTreeMap;

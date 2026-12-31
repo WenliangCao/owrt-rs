@@ -163,6 +163,7 @@ pub struct Reading {
 pub struct RatePlot {
     columns: Vec<Option<Reading>>,
     stroke: usize,
+    end: f64,
 }
 
 impl RatePlot {
@@ -176,11 +177,25 @@ impl RatePlot {
         // window fills, widen each stroke without inventing extra samples.
         let width = width.max(1) as usize;
         let capacity = (width + 1) / 3;
-        let samples = (span * 1000. / f64::from(super::LIVE)).round() as usize + 1;
+        let points: Vec<_> = points.filter(|p| end - p.at <= span).collect();
+        // Router samples arrive every two seconds. Page-only counters have
+        // a different cadence, so infer it from actual consecutive samples.
+        let mut gaps: Vec<_> = points
+            .windows(2)
+            .map(|pair| pair[1].at - pair[0].at)
+            .collect();
+        gaps.sort_unstable_by(f64::total_cmp);
+        let period = gaps
+            .get(gaps.len() / 2)
+            .copied()
+            .unwrap_or(f64::from(super::LIVE) / 1000.)
+            .round()
+            .clamp(1., 3.);
+        let samples = (span / period).round() as usize + 1;
         let count = capacity.min(samples).max(1);
         let stroke = (width * 2 / (3 * count)).clamp(2, 16);
         let mut columns = vec![None; count];
-        for &point in points.filter(|p| end - p.at <= span) {
+        for &point in points {
             let position = (1. - (end - point.at) / span).clamp(0., 1.);
             let index = (position * (count - 1) as f64).round() as usize;
             let entry = columns[index].get_or_insert(Reading {
@@ -192,7 +207,22 @@ impl RatePlot {
             entry.point.down = entry.point.down.max(point.down);
             entry.point.at = point.at;
         }
-        Self { columns, stroke }
+        Self {
+            columns,
+            stroke,
+            end,
+        }
+    }
+
+    pub fn advance(&self, previous: &Self, span: f64) -> f64 {
+        let seconds = self.end - previous.end;
+        if previous.columns.len() != self.columns.len()
+            || !(0.0..=6.).contains(&seconds)
+            || span < 60.
+        {
+            return 0.;
+        }
+        100. * seconds / span
     }
 
     pub fn reading(&self, ratio: f64) -> Option<Reading> {
