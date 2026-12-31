@@ -3,7 +3,7 @@
 use super::draw;
 use super::state::{Band, Board, Client, Presence, Radio};
 use crate::html::escape;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
@@ -37,8 +37,7 @@ pub struct Ui {
     pub show_offline: bool,
     pub active_only: bool,
     pub by_kind: bool,
-    pub folded: BTreeSet<String>,
-    pub unfolded: BTreeSet<String>,
+    pub expanded: BTreeMap<String, bool>,
     pub day: String,
     pub events: String,
     pub device: String,
@@ -65,9 +64,8 @@ impl Default for Ui {
             show_online: true,
             show_offline: false,
             active_only: false,
-            by_kind: false,
-            folded: BTreeSet::new(),
-            unfolded: BTreeSet::new(),
+            by_kind: true,
+            expanded: BTreeMap::new(),
             day: String::new(),
             events: "all".into(),
             device: String::new(),

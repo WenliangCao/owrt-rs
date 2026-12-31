@@ -2,19 +2,15 @@
 //! station list, a bridge entry on a port, or the default route. Positions are
 //! computed here; the moving particles are drawn from the same edges.
 
-use super::draw;
 use super::state::{Band, Client, Point, text};
 use super::view::{NONE, Scene, Ui, address, or_none, strings_of};
+use super::{draw, kind::Kind};
 use crate::html::escape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 const COLUMNS: [f64; 4] = [70., 330., 610., 900.];
-/// On a phone the internet sits above the router, so the tree fits the width.
-const NARROW: [f64; 4] = [58., 58., 190., 326.];
-/// How far above.
-const ABOVE: f64 = 120.;
-const ROW: f64 = 92.;
+const ROW: f64 = 100.;
 /// More devices than this start folded into their groups.
 const CROWD: usize = 14;
 
@@ -30,22 +26,24 @@ pub struct Edge {
 
 pub struct Group<'a> {
     pub key: String,
-    pub title: String,
-    pub band: Option<Band>,
-    pub clients: Vec<&'a Client>,
-    pub open: bool,
+    title: String,
+    badge: &'static str,
+    clients: Vec<&'a Client>,
+    open: bool,
 }
 
-pub struct Layout<'a> {
+/// The desktop tree and the short WAN link on a phone share the same canvas.
+pub struct Diagram {
     pub width: f64,
     pub height: f64,
-    pub groups: Vec<(Group<'a>, f64)>,
-    pub leaves: Vec<(&'a Client, f64)>,
     pub edges: Vec<Edge>,
-    pub columns: [f64; 4],
-    pub middle: f64,
-    /// Height of the internet, which is not beside the router on a phone.
-    pub sky: f64,
+}
+
+struct Layout<'a> {
+    diagram: Diagram,
+    groups: Vec<(Group<'a>, f64)>,
+    leaves: Vec<(&'a Client, f64)>,
+    middle: f64,
 }
 
 fn sum<'a>(clients: impl IntoIterator<Item = &'a &'a Client>) -> Point {
@@ -72,7 +70,59 @@ fn visible(ui: &Ui, client: &Client) -> bool {
     }
 }
 
-pub fn groups<'a>(scene: &'a Scene<'_>) -> Vec<Group<'a>> {
+/// The type view keeps direct Ethernet separate. The link view also tells
+/// apart physical jacks and multiple access points on the same band.
+fn bucket(scene: &Scene<'_>, client: &Client) -> (u8, String, String, &'static str) {
+    let fixed =
+        |rank, key: &'static str, en, zh| (rank, key.to_owned(), scene.t(en, zh).to_owned(), key);
+    if !client.online() {
+        return fixed(9, "offline", "Offline", "离线");
+    }
+    if scene.ui.by_kind {
+        if client.band == Band::Wired {
+            return fixed(1, "wired", "Wired (ETH)", "有线直连 (ETH)");
+        }
+        return match client.kind {
+            Kind::Phone
+            | Kind::Tablet
+            | Kind::Laptop
+            | Kind::Desktop
+            | Kind::Watch
+            | Kind::Reader => fixed(2, "personal", "Personal devices", "个人终端"),
+            Kind::Television | Kind::Console | Kind::Speaker => {
+                fixed(3, "media", "TV and audio", "影音与音箱")
+            }
+            Kind::Camera | Kind::Light | Kind::Appliance => {
+                fixed(4, "smart", "Smart home", "智能家居 IoT")
+            }
+            _ => fixed(5, "other", "Other devices", "其他设备"),
+        };
+    }
+    if client.band == Band::Wired {
+        return (
+            1,
+            format!("port-{}", client.via),
+            format!("{} {}", scene.t("Port", "网口"), client.via.to_uppercase()),
+            "wired",
+        );
+    }
+    let (rank, badge) = match client.band {
+        Band::Six => (2, "six"),
+        Band::Five => (3, "five"),
+        Band::Two => (4, "two"),
+        _ => (5, "wifi"),
+    };
+    let band = client.band.name();
+    let title = match client.ssid.as_str() {
+        "" if client.band == Band::Unknown => client.via.clone(),
+        "" => format!("Wi-Fi {band}"),
+        ssid if client.band == Band::Unknown || ssid.ends_with(band) => ssid.to_owned(),
+        ssid => format!("{ssid} ({band})"),
+    };
+    (rank, format!("air-{}", client.via), title, badge)
+}
+
+pub fn groups<'a>(scene: &Scene<'a>) -> Vec<Group<'a>> {
     let ui = scene.ui;
     let query = ui.map_query.trim().to_lowercase();
     let mut map: BTreeMap<(u8, String), Group<'a>> = BTreeMap::new();
@@ -84,45 +134,12 @@ pub fn groups<'a>(scene: &'a Scene<'_>) -> Vec<Group<'a>> {
         {
             continue;
         }
-        let (rank, key, title, band) = if !client.online() {
-            (
-                9,
-                "offline".to_owned(),
-                scene.t("Offline", "离线").to_owned(),
-                None,
-            )
-        } else if scene.ui.by_kind {
-            (
-                client.kind as u8 + 20,
-                format!("kind-{}", client.kind as u8),
-                scene.kind(client).to_owned(),
-                None,
-            )
-        } else {
-            match client.band {
-                Band::Wired => (
-                    1,
-                    format!("port-{}", client.via),
-                    format!("{} {}", scene.t("Port", "网口"), client.via.to_uppercase()),
-                    Some(Band::Wired),
-                ),
-                band => (
-                    match band {
-                        Band::Six => 2,
-                        Band::Five => 3,
-                        _ => 4,
-                    },
-                    format!("air-{}", client.via),
-                    format!("Wi-Fi {}", band.name()),
-                    Some(band),
-                ),
-            }
-        };
+        let (rank, key, title, badge) = bucket(scene, client);
         map.entry((rank, key.clone()))
             .or_insert_with(|| Group {
                 key,
                 title,
-                band,
+                badge,
                 clients: Vec::new(),
                 open: true,
             })
@@ -131,29 +148,40 @@ pub fn groups<'a>(scene: &'a Scene<'_>) -> Vec<Group<'a>> {
     }
     let total: usize = map.values().map(|g| g.clients.len()).sum();
     let mut all: Vec<_> = map.into_values().collect();
+    let reveal = !query.is_empty() || ui.scope.is_some() || ui.active_only || !ui.show_online;
     for group in &mut all {
-        group.open = if total > CROWD {
-            ui.unfolded.contains(&group.key)
-        } else {
-            !ui.folded.contains(&group.key)
-        };
-        // A stable order: live rates must not shuffle the tree every poll.
-        group.clients.sort_by(|a, b| {
-            a.name
-                .is_empty()
-                .cmp(&b.name.is_empty())
-                .then_with(|| a.mac.cmp(&b.mac))
-        });
+        group.open = ui
+            .expanded
+            .get(&group.key)
+            .copied()
+            .unwrap_or(reveal || (!ui.narrow && total <= CROWD));
+        group
+            .clients
+            .sort_by_key(|c| (super::clients::numeric(&c.ip), &c.mac));
     }
     all
 }
 
-pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
+fn internet(scene: &Scene<'_>, from: (f64, f64), to: (f64, f64)) -> Edge {
+    let rate = scene.board.internet_rate().unwrap_or_default();
+    Edge {
+        from,
+        to,
+        down: rate.down,
+        up: rate.up,
+        live: scene
+            .board
+            .uplink()
+            .is_some_and(|row| row.get("up") == Some(&crate::json::Json::Bool(true))),
+    }
+}
+
+fn layout<'a>(scene: &Scene<'a>) -> Layout<'a> {
     let groups = groups(scene);
-    let (columns, margin) = if scene.ui.narrow {
-        (NARROW, 64.)
+    let width = if groups.iter().any(|g| g.open) {
+        COLUMNS[3] + 100.
     } else {
-        (COLUMNS, 130.)
+        COLUMNS[2] + 115.
     };
     let mut y = ROW / 2. + 10.;
     let mut placed = Vec::new();
@@ -174,8 +202,8 @@ pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
         for (client, leaf) in &leaves[start..] {
             let rate = client.rate.unwrap_or_default();
             branches.push(Edge {
-                from: (columns[2], middle),
-                to: (columns[3], *leaf),
+                from: (COLUMNS[2], middle),
+                to: (COLUMNS[3], *leaf),
                 down: rate.down,
                 up: rate.up,
                 live: client.online(),
@@ -184,37 +212,17 @@ pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
         placed.push((group, middle));
         y += 18.;
     }
-    let height = if scene.ui.narrow {
-        y.max(264.)
-    } else {
-        y.max(180.)
-    };
+    let height = y.max(180.);
     let middle = match (placed.first(), placed.last()) {
         (Some((_, a)), Some((_, b))) => (a + b) / 2.,
         _ => height / 2.,
     };
-    let (middle, sky) = if scene.ui.narrow {
-        let middle = middle.max(ABOVE + 40.);
-        (middle, middle - ABOVE)
-    } else {
-        (middle, middle)
-    };
-    let wan = scene.board.internet_rate().unwrap_or_default();
-    let mut edges = vec![Edge {
-        from: (columns[0], sky),
-        to: (columns[1], middle),
-        down: wan.down,
-        up: wan.up,
-        live: scene
-            .board
-            .uplink()
-            .is_some_and(|row| row.get("up") == Some(&crate::json::Json::Bool(true))),
-    }];
+    let mut edges = vec![internet(scene, (COLUMNS[0], middle), (COLUMNS[1], middle))];
     for (group, at) in &placed {
         let rate = sum(&group.clients);
         edges.push(Edge {
-            from: (columns[1], middle),
-            to: (columns[2], *at),
+            from: (COLUMNS[1], middle),
+            to: (COLUMNS[2], *at),
             down: rate.down,
             up: rate.up,
             live: group.key != "offline",
@@ -222,14 +230,14 @@ pub fn layout<'a>(scene: &'a Scene<'_>) -> Layout<'a> {
     }
     edges.extend(branches);
     Layout {
-        width: columns[3] + margin,
-        height,
+        diagram: Diagram {
+            width,
+            height,
+            edges,
+        },
         groups: placed,
         leaves,
-        edges,
-        columns,
         middle,
-        sky,
     }
 }
 
@@ -355,69 +363,228 @@ fn sidebar(scene: &Scene<'_>) -> String {
     out
 }
 
-pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
+const GLOBE: &str = r#"<span class="dk-globe"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 1 0-13 0M1.5 8h13M8 1.5c-4 3-4 10 0 13 4-3 4-10 0-13"/></svg></span>"#;
+
+fn external_address(scene: &Scene<'_>) -> String {
+    let Some(wan) = scene
+        .board
+        .uplink()
+        .filter(|w| w.get("up") == Some(&crate::json::Json::Bool(true)))
+    else {
+        return scene.t("Offline", "未连接").to_owned();
+    };
+    strings_of(wan, "ip4")
+        .or_else(|| strings_of(wan, "ip6"))
+        .map_or_else(|| NONE.to_owned(), |ip| escape(address(ip)))
+}
+
+fn router(scene: &Scene<'_>) -> String {
+    let base = scene.board.base();
+    if super::model::supported(base) {
+        super::model::Lamp::read(base).icon()
+    } else {
+        Kind::Router.art()
+    }
+}
+
+fn badge(kind: &str) -> String {
+    let path = match kind {
+        "wired" => "M3 2h6v5H8v2H4V7H3zM5 4v1m2-1v1M6 9v1q0 4 4 4h3",
+        "personal" => "M3 3h10v8H3zM1 13h14",
+        "media" => "M2 5h12v8H2zM5 2l3 3 3-3M5 9h2m2 0h2",
+        "smart" => "M1 8l7-6 7 6M3 7v7h4v-4h2v4h4V7",
+        "other" => "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z",
+        "offline" => "M2 2l12 12M4 6a5 5 0 0 0 7 7M8 1v5m3-1a5 5 0 0 1 2 5",
+        _ => "M1 6q7-7 14 0M3.5 8.5q4.5-4.5 9 0M6 11q2-2 4 0M8 13.5h.1",
+    };
+    format!(
+        r#"<span class="dk-group-icon {kind}"><svg class="dk-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="{path}"/></svg></span>"#
+    )
+}
+
+fn group_control(group: &Group<'_>) -> String {
+    let action = if group.open { "fold" } else { "unfold" };
+    format!(
+        r#"data-act="{action}:{}" aria-expanded="{}""#,
+        escape(&group.key),
+        group.open
+    )
+}
+
+fn group_rate(scene: &Scene<'_>, group: &Group<'_>) -> String {
+    let rate = sum(&group.clients);
+    let counted = group.clients.iter().any(|c| c.rate.is_some());
+    scene.flow(counted.then_some(rate.up), counted.then_some(rate.down))
+}
+
+fn client_rate(scene: &Scene<'_>, client: &Client) -> String {
+    if client.online() {
+        scene.flow(client.rate.map(|r| r.up), client.rate.map(|r| r.down))
+    } else {
+        String::new()
+    }
+}
+
+fn subtitle(client: &Client) -> String {
+    let link = if !client.online() {
+        String::new()
+    } else if client.band == Band::Wired {
+        client.via.to_uppercase()
+    } else {
+        client.band.name().to_owned()
+    };
+    let extra = client
+        .signal
+        .map(|dbm| format!("{dbm} dBm"))
+        .unwrap_or_default();
+    [client.ip.as_str(), &link, &extra]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .map(escape)
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn streams(diagram: &Diagram) -> String {
     let mut out = format!(
-        r#"<div class="dk dk-topology">{}<div class="dk-map" data-map="{}"><div class="dk-world" data-world style="width:{:.0}px;height:{:.0}px"><svg class="dk-pipes" width="{:.0}" height="{:.0}" aria-hidden="true">"#,
-        sidebar(scene),
-        if scene.ui.narrow { "whole" } else { "free" },
-        layout.width,
-        layout.height,
-        layout.width,
-        layout.height,
+        r#"<svg class="dk-pipes" width="{:.0}" height="{:.0}" aria-hidden="true">"#,
+        diagram.width, diagram.height
     );
-    for edge in &layout.edges {
+    for edge in &diagram.edges {
         out.push_str(&pipe(edge));
     }
     out.push_str(r#"</svg><canvas class="dk-water" data-water data-keep></canvas>"#);
-    let base = scene.board.base();
-    let wan = scene
-        .board
-        .uplink()
-        .filter(|w| w.get("up") == Some(&crate::json::Json::Bool(true)));
-    let _ = write!(
-        out,
-        r#"<div class="dk-node net" style="left:{}px;top:{}px"><span class="dk-globe"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 1 0-13 0M1.5 8h13M8 1.5c-4 3-4 10 0 13 4-3 4-10 0-13"/></svg></span><b>{}</b><small>{}</small></div>"#,
-        layout.columns[0],
-        layout.sky,
-        scene.t("Internet", "互联网"),
-        wan.and_then(|w| strings_of(w, "ip4").or_else(|| strings_of(w, "ip6")))
-            .map_or(scene.t("offline", "未连接").to_owned(), |a| escape(
-                address(a)
-            )),
-    );
+    out
+}
+
+/// Narrow displays keep the animated WAN link, then list each branch with
+/// its own expand button. Opening a branch never scales down the other text.
+fn phone(scene: &Scene<'_>) -> (String, Diagram) {
+    let wan = internet(scene, (16., 0.), (16., 36.));
+    let status = if wan.live {
+        scene.t("Online", "在线")
+    } else {
+        scene.t("Offline", "未连接")
+    };
+    let color = if wan.live { "good" } else { "" };
+    let address = if wan.live {
+        external_address(scene)
+    } else {
+        String::new()
+    };
+    let diagram = Diagram {
+        width: 32.,
+        height: 36.,
+        edges: vec![wan],
+    };
     let rate = scene.board.internet_rate();
-    let _ = write!(
-        out,
-        r#"<button type="button" class="dk-node hub" data-act="view:hardware" style="left:{}px;top:{}px">{}<b>{}</b><small class="dk-flow">{}</small></button>"#,
-        layout.columns[1],
-        layout.middle,
-        if super::model::supported(base) {
-            super::model::Lamp::read(base).icon()
+    let ports = scene.board.ports();
+    let mut summary = format!("{} {}", scene.online().count(), scene.t("online", "台在线"));
+    if !ports.is_empty() {
+        let _ = write!(
+            summary,
+            " · {}/{} {}",
+            ports.iter().filter(|p| p.up()).count(),
+            ports.len(),
+            scene.t("ports", "网口")
+        );
+    }
+    let mut out = format!(
+        r#"<div class="dk dk-topology">{}<div class="dk-tree"><div class="dk-provider">{GLOBE}<span><b>{}</b><small>{address}</small></span><span class="dk-q {color}"><i class="dk-dot {color}"></i>{status}</span></div><div class="dk-uplink" data-map="whole">{}</div><button type="button" class="dk-gateway" data-act="view:hardware">{}<span><b>{}</b><small>{summary}</small></span><span class="dk-flow">{}</span></button>"#,
+        sidebar(scene),
+        scene.t("Internet", "互联网"),
+        streams(&diagram),
+        router(scene),
+        escape(text(scene.board.base(), "host")),
+        scene.flow(rate.map(|p| p.up), rate.map(|p| p.down)),
+    );
+    let groups = groups(scene);
+    for group in &groups {
+        let _ = write!(
+            out,
+            r#"<section class="dk-branch" data-key="g-{}"><button type="button" class="dk-branch-head" {}>{}<span><b>{}</b><small>{} {}</small></span><span class="dk-flow">{}</span></button>"#,
+            escape(&group.key),
+            group_control(group),
+            badge(group.badge),
+            escape(&group.title),
+            group.clients.len(),
+            scene.t("devices", "台设备"),
+            group_rate(scene, group)
+        );
+        if group.open {
+            for client in &group.clients {
+                let _ = write!(
+                    out,
+                    r#"<button type="button" class="dk-branch-item" data-key="{mac}" data-act="client:{mac}">{}<span><b>{}</b><small>{}</small></span><span class="dk-flow">{}</span></button>"#,
+                    client.kind.art(),
+                    scene.name(client),
+                    subtitle(client),
+                    client_rate(scene, client),
+                    mac = escape(&client.mac)
+                );
+            }
+        }
+        out.push_str("</section>");
+    }
+    if groups.is_empty() {
+        out.push_str(&super::view::empty(
+            scene.t("No matching devices", "没有匹配的终端"),
+        ));
+    } else {
+        let (action, label) = if groups.iter().any(|g| g.open) {
+            ("hide", scene.t("Collapse details", "收起明细").to_owned())
         } else {
-            super::kind::Kind::Router.art()
-        },
-        escape(text(base, "host")),
+            let count: usize = groups.iter().map(|g| g.clients.len()).sum();
+            (
+                "show",
+                format!("{} ({count})", scene.t("Expand all", "展开全部")),
+            )
+        };
+        let _ = write!(
+            out,
+            r#"<div class="dk-tree-foot"><span class="dk-up">↑ {}</span><span class="dk-down">↓ {}</span><button type="button" data-act="map-all:{action}">{label}</button></div>"#,
+            scene.t("Upload", "上行"),
+            scene.t("Download", "下行")
+        );
+    }
+    out.push_str("</div></div>");
+    (out, diagram)
+}
+
+pub fn render(scene: &Scene<'_>) -> (String, Diagram) {
+    if scene.ui.narrow {
+        return phone(scene);
+    }
+    let layout = layout(scene);
+    let rate = scene.board.internet_rate();
+    let mut out = format!(
+        r#"<div class="dk dk-topology">{}<div class="dk-map" data-map="free"><div class="dk-world" data-world style="width:{:.0}px;height:{:.0}px">{}<div class="dk-node net" style="left:{}px;top:{}px">{GLOBE}<b>{}</b><small>{}</small></div><button type="button" class="dk-node hub" data-act="view:hardware" style="left:{}px;top:{}px">{}<b>{}</b><small class="dk-flow">{}</small></button>"#,
+        sidebar(scene),
+        layout.diagram.width,
+        layout.diagram.height,
+        streams(&layout.diagram),
+        COLUMNS[0],
+        layout.middle,
+        scene.t("Internet", "互联网"),
+        external_address(scene),
+        COLUMNS[1],
+        layout.middle,
+        router(scene),
+        escape(text(scene.board.base(), "host")),
         scene.flow(rate.map(|r| r.up), rate.map(|r| r.down)),
     );
     for (group, y) in &layout.groups {
-        let rate = sum(&group.clients);
-        let counted = group.clients.iter().any(|c| c.rate.is_some());
         let _ = write!(
             out,
-            r#"<button type="button" class="dk-node group {}" data-key="g-{key}" data-act="fold:{key}" aria-expanded="{}" style="left:{}px;top:{y:.0}px"><span class="dk-pill"><b>{}</b><i>{}</i><em>{}</em></span><small class="dk-flow">{}</small></button>"#,
-            match group.band {
-                Some(Band::Wired) => "wired",
-                Some(Band::Two) => "two",
-                Some(_) => "five",
-                None => "",
-            },
-            group.open,
-            layout.columns[2],
+            r#"<button type="button" class="dk-node group" data-key="g-{}" {} style="left:{}px;top:{y:.0}px"><span class="dk-pill">{}<b>{}</b><i>{}</i><em>{}</em></span><small class="dk-flow">{}</small></button>"#,
+            escape(&group.key),
+            group_control(group),
+            COLUMNS[2],
+            badge(group.badge),
             escape(&group.title),
             group.clients.len(),
             if group.open { "−" } else { "+" },
-            scene.flow(counted.then_some(rate.up), counted.then_some(rate.down)),
-            key = escape(&group.key),
+            group_rate(scene, group),
         );
     }
     for (client, y) in &layout.leaves {
@@ -425,20 +592,11 @@ pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
             out,
             r#"<button type="button" class="dk-node leaf{}" data-key="{mac}" data-act="client:{mac}" style="left:{}px;top:{y:.0}px">{}<b>{}</b><small>{}</small><small class="dk-flow">{}</small></button>"#,
             if client.online() { "" } else { " off" },
-            layout.columns[3],
+            COLUMNS[3],
             client.kind.art(),
             scene.name(client),
-            match client.signal {
-                Some(signal) if scene.ui.narrow => format!("{signal} dBm"),
-                Some(signal) => format!("{} · {signal} dBm", escape(&client.ip)),
-                None if client.ip.is_empty() => NONE.to_owned(),
-                None => escape(&client.ip),
-            },
-            if client.online() {
-                scene.flow(client.rate.map(|r| r.up), client.rate.map(|r| r.down))
-            } else {
-                String::new()
-            },
+            subtitle(client),
+            client_rate(scene, client),
             mac = escape(&client.mac),
         );
     }
@@ -446,7 +604,7 @@ pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
         let _ = write!(
             out,
             r#"<p class="dk-no-match" style="left:{}px;top:{}px">{}</p>"#,
-            layout.columns[2],
+            COLUMNS[2],
             layout.middle,
             scene.t("No matching devices", "没有匹配的终端")
         );
@@ -468,7 +626,7 @@ pub fn render(scene: &Scene<'_>, layout: &Layout<'_>) -> String {
             draw::rate(r.down).0 + " " + draw::rate(r.down).1
         ))),
     );
-    out
+    (out, layout.diagram)
 }
 
 #[cfg(test)]
@@ -493,18 +651,50 @@ mod tests {
             let layout = layout(&scene);
             let keys: Vec<_> = layout.groups.iter().map(|(g, _)| g.key.as_str()).collect();
             assert_eq!(keys, groups);
-            assert_eq!(layout.edges.len(), edges);
-            let html = render(&scene, &layout);
+            assert_eq!(layout.diagram.edges.len(), edges);
+            let (html, _) = render(&scene);
             assert!(!html.contains("<b>tv"));
         };
         // Internet, two groups, two devices.
+        check(&ui, &["wired", "personal"], 5);
+        ui.by_kind = false;
         check(&ui, &["port-lan2", "air-phy1-ap0"], 5);
-        ui.folded.insert("port-lan2".into());
+        ui.expanded.insert("port-lan2".into(), false);
         check(&ui, &["port-lan2", "air-phy1-ap0"], 4);
         ui.show_offline = true;
         check(&ui, &["port-lan2", "air-phy1-ap0", "offline"], 6);
-        ui.narrow = true;
-        check(&ui, &["port-lan2", "air-phy1-ap0", "offline"], 6);
+    }
+
+    #[test]
+    fn phone_starts_with_the_uplink_and_opens_matching_devices_in_place() {
+        let board = board();
+        let clients = board.clients();
+        let mut ui = Ui {
+            narrow: true,
+            ..Ui::default()
+        };
+        let tree = |ui: &Ui| {
+            render(&Scene {
+                board: &board,
+                clients: &clients,
+                ui,
+                zh: true,
+                events: false,
+                probes: false,
+            })
+        };
+        let (html, diagram) = tree(&ui);
+        assert_eq!(diagram.edges.len(), 1);
+        assert!(diagram.edges[0].live);
+        assert!(html.contains("展开全部 (2)"));
+        assert!(!html.contains("dk-branch-item"));
+        ui.expanded.insert("personal".into(), true);
+        let (html, _) = tree(&ui);
+        assert!(html.contains("iPhone") && html.contains("收起明细"));
+        assert!(!html.contains("192.0.2.9"));
+        ui.map_query = "nas".into();
+        let (html, _) = tree(&ui);
+        assert!(html.contains("192.0.2.9 · LAN2") && !html.contains("iPhone"));
     }
 
     #[test]
@@ -546,7 +736,7 @@ mod tests {
         ui.show_online = false;
         ui.map_query.clear();
         assert_eq!(names(&ui), ["<b>tv"]);
-        ui.folded.insert("offline".into());
+        ui.expanded.insert("offline".into(), false);
         assert!(names(&ui).is_empty());
         assert!(ui.show_offline);
     }

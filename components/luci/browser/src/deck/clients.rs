@@ -35,7 +35,7 @@ pub(super) fn found(scene: &Scene<'_>, client: &Client, query: &str) -> bool {
         .any(|field| field.to_lowercase().contains(query))
 }
 
-fn numeric(ip: &str) -> u32 {
+pub(super) fn numeric(ip: &str) -> u32 {
     ip.parse::<std::net::Ipv4Addr>().map_or(u32::MAX, u32::from)
 }
 

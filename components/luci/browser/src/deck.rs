@@ -50,7 +50,7 @@ struct Camera {
 }
 
 impl Camera {
-    /// Centre a world in a frame without enlarging it.
+    /// Fit the tree in the frame with a small margin on each side.
     fn fit(world: (f64, f64), frame: (f64, f64)) -> Self {
         let k = ((frame.0 - 40.) / world.0)
             .min((frame.1 - 40.) / world.1)
@@ -264,8 +264,7 @@ impl App {
             "clients" => clients::render(&scene),
             "timeline" => timeline::render(&scene),
             "topology" => {
-                let tree = topology::layout(&scene);
-                let html = topology::render(&scene, &tree);
+                let (html, tree) = topology::render(&scene);
                 layout = Some(tree);
                 html
             }
@@ -289,18 +288,7 @@ impl App {
             if let Some(water) = &*water {
                 water.update(&tree.edges, tree.width, tree.height, self.dark());
             }
-            if ui.narrow {
-                // The page scrolls, not the map: show the whole tree.
-                let k = f64::from(map.client_width()) / tree.width;
-                self.camera.set(Some(Camera {
-                    auto_fit: true,
-                    x: 0.,
-                    y: 0.,
-                    k,
-                }));
-                map.style()
-                    .set_property("height", &format!("{:.0}px", tree.height * k))?;
-            } else if self.camera.get().is_none_or(|c| c.auto_fit) {
+            if !ui.narrow && self.camera.get().is_none_or(|c| c.auto_fit) {
                 let size = (
                     f64::from(map.client_width()),
                     f64::from(map.client_height()),
@@ -610,28 +598,24 @@ impl App {
                     "online" => ui.show_online = !ui.show_online,
                     "offline" => ui.show_offline = !ui.show_offline,
                     "active" => ui.active_only = !ui.active_only,
-                    "fold" if !value.is_empty() => {
-                        // Whether open is the default depends on the crowd, so
-                        // remember the choice itself.
-                        let clients = self.board.borrow().clients();
+                    "fold" | "unfold" if !value.is_empty() => {
+                        ui.expanded.insert(own(value), verb == "unfold");
+                    }
+                    "map-all" => {
                         let board = self.board.borrow();
-                        let open = topology::groups(&Scene {
+                        let clients = board.clients();
+                        let groups = topology::groups(&Scene {
                             board: &board,
                             clients: &clients,
                             ui: &ui,
                             zh: self.zh,
                             events: false,
                             probes: false,
-                        })
-                        .iter()
-                        .any(|g| g.key == value && g.open);
-                        if open {
-                            ui.unfolded.remove(value);
-                            ui.folded.insert(own(value));
-                        } else {
-                            ui.folded.remove(value);
-                            ui.unfolded.insert(own(value));
-                        }
+                        });
+                        ui.expanded = groups
+                            .into_iter()
+                            .map(|g| (g.key, value == "show"))
+                            .collect();
                     }
                     "day" => {
                         ui.day = own(value);
@@ -647,6 +631,9 @@ impl App {
                         }
                     }
                     _ => return Ok(()),
+                }
+                if matches!(verb, "scope" | "online" | "offline" | "active") {
+                    ui.expanded.clear();
                 }
                 if ui.view == "topology" {
                     self.camera.set(None);
@@ -710,7 +697,9 @@ impl App {
             Some(action @ ("query" | "map-query")) => {
                 if let Some(field) = target.dyn_ref::<HtmlInputElement>() {
                     if action == "map-query" {
-                        self.ui.borrow_mut().map_query = field.value();
+                        let mut ui = self.ui.borrow_mut();
+                        ui.map_query = field.value();
+                        ui.expanded.clear();
                         self.camera.set(None);
                     } else {
                         self.ui.borrow_mut().query = field.value();
