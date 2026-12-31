@@ -274,6 +274,14 @@ impl Board {
             .then_some(last)
     }
 
+    /// Anchor labels to the snapshot's wall clock, including the age of a
+    /// background sample. The router-local time field belongs to log replay.
+    pub fn chart_time(&self, at: f64) -> Option<f64> {
+        let live = self.live();
+        let elapsed = measured_at(live)? - at;
+        Some(num(live, "unix_ms")? / 1000. - elapsed)
+    }
+
     pub fn traffic_total(&self) -> Option<(f64, bool)> {
         self.router_total.or_else(|| self.usage.total())
     }
@@ -843,6 +851,15 @@ pub mod tests {
         assert_eq!(board.rate("wan"), None);
         board.ingest(sample(1000, 10, "stack"));
         assert!(board.series("wan").is_none());
+    }
+
+    #[test]
+    fn chart_time_uses_unshifted_epoch_and_the_actual_sample_age() {
+        let mut board = Board::default();
+        board.ingest(parse(r#"{"unix_ms":1798715701750,"time":1798719301,"at":11750}"#).unwrap());
+        assert_eq!(board.chart_time(10.), Some(1798715700.));
+        board.ingest(parse(r#"{"time":1798719304,"at":14750}"#).unwrap());
+        assert_eq!(board.chart_time(14.), None);
     }
 
     #[test]

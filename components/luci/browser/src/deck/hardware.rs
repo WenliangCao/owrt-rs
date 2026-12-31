@@ -203,7 +203,9 @@ fn detail(scene: &Scene<'_>, port: &Port) -> String {
         flow(scene, port)
     );
     let points = series.map(|s| draw::window(s, span)).unwrap_or_default();
-    if port.up() && scene.board.rate(&key).is_some() {
+    if port.up()
+        && let Some(latest) = scene.board.rate(&key)
+    {
         let reverse = !scene.board.is_wan(port);
         let peak = draw::peak(&points);
         let (up, down) = if reverse {
@@ -218,7 +220,7 @@ fn detail(scene: &Scene<'_>, port: &Port) -> String {
             scene.flow(Some(up), Some(down)),
             draw::throughput(span, &escape(&key), label, reverse),
             draw::time_axis(
-                num(scene.board.live(), "time"),
+                scene.board.chart_time(latest.at),
                 span,
                 2,
                 scene.t("Now", "现在")
@@ -299,7 +301,12 @@ fn heat(scene: &Scene<'_>) -> String {
             r#"<div class="dk-thermogram"><div class="dk-therm-axis"><span>{upper:.0}°C</span><span>{lower:.0}°C</span></div><div class="dk-chart" data-chart="temp:{id}" data-span="{span}" role="img" aria-label="{label} · {}">{}<i class="dk-probe" hidden></i><output class="dk-tip" hidden></output></div>{}</div>"#,
             scene.t("Temperature trend", "温度趋势"),
             draw::temperature(&points, span, lower, upper),
-            draw::time_axis(num(board.live(), "time"), span, 2, scene.t("Now", "现在"))
+            draw::time_axis(
+                board.chart_time(series.last().at),
+                span,
+                2,
+                scene.t("Now", "现在")
+            )
         );
     }
     let title = match (available.is_empty(), power.is_some()) {

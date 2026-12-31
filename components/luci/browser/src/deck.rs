@@ -854,7 +854,7 @@ impl App {
             let side = if x > 60. { "left" } else { "right" };
             tip.set_attribute("style", &format!("{side}:6px"))?;
             let end = board.series(&key).map_or(point.at, |s| s.last().at);
-            let clock = |at| draw::sample_time(num(board.live(), "time"), end - at);
+            let clock = |at| draw::sample_time(board.chart_time(end), end - at);
             let time = if sample.first == point.at {
                 clock(point.at)
             } else {

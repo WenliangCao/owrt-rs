@@ -318,6 +318,12 @@ fn snapshot(
         out.extend(kernel::read());
         if let Some(at) = kernel::uptime_ms() {
             out.push(("at".into(), Json::Int(at)));
+            // system.info.localtime may already include the router's UTC offset.
+            // Supply an absolute instant alongside uptime for browser-local axes.
+            if let Ok(elapsed) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            {
+                out.push(("unix_ms".into(), Json::Int(elapsed.as_millis() as i64)));
+            }
             if s.permits(bus, "network.interface", "dump")
                 && let Some(window) = history::read(&devices, at, complete)
             {

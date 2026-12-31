@@ -119,7 +119,13 @@ pub fn window(series: &Series, seconds: f64) -> Vec<Point> {
 }
 
 fn clock(seconds: f64, precise: bool) -> String {
-    let t = (seconds.round() as i64).rem_euclid(86400);
+    // Resolve the offset at the tick, since one chart can cross a DST change.
+    #[cfg(target_arch = "wasm32")]
+    let seconds = {
+        let date = js_sys::Date::new(&(seconds * 1000.).into());
+        seconds - date.get_timezone_offset() * 60.
+    };
+    let t = (seconds.floor() as i64).rem_euclid(86400);
     let mut hhmm = format!("{:02}:{:02}", t / 3600, t / 60 % 60);
     if precise {
         let _ = write!(hhmm, ":{:02}", t % 60);

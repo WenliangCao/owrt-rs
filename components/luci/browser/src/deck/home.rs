@@ -376,7 +376,7 @@ fn traffic(scene: &Scene<'_>) -> String {
             false,
         ));
         out.push_str(&draw::time_axis(
-            num(board.live(), "time"),
+            board.chart_time(last.at),
             span,
             4,
             scene.t("Now", "现在"),
