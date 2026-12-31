@@ -38,11 +38,6 @@ fn call(id: usize, device: &str, method: &str) -> String {
     )
 }
 
-/// A batch of one scan, for the radio view.
-pub(super) fn scan(device: &str) -> String {
-    format!("[{}]", call(1, device, "scan"))
-}
-
 type Replies = Vec<Option<Value>>;
 fn replies(code: u16, text: &str, count: usize) -> Option<Replies> {
     if code != 200 {

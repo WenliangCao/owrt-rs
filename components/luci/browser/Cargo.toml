@@ -20,8 +20,6 @@ web-sys = { version = "=0.3.107", features = [
   "HtmlTemplateElement", "DocumentFragment", "DomParser", "SupportedType", "DomTokenList", "KeyboardEvent", "PointerEvent", "FocusOptions", "DomRect", "UrlSearchParams",
   "Url", "RequestInit", "RequestCredentials", "RequestRedirect", "RequestCache", "Navigator", "Clipboard", "ReferrerPolicy", "AbortSignal", "Response", "ReadableStream", "ReadableStreamDefaultReader",
   "HtmlDialogElement", "HtmlInputElement", "HtmlSelectElement", "HtmlTextAreaElement", "HtmlFormElement", "ProgressEvent", "XmlHttpRequestUpload",
-  "CanvasRenderingContext2d", "console", "HtmlCanvasElement", "History", "MouseEvent", "Performance", "WheelEvent",
-  "WebGl2RenderingContext", "WebGlBuffer", "WebGlProgram", "WebGlShader", "WebGlTexture", "WebGlUniformLocation",
   "FileReader", "File", "FileList", "DataTransfer", "DragEvent", "Blob",
 ] }
 
