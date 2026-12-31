@@ -3,12 +3,10 @@
 //! addresses or an RPC session from an arbitrary client form.
 
 use super::{
-    Call, Json, Network, Page, Session, escape, feature, fetch, field, members, rows, string,
-    strings, uptime,
+    Call, Json, Page, Session, escape, feature, fetch, field, members, rows, string, strings,
+    uptime,
 };
-use crate::bus::object;
 use crate::cgi::{Request, Status};
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -192,20 +190,11 @@ fn hostname(lease: &Json, hint: &Json, family: Family) -> String {
     }
 }
 
-// rpcd uses false for an unlimited lease. Numeric zero means expired.
-fn remaining(lease: &Json) -> Option<i64> {
-    match lease.get("expires") {
-        Some(Json::Bool(false)) => Some(0),
-        Some(Json::Int(n)) if *n > 0 => Some(*n),
-        _ => None,
-    }
-}
-
 fn expiry(page: &Page<'_>, lease: &Json) -> String {
-    match remaining(lease) {
-        Some(0) => format!("<em>{}</em>", page.t("unlimited")),
-        Some(n) => uptime(n),
-        None => format!("<em>{}</em>", page.t("expired")),
+    match lease.get("expires") {
+        Some(Json::Bool(false)) => format!("<em>{}</em>", page.t("unlimited")),
+        Some(Json::Int(n)) if *n > 0 => uptime(*n),
+        _ => format!("<em>{}</em>", page.t("expired")),
     }
 }
 
@@ -304,20 +293,11 @@ impl Leases<'_> {
                 });
             }
             cells.extend([display("duid"), display("iaid"), expiry(page, lease)]);
-            let _ = write!(
-                out,
-                r#"<tr class="tr cbi-rowstyle-{}" id="{kind}-{i}">"#,
-                1 + i % 2
-            );
+            let _ = write!(out, r#"<tr class="tr cbi-rowstyle-{}">"#, 1 + i % 2);
             for (name, value) in columns.iter().zip(cells) {
-                let marker = if *name == "Hostname" && remaining(lease).is_some() {
-                    " data-lease-name"
-                } else {
-                    ""
-                };
                 let _ = write!(
                     out,
-                    r#"<td class="td" data-title="{}"{marker}>{value}</td>"#,
+                    r#"<td class="td" data-title="{}">{value}</td>"#,
                     page.t(name)
                 );
             }
@@ -343,136 +323,6 @@ impl Leases<'_> {
         }
         out.push_str("</table>");
     }
-}
-
-/// dnsmasq leases carry no interface, so fall back to the reported subnet.
-fn interface(net: &Network, family: Family, lease: &Json) -> String {
-    match field(lease, "interface") {
-        "" if family == Family::V4 => field(lease, "ipaddr")
-            .parse()
-            .ok()
-            .and_then(|ip| net.subnet(ip))
-            .unwrap_or_default(),
-        reported => net.logical(reported),
-    }
-    .to_owned()
-}
-
-#[derive(Default)]
-struct Host {
-    name: String,
-    v4: String,
-    v6: Vec<String>,
-    interface: String,
-    // Seconds left; zero never expires, None has no lease (a reservation only).
-    lease: Option<i64>,
-    fixed: bool,
-}
-
-fn merge(leases: &Json, hints: &Json, reservations: &Json, net: &Network) -> Vec<(String, Host)> {
-    let mut at: HashMap<String, usize> = HashMap::new();
-    let mut all: Vec<(String, Host)> = Vec::new();
-    let mut slot = |mac: &str| {
-        let mac = mac.to_ascii_lowercase();
-        *at.entry(mac.clone()).or_insert_with(|| {
-            all.push((mac, Host::default()));
-            all.len() - 1
-        })
-    };
-    let mut found = Vec::new();
-    for family in [Family::V4, Family::V6] {
-        for lease in rows(leases, family.list()) {
-            // A DUID-only lease has no address to match against a link.
-            let mac = field(lease, "macaddr");
-            if !mac.is_empty()
-                && let Some(left) = remaining(lease)
-            {
-                found.push((slot(mac), family, lease, left));
-            }
-        }
-    }
-    let reserved: Vec<_> = members(reservations)
-        .iter()
-        .filter(|(_, item)| field(item, ".type") == "host")
-        .flat_map(|(_, item)| strings(item, "mac").into_iter().map(move |mac| (mac, item)))
-        .map(|(mac, item)| (slot(mac), item))
-        .collect();
-    for (index, family, lease, left) in found {
-        let host = &mut all[index].1;
-        if host.name.is_empty() {
-            host.name = field(lease, "hostname").to_owned();
-        }
-        if host.interface.is_empty() {
-            host.interface = interface(net, family, lease);
-        }
-        match family {
-            Family::V4 => {
-                host.v4 = field(lease, "ipaddr").to_owned();
-                host.lease = Some(left);
-            }
-            Family::V6 => {
-                let listed = strings(lease, "ip6addrs");
-                let single = [field(lease, "ip6addr")];
-                let addresses = if listed.is_empty() {
-                    &single[..]
-                } else {
-                    &listed[..]
-                };
-                for address in addresses.iter().filter(|a| !a.is_empty()) {
-                    host.v6
-                        .push(address.strip_suffix("/128").unwrap_or(address).to_owned());
-                }
-                host.lease = host.lease.or(Some(left));
-            }
-        }
-    }
-    for (index, item) in reserved {
-        let host = &mut all[index].1;
-        host.fixed = true;
-        if host.v4.is_empty() {
-            host.v4 = field(item, "ip").to_owned();
-        }
-        // The administrator's own name wins over what the device announces.
-        if !field(item, "name").is_empty() {
-            host.name = field(item, "name").to_owned();
-        }
-    }
-    for (mac, host) in &mut all {
-        if host.name.is_empty() {
-            let hint = members(hints)
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(mac))
-                .map_or(&Json::Null, |(_, hint)| hint);
-            host.name = field(hint, "name").to_owned();
-        }
-    }
-    all
-}
-
-/// Leased and reserved devices by hardware address.
-pub(super) fn hosts(bus: &mut impl Call, s: &Session, net: &Network) -> Json {
-    let leases = fetch(bus, s, "luci-rpc", "getDHCPLeases");
-    let hints = fetch(bus, s, "luci-rpc", "getHostHints");
-    let reservations = super::config(bus, s, "dhcp");
-    Json::Array(
-        merge(&leases, &hints, &reservations, net)
-            .into_iter()
-            .map(|(mac, host)| {
-                object([
-                    ("mac", string(mac)),
-                    ("name", string(host.name)),
-                    ("ip", string(host.v4)),
-                    (
-                        "ip6",
-                        Json::Array(host.v6.into_iter().map(string).collect()),
-                    ),
-                    ("if", string(host.interface)),
-                    ("lease", host.lease.map_or(Json::Null, Json::Int)),
-                    ("fixed", Json::Bool(host.fixed)),
-                ])
-            })
-            .collect(),
-    )
 }
 
 pub(super) fn render(
@@ -520,121 +370,6 @@ mod tests {
         let old = parse(r#"{"duid":"a1","ip6addrs":["2001:db8::1/128"]}"#).unwrap();
         let new = parse(r#"{"duid":"a1","ip6addrs":["2001:db8::2/128"]}"#).unwrap();
         assert_ne!(key(Family::V6, &old), key(Family::V6, &new));
-    }
-
-    #[test]
-    fn one_device_joins_its_families_hints_and_reservation() {
-        let leases = parse(
-            r#"{"dhcp_leases":[{"expires":60,"macaddr":"AA:BB","hostname":"laptop","ipaddr":"192.0.2.5"},{"expires":60,"macaddr":"CC:DD","ipaddr":"192.0.2.6"}],
-            "dhcp6_leases":[{"expires":60,"macaddr":"aa:bb","ip6addrs":["2001:db8::5/128"]},{"expires":false,"duid":"00:01","ip6addr":"2001:db8::6"}]}"#,
-        )
-        .unwrap();
-        let hints = parse(r#"{"CC:DD":{"name":"printer"},"AA:BB":{"name":"unused"}}"#).unwrap();
-        let reserved = parse(
-            r#"{"a":{".type":"host","name":"nas","mac":["EE:FF"],"ip":"192.0.2.9"},"b":{".type":"host","mac":"aa:bb"},"c":{".type":"dnsmasq","mac":"00:01"}}"#,
-        )
-        .unwrap();
-        let all = merge(&leases, &hints, &reserved, &Network::reported(Json::Null));
-        let view: Vec<_> = all
-            .iter()
-            .map(|(mac, h)| {
-                (
-                    mac.as_str(),
-                    h.name.as_str(),
-                    h.v4.as_str(),
-                    h.v6.len(),
-                    h.lease,
-                    h.fixed,
-                )
-            })
-            .collect();
-        assert_eq!(
-            view,
-            [
-                ("aa:bb", "laptop", "192.0.2.5", 1, Some(60), true),
-                ("cc:dd", "printer", "192.0.2.6", 0, Some(60), false),
-                ("ee:ff", "nas", "192.0.2.9", 0, None, true),
-            ]
-        );
-    }
-
-    #[test]
-    fn clients_join_the_logical_interface_by_device_or_unambiguous_subnet() {
-        let net = Network::reported(
-            parse(
-                r#"{"interface":[
-              {"interface":"lan","l3_device":"br-lan","ipv4-address":[{"address":"192.0.2.1","mask":24}]},
-              {"interface":"iot","l3_device":"br-iot","ipv4-address":[{"address":"192.0.2.129","mask":25}]},
-              {"interface":"a","l3_device":"br-x","ipv4-address":[{"address":"198.51.100.1","mask":24}]},
-              {"interface":"b","l3_device":"br-x","ipv4-address":[{"address":"198.51.100.2","mask":24}]},
-              {"interface":"wan","l3_device":"wan","ipv4-address":[{"address":"203.0.113.9","mask":0}]},
-              {"interface":"off","up":false}]}"#,
-            )
-            .unwrap(),
-        );
-        let data = parse(
-            r#"{"dhcp_leases":[
-              {"expires":60,"macaddr":"00:01","ipaddr":"192.0.2.5"},
-              {"expires":60,"macaddr":"00:02","ipaddr":"192.0.2.200"},
-              {"expires":60,"macaddr":"00:03","ipaddr":"198.51.100.7"},
-              {"expires":60,"macaddr":"00:04","ipaddr":"10.0.0.7"},
-              {"expires":60,"macaddr":"00:05","ipaddr":"10.0.0.8"},
-              {"expires":60,"macaddr":"00:06","ipaddr":"10.0.0.9","interface":"iot"}],
-            "dhcp6_leases":[
-              {"expires":60,"macaddr":"00:01","interface":"br-iot","ip6addr":"2001:db8::1"},
-              {"expires":60,"macaddr":"00:04","interface":"br-lan","ip6addr":"2001:db8::4"},
-              {"expires":60,"macaddr":"00:07","interface":"br-lan","ip6addr":"2001:db8::7"},
-              {"expires":60,"macaddr":"00:08","interface":"br-x","ip6addr":"2001:db8::8"},
-              {"expires":60,"macaddr":"00:09","ip6addr":"2001:db8::9"}]}"#,
-        )
-        .unwrap();
-        let all = merge(&data, &Json::Null, &Json::Null, &net);
-        let placed: Vec<_> = all
-            .iter()
-            .map(|(mac, host)| (mac.as_str(), host.interface.as_str()))
-            .collect();
-        assert_eq!(
-            placed,
-            [
-                ("00:01", "lan"),
-                ("00:02", "iot"),
-                ("00:03", ""),
-                ("00:04", "lan"),
-                ("00:05", ""),
-                ("00:06", "iot"),
-                ("00:07", "lan"),
-                ("00:08", "br-x"),
-                ("00:09", ""),
-            ]
-        );
-    }
-
-    #[test]
-    fn expired_or_malformed_leases_cannot_hide_a_live_renewal() {
-        let data = parse(
-            r#"{
-          "dhcp_leases":[
-            {"expires":0,"macaddr":"AA:BB","ipaddr":"192.0.2.5"},
-            {"expires":-1,"macaddr":"cc:dd"},
-            {"macaddr":"ee:ff"},
-            {"expires":true,"macaddr":"00:01"},
-            {"expires":"60","macaddr":"00:02"},
-            {"expires":1,"macaddr":"aa:bb","ipaddr":"192.0.2.9"}],
-          "dhcp6_leases":[
-            {"expires":0,"duid":"a1"},
-            {"expires":false,"macaddr":"00:03","duid":"b2","ip6addr":"2001:db8::1"}]}
-        "#,
-        )
-        .unwrap();
-        let all = merge(
-            &data,
-            &Json::Null,
-            &Json::Null,
-            &Network::reported(Json::Null),
-        );
-        assert_eq!(all.len(), 2);
-        assert_eq!(all[0].1.v4, "192.0.2.9");
-        assert_eq!(all[1].1.v6, ["2001:db8::1"]);
     }
 
     #[test]

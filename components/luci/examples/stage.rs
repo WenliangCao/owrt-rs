@@ -111,35 +111,7 @@ fn stage(output: &Path, elf: &[u8], css: &[u8], js: &[u8], wasm: &[u8]) -> io::R
         fs::set_permissions(defaults, fs::Permissions::from_mode(0o755))?;
     }
     let assets = output.join("www/luci-static/rs");
-    for (name, contents) in [
-        (
-            "console.css",
-            include_bytes!("../src/console.css").as_slice(),
-        ),
-        ("deck.css", include_bytes!("../src/deck.css").as_slice()),
-        ("graph.css", include_bytes!("../src/graph.css").as_slice()),
-        (
-            "instances.css",
-            include_bytes!("../src/instances.css").as_slice(),
-        ),
-        ("radio.css", include_bytes!("../src/radio.css").as_slice()),
-        (
-            "interfaces.css",
-            include_bytes!("../src/interfaces.css").as_slice(),
-        ),
-        (
-            "operations.css",
-            include_bytes!("../src/operations.css").as_slice(),
-        ),
-        ("logs.css", include_bytes!("../src/logs.css").as_slice()),
-        (
-            "settings.css",
-            include_bytes!("../src/settings.css").as_slice(),
-        ),
-        ("auto.css", css),
-        ("luci.js", js),
-        ("luci_bg.wasm", wasm),
-    ] {
+    for (name, contents) in [("auto.css", css), ("luci.js", js), ("luci_bg.wasm", wasm)] {
         let path = assets.join(name);
         fs::write(&path, contents)?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
@@ -187,20 +159,7 @@ mod tests {
             fs::read(output.join(defaults))?,
             b"#!/bin/sh\nexec /usr/libexec/luci-diagnostic-default\n"
         );
-        for file in [
-            "auto.css",
-            "console.css",
-            "deck.css",
-            "graph.css",
-            "instances.css",
-            "interfaces.css",
-            "logs.css",
-            "radio.css",
-            "operations.css",
-            "settings.css",
-            "luci.js",
-            "luci_bg.wasm",
-        ] {
+        for file in ["auto.css", "luci.js", "luci_bg.wasm"] {
             assert_eq!(
                 mode(&format!("www/luci-static/rs/{file}"))?,
                 0o644,

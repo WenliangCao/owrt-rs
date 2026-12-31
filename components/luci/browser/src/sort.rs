@@ -152,18 +152,6 @@ pub(super) fn refresh_rows(table: &Element) -> Result<(), JsValue> {
     Ok(())
 }
 
-pub(super) fn announce_sort(headers: &Element) -> Result<(), JsValue> {
-    for i in 0..headers.children().length() {
-        let th = headers.children().item(i).ok_or(JsValue::NULL)?;
-        match th.get_attribute("data-sort-direction").as_deref() {
-            Some("asc") => th.set_attribute("aria-sort", "ascending")?,
-            Some("desc") => th.set_attribute("aria-sort", "descending")?,
-            _ => th.remove_attribute("aria-sort")?,
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn clicked(header: &Element) -> Result<(), JsValue> {
     let Some(table) = header.closest("table")? else {
         return Ok(());

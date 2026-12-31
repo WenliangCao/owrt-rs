@@ -7,10 +7,7 @@ use super::{
     state::{Interface, Live, State},
     text,
 };
-use crate::{
-    html::uptime,
-    overview::{uplink_families, zone_style},
-};
+use crate::{html::uptime, overview::zone_style};
 use owrt_ubus::json::Json;
 use std::fmt::Write as _;
 
@@ -21,15 +18,6 @@ fn array<'a>(j: &'a Json, key: &str) -> &'a [Json] {
 fn integer(j: &Json, key: &str) -> Option<i64> {
     match j.get(key) {
         Some(Json::Int(n)) => Some(*n),
-        _ => None,
-    }
-}
-
-pub(super) fn reported(value: Option<&Json>) -> Option<bool> {
-    match value {
-        Some(Json::Bool(v)) => Some(*v),
-        Some(Json::Int(0)) => Some(false),
-        Some(Json::Int(1)) => Some(true),
         _ => None,
     }
 }
@@ -93,7 +81,7 @@ struct Link<'a> {
     data: &'a Json,
     icon: &'static str,
     title: &'static str,
-    up: Option<bool>,
+    up: bool,
 }
 
 impl<'a> Link<'a> {
@@ -125,7 +113,10 @@ impl<'a> Link<'a> {
                 _ => ("ethernet", "Ethernet Adapter"),
             },
         };
-        let up = reported(data.get("flags").and_then(|f| f.get("up")));
+        let up = data
+            .get("flags")
+            .and_then(|f| f.get("up"))
+            .map_or(icon == "alias", |v| matches!(v, Json::Bool(true)));
         Self {
             name,
             data,
@@ -134,20 +125,15 @@ impl<'a> Link<'a> {
             up,
         }
     }
-    fn active(&self) -> bool {
-        self.up.unwrap_or(self.icon == "alias")
-    }
     fn mac(&self) -> Option<String> {
         text(self.data, "mac")
             .filter(|addr| !addr.is_empty())
             .map(|addr| escape(&addr.to_ascii_uppercase()))
     }
-    fn carrier(&self, p: &Page) -> String {
-        match reported(self.data.get("link").and_then(|link| link.get("carrier"))) {
-            Some(true) => p.t("Present"),
-            Some(false) => p.t("Absent"),
-            None => p.t("Unknown"),
-        }
+    fn carrier(&self) -> bool {
+        self.data
+            .get("link")
+            .is_some_and(|link| flag(link, "carrier"))
     }
     fn traffic(&self, out: &mut String, p: &Page) {
         let stats = self.data.get("stats").unwrap_or(&Json::Null);
@@ -155,13 +141,17 @@ impl<'a> Link<'a> {
             ("RX", "rx_bytes", "rx_packets"),
             ("TX", "tx_bytes", "tx_packets"),
         ] {
-            let mut value = integer(stats, bytes)
-                .filter(|n| *n >= 0)
-                .map_or_else(|| "—".into(), volume);
-            if let Some(n) = integer(stats, packets).filter(|n| *n >= 0) {
-                let _ = write!(value, " ({n} {})", p.t("Pkts."));
-            }
-            field(out, p, label, &value);
+            field(
+                out,
+                p,
+                label,
+                &format!(
+                    "{} ({} {})",
+                    volume(integer(stats, bytes).unwrap_or(0)),
+                    integer(stats, packets).unwrap_or(0),
+                    p.t("Pkts.")
+                ),
+            );
         }
     }
 }
@@ -178,7 +168,7 @@ pub(super) fn icon(
     let dev = name.map(|n| Link::read(n, live, cfg));
     let kind = dev.as_ref().map_or("ethernet", |d| d.icon);
     let front = if alias { "alias" } else { kind };
-    let up = dev.as_ref().is_some_and(Link::active);
+    let up = dev.as_ref().is_some_and(|d| d.up);
     let suffix = if up { "" } else { "_disabled" };
     let style = if muted { r#" style="opacity:.5""# } else { "" };
     let _ = write!(
@@ -195,12 +185,7 @@ pub(super) fn icon(
         &dev.as_ref()
             .map_or_else(|| p.t("Not present"), |d| escape(d.name)),
     );
-    let connected = match dev.as_ref().and_then(|d| d.up) {
-        Some(true) => "yes",
-        Some(false) => "no",
-        None => "Unknown",
-    };
-    field(out, p, "Connected", &p.t(connected));
+    field(out, p, "Connected", &p.t(if up { "yes" } else { "no" }));
     if let Some(d) = &dev {
         if let Some(mac) = d.mac() {
             field(out, p, "MAC", &mac)
@@ -214,11 +199,7 @@ pub(super) fn icon(
 pub(super) fn choice(p: &Page, live: &Live, rows: &Rows, name: &str, absent: bool) -> String {
     let link = Link::read(name, live, rows);
     let icon = if absent { "ethernet" } else { link.icon };
-    let suffix = if link.active() && !absent {
-        ""
-    } else {
-        "_disabled"
-    };
+    let suffix = if link.up && !absent { "" } else { "_disabled" };
     let kind = p.t(if absent {
         "Absent Interface"
     } else {
@@ -280,13 +261,20 @@ fn info(p: &Page, ifc: &Interface, dev: Option<&Link>, count: usize, modal: bool
     }
     let stats = dev.filter(|_| count == 0 && ifc.state != State::Dynamic && ifc.alias().is_none());
     if let Some(d) = stats {
-        field(&mut out, p, "Carrier", &d.carrier(p));
+        field(
+            &mut out,
+            p,
+            "Carrier",
+            &p.t(if d.carrier() { "Present" } else { "Absent" }),
+        );
     }
-    if count == 0
-        && flag(ifc.status, "up")
-        && let Some(seconds) = integer(ifc.status, "uptime").filter(|n| *n >= 0)
-    {
-        field(&mut out, p, "Uptime", &uptime(seconds));
+    if count == 0 && flag(ifc.status, "up") {
+        field(
+            &mut out,
+            p,
+            "Uptime",
+            &uptime(integer(ifc.status, "uptime").unwrap_or(0)),
+        );
     }
     if let Some(d) = stats {
         if let Some(mac) = d.mac() {
@@ -366,23 +354,9 @@ pub(super) fn heading(p: &Page, name: &str, zone: Option<&str>) -> String {
         |zone| p.t("Part of zone %q").replace("%q", &escape(zone)),
     );
     let style = zone_style(zone.unwrap_or_default());
-    let zone = zone.map_or_else(String::new, |_| format!("<small>{title}</small>"));
     format!(
-        r#"<div class="ifacebox-head" style="{style}" title="{title}"><strong>{id}</strong>{zone}</div>"#
+        r#"<div class="ifacebox-head" style="{style}" title="{title}"><strong>{id}</strong></div>"#
     )
-}
-
-// The logical interface can be up even when the kernel link is missing.
-// An absent dump must not turn a configured row into a reported outage.
-fn link_state(p: &Page, status: &Json) -> (&'static str, &'static str) {
-    if flag(status, "pending") {
-        return ("pending", p.label("Starting", "启动中"));
-    }
-    match reported(status.get("up")) {
-        Some(true) => ("up", p.label("Up", "运行中")),
-        Some(false) => ("down", p.label("Down", "未运行")),
-        None => ("unknown", p.label("Unknown", "未知")),
-    }
 }
 
 pub(super) fn summary(
@@ -423,62 +397,13 @@ pub(super) fn summary(
         name.as_deref()
             .map_or_else(|| format!("<em>{}</em>", p.t("Not present")), escape)
     };
-    let (state, label) = link_state(p, ifc.status);
-    let _ = write!(
-        out,
-        r#"<small>{caption}</small><span data-link-state="{state}">{label}</span>"#
-    );
-    if let Some(families) = uplink_families(ifc.status) {
-        let _ = write!(
-            out,
-            r#"<span class="net-uplink">{} {families}</span>"#,
-            p.label("Upstream", "上游")
-        );
-    }
-    out.push_str("</div>");
+    let _ = write!(out, "<br><small>{caption}</small></div>");
     (out, info(p, ifc, dev.as_ref(), count, false))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::Theme, i18n::Catalog};
-    use owrt_ubus::json::parse;
-
-    #[test]
-    fn missing_readings_do_not_masquerade_as_zero_traffic_or_a_down_link() {
-        let page = Page {
-            requested_path: super::super::PATH,
-            lang: &Catalog::read(String::new()),
-            theme: Theme::Auto,
-            host: "router",
-            recovery: false,
-        };
-        let mut link = Link {
-            name: "wan",
-            data: &Json::Null,
-            icon: "ethernet",
-            title: "Ethernet Adapter",
-            up: None,
-        };
-        let mut html = String::new();
-        link.traffic(&mut html, &page);
-        assert_eq!(html.matches('—').count(), 2);
-        assert!(!html.contains("0 B"));
-        assert_eq!(link.carrier(&page), "Unknown");
-        let data = parse(r#"{"link":{"carrier":false},"stats":{"rx_bytes":0,"rx_packets":0,"tx_bytes":-1,"tx_packets":4}}"#).unwrap();
-        link.data = &data;
-        html.clear();
-        link.traffic(&mut html, &page);
-        assert!(html.contains("0 B (0 Pkts.)") && html.contains("— (4 Pkts.)"));
-        assert_eq!(link.carrier(&page), "Absent");
-        assert_eq!(link_state(&page, &Json::Null).0, "unknown");
-        assert_eq!(
-            link_state(&page, &parse(r#"{"up":false,"pending":true}"#).unwrap()).0,
-            "pending"
-        );
-    }
-
     #[test]
     fn decimal_traffic_is_not_an_iec_size() {
         for (n, expected) in [

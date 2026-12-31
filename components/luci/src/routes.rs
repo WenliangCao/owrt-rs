@@ -110,18 +110,11 @@ impl View<'_> {
         listing: &str,
     ) {
         let p = self.page;
-        let title = p.t(query.title(family));
-        let _ = write!(
-            out,
-            r#"<section class="gw-panel"><div class="gw-head"><h3>{title}</h3><span role="status"></span></div>"#
-        );
+        let title = query.title(family);
+        let _ = write!(out, "<h3>{}</h3>", p.t(title));
         // LuCI creates these six tables without an id. Sorting belongs to
         // the current document, unlike tables with persistent sort state.
-        let table = Table {
-            out,
-            page: p,
-            title: &title,
-        };
+        let table = Table { out, page: p };
         let data = if format == Format::Json {
             json::parse(listing).unwrap_or(Json::Null)
         } else {
@@ -167,7 +160,6 @@ impl View<'_> {
                 rows.map(|entry| self.json_rule(entry)),
             ),
         }
-        out.push_str("</section>");
     }
 }
 
@@ -187,11 +179,8 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session, format: For
         networks: Networks::read(&dump),
         fingerprints: &fingerprints,
     };
-    let hint = page.label("Filter by address, device or rule", "筛选地址、设备或规则");
     let mut out = format!(
-        r##"<div id="view" data-routing=""><h2>{}</h2><p class="cbi-map-descr">{}</p>
-        <div class="route-tools"><ul class="cbi-tabmenu"><li class="cbi-tab" data-tab="ipv4routing"><a href="#" aria-current="true">{}</a></li><li class="cbi-tab-disabled" data-tab="ipv6routing"><a href="#" aria-current="false">{}</a></li></ul>
-        <input id="route-filter" class="table-filter" type="search" aria-label="{hint}" placeholder="{hint}" autocomplete="off" spellcheck="false"></div><div data-initialized="true">"##,
+        r##"<div id="view" data-routing=""><h2>{}</h2><p>{}</p><ul class="cbi-tabmenu"><li class="cbi-tab" data-tab="ipv4routing"><a href="#">{}</a></li><li class="cbi-tab-disabled" data-tab="ipv6routing"><a href="#">{}</a></li></ul><div data-initialized="true">"##,
         page.t("Routing"),
         page.t("The following rules are currently active on this system."),
         page.t("IPv4 Routing"),
@@ -213,15 +202,7 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session, format: For
         }
         out.push_str("</div>");
     }
-    out.push_str("</div>");
-    if format == Format::Json {
-        let _ = write!(
-            out,
-            r#"<dialog id="route-detail" aria-label="JSON"><form method="dialog" class="gw-head"><strong>JSON</strong><button autofocus>{}</button></form><pre></pre></dialog>"#,
-            page.t("Close")
-        );
-    }
-    out.push_str("</div>");
+    out.push_str("</div></div></div>");
     out
 }
 
@@ -276,64 +257,9 @@ mod tests {
                     view.render(&mut out, family, query, format, &input);
                     results.push(out.matches("class=\"tr cbi-rowstyle-").count());
                     assert!(!out.contains("fe80::"));
-                    assert!(!out.contains("<table id="));
-                    assert!(!out.contains("data-sort-key"));
-                    let columns = match (format, query) {
-                        (_, Query::Routes) => 7,
-                        (Format::Text, Query::Neighbours) => 3,
-                        (Format::Json, Query::Neighbours) => 4,
-                        (Format::Text, Query::Rules) => 2,
-                        (Format::Json, Query::Rules) => 11,
-                    };
-                    assert_eq!(
-                        out.matches(r#"data-sortable-row="true"><button"#).count(),
-                        columns
-                    );
-                    assert_eq!(
-                        out.matches("data-title=").count(),
-                        results.last().unwrap() * columns
-                    );
                 }
             }
             assert_eq!(results, counts);
         }
-    }
-
-    #[test]
-    fn empty_routes_have_no_sort_or_filter_result_and_details_remain_text() {
-        let page = Page {
-            requested_path: "admin/status/routesj",
-            lang: &Catalog::read("en".into()),
-            theme: Theme::Auto,
-            host: "Atlas",
-            recovery: false,
-        };
-        let view = View {
-            page: &page,
-            networks: Networks::default(),
-            fingerprints: &Json::Null,
-        };
-        for bad in ["", "not json", "[]"] {
-            let mut out = String::new();
-            view.render(&mut out, Family::V6, Query::Rules, Format::Json, bad);
-            assert!(out.contains(r#"colspan="11"><em>No entries available"#));
-            assert!(!out.contains("<button"));
-            assert!(!out.contains("No matching entries"));
-        }
-        let mut out = String::new();
-        view.render(
-            &mut out,
-            Family::V4,
-            Query::Rules,
-            Format::Json,
-            r#"[{"priority":7,"fwmark":"<&>\"","from":"<caption>"}]"#,
-        );
-        assert!(!out.contains("<caption>"));
-        assert!(out.contains("&lt;caption&gt;"));
-        assert!(out.contains(r#"data-tooltip="{&quot;priority&quot;:7,"#));
-        assert!(out.contains(r#"aria-haspopup="dialog""#));
-        assert!(out.contains(">JSON<!---->"));
-        assert!(out.contains("<!---->; Fwmark:"));
-        assert!(out.contains("<!---->; From:"));
     }
 }

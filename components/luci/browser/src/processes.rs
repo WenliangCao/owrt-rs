@@ -2,7 +2,7 @@
 use crate::{listen, post, sort};
 use js_sys::{Array, JSON};
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Document, Element, Event, HtmlInputElement, HtmlTemplateElement};
+use web_sys::{Document, Element, Event, HtmlTemplateElement};
 
 fn target(event: &Event) -> Option<Element> {
     event.target()?.dyn_into().ok()
@@ -31,45 +31,6 @@ fn template(view: &Element, name: &str) -> Result<Element, JsValue> {
         .content()
         .first_element_child()
         .ok_or(JsValue::NULL)
-}
-
-// Filter the current snapshot only. Neither the query nor the commands are
-// persisted. Keep the original row and its PID together across sorting.
-fn filter(view: &Element) -> Result<(), JsValue> {
-    let raw = node(view, "#process-filter")?
-        .dyn_into::<HtmlInputElement>()?
-        .value();
-    let query = raw.trim().to_lowercase();
-    let rows = view.query_selector_all("#processes tr[data-pid]")?;
-    let mut visible = 0;
-    for index in 0..rows.length() {
-        let row = rows
-            .item(index)
-            .ok_or(JsValue::NULL)?
-            .dyn_into::<Element>()?;
-        let cells = row.children();
-        let hit = query.is_empty()
-            || (0..3).any(|i| {
-                cells
-                    .item(i)
-                    .and_then(|c| c.text_content())
-                    .is_some_and(|s| s.to_lowercase().contains(&query))
-            });
-        if hit {
-            visible += 1;
-            row.remove_attribute("hidden")?;
-        } else {
-            row.set_attribute("hidden", "")?;
-        }
-    }
-    let total = rows.length();
-    node(view, "#process-count")?.set_text_content(Some(&format!("{visible} / {total}")));
-    let empty = node(view, "#process-none")?;
-    if visible == 0 && total > 0 {
-        empty.remove_attribute("hidden")
-    } else {
-        empty.set_attribute("hidden", "")
-    }
 }
 
 fn update(view: &Element, data: &str) -> Result<(), JsValue> {
@@ -109,11 +70,9 @@ fn update(view: &Element, data: &str) -> Result<(), JsValue> {
         let cell = header.children().item(i).ok_or(JsValue::NULL)?;
         if values.length() > 0 {
             cell.set_attribute("data-sortable-row", "true")?;
-            node(&cell, "button")?.remove_attribute("disabled")?;
         } else {
             cell.remove_attribute("data-sortable-row")?;
             cell.remove_attribute("data-sort-direction")?;
-            node(&cell, "button")?.set_attribute("disabled", "")?;
         }
     }
     let body = header.parent_element().ok_or(JsValue::NULL)?;
@@ -121,9 +80,7 @@ fn update(view: &Element, data: &str) -> Result<(), JsValue> {
         row.remove();
     }
     body.append_child(&fragment)?;
-    sort::restore(view)?;
-    sort::announce_sort(&header)?;
-    filter(view)
+    sort::restore(view)
 }
 
 fn submit(view: &Element, button: &Element) -> Result<(), JsValue> {
@@ -165,16 +122,10 @@ pub(super) fn activate(doc: &Document) -> Result<(), JsValue> {
     initial.remove();
     let main = doc.get_element_by_id("maincontent").ok_or(JsValue::NULL)?;
     crate::notice::attach(&main)?;
-    let list = view.clone();
-    let field = node(&view, "#process-filter")?;
-    listen(&field, "input", move |_| {
-        let _ = filter(&list);
-    })?;
-    let headings = node(&view, "#processes .table-titles")?;
     listen(&main, "click", move |event| {
         let Some(node) = target(&event) else { return };
         if let Ok(Some(header)) = node.closest("#processes th[data-sortable-row]") {
-            let _ = sort::clicked(&header).and_then(|()| sort::announce_sort(&headings));
+            let _ = sort::clicked(&header);
         } else if node.has_attribute("data-signal")
             && !view.has_attribute("aria-busy")
             && submit(&view, &node).is_err()

@@ -17,11 +17,9 @@ web-sys = { version = "=0.3.107", features = [
   "CustomEvent", "CustomEventInit", "Document", "Element", "Event", "EventTarget", "HtmlElement", "HtmlImageElement", "MediaQueryList",
   "Node", "Window", "HtmlCollection", "CssStyleDeclaration",
   "Storage", "NodeList", "Location", "XmlHttpRequest", "XmlHttpRequestEventTarget",
-  "HtmlTemplateElement", "DocumentFragment", "DomParser", "SupportedType", "DomTokenList", "KeyboardEvent", "PointerEvent", "FocusOptions", "DomRect", "UrlSearchParams",
+  "HtmlTemplateElement", "DocumentFragment", "DomParser", "SupportedType", "DomTokenList", "KeyboardEvent", "DomRect", "UrlSearchParams",
   "Url", "RequestInit", "RequestCredentials", "RequestRedirect", "RequestCache", "Navigator", "Clipboard", "ReferrerPolicy", "AbortSignal", "Response", "ReadableStream", "ReadableStreamDefaultReader",
-  "HtmlDialogElement", "HtmlInputElement", "HtmlSelectElement", "HtmlTextAreaElement", "HtmlFormElement", "ProgressEvent", "XmlHttpRequestUpload",
-  "CanvasRenderingContext2d", "console", "HtmlCanvasElement", "History", "MouseEvent", "Performance", "WheelEvent",
-  "WebGl2RenderingContext", "WebGlBuffer", "WebGlProgram", "WebGlShader", "WebGlTexture", "WebGlUniformLocation",
+  "HtmlInputElement", "HtmlSelectElement", "HtmlTextAreaElement", "HtmlFormElement", "ProgressEvent", "XmlHttpRequestUpload",
   "FileReader", "File", "FileList", "DataTransfer", "DragEvent", "Blob",
 ] }
 

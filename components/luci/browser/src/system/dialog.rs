@@ -12,7 +12,7 @@ use crate::{
 use js_sys::{Array, JSON, Object, Reflect, encode_uri_component};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, Element, HtmlElement, KeyboardEvent};
+use web_sys::{Document, Element, KeyboardEvent};
 
 pub(super) fn set(el: &Element, property: &str, value: &JsValue) -> Result<(), JsValue> {
     Reflect::set(el, &property.into(), value).map(drop)
@@ -125,19 +125,7 @@ impl Page {
         let doc = self.form.view.owner_document().ok_or(JsValue::NULL)?;
         let overlay = changes::overlay(&doc)?;
         overlay.append_child(&self.panel)?;
-        changes::present(&overlay, ".cbi-modal")?;
-        if self.grid == Grid::Instances {
-            button.set_attribute("data-instance-opener", "")?;
-            let heading = child(&self.panel, "h4")?;
-            heading.set_id("instance-title");
-            heading.set_attribute("tabindex", "-1")?;
-            self.panel
-                .set_attribute("aria-labelledby", "instance-title")?;
-            child(&self.panel, ".button-row button:not(.cbi-button-positive)")?
-                .set_attribute("data-dismiss-on-escape", "")?;
-            heading.unchecked_ref::<HtmlElement>().focus()?;
-        }
-        Ok(())
+        changes::present(&overlay, ".cbi-modal")
     }
 
     fn dismiss(&self) -> Result<(), JsValue> {
@@ -145,12 +133,6 @@ impl Page {
         changes::close(&overlay)?;
         self.panel.set_attribute("hidden", "")?;
         self.panel.set_inner_html("");
-        if self.grid == Grid::Instances
-            && let Some(button) = self.form.view.query_selector("[data-instance-opener]")?
-        {
-            button.remove_attribute("data-instance-opener")?;
-            button.unchecked_ref::<HtmlElement>().focus()?;
-        }
         Ok(())
     }
 
@@ -386,9 +368,6 @@ impl Page {
             } else {
                 crate::sort::clicked(&header)?;
             }
-            if self.grid == Grid::Instances {
-                crate::sort::announce_sort(&header.parent_element().ok_or(JsValue::NULL)?)?;
-            }
         } else if el.class_list().contains("cbi-button-add") {
             return self.open(el, None);
         } else if let Some(menu) = el.closest("[data-zone-id] .cbi-dropdown")? {
@@ -425,13 +404,6 @@ impl Page {
             }
         }
         if let Some(menu) = el.closest(".cbi-dropdown")? {
-            if self.grid == Grid::Instances
-                && menu.closest(".cbi-page-actions")?.is_none()
-                && (matches!(key.as_str(), "ArrowUp" | "ArrowDown")
-                    || (key == "Escape" && menu.has_attribute("open")))
-            {
-                return super::widgets::keyboard(&self.form, ev, el);
-            }
             if key == "Enter" && el.class_list().contains("create-item-input") {
                 ev.prevent_default();
                 // An invalid custom entry consumes Enter before the menu
@@ -466,10 +438,7 @@ impl Page {
                 return self.click(el);
             }
         }
-        if key == "Escape"
-            && self.panel.contains(Some(el))
-            && self.panel.query_selector(".cbi-dropdown[open]")?.is_none()
-        {
+        if key == "Escape" && self.panel.query_selector(".cbi-dropdown[open]")?.is_none() {
             ev.prevent_default();
             self.dismiss()?;
         }

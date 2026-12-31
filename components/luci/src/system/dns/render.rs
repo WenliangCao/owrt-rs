@@ -2,7 +2,7 @@
 //! stay outside trusted markup, including the previews of binary records.
 use super::super::{
     instances::{View, add_instance, container, tab},
-    render::{message_set, ordered_actions},
+    render::{actions, message_set},
 };
 use super::{
     Bindings, Config, Json, Page, Record, TABS,
@@ -70,16 +70,7 @@ pub(super) fn view(
             container(&mut out, sid, t.name, &label(t.title));
             match t.name {
                 "dnsrecords" => r.records(&mut out, c, sid),
-                "ipsets" => {
-                    if c.no_sets {
-                        let _ = write!(out, r#"<p role="status" class="alert-message warning">{}</p>"#,
-                            p.label(
-                                "This build of dnsmasq cannot populate IP sets. Saved mappings require ipset or nftset support.",
-                                "当前 dnsmasq 不支持 ipset 或 nftset。可以保存映射，但解析结果不会写入 IP 集。",
-                            ));
-                    }
-                    r.grid(&mut out, c, Record::Set);
-                }
+                "ipsets" => r.grid(&mut out, c, Record::Set),
                 "dnssecopt" if !c.dnssec => (),
                 _ => {
                     for f in t.fields {
@@ -93,7 +84,7 @@ pub(super) fn view(
     }
     add_instance(&mut out, p, disabled);
     out.push_str("</div></div>");
-    ordered_actions(p, disabled, &mut out);
+    actions(p, disabled, &mut out);
     for kind in [Record::Host, Record::Raw, Record::Set] {
         r.template(&mut out, kind, sets, hints)
     }

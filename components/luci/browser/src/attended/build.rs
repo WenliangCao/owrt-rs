@@ -91,7 +91,6 @@ impl App {
         {
             return Err(JsValue::NULL);
         }
-        self.busy("building", &self.t("prepare"))?;
         let overview = transport::api(&format!("{server}/api/v1/overview"), None)
             .await?
             .success()?;
@@ -186,9 +185,6 @@ impl App {
                             .replace("%%", "%");
                         self.busy("building", &info)?;
                     }
-                    if mirror.is_none() {
-                        self.jobs(1)?;
-                    }
                     transport::interval().await?;
                 }
                 _ => return Ok(Outcome::Rejected(data, ticket)),
@@ -227,6 +223,7 @@ impl App {
         let server = self.server()?;
         let generation = self.generation.get();
         let body = Rc::new(self.content(&server, choices).await?);
+        self.jobs(1)?;
         match self.poll(&server, &body, None, generation).await? {
             Outcome::Rejected(error, id) => {
                 self.jobs(0)?;

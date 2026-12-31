@@ -348,7 +348,7 @@ pub(super) fn render(
         fs,
     };
     let mut out = format!(
-        r#"<div id="view" data-mounts data-token="{}" data-before="{}" data-values="{}" data-messages="{}" data-failure="{}"><div id="cbi-fstab" class="cbi-map record-list"><h2 name="content">{}</h2>"#,
+        r#"<div id="view" data-mounts data-token="{}" data-before="{}" data-values="{}" data-messages="{}" data-failure="{}"><div id="cbi-fstab" class="cbi-map"><h2 name="content">{}</h2>"#,
         escape(token),
         config.revision,
         escape(&config.values().to_compact()),

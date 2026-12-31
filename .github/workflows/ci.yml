@@ -41,7 +41,7 @@ jobs:
       - run: make check-toolchain check-toolchain-negative
       - name: host deps (rpcd, fw4 and dnsmasq namespace tests)
         run: |
-          packages=(libcrypt-dev nftables iproute2 util-linux python3-pil)
+          packages=(libcrypt-dev nftables iproute2 util-linux)
           if ! dpkg -s "${packages[@]}" >/dev/null 2>&1 || ! command -v nft >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq "${packages[@]}"

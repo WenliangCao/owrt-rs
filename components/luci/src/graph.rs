@@ -13,14 +13,6 @@ pub const LOAD: &str = "admin/status/realtime/load";
 pub const BANDWIDTH: &str = "admin/status/realtime/bandwidth";
 pub const WIRELESS: &str = "admin/status/realtime/wireless";
 
-#[cfg(test)]
-#[path = "graph_tests.rs"]
-mod tests;
-
-pub fn is_graph(route: &str) -> bool {
-    matches!(route, LOAD | BANDWIDTH | CONNECTIONS | WIRELESS)
-}
-
 #[derive(Clone, Copy)]
 enum Chart {
     Connections,
@@ -39,36 +31,18 @@ impl Chart {
                 ("other", "Other:", "red"),
             ],
             Self::Load => &[
-                ("load01", "1 Minute Load:", "blue"),
-                ("load05", "5 Minute Load:", "green"),
-                ("load15", "15 Minute Load:", "amber"),
+                ("load01", "1 Minute Load:", "#ff0000"),
+                ("load05", "5 Minute Load:", "#ff6600"),
+                ("load15", "15 Minute Load:", "#ffaa00"),
             ],
-            Self::Bandwidth => &[("rx", "Inbound:", "green"), ("tx", "Outbound:", "blue")],
+            Self::Bandwidth => &[("rx", "Inbound:", "blue"), ("tx", "Outbound:", "green")],
             Self::Signal => &[("rssi", "Signal:", "blue"), ("noise", "Noise:", "red")],
             Self::Rate => &[("rate", "Phy Rate:", "green")],
         }
     }
 
     fn render(self, page: &Page<'_>, out: &mut String) {
-        let (title, scale) = match self {
-            Self::Connections => (
-                page.label("Connections by protocol", "各协议连接数")
-                    .to_owned(),
-                "scale",
-            ),
-            Self::Load => (page.label("Load averages", "平均负载").to_owned(), "scale"),
-            Self::Bandwidth => (
-                page.label("Interface traffic", "接口实时吞吐").to_owned(),
-                "scale",
-            ),
-            Self::Signal => (page.t("Signal"), "scale"),
-            Self::Rate => (page.t("Phy Rate"), "scale2"),
-        };
-        let mirrored = matches!(self, Self::Bandwidth);
-        let _ = write!(
-            out,
-            r#"<section class="rt-plot view-card" data-state="loading"><div class="rt-title"><h3>{title}</h3><small id="{scale}"></small></div><figure class="rt-graph"><svg width="100%" height="100%" role="img" aria-label="{title}" xmlns="http://www.w3.org/2000/svg"><svg class="rt-series" width="100%" height="100%" preserveAspectRatio="none">"#
-        );
+        out.push_str(r#"<div style="width:100%;height:300px;border:1px solid #000;background:#fff"><svg width="100%" height="100%" version="1.1" xmlns="http://www.w3.org/2000/svg">"#);
         // The SVG paints TCP first, despite UDP being the first value and legend.
         let layers = self.lines();
         for (index, line) in layers.iter().enumerate() {
@@ -77,45 +51,42 @@ impl Chart {
             } else {
                 *line
             };
-            if matches!(self, Self::Bandwidth | Self::Signal | Self::Rate) {
-                let _ = write!(out, r#"<path id="{id}" class="{color}"></path>"#);
-            } else {
-                let _ = write!(
-                    out,
-                    r#"<polyline id="{id}" class="{color}" points=""></polyline>"#
-                );
-            }
-        }
-        out.push_str("</svg>");
-        for y in [25, 50, 75] {
-            let _ = write!(out, r#"<line x1="0" y1="{y}%" x2="100%" y2="{y}%"></line>"#);
-            if !mirrored {
-                let _ = write!(
-                    out,
-                    r#"<text id="label_{}" x="8" y="{}%"></text>"#,
-                    100 - y,
-                    y - 2
-                );
-            }
-        }
-        out.push_str("</svg>");
-        if mirrored {
             let _ = write!(
                 out,
-                r#"<input data-sample type="range" aria-label="{}" min="0" hidden><div class="hl-chart-probe" aria-hidden="true" hidden><span class="blue"></span><span class="green"></span></div>"#,
-                page.label("Inspect traffic samples", "查看流量样本")
+                r#"<polyline id="{id}" points="" style="fill:{color};fill-opacity:0.4;stroke:{color};stroke-width:1"></polyline>"#
             );
         }
+        for y in [25, 50, 75] {
+            let _ = write!(
+                out,
+                r#"<line x1="0" y1="{y}%" x2="100%" y2="{y}%" style="stroke:black;stroke-width:0.1"></line><text id="label_{}" x="20" y="{}%" style="fill:#eee; font-size:9pt; font-family:sans-serif; text-shadow:1px 1px 1px #000"> </text>"#,
+                100 - y,
+                y - 1
+            );
+        }
+        let scale = if matches!(self, Self::Rate) {
+            "scale2"
+        } else {
+            "scale"
+        };
         let _ = write!(
             out,
-            r#"<div class="rt-status" role="status"><span class="rt-loading">{}</span><span class="rt-empty">{}</span><span class="rt-error">{}</span></div></figure><table class="rt-values"><tbody>"#,
-            page.t("Collecting data..."),
-            page.t("No information available"),
-            page.label("Refresh failed", "刷新失败")
+            r#"</svg></div><div class="right"><small id="{scale}">-</small></div><br><table class="table" style="width:100%;table-layout:fixed">"#
         );
-        for &(id, label, color) in layers {
-            let _ = write!(out, r#"<tr class="{color}">"#);
+        let initial = match self {
+            Self::Connections => "0".to_owned(),
+            Self::Load => "0.00".to_owned(),
+            Self::Bandwidth => "0 bit/s<br>(0 B/s)".to_owned(),
+            Self::Signal => format!("0 {}", page.t("dBm")),
+            Self::Rate => format!("0 {}", page.t("Mbit/s")),
+        };
+        for &(id, label, color) in self.lines() {
+            out.push_str(r#"<tr class="tr">"#);
             for (key, caption) in [("cur", label), ("avg", "Average:"), ("peak", "Peak:")] {
+                out.push_str(r#"<td class="td right top"><strong"#);
+                if key == "cur" {
+                    let _ = write!(out, r#" style="border-bottom:2px solid {color}""#);
+                }
                 let name = if matches!(self, Self::Load | Self::Connections) {
                     let id = if id == "other" { "otr" } else { id };
                     format!("lb_{id}_{key}")
@@ -124,26 +95,24 @@ impl Chart {
                 };
                 let _ = write!(
                     out,
-                    r#"<td><strong>{}</strong><span id="{name}">—</span></td>"#,
+                    r#">{}</strong></td><td class="td" id="{name}">{initial}</td>"#,
                     page.t(caption)
                 );
             }
             out.push_str("</tr>");
         }
-        out.push_str("</tbody></table></section>");
+        out.push_str("</table>");
     }
 }
 
 fn controls(page: &Page<'_>, out: &mut String) {
     let _ = write!(
         out,
-        r#"<div id="settings-row"><span class="filter"><input id="filter-connections" type="text" aria-label="{4}" placeholder="192.168.1.15 / UDP 1.15 / :443" class="cbi-input-text table-filter"></span><button class="btn cbi-button cbi-button-apply toggle-lookups" data-enable="{0}" data-disable="{1}">{0}</button></div><div class="cbi-section-node"><table class="table" id="connections" data-sort-pairs data-packets="{2}" data-empty="{3}" data-error="{5}"><tbody><tr class="tr table-titles">"#,
+        r#"<br><div id="settings-row" style="display: flex"><span class="filter" style="flex: auto"><input id="filter-connections" type="text" placeholder="192.168.1.15 / UDP 1.15 / :443" class="cbi-input-text" style="width: 100%"></span><span class="right" style="flex: auto"><button class="btn cbi-button cbi-button-apply toggle-lookups" data-enable="{0}" data-disable="{1}">{0}</button></span></div><br><div class="cbi-section-node"><table class="table" id="connections" data-sort-pairs data-packets="{2}" data-empty="{3}"><tbody><tr class="tr table-titles">"#,
         page.t("Enable DNS lookups"),
         page.t("Disable DNS lookups"),
         page.t("Pkts."),
-        page.t("No information available"),
-        page.label("Search connections", "搜索实时连接"),
-        page.label("Could not refresh connections", "无法刷新连接列表")
+        page.t("No information available")
     );
     for (class, heading) in [
         ("col-2 hide-xs", "Network"),
@@ -156,19 +125,8 @@ fn controls(page: &Page<'_>, out: &mut String) {
     }
     let _ = write!(
         out,
-        r#"</tr><tr class="tr placeholder"><td class="td" colspan="5"><em>{}</em></td></tr></tbody></table></div>
-<dialog id="flow-detail" aria-labelledby="flow-title" aria-describedby="flow-subtitle" closedby="any">
-<div class="flow-head"><div><div id="flow-title"></div><div id="flow-subtitle"></div></div><button type="button" autofocus aria-label="{}" data-close><svg aria-hidden="true" width="15" height="15" viewBox="0 0 15 15"><path d="m3.5 3.5 8 8m0-8-8 8" stroke="currentColor" stroke-linecap="round"/></svg></button></div>
-<dl><div><dt>{}</dt><dd id="flow-source"></dd></div><div><dt>{}</dt><dd id="flow-destination"></dd></div><div><dt>{}</dt><dd id="flow-total"></dd></div><div><dt>{}</dt><dd id="flow-packets"></dd></div></dl>
-<div class="flow-actions"><span>{}</span><button type="button" data-search>{}</button></div></dialog>"#,
-        page.t("Collecting data..."),
-        page.label("Close", "关闭"),
-        page.t("Source"),
-        page.t("Destination"),
-        page.label("Total traffic", "累计流量"),
-        page.label("Packets", "数据包"),
-        page.label("Snapshot at opening", "打开时的快照"),
-        page.label("Search by source IP", "用来源 IP 搜索")
+        r#"</tr><tr class="tr placeholder"><td class="td"><em>{}</em></td></tr></tbody></table></div>"#,
+        page.t("Collecting data...")
     );
 }
 
@@ -238,25 +196,18 @@ pub fn render(page: &Page<'_>, path: &str, bus: &mut impl Call, session: &Sessio
                 );
             }
             out.push_str("</ul>");
-        } else {
-            let _ = write!(
-                out,
-                r#"<p class="rt-no-device view-card empty-state" role="status">{}</p>"#,
-                page.label("No interfaces available for monitoring", "没有可监控的接口")
-            );
         }
-        let _ = write!(
-            out,
-            r#"<div data-loading="{}"></div></div><template><div class="cbi-section">"#,
-            page.t("Collecting data...")
-        );
+        out.push_str(r#"<div></div></div><template><div class="cbi-section">"#);
         if path == WIRELESS {
             Chart::Signal.render(page, &mut out);
+            out.push_str("<br>");
             Chart::Rate.render(page, &mut out);
         } else {
             Chart::Bandwidth.render(page, &mut out);
         }
-        out.push_str("</div></template>");
+        // This empty Bootstrap block participates in margin collapse.
+        // Without it the footer shifts by 18 px on both chart pages.
+        out.push_str(r#"<div class="cbi-section-create"></div></div></template>"#);
     }
     out.push_str("</div>");
     out

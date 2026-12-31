@@ -384,16 +384,6 @@ impl Node {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn fixture(entries: &[(&str, Json)], acl: Option<&Json>) -> Node {
-    let mut root = Node::new("");
-    let mut cache = Dependencies::default();
-    for (path, spec) in entries {
-        root.insert(path, spec.clone(), &mut cache, acl);
-    }
-    root
-}
-
 pub struct Route<'a> {
     pub aliased: bool,
     pub path: String,

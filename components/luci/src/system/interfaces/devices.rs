@@ -180,7 +180,7 @@ fn cell(out: &mut String, p: &Page, name: &str, title: &str, configured: Option<
 }
 
 pub(super) fn table(out: &mut String, p: &Page, cfg: &Packages, live: &Live, can_write: bool) {
-    out.push_str(r#"<table class="table cbi-section-table" aria-labelledby="net-device-title"><thead class="thead cbi-section-thead"><tr class="tr cbi-section-table-titles anonymous">"#);
+    out.push_str(r#"<table class="table cbi-section-table"><thead class="thead cbi-section-thead"><tr class="tr cbi-section-table-titles anonymous">"#);
     for name in ["Device", "Type", "MAC Address", "MTU"] {
         let _ = write!(
             out,

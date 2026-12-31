@@ -1,6 +1,5 @@
 //! Configuration owned by odhcpd, with the shared dnsmasq fields left intact.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
@@ -115,8 +114,6 @@ impl PoolConfig {
 pub struct Config {
     pub pools: Vec<PoolConfig>,
     pub hosts: Vec<HostConfig>,
-    /// DHCPv6 boot URLs. None is the fallback, distinct from BIOS (0).
-    pub boot_urls: BTreeMap<Option<u16>, String>,
     pub diagnostics: Vec<String>,
     pub lease_file: Option<PathBuf>,
     pub hosts_dir: Option<PathBuf>,
@@ -134,7 +131,6 @@ impl Default for Config {
         Self {
             pools: Vec::new(),
             hosts: Vec::new(),
-            boot_urls: BTreeMap::new(),
             diagnostics: Vec::new(),
             lease_file: None,
             hosts_dir: None,
@@ -229,19 +225,21 @@ impl Config {
                 }
                 continue;
             }
-            if section.ty == "boot6" {
-                if let Err(error) = config.add_boot_url(section) {
-                    config
-                        .diagnostics
-                        .push(format!("boot6 {} skipped: {error}", section.name));
-                }
-                continue;
-            }
             let data = section_json(section)?;
-            let name = text(&data, "interface")?.unwrap_or_else(|| section.name.clone());
-            let mut pool = PoolConfig::new(name);
-            apply_pool(&mut pool, &data)?;
-            config.pools.push(pool);
+            match section.ty.as_str() {
+                "dhcp" => {
+                    let name = text(&data, "interface")?.unwrap_or_else(|| section.name.clone());
+                    let mut pool = PoolConfig::new(name);
+                    apply_pool(&mut pool, &data)?;
+                    config.pools.push(pool);
+                }
+                "boot6" => {
+                    return Err(ConfigError(
+                        "DHCPv6 PXE is outside the supported configuration".into(),
+                    ))
+                }
+                _ => {} // Shared dnsmasq sections belong to dnsmasq.
+            }
         }
         if config.enable_tz {
             if let Some(system) = system {
@@ -258,27 +256,6 @@ impl Config {
         }
         config.validate_devices()?;
         Ok(config)
-    }
-
-    fn add_boot_url(&mut self, section: &Section) -> Result<()> {
-        let data = section_json(section)?;
-        let Some(url) = data.get("url").and_then(Json::as_str) else {
-            // LuCI creates a blank inline row before the URL is entered.
-            return Ok(());
-        };
-        if url.len() > u16::MAX as usize {
-            return Err(ConfigError("URL exceeds DHCPv6 option length".into()));
-        }
-        let arch = match text(&data, "arch")?.as_deref() {
-            None | Some("" | "-1" | "4294967295") => None,
-            Some(value) => Some(
-                value
-                    .parse()
-                    .map_err(|_| ConfigError("invalid architecture".into()))?,
-            ),
-        };
-        self.boot_urls.insert(arch, url.to_owned());
-        Ok(())
     }
 
     /// Apply a freshly obtained complete netifd dump to a fresh UCI snapshot.
@@ -848,35 +825,6 @@ mod tests {
         assert!(!config.pools[1].enabled());
         assert_eq!(config.zonename.as_deref(), Some("Europe/Berlin"));
     }
-    #[test]
-    fn boot_rows_replace_duplicates_without_affecting_other_pools() {
-        let config = parse(
-            &format!(
-                "{LOCAL}
-config boot6
-config boot6
- option url 'tftp://[fd00::1]/fallback'
-config boot6
- option arch '7'
- option url 'tftp://[fd00::1]/old'
-config boot6
- option arch '7'
- option url 'tftp://[fd00::1]/new'
-config boot6
- option arch '65536'
- option url 'invalid'
-"
-            ),
-            None,
-        )
-        .unwrap();
-        assert_eq!(config.boot_urls.len(), 2);
-        assert_eq!(config.boot_urls[&None], "tftp://[fd00::1]/fallback");
-        assert_eq!(config.boot_urls[&Some(7)], "tftp://[fd00::1]/new");
-        assert!(config.pools[0].dhcpv6);
-        assert_eq!(config.diagnostics.len(), 1);
-    }
-
     #[test]
     fn unsupported_modes_fail_before_runtime() {
         for (field, value) in [

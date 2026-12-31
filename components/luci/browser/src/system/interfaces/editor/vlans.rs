@@ -23,13 +23,13 @@ fn checked(panel: &Element) -> Result<Vec<String>, JsValue> {
 }
 
 fn head(grid: &Element, name: &str, status: Option<&Value>) -> Result<(), JsValue> {
-    let carrier = status.and_then(|s| s.get("carrier").0.as_bool());
+    let carrier = status.is_some_and(|s| s.get("carrier").truthy());
     let icon = status
         .map(|s| s.get("icon").raw())
         .unwrap_or_else(|| "ethernet".to_owned());
     let state = status
         .map(|s| s.get("status").raw())
-        .unwrap_or(attr(grid, "data-unknown")?);
+        .unwrap_or(attr(grid, "data-down")?);
     for (index, row) in items(grid, "thead tr")?.iter().enumerate() {
         let action = child(row, "th:last-child")?;
         action.insert_adjacent_html("beforebegin",r#"<th class="th cbi-section-table-cell left middle"><span class="ifacebadge"><img class="middle"></span></th>"#)?;
@@ -40,14 +40,7 @@ fn head(grid: &Element, name: &str, status: Option<&Value>) -> Result<(), JsValu
         let image = if index == 0 {
             badge.set_attribute("style", "font-weight:normal")?;
             badge.class_list().add_1("port-status-device")?;
-            format!(
-                "{icon}{}",
-                if carrier == Some(false) {
-                    "_disabled"
-                } else {
-                    ""
-                }
-            )
+            format!("{icon}{}", if carrier { "" } else { "_disabled" })
         } else {
             badge.class_list().add_1("port-status-link")?;
             if let Some(s) = status {
@@ -56,12 +49,7 @@ fn head(grid: &Element, name: &str, status: Option<&Value>) -> Result<(), JsValu
                     badge.set_attribute("data-tooltip", &title)?;
                 }
             }
-            match carrier {
-                Some(true) => "port_up",
-                Some(false) => "port_down",
-                None => "ethernet",
-            }
-            .to_owned()
+            if carrier { "port_up" } else { "port_down" }.to_owned()
         };
         child(&badge, "img")?
             .set_attribute("src", &format!("/luci-static/resources/icons/{image}.svg"))?;
@@ -87,16 +75,7 @@ fn set(menu: &Element, mode: Membership) -> Result<(), JsValue> {
     choices::fill(menu, &Value(values.into()))?;
     if mode == Membership::Absent {
         star.set_attribute("unselectable", "")?;
-        star.remove_attribute("tabindex")?;
-    } else if menu.has_attribute("open") {
-        // The port may have joined this VLAN without closing the menu.
-        star.set_attribute("tabindex", "0")?;
     }
-    dialog::set(
-        &child(&star, "input")?,
-        "disabled",
-        &(mode == Membership::Absent).into(),
-    )?;
     menu.set_attribute("data-mode", mode.key())
 }
 
@@ -110,9 +89,7 @@ fn add_cell(grid: &Element, row: &Element, port: &str, mode: Membership) -> Resu
     let cell = last.previous_element_sibling().ok_or(JsValue::NULL)?;
     cell.set_attribute("data-port", port)?;
     cell.set_attribute("data-title", port)?;
-    let menu = child(&cell, ".cbi-dropdown")?;
-    menu.set_attribute("aria-label", port)?;
-    set(&menu, mode)
+    set(&child(&cell, ".cbi-dropdown")?, mode)
 }
 
 fn append(
@@ -318,9 +295,7 @@ pub(super) fn click(panel: &Element, el: &Element, op: &str) -> Result<bool, JsV
                 max = max.max(id.parse::<u16>().unwrap_or_default());
             }
             append(&grid, "", &(max + 1).to_string(), true, &[])?;
-            child(&grid, "tbody tr:last-child input[type=text]")?
-                .unchecked_ref::<HtmlElement>()
-                .focus()?;
+            el.unchecked_ref::<HtmlElement>().blur()?;
             for input in items(
                 panel,
                 "[data-name=type] select,[data-name=name_complex] input",
@@ -344,9 +319,6 @@ pub(super) fn click(panel: &Element, el: &Element, op: &str) -> Result<bool, JsV
                 child(&grid, "tbody")?
                     .insert_adjacent_html("beforeend", &attr(&grid, "data-empty")?)?;
             }
-            child(&grid, "button[data-op=vlan-add]")?
-                .unchecked_ref::<HtmlElement>()
-                .focus()?;
         }
         _ => {
             let Some(menu) = el.closest(".cbi-dropdown")? else {
@@ -363,7 +335,7 @@ pub(super) fn click(panel: &Element, el: &Element, op: &str) -> Result<bool, JsV
                     set(&menu, next)?;
                 }
             } else if !menu.has_attribute("open") && !el.matches("input")? {
-                super::changes::open_dropdown(&menu)?;
+                super::changes::open_dropdown_in(&menu, Some(&grid))?;
             } else {
                 choices::click(&menu, el)?;
             }

@@ -65,7 +65,7 @@ impl Action {
                         ],
                     )
                     .map_err(Status::Ubus)?;
-                if !crate::bus::command_succeeded(&result) {
+                if !matches!(result, Json::Object(_)) {
                     return Err(Status::Unavailable);
                 }
                 Ok(Response::empty(Status::Ok))
@@ -121,10 +121,6 @@ const LABELS: &[(&str, &str)] = &[
 ];
 
 pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> String {
-    let missing = matches!(
-        session.invoke(bus, "file", "stat", [("path", string(Stack::V4.program()))]),
-        Err(owrt_ubus::status::NOT_FOUND)
-    );
     let dual = session
         .invoke(bus, "file", "stat", [("path", string(Stack::V6.program()))])
         .is_ok();
@@ -132,57 +128,29 @@ pub fn view(page: &Page<'_>, bus: &mut impl Call, session: &Session) -> String {
         LABELS
             .iter()
             .map(|&(id, text)| (id.to_owned(), string(page.lang.tr(text))))
-            .chain([(
-                "unavailable".into(),
-                string(page.label(
-                    "Unable to read legacy firewall rules.",
-                    "未能读取旧版防火墙规则。",
-                )),
-            )])
             .collect(),
     );
     let mut body = format!(
-        r#"<div id="view" data-legacy="{}" data-token="{}" class="record-list"><h2>{}</h2><div class="action-bar">"#,
+        r#"<div id="view" data-legacy="{}" data-token="{}"><style>.cbi-tooltip-container,span.jump{{border-bottom:1px dotted #00f;cursor:pointer}}ul{{list-style:none}}.references{{position:relative}}.references .cbi-tooltip{{left:0!important;top:1.5em!important}}h4>span{{font-size:90%}}</style><h2>{}</h2><div class="right" style="margin-bottom:-1.5em"><button class="cbi-button" data-hide-empty="false">{}</button> <button class="cbi-button" data-raw-counters="false">{}</button> <button class="cbi-button" data-action="reset">{}</button> <button class="cbi-button" data-action="restart">{}</button></div>"#,
         escape(&labels.to_compact()),
         escape(&session.token),
         page.t("Firewall Status"),
-    );
-    if missing && !dual {
-        body.push_str(r#"<fieldset disabled style="display:contents">"#);
-    }
-    body.push_str(&format!(
-            r#"<button class="cbi-button" data-hide-empty="false">{}</button> <button class="cbi-button" data-raw-counters="false">{}</button> <button class="cbi-button" data-action="reset">{}</button> "#,
-            page.t("Hide empty chains"), page.t("Show raw counters"), page.t("Reset Counters")
-        ));
-    if missing && !dual {
-        body.push_str("</fieldset>");
-    }
-    body.push_str(&format!(
-        r#"<button class="cbi-button" data-action="restart">{}</button></div>"#,
+        page.t("Hide empty chains"),
+        page.t("Show raw counters"),
+        page.t("Reset Counters"),
         page.t("Restart Firewall")
-    ));
+    );
     let spinner = format!(
         r#"<p><em class="spinning">{}</em></p>"#,
         page.t("Collecting data...")
     );
-    let ipv4 = if missing {
-        format!(
-            r#"<p class="cbi-section" role="status" data-missing-iptables>{}</p>"#,
-            page.label(
-                "iptables is not installed. IPv4 legacy rules are unavailable.",
-                "未安装 iptables，无法读取旧版 IPv4 防火墙规则。"
-            )
-        )
-    } else {
-        spinner.clone()
-    };
     if dual {
         let v4 = page.t("IPv4 Firewall");
         let v6 = page.t("IPv6 Firewall");
-        body.push_str(&format!(r##"<ul class="cbi-tabmenu"><li class="cbi-tab" data-tab="iptables"><a href="#">{v4}</a></li><li class="cbi-tab-disabled" data-tab="ip6tables"><a href="#">{v6}</a></li></ul><div data-initialized="true"><div data-tab="iptables" data-tab-title="{v4}" data-tab-active="true">{ipv4}</div><div data-tab="ip6tables" data-tab-title="{v6}">{spinner}</div></div>"##));
+        body.push_str(&format!(r##"<ul class="cbi-tabmenu"><li class="cbi-tab" data-tab="iptables"><a href="#">{v4}</a></li><li class="cbi-tab-disabled" data-tab="ip6tables"><a href="#">{v6}</a></li></ul><div data-initialized="true"><div data-tab="iptables" data-tab-title="{v4}" data-tab-active="true">{spinner}</div><div data-tab="ip6tables" data-tab-title="{v6}">{spinner}</div></div>"##));
     } else {
         body.push_str(&format!(
-            r#"<div><div data-tab="iptables" data-tab-active="true">{ipv4}</div></div>"#
+            r#"<div><div data-tab="iptables" data-tab-active="true">{spinner}</div></div>"#
         ));
     }
     body.push_str("</div>");

@@ -256,21 +256,6 @@ fn poll_text(
     url: &str,
     receive: impl FnOnce(String) + 'static,
 ) -> Result<(), JsValue> {
-    poll_reply(poll, view, url, move |body| {
-        if let Some(text) = body {
-            receive(text);
-        }
-    })
-}
-
-// A failed request and a successful, empty lease snapshot are different.
-// Paused and superseded replies still never reach the view.
-fn poll_reply(
-    poll: &Rc<Poll>,
-    view: &Element,
-    url: &str,
-    receive: impl FnOnce(Option<String>) + 'static,
-) -> Result<(), JsValue> {
     if status::applying(view) || !poll.request(false) {
         return Ok(());
     }
@@ -281,12 +266,10 @@ fn poll_reply(
         let reply = xhr.clone();
         let owner = poll.clone();
         let end = Closure::<dyn FnMut(Event)>::once(move |_| {
-            if owner.finish() {
-                let body = if reply.status().ok() == Some(200) {
-                    reply.response_text().ok().flatten()
-                } else {
-                    None
-                };
+            if owner.finish()
+                && reply.status().ok() == Some(200)
+                && let Ok(Some(body)) = reply.response_text()
+            {
                 receive(body);
             }
         });

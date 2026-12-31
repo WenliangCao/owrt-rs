@@ -1,17 +1,15 @@
 //! An authenticated request snapshot shared by the status sections.
 //! The browser owns presentation and events, not privileged device I/O.
 
-pub(crate) mod deck;
 pub(crate) mod devices;
 mod dsl;
 mod leases;
 mod network;
 mod ports;
-mod traffic;
 pub(crate) use ports::{zone_background, zone_style};
 pub(crate) mod upgrades;
 pub use leases::reserve;
-pub(crate) use network::{Snapshot as Network, natural, uplink_families};
+pub(crate) use network::{Snapshot as Network, natural};
 
 use crate::bus::{Call, string};
 use crate::page::{Page, escape};
@@ -119,12 +117,7 @@ fn section(page: &Page<'_>, out: &mut String, title: &str, body: &str) {
     heading(page, out, title, "", body);
 }
 
-fn section_id(page: &Page<'_>, out: &mut String, title: &str, id: &str, body: &str) {
-    let marker = format!(r#" id="{id}""#);
-    heading(page, out, title, &marker, body);
-}
-
-fn heading(page: &Page<'_>, out: &mut String, title: &str, marker: &str, body: &str) {
+fn heading(page: &Page<'_>, out: &mut String, title: &str, marker: &'static str, body: &str) {
     let title = page.t(title);
     let hide = page.t("Hide");
     let show = page.t("Show");
@@ -213,11 +206,15 @@ pub fn render(
     bus: &mut crate::bus::Bus,
     session: &Session,
     board: &Json,
+    version: &Json,
     writable: bool,
     skip: Option<&str>,
 ) -> String {
-    let version = fetch(bus, session, "luci", "getVersion");
-    let mut sections = String::new();
+    let mut out = format!(
+        r#"<h2 name="content">{}</h2><div id="view" data-overview data-collecting="{}">"#,
+        page.t("Status"),
+        page.t("Collecting data...")
+    );
     let info = fetch(bus, session, "system", "info");
 
     let clock = fetch(bus, session, "luci", "getUnixtime");
@@ -255,28 +252,24 @@ pub fn render(
     let firmware = format!(
         "{} / {} {}",
         value(release, "description"),
-        value(&version, "branch"),
-        value(&version, "revision")
+        value(version, "branch"),
+        value(version, "revision")
     );
-    section_id(
+    panel(
         page,
-        &mut sections,
+        &mut out,
         "System",
-        "system-status",
-        &table(
-            page,
-            &[
-                ("Hostname", value(board, "hostname")),
-                ("Model", value(board, "model")),
-                ("Architecture", value(board, "system")),
-                ("Target Platform", value(release, "target")),
-                ("Firmware Version", firmware),
-                ("Kernel Version", value(board, "kernel")),
-                ("Local Time", time),
-                ("Uptime", up),
-                ("Load Average", load),
-            ],
-        ),
+        &[
+            ("Hostname", value(board, "hostname")),
+            ("Model", value(board, "model")),
+            ("Architecture", value(board, "system")),
+            ("Target Platform", value(release, "target")),
+            ("Firmware Version", firmware),
+            ("Kernel Version", value(board, "kernel")),
+            ("Local Time", time),
+            ("Uptime", up),
+            ("Load Average", load),
+        ],
     );
     let memory = info.get("memory").unwrap_or(&Json::Null);
     let swap = info.get("swap").unwrap_or(&Json::Null);
@@ -300,7 +293,7 @@ pub fn render(
     if num(swap, "total").is_some_and(|v| v > 0) {
         memory_rows.push(("Swap free", progress(num(swap, "free"), num(swap, "total"))));
     }
-    panel(page, &mut sections, "Memory", &memory_rows);
+    panel(page, &mut out, "Memory", &memory_rows);
     let storage = |key: &str| {
         let stats = info.get(key).unwrap_or(&Json::Null);
         let bytes = |name| num(stats, name).and_then(|n| n.checked_mul(1024));
@@ -330,32 +323,24 @@ pub fn render(
         .iter()
         .map(|(k, v)| (k.as_str(), v.clone()))
         .collect();
-    panel(page, &mut sections, "Storage", &storage_rows);
+    panel(page, &mut out, "Storage", &storage_rows);
     let features = fetch(bus, session, "luci", "getFeatures");
     let net = network::Snapshot::read(bus, session);
     if !feature(&features, "swconfig") {
-        let ports = ports::render(page, bus, session, &net);
-        section_id(page, &mut sections, "Port status", "port-status", &ports);
+        let body = ports::render(page, bus, session, &net);
+        section(page, &mut out, "Port status", &body);
     }
     let body = network::render(page, bus, session, &net);
-    section_id(page, &mut sections, "Network", "network-status", &body);
+    section(page, &mut out, "Network", &body);
     let mut hints = None;
     if feature(&features, "dnsmasq") || feature(&features, "odhcpd") {
         let body = leases::render(page, bus, session, &features, writable, &mut hints);
-        section_id(page, &mut sections, "DHCP Leases", "dhcp-leases", &body);
+        section(page, &mut out, "DHCP Leases", &body);
     }
-    Include::Dsl.append(page, &mut sections, skip, || {
-        dsl::render(page, bus, session)
-    });
-    Include::Wireless.append(page, &mut sections, skip, || {
+    Include::Dsl.append(page, &mut out, skip, || dsl::render(page, bus, session));
+    Include::Wireless.append(page, &mut out, skip, || {
         crate::system::wireless::overview::render(page, bus, session, &features, net, hints)
     });
-    let mut out = format!(
-        r#"<h2 name="content" class="hl-page-title">{}</h2><div id="view" data-overview data-collecting="{}">"#,
-        page.label("Status details", "状态详情"),
-        page.t("Collecting data...")
-    );
-    out.push_str(&sections);
     out.push_str("</div>");
     out
 }

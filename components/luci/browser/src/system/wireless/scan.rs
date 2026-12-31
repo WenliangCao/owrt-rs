@@ -119,12 +119,7 @@ pub(super) fn refresh(owner: &Editor, panel: &Element, path: &str) -> Result<(),
     let finish = stop.clone();
     panel.set_attribute("data-scanning", "")?;
     let result = post(path, &params, 30_000, move |code, body| {
-        // A pause followed by a quick resume must still retire this reply.
-        let stale = target.get_attribute("data-scanning").as_deref() == Some("discard");
         let _ = target.remove_attribute("data-scanning");
-        if stale {
-            return;
-        }
         if !target.is_connected() || finish.get_attribute("data-state").as_deref() != Some("stop") {
             return;
         }
@@ -149,9 +144,6 @@ pub(super) fn refresh(owner: &Editor, panel: &Element, path: &str) -> Result<(),
 
 pub(super) fn pause(owner: &Editor, button: &Element) -> Result<(), JsValue> {
     if attr(button, "data-state")? == "stop" {
-        if let Some(scan) = button.closest(".wireless-scan[data-scanning]")? {
-            scan.set_attribute("data-scanning", "discard")?;
-        }
         button.set_attribute("data-state", "start")?;
         button.set_text_content(Some(&owner.tr("Start refresh")));
     } else {

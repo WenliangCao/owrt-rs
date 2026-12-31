@@ -26,7 +26,6 @@ mod key;
 mod keyfile;
 mod logs;
 mod menu;
-mod navigation;
 mod overview;
 mod packages;
 mod page;
@@ -350,19 +349,6 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         }
         return Ok(Response::empty(Status::Ok).body(changes.indicator + &changes.dialog));
     }
-    let diagnose = menu
-        .resolve(diagnostics::PATH, true)
-        .is_some_and(|r| r.allowed);
-    let mut deck = None;
-    if route.path == "admin/status/overview" {
-        if let Some(kind) = req.value("data") {
-            return overview::deck::data(kind, &mut bus, &session, &board, diagnose);
-        }
-        // The recurring poll belongs to the details page.
-        if req.value("poll") != Some("1") {
-            deck = overview::deck::view(req.value("view"));
-        }
-    }
     let sections = system::sections::Editor::route(&route.path);
     if req.method == "POST"
         && (matches!(
@@ -487,16 +473,22 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
             "admin/status/routes" => routes::view(&page, &mut bus, &session, routes::Format::Text),
             "admin/status/routesj" => routes::view(&page, &mut bus, &session, routes::Format::Json),
             "admin/status/processes" => processes::view(&page, &mut bus, &session)?,
-            "admin/status/overview" if let Some(view) = deck => {
-                overview::deck::shell(&page, &mut bus, &session, &board, view, diagnose)
-            }
             "admin/status/overview" => {
+                let version = overview::fetch(&mut bus, &session, "luci", "getVersion");
                 let skip = if req.method == "GET" && req.value("poll") == Some("1") {
                     req.value("skip")
                 } else {
                     None
                 };
-                overview::render(&page, &mut bus, &session, &board, route.writable, skip)
+                overview::render(
+                    &page,
+                    &mut bus,
+                    &session,
+                    &board,
+                    &version,
+                    route.writable,
+                    skip,
+                )
             }
             _ => match (editor, log) {
                 (Some(editor), _) => editor.view(&page, &mut bus, &session, route.writable)?,
@@ -509,7 +501,7 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
         return Ok(Response::empty(Status::Ok).body(content));
     }
     let mut content = content;
-    if route.path == "admin/status/overview" && matches!(deck, None | Some("home")) {
+    if route.path == "admin/status/overview" {
         overview::upgrades::append(
             &mut content,
             &page,

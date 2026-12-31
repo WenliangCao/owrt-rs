@@ -101,7 +101,7 @@ pub fn view(p: &Page, s: &Session, writable: bool) -> String {
         .replace("&lt;a %s&gt;",r#"<a href="https://openwrt.org/meta/infobox/upgrade_packages_warning" target="_blank" rel="noreferrer">"#)
         .replace("&lt;/a&gt;","</a>");
     let mut out = format!(
-        r#"<div id="view" data-software="{m}" class="record-list" data-token="{}" data-labels="{}">{STYLE}<h2>{}</h2><div class="cbi-map-descr"><span>{}</span><br><span>{warning}</span></div>"#,
+        r#"<div id="view" data-software="{m}" data-token="{}" data-labels="{}">{STYLE}<h2>{}</h2><div class="cbi-map-descr"><span>{}</span><br><span>{warning}</span></div>"#,
         escape(&s.token),
         labels(p),
         p.t("Software"),
@@ -116,14 +116,14 @@ pub fn view(p: &Page, s: &Session, writable: bool) -> String {
     );
     let _ = write!(
         out,
-        r#"<div><label id="filter-label">{}:</label><span class="control-group"><input type="text" aria-labelledby="filter-label" name="filter" placeholder="{}"><button class="btn cbi-button" data-ui="clear">{}</button></span></div>"#,
+        r#"<div><label id="filter-label">{}:</label><span class="control-group"><input type="text" name="filter" placeholder="{}"><button class="btn cbi-button" data-ui="clear">{}</button></span></div>"#,
         p.t("Filter"),
         p.t("Type to filter…"),
         p.t("Clear")
     );
     let _ = write!(
         out,
-        r#"<div><label id="download-label">{}:</label><span class="control-group"><input type="text" aria-labelledby="download-label" name="install" placeholder="{}"{off}><button class="btn cbi-button cbi-button-action" data-ui="manual"{off}>{}</button></span></div>"#,
+        r#"<div><label id="download-label">{}:</label><span class="control-group"><input type="text" name="install" placeholder="{}"{off}><button class="btn cbi-button cbi-button-action" data-ui="manual"{off}>{}</button></span></div>"#,
         p.t("Download and install package"),
         p.t("Package name or URL…"),
         p.t("OK")

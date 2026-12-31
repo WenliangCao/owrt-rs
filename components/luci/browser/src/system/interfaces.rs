@@ -76,12 +76,19 @@ fn validate(editor: &Editor) -> Result<Option<String>, JsValue> {
     Ok(first)
 }
 
+fn measure(view: &Element) -> Result<(), JsValue> {
+    for table in items(view, "table")? {
+        grid::measure(&table)?;
+    }
+    Ok(())
+}
+
 fn initialize(view: &Element) -> Result<(), JsValue> {
     for menu in items(view, "[data-global] .cbi-dropdown")? {
         let v = attr(&child(&menu, "input[type=hidden]")?, "value")?;
         dialog::set(&menu, "value", &v.into())?;
     }
-    Ok(())
+    measure(view)
 }
 
 fn refresh(view: &Element, reply: &str, apply: Option<Action>) -> Result<(), JsValue> {
@@ -225,29 +232,24 @@ pub(crate) fn attach(
             }
         })?;
     }
-    let owner = page.clone();
     listen(view, "keydown", move |e| {
         if let Some(k) = e.dyn_ref::<KeyboardEvent>()
-            && !k.default_prevented()
+            && k.key() == "Enter"
             && let Some(el) = target(&e)
-            && let Ok(Some(menu)) = el.closest("[data-global] .cbi-dropdown")
-            && matches!(el.closest("[disabled],[aria-disabled=true]"), Ok(None))
-            && !owner.view.has_attribute("data-pending")
-            && !owner.view.has_attribute("data-checking")
+            && el.class_list().contains("create-item-input")
+            && let Ok(Some(menu)) = el.closest(".cbi-dropdown")
         {
-            if k.key() == "Enter" && el.class_list().contains("create-item-input") {
-                e.prevent_default();
-                let _ = choices::create(&menu, &el);
-                let _ = validate(&owner);
-            } else if matches!(k.key().as_str(), "Enter" | " ") {
-                if !el.class_list().contains("create-item-input") {
-                    e.prevent_default();
-                    let _ = clicked(&owner, &el);
-                }
-            } else {
-                let _ = widgets::keyboard(&owner, k, &el);
-            }
+            e.prevent_default();
+            let _ = choices::create(&menu, &el);
         }
+    })?;
+    let root = view.clone();
+    listen(window, "resize", move |_| {
+        let _ = measure(&root);
+    })?;
+    let root = view.clone();
+    listen(view, "cbi-tab-active", move |_| {
+        let _ = measure(&root);
     })?;
     let path = window.location().pathname()?;
     status::install(window, refresh, poll.clone(), 5000, move || {
