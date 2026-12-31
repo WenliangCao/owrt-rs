@@ -292,11 +292,10 @@ impl StatusView<'_> {
         let p = self.page;
         let quality = net.quality();
         let icon = display::signal_icon(if net.disabled { -1 } else { quality });
-        let signal =
-            num(net.info(), "signal").map_or_else(|| "—".into(), |dbm| format!("{dbm} dBm"));
+        let signal = num(net.info(), "signal").unwrap_or(0);
         let _ = write!(
             out,
-            r#"<span class="ifacebadge"><img src="/luci-static/resources/icons/signal-{icon}.svg" title="{}: {signal} / {}: {quality}%"><span>"#,
+            r#"<span class="ifacebadge"><img src="/luci-static/resources/icons/signal-{icon}.svg" title="{}: {signal} dBm / {}: {quality}%"><span>"#,
             p.t("Signal"),
             p.t("Quality")
         );
@@ -352,7 +351,7 @@ impl StatusView<'_> {
                     escape(&self.session.token)
                 )
             } else {
-                " disabled".into()
+                String::new()
             };
             let _ = write!(
                 out,

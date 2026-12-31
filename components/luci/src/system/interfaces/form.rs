@@ -104,8 +104,7 @@ impl Form<'_> {
             };
             let _ = write!(
                 out,
-                r##"<li class="{class}" data-tab="{tab}"><a href="#" aria-current="{}">{}</a></li>"##,
-                i == 0,
+                r##"<li class="{class}" data-tab="{tab}"><a href="#">{}</a></li>"##,
                 self.page.t(title)
             );
         }

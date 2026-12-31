@@ -366,9 +366,6 @@ pub(super) fn dialog(
 ) -> Result<String, Status> {
     let subject = Subject::find(cfg, id, add)?;
     subject.open(cfg, &State::for_editor(bus, s), |ctx| {
-        if ctx.net.up && ctx.net.active_mode() == "Client" {
-            super::stations::associated(bus, s, ctx.net);
-        }
         let renderer = Renderer {
             page: p,
             disabled: if write { "" } else { " disabled" },

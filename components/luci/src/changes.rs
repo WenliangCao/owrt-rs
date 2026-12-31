@@ -129,12 +129,12 @@ impl Review {
         if count == 0 {
             return Some(Self::default());
         }
-        let label = page.t("Unsaved Changes");
         let indicator = format!(
-            r#"<button type="button" data-indicator="uci-changes" data-clickable="true" data-style="active" aria-haspopup="dialog" aria-label="{label}: {count}" title="{label}: {count}"><span>{label}: </span>{count}</button>"#
+            r#"<span data-indicator="uci-changes" data-clickable="true" data-style="active">{}: {count}</span>"#,
+            page.t("Unsaved Changes")
         );
         let mut dialog = format!(
-            r#"<div id="modal_overlay" tabindex="-1" data-token="{}" data-rollback="{}" data-holdoff="{}" data-timeout="{}" data-display="{}"><div class="modal uci-dialog" role="dialog" aria-modal="true" aria-labelledby="review-title"><h4 id="review-title">{} / {}</h4><div class="cbi-section"><strong>{}</strong><div class="uci-change-legend">"#,
+            r#"<div id="modal_overlay" tabindex="-1" data-token="{}" data-rollback="{}" data-holdoff="{}" data-timeout="{}" data-display="{}"><div class="modal uci-dialog" role="dialog" aria-modal="true"><h4>{} / {}</h4><div class="cbi-section"><strong>{}</strong><div class="uci-change-legend">"#,
             escape(&s.token),
             cfg.rollback().max(90),
             milliseconds(cfg, "holdoff", 4000),
@@ -180,14 +180,6 @@ impl Review {
         dialog.push_str(
             r#"<div hidden id="progress" class="modal alert-message notice" role="status""#,
         );
-        let _ = write!(
-            dialog,
-            r#" data-uncertain="{}""#,
-            page.label(
-                "Confirmation record unavailable. Check the configuration after reload.",
-                "未找到确认记录。页面刷新后请核对配置是否生效。",
-            )
-        );
         for (id, text) in [
             ("revert", "Reverting configuration…"),
             ("reverted", "Changes have been reverted."),
@@ -199,6 +191,7 @@ impl Review {
                 "expired",
                 "Failed to confirm apply within %ds, waiting for rollback…",
             ),
+            ("rollback", "Configuration changes have been rolled back!"),
             ("offline", "Device unreachable!"),
             ("error", "Apply request failed with status <code>%h</code>"),
             (

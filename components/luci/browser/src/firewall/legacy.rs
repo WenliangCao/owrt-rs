@@ -22,7 +22,6 @@ struct Page {
     token: String,
     labels: Labels,
     panels: Vec<Element>,
-    missing_v4: bool,
     poll: Rc<Poll>,
     pending: Cell<usize>,
     hide: Cell<bool>,
@@ -115,17 +114,6 @@ impl Page {
         let left = self.pending.get() - 1;
         self.pending.set(left);
         if left == 0 {
-            // Only the initial placeholder can survive a complete round with
-            // no usable output. Never erase previously loaded chains here.
-            if self.poll.receiving() && !applying(&self.view) {
-                for pane in &self.panels {
-                    if let Ok(Some(spinner)) = pane.query_selector("p > em.spinning") {
-                        spinner.set_class_name("");
-                        spinner
-                            .set_text_content(self.labels.0.get("unavailable").map(String::as_str));
-                    }
-                }
-            }
             self.poll.finish();
         }
     }
@@ -134,9 +122,8 @@ impl Page {
         if applying(&self.view) || !self.poll.request(false) {
             return;
         }
-        let start = usize::from(self.missing_v4);
-        self.pending.set((self.panels.len() - start) * TABLES.len());
-        for panel in start..self.panels.len() {
+        self.pending.set(self.panels.len() * TABLES.len());
+        for panel in 0..self.panels.len() {
             for (i, title) in TABLES.iter().enumerate() {
                 let stack = if panel == 0 { "v4" } else { "v6" };
                 let form = format!(
@@ -248,8 +235,6 @@ impl Page {
 
     fn act(self: &Rc<Self>, button: &Element, action: &str) -> Result<(), JsValue> {
         let names: &[&str] = match (action, self.panels.len()) {
-            ("reset", 2) if self.missing_v4 => &["reset-v6"],
-            ("reset", _) if self.missing_v4 => return Ok(()),
             ("reset", 2) => &["reset-v4", "reset-v6"],
             ("reset", _) => &["reset-v4"],
             ("restart", _) => &["restart"],
@@ -350,7 +335,6 @@ pub(crate) fn attach(
         path,
         token,
         labels,
-        missing_v4: view.query_selector("[data-missing-iptables]")?.is_some(),
         panels,
         poll,
         pending: Cell::new(0),

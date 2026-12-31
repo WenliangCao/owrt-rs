@@ -18,83 +18,7 @@ fn measure(view: &Element) -> Result<(), JsValue> {
     for table in items(view, "table.cbi-section-table")? {
         grid::measure(&table)?
     }
-    crate::sort::restore(view)?;
-    stations(view, None)
-}
-
-// Only the body of the station table is replaced by the five-second poll.
-// Retain a valid selection and never copy addresses or session data into it.
-fn stations(view: &Element, requested: Option<&str>) -> Result<(), JsValue> {
-    let Some(menu) = view.query_selector("#station-filters")? else {
-        return Ok(());
-    };
-    let rows = items(view, "#wifi_assoclist_table tr[data-station]")?;
-    let mut selected = String::from("all");
-    let controls = items(&menu, "button[data-station-filter]")?;
-    let mut choices = 0;
-    for control in &controls {
-        let key = attr(control, "data-station-filter")?;
-        let count = if key == "all" {
-            rows.len()
-        } else {
-            view.query_selector_all(&format!(
-                r#"#wifi_assoclist_table tr[data-station~="{key}"]"#
-            ))?
-            .length() as usize
-        };
-        if count == 0
-            && !(key == "weak"
-                && view
-                    .query_selector(r#"tr[data-station~="sampled"]"#)?
-                    .is_some())
-        {
-            control.set_attribute("hidden", "")?;
-            continue;
-        }
-        choices += 1;
-        control.remove_attribute("hidden")?;
-        child(control, "span")?.set_text_content(Some(&count.to_string()));
-        if requested.map_or_else(
-            || control.get_attribute("aria-pressed").as_deref() == Some("true"),
-            |v| v == key,
-        ) {
-            selected = key;
-        }
-    }
-    if choices > 1 {
-        menu.remove_attribute("hidden")?
-    } else {
-        menu.set_attribute("hidden", "")?
-    }
-    for control in controls {
-        control.set_attribute(
-            "aria-pressed",
-            if attr(&control, "data-station-filter")? == selected {
-                "true"
-            } else {
-                "false"
-            },
-        )?;
-    }
-    let mut any = false;
-    for row in rows {
-        if selected == "all"
-            || attr(&row, "data-station")?
-                .split_ascii_whitespace()
-                .any(|v| v == selected)
-        {
-            row.remove_attribute("hidden")?;
-            any = true;
-        } else {
-            row.set_attribute("hidden", "")?
-        }
-    }
-    let empty = child(view, "#station-empty")?;
-    if any || selected == "all" {
-        empty.set_attribute("hidden", "")
-    } else {
-        empty.remove_attribute("hidden")
-    }
+    crate::sort::restore(view)
 }
 
 fn show(owner: &Editor, body: &str) -> Result<Element, JsValue> {
@@ -107,9 +31,6 @@ fn show(owner: &Editor, body: &str) -> Result<Element, JsValue> {
         old.remove()
     }
     panel.set_attribute("data-wireless-panel", "")?;
-    if let Some(button) = panel.query_selector("button[data-op=dismiss]")? {
-        button.set_attribute("data-dismiss-on-escape", "")?;
-    }
     overlay.append_child(&panel)?;
     changes::present(&overlay, "[data-wireless-panel]")?;
     choices::initialize(&panel)?;
@@ -219,12 +140,6 @@ fn refresh(view: &Element, body: &str) -> Result<(), JsValue> {
     if !rows.is_map() || !data.get("table").0.is_string() {
         return Err(JsValue::NULL);
     }
-    if let Some(summary) = data.get("summary").0.as_string() {
-        let metrics = child(view, "#radio-metrics")?;
-        if metrics.inner_html() != summary {
-            metrics.set_inner_html(&summary);
-        }
-    }
     for row in items(view, "tr[data-sid]")? {
         let item = rows.get(&attr(&row, "data-sid")?);
         if !item.get("badge").0.is_string() || !item.get("info").0.is_string() {
@@ -241,7 +156,6 @@ fn refresh(view: &Element, body: &str) -> Result<(), JsValue> {
     }
     child(view, "#wifi_assoclist_table")?.set_inner_html(&data.get("table").raw());
     crate::sort::restore(view)?;
-    stations(view, None)?;
     let doc = view.owner_document().ok_or(JsValue::NULL)?;
     if let Some(badge) = doc.query_selector(".wireless-edit [data-network]")? {
         let value = rows.get(&attr(&badge, "data-network")?).get("dialog");
@@ -282,14 +196,7 @@ fn tick(owner: &Editor, poll: &Rc<Poll>, path: &str) -> Result<(), JsValue> {
 fn handle(owner: &Editor, button: &Element, op: &str) -> Result<(), JsValue> {
     if let Some(panel) = button.closest("[data-wireless-panel]")? {
         return match op {
-            "dismiss" => {
-                dismiss(&panel)?;
-                if let Some(opener) = owner.view.query_selector("[data-radio-opener]")? {
-                    opener.remove_attribute("data-radio-opener")?;
-                    opener.dyn_into::<HtmlElement>()?.focus()?;
-                }
-                Ok(())
-            }
+            "dismiss" => dismiss(&panel),
             "pause" => scan::pause(owner, button),
             "join" => scan::join(owner, &panel, button),
             "submit" => scan::submit(owner, &panel, button),
@@ -320,12 +227,6 @@ fn handle(owner: &Editor, button: &Element, op: &str) -> Result<(), JsValue> {
     }
     let row = button.closest("tr[data-sid]")?.ok_or(JsValue::NULL)?;
     let id = attr(&row, "data-sid")?;
-    if matches!(op, "edit" | "add" | "scan") {
-        if let Some(previous) = owner.view.query_selector("[data-radio-opener]")? {
-            previous.remove_attribute("data-radio-opener")?;
-        }
-        button.set_attribute("data-radio-opener", "")?;
-    }
     let command = Array::of2(&op.into(), &id.clone().into());
     match op {
         "scan" => scan::open(owner, &id),
@@ -435,13 +336,6 @@ pub(crate) fn attach(
                     .is_some()
             {
                 event.prevent_default()
-            }
-            if let Ok(Some(filter)) = el.closest("#station-filters button[data-station-filter]") {
-                let _ = stations(
-                    &owner.view,
-                    filter.get_attribute("data-station-filter").as_deref(),
-                );
-                return;
             }
             let _ = clicked(&owner, &el);
         }

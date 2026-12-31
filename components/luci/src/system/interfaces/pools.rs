@@ -200,8 +200,7 @@ pub(super) fn render(f: &Form, net: &Interface, proto: Protocol) -> String {
                 };
                 let _ = write!(
                     out,
-                    r##"<li class="{active}" data-tab="{key}"><a href="#" aria-current="{}">{}</a></li>"##,
-                    i == 0,
+                    r##"<li class="{active}" data-tab="{key}"><a href="#">{}</a></li>"##,
                     f.tr(title)
                 );
             }

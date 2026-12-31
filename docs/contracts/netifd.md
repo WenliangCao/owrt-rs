@@ -84,7 +84,6 @@ profile 的 SoftMAC 使用当代的 Rust 配置和私有工作线程，不在事
 - **配置投影**：`wifi-device`/`wifi-iface` 按 handler 的 schema（`default_attrs` + handler 声明的
   attr/validate）投影成 blobmsg；`disabled` 走 parse_bool（只有 0/1/true/false 生效，
   on/off/yes/no 等拼写返回 undefined，判断禁用时为 false）；list-where-scalar、int-typed option 的处理与 C 逐字段对齐（r59 三例）。
-- **独立无线接口**：未指定设备的非别名接口跟随 handler 报告的网卡。网卡晚于 UP 出现时等链路事件，无关重载保留绑定，停用时按射频解除。显式设备、别名、网桥和动态接口保留原有归属。回归见 `tools/netifd_config_diff.sh` 的 `sta-late`。
 - **handler 协议**（wireless-device.uc 的 wdev 状态机）：setup→notify(up/set-retry/set-ifname/
   process-add)→teardown，一次一个串行；notify 命令 `up`/`down`/`set_retry`/`process_add`/
   `set_data`（device_data 记录）逐条复刻；注册的进程消失即拆除 radio；retry 预算耗尽置
@@ -175,9 +174,7 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   该项；无效静态地址使所属接口 SETUP 失败，均不阻断其他接口的 reload。
   `config route`/`route6` 现在实现（target/netmask/gateway/metric/mtu/table/type/
   onlink/source/proto/disabled；无 `interface` → loopback + NODEV），进 `config_ip`，接口 UP 时装入内核、
-  DOWN 时撤下；`valid` 不承载（**有意偏离**，本机无此用法）。
-  按[决策 0126](../decisions/0126-netifd-policy.md)处理 `rule` 和 `rule6`。
-  配置优先级相同时保留节顺序，依赖逻辑接口的规则跟随三层设备上下线。
+  DOWN 时撤下；`valid` 不承载（**有意偏离**，本机无此用法）；`rule`/`rule6` 仍跳过（warning）。
   没有 `proto` 的接口段仍跳过（C 会用 no_proto 建对象——**有意偏离**，本机无此用法）。
 - **静态路由的 reload** 逐条比较：键与下一跳、mtu、type、proto 都没变、上次也装成功的不动；键没变的先撤后装，
   键变了的先装新的再撤旧的。新路由已经在内核里顶掉旧的（目的、来源、metric 和实际所在的表都相同）时不再撤（**有意偏离**，见[决策 0027](../decisions/0027-changed-route-is-not-deleted.md)）。
@@ -197,12 +194,10 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
   网络改用别的网桥，或从网桥换到普通设备时，即使无线配置没变也重跑一次。
   每次 reload 都会让停着的 radio 重新尝试，包括已经放弃的（`retry_setup_failed`）。
 
-支持显式网桥的静态 bridge-vlan 成员及主 VLAN，限制见 [0128](../decisions/0128-netifd-bridge-vlan.md)。发布预检仍拒绝这类配置。
-
 ### 不支持的配置
 
 以下内容会被跳过，或者等一个没人创建的设备，日志里有 warning：
-`switch*`、`alias` 段；`bridge` 以外的 device type；
+`rule`/`rule6`、`switch*`、`bridge-vlan`、`alias` 段；`bridge` 以外的 device type；
 带点的 VLAN 设备名（`eth0.10`、`br-lan.5`，含网桥成员）；作网桥成员的 `@wan` 别名；
 没有 `proto` 的接口段；接口段里的 `type 'bridge'`；由协议上报 `tunnel` 创建的隧道（6in4、ipip6、gre、vxlan 等）。
 
@@ -214,7 +209,6 @@ R81 的 F03–F14 按镜像内 `/sbin/netifd`、协议脚本和 `wireless-device
 ssh root@192.168.1.1 "uci show network && echo '# changes' && uci changes network && echo '# end'" | sh tools/check_network_config.sh
 ```
 
-发布镜像的升级预检继续拦截未经实机验证的 `rule` 和 `rule6`。
 它只看配置文件。`dhcp`、`dhcpv6` 在运行时按上游下发的选项建隧道接口（6rd、DS-Lite、MAP），配置里看不到；
 镜像里没有这些协议的脚本，所以本镜像上不会出现。以后镜像加入这类软件包时，要同时核对 `ubus call network.interface dump`。
 

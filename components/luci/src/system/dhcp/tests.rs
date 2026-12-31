@@ -97,7 +97,6 @@ fn fixture() -> (Config, Context) {
         rows,
         dnsmasq: true,
         odhcpd: false,
-        no_odhcpd_v4: false,
     };
     let ctx = Context {
         pools: vec![("127.0.0.1".into(), 8)],
@@ -105,37 +104,6 @@ fn fixture() -> (Config, Context) {
         addresses: vec!["192.0.2.1".into()],
     };
     (config, ctx)
-}
-
-#[test]
-fn unsupported_dhcpv4_cannot_be_enabled_but_can_be_cleared() {
-    let (mut config, ctx) = fixture();
-    config.dnsmasq = false;
-    config.odhcpd = true;
-    config.no_odhcpd_v4 = true;
-    let only_server = |value| {
-        Rows::new(
-            owrt_ubus::json::parse(&format!(
-                r#"{{"v6":{{".name":"v6",".type":"odhcpd",".index":0,"maindhcp":"{value}"}}}}"#
-            ))
-            .unwrap(),
-        )
-        .unwrap()
-    };
-    let form = |value| {
-        let body = r#"[[],{"v6":{"maindhcp":"VALUE","leasefile":"","leasetrigger":"",
-            "hostsdir":"","piodir":"","loglevel":"4"}},["save"]]"#;
-        owrt_ubus::json::parse(&body.replace("VALUE", value)).unwrap()
-    };
-    config.rows = only_server(0);
-    assert!(matches!(config.plan(&form("1"), &ctx), Err(Status::Bad)));
-    assert!(config.plan(&form("0"), &ctx).is_ok());
-    config.no_odhcpd_v4 = false;
-    assert!(config.plan(&form("1"), &ctx).is_ok());
-    config.no_odhcpd_v4 = true;
-    config.rows = only_server(1);
-    let plan = config.plan(&form("0"), &ctx).unwrap();
-    assert_eq!(plan.updates[0].delta.remove, [string("maindhcp")]);
 }
 
 const EDIT: &str = r#"[[],null,["edit","printer",{

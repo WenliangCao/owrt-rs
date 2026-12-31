@@ -1,6 +1,6 @@
 use super::super::{
     instances::{View, add_instance, container, tab},
-    render::{message_set, ordered_actions},
+    render::{actions, message_set},
 };
 use super::{
     Config, Context, Grid, Json, Page, enabled,
@@ -12,7 +12,6 @@ use super::{
 };
 use crate::page::escape;
 use std::fmt::Write as _;
-use std::net::Ipv4Addr;
 
 const MESSAGES: &[&str] = &[
     "%d invalid field(s)",
@@ -42,9 +41,6 @@ const MESSAGES: &[&str] = &[
     "There are no active leases",
     "unlimited",
     "expired",
-    "Unknown",
-    "Remaining time",
-    "Lease time",
 ];
 
 pub(super) struct Hints {
@@ -82,88 +78,6 @@ impl Hints {
     }
 }
 
-// This interval describes the configured allocation range, not the entire
-// subnet used to validate a reservation. Never infer a missing live prefix.
-fn interval(row: &Json, address: (&str, u8)) -> Option<(Ipv4Addr, Ipv4Addr)> {
-    let (ip, bits) = address;
-    let bits = match text(row, "netmask").filter(|s| !s.is_empty()) {
-        Some(mask) => super::super::check::interfaces::prefix(mask)?,
-        None => bits,
-    };
-    if !(1..=32).contains(&bits) {
-        return None;
-    }
-    let mask = u32::MAX << (32 - bits);
-    let base = ip.parse::<Ipv4Addr>().ok()?.to_bits() & mask;
-    let start = text(row, "start")?;
-    let first = match start.parse::<Ipv4Addr>() {
-        Ok(v) => v.to_bits(),
-        Err(_) => base.checked_add(start.parse::<u32>().ok()?)?,
-    };
-    let count = text(row, "limit")?.parse::<u32>().ok()?;
-    let last = first.checked_add(count.checked_sub(1)?)?;
-    (first & mask == base && last & mask == base).then_some((first.into(), last.into()))
-}
-
-fn ledger(out: &mut String, view: &View, cfg: &Config) {
-    let p = view.page;
-    let title = p.label("DHCP ledger", "DHCP 台账");
-    let filter = p.label("Address type", "地址类别");
-    let _ = write!(
-        out,
-        r#"<section id="lease-ledger" aria-labelledby="ledger-title"><header><h3 id="ledger-title">{title}</h3><select aria-label="{filter}">"#
-    );
-    for (value, en, zh) in [
-        ("", "All types", "全部类别"),
-        ("static", "Reserved", "静态保留"),
-        ("dynamic", "Dynamic lease", "动态租约"),
-        ("conflict", "Conflict", "冲突"),
-    ] {
-        let _ = write!(
-            out,
-            r#"<option value="{value}">{}</option>"#,
-            p.label(en, zh)
-        );
-    }
-    out.push_str("</select></header>");
-    for (_, row) in cfg.sections("dhcp") {
-        if text(row, "ignore") == Some("1") || text(row, "dhcpv4") == Some("disabled") {
-            continue;
-        }
-        let Some(name) = text(row, "interface").filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let range = view
-            .networks
-            .links
-            .first_ipv4(name)
-            .and_then(|ip| interval(row, ip))
-            .map_or_else(|| p.t("Unknown"), |(a, b)| format!("{a} – {b}"));
-        let lease = text(row, "leasetime")
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| p.t("Unknown"), escape);
-        let _ = write!(
-            out,
-            r#"<p class="lease-pool">{} {} {range} / {} {lease}</p>"#,
-            escape(&name.to_ascii_uppercase()),
-            p.label("pool", "地址池"),
-            p.label("lease", "租期")
-        );
-    }
-    let _ = write!(
-        out,
-        r#"<p data-collecting role="status">{}</p><p data-unavailable role="status" hidden>{}</p><div id="ledger-entries"></div><p data-empty hidden>{}</p><button type="button" aria-expanded="false" aria-controls="ledger-entries" hidden><span>{} <b></b></span><span>{}</span></button></section>"#,
-        p.t("Collecting data..."),
-        p.label(
-            "IPv4 leases unavailable. Showing reservations only.",
-            "无法获取 IPv4 租约，仅显示静态保留。"
-        ),
-        p.label("No matching addresses", "无匹配地址"),
-        p.label("All", "全部"),
-        p.label("Show less", "收起")
-    );
-}
-
 fn status(out: &mut String, page: &Page, hints: &Hints, v6: bool) {
     let (suffix, family, title) = if v6 {
         ("6", "dhcpv6", "Active DHCPv6 Leases")
@@ -193,7 +107,7 @@ fn status(out: &mut String, page: &Page, hints: &Hints, v6: bool) {
     for title in columns {
         let _ = write!(
             out,
-            r#"<th class="th" data-sortable-row="true"><button type="button">{}</button></th>"#,
+            r#"<th class="th" data-sortable-row="true">{}</th>"#,
             page.t(title)
         );
     }
@@ -263,19 +177,7 @@ impl Editor<'_> {
                     if f.name == "readethers" {
                         title = title.replace("%s", "<code>/etc/ethers</code>")
                     }
-                    if f.name == "maindhcp" && self.config.no_odhcpd_v4 {
-                        let mut field_view = View { ..*r };
-                        if !self.config.can_set_main_dhcp(row) {
-                            field_view.disabled = " disabled";
-                        }
-                        let hint = p.label(
-                            "This build of odhcpd cannot serve DHCPv4. Keep this option off to use dnsmasq.",
-                            "当前 odhcpd 不支持 DHCPv4。请关闭此选项以使用 dnsmasq。",
-                        );
-                        field_view.field(out, sid, row, f, title, hint.into());
-                    } else {
-                        r.field(out, sid, row, f, title, help(p, kind, f.name));
-                    }
+                    r.field(out, sid, row, f, title, help(p, kind, f.name));
                 }
                 match t.name {
                     "relay" => self.grid(out, Grid::Relay),
@@ -352,8 +254,7 @@ pub(super) fn view(
             p.t(title)
         );
         if key == "__leases__" {
-            out.push_str(r#"<div class="cbi-section-node" data-section-id="__leases__">"#);
-            ledger(&mut out, view, config);
+            out.push_str(r#"<div id="cbi-dhcp-__leases__" class="cbi-section-node" data-section-id="__leases__">"#);
             r.grid(&mut out, Grid::Host);
             status(&mut out, p, hints, false);
             if config.odhcpd
@@ -371,44 +272,11 @@ pub(super) fn view(
         out.push_str("</div>");
     }
     out.push_str("</div></div>");
-    ordered_actions(p, view.disabled, &mut out);
+    actions(p, view.disabled, &mut out);
     r.template(&mut out, Grid::Host);
     if config.visible(Grid::Boot) {
         r.template(&mut out, Grid::Boot)
     }
     out.push_str("</div>");
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use owrt_ubus::json::parse;
-
-    #[test]
-    fn allocation_range_stays_in_the_reported_subnet() {
-        let row = parse(r#"{"start":"100","limit":"150"}"#).unwrap();
-        let (start, end) = interval(&row, ("192.0.2.10", 24)).unwrap();
-        assert_eq!(
-            (start.octets(), end.octets()),
-            ([192, 0, 2, 100], [192, 0, 2, 249])
-        );
-        for bits in [0, 25, 32, 33] {
-            assert!(interval(&row, ("192.0.2.10", bits)).is_none());
-        }
-        let row =
-            parse(r#"{"start":"192.0.2.97","limit":"2","netmask":"255.255.255.224"}"#).unwrap();
-        assert!(interval(&row, ("192.0.2.10", 24)).is_none());
-        assert_eq!(
-            interval(&row, ("192.0.2.123", 24)).unwrap().1.octets(),
-            [192, 0, 2, 98]
-        );
-        for raw in [
-            r#"{"start":"2","limit":"0"}"#,
-            r#"{"start":"4294967295","limit":"2"}"#,
-            r#"{"start":"10"}"#,
-        ] {
-            assert!(interval(&parse(raw).unwrap(), ("203.0.113.1", 24)).is_none());
-        }
-    }
 }

@@ -391,13 +391,6 @@ pub(super) fn keyboard(editor: &Editor, ev: &KeyboardEvent, el: &Element) -> Res
                 let Some(next) = next.filter(|el| el.has_attribute("data-value")) else {
                     return Ok(());
                 };
-                if next.has_attribute("unselectable")
-                    && drop.closest("[data-vlans],[data-global],[data-dhcp],[data-dns],[aria-labelledby=instance-title]")?.is_some()
-                {
-                    focus(next.query_selector(".create-item-input")?);
-                    ev.prevent_default();
-                    return Ok(());
-                }
                 // Arrow movement carries the highlight. Moving focus with
                 // Tab does not change it or commit a value.
                 changes::highlight(&drop, &next)?;

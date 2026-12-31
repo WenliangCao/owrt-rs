@@ -662,7 +662,6 @@ pub struct BridgeState {
     /// In the order netifd's member list holds them, which is config order.
     pub members: Vec<String>,
     pub config: sys::BridgeConfig,
-    pub vlans: std::collections::BTreeMap<u16, crate::config::vlan::Vlan>,
     /// Set only when the config named an STP protocol.
     pub stp_proto: Option<String>,
 }
@@ -713,27 +712,6 @@ impl BridgeState {
             b.msg_string("stp_proto", p);
         }
         b.msg_close(t);
-        if !self.vlans.is_empty() {
-            let rows = b.msg_open_array("bridge-vlans");
-            for (&vid, vlan) in &self.vlans {
-                let row = b.msg_open_table("");
-                b.msg_u32("id", u32::from(vid));
-                b.msg_bool("local", vlan.local);
-                let ports = b.msg_open_array("ports");
-                for port in &vlan.ports {
-                    let suffix = match (port.tagged, port.primary) {
-                        (false, false) => "",
-                        (false, true) => ":*",
-                        (true, false) => ":t",
-                        (true, true) => ":t*",
-                    };
-                    b.msg_string("", &format!("{}{suffix}", port.name));
-                }
-                b.msg_close(ports);
-                b.msg_close(row);
-            }
-            b.msg_close(rows);
-        }
     }
 }
 

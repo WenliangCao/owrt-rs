@@ -1,8 +1,7 @@
 //! One asynchronous request per view. Controls are never replaced while the
-//! operator is typing. Log messages only reach text nodes and textarea.value.
+//! operator is typing. All log text goes to textarea.value, not innerHTML.
 
 mod filter;
-mod timeline;
 use crate::{
     listen, post,
     status::{self, Poll},
@@ -12,7 +11,7 @@ use js_sys::{Array, Date, JSON, Reflect};
 use std::cell::Cell;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Document, Element};
+use web_sys::{Document, Element, HtmlElement};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -39,9 +38,6 @@ struct Reader {
     poll: Rc<Poll>,
     changed: Cell<bool>,
     queued: Cell<bool>,
-    reset_page: Cell<bool>,
-    page: Cell<usize>,
-    page_size: usize,
 }
 
 fn element(doc: &Document, id: &str) -> Result<Element, JsValue> {
@@ -141,28 +137,21 @@ impl Reader {
             }
             text.push_str(line.as_ref());
         }
-        let reset = self.reset_page.replace(false);
-        if reset {
-            self.page.set(0);
-        }
-        let error = self.doc.get_element_by_id("log-error");
         if let Some(loading) = self.doc.get_element_by_id("log-loading") {
             // Equivalent to LuCI's first view insertion. Do not expose a
             // half-built form or an empty one-line log during the first read.
             self.area.set_text_content(Some(&text));
             loading.remove();
             element(&self.doc, "view")?.remove_attribute("style")?;
-        } else if self.value("syslog") != text {
-            Reflect::set(&self.area, &"value".into(), &JsValue::from_str(&text))?;
-        } else if !reset && error.is_none() {
-            return Ok(());
+        } else {
+            Reflect::set(&self.area, &"value".into(), &text.into())?;
         }
         self.area
             .set_attribute("rows", &(lines.len() + 1).to_string())?;
-        if let Some(note) = error {
+        if let Some(note) = self.doc.get_element_by_id("log-error") {
             note.remove();
         }
-        self.timeline(&text)
+        Ok(())
     }
 
     fn apply(&self, source: Source, body: &str) -> Result<(), JsValue> {
@@ -187,12 +176,7 @@ impl Reader {
         let note = self.doc.create_element("div")?;
         note.set_id("log-error");
         note.set_class_name("alert-message error");
-        note.set_attribute("role", "alert")?;
-        let mut message = self.root.get_attribute("data-failure").unwrap_or_default();
-        if code >= 400 {
-            message.push_str(&format!(" (HTTP {code})"));
-        }
-        note.set_text_content(Some(&message));
+        note.set_text_content(Some(&format!("Unable to load log data: HTTP {code}")));
         self.root.prepend_with_node_1(&note)
     }
 
@@ -280,11 +264,6 @@ pub(super) fn attach(
         poll,
         changed: Cell::default(),
         queued: Cell::default(),
-        reset_page: Cell::default(),
-        page: Cell::default(),
-        // The desktop timeline uses a 43 CSS pixel row.
-        page_size: (doc.document_element().ok_or(JsValue::NULL)?.client_height() / 43).max(1)
-            as usize,
     });
     for event in ["change", "input"] {
         let editor = reader.clone();
@@ -295,15 +274,23 @@ pub(super) fn attach(
                     matches!(id.as_str(), "logFromTime" | "logToTime" | "logTextFilter");
                 if id != "syslog" && (event == "input") == immediate {
                     editor.changed.set(true);
-                    editor.reset_page.set(true);
                     editor.read(true);
                 }
             }
         })?;
     }
-    timeline::attach(&reader)?;
-    if !doc.hidden() {
-        reader.read(false);
+    for (from, to) in [
+        ("scrollDownButton", "scrollUpButton"),
+        ("scrollUpButton", "scrollDownButton"),
+    ] {
+        let sender = element(doc, from)?;
+        let target = element(doc, to)?;
+        let button = sender.clone().dyn_into::<HtmlElement>()?;
+        listen(&sender, "click", move |_| {
+            target.scroll_into_view();
+            let _ = button.blur();
+        })?;
     }
+    reader.read(false);
     Ok(move || reader.read(false))
 }

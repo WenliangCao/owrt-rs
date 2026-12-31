@@ -15,9 +15,7 @@ use std::{
     rc::Rc,
 };
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{
-    Document, Element, HtmlElement, HtmlInputElement, HtmlSelectElement, KeyboardEvent, Window,
-};
+use web_sys::{Document, Element, HtmlInputElement, HtmlSelectElement, Window};
 
 type Result<T = ()> = std::result::Result<T, JsValue>;
 
@@ -108,24 +106,28 @@ impl App {
     }
 
     fn indicator(&self) -> Result {
-        if self.pending.get() == 0 {
-            self.badge.remove();
-            return Ok(());
-        }
-        // The page header is behind the modal backdrop while we poll.
-        let label = if self.paused.get() { "resume" } else { "pause" };
-        self.badge.set_text_content(Some(&self.label(label)));
-        if !self.badge.is_connected() {
-            self.panel.append_child(&self.badge)?;
-        }
+        let active = self.pending.get() > 0 && !self.paused.get();
+        self.badge
+            .set_attribute("data-style", if active { "active" } else { "inactive" })?;
+        let label = get(&self.badge, if active { "data-on" } else { "data-off" })?;
+        self.badge.set_text_content(Some(&label));
         Ok(())
     }
 
     fn jobs(&self, pending: usize) -> Result {
-        self.pending.set(pending);
+        if !self.badge.is_connected() {
+            if pending == 0 {
+                return Ok(());
+            }
+            let doc = self.view.owner_document().ok_or(JsValue::NULL)?;
+            doc.get_element_by_id("indicators")
+                .ok_or(JsValue::NULL)?
+                .append_child(&self.badge)?;
+        }
         if pending == 0 {
             self.paused.set(false);
         }
+        self.pending.set(pending);
         self.indicator()
     }
 
@@ -136,23 +138,7 @@ impl App {
         self.panel.remove();
         self.panel.set_text_content(None);
         self.overlay.remove_attribute("data-busy")?;
-        changes::close(&self.overlay)?;
-        let search = child(&self.view, "[data-asu=search]")?;
-        search.remove_attribute("disabled")?;
-        search.dyn_into::<HtmlElement>()?.focus()
-    }
-
-    fn checked(&self, text: &str) -> Result {
-        self.phase.replace(Phase::Closed);
-        child(&self.view, "[role=status]")?.set_text_content(Some(&self.label(text)));
-        let button = child(&self.view, "[data-asu=search]")?;
-        button.remove_attribute("disabled")?;
-        let doc = self.view.owner_document().ok_or(JsValue::NULL)?;
-        // Do not take focus back if the user moved on while checking.
-        if text != "retry" && doc.active_element().is_some_and(|n| n.tag_name() == "BODY") {
-            button.dyn_into::<HtmlElement>()?.focus()?;
-        }
-        Ok(())
+        changes::close(&self.overlay)
     }
 
     fn click(self: &Rc<Self>, what: &str) -> Result {
@@ -193,9 +179,7 @@ impl App {
     }
 
     async fn search(&self) -> Result {
-        let button = child(&self.view, "[data-asu=search]")?;
-        button.set_attribute("disabled", "")?;
-        child(&self.view, "[role=status]")?.set_text_content(None);
+        self.busy("searching", &self.current("search-info"))?;
         let server = self.server()?;
         let version = field(&self.firmware, "version")?;
         let local = field(&self.data, "revision")?;
@@ -210,22 +194,7 @@ impl App {
             "overview".to_owned()
         };
         let url = format!("{server}/api/v1/{endpoint}");
-        let label = child(&button, "span")?;
-        button.set_attribute("aria-busy", "true")?;
-        label.set_text_content(Some(&self.label("searching")));
         let reply = transport::api(&url, None).await;
-        button.remove_attribute("aria-busy")?;
-        label.set_text_content(Some(&self.label("check")));
-        // A late reply must not replace a UCI review or confirmation.
-        if self
-            .view
-            .owner_document()
-            .ok_or(JsValue::NULL)?
-            .query_selector(".modal-overlay-active,dialog[open]")?
-            .is_some()
-        {
-            return self.checked("retry");
-        }
         let Ok(meta) = reply
             .as_ref()
             .map_err(|_| JsValue::NULL)
@@ -239,16 +208,11 @@ impl App {
         } else {
             (strings(meta.get("latest"))?, None)
         };
-        let confirmed = if snapshot {
-            remote.as_deref().and_then(model::revision) == model::revision(&local)
-        } else {
-            latest.contains(&version)
-        };
         let candidates =
             model::candidates(&version, &local, self.advanced(), latest, remote.as_deref())
                 .ok_or(JsValue::NULL)?;
         if candidates.is_empty() {
-            return self.checked(if confirmed { "latest" } else { "none" });
+            return self.message("none", &self.current("latest"));
         }
         self.choose(candidates)
     }
@@ -267,10 +231,13 @@ pub(super) fn activate(doc: &Document) -> Result {
     panel.set_attribute("role", "dialog")?;
     panel.set_attribute("aria-modal", "true")?;
     system::bind_packages(&panel)?;
-    // Keep the reconnect template untouched for the reboot watcher.
-    let badge = doc.create_element("button")?;
-    badge.set_attribute("type", "button")?;
-    badge.set_class_name("btn asu-progress");
+    let template = doc
+        .get_element_by_id("reconnect-status")
+        .ok_or(JsValue::NULL)?;
+    let fragment = doc.create_element("div")?;
+    fragment.set_inner_html(&template.inner_html());
+    let badge = child(&fragment, "span")?;
+    badge.remove_attribute("id")?;
     let app = Rc::new(App {
         badge,
         pending: Cell::new(0),
@@ -284,18 +251,14 @@ pub(super) fn activate(doc: &Document) -> Result {
         phase: RefCell::new(Phase::Closed),
         generation: Cell::new(0),
     });
+    // Bootstrap's original renderer creates a paragraph containing a
+    // heading. Construct that DOM directly, outside HTML parser correction.
+    let wrapper = doc.create_element("p")?;
+    while let Some(node) = app.view.first_child() {
+        wrapper.append_child(&node)?;
+    }
+    app.view.append_child(&wrapper)?;
     let poll = app.clone();
-    let dialog = app.clone();
-    listen(&app.overlay, "keydown", move |event| {
-        if let Some(key) = event.dyn_ref::<KeyboardEvent>()
-            && key.key() == "Escape"
-            && !key.is_composing()
-            && !key.default_prevented()
-            && dialog.panel.is_connected()
-        {
-            let _ = dialog.click("close");
-        }
-    })?;
     listen(&app.badge, "click", move |_| {
         if poll.pending.get() != 0 {
             poll.paused.set(!poll.paused.get());

@@ -40,7 +40,6 @@ struct Config {
     rows: Rows,
     dnsmasq: bool,
     odhcpd: bool,
-    no_odhcpd_v4: bool,
 }
 
 impl Config {
@@ -51,30 +50,22 @@ impl Config {
             .map_err(Status::Ubus)?;
         let dnsmasq = enabled(&features, "dnsmasq");
         let odhcpd = enabled(&features, "odhcpd");
-        let no_odhcpd_v4 =
-            features.get("odhcpd").and_then(|d| d.get("dhcpv4")) == Some(&Json::Bool(false));
         Ok((
             Self {
                 rows,
                 dnsmasq,
                 odhcpd,
-                no_odhcpd_v4,
             },
             features,
         ))
     }
     fn revision(&self) -> String {
         format!(
-            "{}{}{}:{}",
+            "{}{}:{}",
             u8::from(self.dnsmasq),
             u8::from(self.odhcpd),
-            u8::from(self.no_odhcpd_v4),
             self.rows.revision(KINDS)
         )
-    }
-    fn can_set_main_dhcp(&self, row: &Json) -> bool {
-        // An already enabled, unsupported setting must still be removable.
-        !self.no_odhcpd_v4 || text(row, "maindhcp") == Some("1")
     }
     fn sections(&self, kind: &'static str) -> impl Iterator<Item = (&str, &Json)> {
         self.rows

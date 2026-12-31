@@ -83,59 +83,29 @@ impl Log {
             Self::Kernel => ("kernel", "Kernel Log", String::new()),
         };
         let mut out = format!(
-            r#"<div id="log-loading" role="status">{}</div><div id="view" style="display:none"><div id="content_syslog" data-source="{kind}" data-token="{}" data-failure="{}" {clock}>
-<aside class="log-tools"><div class="log-modes"><button type="button" id="log-events" aria-pressed="true">{}<span id="log-count"></span></button><button type="button" id="log-raw" aria-pressed="false">{}</button></div>
-<details id="log-filters" open><summary>{}</summary>"#,
+            r#"<div id="log-loading" class="spinning">{}</div><div id="view" style="display:none"><h2>{}</h2><div id="content_syslog" class="cbi-section" data-source="{kind}" data-token="{}" {clock}>"#,
             page.t("Loading view…"),
-            escape(&s.token),
-            page.label("Unable to read log", "无法读取日志"),
-            page.label("Events", "全部事件"),
-            page.label("Raw log", "原始日志"),
-            page.label("Filters", "筛选条件")
+            page.t(title),
+            escape(&s.token)
         );
         let not = page.t("Not");
-        let inverse = |id: &str| {
-            format!(
-                r#"<span class="log-check"><input id="{id}" type="checkbox" class="cbi-input-checkbox"><label for="{id}">{not}</label></span>"#
-            )
-        };
         match self {
             Self::System => {
-                for (field, invert, label, entries) in [
-                    (
-                        "logFacilitySelect",
-                        "invertLogFacilitySearch",
-                        "facility:",
-                        &FACILITIES[..],
-                    ),
-                    (
-                        "logSeveritySelect",
-                        "invertLogSeveritySearch",
-                        "severity:",
-                        &LEVELS[..],
-                    ),
-                ] {
-                    let _ = write!(
-                        out,
-                        r#"<div><label for="{field}">{}</label>{}<select id="{field}" class="cbi-input-select">{}</select></div>"#,
-                        page.t(label),
-                        inverse(invert),
-                        options(page, entries)
-                    );
-                }
+                let _ = write!(
+                    out,
+                    r#"<div class="cbi-section-descr"></div><div style="margin-bottom:10px"><label for="invertLogFacilitySearch" style="margin-right:5px">{not}</label><input id="invertLogFacilitySearch" type="checkbox" class="cbi-input-checkbox"><label for="logFacilitySelect" style="margin: 0 5px">{}</label><select id="logFacilitySelect" class="cbi-input-select" style="margin-bottom:10px">{}</select><label for="invertLogSeveritySearch" style="margin: 0 5px">{not}</label><input id="invertLogSeveritySearch" type="checkbox" class="cbi-input-checkbox"><label for="logSeveritySelect" style="margin: 0 5px">{}</label><select id="logSeveritySelect" class="cbi-input-select">{}</select></div>"#,
+                    page.t("facility:"),
+                    options(page, &FACILITIES),
+                    page.t("severity:"),
+                    options(page, &LEVELS)
+                );
             }
             Self::Kernel => {
                 let _ = write!(
                     out,
-                    r#"<div><label for="logFromTime">{}</label>{}<input id="logFromTime" class="cbi-input-text" type="number" min="0" step="0.1" placeholder="0.000000"></div>
-<div><label for="logToTime">{}</label><input id="logToTime" class="cbi-input-text" type="number" min="0" step="0.1" placeholder="0.000000"></div>
-<div><label for="logSeveritySelect">{} {}</label>{}<select id="logSeveritySelect" class="cbi-input-select"><option value="">{}</option>"#,
+                    r#"<div style="margin-bottom:10px"><label for="invertLogFacilitySearch" style="margin-right:5px">{not}</label><input id="invertLogRangeTime" type="checkbox" class="cbi-input-checkbox"><label for="logFacilitySelect" style="margin: 0 5px">{}</label><input id="logFromTime" class="cbi-input-text" style="margin-bottom:10px" type="number" min="0" step="0.1" placeholder="0.000000"><label for="logSeveritySelect" style="margin: 0 5px">{}</label><input id="logToTime" class="cbi-input-text" style="margin-bottom:10px" type="number" min="0" step="0.1" placeholder="0.000000"></div><div style="margin-bottom:10px"><label for="invertLogSeveritySearch" style="margin-right:5px">{not}</label><input id="invertSeverity" type="checkbox" class="cbi-input-checkbox">&nbsp;<select id="logSeveritySelect" class="cbi-input-select"><option value="">{}</option>"#,
                     page.t("between:"),
-                    inverse("invertLogRangeTime"),
                     page.t("and:"),
-                    page.t("severity:"),
-                    page.t("and above"),
-                    inverse("invertSeverity"),
                     page.t("Default")
                 );
                 for (i, (_, label)) in LEVELS.iter().enumerate().skip(1) {
@@ -143,21 +113,21 @@ impl Log {
                 }
                 let _ = write!(
                     out,
-                    r#"</select></div><div class="log-order"><input id="invertAscendingSort" type="checkbox" class="cbi-input-checkbox"><label for="invertAscendingSort">{}</label></div>"#,
+                    r#"</select><label for="logSeveritySelect" style="margin: 0 5px">{}</label></div><div style="margin-bottom:10px"><label for="invertAscendingSort" style="margin-right:5px">{}</label><input id="invertAscendingSort" type="checkbox" class="cbi-input-checkbox"></div>"#,
+                    page.t("and above"),
                     page.t("Reverse sort")
                 );
             }
         }
         let _ = write!(
             out,
-            r#"<div><label for="logTextFilter">{}</label>{}<input id="logTextFilter" class="cbi-input-text" autocomplete="off"></div>"#,
-            page.t("including:"),
-            inverse("invertLogTextSearch")
+            r#"<div style="margin-bottom:10px"><label for="invertLogTextSearch" style="margin-right:5px">{not}</label><input id="invertLogTextSearch" type="checkbox" class="cbi-input-checkbox"><label for="logTextFilter" style="margin: 0 5px">{}</label><input id="logTextFilter" class="cbi-input-text">"#,
+            page.t("including:")
         );
         if self == Self::System {
             let _ = write!(
                 out,
-                r#"<div><label for="logMaxRows">{}</label><input id="logMaxRows" type="number" class="cbi-input"></div>"#,
+                r#"<label for="logMaxRows" style="margin: 0 5px">{}</label><input id="logMaxRows" type="number" class="cbi-input">"#,
                 page.t("Max rows:")
             );
         }
@@ -168,80 +138,12 @@ impl Log {
         let head = page
             .lang
             .context("Scroll to head", "scroll to top (the head) of the log file");
-        let title = page.t(title);
-        let index = page.label("Timeline", "时间轴");
         let _ = write!(
             out,
-            r#"</details></aside>
-<div id="log-index" role="group" aria-label="{index}"><strong>{index}</strong><div id="log-ticks"></div></div>
-<div class="log-results"><div class="log-heading"><h2>{title}</h2><span id="log-range"></span><button id="scrollDownButton" class="cbi-button cbi-button-neutral">{}</button></div>
-<div id="log-empty" class="empty-state" hidden>{}</div><div id="log-list"></div>
-<textarea id="syslog" aria-label="{title}" readonly="readonly" wrap="off" rows="1" hidden></textarea>
-<div class="log-foot"><div class="log-pages"><button id="log-prev" type="button">{}</button><button id="log-next" type="button">{}</button></div><button id="scrollUpButton" class="cbi-button cbi-button-neutral">{}</button></div></div></div></div>"#,
+            r#"</div><div style="padding-bottom: 20px"><button id="scrollDownButton" class="cbi-button cbi-button-neutral">{}</button></div><textarea id="syslog" style="font-size:12px" readonly="readonly" wrap="off" rows="1"></textarea><div style="padding-bottom: 20px"><button id="scrollUpButton" class="cbi-button cbi-button-neutral">{}</button></div></div></div>"#,
             escape(tail),
-            page.label("No matching events", "没有相关事件"),
-            page.label("Previous", "上一页"),
-            page.label("Next", "下一页"),
             escape(head)
         );
         out
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{bus::Rpc, config::Theme, i18n::Catalog};
-    use owrt_ubus::json::Json;
-
-    struct Offline;
-    impl Call for Offline {
-        fn call(&mut self, _: &str, _: &str, _: Json) -> Rpc<Json> {
-            Err(owrt_ubus::status::NOT_FOUND)
-        }
-    }
-
-    #[test]
-    fn raw_view_and_labeled_filters_remain_available() {
-        let catalog = Catalog::read("en".into());
-        let session = Session {
-            id: String::new(),
-            token: "<fixture>".into(),
-            acl: Json::Null,
-        };
-        for (path, count) in [
-            ("admin/status/logs/dmesg", 8),
-            ("admin/status/logs/syslog", 34),
-        ] {
-            let page = Page {
-                requested_path: path,
-                lang: &catalog,
-                theme: Theme::Auto,
-                host: "Guest",
-                recovery: false,
-            };
-            let html = Log::route(path)
-                .unwrap()
-                .view(&page, &mut Offline, &session);
-            assert_eq!(html.matches("<option ").count(), count);
-            assert!(html.contains(r#"id="log-loading" role="status""#));
-            for label in html.split("<label for=\"").skip(1) {
-                let id = label.split_once('"').unwrap().0;
-                assert_eq!(html.matches(&format!(r#"id="{id}""#)).count(), 1, "{id}");
-            }
-            for id in [
-                "log-events",
-                "log-raw",
-                "log-list",
-                "logTextFilter",
-                "syslog",
-                "scrollUpButton",
-                "scrollDownButton",
-            ] {
-                assert_eq!(html.matches(&format!(r#"id="{id}""#)).count(), 1);
-            }
-            assert!(html.contains(r#"readonly="readonly" wrap="off""#));
-            assert!(html.contains("&lt;fixture&gt;"));
-        }
     }
 }

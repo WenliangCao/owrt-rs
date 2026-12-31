@@ -23,12 +23,6 @@ pub(super) fn measure(table: &Element) -> Result<(), JsValue> {
 }
 
 fn record(moves: &Array, from: &Element, to: &Element, after: bool) -> Result<(), JsValue> {
-    if moves.length() == 0
-        && let Some(view) = from.closest("#view")?
-        && let Some(note) = view.query_selector("[data-order-note]")?
-    {
-        note.remove_attribute("hidden")?;
-    }
     let from = attr(from, "data-sid")?;
     let to = attr(to, "data-sid")?;
     moves.push(&Array::of3(&from.into(), &to.into(), &after.into()));

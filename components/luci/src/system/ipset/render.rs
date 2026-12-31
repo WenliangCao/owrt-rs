@@ -1,6 +1,6 @@
 //! Network → Firewall → IP Sets. Only fixed labels are interpreted as
 //! descriptions. UCI values remain plain text in the table and editor.
-use super::super::render::{description, edit_actions, item, message_set, ordered_actions};
+use super::super::render::{actions, description, edit_actions, item, message_set};
 use super::{FIELDS, Json, KINDS, Rows, entries, text};
 use crate::page::{Page, escape};
 use std::fmt::Write as _;
@@ -245,7 +245,7 @@ pub(super) fn view(p: &Page, rows: &Rows, values: &Json, token: &str, write: boo
         out,
         r#"</tbody></table><div class="cbi-section-create cbi-tblsection-create"><button class="cbi-button cbi-button-add" title="{add}"{disabled}>{add}</button></div></div></div>"#
     );
-    ordered_actions(p, disabled, &mut out);
+    actions(p, disabled, &mut out);
     modal(&mut out, p, disabled);
     out.push_str("</div>");
     out

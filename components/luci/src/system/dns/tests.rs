@@ -6,7 +6,7 @@ fn data(s: &str) -> Json {
 }
 
 fn fixture() -> Config {
-    Config{dnssec:false,no_sets:false,rows:Rows::new(data(r#"{
+    Config{dnssec:false,rows:Rows::new(data(r#"{
         "main":{".name":"main",".index":0,".type":"dnsmasq","domain":"untouched.test"},
         "other":{".name":"other",".index":1,".type":"dhcp","interface":"lan"},
         "host":{".name":"host",".index":2,".type":"domain","name":"a.test","ip":"192.0.2.1","vendor":"private"},

@@ -10,9 +10,6 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use owrt_uci::model::{Opt, OptionValue, Package, Section};
 
-pub mod rule;
-pub mod vlan;
-
 /// A configuration problem, named by the section it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigError {
@@ -31,7 +28,14 @@ impl std::error::Error for ConfigError {}
 /// Section types netifd knows but this build does not implement. Naming them
 /// separately keeps the error specific ("bonding is not supported") rather
 /// than "unknown section".
-const OUT_OF_SCOPE: &[&str] = &["switch", "switch_vlan", "switch_port"];
+const OUT_OF_SCOPE: &[&str] = &[
+    "rule",
+    "rule6",
+    "switch",
+    "switch_vlan",
+    "switch_port",
+    "bridge-vlan",
+];
 
 /// One `config route` / `config route6` section (`config_parse_route` →
 /// `interface_ip_add_route(NULL, ...)`): it lands in the named interface's
@@ -58,8 +62,6 @@ pub struct DeviceConfig {
     /// `bridge`, `8021q`, … `None` means "settings for an existing device".
     pub kind: Option<String>,
     pub ports: Vec<String>,
-    /// VID order, independent of the position of the device section in UCI.
-    pub vlans: BTreeMap<u16, vlan::Vlan>,
     pub macaddr: Option<[u8; 6]>,
     pub mtu: Option<u32>,
     pub mtu6: Option<u32>,
@@ -95,8 +97,6 @@ pub struct InterfaceConfig {
     /// The main device. For an alias it is the L3 device of `alias_of`, set
     /// by the daemon while that interface is up.
     pub device: Option<String>,
-    /// A standalone VIF supplied this device at runtime. Never written to UCI.
-    pub wireless_owner: Option<String>,
     /// `option device '@wan'`: follow interface `wan`.
     pub alias_of: Option<String>,
     pub proto: String,
@@ -183,13 +183,13 @@ pub struct Config {
     pub devices: Vec<DeviceConfig>,
     pub interfaces: Vec<InterfaceConfig>,
     pub routes: Vec<StaticRoute>,
-    pub rules: Vec<rule::Rule>,
     /// What was skipped or ignored, one line each. The C never refuses a
     /// configuration over a section it cannot use -- it logs and moves on --
     /// and neither does this build any more: refusing every later reload over
     /// one `config rule` was R81 F14.
     pub warnings: Vec<ConfigError>,
-    /// Unsafe to replace the running configuration, e.g. ambiguous VLAN membership.
+    /// Reserved for a problem that makes the whole document unusable; nothing
+    /// the parser sees today is one.
     pub errors: Vec<ConfigError>,
 }
 
@@ -369,31 +369,14 @@ const KNOWN_IFACE_OPTS: &[&str] = &[
 /// Parse a loaded `network` package.
 pub fn parse(pkg: &Package) -> Config {
     let mut c = Config::default();
-    let mut priorities = [0u32; 2];
     for s in &pkg.sections {
         let where_ = format!("{} '{}'", s.ty, s.name);
         match s.ty.as_str() {
             "globals" => parse_globals(s, &mut c, &where_),
             "device" => parse_device(s, &mut c, &where_),
-            "bridge-vlan" => continue, // resolve against the complete list of bridges below
             "interface" => parse_interface(s, &mut c, &where_),
             "route" => parse_route(s, false, &mut c, &where_),
             "route6" => parse_route(s, true, &mut c, &where_),
-            "rule" | "rule6" => {
-                if b_opt(s, "disabled") == Some(true) {
-                    continue;
-                }
-                let v6 = s.ty == "rule6";
-                let order = &mut priorities[usize::from(v6)];
-                *order += 1;
-                match rule::parse(s, v6, *order) {
-                    Ok(rule) => c.rules.push(rule),
-                    Err(key) => c.warnings.push(ConfigError {
-                        section: where_,
-                        message: format!("invalid policy rule field '{key}'"),
-                    }),
-                }
-            }
             t if OUT_OF_SCOPE.contains(&t) => c.warnings.push(ConfigError {
                 section: where_,
                 message: format!("section type '{t}' is not supported by this build"),
@@ -404,7 +387,6 @@ pub fn parse(pkg: &Package) -> Config {
             }),
         }
     }
-    vlan::attach(pkg, &mut c);
     c
 }
 
@@ -931,7 +913,6 @@ mod tests {
         let mut ctx = owrt_uci::context::Context::new();
         ctx.confdir = dir.to_string_lossy().into_owned();
         let idx = owrt_uci::file::load(&mut ctx, "network").unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
         ctx.root[idx].clone()
     }
 
@@ -951,38 +932,6 @@ mod tests {
     }
 
     #[test]
-    fn vlan_sections_are_independent_of_device_order_and_keep_explicit_flags() {
-        let c = parse(&pkg("config bridge-vlan\n option device br-a\n option vlan 42\n list ports 'p0:t*'\n list ports 'p1'\n\
-             config device\n option name br-a\n option type bridge\n list ports 'p0'\n option vlan_filtering '0'\n\
-             config bridge-vlan\n option device br-a\n option vlan 7\n option local '0'\n option ports 'p0:u p1:t'\n"));
-        assert!(c.errors.is_empty() && c.warnings.is_empty());
-        let bridge = &c.devices[0];
-        assert_eq!(bridge.ports, ["p0", "p1"]);
-        assert_eq!(bridge.vlan_filtering, Some(false));
-        assert!(!bridge.vlans[&7].local);
-        assert!(bridge.vlans[&42].local);
-        assert!(bridge.vlans[&42].ports[0].primary);
-        assert!(bridge.vlans[&42].ports[0].tagged);
-        assert!(!bridge.vlans[&7].ports[0].tagged);
-    }
-
-    #[test]
-    fn invalid_vlan_rows_do_not_flatten_a_filtered_bridge() {
-        for invalid in [
-            "option vlan '0'",
-            "option vlan '4096'",
-            "option vlan '22'\n list ports 'br-a:t'",
-            "option vlan '22'\n list ports 'eth0:bad'",
-            "option vlan '22'\n list ports '../x'",
-        ] {
-            let c = parse(&pkg(&format!("config device\n option name br-a\n option type bridge\nconfig bridge-vlan\n option device br-a\n {invalid}\n")));
-            assert_eq!(c.errors.len(), 1);
-            assert!(c.devices[0].vlans.is_empty());
-            assert_eq!(c.devices[0].vlan_filtering, Some(true));
-        }
-    }
-
-    #[test]
     fn an_unsupported_device_type_is_a_warning_and_a_skip() {
         let c = parse(&pkg(
             "config device\n\toption name 'bond0'\n\toption type 'bonding'\n",
@@ -997,54 +946,11 @@ mod tests {
     }
 
     #[test]
-    fn policy_priority_counts_enabled_sections_separately_per_family() {
-        let c = parse(&pkg("config rule\n option disabled '1'\n option lookup '5'\n\
-             config rule6\n option dest '2001:db8::/48'\n option action 'unreachable'\n\
-             config rule\n option priority '1200'\n option lookup 'main'\n\
-             config rule\n option mark '0x2a/0xff'\n option ipproto '6'\n option sport '1000-1002'\n option dport '443'\n option uidrange '10'\n option lookup '1001'\n"));
-        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
-        assert_eq!(
-            c.rules.iter().map(|r| r.priority).collect::<Vec<_>>(),
-            [1, 1200, 2]
-        );
-        assert_eq!(c.rules[0].action, Some(7));
-        assert_eq!(c.rules[1].lookup, Some(254));
-        let r = &c.rules[2];
-        assert_eq!(r.mark, Some((42, Some(255))));
-        assert_eq!(r.sport, Some((1000, 1002)));
-        assert_eq!(r.dport, Some((443, 443)));
-        assert_eq!(r.uid, Some((10, 10)));
-    }
-
-    #[test]
-    fn invalid_policy_selectors_never_become_catch_all_rules() {
-        for (key, value) in [
-            ("src", "::1"),
-            ("dest", "192.0.2.1/33"),
-            ("mark", "2/"),
-            ("sport", "65536"),
-            ("dport", "42-21"),
-            ("uidrange", "30-9"),
-            ("ipproto", "256"),
-            ("ipproto", "0"),
-            ("goto", "1"),
-            ("tos", "256"),
-            ("suppress_prefixlength", "40"),
-        ] {
-            let c=parse(&pkg(&format!("config rule\n option {key} '{value}'\n option lookup '128'\nconfig rule\n option lookup 'main'\n")));
-            assert_eq!(c.rules.len(), 1, "{key}");
-            assert_eq!(c.rules[0].lookup, Some(254));
-            assert_eq!(c.warnings.len(), 1);
-            assert!(c.warnings[0].message.contains(key));
-        }
-    }
-
-    #[test]
     fn out_of_scope_sections_name_themselves() {
-        let c = parse(&pkg("config switch\n\toption name 'switch0'\n"));
+        let c = parse(&pkg("config rule\n\toption lookup '100'\n"));
         assert_eq!(c.warnings.len(), 1);
         assert!(
-            c.warnings[0].message.contains("'switch' is not supported"),
+            c.warnings[0].message.contains("'rule' is not supported"),
             "{:?}",
             c.warnings
         );

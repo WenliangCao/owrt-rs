@@ -11,30 +11,6 @@ use crate::i18n::key;
 use owrt_ubus::json::parse_unique;
 use std::fmt::Write as _;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PortSummary {
-    pub name: String,
-    pub carrier: Option<bool>,
-    pub speed: Option<i64>,
-    pub zones: Vec<String>,
-    pub networks: Vec<String>,
-}
-
-impl PortSummary {
-    pub(super) fn state(&self) -> &'static str {
-        match self.carrier {
-            Some(true) => "up",
-            Some(false) => "down",
-            None => "unknown",
-        }
-    }
-}
-
-pub(super) struct Summary {
-    pub html: String,
-    pub ports: Vec<PortSummary>,
-}
-
 fn known(bus: &mut impl Call, s: &Session) -> Vec<String> {
     let ports = fetch(bus, s, "luci", "getBuiltinEthernetPorts");
     let mut list: Vec<_> = rows(&ports, "result")
@@ -241,56 +217,22 @@ fn bar(page: &Page<'_>, out: &mut String, net: &Snapshot, port: &topology::Map<'
     out.push_str("</span></div>");
 }
 
-pub(super) fn summary(bus: &mut impl Call, s: &Session, net: &Snapshot) -> Vec<PortSummary> {
-    read_ports(None, bus, s, net).ports
-}
-
-pub(super) fn render(page: &Page<'_>, bus: &mut impl Call, s: &Session, net: &Snapshot) -> Summary {
-    read_ports(Some(page), bus, s, net)
-}
-
-fn read_ports(
-    page: Option<&Page<'_>>,
-    bus: &mut impl Call,
-    s: &Session,
-    net: &Snapshot,
-) -> Summary {
+pub(super) fn render(page: &Page<'_>, bus: &mut impl Call, s: &Session, net: &Snapshot) -> String {
     let mut out = String::from(
         r#"<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(70px, 1fr));margin-bottom:1em">"#,
     );
     let firewall = config(bus, s, "firewall");
     let ports = topology::map(&net.config, &firewall);
-    let mut summaries = Vec::new();
     for name in known(bus, s) {
         let dev = net.device(&name);
-        let link = dev.get("link").unwrap_or(&Json::Null);
-        let carrier = feature(link, "carrier");
-        let fallback = topology::Map::default();
-        let membership = ports.get(name.as_str()).unwrap_or(&fallback);
-        if super::traffic::physical_name(&name) {
-            summaries.push(PortSummary {
-                name: name.clone(),
-                carrier: match link.get("carrier") {
-                    Some(Json::Bool(value)) => Some(*value),
-                    _ => None,
-                },
-                speed: num(link, "speed")
-                    .filter(|v| *v > 0 && !matches!(field(link, "duplex"), "" | "unknown")),
-                zones: membership.zones.iter().map(|v| (*v).to_owned()).collect(),
-                networks: membership
-                    .networks
-                    .iter()
-                    .map(|(iface, _, _)| (*iface).to_owned())
-                    .collect(),
-            });
-        }
-        let Some(page) = page else { continue };
         let status = s
             .invoke(bus, "network.device", "status", [("name", string(&name))])
             .unwrap_or(Json::Null);
         let pse = status.get("pse").unwrap_or(&Json::Null);
         let powered =
             pse_state(pse) == "delivering" && num(pse, "c33-actual-power").is_some_and(|n| n > 0);
+        let link = dev.get("link").unwrap_or(&Json::Null);
+        let carrier = feature(link, "carrier");
         let icon = if carrier { "up" } else { "down" };
         let prefix = if powered { "pse_" } else { "" };
         let _ = write!(
@@ -299,13 +241,18 @@ fn read_ports(
             escape(&name),
             speed(page, link, carrier)
         );
-        bar(page, &mut out, net, membership, carrier);
+        bar(
+            page,
+            &mut out,
+            net,
+            ports
+                .get(name.as_str())
+                .unwrap_or(&topology::Map::default()),
+            carrier,
+        );
         stats(page, &mut out, dev.get("stats").unwrap_or(&Json::Null), pse);
         out.push_str("</div>");
     }
     out.push_str("</div>");
-    Summary {
-        html: out,
-        ports: summaries,
-    }
+    out
 }
