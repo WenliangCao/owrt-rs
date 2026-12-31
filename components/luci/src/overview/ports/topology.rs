@@ -126,12 +126,15 @@ impl<'a> Graph<'a> {
 }
 
 #[derive(Default)]
-pub(super) struct Map<'a> {
+pub(in crate::overview) struct Map<'a> {
     pub networks: Vec<(&'a str, &'a str, Option<&'a str>)>,
     pub zones: Vec<&'a str>,
 }
 
-pub(super) fn map<'a>(network: &'a Json, firewall: &'a Json) -> BTreeMap<&'a str, Map<'a>> {
+pub(in crate::overview) fn map<'a>(
+    network: &'a Json,
+    firewall: &'a Json,
+) -> BTreeMap<&'a str, Map<'a>> {
     let graph = Graph::from_config(network);
     let mut membership: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for (_, zone) in sections(firewall, "zone") {

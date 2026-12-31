@@ -4,6 +4,7 @@ mod expression;
 mod format;
 pub(super) mod legacy;
 mod table;
+mod visual;
 use crate::value;
 
 use self::format::Labels;
@@ -54,6 +55,7 @@ impl Snapshot {
             }
             self.view
                 .set_inner_html(&self.labels.tables(&self.rules.borrow()));
+            let _ = visual::activate(&self.view);
         }
     }
 

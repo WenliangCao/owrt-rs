@@ -11,12 +11,15 @@ mod changes;
 mod channel;
 #[path = "../../src/system/check.rs"]
 mod check;
+mod dashboard;
 mod diagnostics;
 mod firewall;
 mod flash;
 mod graph;
 #[path = "../../src/html.rs"]
 mod html;
+#[path = "../../src/page/icons.rs"]
+mod icons;
 mod identity;
 #[path = "../../src/key.rs"]
 mod key;
@@ -171,6 +174,7 @@ pub fn start() -> Result<(), JsValue> {
     };
     login(&doc)?;
     let _ = theme::install(&window, &doc);
+    let _ = dashboard::install(&window, &doc);
     identity::activate(&doc)?;
     changes::activate(&doc)?;
     tooltip::activate(&doc)?;

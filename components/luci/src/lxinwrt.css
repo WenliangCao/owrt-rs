@@ -216,3 +216,185 @@ body.lx-auth { margin: 0; min-height: 100dvh; background: var(--lx-rail); border
   .lx-auth .lx-art { display: none }
   .lx-auth #login-form input { font-size: 16px }
 }
+
+#lx-dashboard { container-type: inline-size; display: grid; gap: 16px }
+.lx-dash-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 2px }
+.lx-dash-heading h1 { font-size: 22px; line-height: 1.25; font-weight: 650; letter-spacing: -.03em; margin: 0 }
+.lx-dash-heading p { margin: 4px 0 0; color: var(--lx-muted); font-size: 13px; line-height: 1.5 }
+.lx-dash-actions { display: flex; align-items: center; gap: 8px; flex: none }
+#lx-dashboard button { cursor: pointer; text-shadow: none; box-shadow: none }
+#lx-dashboard #lx-refresh { border: 1px solid var(--lx-line); border-radius: 8px; background: var(--lx-card); color: var(--lx-sub); padding: 6px; margin: 0; box-shadow: var(--lx-shadow) }
+#lx-refresh:hover, #lx-refresh[data-pending] { color: var(--lx-text) }
+#lx-refresh[data-pending] svg { animation: lx-spin .8s linear infinite }
+@keyframes lx-spin { to { transform: rotate(360deg) } }
+.lx-pill { --lx-tone: var(--lx-sub); display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 57%; padding: 3px 8px; margin: 0; border: 1px solid color-mix(in srgb, var(--lx-tone) 18%, var(--lx-line)); border-radius: 999px; background: color-mix(in srgb, var(--lx-tone) 9%, var(--lx-card)); color: var(--lx-tone); font: 600 11px/1.25 var(--lx-font); text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.lx-pill:empty { display: none }
+.lx-pill.good { --lx-tone: var(--lx-green) }
+.lx-pill.warm { --lx-tone: var(--lx-orange) }
+.lx-pill.cool { --lx-tone: var(--lx-blue) }
+#lx-dashboard #lx-live { font-size: 12px; padding: 6px 9px; max-width: none }
+#lx-live::before { content: ""; background: currentColor; width: 6px; height: 6px; border-radius: 50% }
+#lx-live:hover { filter: saturate(1.3) }
+.lx-hero-grid, .lx-middle { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px }
+.lx-middle { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr) }
+.lx-card { min-width: 0; box-sizing: border-box; border: 1px solid var(--lx-line); border-radius: 18px; background: var(--lx-card); padding: 16px 18px; box-shadow: var(--lx-shadow) }
+.lx-card header { position: static; min-height: 0; padding: 0; border: 0; box-shadow: none; background: transparent; display: flex; gap: 9px; align-items: center; color: var(--lx-sub); margin: 0 0 14px; overflow: hidden }
+.lx-card header h2 { font: 650 14px/1.4 var(--lx-font); color: var(--lx-text); border: 0; padding: 0; margin: 0 auto 0 0 }
+.lx-card header svg { width: 15px; height: 15px }
+.lx-hero-card { min-height: 196px; display: flex; flex-direction: column }
+.lx-hero-card header { margin-bottom: 10px }
+.lx-hero-card header h2 { font-weight: 500; color: var(--lx-sub) }
+.lx-hero-card > strong { font: 700 clamp(20px,3cqi,29px)/1.22 var(--lx-font); letter-spacing: -.04em; font-variant-numeric: tabular-nums }
+#lx-ram > strong { font-size: clamp(19px,2.6cqi,26px) }
+.lx-hero-card small, .lx-track { color: var(--lx-muted); font-size: 12px; margin-top: 4px }
+#lx-ram [data-badge], #lx-online [data-badge] { --lx-tone: var(--lx-green) }
+#lx-cpu [data-badge] { --lx-tone: var(--lx-blue) }
+.lx-hero-card [data-directions] { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px }
+.lx-chart { margin-top: auto; padding-top: 13px }
+.lx-dots { display: grid; grid-template-columns: repeat(18,minmax(0,1fr)); gap: 2px; height: 35px }
+.lx-dots span { display: grid; grid-template-rows: repeat(5,1fr); justify-items: center; align-items: end }
+.lx-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--lx-shade) }
+.lx-dots .lit { background: var(--lx-dot) }
+.lx-dots.warm span .lit:last-child { background: color-mix(in srgb, var(--lx-orange) 62%,var(--lx-card)) }
+.lx-dots.cool span .lit:last-child { background: color-mix(in srgb, var(--lx-blue) 58%,var(--lx-card)) }
+.lx-dots.warm .current .lit { background: var(--lx-orange) }
+.lx-dots.cool .current .lit { background: var(--lx-blue) }
+.lx-track { display: flex; justify-content: space-between; gap: 6px; margin: 0 0 6px }
+.lx-track span:last-child { font-family: var(--lx-mono) }
+.lx-meter { display: flex; height: 8px; background: var(--lx-shade); border-radius: 99px; overflow: hidden; gap: 2px }
+.lx-meter i { height: 100%; background: var(--lx-primary) }
+.lx-meter i.good { background: var(--lx-green) }
+.lx-meter i.warm { background: var(--lx-orange) }
+.lx-legend { display: flex; gap: 8px; font-size: 11px; color: var(--lx-muted); margin-top: 7px }
+.lx-legend span::before { content: ""; display: inline-block; margin-right: 4px; width: 6px; height: 6px; border-radius: 1px; background: var(--lx-primary) }
+.lx-legend span:nth-child(2)::before { background: var(--lx-orange) }
+.lx-legend span:nth-child(3)::before { background: var(--lx-green) }
+.lx-map { box-sizing: border-box; min-height: 270px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); align-items: center; gap: 10%; padding: 20px 7%; background: var(--lx-soft); border: 1px solid var(--lx-line); border-radius: 12px; overflow: hidden }
+.lx-map > div { display: grid; gap: 8px; position: relative }
+#lx-dashboard .lx-map button, a.lx-map-more { box-sizing: border-box; position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0; margin: 0; padding: 8px 9px; border: 1px solid var(--lx-line); border-radius: 9px; text-align: left; background: var(--lx-card); color: var(--lx-text); font: 500 12px/1.35 var(--lx-font) }
+.lx-map b,.lx-map small { max-width: 100%; overflow-wrap: anywhere; z-index: 1 }
+.lx-map small { color: var(--lx-muted); font: 10px/1.4 var(--lx-mono) }
+#lx-dashboard .lx-router button { min-height: 70px; justify-content: center; padding-inline: 11px; border-color: var(--lx-border) }
+#lx-dashboard .lx-map button[aria-pressed=true], #lx-dashboard .lx-map button:hover { border-color: var(--lx-primary) }
+.lx-uplinks button::before, .lx-router button::before { content: ""; position: absolute; left: 100%; top: 50%; width: 42%; border-top: 1px solid var(--lx-border); pointer-events: none }
+.lx-uplinks button::before { border-color: var(--lx-green); opacity: .65 }
+.lx-map.no-peer .lx-router button::before { display: none }
+.lx-peers button::before { content: ""; position: absolute; right: 100%; top: 50%; width: 25%; border-top: 1px solid var(--lx-border); pointer-events: none }
+.lx-uplinks b::before, .lx-router b::before, .lx-net-main b::before { content: ""; display: inline-block; margin-right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--lx-green); vertical-align: 1px }
+.lx-map-caption { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; background: var(--lx-soft); border: 1px solid var(--lx-line); border-radius: 9px; padding: 9px 11px; font-size: 12px }
+.lx-map-caption span { margin-left: auto; color: var(--lx-muted) }
+.lx-map-caption code, .lx-card code { border: 0; background: none; font: 12px var(--lx-mono); color: var(--lx-sub); padding: 0 }
+.lx-net-main { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px; background: var(--lx-soft); border: 1px solid var(--lx-line); border-radius: 9px; padding: 12px; font: 12px/1.4 var(--lx-font) }
+.lx-net-main span { text-align: right; color: var(--lx-muted) }
+.lx-net-main strong { font: 700 17px/1.3 var(--lx-mono) }
+.lx-net-main code { padding: 3px 5px; border: 1px solid var(--lx-line); border-radius: 5px; background: var(--lx-card); color: var(--lx-muted) }
+.lx-kv,.lx-port-facts { margin: 0; padding: 0 }
+.lx-kv > div { display: grid; grid-template-columns: minmax(80px,1fr) minmax(0,2fr); gap: 10px; padding: 12px 0; border-top: 1px solid var(--lx-line); margin-top: 4px }
+.lx-kv > div:first-child { border: 0 }
+.lx-kv dt,.lx-port-facts dt { color: var(--lx-muted); font: 12px/1.5 var(--lx-font) }
+.lx-kv dd,.lx-port-facts dd { padding: 0; margin: 0; font: 12px/1.5 var(--lx-mono); text-align: right; overflow-wrap: anywhere }
+.lx-port-body { display: flex; gap: 14px; align-items: center; padding: 9px; border: 1px solid var(--lx-line); border-radius: 10px; background: var(--lx-soft) }
+.lx-jacks { display: flex; gap: 7px; flex-wrap: wrap; min-width: 0; flex: 0 1 60% }
+#lx-dashboard .lx-jacks button { display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; min-width: 58px; margin: 0; padding: 6px; color: var(--lx-muted); background: var(--lx-card); font: 12px/1.3 var(--lx-mono); border: 1px solid var(--lx-line); border-radius: 7px }
+#lx-dashboard .lx-jacks button[aria-pressed=true],#lx-dashboard .lx-jacks button:hover { border-color: var(--lx-primary) }
+.lx-jacks button.up svg,.lx-jacks button.up small { color: var(--lx-green) }
+.lx-jacks small { font-size: 10px }
+.lx-port-facts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; flex: 1 1 64% }
+.lx-port-facts > div { padding: 7px 9px; border: 1px solid var(--lx-line); border-radius: 7px; background: var(--lx-card) }
+.lx-port-facts dd { text-align: left }
+#lx-ports > a { display: inline-block; margin-top: 8px; color: var(--lx-muted); font-size: 12px }
+#lx-client-search { width: min(200px,52%); margin: 0; height: 28px; padding: 4px 8px; box-shadow: none; border-radius: 8px; border: 1px solid var(--lx-line); color: var(--lx-text); background: var(--lx-soft); font: 12px var(--lx-font) }
+#lx-clients > .lx-pill { margin: 0 0 8px }
+.lx-table { overflow: auto }
+.lx-table table { border-collapse: collapse; text-align: left; width: 100%; margin: 0; font: 13px/1.5 var(--lx-font) }
+.lx-table :is(th,td) { padding: 9px 4px; vertical-align: middle; border-bottom: 1px solid var(--lx-line); background: transparent }
+.lx-table th { color: var(--lx-muted); font-size: 12px; font-weight: 500; white-space: nowrap }
+.lx-table td:first-child b { font-weight: 500 }
+.lx-table td:first-child svg { display: inline-block; width: 13px; height: 13px; vertical-align: -5px; padding: 3px; box-sizing: content-box; border-radius: 5px; color: var(--lx-sub); background: var(--lx-shade); margin-right: 8px }
+.lx-table :is(td,th):last-child { text-align: right }
+.lx-table .lx-pill { max-width: none }
+.lx-table tbody > tr:last-child td { border-bottom: 0 }
+.lx-empty { color: var(--lx-muted); text-align: center; padding: 16px 6px; margin: 0 }
+@container (max-width: 880px) {
+  .lx-hero-grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .lx-port-body { flex-direction: column; align-items: stretch }
+}
+@container (max-width: 680px) { .lx-middle { grid-template-columns: 1fr } }
+@container (max-width: 540px) {
+  .lx-hero-grid, .lx-middle { grid-template-columns: 1fr }
+  .lx-dash-heading h1 { font-size: 21px }
+  .lx-hero-card { min-height: 162px }
+  .lx-hero-card > strong, #lx-ram > strong { font-size: 27px }
+  .lx-card { padding: 16px }
+  .lx-port-facts { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .lx-map { min-height: 210px; padding: 9px 3%; gap: 6%; }
+  .lx-map small { font-size: 9px }
+  .lx-table td { min-width: 95px }
+}
+
+#maincontent > .alert-message.warning { border-radius: 10px; color: var(--lx-text); background: color-mix(in srgb, var(--lx-orange) 8%, var(--lx-card)); border: 1px solid color-mix(in srgb,var(--lx-orange) 24%,var(--lx-line)); box-shadow: none; text-shadow: none; padding: 10px 12px; margin-bottom: 16px }
+#maincontent > .alert-message.warning h4 { margin: 0; font-size: 14px }
+#maincontent > .alert-message.warning p { margin: 2px 0; font-size: 12px }
+#maincontent > .alert-message.warning a { color: var(--lx-orange); border: 0; background: none; padding: 0; text-shadow: none }
+#maincontent :is(.cbi-section,.nft-table) { border-color: var(--lx-line) }
+#maincontent :is(.tabs,.cbi-tabmenu) { display: flex; align-items: stretch; gap: 2px; width: fit-content; max-width: 100%; overflow: auto; margin: 0 0 16px; padding: 3px; border: 1px solid var(--lx-line); border-radius: 8px; background: var(--lx-soft) }
+#maincontent :is(.tabs,.cbi-tabmenu) li { flex: none; margin: 0; padding: 0; border: 0; background: transparent }
+#maincontent :is(.tabs,.cbi-tabmenu) li a { margin: 0; padding: 5px 8px; color: var(--lx-muted); border: 0; border-radius: 5px; background: none }
+#maincontent :is(.tabs,.cbi-tabmenu) :is(.active,.cbi-tab) a { color: var(--lx-text); background: var(--lx-hit); font-weight: 600 }
+#maincontent :is(.btn,.cbi-button) { text-shadow: none; background-image: none; border-radius: 6px; box-shadow: none }
+#maincontent :is(input[type=text],input[type=password],input[type=search],select,textarea):not(#lx-client-search) { border-radius: 6px; border-color: var(--lx-border); box-shadow: none; max-width: 100%; box-sizing: border-box }
+#maincontent :is(.cbi-button-action,.cbi-button-positive).important { background: var(--lx-primary); color: var(--lx-invert); border-color: transparent }
+#maincontent .cbi-page-actions { border-radius: 9px; border: 1px solid var(--lx-line); background: var(--lx-soft); padding: 10px }
+@media (max-width: 740px) {
+  #maincontent :is([data-interfaces],[data-wireless],[data-switches],[data-dhcp]) .table:has(.tr) { display: block; width: 100% }
+  #maincontent :is([data-interfaces],[data-wireless],[data-switches],[data-dhcp]) .table > tbody { display: block }
+  #maincontent :is([data-interfaces],[data-wireless],[data-switches],[data-dhcp]) .table .tr { display: block; width: 100%; border-top: 1px solid var(--lx-line); padding: 6px 0 }
+  #maincontent :is([data-interfaces],[data-wireless],[data-switches],[data-dhcp]) .table .tr > :is(.td,.th) { display: block; box-sizing: border-box; min-width: 0 !important; width: 100% !important; border: 0; text-align: initial; padding: 5px 4px; overflow-wrap: anywhere; white-space: normal }
+  #maincontent .cbi-section-actions { text-align: left }
+  #maincontent .cbi-section-actions > div { display: flex; flex-wrap: wrap; gap: 4px }
+  #maincontent .cbi-value-title { display: block; width: auto; text-align: initial; float: none; padding: 4px 0 }
+  #maincontent .cbi-value-field { display: block; margin-left: 0; min-width: 0; max-width: 100% }
+  #maincontent .cbi-value-field > :is(input,select,textarea) { max-width: 100% }
+}
+
+#lx-nft-modes { display: flex; align-items: center; width: fit-content; margin: 0 0 14px; padding: 3px; border: 1px solid var(--lx-line); border-radius: 8px; background: var(--lx-soft) }
+#lx-nft-modes button, #lx-nft-inspector header button { margin: 0; padding: 5px 9px; border: 0; border-radius: 5px; color: var(--lx-muted); background: transparent; box-shadow: none; text-shadow: none; font-size: 13px; cursor: pointer }
+#lx-nft-modes button[aria-pressed=true], #lx-nft-inspector header button:hover { background: var(--lx-hit); color: var(--lx-text); font-weight: 600 }
+#lx-nft-visual { display: grid; gap: 14px; align-items: start }
+.lx-nft-pipeline { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); grid-template-areas: ". . input ." "ingress prerouting forward postrouting" ". . output ."; gap: 8px 18px; margin-bottom: 12px }
+body[data-page] .lx-nft-pipeline button { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: start; padding: 12px 9px; border-radius: 9px; border: 1px solid var(--lx-line); background: var(--lx-soft); color: var(--lx-text); font: 13px/1.3 var(--lx-font); text-align: left; box-shadow: none; text-shadow: none; cursor: pointer }
+.lx-nft-pipeline button small { font: 11px/1.4 var(--lx-mono); color: var(--lx-muted) }
+.lx-nft-pipeline [data-nft-stage=ingress] { grid-area: ingress }
+.lx-nft-pipeline [data-nft-stage=prerouting] { grid-area: prerouting }
+.lx-nft-pipeline [data-nft-stage=input] { grid-area: input }
+.lx-nft-pipeline [data-nft-stage=forward] { grid-area: forward }
+.lx-nft-pipeline [data-nft-stage=output] { grid-area: output }
+.lx-nft-pipeline [data-nft-stage=postrouting] { grid-area: postrouting }
+.lx-nft-pipeline :is([data-nft-stage=ingress],[data-nft-stage=prerouting],[data-nft-stage=forward])::after { position: absolute; top: 50%; left: calc(100% + 2px); width: 14px; margin-top: -.55em; text-align: center; color: var(--lx-muted); content: "›" }
+.lx-nft-pipeline :is([data-nft-stage=input],[data-nft-stage=output])::before { position: absolute; top: 50%; width: 9px; height: calc(50% + 9px); border-top: 1px solid var(--lx-border); content: "" }
+.lx-nft-pipeline [data-nft-stage=input]::before { right: 100%; border-left: 1px solid var(--lx-border); border-top-left-radius: 5px }
+.lx-nft-pipeline [data-nft-stage=output]::before { left: 100%; top: auto; bottom: 50%; border-top: 0; border-right: 1px solid var(--lx-border); border-bottom: 1px solid var(--lx-border); border-bottom-right-radius: 5px }
+body[data-page] .lx-nft-pipeline button:hover, body[data-page] .lx-nft-pipeline button[aria-pressed=true] { border-color: var(--lx-green); background: color-mix(in srgb,var(--lx-green) 9%,var(--lx-card)) }
+.lx-chain-list { display: grid; gap: 6px }
+body[data-page] .lx-chain-list button { width: 100%; display: grid; grid-template-columns: minmax(130px,2fr) minmax(0,1fr) minmax(70px,1fr); gap: 9px; align-items: center; padding: 9px 11px; text-align: left; text-shadow: none; box-shadow: none; color: var(--lx-text); font: 13px/1.4 var(--lx-font); border: 1px solid var(--lx-line); border-radius: 8px; background: var(--lx-card); cursor: pointer }
+body[data-page] .lx-chain-list button:hover { background: var(--lx-hit) }
+.lx-chain-list button small { color: var(--lx-muted); font-size: 12px }
+.lx-chain-list button > span:last-child { text-align: right; color: var(--lx-muted) }
+.lx-chain-list code { white-space: nowrap }
+#lx-nft-inspector > div { overflow-x: auto }
+#lx-nft-inspector header button { background: var(--lx-soft); border: 1px solid var(--lx-line); white-space: nowrap }
+#lx-nft-inspector h3 { margin: 0 0 8px; font: 600 15px/1.4 var(--lx-font) }
+#lx-nft-raw .nft-table { padding: 12px 16px; margin: 0 0 14px; border: 1px solid var(--lx-line); border-radius: 12px }
+#lx-nft-raw .nft-table h3 { margin: 0 0 8px }
+#lx-nft-raw .nft-chain { margin: 0 0 6px; padding: 5px; border: 1px solid var(--lx-line); border-radius: 8px; overflow-x: auto }
+#lx-nft-raw .nft-chain summary { padding: 5px 7px; cursor: pointer; font-weight: 600; overflow-wrap: anywhere }
+#lx-nft-raw .nft-chain[open] summary { border-bottom: 1px solid var(--lx-line) }
+@media (max-width: 740px) {
+  .lx-nft-pipeline { grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-areas: none; gap: 6px }
+  .lx-nft-pipeline [data-nft-stage] { grid-area: auto }
+  .lx-nft-pipeline button::before, .lx-nft-pipeline button::after { display: none }
+  body[data-page] .lx-chain-list button { grid-template-columns: minmax(0,1fr) auto }
+  .lx-chain-list button > small { display: none }
+  .lx-chain-list button > span:first-child small { display: block }
+  #lx-nft-inspector header { flex-wrap: wrap }
+}

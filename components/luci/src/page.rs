@@ -14,6 +14,8 @@ use std::io::Read as _;
 
 pub use crate::html::escape;
 
+const BRAND: &str = r#"<i class="lx-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></i>"#;
+
 /// The browser assets carry no version in their names and the server
 /// sends no cache headers, so a browser may keep running an old frontend
 /// after an upgrade. Their size and mtime change with every staged build.
@@ -99,7 +101,7 @@ impl Page<'_> {
 </form>"#,
             escape(self.host),
             self.t("Authorization Required"),
-            icons::BRAND,
+            BRAND,
             self.t("Username"),
             self.t("Password"),
             self.label("Show password", "显示密码"),

@@ -1,4 +1,4 @@
-use super::{Node, Page, ROOT, escape, icon, icons::BRAND};
+use super::{BRAND, Node, Page, ROOT, escape, icon};
 use std::fmt::Write as _;
 
 const OVERVIEW: &str = "admin/status/overview";

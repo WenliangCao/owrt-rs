@@ -152,6 +152,27 @@ fn dispatch(req: &Request) -> Result<Response, Status> {
     if !route.allowed {
         return Err(Status::Forbidden);
     }
+    if route.path == "admin/status/overview" && req.method == "GET" {
+        match req.value("dashboard") {
+            Some("live") => {
+                return Ok(Response::json(
+                    overview::dashboard::live(&mut bus, &session).to_bytes(),
+                ));
+            }
+            Some("links") => {
+                return Ok(Response::json(
+                    overview::dashboard::links(&mut bus, &session, &menu).to_bytes(),
+                ));
+            }
+            _ => {}
+        }
+        if req.value("poll") != Some("1") && req.value("view") != Some("overview") {
+            let content = overview::dashboard::render(&page, &mut bus, &session, &board, &menu);
+            let changes = changes::Review::read(&page, &mut bus, &session, &settings);
+            return Ok(Response::empty(Status::Ok)
+                .body(page.frame(&menu, &route, &content, &changes, true)));
+        }
+    }
     if route.path == system::interfaces::PATH && req.method == "POST" && req.value("peer").is_some()
     {
         if req.submission(&session.token, "peer")? != "1" {

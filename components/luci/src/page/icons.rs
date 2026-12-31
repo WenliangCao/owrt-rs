@@ -1,6 +1,3 @@
-pub(super) const BRAND: &str =
-    r#"<i class="lx-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></i>"#;
-
 pub(crate) fn icon(name: &str) -> String {
     let drawing = match name {
         "dashboard" => "M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z",

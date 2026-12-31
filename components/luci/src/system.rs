@@ -48,7 +48,7 @@ pub enum Outcome {
     Journal,
 }
 use bindings::Bindings;
-mod check;
+pub(crate) mod check;
 mod control;
 mod edit;
 mod patch;

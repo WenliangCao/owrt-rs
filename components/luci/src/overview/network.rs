@@ -2,8 +2,8 @@
 //! Use the same network snapshot for link statistics, badges and upstreams.
 
 use super::{
-    Call, Json, Page, Session, config, escape, fetch, field, item, members, num, rows, string,
-    strings, table, uptime,
+    Call, Json, Page, Session, config, escape, feature, fetch, field, item, members, num, rows,
+    string, strings, table, uptime,
 };
 use std::cmp::Ordering;
 use std::fmt::Write as _;
@@ -60,6 +60,20 @@ impl Snapshot {
         rows(&self.interfaces, "interface").iter().any(|row| {
             field(row, "interface") == name && matches!(row.get("up"), Some(Json::Bool(true)))
         })
+    }
+
+    pub(super) fn dashboard_uplinks(&self) -> Vec<(&Json, &Json)> {
+        let mut links = Vec::new();
+        for family in [Family::V4, Family::V6] {
+            for interface in family.uplinks(&self.interfaces) {
+                if feature(interface, "up")
+                    && let Some(route) = family.main_routes(interface).next()
+                {
+                    links.push((interface, route));
+                }
+            }
+        }
+        links
     }
 
     pub(crate) fn first_ipv4(&self, name: &str) -> Option<(&str, u8)> {
@@ -215,17 +229,19 @@ impl Family {
         })
     }
 
+    fn main_routes(self, iface: &Json) -> impl Iterator<Item = &Json> {
+        self.routes(iface).filter(|route| {
+            matches!(
+                route.get("table"),
+                None | Some(Json::Null | Json::Int(0) | Json::Bool(false))
+            )
+        })
+    }
+
     fn uplinks(self, interfaces: &Json) -> Vec<&Json> {
         let mut result = rows(interfaces, "interface")
             .iter()
-            .filter(|n| {
-                self.routes(n).any(|route| {
-                    matches!(
-                        route.get("table"),
-                        None | Some(Json::Null | Json::Int(0) | Json::Bool(false))
-                    )
-                })
-            })
+            .filter(|n| self.main_routes(n).next().is_some())
             .collect::<Vec<_>>();
         result.sort_by(|a, b| {
             num(a, "metric")

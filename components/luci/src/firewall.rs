@@ -60,6 +60,29 @@ fn dictionary(page: &Page<'_>) -> String {
         ));
     }
     pairs.push(("dismiss".into(), string(page.lang.tr("Dismiss"))));
+    for (key, english, chinese) in [
+        ("visual", "Visual view", "可视化"),
+        ("raw", "Rule tables", "原始规则"),
+        ("pipeline", "Packet flow", "数据包流向"),
+        ("ranking", "Top chains by matched bytes", "链命中流量排行"),
+        ("nft.chains", "chains", "条链"),
+        ("nft.rules", "rules", "条规则"),
+        (
+            "nft.empty",
+            "No base chains at this hook",
+            "此钩子未挂载基础链",
+        ),
+        ("nft.zero", "No matching counters reported", "暂无命中计数"),
+        ("nft.inspect", "Chain rules", "链规则"),
+        ("nft.ingress", "Ingress", "入口"),
+        ("nft.prerouting", "Prerouting", "路由前"),
+        ("nft.input", "Input", "本机接收"),
+        ("nft.forward", "Forward", "转发"),
+        ("nft.output", "Output", "本机发出"),
+        ("nft.postrouting", "Postrouting", "路由后"),
+    ] {
+        pairs.push((key.into(), string(page.label(english, chinese))));
+    }
     escape(&Json::Object(pairs).to_compact())
 }
 

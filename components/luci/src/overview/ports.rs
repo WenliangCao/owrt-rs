@@ -1,7 +1,7 @@
 //! Port cards, PoE status and the two stock tooltips. No shell, sysfs or
 //! filesystem bypass: even board metadata is read under the user's session.
 
-mod topology;
+pub(super) mod topology;
 use super::network::{Snapshot, natural, read};
 use super::{
     Call, Json, Page, Session, config, escape, feature, fetch, field, item, members, num, rows,
@@ -11,7 +11,7 @@ use crate::i18n::key;
 use owrt_ubus::json::parse_unique;
 use std::fmt::Write as _;
 
-fn known(bus: &mut impl Call, s: &Session) -> Vec<String> {
+pub(super) fn known(bus: &mut impl Call, s: &Session) -> Vec<String> {
     let ports = fetch(bus, s, "luci", "getBuiltinEthernetPorts");
     let mut list: Vec<_> = rows(&ports, "result")
         .iter()

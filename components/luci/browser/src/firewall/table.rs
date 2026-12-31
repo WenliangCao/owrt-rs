@@ -1,6 +1,6 @@
 //! nft lists tables, chains and rules as siblings. Group once, without
 //! sorting or inferring a chain's family from its (nonunique) name.
-use super::{format::Labels, value::Value};
+use super::{format::Labels, value::Value, visual};
 use crate::html::escape;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -36,34 +36,41 @@ impl Labels {
                 }
             }
         }
-        let mut html = String::from("<div>");
-        for (family, name) in order {
+        let mut html = String::from(r#"<div id="lx-nft-raw" hidden>"#);
+        let mut chains = Vec::new();
+        for key in order {
+            let (family, name) = &key;
             let id = format!("table.{family}");
             let title = if self.0.contains_key(&id) && family != "any" {
-                self.format(&id, &[&escape(&name)])
+                self.format(&id, &[&escape(name)])
             } else {
-                self.format("table.any", &[&escape(&family), &escape(&name)])
+                self.format("table.any", &[&escape(family), &escape(name)])
             };
             let _ = write!(
                 html,
                 r#"<div class="nft-table"><div class="cbi-section"><h3>{title}</h3></div><div class="nft-chains">"#
             );
-            if let Some(mut table) = contents.remove(&(family, name)) {
+            if let Some(mut table) = contents.remove(&key) {
                 for spec in table.chains {
                     let rules = table
                         .rules
                         .remove(&spec.get("name").raw())
                         .unwrap_or_default();
-                    self.chain(&spec, &rules, &mut html);
+                    let index = chains.len();
+                    self.chain(&spec, &rules, index, &mut html);
+                    chains.push(visual::Chain::new(family, name, &spec, &rules));
                 }
             }
             html.push_str("</div></div>");
         }
         html.push_str("</div>");
-        html
+        if chains.is_empty() {
+            return format!("<em>{}</em>", self.text("none"));
+        }
+        visual::render(self, &chains) + &html
     }
 
-    fn chain(&self, spec: &Value, rules: &[Value], out: &mut String) {
+    fn chain(&self, spec: &Value, rules: &[Value], index: usize, out: &mut String) {
         let id = format!("chain.{}", spec.get("type").raw());
         let name = spec.get("name").text();
         let title = self.format(
@@ -76,7 +83,7 @@ impl Labels {
         );
         let _ = write!(
             out,
-            r#"<div class="nft-chain cbi-section"><h4 id="{}.{name}">{title}</h4>"#,
+            r#"<details id="lx-chain-{index}" class="nft-chain cbi-section"><summary id="{}.{name}">{title}</summary>"#,
             spec.get("table").text()
         );
         let hook = spec.get("hook");
@@ -115,6 +122,6 @@ impl Labels {
                 self.rule(spec, out)
             }
         }
-        out.push_str("</table></div>");
+        out.push_str("</table></details>");
     }
 }
