@@ -282,6 +282,20 @@ impl Board {
         Some(num(live, "unix_ms")? / 1000. - elapsed)
     }
 
+    /// Use the same hydrated series for the physical WAN when its own counter
+    /// is the source. A tunnel or an aggregate cannot stand in for a port.
+    pub fn port_series_key(&self, device: &str) -> String {
+        if self.router_total.is_some()
+            && self
+                .live()
+                .get("wan_history")
+                .is_some_and(|w| text(w, "device") == device)
+        {
+            return "wan".into();
+        }
+        format!("dev:{device}")
+    }
+
     pub fn traffic_total(&self) -> Option<(f64, bool)> {
         self.router_total.or_else(|| self.usage.total())
     }
@@ -305,6 +319,7 @@ impl Board {
             .get("devices")
             .map(|d| list(d, device))
             .unwrap_or_default();
+        let start_ms = end - WAN_WINDOW * 1000.;
         let end = end / 1000.;
         if text(self.base(), "scope") != "wan"
             || names != [device]
@@ -318,7 +333,7 @@ impl Board {
             return false;
         }
         let mut points = Vec::new();
-        let mut last = end - WAN_WINDOW - 1.;
+        let mut last = f64::NEG_INFINITY;
         for sample in list(window, "points") {
             let Some(values) = sample.as_array() else {
                 return false;
@@ -331,7 +346,7 @@ impl Board {
                 return false;
             };
             let at = ms / 1000.;
-            if at <= last || at < end - WAN_WINDOW || at > end || down < 0. || up < 0. {
+            if at <= last || ms < start_ms || at > end || down < 0. || up < 0. {
                 return false;
             }
             points.push(Point { at, down, up });
@@ -350,7 +365,7 @@ impl Board {
                 series.0.pop_back();
             }
         }
-        while series.0.front().is_some_and(|p| p.at < end - WAN_WINDOW) {
+        while series.0.front().is_some_and(|p| p.at < start_ms / 1000.) {
             series.0.pop_front();
         }
         for point in points {
@@ -880,6 +895,8 @@ pub mod tests {
         let mut board = Board::default();
         board.ingest(snapshot(1, 421, true));
         assert_eq!(board.internet_rate().unwrap().up, 50.);
+        assert_eq!(board.port_series_key("wan"), "wan");
+        assert_eq!(board.port_series_key("lan2"), "dev:lan2");
         for _ in 0..2 {
             board.ingest(snapshot(418, 423, false));
             let series = board.series("wan").unwrap();
@@ -905,6 +922,7 @@ pub mod tests {
         let mut cold = Board::default();
         cold.ingest(mismatched);
         assert!(cold.internet_rate().is_none());
+        assert_eq!(cold.port_series_key("wan"), "dev:wan");
     }
 
     #[test]

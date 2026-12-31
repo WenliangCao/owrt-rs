@@ -77,7 +77,7 @@ fn flow(scene: &Scene<'_>, port: &Port) -> String {
     if !port.up() {
         return NONE.to_owned();
     }
-    let Some(rate) = scene.board.rate(&format!("dev:{}", port.name)) else {
+    let Some(rate) = scene.board.rate(&scene.board.port_series_key(&port.name)) else {
         return NONE.to_owned();
     };
     let (up, down) = if scene.board.is_wan(port) {
@@ -192,7 +192,7 @@ fn jacks(scene: &Scene<'_>, ports: &[Port], open: Option<&Port>) -> String {
 }
 
 fn detail(scene: &Scene<'_>, port: &Port) -> String {
-    let key = format!("dev:{}", port.name);
+    let key = scene.board.port_series_key(&port.name);
     let series = scene.board.series(&key);
     let span = draw::span(series);
     let label = scene.t("Port traffic", "端口流量趋势");
