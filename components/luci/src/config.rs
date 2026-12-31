@@ -83,19 +83,11 @@ pub enum Theme {
     Dark,
 }
 impl Theme {
-    /// The theme's asset directory and root attributes. `data-theme-default`
-    /// keeps the server's choice after the head script sets `data-darkmode`.
     pub fn assets(self) -> (&'static str, &'static str) {
         match self {
-            Self::Auto => ("bootstrap", " data-theme-default=\"auto\""),
-            Self::Dark => (
-                "bootstrap-dark",
-                " data-theme-default=\"true\" data-darkmode=\"true\"",
-            ),
-            Self::Light => (
-                "bootstrap-light",
-                " data-theme-default=\"false\" data-darkmode=\"false\"",
-            ),
+            Self::Auto => ("bootstrap", ""),
+            Self::Dark => ("bootstrap-dark", " data-darkmode=\"true\""),
+            Self::Light => ("bootstrap-light", " data-darkmode=\"false\""),
         }
     }
 }

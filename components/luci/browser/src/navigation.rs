@@ -8,23 +8,33 @@ use web_sys::{
     Document, Element, HtmlDialogElement, HtmlElement, HtmlInputElement, KeyboardEvent, Window,
 };
 
-/// The inline head script has already applied the stored or system mode.
 pub(super) fn theme(window: &Window, root: Element) -> Result<(), JsValue> {
-    let mode = root
-        .get_attribute("data-theme-default")
-        .unwrap_or_else(|| "auto".to_owned());
-    let key = format!("luci.mode.{mode}");
+    let original = root.get_attribute("data-darkmode");
+    let key = format!("luci.mode.{}", original.as_deref().unwrap_or("auto"));
     let store = window.local_storage().ok().flatten();
-    if mode == "auto"
-        && let Some(query) = window.match_media("(prefers-color-scheme: dark)")?
+    let query = window.match_media("(prefers-color-scheme: dark)")?;
+    let current = store.as_ref().and_then(|s| s.get_item(&key).ok().flatten());
+    if let Some(v @ ("true" | "false")) = current.as_deref() {
+        root.set_attribute("data-darkmode", v)?;
+        root.set_attribute("data-local-mode", "")?;
+    }
+    if let Some(q) = query
+        && original.is_none()
     {
-        let media = query.clone();
+        let media = q.clone();
         let html = root.clone();
-        listen(&query, "change", move |_| {
+        let update = move || {
             if !html.has_attribute("data-local-mode") {
-                let value = if media.matches() { "true" } else { "false" };
-                let _ = html.set_attribute("data-darkmode", value);
+                html.set_attribute(
+                    "data-darkmode",
+                    if media.matches() { "true" } else { "false" },
+                )?;
             }
+            Ok::<(), JsValue>(())
+        };
+        update()?;
+        listen(&q, "change", move |_| {
+            let _ = update();
         })?;
     }
     if let Some(button) = root.query_selector("#mode")? {
@@ -32,14 +42,15 @@ pub(super) fn theme(window: &Window, root: Element) -> Result<(), JsValue> {
         listen(&button, "click", move |_| {
             let dark = root.get_attribute("data-darkmode").as_deref() != Some("true");
             let value = if dark { "true" } else { "false" };
-            let default = if mode == "auto" {
-                win.match_media("(prefers-color-scheme: dark)")
-                    .ok()
-                    .flatten()
-                    .is_some_and(|m| m.matches())
-            } else {
-                mode == "true"
-            };
+            let default = original.as_deref().map_or_else(
+                || {
+                    win.match_media("(prefers-color-scheme: dark)")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|m| m.matches())
+                },
+                |v| v == "true",
+            );
             let _ = root.set_attribute("data-darkmode", value);
             if dark == default {
                 let _ = root.remove_attribute("data-local-mode");

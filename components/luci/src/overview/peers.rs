@@ -1,7 +1,6 @@
 //! Topology and client views over the same authenticated overview snapshot.
 //! A lease is a DHCP fact, never an online probe. Edges only show reported
-//! network membership, a DHCP interface name, or the interface whose IPv4
-//! subnet holds the leased address; no port is guessed.
+//! network membership or an exact DHCP interface name; no port is guessed.
 
 use super::leases::{Client, Summary as Leases};
 use super::ports::PortSummary;
@@ -334,7 +333,7 @@ fn topology_sidebar(page: &Page<'_>, ports: &[PortSummary], leases: &Leases, up:
         visible = page.t("Visible"),
         total = total,
         legend = page.t("Legend"),
-        membership = page.t("Edges show reported interface membership. Clients without a reported interface are placed by their IPv4 subnet. No physical client attachment or online status is inferred."),
+        membership = page.t("Edges show reported interface membership. No physical client attachment or online status is inferred."),
         lease_note = page.t("DHCP leases do not prove a device is online."),
     )
 }

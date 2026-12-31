@@ -30,10 +30,6 @@ fn asset_version() -> String {
         .unwrap_or_else(|| VERSION.to_owned())
 }
 
-/// Runs before the first paint. The WASM module loads too late: the page would
-/// show light colours first and then fade the buttons to dark.
-const THEME_SCRIPT: &str = r#"(()=>{const r=document.documentElement,m=r.dataset.themeDefault;let v;try{v=localStorage.getItem("luci.mode."+m)}catch{}if(v==="true"||v==="false"){r.dataset.darkmode=v;r.dataset.localMode=""}else if(m==="auto")r.dataset.darkmode=matchMedia("(prefers-color-scheme: dark)").matches})()"#;
-
 pub struct Page<'a> {
     pub requested_path: &'a str,
     pub lang: &'a Catalog,
@@ -88,7 +84,6 @@ impl Page<'_> {
 <title>{title}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="darkreader-lock">
-<script>{THEME_SCRIPT}</script>
 <link rel="stylesheet" href="{media}/cascade.css?v={VERSION}">
 <link rel="stylesheet" media="(prefers-color-scheme: dark)" href="/luci-static/rs/auto.css?v={asset}">
 <link rel="stylesheet" href="/luci-static/rs/console.css?v={asset}">{extra}
@@ -374,34 +369,6 @@ mod tests {
             let notice = page.polling_notice();
             assert!(notice.contains(r#"id="pause-notice" hidden"#));
             assert!(notice.contains(r#"<span role="status">"#));
-        }
-    }
-
-    #[test]
-    fn the_colour_mode_is_settled_before_any_stylesheet_can_paint() {
-        let catalog = Catalog::read("en".to_owned());
-        for (theme, root) in [
-            (Theme::Auto, r#"<html lang="en" data-theme-default="auto">"#),
-            (
-                Theme::Dark,
-                r#"<html lang="en" data-theme-default="true" data-darkmode="true">"#,
-            ),
-            (
-                Theme::Light,
-                r#"<html lang="en" data-theme-default="false" data-darkmode="false">"#,
-            ),
-        ] {
-            let page = Page {
-                requested_path: "admin/status/overview",
-                lang: &catalog,
-                theme,
-                host: "Atlas",
-                recovery: false,
-            };
-            let head = page.head("", "", "", "");
-            assert!(head.contains(root));
-            let script = head.find(THEME_SCRIPT).unwrap();
-            assert!(script < head.find("rel=\"stylesheet\"").unwrap());
         }
     }
 

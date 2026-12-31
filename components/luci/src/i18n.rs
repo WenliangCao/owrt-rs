@@ -185,7 +185,7 @@ impl Catalog {
                         "DHCP leases" => "DHCP 租约",
                         "DHCP leases do not prove a device is online." => "租约不能证明终端仍在线。",
                         "Device" => "设备",
-                        "Edges show reported interface membership. Clients without a reported interface are placed by their IPv4 subnet. No physical client attachment or online status is inferred." => "连线表示已上报的接口归属，未上报接口的终端按 IPv4 子网归类，无法确定终端的物理接入位置或在线状态。",
+                        "Edges show reported interface membership. No physical client attachment or online status is inferred." => "连线仅表示已上报的接口归属，无法确定终端的物理接入位置或在线状态。",
                         "IP address" => "IP 地址",
                         "Interface" => "接口",
                         "Interface membership is reported by the network configuration." => "接口归属来自当前网络配置。",

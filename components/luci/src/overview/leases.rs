@@ -3,12 +3,11 @@
 //! addresses or an RPC session from an arbitrary client form.
 
 use super::{
-    Call, Json, Network, Page, Session, escape, feature, fetch, field, members, rows, string,
-    strings, uptime,
+    Call, Json, Page, Session, escape, feature, fetch, field, members, rows, string, strings,
+    uptime,
 };
 use crate::cgi::{Request, Status};
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -383,40 +382,19 @@ fn identity(family: Family, lease: &Json) -> Option<String> {
     }
 }
 
-/// dnsmasq leases carry no interface, so fall back to the reported subnet.
-fn interface(net: &Network, family: Family, lease: &Json) -> String {
-    match field(lease, "interface") {
-        "" if family == Family::V4 => field(lease, "ipaddr")
-            .parse()
-            .ok()
-            .and_then(|ip| net.subnet(ip))
-            .unwrap_or_default(),
-        reported => net.logical(reported),
-    }
-    .to_owned()
-}
-
-fn summarize(v4: &[Json], v6: &[Json], hints: &Json, net: &Network) -> Summary {
-    let mut seen = HashMap::new();
+fn summarize(v4: &[Json], v6: &[Json], hints: &Json) -> Summary {
+    let mut seen = HashSet::new();
     let mut active = 0;
-    let mut all: Vec<Client> = Vec::new();
+    let mut all = Vec::new();
     let mut add = |family: Family, leases: &[Json]| {
         for lease in leases.iter().filter(|lease| remaining(lease).is_some()) {
             active += 1;
             let Some(id) = identity(family, lease) else {
                 continue;
             };
-            let interface = interface(net, family, lease);
-            match seen.entry(id) {
-                Entry::Occupied(at) => {
-                    let first: &mut Client = &mut all[*at.get()];
-                    if first.interface.is_empty() {
-                        first.interface = interface;
-                    }
-                    continue;
-                }
-                Entry::Vacant(slot) => slot.insert(all.len()),
-            };
+            if !seen.insert(id) {
+                continue;
+            }
             let mac = field(lease, "macaddr");
             let hint = hints.get(mac).unwrap_or(&Json::Null);
             let host = field(lease, "hostname");
@@ -443,7 +421,7 @@ fn summarize(v4: &[Json], v6: &[Json], hints: &Json, net: &Network) -> Summary {
                     Family::V4 => "DHCPv4",
                     Family::V6 => "DHCPv6",
                 },
-                interface,
+                interface: field(lease, "interface").to_owned(),
             });
         }
     };
@@ -452,14 +430,13 @@ fn summarize(v4: &[Json], v6: &[Json], hints: &Json, net: &Network) -> Summary {
     Summary { active, all }
 }
 
-pub(super) fn summary(bus: &mut impl Call, s: &Session, net: &Network) -> Summary {
+pub(super) fn summary(bus: &mut impl Call, s: &Session) -> Summary {
     let data = fetch(bus, s, "luci-rpc", "getDHCPLeases");
     let hints = fetch(bus, s, "luci-rpc", "getHostHints");
     summarize(
         rows(&data, "dhcp_leases"),
         rows(&data, "dhcp6_leases"),
         &hints,
-        net,
     )
 }
 
@@ -469,7 +446,6 @@ pub(super) fn render(
     s: &Session,
     features: &Json,
     writable: bool,
-    net: &Network,
     hints: &mut Option<Json>,
 ) -> (String, Summary) {
     let data = fetch(bus, s, "luci-rpc", "getDHCPLeases");
@@ -483,7 +459,7 @@ pub(super) fn render(
     }
     let hosts = super::config(bus, s, "dhcp");
     let hints = hints.get_or_insert_with(|| fetch(bus, s, "luci-rpc", "getHostHints"));
-    let summary = summarize(v4, v6, hints, net);
+    let summary = summarize(v4, v6, hints);
     let vendors = if feature(features, "ufpd") {
         fetch(bus, s, "fingerprint", "fingerprint")
     } else {
@@ -526,73 +502,11 @@ mod tests {
         )
         .unwrap();
         let hints = parse(r#"{"AA:BB":{"name":"My laptop"}}"#).unwrap();
-        let summary = summarize(
-            v4.as_array().unwrap(),
-            v6.as_array().unwrap(),
-            &hints,
-            &Network::reported(Json::Null),
-        );
+        let summary = summarize(v4.as_array().unwrap(), v6.as_array().unwrap(), &hints);
         assert_eq!(summary.active, 5);
         assert_eq!(summary.all.len(), 4);
         assert_eq!(summary.all[0].name, "laptop");
         assert_eq!(summary.all[0].address, "192.0.2.5");
-    }
-
-    #[test]
-    fn clients_join_the_logical_interface_by_device_or_unambiguous_subnet() {
-        let net = Network::reported(
-            parse(
-                r#"{"interface":[
-              {"interface":"lan","l3_device":"br-lan","ipv4-address":[{"address":"192.0.2.1","mask":24}]},
-              {"interface":"iot","l3_device":"br-iot","ipv4-address":[{"address":"192.0.2.129","mask":25}]},
-              {"interface":"a","l3_device":"br-x","ipv4-address":[{"address":"198.51.100.1","mask":24}]},
-              {"interface":"b","l3_device":"br-x","ipv4-address":[{"address":"198.51.100.2","mask":24}]},
-              {"interface":"wan","l3_device":"wan","ipv4-address":[{"address":"203.0.113.9","mask":0}]},
-              {"interface":"off","up":false}]}"#,
-            )
-            .unwrap(),
-        );
-        let data = parse(
-            r#"{"dhcp_leases":[
-              {"expires":60,"macaddr":"00:01","ipaddr":"192.0.2.5"},
-              {"expires":60,"macaddr":"00:02","ipaddr":"192.0.2.200"},
-              {"expires":60,"macaddr":"00:03","ipaddr":"198.51.100.7"},
-              {"expires":60,"macaddr":"00:04","ipaddr":"10.0.0.7"},
-              {"expires":60,"macaddr":"00:05","ipaddr":"10.0.0.8"},
-              {"expires":60,"macaddr":"00:06","ipaddr":"10.0.0.9","interface":"iot"}],
-            "dhcp6_leases":[
-              {"expires":60,"macaddr":"00:01","interface":"br-iot","ip6addr":"2001:db8::1"},
-              {"expires":60,"macaddr":"00:04","interface":"br-lan","ip6addr":"2001:db8::4"},
-              {"expires":60,"macaddr":"00:07","interface":"br-lan","ip6addr":"2001:db8::7"},
-              {"expires":60,"macaddr":"00:08","interface":"br-x","ip6addr":"2001:db8::8"},
-              {"expires":60,"macaddr":"00:09","ip6addr":"2001:db8::9"}]}"#,
-        )
-        .unwrap();
-        let summary = summarize(
-            rows(&data, "dhcp_leases"),
-            rows(&data, "dhcp6_leases"),
-            &Json::Null,
-            &net,
-        );
-        let placed: Vec<_> = summary
-            .all
-            .iter()
-            .map(|c| (c.mac.as_str(), c.interface.as_str()))
-            .collect();
-        assert_eq!(
-            placed,
-            [
-                ("00:01", "lan"),
-                ("00:02", "iot"),
-                ("00:03", ""),
-                ("00:04", "lan"),
-                ("00:05", ""),
-                ("00:06", "iot"),
-                ("00:07", "lan"),
-                ("00:08", "br-x"),
-                ("00:09", ""),
-            ]
-        );
     }
 
     #[test]
@@ -616,7 +530,6 @@ mod tests {
             rows(&data, "dhcp_leases"),
             rows(&data, "dhcp6_leases"),
             &Json::Null,
-            &Network::reported(Json::Null),
         );
         assert_eq!(summary.active, 2);
         assert_eq!(summary.all.len(), 2);
