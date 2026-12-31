@@ -162,6 +162,7 @@ pub struct Reading {
 #[derive(Default)]
 pub struct RatePlot {
     columns: Vec<Option<Reading>>,
+    stroke: usize,
 }
 
 impl RatePlot {
@@ -171,11 +172,13 @@ impl RatePlot {
         span: f64,
         width: i32,
     ) -> Self {
-        // Two pixels of ink, one of space. Only create slots for intervals
-        // that can actually be sampled, even on very wide screens.
-        let capacity = (width.max(1) as usize + 1) / 3;
+        // Reserve at least two pixels of ink and a pixel of space. While the
+        // window fills, widen each stroke without inventing extra samples.
+        let width = width.max(1) as usize;
+        let capacity = (width + 1) / 3;
         let samples = (span * 1000. / f64::from(super::LIVE)).round() as usize + 1;
         let count = capacity.min(samples).max(1);
+        let stroke = (width * 2 / (3 * count)).clamp(2, 16);
         let mut columns = vec![None; count];
         for &point in points.filter(|p| end - p.at <= span) {
             let position = (1. - (end - point.at) / span).clamp(0., 1.);
@@ -189,7 +192,7 @@ impl RatePlot {
             entry.point.down = entry.point.down.max(point.down);
             entry.point.at = point.at;
         }
-        Self { columns }
+        Self { columns, stroke }
     }
 
     pub fn reading(&self, ratio: f64) -> Option<Reading> {
@@ -222,7 +225,10 @@ impl RatePlot {
                 let _ = write!(below, "M{x:.2} 114v{:.1}", height(down));
             }
         }
-        format!(r#"<path class="up" d="{above}"/><path class="down" d="{below}"/>"#)
+        let stroke = self.stroke;
+        format!(
+            r#"<path class="up" stroke-width="{stroke}" d="{above}"/><path class="down" stroke-width="{stroke}" d="{below}"/>"#
+        )
     }
 }
 
@@ -450,6 +456,9 @@ mod tests {
         let plot = RatePlot::new(points.iter(), 20., 60., 1000);
         let wan = plot.paths(false);
         assert!(wan.contains("110v-53.0") && wan.contains("114v106.0"));
+        assert!(wan.contains(r#"stroke-width="16""#));
+        let full = RatePlot::new(points.iter(), 20., 840., 1000);
+        assert!(full.paths(false).contains(r#"stroke-width="2""#));
         let lan = plot.paths(true);
         assert!(lan.contains("110v-106.0") && lan.contains("114v53.0"));
         let idle = RatePlot::new([Point::default()].iter(), 0., 60., 320).paths(false);

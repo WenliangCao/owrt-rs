@@ -120,7 +120,7 @@
 .dk-traffic .dk-wait::before { content:""; position:absolute; inset:25% 0; border-block:1px dashed var(--line); background:linear-gradient(transparent 49.6%,var(--line) 49.6% 50.4%,transparent 50.4%) }
 .dk-traffic .dk-wait span { position:relative; padding:5px 11px; background:var(--canvas) }
 .dk-duplex { cursor:crosshair; touch-action:pan-y }
-.dk-duplex g path { stroke-width:2; vector-effect:non-scaling-stroke }
+.dk-duplex g path { vector-effect:non-scaling-stroke }
 .dk-duplex .up { stroke:var(--dk-up) }
 .dk-duplex .down { stroke:var(--dk-down) }
 .dk-chart { position:relative; height:220px } .dk-chart svg { width:100%; height:100% }
